@@ -16,6 +16,8 @@ import { erc7710 } from '@defi-workflow-engine/reference-compiler';
 import { bindStrategy, prepareBoundCatalog, type Binding } from '../automations/binding.ts';
 import { endsBeforeFirstRun, validateAutomationInput, type ValidatedInput } from '../automations/definition.ts';
 import { AMOUNT_SCALE, formatScaled, parseScaled } from '../automations/decimal.ts';
+import { bindingViolation } from '../automations/limits.ts';
+import { bindingSpend, planSlippage } from '../automations/plan.ts';
 import { nextSlotAfter } from '../automations/schedule.ts';
 import { supplyStrategy } from '../automations/supply.ts';
 import { compileSchema } from '../engine/strategy-spec';
@@ -24,6 +26,7 @@ import type { AuthorityAdapter } from './adapters.ts';
 import { passkeyAnchor } from './adapters.ts';
 import { automationWalletGraph, scopeHash, type StepBinding } from './authority.ts';
 import { AUTOMATION_WALLET, automationReserve, automationWalletWorkflow, chainIdOf, encodeCall, maxFeeOf, SUPPLY_GAS, withMargin, type AutomationWalletScope } from './automation-wallet.ts';
+import { domainDigest } from './canonical.ts';
 import { buildManifest, manifestHash, type DelegatedAuthorizationManifest, type LimitsInput } from './manifest.ts';
 import type { GrantRecord } from './pg-store.ts';
 import type { DelegationServiceDeps } from './service.ts';
@@ -59,12 +62,13 @@ export function createAutomationWalletService(deps: AutomationWalletServiceDeps)
 
   /** What the owner sent, as the one automation and the one permission it asks for. Refuses with the reason a person can act on. */
   async function read(owner: Owner, raw: unknown): Promise<Read> {
-    if (!config.wallets) refuse('AUTOMATION_WALLETS_OFF');
+    if (!config.wallets?.open) refuse('AUTOMATION_WALLETS_OFF');
     if (owner.namespace !== 'eip155') refuse('AUTOMATION_WALLET_EVM_ONLY');
     if (!source.check(raw)) return refuse('DELEGATION_INPUT_INVALID');
     const now = deps.now(), { terms } = raw, until = Date.parse(terms.expiresAt), checked = validateAutomationInput(raw.automation, now.getTime());
     if (!checked.ok) return refuse(checked.code);
     if (Number.isNaN(until) || until <= now.getTime() || until - now.getTime() > MAX_EXPIRY_MS) refuse('DELEGATION_EXPIRY_INVALID');
+    if (checked.value.expiresAt && until > checked.value.expiresAt.getTime()) refuse('DELEGATION_EXPIRY_INVALID');
     const v = checked.value, action = v.action, expiresAt = new Date(until);
     // A watch and an alert move nothing. A Guardian prepares from a position as it is, and an expression is asked again when its owner opens it: both need the owner there.
     if (v.kind === 'DAILY_WATCH' || !action || v.definition.guardian || v.definition.expression) return refuse('DELEGATION_NOT_APPLICABLE');
@@ -74,6 +78,9 @@ export function createAutomationWalletService(deps: AutomationWalletServiceDeps)
     if (!await prepareBoundCatalog(strategy)) refuse('AUTOMATION_TOKEN_ROUTE_UNAVAILABLE');
     const bound = bindStrategy(strategy);
     if (!bound.ok) return refuse(bound.code);
+    const limit = bindingViolation(v.definition.limits, bindingSpend(bound.binding.strategy), planSlippage(bound.binding.strategy));
+    if (limit) refuse(limit);
+    if (v.definition.condition && !deps.observable?.(v.definition.condition.asset)) refuse('PRICE_ASSET_NOT_OBSERVABLE');
     const composed = workflowRequirement(bound.binding.strategy, bound.binding.workflowHash);
     if (!composed.ok) return refuse(composed.code);
     const requirement = composed.value, capability = automationWalletWorkflow(requirement, owner.address, config.wallets!.chains);
@@ -99,6 +106,12 @@ export function createAutomationWalletService(deps: AutomationWalletServiceDeps)
     const grant = await store.grant(owner, grantId) ?? refuse('CREDENTIAL_NOT_FOUND');
     return grant.scope.mechanism === AUTOMATION_WALLET ? { grant, scope: grant.scope } : refuse('CREDENTIAL_MECHANISM_MISMATCH');
   }
+  async function recoverable(owner: Owner, grantId: string) {
+    const record = await owned(owner, grantId);
+    if (!await store.currentWalletGrant(record.grant)) refuse('AUTOMATION_WALLET_IN_USE');
+    if (BigInt(String(await reader(record.grant.chain).rpc('eth_chainId', []))) !== BigInt(chainIdOf(record.grant.chain))) refuse('WRONG_PROVIDER_CHAIN');
+    return record;
+  }
   const tokenOf = (scope: AutomationWalletScope) => { const call = scope.calls[0]!, token = call.kind === 'AAVE_V3_SUPPLY' ? call.asset : call.token; return automationReserve(scope.chain, token) ?? refuse('AUTOMATION_WALLET_ASSET_UNSUPPORTED'); };
   const reader = (chain: string) => deps.transport(chain, 'read') ?? refuse('DELEGATION_CHAIN_UNAVAILABLE');
   /** What the executor would set aside for one run now: the gas its calls usually take, with the executor's own margins, and what posting them costs on Base. It helps a person choose a ceiling and decides nothing. */
@@ -112,8 +125,13 @@ export function createAutomationWalletService(deps: AutomationWalletServiceDeps)
   const balance = async (chain: string, token: string, who: string) => BigInt(String(await reader(chain).rpc('eth_call', [{ to: token, data: D.selectorOf('balanceOf(address)') + who.slice(2).padStart(64, '0') }, 'latest'])).slice(0, 66));
 
   return {
+    async requireAccount(owner: Owner, grantId: string) {
+      const record = await owned(owner, grantId);
+      if (!deps.accountId || record.grant.enrollment.accountId !== deps.accountId) refuse('AUTOMATION_WALLET_FLOFI_ACCOUNT_REQUIRED');
+      return record;
+    },
     /** Null where automatic mode can be chosen on this deployment; otherwise why not. */
-    async unavailable(): Promise<string | null> { return !config.wallets || !deps.adapter ? 'AUTOMATION_WALLETS_OFF' : await store.walletSchemaReady() ? null : 'AUTOMATION_WALLET_SCHEMA_REQUIRED'; },
+    async unavailable(): Promise<string | null> { return !config.wallets?.open || !deps.adapter ? 'AUTOMATION_WALLETS_OFF' : await store.walletSchemaReady() ? null : 'AUTOMATION_WALLET_SCHEMA_REQUIRED'; },
 
     async preview(owner: Owner, raw: unknown): Promise<AutomationWalletPreviewView> {
       try {
@@ -124,7 +142,7 @@ export function createAutomationWalletService(deps: AutomationWalletServiceDeps)
     },
 
     async prepare(owner: Owner, input: unknown): Promise<GrantView> {
-      const given = input as { source?: unknown; walletAddress?: unknown; passkeyId?: unknown } | null, wallet = typeof given?.walletAddress === 'string' ? given.walletAddress.toLowerCase() : '';
+      const given = input as { source?: unknown; walletAddress?: unknown; accessToken?: unknown; passkeyId?: unknown } | null, wallet = typeof given?.walletAddress === 'string' ? given.walletAddress.toLowerCase() : '';
       if (!ADDRESS.test(wallet) || typeof given?.passkeyId !== 'string') return refuse('DELEGATION_INPUT_INVALID');
       const passkeyId = given.passkeyId;
       const r = await read(owner, given!.source), now = deps.now();
@@ -140,10 +158,12 @@ export function createAutomationWalletService(deps: AutomationWalletServiceDeps)
       // An enrollment nobody finished holds the wallet's one place, and no key was ever read back for it.
       for (const old of await store.grants(owner)) if (old.mechanism === AUTOMATION_WALLET && old.walletAddress === wallet && old.state === 'PENDING_SIGNATURE')
         await store.settleEnrollment(owner, old.grantId, old.version, { ok: false, code: 'ENROLLMENT_REPLACED' }, now);
+      const reserved = await store.sessionNextNonce(r.chain, wallet);
+      if (reserved !== null && reserved > BigInt(String(await transport.rpc('eth_getTransactionCount', [wallet, 'latest'])))) refuse('AUTOMATION_WALLET_NONCE_PENDING');
       const anchor = passkeyAnchor({ owner: ownerKey(owner), grantId, chain: r.chain, walletAddress: wallet, passkeyId: passkey.passkeyId, publicKeySpki: passkey.publicKeySpki });
-      const enrollment = await adapter().prepareEnrollment({ grantId, walletAddress: wallet, chain: r.chain, scope: r.scope, sessionAddress: wallet, anchor, owner: owner.address }, transport);
+      const enrollment = await adapter().prepareEnrollment({ accessToken: given?.accessToken, grantId, walletAddress: wallet, chain: r.chain, scope: r.scope, sessionAddress: wallet, anchor, owner: owner.address }, transport);
       const credential = await store.credential(owner, { namespace: 'eip155', address: wallet }, 'Automation wallet', () => deps.newId('crd'), now);
-      const grant = await store.insertGrant(owner, { grantId, credentialId: credential.credentialId, chain: r.chain, mechanism: AUTOMATION_WALLET, scope: r.scope, scopeHash: scopeHash(r.scope), passkeyId: passkey.passkeyId,
+      const grant = await store.insertGrant(owner, { accountId: deps.accountId ?? null, grantId, credentialId: credential.credentialId, chain: r.chain, mechanism: AUTOMATION_WALLET, scope: r.scope, scopeHash: scopeHash(r.scope), passkeyId: passkey.passkeyId,
         // The wallet's id and the grant's: a wallet serves one grant after another, never two at once (`credential_grants_automation_wallet`).
         sessionKeyRef: `privy-wallet:${String(enrollment.walletId)}.${grantId}`, sessionAddress: wallet, enrollment, expiresAt: r.expiresAt }, now);
       deps.log('delegation.automation_wallet_prepared', { grant: grantId, chain: r.chain });
@@ -151,7 +171,8 @@ export function createAutomationWalletService(deps: AutomationWalletServiceDeps)
     },
 
     async complete(owner: Owner, grantId: string, response: unknown): Promise<GrantView> {
-      const { grant } = await owned(owner, grantId);
+      if (!config.wallets?.open) refuse('AUTOMATION_WALLETS_OFF');
+      const { grant } = await this.requireAccount(owner, grantId);
       // The same answer asked for twice: a reply that was lost is not a second enrollment.
       if (grant.state === 'ACTIVE') return deps.grantView(grant);
       if (grant.state !== 'PENDING_SIGNATURE') refuse(`CREDENTIAL_${grant.state}`);
@@ -164,21 +185,42 @@ export function createAutomationWalletService(deps: AutomationWalletServiceDeps)
     },
 
     async create(owner: Owner, input: unknown): Promise<CreatedView> {
-      const given = input as { source?: unknown; grantId?: unknown } | null;
+      const given = input as { source?: unknown; grantId?: unknown; proposalId?: unknown } | null;
       if (typeof given?.grantId !== 'string') return refuse('DELEGATION_INPUT_INVALID');
-      const r = await read(owner, given.source), { grant, scope } = await owned(owner, given.grantId), now = deps.now(), authorizationId = deps.newId('dau');
+      const r = await read(owner, given.source), { grant, scope } = await this.requireAccount(owner, given.grantId), now = deps.now(), authorizationId = deps.newId('dau');
       const graph = automationWalletGraph(r.requirement, grant, owner.address, config.wallets!.chains, now.getTime());
       if (!graph.ok) return refuse(graph.failures[0]!.code);
       // What the wallet signed is what is authorized here: its fee and its last day are not rewritten afterwards.
       if (scope.maxNetworkFee !== r.scope.maxNetworkFee || scope.expiresAt !== r.scope.expiresAt) refuse('AUTHORIZATION_WORKFLOW_MISMATCH');
-      const manifest = manifestOf(owner, r, graph.bindings, authorizationId), schedule = r.v.definition.schedule;
-      const rule = await deps.automations.createRule({ ruleId: deps.newId('aut'), owner, name: r.v.name, kind: r.v.kind, definition: r.v.definition, binding: r.binding, timezone: r.v.timezone, expiresAt: r.expiresAt,
+      const ruleId = deps.newId('aut'), schedule = r.v.definition.schedule, proposalId = given.proposalId;
+      if (proposalId !== undefined && (typeof proposalId !== 'string' || !/^[a-zA-Z0-9._:-]{1,256}$/.test(proposalId))) return refuse('DELEGATION_INPUT_INVALID');
+      const manifest = { ...manifestOf(owner, r, graph.bindings, authorizationId), automation: { ruleId, kind: r.v.kind, definition: r.v.definition } };
+      const rule = await deps.automations.createRule({ ruleId, ...proposalId ? { proposal: { id: proposalId, digest: domainDigest('flofi.automatic-proposal.v1', { source: given.source, grantId: given.grantId }) } } : {}, owner, name: r.v.name, kind: r.v.kind, definition: r.v.definition, binding: r.binding, timezone: r.v.timezone, expiresAt: r.expiresAt,
         nextEvaluationAt: schedule ? new Date(nextSlotAfter(schedule, now.getTime()).at) : now, scheduleCursor: schedule ? now : null, delegated: { authorizationId } }, now, 25, async (tx, created) => {
         if (!await store.claimWalletGrant(tx, owner, grant.grantId)) refuse('AUTOMATION_WALLET_IN_USE');
         await store.createAuthorization(tx, owner, { authorizationId, ruleId: created.ruleId, strategy: r.binding.strategy, manifest, manifestHash: manifestHash(manifest) }, now);
       });
+      if (rule.authorizationId !== authorizationId) refuse('AUTOMATION_WALLET_IN_USE');
       deps.log('delegation.automation_created', { rule: rule.ruleId, authorization: authorizationId, steps: 1 });
       return { ruleId: rule.ruleId, authorizationId, manifest: deps.manifestView(manifest, r.requirement) };
+    },
+
+    async resume(owner: Owner, authorizationId: string, version: number) {
+      if (!config.wallets?.open) refuse('AUTOMATION_WALLETS_OFF');
+      const now = deps.now(), a = await store.authorization(owner, authorizationId);
+      if (!a?.ruleId || a.state !== 'ACTIVE' || !a.activeRevision) return refuse('DELEGATED_AUTHORIZATION_REQUIRED');
+      const rev = await store.revision(authorizationId, a.activeRevision), credential = rev?.manifest.credentials[0];
+      if (!rev?.passkeyId || credential?.mechanism !== AUTOMATION_WALLET) return refuse('DELEGATED_AUTHORIZATION_REQUIRED');
+      const { grant } = await this.requireAccount(owner, credential.grantId), rule = await deps.automations.getRule(owner, a.ruleId);
+      if (!rule || rule.authorizationId !== authorizationId || rule.state !== 'PAUSED' || grant.state !== 'ACTIVE' || grant.expiresAt <= now ||
+        !config.wallets?.chains.includes(grant.chain)) return refuse('DELEGATED_AUTHORIZATION_REQUIRED');
+      const passkey = await store.passkey(owner, rev.passkeyId);
+      if (!passkey || passkey.revokedAt) return refuse('PASSKEY_REVOKED');
+      const schedule = rule.definition.schedule, cursor = Math.max(now.getTime(), rule.scheduleCursor?.getTime() ?? 0);
+      await deps.automations.setState(owner, a.ruleId, version, 'ACTIVE', now, schedule
+        ? { nextEvaluationAt: new Date(nextSlotAfter(schedule, cursor).at), scheduleCursor: new Date(cursor) }
+        : { nextEvaluationAt: now, scheduleCursor: null });
+      return { ruleId: a.ruleId };
     },
 
     /** From this answer on FloFi signs nothing with the wallet. The key itself leaves it in the owner's browser (`credentialRevocationComplete` reads that back). */
@@ -188,11 +230,12 @@ export function createAutomationWalletService(deps: AutomationWalletServiceDeps)
       await store.revoke(owner, authorizationId, 'OWNER_REVOKED', deps.now());
       deps.log('delegation.authorization_revoked', { authorization: authorizationId });
       const { grant } = await owned(owner, credential.grantId);
+      if (!await store.currentWalletGrant(grant)) return refuse('AUTOMATION_WALLET_IN_USE');
       return deps.grantView(['ACTIVE', 'UNCERTAIN', 'EXPIRED'].includes(grant.state) ? await store.requestRevocation(owner, grant.grantId, await adapter().prepareRevocation(grant, reader(grant.chain)), deps.now()) : grant);
     },
 
     async funds(owner: Owner, grantId: string): Promise<AutomationWalletFundsView> {
-      const { grant, scope } = await owned(owner, grantId), token = tokenOf(scope), call = scope.calls[0]!;
+      const { grant, scope } = await recoverable(owner, grantId), token = tokenOf(scope), call = scope.calls[0]!;
       const [held, native] = await Promise.all([balance(grant.chain, token.asset, grant.walletAddress), reader(grant.chain).rpc('eth_getBalance', [grant.walletAddress, 'latest'])]), eth = BigInt(String(native));
       return { grantId, wallet: grant.walletAddress, chain: grant.chain, network: deps.networkLabel(grant.chain), symbol: token.symbol, token: display(held, token.decimals), native: display(eth, 18), perExecution: display(BigInt(call.amount), token.decimals),
         maxNetworkFee: display(BigInt(scope.maxNetworkFee), 18), executionsFunded: Number(held / BigInt(call.amount) > 1_000_000n ? 1_000_000n : held / BigInt(call.amount)), feeFunded: eth >= BigInt(scope.maxNetworkFee) };
@@ -200,12 +243,18 @@ export function createAutomationWalletService(deps: AutomationWalletServiceDeps)
 
     /** The whole balance of one asset, back to the wallet that owns the automation. The owner signs it in Privy's own screen. */
     async returnPrepare(owner: Owner, grantId: string, asset: unknown): Promise<UnsignedReturnView> {
-      const { grant, scope } = await owned(owner, grantId), token = tokenOf(scope), t = reader(grant.chain), wallet = grant.walletAddress;
+      const { grant, scope } = await recoverable(owner, grantId), token = tokenOf(scope), t = reader(grant.chain), wallet = grant.walletAddress;
       if (asset !== 'TOKEN' && asset !== 'NATIVE') return refuse('DELEGATION_INPUT_INVALID');
       const [latest, pending, native, price, tip] = (await Promise.all([t.rpc('eth_getTransactionCount', [wallet, 'latest']), t.rpc('eth_getTransactionCount', [wallet, 'pending']), t.rpc('eth_getBalance', [wallet, 'latest']), t.rpc('eth_gasPrice', []),
         t.rpc('eth_maxPriorityFeePerGas', [])])).map(v => BigInt(String(v)));
-      if (pending! !== latest!) refuse('AUTOMATION_WALLET_NONCE_PENDING');
-      const maxFeePerGas = price! * 2n + tip!, held = asset === 'TOKEN' ? await balance(grant.chain, token.asset, wallet) : native!;
+      // Only replace bytes recorded for this grant, never a different pending owner transaction.
+      const submissions = await store.openSubmissions(owner, grantId);
+      const stuck = submissions.flatMap(s => s.txs as { nonce: string; raw: string }[]).find(tx => BigInt(tx.nonce) === latest);
+      if (pending !== latest && !stuck) refuse('AUTOMATION_WALLET_NONCE_PENDING');
+      const prior = stuck && D.decodeSignedEip1559(stuck.raw).tx;
+      const bump = (current: bigint, previous?: bigint) => previous !== undefined && previous * 5n / 4n >= current ? previous * 5n / 4n + 1n : current;
+      const priority = bump(tip!, prior?.maxPriorityFeePerGas);
+      const maxFeePerGas = bump(price! * 2n + priority, prior?.maxFeePerGas), held = asset === 'TOKEN' ? await balance(grant.chain, token.asset, wallet) : native!;
       if (held <= 0n) refuse('AUTOMATION_WALLET_EMPTY');
       const move = asset === 'TOKEN' ? { to: token.asset, data: encodeCall({ kind: 'ERC20_TRANSFER', token: token.asset, recipient: owner.address, amount: held.toString() }).data, value: 0n } : { to: owner.address, data: '0x', value: 1n };
       const gas = BigInt(String(await t.rpc('eth_estimateGas', [{ from: wallet, to: move.to, value: `0x${move.value.toString(16)}`, data: move.data }]).catch(() => refuse('SIMULATION_REVERTED')))) * 3n / 2n;
@@ -213,11 +262,11 @@ export function createAutomationWalletService(deps: AutomationWalletServiceDeps)
       const posting = grant.chain === 'eip155:8453' ? BigInt(String(await t.rpc('eth_call', [{ to: '0x420000000000000000000000000000000000000f', data: D.selectorOf('getL1FeeUpperBound(uint256)') + (256).toString(16).padStart(64, '0') }, 'latest']))) * 2n : 0n;
       const fee = gas * maxFeePerGas + posting, value = asset === 'NATIVE' ? native! - fee : 0n;
       if (asset === 'NATIVE' ? value <= 0n : native! < fee) refuse('AUTOMATION_WALLET_FEE_LOW');
-      return { grantId, wallet, to: move.to, data: move.data, value: value.toString(), chainId: chainIdOf(grant.chain), nonce: latest!.toString(), gas: gas.toString(), maxFeePerGas: maxFeePerGas.toString(), maxPriorityFeePerGas: tip!.toString(),
+      return { grantId, wallet, to: move.to, data: move.data, value: value.toString(), chainId: chainIdOf(grant.chain), nonce: latest!.toString(), gas: gas.toString(), maxFeePerGas: maxFeePerGas.toString(), maxPriorityFeePerGas: priority.toString(),
         symbol: asset === 'TOKEN' ? token.symbol : 'ETH', amount: asset === 'TOKEN' ? display(held, token.decimals) : display(value, 18), recipient: owner.address };
     },
     async returnSubmit(owner: Owner, grantId: string, raw: unknown): Promise<{ readonly hash: string }> {
-      const { grant, scope } = await owned(owner, grantId), token = tokenOf(scope);
+      const { grant, scope } = await recoverable(owner, grantId), token = tokenOf(scope);
       if (typeof raw !== 'string' || !/^0x02[0-9a-fA-F]{100,2000}$/.test(raw)) return refuse('DELEGATION_INPUT_INVALID');
       let signed: ReturnType<typeof D.decodeSignedEip1559>;
       try { signed = D.decodeSignedEip1559(raw); } catch { return refuse('AUTOMATION_WALLET_SIGNATURE_MISMATCH'); }
@@ -225,9 +274,9 @@ export function createAutomationWalletService(deps: AutomationWalletServiceDeps)
       const back = tx.to === token.asset ? tx.value === 0n && tx.data.length === 138 && tx.data.startsWith(D.ERC20_TRANSFER_METHOD + home) : tx.to === owner.address && tx.data === '0x' && tx.value > 0n;
       if (signed.from !== grant.walletAddress || tx.chainId !== BigInt(chainIdOf(grant.chain)) || !back) refuse('AUTOMATION_WALLET_RETURN_MISMATCH');
       const t = deps.transport(grant.chain, 'automation-wallet-return') ?? refuse('DELEGATION_CHAIN_UNAVAILABLE');
-      try { await t.rpc('eth_sendRawTransaction', [raw.toLowerCase()]); }
+      try { if (await t.rpc('eth_sendRawTransaction', [raw.toLowerCase()]) !== signed.hash) refuse('SUBMISSION_BROADCAST_FAILED'); }
       // The answer can be lost after the network took it. The bytes are the same, so asking again never pays twice.
-      catch (cause) { if (!await t.rpc('eth_getTransactionByHash', [signed.hash]).catch(() => null)) throw new Error('SUBMISSION_BROADCAST_FAILED', { cause }); }
+      catch (cause) { if ((await t.rpc('eth_getTransactionByHash', [signed.hash]).catch(() => null) as { hash?: string } | null)?.hash !== signed.hash) throw new Error('SUBMISSION_BROADCAST_FAILED', { cause }); }
       deps.log('delegation.automation_wallet_returned', { grant: grantId });
       return { hash: signed.hash };
     },

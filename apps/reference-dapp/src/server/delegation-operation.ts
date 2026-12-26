@@ -17,7 +17,8 @@ import { flowRuntimeKind } from './flow-runtime.ts';
 import { currentSolanaSession, currentWalletSession, type WalletPrincipal } from './session-principal.ts';
 import { WALLET_SESSION_TTL_SECONDS } from './wallet-session.ts';
 import { workflowOwner, WORKFLOW_OWNER_HEADER, type WorkflowOwner } from '../domain/saved-workflow.ts';
-import { APPROVAL_PRINCIPALS_HEADER } from '../automations/api-headers.ts';
+import { notificationAccount } from './automation-operation.ts';
+import { NOTIFICATION_ACCOUNT_HEADER, APPROVAL_PRINCIPALS_HEADER } from '../automations/api-headers.ts';
 import { readAutomationConfig } from '../automations/config.ts';
 import { automationHost } from '../automations/runtime.ts';
 import { readDelegationConfig } from '../delegation/config.ts';
@@ -27,7 +28,7 @@ import { FRESH_SESSION_MS, FRESH_SESSION_OPERATIONS, IDEMPOTENT_DELEGATION_OPERA
 
 type Env = Readonly<Record<string, string | undefined>>;
 type ProvenSession = WalletPrincipal & { readonly issuedAt: number };
-type Seams = { readonly sessions?: () => Promise<readonly ProvenSession[]>; readonly transport?: typeof fetch; readonly env?: Env; readonly now?: () => Date };
+type Seams = { readonly account?: () => Promise<string | null>; readonly sessions?: () => Promise<readonly ProvenSession[]>; readonly transport?: typeof fetch; readonly env?: Env; readonly now?: () => Date };
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
 const failure = (cause: unknown, fallback = 'DELEGATION_UNAVAILABLE') => ({ ok: false as const, code: cause instanceof Error && CODE.test(cause.message) ? cause.message : fallback });
 
@@ -48,13 +49,14 @@ export async function delegationOperation<T>(method: DelegationOperation, args: 
     const now = seams.now ?? (() => new Date());
     if (FRESH_SESSION_OPERATIONS.has(method) && now().getTime() - principal.issuedAt > FRESH_SESSION_MS) return { ok: false, code: 'PASSKEY_FRESH_SIGN_IN_REQUIRED' };
     const owner = { namespace: principal.namespace, address: principal.address }, proven = sessions.map(s => ({ namespace: s.namespace, address: s.address }));
+    const account = method.startsWith('automationWallet') || method === 'authorizationSign' || method === 'authorizationReview' ? await (seams.account ?? notificationAccount)() : null;
     const env = seams.env ?? process.env;
     if (flowRuntimeKind(env) === 'remote') {
       const base = cloudApiBaseUrl(env)!;
       const response = await (seams.transport ?? fetch)(new URL(`v1/delegation/${method}`, base.href.endsWith('/') ? base : new URL(base.href + '/')), { method: 'POST',
         cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(30_000), headers: { 'content-type': 'application/json', ...betaIdentityHeaders(currentBetaIdentity()),
           ...env.API_AUTH_TOKEN ? { authorization: `Bearer ${env.API_AUTH_TOKEN}` } : {}, [WORKFLOW_OWNER_HEADER]: `${owner.namespace}:${owner.address}`,
-          [APPROVAL_PRINCIPALS_HEADER]: proven.map(p => `${p.namespace}:${p.address}`).join(','),
+          ...account ? { [NOTIFICATION_ACCOUNT_HEADER]: account } : {}, [APPROVAL_PRINCIPALS_HEADER]: proven.map(p => `${p.namespace}:${p.address}`).join(','),
           ...IDEMPOTENT_DELEGATION_OPERATIONS.has(method) ? { 'idempotency-key': randomUUID() } : {} }, body: JSON.stringify({ args }) })
         .catch((cause: unknown) => {
           // BUILD-FLOFI-UNIVERSAL-SINGLE-AUTH-MAINNET-001: a request that timed out or lost its connection may still have been applied by the API
@@ -78,7 +80,7 @@ export async function delegationOperation<T>(method: DelegationOperation, args: 
     if (!config.enabled) return { ok: false, code: config.code };
     const host = await automationHost(env, automations);
     if ('code' in host) return { ok: false, code: host.code };
-    const service = ownerDelegationService(config, automations, host, () => undefined, now);
+    const service = ownerDelegationService(config, automations, host, () => undefined, now, {}, env, account);
     return { ok: true, value: await runDelegationOperation(service, owner, proven, method, args, createPgWorkflowRunStore(host.db, host.tenantId)) as T };
   } catch (cause) { return failure(cause); }
 }

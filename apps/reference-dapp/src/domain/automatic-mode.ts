@@ -33,6 +33,9 @@ const TEXT: Readonly<Record<string, Say>> = Object.freeze({
   AUTOMATION_WALLET_OWNER_UNEXPECTED: ['This wallet is not controlled by you alone, so FloFi will not use it.', 'Esta carteira não é controlada só por você, então o FloFi não vai usá-la.'], AUTOMATION_POLICY_REFUSED: ['The wallet service did not accept these limits. Nothing was authorized.', 'O serviço de carteiras não aceitou estes limites. Nada foi autorizado.'],
   AUTOMATION_SIGNER_NOT_ADDED: ['The permission is not in place yet. Try again in a moment.', 'A permissão ainda não está ativa. Tente de novo em instantes.'], ENROLLMENT_SIGNER_MISMATCH: ['The signature did not come from the automation wallet. Nothing was authorized.', 'A assinatura não veio da carteira de automação. Nada foi autorizado.'],
   AUTOMATION_WALLET_PROVIDER_UNAVAILABLE: ['The wallet service did not answer. Nothing changed. Try again in a moment.', 'O serviço de carteiras não respondeu. Nada mudou. Tente de novo em instantes.'],
+  PRIVY_TOKEN_INVALID: ['Sign in to your FloFi account again.', 'Entre novamente na sua conta FloFi.'],
+  PRIVY_UNAVAILABLE: ['Privy is unavailable. Try again later.', 'A Privy está indisponível. Tente novamente mais tarde.'],
+  AUTOMATION_WALLET_FEE_LOW: ['Keep enough ETH in this wallet for the return fee.', 'Mantenha ETH suficiente nesta carteira para a taxa de devolução.'],
   PRIVY_USER_CANCELLED: ['Cancelled. Nothing was authorized.', 'Cancelado. Nada foi autorizado.'], PASSKEY_CANCELLED: ['Cancelled. Nothing was authorized.', 'Cancelado. Nada foi autorizado.'],
   PRIVY_WALLET_CREATE_FAILED: ['The automation wallet could not be created. Nothing was authorized. Try again.', 'Não foi possível criar a carteira de automação. Nada foi autorizado. Tente de novo.'],
   FLOFI_WALLET_SIGNATURE_UNKNOWN: ['The FloFi Wallet window did not return a signature. Nothing was sent. Try again.', 'A janela da FloFi Wallet não devolveu uma assinatura. Nada foi enviado. Tente de novo.'],
@@ -52,6 +55,12 @@ const STOPPED: Readonly<Record<string, Say>> = Object.freeze({
   PREVIOUS_EXECUTION_UNSETTLED: ['an earlier run has no confirmed result yet', 'uma execução anterior ainda não tem resultado confirmado'], SIMULATION_REVERTED: ['the simulation failed', 'a simulação falhou'], SUPPLY_RESERVE_UNAVAILABLE: ['Aave is not taking deposits of this asset now', 'a Aave não está aceitando depósitos deste ativo agora'],
   SUPPLY_CAP_EXCEEDED: ['Aave’s deposit limit for this asset is reached', 'o limite de depósitos da Aave para este ativo foi atingido'], AUTOMATION_WALLET_SIGNATURE_REFUSED: ['the wallet service refused to sign it under your limits', 'o serviço de carteiras se recusou a assinar dentro dos seus limites'],
   AUTOMATION_WALLET_SIGNATURE_MISMATCH: ['what came back signed was not what was asked, so it was not used', 'o que voltou assinado não era o que foi pedido, então não foi usado'], AUTOMATION_WALLET_CODE_PRESENT: ['the automation wallet is no longer a plain account', 'a carteira de automação não é mais uma conta simples'],
+  SUBMISSION_REPLACED: ['another transaction used its nonce', 'outra transação usou o mesmo nonce'],
+  SUBMISSION_UNCONFIRMED: ['the network has not confirmed it', 'a rede ainda não confirmou'],
+  SUBMISSION_STALE: ['the sending window ended', 'o prazo de envio terminou'],
+  SUBMISSION_WITHHELD: ['the checks no longer allow sending', 'as verificações não permitem mais o envio'],
+  AUTOMATION_WALLETS_OFF: ['automatic mode is off', 'o modo automático está desligado'],
+  EXECUTION_PAUSE_CONFIGURATION_INVALID: ['the execution pause could not be verified', 'não foi possível verificar a pausa das execuções'],
   SUBMISSION_REVERTED: ['the network ran the transaction and it failed', 'a rede executou a transação e ela falhou'], EXECUTION_PAUSED: ['FloFi paused new transactions', 'o FloFi pausou novas transações'],
 });
 const said = (table: Readonly<Record<string, Say>>, code: string | null | undefined, language: Language): string | null => { const say = code && Object.hasOwn(table, code) ? table[code] : undefined; return say ? say[language === 'PT' ? 1 : 0] : null; };
@@ -67,6 +76,8 @@ export function automaticResultText(result: AutomaticResult, code: string | null
   if (result === 'DONE') return [pt ? 'rodou sozinha, dentro dos seus limites.' : 'ran by itself, within your limits.', pt ? 'Você não precisou assinar nada. O comprovante está no FloFi.' : 'You did not have to sign anything. The receipt is in FloFi.'];
   if (result === 'ATTENTION') return [pt ? 'precisa de você.' : 'needs you.', pt ? 'Uma transação foi assinada e ainda não tem resultado confirmado. O FloFi não vai enviar outra até isso se resolver.' : 'A transaction was signed and has no confirmed result yet. FloFi will not send another until this settles.'];
   // A transaction the network ran and undid was sent, and its fee was paid: "nothing was sent" would be false.
+  if (code === 'SUBMISSION_REPLACED') return [pt ? 'não foi executada. Outra transação ocupou seu lugar.' : 'did not run. Another transaction took its place.',
+    pt ? 'Veja no FloFi se houve aprovação ou taxa de rede.' : 'Check FloFi for any approval or network fee.'];
   const sent = code === 'SUBMISSION_REVERTED';
   return [pt ? `não foi executada${why ? `: ${why}` : ''}.` : `did not run${why ? `: ${why}` : ''}.`, sent ? pt ? 'O valor não saiu da carteira. A taxa de rede foi paga.' : 'The amount did not leave the wallet. The network fee was paid.' : pt ? 'Nada foi enviado.' : 'Nothing was sent.'];
 }

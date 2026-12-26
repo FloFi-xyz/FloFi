@@ -10,6 +10,7 @@
  *   broadcast   the stored bytes, and only while the owner still lets the automation run (`mayBroadcast`)
  *   reconcile   the token's own Transfer event, of exactly this amount, from this wallet, to whom it was for
  */
+import { AAVE_V3_POOL_UPGRADES } from '@defi-workflow-engine/action-registry';
 import { assertSupplyCap, erc7710, readSupplyState, reserveFlags, type SupplyRpc } from '@defi-workflow-engine/reference-compiler';
 import { assertExecutionEnabled } from '../server/execution-guard.ts';
 import { maxFeeOf, SUPPLY_GAS, withMargin, AUTOMATION_WALLET, automationReserve, chainIdOf, encodeCall, type AutomationWalletNeed } from './automation-wallet.ts';
@@ -32,7 +33,9 @@ export const SEND_WINDOW_MS = 10 * 60_000;
 type Prepared = { readonly calls: readonly { readonly to: string; readonly data: string; readonly method: string; readonly gas: string }[]; readonly maxFeePerGas: string; readonly maxPriorityFeePerGas: string; readonly nonce: string;
   readonly before: { readonly token: string; readonly native: string }; readonly notAfter: number };
 type Sent = { readonly raw: string; readonly hash: string; readonly nonce: string; readonly method: string };
-type Receipt = { readonly status?: string; readonly blockNumber?: string; readonly gasUsed?: string; readonly effectiveGasPrice?: string; readonly l1Fee?: string | null; readonly logs?: readonly { readonly address: string; readonly topics: readonly string[]; readonly data: string }[] };
+type Receipt = { readonly blockHash?: string; readonly transactionHash?: string; readonly from?: string; readonly status?: string; readonly blockNumber?: string; readonly gasUsed?: string; readonly effectiveGasPrice?: string; readonly l1Fee?: string | null; readonly logs?: readonly { readonly address: string; readonly topics: readonly string[]; readonly data: string }[] };
+const mined = (receipt: Receipt, hash: string, wallet: string) => receipt.transactionHash?.toLowerCase() === hash && receipt.from?.toLowerCase() === wallet &&
+  ['0x0', '0x1'].includes(receipt.status ?? '') && [receipt.blockNumber, receipt.gasUsed, receipt.effectiveGasPrice].every(v => v && /^0x[0-9a-f]+$/i.test(v) && BigInt(v) > 0n);
 const needOf = (ctx: Pick<StepContext, 'binding'>): AutomationWalletNeed => ctx.binding.need.kind === 'AUTOMATION_WALLET_CALLS' ? ctx.binding.need : fail('DRIVER_STEP_MISMATCH');
 const big = (v: unknown) => BigInt(String(v));
 const topicAddress = (t: unknown) => typeof t === 'string' && /^0x0{24}[0-9a-f]{40}$/i.test(t) ? '0x' + t.slice(26).toLowerCase() : null;
@@ -66,9 +69,30 @@ export const automationWalletDriver: StepDriver = {
       assertSupplyCap(reserve, state, need.amount.toString());
       // An approval that landed without its deposit is still there, for exactly this. Approving again would cost a fee, and some tokens (USDT) refuse to change one that is not zero.
       if (big(state.allowance) >= need.amount) calls = calls.slice(-1);
-      // Some registered reserves carry no cap check of their own. A deposit over the cap would fail after its approval was paid for, so it is asked here for those.
-      const cap = big(state.reserveConfiguration) >> 116n & (1n << 36n) - 1n;
-      if (cap && !('validateSupplyCap' in reserve) && big(await t.rpc('eth_call', [{ to: reserve.aToken, data: D.selectorOf('totalSupply()') }, 'latest'])) + need.amount > cap * 10n ** BigInt(reserve.decimals)) fail('SUPPLY_CAP_EXCEEDED');
+      // The original USDC markets predate the expanded registry's checks. Complete the same checks
+      // at the pinned block before spending even an approval fee, without changing manual Supply.
+      if (!('validateSupplyCap' in reserve)) {
+        const tag = '0x' + state.block.toString(16);
+        const call = (to: string, data: string) => t.rpc('eth_call', [{ to, data }, tag]);
+        if (!('poolRevision' in reserve)) {
+          const pin = AAVE_V3_POOL_UPGRADES.find(p => p.chain === chain) ?? fail('SUPPLY_DEPLOYMENT_MISMATCH');
+          const [slot, code, provider, oracle, revision] = await Promise.all([
+            t.rpc('eth_getStorageAt', [reserve.pool, '0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc', tag]),
+            t.rpc('eth_getCode', [pin.to, tag]), call(reserve.pool, D.selectorOf('ADDRESSES_PROVIDER()')),
+            call(reserve.provider, D.selectorOf('getPriceOracle()')), call(reserve.pool, D.selectorOf('POOL_REVISION()'))]);
+          if (big(slot) !== BigInt(pin.to) || !/^0x[0-9a-f]{2,}$/i.test(String(code)) || big(provider) !== BigInt(reserve.provider) ||
+            !('oracle' in reserve) || big(oracle) !== BigInt(reserve.oracle) || big(revision) !== BigInt(pin.revision)) fail('SUPPLY_DEPLOYMENT_MISMATCH');
+        }
+        const cap = big(state.reserveConfiguration) >> 116n & (1n << 36n) - 1n;
+        if (cap) {
+          const data = String(await call(reserve.pool, D.selectorOf('getReserveData(address)') + reserve.asset.slice(2).padStart(64, '0')));
+          if (!/^0x[0-9a-f]{832,}$/i.test(data)) fail('SUPPLY_CAP_STATE_UNAVAILABLE');
+          const treasury = BigInt('0x' + data.slice(2 + 12 * 64, 2 + 13 * 64)), scaled = big(await call(reserve.aToken, D.selectorOf('scaledTotalSupply()')));
+          const ray = 10n ** 27n, usage = ((scaled + treasury) * big(state.index) + ray / 2n) / ray;
+          if (usage + need.amount > cap * 10n ** BigInt(reserve.decimals)) fail('SUPPLY_CAP_EXCEEDED');
+        }
+        if ((await t.rpc('eth_getBlockByNumber', [tag, false]) as { hash?: string })?.hash !== state.blockHash) fail('SUPPLY_REORG');
+      }
     }
     const gas: bigint[] = [];
     for (const [i, call] of calls.entries()) {
@@ -96,7 +120,7 @@ export const automationWalletDriver: StepDriver = {
   },
   async authorize(ctx, prepared) {
     const { scope } = enrollmentOf(ctx.grant), allowed = scope.calls.map(encodeCall), { calls } = prepared as unknown as Prepared;
-    
+
     // The whole of it, or its last call alone when the approval before it is already on the chain.
     const from = allowed.length - calls.length;
     return calls.length > 0 && (from === 0 || calls.length === 1) && calls.every((c, i) => c.to === allowed[from + i]?.to && c.data === allowed[from + i]?.data) ? null : 'GRANT_SCOPE_EXCEEDED';
@@ -107,6 +131,7 @@ export const automationWalletDriver: StepDriver = {
     const base = ctx.grant.evmNextNonce !== null && ctx.grant.evmNextNonce > BigInt(p.nonce) ? fail('AUTOMATION_WALLET_NONCE_PENDING') : BigInt(p.nonce);
     const txs: Sent[] = [];
     for (const [i, c] of p.calls.entries()) {
+      if (i > 0 && !await ctx.mayBroadcast?.()) fail('SUBMISSION_WITHHELD');
       const tx: erc7710.Eip1559 = { chainId: BigInt(chainId), nonce: base + BigInt(i), maxPriorityFeePerGas: BigInt(p.maxPriorityFeePerGas), maxFeePerGas: BigInt(p.maxFeePerGas), gasLimit: BigInt(c.gas), to: c.to, value: 0n, data: c.data };
       const signed = await signer.signAutomationTransaction({ walletId: enrollment.walletId, address: wallet }, tx, `${ctx.grant.grantId}-${D.eip1559SigningHash(tx).slice(2, 34)}`);
       txs.push({ ...signed, nonce: tx.nonce.toString(), method: c.method });
@@ -114,14 +139,42 @@ export const automationWalletDriver: StepDriver = {
     return { submission: { kind: 'AUTOMATION_WALLET_TRANSACTIONS', chainId, from: wallet, txs, hashes: txs.map(x => x.hash), before: p.before, notAfter: p.notAfter }, calls: txs.length, nextNonce: base + BigInt(txs.length) };
   },
   async broadcast(ctx, submission) {
+    if (big(await ctx.transport.rpc('eth_chainId', [])) !== BigInt(chainIdOf(ctx.step.chain))) fail('WRONG_PROVIDER_CHAIN');
     const late = ctx.now().getTime() > Number(submission.notAfter);
     let waiting = false;
-    for (const tx of (submission.txs ?? []) as readonly Sent[]) {
+    const sent = (submission.txs ?? []) as readonly Sent[];
+    for (const [index, tx] of sent.entries()) {
       // What the chain already has is only watched. The rest is new to it: it needs the owner's permission as it is now, not as it was when signed.
-      if (await ctx.transport.rpc('eth_getTransactionReceipt', [tx.hash]).catch(() => null)) continue;
-      if (await ctx.transport.rpc('eth_getTransactionByHash', [tx.hash]).catch(() => null)) { waiting = true; continue; }
+      const seen = await ctx.transport.rpc('eth_getTransactionReceipt', [tx.hash]) as Receipt | null;
+      if (seen) {
+        if (!mined(seen, tx.hash, ctx.binding.walletAddress)) fail('RECONCILIATION_MISMATCH');
+        continue;
+      }
+      if (await ctx.transport.rpc('eth_getTransactionByHash', [tx.hash])) { waiting = true; continue; }
       if (late) fail('SUBMISSION_STALE');
+      if (index > 0) {
+        const previous = sent[index - 1]!, receipt = await ctx.transport.rpc('eth_getTransactionReceipt', [previous.hash]) as Receipt | null;
+        if (!receipt) return;
+        if (receipt.status !== '0x1' || !mined(receipt, previous.hash, ctx.binding.walletAddress)) fail('SUBMISSION_WITHHELD');
+      }
+      // A restart, a slow signer or an approval can separate simulation from submission. Recheck the remaining
+      // calls using the mined allowance and the fees of the exact signed bytes, including any earlier approval.
+      const fresh = await automationWalletDriver.simulate(ctx), p = fresh.prepared as unknown as Prepared;
+      const decoded = sent.map(s => D.decodeSignedEip1559(s.raw)), { scope } = enrollmentOf(ctx.grant);
+      if (p.calls.length !== sent.length - index || await automationWalletDriver.authorize(ctx, fresh.prepared)) fail('SUBMISSION_WITHHELD');
+      let remaining = 0n, total = 0n;
+      for (const [i, signed] of decoded.entries()) {
+        const c = p.calls[i - index], x = signed.tx;
+        if (signed.hash !== sent[i]!.hash || signed.from !== ctx.binding.walletAddress || x.chainId !== BigInt(chainIdOf(ctx.step.chain)) ||
+          x.value !== 0n || x.nonce !== BigInt(p.nonce) + BigInt(i - index) || i >= index &&
+          (!c || x.to !== c.to || x.data !== c.data || x.gasLimit < BigInt(c.gas))) fail('SUBMISSION_WITHHELD');
+        total += x.gasLimit * x.maxFeePerGas;
+        if (i >= index) remaining += x.gasLimit * x.maxFeePerGas;
+      }
+      const posting = OP_STACK.has(ctx.step.chain) ? big(await ctx.transport.rpc('eth_call', [{ to: GAS_ORACLE, data: L1_FEE_BOUND + L1_BYTES.toString(16).padStart(64, '0') }, 'latest'])) * 2n : 0n;
+      if (total + posting * BigInt(sent.length) > BigInt(scope.maxNetworkFee) || remaining + posting * BigInt(p.calls.length) > BigInt(p.before.native)) fail('SUBMISSION_WITHHELD');
       if (!await ctx.mayBroadcast?.()) fail('SUBMISSION_WITHHELD');
+      if (ctx.now().getTime() > Number(submission.notAfter)) fail('SUBMISSION_STALE');
       assertExecutionEnabled();
       try { await ctx.transport.rpc('eth_sendRawTransaction', [tx.raw]); }
       catch (cause) {
@@ -138,6 +191,7 @@ export const automationWalletDriver: StepDriver = {
      * Its place in the wallet's order went to another transaction, so this one can never happen. That is final and releases the budget, so it is not concluded from two nodes a block apart: the
      * place has to be taken in a finalized block, and the receipt is asked for once more after that. A node that cannot say what is final proves nothing.
      */
+    if (big(await t.rpc('eth_chainId', [])) !== BigInt(chainIdOf(ctx.step.chain))) fail('WRONG_PROVIDER_CHAIN');
     const replaced = async (tx: Sent): Promise<boolean> => {
       const settled = await t.rpc('eth_getTransactionCount', [wallet, 'finalized']).then(big, () => null);
       if (settled === null || settled <= BigInt(tx.nonce)) return false;
@@ -148,6 +202,15 @@ export const automationWalletDriver: StepDriver = {
     for (const tx of sent) {
       const receipt = await t.rpc('eth_getTransactionReceipt', [tx.hash]) as Receipt | null;
       if (!receipt && !await replaced(tx)) return { status: 'PENDING', spent: [], received: [], evidence: { pending: tx.hash } };
+      if (receipt) {
+        if (!mined(receipt, tx.hash, wallet) || !/^0x[0-9a-f]{64}$/i.test(receipt.blockHash ?? '') ||
+          OP_STACK.has(ctx.step.chain) && !/^0x[0-9a-f]+$/i.test(receipt.l1Fee ?? '')) fail('RECONCILIATION_MISMATCH');
+        // A reorg can undo a revert too. Hold the reservation until the receipt belongs to the finalized chain.
+        const finalized = await t.rpc('eth_getBlockByNumber', ['finalized', false]) as { number?: string } | null;
+        const block = await t.rpc('eth_getBlockByNumber', [receipt.blockNumber, false]) as { hash?: string } | null;
+        if (!finalized?.number || big(finalized.number) < big(receipt.blockNumber) || block?.hash !== receipt.blockHash)
+          return { status: 'PENDING', spent: [], received: [], evidence: { pending: tx.hash } };
+      }
       receipts.push(receipt);
     }
     const fee = receipts.reduce((sum, r) => r ? sum + big(r.gasUsed ?? '0x0') * big(r.effectiveGasPrice ?? '0x0') + big(r.l1Fee ?? '0x0') : sum, 0n);
@@ -158,6 +221,11 @@ export const automationWalletDriver: StepDriver = {
     // The payment itself, not a balance: the owner may have moved funds in the same block.
     const moved = (action.logs ?? []).filter(l => l.address.toLowerCase() === need.asset && l.topics[0] === TRANSFER && topicAddress(l.topics[1]) === wallet);
     if (moved.length !== 1 || topicAddress(moved[0]!.topics[2]) !== to || BigInt(moved[0]!.data) !== need.amount) fail('RECONCILIATION_MISMATCH');
+    const supply = need.calls.at(-1)!;
+    if (supply.kind === 'AAVE_V3_SUPPLY' && !action.logs?.some(l => l.address.toLowerCase() === supply.pool &&
+      l.topics[0] === D.keccakHex('Supply(address,address,address,uint256,uint16)') && topicAddress(l.topics[1]) === need.asset &&
+      topicAddress(l.topics[2]) === supply.onBehalfOf && l.topics[3] === '0x' + '0'.repeat(64) &&
+      l.data.toLowerCase() === '0x' + wallet.slice(2).padStart(64, '0') + need.amount.toString(16).padStart(64, '0'))) fail('RECONCILIATION_MISMATCH');
     return { status: 'CONFIRMED', spent: [{ asset: key, amount: need.amount }], received: [], evidence };
   },
 };

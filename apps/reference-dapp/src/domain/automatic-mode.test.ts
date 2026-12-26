@@ -38,10 +38,9 @@ describe('which automations can be automatic', () => {
 
 describe('what a person is told about a run nobody asked them about', () => {
   it('says how it ended, never an amount, an address or a balance, and never that nothing was sent when something was', () => {
-    const rule = { name: 'Rent' } as never;
-    for (const language of ['EN', 'PT'] as const) for (const result of AUTOMATIC_RESULTS) { const { text } = automaticReply(language, rule, result, 'AUTOMATION_WALLET_BALANCE_LOW'); expect(text).toContain('“Rent”'); expect(text).not.toMatch(/0x|\d/); }
-    expect(automaticReply('EN', rule, 'DONE', null).text).toBe('FloFi automation “Rent” ran by itself, within your limits.\nYou did not have to sign anything. The receipt is in FloFi.');
-    expect(automaticReply('PT', rule, 'STOPPED', 'AUTOMATION_WALLET_BALANCE_LOW').text).toBe('Automação do FloFi “Rent” não foi executada: a carteira de automação não tem saldo suficiente do token.\nNada foi enviado.');
+    for (const language of ['EN', 'PT'] as const) for (const result of AUTOMATIC_RESULTS) { const { text } = automaticReply(language, result, 'AUTOMATION_WALLET_BALANCE_LOW'); expect(text).not.toContain('Rent'); expect(text).not.toMatch(/0x|\d/); }
+    expect(automaticReply('EN', 'DONE', null).text).toBe('A FloFi automation ran by itself, within your limits.\nYou did not have to sign anything. The receipt is in FloFi.');
+    expect(automaticReply('PT', 'STOPPED', 'AUTOMATION_WALLET_BALANCE_LOW').text).toBe('Uma automação do FloFi não foi executada: a carteira de automação não tem saldo suficiente do token.\nNada foi enviado.');
     expect(automaticResultText('STOPPED', 'SUBMISSION_REVERTED', 'EN').join(' ')).not.toContain('Nothing was sent'); expect(automaticResultText('ATTENTION', null, 'EN').join(' ')).toContain('will not send another');
     // A reason FloFi has no words for is left out, not invented.
     expect(automaticResultText('STOPPED', 'SOMETHING_NEW', 'EN')[0]).toBe('did not run.'); expect(automaticReason('SOMETHING_NEW', 'EN')).toBeNull();

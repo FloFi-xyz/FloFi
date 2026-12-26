@@ -43,6 +43,8 @@ import type { DelegationStore, ExecutionRecord, GrantRecord, RevisionRecord, Ste
 import { periodStarts, reservationViolation, stepPolicyViolation, type StepPlan } from './policy.ts';
 import type { ExecutionState } from './state-machine.ts';
 import { assetKey, narrowedStep, workflowRequirement, type StepRequirement, type WorkflowRequirement } from './steps.ts';
+import { executionRefusal } from '../server/execution-guard.ts';
+import { prepareBoundCatalog } from '../automations/binding.ts';
 import { consumption } from '../engine/workflow-bindings';
 import type { StrategyInput } from '../engine/strategy-spec';
 import type { Owner } from './pg-store.ts';
@@ -52,6 +54,7 @@ export type DelegatedRunSource = { readonly runId: string; readonly owner: Owner
   readonly mode: string | null; readonly authorizationId: string | null; readonly state: string };
 
 export type ExecutorDeps = {
+  readonly priceHolds?: (condition: import('../automations/trigger.ts').PriceCondition) => Promise<boolean>;
   readonly store: DelegationStore; readonly automations: Pick<AutomationStore, 'occurrenceById' | 'ruleById'>; readonly config: DelegationConfig;
   /** Executor transport of a chain, or null when the chain is not enabled here. Read only, except for what an automation wallet signed. */
   readonly transport: (chain: string, mechanism?: Mechanism) => ChainTransport | null;
@@ -122,7 +125,7 @@ async function verifyAuthorityChain(deps: ExecutorDeps, source: SourceFacts, rev
   if (!revision.passkeyId) return { ok: false, code: 'AUTHORIZATION_NOT_ACTIVE' };
   if (source.workflowHash === null || source.workflowHash !== revision.workflowHash) return { ok: false, code: 'AUTHORIZATION_WORKFLOW_MISMATCH' };
   // A token of an official catalog is known to a process only once it has read it: until then nothing says that the workflow changed.
-  if (m.credentials.some(c => c.mechanism === AUTOMATION_WALLET) && !await prepareBoundCatalog(source.strategy).catch(() => false)) return { ok: false, code: 'ASSET_CATALOG_UNAVAILABLE' };
+  if (m.credentials.some(c => c.mechanism === AUTOMATION_WALLET) && !await prepareBoundCatalog(revision.strategy).catch(() => false)) return { ok: false, code: 'ASSET_CATALOG_UNAVAILABLE' };
   const req = workflowRequirement(source.strategy, revision.workflowHash);
   if (!req.ok) return { ok: false, code: req.code === 'STRATEGY_WORKFLOW_HASH_MISMATCH' ? 'AUTHORIZATION_WORKFLOW_MISMATCH' : req.code };
   if (manifestHash(m) !== revision.manifestHash || m.revision !== revision.revision || m.authorizationId !== revision.authorizationId) return { ok: false, code: 'MANIFEST_INTEGRITY' };
@@ -251,7 +254,10 @@ export async function executeOccurrence(deps: ExecutorDeps, occurrenceId: string
   // An occurrence binds its rule's workflow only while the rule still binds the occurrence's own workflow hash.
   // What the owner stopped, and what is past its time, starts nothing. A price is acted on while it is news, a schedule until its occurrence ends.
   const until = Math.min(occurrence.expiresAt.getTime(), rule.kind === 'PRICE_TRIGGER' ? occurrence.dueAt.getTime() + PRICE_OCCURRENCE_MS : Infinity);
-  const closed = rule.state !== 'ACTIVE' ? `AUTOMATION_${rule.state}` : deps.now().getTime() >= until ? 'OCCURRENCE_EXPIRED' : null;
+  const automatic = revision.manifest.credentials.some(c => c.mechanism === AUTOMATION_WALLET);
+  const changed = automatic && (!revision.manifest.automation || !sameArtifact(revision.manifest.automation, { ruleId: rule.ruleId, kind: rule.kind, definition: rule.definition }) ||
+    revision.manifest.timezone !== rule.timezone || occurrence.observation?.ruleVersion !== rule.version);
+  const closed = rule.state !== 'ACTIVE' ? `AUTOMATION_${rule.state}` : changed ? 'AUTHORIZATION_WORKFLOW_MISMATCH' : deps.now().getTime() >= until ? 'OCCURRENCE_EXPIRED' : null;
   return drive(deps, e, revision, { owner: rule.owner, strategy: occurrence.strategy, closed,
     workflowHash: rule.binding && rule.binding.workflowHash === occurrence.workflowHash ? occurrence.workflowHash : null });
 }
@@ -318,7 +324,7 @@ async function drive(deps: ExecutorDeps, start: ExecutionRecord, revision: Revis
   }
   if (e.state === 'RESERVED') {
     if (!verified.ok && transientSimulation(verified.code)) return outcome(PENDING_RETRY_MS);
-    if (!verified.ok) { await deps.store.settleBudget(e.executionId, [], Array.from({ length: e.stepCount }, (_, i) => i)); await move('BLOCKED', { code: verified.code }); return outcome(); }
+    if (!verified.ok) { await move('BLOCKED', { code: verified.code }); return outcome(); }
     if (!await move('RUNNING', { currentStep: 0 })) return outcome(PENDING_RETRY_MS);
   }
   if (e.state === 'RUNNING' || e.state === 'UNCERTAIN') return run(deps, e, verified, move, outcome, log);
@@ -401,12 +407,13 @@ async function run(deps: ExecutorDeps, start: ExecutionRecord, verified: Awaited
       const violation = stepPolicyViolation(verified.chain.manifest, ctx.step, ctx.binding, simulated.plan, deps.now().getTime())
         ?? await driver.authorize(ctx, simulated.prepared).catch(cause => codeOf(cause, 'GRANT_SCOPE_EXCEEDED'));
       if (violation) return stopBefore(k, violation);
-      if (!await deps.store.stepTransition(e.executionId, k, ['SIMULATED'], 'POLICY_VERIFIED', {})) return outcome(PENDING_RETRY_MS);
+      if (!await deps.store.stepTransition(e.executionId, k, ['SIMULATED'], 'POLICY_VERIFIED', { expectedAttempt: sim.attempts })) return outcome(PENDING_RETRY_MS);
       let signed: Awaited<ReturnType<StepDriver['sign']>>;
       if (grant.expiresAt.getTime() - deps.now().getTime() < GRANT_EXPIRY_MARGIN_MS) return stopBefore(k, 'CREDENTIAL_EXPIRING');
       // The executor address may serve several grants (one KMS key): sign from the highest nonce any of them prepared on this chain.
       const paused = held();
       if (paused) return stopBefore(k, paused);
+      if (grant.mechanism === AUTOMATION_WALLET && !await stillAllowed(deps, e, grant.grantId)) return stopBefore(k, 'SUBMISSION_WITHHELD');
       // An automation wallet serves one grant after another: what an earlier one signed there may still land.
       const shared = grant.mechanism === 'EVM_ERC7710_METAMASK_V1_3' || grant.mechanism === AUTOMATION_WALLET ? await deps.store.sessionNextNonce(grant.chain, grant.sessionAddress) : null;
       const signingCtx: StepContext = shared !== null && (grant.evmNextNonce === null || shared > grant.evmNextNonce) ? { ...ctx, grant: { ...grant, evmNextNonce: shared } } : ctx;
@@ -415,10 +422,10 @@ async function run(deps: ExecutorDeps, start: ExecutionRecord, verified: Awaited
         if (transientSimulation(code)) { log('delegation.signing_retry', { step: k, code }); return outcome(PENDING_RETRY_MS); }
         return stopBefore(k, code);
       }
-      const prepared = await deps.store.prepareSubmission(e.executionId, k, bigintJson({ ...signed.submission, driver: driver.id }), { calls: signed.calls, nextNonce: signed.nextNonce },
+      const prepared = await deps.store.prepareSubmission(e.executionId, k, bigintJson({ ...signed.submission, driver: driver.id }), { attempt: sim.attempts, calls: signed.calls, nextNonce: signed.nextNonce },
         deps.now());
       // Another execution used these nonces first: nothing was persisted or sent, so the next pass signs again at fresh nonces.
-      if (!prepared.ok && prepared.code === 'SUBMISSION_NONCE_CONFLICT') return outcome(PENDING_RETRY_MS);
+      if (!prepared.ok && (prepared.code === 'SUBMISSION_NONCE_CONFLICT' || prepared.code === 'STEP_CHANGED')) return outcome(PENDING_RETRY_MS);
       if (!prepared.ok) return stopBefore(k, prepared.code);
       step = prepared.step;
       log('delegation.submission_prepared', { step: k });
@@ -469,7 +476,7 @@ async function run(deps: ExecutorDeps, start: ExecutionRecord, verified: Awaited
       const reconciliation = bigintJson({ status: r.status, spent: r.spent, received: r.received, evidence: r.evidence });
       if (r.status === 'REVERTED') {
         const code = r.code ?? 'SUBMISSION_REVERTED';
-        await deps.store.stepTransition(e.executionId, k, ['SUBMITTED', 'UNCERTAIN'], 'REVERTED', { reconciliation, code });
+        if (!await deps.store.stepTransition(e.executionId, k, ['SUBMITTED', 'UNCERTAIN'], 'REVERTED', { reconciliation, code })) return outcome(PENDING_RETRY_MS);
         return endReverted(k, code, r.spent);
       }
       const reconciled = await deps.store.stepTransition(e.executionId, k, ['SUBMITTED', 'UNCERTAIN'], 'RECONCILED', { reconciliation });
@@ -591,7 +598,7 @@ function recoveryContext(step: StepRecord, grant: GrantRecord, transport: ChainT
   return { grant, transport, now: deps.now, mainnet: deps.config.mainnetChains,
     binding: { stepIndex: step.stepIndex, credentialId: step.credentialId, grantId: step.grantId, mechanism: step.mechanism, chain: step.chain,
       walletAddress: grant.walletAddress, grantCommitment: step.grantCommitment, need },
-    step: { index: step.stepIndex, chain: step.chain, outputs: [{ chain: step.chain, address: output, decimals: 0, symbol: '' }], slippageBps: plan.slippageBps,
+    step: { index: step.stepIndex, chain: step.chain, actionTypes: [plan.actionType], outputs: [{ chain: step.chain, address: output, decimals: 0, symbol: '' }], slippageBps: plan.slippageBps,
       adapterId: plan.adapterId } as unknown as StepContext['step'] };
 }
 
@@ -600,7 +607,24 @@ function recoveryContext(step: StepRecord, grant: GrantRecord, transport: ChainT
  * reaching the last day answers no, whatever was signed before.
  */
 async function stillAllowed(deps: ExecutorDeps, e: ExecutionRecord, grantId: string): Promise<boolean> {
-  const [authorization, grant, rule, revision] = await Promise.all([deps.store.authorizationById(e.authorizationId), deps.store.grantById(grantId), e.ruleId ? deps.automations.ruleById(e.ruleId) : null, deps.store.revision(e.authorizationId, e.revision)]);
-  const passkey = revision?.passkeyId ? await deps.store.passkeyById(revision.passkeyId) : null;
-  return passkey !== null && !passkey.revokedAt && authorization?.state === 'ACTIVE' && authorization.activeRevision === e.revision && grant?.state === 'ACTIVE' && grant.expiresAt > deps.now() && rule?.state === 'ACTIVE';
+  const [grant, rule, revision] = await Promise.all([deps.store.grantById(grantId), e.ruleId ? deps.automations.ruleById(e.ruleId) : null, deps.store.revision(e.authorizationId, e.revision)]);
+  if (!deps.config.wallets?.open || !grant || !deps.config.wallets.chains.includes(grant.chain) || executionRefusal() || !rule || !e.occurrenceId || !revision?.manifest.automation) return false;
+  const occurrence = await deps.automations.occurrenceById(e.occurrenceId);
+  if (!occurrence || occurrence.state !== 'DELEGATED' || occurrence.observation?.ruleVersion !== rule.version || occurrence.expiresAt <= deps.now() ||
+    !sameArtifact(revision.manifest.automation, { ruleId: rule.ruleId, kind: rule.kind, definition: rule.definition })) return false;
+  if (rule.kind === 'PRICE_TRIGGER' && (!rule.definition.condition || deps.now().getTime() >= occurrence.dueAt.getTime() + PRICE_OCCURRENCE_MS ||
+    !await deps.priceHolds?.(rule.definition.condition).catch(() => false))) return false;
+  if (!revision.passkeyId || !e.reservedAt || !deps.walletAdapter || rule.binding?.workflowHash !== occurrence.workflowHash || occurrence.workflowHash !== revision.workflowHash) return false;
+  // Recovery may observe a receipt without authority. Sending even previously stored bytes needs the full signed chain again.
+  if (revision.manifestHash !== e.manifestHash || revision.manifest.timezone !== rule.timezone || rule.authorizationId !== e.authorizationId ||
+    occurrence.ruleId !== rule.ruleId || !revision.manifest.credentials.some(c => c.grantId === grantId)) return false;
+  const verified = await verifyAuthorityChain(deps, { owner: rule.owner, strategy: occurrence.strategy, workflowHash: occurrence.workflowHash }, revision, e.executionId);
+  if (!verified.ok) return false;
+  const [passkey, authorization, current, active] = await Promise.all([deps.store.passkey(grant.owner, revision.passkeyId),
+    deps.store.authorizationById(e.authorizationId), deps.automations.ruleById(rule.ruleId), deps.store.grantById(grantId)]);
+  const now = deps.now(), starts = periodStarts(revision.manifest, now.getTime()), count = revision.manifest.limits.maxExecutionsPerPeriod;
+  if (count && starts[count.period] > e.reservedAt.getTime() || revision.manifest.assets.some(a => a.budgets.some(b => starts[b.period] > e.reservedAt!.getTime()))) return false;
+  return passkey !== null && !passkey.revokedAt && authorization?.state === 'ACTIVE' && authorization.activeRevision === e.revision && active?.state === 'ACTIVE' &&
+    active.expiresAt > now && current?.state === 'ACTIVE' && current.version === rule.version && occurrence.expiresAt > now &&
+    (rule.kind !== 'PRICE_TRIGGER' || now.getTime() < occurrence.dueAt.getTime() + PRICE_OCCURRENCE_MS) && !executionRefusal();
 }

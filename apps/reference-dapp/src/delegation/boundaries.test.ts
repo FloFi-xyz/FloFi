@@ -169,7 +169,12 @@ describe('BUILD-AUTOMATION-002 configuration fails closed', () => {
     expect(readDelegationConfig(hosted)).toMatchObject({ enabled: false, reason: 'MAINNET_ONLY_PRODUCT' });
     const web = readDelegationConfig({ ...hosted, ...wallets }); expect(web).toMatchObject({ enabled: true, mode: 'PRODUCTION', signer: { kind: 'none' }, executor: false, mainnetChains: [], wallets: { chains: ['eip155:8453'], signerId: 'signer00000001' } });
     // The worker needs FloFi's key and no other signer, and the configuration only knows that it is there.
-    const worker = readDelegationConfig({ ...hosted, ...wallets, FLOFI_DELEGATED_EXECUTION: 'enabled', FLOFI_AUTOMATION_WALLET_KEY: key });
+    const combined = { ...hosted, ...wallets, FLOFI_DELEGATED_EXECUTION: 'enabled', FLOFI_AUTOMATION_WALLET_KEY: key };
+    expect(readDelegationConfig(combined)).toMatchObject({ enabled: false, reason: 'FLOFI_AUTOMATION_WALLET_KEY' });
+    const workerEnv = { ...combined, VERCEL: '', RAILWAY_ENVIRONMENT: 'production' };
+    expect(readDelegationConfig(workerEnv)).toMatchObject({ enabled: false, reason: 'FLOFI_AUTOMATION_WALLET_KEY' });
+    const worker = readDelegationConfig(workerEnv, 'worker');
+    expect(readDelegationConfig({ ...hosted, ...wallets, FLOFI_AUTOMATION_WALLETS: 'closing' })).toMatchObject({ enabled: true, wallets: { open: false } });
     expect(worker).toMatchObject({ enabled: true, executor: true }); for (const value of [wallets.PRIVY_APP_SECRET, key]) expect(JSON.stringify([web, worker])).not.toContain(value);
     for (const [extra, reason] of [[{ FLOFI_AUTOMATION_WALLETS: 'yes' }, 'FLOFI_AUTOMATION_WALLETS'], [{ FLOFI_AUTOMATION_WALLET_CHAINS: '' }, 'FLOFI_AUTOMATION_WALLET_CHAINS'], [{ FLOFI_AUTOMATION_WALLET_CHAINS: 'eip155:10' }, 'FLOFI_AUTOMATION_WALLET_CHAINS'],
       [{ FLOFI_AUTOMATION_WALLET_CHAINS: 'eip155:8453,eip155:8453' }, 'FLOFI_AUTOMATION_WALLET_CHAINS'], [{ FLOFI_AUTOMATION_WALLET_CHAINS: 'eip155:8453,eip155:1' }, 'FLOFI_DELEGATION_RPC_1'], [{ FLOFI_AUTOMATION_WALLET_SIGNER_ID: 'x y' }, 'FLOFI_AUTOMATION_WALLET_SIGNER_ID'],

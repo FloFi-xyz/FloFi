@@ -73,6 +73,9 @@ export async function automationWalletComplete(owner: WorkflowOwner, grantId: st
 export async function automationWalletCreate(owner: WorkflowOwner, input: unknown): Promise<Result<CreatedView>> {
   return delegationOperation('automationWalletCreate', [input], owner);
 }
+export async function automationWalletResume(owner: WorkflowOwner, authorizationId: string, version: number): Promise<Result<void>> {
+  return delegationOperation('automationWalletResume', [authorizationId, version], owner);
+}
 export async function automationWalletRevoke(owner: WorkflowOwner, authorizationId: string): Promise<Result<GrantView>> {
   return delegationOperation('automationWalletRevoke', [authorizationId], owner);
 }

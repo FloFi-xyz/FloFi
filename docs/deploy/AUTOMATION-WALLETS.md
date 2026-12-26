@@ -9,7 +9,7 @@ Nothing here is done by a build, a PR or CI. Until every step is done, the optio
    cannot be undone, so read Privy's migration notes first if it is not there yet.
 2. Apply migration `0051_automation_wallets` with `admin-cli automation-wallets-migrate` ([SCHEMA-COMPATIBILITY.md](SCHEMA-COMPATIBILITY.md) §0051), and
    the database privileges policy that goes with it.
-3. Legal and terms review for unattended execution, as for any mainnet automation.
+3. Obtain the owner's approval for the privacy notice and retention terms covering unattended execution and Privy policies before activation.
 
 ## 2. FloFi's authorization key
 
@@ -20,6 +20,8 @@ In Privy's dashboard create one **authorization key** for this app. Privy shows 
 - Use a separate Privy app, key and id for every environment.
 
 ## 3. Variables
+
+Keep [Automations](AUTOMATIONS.md) configured and enabled on each runtime, including during shutdown. The owner operations require its configuration and the original tenant, database and RPCs. The local harness requires both the chain and Privy emulators on loopback.
 
 | Variable | Web | API | Worker |
 | --- | --- | --- | --- |
@@ -55,15 +57,16 @@ Record the date, the network and the transaction hashes in the build record. Unt
 ## 5. Stopping
 
 - One automation: its owner pauses or revokes it. A run already signed is not sent once the pause or the revocation is stored.
-- Everything, now: unset `FLOFI_DELEGATED_EXECUTION` on the worker, or use the deployment's execution pause, which also holds returns of funds.
+- To shut down, set `FLOFI_AUTOMATION_WALLETS=closing` across the deployment, starting with the worker. Keep the remaining configuration. New grants, signatures, resumes and automatic broadcasts stop. Reconciliation, balance reads, revocation and owner-signed returns remain available. Let owners revoke and recover before removing any configuration. The emergency execution pause also holds broadcasts.
+- Before deleting an account, return funds and finish revoking with Privy. Account deletion stops local authority and requests removal in the same transaction. It cannot remove a signer at Privy, recover funds, or undo a broadcast.
 - FloFi's key leaked: delete the authorization key in Privy. That removes its access from every wallet at once. Then create a new one; people have to
   authorize their automations again.
 
-People always keep their automation wallet: it is in their Privy account, and they can take its funds back in FloFi, also after revoking.
+While the account is accessible, the owner can return funds after revocation until the wallet is reused. Return the token first and then ETH. Confirm the network fee, especially when replacing a pending transaction.
 
 ## 6. Limits of it
 
 - What can be automatic is in `src/delegation/automation-wallet.ts`; the reasons people read are in `src/domain/automatic-mode.ts`.
-- Notices go to the linked Telegram chat with the automation's name and the result, never an amount, an address or a balance. Nothing can be approved,
+- Notices go to the linked Telegram chat with the result only, never an amount, an address or a balance. Nothing can be approved,
   renewed, resumed or widened from Telegram, MCP or the chat.
 - If a token pauses transfers or blacklists the wallet, the simulation fails, nothing is sent and the owner is told.

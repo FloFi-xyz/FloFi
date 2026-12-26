@@ -113,10 +113,10 @@ export function notificationReply(language: Language, rule: RuleRecord, occurren
   } else lines[0] += pt ? ' chegou ao horário agendado.' : ' is due.';
   return { text: [...lines, ...ending].join('\n'), format: { title } };
 }
-/** ADR-0012: how an automatic run ended. Its name and the result: no amount, address or balance, which its owner reads in FloFi. The link opens FloFi and approves nothing. */
-export function automaticReply(language: Language, rule: RuleRecord, result: AutomaticResult, code: string | null): Alert {
-  const [what, ...rest] = automaticResultText(result, code, language), name = shorten(rule.name);
-  return message(`${language === 'PT' ? `Automação do FloFi “${name}”` : `FloFi automation “${name}”`} ${what}`, rest);
+/** ADR-0012: how an automatic run ended. Only the result: no amount, address or balance, which its owner reads in FloFi. The link opens FloFi and approves nothing. */
+export function automaticReply(language: Language, result: AutomaticResult, code: string | null): Alert {
+  const [what, ...rest] = automaticResultText(result, code, language);
+  return message(`${language === 'PT' ? 'Uma automação do FloFi' : 'A FloFi automation'} ${what}`, rest);
 }
 export const notificationLinkLabel = (language: Language) => language === 'PT' ? 'Abrir no FloFi' : 'Open in FloFi';
 

@@ -149,7 +149,8 @@ export function createEvmDouble(chainId: number, clock: () => number = () => Mat
       // First supply of a reserve with an LTV enables it as collateral (Aave's automatic use as collateral).
       if ((supplied.get(k) ?? 0n) === 0n && r.ltvBps > 0n) collateralOn.add(k);
       supplied.set(k, (supplied.get(k) ?? 0n) + amount);
-      return [{ address: r.asset, topics: [TRANSFER, topic(account), topic(r.aToken)], data: word(amount) },
+      return [{ address: aave.pool, topics: [D.keccakHex('Supply(address,address,address,uint256,uint16)'), topic(r.asset), topic(onBehalfOf), word(0n)], data: topic(account) + word(amount).slice(2) },
+        { address: r.asset, topics: [TRANSFER, topic(account), topic(r.aToken)], data: word(amount) },
         { address: r.aToken, topics: [TRANSFER, topic('0x' + '0'.repeat(40)), topic(lower(onBehalfOf))], data: word(amount) }];
     }
     if (aave && target === aave.pool && method === D.AAVE_V3_BORROW_METHOD) {
@@ -350,6 +351,11 @@ export function createEvmDouble(chainId: number, clock: () => number = () => Mat
         if (tokens().includes(to) && (selector === D.ERC20_TRANSFER_METHOD || selector === D.APPROVE_METHOD)) {
           const state = snapshotState();
           try { execute(lower((p[0] as { from?: string }).from ?? ZERO), { target: to, value: 0n, data: call.data }); return word(1n); } finally { restoreState(state); }
+        }
+        if (to === aave?.pool && selector === D.AAVE_V3_SUPPLY_METHOD) {
+          const state = snapshotState();
+          try { execute(lower((p[0] as { from?: string }).from ?? ZERO), { target: to, value: 0n, data: call.data }); return '0x'; }
+          finally { restoreState(state); }
         }
         // An Aave variable-debt token's balance is the account's debt; an aToken's is its supplied position.
         const debtReserve = aave?.reserves.find(r => r.variableDebtToken === to), aReserve = aave?.reserves.find(r => r.aToken === to);

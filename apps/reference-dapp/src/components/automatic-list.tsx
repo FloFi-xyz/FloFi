@@ -7,7 +7,7 @@
  * "Revocation requested" and "revoked" are two things here: FloFi stops at the first, and only the wallet service's own answer makes the second.
  */
 import { useEffect, useState } from 'react';
-import { authorizationReview, automationWalletRevoke, delegationOverview } from '../app/delegation-action';
+import { authorizationReview, automationWalletResume, automationWalletRevoke, delegationOverview } from '../app/delegation-action';
 import { changeAutomationState } from '../app/automation-action';
 import { formatWhen } from '../automations/explain';
 import type { AuthorizationView, DelegationOverviewView, ExecutionView, ReviewView } from '../delegation/views';
@@ -47,12 +47,13 @@ function AutomaticCard({ a, executions, owner, busy, run, onReview }: { a: Autho
       {a.budget.flatMap(b => b.periods.map(p => <div key={`${b.asset}-${p.period}`}><dt>{t('Left of the budget')}</dt><dd>{t('{0} of {1} {2} this {3}', p.remaining, p.limit, b.symbol, t(PERIOD[p.period] ?? p.period))}</dd></div>))}
       <div><dt>{t('Next evaluation')}</dt><dd>{live && rule?.state === 'ACTIVE' && rule.nextEvaluationAt ? formatWhen(rule.nextEvaluationAt, rule.timezone, language === 'PT' ? 'PT' : 'EN') : '—'}</dd></div>
     </dl>
-    {a.state !== 'PENDING_SIGNATURE' && <AutomationWalletFunds owner={owner} grantId={wallet.grantId} settled={settled}/>}
+    {a.state !== 'PENDING_SIGNATURE' && <AutomationWalletFunds owner={owner} live={live} grantId={wallet.grantId} settled={settled}/>}
+    {executions.some(e => e.state === 'UNCERTAIN') && <p role="status">{t('Pause first. For an unfinished deposit, return the token, then ETH. A transaction already sent may still settle.')}</p>}
     {at.state === 'REVOCATION_REQUESTED' && <p role="status">{t('FloFi already stopped. The permission is still on the wallet until you take it off.')}</p>}
     <div className="automation-row-actions">
       {a.state === 'PENDING_SIGNATURE' && <button type="button" className="workspace-action primary-action" disabled={busy} onClick={() => void run(async () => { const r = await authorizationReview(owner, a.authorizationId); if (r.ok) onReview(r.value); return r; })}>{t('Review and sign')}</button>}
       {live && rule?.state === 'ACTIVE' && <button type="button" className="workspace-action" disabled={busy} onClick={() => void run(() => changeAutomationState(owner, a.ruleId, rule.version, 'PAUSE'), 'Automation paused.')}>{t('Pause')}</button>}
-      {live && rule?.state === 'PAUSED' && <button type="button" className="workspace-action" disabled={busy} onClick={() => void run(() => changeAutomationState(owner, a.ruleId, rule.version, 'RESUME'), 'Automation resumed.')}>{t('Resume')}</button>}
+      {live && rule?.state === 'PAUSED' && <button type="button" className="workspace-action" disabled={busy} onClick={() => void run(() => automationWalletResume(owner, a.authorizationId, rule.version), 'Automation resumed.')}>{t('Resume')}</button>}
       {at.state === 'REVOCATION_REQUESTED' ? <button type="button" className="workspace-action primary-action" disabled={busy} onClick={() => void run(() => release(wallet.state), 'Revoked. FloFi can no longer sign with this wallet.')}>{t('Finish revoking')}</button>
         : a.state !== 'REVOKED' && <button type="button" className="workspace-action workspace-action-danger" disabled={busy} onClick={() => void revoke()}>{t('Revoke authorization')}</button>}
     </div>

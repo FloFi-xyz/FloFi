@@ -12,6 +12,11 @@ import { executeOccurrence, executeWorkflowRun, type ExecutorDeps } from './exec
 import { DELEGATION_EXECUTE_RUN_KIND, WORKFLOW_RUN_ID } from './run-source.ts';
 import { DELEGATION_WORK_KINDS, signerProvider, signerUser, transportFor, walletAdapterOf, type DelegationRuntime } from './runtime.ts';
 import { privyConfig } from '../accounts/privy-server.ts';
+import { deploymentPriceSource } from '../automations/config.ts';
+import { marketSourcesOf, tokenObservationFresh } from '../automations/market-source.ts';
+import { observationFresh } from '../automations/price-source.ts';
+import { conditionMet, conditionScale, marketTokenKey } from '../automations/trigger.ts';
+import { parseScaled } from '../automations/decimal.ts';
 import { AUTOMATION_WALLET } from './automation-wallet.ts';
 import { privyWalletSigner, type AutomationWalletSigner } from './privy-wallet-signer.ts';
 
@@ -31,7 +36,17 @@ export function executorDeps(rt: DelegationRuntime, log: ExecutorDeps['log']): E
   const walletSigner = walletSignerOf(rt), walletAdapter = walletAdapterOf(rt.config, rt.seams);
   if (!provider && !(walletSigner && walletAdapter)) return { code: 'DELEGATED_SIGNER_UNAVAILABLE' };
   const runs = createPgWorkflowRunStore(rt.host.db, rt.host.tenantId);
-  return { store: rt.store, automations: createPgAutomationStore(rt.host.db, rt.host.tenantId), config: rt.config, signer: provider ? signerUser(provider) : { signEvmDigest: noSessionSigner, signSolanaMessage: noSessionSigner }, now: rt.now, walletSigner, walletAdapter,
+  const market = marketSourcesOf(process.env, deploymentPriceSource(process.env));
+  return { async priceHolds(condition) {
+    const now = rt.now();
+    const result = condition.asset === 'TOKEN' ? (await market.tokens?.observe([condition.token], now))?.get(marketTokenKey(condition.token))
+      : await market.price?.observe(condition.asset, now);
+    if (!result?.ok) return false;
+    const o = result.observation, price = parseScaled(o.priceUsd, conditionScale(condition));
+    return price !== null && price > 0n && conditionMet(condition, price) && (o.asset === 'TOKEN'
+      ? condition.asset === 'TOKEN' && marketTokenKey(o.token) === marketTokenKey(condition.token) && tokenObservationFresh(o, rt.now(), market.tokens?.maxAgeMs ?? 0)
+      : o.asset === condition.asset && observationFresh(o, rt.now(), market.price?.maxAgeMs ?? 0));
+  }, store: rt.store, automations: createPgAutomationStore(rt.host.db, rt.host.tenantId), config: rt.config, signer: provider ? signerUser(provider) : { signEvmDigest: noSessionSigner, signSolanaMessage: noSessionSigner }, now: rt.now, walletSigner, walletAdapter,
     transport: (chain, mechanism) => transportFor(rt.config, chain, mechanism === AUTOMATION_WALLET && walletSigner ? 'automation-wallet' : 'executor', rt.seams), newId: prefix => typedId(prefix), log, workflowRuns: { byId: runs.byId } };
 }
 

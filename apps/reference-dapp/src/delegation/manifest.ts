@@ -24,6 +24,7 @@ export type DelegatedAuthorizationManifest = {
   readonly type: 'flofi.delegated-authorization-manifest'; readonly version: 1;
   readonly owner: string; readonly authorizationId: string; readonly revision: number; readonly createdAt: string;
   readonly validFrom: string; readonly expiresAt: string; readonly timezone: string;
+  readonly automation?: Pick<import('../automations/store.ts').RuleRecord, 'ruleId' | 'kind' | 'definition'>;
   readonly workflow: { readonly mode: 'EXACT'; readonly workflowHash: string; readonly engineVersion: string; readonly stepCount: number };
   readonly chains: readonly string[]; readonly actions: readonly string[];
   readonly protocols: readonly { readonly chain: string; readonly adapterId: string; readonly targets: readonly string[] }[];

@@ -1,12 +1,11 @@
 # FloFi Automations — operator guide (BUILD-AUTOMATION-001)
 
-Automations are **automated evaluation and owner-confirmed execution** (`CONFIRM_EACH_TIME`). FloFi evaluates the schedules and
+The default mode is **automated evaluation and owner-confirmed execution** (`CONFIRM_EACH_TIME`). FloFi evaluates the schedules and
 deterministic price conditions an owner configures; when one holds, it records one occurrence and asks the owner. The owner then uses
 FloFi's existing path: `/approve` → wallet proof → re-composed strategy (same workflow hash) → fresh simulation → Strategy Manifest
 Review → explicit approval → the owner's own wallet signature → execution → reconciliation → evidence.
 
-Nothing here trades automatically. No component holds a key, signs, submits or approves: the scheduler, the price source and every
-notification carry zero financial authority. See [the plan](../builds/BUILD-AUTOMATION-001-PLAN.md) and
+The scheduler, price source and notifications carry no signing authority. Section 8 covers the optional automation wallet. Only its executor may request a signature under the policy the owner granted. See [the plan](../builds/BUILD-AUTOMATION-001-PLAN.md) and
 [the report](../builds/BUILD-AUTOMATION-001-REPORT.md).
 
 ## 1. What runs where
@@ -236,7 +235,7 @@ proposal, and never from one to the other. The owner is told how it ended. A rul
   to be active still.
 - **Edit, rebind, replace** are refused (`DELEGATED_REAUTHORIZATION_REQUIRED`): another amount, payee, fee or last day is another authorization.
 - **Uncertain**: a signed run without a confirmed result holds the next ones (`PREVIOUS_EXECUTION_UNSETTLED`). Nothing is signed again for it. If the network dropped it,
-  the owner's next transaction from that wallet (a return of funds) settles it as not executed.
+  the owner can replace it by returning funds from that wallet. For a partially completed Aave deposit, return the token first and then ETH. A finalized nonce and a second receipt check establish replacement. A replaced action did not execute. An earlier approval or a replacement can still have cost gas.
 
 ### The first mechanism (BUILD-AUTOMATION-002) — retired
 

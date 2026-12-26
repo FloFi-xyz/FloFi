@@ -15,7 +15,7 @@ type Env = Readonly<Record<string, string | undefined>>;
 export type DelegationWorkerParts = { readonly handlers: Readonly<Record<string, WorkHandler>>; readonly sweep: () => Promise<unknown> };
 export function delegationWorkerParts(env: Env, db: Database, tenantId: string, logger: Logger, seams: DelegationSeams = {}):
   DelegationWorkerParts | { readonly disabled: string; readonly reason: string | null } {
-  const config = readDelegationConfig(env);
+  const config = readDelegationConfig(env, 'worker');
   if (!config.enabled) return { disabled: config.code, reason: 'reason' in config ? config.reason ?? null : null };
   if (config.tenantId !== tenantId) return { disabled: 'DELEGATION_TENANT_MISMATCH', reason: null };
   const rt = delegationRuntime(config, { db, tenantId }, seams);

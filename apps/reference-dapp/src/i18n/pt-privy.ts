@@ -38,6 +38,8 @@ export const portuguesePrivy: Readonly<Record<string, string>> = {
   'Your browser blocked the wallet window. Allow pop-ups for FloFi, then try again.': 'O navegador bloqueou a janela da carteira. Permita pop-ups para a FloFi e tente novamente.',
   'Managed by Privy': 'Gerenciada pela Privy',
   'Signs with your FloFi wallet (Privy), after you review the transaction in FloFi.': 'Assina com sua carteira FloFi (Privy), depois que você revisa a transação no FloFi.',
+  'Return funds and revoke automation wallets first. Deleting stops future runs but cannot reverse transactions already sent or remove the signer at Privy.':
+    'Primeiro, devolva os fundos e revogue as permissões das carteiras de automação. A exclusão interrompe novas execuções, mas não desfaz transações já enviadas nem remove o signatário na Privy.',
   'Wallets created or imported in FloFi are not deleted: they stay with their provider and their funds are unchanged. Export them first if you want to keep using them elsewhere.':
     'As carteiras criadas ou importadas no FloFi não são apagadas: continuam no provedor e os fundos não mudam. Exporte-as antes se quiser continuar a usá-las em outro lugar.',
   'Authorize opens your FloFi wallet, where you confirm the exact transaction.': 'Autorizar abre sua carteira FloFi, onde você confirma a transação exata.',

@@ -5,15 +5,16 @@
  */
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { certifiedForwardHistory, createPostgresWorkQueue, createWorker, forwardMigrationSqlUrl, loadMigrations, migrate, type Database, type Logger } from '@defi-workflow-engine/cloud-runtime';
-import { AAVE_V3_LENDING_PROFILES } from '@defi-workflow-engine/action-registry';
+import { AAVE_V3_LENDING_PROFILES, AAVE_V3_POOL_UPGRADES } from '@defi-workflow-engine/action-registry';
 import { erc7710 } from '@defi-workflow-engine/reference-compiler';
 import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
 import { automationLogger } from '../automations/log.ts';
 import { evaluateRule } from '../automations/evaluator.ts';
 import { NO_LIMITS } from '../automations/limits.ts';
 import { createPgAutomationStore } from '../automations/pg-store.ts';
+import { createAccountStore } from '../accounts/account-store.ts';
 import type { PriceSource } from '../automations/price-source.ts';
 import { fromB64url } from '../passkeys/webauthn.ts';
 import { createTestAuthenticator } from '../passkeys/passkey.test-harness.ts';
@@ -32,6 +33,7 @@ import { delegationRuntime, transportFor, walletAdapterOf } from './runtime.ts';
 import { createDelegationService } from './service.ts';
 
 const D = erc7710, BASE = 'eip155:8453', ORIGIN = 'http://localhost:3999', PAYEE = '0x' + 'c0'.repeat(20), tenantId = 'default', silent = { debug: () => undefined, info: () => undefined, warn: () => undefined, error: () => undefined, child: () => silent } as unknown as Logger;
+const PIN = AAVE_V3_POOL_UPGRADES.find(p => p.chain === BASE)!;
 const USDC = AAVE_V3_LENDING_PROFILES.find(p => p.chain === BASE && p.symbol === 'USDC')!, WETH = AAVE_V3_LENDING_PROFILES.find(p => p.chain === BASE && p.symbol === 'WETH')!;
 const usdc = (n: number) => BigInt(n) * 1_000_000n, eth = 10n ** 18n;
 let t: TestDatabase;
@@ -43,7 +45,7 @@ beforeEach(async () => {
 afterEach(async () => { await t.drop(); });
 
 /** What a node answers about a registered Aave reserve that is open, uncapped enough and as the registry pins it. */
-function reserveReads(profile: typeof USDC, control: { frozen: boolean }) {
+function reserveReads(profile: typeof USDC, control: { frozen: boolean; treasury: bigint }) {
   const sel = D.selectorOf, w = (v: bigint | string) => '0x' + (typeof v === 'string' ? v.slice(2).toLowerCase() : v.toString(16)).padStart(64, '0'), p = profile as typeof profile & Record<string, unknown>;
   return (to: string, data: string): string | undefined => {
     const s = data.slice(0, 10), at = to.toLowerCase();
@@ -51,12 +53,12 @@ function reserveReads(profile: typeof USDC, control: { frozen: boolean }) {
     if (at === profile.aToken.toLowerCase()) return s === sel('UNDERLYING_ASSET_ADDRESS()') ? w(profile.asset) : s === sel('POOL()') ? w(profile.pool) : s === sel('scaledTotalSupply()') || s === sel('totalSupply()') || s === sel('scaledBalanceOf(address)') ? w(0n) : undefined;
     if (at !== profile.pool.toLowerCase()) return undefined;
     if (s === sel('ADDRESSES_PROVIDER()')) return w(profile.provider);
-    if (s === sel('POOL_REVISION()')) return w(BigInt(Number(p.poolRevision ?? 0)));
+    if (s === sel('POOL_REVISION()')) return w(BigInt(Number(p.poolRevision ?? PIN.revision)));
     if (s === sel('getReserveNormalizedIncome(address)')) return w(10n ** 27n);
     if (s !== sel('getReserveData(address)')) return undefined;
     const words = Array.from({ length: 15 }, () => 0n);
     words[0] = 7500n | 7800n << 16n | 10500n << 32n | BigInt(profile.decimals) << 48n | 1n << 56n | (control.frozen ? 1n << 57n : 0n) | 1n << 58n | 1_000_000n << 116n;
-    words[7] = BigInt(profile.reserveId); words[8] = BigInt(profile.aToken);
+    words[12] = control.treasury; words[7] = BigInt(profile.reserveId); words[8] = BigInt(profile.aToken);
     return '0x' + words.map(v => v.toString(16).padStart(64, '0')).join('');
   };
 }
@@ -64,22 +66,24 @@ function reserveReads(profile: typeof USDC, control: { frozen: boolean }) {
 async function setup(options: { readonly chains?: readonly string[] } = {}) {
   let clock = new Date('2026-11-02T08:00:00Z');
   const now = () => clock, db: Database = t.db, seconds = () => Math.floor(clock.getTime() / 1000), privy = privyDouble(seconds), lines: string[] = [], log = (event: string, fields: Readonly<Record<string, unknown>>) => { lines.push(JSON.stringify({ event, ...fields })); };
-  const config: DelegationConfig = { enabled: true, tenantId, mode: 'PRODUCTION', harnessUrl: null, rpc: { [BASE]: 'https://rpc.example' }, passkeyOrigin: ORIGIN, mainnetChains: [], wallets: { chains: options.chains ?? [BASE], signerId: privy.signerId }, signer: { kind: 'none' }, executor: true, hosted: false };
+  const accounts = createAccountStore(db, tenantId);
+  const account = await accounts.signInPrivy({ privyUser: 'did:privy:person01', identities: [], method: 'google' });
+  const config: DelegationConfig = { enabled: true, tenantId, mode: 'PRODUCTION', harnessUrl: null, rpc: { [BASE]: 'https://rpc.example' }, passkeyOrigin: ORIGIN, mainnetChains: [], wallets: { open: true, chains: options.chains ?? [BASE], signerId: privy.signerId }, signer: { kind: 'none' }, executor: true, hosted: false };
   const profile = { router: '0x2626664c2603336e57b271c5c0b26f421741e481', quoter: '0x3d4e44eb1374240ce5f1b871ab261cd16335b76a', usdc: USDC.asset, weth: WETH.asset };
   const evm = createEvmDouble(8453, seconds, { profile, aave: { pool: USDC.pool, reserves: [{ asset: USDC.asset, aToken: USDC.aToken, variableDebtToken: USDC.variableDebtToken, decimals: 6, price: 100_000_000n, ltvBps: 7500n, liquidationThresholdBps: 7800n }] } });
-  const reserve = { frozen: false }, reads = reserveReads(USDC, reserve), hook: { rpc: null | ((method: string, params: readonly unknown[]) => Promise<unknown> | undefined) } = { rpc: null }, impl = (USDC as unknown as Record<string, string>);
+  const reserve = { frozen: false, treasury: 0n }, reads = reserveReads(USDC, reserve), hook: { rpc: null | ((method: string, params: readonly unknown[]) => Promise<unknown> | undefined) } = { rpc: null }, impl = (USDC as unknown as Record<string, string>);
   const rpc = async (method: string, params: readonly unknown[]): Promise<unknown> => {
     const own = hook.rpc?.(method, params);
     if (own !== undefined) return own;
     const call = params[0] as { to: string; data: string };
     if (method === 'eth_call') { const answer = reads(call.to, call.data); if (answer !== undefined) return answer; }
-    if (method === 'eth_getStorageAt') return '0x' + String(impl.poolImplementation ?? impl.pinnedImplementation ?? '0x0').slice(2).toLowerCase().padStart(64, '0');
-    if (method === 'eth_getCode' && [USDC.pool, USDC.provider, USDC.aToken, impl.oracle, impl.poolImplementation, impl.pinnedImplementation].some(a => a?.toLowerCase() === String(params[0]).toLowerCase())) return '0x6080';
+    if (method === 'eth_getStorageAt') return '0x' + String(impl.poolImplementation ?? impl.pinnedImplementation ?? PIN.to).slice(2).toLowerCase().padStart(64, '0');
+    if (method === 'eth_getCode' && [USDC.pool, USDC.provider, USDC.aToken, impl.oracle, impl.poolImplementation, impl.pinnedImplementation, PIN.to].some(a => a?.toLowerCase() === String(params[0]).toLowerCase())) return '0x6080';
     return evm.rpc(method, params);
   };
   const seams = { rpc: (chain: string) => chain === BASE ? rpc : null, walletAdmin: privyWalletAdmin(privy.app, privy.transport), walletSigner: privyWalletSigner(privy.app, () => privy.authorizationKey, privy.transport), now };
   const rt = delegationRuntime(config, { db, tenantId }, seams), automations = createPgAutomationStore(db, tenantId);
-  const service = createDelegationService({ config, db, store: rt.store, automations, signer: null, walletAdapter: walletAdapterOf(config, seams), transport: (chain, purpose) => transportFor(config, chain, purpose, seams), now, newId: typedId, log });
+  const service = createDelegationService({ config, observable: asset => asset === 'ETH', accountId: account.accountId, db, store: rt.store, automations, signer: null, walletAdapter: walletAdapterOf(config, seams), transport: (chain, purpose) => transportFor(config, chain, purpose, seams), now, newId: typedId, log });
   const deps = executorDeps(rt, log) as ExecutorDeps;
   expect(deps).not.toHaveProperty('code');
   const main = await evmWallet(), owner = { namespace: 'eip155' as const, address: main.address }, passkey = createTestAuthenticator({ credentialId: randomBytes(32) }), prices: PriceSource = { id: 'fixture', maxAgeMs: 3_600_000, assets: ['ETH'], observe: async () => ({ ok: false, code: 'PRICE_SOURCE_OFF' }) };
@@ -91,7 +95,7 @@ async function setup(options: { readonly chains?: readonly string[] } = {}) {
   /** Everything the owner does, once: the wallet, the statement, the key, the limits. */
   async function enroll(src: unknown = source(), given?: DoubleWallet) {
     const wallet = given ?? await privy.createWallet();
-    const g = await service.wallets.prepare(owner, { source: src, walletAddress: wallet.address, passkeyId }), e = g.enrollment as { digest: string; policyId: string }, signature = await signDigestAs(wallet.key, e.digest);
+    const g = await service.wallets.prepare(owner, { accessToken: privy.accessToken(), source: src, walletAddress: wallet.address, passkeyId }), e = g.enrollment as { digest: string; policyId: string }, signature = await signDigestAs(wallet.key, e.digest);
     await expect(service.wallets.complete(owner, g.grantId, { signature })).rejects.toThrow('AUTOMATION_SIGNER_NOT_ADDED');
     privy.addSigner(wallet.address, e.policyId);
     return { grant: await service.wallets.complete(owner, g.grantId, { signature }), wallet, policyId: e.policyId };
@@ -115,6 +119,19 @@ const send = (patch: Record<string, unknown> = {}) => ({ kind: 'PLAN', strategy:
 const deposit = (amount = '25') => ({ kind: 'SUPPLY', protocol: 'AAVE_V3', network: 'base', asset: 'USDC', amount });
 
 describe('one authorization, then payments that need no signature', { timeout: 60_000 }, () => {
+  it('stops a queued run when its Privy account is deleted and leaves provider removal unconfirmed', async () => {
+    const s = await setup(), a = await s.authorize(), accounts = createAccountStore(t.db, tenantId);
+    s.fund(a.wallet.address);
+    await s.trigger(a.ruleId);
+    const account = await accounts.signInPrivy({ privyUser: 'did:privy:person01', identities: [], method: 'google' });
+    await accounts.deleteAccount(account.accountId);
+    expect((await s.automations.getRule(s.owner, a.ruleId))?.state).toBe('PAUSED');
+    expect((await s.rt.store.authorization(s.owner, a.authorizationId))?.state).toBe('REVOKED');
+    expect((await s.rt.store.grants(s.owner))[0]?.state).toBe('REVOCATION_REQUESTED');
+    await s.drain('w', 2);
+    expect(s.privy.control.signatures).toBe(0);
+    expect(s.evm.control.balance('USDC', PAYEE)).toBe(0n);
+  });
   it('pays each due occurrence from the automation wallet, which pays its own fee, and the owner signs nothing more', async () => {
     const s = await setup(), a = await s.authorize();
     s.fund(a.wallet.address);
@@ -181,6 +198,22 @@ describe('what the permission allows, checked by the policy itself', { timeout: 
 });
 
 describe('limits', { timeout: 60_000 }, () => {
+  it('checks a price trigger again at signing and withholds it when the live price cannot confirm it', async () => {
+    const s = await setup(), src = s.source();
+    const price = (asset: string) => ({ ...src, automation: { version: 1, name: 'Rent', kind: 'PRICE_TRIGGER', timezone: 'UTC', action: send(), limits: NO_LIMITS, expiresAt: null,
+      condition: { type: 'PRICE_BELOW', asset, threshold: '3000', checkEveryMinutes: 15 } } });
+    expect((await s.service.wallets.preview(s.owner, price('BTC'))).problem).toBe('PRICE_ASSET_NOT_OBSERVABLE');
+    const a = await s.authorize(price('ETH')); s.fund(a.wallet.address);
+    let priceUsd = '3100';
+    Object.assign(s.evaluator.price, { observe: async (asset, now) => ({ ok: true, observation: { asset, priceUsd, observedAt: now.toISOString(), receivedAt: now.toISOString(), source: 'FIXTURE', evidence: 'MOCKED', provenance: {} } }) } satisfies Pick<PriceSource, 'observe'>);
+    await s.trigger(a.ruleId); priceUsd = '2900'; await s.trigger(a.ruleId);
+    let checked = 0;
+    Object.assign(s.deps, { priceHolds: async () => { checked++; return false; } });
+    await s.drain();
+    expect(checked).toBeGreaterThan(0);
+    expect((await s.history())[0]).toMatchObject({ state: 'BLOCKED', code: 'SUBMISSION_WITHHELD' });
+    expect(s.privy.control.signatures).toBe(0);
+  });
   it('stops at the period budget and at the number of payments, and says which', async () => {
     const s = await setup(), a = await s.authorize(s.source(send(), { budget: { amount: '30', period: 'MONTH' } })); s.fund(a.wallet.address);
     await s.trigger(a.ruleId); await s.drain('w', 2); await s.trigger(a.ruleId); await s.drain();
@@ -207,6 +240,64 @@ describe('limits', { timeout: 60_000 }, () => {
 });
 
 describe('never twice', { timeout: 60_000 }, () => {
+  it('does not release the budget on inconsistent or incomplete RPC evidence', async () => {
+    const s = await setup(), a = await s.authorize(); s.fund(a.wallet.address);
+    let lookups = 0;
+    s.hook.rpc = (method, params) => method === 'eth_getTransactionReceipt' && ++lookups === 2 ? Promise.resolve(null)
+      : method === 'eth_getTransactionReceipt' && lookups > 2 ? Promise.resolve({ status: '0x1' })
+      : method === 'eth_getTransactionCount' && params[1] === 'finalized' ? Promise.resolve('0x1') : undefined;
+    await s.trigger(a.ruleId); await s.drain('w', 3);
+    expect(s.evm.control.balance('USDC', PAYEE)).toBe(usdc(25));
+    expect((await s.executions(a.authorizationId)).budget[0]!.periods[0]).toMatchObject({ reserved: '25', spent: '0' });
+    s.hook.rpc = null; await s.drain('w', 2);
+    expect((await s.history())[0]?.state).toBe('SETTLED');
+    expect(s.privy.control.signatures).toBe(1);
+  });
+  it('requires the successful approval before supply and keeps an incomplete deposit reserved', async () => {
+    const s = await setup(), a = await s.authorize(s.source(deposit())); s.fund(a.wallet.address);
+    let sends = 0;
+    s.hook.rpc = method => {
+      if (method === 'eth_sendRawTransaction') sends++;
+      if (method === 'eth_getTransactionReceipt' && sends === 1) return Promise.resolve(null);
+      return undefined;
+    };
+    await s.trigger(a.ruleId); await s.drain('w', 2);
+    expect(sends).toBe(1);
+    expect((await s.executions(a.authorizationId)).budget[0]!.periods[0]?.reserved).toBe('25');
+    s.hook.rpc = null; await s.drain('w', 3);
+    expect((await s.history())[0]?.state).toBe('SETTLED');
+    expect(s.privy.control.signatures).toBe(2);
+  });
+  it('refuses an unpinned pool and a cap exceeded by accrued treasury before signing any approval', async () => {
+    const s = await setup(), a = await s.authorize(s.source(deposit())); s.fund(a.wallet.address);
+    s.hook.rpc = method => method === 'eth_getStorageAt' ? Promise.resolve('0x' + '0'.repeat(64)) : undefined;
+    await s.trigger(a.ruleId); await s.drain();
+    expect((await s.history())[0]).toMatchObject({ state: 'BLOCKED', code: 'SUPPLY_DEPLOYMENT_MISMATCH' });
+    s.hook.rpc = null; s.reserve.treasury = usdc(999_990);
+    await s.trigger(a.ruleId); await s.drain();
+    expect((await s.history())[0]).toMatchObject({ state: 'BLOCKED', code: 'SUPPLY_CAP_EXCEEDED' });
+    expect(s.privy.control.signatures).toBe(0);
+  });
+  it('holds a mined transfer until its block is finalized and the Base posting fee is known', async () => {
+    const s = await setup(), a = await s.authorize(); s.fund(a.wallet.address);
+    s.evm.control.setSafeLag(1);
+    await s.trigger(a.ruleId); await s.drain('w', 2);
+    expect((await s.executions(a.authorizationId)).budget[0]!.periods[0]?.reserved).toBe('25');
+    s.evm.control.setSafeLag(0);
+    s.hook.rpc = (method, params) => method === 'eth_getTransactionReceipt' ? s.evm.rpc(method, params).then(r => ({ ...r as object, l1Fee: null })) : undefined;
+    await s.drain();
+    expect((await s.executions(a.authorizationId)).budget[0]!.periods[0]?.reserved).toBe('25');
+    s.hook.rpc = null; await s.drain('w', 2);
+    expect((await s.history())[0]?.state).toBe('SETTLED');
+    expect(s.privy.control.signatures).toBe(1);
+  });
+  it('uses the leftover allowance without a second approval', async () => {
+    const s = await setup(), a = await s.authorize(s.source(deposit())); s.fund(a.wallet.address);
+    s.evm.control.setAllowance(USDC.asset, a.wallet.address, USDC.pool, usdc(25));
+    await s.trigger(a.ruleId); await s.drain('w', 2);
+    expect((await s.history())[0]?.state).toBe('SETTLED');
+    expect(s.privy.control.signatures).toBe(1);
+  });
   it('one payment for one occurrence, whatever number of workers and deliveries', async () => {
     const s = await setup(), a = await s.authorize(); s.fund(a.wallet.address);
     await s.trigger(a.ruleId);
@@ -224,10 +315,36 @@ describe('never twice', { timeout: 60_000 }, () => {
     await s.trigger(a.ruleId); await s.drain('w', 2);
     expect((await s.history())[0]).toMatchObject({ state: 'BLOCKED', code: 'PREVIOUS_EXECUTION_UNSETTLED' }); expect(s.evm.control.balance('USDC', PAYEE)).toBe(0n);
     // The owner takes the funds back with that same place in the wallet's order: the lost one can never happen now, and is settled as not executed.
-    const back = await s.service.wallets.returnPrepare(s.owner, a.grant.grantId, 'TOKEN'), tx = { chainId: BigInt(back.chainId), nonce: BigInt(back.nonce), maxPriorityFeePerGas: BigInt(back.maxPriorityFeePerGas), maxFeePerGas: BigInt(back.maxFeePerGas), gasLimit: BigInt(back.gas), to: back.to, value: BigInt(back.value), data: back.data };
+    s.hook.rpc = (method, params) => method === 'eth_getTransactionCount' && params[1] === 'pending' ? Promise.resolve('0x1') : undefined;
+    const back = await s.service.wallets.returnPrepare(s.owner, a.grant.grantId, 'TOKEN');
+    s.hook.rpc = null;
+    expect(back.nonce).toBe('0');
+    const tx = { chainId: BigInt(back.chainId), nonce: BigInt(back.nonce), maxPriorityFeePerGas: BigInt(back.maxPriorityFeePerGas), maxFeePerGas: BigInt(back.maxFeePerGas), gasLimit: BigInt(back.gas), to: back.to, value: BigInt(back.value), data: back.data };
     await s.service.wallets.returnSubmit(s.owner, a.grant.grantId, await signAs(a.wallet.key, tx)); await s.drain('w', 2);
     expect((await s.history()).map(e => e.state)).toEqual(['BLOCKED', 'FAILED']); expect(s.evm.control.balance('USDC', s.owner.address)).toBe(usdc(100));
     expect((await s.executions(a.authorizationId)).budget[0]!.periods[0]).toMatchObject({ spent: '0', reserved: '0' });
+  });
+  it('alerts on stale bytes after even the first send failed, with no second signature', async () => {
+    const s = await setup(), a = await s.authorize(); s.fund(a.wallet.address);
+    let attempts = 0;
+    s.hook.rpc = method => method === 'eth_sendRawTransaction' ? (attempts++, Promise.reject(new Error('DELEGATION_RPC_UNAVAILABLE'))) : undefined;
+    await s.trigger(a.ruleId); await s.drain();
+    const early = attempts; expect(early).toBeGreaterThan(0);
+    s.plus(11 * 60_000); await s.drain('w', 2);
+    expect((await s.history())[0]).toMatchObject({ state: 'UNCERTAIN', attention: true, steps: [{ code: 'SUBMISSION_STALE' }] });
+    expect(attempts).toBe(early); expect(s.privy.control.signatures).toBe(1);
+    expect((await s.executions(a.authorizationId)).budget[0]!.periods[0]).toMatchObject({ reserved: '25', spent: '0' });
+  });
+  it('recovers the end of a blocked step after a crash before releasing its budget', async () => {
+    const s = await setup(), a = await s.authorize(); s.fund(a.wallet.address);
+    s.hook.rpc = method => method === 'eth_estimateGas' ? Promise.reject(new Error('execution reverted')) : undefined;
+    await s.trigger(a.ruleId);
+    const occurrence = (await t.db.query<{ occurrence_id: string }>('SELECT occurrence_id FROM automation_occurrences')).rows[0]!.occurrence_id, { executeOccurrence } = await import('./executor.ts');
+    await expect(executeOccurrence({ ...s.deps, store: { ...s.deps.store, settleBudget: async () => { throw new Error('test crash'); } } }, occurrence, a.authorizationId)).rejects.toThrow('test crash');
+    s.hook.rpc = null; await s.drain();
+    expect((await s.history())[0]).toMatchObject({ state: 'BLOCKED', code: 'SIMULATION_REVERTED' });
+    expect((await s.executions(a.authorizationId)).budget[0]!.periods[0]).toMatchObject({ reserved: '0', spent: '0' });
+    expect(s.privy.control.signatures).toBe(0);
   });
   it('comes back from a crash between signing and sending with the same bytes', async () => {
     const s = await setup(), a = await s.authorize(); s.fund(a.wallet.address);
@@ -243,6 +360,27 @@ describe('never twice', { timeout: 60_000 }, () => {
 });
 
 describe('pause, revoke, expire', { timeout: 60_000 }, () => {
+  it('stops signing during an emergency pause and still allows recovery in closing mode', async () => {
+    const s = await setup(), a = await s.authorize(); s.fund(a.wallet.address);
+    vi.stubEnv('FLOFI_EXECUTION_PAUSED', 'true');
+    try { await s.trigger(a.ruleId); await s.drain(); } finally { vi.unstubAllEnvs(); }
+    expect((await s.history())[0]?.code).toBe('EXECUTION_PAUSED');
+    expect(s.privy.control.signatures).toBe(0);
+    Object.assign(s.config.wallets!, { open: false });
+    expect(await s.service.wallets.unavailable()).toBe('AUTOMATION_WALLETS_OFF');
+    expect(await s.service.wallets.funds(s.owner, a.grant.grantId)).toMatchObject({ token: '100' });
+    expect(await s.service.wallets.revoke(s.owner, a.authorizationId)).toMatchObject({ state: 'REVOCATION_REQUESTED' });
+  });
+  it('resume cannot resurrect a queued occurrence from before the pause', async () => {
+    const s = await setup(), a = await s.authorize(); s.fund(a.wallet.address);
+    await s.trigger(a.ruleId);
+    const rule = (await s.automations.ruleById(a.ruleId))!;
+    const paused = await s.automations.setState(s.owner, a.ruleId, rule.version, 'PAUSED', s.now());
+    await s.service.wallets.resume(s.owner, a.authorizationId, paused.version);
+    await s.drain();
+    expect((await s.history())[0]?.state).toBe('BLOCKED');
+    expect(s.privy.control.signatures).toBe(0);
+  });
   it('a paused automation starts nothing already queued, and pausing while it signs stops the payment', async () => {
     const s = await setup(), a = await s.authorize(); s.fund(a.wallet.address);
     const pause = async () => { const rule = (await s.automations.ruleById(a.ruleId))!; await s.automations.setState(s.owner, a.ruleId, rule.version, 'PAUSED', s.now()); };
@@ -267,7 +405,8 @@ describe('pause, revoke, expire', { timeout: 60_000 }, () => {
     expect(await s.service.credentialRevocationComplete(s.owner, a.grant.grantId, {})).toMatchObject({ state: 'UNCERTAIN' });
     s.privy.removeSigners(a.wallet.address); expect(await s.service.credentialRevocationComplete(s.owner, a.grant.grantId, {})).toMatchObject({ state: 'REVOKED' });
     // Its wallet is free again, for a new automation with a new permission.
-    const next = await s.authorize(s.source(), await s.enroll(s.source(), a.wallet)); s.fund(a.wallet.address); await s.trigger(next.ruleId); await s.drain('w', 2); expect(s.evm.control.balance('USDC', PAYEE)).toBe(usdc(25));
+    const next = await s.authorize(s.source(), await s.enroll(s.source(), a.wallet)); s.fund(a.wallet.address); await expect(s.service.wallets.returnPrepare(s.owner, a.grant.grantId, 'TOKEN')).rejects.toThrow('AUTOMATION_WALLET_IN_USE');
+    await s.trigger(next.ruleId); await s.drain('w', 2); expect(s.evm.control.balance('USDC', PAYEE)).toBe(usdc(25));
   });
   it('ends on its last day', async () => {
     const s = await setup(), a = await s.authorize(s.source(send(), { expiresAt: '2026-11-10T00:00:00Z' })); s.fund(a.wallet.address); await s.trigger(a.ruleId); await s.trigger(a.ruleId); s.set('2026-11-10T00:00:01Z'); await s.drain('w', 2);
@@ -277,16 +416,33 @@ describe('pause, revoke, expire', { timeout: 60_000 }, () => {
 
 describe('whose it is', { timeout: 60_000 }, () => {
   it('refuses a wallet that is not one person\'s, that another key already signs with, that is the main wallet, or that is already in use', async () => {
-    const s = await setup(), src = s.source(), prepare = (walletAddress: string, source = src) => s.service.wallets.prepare(s.owner, { source, walletAddress, passkeyId: s.passkeyId });
-    const shared = (await s.privy.createWallet('did:privy:shared')); (s.privy.quorums.get(shared.ownerId!)! as { authorization_keys: unknown[] }).authorization_keys.push({ public_key: 'x' }); await expect(prepare(shared.address)).rejects.toThrow('AUTOMATION_WALLET_OWNER_UNEXPECTED');
-    const free = (await s.privy.createWallet('did:privy:none')); free.ownerId = null; await expect(prepare(free.address)).rejects.toThrow('AUTOMATION_WALLET_OWNER_UNEXPECTED');
+    const s = await setup(), src = s.source(), prepare = (walletAddress: string, source = src, person?: string) => s.service.wallets.prepare(s.owner, { accessToken: s.privy.accessToken(person), source, walletAddress, passkeyId: s.passkeyId });
+    const foreign = await s.privy.createWallet('did:privy:another1');
+    await expect(prepare(foreign.address)).rejects.toThrow('AUTOMATION_WALLET_NOT_FOUND');
+    await expect(prepare(foreign.address, src, 'did:privy:another1')).rejects.toThrow('AUTOMATION_WALLET_FLOFI_ACCOUNT_REQUIRED');
+    const shared = (await s.privy.createWallet('did:privy:shared01')); (s.privy.quorums.get(shared.ownerId!)! as { authorization_keys: unknown[] }).authorization_keys.push({ public_key: 'x' }); await expect(prepare(shared.address, src, 'did:privy:shared01')).rejects.toThrow('AUTOMATION_WALLET_OWNER_UNEXPECTED');
+    const free = (await s.privy.createWallet('did:privy:none0001')); free.ownerId = null; await expect(prepare(free.address, src, 'did:privy:none0001')).rejects.toThrow('AUTOMATION_WALLET_OWNER_UNEXPECTED');
     await expect(prepare(s.owner.address)).rejects.toThrow('AUTOMATION_WALLET_SEPARATE_REQUIRED'); await expect(prepare('0x' + '12'.repeat(20))).rejects.toThrow('AUTOMATION_WALLET_NOT_FOUND');
     const own = (await s.privy.createWallet()); await expect(prepare(own.address, s.source(send({ recipient: own.address })))).rejects.toThrow('AUTOMATION_WALLET_PAYS_ITSELF');
     const a = await s.authorize(); await expect(prepare(a.wallet.address)).rejects.toThrow('AUTOMATION_WALLET_IN_USE');
     await expect(s.service.wallets.create(s.owner, { source: src, grantId: a.grant.grantId })).rejects.toThrow('AUTOMATION_WALLET_IN_USE');
   });
+  it('serializes two owners on one wallet and releases an abandoned unsigned enrollment', async () => {
+    const s = await setup(), wallet = await s.privy.createWallet();
+    const owner = { namespace: 'eip155' as const, address: (await evmWallet()).address };
+    const key = createTestAuthenticator({ credentialId: randomBytes(32) }), { challenge } = await s.service.passkeyOptions(owner);
+    const { passkeyId } = await s.service.passkeyRegister(owner, { ...key.register(fromB64url(challenge), ORIGIN, 'localhost'), challenge, label: 'Second' });
+    const input = { source: s.source(), accessToken: s.privy.accessToken(), walletAddress: wallet.address, passkeyId };
+    const first = await s.service.wallets.prepare(s.owner, { ...input, passkeyId: s.passkeyId });
+    await expect(s.service.wallets.prepare(owner, input)).rejects.toThrow('AUTOMATION_WALLET_IN_USE');
+    s.plus(31 * 60_000); await s.rt.store.expireAuthorizations(s.now(), 10);
+    expect((await s.rt.store.grant(s.owner, first.grantId))?.state).toBe('FAILED');
+    const second = await s.service.wallets.prepare(owner, input);
+    expect(second.state).toBe('PENDING_SIGNATURE');
+    await expect(s.service.wallets.complete(s.owner, first.grantId, {})).rejects.toThrow('CREDENTIAL_FAILED');
+  });
   it('the statement has to be signed by the automation wallet, for this owner, and another owner reaches none of it', async () => {
-    const s = await setup(), wallet = (await s.privy.createWallet()), g = await s.service.wallets.prepare(s.owner, { source: s.source(), walletAddress: wallet.address, passkeyId: s.passkeyId }), e = g.enrollment as { digest: string; policyId: string }; s.privy.addSigner(wallet.address, e.policyId);
+    const s = await setup(), wallet = (await s.privy.createWallet()), g = await s.service.wallets.prepare(s.owner, { accessToken: s.privy.accessToken(), source: s.source(), walletAddress: wallet.address, passkeyId: s.passkeyId }), e = g.enrollment as { digest: string; policyId: string }; s.privy.addSigner(wallet.address, e.policyId);
     await expect(s.service.wallets.complete(s.owner, g.grantId, { signature: await s.main.signDigest(e.digest) })).rejects.toThrow('ENROLLMENT_SIGNER_MISMATCH');
     const stranger = { namespace: 'eip155' as const, address: '0x' + '77'.repeat(20) };
     const theirs = await signDigestAs(wallet.key, e.digest);

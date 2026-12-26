@@ -73,8 +73,10 @@ function walletsOf(env: Env): AutomationWalletsConfig | null | { readonly wrong:
 }
 const LOOPBACK_URL = /^http:\/\/(?:127\.0\.0\.1|localhost):[1-9][0-9]{3,4}$/;
 
-export function readDelegationConfig(env: Env): DelegationConfigResult {
+export function readDelegationConfig(env: Env, role: 'owner' | 'worker' = 'owner'): DelegationConfigResult {
   const flag = env.FLOFI_DELEGATION ?? 'disabled';
+  if (env.FLOFI_AUTOMATION_WALLET_KEY && (flag !== 'enabled' || env.FLOFI_DELEGATED_EXECUTION !== 'enabled' ||
+    env.VERCEL || role !== 'worker' && env.FLOFI_DELEGATION_HARNESS !== 'MOCKED_LOOPBACK_ONLY')) return invalid('FLOFI_AUTOMATION_WALLET_KEY');
   if (flag === 'disabled' || flag === '') return { enabled: false, code: 'DELEGATION_NOT_ENABLED' };
   if (flag !== 'enabled') return invalid('FLOFI_DELEGATION');
   // BUILD-FLOFI-SINGLE-AUTH-WORKFLOW-UX-001: the public mainnets explicitly opted into delegated templates (fail closed on anything else).
@@ -92,6 +94,7 @@ export function readDelegationConfig(env: Env): DelegationConfigResult {
   if (mainnetChains.length && harness) return invalid('FLOFI_DELEGATION_HARNESS_WITH_MAINNET');
   if (harness !== undefined && harness !== '' && harness !== 'MOCKED_LOOPBACK_ONLY') return invalid('FLOFI_DELEGATION_HARNESS');
   const mocked = harness === 'MOCKED_LOOPBACK_ONLY';
+  if (wallets && (mocked !== (env.FLOFI_PRIVY_E2E === 'MOCKED_LOOPBACK_ONLY') || (mocked && !env.PRIVY_API_URL))) return invalid('FLOFI_PRIVY_E2E');
   if (mocked && hosted) return invalid('FLOFI_DELEGATION_HARNESS_HOSTED');
   const harnessUrl = mocked ? env.FLOFI_DELEGATION_HARNESS_URL ?? '' : null;
   if (mocked && !LOOPBACK_URL.test(harnessUrl!)) return invalid('FLOFI_DELEGATION_HARNESS_URL');
@@ -137,7 +140,7 @@ export function readDelegationConfig(env: Env): DelegationConfigResult {
   // Automation wallets sign at Privy, so the process that executes them needs that key and no other signer.
   if (executor && signer.kind === 'none' && !wallets) return invalid('FLOFI_DELEGATED_EXECUTION_WITHOUT_SIGNER');
   // And no other process may hold it.
-  if (wallets && executor !== Boolean(env.FLOFI_AUTOMATION_WALLET_KEY)) return invalid('FLOFI_AUTOMATION_WALLET_KEY');
+  if (env.FLOFI_AUTOMATION_WALLET_KEY && !wallets || wallets && executor && !env.FLOFI_AUTOMATION_WALLET_KEY) return invalid('FLOFI_AUTOMATION_WALLET_KEY');
   const unread = wallets?.chains.find(chain => !mocked && !rpc[chain]);
   if (unread) return invalid(`FLOFI_DELEGATION_RPC_${unread.slice('eip155:'.length)}`);
   let tenantId: string;

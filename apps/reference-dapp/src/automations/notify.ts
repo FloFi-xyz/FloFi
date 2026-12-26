@@ -51,7 +51,13 @@ export const RESULT_TTL_MS = 24 * 3_600_000;
 export const CLEARED_TTL_MS = 6 * 3_600_000;
 /** Whether there is still something to say: an open occurrence, or an alert that ended a while ago because its condition did. A Guardian edited since asks another question. */
 async function current(deps: NotifyDeps, o: OccurrenceRecord, event: NotifyEvent | undefined, now: Date): Promise<boolean> {
-  if (isAutomaticResult(event)) return o.state === 'DELEGATED' && now.getTime() - o.createdAt.getTime() <= RESULT_TTL_MS + (o.expiresAt.getTime() - o.createdAt.getTime());
+  if (isAutomaticResult(event)) {
+    if (o.state !== 'DELEGATED') return false;
+    const run = (await deps.db.query<{ state: string; updated_at: Date }>(`SELECT state,updated_at FROM delegated_executions
+      WHERE tenant_id=$1 AND occurrence_id=$2 AND rule_id=$3`, [deps.tenantId, o.occurrenceId, o.ruleId])).rows[0];
+    if (!run || now.getTime() - run.updated_at.getTime() > RESULT_TTL_MS) return false;
+    return event === 'DONE' ? run.state === 'SETTLED' : event === 'STOPPED' ? ['BLOCKED','FAILED'].includes(run.state) : ['UNCERTAIN','HALTED'].includes(run.state);
+  }
   if (event !== 'cleared') return OPEN_OCCURRENCE.includes(o.state) && o.expiresAt > now;
   if (o.outcome !== 'CONDITION_CLEARED' || !o.decidedAt || now.getTime() - o.decidedAt.getTime() > CLEARED_TTL_MS) return false;
   const edited = (await deps.store.lastEdits(o.owner, o.ruleId)).get(o.ruleId);
@@ -88,10 +94,21 @@ export type NotifyOutcome = { readonly attempted: number; readonly queued: numbe
 export async function notifyOccurrence(deps: NotifyDeps, occurrenceId: string, event?: NotifyEvent, code: string | null = null): Promise<NotifyOutcome> {
   const now = deps.now(), o = await deps.store.occurrenceById(occurrenceId), none = { attempted: 0, queued: 0, retrying: 0, blocked: 0 };
   if (!o || !await current(deps, o, event, now)) return none;
+  if (event === 'DONE' || event === 'STOPPED') {
+    // A Telegram refusal may have left an older alert pending. Preserve uncertain or in-flight sends.
+    await deps.db.query(`WITH skipped AS (
+      UPDATE channel_outbox SET status='SKIPPED', body_ciphertext=NULL, error_code='AUTOMATION_SETTLED', updated_at=$3
+      WHERE tenant_id=$1 AND status='PENDING' AND (dedupe_key=$2 OR dedupe_key=$2 || ':' || conversation_id)
+      RETURNING tenant_id,conversation_id,outbox_id,updated_at)
+      INSERT INTO channel_audit (tenant_id,at,channel,conversation_id,kind,code,outbox_id)
+      SELECT s.tenant_id,s.updated_at,c.channel,s.conversation_id,'OUTBOUND_SKIPPED','AUTOMATION_SETTLED',s.outbox_id
+      FROM skipped s JOIN channel_conversations c USING (tenant_id,conversation_id)`,
+    [deps.tenantId, `automation:${occurrenceId}:attention`, now]);
+  }
   const rule = await deps.store.ruleById(o.ruleId);
   if (!rule) return none;
-  const guardian = isGuardian(rule), found = guardian && event ? await endedBy(deps, rule, o) : null, message = `automation:${o.occurrenceId}${event ? `:${event}` : ''}`;
-  const ordinary = (language: Language): ChannelReply => ({ ...isAutomaticResult(event) ? automaticReply(language, rule, event, code) : notificationReply(language, rule, o), choices: [],
+  const guardian = isGuardian(rule), found = guardian && event ? await endedBy(deps, rule, o) : null, message = `automation:${o.occurrenceId}${event ? `:${event.toLowerCase()}` : ''}`;
+  const ordinary = (language: Language): ChannelReply => ({ ...isAutomaticResult(event) ? automaticReply(language, event, code) : notificationReply(language, rule, o), choices: [],
     link: { label: notificationLinkLabel(language), url: occurrenceLink(deps.origin, o.occurrenceId) } });
   const targets = (await targetsOf(deps.db, deps.tenantId, o.owner, now)).filter(t => t.channel === 'TELEGRAM');
   let attempted = 0, queued = 0, retrying = 0, blocked = 0;

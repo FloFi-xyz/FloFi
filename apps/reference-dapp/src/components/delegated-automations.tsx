@@ -7,7 +7,8 @@
  * ADR-0012: what a new automation runs from is set up in `automatic-setup.tsx`. What was authorized for the retired executor is only shown here, and can be revoked.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { authorizationRevoke, authorizationSign, delegationEnabled, delegationOverview } from '../app/delegation-action';
+import { conditionText, scheduleText } from '../automations/explain';
+import { authorizationReview, authorizationRevoke, authorizationSign, delegationEnabled, delegationOverview } from '../app/delegation-action';
 import type { AuthorizationView, DelegationOverviewView, ExecutionView, ManifestView, ReviewView } from '../delegation/views';
 import { automaticReason, automaticText } from '../domain/automatic-mode';
 import type { WorkflowOwner } from '../domain/saved-workflow';
@@ -82,8 +83,8 @@ export function useDelegation(owner: WorkflowOwner | null, proven: boolean, sess
 }
 
 export function Limits({ m }: { m: ManifestView }) {
-  const { t } = useLocale();
-  const date = (iso: string) => { try { return new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(iso)); } catch { return iso; } };
+  const { t, language } = useLocale(), locale = language === 'PT' ? 'PT' : 'EN';
+  const date = (iso: string) => { try { return new Intl.DateTimeFormat(locale === 'PT' ? 'pt-BR' : 'en-US', { ...m.trigger ? { timeZone: m.trigger.timezone, hour: '2-digit', minute: '2-digit', timeZoneName: 'short' } : {}, day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(iso)); } catch { return iso; } };
   const inputs = m.assets.filter(a => a.role === 'INPUT');
   return <ul className="delegation-limits">
     {inputs.map(a => <li key={`${a.asset}-x`}>{t('{0} {1} per execution', a.maxPerExecution ?? '0', a.symbol)}</li>)}
@@ -91,6 +92,7 @@ export function Limits({ m }: { m: ManifestView }) {
     {m.maxExecutionsPerPeriod && <li>{t('{0} executions per {1}', String(m.maxExecutionsPerPeriod.count), t(PERIOD[m.maxExecutionsPerPeriod.period] ?? ''))}</li>}
     {m.cooldownSeconds > 0 && <li>{t('Cooldown {0} min', String(Math.round(m.cooldownSeconds / 60)))}</li>}
     {m.maxNetworkFee ? <li>{t('up to {0} ETH in network fees per run', m.maxNetworkFee)}</li> : <li>{t('{0}% slippage', String(m.maxSlippageBps / 100))}</li>}
+    {m.trigger && <li>{m.trigger.condition ? `${conditionText(m.trigger.condition, locale)} · ${m.trigger.timezone}` : scheduleText(m.trigger, locale)}</li>}
     <li>{t('expires {0}', date(m.expiresAt))}</li>
   </ul>;
 }
@@ -107,7 +109,8 @@ export function AutomaticRecipients({ m }: { m: ManifestView }) {
 }
 
 /** The human-readable Universal Workflow Authorization Review, then the owner's ONE passkey signature. */
-export function AuthorizationReview({ review, owner, busy, run, onDone }: { review: ReviewView; owner: WorkflowOwner; busy: boolean; run: Run; onDone: (signed: boolean) => void }) {
+export function AuthorizationReview({ review: initial, owner, busy, run, onDone }: { review: ReviewView; owner: WorkflowOwner; busy: boolean; run: Run; onDone: (signed: boolean) => void }) {
+  const [review, setReview] = useState(initial);
   const { t } = useLocale(), m = review.manifest, automatic = m.maxNetworkFee !== undefined;
   // PR #76: this open review belongs to the wallet authority epoch it was opened under; a genuine wallet change retires it for good.
   const wallet = useWalletAuthorityEpoch(), [openedAt] = useState(wallet.epoch), retired = wallet.epoch !== openedAt;
@@ -124,13 +127,24 @@ export function AuthorizationReview({ review, owner, busy, run, onDone }: { revi
       return authorizationSign(owner, review.authorizationId, review.revision, assertion);
     }, 'Authorized. FloFi may now execute this automation within your limits without asking you again.');
     if (ok) onDone(true);
+    else if (automatic && wallet.read() === openedAt) {
+      const current = await delegationOverview(owner).catch(() => null);
+      const state = current?.ok && current.value.authorizations.find(a => a.authorizationId === review.authorizationId)?.state;
+      if (wallet.read() !== openedAt) return;
+      if (state === 'ACTIVE') onDone(true);
+      else if (state === 'PENDING_SIGNATURE') {
+        const next = await authorizationReview(owner, review.authorizationId).catch(() => null);
+        if (next?.ok && wallet.read() === openedAt) setReview(next.value);
+      }
+    }
   }
   if (retired) return <section className="automation-card delegation-review" aria-label={t('Authorization review')}>
     <p role="status">{t('Your wallet changed after this review opened, so it was closed. Nothing was authorized. Open the review again from your automatic workflows.')}</p>
     <div className="approval-actions"><button type="button" className="workspace-action" onClick={() => onDone(false)}>{t('Close')}</button></div>
   </section>;
   return <section className="automation-card delegation-review" aria-label={t('Authorization review')}>
-    <h3>{t('Automatic execution allowed')}</h3>
+    <h3 tabIndex={-1} ref={node => { if (node && !node.parentElement?.contains(document.activeElement)) node.focus(); }}>{t('Automatic execution allowed')}</h3>
+    {automatic && <p>{t('Your automation wallet pays network fees. FloFi charges no platform fee.')}</p>}
     <ul className="delegation-steps">{m.steps.map(s => <li key={s.stepIndex}><strong>{automatic ? <AutomaticAction m={m}/> : s.label}</strong> · {t(automatic ? 'automation wallet {0}' : 'wallet {0}', short(s.walletAddress))}</li>)}
       {automatic && <AutomaticRecipients m={m}/>}</ul>
     <p><strong>{t('Maximum:')}</strong></p>
@@ -144,7 +158,7 @@ export function AuthorizationReview({ review, owner, busy, run, onDone }: { revi
       <p>{t('By FloFi before every execution:')}</p><ul>{application.map(r => <li key={r}>{t(r)}</li>)}</ul></details>
     {!automatic && <p>{t('Wallet setup: {0} Credential(s) already enrolled — no new wallet signature is needed. You sign this authorization once, with your passkey.', String(m.setupSignatures))}</p>}
     <p className="muted">{t('Revoke it at any time with “Revoke authorization”: FloFi stops at once.')}</p>
-    <div className="approval-actions"><button type="button" className="workspace-action primary-action" disabled={busy || !passkeysSupported()} onClick={() => void sign()}>{t('Authorize with passkey')}</button></div>
+    <div className="approval-actions">{automatic && <button type="button" className="workspace-action" disabled={busy} onClick={() => onDone(false)}>{t('Close')}</button>}<button type="button" className="workspace-action primary-action" disabled={busy || !passkeysSupported()} onClick={() => void sign()}>{t('Authorize with passkey')}</button></div>
   </section>;
 }
 

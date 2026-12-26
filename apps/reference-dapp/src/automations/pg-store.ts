@@ -98,7 +98,7 @@ export async function enqueueNotice(tx: Queryable, tenantId: string, rule: Pick<
         WHERE w.ecosystem = (CASE $5 WHEN 'eip155' THEN 'EVM' ELSE 'SOLANA' END) AND w.address = $6 AND a.expires_at > $7
           AND c.status = 'ACTIVE')` : ''}
     ON CONFLICT (tenant_id, kind, dedupe_key) WHERE state IN ('READY', 'LEASED') DO NOTHING`,
-  [tenantId, NOTIFY_KIND, event ? `${occurrenceId}:${event}` : occurrenceId, JSON.stringify({ occurrenceId, ...event ? { event } : {}, ...code ? { code } : {} }), rule.owner.namespace, rule.owner.address, now]);
+  [tenantId, NOTIFY_KIND, event ? `${occurrenceId}:${event.toLowerCase()}` : occurrenceId, JSON.stringify({ occurrenceId, ...event ? { event } : {}, ...code ? { code } : {} }), rule.owner.namespace, rule.owner.address, now]);
 }
 export function createPgAutomationStore(db: Database, tenantId: string): AutomationStore {
   /**
@@ -433,7 +433,7 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
           VALUES ($1, $2, $3, $4, $5, $6, $7, $16, $8::jsonb, $9, $10, $11::numeric, $12::jsonb, $13, $14, $15, $15, $17, $18)
           ON CONFLICT (tenant_id, rule_id, trigger_key) DO NOTHING RETURNING *`,
         [tenantId, o.occurrenceId, ruleId, rule.owner.namespace, rule.owner.address, o.triggerKey, o.kind, json(o.strategy), o.workflowHash, o.spend?.asset ?? null,
-          o.spend?.amount ?? null, json(o.observation), o.dueAt, o.expiresAt, now, delegated ? 'DELEGATED' : 'PENDING_OWNER', delegated ? now : null,
+          o.spend?.amount ?? null, json(delegated ? { ...o.observation, ruleVersion: rule.version } : o.observation), o.dueAt, o.expiresAt, now, delegated ? 'DELEGATED' : 'PENDING_OWNER', delegated ? now : null,
           delegated ? 'DELEGATED_EXECUTION_QUEUED' : null])).rows[0];
         if (inserted && delegated) {
           occurrence = occurrenceOf(inserted);

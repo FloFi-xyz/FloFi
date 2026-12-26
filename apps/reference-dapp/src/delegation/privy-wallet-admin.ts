@@ -49,7 +49,8 @@ export function privyWalletAdmin(app: PrivyApp, transport?: typeof fetch, sdk: S
       const w = await read(async () => (await sdk()).wallets().getWalletByAddress({ address }));
       // An archived wallet, or one a custodian holds, is not the person's own embedded wallet.
       if (!w || w.chain_type !== 'ethereum' || w.archived_at || w.custody) return null;
-      return { walletId: id(w.id), address: String(w.address).toLowerCase(), ownerId: w.owner_id ?? null, signers: (w.additional_signers ?? []).map(s => ({ signerId: String(s.signer_id), policyIds: (s.override_policy_ids ?? []).map(String) })) };
+      if (!Array.isArray(w.additional_signers) || String(w.address).toLowerCase() !== address.toLowerCase()) throw new Error('AUTOMATION_WALLET_PROVIDER_ANSWER_INVALID');
+      return { walletId: id(w.id), address: String(w.address).toLowerCase(), ownerId: w.owner_id ?? null, signers: w.additional_signers.map(s => ({ signerId: String(s.signer_id), policyIds: (s.override_policy_ids ?? []).map(String) })) };
     },
     async owner(ownerId) {
       const q = await read(async () => (await sdk()).keyQuorums().get(ownerId));

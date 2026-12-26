@@ -165,7 +165,12 @@ async function withAccount(page: Page, subject: string) {
 /** What a person sees, on a desktop and on a phone, kept with the results of a run that asks for it. */
 async function shot(page: Page, name: string, at: Locator) {
   if (process.env.FLOFI_E2E_SHOTS !== 'enabled') return;
-  for (const [size, width, height] of [['desktop', 1440, 900], ['phone', 390, 844]] as const) { await page.setViewportSize({ width, height }); await at.scrollIntoViewIfNeeded(); await at.screenshot({ path: test.info().outputPath(`${name}-${size}.png`) }); }
+  for (const [size, width, height] of [['desktop', 1440, 900], ['phone', 390, 844], ['small', 360, 800]] as const) {
+    await page.setViewportSize({ width, height });
+    await at.scrollIntoViewIfNeeded();
+    if (name === 'deposit' || name === 'card') expect(await at.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+    await at.screenshot({ path: test.info().outputPath(`${name}-${size}.png`) });
+  }
   await page.setViewportSize({ width: 1440, height: 900 });
 }
 const privyDialog = (page: Page) => page.getByRole('dialog', { name: 'Privy confirmation (MOCKED)' });
@@ -250,4 +255,3 @@ test.describe('BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-001 automatic within l
     expect(errors).toEqual([]);
   });
 });
-

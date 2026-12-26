@@ -89,7 +89,7 @@ function useRunner(refresh: () => Promise<void>) {
   const run = useCallback(async (work: () => Promise<{ ok: boolean; code?: string }>, done?: string) => {
     if (lock.current) return false;
     lock.current = true; setBusy(true); setNotice(''); setError(null);
-    try { const r = await work(); if (!r.ok) { setError(r.code ?? 'DELEGATION_UNAVAILABLE'); return false; } if (done) setNotice(done); await refresh(); return true; }
+    try { const r = await work(); if (!r.ok) { setError(r.code ?? 'DELEGATION_UNAVAILABLE'); await refresh(); return false; } if (done) setNotice(done); await refresh(); return true; }
     catch (cause) { setError(codeOf(cause)); return false; } finally { lock.current = false; setBusy(false); }
   }, [refresh]);
   const messages: ReactNode = <>{notice && <p className="workspace-notice" role="status">{t(notice)}</p>}
@@ -168,7 +168,7 @@ function GrantCard({ g, owner, busy, run }: { g: GrantView; owner: WorkflowOwner
         return credentialRevocationComplete(owner, g.grantId, {});
       }
       return credentialRevocationComplete(owner, g.grantId, { signedTransaction: await signSolanaWith(g.walletAddress, String(payload.transaction), solana.session) });
-    }, 'Revocation submitted by your wallet and checked on-chain.');
+    }, g.scope.kind === 'AUTOMATION_WALLET' ? 'Revoked. FloFi can no longer sign with this wallet.' : 'Revocation submitted by your wallet and checked on-chain.');
   }
   return <li className="automation-card delegation-grant" aria-label={t('Credential {0} on {1}', short(g.walletAddress), g.network)} data-state={g.state}>
     <header className="automation-card-head"><div><h3>{g.network} · {short(g.walletAddress)}</h3><p>{t(g.mechanism === 'EVM_ERC7710_METAMASK_V1_3' ? 'MetaMask delegation (ERC-7710)' : g.scope.kind === 'AUTOMATION_WALLET' ? 'Automation wallet' : 'SPL token delegation')}</p></div>
@@ -184,7 +184,7 @@ function GrantCard({ g, owner, busy, run }: { g: GrantView; owner: WorkflowOwner
       : t('Spend up to {0} from this wallet’s token account; recipient and program are checked by FloFi, not on-chain', g.scope.tokens.map(x => `${x.amount} ${x.symbol}`).join(', '))}</p>
     <p className="muted">{t('Expires {0}', new Date(g.expiresAt).toLocaleDateString())}{g.verifiedAt ? ` · ${t('verified {0}', new Date(g.verifiedAt).toLocaleString())}` : ''}</p>
     <div className="automation-row-actions">
-      {(g.state === 'ACTIVE' || g.state === 'UNCERTAIN') && <button type="button" className="workspace-action" disabled={busy} onClick={() => void run(() => credentialReverify(owner, g.grantId), 'Verified on-chain.')}>{t('Verify again')}</button>}
+      {(g.state === 'ACTIVE' || g.state === 'UNCERTAIN') && <button type="button" className="workspace-action" disabled={busy} onClick={() => void run(() => credentialReverify(owner, g.grantId), g.scope.kind === 'AUTOMATION_WALLET' ? 'Checked with Privy.' : 'Verified on-chain.')}>{t('Verify again')}</button>}
       {['ACTIVE', 'UNCERTAIN', 'EXPIRED'].includes(g.state) && <button type="button" className="workspace-action workspace-action-danger" disabled={busy} onClick={() => void run(() => credentialRevoke(owner, g.grantId),
         g.scope.kind === 'AUTOMATION_WALLET' ? 'FloFi stopped using this wallet. Now take its permission off.' : 'FloFi stopped using this Credential. Now confirm the on-chain revocation in your wallet.')}>{t('Revoke credential')}</button>}
       {g.state === 'REVOCATION_REQUESTED' && <button type="button" className="workspace-action primary-action" disabled={busy} onClick={() => void finishRevocation()}>{t(g.scope.kind === 'AUTOMATION_WALLET' ? 'Finish revoking' : 'Revoke on-chain with your wallet')}</button>}

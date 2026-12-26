@@ -35,6 +35,7 @@ export type ManifestView = { readonly authorizationId: string; readonly revision
     readonly budgets: readonly { readonly period: string; readonly amount: string }[] }[];
   readonly recipients: readonly string[]; readonly maxExecutionsPerPeriod: { readonly count: number; readonly period: string } | null; readonly cooldownSeconds: number;
   readonly maxSlippageBps: number; readonly validFrom: string; readonly expiresAt: string; readonly enforcement: Readonly<Record<string, readonly string[]>>;
+  readonly trigger?: Pick<import('../automations/views').RuleView, 'timezone' | 'schedule' | 'condition'>;
   readonly setupSignatures: number;
   /** BUILD-FLOFI-SINGLE-AUTH-WORKFLOW-UX-001: the account health factor every Borrow/Withdraw step must keep (null: no such step). */
   readonly minHealthFactor?: string | null;

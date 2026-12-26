@@ -10,6 +10,8 @@
 import type { AutomationConfig } from '../automations/config.ts';
 import { createPgAutomationStore } from '../automations/pg-store.ts';
 import type { AutomationHost } from '../automations/runtime.ts';
+import { priceSourceOf } from '../automations/config.ts';
+import { marketSourcesOf } from '../automations/market-source.ts';
 import type { Owner } from '../automations/store.ts';
 import { typedId } from '../platform/ids.ts';
 import { EXECUTOR_FUNDED_GAS_RETIRED, type DelegationConfig } from './config.ts';
@@ -22,7 +24,7 @@ import { DELEGATED_AUTHORIZATION_SECONDS } from '../workflow-runs/state-machine.
 export const DELEGATION_OPERATIONS = Object.freeze(['workflowRunWalletReview', 'workflowRunWalletSign', 'workflowRunWalletRevoke', 'overview', 'passkeyOptions', 'passkeyRegister', 'passkeyRevoke', 'credentialPrepare', 'credentialComplete',
   'credentialRevoke', 'credentialRevocationComplete', 'credentialReverify', 'automationPreview', 'automationCreate', 'authorizationReview', 'authorizationSign',
   'authorizationRevoke', 'authorizationReauthorize', 'executionDetail', 'executionResume',
-  'automationWalletPreview', 'automationWalletPrepare', 'automationWalletComplete', 'automationWalletCreate', 'automationWalletRevoke', 'automationWalletFunds', 'automationWalletReturnPrepare', 'automationWalletReturnSubmit'] as const);
+  'automationWalletPreview', 'automationWalletPrepare', 'automationWalletComplete', 'automationWalletCreate', 'automationWalletResume', 'automationWalletRevoke', 'automationWalletFunds', 'automationWalletReturnPrepare', 'automationWalletReturnSubmit'] as const);
 export type DelegationOperation = (typeof DELEGATION_OPERATIONS)[number];
 export const isDelegationOperation = (value: unknown): value is DelegationOperation => typeof value === 'string' && (DELEGATION_OPERATIONS as readonly string[]).includes(value);
 /** Registering a passkey binds an authorization key to the owner: it needs a wallet sign-in that is at most this old (checked by the BFF). */
@@ -31,11 +33,12 @@ export const FRESH_SESSION_MS = 15 * 60_000;
 export const IDEMPOTENT_DELEGATION_OPERATIONS: ReadonlySet<DelegationOperation> = new Set(['automationCreate', 'automationWalletCreate']);
 
 export function ownerDelegationService(config: DelegationConfig, automationConfig: AutomationConfig, host: AutomationHost,
-  log: (event: string, fields: Readonly<Record<string, string | number | boolean | null>>) => void, now: () => Date, seams: DelegationSeams = {}): DelegationService {
+  log: (event: string, fields: Readonly<Record<string, string | number | boolean | null>>) => void, now: () => Date, seams: DelegationSeams = {}, env: Readonly<Record<string, string | undefined>> = process.env, accountId: string | null = null): DelegationService {
   if (automationConfig.tenantId !== config.tenantId) throw new Error('DELEGATION_TENANT_MISMATCH');
   const rt = delegationRuntime(config, host, { ...seams, now });
   const provider = signerProvider(config, seams);
-  return createDelegationService({ config, db: host.db, store: rt.store, automations: createPgAutomationStore(host.db, host.tenantId),
+  const market = marketSourcesOf(env, priceSourceOf(automationConfig.price));
+  return createDelegationService({ config, accountId, observable: asset => asset === 'TOKEN' ? !!market.tokens : market.price.assets.some(a => a === asset), db: host.db, store: rt.store, automations: createPgAutomationStore(host.db, host.tenantId),
     signer: provider ? signerAdmin(provider) : null, transport: (chain, purpose) => transportFor(config, chain, purpose, seams), walletAdapter: walletAdapterOf(config, seams), now, newId: typedId, log });
 }
 
@@ -123,6 +126,11 @@ export async function runDelegationOperation(service: DelegationService, owner: 
     case 'automationWalletPrepare': arity(1); return service.wallets.prepare(owner, args[0]);
     case 'automationWalletComplete': arity(2); return service.wallets.complete(owner, id(args[0], 'grt'), args[1]);
     case 'automationWalletCreate': arity(1); return service.wallets.create(owner, args[0]);
+    case 'automationWalletResume': {
+      arity(2);
+      if (typeof args[1] !== 'number' || !Number.isSafeInteger(args[1])) return invalid();
+      return service.wallets.resume(owner, id(args[0], 'dau'), args[1]);
+    }
     case 'automationWalletRevoke': arity(1); return service.wallets.revoke(owner, id(args[0], 'dau'));
     case 'automationWalletFunds': arity(1); return service.wallets.funds(owner, id(args[0], 'grt'));
     case 'automationWalletReturnPrepare': arity(2); return service.wallets.returnPrepare(owner, id(args[0], 'grt'), args[1]);

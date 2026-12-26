@@ -11,6 +11,7 @@ import type { AuthorityAdapter, AuthorityState } from './adapters.ts';
 import type { ChainTransport } from './chains.ts';
 import type { GrantRecord } from './pg-store.ts';
 import type { AutomationWalletAdmin } from './privy-wallet-admin.ts';
+import { domainDigest } from './canonical.ts';
 import { AUTOMATION_WALLET, grantDigest, grantSigned, grantTypedData, policyHash, policyOf, walletVerdict, type AutomationWalletScope, type GrantStatement, type WalletVerdict } from './automation-wallet.ts';
 
 const fail = (code: string): never => { throw new Error(code); };
@@ -41,6 +42,7 @@ export function automationWalletAdapter(admin: AutomationWalletAdmin, signerId: 
     const wallet = await admin.wallet(grant.walletAddress);
     if (!wallet || wallet.walletId !== e.walletId) return { state: 'UNCERTAIN', reason: 'AUTOMATION_WALLET_NOT_FOUND' };
     const [owner, policy] = await Promise.all([wallet.ownerId ? admin.owner(wallet.ownerId) : null, admin.policy(e.policyId)]);
+    if (owner && (!owner.user || domainDigest('flofi.automation-owner.v1', owner.user) !== grant.enrollment.personDigest)) return { state: 'UNCERTAIN', reason: 'AUTOMATION_WALLET_OWNER_UNEXPECTED' };
     return walletVerdict({ wallet: grant.walletAddress, signerId: e.signerId, policyId: e.policyId, policy: policyOf(scope, grant.grantId) }, wallet, owner, policy);
   }
   /** An address with code answers calls in its own way, so the plain transactions reviewed here would no longer be the whole story. */
@@ -60,7 +62,7 @@ export function automationWalletAdapter(admin: AutomationWalletAdmin, signerId: 
       if (wallet.signers.length) return fail('AUTOMATION_WALLET_IN_USE');
       const policy = policyOf(scope, input.grantId), policyId = await admin.createPolicy(policy, owner.ownerId, input.grantId);
       const statement: GrantStatement = { grantId: input.grantId, owner: input.owner, wallet: input.walletAddress, policyId, signerId, anchor: input.anchor, scope };
-      return { kind: 'AUTOMATION_WALLET_GRANT', walletId: wallet.walletId, policyId, signerId, anchor: input.anchor, owner: input.owner, policyHash: policyHash(policy), typedData: grantTypedData(statement), digest: grantDigest(statement) };
+      return { kind: 'AUTOMATION_WALLET_GRANT', privyUser: person.userId, personDigest: domainDigest('flofi.automation-owner.v1', person.userId), walletId: wallet.walletId, policyId, signerId, anchor: input.anchor, owner: input.owner, policyHash: policyHash(policy), typedData: grantTypedData(statement), digest: grantDigest(statement) };
     },
     async verifyEnrollment(grant, response, t) {
       const signature = (response as { signature?: unknown } | null)?.signature, statement = statementOf(grant);

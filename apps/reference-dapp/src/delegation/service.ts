@@ -21,9 +21,9 @@ import { AMOUNT_SCALE, formatScaled, parseScaled } from '../automations/decimal.
 import { assertLimits } from '../automations/limits.ts';
 import { DELEGATION_EXECUTE_KIND } from '../automations/pg-store.ts';
 import { DELEGATION_EXECUTE_RUN_KIND } from './run-source.ts';
-import { assertSchedule, nextSlotAfter, validTimeZone, type Schedule } from '../automations/schedule.ts';
+import { assertSchedule, nextSlotAfter, scheduleShape, validTimeZone, type Schedule } from '../automations/schedule.ts';
 import type { AutomationStore, Owner, RuleRecord } from '../automations/store.ts';
-import { conditionThreshold, type PriceCondition } from '../automations/trigger.ts';
+import { conditionScale, conditionThreshold, type PriceCondition } from '../automations/trigger.ts';
 import { NETWORKS, composeWorkflowBound } from '../engine/strategy-engine';
 import { NETWORK_CHAINS } from '../engine/capability-catalog';
 import { networkScope } from '../server/network-scope.ts';
@@ -34,6 +34,7 @@ import { b64url, fromB64url, rpIdOf, verifyAssertion, verifyRegistration } from 
 import { ADAPTERS, adapterOf, passkeyAnchor, type AuthorityAdapter } from './adapters.ts';
 import { AUTOMATION_WALLET, automationReserve } from './automation-wallet.ts';
 import { createAutomationWalletService } from './automation-wallet-service.ts';
+import { prepareBoundCatalog } from '../automations/binding.ts';
 import { automationWalletGraph, resolveAuthorityGraph, scopeHash, type EvmClassScope, type GrantScope, type StepBinding } from './authority.ts';
 import { delegationAavePool, delegationAaveReserve, delegationSwapProfile } from './profiles.ts';
 import { ENFORCEMENT, stepCapability } from './capabilities.ts';
@@ -54,6 +55,8 @@ import type { AuthorizationView, BudgetView, CapabilityRowView, CreatedView, Del
   PasskeyView, PreviewView, ReviewView } from './views.ts';
 
 export type DelegationServiceDeps = {
+  readonly accountId?: string | null;
+  readonly observable?: (asset: string) => boolean;
   readonly config: DelegationConfig; readonly db: Database; readonly store: DelegationStore; readonly automations: AutomationStore;
   readonly signer: SignerAdmin | null; readonly transport: (chain: string, purpose: 'read' | 'owner' | 'automation-wallet-return') => ChainTransport | null;
   /** ADR-0012: automation wallets at Privy, or null where this deployment has none. It reads and prepares; it cannot sign. */ readonly walletAdapter?: AuthorityAdapter | null;
@@ -102,11 +105,16 @@ export function createDelegationService(deps: DelegationServiceDeps) {
           amount: display(a.amount, decimals(a.mint)), tokenAccount: a.tokenAccount })) };
     return { grantId: g.grantId, credentialId: g.credentialId, walletNamespace: g.walletNamespace, walletAddress: g.walletAddress, chain: g.chain, network: networkLabel(g.chain),
       mechanism: g.mechanism, state: g.state, scope, sessionAddress: g.sessionAddress, commitment: g.commitment, passkeyId: g.passkeyId, verifiedAt: g.verifiedAt,
-      validFrom: s.validFrom, expiresAt: s.expiresAt, callsUsed: g.callsUsed, enrollment: g.state === 'PENDING_SIGNATURE' ? g.enrollment : null,
+      validFrom: s.validFrom, expiresAt: s.expiresAt, callsUsed: g.callsUsed, enrollment: g.state === 'PENDING_SIGNATURE' ? Object.fromEntries(Object.entries(g.enrollment).filter(([key]) => key !== 'accountId' && key !== 'personDigest')) : null,
       revocation: g.state === 'REVOCATION_REQUESTED' ? g.revocation : null, onChain: ENFORCEMENT[g.mechanism].provider ?? ENFORCEMENT[g.mechanism].onChain, application: ENFORCEMENT[g.mechanism].application };
   }
   function manifestView(m: DelegatedAuthorizationManifest, requirement: WorkflowRequirement | null, setupSignatures = 0): ManifestView {
-    return { authorizationId: m.authorizationId, revision: m.revision, manifestHash: manifestHash(m), workflowHash: m.workflow.workflowHash, chains: m.chains,
+    const d = m.automation?.definition, c = d?.condition;
+    return { ...d ? { trigger: { timezone: m.timezone, schedule: d.schedule ? scheduleShape(d.schedule) : null,
+      condition: c ? { type: c.type, asset: c.asset, threshold: 'threshold' in c ? c.threshold : null, reference: 'reference' in c ? c.reference : null,
+        percent: 'percent' in c ? c.percent : null, checkEveryMinutes: c.checkEveryMinutes, effectiveThreshold: formatScaled(conditionThreshold(c), conditionScale(c)),
+        ...c.asset === 'TOKEN' ? { token: c.token } : {} } : null } } : {},
+      authorizationId: m.authorizationId, revision: m.revision, manifestHash: manifestHash(m), workflowHash: m.workflow.workflowHash, chains: m.chains,
       networks: m.chains.map(networkLabel), actions: m.actions,
       steps: m.credentials.map(c => ({ stepIndex: c.stepIndex, label: requirement ? stepLabel(requirement.steps[c.stepIndex]!.strategy) : `Step ${c.stepIndex + 1}`, chain: c.chain,
         network: networkLabel(c.chain), credentialId: c.credentialId, grantId: c.grantId, walletAddress: c.walletAddress, mechanism: c.mechanism })),
@@ -353,6 +361,7 @@ export function createDelegationService(deps: DelegationServiceDeps) {
     async credentialRevoke(owner: Owner, grantId: string): Promise<GrantView> {
       const grant = await store.grant(owner, grantId) ?? refuse('CREDENTIAL_NOT_FOUND');
       const transport = deps.transport(grant.chain, 'owner') ?? refuse('DELEGATION_CHAIN_UNAVAILABLE');
+      if (grant.mechanism === AUTOMATION_WALLET && !await store.currentWalletGrant(grant)) refuse('AUTOMATION_WALLET_IN_USE');
       const revocation = await adapterOf(grant.mechanism, deps.walletAdapter).prepareRevocation(grant, transport);
       const requested = await store.requestRevocation(owner, grantId, revocation, deps.now());
       await deps.signer?.destroy(grant.sessionKeyRef).catch(() => undefined);
@@ -394,6 +403,11 @@ export function createDelegationService(deps: DelegationServiceDeps) {
       const a = await store.authorization(owner, authorizationId) ?? refuse('AUTHORIZATION_NOT_FOUND');
       if (a.state !== 'PENDING_SIGNATURE') refuse(`AUTHORIZATION_${a.state}`);
       const rev = await store.revision(authorizationId, a.latestRevision) ?? refuse('AUTHORIZATION_NOT_FOUND');
+      if (rev.manifest.credentials.some(c => c.mechanism === AUTOMATION_WALLET)) {
+        await wallets.requireAccount(owner, rev.manifest.credentials[0]!.grantId);
+        if (!config.wallets?.open) refuse('AUTOMATION_WALLETS_OFF');
+        if (!await prepareBoundCatalog(rev.strategy)) refuse('ASSET_CATALOG_UNAVAILABLE');
+      }
       const composed = composeWorkflowBound(rev.strategy, rev.workflowHash);
       const req = composed.ok ? requirementOf(composed) : null;
       if (!req?.ok) return refuse('AUTHORIZATION_WORKFLOW_MISMATCH');
@@ -420,6 +434,8 @@ export function createDelegationService(deps: DelegationServiceDeps) {
     async authorizationSign(owner: Owner, authorizationId: string, revision: number, assertion: unknown): Promise<AuthorizationView> {
       const a = await store.authorization(owner, authorizationId) ?? refuse('AUTHORIZATION_NOT_FOUND');
       const rev = await store.revision(authorizationId, revision) ?? refuse('AUTHORIZATION_NOT_FOUND');
+      if (rev.manifest.credentials[0]?.mechanism === AUTOMATION_WALLET) await wallets.requireAccount(owner, rev.manifest.credentials[0].grantId);
+      if (!config.wallets?.open && rev.manifest.credentials.some(c => c.mechanism === AUTOMATION_WALLET)) refuse('AUTOMATION_WALLETS_OFF');
       if (!rev.envelope || !rev.envelopeDigest || a.latestRevision !== revision) refuse('AUTHORIZATION_NOT_PENDING');
       const passkey = await store.passkey(owner, rev.envelope!.passkeyId);
       if (!passkey || passkey.revokedAt) refuse('PASSKEY_REVOKED');

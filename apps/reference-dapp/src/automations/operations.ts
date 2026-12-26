@@ -20,8 +20,6 @@ import type { AutomationConfig } from './config.ts';
 import type { AutomationLogger } from './log.ts';
 import { automationRuntime, newAutomationId, type AutomationHost, type AutomationSeams } from './runtime.ts';
 import { createAutomationService } from './service.ts';
-import { createPgDelegationStore } from '../delegation/pg-store.ts';
-import { AUTOMATION_WALLET } from '../delegation/automation-wallet.ts';
 import { allocationSwapsOf, isAllocationPlace, isAssetKey, readGuardianRecipe, readPositionScope } from './guardian.ts';
 import type { Owner } from './store.ts';
 import { assertSchedule, canonicalSchedule, scheduleShape } from './schedule.ts';
@@ -50,16 +48,7 @@ export function ownerAutomationService(env: Env, config: AutomationConfig, host:
     prepareGuardian: seams.prepareGuardian ?? (async input => { const { prepareGuardianWorkflow, runHistory } = await import('../server/guardian-prepare.ts');
       return prepareGuardianWorkflow({ ...input, env }, { engine: rt.engine, commitments: rt.commitments ?? null, ...runHistory(host.db, host.tenantId) }); }),
     telegramAvailable: channels.ok && channels.deployment.telegram !== null && channels.deployment.core.tenantId === host.tenantId,
-    // BUILD-AUTOMATION-002: a delegated rule resumes only while its authorization is ACTIVE (a read; no delegation capability is needed here).
-    delegatedResumeGuard: async rule => {
-      if (!rule.authorizationId) return 'DELEGATED_AUTHORIZATION_REQUIRED';
-      const store = createPgDelegationStore(host.db, host.tenantId), authorization = await store.authorization(rule.owner, rule.authorizationId).catch(() => null);
-      if (authorization?.state !== 'ACTIVE') return 'DELEGATED_AUTHORIZATION_REQUIRED';
-      // ADR-0012: only what runs from an automation wallet can run again, and only while its owner still lets FloFi use it.
-      const credential = (await store.revision(rule.authorizationId, authorization.activeRevision ?? authorization.latestRevision).catch(() => null))?.manifest.credentials[0];
-      if (credential?.mechanism !== AUTOMATION_WALLET) return 'EXECUTOR_FUNDED_GAS_RETIRED';
-      return (await store.grant(rule.owner, credential.grantId).catch(() => null))?.state === 'ACTIVE' ? null : 'DELEGATED_AUTHORIZATION_REQUIRED';
-    } });
+  });
 }
 
 const invalid = (): never => { throw new Error('AUTOMATION_INPUT_INVALID'); };

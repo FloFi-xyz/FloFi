@@ -9,7 +9,7 @@
  *
  * It is a double: it says nothing about how Privy itself behaves. That is checked on a real app before the feature is turned on (docs/deploy/AUTOMATION-WALLETS.md).
  */
-import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, verify } from 'node:crypto';
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } from 'node:crypto';
 import { formatRequestForAuthorizationSignature } from '@privy-io/node';
 import { erc7710 } from '@defi-workflow-engine/reference-compiler';
 import { checksum } from './automation-wallet.ts';
@@ -54,6 +54,14 @@ export const DOUBLE_SIGNER_ID = 'signerflofi0000000000001';
 /** `authorizationKey`: FloFi's key, for a double that runs in another process than FloFi (the browser suite). Without it, a new one of this run. */
 export function privyDouble(clock: () => number, authorizationKey?: string) {
   const privateKey = authorizationKey ? createPrivateKey({ key: Buffer.from(authorizationKey, 'base64'), format: 'der', type: 'pkcs8' }) : generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey, publicKey = createPublicKey(privateKey), signerId = DOUBLE_SIGNER_ID;
+  const identity = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const accessToken = (sub = 'did:privy:person01') => {
+    const iat = Math.floor(Date.now() / 1000);
+    const body = [{ alg: 'ES256', typ: 'JWT', kid: 'mock' }, { iss: 'privy.io', aud: 'appflofi00000000000000001', sub, sid: 'csfixture0000000000000000', iat, exp: iat + 3600 }]
+      .map(value => Buffer.from(JSON.stringify(value)).toString('base64url')).join('.');
+    return body + '.' + sign('sha256', Buffer.from(body), { key: identity.privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url');
+  };
+  const people = new Map<string, string>();
   const wallets = new Map<string, DoubleWallet>(), policies = new Map<string, Json>(), quorums = new Map<string, Json>(), log: { readonly method: string; readonly path: string; readonly body: Json }[] = [];
   const control = { /** The next request gets no answer. */ down: false, /** Runs before a signature is made. */ beforeSign: null as null | (() => Promise<void>), /** Replaces the signed bytes. */ tamper: null as null | ((raw: string) => Promise<string>), signatures: 0 };
   const shape = (w: DoubleWallet) => ({ id: w.id, address: checksum(w.address), chain_type: 'ethereum', additional_signers: w.signers, owner_id: w.ownerId, policy_ids: [], created_at: 1, exported_at: null, imported_at: null });
@@ -62,6 +70,13 @@ export function privyDouble(clock: () => number, authorizationKey?: string) {
     const request = new Request(input, init), url = new URL(request.url), text = request.method === 'GET' ? '' : await request.text(), body = (text ? JSON.parse(text) : {}) as Json, path = url.pathname;
     log.push({ method: request.method, path, body });
     if (control.down) return answer(503, { error: 'unavailable' });
+    if (path === '/v1/apps/appflofi00000000000000001/jwks.json') return answer(200, { keys: [{ ...identity.publicKey.export({ format: 'jwk' }), kid: 'mock', alg: 'ES256', use: 'sig' }] });
+    if (path.startsWith('/v1/users/')) {
+      const id = decodeURIComponent(path.slice('/v1/users/'.length));
+      return answer(200, { id, created_at: 1, linked_accounts: [...wallets.values()].filter(w => people.get(w.address) === id).map((w, index) => ({
+        type: 'wallet', id: w.id, address: w.address, chain_type: 'ethereum', wallet_client_type: 'privy', connector_type: 'embedded', imported: false, wallet_index: index + 1, delegated: w.signers.length > 0, user_can_sign: true,
+      })) });
+    }
     if (path === '/v1/wallets/address') { const w = wallets.get(String(body.address).toLowerCase()); return w ? answer(200, shape(w)) : answer(404, { error: 'not found' }); }
     if (path.startsWith('/v1/key_quorums/')) { const q = quorums.get(path.split('/').at(-1)!); return q ? answer(200, q) : answer(404, { error: 'not found' }); }
     if (path === '/v1/policies' && request.method === 'POST') {
@@ -91,13 +106,14 @@ export function privyDouble(clock: () => number, authorizationKey?: string) {
     return answer(404, { error: `not modelled ${path}` });
   }) as typeof fetch;
   return {
-    transport, signerId, wallets, policies, quorums, log, control, app: { appId: 'appflofi00000000000000001', appSecret: 'secret-for-tests-only-000000', apiUrl: 'https://api.privy.io' },
+    accessToken, transport, signerId, wallets, policies, quorums, log, control, app: { verificationKey: identity.publicKey.export({ format: 'pem', type: 'spki' }).toString(), appId: 'appflofi00000000000000001', appSecret: 'secret-for-tests-only-000000', apiUrl: 'https://api.privy.io' },
     authorizationKey: privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64'),
     /** An embedded wallet of one person. */
-    async createWallet(person = 'did:privy:person1'): Promise<DoubleWallet> {
+    async createWallet(person = 'did:privy:person01'): Promise<DoubleWallet> {
       const key = await evmWallet(), { address } = key, ownerId = 'owner' + createHash('sha256').update(person).digest('hex').slice(0, 19);
       quorums.set(ownerId, { id: ownerId, user_ids: [person], authorization_keys: [], authorization_threshold: 1, display_name: null });
       const w: DoubleWallet = { id: `wallet${String(wallets.size + 1).padStart(18, '0')}`, address, key, ownerId, signers: [] };
+      people.set(address, person);
       wallets.set(address, w);
       return w;
     },
