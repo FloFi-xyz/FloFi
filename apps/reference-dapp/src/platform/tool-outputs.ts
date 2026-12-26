@@ -14,6 +14,7 @@ import type { CopilotContextCard } from '../domain/intelligence/operational-stat
 import { ONCHAIN_WINDOWS } from '../domain/onchain-market';
 import { compileSchema } from '../engine/strategy-spec';
 import { toolEntry } from './tool-catalogue.ts';
+import { NEXT } from './tool-recovery.ts';
 
 // ── Words ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 type Schema = { readonly type?: 'object' | 'array' | 'string' | 'number' | 'integer' | 'boolean' | 'null'; readonly anyOf?: readonly Schema[]; readonly items?: Schema; readonly properties?: Fields; readonly required?: readonly string[];
@@ -29,12 +30,15 @@ const text: Schema = { type: 'string' }, flag: Schema = { type: 'boolean' }, num
 const YES = only(true), NO = only(false), CODE: Schema = { type: 'string', pattern: '^[A-Z][A-Z0-9_]{2,80}$' }, DECIMAL: Schema = { type: 'string', pattern: '^-?[0-9]+(?:\\.[0-9]+)?$' };
 
 type ToolAnswer = { readonly done: Schema; readonly refused: Schema };
-/** `more`: what else the tool says of a call it did not serve, beside its closed code. FloFi's loop refuses with the code alone (no room, no time, not a tool of this turn). */
-const answer = (done: Schema, more: Fields = {}): ToolAnswer => Object.freeze({ done, refused: shape({ ok: NO, code: CODE, ...more }) });
+/**
+ * `more`: what else the tool says of a call it did not serve, beside its closed code. FloFi's loop refuses with the code alone (no room, no time, not a tool of this turn). `field` and `detail` name an argument that does not
+ * fit and what it takes, and `next` is one of FloFi's fixed sentences (`tool-recovery.ts`), whichever the tool.
+ */
+const answer = (done: Schema, more: Fields = {}): ToolAnswer => Object.freeze({ done, refused: shape({ ok: NO, code: CODE, field: opt(text), detail: opt(text), next: opt(one(...Object.values(NEXT))), ...more }) });
 
 // ── What FloFi does itself ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** All a model ever hears of these: FloFi has the request, or what is wrong with the call. Never what came of it. */
-const HANDED: ToolAnswer = answer(shape({ ok: YES, status: only('HANDED_TO_FLOFI'), done: NO }), { field: opt(text), detail: opt(text), hint: opt(text) });
+const HANDED: ToolAnswer = answer(shape({ ok: YES, status: only('HANDED_TO_FLOFI'), done: NO, hint: opt(text) }), { field: opt(text), detail: opt(text), hint: opt(text) });
 
 // ── The context card ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** Every field of a part of the card, by its type: one that is added there is a type error here until somebody decides whether a model may read it. */

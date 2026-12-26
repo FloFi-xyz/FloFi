@@ -95,20 +95,23 @@ function Rows({ card: { area, only }, account: { view }, disabled, onChoose }: S
       {act && <button type="button" className="chat-action" data-variant="secondary" aria-label={`${act.label} ${name}`} disabled={disabled} onClick={() => onChoose(act.ask, key)}>{act.label}</button>}</div>
     {address && <Address value={address}/>}</li>)}</ul>;
 }
-/** The latest runs of the wallet shown, as the history page names them. Nothing is drawn until they are read. */
+/**
+ * The latest runs of the wallet shown, as the history page names them. One that did not simply complete says what became of it: "In progress" is anything between sent and arrived. Nothing is drawn until they are read, and an
+ * empty list is only that none is listed: a request the wallet was handed may still have been sent.
+ */
 function Activity({ account }: { readonly account: CopilotAccount }) {
   const { t } = useLocale(), language = useAccountLanguage(), words = accountLabels(language), address = account.view.plans.owner?.address ?? null;
-  const [read, setRead] = useState<{ readonly address: string; readonly runs: readonly DashboardRunView[] | null } | null>(null);
+  const [read, setRead] = useState<{ readonly address: string; readonly runs: readonly DashboardRunView[] | null; /** The wallet has to be proven before its history is read. */ readonly locked?: true } | null>(null);
   useEffect(() => {
     if (!address) return;
     let active = true;
     const abort = new AbortController();
-    dashboardSnapshot(address, null, abort.signal).then(snapshot => { if (active) setRead({ address, runs: snapshot.connection === 'CONNECTED' ? snapshot.runs.slice(0, RUNS_SHOWN).map(run => projectDashboardRun(run)) : null }); }, () => { if (active) setRead({ address, runs: null }); });
+    dashboardSnapshot(address, null, abort.signal).then(snapshot => { if (active) setRead({ address, runs: snapshot.connection === 'CONNECTED' ? snapshot.runs.slice(0, RUNS_SHOWN).map(run => projectDashboardRun(run)) : null, ...snapshot.connection === 'SIGN_IN_REQUIRED' ? { locked: true as const } : {} }); }, () => { if (active) setRead({ address, runs: null }); });
     return () => { active = false; abort.abort(); };
   }, [address]);
   const now = read?.address === address ? read : null;
-  return <>{!now ? null : now.runs === null ? <p role="alert">{words.unread}</p> : now.runs.length ? <ul className={styles.items}>{now.runs.map(({ run, title, status, networks }) => <li key={run.runId}><div className={styles.line}><span className={styles.name}><b>{t(title)}</b><em className={styles.mark}>{t(status)}</em>
-      <small>{[...networks, ...run.updatedAt ? [accountText.when(run.updatedAt, language)] : []].join(' · ')}</small></span></div></li>)}</ul> : <p>{words.nothingYet}</p>}
+  return <>{!now ? null : now.runs === null ? <p role="alert">{now.locked ? words.verifyWallet : words.unread}</p> : now.runs.length ? <ul className={styles.items}>{now.runs.map(({ run, title, status, message, networks }) => <li key={run.runId}><div className={styles.line}><span className={styles.name}><b>{t(title)}</b><em className={styles.mark}>{t(status)}</em>
+      <small>{[...networks, ...run.updatedAt ? [accountText.when(run.updatedAt, language)] : []].join(' · ')}</small>{status !== 'Completed' && <small>{t(message)}</small>}</span></div></li>)}</ul> : <p>{words.noRuns}</p>}
     <div className="automation-row-actions copilot-options"><button type="button" className="chat-action" data-variant="secondary" onClick={() => openAccount('history')}>{words.all}</button></div></>;
 }
 /**

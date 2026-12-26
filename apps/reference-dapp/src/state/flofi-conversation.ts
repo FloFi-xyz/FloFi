@@ -106,7 +106,7 @@ import { composerActions } from '../domain/composer-presentation';
 import { projectCanvasAction } from '../domain/canvas-lifecycle';
 import { currentExecution, isFinalExecutionResult, unsentRefreshable } from '../domain/execution-result';
 import { STEPS_COMPLETED } from '../domain/workflow-progress';
-import { OWNER_ACTIVE_RUN_PHASES, REPORTED_RUN_OUTCOMES, runConfirmation, runOutcome, type RunOutcome } from '../domain/run-confirmation';
+import { OWNER_ACTIVE_RUN_PHASES, REPORTED_RUN_OUTCOMES, runConfirmation, runOutcome, sentAny, type RunOutcome } from '../domain/run-confirmation';
 import { JUPITER_PERPS_FINAL_STATUSES, jupiterPerpsConfirmation, jupiterPerpsPositionsPrompt } from '../domain/jupiter-perps-lifecycle';
 import type { RunView } from '../workflow-runs/service';
 import { requotedMessage, simulationError } from '../domain/simulation-presentation';
@@ -482,7 +482,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   // "Add another action" continues the workflow until that one ends again: what is asked for after it ended is a new operation.
   useEffect(() => { if (bridge.standing === 'ENDED') extending.current = null; }, [bridge.standing]);
   const turnRef = useRef<{ readonly text: string; /** What is kept of it in place of its words, when they say something private. */ readonly words?: string; readonly separate: boolean; readonly base: Workflow; /** A model read this message, so nothing here does. */ readonly agent?: boolean;
-    /** Where the person wants it, as the model read it (`CopilotReply.placement`). */ readonly placement?: 'NEW' | 'CONTINUE' | undefined } | null>(null);
+    /** Where the person wants it, as the model read it (`CopilotReply.placement`). */ readonly placement?: 'NEW' | 'CONTINUE' | undefined; /** One more of a step there is, as the model read it (`CopilotReply.again`). */ readonly again?: true } | null>(null);
+  /** The operation the chat added last, and the plan as it was then: the same one said again is not a second one (`commit`). */
+  const added = useRef<{ readonly key: string; readonly workflowId: string; readonly revision: number } | null>(null);
   const reviewLock = useRef<{ scope: number; key: string | null; sawBusy: boolean; settled: boolean; language: ConversationLanguage; continuation?: boolean } | null>(null);
   /** P12: the whole-workflow simulation the chat started, until its end is said. `handed`: that path turned out not to run this workflow. */
   const wholeWatch = useRef<{ readonly scope: number; readonly language: ConversationLanguage; readonly key: string; settled: boolean; handed: boolean } | null>(null);
@@ -1046,6 +1048,11 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     /** What the server built for a position is always a workflow of its own, on an empty Canvas too: its identity says that its figures are private. */
     const separate = Boolean(apart) || own;
     if (apart === 'HELD') { hold(scope, meta.language, meta.role, { command, meta }); return false; }
+    // BUILD-FLOFI-AGENTIC-HARNESS-002 (P06): "yes, set it up like that" is read as the same step once more. On a plan nothing changed since, with nothing run, it is the one that is there: "one more" is a call of its own.
+    const key = addsOperation(command, before) ? JSON.stringify({ ...command, baseRevision: 0 }) : null, turn = turnRef.current;
+    if (key && turn?.agent && !separate && !turn.again && turn.placement !== 'NEW' && added.current?.key === key && added.current.workflowId === before.workflowId && added.current.revision === before.revision && !now.bridge.standing && !currentExecution(now.bridge.progress)?.started && !now.bridge.workflowRun?.run) {
+      say(scope, meta.language, (_, c) => [c.noChange, { options: [c.addAnother, c.review] }], meta.role); return true;
+    }
     if (now.bridge.editingPaused && !apart) { say(scope, meta.language, language => [translate(language, EDITING_PAUSED), { notes: commitNotes(meta, language) }], meta.role); return false; }
     const preview = editorReducer(now.state, command, now.context);
     const lost = separate || preview.error ? [] : lostSteps(before, preview.workflow, command, now.context, meta.language);
@@ -1073,6 +1080,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     // A position operation on the step the workflow already holds leaves the IR as it is: it only prepares the operation for Simulate.
     if (result.expected === result.before) { lastCommit.current = null; confirm(scope, pending, result.before); return true; }
     pendingCommit.current = pending;
+    added.current = key ? { key, workflowId: result.expected.workflowId, revision: result.expected.revision } : null;
     return true;
   }
 
@@ -1257,7 +1265,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     keepsApart: direct && Boolean(latest.current.bridge.leaveWorkflow),
     reply: async reply => {
       if (turn.scope !== session.current) return false;
-      const done = present(turn.scope, reply, inLanguage(first), cardsNow.current);
+      const done = await presented(turn, reply, inLanguage(first));
       await landed();
       return done && turn.scope === session.current;
     },
@@ -1766,6 +1774,33 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     execute(scope, language, open.open.binding);
     return true;
   }
+  /**
+   * BUILD-FLOFI-AGENTIC-HARNESS-002 (P03): where the execution of the plan that is open stands, from its own record: the one in steps, or the one that was confirmed whole. Read only, and what is said keeps apart what was sent,
+   * what was confirmed and what was reconciled. False: this page holds none, which says nothing of what was sent before.
+   */
+  function executionSaid(scope: number, language: ConversationLanguage): boolean {
+    const view = latest.current.bridge, stands = (shown: ConversationLanguage) => executionStatusAnswer(view, 'OUTCOME', shown, Boolean(view.controls.checkFailed), null, Boolean(view.controls.requesting));
+    if (stands(language)) {
+      const check = view.controls.canCheck;
+      say(scope, language, (shown, c) => { const said = stands(shown)!; return [said.text, { notes: said.notes, ...check ? { options: [c.checkStatus] } : {} }]; });
+      return true;
+    }
+    const own = view.workflowRun, run = own?.run, outcome = run ? runOutcome(run, own.error) : 'ENDED';
+    if (!run || outcome === 'ENDED') return false;
+    const names = (copilot.savedRecipients?.() ?? []).map(recipient => ({ label: recipient.label, address: recipient.address })), told = (shown: ConversationLanguage) => runConfirmation(run, outcome, shown, names, own.owner);
+    say(scope, language, (shown, c) => { const said = told(shown); return said ? [said.text, { ...said.notes.length ? { notes: said.notes } : {}, ...said.explorer.length ? { explorer: said.explorer } : {} }]
+      : c.statusInProgress(translate(shown, STEPS_COMPLETED, run.steps.filter(step => step.state === 'RECONCILED').length, run.steps.length)); });
+    return true;
+  }
+  /** One answer, shown. Asked how an execution is going with none of the open plan's on this page ("my bridge is stuck", another day), it shows the latest ones of the wallet, each with what became of it. */
+  async function presented(turn: Turn, reply: CopilotReply, language: ConversationLanguage): Promise<boolean> {
+    const view = latest.current.bridge, { run, error } = view.workflowRun ?? {}, here = Boolean(currentExecution(view.progress)) || Boolean(run) && runOutcome(run!, error ?? null) !== 'ENDED';
+    if (reply.journey !== 'STATUS' || !direct || here || !view.account || copilot.drafting()) return present(turn.scope, reply, language, cardsNow.current);
+    // The Guardian cards the answer leaves behind close, as they do with any other answer.
+    if (cardsNow.current.length) setGuardianCards([]);
+    if (reply.text.trim()) append(turn.scope, { role: 'ai', text: reply.text, notes: reply.notes, options: reply.options, ...reply.agent || reply.markdown ? { rich: true } : {} });
+    return (await accountAsk(turn, { area: 'ACTIVITY', op: 'LIST' }, { words: [], masks: [], tokens: [] }, language)).done;
+  }
   function lifecycle(scope: number, request: NonNullable<ReturnType<typeof lifecycleRequest>>, language: ConversationLanguage) {
     const view = latest.current.bridge;
     if (request === 'REVIEW') { startReview(scope, language); return; }
@@ -1788,7 +1823,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     }
     const live = currentExecution(view.progress);
     if (request === 'STATUS') {
-      if (!live) { say(scope, language, (_, c) => c.statusUnavailable); return; }
+      if (!live) { if (!executionSaid(scope, language)) say(scope, language, (_, c) => c.statusUnavailable); return; }
       if (view.controls.canCheck) { say(scope, language, (_, c) => c.statusChecking); view.controls.checkStatus(); }
       follow(scope, language); return;
     }
@@ -1812,6 +1847,17 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     }
     if (step === 'BLOCKER') { keeping(OWN_LINE.BLOCKER, () => sayBlocked(scope, language)); return; }
     if (step === 'UNDO') { say(scope, language, (_, c) => lastCommit.current ? [c.undoOffer, { options: [c.undo] }] : c.undoUnavailable); return; }
+    // It is read from the record and said, and the check that may move it runs beside. What it finds is said when it is something else than this.
+    if (step === 'STATUS' && executionSaid(scope, language)) {
+      const { controls } = latest.current.bridge;
+      if (controls.canCheck && currentExecution(latest.current.bridge.progress)) { controls.checkStatus(); follow(scope, language); watch.current = { ...watch.current!, phase: conversationExecution(latest.current.bridge)?.phase ?? null }; }
+      return;
+    }
+    // Another quote or route of a request that was sent would be a second one. Where it stands is the answer.
+    if (step === 'REFRESH' || step === 'ROUTE') {
+      const view = latest.current.bridge, { run, error } = view.workflowRun ?? {}, underway = workflowExecuting(view) || Boolean(run) && (['PENDING', 'UNKNOWN'].includes(runOutcome(run!, error ?? null)) || runOutcome(run!, error ?? null) === 'OPEN' && sentAny(run!));
+      if (underway && executionSaid(scope, language)) return;
+    }
     if (step !== 'STATUS' && latest.current.bridge.manualSimulation) { say(scope, language, (_, c) => [c.resumeReadyReview, { options: [c.review] }]); return; }
     lifecycle(scope, step, language);
   }
@@ -2615,7 +2661,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         // The conversation (or the wallet's Copilot state) this message was written in ended while it was interpreted: nothing is said or done.
         if (turn.scope !== session.current || reply?.code === 'COPILOT_CONVERSATION_ENDED') return;
         if (agent && reply) {
-          if (reply.code !== COPILOT_TURN_SHOWN) present(turn.scope, reply, inLanguage(language), cardsNow.current);
+          if (reply.code !== COPILOT_TURN_SHOWN) await presented(turn, reply, inLanguage(language));
           return;
         }
         if (!reply) { system(scope, language, guidance); return; }
@@ -2642,7 +2688,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (agent && reply.dismiss) latest.current.workflow.dismissProposal();
     // The person said which language FloFi writes in: from here on, this turn included. Back to following them, it is the one this message is in.
     if (agent && reply.languageSet !== undefined) spoken.current = { language: reply.languageSet ?? (copilot.language() === 'PT' ? 'PT' : 'EN'), chosen: reply.languageSet !== null };
-    if (agent && reply.placement) turnRef.current = { ...turnRef.current!, placement: reply.placement };
+    if (agent && (reply.placement || reply.again)) turnRef.current = { ...turnRef.current!, ...reply.placement ? { placement: reply.placement } : {}, ...reply.again ? { again: true } : {} };
     if (agent && reply.agent && reply.text.trim() && !reply.journey) otherwiseAsked.current = true;
     const guarded = guardianReply(reply, guardedBefore);
     if (agent && guarded.guardianCards?.length) otherwiseAsked.current = true;

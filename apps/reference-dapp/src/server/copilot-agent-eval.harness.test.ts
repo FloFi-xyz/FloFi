@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { registerFixtureCatalogs, resetNetworkCatalogs } from '../domain/intelligence/intelligence.test-harness';
 import { setActiveNetworkScope } from '../domain/network-scope';
+import { evalBudget, maxUsdOf, usageOf } from '../evaluation/budget.test-harness';
 import { runConversations, runSemantic, semanticPlan, semanticReport, shardOf, wrongSelectors, type SemanticFile } from '../evaluation/live-run.test-harness';
 import { scriptedModel } from '../evaluation/play.test-harness';
 import { scriptedProvider, type Round } from '../evaluation/provider-double.test-harness';
@@ -65,12 +66,42 @@ describe('the semantic suite', () => {
     expect(file.path).toBe('interpreter'); expect(Object.keys(file.numbers.bySurface)).toEqual(['WEB']); expect(file.numbers.all.modelReachRate).toBeLessThan(1);
   });
 });
+describe('what a run may spend', () => {
+  const body = (more: object = {}) => JSON.stringify({ model: 'claude-sonnet-5-5', max_tokens: 1_000, messages: [], ...more }), whole = (usage: object) => Response.json({ usage }), post = (text: string): RequestInit => ({ method: 'POST', body: text });
+  it('is an amount somebody gave, and nothing leaves without one or for a model with no price', async () => {
+    expect([undefined, '', '0', '-1', 'abc', '1e9', '20000', ' 2.50 '].map(maxUsdOf)).toEqual([null, null, null, null, null, null, null, 2.5]);
+    for (const [asked, why] of [[body({ model: 'unlisted' }), 'no known price'], [body({ max_tokens: undefined }), 'no longest answer']] as const) { let sent = 0; const budget = evalBudget({ maxUsd: 5, network: (async () => { sent += 1; return whole({}); }) as typeof fetch }); await expect(budget.fetch('https://api.anthropic.com', post(asked))).rejects.toThrow(why); expect(sent).toBe(0); expect(budget.stopped()).toContain(why); }
+    const priced = evalBudget({ maxUsd: 5, network: (async () => whole({ input_tokens: 1_000_000, output_tokens: 0 })) as typeof fetch, prices: { unlisted: { inputPerMTok: 3, outputPerMTok: 9 } } }); await priced.fetch('https://api.openai.com', post(body({ model: 'unlisted' }))); expect(await priced.spent()).toMatchObject({ usd: 3, requests: 1, stopped: null });
+  });
+  it('is never passed: a request that could cost more than what is left is not sent, and the ones under way are counted', async () => {
+    // Up to a thousand tokens at $10 a million: a cent each, and what the text costs.
+    let sent = 0; const budget = evalBudget({ maxUsd: 0.025, network: (async () => { sent += 1; return whole({ input_tokens: 100, output_tokens: 1_000 }); }) as typeof fetch }), ask = () => budget.fetch('https://api.anthropic.com', post(body()));
+    const answers = await Promise.allSettled([ask(), ask(), ask()]); expect(answers.map(({ status }) => status)).toEqual(['fulfilled', 'fulfilled', 'rejected']); expect(sent).toBe(2); await expect(ask()).rejects.toThrow('what is left of $0.025');
+    expect(await budget.spent()).toMatchObject({ usd: 0.0204, requests: 2, inputTokens: 200, outputTokens: 2_000, unread: 0 });
+  });
+  it('reads both providers\' usage, streamed or whole, and counts what it could not read at the most it could be', async () => {
+    const line = (event: object) => `event: x\ndata: ${JSON.stringify(event)}\n\n`;
+    expect(usageOf(line({ type: 'message_start', message: { usage: { input_tokens: 10, cache_creation_input_tokens: 5, cache_read_input_tokens: 100, output_tokens: 1 } } }) + line({ type: 'message_delta', usage: { output_tokens: 40 } }))).toEqual({ input: 110, written: 5, cached: 100, output: 40 });
+    expect(usageOf(line({ type: 'response.output_text.delta', delta: 'hi' }) + line({ type: 'response.completed', response: { usage: { input_tokens: 120, input_tokens_details: { cached_tokens: 90 }, output_tokens: 7 } } }))).toEqual({ input: 120, written: 0, cached: 90, output: 7 }); expect(usageOf('event: ping')).toBeNull();
+    const cut = evalBudget({ maxUsd: 1, network: (async () => { throw new TypeError('cut'); }) as typeof fetch }); await expect(cut.fetch('https://api.anthropic.com', post(body()))).rejects.toThrow('cut'); const { usd, unread } = await cut.spent(); expect(unread).toBe(1); expect(usd).toBeGreaterThan(0.01);
+  });
+  it.each([[401, 1], [402, 1], [403, 1], [500, 5], [429, 5]] as const)('ends at %s after %s requests, and asks nothing more', async (status, times) => {
+    let sent = 0; const budget = evalBudget({ maxUsd: 5, network: (async () => { sent += 1; return new Response('{}', { status }); }) as typeof fetch });
+    for (let at = 0; at < 8; at += 1) await budget.fetch('https://api.anthropic.com', post(body())).catch(() => undefined); expect(sent).toBe(times); expect(await budget.spent()).toMatchObject({ usd: 0, stopped: expect.stringContaining(String(status)) as string });
+  });
+  it('a run it stops keeps what was played, counts nothing against the model, and says why it is not whole', async () => {
+    const { model, next } = scriptedModel('ANTHROPIC'), scenarios = some('two-alerts', 'rename-wallet', 'not-on-weekends'), priced = { 'claude-sonnet-5-5': null }, play = async (maxUsd: number, dir: string) => { const budget = evalBudget({ maxUsd, network: model.fetch, prices: priced }), file = await runSemantic({ ...base, model: { ...model, model: 'claude-sonnet-5-5', fetch: budget.fetch }, path: 'agent', out: folder(dir), scenarios, surfaces: ['WEB'], languages: ['PT', 'EN'], choice: 'SAMPLE', cue: next, stopped: budget.stopped }); return { file, spent: await budget.spent() }; };
+    const whole = await play(50, 'budget-whole'); expect(whole.file.numbers.all).toMatchObject({ wordings: 12, closedResultRate: 1 }); expect(whole.file.coverage).toMatchObject({ planned: 12, languages: ['PT', 'EN'] }); expect(Object.keys(whole.file.numbers.byLanguage)).toEqual(['EN', 'PT']); expect(Object.keys(whole.file.numbers.byArea!)).toEqual(['AUTOMATION', 'RECIPIENT']); expect(whole.spent.requests).toBe(whole.file.turns.reduce((sum, turn) => sum + turn.modelCalls, 0));
+    const most = whole.spent.usd / 2 + 0.2, part = await play(most, 'budget-part'); expect(part.spent.usd).toBeLessThanOrEqual(most); expect(part.file.turns.length).toBeGreaterThan(0); expect(part.file.turns.length).toBeLessThan(12); expect(part.file.numbers.all).toMatchObject({ closedResultRate: 1, failureRate: 0 });
+    expect(readFileSync(join(folder('budget-part'), 'semantic.md'), 'utf8')).toMatch(/In PT, EN\. .*\n+The run is not complete: .* It stopped: the next request could cost more than what is left/);
+  });
+});
 describe('what a run is asked to play', () => {
   const wrong = (env: Record<string, string>) => wrongSelectors(env, ['two-alerts', 'greet-en-1']);
   it('is what its selectors say, and one that holds something else is named, so nothing is played or billed in its place', () => {
     expect(wrong({})).toEqual([]); expect(wrong({ FLOFI_EVAL_SHARD: ' ', FLOFI_EVAL_PROVIDERS: '' })).toEqual([]);
     expect(wrong({ FLOFI_EVAL_PROVIDERS: 'OPENAI, ANTHROPIC', FLOFI_EVAL_SUITES: 'semantic', FLOFI_EVAL_PATHS: 'agent,interpreter', FLOFI_EVAL_SURFACES: 'TELEGRAM', FLOFI_EVAL_WORDINGS: 'ALL', FLOFI_EVAL_CASES: 'two-alerts,greet-en-1', FLOFI_EVAL_SHARD: '2/4', FLOFI_EVAL_JUDGE: 'openai' })).toEqual([]);
-    for (const [name, value] of [['PROVIDERS', 'anthropic'], ['PROVIDERS', 'OPENAI,ANTROPIC'], ['SUITES', 'semantics'], ['PATHS', 'Agent'], ['SURFACES', 'WEB,TELEGRAN'], ['WORDINGS', 'all'], ['WORDINGS', 'ALL,SAMPLE'], ['CASES', 'two-alerts,two-alert'], ['CASES', ','], ['SHARD', '0/4'], ['SHARD', '5/4'], ['SHARD', '1'], ['JUDGE', 'claude']] as const) expect(wrong({ [`FLOFI_EVAL_${name}`]: value }), `${name}=${value}`).toEqual([`FLOFI_EVAL_${name}=${value}`]);
+    for (const [name, value] of [['PROVIDERS', 'anthropic'], ['PROVIDERS', 'OPENAI,ANTROPIC'], ['SUITES', 'semantics'], ['PATHS', 'Agent'], ['SURFACES', 'WEB,TELEGRAN'], ['WORDINGS', 'all'], ['WORDINGS', 'ALL,SAMPLE'], ['CASES', 'two-alerts,two-alert'], ['CASES', ','], ['SHARD', '0/4'], ['SHARD', '5/4'], ['SHARD', '1'], ['JUDGE', 'claude'], ['LANGUAGES', 'pt'], ['LANGUAGES', 'PT,FR']] as const) expect(wrong({ [`FLOFI_EVAL_${name}`]: value }), `${name}=${value}`).toEqual([`FLOFI_EVAL_${name}`]);
     expect([shardOf(''), shardOf('2/4'), shardOf('0/4')]).toEqual([{ part: 1, of: 1 }, { part: 2, of: 4 }, null]);
   });
 });

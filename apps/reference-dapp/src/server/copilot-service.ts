@@ -530,6 +530,9 @@ export type CopilotTelemetry = { readonly event: 'flofi.copilot.interpret'; read
   readonly engine?: 'AGENT';
   /** BUILD-FLOFI-AGENTIC-PERFORMANCE-001 (agent turns): ms until the first visible text, and the provider's and FloFi's tools' total time. */
   readonly firstTextMs?: number; readonly modelMs?: number; readonly toolMs?: number;
+  /** BUILD-FLOFI-AGENTIC-HARNESS-002 (P07, agent turns): requests to the provider, input and output tokens of all of them, ms until the first words shown or the first request FloFi took, and replies that said something was
+   *  done when nothing was (present when > 0). Counts only. */
+  readonly modelCalls?: number; readonly totalTokens?: number; readonly firstUsefulMs?: number; readonly corrections?: number;
   /** BUILD-FLOFI-PRODUCT-FIX-003 (P05): provider rounds asked again after a failure before any output (agent turns; present when > 0). */
   readonly providerRetries?: number;
   /** Input tokens read from, and written to, the provider's prompt cache across the turn's requests (present when the provider reports them). */

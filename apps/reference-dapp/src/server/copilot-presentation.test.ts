@@ -45,7 +45,8 @@ describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: presentation in the agent turn',
     const web = copilotAgentInstructions('WEB'), telegram = copilotAgentInstructions('TELEGRAM');
     expect(web).toMatch(/This chat renders Markdown/);
     expect(web).toMatch(/language flofi/);
-    expect(web).toMatch(/FloFi drops any block holding a number it did not read/);
+    // BUILD-FLOFI-AGENTIC-HARNESS-002 (P07, intentional): how a figure is drawn is said when a read brought some, not in every request.
+    expect(web).toContain('Pictures of figures are for the ones a FloFi tool returns in this turn'); expect(web).not.toContain('"type":"comparison"');
     expect(web).toMatch(/CoinGecko market tools when they are among your tools: use them rather than saying FloFi cannot show it/);
     expect(web).toMatch(/a trending list is CoinGecko's trending rank, not a volume ranking/);
     expect(telegram).not.toMatch(/This chat renders Markdown/);
@@ -56,6 +57,9 @@ describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: presentation in the agent turn',
     const { transport, bodies } = scripted([call('discover_tokens', { network: 'solana', mode: 'screen', sort: { by: 'volumeUsd', direction: 'desc' } }), say(reply)]);
     const result = await runCopilotAgent(request, { transport, settings, toolkit: toolkit(), surface: 'WEB' });
     expect((bodies[0]!.tools as { name: string }[]).map(tool => tool.name)).toEqual(expect.arrayContaining(['discover_tokens', 'research_token', 'compare_tokens']));
+    const notes = (body: Record<string, unknown>) => (body.input as { role?: string; content?: string }[]).filter(item => item.role === 'developer' && item.content!.includes('how to draw these figures'));
+    expect(notes(bodies[0]!)).toHaveLength(0); expect(notes(bodies[1]!)).toHaveLength(1); expect((bodies[1]!.input as unknown[]).at(-1)).toBe(notes(bodies[1]!)[0]);
+    for (const part of ['"type":"comparison"', 'FloFi drops any block holding a number it did not read', 'risk indicators', 'one short line with the source and retrieval time']) expect(notes(bodies[1]!)[0]!.content).toContain(part);
     expect(result.ok).toBe(true);
     const text = result.ok ? result.text : '';
     expect(text).toContain('## Highest pool volume');
