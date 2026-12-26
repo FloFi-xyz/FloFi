@@ -213,11 +213,13 @@ const definitions = [
   ['owner-history', ['--config', 'playwright.owner-history.config.ts', ...v2Only], { TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
   // BUILD-FLOFI-AUTH-WALLETS-001: FloFi accounts and FloFi Wallet on its own origin (sign-in, encrypted email codes, unlock, create, import,
   // export) against the MOCKED loopback identity and wallet provider (e2e/account-harness.ts) on a disposable PostgreSQL database.
-  ['auth-wallets', ['--config', 'playwright.auth-wallets.config.ts', ...v2Only], { TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
+  // The account harness also checks public access, existing identity proofs and shared legal navigation.
+  // Keep the original engineering scope: Google sign-in must not auto-provision wallets during the holdings comparison.
+  ['auth-wallets', ['--config', 'playwright.auth-wallets.config.ts', ...v2Only], { FLOFI_E2E_PUBLIC_ACCESS: 'MOCKED_LOOPBACK_ONLY', TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
   // BUILD-FLOFI-BETA-UX-INTELLIGENCE-001 (WS01): the same suite in the public product's scope, where the account wallet lifecycle runs: a Google
   // user who skips Add wallets gets both wallets in /app, connected and copyable, without Credentials (MOCKED loopback Privy and database).
   // BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P01): and a new account's first-access V2 tour (desktop and phone), which needs V2 and a real account.
-  ['auth-wallets-public', ['--config', 'playwright.auth-wallets.config.ts', '--grep', 'BETA-UX-INTELLIGENCE|ONBOARDING-RESPONSIVE'], { TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres', FLOFI_E2E_NETWORK_SCOPE: 'PUBLIC_MAINNET' }],
+  ['auth-wallets-public', ['--config', 'playwright.auth-wallets.config.ts', 'auth-wallets.spec.ts', '--grep', 'BETA-UX-INTELLIGENCE|ONBOARDING-RESPONSIVE'], { TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres', FLOFI_E2E_NETWORK_SCOPE: 'PUBLIC_MAINNET' }],
   // BUILD-FLOFI-ENGINEERING-EFFICIENCY-002: the previous shell's own presentation, on the harness of each suite it belongs to.
   ['rollback-default-product', ['brand-ux-001.spec.ts', 'canvas-ux.spec.ts', 'swap-authoring.spec.ts', 'visual-shell.spec.ts', 'beta-ui.spec.ts',
     'build-entry.spec.ts', 'editor-redesign.spec.ts', 'editor-header-new-workflow.spec.ts', ...rollbackOnly], {}],
@@ -226,11 +228,7 @@ const definitions = [
   ['rollback-canvas-cta', ['canvas-cta.spec.ts', ...rollbackOnly], { GRYLOO_SUPPLY_E2E: 'MOCKED_LOOPBACK_ONLY' }],
   ['rollback-canvas-tools', ['--config', 'playwright.canvas-workflow-ux.config.ts', 'canvas-workflow-ux.spec.ts', ...rollbackOnly], {}],
   ['rollback-owner-history', ['--config', 'playwright.owner-history.config.ts', ...rollbackOnly], { TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
-  ['rollback-auth-wallets', ['--config', 'playwright.auth-wallets.config.ts', ...rollbackOnly], { TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
-  // BUILD-FLOFI-FLIGHT-001: /board end to end (beta list, five states, invites, Founding seats, a pass from a real simulation) on the embedded runtime.
-  // BUILD-POST-LAUNCH-CLEANUP-001: the public product (no closed-beta gate) — /app without boarding and one account across sign-in methods
-  // (no silent duplicate, explicit move, linked Google) are certified here; the closed-beta and team early-access profiles are retired.
-  ['flight', ['--config', 'playwright.flight.config.ts'], { TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
+  ['rollback-auth-wallets', ['--config', 'playwright.auth-wallets.config.ts', 'auth-wallets.spec.ts', ...rollbackOnly], { TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
 ];
 // Rollback profiles: the only ones whose server draws /app with the previous shell (FLOFI_APP_SURFACE=legacy, the documented rollback of
 // docs/deploy/RELEASE-V2-OFFICIAL.md). They run the tests tagged @rollback, which assert that shell's own controls and geometry, so they
@@ -364,7 +362,7 @@ for (const [index, name] of selection.entries()) {
     'FLOFI_COPILOT', 'FLOFI_RELEASE_PROVENANCE_PROFILE', 'GRYLOO_SUPPLY_E2E', 'GRYLOO_LENDING_E2E',
     'GRYLOO_JUPITER_E2E', 'GRYLOO_SOLANA_DEVNET_E2E', 'GRYLOO_ROBINHOOD_E2E', 'GRYLOO_ROBINHOOD_MAINNET_E2E', 'GRYLOO_BASE_MAINNET_E2E', 'GRYLOO_UNISWAP_LIQUIDITY_E2E',
     'GRYLOO_ROUTER_E2E', 'GRYLOO_ROUTER_TESTNET_E2E', 'GRYLOO_CLOUD_RUNTIME_E2E', 'FLOFI_SWAP_READ_E2E', 'FLOFI_SWAP_EXECUTION_E2E', 'GRYLOO_COW', 'GRYLOO_CARD_E2E', 'GRYLOO_AUTOMATION_E2E', 'GRYLOO_DELEGATION_E2E',
-    'FLOFI_FLIGHT_TEAM_E2E', 'FLOFI_FLIGHT_TEAM_CLOCK', 'FLOFI_FLIGHT_TEAM_ACCOUNTS', 'FLOFI_ADMIN_E2E', 'FLOFI_LEARNING_E2E', 'GRYLOO_MCP_E2E', 'GRYLOO_CHANNEL_E2E', 'FLOFI_E2E_DATABASE_URL', 'FLOFI_WORKFLOW_RUNS', 'FLOFI_E2E_NETWORK_SCOPE', 'FLOFI_NETWORK_SCOPE',
+    'FLOFI_E2E_PUBLIC_ACCESS', 'FLOFI_E2E_ACCESS_SECRET', 'FLOFI_FLIGHT_ACCESS_SECRET', 'FLOFI_FLIGHT_CLOCK_HARNESS', 'FLOFI_ADMIN_E2E', 'FLOFI_LEARNING_E2E', 'GRYLOO_MCP_E2E', 'GRYLOO_CHANNEL_E2E', 'FLOFI_E2E_DATABASE_URL', 'FLOFI_WORKFLOW_RUNS', 'FLOFI_E2E_NETWORK_SCOPE', 'FLOFI_NETWORK_SCOPE',
     'FLOFI_USER_FUNDED_E2E', 'FLOFI_E2E_SINGLE_CARD', 'FLOFI_E2E_DEVELOPER_CONSOLE', 'FLOFI_CANDIDATE_BASELINES', 'FLOFI_LIQUIDITY_POSITIONS_E2E', 'GRYLOO_BASE_JOURNAL', 'FLOFI_ORCA_POSITIONS_E2E',
     'GRYLOO_ORCA_MAINNET_JOURNAL',
     // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Solana lending harness switch and its two journals never leak into another profile.
