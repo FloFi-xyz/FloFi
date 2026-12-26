@@ -117,6 +117,8 @@ import { conversationCopy } from '../domain/conversation-copy';
 import { emptyPreparedWorkflow, emptyWorkflow, isPreparedWorkflow } from '../domain/initial-workflow';
 import { aboutCurrentWorkflow, addsOperation, asksForOperation, extendsCurrentWorkflow } from '../domain/workflow-renewal';
 import { GUARDIAN_RECALL, preparedNotes, preparedTitle, type GuardianMemory } from '../domain/guardian-chat';
+import type { AllocationAsk } from '../domain/allocation-ask';
+import { readAllocationLink } from '../domain/allocation-link';
 import { keptCards, type GuardianCard, type GuardianCardRecord, type GuardianThen } from '../domain/guardian-card';
 import type { PreparedWorkflowView } from '../automations/views';
 import { shortAddress } from '../domain/wallet-portfolio';
@@ -1098,7 +1100,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   /** P09: a choice pressed on a card, answered below it. It is no message of the person's, and nothing of it is written as one. */
   async function chooseGuardian(then: GuardianThen) {
     if (lock.current || copilot.busy || !copilot.chooseGuardian) return;
-    const scope = session.current, language: ConversationLanguage = copilot.language() === 'PT' ? 'PT' : 'EN', before = cardsNow.current;
+    // A link is opened before anybody said a word: it is answered in the language of the page.
+    const scope = session.current, language: ConversationLanguage = then.op === 'ALLOCATION' ? cardLanguage() : copilot.language() === 'PT' ? 'PT' : 'EN', before = cardsNow.current;
     lock.current = true; setSending(true); setGuardianCards([]);
     try {
       const reply = await copilot.chooseGuardian(then, language);
@@ -1108,6 +1111,26 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       append(scope, { role: 'ai', text: reply.text, options: reply.options, ...reply.markdown ? { rich: true } : {}, ...reply.link ? { link: reply.link } : {}, ...privateNotesOf(reply), ...cards });
     } finally { if (scope === session.current) { lock.current = false; setSending(false); } }
   }
+  // BUILD-FLOFI-STRATEGY-INTELLIGENCE-002: what a chat without wallets asked of an allocation, opened here by its link (`domain/allocation-link.ts`). It is answered as if it had been asked here, once, and taken out of the
+  // address: it prepares and creates nothing, and each of its buttons is still the person's to press.
+  const [linkedAllocation, setLinkedAllocation] = useState<AllocationAsk | null>(null);
+  useEffect(() => {
+    if (!direct || typeof window === 'undefined' || !window.location) return;
+    const read = () => {
+      const { hash, pathname, search } = window.location;
+      if (!hash.startsWith('#allocation=')) return;
+      window.history.replaceState(window.history.state, '', pathname + search);
+      setLinkedAllocation(readAllocationLink(hash));
+    };
+    read();
+    window.addEventListener('hashchange', read);
+    return () => window.removeEventListener('hashchange', read);
+  }, [direct]);
+  useEffect(() => {
+    if (!linkedAllocation || thread.key !== conversationKey || lock.current || copilot.busy || !copilot.chooseGuardian) return;
+    setLinkedAllocation(null);
+    void chooseGuardian({ op: 'ALLOCATION', ask: linkedAllocation });
+  });
   /**
    * Whether the conversation a card was drawn in is still the one on screen. The service can answer its button after the person opened another one, or signed in to another account: what it says names their
    * contacts, wallets or Guardians, and it belongs to no other conversation. The card is there again where it was, and pressing it does nothing twice.
@@ -3149,7 +3172,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     },
     manage, dismissManage: () => setManage(null), buyBitcoinAwaiting,
     // P09: only the ones of the wallets and the account on this page now: another person's card is not drawn, and comes back with its owner.
-    guardianCards: guardianCards.filter(record => record.key === (copilot.whose?.() ?? '')), guardianCardChanged, chooseGuardian: (then: GuardianThen) => void chooseGuardian(then),
+    guardianCards: guardianCards.filter(record => record.key === (copilot.whose?.() ?? '')), guardianCardChanged, chooseGuardian: (then: GuardianThen) => void chooseGuardian(then), /** A link asked something of this conversation: it is shown, and the answer comes in it. */ linked: linkedAllocation !== null,
     phase, question: question?.open.kind ?? null, direct,
     // BUILD-FLOFI-CONVERSATION-HISTORY-001: which thread these messages are (its identity: the conversation's, or the workflow's), and its open
     // authoring question as it may be kept; `endFollowUps` (review CHAT-1) for a plan switch inside a conversation with its own identity.

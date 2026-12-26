@@ -51,7 +51,7 @@ import { DEFAULT_SLIPPAGE_BPS, bpsToPercent, percentToBps } from '../domain/slip
 export { bpsToPercent, percentToBps } from '../domain/slippage-policy';
 import { StatusTag } from './dashboard/dashboard-status';
 // The label maps and the schedule / condition / action text are shared with the Copilot, Telegram and MCP (`automations/explain.ts`).
-import { actionAssets, actionText, calendarDate, conditionText, depositText, ERROR_TEXT, KIND_LABEL, nextCheckText, OCCURRENCE_LABEL, OUTCOME_LABEL, workflowRunText, planErrorText, RECURRING_DEPOSIT, RECURRING_PLAN, ruleKindLabel, scheduleText, STATE_LABEL, tokenLabel, usd, WEEKDAYS } from '../automations/explain';
+import { actionAssets, actionText, calendarDate, conditionText, depositText, ERROR_TEXT, KIND_LABEL, nextCheckText, OCCURRENCE_LABEL, OUTCOME_LABEL, workflowRunText, planErrorText, RECURRING_DEPOSIT, RECURRING_PLAN, rhythmText, ruleKindLabel, scheduleText, STATE_LABEL, tokenLabel, usd, WEEKDAYS } from '../automations/explain';
 import { conditionLeaves, draftOf, draftSentence, expressionTokens, newerConditionText, newPredicate, ruleCondition, ruleConditionText, sourcesOf, startingPredicate, type DraftPredicate, type DraftPrice } from '../domain/condition-draft';
 import type { Language } from '../i18n/language';
 import { ConditionPreview, ConditionReadings, focusConditionProblem, sourceText } from './condition-report';
@@ -274,7 +274,7 @@ function RuleCard({ capabilities, rule, busy, run, owner, onHistory, onCanvas }:
       {rule.condition && <div><dt>{t('Condition')}</dt><dd>{text.condition(rule.condition)} · {t('checked every {0} min', String(rule.condition.checkEveryMinutes))}</dd></div>}
       {(rule.condition?.token || rule.watch?.tokens?.length) && <div><dt>{t('CoinGecko')}</dt><dd>{t('CoinGecko reference price, read at each check (not real-time)')}</dd></div>}
       {rule.watch && <div><dt>{t('Assets')}</dt><dd>{watched(rule.watch)} · {t('Notify me')}</dd></div>}
-      {rule.guardian && <div><dt>{t('Condition')}</dt><dd>{rule.guardian.text[language === 'PT' ? 'PT' : 'EN']} · {t('checked every {0} min', String(rule.guardian.expression.checkEveryMinutes))}</dd></div>}
+      {rule.guardian && <div><dt>{t('Condition')}</dt><dd>{rule.guardian.text[language === 'PT' ? 'PT' : 'EN']} · {rhythmText(rule, rule.guardian.expression.checkEveryMinutes, language === 'PT' ? 'PT' : 'EN')}</dd></div>}
       {rule.kind !== 'DAILY_WATCH' && !guarded && <div><dt>{t('Action')}</dt><dd>{rule.executionMode === 'DELEGATED_WITH_LIMITS' && !rule.action ? t('Multi-step workflow (see Automatic within limits)') : text.action(rule.action)}{rule.source && <> · {t('from saved workflow (version {0})', String(rule.source.version))}</>}</dd></div>}
       {rule.kind !== 'DAILY_WATCH' && text.limits(rule).length > 0 && <div><dt>{t('Limits')}</dt><dd>{text.limits(rule).join(' · ')}</dd></div>}
       <div><dt>{t('Next evaluation')}</dt><dd>{rule.nextEvaluationAt ? <When iso={rule.nextEvaluationAt} zone={rule.timezone}/> : nextCheckText(rule, language as Language)}</dd></div>

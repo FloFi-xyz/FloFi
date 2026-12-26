@@ -15,7 +15,7 @@
 import { AAVE_V3_MARKETS } from '@defi-workflow-engine/action-registry';
 import { canonicalDecimal, compareDecimals } from '../automations/decimal.ts';
 import { COMPARISONS, display, durationText, EXPRESSION_LIMITS, inUnit, leavesOf, networkName, nodesOf, say, type Comparison, type TimeWindow } from '../automations/expression.ts';
-import { comparesMarkets, GUARDIAN_LIMITS, GUARDIAN_METRICS, GUARDIAN_MODES, GUARDIAN_RECIPES, GUARDIAN_TARGET, GUARDIAN_TYPES, guardianChange, guardianMetrics, guardianMetricText, guardianMetricUnit, guardianPreset, readGuardianExpression, readGuardianRecipe,
+import { scopeNames, comparesMarkets, GUARDIAN_LIMITS, GUARDIAN_METRICS, GUARDIAN_MODES, GUARDIAN_RECIPES, GUARDIAN_TARGET, GUARDIAN_TYPES, guardianChange, guardianMetrics, guardianMetricText, guardianMetricUnit, guardianPreset, readGuardianExpression, readGuardianRecipe, WATCHED_TYPES,
   type GuardianExpression, type GuardianMetric, type GuardianMode, type GuardianRecipe, type GuardianScope, type GuardianType } from '../automations/guardian.ts';
 import { validTime } from '../automations/schedule.ts';
 import { MARKET_NETWORKS } from '../automations/trigger.ts';
@@ -210,12 +210,13 @@ export function recipeOver(prepare: GuardianPrepareAsk | undefined, recipe: Guar
 /** What a Guardian leaves open of a call's edit, when FloFi's questions about words do not say it: a figure it has no number of, whose number never takes the place of another, and a check that comes too late. */
 export function guardianLacks({ code, metric, metrics }: GuardianQuestion, { checkEveryMinutes: every }: GuardianSet, language: Language): string | null {
   const figure = metric && guardianMetricText(metric, language), time = every && durationText(every, language);
-  return code === 'VALUE' && figure && metrics?.length === 0 ? say(language, `This Guardian has no number for ${figure}. Say the whole new condition.`, `Este Guardian não tem número para ${figure}. Diga a nova condição inteira.`)
+  return code === 'TIME' && metric === 'ALLOCATION_DRIFT' ? say(language, 'This Guardian looks on the days of its schedule, not at an interval. Ask to monitor the allocation on other days.', 'Este Guardian verifica nos dias da agenda dele, não em um intervalo. Peça para monitorar a alocação em outros dias.')
+    : code === 'VALUE' && figure && metrics?.length === 0 ? say(language, `This Guardian has no number for ${figure}. Say the whole new condition.`, `Este Guardian não tem número para ${figure}. Diga a nova condição inteira.`)
     : code === 'TIME' && time ? say(language, `It cannot be checked every ${time}: its condition waits for less than that. Say both times.`, `Não dá para verificar a cada ${time}: a condição espera menos que isso. Diga os dois tempos.`) : null;
 }
 /** A Guardian as it is after the edit of a call, or what this Guardian leaves open of it. The card of the chat, a card on screen and the link of Telegram are all made of this. */
 export function guardianEditedBy(current: GuardianSettled & { readonly scope: GuardianScope }, set: GuardianSet): ReturnType<typeof guardianEdited> {
-  const { type, scope, expression, recipe } = current, networks = scope.kind === 'WALLET' ? scope.networks : [scope.network], protocols = scope.kind === 'WALLET' ? scope.protocols : [scope.protocol], said = guardianChangeOf(set, type, networks, expression);
+  const { type, scope, expression, recipe } = current, { networks, protocols } = scopeNames(scope), said = guardianChangeOf(set, type, networks, expression);
   const open = (code: GuardianQuestion['code']) => ({ ok: false as const, missing: [{ code, at: 0, end: 0 }] }), health = (of: GuardianExpression) => leavesOf(of.root).some(leaf => leaf.metric === 'HEALTH_FACTOR');
   if (!said.ok) return open(said.code === 'METRIC_NOT_OF_TYPE' ? 'ONE_KIND' : said.code === 'COIN_NOT_THERE' ? 'CONVERT_TO' : 'RECIPE');
   const next = guardianEdited(current, { ...said.value, recipe: said.value.recipe && (recipeOver(set.prepare, said.value.recipe, recipe) ?? recipe) }, true);
@@ -235,7 +236,7 @@ export function guardianEditedPartly<T extends Parameters<typeof guardianEditedB
 // ── The person's own numbers ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const bare = (value: string): string => value.replace(/^0+(?=\d)/, '').replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
 /** The numbers a text writes in digits, each in every reading of its separators. */
-const digitsIn = (text: string): readonly string[] => (text.match(/\d+(?:[.,]\d+)*/g) ?? []).flatMap(number => [number.replace(/,/g, ''), number.replace(/\./g, '').replace(',', '.'), number.replace(',', '.')]);
+export const digitsIn = (text: string): readonly string[] => (text.match(/\d+(?:[.,]\d+)*/g) ?? []).flatMap(number => [number.replace(/,/g, ''), number.replace(/\./g, '').replace(',', '.'), number.replace(',', '.')]);
 /** Whether the person wrote this number, in any reading of its separators and in words too. */
 function wroteNumber(text: string, value: string, language: Language): boolean {
   const said = [...wordsOfKind(guardianWords(text, language).words, 'NUM').flatMap(word => word.n.value ? [word.n.value, ...word.n.readings] : word.n.readings), ...digitsIn(text)];
@@ -261,6 +262,10 @@ function holds(said: string, value: string, metric?: GuardianMetric): boolean {
   const { whole: known, numbers } = numbersIn(said), wanted = forms(value, metric), digits = digitsIn(said);
   return numbers.some(number => wanted.includes(number)) || !known && (!digits.length || digits.some(item => canonicalDecimal(bare(item)) !== null && [3, 6, 9].some(places => shiftedDecimal(bare(item), places) === wanted[0])));
 }
+/** The same for a share of an allocation, which is also said as a part of one: "half BTC" reads as 0.5, like a loan-to-value of "0.7". */
+export const quotesShare = (words: readonly string[], said: string | undefined, percent: string): boolean => quotes(words, said) && holds(said!, percent, 'LTV');
+/** Whether they wrote a number themselves, in digits or in the words FloFi reads. */
+export const wroteIt = (words: readonly string[], value: string): boolean => words.some(text => numbersIn(text).numbers.includes(bare(value)));
 const UNIT_MINUTES = [1, 60, 1_440, 10_080, 43_200] as const, TIME_WORDS = ['TIME', 'HOLD', 'EVERY', 'SPAN', 'COOL'] as const;
 /** The same of a time: in minutes, hours, days, weeks or months of 30 days. */
 function holdsTime(said: string, minutes: number): boolean {
@@ -338,7 +343,7 @@ const placesIn = (value: unknown, field: string): readonly number[] => [...new S
 const WHERE = ['types', 'networks', 'protocols', 'assets', 'state'] as const;
 function whereOf(value: unknown, path: string): GuardianWhereAsk {
   const raw = fieldsOf(value, path, WHERE);
-  return { ...raw.types ? { types: manyOf(GUARDIAN_TYPES, raw.types, `${path}types`) } : {}, ...raw.networks ? { networks: manyOf(PORTFOLIO_NETWORKS, raw.networks, `${path}networks`) } : {}, ...raw.protocols ? { protocols: manyOf(PORTFOLIO_PROTOCOLS, raw.protocols, `${path}protocols`) } : {},
+  return { ...raw.types ? { types: manyOf(WATCHED_TYPES, raw.types, `${path}types`) } : {}, ...raw.networks ? { networks: manyOf(PORTFOLIO_NETWORKS, raw.networks, `${path}networks`) } : {}, ...raw.protocols ? { protocols: manyOf(PORTFOLIO_PROTOCOLS, raw.protocols, `${path}protocols`) } : {},
     ...raw.assets ? { assets: symbolsOf(raw.assets, `${path}assets`) } : {}, ...raw.state ? { state: among(['ACTIVE', 'PAUSED'] as const, raw.state, `${path}state`) } : {} };
 }
 function whichOf(value: unknown): GuardianWhich {

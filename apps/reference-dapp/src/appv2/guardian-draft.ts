@@ -93,7 +93,7 @@ export const COOLDOWNS = [60, 180, 360, 720, 1_440, 4_320, 10_080] as const;
 /** Which way each figure is worth being told about, where a preset does not say it. */
 const DIRECTION: Readonly<Record<GuardianMetric, DraftComparison>> = { HEALTH_FACTOR: 'LT', LTV: 'GT', LIQUIDATION_DISTANCE: 'LT', COLLATERAL_USD: 'FALL', DEBT_USD: 'RISE', BORROW_APY: 'RISE', SUPPLY_APY: 'LT', MARKET_LIQUIDITY_USD: 'LT', IN_RANGE: 'LT',
   CLAIMABLE_USD: 'GT', RANGE_DISTANCE: 'LT', POOL_APY: 'LT', IMPERMANENT_LOSS: 'GT', POSITION_USD: 'FALL', POOL_TVL_USD: 'FALL', FEES_USD: 'GT', PEG_DEVIATION: 'GT', EXPOSURE_USD: 'GT', MARKET_APY: 'LT', MARKET_APY_BASE: 'LT', MARKET_APY_REWARD: 'LT', MARKET_TVL_USD: 'FALL', BETTER_APY: 'GTE',
-  AVAILABLE_BALANCE: 'GT', AVAILABLE_USD: 'GT', BEST_APY: 'GT' };
+  AVAILABLE_BALANCE: 'GT', AVAILABLE_USD: 'GT', BEST_APY: 'GT', ALLOCATION_DRIFT: 'GT' };
 const LEVELS: readonly DraftComparison[] = ['LT', 'LTE', 'GT', 'GTE'];
 const HERE = { networks: [], minTvl: '' } as const;
 export const moves = (comparison: DraftComparison): boolean => !LEVELS.includes(comparison);

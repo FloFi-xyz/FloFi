@@ -28,6 +28,11 @@ const REFUSALS = Object.freeze({
   GUARDIAN_PREPARE_POSITION_LIQUIDATED: 'This position was liquidated.',
   GUARDIAN_PREPARE_BALANCE_UNREADABLE: 'The balance of this wallet could not be read. Try again in a moment.',
   GUARDIAN_PREPARE_WALLET_SHORT: 'This wallet does not have enough of the token this needs.',
+  // Portfolio allocations
+  GUARDIAN_PREPARE_NO_SWAP: 'No swap FloFi can make brings this portfolio closer to its target now.',
+  GUARDIAN_PREPARE_CHOOSE_PLACE: 'Each network is a workflow of its own. Choose which to prepare first.',
+  GUARDIAN_PREPARE_PLACE_GONE: 'The balances changed and this is not part of the adjustments any more. Compare again.',
+  GUARDIAN_PREPARE_PLAN_OLD: 'These adjustments are from a while ago. Compare again to use the balances and prices of now.',
   // Loans
   GUARDIAN_PREPARE_GOAL_INVALID: 'Choose the target again.',
   GUARDIAN_PREPARE_METRIC_UNSUPPORTED: 'Only Aave has a health factor. Choose a loan-to-value target for this position.',
@@ -89,6 +94,7 @@ const LIMITS = Object.freeze({
   GUARDIAN_LIMIT_RATE_CHANGES: 'Rates change at any time.',
   GUARDIAN_LIMIT_BACKS_LOAN: 'It will also back the loan you have there.',
   GUARDIAN_LIMIT_OPEN_WORK_NOT_READ: 'What your open workflows need was not checked.',
+  GUARDIAN_LIMIT_ONE_NETWORK: 'Only what is in this wallet on this network is swapped.',
 } as const);
 export type GuardianPrepareCode = keyof typeof REFUSALS;
 export type GuardianLimitCode = keyof typeof LIMITS;

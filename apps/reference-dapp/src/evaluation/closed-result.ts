@@ -6,8 +6,10 @@
  * Two ways of writing the same condition are the same line ("not on Saturday and Sunday" is "Monday to Friday"), because a model may choose either.
  */
 import type { AutomationInput } from '../automations/definition';
+import { allocationWords } from '../automations/guardian';
 import { nodesOf, type Expression, type Leaf, type Predicate, type TreeNode } from '../automations/expression';
 import type { AccountCard } from '../domain/account-actions';
+import type { AllocationAsk } from '../domain/allocation-ask';
 import type { GuardianCard } from '../domain/guardian-card';
 import { workflowSteps, type StepDetail } from '../domain/workflow-steps';
 import { OWN_CLOCK_ZONE, timeZoneOf } from '../domain/automation-zone';
@@ -62,6 +64,11 @@ export const expressionLine = <L extends Leaf>({ root }: { readonly root: TreeNo
 const clockLine = (input: AutomationInput, timed: boolean): string => { const zone = timeZoneOf(input); return !timed || zone === DEVICE_ZONE || zone === OWN_CLOCK_ZONE ? '' : ` ${zone}`; };
 /** The recurring purchases a conversation tested, as they were tested: never a figure of the result. */
 export const backtestLines = ({ scenarios }: BacktestMemory): readonly string[] => scenarios.map(item => `${item.id} BUY ${assetName(item)} ${plain(item.amount)} ${item.spend} EVERY ${item.schedule.frequency === 'BIWEEKLY' ? '2 WEEKS ' : ''}${DAY[item.schedule.weekday]} ${item.schedule.time} ${item.start}..${item.end}`);
+/** The allocations a conversation holds, by number, then the ones on screen and what they were last tested on: never a figure of a wallet or of a result. */
+export const allocationLines = ({ portfolio }: BacktestMemory): readonly string[] => !portfolio ? [] : [...portfolio.allocations.toSorted((a, b) => a.id - b.id).map(({ id, target }) => `#${id} ${allocationWords(target, 'EN')}`), `SHOWN ${portfolio.shown.join(',')}${portfolio.test ? ` TESTED ${portfolio.test.modes.join('+')} ${portfolio.test.start}..${portfolio.test.end}` : ''}`];
+const everyLine = ({ frequency, weekday, monthDays, time }: { readonly frequency: string; readonly weekday?: number | null; readonly monthDays?: readonly number[]; readonly time: string }): string => `EVERY ${frequency === 'MONTHLY' ? `MONTH ON ${(monthDays ?? []).join(',')}` : frequency === 'WEEKLY' ? DAY[weekday!] : 'DAY'} ${time}`;
+/** What a link of Telegram asks of an allocation, whole. */
+export const allocationAskLine = ({ op, target, only, monitor }: AllocationAsk): string => [op, allocationWords(target, 'EN'), only ? 'ONLY' : '', monitor ? `DRIFT ${monitor.drift} ${monitor.frequency}${monitor.notifyOnly ? ' NOTIFY' : ''}` : ''].filter(Boolean).join(' ');
 /** How often a condition is checked and for how long it has to hold are part of what was asked, and so is each limit somebody set. */
 export function automationLine(input: AutomationInput): string {
   const value = input as unknown as Raw, action = value.action as Raw | null | undefined, schedule = value.schedule as Raw | undefined, condition = value.condition as Raw | undefined, expression = value.expression as Expression | undefined, limits = value.limits as Raw | undefined, watch = (value.assets ?? (value.watch as Raw | undefined)?.assets) as readonly unknown[] | undefined;
@@ -76,8 +83,8 @@ export const conditionHas = (expression: Expression, op: 'NOT' | 'DURING' | 'SUS
 // ── Cards that wait for a button ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 export function guardianLine(card: GuardianCard): string {
   if (card.kind === 'CHANGE') return `${card.change} ${card.chosen.join(',') || `one of ${card.items.map(item => item.id).join(',')}`}`;
-  if (card.kind === 'PICK') return `PICK ${card.items.map(item => `${item.then.op} ${'id' in item.then ? item.then.id : 'request' in item.then ? JSON.stringify(item.then.request) : ''}`.trim()).join(' | ')}`;
-  const { type, mode, expression, scope, recipe } = card.settings;
-  return `${card.kind === 'EDIT' ? `EDIT ${card.id}` : 'CREATE'} ${type} ${mode} when ${expressionLine(expression)}${scope.kind === 'WALLET' && scope.protocols.length ? ` in ${scope.protocols.join(',')}` : ''}${recipe ? ` then ${recipe.kind}` : ''}`;
+  if (card.kind === 'PICK') return `PICK ${card.items.map(item => `${item.then.op} ${'id' in item.then ? item.then.id : 'request' in item.then ? typeof item.then.request === 'object' && item.then.request.from === 'ALLOCATION' ? `ALLOCATION ${item.label}` : JSON.stringify(item.then.request) : ''}`.trim()).join(' | ')}`;
+  const { type, mode, expression, scope, recipe, schedule } = card.settings;
+  return `${card.kind === 'EDIT' ? `EDIT ${card.id}` : 'CREATE'} ${type} ${mode} when ${expressionLine(expression)}${scope.kind === 'WALLET' && scope.protocols.length ? ` in ${scope.protocols.join(',')}` : ''}${scope.kind === 'PORTFOLIO' ? ` of ${allocationWords(scope.target, 'EN')}${scope.only ? ' ONLY' : ''} in ${scope.wallets.length}` : ''}${schedule ? ` ${everyLine(schedule)}` : ''}${recipe ? ` then ${recipe.kind}` : ''}`;
 }
 export const accountLine = (card: AccountCard): string => card.kind === 'CONFIRM' ? `CONFIRM ${card.write.op}` : card.kind === 'LIST' ? `LIST ${card.area}` : card.kind === 'PICK' ? `PICK ${card.items.length}` : card.kind === 'PAGE' ? `PAGE ${card.page}` : card.kind;

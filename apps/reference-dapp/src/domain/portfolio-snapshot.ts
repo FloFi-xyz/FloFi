@@ -166,6 +166,13 @@ export function discoveredTokenMark(token: { readonly suspicious: boolean; /** I
 
 const MARKED: ReadonlySet<SnapshotUnpriced | null> = new Set(['SUSPECTED_SPAM', 'LOW_LIQUIDITY']);
 export const markedRow = (row: Pick<SnapshotRow, 'unpriced'>): boolean => MARKED.has(row.unpriced);
+/**
+ * Whether a row without a value makes its total a lower bound. A row marked as spam or as too thin a market never counts, and a token outside the catalog that nobody
+ * prices (in the wallet, or as one side of a pool) is not money anyone vouches for: neither is a gap. A price that could not be asked for, an amount of a position that
+ * was not read, a lending row and any asset of the catalog are.
+ */
+export const valueGap = (row: Pick<SnapshotRow, 'valueUsd' | 'unpriced' | 'catalog' | 'kind'>): boolean => row.valueUsd === null && !markedRow(row)
+  && (row.catalog || row.unpriced === 'PRICES_UNAVAILABLE' || row.kind !== 'LIQUID' && (row.kind !== 'LIQUIDITY' || row.unpriced !== 'NO_PRICE'));
 /** The part of the totals a row belongs to, or null (listed only). */
 export const countedAs = (row: Pick<SnapshotRow, 'kind' | 'unpriced'>): 'WALLET' | 'DEFI' | 'DEBT' | null => markedRow(row) ? null
   : row.kind === 'LIQUID' ? 'WALLET' : row.kind === 'SUPPLIED' || row.kind === 'LIQUIDITY' ? 'DEFI' : row.kind === 'DEBT' ? 'DEBT' : null;

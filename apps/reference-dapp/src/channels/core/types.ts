@@ -73,7 +73,7 @@ export type ChannelReply = {
    * BUILD-FLOFI-POSITION-GUARDIAN-001: the same message with its owner's own figures. It is sealed beside `text` and sent in its place only when `mark` is still one of the chat's grants
    * (`DeliveryContext.grants`) at the moment of sending; in every other case `text`, which says none of them, goes out. Removed before a provider sees the message.
    */
-  readonly granted?: { readonly mark: string; readonly text: string; readonly format?: NonNullable<ChannelReply['format']> };
+  readonly granted?: { readonly mark: string; /** Of the other wallets these figures are also of: with one of them not granted any more, none is said. */ readonly also?: readonly string[]; readonly text: string; readonly format?: NonNullable<ChannelReply['format']> };
   readonly text: string; readonly choices: readonly ReplyChoice[]; readonly link: { readonly label: string; readonly url: string } | null;
   readonly visual?: ChannelVisual | null;
   /**

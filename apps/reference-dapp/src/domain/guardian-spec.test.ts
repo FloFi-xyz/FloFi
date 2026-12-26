@@ -2,7 +2,7 @@
 // BUILD-FLOFI-AI-ORCHESTRATION-001: the one reader of a Guardian call and the builder behind it. What a model sends is scripted here: these say what FloFi does with typed arguments, whole or not, and
 // never how often a model gets them right.
 import { describe, expect, it } from 'vitest';
-import { GUARDIAN_METRICS, GUARDIAN_RECIPES, GUARDIAN_TYPES, guardianMetrics, guardianPreset, readGuardianExpression } from '../automations/guardian';
+import { AUTHORED_METRICS, GUARDIAN_RECIPES, GUARDIAN_TYPES, guardianMetrics, guardianPreset, readGuardianExpression } from '../automations/guardian';
 import { guardianEdited, guardianSettled } from './guardian-authoring';
 import { GUARDIAN_CALL_OPS, guardianChangeOf, guardianCondition, guardianRecipe, guardianSaidOf, guardianStarts, guardianUnsaid, quotes, readGuardianCall, type GuardianAsk, type GuardianCall, type GuardianSet } from './guardian-spec';
 
@@ -95,7 +95,7 @@ describe('a new Guardian, from its fields', () => {
       expect(readGuardianExpression(made.expression, type), `${type} ${metric}`).toMatchObject({ ok: true, expression: { root: { op: 'IS', metric, value: metric === 'IN_RANGE' ? '1' : '1.5' } } });
       expect(guardianSettled(made)).not.toBeNull();
     }
-    expect(new Set(GUARDIAN_TYPES.flatMap(guardianMetrics)).size).toBe(GUARDIAN_METRICS.length);
+    expect(new Set(GUARDIAN_TYPES.flatMap(guardianMetrics)).size).toBe(AUTHORED_METRICS.length);
   });
   it('each step of each kind is one it can prepare', () => {
     const more: Readonly<Record<string, object>> = { REPAY: { untilMetric: 'LTV', until: '50' }, ADD_COLLATERAL: { untilMetric: 'HEALTH_FACTOR', until: '2' }, CONVERT: { coin: 'USDC', slippagePercent: '0.5' }, SUPPLY: { keep: '100' }, REBALANCE: { rangePercent: '5', slippagePercent: '0.25' } };

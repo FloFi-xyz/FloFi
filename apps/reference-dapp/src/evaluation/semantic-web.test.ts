@@ -10,7 +10,7 @@ import { copilotToolkitOf } from '../platform/copilot-tools';
 import { combineExtraTools } from '../server/copilot-price-tool';
 import { copilotYieldTools } from '../server/copilot-yield-tools';
 import { NO_LIMITS } from '../automations/limits';
-import { backtestFixture } from '../test-utils/backtest-fixture';
+import { allocationFixture, backtestFixture } from '../test-utils/backtest-fixture';
 import { yieldFixture } from '../test-utils/yield-chat-fixture';
 import { scriptedProvider, type Round, type ToolCall } from './provider-double.test-harness';
 import { automationLine } from './closed-result';
@@ -19,7 +19,7 @@ import { openWebChat } from './web-chat.test-harness';
 import { timeZoneOf } from '../domain/automation-zone';
 import { DEVICE_ZONE, OWN_EVM } from './world';
 
-closedSuite('WEB', scenario => copilotToolkitOf('PUBLIC_MAINNET', { market: combineExtraTools(copilotYieldTools({ port: yieldFixture({ provider: scenario.world?.provider === true }), place: 'WEB', admit: async () => true }), backtestFixture('WEB')) }));
+closedSuite('WEB', scenario => copilotToolkitOf('PUBLIC_MAINNET', { market: combineExtraTools(copilotYieldTools({ port: yieldFixture({ provider: scenario.world?.provider === true }), place: 'WEB', admit: async () => true }), backtestFixture('WEB'), allocationFixture('WEB')) }));
 
 it('a proposal that is corrected starts from the backtest of the same message: its letter is known, and a new one is another letter', async () => {
   const first: ToolCall = ['backtest_recurring_buy', { asset: 'ETH', amount: '100', spend: 'USDC', frequency: 'WEEKLY', weekday: 'MON', time: '09:00', days: 90 }], robinhood: ToolCall = ['propose_automations', { rules: [{ kind: 'RECURRING_TRADE', scenario: 'A', trade: { asset: 'ETH', network: 'robinhood' } }] }];
@@ -59,5 +59,18 @@ it('BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: an amount nobody said is no automatio
   try {
     await page.say('buy ETH every Monday at 9 on Base with whatever did well in the past'); expect(page.chat.automationCards).toEqual([]); expect(page.chat.messages.some(message => message.text.includes('Scenario A: 5,000 USDC into ETH'))).toBe(true);
     await page.say('yes, that one on Base'); expect(page.chat.automationCards.map(card => automationLine(card.input))).toEqual(['BUY ETH 5000 when EVERY MON 09:00 maxAmountPerExecution 5000']); expect(page.chat.automationCards[0]!.notes?.join(' ')).toContain('From scenario A of the backtest'); expect(page.writes).toEqual([]);
+  } finally { page.close(); }
+});
+it('BUILD-FLOFI-STRATEGY-INTELLIGENCE-002: a button of the adjustments asks for exactly the swaps that were shown, once, and nothing is asked for before it is pressed; the model hears of no figure', async () => {
+  const HALF = { assets: [{ asset: 'BTC', percent: '50' }, { asset: 'ETH', percent: '30' }, { asset: 'SOL', percent: '20' }] }, script: Round[] = [{ calls: [['rebalance_portfolio', { op: 'COMPARE', allocation: HALF }]] }, { calls: [['rebalance_portfolio', { op: 'PREPARE' }]] }, { text: 'Anything else?' }], provider = scriptedProvider(() => script.shift() ?? { text: 'Done.' });
+  const page = await openWebChat({ provider: { id: 'ANTHROPIC', model: 'scripted', key: 'scripted', fetch: provider.fetch }, toolkit: copilotToolkitOf('PUBLIC_MAINNET', { market: allocationFixture('WEB') }) });
+  try {
+    await page.say('compare my wallet with 50% BTC, 30% ETH and 20% SOL'); expect(page.chat.guardianCards).toEqual([]); const { text } = await page.say('prepare the adjustments'), card = page.chat.guardianCards.at(-1)?.card; if (card?.kind !== 'PICK') throw new Error('no button');
+    // The Ethereum list of this suite has no wrapped bitcoin, so no swap of ether into it is offered there: the server would refuse to build it.
+    expect(card.items.map(({ label }) => label)).toEqual(['Base: USDC → cbBTC']); expect(text).toContain('100 USDC into cbBTC'); expect(page.prepared).toEqual([]);
+    await page.turn(() => page.chat.chooseGuardian(card.items[0]!.then));
+    expect(page.prepared.map(({ request }) => request)).toEqual([{ from: 'ALLOCATION', network: 'base', observedAt: expect.any(String), swaps: [{ sell: 'base:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', buy: 'base:0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf', units: '100000000' }] }]); expect(page.writes).toEqual([]);
+    // The next request holds that it was shown, and the target they wrote: no balance, share, amount or address of theirs.
+    await page.say('thanks'); const told = provider.raw.at(-1)!; expect(told).toContain('50% BTC'); expect(told).not.toMatch(/92\.51|2,162|100000000|1,081/);
   } finally { page.close(); }
 });

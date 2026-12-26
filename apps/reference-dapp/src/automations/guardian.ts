@@ -14,18 +14,25 @@
  * Pure: no I/O, no server or browser import. Safe for the browser bundle and for the worker (erasable TypeScript only).
  */
 import type { Language } from '../i18n/language.ts';
+import { targetAllocationOf, type TargetAllocation } from './allocation.ts';
 import { canonicalDecimal, compareDecimals, PERCENT_THRESHOLD_SCALE } from './decimal.ts';
 import { closed, compared, conditionNetwork, COMPARISONS, inUnit, leavesOf, networkName, readable, readTree, say, thresholdOf, treeText, type Comparison, type MetricRule, type MetricUnit, type Raw,
   type Reading, type Tree, type TreeRead, type Truth } from './expression.ts';
+import { assertSchedule, scheduleShape, type ScheduleShape } from './schedule.ts';
 
 export const GUARDIAN_VERSION = 1 as const;
 export const GUARDIAN_TYPES = ['LENDING', 'LIQUIDITY', 'STABLECOIN', 'YIELD', 'IDLE', 'REWARDS'] as const;
-export type GuardianType = (typeof GUARDIAN_TYPES)[number];
+/**
+ * BUILD-FLOFI-STRATEGY-INTELLIGENCE-002 (P05): the types above are what every form, link and tool writes a condition for. ALLOCATION is a Guardian too, stored, checked, told and listed like the others, and its question is
+ * always the same one: how far a portfolio is from its owner's target. So it has a target and a schedule in the place of a condition to write, and is made from the chat's own tool.
+ */
+export const WATCHED_TYPES = [...GUARDIAN_TYPES, 'ALLOCATION'] as const;
+export type GuardianType = (typeof WATCHED_TYPES)[number];
 export const GUARDIAN_MODES = ['MONITOR', 'NOTIFY', 'PREPARE'] as const;
 export type GuardianMode = (typeof GUARDIAN_MODES)[number];
-/** What one check looks at, one by one. POSITION: a whole position (an Aave account on one network is one). DEPOSIT: one supplied asset of a position. ASSET: one asset of the wallet. */
-export type GuardianTarget = 'POSITION' | 'DEPOSIT' | 'ASSET';
-export const GUARDIAN_TARGET: Readonly<Record<GuardianType, GuardianTarget>> = Object.freeze({ LENDING: 'POSITION', LIQUIDITY: 'POSITION', STABLECOIN: 'ASSET', YIELD: 'DEPOSIT', IDLE: 'ASSET', REWARDS: 'POSITION' });
+/** What one check looks at, one by one. POSITION: a whole position (an Aave account on one network is one). DEPOSIT: one supplied asset of a position. ASSET: one asset of the wallet. PORTFOLIO: everything available in the wallets of its scope, as one. */
+export type GuardianTarget = 'POSITION' | 'DEPOSIT' | 'ASSET' | 'PORTFOLIO';
+export const GUARDIAN_TARGET: Readonly<Record<GuardianType, GuardianTarget>> = Object.freeze({ LENDING: 'POSITION', LIQUIDITY: 'POSITION', STABLECOIN: 'ASSET', YIELD: 'DEPOSIT', IDLE: 'ASSET', REWARDS: 'POSITION', ALLOCATION: 'PORTFOLIO' });
 /**
  * What one Guardian of one wallet follows at most: each target needs its own state in `trigger_state` (1024 bytes, migration 0010). The rest are counted and said, never dropped in silence.
  */
@@ -34,7 +41,7 @@ export const GUARDIAN_LIMITS = Object.freeze({ targets: 10, wallets: 6, predicat
 // ── What a Guardian compares ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 export type GuardianMetric = 'HEALTH_FACTOR' | 'LTV' | 'LIQUIDATION_DISTANCE' | 'COLLATERAL_USD' | 'DEBT_USD' | 'BORROW_APY' | 'SUPPLY_APY' | 'CLAIMABLE_USD' | 'MARKET_LIQUIDITY_USD'
   | 'IN_RANGE' | 'RANGE_DISTANCE' | 'POSITION_USD' | 'POOL_APY' | 'IMPERMANENT_LOSS' | 'POOL_TVL_USD' | 'FEES_USD' | 'PEG_DEVIATION' | 'EXPOSURE_USD'
-  | 'MARKET_APY' | 'MARKET_APY_BASE' | 'MARKET_APY_REWARD' | 'MARKET_TVL_USD' | 'BETTER_APY' | 'AVAILABLE_BALANCE' | 'AVAILABLE_USD' | 'BEST_APY';
+  | 'MARKET_APY' | 'MARKET_APY_BASE' | 'MARKET_APY_REWARD' | 'MARKET_TVL_USD' | 'BETTER_APY' | 'AVAILABLE_BALANCE' | 'AVAILABLE_USD' | 'BEST_APY' | 'ALLOCATION_DRIFT';
 /** `change`: the comparison may be on how far the figure moved since the Guardian first read it, in percentage points (a rate) or in percent of what it was (an amount). */
 type GuardianMetricRule = MetricRule & { readonly types: readonly GuardianType[]; readonly change?: 'POINTS' | 'PERCENT'; /** Compares with other markets, so it takes `market`. */ readonly markets?: true };
 const USD = '1000000000000000', RATE = '100000', percent = PERCENT_THRESHOLD_SCALE;
@@ -62,8 +69,11 @@ const RULES: Readonly<Record<GuardianMetric, GuardianMetricRule>> = Object.freez
   BETTER_APY: { unit: 'POINTS', private: true, digits: percent, above: '-100000', max: RATE, types: ['YIELD'], markets: true },
   /** Balance minus the gas reserve and what open workflows need. */ AVAILABLE_BALANCE: { unit: 'ASSET', private: true, digits: 18, floor: '0', max: '1000000000000000000000000', types: ['IDLE'] },
   AVAILABLE_USD: usd(['IDLE']), /** The highest rate FloFi can use for the asset. */ BEST_APY: rate(['IDLE'], true),
+  /** How far the farthest asset is from its target, in percentage points of what is available in the wallets. */ ALLOCATION_DRIFT: { unit: 'POINTS', private: true, digits: percent, above: '0', max: '100', types: ['ALLOCATION'] },
 });
 export const GUARDIAN_METRICS: readonly GuardianMetric[] = Object.freeze(Object.keys(RULES) as GuardianMetric[]);
+/** The ones a form, a link or a tool writes a condition of (`GUARDIAN_TYPES`). */
+export const AUTHORED_METRICS: readonly GuardianMetric[] = Object.freeze(GUARDIAN_METRICS.filter(metric => RULES[metric].types.some(type => type !== 'ALLOCATION')));
 export const guardianMetrics = (type: GuardianType): readonly GuardianMetric[] => GUARDIAN_METRICS.filter(metric => RULES[metric].types.includes(type));
 export const guardianMetricUnit = (metric: GuardianMetric): MetricUnit => RULES[metric].unit;
 export const guardianChange = (metric: GuardianMetric): 'POINTS' | 'PERCENT' | null => RULES[metric].change ?? null;
@@ -107,16 +117,23 @@ export type GuardianScope =
   /** One position, named by the snapshot that listed it. `asset`: one deposit of it (YIELD only). It never grows to another one. */
   | { readonly kind: 'POSITION'; readonly network: string; readonly protocol: string; readonly positionId: string; readonly asset: string | null }
   /** Everything of this kind in the rule's own wallet, new ones included. An empty list means no filter. Never another wallet, and never a network or protocol FloFi does not read. */
-  | { readonly kind: 'WALLET'; readonly networks: readonly string[]; readonly protocols: readonly string[]; readonly assets: readonly string[] };
+  | { readonly kind: 'WALLET'; readonly networks: readonly string[]; readonly protocols: readonly string[]; readonly assets: readonly string[] }
+  /** What is available in these wallets against a target. The rule lives in one of them, and the others are its account's: each is asked for again at every check. `only`: nothing but the assets of the target counts. */
+  | { readonly kind: 'PORTFOLIO'; readonly wallets: readonly GuardianOwner[]; readonly target: TargetAllocation; readonly only: boolean };
+/** The networks, protocols and assets a scope names, each empty where it names none. A portfolio names none: it is of wallets, wherever what they hold is. */
+export const scopeNames = (scope: GuardianScope): { readonly networks: readonly string[]; readonly protocols: readonly string[]; readonly assets: readonly string[] } => scope.kind === 'WALLET' ? scope
+  : scope.kind === 'POSITION' ? { networks: [scope.network], protocols: [scope.protocol], assets: scope.asset === null ? [] : [scope.asset] } : { networks: [], protocols: [], assets: [] };
+export type GuardianOwner = { readonly namespace: 'eip155' | 'solana'; readonly address: string };
 export type GuardianRecipe =
   /** Repay, or add collateral, until the position reaches the owner's own target. */ | { readonly kind: 'REPAY' | 'ADD_COLLATERAL'; readonly target: { readonly metric: 'HEALTH_FACTOR' | 'LTV'; readonly value: string } }
   | { readonly kind: 'WITHDRAW' | 'COLLECT' | 'EXIT' | 'MIGRATE' }
   /** Around the pool price at the time: the same width as now, or a width the owner chose. FloFi never calls one better. */
   | { readonly kind: 'REBALANCE'; readonly range: { readonly kind: 'KEEP_WIDTH' } | { readonly kind: 'PERCENT'; readonly percent: string }; readonly slippageBps: number }
   /** `to`: an asset key on the same network. */ | { readonly kind: 'CONVERT'; readonly to: Readonly<Record<string, string>>; readonly slippageBps: number }
-  /** `keep`: units of the asset that stay in the wallet. */ | { readonly kind: 'SUPPLY'; readonly keep: string };
+  /** `keep`: units of the asset that stay in the wallet. */ | { readonly kind: 'SUPPLY'; readonly keep: string }
+  /** The swaps that bring the portfolio to its target, one workflow for each wallet and network. */ | { readonly kind: 'ALLOCATE'; readonly slippageBps: number };
 export const GUARDIAN_RECIPES: Readonly<Record<GuardianType, readonly GuardianRecipe['kind'][]>> = Object.freeze({ LENDING: ['REPAY', 'ADD_COLLATERAL', 'WITHDRAW'], LIQUIDITY: ['REBALANCE', 'EXIT', 'COLLECT'],
-  STABLECOIN: ['CONVERT'], YIELD: ['MIGRATE', 'WITHDRAW'], IDLE: ['SUPPLY'], REWARDS: ['COLLECT'] });
+  STABLECOIN: ['CONVERT'], YIELD: ['MIGRATE', 'WITHDRAW'], IDLE: ['SUPPLY'], REWARDS: ['COLLECT'], ALLOCATION: ['ALLOCATE'] });
 export type Guardian = {
   readonly version: typeof GUARDIAN_VERSION;
   /** Shared by the rules of one Guardian over several wallets. */ readonly id: string;
@@ -125,14 +142,27 @@ export type Guardian = {
   /** Between two alerts of the same target. A crossing inside it is not lost: it is told when the time ends, if it still holds. */ readonly cooldownMinutes: number;
   /** Whether the owner is told that an alert is over. */ readonly recovery: boolean;
   readonly recipe: GuardianRecipe | null;
+  /** ALLOCATION, and nothing else: when it looks, on the calendar of every automation and in the rule's time zone. The interval of the expression is then not used. */ readonly schedule?: ScheduleShape;
 };
 export const GUARDIAN_ID = /^grd_[a-z2-7]{26}$/;
 const ACCOUNT_ID = /^acct_[0-9a-f]{32}$/;
 const oneOf = <T extends string>(values: readonly T[], value: unknown, code: string): T => (values as readonly unknown[]).includes(value) ? value as T : fail(code);
 const whole = (value: unknown, min: number, max: number, code: string): number => Number.isInteger(value) && (value as number) >= min && (value as number) <= max ? value as number : fail(code);
+/** One spelling of a wallet, so the same one is never two. */
+export const ownerKey = ({ namespace, address }: { readonly namespace: string; readonly address: string }): string => `${namespace}:${namespace === 'eip155' ? address.toLowerCase() : address}`;
+function ownerIn(value: unknown): GuardianOwner {
+  const { namespace, address } = closed(value, ['namespace', 'address']);
+  return namespace === 'eip155' && typeof address === 'string' && /^0x[0-9a-fA-F]{40}$/.test(address) ? { namespace, address: address.toLowerCase() } : namespace === 'solana' && typeof address === 'string' && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address) ? { namespace, address } : fail('GUARDIAN_SCOPE_INVALID');
+}
 function scopeOf(value: unknown, type: GuardianType): GuardianScope {
   const kind = (value as Raw | null)?.kind, bad = () => fail('GUARDIAN_SCOPE_INVALID');
   const asset = (item: unknown): string => typeof item === 'string' && ASSET_KEY.test(item) ? item : bad();
+  if ((kind === 'PORTFOLIO') !== (type === 'ALLOCATION')) return bad();
+  if (kind === 'PORTFOLIO') {
+    const raw = closed(value, ['kind', 'wallets', 'target', 'only']), target = targetAllocationOf(raw.target);
+    const wallets = Array.isArray(raw.wallets) && raw.wallets.length >= 1 && raw.wallets.length <= GUARDIAN_LIMITS.wallets ? raw.wallets.map(ownerIn) : bad();
+    return target && typeof raw.only === 'boolean' && new Set(wallets.map(ownerKey)).size === wallets.length ? { kind, wallets: [...wallets].sort((a, b) => ownerKey(a) < ownerKey(b) ? -1 : 1), target, only: raw.only } : bad();
+  }
   if (kind === 'POSITION') {
     const raw = closed(value, ['kind', 'network', 'protocol', 'positionId', 'asset']), deposit = GUARDIAN_TARGET[type] === 'DEPOSIT';
     if (GUARDIAN_TARGET[type] === 'ASSET' || typeof raw.protocol !== 'string' || !PROTOCOL.test(raw.protocol) || typeof raw.positionId !== 'string' || !POSITION_ID.test(raw.positionId) || deposit !== (raw.asset !== null)) return bad();
@@ -164,6 +194,7 @@ function recipeOf(value: unknown, type: GuardianType): GuardianRecipe {
       if (!entries.length || entries.length > 5 || !entries.every(([network, key]) => conditionNetwork(network) === network && typeof key === 'string' && ASSET_KEY.test(key) && key.startsWith(`${network}:`))) return bad();
       return { kind, to: Object.fromEntries(entries.sort(([a], [b]) => a < b ? -1 : 1)) as Readonly<Record<string, string>>, slippageBps: whole(raw.slippageBps, 1, 300, 'GUARDIAN_RECIPE_INVALID') };
     }
+    case 'ALLOCATE': return { kind, slippageBps: whole(closed(value, ['kind', 'slippageBps']).slippageBps, 1, 300, 'GUARDIAN_RECIPE_INVALID') };
     case 'SUPPLY': { const { keep } = closed(value, ['kind', 'keep']); return { kind, keep: keep === '0' ? '0' : amountOf(keep, '1000000000000000000000000', 18) }; }
   }
 }
@@ -171,25 +202,35 @@ function recipeOf(value: unknown, type: GuardianType): GuardianRecipe {
 export const isAssetKey = (value: unknown): value is string => typeof value === 'string' && ASSET_KEY.test(value);
 /** A recipe asked for directly, without a Guardian around it: closed like a stored one, or null. */
 export function readGuardianRecipe(value: unknown): GuardianRecipe | null {
-  const type = GUARDIAN_TYPES.find(item => (GUARDIAN_RECIPES[item] as readonly unknown[]).includes((value as Raw | null)?.kind));
+  const type = WATCHED_TYPES.find(item => (GUARDIAN_RECIPES[item] as readonly unknown[]).includes((value as Raw | null)?.kind));
   try { return type ? recipeOf(value, type) : null; } catch { return null; }
 }
 /** One position named directly, by the same closed walk as a stored scope, or null. */
 export function readPositionScope(value: unknown): Extract<GuardianScope, { kind: 'POSITION' }> | null {
   try { const raw = closed(value, ['network', 'protocol', 'positionId', 'asset']), scope = scopeOf({ kind: 'POSITION', ...raw }, raw.asset === null ? 'LENDING' : 'YIELD'); return scope.kind === 'POSITION' ? scope : null; } catch { return null; }
 }
+/** The one question of an ALLOCATION: whether the drift passed what its owner accepts. */
+const asksDrift = ({ root }: GuardianExpression): boolean => root.op === 'IS' && (root.comparison === 'GT' || root.comparison === 'GTE');
+/** One time of the calendar of every automation, without a zone of its own: the rule has it. */
+function scheduleIn(value: unknown): ScheduleShape {
+  const raw = closed(value, ['frequency', 'weekday', 'time'], ['from', 'monthDays', 'weekdays', 'times']) as unknown as ScheduleShape;
+  try { assertSchedule({ ...raw, timezone: 'UTC' }); } catch { fail('AUTOMATION_SCHEDULE_INVALID'); }
+  return scheduleShape(raw);
+}
 export type GuardianRead = { readonly ok: true; readonly guardian: Guardian } | { readonly ok: false; readonly code: string };
 /** The one reader of a Guardian: of what an owner sends and of every stored row. */
 export function readGuardian(value: unknown): GuardianRead {
   try {
     if ((value as Raw | null)?.version !== GUARDIAN_VERSION) fail('GUARDIAN_VERSION_UNSUPPORTED');
-    const raw = closed(value, ['version', 'id', 'account', 'type', 'mode', 'scope', 'expression', 'cooldownMinutes', 'recovery', 'recipe']);
-    const type = oneOf(GUARDIAN_TYPES, raw.type, 'GUARDIAN_INVALID'), mode = oneOf(GUARDIAN_MODES, raw.mode, 'GUARDIAN_INVALID'), read = readGuardianExpression(raw.expression, type);
+    const raw = closed(value, ['version', 'id', 'account', 'type', 'mode', 'scope', 'expression', 'cooldownMinutes', 'recovery', 'recipe'], ['schedule']);
+    const type = oneOf(WATCHED_TYPES, raw.type, 'GUARDIAN_INVALID'), mode = oneOf(GUARDIAN_MODES, raw.mode, 'GUARDIAN_INVALID'), read = readGuardianExpression(raw.expression, type);
     if (!read.ok) return read;
     if (typeof raw.id !== 'string' || !GUARDIAN_ID.test(raw.id) || !(raw.account === null || typeof raw.account === 'string' && ACCOUNT_ID.test(raw.account)) || typeof raw.recovery !== 'boolean') return { ok: false, code: 'GUARDIAN_INVALID' };
     if ((mode === 'PREPARE') !== (raw.recipe !== null)) return { ok: false, code: 'GUARDIAN_RECIPE_INVALID' };
+    const schedule = type === 'ALLOCATION' ? scheduleIn(raw.schedule) : raw.schedule === undefined ? null : fail('GUARDIAN_INVALID');
+    if (type === 'ALLOCATION' && !asksDrift(read.expression)) return { ok: false, code: 'GUARDIAN_CONDITION_INVALID' };
     return { ok: true, guardian: { version: GUARDIAN_VERSION, id: raw.id, account: raw.account, type, mode, scope: scopeOf(raw.scope, type), expression: read.expression,
-      cooldownMinutes: whole(raw.cooldownMinutes, 0, GUARDIAN_LIMITS.cooldownMinutes, 'GUARDIAN_INVALID'), recovery: raw.recovery, recipe: raw.recipe === null ? null : recipeOf(raw.recipe, type) } };
+      cooldownMinutes: whole(raw.cooldownMinutes, 0, GUARDIAN_LIMITS.cooldownMinutes, 'GUARDIAN_INVALID'), recovery: raw.recovery, recipe: raw.recipe === null ? null : recipeOf(raw.recipe, type), ...schedule ? { schedule } : {} } };
   } catch (cause) { return { ok: false, code: cause instanceof Error && /^[A-Z][A-Z0-9_]{2,80}$/.test(cause.message) ? cause.message.replace('AUTOMATION_CONDITION_INVALID', 'GUARDIAN_INVALID') : 'GUARDIAN_INVALID' }; }
 }
 export const parseGuardian = (value: unknown): Guardian | null => { const read = readGuardian(value); return read.ok ? read.guardian : null; };
@@ -207,16 +248,36 @@ export function targetMark(key: string): string {
   return hash.toString(16).padStart(8, '0');
 }
 
+/** What a portfolio watched as one is called: it is in several networks, and in no protocol. */
+export const PORTFOLIO_TARGET = 'portfolio';
+
 /**
  * What one check read of one wallet. `readings` holds the figure itself for every comparison, a change included: the evaluator takes the first one away from it. A target
  * that a PARTIAL scan does not list was not proved gone. `busy`: this process had no room for the read, so nothing was asked and it is worth asking again soon.
  */
 export type GuardianObserved = { readonly scan: 'COMPLETE' | 'PARTIAL' | 'UNAVAILABLE'; readonly code: string | null; readonly busy?: true;
+  /** ALLOCATION: the swaps that would bring the portfolio to its target, by wallet and network, from this very read. Its owner's own, for the server that prepares one: never stored, logged or told. */ readonly swaps?: readonly AllocationSwaps[];
   readonly targets: readonly { readonly subject: GuardianSubject; readonly state: 'OPEN' | 'LIQUIDATED'; readonly readings: ReadonlyMap<string, Reading>;
     /** What all of it is worth in USD, when that is known: a free place goes to the largest first. */ readonly worth?: string;
     /** Only the price of its own pool says so, which whoever opened the pool set: it waits behind every one that a feed or a market values. */ readonly pooled?: true;
     /** Followed only when it already is, and otherwise not even counted: dust, tokens nobody verified, or a deposit whose loan was repaid. */ readonly aside?: true;
     /** Nobody can say that it is worth a dollar, so a stranger may have sent it: followed only when it already is, and otherwise counted as not followed. */ readonly unvalued?: true }[] };
+/** One workflow of a rebalance: swaps in one wallet on one network, by the assets' keys. `units`: base units of what is sold. `label`: what is swapped into what, by name. */
+export type AllocationSwap = { readonly sell: string; readonly buy: string; readonly units: string };
+const SWAP_UNITS = /^[1-9][0-9]{0,77}$/;
+/** Swaps as a request sends them, on one network: closed, each pair once, and at most the steps of one workflow. Null: anything else. Whether the wallet has them is read when they are built. */
+export function allocationSwapsOf(value: unknown, network: string): readonly AllocationSwap[] | null {
+  if (!Array.isArray(value) || !value.length || value.length > 8) return null;
+  const on = (key: unknown): key is string => isAssetKey(key) && key.startsWith(`${network}:`);
+  const swaps = value.map((item: unknown): AllocationSwap | null => { const { sell, buy, units, ...rest } = item && typeof item === 'object' ? item as Record<string, unknown> : {}; return !Object.keys(rest).length && on(sell) && on(buy) && sell !== buy && typeof units === 'string' && SWAP_UNITS.test(units) ? { sell, buy, units } : null; });
+  // What one swap buys another never sells: a rebalance has no such pair, and a workflow would spend what is not there yet.
+  return swaps.every(item => item !== null) && new Set(swaps.map(({ sell, buy }) => `${sell}|${buy}`)).size === swaps.length && !swaps.some(({ buy }) => swaps.some(({ sell }) => sell === buy)) ? swaps : null;
+}
+export type AllocationSwaps = { readonly wallet: GuardianOwner; readonly network: string; readonly swaps: readonly AllocationSwap[]; readonly usd: string; readonly label: string };
+/** One wallet on one network, as its owner picks it among the workflows of a rebalance. */
+export const allocationPlace = ({ wallet, network }: Pick<AllocationSwaps, 'wallet' | 'network'>): string => `${network}|${ownerKey(wallet)}`;
+const ALLOCATION_PLACE = /^[a-z][a-z-]{1,30}\|(?:eip155:0x[0-9a-f]{40}|solana:[1-9A-HJ-NP-Za-km-z]{32,44})$/;
+export const isAllocationPlace = (value: unknown): value is string => typeof value === 'string' && ALLOCATION_PLACE.test(value);
 /** Reads everything one Guardian watches in its rule's own wallet, once, for one instant. It never throws and never picks the targets it likes: all of the scope, in a stable order. */
 export interface GuardianObserver {
   /** `known`: the marks of the targets it already follows. What a target is worth only decides whether to take it on, so nothing is asked for that about one of them. */
@@ -235,7 +296,8 @@ export type GuardianReportView = { readonly asOf: string; /** Whether everything
   /** Beyond what one Guardian follows, or of a value nobody can state (`unvalued`). */ readonly untracked: number };
 /** Why a Guardian asks for its owner: a condition holds, a workflow can be prepared, what it watched is gone, it cannot read, or it lost its wallet. */
 export type GuardianAttention = 'PREPARE' | 'ALERT' | 'CLOSED' | 'UNREAD' | 'REVOKED';
-export type GuardianView = Omit<Guardian, 'version' | 'account'> & { readonly text: Readonly<Record<'EN' | 'PT', string>>; readonly report: GuardianReportView | null; readonly attention: GuardianAttention | null };
+export type GuardianView = Omit<Guardian, 'version' | 'account'> & { readonly text: Readonly<Record<'EN' | 'PT', string>>; readonly report: GuardianReportView | null; readonly attention: GuardianAttention | null;
+  /** It covers wallets this caller did not prove (`portfolio-shown.ts`): the scope names only the ones they did, and what it found is not here. It is no copy to edit from. */ readonly hidden?: true };
 /** The recorded steps that say nothing of what a check found: what the owner did to it, that it ended, and that its wallet left the account. */
 export const GUARDIAN_LIFECYCLE = ['AUTOMATION_EDITED', 'AUTOMATION_PAUSED', 'AUTOMATION_RESUMED', 'AUTOMATION_EXPIRED', 'GUARDIAN_WALLET_REVOKED'] as const;
 /** What an owner sends: everything but the identity the server gives. */
@@ -250,10 +312,10 @@ const METRIC_WORDS: Readonly<Record<GuardianMetric, Words>> = Object.freeze({ HE
   MARKET_LIQUIDITY_USD: ['available liquidity', 'liquidez disponível'], IN_RANGE: ['price range', 'faixa de preço'], RANGE_DISTANCE: ['distance to the range edge', 'distância até a borda da faixa'], POSITION_USD: ['position value', 'valor da posição'],
   POOL_APY: ['pool fee rate', 'taxa de rendimento da pool'], IMPERMANENT_LOSS: ['impermanent loss', 'perda impermanente'], POOL_TVL_USD: ['pool TVL', 'TVL da pool'], FEES_USD: ['fees to collect', 'taxas a coletar'], PEG_DEVIATION: ['distance from its peg', 'distância da paridade'], EXPOSURE_USD: ['amount held', 'quantia que você tem'],
   MARKET_APY: ['APY', 'APY'], MARKET_APY_BASE: ['APY without rewards', 'APY sem recompensas'], MARKET_APY_REWARD: ['rewards APY', 'APY de recompensas'], MARKET_TVL_USD: ['market TVL', 'TVL do mercado'],
-  BETTER_APY: ['extra APY elsewhere', 'APY a mais em outro mercado'], AVAILABLE_BALANCE: ['available balance', 'saldo disponível'], AVAILABLE_USD: ['available balance', 'saldo disponível'], BEST_APY: ['highest APY available', 'maior APY disponível'] });
+  BETTER_APY: ['extra APY elsewhere', 'APY a mais em outro mercado'], AVAILABLE_BALANCE: ['available balance', 'saldo disponível'], AVAILABLE_USD: ['available balance', 'saldo disponível'], BEST_APY: ['highest APY available', 'maior APY disponível'], ALLOCATION_DRIFT: ['largest difference from the target', 'maior diferença do alvo'] });
 export const guardianMetricText = (metric: GuardianMetric, language: Language): string => METRIC_WORDS[metric][language === 'PT' ? 1 : 0];
 export const GUARDIAN_TYPE_WORDS: Readonly<Record<GuardianType, Words>> = Object.freeze({ LENDING: ['Loan Guardian', 'Guardian de empréstimo'], LIQUIDITY: ['Pool Guardian', 'Guardian de liquidez'], STABLECOIN: ['Stablecoin Guardian', 'Guardian de stablecoin'],
-  YIELD: ['Yield Guardian', 'Guardian de rendimento'], IDLE: ['Idle balance Guardian', 'Guardian de saldo parado'], REWARDS: ['Rewards Guardian', 'Guardian de recompensas'] });
+  YIELD: ['Yield Guardian', 'Guardian de rendimento'], IDLE: ['Idle balance Guardian', 'Guardian de saldo parado'], REWARDS: ['Rewards Guardian', 'Guardian de recompensas'], ALLOCATION: ['Allocation Guardian', 'Guardian de alocação'] });
 export const guardianTypeText = (type: GuardianType, language: Language): string => GUARDIAN_TYPE_WORDS[type][language === 'PT' ? 1 : 0];
 /** What was read, in its unit and cut for reading. Its owner's own figure: never for a model or a chat without consent. */
 export const guardianValueText = (metric: GuardianMetric, value: string, symbol: string | null, language: Language): string => inUnit(guardianMetricUnit(metric), guardianMetricUnit(metric) === 'ASSET' ? value : readable(value), symbol ?? '', language);
@@ -276,9 +338,12 @@ export function guardianPredicateText(p: GuardianPredicate, language: Language, 
 /** The whole condition as one clause without "if", exact. `symbol`: of an amount of the asset itself. Null leaves it out: the name of what a wallet holds is not part of what its owner asked. */
 export const guardianText = (expression: GuardianExpression, language: Language, symbol: string | null = null, timezone?: string): string =>
   treeText(expression, language, p => guardianPredicateText(p, language, symbol), timezone).replace(/ {2,}/g, ' ').trim();
+/** "50% BTC, 30% ETH, 20% SOL": the target its owner chose. */
+export const allocationWords = (target: TargetAllocation, language: Language): string => target.map(({ coin, token, bps }) => `${String(bps / 100).replace('.', language === 'PT' ? ',' : '.')}% ${coin ?? token.symbol ?? `${token.mint.slice(0, 4)}…${token.mint.slice(-4)}`}`).join(', ');
 /** Where it looks, without a figure: "Aave V3 on Base", "all your wallet", "USDC on Base". */
 export function guardianScopeText(guardian: Pick<Guardian, 'type' | 'scope'>, language: Language): string {
   const { scope } = guardian;
+  if (scope.kind === 'PORTFOLIO') return allocationWords(scope.target, language);
   if (scope.kind === 'POSITION') return say(language, `${scope.protocol} on ${networkName(scope.network)}`, `${scope.protocol} na ${networkName(scope.network)}`);
   const where = [...scope.protocols, ...scope.networks.map(networkName)].join(', ');
   return where || (GUARDIAN_TARGET[guardian.type] === 'ASSET' ? say(language, 'Whole wallet', 'Carteira inteira') : say(language, 'All positions', 'Todas as posições'));
@@ -301,5 +366,7 @@ export function guardianPreset(type: GuardianType, options: { readonly aave?: bo
     case 'YIELD': return tree(held(1_440, is('BETTER_APY', 'GTE', '2', { market: here })), 60, 1_440, false);
     case 'IDLE': return tree(held(60, { op: 'AND', id: 'a1', nodes: [is('AVAILABLE_USD', 'GT', '500'), { ...is('BEST_APY', 'GT', '3', { market: here }), id: 'c2' }] }), 60, 1_440, false);
     case 'REWARDS': return tree(is('FEES_USD', 'GT', '20'), 60, 1_440, false);
+    // Its interval is its schedule, and its number is always its owner's: this is only what a form would start from.
+    case 'ALLOCATION': return tree(is('ALLOCATION_DRIFT', 'GT', '5'), 1_440, 1_440, false);
   }
 }

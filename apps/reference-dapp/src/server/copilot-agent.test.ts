@@ -91,8 +91,8 @@ describe('the agent request', () => {
     expect(input.at(-1)!.content).toContain('Brazilian Portuguese');
   });
   it('offers the workflow capabilities and, on the web only, the journey step; a final phrasing turn offers neither', () => {
-    expect(agentToolDefinitions({ surface: 'WEB', workflow: true }).map(tool => tool.name)).toEqual(['flofi_reference', WORKFLOW_NAMES[0], 'workflow_lifecycle', ...WORKFLOW_NAMES.slice(1)]);
-    expect(agentToolDefinitions({ surface: 'TELEGRAM', workflow: true }).map(tool => tool.name)).toEqual(['flofi_reference', ...WORKFLOW_NAMES]);
+    expect(agentToolDefinitions({ surface: 'WEB', workflow: true }).map(tool => tool.name)).toEqual(['flofi_reference', WORKFLOW_NAMES[0], 'workflow_lifecycle', ...WORKFLOW_NAMES.slice(1), 'rebalance_portfolio']);
+    expect(agentToolDefinitions({ surface: 'TELEGRAM', workflow: true }).map(tool => tool.name)).toEqual(['flofi_reference', ...WORKFLOW_NAMES, 'rebalance_portfolio']); expect(agentToolDefinitions({ surface: 'WHATSAPP', workflow: true }).map(tool => tool.name)).toEqual(['flofi_reference', ...WORKFLOW_NAMES]);
     expect(agentToolDefinitions({ surface: 'WEB', workflow: false }).map(tool => tool.name)).toEqual(['flofi_reference']);
     // No capability can confirm, sign, submit or execute.
     expect(JSON.stringify(agentToolDefinitions({ surface: 'WEB', workflow: true }))).not.toMatch(/"EXECUTE"|"CONFIRM"|"SIGN"|"SUBMIT"/);
@@ -194,7 +194,7 @@ describe('one agent turn', () => {
     // BUILD-FLOFI-POSITION-GUARDIAN-001 (intentional): and the one that asks FloFi to answer about their Guardians, beside it on both providers.
     // BUILD-FLOFI-AI-ORCHESTRATION-001 (intentional): and the tools of their account, guided flows and saved automations.
     const PLANNING = ['validate_strategy', 'plan_goal'];
-    expect(names(bodies[0]!)).toEqual([...COPILOT_TOOL_DEFINITIONS.map(tool => String(tool.name)).filter(name => !PLANNING.includes(name)), ...OWN_NAMES, 'flofi_reference', WORKFLOW_NAMES[0], 'workflow_lifecycle', ...WORKFLOW_NAMES.slice(1), ...PLANNING]);
+    expect(names(bodies[0]!)).toEqual([...COPILOT_TOOL_DEFINITIONS.map(tool => String(tool.name)).filter(name => !PLANNING.includes(name)), ...OWN_NAMES, 'flofi_reference', WORKFLOW_NAMES[0], 'workflow_lifecycle', ...WORKFLOW_NAMES.slice(1), 'rebalance_portfolio', ...PLANNING]);
     expect(names(bodies[1]!)).toEqual(names(bodies[0]!));
     const continued = bodies[1]!.input as { type?: string; call_id?: string; output?: string }[];
     expect(continued.filter(item => item.type === 'function_call')).toHaveLength(2);
@@ -241,12 +241,15 @@ describe('one agent turn', () => {
       .toMatchObject({ ok: false, code: 'CAPABILITY_NOT_OPEN' });
     // It has the set it reached for from the next request on, and only that one.
     expect(names(direct.bodies[1]!)).toEqual([...names(direct.bodies[0]!), 'change_workflow_step', 'remove_workflow_step', 'plan_workflow_for_goal', 'manage_liquidity_position']);
-    // The opener adds the set it names; with none, or with anything else in it, all of them. What was there stays first, so a provider keeps it.
-    for (const [args, added] of [[{ need: ['AUTOMATIONS'] }, ['propose_automations', 'change_automation']], [{ need: ['PLAN'] }, ['change_workflow_step', 'remove_workflow_step', 'plan_workflow_for_goal', 'manage_liquidity_position']]] as const) {
+    // The opener adds the set it names; with none, or with anything else in it, the usual ones, and it stays for a target allocation, which is opened by its name or once nothing else is closed. What was there stays first, so a provider keeps it.
+    for (const [args, added] of [[{ need: ['AUTOMATIONS'] }, ['propose_automations', 'change_automation']], [{ need: ['PLAN'] }, ['change_workflow_step', 'remove_workflow_step', 'plan_workflow_for_goal', 'manage_liquidity_position']], [{ need: ['ALLOCATION'] }, ['rebalance_portfolio']]] as const) {
       const one = scripted([calls({ name: 'open_workflow_capabilities', args }), say('ok')]); await runCopilotAgent(request('x'), { ...one, settings, leanStart: true });
       expect(names(one.bodies[1]!)).toEqual([...names(one.bodies[0]!), ...added]); expect(JSON.parse((one.bodies[1]!.input as { type?: string; output?: string }[]).at(-1)!.output!)).toEqual({ ok: true, added });
     }
-    for (const args of [{}, { need: [] }, { need: ['EVERYTHING'] }, { need: 'PLAN' }]) { const all = scripted([calls({ name: 'open_workflow_capabilities', args }), say('ok')]); await runCopilotAgent(request('x'), { ...all, settings, leanStart: true }); expect(names(all.bodies[1]!)).toEqual(expect.arrayContaining([...WORKFLOW_NAMES])); expect(names(all.bodies[1]!)).not.toContain('open_workflow_capabilities'); }
+    for (const args of [{}, { need: [] }, { need: ['EVERYTHING'] }, { need: 'PLAN' }]) { const all = scripted([calls({ name: 'open_workflow_capabilities', args }), say('ok')]); await runCopilotAgent(request('x'), { ...all, settings, leanStart: true }); expect(names(all.bodies[1]!)).toEqual(expect.arrayContaining([...WORKFLOW_NAMES, 'open_workflow_capabilities'])); expect(names(all.bodies[1]!)).not.toContain('rebalance_portfolio'); }
+    const rest = scripted([opens, calls({ name: 'open_workflow_capabilities', args: {}, id: 'call_rest' }), say('ok')]); await runCopilotAgent(request('x'), { ...rest, settings, leanStart: true }); expect(names(rest.bodies[2]!)).toContain('rebalance_portfolio'); expect(names(rest.bodies[2]!)).not.toContain('open_workflow_capabilities');
+    // WhatsApp shows no portfolio: it hears of no allocation, and what it opens is all there is.
+    const plain = scripted([opens, say('ok')]); await runCopilotAgent(request('x'), { ...plain, surface: 'WHATSAPP', settings, leanStart: true }); expect(JSON.stringify(plain.bodies)).not.toMatch(/ALLOCATION: |rebalance_portfolio/); expect(names(plain.bodies[1]!)).not.toContain('open_workflow_capabilities');
     // FloFi's own state shows work in progress (steps on the canvas): the capabilities are there from the start.
     expect(workflowInProgress({ steps: [{ index: 0, kind: 'SWAP', network: 'BASE', summary: 'Swap' }], pending: null, request: { open: false } })).toBe(true);
     expect(workflowInProgress({ steps: [], pending: null, request: { open: false } })).toBe(false);

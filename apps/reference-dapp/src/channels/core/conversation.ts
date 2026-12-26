@@ -1008,6 +1008,14 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
           if (earning) return 'decision' in earning ? earning : earning.kind === 'LOCAL' ? conclude(earning.reply, earning.next, asked.kind, at) : withoutPortfolio(at);
           break;
         }
+        case 'ALLOCATION': {
+          // The same read under the same grant as the rest of the person's money. What would change something is a link to FloFi, where their wallets are.
+          if (!telegram || !portfolio) return withoutPortfolio(at);
+          let own: Partial<CopilotEnvironment> = {}, answer = engine(asked, result, { portfolioReads: true, ...own });
+          if (answer.reply.portfolioRead) { own = { portfolioReport: await grantedReport(portfolio, undefined) }; answer = engine(asked, result, { portfolioReads: true, ...own }); }
+          const { reply: said, next } = answer;
+          return { convo: next, decision: decision('REPLY', 'PORTFOLIO_READ', greet(marketMessages(said.text, [], said.link ? { label: said.link.label, url: said.link.path } : null), at.first), withCopilot(at.base, next, env, { choices: kept(at) }), { privateReport: true }) };
+        }
         case 'GUIDED': return telegram ? guidedStep(asked.asked) : linked({ text: agentCopy(language).account, choices: [], link: { label: agentCopy(language).openPage, url: '/app' } }, 'GUIDED_FLOW_NOT_HERE', NOTED.ACCOUNT);
         case 'ACCOUNT': return linked(accountReply(asked.asked, language), 'ACCOUNT_LINK', NOTED.ACCOUNT);
         case 'AUTOMATIONS': {

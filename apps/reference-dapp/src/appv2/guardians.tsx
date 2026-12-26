@@ -12,9 +12,10 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { changeGuardian, guardianHistory } from '../app/guardian-action';
-import type { GuardianAttention } from '../automations/guardian';
+import { scopeNames, type GuardianAttention } from '../automations/guardian';
 import type { RuleHistoryView } from '../automations/views';
 import { ProviderMark, NetworkBrandIcon } from '../components/brand-icon';
+import { GuardianEdit } from '../components/copilot-guardian-card';
 import type { AutomationNavigation } from '../components/automations-workspace';
 import { WalletProof } from '../components/wallet-proof';
 import { agoText, alertsLabel, attentionLabel, attentionText, changeProblems, checkLine, groupGuardians, guardianRefs, guardiansOfPosition, historyLines, missingText, partialText, refusalText, scopeLine, statusLabel, targetLine, typeLabel, unreadText,
@@ -51,7 +52,7 @@ const toneOf = (attention: GuardianAttention): 'attention' | undefined => attent
 
 /** The protocols and networks of a Guardian, each once: the ones it names, or the ones of what its last check found. */
 export function marksOf({ guardian, targets }: Pick<GuardianEntry, 'guardian' | 'targets'>): { readonly protocols: readonly string[]; readonly networks: readonly string[] } {
-  const scope = guardian?.scope, named = scope?.kind === 'POSITION' ? { protocols: [scope.protocol], networks: [scope.network] } : { protocols: scope?.protocols ?? [], networks: scope?.networks ?? [] };
+  const scope = guardian?.scope, named = scope ? scopeNames(scope) : { protocols: [], networks: [] };
   const found = (list: readonly string[], of: readonly (string | null)[]) => list.length ? list : [...new Set(of.filter((item): item is string => item !== null))];
   return { protocols: found(named.protocols, targets.map(target => target.protocol)).slice(0, 3), networks: found(named.networks, targets.map(target => target.network)).slice(0, 3) };
 }
@@ -69,7 +70,7 @@ export function observationLine({ targets }: Pick<GuardianEntry, 'targets'>, lan
 
 /** What it is and where it looks, without what its own name already says. */
 export function placeLine(entry: Pick<GuardianEntry, 'guardian' | 'rules' | 'name'>, wallets: string, language: Parameters<typeof valueLine>[1]): string {
-  const scope = entry.guardian?.scope, type = typeLabel(entry, language), named = scope?.kind === 'POSITION' && entry.name.endsWith(targetLine({ label: scope.protocol, protocol: null, network: scope.network }));
+  const scope = entry.guardian?.scope, type = typeLabel(entry, language), named = scope?.kind === 'POSITION' && entry.name.endsWith(targetLine({ label: scope.protocol, protocol: null, network: scope.network })) || scope?.kind === 'PORTFOLIO' && entry.name.endsWith(scopeLine(entry, language));
   return [...entry.name.startsWith(type) ? [] : [type], ...named ? [] : [scopeLine(entry, language)], wallets].join(' · ');
 }
 
@@ -186,7 +187,7 @@ export function GuardiansSection({ context, guardians }: { context: GuardiansCon
   }, [link, ready, count, meant]);
   const unopened = broken ? tr('That link holds nothing FloFi can open.') : changes && ready && !meant && !gap ? refusalText('AUTOMATION_NOT_FOUND', language) : null;
   const close = (back: () => HTMLElement | null | undefined) => { spent.current = count; setForm(null); requestAnimationFrame(() => back()?.focus({ preventScroll: true })); }, row = (at: string) => document.getElementById(`guardian-${at}`);
-  const editor = (entry?: GuardianEntry) => <GuardianForm key={`${entry?.id ?? 'new'}:${count}`} guardians={guardians} entry={entry} link={spent.current === count ? null : !entry ? link?.kind === 'DRAFT' ? link.draft : null : changes?.op === 'EDIT' && meant?.id === entry.id ? changes.edit : null} snapshot={snapshot} failed={failed} wallet={owner} onClose={() => close(() => entry ? row(entry.id) : add.current)} onSaved={() => close(() => entry ? row(entry.id) : heading.current)}/>;
+  const editor = (entry?: GuardianEntry) => entry?.guardian?.scope.kind === 'PORTFOLIO' ? <GuardianEdit key={entry.id} entry={entry} guardians={guardians} onClose={() => close(() => row(entry.id))}/> : <GuardianForm key={`${entry?.id ?? 'new'}:${count}`} guardians={guardians} entry={entry} link={spent.current === count ? null : !entry ? link?.kind === 'DRAFT' ? link.draft : null : changes?.op === 'EDIT' && meant?.id === entry.id ? changes.edit : null} snapshot={snapshot} failed={failed} wallet={owner} onClose={() => close(() => entry ? row(entry.id) : add.current)} onSaved={() => close(() => entry ? row(entry.id) : heading.current)}/>;
   // Whose wallets these are is the server's to say. The connected one is not among them until it was verified or belongs to the account.
   const unverified = read && owner && !wallets.some(wallet => walletKey(wallet) === walletKey(owner)) && !view?.omittedWallets ? owner : null, known = read || code !== null || entries.length > 0;
   const say = (text: string, more?: ReactNode) => <div className={styles.empty} role="status"><span>{text}</span>{more}</div>;

@@ -17,12 +17,12 @@ import type { Rate } from '../automations/condition-observer.ts';
 import { compareDecimals } from '../automations/decimal.ts';
 import { yieldSubjectKey } from '../automations/expression.ts';
 import { assetOfKey, highestOffer, suppliableMarkets } from '../automations/guardian-assets.ts';
-import type { GuardianRecipe, MarketChoice } from '../automations/guardian.ts';
+import type { AllocationSwap, GuardianRecipe, MarketChoice } from '../automations/guardian.ts';
 import type { GuardianPrepareDetail, PreparedWorkflowView } from '../automations/views.ts';
 import { resolveNetworkAsset } from '../domain/asset-catalogs.ts';
 import type { PositionProtocol, PositionWallet } from '../domain/defi-positions.ts';
 import { amountWords, decimalWords, isGuardianPrepareCode, preparedFigure, type BothLanguages, type GuardianLimitCode, type PreparedFigure } from '../domain/guardian-prepare-text.ts';
-import { bridgeStep, chained, freeOf, fundedBy, grossOf, lendingStep, swapStep, withdrawOptions, type Draft, type DraftStep, type DraftToken, type LendingPlace,
+import { bridgeStep, chained, EVM_NATIVE_ADDRESS, freeOf, fundedBy, grossOf, lendingStep, swapStep, withdrawOptions, type Draft, type DraftStep, type DraftToken, type LendingPlace,
   type WithdrawOption } from '../domain/guardian-workflow.ts';
 import { aaveLoan, aaveRoom, atGoal, measured, restoreOptions, solanaLoan, type LoanAsset, type LoanView, type RestoreOption } from '../domain/lending-restore.ts';
 import { nativeReserveOf } from '../domain/native-reserve.ts';
@@ -42,19 +42,19 @@ export type GuardianPrepareInput = { readonly owner: PositionWallet; readonly re
   readonly env: Readonly<Record<string, string | undefined>>;
   /** A yield market's id (`domain/yield-market.ts`), for MIGRATE and SUPPLY. Absent: the highest rate FloFi can use on the asset's own network. */ readonly market?: string;
   /** The markets each comparison of the owner's condition counts (its networks, its minimum size): a deposit goes to no other. Absent: no condition names any. */
-  readonly markets?: readonly MarketChoice[] };
+  readonly markets?: readonly MarketChoice[]; /** ALLOCATE: exactly what is swapped, by the assets' keys. */ readonly swaps?: readonly AllocationSwap[] };
 /** What a refusal says beside its code is the owner's own, for their screen only: what is missing, and what can be picked. */
 export type GuardianPrepareResult = { readonly ok: true; readonly value: PreparedWorkflowView } | { readonly ok: false; readonly code: string } & GuardianPrepareDetail;
 
 const RECIPES: Readonly<Record<GuardianRecipe['kind'], (context: Preparation) => Promise<PreparedWorkflowView>>> = Object.freeze({ REPAY: restore, ADD_COLLATERAL: restore,
-  WITHDRAW: withdraw, COLLECT: collectOrExit, EXIT: collectOrExit, REBALANCE: rebalance, CONVERT: convert, MIGRATE: migrate, SUPPLY: supply });
+  WITHDRAW: withdraw, COLLECT: collectOrExit, EXIT: collectOrExit, REBALANCE: rebalance, CONVERT: convert, MIGRATE: migrate, SUPPLY: supply, ALLOCATE: allocate });
 /** Prepares one recipe for one thing of one verified wallet. It never throws and logs nothing: a refusal is a closed code of `domain/guardian-prepare-text.ts`. */
 export async function prepareGuardianWorkflow(input: GuardianPrepareInput, seams: GuardianPrepareSeams = {}): Promise<GuardianPrepareResult> {
   try {
-    const { recipe, target, now, env, market = null, markets = [] } = input, network = networkIdentity(target.network);
+    const { recipe, target, now, env, market = null, markets = [], swaps = [] } = input, network = networkIdentity(target.network);
     const owner: PositionWallet = input.owner.namespace === 'eip155' ? { ...input.owner, address: input.owner.address.toLowerCase() } : input.owner;
     if (!network || network.key !== target.network || !network.chain.startsWith(`${owner.namespace}:`)) return refuse('GUARDIAN_PREPARE_TARGET_INVALID');
-    return { ok: true, value: await RECIPES[recipe.kind]({ owner, recipe, target, market, markets, now, chain: network.chain, reads: prepareReads(owner, now, env, seams) }) };
+    return { ok: true, value: await RECIPES[recipe.kind]({ owner, recipe, target, market, markets, swaps, now, chain: network.chain, reads: prepareReads(owner, now, env, seams) }) };
   } catch (cause) {
     const code = cause instanceof Error && isGuardianPrepareCode(cause.message) ? cause.message : 'GUARDIAN_PREPARE_UNAVAILABLE';
     return { ok: false, code, ...cause instanceof Refusal ? cause.detail : {} };
@@ -312,6 +312,26 @@ async function supply(context: Preparation): Promise<PreparedWorkflowView> {
     figures: [preparedFigure('HELD', amountWords(balance, token), 'EXACT'), ...part('KEPT', stays), ...part('KEPT_FOR_FEES', reserve), ...part('COMMITTED', needed ?? 0n),
       preparedFigure('AMOUNT', amountWords(units, token), 'EXACT'), ...rateFigure('RATE_THERE', to.market.apy)],
     limits: [...needed === null ? ['GUARDIAN_LIMIT_OPEN_WORK_NOT_READ' as const] : [], ...crossing(token, to), ...limits, 'GUARDIAN_LIMIT_RATE_CHANGES', COSTS] });
+}
+/**
+ * ALLOCATE (BUILD-FLOFI-STRATEGY-INTELLIGENCE-002): the swaps that bring a portfolio to its target, in this wallet on this network, as they were shown. Nothing is resized here: when the wallet cannot free one of the
+ * amounts now, after what its network needs for fees and what open workflows need, nothing is built and what is missing is said.
+ */
+async function allocate(context: Preparation): Promise<PreparedWorkflowView> {
+  const { reads, now, swaps, chain, target } = context, { slippageBps } = recipeOf(context, 'ALLOCATE');
+  if (!swaps.length) return refuse('GUARDIAN_PREPARE_NO_SWAP');
+  await listTokens(context);
+  const assetOf = (key: string) => assetOfKey(key).address === null && target.network !== 'solana' ? { token: tokenAt(chain, { symbol: 'ETH', address: EVM_NATIVE_ADDRESS, decimals: 18 }), native: true } : tokenOfKey(context, key);
+  const sold = new Map<string, bigint>(), limits = new Set<GuardianLimitCode>(['GUARDIAN_LIMIT_ONE_NETWORK', 'GUARDIAN_LIMIT_SWAP_AT_SIMULATE', COSTS]);
+  for (const { sell, units } of swaps) sold.set(sell, (sold.get(sell) ?? 0n) + BigInt(units));
+  for (const [key, units] of sold) {
+    const { token, native } = assetOf(key), balance = await reads.held(token, native) ?? refuse('GUARDIAN_PREPARE_BALANCE_UNREADABLE'), needed = await reads.committed(key);
+    if (needed === null) limits.add('GUARDIAN_LIMIT_OPEN_WORK_NOT_READ');
+    const reserve = !native ? 0n : nativeReserveOf(target.network) ?? refuse('GUARDIAN_PREPARE_UNAVAILABLE'), free = freeOf(balance, { keep: 0n, reserve, committed: needed ?? 0n });
+    if (free < units) return refuse('GUARDIAN_PREPARE_WALLET_SHORT', { figures: shortOf(token, units, balance, { KEPT_FOR_FEES: reserve, COMMITTED: needed ?? 0n }) });
+  }
+  const steps = swaps.map(({ sell, buy, units }) => swapStep({ token: assetOf(sell).token, units: BigInt(units) }, assetOf(buy).token, slippageBps));
+  return built(context, { steps, bindings: [] }, { observedAt: now.toISOString(), figures: [preparedFigure('SLIPPAGE', slippageWords(slippageBps), 'EXACT')], limits: [...limits] });
 }
 /** What the owner keeps, in base units. An amount finer than the token has is rounded up, so nothing that was to stay is supplied. */
 function keptUnits(keep: string, decimals: number): bigint {

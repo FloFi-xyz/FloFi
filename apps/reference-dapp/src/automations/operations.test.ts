@@ -71,7 +71,7 @@ describe('automation operations: guardianPrepare', () => {
     expect(isAutomationOperation('guardianPrepare')).toBe(true);
     expect(IDEMPOTENT_OPERATIONS.has('guardianPrepare')).toBe(false);
     for (const request of [{ from: 'OCCURRENCE', occurrenceId: OCC, target: null }, { from: 'OCCURRENCE', occurrenceId: OCC, target: mark }, { from: 'RULE', ruleId: RULE, target: mark }, position,
-      { from: 'RULE', ruleId: RULE, target: mark, choice: { asset: 'base:native', market: null } }, { from: 'RULE', ruleId: RULE, target: mark, choice: { asset: null, market: 'solana-lending:jupiter-earn-usdc' } }]) expect(await run(request)).toEqual([[OWNER, request]]);
+      { from: 'RULE', ruleId: RULE, target: mark, choice: { asset: 'base:native', market: null } }, { from: 'RULE', ruleId: RULE, target: mark, choice: { asset: null, market: 'solana-lending:jupiter-earn-usdc' } }]) expect(await run(request)).toEqual([[OWNER, request, 'acc']]);
     // A deposit is named with its asset, and a recipe is what its own reader makes of it.
     expect(await run({ ...position, asset: 'base:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', recipe: { kind: 'REPAY', target: { value: '01.80', metric: 'LTV' } } }).catch((e: Error) => e.message)).toBe('AUTOMATION_INPUT_INVALID');
   });

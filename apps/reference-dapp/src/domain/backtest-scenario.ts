@@ -17,9 +17,10 @@ import { OWN_CLOCK_ZONE } from './automation-zone.ts';
 import { assetSymbol, CALL_FIELDS, refusalOf, RULE_NETWORKS, RULE_WEEKDAYS, type CallRefusal, type RuleNetwork, type RuleProposal, type RuleWeekday } from './automation-rules.ts';
 import { storedAutomationToken } from './automation-token.ts';
 import { exactCatalogSymbol } from './asset-catalogs.ts';
-import { ruleTimeZone } from './copilot-automation.ts';
+import { listedZone, onListedZone } from './listed-zone.ts';
 import type { AgentMarketView } from './market-agent-context.ts';
 import { networkIdentity } from './network-registry.ts';
+import { portfolioMemoryOf, type PortfolioMemory, type Wrote } from './portfolio-target.ts';
 
 /** The coins FloFi prices by name; wrapped ether is read at the price of ether, as every condition on it is. */
 export const BACKTEST_COINS = ['ETH', 'WETH', 'BTC', 'SOL'] as const;
@@ -41,24 +42,17 @@ export type Scenario = {
   /** The first date of a fortnight is theirs, and a change of anything else keeps it. */ readonly firstSaid?: true; readonly assumed?: readonly Assumed[];
 };
 export type KeptScenario = Scenario & { /** The letter FloFi shows it by. */ readonly id: string };
-/** The scenarios of a conversation, oldest first. */
-export type BacktestMemory = { readonly scenarios: readonly KeptScenario[] };
+/** What was tested in a conversation: the recurring purchases, oldest first, and the allocations (`portfolio-target.ts`). One of the two is there. */
+export type BacktestMemory = { readonly scenarios: readonly KeptScenario[]; readonly portfolio?: PortfolioMemory };
 /** What a conversation gives the tool of itself, for one turn (`server/copilot-backtest-tool.ts`). */
 export type BacktestDesk = { /** The clock of the person's device, or `OWN_CLOCK_ZONE` (`automation-zone.ts`) where this surface knows none. */ readonly timezone: string; readonly memory: () => BacktestMemory | null;
   /** Keeps the scenarios a call showed; the letters they are shown by. */ readonly keep: (scenarios: readonly Scenario[]) => { readonly memory: BacktestMemory; readonly kept: readonly KeptScenario[] };
-  /** The tokens FloFi's market tools listed in this conversation. */ readonly market: AgentMarketView | null; /** Whether the person or FloFi wrote this address: a model never brings one of its own. */ readonly knows: (address: string) => boolean };
+  /** The same for the allocations of a portfolio (`portfolio-target.ts`). */ readonly keepPortfolio: (portfolio: PortfolioMemory) => BacktestMemory;
+  /** The tokens FloFi's market tools listed in this conversation. */ readonly market: AgentMarketView | null; /** Whether the person or FloFi wrote this address: a model never brings one of its own. */ readonly knows: (address: string) => boolean;
+  /** What the person themselves wrote: a percentage of an allocation is always theirs. */ readonly wrote: Wrote };
 export const BACKTEST_LIMITS = Object.freeze({ kept: 6, variants: 3, /** The longest period that is worked out; what of it has prices is another question. */ days: 731, /** The default of every form of an automation (`automation-form.ts`). */ time: '09:00', amount: '1000000000' });
 
-/**
- * The clock of a device by the name this runtime lists it under, or null where no automation can be on it. Browsers and servers name some zones differently (Asia/Kolkata, Asia/Calcutta): a scenario keeps
- * the name its device gives, and only the calendar reads it by this one.
- */
-export function listedZone(zone: string): string | null {
-  if (ruleTimeZone(zone)) return zone;
-  try { const own = new Intl.DateTimeFormat('en-US', { timeZone: zone }).resolvedOptions().timeZone; return ruleTimeZone(own) ? own : null; } catch { return null; }
-}
-/** A schedule as this runtime's calendar takes it. */
-export const onListedZone = <T extends Schedule>(schedule: T): T => ({ ...schedule, timezone: listedZone(schedule.timezone) ?? schedule.timezone });
+export { listedZone, onListedZone } from './listed-zone.ts';
 /** A zone by any of its names, as another runtime may have written it. */
 function zoneKnown(value: unknown): value is string {
   if (typeof value !== 'string' || !/^(?:UTC|GMT|Etc\/UTC|(?!Etc\/)[A-Za-z]+(?:\/[A-Za-z0-9_+-]+){1,2})$/.test(value) || value.length > 64) return false;
@@ -170,7 +164,7 @@ export function withScenarios(memory: BacktestMemory | null, next: readonly Scen
     scenarios = [...scenarios.filter(({ id }) => id !== item.id), item].slice(-BACKTEST_LIMITS.kept);
     return item;
   });
-  return { memory: { scenarios }, kept };
+  return { memory: { ...memory?.portfolio ? { portfolio: memory.portfolio } : {}, scenarios }, kept };
 }
 const plain = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 /** A period longer than the one FloFi works out. */
@@ -188,11 +182,14 @@ function keptOf(value: unknown): KeptScenario | null {
   const filled = Array.isArray(assumed) ? (['TIME', 'TIMEZONE'] as const).filter(part => assumed.includes(part)) : [];
   return { id, asset: coin ? { coin } : { token: token! }, network: on as RuleNetwork | null, amount, spend: spend as BacktestSpend, schedule, start, end, ...value.firstSaid === true ? { firstSaid: true as const } : {}, ...filled.length ? { assumed: filled } : {} };
 }
-/** The memory a message or a request holds, each scenario read whole again. Null: there is none, or one of them does not read as itself, and then no letter can be trusted to mean what was shown. */
+/**
+ * The memory a message or a request holds, each scenario and each allocation read whole again. Null: there is none, or one of them does not read as itself, and then no letter or number can be trusted to mean what
+ * was shown.
+ */
 export function backtestMemoryOf(value: unknown): BacktestMemory | null {
-  if (!plain(value) || !Array.isArray(value.scenarios) || !value.scenarios.length || value.scenarios.length > BACKTEST_LIMITS.kept) return null;
-  const scenarios = value.scenarios.map(keptOf);
-  return scenarios.every(item => item !== null) && new Set(scenarios.map(({ id }) => id)).size === scenarios.length ? { scenarios } : null;
+  if (!plain(value) || !Array.isArray(value.scenarios) || value.scenarios.length > BACKTEST_LIMITS.kept || !value.scenarios.length && value.portfolio === undefined) return null;
+  const scenarios = value.scenarios.map(keptOf), portfolio = value.portfolio === undefined ? undefined : portfolioMemoryOf(value.portfolio);
+  return portfolio !== null && scenarios.every(item => item !== null) && new Set(scenarios.map(({ id }) => id)).size === scenarios.length ? { scenarios, ...portfolio ? { portfolio } : {} } : null;
 }
 /** The clock of a scenario as a model may hear it: a zone is where a person is, so only one that was said is named. */
 export const zoneSaid = ({ schedule, assumed }: Scenario): string | null => assumed?.includes('TIMEZONE') ? null : schedule.timezone;

@@ -2,7 +2,7 @@
 // BUILD-FLOFI-POSITION-GUARDIAN-001 (P09, P17): the content-free way a model takes part in a message about the person's Guardians, through both providers' real transports with the HTTP body
 // captured. Scripted HTTP only: no provider is reached and nothing here measures a model.
 import { describe, expect, it, vi } from 'vitest';
-import { GUARDIAN_METRICS, GUARDIAN_TYPES } from '../automations/guardian';
+import { AUTHORED_METRICS, GUARDIAN_TYPES, WATCHED_TYPES } from '../automations/guardian';
 import type { ChatMessage } from '../domain/chat-message';
 import { COPILOT_AGENT_VERSION, type CopilotAgentRequest } from '../domain/copilot-agent';
 import { emptyConversation, startTurn, withRecall, type CopilotConversation, type CopilotEnvironment } from '../domain/copilot-conversation';
@@ -88,10 +88,10 @@ it('the model is told to hand the message over, never to say that something was 
   expect(parameters).toMatchObject({ required: ['op'], additionalProperties: false });
   // BUILD-FLOFI-AI-ORCHESTRATION-001: the fields hold the whole request, because no word is read again after them (`domain/guardian-spec.ts`). Their names are the ones that module reads.
   expect(Object.keys(parameters.properties!)).toEqual(['op', 'which', 'where', 'days', 'alertsOnly', 'guardians', 'set', 'type', 'prepare', 'continueRebalance']);
-  expect(parameters.properties!.op!.enum).toEqual([...GUARDIAN_CALL_OPS]); expect(which).toMatchObject({ required: ['ref'], properties: { ref: { enum: [...GUARDIAN_REFS] } } }); expect(where!.properties!.types!.items!.enum).toEqual([...GUARDIAN_TYPES]);
+  expect(parameters.properties!.op!.enum).toEqual([...GUARDIAN_CALL_OPS]); expect(which).toMatchObject({ required: ['ref'], properties: { ref: { enum: [...GUARDIAN_REFS] } } }); expect(where!.properties!.types!.items!.enum).toEqual([...WATCHED_TYPES]); expect(guardians!.items!.properties!.type!.enum).toEqual([...GUARDIAN_TYPES]);
   expect(guardians!.items!.required).toEqual(['type']);
   // Every metric and every step is named once, under the kinds it is for.
-  const { metric } = guardians!.items!.properties!.conditions!.items!.properties!; for (const name of GUARDIAN_METRICS) expect(metric!.description).toMatch(new RegExp(`\\b${name}\\b`)); for (const name of GUARDIAN_STEPS) expect(parameters.properties!.prepare!.properties!.step!.description).toMatch(new RegExp(`\\b${name}\\b`));
+  const { metric } = guardians!.items!.properties!.conditions!.items!.properties!; for (const name of AUTHORED_METRICS) expect(metric!.description).toMatch(new RegExp(`\\b${name}\\b`)); for (const name of GUARDIAN_STEPS) expect(parameters.properties!.prepare!.properties!.step!.description).toMatch(new RegExp(`\\b${name}\\b`));
   expect(set!.properties!.threshold!.required).toEqual(['value']);
   // Every turn of a conversation carries it.
   expect(JSON.stringify(GUARDIAN_TOOL).length).toBeLessThan(9_400);

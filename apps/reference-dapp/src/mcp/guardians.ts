@@ -13,8 +13,9 @@
  * A Guardian of another account and an id that does not exist are the same answer.
  */
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
+import { scheduleText } from '../automations/explain.ts';
 import { nativeAsset, networkName, say } from '../automations/expression.ts';
-import { GUARDIAN_LIFECYCLE, GUARDIAN_LIMITS, GUARDIAN_METRICS, GUARDIAN_MODES, GUARDIAN_RECIPES, GUARDIAN_TARGET, GUARDIAN_TYPE_WORDS, GUARDIAN_TYPES, guardianMetrics, guardianPreset, guardianText, guardianTypeText,
+import { GUARDIAN_LIFECYCLE, AUTHORED_METRICS, GUARDIAN_LIMITS, GUARDIAN_MODES, GUARDIAN_RECIPES, GUARDIAN_TARGET, GUARDIAN_TYPE_WORDS, GUARDIAN_TYPES, scopeNames, guardianMetrics, guardianPreset, guardianText, guardianTypeText,
   type GuardianExpression } from '../automations/guardian.ts';
 import { MARKET_NETWORKS } from '../automations/trigger.ts';
 import type { GuardiansView, HistoryEntryView, OverviewView, RuleHistoryView } from '../automations/views.ts';
@@ -38,7 +39,7 @@ const Decimal = (description: string) => Type.String({ pattern: '^-?(?:0|[1-9][0
 const Language = Type.Optional(Type.Union([Type.Literal('EN'), Type.Literal('PT')], { description: 'Language of FloFi\'s words. Default EN.' }));
 const GuardianId = Type.String({ pattern: '^(?:grd|aut)_[a-z2-7]{26}$', description: 'A guardianId of list_guardians, or the ruleId of one of its wallets. A lookup key, not an access grant.' });
 const Condition = Type.Object({
-  metric: literals(GUARDIAN_METRICS, `What is compared, of each position or asset by itself. ${GUARDIAN_TYPES.map(type => `${type}: ${guardianMetrics(type).join(', ')}`).join('. ')}. IN_RANGE takes nothing else and means that the pool price is out of the range.`),
+  metric: literals(AUTHORED_METRICS, `What is compared, of each position or asset by itself. ${GUARDIAN_TYPES.map(type => `${type}: ${guardianMetrics(type).join(', ')}`).join('. ')}. IN_RANGE takes nothing else and means that the pool price is out of the range.`),
   comparison: Type.Optional(literals(['LT', 'LTE', 'GT', 'GTE'] as const, 'LT below, LTE at or below, GT above, GTE at or above.')),
   threshold: Type.Optional(Decimal('The person\'s own number, never one you chose. Rates, LTV, distances and deviations in percent (70 is 70%), *_USD in US dollars, BETTER_APY in percentage points, AVAILABLE_BALANCE in units of the asset, HEALTH_FACTOR as its ratio.')),
   sinceFirstCheck: Type.Optional(Type.Literal(true, { description: 'Compare how far the figure moved since the Guardian\'s first check: percentage points for a rate, percent for an amount. Negative for a fall.' })),
@@ -54,7 +55,7 @@ const SETTINGS = {
   cooldownMinutes: Type.Optional(Type.Integer({ minimum: 0, maximum: GUARDIAN_LIMITS.cooldownMinutes, description: 'The least time between two alerts about the same position or asset.' })),
   tellWhenOver: Type.Optional(Type.Boolean({ description: 'Whether the owner is also told when an alert is over.' })),
   prepare: Type.Optional(Type.Object({
-    step: literals([...new Set(Object.values(GUARDIAN_RECIPES).flat())], `What to prepare. ${GUARDIAN_TYPES.map(type => `${type}: ${GUARDIAN_RECIPES[type].join(', ')}`).join('. ')}. FloFi reads the amount from the position when its owner opens it.`),
+    step: literals([...new Set(GUARDIAN_TYPES.flatMap(type => GUARDIAN_RECIPES[type]))], `What to prepare. ${GUARDIAN_TYPES.map(type => `${type}: ${GUARDIAN_RECIPES[type].join(', ')}`).join('. ')}. FloFi reads the amount from the position when its owner opens it.`),
     untilMetric: Type.Optional(literals(['HEALTH_FACTOR', 'LTV'] as const, 'REPAY and ADD_COLLATERAL: the figure to restore.')), until: Type.Optional(Decimal('REPAY and ADD_COLLATERAL: the person\'s own goal for it.')),
     rangePercent: Type.Optional(Decimal('REBALANCE: the new range on each side of the price, in percent. Default: as wide as it is now.')), coin: Type.Optional(literals(['USDC', 'USDT'] as const, 'CONVERT: the coin to convert into.')),
     keep: Type.Optional(Decimal('SUPPLY: units of the asset that stay in the wallet. Default 0.')) }, { ...strict, description: 'Only with mode PREPARE.' })),
@@ -118,7 +119,7 @@ function statusOf(entry: GuardianEntry, language: Language, origin: string) {
   const running = rules.filter(rule => rule.state === 'ACTIVE'), checks = (running.length ? running : rules).map(rule => ordinaryChecks(rule.owner, rule)), first = (times: readonly (string | null)[]) => times.some(at => at === null) ? null : [...times].sort()[0] ?? null;
   return { guardianId: entry.id, ruleIds: rules.map(rule => rule.ruleId), name: typeLabel(entry, language), type: guardian?.type ?? null, typeLabel: typeLabel(entry, language), state: entry.state, stateLabel: statusLabel(entry, language),
     ...rules.some(rule => rule.guardian?.attention === 'REVOKED') ? { walletRemovedFromAccount: true } : {}, wallets: rules.map(rule => walletLabel(rule.owner)),
-    condition: guardian?.text[language] ?? null, ...guardian ? marketsOf(guardian.expression, language) : {}, checkEveryMinutes: guardian?.expression.checkEveryMinutes ?? null, scope: guardian ? scopeOf(entry, language) : null, ...names.length ? { assets: names } : {}, ...names.length < assets.length ? { assetsNotNamed: true } : {},
+    condition: guardian?.text[language] ?? null, ...guardian ? marketsOf(guardian.expression, language) : {}, ...guardian?.schedule ? { checkEveryMinutes: null, schedule: scheduleText({ schedule: guardian.schedule, timezone: rules[0]!.timezone }, language) } : { checkEveryMinutes: guardian?.expression.checkEveryMinutes ?? null }, scope: guardian ? scopeOf(entry, language) : null, ...names.length ? { assets: names } : {}, ...names.length < assets.length ? { assetsNotNamed: true } : {},
     mode: guardian?.mode ?? null, prepares: guardian?.recipe?.kind ?? null, cooldownMinutes: guardian?.cooldownMinutes ?? null, tellWhenOver: guardian?.recovery ?? null,
     lastCheckAt: first(checks.map(({ last }) => last)), nextCheckAt: running.length ? [...checks.flatMap(({ next }) => next ?? [])].sort()[0] ?? null : null, link: `${origin}${guardianPagePath(rules[0]!.ruleId)}` };
 }
@@ -155,18 +156,18 @@ export async function guardianChange(port: AutomationReadPort, owners: readonly 
   const { entry } = await ownGuardian(port, owners, guardianId, budget), { guardian } = entry, ruleId = entry.rules[0]!.ruleId, common = { guardianId: entry.id, name: typeLabel(entry, language), change, state: entry.state, stateLabel: statusLabel(entry, language), applied: false as const };
   if (!guardianRefs(entry, change).length) refuse('GUARDIAN_CHANGE_NOT_POSSIBLE', { guardianId: entry.id, state: entry.state, message: guardian ? `This Guardian cannot take ${change} in the state it is in.` : 'A newer FloFi saved this Guardian: it can only be paused or deleted.' });
   if (change !== 'EDIT' || !guardian) return { ...common, link: `${origin}${guardianLinkPath(change === 'EDIT' ? { kind: 'CHANGE', ruleId, op: change, edit: null } : { kind: 'CHANGE', ruleId, op: change }) ?? unlinkable()}` };
-  const { type } = guardian, touches = settings.conditions || settings.checkEveryMinutes !== undefined || settings.join || settings.sustainedMinutes !== undefined, mode = built(guardianMode(settings, guardian.mode)), own = guardian.scope.kind === 'WALLET' ? guardian.scope.networks : [guardian.scope.network];
+  const { type } = guardian, touches = settings.conditions || settings.checkEveryMinutes !== undefined || settings.join || settings.sustainedMinutes !== undefined, mode = built(guardianMode(settings, guardian.mode)), own = scopeNames(guardian.scope).networks;
   // Each part alone first, for a refusal in the words of every stored Guardian. Then over the ones it has: what the app did not name stays, as in FloFi's own chat.
   if (touches) built(guardianCondition(type, settings, guardian.expression)); if (settings.prepare) built(guardianRecipe(type, settings.prepare, own));
   if (mode === 'PREPARE' && !settings.prepare && !guardian.recipe) refuse('GUARDIAN_RECIPE_INVALID', { message: 'Say in prepare what it should prepare.' });
-  const edited = guardianEditedBy(guardian, settings), after = edited.ok ? edited.value : refuse(edited.missing[0]?.code === 'TIME' ? 'CONDITION_SUSTAINED_INVALID' : 'GUARDIAN_CONDITION_INVALID', { message: edited.missing[0]?.code === 'TIME' ? 'This Guardian waits for less time than that check interval. Send sustainedMinutes too, with the conditions.' : 'This does not fit the condition or the place this Guardian has. Its owner can change it in FloFi, on the Agents page.' });
+  const edited = guardianEditedBy(guardian, settings), after = edited.ok ? edited.value : edited.missing[0]?.metric === 'ALLOCATION_DRIFT' && edited.missing[0].code === 'TIME' ? refuse('GUARDIAN_CONDITION_INVALID', { message: 'This Guardian looks on the days of its schedule, not at an interval. Its owner changes the day in FloFi, on the Agents page.' }) : refuse(edited.missing[0]?.code === 'TIME' ? 'CONDITION_SUSTAINED_INVALID' : 'GUARDIAN_CONDITION_INVALID', { message: edited.missing[0]?.code === 'TIME' ? 'This Guardian waits for less time than that check interval. Send sustainedMinutes too, with the conditions.' : 'This does not fit the condition or the place this Guardian has. Its owner can change it in FloFi, on the Agents page.' });
   const expression = touches ? after.expression : null, recipe = settings.prepare && JSON.stringify(after.recipe) !== JSON.stringify(guardian.recipe) ? after.recipe : null;
   const edit: GuardianLinkEdit = { type, ...mode !== guardian.mode || recipe ? { mode } : {}, ...expression ? { expression } : {}, ...settings.cooldownMinutes !== undefined ? { cooldownMinutes: settings.cooldownMinutes } : {}, ...settings.tellWhenOver !== undefined ? { recovery: settings.tellWhenOver } : {}, ...recipe ? { recipe } : {} };
   // The mode it already has changes nothing, and an edit of nothing is not a link.
   if (Object.keys(edit).length === 1) refuse('GUARDIAN_CHANGE_INVALID', { message: 'This is how the Guardian is already set.' });
   // The change is the one in the link, which is what the form opens with: a link holds a price difference of at most the usual one.
   const saved = guardianSettings(entry)!, path = guardianLinkPath({ kind: 'CHANGE', ruleId, op: 'EDIT', edit }) ?? unlinkable(), held = readGuardianLink(path.slice(GUARDIANS_PAGE.length)), linked = held?.kind === 'CHANGE' && held.op === 'EDIT' && held.edit || edit;
-  return { ...common, /** Every setting that changes, in words, for the person to be told of. */ changes: guardianChanges(saved, withLinkEdit(saved, linked) ?? saved, language).map(changedLine), now: { condition: guardian.text[language], checkEveryMinutes: guardian.expression.checkEveryMinutes, mode: guardian.mode, prepares: guardian.recipe?.kind ?? null, cooldownMinutes: guardian.cooldownMinutes, tellWhenOver: guardian.recovery },
+  return { ...common, /** Every setting that changes, in words, for the person to be told of. */ changes: guardianChanges(saved, withLinkEdit(saved, linked) ?? saved, language).map(changedLine), now: { condition: guardian.text[language], checkEveryMinutes: guardian.schedule ? null : guardian.expression.checkEveryMinutes, mode: guardian.mode, prepares: guardian.recipe?.kind ?? null, cooldownMinutes: guardian.cooldownMinutes, tellWhenOver: guardian.recovery },
     proposed: { ...expression ? { condition: guardianText(expression, language, null, entry.rules[0]!.timezone), checkEveryMinutes: expression.checkEveryMinutes } : {}, ...edit.mode ? { mode } : {}, ...recipe ? { prepares: recipe.kind } : {},
       ...edit.cooldownMinutes === undefined ? {} : { cooldownMinutes: edit.cooldownMinutes }, ...edit.recovery === undefined ? {} : { tellWhenOver: edit.recovery } }, link: `${origin}${path}` };
 }

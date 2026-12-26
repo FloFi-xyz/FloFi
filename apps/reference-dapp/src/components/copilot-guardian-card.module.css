@@ -23,6 +23,10 @@
 .value:focus-within { outline: 3px solid var(--v2-link); outline-offset: 2px; }
 .card .value input:focus-visible { outline: none; }
 .card select { box-sizing: border-box; width: 100%; min-width: 0; min-height: 40px; padding: 0 var(--v2-space-3); border: 1px solid var(--v2-line); border-radius: var(--v2-radius-sm); background: var(--v2-paper); color: var(--v2-ink); font: var(--v2-text-body); }
+.target { display: grid; gap: var(--v2-space-2); min-width: 0; margin: 0; padding: 0; border: 0; }
+.target legend { padding: 0; margin-bottom: var(--v2-space-1); color: var(--v2-muted); font: var(--v2-text-label); }
+.target .fields { grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); }
+.target p { color: var(--v2-red); font: var(--v2-text-label); }
 .checks { display: flex; flex-wrap: wrap; gap: var(--v2-space-2) var(--v2-space-4); min-width: 0; margin: 0; padding: 0; border: 0; }
 .checks legend { padding: 0; margin-bottom: var(--v2-space-1); color: var(--v2-muted); font: var(--v2-text-label); }
 .checks label { display: inline-flex; align-items: center; gap: var(--v2-space-2); min-height: 24px; }
