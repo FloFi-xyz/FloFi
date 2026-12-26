@@ -157,3 +157,21 @@ export function refreshableAfterNothingSent(progress: ExecutionLifecycle | null 
   return refused.length > 0 && touched.every(operation => operation.state === 'not-submitted' && !operation.hash
     || operation.state === 'confirmed' && operation.approval);
 }
+
+/** A request FloFi already may have sent, or is only observing: never a fresh simulation. */
+const UNSENT_UNSAFE = /SUBMISSION_UNKNOWN|SUBMISSION_RESULT_UNKNOWN|OBSERVE_EXISTING|DEPOSIT_MAY_EXIST|RELAYED_EXECUTION_PENDING/;
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-012 (P02 / KAN-109): a final run that never reached the network — declined, expired, cancelled, or failed
+ * before a hash (insufficient gas) — can be prepared and reviewed again. Confirmed approvals stay recorded. An unknown or observed
+ * submission never qualifies.
+ */
+export function unsentRefreshable(progress: ExecutionLifecycle | null | undefined): boolean {
+  if (!progress || !isFinalExecutionResult(progress) || progress.state !== 'attention') return false;
+  const touched = progress.steps.flatMap(step => step.operations).filter(operation => operation.state !== 'waiting');
+  if (!touched.length || touched.some(operation => UNSENT_UNSAFE.test(operation.reason ?? ''))) return false;
+  if (nothingSubmitted(progress) || refreshableAfterNothingSent(progress)) return true;
+  return touched.every(operation =>
+    (!operation.hash && ['not-submitted', 'failed', 'cancelled'].includes(operation.state)
+      && operation.label !== 'Wallet request declined')
+    || (operation.state === 'confirmed' && operation.approval));
+}

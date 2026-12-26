@@ -106,10 +106,11 @@ test('Build 0 request → card at once → Review in chat → workflow confirmat
   await chatReview(page);
   // The chat's Review shows the simulation's own values, the same the Simulate stage presents; nothing is invented.
   const review = flofi(page).getByRole('region', { name: 'Workflow review', exact: true });
-  // V2 UX cleanup 001: the card has no Technical details; its short figures are the simulation's own, and a value it does not provide says so.
+  // KAN-127c: compact figures stay visible; Technical details stay collapsed until opened.
   await expect(review).toContainText('1 USDC'); await expect(review).toContainText('Minimum');
   await expect(review.locator('dt', { hasText: /^Network fee$/ }).first().locator('xpath=following-sibling::dd')).toHaveText('Not provided by this simulation');
-  await expect(review).not.toContainText('Technical details');
+  await expect(review.locator('details.conversation-review-technical')).toHaveCount(1);
+  await expect(review.locator('details.conversation-review-technical')).not.toHaveAttribute('open');
   const received = (await review.locator('dt', { hasText: /^Receives$/ }).first().locator('xpath=following-sibling::dd').innerText()).replace(/^≈\s*/, '').trim();
   expect(received).toMatch(/^\d+(\.\d+)? WETH$/);
   await openEditorSection(page, 'Simulate');
@@ -268,7 +269,8 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844
   await expect(flofi(page)).toContainText('Você confirma este fluxo?', { timeout: 30_000 });
   await expect(flofi(page).locator('.conversation-review')).toHaveAttribute('aria-label', 'Revisão do fluxo');
   await expect(flofi(page).locator('.conversation-review')).toContainText('Mínimo');
-  await expect(flofi(page).locator('.conversation-review')).not.toContainText('Detalhes técnicos');
+  await expect(flofi(page).locator('.conversation-review details.conversation-review-technical summary')).toHaveText('Detalhes técnicos');
+  await expect(flofi(page).locator('.conversation-review details.conversation-review-technical')).not.toHaveAttribute('open');
   await pick(page, 'Sim, confirmo');
   await expect(flofi(page)).toContainText('Quer executar este fluxo agora?');
   await pick(page, 'Agora não');

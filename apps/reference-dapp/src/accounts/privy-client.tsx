@@ -215,7 +215,7 @@ function PrivyBridge({ children, page }: { children: ReactNode; page: string }) 
   // BUILD-FLOFI-PRODUCT-FIX-010 (P04): a wallet is created by the function of the latest render, once Privy's frame is up (`wallet-frame.ts`), and not by the one kept from the sign-in.
   const creators = { evm: async () => (await createEvm()).address, solana: async () => (await createSolana()).wallet.address };
   const frameRef = useRef<ReturnType<typeof createWalletFrame<string>> | null>(null), frame = frameRef.current ??= createWalletFrame(creators);
-  useEffect(() => { frame.rendered(creators, evmWalletsReady); });
+  useEffect(() => { frame.rendered(creators, { evm: evmWalletsReady, solana: solanaReady }); });
   const [evmDisplay, setEvmDisplay] = useState<ReadonlyMap<object, Pick<PrivyExternalWallet, 'chainId' | 'connectionRef'>>>(new Map());
   useEffect(() => {
     if (!evmWalletsReady || !privy.authenticated || !/^\/app(?:\/|$)/.test(page)) return;

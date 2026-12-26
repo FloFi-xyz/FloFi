@@ -52,6 +52,8 @@ const MANAGED: ReadonlySet<SessionMethod> = new Set<SessionMethod>(['google', 'a
 /** Codes meaning this browser holds no FloFi account session: the person is signed out, not failing. */
 // ACCOUNTS_UNAVAILABLE (the account service is down) is a failure with Try again, never the ordinary signed-out state (security review).
 const SIGNED_OUT: ReadonlySet<string> = new Set(['ACCOUNT_SESSION_REQUIRED', 'FLOFI_WALLET_ACCOUNT_REQUIRED', 'PRIVY_ACCOUNT_NOT_LINKED']);
+/** KAN-128: a first create that fails while the frame is still coming up is retried; a hung create is not (its own bound already waited). */
+const TRANSIENT_CREATE: ReadonlySet<string> = new Set(['PRIVY_WALLET_CREATE_FAILED', 'PRIVY_UNAVAILABLE']);
 const STALE = { status: 'signed-out', code: 'PRIVY_SESSION_CHANGED', provisioned: [] } as const;
 /** Bounds for each step (wallet-execution review): a Privy frame or server that never answers ends in `failed` with Try again, never an endless
  *  "Setting up your wallet…". Creation keeps the onboarding page's own bound (add-wallets.tsx WALLET_OPERATION_TIMEOUT_MS). */
@@ -119,16 +121,26 @@ export async function initializeAccountWallets(deps: LifecycleDeps): Promise<Pic
   let failure: string | null = plan.length && (first.value.heldElsewhere ?? 0) > 0 ? 'ACCOUNT_WALLET_LINKED_ELSEWHERE' : null;
   for (const ecosystem of failure ? [] : plan) {
     if (!live()) return STALE;
-    try {
-      const { address } = await bounded(deps.privy.createWallet(ecosystem), LIFECYCLE_CREATE_TIMEOUT_MS, 'WALLET_OPERATION_TIMEOUT');
-      expected.push({ ecosystem, address }); provisioned.push(ecosystem);
+    let last: string | null = null;
+    for (const delay of [0, 300, 900]) {
+      if (delay) {
+        await new Promise(resolve => setTimeout(resolve, delay));
+        if (!live()) return STALE;
+      }
+      try {
+        const { address } = await bounded(deps.privy.createWallet(ecosystem), LIFECYCLE_CREATE_TIMEOUT_MS, 'WALLET_OPERATION_TIMEOUT');
+        expected.push({ ecosystem, address }); provisioned.push(ecosystem);
+        last = null;
+        break;
+      } catch (cause) {
+        const code = cause instanceof Error ? cause.message : 'PRIVY_WALLET_CREATE_FAILED';
+        // Privy already holds this person's wallet (an earlier attempt, another tab): the next sync saves it. Never a second wallet.
+        if (code === 'PRIVY_WALLET_LIMIT') { expected.push({ ecosystem }); last = null; break; }
+        last = code;
+        if (code === 'PRIVY_SESSION_REQUIRED' || !TRANSIENT_CREATE.has(code)) break;
+      }
     }
-    catch (cause) {
-      const code = cause instanceof Error ? cause.message : 'PRIVY_WALLET_CREATE_FAILED';
-      // Privy already holds this person's wallet (an earlier attempt, another tab): the next sync saves it. Never a second wallet.
-      if (code === 'PRIVY_WALLET_LIMIT') expected.push({ ecosystem });
-      else failure ??= code;
-    }
+    if (last) failure ??= last;
   }
   if (!live()) return STALE;
   const missing = (wallets: readonly SavedWallet[]) => expected.some(item => !wallets.some(w =>

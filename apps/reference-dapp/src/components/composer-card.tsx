@@ -4,7 +4,7 @@ import { displayTokenAmount } from '../domain/token-amount-display';
 import { useLocale } from '../i18n/locale';
 
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
-import { buildEstimateFailureMessage, buildEstimateFailureReference } from '../domain/build-estimate';
+import { buildEstimateFailureMessage, buildEstimateFailureReference, quoteOnlyEstimateMessage } from '../domain/build-estimate';
 import { useDisplayPrices, useLiveQuote } from '../state/build-estimate';
 import { Handle, Position } from '@xyflow/react';
 import type { composerSummary, composerNodeState } from '../domain/composer-presentation';
@@ -1011,7 +1011,7 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
           {tr(buildEstimateFailureMessage(quote.code ?? 'ESTIMATE_UNAVAILABLE'))}
           {buildEstimateFailureReference(quote.code) && <> <small className="composer-quote-reference">{tr('Reference {0}', buildEstimateFailureReference(quote.code)!)}</small></>}</span>}
         {/* A route FloFi can only quote (not execute) is never shown as if it could run: one plain sentence, no provider jargon. */}
-        {pairDestination && estimate?.bridge?.execution === 'QUOTE_ONLY' && <span className="composer-quote-note" role="status">{tr('Estimate only: FloFi cannot execute this route yet.')}</span>}
+        {pairDestination && estimate?.bridge?.execution === 'QUOTE_ONLY' && <span className="composer-quote-note" role="status">{quoteOnlyEstimateMessage(estimate.bridge, language)}</span>}
       </>        : amountBox ? <AmountContainer className="composer-amount-form nodrag nopan"
         onKeyDown={event => event.stopPropagation()}
         onSubmit={event => { event.preventDefault(); commitAmount(); }}
@@ -1038,7 +1038,7 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
           title={quote.status === 'unavailable' && quote.code ? [quote.code, quote.correlationId].filter(Boolean).join(' · ') : undefined}>
           {card.networkSelection?.valid === false ? tr('Choose matching networks') : tr(buildEstimateFailureMessage(quote.status === 'unavailable' ? quote.code ?? 'ESTIMATE_UNAVAILABLE' : 'ESTIMATE_UNAVAILABLE'))}
           {card.networkSelection?.valid !== false && quote.status === 'unavailable' && buildEstimateFailureReference(quote.code) && <> <small className="composer-quote-reference">{tr('Reference {0}', buildEstimateFailureReference(quote.code)!)}</small></>}</span>}
-        {card.networkSelection?.valid !== false && estimate?.bridge?.execution === 'QUOTE_ONLY' && <span className="composer-quote-note" role="status">{tr('Estimate only: FloFi cannot execute this route yet.')}</span>}
+        {card.networkSelection?.valid !== false && estimate?.bridge?.execution === 'QUOTE_ONLY' && <span className="composer-quote-note" role="status">{quoteOnlyEstimateMessage(estimate.bridge, language)}</span>}
         {received ? <span className="composer-quote-note composer-received-note" role="status" data-received="true">{tr(received.label)}</span>
           : expiredEstimate && <span className="composer-quote-note composer-quote-expired" role="status" data-quote-expired="true">{tr(quoteFrozen ? 'Estimate from before execution' : 'Quote expired: updating')}</span>}
         {!amountParts && card.networkSelection?.valid !== false && quote.status !== 'unavailable' && card.summary.amount && <span className="composer-quote-note">{tr(card.summary.amount)}</span>}

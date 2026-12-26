@@ -104,7 +104,7 @@ import { copilotRejection } from '../domain/copilot-authoring';
 import { solanaLendingExactNotes } from '../domain/solana-lending-copilot';
 import { composerActions } from '../domain/composer-presentation';
 import { projectCanvasAction } from '../domain/canvas-lifecycle';
-import { currentExecution, isFinalExecutionResult } from '../domain/execution-result';
+import { currentExecution, isFinalExecutionResult, unsentRefreshable } from '../domain/execution-result';
 import { STEPS_COMPLETED } from '../domain/workflow-progress';
 import { OWNER_ACTIVE_RUN_PHASES, REPORTED_RUN_OUTCOMES, runConfirmation, runOutcome, type RunOutcome } from '../domain/run-confirmation';
 import { JUPITER_PERPS_FINAL_STATUSES, jupiterPerpsConfirmation, jupiterPerpsPositionsPrompt } from '../domain/jupiter-perps-lifecycle';
@@ -1003,8 +1003,12 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     // BUILD-FLOFI-AI-ORCHESTRATION-001: and so is one the person asked for as a plan of its own.
     const fresh = own || Boolean(turn?.agent && (turn.placement === 'NEW' || turn.separate));
     if (fresh && settingUp()) return 'HELD';
-    if (!stands) return !fresh || !actionable(latest.current.state.workflow) ? null : turn?.separate ? 'OPEN' : 'HELD';
     const extend = !own && !turn?.separate && (extending.current === workflowId || Boolean(turn && (turn.agent ? turn.placement === 'CONTINUE' : extendsCurrentWorkflow(turn.text))));
+    // KAN-127a: a completed operation whose standing is not yet ENDED (no runState) must not absorb the next independent request as step 1.
+    if (!stands) {
+      if ((view.executedActions?.executed ?? 0) > 0 && !extend) return 'ENDED';
+      return !fresh || !actionable(latest.current.state.workflow) ? null : turn?.separate ? 'OPEN' : 'HELD';
+    }
     if (stands === 'ENDED') return extend && view.continuable ? null : stands;
     if (stands === 'SETTLING') return stands;
     if (stands === 'OPEN' && turn?.separate) return stands;
@@ -1424,8 +1428,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
 
   function presentReview(scope: number, language: ConversationLanguage, continuation = false) {
     const view = latest.current.bridge, review = conversationReview(view), binding = reviewBinding(view);
+    // KAN-127b: a wrong-network wallet is offered in the chat even when the previous simulation expired or failed.
+    if (offerReviewNetwork(scope, language, view)) return;
     if (!binding || !review.canConfirm) {
-      if (!review.simulationProblem && offerReviewNetwork(scope, language, view)) return;
       // A simulation that failed or was refused says why in its own words (a retired earlier Review would only say the workflow changed).
       const about = (text: string) => currentExecution(view.progress)?.started ? aboutNextRequest(text) : text;
       say(scope, language, (language, c) => [about(review.simulationProblem ? c.reviewFailed(translate(language, review.simulationProblem)) : c.reviewNotApprovable(translate(language, review.message))),
@@ -1548,7 +1553,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const refresh = fresh && (action.kind === 'approve' || action.kind === 'execute') && !action.disabled && (!live?.started || continuation && action.kind === 'approve');
     if (!refresh && (action.kind === 'approve' || action.kind === 'execute')) { presentReview(scope, language, continuation); return; }
     // Otherwise an execution of this workflow is the financial truth: follow it (recovery stays observation-only), never simulate over it.
-    if (currentExecution(view.progress) && action.kind !== 'simulate') { follow(scope, language); return; }
+    // KAN-109: a final unsent run (expired Review, insufficient gas) is simulated again, never followed as a dead "nothing was sent".
+    if (currentExecution(view.progress) && action.kind !== 'simulate' && !unsentRefreshable(currentExecution(view.progress))) { follow(scope, language); return; }
     // The wallet is on another network than the workflow: the existing wallet network request comes first (nothing is simulated on the wrong chain).
     // The existing wallet network switch is offered in the chat; once the wallet reports the step's network, the Review continues by itself.
     if (offerReviewNetwork(scope, language, view)) return;
