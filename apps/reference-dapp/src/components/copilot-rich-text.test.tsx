@@ -50,6 +50,11 @@ describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: rich AI replies', () => {
     expect(out).not.toMatch(/\*\*|##|\|:--|```/);
   });
 
+  it('opens the page of a document FloFi cites, and only on a publisher\'s own address', () => {
+    expect(html('Sources:\n\n1. [Gas and fees](https://ethereum.org/developers/docs/gas/) (Base fee), ethereum.org, checked 2026-12-26')).toContain('<a class="');
+    expect(html('1. [Gas and fees](https://ethereum.org/developers/docs/gas/)')).toMatch(/<ol[^>]*><li[^>]*><a [^>]*href="https:\/\/ethereum\.org\/developers\/docs\/gas\/" target="_blank" rel="noopener noreferrer">Gas and fees<\/a>/);
+    for (const url of ['https://ethereum.org.evil.example/x', 'https://github.com/evil/docs/blob/main/a.md', 'https://ethereum.org/x?to=evil']) expect(html(`[Gas](${url})`), url).not.toContain('<a');
+  });
   it('links only FloFi pages; any other link is its words; markup the model writes is text, never HTML', () => {
     const out = html('See [Privacy Policy](/privacy), [the app](/app?x=1#y), [an API](/api/copilot/agent), [elsewhere](//evil.example/x) and [js](javascript:alert(1)).\n\n<script>alert(1)</script> <img src=x onerror=alert(1)>');
     expect(out).toMatch(/<a[^>]*href="\/privacy"[^>]*>Privacy Policy<\/a>/);

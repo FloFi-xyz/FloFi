@@ -114,7 +114,7 @@ export async function handleChannelWebhook(route: ChannelRoute, request: Request
     }
   }
   // BUILD-FLOFI-DEFI-INTELLIGENCE-001 (B03): one admission and one service for the conversation's yield reads and its agent's market, price and yield tools.
-  const admitted = channelMarketAdmission(env, host, store, now), publicTools = route === 'telegram' ? channelPublicTools(env, admitted) : null;
+  const admitted = channelMarketAdmission(env, host, store, now), publicTools = route === 'telegram' ? channelPublicTools(env, admitted, async () => host) : null;
   const service = createChannelService({ core, store, log, now, platform, previewTimeoutMs: options.previewTimeoutMs ?? 60_000, until, adapter: provider.adapter,
     interpreter: options.interpreter !== undefined ? options.interpreter
       : channelInterpreter(env, { enabled: core.copilot, live: channelLiveCopilot(env, route === 'whatsapp' ? 'WHATSAPP' : 'TELEGRAM', host),

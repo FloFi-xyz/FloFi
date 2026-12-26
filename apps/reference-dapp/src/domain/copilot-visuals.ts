@@ -309,6 +309,8 @@ const SENTENCE = /(\n+|(?<=[\p{L}%)\]*"”\d][.!?])\s+)/u;
 function yearlyAmountsIn(text: string): readonly number[] {
   return text.split(SENTENCE).filter(sentence => PER_TIME.test(sentence)).flatMap(sentence => [...sentence.matchAll(MONEY)].flatMap(match => numbersInText((match[1] ?? match[3])!.replace(/[.,]+$/, '')).map(value => value * (SCALE[(match[2] ?? match[4] ?? '').toLowerCase()] ?? 1))));
 }
+/** Whether a text says what something pays in a stretch of time, in money. */
+export const statesYearlyAmount = (text: string): boolean => yearlyAmountsIn(text).length > 0;
 /**
  * Whether a reply beside (or in place of) FloFi's own reading of the markets states only rates and yearly amounts that somebody gave: `stated` holds the percentages known in this turn, and
  * `figures` every number. Asked once a yield tool ran, whatever came of it: a read that failed is no reason to answer from memory.

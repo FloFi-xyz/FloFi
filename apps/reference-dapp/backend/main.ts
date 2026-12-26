@@ -232,6 +232,12 @@ async function main(): Promise<void> {
       logger.info('flight.email.worker_enabled', {});
     }
   }
+  // BUILD-FLOFI-AGENTIC-RAG-001: published documentation for the assistant, opt-in (FLOFI_KNOWLEDGE=enabled) with optional migration 0050. Its own cycle beside the queue, public text only. Off: nothing changes.
+  if (process.env.FLOFI_KNOWLEDGE?.trim() === 'enabled') {
+    const parts = await import('./knowledge-worker.ts').then(m => m.loadKnowledgeWorker(db, logger)).catch(loadFailed('KNOWLEDGE_WORKER_LOAD_FAILED'));
+    if ('disabled' in parts) logger.error('knowledge.worker_disabled', disabledFields(parts));
+    else if (!workerStopRequested) { parts.start(); process.once('SIGTERM', () => { void parts.stop(); }); process.once('SIGINT', () => { void parts.stop(); }); logger.info('knowledge.worker_enabled', {}); }
+  }
   const handlers = { ...automations?.handlers, ...delegation?.handlers, ...workflowRuns?.handlers, ...backend.handlers };
   // BUILD-CLOUD-PARITY-001: a worker serves only its deployment's tenant, so a shared database never mixes deployments' runs.
   // BUILD-AUTOMATION-001: and it claims only the work kinds it has handlers for: another service's items are left to that service

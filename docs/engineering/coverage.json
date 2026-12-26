@@ -4627,6 +4627,38 @@
     "app.server.copilot-agent-harness": {
       "path": "apps/reference-dapp/src/server/copilot-agent-harness.test.ts",
       "stage": "unit"
+    },
+    "app.knowledge.document": {
+      "path": "apps/reference-dapp/src/knowledge/document.test.ts",
+      "stage": "unit"
+    },
+    "app.knowledge.knowledge.pg": {
+      "path": "apps/reference-dapp/src/knowledge/knowledge.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.domain.document-citations": {
+      "path": "apps/reference-dapp/src/domain/document-citations.test.ts",
+      "stage": "unit"
+    },
+    "app.server.copilot-agent-research": {
+      "path": "apps/reference-dapp/src/server/copilot-agent-research.test.ts",
+      "stage": "unit"
+    },
+    "app.evaluation.research-run": {
+      "path": "apps/reference-dapp/src/evaluation/research-run.test.ts",
+      "stage": "unit"
+    },
+    "app.evaluation.knowledge-score": {
+      "path": "apps/reference-dapp/src/evaluation/knowledge-score.test.ts",
+      "stage": "unit"
+    },
+    "cloud-runtime.certificate-0050.pg": {
+      "path": "packages/cloud-runtime/test/certificate-0050.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.backend.knowledge-migrate.pg": {
+      "path": "apps/reference-dapp/backend/knowledge-migrate.pg.test.ts",
+      "stage": "postgres"
     }
   },
   "requiredUnitSuites": [
@@ -7077,7 +7109,8 @@
         "packages/cloud-runtime/optional-migrations/0045_flight_followups.sql",
         "packages/cloud-runtime/optional-migrations/0047_telegram_portfolio_grants.sql",
         "packages/cloud-runtime/optional-migrations/0048_automation_edits.sql",
-        "packages/cloud-runtime/optional-migrations/0049_bitcoin_wallet_link_types.sql"
+        "packages/cloud-runtime/optional-migrations/0049_bitcoin_wallet_link_types.sql",
+        "packages/cloud-runtime/optional-migrations/0050_knowledge.sql"
       ],
       "suites": [
         "app.learning.automatic",
@@ -7121,7 +7154,9 @@
         "cloud-runtime.certificate-flight-0045.pg",
         "cloud-runtime.certificate-0045.pg",
         "app.backend.account-notifications-migrate.pg",
-        "cloud-runtime.certificate-0049.pg"
+        "cloud-runtime.certificate-0049.pg",
+        "cloud-runtime.certificate-0050.pg",
+        "app.backend.knowledge-migrate.pg"
       ],
       "gaps": [
         "Disposable PostgreSQL does not establish hosted Neon operational compatibility, retention operations or legal LGPD compliance."
@@ -9277,6 +9312,55 @@
       "gaps": [
         "Current hosted sampling is unverified: p50/p95 need real journeys in the deployment logs; the report refuses to label MOCKED or LOCAL evidence otherwise.",
         "Off by default (issue #149): a sample exists only after the deployment owner opts in with both switches (docs/privacy/JOURNEY-TELEMETRY.md). The legal basis there is an engineering proposal pending owner/legal review, not a sign-off."
+      ]
+    },
+    {
+      "id": "knowledge--chat",
+      "primary": "flofi-chat",
+      "dependencies": [
+        "flofi-channels",
+        "flofi-data-privacy",
+        "flofi-frontend-ux",
+        "flofi-infrastructure-ci",
+        "flofi-protocol-integrations",
+        "flofi-security",
+        "flofi-workflow"
+      ],
+      "sharedFinancialCore": false,
+      "sources": [
+        "apps/reference-dapp/backend/knowledge-worker.ts",
+        "apps/reference-dapp/src/domain/document-citations.ts",
+        "apps/reference-dapp/src/domain/knowledge-links.ts",
+        "apps/reference-dapp/src/evaluation/knowledge-questions.ts",
+        "apps/reference-dapp/src/evaluation/knowledge-score.ts",
+        "apps/reference-dapp/src/knowledge/config.ts",
+        "apps/reference-dapp/src/knowledge/document.ts",
+        "apps/reference-dapp/src/knowledge/ingest.ts",
+        "apps/reference-dapp/src/knowledge/notes.ts",
+        "apps/reference-dapp/src/knowledge/publisher.ts",
+        "apps/reference-dapp/src/knowledge/search.ts",
+        "apps/reference-dapp/src/knowledge/sources.ts",
+        "apps/reference-dapp/src/knowledge/store.ts",
+        "apps/reference-dapp/src/server/copilot-knowledge-tool.ts",
+        "apps/reference-dapp/src/server/knowledge-documents.ts"
+      ],
+      "suites": [
+        "app.knowledge.document",
+        "app.knowledge.knowledge.pg",
+        "app.domain.document-citations",
+        "app.server.copilot-agent-research",
+        "app.evaluation.research-run",
+        "app.evaluation.knowledge-score",
+        "app.server.copilot-agent-tools",
+        "app.channels.route-discovery",
+        "app.channels.boundaries",
+        "app.backend.plain-node-closure",
+        "cloud-runtime.certificate-0050.pg",
+        "app.backend.knowledge-migrate.pg"
+      ],
+      "gaps": [
+        "BUILD-FLOFI-AGENTIC-RAG-001: published documentation for the assistant, off by default (FLOFI_KNOWLEDGE) and behind optional migration 0050. CI reads synthetic pages from a fake publisher: no CI job asks GitHub, and nothing was ingested in production.",
+        "Retrieval was measured on the real pages of 2026-12-26 outside CI (evaluation/knowledge.live.test.ts). No real provider model has used the tool through the product: the scripted answers prove plumbing, citations and boundaries, never that a reply is supported by its source."
       ]
     },
     {
@@ -11515,7 +11599,8 @@
         "app.evaluation.questions",
         "app.platform.tool-outputs",
         "app.platform.tool-outputs-evaluation",
-        "app.server.copilot-agent-harness"
+        "app.server.copilot-agent-harness",
+        "app.server.copilot-agent-research"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity.",

@@ -142,6 +142,9 @@ export const TOOL_OUTPUTS: Readonly<Record<string, ToolAnswer>> = Object.freeze(
   compare_lending_markets: answer(shape({ ok: YES, operation: one('supply', 'borrow'), collateral: opt(text), provenance: text, rule: said, asset: text, candidates: list(LENDING_MARKET), notes: texts, guidance: text })),
   flofi_reference: answer(either(shape({ ok: YES, source: text, concept: text, explanation: text, advanced: text, inFlofi: said }), shape({ ok: YES, source: text, topic: text, text, page: maybe(shape({ path: text, label: text })) })),
     { concepts: opt(texts), platformTopics: opt(texts) }),
+  // A passage the turn already gave comes back as its ref alone.
+  search_documents: answer(shape({ ok: YES, passages: list(either(shape({ ref: text, title: text, section: opt(text), from: text, updated: opt(text), checked: text, replacedBy: opt(text), stale: opt(YES), text }), shape({ ref: text, givenBefore: YES }))),
+    nothingFor: opt(texts), notInDocuments: opt(texts), note: text }), { notInDocuments: opt(texts) }),
   discover_tokens: answer(DISCOVERY, MARKET_REFUSAL), research_token: answer(RESEARCH, MARKET_REFUSAL),
   compare_tokens: answer(shape({ ...READ, complete: flag, tokens: list(COMPARED_TOKEN), source: SOURCE, notes: texts }), MARKET_REFUSAL),
   get_market_price: answer(shape({ ...READ, asset: text, priceUsd: DECIMAL, observedAt: said, source: text, evidence: text, note: text, usdAmount: opt(DECIMAL), assetNeeded: opt(DECIMAL), assetAmount: opt(DECIMAL), usdValue: opt(DECIMAL) }),

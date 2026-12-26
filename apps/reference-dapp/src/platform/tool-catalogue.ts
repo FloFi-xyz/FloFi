@@ -81,6 +81,8 @@ export const TOOL_CATALOGUE = Object.freeze({
   discover_yield_markets: tool('YIELD', { ...WEB_TELEGRAM, ...STRATEGY }),
   compare_yield_markets: tool('YIELD', { ...WEB_TELEGRAM, ...STRATEGY }),
   get_yield_history: tool('YIELD', { ...WEB_TELEGRAM, ...STRATEGY }),
+  // BUILD-FLOFI-AGENTIC-RAG-001: FloFi's documents (`server/copilot-knowledge-tool.ts`), where the deployment has them. Nothing of a document is a figure of now, a permission or a capability.
+  search_documents: tool('DOCUMENTATION', WEB_TELEGRAM),
   // The person's own money, account and settings: the model names the operation and never receives what is read.
   get_notification_status: tool('ACCOUNT', OWN, { privacy: 'STATUS' }),
   show_portfolio_report: tool('PORTFOLIO', OWN_CHAT, shown),
@@ -157,7 +159,7 @@ export const toolsOn = (surface: ToolSurface): readonly ToolId[] => IDS.filter(i
  * DOCUMENT: a text somebody wrote and reviewed. LIVE: the market or the chain, observed at a time the answer states. CAPABILITY: what FloFi can do. ACCOUNT: the person's own state.
  */
 export type EvidenceKind = 'DOCUMENT' | 'LIVE' | 'CAPABILITY' | 'ACCOUNT';
-const EVIDENCE: Readonly<Record<string, EvidenceKind>> = Object.freeze({ REFERENCE: 'DOCUMENT', EXPLANATION: 'DOCUMENT', ROUTE: 'LIVE', QUOTE: 'LIVE', MARKET: 'LIVE', MARKET_DATA: 'LIVE', PRICE: 'LIVE', YIELD: 'LIVE',
+const EVIDENCE: Readonly<Record<string, EvidenceKind>> = Object.freeze({ REFERENCE: 'DOCUMENT', EXPLANATION: 'DOCUMENT', DOCUMENTATION: 'DOCUMENT', ROUTE: 'LIVE', QUOTE: 'LIVE', MARKET: 'LIVE', MARKET_DATA: 'LIVE', PRICE: 'LIVE', YIELD: 'LIVE',
   WORKFLOW: 'ACCOUNT', WALLET: 'ACCOUNT', ACCOUNT: 'ACCOUNT', PORTFOLIO: 'ACCOUNT' });
 /** A tool FloFi does not have is evidence of nothing current. */
 export const evidenceOf = (id: string): EvidenceKind => EVIDENCE[toolEntry(id)?.category ?? ''] ?? 'CAPABILITY';

@@ -33,8 +33,10 @@ import { parseAgentIntent } from '../domain/copilot-draft';
 import { SAVED_RECIPIENT_MARKER } from '../domain/saved-recipients';
 import { CONCEPT_IDS, answerConcept, type ConceptId } from '../domain/intelligence/concepts';
 import { PLATFORM_TOPICS, platformAnswer, type PlatformSurface, type PlatformTopic } from '../domain/intelligence/platform-guide';
+import { checkedMarks, documented, numberedSources, onlyFounded, sourceList, withoutOwnSources, type DocumentPassage } from '../domain/document-citations';
 import { readGuardianCall } from '../domain/guardian-spec';
 import { ACCOUNT_INSTRUCTION, ACCOUNT_TOOLS } from './copilot-account-tools';
+import { COPILOT_KNOWLEDGE_TOOL_NAME } from './copilot-knowledge-tool.ts';
 import { AUTOMATION_INSTRUCTION, automationToolCall, CHANGE_AUTOMATION_TOOL, isAutomationTool, MANAGE_AUTOMATIONS_TOOL, PROPOSE_AUTOMATIONS_TOOL } from './copilot-automation-tools';
 import { GUARDIAN_INSTRUCTION, GUARDIAN_TOOL, GUARDIAN_TOOL_NAME } from './copilot-guardian-tool';
 import { guidedCall, guidedInstruction, guidedTool, GUIDED_TOOL_NAME } from './copilot-guided-tools';
@@ -932,6 +934,13 @@ function marketSourceLines(calls: readonly MarketToolCall[], text: string, langu
   if (!stale && COINGECKO_CREDIT.test(text) && (!oldest || text.includes(oldest.slice(11, 16)))) return [];
   return [oldest ? sourceLine(oldest, stale, language) : language === 'PT' ? 'Fonte: dados de mercado da CoinGecko.' : 'Source: CoinGecko market data.'];
 }
+/** A call of an account tool that shows the person something of theirs and changes nothing. */
+function onlyShows({ name, arguments: raw }: ToolCall): boolean {
+  let value: unknown;
+  try { value = JSON.parse(raw); } catch { return false; }
+  const read = isAccountTool(name) ? readAccountCall(name, value) : null;
+  return read?.ok === true && 'op' in read.call && ['LIST', 'STATUS', 'RECEIVE'].includes(read.call.op);
+}
 /** What a call of a tool of the agent's own is about, by its name: a call that is not whole has nothing else to be known by. Null for a read. */
 const kindOf = (name: string): NotRunKind | null => name === 'workflow_lifecycle' || Object.hasOwn(WORKFLOW_SCHEMAS, name) ? 'PLAN' : isAutomationTool(name) ? 'AUTOMATIONS' : isAccountTool(name) ? 'ACCOUNT' : name === GUARDIAN_TOOL_NAME ? 'GUARDIANS'
   : name === GUIDED_TOOL_NAME ? 'GUIDED' : name === PORTFOLIO_TOOL_NAME ? 'PORTFOLIO' : name === PORTFOLIO_YIELD_TOOL_NAME ? 'EARNING' : name === LANGUAGE_TOOL_NAME ? 'LANGUAGE' : null;
@@ -1051,6 +1060,10 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
   let yields: YieldCard | null = null, yieldCode: string | null = null;
   const stated: GroundFigure[] = messages.flatMap(message => message.role === 'user' ? percentagesIn(message.text) : []);
   const said: readonly GroundFigure[] = messages.flatMap(message => message.role === 'user' ? [] : percentagesIn(message.text));
+  // BUILD-FLOFI-AGENTIC-RAG-001: the document passages this turn was given, by their ref. A reply keeps the refs while the turn runs (`checkedMarks`), and the person reads numbers and FloFi's list of sources.
+  const passages = new Map<string, DocumentPassage>(), live: GroundFigure[] = [], documentary = toolkit?.definitions.some(tool => tool.name === COPILOT_KNOWLEDGE_TOOL_NAME) === true;
+  /** What the person reads of the words. Taking a mark out can join what it kept apart, so links and addresses are looked for once more in what is left. */
+  const readable = (words: string) => { if (!documentary) return { text: words, documents: [] }; const { text, documents } = numberedSources(withoutOwnSources(words), passages); return { text: withoutInventedAddresses(withoutLinks(text), facts), documents }; };
   const replyMax = surface === 'WEB' ? COPILOT_AGENT_LIMITS.maxReplyLength : COPILOT_AGENT_LIMITS.maxChannelReplyLength;
   // `kept`: what the model said in the rounds whose requests FloFi took, as the person read it. It may be the answer to the rest of the message, so no later round takes it away: what comes next is
   // said after it, on the way (`onEvent`) and in the result. It is shown as it was written: nothing here can tell an answer from a claim that something was done without reading the words, and dropping
@@ -1061,12 +1074,12 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
   const drawn = (raw: unknown, room: number) => {
     // A block is JSON, where an address or a link can be written with escapes ("\u0030x…") that only reading it undoes: what is drawn is checked once more as it will be read.
     const reply = agentReplyText(raw, facts, room);
-    return { text: surface === 'WEB' ? withoutInventedAddresses(withoutLinks(groundedVisuals(reply.text, figures)), facts) : withoutVisuals(reply.text), cut: reply.cut };
+    return { text: checkedMarks(surface === 'WEB' ? withoutInventedAddresses(withoutLinks(groundedVisuals(reply.text, figures)), facts) : withoutVisuals(reply.text), passages, live), cut: reply.cut };
   };
   const shownReply = (raw: string, reserve = 0): Reply => {
     const room = replyMax - reserve - (yields && surface !== 'WEB' ? yields.text.length + 2 : 0), { text, cut } = drawn(raw, room);
     // A rate or a yearly amount no source stated: FloFi's own card, or its word on why there is none, answers alone.
-    const own = yieldCode === null ? withoutUnreadRates(text, [...stated, ...said, ...figures], namesProtocol) : yieldProseGrounded(text, stated, figures) ? text : '', unsourced = raw ? Boolean(text) : kept.unsourced;
+    const own = yieldCode === null ? withoutUnreadRates(text, [...stated, ...said, ...figures], sentence => namesProtocol(sentence) && !documented(sentence, passages)) : passages.size ? onlyFounded(text, passages, sentence => yieldProseGrounded(sentence, stated, figures)) : yieldProseGrounded(text, stated, figures) ? text : '', unsourced = raw ? Boolean(text) : kept.unsourced;
     if (!kept.text) return { text: own, own, cut, unsourced };
     const whole = drawn(joinedWords(kept.text, own), room);
     return { text: whole.text, own, cut: cut || kept.cut || whole.cut, unsourced };
@@ -1096,10 +1109,13 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
     if (!reply.own && reply.unsourced && (text || !reply.text) && !yields && !asks.some(ask => ask.kind === 'EARNING')) reply = { ...reply, text: joinedWords(reply.text, yieldCode === null || yieldCode === 'OK' ? yieldUnsourcedText(language) : yieldFailedText(yieldCode, language)) };
     if (!reply.text && !turn.any && !yields) return fail('COPILOT_RESPONSE_INVALID');
     report('OK', terminal ? terminal.kind === 'INTENT' ? terminal.intent.kind : 'LIFECYCLE' : 'TEXT');
-    const lines = reply.text ? [...marketData ? marketSourceLines(marketCalls, reply.text, language) : [], ...priceSourceLines(prices, reply.text, language)] : [], credit = lines.length ? `\n\n${lines.join('\n')}` : '';
-    if (credit && reply.text.length + credit.length + (yields && surface !== 'WEB' ? yields.text.length + 2 : 0) > replyMax) reply = shownReply(text, credit.length);
+    const lines = reply.text ? [...marketData ? marketSourceLines(marketCalls, reply.text, language) : [], ...priceSourceLines(prices, reply.text, language)] : [];
+    // The documents are listed after the text is what the person will read: words that were cut take their source with them.
+    const credited = () => { const { text: words, documents } = readable(reply.text), whole = sourceList(documents, language, surface === 'WEB' ? 'WEB' : 'CHAT'), [title, ...listed] = whole.join('\n').length > replyMax / 2 ? sourceList(documents, language, 'BRIEF') : whole; return { words, credit: [lines.join('\n'), title ? `${title}\n${surface === 'WEB' ? '\n' : ''}${listed.join('\n')}` : ''].filter(Boolean).map(part => `\n\n${part}`).join('') }; };
+    let final = credited();
+    if (final.credit && final.words.length + final.credit.length + (yields && surface !== 'WEB' ? yields.text.length + 2 : 0) > replyMax) { reply = shownReply(text, final.credit.length); final = credited(); }
     const remembered = marketCalls.length ? marketContextFromTools(marketCalls, reply.text) : null;
-    return { ok: true, text: reply.text + credit, intent: terminal?.kind === 'INTENT' ? terminal.intent : null, lifecycle: terminal?.kind === 'LIFECYCLE' ? terminal.step : null,
+    return { ok: true, text: final.words + final.credit, intent: terminal?.kind === 'INTENT' ? terminal.intent : null, lifecycle: terminal?.kind === 'LIFECYCLE' ? terminal.step : null,
       ...asks.length ? { asks } : {}, ...terminal ? { intentAt: at } : {}, ...terminal?.kind === 'INTENT' && terminal.typed ? { typed: terminal.typed } : {}, ...turn.notRun(stopped),
       // A tab opened before these requests were a list reads the two that existed then.
       ...only && asks.length === 1 && !terminal ? only.kind === 'PORTFOLIO' ? { portfolio: only.asked } : only.kind === 'EARNING' ? { earning: only.asked } : {} : {},
@@ -1120,7 +1136,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
       const exhausted = round >= budget.maxRounds || trace.calls >= budget.maxToolCalls || now() - started > budget.deadlineMs;
       const body = { ...base, input: exhausted ? [...items, { role: 'developer', content: EXHAUSTED_NOTE }] : items,
         ...tools.length ? { tools: [...tools], tool_choice: exhausted ? 'none' : 'auto' } : {} };
-      const shown = writing = deps.onEvent ? streamedText(deps.onEvent, raw => shownReply(raw).text, now) : null;
+      const shown = writing = deps.onEvent ? streamedText(deps.onEvent, raw => readable(shownReply(raw).text).text, now) : null;
       let streamed = false;
       const attempt = () => within(callProvider(JSON.stringify(body), shown ? delta => { streamed = true; shown.delta(delta); } : undefined), left());
       try { response = await attempt(); }
@@ -1165,7 +1181,8 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
         // A capability the model was not offered yet is never run: it wrote the arguments without having read what they are. It has the set from the next round on, and is told so.
         const closed = setOf(call.name);
         if (closed && !opened.includes(closed)) { opening.add(closed); refuse(call, { ok: false, code: 'CAPABILITY_NOT_OPEN', hint: 'It is in your tools from now on: call it again with the arguments it takes.' }); continue; }
-        if (corrected && confirmationOn(call.name, surface) === 'BY_OPERATION') { refuse(call, ASK_FIRST); continue; }
+        // After the turn read text from outside, no change of the account runs at once: whatever that text says, the person is asked first.
+        if ((corrected || passages.size > 0 && !onlyShows(call)) && confirmationOn(call.name, surface) === 'BY_OPERATION') { refuse(call, ASK_FIRST); continue; }
         const planned = workflowCall(call.name, call.arguments, forced), asked = planned ? null : surfaceAskCall(call.name, call.arguments, surface);
         if (asked) trace.calls += 1;
         if (planned?.ok || asked?.ok) {
@@ -1194,6 +1211,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
       // Only what is running: FloFi starts what it was handed when the turn is over.
       if (admitted.length) { turn.answered(); deps.onEvent?.({ type: 'progress', step: 'TOOLS', tools: [...new Set(admitted.map(call => call.name))] }); }
       let brought = false;
+      const given: DocumentPassage[] = [];
       const toolsStarted = now(), readYields = new Map<string, Awaited<ReturnType<CopilotToolkit['run']>>>();
       await within(Promise.all(admitted.map(async call => {
         let output: string, marketRead = false, result: Awaited<ReturnType<CopilotToolkit['run']>> | null = null;
@@ -1204,8 +1222,8 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
           output = JSON.stringify(helped(found));
         } else if (toolkit) {
           result = await toolkit.run(call.name, call.arguments, { card: context.card, language });
-          const told = answerForModel(call.name, result.output);
-          trace.calls += 1; if (result.category) trace.categories.add(result.category); if (result.outcome !== 'OK' || told !== result.output) trace.failures += 1;
+          const told = result.documents && Array.isArray(result.output.passages) ? { ...result.output, passages: result.output.passages.map((item: unknown) => record(item) && typeof item.ref === 'string' && passages.has(item.ref) ? { ref: item.ref, givenBefore: true } : item) } : answerForModel(call.name, result.output);
+          trace.calls += 1; if (result.category) trace.categories.add(result.category); if (result.outcome !== 'OK' || !result.documents && told !== result.output) trace.failures += 1;
           marketRead = result.category === 'MARKET_DATA' && result.outcome === 'OK';
           output = JSON.stringify(helped(told));
         } else { trace.calls += 1; trace.failures += 1; output = JSON.stringify({ ok: false, code: 'TOOL_UNKNOWN' }); }
@@ -1216,11 +1234,13 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
         else if (result?.category === 'PRICE' && result.outcome === 'OK') prices.push(result.output);
         trace.bytes += Buffer.byteLength(output, 'utf8');
         // P05: only what a source answered stands behind an address in the reply. A refusal repeats the call, so an address the model made up would come back from it as known.
-        if (served) facts.push(...addressValuesIn(output));
+        // Nor does an address a document holds: anybody's text could name one to be copied.
+        if (served && evidenceOf(call.name) !== 'DOCUMENT') facts.push(...addressValuesIn(output));
+        if (served && result?.documents) given.push(...result.documents);
         // Within its budget, a yield tool's answer waits for the others of the round: what is shown follows the order of the calls, not of the answers.
         if (result?.category === 'YIELD') { if (!output.includes('"TOOL_BUDGET_EXHAUSTED"')) readYields.set(call.call_id, result); yieldCode ??= 'YIELD_DATA_UNAVAILABLE'; }
         // P05: a figure of now is one the market, the chain or the person's own state gave. A reviewed text, what FloFi can do, a refusal and the number the model itself put in the call are none of these.
-        else if (served && CURRENT.has(evidenceOf(call.name))) { const own = new Set(numbersInJson(call.arguments)), read = numbersInJson(output).filter(value => !own.has(value)); figures.push(...read); stated.push(...read); brought ||= read.length > 0; }
+        else if (served && CURRENT.has(evidenceOf(call.name))) { const own = new Set(numbersInJson(call.arguments)), read = numbersInJson(output).filter(value => !own.has(value)); figures.push(...read); stated.push(...read); live.push(...read); brought ||= read.length > 0; }
         outputs.set(call.call_id, output);
       })), left());
       for (const call of admitted) {
@@ -1235,8 +1255,9 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
         }
         // A yield tool's rates are percentages already: 0.85% never grounds 85%.
         const read = yieldFigures(result.output);
-        figures.push(...read); stated.push(...read); brought ||= read.length > 0;
+        figures.push(...read); stated.push(...read); live.push(...read); brought ||= read.length > 0;
       }
+      for (const item of given) passages.set(item.id, item);
       timing.toolMs += Math.max(0, Math.round(now() - toolsStarted));
       // Every call the model made is answered, including those beyond this round's admission.
       // So are the words that stay on screen, which the model has no reason to write again.

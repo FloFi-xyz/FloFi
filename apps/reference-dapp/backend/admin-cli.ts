@@ -30,6 +30,7 @@
  *   telegram-portfolio-migrate                                         applies certified 0047 on schema 46
  *   automation-edits-migrate                                           applies certified 0048 on schema 47
  *   bitcoin-wallet-link-types-migrate                                  applies certified 0049 on schema 48
+ *   knowledge-migrate                                                  applies certified 0050 on schema 49 (published documentation for the assistant)
  *   flight-followups-migrate                                             applies certified 0045 on exact schema 44 (operator campaign messages)
  *   origin-backfill [--approvals-complete-since ISO] [--assert-approvals-never-purged] [--apply --approval-ref REF]
  *                                                                         dry run by default; --apply records only missing origins (audited)
@@ -106,7 +107,7 @@ async function main(): Promise<void> {
     || command === 'studio-migrate' || command === 'studio-certification-migrate' || command === 'revenue-origins-migrate'
     || command === 'revenue-collection-migrate' || command === 'lending-purge-migrate' || command === 'bitcoin-recipients-migrate'
     || command === 'bitcoin-wallet-links-migrate' || command === 'conversation-history-migrate' || command === 'transfer-messages-migrate'
-    || command === 'account-notifications-migrate' || command === 'privacy-journal-migrate' || command === 'flight-followups-migrate' || command === 'telegram-portfolio-migrate' || command === 'automation-edits-migrate' || command === 'bitcoin-wallet-link-types-migrate';
+    || command === 'account-notifications-migrate' || command === 'privacy-journal-migrate' || command === 'flight-followups-migrate' || command === 'telegram-portfolio-migrate' || command === 'automation-edits-migrate' || command === 'bitcoin-wallet-link-types-migrate' || command === 'knowledge-migrate';
   const connection = migration ? 'DATABASE_MIGRATION_URL' : 'DATABASE_ADMIN_OPERATIONS_URL';
   const tenantId = tenantOf(values), databaseUrl = process.env[connection] ?? '';
   if (!/^postgres(ql)?:\/\//.test(databaseUrl)) throw new Error(`${connection}_REQUIRED`);

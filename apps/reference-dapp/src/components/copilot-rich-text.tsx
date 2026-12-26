@@ -5,11 +5,13 @@
  *
  * Markdown (headings, bold, italic, ordered and unordered lists, tables, links, separators, inline code, code blocks, quotes) is parsed here into
  * React elements: no HTML string is ever rendered, so nothing the model writes can become markup or script. A link is clickable only when it is a
- * FloFi page (a relative path such as /privacy): every other link was already removed by the server (`withoutLinks`), and anything else is shown
+ * FloFi page (a relative path such as /privacy) or a page of the documentation FloFi cites (`domain/knowledge-links.ts`), which FloFi writes itself under a
+ * reply: every link of the model was already removed by the server (`withoutLinks`), and anything else is shown
  * as its words. A ```flofi block is one of FloFi's checked visual blocks (`domain/copilot-visuals.ts`), drawn by the components below with the
  * chat's own theme; a block that does not parse here is not shown. Streaming: the same renderer draws each snapshot, so a half-written block
  * (which the server never sends) or list simply grows.
  */
+import { documentPage } from '../domain/knowledge-links';
 import { COINGECKO_API_URL, COINGECKO_CREDIT } from '../domain/market-overview';
 import { Fragment, type ReactNode } from 'react';
 import { useLocale } from '../i18n/locale';
@@ -132,7 +134,8 @@ export function inline(text: string, key = 'i'): ReactNode[] {
     else if (match[2]) out.push(<strong key={id}>{inline(token.slice(2, -2), id)}</strong>);
     else if (match[3]) {
       const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token)!;
-      out.push(internalPath(link[2]!) ? <a key={id} className={styles.link} href={link[2]}>{inline(link[1]!, id)}</a> : <Fragment key={id}>{inline(link[1]!, id)}</Fragment>);
+      out.push(internalPath(link[2]!) ? <a key={id} className={styles.link} href={link[2]}>{inline(link[1]!, id)}</a>
+        : documentPage(link[2]!) ? <a key={id} className={styles.link} href={link[2]} target="_blank" rel="noopener noreferrer">{inline(link[1]!, id)}</a> : <Fragment key={id}>{inline(link[1]!, id)}</Fragment>);
     } else if (match[4]) out.push(<s key={id}>{inline(token.slice(2, -2), id)}</s>);
     else if (match[6]) out.push(token.slice(1));
     else out.push(<em key={id}>{inline(token.slice(1, -1), id)}</em>);
