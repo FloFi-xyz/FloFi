@@ -81,7 +81,7 @@ describe('every reading is one the server takes', () => {
     expect(whole).toBeGreaterThan(200);
   });
   it('a condition without the person\'s own number is FloFi\'s starting point, unchanged, and marked', () => {
-    const WORDS: Readonly<Record<GuardianType, string>> = { LENDING: 'loan', LIQUIDITY: 'pool', STABLECOIN: 'stablecoin', YIELD: 'yield', IDLE: 'idle balance', REWARDS: 'rewards' };
+    const WORDS: Readonly<Record<(typeof GUARDIAN_TYPES)[number], string>> = { LENDING: 'loan', LIQUIDITY: 'pool', STABLECOIN: 'stablecoin', YIELD: 'yield', IDLE: 'idle balance', REWARDS: 'rewards' };
     for (const type of GUARDIAN_TYPES) { const said = only(`Create a ${WORDS[type]} Guardian`), start = guardianPreset(type); expect(said, type).toMatchObject({ type, preset: true, mode: 'NOTIFY', missing: [] }); expect(said.assumed, type).toEqual(expect.arrayContaining(['CONDITION', 'MODE'])); expect(said.expression, type).toEqual(start.expression);
       expect(guardianSettled(said), type).toEqual({ type, mode: 'NOTIFY', expression: start.expression, cooldownMinutes: start.cooldownMinutes, recovery: start.recovery, recipe: null }); }
     expect(only('Monitor my Aave position').expression).toEqual(guardianPreset('LENDING', { aave: true }).expression); expect(only('Monitor my Kamino position').expression).toEqual(guardianPreset('LENDING').expression); expect(only('Tell me when I have idle USDC').expression).toEqual(guardianPreset('IDLE').expression);

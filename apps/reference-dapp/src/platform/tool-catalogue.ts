@@ -31,9 +31,10 @@ export type McpToolScope = 'flofi.strategy' | 'flofi.approval' | 'flofi.runs';
 /** What a tool that ran out of time may say about its effects (`timeoutResult`, `mcp/tools.ts`). */
 export type ToolTimeout = 'READ_ONLY' | 'STATUS_READ' | 'EFFECT_UNKNOWN';
 /**
- * What a turn with nothing in progress may start without. PLAN: what changes, removes or finishes work there is, and an outcome to plan for. AUTOMATIONS: creating and changing one. A model always sees the opener that adds them.
+ * What a turn with nothing in progress may start without. PLAN: what changes, removes or finishes work there is, and an outcome to plan for. AUTOMATIONS: creating and changing one. ALLOCATION: a target allocation, tested on past
+ * prices or held against the person's portfolio. A model always sees the opener that adds them.
  */
-export const TOOL_SETS = ['PLAN', 'AUTOMATIONS'] as const;
+export const TOOL_SETS = ['PLAN', 'AUTOMATIONS', 'ALLOCATION'] as const;
 export type ToolSet = (typeof TOOL_SETS)[number];
 type Surfaces = Readonly<{ WEB?: AgentPermission; TELEGRAM?: AgentPermission; WHATSAPP?: AgentPermission; MCP?: McpToolScope; MCP_APP?: McpToolScope }>;
 export type ToolEntry = { readonly risk: ToolRisk;
@@ -83,6 +84,10 @@ export const TOOL_CATALOGUE = Object.freeze({
   get_yield_history: tool('YIELD', { ...WEB_TELEGRAM, ...STRATEGY }),
   // BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: a recurring purchase on past prices (`server/copilot-backtest-tool.ts`). It is asked for beside the automation it may become, so it opens with that set.
   backtest_recurring_buy: tool('BACKTEST', WEB_TELEGRAM, { set: 'AUTOMATIONS' }),
+  // BUILD-FLOFI-STRATEGY-INTELLIGENCE-002: target allocations (`server/copilot-allocation-tool.ts`). The test reads public prices alone. The other is about the person's own wallets: FloFi reads and answers, a draft or a
+  // Guardian comes only from a button of theirs, and the model hears of neither.
+  backtest_allocation: tool('BACKTEST', WEB_TELEGRAM, { set: 'ALLOCATION' }),
+  rebalance_portfolio: tool('PORTFOLIO', OWN_CHAT, { ...account, confirmation: 'CARD', confirmationInChat: 'LINK', set: 'ALLOCATION' }),
   // BUILD-FLOFI-AGENTIC-RAG-001: FloFi's documents (`server/copilot-knowledge-tool.ts`), where the deployment has them. Nothing of a document is a figure of now, a permission or a capability.
   search_documents: tool('DOCUMENTATION', WEB_TELEGRAM),
   // The person's own money, account and settings: the model names the operation and never receives what is read.

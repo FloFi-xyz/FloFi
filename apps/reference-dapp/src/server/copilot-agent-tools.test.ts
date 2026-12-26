@@ -10,6 +10,7 @@ import { copilotToolkitOf, type CopilotExtraTools } from '../platform/copilot-to
 import { toolsOn } from '../platform/tool-catalogue';
 import { agentSurfaceTools, copilotAgentInstructions, runCopilotAgent, type CopilotAgentSurface } from './copilot-agent';
 import { copilotSupportsSection } from './copilot-capabilities';
+import { ALLOCATION_BACKTEST_TOOL } from './copilot-allocation-tool';
 import { COPILOT_BACKTEST_TOOL_DEFINITION } from './copilot-backtest-tool';
 import { COPILOT_KNOWLEDGE_TOOL_DEFINITION } from './copilot-knowledge-tool';
 import { COPILOT_NOTIFICATION_TOOL_DEFINITION } from './copilot-notification-tool';
@@ -23,7 +24,7 @@ const SURFACES = ['WEB', 'TELEGRAM', 'WHATSAPP'] as const satisfies readonly Cop
 const set = (definitions: readonly Record<string, unknown>[]): CopilotExtraTools => ({ definitions, run: async () => ({ name: null, category: null, outcome: 'UNUSED', output: {} }) });
 /** The reads a deployment adds to a surface's toolkit: the web's as `webMarketTools` combines them; Telegram's without the state of a browser session; WhatsApp none. */
 const extra = (surface: CopilotAgentSurface) => surface === 'WHATSAPP' ? undefined
-  : combineExtraTools(publicMarketTools({}, async () => false), set(COPILOT_YIELD_TOOL_DEFINITIONS), set([COPILOT_BACKTEST_TOOL_DEFINITION]), set([COPILOT_KNOWLEDGE_TOOL_DEFINITION]), surface === 'WEB' ? set([COPILOT_NOTIFICATION_TOOL_DEFINITION]) : null);
+  : combineExtraTools(publicMarketTools({}, async () => false), set(COPILOT_YIELD_TOOL_DEFINITIONS), set([COPILOT_BACKTEST_TOOL_DEFINITION]), set([ALLOCATION_BACKTEST_TOOL]), set([COPILOT_KNOWLEDGE_TOOL_DEFINITION]), surface === 'WEB' ? set([COPILOT_NOTIFICATION_TOOL_DEFINITION]) : null);
 /** The first request of a turn, as the provider gets it. */
 async function first(surface: CopilotAgentSurface, options: { readonly lean: boolean; readonly toolkit?: boolean }) {
   let sent = ''; const market = extra(surface);
@@ -35,8 +36,8 @@ async function first(surface: CopilotAgentSurface, options: { readonly lean: boo
 }
 const sorted = (names: readonly string[]) => [...names].sort();
 const ON_DEMAND = ['change_workflow_step', 'remove_workflow_step', 'plan_workflow_for_goal', 'manage_liquidity_position', 'propose_automations', 'change_automation', 'plan_goal', 'validate_strategy'];
-/** What the web and Telegram have beside them: a read that opens with the automations. */
-const onDemand = (surface: CopilotAgentSurface) => surface === 'WHATSAPP' ? ON_DEMAND : [...ON_DEMAND, 'backtest_recurring_buy'];
+/** What the web and Telegram have beside them: a read that opens with the automations, and a target allocation. */
+const onDemand = (surface: CopilotAgentSurface) => surface === 'WHATSAPP' ? ON_DEMAND : [...ON_DEMAND, 'backtest_recurring_buy', 'backtest_allocation', 'rebalance_portfolio'];
 
 describe.each(SURFACES)('the tools of %s', surface => {
   it('are the ones the catalogue lists there, each once: the opener stands for the ones it adds', async () => {
@@ -66,9 +67,11 @@ describe.each(SURFACES)('the tools of %s', surface => {
  * BUILD-FLOFI-AGENTIC-RAG-001 added `search_documents` (1,250 characters, about 290 tokens), only where a deployment turns its documents on; without them a request is what it was.
  * BUILD-FLOFI-STRATEGY-INTELLIGENCE-001 added one line of instructions on the web and in Telegram (290 characters) and `backtest_recurring_buy` with the automations it opens with (about 2,400, some 600 tokens): a first request
  * with nothing in progress carries only the line.
+ * BUILD-FLOFI-STRATEGY-INTELLIGENCE-002 added one line of instructions (254 characters) and one of the opener on the web and in Telegram, and two tools (about 4,700 characters, some 1,200 tokens) in a set of their own: a turn that
+ * starts lean, or with work in progress, does not carry them (440 and 1,170 characters more than before). WhatsApp, which shows no portfolio, is what it was to the byte.
  */
 const CEILING: Readonly<Record<CopilotAgentSurface, { readonly instructions: number; readonly lean: number; readonly opened: number }>> = {
-  WEB: { instructions: 23_600, lean: 54_150, opened: 81_650 }, TELEGRAM: { instructions: 22_350, lean: 45_950, opened: 73_450 }, WHATSAPP: { instructions: 19_000, lean: 20_300, opened: 45_500 } };
+  WEB: { instructions: 23_850, lean: 54_250, opened: 86_500 }, TELEGRAM: { instructions: 22_600, lean: 46_050, opened: 78_300 }, WHATSAPP: { instructions: 19_000, lean: 20_300, opened: 45_500 } };
 it('the public market reads of every surface: refused by the surface\'s own admission before any source is asked', async () => {
   const asked: number[] = [], tools = publicMarketTools({}, async cost => { asked.push(cost); return false; });
   expect(tools.definitions.map(tool => tool.name)).toEqual(['discover_tokens', 'research_token', 'compare_tokens', 'get_market_price']);

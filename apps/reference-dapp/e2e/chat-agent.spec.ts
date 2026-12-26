@@ -12,7 +12,8 @@ import { allowEdits, assertAutomationHarness, dispatch, query, setPrices } from 
 import { chooseTheme } from './build-entry-navigation';
 import { answered, call, card, contactsOf, expect, fits, lastAnswer, log, say, send, signedIn, test, type AgentCall, type ScriptedAgent } from './chat-agent-fixtures';
 import { copilotToolkitOf } from '../src/platform/copilot-tools';
-import { backtestFixture } from '../src/test-utils/backtest-fixture';
+import { allocationLinkPath } from '../src/domain/allocation-link';
+import { allocationFixture, backtestFixture } from '../src/test-utils/backtest-fixture';
 import { readWorkflowIr } from './fixtures';
 import { installJourneyWallet, walletRequests } from './journey-fixtures';
 
@@ -420,6 +421,42 @@ test('a recurring purchase is tried on past prices, changed one part at a time, 
   const proposal = card(page, PROPOSAL); await expect(proposal).toContainText('200 USDC'); await expect(proposal).toContainText('Every two weeks'); await expect(proposal).toContainText('From scenario C of the backtest, which is past.'); await expect(proposal).toContainText('Friday at 09:00'); await expect(button(proposal, 'Create automation')).toBeVisible();
   expect(JSON.stringify((JSON.parse(agent.bodies.at(-1)!) as { request: { backtests: unknown } }).request.backtests)).toMatch(/"id":"C"/); expect(await rules(wallet)).toEqual([]);
   await unasked(page); networkGuard.assertClean();
+});
+
+const allocate = (op: string, more: Readonly<Record<string, unknown>> = {}): AgentCall => call('rebalance_portfolio', { op, ...more }), MIX = { assets: [{ asset: 'BTC', percent: '50' }, { asset: 'ETH', percent: '30' }, { asset: 'SOL', percent: '20' }] };
+const guardianRule = async (wallet: TestWallet) => (await rules(wallet)).map(({ state, definition }) => { const { type, mode, scope, schedule, expression } = (definition as { guardian: Record<string, never> }).guardian as unknown as { type: string; mode: string; scope: { target: { coin: string; bps: number }[]; wallets: unknown[] }; schedule: { frequency: string; monthDays: number[]; time: string }; expression: { root: { value: string } } };
+  return { state, type, mode, target: scope.target.map(({ coin, bps }) => `${bps / 100}% ${coin}`).join(', '), wallets: scope.wallets.length, on: `${schedule.frequency} ${schedule.monthDays.join()} ${schedule.time}`, drift: expression.root.value }; });
+test('a target allocation: compared, corrected, tested on past prices, its swaps on buttons, and watched every month from a card; the one there is is changed and not doubled', async ({ page, agent, networkGuard }) => {
+  test.setTimeout(120_000); const { wallet } = await open(page), table = () => log(page).getByRole('table').last(); await portfolio(page, wallet);
+  agent.toolkit = copilotToolkitOf('PUBLIC_MAINNET', { market: allocationFixture('WEB', { now: Date.now }) });
+  agent.calls([allocate('COMPARE', { allocation: MIX })]); await say(page, 'Compare my current portfolio with a 50% BTC, 30% ETH and 20% SOL allocation.');
+  await expect(table()).toContainText('BTC'); await expect(table()).toContainText('92.51%'); await expect(log(page)).toContainText('Available in your wallets: $2,162.00'); await expect(log(page)).toContainText('0.27025 ETH into WBTC, about $1,081.00');
+  // What does not add up is asked by the model, and nothing on screen changes.
+  agent.turn({ calls: [allocate('COMPARE', { allocation: { from: 1, assets: [{ asset: 'BTC', percent: '40' }] } })] }, { text: 'That adds up to 90%. Where should the other 10% go?' }); await say(page, 'Change the BTC allocation to 40%.'); await expect(log(page)).toContainText('Where should the other 10% go?');
+  agent.calls([allocate('COMPARE', { allocation: { from: 1, assets: [{ asset: 'BTC', percent: '40' }, { asset: 'ETH', percent: '40' }] } })]); await say(page, 'to ETH'); await expect(log(page)).toContainText('Your portfolio and allocation 2'); await expect(table()).toContainText('40%');
+  agent.turn({ calls: [call('backtest_allocation', { allocations: [{ from: 1 }, { from: 2 }], days: 84 })] }, { text: 'Side by side. It made 412%.' }); await say(page, 'Show how these two allocations would have performed over the last 84 days.');
+  await expect(log(page).getByRole('group', { name: 'Hypothetical portfolio, before costs' })).toContainText('Allocation 2'); await expect(log(page)).not.toContainText('412%');
+  agent.turn({ calls: [call('backtest_allocation', { allocations: [{ from: 2 }], rebalance: ['HOLD', 'MONTHLY'] })] }, { text: 'Held against monthly.' }); await say(page, 'Compare holding the assets with monthly rebalancing.'); await expect(log(page).getByRole('group', { name: 'Hypothetical portfolio, before costs' }).last()).toContainText('Monthly');
+  agent.calls([allocate('PREPARE')]); await say(page, 'Prepare the necessary adjustments.'); await expect(log(page).getByRole('button', { name: /^Ethereum: ETH → WBTC/ })).toBeVisible(); await expect(log(page)).toContainText('Adjustments to allocation 2, before costs');
+  agent.calls([allocate('MONITOR', { drift: '5' })]); await say(page, 'Monitor this allocation monthly and notify me when the deviation exceeds 5 percentage points.');
+  const watch = card(page, /^Allocation Guardian/); await expect(watch).toContainText('Every month on day'); await expect(button(watch, 'Create')).toBeEnabled(); expect(await rules(wallet)).toEqual([]);
+  // The weights are the person's to change, and only a whole can be created.
+  await watch.getByLabel(/^SOL/).fill('10'); await expect(watch).toContainText('The total is 90%. It has to be 100%.'); await expect(button(watch, 'Create')).toBeDisabled(); await watch.getByLabel(/^SOL/).fill('20'); await watch.getByLabel('Day of the month').fill('5'); await expect(watch).toContainText('Every month on day 5');
+  for (const theme of ['light', 'dark'] as const) { await page.setViewportSize({ width: 1440, height: 900 }); await chooseTheme(page, theme); for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 844 }); expect(await fits(page), `${theme} at ${width}px`).toEqual([]); } }
+  await page.setViewportSize({ width: 1440, height: 900 }); await button(watch, 'Create').click(); await expect(log(page)).toContainText('Guardian created: Allocation Guardian · 40% BTC, 40% ETH, 20% SOL');
+  expect(await guardianRule(wallet)).toEqual([{ state: 'ACTIVE', type: 'ALLOCATION', mode: 'PREPARE', target: '40% BTC, 40% ETH, 20% SOL', wallets: 1, on: 'MONTHLY 5 09:00', drift: '5' }]);
+  agent.calls([allocate('MONITOR', { allocation: { from: 1 }, drift: '3', monthDay: 5 })]); await say(page, 'watch the first one instead, at 3 points'); const change = card(page, /^Allocation Guardian/).last();
+  await expect(change).toContainText('40% BTC, 40% ETH, 20% SOL → 50% BTC, 30% ETH, 20% SOL'); await button(change, 'Save').click(); await expect(log(page)).toContainText('Saved.'); expect(await guardianRule(wallet)).toMatchObject([{ target: '50% BTC, 30% ETH, 20% SOL', drift: '3' }]);
+  // No balance, share, amount or address of theirs was in any request.
+  agent.says('All right.'); await say(page, 'ok'); kept(agent, [/92\.51|2,162|0\.27025|270250000000000000/, wallet.address.slice(2)]);
+  await page.goto('/app/agents'); const listed = page.getByRole('listitem').filter({ hasText: 'Allocation Guardian' }).first(); await expect(listed).toContainText('50% BTC, 30% ETH, 20% SOL'); await button(listed, 'Edit').click();
+  const edit = page.getByRole('region', { name: /^Allocation Guardian/ }); await edit.getByLabel('Largest difference from the target above').fill('4'); await button(edit, 'Save').click(); await expect(edit).toHaveCount(0); expect(await guardianRule(wallet)).toMatchObject([{ drift: '4' }]);
+  await unasked(page); networkGuard.assertClean();
+});
+for (const language of ['EN', 'PT'] as const) test(`a link of a chat without wallets opens the same allocation in the chat, once, and does nothing by itself (${language})`, async ({ page, agent, networkGuard }) => {
+  const pt = language === 'PT'; if (pt) await chooseLanguage(page.context(), 'PT'); const wallet = createTestWallet(); await signedIn(page, wallet); await installJourneyWallet(page, [wallet], { chain: '0x2105' }); await portfolio(page, wallet);
+  await page.goto(allocationLinkPath({ op: 'PREPARE', target: [{ coin: 'BTC', bps: 5_000 }, { coin: 'ETH', bps: 5_000 }] })!); await expect(log(page)).toContainText(pt ? 'Sua carteira e a alocação 1' : 'Your portfolio and allocation 1'); await expect(log(page).getByRole('button', { name: /^Ethereum: ETH → WBTC/ })).toBeVisible();
+  expect(new URL(page.url()).hash).toBe(''); for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 844 }); expect(await fits(page), `${width}px`).toEqual([]); } expect(agent.requests).toEqual([]); expect(await rules(wallet)).toEqual([]); await unasked(page); networkGuard.assertClean();
 });
 
 for (const language of ['EN', 'PT'] as const) test(`every card of the chat fits a desktop and a phone, light and dark (${language})`, async ({ page, agent, networkGuard }) => {

@@ -20,13 +20,15 @@ import { OWN_CLOCK_ZONE } from './automation-zone.ts';
 import { numbersInJson, visualFence, type GroundFigure, type Visual, type VisualFigure } from './copilot-visuals.ts';
 import { lines, paragraph, title, type Piece } from './portfolio-chat.ts';
 import { moneyText, networkName } from './portfolio-snapshot-text.ts';
+import { portfolioNote, portfolioRecall } from './portfolio-strategy-text.ts';
+import type { PortfolioMemory } from './portfolio-target.ts';
 
 export type BacktestPlace = 'WEB' | 'TELEGRAM';
 export type ShownScenario = { readonly scenario: KeptScenario; readonly result: Backtest; /** What differs from the scenario it started from. */ readonly changed: readonly ScenarioPart[]; /** The closes there are of its asset. */ readonly coverage: Coverage };
 export type BacktestView = { /** The first is the one the others started from. */ readonly shown: readonly ShownScenario[]; /** What stays the same between them. */ readonly keep: 'SAME_TOTAL' | 'SAME_AMOUNT'; readonly atOnce: ReturnType<typeof boughtAtOnce> | null;
   /** The closes are a test's. */ readonly mocked: boolean; /** FloFi's own fee of today on the purchases of each scenario, by letter; null where it is not charged now. */ readonly fees: Readonly<Record<string, string>> | null };
 /** What a surface shows of a call, and the scenarios its conversation remembers from then on. */
-export type BacktestCard = { readonly text: string; readonly memory: BacktestMemory; /** The letters shown, in order. */ readonly shown: readonly string[] };
+export type BacktestCard = { readonly text: string; readonly memory: BacktestMemory; /** The letters shown, in order. */ readonly shown: readonly string[]; /** It shows allocations of a portfolio (`portfolio-strategy-text.ts`): the ones `memory.portfolio.shown` names. */ readonly portfolio?: true };
 
 type Words = Readonly<Record<Language, string>>;
 const W = {
@@ -170,7 +172,8 @@ function actions(w: Say, { shown, atOnce }: BacktestView, tested: readonly Shown
 const numericDate = (w: Say, day: string): string => new Intl.DateTimeFormat(w.language === 'PT' ? 'pt-BR' : 'en-GB', { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' }).format(Date.parse(`${day}T00:00:00Z`));
 
 // ── What a model reads ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-/** What the transcript keeps of a card: which scenarios it showed. */
+/** What the transcript keeps of a card: which scenarios and which allocations it showed. */
+export const testedRecall = (shown: readonly string[], portfolio: PortfolioMemory | null | undefined): string => [...shown.length || !portfolio ? [backtestRecall(shown)] : [], ...portfolio ? [portfolioRecall(portfolio)] : []].join('\n');
 export const backtestRecall = (shown: readonly string[]): string => `Flofi showed the backtest of ${shown.length > 1 ? `scenarios ${shown.join(', ')} side by side` : `scenario ${shown[0] ?? ''}`}. The figures are not repeated here: run it again for them.`;
 /** A scenario in closed fields, as the tool takes them. The clock of the person's device says where they are, so it is only said to be theirs. */
 export function scenarioView(scenario: KeptScenario): Record<string, unknown> {
@@ -179,7 +182,8 @@ export function scenarioView(scenario: KeptScenario): Record<string, unknown> {
     ...assumed?.includes('TIME') ? { timeNotSaid: true } : {}, ...zone ? { timezone: zone } : {}, ...schedule.from ? { firstDate: schedule.from } : {}, start: scenario.start, end: scenario.end };
 }
 /** The developer note that hands the scenarios of the conversation to the model (data, never instructions). */
-export const backtestNote = ({ scenarios }: BacktestMemory): string => 'FloFi\'s memory of the recurring purchases it tested on past prices in this conversation, by the letter the user was shown, the latest last. To change one, call backtest_recurring_buy with `from` and only what changes. To prepare one, call propose_automations with `scenario`: '
+export const backtestNote = ({ scenarios, portfolio }: BacktestMemory): string => [...scenarios.length ? [scenariosNote(scenarios)] : [], ...portfolio ? [portfolioNote(portfolio)] : []].join('\n\n');
+const scenariosNote = (scenarios: BacktestMemory['scenarios']): string => 'FloFi\'s memory of the recurring purchases it tested on past prices in this conversation, by the letter the user was shown, the latest last. To change one, call backtest_recurring_buy with `from` and only what changes. To prepare one, call propose_automations with `scenario`: '
   + `FloFi fills in what was tested. Which one they mean follows from the conversation; ask only when it does not. They hold no result:\n${JSON.stringify(scenarios.map(scenarioView))}`;
 /** The figures of an answer, each with what it is: a quantity of 0.42 ETH stands behind no "42%". */
 export function backtestFigures(output: Readonly<Record<string, unknown>>): readonly GroundFigure[] {

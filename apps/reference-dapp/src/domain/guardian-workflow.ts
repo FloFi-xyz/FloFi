@@ -42,8 +42,10 @@ export function lendingStep(kind: keyof typeof LENDING_WORDS, place: LendingPlac
     : { ...named, protocol: place.protocol === 'kamino-lend' ? 'kamino' : place.protocol, market: place.market, ...whole ? { mode: 'FULL' } : {}, ...place.position ? { position: place.position } : {} };
   return { strategy, words: preparedStep(LENDING_WORDS[kind], amountWords(move.units, token), place.label), moves: [move], delivers: action === 'withdraw' ? token : null };
 }
+/** The address the engine gives the native coin of an EVM network. A swap names that coin by its symbol: the router wraps what is sold and unwraps what is bought. */
+export const EVM_NATIVE_ADDRESS = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
 /** A token by its address and decimals, so its symbol can stand for no other. The engine writes the ones it registers by their symbol. */
-const swapAsset = (token: DraftToken): string => `${token.address}@${token.decimals}`;
+const swapAsset = (token: DraftToken): string => token.address === EVM_NATIVE_ADDRESS ? token.symbol : `${token.address}@${token.decimals}`;
 export const swapStep = (move: DraftMove, to: DraftToken, slippageBps: number): DraftStep => ({ moves: [move], delivers: to,
   words: preparedStep('SWAP', amountWords(move.units, move.token), to.symbol),
   strategy: { action: 'swap', network: move.token.network, inputAsset: swapAsset(move.token), outputAsset: swapAsset(to), amount: text(move), slippageBps } });

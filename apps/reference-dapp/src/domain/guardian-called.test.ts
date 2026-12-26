@@ -54,7 +54,7 @@ class Chat {
     const calls = list.map(args => { const read = readGuardianCall(args); if (!read.ok) throw new Error(`${text}: ${read.code} ${read.field}`); return read.call; });
     this.words.push(text); return this.settle(given => guardianCalls(calls, given, this.words));
   }
-  press(at = 0): Said { const card = this.cards.at(-1); if (card?.kind !== 'PICK') throw new Error('no choice'); const { then } = card.items[at]!; return this.settle(given => guardianChosen(then, given)); }
+  press(at = 0): Said { const card = this.cards.at(-1); if (card?.kind !== 'PICK') throw new Error('no choice'); const { then } = card.items[at]!; if (then.op === 'ALLOCATION') throw new Error('not a Guardian'); return this.settle(given => guardianChosen(then, given)); }
 }
 const card = <K extends GuardianCard['kind']>(said: Said, kind: K): Extract<GuardianCard, { kind: K }> => { const found = said.cards?.find(item => item.kind === kind); if (!found) throw new Error(`no ${kind}: ${JSON.stringify(said).slice(0, 300)}`); return found as Extract<GuardianCard, { kind: K }>; };
 const condition = (said: Said, kind: 'DRAFT' | 'EDIT' = 'DRAFT') => guardianText(card(said, kind).settings.expression, 'EN');
@@ -190,6 +190,10 @@ describe('which ones', () => {
     const drafted = () => { const chat = new Chat(); chat.say('loan', { op: 'CREATE', guardians: [{ type: 'LENDING' }] }); return chat; };
     const gone = drafted(); expect(gone.say('apaga esse', { op: 'DELETE', which: { ref: 'CARD' } }).text).toBe('Nothing was changed.'); expect(gone.cards).toEqual([]);
     const still = drafted(); expect(still.say('pausa', { op: 'PAUSE', which: { ref: 'SHOWN' } }).text).toBe('This Guardian was not created yet.'); expect(still.cards).toHaveLength(1);
+  });
+  it('BUILD-FLOFI-STRATEGY-INTELLIGENCE-002: one whose findings are not shown here is never called quiet', () => {
+    const chat = new Chat(); chat.view = guardiansView([guardianRule(EVM_A, 'e', guardianView('ALLOCATION', { id: guardianId('e'), hidden: true, scope: { kind: 'PORTFOLIO', wallets: [{ namespace: 'eip155', address: EVM_A.address }], target: [{ coin: 'BTC', bps: 10_000 }], only: false } }), { name: 'My mix' })]);
+    const { text } = chat.say('does anything need me?', { op: 'ATTENTION' }); expect(text).toContain('My mix: It also covers wallets that are not connected here'); expect(text).not.toContain('Nothing needs your attention');
   });
   it('the list, what needs its owner and the history are the same answers as before, and only their note may be read by a model', () => {
     const list = new Chat().say('muéstrame mis guardianes', { op: 'LIST', where: { state: 'ACTIVE' } }); expect(list.text).toContain('My secret loan'); expect(list.text).not.toContain('quiet'); expect(list).toMatchObject({ recall: GUARDIAN_RECALL.SHOWN, memory: { ids: [guardianId('a'), guardianId('b')], last: true } });

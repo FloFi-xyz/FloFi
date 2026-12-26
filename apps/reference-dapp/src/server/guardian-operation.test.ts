@@ -223,6 +223,13 @@ describe('changing a Guardian, wallet by wallet', () => {
     expect([A, B].map(owner => server.of(owner)[0]).map(rule => [rule!.name, rule!.guardian!.id, rule!.guardian!.cooldownMinutes, rule!.telegramEnabled, rule!.expiresAt])).toEqual([['Stricter', before, 60, false, '2027-03-01T00:00:00.000Z'], ['Stricter', before, 60, false, null]]);
     expect(value(await editGuardian(refs(), settings({ type: 'REWARDS', ...guardianPreset('REWARDS') }), as(A, B))).map(item => item.code)).toEqual(['GUARDIAN_TYPE_FIXED', 'GUARDIAN_TYPE_FIXED']);
   });
+  it('BUILD-FLOFI-STRATEGY-INTELLIGENCE-002: settings made from a view without its other wallets never save it without them', async () => {
+    const scope = { kind: 'PORTFOLIO' as const, wallets: [A, B].map(({ namespace, address }) => ({ namespace: namespace as 'eip155', address })), target: [{ coin: 'BTC' as const, bps: 5_000 }, { coin: 'ETH' as const, bps: 5_000 }], only: false }, alone = { ...scope, wallets: scope.wallets.slice(0, 1) };
+    const allocation = (over: Partial<GuardianSettings> = {}) => settings({ name: 'Mix', type: 'ALLOCATION', ...guardianPreset('ALLOCATION'), scope, schedule: { frequency: 'MONTHLY', weekday: null, time: '09:00', monthDays: [1] }, ...over });
+    const [made] = value(await createGuardian(allocation(), [A], 'mix', as(A, B))), ref = { namespace: A.namespace, address: A.address, ruleId: made!.ruleId!, version: 1 }, saved = () => server.of(A).find(rule => rule.ruleId === ref.ruleId)!;
+    expect(value(await editGuardian([ref], allocation({ scope: alone, name: 'Narrow' }), as(A))).map(item => item.code)).toEqual(['ACCOUNT_SESSION_REQUIRED']); expect(saved()).toMatchObject({ name: 'Mix', guardian: { scope: { wallets: scope.wallets } } });
+    expect(value(await editGuardian([ref], allocation({ scope: alone, name: 'Narrow' }), as(A, B))).map(item => item.ok)).toEqual([true]); expect(saved().name).toBe('Narrow');
+  });
   it('one wallet’s newer version refuses that wallet alone, and nothing is undone in the other', async () => {
     const seen = refs();
     value(await changeGuardian([seen[1]!], 'PAUSE', as(A, B)));

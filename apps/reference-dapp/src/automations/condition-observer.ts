@@ -26,7 +26,7 @@ import { exactCatalogSymbol } from '../domain/asset-catalogs.ts';
 import { displayPriceAsset, issuerAsset } from '../domain/price-assets.ts';
 import { seriesFigure, type SeriesMetric } from '../domain/price-series.ts';
 import type { PriceHistory, PriceHistoryPort } from '../server/price-history.ts';
-import { markedRow, type PortfolioSnapshot, type PortfolioSnapshotResult, type SnapshotNetworkCoverage, type SnapshotProtocolCoverage, type SnapshotRisk, type SnapshotRow } from '../domain/portfolio-snapshot.ts';
+import { valueGap, type PortfolioSnapshot, type PortfolioSnapshotResult, type SnapshotNetworkCoverage, type SnapshotProtocolCoverage, type SnapshotRisk, type SnapshotRow } from '../domain/portfolio-snapshot.ts';
 import type { YieldHistoryResult, YieldMarket, YieldMarketsResult, YieldReadPort } from '../domain/yield-market.ts';
 import { compareDecimals, formatScaled, percentOf, subtractDecimals } from './decimal.ts';
 import { holdingKey, METRICS, priceSubjectKey, seriesMetric, yieldSubjectKey, type ConditionObserver, type HoldingSubject, type Metric, type PositionSubject, type Predicate, type PriceSubject, type Reading,
@@ -144,13 +144,6 @@ export const readWhole = (scan: SnapshotProtocolCoverage) => scan.status === 'CO
 export const scanGap = (scan: SnapshotProtocolCoverage) => scan.status === 'UNSUPPORTED' ? scan.notServed === true : !readWhole(scan);
 /** Whether tokens of a network may be missing from the wallet: it was not read whole, or the search for the ones outside the catalog was tried and did not finish. */
 export const networkGap = (item: SnapshotNetworkCoverage) => item.status !== 'NOT_ENABLED' && (item.status !== 'COMPLETE' || item.discovery === 'PARTIAL' || item.discovery === 'UNAVAILABLE');
-/**
- * Whether a row without a value makes its total a lower bound. A row marked as spam or as too thin a market never counts, and a token outside the catalog that nobody
- * prices (in the wallet, or as one side of a pool) is not money anyone vouches for: neither is a gap. A price that could not be asked for, an amount of a position that
- * was not read, a lending row and any asset of the catalog are.
- */
-export const valueGap = (row: SnapshotRow) => row.valueUsd === null && !markedRow(row)
-  && (row.catalog || row.unpriced === 'PRICES_UNAVAILABLE' || row.kind !== 'LIQUID' && (row.kind !== 'LIQUIDITY' || row.unpriced !== 'NO_PRICE'));
 /** A health factor without a debt, or the distance to an edge that is not there, is above every threshold a condition may name (`Reading.unbounded`). */
 export const NO_DEBT = 'POSITION_NO_DEBT', ABOVE_ANY_THRESHOLD = '1000000', PORTFOLIO_SOURCE = 'FLOFI_PORTFOLIO';
 /** Whether an amount was read and is nothing. */

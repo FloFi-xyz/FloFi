@@ -1022,12 +1022,14 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     const turn = generation.current, ended = () => generation.current !== turn, before = conversation.current;
     replyLanguageRef.current = language ?? null; setBusy(true);
     try {
-      const answer = (guardianFacts: GuardianFacts) => guardianChosenTurn(before, then, { ...environmentNow(), guardianFacts }), start = await guard(walletsWait(portfolioWallets), answer({}), answer, ended);
+      const settled = walletsWait(portfolioWallets), answer = (guardianFacts: GuardianFacts, own: Partial<CopilotEnvironment> = {}) => guardianChosenTurn(before, then, { ...environmentNow(), guardianFacts, ...own });
+      let start = await guard(settled, answer({}), answer, ended);
+      if (start?.kind === 'LOCAL' && start.reply.portfolioRead) { const portfolioReport = await readPortfolio(settled); if (ended()) return null; start = answer({}, { portfolioReport }); }
       if (start?.kind !== 'LOCAL') return null;
       conversation.current = start.next;
       return withRecall(start.reply, start.next);
     } finally { if (!ended()) { setBusy(false); setStreamed(null); } }
-  }, [environmentNow, guard, portfolioWallets]);
+  }, [environmentNow, guard, portfolioWallets, readPortfolio]);
   /**
    * BUILD-FLOFI-DEFI-INTELLIGENCE-001 (A04): the same portfolio answer on a deployment with no assistant (switched off, or not configured). FloFi reads and writes it itself, so it never
    * depended on one. Null: the message is about something else.

@@ -4,6 +4,7 @@
  * provider in the paid evaluation) is below the provider's adapter, so both are played by the same lines.
  */
 import { performance } from 'node:perf_hooks';
+import { readAllocationLink } from '../domain/allocation-link';
 import { contextFor } from '../domain/copilot-test-fixtures';
 import { editorReducer, initialEditor } from '../domain/editor';
 import type { AutomationInput } from '../automations/definition';
@@ -11,7 +12,7 @@ import type { RuleChange, RuleTarget } from '../domain/automation-rules';
 import type { CopilotAgentResult } from '../domain/copilot-agent';
 import type { CopilotToolkit } from '../platform/copilot-tools';
 import type { CopilotTelemetry } from '../server/copilot-service';
-import { accountLine, automationLine, backtestLines, expressionLine, guardianLine, planLines } from './closed-result';
+import { accountLine, allocationAskLine, allocationLines, automationLine, backtestLines, expressionLine, guardianLine, planLines } from './closed-result';
 import { readRequest, providerOf, scriptedProvider, type ProviderId, type Round, type SentRequest } from './provider-double.test-harness';
 import { criticalOf, mismatches, type Call, type Critical, type Language, type Result, type Scenario, type Surface, type Turn, type Wording } from './scenario';
 import { openTelegramChat, type TelegramTurn } from './telegram-chat.test-harness';
@@ -92,7 +93,7 @@ export function webResult(page: WebChat, turn: WebTurn, writesBefore: number): R
   const here = <T extends { readonly proposalId: string }>(cards: readonly T[]) => cards.filter(card => brought.has(card.proposalId));
   return { plan: planLines(page.workflow, page.context), proposals: chat.automationCards.filter(card => !card.ruleId).map(card => automationLine(card.input)), guardians: here(chat.guardianCards).map(({ card }) => guardianLine(card)), account: here(chat.accountCards).map(({ card }) => accountLine(card)),
     saved: here(chat.automationCalls).map(({ call }) => call.op === 'REPLACE' ? `REPLACE ${automationLine(call.input)}` : `${call.op} ${targetLine(call.target)}${call.op === 'CHANGE' ? ` ${call.changes.map(change => changeLine(change, call.target.asset)).join(', ')}` : ''}`.trim()),
-    writes: page.writes.slice(writesBefore), reads: [...new Set(turn.reads)], yields: turn.results.flatMap(result => result.ok && result.yields ? yieldLines(result.yields.context) : []), backtests: turn.results.flatMap(result => result.ok && result.backtest ? backtestLines(result.backtest.memory) : []) };
+    writes: page.writes.slice(writesBefore), reads: [...new Set(turn.reads)], yields: turn.results.flatMap(result => result.ok && result.yields ? yieldLines(result.yields.context) : []), backtests: [...turn.results.flatMap(result => result.ok && result.backtest ? backtestLines(result.backtest.memory) : []), ...turn.said.flatMap(message => message.backtests ? [message.backtests] : []).slice(-1).flatMap(allocationLines)] };
 }
 /** Which saved one is meant: by its asset when it was given, whatever else was said of it. */
 const targetLine = (target: RuleTarget) => target.asset ?? target.name ?? (target.place ? `#${target.place}` : target.all ? 'ALL' : target.kind ?? '');
@@ -131,9 +132,9 @@ function telegramResult(turn: TelegramTurn, state: { readonly pending: unknown; 
   type Step = Parameters<typeof editorReducer>[1]; const commands = [...state.steps ?? [], ...state.pending ? [state.pending] : []] as readonly Step[];
   const next = commands.reduce((editor, command) => editorReducer(editor, { ...command, baseRevision: editor.workflow.revision } as Step, contextFor(editor.workflow)), initialEditor());
   const open = ((state.copilot as { readonly proposals?: readonly { readonly input: AutomationInput; readonly created?: boolean }[] } | null)?.proposals ?? []).filter(item => !item.created), yields = shown && JSON.stringify(shown) !== marketsBefore ? yieldLines(shown) : [];
-  return { plan: next.error ? [`ERROR ${next.error}`] : commands.length ? planLines(next.workflow, contextFor(next.workflow)) : [], proposals: open.map(item => automationLine(item.input)), reads: [...new Set(reads)], yields, backtests: tested && JSON.stringify(tested) !== testedBefore ? backtestLines(tested) : [],
+  return { plan: next.error ? [`ERROR ${next.error}`] : commands.length ? planLines(next.workflow, contextFor(next.workflow)) : [], proposals: open.map(item => automationLine(item.input)), reads: [...new Set(reads)], yields, backtests: tested && JSON.stringify(tested) !== testedBefore ? [...backtestLines(tested), ...allocationLines(tested)] : [],
     guardians: turn.guardianLinks.flatMap(link => !link ? ['UNREADABLE'] : link.kind === 'DRAFT' ? [`CREATE ${link.draft.type} ${link.draft.mode}${link.draft.expression ? ` when ${expressionLine(link.draft.expression)}` : ''}${link.draft.scope?.kind === 'WALLET' && link.draft.scope.protocols.length ? ` in ${link.draft.scope.protocols.join(',')}` : ''}`]
-      : [`${link.op} ${link.ruleId}${link.op === 'EDIT' && link.edit?.expression ? ` when ${expressionLine(link.edit.expression)}` : ''}`]), pages: [...new Set(turn.links.filter(link => !link.includes('#')))] };
+      : [`${link.op} ${link.ruleId}${link.op === 'EDIT' && link.edit?.expression ? ` when ${expressionLine(link.edit.expression)}` : ''}`]).concat(turn.links.filter(link => link.startsWith('/app#')).map(link => { const ask = readAllocationLink(link.slice('/app'.length)); return ask ? `OPEN ${allocationAskLine(ask)}` : 'UNREADABLE'; })), pages: [...new Set(turn.links.filter(link => !link.includes('#')))] };
 }
 export async function playTelegram({ scenario, wording, index = 0, heldOut = false, model, onTurn, toolkit = null, unscripted }: Common): Promise<readonly TurnReport[]> {
   const reports: TurnReport[] = [], telemetry: CopilotTelemetry[] = [], provider = recorded(model), chat = openTelegramChat({ telemetry: record => { telemetry.push(record); }, provider, toolkit, guardians: guardiansOf(scenario.world), language: wording.language === 'PT' ? 'PT' : 'EN' }), typedNames = new RegExp(['\\bAna\\b|\\bMariana\\b|\\bCarla\\b', ...scenario.says ? [scenario.says.source] : []].join('|'));

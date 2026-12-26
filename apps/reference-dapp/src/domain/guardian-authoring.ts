@@ -417,6 +417,7 @@ function preparedOf(words: Words, type: GuardianType, where: GuardianWhere): Pre
       if (!reachable || second || !known) questions.push(question('TARGET', number ? [number] : anchor, { ...number ? { amount: number.n } : {}, ...elsewhere(where) ? { metric: 'LTV' as const } : {} }));
       return done(reachable ? { kind, target: { metric, value } } : null);
     }
+    case 'ALLOCATE': return done({ kind, slippageBps: slippage() });
     case 'REBALANCE': {
       const value = number?.n.value ?? null, width = value !== null && number!.n.unit === 'PERCENT' && has(words, 'EACHSIDE') && compareDecimals(value, '0') === 1 && compareDecimals(value, '90') !== 1 && (value.split('.')[1]?.length ?? 0) <= 2;
       // "A 10% range": ten on each side of the price, or ten in all.
@@ -672,6 +673,8 @@ export function guardianEdited(current: GuardianSettled, said: GuardianSaid, typ
   if (change?.window) windows = !part ? [change.window] : timed.length ? windows.map(node => node === timed[0] ? { ...node, ...part } as Node : node) : [...windows, change.window];
   const root = numbered(group('AND', [core, ...windows])!), shortest = shortestHold(root);
   // Only another time asks for another interval: a new number leaves how often it is checked as it was.
+  // One that watches an allocation looks on its own days: an interval would change nothing.
+  if (current.type === 'ALLOCATION' && change?.checkEveryMinutes) return refuse('TIME', { metric: 'ALLOCATION_DRIFT' });
   every = change?.checkEveryMinutes ?? said.expression?.checkEveryMinutes ?? (change?.minutes && every > shortest / 2 ? Math.min(every, intervalOf(current.type, root)) : every);
   const read = readGuardianExpression({ version: 1, root, checkEveryMinutes: every }, current.type);
   if (!read.ok) return read.code === 'CONDITION_THRESHOLD_INVALID' ? refuse('VALUE', leaves.length === 1 ? { metric: leaves[0]!.metric } : {}) : refuse(read.code === 'CONDITION_TOO_COMPLEX' ? 'TOO_MANY' : 'TIME');

@@ -12,7 +12,7 @@ import type { OccurrenceRecord, RuleRecord } from './store.ts';
 import { isPercentCondition } from './trigger.ts';
 import { evidenceOf, conditionReport, expressionText, leavesOf, networkName, parseExpression, say } from './expression.ts';
 import { depositText, formatWhen, observedLines, swapAssetLabel, tokenLabel, usd as explainUsd } from './explain.ts';
-import { guardianMetricText, guardianPredicateText, guardianText, guardianTypeText, guardianValueText, parseGuardian, type Guardian, type GuardianRecipe, type GuardianSubject,
+import { allocationWords, guardianMetricText, guardianPredicateText, guardianText, guardianTypeText, guardianValueText, parseGuardian, type Guardian, type GuardianRecipe, type GuardianSubject,
   type GuardianTargetView } from './guardian.ts';
 import { guardianReport } from './guardian-evaluator.ts';
 import { translate } from '../i18n/translate.ts';
@@ -128,13 +128,14 @@ export const GUARDIAN_NOTICE_MAX = 1_500;
 const NOTICE_TARGETS = 5, NOTICE_CONDITION = 400;
 /** What a recipe does, after "You can prepare a workflow to" (catalog keys, `i18n/pt-guardian-notify.ts`). */
 const RECIPE_WORDS: Readonly<Record<GuardianRecipe['kind'], string>> = { REPAY: 'repay part of the debt', ADD_COLLATERAL: 'add collateral', WITHDRAW: 'withdraw the deposit', COLLECT: 'collect the fees',
-  EXIT: 'close the position', MIGRATE: 'move the deposit to another market', REBALANCE: 'rebalance the position', CONVERT: 'convert the stablecoin', SUPPLY: 'supply the available balance' };
+  EXIT: 'close the position', MIGRATE: 'move the deposit to another market', REBALANCE: 'rebalance the position', CONVERT: 'convert the stablecoin', SUPPLY: 'supply the available balance', ALLOCATE: 'rebalance the portfolio' };
 /** What a chat turns into a link or a mention by itself. */
 const LURE = /[\p{L}\p{N}-]\.\p{L}{2,}|@/u;
 /** A token names itself, so its symbol can be a lure: one that is not plain, or that reads like a link, is never repeated in a message of FloFi's. */
 const plain = (text: string | null): text is string => text !== null && /^[\p{L}\p{N} $₮%.+/&()-]{1,40}$/u.test(text) && !LURE.test(text);
 /** "Aave V3 on Base", "WETH/USDC · Uniswap V3 on Base", "USDC on Base". */
-function targetText({ label, asset, protocol, network }: GuardianSubject, language: Language): string {
+function targetText({ label, asset, protocol, network }: GuardianSubject, language: Language, { scope }: Pick<Guardian, 'scope'>): string {
+  if (scope.kind === 'PORTFOLIO') return allocationWords(scope.target.map(item => item.token && !plain(item.token.symbol) ? { ...item, token: { ...item.token, symbol: null } } : item), language);
   const name = plain(label) ? label : asset ? tokenLabel({ mint: asset.slice(asset.indexOf(':') + 1), symbol: null }) : null;
   return `${[name, protocol === name ? null : protocol].filter(Boolean).join(' · ')} ${say(language, 'on', 'na')} ${networkName(network)}`;
 }
@@ -145,7 +146,7 @@ function observedText(guardian: Guardian, target: GuardianTargetView, language: 
     const reading = target.readings.find(r => r.id === p.id && r.metric === p.metric);
     if (!reading || reading.value === null) continue;
     const shown = (figure: string) => guardianValueText(p.metric, figure, symbol, language), was = reading.from ? ` (${say(language, 'was', 'era')} ${shown(reading.from)})` : '';
-    texts.push(p.metric === 'IN_RANGE' ? guardianPredicateText({ ...p, comparison: reading.value === '0' ? 'LT' : 'GTE' }, language) : `${guardianMetricText(p.metric, language)} ${shown(reading.value)}${was}`);
+    texts.push(p.metric === 'IN_RANGE' ? guardianPredicateText({ ...p, comparison: reading.value === '0' ? 'LT' : 'GTE' }, language) : `${guardianMetricText(p.metric, language)} ${shown(reading.value)}${was}${p.metric === 'ALLOCATION_DRIFT' && symbol ? ` (${symbol})` : ''}`);
   }
   return [...new Set(texts)].join(' · ');
 }
@@ -160,10 +161,10 @@ function guardianFull(language: Language, name: string, guardian: Guardian, targ
   const kind = guardianTypeText(guardian.type, language), title = name === kind || LURE.test(name) ? kind : `${kind} “${name}”`, condition = guardianCondition(guardian, targets, language, timezone);
   const rest = (shown: number) => shown < targets.length ? [translate(language, '+{0} in FloFi', String(targets.length - shown))] : [];
   if (next === null) {
-    const names = targets.slice(0, NOTICE_TARGETS).map(target => targetText(target, language));
+    const names = targets.slice(0, NOTICE_TARGETS).map(target => targetText(target, language, guardian));
     return message(title, [translate(language, 'The alert is over: {0}', [names.join(', '), ...rest(names.length)].join(' ')), translate(language, 'Your condition is no longer met: {0}', condition), ...where]);
   }
-  const lines = targets.map(target => `${targets.length > 1 ? '• ' : ''}${[targetText(target, language), observedText(guardian, target, language)].filter(Boolean).join(': ')}`);
+  const lines = targets.map(target => `${targets.length > 1 ? '• ' : ''}${[targetText(target, language, guardian), observedText(guardian, target, language)].filter(Boolean).join(': ')}`);
   const written = (shown: number) => message(title, [...lines.slice(0, shown), ...rest(shown), translate(language, 'Your condition is met: {0}', condition), ...where, next]);
   let shown = Math.min(targets.length, NOTICE_TARGETS);
   while (shown > 1 && written(shown).text.length > GUARDIAN_NOTICE_MAX) shown--;
@@ -182,7 +183,8 @@ export function guardianNotice(language: Language, rule: RuleRecord, occurrence:
   // Nothing is prepared for a position that was liquidated, so nothing is offered when the alert is about nothing else.
   const recipe = over || targets.length && targets.every(target => target.state === 'LIQUIDATED') ? null : guardian?.recipe ?? null, details = translate(language, 'Open FloFi to see the details.');
   const at = over ? occurrence.decidedAt ?? occurrence.updatedAt : report ? new Date(report.asOf) : occurrence.dueAt;
-  const where = [walletLine(rule, null, language === 'PT'), formatWhen(at.toISOString(), rule.timezone, language)];
+  const several = guardian?.scope.kind === 'PORTFOLIO' && guardian.scope.wallets.length > 1 ? guardian.scope.wallets.length : 0;
+  const where = [several ? say(language, `Wallets: ${several}`, `Carteiras: ${several}`) : walletLine(rule, null, language === 'PT'), formatWhen(at.toISOString(), rule.timezone, language)];
   const lines = over ? [translate(language, 'The alert is over. Your condition is no longer met.'), ...where]
     : [translate(language, 'Your condition is met.'), ...where, recipe ? translate(language, 'You can prepare a workflow in FloFi.') : details];
   const next = over ? null : recipe ? translate(language, 'You can prepare a workflow to {0}.', translate(language, RECIPE_WORDS[recipe.kind])) : details;

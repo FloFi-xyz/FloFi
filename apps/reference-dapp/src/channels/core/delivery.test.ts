@@ -143,6 +143,9 @@ describe('BUILD-FLOFI-POSITION-GUARDIAN-001: a message with its owner\'s figures
       expect(d.sent, name).toEqual([expected]);
     }
   });
+  it('figures of several wallets need every one of their grants', async () => {
+    for (const [marks, text] of [[['m1', 'm2'], granted.text], [['m1'], 'Your condition is met.'], [['m2'], 'Your condition is met.'], [[], 'Your condition is met.']] as const) { const d = queued({ ...reply, granted: { ...granted, also: ['m2'] } }); await d.run(async () => marks); expect(d.sent.map(message => message.text), marks.join()).toEqual([text]); }
+  });
   it('asks again at each attempt: a consent withdrawn while Telegram was not answering takes the figures with it', async () => {
     let live = true;
     const d = queued(reply, [{ ok: false, code: 'PROVIDER_UNAVAILABLE', failure: 'TRANSIENT', retryAfterMs: null }]), grants = async () => live ? ['m1'] : [];

@@ -6,14 +6,14 @@
 import { copilotToolkitOf } from '../platform/copilot-tools';
 import { combineExtraTools } from '../server/copilot-price-tool';
 import { copilotYieldTools } from '../server/copilot-yield-tools';
-import { backtestFixture } from '../test-utils/backtest-fixture';
+import { allocationFixture, backtestFixture } from '../test-utils/backtest-fixture';
 import { yieldFixture } from '../test-utils/yield-chat-fixture';
 import { expect, it } from 'vitest';
 import { scriptedProvider, type Round, type ToolCall } from './provider-double.test-harness';
 import { closedSuite } from './suite.test-harness';
 import { openTelegramChat } from './telegram-chat.test-harness';
 
-closedSuite('TELEGRAM', scenario => copilotToolkitOf('PUBLIC_MAINNET', { market: combineExtraTools(copilotYieldTools({ port: yieldFixture({ provider: scenario.world?.provider === true }), place: 'TELEGRAM', admit: async () => true }), backtestFixture('TELEGRAM')) }));
+closedSuite('TELEGRAM', scenario => copilotToolkitOf('PUBLIC_MAINNET', { market: combineExtraTools(copilotYieldTools({ port: yieldFixture({ provider: scenario.world?.provider === true }), place: 'TELEGRAM', admit: async () => true }), backtestFixture('TELEGRAM'), allocationFixture('TELEGRAM')) }));
 
 const telegram = (script: Round[]) => { const provider = scriptedProvider(() => script.shift() ?? { text: 'Done.' }); return { provider, chat: openTelegramChat({ provider: { id: 'ANTHROPIC', model: 'scripted', key: 'scripted', fetch: provider.fetch }, toolkit: copilotToolkitOf('PUBLIC_MAINNET', { market: combineExtraTools(copilotYieldTools({ port: yieldFixture(), place: 'TELEGRAM', admit: async () => true }), backtestFixture('TELEGRAM')) }) }) }; };
 const FIRST = { asset: 'ETH', amount: '100', spend: 'USDC', frequency: 'WEEKLY', weekday: 'MON', time: '09:00', days: 90 };

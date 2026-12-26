@@ -8,7 +8,7 @@
  * or asks. What a call does is show a list, a history or a card, and never the change itself.
  */
 import { COMPARISONS } from '../automations/expression';
-import { GUARDIAN_LIMITS, GUARDIAN_MODES, GUARDIAN_RECIPES, GUARDIAN_TYPES, guardianMetrics } from '../automations/guardian';
+import { GUARDIAN_LIMITS, GUARDIAN_MODES, GUARDIAN_RECIPES, GUARDIAN_TYPES, guardianMetrics, WATCHED_TYPES } from '../automations/guardian';
 import { MARKET_NETWORKS } from '../automations/trigger';
 import { GUARDIAN_CARDS_MAX } from '../domain/guardian-card';
 import { GUARDIAN_CALL_OPS, GUARDIAN_REFS, GUARDIAN_UNITS } from '../domain/guardian-spec';
@@ -42,7 +42,7 @@ export const GUARDIAN_TOOL: Readonly<Record<string, unknown>> = Object.freeze({ 
     op: one(GUARDIAN_CALL_OPS, 'LIST their Guardians. ATTENTION what needs them now. STATUS one Guardian. HISTORY past alerts and checks. CREATE new ones. EDIT one. PAUSE (also "stop telling me about ..."), RESUME, DELETE. PREPARE a workflow for a position now: `prepare` is its step; without `which` it is for a position of theirs and needs its goal. DISMISS close the card on screen.'),
     which: fields({ ref: one(GUARDIAN_REFS, 'SHOWN the one FloFi showed last ("it", "that one"). CARD the card on screen, new or being edited. PLACES numbers of the list shown last. MATCHING what `where` describes. ALL every one of those.'), places: wholes('PLACES, from 1; with CARD, which card.'),
       all: flag('SHOWN: all the ones shown.'), except: { type: 'object', description: 'The ones they set apart: the fields of where, or places.' } }, ['ref'], 'Which Guardians. Required for EDIT, PAUSE, RESUME and DELETE.'),
-    where: fields({ types: many(GUARDIAN_TYPES), networks: many(PORTFOLIO_NETWORKS), protocols: use('protocols'), assets: use('symbols'), state: one(['ACTIVE', 'PAUSED']) }, [], 'Only what they named.'),
+    where: fields({ types: many(WATCHED_TYPES, 'ALLOCATION: a portfolio target.'), networks: many(PORTFOLIO_NETWORKS), protocols: use('protocols'), assets: use('symbols'), state: one(['ACTIVE', 'PAUSED']) }, [], 'Only what they named.'),
     days: whole('HISTORY: the last so many days.'), alertsOnly: flag('HISTORY: only alerts.'),
     guardians: list(fields({ type: one(GUARDIAN_TYPES, 'LENDING loans and liquidation. LIQUIDITY pools and ranges. STABLECOIN pegs. YIELD rates of deposits. IDLE unused balances. REWARDS fees to collect.'), wallets: one(['ALL'], 'They said all their wallets, or all they have.'),
       networks: many(MARKET_NETWORKS), protocols: use('protocols'), assets: use('symbols'), mode: one(GUARDIAN_MODES, 'MONITOR only records. NOTIFY alerts (default). PREPARE alerts and offers a workflow: send prepare.'),

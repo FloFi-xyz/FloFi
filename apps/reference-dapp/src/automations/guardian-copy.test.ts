@@ -27,7 +27,8 @@ const clear = (item: GuardianTargetView): GuardianTargetView => ({ ...item, trut
 const after = (value: RuleRecord, targets: readonly GuardianTargetView[]): RuleRecord => ({ ...value, lastObservation: encodeGuardianReport({ asOf: AT, scan: 'COMPLETE', code: null, untracked: 0, targets }) });
 const position = { positionId: 'p2', label: 'WETH/USDC', protocol: 'Uniswap V3' }, asset = { positionId: null, protocol: null, label: 'USDC', symbol: 'USDC', asset: `base:${USDC}` };
 /** Each type as its preset watches it, and one target that meets it. */
-const CASES: Readonly<Record<GuardianType, { readonly target: GuardianTargetView; readonly en: readonly [string, string]; readonly pt: readonly [string, string] }>> = {
+type Authored = (typeof GUARDIAN_TYPES)[number];
+const CASES: Readonly<Record<Authored, { readonly target: GuardianTargetView; readonly en: readonly [string, string]; readonly pt: readonly [string, string] }>> = {
   LENDING: { target: target({}, { metric: 'LIQUIDATION_DISTANCE', value: '12.3456' }),
     en: ['Aave V3 on Base: distance to liquidation 12.34%', 'distance to liquidation is below 20%'], pt: ['Aave V3 na Base: distância até a liquidação 12,34%', 'distância até a liquidação está abaixo de 20%'] },
   LIQUIDITY: { target: target(position, { metric: 'IN_RANGE', value: '0' }),
@@ -43,7 +44,7 @@ const CASES: Readonly<Record<GuardianType, { readonly target: GuardianTargetView
   REWARDS: { target: target(position, { metric: 'FEES_USD', value: '24.1' }),
     en: ['WETH/USDC · Uniswap V3 on Base: fees to collect $24.10', 'fees to collect is above $20'], pt: ['WETH/USDC · Uniswap V3 na Base: taxas a coletar $24,10', 'taxas a coletar está acima de $20'] },
 };
-const KIND: Readonly<Record<GuardianType, readonly [string, string]>> = { LENDING: ['Loan Guardian', 'Guardian de empréstimo'], LIQUIDITY: ['Pool Guardian', 'Guardian de liquidez'], STABLECOIN: ['Stablecoin Guardian', 'Guardian de stablecoin'],
+const KIND: Readonly<Record<Authored, readonly [string, string]>> = { LENDING: ['Loan Guardian', 'Guardian de empréstimo'], LIQUIDITY: ['Pool Guardian', 'Guardian de liquidez'], STABLECOIN: ['Stablecoin Guardian', 'Guardian de stablecoin'],
   YIELD: ['Yield Guardian', 'Guardian de rendimento'], IDLE: ['Idle balance Guardian', 'Guardian de saldo parado'], REWARDS: ['Rewards Guardian', 'Guardian de recompensas'] };
 /** On the rule's own clock, not the server's: 14:30 in São Paulo. */
 const ZONE = 'America/Sao_Paulo', WHEN = { EN: formatWhen(AT, ZONE, 'EN'), PT: formatWhen(AT, ZONE, 'PT') };
@@ -65,7 +66,7 @@ describe('a Guardian\'s alert', () => {
     }
   });
   it('PREPARE says that a workflow can be prepared, and its button opens the alert', () => {
-    const recipes: readonly (readonly [GuardianType, Guardian['recipe'], string, string])[] = [
+    const recipes: readonly (readonly [Authored, Guardian['recipe'], string, string])[] = [
       ['LENDING', { kind: 'REPAY', target: { metric: 'LTV', value: '50' } }, 'repay part of the debt', 'pagar parte da dívida'], ['LENDING', { kind: 'ADD_COLLATERAL', target: { metric: 'LTV', value: '50' } }, 'add collateral', 'adicionar garantia'],
       ['LENDING', { kind: 'WITHDRAW' }, 'withdraw the deposit', 'sacar o depósito'], ['LIQUIDITY', { kind: 'REBALANCE', range: { kind: 'KEEP_WIDTH' }, slippageBps: 50 }, 'rebalance the position', 'rebalancear a posição'],
       ['LIQUIDITY', { kind: 'EXIT' }, 'close the position', 'encerrar a posição'], ['REWARDS', { kind: 'COLLECT' }, 'collect the fees', 'coletar as taxas'], ['STABLECOIN', { kind: 'CONVERT', to: { base: 'base:native' }, slippageBps: 50 }, 'convert the stablecoin', 'converter a stablecoin'],
@@ -109,6 +110,26 @@ describe('a Guardian\'s alert', () => {
   });
 });
 
+describe('an alert of an allocation', () => {
+  const wallets = [{ namespace: 'eip155' as const, address: OWNER.address }, { namespace: 'solana' as const, address: 'So1Vay1111111111111111111111111111111111112' }];
+  const watched = (over: Partial<Guardian> = {}, of = wallets) => rule(guardian('ALLOCATION', { mode: 'PREPARE', recipe: { kind: 'ALLOCATE', slippageBps: 50 }, schedule: { frequency: 'MONTHLY', weekday: null, time: '09:00', monthDays: [1] },
+    scope: { kind: 'PORTFOLIO', wallets: of, target: [{ coin: 'BTC', bps: 3_333 }, { coin: 'ETH', bps: 6_667 }], only: false }, ...over }), 'Allocation Guardian');
+  const seen = target({ key: 'portfolio', label: '33.33% BTC, 66.67% ETH', network: 'portfolio', protocol: null, positionId: null, symbol: 'BTC' }, { metric: 'ALLOCATION_DRIFT', value: '7.25' });
+  it('says the target, the asset farthest from it and the difference where every wallet is granted, and none of it elsewhere', () => {
+    const o = occurrence([seen]), en = guardianNotice('EN', watched(), o), pt = guardianNotice('PT', watched(), o);
+    expect(en.full!.text.split('\n')).toEqual(['Allocation Guardian', '33.33% BTC, 66.67% ETH: largest difference from the target 7.25 percentage points (BTC)', 'Your condition is met: largest difference from the target is above 5 percentage points', 'Wallets: 2', WHEN.EN,
+      'You can prepare a workflow to rebalance the portfolio.']);
+    expect(pt.full!.text.split('\n').slice(1, 4)).toEqual(['33,33% BTC, 66,67% ETH: maior diferença do alvo 7,25 pontos percentuais (BTC)', 'A sua condição foi atingida: maior diferença do alvo está acima de 5 pontos percentuais', 'Carteiras: 2']);
+    expect(pt.full!.text.split('\n').at(-1)).toBe('Você pode preparar um fluxo para rebalancear a carteira.');
+    expect(en).toMatchObject({ prepares: true, text: ['Allocation Guardian', 'Your condition is met.', 'Wallets: 2', WHEN.EN, 'You can prepare a workflow in FloFi.'].join('\n') });
+    expect(guardianNotice('EN', watched({}, wallets.slice(0, 1)), o).text).toContain('\nWallet: EVM 0xa1a1…a1a1\n');
+  });
+  it('never repeats a token\'s own name when it reads like a link', () => {
+    const token = { network: 'base' as const, mint: '0x' + 'c3'.repeat(20), symbol: 'claim.xyz', decimals: 18 }, o = occurrence([{ ...seen, symbol: 'claim.xyz' }]);
+    const { full } = guardianNotice('EN', watched({ scope: { kind: 'PORTFOLIO', wallets, target: [{ token, bps: 4_000 }, { coin: 'ETH', bps: 6_000 }], only: false } }), o);
+    expect(full!.text).toContain('40% 0xc3…c3c3, 60% ETH: '); expect(full!.text).not.toContain('claim');
+  });
+});
 describe('an alert two loans shared', () => {
   it('is over for the ones the check that ended it found clear, and for no other', () => {
     const value = rule(guardian('LENDING')), two = [target({}, { metric: 'LIQUIDATION_DISTANCE', value: '12' }), target({ network: 'ethereum' }, { metric: 'LIQUIDATION_DISTANCE', value: '9' })], o = occurrence(two, { decidedAt: new Date(AT) });

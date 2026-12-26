@@ -28,7 +28,7 @@ export const closeDate = (day: number): string => new Date(day * DAY_MS).toISOSt
 
 const startOf = ({ start, schedule }: Scenario): number => localToInstant(dateOf(start)!, 0, 0, schedule.timezone);
 /** When the period ends, or now while it has not. */
-export const endsAt = ({ end, schedule }: Scenario, now: number): number => Math.min(Date.parse(endOfDay(end, schedule.timezone)), now);
+export const endsAt = ({ end, schedule }: { readonly end: string; readonly schedule: { readonly timezone: string } }, now: number): number => Math.min(Date.parse(endOfDay(end, schedule.timezone)), now);
 /** Every purchase of the period, by the calendar an automation with this schedule runs on. */
 export function occurrencesOf(scenario: Scenario, now: number): readonly Slot[] {
   const schedule = onListedZone(scenario.schedule), slots: Slot[] = [], date = (slot: Slot) => slot.key.slice(0, 10);

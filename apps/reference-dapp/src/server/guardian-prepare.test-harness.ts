@@ -18,7 +18,7 @@ import { createCatalogSwapNode, readConcentratedLiquidity, type SemanticWorkflow
 import { aaveReserveConfig, createAaveMarketFixture, type AaveFixturePosition, type AaveFixtureReserve } from '../../../../packages/reference-compiler/test/aave-market-fixture';
 import { createUniswapLiquidityChain, UNI_MOCK_CODE_PINS, UNI_OWNER } from '../../e2e/uniswap-liquidity-harness';
 import { FLOWS, type FlowName } from '../../backend/flows';
-import type { GuardianRecipe, MarketChoice } from '../automations/guardian';
+import type { AllocationSwap, GuardianRecipe, MarketChoice } from '../automations/guardian';
 import { registerNetworkCatalog } from '../domain/asset-catalogs';
 import type { Command } from '../domain/commands';
 import type { PositionScan, PositionWallet } from '../domain/defi-positions';
@@ -111,10 +111,10 @@ export function portfolioOf(owner: PositionWallet, networks: Readonly<Record<str
 const unvalued = <T,>(asset: T) => ({ ...asset, valuation: null });
 
 export type World = { readonly owner: PositionWallet; readonly target: GuardianPrepareTarget; readonly now: () => Date; readonly seams: GuardianPrepareSeams };
-export type Change = { readonly target?: Partial<GuardianPrepareTarget>; readonly market?: string; readonly markets?: readonly MarketChoice[]; readonly seams?: GuardianPrepareSeams; readonly owner?: PositionWallet };
+export type Change = { readonly target?: Partial<GuardianPrepareTarget>; readonly market?: string; readonly markets?: readonly MarketChoice[]; readonly swaps?: readonly AllocationSwap[]; readonly seams?: GuardianPrepareSeams; readonly owner?: PositionWallet };
 /** Asks for a recipe as the service does. */
-export function prepare(world: World, recipe: GuardianRecipe, { target, market, markets, seams, owner = world.owner }: Change = {}): Promise<GuardianPrepareResult> {
-  return prepareGuardianWorkflow({ owner, recipe, target: { ...world.target, ...target }, now: world.now(), env: {}, ...market ? { market } : {}, ...markets ? { markets } : {} }, { ...world.seams, ...seams });
+export function prepare(world: World, recipe: GuardianRecipe, { target, market, markets, swaps, seams, owner = world.owner }: Change = {}): Promise<GuardianPrepareResult> {
+  return prepareGuardianWorkflow({ owner, recipe, target: { ...world.target, ...target }, now: world.now(), env: {}, ...market ? { market } : {}, ...markets ? { markets } : {}, ...swaps ? { swaps } : {} }, { ...world.seams, ...seams });
 }
 /** What an owner's empty Canvas holds after the command: the editor's own reducer, which also refuses what it would not take. */
 export function onCanvas(command: Command): SemanticWorkflow {
@@ -368,11 +368,11 @@ export function solanaLendingWorld({ kamino: obligations = [], earn = {}, vault,
 // ── What a prepared command does ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 type Limit = { readonly kind: string; readonly quantity: { readonly amount: string; readonly asset: { readonly address: string } } };
 export type DrawnStep = { readonly action: string; readonly chain: string; readonly protocols: readonly string[]; readonly pool: ReturnType<typeof readConcentratedLiquidity> | null;
-  /** The most it takes of each token, by address. */ readonly takes: Readonly<Record<string, bigint>> };
+  /** The most it takes of each token, by address; the coin of an EVM network has none. */ readonly takes: Readonly<Record<string, bigint>> };
 function drawnStep(node: SemanticWorkflow['nodes'][number]): DrawnStep {
   const limits = (node.userConstraints as unknown as readonly Limit[]).filter(item => item.kind === 'MAXIMUM_INPUT');
   return { action: node.actionType, chain: node.chainId, protocols: node.adapterConstraints.protocols, pool: node.actionType === 'asset.liquidity.concentrated' ? readConcentratedLiquidity(node as never) : null,
-    takes: Object.fromEntries(limits.map(({ quantity: { amount, asset } }) => [asset.address, BigInt(amount)])) };
+    takes: Object.fromEntries(limits.map(({ quantity: { amount, asset } }) => [asset.address ?? 'native', BigInt(amount)])) };
 }
 /** The financial steps an empty Canvas holds after the command, read from its own nodes, and which step each one is paid by. */
 export function drawnSteps(command: Command): { readonly steps: readonly DrawnStep[]; readonly paidBy: readonly (readonly [step: number, by: number])[] } {

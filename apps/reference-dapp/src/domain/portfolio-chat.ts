@@ -139,7 +139,7 @@ export const title = (text: string): Piece => ({ rich: `### ${escaped(text)}`, p
 export const paragraph = (text: string): Piece => ({ rich: escaped(text), plain: text });
 export const lines = (items: readonly string[]): Piece[] => items.length ? [{ rich: items.map(item => `- ${escaped(item)}`).join('\n'), plain: items.map(item => `· ${item}`).join('\n') }] : [];
 /** `spoken`: a row as a line of its own, where the cells alone would not say what each one is. */
-const table = (header: readonly string[], align: readonly ('l' | 'r')[], rows: readonly (readonly string[])[], spoken?: readonly string[]): Piece[] => rows.length ? [{
+export const table = (header: readonly string[], align: readonly ('l' | 'r')[], rows: readonly (readonly string[])[], spoken?: readonly string[]): Piece[] => rows.length ? [{
   rich: [`| ${header.map(escaped).join(' | ')} |`, `|${align.map(side => side === 'r' ? '--:' : ':--').join('|')}|`, ...rows.map(row => `| ${row.map(escaped).join(' | ')} |`)].join('\n'),
   plain: (spoken ?? rows.map(row => row.filter(cell => cell !== '' && cell !== '—').join(' · '))).join('\n') }] : [];
 /** USD to the cent, from the snapshot's exact text. */

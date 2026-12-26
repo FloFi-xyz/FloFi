@@ -32,6 +32,7 @@ and focus states. Ignore historical boards, screenshots and rollback snapshots.
 | Services | Vercel serves Next.js. The embedded backend or separate Railway API handles requests. Railway worker handles durable jobs. See `backend/`, [cloud runtime](../../packages/cloud-runtime) and [cloud runbook](../deploy/CLOUD.md) for Neon PostgreSQL, migrations and environment separation. Never edit applied migrations. |
 | Portfolio, yields and conditions | One snapshot for every surface, yield markets and nested conditions: [DEFI-INTELLIGENCE.md](DEFI-INTELLIGENCE.md) |
 | Backtests | A recurring purchase on past prices, compared and changed in the chat, then proposed as it was tested. Start at `src/server/copilot-backtest-tool.ts` and `src/domain/backtest.ts`: [build record](../builds/BUILD-FLOFI-STRATEGY-INTELLIGENCE-001.md) |
+| Target allocations | A portfolio against the owner's percentages: compared, tested on past prices, rebalanced with swaps and watched. Start at `src/domain/portfolio-allocation.ts` and `src/server/copilot-allocation-tool.ts`: [build record](../builds/BUILD-FLOFI-STRATEGY-INTELLIGENCE-002.md) |
 | Position Guardians | Loans, pools, stablecoins, yields, idle balances and fees watched one by one, and prepared workflows: [POSITION-GUARDIAN.md](POSITION-GUARDIAN.md) |
 | Delivery | [CircleCI](CI.md) certifies PR heads and actual main commits independently. GitHub Actions syncs certified main to staging. Deployment, staging sync and the [V2 rollback](../deploy/RELEASE-V2-OFFICIAL.md) are separate from implementation authority. |
 

@@ -7,7 +7,7 @@ export const portugueseGuardianView: Readonly<Record<string, string>> = Object.f
   'FloFi could not read this in the last checks. It keeps trying.': 'O FloFi não conseguiu ler isto nas últimas verificações. Ele continua tentando.',
   'This wallet left your account, so FloFi stopped watching it.': 'Esta carteira saiu da sua conta, então o FloFi parou de acompanhá-la.',
   // Figures and times
-  'no debt': 'sem dívida', 'full range': 'faixa inteira', 'just now': 'agora', '{0} min ago': 'há {0} min', '1 day ago': 'há 1 dia', 'in a moment': 'em instantes', 'in {0} min': 'em {0} min', 'in {0} h': 'em {0} h', 'Not checked yet': 'Ainda não verificado',
+  'no debt': 'sem dívida', 'full range': 'faixa inteira', 'just now': 'agora', '{0} min ago': 'há {0} min', '1 day ago': 'há 1 dia', 'in a moment': 'em instantes', 'in {0} min': 'em {0} min', 'in {0} h': 'em {0} h', 'in {0} days': 'em {0} dias', 'Not checked yet': 'Ainda não verificado',
   // What is missing
   'The list of your wallets could not be read.': 'A lista das suas carteiras não pôde ser lida.', 'Wallet {0} could not be read.': 'A carteira {0} não pôde ser lida.', '{0} wallets could not be read.': '{0} carteiras não puderam ser lidas.',
   '1 more wallet is not shown.': 'Mais 1 carteira não aparece aqui.', '{0} more wallets are not shown.': 'Mais {0} carteiras não aparecem aqui.',

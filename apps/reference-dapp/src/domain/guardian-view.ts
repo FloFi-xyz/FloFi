@@ -12,8 +12,9 @@
  */
 import type { GuardianAutomationInput } from '../automations/definition.ts';
 import { ERROR_TEXT, OUTCOME_LABEL, readingProblem } from '../automations/explain.ts';
+import { GUARDIAN_WALLETS_NOT_PROVEN } from '../automations/portfolio-shown.ts';
 import { networkName, say } from '../automations/expression.ts';
-import { GUARDIAN_LIMITS, GUARDIAN_TARGET, guardianMetricText, guardianScopeText, guardianTypeText, guardianValueText, targetMark, type GuardianAttention, type GuardianDraft,
+import { GUARDIAN_LIMITS, GUARDIAN_TARGET, guardianMetricText, guardianScopeText, guardianTypeText, guardianValueText, PORTFOLIO_TARGET, targetMark, type GuardianAttention, type GuardianDraft,
   type GuardianReadingView, type GuardianScope, type GuardianTargetState, type GuardianTargetView, type GuardianType, type GuardianView } from '../automations/guardian.ts';
 import { NO_LIMITS } from '../automations/limits.ts';
 import type { GuardianChangeView, GuardianRuleRef, GuardiansView, HistoryEntryView, OccurrenceView, RuleView } from '../automations/views.ts';
@@ -116,8 +117,8 @@ const TAKES: Readonly<Record<GuardianChange, (rule: GuardianRule) => boolean>> =
   DELETE: () => true, PAUSE: rule => rule.state === 'ACTIVE',
   // A wallet that is back in the account is not REVOKED in the view any more. While it is, the server refuses to go on.
   RESUME: rule => rule.state === 'PAUSED' && rule.guardian?.attention !== 'REVOKED',
-  // One a newer FloFi saved is not overwritten with what this one understands of it, and a database without in-place edits has none.
-  EDIT: rule => (rule.state === 'ACTIVE' || rule.state === 'PAUSED') && Boolean(rule.guardian) && rule.telegramEnabled !== undefined };
+  // One a newer FloFi saved is not overwritten with what this one understands of it, nor one whose other wallets are not shown here, and a database without in-place edits has none.
+  EDIT: rule => (rule.state === 'ACTIVE' || rule.state === 'PAUSED') && Boolean(rule.guardian) && !rule.guardian!.hidden && rule.telegramEnabled !== undefined };
 /** The rules of a Guardian that can take a change, each with the version its owner saw. None: the change is not offered. */
 export const guardianRefs = (entry: Pick<GuardianEntry, 'rules'>, change: GuardianChange): readonly GuardianRuleRef[] =>
   entry.rules.filter(TAKES[change]).map(({ owner, ruleId, version }) => ({ namespace: owner.namespace, address: owner.address, ruleId, version }));
@@ -125,13 +126,13 @@ export const guardianRefs = (entry: Pick<GuardianEntry, 'rules'>, change: Guardi
 export function guardianSettings({ rules }: Pick<GuardianEntry, 'rules'>): GuardianSettings | null {
   const rule = rules.find(item => item.guardian), guardian = rule?.guardian;
   if (!rule || !guardian) return null;
-  const { type, mode, expression, cooldownMinutes, recovery, recipe } = guardian;
-  return { name: rule.name, type, mode, scope: wholeScope(rules, guardian), expression, cooldownMinutes, recovery, recipe, timezone: rule.timezone, telegram: rule.telegramEnabled !== false };
+  const { type, mode, expression, cooldownMinutes, recovery, recipe, schedule } = guardian;
+  return { name: rule.name, type, mode, scope: wholeScope(rules, guardian), expression, cooldownMinutes, recovery, recipe, ...schedule ? { schedule } : {}, timezone: rule.timezone, telegram: rule.telegramEnabled !== false };
 }
 /** The automation a Guardian is: a condition trigger without an action, whose limits are the Guardian's own. The service adds the account and keeps `id` as given, so several wallets share it. */
 export function guardianAutomation(settings: Omit<GuardianSettings, 'telegram'>, id: string, expiresAt: string | null = null): GuardianAutomationInput {
-  const { name, timezone, type, mode, scope, expression, cooldownMinutes, recovery, recipe } = settings;
-  return { version: 1, kind: 'PRICE_TRIGGER', name, timezone, guardian: { id, type, mode, scope, expression, cooldownMinutes, recovery, recipe }, action: null, limits: NO_LIMITS, expiresAt };
+  const { name, timezone, type, mode, scope, expression, cooldownMinutes, recovery, recipe, schedule } = settings;
+  return { version: 1, kind: 'PRICE_TRIGGER', name, timezone, guardian: { id, type, mode, scope, expression, cooldownMinutes, recovery, recipe, ...schedule ? { schedule } : {} }, action: null, limits: NO_LIMITS, expiresAt };
 }
 
 // ── One scope over several wallets ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -139,7 +140,7 @@ type PositionKind = 'LENDING' | 'LIQUIDITY';
 /** The protocols whose positions FloFi reads, by the kind of wallet they live in and what they hold. */
 const PROTOCOLS: Readonly<Record<GuardianWallet['namespace'], Readonly<Record<PositionKind, readonly PositionProtocol[]>>>> = {
   eip155: { LENDING: ['Aave V3'], LIQUIDITY: ['Uniswap V3'] }, solana: { LENDING: ['Kamino Lend', 'Jupiter Lend'], LIQUIDITY: ['Orca Whirlpools', 'Raydium CLMM'] } };
-const KIND: Readonly<Record<GuardianType, PositionKind | null>> = { LENDING: 'LENDING', YIELD: 'LENDING', LIQUIDITY: 'LIQUIDITY', REWARDS: 'LIQUIDITY', STABLECOIN: null, IDLE: null };
+const KIND: Readonly<Record<GuardianType, PositionKind | null>> = { LENDING: 'LENDING', YIELD: 'LENDING', LIQUIDITY: 'LIQUIDITY', REWARDS: 'LIQUIDITY', STABLECOIN: null, IDLE: null, ALLOCATION: null };
 const LISTS = ['networks', 'protocols', 'assets'] as const;
 const protocolsIn = (namespace: GuardianWallet['namespace']): readonly string[] => Object.values(PROTOCOLS[namespace]).flat();
 /**
@@ -148,6 +149,8 @@ const protocolsIn = (namespace: GuardianWallet['namespace']): readonly string[] 
  * whose every name is left out is that refusal, never an empty one.
  */
 export function scopeIn(scope: GuardianScope, { namespace }: Pick<GuardianWallet, 'namespace'>): GuardianScope | null {
+  // A portfolio is watched whole, from one of its wallets.
+  if (scope.kind === 'PORTFOLIO') return scope;
   const lives = (network: string) => (walletNetworks(namespace) as readonly string[]).includes(network), foreign = protocolsIn(namespace === 'solana' ? 'eip155' : 'solana');
   if (scope.kind === 'POSITION') return lives(scope.network) ? scope : null;
   const own = { networks: scope.networks.filter(lives), protocols: scope.protocols.filter(protocol => !foreign.includes(protocol)), assets: scope.assets.filter(key => lives(key.slice(0, key.indexOf(':')))) };
@@ -164,7 +167,7 @@ export function guardianAutomationIn(wallet: Pick<GuardianWallet, 'namespace'>, 
  */
 function wholeScope(rules: readonly GuardianRule[], { type, scope: own }: Pick<GuardianView, 'type' | 'scope'>): GuardianScope {
   const parts = rules.flatMap(({ owner, guardian }) => guardian?.scope.kind === 'WALLET' ? [{ owner, scope: guardian.scope }] : []), kind = KIND[type];
-  if (own.kind === 'POSITION') return own;
+  if (own.kind !== 'WALLET') return own;
   const all = (list: (typeof LISTS)[number], every: (namespace: GuardianWallet['namespace']) => readonly string[]) =>
     [...new Set(parts.flatMap(({ owner, scope }) => scope[list].length || parts.every(part => !part.scope[list].length) ? scope[list] : every(owner.namespace)))].sort();
   return { kind: 'WALLET', networks: all('networks', walletNetworks), protocols: all('protocols', namespace => kind ? PROTOCOLS[namespace][kind] : []), assets: all('assets', () => []) };
@@ -199,10 +202,14 @@ export function missingText(view: Pick<GuardiansView, 'unread' | 'omittedWallets
 }
 /** Why the latest figures of one Guardian may not be all of them, or null. */
 export function partialText(entry: Pick<GuardianEntry, 'partial' | 'gaps' | 'untracked'>, language: Language): string | null {
-  const parts = [entry.partial ? translate(language, 'Part of what it watches could not be read in the last check.') : null, ...new Set(entry.gaps.map(code => `${codeText(code, language)}.`)),
+  const apart = entry.gaps.includes(GUARDIAN_WALLETS_NOT_PROVEN), parts = [entry.partial && !apart ? translate(language, 'Part of what it watches could not be read in the last check.') : null, ...new Set(entry.gaps.map(code => `${codeText(code, language)}.`)),
     entry.untracked ? translate(language, 'Not followed here: {0}. A Guardian follows a limited number in each wallet, and a pool position only when its value is known.', entry.untracked) : null];
   return parts.filter(Boolean).join(' ') || null;
 }
+
+/** The Guardians of a list that found nothing this caller may see, each with why: nobody can say of them that all is quiet. */
+export const hiddenText = (entries: readonly Pick<GuardianEntry, 'name' | 'guardian'>[], language: Language, name: (text: string) => string = text => text): string | null =>
+  entries.flatMap(entry => entry.guardian?.hidden ? [`${name(entry.name)}: ${codeText(GUARDIAN_WALLETS_NOT_PROVEN, language)}.`] : []).join('\n') || null;
 
 // ── Positions of the Portfolio ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 /**
@@ -230,6 +237,7 @@ const isAt = (place: Place, position: GuardedPosition, network: string): boolean
  */
 function covers({ type, scope, report }: GuardianView, position: GuardedPosition, network: string): boolean {
   if (scope.kind === 'POSITION') return isAt(scope, position, network);
+  if (scope.kind === 'PORTFOLIO') return false;
   const named = (list: readonly string[], name: string | null | undefined) => !list.length || Boolean(name) && list.includes(name!);
   return KIND[type] === position.kind && (!report || report.scan !== 'COMPLETE' && !report.untracked)
     && named(scope.networks, network) && named(scope.protocols, position.protocol) && named(scope.assets, position.asset);
@@ -268,8 +276,8 @@ export function attentionText(entry: Pick<GuardianEntry, 'attention' | 'guardian
     case null: return null;
     case 'PREPARE': case 'ALERT': return entry.guardian ? `${capital(entry.guardian.text[language])}.` : null;
     case 'CLOSED': return translate(language, 'What this Guardian watched is no longer in the wallet.');
-    case 'UNREAD': return translate(language, 'FloFi could not read this in the last checks. It keeps trying.');
-    case 'REVOKED': return translate(language, 'This wallet left your account, so FloFi stopped watching it.');
+    case 'UNREAD': return translate(language, entry.guardian?.schedule ? 'FloFi could not read this in the last check. It tries again at the next one.' : 'FloFi could not read this in the last checks. It keeps trying.');
+    case 'REVOKED': return translate(language, entry.guardian?.scope.kind === 'PORTFOLIO' && (entry.guardian.hidden || entry.guardian.scope.wallets.length > 1) ? 'One of its wallets left your account, so FloFi stopped watching them.' : 'This wallet left your account, so FloFi stopped watching it.');
   }
 }
 /** The kind of a Guardian; one this FloFi cannot read is only a Guardian. */
@@ -278,7 +286,7 @@ export const alertsLabel = ({ alerts }: Pick<GuardianEntry, 'alerts'>, language:
   : alerts === 'TELEGRAM' ? translate(language, 'FloFi and Telegram') : translate(language, 'FloFi, and Telegram for some wallets');
 /** What a target is, without a figure: "WETH/USDC · Uniswap V3 · Base", "Aave V3 · Base", "USDC · Solana". A label that already names its protocol is not followed by it again. */
 export const targetLine = ({ label, protocol, network }: Pick<GuardianTargetView, 'label' | 'protocol' | 'network'>): string =>
-  [label, ...protocol && !label.includes(protocol) ? [protocol] : [], networkName(network)].join(' · ');
+  [label, ...protocol && !label.includes(protocol) ? [protocol] : [], ...network === PORTFOLIO_TARGET ? [] : [networkName(network)]].join(' · ');
 const TARGET_WORDS: Readonly<Record<Exclude<GuardianTargetState, 'OPEN' | 'UNREAD'>, Words>> = { CLOSED: ['Closed', 'Fechada'], LIQUIDATED: ['Liquidated', 'Liquidada'] };
 /** A comparison that was decided although its figure has no number: the position has no such limit. */
 const LIMITLESS: Readonly<Record<string, string>> = { POSITION_NO_DEBT: 'no debt', POSITION_FULL_RANGE: 'full range', NO_QUALIFYING_MARKET: 'no other market qualifies now' };
@@ -290,6 +298,8 @@ export function readingLine(reading: GuardianReadingView, symbol: string | null,
   const name = capital(guardianMetricText(reading.metric, language)), value = reading.value === null ? null : guardianValueText(reading.metric, reading.value, symbol, language);
   if (value === null) return reading.truth !== 'UNKNOWN' && reading.code !== null && LIMITLESS[reading.code] ? `${name}: ${translate(language, LIMITLESS[reading.code]!)}` : `${name} ${DASH}`;
   if (reading.metric === 'IN_RANGE') return capital(value);
+  // Of a portfolio, the asset that is farthest from its target.
+  if (reading.metric === 'ALLOCATION_DRIFT') return `${name} ${value}${symbol ? ` (${symbol})` : ''}`;
   return `${name} ${value}${reading.from && reading.from !== reading.value ? ` (${say(language, 'was', 'era')} ${guardianValueText(reading.metric, reading.from, symbol, language)})` : ''}`;
 }
 /** What the latest check read of a target, the comparisons that hold first; what became of it when it is not there any more. */
@@ -316,7 +326,7 @@ export function agoText(iso: string, now: number, language: Language): string {
 export function untilText(iso: string, now: number, language: Language): string {
   const minutes = Math.ceil((time(iso) - now) / 60_000);
   if (Number.isNaN(minutes)) return DASH;
-  return minutes <= 1 ? translate(language, 'in a moment') : minutes < 60 ? translate(language, 'in {0} min', minutes) : translate(language, 'in {0} h', Math.round(minutes / 60));
+  return minutes <= 1 ? translate(language, 'in a moment') : minutes < 60 ? translate(language, 'in {0} min', minutes) : minutes < 2_880 ? translate(language, 'in {0} h', Math.round(minutes / 60)) : translate(language, 'in {0} days', Math.round(minutes / 1_440));
 }
 /** "Checked 5 min ago · next in 10 min". */
 export function checkLine(entry: Pick<GuardianEntry, 'lastCheckAt' | 'nextCheckAt'>, now: number, language: Language): string {
@@ -328,6 +338,7 @@ export function checkLine(entry: Pick<GuardianEntry, 'lastCheckAt' | 'nextCheckA
 const WORK_NOT_READ = 'FloFi could not read what your open workflows need';
 /** Why a Guardian could not read something, beside the reasons every condition shares (`readingProblem`). */
 const UNREAD_TEXT: Readonly<Record<string, string>> = {
+  [GUARDIAN_WALLETS_NOT_PROVEN]: 'It also covers wallets that are not connected here, so nothing it found is shown',
   PORTFOLIO_BUSY: 'FloFi is reading many wallets now and will try again soon', POSITION_SCAN_BUSY: 'FloFi is reading many wallets now and will try again soon',
   POSITIONS_UNAVAILABLE: 'Your positions could not be read', PORTFOLIO_STALE: 'The last reading is too old', POSITION_LIQUIDATED: 'The position was liquidated', POSITION_EMPTY: 'The position is empty',
   POSITION_FULL_RANGE: 'The position covers the full range', POSITION_COLLATERAL_NOT_READ: 'FloFi could not read which deposits back the loan', POSITION_RANGE_NOT_READ: 'The price range could not be read',

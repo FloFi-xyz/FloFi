@@ -15,7 +15,8 @@
  */
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import { closed, durationText, inUnit, leavesOf, nativeAsset, networkName } from '../automations/expression.ts';
-import { GUARDIAN_MODES, GUARDIAN_TARGET, GUARDIAN_TYPES, GUARDIAN_VERSION, guardianMetricText, guardianPreset, guardianText, readGuardian, targetKey, targetMark, type GuardianDraft, type GuardianExpression, type GuardianMode,
+import { scheduleText } from '../automations/explain.ts';
+import { allocationWords, GUARDIAN_MODES, GUARDIAN_TARGET, GUARDIAN_TYPES, GUARDIAN_VERSION, guardianMetricText, guardianPreset, guardianText, readGuardian, targetKey, targetMark, type GuardianDraft, type GuardianExpression, type GuardianMode,
   type GuardianRecipe, type GuardianScope, type GuardianType } from '../automations/guardian.ts';
 import { MARKET_NETWORKS } from '../automations/trigger.ts';
 import type { Language } from '../i18n/language.ts';
@@ -29,6 +30,7 @@ import { PEGS } from './pegged-assets.ts';
 import { PORTFOLIO_PROTOCOLS } from './portfolio-intent.ts';
 import { CANONICAL_STABLECOINS } from './price-assets.ts';
 import { DEFAULT_SLIPPAGE_BPS } from './slippage-policy.ts';
+import { shortAddress } from './wallet-portfolio.ts';
 
 export type GuardianLinkScope = Extract<GuardianScope, { readonly kind: 'WALLET' }> | { readonly kind: 'POSITION'; /** `targetMark` of the position, or of one deposit of it. */ readonly mark: string };
 /** A Guardian to create. What is null was not said, or could not be written in a link, and the form asks for it. */
@@ -129,7 +131,7 @@ export function withLinkEdit(settings: GuardianSettings, edit: GuardianLinkEdit)
 /** What each mode and each recipe is called in the form (catalog keys, `i18n/pt-guardian-page.ts`). */
 export const GUARDIAN_MODE_LABELS: Readonly<Record<GuardianMode, string>> = { MONITOR: 'Only record', NOTIFY: 'Notify me', PREPARE: 'Prepare a workflow' };
 export const GUARDIAN_RECIPE_LABELS: Readonly<Record<GuardianRecipe['kind'], string>> = { REPAY: 'Repay the loan', ADD_COLLATERAL: 'Add collateral', WITHDRAW: 'Withdraw the deposit', REBALANCE: 'Rebalance the position', EXIT: 'Remove the liquidity', COLLECT: 'Collect the fees',
-  CONVERT: 'Convert the coin', MIGRATE: 'Move the deposit', SUPPLY: 'Supply the balance' };
+  CONVERT: 'Convert the coin', MIGRATE: 'Move the deposit', SUPPLY: 'Supply the balance', ALLOCATE: 'Rebalance the portfolio' };
 const NONE = '—';
 /** Which other markets a condition compares with, which its own sentence does not say. Null: it compares with none. `minTvl` null: no least size. */
 export function guardianMarkets(expression: GuardianExpression, language: Language): { readonly networks: string; readonly minTvl: string | null } | null {
@@ -148,15 +150,15 @@ export function recipeWords(recipe: GuardianRecipe | null, language: Language): 
   const said = [...more, ...'slippageBps' in recipe ? [['Max price difference', percent(String(recipe.slippageBps / 100))] as const] : []].map(([label, value]) => `${t(label)}: ${value}`);
   return `${t(GUARDIAN_RECIPE_LABELS[recipe.kind])}${said.length ? ` (${said.join(', ')})` : ''}`;
 }
-type Changeable = Pick<GuardianSettings, 'mode' | 'expression' | 'cooldownMinutes' | 'recovery' | 'recipe' | 'timezone'>;
+type Changeable = Pick<GuardianSettings, 'mode' | 'expression' | 'cooldownMinutes' | 'recovery' | 'recipe' | 'timezone' | 'schedule'> & Partial<Pick<GuardianSettings, 'scope'>>;
 export type GuardianChanged = { readonly label: string; readonly was: string; readonly now: string };
 /** Every setting an edit gives another value, each as it was and as it would be, in the order of the form. A link can change several, and its owner was perhaps told of one. */
 export function guardianChanges(was: Changeable, now: Changeable, language: Language): readonly GuardianChanged[] {
   const t = (key: string) => translate(language, key), wait = (minutes: number) => minutes ? durationText(minutes, language) : t('At once'), yes = (value: boolean) => t(value ? 'yes' : 'no');
-  const read = ({ mode, expression, cooldownMinutes, recovery, recipe, timezone }: Changeable): readonly string[] => { const markets = guardianMarkets(expression, language);
-    return [guardianText(expression, language, null, timezone).replace(/ {2,}/g, ' ').trim(), markets?.networks ?? NONE, markets?.minTvl ?? NONE, durationText(expression.checkEveryMinutes, language), t(GUARDIAN_MODE_LABELS[mode]), recipeWords(recipe, language), wait(cooldownMinutes), yes(recovery)]; };
+  const read = ({ mode, expression, cooldownMinutes, recovery, recipe, timezone, scope, schedule }: Changeable): readonly string[] => { const markets = guardianMarkets(expression, language), portfolio = scope?.kind === 'PORTFOLIO' ? scope : null;
+    return [portfolio ? allocationWords(portfolio.target, language) : NONE, portfolio?.only ? t('Only these assets') : NONE, portfolio ? portfolio.wallets.map(wallet => shortAddress(wallet.address)).join(', ') : NONE, schedule ? scheduleText({ schedule, timezone }, language) : NONE, portfolio ? leavesOf(expression.root).map(leaf => inUnit('POINTS', leaf.value, '', language)).join(', ') : guardianText(expression, language, null, timezone).replace(/ {2,}/g, ' ').trim(), markets?.networks ?? NONE, markets?.minTvl ?? NONE, durationText(expression.checkEveryMinutes, language), t(GUARDIAN_MODE_LABELS[mode]), recipeWords(recipe, language), wait(cooldownMinutes), yes(recovery)]; };
   const before = read(was), after = read(now);
-  return ['Condition', 'Markets', 'Minimum TVL (USD)', 'Check every', 'What it does', 'Workflow', 'Notify again after', 'Tell me when it is over'].flatMap((label, at) => before[at] === after[at] ? [] : [{ label: t(label), was: before[at]!, now: after[at]! }]);
+  return ['Target allocation', 'Compared with', 'Wallets', 'When', was.scope?.kind === 'PORTFOLIO' ? 'Difference accepted' : 'Condition', 'Markets', 'Minimum TVL (USD)', 'Check every', 'What it does', 'Workflow', 'Notify again after', 'Tell me when it is over'].flatMap((label, at) => before[at] === after[at] ? [] : [{ label: t(label), was: before[at]!, now: after[at]! }]);
 }
 export const changedLine = ({ label, was, now }: GuardianChanged): string => `${label}: ${was} → ${now}`;
 

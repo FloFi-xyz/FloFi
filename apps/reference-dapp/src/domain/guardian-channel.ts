@@ -14,7 +14,7 @@
  */
 import { formatWhen } from '../automations/explain.ts';
 import { inUnit, networkName, say as bilingual } from '../automations/expression.ts';
-import { GUARDIAN_TYPES, guardianPreset, guardianText, guardianTypeText, type GuardianExpression, type GuardianRecipe, type GuardianType } from '../automations/guardian.ts';
+import { WATCHED_TYPES, guardianPreset, guardianText, guardianTypeText, scopeNames, type GuardianExpression, type GuardianRecipe, type GuardianType } from '../automations/guardian.ts';
 import type { GuardiansView, RuleHistoryView } from '../automations/views.ts';
 import type { Language } from '../i18n/language.ts';
 import { translate } from '../i18n/translate.ts';
@@ -24,7 +24,7 @@ import type { GuardianCalledIntent, GuardianIntent } from './guardian-intent.ts'
 import { changedLine, guardianChanges, guardianLinkPath, guardianLinkScope, guardianMarkets, guardianPagePath, GUARDIANS_PAGE, readGuardianLink, recipeWords, withLinkEdit, type GuardianLinkEdit } from './guardian-link.ts';
 import { guardianQuestion, STEP_LABELS } from './guardian-question.ts';
 import { guardianEditedBy, guardianEditedPartly, guardianHeard, guardianLacks, guardianRecipe, guardianSaidOf, guardianUnsaid, typeOfStep, type GuardianAsk, type GuardianCall, type GuardianSet } from './guardian-spec.ts';
-import { alertsLabel, attentionLabel, attentionText, checkLine, groupGuardians, guardianRefs, guardianSettings, historyLines, missingText, partialText, refusalText, scopeLine, statusLabel, targetLine, typeLabel, unreadText, valueLine,
+import { alertsLabel, attentionLabel, attentionText, checkLine, groupGuardians, guardianRefs, guardianSettings, hiddenText, historyLines, missingText, partialText, refusalText, scopeLine, statusLabel, targetLine, typeLabel, unreadText, valueLine,
   type GuardianEntry, type WatchedTarget } from './guardian-view.ts';
 import { DEFAULT_SLIPPAGE_BPS } from './slippage-policy.ts';
 import { shortAddress } from './wallet-portfolio.ts';
@@ -46,7 +46,7 @@ const LISTED = 10, DETAILED = 3, TARGETS = 10, STEPS = 10, HISTORIES = 6, RULE_I
 /** What a conversation kept, checked again, or null. */
 export function guardianThreadOf(value: unknown): GuardianThread | null {
   const { key, ids, focus, types } = (value ?? {}) as Partial<Record<keyof GuardianThread, unknown>>, rule = (id: unknown): id is string => typeof id === 'string' && RULE_ID.test(id);
-  return typeof key === 'string' && Array.isArray(ids) && ids.length > 0 && ids.length <= LISTED && ids.every(rule) && Array.isArray(types) && types.every(type => (GUARDIAN_TYPES as readonly unknown[]).includes(type))
+  return typeof key === 'string' && Array.isArray(ids) && ids.length > 0 && ids.length <= LISTED && ids.every(rule) && Array.isArray(types) && types.every(type => (WATCHED_TYPES as readonly unknown[]).includes(type))
     && (focus === undefined || rule(focus) && ids.includes(focus)) ? { key, ids, ...focus === undefined ? {} : { focus }, types: types as GuardianType[] } : null;
 }
 /**
@@ -105,8 +105,8 @@ function named({ guardian, targets, state }: GuardianEntry, { types, protocols, 
   if (!guardian) return !types && !protocols && !networks && !assets;
   const { scope } = guardian, among = (said: readonly string[] | undefined, own: readonly string[], seen: readonly (string | null)[]) => !said || (own.length ? own : seen).some(name => name !== null && said.includes(name)) || !own.length && !targets.length;
   const holds = (target: WatchedTarget, symbol: string) => [target.symbol ?? '', ...target.label.split(/[/·\s]+/)].some(name => plain(name) === plain(symbol));
-  return (!types || types.includes(guardian.type)) && among(protocols, scope.kind === 'POSITION' ? [scope.protocol] : scope.protocols, targets.map(target => target.protocol))
-    && among(networks, scope.kind === 'POSITION' ? [scope.network] : scope.networks, targets.map(target => target.network)) && (!assets || !targets.length || targets.some(target => assets.every(symbol => holds(target, symbol))));
+  return (!types || types.includes(guardian.type)) && among(protocols, scopeNames(scope).protocols, targets.map(target => target.protocol))
+    && among(networks, scopeNames(scope).networks, targets.map(target => target.network)) && (!assets || !targets.length || targets.some(target => assets.every(symbol => holds(target, symbol))));
 }
 /** The Guardians a message is about, or the place in the list that is not there. */
 function chosen(entries: readonly GuardianEntry[], intent: GuardianIntent, last: GuardianThread | null): { readonly entries: readonly GuardianEntry[] } | { readonly missing: number } {
@@ -150,8 +150,9 @@ const checks = (entry: GuardianEntry): boolean => entry.guardian !== null && (en
 const asking = (entries: readonly GuardianEntry[]): readonly GuardianEntry[] => entries.filter(entry => entry.attention !== null || checks(entry) && holding(entry).length > 0);
 /** That nothing needs the person is only said of Guardians that are checking. */
 function attention(entries: readonly GuardianEntry[], page: Page): string {
-  const { language } = page, asks = asking(entries), checking = entries.filter(checks);
-  if (asks.length) return cut(asks.map((entry, i) => ({ entry, place: i + 1 })), LISTED, language, ({ entry, place }) => lines(`${place}. ${heading(entry, language)}`, attentionText({ ...entry, attention: entry.attention ?? 'ALERT' }, language), ...cut(holding(entry), 3, language, target => found(target, language)))).join('\n\n');
+  const { language } = page, asks = asking(entries), checking = entries.filter(checks), hidden = hiddenText(entries, language);
+  if (asks.length) return [cut(asks.map((entry, i) => ({ entry, place: i + 1 })), LISTED, language, ({ entry, place }) => lines(`${place}. ${heading(entry, language)}`, attentionText({ ...entry, attention: entry.attention ?? 'ALERT' }, language), ...cut(holding(entry), 3, language, target => found(target, language)))).join('\n\n'), hidden].filter(Boolean).join('\n\n');
+  if (hidden) return hidden;
   return checking.some(entry => entry.lastCheckAt !== null) ? translate(language, 'No Guardian needs your attention now.') : checking.length ? translate(language, 'Your Guardians were not checked yet.') : translate(language, 'None of these Guardians is checking now.');
 }
 /** The recorded checks of these Guardians, newest first. */
@@ -162,8 +163,8 @@ async function recorded(entries: readonly GuardianEntry[], intent: GuardianInten
     const entry = entries.find(item => has(item, line.ruleId)), rule = entry?.rules.find(item => item.ruleId === line.ruleId);
     return lines([formatWhen(line.at, rule?.timezone ?? 'UTC', language), ...entries.length > 1 && entry ? [entry.name] : [], line.text].join(' · '), ...line.details.slice(0, 3));
   });
-  const none = !read.length ? null : intent.days ? translate(language, intent.days === 1 ? 'Nothing was recorded in the last day.' : 'Nothing was recorded in the last {0} days.', intent.days) : translate(language, 'Nothing was recorded yet.');
-  return lines(entries.length === 1 && heading(entries[0]!, language), ...body.length ? body : [none], read.length < rules.length && translate(language, 'Part of the history could not be read.'),
+  const hidden = hiddenText(entries, language), none = !read.length || hidden ? null : intent.days ? translate(language, intent.days === 1 ? 'Nothing was recorded in the last day.' : 'Nothing was recorded in the last {0} days.', intent.days) : translate(language, 'Nothing was recorded yet.');
+  return lines(entries.length === 1 && heading(entries[0]!, language), ...body.length ? body : [none], hidden, read.length < rules.length && translate(language, 'Part of the history could not be read.'),
     total > rules.length && translate(language, 'The history of the others is in FloFi.'));
 }
 

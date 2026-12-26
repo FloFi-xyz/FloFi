@@ -48,6 +48,7 @@ export type SurfaceAsk =
   | { readonly kind: 'AUTOMATIONS'; readonly asked: import('./automation-rules').AutomationCall | import('./automation-rules').DismissCall }
   | { readonly kind: 'ACCOUNT'; readonly asked: import('./account-actions').AccountAsk }
   | { readonly kind: 'GUIDED'; readonly asked: import('./guided-flows').GuidedAsk }
+  /** BUILD-FLOFI-STRATEGY-INTELLIGENCE-002: the person's portfolio against a target allocation. */ | { readonly kind: 'ALLOCATION'; readonly asked: import('./allocation-ask').AllocationAsk }
   /** The language of FloFi's own messages and cards in this conversation. */ | { readonly kind: 'LANGUAGE'; readonly asked: import('./conversation-language').ReplyLanguageAsk };
 
 /** What a call that did not run was about: the kind of ask, or PLAN for a change of the plan or a step of its journey. */
