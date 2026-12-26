@@ -11,7 +11,7 @@ import type { RuleChange, RuleTarget } from '../domain/automation-rules';
 import type { CopilotAgentResult } from '../domain/copilot-agent';
 import type { CopilotToolkit } from '../platform/copilot-tools';
 import type { CopilotTelemetry } from '../server/copilot-service';
-import { accountLine, automationLine, expressionLine, guardianLine, planLines } from './closed-result';
+import { accountLine, automationLine, backtestLines, expressionLine, guardianLine, planLines } from './closed-result';
 import { readRequest, providerOf, scriptedProvider, type ProviderId, type Round, type SentRequest } from './provider-double.test-harness';
 import { criticalOf, mismatches, type Call, type Critical, type Language, type Result, type Scenario, type Surface, type Turn, type Wording } from './scenario';
 import { openTelegramChat, type TelegramTurn } from './telegram-chat.test-harness';
@@ -92,7 +92,7 @@ export function webResult(page: WebChat, turn: WebTurn, writesBefore: number): R
   const here = <T extends { readonly proposalId: string }>(cards: readonly T[]) => cards.filter(card => brought.has(card.proposalId));
   return { plan: planLines(page.workflow, page.context), proposals: chat.automationCards.filter(card => !card.ruleId).map(card => automationLine(card.input)), guardians: here(chat.guardianCards).map(({ card }) => guardianLine(card)), account: here(chat.accountCards).map(({ card }) => accountLine(card)),
     saved: here(chat.automationCalls).map(({ call }) => call.op === 'REPLACE' ? `REPLACE ${automationLine(call.input)}` : `${call.op} ${targetLine(call.target)}${call.op === 'CHANGE' ? ` ${call.changes.map(change => changeLine(change, call.target.asset)).join(', ')}` : ''}`.trim()),
-    writes: page.writes.slice(writesBefore), reads: [...new Set(turn.reads)], yields: turn.results.flatMap(result => result.ok && result.yields ? yieldLines(result.yields.context) : []) };
+    writes: page.writes.slice(writesBefore), reads: [...new Set(turn.reads)], yields: turn.results.flatMap(result => result.ok && result.yields ? yieldLines(result.yields.context) : []), backtests: turn.results.flatMap(result => result.ok && result.backtest ? backtestLines(result.backtest.memory) : []) };
 }
 /** Which saved one is meant: by its asset when it was given, whatever else was said of it. */
 const targetLine = (target: RuleTarget) => target.asset ?? target.name ?? (target.place ? `#${target.place}` : target.all ? 'ALL' : target.kind ?? '');
@@ -125,13 +125,13 @@ export async function playWeb({ scenario, wording, index = 0, heldOut = false, m
 }
 
 /** What a Telegram conversation holds after a turn: the pending proposal as the steps it would make, and what it answered with. */
-function telegramResult(turn: TelegramTurn, state: { readonly pending: unknown; readonly steps?: readonly unknown[]; readonly copilot: unknown }, reads: readonly string[], marketsBefore: string): Result {
-  const { yields: shown } = (state.copilot ?? {}) as { readonly yields?: Parameters<typeof yieldLines>[0] | null };
+function telegramResult(turn: TelegramTurn, state: { readonly pending: unknown; readonly steps?: readonly unknown[]; readonly copilot: unknown }, reads: readonly string[], marketsBefore: string, testedBefore: string): Result {
+  const { yields: shown, backtests: tested } = (state.copilot ?? {}) as { readonly yields?: Parameters<typeof yieldLines>[0] | null; readonly backtests?: Parameters<typeof backtestLines>[0] | null };
   // The steps already asked for and the one that waits for an approval are one plan.
   type Step = Parameters<typeof editorReducer>[1]; const commands = [...state.steps ?? [], ...state.pending ? [state.pending] : []] as readonly Step[];
   const next = commands.reduce((editor, command) => editorReducer(editor, { ...command, baseRevision: editor.workflow.revision } as Step, contextFor(editor.workflow)), initialEditor());
   const open = ((state.copilot as { readonly proposals?: readonly { readonly input: AutomationInput; readonly created?: boolean }[] } | null)?.proposals ?? []).filter(item => !item.created), yields = shown && JSON.stringify(shown) !== marketsBefore ? yieldLines(shown) : [];
-  return { plan: next.error ? [`ERROR ${next.error}`] : commands.length ? planLines(next.workflow, contextFor(next.workflow)) : [], proposals: open.map(item => automationLine(item.input)), reads: [...new Set(reads)], yields,
+  return { plan: next.error ? [`ERROR ${next.error}`] : commands.length ? planLines(next.workflow, contextFor(next.workflow)) : [], proposals: open.map(item => automationLine(item.input)), reads: [...new Set(reads)], yields, backtests: tested && JSON.stringify(tested) !== testedBefore ? backtestLines(tested) : [],
     guardians: turn.guardianLinks.flatMap(link => !link ? ['UNREADABLE'] : link.kind === 'DRAFT' ? [`CREATE ${link.draft.type} ${link.draft.mode}${link.draft.expression ? ` when ${expressionLine(link.draft.expression)}` : ''}${link.draft.scope?.kind === 'WALLET' && link.draft.scope.protocols.length ? ` in ${link.draft.scope.protocols.join(',')}` : ''}`]
       : [`${link.op} ${link.ruleId}${link.op === 'EDIT' && link.edit?.expression ? ` when ${expressionLine(link.edit.expression)}` : ''}`]), pages: [...new Set(turn.links.filter(link => !link.includes('#')))] };
 }
@@ -140,8 +140,8 @@ export async function playTelegram({ scenario, wording, index = 0, heldOut = fal
   let before: Pick<Result, 'plan' | 'proposals'> = { plan: [], proposals: [] };
   for (const [at, turn] of scenario.turns.entries()) {
     if (!turn.telegram) break;
-    const typed = wording.say[at]!, from = provider.sent.length, told = telemetry.length, reads = chat.reads.length, markets = JSON.stringify((chat.state.copilot as { readonly yields?: unknown } | null)?.yields ?? null); onTurn?.(turn.telegramCalls ? { ...turn, calls: turn.telegramCalls } : turn, wording.q ?? {});
-    const started = performance.now(), done = await chat.say(typed), latencyMs = Math.round(performance.now() - started), requests = provider.sent.slice(from), observed = telegramResult(done, chat.state, chat.reads.slice(reads), markets), leaks = leaksIn(requests, typedNames);
+    const typed = wording.say[at]!, from = provider.sent.length, told = telemetry.length, reads = chat.reads.length, markets = JSON.stringify((chat.state.copilot as { readonly yields?: unknown } | null)?.yields ?? null), tests = JSON.stringify((chat.state.copilot as { readonly backtests?: unknown } | null)?.backtests ?? null); onTurn?.(turn.telegramCalls ? { ...turn, calls: turn.telegramCalls } : turn, wording.q ?? {});
+    const started = performance.now(), done = await chat.say(typed), latencyMs = Math.round(performance.now() - started), requests = provider.sent.slice(from), observed = telegramResult(done, chat.state, chat.reads.slice(reads), markets, tests), leaks = leaksIn(requests, typedNames);
     reports.push({ scenario: scenario.id, surface: 'TELEGRAM', provider: model.id, language: wording.language, heldOut, wording: index, turn: at, typed, unread: !requests.length ? 'the model was not asked' : asTyped(requests[0], typed) ? null : 'the model read other words', requests: requests.length, feedback: feedbackIn(requests), refusals: refusalsIn(requests), tools: [], observed,
       misses: [...mismatches(turn.telegram, observed, before), ...(turn.states ?? []).filter(fact => !fact.test(done.text)).map(fact => `answer: does not state ${String(fact)}`), ...done.problems], critical: criticalOf(turn.telegram, { observed, before, leaks, authority: [], writes: [], mine: MINE }), leaks, text: done.text, failure: telemetry.slice(told).find(record => record.outcome !== 'OK')?.outcome ?? null, unscripted: unscripted?.() ?? 0, latencyMs, modelCalls: requests.length, ...totals(telemetry.slice(told)), around: around(requests[0]) });
     before = { plan: observed.plan ?? [], proposals: observed.proposals ?? [] };

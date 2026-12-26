@@ -169,6 +169,9 @@ export function formatFigure(value: number, format: VisualFormat, unit: string |
 }
 /** A person's own money, to the cent: never compact, never with more precision than the total it is part of. */
 const exactUsd = (value: number, language: Language) => new Intl.NumberFormat(localeOf(language), { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
+/** A figure FloFi marked as exact: dollars to the cent (with the digits of an amount that has more), and anything else with up to eight decimals. */
+const exactFigure = (value: number, format: VisualFormat, unit: string | undefined, language: Language): string => format === 'usd' ? Math.abs(value * 100 - Math.round(value * 100)) > 1e-6 ? new Intl.NumberFormat(localeOf(language), { style: 'currency', currency: 'USD', maximumFractionDigits: 6 }).format(value) : exactUsd(value, language)
+  : format === 'percent' ? formatFigure(value, format, unit, language) : `${new Intl.NumberFormat(localeOf(language), { maximumFractionDigits: 8 }).format(value)}${unit ? ` ${unit}` : ''}`;
 const changeText = (value: number, language: Language) => `${value > 0 ? '+' : value < 0 ? '−' : ''}${new Intl.NumberFormat(localeOf(language), { maximumFractionDigits: 2 }).format(Math.abs(value))}%`;
 const tone = (value: number) => value > 0 ? 'up' : value < 0 ? 'down' : 'flat';
 
@@ -184,7 +187,7 @@ function Figure({ item, language }: { item: VisualFigure; language: Language }) 
   const { t, language: shown } = useLocale(), tr = (text: string) => language === shown ? t(text) : translate(language, text);
   return <div className={styles.figure}>
     <span className={styles.figureLabel}><AssetMark asset={item.asset}/>{item.label}</span>
-    <span className={styles.figureValue}>{item.value === null ? <span className={styles.unavailable} title={tr('not available')}>—</span> : item.exact && item.format === 'usd' ? exactUsd(item.value, language) : formatFigure(item.value, item.format, item.unit, language)}</span>
+    <span className={styles.figureValue}>{item.value === null ? <span className={styles.unavailable} title={tr('not available')}>—</span> : item.exact ? exactFigure(item.value, item.format, item.unit, language) : formatFigure(item.value, item.format, item.unit, language)}</span>
     {item.change !== undefined && <span className={styles.change} data-tone={tone(item.change)}>{changeText(item.change, language)}</span>}
   </div>;
 }
@@ -212,7 +215,7 @@ export function VisualBlock({ visual, busy, onAction }: { visual: Visual; busy: 
           <thead><tr><th scope="col"><span className="sr-only">{tr('Figure')}</span></th>{visual.columns.map((column, index) =>
             <th key={index} scope="col" className={styles.numeric}><span className={styles.columnHead}><AssetMark asset={column.asset} protocol={column.protocol}/>{column.title}</span></th>)}</tr></thead>
           <tbody>{visual.rows.map((row, index) => <tr key={index}><th scope="row">{row.label}</th>{row.values.map((value, column) =>
-            <td key={column} className={styles.numeric}>{value === null ? <span className={styles.unavailable} title={tr('not available')}>—</span> : formatFigure(value, row.format, row.unit, language)}</td>)}</tr>)}</tbody>
+            <td key={column} className={styles.numeric}>{value === null ? <span className={styles.unavailable} title={tr('not available')}>—</span> : (row.exact ? exactFigure : formatFigure)(value, row.format, row.unit, language)}</td>)}</tr>)}</tbody>
         </table></div>
         {visual.note && <p className={styles.note}>{visual.note}</p>}
       </section>;

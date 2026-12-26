@@ -17,6 +17,8 @@ import { copilotToolsEnabled } from '../platform/copilot-tools.ts';
 import { combineExtraTools } from '../server/copilot-price-tool.ts';
 import { publicMarketTools } from '../server/copilot-public-tools.ts';
 import { copilotYieldTools } from '../server/copilot-yield-tools.ts';
+import { deploymentBacktestTool } from '../server/copilot-backtest-tool.ts';
+import { authoringCatalogPreparer } from '../server/authoring-catalogs.ts';
 import { knowledgeTools } from '../server/knowledge-documents.ts';
 import { yieldService } from '../server/yield-service.ts';
 import { yieldReader } from '../state/copilot-yield-reads.ts';
@@ -40,7 +42,7 @@ export function channelYieldReads(env: Env, admitted: ChannelAdmission, port: Po
 export function channelPublicTools(env: Env, admitted: ChannelAdmission & ((conversationId?: string, cost?: number) => Promise<boolean>), host?: Parameters<typeof knowledgeTools>[1]): CopilotExtraTools | null {
   if (!copilotToolsEnabled(env)) return null;
   const documents = host ? knowledgeTools(env, host) : null;
-  const toolsOf = (conversationId?: string) => combineExtraTools(publicMarketTools(env, cost => admitted(conversationId, cost)), channelYieldTools(env, () => admitted(conversationId)), documents);
+  const toolsOf = (conversationId?: string) => combineExtraTools(publicMarketTools(env, cost => admitted(conversationId, cost)), channelYieldTools(env, () => admitted(conversationId)), deploymentBacktestTool(env, 'TELEGRAM', cost => admitted(conversationId, cost), authoringCatalogPreparer(env)), documents);
   return { definitions: toolsOf().definitions, run: (name, raw, context) => toolsOf(context.conversationId).run(name, raw, context) };
 }
 /** The yield tools of the channel's agent, or null where the operator turned tools off. A line the delivery guard would refuse is left out of the card, so one name never silences the answer. */

@@ -122,7 +122,10 @@ export function useCanvasAutomationController({ session, checking = false, dispa
       if (result?.ok) setWatchTokenSearch(Boolean(result.value.capabilities.tokenPrices));
       setRead({ owner: readKey, overview: result?.ok ? result.value : null, code: result && !result.ok ? result.code : result ? null : 'AUTOMATION_UNAVAILABLE' });
     }, (cause: unknown) => {
-      if (epoch.current === current) setRead({ owner: readKey, overview: null, code: cause instanceof Error && CODE.test(cause.message) ? cause.message : 'AUTOMATION_UNAVAILABLE' });
+      if (epoch.current !== current) return;
+      // No answer at all (a phone that just woke up has no network yet): what the card shows stays, and the next read decides. A refusal has a code.
+      const code = cause instanceof Error && CODE.test(cause.message) ? cause.message : null;
+      setRead(shown => code === null && shown?.owner === readKey && shown.overview ? shown : { owner: readKey, overview: null, code: code ?? 'AUTOMATION_UNAVAILABLE' });
     });
     // The owner object is rebuilt on every render: the read keys on its identity.
   }, [readKey]);
@@ -132,9 +135,15 @@ export function useCanvasAutomationController({ session, checking = false, dispa
     if (!shown || !ownerKey) return;
     load();
     const focused = () => { setNow(Date.now()); load(); };
-    const timer = setInterval(focused, REFRESH_MS);
-    window.addEventListener('focus', focused);
-    return () => { clearInterval(timer); window.removeEventListener('focus', focused); epoch.current++; pendingRead.current?.abort(); };
+    // BUILD-FLOFI-INFRA-HARDENING-001 (P06): nobody sees the card in a hidden tab, so the interval rests there and the return reads at once. A browser
+    // tells of a return by focus, by visibility or by both, in either order: one read.
+    let woke = -Infinity;
+    const wake = () => { if (Date.now() - woke < 250) return; woke = Date.now(); focused(); };
+    const seen = () => { if (document.visibilityState === 'visible') wake(); };
+    const timer = setInterval(() => { if (document.visibilityState !== 'hidden') focused(); }, REFRESH_MS);
+    window.addEventListener('focus', wake);
+    document.addEventListener('visibilitychange', seen);
+    return () => { clearInterval(timer); window.removeEventListener('focus', wake); document.removeEventListener('visibilitychange', seen); epoch.current++; pendingRead.current?.abort(); };
   }, [shown, ownerKey, load, card?.ruleId, card?.key, mutation]);
   const current = read && read.owner === readKey ? read : null;
   const overview = current?.overview ?? null;

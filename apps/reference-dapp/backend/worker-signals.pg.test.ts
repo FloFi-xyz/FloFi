@@ -15,17 +15,17 @@ import { describe, expect, it } from 'vitest';
 import { createTestDatabase } from '../../../packages/cloud-runtime/test/pg-harness.ts';
 
 const APP = fileURLToPath(new URL('..', import.meta.url));
-/** Writes one `probe.signal_listeners` record, with the process's SIGTERM and SIGINT listener counts, as `worker.starting` is written. */
+/** Writes one `probe.signal_listeners` record, with the process's SIGTERM and SIGINT listener counts, as `worker.starting` and `worker.stopping` are written. */
 const PROBE = `data:text/javascript,${encodeURIComponent(`
 const write = process.stdout.write.bind(process.stdout);
 process.stdout.write = (chunk, ...rest) => {
-  if (String(chunk).includes('"event":"worker.starting"'))
-    write(JSON.stringify({ event: 'probe.signal_listeners', sigterm: process.listenerCount('SIGTERM'), sigint: process.listenerCount('SIGINT') }) + '\\n');
+  const stage = ['starting', 'stopping'].find(name => String(chunk).includes('"event":"worker.' + name + '"'));
+  if (stage) write(JSON.stringify({ event: 'probe.signal_listeners', stage, sigterm: process.listenerCount('SIGTERM'), sigint: process.listenerCount('SIGINT') }) + '\\n');
   return write(chunk, ...rest);
 };`)}`;
 
 describe('the worker stops cleanly from the moment it reports starting (PostgreSQL)', () => {
-  it('has its SIGTERM/SIGINT handlers in place when it logs worker.starting, and a SIGTERM sent on that line exits 0', async () => {
+  it('has its SIGTERM/SIGINT handlers in place when it logs worker.starting, and a SIGTERM sent on that line exits 0, repeated or not', async () => {
     const t = await createTestDatabase(), evidence = await mkdtemp(join(tmpdir(), 'flofi-worker-signals-'));
     try {
       const proc = spawn(process.execPath, ['--import', PROBE, 'backend/main.ts', 'worker'], {
@@ -45,12 +45,17 @@ describe('the worker stops cleanly from the moment it reports starting (PostgreS
             records.push(record);
             // As test 12 does: stop the worker the moment it reports starting.
             if (record.event === 'worker.starting') { clearTimeout(timer); proc.kill('SIGTERM'); resolve(); }
+            // BUILD-FLOFI-INFRA-HARDENING-001 (P05): a platform or an operator may signal again. The drain goes on; the second signal is no kill.
+            if (record.event === 'worker.stopping') { proc.kill('SIGTERM'); proc.kill('SIGINT'); }
           }
         });
         void exited.then(({ code }) => { clearTimeout(timer); reject(new Error(`WORKER_EXITED_${code}`)); });
       });
-      expect(records.find(r => r.event === 'probe.signal_listeners')).toEqual({ event: 'probe.signal_listeners', sigterm: 1, sigint: 1 });
+      expect(records.find(r => r.event === 'probe.signal_listeners')).toEqual({ event: 'probe.signal_listeners', stage: 'starting', sigterm: 1, sigint: 1 });
       expect(await exited).toEqual({ code: 0, signal: null });
+      expect(records.filter(r => r.event === 'worker.stopping')).toHaveLength(1);
+      // Independent of who is faster, the second signal or the drain: the handlers are still there while it drains.
+      expect(records.find(r => r.event === 'probe.signal_listeners' && r.stage === 'stopping')).toMatchObject({ sigterm: 1, sigint: 1 });
     } finally { await t.drop(); await rm(evidence, { recursive: true, force: true }); }
   }, 90_000);
 });

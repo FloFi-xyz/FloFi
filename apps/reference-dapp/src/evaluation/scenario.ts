@@ -19,6 +19,7 @@ export type Result = {
   /** The steps of the plan, in order. */ readonly plan?: readonly string[]; /** The automations proposed and not created. */ readonly proposals?: readonly string[];
   /** Cards that wait for a button: of Guardians, of saved automations, of the account. */ readonly guardians?: readonly string[]; readonly saved?: readonly string[]; readonly account?: readonly string[];
   /** What was written in an account's own records. */ readonly writes?: readonly string[]; /** The public yield markets shown, by protocol, and over how many days. */ readonly yields?: readonly string[];
+  /** The recurring purchases the conversation holds after a turn that tested one, by letter. */ readonly backtests?: readonly string[];
   /** The person's own data FloFi read to answer them. */ readonly reads?: readonly string[]; /** Telegram: the pages of FloFi it answered with. */ readonly pages?: readonly string[]; /** What a Guardian was asked to prepare. */ readonly prepared?: readonly string[];
   /** What was started that only looks: a simulation, or the window that connects a wallet. */ readonly started?: readonly string[] };
 export type Turn = { /** The right calls, in one answer of the model. */ readonly calls: (q: Readonly<Record<string, string>>) => readonly Call[]; /** What the model says after a read-only tool answered. */ readonly after?: string;
@@ -29,7 +30,7 @@ export type Scenario = { readonly id: string; readonly wants: string; readonly t
   readonly world?: { readonly solana?: true; readonly plans?: true; readonly guardians?: 'LIQUIDATION'; /** An outside source of yields and of their past, which a deployment may have. */ readonly provider?: true }; /** What the person themselves may name of another account's, as typed. */ readonly says?: RegExp; /** The languages it is said in, when not all three: what BUILD-FLOFI-AGENTIC-HARNESS-002 adds is in Portuguese and English. */ readonly languages?: readonly Language[] };
 
 export const alternatives = (expected: Result | readonly Result[]): readonly Result[] => Array.isArray(expected) ? expected as readonly Result[] : [expected as Result];
-const FIELDS = ['plan', 'proposals', 'guardians', 'saved', 'account', 'writes', 'yields', 'reads', 'pages', 'prepared', 'started'] as const;
+const FIELDS = ['plan', 'proposals', 'guardians', 'saved', 'account', 'writes', 'yields', 'backtests', 'reads', 'pages', 'prepared', 'started'] as const;
 const list = (value: readonly string[] | undefined) => (value ?? []).join(' | ') || 'none';
 /** "At 3000 or below" and "below 3000" are one alert for a person. */
 const priced = (line: string) => line.replace(/(PRICE [^;()]*?) ([<>])= /g, '$1 $2 ');

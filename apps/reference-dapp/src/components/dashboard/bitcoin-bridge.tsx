@@ -18,6 +18,7 @@ import { approvalBridge, BITCOIN_BRIDGE_STATUS_LABELS, bitcoinBridgeLinks, bitco
 import type { BitcoinOriginLockedRequest } from '../../domain/bitcoin-bridge-authoring';
 import { useLocale } from '../../i18n/locale';
 import type { BitcoinBridgeRecord } from '../../server/bitcoin-wallet/bridge-service';
+import { useVisiblePoll } from '../../state/settlement-sync';
 import { bitcoinFeeTarget, bitcoinFeeWindow, STANDARD_FEE, type BitcoinFeeChoice, type BitcoinFeeRates } from '../../domain/bitcoin-fee';
 import { bitcoinConnector, signWith, walletCode, type BitcoinConnectorId } from './bitcoin-connectors';
 import { BitcoinFeePicker } from './bitcoin-fee-picker';
@@ -110,12 +111,10 @@ export function BitcoinBridge({ owner, wallet = 'UNISAT', currentPrivyToken, def
   useEffect(() => {
     if (record && record.verdict !== 'PENDING' && settled.current !== record.id) { settled.current = record.id; revalidatePortfolio(); onDone?.(record); }
   }, [record, onDone]);
-  useEffect(() => {
-    // Also a request the wallet has: one left open, or whose answer was lost on the way back, is settled by the server's own record.
-    if (!record || !(bitcoinBridgeObserving(record) || record.status === 'AWAITING_SIGNATURE' && !busy)) return;
-    const id = record.id, timer = setInterval(() => { void bitcoinBridgeObserve(id).then(result => { if (result.ok) setRecord(result.value); }); }, POLL_MS);
-    return () => clearInterval(timer);
-  }, [record, busy]);
+  // Also a request the wallet has: one left open, or whose answer was lost on the way back, is settled by the server's own record. The worker follows the
+  // same run, so a hidden page asks nothing and reads at once when it is seen again (BUILD-FLOFI-INFRA-HARDENING-001, P06).
+  useVisiblePoll({ due: Boolean(record && (bitcoinBridgeObserving(record) || record.status === 'AWAITING_SIGNATURE' && !busy)), id: record?.id ?? null, everyMs: POLL_MS,
+    read: async stopped => { const id = record?.id, result = id ? await bitcoinBridgeObserve(id) : null; if (!stopped() && result?.ok) setRecord(result.value); } });
   async function act(work: () => Promise<void>) {
     if (pending.current) return;
     pending.current = true; setBusy(true); setNotice(null);

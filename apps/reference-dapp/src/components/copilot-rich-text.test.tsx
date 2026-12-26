@@ -11,6 +11,7 @@ import { CopilotMessage } from './copilot-ai';
 import { markdownText } from '../domain/market-intelligence-chat';
 import { portfolioReportText } from '../domain/portfolio-chat';
 import { fixtureSnapshot, partialFixture } from '../test-utils/portfolio-snapshot-fixture';
+import { backtestFixture, fixtureDesk } from '../test-utils/backtest-fixture';
 
 const html = (text: string, busy = false, actions = true) => renderToStaticMarkup(createElement(RichReply, { text, busy, ...actions ? { onAction: () => undefined } : {} }));
 const SOL_MINT = 'So11111111111111111111111111111111111111112', OTHER = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
@@ -182,6 +183,14 @@ describe('BUILD-FLOFI-UX-AUTOMATION-001: tables are navigable', () => {
     expect(out).toMatch(/<th scope="row"[^>]*>Price<\/th><td[^>]*>\$1<\/td>/);
     // A table whose first header names a column keeps data cells.
     expect(html('| Token | Volume |\n|:--|--:|\n| BONK | $1 |')).toMatch(/<td[^>]*>BONK<\/td>/);
+  });
+});
+
+describe('BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: a backtest, drawn', () => {
+  it('writes every figure of a card and of a comparison as it was worked out: to the cent, never compact, and an amount with all of its digits', async () => {
+    const desk = fixtureDesk(), tool = backtestFixture('WEB'), run = async (args: unknown) => html((await tool.run('backtest_recurring_buy', JSON.stringify(args), { language: 'EN', desk })).backtest!.text);
+    const one = await run({ asset: 'ETH', amount: '1500', spend: 'USDC', frequency: 'WEEKLY', weekday: 'MON', time: '09:00', days: 90 }); expect(one).toContain('$19,500.00'); expect(one).toContain('Before costs'); expect(one).toMatch(/data-visual="card" aria-label="Scenario A: 1,500 USDC into ETH"/); expect(one).not.toMatch(/\$[\d.]+K/);
+    const two = await run({ from: 'A', frequency: 'BIWEEKLY', keep: 'SAME_TOTAL' }); expect(two).toMatch(/data-visual="comparison"/); expect(two).toContain('$2,785.71</td>'); expect(two).toContain('2,785.714285 USDC'); expect(two.match(/\$19,500\.00/g)!.length).toBeGreaterThanOrEqual(2); expect(two).not.toMatch(/\$[\d.]+K|flofi\n\{|&quot;type&quot;/);
   });
 });
 

@@ -43,6 +43,7 @@ beforeEach(() => {
   vi.clearAllMocks(); f.asked.length = 0; f.live = { status: 'checking' }; host = new HookHarness(); storage = new Map(); assign = vi.fn();
   vi.stubGlobal('window', Object.assign(new EventTarget(), { location: { assign },
     localStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => void storage.set(key, value), removeItem: (key: string) => void storage.delete(key) } }));
+  vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'visible' }));
   resetAutomationCards();
   f.overview.mockResolvedValue({ ok: true, value: overview() });
   f.steps.mockResolvedValue({ ok: true, value: { steps: [{ nodeId: 'swap', route }, { nodeId: 'lend', route: null }] } });
@@ -277,6 +278,28 @@ describe('Canvas Automation card: the same automation in every interface', () =>
     f.overview.mockResolvedValue({ ok: true, value: overview([rule({ state: 'PAUSED', version: 4 })]) });
     window.dispatchEvent(new Event('focus'));
     expect((await settled()).action.label).toBe('Automation paused');
+  });
+  it('asks nothing on its interval while the tab is hidden, and once when the person comes back', async () => {
+    const page = Object.assign(new EventTarget(), { visibilityState: 'hidden' });
+    vi.stubGlobal('document', page); vi.useFakeTimers();
+    try {
+      f.overview.mockResolvedValue({ ok: true, value: overview([rule()]) });
+      openRuleInCanvas(workflow, rule(), owner);
+      await settled();
+      const opened = f.overview.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(f.overview).toHaveBeenCalledTimes(opened);
+      // The browser tells of the return twice.
+      page.visibilityState = 'visible'; page.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('focus'));
+      await vi.advanceTimersByTimeAsync(1);
+      expect(f.overview).toHaveBeenCalledTimes(opened + 1);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(f.overview).toHaveBeenCalledTimes(opened + 2);
+      // The network is not back yet: the card keeps what it shows. An answer that refuses is shown.
+      const again = async (answer: Error) => { f.overview.mockRejectedValueOnce(answer); await vi.advanceTimersByTimeAsync(1_000); window.dispatchEvent(new Event('focus')); await vi.advanceTimersByTimeAsync(1); return controller(); };
+      expect((await again(new TypeError('Failed to fetch'))).rule?.ruleId).toBe('rule-1');
+      expect((await again(new Error('WALLET_SESSION_REQUIRED'))).rule).toBeNull();
+    } finally { host.unmount(); vi.useRealTimers(); }
   });
   it('after a reload, waits for the page to know whether the wallet is proven: one read, and the card never empties under an open list', async () => {
     f.overview.mockResolvedValue({ ok: true, value: overview([rule()]) });

@@ -57,6 +57,8 @@ two Cloak builds and their journeys, one after the other. The jobs above remove 
 - `next build` repeats the whole-project type check (118 of the 234 seconds of the production build, in three builds per pipeline).
   `FLOFI_CI_TYPECHECK=certification-static` skips that copy in CircleCI's builds only: `certification-static` runs `pnpm typecheck` on the same
   tsconfig and generated route types, and `certification` cannot run without it. Vercel, Railway, Cloud Build and local builds check types themselves.
+- Vercel is not a certification. `deploy/vercel/ignore-build.sh` skips its build of a Preview that changed only `docs/`, `.github/` or root Markdown.
+  CircleCI runs every job on that commit all the same. Production and `staging` always build.
 - The unit and PostgreSQL suites run as two Vitest shards each (`parallelism: 2`). `vitest.config.ts` starts the one unit file that runs for
   minutes first; Vitest's size order started it last, with three workers idle.
 - `governance_lite.py` skips a secret pattern on a file that lacks a text every match needs (23 to 5 seconds, in governance and in the build).

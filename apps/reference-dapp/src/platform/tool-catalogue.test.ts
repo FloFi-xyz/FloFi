@@ -14,7 +14,7 @@ const sorted = (names: readonly string[]) => [...names].sort();
 const AGENT = ['manage_recipients', 'manage_wallets', 'manage_plans', 'manage_settings', 'show_activity', 'open_page', 'propose_automations', 'change_automation', 'manage_automations', 'set_reply_language', 'manage_guardians',
   'start_guided_flow', 'show_portfolio_report', 'show_portfolio_yield', 'get_notification_status', 'flofi_reference', 'open_workflow_capabilities', 'propose_workflow_steps', 'change_workflow_step', 'remove_workflow_step',
   'plan_workflow_for_goal', 'manage_liquidity_position', 'workflow_lifecycle'];
-const MARKET = ['discover_tokens', 'research_token', 'compare_tokens', 'get_market_price', 'discover_yield_markets', 'compare_yield_markets', 'get_yield_history', 'search_documents'];
+const MARKET = ['discover_tokens', 'research_token', 'compare_tokens', 'get_market_price', 'discover_yield_markets', 'compare_yield_markets', 'get_yield_history', 'search_documents', 'backtest_recurring_buy'];
 
 describe('the catalogue', () => {
   it('has a usable name, a surface and a frozen row for every tool', () => {

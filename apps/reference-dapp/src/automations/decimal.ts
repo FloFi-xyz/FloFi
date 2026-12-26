@@ -43,6 +43,15 @@ export function priceFromNumber(value: number): string | null {
   const units = match ? BigInt(match[1]! + match[2]!.slice(0, PRICE_SCALE)) : 0n;
   return units > 0n ? formatScaled(units, PRICE_SCALE) : null;
 }
+/** A provider's positive JSON number as the decimal it was written as (its shortest text, an exponent undone), cut at `scale` and never rounded up; null when nothing of it is left. */
+export function decimalFromNumber(value: number, scale: number): string | null {
+  const match = Number.isFinite(value) && value > 0 ? /^(\d+)(?:\.(\d+))?(?:e([+-]\d+))?$/.exec(String(value)) : null;
+  if (!match) return null;
+  const [, whole = '', fraction = '', exponent = '0'] = match, digits = whole + fraction, point = whole.length + Number(exponent);
+  const text = point <= 0 ? `0.${'0'.repeat(-point)}${digits}` : point >= digits.length ? digits.padEnd(point, '0') : `${digits.slice(0, point)}.${digits.slice(point)}`;
+  const kept = truncateDecimal(text, scale);
+  return kept === null || !/[1-9]/.test(kept) ? null : kept;
+}
 /** Token amounts carry up to 18 decimals (the StrategySpec decimal grammar). */
 export const AMOUNT_SCALE = 18;
 /** Percentages carry 2 decimals ("5", "2.5", "12.75"). */

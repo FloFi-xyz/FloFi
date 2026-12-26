@@ -204,7 +204,8 @@ class ClientArtifactScan(unittest.TestCase):
         self.assertGreater(int(first[1]), 40)
         self.assertEqual(first[2], "keep-me")
         build = json.loads((ROOT / "turbo.json").read_text())["tasks"]["@defi-workflow-engine/reference-dapp#build"]
-        self.assertEqual(set(first[0].split(",")), set(build["env"]))
+        # BUILD-FLOFI-INFRA-HARDENING-001: the commit identity is the application's own cache key too, and no secret.
+        self.assertEqual(set(first[0].split(",")) | {"VERCEL_GIT_COMMIT_REF", "VERCEL_GIT_COMMIT_SHA"}, set(build["env"]))
         # Final review (infrastructure-ci re-review): the dedicated keys of conversation history, Copilot learning and private transfer messages
         # (V2-UX-TRANSFERS-002) stay scanned for.
         for name in ("FLOFI_CONVERSATION_SECRET", "FLOFI_LEARNING_SECRET", "FLOFI_TRANSFER_MESSAGE_SECRET"):

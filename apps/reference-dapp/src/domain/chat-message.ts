@@ -43,6 +43,8 @@ export type ChatMessage = {
   readonly portfolio?: import('./portfolio-intent').PortfolioSubject;
   /** The yield markets this message numbered, by id, so "the 2nd" still means one of them after a reload. Never a rate or a name; checked again on read. */
   readonly yields?: import('./yield-chat').YieldContext;
+  /** BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: the recurring purchases tested up to this message, in closed fields and without a result, so a change after a reload still starts from the one that was shown. Checked again on read. */
+  readonly backtests?: import('./backtest-scenario').BacktestMemory;
   /** BUILD-FLOFI-POSITION-GUARDIAN-001 (P09): the Guardians this message numbered or was about, by id alone, so "the 2nd" still means one of them after a reload. Checked again on read. */
   readonly guardians?: import('./guardian-chat').GuardianMemory;
   /** P09: the Guardian cards on screen after this message; none when the list is empty. Shown again only while the person has said nothing since. Checked again on read; its button is verified by the server. */

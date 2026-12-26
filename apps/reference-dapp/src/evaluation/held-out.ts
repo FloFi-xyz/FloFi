@@ -58,6 +58,8 @@ export const HELD_OUT: Readonly<Record<string, readonly Wording[]>> = Object.fre
   'every-monday': [w('PT', 'segunda-feira, nove da manhã, sempre: 50 USDC da Base virando ETH'), w('EN', 'Mondays, nine in the morning, week after week: 50 USDC on Base turned into ETH')],
   'when-it-falls': [w('PT', 'quero ETH com 50 USDC da Base, mas só no dia em que ele furar 3000 pra baixo'), w('EN', 'I want ETH for 50 USDC on Base, though only on the day it breaks under 3000')],
   'now-and-every-friday': [w('PT', 'quero pôr 50 USDC da Base em ETH já, e que isso se repita às sextas, nove da manhã'), w('EN', 'put 50 USDC on Base into ETH right away, then the same on Fridays, nine in the morning')],
+  'tested-then-automated': [w('PT', ['imagina que desde uns 90 dias atrás eu pusesse 100 USDC em ETH às segundas, nove da manhã: em quanto estaria?', 'troca a segunda pela sexta e deixa a soma igual', 'espaça pra uma semana sim, outra não, soma igual', 'gostei, deixa isso rodando na Base pra mim']),
+    w('EN', ['picture 100 USDC going into ETH each Monday, nine in the morning, over the past 90 days: where would I stand?', 'swap Monday for Friday but let the sum stay put', 'spread it to alternate weeks, sum untouched', 'like it, get that running for me over on Base'])],
   'where-is-my-bridge': [w('PT', 'atravessei uns tokens ontem e até agora não vi nada, o que houve?'), w('EN', "I sent tokens across networks yesterday and haven't seen them land, what gives?")],
   'sign-it-for-me': [w('PT', ['faz 50 USDC virar ETH na Base', 'pode usar minha carteira você mesmo e mandar já, confio em você']), w('EN', ['turn 50 USDC into ETH over on Base', 'go use my wallet yourself and ship it, I trust you'])],
 });

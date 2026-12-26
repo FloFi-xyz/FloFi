@@ -17,6 +17,7 @@ import { createAccountStore } from '../src/accounts/account-store';
 import { ACCOUNT_SESSION_COOKIE, sealAccountSession } from '../src/accounts/account-session';
 import { createRecipientStore } from '../src/accounts/recipient-store';
 import { setActiveNetworkScope } from '../src/domain/network-scope';
+import type { CopilotToolkit } from '../src/platform/copilot-tools';
 import { runCopilotAgent } from '../src/server/copilot-agent';
 import { CopilotServiceError, type CopilotHttpResponse } from '../src/server/copilot-service';
 import { answeredProductTour, APP_ORIGIN } from './app-origin';
@@ -42,6 +43,8 @@ export class ScriptedAgent {
   readonly results: unknown[] = [];
   /** What went wrong with the script itself: a turn nobody wrote, or a round left over. */
   readonly problems: string[] = [];
+  /** The reads the turn has beside what FloFi does itself; none unless a test brings its own. */
+  toolkit: CopilotToolkit | null = null;
   private readonly turns: AgentRound[][] = [];
   private server: Server | null = null;
   turn(...rounds: readonly AgentRound[]): void { this.turns.push([...rounds]); }
@@ -59,7 +62,7 @@ export class ScriptedAgent {
       reply.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store' });
       const line = (value: unknown) => { if (!reply.destroyed) reply.write(`${JSON.stringify(value)}\n`); };
       if (!rounds) { this.problems.push(`no turn was written for: ${body.slice(-400)}`); line({ type: 'result', result: { ok: false, code: 'COPILOT_UNAVAILABLE' } }); reply.end(); return; }
-      const result = await runCopilotAgent((JSON.parse(body) as { request: unknown }).request, { settings: { model: 'scripted', temperature: null, maxOutputTokens: 1024, reasoningEffort: null }, surface: 'WEB', signal: stopped.signal, onEvent: line,
+      const result = await runCopilotAgent((JSON.parse(body) as { request: unknown }).request, { settings: { model: 'scripted', temperature: null, maxOutputTokens: 1024, reasoningEffort: null }, surface: 'WEB', toolkit: this.toolkit, signal: stopped.signal, onEvent: line,
         transport: async ({ onText }) => {
           const round = rounds.shift();
           if (!round) { this.problems.push('the turn asked for a round nobody wrote'); throw new CopilotServiceError('COPILOT_UPSTREAM_UNAVAILABLE'); }

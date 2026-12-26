@@ -66,7 +66,7 @@ export function PrivateSchedules({ language }: { language: Language }) {
   useEffect(() => {
     if (!account || account.journalMode !== 'account') return;
     let live = true;
-    async function load() {
+    async function load(returning = false) {
       if (!account) return;
       try {
         const rows = await journalRemote(account.accountId)<PrivateRow[]>({ op: 'schedule', command: { op: 'list' } });
@@ -84,12 +84,16 @@ export function PrivateSchedules({ language }: { language: Language }) {
             return open && row && ['PENDING', 'AUTHORIZED'].includes(row.occurrence ?? '') && row.due_at?.getTime() === open.row.due_at?.getTime() ? open : null;
           });
         }
-      } catch { if (live) setFailed(true); }
+      // The read of a return may come before the network does: what is shown stays, and the next minute's read tells.
+      } catch { if (live && !returning) setFailed(true); }
     }
     void load();
-    const timer = setInterval(load, 60000);
-    window.addEventListener('private-schedules',load);
-    return () => { live = false; clearInterval(timer); window.removeEventListener('private-schedules',load); };
+    // BUILD-FLOFI-INFRA-HARDENING-001 (P06): a hidden page reads and unseals nothing; it reads at once when it is seen again.
+    const visible = () => document.visibilityState === 'visible', seen = () => { if (visible()) void load(true); }, saved = () => { void load(); };
+    const timer = setInterval(() => { if (visible()) void load(); }, 60000);
+    document.addEventListener('visibilitychange', seen);
+    window.addEventListener('private-schedules',saved);
+    return () => { live = false; clearInterval(timer); document.removeEventListener('visibilitychange', seen); window.removeEventListener('private-schedules',saved); };
   },[account]);
   if (!account || account.journalMode !== 'account') return null;
   async function apply(command: PrivateCommand) {

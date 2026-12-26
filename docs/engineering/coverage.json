@@ -4659,6 +4659,34 @@
     "app.backend.knowledge-migrate.pg": {
       "path": "apps/reference-dapp/backend/knowledge-migrate.pg.test.ts",
       "stage": "postgres"
+    },
+    "scripts.test_ci_vercel_ignore_build": {
+      "path": "scripts/test_ci_vercel_ignore_build.py",
+      "stage": "governance"
+    },
+    "cloud-runtime.postgres-tls": {
+      "path": "packages/cloud-runtime/test/postgres-tls.test.ts",
+      "stage": "unit"
+    },
+    "app.appv2.private-schedules": {
+      "path": "apps/reference-dapp/src/appv2/private-schedules.test.tsx",
+      "stage": "unit"
+    },
+    "app.backend.worker-signals.pg": {
+      "path": "apps/reference-dapp/backend/worker-signals.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.domain.backtest": {
+      "path": "apps/reference-dapp/src/domain/backtest.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.backtest-scenario": {
+      "path": "apps/reference-dapp/src/domain/backtest-scenario.test.ts",
+      "stage": "unit"
+    },
+    "app.server.copilot-backtest-tool": {
+      "path": "apps/reference-dapp/src/server/copilot-backtest-tool.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -5132,7 +5160,10 @@
     "app.server.pool-volume",
     "app.server.aave-rewards",
     "app.workflow-runs.remote-facts",
-    "app.components.automation-plan"
+    "app.components.automation-plan",
+    "app.domain.backtest",
+    "app.domain.backtest-scenario",
+    "app.server.copilot-backtest-tool"
   ],
   "modules": [
     {
@@ -5200,7 +5231,8 @@
         "app.privacy.metamask-wallet-standard",
         "app.domain.cloak-access-chat",
         "app.privacy.flofi-wallet-standard",
-        "app.appv2.private-usd"
+        "app.appv2.private-usd",
+        "app.appv2.private-schedules"
       ],
       "gaps": [
         "Unit suites use isolated doubles: no wallet prompt, proof, relay submission or Mainnet settlement is exercised; owner financial acceptance is separate.",
@@ -6890,7 +6922,8 @@
         "app.backend.bitcoin-transfer-cloud.pg",
         "app.backend.bitcoin-origin-preview",
         "app.backend.reconcile-pacing",
-        "app.backend.exhausted-transfer-recovery.pg"
+        "app.backend.exhausted-transfer-recovery.pg",
+        "app.backend.worker-signals.pg"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -7209,6 +7242,7 @@
       "sources": [
         "packages/cloud-runtime/src/config.ts",
         "packages/cloud-runtime/src/db.ts",
+        "packages/cloud-runtime/src/postgres-tls.ts",
         "packages/cloud-runtime/src/evidence-store.ts",
         "packages/cloud-runtime/src/http.ts",
         "packages/cloud-runtime/src/idempotency.ts",
@@ -7252,7 +7286,8 @@
         "app.backend.privacy-journal-migrate.pg",
         "cloud-runtime.certificate-flight-0045.pg",
         "cloud-runtime.certificate-0045.pg",
-        "cloud-runtime.worker-loop"
+        "cloud-runtime.worker-loop",
+        "cloud-runtime.postgres-tls"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -8269,6 +8304,42 @@
       ],
       "gaps": [
         "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
+      ]
+    },
+    {
+      "id": "strategy-backtest--automations",
+      "primary": "flofi-automations",
+      "dependencies": [
+        "flofi-channels",
+        "flofi-chat",
+        "flofi-data-privacy",
+        "flofi-frontend-ux",
+        "flofi-protocol-integrations",
+        "flofi-security",
+        "flofi-workflow"
+      ],
+      "sharedFinancialCore": false,
+      "sources": [
+        "apps/reference-dapp/src/domain/backtest-scenario.ts",
+        "apps/reference-dapp/src/domain/backtest-text.ts",
+        "apps/reference-dapp/src/domain/backtest.ts",
+        "apps/reference-dapp/src/server/copilot-backtest-tool.ts"
+      ],
+      "suites": [
+        "app.domain.backtest",
+        "app.domain.backtest-scenario",
+        "app.server.copilot-backtest-tool",
+        "app.server.price-history",
+        "app.automations.schedule",
+        "app.domain.automation-rules",
+        "app.domain.conversation-persistence",
+        "app.evaluation.semantic-web",
+        "app.evaluation.semantic-telegram",
+        "app.e2e.chat-agent"
+      ],
+      "gaps": [
+        "BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: every suite uses invented closes. The coverage of the configured provider (assets, dates, days without a close) is read by the owner with price-history.live.test.ts and their own key; no CI job calls the provider.",
+        "A backtest is one daily reference price before costs. Gas, protocol fees and slippage of past days are not modelled and are said to be missing. Scripted answers do not show that a real model picks the tool or its fields."
       ]
     },
     {
@@ -9814,6 +9885,7 @@
         "deploy/railway/api.railway.json",
         "deploy/railway/worker.railway.json",
         "deploy/vercel/build.sh",
+        "deploy/vercel/ignore-build.sh",
         "deploy/vercel/install.sh",
         "eslint.config.mjs",
         "package.json",
@@ -9875,6 +9947,7 @@
         "scripts.test_ci_optimization",
         "scripts.test_ci_source_snapshot",
         "scripts.test_ci_vercel_deployment_cleanup",
+        "scripts.test_ci_vercel_ignore_build",
         "scripts.test_governance_lite",
         "scripts.test_secret_scan",
         "scripts.test_ci_public_evidence",

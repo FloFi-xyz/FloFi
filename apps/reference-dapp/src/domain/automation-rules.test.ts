@@ -220,6 +220,8 @@ describe('a token is an exact address, never a symbol a model chose', () => {
   });
   it('an address from nowhere is refused, one the person wrote is read, and its network is asked on an EVM chain', () => {
     expect(refused([bonk(BONK.address)])).toMatchObject({ code: 'ADDRESS_NOT_SAID', field: 'rules[0].condition.nodes.c1.about' });
+    // BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: the exact token of a scenario they tested stays known after another list took the place of the one it came from. Any other address does not.
+    const known = (mint: string) => context('prepare that one', { testedTokens: [{ network: 'solana', mint, decimals: 5, symbol: 'BONK' }] }); expect(proposeRules(call([bonk(BONK.address)]), known(BONK.address)).kind).not.toBe('INVALID'); expect(refused([bonk(BONK.address)], known(FIXTURE_SOLANA))).toMatchObject({ code: 'ADDRESS_NOT_SAID' });
     expect(proposeRules(call([bonk(BONK.address)]), context(`tell me when ${BONK.address} is above 0.00005`))).toMatchObject({ kind: 'READ', conditionRead: null, marketRead: { kind: 'RESEARCH', addresses: [BONK.address] } });
     const evm = '0x' + 'ab'.repeat(20); expect(refused([bonk(evm)], context(`watch ${evm}`))).toMatchObject({ code: 'VALUE_MISSING', field: 'rules[0].condition.nodes.c1.about.network' });
   });

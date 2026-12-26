@@ -109,7 +109,7 @@ export function channelNotifier(env: Env, host: AutomationHost, now: () => Date,
  */
 import { cloakHandoffOrigin } from '../server/deployment.ts';
 import { yieldProviderMode } from '../server/yield-provider-config.ts';
-import { createPriceHistory, type PriceHistoryPort } from '../server/price-history.ts';
+import { deploymentPriceHistory, type PriceHistoryPort } from '../server/price-history.ts';
 import { coinGeckoOnchain } from '../server/coingecko-onchain.ts';
 import { coinGeckoConfig } from '../server/market-overview.ts';
 import type { AaveRewardReader } from '../server/aave-rewards.ts';
@@ -161,7 +161,7 @@ function readsOf(env: Env, price: PriceSource, tokens: TokenPriceSource | null, 
   const own = Object.keys(seams).some(key => key === 'price' || key === 'tokens' || key === 'history' || key === 'yields' || key === 'portfolio' || key === 'fetch'), held = own ? undefined : observers.get(env);
   if (held) return held;
   const deps: ConditionObserverDeps = { price, tokens, yields: seams.yields !== undefined ? seams.yields : own ? null : deploymentYields(env), yieldHistory: seams.yields ? true : yieldHistory(env),
-    history: seams.history !== undefined ? seams.history : own ? null : createPriceHistory({ env }),
+    history: seams.history !== undefined ? seams.history : own ? null : deploymentPriceHistory(env),
     portfolio: seams.portfolio !== undefined ? seams.portfolio : own ? null : deploymentPortfolio(env), ...slotWaitMs === null ? {} : { slotWaitMs } };
   const sources = createReadSources(deps), shared: SharedReads = { deps, sources, conditions: createConditionObserver(deps, sources) };
   if (!own) observers.set(env, shared);

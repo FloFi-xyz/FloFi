@@ -63,6 +63,9 @@ import { copilotLendingOwner, lendingChatPositionsText, lendingComparisonAnswer,
   lendingUnsupportedText, positionsFor, solanaLendingTalk, withoutLendingPromises, type CopilotLendingFacts, type CopilotLendingRead, type LendingLocalTurn,
   type OpenLendingQuestion } from './solana-lending-copilot';
 import { agentMarketView, applyMarketPatch, marketPatchOf } from './market-agent-context';
+import { backtestMemoryOf, isTestedRule, type BacktestMemory } from './backtest-scenario';
+import { backtestRecall, type BacktestCard } from './backtest-text';
+import { OWN_CLOCK_ZONE } from './automation-zone';
 import { ambiguousAnswer, marketAnswer, marketLocalTurn, marketUnsupportedText, sameToken, type CopilotMarketFacts, type CopilotMarketRead, type MarketContext, type MarketTokenRef } from './market-intelligence-chat';
 import { marketMonitorAmbiguous, marketMonitorAnswer, marketMonitorAskText, marketMonitorSearch, marketMonitorTurn, marketMonitorUnsupportedText, monitorRequestLanguage, purchaseAnswered, searchChains, type MarketMonitorTurn,
   type MonitorPending } from './market-monitoring-chat';
@@ -250,6 +253,8 @@ export type CopilotConversation = {
    * Only one list is ever "the list": a list of tokens ends this one, and this one ends that, so "the 2nd" never means an older one.
    */
   readonly yields?: YieldContext | null;
+  /** BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: the recurring purchases tested here, by the letter each was shown by, so "now every two weeks" changes one part of one and an automation takes exactly what was tested. No result is in it. */
+  readonly backtests?: BacktestMemory | null;
   /** CG-005: the last request to act on a market token (amount, asset, other network, direction): "into the third token instead" keeps the rest. */
   readonly marketOrder?: MarketOrderMemory | null;
   /** CG-008: the market monitoring FloFi asked about last (its token, and the schedule read so far): the next message only may complete it. */
@@ -478,6 +483,7 @@ export type CopilotReply = {
   /** BUILD-FLOFI-DEFI-INTELLIGENCE-001 (B03): the public yield read FloFi needs before it can answer. Beside `portfolioRead`, both are needed and neither waits for the other. */
   readonly yieldRead?: YieldRead;
   /** B03: the markets this answer numbered or showed, for the surface to store with the message (ids and a closed scope), so "the 2nd" still means them after a reload. */ readonly yields?: YieldContext;
+  /** The scenarios tested in the conversation after this answer, for the surface to store with it. */ readonly backtests?: BacktestMemory;
   /** A05: the subject the surface stores with this message (its scope, never a figure), so a follow-up still has one after a reload. */ readonly portfolio?: PortfolioSubject;
   /**
    * What the transcript keeps of this answer in place of its text (`withRecall`). The surface stores it with the message, so a conversation read back later tells a model exactly what the
@@ -3265,7 +3271,8 @@ function readTurn(current: CopilotConversation, raw: string, env: CopilotEnviron
   const held = next.market?.portfolio ? next.market : null, theirs = (token: MarketTokenRef) => held!.list.some(item => sameToken(item, token));
   const market = agentMarketView(held ? { list: [], ask: null, focus: held.focus.filter(token => !theirs(token)) } : next.market);
   return { kind: 'REMOTE', request, turn, agentRequest: { version: COPILOT_AGENT_VERSION, messages: masked(next.transcript, true), context: card, contextKey: key,
-    ...forced ? { replyLanguage: forced } : {}, ...forced && forced === (state.languageSet ?? env.learning?.language) ? { languageAsked: true as const } : {}, ...awaiting ? { awaiting: true as const } : {}, ...market ? { market } : {} } };
+    ...forced ? { replyLanguage: forced } : {}, ...forced && forced === (state.languageSet ?? env.learning?.language) ? { languageAsked: true as const } : {}, ...awaiting ? { awaiting: true as const } : {}, ...market ? { market } : {},
+    ...next.backtests ? { backtests: next.backtests } : {}, ...env.timezone && env.timezone !== OWN_CLOCK_ZONE ? { timezone: env.timezone } : {} } };
 }
 /** The contacts of this conversation as a model sees them, each by the number of its first mention ("[#1]"). */
 const contactRefs = (masks: readonly SavedRecipient[]): ReadonlyMap<string, string> => {
@@ -3614,13 +3621,13 @@ function turnSteps(result: CopilotAgentResult): { readonly steps: readonly Agent
   const spoken = steps.filter(step => step.kind === 'ASK' && step.ask.kind === 'LANGUAGE');
   if (spoken.length) steps.splice(0, steps.length, ...spoken, ...steps.filter(step => !spoken.includes(step)));
   // The words of a journey step alone go with it. What FloFi says of the things it did not do comes last. With nothing done at all there is no rest: the answer could not be read.
-  const said = Boolean(result.text.trim() || result.yields), apart = said && (result.intent !== null || steps.some(step => step.kind === 'ASK')), nothing = !steps.length && !plans && !said;
+  const said = Boolean(result.text.trim() || result.yields || result.backtest), apart = said && (result.intent !== null || steps.some(step => step.kind === 'ASK')), nothing = !steps.length && !plans && !said;
   if (at === given.length || !plans && (lost || said && !apart || nothing)) steps.push({ kind: 'PLAN' });
   // What the server names came after what is counted here: it stopped before it.
   const names = [...kinds, ...(result.notRunKinds ?? []).filter(kind => NOT_RUN_KINDS.has(kind))].slice(0, lost);
   if (!apart) return { steps, lost: nothing ? 0 : lost, kinds: names };
-  const { text, truncated, market, tools, yields } = result;
-  return { steps: [{ kind: 'WORDS', result: { ok: true, text, intent: null, lifecycle: null, ...truncated ? { truncated } : {}, ...market ? { market } : {}, ...tools ? { tools } : {}, ...yields ? { yields } : {}, apart: { guardians: guardians >= 0, plans } } }, ...steps], lost, kinds: names };
+  const { text, truncated, market, tools, yields, backtest } = result;
+  return { steps: [{ kind: 'WORDS', result: { ok: true, text, intent: null, lifecycle: null, ...truncated ? { truncated } : {}, ...market ? { market } : {}, ...tools ? { tools } : {}, ...yields ? { yields } : {}, ...backtest ? { backtest } : {}, apart: { guardians: guardians >= 0, plans } } }, ...steps], lost, kinds: names };
 }
 /**
  * What an agent turn does, in the order the model asked: each ask read again here (one that does not read is dropped, and counted as not done), and `PLAN` where `finishAgentTurn` runs. All the
@@ -3684,7 +3691,7 @@ export function answerAgentAsk(pending: PendingTurn, state: CopilotConversation,
         if (invalid) feedback = { intent: { kind: 'AUTOMATIONS', call: ask.asked }, outcome: 'CLARIFICATION', text: invalid, options: [] };
         break;
       }
-      const call = ask.asked as ProposeCall, ctx: RuleContext = { ...rulesContext(asked, agentEnv, spoken, words, call), beside: result?.ok ? JSON.stringify([result.intent, (result.asks ?? []).filter(other => other.kind !== 'AUTOMATIONS')]) : '' }, before = ownRules(pending.before, agentEnv), waiting = before.filter(item => !item.created && (asked.proposals ?? []).includes(item)), made = proposeRules(call, ctx),
+      const call = ask.asked as ProposeCall, ctx: RuleContext = { ...rulesContext(asked, agentEnv, spoken, words, call, pending.before.backtests ?? null), beside: result?.ok ? JSON.stringify([result.intent, (result.asks ?? []).filter(other => other.kind !== 'AUTOMATIONS')]) : '' }, before = ownRules(pending.before, agentEnv), waiting = before.filter(item => !item.created && (asked.proposals ?? []).includes(item)), made = proposeRules(call, ctx),
         left = dropsOne(made, call, waiting.map(item => item.input), before.filter(item => item.created).map(item => item.input)),
         outcome: RulesOutcome = left ? { kind: 'INVALID', code: 'PROPOSALS_LEFT_OUT', field: 'rules', detail: `${waiting.length} proposals wait on screen and this call holds ${call.rules.length}. Nothing changed. ${waiting.length > RULE_LIMITS.rules ? 'They are more than one call holds: DISMISS the place of the one the user means and propose it changed, without replaces, in one answer' : 'Send again every one that stays, with the change in the one the user means'}, or the same call with dropsRest true if they want the others gone` } : made,
         said = rulesSaid(outcome, asked, agentEnv, spoken, before);
@@ -3739,11 +3746,11 @@ function rulesDismissed(state: CopilotConversation, places: DismissCall['places'
   return { said: reply('ANSWER', copy.dismissed(inputs.length), { recall, topic: 'AUTOMATIONS', automationsDismissed: inputs }), state: inputs.reduce((left, input) => automationDismissed(left, input), state) };
 }
 /** What typed rules are resolved with: the wallet and the markets as for a written condition, the person's own messages, and the proposals a change is of. */
-function rulesContext(state: CopilotConversation, env: CopilotEnvironment, language: CopilotLanguage, said: readonly string[], call: ProposeCall): RuleContext {
+function rulesContext(state: CopilotConversation, env: CopilotEnvironment, language: CopilotLanguage, said: readonly string[], call: ProposeCall, /** The backtests there were when they wrote. */ seen: BacktestMemory | null | undefined = state.backtests): RuleContext {
   const all = ownRules(state, env), open = all.filter(item => !item.created), legacy = shownProposal(state);
   // One that was created is still what "make it 25" is of: its clock and the position it names were chosen once.
   const shown = open.length ? open.map(item => item.input) : legacy ? [legacy] : all.slice(-call.rules.length).map(item => item.input);
-  return { ...conditionContext(state, env, language), said, marketFacts: env.marketFacts, shown, ...env.plan ? { plan: state.draft ? { ok: false, text: null, open: true } : env.plan } : {} };
+  return { ...conditionContext(state, env, language), said, marketFacts: env.marketFacts, shown, tested: rule => isTestedRule(rule, seen, env.timezone ?? 'UTC') ? 'SEEN' : isTestedRule(rule, state.backtests, env.timezone ?? 'UTC') ? 'NEW' : null, testedTokens: state.backtests?.scenarios.flatMap(({ asset }) => asset.token ?? []), ...env.plan ? { plan: state.draft ? { ok: false, text: null, open: true } : env.plan } : {} };
 }
 type RulesSaid = { readonly read: CopilotReply } | { readonly reply: CopilotReply; readonly line: string; readonly extra: Partial<CopilotConversation>; readonly market?: MarketContext; /** For the model, never shown. */ readonly invalid?: string };
 /** Its line in the history. A proposal is kept whole, at the length of a model's own reply: to change one number the model says all of it again. */
@@ -3804,13 +3811,16 @@ export const finishAgentTurn = (pending: PendingTurn, result: CopilotAgentResult
   const turn = after ? resumed(pending, after) : pending, done = agentFinished(turn, result, env, after ?? null);
   return sealed(carryingCards('apart' in result ? done : stillAsking(done, turn.asking, turn.before.market)), env);
 };
+/** The letters of a card, as letters: the page reads what the server sent again. */
+const shownLetters = ({ shown }: BacktestCard): readonly string[] => (Array.isArray(shown) ? shown : []).filter((id): id is string => typeof id === 'string' && /^[A-Z]$/.test(id));
 /** The model's own words as they are shown and kept: with FloFi's card of the markets a tool returned, and with the names of the contacts. No `entry`: it said nothing. */
-function agentSaid({ text: written, truncated, yields }: Pick<Answered, 'text' | 'truncated' | 'yields'>, state: CopilotConversation, language: CopilotLanguage) {
+function agentSaid({ text: written, truncated, yields, backtest }: Pick<Answered, 'text' | 'truncated' | 'yields' | 'backtest'>, state: CopilotConversation, language: CopilotLanguage) {
   // B03: the markets a yield tool returned, drawn by FloFi from the tool's own result and shown under the model's words; it never typed their rates.
-  const card = yields && yieldContextOf(yields.context) ? yields : null, text = written.trim(), named = withContactNames(text, state.recipientMasks), words = truncated && text ? `${named}\n\n${copilotCopy(language).agentTruncated}` : named;
+  const memory = backtest ? backtestMemoryOf(backtest.memory) : null, tested = memory ? backtest! : null, markets = yields && yieldContextOf(yields.context) ? yields : null;
+  const card = markets || tested ? { text: [tested?.text, markets?.text].filter(Boolean).join('\n\n') } : null, text = written.trim(), named = withContactNames(text, state.recipientMasks), words = truncated && text ? `${named}\n\n${copilotCopy(language).agentTruncated}` : named;
   // What a model reads of it later: its own words and the ids of the markets, never the card, whose names a provider wrote.
-  const noted = card ? yieldNote(card.context) : null, own = agentEntry(text), entry: TranscriptEntry | null = noted ? { ...own, text: [own.text, noted].filter(Boolean).join('\n') } : text ? own : null;
-  const kept: Partial<CopilotReply> = card && noted ? { recall: `${own.text.slice(0, Math.max(0, PORTFOLIO_RECALL_MAX - noted.length - 1)).replace(/[\uD800-\uDBFF]$/, '')}\n${noted}`.trim(), yields: card.context } : {};
+  const noted = card ? [tested ? backtestRecall(shownLetters(tested)) : '', markets ? yieldNote(markets.context) : ''].filter(Boolean).join('\n') : null, own = agentEntry(text), entry: TranscriptEntry | null = noted ? { ...own, text: [own.text, noted].filter(Boolean).join('\n') } : text ? own : null;
+  const kept: Partial<CopilotReply> = card && noted ? { recall: `${own.text.slice(0, Math.max(0, PORTFOLIO_RECALL_MAX - noted.length - 1)).replace(/[\uD800-\uDBFF]$/, '')}\n${noted}`.trim(), ...markets ? { yields: markets.context } : {}, ...memory ? { backtests: memory } : {} } : {};
   return { text, card, said: card ? [words, card.text].filter(Boolean).join('\n\n') : words, entry, kept };
 }
 /**
@@ -3909,7 +3919,8 @@ function agentFinished(pending: PendingTurn, result: CopilotAgentResult, env: Co
  */
 const yieldNote = (context: YieldContext): string => context.focus && context.ids.length < 2 ? context.ask === 'HISTORY' ? YIELD_RECALL.HISTORY(context.focus) : YIELD_RECALL.MARKET(context.focus)
   : context.ask === 'COMPARE' ? YIELD_RECALL.COMPARED(context.ids) : context.ask === 'HISTORY' && !context.focus ? YIELD_RECALL.HISTORIES(context.ids) : YIELD_RECALL.LIST(context.ids);
-function withoutAgentShownMarket(state: CopilotConversation, result: Extract<CopilotAgentResult, { ok: true }>): CopilotConversation {
+function withoutAgentShownMarket(before: CopilotConversation, result: Extract<CopilotAgentResult, { ok: true }>): CopilotConversation {
+  const tested = result.backtest ? backtestMemoryOf(result.backtest.memory) : null, state = tested ? { ...before, backtests: tested } : before;
   // The markets of a yield tool are the list now, and a list of tokens shown by another tool ends the markets shown before it.
   const shown = result.yields ? yieldContextOf(result.yields.context) : null;
   if (shown) return { ...state, market: null, yields: { ...shown, last: true }, guardians: withoutGuardianList(state) };
