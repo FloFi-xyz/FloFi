@@ -131,9 +131,10 @@ describe('BUILD-CHANNELS-001 channel boundaries', () => {
     // through each protocol's own flow `markets` / `positions` methods (checked below). It never simulates, signs or sends.
     // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: plus the agent turn (`server/copilot-agent.ts`), imported by the interpreter only (checked above): the same
     // model boundary as `copilot-service.ts`, with the same read-only tools. It never simulates, signs or sends either.
+    // BUILD-FLOFI-AGENTIC-RAG-001: plus the agent's search of FloFi's published documents (`server/knowledge-documents.ts`): it reads public text from the channel's own database and nothing of a person.
     const servers = [...channelFiles].flatMap(file => importsOf(join(app, file)).map(([, s]) => s.startsWith('.') ? target(join(app, file), s) : s)).filter(t => t.startsWith('src/server/'));
     expect([...new Set(servers)].sort()).toEqual(['src/server/authoring-catalogs.ts', 'src/server/channel-copilot-toolkit.ts', 'src/server/copilot-agent.ts', 'src/server/copilot-metrics-store.ts', 'src/server/copilot-price-tool.ts', 'src/server/copilot-providers.ts', 'src/server/copilot-public-tools.ts', 'src/server/copilot-runtime.ts', 'src/server/copilot-service.ts',
-      'src/server/copilot-yield-tools.ts', 'src/server/deployment.ts', 'src/server/guardian-operation.ts', 'src/server/market-intelligence-reads.ts', 'src/server/platform-state-host.ts', 'src/server/portfolio-reads.ts', 'src/server/public-request-limit.ts',
+      'src/server/copilot-yield-tools.ts', 'src/server/deployment.ts', 'src/server/guardian-operation.ts', 'src/server/knowledge-documents.ts', 'src/server/market-intelligence-reads.ts', 'src/server/platform-state-host.ts', 'src/server/portfolio-reads.ts', 'src/server/public-request-limit.ts',
       'src/server/solana-lending-reads.ts', 'src/server/workflow-visual-image.ts', 'src/server/yield-service.ts']);
     // BUILD-FLOFI-POSITION-GUARDIAN-001 (intentional change of this pin): the Guardians of a chat's granted wallets, through the operations the FloFi app reads them with, reached only from their own
     // wiring, which reads and never changes one: creating, editing, pausing, deleting and preparing are links the owner confirms in FloFi.

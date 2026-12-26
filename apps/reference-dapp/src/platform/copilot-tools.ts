@@ -453,7 +453,9 @@ export type CopilotToolResult = { readonly name: string | null; readonly categor
    * BUILD-FLOFI-DEFI-INTELLIGENCE-001 (B03): what FloFi shows the person of this result itself, written from the full result, and the market ids the conversation remembers. It is never part of
    * the model's input: the orchestrator hands it to the surface beside the model's words (`server/copilot-agent.ts`).
    */
-  readonly yields?: import('../domain/yield-chat-text.ts').YieldCard };
+  readonly yields?: import('../domain/yield-chat-text.ts').YieldCard;
+  /** BUILD-FLOFI-AGENTIC-RAG-001: the document passages of this result, whole, by which the orchestrator checks what the reply says it took from them (`domain/document-citations.ts`). */
+  readonly documents?: readonly import('../domain/document-citations.ts').DocumentPassage[] };
 /** The read-only tools of a turn: their definitions and a runner bound to the request's sanitized context. */
 export type CopilotToolkit = { readonly definitions: readonly Record<string, unknown>[];
   readonly run: (name: string, args: string, context: { readonly card: CopilotContextCard | null; readonly language: 'EN' | 'PT' }) => Promise<CopilotToolResult>;

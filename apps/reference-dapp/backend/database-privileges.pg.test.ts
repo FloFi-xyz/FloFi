@@ -18,6 +18,8 @@ import { writeSupportText } from '../src/admin/support/privacy.ts';
 import { lateAnswersReadable } from '../src/admin/support/wallet-batch-investigation.ts';
 import { unknownWalletBatchRun } from '../src/admin/support/incidents.ts';
 import { createEmailOutbox } from '../src/flight/email/outbox.ts';
+import { createKnowledgeStore } from '../src/knowledge/store.ts';
+import { PUBLISHED_SOURCES } from '../src/knowledge/sources.ts';
 
 const tenantId = 'default';
 const wallet = '0x' + '11'.repeat(20);
@@ -82,7 +84,7 @@ beforeAll(async () => {
     expect(createHash('sha256').update(body).digest('hex')).toBe(m.sha256);
     return { ...m, sql: body };
   }));
-  expect(await migrate(owner(), [...await loadMigrations(), ...optional])).toHaveLength(49);
+  expect(await migrate(owner(), [...await loadMigrations(), ...optional])).toHaveLength(50);
   await owner().query(`REVOKE ALL ON execution_purge_permits, workflow_run_purge_permits FROM ${name('runtime')};
     REVOKE INSERT, UPDATE, DELETE ON schema_migrations, execution_purge_audit, workflow_run_purge_audit FROM ${name('runtime')};
     GRANT EXECUTE ON FUNCTION purge_unstarted_execution(text, text, text), purge_unsubmitted_workflow_run(text, text, text) TO ${name('runtime')}`);
@@ -100,8 +102,8 @@ afterAll(async () => {
 it('reports the old ACL and preserves the protected ledger and runtime during additive preparation', async () => {
   const before = await ledger();
   const pre = await audit('audit');
-  expect(pre).toMatchObject({ existing_protections_intact: true, migration_ledger: { version: 49, entries: 49 } });
-  expect(pre.tables).toHaveLength(131 * roles.filter(r => r !== 'owner').length);
+  expect(pre).toMatchObject({ existing_protections_intact: true, migration_ledger: { version: 50, entries: 50 } });
+  expect(pre.tables).toHaveLength(135 * roles.filter(r => r !== 'owner').length);
   await audit('stage', { apply: true });
   await audit('stage');
   expect(await ledger()).toEqual(before);
@@ -149,7 +151,7 @@ it('applies once and on rerun, checks exact privileges and denies new implicit a
 });
 
 it('preserves runtime startup, account authentication, durable logs, the queue and both checked History functions', async () => {
-  expect(await assertSchemaCompatible(runtime())).toMatchObject({ version: 49, application: 28 });
+  expect(await assertSchemaCompatible(runtime())).toMatchObject({ version: 50, application: 28 });
   const runtimeEnv = { DATABASE_URL: url('runtime'), FLOFI_DEPLOYMENT: 'hosted' };
   const schema = await node('main.ts', ['check-schema'], runtimeEnv);
   expect(schema.stdout).toContain('schema.compatible');
@@ -250,6 +252,19 @@ it('preserves runtime startup, account authentication, durable logs, the queue a
   });
   expect(await history.change(wallet, 'WORKFLOW_RUN', runId, 'DELETE')).toMatchObject({ ok: true, disposition: 'DELETED' });
   expect(await history.change(wallet, 'EXECUTION_RUN', 'acl-run', 'DELETE')).toMatchObject({ ok: true, disposition: 'DELETED' });
+});
+
+it('lets the runtime keep FloFi\'s documents and read them, and rewrite or empty none of them', async () => {
+  const store = createKnowledgeStore(runtime()), source = PUBLISHED_SOURCES[0]!, at = (day: number) => new Date(Date.UTC(2026, 11, 1 + day));
+  const save = (text: string, day: number, raw = text) => store.save(source, { document: { title: 'Page', text }, raw, revision: null, publishedAt: at(day), etag: null }, at(day));
+  await store.register(PUBLISHED_SOURCES.slice(0, 2), at(0)); expect(await store.due(at(0), 5)).toHaveLength(2);
+  for (let day = 1; day <= 14; day += 1) expect(await save(`The zebra rule is ${day}.`, day)).toBe('SAVED');
+  expect(await save('The zebra rule is 14.', 15, 'other markup')).toBe('UNCHANGED'); await store.confirmed(source, at(16), true); await store.failed(PUBLISHED_SOURCES[1]!.id, 'KNOWLEDGE_DOCUMENT_GONE', at(16));
+  const [found] = await store.rank('zebra rule', {}, 3, at(16)); expect(found).toMatchObject({ version: 14, supersededAt: null }); expect(await store.rank('zebra rule', { history: true }, 20, at(16))).toHaveLength(12);
+  expect(await store.around(found!.id, 1, at(16))).toHaveLength(1); expect(await store.holding('zebra', {}, 3, at(16))).toHaveLength(1); expect(await store.damaged()).toEqual([]); expect(await store.state(at(16))).toMatchObject({ documents: 2, ready: 1, failing: 1 });
+  await runtime().query(`INSERT INTO knowledge_passes AS p (name, held_until) VALUES ('ingest', now()) ON CONFLICT (name) DO UPDATE SET held_until = EXCLUDED.held_until WHERE p.held_until <= now()`);
+  for (const refused of [`UPDATE knowledge_versions SET content = 'x'`, `UPDATE knowledge_passages SET body = 'x'`, 'DELETE FROM knowledge_passages', 'DELETE FROM knowledge_documents', 'TRUNCATE knowledge_passes']) await expect(runtime().query(refused), refused).rejects.toMatchObject(restricted);
+  await expect(db('admin_web').query('SELECT * FROM knowledge_documents')).rejects.toMatchObject(restricted);
 });
 
 it('uses dedicated administrative logins for support, privacy, operator audit and FinOps', async () => {

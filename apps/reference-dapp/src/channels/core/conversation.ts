@@ -58,6 +58,7 @@ import { parseLexicon, type LexiconEntry } from '../../domain/copilot-lexicon';
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult, type SurfaceAsk } from '../../domain/copilot-agent';
 import { detectLanguage } from '../../domain/conversation-language';
 import { cloakHandoffUrl, parseCloakIntent } from '../../domain/cloak-intent';
+import { sourceLineOf } from '../../domain/document-citations';
 import { inertText, MARKET_READS_PER_TURN, type CopilotMarketFacts, type CopilotMarketRead } from '../../domain/market-intelligence-chat';
 import { monitorNetworkNames } from '../../domain/market-monitoring-chat';
 import { copilotNetworksMentioned, networkIdentity, networkOfCopilot, type CopilotNetworkId } from '../../domain/network-registry';
@@ -905,7 +906,8 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     const proposed = reply.kind === 'AUTOMATION_PROPOSAL' && reply.automation ? reply.automation : null, filled = proposed && automationHandoffPath({ input: proposed }), said = proposed && automationText(proposed, spoken);
     const explained = [handoff.automationProposal, ...filled ? [handoff.filled] : []].join(' ');
     // The model may repeat a name somebody else gave a token, and a chat turns a domain, a mention or a command into something to press. In FloFi's own messages only its buttons are.
-    const wrote = reply.agent ? reply.text.split('\n').map(inertText).join('\n') : reply.text;
+    // The address of a document FloFi cites is FloFi's own: a model's were taken out before (`withoutLinks`).
+    const wrote = reply.agent ? reply.text.split('\n').map(line => { const source = sourceLineOf(line); return source ? `${inertText(source.words)}: ${source.url}` : inertText(line); }).join('\n') : reply.text;
     const shown = proposed ? (proposed.kind === 'PRICE_TRIGGER' ? [said, explained] : [explained, said]).join('\n') : reply.kind === 'AUTOMATION_PROPOSAL' ? handoff.automationProposal : reply.kind === 'AUTOMATION_MANAGE' ? handoff.manage : wrote;
     const page = reply.kind === 'AUTOMATION_PROPOSAL' || reply.kind === 'AUTOMATION_MANAGE' ? { label: filled ? handoff.open : handoff.automations, url: filled ?? '/app/automations' }
       : reply.link && (CHANNEL_PAGES.has(reply.link.path) || isAutomationHandoff(reply.link.path)) ? { label: reply.link.label, url: reply.link.path } : null;

@@ -1741,3 +1741,18 @@ kept with the account, and connecting one removes the account's earlier
 link. A wallet of those types proven before 0049 is applied is asked
 for its signed message once more afterwards. Keep the ledger intact and roll back only to
 builds accepting 49.
+
+### Published documentation (0050)
+
+Both histories accept optional 0050 after 0049. Upgrade all readers,
+including web, API and workers, to builds accepting 50 first. Back up
+and run `knowledge-migrate` with the migration role on schema 49. It adds
+`knowledge_documents`, `knowledge_versions`, `knowledge_passages` and
+`knowledge_passes`, all empty, and changes nothing that existed. They hold
+public documentation: no column names a tenant, an account or a wallet.
+Then run the updated privilege policy, which requires schema 50 and
+grants the runtime what the worker and the search need. Nothing reads
+the tables until `FLOFI_KNOWLEDGE=enabled`. To stop, unset it. The
+content can be emptied at any time and is read again from its
+publishers. Keep the ledger intact and roll back only to builds
+accepting 50.

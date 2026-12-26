@@ -188,6 +188,15 @@ provider's key; a missing key makes that channel unavailable (fail closed) and i
 `OPENAI_COPILOT_*` bootstrap stays OpenAI-only. Both keys are server-side Vercel variables (Production, and Preview only if a Preview
 should call the provider); neither belongs on the Railway API or worker, and neither may be `NEXT_PUBLIC_*`.
 
+### Published documentation for the assistant (BUILD-FLOFI-AGENTIC-RAG-001)
+
+| Variable | Purpose | Secret | Where | Default / when missing |
+| --- | --- | --- | --- | --- |
+| `FLOFI_KNOWLEDGE` | `enabled` turns on FloFi's documents. On the **worker** it reads the registered sources from `raw.githubusercontent.com`, 12 every 15 minutes, and asks `api.github.com` for the day of a changed one, both without a credential. On **Vercel** it offers the web and Telegram agent the tool `search_documents`. Any other value is off | no | worker, then Vercel | off: the agent has the tools it had |
+
+Needs schema 50 (`knowledge-migrate`, [SCHEMA-COMPATIBILITY.md](SCHEMA-COMPATIBILITY.md#published-documentation-0050)) and the updated privilege policy. Without the tables the worker logs
+`knowledge.unavailable` and the tool answers `DOCUMENTS_UNAVAILABLE`. Order and checks: [the build record](../builds/BUILD-FLOFI-AGENTIC-RAG-001.md#8-activation).
+
 ## 5b. Remote MCP gateway (BUILD-MCP-001 / BUILD-MCP-002, `POST /api/mcp`, OAuth, `/approve`)
 
 Off unless enabled. Uses no model key. OAuth, approvals and wallet links need PostgreSQL platform state (`DATABASE_URL`,

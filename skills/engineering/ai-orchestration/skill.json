@@ -2,7 +2,7 @@
   "format": "flofi.engineering-skill.v1",
   "id": "engineering/ai-orchestration",
   "title": "AI orchestration and Copilot provider boundaries",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "networks": [],
   "protocols": [],
   "operations": [],
@@ -133,7 +133,7 @@
     }
   ],
   "guidance": "SKILL.md",
-  "guidanceDigest": "sha256:ec3564dd2b06d46bab135f7cc29bd73c20c4121aa798ca60cee95be2c583a2ac",
+  "guidanceDigest": "sha256:0f67be894ccca0f106f8b3b2465f312939547e4f9a5a68f7b64b4727e88e1c0c",
   "reviewIntervalDays": 90,
   "authority": "ENGINEERING_REFERENCE_ONLY",
   "performance": []
