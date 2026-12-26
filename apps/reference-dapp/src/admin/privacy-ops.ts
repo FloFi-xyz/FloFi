@@ -305,12 +305,14 @@ export async function privacyAccess(db: Database, tenantId: string, requestId: s
     }
     const principalEvents = s.principal ? (await tx.query<{ kind: string; n: number }>(`SELECT kind, count(*)::int AS n FROM admin_audit_events WHERE tenant_id = $1 AND actor = $2
       GROUP BY kind ORDER BY kind`, [tenantId, s.principal])).rows : [];
+    const delegatedExecutions = s.account ? (await tx.query<{ state: string; count: number }>(`SELECT state, count(*)::int AS count FROM delegated_executions
+      WHERE tenant_id=$1 AND owner_account=$2 AND rule_id IS NOT NULL GROUP BY state ORDER BY state`, [tenantId, s.account])).rows : [];
     const truncated = texts.rows.length > TEXT_LIMIT;
     await complete(tx, tenantId, requestId, { runs: runs.rows.reduce((n, r) => n + r.n, 0) + bitcoinRuns.length, supportTexts: Math.min(texts.rows.length, TEXT_LIMIT), textsTruncated: truncated,
       lookups: lookups.length, unlinkablePeriods: unlinkablePeriods.length, workflowRuns: workflowRuns.rows.reduce((n, r) => n + r.n, 0),
-      deletedWorkflowRunAttempts: deletedAttempts.rows.length });
+      delegatedExecutions: delegatedExecutions.reduce((n, r) => n + r.count, 0), deletedWorkflowRunAttempts: deletedAttempts.rows.length });
     return { requestId, subjectKind: request.subject_kind, textsTruncated: truncated,
-      executionRuns: bitcoinRuns.length ? [...runs.rows, { flow: 'bitcoin-transfer', n: bitcoinRuns.length }] : runs.rows,
+      delegatedExecutions, executionRuns: bitcoinRuns.length ? [...runs.rows, { flow: 'bitcoin-transfer', n: bitcoinRuns.length }] : runs.rows,
       // BUILD-BITCOIN-WALLET-003: identities and states only (no amount or recipient); the full record stays in the run log under financial retention.
       bitcoinTransfers: bitcoinRuns.map(r => ({ runId: r.run_id, status: r.status, createdAt: r.created_at.toISOString(), updatedAt: r.updated_at.toISOString() })),
       workflowRuns: workflowRuns.rows.map(r => ({ state: r.state, stepCount: r.step_count, count: r.n })),

@@ -38,7 +38,7 @@ export const ADMIN_COMMANDS = ['grant', 'revoke', 'list', 'end-sessions', 'audit
   // BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): 0044 (automation notifications linked once per FloFi account).
   'account-notifications-migrate',
   'privacy-journal-migrate',
-  'flight-followups-migrate', 'telegram-portfolio-migrate', 'automation-edits-migrate', 'bitcoin-wallet-link-types-migrate', 'knowledge-migrate',
+  'flight-followups-migrate', 'telegram-portfolio-migrate', 'automation-edits-migrate', 'bitcoin-wallet-link-types-migrate', 'knowledge-migrate', 'automation-wallets-migrate',
   // BUILD-FLOFI-EXECUTION-RECONCILIATION-002: release attention flags whose only stopped tasks were evidence archives now archived (dry run unless --apply).
   'release-attention',
   // BUILD-FLOFI-EXECUTION-RECONCILIATION-003: runs closed with a wallet batch of unknown outcome that a check has since proven never ran (dry run unless --apply).
@@ -103,9 +103,10 @@ export async function runAdminCommand(command: AdminCommand, values: Readonly<Re
     case 'automation-edits-migrate':
     case 'bitcoin-wallet-link-types-migrate':
     case 'knowledge-migrate':
+    case 'automation-wallets-migrate':
     case 'telegram-portfolio-migrate':
     case 'flight-followups-migrate': {
-      const edits = command === 'automation-edits-migrate', linkTypes = command === 'bitcoin-wallet-link-types-migrate', knowledge = command === 'knowledge-migrate';
+      const edits = command === 'automation-edits-migrate', linkTypes = command === 'bitcoin-wallet-link-types-migrate', knowledge = command === 'knowledge-migrate', automationWallets = command === 'automation-wallets-migrate';
       const portfolio = command === 'telegram-portfolio-migrate';
       const activateSync = command === 'finops-sync-migrate', positionPurge = command === 'position-purge-migrate', singleStep = command === 'single-step-runs-migrate';
       const runPurge = command === 'workflow-run-purge-migrate';
@@ -119,10 +120,12 @@ export async function runAdminCommand(command: AdminCommand, values: Readonly<Re
       const privacyJournal = command === 'privacy-journal-migrate';
       const followups = command === 'flight-followups-migrate';
       // Reuse the untouched 0045 SQL. Either feature can be installed first on 44.
-      const current = (knowledge || linkTypes || edits || portfolio || privacyJournal || followups) ? (await db.query<{ name: string }>('SELECT name FROM schema_migrations WHERE version=45')).rows[0]?.name : undefined;
+      const current = (automationWallets || knowledge || linkTypes || edits || portfolio || privacyJournal || followups) ? (await db.query<{ name: string }>('SELECT name FROM schema_migrations WHERE version=45')).rows[0]?.name : undefined;
       const flightFirst = current ? current === 'flight_followups' : followups;
-      const count = knowledge ? 22 : linkTypes ? 21 : edits ? 20 : portfolio ? 19 : (privacyJournal || followups) ? (flightFirst === followups ? 17 : 18) : accountNotifications ? 16 : transferMessages ? 15 : conversations ? 14 : walletLinks ? 13 : bitcoinRecipients ? 12 : lendingPurge ? 11 : collection ? 10 : revenue ? 9 : studioCertification ? 8 : studio ? 7 : projects ? 6 : runPurge ? 5 : singleStep ? 4 : positionPurge ? 3 : activateSync ? 2 : 1;
+      const count = automationWallets ? 23 : knowledge ? 22 : linkTypes ? 21 : edits ? 20 : portfolio ? 19 : (privacyJournal || followups) ? (flightFirst === followups ? 17 : 18) : accountNotifications ? 16 : transferMessages ? 15 : conversations ? 14 : walletLinks ? 13 : bitcoinRecipients ? 12 : lendingPurge ? 11 : collection ? 10 : revenue ? 9 : studioCertification ? 8 : studio ? 7 : projects ? 6 : runPurge ? 5 : singleStep ? 4 : positionPurge ? 3 : activateSync ? 2 : 1;
       const target = await db.query<{ version: number }>('SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1');
+      // BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-001: on exact schema 50 it applies only the certified 0051; on 51 a rerun applies nothing.
+      if (automationWallets && (target.rows[0]?.version ?? 0) < 50) throw new Error('AUTOMATION_WALLETS_REQUIRES_SCHEMA_50');
       // BUILD-FLOFI-AGENTIC-RAG-001: on exact schema 49 it applies only the certified 0050; on 50 a rerun applies nothing.
       if (knowledge && (target.rows[0]?.version ?? 0) < 49) throw new Error('KNOWLEDGE_REQUIRES_SCHEMA_49');
       // BUILD-BITCOIN-WALLET-005: on exact schema 48 it applies only the certified 0049; on 49 a rerun applies nothing.
@@ -175,6 +178,7 @@ export async function runAdminCommand(command: AdminCommand, values: Readonly<Re
       // certificate) and leaves it alone: e.g. `finops-sync-migrate` on schema 31, or `single-step-runs-migrate` on schema 33.
       if ((target.rows[0]?.version ?? 0) > 28 + count) return { applied: await migrate(db, migrations) };
       const identities = certifiedForwardHistory(flightFirst).slice(0, count);
+      if (automationWallets && identities.at(-1)?.name !== 'automation_wallets') throw new Error('AUTOMATION_WALLETS_MIGRATION_NOT_CERTIFIED');
       if (knowledge && identities.at(-1)?.name !== 'knowledge') throw new Error('KNOWLEDGE_MIGRATION_NOT_CERTIFIED');
       if (linkTypes && identities.at(-1)?.name !== 'bitcoin_wallet_link_types') throw new Error('BITCOIN_WALLET_LINK_TYPES_MIGRATION_NOT_CERTIFIED');
       if (edits && identities.at(-1)?.name !== 'automation_edits') throw new Error('AUTOMATION_EDITS_MIGRATION_NOT_CERTIFIED');
@@ -193,7 +197,7 @@ export async function runAdminCommand(command: AdminCommand, values: Readonly<Re
       const migrationsToApply = await Promise.all(identities.filter(identity => !migrations.some(shipped => shipped.version === identity.version)).map(async identity => {
         const sql = await readFile(forwardMigrationSqlUrl(identity), 'utf8');
         if (createHash('sha256').update(sql).digest('hex') !== identity.sha256)
-          throw new Error(identity.version === 50 ? 'KNOWLEDGE_MIGRATION_DIGEST_MISMATCH' : identity.version === 49 ? 'BITCOIN_WALLET_LINK_TYPES_MIGRATION_DIGEST_MISMATCH' : identity.version === 48 ? 'AUTOMATION_EDITS_MIGRATION_DIGEST_MISMATCH' : identity.version === 47 ? 'TELEGRAM_PORTFOLIO_MIGRATION_DIGEST_MISMATCH' : identity.name === 'flight_followups' ? 'FLIGHT_FOLLOWUPS_MIGRATION_DIGEST_MISMATCH' : identity.name === 'privacy_journal' ? 'PRIVACY_JOURNAL_MIGRATION_DIGEST_MISMATCH' : identity.version === 44 ? 'ACCOUNT_NOTIFICATIONS_MIGRATION_DIGEST_MISMATCH' : identity.version === 43 ? 'TRANSFER_MESSAGES_MIGRATION_DIGEST_MISMATCH' : identity.version === 42 ? 'CONVERSATION_HISTORY_MIGRATION_DIGEST_MISMATCH' : identity.version === 41 ? 'BITCOIN_WALLET_LINKS_MIGRATION_DIGEST_MISMATCH' : identity.version === 40 ? 'BITCOIN_RECIPIENTS_MIGRATION_DIGEST_MISMATCH' : identity.version === 39 ? 'LENDING_PURGE_MIGRATION_DIGEST_MISMATCH' : identity.version === 38 ? 'REVENUE_COLLECTION_MIGRATION_DIGEST_MISMATCH' : identity.version === 37 ? 'REVENUE_ORIGINS_MIGRATION_DIGEST_MISMATCH' : identity.version === 36 ? 'STUDIO_CERTIFICATION_MIGRATION_DIGEST_MISMATCH' : identity.version === 35 ? 'STUDIO_MIGRATION_DIGEST_MISMATCH' : identity.version === 34 ? 'DEVELOPER_PROJECTS_MIGRATION_DIGEST_MISMATCH' : identity.version === 33 ? 'WORKFLOW_RUN_PURGE_MIGRATION_DIGEST_MISMATCH' : identity.version === 32 ? 'SINGLE_STEP_RUNS_MIGRATION_DIGEST_MISMATCH'
+          throw new Error(identity.version === 51 ? 'AUTOMATION_WALLETS_MIGRATION_DIGEST_MISMATCH' : identity.version === 50 ? 'KNOWLEDGE_MIGRATION_DIGEST_MISMATCH' : identity.version === 49 ? 'BITCOIN_WALLET_LINK_TYPES_MIGRATION_DIGEST_MISMATCH' : identity.version === 48 ? 'AUTOMATION_EDITS_MIGRATION_DIGEST_MISMATCH' : identity.version === 47 ? 'TELEGRAM_PORTFOLIO_MIGRATION_DIGEST_MISMATCH' : identity.name === 'flight_followups' ? 'FLIGHT_FOLLOWUPS_MIGRATION_DIGEST_MISMATCH' : identity.name === 'privacy_journal' ? 'PRIVACY_JOURNAL_MIGRATION_DIGEST_MISMATCH' : identity.version === 44 ? 'ACCOUNT_NOTIFICATIONS_MIGRATION_DIGEST_MISMATCH' : identity.version === 43 ? 'TRANSFER_MESSAGES_MIGRATION_DIGEST_MISMATCH' : identity.version === 42 ? 'CONVERSATION_HISTORY_MIGRATION_DIGEST_MISMATCH' : identity.version === 41 ? 'BITCOIN_WALLET_LINKS_MIGRATION_DIGEST_MISMATCH' : identity.version === 40 ? 'BITCOIN_RECIPIENTS_MIGRATION_DIGEST_MISMATCH' : identity.version === 39 ? 'LENDING_PURGE_MIGRATION_DIGEST_MISMATCH' : identity.version === 38 ? 'REVENUE_COLLECTION_MIGRATION_DIGEST_MISMATCH' : identity.version === 37 ? 'REVENUE_ORIGINS_MIGRATION_DIGEST_MISMATCH' : identity.version === 36 ? 'STUDIO_CERTIFICATION_MIGRATION_DIGEST_MISMATCH' : identity.version === 35 ? 'STUDIO_MIGRATION_DIGEST_MISMATCH' : identity.version === 34 ? 'DEVELOPER_PROJECTS_MIGRATION_DIGEST_MISMATCH' : identity.version === 33 ? 'WORKFLOW_RUN_PURGE_MIGRATION_DIGEST_MISMATCH' : identity.version === 32 ? 'SINGLE_STEP_RUNS_MIGRATION_DIGEST_MISMATCH'
             : identity.version === 31 ? 'POSITION_PURGE_MIGRATION_DIGEST_MISMATCH' : 'FINOPS_MIGRATION_DIGEST_MISMATCH');
         return { ...identity, sql };
       }));

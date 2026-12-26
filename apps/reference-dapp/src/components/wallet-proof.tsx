@@ -270,9 +270,9 @@ export function useWalletProof(namespace: Namespace | null, chain: SolanaWalletC
 }
 
 /** The proof buttons for one namespace, or the proven account. */
-export function WalletProof({ namespace, proof, automationOwner, onDemand = false }: { namespace: Namespace; proof: ReturnType<typeof useWalletProof>; automationOwner?: string | undefined; onDemand?: boolean }) {
+export function WalletProof({ namespace, proof, automationOwner, verifyLabel = false, onDemand = false }: { namespace: Namespace; proof: ReturnType<typeof useWalletProof>; automationOwner?: string | undefined; verifyLabel?: boolean; onDemand?: boolean }) {
   const { t: tr } = useLocale();
-  if (automationOwner) return <AutomationOwnership key={JSON.stringify([namespace, automationOwner, proof.accountKey])} address={automationOwner} proof={proof} onDemand={onDemand}/>;
+  if (automationOwner) return <AutomationOwnership key={JSON.stringify([namespace, automationOwner, proof.accountKey])} address={automationOwner} verifyLabel={verifyLabel} proof={proof} onDemand={onDemand}/>;
   if (proof.proven && (!proof.connected || (namespace === 'solana' ? proof.connected === proof.proven : proof.connected.toLowerCase() === proof.proven.toLowerCase())))
     return <p>{tr("Signed in as ")}<code>{proof.proven}</code> ({namespace === 'solana' ? 'Solana' : 'Ethereum'}).</p>;
   // V2-QA-013: an already connected wallet is only asked to sign the verification message (the proof reuses that connection), so the button says
@@ -284,7 +284,7 @@ export function WalletProof({ namespace, proof, automationOwner, onDemand = fals
 }
 
 /** One attempt per refused read. Refusal or cancellation leaves an explicit retry, never a prompt loop. */
-export function AutomationOwnership({ address, proof, onDemand = false }: { onDemand?: boolean; address: string; proof: ReturnType<typeof useWalletProof> }) {
+export function AutomationOwnership({ address, proof, verifyLabel, onDemand = false }: { verifyLabel?: boolean; onDemand?: boolean; address: string; proof: ReturnType<typeof useWalletProof> }) {
   const { t } = useLocale();
   const [failed, setFailed] = useState(false), [requested, setRequested] = useState(!onDemand);
   const started = useRef(false), mounted = useRef(false);
@@ -297,7 +297,7 @@ export function AutomationOwnership({ address, proof, onDemand = false }: { onDe
     void proof.ensureAutomationOwner(address, () => mounted.current).then(ok => { if (!ok) retry(); }, retry);
   };
   useEffect(() => { if (requested) start(); }, [requested, proof.checking, proof.busy]);
-  if (!requested) return <button type="button" className="ux-button ux-button-small" onClick={() => setRequested(true)}>{t('Show automations')}</button>;
+  if (!requested) return <button type="button" className="ux-button ux-button-small" onClick={() => setRequested(true)}>{t(verifyLabel ? 'Verify wallet' : 'Show automations')}</button>;
   return failed ? <div role="alert">{t('Wallet verification was not completed. Try again.')}
     <button type="button" className="ux-button ux-button-small" disabled={proof.busy || proof.checking}
       onClick={() => { started.current = false; start(); }}>{t('Try again')}</button></div>

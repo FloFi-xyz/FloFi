@@ -69,13 +69,13 @@ export const MARKET_MONITORING: Readonly<Record<Language, Readonly<Record<string
     conditions: 'A price above or below a value you choose, or a rise or a drop of a percentage from a reference price you choose; a watch, or a purchase of a fixed amount, every day, every week, every two weeks, every month or on days and times you choose.',
     frequency: 'Checked at the interval you choose (every 5 to 1440 minutes; a watch or a recurring purchase at its scheduled time): periodic reads, not real-time streaming.',
     freshness: 'CoinGecko onchain reference price (GeckoTerminal), used only when at most 5 minutes old; a stale, failed or rate-limited read changes nothing. A recurring purchase is prepared at its time without a price check.',
-    action: 'Notify only, or prepare a supported catalog swap or Jupiter swap of that exact token that you then review and sign; a market condition never authorizes or sends anything.',
+    action: 'Notify only, or prepare a supported catalog swap or Jupiter swap of that exact token that you then review and sign. A market condition alone never authorizes spending. A single price condition can trigger a supported ERC-20 transfer if automatic mode is available and you have signed its limits in FloFi.',
     creation: 'Created in the FloFi app or its web chat by the owner; this MCP server reads their status only.' },
   PT: { subjects: 'Tokens pela rede e contrato ERC-20 exato ou tokens da Solana pelo mint exato, como discover_tokens, research_token, compare_tokens e analyze_portfolio os retornam.',
     conditions: 'Um preço acima ou abaixo de um valor que você escolhe, ou uma alta ou queda de uma porcentagem a partir de um preço de referência que você escolhe; uma ronda, ou uma compra de valor fixo, todo dia, toda semana, a cada duas semanas, todo mês ou em dias e horários que você escolhe.',
     frequency: 'Verificado no intervalo que você escolhe (a cada 5 a 1440 minutos; uma ronda ou uma compra recorrente no horário agendado): leituras periódicas, não um fluxo em tempo real.',
     freshness: 'Preço de referência onchain da CoinGecko (GeckoTerminal), usado só com no máximo 5 minutos; uma leitura desatualizada, com falha ou limitada não muda nada. Uma compra recorrente é preparada no horário dela, sem checar o preço.',
-    action: 'Só avisar, ou preparar uma troca pelo catálogo compatível ou na Jupiter desse token exato que você revisa e assina; uma condição de mercado nunca autoriza nem envia nada.',
+    action: 'Só avisar, ou preparar uma troca pelo catálogo compatível ou na Jupiter desse token exato que você revisa e assina. Uma condição de mercado por si só nunca autoriza gastos. Uma condição de preço pode acionar uma transferência ERC-20 compatível se o modo automático estiver disponível e você tiver assinado os limites no FloFi.',
     creation: 'Criado no app da FloFi ou no seu chat web pelo dono; este servidor MCP só lê o status.' },
 });
 /** BUILD-FLOFI-DEFI-INTELLIGENCE-001: what one condition can combine (static, FloFi's own copy). */
@@ -114,7 +114,8 @@ export function automationTypes(language: Language) {
     conditionExpressions: CONDITION_EXPRESSIONS[language], guardians: { ...GUARDIANS[language], types: GUARDIAN_TYPES.map(type => ({ type, label: guardianTypeText(type, language) })) },
     kinds: AUTOMATION_KINDS.map(kind => ({ kind, label: translate(language, kind === 'SCHEDULED_DCA' ? 'Recurring buy or deposit' : KIND_LABEL[kind]), description: translate(language, KIND_DESCRIPTION[kind]) })),
     executionMode: { mode: EXECUTION_MODE, label: translate(language, 'Ask me before every execution'), description: automationFaq('AUTHORIZATION', language) },
-    delegatedExecution: { available: false as const, reason: 'EXECUTOR_FUNDED_GAS_RETIRED' as const, description: automationFaq('DELEGATION_STATUS', language) },
+    // ADR-0012: an assistant can explain it. Granting, resuming and revoking it is done by the owner, in FloFi.
+    delegatedExecution: { available: false as const, reason: 'AUTHORIZED_IN_FLOFI_ONLY' as const, description: automationFaq('DELEGATION_STATUS', language), mode: 'DELEGATED_WITH_LIMITS', deployment: 'CHECK_IN_FLOFI' },
     faq: AUTOMATION_FAQ_TOPICS.map(topic => ({ topic, answer: automationFaq(topic, language) })),
     // The Automations page, as FloFi's platform guide names it (a relative path on FloFi's own website).
     management: AUTOMATION_MANAGEMENT[language], link: platformAnswer('AUTOMATIONS', language, 'MCP').link,
@@ -145,7 +146,7 @@ function ruleStatus(owner: McpWalletOwner, read: RuleView, history: RuleHistoryV
     stateLabel: label(language, STATE_LABEL, rule.state), executionMode: rule.executionMode, owner: { namespace: owner.namespace, address: owner.address },
     ...rule.guardian ? { guardianId: rule.guardian.id } : {},
     summary: ruleSummary(rule, language, { masked: true }), nextEvaluationAt: rule.nextEvaluationAt, lastEvaluationAt: rule.lastEvaluationAt,
-    lastOutcome: withheld ? null : rule.lastOutcome, lastOutcomeLabel: withheld ? translate(language, 'Shown only in the FloFi app') : label(language, OUTCOME_LABEL, rule.lastOutcome),
+    lastOutcome: withheld ? null : rule.lastOutcome, lastOutcomeLabel: withheld ? translate(language, 'Shown only in the FloFi app') : rule.executionMode === 'DELEGATED_WITH_LIMITS' && rule.lastOutcome === 'TRIGGERED' ? (language === 'PT' ? 'Execução automática na fila' : 'Automatic run queued') : label(language, OUTCOME_LABEL, rule.lastOutcome),
     attention: rule.attention, pendingProposals: withheld ? null : rule.pending, expiresAt: rule.expiresAt,
     ...marketOf(rule), ...conditionOf(rule, language),
     // Overview: the rule's own history and proposals were not read, and the explanation says so instead of guessing.

@@ -12,14 +12,15 @@ import type { FloFiPrivy } from './privy-context';
 const EVM = '0xABCDEF0123456789ABCDEF0123456789ABCDEF01', SOLANA = '7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV';
 const sdk = vi.hoisted(() => ({ ready: true, authenticated: true, evmWalletsReady: false, solanaReady: false,
   evmWallets: [] as { address: string; chainId: string; connectorType: string; meta: { name: string } }[],
-  solanaWallets: [] as { address: string; standardWallet: unknown }[], signedSolana: [] as Record<string, unknown>[] }));
+  solanaWallets: [] as { address: string; standardWallet: unknown }[], signedSolana: [] as Record<string, unknown>[],
+  /** Automation wallets (ADR-0012): the person's further wallets, and what was asked of Privy about signers. */ further: [] as Record<string, unknown>[], signers: [] as unknown[] }));
 const unused = () => { throw new Error('not used by this test'); };
 vi.mock('@privy-io/react-auth', () => ({
   PrivyProvider: ({ children }: { children: unknown }) => children,
   useUser: () => ({ refreshUser: unused }),
   usePrivy: () => ({ ready: sdk.ready, authenticated: sdk.authenticated, getAccessToken: async () => null, user: { id: 'did:privy:test', linkedAccounts: [
     { type: 'wallet', walletClientType: 'privy', chainType: 'ethereum', address: EVM, imported: false },
-    { type: 'wallet', walletClientType: 'privy', chainType: 'solana', address: SOLANA, imported: false }] } }),
+    { type: 'wallet', walletClientType: 'privy', chainType: 'solana', address: SOLANA, imported: false }, ...sdk.further] } }),
   useWallets: () => ({ wallets: sdk.evmWallets, ready: sdk.evmWalletsReady }),
   useLogin: () => ({ login: unused }), useLoginWithOAuth: () => ({ initOAuth: unused }), useLoginWithEmail: () => ({ sendCode: unused, loginWithCode: unused }),
   useLogout: () => ({ logout: unused }), useCreateWallet: () => ({ createWallet: unused }), useImportWallet: () => ({ importWallet: unused }),
@@ -27,6 +28,7 @@ vi.mock('@privy-io/react-auth', () => ({
   // BUILD-FLOFI-GAS-ABSTRACTION-MULTICHAIN-003: the bridge also wires Privy's typed-data signer (0x Gasless).
   useSignTypedData: () => ({ signTypedData: unused }),
   useSign7702Authorization: () => ({ signAuthorization: unused }),
+  useSigners: () => ({ addSigners: async (input: unknown) => { sdk.signers.push({ add: input }); }, removeSigners: async (input: unknown) => { sdk.signers.push({ remove: input }); } }),
 }));
 vi.mock('@privy-io/react-auth/solana', () => ({
   defaultSolanaRpcsPlugin: () => ({}), toSolanaWalletConnectors: () => ({}),
@@ -45,7 +47,7 @@ async function bridge(): Promise<FloFiPrivy> {
   if (!seen) throw new Error('Privy did not mount');
   return seen;
 }
-afterEach(() => Object.assign(sdk, { ready: true, authenticated: true, evmWalletsReady: false, solanaReady: false, evmWallets: [], solanaWallets: [] }));
+afterEach(() => Object.assign(sdk, { ready: true, authenticated: true, evmWalletsReady: false, solanaReady: false, evmWallets: [], solanaWallets: [], further: [], signers: [] }));
 
 describe('Privy bridge signing readiness (issue #149)', () => {
   it('does not offer EVM signing until Privy reports its wallets ready, then does', async () => {
@@ -80,6 +82,19 @@ describe('Privy bridge signing readiness (issue #149)', () => {
     expect(await (await bridge()).signSolanaTransaction(SOLANA, transaction, review)).toEqual(Uint8Array.of(9));
     expect(sdk.signedSolana).toEqual([{ transaction, wallet: sdk.solanaWallets[0], chain: 'solana:mainnet', options: { uiOptions: { showWalletUIs: true, buttonText: 'Sign', description: review.description,
       transactionInfo: { title: review.title, action: review.action }, successHeader: 'Signed. Close this window to send it', successDescription: 'FloFi sends nothing until you close this window.' } } }]);
+  });
+  it('ADR-0012: a FloFi key goes only on an automation wallet, always under a policy, and never on the person’s FloFi Wallet', async () => {
+    const AUTOMATION = '0x' + 'a7'.repeat(20);
+    sdk.further = [{ type: 'wallet', walletClientType: 'privy', chainType: 'ethereum', address: AUTOMATION, imported: false, walletIndex: 1 }]; sdk.evmWalletsReady = true;
+    const privy = await bridge(), automation = privy.automation!, signer = { signerId: 'flofi-signer', policyId: 'policy-1' };
+    expect(automation.wallets).toEqual([AUTOMATION]); expect(privy.embedded.map(w => w.address)).toEqual([EVM.toLowerCase(), SOLANA]);
+    // Nothing that signs a workflow can use it, and nothing of the automatic mode can use the main wallet.
+    expect(privy.canSign('evm', AUTOMATION)).toBe(false); await expect(privy.signEvmMessage(AUTOMATION, 'x')).rejects.toThrow('FLOFI_WALLET_ACCOUNT_MISMATCH');
+    for (const attempt of [() => automation.addSigner(EVM, signer), () => automation.removeSigners(EVM), () => automation.signTypedData(EVM, {} as never), () => automation.signTransaction(EVM, {} as never), () => automation.addSigner('0x' + '1'.repeat(40), signer)])
+      await expect(attempt()).rejects.toThrow('FLOFI_WALLET_ACCOUNT_MISMATCH');
+    await expect(automation.addSigner(AUTOMATION, { signerId: 'flofi-signer', policyId: '' })).rejects.toThrow('AUTOMATION_POLICY_REFUSED'); expect(sdk.signers).toEqual([]);
+    await automation.addSigner(AUTOMATION, signer); await automation.removeSigners(AUTOMATION);
+    expect(sdk.signers).toEqual([{ add: { address: AUTOMATION, signers: [{ signerId: 'flofi-signer', policyIds: ['policy-1'] }] } }, { remove: { address: AUTOMATION } }]);
   });
   it('publishes the connected external wallets for display as their ecosystems become ready', async () => {
     sdk.evmWallets = [{ address: EVM, chainId: 'eip155:42161', connectorType: 'injected', meta: { name: 'MetaMask' } }];

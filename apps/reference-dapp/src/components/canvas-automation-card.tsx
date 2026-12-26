@@ -23,6 +23,7 @@ import { useLocale } from '../i18n/locale';
 import { ActionIcon } from './action-icon';
 import { TokenIdentity, TokenRouteNote } from './automation-token-picker';
 import { AccountTelegram } from './automations-workspace';
+import { AutomaticStatus } from './automatic-list';
 import { currentFloFiPrivy } from '../accounts/privy-context';
 import { useCanvasAutomation, type CanvasAutomationController } from '../state/canvas-automation';
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
@@ -317,7 +318,8 @@ function RuleFields({ automation, card }: { automation: CanvasAutomationControll
     </dl>
     {editable && <ScheduleInputs card={card} edit={automation.edit} disabled={locked} zoneLocked/>}
     {held && card.expression && <ConditionFields automation={automation} card={card} disabled={locked} issues={automation.change && !automation.change.ok ? automation.change.issues : null}/>}
-    {unsupported && <p className="composer-quote-note" role="note">{tr(unsupported)}{condition.kind !== 'NONE' && <> <a href="/app/automations">{tr('Open Automations')}</a></>}</p>}
+    {rule.executionMode === 'DELEGATED_WITH_LIMITS' && automation.owner && <AutomaticStatus owner={automation.owner} ruleId={rule.ruleId} version={rule.version}/>}
+    {unsupported && <p className="composer-quote-note" role="note">{tr(unsupported)}{(condition.kind !== 'NONE' || rule.executionMode === 'DELEGATED_WITH_LIMITS') && <> <a href="/app/automations">{tr('Open Automations')}</a></>}</p>}
     {rule.attention && <p className="composer-amount-error" role="status">{tr('This automation needs your attention in Automations.')}</p>}
     <div className="composer-amount-actions">
       {held && !card.expression && <button type="button" className="composer-amount-review" disabled={locked} onClick={event => { automation.edit(held); focusNext(event.currentTarget, CONDITION_EDITOR); }}>{tr('Edit the condition')}</button>}

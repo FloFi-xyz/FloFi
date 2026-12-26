@@ -7,8 +7,9 @@
  *   unexpired), against the app's published key (`PRIVY_VERIFICATION_KEY` when configured, else the app's JWKS from Privy);
  * - it then reads that user from Privy's API with the app secret (server only), and takes the user's verified identities (Google, Apple,
  *   email, external wallets proven by a signature) and embedded wallets from that answer, never from the browser.
- * The app secret authenticates FloFi to Privy's API only. FloFi's server holds no wallet key, no authorization key and no session signer:
- * it cannot sign with anyone's wallet, and nothing here adds a signer or delegates a permission.
+ * The app secret authenticates FloFi to Privy's API only. This module holds no wallet key, no authorization key and no session signer: it
+ * cannot sign with anyone's wallet, and nothing here adds a signer or delegates a permission. (ADR-0012: the one authorization key FloFi has is
+ * read by the delegated executor alone, `delegation/privy-wallet-signer.ts`, and works only on automation wallets, under their owners' policies.)
  */
 import type { PrivyClient } from '@privy-io/node';
 import { parseBitcoinAddress } from '@defi-workflow-engine/workflow-contracts';
@@ -29,9 +30,10 @@ export type PrivyBrowserConfig = { readonly appId: string; readonly apple: boole
 export type PrivyToken = { readonly userId: string; readonly sessionId: string; readonly issuedAt: number; readonly expiresAt: number };
 /** One wallet held in the person's Privy embedded wallet (public metadata only). */
 export type PrivyEmbeddedWallet = { readonly ecosystem: WalletEcosystem; readonly address: string; readonly imported: boolean; readonly walletId: string | null;
-  /** Whether the person granted Privy session signers (delegated actions) on it. FloFi never asks for this. */
+  /** Whether the person granted Privy session signers (delegated actions) on it. FloFi never asks for this on a wallet listed here; an automation wallet (ADR-0012) is not one of them. */
   readonly delegated: boolean };
 export type PrivyUser = { readonly id: string;
+  /** ADR-0012: the EVM wallets Privy generated for the person after their first one. Never in `wallets`; absent when there are none. */ readonly automationWallets?: readonly string[];
   /** Verified identities FloFi can sign someone in with: Google/Apple subjects, a verified email, external wallets proven by signature. */
   readonly identities: readonly IdentityClaim[];
   /** The most recently verified sign-in method, or null when the user has none FloFi accepts (for example SMS only). */
@@ -130,7 +132,7 @@ const since = (account: Json): number | null => seconds(account.first_verified_a
 export function readPrivyUser(value: unknown, userId: string, options: { readonly apple?: boolean } = {}): PrivyUser {
   const user = record(value);
   if (user.id !== userId || !PRIVY_USER_ID.test(userId) || !Array.isArray(user.linked_accounts)) return fail('PRIVY_RESPONSE_INVALID');
-  const identities: IdentityClaim[] = [], wallets: PrivyEmbeddedWallet[] = [], bitcoinWallets = new Set<string>();
+  const identities: IdentityClaim[] = [], wallets: PrivyEmbeddedWallet[] = [], bitcoinWallets = new Set<string>(), automationWallets: string[] = [];
   let method: SessionMethod | null = null, latest = -1;
   let loginWallet: string | undefined, login: IdentityClaim | null = null;
   const seen = (kind: SessionMethod, at: unknown, address?: string) => {
@@ -166,6 +168,8 @@ export function readPrivyUser(value: unknown, userId: string, options: { readonl
       const ecosystem: WalletEcosystem = account.chain_type === 'ethereum' ? 'evm' : 'solana', address = canonicalAddress(ecosystem, account.address);
       if (!address) continue;
       if (account.wallet_client_type === 'privy' && account.connector_type === 'embedded') {
+        // ADR-0012: a further generated EVM wallet is an automation wallet, which holds what its owner deposited for one automation. It is never saved as a wallet of the account.
+        if (ecosystem === 'evm' && account.imported !== true && typeof account.wallet_index === 'number' && account.wallet_index > 0) { automationWallets.push(address); continue; }
         wallets.push({ ecosystem, address, imported: account.imported === true, delegated: account.delegated === true,
           walletId: typeof account.id === 'string' && RESOURCE.test(account.id) ? account.id : null });
       } else if (account.wallet_client_type !== 'privy' && account.connector_type !== 'embedded') {
@@ -176,7 +180,7 @@ export function readPrivyUser(value: unknown, userId: string, options: { readonl
       }
     }
   }
-  return { id: userId, identities, method, wallets, ...(bitcoinWallets.size ? { bitcoinWallets: [...bitcoinWallets] } : {}), verifiedAt: method === null || latest <= 0 ? null : latest,
+  return { id: userId, identities, method, wallets, ...(bitcoinWallets.size ? { bitcoinWallets: [...bitcoinWallets] } : {}), ...(automationWallets.length ? { automationWallets } : {}), verifiedAt: method === null || latest <= 0 ? null : latest,
     ...(loginWallet && latest > 0 ? { loginWallet } : {}), login: method === null || latest <= 0 ? null : login };
 }
 

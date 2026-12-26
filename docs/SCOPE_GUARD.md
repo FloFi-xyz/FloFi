@@ -28,7 +28,10 @@ PR review and ordinary CI protect the resulting change.
   green CI. Explain intentional changes to safety controls in the PR.
 - Preserve explicit owner wallet authorization, no private key custody, no
   automatic owner signing, no silent mainnet execution, bounded authorization,
-  fail-closed execution, recovery, reconciliation and evidence semantics.
+  fail-closed execution, recovery, reconciliation and evidence semantics. The one
+  approved exception to signing by hand is an automation wallet: the owner's own second
+  wallet, funded by them, under a policy only they can change and limits they signed
+  ([ADR-0012](adr/ADR-0012-automation-wallets.md)). It covers nothing that ADR does not list.
 - Agents must not autonomously send real-money transactions. Public execution
   using owner funds or signatures requires explicit human action in the reviewed
   wallet flow. A build request, PR or passing CI grants no transaction authority.

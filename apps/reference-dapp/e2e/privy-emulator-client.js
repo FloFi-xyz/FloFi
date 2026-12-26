@@ -10,8 +10,8 @@
 (() => {
   if (!['127.0.0.1', 'localhost'].includes(location.hostname)) return;
   const KEY = 'flofi-e2e-privy-token';
-  const state = { ready: false, authenticated: false, userId: null, embedded: [] };
-  let snapshot = Object.freeze({ ...state, embedded: Object.freeze([]) });
+  const state = { ready: false, authenticated: false, userId: null, embedded: [], automationWallets: [] };
+  let snapshot = Object.freeze({ ...state, embedded: Object.freeze([]), automationWallets: Object.freeze([]) });
   const listeners = new Set(), logins = new Set(), errors = new Set(), links = new Set();
   // Like FloFi's bridge, a login event with no listener yet is kept for the first one (Privy reports it while it initializes).
   let pendingLogin = null;
@@ -25,7 +25,7 @@
     if (!response.ok) throw Object.assign(new Error(value.error || 'Privy request failed'), value.code ? { privyErrorCode: value.code } : {});
     return value;
   }
-  const signedIn = user => { state.authenticated = true; state.userId = user.id; state.embedded = user.embedded; publish(); };
+  const signedIn = user => { state.authenticated = true; state.userId = user.id; state.embedded = user.embedded; state.automationWallets = Object.freeze([...user.automationWallets || []]); publish(); };
   async function refresh() { if (token()) signedIn(await call('user')); }
   async function login(input) {
     try {
@@ -121,6 +121,14 @@
       await confirm('solana-message', 'Sign a message', new TextDecoder().decode(message));
       return base64ToBytes((await call('sign/solana-message', { address, message: bytesToBase64(message) })).signature);
     },
+    // ADR-0012: the person's automation wallets. Like Privy, every signature is asked for; adding and removing a signer is the person's own act on this page.
+    automation: {
+      async create() { const { address } = await call('automation/create'); await refresh(); return { address }; },
+      async signTypedData(address, typedData, value) { await confirm('automation-typed-data', 'Sign a message', review(value)); return (await call('automation/sign-typed-data', { address, typedData })).signature; },
+      async signTransaction(address, tx, value) { await confirm('automation-transaction', 'Sign a transaction', review(value)); return (await call('automation/sign-transaction', { address, tx })).signature; },
+      async addSigner(address, signer) { await call('automation/add-signer', { address, ...signer }); },
+      async removeSigners(address) { await call('automation/remove-signers', { address }); },
+    },
     // BUILD-FLOFI-IDENTITY-RECOVERY-UX-001: linking another sign-in method to the signed-in user (in place: the stand-in has no redirect). The
     // identity to link comes from `window.__FLOFI_PRIVY_E2E_IDENTITY__.link` ({ google } or { email }), set by the test.
     async linkWithOAuth(provider) {
@@ -136,7 +144,7 @@
     async logout() {
       await call('logout').catch(() => undefined);
       try { localStorage.removeItem(KEY); } catch { /* nothing kept */ }
-      state.authenticated = false; state.userId = null; state.embedded = []; state.externalWallets = undefined; publish();
+      state.authenticated = false; state.userId = null; state.embedded = []; state.automationWallets = Object.freeze([]); state.externalWallets = undefined; publish();
     },
   };
   // Like Privy's SDK, the session left in this browser is restored on load; FloFi decides whether to use it.

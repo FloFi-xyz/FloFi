@@ -230,6 +230,7 @@ function DeleteAccountConfirm({ managed }: { managed: boolean }) {
       <div className={shell.confirm}>
         <h2 id={titleId}>{tr('Delete your account?')}</h2>
         <p id={textId}>{tr('This permanently deletes your FloFi account data and revokes your developer credentials. Your wallets, funds and Privy account are not deleted.')}
+          {' '}{tr('Return funds and revoke automation wallets first. Deleting stops future runs but cannot reverse transactions already sent or remove the signer at Privy.')}
           {/* The existing advice for wallets created or imported in FloFi: export them first to keep using them elsewhere. */}
           {managed && <>{' '}{tr('Wallets created or imported in FloFi are not deleted: they stay with their provider and their funds are unchanged. Export them first if you want to keep using them elsewhere.')}</>}</p>
         <p><a className={styles.confirmLink} href={language === 'PT' ? '/privacy#terceiros-transferencias' : '/privacy#service-providers'} target="_blank" rel="noopener noreferrer">{tr('How deletion and wallet export work')}<span className={styles.srOnly}>{' ('}{tr('opens in a new tab')}{')'}</span></a></p>

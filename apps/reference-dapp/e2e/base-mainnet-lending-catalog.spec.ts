@@ -47,9 +47,9 @@ async function closePicker(page: Page) {
 }
 /** Every image in the picker loaded (no broken icon), and every generated mark has text. */
 async function expectIconsRendered(picker: Locator) {
-  const images = await picker.locator('.composer-token-avatar img').evaluateAll(elements => elements.map(element => {
-    const image = element as HTMLImageElement; return { src: image.getAttribute('src'), ok: image.complete && image.naturalWidth > 0 }; }));
-  expect(images.filter(image => !image.ok), JSON.stringify(images)).toEqual([]);
+  await expect.poll(async () => picker.locator('.composer-token-avatar img').evaluateAll(elements => elements.map(element => {
+    const image = element as HTMLImageElement; return { src: image.getAttribute('src'), ok: image.complete && image.naturalWidth > 0 };
+  }).filter(image => !image.ok))).toEqual([]);
   const monograms = await picker.locator('.composer-token-avatar [data-mark="monogram"]').allInnerTexts();
   expect(monograms.every(text => text.trim().length > 0)).toBe(true);
 }

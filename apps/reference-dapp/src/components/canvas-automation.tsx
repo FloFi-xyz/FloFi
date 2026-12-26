@@ -6,17 +6,16 @@
  *
  *   Ask every time          AUTOMATION-001 unchanged: its own create form, prefilled with the Canvas's one step (one-step workflows only,
  *                           as AUTOMATION-001's owner execution is one step).
- *   Automatic within limits the shared delegated flow with the Canvas workflow as its source: limits → the authority check over the complete
- *                           workflow → "Create and review authorization" → the Universal Authorization Review → one passkey signature.
+ *   Automatic within limits what this panel reads are swaps, which cannot be automatic yet (ADR-0012): the choice says so. A transfer or an Aave deposit is made automatic on the Automations page.
  */
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { canvasAutomationSteps } from '../app/automation-action';
 import { EXECUTION_ROUTES, quoteOfNetwork, type RouteAction } from '../automations/assets';
 import { tokenLabel } from '../automations/explain';
 import type { AutomationStep, AutomationSteps } from '../automations/automation-steps';
-import type { WorkflowOwner } from '../domain/saved-workflow';
 import { useLocale } from '../i18n/locale';
-import { DELEGATION_ERROR_TEXT, DelegatedLimitsFlow, ScheduleFields, scheduleTrigger, useDelegationRunner, type ScheduleDraft } from './delegated-automations';
+import { automaticText } from '../domain/automatic-mode';
+import { DELEGATION_ERROR_TEXT } from './delegated-automations';
 
 export type CanvasAutomationDraft = { readonly workflow: unknown; readonly name: string; readonly dismiss: () => void };
 const NETWORK_LABEL: Readonly<Record<string, string>> = { 'base-sepolia': 'Base Sepolia', 'ethereum-sepolia': 'Ethereum Sepolia', 'solana-devnet': 'Solana Devnet', base: 'Base', solana: 'Solana', ethereum: 'Ethereum',
@@ -42,22 +41,16 @@ const labelOf = (r: RouteAction) => {
 /** Why a Canvas step cannot run as an automation: precise, before anything is created. */
 const reasonOf = (s: AutomationStep) => MAINNET_CHAINS.has(s.chainId) ? 'real-funds networks are disabled for automatic execution'
   : s.actionType !== 'asset.swap.exact-input' ? 'this action cannot run automatically yet' : 'FloFi cannot reproduce this step exactly';
-const browserZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } };
 
-export function CanvasAutomation({ canvas, owner, delegationReady, delegationBlocked, confirm, onAuthorized }: { canvas: CanvasAutomationDraft; owner: WorkflowOwner;
-  delegationReady: boolean; delegationBlocked: string | null; confirm: (route: RouteAction) => ReactNode; onAuthorized?: () => void }) {
-  const { t } = useLocale();
+export function CanvasAutomation({ canvas, confirm }: { canvas: CanvasAutomationDraft; confirm: (route: RouteAction) => ReactNode }) {
+  const { t, language } = useLocale();
   const [steps, setSteps] = useState<AutomationSteps | null>(null), [code, setCode] = useState<string | null>(null);
-  const [mode, setMode] = useState<'CONFIRM' | 'DELEGATED'>('CONFIRM'), [name, setName] = useState(canvas.name.slice(0, 80) || 'Canvas workflow');
-  const [schedule, setSchedule] = useState<ScheduleDraft>(() => ({ frequency: 'WEEKLY', weekday: '1', time: '09:00', timezone: browserZone() }));
-  const runner = useDelegationRunner();
   useEffect(() => {
     let live = true;
     setSteps(null); setCode(null);
     void canvasAutomationSteps(canvas.workflow).then(r => { if (!live) return; if (r.ok) setSteps(r.value); else setCode(r.code); }).catch(() => { if (live) setCode('AUTOMATIONS_UNAVAILABLE'); });
     return () => { live = false; };
   }, [canvas.workflow]);
-  const slippage = useMemo(() => steps?.ok ? Math.max(...steps.steps.map(s => s.route.slippageBps)) : 50, [steps]);
   const refusal = code ?? (steps && !steps.ok ? steps.code : null);
   return <section className="automation-card canvas-automation" aria-label={t('Automate this workflow')}>
     <header className="automation-card-head"><div><h3>{t('Automate this workflow')}</h3><p>{t('From your Canvas: {0}', canvas.name)}</p></div></header>
@@ -67,24 +60,12 @@ export function CanvasAutomation({ canvas, owner, delegationReady, delegationBlo
     {refusal && <p className="error-banner" role="alert">{t(REFUSAL_TEXT[refusal] ?? DELEGATION_ERROR_TEXT[refusal] ?? 'FloFi could not complete this ({0}).', refusal)} {t('Nothing was created.')}</p>}
     {steps?.ok && <>
       <div className="delegation-mode" role="radiogroup" aria-label={t('Execution')}>
-        <label><input type="radio" name="canvas-automation-mode" checked={mode === 'CONFIRM'} onChange={() => setMode('CONFIRM')}/> {t('Ask every time')}</label>
-        <label><input type="radio" name="canvas-automation-mode" checked={mode === 'DELEGATED'} disabled={!delegationReady || Boolean(delegationBlocked)} onChange={() => setMode('DELEGATED')}/> {t('Automatic within limits')}</label>
-        {/* BUILD-FLOFI-UNIVERSAL-WORKFLOW-002: retired on every deployment, whatever this one configures (S1). */}
-        <p className="muted">{t('Your wallet confirms and pays network fees.')}</p>
+        <label><input type="radio" name="canvas-automation-mode" checked readOnly/> {t('Ask every time')}</label>
+        <label><input type="radio" name="canvas-automation-mode" checked={false} disabled readOnly/> {t('Automatic within limits')}</label>
+        <p className="muted">{t('Your wallet confirms and pays network fees.')} {automaticText(steps.steps.length > 1 ? 'AUTOMATION_WALLET_ONE_STEP_ONLY' : 'AUTOMATION_WALLET_SWAP_UNSUPPORTED', language === 'PT' ? 'PT' : 'EN')}</p>
       </div>
-      {mode === 'CONFIRM' ? steps.steps.length === 1 ? confirm(steps.steps[0]!.route)
-        // BUILD-FLOFI-UNIVERSAL-WORKFLOW-002 (S1): automatic execution is retired, so a multi-step workflow runs from the Canvas instead.
-        : <p className="muted">{t('Ask every time runs one-step workflows. This workflow has {0} steps: run it from the Canvas, where your own wallet confirms and pays for each step.', String(steps.steps.length))}</p>
-        : <div className="automation-form delegation-form">
-          <p className="muted">{t('Execution: Automatic within limits — FloFi executes each occurrence without asking you again, inside the limits you sign once.')}</p>
-          <label className="automation-field"><span>{t('Name')}</span><input aria-label={t('Name')} value={name} maxLength={80} onChange={e => setName(e.currentTarget.value)}/></label>
-          <ScheduleFields value={schedule} onChange={setSchedule}/>
-          {runner.messages}
-          {/* Remounted whenever the Canvas steps change, so a check of an older workflow can never be created. */}
-          <DelegatedLimitsFlow key={JSON.stringify(steps.steps.map(s => s.route))} owner={owner} busy={runner.busy} run={runner.run} prefill slippageBps={slippage}
-            source={terms => ({ version: 1, source: 'CANVAS_WORKFLOW', name: name.trim() || 'Canvas workflow', trigger: scheduleTrigger(schedule), workflow: canvas.workflow, terms })}
-            {...onAuthorized ? { onAuthorized } : {}}/>
-        </div>}
+      {steps.steps.length === 1 ? confirm(steps.steps[0]!.route)
+        : <p className="muted">{t('Ask every time runs one-step workflows. This workflow has {0} steps: run it from the Canvas, where your own wallet confirms and pays for each step.', String(steps.steps.length))}</p>}
     </>}
     <div className="automation-row-actions"><button type="button" className="workspace-action" onClick={canvas.dismiss}>{t('Use a new workflow instead')}</button></div>
   </section>;

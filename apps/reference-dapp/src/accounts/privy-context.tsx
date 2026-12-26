@@ -33,6 +33,19 @@ export type PrivyTypedData = { readonly types: Readonly<Record<string, readonly 
  * designates, the account's nonce), already matched by FloFi's server to a reviewed Circle-paid group's upgrade after the person's consent.
  */
 export type PrivyAuthorization = { readonly chainId: number; readonly contractAddress: string; readonly nonce: bigint };
+/**
+ * BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-001 (ADR-0012): the person's automation wallets, apart from their FloFi Wallet. The only wallets here a FloFi key is ever added to, by the
+ * person, under a policy they own (`delegation/automation-wallet.ts`). They are not in `embedded`, so nothing connects to one, shows it as the person's wallet or signs a workflow with it.
+ */
+export type PrivyAutomationWallets = {
+  /** Public addresses, the oldest first. */ readonly wallets: readonly string[];
+  /** A further EVM wallet of the person. Their FloFi Wallet has to exist first (Privy numbers them). */ readonly create: () => Promise<{ readonly address: string }>;
+  /** The statement of what the wallet may do, and a transaction that returns its funds: each on Privy's own confirmation screen. */
+  readonly signTypedData: (address: string, typedData: PrivyTypedData, review?: PrivyReview) => Promise<string>;
+  readonly signTransaction: (address: string, tx: PrivyEvmTransaction, review?: PrivyReview) => Promise<string>;
+  /** Adds FloFi's key, which can then sign only what the policy allows. Never without a policy. */ readonly addSigner: (address: string, signer: { readonly signerId: string; readonly policyId: string }) => Promise<void>;
+  /** Takes every key other than the person's own off the wallet. */ readonly removeSigners: (address: string) => Promise<void>;
+};
 /** What Privy's confirmation screen states about a transaction: FloFi's server-built summary of the reviewed attempt. */
 export type PrivyReview = { readonly title: string; readonly action: string; readonly description: string };
 export type FloFiPrivy = {
@@ -74,6 +87,8 @@ export type FloFiPrivy = {
   readonly signSolanaTransaction: (address: string, transaction: Uint8Array, review?: PrivyReview) => Promise<Uint8Array>;
   readonly signSolanaMessage: (address: string, message: Uint8Array) => Promise<Uint8Array>;
   readonly logout: () => Promise<void>;
+  /** ADR-0012. Optional: a page or stand-in without it offers no automatic mode. */
+  readonly automation?: PrivyAutomationWallets | undefined;
   /**
    * BUILD-FLOFI-IDENTITY-RECOVERY-UX-001: link another sign-in method to the signed-in Privy user, on the Sign-in methods page only (the only page
    * that completes a link return). Google navigates away and back; the outcome then arrives through `onLinkResult`. The email code links in

@@ -16,6 +16,11 @@ import { DELEGATION_EXECUTE_KIND } from '../automations/pg-store.ts';
 import { DELEGATION_EXECUTE_RUN_KIND } from './run-source.ts';
 import { guarded, httpRpc, type ChainTransport, type TransportPurpose } from './chains.ts';
 import type { DelegationConfig } from './config.ts';
+import { privyConfig } from '../accounts/privy-server.ts';
+import type { AuthorityAdapter } from './adapters.ts';
+import { automationWalletAdapter } from './automation-wallet-adapter.ts';
+import { privyWalletAdmin, type AutomationWalletAdmin } from './privy-wallet-admin.ts';
+import type { AutomationWalletSigner } from './privy-wallet-signer.ts';
 import { createPgDelegationStore, type DelegationStore } from './pg-store.ts';
 
 type Rpc = (method: string, params: readonly unknown[]) => Promise<unknown>;
@@ -24,7 +29,9 @@ export type SignerUser = Pick<DelegatedSignerProvider, 'signEvmDigest' | 'signSo
 export type DelegationHost = { readonly db: Database; readonly tenantId: string };
 export type DelegationSeams = { readonly rpc?: (chain: string) => Rpc | null; readonly fetch?: typeof fetch; readonly signer?: DelegatedSignerProvider; readonly now?: () => Date;
   /** The AWS credentials of the KMS provider (default: the standard AWS variables of this process, read per request). */
-  readonly awsCredentials?: () => AwsCredentials };
+  readonly awsCredentials?: () => AwsCredentials;
+  /** Privy's two halves for automation wallets (default: the official SDK, with this process's own Privy variables). */
+  readonly walletAdmin?: AutomationWalletAdmin; readonly walletSigner?: AutomationWalletSigner };
 export const DELEGATION_WORK_KINDS = Object.freeze([DELEGATION_EXECUTE_KIND, DELEGATION_EXECUTE_RUN_KIND] as const);
 
 let memory: DelegatedSignerProvider | null = null;
@@ -61,4 +68,16 @@ export type DelegationRuntime = { readonly config: DelegationConfig; readonly ho
   readonly seams: DelegationSeams };
 export function delegationRuntime(config: DelegationConfig, host: DelegationHost, seams: DelegationSeams = {}): DelegationRuntime {
   return { config, host, store: createPgDelegationStore(host.db, host.tenantId), now: seams.now ?? (() => new Date()), seams };
+}
+let walletAdmin: AutomationWalletAdmin | null = null;
+/** What this process may read and prepare at Privy for automation wallets, or null while they are off. It cannot sign. */
+export function walletAdminOf(config: DelegationConfig, seams: DelegationSeams = {}): AutomationWalletAdmin | null {
+  if (!config.wallets) return null;
+  if (seams.walletAdmin) return seams.walletAdmin;
+  const privy = privyConfig(process.env);
+  return privy ? walletAdmin ??= privyWalletAdmin(privy) : null;
+}
+export function walletAdapterOf(config: DelegationConfig, seams: DelegationSeams = {}): AuthorityAdapter | null {
+  const admin = walletAdminOf(config, seams);
+  return admin && config.wallets ? automationWalletAdapter(admin, config.wallets.signerId) : null;
 }

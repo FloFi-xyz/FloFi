@@ -12,12 +12,14 @@ import { stepCapability, type CapabilityMode, type Mechanism, type TemplateNeed 
 import { domainDigest } from './canonical.ts';
 import type { Namespace, StepRequirement, WorkflowRequirement } from './steps.ts';
 import type { SerialWorkflowCall } from './workflow-grants.ts';
+import { AUTOMATION_WALLET, automationWalletWorkflow, sameCalls, type AutomationWalletScope } from './automation-wallet.ts';
 
 export type EvmPairScope = { readonly tokenIn: string; readonly tokenOut: string; readonly perCallInputCap: string };
 /** BUILD-FLOFI-SINGLE-AUTH-WORKFLOW-UX-001: the Aave V3 market a grant may Supply to / Borrow from, per asset and per call (native units). */
 export type EvmAaveScope = { readonly pool: string; readonly supply: readonly { readonly asset: string; readonly perCallCap: string }[];
   readonly borrow: readonly { readonly asset: string; readonly perCallCap: string }[] };
 export type GrantScope =
+  | AutomationWalletScope
   | { readonly mechanism: 'EVM_ERC7710_METAMASK_V1_3'; readonly kind?: undefined; readonly chain: string; readonly router: string; readonly pairs: readonly EvmPairScope[];
       readonly maxCalls: number; readonly validFrom: string; readonly expiresAt: string; readonly aave?: EvmAaveScope }
   /**
@@ -55,7 +57,7 @@ export type AuthorityGraph = { readonly ok: true; readonly bindings: readonly St
 
 const ms = (iso: string) => Date.parse(iso);
 /** The on-chain calls one execution of a step spends from its grant: an exact approval and the action (swap, supply), or the borrow alone. */
-export const callsOf = (need: TemplateNeed): number => need.kind === 'EVM_AAVE_V3_BORROW' ? 1 : need.kind === 'SOLANA_SPL_SPEND' ? 0 : 2;
+export const callsOf = (need: TemplateNeed): number => need.kind === 'AUTOMATION_WALLET_CALLS' ? need.calls.length : need.kind === 'EVM_AAVE_V3_BORROW' ? 1 : need.kind === 'SOLANA_SPL_SPEND' ? 0 : 2;
 /** Why `grant` cannot serve `need` now, or null. */
 export function grantCoverage(grant: GrantView, step: StepRequirement, need: TemplateNeed, now: number): string | null {
   if (grant.state !== 'ACTIVE') return grant.state === 'PENDING_SIGNATURE' ? 'CREDENTIAL_NOT_ENROLLED' : `CREDENTIAL_${grant.state}`;
@@ -64,6 +66,7 @@ export function grantCoverage(grant: GrantView, step: StepRequirement, need: Tem
   if (now >= ms(grant.scope.expiresAt)) return 'CREDENTIAL_EXPIRED';
   if (grant.chain !== step.chain || grant.walletNamespace !== step.namespace) return 'CREDENTIAL_CHAIN_MISMATCH';
   const scope = grant.scope;
+  if (need.kind === 'AUTOMATION_WALLET_CALLS') return scope.mechanism !== AUTOMATION_WALLET ? 'CREDENTIAL_MECHANISM_MISMATCH' : sameCalls(scope.calls, need.calls) ? null : 'CREDENTIAL_SCOPE_TARGET';
   // A workflow grant pins one run's exact calls: it never serves another workflow (workflowGrantBindings resolves its own run).
   if (scope.mechanism === 'EVM_ERC7710_METAMASK_V1_3' && scope.kind === 'WORKFLOW') return 'WORKFLOW_GRANT_NOT_REUSABLE';
   if (need.kind === 'EVM_AAVE_V3_SUPPLY' || need.kind === 'EVM_AAVE_V3_BORROW') {
@@ -133,10 +136,25 @@ export function resolveAuthorityGraph(requirement: WorkflowRequirement, grants: 
     const mine = bindings.filter(b => b.grantId === grant.grantId);
     if (mine.length < 2) continue;
     const scope = grant.scope;
-    if (scope.mechanism === 'EVM_ERC7710_METAMASK_V1_3' && scope.kind === 'WORKFLOW') continue;
+    if (scope.mechanism === AUTOMATION_WALLET || scope.mechanism === 'EVM_ERC7710_METAMASK_V1_3' && scope.kind === 'WORKFLOW') continue;
     const exceeded = scope.mechanism === 'EVM_ERC7710_METAMASK_V1_3' ? grant.callsUsed + mine.reduce((sum, b) => sum + callsOf(b.need), 0) > scope.maxCalls
       : scope.accounts.some(a => mine.reduce((sum, b) => b.need.kind === 'SOLANA_SPL_SPEND' && b.need.mint === a.mint ? sum + b.need.amount : sum, 0n) > BigInt(a.amount));
     if (exceeded) failures.push({ stepIndex: mine.at(-1)!.stepIndex, code: scope.mechanism === 'EVM_ERC7710_METAMASK_V1_3' ? 'CREDENTIAL_CALLS_EXHAUSTED' : 'CREDENTIAL_SCOPE_AMOUNT' });
   }
   return failures.length ? { ok: false, failures: failures.sort((a, b) => a.stepIndex - b.stepIndex), bindings } : { ok: true, bindings };
+}
+
+/**
+ * ADR-0012: the graph of an automation that runs from an automation wallet. One step, one wallet, and the one grant the owner made for exactly this workflow: a
+ * grant is never looked for, never shared and never replaced by another that would also do.
+ */
+export function automationWalletGraph(requirement: WorkflowRequirement, grant: GrantView | null, owner: string, chains: readonly string[], now: number): AuthorityGraph {
+  const failed = (code: string): AuthorityGraph => ({ ok: false, failures: [{ stepIndex: 0, code }], bindings: [] });
+  const capability = automationWalletWorkflow(requirement, owner, chains);
+  if (!capability.ok) return failed(capability.code);
+  if (!grant) return failed('CREDENTIAL_NOT_FOUND');
+  if (grant.scope.mechanism !== AUTOMATION_WALLET || grant.scope.workflowHash !== requirement.workflowHash) return failed('AUTHORIZATION_WORKFLOW_MISMATCH');
+  const why = grantCoverage(grant, requirement.steps[0]!, capability.need, now);
+  return why ? failed(why) : { ok: true, bindings: [{ stepIndex: 0, credentialId: grant.credentialId, grantId: grant.grantId, mechanism: AUTOMATION_WALLET, chain: grant.chain,
+    walletAddress: grant.walletAddress, grantCommitment: grant.commitment!, need: capability.need }] };
 }

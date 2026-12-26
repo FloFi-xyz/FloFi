@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** BUILD-AUTOMATION-002: delegated execution — "Automatic within limits", Passkeys, execution Credentials and the authorization review. */
 export const portugueseDelegation: Readonly<Record<string, string>> = {
+  'Checked with Privy.': 'Verificação feita na Privy.',
+  'Unable to load automation wallets.': 'Não foi possível carregar as carteiras de automação.',
+  'Your automation wallet pays network fees. FloFi charges no platform fee.': 'A carteira de automação paga as taxas de rede. O FloFi não cobra taxa de plataforma.',
+  'Pause first. For an unfinished deposit, return the token, then ETH. A transaction already sent may still settle.': 'Pause primeiro. Se o depósito ficou incompleto, devolva o token e depois o ETH. Uma transação já enviada ainda pode ser concluída.',
+  'Open Automations to deposit funds and manage this wallet.': 'Abra Automações para depositar fundos e gerenciar esta carteira.',
   // Canvas "Automate this workflow" and chat (BUILD-AUTOMATION-002 × PR #77)
   'Automate this workflow': 'Automatizar este fluxo', 'From your Canvas: {0}': 'Do seu Canvas: {0}', 'Reading your Canvas workflow…': 'Lendo o fluxo do seu Canvas…',
   'Nothing was created.': 'Nada foi criado.', 'Use a new workflow instead': 'Usar antes um fluxo novo',
@@ -70,7 +75,7 @@ export const portugueseDelegation: Readonly<Record<string, string>> = {
   'Resumed. FloFi re-checks every limit before continuing.': 'Retomada. O FloFi volta a verificar todos os limites antes de continuar.',
   // Authorization and execution states
   'Waiting for your signature': 'Aguardando sua assinatura', 'Revoked': 'Revogada', 'Queued': 'Em fila', 'Authority verified': 'Autoridade verificada', 'Budget reserved': 'Orçamento reservado',
-  'Executing': 'Em execução', 'Settled': 'Liquidada', 'Blocked — nothing was executed': 'Bloqueada — nada foi executado', 'Outcome being confirmed': 'Resultado em confirmação',
+  'Executing': 'Em execução', 'Settled': 'Concluída', 'Blocked — nothing was executed': 'Bloqueada — nada foi executado', 'Outcome being confirmed': 'Resultado em confirmação',
   'Halted — needs your attention': 'Interrompida — precisa da sua atenção', 'Failed — reconciled': 'Falhou — reconciliada', 'Simulated': 'Simulada', 'Within limits': 'Dentro dos limites',
   'Prepared': 'Preparada', 'Submitted': 'Submetida', 'Reverted': 'Revertida', 'Waiting for your wallet': 'Aguardando sua carteira', 'Revocation requested': 'Revogação pedida',
   'Unverified': 'Por verificar',

@@ -49,10 +49,10 @@ describe('ruleSummary', () => {
     expect(ruleSummary(priceRule(), 'EN')).toBe('Price trigger “ETH dip”: Prepare 50 USDC → WETH on Base · If ETH falls below $3,000 · checked every 15 min · Active · Ask me before every execution');
     expect(ruleSummary(rule({ kind: 'DAILY_WATCH', action: null, watch: { assets: ['ETH', 'BTC'] } }), 'EN')).toContain('Daily watch “Weekly ETH”: ETH / BTC · Notify me');
   });
-  it('never presents a retired delegated rule’s mode as available (EN/PT)', () => {
+  it('ADR-0012: names the mode of an automatic rule, whatever its state (EN/PT)', () => {
     const delegated = rule({ executionMode: 'DELEGATED_WITH_LIMITS', authorizationId: 'dau_x', state: 'PAUSED' });
-    expect(ruleSummary(delegated, 'EN')).toMatch(/· Automatic within limits \(retired on this deployment\)$/);
-    expect(ruleSummary(delegated, 'PT')).toMatch(/· Automático dentro dos limites \(desativado neste ambiente\)$/);
+    expect(ruleSummary(delegated, 'EN')).toMatch(/· Automatic within limits$/);
+    expect(ruleSummary(delegated, 'PT')).toMatch(/· Automático dentro dos limites$/);
   });
 });
 
@@ -83,12 +83,12 @@ describe('explainRuleStatus (recorded facts only)', () => {
     expect(older.text).toContain('the amount is above your maximum per execution');
     expect(older.text).toContain('Last time it ran: ');
   });
-  it('explains a paused rule (and a retired delegated one) without inventing a next evaluation', () => {
+  it('explains a paused rule (and an automatic one, resumed only where its permission is shown) without inventing a next evaluation', () => {
     const paused = explainRuleStatus(rule({ state: 'PAUSED', nextEvaluationAt: null, lastOutcome: null, lastEvaluationAt: null }), [entry('2026-11-09T09:00:00.000Z', 'AUTOMATION_PAUSED')], [], 'EN');
     expect(paused.lines[0]).toBe('This automation is paused: FloFi creates no proposals until you resume it, and resuming computes the next evaluation from that moment.');
     expect(paused.text).not.toMatch(/Next evaluation/);
     expect(paused.text).toContain('FloFi has not recorded any evaluation of this automation yet.');
-    expect(explainRuleStatus(rule({ state: 'PAUSED', executionMode: 'DELEGATED_WITH_LIMITS', nextEvaluationAt: null }), [], [], 'PT').text).toContain('EXECUTOR_FUNDED_GAS_RETIRED');
+    expect(explainRuleStatus(rule({ state: 'PAUSED', executionMode: 'DELEGATED_WITH_LIMITS', nextEvaluationAt: null }), [], [], 'PT').text).toMatch(/Retome na página Automações, enquanto a permissão dela ainda estiver ativa/);
   });
   it('explains an expired rule and an expired, never-opened proposal (conditionally: whether it was opened is not recorded here)', () => {
     const r = explainRuleStatus(rule({ state: 'EXPIRED', nextEvaluationAt: null, expiresAt: '2026-11-10T00:00:00.000Z' }), [],
@@ -194,7 +194,7 @@ describe('AUTOMATION_FAQ', () => {
     expect(balance).toContain('a recurring buy or deposit within 24 hours'); expect(automationFaq('INSUFFICIENT_BALANCE', 'PT')).toContain('uma compra ou um depósito recorrente em até 24 horas');
     expect(automationFaq('PRICE_DROP', 'EN')).toMatch(/whatever the price.*slippage.*price-trigger.*pause/s);
     expect(automationFaq('AUTHORIZATION', 'EN')).toMatch(/authorizes no spending.*own wallet/s);
-    expect(automationFaq('DELEGATION_STATUS', 'EN')).toMatch(/EXECUTOR_FUNDED_GAS_RETIRED.*revoked/s);
+    expect(automationFaq('DELEGATION_STATUS', 'EN')).toMatch(/automation wallet.*passkey.*never in a chat.*Revoking stops FloFi at once/s); expect(automationFaq('AUTHORIZATION', 'PT')).toMatch(/a menos que você tenha autorizado uma a rodar sozinha/);
     expect(automationFaq('SCHEDULE_CHANGE', 'EN')).toMatch(/cannot be edited in place.*new automation.*archives the old one/s);
     expect(automationFaq('PAUSE', 'PT')).toMatch(/não cria propostas.*Ao retomar/s);
     expect(automationFaq('WHY_NOT_RUN', 'EN')).toMatch(/paused.*6 hours.*limit.*rebind/s);

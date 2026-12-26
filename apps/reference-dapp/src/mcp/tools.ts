@@ -800,7 +800,7 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
       delegatedExecution: { available: false, reason: 'EXECUTOR_FUNDED_GAS_RETIRED', note: 'Retired: FloFi never pays, advances or reimburses network ' +
           'fees, so it no longer executes steps from its own account. Confirm each step: a fresh simulation, Review and wallet confirmation before every step. ' +
           'User-funded groups (only where request_user_approval reports them available): the owner\'s own wallet authorizes each group of consecutive ' +
-          'same-network steps in one wallet interaction and pays every fee.' },
+          'same-network steps in one wallet interaction and pays every fee. Eligible automation wallets are authorized only in FloFi where enabled.' },
       conversationExecution: { surface: ctx.ui ? 'MCP_APP_EMBEDDED_SIGNING' : 'MCP_APP_UNAVAILABLE',
         signer: 'USER_WALLET_REQUIRED', hostAndWalletVerified: false, canvasRequired: false,
         toolAuthority: 'mcpExecution NOT_AVAILABLE means model tools have no signing or submission authority; wallet-driven MCP Apps use the existing financial runtime.',
@@ -1088,8 +1088,8 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
 
   // ── Automations: read-only. Managing an automation (create, pause, resume, archive, change) is the owner's, in the FloFi app ───────────────
   register('list_automation_types', 'Automation types', 'The kinds of FloFi automation (SCHEDULED_DCA a recurring buy, Aave V3 deposit or repeated operation or workflow, PRICE_TRIGGER, DAILY_WATCH) in FloFi\'s ' +
-    'words, how each occurrence is authorized (CONFIRM_EACH_TIME: the owner confirms every execution in their own wallet), that delegated execution is ' +
-    'retired, and FloFi\'s answers to common questions. Static and read-only: creating, activating or changing an automation is done by the owner in the ' +
+    'words, how each occurrence is authorized (CONFIRM_EACH_TIME: the owner confirms every execution in their own wallet), when owner-funded automation wallets can run within signed limits, ' +
+    'where the deployment enables them, and FloFi\'s answers to common questions. Static and read-only: creating, activating or changing an automation is done by the owner in the ' +
     'FloFi app; MCP cannot create, pause, resume, archive or approve one. A condition can be read here and is written in FloFi.', Schemas.language, pure,
   args => ({ ok: true, language: args.language ?? 'EN', ...automationTypes(args.language ?? 'EN'), authority: AUTHORITY }));
 

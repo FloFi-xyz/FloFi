@@ -1756,3 +1756,19 @@ the tables until `FLOFI_KNOWLEDGE=enabled`. To stop, unset it. The
 content can be emptied at any time and is read again from its
 publishers. Keep the ledger intact and roll back only to builds
 accepting 50.
+
+### Automation wallets (0051)
+
+Both histories accept optional 0051 after 0050. Upgrade all readers,
+including web, API and workers, to builds accepting 51 first. Back up
+and run `automation-wallets-migrate` with the migration role on schema
+50. It widens two CHECKs of 0011 that list the known mechanisms
+(`credential_grants` and `delegated_execution_steps`) with
+`EVM_PRIVY_AUTOMATION_WALLET_V1`, and adds one partial unique index that
+gives an automation wallet a single live grant. No table, column, row or
+trigger changes. Then run the updated privilege policy, which requires
+schema 51 and grants nothing new. Nothing writes the new value until
+`FLOFI_AUTOMATION_WALLETS=enabled`; without 0051 automatic mode says
+`AUTOMATION_WALLET_SCHEMA_REQUIRED` and stays unavailable. To stop, unset
+the variable. Keep the ledger intact and roll back only to builds
+accepting 51.

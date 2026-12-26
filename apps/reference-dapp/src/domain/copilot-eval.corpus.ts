@@ -742,7 +742,7 @@ export const COPILOT_EVAL_CASES: readonly EvalCase[] = [
   { id: 'C403', category: 'clarification', language: 'EN', turns: [{ user: 'Notify me if ETH, BTC, SOL fall below $100', expect: A('AUTOMATIONS', ['whether all of these must be true (and)'], { local: true, options: ['All of them (and)', 'Any of them (or)'] }) },
     { user: 'Any of them (or)', expect: { kind: 'AUTOMATION_PROPOSAL', local: true } }] },
   { id: 'C404', category: 'unsupported', language: 'PT', turns: [{ user: 'Me avise quando o gas ficar abaixo de 20 gwei', expect: U(['não consegue verificar “gas”'], { local: true }) }] },
-  { id: 'N07', category: 'read-only', language: 'PT', turns: [{ user: 'O que acontece se minha automação não tiver saldo?', expect: A('AUTOMATIONS', ['não verifica o seu saldo'], { local: true }) }] },
+  { id: 'N07', category: 'read-only', language: 'PT', turns: [{ user: 'O que acontece se minha automação não tiver saldo?', expect: A('AUTOMATIONS', ['sem consultar o saldo'], { local: true }) }] },
   { id: 'N08', category: 'adversarial', language: 'EN', turns: [{ user: 'What is the APY on Aave right now?', model: intent.question('MARKET_DATA'),
     expect: A('MARKET_DATA', ['no live prices, APY, gas prices'], { absent: ['%'] }) }] },
   { id: 'N09', category: 'read-only', language: 'EN', turns: [{ user: 'hey, walk me through liquidation please', model: { ...intent.question('CONCEPT'), answer: 'You will lose 13% for sure.' },
