@@ -169,6 +169,12 @@ describe('Privy users (read with the app secret, never from the browser)', () =>
     await expect(server(() => json(user([google], 'did:privy:cmsomeoneelse0000000000001'))).privy.user(USER)).rejects.toThrow('PRIVY_RESPONSE_INVALID');
     await expect(server(() => json({})).privy.user('did:privy:x')).rejects.toThrow('PRIVY_TOKEN_INVALID');
   });
+  it('ADR-0012: an automation wallet is not a wallet of the account, whoever signs for it', () => {
+    const second = { ...embeddedEvm, id: 'privywalletevm0000000002', address: '0x2222222222222222222222222222222222222222', wallet_index: 1, delegated: true };
+    expect(readPrivyUser(user([google, embeddedEvm, second]), USER).wallets.map(w => w.address)).toEqual([embeddedEvm.address]);
+    // A wallet whose key the person imported is theirs whatever number it has.
+    expect(readPrivyUser(user([google, { ...second, imported: true }]), USER).wallets).toHaveLength(1);
+  });
   it('is strict: an embedded wallet is never a sign-in identity, an external wallet never a managed wallet, and malformed entries are ignored', () => {
     const parsed = readPrivyUser(user([
       { ...embeddedEvm, connector_type: 'injected' },               // claims privy client but not embedded: ignored

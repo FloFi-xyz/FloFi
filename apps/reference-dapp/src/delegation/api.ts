@@ -10,7 +10,8 @@
  */
 import { createIdempotencyStore, HttpError, requestHash, type Database, type HttpRequest, type Logger, type Route } from '@defi-workflow-engine/cloud-runtime';
 import { workflowOwner, WORKFLOW_OWNER_HEADER } from '../domain/saved-workflow.ts';
-import { APPROVAL_PRINCIPALS_HEADER } from '../automations/api-headers.ts';
+import { ACCOUNT_ID } from '../automations/subscriptions.ts';
+import { NOTIFICATION_ACCOUNT_HEADER, APPROVAL_PRINCIPALS_HEADER } from '../automations/api-headers.ts';
 import { principalsOf } from '../automations/api.ts';
 import { readAutomationConfig } from '../automations/config.ts';
 import { automationHost } from '../automations/runtime.ts';
@@ -40,6 +41,8 @@ export function delegationApiRoutes(env: Env, deps: DelegationApiDeps): Route[] 
     if (!owner) throw new HttpError(401, 'WALLET_SESSION_REQUIRED');
     const proven = principalsOf(request.headers[APPROVAL_PRINCIPALS_HEADER]);
     if (!proven.some(p => p.namespace === owner.namespace && p.address === owner.address)) throw new HttpError(401, 'WALLET_SESSION_REQUIRED');
+    const account = request.headers[NOTIFICATION_ACCOUNT_HEADER];
+    if (account !== undefined && (typeof account !== 'string' || !ACCOUNT_ID.test(account))) throw new HttpError(400, 'DELEGATION_INPUT_INVALID');
     const args = argsOf(request);
     const run = async () => {
       try {
@@ -48,14 +51,14 @@ export function delegationApiRoutes(env: Env, deps: DelegationApiDeps): Route[] 
         if (!config.enabled) throw new Error(config.code);
         const host = await automationHost(env, automations, { db: deps.db, tenantId: deps.tenantId });
         if ('code' in host) throw new Error(host.code);
-        const service = ownerDelegationService(config, automations, host, (event, fields) => deps.logger.info(event, fields), now);
+        const service = ownerDelegationService(config, automations, host, (event, fields) => deps.logger.info(event, fields), now, {}, env, account ?? null);
         return { ok: true as const, value: await runDelegationOperation(service, owner, proven, method, args, createPgWorkflowRunStore(deps.db, deps.tenantId)) };
       } catch (error) { return closed(error); }
     };
     if (!IDEMPOTENT_DELEGATION_OPERATIONS.has(method)) return { status: 200, body: await run() };
     const key = request.headers['idempotency-key'];
     if (typeof key !== 'string') throw new HttpError(400, 'IDEMPOTENCY_KEY_REQUIRED');
-    const scope = `delegation/${method.toLowerCase()}`, hash = requestHash(scope, [owner, ...args]);
+    const scope = `delegation/${method.toLowerCase()}`, hash = requestHash(scope, method === 'automationWalletCreate' ? [owner, account ?? null, ...args] : [owner, ...args]);
     const claim = await idempotency.begin(scope, key, hash);
     if (claim.kind === 'REPLAY') return { status: 200, body: claim.response };
     if (claim.kind !== 'NEW') throw new HttpError(409, claim.kind === 'CONFLICT' ? 'IDEMPOTENCY_KEY_REUSED' : 'IDEMPOTENCY_IN_PROGRESS');

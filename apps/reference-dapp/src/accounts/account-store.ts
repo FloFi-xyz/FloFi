@@ -92,6 +92,7 @@ export const RETIREMENT_CHECKS: readonly (readonly [RetirementBlocker, string])[
   // BUILD-BITCOIN-WALLET-003: native BTC transfer runs are bound to the account through its own index log (their projection has no `owner_account`):
   // financial records under retention, never orphaned by a retirement.
   ['HISTORY', `SELECT 1 FROM mcp_handoffs WHERE tenant_id=$1 AND requester_kind='EDITOR_SESSION' AND requester_ref=$2
+    UNION ALL SELECT 1 FROM credential_grants WHERE tenant_id=$1 AND mechanism='EVM_PRIVY_AUTOMATION_WALLET_V1' AND enrollment->>'accountId'=$2
     UNION ALL SELECT 1 FROM workflow_runs WHERE tenant_id=$1 AND requester_kind='EDITOR_SESSION' AND requester_ref=$2
     UNION ALL SELECT 1 FROM execution_logs WHERE tenant_id=$1 AND namespace='bitcoin-transfer' AND name=$2::text || '.btc-transfers'
     UNION ALL SELECT 1 FROM execution_logs WHERE tenant_id=$1 AND namespace='bitcoin-transfer' AND name=$2::text || '.btc-bridges'`],
@@ -481,8 +482,35 @@ export function createAccountStore(db: Database, tenantId: string) {
      * and on-chain assets are untouched: FloFi cannot delete or move them.
      */
     async deleteAccount(accountId: string): Promise<void> {
-      const deleted = await db.query('DELETE FROM flofi_accounts WHERE tenant_id=$1 AND account_id=$2', [tenantId, accountId]);
-      if (!deleted.rowCount) fail('ACCOUNT_NOT_FOUND');
+      await db.transaction(async tx => {
+        const scope = [tenantId, accountId];
+        if (!(await tx.query('SELECT 1 FROM flofi_accounts WHERE tenant_id=$1 AND account_id=$2 FOR UPDATE', scope)).rowCount) fail('ACCOUNT_NOT_FOUND');
+        // Stop signing before the account links disappear. Only Privy can confirm removal.
+        const grants = await tx.query<{ grant_id: string }>(`UPDATE credential_grants SET version=version+1,
+          state=CASE WHEN state='PENDING_SIGNATURE' THEN 'FAILED' ELSE 'REVOCATION_REQUESTED' END,
+          revocation_requested_at=now(), revocation=jsonb_build_object('kind','REMOVE_AUTOMATION_SIGNER','wallet',session_address,'signerId',enrollment->>'signerId')
+          WHERE tenant_id=$1 AND mechanism='EVM_PRIVY_AUTOMATION_WALLET_V1' AND state IN ('PENDING_SIGNATURE','ACTIVE','UNCERTAIN','REVOCATION_REQUESTED')
+          AND (enrollment->>'accountId'=$2 OR owner_account IN (
+            SELECT address FROM flofi_account_wallets WHERE tenant_id=$1 AND account_id=$2 AND ecosystem='EVM'
+            UNION SELECT subject FROM flofi_account_identities WHERE tenant_id=$1 AND account_id=$2 AND kind='EIP155'))
+          RETURNING grant_id`, scope);
+        if (grants.rowCount) {
+          const ids = grants.rows.map(row => row.grant_id);
+          await tx.query(`INSERT INTO delegated_events (tenant_id,owner_namespace,owner_account,kind,grant_id,code)
+            SELECT tenant_id,owner_namespace,owner_account,'CREDENTIAL_STOPPED',grant_id,'ACCOUNT_DELETED' FROM credential_grants WHERE tenant_id=$1 AND grant_id=ANY($2)`, [tenantId, ids]);
+          const revoked = await tx.query<{ authorization_id: string; rule_id: string }>(`UPDATE delegated_authorizations a
+            SET state='REVOKED', active_revision=NULL, revoked_at=now(), revoke_code='ACCOUNT_DELETED', version=version+1
+            WHERE tenant_id=$1 AND state IN ('ACTIVE','PENDING_SIGNATURE') AND rule_id IS NOT NULL AND EXISTS (
+              SELECT 1 FROM delegated_authorization_revisions r WHERE r.tenant_id=a.tenant_id AND r.authorization_id=a.authorization_id
+              AND r.manifest->'credentials'->0->>'grantId'=ANY($2)) RETURNING authorization_id,rule_id`, [tenantId, ids]);
+          const auth = revoked.rows.map(row => row.authorization_id);
+          await tx.query(`UPDATE delegated_authorization_revisions SET state='REVOKED' WHERE tenant_id=$1 AND authorization_id=ANY($2) AND state IN ('ACTIVE','PENDING_SIGNATURE')`, [tenantId, auth]);
+          await tx.query(`UPDATE automation_rules SET state='PAUSED', version=version+1 WHERE tenant_id=$1 AND rule_id=ANY($2) AND state='ACTIVE'`, [tenantId, revoked.rows.map(row => row.rule_id)]);
+          await tx.query(`INSERT INTO delegated_events (tenant_id,owner_namespace,owner_account,kind,authorization_id,code)
+            SELECT tenant_id,owner_namespace,owner_account,'AUTHORIZATION_REVOKED',authorization_id,'ACCOUNT_DELETED' FROM delegated_authorizations WHERE tenant_id=$1 AND authorization_id=ANY($2)`, [tenantId, auth]);
+        }
+        await tx.query('DELETE FROM flofi_accounts WHERE tenant_id=$1 AND account_id=$2', scope);
+      });
     },
     async revokeAllSessions(accountId: string, now = new Date()): Promise<number> {
       return (await db.query('UPDATE flofi_account_sessions SET revoked_at=$3 WHERE tenant_id=$1 AND account_id=$2 AND revoked_at IS NULL AND expires_at > $3',
@@ -632,6 +660,8 @@ export function createAccountStore(db: Database, tenantId: string) {
           AND address=$4 FOR UPDATE`, [tenantId, accountId, ecosystem === 'evm' ? 'EVM' : 'SOLANA', address]);
         if (!held.rows[0]) fail('ACCOUNT_WALLET_NOT_FOUND');
         if (isManagedProvider(held.rows[0]!.provider)) fail('ACCOUNT_WALLET_MANAGED_KEPT');
+        if (ecosystem === 'evm' && (await tx.query(`SELECT 1 FROM credential_grants WHERE tenant_id=$1 AND owner_account=$2 AND mechanism='EVM_PRIVY_AUTOMATION_WALLET_V1'
+          AND state IN ('PENDING_SIGNATURE','ACTIVE','UNCERTAIN','REVOCATION_REQUESTED') LIMIT 1`, [tenantId, address])).rowCount) fail('AUTOMATION_WALLET_IN_USE');
         const removed = await tx.query('DELETE FROM flofi_account_wallets WHERE tenant_id=$1 AND account_id=$2 AND ecosystem=$3 AND address=$4',
           [tenantId, accountId, ecosystem === 'evm' ? 'EVM' : 'SOLANA', address]);
         if (!removed.rowCount) fail('ACCOUNT_WALLET_NOT_FOUND');

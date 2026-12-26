@@ -8,7 +8,7 @@ person's account, never with a seed phrase or key anyone uses.
 ## Setup (owner)
 
 1. A dedicated Privy app for previews (not the production app). Allowed origin: the Preview's origin. Login methods: Google, email, wallet.
-   Embedded wallets for Ethereum and Solana, automatic creation **off**. No session signers, no policies, no delegated actions.
+   Embedded wallets for Ethereum and Solana, automatic creation **off**. No session signers, no policies, no delegated actions (except automation wallets, once [AUTOMATION-WALLETS.md](AUTOMATION-WALLETS.md) is followed).
 2. A Preview deployment of the PR with its own empty database (schema 19), `NEXT_PUBLIC_PRIVY_APP_ID` and `PRIVY_APP_SECRET` of that app,
    optionally `PRIVY_VERIFICATION_KEY`. No `FLOFI_PRIVY_E2E`, no `PRIVY_API_URL`.
 3. Disposable test identities only: a test Google account, a mailbox you control, a fresh browser-extension wallet with no funds.

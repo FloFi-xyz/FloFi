@@ -11,13 +11,14 @@
  * Guarantees kept here, whatever the caller does:
  * - Every wallet operation shows Privy's own confirmation screen (`showWalletUIs: true`, never overridden): a signature always needs the
  *   person's click in Privy's frame, after FloFi's Review and Strategy Manifest.
- * - No session signer, delegated action or authorization key is ever added: creating or importing a wallet authorizes nothing.
+ * - Creating or importing a wallet authorizes nothing, and no session signer, delegated action or authorization key is ever added to the person's FloFi Wallet. The one exception is a separate
+ *   automation wallet (ADR-0012): the person adds FloFi's key to it, under a policy they own, when they turn on "Automatic within limits", and takes it off when they revoke.
  * - Keys live in Privy's isolated frame (`auth.privy.io`); an imported private key is handed to Privy's `importWallet` and nowhere else.
  * - Wallet login is offered for injected browser wallets only; WalletConnect stays off (and is not shipped; pnpm-workspace.yaml).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { PrivyProvider, useCreateWallet, useExportWallet, useImportWallet, useLinkEmail, useLinkWithOAuth, useLogin, useLoginWithEmail, useLoginWithOAuth, useLogout, usePrivy, useUser,
-  useSign7702Authorization, useSignMessage, useSignTransaction, useSignTypedData, useWallets as useEvmWallets, type PrivyClientConfig, type User } from '@privy-io/react-auth';
+  useSign7702Authorization, useSigners, useSignMessage, useSignTransaction, useSignTypedData, useWallets as useEvmWallets, type PrivyClientConfig, type User } from '@privy-io/react-auth';
 import { useCreateWallet as useCreateExtendedWallet, useExportWallet as useExportExtendedWallet } from '@privy-io/react-auth/extended-chains';
 import { defaultSolanaRpcsPlugin, toSolanaWalletConnectors, useCreateWallet as useCreateSolanaWallet, useExportWallet as useExportSolanaWallet,
   useImportWallet as useImportSolanaWallet, useSignMessage as useSignSolanaMessage, useSignTransaction as useSignSolanaTransaction,
@@ -27,7 +28,7 @@ import { signerPolicy } from './signer-pages';
 import { PRIVY_WALLET_LIST } from './privy-hosts';
 import { usePathname } from 'next/navigation';
 import { createExportSession, createLoginChannel, FloFiAccountsContext as AccountsContext, FloFiPrivyContext as Context, privyCanSign, privyErrorCode, privyExportErrorCode, Registrar, useFloFiPrivy, type FloFiPrivy,
-  type PrivyEmbedded, type PrivyEvmTransaction, type PrivyExternalWallet, type PrivyLinkResult, type PrivyLoginEvent, type PrivyReview } from './privy-context';
+  type PrivyAutomationWallets, type PrivyEmbedded, type PrivyEvmTransaction, type PrivyExternalWallet, type PrivyLinkResult, type PrivyLoginEvent, type PrivyReview } from './privy-context';
 export { currentFloFiPrivy, FloFiPrivyContext, privyErrorCode, useAccountsOffered, useFloFiPrivy, type FloFiPrivy, type PrivyEmbedded, type PrivyEvmTransaction,
   type PrivyLoginEvent, type PrivyReview } from './privy-context';
 import { createWalletFrame } from './wallet-frame';
@@ -95,10 +96,18 @@ const uiOptions = (review?: PrivyReview) => ({ showWalletUIs: true, buttonText: 
  */
 const SOLANA_SIGNED = Object.freeze({ successHeader: 'Signed. Close this window to send it', successDescription: 'FloFi sends nothing until you close this window.' });
 
-/** Embedded wallets of a Privy user (client view). */
+/** ADR-0012: a wallet Privy generated after the person's first one. FloFi makes one only as an automation wallet; a wallet with an imported key has no place in that order. */
+const isAutomationWallet = (wallet: { readonly chainType?: string; readonly walletIndex?: number | null; readonly imported?: boolean }) => wallet.chainType === 'ethereum' && wallet.imported !== true && (wallet.walletIndex ?? 0) > 0;
+export function automationWallets(user: User | null): string[] {
+  return (user?.linkedAccounts ?? []).map(account => account as { type?: string; walletClientType?: string; chainType?: string; address?: string; imported?: boolean; walletIndex?: number | null })
+    .filter(wallet => wallet.type === 'wallet' && wallet.walletClientType === 'privy' && isAutomationWallet(wallet) && /^0x[0-9a-fA-F]{40}$/.test(wallet.address ?? ''))
+    .sort((a, b) => a.walletIndex! - b.walletIndex!).map(wallet => wallet.address!.toLowerCase());
+}
+/** Embedded wallets of a Privy user (client view), without the automation wallets. */
 export function embeddedWallets(user: User | null): PrivyEmbedded[] {
   return (user?.linkedAccounts ?? []).flatMap(account => {
-    const wallet = account as { type?: string; walletClientType?: string; connectorType?: string; chainType?: string; address?: string; imported?: boolean };
+    const wallet = account as { type?: string; walletClientType?: string; connectorType?: string; chainType?: string; address?: string; imported?: boolean; walletIndex?: number | null };
+    if (isAutomationWallet(wallet)) return [];
     if (wallet.type !== 'wallet' || wallet.walletClientType !== 'privy' || (wallet.chainType !== 'ethereum' && wallet.chainType !== 'solana') || typeof wallet.address !== 'string') return [];
     const ecosystem: WalletEcosystem = wallet.chainType === 'ethereum' ? 'evm' : 'solana';
     return [{ ecosystem, address: ecosystem === 'evm' ? wallet.address.toLowerCase() : wallet.address, imported: wallet.imported === true }];
@@ -166,7 +175,7 @@ function PrivyBridge({ children, page }: { children: ReactNode; page: string }) 
   const creations = useRef(new Map<string, Promise<{ address: string }>>());
   const exporting = useRef(createExportSession());
   useEffect(() => exporting.current.observe(privy.isModalOpen), [privy.isModalOpen]);
-  useEffect(() => { creations.current.clear(); }, [privy.user?.id]);
+  useEffect(() => { creations.current.clear(); made.current.clear(); }, [privy.user?.id]);
   const logins = useRef(createLoginChannel()), errorListeners = useRef(new Set<(code: string) => void>());
   const emit = useCallback((event: PrivyLoginEvent) => logins.current.emit(event), []);
   const emitError = useCallback((cause: unknown) => { const code = privyErrorCode(cause, 'PRIVY_SIGN_IN_FAILED'); for (const listener of [...errorListeners.current]) listener(code); }, []);
@@ -207,6 +216,8 @@ function PrivyBridge({ children, page }: { children: ReactNode; page: string }) 
   const { signMessage: signEvmText } = useSignMessage();
   const { signTypedData: signEvmTyped } = useSignTypedData();
   const { signAuthorization: signEvm7702 } = useSign7702Authorization();
+  const { addSigners, removeSigners } = useSigners();
+  /** Automation wallets made on this page, before Privy's view of the person lists them. */ const made = useRef(new Set<string>());
   const { signTransaction: signSolana } = useSignSolanaTransaction();
   const { signMessage: signSolanaText } = useSignSolanaMessage();
   // Privy's own wallet readiness (issue #149): the EVM embedded wallet's frame and the Solana wallet objects load after `usePrivy().ready`.
@@ -275,7 +286,24 @@ function PrivyBridge({ children, page }: { children: ReactNode; page: string }) 
       solanaWallets: solanaWallets.map(wallet => wallet.address) };
     const canSign = (ecosystem: WalletEcosystem, address: string) => privyCanSign(readiness, ecosystem, address);
     const wrap = async <T,>(run: () => Promise<T>, fallback: string): Promise<T> => { try { return await run(); } catch (cause) { throw new Error(privyErrorCode(cause, fallback), { cause }); } };
+    const automated = automationWallets(privy.user), automatic = (address: string) => automated.includes(address.toLowerCase()) || made.current.has(address.toLowerCase()) || fail('FLOFI_WALLET_ACCOUNT_MISMATCH');
+    // ADR-0012: every method here refuses the person's FloFi Wallet, so FloFi's key can never be added to it from this page.
+    const automation: PrivyAutomationWallets = {
+      wallets: automated,
+      create: () => wrap(async () => {
+        const id = privy.user?.id ?? fail('PRIVY_SESSION_REQUIRED'), address = (await createEvm({ createAdditional: true })).address.toLowerCase();
+        if (activeUser.current !== id || embedded.some(wallet => wallet.address === address)) fail('PRIVY_SESSION_CHANGED');
+        made.current.add(address);
+        await refreshUser().catch(() => undefined);
+        return { address };
+      }, 'PRIVY_WALLET_CREATE_FAILED'),
+      signTypedData: (address, typedData, review) => wrap(async () => { automatic(address); return (await signEvmTyped(typedData as unknown as Parameters<typeof signEvmTyped>[0], { address, uiOptions: uiOptions(review) })).signature; }, 'FLOFI_WALLET_SIGNATURE_UNKNOWN'),
+      signTransaction: (address, tx, review) => wrap(async () => { automatic(address); return (await signEvm(privyTransaction(address, tx) as Parameters<typeof signEvm>[0], { address, uiOptions: uiOptions(review) })).signature; }, 'FLOFI_WALLET_SIGNATURE_UNKNOWN'),
+      addSigner: (address, { signerId, policyId }) => wrap(async () => { automatic(address); if (!signerId || !policyId) fail('AUTOMATION_POLICY_REFUSED'); await addSigners({ address, signers: [{ signerId, policyIds: [policyId] }] }); }, 'AUTOMATION_SIGNER_NOT_ADDED'),
+      removeSigners: address => wrap(async () => { automatic(address); await removeSigners({ address }); }, 'AUTOMATION_SIGNER_NOT_REMOVED'),
+    };
     return {
+      automation,
       ready: privy.ready, authenticated: privy.ready && privy.authenticated, userId: privy.user?.id ?? null, embedded, canSign,
       externalWallets: { ready: { evm: evmWalletsReady, solana: solanaReady }, connected: [...externalEvm, ...externalSolana] },
       getAccessToken: () => privy.getAccessToken().catch(() => null),
@@ -357,7 +385,7 @@ function PrivyBridge({ children, page }: { children: ReactNode; page: string }) 
         'FLOFI_WALLET_SIGNATURE_UNKNOWN'),
       logout: () => logout().catch(() => undefined),
     };
-  }, [privy, refreshUser, email, login, logout, frame, createExtended, exportExtended, importEvm, importSolana, exportEvm, exportSolana, signEvm, signEvmText, signEvmTyped, signEvm7702, signSolana,
+  }, [privy, refreshUser, email, login, logout, frame, createExtended, exportExtended, importEvm, importSolana, exportEvm, exportSolana, signEvm, signEvmText, signEvmTyped, signEvm7702, addSigners, removeSigners, createEvm, signSolana,
     signSolanaText, connectedEvm, connectedSolana, solanaWallet, solanaWallets, solanaReady, evmWalletsReady, evmDisplay]);
   return <Context.Provider value={value}><Registrar/>
     {/* Privy's login completer can link an OAuth return to the active user. Wait for the session check before mounting it. */}
@@ -372,12 +400,13 @@ function PrivyBridge({ children, page }: { children: ReactNode; page: string }) 
  * only when the server itself runs in MOCKED loopback mode (`FLOFI_PRIVY_E2E`, refused on every hosted deployment) and the page is served
  * from a loopback host; otherwise there is no Privy at all (fail closed). The implementation lives in the test harness, not in FloFi.
  */
-export type PrivyDriver = Omit<FloFiPrivy, 'ready' | 'authenticated' | 'userId' | 'embedded' | 'externalWallets' | 'canSign' | 'signEvmTypedData' | 'signEvmAuthorization'> & {
+export type PrivyDriver = Omit<FloFiPrivy, 'ready' | 'authenticated' | 'userId' | 'embedded' | 'externalWallets' | 'canSign' | 'signEvmTypedData' | 'signEvmAuthorization' | 'automation'> & {
+  /** ADR-0012: optional in the stand-in; its wallets come with the snapshot. */ readonly automation?: Omit<PrivyAutomationWallets, 'wallets'>;
   /** BUILD-FLOFI-GAS-ABSTRACTION-MULTICHAIN-003: optional in the stand-in; without it typed data is refused (nothing is signed). */
   readonly signEvmTypedData?: FloFiPrivy['signEvmTypedData'];
   /** Owner requirement (FloFi Wallet + Circle): optional in the stand-in; without it an authorization is refused (nothing is signed). */
   readonly signEvmAuthorization?: FloFiPrivy['signEvmAuthorization'];
-  readonly snapshot: () => Pick<FloFiPrivy, 'ready' | 'authenticated' | 'userId' | 'embedded' | 'externalWallets'>;
+  readonly snapshot: () => Pick<FloFiPrivy, 'ready' | 'authenticated' | 'userId' | 'embedded' | 'externalWallets'> & { readonly automationWallets?: readonly string[] };
   readonly subscribe: (listener: () => void) => () => void;
   /** Test only: receives FloFi's own signing request function (src/wallet/flofi-privy-signer.ts). */
   readonly attachFloFi?: (flofi: { readonly request: (request: never) => Promise<unknown> }) => void;
@@ -420,7 +449,7 @@ function EmulatedPrivy({ children }: { children: ReactNode }) {
   // The suite drives FloFi's own signing path (gate → Privy → result) the way a wallet store does, through FloFi's real function.
   useEffect(() => { if (driver?.attachFloFi) void import('../wallet/flofi-privy-signer').then(module => driver.attachFloFi!({ request: module.requestThroughPrivy })); }, [driver]);
   const subscribe = useCallback((listener: () => void) => driver?.subscribe(listener) ?? (() => undefined), [driver]);
-  const snapshot = useSyncExternalStore(subscribe, () => driver?.snapshot() ?? NO_DRIVER, () => NO_DRIVER);
+  const snapshot: ReturnType<PrivyDriver['snapshot']> = useSyncExternalStore(subscribe, () => driver?.snapshot() ?? NO_DRIVER, () => NO_DRIVER);
   const value = useMemo<FloFiPrivy>(() => {
     if (!driver) return PENDING;
     // The stand-in's errors go through the same mapping as Privy's (PrivyBridge): FloFi only ever sees its own codes.
@@ -440,6 +469,8 @@ function EmulatedPrivy({ children }: { children: ReactNode }) {
       signEvmTypedData: driver.signEvmTypedData ? wrap(driver.signEvmTypedData, 'FLOFI_WALLET_SIGNATURE_UNKNOWN') : async () => fail('PRIVY_UNAVAILABLE'),
       signEvmAuthorization: driver.signEvmAuthorization ? wrap(driver.signEvmAuthorization, 'FLOFI_WALLET_SIGNATURE_UNKNOWN') : async () => fail('PRIVY_UNAVAILABLE'),
       signSolanaTransaction: wrap(driver.signSolanaTransaction, 'FLOFI_WALLET_SIGNATURE_UNKNOWN'), signSolanaMessage: wrap(driver.signSolanaMessage, 'FLOFI_WALLET_SIGNATURE_UNKNOWN'),
+      ...driver.automation ? { automation: { wallets: snapshot.automationWallets ?? [], create: wrap(driver.automation.create, 'PRIVY_WALLET_CREATE_FAILED'), signTypedData: wrap(driver.automation.signTypedData, 'FLOFI_WALLET_SIGNATURE_UNKNOWN'),
+        signTransaction: wrap(driver.automation.signTransaction, 'FLOFI_WALLET_SIGNATURE_UNKNOWN'), addSigner: wrap(driver.automation.addSigner, 'AUTOMATION_SIGNER_NOT_ADDED'), removeSigners: wrap(driver.automation.removeSigners, 'AUTOMATION_SIGNER_NOT_REMOVED') } } : {},
       // BUILD-FLOFI-IDENTITY-RECOVERY-UX-001: the stand-in links in place (no redirect); a stand-in without linking offers none.
       ...driver.linkWithOAuth ? { linkWithOAuth: wrap(driver.linkWithOAuth, 'ACCOUNT_LINK_FAILED') } : {},
       ...driver.sendLinkEmailCode ? { sendLinkEmailCode: wrap(driver.sendLinkEmailCode, 'PRIVY_EMAIL_CODE_FAILED') } : {},

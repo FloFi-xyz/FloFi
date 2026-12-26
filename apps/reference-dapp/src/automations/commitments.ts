@@ -117,7 +117,8 @@ const PROPOSALS = `SELECT o.occurrence_id, o.handoff_id, o.strategy, o.workflow_
 const APPROVALS = `SELECT h.handoff_id, h.strategy, h.workflow_hash FROM mcp_handoffs h WHERE h.tenant_id = $1 AND h.claimed_namespace = $2 AND h.claimed_address = $3 AND h.status = 'CLAIMED' AND h.claim_expires_at > $4
   AND NOT EXISTS (SELECT 1 FROM workflow_runs r WHERE r.tenant_id = h.tenant_id AND r.handoff_id = h.handoff_id) LIMIT $5`;
 const RESERVED = `SELECT b.execution_id, b.asset, sum(b.reserved_amount)::text AS units, e.workflow_run_id FROM delegated_executions e JOIN delegated_budget_entries b ON b.tenant_id = e.tenant_id AND b.execution_id = e.execution_id
-  WHERE e.tenant_id = $1 AND e.owner_namespace = $2 AND e.owner_account = $3 AND b.state = 'RESERVED' GROUP BY b.execution_id, b.asset, e.workflow_run_id LIMIT $4`;
+  WHERE e.tenant_id = $1 AND e.owner_namespace = $2 AND e.owner_account = $3 AND b.state = 'RESERVED'
+    AND NOT EXISTS (SELECT 1 FROM delegated_execution_steps s WHERE s.tenant_id=b.tenant_id AND s.execution_id=b.execution_id AND s.step_index=b.step_index AND s.mechanism='EVM_PRIVY_AUTOMATION_WALLET_V1') GROUP BY b.execution_id, b.asset, e.workflow_run_id LIMIT $4`;
 type Row = { readonly handoff_id: string | null; readonly strategy: unknown; readonly workflow_hash: string; readonly run_id?: string; readonly steps?: Work['steps'] };
 
 /** What the open work of `owner` needs now, or why nobody can say. It never throws: a database that did not answer is unknown, never "nothing is needed". */

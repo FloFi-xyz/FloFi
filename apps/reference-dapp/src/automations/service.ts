@@ -93,11 +93,6 @@ export type ServiceDeps = {
   /** Whether an Aave reserve takes a deposit now (`supply.ts`). Absent: not read here, which refuses nothing. */ readonly reserves?: ReserveReader | null;
   /** Whether a channel that can carry automation notifications (Telegram) is enabled on this deployment. */
   readonly telegramAvailable: boolean;
-  /**
-   * BUILD-AUTOMATION-002: a delegated rule may resume only while its authorization is ACTIVE (the delegation module answers; null = allowed).
-   * Without it, resuming a delegated rule is refused (fail closed).
-   */
-  readonly delegatedResumeGuard?: (rule: RuleRecord) => Promise<string | null>;
 };
 const refuse = (code: string): never => { throw new Error(code); };
 /** One position, deposit or asset of the owner's own wallet, as the server's own scan named it. */
@@ -790,8 +785,7 @@ export function createAutomationService(deps: ServiceDeps) {
 
     async setState(owner: Owner, ruleId: string, expectedVersion: number, action: 'PAUSE' | 'RESUME' | 'ARCHIVE'): Promise<RuleView> {
       const now = deps.now(), current = await store.getRule(owner, ruleId) ?? refuse('AUTOMATION_NOT_FOUND');
-      // BUILD-FLOFI-UNIVERSAL-WORKFLOW-002 (S1): FloFi's delegated executor is retired, so a delegated rule never resumes — it would only queue
-      // occurrences the executor always refuses. Pausing and archiving it stay available; owner-confirmed rules are unchanged.
+      // Only a proved wallet session may resume an automation wallet, through automationWalletResume.
       if (action === 'RESUME' && current.executionMode === 'DELEGATED_WITH_LIMITS') refuse('EXECUTOR_FUNDED_GAS_RETIRED');
       // The next check would only pause it again; saying so now is an answer.
       const watching = action === 'RESUME' ? parseGuardian(current.definition.guardian) : null;

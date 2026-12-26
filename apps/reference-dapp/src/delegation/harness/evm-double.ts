@@ -149,7 +149,8 @@ export function createEvmDouble(chainId: number, clock: () => number = () => Mat
       // First supply of a reserve with an LTV enables it as collateral (Aave's automatic use as collateral).
       if ((supplied.get(k) ?? 0n) === 0n && r.ltvBps > 0n) collateralOn.add(k);
       supplied.set(k, (supplied.get(k) ?? 0n) + amount);
-      return [{ address: r.asset, topics: [TRANSFER, topic(account), topic(r.aToken)], data: word(amount) },
+      return [{ address: aave.pool, topics: [D.keccakHex('Supply(address,address,address,uint256,uint16)'), topic(r.asset), topic(onBehalfOf), word(0n)], data: topic(account) + word(amount).slice(2) },
+        { address: r.asset, topics: [TRANSFER, topic(account), topic(r.aToken)], data: word(amount) },
         { address: r.aToken, topics: [TRANSFER, topic('0x' + '0'.repeat(40)), topic(lower(onBehalfOf))], data: word(amount) }];
     }
     if (aave && target === aave.pool && method === D.AAVE_V3_BORROW_METHOD) {
@@ -346,6 +347,16 @@ export function createEvmDouble(chainId: number, clock: () => number = () => Mat
         const call = p[0] as { to: string; data: string }, to = lower(call.to), selector = call.data.slice(0, 10);
         if (to === F.delegationManager && selector === D.DISABLED_DELEGATIONS_SELECTOR) return word(disabled.has('0x' + call.data.slice(10)) ? 1n : 0n);
         if (tokens().includes(to) && selector === BALANCE_OF) return word(bal(to, '0x' + call.data.slice(34, 74)));
+        // ADR-0012: a token call run without sending it, as a node answers it: its return value, or the revert.
+        if (tokens().includes(to) && (selector === D.ERC20_TRANSFER_METHOD || selector === D.APPROVE_METHOD)) {
+          const state = snapshotState();
+          try { execute(lower((p[0] as { from?: string }).from ?? ZERO), { target: to, value: 0n, data: call.data }); return word(1n); } finally { restoreState(state); }
+        }
+        if (to === aave?.pool && selector === D.AAVE_V3_SUPPLY_METHOD) {
+          const state = snapshotState();
+          try { execute(lower((p[0] as { from?: string }).from ?? ZERO), { target: to, value: 0n, data: call.data }); return '0x'; }
+          finally { restoreState(state); }
+        }
         // An Aave variable-debt token's balance is the account's debt; an aToken's is its supplied position.
         const debtReserve = aave?.reserves.find(r => r.variableDebtToken === to), aReserve = aave?.reserves.find(r => r.aToken === to);
         if (debtReserve && selector === BALANCE_OF) return word(debt.get(key(debtReserve.asset, '0x' + call.data.slice(34, 74))) ?? 0n);
@@ -393,6 +404,9 @@ export function createEvmDouble(chainId: number, clock: () => number = () => Mat
             try { return erc4337.decodeOwnerAccountCallData(kind, signed.tx.data).flatMap(c => execute(signed.from, c)); }
             catch (cause) { restoreState(before); throw cause; }
           }
+          // ADR-0012: a plain account calling a modelled token or the Aave Pool itself (an automation wallet, or its owner taking funds back), and ETH sent with no data.
+          if (!signed.tx.data.startsWith(D.REDEEM_DELEGATIONS_SELECTOR) && (tokens().includes(lower(signed.tx.to)) || aave?.pool === lower(signed.tx.to))) return execute(signed.from, { target: lower(signed.tx.to), value: signed.tx.value, data: signed.tx.data });
+          if (signed.tx.data === '0x' && signed.tx.value > 0n) { native.set(signed.from, (native.get(signed.from) ?? 0n) - signed.tx.value); native.set(lower(signed.tx.to), (native.get(lower(signed.tx.to)) ?? 0n) + signed.tx.value); return []; }
           if (lower(signed.tx.to) !== F.delegationManager || !signed.tx.data.startsWith(D.REDEEM_DELEGATIONS_SELECTOR)) fail('CALL_NOT_MODELED');
           return redeem(signed.from, signed.tx.data);
         });

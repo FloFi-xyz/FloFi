@@ -155,7 +155,7 @@ async function scheduled(deps: EvaluatorDeps, rule: RuleRecord, reads: Evaluatio
   }
   // Asked last: a slot that a changed binding or a limit already ends needs no answer about the reserve.
   if (reserve?.state === 'UNREAD' || reserve?.state === 'OFF') return later(reserve.state === 'OFF' ? RESERVE_NETWORK_OFF : RESERVE_NOT_READ);
-  if (reserve?.state === 'CLOSED') {
+  if (reserve?.state === 'CLOSED' && rule.executionMode !== 'DELEGATED_WITH_LIMITS') {
     evaluations.push({ at: now, outcome: reserve.code, triggerKey, occurrenceId: null, observation: null, detail: null });
     return { nextEvaluationAt: next, scheduleCursor: cursor, lastOutcome: reserve.code, evaluations };
   }
@@ -316,6 +316,8 @@ export async function evaluateRule(deps: EvaluatorDeps, ruleId: string): Promise
     readings: await readConditions(deps.conditions, rule.owner, predicates, now) };
   // A temporary catalog failure cannot consume a crossing or prepare an action from a stale registration.
   if (price?.ok && rule.binding && condition?.asset === 'TOKEN' && !await prepareTokenCatalog(condition.token))
+    price = { ok: false, code: 'ASSET_CATALOG_UNAVAILABLE' };
+  if (price?.ok && rule.executionMode === 'DELEGATED_WITH_LIMITS' && !await prepareBoundCatalog(rule.binding?.strategy ?? null))
     price = { ok: false, code: 'ASSET_CATALOG_UNAVAILABLE' };
   const catalog = rule.kind !== 'SCHEDULED_DCA' || !due || await prepareBoundCatalog(rule.binding?.strategy ?? null);
   // The rule's version is checked again under the lock, so what was read is about the deposit it still has.

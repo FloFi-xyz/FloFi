@@ -26,7 +26,7 @@ import type { ConditionObserver } from './expression.ts';
 import type { GuardianObserver } from './guardian.ts';
 import { createGuardianObserver } from './guardian-observer.ts';
 import type { AutomationLogger } from './log.ts';
-import { notifyOccurrence, type ChannelNotifier } from './notify.ts';
+import { isAutomaticResult, notifyOccurrence, type ChannelNotifier } from './notify.ts';
 import { createPgAutomationStore } from './pg-store.ts';
 import { sharedPriceSource, type PriceSource } from './price-source.ts';
 import { creationPriceCheck, marketSourcesOf, type TokenPriceSource } from './market-source.ts';
@@ -215,7 +215,8 @@ export function automationHandlers(rt: AutomationWorkRuntime): Record<(typeof AU
     'automation.notify': async (item, settle) => {
       const occurrenceId = item.payload.occurrenceId;
       if (typeof occurrenceId !== 'string' || !/^occ_[a-z2-7]{26}$/.test(occurrenceId)) { await settle({ outcome: 'DEAD', reason: 'WORK_PAYLOAD_INVALID' }); return; }
-      const notified = await notifyOccurrence({ store: rt.store, db: rt.host.db, tenantId: rt.host.tenantId, origin: rt.origin, log: rt.log, now: rt.now, notifier: rt.notifier }, occurrenceId, item.payload.event === 'cleared' ? 'cleared' : undefined);
+      const notified = await notifyOccurrence({ store: rt.store, db: rt.host.db, tenantId: rt.host.tenantId, origin: rt.origin, log: rt.log, now: rt.now, notifier: rt.notifier }, occurrenceId, item.payload.event === 'cleared' || isAutomaticResult(item.payload.event) ? item.payload.event : undefined,
+        typeof item.payload.code === 'string' && /^[A-Z][A-Z0-9_]{2,80}$/.test(item.payload.code) ? item.payload.code : null);
       // BUILD-FLOFI-RELIABILITY-FIX-001 (P04-B): a send Telegram did not take yet is retried by this item (the worker's own backoff), so delivery
       // never depends on someone calling the channel dispatch endpoint. The outbox expiry ends the retries (the next pass finds nothing to retry).
       if (notified.retrying > 0) await settle({ outcome: 'RETRY', delayMs: NOTIFY_RETRY_MS, reason: 'NOTIFICATION_DELIVERY_RETRYING' });

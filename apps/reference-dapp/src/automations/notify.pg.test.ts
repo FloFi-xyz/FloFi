@@ -27,7 +27,7 @@ import { guardianPreset, type Guardian, type GuardianObserver, type GuardianTarg
 import { encodeGuardianReport } from './guardian-evaluator.ts';
 import { aave, guardianOf, observed, scriptedGuardians, target } from './guardian-evaluator.test-harness.ts';
 import { NO_LIMITS } from './limits.ts';
-import { CLEARED_TTL_MS } from './notify.ts';
+import { CLEARED_TTL_MS, notifyOccurrence } from './notify.ts';
 import { channelNotifier, newAutomationId } from './runtime.ts';
 import type { EvaluationCommit, NewRule, Owner } from './store.ts';
 import { setTelegramConsent, telegramConsent, telegramGrantMarks } from './subscriptions.ts';
@@ -81,7 +81,8 @@ function deployment(script?: BotScript, guardians?: GuardianObserver) {
   const got = (user: number, text: string) => api.delivered().filter(call => call.params.chat_id === String(user) && visibleText(call)!.startsWith(text)).length;
   /** Every Guardian message a chat received, as the person sees it. */
   const read = (user: number) => api.delivered().filter(call => call.params.chat_id === String(user) && visibleText(call)!.includes('Guardian')).map(call => visibleText(call)!.split('\n'));
-  return { h, api, logs, dispatch, retry, web, chat, linkWallet, linkAccount, hold, consent, got, read };
+  const notifier = channelNotifier(f.env, host, h.now, { channelSeams: { telegramFetch: api.fetch }, channelLog: sink });
+  return { h, notifier, api, logs, dispatch, retry, web, chat, linkWallet, linkAccount, hold, consent, got, read };
 }
 type Deployment = ReturnType<typeof deployment>;
 const states = () => t.db.query<{ state: string; outcome: string | null }>('SELECT state, outcome FROM automation_occurrences').then(r => r.rows);
@@ -145,6 +146,34 @@ describe('execution events of an opened proposal', () => {
     await d.dispatch(); await d.dispatch();
     expect([d.got(TELEGRAM_USER, 'Execution failed.'), d.got(TELEGRAM_OTHER_USER, 'Execution failed.'), await states()]).toEqual([1, 1, [{ state: 'DISMISSED', outcome: 'EXECUTION_FAILED' }]]);
   });
+});
+
+it('queues a late automatic result once under a lowercase outbox key and suppresses superseded attention', async () => {
+  let outage = false;
+  const d = deployment(() => outage ? botError(503, 'Service Unavailable') : null), chat = await d.chat(TELEGRAM_USER);
+  await d.linkWallet(OWNER_A, chat);
+  await d.h.service().create(OWNER_A, weeklyDca({ name: 'Private amount 25 USDC' }));
+  d.h.set('2026-10-12T08:00:30Z');
+  await d.dispatch();
+  const { occurrenceId } = (await d.h.service().overview(OWNER_A)).pending[0]!;
+  const o = (await d.h.store.occurrenceById(occurrenceId))!;
+  d.h.advance(9 * 86400_000);
+  // Supply the execution state. Exercise the real linked chat, outbox and Telegram adapter.
+  let state = 'UNCERTAIN';
+  const db = { ...t.db, query: (sql: string, values: unknown[]) => sql.includes('FROM delegated_executions')
+    ? Promise.resolve({ rows: [{ state, updated_at: d.h.now() }], rowCount: 1 }) : t.db.query(sql, values) } as Database;
+  const deps = { store: { ...d.h.store, occurrenceById: async () => ({ ...o, state: 'DELEGATED' as const }) }, db,
+    tenantId: 'default', origin: ORIGIN, log: d.h.log, now: d.h.now, notifier: d.notifier };
+  outage = true;
+  expect((await notifyOccurrence(deps, occurrenceId, 'ATTENTION')).retrying).toBe(1);
+  outage = false; state = 'SETTLED';
+  expect((await notifyOccurrence(deps, occurrenceId, 'ATTENTION')).attempted).toBe(0);
+  expect((await notifyOccurrence(deps, occurrenceId, 'DONE')).queued).toBe(1);
+  await notifyOccurrence(deps, occurrenceId, 'DONE');
+  expect((await t.db.query('SELECT 1 FROM channel_outbox WHERE dedupe_key=$1', [`automation:${occurrenceId}:done`])).rowCount).toBe(1);
+  expect((await t.db.query('SELECT status, body_ciphertext FROM channel_outbox WHERE dedupe_key=$1', [`automation:${occurrenceId}:attention`])).rows)
+    .toEqual([{ status: 'SKIPPED', body_ciphertext: null }]);
+  expect(visibleText(d.api.delivered().at(-1)!)).not.toContain('25 USDC');
 });
 
 describe('an owner with two linked chats', () => {

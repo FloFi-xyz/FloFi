@@ -9,7 +9,7 @@ import { createRequire } from 'node:module';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { ARBITRUM_ONE, ETHEREUM_MAINNET, ROBINHOOD_CHAIN_MAINNET } from '@defi-workflow-engine/action-registry';
-import { embeddedWallets, floFiPrivyConfig, PRIVY_EVM_CHAINS, privyErrorCode, privyOwnSolanaWallets, privyTransaction, signerDocument } from './privy-client';
+import { automationWallets, embeddedWallets, floFiPrivyConfig, PRIVY_EVM_CHAINS, privyErrorCode, privyOwnSolanaWallets, privyTransaction, signerDocument } from './privy-client';
 import { signerPolicy } from './signer-pages';
 import { createExportSession, floFiPrivyWalletIssue, floFiSignerIssue, privyCanSign, privyExportErrorCode, type FloFiPrivy, type PrivySigningReadiness } from './privy-context';
 import { markFloFiAccount } from '../wallet/flofi-wallet-channel';
@@ -137,6 +137,11 @@ describe('Privy errors and wallets', () => {
       { ecosystem: 'solana', address: '7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV', imported: true },
     ]);
     expect(embeddedWallets(null)).toEqual([]);
+  });
+  it('ADR-0012: a further generated EVM wallet is an automation wallet, never one of the person\'s FloFi Wallets', () => {
+    const wallet = (address: string, more: Record<string, unknown>) => ({ type: 'wallet', walletClientType: 'privy', connectorType: 'embedded', chainType: 'ethereum', imported: false, address: `0x${address.repeat(40)}`, ...more });
+    const user = { linkedAccounts: [wallet('B', { walletIndex: 2 }), wallet('A', { walletIndex: 0 }), wallet('C', { walletIndex: 1 }), wallet('D', { walletIndex: 3, imported: true }), wallet('E', { walletIndex: null }), wallet('F', { walletIndex: 1, walletClientType: 'metamask' })] } as unknown as Parameters<typeof embeddedWallets>[0];
+    expect(automationWallets(user)).toEqual([`0x${'c'.repeat(40)}`, `0x${'b'.repeat(40)}`]); expect(embeddedWallets(user).map(w => w.address)).toEqual(['a', 'd', 'e'].map(x => `0x${x.repeat(40)}`)); expect(automationWallets(null)).toEqual([]);
   });
 });
 
