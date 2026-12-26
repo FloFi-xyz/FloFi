@@ -201,7 +201,8 @@ describe('MASTER-002 P01: what the chain says about it', () => {
     const p = await s.prepared(), { hash } = await s.send(p), deadline = Number((p.group as EvmGroupCalls).calls.flatMap(c => c.kind === 'DEADLINE_GUARD' ? [c.deadline] : [])[0]);
     await s.replace();
     s.at(new Date((deadline + 86_400) * 1_000));
-    expect(R.map(r => s.evm.control.tokenBalance(USDC, r))).toEqual([1_000_000n, 2_000_000n]);
+    // The later nonce-consuming transfer now lands on the MOCKED token, so the first payee holds the batch amount plus that unit.
+    expect(R.map(r => s.evm.control.tokenBalance(USDC, r))).toEqual([1_000_001n, 2_000_000n]);
     expect(await s.reconcile(p, hash)).toEqual({ status: 'PENDING' });
     archive = true;
     expect(await s.reconcile(p, hash)).toMatchObject({ status: 'RECONCILED', transactions: [hash] });

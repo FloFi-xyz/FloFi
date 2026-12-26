@@ -246,7 +246,7 @@ describe('Journey D and management — automations', () => {
     expect(price.text).toMatch(/^Uma compra recorrente propõe a compra no horário agendado, seja qual for o preço/);
     const monday = s.say('Muda para segunda')!;
     expect(monday).toMatchObject({ kind: 'AUTOMATION_PROPOSAL', automation: { schedule: { frequency: 'WEEKLY', weekday: 1, time: '10:00' }, action: { amount: '20' } } });
-    expect(s.say('O que acontece se eu não tiver saldo?')!.text).toMatch(/^O FloFi não verifica o seu saldo/);
+    expect(s.say('O que acontece se eu não tiver saldo?')!.text).toMatch(/^Execuções automáticas verificam o token e as taxas na carteira de automação/);
     // After the owner created it, a change is a replacement the owner confirms in their own automation view — never applied from the chat.
     s.state = automationCreated(s.state);
     expect(s.say('Muda para sexta-feira')).toMatchObject({ kind: 'AUTOMATION_MANAGE', manage: { operation: 'RESCHEDULE', request: 'Muda para sexta-feira' } });
