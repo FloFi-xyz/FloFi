@@ -35,7 +35,11 @@ import { CONCEPT_IDS, answerConcept, type ConceptId } from '../domain/intelligen
 import { PLATFORM_TOPICS, platformAnswer, type PlatformSurface, type PlatformTopic } from '../domain/intelligence/platform-guide';
 import { checkedMarks, documented, numberedSources, onlyFounded, sourceList, withoutOwnSources, type DocumentPassage } from '../domain/document-citations';
 import { readGuardianCall } from '../domain/guardian-spec';
+import { backtestMemoryOf, withScenarioRules, withScenarios, type BacktestDesk, type BacktestMemory } from '../domain/backtest-scenario';
+import { backtestFigures, backtestNote, type BacktestCard } from '../domain/backtest-text';
+import { OWN_CLOCK_ZONE } from '../domain/automation-zone';
 import { ACCOUNT_INSTRUCTION, ACCOUNT_TOOLS } from './copilot-account-tools';
+import { COPILOT_BACKTEST_TOOL_NAME } from './copilot-backtest-tool.ts';
 import { COPILOT_KNOWLEDGE_TOOL_NAME } from './copilot-knowledge-tool.ts';
 import { AUTOMATION_INSTRUCTION, automationToolCall, CHANGE_AUTOMATION_TOOL, isAutomationTool, MANAGE_AUTOMATIONS_TOOL, PROPOSE_AUTOMATIONS_TOOL } from './copilot-automation-tools';
 import { GUARDIAN_INSTRUCTION, GUARDIAN_TOOL, GUARDIAN_TOOL_NAME } from './copilot-guardian-tool';
@@ -46,11 +50,12 @@ import type { CopilotToolkit } from '../platform/copilot-tools.ts';
 import { confirmationOn, evidenceOf, TOOL_SETS, toolEntry, type ToolSet } from '../platform/tool-catalogue.ts';
 import { answerForModel } from '../platform/tool-outputs.ts';
 import { mayAnswerNext, NEXT, nextFor } from '../platform/tool-recovery.ts';
-import { groundedVisuals, numbersInJson, numbersInText, percentagesIn, withoutUnreadRates, withoutVisuals, yieldFigures, yieldProseGrounded, type GroundFigure } from '../domain/copilot-visuals';
+import { groundedVisuals, numbersInJson, numbersInText, percentagesIn, withoutOtherFigures, withoutUnreadRates, withoutVisuals, yieldFigures, yieldProseGrounded, type GroundFigure } from '../domain/copilot-visuals';
 import { namesProtocol, YIELD_CARD_LIMITS, YIELD_NETWORKS, YIELD_PROTOCOLS, yieldScopeOf } from '../domain/yield-chat';
 import { joinedCards, yieldFailedText, yieldUnsourcedText, type YieldCard } from '../domain/yield-chat-text';
 import { copilotNetworkRule, copilotSupportsSection } from './copilot-capabilities';
 import { networkScope } from './network-scope.ts';
+import { ruleTimeZone } from '../domain/copilot-automation';
 import { activeNetworkScope } from '../domain/network-scope';
 import { solanaLendingOffers, universalNames } from '../domain/authoring-capabilities';
 import { ROUTER_NETWORK_OPTIONS } from '../domain/router-authoring';
@@ -205,6 +210,7 @@ const SURFACE_NOTE: Readonly<Record<CopilotAgentSurface, string>> = Object.freez
 const OWN_MONEY = '- The user\'s own money: what they have, hold, owe, supplied, could collect or have available, how it moved or what it made, and any follow-up about it. When show_portfolio_report is among your tools, call it at once, with the part they asked about, and write nothing about it: you never receive the figures, so never state, estimate or repeat one. Never answer that FloFi or you cannot see, access or show their balance or portfolio, and never send them to their wallet, a block explorer or another page for it. It is not for an order, a condition or an alert, for where their funds could earn (show_portfolio_yield), for another person\'s wallet, or to explain what a portfolio is.';
 const MARKETS = `- Yields (APY, lending and staking rates, where an asset can earn): use discover_yield_markets, compare_yield_markets and get_yield_history when they are among your tools, never your memory. FloFi shows the user the markets, rates, sources and times itself under your reply, so never write a rate, a difference or a yearly amount: say in a sentence or two what was looked for, what is missing and what is worth weighing. Never call a market the best or the safest. A market can be researched even when FloFi cannot act on it: say so, and offer a deposit only in one marked EXECUTABLE. For what the user's own funds could earn, or something better than a position of theirs, call show_portfolio_yield and write nothing about it.
 - Token market data on Solana, Base, Ethereum, Arbitrum One and Robinhood Chain (trending and new pools, searches, screens by any figure, research on one token, comparisons) comes from FloFi's CoinGecko market tools when they are among your tools: use them rather than saying FloFi cannot show it. Keep the network and exact mint or contract together. Never substitute WETH for ETH or a share price for a stock token. Report what a result covered: a trending list is CoinGecko's trending rank, not a volume ranking, and only coverage that says comprehensive is the whole market, otherwise it is the pages read. Give the retrieval time, and say what was unavailable or limited by the data plan instead of filling it in.
+- How a recurring purchase would have done in the past, or a change of one ("and on Friday?"): backtest_recurring_buy (opened with AUTOMATIONS), never your own sum. FloFi shows every figure itself, so write none, and never call it a forecast or a quote. To automate one, propose_automations with \`scenario\`.
 - A price or conversion question about SOL, ETH or BTC is answered with get_market_price when it is among your tools: give the converted amount, the price, its source and when it was observed in one or two sentences, and say it is indicative and not a swap quote. If every source is unavailable, say that plainly.`;
 /** What a surface has beyond answers and workflows, each only where its tools are offered (`toolsOn`): a model is never told of a tool it does not have. */
 const OWN_NOTES: Readonly<Record<CopilotAgentSurface, string>> = Object.freeze({
@@ -482,7 +488,7 @@ const setOf = (name: string): ToolSet | null => toolEntry(name)?.set ?? null;
 export const OPEN_WORKFLOW_TOOL_NAME = 'open_workflow_capabilities';
 const OPEN_WORKFLOW_TOOL = { type: 'function', name: OPEN_WORKFLOW_TOOL_NAME, strict: false,
   description: 'Adds capabilities to your tools for the rest of this turn, when the user wants one done and it is not in your tools yet. PLAN: change or remove a step, plan the steps for a goal, manage existing liquidity positions. ' +
-    'AUTOMATIONS: create or change alerts, scheduled price reports, scheduled Aave deposits, scheduled or conditional purchases and sales, and plans that repeat. It shows the user nothing.',
+    'AUTOMATIONS: create or change alerts, scheduled price reports, scheduled Aave deposits, scheduled or conditional purchases and sales, and plans that repeat; test a recurring purchase on past prices. It shows the user nothing.',
   parameters: { type: 'object', additionalProperties: false, properties: { need: { type: 'array', items: { type: 'string', enum: [...TOOL_SETS] }, description: 'Only what this request needs.' } } } };
 /** The sets a call of the opener names. Anything else in it opens all: nothing here is a request of the person's, and a model must never be left without a way to what it needs. */
 function setsAsked(raw: string): readonly ToolSet[] {
@@ -733,14 +739,23 @@ export function workflowCall(name: string, raw: string, forced: 'EN' | 'PT' | nu
 const HANDED = Object.freeze({ ok: true, status: 'HANDED_TO_FLOFI', done: false });
 /** A valid call beyond what one turn holds. It is no mistake to correct: FloFi tells the person that it did not run (`notRun`). */
 const NOT_RUN = Object.freeze({ ok: false, code: 'NOT_RUN', detail: `one turn holds one change of the plan or journey step, and ${AGENT_MAX_ASKS} other requests: FloFi tells the user that this one did not run. Do not call it again in this turn.` });
+/** The arguments of an automation tool with every tested scenario they name written out (`withScenarioRules`). What is not JSON is the tool's own to refuse. */
+function withTested(raw: string, { memory, timezone }: Pick<BacktestDesk, 'memory' | 'timezone'>) {
+  let args: unknown;
+  try { args = JSON.parse(raw || '{}'); } catch { return { ok: true as const, raw }; }
+  const read = withScenarioRules(args, memory(), timezone);
+  return read.ok ? { ok: true as const, raw: read.args === args ? raw : JSON.stringify(read.args) } : read;
+}
 type AskRead = { readonly ok: true; readonly ask: SurfaceAsk } | { readonly ok: false; readonly output: Record<string, unknown> };
 /**
  * A call of one of the tools FloFi answers itself, as the closed request the surface acts on, or what the model has to correct. Null for any other tool. Each
  * request is read by its own module, which the surface runs again; nothing else of what the model wrote leaves this function.
  */
-function surfaceAskCall(name: string, raw: string, surface: CopilotAgentSurface): AskRead | null {
+function surfaceAskCall(name: string, raw: string, surface: CopilotAgentSurface, tested: Pick<BacktestDesk, 'memory' | 'timezone'>): AskRead | null {
   const refused = (read: { readonly code: string; readonly field: string; readonly detail: string }): AskRead => ({ ok: false, output: { ok: false, code: read.code, field: read.field, detail: read.detail } });
-  const automation = automationToolCall(name, raw);
+  const named = isAutomationTool(name) ? withTested(raw, tested) : null;
+  if (named && !named.ok) return refused(named);
+  const automation = automationToolCall(name, named?.raw ?? raw);
   if (automation) return automation.ok ? { ok: true, ask: { kind: 'AUTOMATIONS', asked: automation.call } } : refused(automation);
   if (name === GUIDED_TOOL_NAME) { const read = guidedCall(raw, surface === 'WEB' ? 'WEB' : 'TELEGRAM'); return read.ok ? { ok: true, ask: { kind: 'GUIDED', asked: read.asked } } : { ok: false, output: read.output }; }
   let value: unknown, whole = true;
@@ -801,7 +816,7 @@ const EXHAUSTED_NOTE = 'This is FloFi\'s own note, not the user speaking. You ha
 
 export function buildAgentRequest(settings: CopilotModelSettings, messages: readonly CopilotThreadMessage[], options: { readonly surface: CopilotAgentSurface;
   readonly tools: readonly Schema[]; readonly glossary?: string | null; readonly replyLanguage?: 'EN' | 'PT' | null; /** The person asked for it. */ readonly languageAsked?: boolean; readonly card?: unknown;
-  readonly feedback?: CopilotAgentFeedback | null; readonly market?: AgentMarketView | null }): Record<string, unknown> {
+  readonly feedback?: CopilotAgentFeedback | null; readonly market?: AgentMarketView | null; readonly backtests?: BacktestMemory | null }): Record<string, unknown> {
   return { model: settings.model, instructions: copilotAgentInstructions(options.surface),
     // The fixed prefix (instructions, tools) and then the conversation come first, so provider prompt caching covers them; what changes every
     // turn (FloFi's context, the language, an engine result) follows.
@@ -809,6 +824,7 @@ export function buildAgentRequest(settings: CopilotModelSettings, messages: read
       ...messages.map(message => ({ role: message.role, content: message.text })),
       ...options.card ? [{ role: 'developer', content: contextNote(options.card) }] : [],
       ...options.market ? [{ role: 'developer', content: marketNote(options.market) }] : [],
+      ...options.backtests ? [{ role: 'developer', content: backtestNote(options.backtests) }] : [],
       ...options.replyLanguage ? [{ role: 'developer', content: languageNote(options.replyLanguage, options.languageAsked === true) }] : [],
       ...options.feedback ? [{ role: 'developer', content: feedbackNote(options.feedback) }] : []],
     ...options.tools.length ? { tools: [...options.tools], tool_choice: 'auto', parallel_tool_calls: true, include: ['reasoning.encrypted_content'] } : {},
@@ -1027,17 +1043,21 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
     ...billingRequests.some(request => request.cacheWriteTokens !== null) ? { cacheWriteTokens: billingRequests.reduce((sum, request) => sum + (request.cacheWriteTokens ?? 0), 0) } : {},
     ...billingRequests.length ? { billingRequests } : {} });
   let context: ReturnType<typeof requestContext> = { card: null, key: null }, feedback: CopilotAgentFeedback | null, forced: 'EN' | 'PT' | null;
-  let market: AgentMarketView | null = null;
+  let market: AgentMarketView | null = null, backtests: BacktestMemory | null = null, timezone = OWN_CLOCK_ZONE;
   try { messages = agentMessagesOf(input); context = requestContext(input); forced = replyLanguageOf(input); feedback = checkedFeedback(agentFeedbackOf(input));
     // P02: the conversation's market memory, checked here (the browser does not shape the model's input); a malformed one is refused like any field.
     const sent = (input as { market?: unknown }).market;
-    if (sent !== undefined && !(market = agentMarketOf(sent))) throw new Error('COPILOT_INPUT_INVALID'); }
+    if (sent !== undefined && !(market = agentMarketOf(sent))) throw new Error('COPILOT_INPUT_INVALID');
+    // BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: the scenarios tested in this conversation and the clock of the device, checked the same way. The clock is for FloFi's own calendar and is never written to a provider.
+    const { backtests: tested, timezone: clock } = input as { backtests?: unknown; timezone?: unknown };
+    if (tested !== undefined && !(backtests = backtestMemoryOf(tested))) throw new Error('COPILOT_INPUT_INVALID');
+    if (clock !== undefined) { if (typeof clock !== 'string' || !ruleTimeZone(clock)) throw new Error('COPILOT_INPUT_INVALID'); timezone = clock; } }
   catch { report('COPILOT_INPUT_INVALID'); return { ok: false, code: 'COPILOT_INPUT_INVALID' }; }
   const release = deps.limiter ? deps.limiter.acquire() : () => undefined;
   if (!release) { report('COPILOT_BUSY'); return { ok: false, code: 'COPILOT_BUSY' }; }
   const toolkit = deps.toolkit ?? null, budget = { ...COPILOT_AGENT_BUDGET, ...deps.budget }, language = forced ?? deps.toolLanguage ?? 'EN';
   // An engine result, or FloFi state showing workflow work in progress, offers the workflow capabilities at once; otherwise the model opens them.
-  let opened: readonly ToolSet[] = deps.leanStart !== true || Boolean(feedback) || workflowInProgress(context.card, (input as { awaiting?: unknown }).awaiting === true) ? TOOL_SETS : [];
+  let opened: readonly ToolSet[] = deps.leanStart !== true || Boolean(feedback) || backtests !== null || workflowInProgress(context.card, (input as { awaiting?: unknown }).awaiting === true) ? TOOL_SETS : [];
   // A turn that answers an engine result only corrects or phrases that one request: what FloFi does for the person itself is not offered again.
   // But for a dismissal FloFi could not make, and for a change of one of more proposals than a call holds: its tool is the only one that says it.
   const dismissal = record(feedback?.intent) && feedback.intent.kind === 'AUTOMATIONS' && record(feedback.intent.call) && (feedback.intent.call.op === 'DISMISS' || feedback.text.startsWith('PROPOSALS_LEFT_OUT')) && !feedback.final;
@@ -1058,6 +1078,10 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
   // the ones a tool returned. `yieldCode`: what came of the last yield read, null until one ran. A turn that ran none may still not state a protocol's rate from memory.
   const cards: YieldCard[] = [];
   let yields: YieldCard | null = null, yieldCode: string | null = null;
+  // BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: the backtests of this turn, as FloFi shows them itself, and the scenarios a later call of the turn starts from.
+  const tests: BacktestCard[] = [], testRoom = () => surface === 'WEB' ? 0 : tests.reduce((sum, card) => sum + card.text.length + 2, 0);
+  const desk: BacktestDesk = { timezone, memory: () => backtests, keep: scenarios => { const next = withScenarios(backtests, scenarios); backtests = next.memory; return next; }, market,
+    knows: address => { const known = facts.join('\n'); return address.startsWith('0x') ? known.toLowerCase().includes(address.toLowerCase()) : known.includes(address); } };
   const stated: GroundFigure[] = messages.flatMap(message => message.role === 'user' ? percentagesIn(message.text) : []);
   const said: readonly GroundFigure[] = messages.flatMap(message => message.role === 'user' ? [] : percentagesIn(message.text));
   // BUILD-FLOFI-AGENTIC-RAG-001: the document passages this turn was given, by their ref. A reply keeps the refs while the turn runs (`checkedMarks`), and the person reads numbers and FloFi's list of sources.
@@ -1077,7 +1101,9 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
     return { text: checkedMarks(surface === 'WEB' ? withoutInventedAddresses(withoutLinks(groundedVisuals(reply.text, figures)), facts) : withoutVisuals(reply.text), passages, live), cut: reply.cut };
   };
   const shownReply = (raw: string, reserve = 0): Reply => {
-    const room = replyMax - reserve - (yields && surface !== 'WEB' ? yields.text.length + 2 : 0), { text, cut } = drawn(raw, room);
+    const room = Math.max(200, replyMax - reserve - testRoom() - (yields && surface !== 'WEB' ? yields.text.length + 2 : 0)), { text: written, cut } = drawn(raw, room);
+    // Beside a backtest, an amount or a percentage nothing here gave goes with its sentence: FloFi's own card has the figures.
+    const text = tests.length ? withoutOtherFigures(written, stated, figures) : written;
     // A rate or a yearly amount no source stated: FloFi's own card, or its word on why there is none, answers alone.
     const own = yieldCode === null ? withoutUnreadRates(text, [...stated, ...said, ...figures], sentence => namesProtocol(sentence) && !documented(sentence, passages)) : passages.size ? onlyFounded(text, passages, sentence => yieldProseGrounded(sentence, stated, figures)) : yieldProseGrounded(text, stated, figures) ? text : '', unsourced = raw ? Boolean(text) : kept.unsourced;
     if (!kept.text) return { text: own, own, cut, unsourced };
@@ -1107,23 +1133,23 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
     let reply = shownReply(text);
     // FloFi's own comparison, asked for in the same turn, is the answer to a rate the model typed.
     if (!reply.own && reply.unsourced && (text || !reply.text) && !yields && !asks.some(ask => ask.kind === 'EARNING')) reply = { ...reply, text: joinedWords(reply.text, yieldCode === null || yieldCode === 'OK' ? yieldUnsourcedText(language) : yieldFailedText(yieldCode, language)) };
-    if (!reply.text && !turn.any && !yields) return fail('COPILOT_RESPONSE_INVALID');
+    if (!reply.text && !turn.any && !yields && !tests.length) return fail('COPILOT_RESPONSE_INVALID');
     report('OK', terminal ? terminal.kind === 'INTENT' ? terminal.intent.kind : 'LIFECYCLE' : 'TEXT');
     const lines = reply.text ? [...marketData ? marketSourceLines(marketCalls, reply.text, language) : [], ...priceSourceLines(prices, reply.text, language)] : [];
     // The documents are listed after the text is what the person will read: words that were cut take their source with them.
     const credited = () => { const { text: words, documents } = readable(reply.text), whole = sourceList(documents, language, surface === 'WEB' ? 'WEB' : 'CHAT'), [title, ...listed] = whole.join('\n').length > replyMax / 2 ? sourceList(documents, language, 'BRIEF') : whole; return { words, credit: [lines.join('\n'), title ? `${title}\n${surface === 'WEB' ? '\n' : ''}${listed.join('\n')}` : ''].filter(Boolean).map(part => `\n\n${part}`).join('') }; };
     let final = credited();
-    if (final.credit && final.words.length + final.credit.length + (yields && surface !== 'WEB' ? yields.text.length + 2 : 0) > replyMax) { reply = shownReply(text, final.credit.length); final = credited(); }
+    if (final.credit && final.words.length + final.credit.length + testRoom() + (yields && surface !== 'WEB' ? yields.text.length + 2 : 0) > replyMax) { reply = shownReply(text, final.credit.length); final = credited(); }
     const remembered = marketCalls.length ? marketContextFromTools(marketCalls, reply.text) : null;
     return { ok: true, text: final.words + final.credit, intent: terminal?.kind === 'INTENT' ? terminal.intent : null, lifecycle: terminal?.kind === 'LIFECYCLE' ? terminal.step : null,
       ...asks.length ? { asks } : {}, ...terminal ? { intentAt: at } : {}, ...terminal?.kind === 'INTENT' && terminal.typed ? { typed: terminal.typed } : {}, ...turn.notRun(stopped),
       // A tab opened before these requests were a list reads the two that existed then.
       ...only && asks.length === 1 && !terminal ? only.kind === 'PORTFOLIO' ? { portfolio: only.asked } : only.kind === 'EARNING' ? { earning: only.asked } : {} : {},
       ...truncated || reply.cut ? { truncated: true } : {}, ...context.key ? { contextKey: context.key } : {}, ...usedTools.size ? { tools: [...usedTools] } : {},
-      ...remembered ? { market: remembered } : {}, ...yields ? { yields: { text: yields.text, context: yields.context } } : {} };
+      ...remembered ? { market: remembered } : {}, ...yields ? { yields: { text: yields.text, context: yields.context } } : {}, ...tests.length && backtests ? { backtest: { text: tests.map(card => card.text).join('\n\n'), memory: backtests, shown: [...new Set(tests.flatMap(card => card.shown))] } } : {} };
   };
   try {
-    const base = buildAgentRequest(deps.settings, messages, { surface, tools, glossary, replyLanguage: forced, languageAsked: (input as { languageAsked?: unknown }).languageAsked === true, card: context.card, feedback, market });
+    const base = buildAgentRequest(deps.settings, messages, { surface, tools, glossary, replyLanguage: forced, languageAsked: (input as { languageAsked?: unknown }).languageAsked === true, card: context.card, feedback, market, backtests });
     let items = [...base.input as Record<string, unknown>[]];
     for (let round = 0; ; round += 1) {
       // One allowance per three provider rounds. Refused mid-turn: the user gets what the model had already said or asked for, or the busy answer.
@@ -1183,7 +1209,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
         if (closed && !opened.includes(closed)) { opening.add(closed); refuse(call, { ok: false, code: 'CAPABILITY_NOT_OPEN', hint: 'It is in your tools from now on: call it again with the arguments it takes.' }); continue; }
         // After the turn read text from outside, no change of the account runs at once: whatever that text says, the person is asked first.
         if ((corrected || passages.size > 0 && !onlyShows(call)) && confirmationOn(call.name, surface) === 'BY_OPERATION') { refuse(call, ASK_FIRST); continue; }
-        const planned = workflowCall(call.name, call.arguments, forced), asked = planned ? null : surfaceAskCall(call.name, call.arguments, surface);
+        const planned = workflowCall(call.name, call.arguments, forced), asked = planned ? null : surfaceAskCall(call.name, call.arguments, surface, desk);
         if (asked) trace.calls += 1;
         if (planned?.ok || asked?.ok) {
           const has = planned?.ok ? turn.change(planned.terminal) : asked?.ok ? turn.ask(asked.ask) : false;
@@ -1221,7 +1247,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
           trace.calls += 1; trace.categories.add('REFERENCE'); if (found.ok !== true) trace.failures += 1;
           output = JSON.stringify(helped(found));
         } else if (toolkit) {
-          result = await toolkit.run(call.name, call.arguments, { card: context.card, language });
+          result = await toolkit.run(call.name, call.arguments, { card: context.card, language, ...call.name === COPILOT_BACKTEST_TOOL_NAME ? { desk } : {} });
           const told = result.documents && Array.isArray(result.output.passages) ? { ...result.output, passages: result.output.passages.map((item: unknown) => record(item) && typeof item.ref === 'string' && passages.has(item.ref) ? { ref: item.ref, givenBefore: true } : item) } : answerForModel(call.name, result.output);
           trace.calls += 1; if (result.category) trace.categories.add(result.category); if (result.outcome !== 'OK' || !result.documents && told !== result.output) trace.failures += 1;
           marketRead = result.category === 'MARKET_DATA' && result.outcome === 'OK';
@@ -1239,6 +1265,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
         if (served && result?.documents) given.push(...result.documents);
         // Within its budget, a yield tool's answer waits for the others of the round: what is shown follows the order of the calls, not of the answers.
         if (result?.category === 'YIELD') { if (!output.includes('"TOOL_BUDGET_EXHAUSTED"')) readYields.set(call.call_id, result); yieldCode ??= 'YIELD_DATA_UNAVAILABLE'; }
+        else if (served && result?.backtest) { if (!tests.some(card => card.text === result!.backtest!.text)) tests.push(result.backtest); const read = backtestFigures(result.output); figures.push(...read); stated.push(...read); }
         // P05: a figure of now is one the market, the chain or the person's own state gave. A reviewed text, what FloFi can do, a refusal and the number the model itself put in the call are none of these.
         else if (served && CURRENT.has(evidenceOf(call.name))) { const own = new Set(numbersInJson(call.arguments)), read = numbersInJson(output).filter(value => !own.has(value)); figures.push(...read); stated.push(...read); live.push(...read); brought ||= read.length > 0; }
         outputs.set(call.call_id, output);

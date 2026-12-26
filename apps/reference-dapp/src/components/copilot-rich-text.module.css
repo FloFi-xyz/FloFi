@@ -49,6 +49,8 @@
 .table tbody tr:last-child th, .table tbody tr:last-child td { border-bottom: 0; }
 .table tbody th { font-weight: 500; }
 .numeric { text-align: right !important; }
+/* On a phone two compared columns fit beside their labels; a third is scrolled to. */
+@media (max-width: 480px) { .card[data-visual='comparison'] .table { font-size: 0.86em; } .card[data-visual='comparison'] .table :is(th, td) { padding-inline: 6px; } }
 .columnHead { display: inline-flex; align-items: center; gap: 6px; }
 
 .card { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border: 1px solid var(--rt-line); border-radius: 14px; background: var(--rt-paper); min-width: 0; }

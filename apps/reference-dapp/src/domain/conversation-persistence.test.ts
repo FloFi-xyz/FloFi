@@ -7,6 +7,8 @@ import { CONVERSATION_LIMITS, CONVERSATION_STORAGE_PREFIX, conversationStorageKe
 import { conversationScopeOf } from '../server/conversation-scope';
 import { keptMessage } from './conversation-history';
 import { PORTFOLIO_RECALL } from './portfolio-chat';
+import { withScenarios } from './backtest-scenario';
+import { backtestRecall } from './backtest-text';
 const readCall = (value: unknown) => { const read = readAutomationCall(value); if (!read.ok) throw new Error(read.detail); return read.call; };
 const KEY = new Uint8Array(32).fill(7);
 
@@ -287,4 +289,14 @@ describe('BUILD-FLOFI-AI-ORCHESTRATION-001: the cards of an agent conversation',
     expect(of([{ id, label: 'Ana', address: '0x3333333333333333333333333333333333333333' }])).toEqual([{ id, label: 'Ana' }]); for (const bad of [undefined, 'Ana', [{ id: 'ana', label: 'Ana' }], [{ id, label: '' }], [{ id, label: 'x'.repeat(41) }], [{ id, label: 'A\u202ena' }], [null]]) expect(of(bad)).toBeUndefined();
   });
   it('a conversation of an earlier build opens as it did', () => { const old = [storedMessage({ id: 1, role: 'you', text: 'hi' })!, storedMessage({ id: 2, role: 'ai', text: 'Hello.' })!]; expect([openAutomationCards(old), openAutomationCalls(old), openAccountRecords(old)]).toEqual([[], [], []]); expect(Object.keys(old[1]!).sort()).toEqual(['id', 'role', 'text']); });
+});
+describe('BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: the recurring purchases tested in a conversation', () => {
+  const { memory } = withScenarios(null, [{ asset: { coin: 'ETH' }, network: null, amount: '100', spend: 'USDC', schedule: { frequency: 'WEEKLY', weekday: 1, time: '09:00', timezone: 'America/Sao_Paulo' }, start: '2026-08-18', end: '2026-11-16', assumed: ['TIMEZONE'] }]);
+  const message: ChatMessage = { id: 3, role: 'ai', text: 'FloFi\'s card.', rich: true, backtests: memory, recall: backtestRecall(['A']) };
+  it('are kept with the message that showed them, in this tab and in the account, and read whole again', () => {
+    const stored = storedMessage(JSON.parse(JSON.stringify(historical(message)))); expect(stored).toMatchObject({ backtests: memory, recall: message.recall }); expect(keptMessage(message)).toMatchObject({ backtests: memory });
+    // One that no longer reads as itself is dropped, and the message stays.
+    const changed = JSON.parse(JSON.stringify(historical(message))) as { backtests: { scenarios: { amount: string }[] } }; changed.backtests.scenarios[0]!.amount = 'all of it'; expect(storedMessage(changed)).toMatchObject({ text: message.text }); expect(storedMessage(changed)).not.toHaveProperty('backtests');
+    expect(message.recall).not.toMatch(/\d|Sao_Paulo/);
+  });
 });

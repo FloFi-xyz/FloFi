@@ -78,7 +78,8 @@ export type RuleSchedule = { readonly frequency: Frequency; readonly weekday: Ru
 export type RuleAsset = { readonly asset: string; readonly network: RuleNetwork | null };
 export type RuleLimits = { readonly amount: string | null; readonly amountPer: (typeof RULE_PERIODS)[number] | null; readonly times: string | null; readonly timesPer: (typeof RULE_PERIODS)[number] | null; readonly cooldownMinutes: string | null; /** YYYY-MM-DD, that day included. */ readonly until: string | null };
 export type RuleProposal = { readonly kind: RuleKind; readonly name: string | null; readonly timezone: string | null; readonly condition: RuleCondition | null; readonly checkEveryMinutes: string | null; readonly schedule: RuleSchedule | null;
-  readonly trade: RuleTrade | null; /** Only of a RECURRING_DEPOSIT, which has no `trade`. */ readonly deposit?: RuleDeposit; readonly report: readonly RuleAsset[]; readonly limits: RuleLimits | null };
+  readonly trade: RuleTrade | null; /** Only of a RECURRING_DEPOSIT, which has no `trade`. */ readonly deposit?: RuleDeposit; readonly report: readonly RuleAsset[]; readonly limits: RuleLimits | null;
+  /** BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: the letter of the backtest it was written from (`backtest-scenario.ts`, `withScenarioRules`). It only says where the trade and the schedule came from. */ readonly scenario?: string };
 
 export const AUTOMATION_OPS = ['LIST', 'STATUS', 'EXPLAIN', 'WHY_NOT_RUN', 'HISTORY', 'PAUSE', 'RESUME', 'ARCHIVE', 'PENDING'] as const;
 export type AutomationOp = (typeof AUTOMATION_OPS)[number];
@@ -174,6 +175,9 @@ function clock(raw: Raw, key: string, field: string, midnight = false): string |
   return time === null || validTime(time) || midnight && time === '24:00' ? time : refuse('VALUE_INVALID', `${field}.${key}`, 'write HH:MM on a 24-hour clock');
 }
 const zoneOf = (raw: Raw, field: string): string | null => { const zone = text(raw, 'timezone', field); return zone === null || ruleTimeZone(zone) ? zone : refuse('VALUE_INVALID', `${field}.timezone`, 'an IANA time zone, for example Europe/Lisbon'); };
+
+/** The readers of one field of a call, for another call that is refused in the same words (`backtest-scenario.ts`). */
+export const CALL_FIELDS = Object.freeze({ refuse, absent, record, list, text, one, flag, network, positive, whole, clock, zone: zoneOf });
 
 const SUBJECT_KEYS = ['type', 'asset', 'network', 'networks', 'protocol', 'id', 'assets'], OF_KIND: Readonly<Record<SubjectKind, readonly RuleSubject['type'][]>> = Object.freeze({ PRICE: ['ASSET'], PEG: ['ASSET'], YIELD: ['MARKET', 'BEST_MARKET'], MARKET: ['MARKET'],
   HOLDING: ['MY_ASSET'], NETWORK: ['MY_NETWORK'], WALLET: ['MY_WALLET'], POSITION: ['MY_POSITION'] });
@@ -367,7 +371,7 @@ function limitsOf(value: unknown, field: string, now: number): RuleLimits | null
   if (until && !(end + 43_200_000 > now)) return refuse('VALUE_INVALID', `${field}.until`, 'a future date, written YYYY-MM-DD');
   return { amount, amountPer, times, timesPer, cooldownMinutes: whole(raw, 'cooldownMinutes', field, 1, 44_640), until };
 }
-const RULE_KEYS = ['kind', 'name', 'timezone', 'condition', 'checkEveryMinutes', 'schedule', 'trade', 'deposit', 'report', 'limits'];
+const RULE_KEYS = ['kind', 'name', 'timezone', 'condition', 'checkEveryMinutes', 'schedule', 'trade', 'deposit', 'report', 'limits', 'scenario'];
 function ruleOf(value: unknown, field: string, now: number): RuleProposal {
   const raw = record(value, field, RULE_KEYS), kind = one(raw, 'kind', field, RULE_KINDS) ?? refuse('ARGUMENTS_INVALID', `${field}.kind`, `one of ${RULE_KINDS.join(', ')}`), checkEveryMinutes = whole(raw, 'checkEveryMinutes', field, 5, 1_440);
   const unused = (keys: readonly string[], why: string) => { const extra = keys.find(key => !blank(raw[key])); if (extra) refuse('ARGUMENTS_INVALID', `${field}.${extra}`, why); };
@@ -376,7 +380,8 @@ function ruleOf(value: unknown, field: string, now: number): RuleProposal {
   else if (kind === 'CONDITION') unused(['schedule', 'report'], 'a CONDITION has no schedule: its days and hours are a TIME node inside the condition');
   else unused(['condition', 'checkEveryMinutes', ...kind === 'PRICE_REPORT' ? ['trade'] : ['report']], `not used for ${kind}`);
   if (kind !== 'RECURRING_PLAN' && (kind !== 'RECURRING_DEPOSIT' || !blank(raw.trade))) unused(['deposit'], `not used for ${kind}`);
-  const base = { kind, name: text(raw, 'name', field, 80), timezone: zoneOf(raw, field), checkEveryMinutes, report: [], condition: null, schedule: null, trade: null, limits: limitsOf(raw.limits, `${field}.limits`, now) };
+  if (kind !== 'RECURRING_TRADE') unused(['scenario'], 'only of a RECURRING_TRADE');
+  const said = text(raw, 'scenario', field, 1), scenario = said && !/^[A-Z]$/.test(said) ? refuse('ARGUMENTS_INVALID', `${field}.scenario`, 'the letter FloFi showed the scenario by') : said, base = { kind, name: text(raw, 'name', field, 80), timezone: zoneOf(raw, field), checkEveryMinutes, report: [], condition: null, schedule: null, trade: null, limits: limitsOf(raw.limits, `${field}.limits`, now) };
   if (kind === 'RECURRING_PLAN' && !blank(raw.condition)) return { ...base, condition: conditionOf(raw.condition, `${field}.condition`, now, checkEveryMinutes) };
   if (kind === 'CONDITION') {
     if (blank(raw.condition)) return absent(`${field}.condition`, 'what has to be true');
@@ -387,7 +392,7 @@ function ruleOf(value: unknown, field: string, now: number): RuleProposal {
   if (kind === 'PRICE_REPORT' && limits && (limits.amount || limits.times || limits.cooldownMinutes)) return refuse('ARGUMENTS_INVALID', `${field}.limits`, 'a report only has an end: `until`');
   if (kind === 'RECURRING_PLAN') return { ...base, schedule };
   if (kind === 'RECURRING_DEPOSIT') { const part = blank(raw.deposit) ? 'trade' : 'deposit'; return blank(raw[part]) ? absent(`${field}.trade`, 'what to deposit and where') : { ...base, schedule, deposit: depositOf(raw[part], `${field}.${part}`) }; }
-  if (kind === 'RECURRING_TRADE') return blank(raw.trade) ? absent(`${field}.trade`, 'what to buy or sell') : { ...base, schedule, trade: tradeOf(raw.trade, `${field}.trade`, true) };
+  if (kind === 'RECURRING_TRADE') return blank(raw.trade) ? absent(`${field}.trade`, 'what to buy or sell') : { ...base, schedule, trade: tradeOf(raw.trade, `${field}.trade`, true), ...scenario ? { scenario } : {} };
   const report = list(raw, 'report', field, RULE_LIMITS.reports).map((item, i): RuleAsset => { const at = `${field}.report[${i}]`, own = record(item, at, ['asset', 'network']); return { asset: text(own, 'asset', at, 80) ?? absent(`${at}.asset`, 'which asset'), network: network(own, at) }; });
   return report.length ? { ...base, schedule, report } : absent(`${field}.report`, 'which assets to report');
 }
@@ -483,6 +488,7 @@ export const RULE_TEXT = {
   PAYS: { EN: 'An automatic purchase on {0} pays with {1}, not {2}. Use {1}?', PT: 'Uma compra automática na {0} usa {1}, não {2}. Posso usar {1}?' }, RECEIVES: { EN: 'An automatic sale on {0} receives {1}, not {2}. Is that right?', PT: 'Uma venda automática na {0} recebe {1}, não {2}. Pode ser?' },
   BUY_AMOUNT: { EN: 'How much {0} should each purchase use?', PT: 'Quanto {0} usar em cada compra?' }, SELL_AMOUNT: { EN: 'How much {0} should each sale use?', PT: 'Quanto {0} vender em cada venda?' }, OPERATION_AMOUNT: { EN: 'How much {0} should each run use?', PT: 'Quanto {0} usar em cada vez?' }, DEPOSIT_AMOUNT: { EN: 'How much {0} should each deposit use?', PT: 'Quanto {0} depositar a cada vez?' },
   DEPOSIT_NETWORK: { EN: 'Deposit {0} on which network: {1}?', PT: 'Depositar {0} em qual rede: {1}?' }, DEPOSIT_CAP: { EN: 'The limit of a deposit is in {0}, what it deposits. How much {0} per {1}, at most? Write the number and {0}.', PT: 'O limite de um depósito é em {0}, o que ele deposita. Quanto {0} por {1}, no máximo? Escreva o número e {0}.' },
+  TESTED: { EN: 'From scenario {0} of the backtest, which is past. Each purchase will have its own quote, costs and review.', PT: 'Vem do cenário {0} do teste, que é passado. Cada compra terá cotação, custos e revisão próprios.' },
   PLAN_KEPT: { EN: 'It repeats what this proposal already had, not the plan as it is now.', PT: 'Ela repete o que esta proposta já tinha, não o plano como está agora.' },
   PLAN_OWN: { EN: 'Repeating this operation on a condition about your own wallet is set up in FloFi, on the Automations page. Nothing was created.', PT: 'Repetir esta operação com uma condição sobre a sua carteira é configurado no FloFi, na página Automações. Nada foi criado.' },
   PLAN_OPEN: { EN: 'Finish this operation first. Then FloFi can repeat it.', PT: 'Termine primeiro esta operação. Depois o FloFi pode repeti-la.' },
@@ -505,7 +511,8 @@ export const RULE_RECALL = Object.freeze({
  */
 export type RulePlan = ({ readonly ok: true; readonly strategy: StrategyInput } | { readonly ok: false; readonly text: string | null; readonly open?: true }) & { /** This same message wrote the plan: a proposal it changes takes it. Otherwise that proposal keeps its own. */ readonly written?: true };
 /** `said`: the person's own messages of this conversation. `marketFacts`: what a token search or research of this message found. `shown`: the proposals on screen nobody created yet. */
-export type RuleContext = ConditionContext & { readonly said: readonly string[]; /** What a RECURRING_PLAN repeats. */ readonly plan?: RulePlan | undefined; readonly marketFacts?: CopilotMarketFacts | undefined; readonly shown?: readonly AutomationInput[] | undefined; /** What else the message asked for, as its typed calls hold it: a token named for that one was not left out of a rule. */ readonly beside?: string };
+export type RuleContext = ConditionContext & { readonly said: readonly string[]; /** What a RECURRING_PLAN repeats. */ readonly plan?: RulePlan | undefined; readonly marketFacts?: CopilotMarketFacts | undefined; readonly shown?: readonly AutomationInput[] | undefined; /** What else the message asked for, as its typed calls hold it: a token named for that one was not left out of a rule. */ readonly beside?: string;
+  /** BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: whether a rule is, part by part, the scenario it names of the backtests this conversation holds (`isTestedRule`). FloFi worked its amount out and showed it, so it is theirs without being written. */ readonly tested?: ((rule: RuleProposal) => boolean) | undefined };
 /** One answer of the person to a choice FloFi listed: what one place of the call names. `at`: `<rule>.<node>.<about|against>`, `<rule>.trade` (and its `.spend` or `.quote`) or `<rule>.report.<i>`. */
 export type RulePick = { readonly at: string } & ({ readonly subject: DraftSubject; readonly asset?: undefined } | { readonly asset: RuleAsset; readonly subject?: undefined });
 export type RuleOption = { readonly label: string; readonly pick: RulePick };
@@ -1018,7 +1025,7 @@ export function proposeRules(call: ProposeCall, ctx: RuleContext, picks: readonl
   const put = rules.find(rule => rule.deposit && !amountTheirs(rule.deposit.amount, context))?.deposit;
   if (put) return { kind: 'ASK', text: amountQuestion('DEPOSIT', assetSymbol(put.asset), ctx.language), options: [], pending: null, recall: RULE_RECALL.AMOUNT,
     invalid: `trade.amount: the user has not said how much each deposit uses (they did not write ${put.amount} as what to deposit). Ask them; never choose it yourself` };
-  const unsaid = rules.find(rule => rule.trade && (!amountTheirs(rule.trade.amount, context) || onlyThePrice(rule, context)))?.trade;
+  const unsaid = rules.find(rule => rule.trade && !context.tested?.(rule) && (!amountTheirs(rule.trade.amount, context) || onlyThePrice(rule, context)))?.trade;
   if (unsaid) return { kind: 'ASK', text: amountQuestion(unsaid.side, unsaid.side === 'SELL' ? assetSymbol(unsaid.asset) : unsaid.spend && amountUnit(unsaid.spend) !== 'USD' ? assetSymbol(unsaid.spend) : unsaid.quote ?? purchaseQuote(unsaid.network), ctx.language), options: [], pending: null, recall: RULE_RECALL.AMOUNT,
     invalid: `trade.amount: the user has not said how much each trade uses (they did not write ${unsaid.amount} as what to spend). Ask them; never choose it yourself. If they only asked to be told, send the automation again without trade` };
   for (const [i, rule] of rules.entries()) { const sold = capElsewhere(rule, context), { limits } = rule, [key, one, does] = rule.deposit ? ['DEPOSIT_CAP', 'a deposit', 'deposit'] as const : ['CAP', 'a sale', 'sell'] as const;
@@ -1039,7 +1046,7 @@ export function proposeRules(call: ProposeCall, ctx: RuleContext, picks: readonl
       if (result && 'told' in result) return { kind: 'ASK', text: result.told, options: [], pending: null, recall: result.plan ? RULE_RECALL.PLAN : RULE_RECALL.TOLD };
       if (result && 'form' in result) return { kind: 'FORM', ...result.form, recall: RULE_RECALL.FORM };
       if (!result) return { kind: 'INVALID', code: 'CONDITION_INVALID', field: `rules[${i}]`, detail: 'FloFi could not read every part of it' };
-      items.push({ input: result.input, notes: [...keptPlan(rules[i]!, i, context), ...unwritten(rules[i]!, result.input, ctx), ...tokensUnsaid(rules[i]!, context, picks), ...protocolUnsaid(rules[i]!, context)], recall: proposalRecall(result.input) });
+      items.push({ input: result.input, notes: [...context.tested?.(rules[i]!) ? [ruleText('TESTED', context.language, rules[i]!.scenario!)] : [], ...keptPlan(rules[i]!, i, context), ...unwritten(rules[i]!, result.input, ctx), ...tokensUnsaid(rules[i]!, context, picks), ...protocolUnsaid(rules[i]!, context)], recall: proposalRecall(result.input) });
     }
     return { kind: 'PROPOSALS', items, replaces: call.replaces };
   } catch (cause) {

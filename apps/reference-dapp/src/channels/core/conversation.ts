@@ -41,6 +41,7 @@ import { askedAloud, ownFundsIntent, portfolioIntent, portfolioSubjectOf, thread
 import { portfolioRequestLanguage } from '../../domain/portfolio-intelligence-chat';
 import { automationHandoffPath, isAutomationHandoff } from '../../domain/automation-link';
 import { inOwnWords, OWN_CLOCK_ZONE } from '../../domain/automation-zone';
+import { backtestMemoryOf } from '../../domain/backtest-scenario';
 import { automationText, conditionPendingOf } from '../../domain/condition-chat';
 import { GUARDIAN_RECALL, guardianAnswers, guardianCallsHere, guardianThreadOf, readsGuardians, type GuardianThread } from '../../domain/guardian-channel';
 import { guardianIntent, type GuardianIntent } from '../../domain/guardian-intent';
@@ -339,6 +340,7 @@ function decodeCopilot(raw: unknown, env: CopilotEnvironment, now = Date.now()):
   if (market && typeof market === 'object' && 'portfolio' in market) (conversation as { market?: unknown }).market = { ...market, portfolio: undefined };
   // BUILD-FLOFI-DEFI-INTELLIGENCE-001: the yield markets shown last, checked again: a list that does not read as one is forgotten, never half kept.
   if (conversation.yields) (conversation as { yields?: unknown }).yields = yieldContextOf(conversation.yields);
+  if (conversation.backtests) (conversation as { backtests?: unknown }).backtests = backtestMemoryOf(conversation.backtests);
   const automation = conversation.automation as { input?: unknown; created?: unknown } | null | undefined;
   // The stored input is FloFi's own sealed proposal; the engine validates it again before re-proposing it.
   const input = automation?.input as { version?: unknown; kind?: unknown } | null | undefined;

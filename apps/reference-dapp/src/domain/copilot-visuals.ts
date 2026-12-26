@@ -39,7 +39,7 @@ export type Visual =
   | { readonly type: 'card'; readonly title: string; readonly subtitle?: string; readonly asset?: VisualAsset; readonly protocol?: string; readonly badge?: VisualBadge; readonly language?: VisualLanguage;
     readonly items: readonly VisualFigure[]; readonly note?: string }
   | { readonly type: 'comparison'; readonly title?: string; readonly language?: VisualLanguage; readonly columns: readonly { readonly title: string; readonly asset?: VisualAsset; readonly protocol?: string }[];
-    readonly rows: readonly { readonly label: string; readonly format: VisualFormat; readonly unit?: string; readonly values: readonly (number | null)[] }[]; readonly note?: string }
+    readonly rows: readonly { readonly label: string; readonly format: VisualFormat; readonly unit?: string; readonly values: readonly (number | null)[]; /** As a card's: every digit there is, never compact. FloFi's own blocks only. */ readonly exact?: true }[]; readonly note?: string }
   | { readonly type: 'metrics'; readonly items: readonly VisualFigure[] }
   | { readonly type: 'bar'; readonly title: string; readonly format: VisualFormat; readonly unit?: string; readonly language?: VisualLanguage;
     readonly items: readonly { readonly label: string; readonly value: number; readonly asset?: VisualAsset; /** A network's registry key, for its mark. */ readonly network?: string }[]; readonly note?: string;
@@ -133,9 +133,9 @@ export function parseVisual(json: string): Visual | null {
           return withOptional({ title: text(column.title, VISUAL_LIMITS.label), asset: asset(column.asset), protocol: optionalText(column.protocol, 30) });
         });
         const rows = list(raw.rows, 1, VISUAL_LIMITS.maxRows).map(item => {
-          const row = keys(item, ['label', 'format', 'values'], ['unit']);
+          const row = keys(item, ['label', 'format', 'values'], ['unit', 'exact']);
           const values = list(row.values, columns.length, columns.length).map(nullableFinite);
-          return withOptional({ label: text(row.label, VISUAL_LIMITS.label), format: oneOf(VISUAL_FORMATS, row.format), unit: optionalText(row.unit, 12), values });
+          return withOptional({ label: text(row.label, VISUAL_LIMITS.label), format: oneOf(VISUAL_FORMATS, row.format), unit: optionalText(row.unit, 12), values, exact: row.exact === undefined ? undefined : row.exact === true ? true as const : no() });
         });
         return withOptional({ type, title: optionalText(raw.title, VISUAL_LIMITS.title), language: written(raw.language), columns, rows, note: optionalText(raw.note, VISUAL_LIMITS.text) });
       }
@@ -323,6 +323,21 @@ const SUPPOSED = /(?<![\p{L}])(?:if|suppose|imagine|example|e\.g\.|hypothetical\
 export function withoutUnreadRates(text: string, known: readonly GroundFigure[], names: (sentence: string) => boolean): string {
   return text.split(/(```[\s\S]*?(?:```|$))/).map((part, index) => index % 2 ? part : part.split(SENTENCE).reduce((kept, sentence, at, all) => at % 2 ? kept
     : CLAIMED_RATE.test(sentence) && !SUPPOSED.test(sentence) && !percentagesGrounded(sentence, known) && names(sentence) ? kept : kept + sentence + (all[at + 1] ?? ''), '')).join('').replace(/\n{3,}/g, '\n\n').trim();
+}
+/** An amount as people write one: "US$ 1.300,50", "1300 USDC", "0,42 ETH". */
+const MONEY_TEXT = /(?:US\$|R\$|\$)\s?(\d[\d.,]*)|(?<![\p{L}\d.,])(\d[\d.,]*)\s?(?:US[A-Z]{1,3}|d[oó]lar(?:es)?|dollars?|bucks|reais|(?:W?ETH|W?BTC|SOL))(?![\p{L}\d])/giu;
+/** What a written number can be: "1.300" is a thousand and three hundred to one person, and one and three tenths to another. */
+function numberReadings(raw: string): readonly number[] {
+  const said = raw.replace(/[.,]+$/, ''), last = Math.max(said.lastIndexOf('.'), said.lastIndexOf(',')), whole = Number(said.replace(/[.,]/g, '')), decimal = last < 0 ? whole : Number(`${said.slice(0, last).replace(/[.,]/g, '')}.${said.slice(last + 1)}`);
+  return /^\d{1,3}(?:[.,]\d{3})+$/.test(said) ? [whole, decimal] : [decimal];
+}
+/**
+ * BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: the words beside a card of FloFi's own figures, without the sentences that state an amount or a percentage nothing in the turn gives: one a model added up, rounded away or remembered is
+ * never shown beside the ones that were worked out. Sentences with no such figure stay as they were written.
+ */
+export function withoutOtherFigures(text: string, stated: readonly GroundFigure[], figures: readonly GroundFigure[]): string {
+  const grounded = (sentence: string) => percentagesGrounded(sentence, stated) && [...sentence.matchAll(MONEY_TEXT)].every(match => numberReadings(match[1] ?? match[2]!).some(value => figureGrounded(value, figures) || figureGrounded(-value, figures)));
+  return text.split(SENTENCE).reduce((kept, sentence, at, all) => at % 2 ? kept : grounded(sentence) ? kept + sentence + (all[at + 1] ?? '') : kept, '').replace(/\n{3,}/g, '\n\n').trim();
 }
 /**
  * Whether every percentage a reply writes is one FloFi read in this conversation. Asked of the words beside a yield card: a rate a model typed, computed or remembered is not one its source

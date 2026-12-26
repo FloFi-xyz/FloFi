@@ -12,6 +12,8 @@ import type { GuardianCard } from '../domain/guardian-card';
 import { workflowSteps, type StepDetail } from '../domain/workflow-steps';
 import { OWN_CLOCK_ZONE, timeZoneOf } from '../domain/automation-zone';
 import { DEVICE_ZONE, OWN_EVM } from './world';
+import { assetName } from '../domain/backtest-text';
+import type { BacktestMemory } from '../domain/backtest-scenario';
 
 type Raw = Readonly<Record<string, unknown>>;
 const shown = (value: unknown): string => typeof value === 'string' || typeof value === 'number' ? String(value) : value && typeof value === 'object' && 'symbol' in value ? String((value as { symbol: unknown }).symbol) : '';
@@ -58,10 +60,12 @@ function tree<L extends Leaf>(node: TreeNode<L>): string {
 export const expressionLine = <L extends Leaf>({ root }: { readonly root: TreeNode<L> }): string => tree(root);
 /** The clock of an automation that has hours, when it is not the person's own: the page's device, or in a chat the zone their form will take. */
 const clockLine = (input: AutomationInput, timed: boolean): string => { const zone = timeZoneOf(input); return !timed || zone === DEVICE_ZONE || zone === OWN_CLOCK_ZONE ? '' : ` ${zone}`; };
+/** The recurring purchases a conversation tested, as they were tested: never a figure of the result. */
+export const backtestLines = ({ scenarios }: BacktestMemory): readonly string[] => scenarios.map(item => `${item.id} BUY ${assetName(item)} ${plain(item.amount)} ${item.spend} EVERY ${item.schedule.frequency === 'BIWEEKLY' ? '2 WEEKS ' : ''}${DAY[item.schedule.weekday]} ${item.schedule.time} ${item.start}..${item.end}`);
 /** How often a condition is checked and for how long it has to hold are part of what was asked, and so is each limit somebody set. */
 export function automationLine(input: AutomationInput): string {
   const value = input as unknown as Raw, action = value.action as Raw | null | undefined, schedule = value.schedule as Raw | undefined, condition = value.condition as Raw | undefined, expression = value.expression as Expression | undefined, limits = value.limits as Raw | undefined, watch = (value.assets ?? (value.watch as Raw | undefined)?.assets) as readonly unknown[] | undefined;
-  const when = expression ? expressionLine(expression) : condition ? `PRICE ${subject({ asset: condition.asset, token: condition.token })} ${String(condition.type).includes('BELOW') ? '<' : '>'} ${plain(condition.threshold)}` : schedule ? `EVERY ${schedule.frequency === 'WEEKLY' ? DAY[Number(schedule.weekday)] ?? String(schedule.weekday) : 'DAY'} ${shown(schedule.time)}` : '';
+  const when = expression ? expressionLine(expression) : condition ? `PRICE ${subject({ asset: condition.asset, token: condition.token })} ${String(condition.type).includes('BELOW') ? '<' : '>'} ${plain(condition.threshold)}` : schedule ? `EVERY ${schedule.frequency === 'BIWEEKLY' ? '2 WEEKS ' : ''}${schedule.frequency === 'WEEKLY' || schedule.frequency === 'BIWEEKLY' ? DAY[Number(schedule.weekday)] ?? String(schedule.weekday) : 'DAY'} ${shown(schedule.time)}` : '';
   const does = action?.kind === 'SUPPLY' ? `DEPOSIT ${shown(action.asset)} ${plain(action.amount)} ${shown(action.protocol)} on ${shown(action.network)}` : action ? `${shown(action.side ?? action.kind)} ${shown(action.asset === 'TOKEN' ? (action.token as Raw).symbol : action.asset)} ${plain(action.amount)} ${shown(action.spend ?? action.quote ?? action.payWith)}`.trim() : value.kind === 'DAILY_WATCH' ? `REPORT ${(watch ?? []).map(item => typeof item === 'string' ? item : subject(item)).join(',')}` : 'ALERT';
   const set = limits ? Object.entries(limits).filter(([key, limit]) => limit !== null && !(key === 'cooldownMinutes' && limit === 0)).map(([key, limit]) => `${key} ${typeof limit === 'object' ? Object.values(limit as Raw).join(' per ') : String(limit)}`) : [];
   return [does, when ? `when ${when}${clockLine(input, Boolean(schedule) || Boolean(expression) && conditionHas(expression!, 'DURING'))}` : '', ...set].filter(Boolean).join(' ');

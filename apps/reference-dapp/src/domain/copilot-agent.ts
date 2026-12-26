@@ -74,7 +74,10 @@ export type CopilotAgentRequest = { readonly version: typeof COPILOT_AGENT_VERSI
    * BUILD-FLOFI-MARKET-CONTEXT-TELEGRAM-001 (P02): the conversation's market memory (`domain/market-agent-context.ts` `agentMarketView`), checked by the
    * server (`agentMarketOf`) and handed to the model as data. Grants nothing: a workflow step naming one of its tokens is still checked by the engine.
    */
-  readonly market?: import('./market-agent-context').AgentMarketView };
+  readonly market?: import('./market-agent-context').AgentMarketView;
+  /** BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: the recurring purchases tested in this conversation, read again by the server (`backtestMemoryOf`) and handed to the model as data, so a change keeps the rest. */
+  readonly backtests?: import('./backtest-scenario').BacktestMemory;
+  /** The clock of the device, for the calendar of a backtest: FloFi's server reads it, and no provider is ever told it. Absent where FloFi knows none (a chat channel). */ readonly timezone?: string };
 export type CopilotAgentResult =
   | { readonly ok: true; readonly text: string; readonly intent: unknown | null; readonly lifecycle: CopilotAgentLifecycle | null;
     /** The reply was cut at the output limit; what was written is shown and said to be partial. */ readonly truncated?: boolean;
@@ -90,6 +93,8 @@ export type CopilotAgentResult =
      * The model wrote none of it, and only the ids are kept where a model may read them.
      */
     readonly yields?: { readonly text: string; readonly context: import('./yield-chat').YieldContext };
+    /** BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: the backtests of this turn as FloFi writes them, the scenarios the conversation keeps, and which were shown. The model wrote none of it. */
+    readonly backtest?: import('./backtest-text').BacktestCard;
     readonly contextKey?: string;
     /** The read-only tools this turn ran (names only): a market list the model showed replaces nothing FloFi stored. */
     readonly tools?: readonly string[];
@@ -132,7 +137,7 @@ const prose = (value: unknown, max: number): string => {
  */
 export function agentMessagesOf(input: unknown): CopilotThreadMessage[] {
   const record = input as Record<string, unknown> | null;
-  const extra = record && typeof record === 'object' ? ['context', 'contextKey', 'replyLanguage', 'languageAsked', 'engine', 'awaiting', 'market'].filter(key => Object.hasOwn(record, key)) : [];
+  const extra = record && typeof record === 'object' ? ['context', 'contextKey', 'replyLanguage', 'languageAsked', 'engine', 'awaiting', 'market', 'backtests', 'timezone'].filter(key => Object.hasOwn(record, key)) : [];
   if (!plain(input, ['version', 'messages', ...extra]) || input.version !== COPILOT_AGENT_VERSION) return refuse();
   if (Object.hasOwn(input, 'awaiting') && input.awaiting !== true || Object.hasOwn(input, 'languageAsked') && (input.languageAsked !== true || !Object.hasOwn(input, 'replyLanguage'))) return refuse();
   const messages = input.messages;

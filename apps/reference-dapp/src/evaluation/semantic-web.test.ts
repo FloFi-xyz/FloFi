@@ -7,8 +7,10 @@ import { expect, it } from 'vitest';
 import type { AutomationInput } from '../automations/definition';
 import { changeRule } from '../domain/automation-changes';
 import { copilotToolkitOf } from '../platform/copilot-tools';
+import { combineExtraTools } from '../server/copilot-price-tool';
 import { copilotYieldTools } from '../server/copilot-yield-tools';
 import { NO_LIMITS } from '../automations/limits';
+import { backtestFixture } from '../test-utils/backtest-fixture';
 import { yieldFixture } from '../test-utils/yield-chat-fixture';
 import { scriptedProvider } from './provider-double.test-harness';
 import { automationLine } from './closed-result';
@@ -17,7 +19,7 @@ import { openWebChat } from './web-chat.test-harness';
 import { timeZoneOf } from '../domain/automation-zone';
 import { DEVICE_ZONE, OWN_EVM } from './world';
 
-closedSuite('WEB', scenario => copilotToolkitOf('PUBLIC_MAINNET', { market: copilotYieldTools({ port: yieldFixture({ provider: scenario.world?.provider === true }), place: 'WEB', admit: async () => true }) }));
+closedSuite('WEB', scenario => copilotToolkitOf('PUBLIC_MAINNET', { market: combineExtraTools(copilotYieldTools({ port: yieldFixture({ provider: scenario.world?.provider === true }), place: 'WEB', admit: async () => true }), backtestFixture('WEB')) }));
 
 it('a recurring deposit asked for at an hour UTC whose zone was dropped is another result: the hour is then the device\'s', async () => {
   const lines = async (more: object) => { const provider = scriptedProvider(() => ({ calls: [['propose_automations', { rules: [{ kind: 'RECURRING_DEPOSIT', schedule: { frequency: 'WEEKLY', weekday: 'FRI', time: '14:30' }, trade: { protocol: 'Aave V3', network: 'base', asset: 'USDC', amount: '100', spend: 'USDC' }, ...more }] }]] })), page = await openWebChat({ provider: { id: 'ANTHROPIC', model: 'scripted', key: 'scripted', fetch: provider.fetch } });

@@ -38,6 +38,13 @@ export function dailyCloses(body: unknown): readonly DailyClose[] | null {
   return [...closes].map(([day, price]) => ({ day, price })).sort((a, b) => a.day - b.day);
 }
 
+/** The one history of a process and environment, so conditions and backtests share its answers, its requests under way and its pauses. Null when this deployment has no provider of prices. */
+const histories = new WeakMap<Env, { readonly port: PriceHistoryPort | null }>();
+export function deploymentPriceHistory(env: Env): PriceHistoryPort | null {
+  const held = histories.get(env) ?? { port: createPriceHistory({ env }) };
+  histories.set(env, held);
+  return held.port;
+}
 export function createPriceHistory({ env, fetcher = fetch, now = Date.now }: { readonly env: Env; readonly fetcher?: Fetch; readonly now?: () => number }): PriceHistoryPort | null {
   const config = coinGeckoConfig(env), mocked = coinGeckoHarness(env);
   if (!config) return null;

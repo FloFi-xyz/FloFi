@@ -76,7 +76,8 @@ export type CopilotToolPorts = {
 };
 /** Read-only tools a deployment adds to the toolkit: their definitions and their runner (bounded, never throwing, closed codes). */
 export type CopilotExtraTools = { readonly definitions: readonly Record<string, unknown>[];
-  readonly run: (name: string, rawArguments: string, context: { readonly language: 'EN' | 'PT'; /** Whose limits the read is charged to (a chat channel's). */ readonly conversationId?: string }) => Promise<CopilotToolResult> };
+  readonly run: (name: string, rawArguments: string, context: { readonly language: 'EN' | 'PT'; /** Whose limits the read is charged to (a chat channel's). */ readonly conversationId?: string; /** What the conversation keeps for a backtest. */ readonly desk?: BacktestDesk | undefined }) => Promise<CopilotToolResult> };
+type BacktestDesk = import('../domain/backtest-scenario.ts').BacktestDesk;
 type DiscoveryAnswer = Awaited<ReturnType<NonNullable<CopilotToolPorts['discover']>>>;
 /**
  * BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: the route discoveries of ONE model turn, by their exact request. `find_routes` and
@@ -454,11 +455,12 @@ export type CopilotToolResult = { readonly name: string | null; readonly categor
    * the model's input: the orchestrator hands it to the surface beside the model's words (`server/copilot-agent.ts`).
    */
   readonly yields?: import('../domain/yield-chat-text.ts').YieldCard;
+  /** BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: the same for a backtest: FloFi's own card, and the scenarios the conversation keeps from then on. */ readonly backtest?: import('../domain/backtest-text.ts').BacktestCard;
   /** BUILD-FLOFI-AGENTIC-RAG-001: the document passages of this result, whole, by which the orchestrator checks what the reply says it took from them (`domain/document-citations.ts`). */
   readonly documents?: readonly import('../domain/document-citations.ts').DocumentPassage[] };
 /** The read-only tools of a turn: their definitions and a runner bound to the request's sanitized context. */
 export type CopilotToolkit = { readonly definitions: readonly Record<string, unknown>[];
-  readonly run: (name: string, args: string, context: { readonly card: CopilotContextCard | null; readonly language: 'EN' | 'PT' }) => Promise<CopilotToolResult>;
+  readonly run: (name: string, args: string, context: { readonly card: CopilotContextCard | null; readonly language: 'EN' | 'PT'; readonly desk?: BacktestDesk }) => Promise<CopilotToolResult>;
   /**
    * The same tools for ONE model turn: identical route discoveries of that turn are read once (`CopilotTurn`), and a call the model makes twice at once, with
    * exactly the same arguments, runs once and answers both. A later round's call always runs again. Each call of `forTurn` starts a new turn, of the conversation
@@ -473,7 +475,7 @@ export const copilotToolsEnabled = (env: Readonly<Record<string, string | undefi
 export function copilotToolkitOf(scope: NetworkScope, ports: CopilotToolPorts): CopilotToolkit {
   const market = ports.market, marketNames = new Set(market?.definitions.map(tool => String(tool.name)) ?? []);
   const definitions = market ? Object.freeze([...COPILOT_TOOL_DEFINITIONS, ...market.definitions]) : COPILOT_TOOL_DEFINITIONS;
-  const run = (turn?: CopilotTurn, conversationId?: string): CopilotToolkit['run'] => (name, args, context) => market && marketNames.has(name) ? market.run(name, args, { language: context.language, ...conversationId ? { conversationId } : {} })
+  const run = (turn?: CopilotTurn, conversationId?: string): CopilotToolkit['run'] => (name, args, context) => market && marketNames.has(name) ? market.run(name, args, { language: context.language, ...conversationId ? { conversationId } : {}, ...context.desk ? { desk: context.desk } : {} })
     : runCopilotTool(name, args, { scope, card: context.card, ports, language: context.language, ...turn ? { turn } : {} });
   const forTurn = (conversationId?: string): CopilotToolkit => {
     const once = run(new Map(), conversationId), running = new Map<string, Promise<CopilotToolResult>>();

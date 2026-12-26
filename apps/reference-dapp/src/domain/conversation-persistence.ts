@@ -34,6 +34,7 @@ import { SAVED_RECIPIENT_ID, SAVED_RECIPIENT_LIMITS } from './saved-recipients';
 import { guardianMemoryOf } from './guardian-chat';
 import { GUARDIAN_CARDS_MAX, guardianCardOf } from './guardian-card';
 import { yieldContextOf } from './yield-chat';
+import { backtestMemoryOf } from './backtest-scenario';
 import { pageExitInProgress } from '../accounts/page-exit';
 
 export const CONVERSATION_STORAGE_PREFIX = 'flofi:conversation:v1:';
@@ -120,11 +121,11 @@ function reviewShape(value: unknown): boolean {
  * BUILD-FLOFI-DEFI-INTELLIGENCE-001: the two notes of a private answer, each checked. A note for the model that does not read as one is replaced, never dropped: without it the
  * answer's own text would reach a model. A subject that does not read as one is dropped: the next question then stands on its own.
  */
-function privateNotes(message: Record<string, unknown>): Pick<ChatMessage, 'recall' | 'portfolio' | 'yields' | 'guardians' | 'guardianCards'> {
-  const { recall, portfolio } = message, subject = message.role === 'ai' ? portfolioSubjectOf(portfolio) : null, yields = message.role === 'ai' ? yieldContextOf(message.yields) : null;
+function privateNotes(message: Record<string, unknown>): Pick<ChatMessage, 'recall' | 'portfolio' | 'yields' | 'backtests' | 'guardians' | 'guardianCards'> {
+  const { recall, portfolio } = message, subject = message.role === 'ai' ? portfolioSubjectOf(portfolio) : null, yields = message.role === 'ai' ? yieldContextOf(message.yields) : null, backtests = message.role === 'ai' ? backtestMemoryOf(message.backtests) : null;
   // A Guardian card names wallets and positions, so each is read whole again. One that does not read as one is not shown, and the message stays.
   const guardians = message.role !== 'you' ? guardianMemoryOf(message.guardians) : null, cards = message.role === 'ai' && Array.isArray(message.guardianCards) ? message.guardianCards.slice(0, GUARDIAN_CARDS_MAX).flatMap(card => guardianCardOf(card) ?? []) : null;
-  return { ...recall === undefined ? {} : { recall: typeof recall === 'string' && recall.trim() && recall.length <= PORTFOLIO_RECALL_MAX && !hasUnsafeCharacters(recall) ? recall : PORTFOLIO_RECALL.SHOWN }, ...subject ? { portfolio: subject } : {}, ...yields ? { yields } : {},
+  return { ...recall === undefined ? {} : { recall: typeof recall === 'string' && recall.trim() && recall.length <= PORTFOLIO_RECALL_MAX && !hasUnsafeCharacters(recall) ? recall : PORTFOLIO_RECALL.SHOWN }, ...subject ? { portfolio: subject } : {}, ...yields ? { yields } : {}, ...backtests ? { backtests } : {},
     ...guardians ? { guardians } : {}, ...cards ? { guardianCards: cards } : {} };
 }
 /** BUILD-FLOFI-AI-ORCHESTRATION-001: the contacts a message named. One that does not read as one is left out: the contacts of now still mask theirs. */
@@ -207,7 +208,7 @@ export function storedMessage(value: unknown): ChatMessage | null {
     void _ignored;
     return storedMessage(plain);
   }
-  const { recall: _recall, portfolio: _portfolio, yields: _yields, guardians: _guardians, guardianCards: _cards, automationCards: _automations, automationCalls: _calls, accountCards: _account, closed: _closed, named: _named, ...plainMessage } = message; void _recall; void _portfolio; void _yields; void _guardians; void _cards; void _automations; void _calls; void _account; void _closed; void _named;
+  const { recall: _recall, portfolio: _portfolio, yields: _yields, backtests: _backtests, guardians: _guardians, guardianCards: _cards, automationCards: _automations, automationCalls: _calls, accountCards: _account, closed: _closed, named: _named, ...plainMessage } = message; void _recall; void _portfolio; void _yields; void _backtests; void _guardians; void _cards; void _automations; void _calls; void _account; void _closed; void _named;
   const restored = withReadableReview(historical({ ...plainMessage as unknown as ChatMessage, ...privateNotes(message), ...namedContacts(message.named), ...agentCards(message),
     ...message.marketMemory !== undefined ? { marketMemory: message.role === 'ai' ? marketPatchOf(message.marketMemory) : null } : {} }));
   return restored.variants ? { ...restored, variants: { EN: withReadableReview(restored.variants.EN), PT: withReadableReview(restored.variants.PT) } } : restored;

@@ -44,7 +44,7 @@ export const PROPOSE_AUTOMATIONS_TOOL: Schema = Object.freeze({ type: 'function'
     + 'RECURRING_PLAN repeats the plan on screen whole (transfer, batch payment, bridge, lending, liquidity, several steps) on `schedule`, or when `condition` holds: first write the plan with its own tool, in the same answer. '
     + 'Every part goes in: an exception, a time window, "for two hours", and/or. Two independent things are two rules, never one ALL. Leave out what they did not say; if a part fits no field, say so. '
     + 'To change one on screen and not created yet, send it whole again with `replaces` true. For their own positions at risk use the Guardian tool.',
-  parameters: object({ rules: list(object({ kind: choice(RULE_KINDS), condition: condition(), trade, schedule,
+  parameters: object({ rules: list(object({ kind: choice(RULE_KINDS), condition: condition(), trade, schedule, scenario: text('RECURRING_TRADE of a tested scenario: its letter. FloFi fills in what was tested: beside it send only trade.network and limits.'),
     report: list(asset, `PRICE_REPORT: 1 to ${RULE_LIMITS.reports} assets.`), timezone: text('IANA name, only if they named a place or zone.'), checkEveryMinutes: text('CONDITION: only if they said how often, 5 to 1440.'), name: text('Only a name they chose.'),
     limits: object({ amount: text('Most to spend per period.'), amountPer: choice(RULE_PERIODS), times: text('Most times per period.'), timesPer: choice(RULE_PERIODS), cooldownMinutes: text(), until: text('Last day, YYYY-MM-DD.') }, [], 'Only limits they stated.') }, ['kind'])),
   replaces: { type: 'boolean', description: 'These take the place of all the proposals on screen: send again each one that should stay.' },

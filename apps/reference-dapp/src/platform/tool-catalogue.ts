@@ -81,6 +81,8 @@ export const TOOL_CATALOGUE = Object.freeze({
   discover_yield_markets: tool('YIELD', { ...WEB_TELEGRAM, ...STRATEGY }),
   compare_yield_markets: tool('YIELD', { ...WEB_TELEGRAM, ...STRATEGY }),
   get_yield_history: tool('YIELD', { ...WEB_TELEGRAM, ...STRATEGY }),
+  // BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: a recurring purchase on past prices (`server/copilot-backtest-tool.ts`). It is asked for beside the automation it may become, so it opens with that set.
+  backtest_recurring_buy: tool('BACKTEST', WEB_TELEGRAM, { set: 'AUTOMATIONS' }),
   // BUILD-FLOFI-AGENTIC-RAG-001: FloFi's documents (`server/copilot-knowledge-tool.ts`), where the deployment has them. Nothing of a document is a figure of now, a permission or a capability.
   search_documents: tool('DOCUMENTATION', WEB_TELEGRAM),
   // The person's own money, account and settings: the model names the operation and never receives what is read.
@@ -156,10 +158,10 @@ export const toolEntry = (id: string): ToolEntry | null => Object.hasOwn(TOOL_CA
 export const toolsOn = (surface: ToolSurface): readonly ToolId[] => IDS.filter(id => toolEntry(id)!.surfaces[surface] !== undefined);
 /**
  * BUILD-FLOFI-AGENTIC-HARNESS-002 (P05, P10): what kind of knowledge a tool's answer is, by its category. Only LIVE and ACCOUNT are figures of now, so only they may stand behind a figure in a reply.
- * DOCUMENT: a text somebody wrote and reviewed. LIVE: the market or the chain, observed at a time the answer states. CAPABILITY: what FloFi can do. ACCOUNT: the person's own state.
+ * DOCUMENT: a text somebody wrote and reviewed. HISTORICAL: what past prices give, which says nothing of now. LIVE: the market or the chain, observed at a time the answer states. CAPABILITY: what FloFi can do. ACCOUNT: the person's own state.
  */
-export type EvidenceKind = 'DOCUMENT' | 'LIVE' | 'CAPABILITY' | 'ACCOUNT';
-const EVIDENCE: Readonly<Record<string, EvidenceKind>> = Object.freeze({ REFERENCE: 'DOCUMENT', EXPLANATION: 'DOCUMENT', DOCUMENTATION: 'DOCUMENT', ROUTE: 'LIVE', QUOTE: 'LIVE', MARKET: 'LIVE', MARKET_DATA: 'LIVE', PRICE: 'LIVE', YIELD: 'LIVE',
+export type EvidenceKind = 'DOCUMENT' | 'HISTORICAL' | 'LIVE' | 'CAPABILITY' | 'ACCOUNT';
+const EVIDENCE: Readonly<Record<string, EvidenceKind>> = Object.freeze({ REFERENCE: 'DOCUMENT', EXPLANATION: 'DOCUMENT', DOCUMENTATION: 'DOCUMENT', BACKTEST: 'HISTORICAL', ROUTE: 'LIVE', QUOTE: 'LIVE', MARKET: 'LIVE', MARKET_DATA: 'LIVE', PRICE: 'LIVE', YIELD: 'LIVE',
   WORKFLOW: 'ACCOUNT', WALLET: 'ACCOUNT', ACCOUNT: 'ACCOUNT', PORTFOLIO: 'ACCOUNT' });
 /** A tool FloFi does not have is evidence of nothing current. */
 export const evidenceOf = (id: string): EvidenceKind => EVIDENCE[toolEntry(id)?.category ?? ''] ?? 'CAPABILITY';
