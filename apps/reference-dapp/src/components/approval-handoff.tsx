@@ -37,6 +37,7 @@ import { OWN_BATCH_REFUSAL, SOLANA_BATCH_FALLBACK, SOLANA_BATCH_REFUSAL, SOLANA_
 import { floFiWalletMessage } from '../wallet/flofi-signing';
 import type { ClaimedProposal } from '../platform/approvals';
 import { isBitcoinOriginBridgeNode, readBitcoinOriginBridge, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { useVisiblePoll } from '../state/settlement-sync';
 import { useWorkflow } from '../state/workflow-store';
 import type { SolanaWalletChain } from '../wallet/solana-wallet';
 import { useWalletProof, WalletProof, walletProofMessage } from './wallet-proof';
@@ -294,18 +295,16 @@ export function ApprovalHandoff({ onAutomationId, onAutomationChange, slot = nul
     onAvailabilityChange?.(available && (!automationChat || ready));
     return () => onAvailabilityChange?.(false);
   }, [available, automationChat, ready, internal, onAutomationChange, onAvailabilityChange]);
-  useEffect(() => {
-    if (!secret || !SECRET.test(secret) || claimed || !view || !['PENDING', 'CLAIMED'].includes(view.status)) return;
-    let stopped = false;
-    const current = generation.current;
-    const timer = setInterval(() => {
-      void approvalHandoffView(secret).then(result => {
-        if (stopped || current !== generation.current) return;
-        if (result.ok) setView(result.value); else setError(result.code);
-      }).catch(() => { if (!stopped && current === generation.current) setError('APPROVAL_UNAVAILABLE'); });
-    }, 30_000);
-    return () => { stopped = true; clearInterval(timer); };
-  }, [secret, claimed, view?.status]);
+  // BUILD-FLOFI-INFRA-HARDENING-001 (P06): while the page is seen, never two reads at a time, and at once when the person comes back to it. A read that gets no
+  // answer (a phone that just woke up has no network yet) changes nothing: the next one decides. Claiming still checks everything on the server.
+  useVisiblePoll({ due: Boolean(secret && SECRET.test(secret) && !claimed && view && ['PENDING', 'CLAIMED'].includes(view.status)), id: secret, everyMs: 30_000,
+    read: async stopped => {
+      const current = generation.current;
+      if (!secret) return;
+      const result = await approvalHandoffView(secret);
+      if (stopped() || current !== generation.current) return;
+      if (result.ok) setView(result.value); else setError(result.code);
+    } });
   // The previewed proposal enters the Canvas once per presented link, through the same validated restoration path as a claim.
   useEffect(() => {
     if (!preview || !available || claimed || previewed.current === generation.current) return;

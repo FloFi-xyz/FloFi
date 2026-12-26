@@ -25,7 +25,7 @@ All values are secrets or configuration supplied by the hosting platform. Never 
 
 | Variable | Required | Meaning |
 | --- | --- | --- |
-| `DATABASE_URL` | yes | PostgreSQL URL used at runtime. Neon: the **pooled** connection string with `sslmode=require`. |
+| `DATABASE_URL` | yes | PostgreSQL URL used at runtime. Neon: the **pooled** connection string with `sslmode=verify-full`. A server on another machine is always reached over verified TLS, whatever the string leaves open; one that asks for `sslmode=disable` or `no-verify` stops the start with `DATABASE_TLS_REQUIRED` (so does `NODE_TLS_REJECT_UNAUTHORIZED=0`). |
 | `DATABASE_FINOPS_WORKER_URL` | when FinOps is enabled | Dedicated PostgreSQL login for the optional billing loop. |
 | `DATABASE_POOL_MAX` | no | Connections per process (default 10). Budget for deploy overlaps: `(2 × API replicas + 2 × worker replicas) × pool + 1 (migrate) + Vercel instances × their pool` under the pooler (or direct) limit at the minimum compute size ([BUILD-INFRA-API-FAILOVER-CERT-001](../builds/BUILD-INFRA-API-FAILOVER-CERT-001-REPORT.md)). |
 | `API_AUTH_TOKEN` | API, yes in production | Bearer token the BFF presents. ≥32 characters (`openssl rand -hex 32`). The API refuses to start in production without it. |

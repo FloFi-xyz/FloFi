@@ -1,13 +1,14 @@
 {
   "$schema": "https://turbo.build/schema.json",
   "concurrency": "2",
-  "globalEnv": ["VERCEL_ENV", "VERCEL_GIT_COMMIT_REF", "VERCEL_GIT_COMMIT_SHA", "FLOFI_CLOAK_READ_ORIGIN", "FLOFI_CLOAK_PRODUCTION", "FLOFI_DEPLOYMENT_ENVIRONMENT", "TENANT_ID", "CIRCLECI", "FLOFI_CI_TYPECHECK"],
+  "globalEnv": ["VERCEL_ENV", "FLOFI_CLOAK_READ_ORIGIN", "FLOFI_CLOAK_PRODUCTION", "FLOFI_DEPLOYMENT_ENVIRONMENT", "TENANT_ID", "CIRCLECI", "FLOFI_CI_TYPECHECK"],
   "tasks": {
     "build": { "dependsOn": ["^build"], "outputs": ["dist/**", ".next/**"] },
     "@defi-workflow-engine/reference-dapp#build": {
       "dependsOn": ["^build"],
       "outputs": ["dist/**", ".next/**"],
       "env": [
+        "VERCEL_GIT_COMMIT_REF", "VERCEL_GIT_COMMIT_SHA",
         "FLOFI_SESSION_SECRET", "API_AUTH_TOKEN", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "PRIVY_APP_SECRET", "RESEND_API_KEY",
         "TELEGRAM_BOT_TOKEN", "FLOFI_MCP_OAUTH_SECRET", "FLOFI_DEVELOPER_SECRET", "FLOFI_READINESS_TOKEN", "FLOFI_ADMIN_SESSION_SECRET",
         "FLOFI_CHANNEL_SECRET", "FLOFI_AUTOMATION_SECRET", "FLOFI_FLIGHT_ACCESS_SECRET", "FLOFI_LEARNING_SECRET", "FLOFI_CONVERSATION_SECRET",

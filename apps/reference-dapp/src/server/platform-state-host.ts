@@ -21,9 +21,11 @@ async function openHost(config: ReturnType<typeof serverlessPostgresConfig>, app
   // cannot be written never fails, closes or delays the pool.
   const logger = runtime.createLogger({ service: 'flofi-web' }), ms = (from: number, to = performance.now()) => Math.round(to - from);
   const record = (write: () => void) => { try { write(); } catch { /* diagnostics never decide the outcome */ } };
-  const db = runtime.createDatabase({ connectionString: config.databaseUrl, maxConnections: config.maxConnections, applicationName });
-  let stage: 'schema' | 'tenant' = 'schema';
+  // `pool`: the connection string itself was refused (`DATABASE_TLS_REQUIRED`, `DATABASE_URL_INVALID`), so nothing was contacted.
+  let db: Database | null = null, stage: 'pool' | 'schema' | 'tenant' = 'pool';
   try {
+    db = runtime.createDatabase({ connectionString: config.databaseUrl, maxConnections: config.maxConnections, applicationName });
+    stage = 'schema';
     // Bundled functions check shipped identities without reading migration files or applying migrations; a newer schema is served
     // only under this build's forward-compatibility certificate (BUILD-DB-COMPAT-001). Its first query also opens the first connection.
     await runtime.assertSchemaCompatible(db, runtime.SHIPPED_MIGRATIONS);
@@ -36,7 +38,7 @@ async function openHost(config: ReturnType<typeof serverlessPostgresConfig>, app
     return { db, tenantId: config.tenantId };
   } catch (error) {
     record(() => logger.warn('platform_state.failed', { pool: applicationName, stage, total_ms: ms(started) }));
-    await db.close().catch(() => undefined); throw error;
+    await db?.close().catch(() => undefined); throw error;
   }
 }
 

@@ -201,6 +201,13 @@ describe('BUILD-PLATFORM-STATE-001 direct durable state with remote flows', () =
       expect(fieldsOf(events()[0]!)).toEqual(['deployment_environment', 'event', 'pool', 'service', 'severity', 'stage', 'timestamp', 'total_ms']);
       for (const secret of ['platform-startup-refused', behind.url, new URL(behind.url).hostname + ':' + new URL(behind.url).port]) expect(JSON.stringify(events())).not.toContain(secret);
     } finally { await behind.drop(); }
+    // BUILD-FLOFI-INFRA-HARDENING-001: a connection string the transport policy refuses is logged too, before anything is contacted.
+    lines.length = 0;
+    const unverified = 'postgres://role@db.example.test/flofi?sslmode=disable';
+    await expect(platformStateHost({ ...remoteEnv('platform-startup-plain'), DATABASE_URL: unverified })).rejects.toThrow('DATABASE_TLS_REQUIRED');
+    expect(events()).toEqual([expect.objectContaining({ event: 'platform_state.failed', stage: 'pool' })]);
+    expect(fieldsOf(events()[0]!)).toEqual(['deployment_environment', 'event', 'pool', 'service', 'severity', 'stage', 'timestamp', 'total_ms']);
+    expect(JSON.stringify(events())).not.toContain('example.test');
     // Diagnostics never decide the outcome: a log line that cannot be written leaves the pool open and served.
     vi.mocked(process.stdout.write).mockImplementation(() => { throw new Error('EPIPE'); });
     const unlogged = await hostFor(remoteEnv('platform-startup-unlogged'));

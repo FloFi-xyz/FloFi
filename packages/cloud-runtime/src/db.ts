@@ -3,9 +3,10 @@
  * Minimal SQL boundary. Only this module touches the driver, so the store code depends on a two-method
  * interface and any PostgreSQL wire-compatible provider (Neon, Aurora, RDS, self-hosted) can sit behind it.
  * Transactions are short and never span an RPC call; no session state is used, so transaction-mode
- * connection poolers are supported.
+ * connection poolers are supported. A server on another machine is reached only over verified TLS (`postgres-tls.ts`).
  */
 import pg from 'pg';
+import { verifiedPostgresUrl } from './postgres-tls.js';
 import { recordOperation } from './telemetry.js';
 
 export type Row = Record<string, unknown>;
@@ -22,7 +23,7 @@ export interface Database extends Queryable {
 
 const RETRYABLE = new Set(['40001', '40P01']);
 export function createDatabase(input: { connectionString: string; maxConnections?: number; applicationName?: string }): Database {
-  const pool = new pg.Pool({ connectionString: input.connectionString, max: input.maxConnections ?? 10,
+  const pool = new pg.Pool({ connectionString: verifiedPostgresUrl(input.connectionString), max: input.maxConnections ?? 10,
     application_name: input.applicationName ?? 'flofi', idleTimeoutMillis: 30_000, connectionTimeoutMillis: 10_000,
     statement_timeout: 30_000, query_timeout: 35_000 });
   pool.on('error', () => undefined); // An idle client failure is surfaced to the next query instead of crashing.
