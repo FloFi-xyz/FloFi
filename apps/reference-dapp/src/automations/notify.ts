@@ -17,7 +17,8 @@
 import type { Database, Queryable } from '@defi-workflow-engine/cloud-runtime';
 import type { ChannelReply } from '../channels/core/types.ts';
 import type { SubscriberResult } from '../channels/core/subscriber.ts';
-import { guardianLinkLabel, guardianNotice, isGuardian, notificationLinkLabel, notificationReply, type Language } from './copy.ts';
+import { AUTOMATIC_RESULTS, type AutomaticResult } from '../domain/automatic-mode.ts';
+import { automaticReply, guardianLinkLabel, guardianNotice, isGuardian, notificationLinkLabel, notificationReply, type Language } from './copy.ts';
 import { parseGuardian } from './guardian.ts';
 import { guardianReport } from './guardian-evaluator.ts';
 import type { AutomationLogger } from './log.ts';
@@ -41,12 +42,16 @@ export async function chatKey(db: Queryable, tenantId: string, key: string, conv
   const held = (await db.query<{ conversation_id: string }>('SELECT conversation_id FROM channel_outbox WHERE tenant_id = $1 AND dedupe_key = $2', [tenantId, key])).rows[0];
   return !held || held.conversation_id === conversationId ? key : `${key}:${conversationId}`;
 }
-/** What an `automation.notify` item is about: the occurrence itself, or that the alert it raised is over. */
-export type NotifyEvent = 'cleared';
+/** What an `automation.notify` item is about: the occurrence itself, that the alert it raised is over, or (ADR-0012) how a run that asked nobody ended. */
+export type NotifyEvent = 'cleared' | AutomaticResult;
+export const isAutomaticResult = (event: unknown): event is AutomaticResult => AUTOMATIC_RESULTS.includes(event as AutomaticResult);
+/** For how long the result of an automatic run is worth telling. */
+export const RESULT_TTL_MS = 24 * 3_600_000;
 /** For how long the end of an alert is worth telling: a chat that could not be reached for longer would hear of a day that is gone, perhaps after a newer alert. */
 export const CLEARED_TTL_MS = 6 * 3_600_000;
 /** Whether there is still something to say: an open occurrence, or an alert that ended a while ago because its condition did. A Guardian edited since asks another question. */
 async function current(deps: NotifyDeps, o: OccurrenceRecord, event: NotifyEvent | undefined, now: Date): Promise<boolean> {
+  if (isAutomaticResult(event)) return o.state === 'DELEGATED' && now.getTime() - o.createdAt.getTime() <= RESULT_TTL_MS + (o.expiresAt.getTime() - o.createdAt.getTime());
   if (event !== 'cleared') return OPEN_OCCURRENCE.includes(o.state) && o.expiresAt > now;
   if (o.outcome !== 'CONDITION_CLEARED' || !o.decidedAt || now.getTime() - o.decidedAt.getTime() > CLEARED_TTL_MS) return false;
   const edited = (await deps.store.lastEdits(o.owner, o.ruleId)).get(o.ruleId);
@@ -65,7 +70,7 @@ async function grantedFor(deps: NotifyDeps, rule: RuleRecord, { owner }: Occurre
 }
 /** A Guardian's message for one chat. With the mark of a live grant the text with its figures is sealed beside the other, and Channel Core decides between them as it sends. */
 function guardianMessage(origin: string, language: Language, rule: RuleRecord, o: OccurrenceRecord, event: NotifyEvent | undefined, found: unknown, marks: readonly string[]): ChannelReply {
-  const { full, prepares, ...notice } = guardianNotice(language, rule, o, event, found), [mark, ...also] = marks, url = prepares ? occurrenceLink(origin, o.occurrenceId) : guardianLink(origin, rule.ruleId);
+  const { full, prepares, ...notice } = guardianNotice(language, rule, o, event === 'cleared' ? event : undefined, found), [mark, ...also] = marks, url = prepares ? occurrenceLink(origin, o.occurrenceId) : guardianLink(origin, rule.ruleId);
   return { ...notice, choices: [], link: { label: guardianLinkLabel(language, prepares), url }, ...mark && full ? { granted: { mark, ...also.length ? { also } : {}, ...full } } : {} };
 }
 
@@ -80,13 +85,13 @@ function guardianMessage(origin: string, language: Language, rule: RuleRecord, o
  * occurrence is open, so a corrected secret delivers the notification once (never after it expires or is acted on).
  */
 export type NotifyOutcome = { readonly attempted: number; readonly queued: number; readonly retrying: number; readonly blocked: number };
-export async function notifyOccurrence(deps: NotifyDeps, occurrenceId: string, event?: NotifyEvent): Promise<NotifyOutcome> {
+export async function notifyOccurrence(deps: NotifyDeps, occurrenceId: string, event?: NotifyEvent, code: string | null = null): Promise<NotifyOutcome> {
   const now = deps.now(), o = await deps.store.occurrenceById(occurrenceId), none = { attempted: 0, queued: 0, retrying: 0, blocked: 0 };
   if (!o || !await current(deps, o, event, now)) return none;
   const rule = await deps.store.ruleById(o.ruleId);
   if (!rule) return none;
   const guardian = isGuardian(rule), found = guardian && event ? await endedBy(deps, rule, o) : null, message = `automation:${o.occurrenceId}${event ? `:${event}` : ''}`;
-  const ordinary = (language: Language): ChannelReply => ({ ...notificationReply(language, rule, o), choices: [],
+  const ordinary = (language: Language): ChannelReply => ({ ...isAutomaticResult(event) ? automaticReply(language, rule, event, code) : notificationReply(language, rule, o), choices: [],
     link: { label: notificationLinkLabel(language), url: occurrenceLink(deps.origin, o.occurrenceId) } });
   const targets = (await targetsOf(deps.db, deps.tenantId, o.owner, now)).filter(t => t.channel === 'TELEGRAM');
   let attempted = 0, queued = 0, retrying = 0, blocked = 0;

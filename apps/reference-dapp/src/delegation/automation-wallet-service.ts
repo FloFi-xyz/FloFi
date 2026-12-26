@@ -23,7 +23,7 @@ import { ENGINE_VERSION } from '../platform/index.ts';
 import type { AuthorityAdapter } from './adapters.ts';
 import { passkeyAnchor } from './adapters.ts';
 import { automationWalletGraph, scopeHash, type StepBinding } from './authority.ts';
-import { AUTOMATION_WALLET, automationReserve, automationWalletWorkflow, chainIdOf, encodeCall, type AutomationWalletScope } from './automation-wallet.ts';
+import { AUTOMATION_WALLET, automationReserve, automationWalletWorkflow, chainIdOf, encodeCall, maxFeeOf, SUPPLY_GAS, withMargin, type AutomationWalletScope } from './automation-wallet.ts';
 import { buildManifest, manifestHash, type DelegatedAuthorizationManifest, type LimitsInput } from './manifest.ts';
 import type { GrantRecord } from './pg-store.ts';
 import type { DelegationServiceDeps } from './service.ts';
@@ -101,6 +101,14 @@ export function createAutomationWalletService(deps: AutomationWalletServiceDeps)
   }
   const tokenOf = (scope: AutomationWalletScope) => { const call = scope.calls[0]!, token = call.kind === 'AAVE_V3_SUPPLY' ? call.asset : call.token; return automationReserve(scope.chain, token) ?? refuse('AUTOMATION_WALLET_ASSET_UNSUPPORTED'); };
   const reader = (chain: string) => deps.transport(chain, 'read') ?? refuse('DELEGATION_CHAIN_UNAVAILABLE');
+  /** What the executor would set aside for one run now: the gas its calls usually take, with the executor's own margins, and what posting them costs on Base. It helps a person choose a ceiling and decides nothing. */
+  async function feeNow(chain: string, calls: AutomationWalletScope['calls']): Promise<string | null> {
+    try {
+      const t = reader(chain), [price, tip] = (await Promise.all([t.rpc('eth_gasPrice', []), t.rpc('eth_maxPriorityFeePerGas', [])])).map(v => BigInt(String(v))), gas = calls.reduce((n, c) => n + (c.kind === 'AAVE_V3_SUPPLY' ? SUPPLY_GAS : withMargin(65_000n)), 0n);
+      const posting = chain === 'eip155:8453' ? BigInt(String(await t.rpc('eth_call', [{ to: '0x420000000000000000000000000000000000000f', data: D.selectorOf('getL1FeeUpperBound(uint256)') + (256).toString(16).padStart(64, '0') }, 'latest']))) * 2n * BigInt(calls.length) : 0n;
+      return display(gas * maxFeeOf(price!, tip!) + posting, 18);
+    } catch { return null; }
+  }
   const balance = async (chain: string, token: string, who: string) => BigInt(String(await reader(chain).rpc('eth_call', [{ to: token, data: D.selectorOf('balanceOf(address)') + who.slice(2).padStart(64, '0') }, 'latest'])).slice(0, 66));
 
   return {
@@ -110,7 +118,7 @@ export function createAutomationWalletService(deps: AutomationWalletServiceDeps)
     async preview(owner: Owner, raw: unknown): Promise<AutomationWalletPreviewView> {
       try {
         const r = await read(owner, raw), manifest = dry(owner, r), token = automationReserve(r.chain, r.asset)!;
-        return { ok: true, problem: null, automation: { workflowHash: r.requirement.workflowHash, chain: r.chain, network: deps.networkLabel(r.chain), symbol: token.symbol, amount: display(r.amount, token.decimals), recipient: r.recipient,
+        return { ok: true, problem: null, networkFeeNow: await feeNow(r.chain, r.scope.calls), automation: { workflowHash: r.requirement.workflowHash, chain: r.chain, network: deps.networkLabel(r.chain), symbol: token.symbol, amount: display(r.amount, token.decimals), recipient: r.recipient,
           credited: r.recipient === owner.address, manifest: deps.manifestView(manifest, r.requirement) } };
       } catch (cause) { return { ok: false, problem: codeOf(cause, 'DELEGATION_INPUT_INVALID'), automation: null }; }
     },

@@ -5,6 +5,7 @@
  * Automations workspace (an opaque occurrence id, never an approval secret). A Guardian's alert is written twice, with and without its
  * owner's own figures (`guardianNotice`).
  */
+import { automaticResultText, type AutomaticResult } from '../domain/automatic-mode.ts';
 import { singleStrategy } from './binding.ts';
 import { NETWORKS } from '../engine/strategy-engine';
 import type { StrategySpec } from '../engine/strategy-spec';
@@ -111,6 +112,11 @@ export function notificationReply(language: Language, rule: RuleRecord, occurren
       : `: ${subject(o)} observed at ${usd(o.priceUsd ?? '0', pt)} (${provenance(o, pt)}) — your condition “${conditionText(rule, pt)}” is met.`;
   } else lines[0] += pt ? ' chegou ao horário agendado.' : ' is due.';
   return { text: [...lines, ...ending].join('\n'), format: { title } };
+}
+/** ADR-0012: how an automatic run ended. Its name and the result: no amount, address or balance, which its owner reads in FloFi. The link opens FloFi and approves nothing. */
+export function automaticReply(language: Language, rule: RuleRecord, result: AutomaticResult, code: string | null): Alert {
+  const [what, ...rest] = automaticResultText(result, code, language), name = shorten(rule.name);
+  return message(`${language === 'PT' ? `Automação do FloFi “${name}”` : `FloFi automation “${name}”`} ${what}`, rest);
 }
 export const notificationLinkLabel = (language: Language) => language === 'PT' ? 'Abrir no FloFi' : 'Open in FloFi';
 

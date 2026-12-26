@@ -12,7 +12,7 @@
  */
 import { assertSupplyCap, erc7710, readSupplyState, reserveFlags, type SupplyRpc } from '@defi-workflow-engine/reference-compiler';
 import { assertExecutionEnabled } from '../server/execution-guard.ts';
-import { AUTOMATION_WALLET, automationReserve, chainIdOf, encodeCall, type AutomationWalletNeed } from './automation-wallet.ts';
+import { maxFeeOf, SUPPLY_GAS, withMargin, AUTOMATION_WALLET, automationReserve, chainIdOf, encodeCall, type AutomationWalletNeed } from './automation-wallet.ts';
 import { enrollmentOf } from './automation-wallet-adapter.ts';
 import { domainDigest } from './canonical.ts';
 import type { ChainTransport } from './chains.ts';
@@ -26,7 +26,7 @@ const GAS_ORACLE = '0x420000000000000000000000000000000000000f', L1_FEE_BOUND = 
 /** The largest signed transaction this driver makes is far below this many bytes. */
 const L1_BYTES = 512n, OP_STACK: ReadonlySet<string> = new Set(['eip155:8453']);
 /** An Aave deposit before its approval is mined cannot be estimated; this covers it with the parent-chain data cost of Arbitrum One. */
-const SUPPLY_GAS = 1_500_000n, GAS_CEILING = 5_000_000n;
+const GAS_CEILING = 5_000_000n;
 /** Signed bytes are first sent within this time of the reading they rest on. */
 export const SEND_WINDOW_MS = 10 * 60_000;
 type Prepared = { readonly calls: readonly { readonly to: string; readonly data: string; readonly method: string; readonly gas: string }[]; readonly maxFeePerGas: string; readonly maxPriorityFeePerGas: string; readonly nonce: string;
@@ -70,10 +70,10 @@ export const automationWalletDriver: StepDriver = {
       // A token that answers `false` instead of reverting would be paid for and move nothing.
       const answer = String(await t.rpc('eth_call', [{ from: wallet, to: call.to, data: call.data }, 'latest']));
       if (answer !== '0x' && !/^0x0{63}1$/.test(answer)) fail('SIMULATION_REVERTED');
-      gas.push(estimate * 3n / 2n);
+      gas.push(withMargin(estimate));
     }
     if (gas.some(g => g > GAS_CEILING)) fail('GAS_ESTIMATE_EXCESSIVE');
-    const maxFeePerGas = big(gasPrice) * 2n + big(tip);
+    const maxFeePerGas = maxFeeOf(big(gasPrice), big(tip));
     const posting = OP_STACK.has(chain) ? big(await t.rpc('eth_call', [{ to: GAS_ORACLE, data: L1_FEE_BOUND + L1_BYTES.toString(16).padStart(64, '0') }, 'latest'])) * 2n * BigInt(calls.length) : 0n;
     const networkFee = gas.reduce((sum, g) => sum + g * maxFeePerGas, 0n) + posting;
     if (big(native) < networkFee) fail('AUTOMATION_WALLET_FEE_LOW');

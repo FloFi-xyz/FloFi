@@ -10,7 +10,7 @@
  *             `sendTransaction`). User-funded execution relays only what the owner signed, through `src/user-funded` (fee payer = owner).
  *   automation-wallet         read + broadcasting a transaction an automation wallet signed under its policy (ADR-0012: that wallet, the owner's, pays the fee).
  *                             The executor asks for it by the grant's mechanism, never by the chain
- *   automation-wallet-return  read + broadcasting what the OWNER signed with that wallet to take their funds back
+ *   automation-wallet-return  read + broadcasting what the OWNER signed with that wallet to take their funds back (held by the same pause as every other transaction)
  */
 import { assertExecutionEnabled } from '../server/execution-guard.ts';
 import type { Rpc, RpcContext } from '../server/public-testnet-service.ts';
@@ -42,8 +42,7 @@ export function guarded(chain: string, purpose: TransportPurpose, provenance: Ch
   const allowed = allowedMethods(chain, purpose);
   return { chain, provenance, rpc: async (method, params, context) => {
     if (!allowed.has(method)) throw new Error('DELEGATION_RPC_METHOD_FORBIDDEN');
-    // Taking one's own funds back is not a new execution: the pause that stops automations must not hold them.
-    if (method === 'sendTransaction' || method === 'eth_sendRawTransaction' && purpose !== 'automation-wallet-return') assertExecutionEnabled();
+    if (method === 'sendTransaction' || method === 'eth_sendRawTransaction') assertExecutionEnabled();
     return context ? inner(method, params, context) : inner(method, params);
   } };
 }

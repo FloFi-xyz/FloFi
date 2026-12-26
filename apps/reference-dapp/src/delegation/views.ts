@@ -73,7 +73,7 @@ export type PreviewView = { readonly ok: boolean; readonly workflowHash: string 
 export type ReviewView = { readonly authorizationId: string; readonly revision: number; readonly challenge: string; readonly passkey: { readonly passkeyId: string;
   readonly credentialId: string; readonly rpId: string }; readonly manifest: ManifestView; readonly widening: readonly string[]; readonly envelopeDigest: string };
 /** ADR-0012: whether an automation can run by itself, and what it would be allowed to do. */
-export type AutomationWalletPreviewView = { readonly ok: boolean; readonly problem: string | null; readonly automation: { readonly workflowHash: string; readonly chain: string; readonly network: string; readonly symbol: string; readonly amount: string;
+export type AutomationWalletPreviewView = { readonly ok: boolean; readonly problem: string | null; /** About what one run sets aside for network fees now, in ETH; null when it could not be read. */ readonly networkFeeNow?: string | null; readonly automation: { readonly workflowHash: string; readonly chain: string; readonly network: string; readonly symbol: string; readonly amount: string;
   readonly recipient: string; /** Aave credits the owner's own wallet; false: a payment to someone. */ readonly credited: boolean; readonly manifest: ManifestView } | null };
 export type AutomationWalletFundsView = { readonly grantId: string; readonly wallet: string; readonly chain: string; readonly network: string; readonly symbol: string; readonly token: string; readonly native: string; readonly perExecution: string;
   readonly maxNetworkFee: string; readonly executionsFunded: number; readonly feeFunded: boolean };

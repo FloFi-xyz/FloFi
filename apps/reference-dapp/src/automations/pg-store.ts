@@ -80,6 +80,26 @@ const json = (value: unknown) => value === null || value === undefined ? null : 
 /** At most how many rules a rule's lineage holds, itself included (a bound, not a product limit: `replace` only ever makes a linear chain). */
 const MAX_LINEAGE_RULES = 64;
 
+/**
+ * A chat notification item, only for an owner with a live linked chat: the in-app proposal needs none, and an item nobody can deliver is never left in the queue.
+ * BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): with 0044, the chat linked by the FloFi account that verifiably holds the owner's wallet now counts too
+ * (`subscriptions.ts`), saved or signed in with (P06, `HELD_WALLETS`). `event`: what happened to an occurrence that was notified before, under a key of its own.
+ */
+export async function enqueueNotice(tx: Queryable, tenantId: string, rule: Pick<RuleRecord, 'owner' | 'telegramEnabled'>, occurrenceId: string, now: Date, event?: string, code?: string | null): Promise<void> {
+  if (rule.telegramEnabled === false) return;
+  const accounts = await accountLinksAvailable(tx);
+  await tx.query(`INSERT INTO work_items (tenant_id, kind, dedupe_key, run_id, payload, state, available_at)
+    SELECT $1, $2, $3, NULL, $4::jsonb, 'READY', now() WHERE EXISTS (SELECT 1 FROM automation_notification_targets t
+      JOIN channel_conversations c ON c.tenant_id = t.tenant_id AND c.conversation_id = t.conversation_id
+      WHERE t.tenant_id = $1 AND t.owner_namespace = $5 AND t.owner_account = $6 AND t.expires_at > $7 AND c.status = 'ACTIVE')${accounts ? `
+      OR EXISTS (WITH ${HELD_WALLETS} SELECT 1 FROM held_wallets w
+        JOIN automation_account_notification_targets a ON a.tenant_id = $1 AND a.account_id = w.account_id
+        JOIN channel_conversations c ON c.tenant_id = a.tenant_id AND c.conversation_id = a.conversation_id
+        WHERE w.ecosystem = (CASE $5 WHEN 'eip155' THEN 'EVM' ELSE 'SOLANA' END) AND w.address = $6 AND a.expires_at > $7
+          AND c.status = 'ACTIVE')` : ''}
+    ON CONFLICT (tenant_id, kind, dedupe_key) WHERE state IN ('READY', 'LEASED') DO NOTHING`,
+  [tenantId, NOTIFY_KIND, event ? `${occurrenceId}:${event}` : occurrenceId, JSON.stringify({ occurrenceId, ...event ? { event } : {}, ...code ? { code } : {} }), rule.owner.namespace, rule.owner.address, now]);
+}
 export function createPgAutomationStore(db: Database, tenantId: string): AutomationStore {
   /**
    * The rule and every rule it replaced, transitively (`replace` = a schedule change): the replacement link recorded by `archiveReplaced` in
@@ -144,26 +164,7 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
   // One whose run has begun is not ended with its rule: a transaction of it may be onchain, and only its run knows. Nothing new is asked of a wallet for it (`workflow-runs/automation-gate.ts`).
   const endOpen = (tx: Queryable, ruleId: string, outcome: string, now: Date) => tx.query(`UPDATE automation_occurrences SET state = 'EXPIRED', decided_at = $3, outcome = $4
     WHERE tenant_id = $1 AND rule_id = $2 AND ${OPEN} AND NOT ${RUNNING}`, [tenantId, ruleId, now, outcome]);
-  /**
-   * A chat notification item, only for an owner with a live linked chat: the in-app proposal needs none, and an item nobody can deliver is never left in the queue.
-   * BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): with 0044, the chat linked by the FloFi account that verifiably holds the owner's wallet now counts too
-   * (`subscriptions.ts`), saved or signed in with (P06, `HELD_WALLETS`). `event`: what happened to an occurrence that was notified before, under a key of its own.
-   */
-  const enqueueNotify = async (tx: Queryable, rule: RuleRecord, occurrenceId: string, now: Date, event?: 'cleared') => {
-    if (rule.telegramEnabled === false) return;
-    const accounts = await accountLinksAvailable(tx);
-    await tx.query(`INSERT INTO work_items (tenant_id, kind, dedupe_key, run_id, payload, state, available_at)
-      SELECT $1, $2, $3, NULL, $4::jsonb, 'READY', now() WHERE EXISTS (SELECT 1 FROM automation_notification_targets t
-        JOIN channel_conversations c ON c.tenant_id = t.tenant_id AND c.conversation_id = t.conversation_id
-        WHERE t.tenant_id = $1 AND t.owner_namespace = $5 AND t.owner_account = $6 AND t.expires_at > $7 AND c.status = 'ACTIVE')${accounts ? `
-        OR EXISTS (WITH ${HELD_WALLETS} SELECT 1 FROM held_wallets w
-          JOIN automation_account_notification_targets a ON a.tenant_id = $1 AND a.account_id = w.account_id
-          JOIN channel_conversations c ON c.tenant_id = a.tenant_id AND c.conversation_id = a.conversation_id
-          WHERE w.ecosystem = (CASE $5 WHEN 'eip155' THEN 'EVM' ELSE 'SOLANA' END) AND w.address = $6 AND a.expires_at > $7
-            AND c.status = 'ACTIVE')` : ''}
-      ON CONFLICT (tenant_id, kind, dedupe_key) WHERE state IN ('READY', 'LEASED') DO NOTHING`,
-    [tenantId, NOTIFY_KIND, event ? `${occurrenceId}:${event}` : occurrenceId, JSON.stringify({ occurrenceId, ...event ? { event } : {} }), rule.owner.namespace, rule.owner.address, now]);
-  };
+  const enqueueNotify = (tx: Queryable, rule: RuleRecord, occurrenceId: string, now: Date, event?: 'cleared') => enqueueNotice(tx, tenantId, rule, occurrenceId, now, event);
   /** Alerts of a Guardian that are over, by trigger key: the ones their owner did not decide. Returns their ids. */
   const endAlerts = async (tx: Queryable, ruleId: string, keys: readonly string[], outcome: string, now: Date): Promise<readonly string[]> => !keys.length ? []
     : (await tx.query<{ occurrence_id: string }>(`UPDATE automation_occurrences SET state = 'COMPLETED', decided_at = $3, outcome = $4

@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
 /**
- * BUILD-AUTOMATION-002: "Automatic within limits" in the Automations workspace. The owner composes the workflow (1–4 steps, EVM and Solana
- * mixed), FloFi resolves the authority graph over every step (which of the owner's Credentials covers it, which is missing and why), the owner
- * sets per-asset limits and an expiry, reviews the Universal Workflow Authorization in plain language and signs it ONCE with a passkey. From then
- * on occurrences execute with no new owner signature while every limit holds; the owner sees authorization status, budget used / reserved /
- * remaining, executions with the Credential and grant of every step, and a prominent Revoke.
+ * BUILD-AUTOMATION-002: "Automatic within limits" in the Automations workspace: the owner reviews the authorization in plain language and signs it ONCE with a passkey. From then on occurrences execute
+ * with no new owner signature while every limit holds; the owner sees its status, budget used / reserved / remaining, its executions, and a prominent Revoke.
+ *
+ * ADR-0012: what a new automation runs from is set up in `automatic-setup.tsx`. What was authorized for the retired executor is only shown here, and can be revoked.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { authorizationReview, authorizationRevoke, authorizationSign, delegatedAutomationCreate, delegatedAutomationPreview, delegationEnabled, delegationOverview } from '../app/delegation-action';
-import type { AuthorizationView, DelegationOverviewView, ExecutionView, ManifestView, PreviewView, ReviewView } from '../delegation/views';
+import { authorizationRevoke, authorizationSign, delegationEnabled, delegationOverview } from '../app/delegation-action';
+import type { AuthorizationView, DelegationOverviewView, ExecutionView, ManifestView, ReviewView } from '../delegation/views';
+import { automaticReason, automaticText } from '../domain/automatic-mode';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import { useLocale } from '../i18n/locale';
 import { assertPasskey, passkeysSupported } from './delegation-browser';
@@ -31,27 +31,19 @@ export const DELEGATION_ERROR_TEXT: Readonly<Record<string, string>> = {
   PASSKEY_COUNTER_REPLAY: 'This passkey response was already used.', WALLET_AUTHORITY_CHANGED: 'Your wallet changed during this request. Nothing was submitted. Start again.', DELEGATED_AUTHORIZATION_REQUIRED: 'Sign the authorization before this automation can run.',
   DELEGATED_REAUTHORIZATION_REQUIRED: 'Re-authorize this automation to change its workflow.',
   // BUILD-FLOFI-UNIVERSAL-WORKFLOW-002 (S1): FloFi's executor paid every step's gas; it is retired. Owner-confirmed automations are unchanged.
-  EXECUTOR_FUNDED_GAS_RETIRED: 'Automatic execution is retired: it ran from FloFi\'s account, and FloFi never pays your network fees. Choose "Ask every time": your own wallet confirms and pays.',
+  // ADR-0012 does not bring it back: a new automatic automation runs from its owner's own automation wallet.
+  EXECUTOR_FUNDED_GAS_RETIRED: 'This automatic execution is retired: it ran from FloFi\'s account, and FloFi never pays your network fees. Create a new automation instead.',
 };
-const REASON_TEXT: Readonly<Record<string, string>> = {
-  DELEGATED_AUTHORITY_UNAVAILABLE: 'no enrolled Credential for this network', CREDENTIAL_SCOPE_AMOUNT: 'the Credential\'s per-call cap is too low',
-  CREDENTIAL_SCOPE_ASSET: 'the Credential does not cover this token pair', CREDENTIAL_SCOPE_TARGET: 'the Credential does not cover this protocol',
-  CREDENTIAL_EXPIRED: 'the Credential expired', CREDENTIAL_REVOKED: 'the Credential was revoked', CREDENTIAL_UNCERTAIN: 'the Credential could not be verified on-chain',
-  CREDENTIAL_NOT_ENROLLED: 'the Credential\'s wallet signature is still pending', CREDENTIAL_CALLS_EXHAUSTED: 'the Credential has no calls left',
-  SOLANA_DELEGATED_BUILDER_NOT_IMPLEMENTED: 'automatic Solana swaps are not available on this deployment', NATIVE_SOL_NOT_DELEGABLE: 'native SOL cannot be delegated',
-  DELEGATION_TEMPLATE_NOT_IMPLEMENTED: 'this action cannot run automatically yet', DELEGATED_TARGET_SCOPE_UNAVAILABLE: 'this route cannot be limited on-chain',
-  MAINNET_DELEGATION_DISABLED: 'real-funds networks are disabled for automatic execution', BRIDGE_ROUTE_UNAVAILABLE: 'no bridge route exists',
-};
-const STATE_TEXT: Readonly<Record<string, string>> = { PENDING_SIGNATURE: 'Waiting for your signature', ACTIVE: 'Active', REVOKED: 'Revoked', EXPIRED: 'Expired',
+export const STATE_TEXT: Readonly<Record<string, string>> = { PENDING_SIGNATURE: 'Waiting for your signature', ACTIVE: 'Active', REVOKED: 'Revoked', EXPIRED: 'Expired',
   QUEUED: 'Queued', AUTHORITY_VERIFIED: 'Authority verified', RESERVED: 'Budget reserved', RUNNING: 'Executing', SETTLED: 'Settled', BLOCKED: 'Blocked — nothing was executed',
   UNCERTAIN: 'Outcome being confirmed', HALTED: 'Halted — needs your attention', FAILED: 'Failed — reconciled', RECONCILED: 'Reconciled', PENDING: 'Pending',
   SIMULATED: 'Simulated', POLICY_VERIFIED: 'Within limits', SUBMISSION_PREPARED: 'Prepared', SUBMITTED: 'Submitted', REVERTED: 'Reverted' };
-const PERIOD: Readonly<Record<string, string>> = { DAY: 'day', WEEK: 'week', MONTH: 'month' };
+export const PERIOD: Readonly<Record<string, string>> = { DAY: 'day', WEEK: 'week', MONTH: 'month' };
 const short = (a: string) => a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a;
 
 /** A one-at-a-time runner with its own status and error lines, for the delegated flow outside the Automations workspace. */
 export function useDelegationRunner(): { busy: boolean; run: Run; messages: ReactNode } {
-  const { t } = useLocale();
+  const { t, language } = useLocale();
   const [busy, setBusy] = useState(false), [notice, setNotice] = useState(''), [error, setError] = useState<string | null>(null);
   const lock = useRef(false);
   const run: Run = useCallback(async (work, done) => {
@@ -62,7 +54,7 @@ export function useDelegationRunner(): { busy: boolean; run: Run; messages: Reac
     finally { lock.current = false; setBusy(false); }
   }, []);
   const messages = <>{notice && <p className="workspace-notice" role="status">{t(notice)}</p>}
-    {error && <p className="error-banner" role="alert">{DELEGATION_ERROR_TEXT[error] ? t(DELEGATION_ERROR_TEXT[error]) : t('FloFi could not complete this ({0}).', error)}</p>}</>;
+    {error && <p className="error-banner" role="alert">{automaticText(error, language === 'PT' ? 'PT' : 'EN') ?? (DELEGATION_ERROR_TEXT[error] ? t(DELEGATION_ERROR_TEXT[error]) : t('FloFi could not complete this ({0}).', error))}</p>}</>;
   return { busy, run, messages };
 }
 /** Whether this deployment serves delegated execution (null while unknown); it names nobody. */
@@ -89,7 +81,7 @@ export function useDelegation(owner: WorkflowOwner | null, proven: boolean, sess
   return { overview: visible?.overview ?? null, code: visible?.code ?? null, refresh };
 }
 
-function Limits({ m }: { m: ManifestView }) {
+export function Limits({ m }: { m: ManifestView }) {
   const { t } = useLocale();
   const date = (iso: string) => { try { return new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(iso)); } catch { return iso; } };
   const inputs = m.assets.filter(a => a.role === 'INPUT');
@@ -98,17 +90,29 @@ function Limits({ m }: { m: ManifestView }) {
     {inputs.flatMap(a => a.budgets.map(b => <li key={`${a.asset}-${b.period}`}>{t('{0} {1} per {2}', b.amount, a.symbol, t(PERIOD[b.period] ?? b.period))}</li>))}
     {m.maxExecutionsPerPeriod && <li>{t('{0} executions per {1}', String(m.maxExecutionsPerPeriod.count), t(PERIOD[m.maxExecutionsPerPeriod.period] ?? ''))}</li>}
     {m.cooldownSeconds > 0 && <li>{t('Cooldown {0} min', String(Math.round(m.cooldownSeconds / 60)))}</li>}
-    <li>{t('{0}% slippage', String(m.maxSlippageBps / 100))}</li>
+    {m.maxNetworkFee ? <li>{t('up to {0} ETH in network fees per run', m.maxNetworkFee)}</li> : <li>{t('{0}% slippage', String(m.maxSlippageBps / 100))}</li>}
     <li>{t('expires {0}', date(m.expiresAt))}</li>
   </ul>;
 }
 
+/** What an automatic run does, in words: the exact amount, and what is done with it. */
+export function AutomaticAction({ m }: { m: ManifestView }) {
+  const { t } = useLocale(), spent = m.assets.find(a => a.role === 'INPUT'), deposit = m.actions.some(a => a.includes('supply'));
+  return <>{t(deposit ? 'Deposit {0} {1} in Aave V3 on {2}' : 'Send {0} {1} on {2}', spent?.maxPerExecution ?? '', spent?.symbol ?? '', m.networks[0] ?? '')}</>;
+}
+/** Where it goes, whole. */
+export function AutomaticRecipients({ m }: { m: ManifestView }) {
+  const { t } = useLocale();
+  return <>{m.recipients.map(to => <li key={to}>{t('Recipient')}: <code>{to.split(':').at(-1)}</code></li>)}</>;
+}
+
 /** The human-readable Universal Workflow Authorization Review, then the owner's ONE passkey signature. */
 export function AuthorizationReview({ review, owner, busy, run, onDone }: { review: ReviewView; owner: WorkflowOwner; busy: boolean; run: Run; onDone: (signed: boolean) => void }) {
-  const { t } = useLocale(), m = review.manifest;
+  const { t } = useLocale(), m = review.manifest, automatic = m.maxNetworkFee !== undefined;
   // PR #76: this open review belongs to the wallet authority epoch it was opened under; a genuine wallet change retires it for good.
   const wallet = useWalletAuthorityEpoch(), [openedAt] = useState(wallet.epoch), retired = wallet.epoch !== openedAt;
   const onChain = Object.entries(m.enforcement).filter(([, where]) => where.some(w => w.startsWith('SMART_ACCOUNT'))).map(([rule]) => rule);
+  const provider = Object.entries(m.enforcement).filter(([, where]) => where.some(w => w.startsWith('WALLET_PROVIDER_POLICY'))).map(([rule]) => rule), balance = Object.entries(m.enforcement).filter(([, where]) => where.includes('WALLET_BALANCE')).map(([rule]) => rule);
   const application = Object.entries(m.enforcement).filter(([, where]) => where.includes('APPLICATION_GATEWAY')).map(([rule]) => rule);
   async function sign() {
     const ok = await run(async () => {
@@ -127,144 +131,21 @@ export function AuthorizationReview({ review, owner, busy, run, onDone }: { revi
   </section>;
   return <section className="automation-card delegation-review" aria-label={t('Authorization review')}>
     <h3>{t('Automatic execution allowed')}</h3>
-    <ul className="delegation-steps">{m.steps.map(s => <li key={s.stepIndex}><strong>{s.label}</strong> · {t('wallet {0}', short(s.walletAddress))}</li>)}</ul>
+    <ul className="delegation-steps">{m.steps.map(s => <li key={s.stepIndex}><strong>{automatic ? <AutomaticAction m={m}/> : s.label}</strong> · {t(automatic ? 'automation wallet {0}' : 'wallet {0}', short(s.walletAddress))}</li>)}
+      {automatic && <AutomaticRecipients m={m}/>}</ul>
     <p><strong>{t('Maximum:')}</strong></p>
     <Limits m={m}/>
     <p className="delegation-promise">{t('FloFi may execute without asking you again while all these limits remain valid.')}</p>
     {review.widening.length > 0 && <p className="error-banner" role="note">{t('This revision changes: {0}', review.widening.join(', '))}</p>}
     <details><summary>{t('What is enforced where')}</summary>
-      <p>{t('By your wallets\' on-chain delegation (FloFi cannot exceed it even if compromised):')}</p><ul>{onChain.map(r => <li key={r}>{t(r)}</li>)}</ul>
+      {onChain.length > 0 && <><p>{t('By your wallets\' on-chain delegation (FloFi cannot exceed it even if compromised):')}</p><ul>{onChain.map(r => <li key={r}>{t(r)}</li>)}</ul></>}
+      {provider.length > 0 && <><p>{t('By the wallet service (Privy), under rules only you can change. It refuses to sign anything else:')}</p><ul>{provider.map(r => <li key={r}>{t(r)}</li>)}</ul></>}
+      {balance.length > 0 && <><p>{t('By the balance of the automation wallet:')}</p><ul>{balance.map(r => <li key={r}>{t(r)}</li>)}</ul></>}
       <p>{t('By FloFi before every execution:')}</p><ul>{application.map(r => <li key={r}>{t(r)}</li>)}</ul></details>
-    <p>{t('Wallet setup: {0} Credential(s) already enrolled — no new wallet signature is needed. You sign this authorization once, with your passkey.', String(m.setupSignatures))}</p>
+    {!automatic && <p>{t('Wallet setup: {0} Credential(s) already enrolled — no new wallet signature is needed. You sign this authorization once, with your passkey.', String(m.setupSignatures))}</p>}
     <p className="muted">{t('Revoke it at any time with “Revoke authorization”: FloFi stops at once.')}</p>
     <div className="approval-actions"><button type="button" className="workspace-action primary-action" disabled={busy || !passkeysSupported()} onClick={() => void sign()}>{t('Authorize with passkey')}</button></div>
   </section>;
-}
-
-/** BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: a step names the asset it trades; the test networks' ether route is WETH (they have no native ETH swap). */
-type StepDraft = { asset: 'WETH' | 'SOL'; side: 'BUY' | 'SELL'; network: string; amount: string };
-const NETWORKS: readonly { asset: 'WETH' | 'SOL'; network: string; label: string }[] = [{ asset: 'WETH', network: 'base-sepolia', label: 'Base Sepolia' },
-  { asset: 'WETH', network: 'ethereum-sepolia', label: 'Ethereum Sepolia' }, { asset: 'SOL', network: 'solana-devnet', label: 'Solana Devnet' }];
-const plusMonths = (n: number) => { const d = new Date(); d.setMonth(d.getMonth() + n); return d.toISOString().slice(0, 10); };
-
-/** The owner's delegation terms in display units, per input asset key (resolved by the authority check). */
-export type DelegationTermsDraft = { readonly limits: { readonly assets: readonly { asset: string; maxPerExecution: string; budgets: { period: 'WEEK'; amount: string }[] }[];
-  readonly maxExecutionsPerPeriod: { count: number; period: 'WEEK' } | null; readonly cooldownMinutes: number; readonly maxSlippageBps: number }; readonly expiresAt: string };
-
-/**
- * The ONE delegated flow of every surface (Automations form, chat proposal, Canvas "Automate this workflow"): the owner's limits → the authority
- * check over the COMPLETE workflow (every step's Credential, before anything exists) → an explicit "Create and review authorization" → the
- * Universal Authorization Review → one passkey signature. `source(terms)` builds the surface's canonical input; the server compiles all of
- * them through one path. `prefill` derives editable defaults from what the owner authored; a chat draft (AI-interpreted) gets none.
- */
-export function DelegatedLimitsFlow({ owner, busy, run, source, prefill, slippageBps, onReview, onAuthorized, disabled = false }: {
-  owner: WorkflowOwner; busy: boolean; run: Run; source: (terms: DelegationTermsDraft) => unknown; prefill: boolean; slippageBps: number;
-  onReview?: (review: ReviewView) => void; onAuthorized?: () => void; disabled?: boolean }) {
-  const { t } = useLocale();
-  const [expires, setExpires] = useState(prefill ? plusMonths(3) : ''), [slippage, setSlippage] = useState(String(slippageBps)), [count, setCount] = useState(prefill ? '4' : '');
-  const [preview, setPreview] = useState<PreviewView | null>(null), [review, setReview] = useState<ReviewView | null>(null), [authorized, setAuthorized] = useState(false);
-  const [limits, setLimits] = useState<Record<string, { max: string; weekly: string }>>({});
-  const terms = (): DelegationTermsDraft => ({ limits: { assets: Object.entries(limits).map(([asset, l]) => ({ asset, maxPerExecution: l.max, budgets: [{ period: 'WEEK', amount: l.weekly }] })),
-    maxExecutionsPerPeriod: count ? { count: Number(count), period: 'WEEK' } : null, cooldownMinutes: 0, maxSlippageBps: Number(slippage) }, expiresAt: `${expires}T23:59:00Z` });
-  async function check() {
-    await run(async () => {
-      const result = await delegatedAutomationPreview(owner, source(terms()));
-      if (result.ok) {
-        setPreview(result.value);
-        const next: Record<string, { max: string; weekly: string }> = {};
-        for (const s of result.value.steps) for (const i of s.inputs) {
-          const sum = String(Number(next[i.asset]?.max ?? 0) + Number(i.amount));
-          next[i.asset] = limits[i.asset] ?? (prefill ? { max: sum, weekly: String(Number(sum) * Math.max(1, Number(count) || 1)) } : { max: '', weekly: '' });
-        }
-        setLimits(next);
-      }
-      return result;
-    });
-  }
-  async function create() {
-    await run(async () => {
-      const created = await delegatedAutomationCreate(owner, source(terms()));
-      if (!created.ok) return created;
-      const r = await authorizationReview(owner, created.value.authorizationId);
-      if (r.ok) { if (onReview) onReview(r.value); else setReview(r.value); }
-      return r;
-    }, 'Created. Review the authorization and sign it with your passkey.');
-  }
-  const assets = preview ? [...new Map(preview.steps.flatMap(s => s.inputs).map(i => [i.asset, i])).values()] : [];
-  const complete = assets.length > 0 && assets.every(a => limits[a.asset]?.max && limits[a.asset]?.weekly);
-  const field = (label: string, control: ReactNode) => <label className="automation-field"><span>{t(label)}</span>{control}</label>;
-  if (authorized) return <p className="delegation-promise">{t('Automatic workflow active.')}</p>;
-  if (review) return <AuthorizationReview key={review.challenge} review={review} owner={owner} busy={busy} run={run}
-    onDone={signed => { setReview(null); if (signed) { setAuthorized(true); onAuthorized?.(); } }}/>;
-  return <div className="delegation-flow">
-    <div className="automation-pair">
-      {field('Executions per week', <input inputMode="numeric" aria-label={t('Executions per week')} value={count} onChange={e => { setCount(e.currentTarget.value.trim()); setPreview(null); }}/>)}
-      {field('Max slippage (bps)', <input inputMode="numeric" aria-label={t('Max slippage (bps)')} value={slippage} onChange={e => { setSlippage(e.currentTarget.value.trim()); setPreview(null); }} required/>)}
-      {field('Expires on', <input type="date" aria-label={t('Expires on')} value={expires} onChange={e => { setExpires(e.currentTarget.value); setPreview(null); }} required/>)}
-    </div>
-    <div className="approval-actions"><button type="button" className="workspace-action" disabled={busy || disabled || !expires} onClick={() => void check()}>{t('Check credentials and limits')}</button></div>
-    {preview && <section className="delegation-preview" aria-label={t('Authority check')}>
-      <ul className="delegation-steps">{preview.steps.map(s => <li key={s.index} data-ok={s.binding ? 'true' : 'false'}>
-        <strong>{s.label}</strong> — {s.binding ? t('covered by your Credential for wallet {0}', short(s.binding.walletAddress))
-          : t('not covered: {0}', t(REASON_TEXT[s.failure ?? s.capability.code ?? ''] ?? s.failure ?? s.capability.code ?? ''))}</li>)}</ul>
-      {preview.requiredEnrollments.length > 0 && <p className="error-banner" role="alert">{t('Enroll the missing Credentials in Credentials, then check again. Nothing was created.')}</p>}
-      {assets.length > 0 && <fieldset><legend>{t('Limits per asset')}</legend>{assets.map(a => <div key={a.asset} className="automation-pair">
-        {field(t('Max {0} per execution', a.symbol), <input inputMode="decimal" aria-label={t('Max {0} per execution', a.symbol)} value={limits[a.asset]?.max ?? ''}
-          onChange={e => setLimits({ ...limits, [a.asset]: { max: e.currentTarget.value.trim(), weekly: limits[a.asset]?.weekly ?? '' } })}/>)}
-        {field(t('{0} budget per week', a.symbol), <input inputMode="decimal" aria-label={t('{0} budget per week', a.symbol)} value={limits[a.asset]?.weekly ?? ''}
-          onChange={e => setLimits({ ...limits, [a.asset]: { max: limits[a.asset]?.max ?? '', weekly: e.currentTarget.value.trim() } })}/>)}</div>)}</fieldset>}
-      {preview.requiredEnrollments.length === 0 && <div className="approval-actions"><button type="button" className="workspace-action primary-action" disabled={busy || disabled || !complete}
-        onClick={() => void create()}>{t('Create and review authorization')}</button></div>}
-    </section>}
-  </div>;
-}
-
-/** Automations → "Automatic within limits" with a new workflow: name, schedule and steps, then the shared delegated flow. */
-export function DelegatedCreate({ owner, busy, run, onReview }: { owner: WorkflowOwner; busy: boolean; run: Run; onReview: (review: ReviewView) => void }) {
-  const { t } = useLocale();
-  const zone = useMemo(() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } }, []);
-  const [name, setName] = useState(''), [schedule, setSchedule] = useState<ScheduleDraft>({ frequency: 'WEEKLY', weekday: '1', time: '09:00', timezone: zone });
-  const [steps, setSteps] = useState<StepDraft[]>([{ asset: 'WETH', side: 'BUY', network: 'base-sepolia', amount: '' }]);
-  const source = (terms: DelegationTermsDraft) => ({ version: 1, name: name.trim() || 'Automatic workflow', trigger: scheduleTrigger(schedule),
-    steps: steps.map(s => ({ ...s, slippageBps: terms.limits.maxSlippageBps })), ...terms });
-  const field = (label: string, control: ReactNode) => <label className="automation-field"><span>{t(label)}</span>{control}</label>;
-  return <form className="automation-form delegation-form" aria-label={t('Create an automatic workflow')} onSubmit={event => event.preventDefault()}>
-    <p className="muted">{t('Execution: Automatic within limits — FloFi executes each occurrence without asking you again, inside the limits you sign once.')}</p>
-    {field('Name', <input aria-label={t('Name')} value={name} maxLength={80} onChange={e => setName(e.currentTarget.value)}/>)}
-    <ScheduleFields value={schedule} onChange={setSchedule}/>
-    <fieldset className="delegation-steps-editor"><legend>{t('Workflow steps')}</legend>
-      {steps.map((s, i) => <div key={i} className="automation-pair" role="group" aria-label={t('Step {0}', String(i + 1))}>
-        <select aria-label={t('Step {0} network', String(i + 1))} value={`${s.asset}|${s.network}`} onChange={e => {
-          const [asset, network] = e.currentTarget.value.split('|') as ['WETH' | 'SOL', string];
-          setSteps(steps.map((x, j) => j === i ? { ...x, asset, network } : x)); }}>
-          {NETWORKS.map(n => <option key={n.network} value={`${n.asset}|${n.network}`}>{n.asset} · {t(n.label)}</option>)}</select>
-        <select aria-label={t('Step {0} side', String(i + 1))} value={s.side} onChange={e => setSteps(steps.map((x, j) => j === i ? { ...x, side: e.currentTarget.value as 'BUY' | 'SELL' } : x))}>
-          <option value="BUY">{t('Buy')}</option><option value="SELL">{t('Sell')}</option></select>
-        <input inputMode="decimal" aria-label={t('Step {0} amount', String(i + 1))} placeholder={t('Amount spent')} value={s.amount}
-          onChange={e => setSteps(steps.map((x, j) => j === i ? { ...x, amount: e.currentTarget.value.trim() } : x))} required/>
-        {steps.length > 1 && <button type="button" className="workspace-action" onClick={() => setSteps(steps.filter((_, j) => j !== i))}>{t('Remove')}</button>}
-      </div>)}
-      {steps.length < 4 && <button type="button" className="workspace-action" onClick={() => setSteps([...steps, { asset: 'SOL', side: 'BUY', network: 'solana-devnet', amount: '' }])}>{t('Add a step')}</button>}
-    </fieldset>
-    {/* Remounted whenever the workflow changes, so a check of an older workflow can never be created. */}
-    <DelegatedLimitsFlow key={JSON.stringify(steps)} owner={owner} busy={busy} run={run} source={source} prefill slippageBps={50} onReview={onReview}/>
-  </form>;
-}
-
-export type ScheduleDraft = { frequency: 'DAILY' | 'WEEKLY'; weekday: string; time: string; timezone: string };
-export const scheduleTrigger = (s: ScheduleDraft) => ({ kind: 'SCHEDULE' as const, schedule: { frequency: s.frequency, weekday: s.frequency === 'WEEKLY' ? Number(s.weekday) : null, time: s.time, timezone: s.timezone } });
-/** Frequency, day, time and time zone of a scheduled automation (shared by the Automations form and the Canvas entry). */
-export function ScheduleFields({ value, onChange }: { value: ScheduleDraft; onChange: (next: ScheduleDraft) => void }) {
-  const { t } = useLocale();
-  const field = (label: string, control: ReactNode) => <label className="automation-field"><span>{t(label)}</span>{control}</label>;
-  return <div className="automation-pair">
-    {field('Frequency', <select aria-label={t('Frequency')} value={value.frequency} onChange={e => onChange({ ...value, frequency: e.currentTarget.value as 'DAILY' | 'WEEKLY' })}>
-      <option value="WEEKLY">{t('Weekly')}</option><option value="DAILY">{t('Daily')}</option></select>)}
-    {value.frequency === 'WEEKLY' && field('Day', <select aria-label={t('Day')} value={value.weekday} onChange={e => onChange({ ...value, weekday: e.currentTarget.value })}>
-      {['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map((d, i) => <option key={d} value={String(i + 1)}>{t(d)}</option>)}</select>)}
-    {field('Time', <input type="time" aria-label={t('Time')} value={value.time} onChange={e => onChange({ ...value, time: e.currentTarget.value })} required/>)}
-    {field('Time zone', <input aria-label={t('Time zone')} value={value.timezone} onChange={e => onChange({ ...value, timezone: e.currentTarget.value.trim() })} required/>)}
-  </div>;
 }
 
 /** R06/R07: a spent or received amount at six significant digits ("≈" before the sign when shortened), the exact amount one tap away. */
@@ -274,26 +155,24 @@ function Moved({ sign, amount, symbol }: { sign: '+' | '−'; amount: string; sy
   return <> · {shown ? <ShortAmount shown={signedAmountExpression(shown, sign, symbol)}/> : `${sign}${amount} ${symbol}`}</>;
 }
 export function ExecutionRow({ e }: { e: ExecutionView }) {
-  const { t } = useLocale();
+  const { t, language } = useLocale(), automatic = e.steps.some(s => s.mechanism === 'EVM_PRIVY_AUTOMATION_WALLET_V1'), why = automaticReason(e.code, language === 'PT' ? 'PT' : 'EN');
   return <li className="delegation-execution" data-state={e.state}>
-    <span>{new Date(e.createdAt).toLocaleString()} · <strong>{t(STATE_TEXT[e.state] ?? e.state)}</strong>{e.code && e.state !== 'SETTLED' ? ` (${e.code})` : ''}
-      {e.evidenceLevel ? ` · ${t('evidence {0}', e.evidenceLevel)}` : ''}</span>
-    <ul>{e.steps.map(s => <li key={s.step}>{t('Step {0}', String(s.step + 1))} · {s.network} · {t(STATE_TEXT[s.state] ?? s.state)} · {t('Credential {0}, grant {1}', short(s.credentialId), short(s.grantId))}
+    <span>{new Date(e.createdAt).toLocaleString()} · <strong>{t(STATE_TEXT[e.state] ?? e.state)}</strong>{e.code && e.state !== 'SETTLED' ? ` (${why ?? e.code})` : ''}
+      {e.evidenceLevel && !automatic ? ` · ${t('evidence {0}', e.evidenceLevel)}` : ''}</span>
+    <ul>{e.steps.map(s => <li key={s.step}>{t('Step {0}', String(s.step + 1))} · {s.network} · {t(STATE_TEXT[s.state] ?? s.state)}{automatic ? '' : ` · ${t('Credential {0}, grant {1}', short(s.credentialId), short(s.grantId))}`}
       {s.spent.map((x, i) => <Moved key={`spent-${i}`} sign="−" amount={x.amount} symbol={x.symbol}/>)}{s.received.map((x, i) => <Moved key={`received-${i}`} sign="+" amount={x.amount} symbol={x.symbol}/>)}
       {s.submissions.length > 0 && <> · <code title={s.submissions.join(' ')}>{short(s.submissions.at(-1)!)}</code></>}</li>)}</ul>
     {/* BUILD-FLOFI-UNIVERSAL-WORKFLOW-002: FloFi's executor is retired, so a halted execution is never resumed by FloFi. */}
+    {automatic && e.attention && e.state === 'UNCERTAIN' && <p role="note">{t('A transaction was signed and has no confirmed result yet. FloFi will not send another until this settles.')}</p>}
     {e.state === 'HALTED' && <p className="muted" role="note">{t('Automatic execution is retired: finish any remaining step from your own wallet; FloFi will not continue this execution.')}</p>}
   </li>;
 }
 
-/** Status of every delegated authorization of the owner: state, budget, executions, Revoke. */
-export function DelegatedAuthorizations({ overview, owner, busy, run }: { overview: DelegationOverviewView; owner: WorkflowOwner; busy: boolean; run: Run;
-  /** Kept for callers; signing or re-authorizing executor-paid authority is retired, so no review is opened from here. */
-  onReview?: (review: ReviewView) => void }) {
-  const { t } = useLocale();
-  if (!overview.authorizations.length) return <div className="workspace-empty"><p>{t('No automatic workflows yet.')}</p></div>;
+/** What was authorized for the retired executor: state, budget, executions, Revoke. Nothing here can be signed or re-authorized. (What runs from an automation wallet: `automatic-list.tsx`.) */
+export function DelegatedAuthorizations({ overview, owner, busy, run }: { overview: DelegationOverviewView; owner: WorkflowOwner; busy: boolean; run: Run }) {
+  const { t } = useLocale(), retired = overview.authorizations.filter(a => !a.wallet);
   const executionsOf = (a: AuthorizationView) => overview.executions.filter(e => e.authorizationId === a.authorizationId);
-  return <div className="automation-list">{overview.authorizations.map(a => <article key={a.authorizationId} className="automation-card delegation-card" aria-label={t('Automatic workflow {0}', a.ruleName)}>
+  return <div className="automation-list">{retired.map(a => <article key={a.authorizationId} className="automation-card delegation-card" aria-label={t('Automatic workflow {0}', a.ruleName)}>
     <header className="automation-card-head"><div><h3>{a.ruleName}</h3><p>{t('Execution: Automatic within limits')} · {a.manifest.networks.join(' + ')}</p></div>
       <span className="automation-badge" data-state={a.state}>{t(STATE_TEXT[a.state] ?? a.state)}</span></header>
     <ul className="delegation-steps">{a.manifest.steps.map(s => <li key={s.stepIndex}>{s.label} · {t('wallet {0}', short(s.walletAddress))}</li>)}</ul>

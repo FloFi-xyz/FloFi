@@ -25,6 +25,8 @@
       "apps/reference-dapp/backend/automation-*",
       "apps/reference-dapp/src/app/*automation*",
       "apps/reference-dapp/src/delegation/automation-*",
+      "apps/reference-dapp/src/components/automatic-*",
+      "apps/reference-dapp/src/domain/automatic-*",
       "apps/reference-dapp/src/admin/analytics/automations*",
       "apps/reference-dapp/src/mcp/*automation*",
       "apps/reference-dapp/src/domain/condition-*",

@@ -33,7 +33,10 @@ import { calendarIssue, fieldsOfSchedule, FREQUENCY_LABEL, scheduleOfFields, wit
 import { FREQUENCIES, validTimeZone } from '../automations/schedule';
 import { nodesOf } from '../automations/expression';
 import type { ReviewView } from '../delegation/views';
-import { AuthorizationReview, DelegatedAuthorizations, DelegatedCreate, DELEGATION_ERROR_TEXT, useDelegation } from './delegated-automations';
+import { AuthorizationReview, DelegatedAuthorizations, DELEGATION_ERROR_TEXT, useDelegation } from './delegated-automations';
+import { AutomaticAutomations } from './automatic-list';
+import { AutomaticSetup } from './automatic-setup';
+import { automaticIssue, automaticText } from '../domain/automatic-mode';
 import { CanvasAutomation, type CanvasAutomationDraft } from './canvas-automation';
 import { bindingViolation, NO_LIMITS } from '../automations/limits';
 import { endsBeforeFirstRun, movedBy, planBy, validateAutomationInput, type AutomationInput } from '../automations/definition';
@@ -130,7 +133,7 @@ function useAutomationText() {
       l.cooldownMinutes ? t('Cooldown {0} min', String(l.cooldownMinutes)) : null,
       l.maxSlippageBps !== null ? t('Max price difference {0}', percentLabel(String(l.maxSlippageBps))) : null,
     ].filter((v): v is string => Boolean(v)),
-    error: (code: string) => ERROR_TEXT[code] ? t(ERROR_TEXT[code]) : DELEGATION_ERROR_TEXT[code] ? t(DELEGATION_ERROR_TEXT[code]) : t('FloFi could not complete this ({0}).', code),
+    error: (code: string) => ERROR_TEXT[code] ? t(ERROR_TEXT[code]) : automaticText(code, language === 'PT' ? 'PT' : 'EN') ?? (DELEGATION_ERROR_TEXT[code] ? t(DELEGATION_ERROR_TEXT[code]) : t('FloFi could not complete this ({0}).', code)),
   }), [t, language]);
 }
 
@@ -289,11 +292,11 @@ function RuleCard({ capabilities, rule, busy, run, owner, onHistory, onCanvas }:
       : expression && <p className="muted">{t('FloFi has not read this condition yet.')}</p>)}
     {rule.attention && <p className="automation-attention" role="status">{t(rule.attention === 'WORKFLOW_CHANGED' ? 'The saved workflow changed after this automation was created. FloFi proposes nothing until you rebind it to the current version.'
       : 'This action no longer reproduces with FloFi’s current engine. FloFi proposes nothing until you rebind it.')}
-      {rule.executionMode === 'DELEGATED_WITH_LIMITS' ? <> {t(DELEGATION_ERROR_TEXT.EXECUTOR_FUNDED_GAS_RETIRED!)}</>
+      {rule.executionMode === 'DELEGATED_WITH_LIMITS' ? <> {t('Revoke it under Automatic within limits and create it again.')}</>
         : <button type="button" className="workspace-action" disabled={busy} onClick={() => void run(() => rebindAutomation(owner, rule.ruleId, rule.version), 'Automation rebound.')}>{t('Rebind')}</button>}</p>}
     <div className="automation-row-actions">
       {rule.state === 'ACTIVE' && <button type="button" className="workspace-action" disabled={busy} onClick={() => state('PAUSE', 'Automation paused.')}>{t('Pause')}</button>}
-      {rule.state === 'PAUSED' && rule.executionMode !== 'DELEGATED_WITH_LIMITS' && <button type="button" className="workspace-action" disabled={busy} onClick={() => state('RESUME', 'Automation resumed.')}>{t('Resume')}</button>}
+      {rule.state === 'PAUSED' && <button type="button" className="workspace-action" disabled={busy} onClick={() => state('RESUME', 'Automation resumed.')}>{t('Resume')}</button>}
       {rule.state !== 'ARCHIVED' && <button type="button" className="workspace-action" disabled={busy} onClick={() => state('ARCHIVE', 'Automation archived.')}>{t('Archive')}</button>}
       {onCanvas && !guarded && <button type="button" className="workspace-action" data-open-in-canvas onClick={onCanvas}>{t('Open in Canvas')}</button>}
       <button type="button" className="workspace-action" onClick={onHistory}>{t('History')}</button>
@@ -364,7 +367,7 @@ export function draftOfHandoff(handed: AutomationHandoff): Partial<Draft> {
     asset: c.asset, ...c.asset === 'TOKEN' ? { token: c.token } : {}, ...does };
 }
 
-export function CreateForm({ editing, reusing, capabilities, owner, busy, run, initial, onCreated, initialStep = 1, unfinished = false, onDraftChange, onStepChange, otherWallet = null }: { /** The condition came with parts to choose: each says what it misses from the start. */ unfinished?: boolean; editing?: RuleView; /** The ended automation this new one starts from. */ reusing?: RuleView; capabilities: CapabilityView; owner: WorkflowOwner; busy: boolean;
+export function CreateForm({ editing, reusing, capabilities, owner, busy, run, initial, onCreated, initialStep = 1, unfinished = false, onDraftChange, onStepChange, otherWallet = null, automatic = null }: { /** "Automatic within limits" was chosen: the last step sets it up instead of creating a rule that asks every time. */ automatic?: { readonly onAuthorized: () => void; readonly onAskInstead: () => void } | null; /** The condition came with parts to choose: each says what it misses from the start. */ unfinished?: boolean; editing?: RuleView; /** The ended automation this new one starts from. */ reusing?: RuleView; capabilities: CapabilityView; owner: WorkflowOwner; busy: boolean;
   run: (work: () => Promise<{ ok: boolean; code?: string }>, done?: Done) => Promise<boolean>; initial?: Partial<Draft>; onCreated?: () => void; initialStep?: number; onDraftChange?: (draft: Draft) => void; onStepChange?: (step: number) => void;
   otherWallet?: RouteWallet | null }) {
   const { t, language } = useLocale(), text = useAutomationText();
@@ -499,6 +502,8 @@ export function CreateForm({ editing, reusing, capabilities, owner, busy, run, i
     const blocked = automationCapabilityIssue(input, routeCapabilities ?? capabilities);
     if (blocked) { setIssue(blocked); return; }
     if (step === 2) { move(3); return; }
+    // The last step of an automatic one is its own setup, with its own buttons: nothing is created by this form.
+    if (automatic) return;
     if (needsOther && !routeOwner) { setIssue('ROUTE_WALLET_SESSION_REQUIRED'); return; }
     const target = routeOwner ?? owner, elsewhere = target !== owner;
     const created = await run(async () => {
@@ -520,6 +525,8 @@ export function CreateForm({ editing, reusing, capabilities, owner, busy, run, i
       : 'Automation created for your EVM wallet. Select that wallet in the wallet selector to see and manage it.');
     if (created) onCreated?.();
   }
+  let automatedInput: AutomationInput | null = null;
+  if (automatic && step === 3) try { automatedInput = inputOf(d); } catch { /* the step before it says what is missing */ }
   const named = (control: ReactNode, label: string) => isValidElement<{ 'aria-label'?: string }>(control) && (control.type === 'input' || control.type === 'select') ? cloneElement(control, { 'aria-label': label }) : control;
   const field = (label: string, control: ReactNode, wide = false) => <label className={wide ? 'automation-field automation-field-wide' : 'automation-field'}>{label}{named(control, label)}</label>;
   const periodSelect = (value: string, onChange: (v: string) => void, label: string) => <select aria-label={t(label)} value={value} onChange={e => onChange(e.currentTarget.value)}>{['DAY', 'WEEK', 'MONTH'].map(p => <option key={p} value={p}>{t(p.toLowerCase())}</option>)}</select>;
@@ -650,11 +657,13 @@ export function CreateForm({ editing, reusing, capabilities, owner, busy, run, i
           {d.source === 'ROUTE' && <div><dt>{t('Max price difference')}</dt><dd>{percentLabel(d.slippageBps)}</dd></div>}
           {!notifyOnly && !supplying && d.maxSlippage && <div><dt>{t('Max price difference limit')}</dt><dd>{percentLabel(d.maxSlippage)}</dd></div>}
         </>}
-        <div><dt>{t('Expires on')}</dt><dd>{d.expires ? `${calendarDate(d.expires, language as Language)} (${d.timezone})` : t('No expiration')}</dd></div>
+        {/* An automatic one always has a last day: it is one of the limits below. */}
+        {!automatic && <div><dt>{t('Expires on')}</dt><dd>{d.expires ? `${calendarDate(d.expires, language as Language)} (${d.timezone})` : t('No expiration')}</dd></div>}
       </dl>
     </>}
     {issue && <p role="alert">{ERROR_TEXT[issue] ? text.error(issue) : t(issue)}</p>}
-    <div className="automation-row-actions">{(editing || reusing) && <button type="button" className="workspace-action" disabled={busy} onClick={onCreated}>{t('Cancel')}</button>}{step > 1 && <button type="button" className="workspace-action" disabled={busy} onClick={() => move(step - 1)}>{t('Back')}</button>}<button type="submit" className="workspace-action primary-action" disabled={busy || Boolean(actionIssue) || subjectMissing || routeRefused}>{t(busy ? editing ? 'Saving…' : 'Creating automation…' : step === 3 ? editing ? 'Save changes' : 'Create automation' : 'Continue')}</button></div>
+    {automatic && step === 3 && automatedInput && <AutomaticSetup key={JSON.stringify(automatedInput)} owner={owner} automation={automatedInput} onAuthorized={automatic.onAuthorized} onAskInstead={automatic.onAskInstead} disabled={busy}/>}
+    <div className="automation-row-actions">{(editing || reusing) && <button type="button" className="workspace-action" disabled={busy} onClick={onCreated}>{t('Cancel')}</button>}{step > 1 && <button type="button" className="workspace-action" disabled={busy} onClick={() => move(step - 1)}>{t('Back')}</button>}{!(automatic && step === 3) && <button type="submit" className="workspace-action primary-action" disabled={busy || Boolean(actionIssue) || subjectMissing || routeRefused}>{t(busy ? editing ? 'Saving…' : 'Creating automation…' : step === 3 ? editing ? 'Save changes' : 'Create automation' : 'Continue')}</button>}</div>
   </form>;
 }
 
@@ -1322,7 +1331,10 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
                   {o.approval?.runs.map(r => <span key={r.executionId}> · {t(automationRunLabel(r))} · <a href={`/app/dashboard/runs/${encodeURIComponent(r.executionId)}`}>{t('Open run')}</a></span>)}</li>)}</ul>
               </section>;
   const delegationReady = delegation.overview?.availability.enabled === true;
-  const delegationBlocked = delegation.overview?.availability.executor ?? delegation.code;
+  // ADR-0012: whether what is in the form now can be automatic. Without it the choice stays "Ask every time", with the reason beside it.
+  const automaticWhy = !proven ? null : automaticIssue({ kind: creating ?? 'SCHEDULED_DCA', several: creationDraft.kind === 'PRICE_TRIGGER' && creationDraft.several === true, action: creationDraft.source === 'SUPPLY' ? { kind: 'SUPPLY', network: creationDraft.network ?? '' }
+    : creationDraft.source === 'PLAN' ? { kind: 'PLAN', strategy: creationDraft.plan ?? null } : creationDraft.source === 'NONE' ? null : { kind: 'ROUTE' } }, owner?.namespace ?? '', delegation.overview?.availability.automationWallet ?? (delegation.code || delegation.overview ? null : { unavailable: null, chains: [] }));
+  const automaticAllowed = proven && delegationReady && automaticWhy === null, automaticChosen = mode === 'DELEGATED' && automaticAllowed;
   const live = rules.filter(r => r.state !== 'ARCHIVED'), archived = rules.filter(r => r.state === 'ARCHIVED');
   const otherOverview = otherRead?.value ?? null, otherRules = otherOverview?.rules ?? [], otherById = new Map(otherRules.map(r => [r.ruleId, r]));
   const otherLive = otherRules.filter(r => r.state !== 'ARCHIVED'), otherArchived = otherRules.filter(r => r.state === 'ARCHIVED');
@@ -1353,7 +1365,7 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
   const verify = proof && owner ? <WalletProof namespace={owner.namespace} proof={proof} automationOwner={owner.address} onDemand={!creating && !canvas}/> : null;
   return <section className="ux-page automations" aria-label={t('Automations')}>
     <header className="ux-page-head"><div><h1>{t('Automations')}</h1>
-      <p>{t('Routines that prepare proposals. You review and sign each one.')}</p></div>
+      <p>{t(delegation.overview?.availability.automationWallet?.unavailable === null ? 'Routines that prepare proposals for you to sign, or run by themselves within limits you signed.' : 'Routines that prepare proposals. You review and sign each one.')}</p></div>
       {overview && owner && <span className="automation-session">{t('Wallet session verified')} · <code>{owner.address.slice(0, 6)}…{owner.address.slice(-4)}</code></span>}</header>
     {enabled && owner && overview && !verificationRequired && <div className="ux-panel"><Notifications key={`${ownerKey}:${accountKey}`} overview={overview} owner={owner} busy={held} run={run} reload={reloadPrimary} poll={pollPrimary}
                 {...perWalletLinks && ownerWallet ? { wallet: t('Notifications for your {0} wallet {1}', ...ownerWallet) } : {}}/>{perWalletLinks && otherKind_ && <Notifications key={`${other!.namespace}:${other!.address}`} reload={reloadOther} poll={pollOther} overview={otherOverview!} owner={other!} busy={busy} run={runOther}
@@ -1401,17 +1413,17 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
               </section>}
               <section className="ux-panel automation-create-section" aria-labelledby="automation-create">
                 <div className="ux-panel-head"><div><h2 id="automation-create">{t('Create an automation')}</h2></div>{creating && !canvas && <button type="button" className="ux-button ux-button-small" onClick={() => setCreating(null)}>{t('Close')}</button>}</div>
-                {canvas ? <CanvasAutomation canvas={canvas} owner={owner} delegationReady={delegationReady} delegationBlocked={delegationBlocked ?? null}
-                  onAuthorized={() => { void refresh(); void refreshDelegation(); }} confirm={route => <CreateForm key={JSON.stringify(route)} capabilities={overview.capabilities} owner={owner} busy={held} run={run} onCreated={() => setCreating(null)} otherWallet={otherWallet} initial={{ name: canvas.name.slice(0, 80), ...draftOfRoute(route) }}/>}/>
+                {canvas ? <CanvasAutomation canvas={canvas} confirm={route => <CreateForm key={JSON.stringify(route)} capabilities={overview.capabilities} owner={owner} busy={held} run={run} onCreated={() => setCreating(null)} otherWallet={otherWallet} initial={{ name: canvas.name.slice(0, 80), ...draftOfRoute(route) }}/>}/>
                   : <>
                     {!creating ? routines(overview.capabilities)
                       : <><div className="delegation-mode" role="radiogroup" aria-label={t('Execution')}>
-                        <label><input type="radio" name="automation-mode" checked={mode === 'CONFIRM'} onChange={() => setMode('CONFIRM')}/> {t('Ask every time')}</label>
-                        <label><input type="radio" name="automation-mode" checked={mode === 'DELEGATED'} disabled={!proven || !delegationReady || Boolean(delegationBlocked) || creating === 'DAILY_WATCH'} onChange={() => setMode('DELEGATED')}/> {t('Automatic within limits')}</label>
-                      </div><p className="muted">{t('Your wallet confirms and pays network fees.')}</p>
+                        <label><input type="radio" name="automation-mode" checked={!automaticChosen} onChange={() => setMode('CONFIRM')}/> {t('Ask every time')}</label>
+                        <label><input type="radio" name="automation-mode" checked={automaticChosen} disabled={!automaticAllowed} onChange={() => setMode('DELEGATED')}/> {t('Automatic within limits')}</label>
+                      </div><p className="muted">{t(automaticChosen ? 'It runs without asking again, from its own wallet, inside limits you sign once.' : 'Your wallet confirms and pays network fees.')}{!automaticChosen && automaticWhy && <> {automaticText(automaticWhy, language === 'PT' ? 'PT' : 'EN')}</>}</p>
+                        {/* What spends without asking again needs this wallet's own signature in this browser, also where the FloFi account already holds it. */}
+                        {!proven && proof && owner.namespace === 'eip155' && creating !== 'DAILY_WATCH' && <div className="automation-row-actions"><span className="muted">{t('To make it automatic, verify this wallet first.')}</span><WalletProof namespace={owner.namespace} proof={proof} automationOwner={owner.address} onDemand/></div>}
                         {handed && <p role="status">{t(handed === 'READY' ? 'Filled in from a link. Check it before you create it.' : 'Filled in from a link. Check it and choose what is missing.')}</p>}
-                        {mode === 'DELEGATED' && proven && delegationReady && !delegationBlocked ? <DelegatedCreate owner={owner} busy={busy} run={run} onReview={setReview}/>
-                          : <CreateForm key={`${ownerKey}:${creating}:${opened}`} capabilities={overview.capabilities} owner={owner} busy={held} run={run} onCreated={() => { setHanded(null); setCreating(null); }} initialStep={creationStep} unfinished={handed === 'UNFINISHED'} onStepChange={setCreationStep} onDraftChange={setCreationDraft} otherWallet={otherWallet} initial={{ kind: creating, ...(creating === 'PRICE_TRIGGER' && !overview.capabilities.routes.some(r => r.executable || mayOwn(r, otherWallet)) ? { source: 'NONE' as const } : {}), ...creationDraft }}/>}</>}
+                        <CreateForm key={`${ownerKey}:${creating}:${opened}`} automatic={automaticChosen ? { onAuthorized: () => { void refresh(); void refreshDelegation(); }, onAskInstead: () => setMode('CONFIRM') } : null} capabilities={overview.capabilities} owner={owner} busy={held} run={run} onCreated={() => { setHanded(null); setCreating(null); }} initialStep={creationStep} unfinished={handed === 'UNFINISHED'} onStepChange={setCreationStep} onDraftChange={setCreationDraft} otherWallet={otherWallet} initial={{ kind: creating, ...(creating === 'PRICE_TRIGGER' && !overview.capabilities.routes.some(r => r.executable || mayOwn(r, otherWallet)) ? { source: 'NONE' as const } : {}), ...creationDraft }}/></>}
                   </>}
               </section>
               <section className="ux-panel" aria-labelledby="automation-rules">
@@ -1431,12 +1443,15 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
                       onHistory={() => void loadHistory(rule.ruleId, other)}/>)}</div></details>}
               </section>
               {history && <HistoryPanel history={history} onClose={() => setHistory(null)}/>}
+              {!proven && proof && live.some(r => r.executionMode === 'DELEGATED_WITH_LIMITS') && <section className="ux-panel" aria-label={t('Automatic within limits')}><div className="ux-panel-head"><div><h2>{t('Automatic within limits')}</h2></div></div>
+                <div className="ux-list-empty"><p>{t('Verify this wallet to see and manage what runs by itself.')}</p><WalletProof namespace={owner.namespace} proof={proof} automationOwner={owner.address} onDemand/></div></section>}
               {delegationReady && <section className="ux-panel" aria-labelledby="automation-delegated">
                 <div className="ux-panel-head"><div><h2 id="automation-delegated">{t('Automatic within limits')}</h2>
                   <span className="ux-count">{delegation.overview!.authorizations.length}</span></div>
                   <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={() => void refreshDelegation()}>{t('Refresh')}</button></div>
                 {review && <AuthorizationReview key={review.challenge} review={review} owner={owner} busy={busy} run={run} onDone={() => setReview(null)}/>}
-                <DelegatedAuthorizations overview={delegation.overview!} owner={owner} busy={busy} run={run} onReview={setReview}/>
+                <AutomaticAutomations overview={delegation.overview!} owner={owner} busy={busy} run={run} onReview={setReview}/>
+                {delegation.overview!.authorizations.some(a => !a.wallet) && <DelegatedAuthorizations overview={delegation.overview!} owner={owner} busy={busy} run={run}/>}
               </section>}
               {!showSignatures && recentPanel}
             </>}

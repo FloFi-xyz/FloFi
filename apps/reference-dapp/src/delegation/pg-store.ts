@@ -14,6 +14,7 @@
  * Every query names the tenant; every owner query names the owner too. Nothing stored here is key material.
  */
 import type { Database, Queryable, Row } from '@defi-workflow-engine/cloud-runtime';
+import { enqueueNotice } from '../automations/pg-store.ts';
 import type { StrategyInput } from '../engine/strategy-spec';
 import type { GrantScope, GrantState, GrantView } from './authority.ts';
 import type { Mechanism } from './capabilities.ts';
@@ -508,6 +509,12 @@ export function createPgDelegationStore(db: Database, tenantId: string) {
       if (!row) return null;
       const e = executionOf(row);
       await event(tx, { owner: e.owner, kind: `EXECUTION_${to}`, authorizationId: e.authorizationId, executionId, code: patch.code ?? null });
+      // ADR-0012: nobody was asked, so its owner is told how it ended, or that it needs them, with the change itself. The notice holds no authority.
+      const result = to === 'SETTLED' ? 'DONE' : to === 'BLOCKED' || to === 'FAILED' ? 'STOPPED' : e.attention ? 'ATTENTION' : null;
+      if (result && e.occurrenceId && e.ruleId) {
+        const rule = (await tx.query('SELECT * FROM automation_rules WHERE tenant_id = $1 AND rule_id = $2', [tenantId, e.ruleId])).rows[0];
+        if (rule) await enqueueNotice(tx, tenantId, { owner: e.owner, telegramEnabled: rule.telegram_enabled !== false }, e.occurrenceId, now, result, e.code);
+      }
       return e;
     }),
     /**

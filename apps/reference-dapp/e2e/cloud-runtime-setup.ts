@@ -22,6 +22,8 @@ const SINGLE_CARD_MIGRATIONS = ['single_step_runs', 'workflow_run_purge'] as con
  * suite stopped at 0046, so it never met the schema that closed private mode for everyone.
  */
 const CLOAK_MIGRATIONS = ['privacy_journal', 'flight_followups', 'telegram_portfolio_grants'] as const;
+/** ADR-0012: "Automatic within limits" needs 0051, and runs on every certified migration before it. */
+const AUTOMATION_WALLET_MIGRATIONS = ['automation_wallets'] as const;
 const same = (a: MigrationIdentity | undefined, b: MigrationIdentity | undefined) =>
   Boolean(a && b && a.version === b.version && a.name === b.name && a.sha256 === b.sha256);
 
@@ -55,8 +57,9 @@ export default async function setup(): Promise<() => Promise<void>> {
   const db = createDatabase({ connectionString: target.href, maxConnections: 1 });
   try {
     const cloak = process.env.FLOFI_CLOAK_E2E === 'MOCKED_LOOPBACK_ONLY';
-    if (cloak || process.env.FLOFI_E2E_SINGLE_CARD === 'MOCKED_LOOPBACK_ONLY') {
-      const { migrations, targets } = await throughCertifiedMigrations(cloak ? CLOAK_MIGRATIONS : SINGLE_CARD_MIGRATIONS);
+    const wallets = process.env.GRYLOO_DELEGATION_E2E === 'MOCKED_LOOPBACK_ONLY';
+    if (cloak || wallets || process.env.FLOFI_E2E_SINGLE_CARD === 'MOCKED_LOOPBACK_ONLY') {
+      const { migrations, targets } = await throughCertifiedMigrations(cloak ? CLOAK_MIGRATIONS : wallets ? AUTOMATION_WALLET_MIGRATIONS : SINGLE_CARD_MIGRATIONS);
       await migrate(db, migrations);
       // What the app server checks when it starts: this build serves the database (exact, or certified-ahead by its own certificate), and the
       // ledger holds `single_step_runs` and `workflow_run_purge` with exactly the identities the Editor's single-card gate compares.

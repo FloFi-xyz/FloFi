@@ -279,8 +279,7 @@ export function ruleSummary(rule: RuleView, language: Language, { masked = false
       : [expressionLine(rule, language), ...rule.expression ?? rule.guardian?.expression ? [rhythmText(rule, (rule.expression ?? rule.guardian!.expression).checkEveryMinutes, language)] : []].join(' · ');
   // CG-008: a token's price is CoinGecko's reference price read at each check, never a stream.
   const market = rule.condition?.asset === 'TOKEN' || rule.watch?.tokens?.length ? translate(language, 'CoinGecko reference price, read at each check (not real-time)') : '';
-  // Delegated execution is retired (EXECUTOR_FUNDED_GAS_RETIRED): an existing delegated rule is never presented as an available mode.
-  const mode = !rule.action && rule.executionMode === 'CONFIRM_EACH_TIME' ? '' : translate(language, rule.executionMode === 'DELEGATED_WITH_LIMITS' ? 'Automatic within limits (retired on this deployment)' : 'Ask me before every execution');
+  const mode = !rule.action && rule.executionMode === 'CONFIRM_EACH_TIME' ? '' : translate(language, rule.executionMode === 'DELEGATED_WITH_LIMITS' ? 'Automatic within limits' : 'Ask me before every execution');
   // Without a name it goes by its kind (`mcp/automations.ts` publicRule).
   return `${translate(language, ruleKindLabel(rule))}${rule.name && ` “${rule.name}”`}: ${[what, when, market, labelOf(language, STATE_LABEL, rule.state), mode].filter(Boolean).join(' · ')}`;
 }
@@ -403,8 +402,8 @@ const at = (language: Language, iso: string | null, timezone: string) => iso ? `
 
 function stateLines(rule: RuleView, history: readonly HistoryEntryView[] | null, language: Language): string[] {
   const delegated = rule.executionMode === 'DELEGATED_WITH_LIMITS';
-  const retired = say(language, 'Its automatic execution is retired on this deployment (EXECUTOR_FUNDED_GAS_RETIRED), so it cannot be resumed.',
-    'A execução automática dela foi desativada neste ambiente (EXECUTOR_FUNDED_GAS_RETIRED), então ela não pode ser retomada.');
+  const automatic = say(language, 'It runs by itself within the limits you signed. Resume it on the Automations page, while its permission is still active.',
+    'Ela roda sozinha dentro dos limites que você assinou. Retome na página Automações, enquanto a permissão dela ainda estiver ativa.');
   switch (rule.state) {
     case 'ARCHIVED': {
       const replaced = history?.find(e => e.outcome === 'AUTOMATION_REPLACED');
@@ -416,15 +415,15 @@ function stateLines(rule: RuleView, history: readonly HistoryEntryView[] | null,
         `Esta automação venceu em ${formatWhen(rule.expiresAt, rule.timezone, language)}: não vai rodar de novo.`)
       : say(language, 'This automation expired: it will not run again.', 'Esta automação venceu: não vai rodar de novo.')];
     case 'PAUSED': return [say(language, 'This automation is paused: FloFi creates no proposals until you resume it, and resuming computes the next evaluation from that moment.',
-      'Esta automação está em pausa: o FloFi não cria propostas até você retomá-la, e ao retomar a próxima avaliação é calculada a partir desse momento.'), ...delegated ? [retired] : []];
+      'Esta automação está em pausa: o FloFi não cria propostas até você retomá-la, e ao retomar a próxima avaliação é calculada a partir desse momento.'), ...delegated ? [automatic] : []];
     case 'ACTIVE': {
       const lines: string[] = [];
       if (rule.attention === 'WORKFLOW_CHANGED') lines.push(say(language, 'Its saved workflow changed after it was created: FloFi proposes nothing until you rebind it.',
         'O fluxo salvo mudou depois de ela ser criada: o FloFi não propõe nada até você voltar a associá-la.'));
       if (rule.attention === 'STRATEGY_STALE') lines.push(say(language, 'Its action no longer reproduces with FloFi’s current engine: FloFi proposes nothing until you rebind it.',
         'A ação já não se reproduz com o motor atual do FloFi: o FloFi não propõe nada até você voltar a associá-la.'));
-      if (delegated) lines.push(say(language, 'It uses automatic execution, which is retired on this deployment (EXECUTOR_FUNDED_GAS_RETIRED).',
-        'Ela usa execução automática, que foi desativada neste ambiente (EXECUTOR_FUNDED_GAS_RETIRED).'));
+      if (delegated) lines.push(say(language, 'It runs by itself, from its automation wallet and within the limits you signed.',
+        'Ela roda sozinha, a partir da carteira de automação dela e dentro dos limites que você assinou.'));
       lines.push(rule.nextEvaluationAt
         ? say(language, `It is active. Next evaluation: ${formatWhen(rule.nextEvaluationAt, rule.timezone, language)}.`,
           `Ela está ativa. Próxima avaliação: ${formatWhen(rule.nextEvaluationAt, rule.timezone, language)}.`)
@@ -483,8 +482,8 @@ function occurrenceLines(o: OccurrenceView, timezone: string, language: Language
     // One that ended with its run says how: nobody dismissed it.
     case 'DISMISSED': lines.push(o.outcome?.startsWith('EXECUTION_') && OUTCOME_LABEL[o.outcome] ? say(language, `The proposal from ${due} is over: ${translate('EN', OUTCOME_LABEL[o.outcome]!)}.`, `A proposta de ${due} terminou: ${translate('PT', OUTCOME_LABEL[o.outcome]!)}.`)
       : say(language, `You dismissed the proposal from ${due}.`, `Você recusou a proposta de ${due}.`)); break;
-    case 'DELEGATED': lines.push(say(language, `The occurrence from ${due} was handed to the automatic executor, which is retired on this deployment (EXECUTOR_FUNDED_GAS_RETIRED).`,
-      `A ocorrência de ${due} foi entregue ao executor automático, que foi desativado neste ambiente (EXECUTOR_FUNDED_GAS_RETIRED).`)); break;
+    case 'DELEGATED': lines.push(say(language, `The run from ${due} was automatic. Its result is on the Automations page, under Automatic within limits.`,
+      `A execução de ${due} foi automática. O resultado está na página Automações, em Automático dentro dos limites.`)); break;
     case 'EXPIRED': {
       const withdrawn = o.outcome === 'AUTOMATION_ARCHIVED' || o.outcome === 'AUTOMATION_REPLACED' || o.outcome === 'AUTOMATION_REBOUND' || o.outcome === 'AUTOMATION_REBOUND_WITHDRAWN';
       // An APPLIED handoff on a lapsed or withdrawn occurrence was used: the owner loaded it before the automation changed or the proposal
@@ -630,13 +629,12 @@ export const AUTOMATION_FAQ: Readonly<Record<AutomationFaqTopic, { readonly EN: 
   // CONFIRM_EACH_TIME is the only mode an owner's input can express (`definition.ts` EXECUTION_MODE); create/resume store a rule and evaluate it,
   // never an authorization; `open` mints a no-authority link and /approve requires wallet proof, a fresh simulation, the Review and the signature.
   AUTHORIZATION: {
-    EN: 'Your automations ask you before every execution. Saving or activating one authorizes no spending: when it is due, FloFi only prepares a proposal. To go ahead you open it, FloFi runs a fresh simulation, you review the Strategy Manifest and you confirm with your own wallet. Nothing is signed or sent without that confirmation, every time.',
-    PT: 'As suas automações perguntam antes de cada execução. Salvar ou ativar uma automação não autoriza nenhum gasto: no horário, o FloFi só prepara uma proposta. Para seguir em frente, você a abre, o FloFi faz uma nova simulação, você revisa o Strategy Manifest e confirma com a sua própria carteira. Nada é assinado nem enviado sem essa confirmação, todas as vezes.' },
-  // `delegation/operations.ts` EXECUTOR_FUNDED_OPERATIONS refuse new delegated authority (EXECUTOR_FUNDED_GAS_RETIRED); reads and revocation stay;
-  // `service.ts` setState refuses RESUME of a delegated rule with the same code, while pause and archive stay available.
+    EN: 'Your automations ask you before every execution, unless you authorized one to run by itself within limits you signed. Saving or activating one authorizes no spending: when it is due, FloFi only prepares a proposal. To go ahead you open it, FloFi runs a fresh simulation, you review the Strategy Manifest and you confirm with your own wallet. Except for one you authorized to be automatic, nothing is signed or sent without that confirmation, every time.',
+    PT: 'As suas automações perguntam antes de cada execução, a menos que você tenha autorizado uma a rodar sozinha dentro de limites que assinou. Salvar ou ativar uma automação não autoriza nenhum gasto: no horário, o FloFi só prepara uma proposta. Para seguir em frente, você a abre, o FloFi faz uma nova simulação, você revisa o Strategy Manifest e confirma com a sua própria carteira. Fora uma que você autorizou a ser automática, nada é assinado nem enviado sem essa confirmação, todas as vezes.' },
+  // ADR-0012: `delegation/automation-wallet.ts` says what can be automatic and what enforces each limit; whether this deployment turned it on is the page's to say (`automationWallet.unavailable`).
   DELEGATION_STATUS: {
-    EN: 'Automatic execution within limits (delegated execution) is retired on this deployment (EXECUTOR_FUNDED_GAS_RETIRED): FloFi creates no new delegated automation or authorization, and a delegated automation cannot be resumed. Authority you granted earlier can still be viewed and revoked, and its automations can still be paused or archived. Automations that ask you before every execution are unaffected.',
-    PT: 'A execução automática dentro de limites (execução delegada) foi desativada neste ambiente (EXECUTOR_FUNDED_GAS_RETIRED): o FloFi não cria novas automações nem autorizações delegadas, e uma automação delegada não pode ser retomada. A autoridade que você concedeu antes ainda pode ser vista e revogada, e as automações dela ainda podem ser pausadas ou arquivadas. As automações que perguntam antes de cada execução não são afetadas.' },
+    EN: 'Automatic within limits lets one automation run without asking you each time. It runs from an automation wallet: a second wallet of yours with only what you deposit for it, which pays its own network fees. You sign the limits once with your passkey. For now it covers recurring transfers and Aave V3 deposits, on networks where FloFi has it on. You authorize, resume and revoke it on the Automations page, never in a chat or an outside assistant. Revoking stops FloFi at once; what was already sent cannot be taken back. Every other automation keeps asking you.',
+    PT: 'Automático dentro dos limites faz uma automação rodar sem perguntar a cada vez. Ela roda de uma carteira de automação: uma segunda carteira sua, só com o que você depositar para ela, que paga as próprias taxas de rede. Você assina os limites uma vez, com a sua chave de acesso. Por enquanto vale para envios recorrentes e depósitos na Aave V3, nas redes em que o FloFi ligou. Você autoriza, retoma e revoga na página Automações, nunca por chat ou assistente externo. Revogar para o FloFi na hora; o que já foi enviado não volta. As outras automações continuam perguntando.' },
   // `service.ts` edit changes a rule in place where migration 0048 is applied (the page shows Edit only then): pending proposals end and the condition is armed again (`pg-store.ts`
   // editRule). Without it, and from the chat, `replace` creates the new rule and archives the old one in one transaction after the owner's explicit confirmation.
   SCHEDULE_CHANGE: {

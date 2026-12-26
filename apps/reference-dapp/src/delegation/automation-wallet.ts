@@ -169,6 +169,13 @@ export function grantSigned(g: GrantStatement, signature: unknown): boolean {
   try { return typeof signature === 'string' && D.recoverDigestSigner(grantDigest(g), signature) === address(g.wallet); } catch { return false; }
 }
 
+// ── What a run may cost ─────────────────────────────────────────────────────────────────────────────────────────────────────
+/** The gas a deposit is given. It cannot be estimated before its approval is mined. */
+export const SUPPLY_GAS = 1_500_000n;
+/** Room over an estimate, and over the price of the moment. The owner's fee ceiling is held against these, and the screen that asks for a ceiling shows the same sum. */
+export const withMargin = (estimate: bigint): bigint => estimate * 3n / 2n;
+export const maxFeeOf = (gasPrice: bigint, tip: bigint): bigint => gasPrice * 2n + tip;
+
 // ── Whether it still stands ────────────────────────────────────────────────────────────────────────────────────────────────────
 export type WalletVerdict = { readonly state: 'ACTIVE' } | { readonly state: 'REVOKED' | 'UNCERTAIN'; readonly reason: string };
 /**

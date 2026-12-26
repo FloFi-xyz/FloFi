@@ -25,7 +25,7 @@ const candidatesFor = (operation: CopilotAutomationOperation, rules: readonly Ru
   const live = rules.filter(rule => rule.state !== 'ARCHIVED');
   switch (operation) {
     case 'PAUSE': return live.filter(rule => rule.state === 'ACTIVE');
-    // A delegated rule cannot be resumed (EXECUTOR_FUNDED_GAS_RETIRED): never offered as a choice that would fail.
+    // ADR-0012: an automatic rule spends without asking again, so it is resumed on the Automations page, where its limits and permission are shown.
     case 'RESUME': return live.filter(rule => rule.state === 'PAUSED' && rule.executionMode === 'CONFIRM_EACH_TIME');
     case 'ARCHIVE': return live;
     case 'RESCHEDULE': return live.filter(rule => LIVE.has(rule.state) && rule.schedule !== null && rule.executionMode === 'CONFIRM_EACH_TIME');

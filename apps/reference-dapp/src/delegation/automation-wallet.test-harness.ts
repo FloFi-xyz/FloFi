@@ -9,11 +9,11 @@
  *
  * It is a double: it says nothing about how Privy itself behaves. That is checked on a real app before the feature is turned on (docs/deploy/AUTOMATION-WALLETS.md).
  */
-import { createHash, generateKeyPairSync, verify } from 'node:crypto';
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, verify } from 'node:crypto';
 import { formatRequestForAuthorizationSignature } from '@privy-io/node';
 import { erc7710 } from '@defi-workflow-engine/reference-compiler';
 import { checksum } from './automation-wallet.ts';
-import { evmWallet } from './delegation.test-harness.ts';
+import { evmWallet } from './evm-wallet.test-harness.ts';
 
 const D = erc7710;
 type Json = Record<string, unknown>;
@@ -50,8 +50,10 @@ export const allows = (policy: Json | undefined, method: string, tx: Json, now: 
   return !met.some(r => r.action === 'DENY') && met.some(r => r.action === 'ALLOW');
 };
 
-export function privyDouble(clock: () => number) {
-  const pair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' }), signerId = 'signerflofi0000000000001';
+export const DOUBLE_SIGNER_ID = 'signerflofi0000000000001';
+/** `authorizationKey`: FloFi's key, for a double that runs in another process than FloFi (the browser suite). Without it, a new one of this run. */
+export function privyDouble(clock: () => number, authorizationKey?: string) {
+  const privateKey = authorizationKey ? createPrivateKey({ key: Buffer.from(authorizationKey, 'base64'), format: 'der', type: 'pkcs8' }) : generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey, publicKey = createPublicKey(privateKey), signerId = DOUBLE_SIGNER_ID;
   const wallets = new Map<string, DoubleWallet>(), policies = new Map<string, Json>(), quorums = new Map<string, Json>(), log: { readonly method: string; readonly path: string; readonly body: Json }[] = [];
   const control = { /** The next request gets no answer. */ down: false, /** Runs before a signature is made. */ beforeSign: null as null | (() => Promise<void>), /** Replaces the signed bytes. */ tamper: null as null | ((raw: string) => Promise<string>), signatures: 0 };
   const shape = (w: DoubleWallet) => ({ id: w.id, address: checksum(w.address), chain_type: 'ethereum', additional_signers: w.signers, owner_id: w.ownerId, policy_ids: [], created_at: 1, exported_at: null, imported_at: null });
@@ -74,7 +76,7 @@ export function privyDouble(clock: () => number) {
       const w = [...wallets.values()].find(x => x.id === rpc[1]), header = (name: string) => request.headers.get(name) ?? undefined;
       const payload = formatRequestForAuthorizationSignature({ version: 1, method: 'POST', url: `${url.origin}${path}`, body, headers: { 'privy-app-id': header('privy-app-id')!, ...header('privy-idempotency-key') ? { 'privy-idempotency-key': header('privy-idempotency-key')! } : {},
         ...header('privy-request-expiry') ? { 'privy-request-expiry': header('privy-request-expiry')! } : {} } });
-      const signed = verify('sha256', payload, pair.publicKey, Buffer.from(header('privy-authorization-signature') ?? '', 'base64')), signer = w?.signers.find(s => s.signer_id === signerId);
+      const signed = verify('sha256', payload, publicKey, Buffer.from(header('privy-authorization-signature') ?? '', 'base64')), signer = w?.signers.find(s => s.signer_id === signerId);
       if (!w || !signed || !signer) return answer(401, { error: 'no valid authorization' });
       const tx = ((body.params as Json | undefined)?.transaction ?? {}) as Json;
       // A signer with no policy of its own could sign anything: that is what Privy documents, so that is what happens here.
@@ -90,7 +92,7 @@ export function privyDouble(clock: () => number) {
   }) as typeof fetch;
   return {
     transport, signerId, wallets, policies, quorums, log, control, app: { appId: 'appflofi00000000000000001', appSecret: 'secret-for-tests-only-000000', apiUrl: 'https://api.privy.io' },
-    authorizationKey: pair.privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64'),
+    authorizationKey: privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64'),
     /** An embedded wallet of one person. */
     async createWallet(person = 'did:privy:person1'): Promise<DoubleWallet> {
       const key = await evmWallet(), { address } = key, ownerId = 'owner' + createHash('sha256').update(person).digest('hex').slice(0, 19);

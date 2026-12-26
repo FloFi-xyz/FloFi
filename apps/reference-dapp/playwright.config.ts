@@ -4,7 +4,7 @@ import { basename, dirname, join } from 'node:path';
 import { existsSync, mkdtempSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { E2E_APP_ORIGIN, E2E_APP_PORT, e2eNetworkScopeEnv } from './e2e/app-origin';
 import { returningVisitor } from './e2e/app-origin';
 import { E2E_CARD_ORIGIN } from './e2e/app-origin';
@@ -258,7 +258,13 @@ if (delegationHarness && !automationHarness) throw new Error('Delegation E2E run
 if (delegationHarness) {
   process.env.FLOFI_E2E_DELEGATION_DISPATCH_TOKEN ??= randomBytes(24).toString('base64url');
   process.env.FLOFI_E2E_DELEGATED_SIGNER_DIR ??= mkdtempSync('/tmp/flofi-delegation-e2e-');
+  // ADR-0012: automation wallets, at the MOCKED loopback Privy stand-in (127.0.0.1:8581) and on the harness's own Base. The app, its secret and FloFi's authorization key are of this run, in memory only.
+  process.env.FLOFI_E2E_PRIVY_APP_ID ??= `cme2e${randomBytes(10).toString('hex')}`;
+  process.env.FLOFI_E2E_PRIVY_APP_SECRET ??= randomBytes(24).toString('hex');
+  process.env.FLOFI_E2E_PRIVY_AUTHORIZATION_KEY ??= generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64');
 }
+const automationWalletServerEnv = delegationHarness ? { NEXT_PUBLIC_PRIVY_APP_ID: process.env.FLOFI_E2E_PRIVY_APP_ID!, PRIVY_APP_SECRET: process.env.FLOFI_E2E_PRIVY_APP_SECRET!, PRIVY_API_URL: 'http://127.0.0.1:8581', FLOFI_PRIVY_E2E: 'MOCKED_LOOPBACK_ONLY',
+  FLOFI_AUTOMATION_WALLETS: 'enabled', FLOFI_AUTOMATION_WALLET_CHAINS: 'eip155:8453', FLOFI_AUTOMATION_WALLET_SIGNER_ID: 'signerflofi0000000000001', FLOFI_AUTOMATION_WALLET_KEY: process.env.FLOFI_E2E_PRIVY_AUTHORIZATION_KEY! } : {};
 const delegationServerEnv = delegationHarness ? { FLOFI_DELEGATION: 'enabled', FLOFI_DELEGATION_HARNESS: 'MOCKED_LOOPBACK_ONLY',
   FLOFI_DELEGATION_HARNESS_URL: 'http://127.0.0.1:8560', FLOFI_PASSKEY_ORIGIN: `http://localhost:${E2E_APP_PORT}`, FLOFI_DELEGATED_SIGNER: 'local-disposable',
   FLOFI_DELEGATED_SIGNER_DIR: process.env.FLOFI_E2E_DELEGATED_SIGNER_DIR!, FLOFI_DELEGATED_EXECUTION: 'enabled',
@@ -338,7 +344,9 @@ export default defineConfig({
     ...(universalHarness ? [{ command: 'node e2e/universal-serve.ts', url: 'http://127.0.0.1:8566', reuseExistingServer: false, timeout: 30_000 }] : []),
     ...(cardHarness ? [{ command: 'node e2e/card-provider-harness.mjs --serve', url: 'http://127.0.0.1:8555/__harness/health', reuseExistingServer: false, timeout: 30_000 }] : []),
     ...(channelHarness ? [{ command: 'node e2e/telegram-bot-serve.ts', url: 'http://127.0.0.1:8559/__flofi/calls', reuseExistingServer: false, timeout: 30_000 }] : []),
-    ...(delegationHarness ? [{ command: 'node e2e/delegation-chain-serve.ts', url: 'http://127.0.0.1:8560', reuseExistingServer: false, timeout: 30_000 }] : []),
+    ...(delegationHarness ? [{ command: 'node e2e/delegation-chain-serve.ts', url: 'http://127.0.0.1:8560', reuseExistingServer: false, timeout: 30_000 },
+      { command: 'node e2e/privy-emulator.ts', url: 'http://127.0.0.1:8581/health', reuseExistingServer: false, timeout: 30_000, env: { FLOFI_PRIVY_E2E_APP_ID: process.env.FLOFI_E2E_PRIVY_APP_ID!, FLOFI_PRIVY_E2E_APP_SECRET: process.env.FLOFI_E2E_PRIVY_APP_SECRET!,
+        FLOFI_PRIVY_E2E_AUTHORIZATION_KEY: process.env.FLOFI_E2E_PRIVY_AUTHORIZATION_KEY! } }] : []),
     ...(robinhoodMainnetHarness ? [{ command: 'node e2e/robinhood-mainnet-serve.ts', url: 'http://127.0.0.1:8561', reuseExistingServer: false, timeout: 30_000 }] : []),
     ...(baseMainnetHarness ? [{ command: 'node e2e/base-mainnet-serve.ts', url: 'http://127.0.0.1:8562', reuseExistingServer: false, timeout: 30_000 }] : []),
     ...(userFundedHarness ? [{ command: 'node e2e/user-funded-chain-serve.ts', url: 'https://127.0.0.1:8567', ignoreHTTPSErrors: true, reuseExistingServer: false, timeout: 30_000 }] : []), {
@@ -382,7 +390,7 @@ export default defineConfig({
       ...(learningHarness ? { DATABASE_URL: process.env.FLOFI_E2E_DATABASE_URL!, FLOFI_LEARNING: 'enabled', FLOFI_LEARNING_SECRET: randomBytes(32).toString('hex'),
         FLOFI_LEARNING_AUTOMATIC: 'consent' } : {}),
       ...mcpServerEnv, ...swapReadEnv,
-      ...channelServerEnv, ...automationServerEnv, ...delegationServerEnv, ...workflowRunsServerEnv, ...userFundedServerEnv,
+      ...channelServerEnv, ...automationServerEnv, ...delegationServerEnv, ...automationWalletServerEnv, ...workflowRunsServerEnv, ...userFundedServerEnv,
       // BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: the single-card profile's server has no local-fork Mode A runtime (see `singleCardHarness`).
       ...(singleCardHarness ? { GRYLOO_MODE_A: 'off' }
         : { GRYLOO_MODE_A: 'fork', GRYLOO_MODE_A_PROFILE: join(runtime, 'profile.json'), GRYLOO_MODE_A_JOURNAL: join(runtime, 'journal') }) },

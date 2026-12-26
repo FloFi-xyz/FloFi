@@ -35,6 +35,8 @@
       "apps/reference-dapp/src/server/managed-signing*",
       "apps/reference-dapp/src/app/flofi-wallet-signing*",
       "apps/reference-dapp/src/workflow-runs/authorization-plan*",
+      "apps/reference-dapp/src/delegation/privy-wallet-*",
+      "apps/reference-dapp/src/delegation/automation-wallet*",
       "apps/reference-dapp/src/developer/api.pg.test.ts",
       "apps/reference-dapp/src/developer/service.ts",
       "apps/reference-dapp/src/developer/store.ts"

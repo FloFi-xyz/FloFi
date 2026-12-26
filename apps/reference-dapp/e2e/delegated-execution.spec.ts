@@ -15,17 +15,24 @@
  *   Canvas       the same for "Automate this workflow"; a multi-step workflow is pointed to the Canvas run, where the owner's wallet pays.
  *
  * Owner-confirmed automations ("Ask every time") are unchanged and certified by the automations profiles.
+ *
+ * BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-001 (ADR-0012): the one way an automation runs by itself now, end to end on the same harness. The owner's own automation wallet at the MOCKED Privy stand-in
+ * (which evaluates the policy before it signs), their limits, their passkey, a deposit, a due run with no wallet or passkey asked again, pause, and revocation confirmed by the wallet service.
  */
-import type { Page } from '@playwright/test';
-import { query } from './automation-fixtures';
-import { assertDelegationHarness, chainControl, createDelegationOwner, evmWalletRequests, expect, installDelegationEvmWallet, SIGNING_METHODS, test } from './delegation-fixtures';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import type { Locator, Page } from '@playwright/test';
+import { dispatch, query } from './automation-fixtures';
+import { assertDelegationHarness, chainControl, createDelegationOwner, delegationDispatch, DELEGATION_ORIGIN, evmWalletRequests, expect, installDelegationEvmWallet, SIGNING_METHODS, test, virtualAuthenticator } from './delegation-fixtures';
+import { answeredProductTour, signInMethod } from './app-origin';
 import { sendChatCommand, proveConnectedEvmWallet } from './fixtures';
 import { chooseWorkflowMenuItem, openBuilder } from './build-entry-navigation';
 
 /** P09: automation creation says this in one short line; the mode itself stays disabled. */
 const OWN_WALLET_PAYS = 'Your wallet confirms and pays network fees.';
 type Sends = { evm: number; solana: number };
-const RETIRED = 'Automatic execution is retired: it ran from FloFi\'s account, and FloFi never pays your network fees. Choose "Ask every time": your own wallet confirms and pays.';
+/** ADR-0012: what these surfaces trade are swaps, which cannot be automatic yet. */
+const SWAP = 'Swaps cannot be automatic yet: FloFi cannot yet prove that a limit on the recipient would hold.', RETIRED = 'it ran from FloFi\'s account';
 /** This owner's executor-funded records: none may exist (rules other than owner-confirmed, Credentials, delegated authority, executions). */
 const delegatedRows = async (owner: string) => {
   const of = (table: string) => `SELECT count(*)::int AS n FROM ${table} WHERE owner_account = $1`, account = [owner.toLowerCase()];
@@ -104,7 +111,7 @@ test.describe('BUILD-FLOFI-UNIVERSAL-WORKFLOW-002 retired executor-funded automa
     const mode = proposal.getByRole('radiogroup', { name: 'Execution', exact: true });
     await expect(mode.getByRole('radio', { name: 'Ask every time', exact: true })).toBeChecked();
     await expect(mode.getByRole('radio', { name: 'Automatic within limits', exact: true })).toBeDisabled();
-    await expect(mode).toContainText(RETIRED);
+    await expect(mode).toContainText(SWAP);
     await expect(proposal.getByRole('button', { name: 'Check credentials and limits', exact: true })).toHaveCount(0);
 
     expect(await signing()).toEqual([]);
@@ -144,3 +151,103 @@ test.describe('BUILD-FLOFI-UNIVERSAL-WORKFLOW-002 retired executor-funded automa
     expect(errors).toEqual([]);
   });
 });
+
+const PRIVY = 'http://127.0.0.1:8581', PAYEE = `0x${'c0'.repeat(20)}`, WEEK_MS = 7 * 86_400_000;
+/** The person signs in to a FloFi account at the MOCKED Privy stand-in: its browser half and the calls it makes, through the app's own origin (the suite's guard refuses any other). */
+async function withAccount(page: Page, subject: string) {
+  await answeredProductTour(page.context());
+  await page.context().route(`${DELEGATION_ORIGIN}/__privy-e2e/**`, async route => {
+    const answer = await fetch(`${PRIVY}/client/${new URL(route.request().url()).pathname.slice('/__privy-e2e/'.length)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: route.request().postData() ?? '{}' });
+    await route.fulfill({ status: answer.status, contentType: 'application/json', body: await answer.text() });
+  });
+  await page.addInitScript({ content: `window.__FLOFI_PRIVY_E2E_IDENTITY__ = ${JSON.stringify({ google: subject })};\n${await readFile(fileURLToPath(new URL('./privy-emulator-client.js', import.meta.url)), 'utf8')}` });
+}
+/** What a person sees, on a desktop and on a phone, kept with the results of a run that asks for it. */
+async function shot(page: Page, name: string, at: Locator) {
+  if (process.env.FLOFI_E2E_SHOTS !== 'enabled') return;
+  for (const [size, width, height] of [['desktop', 1440, 900], ['phone', 390, 844]] as const) { await page.setViewportSize({ width, height }); await at.scrollIntoViewIfNeeded(); await at.screenshot({ path: test.info().outputPath(`${name}-${size}.png`) }); }
+  await page.setViewportSize({ width: 1440, height: 900 });
+}
+const privyDialog = (page: Page) => page.getByRole('dialog', { name: 'Privy confirmation (MOCKED)' });
+
+test.describe('BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-001 automatic within limits, from an automation wallet (MOCKED Privy and Base)', () => {
+  test.beforeAll(() => assertDelegationHarness());
+
+  test('one authorization, then a due payment with no signature; pause holds it; revoking is confirmed by the wallet service', async ({ page }) => {
+    test.setTimeout(180_000);
+    const errors: string[] = [];
+    page.on('pageerror', e => errors.push(e.message));
+    await withAccount(page, 'e2e-automatic');
+    await virtualAuthenticator(page);
+    const { owner, signing } = await provenOwner(page);
+    await page.goto('/login');
+    await (await signInMethod(page, 'Google')).click();
+    await expect(page).not.toHaveURL(/\/login/);
+
+    // The transfer that is repeated: built on the Canvas and saved, as for any automation of a workflow.
+    await openBuilder(page);
+    await sendChatCommand(page, `send 25 USDC on Base to ${PAYEE}`);
+    await chooseWorkflowMenuItem(page, 'Save plan');
+    await page.goto('/app/automations');
+    const workspace = page.getByRole('region', { name: 'Automations', exact: true }), create = workspace.getByRole('form', { name: 'Create an automation', exact: true });
+    await workspace.getByRole('button', { name: /Recurring buy/ }).click();
+    const automatic = workspace.getByRole('radio', { name: 'Automatic within limits', exact: true });
+    await expect(automatic).toBeDisabled(); await expect(workspace).toContainText(SWAP);
+    await create.getByLabel('Name', { exact: true }).fill('Rent');
+    await create.getByLabel('Prepare', { exact: true }).selectOption('PLAN');
+    await create.getByLabel('Saved workflow', { exact: true }).selectOption({ index: 1 });
+    await expect(automatic).toBeEnabled(); await automatic.check();
+    await create.getByRole('button', { name: 'Continue', exact: true }).click();
+    await create.getByRole('button', { name: 'Continue', exact: true }).click();
+    const setup = create.locator('.automatic-setup');
+    await expect(setup).toContainText(`Send exactly 25 USDC on Base to ${PAYEE}.`);
+    // Every limit is written by the person; the screen only says what a run costs now.
+    await expect(setup.getByLabel('Budget (USDC)', { exact: true })).toHaveValue(''); await expect(setup).toContainText(/A run sets aside about 0\.0+\d{1,2} ETH now/);
+    await setup.getByLabel('Budget (USDC)', { exact: true }).fill('100');
+    await setup.getByLabel('Highest network fee per run (ETH)', { exact: true }).fill('0.01');
+    await setup.getByLabel('Last day', { exact: true }).fill(new Date(Date.now() + 200 * 86_400_000).toISOString().slice(0, 10));
+    await setup.getByRole('button', { name: 'Create FloFi Wallet', exact: true }).click();
+    await setup.getByRole('button', { name: 'Add a passkey', exact: true }).click();
+    await shot(page, 'limits', setup);
+    const walletAsked = (await signing()).length;
+    await setup.getByRole('button', { name: 'Set up and review', exact: true }).click();
+    await expect(privyDialog(page)).toContainText(`Send exactly 25 USDC on Base to ${PAYEE}.`);
+    await privyDialog(page).getByRole('button', { name: 'Approve' }).click();
+    const review = page.getByRole('region', { name: 'Authorization review', exact: true });
+    await expect(review).toContainText('100 USDC per month'); await expect(review).toContainText('up to 0.01 ETH in network fees per run'); await expect(review).toContainText(PAYEE);
+    await review.getByText('What is enforced where').click(); await expect(review).toContainText('By the wallet service (Privy)'); await expect(review).not.toContainText('on-chain delegation');
+    await shot(page, 'review', review);
+    // Nothing can run before the passkey signs these limits.
+    expect(await query(`SELECT state FROM automation_rules WHERE owner_account = $1 AND execution_mode = 'DELEGATED_WITH_LIMITS'`, [owner.address.toLowerCase()])).toEqual([{ state: 'PAUSED' }]);
+    await review.getByRole('button', { name: 'Authorize with passkey', exact: true }).click();
+    await expect(create).toContainText('Now deposit in the automation wallet.');
+    const [grant] = await query<{ wallet: string }>(`SELECT session_address AS wallet FROM credential_grants WHERE owner_account = $1 AND state = 'ACTIVE'`, [owner.address.toLowerCase()]);
+    await expect(create).toContainText('No run yet: one needs 25 USDC'); await shot(page, 'deposit', create);
+
+    // A deposit, then the hour comes: the run is paid from the automation wallet, and neither the wallet, the passkey nor Privy's window is asked for anything.
+    await chainControl('MOCK_baseFund', [grant!.wallet, '100000000', '100000000000000000']);
+    await workspace.getByRole('button', { name: 'Close', exact: true }).first().click();
+    const card = workspace.getByRole('article', { name: 'Automatic automation Rent', exact: true }), base = () => chainControl<{ usdc: string; sends: number }>('MOCK_baseBalance', [PAYEE]);
+    // Its next hour, as the scheduler keeps it, a few seconds later: both dispatches run on the suite's test clock.
+    const hour = async () => new Date(new Date((await query<{ at: string }>('SELECT next_evaluation_at AS at FROM automation_rules WHERE owner_account = $1', [owner.address.toLowerCase()]))[0]!.at).getTime() + 20_000);
+    const run = async (at: Date) => { expect((await dispatch(at)).status).toBe(200); for (let i = 0; i < 2; i++) expect((await delegationDispatch(at)).status).toBe(200); };
+    const due = await hour(); await run(due);
+    expect(await base()).toEqual({ usdc: '25000000', sends: 1 }); expect((await signing()).length).toBe(walletAsked);
+    await page.reload(); await expect(card).toContainText('75 of 100 USDC this month'); await expect(card).toContainText('75 USDC'); await expect(card).toContainText('Settled'); await expect(card).toContainText('3 runs');
+    await shot(page, 'card', card);
+
+    // Paused: the next hour starts nothing. Resumed, it would.
+    await card.getByRole('button', { name: 'Pause', exact: true }).click(); await expect(card).toContainText('Paused');
+    const later = new Date(due.getTime() + WEEK_MS); await run(later); expect(await base()).toEqual({ usdc: '25000000', sends: 1 });
+    await card.getByRole('button', { name: 'Resume', exact: true }).click(); await expect(card.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+
+    // The funds go back to the owner's wallet and to no other, signed by the person. Revoking takes FloFi's key off, and says so once the wallet service has said it.
+    await card.getByRole('button', { name: 'Return USDC', exact: true }).click(); await expect(privyDialog(page)).toContainText(owner.address.toLowerCase()); await privyDialog(page).getByRole('button', { name: 'Approve' }).click();
+    await expect.poll(async () => (await chainControl<{ usdc: string }>('MOCK_baseBalance', [owner.address.toLowerCase()])).usdc).toBe('75000000');
+    await card.getByRole('button', { name: 'Revoke authorization', exact: true }).click(); await expect(card.locator('.automation-badge')).toHaveText('Revoked');
+    expect(await query(`SELECT state FROM credential_grants WHERE owner_account = $1`, [owner.address.toLowerCase()])).toEqual([{ state: 'REVOKED' }]);
+    await run(new Date(later.getTime() + WEEK_MS)); expect((await base()).sends).toBe(2);
+    expect(errors).toEqual([]);
+  });
+});
+

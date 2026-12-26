@@ -225,7 +225,20 @@ closed codes and counts only — never an owner address, a channel address, a li
 - Never list mainnet networks for automations without the owner's explicit decision and the legal review Channels and MCP require.
 - There is no "run this automation now" endpoint and none should be added: evaluation only ever produces proposals for the owner.
 
-## 8. "Automatic within limits" (BUILD-AUTOMATION-002) — retired
+## 8. "Automatic within limits"
+
+Since BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-001 it runs from the owner's **automation wallet** ([ADR-0012](../adr/ADR-0012-automation-wallets.md); turning it
+on: [AUTOMATION-WALLETS.md](AUTOMATION-WALLETS.md)). Off by default. The owner chooses it in the same form or proposal card, writes every limit, creates the
+wallet, signs with the passkey and deposits. A due occurrence is `DELEGATED`: it goes to the worker in the transaction that creates it, never to the owner as a
+proposal, and never from one to the other. The owner is told how it ended. A rule that asks every time is never changed into this mode: it is created anew.
+
+- **Pause** stops a run that is queued, being signed or signed and not sent. **Resume** (Automations page only) needs the authorization and the wallet's permission
+  to be active still.
+- **Edit, rebind, replace** are refused (`DELEGATED_REAUTHORIZATION_REQUIRED`): another amount, payee, fee or last day is another authorization.
+- **Uncertain**: a signed run without a confirmed result holds the next ones (`PREVIOUS_EXECUTION_UNSETTLED`). Nothing is signed again for it. If the network dropped it,
+  the owner's next transaction from that wallet (a return of funds) settles it as not executed.
+
+### The first mechanism (BUILD-AUTOMATION-002) — retired
 
 **Status: retired on every deployment (`EXECUTOR_FUNDED_GAS_RETIRED`; [ADR-0008](../adr/ADR-0008-user-funded-execution.md), invariant S1,
 BUILD-FLOFI-UNIVERSAL-WORKFLOW-002).** The delegated executor sent and paid for every redemption from FloFi's own session address, and
@@ -235,7 +248,7 @@ preparing or completing a Credential, reviewing, signing or re-authorizing an au
 `EXECUTOR_FUNDED_GAS_RETIRED`, and the delegation overview reports the executor and enrollment as retired. A delegated rule cannot be
 resumed (`EXECUTOR_FUNDED_GAS_RETIRED`), rebound or replaced (`DELEGATED_REAUTHORIZATION_REQUIRED`); it can still be paused or archived.
 Reading, revoking and ending existing authority stay available, so nothing already signed is stranded. The Automations form and the
-Copilot show "Automatic within limits" as unavailable. Owner-confirmed (`CONFIRM_EACH_TIME`) automations are unaffected.
+Copilot offer "Automatic within limits" only from an automation wallet. Owner-confirmed (`CONFIRM_EACH_TIME`) automations are unaffected.
 
 What follows is the design as built, kept for the existing records it explains. `DELEGATED_WITH_LIMITS` was a second, explicit execution
 mode alongside the default `CONFIRM_EACH_TIME`. Rules of both modes live in the same `automation_rules` table and use the same scheduler
