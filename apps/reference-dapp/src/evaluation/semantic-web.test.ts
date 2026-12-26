@@ -7,18 +7,34 @@ import { expect, it } from 'vitest';
 import type { AutomationInput } from '../automations/definition';
 import { changeRule } from '../domain/automation-changes';
 import { copilotToolkitOf } from '../platform/copilot-tools';
+import { combineExtraTools } from '../server/copilot-price-tool';
 import { copilotYieldTools } from '../server/copilot-yield-tools';
 import { NO_LIMITS } from '../automations/limits';
+import { backtestFixture } from '../test-utils/backtest-fixture';
 import { yieldFixture } from '../test-utils/yield-chat-fixture';
-import { scriptedProvider } from './provider-double.test-harness';
+import { scriptedProvider, type Round, type ToolCall } from './provider-double.test-harness';
 import { automationLine } from './closed-result';
 import { closedSuite } from './suite.test-harness';
 import { openWebChat } from './web-chat.test-harness';
 import { timeZoneOf } from '../domain/automation-zone';
 import { DEVICE_ZONE, OWN_EVM } from './world';
 
-closedSuite('WEB', scenario => copilotToolkitOf('PUBLIC_MAINNET', { market: copilotYieldTools({ port: yieldFixture({ provider: scenario.world?.provider === true }), place: 'WEB', admit: async () => true }) }));
+closedSuite('WEB', scenario => copilotToolkitOf('PUBLIC_MAINNET', { market: combineExtraTools(copilotYieldTools({ port: yieldFixture({ provider: scenario.world?.provider === true }), place: 'WEB', admit: async () => true }), backtestFixture('WEB')) }));
 
+it('a proposal that is corrected starts from the backtest of the same message: its letter is known, and a new one is another letter', async () => {
+  const first: ToolCall = ['backtest_recurring_buy', { asset: 'ETH', amount: '100', spend: 'USDC', frequency: 'WEEKLY', weekday: 'MON', time: '09:00', days: 90 }], robinhood: ToolCall = ['propose_automations', { rules: [{ kind: 'RECURRING_TRADE', scenario: 'A', trade: { asset: 'ETH', network: 'robinhood' } }] }];
+  const script: Round[] = [{ calls: [first] }, { calls: [robinhood] }, { calls: [['backtest_recurring_buy', { from: 'A', spend: 'USDG' }]] }, { calls: [['propose_automations', { rules: [{ kind: 'RECURRING_TRADE', scenario: 'B', trade: { asset: 'ETH', network: 'robinhood' } }] }]] }], provider = scriptedProvider(() => script.shift() ?? { text: 'Done.' });
+  const page = await openWebChat({ provider: { id: 'ANTHROPIC', model: 'scripted', key: 'scripted', fetch: provider.fetch }, toolkit: copilotToolkitOf('PUBLIC_MAINNET', { market: backtestFixture('WEB') }) });
+  try {
+    await page.say('try 100 USDG of ETH every Monday at 9 for the last 90 days and automate it on Robinhood Chain'); expect(script).toEqual([]); expect(page.chat.messages.filter(message => message.backtests).map(message => message.backtests!.scenarios.map(({ id, spend }) => `${id} ${spend}`))).toEqual([['A USDC'], ['A USDC', 'B USDG']]);
+    expect(page.chat.automationCards.map(card => automationLine(card.input))).toEqual([expect.stringContaining('BUY ETH 100')]); expect(page.writes).toEqual([]);
+  } finally { page.close(); }
+});
+it('a scenario that takes the place of another proposal is on the clock it was tested on', async () => {
+  const script: Round[] = [{ calls: [['backtest_recurring_buy', { asset: 'ETH', amount: '100', spend: 'USDC', frequency: 'WEEKLY', weekday: 'MON', time: '09:00', days: 90, variants: [{ timezone: 'Europe/Lisbon' }] }]] }, { text: 'Side by side.' }, ...['B', 'A'].map((scenario, at): Round => ({ calls: [['propose_automations', { rules: [{ kind: 'RECURRING_TRADE', scenario, trade: { asset: 'ETH', network: 'base' } }], ...at ? { replaces: true } : {} }]] }))], provider = scriptedProvider(() => script.shift() ?? { text: 'Done.' });
+  const page = await openWebChat({ provider: { id: 'ANTHROPIC', model: 'scripted', key: 'scripted', fetch: provider.fetch }, toolkit: copilotToolkitOf('PUBLIC_MAINNET', { market: backtestFixture('WEB') }) }), zones = () => page.chat.automationCards.map(card => timeZoneOf(card.input)).slice(-1);
+  try { await page.say('100 USDC of ETH every Monday at 9 for 90 days, my time and Lisbon time'); await page.say('prepare B on Base'); expect(zones()).toEqual(['Europe/Lisbon']); await page.say('no, I prefer A'); expect(zones()).toEqual([DEVICE_ZONE]); expect(page.chat.automationCards.at(-1)!.notes?.join(' ')).toContain('From scenario A'); } finally { page.close(); }
+});
 it('a recurring deposit asked for at an hour UTC whose zone was dropped is another result: the hour is then the device\'s', async () => {
   const lines = async (more: object) => { const provider = scriptedProvider(() => ({ calls: [['propose_automations', { rules: [{ kind: 'RECURRING_DEPOSIT', schedule: { frequency: 'WEEKLY', weekday: 'FRI', time: '14:30' }, trade: { protocol: 'Aave V3', network: 'base', asset: 'USDC', amount: '100', spend: 'USDC' }, ...more }] }]] })), page = await openWebChat({ provider: { id: 'ANTHROPIC', model: 'scripted', key: 'scripted', fetch: provider.fetch } });
     try { await page.say('deposit 100 USDC into Aave on Base every Friday at 14:30 UTC'); return page.chat.automationCards.map(card => [automationLine(card.input), timeZoneOf(card.input)]); } finally { page.close(); } };
@@ -35,4 +51,13 @@ it('what the chat hands the card of a saved alert is a sum or a new price: from 
       if (changed.kind !== 'CHANGED') throw new Error(JSON.stringify(changed)); expect(automationLine(changed.input), typed).toBe(`ALERT when PRICE ETH < ${price}`); expect(page.writes).toEqual([]);
     } finally { page.close(); }
   }
+});
+it('BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: an amount nobody said is no automation of the turn that tested it: the person sees the scenario first, and then asks for it', async () => {
+  const backtest: ToolCall = ['backtest_recurring_buy', { asset: 'ETH', amount: '5000', spend: 'USDC', frequency: 'WEEKLY', weekday: 'MON', time: '09:00', days: 90 }], automation: ToolCall = ['propose_automations', { rules: [{ kind: 'RECURRING_TRADE', scenario: 'A', trade: { asset: 'ETH', network: 'base' } }] }];
+  const script: Round[] = [{ calls: [backtest] }, { calls: [automation] }, { text: 'How much should each purchase use?' }, { calls: [automation] }], provider = scriptedProvider(() => script.shift() ?? { text: 'Done.' });
+  const page = await openWebChat({ provider: { id: 'ANTHROPIC', model: 'scripted', key: 'scripted', fetch: provider.fetch }, toolkit: copilotToolkitOf('PUBLIC_MAINNET', { market: backtestFixture('WEB') }) });
+  try {
+    await page.say('buy ETH every Monday at 9 on Base with whatever did well in the past'); expect(page.chat.automationCards).toEqual([]); expect(page.chat.messages.some(message => message.text.includes('Scenario A: 5,000 USDC into ETH'))).toBe(true);
+    await page.say('yes, that one on Base'); expect(page.chat.automationCards.map(card => automationLine(card.input))).toEqual(['BUY ETH 5000 when EVERY MON 09:00 maxAmountPerExecution 5000']); expect(page.chat.automationCards[0]!.notes?.join(' ')).toContain('From scenario A of the backtest'); expect(page.writes).toEqual([]);
+  } finally { page.close(); }
 });

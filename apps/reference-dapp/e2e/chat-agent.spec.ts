@@ -11,6 +11,8 @@ import { chooseLanguage } from './app-origin';
 import { allowEdits, assertAutomationHarness, dispatch, query, setPrices } from './automation-fixtures';
 import { chooseTheme } from './build-entry-navigation';
 import { answered, call, card, contactsOf, expect, fits, lastAnswer, log, say, send, signedIn, test, type AgentCall, type ScriptedAgent } from './chat-agent-fixtures';
+import { copilotToolkitOf } from '../src/platform/copilot-tools';
+import { backtestFixture } from '../src/test-utils/backtest-fixture';
 import { readWorkflowIr } from './fixtures';
 import { installJourneyWallet, walletRequests } from './journey-fixtures';
 
@@ -400,6 +402,24 @@ test.describe('on a phone, in Portuguese', () => {
     agent.says('Feito.'); await say(page, 'obrigado'); kept(agent, ['bruno', 'souza', MARINA, BRUNO], 1);
     await unasked(page); networkGuard.assertClean();
   });
+});
+
+test('a recurring purchase is tried on past prices, changed one part at a time, and proposed exactly as it was tested', async ({ page, agent, networkGuard }) => {
+  test.setTimeout(90_000); const { wallet } = await open(page), backtest = (args: Readonly<Record<string, unknown>>) => call('backtest_recurring_buy', args), sheet = (name: string | RegExp) => log(page).getByRole('group', { name }).last();
+  agent.toolkit = copilotToolkitOf('PUBLIC_MAINNET', { market: backtestFixture('WEB', { now: Date.now }) });
+  agent.turn({ calls: [backtest({ asset: 'ETH', amount: '100', spend: 'USDC', frequency: 'WEEKLY', weekday: 'MON', time: '09:00', days: 84 })] }, { text: 'I tested it on past prices.' });
+  await say(page, 'if I had bought ETH with 100 USDC every Monday at 9 for the last 84 days, what would I have?');
+  const first = sheet('Scenario A: 100 USDC into ETH'); await expect(first).toContainText('Before costs'); await expect(first).toContainText('$1,200.00'); await expect(log(page)).toContainText('Not included: gas, protocol fees and slippage');
+  agent.turn({ calls: [backtest({ from: 'A', weekday: 'FRI', keep: 'SAME_TOTAL' })] }, { text: 'Side by side.' }); await say(page, 'compare it with Friday, same total');
+  await expect(sheet('Backtest, before costs')).toContainText('Scenario B'); await expect(log(page)).toContainText('Changed from A to B: day (Monday → Friday). The rest is the same.');
+  agent.turn({ calls: [backtest({ from: 'B', frequency: 'BIWEEKLY', keep: 'SAME_TOTAL' })] }, { text: 'Now every two weeks. You would have $9,999 by now.' }); await say(page, 'now every two weeks');
+  await expect(sheet('Backtest, before costs')).toContainText('$200.00'); await expect(log(page)).toContainText('C makes 6 purchases and not 12, so each one goes from 100 USDC to 200 USDC.'); await expect(log(page)).not.toContainText('$9,999');
+  for (const theme of ['light', 'dark'] as const) { await page.setViewportSize({ width: 1440, height: 900 }); await chooseTheme(page, theme); for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 844 }); expect(await fits(page), `${theme} at ${width}px`).toEqual([]); } }
+  await page.setViewportSize({ width: 1440, height: 900 }); expect(await rules(wallet)).toEqual([]);
+  agent.calls([call('propose_automations', { rules: [{ kind: 'RECURRING_TRADE', scenario: 'C', trade: { asset: 'ETH', network: 'base' } }] })]); await say(page, 'prepare the automation with that one on Base');
+  const proposal = card(page, PROPOSAL); await expect(proposal).toContainText('200 USDC'); await expect(proposal).toContainText('Every two weeks'); await expect(proposal).toContainText('From scenario C of the backtest, which is past.'); await expect(proposal).toContainText('Friday at 09:00'); await expect(button(proposal, 'Create automation')).toBeVisible();
+  expect(JSON.stringify((JSON.parse(agent.bodies.at(-1)!) as { request: { backtests: unknown } }).request.backtests)).toMatch(/"id":"C"/); expect(await rules(wallet)).toEqual([]);
+  await unasked(page); networkGuard.assertClean();
 });
 
 for (const language of ['EN', 'PT'] as const) test(`every card of the chat fits a desktop and a phone, light and dark (${language})`, async ({ page, agent, networkGuard }) => {

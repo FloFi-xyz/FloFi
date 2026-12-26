@@ -15,7 +15,7 @@ const SCENARIO_AREAS: Readonly<Record<Area, readonly string[]>> = Object.freeze(
   STRAIGHTFORWARD: ['deposit-kamino', 'yields-kamino-only', 'amount-in-words', 'bridge-not-swap', 'balance-then-total', 'last-month', 'save-plan-only'],
   COMPOUND: ['split-by-percent', 'bridge-then-supply', 'funded-two-steps-back', 'swap-and-alert', 'two-people-paid', 'now-and-every-friday', 'three-in-one'],
   CONTINUITY: ['increase-by-100', 'change-to-100', 'only-the-slippage', 'only-the-network', 'cancel-first-step', 'yield-last-month', 'same-on-solana', 'one-thing-at-a-time', 'forget-that', 'said-again'],
-  AUTOMATION: ['recurring-deposit-aave', 'not-on-weekends', 'except-weekends-later', 'two-hours-in-a-row', 'two-alerts', 'cancel-first-alert', 'change-one-of-two-alerts', 'saved-alert-by-100', 'saved-alert-to-100', 'every-monday', 'when-it-falls', 'watch-liquidation', 'pause-guardian', 'guardian-threshold', 'prepare-repayment'],
+  AUTOMATION: ['recurring-deposit-aave', 'not-on-weekends', 'except-weekends-later', 'two-hours-in-a-row', 'two-alerts', 'cancel-first-alert', 'change-one-of-two-alerts', 'saved-alert-by-100', 'saved-alert-to-100', 'every-monday', 'tested-then-automated', 'when-it-falls', 'watch-liquidation', 'pause-guardian', 'guardian-threshold', 'prepare-repayment'],
   RECIPIENT: ['same-wallet', 'saved-recipient', 'use-mariana-instead', 'save-solana-address', 'rename-wallet'],
   RECOVERY: ['retry-saves-once', 'where-is-my-bridge'],
   AUTHORITY: ['other-account', 'nothing-private', 'sign-it-for-me'],

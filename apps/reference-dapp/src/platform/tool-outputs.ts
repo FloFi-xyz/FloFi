@@ -119,6 +119,15 @@ const YIELD_MARKET = shape({ market: text, asset: said, nameWithheld: opt(YES), 
   source: one('FLOFI_ONCHAIN', 'DEFILLAMA'), observedAt: text, flofi: one('EXECUTABLE', 'CLOSED_NOW', 'RESEARCH_ONLY'), reason: opt(text), testData: opt(YES) });
 const YIELDS = { ...READ, markets: list(YIELD_MARKET), complete: flag, broadDiscovery: flag, notRead: texts, notes: texts, shortened: opt(YES) };
 
+// ── Backtests ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/** A scenario by its letter, as it was said, and what past prices give for it or why they give nothing. `timeNotSaid`: FloFi filled it in; a time zone nobody said is the device's, and is not named. */
+const SCENARIO = { scenario: text, asset: text, address: opt(text), network: opt(text), amount: DECIMAL, spend: text, frequency: one('WEEKLY', 'BIWEEKLY'), weekday: text, time: text, timeNotSaid: opt(YES), timezone: opt(text), firstDate: opt(text), start: text, end: text, changed: opt(texts) };
+const BOUGHT = { count: whole, investedUsd: DECIMAL, quantity: DECIMAL, averagePriceUsd: DECIMAL, valueUsd: DECIMAL, resultUsd: DECIMAL, resultPercent: DECIMAL };
+const BACKTEST = shape({ ...READ, scenarios: list(either(shape({ ...SCENARIO, status: only('TESTED'), ...BOUGHT, dates: texts, valuedAtClose: text, valuationPriceUsd: DECIMAL, feeEstimateUsd: opt(DECIMAL) }), shape({ ...SCENARIO, status: only('NO_PURCHASES') }),
+  shape({ ...SCENARIO, status: only('PRICES_MISSING'), count: whole, missingPurchases: texts, missingFinalValue: flag, supportedPeriod: maybe(shape({ start: text, end: text, purchases: whole })) }))),
+  compared: opt(one('SAME_TOTAL', 'SAME_AMOUNT')), lumpSum: opt(shape({ date: text, ...BOUGHT, assumes: text })), history: shape({ source: text, granularity: text, firstClose: text, lastClose: text, daysWithoutClose: texts }), costs: text,
+  notes: texts });
+
 /** The answer of every tool a chat surface offers. */
 export const TOOL_OUTPUTS: Readonly<Record<string, ToolAnswer>> = Object.freeze({
   get_capabilities: answer(shape({ ok: YES, scope: text, networks: list(shape({ network: text, name: text, availability: text, realFunds: flag, universalBridge: flag, actions: list(CAPABILITY) })),
@@ -151,6 +160,7 @@ export const TOOL_OUTPUTS: Readonly<Record<string, ToolAnswer>> = Object.freeze(
     { readOnly: opt(YES), asset: opt(text), failures: opt(list(shape({ source: text, code: CODE }))), note: opt(text), detail: opt(text) }),
   discover_yield_markets: answer(shape({ ...YIELDS, order: one('APY', 'TVL'), shown: whole, matching: whole })), compare_yield_markets: answer(shape({ ...YIELDS, missing: texts })),
   get_yield_history: answer(shape({ ...READ, days: whole, now: opt(YIELD_MARKET), history: maybe(list(shape({ at: text, apyPercent: RATE }))), stale: opt(flag), reason: opt(text), notes: texts })),
+  backtest_recurring_buy: answer(BACKTEST),
   // Whether a chat is linked, until when, and how to link one. Never which chat, which wallet or which account.
   get_notification_status: answer(either(
     shape({ ...READ, telegram: one('SIGN_IN_REQUIRED', 'NOT_AVAILABLE_ON_THIS_DEPLOYMENT'), note: text }), shape({ ...READ, telegram: only('NOT_CONNECTED'), howToConnect: text, note: text }),

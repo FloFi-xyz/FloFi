@@ -40,10 +40,12 @@ import type { Model } from '../evaluation/play.test-harness';
 import type { Language, Surface } from '../evaluation/scenario';
 import { SCENARIOS } from '../evaluation/scenarios';
 import { copilotToolkitOf, turnToolkit, type CopilotToolkit } from '../platform/copilot-tools';
+import { backtestFixture } from '../test-utils/backtest-fixture';
 import { yieldFixture } from '../test-utils/yield-chat-fixture';
 import { EVAL_CORPUS, type EvalCase } from './copilot-agent-eval.corpus';
 import { copilotToolkit } from './copilot-toolkit';
 import { modelPrice } from './copilot-providers';
+import { combineExtraTools } from './copilot-price-tool';
 import { copilotYieldTools } from './copilot-yield-tools';
 
 const env = process.env, text = (name: string) => env[name]?.trim() ?? '', listed = <T extends string>(name: string, known: readonly T[], otherwise: readonly T[]): readonly T[] => { const asked = text(name).split(',').map(value => value.trim()), found = known.filter(value => asked.includes(value)); return found.length ? found : otherwise; };
@@ -71,7 +73,7 @@ afterAll(async () => {
 });
 
 /** The read-only tools of a scenario: FloFi's own, over closed yield markets, so the right result is the same in every run. */
-const closedTools = (provider: boolean, place: Surface): CopilotToolkit => turnToolkit(copilotToolkitOf('PUBLIC_MAINNET', { market: copilotYieldTools({ port: yieldFixture({ provider }), place, admit: async () => true }) }))!;
+const closedTools = (provider: boolean, place: Surface): CopilotToolkit => turnToolkit(copilotToolkitOf('PUBLIC_MAINNET', { market: combineExtraTools(copilotYieldTools({ port: yieldFixture({ provider }), place, admit: async () => true }), backtestFixture(place, { now: Date.now })) }))!;
 /** The deployment's own read-only tools for a conversation; a TOOL_FAILURE case gets ports that fail the way a provider outage does. */
 function conversationTools(item: EvalCase): CopilotToolkit | null {
   const delay = (ms: number) => new Promise<void>(done => setTimeout(done, ms)), late = async (code: string) => { await delay(4_000); return { ok: false as const, code }; };

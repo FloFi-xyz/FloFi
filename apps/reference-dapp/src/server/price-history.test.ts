@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it, vi } from 'vitest';
 import { DAY_MS } from '../domain/price-series';
-import { createPriceHistory, dailyCloses } from './price-history';
+import { createPriceHistory, dailyCloses, deploymentPriceHistory } from './price-history';
 
 const TODAY = 20_000, NOON = TODAY * DAY_MS + DAY_MS / 2, env = { COINGECKO_API_KEY: 'not-a-real-key' };
 const chart = (last = TODAY, days = 5) => ({ prices: [...Array.from({ length: days }, (_, i) => [(last - days + 1 + i) * DAY_MS, 100 + i]), [last * DAY_MS + 3_600_000, 999]] });
@@ -38,4 +38,7 @@ describe('the daily closes of an asset', () => {
     expect(await limited.history.daily(ETH)).toEqual({ ok: false, code: 'HISTORY_UNAVAILABLE' }); expect(await limited.history.daily(TOKEN)).toEqual({ ok: false, code: 'HISTORY_UNAVAILABLE' });
     expect(limited.fetcher).toHaveBeenCalledTimes(1); expect(createPriceHistory({ env: {} })).toBeNull();
   });
+});
+it('are one history for a process and its environment, whoever reads it: the conditions of the automations and a backtest', () => {
+  const one = deploymentPriceHistory(env); expect(one).not.toBeNull(); expect(deploymentPriceHistory(env)).toBe(one); expect(deploymentPriceHistory({ ...env })).not.toBe(one); expect(deploymentPriceHistory({})).toBeNull();
 });

@@ -10,6 +10,8 @@ import { emptyWorkflow } from '../domain/initial-workflow';
 import { storedMessage } from '../domain/conversation-persistence';
 import { answerYieldRead, yieldReadOf } from '../domain/yield-chat';
 import { YIELD_RECALL } from '../domain/yield-chat-text';
+import { withScenarios } from '../domain/backtest-scenario';
+import { backtestRecall } from '../domain/backtest-text';
 import type { ChatMessage } from '../domain/chat-message';
 
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
@@ -99,6 +101,14 @@ describe('a conversation read back', () => {
   it('keeps what the numbers meant, reads the rates again, and shows the old card with its own time', async () => {
     const reply = await press(await opened(), 'where can I earn on USDC on Base?'), stored = [message(1, 'you', { text: 'where can I earn on USDC on Base?' }), message(2, 'ai', reply as never)];
     expect(stored[1]!.text).toContain('Dec 20, 2026, 12:00 PM UTC'); expect(JSON.stringify(stored[1]!.yields)).not.toMatch(/4\.12|apy"/i); options = { aave: { 'base:USDC': 2.5 } }; const later = await opened(); later.clear(); later.recall(stored); const again = await press(later, 'tell me about the 1st'); expect(again.text).toContain('2.5'); expect(again.text).not.toContain('4.12');
+  });
+  it('goes on from the recurring purchase that was tested: the next request holds what was tested and none of its result', async () => {
+    const { memory } = withScenarios(null, [{ asset: { coin: 'ETH' }, network: null, amount: '100', spend: 'USDC', schedule: { frequency: 'WEEKLY', weekday: 1, time: '09:00', timezone: 'Europe/Lisbon' }, start: '2026-09-21', end: '2026-12-20' }]);
+    f.agent.mockResolvedValueOnce({ ok: true, text: 'Tested.', intent: null, lifecycle: null, backtest: { text: 'The card of FloFi, $1,277.49.', memory, shown: ['A'] } }); const live = await opened(), reply = await say(live, 'what if I had bought ETH every Monday?'); expect(reply).toMatchObject({ text: 'Tested.\n\nThe card of FloFi, $1,277.49.', backtests: memory, recall: `Tested.\n${backtestRecall(['A'])}` });
+    type Sent = { readonly backtests?: unknown; readonly timezone?: unknown; readonly messages: unknown }; const request = () => f.agent.mock.calls.at(-1)![0] as Sent;
+    await say(live, 'now every two weeks'); expect(request().backtests).toEqual(memory); expect(JSON.stringify(request().messages)).toContain(backtestRecall(['A'])); expect(JSON.stringify(request())).not.toContain('1,277.49'); expect(request().timezone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    const stored = [message(1, 'you', { text: 'what if I had bought ETH every Monday?' }), storedMessage(JSON.parse(JSON.stringify({ id: 2, role: 'ai', text: reply.text, rich: true, recall: reply.recall, backtests: reply.backtests })))!], later = await opened(); later.clear(); later.recall(stored);
+    await say(later, 'now every two weeks'); expect(request().backtests).toEqual(memory); expect(JSON.stringify(request())).not.toContain('1,277.49'); later.clear(); await say(later, 'hello'); expect(request().backtests).toBeUndefined();
   });
   it('a later list of another kind is what its numbers mean', async () => {
     const reply = await press(await opened(), 'where can I earn on USDC on Base?'), report = await press(await opened(), 'How much do I have?'); const stored = [message(1, 'you', { text: 'a' }), message(2, 'ai', reply as never), message(3, 'you', { text: 'b' }), storedMessage(JSON.parse(JSON.stringify({ id: 4, role: 'ai', text: report.text, rich: true, recall: report.recall, portfolio: report.portfolio })))!];

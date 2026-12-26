@@ -29,6 +29,7 @@ import { bestHoldingSequence } from '../domain/intelligence/goal-routing';
 import { recalledText } from '../domain/portfolio-chat';
 import { mentionsOwnFunds, portfolioSubjectOf } from '../domain/portfolio-intent';
 import { applyMarketPatch, marketPatchOf } from '../domain/market-agent-context';
+import { backtestMemoryOf } from '../domain/backtest-scenario';
 import { openAutomationCard, openAutomationCards, type ChatMessage } from '../domain/chat-message';
 import { askedBeside, answerAgentAsk, automationReplaced, DRAFT_DISMISSED, askedLine, bounded, contactsNamed, failureText, keptFromModels, keptInstead, localReadFallback, noteSurfaceReply, optionChosen, requestsPrivacy, resolveWalletShare, restNotDone, proposeHoldingSequence, automationCreated, automationDismissed, automationZoned, awaitingAmount as engineAwaitingAmount, awaitingNetwork as engineAwaitingNetwork, closeSegment, contextChange, emptyConversation, finishAgentTurn, finishTurn, observeWorkflow, phraseAgentOutcome, proposalApplied, recordProposal, startTurn, asksPortfolio, asksYields, asksGuardians, guardianCardsShown, guardianChosenTurn, guardiansSaved, needsWallets, portfolioKeyOf, portfolioOnlyTurn, withBalanceAmount, withContactsNamed, withRecall,
   type NamedContact, type PendingTurn, type PortfolioReadResult, type TurnStart, type AgentTurnResult, type CopilotConversation, type CopilotEnvironment, type CopilotReply, type CopilotResultV2, type CopilotVerified, type ReplyLearning } from '../domain/copilot-conversation';
@@ -980,14 +981,14 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
         if (out.feedback && agentRequest && rounds < COPILOT_AGENT_LIMITS.maxFeedbackRounds) {
           rounds += 1;
           // Beside a corrected call the model has nothing to add to what it said already. Whether it only answers in words is known once it is whole.
-          const again = await ask({ ...agentRequest, engine: { ...out.feedback, final: rounds === COPILOT_AGENT_LIMITS.maxFeedbackRounds } }, quiet || worded);
+          const again = await ask({ ...agentRequest, ...out.next.backtests ? { backtests: out.next.backtests } : {}, engine: { ...out.feedback, final: rounds === COPILOT_AGENT_LIMITS.maxFeedbackRounds } }, quiet || worded);
           if (ended()) return dropped;
           if (!again.ok && again.code === 'COPILOT_CANCELLED') return stopped();
           // The corrected call takes this one's place, from the state this one started with.
           const next = again.ok && (again.intent !== null || again.asks?.length) ? afterCorrection(part, again, queue, ran, Boolean(surface?.keepsApart)) : null;
           if (next) {
             queue.splice(0, queue.length, ...next.flatMap(item => !worded || item.step.kind !== 'WORDS' ? [item]
-              : item.step.result.yields ? [{ ...item, step: { ...item.step, result: { ...item.step.result, text: '' } } }] : []));
+              : item.step.result.yields || item.step.result.backtest ? [{ ...item, step: { ...item.step, result: { ...item.step.result, text: '' } } }] : []));
             turnBase.current = started; continue;
           }
           out = phraseAgentOutcome(out, again);
@@ -1188,7 +1189,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       const proposals = openAutomationCards(messages).map(({ input, ruleId, key }) => ({ input, created: Boolean(ruleId), key }));
       // The language asked for in this conversation, by its own line. The page keeps the same (`state/flofi-conversation.ts`).
       const chosen = languageChosenIn(messages, interfaceLanguageRef.current ?? 'EN');
-      conversation.current = { ...conversation.current, ...chosen && chosen !== 'FOLLOW' && chosen.asked ? { languageSet: chosen.language, language: chosen.language } : {}, transcript, portfolio, yields, guardians, guardianAsk: null, guardianCards: cards.length ? cards : null, market: patch ? applyMarketPatch(null, patch) : null, ...proposals.length ? { proposals } : {},
+      conversation.current = { ...conversation.current, ...chosen && chosen !== 'FOLLOW' && chosen.asked ? { languageSet: chosen.language, language: chosen.language } : {}, transcript, portfolio, yields, backtests: backtestMemoryOf(messages.findLast(message => message.backtests !== undefined)?.backtests), guardians, guardianAsk: null, guardianCards: cards.length ? cards : null, market: patch ? applyMarketPatch(null, patch) : null, ...proposals.length ? { proposals } : {},
         automation: card ? { input: card.input, created: Boolean(card.ruleId) } : null };
     },
     // BTC-NATIVE-001: the Solana owner the balance shortcuts read (the same one the Copilot's own amount question uses).
