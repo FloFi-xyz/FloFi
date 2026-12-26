@@ -15,10 +15,13 @@ export function fixtureCloses(now = FIXTURE_NOW, { days = 92, price = (day: numb
 }
 export const historyOf = (closes: readonly DailyClose[]) => ({ daily: async (): Promise<PriceHistory> => ({ ok: true, closes, source: 'COINGECKO', mocked: true }) });
 export const backtestFixture = (place: BacktestPlace, more: Partial<CopilotBacktestDeps> = {}) => copilotBacktestTool({ history: historyOf(fixtureCloses(more.now?.() ?? FIXTURE_NOW)), admit: async () => true, place, feeCharged: () => false, now: () => FIXTURE_NOW, ...more });
-/** The test of an allocation, on the same invented closes for every asset unless said otherwise. */
-export const allocationFixture = (place: BacktestPlace, more: Partial<AllocationBacktestDeps> = {}) => allocationBacktestTool({ history: historyOf(fixtureCloses(more.now?.() ?? FIXTURE_NOW)), admit: async () => true, place, now: () => FIXTURE_NOW, ...more });
+/** One series for each asset, so two allocations are not worth the same. */
+const ownCloses = (now: number) => ({ daily: async (subject: unknown): Promise<PriceHistory> => { const { asset } = subject as { asset: string }, slope = { BTC: 220, ETH: -6, SOL: 0.4 }[asset] ?? 0, from = { BTC: 80_000, ETH: 3_600, SOL: 150 }[asset] ?? 1;
+  const first = Math.floor(now / DAY_MS) - 91; return { ok: true, closes: fixtureCloses(now, { price: day => from + slope * (day - first) + (day % 9) * from / 200 }), source: 'COINGECKO', mocked: true }; } });
+/** The test of an allocation on those closes, unless said otherwise. */
+export const allocationFixture = (place: BacktestPlace, more: Partial<AllocationBacktestDeps> = {}) => allocationBacktestTool({ history: ownCloses(more.now?.() ?? FIXTURE_NOW), admit: async () => true, place, now: () => FIXTURE_NOW, ...more });
 /** What a conversation gives the tool, kept from one call to the next. */
 export function fixtureDesk(more: Partial<BacktestDesk> = {}): BacktestDesk {
   let memory: BacktestMemory | null = null;
-  return { timezone: 'America/Sao_Paulo', memory: () => memory, keep: scenarios => { const next = withScenarios(memory, scenarios); memory = next.memory; return next; }, keepPortfolio: portfolio => { memory = { scenarios: memory?.scenarios ?? [], portfolio }; return memory; }, market: null, knows: () => false, ...more };
+  return { timezone: 'America/Sao_Paulo', memory: () => memory, keep: scenarios => { const next = withScenarios(memory, scenarios); memory = next.memory; return next; }, keepPortfolio: portfolio => { memory = { scenarios: memory?.scenarios ?? [], portfolio }; return memory; }, market: null, knows: () => false, wrote: { percent: () => true, words: () => true }, ...more };
 }

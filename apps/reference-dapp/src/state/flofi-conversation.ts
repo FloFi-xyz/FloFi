@@ -1100,7 +1100,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   /** P09: a choice pressed on a card, answered below it. It is no message of the person's, and nothing of it is written as one. */
   async function chooseGuardian(then: GuardianThen) {
     if (lock.current || copilot.busy || !copilot.chooseGuardian) return;
-    const scope = session.current, language: ConversationLanguage = copilot.language() === 'PT' ? 'PT' : 'EN', before = cardsNow.current;
+    // A link is opened before anybody said a word: it is answered in the language of the page.
+    const scope = session.current, language: ConversationLanguage = then.op === 'ALLOCATION' ? cardLanguage() : copilot.language() === 'PT' ? 'PT' : 'EN', before = cardsNow.current;
     lock.current = true; setSending(true); setGuardianCards([]);
     try {
       const reply = await copilot.chooseGuardian(then, language);
@@ -3171,7 +3172,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     },
     manage, dismissManage: () => setManage(null), buyBitcoinAwaiting,
     // P09: only the ones of the wallets and the account on this page now: another person's card is not drawn, and comes back with its owner.
-    guardianCards: guardianCards.filter(record => record.key === (copilot.whose?.() ?? '')), guardianCardChanged, chooseGuardian: (then: GuardianThen) => void chooseGuardian(then),
+    guardianCards: guardianCards.filter(record => record.key === (copilot.whose?.() ?? '')), guardianCardChanged, chooseGuardian: (then: GuardianThen) => void chooseGuardian(then), /** A link asked something of this conversation: it is shown, and the answer comes in it. */ linked: linkedAllocation !== null,
     phase, question: question?.open.kind ?? null, direct,
     // BUILD-FLOFI-CONVERSATION-HISTORY-001: which thread these messages are (its identity: the conversation's, or the workflow's), and its open
     // authoring question as it may be kept; `endFollowUps` (review CHAT-1) for a plan switch inside a conversation with its own identity.

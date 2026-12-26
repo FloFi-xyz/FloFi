@@ -4687,6 +4687,34 @@
     "app.server.copilot-backtest-tool": {
       "path": "apps/reference-dapp/src/server/copilot-backtest-tool.test.ts",
       "stage": "unit"
+    },
+    "app.automations.guardian-allocation": {
+      "path": "apps/reference-dapp/src/automations/guardian-allocation.test.ts",
+      "stage": "unit"
+    },
+    "app.automations.guardian-allocation.pg": {
+      "path": "apps/reference-dapp/src/automations/guardian-allocation.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.domain.allocation-chat": {
+      "path": "apps/reference-dapp/src/domain/allocation-chat.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.portfolio-allocation": {
+      "path": "apps/reference-dapp/src/domain/portfolio-allocation.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.portfolio-backtest": {
+      "path": "apps/reference-dapp/src/domain/portfolio-backtest.test.ts",
+      "stage": "unit"
+    },
+    "app.server.copilot-allocation-tool": {
+      "path": "apps/reference-dapp/src/server/copilot-allocation-tool.test.ts",
+      "stage": "unit"
+    },
+    "app.server.guardian-prepare-allocation": {
+      "path": "apps/reference-dapp/src/server/guardian-prepare-allocation.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -8324,7 +8352,8 @@
         "apps/reference-dapp/src/domain/backtest-scenario.ts",
         "apps/reference-dapp/src/domain/backtest-text.ts",
         "apps/reference-dapp/src/domain/backtest.ts",
-        "apps/reference-dapp/src/server/copilot-backtest-tool.ts"
+        "apps/reference-dapp/src/server/copilot-backtest-tool.ts",
+        "apps/reference-dapp/src/domain/listed-zone.ts"
       ],
       "suites": [
         "app.domain.backtest",
@@ -8341,6 +8370,53 @@
       "gaps": [
         "BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: every suite uses invented closes. The coverage of the configured provider (assets, dates, days without a close) is read by the owner with price-history.live.test.ts and their own key; no CI job calls the provider.",
         "A backtest is one daily reference price before costs. Gas, protocol fees and slippage of past days are not modelled and are said to be missing. Scripted answers do not show that a real model picks the tool or its fields."
+      ]
+    },
+    {
+      "id": "target-allocation--automations",
+      "primary": "flofi-automations",
+      "dependencies": [
+        "flofi-channels",
+        "flofi-chat",
+        "flofi-data-privacy",
+        "flofi-frontend-ux",
+        "flofi-protocol-integrations",
+        "flofi-security",
+        "flofi-swap",
+        "flofi-wallet-execution",
+        "flofi-workflow"
+      ],
+      "sharedFinancialCore": false,
+      "sources": [
+        "apps/reference-dapp/src/automations/allocation.ts",
+        "apps/reference-dapp/src/automations/guardian-allocation.ts",
+        "apps/reference-dapp/src/domain/allocation-ask.ts",
+        "apps/reference-dapp/src/domain/allocation-chat.ts",
+        "apps/reference-dapp/src/domain/allocation-link.ts",
+        "apps/reference-dapp/src/domain/portfolio-allocation.ts",
+        "apps/reference-dapp/src/domain/portfolio-backtest.ts",
+        "apps/reference-dapp/src/domain/portfolio-rebalance.ts",
+        "apps/reference-dapp/src/domain/portfolio-strategy-text.ts",
+        "apps/reference-dapp/src/domain/portfolio-target.ts",
+        "apps/reference-dapp/src/server/copilot-allocation-tool.ts"
+      ],
+      "suites": [
+        "app.domain.portfolio-allocation",
+        "app.domain.portfolio-backtest",
+        "app.domain.allocation-chat",
+        "app.server.copilot-allocation-tool",
+        "app.automations.guardian-allocation",
+        "app.automations.guardian-allocation.pg",
+        "app.server.guardian-prepare-allocation",
+        "app.automations.notify.pg",
+        "app.evaluation.semantic-web",
+        "app.evaluation.semantic-telegram",
+        "app.e2e.chat-agent"
+      ],
+      "gaps": [
+        "BUILD-FLOFI-STRATEGY-INTELLIGENCE-002: every suite uses invented balances and closes. The configured price provider is read by the owner alone (price-history.live.test.ts), and no real model picked the tools or their fields.",
+        "The plan swaps inside one wallet and one network: what is on another network is said to be left over. A route, its price and its fees are known when the workflow is simulated, never before.",
+        "No balance of a real wallet was read, and no prepared swap was simulated against a network, signed or sent."
       ]
     },
     {
@@ -9336,7 +9412,8 @@
         "apps/reference-dapp/src/i18n/pt-guardian-channel.ts",
         "apps/reference-dapp/src/i18n/pt-guardian-chat.ts",
         "apps/reference-dapp/src/i18n/pt-guardian-page.ts",
-        "apps/reference-dapp/src/i18n/pt-automation-complete.ts"
+        "apps/reference-dapp/src/i18n/pt-automation-complete.ts",
+        "apps/reference-dapp/src/i18n/pt-portfolio-strategy.ts"
       ],
       "suites": [
         "app.e2e.canvas-keyboard",
@@ -14493,7 +14570,9 @@
         "app.server.aave-rewards",
         "app.server.raydium-positions",
         "app.server.pool-volume",
-        "app.server.position-openings.pg"
+        "app.server.position-openings.pg",
+        "app.automations.guardian-allocation",
+        "app.automations.guardian-allocation.pg"
       ],
       "gaps": [
         "BUILD-FLOFI-POSITION-GUARDIAN-001: Guardians as automation rules. Unit and PostgreSQL suites script the wallet, markets and prices; no live RPC, price provider, Telegram or model is called.",
@@ -14536,7 +14615,8 @@
         "app.server.guardian-prepare-pools",
         "app.server.guardian-prepare-runs.pg",
         "app.server.guardian-prepare",
-        "app.server.position-exit-receipt"
+        "app.server.position-exit-receipt",
+        "app.server.guardian-prepare-allocation"
       ],
       "gaps": [
         "BUILD-FLOFI-POSITION-GUARDIAN-001: workflows prepared from a position read now. Every recipe composes through the real engine on scripted chains; none was simulated or executed on a live network.",

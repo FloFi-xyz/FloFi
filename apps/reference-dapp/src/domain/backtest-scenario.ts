@@ -20,7 +20,7 @@ import { exactCatalogSymbol } from './asset-catalogs.ts';
 import { listedZone, onListedZone } from './listed-zone.ts';
 import type { AgentMarketView } from './market-agent-context.ts';
 import { networkIdentity } from './network-registry.ts';
-import { portfolioMemoryOf, type PortfolioMemory } from './portfolio-target.ts';
+import { portfolioMemoryOf, type PortfolioMemory, type Wrote } from './portfolio-target.ts';
 
 /** The coins FloFi prices by name; wrapped ether is read at the price of ether, as every condition on it is. */
 export const BACKTEST_COINS = ['ETH', 'WETH', 'BTC', 'SOL'] as const;
@@ -48,7 +48,8 @@ export type BacktestMemory = { readonly scenarios: readonly KeptScenario[]; read
 export type BacktestDesk = { /** The clock of the person's device, or `OWN_CLOCK_ZONE` (`automation-zone.ts`) where this surface knows none. */ readonly timezone: string; readonly memory: () => BacktestMemory | null;
   /** Keeps the scenarios a call showed; the letters they are shown by. */ readonly keep: (scenarios: readonly Scenario[]) => { readonly memory: BacktestMemory; readonly kept: readonly KeptScenario[] };
   /** The same for the allocations of a portfolio (`portfolio-target.ts`). */ readonly keepPortfolio: (portfolio: PortfolioMemory) => BacktestMemory;
-  /** The tokens FloFi's market tools listed in this conversation. */ readonly market: AgentMarketView | null; /** Whether the person or FloFi wrote this address: a model never brings one of its own. */ readonly knows: (address: string) => boolean };
+  /** The tokens FloFi's market tools listed in this conversation. */ readonly market: AgentMarketView | null; /** Whether the person or FloFi wrote this address: a model never brings one of its own. */ readonly knows: (address: string) => boolean;
+  /** What the person themselves wrote: a percentage of an allocation is always theirs. */ readonly wrote: Wrote };
 export const BACKTEST_LIMITS = Object.freeze({ kept: 6, variants: 3, /** The longest period that is worked out; what of it has prices is another question. */ days: 731, /** The default of every form of an automation (`automation-form.ts`). */ time: '09:00', amount: '1000000000' });
 
 export { listedZone, onListedZone } from './listed-zone.ts';

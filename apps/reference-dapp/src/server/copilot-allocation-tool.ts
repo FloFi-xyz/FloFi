@@ -28,7 +28,7 @@ const text = (description: string): Schema => ({ type: 'string', description }),
 /** An allocation as a model writes it: the same in both tools and in what FloFi tells it of the conversation (`portfolioNote`). */
 const FROM = { from: whole('The number of an allocation FloFi has, with only the assets that change; alone, it as it is.'),
   assets: { type: 'array', items: { type: 'object', properties: { asset: text('Symbol: BTC, ETH, SOL, USDC, USDT, or another token with its network.'), network: one(RULE_NETWORKS, 'Only of another token.'), percent: text('"33.5". 0 takes it out of `from`.') }, required: ['asset', 'percent'] }, description: 'The percentages the user said, adding up to 100. Never fill in the rest yourself.' },
-  others: one(['PROPORTIONAL'], 'With `from`: only when they said the other assets keep their proportion.') };
+  others: one(['PROPORTIONAL'], 'With `from`: only when they said the other assets keep their proportion.'), said: text('Their exact words for a percentage they did not write in digits ("half", "the rest").') };
 export const ALLOCATION_BACKTEST_TOOL: Schema = Object.freeze({ type: 'function', name: ALLOCATION_BACKTEST_TOOL_NAME, strict: false,
   description: 'Test one to three allocations of a portfolio ("50% BTC, 30% ETH, 20% SOL") on past daily prices, held or rebalanced monthly, side by side with the same capital and period. FloFi works it out and shows the user every figure itself. What a call leaves out stays as in the last test. Read only.',
   parameters: { type: 'object', additionalProperties: false, properties: { allocations: { type: 'array', items: { type: 'object', properties: FROM }, description: `Up to ${PORTFOLIO_LIMITS.allocations}. Left out: the ones shown last.` },
@@ -56,10 +56,10 @@ export function targetAssetSaid(asset: string, network: RuleNetwork | null, desk
   return found.coin === 'WETH' ? refuse('NOT_SUPPORTED', field, 'an allocation counts WETH as ETH: send ETH, and say so to the user') : { coin: found.coin };
 }
 /** The target a call of `rebalance_portfolio` is about: the allocation it names, or the one shown last. */
-export function targetSaid(allocation: unknown, desk: Pick<BacktestDesk, 'memory' | 'market' | 'knows'>): TargetAllocation {
+export function targetSaid(allocation: unknown, desk: Pick<BacktestDesk, 'memory' | 'market' | 'knows' | 'wrote'>): TargetAllocation {
   const memory = desk.memory()?.portfolio, last = memory?.allocations.find(({ id }) => id === memory.shown.at(-1)), empty = allocation === undefined || allocation === null || typeof allocation === 'object' && !Object.values(allocation as object).some(value => value !== null && value !== '' && !(Array.isArray(value) && !value.length));
   if (empty && last) return last.target;
-  return allocationOf(allocationSaidOf(allocation ?? {}, 'allocation'), memory, (asset, network, field) => targetAssetSaid(asset, network, desk, field), 'allocation');
+  return allocationOf(allocationSaidOf(allocation ?? {}, 'allocation'), memory, (asset, network, field) => targetAssetSaid(asset, network, desk, field), desk.wrote, 'allocation');
 }
 const subjectOf = ({ coin, token }: TargetAsset): PriceSubject => coin ? { asset: coin } : { asset: 'TOKEN', token };
 
@@ -77,7 +77,7 @@ export function allocationBacktestTool({ history, admit, place, prepareCatalogs,
     let targets: readonly TargetAllocation[], test;
     try {
       const shown = memory?.allocations.filter(({ id }) => memory.shown.includes(id)).map(({ target }) => target) ?? [];
-      targets = call.allocations.length ? call.allocations.map((item, i) => allocationOf(item, memory, (asset, network, field) => targetAssetSaid(asset, network, desk, field), `allocations[${i}]`)) : shown.slice(-PORTFOLIO_LIMITS.allocations);
+      targets = call.allocations.length ? call.allocations.map((item, i) => allocationOf(item, memory, (asset, network, field) => targetAssetSaid(asset, network, desk, field), desk.wrote, `allocations[${i}]`)) : shown.slice(-PORTFOLIO_LIMITS.allocations);
       if (!targets.length) refuse('VALUE_MISSING', 'arguments.allocations', 'The user has not said which assets and percentages. Ask them; never choose an allocation yourself');
       test = portfolioTestOf(call, memory?.test, { timezone: desk.timezone, now: at });
       if (!isPast(test, at)) refuse('VALUE_INVALID', 'arguments.start', 'it starts in the future');

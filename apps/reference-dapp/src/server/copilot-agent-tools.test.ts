@@ -67,11 +67,11 @@ describe.each(SURFACES)('the tools of %s', surface => {
  * BUILD-FLOFI-AGENTIC-RAG-001 added `search_documents` (1,250 characters, about 290 tokens), only where a deployment turns its documents on; without them a request is what it was.
  * BUILD-FLOFI-STRATEGY-INTELLIGENCE-001 added one line of instructions on the web and in Telegram (290 characters) and `backtest_recurring_buy` with the automations it opens with (about 2,400, some 600 tokens): a first request
  * with nothing in progress carries only the line.
- * BUILD-FLOFI-STRATEGY-INTELLIGENCE-002 added one line of instructions (254 characters) and one of the opener on the web and in Telegram, and two tools (about 4,500 characters, some 1,100 tokens) in a set of their own: a turn that
+ * BUILD-FLOFI-STRATEGY-INTELLIGENCE-002 added one line of instructions (254 characters) and one of the opener on the web and in Telegram, and two tools (about 4,700 characters, some 1,200 tokens) in a set of their own: a turn that
  * starts lean, or with work in progress, does not carry them (440 and 1,170 characters more than before). WhatsApp, which shows no portfolio, is what it was to the byte.
  */
 const CEILING: Readonly<Record<CopilotAgentSurface, { readonly instructions: number; readonly lean: number; readonly opened: number }>> = {
-  WEB: { instructions: 23_850, lean: 54_250, opened: 86_250 }, TELEGRAM: { instructions: 22_600, lean: 46_050, opened: 78_050 }, WHATSAPP: { instructions: 19_000, lean: 20_300, opened: 45_500 } };
+  WEB: { instructions: 23_850, lean: 54_250, opened: 86_500 }, TELEGRAM: { instructions: 22_600, lean: 46_050, opened: 78_300 }, WHATSAPP: { instructions: 19_000, lean: 20_300, opened: 45_500 } };
 it('the public market reads of every surface: refused by the surface\'s own admission before any source is asked', async () => {
   const asked: number[] = [], tools = publicMarketTools({}, async cost => { asked.push(cost); return false; });
   expect(tools.definitions.map(tool => tool.name)).toEqual(['discover_tokens', 'research_token', 'compare_tokens', 'get_market_price']);

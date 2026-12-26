@@ -65,7 +65,7 @@ describe('the card that watches it', () => {
   });
   it('says every setting that would change of the Guardian they have, under the name they gave it', () => {
     const before = draft(allocationAnswer(ask('MONITOR'), given())).settings, now = draft(allocationAnswer(ask('MONITOR', { target: [{ coin: 'BTC', bps: 4_000 }, { coin: 'ETH', bps: 6_000 }], monitor: { drift: '3', frequency: 'MONTHLY', monthDay: 1 } }), given())).settings;
-    expect(guardianChanges(before, now, 'EN').map(({ label, was, now: then }) => [label, was, then])).toEqual([['Target allocation', '50% BTC, 30% ETH, 20% SOL', '40% BTC, 60% ETH'], ['When', 'Every month on day 20 at 09:00 (America/Sao_Paulo)', 'Every month on day 1 at 09:00 (America/Sao_Paulo)'], ['Condition', expect.stringContaining('5 percentage points'), expect.stringContaining('3 percentage points')]]);
+    expect(guardianChanges(before, now, 'EN').map(({ label, was, now: then }) => [label, was, then])).toEqual([['Target allocation', '50% BTC, 30% ETH, 20% SOL', '40% BTC, 60% ETH'], ['When', 'Every month on day 20 at 09:00 (America/Sao_Paulo)', 'Every month on day 1 at 09:00 (America/Sao_Paulo)'], ['Difference accepted', '5 percentage points', '3 percentage points']]);
     expect(ontoSaved(now, { ...before, name: 'Long term' }).name).toBe('Long term'); expect(ontoSaved(now, before).name).toBe(now.name);
   });
 });

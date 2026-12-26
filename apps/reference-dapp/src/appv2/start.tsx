@@ -77,6 +77,8 @@ export function ChatStart({ view }: { view: ShellView }) {
     setAttempt(null); setDraft('');
     view.setTab('Build');
   }, [answering]);
+  // BUILD-FLOFI-STRATEGY-INTELLIGENCE-002: what a link asks is answered in the conversation, which opens at once.
+  useEffect(() => { if (conversation.linked) view.setTab('Build'); }, [conversation.linked]);
   useEffect(() => { if (refused) field.current?.focus(); }, [refused]);
   useEffect(() => { fitHeight(field.current); }, [draft]);
   useEffect(() => {

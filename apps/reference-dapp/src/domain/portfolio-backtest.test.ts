@@ -8,7 +8,7 @@ import { refusalOf } from './automation-rules';
 import { backtestMemoryOf } from './backtest-scenario';
 import { closeDate } from './backtest';
 import { backtestPortfolio, portfolioCoverage, type PortfolioBacktest, type PortfolioTested } from './portfolio-backtest';
-import { allocationOf, allocationSaidOf, allocationView, boughtAt, portfolioMemoryOf, portfolioTestOf, readPortfolioCall, withAllocations, type PortfolioCall, type PortfolioMemory, type PortfolioTest } from './portfolio-target';
+import { allocationOf, allocationSaidOf, allocationView, boughtAt, portfolioMemoryOf, portfolioTestOf, readPortfolioCall, withAllocations, type PortfolioCall, type PortfolioMemory, type PortfolioTest, wroteIn } from './portfolio-target';
 import { DAY_MS, type DailyClose } from './price-series';
 
 const HALF: TargetAllocation = [{ coin: 'BTC', bps: 5_000 }, { coin: 'ETH', bps: 5_000 }], MIX: TargetAllocation = [{ coin: 'BTC', bps: 5_000 }, { coin: 'ETH', bps: 3_000 }, { coin: 'SOL', bps: 2_000 }];
@@ -71,7 +71,7 @@ describe('an allocation on past prices', () => {
 });
 
 describe('the allocations of a conversation', () => {
-  const memory = (): PortfolioMemory => withAllocations(null, [MIX]).memory, change = (value: unknown, held: PortfolioMemory | null = memory()) => refused(() => allocationOf(allocationSaidOf(value, 'allocations[0]'), held, asset => coin(asset), 'allocations[0]'));
+  const memory = (): PortfolioMemory => withAllocations(null, [MIX]).memory, change = (value: unknown, held: PortfolioMemory | null = memory()) => refused(() => allocationOf(allocationSaidOf(value, 'allocations[0]'), held, asset => coin(asset), { percent: () => true, words: () => false }, 'allocations[0]'));
   it('changes one weight and keeps the others only when that still makes 100%; the difference is asked, never placed', () => {
     expect(change({ from: 1, assets: [{ asset: 'BTC', percent: '40' }] })).toMatchObject({ code: 'ALLOCATION_NOT_100', detail: expect.stringContaining('BTC 40% + ETH 30% + SOL 20% adds up to 90%') });
     expect(change({ from: 1, assets: [{ asset: 'BTC', percent: '40' }, { asset: 'ETH', percent: '40' }] })).toEqual([{ coin: 'BTC', bps: 4_000 }, { coin: 'ETH', bps: 4_000 }, { coin: 'SOL', bps: 2_000 }]);
@@ -92,6 +92,13 @@ describe('the allocations of a conversation', () => {
     const whole = withAllocations(null, [MIX], test({ assumed: ['CAPITAL'] })).memory; expect(portfolioMemoryOf(JSON.parse(JSON.stringify(whole)))).toEqual(whole); expect(backtestMemoryOf({ scenarios: [], portfolio: whole })).toEqual({ scenarios: [], portfolio: whole }); expect(backtestMemoryOf({ scenarios: [] })).toBeNull();
     for (const wrong of [{ ...whole, allocations: [] }, { ...whole, shown: [9] }, { ...whole, allocations: [{ id: 1, target: [{ coin: 'BTC', bps: 9_000 }] }] }, { ...whole, test: { ...whole.test!, start: 'soon' } }, { ...whole, test: { ...whole.test!, capital: '1e9' } }]) { expect(portfolioMemoryOf(wrong)).toBeNull(); expect(backtestMemoryOf({ scenarios: [], portfolio: wrong })).toBeNull(); }
     expect(allocationView(whole.allocations[0]!)).toEqual({ allocation: 1, assets: [{ asset: 'BTC', percent: '50' }, { asset: 'ETH', percent: '30' }, { asset: 'SOL', percent: '20' }] });
+  });
+  it('takes no percentage the person did not write: in digits, in their own words quoted, or as it was', () => {
+    const memory = withAllocations(null, [MIX]).memory, of = (value: unknown, ...texts: string[]) => () => allocationOf(allocationSaidOf(value, 'allocation'), memory, asset => coin(asset), wroteIn(texts), 'allocation'), share = (asset: string, percent: string) => ({ asset, percent }), half = { assets: [share('BTC', '50'), share('ETH', '30'), share('SOL', '20')] };
+    expect(of(half, '50% BTC, 30,0 ETH e 20 SOL')()).toEqual(MIX); expect(refused(of(half, 'compare with a balanced one'))).toMatchObject({ code: 'VALUE_MISSING', detail: expect.stringContaining('did not write 50% for BTC') }); expect(refused(of(half, 'half BTC, 30% ETH, 20% SOL'))).toMatchObject({ code: 'VALUE_MISSING' });
+    expect(of({ ...half, said: 'HALF  btc' }, 'half BTC, 30% ETH, 20% SOL')()).toEqual(MIX); expect(refused(of({ ...half, said: 'balanced and safe' }, 'half BTC, 30% ETH, 20% SOL'))).toMatchObject({ code: 'VALUE_MISSING' });
+    // Of one there is, only what changes has to be theirs.
+    expect(of({ from: 1 }, 'the first one')()).toEqual(MIX); expect(of({ from: 1, assets: [share('BTC', '50'), share('ETH', '25.5'), share('SOL', '24,5')].map(item => ({ ...item, percent: item.percent.replace(',', '.') })) }, 'ETH a 25,5 e SOL a 24,5')()).toHaveLength(3); expect(refused(of({ from: 1, assets: [share('ETH', '25'), share('SOL', '25')] }, 'less ETH'))).toMatchObject({ code: 'VALUE_MISSING' });
   });
   it('keeps the period, the capital and the clock of the last test, and says which of them nobody named', () => {
     const call = (value: Record<string, unknown>): PortfolioCall => { const read = readPortfolioCall(value); if (!read.ok) throw new Error(read.detail); return read.call; }, at = { timezone: 'America/Sao_Paulo', now: FIXTURE_NOW };

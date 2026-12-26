@@ -235,7 +235,7 @@ export function guardianEditedPartly<T extends Parameters<typeof guardianEditedB
 // ── The person's own numbers ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const bare = (value: string): string => value.replace(/^0+(?=\d)/, '').replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
 /** The numbers a text writes in digits, each in every reading of its separators. */
-const digitsIn = (text: string): readonly string[] => (text.match(/\d+(?:[.,]\d+)*/g) ?? []).flatMap(number => [number.replace(/,/g, ''), number.replace(/\./g, '').replace(',', '.'), number.replace(',', '.')]);
+export const digitsIn = (text: string): readonly string[] => (text.match(/\d+(?:[.,]\d+)*/g) ?? []).flatMap(number => [number.replace(/,/g, ''), number.replace(/\./g, '').replace(',', '.'), number.replace(',', '.')]);
 /** Whether the person wrote this number, in any reading of its separators and in words too. */
 function wroteNumber(text: string, value: string, language: Language): boolean {
   const said = [...wordsOfKind(guardianWords(text, language).words, 'NUM').flatMap(word => word.n.value ? [word.n.value, ...word.n.readings] : word.n.readings), ...digitsIn(text)];

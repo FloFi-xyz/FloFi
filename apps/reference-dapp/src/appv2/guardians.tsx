@@ -70,7 +70,7 @@ export function observationLine({ targets }: Pick<GuardianEntry, 'targets'>, lan
 
 /** What it is and where it looks, without what its own name already says. */
 export function placeLine(entry: Pick<GuardianEntry, 'guardian' | 'rules' | 'name'>, wallets: string, language: Parameters<typeof valueLine>[1]): string {
-  const scope = entry.guardian?.scope, type = typeLabel(entry, language), named = scope?.kind === 'POSITION' && entry.name.endsWith(targetLine({ label: scope.protocol, protocol: null, network: scope.network }));
+  const scope = entry.guardian?.scope, type = typeLabel(entry, language), named = scope?.kind === 'POSITION' && entry.name.endsWith(targetLine({ label: scope.protocol, protocol: null, network: scope.network })) || scope?.kind === 'PORTFOLIO' && entry.name.endsWith(scopeLine(entry, language));
   return [...entry.name.startsWith(type) ? [] : [type], ...named ? [] : [scopeLine(entry, language)], wallets].join(' · ');
 }
 

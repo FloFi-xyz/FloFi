@@ -14,6 +14,7 @@ import { ALLOCATION_ASSETS_MAX, sameAllocation, targetAllocationOf, targetAssetK
 import { AMOUNT_SCALE, formatScaled, parseScaled } from '../automations/decimal.ts';
 import { addDays, dateKey, dateOf, localDay, localToInstant, validTime } from '../automations/schedule.ts';
 import { CALL_FIELDS, refusalOf, type CallRefusal, type RuleNetwork } from './automation-rules.ts';
+import { digitsIn } from './guardian-spec.ts';
 import { listedZone } from './listed-zone.ts';
 
 /** HOLD: bought once and kept. MONTHLY: brought back to the target once a month. */
@@ -36,15 +37,22 @@ function weightOf(raw: Raw, field: string): number {
   return bps !== null && bps <= BigInt(WHOLE_BPS) ? Number(bps) : refuse('VALUE_INVALID', `${field}.percent`, 'a percentage from 0 to 100 with at most 2 decimals, written with a point');
 }
 export type WeightSaid = { readonly asset: string; readonly network: RuleNetwork | null; readonly bps: number };
-export type AllocationSaid = { /** The allocation it starts from. */ readonly from: number | null; readonly weights: readonly WeightSaid[]; /** The person said the assets they did not name keep their proportion. */ readonly others: 'PROPORTIONAL' | null };
+export type AllocationSaid = { /** The allocation it starts from. */ readonly from: number | null; readonly weights: readonly WeightSaid[]; /** The person said the assets they did not name keep their proportion. */ readonly others: 'PROPORTIONAL' | null; /** Their exact words for what they did not write in digits. */ readonly said: string | null };
+/** What the person wrote in this conversation: a percentage in digits, or some words. A model has no percentage of its own to bring. */
+export type Wrote = { readonly percent: (bps: number) => boolean; readonly words: (text: string) => boolean };
+/** `texts`: the person's own messages. */
+export function wroteIn(texts: readonly string[]): Wrote {
+  const figures = new Set(texts.flatMap(digitsIn).flatMap(figure => parseScaled(figure, 2)?.toString() ?? [])), plain = (text: string) => text.toLowerCase().replace(/\s+/g, ' ').trim(), all = texts.map(plain);
+  return { percent: bps => figures.has(String(bps)), words: text => plain(text).length > 1 && all.some(message => message.includes(plain(text))) };
+}
 /** An allocation as a call names it, or null when it names none. */
 export function allocationSaidOf(value: unknown, field: string): AllocationSaid {
-  const raw = record(value, field, ['from', 'assets', 'others']), from = whole(raw, 'from', field, 1, 99);
+  const raw = record(value, field, ['from', 'assets', 'others', 'said']), from = whole(raw, 'from', field, 1, 99);
   const weights = list(raw, 'assets', field, ALLOCATION_ASSETS_MAX).map((item, i): WeightSaid => { const at = `${field}.assets[${i}]`, own = record(item, at, ['asset', 'network', 'percent']); return { asset: text(own, 'asset', at, 80) ?? absent(`${at}.asset`, 'which asset'), network: network(own, at), bps: weightOf(own, at) }; });
   const others = one(raw, 'others', field, ['PROPORTIONAL'] as const);
   if (from === null && !weights.length) return refuse('VALUE_MISSING', `${field}.assets`, 'The user has not said which assets and percentages. Ask them; never choose an allocation yourself');
   if (others && (from === null || !weights.length)) return refuse('ARGUMENTS_INVALID', `${field}.others`, 'only of a change: `from` and the weights that change');
-  return { from: from === null ? null : Number(from), weights, others };
+  return { from: from === null ? null : Number(from), weights, others, said: text(raw, 'said', field, 120) };
 }
 export type PortfolioCall = { readonly allocations: readonly AllocationSaid[]; readonly modes: readonly RebalanceMode[]; readonly capital: string | null; readonly days: number | null; readonly start: string | null; readonly end: string | null; readonly monthDay: number | null; readonly time: string | null; readonly timezone: string | null };
 function day(raw: Raw, key: string): string | null { const said = text(raw, key, 'arguments', 10); return said === null || dateOf(said) ? said : refuse('VALUE_INVALID', `arguments.${key}`, 'a calendar date, written YYYY-MM-DD'); }
@@ -71,12 +79,14 @@ function inProportion(parts: readonly number[], total: number): readonly number[
 }
 /**
  * The allocation a call names: a new one, one the conversation has, or one of those with some weights changed. `resolve`: the asset behind a name, by its one identity. Throws what is missing or does not add up as a
- * refusal (`refusalOf`): the difference to 100% is the person's to place.
+ * refusal (`refusalOf`): the difference to 100% is the person's to place, and so is every percentage of it (`wrote`).
  */
-export function allocationOf({ from, weights, others }: AllocationSaid, memory: PortfolioMemory | null | undefined, resolve: (asset: string, network: RuleNetwork | null, field: string) => TargetAsset, field: string): TargetAllocation {
+export function allocationOf({ from, weights, others, said: quote }: AllocationSaid, memory: PortfolioMemory | null | undefined, resolve: (asset: string, network: RuleNetwork | null, field: string) => TargetAsset, wrote: Wrote, field: string): TargetAllocation {
   const known = memory?.allocations ?? [], base = from === null ? null : known.find(item => item.id === from) ?? refuse('ALLOCATION_UNKNOWN', `${field}.from`, known.length ? `FloFi has the allocations ${known.map(item => item.id).join(', ')}. Ask the user which one` : 'no allocation was named in this conversation yet: send its assets and percentages');
   const said = weights.map(({ asset, network: on, bps }, i): TargetWeight => ({ ...resolve(asset, on, `${field}.assets[${i}].asset`), bps }));
   if (new Set(said.map(targetAssetKey)).size !== said.length) return refuse('ARGUMENTS_INVALID', `${field}.assets`, 'the same asset twice: send each once');
+  const before = new Map((base?.target ?? []).map(item => [targetAssetKey(item), item.bps])), own = said.find(item => item.bps > 0 && before.get(targetAssetKey(item)) !== item.bps && !wrote.percent(item.bps));
+  if (own && !(quote && wrote.words(quote))) return refuse('VALUE_MISSING', `${field}.assets`, `the user did not write ${percentText(own.bps)}% for ${targetSymbol(own)}. Send their exact words for it in said ("half", "the rest"), or ask them: never choose a percentage`);
   const named = new Map(said.map(item => [targetAssetKey(item), item])), kept = (base?.target ?? []).filter(item => !named.has(targetAssetKey(item))), set = said.reduce((sum, item) => sum + item.bps, 0);
   if (others && (!kept.length || set >= WHOLE_BPS)) return refuse('ARGUMENTS_INVALID', `${field}.others`, 'nothing is left for the other assets: send every weight');
   const spread = others ? inProportion(kept.map(item => item.bps), WHOLE_BPS - set) : null, rest = kept.map((item, i): TargetWeight => spread ? { ...item, bps: spread[i]! } : item);

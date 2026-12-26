@@ -43,7 +43,7 @@ import { COPILOT_BACKTEST_TOOL_NAME } from './copilot-backtest-tool.ts';
 import { ALLOCATION_BACKTEST_TOOL_NAME, ALLOCATION_INSTRUCTION, ALLOCATION_TOOL, ALLOCATION_TOOL_NAME, targetSaid } from './copilot-allocation-tool.ts';
 import { readAllocationCall } from '../domain/allocation-ask';
 import { portfolioFigures } from '../domain/portfolio-strategy-text';
-import { targetSymbol, withAllocations } from '../domain/portfolio-target';
+import { targetSymbol, withAllocations, wroteIn } from '../domain/portfolio-target';
 import { COPILOT_KNOWLEDGE_TOOL_NAME } from './copilot-knowledge-tool.ts';
 import { AUTOMATION_INSTRUCTION, automationToolCall, CHANGE_AUTOMATION_TOOL, isAutomationTool, MANAGE_AUTOMATIONS_TOOL, PROPOSE_AUTOMATIONS_TOOL } from './copilot-automation-tools';
 import { GUARDIAN_INSTRUCTION, GUARDIAN_TOOL, GUARDIAN_TOOL_NAME } from './copilot-guardian-tool';
@@ -762,7 +762,7 @@ type AskRead = { readonly ok: true; readonly ask: SurfaceAsk } | { readonly ok: 
  * A call of one of the tools FloFi answers itself, as the closed request the surface acts on, or what the model has to correct. Null for any other tool. Each
  * request is read by its own module, which the surface runs again; nothing else of what the model wrote leaves this function.
  */
-function surfaceAskCall(name: string, raw: string, surface: CopilotAgentSurface, tested: Pick<BacktestDesk, 'memory' | 'timezone' | 'market' | 'knows' | 'keepPortfolio'>): AskRead | null {
+function surfaceAskCall(name: string, raw: string, surface: CopilotAgentSurface, tested: Pick<BacktestDesk, 'memory' | 'timezone' | 'market' | 'knows' | 'keepPortfolio' | 'wrote'>): AskRead | null {
   const refused = (read: { readonly code: string; readonly field: string; readonly detail: string }): AskRead => ({ ok: false, output: { ok: false, code: read.code, field: read.field, detail: read.detail } });
   const named = isAutomationTool(name) ? withTested(raw, tested) : null;
   if (named && !named.ok) return refused(named);
@@ -1119,7 +1119,8 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
   const desk: BacktestDesk = { timezone, memory: () => backtests, keep: scenarios => { const next = withScenarios(backtests, scenarios); backtests = next.memory; return next; }, keepPortfolio: portfolio => backtests = { scenarios: backtests?.scenarios ?? [], portfolio },
     // A token found in this same turn is one FloFi listed.
     get market() { const found = marketCalls.flatMap(call => { const patch = marketContextFromTools([call], ''), view = patch && agentMarketView(applyMarketPatch(null, patch)); return view ? [...view.list, ...view.focus] : []; }); return found.length ? { list: [...found, ...market?.list ?? []], focus: market?.focus ?? [] } : market; },
-    knows: address => { const known = facts.join('\n'); return address.startsWith('0x') ? known.toLowerCase().includes(address.toLowerCase()) : known.includes(address); } };
+    knows: address => { const known = facts.join('\n'); return address.startsWith('0x') ? known.toLowerCase().includes(address.toLowerCase()) : known.includes(address); },
+    wrote: wroteIn(messages.flatMap(message => message.role === 'user' ? [message.text] : [])) };
   const stated: GroundFigure[] = messages.flatMap(message => message.role === 'user' ? percentagesIn(message.text) : []);
   const said: readonly GroundFigure[] = messages.flatMap(message => message.role === 'user' ? [] : percentagesIn(message.text));
   /** The figures of FloFi's own reviewed texts this turn read: a rule or an example, never a figure of now nor one to draw. */

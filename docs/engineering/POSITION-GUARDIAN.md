@@ -14,6 +14,7 @@ It is an automation rule, not a second engine. It never signs, submits, approves
 | Readings of loans, pools and fees | `automations/guardian-observer.ts` |
 | Readings of stablecoins, deposits and idle balances | `automations/guardian-assets.ts`, `automations/commitments.ts`, `domain/pegged-assets.ts` |
 | Raydium positions, pool volume, what opened a position, Aave rewards | `server/raydium-positions.ts`, `server/pool-volume.ts`, `server/position-openings.ts`, `server/aave-rewards.ts` |
+| Readings of a portfolio against a target | `automations/allocation.ts`, `automations/guardian-allocation.ts`, `domain/portfolio-allocation.ts` |
 | One check: state per target, alerts, recovery, next check | `automations/guardian-evaluator.ts` |
 | Save, edit, prepare, views | `automations/service.ts` |
 | Alert text and the consent of a chat | `automations/copy.ts`, `automations/notify.ts`, `automations/subscriptions.ts` |
@@ -26,7 +27,8 @@ It is an automation rule, not a second engine. It never signs, submits, approves
 A process that does not know the block finds no condition and answers `CONDITION_UNSUPPORTED`, so a deploy or a rollback evaluates nothing wrong.
 Editing in place needs migration 0048, as for every automation.
 
-**One rule per wallet.** A Guardian over several wallets is one rule in each, sharing `guardian.id`. A rule reads only its own wallet.
+**One rule per wallet.** A Guardian over several wallets is one rule in each, sharing `guardian.id`. A rule reads only its own wallet. ALLOCATION is the exception:
+one rule, in one wallet, reads every wallet of its scope as one portfolio. All of them belong to the rule's account, asked for at the save, each check and each preparation.
 
 **One state per target.** A target is a position (LENDING, LIQUIDITY, REWARDS), one deposit of a position (YIELD) or an asset (STABLECOIN, IDLE).
 Each arms, fires, cools down and recovers by itself in `trigger_state.guard`. A rule follows 10 targets (`GUARDIAN_LIMITS`), the most that fits
@@ -54,6 +56,7 @@ compares or shows.
 | YIELD | APY, without rewards, rewards, market TVL, market liquidity, extra APY of another market |
 | IDLE | balance available after the gas reserve and what open workflows need, highest APY available |
 | REWARDS | fees to collect |
+| ALLOCATION | largest difference between the share of an asset and its target, over what is available in the wallets |
 
 Rates and amounts can also be compared as a **change** from the figure of the first check. Points and percent are different units and are never
 converted into each other.
@@ -104,6 +107,9 @@ the targets that the check that ended the alert read and found clear.
 **What is gone.** Only a scan that found and read every position proves that one was closed. An amount that is missing, or a position in an Orca pool FloFi
 does not list, takes nothing away from that. More than 20 Uniswap NFTs does.
 
+**On a schedule.** ALLOCATION has a day and a time in place of an interval. A run that finds the portfolio away alerts again once the alert of an earlier
+run has ended. A check that could not read everything tries again each hour, 12 times at most, and then waits for the next run.
+
 **Next check.** The owner's interval, or sooner (never under 5 minutes) when a figure is within 10% of its threshold or a time is being counted. A
 process with no room for the read tries again in a minute, at most three times in a row.
 
@@ -123,6 +129,7 @@ returns one authoring command for a new workflow. Simulate, Review and the walle
 | CONVERT | one swap of the coin to the coin the owner named, on the same network |
 | MIGRATE | withdraw and supply, with a bridge between Aave networks |
 | SUPPLY | the available balance minus what the owner keeps |
+| ALLOCATE | the swaps of one wallet on one network, a step for each; with several, the owner picks which first |
 
 **A rebalance is two workflows.** The engine keeps a position operation alone in its workflow. Step 1 removes the liquidity and collects. Step 2 swaps
 what is needed and opens the new position from exactly what step 1's reconciled receipt delivered, never from the rest of the wallet. Step 1 is
