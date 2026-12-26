@@ -28,6 +28,7 @@ import { combineExtraTools } from './copilot-price-tool';
 import { publicMarketTools } from './copilot-public-tools';
 import { copilotNotificationTool } from './copilot-notification-tool';
 import { copilotYieldTools } from './copilot-yield-tools';
+import { knowledgeTools } from './knowledge-documents';
 import { automationOperation } from './automation-operation';
 import { historyPrincipals } from './history-principals';
 import { deploymentYieldPort } from '../mcp/yield';
@@ -45,7 +46,7 @@ export function webMarketTools() {
   // CoinGecko's simple price (the home market cards' cached read). Read only.
   // BUILD-FLOFI-RELIABILITY-FIX-001 (P04-A): the signed-in person's real Telegram link state (the Automations overview, owner-scoped). Read only.
   // BUILD-FLOFI-DEFI-INTELLIGENCE-001 (B03): yield markets over the one service every surface reads, under the same limits as the chat's own yield reads (`app/api/yields`). Read only.
-  return combineExtraTools(publicMarketTools(process.env, admit), copilotYieldTools({ port: deploymentYieldPort(process.env), place: 'WEB', admit: () => admit() }),
+  return combineExtraTools(publicMarketTools(process.env, admit), copilotYieldTools({ port: deploymentYieldPort(process.env), place: 'WEB', admit: () => admit() }), knowledgeTools(process.env, deps.host),
     copilotNotificationTool({ principals: historyPrincipals, overview: owner => automationOperation('overview', [], owner) }));
 }
 

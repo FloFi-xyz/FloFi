@@ -56,7 +56,7 @@ const constraints = async (db: Database, table: string) => Object.fromEntries((a
 
 describe('BUILD-ADMIN-V2-001: certificate for 0045 flight_followups (v28 build, PostgreSQL)', { timeout: 120_000 }, () => {
   it('pins the exact bytes, follows 0044 and points to its assessment', async () => {
-    expect(CERTIFICATE.migrations.map(m => m.version)).toEqual([29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49]);
+    expect(CERTIFICATE.migrations.map(m => m.version)).toEqual([29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50]);
     expect(CERTIFICATE.migrations[16]).toEqual({ version: 45, name: 'flight_followups', sha256: SHA_0045 });
     expect(CERTIFICATE.assessment).toBe('docs/deploy/SCHEMA-COMPATIBILITY.md#39-certificate-0046-convergence');
     expect(forwardMigrationSqlUrl(CERTIFICATE.migrations[16]!).pathname).toMatch(/\/packages\/cloud-runtime\/optional-migrations\/0045_flight_followups\.sql$/);

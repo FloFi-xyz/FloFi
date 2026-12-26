@@ -21,6 +21,8 @@ export const NEXT = Object.freeze({
   CHOOSE: 'These routes cannot be ranked on total cost. Show them with find_routes and let the user choose the provider.',
   ONE_NETWORK: 'This reads routes between two networks. For a swap on one network propose the swap as the user said it: Simulate reads its quote.',
   NOT_FOUND: 'Nothing was found for exactly that. Say so, or search again if the user gave another name.',
+  REWORD: 'The documents do not hold this in these words. Try once more in other words, or without the protocol. Then say that FloFi\'s documents do not cover it; what you add from general knowledge is no source.',
+  NO_DOCUMENTS: 'FloFi\'s documents cannot be read now. Answer what is general knowledge, say that you could not check the documentation, and name no source.',
   NO_CONTEXT: 'The page sent no such state. Say that you cannot see it, never what it may be.',
   ANSWERED: 'This same call was answered above in this turn and would say the same. Use that answer, change the arguments, or tell the user.',
   NEXT_ROUND: 'There was no room for it in this reply. Call it again in the next one if you still need it.',
@@ -31,6 +33,7 @@ type Next = keyof typeof NEXT;
 /** The first that fits says it. A code nobody listed is told to the person: nothing is tried in its place. */
 const BY_CODE: readonly (readonly [RegExp, Next])[] = Object.freeze([
   [/^TOOL_ARGUMENTS_INVALID$|_REQUEST_INVALID$|^STRATEGY_JSON_INVALID$|^CODE_INVALID$|^LENDING_COLLATERAL_ONLY_FOR_BORROW$/, 'CORRECT'],
+  [/^DOCUMENTS_NOT_FOUND$/, 'REWORD'], [/^DOCUMENTS_UNAVAILABLE$/, 'NO_DOCUMENTS'],
   [/^ALREADY_ANSWERED$/, 'ANSWERED'], [/^TOOL_BUDGET_EXHAUSTED$|_LIMITED$/, 'LIMITED'],
   [/^UNIVERSAL_ROUTES_NOT_COMPARABLE$/, 'CHOOSE'], [/^SAME_NETWORK$/, 'ONE_NETWORK'], [/^AMOUNT_INVALID$/, 'AMOUNT'],
   [/CATALOG_UNAVAILABLE$|REGISTRY_UNAVAILABLE$/, 'CATALOG'], [/^(?:NETWORK_UNKNOWN|NETWORK_NOT_IN_SCOPE|TEST_NETWORK_NOT_AVAILABLE)$|ASSET_NETWORK_UNKNOWN$/, 'NETWORK'],
@@ -44,4 +47,4 @@ const kindOf = (code: string): Next => BY_CODE.find(([codes]) => codes.test(code
 const SILENT: ReadonlySet<string> = new Set(['TOOL_NOT_ALLOWED', 'TOOL_UNKNOWN', 'TOOL_OUTPUT_WITHHELD']);
 export const nextFor = (code: string): string | null => SILENT.has(code) ? null : NEXT[kindOf(code)];
 /** Whether the same call may be made once more in the turn: only a source that did not answer may answer the next time. */
-export const mayAnswerNext = (code: string): boolean => ['AGAIN', 'DOWN', 'CATALOG'].includes(kindOf(code));
+export const mayAnswerNext = (code: string): boolean => ['AGAIN', 'DOWN', 'CATALOG', 'NO_DOCUMENTS'].includes(kindOf(code));

@@ -10,6 +10,7 @@ import { copilotToolkitOf, type CopilotExtraTools } from '../platform/copilot-to
 import { toolsOn } from '../platform/tool-catalogue';
 import { agentSurfaceTools, copilotAgentInstructions, runCopilotAgent, type CopilotAgentSurface } from './copilot-agent';
 import { copilotSupportsSection } from './copilot-capabilities';
+import { COPILOT_KNOWLEDGE_TOOL_DEFINITION } from './copilot-knowledge-tool';
 import { COPILOT_NOTIFICATION_TOOL_DEFINITION } from './copilot-notification-tool';
 import { combineExtraTools } from './copilot-price-tool';
 import { anthropicRequest } from './copilot-providers';
@@ -21,7 +22,7 @@ const SURFACES = ['WEB', 'TELEGRAM', 'WHATSAPP'] as const satisfies readonly Cop
 const set = (definitions: readonly Record<string, unknown>[]): CopilotExtraTools => ({ definitions, run: async () => ({ name: null, category: null, outcome: 'UNUSED', output: {} }) });
 /** The reads a deployment adds to a surface's toolkit: the web's as `webMarketTools` combines them; Telegram's without the state of a browser session; WhatsApp none. */
 const extra = (surface: CopilotAgentSurface) => surface === 'WHATSAPP' ? undefined
-  : combineExtraTools(publicMarketTools({}, async () => false), set(COPILOT_YIELD_TOOL_DEFINITIONS), surface === 'WEB' ? set([COPILOT_NOTIFICATION_TOOL_DEFINITION]) : null);
+  : combineExtraTools(publicMarketTools({}, async () => false), set(COPILOT_YIELD_TOOL_DEFINITIONS), set([COPILOT_KNOWLEDGE_TOOL_DEFINITION]), surface === 'WEB' ? set([COPILOT_NOTIFICATION_TOOL_DEFINITION]) : null);
 /** The first request of a turn, as the provider gets it. */
 async function first(surface: CopilotAgentSurface, options: { readonly lean: boolean; readonly toolkit?: boolean }) {
   let sent = ''; const market = extra(surface);
@@ -59,9 +60,10 @@ describe.each(SURFACES)('the tools of %s', surface => {
  * Characters of the first request of a turn (its fixed prefix: instructions, then tools), just above what BUILD-FLOFI-AGENTIC-HARNESS-002 ends with: 75,668 on the web with nothing in progress (100,733 with every capability), 91,437
  * in Telegram and 63,987 in WhatsApp. Before it, main sent 70,997 (111,052), 99,919 and 71,574. The first is larger on purpose: it holds the steps of a workflow, so a swap in free words takes one request and not two. Every turn pays
  * for it, so raise one only on purpose: a rule is said once, in the instructions, in the schema of the field it is about, or beside the data it is about.
+ * BUILD-FLOFI-AGENTIC-RAG-001 added `search_documents` (1,250 characters, about 290 tokens), only where a deployment turns its documents on; without them a request is what it was.
  */
 const CEILING: Readonly<Record<CopilotAgentSurface, { readonly instructions: number; readonly lean: number; readonly opened: number }>> = {
-  WEB: { instructions: 23_300, lean: 52_900, opened: 78_000 }, TELEGRAM: { instructions: 22_000, lean: 44_800, opened: 69_900 }, WHATSAPP: { instructions: 19_000, lean: 20_300, opened: 45_500 } };
+  WEB: { instructions: 23_300, lean: 54_150, opened: 79_250 }, TELEGRAM: { instructions: 22_000, lean: 45_950, opened: 71_050 }, WHATSAPP: { instructions: 19_000, lean: 20_300, opened: 45_500 } };
 it('the public market reads of every surface: refused by the surface\'s own admission before any source is asked', async () => {
   const asked: number[] = [], tools = publicMarketTools({}, async cost => { asked.push(cost); return false; });
   expect(tools.definitions.map(tool => tool.name)).toEqual(['discover_tokens', 'research_token', 'compare_tokens', 'get_market_price']);

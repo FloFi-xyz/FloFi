@@ -158,12 +158,14 @@ describe('BUILD-DB-COMPAT-001 schema decision rule', () => {
       { version: 46, name: 'flight_followups', sha256: 'f3546f1736f729e26caa173ff51d76b94945103bc15dc3d1d358e582d288d539' },
       { version: 47, name: 'telegram_portfolio_grants', sha256: '401854c14573dd546aac69e62774e3b6da31aa50f2945f973d39478563640ef9' },
       { version: 48, name: 'automation_edits', sha256: '623424b2ffd49a3b04010c9ed9fda64f771b2d10309dab73fcd93a5c318dd877' },
-      { version: 49, name: 'bitcoin_wallet_link_types', sha256: 'bf9a6d6c4d7caf1b16e7a62292e99dba22398cb4c64391c5f521c4bb1d96e25b' }]);
+      { version: 49, name: 'bitcoin_wallet_link_types', sha256: 'bf9a6d6c4d7caf1b16e7a62292e99dba22398cb4c64391c5f521c4bb1d96e25b' },
+      // BUILD-FLOFI-AGENTIC-RAG-001: published documentation for the assistant (certificate-0050.pg.test.ts).
+      { version: 50, name: 'knowledge', sha256: 'aa943d984117a32f300f80086455644b089c55231d3261679368b0bae904c4d3' }]);
   });
   it('classifies each FinOps-era certificate prefix and keeps the legacy refusal messages', async () => {
     const shipped = SHIPPED_MIGRATIONS.slice(0, 28);
     const certificate = CERTIFIED_FORWARD_MIGRATIONS.find(c => c.base.version === 28)!;
-    expect(certificate.migrations.map(m => m.version)).toEqual([29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49]);
+    expect(certificate.migrations.map(m => m.version)).toEqual([29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50]);
     expect(schemaCompatibilityState(shipped, shipped)).toBe('exact');
     for (const [index, migration] of certificate.migrations.entries()) {
       const ahead = [...shipped, ...certificate.migrations.slice(0, index + 1)];

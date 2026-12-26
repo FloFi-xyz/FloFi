@@ -93,7 +93,7 @@ describe('Issue #149: Channel Core route discovery gate', () => {
       const source = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8');
       // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Telegram turns pass the read-only lending comparison port (`channels/lending.ts`) through the same gate.
       // BUILD-FLOFI-DEFI-INTELLIGENCE-001: and the read-only yield tools (`channels/yields.ts`), Telegram only as well. BUILD-FLOFI-AI-ORCHESTRATION-001: with the market and price tools beside them.
-      expect(source, file).toMatch(/publicTools = (?:route === 'telegram' \? )?channelPublicTools\(env, admitted\)/);
+      expect(source, file).toMatch(/publicTools = (?:route === 'telegram' \? )?channelPublicTools\(env, admitted, async \(\) => host\)/);
       expect(source, file).toMatch(/toolkit: channelRouteToolkit\(env, (?:route === 'telegram'|channel === 'TELEGRAM') \? \{ lendingMarkets: channelLendingMarkets\(env\), \.\.\.publicTools \? \{ market: publicTools \} : \{\} \} : \{\}\)/);
       expect(source, file).not.toMatch(/channelCopilotToolkit\(/);
     }
@@ -235,11 +235,13 @@ describe('Telegram public Market Intelligence', () => {
     expect(purchase.state.approvalId).toBeNull(); expect(interpret).not.toHaveBeenCalled();
   });
   it('gives Telegram\'s agent every tool the catalogue lists there, charged to the chat\'s admission, and none of the market tools to WhatsApp', async () => {
-    const admitted = vi.fn<(conversation?: string, cost?: number) => Promise<boolean>>(async () => false), tools = channelPublicTools({}, admitted)!;
+    const admitted = vi.fn<(conversation?: string, cost?: number) => Promise<boolean>>(async () => false), nobody = async (): Promise<never> => { throw new Error('no database'); }, tools = channelPublicTools({ FLOFI_KNOWLEDGE: 'enabled' }, admitted, nobody)!;
     const names = (surface: 'TELEGRAM' | 'WHATSAPP') => [...new Set([...channelRouteToolkit({}, surface === 'TELEGRAM' ? { market: tools } : {})!.definitions, ...agentSurfaceTools(surface), ...agentToolDefinitions({ surface, workflow: true }), ...agentToolDefinitions({ surface, workflow: true, open: [] })].map(tool => String(tool.name)))];
     // `flofi_reference` and the opener are the agent's own on every surface.
     for (const surface of ['TELEGRAM', 'WHATSAPP'] as const) for (const name of toolsOn(surface).filter(name => name !== 'flofi_reference')) expect(names(surface), `${name} on ${surface}`).toContain(name);
-    for (const name of ['discover_tokens', 'research_token', 'compare_tokens', 'get_market_price', 'discover_yield_markets']) { expect(names('TELEGRAM')).toContain(name); expect(names('WHATSAPP')).not.toContain(name); }
+    // FloFi's documents are there only where the deployment turned them on.
+    expect(channelPublicTools({}, admitted, nobody)!.definitions.map(tool => tool.name)).not.toContain('search_documents'); expect((await tools.run('search_documents', '{"queries":["fee"]}', context)).output).toEqual({ ok: false, code: 'DOCUMENTS_UNAVAILABLE' });
+    for (const name of ['discover_tokens', 'research_token', 'compare_tokens', 'get_market_price', 'discover_yield_markets', 'search_documents']) { expect(names('TELEGRAM')).toContain(name); expect(names('WHATSAPP')).not.toContain(name); }
     const refused = await tools.run('discover_tokens', JSON.stringify({ mode: 'trending', network: 'base' }), context); expect(JSON.stringify(refused.output)).toMatch(/"ok":false|LIMIT/);
     for (const [conversation] of admitted.mock.calls) expect(conversation).toBeUndefined();
     // A chat's reads are charged to that chat, the tools of a turn of its model included: each by the most CoinGecko requests it can make.

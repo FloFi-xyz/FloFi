@@ -59,7 +59,7 @@ export async function handleChannelDispatch(request: Request, options: ChannelOp
   if ('code' in host) return json(503, { ok: false, code: host.code });
   const { store, platform } = channelRuntime(env, core, host, options.runtime);
   const providers = channelProviders(result.deployment, options.seams);
-  const admitted = channelMarketAdmission(env, host, store, now), publicTools = channelPublicTools(env, admitted);
+  const admitted = channelMarketAdmission(env, host, store, now), publicTools = channelPublicTools(env, admitted, async () => host);
   // BUILD-ADMIN-001: each channel's service interprets with that channel's Copilot settings scope.
   const interpreterFor = (channel: string) => options.interpreter !== undefined ? options.interpreter
     : channelInterpreter(env, { enabled: core.copilot, live: channelLiveCopilot(env, channel === 'WHATSAPP' ? 'WHATSAPP' : 'TELEGRAM', host),

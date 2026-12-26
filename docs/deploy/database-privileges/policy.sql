@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- BUILD-FLOFI-DATABASE-LEAST-PRIVILEGE-001. Transaction-local policy for the version 49 schema (BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 adds 0037
+-- BUILD-FLOFI-DATABASE-LEAST-PRIVILEGE-001. Transaction-local policy for the version 50 schema (BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 adds 0037
 -- and, in its completion, 0038: the runtime records authorized fee bases and drives fee collection on the ledger's checked transitions;
 -- BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 adds 0039, which redefines only the non-SECURITY-DEFINER snapshot predicate: no privilege changes;
 -- BTC-NATIVE-001 adds 0040, which widens only two CHECK constraints of flofi_account_recipients: no table, column or privilege changes;
@@ -18,6 +18,8 @@
 -- update time). No other role has access.)
 -- BUILD-ADMIN-V2-001 adds 0045, one table flight_followups: Admin web reads and inserts follow-up requests, the runtime and
 -- admin operations read them and bind only email_id to the outbox. No role deletes one: rows leave only through their foreign-key cascades.)
+-- BUILD-FLOFI-AGENTIC-RAG-001 adds 0050, four tables of published documentation: the runtime reads them and, on the worker, adds documents, versions and
+-- passages, updates only a document's row, the end of a version's use and the worker's claim, and deletes the oldest versions. No other role has access.
 -- Table flags are SELECT (S), INSERT (I), UPDATE (U), DELETE (D). Column grants follow separately.
 SET LOCAL search_path = pg_catalog, pg_temp;
 SELECT pg_catalog.set_config('flofi_acl.policy', (
@@ -121,6 +123,10 @@ SELECT pg_catalog.set_config('flofi_acl.policy', (
       ('flofi_bitcoin_wallet_links',                    'SID',  'S',     '',     ''),
       ('flofi_transfer_messages',                       'SI',   '',     '',     ''),
       ('journal_entries',                               'SI',   'S',    '',     ''),
+      ('knowledge_documents',                           'SIU',  '',     '',     ''),
+      ('knowledge_passages',                            'SI',   '',     '',     ''),
+      ('knowledge_passes',                              'SIU',  '',     '',     ''),
+      ('knowledge_versions',                            'SID',  '',     '',     ''),
       ('learning_automatic_settings',                   'SIU',  'SIU',  '',     ''),
       ('learning_candidate_support',                    'SID',  'SD',   '',     ''),
       ('learning_candidates',                           'SD',   'SIU',  '',     ''),
@@ -196,6 +202,7 @@ SELECT pg_catalog.set_config('flofi_acl.policy', (
       ('runtime', 'flight_invites', 'UPDATE', 'redeemed_at redeemed_by'),
       ('runtime', 'flight_list_entries', 'UPDATE', 'boarded_at'),
       ('runtime', 'flight_passes', 'UPDATE', 'public_id handle public'),
+      ('runtime', 'knowledge_versions', 'UPDATE', 'source_sha256 revision published_at superseded_at'),
       ('runtime', 'learning_candidates', 'INSERT', 'tenant_id candidate_id term target language origin first_seen_at last_seen_at'),
       ('runtime', 'learning_candidates', 'UPDATE', 'support last_seen_at'),
       ('runtime', 'automation_notifications', 'UPDATE', 'status code updated_at'),
@@ -221,9 +228,7 @@ SELECT pg_catalog.set_config('flofi_acl.policy', (
       ('runtime', 'platform_fee_ledger', 'UPDATE', 'state collection version'),
       ('runtime', 'workflows', 'UPDATE', 'last_seen_at')
     ) AS acl(role_key, table_name, privilege, columns)),
-    'ledger_sha256', jsonb_build_array('ec13998509fbc28f84e47faaeda8526a82c4c2ae672bde576e02b02d951749ad', 'aa1f4e70d68ea68ffcf55cf4f14f70aa4aaa72f9e2b1f0ecf72b6a7ece514b56',
-      'c412b23abbf50c2ce8aa1e7766adac37a9027fa6b2efe72c87f78596dc329787', '47245a242e82039252163d0d35e1a70a540cc69d97e7c63879190828d25b61f6',
-      'c7b60787d8e3eb73a22b0bf224b443e6e73b40f45ec7cb12fd79b13776e86f14', 'c87d56a518318f950959d10ba8d027ff3c4087fb3a2e507b73f732d3849ca297'),
+    'ledger_sha256', jsonb_build_array('bd44f4b403a61fe3c442f6b52695e4f7292d39f0feeedcb0c022568a605acfdb', 'bbad5fac84ae0381ee8f23adbaa0e79d64537065b3054c5dc80e7696d8046e60'),
     'purges', jsonb_build_array('purge_unstarted_execution(text,text,text)', 'purge_unsubmitted_workflow_run(text,text,text)'),
     -- PostgreSQL 18 catalog fingerprints. Role names are normalized to their keys before hashing.
     'history_guard_sha256', 'ad86c7e2322fc22248d4a79acbd52f9c3064fc88e2962552eb313e699a7be552',

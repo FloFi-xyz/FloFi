@@ -205,3 +205,16 @@ keys, sign-in methods and deleting the account are not tools.
 - **An evaluation has a budget.** A run with real models makes no request without an amount, and none that could pass it.
 
 **Not known.** How a real model behaves with any of this. See the build record.
+
+## Amendment: BUILD-FLOFI-AGENTIC-RAG-001 (2026-12-26)
+
+**Decision.** The agent researches in its own loop, with one more read-only tool over documents FloFi keeps in its own PostgreSQL.
+
+- **No second agent.** `search_documents` is a row of the catalogue whose evidence is a `DOCUMENT`. The model decides when to read, words its queries in the language of the documents, reads again and stops. No model classifies, translates, ranks or checks.
+- **A registry of sources, by license.** A page is read only when it is listed, from its publisher's repository, and only when its license lets FloFi keep and quote it. What another license holds is said in FloFi's own words, with the commit it was checked against.
+- **FloFi writes the sources.** The model marks a statement with the id of a passage. FloFi removes a mark of nothing it read, takes it from a statement whose percentage the passage lacks, drops quotation marks around words the passage does not have, and writes
+  the list with links and dates. That proves the citation. It does not prove the conclusion.
+- **A document is not authority.** It grounds no figure of now, no address and no capability, and once one was read in a turn no change of the account runs without the person. Proposal, simulation, Review and the owner's signature are as they were.
+- **PostgreSQL's own search, ranked by BM25.** Embeddings, `pgvector` and a reranker were not added: the measured result did not ask for them.
+
+**Not known.** How a provider's model uses it in the product. See the build record.
