@@ -64,7 +64,9 @@ pass. Browser and fork tests use closed replay and loopback only.
   three at most, no grandchildren. Always include flofi-workflow and the changed
   actions for shared financial core, flofi-security for authorization or identity,
   and affected channel, MCP and developer boundaries. Otherwise UI needs only
-  flofi-frontend-ux and plain text none.
+  flofi-frontend-ux and plain text none. Instruction files (AGENTS.md, CLAUDE.md,
+  docs/SCOPE_GUARD.md and nested ones) are governance, not plain text: they always
+  need every reviewer the impact report requires.
 - Reviews are read-only. Confirm a finding before fixing it, follow up only on it.
   Main owns shared files and integrates.
 
@@ -75,7 +77,7 @@ pass. Browser and fork tests use closed replay and loopback only.
   money, wallet, security, privacy and migrations.
 - Preserve dependency, license and security gates. Never delete, skip or weaken a
   test or gate to pass. Scan staged blobs with `python3 scripts/secret_scan.py --staged`.
-- Open the PR promptly with at most 15 summary lines: change, risk, skipped checks
+- Open the PR promptly with a concise summary: change, risk, skipped checks
   and gaps from `python3 scripts/agent_guard.py review --base origin/main`. AI advice
   and local tests cannot certify.
 - Follow the [CI lifecycle](docs/engineering/CI.md#pipeline-lifecycle).
