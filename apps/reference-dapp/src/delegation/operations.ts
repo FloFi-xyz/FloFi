@@ -13,7 +13,7 @@ import type { AutomationHost } from '../automations/runtime.ts';
 import type { Owner } from '../automations/store.ts';
 import { typedId } from '../platform/ids.ts';
 import { EXECUTOR_FUNDED_GAS_RETIRED, type DelegationConfig } from './config.ts';
-import { delegationRuntime, signerAdmin, signerProvider, transportFor, type DelegationSeams } from './runtime.ts';
+import { delegationRuntime, signerAdmin, signerProvider, transportFor, walletAdapterOf, type DelegationSeams } from './runtime.ts';
 import { createDelegationService, type DelegationService } from './service.ts';
 import { DELEGATION_EXECUTE_RUN_KIND } from './run-source.ts';
 import type { WorkflowRunStore } from '../workflow-runs/pg-store.ts';
@@ -21,13 +21,14 @@ import { DELEGATED_AUTHORIZATION_SECONDS } from '../workflow-runs/state-machine.
 
 export const DELEGATION_OPERATIONS = Object.freeze(['workflowRunWalletReview', 'workflowRunWalletSign', 'workflowRunWalletRevoke', 'overview', 'passkeyOptions', 'passkeyRegister', 'passkeyRevoke', 'credentialPrepare', 'credentialComplete',
   'credentialRevoke', 'credentialRevocationComplete', 'credentialReverify', 'automationPreview', 'automationCreate', 'authorizationReview', 'authorizationSign',
-  'authorizationRevoke', 'authorizationReauthorize', 'executionDetail', 'executionResume'] as const);
+  'authorizationRevoke', 'authorizationReauthorize', 'executionDetail', 'executionResume',
+  'automationWalletPreview', 'automationWalletPrepare', 'automationWalletComplete', 'automationWalletCreate', 'automationWalletRevoke', 'automationWalletFunds', 'automationWalletReturnPrepare', 'automationWalletReturnSubmit'] as const);
 export type DelegationOperation = (typeof DELEGATION_OPERATIONS)[number];
 export const isDelegationOperation = (value: unknown): value is DelegationOperation => typeof value === 'string' && (DELEGATION_OPERATIONS as readonly string[]).includes(value);
 /** Registering a passkey binds an authorization key to the owner: it needs a wallet sign-in that is at most this old (checked by the BFF). */
 export const FRESH_SESSION_OPERATIONS: ReadonlySet<DelegationOperation> = new Set(['passkeyOptions', 'passkeyRegister']);
 export const FRESH_SESSION_MS = 15 * 60_000;
-export const IDEMPOTENT_DELEGATION_OPERATIONS: ReadonlySet<DelegationOperation> = new Set(['automationCreate']);
+export const IDEMPOTENT_DELEGATION_OPERATIONS: ReadonlySet<DelegationOperation> = new Set(['automationCreate', 'automationWalletCreate']);
 
 export function ownerDelegationService(config: DelegationConfig, automationConfig: AutomationConfig, host: AutomationHost,
   log: (event: string, fields: Readonly<Record<string, string | number | boolean | null>>) => void, now: () => Date, seams: DelegationSeams = {}): DelegationService {
@@ -35,7 +36,7 @@ export function ownerDelegationService(config: DelegationConfig, automationConfi
   const rt = delegationRuntime(config, host, { ...seams, now });
   const provider = signerProvider(config, seams);
   return createDelegationService({ config, db: host.db, store: rt.store, automations: createPgAutomationStore(host.db, host.tenantId),
-    signer: provider ? signerAdmin(provider) : null, transport: (chain, purpose) => transportFor(config, chain, purpose, seams), now, newId: typedId, log });
+    signer: provider ? signerAdmin(provider) : null, transport: (chain, purpose) => transportFor(config, chain, purpose, seams), walletAdapter: walletAdapterOf(config, seams), now, newId: typedId, log });
 }
 
 const invalid = (): never => { throw new Error('DELEGATION_INPUT_INVALID'); };
@@ -69,7 +70,9 @@ export const EXECUTOR_FUNDED_OPERATIONS: ReadonlySet<DelegationOperation> = new 
 export async function runDelegationOperation(service: DelegationService, owner: Owner, proven: readonly Owner[], method: DelegationOperation, args: readonly unknown[],
   runs?: WorkflowRunStore): Promise<unknown> {
   const arity = (n: number) => { if (args.length !== n) invalid(); };
-  if (EXECUTOR_FUNDED_OPERATIONS.has(method)) throw new Error(EXECUTOR_FUNDED_GAS_RETIRED);
+  // ADR-0012: an automation wallet's limits are reviewed and signed the way every authorization is; which kind it is comes from what is stored, never from the caller.
+  const signsWallet = (method === 'authorizationReview' || method === 'authorizationSign') && typeof args[0] === 'string' && await service.fromAutomationWallet(owner, args[0]);
+  if (EXECUTOR_FUNDED_OPERATIONS.has(method) && !signsWallet) throw new Error(EXECUTOR_FUNDED_GAS_RETIRED);
   switch (method) {
     case 'workflowRunWalletReview': {
       arity(1);
@@ -116,6 +119,14 @@ export async function runDelegationOperation(service: DelegationService, owner: 
     case 'authorizationRevoke': arity(1); return service.authorizationRevoke(owner, id(args[0], 'dau'));
     case 'authorizationReauthorize': arity(1); return service.authorizationReauthorize(owner, id(args[0], 'dau'));
     case 'executionDetail': arity(1); return service.executionDetail(owner, id(args[0], 'dex'));
+    case 'automationWalletPreview': arity(1); return service.wallets.preview(owner, args[0]);
+    case 'automationWalletPrepare': arity(1); return service.wallets.prepare(owner, args[0]);
+    case 'automationWalletComplete': arity(2); return service.wallets.complete(owner, id(args[0], 'grt'), args[1]);
+    case 'automationWalletCreate': arity(1); return service.wallets.create(owner, args[0]);
+    case 'automationWalletRevoke': arity(1); return service.wallets.revoke(owner, id(args[0], 'dau'));
+    case 'automationWalletFunds': arity(1); return service.wallets.funds(owner, id(args[0], 'grt'));
+    case 'automationWalletReturnPrepare': arity(2); return service.wallets.returnPrepare(owner, id(args[0], 'grt'), args[1]);
+    case 'automationWalletReturnSubmit': arity(2); return service.wallets.returnSubmit(owner, id(args[0], 'grt'), args[1]);
     case 'executionResume': arity(1); return service.executionResume(owner, id(args[0], 'dex'));
   }
 }

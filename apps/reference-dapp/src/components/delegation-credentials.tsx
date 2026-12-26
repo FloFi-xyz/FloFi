@@ -14,6 +14,8 @@ import type { WorkflowOwner } from '../domain/saved-workflow';
 import { useLocale } from '../i18n/locale';
 import { createPasskey, passkeysSupported, sendRevocation, signSolanaWith } from './delegation-browser';
 import { DELEGATION_ERROR_TEXT } from './delegated-automations';
+import { releaseAutomationWallet } from './automatic-setup';
+import { automaticText } from '../domain/automatic-mode';
 import { useBuild009Wallet } from '../state/build009-wallet-store';
 import { useJupiter } from '../state/jupiter-store';
 import { WalletProof, sameWallet, useWalletProof } from './wallet-proof';
@@ -80,7 +82,7 @@ const overviewProblem = (t: ReturnType<typeof useLocale>['t'], code: string, ret
   {code === 'WALLET_SESSION_REQUIRED' && prove}
   <button type="button" className="workspace-action" onClick={retry}>{t('Try again')}</button></div>;
 function useRunner(refresh: () => Promise<void>) {
-  const { t } = useLocale();
+  const { t, language } = useLocale();
   const [busy, setBusy] = useState(false), [notice, setNotice] = useState(''), [error, setError] = useState<string | null>(null);
   // A ref lock, not only the rendered `busy`: two clicks in the same frame never start two registrations or revocations.
   const lock = useRef(false);
@@ -91,7 +93,7 @@ function useRunner(refresh: () => Promise<void>) {
     catch (cause) { setError(codeOf(cause)); return false; } finally { lock.current = false; setBusy(false); }
   }, [refresh]);
   const messages: ReactNode = <>{notice && <p className="workspace-notice" role="status">{t(notice)}</p>}
-    {error && <p className="error-banner" role="alert">{ERROR_TEXT[error] ? t(ERROR_TEXT[error]) : t('FloFi could not complete this ({0}).', error)}</p>}</>;
+    {error && <p className="error-banner" role="alert">{ERROR_TEXT[error] ? t(ERROR_TEXT[error]) : automaticText(error, language === 'PT' ? 'PT' : 'EN') ?? t('FloFi could not complete this ({0}).', error)}</p>}</>;
   return { busy, run, messages };
 }
 
@@ -154,6 +156,8 @@ function GrantCard({ g, owner, busy, run }: { g: GrantView; owner: WorkflowOwner
   const { t } = useLocale(), evm = useBuild009Wallet(), solana = useJupiter();
   async function finishRevocation() {
     await run(async () => {
+      // ADR-0012: the permission of an automation wallet is a key on it, which its owner takes off in their FloFi account.
+      if (g.scope.kind === 'AUTOMATION_WALLET') return releaseAutomationWallet(owner, g);
       const payload = g.revocation as Record<string, unknown> | null;
       if (!payload) return { ok: false, code: 'CREDENTIAL_REVOCATION_NOT_REQUESTED' };
       if (g.walletNamespace === 'eip155') {
@@ -167,7 +171,7 @@ function GrantCard({ g, owner, busy, run }: { g: GrantView; owner: WorkflowOwner
     }, 'Revocation submitted by your wallet and checked on-chain.');
   }
   return <li className="automation-card delegation-grant" aria-label={t('Credential {0} on {1}', short(g.walletAddress), g.network)} data-state={g.state}>
-    <header className="automation-card-head"><div><h3>{g.network} · {short(g.walletAddress)}</h3><p>{t(g.mechanism === 'EVM_ERC7710_METAMASK_V1_3' ? 'MetaMask delegation (ERC-7710)' : 'SPL token delegation')}</p></div>
+    <header className="automation-card-head"><div><h3>{g.network} · {short(g.walletAddress)}</h3><p>{t(g.mechanism === 'EVM_ERC7710_METAMASK_V1_3' ? 'MetaMask delegation (ERC-7710)' : g.scope.kind === 'AUTOMATION_WALLET' ? 'Automation wallet' : 'SPL token delegation')}</p></div>
       <span className="automation-badge" data-state={g.state}>{t(STATE[g.state] ?? g.state)}</span></header>
     {g.scope.kind === 'EVM' && g.scope.aave && <p>{t('Aave V3 for this wallet only: supply {0}; variable-rate borrow {1} (on-chain ceiling per call: {2})',
       g.scope.aave.supply.map(x => `${x.asset} ≤ ${x.perCallCap}`).join(', ') || '—', g.scope.aave.borrow.map(x => `${x.asset} ≤ ${x.perCallCap}`).join(', ') || '—',
@@ -176,13 +180,14 @@ function GrantCard({ g, owner, busy, run }: { g: GrantView; owner: WorkflowOwner
       String(g.scope.maxCalls), String(g.callsUsed))
       : g.scope.kind === 'EVM_WORKFLOW' ? t('Workflow authorization: exactly {0} calls of one workflow run (steps {1}), each usable once; nothing else', String(g.scope.calls),
         g.scope.steps.map(x => String(x + 1)).join(', '))
+      : g.scope.kind === 'AUTOMATION_WALLET' ? t(g.scope.action === 'DEPOSIT' ? 'Deposit exactly {0} {1} in Aave V3, credited to {2}' : 'Send exactly {0} {1} to {2}', g.scope.amount, g.scope.symbol, g.scope.recipient)
       : t('Spend up to {0} from this wallet’s token account; recipient and program are checked by FloFi, not on-chain', g.scope.tokens.map(x => `${x.amount} ${x.symbol}`).join(', '))}</p>
     <p className="muted">{t('Expires {0}', new Date(g.expiresAt).toLocaleDateString())}{g.verifiedAt ? ` · ${t('verified {0}', new Date(g.verifiedAt).toLocaleString())}` : ''}</p>
     <div className="automation-row-actions">
       {(g.state === 'ACTIVE' || g.state === 'UNCERTAIN') && <button type="button" className="workspace-action" disabled={busy} onClick={() => void run(() => credentialReverify(owner, g.grantId), 'Verified on-chain.')}>{t('Verify again')}</button>}
       {['ACTIVE', 'UNCERTAIN', 'EXPIRED'].includes(g.state) && <button type="button" className="workspace-action workspace-action-danger" disabled={busy} onClick={() => void run(() => credentialRevoke(owner, g.grantId),
-        'FloFi stopped using this Credential. Now confirm the on-chain revocation in your wallet.')}>{t('Revoke credential')}</button>}
-      {g.state === 'REVOCATION_REQUESTED' && <button type="button" className="workspace-action primary-action" disabled={busy} onClick={() => void finishRevocation()}>{t('Revoke on-chain with your wallet')}</button>}
+        g.scope.kind === 'AUTOMATION_WALLET' ? 'FloFi stopped using this wallet. Now take its permission off.' : 'FloFi stopped using this Credential. Now confirm the on-chain revocation in your wallet.')}>{t('Revoke credential')}</button>}
+      {g.state === 'REVOCATION_REQUESTED' && <button type="button" className="workspace-action primary-action" disabled={busy} onClick={() => void finishRevocation()}>{t(g.scope.kind === 'AUTOMATION_WALLET' ? 'Finish revoking' : 'Revoke on-chain with your wallet')}</button>}
     </div>
   </li>;
 }

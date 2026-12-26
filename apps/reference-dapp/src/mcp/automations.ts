@@ -114,7 +114,8 @@ export function automationTypes(language: Language) {
     conditionExpressions: CONDITION_EXPRESSIONS[language], guardians: { ...GUARDIANS[language], types: GUARDIAN_TYPES.map(type => ({ type, label: guardianTypeText(type, language) })) },
     kinds: AUTOMATION_KINDS.map(kind => ({ kind, label: translate(language, kind === 'SCHEDULED_DCA' ? 'Recurring buy or deposit' : KIND_LABEL[kind]), description: translate(language, KIND_DESCRIPTION[kind]) })),
     executionMode: { mode: EXECUTION_MODE, label: translate(language, 'Ask me before every execution'), description: automationFaq('AUTHORIZATION', language) },
-    delegatedExecution: { available: false as const, reason: 'EXECUTOR_FUNDED_GAS_RETIRED' as const, description: automationFaq('DELEGATION_STATUS', language) },
+    // ADR-0012: an assistant can explain it. Granting, resuming and revoking it is done by the owner, in FloFi.
+    delegatedExecution: { available: false as const, reason: 'AUTHORIZED_IN_FLOFI_ONLY' as const, description: automationFaq('DELEGATION_STATUS', language) },
     faq: AUTOMATION_FAQ_TOPICS.map(topic => ({ topic, answer: automationFaq(topic, language) })),
     // The Automations page, as FloFi's platform guide names it (a relative path on FloFi's own website).
     management: AUTOMATION_MANAGEMENT[language], link: platformAnswer('AUTOMATIONS', language, 'MCP').link,

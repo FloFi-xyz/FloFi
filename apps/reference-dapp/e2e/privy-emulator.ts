@@ -10,10 +10,13 @@
  * sign-in, embedded wallet creation and private-key import (one generated wallet per ecosystem and one imported EVM key, like Privy), and
  * signing with DISPOSABLE in-memory keys (secp256k1, Ed25519) that exist only in this process for this run, so FloFi verifies real signatures.
  * Export shows nothing (no secret is ever produced). `/__e2e/*`: test controls and counters.
+ * ADR-0012 (automation wallets): `/v1/wallets`, `/v1/policies` and `/v1/key_quorums` are answered by the policy-evaluating double of the unit suites (`src/delegation/automation-wallet.test-harness.ts`),
+ * so FloFi's key signs here only what the policy its owner holds allows. `/client/automation/*`: what the person does with such a wallet in their own browser.
  */
 import { createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { base58Decode, base58Encode, erc7710 } from '@defi-workflow-engine/reference-compiler';
+import { base58Decode, base58Encode, eip712, erc7710 } from '@defi-workflow-engine/reference-compiler';
+import { privyDouble, signAs, signDigestAs, type DoubleWallet } from '../src/delegation/automation-wallet.test-harness.ts';
 import { secp256k1 } from '../../../packages/reference-reconciler/node_modules/@noble/curves/secp256k1.js';
 import { keccak_256 } from '../../../packages/reference-reconciler/node_modules/@noble/hashes/sha3.js';
 
@@ -21,6 +24,8 @@ export const PRIVY_E2E_PORT = 8581, PRIVY_E2E_EMAIL_CODE = '135790';
 const appId = process.env.FLOFI_PRIVY_E2E_APP_ID ?? '', appSecret = process.env.FLOFI_PRIVY_E2E_APP_SECRET ?? '';
 if (!/^[A-Za-z0-9]{10,64}$/.test(appId) || appSecret.length < 16) throw new Error('PRIVY_EMULATOR_CONFIG_INVALID');
 
+/** Automation wallets, by Privy user. FloFi's authorization key is this run's (playwright.config.ts); without it nothing FloFi asks to sign is signed. */
+const automation = privyDouble(() => Math.floor(Date.now() / 1000), process.env.FLOFI_PRIVY_E2E_AUTHORIZATION_KEY || undefined), automated = new Map<string, DoubleWallet[]>();
 type Json = Record<string, unknown>;
 type Wallet = { readonly ecosystem: 'evm' | 'solana'; readonly address: string; readonly imported: boolean; readonly id: string; readonly evm?: Uint8Array; readonly solana?: KeyObject };
 type User = { readonly id: string; readonly linked: Json[]; readonly wallets: Wallet[] };
@@ -47,8 +52,9 @@ const linkedWallet = (wallet: Wallet): Json => ({ type: 'wallet', id: wallet.id,
   chain_id: wallet.ecosystem === 'evm' ? 'eip155:1' : 'solana:mainnet', wallet_client: 'privy', wallet_client_type: 'privy', connector_type: 'embedded', imported: wallet.imported,
   delegated: false, wallet_index: 0, recovery_method: 'privy', user_can_sign: true, verified_at: now(), first_verified_at: now(), latest_verified_at: now(),
   ...wallet.ecosystem === 'solana' ? { public_key: wallet.address } : {} });
-const apiUser = (user: User) => ({ id: user.id, created_at: 1, has_accepted_terms: false, is_guest: false, mfa_methods: [], linked_accounts: [...user.linked, ...user.wallets.map(linkedWallet)] });
-const clientUser = (user: User) => ({ id: user.id, embedded: user.wallets.map(wallet => ({ ecosystem: wallet.ecosystem, address: wallet.address, imported: wallet.imported })) });
+const apiUser = (user: User) => ({ id: user.id, created_at: 1, has_accepted_terms: false, is_guest: false, mfa_methods: [], linked_accounts: [...user.linked, ...user.wallets.map(linkedWallet),
+  ...(automated.get(user.id) ?? []).map((w, i) => ({ ...linkedWallet({ ecosystem: 'evm', address: w.address, imported: false, id: w.id }), wallet_index: i + 1, delegated: w.signers.length > 0 }))] });
+const clientUser = (user: User) => ({ id: user.id, embedded: user.wallets.map(wallet => ({ ecosystem: wallet.ecosystem, address: wallet.address, imported: wallet.imported })), automationWallets: (automated.get(user.id) ?? []).map(w => w.address) });
 /** The user that already holds this verified identity, else a new one (as Privy finds or creates a user at login). */
 function loginUser(match: (account: Json) => boolean, account: Json): User {
   const existing = [...users.values()].find(user => user.linked.some(match));
@@ -122,6 +128,8 @@ function link(user: User, account: Json, match: (entry: Json) => boolean) {
 const walletOf = (user: User, address: unknown) => user.wallets.find(wallet => wallet.address === address || wallet.address === String(address).toLowerCase())
   ?? fail('Wallet not found for this user');
 
+const automationOf = (input: Json): DoubleWallet => (automated.get(holder(input).id) ?? []).find(w => w.address === String(input.address).toLowerCase()) ?? fail('Wallet not found for this user');
+
 const client: Readonly<Record<string, (input: Json) => unknown>> = {
   link(input) {
     const user = holder(input);
@@ -187,6 +195,21 @@ const client: Readonly<Record<string, (input: Json) => unknown>> = {
     user.wallets.push(wallet); stats.imports++;
     return { address: wallet.address };
   },
+  async 'automation/create'(input) {
+    const user = holder(input);
+    if (!user.wallets.some(wallet => wallet.ecosystem === 'evm' && !wallet.imported)) fail('A wallet with HD index 0 must be created first');
+    const wallet = await automation.createWallet(user.id);
+    automated.set(user.id, [...automated.get(user.id) ?? [], wallet]); stats.creations++;
+    return { address: wallet.address };
+  },
+  async 'automation/sign-typed-data'(input) { stats.signatures++; return { signature: await signDigestAs(automationOf(input).key, eip712.hashTypedData(input.typedData as eip712.TypedData)) }; },
+  async 'automation/sign-transaction'(input) {
+    const tx = input.tx as Json, int = (key: string) => BigInt(String(tx[key]));
+    stats.signatures++;
+    return { signature: await signAs(automationOf(input).key, { chainId: BigInt(Number(tx.chainId)), nonce: int('nonce'), maxPriorityFeePerGas: int('maxPriorityFeePerGas'), maxFeePerGas: int('maxFeePerGas'), gasLimit: int('gas'), to: String(tx.to), value: int('value'), data: String(tx.data) }) };
+  },
+  'automation/add-signer'(input) { if (input.signerId !== automation.signerId || !automation.policies.has(String(input.policyId))) fail('Unknown signer or policy'); automation.addSigner(automationOf(input).address, String(input.policyId)); return { done: true }; },
+  'automation/remove-signers'(input) { automation.removeSigners(automationOf(input).address); return { done: true }; },
   'wallets/export'(input) { walletOf(holder(input), input.address); stats.exports++; return { done: true }; },
   'sign/evm'(input) { stats.signatures++; return { signature: signEvmTransaction(walletOf(holder(input), input.address), input.tx as Json) }; },
   'sign/evm-message'(input) { stats.signatures++; return { signature: personalSign(walletOf(holder(input), input.address), String(input.message)) }; },
@@ -225,10 +248,16 @@ createServer(async (request, response) => {
       }
       return reply(response, 404, { error: 'Not found' });
     }
+    if (/^\/v1\/(?:wallets|policies|key_quorums)(?:\/|$)/.test(url.pathname)) {
+      if (request.headers.authorization !== `Basic ${Buffer.from(`${appId}:${appSecret}`).toString('base64')}` || request.headers['privy-app-id'] !== appId) return reply(response, 401, { error: 'Invalid app credentials' });
+      const sent = JSON.stringify(await body(request)), headers = Object.fromEntries(Object.entries(request.headers).flatMap(([key, value]) => typeof value === 'string' && !['host', 'content-length', 'connection', 'transfer-encoding'].includes(key) ? [[key, value]] : []));
+      const answered = await automation.transport(url, { method: request.method!, headers, ...request.method === 'GET' ? {} : { body: sent } });
+      return reply(response, answered.status, await answered.json());
+    }
     if (request.method === 'POST' && url.pathname.startsWith('/client/')) {
       const handler = client[url.pathname.slice('/client/'.length)];
       if (!handler) return reply(response, 404, { error: 'Not found' });
-      return reply(response, 200, handler(await body(request)));
+      return reply(response, 200, await handler(await body(request)));
     }
     if (url.pathname === '/__e2e/stats') return reply(response, 200, stats);
     if (request.method === 'POST' && url.pathname === '/__e2e/users') {

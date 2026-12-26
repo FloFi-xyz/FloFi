@@ -196,10 +196,10 @@ describe('get_platform_help: FloFi\'s platform guide, as MCP may present it', ()
 });
 
 describe('list_automation_types: what automations are, never a way to create one', () => {
-  it('lists the three kinds, confirm-each-time execution, retired delegation and the FAQ, in FloFi\'s own words (EN/PT)', async () => {
+  it('lists the three kinds, confirm-each-time execution, automatic mode as the owner\'s own to grant in FloFi, and the FAQ, in FloFi\'s own words (EN/PT)', async () => {
     const c = client();
     const en = await c.callTool('list_automation_types', {}), pt = await c.callTool('list_automation_types', { language: 'PT' });
-    expect(en.output).toMatchObject({ ok: true, language: 'EN', executionMode: { mode: 'CONFIRM_EACH_TIME' }, delegatedExecution: { available: false, reason: 'EXECUTOR_FUNDED_GAS_RETIRED' },
+    expect(en.output).toMatchObject({ ok: true, language: 'EN', executionMode: { mode: 'CONFIRM_EACH_TIME' }, delegatedExecution: { available: false, reason: 'AUTHORIZED_IN_FLOFI_ONLY' },
       link: { path: '/app/automations' }, authority: expect.stringMatching(/^NONE/) });
     expect((en.output.kinds as { kind: string }[]).map(k => k.kind)).toEqual([...AUTOMATION_KINDS]);
     expect((en.output.kinds as { label: string; description: string }[])[0]).toEqual({ kind: 'SCHEDULED_DCA', label: 'Recurring buy or deposit',

@@ -9,6 +9,7 @@
  * change produces a new revision that must be signed again; `wideningOf` names every way a revision grants more than its predecessor.
  */
 import { ENFORCEMENT, type Mechanism } from './capabilities.ts';
+import { AUTOMATION_WALLET, encodeCall } from './automation-wallet.ts';
 import { canonicalJson, domainDigest } from './canonical.ts';
 import type { StepBinding } from './authority.ts';
 import { assetKey, type WorkflowRequirement } from './steps.ts';
@@ -28,7 +29,8 @@ export type DelegatedAuthorizationManifest = {
   readonly protocols: readonly { readonly chain: string; readonly adapterId: string; readonly targets: readonly string[] }[];
   readonly assets: readonly ManifestAsset[]; readonly recipients: readonly string[];
   readonly limits: { readonly maxExecutionsPerPeriod: { readonly count: number; readonly period: Period } | null; readonly cooldownSeconds: number;
-    readonly maxSlippageBps: number; readonly quoteMaxAgeSeconds: number; readonly minHealthFactor: string | null };
+    readonly maxSlippageBps: number; readonly quoteMaxAgeSeconds: number; readonly minHealthFactor: string | null;
+    /** ADR-0012: the highest network fee of one execution, in wei. Only, and always, where an automation wallet pays it. */ readonly maxNetworkFee?: string };
   readonly credentials: readonly ManifestCredential[];
   readonly enforcement: Readonly<Record<string, readonly string[]>>;
 };
@@ -38,7 +40,7 @@ export const manifestHash = (m: DelegatedAuthorizationManifest): string => domai
 export type LimitsInput = {
   readonly assets: readonly { readonly asset: string; readonly maxPerExecution: string; readonly budgets: readonly { readonly period: Period; readonly amount: string }[] }[];
   readonly maxExecutionsPerPeriod: { readonly count: number; readonly period: Period } | null;
-  readonly cooldownSeconds: number; readonly maxSlippageBps: number;
+  readonly cooldownSeconds: number; readonly maxSlippageBps: number; readonly maxNetworkFee?: string;
 };
 export type ManifestInput = { readonly owner: string; readonly authorizationId: string; readonly revision: number; readonly now: Date; readonly validFrom: Date;
   readonly expiresAt: Date; readonly timezone: string; readonly engineVersion: string; readonly requirement: WorkflowRequirement;
@@ -54,6 +56,9 @@ export function executionSpend(requirement: WorkflowRequirement): ReadonlyMap<st
   for (const step of requirement.steps) for (const input of step.inputs) spend.set(assetKey(input), (spend.get(assetKey(input)) ?? 0n) + input.amount);
   return spend;
 }
+
+/** Who ends up with what a step moves: the wallet that signs, or where an automation wallet sends (its own address keeps nothing). */
+export const recipientOf = (b: Pick<StepBinding, 'chain' | 'walletAddress' | 'need'>): string => `${b.chain}:${b.need.kind === 'AUTOMATION_WALLET_CALLS' ? b.need.recipient : b.walletAddress}`;
 
 export function buildManifest(input: ManifestInput): DelegatedAuthorizationManifest {
   const r = input.requirement, spend = executionSpend(r);
@@ -74,12 +79,15 @@ export function buildManifest(input: ManifestInput): DelegatedAuthorizationManif
     // BUILD-FLOFI-SINGLE-AUTH-WORKFLOW-UX-001: an Aave step touches its Pool, and a Supply also its asset (the exact approval).
     else if (b.need.kind === 'EVM_AAVE_V3_SUPPLY') { entry.targets.add(b.need.pool); entry.targets.add(b.need.asset); }
     else if (b.need.kind === 'EVM_AAVE_V3_BORROW') entry.targets.add(b.need.pool);
+    else if (b.need.kind === 'AUTOMATION_WALLET_CALLS') for (const call of b.need.calls) entry.targets.add(encodeCall(call).to);
     else { entry.targets.add(b.need.mint); for (const program of b.need.programs) entry.targets.add(program); }
   }
   const mechanisms = [...new Set(input.bindings.map(b => b.mechanism))].sort();
   const enforcement: Record<string, string[]> = {};
   for (const m of mechanisms) {
     for (const rule of ENFORCEMENT[m].onChain) (enforcement[rule] ??= []).push(`SMART_ACCOUNT_MODULE_OR_GUARD:${m}`);
+    for (const rule of ENFORCEMENT[m].provider ?? []) (enforcement[rule] ??= []).push(`WALLET_PROVIDER_POLICY:${m}`);
+    for (const rule of ENFORCEMENT[m].balance ?? []) (enforcement[rule] ??= []).push('WALLET_BALANCE');
     for (const rule of ENFORCEMENT[m].application) (enforcement[rule] ??= []).push('APPLICATION_GATEWAY');
   }
   for (const rule of Object.keys(enforcement)) enforcement[rule] = [...new Set(enforcement[rule])].sort();
@@ -89,11 +97,11 @@ export function buildManifest(input: ManifestInput): DelegatedAuthorizationManif
     workflow: { mode: 'EXACT', workflowHash: r.workflowHash, engineVersion: input.engineVersion, stepCount: r.steps.length },
     chains: [...r.chains].sort(), actions: [...r.actionTypes].sort(),
     protocols: [...protocols.values()].map(p => ({ chain: p.chain, adapterId: p.adapterId, targets: [...p.targets].sort() })).sort((a, b) => a.chain < b.chain ? -1 : a.chain > b.chain ? 1 : 0),
-    assets, recipients: [...new Set(input.bindings.map(b => `${b.chain}:${b.walletAddress}`))].sort(),
+    assets, recipients: [...new Set(input.bindings.map(recipientOf))].sort(),
     limits: { maxExecutionsPerPeriod: input.limits.maxExecutionsPerPeriod, cooldownSeconds: input.limits.cooldownSeconds,
       maxSlippageBps: input.limits.maxSlippageBps, quoteMaxAgeSeconds: QUOTE_MAX_AGE_SECONDS,
       // A workflow that borrows carries FloFi's Borrow health-factor floor (2.0, BORROW_MINIMUM_HEALTH_FACTOR) into its authorization.
-      minHealthFactor: r.steps.some(s => s.action === 'borrow') ? '2' : null },
+      minHealthFactor: r.steps.some(s => s.action === 'borrow') ? '2' : null, ...input.limits.maxNetworkFee === undefined ? {} : { maxNetworkFee: input.limits.maxNetworkFee } },
     credentials: input.bindings.map(b => ({ stepIndex: b.stepIndex, credentialId: b.credentialId, grantId: b.grantId, chain: b.chain, mechanism: b.mechanism,
       walletAddress: b.walletAddress, grantCommitment: b.grantCommitment })),
     enforcement,
@@ -112,6 +120,7 @@ export function manifestProblem(m: DelegatedAuthorizationManifest, requirement: 
   if (!Number.isInteger(m.limits.maxSlippageBps) || m.limits.maxSlippageBps < 0 || m.limits.maxSlippageBps > 1_000) return 'MANIFEST_SLIPPAGE_INVALID';
   if (requirement.steps.some(s => s.slippageBps !== null && s.slippageBps > m.limits.maxSlippageBps)) return 'MANIFEST_SLIPPAGE_BELOW_WORKFLOW';
   if (!Number.isInteger(m.limits.cooldownSeconds) || m.limits.cooldownSeconds < 0 || m.limits.cooldownSeconds > 31 * 86_400) return 'MANIFEST_COOLDOWN_INVALID';
+  if (m.credentials.some(c => c.mechanism === AUTOMATION_WALLET) && !/^[1-9][0-9]{0,30}$/.test(m.limits.maxNetworkFee ?? '')) return 'MANIFEST_NETWORK_FEE_REQUIRED';
   const count = m.limits.maxExecutionsPerPeriod;
   if (count && (!Number.isInteger(count.count) || count.count < 1 || count.count > 1_000 || !PERIODS.includes(count.period))) return 'MANIFEST_COUNT_INVALID';
   for (const [key, amount] of spend) {
@@ -152,6 +161,7 @@ export function wideningOf(previous: DelegatedAuthorizationManifest, next: Deleg
   if (pc && (!nc || nc.period !== pc.period || nc.count > pc.count)) out.add('EXECUTION_COUNT_INCREASED');
   if (next.limits.cooldownSeconds < previous.limits.cooldownSeconds) out.add('COOLDOWN_DECREASED');
   if (next.limits.maxSlippageBps > previous.limits.maxSlippageBps) out.add('SLIPPAGE_INCREASED');
+  if (BigInt(next.limits.maxNetworkFee ?? 0) > BigInt(previous.limits.maxNetworkFee ?? 0)) out.add('NETWORK_FEE_INCREASED');
   if (Date.parse(next.expiresAt) > Date.parse(previous.expiresAt)) out.add('EXPIRY_EXTENDED');
   if (Date.parse(next.validFrom) < Date.parse(previous.validFrom)) out.add('VALIDITY_EXTENDED');
   return [...out].sort();

@@ -31,18 +31,23 @@ import type { GrantRecord } from './pg-store.ts';
 import type { StepPlan } from './policy.ts';
 import type { StepRequirement } from './steps.ts';
 import { isWorkflowScope, pinnedGroup, pinnedSwap } from './workflow-grants.ts';
+import type { AutomationWalletSigner } from './privy-wallet-signer.ts';
+import { automationWalletDriver } from './automation-wallet-driver.ts';
 
 const D = erc7710, F = D.DELEGATION_FRAMEWORK_V1_3, S = splDelegation;
 const fail = (code: string): never => { throw new Error(code); };
 export type SignerUser = Pick<DelegatedSignerProvider, 'signEvmDigest' | 'signSolanaMessage'>;
 /** `mainnet`: the public mainnets this deployment opted into for delegated execution (FLOFI_DELEGATION_MAINNET_CHAINS); empty refuses them all. */
 export type StepContext = { readonly step: StepRequirement; readonly binding: StepBinding; readonly grant: GrantRecord; readonly transport: ChainTransport; readonly now: () => Date;
-  readonly mainnet?: readonly string[] };
+  readonly mainnet?: readonly string[];
+  /** ADR-0012: Privy's signature with an automation wallet. No other driver uses it. */ readonly walletSigner?: AutomationWalletSigner;
+  /** Whether signed bytes the chain has never seen may still be sent: read now, from the authorization, the grant and the rule. Absent: no. */ readonly mayBroadcast?: () => Promise<boolean> };
 export type Reconciled = { readonly status: 'PENDING' | 'CONFIRMED' | 'REVERTED'; readonly spent: readonly { readonly asset: string; readonly amount: bigint }[];
-  readonly received: readonly { readonly asset: string; readonly amount: bigint }[]; readonly evidence: Readonly<Record<string, unknown>> };
+  readonly received: readonly { readonly asset: string; readonly amount: bigint }[]; readonly evidence: Readonly<Record<string, unknown>>;
+  /** Why it did not happen, when it is not that the network ran it and undid it. */ readonly code?: string };
 export type Signed = { readonly submission: Readonly<Record<string, unknown>>; readonly calls: number; readonly nextNonce: bigint | null };
 export interface StepDriver {
-  readonly id: 'EVM_UNISWAP_V3_ERC7710' | 'SOLANA_SPL_FIXTURE_SWAP' | 'EVM_AAVE_V3_ERC7710';
+  readonly id: 'EVM_UNISWAP_V3_ERC7710' | 'SOLANA_SPL_FIXTURE_SWAP' | 'EVM_AAVE_V3_ERC7710' | 'AUTOMATION_WALLET';
   readonly supports: (ctx: Pick<StepContext, 'binding' | 'transport' | 'mainnet'>, mode: CapabilityMode) => boolean;
   /** Fresh, read-only: what the step would do now, and the exact calls to sign. */
   readonly simulate: (ctx: StepContext) => Promise<{ readonly plan: StepPlan; readonly prepared: Readonly<Record<string, unknown>> }>;
@@ -423,7 +428,7 @@ export const solanaFixtureDriver: StepDriver = {
     return { status: 'CONFIRMED', spent: [{ asset: inKey, amount: spent }], received: [{ asset: outKey, amount: received }], evidence };
   },
 };
-export const DRIVERS: readonly StepDriver[] = Object.freeze([evmSwapDriver, evmAaveDriver, solanaFixtureDriver]);
+export const DRIVERS: readonly StepDriver[] = Object.freeze([evmSwapDriver, evmAaveDriver, solanaFixtureDriver, automationWalletDriver]);
 export function driverFor(ctx: Pick<StepContext, 'binding' | 'transport' | 'mainnet'>, mode: CapabilityMode): StepDriver | null {
   return DRIVERS.find(d => d.supports(ctx, mode)) ?? null;
 }

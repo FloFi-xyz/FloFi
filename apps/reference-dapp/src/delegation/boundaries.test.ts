@@ -10,6 +10,7 @@
  *   4. The MOCKED chain doubles are never instantiated by product code; product code only names their fixed identities.
  *   5. No view carries a session-key reference; the signer providers here are not production custody (hosted deployments refuse them).
  */
+import { randomBytes } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -87,6 +88,24 @@ describe('BUILD-AUTOMATION-002 delegated-authority boundary', () => {
     expect(code('src/delegation/operations.ts')).not.toMatch(/'executor'/);
   });
 
+  it('ADR-0012: only the executor can ask Privy to sign with an automation wallet, and FloFi\'s key is read nowhere else', () => {
+    const maker = SOURCES.filter(f => /\bprivyWalletSigner\(/.test(code(f))), user = SOURCES.filter(f => /\.signAutomationTransaction\(/.test(code(f)));
+    expect(maker.sort()).toEqual(['src/delegation/executor-runtime.ts', 'src/delegation/privy-wallet-signer.ts']); expect(user).toEqual(['src/delegation/automation-wallet-driver.ts']);
+    const all = (dir: string): string[] => readdirSync(join(app, dir), { withFileTypes: true }).flatMap(e => e.isDirectory() ? all(`${dir}/${e.name}`) : /\.tsx?$/.test(e.name) && !/\.test\.|test-harness/.test(e.name) ? [`${dir}/${e.name}`] : []);
+    expect([...all('src'), ...all('backend')].filter(f => code(f).includes('FLOFI_AUTOMATION_WALLET_KEY')).sort()).toEqual(['src/delegation/config.ts', 'src/delegation/executor-runtime.ts']);
+    // The half of Privy that owner operations use reads and creates a policy. It has no way to sign, to add a signer or to change a policy.
+    expect(code('src/delegation/privy-wallet-admin.ts')).not.toMatch(/signTransaction|signTypedData|signMessage|\.rpc\(|authorization_private_keys|exportPrivateKey|policies\(\)\.(?:update|delete)|wallets\(\)\.update/);
+    expect(code('src/delegation/privy-wallet-signer.ts')).not.toMatch(/sendTransaction|signTypedData|signMessage|personal_sign|secp256k1_sign|exportPrivateKey|policies\(|\.update\(/);
+    for (const entry of ['src/delegation/service.ts', 'src/delegation/operations.ts', 'src/server/delegation-operation.ts', 'src/app/delegation-action.ts', 'src/automations/worker.ts', 'src/mcp/tools.ts'])
+      expect(closure(join(app, entry)), entry).not.toContain('src/delegation/privy-wallet-signer.ts');
+    // Broadcasting: what the automation wallet itself pays for, and what its owner signed to take their funds back. Nothing here can ask a node to sign.
+    for (const purpose of ['automation-wallet', 'automation-wallet-return'] as const) {
+      expect(allowedMethods('eip155:8453', purpose).has('eth_sendRawTransaction')).toBe(true); expect(allowedMethods('solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', purpose).has('sendTransaction')).toBe(false);
+      for (const forbidden of ['eth_sendTransaction', 'eth_sign', 'personal_sign', 'eth_signTransaction', 'eth_signTypedData_v4']) expect(allowedMethods('eip155:8453', purpose).has(forbidden)).toBe(false);
+    }
+    expect(code('src/delegation/service.ts') + code('src/delegation/automation-wallet-service.ts') + code('src/delegation/operations.ts')).not.toMatch(/'automation-wallet'(?!-)\)/);
+  });
+
   it('never instantiates the MOCKED chain doubles in product code, and never exposes a session-key reference in a view', () => {
     for (const file of SOURCES) expect(code(file), file).not.toMatch(/createEvmDouble|createSolanaDouble/);
     for (const file of [...SOURCES, 'src/delegation/harness/constants.ts']) expect(code(file), file).not.toMatch(/import[^;]*harness\/(?:evm|solana)-double/);
@@ -129,7 +148,7 @@ describe('BUILD-AUTOMATION-002 configuration fails closed', () => {
     for (const [extra, reason] of [
       [{ FLOFI_KMS_REGION: 'eu-west-1' }, 'FLOFI_KMS_EVM_KEY_ARN'],
       [{ FLOFI_KMS_REGION: 'nowhere' }, 'FLOFI_KMS_REGION'],
-      [{ FLOFI_KMS_EVM_KEY_ARN: '1234abcd-12ab-34cd-56ef-1234567890ab' }, 'FLOFI_KMS_EVM_KEY_ARN'],
+      [{ FLOFI_KMS_EVM_KEY_ARN: kms.FLOFI_KMS_EVM_KEY_ARN.split('/')[1]! }, 'FLOFI_KMS_EVM_KEY_ARN'],
       [{ AWS_SECRET_ACCESS_KEY: '' }, 'AWS_CREDENTIALS_MISSING'],
       [{ FLOFI_DELEGATED_SIGNER: 'memory' }, 'FLOFI_DELEGATED_SIGNER_HOSTED'],
     ] as const) expect(readDelegationConfig({ ...hosted, ...kms, ...extra }), reason).toMatchObject({ enabled: false, reason });
@@ -142,6 +161,20 @@ describe('BUILD-AUTOMATION-002 configuration fails closed', () => {
     expect(readDelegationConfig({ ...hosted, FLOFI_DELEGATED_SIGNER: 'remote-api' })).toMatchObject({ enabled: false, reason: 'FLOFI_DELEGATED_SIGNER_REMOTE' });
     expect(readDelegationConfig({ ...hosted, API_BASE_URL: 'https://api.flofi.test', FLOFI_DELEGATED_SIGNER: 'remote-api', FLOFI_DELEGATED_EXECUTION: 'enabled' }))
       .toMatchObject({ enabled: false, reason: 'FLOFI_DELEGATED_SIGNER_REMOTE' });
+  });
+  it('ADR-0012: automation wallets are off by default, exact about what turns them on, and never say what a secret is', () => {
+    const generated = () => randomBytes(24).toString('hex'), key = generated();
+    const hosted = { FLOFI_DELEGATION: 'enabled', VERCEL: '1', FLOFI_PUBLIC_ORIGIN: 'https://app.flofi.test', FLOFI_PASSKEY_ORIGIN: 'https://app.flofi.test', FLOFI_DELEGATION_RPC_8453: 'https://rpc.example/base' };
+    const wallets = { FLOFI_AUTOMATION_WALLETS: 'enabled', FLOFI_AUTOMATION_WALLET_CHAINS: 'eip155:8453', FLOFI_AUTOMATION_WALLET_SIGNER_ID: 'signer00000001', NEXT_PUBLIC_PRIVY_APP_ID: 'appflofi000000000001', PRIVY_APP_SECRET: generated() };
+    expect(readDelegationConfig(hosted)).toMatchObject({ enabled: false, reason: 'MAINNET_ONLY_PRODUCT' });
+    const web = readDelegationConfig({ ...hosted, ...wallets }); expect(web).toMatchObject({ enabled: true, mode: 'PRODUCTION', signer: { kind: 'none' }, executor: false, mainnetChains: [], wallets: { chains: ['eip155:8453'], signerId: 'signer00000001' } });
+    // The worker needs FloFi's key and no other signer, and the configuration only knows that it is there.
+    const worker = readDelegationConfig({ ...hosted, ...wallets, FLOFI_DELEGATED_EXECUTION: 'enabled', FLOFI_AUTOMATION_WALLET_KEY: key });
+    expect(worker).toMatchObject({ enabled: true, executor: true }); for (const value of [wallets.PRIVY_APP_SECRET, key]) expect(JSON.stringify([web, worker])).not.toContain(value);
+    for (const [extra, reason] of [[{ FLOFI_AUTOMATION_WALLETS: 'yes' }, 'FLOFI_AUTOMATION_WALLETS'], [{ FLOFI_AUTOMATION_WALLET_CHAINS: '' }, 'FLOFI_AUTOMATION_WALLET_CHAINS'], [{ FLOFI_AUTOMATION_WALLET_CHAINS: 'eip155:10' }, 'FLOFI_AUTOMATION_WALLET_CHAINS'],
+      [{ FLOFI_AUTOMATION_WALLET_CHAINS: 'eip155:8453,eip155:8453' }, 'FLOFI_AUTOMATION_WALLET_CHAINS'], [{ FLOFI_AUTOMATION_WALLET_CHAINS: 'eip155:8453,eip155:1' }, 'FLOFI_DELEGATION_RPC_1'], [{ FLOFI_AUTOMATION_WALLET_SIGNER_ID: 'x y' }, 'FLOFI_AUTOMATION_WALLET_SIGNER_ID'],
+      [{ PRIVY_APP_SECRET: '' }, 'PRIVY_APP_SECRET'], [{ FLOFI_DELEGATED_EXECUTION: 'enabled' }, 'FLOFI_AUTOMATION_WALLET_KEY']] as const)
+      expect(readDelegationConfig({ ...hosted, ...wallets, ...extra }), reason).toMatchObject({ enabled: false, code: 'DELEGATION_CONFIGURATION_INVALID', reason });
   });
   it('the MOCKED harness is loopback only and local', () => {
     expect(readDelegationConfig({ ...base, FLOFI_DELEGATION_HARNESS: 'MOCKED_LOOPBACK_ONLY', FLOFI_DELEGATION_HARNESS_URL: 'http://evil.example:8560' }))

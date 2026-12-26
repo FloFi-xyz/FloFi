@@ -32,7 +32,9 @@ import { forgetPage } from '../state/page-memory';
 import { TokenIdentity, TokenRouteNote } from './automation-token-picker';
 import { ConditionPreview, sourceText } from './condition-report';
 import styles from './copilot-automation-proposal.module.css';
-import { DELEGATION_ERROR_TEXT, DelegatedLimitsFlow, useDelegation, useDelegationEnabled, useDelegationRunner } from './delegated-automations';
+import { useDelegation, useDelegationEnabled } from './delegated-automations';
+import { AutomaticSetup } from './automatic-setup';
+import { automaticIssue, automaticText } from '../domain/automatic-mode';
 import { WalletProof, type useWalletProof } from './wallet-proof';
 import { ZoneChoice } from './zone-choice';
 
@@ -87,8 +89,8 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
   // "Automatic within limits" unavailable with its reason, never as a choice that would fail later.
   // The shell builds a new owner object on every render: key on the owner's identity, never on the object.
   const stableOwner = useMemo(() => owner ? { namespace: owner.namespace, address: owner.address } : null, [ownerKey]);
-  const enabled = useDelegationEnabled(), delegation = useDelegation(enabled === true && proven ? stableOwner : null, proven), delegated = useDelegationRunner();
-  const delegationReady = delegation.overview?.availability.enabled === true, delegationBlocked = delegation.overview?.availability.executor ?? null;
+  const enabled = useDelegationEnabled(), delegation = useDelegation(enabled === true && proven ? stableOwner : null, proven);
+  const delegationReady = delegation.overview?.availability.enabled === true;
   useEffect(() => {
     const current = ++generation.current;
     setAccess(null); setVerification(null); setError(null); setBusy(false); setSent(false); setMode('CONFIRM'); setActivated(false);
@@ -157,8 +159,8 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
   const route = action?.kind === 'ROUTE' ? known?.routes.find(r => r.network === action.network && r.asset === action.asset && (action.asset !== 'BTC' || r.quote === action.quote && r.side === action.side)) : null;
   const deposit = action?.kind === 'SUPPLY' ? action : null, moved = movedBy(input), plan = planBy(input), spent = plan ? movedOf(plan.strategy)?.asset : moved && amountAsset(moved);
   const kind = deposit ? RECURRING_DEPOSIT : plan && input.kind === 'SCHEDULED_DCA' ? RECURRING_PLAN : input.kind === 'SCHEDULED_DCA' ? action?.kind === 'ROUTE' && action.side === 'SELL' ? 'Recurring sale' : 'Recurring buy' : input.kind === 'PRICE_TRIGGER' ? expression ? 'Condition trigger' : 'Price trigger' : 'Daily watch';
-  // Only a draft that executes a route can run automatically; a watch or a notify-only trigger has nothing to delegate.
-  const canDelegate = delegationReady && !expression && action?.kind === 'ROUTE' && action.asset !== 'TOKEN' && action.asset !== 'BTC';
+  // ADR-0012: the same choice, reasons and setup as the Automations page. What only notifies has nothing to run by itself, and a condition with several parts is always asked about, so the choice is not shown for them.
+  const automaticWhy = automaticIssue({ kind: input.kind, several: Boolean(expression), action }, owner?.namespace ?? '', delegation.overview?.availability.automationWallet), canDelegate = delegationReady && Boolean(action) && !expression, automaticChosen = mode === 'DELEGATED' && canDelegate && automaticWhy === null;
   const condition = input.kind === 'PRICE_TRIGGER' ? input.condition ?? null : null, every = condition?.checkEveryMinutes ?? expression?.checkEveryMinutes ?? null;
   // CG-008: a Solana token by exact mint reads as its display symbol and its full mint (never by symbol alone).
   const tokenText = (token: { readonly network: string; readonly mint: string; readonly symbol: string | null }) => `${token.symbol ?? t('Token')} · ${token.mint} · ${networkIdentity(token.network)?.name ?? token.network}`;
@@ -208,12 +210,12 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
     {market && <p>{t('CoinGecko reference price, read at each check (not real-time)')}</p>}
     {(route?.fundsClass === 'REAL_FUNDS' || deposit || (action?.kind === 'ROUTE' && action.asset === 'TOKEN')) && <p role="alert">{t('REAL FUNDS')}</p>}
     {canDelegate && !created && !activated && <div className="delegation-mode" role="radiogroup" aria-label={t('Execution')}>
-      <label><input type="radio" name={modeGroup} checked={mode === 'CONFIRM'} disabled={delegated.busy} onChange={() => setMode('CONFIRM')}/> {t('Ask every time')}</label>
-      <label><input type="radio" name={modeGroup} checked={mode === 'DELEGATED'} disabled={delegated.busy || Boolean(delegationBlocked)} onChange={() => setMode('DELEGATED')}/> {t('Automatic within limits')}</label>
-      {delegationBlocked && <p className="muted">{t(DELEGATION_ERROR_TEXT[delegationBlocked] ?? delegationBlocked)}</p>}
+      <label><input type="radio" name={modeGroup} checked={!automaticChosen} onChange={() => setMode('CONFIRM')}/> {t('Ask every time')}</label>
+      <label><input type="radio" name={modeGroup} checked={automaticChosen} disabled={automaticWhy !== null} onChange={() => setMode('DELEGATED')}/> {t('Automatic within limits')}</label>
+      {automaticWhy && <p className="muted">{automaticText(automaticWhy, words)}</p>}
     </div>}
     {/* Owner decision of 2026-12-23: figures and short labels only. Only the mode that spends without asking again says what it does. */}
-    {!notifyOnly && mode === 'DELEGATED' && canDelegate && <p>{t('Execution: Automatic within limits — FloFi executes each occurrence without asking you again, inside the limits you sign once.')} {t('Set every limit and the expiry yourself: the assistant never chooses them.')}</p>}
+    {!created && automaticChosen && <p>{t('It runs without asking again, from its own wallet, inside limits you sign once.')} {t('Set every limit and the expiry yourself: the assistant never chooses them.')}</p>}
     {created ? null : !owner ? <p>{t(notifyOnly ? 'Connect a wallet in the wallet selector to use automations.'
       : action?.kind === 'ROUTE' && action.asset === 'BTC' ? 'Connect the wallet for the stablecoin network. BTC sales also require your verified Bitcoin wallet.'
       : deposit ? 'Connect your EVM wallet to create this automation: it makes and signs each deposit.'
@@ -226,11 +228,9 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
     {!created && tokenAction && (!issue ? <TokenRouteNote route={live} onAlert={toAlert}/> : toAlert && <div className="automation-row-actions copilot-options">
       <button type="button" className="chat-action" data-variant="secondary" disabled={busy} onClick={toAlert}>{t('Create a price alert instead')}</button></div>)}
     {!created && watchable && <p>{t('You can still create it on the Automations page as an alert only.')}</p>}
-    {!created && mode === 'DELEGATED' && canDelegate && !delegationBlocked && owner && proven && action?.kind === 'ROUTE' ? <>
-      {delegated.messages}
-      <DelegatedLimitsFlow owner={owner} busy={delegated.busy} run={delegated.run} prefill={false} slippageBps={action.slippageBps} disabled={!capabilities || Boolean(issue)}
-        source={terms => ({ version: 1, source: 'AUTOMATION_INPUT', automation: input, terms })} onAuthorized={() => setActivated(true)}/>
-      <div className="automation-row-actions copilot-options"><button type="button" className="chat-action" data-variant="secondary" disabled={delegated.busy || looking} onClick={() => void drop()}>{t('Dismiss proposal')}</button></div>
+    {!created && automaticChosen && owner ? <>
+      <AutomaticSetup owner={owner} automation={input} disabled={!capabilities || Boolean(issue) || busy} onAuthorized={() => { setActivated(true); forgetPage('automations'); }} {...activated ? {} : { onAskInstead: () => setMode('CONFIRM') }}/>
+      <div className="automation-row-actions copilot-options"><button type="button" className="chat-action" data-variant="secondary" disabled={looking} onClick={() => activated ? dismiss() : void drop()}>{t(activated ? 'Close' : 'Dismiss proposal')}</button></div>
     </> : created ? <p role="status">{t('Automation created')}{walletKind && <>. {t(walletKind === 'solana'
       ? 'It is listed on the Automations page with your Solana wallet selected.' : 'It is listed on the Automations page with your EVM wallet selected.')}</>}</p> : <div className="automation-row-actions copilot-options">
       <button type="button" className="chat-action" data-variant="primary" aria-describedby={id} aria-busy={busy || undefined} disabled={busy || looking || !capabilities || Boolean(issue) || !routed} onClick={() => void confirm()}>{t(busy ? 'Creating automation…' : 'Create automation')}</button>

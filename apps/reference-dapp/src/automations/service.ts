@@ -790,9 +790,10 @@ export function createAutomationService(deps: ServiceDeps) {
 
     async setState(owner: Owner, ruleId: string, expectedVersion: number, action: 'PAUSE' | 'RESUME' | 'ARCHIVE'): Promise<RuleView> {
       const now = deps.now(), current = await store.getRule(owner, ruleId) ?? refuse('AUTOMATION_NOT_FOUND');
-      // BUILD-FLOFI-UNIVERSAL-WORKFLOW-002 (S1): FloFi's delegated executor is retired, so a delegated rule never resumes — it would only queue
-      // occurrences the executor always refuses. Pausing and archiving it stay available; owner-confirmed rules are unchanged.
-      if (action === 'RESUME' && current.executionMode === 'DELEGATED_WITH_LIMITS') refuse('EXECUTOR_FUNDED_GAS_RETIRED');
+      // BUILD-FLOFI-UNIVERSAL-WORKFLOW-002 (S1): FloFi's own executor is retired, so a rule that ran from it never resumes. ADR-0012: one that runs from the owner's automation
+      // wallet does, while its authorization stands (`delegatedResumeGuard`). Pausing and archiving stay available either way.
+      const held = action === 'RESUME' && current.executionMode === 'DELEGATED_WITH_LIMITS' ? deps.delegatedResumeGuard ? await deps.delegatedResumeGuard(current) : 'EXECUTOR_FUNDED_GAS_RETIRED' : null;
+      if (held) refuse(held);
       // The next check would only pause it again; saying so now is an answer.
       const watching = action === 'RESUME' ? parseGuardian(current.definition.guardian) : null;
       if (watching) await stillHeld(owner, watching);

@@ -1,0 +1,15 @@
+/* ADR-0012: the limits of an automatic automation. The look of every field is the form's own; here is only how they sit together. */
+.limits { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 20px; align-items: start; }
+.amount { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.limits small { font-size: 12px; line-height: 1.45; }
+.funds { display: grid; gap: 10px; margin: 14px 0; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); }
+.funds p { margin: 0; }
+.funds dl { margin-top: 0; }
+.funds code { overflow-wrap: anywhere; }
+.recipient code { overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .limits { grid-template-columns: minmax(0, 1fr); }
+  .limits :is(input, select) { min-height: 44px; font-size: 16px; }
+}
+/* The chat's proposal card is as narrow as a phone on every screen. */
+:global(.copilot-automation-proposal) .limits { grid-template-columns: minmax(0, 1fr); }

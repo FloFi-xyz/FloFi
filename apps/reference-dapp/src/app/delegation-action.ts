@@ -7,7 +7,7 @@
  * revocation signatures are produced by the owner's own wallet in the browser; the workflow authorization by the owner's own passkey.
  */
 import type { WorkflowOwner } from '../domain/saved-workflow';
-import type { CreatedView, DelegationOverviewView, ExecutionView, GrantView, PasskeyOptionsView, PasskeyView, PreviewView, ReviewView, AuthorizationView } from '../delegation/views';
+import type { AutomationWalletFundsView, AutomationWalletPreviewView, UnsignedReturnView, CreatedView, DelegationOverviewView, ExecutionView, GrantView, PasskeyOptionsView, PasskeyView, PreviewView, ReviewView, AuthorizationView } from '../delegation/views';
 import { delegationAvailability, delegationOperation } from '../server/delegation-operation';
 
 type Result<T> = { ok: true; value: T } | { ok: false; code: string };
@@ -59,6 +59,31 @@ export async function authorizationRevoke(owner: WorkflowOwner, authorizationId:
 }
 export async function authorizationReauthorize(owner: WorkflowOwner, authorizationId: string): Promise<Result<ReviewView>> {
   return delegationOperation('authorizationReauthorize', [authorizationId], owner);
+}
+// ADR-0012: "Automatic within limits" from an automation wallet.
+export async function automationWalletPreview(owner: WorkflowOwner, source: unknown): Promise<Result<AutomationWalletPreviewView>> {
+  return delegationOperation('automationWalletPreview', [source], owner);
+}
+export async function automationWalletPrepare(owner: WorkflowOwner, input: unknown): Promise<Result<GrantView>> {
+  return delegationOperation('automationWalletPrepare', [input], owner);
+}
+export async function automationWalletComplete(owner: WorkflowOwner, grantId: string, response: unknown): Promise<Result<GrantView>> {
+  return delegationOperation('automationWalletComplete', [grantId, response], owner);
+}
+export async function automationWalletCreate(owner: WorkflowOwner, input: unknown): Promise<Result<CreatedView>> {
+  return delegationOperation('automationWalletCreate', [input], owner);
+}
+export async function automationWalletRevoke(owner: WorkflowOwner, authorizationId: string): Promise<Result<GrantView>> {
+  return delegationOperation('automationWalletRevoke', [authorizationId], owner);
+}
+export async function automationWalletFunds(owner: WorkflowOwner, grantId: string): Promise<Result<AutomationWalletFundsView>> {
+  return delegationOperation('automationWalletFunds', [grantId], owner);
+}
+export async function automationWalletReturnPrepare(owner: WorkflowOwner, grantId: string, asset: 'TOKEN' | 'NATIVE'): Promise<Result<UnsignedReturnView>> {
+  return delegationOperation('automationWalletReturnPrepare', [grantId, asset], owner);
+}
+export async function automationWalletReturnSubmit(owner: WorkflowOwner, grantId: string, raw: string): Promise<Result<{ readonly hash: string }>> {
+  return delegationOperation('automationWalletReturnSubmit', [grantId, raw], owner);
 }
 export async function executionResume(owner: WorkflowOwner, executionId: string): Promise<Result<ExecutionView>> {
   return delegationOperation('executionResume', [executionId], owner);

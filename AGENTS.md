@@ -20,7 +20,9 @@ privacy, tenant and wallet isolation, fee gates and explicit wallet authorizatio
 AI can propose only: this covers financial execution and security-sensitive
 authority, not the account changes below. No signing delegation, custody,
 transaction agents or real submissions. Fail closed and preserve reconciliation
-and recovery.
+and recovery. One exception, approved on 2026-12-26 and off by default: an
+[automation wallet](docs/adr/ADR-0012-automation-wallets.md), only as that ADR limits
+it. Widening it needs the owner's approval.
 Never request, print or commit secrets. Disposable keys belong in 0600 files
 under /tmp. Never invent action or network support. A skipped test is not a
 pass. Browser and fork tests use closed replay and loopback only.
@@ -37,7 +39,7 @@ pass. Browser and fork tests use closed replay and loopback only.
   authorized non-financial account changes, with server ownership checks and the
   confirmation in their row. Say it is done only after the service answered.
 - Financial authority does not change: proposal, simulation, Review and the owner's
-  wallet signature. Never take consent from conversation.
+  wallet signature. The chat never grants, resumes or widens an automation wallet. Never take consent from conversation.
 - Never silently substitute a protocol, asset, network, amount, recipient or
   operation. Ask, or say what FloFi cannot do.
 - Privacy and authorization limits are mandatory. The chat sends its model provider

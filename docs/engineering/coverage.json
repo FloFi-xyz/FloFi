@@ -4719,6 +4719,18 @@
     "app.server.guardian-prepare-allocation": {
       "path": "apps/reference-dapp/src/server/guardian-prepare-allocation.test.ts",
       "stage": "unit"
+    },
+    "app.delegation.automation-wallet.pg": {
+      "path": "apps/reference-dapp/src/delegation/automation-wallet.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.domain.automatic-mode": {
+      "path": "apps/reference-dapp/src/domain/automatic-mode.test.ts",
+      "stage": "unit"
+    },
+    "cloud-runtime.certificate-0051.pg": {
+      "path": "packages/cloud-runtime/test/certificate-0051.pg.test.ts",
+      "stage": "postgres"
     }
   },
   "requiredUnitSuites": [
@@ -5972,7 +5984,7 @@
         "app.backend.automation-production.pg"
       ],
       "gaps": [
-        "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
+        "CONFIRM_EACH_TIME proposals are supported; automatic runs are certified against doubles only, and live execution is not certified."
       ]
     },
     {
@@ -6119,7 +6131,7 @@
         "app.app.page-account"
       ],
       "gaps": [
-        "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
+        "CONFIRM_EACH_TIME proposals are supported; automatic runs are certified against doubles only, and live execution is not certified."
       ]
     },
     {
@@ -6770,7 +6782,7 @@
         "app.automations.plan"
       ],
       "gaps": [
-        "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified.",
+        "CONFIRM_EACH_TIME proposals are supported; automatic runs are certified against doubles only, and live execution is not certified.",
         "BUILD-FLOFI-AUTOMATION-COMPLETE-001: a repeated operation or workflow is proved from scripted runs on PostgreSQL. No live RPC, wallet, bridge or model is used, and no occurrence is signed on mainnet."
       ]
     },
@@ -6821,7 +6833,7 @@
         "app.backend.automation-production.pg"
       ],
       "gaps": [
-        "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
+        "CONFIRM_EACH_TIME proposals are supported; automatic runs are certified against doubles only, and live execution is not certified."
       ]
     },
     {
@@ -7176,7 +7188,8 @@
         "packages/cloud-runtime/optional-migrations/0047_telegram_portfolio_grants.sql",
         "packages/cloud-runtime/optional-migrations/0048_automation_edits.sql",
         "packages/cloud-runtime/optional-migrations/0049_bitcoin_wallet_link_types.sql",
-        "packages/cloud-runtime/optional-migrations/0050_knowledge.sql"
+        "packages/cloud-runtime/optional-migrations/0050_knowledge.sql",
+        "packages/cloud-runtime/optional-migrations/0051_automation_wallets.sql"
       ],
       "suites": [
         "app.learning.automatic",
@@ -7222,7 +7235,8 @@
         "app.backend.account-notifications-migrate.pg",
         "cloud-runtime.certificate-0049.pg",
         "cloud-runtime.certificate-0050.pg",
-        "app.backend.knowledge-migrate.pg"
+        "app.backend.knowledge-migrate.pg",
+        "cloud-runtime.certificate-0051.pg"
       ],
       "gaps": [
         "Disposable PostgreSQL does not establish hosted Neon operational compatibility, retention operations or legal LGPD compliance."
@@ -7411,7 +7425,10 @@
         "apps/reference-dapp/src/components/schedule-fields.tsx",
         "apps/reference-dapp/src/components/schedule-fields.module.css",
         "apps/reference-dapp/src/state/automation-card-store.ts",
-        "apps/reference-dapp/src/state/copilot-plan.ts"
+        "apps/reference-dapp/src/state/copilot-plan.ts",
+        "apps/reference-dapp/src/components/automatic-list.tsx",
+        "apps/reference-dapp/src/components/automatic-setup.tsx",
+        "apps/reference-dapp/src/components/automatic-setup.module.css"
       ],
       "suites": [
         "app.automations.boundaries",
@@ -7433,10 +7450,11 @@
         "app.components.condition-report",
         "app.components.copilot-automation-calls",
         "app.components.schedule-fields",
-        "app.components.automation-plan"
+        "app.components.automation-plan",
+        "app.domain.automatic-mode"
       ],
       "gaps": [
-        "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
+        "CONFIRM_EACH_TIME proposals are supported; automatic runs are certified against doubles only, and live execution is not certified."
       ]
     },
     {
@@ -8099,7 +8117,38 @@
         "app.backend.automation-production.pg"
       ],
       "gaps": [
-        "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
+        "CONFIRM_EACH_TIME proposals are supported; automatic runs are certified against doubles only, and live execution is not certified."
+      ]
+    },
+    {
+      "id": "delegation--automation-wallets",
+      "primary": "flofi-security",
+      "dependencies": [
+        "flofi-automations",
+        "flofi-data-privacy",
+        "flofi-infrastructure-ci",
+        "flofi-lending",
+        "flofi-transfer-payments",
+        "flofi-wallet-execution",
+        "flofi-workflow"
+      ],
+      "sharedFinancialCore": false,
+      "sources": [
+        "apps/reference-dapp/src/delegation/automation-wallet-adapter.ts",
+        "apps/reference-dapp/src/delegation/automation-wallet-driver.ts",
+        "apps/reference-dapp/src/delegation/automation-wallet-service.ts",
+        "apps/reference-dapp/src/delegation/automation-wallet.ts",
+        "apps/reference-dapp/src/delegation/privy-wallet-admin.ts",
+        "apps/reference-dapp/src/delegation/privy-wallet-signer.ts"
+      ],
+      "suites": [
+        "app.delegation.adversarial.pg",
+        "app.delegation.automation-wallet.pg",
+        "app.domain.automatic-mode",
+        "cloud-runtime.certificate-0051.pg"
+      ],
+      "gaps": [
+        "Privy is a double that evaluates the policy FloFi writes. That Privy itself evaluates it the same way is checked on a real app before activation (docs/deploy/AUTOMATION-WALLETS.md section 4); no live authorization or execution is certified."
       ]
     },
     {
@@ -8307,7 +8356,8 @@
         "apps/reference-dapp/src/domain/automation-rules.ts",
         "apps/reference-dapp/src/state/copilot-automation-calls.ts",
         "apps/reference-dapp/src/domain/schedule-fields.ts",
-        "apps/reference-dapp/src/domain/price-series.ts"
+        "apps/reference-dapp/src/domain/price-series.ts",
+        "apps/reference-dapp/src/domain/automatic-mode.ts"
       ],
       "suites": [
         "app.automations.boundaries",
@@ -8333,10 +8383,11 @@
         "app.components.copilot-automation-calls",
         "app.domain.automation-deposit",
         "app.domain.schedule-fields",
-        "app.domain.price-series"
+        "app.domain.price-series",
+        "app.domain.automatic-mode"
       ],
       "gaps": [
-        "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
+        "CONFIRM_EACH_TIME proposals are supported; automatic runs are certified against doubles only, and live execution is not certified."
       ]
     },
     {
@@ -9419,7 +9470,8 @@
         "apps/reference-dapp/src/i18n/pt-guardian-chat.ts",
         "apps/reference-dapp/src/i18n/pt-guardian-page.ts",
         "apps/reference-dapp/src/i18n/pt-automation-complete.ts",
-        "apps/reference-dapp/src/i18n/pt-portfolio-strategy.ts"
+        "apps/reference-dapp/src/i18n/pt-portfolio-strategy.ts",
+        "apps/reference-dapp/src/i18n/pt-automatic-mode.ts"
       ],
       "suites": [
         "app.e2e.canvas-keyboard",
@@ -11536,7 +11588,7 @@
         "app.server.automation-deposit-binding.pg"
       ],
       "gaps": [
-        "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
+        "CONFIRM_EACH_TIME proposals are supported; automatic runs are certified against doubles only, and live execution is not certified."
       ]
     },
     {
@@ -14764,6 +14816,7 @@
     "app.server.automation-deposit-binding.pg",
     "app.automations.calendar.pg",
     "app.automations.plan.pg",
-    "app.server.position-openings.pg"
+    "app.server.position-openings.pg",
+    "app.delegation.automation-wallet.pg"
   ]
 }

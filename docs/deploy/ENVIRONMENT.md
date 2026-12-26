@@ -361,6 +361,11 @@ work item every minute until the outbox message ends; nothing is sent twice.
 
 ## 5g. Delegated execution (BUILD-AUTOMATION-002, Passkeys, Credentials → Automatic execution, `/v1/delegation/*`, `/api/delegation/dispatch`)
 
+**Automation wallets ([ADR-0012](../adr/ADR-0012-automation-wallets.md)) are the only mechanism that executes.** Their variables
+(`FLOFI_AUTOMATION_WALLETS`, `FLOFI_AUTOMATION_WALLET_CHAINS`, `FLOFI_AUTOMATION_WALLET_SIGNER_ID` and the worker's **secret** `FLOFI_AUTOMATION_WALLET_KEY`), who
+sets each and the checks before turning them on are in [AUTOMATION-WALLETS.md](AUTOMATION-WALLETS.md). They are off by default. The rest of this section is
+the retired session signers.
+
 Off by default and fully opt-in on top of §5f. **Standard production sets none of these**, and if it did, nothing would execute:
 no production custody provider (KMS/HSM) exists, so a hosted deployment refuses every session-signer provider and reports
 `DELEGATED_SIGNER_UNAVAILABLE`. "Automatic within limits" is then shown as unavailable. `CONFIRM_EACH_TIME` is unchanged. Any malformed
@@ -426,7 +431,8 @@ is refused before Google opens, with "Redirect URL is not allowed" (`PRIVY_RETUR
 Privy dashboard (owner), production app: allowed origin `https://flofi.xyz` only — never a preview origin, since preview code must not obtain
 tokens that production accepts; previews use their own Privy app (its allowed origins are the preview origins). Login methods Google, email
 and external wallets (Apple only when configured); embedded wallets for Ethereum and Solana with **no automatic creation** (FloFi creates on
-click), no session signers / delegated actions; recommended: require MFA (or re-authentication) for wallet export in Privy, because FloFi
+click), no session signers / delegated actions on a person's FloFi Wallet (the one exception is an automation wallet, with the authorization key and
+policies of [AUTOMATION-WALLETS.md](AUTOMATION-WALLETS.md)); recommended: require MFA (or re-authentication) for wallet export in Privy, because FloFi
 does not add its own step before Privy's export screen; Google client configured in Privy (the same Google account keeps the same `sub`, so
 existing Google accounts are found). The CSP already allows `auth.privy.io`, `*.rpc.privy.systems` and Privy's bot-check frames (src/accounts/privy-hosts.ts).
 

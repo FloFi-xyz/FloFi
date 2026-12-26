@@ -42,7 +42,7 @@ export function rulesFor(operation: AutomationOp | 'CHANGE' | 'RESCHEDULE', rule
   const live = rules.filter(({ rule }) => rule.state !== 'ARCHIVED' && rule.guardian === undefined), changeable = ({ rule }: OwnedRule) => (rule.state === 'ACTIVE' || rule.state === 'PAUSED') && rule.executionMode === 'CONFIRM_EACH_TIME';
   switch (operation) {
     case 'PAUSE': return live.filter(({ rule }) => rule.state === 'ACTIVE');
-    // A delegated rule cannot be resumed (EXECUTOR_FUNDED_GAS_RETIRED): never offered as a choice that would fail.
+    // ADR-0012: an automatic rule spends without asking again, so it is resumed on the Automations page, where its limits and permission are shown, never from a conversation.
     case 'RESUME': return live.filter(({ rule }) => rule.state === 'PAUSED' && rule.executionMode === 'CONFIRM_EACH_TIME');
     case 'CHANGE': return live.filter(changeable);
     case 'RESCHEDULE': return live.filter(item => changeable(item) && item.rule.schedule !== null);
