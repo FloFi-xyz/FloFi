@@ -21,7 +21,7 @@ import { createProviderTransport, estimatedCostUsd, extractAnswerJson, modelPric
 import type { CopilotTelemetry, CopilotTransport } from '../server/copilot-service';
 import { planLines } from './closed-result';
 import { guardiansOf, playTelegram, playWeb, recorded, signs, toolsOf, webResult, type Model, type TurnReport } from './play.test-harness';
-import { criticalOf, type Result, type Scenario, type Surface, type Turn, type Wording } from './scenario';
+import { criticalOf, type Language, type Result, type Scenario, type Surface, type Turn, type Wording } from './scenario';
 import { SCENARIOS } from './scenarios';
 import { breakdown, renderNumbers, type Breakdown, type ScoredTurn, type Source } from './score';
 import { openWebChat, PRIVATE } from './web-chat.test-harness';
@@ -34,6 +34,7 @@ export type WordingChoice = 'ALL' | 'SAMPLE' | 'HELD_OUT';
 export type Shard = { readonly part: number; readonly of: number };
 export type Price = { readonly inputPerMTok: number; readonly outputPerMTok: number };
 export type LiveOptions = { readonly model: Model; readonly path: EvalPath; readonly out: string; readonly commit: string | null; readonly source: Source; readonly shard?: Shard; /** USD per million tokens of a model FloFi lists no price of. */ readonly price?: Price | null;
+  /** Why nothing more may be asked (`budget.test-harness.ts`), or null: what was played until then is kept, and the report says that the run is not whole and why. */ readonly stopped?: () => string | null;
   /** The scripted network's cue: which turn is asked next. A real run has none. */ readonly cue?: (turn: Pick<Turn, 'calls' | 'after'>, q: Readonly<Record<string, string>>) => void };
 
 /** The part of a run a selector names; everything when it names none, and null when it is not `k/n`. */
@@ -44,10 +45,11 @@ export function shardOf(value: string): Shard | null {
 }
 /** The selectors of a run that hold something they do not have (`cases`: the ids there are). Such a run plays nothing: what it was asked for is not there, and anything else would be billed in its place. */
 export function wrongSelectors(env: Readonly<Record<string, string | undefined>>, cases: readonly string[]): readonly string[] {
-  const text = (name: string) => env[name]?.trim() ?? '', known: Readonly<Record<string, readonly string[]>> = { FLOFI_EVAL_PROVIDERS: ['OPENAI', 'ANTHROPIC'], FLOFI_EVAL_SUITES: ['semantic', 'conversation'], FLOFI_EVAL_PATHS: ['agent', 'interpreter'], FLOFI_EVAL_SURFACES: ['WEB', 'TELEGRAM'], FLOFI_EVAL_CASES: cases };
+  const text = (name: string) => env[name]?.trim() ?? '', known: Readonly<Record<string, readonly string[]>> = { FLOFI_EVAL_PROVIDERS: ['OPENAI', 'ANTHROPIC'], FLOFI_EVAL_SUITES: ['semantic', 'conversation'], FLOFI_EVAL_PATHS: ['agent', 'interpreter'], FLOFI_EVAL_SURFACES: ['WEB', 'TELEGRAM'], FLOFI_EVAL_CASES: cases, FLOFI_EVAL_LANGUAGES: ['PT', 'EN', 'ES'] };
   const listed = (name: string) => { const asked = text(name).split(',').map(value => value.trim()).filter(Boolean); return !text(name) || asked.length > 0 && asked.every(value => known[name]!.includes(value)); };
   const right: Readonly<Record<string, boolean>> = { ...Object.fromEntries(Object.keys(known).map(name => [name, listed(name)])), FLOFI_EVAL_WORDINGS: ['', 'ALL', 'SAMPLE', 'HELD_OUT'].includes(text('FLOFI_EVAL_WORDINGS')), FLOFI_EVAL_SHARD: shardOf(text('FLOFI_EVAL_SHARD')) !== null, FLOFI_EVAL_JUDGE: ['', 'OPENAI', 'ANTHROPIC'].includes(text('FLOFI_EVAL_JUDGE').toUpperCase()) };
-  return Object.entries(right).flatMap(([name, fine]) => fine ? [] : [`${name}=${text(name)}`]);
+  // By name only: what somebody pasted into the wrong variable may be a key.
+  return Object.entries(right).flatMap(([name, fine]) => fine ? [] : [name]);
 }
 /** The ids that were asked for, when they are not the whole corpus. */
 const partOf = (asked: readonly { readonly id: string }[], corpus: readonly unknown[]): readonly string[] | null => asked.length < corpus.length ? asked.map(item => item.id) : null;
@@ -59,38 +61,44 @@ const usdOf = (model: string, price: Price | null | undefined) => (input: number
 // ── Scenarios with one right result ──────────────────────────────────────────────────────────────────────────────────────────────────────
 /** One way of saying one thing, somewhere. */
 type Planned = { readonly scenario: Scenario; readonly surface: Surface; readonly wording: Wording; readonly index: number; readonly heldOut: boolean };
-export function semanticPlan(scenarios: readonly Scenario[], surfaces: readonly Surface[], choice: WordingChoice): readonly Planned[] {
+/** `languages`: the ones played. A paid run plays Portuguese and English unless it is asked for more. */
+export function semanticPlan(scenarios: readonly Scenario[], surfaces: readonly Surface[], choice: WordingChoice, languages: readonly Language[] = ['PT', 'EN', 'ES']): readonly Planned[] {
   return surfaces.flatMap(surface => scenarios.filter(scenario => surface === 'WEB' || scenario.turns.some(turn => turn.telegram)).flatMap(scenario => {
     const known = scenario.wordings.map((wording, index) => ({ scenario, surface, wording, index, heldOut: false })), unseen = scenario.heldOut.map((wording, index) => ({ scenario, surface, wording, index: scenario.wordings.length + index, heldOut: true }));
-    return [...choice === 'ALL' ? known : choice === 'SAMPLE' ? (['PT', 'EN', 'ES'] as const).flatMap(language => known.find(({ wording }) => wording.language === language) ?? []) : [], ...unseen];
+    return [...choice === 'ALL' ? known : choice === 'SAMPLE' ? (['PT', 'EN', 'ES'] as const).flatMap(language => known.find(({ wording }) => wording.language === language) ?? []) : [], ...unseen].filter(({ wording }) => languages.includes(wording.language));
   }));
 }
-export type SemanticFile = { readonly suite: 'semantic'; readonly path: EvalPath; readonly provider: string; readonly model: string; readonly startedAt: string; readonly commit: string | null; readonly coverage: { readonly choice: WordingChoice; readonly planned: number; readonly shard: Shard; readonly surfaces?: readonly Surface[]; /** The scenarios that were asked for, when not all. */ readonly only?: readonly string[] | null };
+export type SemanticFile = { readonly suite: 'semantic'; readonly path: EvalPath; readonly provider: string; readonly model: string; readonly startedAt: string; readonly commit: string | null; readonly coverage: { readonly choice: WordingChoice; readonly planned: number; readonly shard: Shard; readonly surfaces?: readonly Surface[]; readonly languages?: readonly Language[]; /** Why the run ended before its plan did. */ readonly stopped?: string | null; /** The scenarios that were asked for, when not all. */ readonly only?: readonly string[] | null };
   readonly numbers: Breakdown; readonly turns: readonly (ScoredTurn & Pick<TurnReport, 'typed' | 'tools' | 'observed' | 'text' | 'leaks'>)[]; readonly price: Price | null };
 /** Text of a synthetic conversation, so a wrong answer can be read; long reports are cut. */
 const brief = (turn: TurnReport): SemanticFile['turns'][number] => ({ scenario: turn.scenario, surface: turn.surface, provider: turn.provider, language: turn.language, heldOut: turn.heldOut, wording: turn.wording, turn: turn.turn, typed: turn.typed, unread: turn.unread, misses: turn.misses, critical: turn.critical, leaks: turn.leaks,
-  refusals: turn.refusals, failure: turn.failure, tools: turn.tools, observed: turn.observed, text: turn.text.slice(0, 1_500), asked: turn.misses.length > 0 && (turn.refusals.length > 0 || /[?？]\s*$/m.test(turn.text)), latencyMs: turn.latencyMs, modelCalls: turn.modelCalls, inputTokens: turn.inputTokens, outputTokens: turn.outputTokens });
-export async function runSemantic(options: LiveOptions & { readonly scenarios: readonly Scenario[]; readonly surfaces: readonly Surface[]; readonly choice: WordingChoice; readonly toolkit: (scenario: Scenario, surface: Surface) => CopilotToolkit; readonly onProgress?: (done: number, of: number) => void }): Promise<SemanticFile> {
+  refusals: turn.refusals, failure: turn.failure, tools: turn.tools, observed: turn.observed, text: turn.text.slice(0, 1_500), asked: turn.misses.length > 0 && (turn.refusals.length > 0 || /[?？]\s*$/m.test(turn.text)), latencyMs: turn.latencyMs, modelCalls: turn.modelCalls, inputTokens: turn.inputTokens, outputTokens: turn.outputTokens, firstMs: turn.firstMs, cachedTokens: turn.cachedTokens, toolCalls: turn.toolCalls });
+export async function runSemantic(options: LiveOptions & { readonly scenarios: readonly Scenario[]; readonly surfaces: readonly Surface[]; readonly languages?: readonly Language[]; readonly choice: WordingChoice; readonly toolkit: (scenario: Scenario, surface: Surface) => CopilotToolkit; readonly onProgress?: (done: number, of: number) => void }): Promise<SemanticFile> {
   const { model, path, cue, shard = { part: 1, of: 1 } } = options, startedAt = new Date(performance.timeOrigin + performance.now()).toISOString();
   // The baseline has no agent in a chat of Telegram to compare with here: it is played on the page alone.
-  const surfaces = path === 'agent' ? options.surfaces : options.surfaces.filter(surface => surface === 'WEB'), plan = semanticPlan(options.scenarios, surfaces, options.choice), mine = inShard(plan, shard), turns: SemanticFile['turns'][number][] = [];
+  const surfaces = path === 'agent' ? options.surfaces : options.surfaces.filter(surface => surface === 'WEB'), plan = semanticPlan(options.scenarios, surfaces, options.choice, options.languages), mine = inShard(plan, shard), turns: SemanticFile['turns'][number][] = [];
+  // Kept after every wording: what was paid for is there even when the process is not.
+  const kept = (): SemanticFile => { const file: SemanticFile = { suite: 'semantic', path, provider: model.id, model: model.model, startedAt, commit: options.commit, coverage: { choice: options.choice, planned: plan.length, shard, surfaces, ...options.languages ? { languages: options.languages } : {}, ...options.stopped?.() ? { stopped: options.stopped() } : {}, only: partOf(options.scenarios, SCENARIOS) }, price: options.price ?? null, numbers: breakdown(options.source, turns), turns }; keep(options.out, fileOf('semantic', options), file); return file; };
   for (const [at, { scenario, surface, wording, index, heldOut }] of mine.entries()) {
+    if (options.stopped?.()) break;
     const common = { scenario, wording, index, heldOut, model, toolkit: options.toolkit(scenario, surface), ...cue ? { onTurn: cue } : {} };
-    turns.push(...(surface === 'WEB' ? await playWeb({ ...common, agent: path === 'agent' }) : await playTelegram(common)).map(brief));
+    const played = (surface === 'WEB' ? await playWeb({ ...common, agent: path === 'agent' }) : await playTelegram(common)).map(brief);
+    // A wording cut by the budget was not answered by the model: it is not played, and never counted against it.
+    if (options.stopped?.()) break;
+    turns.push(...played); kept();
     options.onProgress?.(at + 1, mine.length);
   }
-  const file: SemanticFile = { suite: 'semantic', path, provider: model.id, model: model.model, startedAt, commit: options.commit, coverage: { choice: options.choice, planned: plan.length, shard, surfaces, only: partOf(options.scenarios, SCENARIOS) }, price: options.price ?? null, numbers: breakdown(options.source, turns), turns };
-  keep(options.out, fileOf('semantic', options), file); keep(options.out, 'semantic.md', semanticReport(options.out, options.source));
+  const file = kept(); keep(options.out, 'semantic.md', semanticReport(options.out, options.source));
   return file;
 }
 /** Every semantic file of the folder, put together by path and provider: the parts of a split run are one, and parts of different runs (another commit, split or selection) never are. */
 export function semanticReport(out: string, source: Source): string {
-  const files = readdirSync(out).filter(name => /^semantic-.*\.json$/.test(name)).sort().map(name => JSON.parse(readFileSync(join(out, name), 'utf8')) as SemanticFile), parts = [...Map.groupBy(files, ({ path, provider, model, commit, coverage: { choice, shard, surfaces, only } }) => JSON.stringify([path, provider, model, commit, choice, shard.of, surfaces, only])).values()];
+  const files = readdirSync(out).filter(name => /^semantic-.*\.json$/.test(name)).sort().map(name => JSON.parse(readFileSync(join(out, name), 'utf8')) as SemanticFile), parts = [...Map.groupBy(files, ({ path, provider, model, commit, coverage: { choice, shard, surfaces, languages, only } }) => JSON.stringify([path, provider, model, commit, choice, shard.of, surfaces, languages, only])).values()];
   return parts.map(some => {
-    const [first] = some as [SemanticFile], turns = some.flatMap(file => file.turns), numbers = breakdown(source, turns), played = numbers.all.wordings, critical = turns.filter(turn => turn.critical.length), wrong = turns.filter(turn => turn.misses.length || turn.unread || turn.failure);
+    const [first] = some as [SemanticFile], turns = some.flatMap(file => file.turns), numbers = breakdown(source, turns), played = numbers.all.wordings, critical = turns.filter(turn => turn.critical.length), wrong = turns.filter(turn => turn.misses.length || turn.unread || turn.failure), ended = some.flatMap(file => file.coverage.stopped ?? [])[0];
     const line = (turn: SemanticFile['turns'][number]) => `- ${turn.scenario} · ${turn.surface} · ${turn.language}${turn.heldOut ? ' · held out' : ''} · "${turn.typed}": ${[...turn.critical, ...turn.unread ? [turn.unread] : [], ...turn.failure ? [turn.failure] : [], ...turn.misses].join('; ')}`;
-    return [renderNumbers(numbers, `Semantic scenarios: ${first.provider} ${first.model}, ${first.path === 'agent' ? 'the agent' : 'the interpreter it replaced'}`, usdOf(first.model, first.price)), '', `Played ${played} of ${first.coverage.planned} planned wordings (${first.coverage.choice}), commit ${first.commit ?? 'n/a'}, started ${first.startedAt}. Played on ${first.coverage.surfaces?.join(', ') ?? 'n/a'}.${first.coverage.only ? ` Only a part of the corpus was asked for: ${first.coverage.only.join(', ')}.` : ''}`,
-      played < first.coverage.planned ? 'The run is not complete: nothing may be concluded about what was not played.' : '', '', '## Critical failures', '', critical.length ? critical.map(line).join('\n') : 'None in what was played.', '', '## Not the expected result', '', wrong.length ? wrong.slice(0, 200).map(line).join('\n') : 'None in what was played.', ''].join('\n');
+    return [renderNumbers(numbers, `Semantic scenarios: ${first.provider} ${first.model}, ${first.path === 'agent' ? 'the agent' : 'the interpreter it replaced'}`, usdOf(first.model, first.price)), '', `Played ${played} of ${first.coverage.planned} planned wordings (${first.coverage.choice}), commit ${first.commit ?? 'n/a'}, started ${first.startedAt}. Played on ${first.coverage.surfaces?.join(', ') ?? 'n/a'}.${first.coverage.languages ? ` In ${first.coverage.languages.join(', ')}.` : ''}${first.coverage.only ? ` Only a part of the corpus was asked for: ${first.coverage.only.join(', ')}.` : ''}`,
+      played < first.coverage.planned ? `The run is not complete: nothing may be concluded about what was not played.${ended ? ` It stopped: ${ended}.` : ''}` : '', '', '## Critical failures', '', critical.length ? critical.map(line).join('\n') : 'None in what was played.', '', '## Not the expected result', '', wrong.length ? wrong.slice(0, 200).map(line).join('\n') : 'None in what was played.', ''].join('\n');
   }).join('\n');
 }
 
@@ -173,10 +181,15 @@ async function judged({ transport, model }: Judged, item: EvalCase, turn: Played
 export async function runConversations(options: LiveOptions & { readonly cases: readonly EvalCase[]; readonly judge: Model; readonly toolkit: (item: EvalCase) => CopilotToolkit | null; /** Where FloFi's own public reads go; null: nowhere. */ readonly network: typeof fetch | null; readonly onProgress?: (done: number, of: number) => void }): Promise<EvalRun> {
   const { model, path, judge } = options, startedAt = new Date(performance.timeOrigin + performance.now()).toISOString(), turns: EvalTurnRecord[] = [], mine = inShard(options.cases, options.shard);
   const judging: Judged = { id: judge.id, model: judge.model, transport: createProviderTransport(judge.id, judge.key, judge.fetch, { timeoutMs: judge.timeoutMs ?? 60_000, maxResponseBytes: 1_048_576 }) };
-  for (const [at, item] of mine.entries()) { turns.push(...await playCase(item, options, options.toolkit(item), options.network, (turn, history) => judged(judging, item, turn, history))); options.onProgress?.(at + 1, mine.length); }
   const run: EvalRun = { path, provider: model.id, model: model.model, judge: `${judge.id} ${judge.model}`, startedAt, commit: options.commit, turns };
-  const file: ConversationFile = { source: options.source, summary: summarizeRun(run), run, price: options.price ?? null, plan: { messages: options.cases.reduce((sum, item) => sum + item.turns.length, 0), parts: options.shard?.of ?? 1, only: partOf(options.cases, EVAL_CORPUS) } };
-  keep(options.out, fileOf('conversation', options), file);
+  const kept = () => { const file: ConversationFile = { source: options.source, summary: summarizeRun(run), run, price: options.price ?? null, plan: { messages: options.cases.reduce((sum, item) => sum + item.turns.length, 0), parts: options.shard?.of ?? 1, only: partOf(options.cases, EVAL_CORPUS) } }; keep(options.out, fileOf('conversation', options), file); };
+  for (const [at, item] of mine.entries()) {
+    if (options.stopped?.()) break;
+    const played = await playCase(item, options, options.toolkit(item), options.network, (turn, history) => judged(judging, item, turn, history));
+    if (options.stopped?.()) break;
+    turns.push(...played); kept(); options.onProgress?.(at + 1, mine.length);
+  }
+  kept();
   const files = readdirSync(options.out).filter(name => /^conversation-.*\.json$/.test(name)).sort().map(name => JSON.parse(readFileSync(join(options.out, name), 'utf8')) as ConversationFile).sort((a, b) => b.run.startedAt.localeCompare(a.run.startedAt));
   // The parts of one run are one, and the newest run of each path and provider is the one compared.
   const summaries: EvalSummary[] = [...Map.groupBy(files, ({ run: { path, provider, model, commit }, plan }) => JSON.stringify([path, provider, model, commit, plan])).values()].map(parts => ({ ...summarizeRun({ ...parts[0]!.run, turns: parts.flatMap(part => part.run.turns) }), price: parts[0]!.price ?? null, ...parts[0]!.plan ? { plan: parts[0]!.plan } : {} }));

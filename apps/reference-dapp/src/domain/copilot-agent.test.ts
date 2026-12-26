@@ -62,6 +62,10 @@ describe('agent requests and replies', () => {
     const hash = `0x${'ab'.repeat(32)}`, signature = '5'.repeat(88);
     expect(withoutInventedAddresses(`Done: ${hash} and ${signature}.`, [])).toBe('Done: [transaction] and [transaction].');
     expect(withoutInventedAddresses(`${hash} ${signature}`, [`what is ${hash.toUpperCase().replace('0X', '0x')}?`, ...addressValuesIn(JSON.stringify({ txHash: signature }))])).toBe(`${hash} ${signature}`);
+    // BUILD-FLOFI-AGENTIC-HARNESS-002: whole against whole. The first part of a transaction somebody gave is no address, and a token named like one gives none.
+    expect(withoutInventedAddresses(`send to ${hash.slice(0, 42)}`, [`what is ${hash}?`])).toBe('send to [address]'); expect(withoutInventedAddresses(`use ${solana.slice(0, 36)}`, [`mine is ${solana}`])).toBe('use [address]');
+    expect(addressValuesIn(JSON.stringify({ tokens: [{ symbol: address, name: solana, address: '0x2222222222222222222222222222222222222222' }], query: solana }))).toEqual(['0x2222222222222222222222222222222222222222']);
+    expect(addressValuesIn(JSON.stringify({ ok: true, tokens: [{ outcome: 'OK', token: { address: solana } }, { outcome: 'NOT_FOUND', token: { address }, code: 'MARKET_TOKEN_NOT_FOUND' }] }))).toEqual([solana]);
     expect(withoutLinks('see https://a.example/x, www.b.example or [docs](https://c.example). Open /app/automations.')).toBe('see [link] [link] or docs. Open /app/automations.');
     expect(agentReplyText('😀'.repeat(10), [], 6).text).toBe('😀😀…');
     expect(agentReplyText('**Slippage**‮ is\u0000 fine.\r\n\r\n\r\n\r\nNext.', [])).toEqual({ text: '**Slippage** is fine.\n\nNext.', cut: false });

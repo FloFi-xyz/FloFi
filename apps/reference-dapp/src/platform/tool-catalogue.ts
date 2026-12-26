@@ -30,6 +30,11 @@ export type AgentPermission = 'TURN' | /** This browser's verified FloFi session
 export type McpToolScope = 'flofi.strategy' | 'flofi.approval' | 'flofi.runs';
 /** What a tool that ran out of time may say about its effects (`timeoutResult`, `mcp/tools.ts`). */
 export type ToolTimeout = 'READ_ONLY' | 'STATUS_READ' | 'EFFECT_UNKNOWN';
+/**
+ * What a turn with nothing in progress may start without. PLAN: what changes, removes or finishes work there is, and an outcome to plan for. AUTOMATIONS: creating and changing one. A model always sees the opener that adds them.
+ */
+export const TOOL_SETS = ['PLAN', 'AUTOMATIONS'] as const;
+export type ToolSet = (typeof TOOL_SETS)[number];
 type Surfaces = Readonly<{ WEB?: AgentPermission; TELEGRAM?: AgentPermission; WHATSAPP?: AgentPermission; MCP?: McpToolScope; MCP_APP?: McpToolScope }>;
 export type ToolEntry = { readonly risk: ToolRisk;
   /** Whether FloFi keeps something of the call: a record, a request or a session. A workflow draft is the person's own page, not a record. */ readonly writes: boolean;
@@ -37,6 +42,7 @@ export type ToolEntry = { readonly risk: ToolRisk;
   readonly privacy: ToolPrivacy;
   /** MODEL: the result goes back into the loop. SURFACE: closed fields go to the surface, which reads, shows, asks and does. */ readonly returns: 'MODEL' | 'SURFACE';
   /** The telemetry category (`toolCategories`). */ readonly category: string;
+  /** BUILD-FLOFI-AGENTIC-HARNESS-002 (P02): the set a model opens this tool with, where a turn may start without it (`open_workflow_capabilities`). Absent: offered from the first request. */ readonly set?: ToolSet;
   /** Where it is offered, with the permission or scope it needs there. */ readonly surfaces: Surfaces; readonly timeout: ToolTimeout };
 
 type Extra = Partial<Omit<ToolEntry, 'surfaces' | 'category'>>;
@@ -58,8 +64,8 @@ export const TOOL_CATALOGUE = Object.freeze({
   get_quote: tool('QUOTE', CHAT),
   get_workflow_context: tool('WORKFLOW', CHAT, context),
   get_wallet_context: tool('WALLET', CHAT, context),
-  validate_strategy: tool('VALIDATION', { ...CHAT, ...STRATEGY }),
-  plan_goal: tool('PLANNING', CHAT),
+  validate_strategy: tool('VALIDATION', { ...CHAT, ...STRATEGY }, { set: 'PLAN' }),
+  plan_goal: tool('PLANNING', CHAT, { set: 'PLAN' }),
   explain_failure: tool('EXPLANATION', CHAT),
   compare_lending_markets: tool('MARKET', CHAT),
   flofi_reference: tool('REFERENCE', CHAT),
@@ -87,18 +93,18 @@ export const TOOL_CATALOGUE = Object.freeze({
   manage_settings: tool('ACCOUNT', OWN, { ...account, confirmation: 'BY_OPERATION' }),
   manage_guardians: tool('PORTFOLIO', OWN_CHAT, { ...account, confirmation: 'CARD', confirmationInChat: 'LINK' }),
   // Automations: a proposal says nothing of the saved ones, so it needs nobody proven; the card's button does.
-  propose_automations: tool('WORKFLOW', CHAT, { ...account, confirmation: 'CARD', confirmationInChat: 'LINK' }),
-  change_automation: tool('WORKFLOW', CHAT, { ...account, confirmation: 'CARD', confirmationInChat: 'LINK' }),
+  propose_automations: tool('WORKFLOW', CHAT, { ...account, confirmation: 'CARD', confirmationInChat: 'LINK', set: 'AUTOMATIONS' }),
+  change_automation: tool('WORKFLOW', CHAT, { ...account, confirmation: 'CARD', confirmationInChat: 'LINK', set: 'AUTOMATIONS' }),
   manage_automations: tool('WORKFLOW', CHAT, { ...account, confirmation: 'CARD', confirmationInChat: 'LINK' }),
   // The language of FloFi's own messages in this conversation, which keeps it and nothing else: no record of the person's changes, so there is nobody to prove and nothing to confirm.
   set_reply_language: tool('ACCOUNT', CHAT, { returns: 'SURFACE' }),
   // Workflow capabilities and guided flows: typed arguments FloFi's engine resolves, and a draft or a question as the result.
   open_workflow_capabilities: tool('CAPABILITIES', CHAT),
   propose_workflow_steps: tool('WORKFLOW', CHAT, proposal),
-  change_workflow_step: tool('WORKFLOW', CHAT, proposal),
-  remove_workflow_step: tool('WORKFLOW', CHAT, proposal),
-  plan_workflow_for_goal: tool('WORKFLOW', CHAT, proposal),
-  manage_liquidity_position: tool('WORKFLOW', CHAT, { ...proposal, privacy: 'SHOWN_BY_FLOFI' }),
+  change_workflow_step: tool('WORKFLOW', CHAT, { ...proposal, set: 'PLAN' }),
+  remove_workflow_step: tool('WORKFLOW', CHAT, { ...proposal, set: 'PLAN' }),
+  plan_workflow_for_goal: tool('WORKFLOW', CHAT, { ...proposal, set: 'PLAN' }),
+  manage_liquidity_position: tool('WORKFLOW', CHAT, { ...proposal, privacy: 'SHOWN_BY_FLOFI', set: 'PLAN' }),
   start_guided_flow: tool('WORKFLOW', WEB_TELEGRAM, { ...proposal, privacy: 'SHOWN_BY_FLOFI' }),
   workflow_lifecycle: tool('WORKFLOW', WEB, proposal),
   // MCP: discovery, authoring, preview and education.
@@ -146,6 +152,15 @@ const IDS = Object.freeze(Object.keys(TOOL_CATALOGUE) as ToolId[]);
 export const toolEntry = (id: string): ToolEntry | null => Object.hasOwn(TOOL_CATALOGUE, id) ? TOOL_CATALOGUE[id as ToolId] : null;
 /** Every tool a surface may offer. What a deployment turns off is still one of them; what is not here is never offered. */
 export const toolsOn = (surface: ToolSurface): readonly ToolId[] => IDS.filter(id => toolEntry(id)!.surfaces[surface] !== undefined);
+/**
+ * BUILD-FLOFI-AGENTIC-HARNESS-002 (P05, P10): what kind of knowledge a tool's answer is, by its category. Only LIVE and ACCOUNT are figures of now, so only they may stand behind a figure in a reply.
+ * DOCUMENT: a text somebody wrote and reviewed. LIVE: the market or the chain, observed at a time the answer states. CAPABILITY: what FloFi can do. ACCOUNT: the person's own state.
+ */
+export type EvidenceKind = 'DOCUMENT' | 'LIVE' | 'CAPABILITY' | 'ACCOUNT';
+const EVIDENCE: Readonly<Record<string, EvidenceKind>> = Object.freeze({ REFERENCE: 'DOCUMENT', EXPLANATION: 'DOCUMENT', ROUTE: 'LIVE', QUOTE: 'LIVE', MARKET: 'LIVE', MARKET_DATA: 'LIVE', PRICE: 'LIVE', YIELD: 'LIVE',
+  WORKFLOW: 'ACCOUNT', WALLET: 'ACCOUNT', ACCOUNT: 'ACCOUNT', PORTFOLIO: 'ACCOUNT' });
+/** A tool FloFi does not have is evidence of nothing current. */
+export const evidenceOf = (id: string): EvidenceKind => EVIDENCE[toolEntry(id)?.category ?? ''] ?? 'CAPABILITY';
 /** How the call of a tool is confirmed on a surface, or null where it is not offered. */
 export function confirmationOn(id: string, surface: ToolSurface): ToolConfirmation | null {
   const entry = toolEntry(id);

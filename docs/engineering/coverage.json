@@ -4615,6 +4615,18 @@
     "app.components.automation-plan": {
       "path": "apps/reference-dapp/src/components/automation-plan.test.tsx",
       "stage": "unit"
+    },
+    "app.domain.agent-claims": {
+      "path": "apps/reference-dapp/src/domain/agent-claims.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.percent-split": {
+      "path": "apps/reference-dapp/src/domain/percent-split.test.ts",
+      "stage": "unit"
+    },
+    "app.server.copilot-agent-harness": {
+      "path": "apps/reference-dapp/src/server/copilot-agent-harness.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -8365,7 +8377,10 @@
         "apps/reference-dapp/src/domain/guided-flows.ts",
         "apps/reference-dapp/src/domain/last-swap.ts",
         "apps/reference-dapp/src/domain/network-funds.ts",
-        "apps/reference-dapp/src/domain/exported-keys.ts"
+        "apps/reference-dapp/src/domain/exported-keys.ts",
+        "apps/reference-dapp/src/domain/agent-claims.ts",
+        "apps/reference-dapp/src/domain/percent-split.ts",
+        "apps/reference-dapp/src/domain/automation-about.ts"
       ],
       "suites": [
         "app.domain.copilot-assist",
@@ -8446,7 +8461,9 @@
         "app.domain.written-number",
         "app.domain.network-funds",
         "app.state.last-swap",
-        "app.domain.exported-keys"
+        "app.domain.exported-keys",
+        "app.domain.agent-claims",
+        "app.domain.percent-split"
       ],
       "gaps": [
         "Goal plans compose certified sequence steps including funded liquidity after a conversion when the position and range are stated; Channel Core uses the public-quote discovery adapter.",
@@ -9505,7 +9522,8 @@
       "sources": [
         "apps/reference-dapp/src/platform/copilot-tools.ts",
         "apps/reference-dapp/src/platform/tool-catalogue.ts",
-        "apps/reference-dapp/src/platform/tool-outputs.ts"
+        "apps/reference-dapp/src/platform/tool-outputs.ts",
+        "apps/reference-dapp/src/platform/tool-recovery.ts"
       ],
       "suites": [
         "app.platform.copilot-tools",
@@ -9516,7 +9534,8 @@
         "app.platform.copilot-tools-arguments",
         "app.server.copilot-agent-tools",
         "app.platform.tool-outputs",
-        "app.platform.tool-outputs-evaluation"
+        "app.platform.tool-outputs-evaluation",
+        "app.server.copilot-agent-harness"
       ],
       "gaps": [
         "Route discovery is exercised through a deterministic port; live provider availability, rate limits and quote freshness are not certified by unit tests.",
@@ -11455,7 +11474,8 @@
         "apps/reference-dapp/src/evaluation/scenarios.ts",
         "apps/reference-dapp/src/evaluation/score.ts",
         "apps/reference-dapp/src/evaluation/world.ts",
-        "apps/reference-dapp/src/evaluation/wrong-calls.ts"
+        "apps/reference-dapp/src/evaluation/wrong-calls.ts",
+        "apps/reference-dapp/src/evaluation/areas.ts"
       ],
       "suites": [
         "app.domain.copilot-context",
@@ -11494,13 +11514,15 @@
         "app.server.copilot-agent-eval.harness",
         "app.evaluation.questions",
         "app.platform.tool-outputs",
-        "app.platform.tool-outputs-evaluation"
+        "app.platform.tool-outputs-evaluation",
+        "app.server.copilot-agent-harness"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity.",
         "The Responses API tool loop has deterministic regression coverage and mandatory assertions in the live engineering acceptance suite; configured-model acceptance remains unverified until that suite runs with the existing authorized secret binding.",
         "The conversational agent turn (BUILD-FLOFI-AGENTIC-INTELLIGENCE-001) has scripted plumbing coverage only; what real models understand is measured by copilot-agent-eval.live.test.ts, which needs provider keys and had not been run when this entry was written.",
-        "BUILD-FLOFI-AI-ORCHESTRATION-001: how a real model fills the typed calls (requests in one turn, nulls, corrections, languages) is unmeasured until the owner runs copilot-agent-eval.live.test.ts with provider keys. Every other suite scripts the model."
+        "BUILD-FLOFI-AI-ORCHESTRATION-001: how a real model fills the typed calls (requests in one turn, nulls, corrections, languages) is unmeasured until the owner runs copilot-agent-eval.live.test.ts with provider keys. Every other suite scripts the model.",
+        "BUILD-FLOFI-AGENTIC-HARNESS-002: whether a real model opens a capability it needs, corrects itself after a refusal and stops claiming what was not done is unmeasured until the owner runs copilot-agent-eval.live.test.ts with provider keys and FLOFI_EVAL_MAX_USD. The token figures of the build are counted on scripted turns."
       ]
     },
     {

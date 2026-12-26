@@ -28,7 +28,7 @@ export const OWNER_ACTIVE_RUN_PHASES: readonly string[] = ['authorizing', 'provi
 
 type Run = Pick<RunView, 'state' | 'steps' | 'groups' | 'halted' | 'code'>;
 const reconciled = (run: Run) => run.steps.filter(step => step.state === 'RECONCILED').length;
-const sentAny = (run: Run) => run.groups.some(g => g.signed || ['SUBMITTED', 'UNCERTAIN', 'RECONCILED', 'FAILED'].includes(g.state))
+export const sentAny = (run: Run) => run.groups.some(g => g.signed || ['SUBMITTED', 'UNCERTAIN', 'RECONCILED', 'FAILED'].includes(g.state))
   || run.steps.some(step => ['RECONCILED', 'UNCERTAIN', 'FAILED'].includes(step.state));
 /**
  * BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P06): a step whose wallet request may have executed without FloFi learning it, by its own code or its group's: the rule

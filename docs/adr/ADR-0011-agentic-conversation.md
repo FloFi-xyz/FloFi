@@ -191,3 +191,17 @@ keys, sign-in methods and deleting the account are not tools.
 - A message that used to be answered at once now waits for a model, with its cost and latency.
 
 **Not known.** How well a real model fills these fields. Every test of this change scripts the model's answer. See the build record.
+
+## Amendment: BUILD-FLOFI-AGENTIC-HARNESS-002 (2026-12-26)
+
+**Decision.** The harness stays one loop. What changes is what it offers first, what it says after a refusal and what a reply may claim.
+
+- **Tools come in sets.** Each catalogue row may name one (`PLAN`, `AUTOMATIONS`). Where a turn starts lean, proposing steps is always there, an opener brings the rest, and a call to a closed tool opens its set. Where a provider binds its reasoning
+  to the tools of the request, every tool is sent every time. No request may need more model calls than before to save tokens.
+- **A refusal is something to act on.** It names the field and what the field takes, and carries one fixed sentence on what comes next. It never repeats what the model wrote. Reads may be asked once more, changes never.
+- **A reply claims what a tool did.** Words that say something was saved, created, sent or signed, when nothing in the turn did it, are sent back once. If they come again, FloFi answers that nothing was done. This reads the model's words, never the
+  person's, and asks no second model. A correction cannot change the account.
+- **Evidence has a kind.** A tool declares whether it answers with a document, live state, a capability or the account's own data. Only live state and account data ground a figure. This is where a documentary source would plug in.
+- **An evaluation has a budget.** A run with real models makes no request without an amount, and none that could pass it.
+
+**Not known.** How a real model behaves with any of this. See the build record.

@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { act } from '../domain/copilot-session.test-harness';
 import { COPILOT_OUTPUT_SCHEMA_V2 } from '../domain/copilot-intent-v2';
-import { AGENT_FIELDS, AGENT_WORDING, agentToolDefinitions, workflowCall, WORKFLOW_SCHEMAS } from './copilot-agent';
+import { AGENT_FIELDS, AGENT_WORDING, agentToolDefinitions, LEFT_OUT, workflowCall, WORKFLOW_SCHEMAS } from './copilot-agent';
 
 const call = (name: string, args: Record<string, unknown>) => workflowCall(name, JSON.stringify({ language: 'EN', ...args }), null)!;
 const read = (name: string, args: Record<string, unknown>) => { const out = call(name, args); if (!out.ok || out.terminal.kind !== 'INTENT') throw new Error(JSON.stringify(out)); return out.terminal; };
@@ -64,6 +64,7 @@ describe('what a model is told so it corrects its call', () => {
     ['plan_workflow_for_goal', { goal: { source: { network: 'BASE', asset: 'USDC', amount: '5' }, target: { network: 'BASE', asset: 'ETH', use: 'HOLD' }, share: { kind: 'ALL' } } }, 'arguments.goal: give one of source.amount, share'],
     ['propose_workflow_steps', { actions: [{ ...swap(), share: { kind: 'PERCENT', value: '150' } }] }, 'arguments.actions[0].share.value'],
     ['propose_workflow_steps', { actions: [swap({ amount: '5' }), { ...send(), recipientRef: 'my brother' }] }, 'arguments.actions[1].recipientRef'],
+    ['propose_workflow_steps', { actions: [swap({ amount: '5' }), send()], reuse: { from: { step: 'TRANSFER', ordinal: null }, fields: ['recipient'] } }, 'arguments.reuse'],
     ['propose_workflow_steps', { actions: [swap({ amount: '5' })], insert: { position: 'BEFORE', anchor: { step: 'SWAP', ordinal: null } } }, 'arguments.insert'],
   ])('%s %j', (name, args, detail) => { const out = refused(name, args); expect(out.code).toBe('ARGUMENTS_INVALID'); expect(out.detail).toContain(detail); });
   it('never repeats what a private-looking value was', () => {
@@ -78,29 +79,55 @@ describe('the tools a model sees', () => {
     for (const field of ['amountChange', 'payment', 'scope', 'protocol']) expect(of('change_workflow_step'), field).toContain(`"${field}"`);
     expect(of('propose_workflow_steps')).not.toContain('"insert"'); expect(of('plan_workflow_for_goal')).toContain('KAMINO_LEND'); expect(of('plan_workflow_for_goal')).not.toContain('supply it on Aave');
   });
-  it('ask for the fields and values the arguments are checked against, no other and none missing', () => {
+  it('ask for the fields and values the arguments are checked against, no other and none missing: a field is optional when leaving it out is asked about, and said when it is not', () => {
     type Node = Record<string, unknown>;
-    /** A schema without its wording: `$defs` where they are used, a choice that may be null in one form, and which fields are asked for apart. */
+    const nullable = (node: Node): boolean => Array.isArray(node.type) ? node.type.includes('null') : Array.isArray(node.anyOf) && (node.anyOf as Node[]).some(item => item.type === 'null');
+    /** A schema without its wording: `$defs` where they are used, a field that may be null as the value it takes, and which fields have to be stated apart. */
     const shape = (node: unknown, defs: Node, path: string, asked: Map<string, unknown>): unknown => {
       if (Array.isArray(node)) return node.map((item, at) => shape(item, defs, `${path}[${at}]`, asked));
       if (!node || typeof node !== 'object') return node;
-      const { description: _description, required, $defs: _defs, ...rest } = node as Node; void _description; void _defs;
+      const { description: _description, additionalProperties: _closed, required, $defs: _defs, ...rest } = node as Node; void _description; void _closed; void _defs;
       if (typeof rest.$ref === 'string') return shape(defs[rest.$ref.replace('#/$defs/', '')], defs, path, asked);
-      const [choice, none] = Array.isArray(rest.anyOf) ? rest.anyOf as Node[] : [];
-      if (choice?.type === 'string' && none?.type === 'null') return { type: ['string', 'null'], enum: [...choice.enum as string[], null] };
+      const [choice] = nullable(rest) && Array.isArray(rest.anyOf) ? (rest.anyOf as Node[]).filter(item => item.type !== 'null') : [];
+      if (choice) return shape(choice, defs, path, asked);
       if (required) asked.set(path, required);
-      return Object.fromEntries(Object.entries(rest).map(([key, value]) => [key, key === 'properties' ? Object.fromEntries(Object.entries(value as Node).map(([name, child]) => [name, shape(child, defs, `${path}.${name}`, asked)])) : shape(value, defs, `${path}.${key}`, asked)]));
+      return Object.fromEntries(Object.entries(rest).map(([key, value]) => [key, key === 'type' && Array.isArray(value) ? value.find(type => type !== 'null') : key === 'enum' ? (value as unknown[]).filter(item => item !== null)
+        : key === 'properties' ? Object.fromEntries(Object.entries(value as Node).map(([name, child]) => [name, shape(child, defs, `${path}.${name}`, asked)])) : shape(value, defs, `${path}.${key}`, asked)]));
     };
+    const stated = ['placement', 'outputAsset', 'recipientRef', 'step', 'ordinal'], lists = ['assets', 'deposits'];
     for (const [name, checked] of Object.entries(WORKFLOW_SCHEMAS)) {
-      const sent = tools.find(tool => tool.name === name)!.parameters as Node, offered = new Map<string, unknown>(), whole = new Map<string, unknown>();
-      expect(shape(sent, (sent.$defs ?? {}) as Node, name, offered), name).toEqual(shape(checked, {}, name, whole));
-      // Only a change asks for less than everything: the one or two fields that change. What is left out is read as null.
-      if (name !== 'change_workflow_step') { expect([...offered]).toEqual([...whole]); continue; }
-      expect(offered.get(name)).toEqual(['language', 'mode', 'target', 'changes']); expect(offered.has(`${name}.changes`)).toBe(false); expect(offered.get(`${name}.payment.anyOf[0]`)).toEqual(['op']);
-      expect(offered.get(`${name}.target`)).toEqual(whole.get(`${name}.target`)); expect(offered.get(`${name}.changes.share.anyOf[0]`)).toEqual(whole.get(`${name}.changes.share.anyOf[0]`));
+      const sent = tools.find(tool => tool.name === name)!.parameters as Node, offered = new Map<string, unknown>(), whole = new Map<string, unknown>(), seen = shape(sent, (sent.$defs ?? {}) as Node, name, offered) as Node, wanted = shape(checked, {}, name, whole) as Node;
+      if (name === 'plan_workflow_for_goal') {
+        // The position of a goal is the LIQUIDITY step of the other capability: named here, and checked field by field all the same.
+        const goal = (node: Node) => (node.properties as { goal: { properties: Node } }).goal.properties; expect(goal(seen).liquidity).toEqual({ type: 'object' }); expect(Object.keys((goal(wanted).liquidity as { properties: Node }).properties)).toContain('rangeUnit'); goal(wanted).liquidity = { type: 'object' };
+      }
+      expect(seen, name).toEqual(wanted);
+      const at = (path: string): Node => path.split('.').slice(1).reduce<Node>((node, part) => { const [, key, index] = /^([^[]+)(?:\[(\d+)\])?$/.exec(part)!, inside = (node.anyOf && nullable(node) ? (node.anyOf as Node[])[0]! : node) as Node, child = (inside.properties as Node | undefined)?.[key!] ?? inside[key!]; return (index === undefined ? child : (child as unknown[])[Number(index)]) as Node; }, checked);
+      for (const [path, needed] of offered) {
+        const { properties } = ((node: Node) => node.anyOf && nullable(node) ? (node.anyOf as Node[])[0]! : node)(at(path)), changes = path.endsWith('.changes');
+        expect(needed, path).toEqual(Object.entries(properties as Record<string, Node>).filter(([field, child]) => stated.includes(field) && !changes || !nullable(child) && !lists.includes(field)).map(([field]) => field));
+      }
     }
     expect(read('change_workflow_step', { mode: 'EDIT', target: { step: null, ordinal: null }, changes: { amount: '20' } })).toEqual(read('change_workflow_step', { mode: 'EDIT', scope: null, payment: null, target: { step: null, ordinal: null },
       changes: { ...Object.fromEntries(Object.keys((WORKFLOW_SCHEMAS.change_workflow_step as { properties: { changes: { properties: Node } } }).properties.changes.properties).map(field => [field, field === 'deposits' ? [] : null])), amount: '20' } }));
+  });
+  it('read a field left out, left empty and null as one thing, for every step there is', () => {
+    type Node = Record<string, unknown>;
+    const steps = ((WORKFLOW_SCHEMAS.propose_workflow_steps as { properties: { actions: { items: { anyOf: { properties: Record<string, Node> }[] } } } }).properties.actions.items.anyOf);
+    for (const { properties } of steps) {
+      const kind = (properties.type!.enum as string[])[0]!, fields = Object.keys(properties).filter(field => field !== 'type'), of = (value: unknown) => read('propose_workflow_steps', { actions: [{ type: kind, ...Object.fromEntries(fields.map(field => [field, field === 'deposits' ? [] : value])) }], placement: null });
+      expect(read('propose_workflow_steps', { actions: [{ type: kind }] }), kind).toEqual(of(null)); expect(of(''), kind).toEqual(of(null));
+    }
+    // A choice of a position that names none keeps the one already chosen.
+    const position = (select?: unknown) => read('manage_liquidity_position', { operation: 'COLLECT', ...select === undefined ? {} : { select } }).intent; expect(position({})).toEqual(position()); expect(position({ assets: [] })).toEqual(position(null)); expect(position({ ordinal: 'FIRST' })).toMatchObject({ select: { ordinal: 'FIRST', assets: [] } });
+    // The position of a goal needs no word for what it is.
+    expect(read('plan_workflow_for_goal', { goal: { source: { network: 'BASE', asset: 'USDC', amount: '5' }, target: { network: 'BASE', asset: 'ETH', use: 'LIQUIDITY' }, liquidity: { rangeUnit: 'FULL' } } }).intent).toMatchObject({ kind: 'GOAL', goal: { liquidity: { type: 'LIQUIDITY', rangeUnit: 'FULL', deposits: [] } } });
+  });
+  it('are asked for in words that speak of leaving out, and of null only where it is stated', () => {
+    const wordsOf = (node: unknown, key: string, out: [string, string][]): [string, string][] => { if (Array.isArray(node)) node.forEach(item => wordsOf(item, key, out)); else if (node && typeof node === 'object') for (const [name, value] of Object.entries(node)) if (name === 'description' && typeof value === 'string') out.push([key, value]); else if (name === 'properties') for (const [field, child] of Object.entries(value as object)) wordsOf(child, field, out); else wordsOf(value, key, out); return out; };
+    for (const name of Object.keys(WORKFLOW_SCHEMAS)) for (const [field, words] of wordsOf(tools.find(tool => tool.name === name)!.parameters, '', [])) if (/null/i.test(words)) expect(['placement', 'outputAsset', 'recipientRef', 'step', 'ordinal', ''], `${name}.${field}: ${words}`).toContain(field);
+    // A wording that no longer applies is a failure, not a longer request.
+    const checked = JSON.stringify(WORKFLOW_SCHEMAS); for (const [from] of LEFT_OUT) expect(checked, from).toContain(JSON.stringify(from).slice(1, -1));
   });
   it('never tell it that null fits where it does not, and name no test token', () => {
     for (const tool of tools) { const text = JSON.stringify(tool.parameters); expect(text, tool.name).not.toContain('devUSDC'); for (const [, asset] of text.matchAll(/"asset":\{"type":"string","description":"([^"]*)"/g)) expect(asset).not.toMatch(/null/i); for (const [, amount] of text.matchAll(/"maxAmount":\{[^}]*"description":"((?:[^"\\]|\\.)*)"/g)) expect(amount).not.toMatch(/null/i); }

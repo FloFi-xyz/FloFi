@@ -143,8 +143,9 @@ export const COPILOT_TOOL_DEFINITIONS: readonly Record<string, unknown>[] = Obje
       collateralAsset: { anyOf: [{ type: 'string', enum: ['SOL', 'USDC', 'USDT'] }, { type: 'null' }], description: 'Borrow only: the collateral the person named (SOL for a Jupiter Lend vault); null otherwise.' } }) },
 ]);
 
-class ToolInputError extends Error {}
-const bad = (): never => { throw new ToolInputError('TOOL_ARGUMENTS_INVALID'); };
+/** `field` and `detail`: which argument does not fit and what it takes, in FloFi's words. What the model wrote is not repeated. */
+class ToolInputError extends Error { constructor(readonly field?: string, readonly detail?: string) { super('TOOL_ARGUMENTS_INVALID'); } }
+const bad = (field?: string, detail?: string): never => { throw new ToolInputError(field, detail); };
 /**
  * The nullable properties of each tool. A model may leave one out, which says the same as null: only a missing required value is a wrong call. The lending
  * comparison is the exception: which collateral a borrow is ranked for changes the answer, so it is said even when it is null.
@@ -155,19 +156,22 @@ const NULLABLE_FIELDS: Readonly<Record<string, readonly string[]>> = Object.free
   return [String(tool.name), tool.name === 'compare_lending_markets' ? [] : Object.keys(properties).filter(nullable)];
 })));
 function exactArgs(tool: CopilotToolName, raw: string, keys: readonly string[]): Record<string, unknown> {
-  if (typeof raw !== 'string' || raw.length > COPILOT_TOOL_LIMITS.maxArgumentBytes) return bad();
+  const whole = (detail: string): never => bad('arguments', detail);
+  if (typeof raw !== 'string' || raw.length > COPILOT_TOOL_LIMITS.maxArgumentBytes) return whole('too long');
   let value: unknown;
-  try { value = JSON.parse(raw); } catch { return bad(); }
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) return bad();
-  const args = { ...Object.fromEntries(NULLABLE_FIELDS[tool]!.map(key => [key, null])), ...value as Record<string, unknown> }, own = Object.keys(args);
-  if (own.length !== keys.length || own.some(key => !keys.includes(key))) return bad();
+  try { value = JSON.parse(raw); } catch { return whole('not valid JSON'); }
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) return whole('expected an object');
+  const args = { ...Object.fromEntries(NULLABLE_FIELDS[tool]!.map(key => [key, null])), ...value as Record<string, unknown> }, own = Object.keys(args), missing = keys.find(key => !own.includes(key));
+  if (missing) return bad(missing, 'missing');
+  if (own.length !== keys.length) return whole(keys.length ? `takes only ${keys.join(', ')}` : 'takes no fields');
   return args;
 }
 /** Plain text of a name, a symbol or an amount. Any currency sign is one: "USD₮0" and "R$" are names people and providers write. */
 const SAFE = /^[\p{L}\p{N}\p{Sc} .,&'@_+:()/-]{1,160}$/u;
-const str = (value: unknown, max = 160): string => typeof value === 'string' && value.trim().length > 0 && value.length <= max && SAFE.test(value.trim()) ? value.trim() : bad();
-const nstr = (value: unknown, max = 160): string | null => value === null ? null : str(value, max);
-const choice = <T extends string>(values: readonly T[], value: unknown): T => (values as readonly unknown[]).includes(value) ? value as T : bad();
+const text = (args: Record<string, unknown>, field: string, max = 160): string => { const value = args[field]; return typeof value === 'string' && value.trim().length > 0 && value.length <= max && SAFE.test(value.trim()) ? value.trim() : bad(field, `plain text of 1 to ${max} characters`); };
+const optionalText = (args: Record<string, unknown>, field: string, max = 160): string | null => args[field] === null ? null : text(args, field, max);
+const choice = <T extends string>(values: readonly T[], args: Record<string, unknown>, field: string): T => (values as readonly unknown[]).includes(args[field]) ? args[field] as T : bad(field, `one of ${values.join(', ')}`);
+const LIQUIDITY_TEXT = 'the LIQUIDITY action as JSON text, at most 3000 characters, or null';
 const AMOUNT = /^(0|[1-9][0-9]{0,30})(\.[0-9]{1,18})?$/;
 
 /** A network key, name or alias the scope offers, or a closed refusal. */
@@ -190,7 +194,7 @@ const profileView = (profile: NetworkCapabilityProfile, action: StrategyAction |
 /** A swap quote is evidence only for this exact input, output and amount, never an alternative payment asset. */
 async function catalogSwapQuote(args: Record<string, unknown>, network: string, ctx: CopilotToolContext) {
   const identity = networkIdentity(network)!;
-  const amount = str(args.amount, 40), from = str(args.inputAsset), to = str(args.outputAsset);
+  const amount = text(args, 'amount', 40), from = text(args, 'inputAsset'), to = text(args, 'outputAsset');
   if (!AMOUNT.test(amount)) return { ok: false, code: 'AMOUNT_INVALID' };
   const gap = capabilityGap(ctx.scope, 'swap', network);
   if (gap) return { ok: false, code: gap };
@@ -219,15 +223,15 @@ async function catalogSwapQuote(args: Record<string, unknown>, network: string, 
 /** The discovery request for a pair (public quote subjects: no owner), or a closed code. */
 async function discoveryRequest(args: Record<string, unknown>, ctx: CopilotToolContext): Promise<{ ok: true; request: Record<string, unknown>; source: string; destination: string;
   outputSymbol: string; decimals: number } | { ok: false; code: string }> {
-  const source = scopedNetwork(str(args.sourceNetwork, 60), ctx.scope), destination = scopedNetwork(str(args.destinationNetwork, 60), ctx.scope);
+  const source = scopedNetwork(text(args, 'sourceNetwork', 60), ctx.scope), destination = scopedNetwork(text(args, 'destinationNetwork', 60), ctx.scope);
   if (!source.ok) return source;
   if (!destination.ok) return destination;
   if (source.key === destination.key) return { ok: false, code: 'SAME_NETWORK' };
   const keys = Object.keys(UNIVERSAL_NETWORKS);
   if (!keys.includes(source.key) || !keys.includes(destination.key)) return { ok: false, code: 'NO_UNIVERSAL_ROUTE_FOR_NETWORK' };
-  const amount = str(args.amount, 40);
+  const amount = text(args, 'amount', 40);
   if (!AMOUNT.test(amount)) return { ok: false, code: 'AMOUNT_INVALID' };
-  const inputRef = str(args.inputAsset), outputRef = nstr(args.outputAsset) ?? inputRef;
+  const inputRef = text(args, 'inputAsset'), outputRef = optionalText(args, 'outputAsset') ?? inputRef;
   await ctx.ports.prepareCatalogs?.(`${source.name} ${destination.name}`, { sourceNetwork: networkIdentity(source.key)?.copilot, destinationNetwork: networkIdentity(destination.key)?.copilot });
   const input = lookupAsset(source.key, inputRef), output = lookupAsset(destination.key, outputRef);
   if (input.kind !== 'FOUND') return { ok: false, code: `INPUT_ASSET_${input.kind}` };
@@ -317,7 +321,7 @@ export async function runCopilotTool(name: string, rawArguments: string, ctx: Co
   try {
     switch (known) {
       case 'get_capabilities': {
-        const args = exactArgs(known, rawArguments, ['network', 'action']), network = nstr(args.network, 60), action = args.action === null ? null : choice(STRATEGY_ACTIONS, args.action);
+        const args = exactArgs(known, rawArguments, ['network', 'action']), network = optionalText(args, 'network', 60), action = args.action === null ? null : choice(STRATEGY_ACTIONS, args, 'action');
         if (network) {
           const scoped = scopedNetwork(network, ctx.scope);
           if (!scoped.ok) return done({ ok: false, code: scoped.code });
@@ -332,10 +336,10 @@ export async function runCopilotTool(name: string, rawArguments: string, ctx: Co
           actions: profileView(profile, action).actions.map(item => ({ action: item.action, supportedByCode: item.supportedByCode, limitations: item.limitations })) })) });
       }
       case 'resolve_asset': {
-        const args = exactArgs(known, rawArguments, ['network', 'reference']), scoped = scopedNetwork(str(args.network, 60), ctx.scope);
+        const args = exactArgs(known, rawArguments, ['network', 'reference']), scoped = scopedNetwork(text(args, 'network', 60), ctx.scope);
         if (!scoped.ok) return done({ ok: false, code: scoped.code });
         await ctx.ports.prepareCatalogs?.(scoped.name, { network: networkIdentity(scoped.key)?.copilot });
-        const found = lookupAsset(scoped.key, str(args.reference));
+        const found = lookupAsset(scoped.key, text(args, 'reference'));
         if (found.kind === 'FOUND') {
           const actions = supportedAssets(ctx.scope, scoped.key as NetworkId).find(a => a.address === found.identity.address && a.decimals === found.identity.decimals)?.actions ?? [];
           return done({ ok: true, kind: 'FOUND', network: scoped.name, symbol: found.identity.symbol, native: found.identity.native,
@@ -347,7 +351,7 @@ export async function runCopilotTool(name: string, rawArguments: string, ctx: Co
       }
       case 'find_routes': case 'get_quote': {
         const args = exactArgs(known, rawArguments, ['sourceNetwork', 'destinationNetwork', 'inputAsset', 'outputAsset', 'amount']);
-        const source = scopedNetwork(str(args.sourceNetwork, 60), ctx.scope), destination = scopedNetwork(str(args.destinationNetwork, 60), ctx.scope);
+        const source = scopedNetwork(text(args, 'sourceNetwork', 60), ctx.scope), destination = scopedNetwork(text(args, 'destinationNetwork', 60), ctx.scope);
         if (known === 'get_quote' && source.ok && destination.ok && source.key === destination.key && networkIdentity(source.key)?.catalog)
           return done(await catalogSwapQuote(args, source.key, ctx));
         const prepared = await discoveryRequest(args, ctx);
@@ -386,7 +390,7 @@ export async function runCopilotTool(name: string, rawArguments: string, ctx: Co
       }
       case 'validate_strategy': {
         const args = exactArgs(known, rawArguments, ['strategy']);
-        if (typeof args.strategy !== 'string' || args.strategy.length > 3_000) return bad();
+        if (typeof args.strategy !== 'string' || args.strategy.length > 3_000) return bad('strategy', 'one JSON object as text, at most 3000 characters');
         let strategy: unknown;
         try { strategy = JSON.parse(args.strategy); } catch { return done({ ok: false, code: 'STRATEGY_JSON_INVALID' }); }
         await ctx.ports.prepareCatalogs?.(JSON.stringify(strategy).slice(0, 2_000), strategy);
@@ -396,21 +400,21 @@ export async function runCopilotTool(name: string, rawArguments: string, ctx: Co
       }
       case 'plan_goal': {
         const args = exactArgs(known, rawArguments, ['sourceNetwork', 'sourceAsset', 'amount', 'targetNetwork', 'targetAsset', 'use', 'preference', 'cap', 'liquidity']);
-        const network = (value: unknown) => { const text = nstr(value, 60); if (!text) return null; const scoped = scopedNetwork(text, ctx.scope); return scoped.ok ? scoped.key : text; };
-        const amount = nstr(args.amount, 40);
+        const network = (field: string) => { const named = optionalText(args, field, 60); if (!named) return null; const scoped = scopedNetwork(named, ctx.scope); return scoped.ok ? scoped.key : named; };
+        const amount = optionalText(args, 'amount', 40);
         if (amount !== null && !AMOUNT.test(amount)) return done({ ok: false, code: 'AMOUNT_INVALID' });
-        const cap = nstr(args.cap, 40);
+        const cap = optionalText(args, 'cap', 40);
         if (cap !== null && !AMOUNT.test(cap)) return done({ ok: false, code: 'AMOUNT_INVALID' });
         let liquidity: CopilotLiquidityAction | null = null;
         if (args.liquidity !== null) {
-          if (typeof args.liquidity !== 'string' || args.liquidity.length > 3_000) return bad();
+          if (typeof args.liquidity !== 'string' || args.liquidity.length > 3_000) return bad('liquidity', LIQUIDITY_TEXT);
           // Text that is not JSON, or not a liquidity action, is the model's to correct: never FloFi's own failure.
-          const position = ((written: string) => { try { return COPILOT_V1_PARTS.parseActionV2(JSON.parse(written)); } catch { return bad(); } })(args.liquidity);
-          if (position.type !== 'LIQUIDITY') return bad();
+          const position = ((written: string) => { try { return COPILOT_V1_PARTS.parseActionV2(JSON.parse(written)); } catch { return bad('liquidity', LIQUIDITY_TEXT); } })(args.liquidity);
+          if (position.type !== 'LIQUIDITY') return bad('liquidity', LIQUIDITY_TEXT);
           liquidity = position;
         }
-        const goal: Goal = { source: { network: network(args.sourceNetwork), asset: nstr(args.sourceAsset), amount }, target: { network: network(args.targetNetwork),
-          asset: nstr(args.targetAsset), use: choice(GOAL_USES, args.use) }, preference: args.preference === null ? null : choice(GOAL_PREFERENCES, args.preference), cap, liquidity };
+        const goal: Goal = { source: { network: network('sourceNetwork'), asset: optionalText(args, 'sourceAsset'), amount }, target: { network: network('targetNetwork'),
+          asset: optionalText(args, 'targetAsset'), use: choice(GOAL_USES, args, 'use') }, preference: args.preference === null ? null : choice(GOAL_PREFERENCES, args, 'preference'), cap, liquidity };
         const plan = planGoal(goal, ctx.scope);
         if (plan.kind !== 'PLAN') return done({ ok: true, ...plan });
         const strategy = goalStrategy(plan.steps, null), composed = strategy.ok ? composeWorkflow(strategy.strategy) : null;
@@ -420,9 +424,9 @@ export async function runCopilotTool(name: string, rawArguments: string, ctx: Co
           authoring: COPILOT_TOOL_NOTES[ctx.language].authoring });
       }
       case 'compare_lending_markets': {
-        const args = exactArgs(known, rawArguments, ['operation', 'asset', 'collateralAsset']), operation = choice(['supply', 'borrow'] as const, args.operation);
-        const asset = SOLANA_LENDING_ASSETS.find(item => item.symbol === choice(['SOL', 'USDC', 'USDT'] as const, args.asset))!;
-        const collateral = args.collateralAsset === null ? null : SOLANA_LENDING_ASSETS.find(item => item.symbol === choice(['SOL', 'USDC', 'USDT'] as const, args.collateralAsset))!;
+        const args = exactArgs(known, rawArguments, ['operation', 'asset', 'collateralAsset']), operation = choice(['supply', 'borrow'] as const, args, 'operation');
+        const asset = SOLANA_LENDING_ASSETS.find(item => item.symbol === choice(['SOL', 'USDC', 'USDT'] as const, args, 'asset'))!;
+        const collateral = args.collateralAsset === null ? null : SOLANA_LENDING_ASSETS.find(item => item.symbol === choice(['SOL', 'USDC', 'USDT'] as const, args, 'collateralAsset'))!;
         if (collateral && operation !== 'borrow') return done({ ok: false, code: 'LENDING_COLLATERAL_ONLY_FOR_BORROW' });
         if (!networkAllowed('solana', ctx.scope)) return done({ ok: false, code: 'NETWORK_NOT_IN_SCOPE' });
         if (!ctx.ports.lendingMarkets) return done({ ok: false, code: 'LENDING_MARKETS_UNAVAILABLE' });
@@ -432,14 +436,14 @@ export async function runCopilotTool(name: string, rawArguments: string, ctx: Co
         return done({ ok: true, operation, ...collateral ? { collateral: collateral.symbol } : {}, ...lendingView(result.value, asset) });
       }
       case 'explain_failure': {
-        const args = exactArgs(known, rawArguments, ['code']), code = str(args.code, 80);
+        const args = exactArgs(known, rawArguments, ['code']), code = text(args, 'code', 80);
         if (!KNOWN_CODE.test(code)) return done({ ok: false, code: 'CODE_INVALID' });
         const rejection = copilotRejection(code, ctx.language).message, failure = failureText(code, ctx.language);
         return done({ ok: true, code, explanation: /^COPILOT_/.test(code) ? failure : rejection });
       }
     }
   } catch (cause) {
-    return done({ ok: false, code: cause instanceof ToolInputError ? cause.message : 'TOOL_FAILED' });
+    return done(cause instanceof ToolInputError ? { ok: false, code: cause.message, ...cause.field ? { field: cause.field } : {}, ...cause.detail ? { detail: cause.detail } : {} } : { ok: false, code: 'TOOL_FAILED' });
   }
 }
 

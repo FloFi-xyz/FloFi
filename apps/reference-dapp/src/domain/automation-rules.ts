@@ -99,7 +99,8 @@ export type RuleChange =
   | { readonly type: 'AMOUNT'; readonly op: RuleStep; readonly value: string; readonly unit: RuleUnit | null; readonly spend: string | null } | { readonly type: 'SLIPPAGE'; readonly value: string } | { readonly type: 'NETWORK'; readonly network: RuleNetwork }
   | ({ readonly type: 'SCHEDULE'; readonly frequency: Frequency | null; readonly weekday: RuleWeekday | null; readonly time: string | null } & RuleCalendar)
   | { readonly type: 'INTERVAL'; readonly minutes: string } | { readonly type: 'TIMEZONE'; readonly timezone: string } | { readonly type: 'RENAME'; readonly name: string };
-export type ProposeCall = { readonly op: 'PROPOSE'; readonly rules: readonly RuleProposal[]; /** These take the place of the proposals on screen that nobody created yet. */ readonly replaces: boolean };
+export type ProposeCall = { readonly op: 'PROPOSE'; readonly rules: readonly RuleProposal[]; /** These take the place of the proposals on screen that nobody created yet. */ readonly replaces: boolean;
+  /** BUILD-FLOFI-AGENTIC-HARNESS-002 (P06): the person wants the ones this call does not hold gone. Absent, one changed proposal in the place of several is asked about, never the end of the others. */ readonly dropsRest?: true };
 export type ChangeCall = { readonly op: 'CHANGE'; readonly target: RuleTarget; readonly changes: readonly RuleChange[] };
 export type ManageCall = { readonly op: AutomationOp; readonly target: RuleTarget };
 /**
@@ -445,10 +446,10 @@ function changeOf(value: unknown, field: string, now: number): RuleChange {
 export function readAutomationCall(value: unknown, now = Date.now()): AutomationCallRead {
   try {
     if (JSON.stringify(value)?.length > RULE_LIMITS.bytes) return refuse('ARGUMENTS_INVALID', 'arguments', 'too long: propose fewer automations at once');
-    const raw = record(value, 'arguments', ['op', 'rules', 'replaces', 'target', 'changes', 'places']), op = one(raw, 'op', 'arguments', ['PROPOSE', 'CHANGE', 'DISMISS', ...AUTOMATION_OPS] as const) ?? refuse('ARGUMENTS_INVALID', 'arguments.op', 'what to do');
+    const raw = record(value, 'arguments', ['op', 'rules', 'replaces', 'dropsRest', 'target', 'changes', 'places']), op = one(raw, 'op', 'arguments', ['PROPOSE', 'CHANGE', 'DISMISS', ...AUTOMATION_OPS] as const) ?? refuse('ARGUMENTS_INVALID', 'arguments.op', 'what to do');
     if (op === 'PROPOSE') {
-      const rules = list(record(raw, 'arguments', ['op', 'rules', 'replaces'], 'not used here'), 'rules', 'arguments', RULE_LIMITS.rules).map((item, i) => ruleOf(item, `rules[${i}]`, now));
-      return rules.length ? { ok: true, call: { op, rules, replaces: flag(raw, 'replaces', 'arguments') } } : refuse('ARGUMENTS_INVALID', 'arguments.rules', 'at least one automation');
+      const rules = list(record(raw, 'arguments', ['op', 'rules', 'replaces', 'dropsRest'], 'not used here'), 'rules', 'arguments', RULE_LIMITS.rules).map((item, i) => ruleOf(item, `rules[${i}]`, now));
+      return rules.length ? { ok: true, call: { op, rules, replaces: flag(raw, 'replaces', 'arguments'), ...flag(raw, 'dropsRest', 'arguments') ? { dropsRest: true as const } : {} } } : refuse('ARGUMENTS_INVALID', 'arguments.rules', 'at least one automation');
     }
     if (op === 'DISMISS') return { ok: true, call: { op, places: placesOf(record(raw, 'arguments', ['op', 'places'], 'DISMISS only takes places').places) } };
     if (op !== 'CHANGE') return { ok: true, call: { op, target: targetOf(record(raw, 'arguments', ['op', 'target'], 'not used here').target, 'target') } };
