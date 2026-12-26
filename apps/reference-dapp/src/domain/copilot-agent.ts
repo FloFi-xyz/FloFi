@@ -169,6 +169,7 @@ const EVM_ADDRESS = /(?<![0-9a-fA-Fx])0x[0-9a-fA-F]{40}(?![0-9a-fA-F])/g, SOLANA
 const BITCOIN_ADDRESS = /(?<![A-Za-z0-9])(?:bc1[02-9ac-hj-np-z]{11,71}|BC1[02-9AC-HJ-NP-Z]{11,71}|[13][1-9A-HJ-NP-Za-km-z]{25,34})(?![A-Za-z0-9])/g;
 /** What proves that something was sent: an EVM transaction hash or a Solana signature. */
 const TRANSACTION_ID = /(?<![A-Za-z0-9])(?:0x[0-9a-fA-F]{64}|[1-9A-HJ-NP-Za-km-z]{86,88})(?![A-Za-z0-9])/g;
+const NOT_AN_ADDRESS: ReadonlySet<string> = new Set(['name', 'symbol', 'label', 'text', 'note', 'request', 'query']);
 /**
  * The addresses a tool result states as values of their own (a whole string, or a token identity `address@decimals`), and the ids of a pool or of a public trade. Free text inside a result
  * (a third-party token name or description) is never a source of addresses, so an address planted there cannot reach a reply.
@@ -178,7 +179,10 @@ export function addressValuesIn(json: string): string[] {
   const walk = (value: unknown, depth: number): void => {
     if (typeof value === 'string') { const found = /^(0x[0-9a-fA-F]{40}|0x[0-9a-fA-F]{64}|[1-9A-HJ-NP-Za-km-z]{32,44}|[1-9A-HJ-NP-Za-km-z]{86,88})(?:@[0-9]{1,2})?$/.exec(value); if (found) out.push(found[1]!); return; }
     if (!value || typeof value !== 'object' || depth > 12) return;
-    for (const item of Array.isArray(value) ? value : Object.values(value)) walk(item, depth + 1);
+    // One that was not found is what the model asked for, and may be its own invention.
+    if ('outcome' in value && 'code' in value && typeof value.outcome === 'string' && typeof value.code === 'string') return;
+    // A name is what somebody called a token, and may be written like an address. What was asked for is the call's own.
+    for (const [key, item] of Object.entries(value)) if (Array.isArray(value) || !NOT_AN_ADDRESS.has(key)) walk(item, depth + 1);
   };
   try { walk(JSON.parse(json), 0); } catch { /* not JSON: no address values */ }
   return out;
@@ -198,11 +202,10 @@ export function withoutLinks(text: string): string {
  * on its own cards, and a model that names another is making up the proof of something nobody did.
  */
 export function withoutInventedAddresses(text: string, facts: readonly string[]): string {
-  const known = facts.join('\n'), lower = known.toLowerCase();
-  return text.replace(EVM_ADDRESS, match => lower.includes(match.toLowerCase()) ? match : '[address]')
-    .replace(SOLANA_ADDRESS, match => known.includes(match) ? match : '[address]')
-    .replace(BITCOIN_ADDRESS, match => known.includes(match) || /^bc1/i.test(match) && lower.includes(match.toLowerCase()) ? match : '[address]')
-    .replace(TRANSACTION_ID, match => (match.startsWith('0x') ? lower.includes(match.toLowerCase()) : known.includes(match)) ? match : '[transaction]');
+  // Whole against whole: an address cut short, or the first part of a transaction, is not the one FloFi knows.
+  const known = facts.join('\n'), named = [EVM_ADDRESS, SOLANA_ADDRESS, BITCOIN_ADDRESS, TRANSACTION_ID].map(shape => new Set((known.match(shape) ?? []).map(match => /^(?:0x|bc1)/i.test(match) ? match.toLowerCase() : match)));
+  const kept = (at: number, name: string) => (match: string): string => named[at]!.has(/^(?:0x|bc1)/i.test(match) ? match.toLowerCase() : match) ? match : name;
+  return text.replace(EVM_ADDRESS, kept(0, '[address]')).replace(SOLANA_ADDRESS, kept(1, '[address]')).replace(BITCOIN_ADDRESS, kept(2, '[address]')).replace(TRANSACTION_ID, kept(3, '[transaction]'));
 }
 /** The model's reply as FloFi shows it: no control characters, bounded, no invented address. Empty when nothing usable was written. */
 export function agentReplyText(raw: unknown, facts: readonly string[], max: number = COPILOT_AGENT_LIMITS.maxReplyLength): { readonly text: string; readonly cut: boolean } {

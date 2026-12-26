@@ -199,12 +199,19 @@ export function anthropicRequestPlan(body: Record<string, unknown>): { readonly 
     if (last && last.role === role && !echoes.has(last)) last.content.push(...blocks);
     else messages.push({ role, content: blocks });
   };
-  let echoed: Set<string> | null = null;
+  let echoed: Set<string> | null = null, answered = false;
+  const plainTurn = body.text === undefined;
   for (const item of body.input as unknown[]) {
     if (!record(item)) return fail('COPILOT_REQUEST_INVALID');
-    if (item.role === 'developer' && typeof item.content === 'string') { system.push({ type: 'text', text: item.content }); continue; }
-    // The words of a tool round, which the agent's loop sends again beside its calls, are already in the turn echoed above.
-    if (item.role === 'assistant' && echoed) continue;
+    if (item.role === 'developer' && typeof item.content === 'string') {
+      // BUILD-FLOFI-AGENTIC-HARNESS-002 (P04): a note FloFi adds while the turn runs goes after what the model has said, never into `system`. Claude binds the thinking of a round to everything before it, so a system prompt that
+      // grows between two rounds is a request the API may refuse: the turn that had used up its budget failed on its last answer. The conversation then only grows at its end.
+      if (plainTurn && (echoes.size > 0 || messages.at(-1)?.role === 'assistant')) push('user', [{ type: 'text', text: item.content }]);
+      else system.push({ type: 'text', text: item.content });
+      continue;
+    }
+    // The words of a tool round, which the agent's loop sends again beside its calls, are already in the turn echoed above. What it says once its calls were answered is a reply of its own.
+    if (item.role === 'assistant' && echoed && !answered) continue;
     if ((item.role === 'user' || item.role === 'assistant') && typeof item.content === 'string') { echoed = null; push(item.role, [{ type: 'text', text: item.content }]); continue; }
     if (item.type === 'reasoning') {
       const encoded = typeof item.encrypted_content === 'string' && item.encrypted_content.startsWith(ANTHROPIC_ECHO) ? item.encrypted_content.slice(ANTHROPIC_ECHO.length) : null;
@@ -213,7 +220,7 @@ export function anthropicRequestPlan(body: Record<string, unknown>): { readonly 
       if (!Array.isArray(content) || !content.every(block => record(block) && typeof block.type === 'string')) return fail('COPILOT_REQUEST_INVALID');
       // The assistant turn is replayed exactly as the API returned it: thinking, text and tool calls, in order.
       const echo: Message = { role: 'assistant', content: content as Block[] };
-      messages.push(echo); echoes.add(echo);
+      messages.push(echo); echoes.add(echo); answered = false;
       echoed = new Set((content as Block[]).filter(block => block.type === 'tool_use').map(block => String(block.id)));
       continue;
     }
@@ -223,7 +230,7 @@ export function anthropicRequestPlan(body: Record<string, unknown>): { readonly 
       continue;
     }
     if (item.type === 'function_call_output' && typeof item.call_id === 'string' && typeof item.output === 'string') {
-      push('user', [{ type: 'tool_result', tool_use_id: item.call_id, content: item.output }]);
+      push('user', [{ type: 'tool_result', tool_use_id: item.call_id, content: item.output }]); answered = true;
       continue;
     }
     return fail('COPILOT_REQUEST_INVALID');

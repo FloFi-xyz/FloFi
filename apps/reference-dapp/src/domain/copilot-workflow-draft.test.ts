@@ -69,6 +69,22 @@ describe('P04-B: the network of a step whose asset lives on one network', () => 
   });
 });
 
+describe('BUILD-FLOFI-AGENTIC-HARNESS-002: a step funded by one that is not the one before', () => {
+  const TO = '0x7777777777777777777777777777777777777777', bridge = act.bridge({ sourceNetwork: 'ARBITRUM', destinationNetwork: 'BASE', asset: 'USDC', amount: null }), supply = act.lending('SUPPLY', { network: 'BASE', asset: 'USDC', amount: null });
+  it('laid out as a draft it has no amount either: what FloFi resolves the first one with is nobody\'s figure', () => {
+    const s = session(), reply = agentSay(s, `just build it, I will set the amounts: bridge my USDC from Arbitrum to Base, swap 5 USDC to ETH on Arbitrum, then supply on Aave on Base the USDC that arrived`, plan('EN', true, [bridge, act.swap({ network: 'ARBITRUM', inputAsset: 'USDC', outputAsset: 'ETH', amount: '5' }), supply]));
+    expect(reply.drafts!.map(({ action, amount }) => [action, amount])).toEqual([['bridge', '0'], ['swap', '5'], ['supply', '0']]);
+  });
+  it('is asked how much, naming the step that delivers it', () => {
+    const s = session(), reply = agentSay(s, `swap 100 USDC to ETH on Base, send 5 USDC on Base to ${TO}, then supply the ETH on Aave`, plan('EN', false, [act.swap({ network: 'BASE', inputAsset: 'USDC', outputAsset: 'ETH', amount: '100' }), act.transfer({ network: 'BASE', asset: 'USDC', amount: '5', recipient: TO }), act.lending('SUPPLY', { network: 'BASE', asset: 'ETH', amount: null })]));
+    expect(reply.text).toContain('Step 3 spends the ETH that step 1 delivers');
+  });
+  it('a pool between them that takes the same token leaves less than what arrived: the amount is asked', () => {
+    const s = session(), reply = agentSay(s, 'bridge 1000 USDC from Arbitrum to Base, add 500 USDC and 0.1 ETH to a pool on Base, then supply the rest of the USDC on Aave', plan('EN', false, [{ ...bridge, amount: '1000' }, act.liquidity({ network: 'BASE', deposits: [{ asset: 'ETH', maxAmount: '0.1' }, { asset: 'USDC', maxAmount: '500' }], feeTier: null }), supply]));
+    expect(reply.command).toBeUndefined(); expect(JSON.stringify(reply)).not.toMatch(/supply 1000/i);
+  });
+});
+
 describe('P04-C/D: an editable draft of every step', () => {
   const drafted = (text = BUILD, language: 'EN' | 'PT' = 'EN') => { const s = session(); agentSay(s, REQUEST, plan(language)); return agentSay(s, text, plan(language, true)); };
   it('keeps all four steps in order: the step with the person\'s amount is a step, the three that depend on a result are cards with no amount', () => {

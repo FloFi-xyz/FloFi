@@ -236,7 +236,7 @@ describe('Telegram public Market Intelligence', () => {
   });
   it('gives Telegram\'s agent every tool the catalogue lists there, charged to the chat\'s admission, and none of the market tools to WhatsApp', async () => {
     const admitted = vi.fn<(conversation?: string, cost?: number) => Promise<boolean>>(async () => false), tools = channelPublicTools({}, admitted)!;
-    const names = (surface: 'TELEGRAM' | 'WHATSAPP') => [...new Set([...channelRouteToolkit({}, surface === 'TELEGRAM' ? { market: tools } : {})!.definitions, ...agentSurfaceTools(surface), ...agentToolDefinitions({ surface, workflow: true, open: true }), ...agentToolDefinitions({ surface, workflow: true, open: false })].map(tool => String(tool.name)))];
+    const names = (surface: 'TELEGRAM' | 'WHATSAPP') => [...new Set([...channelRouteToolkit({}, surface === 'TELEGRAM' ? { market: tools } : {})!.definitions, ...agentSurfaceTools(surface), ...agentToolDefinitions({ surface, workflow: true }), ...agentToolDefinitions({ surface, workflow: true, open: [] })].map(tool => String(tool.name)))];
     // `flofi_reference` and the opener are the agent's own on every surface.
     for (const surface of ['TELEGRAM', 'WHATSAPP'] as const) for (const name of toolsOn(surface).filter(name => name !== 'flofi_reference')) expect(names(surface), `${name} on ${surface}`).toContain(name);
     for (const name of ['discover_tokens', 'research_token', 'compare_tokens', 'get_market_price', 'discover_yield_markets']) { expect(names('TELEGRAM')).toContain(name); expect(names('WHATSAPP')).not.toContain(name); }

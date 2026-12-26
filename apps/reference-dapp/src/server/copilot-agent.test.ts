@@ -91,7 +91,7 @@ describe('the agent request', () => {
     expect(input.at(-1)!.content).toContain('Brazilian Portuguese');
   });
   it('offers the workflow capabilities and, on the web only, the journey step; a final phrasing turn offers neither', () => {
-    expect(agentToolDefinitions({ surface: 'WEB', workflow: true }).map(tool => tool.name)).toEqual(['flofi_reference', ...WORKFLOW_NAMES, 'workflow_lifecycle']);
+    expect(agentToolDefinitions({ surface: 'WEB', workflow: true }).map(tool => tool.name)).toEqual(['flofi_reference', WORKFLOW_NAMES[0], 'workflow_lifecycle', ...WORKFLOW_NAMES.slice(1)]);
     expect(agentToolDefinitions({ surface: 'TELEGRAM', workflow: true }).map(tool => tool.name)).toEqual(['flofi_reference', ...WORKFLOW_NAMES]);
     expect(agentToolDefinitions({ surface: 'WEB', workflow: false }).map(tool => tool.name)).toEqual(['flofi_reference']);
     // No capability can confirm, sign, submit or execute.
@@ -193,7 +193,8 @@ describe('one agent turn', () => {
     // BUILD-FLOFI-DEFI-INTELLIGENCE-001 (intentional): plus the content-free tool that asks FloFi to show the person's own portfolio.
     // BUILD-FLOFI-POSITION-GUARDIAN-001 (intentional): and the one that asks FloFi to answer about their Guardians, beside it on both providers.
     // BUILD-FLOFI-AI-ORCHESTRATION-001 (intentional): and the tools of their account, guided flows and saved automations.
-    expect(names(bodies[0]!)).toEqual([...COPILOT_TOOL_DEFINITIONS.map(tool => tool.name), ...OWN_NAMES, 'flofi_reference', ...WORKFLOW_NAMES, 'workflow_lifecycle']);
+    const PLANNING = ['validate_strategy', 'plan_goal'];
+    expect(names(bodies[0]!)).toEqual([...COPILOT_TOOL_DEFINITIONS.map(tool => String(tool.name)).filter(name => !PLANNING.includes(name)), ...OWN_NAMES, 'flofi_reference', WORKFLOW_NAMES[0], 'workflow_lifecycle', ...WORKFLOW_NAMES.slice(1), ...PLANNING]);
     expect(names(bodies[1]!)).toEqual(names(bodies[0]!));
     const continued = bodies[1]!.input as { type?: string; call_id?: string; output?: string }[];
     expect(continued.filter(item => item.type === 'function_call')).toHaveLength(2);
@@ -228,13 +229,24 @@ describe('one agent turn', () => {
     const lean = scripted([say('Hi! How can I help?')]);
     await runCopilotAgent(request('hi'), { ...lean, settings, leanStart: true });
     // BUILD-FLOFI-AI-ORCHESTRATION-001 (intentional): what FloFi does for the person itself is there from the first round; only what the opener stands for is not.
-    expect(names(lean.bodies[0]!)).toEqual([...OWN_NAMES, 'flofi_reference', 'open_workflow_capabilities', 'workflow_lifecycle']);
-    expect(JSON.stringify(lean.bodies[0]!.tools).length - JSON.stringify(agentSurfaceTools('WEB')).length).toBeLessThan(JSON.stringify(agentToolDefinitions({ surface: 'WEB', workflow: true })).length / 5);
-    const direct = scripted([calls({ name: 'propose_workflow_steps', args: { language: 'EN', actions: [swap] } }), say('Let me set that up.')]);
-    const refused = await runCopilotAgent(request('swap 10 usdc to eth on base'), { ...direct, settings, leanStart: true });
+    // BUILD-FLOFI-AGENTIC-HARNESS-002 (P02, intentional): nor is proposing steps behind it: a swap in free words takes one request.
+    expect(names(lean.bodies[0]!)).toEqual([...OWN_NAMES, 'flofi_reference', 'propose_workflow_steps', 'workflow_lifecycle', 'open_workflow_capabilities']);
+    expect(JSON.stringify(lean.bodies[0]!.tools).length - JSON.stringify(agentSurfaceTools('WEB')).length).toBeLessThan(JSON.stringify(agentToolDefinitions({ surface: 'WEB', workflow: true })).length / 2);
+    const once = scripted([calls({ name: 'propose_workflow_steps', args: { language: 'EN', actions: [swap] } })]);
+    expect(await runCopilotAgent(request('swap 10 usdc to eth on base'), { ...once, settings, leanStart: true })).toMatchObject({ ok: true, intent: { kind: 'ACTION', action: { type: 'SWAP' } } }); expect(once.bodies).toHaveLength(1);
+    const direct = scripted([calls({ name: 'change_workflow_step', args: { language: 'EN', mode: 'EDIT', target: { step: null, ordinal: null }, changes: { amount: '20' } } }), say('Which step?')]);
+    const refused = await runCopilotAgent(request('make it 20'), { ...direct, settings, leanStart: true });
     expect(refused).toMatchObject({ ok: true, intent: null });
     expect(JSON.parse((direct.bodies[1]!.input as { type?: string; output?: string }[]).find(item => item.type === 'function_call_output')!.output!))
-      .toEqual({ ok: false, code: 'CAPABILITY_NOT_OPEN' });
+      .toMatchObject({ ok: false, code: 'CAPABILITY_NOT_OPEN' });
+    // It has the set it reached for from the next request on, and only that one.
+    expect(names(direct.bodies[1]!)).toEqual([...names(direct.bodies[0]!), 'change_workflow_step', 'remove_workflow_step', 'plan_workflow_for_goal', 'manage_liquidity_position']);
+    // The opener adds the set it names; with none, or with anything else in it, all of them. What was there stays first, so a provider keeps it.
+    for (const [args, added] of [[{ need: ['AUTOMATIONS'] }, ['propose_automations', 'change_automation']], [{ need: ['PLAN'] }, ['change_workflow_step', 'remove_workflow_step', 'plan_workflow_for_goal', 'manage_liquidity_position']]] as const) {
+      const one = scripted([calls({ name: 'open_workflow_capabilities', args }), say('ok')]); await runCopilotAgent(request('x'), { ...one, settings, leanStart: true });
+      expect(names(one.bodies[1]!)).toEqual([...names(one.bodies[0]!), ...added]); expect(JSON.parse((one.bodies[1]!.input as { type?: string; output?: string }[]).at(-1)!.output!)).toEqual({ ok: true, added });
+    }
+    for (const args of [{}, { need: [] }, { need: ['EVERYTHING'] }, { need: 'PLAN' }]) { const all = scripted([calls({ name: 'open_workflow_capabilities', args }), say('ok')]); await runCopilotAgent(request('x'), { ...all, settings, leanStart: true }); expect(names(all.bodies[1]!)).toEqual(expect.arrayContaining([...WORKFLOW_NAMES])); expect(names(all.bodies[1]!)).not.toContain('open_workflow_capabilities'); }
     // FloFi's own state shows work in progress (steps on the canvas): the capabilities are there from the start.
     expect(workflowInProgress({ steps: [{ index: 0, kind: 'SWAP', network: 'BASE', summary: 'Swap' }], pending: null, request: { open: false } })).toBe(true);
     expect(workflowInProgress({ steps: [], pending: null, request: { open: false } })).toBe(false);

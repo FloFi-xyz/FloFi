@@ -82,7 +82,12 @@ describe('a list', () => {
     const settled = async () => { show(); for (let i = 0; i < 6; i++) await Promise.resolve(); return text(show()); };
     f.runs.mockResolvedValue({ connection: 'CONNECTED', account: EVM, hasMore: true, runs: Array.from({ length: 9 }, (_, index) => run(`r${index}`, 'RECONCILED')) }); put({ kind: 'LIST', area: 'ACTIVITY' }); expect(all(show()).filter(node => node.type === 'li')).toHaveLength(0);
     expect(await settled()).toContain('Completed'); expect(all(show()).filter(node => node.type === 'li')).toHaveLength(5); expect(f.runs).toHaveBeenCalledWith(EVM, null, expect.anything()); await click('See all activity'); expect(f.section).toHaveBeenCalledWith('history');
-    host.unmount(); host = new HookHarness(); f.runs.mockResolvedValue({ connection: 'CONNECTED', account: EVM, hasMore: false, runs: [] }); expect(await settled()).toContain('Nothing here yet.'); host.unmount(); host = new HookHarness(); f.runs.mockRejectedValue(Error('x')); expect(await settled()).toContain('could not be read now');
+    host.unmount(); host = new HookHarness(); f.runs.mockResolvedValue({ connection: 'CONNECTED', account: EVM, hasMore: false, runs: [] });
+    // Nothing listed is not nothing sent.
+    expect(await settled()).toContain('No sent transaction is listed for this wallet. Check the wallet itself'); host.unmount(); host = new HookHarness(); f.runs.mockRejectedValue(Error('x')); expect(await settled()).toContain('could not be read now');
+    host.unmount(); host = new HookHarness(); f.runs.mockResolvedValue({ connection: 'SIGN_IN_REQUIRED', account: null, hasMore: false, runs: [] }); expect(await settled()).toContain('Verify this wallet to see its activity.');
+    // BUILD-FLOFI-AGENTIC-HARNESS-002: one that did not simply complete says what became of it.
+    host.unmount(); host = new HookHarness(); f.runs.mockResolvedValue({ connection: 'CONNECTED', account: EVM, hasMore: false, runs: [run('r0', 'SUBMITTING')] }); const waiting = await settled(); expect(waiting).toContain('Unresolved'); expect(waiting).toContain('No transaction is repeated');
   });
 });
 describe('a choice, Telegram and a page', () => {

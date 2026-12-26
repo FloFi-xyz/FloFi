@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { ConversationLanguage, ConversationReview } from './conversation-lifecycle';
 import type { AwaitingAmount } from './amount-shortcuts';
+import { aboutOf } from './automation-about';
 import { validTimeZone } from '../automations/schedule';
 import { inTimeZone } from './automation-zone';
 
@@ -127,19 +128,6 @@ function openCards<T extends CardRecord>(messages: readonly ChatMessage[], of: (
   return [...open.values()].slice(-CHAT_CARDS_MAX);
 }
 type Watched = import('../automations/definition').AutomationInput;
-/** What an automation is about, and how it watches it: its assets, and the kind of each comparison. Its numbers, names and hours are none of it. */
-function aboutOf(input: Watched): { readonly assets: string; readonly watched: string } {
-  const assets = new Set<string>(), watched: string[] = [];
-  const read = (value: unknown, key = ''): void => {
-    if (Array.isArray(value)) { for (const item of value) read(item, key); return; }
-    if (!value || typeof value !== 'object') { if ((key === 'asset' || key === 'assets' || key === 'address') && typeof value === 'string') assets.add(value.toLowerCase()); return; }
-    const { comparison, metric } = value as { readonly comparison?: unknown; readonly metric?: unknown };
-    if (typeof comparison === 'string') watched.push(`${typeof metric === 'string' ? metric : ''} ${comparison}`);
-    for (const [name, item] of Object.entries(value)) read(item, name);
-  };
-  read(input);
-  return { assets: [...assets].sort().join(), watched: watched.sort().join() };
-}
 /**
  * Which automations that were already created a corrected proposal is a change of, one for each proposal (undefined: of none, so it is a proposal again). With several, "the ETH one" is the one about ETH and
  * never the one created last; only between alike ones is it the last. While other proposals still wait for their button, a correction is of those, unless it is about what only a created one watches.

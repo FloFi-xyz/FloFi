@@ -8,7 +8,7 @@ import { COPILOT_AGENT_VERSION, type CopilotAgentRequest } from '../domain/copil
 import { emptyConversation, startTurn, withRecall, type CopilotConversation, type CopilotEnvironment } from '../domain/copilot-conversation';
 import { CopilotSession } from '../domain/copilot-session.test-harness';
 import { GUARDIAN_RECALL, type GuardianFacts } from '../domain/guardian-chat';
-import { GUARDIAN_CALL_OPS, GUARDIAN_REFS, readGuardianCall } from '../domain/guardian-spec';
+import { GUARDIAN_CALL_OPS, GUARDIAN_REFS, GUARDIAN_STEPS, readGuardianCall } from '../domain/guardian-spec';
 import { recalledText } from '../domain/portfolio-chat';
 import { storedMessage } from '../domain/conversation-persistence';
 import { copilotToolkitOf } from '../platform/copilot-tools';
@@ -89,9 +89,12 @@ it('the model is told to hand the message over, never to say that something was 
   // BUILD-FLOFI-AI-ORCHESTRATION-001: the fields hold the whole request, because no word is read again after them (`domain/guardian-spec.ts`). Their names are the ones that module reads.
   expect(Object.keys(parameters.properties!)).toEqual(['op', 'which', 'where', 'days', 'alertsOnly', 'guardians', 'set', 'type', 'prepare', 'continueRebalance']);
   expect(parameters.properties!.op!.enum).toEqual([...GUARDIAN_CALL_OPS]); expect(which).toMatchObject({ required: ['ref'], properties: { ref: { enum: [...GUARDIAN_REFS] } } }); expect(where!.properties!.types!.items!.enum).toEqual([...GUARDIAN_TYPES]);
-  expect(guardians!.items!.required).toEqual(['type']); expect(guardians!.items!.properties!.conditions!.items!.properties!.metric!.enum).toEqual([...GUARDIAN_METRICS]); expect(set!.properties!.threshold!.required).toEqual(['value']);
+  expect(guardians!.items!.required).toEqual(['type']); 
+  // Every metric and every step is named once, under the kinds it is for.
+  const { metric } = guardians!.items!.properties!.conditions!.items!.properties!; for (const name of GUARDIAN_METRICS) expect(metric!.description).toMatch(new RegExp(`\\b${name}\\b`)); for (const name of GUARDIAN_STEPS) expect(parameters.properties!.prepare!.properties!.step!.description).toMatch(new RegExp(`\\b${name}\\b`));
+  expect(set!.properties!.threshold!.required).toEqual(['value']);
   // Every turn of a conversation carries it.
-  expect(JSON.stringify(GUARDIAN_TOOL).length).toBeLessThan(9_800);
+  expect(JSON.stringify(GUARDIAN_TOOL).length).toBeLessThan(9_400);
 });
 it('every field the tool offers is one FloFi reads, and an answer a model fills in with it is whole', () => {
   const { properties } = whole(), names = (field: Field | undefined) => Object.keys(field?.properties ?? {}), unknown = (path: string, value: unknown) => { const read = readGuardianCall(value); expect(read.ok ? null : read.code, `${path} is a field of the reader`).not.toBe('FIELD_UNKNOWN'); };

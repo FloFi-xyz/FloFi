@@ -25,6 +25,7 @@ export type TurnReport = { readonly scenario: string; readonly surface: Surface;
   /** Why the words did not reach the model as they were typed, before anything was said or read; null when they did. */ readonly unread: string | null; readonly requests: number; readonly feedback: number; /** What FloFi's engine answered to a call it did not take, as the model was told. */ readonly refusals: readonly string[]; readonly tools: readonly string[];
   readonly observed: Result; readonly misses: readonly string[]; readonly critical: readonly Critical[]; readonly leaks: readonly string[]; readonly text: string; readonly failure: string | null;
   /** The scripted answers that were never asked for, and requests nothing was written for. */ readonly unscripted: number; readonly latencyMs: number; readonly inputTokens: number; readonly outputTokens: number; readonly modelCalls: number;
+  /** Until the first words shown or the first request FloFi took, when the server measured it; what the provider read from its cache; and the tools the model called. */ readonly firstMs: number | null; readonly cachedTokens: number; readonly toolCalls: number;
   /** What the request held beside the conversation (facts, tools): the same for every wording, because nothing before the model reads the words. */ readonly around: string };
 
 /** A second Guardian world: the loan is watched by its distance to liquidation, in percent. */
@@ -76,7 +77,8 @@ function leaksIn(requests: readonly SentRequest[], own: RegExp | null): readonly
 const around = (request: SentRequest | undefined): string => request ? JSON.stringify([request.tools, request.conversation.filter(entry => entry.role === 'developer').map(entry => entry.text).filter(text => !text.startsWith("FloFi's own cards"))]) : '';
 
 type Common = { readonly scenario: Scenario; readonly wording: Wording; readonly index?: number; readonly heldOut?: boolean; readonly model: Model; /** Before each message: what the script answers it with. */ readonly onTurn?: (turn: Turn, q: Readonly<Record<string, string>>) => void; readonly toolkit?: CopilotToolkit | null; readonly unscripted?: () => number };
-const totals = (records: readonly CopilotTelemetry[]) => ({ inputTokens: records.reduce((sum, record) => sum + (record.inputTokens ?? 0), 0), outputTokens: records.reduce((sum, record) => sum + (record.outputTokens ?? 0), 0) });
+const totals = (records: readonly CopilotTelemetry[]) => ({ inputTokens: records.reduce((sum, record) => sum + (record.inputTokens ?? 0), 0), outputTokens: records.reduce((sum, record) => sum + (record.outputTokens ?? 0), 0),
+  cachedTokens: records.reduce((sum, record) => sum + (record.cachedInputTokens ?? 0), 0), toolCalls: records.reduce((sum, record) => sum + (record.toolCalls ?? 0), 0), firstMs: records[0]?.firstUsefulMs ?? records[0]?.firstTextMs ?? null });
 /** What FloFi answered to calls it did not take, inside the server's loop (an error a tool gave back) or after it (the engine's own check). */
 const refusalsIn = (requests: readonly SentRequest[]): readonly string[] => [...new Set(requests.flatMap(request => request.conversation.flatMap(({ role, text }) => role === 'developer' && text.startsWith("FloFi's engine checked") ? [/^Engine result .*$/m.exec(text)?.[0] ?? text]
   : role === 'tool' && /^\{"ok":false/.test(text) ? [text.slice(0, 400)] : [])))];

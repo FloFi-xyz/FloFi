@@ -280,9 +280,39 @@ describe('automations from typed rules', () => {
   it('one more is beside the ones on screen, a change is only of the ones there when it was written, and the button of one is about that one', () => {
     const chat = new Chat(); chat.turn('ETH under 3000', [propose([alert('ETH', 'LT', '3000')])]); chat.turn('and SOL over 200', [propose([alert('SOL', 'GT', '200')])]); expect(chat.open.map(sentence)).toEqual(['If the ETH price is below $3,000.', 'If the SOL price is above $200.']);
     // Two calls of one message: the second replaces what was on screen, never what the first just proposed.
-    chat.turn('BTC under 90000, and instead of those two only ETH under 2500', [propose([alert('BTC', 'LT', '90000')]), propose([alert('ETH', 'LT', '2500')], { replaces: true })]); expect(chat.open.map(sentence)).toEqual(['If the BTC price is below $90,000.', 'If the ETH price is below $2,500.']);
+    chat.turn('BTC under 90000, and instead of those two only ETH under 2500', [propose([alert('BTC', 'LT', '90000')]), propose([alert('ETH', 'LT', '2500')], { replaces: true, dropsRest: true })]); expect(chat.open.map(sentence)).toEqual(['If the BTC price is below $90,000.', 'If the ETH price is below $2,500.']);
     const [bitcoin, ether] = chat.open; chat.s.state = automationCreated(chat.s.state, bitcoin!); expect(chat.open).toEqual([ether]); chat.s.state = automationZoned(chat.s.state, 'UTC', ether!); expect(chat.open[0]).toMatchObject({ timezone: 'UTC' }); chat.s.state = automationDismissed(chat.s.state, chat.open[0]!); expect(chat.open).toEqual([]);
     expect(chat.s.state.proposals).toMatchObject([{ input: bitcoin, created: true }]); expect(automationCreated(chat.s.state)).toBe(chat.s.state);
+  });
+  it.each(['make the ETH one 2800', 'muda o do ETH pra 2800'])('"%s", with two on screen and only that one in the call: nothing is dropped, and the model hears how many there are', text => {
+    const both = () => { const chat = new Chat(); chat.turn('ETH under 3000 and BTC over 120000', [propose([alert('ETH', 'LT', '3000'), alert('BTC', 'GT', '120000')])]); return chat; }, kept = ['If the ETH price is below $3,000.', 'If the BTC price is above $120,000.'];
+    const chat = both(), [refused] = chat.turn(text, [propose([alert('ETH', 'LT', '2800')], { replaces: true })]); expect(refused!.automations).toBeUndefined(); expect(chat.open.map(sentence)).toEqual(kept);
+    // Said whole, the other stays as it was. Said to go, it goes.
+    chat.turn(text, [propose([alert('ETH', 'LT', '2800'), alert('BTC', 'GT', '120000')], { replaces: true })]); expect(chat.open.map(sentence)).toEqual(['If the ETH price is below $2,800.', 'If the BTC price is above $120,000.']);
+    const alone = both(); alone.turn(text, [propose([alert('ETH', 'LT', '2800')], { replaces: true, dropsRest: true })]); expect(alone.open.map(sentence)).toEqual(['If the ETH price is below $2,800.']);
+  });
+  describe('of several that wait, a call that takes their place', () => {
+    const OPEN = { ETH: alert('ETH', 'LT', '3000'), BTC: alert('BTC', 'GT', '120000'), SOL: alert('SOL', 'GT', '200'), HIGH: alert('ETH', 'GT', '5000') };
+    const waiting = (...names: readonly (keyof typeof OPEN)[]) => { const chat = new Chat(); for (let at = 0; at < names.length; at += 3) chat.turn('alerts', [propose(names.slice(at, at + 3).map(name => OPEN[name]))]); expect(chat.open).toHaveLength(names.length); return chat; };
+    const assets = (chat: Chat) => chat.open.map(input => /(ETH|BTC|SOL)/.exec(sentence(input)!)![1]), named = (value: object, name: string) => ({ ...value, name });
+    // A rename, one split in two, and one more beside a change: each says nothing of the BTC one.
+    it.each([['a new name', [named(OPEN.ETH, 'Compra')]], ['two in the place of one', [alert('ETH', 'LT', '2800'), alert('ETH', 'LT', '2500')]], ['a change and one more', [alert('ETH', 'LT', '2800'), OPEN.SOL]]] as const)('%s drops none that nobody named', (_, rules) => {
+      const chat = waiting('ETH', 'BTC'); chat.turn('change it', [propose(rules as never, { replaces: true })]); expect(assets(chat)).toEqual(['ETH', 'BTC']); expect((chat.feedback as AgentTurnResult).feedback!.text).toContain('PROPOSALS_LEFT_OUT');
+    });
+    it('also when another one was already created: a change of that one leaves the ones that wait to the page', () => {
+      const chat = waiting('SOL', 'ETH', 'BTC'); chat.s.state = automationCreated(chat.s.state, chat.open[0]!); expect(assets(chat)).toEqual(['ETH', 'BTC']);
+      chat.turn('make the ETH one 2800', [propose([alert('ETH', 'LT', '2800')], { replaces: true })]); expect(assets(chat)).toEqual(['ETH', 'BTC']); expect((chat.feedback as AgentTurnResult).feedback!.text).toContain('PROPOSALS_LEFT_OUT');
+      const [reply] = chat.turn('make the SOL one 250', [propose([alert('SOL', 'GT', '250')], { replaces: true })]); expect(reply!.automationsReplace).toBe(true);
+    });
+    it('is taken when it names what became of each: another asset in the place of one, or a whole new list', () => {
+      const one = waiting('ETH', 'BTC'); one.turn('make the BTC one SOL', [propose([OPEN.ETH, OPEN.SOL], { replaces: true })]); expect(assets(one)).toEqual(['ETH', 'SOL']);
+      const all = waiting('ETH', 'BTC'); all.turn('two of SOL instead of both', [propose([OPEN.SOL, alert('SOL', 'LT', '100')], { replaces: true })]); expect(assets(all)).toEqual(['SOL', 'SOL']);
+      const alone = waiting('ETH'); alone.turn('SOL instead', [propose([OPEN.SOL], { replaces: true })]); expect(assets(alone)).toEqual(['SOL']);
+    });
+    it('of more than a call holds, the model is told how one is changed: its place is dismissed and the new one proposed', () => {
+      const chat = waiting('ETH', 'BTC', 'SOL', 'HIGH'); chat.turn('make the ETH one 2800', [propose([alert('ETH', 'LT', '2800')], { replaces: true })]); expect(assets(chat)).toHaveLength(4); expect((chat.feedback as AgentTurnResult).feedback!.text).toContain('DISMISS');
+      chat.turn('make the ETH one 2800', [automations({ op: 'DISMISS', places: [1] }), propose([alert('ETH', 'LT', '2800')])]); expect(assets(chat)).toEqual(['BTC', 'SOL', 'ETH', 'ETH']);
+    });
   });
   it('a number the person did not write is on the card, and an address only the model wrote proposes nothing', () => {
     const chat = new Chat(); expect(chat.turn('ping me if ether loses three grand', [propose([alert('ETH', 'LT', '3000')])])[0]!.automations![0]!.notes).toEqual(['Check these numbers: $3,000.']); expect(chat.open).toHaveLength(1);

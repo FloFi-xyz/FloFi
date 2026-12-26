@@ -508,6 +508,34 @@ describe('guided flows, costs and blockers', () => {
   });
 });
 
+describe('where an execution stands, asked in any words (BUILD-FLOFI-AGENTIC-HARNESS-002)', () => {
+  const run = (state: string, step: string, more: object = {}) => ({ workflowRunId: `wfr_${'c'.repeat(26)}`, approvalId: `apr_${'c'.repeat(26)}`, state, mode: 'USER_FUNDED', stepCount: 1, currentStep: 0, code: null, workflowHash: `0x${'0'.repeat(64)}`, expiresAt: '2999-01-01T00:00:00.000Z', completedAt: null, createdAt: '2026-12-08T00:00:00.000Z', updatedAt: '2026-12-08T00:00:00.000Z',
+    stepsVisible: true, nextAction: 'NONE', halted: null, resumable: false, authority: 'NONE', note: null, steps: [{ index: 0, action: 'bridge', state: step, flow: null, stepWorkflowHash: null, code: null, bound: null, outcome: null }],
+    groups: [{ index: 0, chain: 'eip155:8453', strategy: 'EVM_WALLET_BATCH', signing: 'UPFRONT', steps: [0, 0], state: 'SUBMITTED', awaitsDelivery: null, code: null, validUntil: null, feePayer: OWNER, maxFee: null, gasPaid: null, submissions: [], batchId: null, signed: true, planned: null, ...more }] });
+  it.each(['minha ponte travou?', 'did my transfer from yesterday arrive?'])('"%s", with none of the open plan\'s on this page: the latest ones of the wallet are shown, and never that there is nothing to check', async text => {
+    accountAnswers = () => ({ text: 'Your latest activity.', recall: 'FloFi showed the latest activity.', card: { kind: 'LIST', area: 'ACTIVITY' } }); replies([[journey('STATUS')]]); const chat = await say(text);
+    expect(asked.map(({ ask }) => ask)).toEqual([{ area: 'ACTIVITY', op: 'LIST' }]); expect(said(chat).map(message => message.text)).toEqual(['Your latest activity.']); expect(chat.accountCards).toMatchObject([{ card: { kind: 'LIST', area: 'ACTIVITY' } }]);
+    expect(simulate).not.toHaveBeenCalled(); expect(controls.request).not.toHaveBeenCalled(); expect(said(chat).flatMap(message => message.options ?? [])).toEqual([]);
+  });
+  it('a workflow confirmed whole is on this page though it has no run in steps: it is answered from its own record', async () => {
+    await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps'); patch = { workflowRun: { run: run('RUNNING', 'SUBMITTED'), phase: 'running', error: null, owner: OWNER } } as never; replies([[journey('STATUS')]]); const chat = await say('is it done?');
+    expect(asked).toEqual([]); expect(said(chat)).toHaveLength(1); expect(said(chat)[0]!.text).toMatch(/^Not finished yet: 0 of 1 steps completed/); expect(said(chat)[0]!.text).not.toMatch(/no execution/i);
+  });
+  it('another quote or route of a request that was sent is not looked for: where it stands is the answer', async () => {
+    await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps'); patch = { workflowRun: { run: run('RUNNING', 'SUBMITTED', { delivery: { state: 'AWAITING_DESTINATION' } }), phase: 'running', error: null, owner: OWNER }, standing: 'SETTLING' } as never;
+    for (const step of ['ROUTE', 'REFRESH'] as const) { simulate.mockClear(); replies([[journey(step)]]); await say('it is stuck, try another route'); expect(simulate, step).not.toHaveBeenCalled(); }
+  });
+});
+
+describe('the same step said again (BUILD-FLOFI-AGENTIC-HARNESS-002)', () => {
+  it('is the step that is there: "yes, like that" adds no second swap. One more, or one of its own, is what it was', async () => {
+    replies([[swap()]]); await say('troca 10 USDC por WETH na Base Sepolia'); expect(amounts()).toHaveLength(1);
+    replies([[swap()]]); const chat = await say('isso, pode montar assim'); expect(amounts()).toHaveLength(1); expect(said(chat).at(-1)!.text).toBe('Essa etapa já tem esses valores. Nada mudou.');
+    replies([[plan('change_workflow_step', { mode: 'REPEAT', target: { step: 'SWAP', ordinal: null }, changes: {} })]]); await say('mais uma igual'); expect(amounts()).toHaveLength(2);
+    replies([[swap('5')]]); await say('e troca mais 5'); expect(amounts()).toHaveLength(3);
+  });
+});
+
 describe('"add another action or review?", asked right after a step was added', () => {
   it.each(['cancela', 'Cancelar.', 'cancel', 'stop'])('"%s" is about that step: the model takes it back, and FloFi never says "fine" and keeps it', async text => {
     await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps'); expect(amounts()).toHaveLength(1); replies([[plan('remove_workflow_step', { target: { step: null, ordinal: null }, scope: null, all: true })]]);

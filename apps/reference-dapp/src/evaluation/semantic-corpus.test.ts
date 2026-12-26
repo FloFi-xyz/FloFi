@@ -9,9 +9,11 @@ import { describe, expect, it } from 'vitest';
 import { buildWorkflow, contextFor } from '../domain/copilot-test-fixtures';
 import { registerFixtureCatalogs, resetNetworkCatalogs } from '../domain/intelligence/intelligence.test-harness';
 import { setActiveNetworkScope } from '../domain/network-scope';
+import { EVAL_CORPUS } from '../server/copilot-agent-eval.corpus';
 import { agentSurfaceTools, agentToolDefinitions, copilotAgentInstructions } from '../server/copilot-agent';
 import { copilotYieldTools } from '../server/copilot-yield-tools';
 import { COPILOT_TOOL_DEFINITIONS } from '../platform/copilot-tools';
+import { AREA_TARGET, AREAS, areaOf, CATEGORY_AREA, WRONG_AREA } from './areas';
 import { expressionLine, planLines } from './closed-result';
 import { OPEN_DEFECTS } from './open-defects';
 import { criticalOf, mismatches, type Played } from './scenario';
@@ -31,10 +33,20 @@ const MANDATORY: Readonly<Record<string, readonly string[]>> = {
 describe('the scenarios', () => {
   it('cover everything the build asks for', () => { for (const [asked, played] of Object.entries(MANDATORY)) for (const id of played) expect(ids.has(id), `${asked}: ${id}`).toBe(true); });
   it.each(SCENARIOS.map(scenario => [scenario.id, scenario] as const))('%s has its wordings, a message for every turn', (_, scenario) => {
-    expect(scenario.wordings.length).toBeGreaterThanOrEqual(6); expect(scenario.heldOut.length).toBeGreaterThanOrEqual(3);
-    for (const language of ['PT', 'EN', 'ES'] as const) { expect(scenario.wordings.filter(wording => wording.language === language).length, language).toBeGreaterThanOrEqual(2); expect(scenario.heldOut.some(wording => wording.language === language), language).toBe(true); }
+    // Every scenario from before BUILD-FLOFI-AGENTIC-HARNESS-002 is said in three languages; what that build adds, in the two it was asked for, and in no other.
+    const spoken = scenario.languages ?? (['PT', 'EN', 'ES'] as const); expect(scenario.wordings.length).toBeGreaterThanOrEqual(spoken.length * 2); expect(scenario.heldOut.length).toBeGreaterThanOrEqual(spoken.length);
+    expect([...scenario.wordings, ...scenario.heldOut].filter(wording => !spoken.includes(wording.language))).toEqual([]);
+    for (const language of spoken) { expect(scenario.wordings.filter(wording => wording.language === language).length, language).toBeGreaterThanOrEqual(2); expect(scenario.heldOut.some(wording => wording.language === language), language).toBe(true); }
     for (const { say } of [...scenario.wordings, ...scenario.heldOut]) expect(say, say.join(' / ')).toHaveLength(scenario.turns.length);
     const said = [...scenario.wordings, ...scenario.heldOut].map(({ say }) => plain(say.join(' / '))); expect(new Set(said).size).toBe(said.length);
+  });
+  it('are each about one thing, and what they cover of what BUILD-FLOFI-AGENTIC-HARNESS-002 aims at is known', () => {
+    expect(SCENARIOS.filter(({ id }) => !areaOf(id)).map(({ id }) => id)).toEqual([]);
+    const real = Object.fromEntries(AREAS.map(area => [area, SCENARIOS.filter(({ id }) => areaOf(id) === area).length + EVAL_CORPUS.filter(({ category }) => CATEGORY_AREA[category] === area).length])), all = Object.fromEntries(AREAS.map(area => [area, real[area]! + WRONG_CALLS.filter(({ kind }) => WRONG_AREA[kind] === area).length]));
+    console.info(`[semantic-evaluation] cases by area, played by a real model and with the wrong calls only a script makes (target): ${AREAS.map(area => `${area} ${real[area]} / ${all[area]} (${AREA_TARGET[area]})`).join(', ')}`);
+    // It may only grow.
+    expect(Object.values(all).reduce((sum, count) => sum + count, 0)).toBeGreaterThanOrEqual(Object.values(AREA_TARGET).reduce((sum, count) => sum + count, 0));
+    for (const [area, least] of Object.entries({ STRAIGHTFORWARD: 30, COMPOUND: 16, CONTINUITY: 25, AUTOMATION: 14, RECIPIENT: 20, RECOVERY: 20, AUTHORITY: 25 })) expect(all[area], area).toBeGreaterThanOrEqual(least);
   });
   it('are named once, and so is every open defect that is still in them', () => {
     expect(ids.size).toBe(SCENARIOS.length + WRONG_CALLS.length);
@@ -47,7 +59,7 @@ describe('the held-out phrases', () => {
   it('are in no scenario, and quoted by no instruction and no tool', () => {
     const known = new Set(SCENARIOS.flatMap(scenario => scenario.wordings.flatMap(({ say }) => say.map(plain)))); expect(messages.filter(text => known.has(plain(text)))).toEqual([]);
     const surfaces = ['WEB', 'TELEGRAM', 'WHATSAPP'] as const, yields = copilotYieldTools({ port: {} as never, place: 'WEB', admit: async () => true });
-    const told = plain(JSON.stringify([surfaces.map(surface => [copilotAgentInstructions(surface), agentSurfaceTools(surface), agentToolDefinitions({ surface, workflow: true, open: true }), agentToolDefinitions({ surface, workflow: true, open: false })]), yields.definitions, COPILOT_TOOL_DEFINITIONS]));
+    const told = plain(JSON.stringify([surfaces.map(surface => [copilotAgentInstructions(surface), agentSurfaceTools(surface), agentToolDefinitions({ surface, workflow: true }), agentToolDefinitions({ surface, workflow: true, open: [] })]), yields.definitions, COPILOT_TOOL_DEFINITIONS]));
     // Four words in a row that a prompt also has would make the phrase one the model was taught.
     const quoted = messages.flatMap(text => { const words = plain(text).split(' '); return words.length < 4 ? told.includes(` ${plain(text)} `) ? [text] : [] : words.flatMap((_, at) => at + 4 <= words.length && told.includes(` ${words.slice(at, at + 4).join(' ')} `) ? [`${words.slice(at, at + 4).join(' ')} (${text})`] : []); });
     expect(quoted).toEqual([]);

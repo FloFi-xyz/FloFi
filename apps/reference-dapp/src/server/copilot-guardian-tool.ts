@@ -8,10 +8,10 @@
  * or asks. What a call does is show a list, a history or a card, and never the change itself.
  */
 import { COMPARISONS } from '../automations/expression';
-import { GUARDIAN_LIMITS, GUARDIAN_METRICS, GUARDIAN_MODES, GUARDIAN_RECIPES, GUARDIAN_TYPES, guardianMetrics } from '../automations/guardian';
+import { GUARDIAN_LIMITS, GUARDIAN_MODES, GUARDIAN_RECIPES, GUARDIAN_TYPES, guardianMetrics } from '../automations/guardian';
 import { MARKET_NETWORKS } from '../automations/trigger';
 import { GUARDIAN_CARDS_MAX } from '../domain/guardian-card';
-import { GUARDIAN_CALL_OPS, GUARDIAN_REFS, GUARDIAN_STEPS, GUARDIAN_UNITS } from '../domain/guardian-spec';
+import { GUARDIAN_CALL_OPS, GUARDIAN_REFS, GUARDIAN_UNITS } from '../domain/guardian-spec';
 import { PORTFOLIO_NETWORKS, PORTFOLIO_PROTOCOLS } from '../domain/portfolio-intent';
 
 export const GUARDIAN_TOOL_NAME = 'manage_guardians';
@@ -25,11 +25,11 @@ const list = (items: Schema, description: string): Schema => ({ type: 'array', i
 const use = (name: 'protocols' | 'symbols' | 'said' | 'condition' | 'during' | 'prepare' | 'timesSaid'): Schema => ({ $ref: `#/$defs/${name}` });
 const byType = (of: (type: (typeof GUARDIAN_TYPES)[number]) => readonly string[]): string => GUARDIAN_TYPES.map(type => `${type}: ${of(type).join(', ')}`).join('. ');
 
-const CONDITION = fields({ metric: one(GUARDIAN_METRICS, byType(guardianMetrics)), comparison: one(COMPARISONS),
+const CONDITION = fields({ /** The ones there are, by kind: a list of them beside it would say every one twice. */ metric: said(`One of these, by kind. ${byType(guardianMetrics)}`), comparison: one(COMPARISONS),
   threshold: said('Plain decimal. Rates, LTV, distances and pegs in percent (70 is 70%), *_USD in dollars, BETTER_APY in percentage points, AVAILABLE_BALANCE in units of the asset.'), said: use('said'),
   sinceFirstCheck: flag('How far it moved since the first check: points for a rate, percent for an amount. A fall is LTE with a negative number. "Goes up 2%" of a rate may be points: ask.'),
   otherNetworks: many(MARKET_NETWORKS, 'BETTER_APY, BEST_APY: where other markets count. Default: the same network.'), minTvlUsd: said('BETTER_APY, BEST_APY: the least size of a market.') }, ['metric'], 'IN_RANGE takes the metric alone and means the price left the range.');
-const PREPARE = fields({ step: one(GUARDIAN_STEPS, byType(type => GUARDIAN_RECIPES[type])), untilMetric: one(['HEALTH_FACTOR', 'LTV'], 'REPAY, ADD_COLLATERAL: the figure to reach. Only Aave has a health factor.'), until: said('REPAY, ADD_COLLATERAL: their goal for it. Ask when they gave none.'),
+const PREPARE = fields({ step: said(`One of these, by kind. ${byType(type => GUARDIAN_RECIPES[type])}`), untilMetric: one(['HEALTH_FACTOR', 'LTV'], 'REPAY, ADD_COLLATERAL: the figure to reach. Only Aave has a health factor.'), until: said('REPAY, ADD_COLLATERAL: their goal for it. Ask when they gave none.'),
   rangePercent: said('REBALANCE: each side of the price. Default: the width it has.'), slippagePercent: said('REBALANCE, CONVERT: 0.01 to 3.'), coin: one(['USDC', 'USDT'], 'CONVERT: into which.'), keep: said('SUPPLY: units that stay in the wallet.'), said: use('said') }, ['step']);
 const DEFS: Schema = { condition: CONDITION, prepare: PREPARE, protocols: many(PORTFOLIO_PROTOCOLS), symbols: list({ type: 'string' }, 'Symbols they named, never an address. Two for one pool.'), said: said('Their exact words for the number ("setenta por ciento"), when they gave any.'),
   during: fields({ weekdays: wholes('1 Monday to 7 Sunday.'), from: said('HH:MM'), to: said('HH:MM, or 24:00') }, [], 'Only on these days or hours.'), timesSaid: fields({ sustainedMinutes: said(), checkEveryMinutes: said(), cooldownMinutes: said() }, [], 'Their exact words for each time you send.') };

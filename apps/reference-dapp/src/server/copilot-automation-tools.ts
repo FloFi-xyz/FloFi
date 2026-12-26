@@ -47,7 +47,8 @@ export const PROPOSE_AUTOMATIONS_TOOL: Schema = Object.freeze({ type: 'function'
   parameters: object({ rules: list(object({ kind: choice(RULE_KINDS), condition: condition(), trade, schedule,
     report: list(asset, `PRICE_REPORT: 1 to ${RULE_LIMITS.reports} assets.`), timezone: text('IANA name, only if they named a place or zone.'), checkEveryMinutes: text('CONDITION: only if they said how often, 5 to 1440.'), name: text('Only a name they chose.'),
     limits: object({ amount: text('Most to spend per period.'), amountPer: choice(RULE_PERIODS), times: text('Most times per period.'), timesPer: choice(RULE_PERIODS), cooldownMinutes: text(), until: text('Last day, YYYY-MM-DD.') }, [], 'Only limits they stated.') }, ['kind'])),
-  replaces: { type: 'boolean', description: 'These take the place of all the proposals on screen: send again each one that should stay.' } }, ['rules']) });
+  replaces: { type: 'boolean', description: 'These take the place of all the proposals on screen: send again each one that should stay.' },
+  dropsRest: { type: 'boolean', description: 'With replaces: true only when they want the ones you leave out gone.' } }, ['rules']) });
 
 const about = (description: string): Schema => object({ part: choice(['COMPARISON', 'TIME', 'HOLD']), metric: text('A metric of propose_automations.'), asset: text(), protocol: text(), network: network() }, [], description);
 const target = object({ place: text('Its number in the list FloFi showed last, from 1.'), name: text('As they called it.'), asset: text(), kind: choice(RULE_KINDS), state: choice(['ACTIVE', 'PAUSED']), all: { type: 'boolean', description: 'They said all or every.' } }, [],

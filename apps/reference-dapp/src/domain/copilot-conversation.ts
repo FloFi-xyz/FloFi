@@ -8,7 +8,9 @@ import { parseCloakIntent } from './cloak-intent';
 import { visualPlaceholders } from './copilot-visuals';
 import { accountAskOf } from './account-actions';
 import { AGENT_MAX_ASKS, COPILOT_AGENT_LIMITS, COPILOT_AGENT_VERSION, type CopilotAgentFeedback, type CopilotAgentLifecycle, type CopilotAgentRequest, type CopilotAgentResult, type NotRunKind, type SurfaceAsk } from './copilot-agent';
-import { answerRules, pickedOption, proposalRecall, proposeRules, readAutomationCall, rulesPendingOf, same as sameValue, type DismissCall, type ProposeCall, type RuleContext, type RuleItem, type RuleOption, type RulesOutcome, type RulesPending } from './automation-rules';
+import { percentSplit } from './percent-split';
+import { aboutOf } from './automation-about';
+import { answerRules, pickedOption, proposalRecall, proposeRules, readAutomationCall, RULE_LIMITS, rulesPendingOf, same as sameValue, type DismissCall, type ProposeCall, type RuleContext, type RuleItem, type RuleOption, type RulesOutcome, type RulesPending } from './automation-rules';
 import { readGuidedCall } from './guided-flows';
 import { readGuardianCall, type GuardianCall } from './guardian-spec';
 import { activeNetworkScope, introducedTestNetworks, mentionsTestNetwork, publicText, testNetworkMessage } from './network-scope';
@@ -491,6 +493,7 @@ export type CopilotReply = {
   readonly dismiss?: true;
   /** Whether the person means a plan of their own or the one shown, as the agent read it (absent: not said). It decides where the proposal goes, never what it is. */
   readonly placement?: 'NEW' | 'CONTINUE';
+  /** BUILD-FLOFI-AGENTIC-HARNESS-002 (P06): the model asked for one more of a step there is (REPEAT). Without it, the step just added said again is that step, never a second one. */ readonly again?: true;
   readonly code?: string; readonly kind: 'PROPOSAL' | 'AUTOMATION_PROPOSAL' | 'AUTOMATION_MANAGE' | 'ANSWER' | 'CLARIFICATION' | 'UNSUPPORTED' | 'FAILED' | 'MEMORY';
   readonly text: string; readonly notes: readonly string[];
   /** BUILD-FLOFI-COPILOT-PRESENTATION-001: `text` is the agent's own reply (Markdown with FloFi's checked visual blocks), rendered as rich text. */
@@ -3681,7 +3684,10 @@ export function answerAgentAsk(pending: PendingTurn, state: CopilotConversation,
         if (invalid) feedback = { intent: { kind: 'AUTOMATIONS', call: ask.asked }, outcome: 'CLARIFICATION', text: invalid, options: [] };
         break;
       }
-      const call = ask.asked as ProposeCall, ctx: RuleContext = { ...rulesContext(asked, agentEnv, spoken, words, call), beside: result?.ok ? JSON.stringify([result.intent, (result.asks ?? []).filter(other => other.kind !== 'AUTOMATIONS')]) : '' }, said = rulesSaid(proposeRules(call, ctx), asked, agentEnv, spoken, ownRules(pending.before, agentEnv));
+      const call = ask.asked as ProposeCall, ctx: RuleContext = { ...rulesContext(asked, agentEnv, spoken, words, call), beside: result?.ok ? JSON.stringify([result.intent, (result.asks ?? []).filter(other => other.kind !== 'AUTOMATIONS')]) : '' }, before = ownRules(pending.before, agentEnv), waiting = before.filter(item => !item.created && (asked.proposals ?? []).includes(item)), made = proposeRules(call, ctx),
+        left = dropsOne(made, call, waiting.map(item => item.input), before.filter(item => item.created).map(item => item.input)),
+        outcome: RulesOutcome = left ? { kind: 'INVALID', code: 'PROPOSALS_LEFT_OUT', field: 'rules', detail: `${waiting.length} proposals wait on screen and this call holds ${call.rules.length}. Nothing changed. ${waiting.length > RULE_LIMITS.rules ? 'They are more than one call holds: DISMISS the place of the one the user means and propose it changed, without replaces, in one answer' : 'Send again every one that stays, with the change in the one the user means'}, or the same call with dropsRest true if they want the others gone` } : made,
+        said = rulesSaid(outcome, asked, agentEnv, spoken, before);
       start = 'read' in said ? { kind: 'LOCAL', reply: said.read, next: state } : answeredTurn(asked, text, spoken, said.reply, said.line, said.market, said.extra);
       if (!('read' in said)) whole = ruleLine(said);
       if ('invalid' in said && said.invalid) feedback = { intent: { kind: 'AUTOMATIONS', call }, outcome: 'CLARIFICATION', text: said.invalid.slice(0, COPILOT_AGENT_LIMITS.maxFeedbackLength), options: [] };
@@ -3696,6 +3702,22 @@ export function answerAgentAsk(pending: PendingTurn, state: CopilotConversation,
   const next: CopilotConversation = { ...start.next, draft: !start.next.draft || !open.draft ? null : ask.kind === 'LANGUAGE' && ask.asked.language !== 'FOLLOW' ? { ...open.draft, intent: { ...open.draft.intent, language: ask.asked.language } } : open.draft, ...spoke && state.batchQuestion !== pending.before.batchQuestion && !start.next.draft ? { batchQuestion: state.batchQuestion } : {}, ...masks ? { recipientMasks: masks } : {}, transcript: bounded([...told, line]) };
   const turn = carryingCards(sealed({ reply: withRecall(shown, next), next }, agentEnv));
   return { kind: 'REPLY', reply: turn.reply, next: turn.next, ...feedback ? { feedback } : {} };
+}
+/**
+ * BUILD-FLOFI-AGENTIC-HARNESS-002 (P06): whether a call that takes the place of the proposals on screen would drop one that nobody spoke of. "Make the ETH one 2800" is about one of the two there are, so the other is not dropped in
+ * silence: the model says what becomes of it. Each proposal that waits is still there when the call holds it as it was, or another one about the same assets. A call of only ones that are there says that the others go. One that
+ * holds some as they were, with as many others as there are left, names what each became, and so does a whole new list. Beside one that was created, only the page knows which a change about other assets
+ * is of, and a proposal about the same assets as that one is a change of it, which the page keeps apart.
+ */
+function dropsOne(made: RulesOutcome, call: ProposeCall, waiting: readonly AutomationInput[], created: readonly AutomationInput[]): boolean {
+  if (!call.replaces || call.dropsRest || waiting.length < 2) return false;
+  // Behind a question of FloFi's own there is no model left to correct the call.
+  if (made.kind === 'ASK') return made.pending !== null && !created.length && call.rules.length < waiting.length;
+  if (made.kind !== 'PROPOSALS') return false;
+  const left = [...waiting], bare = (input: AutomationInput) => ({ ...input, name: '' }), take = (place: number) => { if (place >= 0) left.splice(place, 1); return place >= 0; };
+  const changed = made.items.filter(({ input }, at) => { const named = made.items.length === call.rules.length && call.rules[at]!.name; return !take(left.findIndex(item => sameValue(bare(item), bare(input)) && (!named || item.name === input.name))); });
+  const others = changed.filter(({ input }) => !take(left.findIndex(item => aboutOf(item).assets === aboutOf(input).assets))), anew = others.length === changed.length, lost = left.filter(input => !created.some(item => aboutOf(item).assets === aboutOf(input).assets)).length;
+  return changed.length > 0 && lost > 0 && !(created.length > 0 && anew) && !(others.length >= lost && (anew || changed.length < made.items.length));
 }
 /** The proposals of this wallet and this account. */
 const ownRules = (state: CopilotConversation, env: CopilotEnvironment): readonly ProposedRule[] => { const key = portfolioKeyOf(env); return (state.proposals ?? []).filter(item => item.key === key); };
@@ -3847,7 +3869,7 @@ function agentFinished(pending: PendingTurn, result: CopilotAgentResult, env: Co
   const untold = (discarded: Result): Result => !after ? discarded : { ...discarded, next: { ...discarded.next, transcript: bounded([...discarded.next.transcript, { role: 'assistant', text: COPILOT_TRANSCRIPT.declined + discarded.reply.text }]) } };
   if (result.intent !== null) {
     const typed = agentTypedOf(result.typed), finished = finishTurn(turn, { ok: true, intent: result.intent as CopilotIntentV2, typed, ...result.contextKey ? { contextKey: result.contextKey } : {} }, agentEnv);
-    const resolved = finished.reply.kind === 'PROPOSAL' && typed.placement ? { ...finished, reply: { ...finished.reply, placement: typed.placement } } : finished;
+    const again = (result.intent as { readonly kind?: unknown }).kind === 'REPEAT', resolved = finished.reply.kind === 'PROPOSAL' && (typed.placement || again) ? { ...finished, reply: { ...finished.reply, ...typed.placement ? { placement: typed.placement } : {}, ...again ? { again: true as const } : {} } } : finished;
     // A turn discarded for a changed workflow, proposal or wallet is over: nothing to correct, and its history holds no reply of this turn.
     const stale = contextChange(turn.snapshot, snapshotOf(agentEnv)) !== null || (Boolean(turn.contextKey) && result.contextKey !== undefined && result.contextKey !== turn.contextKey);
     if (stale) return untold(resolved);
@@ -5211,17 +5233,32 @@ function authorSequence(intent: CopilotIntentV2, plan: Extract<GoalPlan, { kind:
   const drafting = !plan && !named && !exactSplit && env.agent === true && env.canvasDrafts === true && activeNetworkScope() === 'PUBLIC_MAINNET' && (intent.kind === 'ACTION' || intent.kind === 'COMPOSITION')
     && intent.draft === true && actions.every(draftableAction);
   const drafts: CanvasSetupDraft[] = [], draftLines: string[] = [];
-  let previous: Command | undefined, probed = false;
+  let previous: Command | undefined;
+  /** The steps whose own amount is not known: the command of each holds FloFi's probe, which is nobody's figure. */
+  const probed = new Set<number>();
   let workflow = env.workflow;
   const steps: Command[] = [], sentences: string[] = [], stepNotes: string[] = [];
+  // BUILD-FLOFI-AGENTIC-HARNESS-002 (P01): the parts the person gave each token of one total are their own figures. One that is not the part they wrote is asked about, with the one that is.
+  const parts = agent && !plan ? percentSplit(actions, masked(state.segment.at(-1) ?? '')) : null, off = parts?.findIndex((part, at) => { const typed = (actions[at] as { readonly amount: string | null }).amount; return typed !== null && canonicalDecimal(typed) !== canonicalDecimal(part); }) ?? -1;
+  if (parts && off >= 0) { const typed = (actions[off] as { readonly amount: string }).amount; return question(state, m, m.amountDiffers([parts[off]!], typed), [parts[off]!, typed], null); }
+  if (parts && actions.every(action => 'amount' in action && action.amount !== null)) extras = { ...extras, computed: actions.map((_, at) => at) };
+  /** The command each step became, by its place: a step laid out as a card has none. */
+  const made: (Command | undefined)[] = [];
+  /** The earlier step of this request whose delivery this one spends: the nearest one, unless a step between them spends the same token, which leaves less than what arrived. */
+  const producerOf = (action: CopilotAction, index: number): number | null => {
+    const spends = (step: CopilotAction) => (step.type === 'LIQUIDITY' ? step.deposits.map(deposit => deposit.asset) : [inputAssetOf(step)]).some(asset => sameWrittenAsset(asset, inputAssetOf(action)));
+    for (let at = index - 1; at >= 0; at -= 1) { if (deliveryFor(action, actions[at], made[at])) return at; if (spends(actions[at]!)) return null; }
+    return null;
+  };
   // BUILD-FLOFI-BETA-CRITICAL-RECOVERY-001: a step the user described as spending what the earlier step of the same request delivers.
-  const bound = new Map<number, boolean>(), borrowFunded = new Set<number>();
+  const bound = new Map<number, boolean>(), from = new Map<number, number>(), borrowFunded = new Set<number>();
   for (const [index, requested] of actions.entries()) {
     const answeredCap = !plan && (extras.capFunded?.includes(index) ?? false);
-    const binding = plan ? null : bindDependentStep(requested, actions[index - 1], previous, answeredCap);
+    if (index > 0) made[index - 1] = previous;
+    const source = producerOf(requested, index) ?? index - 1, binding = plan ? null : bindDependentStep(requested, actions[source], made[source], answeredCap);
     if (answeredCap && !binding) return refused(state, m, c.dependentUnfunded(index + 1, index));
     const action = binding?.action ?? requested;
-    if (binding) bound.set(index, binding.copiedCap);
+    if (binding) { bound.set(index, binding.copiedCap); from.set(index, source); }
     if (binding?.lendingFunded) borrowFunded.add(index);
     // A funded step's cap is the user's own amount (or the cap they stated): FloFi's provenance, grounded in the same words.
     const carried: CarriedField[] = exactSplit || plan && plan.steps[index]!.fundedBy !== null || binding?.copiedCap ? ['amount'] : [];
@@ -5241,13 +5278,13 @@ function authorSequence(intent: CopilotIntentV2, plan: Extract<GoalPlan, { kind:
     // P04: the network this step's own identity establishes without the person naming it for this step: the one network where its coin is native,
     // or the network where the earlier step of the same request delivers the asset this step spends.
     const coin = !requestNetworks || plan ? null : [inputAssetOf(action), action.type === 'SWAP' ? action.outputAsset : null].find(asset => nativeAssetNetwork(asset) !== null) ?? null;
-    const home = !requestNetworks || plan ? null : nativeAssetNetwork(coin) ?? deliveryFor(action, actions[index - 1], previous)?.network ?? null;
+    const home = !requestNetworks || plan ? null : nativeAssetNetwork(coin) ?? deliveryFor(action, actions[source], made[source])?.network ?? null;
     // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the lending choices the person already made stay with the request; a new lending question names its step.
     const kept = (outcome: { readonly kind: string; readonly lendingChoices?: unknown }): Extras => ({ ...extras.typed ? { typed: extras.typed } : {}, ...extras.computed ? { computed: extras.computed } : {}, ...extras.lending ? { lending: extras.lending } : {},
       ...outcome.kind === 'CLARIFICATION' && outcome.lendingChoices ? { lendingStep: index } : {}, ...extras.market ? { market: extras.market } : {} });
     const stepGrounding: Grounding = { ...grounding, carried: agent ? new TrustedFields(carried) : new Set(carried), ...agent ? { settled: new Set(carried), typed: stepTyped(extras, index) } : {}, ...requestNetworks ? { requestNetworks } : {}, ...home ? { assetNetwork: home } : {}, ...choice ? { lendingChoice: choice } : {}, ...lendingSteps.length ? { lendingSteps } : {} };
     // P04: a cap copied from a step whose own amount is not known is not an amount.
-    const own: string | null = requested.type === 'LIQUIDITY' ? amountOpen(requested) ? null : '' : binding?.copiedCap && !probed ? (action as { amount: string | null }).amount : requested.amount;
+    const own: string | null = requested.type === 'LIQUIDITY' ? amountOpen(requested) ? null : '' : binding?.copiedCap && !probed.has(source) ? (action as { amount: string | null }).amount : requested.amount;
     if (drafting && (drafts.length > 0 || own === null)) {
       // The step's asset, network and protocol are resolved by the same planner as any step. An amount stays on the card only when it passes the
       // planner's own grounding (the person wrote it); a number the model typed without their words is dropped and the card's amount is left to set.
@@ -5272,7 +5309,7 @@ function authorSequence(intent: CopilotIntentV2, plan: Extract<GoalPlan, { kind:
         if (!card || !pair) return refused(state, m, DRAFT_COPY[language].notACard(index + 1));
         const said = [[amountAt(first), pair.from], [amountAt(1 - first), pair.to]].filter(([amount]) => amount !== '0').map(([amount, symbol]) => `${amount} ${symbol}`).join(` ${DRAFT_ACTION[language].and} `);
         drafts.push(card); draftLines.push(DRAFT_COPY[language].line(steps.length + drafts.length, card, said || null, null));
-        previous = outcome.command; probed = mine.length < 2;
+        previous = outcome.command; if (mine.length < 2) probed.add(index);
         continue;
       }
       const probe = () => planCopilotActions([{ ...action, amount: DRAFT_PROBE_AMOUNT } as CopilotAction], false, { ...cardGrounding, carried: agent ? new TrustedFields([...carried, 'amount']) : new Set<CarriedField>([...carried, 'amount']), ...agent ? { settled: new Set<CarriedField>([...carried, 'amount']) } : {} }, env.wallet);
@@ -5284,8 +5321,8 @@ function authorSequence(intent: CopilotIntentV2, plan: Extract<GoalPlan, { kind:
       if (outcome.kind !== 'PROPOSAL') return stopped(outcome, intent, state, env, m, kept(outcome));
       const card = setupDraftOfCommand(outcome.command, amount ?? '0');
       if (!card) return refused(state, m, DRAFT_COPY[language].notACard(index + 1));
-      drafts.push(card); draftLines.push(DRAFT_COPY[language].line(steps.length + drafts.length, card, amount, binding ? steps.length + drafts.length - 1 : null));
-      previous = outcome.command; probed = amount === null;
+      drafts.push(card); draftLines.push(DRAFT_COPY[language].line(steps.length + drafts.length, card, amount, binding ? source + 1 : null));
+      previous = outcome.command; if (amount === null) probed.add(index);
       continue;
     }
     const planned = planCopilotActions([action], false, stepGrounding, env.wallet);
@@ -5294,7 +5331,7 @@ function authorSequence(intent: CopilotIntentV2, plan: Extract<GoalPlan, { kind:
       const asset = inputAssetOf(action) ?? '';
       // P04: on an agent turn the person may also have the steps laid out now and set this amount on the Canvas.
       const offer = env.agent && env.canvasDrafts && activeNetworkScope() === 'PUBLIC_MAINNET' && actions.every(draftableAction) ? ` ${DRAFT_COPY[language].offer}` : '';
-      return question(state, m, `${c.dependentCap(index + 1, index, displayAsset(asset))}${offer}`, [], { intent, expected: ['amount'], validated: validatedDraftFields(intent, segmentText(state)),
+      return question(state, m, `${c.dependentCap(index + 1, source + 1, displayAsset(asset))}${offer}`, [], { intent, expected: ['amount'], validated: validatedDraftFields(intent, segmentText(state)),
         options: [], amountFill: true, snapshot: snapshotOf(env), extras: { ...extras, capStep: index } });
     }
     const keptHere = kept(planned), shared = agent && action.type !== 'LIQUIDITY' && action.amount === null && stepTyped(extras, index).share ? [AGENT_COPY[language].share] : [];
@@ -5367,7 +5404,8 @@ function authorSequence(intent: CopilotIntentV2, plan: Extract<GoalPlan, { kind:
   // runtime too (same chain, token and decimals, delivered to the owner). Otherwise it would spend the wallet's own balance while the notes said
   // the opposite (a bridge to another recipient, ETH vs WETH, another destination token): FloFi says so and asks for an explicit amount instead.
   for (const index of bound.keys()) {
-    if (added[index]?.fundedBy !== offset + index - 1) return refused(state, m, c.dependentUnfunded(index + 1, index));
+    const source = from.get(index)!;
+    if (added[index]?.fundedBy !== offset + source) return refused(state, m, c.dependentUnfunded(index + 1, source + 1));
   }
   // BUILD AAVE-V3-EXPANSION-001: a step funded by a conversion of another asset whose cap repeats the earlier step's number ("swap 100 USDC to WETH
   // then supply it", read as 100 WETH) is a copied number, not the user's cap: FloFi says so instead of proposing it.

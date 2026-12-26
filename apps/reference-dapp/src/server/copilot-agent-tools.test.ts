@@ -32,7 +32,7 @@ async function first(surface: CopilotAgentSurface, options: { readonly lean: boo
   return { instructions, tools, names: tools.map(tool => tool.name), size: { instructions: instructions.length, tools: JSON.stringify(tools).length } };
 }
 const sorted = (names: readonly string[]) => [...names].sort();
-const ON_DEMAND = ['propose_workflow_steps', 'change_workflow_step', 'remove_workflow_step', 'plan_workflow_for_goal', 'manage_liquidity_position', 'propose_automations', 'change_automation'];
+const ON_DEMAND = ['change_workflow_step', 'remove_workflow_step', 'plan_workflow_for_goal', 'manage_liquidity_position', 'propose_automations', 'change_automation', 'plan_goal', 'validate_strategy'];
 
 describe.each(SURFACES)('the tools of %s', surface => {
   it('are the ones the catalogue lists there, each once: the opener stands for the ones it adds', async () => {
@@ -43,7 +43,7 @@ describe.each(SURFACES)('the tools of %s', surface => {
   });
   it('do not lose what FloFi does for the person when the read-only toolkit is off', async () => {
     const { names } = await first(surface, { lean: true, toolkit: false });
-    expect(names).toEqual([...agentSurfaceTools(surface).map(tool => String(tool.name)), 'flofi_reference', 'open_workflow_capabilities', ...surface === 'WEB' ? ['workflow_lifecycle'] : []]);
+    expect(names).toEqual([...agentSurfaceTools(surface).map(tool => String(tool.name)), 'flofi_reference', 'propose_workflow_steps', ...surface === 'WEB' ? ['workflow_lifecycle'] : [], 'open_workflow_capabilities']);
     for (const name of names) expect(toolsOn(surface)).toContain(name);
   });
   it('are the only ones the instructions tell it to use', () => {
@@ -56,12 +56,12 @@ describe.each(SURFACES)('the tools of %s', surface => {
 });
 
 /**
- * Characters of the first request of a turn (its fixed prefix: instructions, then tools), just above what this build ends with: 70,912 on the web (110,910 with the capabilities open), 59,917
- * (99,915) in Telegram and 31,656 (71,654) in WhatsApp. Before it, main sent 63,749 (98,163), 45,882 (80,296) and 36,119 (70,533), with a third fewer things to do. Every turn pays for it, so
- * raise one only on purpose: a rule is said once, in the instructions or in the schema of the field it is about.
+ * Characters of the first request of a turn (its fixed prefix: instructions, then tools), just above what BUILD-FLOFI-AGENTIC-HARNESS-002 ends with: 75,668 on the web with nothing in progress (100,733 with every capability), 91,437
+ * in Telegram and 63,987 in WhatsApp. Before it, main sent 70,997 (111,052), 99,919 and 71,574. The first is larger on purpose: it holds the steps of a workflow, so a swap in free words takes one request and not two. Every turn pays
+ * for it, so raise one only on purpose: a rule is said once, in the instructions, in the schema of the field it is about, or beside the data it is about.
  */
 const CEILING: Readonly<Record<CopilotAgentSurface, { readonly instructions: number; readonly lean: number; readonly opened: number }>> = {
-  WEB: { instructions: 25_200, lean: 46_200, opened: 86_300 }, TELEGRAM: { instructions: 22_000, lean: 38_000, opened: 78_000 }, WHATSAPP: { instructions: 19_000, lean: 12_900, opened: 53_000 } };
+  WEB: { instructions: 23_300, lean: 52_900, opened: 78_000 }, TELEGRAM: { instructions: 22_000, lean: 44_800, opened: 69_900 }, WHATSAPP: { instructions: 19_000, lean: 20_300, opened: 45_500 } };
 it('the public market reads of every surface: refused by the surface\'s own admission before any source is asked', async () => {
   const asked: number[] = [], tools = publicMarketTools({}, async cost => { asked.push(cost); return false; });
   expect(tools.definitions.map(tool => tool.name)).toEqual(['discover_tokens', 'research_token', 'compare_tokens', 'get_market_price']);
