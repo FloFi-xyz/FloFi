@@ -472,7 +472,9 @@ MAIN_PROFILES = {
     "automations": (["e2e/automations.spec.ts"], {"GRYLOO_CLOUD_RUNTIME_E2E":"EMBEDDED_LOOPBACK_ONLY","FLOFI_SWAP_READ_E2E":"MOCKED_LOOPBACK_ONLY","GRYLOO_AUTOMATION_E2E":"FIXTURE_LOOPBACK_ONLY","TEST_DATABASE_URL":"<TEST_DATABASE_URL>"}),
     "canvas-automation-ux": (["canvas-automation-ux.spec.ts","canvas-cta.spec.ts"], {"GRYLOO_SUPPLY_E2E":"MOCKED_LOOPBACK_ONLY"}),
     "chat-automations": (["copilot-automations.spec.ts"], {"FLOFI_COPILOT":"replay","GRYLOO_CLOUD_RUNTIME_E2E":"EMBEDDED_LOOPBACK_ONLY","FLOFI_SWAP_READ_E2E":"MOCKED_LOOPBACK_ONLY","GRYLOO_AUTOMATION_E2E":"FIXTURE_LOOPBACK_ONLY","TEST_DATABASE_URL":"<TEST_DATABASE_URL>"}),
-    "delegated-execution": (["e2e/delegated-execution.spec.ts"], {"FLOFI_COPILOT":"replay","GRYLOO_CLOUD_RUNTIME_E2E":"EMBEDDED_LOOPBACK_ONLY","FLOFI_SWAP_READ_E2E":"MOCKED_LOOPBACK_ONLY","GRYLOO_AUTOMATION_E2E":"FIXTURE_LOOPBACK_ONLY","GRYLOO_DELEGATION_E2E":"MOCKED_LOOPBACK_ONLY","TEST_DATABASE_URL":"<TEST_DATABASE_URL>"}),
+    # BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-001 (intentional change): workflow runs stay on so the harness issues the per-run
+    # session secret that seals the Privy account session of the automation-wallet journey.
+    "delegated-execution": (["e2e/delegated-execution.spec.ts"], {"FLOFI_COPILOT":"replay","GRYLOO_CLOUD_RUNTIME_E2E":"EMBEDDED_LOOPBACK_ONLY","FLOFI_SWAP_READ_E2E":"MOCKED_LOOPBACK_ONLY","GRYLOO_AUTOMATION_E2E":"FIXTURE_LOOPBACK_ONLY","GRYLOO_DELEGATION_E2E":"MOCKED_LOOPBACK_ONLY","FLOFI_WORKFLOW_RUNS":"enabled","TEST_DATABASE_URL":"<TEST_DATABASE_URL>"}),
     "supply-provenance": (["release-provenance.spec.ts"], {"GRYLOO_SUPPLY_E2E":"MOCKED_LOOPBACK_ONLY"}),
     "unsafe-lending-simulations": (["borrow.spec.ts","repay.spec.ts","--grep","read-only simulation blocks unsafe Borrow before Review|insufficient debt blocks read-only simulation"], {"GRYLOO_SUPPLY_E2E":"MOCKED_LOOPBACK_ONLY"}),
     "copilot": (["copilot.spec.ts","copilot-conversation.spec.ts"], {"FLOFI_COPILOT":"replay","GRYLOO_SUPPLY_E2E":"MOCKED_LOOPBACK_ONLY"}),
