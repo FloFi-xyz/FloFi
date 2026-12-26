@@ -131,7 +131,8 @@ export const policyHash = (policy: AutomationWalletPolicy): string => domainDige
 
 /** What Privy answers about a wallet, its owner and a policy. Every field is read, none is assumed. */
 export type WalletFacts = { readonly walletId: string; readonly address: string; readonly ownerId: string | null; readonly signers: readonly { readonly signerId: string; readonly policyIds: readonly string[] }[] };
-export type OwnerFacts = { readonly ownerId: string; readonly users: number; readonly keys: number; readonly quorums: number };
+/** Who controls a wallet or a policy at Privy. `user`: the one person, when it is exactly one. */
+export type OwnerFacts = { readonly ownerId: string; readonly users: number; readonly user: string | null; readonly keys: number; readonly quorums: number };
 export type PolicyFacts = { readonly policyId: string; readonly ownerId: string | null; readonly version: unknown; readonly chainType: unknown; readonly rules: unknown };
 const record = (v: unknown): Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {};
 const list = (v: unknown): readonly unknown[] => Array.isArray(v) ? v : [];

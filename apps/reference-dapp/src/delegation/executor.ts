@@ -83,6 +83,8 @@ const planOf = (stored: Readonly<Record<string, unknown>> | null): StepPlan | nu
   return { ...(p as unknown as StepPlan), spend: amounts(p.spend), minimumReceive: amounts(p.minimumReceive), expectedReceive: amounts(p.expectedReceive) };
 };
 
+/** What leaves a signed run to its owner: FloFi may not send it again, or the network does not take it. Taking the wallet's funds back settles it. */
+const NEEDS_OWNER: ReadonlySet<string> = new Set(['SUBMISSION_STALE', 'SUBMISSION_WITHHELD', 'SUBMISSION_UNCONFIRMED']), OWNER_RETRY_MS = 5 * 60_000;
 /** The whole authority chain of one execution (see the module comment). Read-only except grant re-verification bookkeeping. */
 /** Calls this execution has already prepared on each grant (counted in the grant's `callsUsed` when its submission was prepared). */
 export function ownCallsByGrant(steps: readonly Pick<StepRecord, 'grantId' | 'submission'>[]): ReadonlyMap<string, number> {
@@ -94,7 +96,7 @@ export function ownCallsByGrant(steps: readonly Pick<StepRecord, 'grantId' | 'su
   return used;
 }
 /** Simulation failures that say nothing about the step (transport, reorg, rate limit): the pass retries instead of stopping the run. */
-export const transientSimulation = (code: string): boolean => code === 'DELEGATION_RPC_UNAVAILABLE' || code === 'SIGNER_KMS_UNAVAILABLE' || code === 'AUTOMATION_WALLET_PROVIDER_UNAVAILABLE' || code === 'AUTOMATION_WALLET_NONCE_PENDING' || /_REORG$/.test(code)
+export const transientSimulation = (code: string): boolean => code === 'DELEGATION_RPC_UNAVAILABLE' || code === 'SIGNER_KMS_UNAVAILABLE' || code === 'AUTOMATION_WALLET_PROVIDER_UNAVAILABLE' || code === 'ASSET_CATALOG_UNAVAILABLE' || code === 'AUTOMATION_WALLET_NONCE_PENDING' || /_REORG$/.test(code)
   || /RATE_LIMITED$/.test(code);
 /** BUILD-FLOFI-UNIVERSAL-SINGLE-AUTH-MAINNET-001: refuse to sign a step this close to its grant's expiry (a two-call step could straddle it). */
 export const GRANT_EXPIRY_MARGIN_MS = 5 * 60_000;
@@ -119,6 +121,8 @@ async function verifyAuthorityChain(deps: ExecutorDeps, source: SourceFacts, rev
   if (revision.envelope.kind === 'WALLET_WORKFLOW') return verifyWalletWorkflowChain(deps, source, revision, now);
   if (!revision.passkeyId) return { ok: false, code: 'AUTHORIZATION_NOT_ACTIVE' };
   if (source.workflowHash === null || source.workflowHash !== revision.workflowHash) return { ok: false, code: 'AUTHORIZATION_WORKFLOW_MISMATCH' };
+  // A token of an official catalog is known to a process only once it has read it: until then nothing says that the workflow changed.
+  if (m.credentials.some(c => c.mechanism === AUTOMATION_WALLET) && !await prepareBoundCatalog(source.strategy).catch(() => false)) return { ok: false, code: 'ASSET_CATALOG_UNAVAILABLE' };
   const req = workflowRequirement(source.strategy, revision.workflowHash);
   if (!req.ok) return { ok: false, code: req.code === 'STRATEGY_WORKFLOW_HASH_MISMATCH' ? 'AUTHORIZATION_WORKFLOW_MISMATCH' : req.code };
   if (manifestHash(m) !== revision.manifestHash || m.revision !== revision.revision || m.authorizationId !== revision.authorizationId) return { ok: false, code: 'MANIFEST_INTEGRITY' };
@@ -331,7 +335,12 @@ async function run(deps: ExecutorDeps, start: ExecutionRecord, verified: Awaited
   const anyIrreversible = (k: number) => [...steps.values()].some(s => s.stepIndex < k && s.state === 'RECONCILED');
   /** A step stopped before anything was submitted: BLOCKED when nothing irreversible happened yet, else HALTED with attention. */
   async function stopBefore(k: number, code: string): Promise<ExecutionOutcome> {
-    await deps.store.stepTransition(e.executionId, k, ['PENDING', 'SIMULATED', 'POLICY_VERIFIED'], 'BLOCKED', { code });
+    // Another worker took the step further meanwhile, perhaps as far as signed bytes: its budget and its outcome are not this pass's to end.
+    if (!await deps.store.stepTransition(e.executionId, k, ['PENDING', 'SIMULATED', 'POLICY_VERIFIED'], 'BLOCKED', { code })) return outcome(PENDING_RETRY_MS);
+    return endBlocked(k, code);
+  }
+  /** What follows a step that was stopped, done again by the next pass when a crash came in between. */
+  async function endBlocked(k: number, code: string): Promise<ExecutionOutcome> {
     await release(k);
     await current();
     if (e.state === 'UNCERTAIN') return outcome(PENDING_RETRY_MS);
@@ -339,9 +348,20 @@ async function run(deps: ExecutorDeps, start: ExecutionRecord, verified: Awaited
     log('delegation.step_blocked', { step: k, code });
     return outcome();
   }
+  /** What follows a step the network undid, or that can never happen: its budget comes back, the run ends. Repeatable, like the one above. */
+  async function endReverted(k: number, code: string, spent: readonly { readonly asset: string; readonly amount: bigint }[]): Promise<ExecutionOutcome> {
+    await deps.store.settleBudget(e.executionId, spent.map(s => ({ stepIndex: k, asset: s.asset, amount: s.amount })).filter(s => s.amount > 0n), Array.from({ length: e.stepCount - k }, (_, i) => k + i));
+    await settleEarlier(k);
+    await current();
+    if (e.state === 'UNCERTAIN') await move('RUNNING', { attention: false });
+    await move(anyIrreversible(k) ? 'HALTED' : 'FAILED', { code, attention: anyIrreversible(k), evidence: await evidenceOf() });
+    return outcome();
+  }
   for (let k = e.currentStep; k < e.stepCount; k++) {
     let step = steps.get(k);
     if (!step) return outcome(PENDING_RETRY_MS);
+    if (step.state === 'BLOCKED') return endBlocked(k, step.code ?? 'STEP_BLOCKED');
+    if (step.state === 'REVERTED') return endReverted(k, step.code ?? 'SUBMISSION_REVERTED', ((step.reconciliation?.spent ?? []) as { asset: string; amount: string }[]).map(s => ({ asset: s.asset, amount: BigInt(s.amount) })));
     const grant = await deps.store.grantById(step.grantId);
     const transport = grant ? deps.transport(grant.chain, grant.mechanism) : null;
     const wallets = grant?.mechanism === AUTOMATION_WALLET ? { ...deps.walletSigner ? { walletSigner: deps.walletSigner } : {}, mayBroadcast: () => stillAllowed(deps, e, grant.grantId) } : {};
@@ -365,6 +385,9 @@ async function run(deps: ExecutorDeps, start: ExecutionRecord, verified: Awaited
       // address in production), which would pay its network fees. FloFi never funds user gas, so nothing is simulated, signed or sent here.
       const refusal = executorGasRefusal(grant);
       if (refusal) { log('delegation.executor_gas_refused', { step: k, code: refusal }); return stopBefore(k, refusal); }
+      // Held here, not at the broadcast: bytes signed while nothing may be sent would only grow old and hold the runs after them.
+      const held = () => grant.mechanism !== AUTOMATION_WALLET ? null : deps.config.wallets?.open ? executionRefusal() : 'AUTOMATION_WALLETS_OFF', closed = held();
+      if (closed) return stopBefore(k, closed);
       let simulated: Awaited<ReturnType<StepDriver['simulate']>>;
       try { simulated = await driver.simulate(ctx); } catch (cause) {
         const code = codeOf(cause, 'SIMULATION_FAILED');
@@ -382,7 +405,10 @@ async function run(deps: ExecutorDeps, start: ExecutionRecord, verified: Awaited
       let signed: Awaited<ReturnType<StepDriver['sign']>>;
       if (grant.expiresAt.getTime() - deps.now().getTime() < GRANT_EXPIRY_MARGIN_MS) return stopBefore(k, 'CREDENTIAL_EXPIRING');
       // The executor address may serve several grants (one KMS key): sign from the highest nonce any of them prepared on this chain.
-      const shared = grant.mechanism === 'EVM_ERC7710_METAMASK_V1_3' ? await deps.store.sessionNextNonce(grant.chain, grant.sessionAddress) : null;
+      const paused = held();
+      if (paused) return stopBefore(k, paused);
+      // An automation wallet serves one grant after another: what an earlier one signed there may still land.
+      const shared = grant.mechanism === 'EVM_ERC7710_METAMASK_V1_3' || grant.mechanism === AUTOMATION_WALLET ? await deps.store.sessionNextNonce(grant.chain, grant.sessionAddress) : null;
       const signingCtx: StepContext = shared !== null && (grant.evmNextNonce === null || shared > grant.evmNextNonce) ? { ...ctx, grant: { ...grant, evmNextNonce: shared } } : ctx;
       try { signed = await driver.sign(signingCtx, simulated.prepared, deps.signer); } catch (cause) {
         const code = codeOf(cause, 'SIGNING_FAILED');
@@ -411,7 +437,7 @@ async function run(deps: ExecutorDeps, start: ExecutionRecord, verified: Awaited
         // BUILD-FLOFI-SINGLE-AUTH-WORKFLOW-UX-001: signed bytes past their send window are never sent; the owner's attention is required.
         // BUILD-FLOFI-UNIVERSAL-WORKFLOW-002 (S1): the executor-paid nonce fillers of PR #166 are retired — the executor sends nothing, so a
         // persisted legacy submission stays UNCERTAIN and is only observed (the `executor` transport has no send method).
-        await enterUncertain(code === 'SUBMISSION_STALE' || code === 'SUBMISSION_WITHHELD' || code === 'DELEGATION_RPC_METHOD_FORBIDDEN'); return outcome(PENDING_RETRY_MS);
+        await enterUncertain(NEEDS_OWNER.has(code) || code === 'DELEGATION_RPC_METHOD_FORBIDDEN', code); return outcome(PENDING_RETRY_MS);
       }
       const submitted = await deps.store.stepTransition(e.executionId, k, ['SUBMISSION_PREPARED'], 'SUBMITTED', {});
       if (!submitted) return outcome(PENDING_RETRY_MS);
@@ -422,35 +448,36 @@ async function run(deps: ExecutorDeps, start: ExecutionRecord, verified: Awaited
       let r: Awaited<ReturnType<StepDriver['reconcile']>>;
       try { r = await driver.reconcile(recoveryCtx, step.submission!, plan); }
       catch (cause) {
-        await deps.store.stepTransition(e.executionId, k, ['SUBMITTED'], 'UNCERTAIN', { code: codeOf(cause, 'RECONCILIATION_FAILED') });
-        await enterUncertain(true); return outcome(PENDING_RETRY_MS);
+        const code = codeOf(cause, 'RECONCILIATION_FAILED');
+        // A node that did not answer says nothing about the payment, and there is nothing in it for its owner to do.
+        if (grant.mechanism === AUTOMATION_WALLET && transientSimulation(code)) return outcome(PENDING_RETRY_MS);
+        await deps.store.stepTransition(e.executionId, k, ['SUBMITTED'], 'UNCERTAIN', { code });
+        await enterUncertain(true, code); return outcome(PENDING_RETRY_MS);
       }
       if (r.status === 'PENDING') {
         // Not final yet (or dropped by a node): re-broadcast exactly the persisted bytes — idempotent, never a new transaction — and keep
         // the reservation until reconciliation decides.
         const resent = await driver.broadcast(recoveryCtx, step.submission!).then(() => null, (cause: unknown) => codeOf(cause, 'SUBMISSION_BROADCAST_FAILED'));
         if (resent) log('delegation.rebroadcast_refused', { step: k, code: resent });
-        // The network lost it and FloFi may not send it again: its owner has to know, because nothing else will move it.
-        if (resent === 'SUBMISSION_STALE' || resent === 'SUBMISSION_WITHHELD') { await deps.store.stepTransition(e.executionId, k, ['SUBMITTED'], 'UNCERTAIN', { code: resent }); await enterUncertain(true); }
+        // The network lost it or does not take it, and FloFi signs no other: its owner has to know, because nothing else will move it. Said once; after that it is only watched, less often.
+        if (resent && NEEDS_OWNER.has(resent)) {
+          if (step.code !== resent) await deps.store.stepTransition(e.executionId, k, ['SUBMITTED', 'UNCERTAIN'], 'UNCERTAIN', { code: resent });
+          await enterUncertain(true, resent); return outcome(OWNER_RETRY_MS);
+        }
         return outcome(PENDING_RETRY_MS);
       }
       const reconciliation = bigintJson({ status: r.status, spent: r.spent, received: r.received, evidence: r.evidence });
       if (r.status === 'REVERTED') {
-        await deps.store.stepTransition(e.executionId, k, ['SUBMITTED', 'UNCERTAIN'], 'REVERTED', { reconciliation, code: 'SUBMISSION_REVERTED' });
-        await deps.store.settleBudget(e.executionId, r.spent.map(s => ({ stepIndex: k, asset: s.asset, amount: s.amount })).filter(s => s.amount > 0n),
-          Array.from({ length: e.stepCount - k }, (_, i) => k + i));
-        await settleEarlier(k);
-        await current();
-        if (e.state === 'UNCERTAIN') await move('RUNNING');
-        await move(anyIrreversible(k) ? 'HALTED' : 'FAILED', { code: 'SUBMISSION_REVERTED', attention: anyIrreversible(k), evidence: await evidenceOf() });
-        return outcome();
+        const code = r.code ?? 'SUBMISSION_REVERTED';
+        await deps.store.stepTransition(e.executionId, k, ['SUBMITTED', 'UNCERTAIN'], 'REVERTED', { reconciliation, code });
+        return endReverted(k, code, r.spent);
       }
       const reconciled = await deps.store.stepTransition(e.executionId, k, ['SUBMITTED', 'UNCERTAIN'], 'RECONCILED', { reconciliation });
       if (!reconciled) return outcome(PENDING_RETRY_MS);
       steps.set(k, reconciled);
       log('delegation.step_reconciled', { step: k });
       await current();
-      if (e.state === 'UNCERTAIN') await move('RUNNING');
+      if (e.state === 'UNCERTAIN') await move('RUNNING', { attention: false });
       if (k + 1 < e.stepCount) await move('RUNNING', { currentStep: k + 1 });
     }
   }
@@ -459,12 +486,16 @@ async function run(deps: ExecutorDeps, start: ExecutionRecord, verified: Awaited
   if (all.length !== e.stepCount || all.some(s => s.state !== 'RECONCILED')) return outcome(PENDING_RETRY_MS);
   await settleEarlier(e.stepCount);
   await current();
-  if (e.state === 'UNCERTAIN') await move('RUNNING');
+  if (e.state === 'UNCERTAIN') await move('RUNNING', { attention: false });
   await move('SETTLED', { settled: true, evidence: await evidenceOf() });
   log('delegation.settled');
   return outcome();
 
-  async function enterUncertain(attention = false) { await current(); if (e.state === 'RUNNING') await move('UNCERTAIN', { code: 'SUBMISSION_UNCERTAIN', attention }); }
+  /** `why`: the step's own reason, kept on the execution when its owner is needed. A run already uncertain can come to need them later. */
+  async function enterUncertain(attention = false, why = 'SUBMISSION_UNCERTAIN') {
+    await current();
+    if (e.state === 'RUNNING' || e.state === 'UNCERTAIN' && attention && !e.attention) await move('UNCERTAIN', { code: attention ? why : 'SUBMISSION_UNCERTAIN', attention });
+  }
   /** Reconciled steps before `k`: their reservations become exactly what reconciliation proved spent (zero → released). */
   async function settleEarlier(k: number) {
     const reconciled = (await deps.store.steps(e.executionId)).filter(s => s.stepIndex < k && s.state === 'RECONCILED');
@@ -569,6 +600,7 @@ function recoveryContext(step: StepRecord, grant: GrantRecord, transport: ChainT
  * reaching the last day answers no, whatever was signed before.
  */
 async function stillAllowed(deps: ExecutorDeps, e: ExecutionRecord, grantId: string): Promise<boolean> {
-  const [authorization, grant, rule] = await Promise.all([deps.store.authorizationById(e.authorizationId), deps.store.grantById(grantId), e.ruleId ? deps.automations.ruleById(e.ruleId) : null]);
-  return authorization?.state === 'ACTIVE' && authorization.activeRevision === e.revision && grant?.state === 'ACTIVE' && grant.expiresAt > deps.now() && rule?.state === 'ACTIVE';
+  const [authorization, grant, rule, revision] = await Promise.all([deps.store.authorizationById(e.authorizationId), deps.store.grantById(grantId), e.ruleId ? deps.automations.ruleById(e.ruleId) : null, deps.store.revision(e.authorizationId, e.revision)]);
+  const passkey = revision?.passkeyId ? await deps.store.passkeyById(revision.passkeyId) : null;
+  return passkey !== null && !passkey.revokedAt && authorization?.state === 'ACTIVE' && authorization.activeRevision === e.revision && grant?.state === 'ACTIVE' && grant.expiresAt > deps.now() && rule?.state === 'ACTIVE';
 }

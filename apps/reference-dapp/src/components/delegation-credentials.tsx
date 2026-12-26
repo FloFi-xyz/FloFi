@@ -82,7 +82,7 @@ const overviewProblem = (t: ReturnType<typeof useLocale>['t'], code: string, ret
   {code === 'WALLET_SESSION_REQUIRED' && prove}
   <button type="button" className="workspace-action" onClick={retry}>{t('Try again')}</button></div>;
 function useRunner(refresh: () => Promise<void>) {
-  const { t } = useLocale();
+  const { t, language } = useLocale();
   const [busy, setBusy] = useState(false), [notice, setNotice] = useState(''), [error, setError] = useState<string | null>(null);
   // A ref lock, not only the rendered `busy`: two clicks in the same frame never start two registrations or revocations.
   const lock = useRef(false);
@@ -93,7 +93,7 @@ function useRunner(refresh: () => Promise<void>) {
     catch (cause) { setError(codeOf(cause)); return false; } finally { lock.current = false; setBusy(false); }
   }, [refresh]);
   const messages: ReactNode = <>{notice && <p className="workspace-notice" role="status">{t(notice)}</p>}
-    {error && <p className="error-banner" role="alert">{ERROR_TEXT[error] ? t(ERROR_TEXT[error]) : t('FloFi could not complete this ({0}).', error)}</p>}</>;
+    {error && <p className="error-banner" role="alert">{ERROR_TEXT[error] ? t(ERROR_TEXT[error]) : automaticText(error, language === 'PT' ? 'PT' : 'EN') ?? t('FloFi could not complete this ({0}).', error)}</p>}</>;
   return { busy, run, messages };
 }
 

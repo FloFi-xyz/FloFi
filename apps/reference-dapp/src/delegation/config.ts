@@ -28,7 +28,8 @@
  *
  * BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-001 (ADR-0012): automation wallets, the one mechanism that can execute. Off unless all of it is there.
  *
- *   FLOFI_AUTOMATION_WALLETS           enabled | disabled (default)
+ *   FLOFI_AUTOMATION_WALLETS           enabled | closing | disabled (default). `closing`: nothing new is authorized or run; people still see, settle, revoke and empty what they have.
+ *                                      `disabled` hides all of it, so it is only for a deployment where nobody has an automation wallet
  *   FLOFI_AUTOMATION_WALLET_CHAINS     comma-separated mainnets (`eip155:1`, `eip155:8453`, `eip155:42161`), each with its FLOFI_DELEGATION_RPC_<chainId>
  *   FLOFI_AUTOMATION_WALLET_SIGNER_ID  the id Privy gives FloFi's authorization key (public)
  *   FLOFI_AUTOMATION_WALLET_KEY        that key itself: only in the process with FLOFI_DELEGATED_EXECUTION=enabled. Its presence is checked here, its value never kept
@@ -55,19 +56,20 @@ export type DelegationConfig = {
   /** Automation wallets, or null while they are off. The Privy secret and the key are read where they are used, never kept here. */
   readonly wallets: AutomationWalletsConfig | null;
 };
-export type AutomationWalletsConfig = { readonly chains: readonly string[]; readonly signerId: string };
+/** `open` false: nothing new is authorized or run, while what exists can be seen, settled, revoked and emptied. */
+export type AutomationWalletsConfig = { readonly chains: readonly string[]; readonly signerId: string; readonly open: boolean };
 export type DelegationConfigResult = DelegationConfig | { readonly enabled: false; readonly code: 'DELEGATION_NOT_ENABLED' | 'DELEGATION_CONFIGURATION_INVALID'; readonly reason?: string };
 const invalid = (reason: string) => ({ enabled: false, code: 'DELEGATION_CONFIGURATION_INVALID', reason } as const);
 /** Automation wallets, null while off, or the variable that is wrong. */
 function walletsOf(env: Env): AutomationWalletsConfig | null | { readonly wrong: string } {
   const flag = env.FLOFI_AUTOMATION_WALLETS ?? 'disabled';
   if (flag === 'disabled' || flag === '') return null;
-  if (flag !== 'enabled') return { wrong: 'FLOFI_AUTOMATION_WALLETS' };
+  if (flag !== 'enabled' && flag !== 'closing') return { wrong: 'FLOFI_AUTOMATION_WALLETS' };
   const chains = (env.FLOFI_AUTOMATION_WALLET_CHAINS ?? '').split(',').map(chain => chain.trim()).filter(Boolean);
   if (!chains.length || new Set(chains).size !== chains.length || chains.some(chain => !AUTOMATION_WALLET_CHAINS.includes(chain))) return { wrong: 'FLOFI_AUTOMATION_WALLET_CHAINS' };
   const signerId = env.FLOFI_AUTOMATION_WALLET_SIGNER_ID ?? '';
   if (!/^[A-Za-z0-9_-]{8,64}$/.test(signerId)) return { wrong: 'FLOFI_AUTOMATION_WALLET_SIGNER_ID' };
-  return privyConfig(env) ? { chains, signerId } : { wrong: 'PRIVY_APP_SECRET' };
+  return privyConfig(env) ? { chains, signerId, open: flag === 'enabled' } : { wrong: 'PRIVY_APP_SECRET' };
 }
 const LOOPBACK_URL = /^http:\/\/(?:127\.0\.0\.1|localhost):[1-9][0-9]{3,4}$/;
 
@@ -134,7 +136,8 @@ export function readDelegationConfig(env: Env): DelegationConfigResult {
   if (env.FLOFI_DELEGATED_EXECUTION && !['enabled', 'disabled'].includes(env.FLOFI_DELEGATED_EXECUTION)) return invalid('FLOFI_DELEGATED_EXECUTION');
   // Automation wallets sign at Privy, so the process that executes them needs that key and no other signer.
   if (executor && signer.kind === 'none' && !wallets) return invalid('FLOFI_DELEGATED_EXECUTION_WITHOUT_SIGNER');
-  if (executor && wallets && !env.FLOFI_AUTOMATION_WALLET_KEY) return invalid('FLOFI_AUTOMATION_WALLET_KEY');
+  // And no other process may hold it.
+  if (wallets && executor !== Boolean(env.FLOFI_AUTOMATION_WALLET_KEY)) return invalid('FLOFI_AUTOMATION_WALLET_KEY');
   const unread = wallets?.chains.find(chain => !mocked && !rpc[chain]);
   if (unread) return invalid(`FLOFI_DELEGATION_RPC_${unread.slice('eip155:'.length)}`);
   let tenantId: string;

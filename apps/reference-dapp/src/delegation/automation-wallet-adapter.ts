@@ -50,9 +50,12 @@ export function automationWalletAdapter(admin: AutomationWalletAdmin, signerId: 
     async prepareEnrollment(input) {
       const scope = input.scope;
       if (scope.mechanism !== AUTOMATION_WALLET || scope.chain !== input.chain || !input.owner) return fail('CREDENTIAL_SCOPE_INVALID');
+      // The wallet has to be one Privy generated for the person signed in here, after their first: never somebody else's, their FloFi Wallet, or one whose key they imported.
+      const person = await admin.person(input.accessToken);
+      if (!person.automationWallets.includes(input.walletAddress)) return fail('AUTOMATION_WALLET_NOT_FOUND');
       const wallet = await admin.wallet(input.walletAddress) ?? fail('AUTOMATION_WALLET_NOT_FOUND');
       const owner = wallet.ownerId ? await admin.owner(wallet.ownerId) : null;
-      if (!owner || owner.users !== 1 || owner.keys !== 0 || owner.quorums !== 0) return fail('AUTOMATION_WALLET_OWNER_UNEXPECTED');
+      if (!owner || owner.users !== 1 || owner.user !== person.userId || owner.keys !== 0 || owner.quorums !== 0) return fail('AUTOMATION_WALLET_OWNER_UNEXPECTED');
       // A wallet some key can already sign with is somebody's running automation, or something FloFi did not set up.
       if (wallet.signers.length) return fail('AUTOMATION_WALLET_IN_USE');
       const policy = policyOf(scope, input.grantId), policyId = await admin.createPolicy(policy, owner.ownerId, input.grantId);

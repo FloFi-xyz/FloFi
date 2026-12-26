@@ -229,7 +229,7 @@ export function createPgDelegationStore(db: Database, tenantId: string) {
           session_key_ref, session_address, enrollment, expires_at, created_at, updated_at)
         VALUES ($1, $2, $3, $4, $5, $6, $7, 'PENDING_SIGNATURE', $8::jsonb, $9, $10, $11, $12, $13::jsonb, $14, $15, $15)`,
       [tenantId, g.grantId, g.credentialId, owner.namespace, owner.address, g.chain, g.mechanism, json(g.scope), g.scopeHash, g.passkeyId, g.sessionKeyRef, g.sessionAddress,
-        json(g.enrollment), g.expiresAt, now]);
+        json(g.enrollment), g.expiresAt, now]).catch((cause: unknown) => { throw (cause as { constraint?: unknown } | null)?.constraint === 'credential_grants_automation_wallet' ? new Error('AUTOMATION_WALLET_IN_USE', { cause }) : cause; });
       await event(tx, { owner, kind: 'CREDENTIAL_ENROLLMENT_PREPARED', grantId: g.grantId, detail: { chain: g.chain, mechanism: g.mechanism } });
       return grantOf((await tx.query(`${GRANT_SELECT} WHERE g.tenant_id = $1 AND g.grant_id = $2`, [tenantId, g.grantId])).rows[0]!);
     }),
@@ -510,7 +510,7 @@ export function createPgDelegationStore(db: Database, tenantId: string) {
       const e = executionOf(row);
       await event(tx, { owner: e.owner, kind: `EXECUTION_${to}`, authorizationId: e.authorizationId, executionId, code: patch.code ?? null });
       // ADR-0012: nobody was asked, so its owner is told how it ended, or that it needs them, with the change itself. The notice holds no authority.
-      const result = to === 'SETTLED' ? 'DONE' : to === 'BLOCKED' || to === 'FAILED' ? 'STOPPED' : e.attention ? 'ATTENTION' : null;
+      const result = to === 'SETTLED' ? 'DONE' : to === 'BLOCKED' || to === 'FAILED' ? 'STOPPED' : (to === 'UNCERTAIN' || to === 'HALTED') && e.attention ? 'ATTENTION' : null;
       if (result && e.occurrenceId && e.ruleId) {
         const rule = (await tx.query('SELECT * FROM automation_rules WHERE tenant_id = $1 AND rule_id = $2', [tenantId, e.ruleId])).rows[0];
         if (rule) await enqueueNotice(tx, tenantId, { owner: e.owner, telegramEnabled: rule.telegram_enabled !== false }, e.occurrenceId, now, result, e.code);
@@ -610,6 +610,11 @@ export function createPgDelegationStore(db: Database, tenantId: string) {
       return { ok: true as const, step: stepOf(row) };
     }),
     /** BUILD-FLOFI-UNIVERSAL-SINGLE-AUTH-MAINNET-001: the next nonce any grant of this executor address prepared on `chain` (null: none yet). */
+    /** ADR-0012: what a grant signed whose outcome is not settled, for its owner to replace. */
+    openSubmissions: async (owner: Owner, grantId: string): Promise<readonly Readonly<Record<string, unknown>>[]> => (await db.query<{ submission: Record<string, unknown> }>(`SELECT s.submission FROM delegated_execution_steps s
+        JOIN credential_grants g ON g.tenant_id = s.tenant_id AND g.grant_id = s.grant_id
+        WHERE s.tenant_id = $1 AND s.grant_id = $2 AND g.owner_namespace = $3 AND g.owner_account = $4 AND s.submission IS NOT NULL AND s.state IN ('SUBMISSION_PREPARED', 'SUBMITTED', 'UNCERTAIN')`,
+    [tenantId, grantId, owner.namespace, owner.address])).rows.map(r => r.submission),
     async sessionNextNonce(chain: string, sessionAddress: string): Promise<bigint | null> {
       const n = (await db.query<{ n: string | null }>(`SELECT max(evm_next_nonce)::text AS n FROM credential_grants WHERE chain = $1 AND session_address = $2`,
         [chain, sessionAddress])).rows[0]?.n;

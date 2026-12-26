@@ -1332,9 +1332,9 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
               </section>;
   const delegationReady = delegation.overview?.availability.enabled === true;
   // ADR-0012: whether what is in the form now can be automatic. Without it the choice stays "Ask every time", with the reason beside it.
-  const automaticWhy = !proven ? null : automaticIssue({ kind: creating ?? 'SCHEDULED_DCA', several: creationDraft.kind === 'PRICE_TRIGGER' && creationDraft.several === true, action: creationDraft.source === 'SUPPLY' ? { kind: 'SUPPLY', network: creationDraft.network ?? '' }
-    : creationDraft.source === 'PLAN' ? { kind: 'PLAN', strategy: creationDraft.plan ?? null } : creationDraft.source === 'NONE' ? null : { kind: 'ROUTE' } }, owner?.namespace ?? '', delegation.overview?.availability.automationWallet ?? (delegation.code || delegation.overview ? null : { unavailable: null, chains: [] }));
-  const automaticAllowed = proven && delegationReady && automaticWhy === null, automaticChosen = mode === 'DELEGATED' && automaticAllowed;
+  const automaticKnown = proven && Boolean(delegation.overview || delegation.code), automaticWhy = !automaticKnown ? null : automaticIssue({ kind: creating ?? 'SCHEDULED_DCA', several: creationDraft.kind === 'PRICE_TRIGGER' && creationDraft.several === true, action: creationDraft.source === 'SUPPLY' ? { kind: 'SUPPLY', network: creationDraft.network ?? '' }
+    : creationDraft.source === 'PLAN' ? { kind: 'PLAN', strategy: creationDraft.plan ?? null } : creationDraft.source === 'NONE' ? null : { kind: 'ROUTE' } }, owner?.namespace ?? '', delegation.overview?.availability.automationWallet);
+  const automaticAllowed = automaticKnown && delegationReady && automaticWhy === null, automaticChosen = mode === 'DELEGATED' && automaticAllowed;
   const live = rules.filter(r => r.state !== 'ARCHIVED'), archived = rules.filter(r => r.state === 'ARCHIVED');
   const otherOverview = otherRead?.value ?? null, otherRules = otherOverview?.rules ?? [], otherById = new Map(otherRules.map(r => [r.ruleId, r]));
   const otherLive = otherRules.filter(r => r.state !== 'ARCHIVED'), otherArchived = otherRules.filter(r => r.state === 'ARCHIVED');

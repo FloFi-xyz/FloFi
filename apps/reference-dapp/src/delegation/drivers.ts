@@ -43,7 +43,8 @@ export type StepContext = { readonly step: StepRequirement; readonly binding: St
   /** ADR-0012: Privy's signature with an automation wallet. No other driver uses it. */ readonly walletSigner?: AutomationWalletSigner;
   /** Whether signed bytes the chain has never seen may still be sent: read now, from the authorization, the grant and the rule. Absent: no. */ readonly mayBroadcast?: () => Promise<boolean> };
 export type Reconciled = { readonly status: 'PENDING' | 'CONFIRMED' | 'REVERTED'; readonly spent: readonly { readonly asset: string; readonly amount: bigint }[];
-  readonly received: readonly { readonly asset: string; readonly amount: bigint }[]; readonly evidence: Readonly<Record<string, unknown>> };
+  readonly received: readonly { readonly asset: string; readonly amount: bigint }[]; readonly evidence: Readonly<Record<string, unknown>>;
+  /** Why it did not happen, when it is not that the network ran it and undid it. */ readonly code?: string };
 export type Signed = { readonly submission: Readonly<Record<string, unknown>>; readonly calls: number; readonly nextNonce: bigint | null };
 export interface StepDriver {
   readonly id: 'EVM_UNISWAP_V3_ERC7710' | 'SOLANA_SPL_FIXTURE_SWAP' | 'EVM_AAVE_V3_ERC7710' | 'AUTOMATION_WALLET';

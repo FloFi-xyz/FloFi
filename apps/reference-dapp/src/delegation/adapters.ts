@@ -28,7 +28,8 @@ type Verified = { readonly ok: true; readonly payload: Readonly<Record<string, u
   | { readonly ok: false; readonly code: string; readonly retryable?: boolean };
 export type AuthorityState = { readonly state: 'ACTIVE' | 'EXPIRED' | 'REVOKED' | 'UNCERTAIN'; readonly verification: Readonly<Record<string, unknown>> };
 export type EnrollmentInput = { readonly grantId: string; readonly walletAddress: string; readonly chain: string; readonly scope: GrantScope; readonly sessionAddress: string;
-  readonly anchor: string; /** ADR-0012: the wallet that owns the automation, which the statement names. */ readonly owner?: string };
+  readonly anchor: string; /** ADR-0012: the wallet that owns the automation, which the statement names. */ readonly owner?: string;
+  /** ADR-0012: the Privy access token of the person in this browser. It proves whose the wallet is, once, and is not kept. */ readonly accessToken?: unknown };
 export interface AuthorityAdapter {
   readonly mechanism: Mechanism;
   readonly prepareEnrollment: (input: EnrollmentInput, transport: ChainTransport) => Promise<Readonly<Record<string, unknown>>>;

@@ -41,7 +41,6 @@ const labelOf = (r: RouteAction) => {
 /** Why a Canvas step cannot run as an automation: precise, before anything is created. */
 const reasonOf = (s: AutomationStep) => MAINNET_CHAINS.has(s.chainId) ? 'real-funds networks are disabled for automatic execution'
   : s.actionType !== 'asset.swap.exact-input' ? 'this action cannot run automatically yet' : 'FloFi cannot reproduce this step exactly';
-const browserZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } };
 
 export function CanvasAutomation({ canvas, confirm }: { canvas: CanvasAutomationDraft; confirm: (route: RouteAction) => ReactNode }) {
   const { t, language } = useLocale();

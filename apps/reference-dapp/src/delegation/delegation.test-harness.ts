@@ -6,7 +6,7 @@
  * Credentials and signs the ONE workflow authorization exactly as the UI does, through the service. Evidence from it is MOCKED.
  */
 import { createWorker, createPostgresWorkQueue, type Database, type Logger } from '@defi-workflow-engine/cloud-runtime';
-import { associatedTokenAddress, erc7710, fromBase64, serializeSignedTransaction, splDelegation, toBase64 } from '@defi-workflow-engine/reference-compiler';
+import { associatedTokenAddress, fromBase64, serializeSignedTransaction, splDelegation, toBase64 } from '@defi-workflow-engine/reference-compiler';
 import { memorySignerProvider, type DelegatedSignerProvider } from '@defi-workflow-engine/reference-executor';
 import { evaluateRule } from '../automations/evaluator.ts';
 import { automationLogger } from '../automations/log.ts';

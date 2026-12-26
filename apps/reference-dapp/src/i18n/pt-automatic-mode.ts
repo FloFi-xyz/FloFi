@@ -17,7 +17,7 @@ export const portugueseAutomaticMode: Readonly<Record<string, string>> = {
   'Preparing your automation wallet…': 'Preparando a sua carteira de automação…', 'Confirm in the FloFi Wallet window…': 'Confirme na janela da FloFi Wallet…', 'Adding the permission…': 'Adicionando a permissão…',
   'Automation wallet': 'Carteira de automação', 'Allow one automation': 'Permitir uma automação', 'Now deposit in the automation wallet. From then on it runs by itself.': 'Agora deposite na carteira de automação. A partir daí ela roda sozinha.',
   // The review
-  'Send {0} {1} on {2}': 'Enviar {0} {1} na {2}', 'Deposit {0} {1} in Aave V3 on {2}': 'Depositar {0} {1} na Aave V3 na {2}',
+  'Send {0} {1} on {2}': 'Enviar {0} {1} na {2}',
   'up to {0} ETH in network fees per run': 'até {0} ETH de taxa de rede por execução', 'automation wallet {0}': 'carteira de automação {0}',
   'By the wallet service (Privy), under rules only you can change. It refuses to sign anything else:': 'Pelo serviço de carteiras (Privy), com regras que só você pode mudar. Ele se recusa a assinar qualquer outra coisa:',
   'By the balance of the automation wallet:': 'Pelo saldo da carteira de automação:', 'network': 'rede', 'token contract': 'contrato do token', 'exact action': 'ação exata', 'maximum amount per transaction': 'valor máximo por transação',
@@ -31,7 +31,7 @@ export const portugueseAutomaticMode: Readonly<Record<string, string>> = {
   'Sent to your wallet. The balance changes when the network confirms it.': 'Enviado para a sua carteira. O saldo muda quando a rede confirmar.',
   // The list
   'No automatic automations yet.': 'Ainda não há automações automáticas.', 'Automatic automation {0}': 'Automação automática {0}', 'Stopped: finish revoking': 'Parada: conclua a revogação', 'Stopped: permission not confirmed': 'Parada: permissão não confirmada',
-  'Ended': 'Terminada', 'Left of the budget': 'Resta do orçamento', '{0} of {1} {2} this {3}': '{0} de {1} {2} neste período ({3})', 'Runs': 'Execuções', 'Last run': 'Última execução', 'Finish revoking': 'Concluir a revogação',
+  'Left of the budget': 'Resta do orçamento', '{0} of {1} {2} this {3}': '{0} de {1} {2} neste período ({3})', 'Runs': 'Execuções', 'Last run': 'Última execução', 'Finish revoking': 'Concluir a revogação',
   'Revoked. FloFi can no longer sign with this wallet.': 'Revogada. O FloFi não pode mais assinar com esta carteira.', 'FloFi already stopped. The permission is still on the wallet until you take it off.': 'O FloFi já parou. A permissão continua na carteira até você retirá-la.',
   'Revoking stops FloFi at once. A transaction already sent cannot be taken back.': 'Revogar para o FloFi na hora. Uma transação já enviada não volta.', 'Revoke it under Automatic within limits and create it again.': 'Revogue em Automático dentro dos limites e crie de novo.',
   'A transaction was signed and has no confirmed result yet. FloFi will not send another until this settles.': 'Uma transação foi assinada e ainda não tem resultado confirmado. O FloFi não vai enviar outra até isso se resolver.',

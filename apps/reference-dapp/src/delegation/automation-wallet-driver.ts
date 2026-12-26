@@ -38,11 +38,18 @@ const big = (v: unknown) => BigInt(String(v));
 const topicAddress = (t: unknown) => typeof t === 'string' && /^0x0{24}[0-9a-f]{40}$/i.test(t) ? '0x' + t.slice(26).toLowerCase() : null;
 const balanceOf = async (t: ChainTransport, token: string, who: string) => big(String(await t.rpc('eth_call', [{ to: token, data: D.selectorOf('balanceOf(address)') + who.slice(2).padStart(64, '0') }, 'latest'])).slice(0, 66));
 
+/**
+ * A node's answer that is not about the transaction (a rate limit, a header it does not have yet) is no verdict: only a refusal to run the call is. Everything else is asked again later.
+ */
+const patient = (t: ChainTransport): ChainTransport => ({ ...t, rpc: (method, params, context) => (context ? t.rpc(method, params, context) : t.rpc(method, params)).catch((cause: unknown) => {
+  const text = cause instanceof Error ? cause.message : '';
+  throw /^[A-Z][A-Z0-9_]{2,80}$/.test(text) || /revert|out of gas|invalid opcode|insufficient funds|exceeds (?:allowance|balance)/i.test(text) ? cause : new Error('DELEGATION_RPC_UNAVAILABLE', { cause });
+}) });
 export const automationWalletDriver: StepDriver = {
   id: 'AUTOMATION_WALLET',
   supports: ({ binding }) => binding.mechanism === AUTOMATION_WALLET && binding.need.kind === 'AUTOMATION_WALLET_CALLS',
   async simulate(ctx) {
-    const need = needOf(ctx), t = ctx.transport, chain = ctx.step.chain, wallet = ctx.binding.walletAddress, now = ctx.now().getTime(), key = `${chain}/erc20:${need.asset}`;
+    const need = needOf(ctx), t = patient(ctx.transport), chain = ctx.step.chain, wallet = ctx.binding.walletAddress, now = ctx.now().getTime(), key = `${chain}/erc20:${need.asset}`;
     if (big(await t.rpc('eth_chainId', [])) !== BigInt(chainIdOf(chain))) fail('WRONG_PROVIDER_CHAIN');
     const [code, latest, pending, native, token, gasPrice, tip] = await Promise.all([t.rpc('eth_getCode', [wallet, 'latest']), t.rpc('eth_getTransactionCount', [wallet, 'latest']), t.rpc('eth_getTransactionCount', [wallet, 'pending']),
       t.rpc('eth_getBalance', [wallet, 'latest']), balanceOf(t, need.asset, wallet), t.rpc('eth_gasPrice', []), t.rpc('eth_maxPriorityFeePerGas', [])]);
@@ -50,12 +57,15 @@ export const automationWalletDriver: StepDriver = {
     // Something of this wallet is on its way (its owner taking funds back, for one). Its outcome changes every balance read here.
     if (big(pending) !== big(latest)) fail('AUTOMATION_WALLET_NONCE_PENDING');
     if (token < need.amount) fail('AUTOMATION_WALLET_BALANCE_LOW');
-    const calls = need.calls.map(encodeCall), last = need.calls.at(-1)!;
+    let calls = need.calls.map(encodeCall);
+    const last = need.calls.at(-1)!;
     if (last.kind === 'AAVE_V3_SUPPLY') {
       const reserve = automationReserve(chain, need.asset) ?? fail('DRIVER_PROFILE_MISSING'), rpc: SupplyRpc = (method, params) => t.rpc(method, params);
       const state = await readSupplyState(rpc, reserve, wallet, last.onBehalfOf);
       if (state.reserveConfiguration === undefined || reserveFlags(state.reserveConfiguration).frozen) fail('SUPPLY_RESERVE_UNAVAILABLE');
       assertSupplyCap(reserve, state, need.amount.toString());
+      // An approval that landed without its deposit is still there, for exactly this. Approving again would cost a fee, and some tokens (USDT) refuse to change one that is not zero.
+      if (big(state.allowance) >= need.amount) calls = calls.slice(-1);
       // Some registered reserves carry no cap check of their own. A deposit over the cap would fail after its approval was paid for, so it is asked here for those.
       const cap = big(state.reserveConfiguration) >> 116n & (1n << 36n) - 1n;
       if (cap && !('validateSupplyCap' in reserve) && big(await t.rpc('eth_call', [{ to: reserve.aToken, data: D.selectorOf('totalSupply()') }, 'latest'])) + need.amount > cap * 10n ** BigInt(reserve.decimals)) fail('SUPPLY_CAP_EXCEEDED');
@@ -86,7 +96,10 @@ export const automationWalletDriver: StepDriver = {
   },
   async authorize(ctx, prepared) {
     const { scope } = enrollmentOf(ctx.grant), allowed = scope.calls.map(encodeCall), { calls } = prepared as unknown as Prepared;
-    return calls.length === allowed.length && calls.every((c, i) => c.to === allowed[i]!.to && c.data === allowed[i]!.data) ? null : 'GRANT_SCOPE_EXCEEDED';
+    
+    // The whole of it, or its last call alone when the approval before it is already on the chain.
+    const from = allowed.length - calls.length;
+    return calls.length > 0 && (from === 0 || calls.length === 1) && calls.every((c, i) => c.to === allowed[from + i]?.to && c.data === allowed[from + i]?.data) ? null : 'GRANT_SCOPE_EXCEEDED';
   },
   async sign(ctx, prepared) {
     const p = prepared as unknown as Prepared, signer = ctx.walletSigner ?? fail('AUTOMATION_WALLET_KEY_MISSING'), { enrollment } = enrollmentOf(ctx.grant), wallet = ctx.binding.walletAddress, chainId = chainIdOf(ctx.step.chain);
@@ -101,11 +114,13 @@ export const automationWalletDriver: StepDriver = {
     return { submission: { kind: 'AUTOMATION_WALLET_TRANSACTIONS', chainId, from: wallet, txs, hashes: txs.map(x => x.hash), before: p.before, notAfter: p.notAfter }, calls: txs.length, nextNonce: base + BigInt(txs.length) };
   },
   async broadcast(ctx, submission) {
+    const late = ctx.now().getTime() > Number(submission.notAfter);
+    let waiting = false;
     for (const tx of (submission.txs ?? []) as readonly Sent[]) {
       // What the chain already has is only watched. The rest is new to it: it needs the owner's permission as it is now, not as it was when signed.
-      if (await ctx.transport.rpc('eth_getTransactionByHash', [tx.hash]).catch(() => null)) continue;
       if (await ctx.transport.rpc('eth_getTransactionReceipt', [tx.hash]).catch(() => null)) continue;
-      if (ctx.now().getTime() > Number(submission.notAfter)) fail('SUBMISSION_STALE');
+      if (await ctx.transport.rpc('eth_getTransactionByHash', [tx.hash]).catch(() => null)) { waiting = true; continue; }
+      if (late) fail('SUBMISSION_STALE');
       if (!await ctx.mayBroadcast?.()) fail('SUBMISSION_WITHHELD');
       assertExecutionEnabled();
       try { await ctx.transport.rpc('eth_sendRawTransaction', [tx.raw]); }
@@ -114,25 +129,35 @@ export const automationWalletDriver: StepDriver = {
         throw new Error(cause instanceof Error && /nonce/i.test(cause.message) ? 'SUBMISSION_NONCE_CONFLICT' : 'SUBMISSION_BROADCAST_FAILED', { cause });
       }
     }
+    // The network has it and does not take it: its fee fell behind. FloFi signs no other, so its owner is told and can replace it.
+    if (waiting && late) fail('SUBMISSION_UNCONFIRMED');
   },
   async reconcile(ctx, submission): Promise<Reconciled> {
-    const need = needOf(ctx), t = ctx.transport, wallet = ctx.binding.walletAddress, key = `${ctx.step.chain}/erc20:${need.asset}`, sent = (submission.txs ?? []) as readonly Sent[];
-    const latest = big(await t.rpc('eth_getTransactionCount', [wallet, 'latest']));
+    const need = needOf(ctx), t = patient(ctx.transport), wallet = ctx.binding.walletAddress, key = `${ctx.step.chain}/erc20:${need.asset}`, sent = (submission.txs ?? []) as readonly Sent[];
+    /**
+     * Its place in the wallet's order went to another transaction, so this one can never happen. That is final and releases the budget, so it is not concluded from two nodes a block apart: the
+     * place has to be taken in a finalized block, and the receipt is asked for once more after that. A node that cannot say what is final proves nothing.
+     */
+    const replaced = async (tx: Sent): Promise<boolean> => {
+      const settled = await t.rpc('eth_getTransactionCount', [wallet, 'finalized']).then(big, () => null);
+      if (settled === null || settled <= BigInt(tx.nonce)) return false;
+      const [receipt, known] = await Promise.all([t.rpc('eth_getTransactionReceipt', [tx.hash]), t.rpc('eth_getTransactionByHash', [tx.hash])]);
+      return receipt === null && known === null;
+    };
     const receipts: (Receipt | null)[] = [];
     for (const tx of sent) {
       const receipt = await t.rpc('eth_getTransactionReceipt', [tx.hash]) as Receipt | null;
-      // Its place in the wallet's order went to another transaction: this one can never happen. A node that still knows it says otherwise.
-      const replaced = !receipt && latest > BigInt(tx.nonce) && await t.rpc('eth_getTransactionByHash', [tx.hash]).catch(() => 'UNKNOWN') === null;
-      if (!receipt && !replaced) return { status: 'PENDING', spent: [], received: [], evidence: { pending: tx.hash } };
+      if (!receipt && !await replaced(tx)) return { status: 'PENDING', spent: [], received: [], evidence: { pending: tx.hash } };
       receipts.push(receipt);
     }
     const fee = receipts.reduce((sum, r) => r ? sum + big(r.gasUsed ?? '0x0') * big(r.effectiveGasPrice ?? '0x0') + big(r.l1Fee ?? '0x0') : sum, 0n);
     const evidence = { txs: receipts.map((r, i) => ({ hash: sent[i]!.hash, method: sent[i]!.method, status: r ? r.status ?? null : 'REPLACED', block: r?.blockNumber ?? null })), payer: wallet, networkFee: fee.toString(), provenance: t.provenance };
     const action = receipts.at(-1), to = need.calls.at(-1)!.kind === 'AAVE_V3_SUPPLY' ? automationReserve(ctx.step.chain, need.asset)?.aToken.toLowerCase() ?? fail('DRIVER_PROFILE_MISSING') : need.recipient;
-    if (!action || action.status !== '0x1') return { status: 'REVERTED', spent: [], received: [], evidence };
+    if (!action) return { status: 'REVERTED', spent: [], received: [], evidence, code: 'SUBMISSION_REPLACED' };
+    if (action.status !== '0x1') return { status: 'REVERTED', spent: [], received: [], evidence };
     // The payment itself, not a balance: the owner may have moved funds in the same block.
     const moved = (action.logs ?? []).filter(l => l.address.toLowerCase() === need.asset && l.topics[0] === TRANSFER && topicAddress(l.topics[1]) === wallet);
-    if (moved.length !== 1 || topicAddress(moved[0]!.topics[2]) !== to || BigInt(moved[0]!.data) !== need.amount || receipts.some(r => r?.status !== '0x1')) fail('RECONCILIATION_MISMATCH');
+    if (moved.length !== 1 || topicAddress(moved[0]!.topics[2]) !== to || BigInt(moved[0]!.data) !== need.amount) fail('RECONCILIATION_MISMATCH');
     return { status: 'CONFIRMED', spent: [{ asset: key, amount: need.amount }], received: [], evidence };
   },
 };

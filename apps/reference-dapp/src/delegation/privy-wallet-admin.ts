@@ -7,10 +7,14 @@
  * `privy-wallet-signer.ts`, which owner operations never import (`boundaries.test.ts`).
  */
 import type { PrivyClient } from '@privy-io/node';
+import { createPrivyServer, officialPrivyApi, type PrivyServerConfig } from '../accounts/privy-server.ts';
 import type { AutomationWalletPolicy, OwnerFacts, PolicyFacts, WalletFacts } from './automation-wallet.ts';
 
 export const WALLET_PROVIDER_UNAVAILABLE = 'AUTOMATION_WALLET_PROVIDER_UNAVAILABLE';
+/** The person signed in at Privy in the browser that asks, proven by their access token, and their automation wallets as Privy lists them. */
+export type WalletPerson = { readonly userId: string; readonly automationWallets: readonly string[] };
 export interface AutomationWalletAdmin {
+  readonly person: (accessToken: unknown) => Promise<WalletPerson>;
   /** An embedded wallet by its address, or null when this app has none there. */
   readonly wallet: (address: string) => Promise<WalletFacts | null>;
   readonly owner: (ownerId: string) => Promise<OwnerFacts | null>;
@@ -19,7 +23,7 @@ export interface AutomationWalletAdmin {
   readonly createPolicy: (policy: AutomationWalletPolicy, ownerId: string, grantId: string) => Promise<string>;
 }
 type Sdk = () => Promise<PrivyClient>;
-export type PrivyApp = { readonly appId: string; readonly appSecret: string; readonly apiUrl: string };
+export type PrivyApp = Pick<PrivyServerConfig, 'appId' | 'appSecret' | 'apiUrl'> & { readonly verificationKey?: string | null };
 /** The SDK, loaded with the first call. A request that failed says nothing about the wallet. */
 export function privySdk(app: PrivyApp, transport?: typeof fetch): Sdk {
   let loading: Promise<PrivyClient> | undefined;
@@ -35,7 +39,12 @@ const ID = /^[A-Za-z0-9_-]{8,64}$/;
 const id = (value: unknown): string => { if (typeof value !== 'string' || !ID.test(value)) throw new Error('AUTOMATION_WALLET_PROVIDER_ANSWER_INVALID'); return value; };
 
 export function privyWalletAdmin(app: PrivyApp, transport?: typeof fetch, sdk: Sdk = privySdk(app, transport)): AutomationWalletAdmin {
+  const config = { ...app, verificationKey: app.verificationKey ?? null, apple: false, e2e: false }, accounts = createPrivyServer(config, officialPrivyApi(config, transport));
   return {
+    async person(accessToken) {
+      const { userId } = await accounts.verify(accessToken), user = await accounts.user(userId);
+      return { userId, automationWallets: user.automationWallets ?? [] };
+    },
     async wallet(address) {
       const w = await read(async () => (await sdk()).wallets().getWalletByAddress({ address }));
       // An archived wallet, or one a custodian holds, is not the person's own embedded wallet.
@@ -44,7 +53,7 @@ export function privyWalletAdmin(app: PrivyApp, transport?: typeof fetch, sdk: S
     },
     async owner(ownerId) {
       const q = await read(async () => (await sdk()).keyQuorums().get(ownerId));
-      return q && { ownerId: id(q.id), users: q.user_ids?.length ?? 0, keys: q.authorization_keys?.length ?? 0, quorums: q.key_quorum_ids?.length ?? 0 };
+      return q && { ownerId: id(q.id), users: q.user_ids?.length ?? 0, user: q.user_ids?.length === 1 ? String(q.user_ids[0]) : null, keys: q.authorization_keys?.length ?? 0, quorums: q.key_quorum_ids?.length ?? 0 };
     },
     async policy(policyId) {
       const p = await read(async () => (await sdk()).policies().get(policyId));

@@ -3,7 +3,9 @@
 Branch `build/flofi-automation-delegated-execution-001`, from `origin/main` `95ece62` (merge of [PR 378](https://github.com/FloFi-xyz/FloFi/pull/378), certified). Scope is P01 to P06 of the
 owner's request: the residual of KAN-110. The mechanism was approved by the owner on 2026-12-26 ([ADR-0012](../adr/ADR-0012-automation-wallets.md)). Paths are relative to `apps/reference-dapp/src`.
 
-**Status: implemented and certified against doubles. Off by default. Never authorized or executed live.** Nothing here applied a migration, set a flag, created a key, changed Privy or moved funds.
+**CHECKPOINT, NOT FINISHED.** This record describes commit `d166338`. The branch is past it, with review fixes half done: [what is left](BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-001-HANDOFF.md).
+
+**Status at `d166338`: implemented and tested against doubles, not certified. Off by default. Never authorized or executed live.** Nothing here applied a migration, set a flag, created a key, changed Privy or moved funds.
 CircleCI `governance` and `certification` on the last commit of the pull request certify this build. No local result here stands in for them.
 
 ## 1. What can be automatic
