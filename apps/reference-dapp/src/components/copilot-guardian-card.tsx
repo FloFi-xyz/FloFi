@@ -17,7 +17,7 @@ import { draftWallets, guardianFields, inPortfolio, ontoSaved, recipesOffered, s
   type GuardianEditCard, type GuardianField, type GuardianPickCard, type GuardianThen, type PortfolioScope } from '../domain/guardian-card';
 import { guardianModeText } from '../domain/guardian-chat';
 import { guardianChanges, guardianMarkets } from '../domain/guardian-link';
-import { changeProblems, groupGuardians, guardianRefs, guardianSettings, refusalText, walletKey, type GuardianEntry, type GuardianSettings, type GuardianWallet } from '../domain/guardian-view';
+import { changeProblems, groupGuardians, guardianRefs, guardianSettings, refusalText, statusLabel, walletKey, type GuardianEntry, type GuardianSettings, type GuardianWallet } from '../domain/guardian-view';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import { shortAddress } from '../domain/wallet-portfolio';
 import { useLocale } from '../i18n/locale';
@@ -133,6 +133,8 @@ function DraftCard({ record: { proposalId }, card, guardians, disabled, onChange
   </Frame>;
 }
 
+/** Whether saving would turn its Telegram messages on or off, which no other line of a card says. */
+const telegramChange = (saved: GuardianSettings, next: GuardianSettings, t: ReturnType<typeof useLocale>['t']) => saved.telegram === next.telegram ? [] : [{ label: t('Also on Telegram'), was: t(saved.telegram ? 'yes' : 'no'), now: t(next.telegram ? 'yes' : 'no') }];
 /**
  * BUILD-FLOFI-STRATEGY-INTELLIGENCE-002: a Guardian of an allocation. One rule watches all the wallets marked, from the first of them. Where the person already has one, the card says which and what it would change, and they
  * can make another instead.
@@ -143,8 +145,9 @@ function PortfolioDraftCard({ record: { proposalId }, card, scope, guardians, di
   // Only the wallets this visit read as the person's own are sent, whatever the card was drawn with.
   const chosen = wallets.filter(wallet => inPortfolio(scope, wallet)), sent = withWallets(settings, scope, chosen);
   const saved = view ? groupGuardians(view).filter(entry => entry.guardian?.scope.kind === 'PORTFOLIO' && guardianRefs(entry, 'EDIT').length === 1 && chosen.some(wallet => walletKey(wallet) === walletKey(entry.rules[0]!.owner))) : [];
-  const over = saved.find(entry => entry.id === (picked ?? (saved.length === 1 ? saved[0]!.id : ''))) ?? null, before = over && guardianSettings(over), next = sent && before ? ontoSaved(sent, before) : sent;
-  const changes = before && next ? guardianChanges(before, next, language) : [];
+  // A paused one looks at nothing after it is saved too: it is offered, and said to be paused, never chosen for them.
+  const running = saved.filter(entry => entry.state === 'ACTIVE'), over = saved.find(entry => entry.id === (picked ?? (running.length === 1 ? running[0]!.id : ''))) ?? null, before = over && guardianSettings(over), next = sent && before ? ontoSaved(sent, before) : sent;
+  const changes = before && next ? [...guardianChanges(before, next, language), ...telegramChange(before, next, t)] : [];
   async function save() {
     setSaving(true); setProblems([]);
     const result = await guardians.change(() => over ? editGuardian(guardianRefs(over, 'EDIT'), next!, ...account) : createGuardian(next!, chosen.slice(0, 1), proposalId, ...account)), [done] = doneOf(result), rule = over?.id ?? done?.ruleId;
@@ -152,10 +155,10 @@ function PortfolioDraftCard({ record: { proposalId }, card, scope, guardians, di
     if (done) onChange(proposalId, null, { ids: rule ? [rule] : [], text: [over ? t('Saved.') : t('Guardian created: {0}.', next!.name), ...problemsOf(result, language).map(item => item.text)].join(' ') }); else setProblems(problemsOf(result, language));
   }
   return <Frame title={next?.name ?? settings.name}>
-    {saved.length > 0 && <label className={`${styles.field} ${styles.wide}`}><span>{t('Save as')}</span><select value={over?.id ?? ''} disabled={saving} onChange={event => setPicked(event.target.value)}>{saved.map(entry => <option key={entry.id} value={entry.id}>{t('Change: {0}', entry.name)}</option>)}<option value="">{t('New Guardian')}</option></select></label>}
+    {saved.length > 0 && <label className={`${styles.field} ${styles.wide}`}><span>{t('Save as')}</span><select value={over?.id ?? ''} disabled={saving} onChange={event => setPicked(event.target.value)}>{saved.map(entry => <option key={entry.id} value={entry.id}>{t('Change: {0}', entry.name)}{entry.state === 'ACTIVE' ? '' : ` · ${statusLabel(entry, language)}`}</option>)}<option value="">{t('New Guardian')}</option></select></label>}
     {changes.length > 0 && <dl className={styles.rows}>{changes.map(({ label, was, now }) => <Row key={label} label={label}>{`${was} → ${now}`}</Row>)}</dl>}
     <Settings settings={settings} starts={card.starts} locked={saving} telegram={view?.telegramLinked === true} onSettings={value => onChange(proposalId, { ...card, settings: value })} onValid={setValid}/>
-    <PortfolioWallets settings={settings} scope={scope} wallets={wallets} locked={saving} onSettings={value => onChange(proposalId, { ...card, settings: value })}/>
+    <PortfolioWallets settings={settings} scope={scope} wallets={wallets} home={over?.rules[0]!.owner ?? null} locked={saving} onSettings={value => onChange(proposalId, { ...card, settings: value })}/>
     {guardians.read && !wallets.length && owner && proof && <WalletProof namespace={owner.namespace} proof={proof}/>}
     <ProblemList problems={problems}/>
     {guardians.off ? <p role="alert">{refusalText(guardians.code!, language)}</p> : <Actions t={t} label={t(over ? 'Save' : 'Create')} busy={saving} disabled={disabled || !valid || !next || guardians.busy} onPress={() => void save()} onClose={() => onChange(proposalId, null)}/>}
@@ -169,7 +172,7 @@ function EditCard({ record: { proposalId }, card, guardians, disabled, onChange,
   // The rest of what saving would change, against the Guardian as it is now: a card asked for to change a number says so when it would also make it notify, prepare or write to Telegram, and one drawn
   // before its owner changed it elsewhere says what it would put back.
   const saved = entry ? guardianSettings(entry) : null, changes = !saved ? [] : [...guardianChanges(saved, settings, language).filter(({ label }) => label !== t('Condition')),
-    ...saved.telegram === settings.telegram ? [] : [{ label: t('Also on Telegram'), was: t(saved.telegram ? 'yes' : 'no'), now: t(settings.telegram ? 'yes' : 'no') }]];
+    ...telegramChange(saved, settings, t)];
   async function save() {
     setSaving(true); setProblems([]);
     const result = await guardians.change(() => editGuardian(refs, settings, ...account)), done = doneOf(result);

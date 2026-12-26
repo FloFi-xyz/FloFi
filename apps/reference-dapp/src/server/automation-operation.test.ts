@@ -33,6 +33,14 @@ describe('BUILD-AUTOMATION-001 Automations BFF on the remote runtime', () => {
     expect((transport.mock.calls[0] as [URL, RequestInit])[1].headers).not.toHaveProperty('x-flofi-wallet-principals');
   });
 
+  it('BUILD-FLOFI-STRATEGY-INTELLIGENCE-002: a Guardian of several wallets is shown whole only to a request that proved them all, and a preparation carries its account', async () => {
+    const guardian = { scope: { kind: 'PORTFOLIO', wallets: [evm, solana], target: [], only: false }, attention: 'ALERT', report: { asOf: '2026-12-01T00:00:00.000Z', scan: 'COMPLETE', code: null, targets: [{ value: '31.7' }], untracked: 0 } }, rule = { ruleId: 'r', executionMode: 'CONFIRM_EACH_TIME', lastOutcome: 'TRIGGERED', guardian };
+    const transport = reply({ ok: true, value: { rules: [rule], pending: [{ ruleId: 'r' }], recent: [] } }), ask = (...proven: readonly WorkflowOwner[]) => automationOperation('overview', [], evm, { principals: async () => proven, account: async () => null, env: REMOTE, transport });
+    expect(JSON.stringify(await ask(evm))).not.toMatch(/31\.7|TRIGGERED|So111/); expect(JSON.stringify(await ask(evm, solana))).toMatch(/31\.7/);
+    transport.mockClear(); await automationOperation('guardianPrepare', [{}], evm, { principals: async () => [evm], account: async () => `acct_${'1'.repeat(32)}`, env: REMOTE, transport });
+    expect((transport.mock.calls[0] as unknown as [URL, RequestInit])[1].headers).toHaveProperty('x-flofi-notification-account', `acct_${'1'.repeat(32)}`);
+  });
+
   it('rechecks the verified owner on every operation, including revoked sessions, removed wallets and account switches', async () => {
     const transport = reply({ ok: true, value: { rules: [] } });
     vi.mocked(historyPrincipals).mockResolvedValueOnce([evm]).mockResolvedValueOnce([]).mockResolvedValueOnce([solana]);

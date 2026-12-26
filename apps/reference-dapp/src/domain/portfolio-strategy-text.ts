@@ -42,13 +42,15 @@ const W = {
   YOURS: { EN: 'Your portfolio and allocation {0}', PT: 'Sua carteira e a alocação {0}' }, ASSET: { EN: 'Asset', PT: 'Ativo' }, NOW: { EN: 'Now', PT: 'Agora' }, TARGET: { EN: 'Target', PT: 'Alvo' }, AWAY: { EN: 'Difference', PT: 'Diferença' }, POINTS: { EN: 'points', PT: 'pontos' }, OTHERS: { EN: 'Other assets', PT: 'Outros ativos' },
   TOTAL: { EN: 'Available in your wallets: {0}', PT: 'Disponível nas suas carteiras: {0}' }, TOTAL_ONLY: { EN: 'In these assets: {0}', PT: 'Nestes ativos: {0}' }, PARTIAL: { EN: 'partial', PT: 'parcial' }, NETWORKS: { EN: 'By network: {0}', PT: 'Por rede: {0}' }, STABLE: { EN: 'In dollar stablecoins: {0}', PT: 'Em stablecoins de dólar: {0}' },
   APART: { EN: 'Not counted: {0}', PT: 'Fora da conta: {0}' }, IN_PROTOCOLS: { EN: '{0} in protocols', PT: '{0} em protocolos' }, DEBT: { EN: '{0} of debt', PT: '{0} de dívida' }, FROZEN: { EN: '{0} frozen by the issuer', PT: '{0} congelados pelo emissor' },
+  UNPRICED: { EN: '{0} tokens without a price', PT: '{0} tokens sem preço' }, UNPRICED_ONE: { EN: '1 token without a price', PT: '1 token sem preço' }, UNREAD: { EN: 'No reading now: {0}', PT: 'Sem leitura agora: {0}' },
+  NO_PLAN: { EN: 'The adjustments need the whole portfolio. Ask again in a moment.', PT: 'Os ajustes precisam da carteira completa. Peça de novo em instantes.' },
   EMPTY: { EN: 'No available balance with a price was found, so there is nothing to compare with allocation {0}.', PT: 'Nenhum saldo disponível com preço foi encontrado, então não há o que comparar com a alocação {0}.' },
   ADJUST: { EN: 'Adjustments, before costs', PT: 'Ajustes, antes dos custos' }, ADJUST_TO: { EN: 'Adjustments to allocation {0}, before costs', PT: 'Ajustes para a alocação {0}, antes dos custos' }, BALANCED: { EN: 'It is at the target already.', PT: 'Já está no alvo.' }, SWAP: { EN: '{0}: {1} into {2}, about {3}', PT: '{0}: {1} em {2}, cerca de {3}' }, SWAP_WALLET: { EN: '{0} ({4}): {1} into {2}, about {3}', PT: '{0} ({4}): {1} em {2}, cerca de {3}' },
   LEFT: { EN: 'Not solved by swaps: {0}. {1}', PT: 'Não se resolve com swaps: {0}. {1}' }, AFTER: { EN: 'Largest difference after them: {0} points', PT: 'Maior diferença depois deles: {0} pontos' },
 } as const satisfies Readonly<Record<string, Words>>;
 const REASONS: Readonly<Record<UnresolvedReason, Words>> = {
   OTHER_NETWORK: { EN: 'What is left over is on another network, and FloFi does not bridge to rebalance.', PT: 'O que sobra está em outra rede, e o FloFi não faz ponte para rebalancear.' },
-  NO_SWAP: { EN: 'FloFi has no swap for part of what is left over.', PT: 'O FloFi não tem swap para parte do que sobra.' },
+  NO_SWAP: { EN: 'Some of these assets are not swapped by a rebalance.', PT: 'Parte destes ativos não entra nos swaps de um rebalanceamento.' },
   KEPT_FOR_FEES: { EN: 'Part stays to pay network fees.', PT: 'Uma parte fica para pagar taxas de rede.' },
   TOO_SMALL: { EN: 'Amounts under $1 are left as they are.', PT: 'Valores abaixo de US$ 1 ficam como estão.' },
   TOO_MANY: { EN: 'One workflow holds 8 swaps: prepare again after it.', PT: 'Um workflow tem até 8 swaps: prepare de novo depois dele.' },
@@ -58,6 +60,7 @@ export const ALLOCATION_RECALL = Object.freeze({
   SHOWN: (id: number) => `Flofi showed the user how their own portfolio compares with allocation ${id}, with the adjustments it would take. The figures are private and are not repeated here.`,
   PREPARE: (id: number) => `Flofi showed the user the swaps that bring their own portfolio to allocation ${id}, with a button for each network. Nothing was prepared, signed or sent yet. The figures are private and are not repeated here.`,
   NOTHING: (id: number) => `Flofi told the user that no swap it can make brings their portfolio closer to allocation ${id}, and why. The reasons are private and are not repeated here.`,
+  PARTIAL: (id: number) => `Flofi could not read the user's whole portfolio now, so it worked out no adjustment to allocation ${id}, and told them to ask again in a moment. What was missing is private and is not repeated here.`,
   MONITOR: (id: number) => `Flofi showed the user a card to watch their portfolio against allocation ${id}. It was not created yet: only its button creates it.`,
 } as const);
 
@@ -142,21 +145,22 @@ export function portfolioNote({ allocations, shown, test }: PortfolioMemory): st
 // ── Against the person's own wallets ────────────────────────────────────────────────────────────────────────────────────────────────────
 /** Rows of a table before the smallest assets the target does not name are added up. */
 const ROWS = 9;
-/** `preparing`: its buttons are under it. `known`: the person has this allocation on screen already, so what is prepared is said and the comparison is not said again. */
-export function allocationReport({ id }: Pick<KeptAllocation, 'id'>, measured: MeasuredAllocation, plan: RebalancePlan, language: Language, place: StrategyPlace, { preparing = false, known = false }: { readonly preparing?: boolean; readonly known?: boolean } = {}): string {
+/** `plan`: null when part of the portfolio was not read. `preparing`: its buttons are under it. `known`: the person has this allocation on screen already, so what is prepared is said and the comparison is not said again. */
+export function allocationReport({ id }: Pick<KeptAllocation, 'id'>, measured: MeasuredAllocation, plan: RebalancePlan | null, language: Language, place: StrategyPlace, { preparing = false, known = false }: { readonly preparing?: boolean; readonly known?: boolean } = {}): string {
   const t = sayer(language), usd = (cents: bigint) => moneyText(centsText(cents), language), number_ = String(id);
-  if (measured.totalCents === 0n) return placed([paragraph(t(W.EMPTY, number_)), ...measured.gaps.length ? lines([t(W.TOTAL, t(W.PARTIAL))]) : []], place, null);
+  const { unread } = measured, missing = [...unread.networks.length ? [t(W.UNREAD, unread.networks.map(networkName).join(', '))] : [], ...unread.symbols.length ? [t(W.MISSING, unread.symbols.slice(0, 6).map(symbolText).join(', ')).replace(/\.$/, '')] : []];
+  if (measured.totalCents === 0n) return placed([paragraph(t(W.EMPTY, number_)), ...missing.length ? lines(missing) : []], place, null);
   const named = measured.lines.filter(line => line.target), others = measured.lines.filter(line => !line.target), listed = [...named, ...others.slice(0, Math.max(0, ROWS - named.length))], rest = others.filter(line => !listed.includes(line)), away = (drift: string) => `${signed(drift, language)} ${t(W.POINTS)}`;
   const restCents = rest.reduce((sum, line) => sum + line.cents, 0n), restShare = rest.length ? formatScaled(restCents * 10_000n / measured.totalCents, 2) : '0';
   const rows = [...listed.map(line => [symbolText(line.symbol), percentText(line.share, language), percentText(formatScaled(BigInt(line.targetBps), 2), language), away(line.drift)]), ...rest.length ? [[t(W.OTHERS), percentText(restShare, language), '0%', away(restShare)]] : []];
-  const { inProtocols, debt, frozen } = measured.apart, apart = [...inProtocols && !measured.only ? [t(W.IN_PROTOCOLS, usd(inProtocols))] : [], ...debt && !measured.only ? [t(W.DEBT, usd(debt))] : [], ...frozen > 0n ? [t(W.FROZEN, usd(frozen))] : []];
-  const facts = [`${t(measured.only ? W.TOTAL_ONLY : W.TOTAL, usd(measured.totalCents))}${measured.gaps.length ? ` (${t(W.PARTIAL)})` : ''}`, ...measured.byNetwork.length > 1 ? [t(W.NETWORKS, measured.byNetwork.map(({ network, share }) => `${networkName(network)} ${percentText(share, language)}`).join(', '))] : [],
+  const { inProtocols, debt, frozen, unpriced } = measured.apart, apart = [...inProtocols && !measured.only ? [t(W.IN_PROTOCOLS, usd(inProtocols))] : [], ...debt && !measured.only ? [t(W.DEBT, usd(debt))] : [], ...frozen > 0n ? [t(W.FROZEN, usd(frozen))] : [], ...unpriced ? [unpriced === 1 ? t(W.UNPRICED_ONE) : t(W.UNPRICED, String(unpriced))] : []];
+  const facts = [`${t(measured.only ? W.TOTAL_ONLY : W.TOTAL, usd(measured.totalCents))}${measured.gaps.length ? ` (${t(W.PARTIAL)})` : ''}`, ...missing, ...measured.byNetwork.length > 1 ? [t(W.NETWORKS, measured.byNetwork.map(({ network, share }) => `${networkName(network)} ${percentText(share, language)}`).join(', '))] : [],
     ...measured.stablecoinShare === '0' || measured.only ? [] : [t(W.STABLE, percentText(measured.stablecoinShare, language))], ...apart.length ? [t(W.APART, apart.join(', '))] : []];
-  const swaps = plan.places.flatMap(({ wallet, network, swaps: made }) => { const shared = plan.places.some(other => other.network === network && other.wallet !== wallet); return made.map(({ from, to, units, cents }) => t(shared ? W.SWAP_WALLET : W.SWAP, networkName(network), `${amountText(units, from.decimals, language)} ${symbolText(from.symbol)}`, symbolText(to.symbol), usd(cents), shortAddress(wallet.address))); });
-  const left = plan.reasons.length && plan.unresolvedCents > 0n ? [t(W.LEFT, usd(plan.unresolvedCents), plan.reasons.map(reason => t(REASONS[reason])).join(' '))] : [], after = plan.places.length && left.length && plan.driftAfter ? [t(W.AFTER, decimalText(plan.driftAfter, language))] : [];
+  const places = plan?.places ?? [], swaps = places.flatMap(({ wallet, network, swaps: made }) => { const shared = places.some(other => other.network === network && other.wallet !== wallet); return made.map(({ from, to, units, cents }) => t(shared ? W.SWAP_WALLET : W.SWAP, networkName(network), `${amountText(units, from.decimals, language)} ${symbolText(from.symbol)}`, symbolText(to.symbol), usd(cents), shortAddress(wallet.address))); });
+  const left = plan && plan.reasons.length && plan.unresolvedCents > 0n ? [t(W.LEFT, usd(plan.unresolvedCents), plan.reasons.map(reason => t(REASONS[reason])).join(' '))] : [], after = plan && places.length && left.length && plan.driftAfter ? [t(W.AFTER, decimalText(plan.driftAfter, language))] : [];
   const short = preparing && known, seen = short ? [title(`${t(W.ADJUST_TO, number_)}${measured.gaps.length ? ` (${t(W.PARTIAL)})` : ''}`)] : [title(t(W.YOURS, number_)), ...table([t(W.ASSET), t(W.NOW), t(W.TARGET), t(W.AWAY)], ['l', 'r', 'r', 'r'], rows), ...lines(facts), title(t(W.ADJUST))];
-  const pieces = [...seen, ...plan.balanced ? [paragraph(t(W.BALANCED))] : lines([...swaps, ...left, ...after])];
-  return placed(pieces, place, preparing ? null : actionsOf([...plan.places.length ? [{ label: t(W.DO_PREPARE, number_), kind: 'workflow' as const }] : [], { label: t(W.DO_MONITOR, number_), kind: 'workflow' }, { label: t(W.DO_TEST, number_), kind: 'compare' }]));
+  const pieces = [...seen, ...!plan ? [paragraph(t(W.NO_PLAN))] : plan.balanced ? [paragraph(t(W.BALANCED))] : lines([...swaps, ...left, ...after])];
+  return placed(pieces, place, preparing ? null : actionsOf([...places.length ? [{ label: t(W.DO_PREPARE, number_), kind: 'workflow' as const }] : [], { label: t(W.DO_MONITOR, number_), kind: 'workflow' }, { label: t(W.DO_TEST, number_), kind: 'compare' }]));
 }
 /** An amount of a token to six significant places after the point, cut and never rounded up. */
 export function amountText(units: bigint, decimals: number, language: Language): string {

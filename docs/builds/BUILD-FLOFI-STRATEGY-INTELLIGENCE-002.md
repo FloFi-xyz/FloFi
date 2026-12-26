@@ -52,6 +52,9 @@ Gaps, on purpose or not yet:
 
 - No bridge. What is on another network is said to be left over, with how much and why.
 - Native bitcoin is counted and never swapped or watched. A Guardian reads EVM and Solana wallets.
+- A rebalance on Solana swaps SOL, USDC, USDT and BRS, and on Robinhood Chain never sells a Stock Token. Any other token stays as it is and is named as the reason, because one token the builder cannot name would refuse
+  the whole workflow.
+- The gas reserve is the one every surface uses, sized for one swap. A plan of many swaps on Ethereum in a busy hour can run out before its last ones: the run then stops at that step.
 - Bitcoin on an EVM network is a wrapped token (WBTC, cbBTC, tBTC or LBTC). The card and the button name the one that is bought.
 - One press prepares one wallet on one network. With several, the person repeats it, and the rest is worked out again from what is there.
 - WhatsApp and MCP have neither tool. WhatsApp shows no portfolio.
@@ -71,32 +74,38 @@ COINGECKO_API_KEY=… COINGECKO_API_PLAN=demo pnpm vitest run apps/reference-dap
 ## 4. Methodology
 
 **Target.** Whole hundredths of a percent that add up to exactly 100%. Nothing is normalized. A percentage has to be the person's: in their digits, as it was in an allocation they change, or in their own words quoted
-by the model and found in their messages. Otherwise the call is refused and the model asks.
+by the model and found in their messages. A quote that FloFi reads whole and that says another number, or none ("BTC and ETH"), proves nothing. Otherwise the call is refused and the model asks. The difference a Guardian
+accepts is marked on its card as a starting point when they did not write it.
 
-**Identity.** A coin is a list of verified addresses, or one token by network and contract. Wrapped ether counts as ether. A symbol alone never says what a balance is.
+**Identity.** A coin is a list of verified addresses, or one token by network and contract. Wrapped ether counts as ether. A target that names a coin and one of its own forms
+(BTC and cbBTC) is refused, because one balance would answer for both. A symbol alone never says what a balance is.
 
 **What counts.** Balances available in the wallets. What is supplied, borrowed, in a pool or frozen is said apart and never counted or spent. By default an asset the target does not name has a target of zero. On request
 only the named ones count.
 
-**Drift.** The share of each asset minus its target, in percentage points. The figure a Guardian compares is the largest one. A balance without a price or a network that was not read makes it unknown for a Guardian,
-and "partial" on a card.
+**Drift.** The share of each asset minus its target, in percentage points. The figure a Guardian compares is the largest one. A network that was not read, or a balance whose price could not be asked
+for, makes it unknown for a Guardian. In the chat the comparison is "partial", says what is missing, and plans no swap: with a part missing, a swap could go the wrong way. A token outside the catalog that nobody prices is
+said apart and stops nothing, because anybody can send one.
 
 **Planner.** Each target is split to whole cents that add up to the total. The swaps are a maximum flow from what is above to what is below, inside one wallet and network, so no possible swap is left out. Ties fall in one
 fixed order. The gas reserve stays. Below $1 nothing is swapped. A workflow holds eight steps.
 
-**Test.** The whole capital is bought at the first local date and time, with the newest close already published then. MONTHLY puts it back on the target at each slot of the automations' monthly calendar. The value is
+**Test.** At least 7 days and at most 731. The whole capital is bought at the first local date and time, with the newest close already published then. MONTHLY puts it back on the target at each slot of the automations' monthly calendar. The value is
 taken every day. The largest fall is on that curve. The volatility is the sample deviation of daily returns times √365. Every column has the same capital and dates. No cost is in it, and the card says so. Without an
 amount from the person it starts from $1,000, which the card also says.
 
 ## 5. Security and authorization
 
 - **The model** gets no balance, share, amount or address of the person's. It hears that FloFi has the request. The tests read the bytes of every request.
-- **A press** sends the swaps that were shown. The server reads them as data, refuses a plan older than 15 minutes, reads the balances again, takes away the reserve and what open workflows need, and prepares exactly them or
+- **A press** sends the swaps that were shown. The server reads them as data, refuses a plan whose balances were read more than 15 minutes ago, reads the balances again, takes away the reserve and what open workflows need, and prepares exactly them or
   nothing. It answers a draft for the editor, which holds no authority.
 - **Wallets.** A Guardian can watch up to six wallets of one FloFi account. Each is asked for as it is saved, at every check and at every preparation. One that left ends the whole Guardian, because a share of what is left
   would be another number. Without an account it watches its own wallet only.
+- **Who sees it.** Whoever proved only one of its wallets can pause or delete it, and sees none of the others, no figure, alert or check. Changing it or preparing its swaps takes a session of its account. The same holds for
+  a Telegram chat whose grant does not cover them all, and for MCP.
 - **Notifications.** Telegram gets the figures only while every wallet of the portfolio is granted, asked again at the moment of each send. Otherwise it gets the alert without them.
-- **No double proposal.** One rule watches the portfolio, from one wallet. One alert is open at a time. A later run replaces the alert of an earlier one, and an alert ends after 72 hours.
+- **No double proposal.** One rule watches the portfolio, from one wallet. One alert is open at a time. An alert ends after 72 hours, and a later run that still finds the portfolio away tells of it again: every month, every
+  week, or every third day of a daily one.
 - **A link** from Telegram holds the target and nothing of what the person has. Anybody can write one: it is read in one spelling, shows the comparison, and does nothing by itself.
 
 ## 6. Tokens and latency
@@ -105,9 +114,9 @@ Characters of the fixed part of a request (instructions and tools), against `ori
 
 | Request | Web | Telegram | WhatsApp |
 | --- | --- | --- | --- |
-| Nothing open | 77,506 → 77,946 (+0.6%) | 68,065 → 68,505 (+0.6%) | no change |
-| Work in progress | 105,041 → 106,211 (+1.1%) | 95,600 → 96,770 (+1.2%) | no change |
-| Every tool | 105,041 → 110,185 (+4.9%) | 95,600 → 100,744 (+5.4%) | no change |
+| Nothing open | 77,506 → 77,925 (+0.5%) | 68,065 → 68,484 (+0.6%) | no change |
+| Work in progress | 105,041 → 106,190 (+1.1%) | 95,600 → 96,749 (+1.2%) | no change |
+| Every tool | 105,041 → 110,164 (+4.9%) | 95,600 → 100,723 (+5.4%) | no change |
 
 OpenAI on the web starts with nothing open. Anthropic and the channels send every tool on every turn, so the last row is theirs: about 1,300 tokens more, in the cached part.
 
@@ -127,13 +136,20 @@ The latency of a real provider was not measured: no paid model call was made.
 | Percentages only the person wrote, corrections, limits, one read for each asset, one agent turn | `server/copilot-allocation-tool.test.ts` |
 | Answers, buttons, links, card values | `domain/allocation-chat.test.ts` |
 | Stored form, one check, when the owner is told again | `automations/guardian-allocation.test.ts` |
-| Accounts, a wallet that left, schedule, retries, preparation, stale plans, on PostgreSQL | `automations/guardian-allocation.pg.test.ts` |
+| Who sees a Guardian of several wallets | `automations/portfolio-shown.test.ts`, `server/automation-operation.test.ts` |
+| Accounts, sessions, a wallet that left, schedule, retries, preparation, stale plans, on PostgreSQL | `automations/guardian-allocation.pg.test.ts` |
 | Figures only with every grant | `automations/notify.pg.test.ts`, `channels/core/delivery.test.ts` |
 | The workflow on five networks, short balances, reserves, open work, disabled swaps | `server/guardian-prepare-allocation.test.ts` |
 | Conversations on both surfaces, and wrong calls | `evaluation/semantic-web.test.ts`, `semantic-telegram.test.ts`, `semantic-refusals.test.ts` |
 | The journey in a browser, to the stored rule and its edit on the Agents page | `e2e/chat-agent.spec.ts` |
 
 The suites of #376 pass unchanged but for the names of the shared memory.
+
+One review round (workflow, automations, security) ran on this build. Its findings were checked in the code and fixed, each with a test, except three:
+
+- The gas reserve for a plan of several swaps (section 2). It is one table for every surface, and another build's to change.
+- A daily Guardian tells again on the third day and not on the next one. An alert is open for 72 hours, and there is one at a time.
+- Digits count as the person's wherever they wrote them, so "90 days" would allow a 90%. The weights still have to add up to 100%, and the person reads the target before pressing anything.
 
 ## 8. Owner decisions and activation
 

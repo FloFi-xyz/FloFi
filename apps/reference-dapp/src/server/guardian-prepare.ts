@@ -328,7 +328,7 @@ async function allocate(context: Preparation): Promise<PreparedWorkflowView> {
     const { token, native } = assetOf(key), balance = await reads.held(token, native) ?? refuse('GUARDIAN_PREPARE_BALANCE_UNREADABLE'), needed = await reads.committed(key);
     if (needed === null) limits.add('GUARDIAN_LIMIT_OPEN_WORK_NOT_READ');
     const reserve = !native ? 0n : nativeReserveOf(target.network) ?? refuse('GUARDIAN_PREPARE_UNAVAILABLE'), free = freeOf(balance, { keep: 0n, reserve, committed: needed ?? 0n });
-    if (free < units) return refuse('GUARDIAN_PREPARE_WALLET_SHORT', { figures: shortOf(token, units, free) });
+    if (free < units) return refuse('GUARDIAN_PREPARE_WALLET_SHORT', { figures: shortOf(token, units, balance, { KEPT_FOR_FEES: reserve, COMMITTED: needed ?? 0n }) });
   }
   const steps = swaps.map(({ sell, buy, units }) => swapStep({ token: assetOf(sell).token, units: BigInt(units) }, assetOf(buy).token, slippageBps));
   return built(context, { steps, bindings: [] }, { observedAt: now.toISOString(), figures: [preparedFigure('SLIPPAGE', slippageWords(slippageBps), 'EXACT')], limits: [...limits] });

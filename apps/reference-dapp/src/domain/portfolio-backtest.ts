@@ -17,7 +17,7 @@ import { AMOUNT_SCALE, decimalFromNumber, formatScaled, parseScaled, percentOf }
 import { addDays, dateKey, dateOf, nextSlotAfter, type Slot } from '../automations/schedule.ts';
 import { closeDate, closeKnownAt, endsAt, roundedDecimal } from './backtest.ts';
 import { onListedZone } from './listed-zone.ts';
-import { boughtAt, capitalUnits, targetSymbol, type PortfolioTest, type RebalanceMode } from './portfolio-target.ts';
+import { boughtAt, capitalUnits, PORTFOLIO_LIMITS, targetSymbol, type PortfolioTest, type RebalanceMode } from './portfolio-target.ts';
 import { DAY_MS, SERIES_DAYS, seriesFigure, type DailyClose } from './price-series.ts';
 
 export type AssetCloses = ReadonlyMap<string, readonly DailyClose[]>;
@@ -65,7 +65,8 @@ function supportedPart(target: TargetAllocation, test: PortfolioTest, mode: Reba
   const whole = (start: string, end: string) => needed({ ...test, start, end }, mode, all, now).closes.every(({ day }) => all.every(prices => prices.has(day)));
   for (let end = test.end; end > test.start; end = step(end, -1)) {
     if (end < common.first) return null;
-    for (let start = test.start < common.first ? common.first : test.start; start < end; start = step(start, 1)) if (whole(start, end)) return { start, end };
+    // A shorter part than a test may have is no offer.
+    for (let start = test.start < common.first ? common.first : test.start, latest = step(end, -PORTFOLIO_LIMITS.least); start <= latest; start = step(start, 1)) if (whole(start, end)) return { start, end };
   }
   return null;
 }

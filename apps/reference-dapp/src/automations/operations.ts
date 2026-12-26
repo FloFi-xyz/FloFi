@@ -104,7 +104,7 @@ function prepareRequest(value: unknown): GuardianPrepareRequest {
 /** Runs one operation for `owner` (the verified principal). Throws a closed code for invalid arguments and every refusal. */
 /**
  * `account`: the FloFi account of this request's verified session (resolved server-side by the BFF, forwarded server-to-server; null without one).
- * Only the Telegram link operations and the overview's link state read it (P06); every other operation is the verified wallet's alone.
+ * Only the Telegram link operations, the overview's link state (P06) and a Guardian of several wallets read it; every other operation is the verified wallet's alone.
  */
 export async function runAutomationOperation(service: AutomationService, owner: Owner, method: AutomationOperation, args: readonly unknown[], account: string | null = null): Promise<unknown> {
   const arity = (n: number) => { if (args.length !== n) invalid(); };
@@ -122,7 +122,7 @@ export async function runAutomationOperation(service: AutomationService, owner: 
       return service.setState(owner, id(args[0]), version(args[1]), action);
     }
     case 'preview': arity(1); return service.preview(owner, args[0], account);
-    case 'guardianPrepare': arity(1); return service.guardianPrepare(owner, prepareRequest(args[0]));
+    case 'guardianPrepare': arity(1); return service.guardianPrepare(owner, prepareRequest(args[0]), account);
     case 'rebind': arity(2); return service.rebind(owner, id(args[0]), version(args[1]));
     case 'editSchedule': arity(3); return service.editSchedule(owner, id(args[0]), version(args[1]), schedulePatch(args[2]), account);
     case 'edit': arity(4); return service.edit(owner, id(args[0]), version(args[1]), args[2], typeof args[3] === 'boolean' ? args[3] : invalid(), account);

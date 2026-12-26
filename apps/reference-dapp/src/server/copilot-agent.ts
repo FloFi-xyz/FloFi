@@ -778,7 +778,7 @@ function surfaceAskCall(name: string, raw: string, surface: CopilotAgentSurface,
   if (name !== GUARDIAN_TOOL_NAME && name !== ALLOCATION_TOOL_NAME && !isAccountTool(name)) return null;
   if (!whole) return refused({ code: 'ARGUMENTS_INVALID', field: 'arguments', detail: 'not valid JSON' });
   if (name === ALLOCATION_TOOL_NAME) {
-    const read = readAllocationCall(value, allocation => targetSaid(allocation, tested));
+    const read = readAllocationCall(value, allocation => targetSaid(allocation, tested), tested.wrote.number);
     // Kept here too: a later call of this turn can be about the allocation this one named, by the number the surface gives it.
     if (read.ok) tested.keepPortfolio(withAllocations(tested.memory()?.portfolio, [read.ask.target]).memory);
     return read.ok ? { ok: true, ask: { kind: 'ALLOCATION', asked: read.ask } } : refused(read);

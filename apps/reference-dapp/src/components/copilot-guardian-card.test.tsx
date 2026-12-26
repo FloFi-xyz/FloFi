@@ -161,3 +161,21 @@ it('a choice is a button that hands over exactly what it says', async () => {
   expect(text(show())).toContain('Health factor after 2'); await press('1,500 USDC');
   expect(chosen).toEqual([then]);
 });
+
+describe('a Guardian of an allocation, from the chat', () => {
+  const target = [{ coin: 'BTC' as const, bps: 5_000 }, { coin: 'ETH' as const, bps: 5_000 }], schedule = { frequency: 'MONTHLY' as const, weekday: null, time: '09:00', monthDays: [1] };
+  const scope = (...wallets: readonly (typeof EVM_A | typeof SOL_A)[]) => ({ kind: 'PORTFOLIO' as const, wallets, target, only: false }), own = (over: Partial<GuardianSettings> = {}): GuardianSettings => ({ name: 'Allocation Guardian · 50% BTC, 50% ETH', type: 'ALLOCATION', mode: 'NOTIFY', scope: scope(EVM_A, SOL_A), ...guardianPreset('ALLOCATION'), recipe: null, schedule, timezone: 'UTC', telegram: true, ...over });
+  const { timezone, telegram: _telegram, name, type: _type, ...block } = own(); void [_telegram, _type];
+  const saved = (over: Parameters<typeof guardianRule>[3] = {}) => guardianRule(EVM_A, 'p', guardianView('ALLOCATION', { ...block, id: guardianId('p') }), { name, timezone, ...over });
+  const card = (over: Partial<GuardianSettings> = {}) => draft({ settings: own(over), whole: scope(EVM_A, SOL_A), wallets: [EVM_A], starts: [] }), as = () => all(show()).find(node => node.type === 'select')!;
+  it('changes the one that is running, and keeps the wallet it lives in while that one is chosen', async () => {
+    holding(guardiansView([saved()], { wallets: [EVM_A, SOL_A] })); put(card()); expect(button('Save')).toBeDefined(); expect(as().props.value).not.toBe('');
+    const own = checks().find(node => node.props.disabled); expect(own?.props.checked).toBe(true); (as().props.onChange as (event: unknown) => void)({ target: { value: '' } }); expect(button('Create')).toBeDefined(); expect(checks().some(node => node.props.disabled)).toBe(false);
+  });
+  it('never puts it into a paused one by itself, and says which is paused', () => {
+    holding(guardiansView([saved({ state: 'PAUSED' })], { wallets: [EVM_A, SOL_A] })); put(card()); expect(as().props.value).toBe(''); expect(button('Create')).toBeDefined(); expect(text(as())).toContain('· Paused');
+  });
+  it('says when saving would write to Telegram again', () => {
+    holding(guardiansView([saved({ telegramEnabled: false })], { wallets: [EVM_A, SOL_A] })); put(card()); expect(text(show())).toMatch(/Also on Telegram\s+no → yes/);
+  });
+});

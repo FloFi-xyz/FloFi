@@ -12,6 +12,7 @@
  */
 import type { GuardianAutomationInput } from '../automations/definition.ts';
 import { ERROR_TEXT, OUTCOME_LABEL, readingProblem } from '../automations/explain.ts';
+import { GUARDIAN_WALLETS_NOT_PROVEN } from '../automations/portfolio-shown.ts';
 import { networkName, say } from '../automations/expression.ts';
 import { GUARDIAN_LIMITS, GUARDIAN_TARGET, guardianMetricText, guardianScopeText, guardianTypeText, guardianValueText, PORTFOLIO_TARGET, targetMark, type GuardianAttention, type GuardianDraft,
   type GuardianReadingView, type GuardianScope, type GuardianTargetState, type GuardianTargetView, type GuardianType, type GuardianView } from '../automations/guardian.ts';
@@ -201,7 +202,7 @@ export function missingText(view: Pick<GuardiansView, 'unread' | 'omittedWallets
 }
 /** Why the latest figures of one Guardian may not be all of them, or null. */
 export function partialText(entry: Pick<GuardianEntry, 'partial' | 'gaps' | 'untracked'>, language: Language): string | null {
-  const parts = [entry.partial ? translate(language, 'Part of what it watches could not be read in the last check.') : null, ...new Set(entry.gaps.map(code => `${codeText(code, language)}.`)),
+  const apart = entry.gaps.includes(GUARDIAN_WALLETS_NOT_PROVEN), parts = [entry.partial && !apart ? translate(language, 'Part of what it watches could not be read in the last check.') : null, ...new Set(entry.gaps.map(code => `${codeText(code, language)}.`)),
     entry.untracked ? translate(language, 'Not followed here: {0}. A Guardian follows a limited number in each wallet, and a pool position only when its value is known.', entry.untracked) : null];
   return parts.filter(Boolean).join(' ') || null;
 }
@@ -271,8 +272,8 @@ export function attentionText(entry: Pick<GuardianEntry, 'attention' | 'guardian
     case null: return null;
     case 'PREPARE': case 'ALERT': return entry.guardian ? `${capital(entry.guardian.text[language])}.` : null;
     case 'CLOSED': return translate(language, 'What this Guardian watched is no longer in the wallet.');
-    case 'UNREAD': return translate(language, 'FloFi could not read this in the last checks. It keeps trying.');
-    case 'REVOKED': return translate(language, 'This wallet left your account, so FloFi stopped watching it.');
+    case 'UNREAD': return translate(language, entry.guardian?.schedule ? 'FloFi could not read this in the last check. It tries again at the next one.' : 'FloFi could not read this in the last checks. It keeps trying.');
+    case 'REVOKED': return translate(language, entry.guardian?.scope.kind === 'PORTFOLIO' && entry.guardian.scope.wallets.length > 1 ? 'One of its wallets left your account, so FloFi stopped watching them.' : 'This wallet left your account, so FloFi stopped watching it.');
   }
 }
 /** The kind of a Guardian; one this FloFi cannot read is only a Guardian. */
@@ -321,7 +322,7 @@ export function agoText(iso: string, now: number, language: Language): string {
 export function untilText(iso: string, now: number, language: Language): string {
   const minutes = Math.ceil((time(iso) - now) / 60_000);
   if (Number.isNaN(minutes)) return DASH;
-  return minutes <= 1 ? translate(language, 'in a moment') : minutes < 60 ? translate(language, 'in {0} min', minutes) : translate(language, 'in {0} h', Math.round(minutes / 60));
+  return minutes <= 1 ? translate(language, 'in a moment') : minutes < 60 ? translate(language, 'in {0} min', minutes) : minutes < 2_880 ? translate(language, 'in {0} h', Math.round(minutes / 60)) : translate(language, 'in {0} days', Math.round(minutes / 1_440));
 }
 /** "Checked 5 min ago · next in 10 min". */
 export function checkLine(entry: Pick<GuardianEntry, 'lastCheckAt' | 'nextCheckAt'>, now: number, language: Language): string {
@@ -333,6 +334,7 @@ export function checkLine(entry: Pick<GuardianEntry, 'lastCheckAt' | 'nextCheckA
 const WORK_NOT_READ = 'FloFi could not read what your open workflows need';
 /** Why a Guardian could not read something, beside the reasons every condition shares (`readingProblem`). */
 const UNREAD_TEXT: Readonly<Record<string, string>> = {
+  [GUARDIAN_WALLETS_NOT_PROVEN]: 'It also covers wallets that are not connected here, so nothing it found is shown',
   PORTFOLIO_BUSY: 'FloFi is reading many wallets now and will try again soon', POSITION_SCAN_BUSY: 'FloFi is reading many wallets now and will try again soon',
   POSITIONS_UNAVAILABLE: 'Your positions could not be read', PORTFOLIO_STALE: 'The last reading is too old', POSITION_LIQUIDATED: 'The position was liquidated', POSITION_EMPTY: 'The position is empty',
   POSITION_FULL_RANGE: 'The position covers the full range', POSITION_COLLATERAL_NOT_READ: 'FloFi could not read which deposits back the loan', POSITION_RANGE_NOT_READ: 'The price range could not be read',

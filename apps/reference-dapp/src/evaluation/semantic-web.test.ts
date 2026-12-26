@@ -66,10 +66,11 @@ it('BUILD-FLOFI-STRATEGY-INTELLIGENCE-002: a button of the adjustments asks for 
   const page = await openWebChat({ provider: { id: 'ANTHROPIC', model: 'scripted', key: 'scripted', fetch: provider.fetch }, toolkit: copilotToolkitOf('PUBLIC_MAINNET', { market: allocationFixture('WEB') }) });
   try {
     await page.say('compare my wallet with 50% BTC, 30% ETH and 20% SOL'); expect(page.chat.guardianCards).toEqual([]); const { text } = await page.say('prepare the adjustments'), card = page.chat.guardianCards.at(-1)?.card; if (card?.kind !== 'PICK') throw new Error('no button');
-    expect(card.items.map(({ label }) => label)).toEqual(['Ethereum: ETH → WBTC']); expect(text).toContain('0.27025 ETH into WBTC'); expect(page.prepared).toEqual([]);
+    // The Ethereum list of this suite has no wrapped bitcoin, so no swap of ether into it is offered there: the server would refuse to build it.
+    expect(card.items.map(({ label }) => label)).toEqual(['Base: USDC → cbBTC']); expect(text).toContain('100 USDC into cbBTC'); expect(page.prepared).toEqual([]);
     await page.turn(() => page.chat.chooseGuardian(card.items[0]!.then));
-    expect(page.prepared.map(({ request }) => request)).toEqual([{ from: 'ALLOCATION', network: 'ethereum', observedAt: expect.any(String), swaps: [{ sell: 'ethereum:native', buy: 'ethereum:0x2260fac5e5542a773aa44fbcfedf7c193bc2c599', units: '270250000000000000' }] }]); expect(page.writes).toEqual([]);
+    expect(page.prepared.map(({ request }) => request)).toEqual([{ from: 'ALLOCATION', network: 'base', observedAt: expect.any(String), swaps: [{ sell: 'base:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', buy: 'base:0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf', units: '100000000' }] }]); expect(page.writes).toEqual([]);
     // The next request holds that it was shown, and the target they wrote: no balance, share, amount or address of theirs.
-    await page.say('thanks'); const told = provider.raw.at(-1)!; expect(told).toContain('50% BTC'); expect(told).not.toMatch(/0\.27025|92\.51|2,162|270250000000000000|1,081/);
+    await page.say('thanks'); const told = provider.raw.at(-1)!; expect(told).toContain('50% BTC'); expect(told).not.toMatch(/92\.51|2,162|100000000|1,081/);
   } finally { page.close(); }
 });

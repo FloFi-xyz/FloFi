@@ -135,6 +135,7 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
   YIELD_SOURCE_DISABLED: 'The source of this market is not enabled here. Choose another one.', YIELD_HISTORY_UNAVAILABLE: 'There is no history of this market here, so its change cannot be checked.',
   // Guardians (`guardian.ts`, `service.ts`). Their own pages word some of these for themselves (`domain/guardian-view.ts`).
   GUARDIAN_INVALID: 'Check the fields and try again.', GUARDIAN_VERSION_UNSUPPORTED: 'This Guardian was made for another version of FloFi.', GUARDIAN_SCOPE_INVALID: 'Choose again what this Guardian watches.',
+  ACCOUNT_SESSION_REQUIRED: 'This Guardian covers several wallets of your account. Sign in to it first.',
   GUARDIAN_WALLET_NOT_IN_ACCOUNT: 'One of these wallets is not in your account. Leave it out, or add it to your account first.',
   GUARDIAN_CONDITION_INVALID: 'This Guardian cannot check that value. Choose another one.', GUARDIAN_RECIPE_INVALID: 'Choose again what this Guardian prepares.', GUARDIAN_NOT_FOUND: 'This Guardian no longer exists.',
   GUARDIAN_EDIT_REQUIRED: 'Edit this Guardian on the Agents page.', GUARDIAN_TYPE_FIXED: 'A saved Guardian keeps its type. Create a new one instead.', GUARDIAN_WALLET_REVOKED: 'This wallet left your account, so FloFi stopped watching it.',
@@ -224,6 +225,9 @@ export function scheduleText(rule: Pick<RuleView, 'schedule' | 'timezone'>, lang
       : say(language, `Every month on ${s.monthDays?.length === 1 ? 'day' : 'days'} ${dates} at ${times} (${zone})`, `Todo mês, ${s.monthDays?.length === 1 ? 'dia' : 'dias'} ${dates}, às ${times} (${zone})`);
   }
 }
+/** How often a condition is looked at: the interval it has, or the days of a Guardian on a schedule. */
+export const rhythmText = ({ guardian, timezone }: Pick<RuleView, 'guardian' | 'timezone'>, checkEveryMinutes: number, language: Language): string => guardian?.schedule ? scheduleText({ schedule: guardian.schedule, timezone }, language)
+  : translate(language, 'checked every {0} min', String(checkEveryMinutes));
 /** The next check of a rule on its own clock, or in a word why there is none: it is never only a dash. */
 export const nextCheckText = (rule: Pick<RuleView, 'state' | 'nextEvaluationAt' | 'timezone'>, language: Language): string => rule.nextEvaluationAt ? formatWhen(rule.nextEvaluationAt, rule.timezone, language)
   : rule.state === 'PAUSED' ? say(language, 'none while paused', 'nenhuma enquanto estiver em pausa') : rule.state === 'ACTIVE' ? say(language, 'none before it ends', 'nenhuma antes do fim') : say(language, 'none, it ended', 'nenhuma, ela terminou');
@@ -272,7 +276,7 @@ export function ruleSummary(rule: RuleView, language: Language, { masked = false
     : rule.executionMode === 'DELEGATED_WITH_LIMITS' && !rule.action ? translate(language, 'Multi-step workflow (see Automatic within limits)') : actionText(rule.action, language, masked);
   const when = rule.schedule ? scheduleText(rule, language)
     : rule.condition ? `${conditionText(rule.condition, language)} · ${translate(language, 'checked every {0} min', String(rule.condition.checkEveryMinutes))}`
-      : [expressionLine(rule, language), ...rule.expression ?? rule.guardian?.expression ? [translate(language, 'checked every {0} min', String((rule.expression ?? rule.guardian!.expression).checkEveryMinutes))] : []].join(' · ');
+      : [expressionLine(rule, language), ...rule.expression ?? rule.guardian?.expression ? [rhythmText(rule, (rule.expression ?? rule.guardian!.expression).checkEveryMinutes, language)] : []].join(' · ');
   // CG-008: a token's price is CoinGecko's reference price read at each check, never a stream.
   const market = rule.condition?.asset === 'TOKEN' || rule.watch?.tokens?.length ? translate(language, 'CoinGecko reference price, read at each check (not real-time)') : '';
   // Delegated execution is retired (EXECUTOR_FUNDED_GAS_RETIRED): an existing delegated rule is never presented as an available mode.
@@ -534,7 +538,7 @@ const GUARDIAN_OUTCOME: Readonly<Record<string, readonly [en: string, pt: string
   GUARDIAN_POSITION_CLOSED: ['what it watched was no longer in the wallet.', 'o que ele acompanhava não estava mais na carteira.'],
   GUARDIAN_WALLET_REVOKED: ['the wallet left your account, so FloFi stopped it.', 'a carteira saiu da sua conta, então o FloFi o parou.'],
 };
-const guardianOutcome = (language: Language, outcome: string): string => GUARDIAN_OUTCOME[outcome] ? say(language, ...GUARDIAN_OUTCOME[outcome]!) : outcomeSentence(language, outcome, null, null);
+const guardianOutcome = (language: Language, outcome: string, scheduled = false): string => scheduled && outcome === 'CONDITION_STILL_MET' ? say(language, 'its condition was still met. It tells you again at a run after its last alert ended.', 'a condição continuava atingida. Ele avisa de novo em uma verificação depois que o último alerta terminar.') : GUARDIAN_OUTCOME[outcome] ? say(language, ...GUARDIAN_OUTCOME[outcome]!) : outcomeSentence(language, outcome, null, null);
 function guardianStateLines(rule: RuleView, language: Language): string[] {
   switch (rule.state) {
     case 'ARCHIVED': return [say(language, 'This Guardian was deleted: it checks nothing any more.', 'Este Guardian foi excluído: não verifica mais nada.')];
@@ -553,7 +557,7 @@ function guardianStateLines(rule: RuleView, language: Language): string[] {
 function guardianLines(rule: RuleView, history: readonly HistoryEntryView[] | null, occurrences: readonly OccurrenceView[] | null, language: Language): string[] {
   const lines: string[] = [];
   // Its own record is the last check: the history keeps only what changed.
-  if (rule.lastOutcome && rule.lastEvaluationAt) lines.push(`${say(language, 'Last check', 'Última verificação')}: ${at(language, rule.lastEvaluationAt, rule.timezone)}${guardianOutcome(language, rule.lastOutcome)}`);
+  if (rule.lastOutcome && rule.lastEvaluationAt) lines.push(`${say(language, 'Last check', 'Última verificação')}: ${at(language, rule.lastEvaluationAt, rule.timezone)}${guardianOutcome(language, rule.lastOutcome, Boolean(rule.guardian?.schedule))}`);
   else lines.push(say(language, 'It was not checked yet.', 'Ele ainda não foi verificado.'));
   const alerted = [...history ?? []].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).find(entry => PRODUCED.has(entry.outcome));
   if (alerted && alerted.outcome !== rule.lastOutcome) lines.push(`${say(language, 'Last time its condition was met', 'Última vez que a condição foi atingida')}: ${at(language, alerted.at, rule.timezone)}${guardianOutcome(language, alerted.outcome)}`);

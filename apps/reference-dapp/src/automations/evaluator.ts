@@ -284,7 +284,7 @@ function guarded(deps: EvaluatorDeps, rule: RuleRecord, now: Date, watch: Watche
   const keys = (epochs: readonly number[]) => epochs.map(epoch => `price:${epoch}`);
   return { nextEvaluationAt: new Date(nextWatch(guardian, rule.timezone, now, Math.min(nextPriceCheck(now.getTime(), every, offset), nextPriceCheck(now.getTime(), step.nextCheckMinutes, offset)), unreadChecks(step.state))), triggerState: step.state,
     lastObservation: encodeGuardianReport(report), lastOutcome: outcome, occurrence, evaluations,
-    ...alerts && step.cleared.length ? { cleared: keys(step.cleared) } : {}, ...alerts && step.ended.length ? { ended: { keys: keys(step.ended), outcome: GUARDIAN_TARGET[guardian.type] === 'ASSET' ? 'CONDITION_CLEARED' : 'GUARDIAN_POSITION_CLOSED' } } : {}, ...alerts && step.replaced.length ? { replaced: keys(step.replaced) } : {} };
+    ...alerts && step.cleared.length ? { cleared: keys(step.cleared) } : {}, ...alerts && step.lapsed.length ? { ended: { keys: keys(step.lapsed), outcome: 'OCCURRENCE_EXPIRED' } } : alerts && step.ended.length ? { ended: { keys: keys(step.ended), outcome: GUARDIAN_TARGET[guardian.type] === 'ASSET' ? 'CONDITION_CLEARED' : 'GUARDIAN_POSITION_CLOSED' } } : {}, ...alerts && step.replaced.length ? { replaced: keys(step.replaced) } : {} };
 }
 
 export type EvaluationReport = EvaluationResult | { readonly kind: 'FAILED'; readonly code: string };

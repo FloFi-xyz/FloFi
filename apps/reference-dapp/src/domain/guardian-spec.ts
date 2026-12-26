@@ -210,7 +210,8 @@ export function recipeOver(prepare: GuardianPrepareAsk | undefined, recipe: Guar
 /** What a Guardian leaves open of a call's edit, when FloFi's questions about words do not say it: a figure it has no number of, whose number never takes the place of another, and a check that comes too late. */
 export function guardianLacks({ code, metric, metrics }: GuardianQuestion, { checkEveryMinutes: every }: GuardianSet, language: Language): string | null {
   const figure = metric && guardianMetricText(metric, language), time = every && durationText(every, language);
-  return code === 'VALUE' && figure && metrics?.length === 0 ? say(language, `This Guardian has no number for ${figure}. Say the whole new condition.`, `Este Guardian não tem número para ${figure}. Diga a nova condição inteira.`)
+  return code === 'TIME' && metric === 'ALLOCATION_DRIFT' ? say(language, 'This Guardian looks on the days of its schedule, not at an interval. Ask to monitor the allocation on other days.', 'Este Guardian verifica nos dias da agenda dele, não em um intervalo. Peça para monitorar a alocação em outros dias.')
+    : code === 'VALUE' && figure && metrics?.length === 0 ? say(language, `This Guardian has no number for ${figure}. Say the whole new condition.`, `Este Guardian não tem número para ${figure}. Diga a nova condição inteira.`)
     : code === 'TIME' && time ? say(language, `It cannot be checked every ${time}: its condition waits for less than that. Say both times.`, `Não dá para verificar a cada ${time}: a condição espera menos que isso. Diga os dois tempos.`) : null;
 }
 /** A Guardian as it is after the edit of a call, or what this Guardian leaves open of it. The card of the chat, a card on screen and the link of Telegram are all made of this. */
@@ -261,6 +262,10 @@ function holds(said: string, value: string, metric?: GuardianMetric): boolean {
   const { whole: known, numbers } = numbersIn(said), wanted = forms(value, metric), digits = digitsIn(said);
   return numbers.some(number => wanted.includes(number)) || !known && (!digits.length || digits.some(item => canonicalDecimal(bare(item)) !== null && [3, 6, 9].some(places => shiftedDecimal(bare(item), places) === wanted[0])));
 }
+/** The same for a share of an allocation, which is also said as a part of one: "half BTC" reads as 0.5, like a loan-to-value of "0.7". */
+export const quotesShare = (words: readonly string[], said: string | undefined, percent: string): boolean => quotes(words, said) && holds(said!, percent, 'LTV');
+/** Whether they wrote a number themselves, in digits or in the words FloFi reads. */
+export const wroteIt = (words: readonly string[], value: string): boolean => words.some(text => numbersIn(text).numbers.includes(bare(value)));
 const UNIT_MINUTES = [1, 60, 1_440, 10_080, 43_200] as const, TIME_WORDS = ['TIME', 'HOLD', 'EVERY', 'SPAN', 'COOL'] as const;
 /** The same of a time: in minutes, hours, days, weeks or months of 30 days. */
 function holdsTime(said: string, minutes: number): boolean {

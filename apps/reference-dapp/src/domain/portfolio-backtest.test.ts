@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** BUILD-FLOFI-STRATEGY-INTELLIGENCE-002 (P03, P09): an allocation on past prices, and the allocations of a conversation. Invented closes. */
 import { describe, expect, it } from 'vitest';
-import type { TargetAllocation, TargetAsset } from '../automations/allocation';
+import { targetAllocationOf, type TargetAllocation, type TargetAsset } from '../automations/allocation';
 import { dueAt, nextSlotAfter } from '../automations/schedule';
 import { FIXTURE_NOW, fixtureCloses } from '../test-utils/backtest-fixture';
 import { refusalOf } from './automation-rules';
@@ -71,7 +71,7 @@ describe('an allocation on past prices', () => {
 });
 
 describe('the allocations of a conversation', () => {
-  const memory = (): PortfolioMemory => withAllocations(null, [MIX]).memory, change = (value: unknown, held: PortfolioMemory | null = memory()) => refused(() => allocationOf(allocationSaidOf(value, 'allocations[0]'), held, asset => coin(asset), { percent: () => true, words: () => false }, 'allocations[0]'));
+  const memory = (): PortfolioMemory => withAllocations(null, [MIX]).memory, change = (value: unknown, held: PortfolioMemory | null = memory()) => refused(() => allocationOf(allocationSaidOf(value, 'allocations[0]'), held, asset => coin(asset), { percent: () => true, words: () => false, number: () => true }, 'allocations[0]'));
   it('changes one weight and keeps the others only when that still makes 100%; the difference is asked, never placed', () => {
     expect(change({ from: 1, assets: [{ asset: 'BTC', percent: '40' }] })).toMatchObject({ code: 'ALLOCATION_NOT_100', detail: expect.stringContaining('BTC 40% + ETH 30% + SOL 20% adds up to 90%') });
     expect(change({ from: 1, assets: [{ asset: 'BTC', percent: '40' }, { asset: 'ETH', percent: '40' }] })).toEqual([{ coin: 'BTC', bps: 4_000 }, { coin: 'ETH', bps: 4_000 }, { coin: 'SOL', bps: 2_000 }]);
@@ -97,14 +97,25 @@ describe('the allocations of a conversation', () => {
     const memory = withAllocations(null, [MIX]).memory, of = (value: unknown, ...texts: string[]) => () => allocationOf(allocationSaidOf(value, 'allocation'), memory, asset => coin(asset), wroteIn(texts), 'allocation'), share = (asset: string, percent: string) => ({ asset, percent }), half = { assets: [share('BTC', '50'), share('ETH', '30'), share('SOL', '20')] };
     expect(of(half, '50% BTC, 30,0 ETH e 20 SOL')()).toEqual(MIX); expect(refused(of(half, 'compare with a balanced one'))).toMatchObject({ code: 'VALUE_MISSING', detail: expect.stringContaining('did not write 50% for BTC') }); expect(refused(of(half, 'half BTC, 30% ETH, 20% SOL'))).toMatchObject({ code: 'VALUE_MISSING' });
     expect(of({ ...half, said: 'HALF  btc' }, 'half BTC, 30% ETH, 20% SOL')()).toEqual(MIX); expect(refused(of({ ...half, said: 'balanced and safe' }, 'half BTC, 30% ETH, 20% SOL'))).toMatchObject({ code: 'VALUE_MISSING' });
+    // Words that say another number, or none at all, are no percentage: a quote of the assets alone proves nothing. Neither is one share said for all of them.
+    const two = (a: string, b: string, said: string) => ({ assets: [share('BTC', a), share('ETH', b)], said }); expect(refused(of(two('60', '40', 'BTC and ETH'), 'compare my portfolio with BTC and ETH'))).toMatchObject({ code: 'VALUE_MISSING', detail: expect.stringContaining('did not write 60% for BTC') });
+    expect(refused(of(two('60', '40', 'fifty percent'), 'fifty percent BTC and the other in ETH'))).toMatchObject({ code: 'VALUE_MISSING' }); expect(of(two('50', '50', 'half and half'), 'BTC and ETH, half and half')()).toHaveLength(2); expect(of({ assets: [share('ETH', '100')], said: 'everything in ETH' }, 'move everything in ETH')()).toHaveLength(1);
     // Of one there is, only what changes has to be theirs.
     expect(of({ from: 1 }, 'the first one')()).toEqual(MIX); expect(of({ from: 1, assets: [share('BTC', '50'), share('ETH', '25.5'), share('SOL', '24,5')].map(item => ({ ...item, percent: item.percent.replace(',', '.') })) }, 'ETH a 25,5 e SOL a 24,5')()).toHaveLength(3); expect(refused(of({ from: 1, assets: [share('ETH', '25'), share('SOL', '25')] }, 'less ETH'))).toMatchObject({ code: 'VALUE_MISSING' });
+  });
+  it('counts a coin and one of its own forms as one asset, and asks which', () => {
+    const cbBtc = { token: { network: 'base' as const, mint: '0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf', decimals: 8, symbol: 'cbBTC' } }, weth = { token: { network: 'base' as const, mint: '0x4200000000000000000000000000000000000006', decimals: 18, symbol: 'WETH' } };
+    const of = (...assets: readonly string[]) => () => allocationOf(allocationSaidOf({ assets: assets.map(asset => ({ asset, percent: '50' })) }, 'allocation'), null, asset => asset === 'cbBTC' ? cbBtc : asset === 'WETH' ? weth : coin(asset), wroteIn(['50 50']), 'allocation');
+    expect(refused(of('BTC', 'cbBTC'))).toMatchObject({ code: 'ARGUMENTS_INVALID', detail: expect.stringContaining('cbBTC is counted as BTC already') }); expect(refused(of('ETH', 'WETH'))).toMatchObject({ code: 'ARGUMENTS_INVALID' }); expect(of('ETH', 'cbBTC')()).toHaveLength(2);
+    expect(targetAllocationOf([{ coin: 'BTC', bps: 5_000 }, { ...cbBtc, bps: 5_000 }])).toBeNull();
   });
   it('keeps the period, the capital and the clock of the last test, and says which of them nobody named', () => {
     const call = (value: Record<string, unknown>): PortfolioCall => { const read = readPortfolioCall(value); if (!read.ok) throw new Error(read.detail); return read.call; }, at = { timezone: 'America/Sao_Paulo', now: FIXTURE_NOW };
     const first = portfolioTestOf(call({ days: 90 }), undefined, at); expect(first).toEqual({ capital: '1000', start: '2026-09-21', end: '2026-12-20', modes: ['HOLD'], monthDay: 21, time: '09:00', timezone: 'America/Sao_Paulo', assumed: ['CAPITAL', 'MONTH_DAY', 'TIME', 'TIMEZONE'] });
     expect(portfolioTestOf(call({ rebalance: ['MONTHLY', 'HOLD'] }), first, at)).toEqual({ ...first, modes: ['HOLD', 'MONTHLY'] }); expect(portfolioTestOf(call({ days: 30, capital: '5000' }), first, at)).toEqual({ ...first, capital: '5000', start: '2026-11-20', monthDay: 20, assumed: ['MONTH_DAY', 'TIME', 'TIMEZONE'] });
     expect(refused(() => portfolioTestOf(call({}), undefined, at))).toMatchObject({ code: 'VALUE_MISSING', field: 'arguments.days' }); expect(refused(() => portfolioTestOf(call({ start: '2026-10-01', end: '2027-01-01' }), undefined, at))).toMatchObject({ field: 'arguments.end' });
+    // A day has one price: a purchase and its value need more than that, and nothing offers the same period back.
+    expect(refused(() => portfolioTestOf(call({ start: '2026-12-15', end: '2026-12-20' }), undefined, at))).toMatchObject({ code: 'VALUE_INVALID', field: 'arguments.start', detail: 'a period of at least 7 days' });
     for (const wrong of [{ days: 90, start: '2026-10-01' }, { rebalance: ['WEEKLY'] }, { capital: '0' }, { days: 3 }, { allocations: [{ assets: 'BTC' }] }, { leverage: 2 }]) expect(readPortfolioCall(wrong).ok).toBe(false);
   });
 });

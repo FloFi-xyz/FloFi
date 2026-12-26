@@ -71,6 +71,8 @@ describe('one check of it', () => {
     expect(await observe(sourcesOf({ eip155: 'PORTFOLIO_BUSY', solana: [] }).sources)).toMatchObject({ scan: 'UNAVAILABLE', busy: true });
     const unpriced = await observe(sourcesOf({ eip155: [cbBtc('5000000'), fixtureRow({ symbol: 'WEIRD', address: `0x${'d'.repeat(40)}`, units: '7000000', unpriced: 'PRICES_UNAVAILABLE' })], solana: [sol('1')] }).sources);
     expect(unpriced).toMatchObject({ scan: 'PARTIAL', code: 'PORTFOLIO_PARTIAL', swaps: [] }); expect(drift(unpriced)).toMatchObject({ ok: false, code: 'PORTFOLIO_PARTIAL' });
+    // Anyone can send a token nobody prices: it silences nothing.
+    const sent = await observe(sourcesOf({ eip155: [usdc('8000000000'), fixtureRow({ symbol: 'GIFT', address: `0x${'e'.repeat(40)}`, units: '1', catalog: false, discovery: 'INDEXER', unpriced: 'NO_PRICE' })], solana: [sol('10000000000')] }).sources); expect(sent).toMatchObject({ scan: 'COMPLETE', code: null }); expect(drift(sent)).toMatchObject({ ok: true });
     const off = await observe(sourcesOf({ eip155: [cbBtc('5000000')], solana: [sol('1')] }, { networks: base.networks.map(item => item.network === 'ethereum' ? { ...item, status: 'UNAVAILABLE', discovery: 'UNAVAILABLE' } : item) }).sources);
     expect(drift(off)).toMatchObject({ ok: false, code: 'PORTFOLIO_NETWORK_UNAVAILABLE' });
   });
@@ -87,8 +89,8 @@ describe('when its owner is told', () => {
   it('once for each run that finds it away, and never twice while the alert of the last one is open', async () => {
     const away = await seen(true), first = step(away, { epoch: 0, armed: true }, 0), same = step(away, first.state, 0.05), next = step(away, same.state, 30);
     expect(first.crossed).toHaveLength(1); expect(same.crossed).toEqual([]); expect(next.crossed).toHaveLength(1);
-    // The new alert takes the place of the one before: there is never more than one proposal to act on.
-    expect(next.replaced).toHaveLength(1);
+    // The new alert takes the place of the one before, which lapsed: there is never more than one proposal to act on, and nothing was liquidated.
+    expect(next.lapsed).toHaveLength(1); expect([next.replaced, next.ended]).toEqual([[], []]);
     // A Guardian without a schedule is told of the same thing once, however long it lasts.
     const { schedule: _none, ...always } = allocation(); void _none; const steady = step(away, { epoch: 0, armed: true }, 0, always as Guardian);
     expect(step(away, steady.state, 30, always as Guardian).crossed).toEqual([]);

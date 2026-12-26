@@ -10,11 +10,11 @@
  *
  * Pure: no I/O. The arithmetic is of hundredths of a percent, whole numbers.
  */
-import { ALLOCATION_ASSETS_MAX, sameAllocation, targetAllocationOf, targetAssetKey, WHOLE_BPS, type TargetAllocation, type TargetAsset, type TargetWeight } from '../automations/allocation.ts';
+import { ALLOCATION_ASSETS_MAX, countedTwice, sameAllocation, targetAllocationOf, targetAssetKey, WHOLE_BPS, type TargetAllocation, type TargetAsset, type TargetWeight } from '../automations/allocation.ts';
 import { AMOUNT_SCALE, formatScaled, parseScaled } from '../automations/decimal.ts';
 import { addDays, dateKey, dateOf, localDay, localToInstant, validTime } from '../automations/schedule.ts';
 import { CALL_FIELDS, refusalOf, type CallRefusal, type RuleNetwork } from './automation-rules.ts';
-import { digitsIn } from './guardian-spec.ts';
+import { digitsIn, quotesShare, quotes, wroteIt } from './guardian-spec.ts';
 import { listedZone } from './listed-zone.ts';
 
 /** HOLD: bought once and kept. MONTHLY: brought back to the target once a month. */
@@ -26,7 +26,7 @@ export type PortfolioAssumed = 'CAPITAL' | 'MONTH_DAY' | 'TIME' | 'TIMEZONE';
 export type PortfolioTest = { readonly capital: string; /** Local dates of the time zone, both included. */ readonly start: string; readonly end: string; readonly modes: readonly RebalanceMode[]; readonly monthDay: number; readonly time: string; readonly timezone: string; readonly assumed?: readonly PortfolioAssumed[] };
 /** The allocations of a conversation, oldest first. `shown`: the ones the last answer was about. */
 export type PortfolioMemory = { readonly allocations: readonly KeptAllocation[]; readonly shown: readonly number[]; readonly test?: PortfolioTest };
-export const PORTFOLIO_LIMITS = Object.freeze({ kept: 6, /** Allocations of one call, and columns of one comparison. */ allocations: 3, columns: 4, days: 731, /** Dollars a test starts from when nobody named an amount: a base to read percentages on, and said to be one. */ capital: '1000', capitalMax: '1000000000', time: '09:00' });
+export const PORTFOLIO_LIMITS = Object.freeze({ kept: 6, /** Allocations of one call, and columns of one comparison. */ allocations: 3, columns: 4, days: 731, /** The shortest period: a day has one price, and a purchase and its value need two. */ least: 7, /** Dollars a test starts from when nobody named an amount: a base to read percentages on, and said to be one. */ capital: '1000', capitalMax: '1000000000', time: '09:00' });
 
 const { refuse, absent, record, list, text, one, network, positive, whole, clock, zone } = CALL_FIELDS;
 type Raw = Parameters<typeof text>[0];
@@ -38,12 +38,13 @@ function weightOf(raw: Raw, field: string): number {
 }
 export type WeightSaid = { readonly asset: string; readonly network: RuleNetwork | null; readonly bps: number };
 export type AllocationSaid = { /** The allocation it starts from. */ readonly from: number | null; readonly weights: readonly WeightSaid[]; /** The person said the assets they did not name keep their proportion. */ readonly others: 'PROPORTIONAL' | null; /** Their exact words for what they did not write in digits. */ readonly said: string | null };
-/** What the person wrote in this conversation: a percentage in digits, or some words. A model has no percentage of its own to bring. */
-export type Wrote = { readonly percent: (bps: number) => boolean; readonly words: (text: string) => boolean };
+/** What the person wrote in this conversation: a percentage in digits, their exact words for one, or another number. A model has no percentage of its own to bring. */
+export type Wrote = { readonly percent: (bps: number) => boolean; readonly words: (text: string, bps: number) => boolean; readonly number: (value: string) => boolean };
 /** `texts`: the person's own messages. */
 export function wroteIn(texts: readonly string[]): Wrote {
-  const figures = new Set(texts.flatMap(digitsIn).flatMap(figure => parseScaled(figure, 2)?.toString() ?? [])), plain = (text: string) => text.toLowerCase().replace(/\s+/g, ' ').trim(), all = texts.map(plain);
-  return { percent: bps => figures.has(String(bps)), words: text => plain(text).length > 1 && all.some(message => message.includes(plain(text))) };
+  const figures = new Set(texts.flatMap(digitsIn).flatMap(figure => parseScaled(figure, 2)?.toString() ?? []));
+  // Words FloFi reads whole and that say another number or none ("BTC and ETH") are of no percentage. The whole of something needs none: "everything in ETH".
+  return { percent: bps => figures.has(String(bps)), words: (text, bps) => bps === WHOLE_BPS ? quotes(texts, text) : quotesShare(texts, text, percentText(bps)), number: value => wroteIt(texts, value) };
 }
 /** An allocation as a call names it, or null when it names none. */
 export function allocationSaidOf(value: unknown, field: string): AllocationSaid {
@@ -58,7 +59,7 @@ export type PortfolioCall = { readonly allocations: readonly AllocationSaid[]; r
 function day(raw: Raw, key: string): string | null { const said = text(raw, key, 'arguments', 10); return said === null || dateOf(said) ? said : refuse('VALUE_INVALID', `arguments.${key}`, 'a calendar date, written YYYY-MM-DD'); }
 export function readPortfolioCall(value: unknown): { readonly ok: true; readonly call: PortfolioCall } | CallRefusal {
   try {
-    const raw = record(value, 'arguments', ['allocations', 'rebalance', 'capital', 'days', 'start', 'end', 'monthDay', 'time', 'timezone']), days = whole(raw, 'days', 'arguments', 7, PORTFOLIO_LIMITS.days), start = day(raw, 'start'), end = day(raw, 'end'), monthDay = whole(raw, 'monthDay', 'arguments', 1, 31), capital = positive(raw, 'capital', 'arguments');
+    const raw = record(value, 'arguments', ['allocations', 'rebalance', 'capital', 'days', 'start', 'end', 'monthDay', 'time', 'timezone']), days = whole(raw, 'days', 'arguments', PORTFOLIO_LIMITS.least, PORTFOLIO_LIMITS.days), start = day(raw, 'start'), end = day(raw, 'end'), monthDay = whole(raw, 'monthDay', 'arguments', 1, 31), capital = positive(raw, 'capital', 'arguments');
     if (days && start) refuse('ARGUMENTS_INVALID', 'arguments.days', 'give days (counted back from the end) or start, not both');
     if (start && end && start >= end) refuse('VALUE_INVALID', 'arguments.end', 'it ends before it starts');
     if (capital !== null && !capitalOk(capital)) refuse('VALUE_INVALID', 'arguments.capital', `US dollars up to ${PORTFOLIO_LIMITS.capitalMax} with at most 2 decimals`);
@@ -85,14 +86,16 @@ export function allocationOf({ from, weights, others, said: quote }: AllocationS
   const known = memory?.allocations ?? [], base = from === null ? null : known.find(item => item.id === from) ?? refuse('ALLOCATION_UNKNOWN', `${field}.from`, known.length ? `FloFi has the allocations ${known.map(item => item.id).join(', ')}. Ask the user which one` : 'no allocation was named in this conversation yet: send its assets and percentages');
   const said = weights.map(({ asset, network: on, bps }, i): TargetWeight => ({ ...resolve(asset, on, `${field}.assets[${i}].asset`), bps }));
   if (new Set(said.map(targetAssetKey)).size !== said.length) return refuse('ARGUMENTS_INVALID', `${field}.assets`, 'the same asset twice: send each once');
-  const before = new Map((base?.target ?? []).map(item => [targetAssetKey(item), item.bps])), own = said.find(item => item.bps > 0 && before.get(targetAssetKey(item)) !== item.bps && !wrote.percent(item.bps));
-  if (own && !(quote && wrote.words(quote))) return refuse('VALUE_MISSING', `${field}.assets`, `the user did not write ${percentText(own.bps)}% for ${targetSymbol(own)}. Send their exact words for it in said ("half", "the rest"), or ask them: never choose a percentage`);
+  const before = new Map((base?.target ?? []).map(item => [targetAssetKey(item), item.bps])), own = said.find(item => item.bps > 0 && before.get(targetAssetKey(item)) !== item.bps && !wrote.percent(item.bps) && !(quote && wrote.words(quote, item.bps)));
+  if (own) return refuse('VALUE_MISSING', `${field}.assets`, `the user did not write ${percentText(own.bps)}% for ${targetSymbol(own)}. Send their exact words for it in said ("half", "the rest"), or ask them: never choose a percentage`);
   const named = new Map(said.map(item => [targetAssetKey(item), item])), kept = (base?.target ?? []).filter(item => !named.has(targetAssetKey(item))), set = said.reduce((sum, item) => sum + item.bps, 0);
   if (others && (!kept.length || set >= WHOLE_BPS)) return refuse('ARGUMENTS_INVALID', `${field}.others`, 'nothing is left for the other assets: send every weight');
   const spread = others ? inProportion(kept.map(item => item.bps), WHOLE_BPS - set) : null, rest = kept.map((item, i): TargetWeight => spread ? { ...item, bps: spread[i]! } : item);
   // In the order they were in, and what is new after it.
   const order = (base?.target ?? []).map(targetAssetKey), at = (item: TargetWeight) => { const place = order.indexOf(targetAssetKey(item)); return place < 0 ? order.length : place; };
   const all = [...rest, ...said].filter(item => item.bps > 0).map((item, i) => ({ item, i })).sort((a, b) => at(a.item) - at(b.item) || a.i - b.i).map(({ item }) => item), sum = all.reduce((total, item) => total + item.bps, 0);
+  const twice = countedTwice(all);
+  if (twice) return refuse('ARGUMENTS_INVALID', `${field}.assets`, `${targetSymbol({ token: twice.token })} is counted as ${twice.coin} already: one of the two, with the whole percentage. Ask the user which`);
   if (sum !== WHOLE_BPS) {
     const added = all.map(item => `${targetSymbol(item)} ${percentText(item.bps)}%`).join(' + '), gap = WHOLE_BPS - sum;
     return refuse('ALLOCATION_NOT_100', `${field}.assets`, `${added || 'nothing'} adds up to ${percentText(sum)}%, not 100%. ${gap > 0 ? `Ask the user where the other ${percentText(gap)}% goes` : `Ask the user what gives up ${percentText(-gap)}%`}${base ? ', or whether the other assets keep their proportion (others: PROPORTIONAL)' : ''}. Never choose it yourself`);
@@ -107,6 +110,7 @@ export function portfolioTestOf(call: Pick<PortfolioCall, 'modes' | 'capital' | 
   const start = call.days ? dateKey(addDays(dateOf(end)!, -call.days)) : call.start ?? last?.start ?? absent('arguments.days', 'over which period in the past'), time = call.time ?? last?.time ?? PORTFOLIO_LIMITS.time;
   if (end > today) refuse('VALUE_INVALID', 'arguments.end', 'a backtest ends today at the latest: nothing here says what a price will be');
   if (start >= end) refuse('VALUE_INVALID', 'arguments.start', 'it starts after it ends');
+  if (dateKey(addDays(dateOf(start)!, PORTFOLIO_LIMITS.least)) > end) refuse('VALUE_INVALID', `arguments.${call.start ? 'start' : 'end'}`, `a period of at least ${PORTFOLIO_LIMITS.least} days`);
   if (dateKey(addDays(dateOf(start)!, PORTFOLIO_LIMITS.days)) < end) refuse('VALUE_INVALID', `arguments.${call.start ? 'start' : 'days'}`, `a period of at most ${PORTFOLIO_LIMITS.days} days`);
   const kept = (part: PortfolioAssumed, stated: unknown) => stated === null && (last ? last.assumed?.includes(part) === true : true);
   // The day of the month nobody named is the one the test starts on, so another period counts from its own first day.

@@ -26,6 +26,7 @@ import { canonicalDecimal, compareDecimals, percentOf, subtractDecimals, truncat
 import { display, evaluateExpression, leavesOf, nodesOf, SUSTAIN_GRACE_MS, type Reading, type SustainClock, type TreeNode, type Truth } from './expression.ts';
 import { GUARDIAN_LIMITS, GUARDIAN_METRICS, GUARDIAN_TARGET, guardianChange, guardianMetricUnit, targetKey, targetMark, type Guardian, type GuardianExpression, type GuardianMetric, type GuardianObserved, type GuardianPredicate,
   type GuardianReadingView, type GuardianReportView, type GuardianSubject, type GuardianTargetState, type GuardianTargetView } from './guardian.ts';
+import { latestSlotAtOrBefore } from './schedule.ts';
 import { validTriggerState, type TriggerState } from './trigger.ts';
 
 const MINUTE = 60_000, SHORTEST_CHECK = 5;
@@ -210,6 +211,7 @@ export type GuardianStep = { readonly state: TriggerState; readonly report: Guar
   /** The alerts (their epoch) whose every target is clear again. */ readonly cleared: readonly number[];
   /** The alerts whose last targets are gone: nothing of them is left to tell, and that is not a recovery. */ readonly ended: readonly number[];
   /** The alerts whose last targets were liquidated since: a newer alert says so. */ readonly replaced: readonly number[];
+  /** The alerts of an earlier run of a schedule, told of again now. */ readonly lapsed: readonly number[];
   readonly truth: Truth; readonly outcome: GuardianOutcome; /** Why something could not be read. */ readonly code: string | null; readonly nextCheckMinutes: number };
 export type GuardianOutcome = 'TRIGGERED' | 'CONDITION_MET' | 'REARMED' | 'CONDITION_STILL_MET' | 'COOLDOWN' | 'CONDITION_NOT_MET' | 'CONDITION_UNKNOWN' | 'GUARDIAN_POSITION_CLOSED';
 const instant = ({ now, due }: GuardianContext): number => due && now.getTime() - due.getTime() >= 0 && now.getTime() - due.getTime() <= SUSTAIN_GRACE_MS ? due.getTime() : now.getTime();
@@ -231,6 +233,8 @@ const subjectOf = ({ label, network, protocol, positionId, asset, symbol, backsD
 export function stepGuardian(guardian: Guardian, observed: GuardianObserved, state: TriggerState, context: GuardianContext): GuardianStep | null {
   const { expression, scope, mode, recipe, schedule } = guardian, guard = guardOf(state.guard, expression);
   if (!guard) return null;
+  // A run that came due starts its own count of tries: the ones an earlier run used up are not taken from it.
+  const began = schedule !== undefined && Boolean(context.due) && latestSlotAtOrBefore({ ...schedule, timezone: context.timezone }, context.due!.getTime())?.at === context.due!.getTime(), tried = began ? 0 : guard.unread;
   const at = instant(context), sustained = sustainedIds(expression), prior = statesOf(guard, context.version, sustained), complete = observed.scan === 'COMPLETE', { listed, doubled } = listedOf(observed);
   const most = trackable(expression), asset = GUARDIAN_TARGET[guardian.type] === 'ASSET', names = new Map((context.previous?.targets ?? []).map(target => [targetMark(target.key), target]));
   /** An asset that was spent, remembered only for when it was last told: it is not there, takes no place and is not missed. */
@@ -239,7 +243,7 @@ export function stepGuardian(guardian: Guardian, observed: GuardianObserved, sta
   const kept = [...prior.keys()].filter(mark => !spent(mark) && (listed.has(mark) || !complete)), room = Math.max(0, most - kept.length);
   const followed = new Set([...kept, ...[...listed].filter(([mark, target]) => !prior.has(mark) && !target.aside && !target.unvalued).sort(byWorth).slice(0, room).map(([mark]) => mark)]);
   const next = new Map<string, TargetState>(), views: { readonly mark: string; readonly view: Omit<GuardianTargetView, 'alerted'> }[] = [], crossed = new Set<string>(), over = new Set<string>(), closed = new Set<string>();
-  /** Alerts by what became of one of their targets: clear again, gone, or gone after a liquidation. */ const clear = new Set<number>(), gone = new Set<number>(), standing = new Set<number>(), struck = new Set<number>();
+  /** Alerts by what became of one of their targets: clear again, gone, or gone after a liquidation. */ const clear = new Set<number>(), gone = new Set<number>(), standing = new Set<number>(), struck = new Set<number>(), again = new Set<number>();
   let waiting = false, near = false, remaining: number | null = null, unread = false, doubt = false, code: string | null = null;
 
   for (const [mark, target] of listed) {
@@ -252,7 +256,7 @@ export function stepGuardian(guardian: Guardian, observed: GuardianObserved, sta
     const lapsed = schedule !== undefined && told !== null && (last === null || at - last >= ALERT_MS);
     if (truth === 'TRUE' && (told === null || liquidation || lapsed)) {
       if (!liquidation && last !== null && at < last + guardian.cooldownMinutes * MINUTE) waiting = true;
-      else { if (told !== null) struck.add(told); crossed.add(mark); told = state.epoch + 1; last = at; }
+      else { if (told !== null) (liquidation ? struck : again).add(told); crossed.add(mark); told = state.epoch + 1; last = at; }
     } else if (truth === 'FALSE' && told !== null) { over.add(mark); clear.add(told); told = null; }
     next.set(mark, { ...checked.state, told, last });
     near ||= checked.near;
@@ -292,9 +296,9 @@ export function stepGuardian(guardian: Guardian, observed: GuardianObserved, sta
   for (const [mark, { last }] of prior) if (asset && !next.has(mark) && last !== null && at < last + guardian.cooldownMinutes * MINUTE && next.size < most) next.set(mark, { ...newTarget(sustained), last });
   const outcome: GuardianOutcome = crossed.size ? mode === 'MONITOR' ? 'CONDITION_MET' : 'TRIGGERED' : shut ? 'GUARDIAN_POSITION_CLOSED' : over.size ? 'REARMED'
     : truth === 'TRUE' ? waiting && !told ? 'COOLDOWN' : 'CONDITION_STILL_MET' : truth === 'UNKNOWN' ? 'CONDITION_UNKNOWN' : 'CONDITION_NOT_MET';
-  return { state: { ...state, ...crossed.size ? { epoch: state.epoch + 1, lastTriggeredAt: context.now.toISOString() } : {}, guard: storedGuard(context.version, next, expression, 0, unread ? Math.min(guard.unread + 1, 99) : 0) },
+  return { state: { ...state, ...crossed.size ? { epoch: state.epoch + 1, lastTriggeredAt: context.now.toISOString() } : {}, guard: storedGuard(context.version, next, expression, 0, unread ? Math.min(tried + 1, 99) : 0) },
     report: { asOf: context.now.toISOString(), scan: observed.scan, code: observed.code === null ? null : codeOf(observed.code), targets: views.map(view), untracked: doubled + [...listed].filter(([mark, target]) => !followed.has(mark) && !target.aside).length },
-    crossed: of(crossed), over: of(over), closed: of(closed), cleared: ended.filter(epoch => clear.has(epoch)), ended: ended.filter(epoch => !clear.has(epoch)), replaced,
+    crossed: of(crossed), over: of(over), closed: of(closed), cleared: ended.filter(epoch => clear.has(epoch)), ended: ended.filter(epoch => !clear.has(epoch)), replaced, lapsed: [...again].filter(epoch => !standing.has(epoch)),
     truth, outcome, code: code === null ? null : codeOf(code), nextCheckMinutes: nextMinutes(expression.checkEveryMinutes, near, remaining) };
 }
 /**

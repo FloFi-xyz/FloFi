@@ -109,9 +109,11 @@ export async function built(context: Preparation, draft: Draft, said: Said): Pro
   const { composed, command } = await check(context, draft);
   return viewOf(context, command, draft.steps.map(step => step.words), { ...said, figures: [...said.figures, ...feeOf(context, composed, draft)] });
 }
-/** What a wallet needs of a token, what it has and what is missing. */
-export const shortOf = (token: DraftToken, needed: bigint, held: bigint): readonly PreparedFigure[] =>
-  ([['NEEDED', needed], ['HELD', held], ['MISSING', needed - held]] as const).map(([label, units]) => preparedFigure(label, amountWords(units, token), 'EXACT'));
+/** What a wallet needs of a token, what it has, what of that is not free, and what is missing. */
+export const shortOf = (token: DraftToken, needed: bigint, held: bigint, { KEPT_FOR_FEES = 0n, COMMITTED = 0n }: { readonly KEPT_FOR_FEES?: bigint; readonly COMMITTED?: bigint } = {}): readonly PreparedFigure[] => {
+  const taken = KEPT_FOR_FEES + COMMITTED, free = held > taken ? held - taken : 0n;
+  return ([['NEEDED', needed], ['HELD', held], ['KEPT_FOR_FEES', KEPT_FOR_FEES], ['COMMITTED', COMMITTED], ['MISSING', needed - free]] as const).flatMap(([label, units]) => units > 0n || label === 'HELD' ? [preparedFigure(label, amountWords(units, token), 'EXACT')] : []);
+};
 /** The networks whose swap carries FloFi's fee: Jupiter's, and the router FloFi verified for it (`public-testnet-service.ts`; Robinhood Chain's is not). */
 const FEE_IN_SWAP: ReadonlySet<string> = new Set(['eip155:1', 'eip155:8453', 'eip155:42161', SOLANA_MAINNET_CHAIN]);
 /** FloFi's fee, in basis points, where what runs the step takes it, and 0 where it does not: nothing is added for a fee that nobody takes. */

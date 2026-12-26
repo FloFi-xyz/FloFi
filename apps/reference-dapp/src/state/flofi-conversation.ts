@@ -1115,9 +1115,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   // address: it prepares and creates nothing, and each of its buttons is still the person's to press.
   const [linkedAllocation, setLinkedAllocation] = useState<AllocationAsk | null>(null);
   useEffect(() => {
-    if (!direct) return;
+    if (!direct || typeof window === 'undefined' || !window.location) return;
     const read = () => {
-      const { hash = '', pathname = '', search = '' } = window.location ?? {};
+      const { hash, pathname, search } = window.location;
       if (!hash.startsWith('#allocation=')) return;
       window.history.replaceState(window.history.state, '', pathname + search);
       setLinkedAllocation(readAllocationLink(hash));

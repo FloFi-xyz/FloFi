@@ -4696,6 +4696,10 @@
       "path": "apps/reference-dapp/src/automations/guardian-allocation.pg.test.ts",
       "stage": "postgres"
     },
+    "app.automations.portfolio-shown": {
+      "path": "apps/reference-dapp/src/automations/portfolio-shown.test.ts",
+      "stage": "unit"
+    },
     "app.domain.allocation-chat": {
       "path": "apps/reference-dapp/src/domain/allocation-chat.test.ts",
       "stage": "unit"
@@ -8390,6 +8394,7 @@
       "sources": [
         "apps/reference-dapp/src/automations/allocation.ts",
         "apps/reference-dapp/src/automations/guardian-allocation.ts",
+        "apps/reference-dapp/src/automations/portfolio-shown.ts",
         "apps/reference-dapp/src/domain/allocation-ask.ts",
         "apps/reference-dapp/src/domain/allocation-chat.ts",
         "apps/reference-dapp/src/domain/allocation-link.ts",
@@ -8407,6 +8412,7 @@
         "app.server.copilot-allocation-tool",
         "app.automations.guardian-allocation",
         "app.automations.guardian-allocation.pg",
+        "app.automations.portfolio-shown",
         "app.server.guardian-prepare-allocation",
         "app.automations.notify.pg",
         "app.evaluation.semantic-web",

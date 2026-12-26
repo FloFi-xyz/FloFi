@@ -18,7 +18,7 @@ import { AUTOMATION_FAQ_TOPICS, automationFaq, explainRuleStatusForModel, expres
 import { predicatesOf, publicReport } from '../automations/expression.ts';
 import { GUARDIAN_TYPES, guardianText, guardianTypeText } from '../automations/guardian.ts';
 import { walletOffset } from '../automations/guardian-evaluator.ts';
-import { nextPriceCheck } from '../automations/schedule.ts';
+import { latestSlotAtOrBefore, nextPriceCheck, nextSlotAfter } from '../automations/schedule.ts';
 import type { OverviewView, RuleHistoryView, RuleView } from '../automations/views.ts';
 import { typeLabel } from '../domain/guardian-view.ts';
 import { platformAnswer } from '../domain/intelligence/platform-guide.ts';
@@ -194,8 +194,13 @@ export async function readOwners<T>(owners: readonly McpWalletOwner[], call: (ow
  * When a Guardian was and will be checked, on the ordinary clock of its wallet (`guardian-evaluator.ts`). It looks again sooner while a figure is near its threshold or a time is running, so the
  * real instants would say how close the owner is to it: the last one is moved back to the ordinary check before it, and the next one on to the ordinary check after it.
  */
-export function ordinaryChecks(owner: McpWalletOwner, { guardian, lastEvaluationAt, nextEvaluationAt }: Pick<RuleView, 'guardian' | 'lastEvaluationAt' | 'nextEvaluationAt'>): { readonly last: string | null; readonly next: string | null } {
+export function ordinaryChecks(owner: McpWalletOwner, { guardian, timezone, lastEvaluationAt, nextEvaluationAt }: Pick<RuleView, 'guardian' | 'timezone' | 'lastEvaluationAt' | 'nextEvaluationAt'>): { readonly last: string | null; readonly next: string | null } {
   if (!guardian) return { last: null, next: null };
+  // One on a schedule looks again every hour while something cannot be read: its own days are the ordinary checks, and nothing tells one from the other.
+  if (guardian.schedule) {
+    const schedule = { ...guardian.schedule, timezone }, on = (at: number | undefined) => at === undefined ? null : new Date(at).toISOString();
+    return { last: lastEvaluationAt && on(latestSlotAtOrBefore(schedule, Date.parse(lastEvaluationAt))?.at), next: nextEvaluationAt && on(nextSlotAfter(schedule, Date.parse(nextEvaluationAt) - 1).at) };
+  }
   const every = guardian.expression.checkEveryMinutes, slot = (after: number) => new Date(nextPriceCheck(after, every, walletOffset(owner))).toISOString();
   return { last: lastEvaluationAt && slot(Date.parse(lastEvaluationAt) - every * 60_000), next: nextEvaluationAt && slot(Date.parse(nextEvaluationAt) - 1) };
 }

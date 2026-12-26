@@ -405,16 +405,19 @@ export function createAutomationService(deps: ServiceDeps) {
    * when there is such a rule; an answer that does not come leaves it as it was recorded.
    */
   async function asHeldNow(owner: Owner, rules: readonly RuleRecord[]): Promise<(view: RuleView) => RuleView> {
-    const stopped = rules.flatMap(rule => rule.state === 'PAUSED' && rule.lastOutcome === 'GUARDIAN_WALLET_REVOKED' ? [{ ruleId: rule.ruleId, account: parseGuardian(rule.definition.guardian)?.account ?? null }] : []);
-    const holder = stopped.length ? await accountOfWallet(deps.db, config.tenantId, owner).catch(() => null) : null, back = new Set(stopped.flatMap(({ ruleId, account }) => holder !== null && account === holder ? [ruleId] : []));
+    const stopped = rules.flatMap(rule => { const guardian = rule.state === 'PAUSED' && rule.lastOutcome === 'GUARDIAN_WALLET_REVOKED' ? parseGuardian(rule.definition.guardian) : null; return guardian ? [{ ruleId: rule.ruleId, guardian }] : []; });
+    // Of several wallets, all of them are back or it is still stopped.
+    const back = new Set((await Promise.all(stopped.map(async ({ ruleId, guardian }) => guardian.account !== null && await stillHeld(owner, guardian).then(() => true, () => false) ? [ruleId] : []))).flat());
     return view => view.guardian && back.has(view.ruleId) ? { ...view, guardian: { ...view.guardian, attention: null } } : view;
   }
   /** When a Guardian that is created, edited or resumed looks first: at once, or at the next run of its schedule. */
   const guardianStart = ({ schedule }: Guardian, timezone: string, now: Date): Date => schedule ? new Date(nextSlotAfter({ ...schedule, timezone }, now.getTime()).at) : now;
+  /** The wallets of a portfolio beside the one its rule lives in. */
+  const beside = (owner: Owner, scope: Guardian['scope']): readonly Owner[] => scope.kind === 'PORTFOLIO' ? scope.wallets.filter(wallet => ownerKey(wallet) !== ownerKey(owner)) : [];
   /** A Guardian that belongs to an account the wallet left does nothing any more, whoever asks. */
   const stillHeld = async (owner: Owner, { account, scope }: Guardian): Promise<void> => {
     // A portfolio of several wallets belongs to it whole: all of them are still the account's, or nothing is read or prepared.
-    const others = scope.kind === 'PORTFOLIO' ? scope.wallets.filter(wallet => ownerKey(wallet) !== ownerKey(owner)) : [];
+    const others = beside(owner, scope);
     if (account === null && others.length) refuse('GUARDIAN_WALLET_REVOKED');
     for (const wallet of account === null ? [] : [owner, ...others]) if (await accountOfWallet(deps.db, config.tenantId, wallet) !== account) refuse('GUARDIAN_WALLET_REVOKED');
   };
@@ -429,13 +432,15 @@ export function createAutomationService(deps: ServiceDeps) {
     if (current && sent.id !== current.id) refuse('GUARDIAN_INVALID');
     if (current && type !== current.type) refuse('GUARDIAN_TYPE_FIXED');
     // Saved under the account that holds the wallet now. An edit made without that account keeps the one it had: it never sets a Guardian free of its revocation.
-    const guardian: Guardian = { ...sent, account: await holds(owner, account) ? account : current?.account ?? null };
+    const proven = await holds(owner, account), guardian: Guardian = { ...sent, account: proven ? account : current?.account ?? null };
     if (current && canonical(guardian) === canonical(current) && v.timezone === edited!.timezone) return { guardian, seen: null };
     if (!offered || leaves.some(p => !offered.has(p.metric))) refuse('CONDITION_METRIC_UNAVAILABLE');
     if (scope.kind === 'PORTFOLIO') {
       // The rule lives in one of its wallets, and the others are verifiably the same account's: a request can never bring in somebody else's.
       if (!scope.wallets.some(wallet => ownerKey(wallet) === ownerKey(owner))) refuse('GUARDIAN_SCOPE_INVALID');
-      for (const wallet of scope.wallets) if (ownerKey(wallet) !== ownerKey(owner) && !await holds(wallet, guardian.account)) refuse('GUARDIAN_WALLET_NOT_IN_ACCOUNT');
+      // Other wallets are read, added and dropped only in a session of the account that holds them. The account on record says whose they are, not who is asking.
+      if (current && !proven && [scope, current.scope].some(item => beside(owner, item).length)) refuse('ACCOUNT_SESSION_REQUIRED');
+      for (const wallet of beside(owner, scope)) if (!await holds(wallet, guardian.account)) refuse('GUARDIAN_WALLET_NOT_IN_ACCOUNT');
     } else if ((scope.kind === 'POSITION' ? [scope.network] : [...scope.networks, ...scope.assets.map(networkOf)]).some(network => (network === 'solana') !== solana)) refuse('CONDITION_WALLET_NETWORK_MISMATCH');
     if (leaves.some(p => p.metric === 'HEALTH_FACTOR') && !reachable(['Aave V3'], sent, solana).length) refuse('POSITION_RISK_NOT_STATED');
     // Claims are read from Aave alone, and what a position lost only from one that FloFi opened: anywhere else the figure would be unknown for ever.
@@ -708,11 +713,13 @@ export function createAutomationService(deps: ServiceDeps) {
       const { now, v, bitcoinSource, binding, nextEvaluationAt, schedule, first, seen } = await prepareRule(owner, input, account, 'EDIT', edited, current.binding?.workflowHash ?? null);
       if (v.kind !== current.kind || v.expiresAt?.getTime() !== current.expiresAt?.getTime() ||
           canonical(binding?.source) !== canonical(current.binding?.source)) refuse('AUTOMATION_REPLACE_UNSUPPORTED');
+      // On a schedule that did not change, a run that is due or being tried again stays where it is.
+      const was = edited?.guardian.schedule, own = v.definition.guardian?.schedule, due = was && own && sameSchedule(was, own) && current.timezone === v.timezone && current.state === 'ACTIVE' ? current.nextEvaluationAt : null;
       const definition = bitcoinSource ? { ...v.definition, bitcoinSource, bitcoinAccount: account! } : v.definition;
       const differs = canonical(definition) !== canonical(current.definition) || current.timezone !== v.timezone ||
         canonical(binding) !== canonical(current.binding), changed = differs && !(edited && definition.guardian && questionOf(definition.guardian, v.timezone) === questionOf(edited.guardian, edited.timezone));
       return ruleView(await store.editRule({ ruleId, owner, name: v.name, kind: v.kind, definition, binding, timezone: v.timezone, expiresAt: v.expiresAt,
-        ...schedule ? await continued(owner, current, schedule, now, v.expiresAt) : { nextEvaluationAt, scheduleCursor: null } }, version, telegramEnabled, changed, now, differs), 0, first, seen);
+        ...schedule ? await continued(owner, current, schedule, now, v.expiresAt) : { nextEvaluationAt: due ?? nextEvaluationAt, scheduleCursor: null } }, version, telegramEnabled, changed, now, differs), 0, first, seen);
     },
     async overview(owner: Owner, account: string | null = null): Promise<OverviewView> {
       const now = deps.now(), held = holding(owner), telegram = deps.telegramAvailable, unnamed = !(account !== null && ACCOUNT_ID.test(account));
@@ -964,7 +971,7 @@ export function createAutomationService(deps: ServiceDeps) {
      * target; or for one position the owner names, by a recipe they name, without a condition. A draft: nothing is created, approved or sent, and an alert stays open, so opening it
      * again computes it again. The target comes from what this wallet's own scan finds: a request can only choose among that.
      */
-    async guardianPrepare(owner: Owner, request: GuardianPrepareRequest): Promise<PreparedWorkflowView> {
+    async guardianPrepare(owner: Owner, request: GuardianPrepareRequest, account: string | null = null): Promise<PreparedWorkflowView> {
       const now = deps.now(), prepare = deps.prepareGuardian ?? refuse('GUARDIAN_PREPARE_UNAVAILABLE');
       const allowed = async () => { if (!await deps.allow(`${priceCheckBucket(config.keys, owner)}:prepare`, PREPARATIONS_PER_HOUR, 3_600, now)) refuse('AUTOMATION_PRICE_CHECK_LIMITED'); };
       // A token picked for it is one of this same position: it never turns the alert about one deposit into a workflow about another.
@@ -997,6 +1004,8 @@ export function createAutomationService(deps: ServiceDeps) {
       const guardian = parseGuardian(rule.definition.guardian) ?? refuse('CONDITION_UNSUPPORTED');
       // First of all, also of one that is paused: a wallet that left says so, and one that is back only has to be resumed.
       await stillHeld(owner, guardian);
+      // What it prepares can be of another of its wallets, with that one's balances: for the account that holds them all.
+      if (beside(owner, guardian.scope).length && account !== guardian.account) refuse('ACCOUNT_SESSION_REQUIRED');
       if (rule.state !== 'ACTIVE') refuse(`AUTOMATION_${rule.state}`);
       if (rule.expiresAt && rule.expiresAt <= now) refuse('AUTOMATION_EXPIRED');
       const recipe = guardian.recipe ?? refuse('GUARDIAN_HAS_NO_RECIPE');

@@ -56,6 +56,18 @@ describe('what the wallets hold against it', () => {
     expect(found).toMatchObject({ totalCents: 60_000n, gaps: ['BALANCE_WITHOUT_PRICE', 'NETWORK_NOT_READ'] }); expect(found.apart.frozen).toBe(40_000n);
     expect(measured([])).toMatchObject({ totalCents: 0n, drift: null, farthest: null }); expect(planRebalance(measured([])).places).toEqual([]);
   });
+  it('leaves apart a token nobody prices, which anyone can send, and misses one of the catalog or of the target', () => {
+    const sent = fixtureRow({ symbol: 'GIFT', address: `0x${'e'.repeat(40)}`, units: '1', catalog: false, discovery: 'INDEXER', unpriced: 'NO_PRICE' }), found = measured([usdc('1000000000'), sent]);
+    expect(found).toMatchObject({ gaps: [], unread: { networks: [], symbols: [] }, apart: { unpriced: 1 } }); expect(measured([usdc('1000000000'), { ...sent, catalog: true }])).toMatchObject({ gaps: ['BALANCE_WITHOUT_PRICE'], unread: { symbols: ['GIFT'] } });
+    expect(measured([usdc('1000000000'), sent], [{ coin: 'BTC', bps: 5_000 }, { token: { network: 'base', mint: `0x${'e'.repeat(40)}`, decimals: 6, symbol: 'GIFT' }, bps: 5_000 }]).gaps).toEqual(['BALANCE_WITHOUT_PRICE']);
+  });
+  it('names the networks that did not answer; what the search for other tokens missed is of no matter among known coins alone', () => {
+    const networks = base.networks.map(item => item.network === 'ethereum' ? { ...item, discovery: 'PARTIAL' as const } : item), rows = [usdc('1000000000')];
+    expect(measured(rows, MIX, { networks })).toMatchObject({ gaps: ['TOKENS_NOT_READ'], unread: { networks: ['ethereum'] } }); expect(measureAllocation([holding(rows, { networks })], MIX, { only: true }).gaps).toEqual([]);
+  });
+  it('is as old as its balances, whatever the age of the price of a coin whose feed moves once a day', () => {
+    const old = usdc('1000000000', { price: { usd: '1', source: 'CHAINLINK', observedAt: '2026-12-20T01:00:00.000Z' } }), found = measured([old]); expect(found.observedAt).toBe('2026-12-20T01:00:00.000Z'); expect(found.readAt).toBe('2026-12-20T12:00:00.000Z');
+  });
   it('splits the total to whole cents that add up to it, whatever the weights', () => {
     const thirds: TargetAllocation = [{ coin: 'BTC', bps: 3_333 }, { coin: 'ETH', bps: 3_333 }, { coin: 'SOL', bps: 3_334 }], found = measured([usdc('100010000')], thirds), cents = targetCents(found);
     expect(cents.reduce((sum, item) => sum + item, 0n)).toBe(found.totalCents); expect(cents).toEqual([3_333n, 3_333n, 3_335n, 0n]);
@@ -105,5 +117,26 @@ describe('the plan that rebalances it', () => {
       // No asset is taken past its target in either direction.
       for (const { line, targetCents: wanted, afterCents } of plan.lines) expect(line.cents >= wanted ? afterCents >= wanted : afterCents <= wanted).toBe(true);
     }
+  });
+});
+
+describe('what a rebalance does not swap', () => {
+  const SOL_ONLY: TargetAllocation = [{ coin: 'SOL', bps: 10_000 }], solana = (symbol: string, address: string, units: string, usd: string, group?: string) => fixtureRow({ wallet: 1, network: 'solana', symbol, address, units, usd, ...group ? { group } : {} });
+  it('a token no prepared workflow can name stays, and the others are swapped without it', () => {
+    // One of them in the list would refuse the whole workflow: a token of Solana's verified list, and SOL wrapped in its own account.
+    const jup = solana('JUP', 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN', '50000000', '1'), wrapped = fixtureRow({ wallet: 1, network: 'solana', symbol: 'WSOL', address: 'So11111111111111111111111111111111111111112', decimals: 9, units: '1000000000', usd: '200', group: 'SOL' });
+    expect(swaps([solUsdc('1000000000'), jup], SOL_ONLY)).toEqual(['solana: 1000000000 USDC > SOL 100000']); expect(planRebalance(measured([solUsdc('1000000000'), jup], SOL_ONLY))).toMatchObject({ unresolvedCents: 5_000n, reasons: ['NO_SWAP'] });
+    expect(planRebalance(measured([wrapped], [{ coin: 'USDC', bps: 10_000 }]))).toMatchObject({ places: [], reasons: ['NO_SWAP'] });
+    const stock = fixtureRow({ network: 'robinhood', symbol: 'PLTR', address: `0x${'7'.repeat(40)}`, decimals: 18, units: '1000000000000000000', usd: '100' }); expect(planRebalance(measured([stock], [{ coin: 'ETH', bps: 10_000 }]))).toMatchObject({ places: [], reasons: ['NO_SWAP'] });
+  });
+  it('an asset that no swap can buy is not said to be on another network', () => {
+    const target: TargetAllocation = [{ token: { network: 'solana', mint: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN', decimals: 6, symbol: 'JUP' }, bps: 10_000 }];
+    expect(planRebalance(measured([solUsdc('1000000000')], target))).toMatchObject({ places: [], unresolvedCents: 100_000n, reasons: ['NO_SWAP'] });
+  });
+  it('always says why something is left, also when it is many small ones or more swaps than one workflow holds', () => {
+    const small = [1, 2, 3].map(i => fixtureRow({ symbol: `T${i}`, address: `0x${String(i).repeat(40)}`, units: '900000', usd: '1', catalog: false, discovery: 'INDEXER' }));
+    expect(planRebalance(measured([eth('25000000000000000'), ...small], [{ coin: 'ETH', bps: 10_000 }]))).toMatchObject({ places: [], unresolvedCents: 270n, balanced: false, reasons: ['TOO_SMALL'] });
+    const many = Array.from({ length: REBALANCE_STEPS_MAX + 1 }, (_, i) => fixtureRow({ symbol: `T${i}`, address: `0x${(i + 1).toString(16).repeat(40)}`, units: '100000000', usd: '1' }));
+    expect(planRebalance(measured([...many, solUsdc('1000000000')], [{ coin: 'ETH', bps: 10_000 }])).reasons).toEqual(['OTHER_NETWORK', 'TOO_MANY']); expect(planRebalance(measured(many, [{ coin: 'ETH', bps: 10_000 }])).reasons).toEqual(['TOO_MANY']);
   });
 });

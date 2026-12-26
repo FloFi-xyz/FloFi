@@ -7,15 +7,21 @@
  *   swaps         an asset above its target pays for one below it only in the same wallet and on the same network. FloFi crosses no network for a rebalance and never puts another network, wallet or asset in the
  *                 place of one: what no such swap can do is `unresolved`, with why
  *   the most      which surplus pays for which shortfall is a maximum flow, so nothing is left undone that some choice of swaps would have done. Ties fall in one fixed order: the same portfolio gives the same plan
+ *   named         only what a prepared workflow can name (`guardian-prepare.ts`). On Solana the tokens of FloFi's registry, and never SOL that sits wrapped in its own account; on Robinhood Chain no Stock Token is sold, because
+ *                 its balance is counted in shares of its own. One token no swap can name would refuse the whole workflow
  *   spendable     never the native coin kept for network fees (`native-reserve.ts`), nor a frozen part. The server takes away what open workflows need, and reads every balance again, before it builds anything
  *   figures       at the prices of the snapshot, before fees, the network cost and the price difference. The executable price is the quote of Simulate
  *
  * One wallet on one network is one workflow (`places`): each is simulated, reviewed and signed by itself. Nothing here quotes, prepares, signs or sends.
  */
+import { ROBINHOOD_BASE_ASSETS, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import { formsOf, type AssetForm } from '../automations/allocation.ts';
 import { compareDecimals, percentOf, subtractDecimals, formatScaled } from '../automations/decimal.ts';
 import { MARKET_NETWORKS } from '../automations/trigger.ts';
+import { officialCatalogLoaded, resolveNetworkAsset } from './asset-catalogs.ts';
 import { nativeReserveOf } from './native-reserve.ts';
+import { networkIdentity } from './network-registry.ts';
+import { peggedAsset } from './pegged-assets.ts';
 import { centsText, valueCents } from './portfolio-intelligence.ts';
 import { targetCents, type AllocationHolding, type AllocationLine, type AllocationWallet, type MeasuredAllocation } from './portfolio-allocation.ts';
 
@@ -26,7 +32,7 @@ export const REBALANCE_STEPS_MAX = 8;
 export type RebalanceSwap = { readonly from: AssetForm; readonly to: AssetForm; /** Base units of `from`. */ readonly units: bigint; readonly cents: bigint; /** The assets of the comparison, by their place in it. */ readonly sells: number; readonly buys: number };
 export type RebalancePlace = { readonly wallet: AllocationWallet; readonly network: string; readonly swaps: readonly RebalanceSwap[]; readonly cents: bigint };
 /**
- * Why part of an adjustment is left. OTHER_NETWORK: the surplus is where the asset to buy does not exist, and only a bridge would reach it. NO_SWAP: FloFi swaps nothing there, as native bitcoin, or does not know the token.
+ * Why part of an adjustment is left. OTHER_NETWORK: the surplus is where the asset to buy does not exist, and only a bridge would reach it. NO_SWAP: FloFi swaps nothing there, as native bitcoin, or cannot name the token.
  * KEPT_FOR_FEES: the native coin its network needs. TOO_SMALL: worth less than a swap. TOO_MANY: more swaps than one workflow holds; preparing again after it gives the rest.
  */
 export const UNRESOLVED_REASONS = ['OTHER_NETWORK', 'NO_SWAP', 'KEPT_FOR_FEES', 'TOO_SMALL', 'TOO_MANY'] as const;
@@ -36,13 +42,25 @@ export type RebalancePlan = { readonly lines: readonly RebalanceLine[]; readonly
   readonly reasons: readonly UnresolvedReason[]; /** The farthest any asset stays from its target, in percentage points. */ readonly driftAfter: string | null; /** Every asset is at its target already, within the dust. */ readonly balanced: boolean };
 
 const swapsOn: ReadonlySet<string> = new Set(MARKET_NETWORKS);
+const SOLANA_NAMED: ReadonlySet<string> = new Set(Object.values(SOLANA_MAINNET_TOKENS).flatMap(({ mint }) => mint === SOLANA_MAINNET_TOKENS.SOL.mint ? [] : [mint]));
+const ROBINHOOD_BASE: ReadonlySet<string> = new Set(ROBINHOOD_BASE_ASSETS.assets.flatMap(({ address }) => address ? [address.toLowerCase()] : []));
+/** Whether a prepared swap can sell a balance the catalog holds. */
+const sold = ({ network, asset: { address }, catalog }: AllocationHolding): boolean => swapsOn.has(network) && catalog && (address === null || network !== 'solana' && network !== 'robinhood' || (network === 'solana' ? SOLANA_NAMED : ROBINHOOD_BASE).has(address));
+/** Whether one can buy an asset there. A list of tokens this process has not loaded refuses nothing: the server reads it before it builds. */
+function bought({ network, address }: AssetForm): boolean {
+  if (!swapsOn.has(network)) return false;
+  if (address === null) return true;
+  if (network === 'solana') return SOLANA_NAMED.has(address);
+  const { chain } = networkIdentity(network)!;
+  return peggedAsset(network, address) !== null || !officialCatalogLoaded(chain) || resolveNetworkAsset(chain, { address }) !== null;
+}
 const min = (a: bigint, b: bigint): bigint => a < b ? a : b;
 const walletId = ({ namespace, address }: AllocationWallet): string => `${namespace}:${address}`;
 type Source = { readonly holding: AllocationHolding; readonly line: number; readonly units: bigint; readonly cents: bigint; readonly blocked: UnresolvedReason | null };
 /** What of a balance a swap can sell, and why none of it when none. */
 function sourceOf(holding: AllocationHolding, line: number): readonly Source[] {
   const none = (reason: UnresolvedReason, cents: bigint): Source => ({ holding, line, units: 0n, cents, blocked: reason });
-  if (!swapsOn.has(holding.network) || !holding.catalog) return [none('NO_SWAP', holding.cents)];
+  if (!sold(holding)) return [none('NO_SWAP', holding.cents)];
   const reserve = holding.asset.address === null ? nativeReserveOf(holding.network) : 0n;
   if (reserve === null) return [none('KEPT_FOR_FEES', holding.cents)];
   const units = holding.units > reserve ? holding.units - reserve : 0n, cents = valueCents(units.toString(), holding.asset.decimals, holding.priceUsd) ?? 0n;
@@ -50,7 +68,7 @@ function sourceOf(holding: AllocationHolding, line: number): readonly Source[] {
 }
 /** What a purchase of an asset buys in one wallet on one network: the form it holds most of there already, else the first FloFi verified. Null: the asset is not on that network. */
 function boughtIn({ target, holdings }: AllocationLine, wallet: AllocationWallet, network: string): AssetForm | null {
-  const forms = target ? formsOf(target).filter(item => item.network === network) : [];
+  const forms = target ? formsOf(target).filter(item => item.network === network && bought(item)) : [];
   const held = holdings.filter(item => item.network === network && walletId(item.wallet) === walletId(wallet) && item.catalog).toSorted((a, b) => a.cents === b.cents ? 0 : a.cents > b.cents ? -1 : 1);
   return forms.find(item => held[0] && item.key === held[0].asset.key) ?? forms[0] ?? null;
 }
@@ -99,23 +117,28 @@ export function planRebalance(measured: MeasuredAllocation): RebalancePlan {
       places.set(id, place);
     }
   });
-  const made = [...places.values()].map(({ wallet, network, swaps }): RebalancePlace => {
+  const dropped = lines.map(() => 0n), made = [...places.values()].map(({ wallet, network, swaps }): RebalancePlace => {
     const kept = swaps.toSorted((a, b) => a.cents === b.cents ? 0 : a.cents > b.cents ? -1 : 1).slice(0, REBALANCE_STEPS_MAX);
-    if (kept.length < swaps.length) reasons.add('TOO_MANY');
+    for (const swap of swaps) if (!kept.includes(swap)) { reasons.add('TOO_MANY'); dropped[swap.sells]! += swap.cents; }
     return { wallet, network, swaps: kept, cents: kept.reduce((sum, swap) => sum + swap.cents, 0n) };
   }).toSorted((a, b) => a.cents === b.cents ? a.network < b.network ? -1 : 1 : a.cents > b.cents ? -1 : 1);
   const after = lines.map(({ cents }) => cents);
   for (const { swaps } of made) for (const swap of swaps) { after[swap.sells]! -= swap.cents; after[swap.buys]! += swap.cents; }
   const unresolved = lines.reduce((sum, _, i) => { const missing = wanted[i]! - after[i]!; return missing > 0n ? sum + missing : sum; }, 0n);
   if (unresolved >= REBALANCE_DUST_CENTS) {
+    // What stays below its target and no swap can name anywhere is not "on another network".
+    const below = lines.filter((_, i) => wanted[i]! > after[i]!), nameless = below.filter(({ target }) => target?.token && !formsOf(target).some(bought));
+    if (nameless.length) reasons.add('NO_SWAP');
     // Of each asset that stays above its target: what of it no swap could take, and why.
     lines.forEach((_, i) => {
       const stays = after[i]! - wanted[i]!;
       if (stays < REBALANCE_DUST_CENTS || !(over[i]! > 0n)) return;
       const own = all.filter(source => source.line === i), free = own.filter(source => source.blocked === null).reduce((sum, source) => sum + source.cents, 0n), gone = lines[i]!.cents - after[i]!;
-      if (free - gone >= REBALANCE_DUST_CENTS && !reasons.has('TOO_MANY')) reasons.add('OTHER_NETWORK');
+      if (free - gone - dropped[i]! >= REBALANCE_DUST_CENTS && nameless.length < below.length) reasons.add('OTHER_NETWORK');
       for (const { blocked, cents } of own) if (blocked && cents >= REBALANCE_DUST_CENTS && free - gone < stays) reasons.add(blocked);
     });
+    // Several assets, each a little above its target.
+    if (!reasons.size) reasons.add('TOO_SMALL');
   }
   const shares = after.map(cents => totalCents > 0n ? percentOf(centsText(cents), centsText(totalCents))! : '0'), drifts = lines.map(({ targetBps }, i) => subtractDecimals(shares[i]!, formatScaled(BigInt(targetBps), 2))!.replace(/^-/, ''));
   return { lines: lines.map((line, i) => ({ line, targetCents: wanted[i]!, excessCents: excess[i]!, afterCents: after[i]!, afterShare: shares[i]! })), places: made, movedCents: made.reduce((sum, place) => sum + place.cents, 0n), unresolvedCents: unresolved,

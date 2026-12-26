@@ -9,8 +9,9 @@ import type { TargetAllocation } from '../automations/allocation';
 import { allocationAskOf, type AllocationAsk } from './allocation-ask';
 import { allocationAnswer, type AllocationGiven } from './allocation-chat';
 import { allocationLinkPath, isAllocationLink, readAllocationLink } from './allocation-link';
-import { guardianCardOf, guardianFields, ontoSaved, withGuardianField, withWallets, withWeights, type GuardianDraftCard, type PortfolioScope } from './guardian-card';
+import { checkedSettings, guardianCardOf, guardianFields, ontoSaved, withGuardianField, withWallets, withWeights, type GuardianDraftCard, type PortfolioScope } from './guardian-card';
 import { guardianChanges } from './guardian-link';
+import { guardianEditedBy, guardianLacks, readGuardianCall } from './guardian-spec';
 import type { PortfolioReport } from './portfolio-chat';
 import type { SnapshotInput, SnapshotRowInput } from './portfolio-snapshot';
 
@@ -33,6 +34,18 @@ describe('the answer', () => {
     for (const { then } of card.items) { if (then.op !== 'PREPARE' || then.request.from !== 'ALLOCATION') throw new Error(then.op); const { network, swaps } = then.request; for (const { sell, buy, units } of swaps) { expect(sell.startsWith(`${network}:`) && buy.startsWith(`${network}:`)).toBe(true); expect(BigInt(units)).toBeGreaterThan(0n); } }
     expect(allocationAnswer(ask('PREPARE'), given([fixtureRow({ wallet: 3, network: 'bitcoin', symbol: 'BTC', decimals: 8, units: '100000000', usd: '100000', group: 'BTC' })], {}, { wallets: [...base.wallets, { namespace: 'bip122', address: 'bc1qfixture', verified: true, origin: 'CONNECTED' }] })).cards).toEqual([]);
   });
+  it('plans nothing beside a network it did not read, and says which one', () => {
+    const networks = base.networks.map(item => item.network === 'ethereum' ? { ...item, status: 'UNAVAILABLE' as const, discovery: 'UNAVAILABLE' as const } : item);
+    for (const place of ['WEB', 'TELEGRAM'] as const) for (const op of ['COMPARE', 'PREPARE'] as const) {
+      const { text, cards, link, recall } = allocationAnswer(ask(op), given([usdc('1000000000')], { place }, { networks })); expect([cards, link]).toEqual([[], null]);
+      for (const part of ['partial', 'No reading now: Ethereum', 'The adjustments need the whole portfolio.']) expect(text).toContain(part); expect(text).not.toMatch(/into ETH|Prepare the adjustments/); expect(recall).toContain('could not read'); expect(recall).not.toMatch(/Ethereum|\$/);
+    }
+    expect(allocationAnswer(ask('COMPARE'), given([usdc('1000000000'), fixtureRow({ symbol: 'GIFT', address: `0x${'e'.repeat(40)}`, units: '1', catalog: false, discovery: 'INDEXER', unpriced: 'NO_PRICE' })])).text).toContain('Not counted: 1 token without a price');
+  });
+  it('sends when the balances were read, not the age of a price: the button of a card just drawn is no old plan', () => {
+    const [card] = allocationAnswer(ask('PREPARE'), given([usdc('10000000000', { price: { usd: '1', source: 'CHAINLINK', observedAt: '2026-12-20T01:00:00.000Z' } })])).cards; if (card?.kind !== 'PICK') throw new Error('no card');
+    expect(card.items.map(({ then }) => then.op === 'PREPARE' && then.request.from === 'ALLOCATION' && then.request.observedAt)).toEqual(['2026-12-20T12:00:00.000Z']);
+  });
   it('does not repeat a comparison that is on screen already, and says it whole for an allocation nobody saw', () => {
     const seen = allocationAnswer(ask('COMPARE'), given()).memory; expect(allocationAnswer(ask('PREPARE'), given(undefined, { memory: seen })).text).not.toContain('| Asset |'); expect(allocationAnswer(ask('PREPARE'), given()).text).toContain('| Asset |');
     expect(allocationAnswer(ask('PREPARE', { target: [{ coin: 'ETH', bps: 10_000 }] }), given(undefined, { memory: seen })).text).toContain('| Asset |');
@@ -40,6 +53,7 @@ describe('the answer', () => {
   it('says nothing about empty wallets but that they are, in both languages', () => { for (const language of ['EN', 'PT'] as const) { const { text, cards } = allocationAnswer(ask('PREPARE'), given([], { language })); expect(cards).toEqual([]); expect(text).not.toMatch(/undefined|NaN|\{\d\}|\|/); } });
   it('a chat without wallets gets a link to the same answer, which holds the target and nothing of what they have', () => {
     for (const op of ['PREPARE', 'MONITOR'] as const) { const { cards, link } = allocationAnswer(ask(op), given(undefined, { place: 'TELEGRAM' })); expect(cards).toEqual([]); expect(readAllocationLink(link!.path.slice('/app'.length))).toEqual(ask(op)); expect(atob(link!.path.split('=')[1]!.replace(/-/g, '+').replace(/_/g, '/'))).not.toMatch(/14000|0x|units/); }
+    expect(allocationAnswer(ask('MONITOR'), given(undefined, { place: 'TELEGRAM' })).text).toContain('Every month on day 20 at 09:00 (America/Sao_Paulo), you are told if an asset is more than 5 points away.');
     expect(allocationAnswer(ask('COMPARE'), given(undefined, { place: 'TELEGRAM' })).link).toBeNull(); expect(allocationAnswer(ask('PREPARE'), given([], { place: 'TELEGRAM' })).link).toBeNull();
   });
 });
@@ -47,7 +61,7 @@ describe('the answer', () => {
 describe('the card that watches it', () => {
   it('starts on the day it is asked, watches every wallet that can be watched, and marks what nobody said', () => {
     const card = draft(allocationAnswer(ask('MONITOR'), given())), { settings } = card; expect(settings).toMatchObject({ type: 'ALLOCATION', mode: 'PREPARE', recovery: false, telegram: true, timezone: 'America/Sao_Paulo', recipe: { kind: 'ALLOCATE' }, schedule: { frequency: 'MONTHLY', time: '09:00', monthDays: [20] }, scope: { kind: 'PORTFOLIO', target: MIX, only: false } });
-    expect((settings.scope as PortfolioScope).wallets).toHaveLength(base.wallets.length); expect(card.starts).toEqual(['day', 'slippage']); expect(guardianCardOf(JSON.parse(JSON.stringify({ proposalId: 'a'.repeat(26), key: 'k', card })))).toMatchObject({ card: { kind: 'DRAFT', settings } });
+    expect((settings.scope as PortfolioScope).wallets).toHaveLength(base.wallets.length); expect(card.starts).toEqual(['day', 'slippage']); expect(draft(allocationAnswer(ask('MONITOR', { monitor: { drift: '5', guessed: true, frequency: 'MONTHLY' } }), given())).starts).toEqual(['is:c1', 'day', 'slippage']); expect(guardianCardOf(JSON.parse(JSON.stringify({ proposalId: 'a'.repeat(26), key: 'k', card })))).toMatchObject({ card: { kind: 'DRAFT', settings } });
     const said = draft(allocationAnswer(ask('MONITOR', { only: true, monitor: { drift: '2.5', frequency: 'WEEKLY', weekday: 1, time: '18:30', notifyOnly: true, telegram: false } }), given())); expect(said.settings).toMatchObject({ mode: 'NOTIFY', recipe: null, telegram: false, schedule: { frequency: 'WEEKLY', weekday: 1, time: '18:30' }, scope: { only: true } }); expect(said.starts).toEqual([]);
     expect(guardianFields(settings, 'PT').map(field => [field.id, field.value])).toEqual([['is:c1', '5'], ['day', '20'], ['slippage', '0,5']].map(([id, value]) => id === 'slippage' ? [id, guardianFields(settings, 'PT').at(-1)!.value] : [id, value]));
   });
@@ -78,6 +92,19 @@ describe('the link', () => {
     for (const hash of ['', '#allocation=', '#allocation=%%%', `${path.slice(4)}=`, of({ v: 2, ask: ask('PREPARE') }), of({ v: 1, ask: { ...ask('PREPARE'), wallet: OTHER } }), of({ v: 1, ask: { ...ask('PREPARE'), target: [{ coin: 'BTC', bps: 1 }] } }), of({ v: 1, ask: { op: 'EXECUTE', target: MIX } })]) expect(readAllocationLink(hash), hash).toBeNull();
     for (const url of ['/app', 'https://evil.example/app#allocation=x', '/app/agents#allocation=x', `//evil.example${path}`]) expect(isAllocationLink(url)).toBe(false);
   });
-  it('an ask is closed for whoever sends it to the page', () => { expect(allocationAskOf(ask('MONITOR'))).toEqual(ask('MONITOR')); for (const wrong of [null, [], { op: 'COMPARE' }, { ...ask('COMPARE'), monitor: { drift: '5', frequency: 'MONTHLY' } }, { ...ask('MONITOR'), monitor: { drift: '5', frequency: 'HOURLY' } }, { ...ask('MONITOR'), monitor: { drift: '1e3', frequency: 'MONTHLY' } }, { ...ask('COMPARE'), only: 'yes' }]) expect(allocationAskOf(wrong), JSON.stringify(wrong)).toBeNull(); });
+  it('an ask is closed for whoever sends it to the page', () => { const guessed = ask('MONITOR', { monitor: { drift: '5', guessed: true, frequency: 'MONTHLY' } }); expect(allocationAskOf(guessed)).toEqual(guessed); expect(allocationAskOf({ ...guessed, monitor: { ...guessed.monitor, guessed: 'yes' } })).toBeNull();
+    expect(allocationAskOf(ask('MONITOR'))).toEqual(ask('MONITOR')); for (const wrong of [null, [], { op: 'COMPARE' }, { ...ask('COMPARE'), monitor: { drift: '5', frequency: 'MONTHLY' } }, { ...ask('MONITOR'), monitor: { drift: '5', frequency: 'HOURLY' } }, { ...ask('MONITOR'), monitor: { drift: '1e3', frequency: 'MONTHLY' } }, { ...ask('COMPARE'), only: 'yes' }]) expect(allocationAskOf(wrong), JSON.stringify(wrong)).toBeNull(); });
 });
 const OTHER = `0x${'8'.repeat(40)}`;
+describe('the same Guardian named in words, by the tool every Guardian has', () => {
+  const settings = () => draft(allocationAnswer(ask('MONITOR'), given())).settings, edited = (set: Parameters<typeof guardianEditedBy>[1]) => guardianEditedBy(settings(), set), whole = (set: Parameters<typeof guardianEditedBy>[1]) => { const next = edited(set); return next.ok ? checkedSettings({ ...settings(), ...next.value }) : null; };
+  it('takes a new difference and keeps its target and its day; what it has no use for is never saved as something else', () => {
+    expect(readGuardianCall({ op: 'PAUSE', which: { ref: 'MATCHING' }, where: { types: ['ALLOCATION'] } })).toMatchObject({ ok: true }); expect(readGuardianCall({ op: 'CREATE', guardians: [{ type: 'ALLOCATION' }] })).toMatchObject({ ok: false });
+    const value = settings(); expect(whole({ threshold: { value: '3', unit: 'POINTS' } })).toMatchObject({ scope: value.scope, schedule: value.schedule, expression: { root: { metric: 'ALLOCATION_DRIFT', value: '3' } } }); expect(whole({ mode: 'NOTIFY' })).toMatchObject({ mode: 'NOTIFY', recipe: null, schedule: value.schedule });
+    for (const set of [{ sustainedMinutes: 60 }, { during: { weekdays: [1] } }, { conditions: [{ metric: 'LTV', comparison: 'GT', threshold: '70' }] }] as never[]) expect(whole(set), JSON.stringify(set)).toBeNull();
+  });
+  it('says that it looks on its own days when it is asked for an interval', () => {
+    const asked = edited({ checkEveryMinutes: 60 } as never); if (asked.ok) throw new Error('taken'); expect(asked.missing[0]).toMatchObject({ code: 'TIME', metric: 'ALLOCATION_DRIFT' });
+    expect(guardianLacks(asked.missing[0]!, { checkEveryMinutes: 60 }, 'EN')).toContain('on the days of its schedule');
+  });
+});

@@ -21,6 +21,7 @@ import type { PreparationRefused, PrepareGuardian } from './service.ts';
 import type { Owner } from './store.ts';
 import type { PreparedWorkflowView } from './views.ts';
 
+const OWNER_C: Owner = { namespace: 'eip155', address: '0x' + 'c3'.repeat(20) };
 const ACCOUNT = `acct_${'1'.repeat(32)}`, OTHER = `acct_${'2'.repeat(32)}`, silent = createLogger({ service: 'test', sink: () => undefined }), USDC = 'base:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', MARK = targetMark('portfolio');
 let t: TestDatabase;
 beforeAll(async () => {
@@ -65,13 +66,18 @@ describe('whose wallets a portfolio is of', () => {
     await leave(OWNER_B); await hold(OWNER_B);
     const sent = input({ scope: scope(A, B) }), { ruleId } = await service.create(OWNER_A, sent, undefined, ACCOUNT); expect((await service.overview(OWNER_B)).rules).toEqual([]); expect((await service.overview(OWNER_A)).rules.map(rule => rule.ruleId)).toEqual([ruleId]);
     // An edit brings in no wallet a creation could not.
+    // Whoever proved this wallet alone changes nothing of the others, and is not told which address is of the account: the account on record is no proof of who asks.
+    const more = { ...sent, guardian: { ...sent.guardian, scope: scope(A, own(OWNER_C)) } }, calls = guardians.calls.length; for (const [value, account] of [[more, null], [more, OTHER], [{ ...sent, guardian: { ...sent.guardian, scope: scope(A) } }, null]] as const) expect(await refusal(service.edit(OWNER_A, ruleId, 1, value, true, account))).toBe('ACCOUNT_SESSION_REQUIRED');
+    expect(guardians.calls).toHaveLength(calls);
     await leave(OWNER_B); expect(await refusal(service.edit(OWNER_A, ruleId, 1, { ...sent, guardian: { ...sent.guardian, mode: 'NOTIFY', recipe: null } }, true, ACCOUNT))).toBe('GUARDIAN_WALLET_NOT_IN_ACCOUNT');
   });
   it('one that left the account ends it at the next check, whole: a share of what is left would be another number', async () => {
     const { service, guardians, check, row, alerts } = start(); guardians.see(found('2')); await hold(OWNER_A); await hold(OWNER_B);
     const { ruleId } = await service.create(OWNER_A, input({ scope: scope(A, B) }), undefined, ACCOUNT); await leave(OWNER_B); guardians.calls.length = 0;
     await check(ruleId, found('30')); expect(guardians.calls).toEqual([]); expect(await row(ruleId)).toMatchObject({ state: 'PAUSED', outcome: 'GUARDIAN_WALLET_REVOKED' }); expect(await alerts(ruleId)).toEqual([]);
-    expect(await refusal(service.guardianPrepare(OWNER_A, { from: 'RULE', ruleId, target: MARK }))).not.toBe('NO_REFUSAL');
+    expect(await refusal(service.guardianPrepare(OWNER_A, { from: 'RULE', ruleId, target: MARK }, ACCOUNT))).toBe('GUARDIAN_WALLET_REVOKED');
+    // Its own wallet never left: it still says why it stopped, until every one is back.
+    const attention = async () => (await service.overview(OWNER_A, ACCOUNT)).rules[0]!.guardian!.attention; expect(await attention()).toBe('REVOKED'); await hold(OWNER_B); expect(await attention()).toBeNull();
   });
 });
 
@@ -91,6 +97,18 @@ describe('when it looks', () => {
     expect((await check(ruleId, found('9'))).at.toISOString()).toBe('2026-12-01T12:00:00.000Z'); expect(await alerts(ruleId)).toEqual(['PENDING_OWNER']);
     // A day of tries and no more: then it waits for its next run.
     let last = await check(ruleId, unavailable()); for (let i = 1; i < 12; i++) last = await check(ruleId); expect(last.at.toISOString()).toBe('2026-12-02T00:00:00.000Z'); expect((await check(ruleId)).at.toISOString()).toBe('2027-01-01T12:00:00.000Z');
+    // The next run has tries of its own.
+    expect((await check(ruleId)).at.toISOString()).toBe('2027-01-01T13:00:00.000Z');
+  });
+  it('a change that leaves the schedule alone takes nothing from a run that is being tried again', async () => {
+    const { service, guardians, check, row } = start(); guardians.see(found('1')); const sent = input(), { ruleId } = await service.create(OWNER_A, sent); await check(ruleId, unavailable()); expect((await row(ruleId)).at.toISOString()).toBe('2026-11-01T13:00:00.000Z'); guardians.see(found('1'));
+    const wider = { ...sent, guardian: { ...sent.guardian, recipe: { kind: 'ALLOCATE' as const, slippageBps: 100 } } }, { version } = await service.edit(OWNER_A, ruleId, 1, wider, true); expect((await row(ruleId)).at.toISOString()).toBe('2026-11-01T13:00:00.000Z');
+    await service.edit(OWNER_A, ruleId, version, { ...wider, guardian: { ...wider.guardian, schedule: { frequency: 'MONTHLY', weekday: null, time: '09:00', monthDays: [20] } } }, true); expect((await row(ruleId)).at.toISOString()).toBe('2026-11-20T12:00:00.000Z');
+  });
+  it('every day, and still away: the earlier alert lapsed when the next one is told, and nobody reads of a liquidation', async () => {
+    const { service, guardians, check } = start(); guardians.see(found('12')); const { ruleId } = await service.create(OWNER_A, input({ schedule: { frequency: 'DAILY', weekday: null, time: '09:00' } }));
+    for (let day = 0; day < 4; day++) await check(ruleId, found('12')); const { rows } = await t.db.query<{ state: string; outcome: string | null }>('SELECT state, outcome FROM automation_occurrences WHERE rule_id = $1 ORDER BY created_at', [ruleId]);
+    expect(rows).toHaveLength(2); expect(rows[0]).toEqual({ state: 'EXPIRED', outcome: 'OCCURRENCE_EXPIRED' }); expect(rows[1]).toMatchObject({ state: 'PENDING_OWNER' });
   });
   it('a new target, a new day and a pause are kept, and resuming waits for the next run', async () => {
     const { service, guardians, row } = start(); guardians.see(found('1')); const sent = input(), { ruleId } = await service.create(OWNER_A, sent);
@@ -105,20 +123,22 @@ describe('preparing its swaps', () => {
     await s.check(ruleId, found('30', ...places)); const [alert] = (await s.service.overview(OWNER_A)).pending; return { ...s, ruleId, from: { from: 'OCCURRENCE' as const, occurrenceId: alert!.occurrenceId, target: null } }; };
   it('reads everything again and prepares exactly the swaps of now, in the wallet that holds what is sold', async () => {
     const s = await alerted(swapsOf(B, 'base')); s.guardians.see(found('28', swapsOf(B, 'base', '2500000000')));
-    expect(await s.service.guardianPrepare(OWNER_A, s.from)).toMatchObject({ recipe: 'ALLOCATE', owner: B, network: 'base' });
+    // The other wallet's swaps are for the account that holds both, never for whoever proved one of them.
+    for (const account of [null, OTHER]) expect(await refusal(s.service.guardianPrepare(OWNER_A, s.from, account))).toBe('ACCOUNT_SESSION_REQUIRED'); expect(s.prepare).not.toHaveBeenCalled();
+    expect(await s.service.guardianPrepare(OWNER_A, s.from, ACCOUNT)).toMatchObject({ recipe: 'ALLOCATE', owner: B, network: 'base' });
     expect(s.prepare).toHaveBeenCalledTimes(1); expect(s.prepare.mock.calls[0]![0]).toMatchObject({ owner: B, recipe: { kind: 'ALLOCATE', slippageBps: 50 }, swaps: [{ sell: USDC, buy: 'base:native', units: '2500000000' }] });
     // What is kept of it has no amount, asset or wallet of theirs.
     expect(JSON.stringify((await t.db.query(`SELECT detail FROM automation_evaluations WHERE outcome = 'WORKFLOW_PREPARED' OR detail::text LIKE '%ALLOCATE%'`)).rows)).not.toMatch(/2500000000|833589|0x/i); expect(s.h.lines.join('\n')).not.toMatch(/2500000000|USDC|3000\.00/);
   });
   it('asks which first when there are several, and prepares nothing that is not there any more, or is back inside what they accept', async () => {
-    const s = await alerted(swapsOf(A, 'base'), swapsOf(B, 'arbitrum-one')), ask = (market?: string) => s.service.guardianPrepare(OWNER_A, { ...s.from, ...market ? { choice: { asset: null, market } } : {} });
+    const s = await alerted(swapsOf(A, 'base'), swapsOf(B, 'arbitrum-one')), ask = (market?: string) => s.service.guardianPrepare(OWNER_A, { ...s.from, ...market ? { choice: { asset: null, market } } : {} }, ACCOUNT);
     const open = await ask().then(() => null, (error: PreparationRefused) => [error.message, error.detail.choices?.map(({ market, label }) => [market, label.EN])]); expect(open).toEqual(['GUARDIAN_PREPARE_CHOOSE_PLACE', [[`base|eip155:${A.address}`, 'Base: USDC → ETH'], [`arbitrum-one|eip155:${B.address}`, 'Arbitrum One: USDC → ETH']]]);
     expect(await ask(`arbitrum-one|eip155:${B.address}`)).toMatchObject({ owner: B, network: 'arbitrum-one' }); expect(await refusal(ask(`ethereum|eip155:${B.address}`))).toBe('GUARDIAN_PREPARE_PLACE_GONE');
     s.guardians.see(found('30')); expect(await refusal(ask())).toBe('GUARDIAN_PREPARE_NO_SWAP'); s.guardians.see(found('2', swapsOf(A, 'base'))); expect(await refusal(ask())).toBe('CONDITION_NO_LONGER_MET'); expect(s.prepare).toHaveBeenCalledTimes(1);
   });
   it('nothing for another owner, for a wallet that left, or for an alert that ended', async () => {
     const s = await alerted(swapsOf(B, 'base')); expect(await refusal(s.service.guardianPrepare(OWNER_B, s.from))).toBe('AUTOMATION_OCCURRENCE_NOT_FOUND');
-    await leave(OWNER_B); expect(await refusal(s.service.guardianPrepare(OWNER_A, s.from))).toBe('GUARDIAN_WALLET_REVOKED'); await hold(OWNER_B);
+    await leave(OWNER_B); expect(await refusal(s.service.guardianPrepare(OWNER_A, s.from, ACCOUNT))).toBe('GUARDIAN_WALLET_REVOKED'); await hold(OWNER_B);
     await s.service.dismiss(OWNER_A, s.from.occurrenceId); expect(await refusal(s.service.guardianPrepare(OWNER_A, s.from))).toBe('AUTOMATION_OCCURRENCE_DISMISSED'); expect(s.prepare).not.toHaveBeenCalled();
   });
   it('the swaps a person pressed on a card go as they were shown, while what they were worked out from is recent, and only in their own closed shape', async () => {

@@ -33,6 +33,7 @@ import { readAutomationConfig } from '../automations/config.ts';
 import { AUTOMATION_LINK_PREFIX } from '../automations/link-format.ts';
 import { automationLogger, automationRouteLogger } from '../automations/log.ts';
 import { IDEMPOTENT_OPERATIONS, isAutomationOperation, ownerAutomationService, runAutomationOperation, type AutomationOperation } from '../automations/operations.ts';
+import { shownTo } from '../automations/portfolio-shown.ts';
 import { automationHost } from '../automations/runtime.ts';
 import { PreparationRefused } from '../automations/service.ts';
 import { started } from '../platform/bounded-reads.ts';
@@ -41,8 +42,8 @@ import type { GuardianPrepareDetail } from '../automations/views.ts';
 type Env = Readonly<Record<string, string | undefined>>;
 type Seams = { readonly principals?: () => Promise<readonly WalletPrincipal[]>; readonly transport?: typeof fetch; readonly env?: Env;
   /** P06: the verified FloFi account session's id (tests inject it). */ readonly account?: () => Promise<string | null> };
-/** BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): the operations that read or change the account-level Telegram link. */
-const ACCOUNT_OPERATIONS: ReadonlySet<string> = new Set(['overview', 'create', 'reuse', 'edit', 'editSchedule', 'preview', 'open', 'prepareWatch', 'telegramLinkCode', 'telegramUnlink', 'telegramPortfolio']);
+/** BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): the operations that read or change the account-level Telegram link, or act on several wallets of one account. */
+const ACCOUNT_OPERATIONS: ReadonlySet<string> = new Set(['overview', 'create', 'reuse', 'edit', 'editSchedule', 'preview', 'open', 'prepareWatch', 'guardianPrepare', 'telegramLinkCode', 'telegramUnlink', 'telegramPortfolio']);
 /**
  * The FloFi account of this request's verified session (sealed HttpOnly cookie + unrevoked server record), or null: never an argument, never a
  * wallet, and never inside the embedded approval route, whose wallet authority stays isolated from the account.
@@ -86,19 +87,19 @@ export async function automationOperation<T>(method: AutomationOperation, args: 
     // P06: the verified FloFi account session of this request, only for the operations that read or change the Telegram link. Read beside the proven wallets, and
     // used only after they name the owner; it never fails (no session is null).
     const session = ACCOUNT_OPERATIONS.has(method) ? started((seams.account ?? notificationAccount)()) : null;
-    const principal = (await (seams.principals ?? historyPrincipals)()).find(p => p.namespace === expected.namespace && p.address === expected.address);
+    const principals = await (seams.principals ?? historyPrincipals)(), principal = principals.find(p => p.namespace === expected.namespace && p.address === expected.address);
     if (!principal) return { ok: false, code: 'WALLET_SESSION_REQUIRED' };
     const owner = { namespace: principal.namespace, address: principal.address }, env = seams.env ?? process.env, kind = flowRuntimeKind(env);
-    const account = session ? await session() : null;
-    if (kind === 'remote') return await forward<T>(env, seams.transport ?? fetch, `v1/automations/${method}`, { [WORKFLOW_OWNER_HEADER]: `${owner.namespace}:${owner.address}`,
+    const account = session ? await session() : null, shown = (result: FlowResult<T>): FlowResult<T> => result.ok ? { ok: true, value: shownTo(result.value, principals) } : result;
+    if (kind === 'remote') return shown(await forward<T>(env, seams.transport ?? fetch, `v1/automations/${method}`, { [WORKFLOW_OWNER_HEADER]: `${owner.namespace}:${owner.address}`,
       ...account ? { [NOTIFICATION_ACCOUNT_HEADER]: account } : {},
-      ...IDEMPOTENT_OPERATIONS.has(method) ? { 'idempotency-key': randomUUID() } : {} }, args, 'AUTOMATION_UNAVAILABLE');
+      ...IDEMPOTENT_OPERATIONS.has(method) ? { 'idempotency-key': randomUUID() } : {} }, args, 'AUTOMATION_UNAVAILABLE'));
     const config = readAutomationConfig(env);
     if (!config.enabled) return { ok: false, code: config.code };
     const host = await automationHost(env, config);
     if ('code' in host) return { ok: false, code: host.code };
     const log = automationLogger(await automationRouteLogger()), now = () => new Date();
-    return { ok: true, value: await runAutomationOperation(ownerAutomationService(env, config, host, log, now), owner, method, args, account) as T };
+    return shown({ ok: true, value: await runAutomationOperation(ownerAutomationService(env, config, host, log, now), owner, method, args, account) as T });
   } catch (cause) { return failure(cause); }
 }
 

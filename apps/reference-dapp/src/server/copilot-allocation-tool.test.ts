@@ -53,7 +53,7 @@ describe('a test of allocations', () => {
 });
 
 describe('a request about the person\'s own portfolio', () => {
-  const read = (args: unknown, desk = fixtureDesk()) => readAllocationCall(args, allocation => targetSaid(allocation, desk));
+  const read = (args: unknown, desk = fixtureDesk()) => readAllocationCall(args, allocation => targetSaid(allocation, desk), desk.wrote.number);
   it('is closed: the target whole, and only what the person said of the schedule', () => {
     expect(read({ op: 'COMPARE', allocation: MIX })).toEqual({ ok: true, ask: { op: 'COMPARE', target: [{ coin: 'BTC', bps: 5_000 }, { coin: 'ETH', bps: 3_000 }, { coin: 'SOL', bps: 2_000 }] } });
     expect(read({ op: 'MONITOR', allocation: MIX, drift: '5', only: true, telegram: false, notifyOnly: true, monthDay: 15 })).toMatchObject({ ok: true, ask: { op: 'MONITOR', only: true, monitor: { drift: '5', frequency: 'MONTHLY', monthDay: 15, notifyOnly: true, telegram: false } } });

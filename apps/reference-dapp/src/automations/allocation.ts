@@ -13,7 +13,7 @@
 import { AAVE_V3_MARKETS, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import { storedAutomationToken } from '../domain/automation-token.ts';
 import { networkIdentity } from '../domain/network-registry.ts';
-import { CANONICAL_STABLECOINS } from '../domain/price-assets.ts';
+import { CANONICAL_STABLECOINS, displayPriceAsset } from '../domain/price-assets.ts';
 import { MARKET_NETWORKS, type MarketToken } from './trigger.ts';
 
 /** 100%, in hundredths of a percent. */
@@ -29,7 +29,7 @@ export type TargetAllocation = readonly TargetWeight[];
 export const targetAssetKey = ({ coin, token }: TargetAsset): string => coin ?? `${token.network}:${token.network === 'solana' ? token.mint : token.mint.toLowerCase()}`;
 export const sameAllocation = (a: TargetAllocation, b: TargetAllocation): boolean => a.length === b.length && a.every(item => b.some(other => targetAssetKey(other) === targetAssetKey(item) && other.bps === item.bps));
 
-/** A stored or sent target read whole, or null: closed fields, each asset once, and a total of exactly 100%. */
+/** A stored or sent target read whole, or null: closed fields, each asset once (a coin and one of its own forms are the same balance), and a total of exactly 100%. */
 export function targetAllocationOf(value: unknown): TargetAllocation | null {
   if (!Array.isArray(value) || !value.length || value.length > ALLOCATION_ASSETS_MAX) return null;
   const weights = value.map((item: unknown): TargetWeight | null => {
@@ -38,7 +38,7 @@ export function targetAllocationOf(value: unknown): TargetAllocation | null {
     if (Object.keys(rest).length || !Number.isInteger(bps) || (bps as number) < 1 || (bps as number) > WHOLE_BPS || (coin === undefined) === (token === undefined) || !known && !exact) return null;
     return known ? { coin: known, bps: bps as number } : { token: exact!, bps: bps as number };
   });
-  if (!weights.every(item => item !== null) || new Set(weights.map(targetAssetKey)).size !== weights.length) return null;
+  if (!weights.every(item => item !== null) || new Set(weights.map(targetAssetKey)).size !== weights.length || countedTwice(weights)) return null;
   return weights.reduce((sum, item) => sum + item.bps, 0) === WHOLE_BPS ? weights : null;
 }
 
@@ -63,6 +63,16 @@ const COIN_FORMS: Readonly<Record<TargetCoin, readonly AssetForm[]>> = Object.fr
 });
 /** Every place FloFi knows an asset of a target in, the one a purchase uses first on each network. */
 export const formsOf = ({ coin, token }: TargetAsset): readonly AssetForm[] => coin ? COIN_FORMS[coin] : [form(token.network, token.mint, token.symbol ?? token.mint, token.decimals)];
+/** The coin a token is a form of, by its exact address: a wrapped bitcoin, wrapped ether, one issuer's dollar. */
+function coinOfToken(token: MarketToken): TargetCoin | null {
+  const key = targetAssetKey({ token }), feed = displayPriceAsset({ chainId: networkIdentity(token.network)?.chain ?? '', address: token.mint, decimals: token.decimals });
+  return TARGET_COINS.find(coin => coin === feed || COIN_FORMS[coin].some(item => item.key === key)) ?? null;
+}
+/** The token of a target whose coin the target names too: one balance would answer for both, and one of them would buy the other. */
+export function countedTwice(target: readonly TargetAsset[]): { readonly token: MarketToken; readonly coin: TargetCoin } | null {
+  for (const { token } of target) { const coin = token && coinOfToken(token); if (token && coin && target.some(item => item.coin === coin)) return { token, coin }; }
+  return null;
+}
 /**
  * Whether a balance is of an asset of a target. `group` is the snapshot's own: the verified feed an exact address follows, never its symbol. It joins wrapped ether to ether, and one issuer's dollar over its networks.
  */

@@ -108,7 +108,9 @@ the targets that the check that ended the alert read and found clear.
 does not list, takes nothing away from that. More than 20 Uniswap NFTs does.
 
 **On a schedule.** ALLOCATION has a day and a time in place of an interval. A run that finds the portfolio away alerts again once the alert of an earlier
-run has ended. A check that could not read everything tries again each hour, 12 times at most, and then waits for the next run.
+run has ended. A check that could not read everything tries again each hour, 12 times at most for each run, and then waits for the
+next one. An edit that leaves the schedule alone keeps a run that is due. Such a Guardian can be of several wallets: whoever did not prove all of them sees
+nothing it found (`automations/portfolio-shown.ts`), and only a session of their account changes it or prepares its swaps.
 
 **Next check.** The owner's interval, or sooner (never under 5 minutes) when a figure is within 10% of its threshold or a time is being counted. A
 process with no room for the read tries again in a minute, at most three times in a row.

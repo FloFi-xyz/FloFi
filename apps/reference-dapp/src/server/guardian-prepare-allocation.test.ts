@@ -57,7 +57,9 @@ describe('what is not prepared', () => {
     expect(codeOf(await allocate(wallet('base', eth(10n ** 18n)), 'base', sell(10n ** 18n - reserve)))).toBe('OK'); expect(codeOf(await allocate(wallet('base', eth(10n ** 18n)), 'base', sell(10n ** 18n - reserve + 1n)))).toBe('GUARDIAN_PREPARE_WALLET_SHORT');
   });
   it('what an open workflow still needs, and a preparation that cannot know it says so', async () => {
-    const world = wallet('base', eth(10n ** 18n), held('base', 'USDC', 6_000_000_000n)); expect(codeOf(await allocate(world, 'base', ONE, committed(1_000_000_000n, USDC)))).toBe('OK'); expect(codeOf(await allocate(world, 'base', ONE, committed(1_000_000_001n, USDC)))).toBe('GUARDIAN_PREPARE_WALLET_SHORT');
+    const world = wallet('base', eth(10n ** 18n), held('base', 'USDC', 6_000_000_000n)); expect(codeOf(await allocate(world, 'base', ONE, committed(1_000_000_000n, USDC)))).toBe('OK'); expect(codeOf(await allocate(world, 'base', ONE, committed(1_000_000_001n, USDC)))).toBe('GUARDIAN_PREPARE_WALLET_SHORT'); const busy = await allocate(world, 'base', ONE, committed(2_000_000_000n, USDC));
+    // The balance is all there: what holds part of it is said, or comparing again would give the same answer without a reason.
+    expect(['In the wallet', 'Needed by open workflows', 'Missing'].map(label => figureOf(busy, label)?.value.EN)).toEqual(['6,000 USDC', '2,000 USDC', '1,000 USDC']);
     expect(codeOf(await allocate(world, 'base', [{ sell: 'base:native', buy: USDC, units: (9n * 10n ** 17n).toString() }], committed(5n * 10n ** 17n, 'base:native')))).toBe('GUARDIAN_PREPARE_WALLET_SHORT');
     expect(valueOf(await allocate(world, 'base', ONE)).limits).toContain('GUARDIAN_LIMIT_OPEN_WORK_NOT_READ');
   });

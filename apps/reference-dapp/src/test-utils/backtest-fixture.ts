@@ -23,5 +23,5 @@ export const allocationFixture = (place: BacktestPlace, more: Partial<Allocation
 /** What a conversation gives the tool, kept from one call to the next. */
 export function fixtureDesk(more: Partial<BacktestDesk> = {}): BacktestDesk {
   let memory: BacktestMemory | null = null;
-  return { timezone: 'America/Sao_Paulo', memory: () => memory, keep: scenarios => { const next = withScenarios(memory, scenarios); memory = next.memory; return next; }, keepPortfolio: portfolio => { memory = { scenarios: memory?.scenarios ?? [], portfolio }; return memory; }, market: null, knows: () => false, wrote: { percent: () => true, words: () => true }, ...more };
+  return { timezone: 'America/Sao_Paulo', memory: () => memory, keep: scenarios => { const next = withScenarios(memory, scenarios); memory = next.memory; return next; }, keepPortfolio: portfolio => { memory = { scenarios: memory?.scenarios ?? [], portfolio }; return memory; }, market: null, knows: () => false, wrote: { percent: () => true, words: () => true, number: () => true }, ...more };
 }
