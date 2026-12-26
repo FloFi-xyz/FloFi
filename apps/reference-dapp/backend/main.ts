@@ -123,7 +123,8 @@ async function main(): Promise<void> {
       Promise.allSettled([workerLoop?.stop(), financialSync?.stop()]).finally(() => db.close().finally(() => process.exit(0)));
       setTimeout(() => process.exit(1), 120_000).unref();
     };
-    process.once('SIGTERM', shutdown); process.once('SIGINT', shutdown);
+    // Kept, not `once`: a repeated signal is one drain (`workerStopRequested`), never Node's default kill in the middle of it.
+    process.on('SIGTERM', shutdown); process.on('SIGINT', shutdown);
   }
   logger.info(`${command}.starting`, { ...schemaFields(schema), tenant_id: config.tenantId, worker_id: config.workerId,
     evidence_store: evidenceStore?.id ?? 'none', flows: JSON.stringify(modes) });

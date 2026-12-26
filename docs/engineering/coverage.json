@@ -4659,6 +4659,22 @@
     "app.backend.knowledge-migrate.pg": {
       "path": "apps/reference-dapp/backend/knowledge-migrate.pg.test.ts",
       "stage": "postgres"
+    },
+    "scripts.test_ci_vercel_ignore_build": {
+      "path": "scripts/test_ci_vercel_ignore_build.py",
+      "stage": "governance"
+    },
+    "cloud-runtime.postgres-tls": {
+      "path": "packages/cloud-runtime/test/postgres-tls.test.ts",
+      "stage": "unit"
+    },
+    "app.appv2.private-schedules": {
+      "path": "apps/reference-dapp/src/appv2/private-schedules.test.tsx",
+      "stage": "unit"
+    },
+    "app.backend.worker-signals.pg": {
+      "path": "apps/reference-dapp/backend/worker-signals.pg.test.ts",
+      "stage": "postgres"
     }
   },
   "requiredUnitSuites": [
@@ -5200,7 +5216,8 @@
         "app.privacy.metamask-wallet-standard",
         "app.domain.cloak-access-chat",
         "app.privacy.flofi-wallet-standard",
-        "app.appv2.private-usd"
+        "app.appv2.private-usd",
+        "app.appv2.private-schedules"
       ],
       "gaps": [
         "Unit suites use isolated doubles: no wallet prompt, proof, relay submission or Mainnet settlement is exercised; owner financial acceptance is separate.",
@@ -6890,7 +6907,8 @@
         "app.backend.bitcoin-transfer-cloud.pg",
         "app.backend.bitcoin-origin-preview",
         "app.backend.reconcile-pacing",
-        "app.backend.exhausted-transfer-recovery.pg"
+        "app.backend.exhausted-transfer-recovery.pg",
+        "app.backend.worker-signals.pg"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -7209,6 +7227,7 @@
       "sources": [
         "packages/cloud-runtime/src/config.ts",
         "packages/cloud-runtime/src/db.ts",
+        "packages/cloud-runtime/src/postgres-tls.ts",
         "packages/cloud-runtime/src/evidence-store.ts",
         "packages/cloud-runtime/src/http.ts",
         "packages/cloud-runtime/src/idempotency.ts",
@@ -7252,7 +7271,8 @@
         "app.backend.privacy-journal-migrate.pg",
         "cloud-runtime.certificate-flight-0045.pg",
         "cloud-runtime.certificate-0045.pg",
-        "cloud-runtime.worker-loop"
+        "cloud-runtime.worker-loop",
+        "cloud-runtime.postgres-tls"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -9814,6 +9834,7 @@
         "deploy/railway/api.railway.json",
         "deploy/railway/worker.railway.json",
         "deploy/vercel/build.sh",
+        "deploy/vercel/ignore-build.sh",
         "deploy/vercel/install.sh",
         "eslint.config.mjs",
         "package.json",
@@ -9875,6 +9896,7 @@
         "scripts.test_ci_optimization",
         "scripts.test_ci_source_snapshot",
         "scripts.test_ci_vercel_deployment_cleanup",
+        "scripts.test_ci_vercel_ignore_build",
         "scripts.test_governance_lite",
         "scripts.test_secret_scan",
         "scripts.test_ci_public_evidence",

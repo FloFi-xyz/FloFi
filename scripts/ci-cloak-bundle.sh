@@ -26,8 +26,8 @@ export FLOFI_CLOAK_TEST_CIRCUITS="$(mktemp -d)"
 FLOFI_CI_ARCHIVE_CACHE="${RUNNER_TEMP:-$(dirname "$FLOFI_CLOAK_TEST_CIRCUITS")}/flofi-cloak-circuits" python3 scripts/bootstrap-cloak-circuits.py "$FLOFI_CLOAK_TEST_CIRCUITS"
 # The workspace packages (`tsc` only) do not depend on the variant, so they are built before any of its variables exists: their build cannot see one.
 # On a machine that already built this checkout with the same lockfile, Turbo's local cache answers (content hash of the sources, dependencies and
-# environment). turbo.json keeps the variant variables in `globalEnv` on purpose: only this script, never a hosted build with a shared remote cache,
-# treats the packages of two environments as one.
+# environment). turbo.json keeps the environment's own variables in `globalEnv` on purpose: only this script, never a hosted build with a shared
+# remote cache, treats the packages of two environments as one. The branch and commit are in the application's key only.
 env -u VERCEL_ENV -u VERCEL_GIT_COMMIT_REF -u VERCEL_GIT_COMMIT_SHA -u FLOFI_CLOAK_PRODUCTION -u FLOFI_CLOAK_READ_ORIGIN pnpm exec turbo run build --filter='./packages/*'
 phase 'circuits and workspace packages'
 kept=""

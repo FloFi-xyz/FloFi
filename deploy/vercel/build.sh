@@ -9,7 +9,10 @@ if [ "${VERCEL_ENV:-}" = production ] && [ "${FLOFI_CLOAK_PRODUCTION:-}" = enabl
   echo "Production Cloak requires same-origin reads" >&2
   exit 1
 fi
-pnpm exec turbo run build --filter='@defi-workflow-engine/reference-dapp...'
+# BUILD-FLOFI-INFRA-HARDENING-001: Production compiles everything itself. The team's remote cache is shared with Preview builds, which run code nobody has
+# reviewed yet, and the key of an unchanged package can be computed by anyone who has the source. A Preview may reuse a package; Production never reads one.
+if [ "${VERCEL_ENV:-}" = preview ]; then fresh=''; else fresh='--force'; fi
+pnpm exec turbo run build $fresh --filter='@defi-workflow-engine/reference-dapp...'
 # BUILD-CLOUD-PARITY-001: a Preview that runs the embedded runtime on its own database may apply the shipped migrations here,
 # only when the owner opts in with FLOFI_MIGRATE_ON_BUILD=preview on the Preview environment. The production owner runs migrations
 # separately from hosted services. The same advisory-locked, checksum-verified `migrate` command; a failure fails the build.

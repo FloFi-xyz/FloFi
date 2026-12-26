@@ -95,9 +95,23 @@ class CloakBrowserStage(unittest.TestCase):
         turbo = json.loads((self.ROOT / "turbo.json").read_text())
         # Turbo's strict environment passes a task only what is declared, and hashes it: a variant's application build can never be a cache hit
         # of another variant or revision, and a hosted build's packages stay bound to its environment (its remote cache is shared).
-        self.assertLessEqual(set(variant), set(turbo["globalEnv"]))
+        # BUILD-FLOFI-INFRA-HARDENING-001: the branch and the commit key the application alone. They never reach the packages (`tsc` only, below),
+        # so a package that did not change is reused by the next commit of the same environment, never by another environment.
+        commit = {"VERCEL_GIT_COMMIT_REF", "VERCEL_GIT_COMMIT_SHA"}
+        self.assertLessEqual(set(variant) - commit, set(turbo["globalEnv"]))
+        self.assertFalse(commit & set(turbo["globalEnv"]))
+        self.assertLessEqual(commit, set(turbo["tasks"]["@defi-workflow-engine/reference-dapp#build"]["env"]))
+        self.assertEqual([name for name, task in turbo["tasks"].items() if commit & set(task.get("env", []))], ["@defi-workflow-engine/reference-dapp#build"])
         self.assertNotIn("envMode", turbo)
         self.assertNotIn("globalPassThroughEnv", turbo)
+        # The key of an unchanged package no longer needs the commit, so it is known before a merge: a hosted Production build reads no cache at all.
+        build = (self.ROOT / "deploy/vercel/build.sh").read_text().splitlines()
+        self.assertEqual([line for line in build if "turbo run" in line], ["pnpm exec turbo run build $fresh --filter='@defi-workflow-engine/reference-dapp...'"])
+        choice = [line for line in build if "fresh=" in line]
+        self.assertEqual(len(choice), 1)
+        for environment, flag in (("preview", ""), ("production", "--force"), ("development", "--force"), ("", "--force")):
+            chosen = subprocess.run(["sh", "-c", choice[0] + '; printf %s "$fresh"'], env={"PATH": os.environ["PATH"], "VERCEL_ENV": environment}, capture_output=True, text=True)
+            self.assertEqual(chosen.stdout, flag, environment)
         for manifest in sorted((self.ROOT / "packages").glob("*/package.json")):
             build = json.loads(manifest.read_text())["scripts"]["build"]
             self.assertRegex(build, r"^tsc -p tsconfig(\.build)?\.json$", manifest.parent.name)
