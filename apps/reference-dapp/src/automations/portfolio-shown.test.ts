@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** BUILD-FLOFI-STRATEGY-INTELLIGENCE-002 (P05, P09): what a Guardian of several wallets shows to somebody who did not prove all of them. Invented views. */
 import { describe, expect, it } from 'vitest';
+import { guardianAnswer } from '../domain/guardian-channel';
 import { attentionText, groupGuardians, guardianRefs, partialText } from '../domain/guardian-view';
 import { GUARDIAN_WALLETS_NOT_PROVEN, shownTo } from './portfolio-shown';
 import type { GuardiansView, OccurrenceView, OverviewView, RuleHistoryView, RuleView } from './views';
@@ -15,16 +16,23 @@ const overview = (of: RuleView) => ({ rules: [of], pending: [alert, other], rece
 
 describe('a Guardian of several wallets', () => {
   it('is whole for whoever proved every one of them, however each is written', () => {
-    const view = overview(rule([A, B])); expect(shownTo(view, [{ ...A, address: A.address.toUpperCase().replace('0X', '0x') }, B])).toBe(view); expect(shownTo(overview(rule([A])), [A])).toMatchObject({ pending: [{}, {}] });
+    const view = overview(rule([A, B])); expect(shownTo(view, [{ ...A, address: A.address.toUpperCase().replace('0X', '0x') }, B])).toEqual(view); expect(shownTo(overview(rule([A])), [A])).toMatchObject({ pending: [{}, {}] });
   });
   it('says nothing of what it found, and names no other wallet, to whoever proved only one: in the list, in its history, as an answer and as an alert', () => {
-    const shown = shownTo(overview(rule([A, B])), [A]); expect(JSON.stringify(shown)).not.toMatch(PRIVATE); expect(shown.pending).toEqual([other]); expect(shown.rules[0]).toMatchObject({ state: 'ACTIVE', guardian: { scope: { wallets: [A] }, attention: null, report: { code: GUARDIAN_WALLETS_NOT_PROVEN, targets: [] } } });
+    const shown = shownTo(overview(rule([A, B])), [A]); expect(JSON.stringify(shown)).not.toMatch(PRIVATE); expect(shown.pending).toEqual([other]); expect(shown.rules[0]).toMatchObject({ state: 'ACTIVE', guardian: { hidden: true, scope: { wallets: [A] }, attention: null, report: { code: GUARDIAN_WALLETS_NOT_PROVEN, targets: [] } } });
     const history = { rule: rule([A, B]), entries: [{ at: AT, outcome: 'TRIGGERED', targets }], occurrences: [alert], steps: [{ at: AT, outcome: 'AUTOMATION_CREATED' }] } as unknown as RuleHistoryView, told = shownTo(history, [A]); expect(JSON.stringify(told)).not.toMatch(PRIVATE); expect(told.steps).toHaveLength(1);
-    expect(JSON.stringify(shownTo(rule([A, B]), [A]))).not.toMatch(PRIVATE); expect(JSON.stringify(shownTo(alert, [A]))).not.toMatch(/31\.7/); for (const value of [null, 7, { approvalUrl: 'x' }]) expect(shownTo(value, [A])).toBe(value);
+    expect(JSON.stringify(shownTo(rule([A, B]), [A]))).not.toMatch(PRIVATE); expect(JSON.stringify(shownTo(alert, [A]))).not.toMatch(/31\.7/); expect(JSON.stringify(shownTo({ ...overview(rule([A])), rules: [] }, [A]))).not.toMatch(/31\.7/); for (const value of [null, 7, { approvalUrl: 'x' }]) expect(shownTo(value, [A])).toBe(value);
   });
   it('can still be paused and deleted by them, says why it shows nothing, and keeps why it stopped', () => {
     const { rules } = shownTo(overview(rule([A, B])), [A]), [entry] = groupGuardians({ wallets: [A], rules: rules.map(item => ({ ...item, owner: A })), pending: [], unread: [], omittedWallets: 0, metrics: [], telegramLinked: false } as unknown as GuardiansView);
     expect(partialText(entry!, 'EN')).toBe('It also covers wallets that are not connected here, so nothing it found is shown.'); expect(partialText(entry!, 'PT')).toContain('não estão conectadas aqui'); expect([guardianRefs(entry!, 'PAUSE'), guardianRefs(entry!, 'DELETE')].map(refs => refs.length)).toEqual([1, 1]);
-    const left = shownTo({ ...rule([A, B], { attention: 'REVOKED' }), state: 'PAUSED', lastOutcome: 'GUARDIAN_WALLET_REVOKED' } as RuleView, [A]); expect(left).toMatchObject({ lastOutcome: 'GUARDIAN_WALLET_REVOKED', guardian: { attention: 'REVOKED' } }); expect(attentionText({ attention: 'REVOKED', guardian: rule([A, B]).guardian! }, 'EN')).toBe('One of its wallets left your account, so FloFi stopped watching them.');
+    // An edit from here would save it without the wallets it does not show.
+    expect(guardianRefs(entry!, 'EDIT')).toEqual([]);
+    const left = shownTo({ ...rule([A, B], { attention: 'REVOKED' }), state: 'PAUSED', lastOutcome: 'GUARDIAN_WALLET_REVOKED' } as RuleView, [A]); expect(left).toMatchObject({ lastOutcome: 'GUARDIAN_WALLET_REVOKED', guardian: { attention: 'REVOKED' } }); for (const guardian of [left.guardian!, rule([A, B]).guardian!]) expect(attentionText({ attention: 'REVOKED', guardian }, 'EN')).toBe('One of its wallets left your account, so FloFi stopped watching them.'); expect(attentionText({ attention: 'REVOKED', guardian: rule([A]).guardian! }, 'EN')).toContain('This wallet left');
+  });
+  it('is never called quiet: in Telegram its silence is said to be ours', async () => {
+    const view = { wallets: [A], rules: shownTo(overview(rule([A, B])), [A]).rules.map(item => ({ ...item, owner: A })), pending: [], unread: [], omittedWallets: 0, metrics: [], telegramLinked: false } as unknown as GuardiansView, history = shownTo({ rule: rule([A, B]), entries: [], occurrences: [], steps: [] } as unknown as RuleHistoryView, [A]);
+    const reads = { view: async () => ({ ok: true as const, value: view }), histories: async () => [{ ok: true as const, value: history }] };
+    for (const op of ['ATTENTION', 'HISTORY'] as const) { const { messages } = await guardianAnswer('', { op, followUp: false }, reads, null, 'EN', Date.parse(AT)), text = messages.map(message => message.text).join('\n'); expect(text, op).toContain('Allocation Guardian: It also covers wallets that are not connected here'); expect(text).not.toMatch(/No Guardian needs|Nothing was recorded/); }
   });
 });

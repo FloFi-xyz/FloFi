@@ -110,6 +110,11 @@ describe('when it looks', () => {
     for (let day = 0; day < 4; day++) await check(ruleId, found('12')); const { rows } = await t.db.query<{ state: string; outcome: string | null }>('SELECT state, outcome FROM automation_occurrences WHERE rule_id = $1 ORDER BY created_at', [ruleId]);
     expect(rows).toHaveLength(2); expect(rows[0]).toEqual({ state: 'EXPIRED', outcome: 'OCCURRENCE_EXPIRED' }); expect(rows[1]).toMatchObject({ state: 'PENDING_OWNER' });
   });
+  it('what it found before its wallets changed is told of no more: those figures were of another portfolio', async () => {
+    const { h, service, guardians, check } = start(); guardians.see(found('1')); await hold(OWNER_A); await hold(OWNER_B); const sent = input({ scope: scope(A, B) }), { ruleId } = await service.create(OWNER_A, sent, undefined, ACCOUNT); await check(ruleId, found('31.7')); h.advance(60_000);
+    const figures = async () => JSON.stringify([await service.history(OWNER_A, ruleId), await service.overview(OWNER_A, ACCOUNT)]); expect(await figures()).toContain('31.7'); guardians.see(found('1'));
+    await service.edit(OWNER_A, ruleId, 1, { ...sent, guardian: { ...sent.guardian, scope: scope(A) } }, true, ACCOUNT); expect(await figures()).not.toContain('31.7'); expect((await service.history(OWNER_A, ruleId)).entries.map(entry => entry.outcome)).toContain('TRIGGERED');
+  });
   it('a new target, a new day and a pause are kept, and resuming waits for the next run', async () => {
     const { service, guardians, row } = start(); guardians.see(found('1')); const sent = input(), { ruleId } = await service.create(OWNER_A, sent);
     const edited = await service.edit(OWNER_A, ruleId, 1, { ...sent, guardian: { ...sent.guardian, schedule: { frequency: 'MONTHLY', weekday: null, time: '18:30', monthDays: [15] }, scope: { ...scope(A), target: [{ coin: 'BTC', bps: 4_000 }, { coin: 'ETH', bps: 6_000 }] } } }, true);

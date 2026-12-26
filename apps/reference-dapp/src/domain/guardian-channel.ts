@@ -24,7 +24,7 @@ import type { GuardianCalledIntent, GuardianIntent } from './guardian-intent.ts'
 import { changedLine, guardianChanges, guardianLinkPath, guardianLinkScope, guardianMarkets, guardianPagePath, GUARDIANS_PAGE, readGuardianLink, recipeWords, withLinkEdit, type GuardianLinkEdit } from './guardian-link.ts';
 import { guardianQuestion, STEP_LABELS } from './guardian-question.ts';
 import { guardianEditedBy, guardianEditedPartly, guardianHeard, guardianLacks, guardianRecipe, guardianSaidOf, guardianUnsaid, typeOfStep, type GuardianAsk, type GuardianCall, type GuardianSet } from './guardian-spec.ts';
-import { alertsLabel, attentionLabel, attentionText, checkLine, groupGuardians, guardianRefs, guardianSettings, historyLines, missingText, partialText, refusalText, scopeLine, statusLabel, targetLine, typeLabel, unreadText, valueLine,
+import { alertsLabel, attentionLabel, attentionText, checkLine, groupGuardians, guardianRefs, guardianSettings, hiddenText, historyLines, missingText, partialText, refusalText, scopeLine, statusLabel, targetLine, typeLabel, unreadText, valueLine,
   type GuardianEntry, type WatchedTarget } from './guardian-view.ts';
 import { DEFAULT_SLIPPAGE_BPS } from './slippage-policy.ts';
 import { shortAddress } from './wallet-portfolio.ts';
@@ -150,8 +150,9 @@ const checks = (entry: GuardianEntry): boolean => entry.guardian !== null && (en
 const asking = (entries: readonly GuardianEntry[]): readonly GuardianEntry[] => entries.filter(entry => entry.attention !== null || checks(entry) && holding(entry).length > 0);
 /** That nothing needs the person is only said of Guardians that are checking. */
 function attention(entries: readonly GuardianEntry[], page: Page): string {
-  const { language } = page, asks = asking(entries), checking = entries.filter(checks);
-  if (asks.length) return cut(asks.map((entry, i) => ({ entry, place: i + 1 })), LISTED, language, ({ entry, place }) => lines(`${place}. ${heading(entry, language)}`, attentionText({ ...entry, attention: entry.attention ?? 'ALERT' }, language), ...cut(holding(entry), 3, language, target => found(target, language)))).join('\n\n');
+  const { language } = page, asks = asking(entries), checking = entries.filter(checks), hidden = hiddenText(entries, language);
+  if (asks.length) return [cut(asks.map((entry, i) => ({ entry, place: i + 1 })), LISTED, language, ({ entry, place }) => lines(`${place}. ${heading(entry, language)}`, attentionText({ ...entry, attention: entry.attention ?? 'ALERT' }, language), ...cut(holding(entry), 3, language, target => found(target, language)))).join('\n\n'), hidden].filter(Boolean).join('\n\n');
+  if (hidden) return hidden;
   return checking.some(entry => entry.lastCheckAt !== null) ? translate(language, 'No Guardian needs your attention now.') : checking.length ? translate(language, 'Your Guardians were not checked yet.') : translate(language, 'None of these Guardians is checking now.');
 }
 /** The recorded checks of these Guardians, newest first. */
@@ -162,8 +163,8 @@ async function recorded(entries: readonly GuardianEntry[], intent: GuardianInten
     const entry = entries.find(item => has(item, line.ruleId)), rule = entry?.rules.find(item => item.ruleId === line.ruleId);
     return lines([formatWhen(line.at, rule?.timezone ?? 'UTC', language), ...entries.length > 1 && entry ? [entry.name] : [], line.text].join(' · '), ...line.details.slice(0, 3));
   });
-  const none = !read.length ? null : intent.days ? translate(language, intent.days === 1 ? 'Nothing was recorded in the last day.' : 'Nothing was recorded in the last {0} days.', intent.days) : translate(language, 'Nothing was recorded yet.');
-  return lines(entries.length === 1 && heading(entries[0]!, language), ...body.length ? body : [none], read.length < rules.length && translate(language, 'Part of the history could not be read.'),
+  const hidden = hiddenText(entries, language), none = !read.length || hidden ? null : intent.days ? translate(language, intent.days === 1 ? 'Nothing was recorded in the last day.' : 'Nothing was recorded in the last {0} days.', intent.days) : translate(language, 'Nothing was recorded yet.');
+  return lines(entries.length === 1 && heading(entries[0]!, language), ...body.length ? body : [none], hidden, read.length < rules.length && translate(language, 'Part of the history could not be read.'),
     total > rules.length && translate(language, 'The history of the others is in FloFi.'));
 }
 

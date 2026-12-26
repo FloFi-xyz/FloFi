@@ -50,6 +50,7 @@
       "apps/reference-dapp/src/domain/portfolio-strategy-text*",
       "apps/reference-dapp/src/domain/portfolio-target*",
       "apps/reference-dapp/src/domain/allocation-*",
+      "apps/reference-dapp/src/domain/listed-zone*",
       "apps/reference-dapp/src/server/copilot-allocation*",
       "apps/reference-dapp/src/state/copilot-plan*",
       "apps/reference-dapp/src/server/aave-rewards*"

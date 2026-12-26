@@ -173,6 +173,8 @@ export async function editGuardian(rules: unknown, draft: unknown, seams: Guardi
     if (!current.ok) return kept(ref, current.code, ref.ruleId);
     const { guardian, expiresAt } = current.value.rule;
     if (!guardian) return kept(ref, 'CONDITION_UNSUPPORTED', ref.ruleId);
+    // Settings made from a view without its other wallets would save it without them.
+    if (guardian.hidden) return kept(ref, 'ACCOUNT_SESSION_REQUIRED', ref.ruleId);
     if (guardian.type !== settings.type) return kept(ref, 'GUARDIAN_TYPE_FIXED', ref.ruleId);
     const input = guardianAutomationIn(ref, settings, guardian.id, expiresAt);
     if (!input) return kept(ref, 'CONDITION_WALLET_NETWORK_MISMATCH', ref.ruleId);

@@ -61,7 +61,7 @@ import { conditionReport, evaluateExpression, evidenceOf, expressionEvidence, ex
   type Expression, type ExpressionEvidence, type Predicate } from './expression.ts';
 import { formatScaled } from './decimal.ts';
 import { limitViolation, readConditions, readGuarded } from './evaluator.ts';
-import { allocationPlace, allocationSwapsOf, GUARDIAN_LIFECYCLE, GUARDIAN_TARGET, guardianText, ownerKey, parseGuardian, readGuardianRecipe, targetKey, targetMark, type AllocationSwap, type Guardian, type GuardianAttention, type GuardianObserver, type GuardianRecipe, type GuardianReportView, type GuardianSubject,
+import { PORTFOLIO_TARGET, allocationPlace, allocationSwapsOf, GUARDIAN_LIFECYCLE, GUARDIAN_TARGET, guardianText, ownerKey, parseGuardian, readGuardianRecipe, targetKey, targetMark, type AllocationSwap, type Guardian, type GuardianAttention, type GuardianObserver, type GuardianRecipe, type GuardianReportView, type GuardianSubject,
   type GuardianView, type MarketChoice } from './guardian.ts';
 import { guardianReport, POSITION_LIQUIDATED, recheckGuardian, stepGuardian, UNREAD_CHECKS, unreadChecks, walletOffset } from './guardian-evaluator.ts';
 import { bindingViolation } from './limits.ts';
@@ -218,12 +218,16 @@ const reportView = (observation: Readonly<Record<string, unknown>> | null, at: D
   const evidence = evidenceOf(observation);
   return evidence ? { report: { ...conditionReport(evidence), ...editedAt && at < editedAt ? { earlier: true as const } : {} } } : {};
 };
-const targetsView = (observation: Readonly<Record<string, unknown>> | null): Pick<HistoryEntryView, 'targets'> => { const report = guardianReport(observation); return report ? { targets: report.targets } : {}; };
+const targetsView = (observation: Readonly<Record<string, unknown>> | null, at: Date, editedAt: Date | null): Pick<HistoryEntryView, 'targets'> => {
+  const report = guardianReport(observation);
+  // A portfolio of before the last edit can have been of other wallets, or against another target: its figures are not told of the one there is now.
+  return !report ? {} : { targets: editedAt && at < editedAt ? report.targets.filter(target => target.network !== PORTFOLIO_TARGET) : report.targets };
+};
 const historyView = (e: EvaluationRecord, editedAt: Date | null): HistoryEntryView => ({ at: e.at.toISOString(), outcome: e.outcome, occurrenceId: e.occurrenceId,
-  observation: observations(e.observation)[0] ?? null, detail: e.detail, ...reportView(e.observation, e.at, editedAt), ...targetsView(e.observation) });
+  observation: observations(e.observation)[0] ?? null, detail: e.detail, ...reportView(e.observation, e.at, editedAt), ...targetsView(e.observation, e.at, editedAt) });
 /** What an alert of a Guardian was about, as it was then, and what can still be prepared for it: only while it waits for its owner, and by the recipe the Guardian has now. */
-function alertView(o: OccurrenceRecord, rule: RuleRecord | undefined): Pick<OccurrenceView, 'guardian'> {
-  const { targets } = targetsView(o.observation);
+function alertView(o: OccurrenceRecord, rule: RuleRecord | undefined, editedAt: Date | null): Pick<OccurrenceView, 'guardian'> {
+  const { targets } = targetsView(o.observation, o.dueAt, editedAt);
   return targets ? { guardian: { targets, prepare: o.state === 'PENDING_OWNER' ? parseGuardian(rule?.definition.guardian)?.recipe?.kind ?? null : null } } : {};
 }
 // ── What a Guardian can be asked ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -615,7 +619,7 @@ export function createAutomationService(deps: ServiceDeps) {
     const state = !settles && approval?.status === 'APPLIED' && o.state === 'APPROVAL_CREATED' ? 'COMPLETED' : o.state;
     return { occurrenceId: o.occurrenceId, ruleId: o.ruleId, ruleName: rules.get(o.ruleId)?.name ?? '', kind: o.kind, state, dueAt: o.dueAt.toISOString(), expiresAt: o.expiresAt.toISOString(),
       action: actionView(rules.get(o.ruleId)?.executionMode === 'DELEGATED_WITH_LIMITS' ? singleStrategy(o.strategy) : o.strategy, actionToken(rules.get(o.ruleId)?.definition)), observations: observations(o.observation), ...reportView(o.observation, o.createdAt, editedAt),
-      ...alertView(o, rules.get(o.ruleId)), outcome: o.outcome, decidedAt: o.decidedAt?.toISOString() ?? null, approval,
+      ...alertView(o, rules.get(o.ruleId), editedAt), outcome: o.outcome, decidedAt: o.decidedAt?.toISOString() ?? null, approval,
       notifications: notified.get(o.occurrenceId) ?? [] };
   }
   /**
@@ -732,7 +736,7 @@ export function createAutomationService(deps: ServiceDeps) {
       const owned = new Map(rules.map(r => [r.ruleId, r]));
       const reads = onceEachRun(deps.runtime), editOf = (o: OccurrenceRecord) => edited.get(o.ruleId) ?? null;
       // Only the evidence of a condition can have outlived the comparisons it names.
-      const edited: ReadonlyMap<string, Date> = [...occurrences, ...applied].some(o => evidenceOf(o.observation)) ? await store.lastEdits(owner) : new Map();
+      const edited: ReadonlyMap<string, Date> = [...occurrences, ...applied].some(o => evidenceOf(o.observation) || guardianReport(o.observation)?.targets.some(target => target.network === PORTFOLIO_TARGET)) ? await store.lastEdits(owner) : new Map();
       const open = occurrences.filter(o => o.state === 'PENDING_OWNER' || o.state === 'APPROVAL_CREATED');
       const [notified, asHeld] = await Promise.all([notificationsOf(owner, occurrences.slice(0, 30)), asHeldNow(owner, rules)]);
       const pending = await Promise.all(open.map(o => occurrenceView(o, owned, true, notified, reads, editOf(o))));

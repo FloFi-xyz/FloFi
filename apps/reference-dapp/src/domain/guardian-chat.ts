@@ -26,7 +26,7 @@ import { recipeWords } from './guardian-link.ts';
 import { guardianLimitText } from './guardian-prepare-text.ts';
 import { guardianAnswered, guardianQuestion, STEP_LABELS } from './guardian-question.ts';
 import { guardianEditedBy, guardianEditedPartly, guardianHeard, guardianLacks, guardianRecipe, guardianSaidOf, guardianStarts, guardianUnsaid, PROTOCOL_TYPES, recipeOver, typeOfStep, type GuardianAsk, type GuardianCall, type GuardianSet, type GuardianWhereAsk, type GuardianWhich } from './guardian-spec.ts';
-import { alertsLabel, attentionLabel, checkLine, codeText, groupGuardians, guardianRefs, guardianSettings, guardiansOfPosition, historyLines, missingText, partialText, refusalText, scopeLine, statusLabel, targetLine, unreadText,
+import { alertsLabel, attentionLabel, checkLine, codeText, groupGuardians, guardianRefs, guardianSettings, guardiansOfPosition, hiddenText, historyLines, missingText, partialText, refusalText, scopeLine, statusLabel, targetLine, unreadText,
   valueLine, walletKey, type GuardianEntry, type GuardianSettings, type GuardianWallet, type WatchedTarget } from './guardian-view.ts';
 import { guardianWords, hasWord } from './guardian-words.ts';
 import { markdownText, shownInert } from './market-intelligence-chat.ts';
@@ -275,8 +275,8 @@ function attention(where: Where, about: readonly GuardianEntry[], entries: reado
   const beside = portfolio?.ok ? statedOf(portfolio.value, where).filter(({ place, kind }) => !guardiansOfPosition(view, { owner: place.wallet, network: place.scope.network, protocol: place.scope.protocol, positionId: place.scope.positionId, kind }).some(item => item.rule.state === 'ACTIVE')) : [];
   const parts = [text, ...beside.length ? [`**${translate(language, 'Without a Guardian')}**\n${beside.slice(0, LINES).map(({ place, state }) => `- ${md(place.label, 120)}: ${state(language)}`).join('\n')}`] : []].filter(Boolean);
   // What was not read is said, because an empty answer would otherwise be taken for a quiet one.
-  const gaps = [missingText(view, language), !portfolio?.ok ? `${codeText('POSITIONS_UNAVAILABLE', language)}.` : wholeOf(portfolio.value) ? null : translate(language, 'Part of your positions could not be read.')];
-  const none = parts.length ? null : translate(language, entries.length ? 'Nothing needs your attention.' : 'You have no Guardian yet, and no pool of yours is out of range.');
+  const hidden = hiddenText(about, language, text => md(text)), gaps = [hidden, missingText(view, language), !portfolio?.ok ? `${codeText('POSITIONS_UNAVAILABLE', language)}.` : wholeOf(portfolio.value) ? null : translate(language, 'Part of your positions could not be read.')];
+  const none = parts.length || hidden ? null : translate(language, entries.length ? 'Nothing needs your attention.' : 'You have no Guardian yet, and no pool of yours is out of range.');
   return says([...parts, none && !(entries.length === 0 && !portfolio?.ok) ? none : null, ...gaps].filter(Boolean).join('\n\n'), GUARDIAN_RECALL.SHOWN, { markdown: true, memory: kept(found.slice(0, LINES), given) });
 }
 /** Every position of the wallets was read: one that is not listed is not there. */
@@ -302,8 +302,8 @@ function history(found: Meant, { alerts, days }: { readonly alerts: boolean; rea
     .filter(({ line }) => Date.parse(line.at) >= since && (!alerts || line.kind === 'ALERT')).sort((a, b) => Date.parse(b.line.at) - Date.parse(a.line.at));
   const failed = facts.history.some(item => !item.read.ok), title = several ? null : `**${md(found.entries[0]!.name)}**`;
   const text = lines.slice(0, LINES).map(({ line, entry }) => `- ${when.format(new Date(line.at))} · ${line.text}${several ? ` · ${md(entry.name)}` : ''}${line.details.length ? `: ${line.details.slice(0, TARGETS).map(detail => md(detail, 240)).join('; ')}` : ''}`).join('\n');
-  const none = failed ? translate(language, 'Part of the history could not be read. Try again in a moment.') : lines.length ? null : translate(language, alerts ? 'No alert in that time.' : 'Nothing was recorded yet.');
-  return says([title, text, none].filter(Boolean).join('\n\n'), GUARDIAN_RECALL.SHOWN, { markdown: true, memory: kept(found.entries, given, several ? undefined : found.entries[0]!.id), ...lines.length > LINES ? { link: agents(language) } : {} });
+  const hidden = hiddenText(found.entries, language, name => md(name)), none = failed ? translate(language, 'Part of the history could not be read. Try again in a moment.') : lines.length || hidden ? null : translate(language, alerts ? 'No alert in that time.' : 'Nothing was recorded yet.');
+  return says([title, text, hidden, none].filter(Boolean).join('\n\n'), GUARDIAN_RECALL.SHOWN, { markdown: true, memory: kept(found.entries, given, several ? undefined : found.entries[0]!.id), ...lines.length > LINES ? { link: agents(language) } : {} });
 }
 
 // ── Changed ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

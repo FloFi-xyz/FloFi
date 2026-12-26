@@ -296,7 +296,8 @@ export type GuardianReportView = { readonly asOf: string; /** Whether everything
   /** Beyond what one Guardian follows, or of a value nobody can state (`unvalued`). */ readonly untracked: number };
 /** Why a Guardian asks for its owner: a condition holds, a workflow can be prepared, what it watched is gone, it cannot read, or it lost its wallet. */
 export type GuardianAttention = 'PREPARE' | 'ALERT' | 'CLOSED' | 'UNREAD' | 'REVOKED';
-export type GuardianView = Omit<Guardian, 'version' | 'account'> & { readonly text: Readonly<Record<'EN' | 'PT', string>>; readonly report: GuardianReportView | null; readonly attention: GuardianAttention | null };
+export type GuardianView = Omit<Guardian, 'version' | 'account'> & { readonly text: Readonly<Record<'EN' | 'PT', string>>; readonly report: GuardianReportView | null; readonly attention: GuardianAttention | null;
+  /** It covers wallets this caller did not prove (`portfolio-shown.ts`): the scope names only the ones they did, and what it found is not here. It is no copy to edit from. */ readonly hidden?: true };
 /** The recorded steps that say nothing of what a check found: what the owner did to it, that it ended, and that its wallet left the account. */
 export const GUARDIAN_LIFECYCLE = ['AUTOMATION_EDITED', 'AUTOMATION_PAUSED', 'AUTOMATION_RESUMED', 'AUTOMATION_EXPIRED', 'GUARDIAN_WALLET_REVOKED'] as const;
 /** What an owner sends: everything but the identity the server gives. */

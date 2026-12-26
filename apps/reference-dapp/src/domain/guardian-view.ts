@@ -117,8 +117,8 @@ const TAKES: Readonly<Record<GuardianChange, (rule: GuardianRule) => boolean>> =
   DELETE: () => true, PAUSE: rule => rule.state === 'ACTIVE',
   // A wallet that is back in the account is not REVOKED in the view any more. While it is, the server refuses to go on.
   RESUME: rule => rule.state === 'PAUSED' && rule.guardian?.attention !== 'REVOKED',
-  // One a newer FloFi saved is not overwritten with what this one understands of it, and a database without in-place edits has none.
-  EDIT: rule => (rule.state === 'ACTIVE' || rule.state === 'PAUSED') && Boolean(rule.guardian) && rule.telegramEnabled !== undefined };
+  // One a newer FloFi saved is not overwritten with what this one understands of it, nor one whose other wallets are not shown here, and a database without in-place edits has none.
+  EDIT: rule => (rule.state === 'ACTIVE' || rule.state === 'PAUSED') && Boolean(rule.guardian) && !rule.guardian!.hidden && rule.telegramEnabled !== undefined };
 /** The rules of a Guardian that can take a change, each with the version its owner saw. None: the change is not offered. */
 export const guardianRefs = (entry: Pick<GuardianEntry, 'rules'>, change: GuardianChange): readonly GuardianRuleRef[] =>
   entry.rules.filter(TAKES[change]).map(({ owner, ruleId, version }) => ({ namespace: owner.namespace, address: owner.address, ruleId, version }));
@@ -207,6 +207,10 @@ export function partialText(entry: Pick<GuardianEntry, 'partial' | 'gaps' | 'unt
   return parts.filter(Boolean).join(' ') || null;
 }
 
+/** The Guardians of a list that found nothing this caller may see, each with why: nobody can say of them that all is quiet. */
+export const hiddenText = (entries: readonly Pick<GuardianEntry, 'name' | 'guardian'>[], language: Language, name: (text: string) => string = text => text): string | null =>
+  entries.flatMap(entry => entry.guardian?.hidden ? [`${name(entry.name)}: ${codeText(GUARDIAN_WALLETS_NOT_PROVEN, language)}.`] : []).join('\n') || null;
+
 // ── Positions of the Portfolio ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 /**
  * One position as the server's own scan names it (`guardedPosition`). `network`: a registry key or its chain id. `asset`: one deposit of it, by asset key. `kind`: what it is, so that a Guardian of
@@ -273,7 +277,7 @@ export function attentionText(entry: Pick<GuardianEntry, 'attention' | 'guardian
     case 'PREPARE': case 'ALERT': return entry.guardian ? `${capital(entry.guardian.text[language])}.` : null;
     case 'CLOSED': return translate(language, 'What this Guardian watched is no longer in the wallet.');
     case 'UNREAD': return translate(language, entry.guardian?.schedule ? 'FloFi could not read this in the last check. It tries again at the next one.' : 'FloFi could not read this in the last checks. It keeps trying.');
-    case 'REVOKED': return translate(language, entry.guardian?.scope.kind === 'PORTFOLIO' && entry.guardian.scope.wallets.length > 1 ? 'One of its wallets left your account, so FloFi stopped watching them.' : 'This wallet left your account, so FloFi stopped watching it.');
+    case 'REVOKED': return translate(language, entry.guardian?.scope.kind === 'PORTFOLIO' && (entry.guardian.hidden || entry.guardian.scope.wallets.length > 1) ? 'One of its wallets left your account, so FloFi stopped watching them.' : 'This wallet left your account, so FloFi stopped watching it.');
   }
 }
 /** The kind of a Guardian; one this FloFi cannot read is only a Guardian. */

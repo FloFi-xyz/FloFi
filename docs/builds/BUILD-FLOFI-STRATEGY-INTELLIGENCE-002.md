@@ -74,7 +74,8 @@ COINGECKO_API_KEY=… COINGECKO_API_PLAN=demo pnpm vitest run apps/reference-dap
 ## 4. Methodology
 
 **Target.** Whole hundredths of a percent that add up to exactly 100%. Nothing is normalized. A percentage has to be the person's: in their digits, as it was in an allocation they change, or in their own words quoted
-by the model and found in their messages. A quote that FloFi reads whole and that says another number, or none ("BTC and ETH"), proves nothing. Otherwise the call is refused and the model asks. The difference a Guardian
+by the model and found in their messages. A quote that FloFi reads whole and that says another number, or none ("BTC and ETH"), proves nothing. Words FloFi does not know ("half and half") are taken as the model read
+them, and the target is on screen before anything is pressed. Otherwise the call is refused and the model asks. The difference a Guardian
 accepts is marked on its card as a starting point when they did not write it.
 
 **Identity.** A coin is a list of verified addresses, or one token by network and contract. Wrapped ether counts as ether. A target that names a coin and one of its own forms
@@ -101,7 +102,7 @@ amount from the person it starts from $1,000, which the card also says.
   nothing. It answers a draft for the editor, which holds no authority.
 - **Wallets.** A Guardian can watch up to six wallets of one FloFi account. Each is asked for as it is saved, at every check and at every preparation. One that left ends the whole Guardian, because a share of what is left
   would be another number. Without an account it watches its own wallet only.
-- **Who sees it.** Whoever proved only one of its wallets can pause or delete it, and sees none of the others, no figure, alert or check. Changing it or preparing its swaps takes a session of its account. The same holds for
+- **Who sees it.** Whoever proved only one of its wallets can pause or delete it, and sees none of the others, no figure, alert or check, and is told so. Changing it or preparing its swaps takes a session of its account. The same holds for
   a Telegram chat whose grant does not cover them all, and for MCP.
 - **Notifications.** Telegram gets the figures only while every wallet of the portfolio is granted, asked again at the moment of each send. Otherwise it gets the alert without them.
 - **No double proposal.** One rule watches the portfolio, from one wallet. One alert is open at a time. An alert ends after 72 hours, and a later run that still finds the portfolio away tells of it again: every month, every
@@ -149,7 +150,11 @@ One review round (workflow, automations, security) ran on this build. Its findin
 
 - The gas reserve for a plan of several swaps (section 2). It is one table for every surface, and another build's to change.
 - A daily Guardian tells again on the third day and not on the next one. An alert is open for 72 hours, and there is one at a time.
-- Digits count as the person's wherever they wrote them, so "90 days" would allow a 90%. The weights still have to add up to 100%, and the person reads the target before pressing anything.
+- Digits count as the person's wherever they wrote them, so "90 days" would allow a 90%, and a quote with a word FloFi does not know can stand for any percentage. A list of phrases would be the model's work done
+  twice. The weights still have to add up to 100%, and the person reads the target before pressing anything.
+
+The security reviewer then read the fixes. Four findings were closed. What it found in them is fixed too: an edit made from a view without the other wallets, silence taken for quiet, and figures from before the wallets
+changed.
 
 ## 8. Owner decisions and activation
 
