@@ -45,7 +45,7 @@ export function scriptedGuardians(offered: readonly GuardianMetric[] = GUARDIAN_
     calls.push({ owner: owner.address, scope: guardian.scope });
     const seen = typeof found === 'function' ? found() : found, { scope } = guardian;
     // What a real one does with the scope: one position is that position and no other.
-    const inside = (item: GuardianSubject) => scope.kind === 'POSITION' ? targetKey(item) === targetKey(scope) : (!scope.networks.length || scope.networks.includes(item.network)) && (!scope.assets.length || item.asset !== null && scope.assets.includes(item.asset));
+    const inside = (item: GuardianSubject) => scope.kind === 'POSITION' ? targetKey(item) === targetKey(scope) : scope.kind === 'PORTFOLIO' || (!scope.networks.length || scope.networks.includes(item.network)) && (!scope.assets.length || item.asset !== null && scope.assets.includes(item.asset));
     return { ...seen, targets: seen.targets.filter(item => inside(item.subject)).map(item => ({ ...item, readings: new Map([...item.readings].map(([id, value]) => [id, value.ok ? { ...value, observedAt: now.toISOString() } : value])) })) };
   } };
   return { observer, calls, see: (value: GuardianObserved | (() => GuardianObserved)) => { found = value; } };

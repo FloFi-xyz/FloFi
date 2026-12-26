@@ -12,11 +12,13 @@
  */
 import { subtractDecimals } from '../automations/decimal.ts';
 import { leavesOf, nodesOf, say } from '../automations/expression.ts';
-import { GUARDIAN_LIMITS, GUARDIAN_RECIPES, GUARDIAN_TARGET, GUARDIAN_VERSION, guardianChange, guardianMetricText, guardianMetricUnit, readGuardian, type GuardianExpression, type GuardianMode, type GuardianPredicate,
+import { targetAssetKey, WHOLE_BPS, type TargetAllocation } from '../automations/allocation.ts';
+import { allocationWords, GUARDIAN_LIMITS, GUARDIAN_RECIPES, GUARDIAN_TARGET, GUARDIAN_VERSION, guardianChange, guardianMetricText, guardianMetricUnit, guardianTypeText, ownerKey, readGuardian, type GuardianExpression, type GuardianMode, type GuardianPredicate,
   type GuardianRecipe, type GuardianScope, type GuardianType } from '../automations/guardian.ts';
 import type { GuardianPrepareRequest } from '../automations/views.ts';
 import type { Language } from '../i18n/language.ts';
 import { translate } from '../i18n/translate.ts';
+import type { AllocationAsk } from './allocation-ask.ts';
 import type { GuardianCall } from './guardian-spec.ts';
 import { scopeIn, UNSAVED_GUARDIAN, walletKey, type GuardianSettings, type GuardianWallet } from './guardian-view.ts';
 import { PEGS } from './pegged-assets.ts';
@@ -27,7 +29,8 @@ export type GuardianChangeKind = 'PAUSE' | 'RESUME' | 'DELETE';
 export type GuardianPlace = { readonly label: string; readonly wallet: GuardianWallet; readonly scope: Extract<GuardianScope, { readonly kind: 'POSITION' }> };
 /** What pressing a choice asks for: the same request with what was open in it settled. CALL: of a request a model named in closed fields, which has no words to read again. */
 export type GuardianThen = { readonly op: 'PREPARE'; readonly owner: GuardianWallet; readonly request: GuardianPrepareRequest } | { readonly op: 'EDIT'; readonly id: string; readonly request: string }
-  | { readonly op: 'CALL'; /** The one Guardian it is about, when it is about one. */ readonly id?: string; readonly call: GuardianCall; /** Its numbers that the person did not say (`guardianUnsaid`). */ readonly unsaid: readonly string[] };
+  | { readonly op: 'CALL'; /** The one Guardian it is about, when it is about one. */ readonly id?: string; readonly call: GuardianCall; /** Its numbers that the person did not say (`guardianUnsaid`). */ readonly unsaid: readonly string[] }
+  /** What a link of a chat without wallets asked of an allocation (`allocation-link.ts`), answered here as if it had been asked here. */ | { readonly op: 'ALLOCATION'; readonly ask: AllocationAsk };
 export type GuardianDraftCard = { readonly kind: 'DRAFT'; readonly settings: GuardianSettings; readonly wallets: readonly GuardianWallet[]; /** The fields nobody gave a value to (`GuardianField.id`), or all of the condition. */ readonly starts: 'ALL' | readonly string[];
   /** Everything of the kind the person asked about, when `settings.scope` is one position of it, and how it is called. */ readonly whole: GuardianScope; readonly wholeName: string; readonly places: readonly GuardianPlace[];
   /** Several positions answer to the words and one Guardian cannot hold only them: nothing is created before the person chooses. */ readonly choose?: true };
@@ -67,7 +70,7 @@ function recipeFields(recipe: GuardianRecipe | null, symbol: string, language: L
   switch (recipe?.kind) {
     case 'REPAY': case 'ADD_COLLATERAL': return [{ id: 'goal', label: translate(language, recipe.target.metric === 'LTV' ? 'Until LTV' : 'Until health factor'), value: recipe.target.value, before: '', after: recipe.target.metric === 'LTV' ? '%' : '' }];
     case 'REBALANCE': return [{ id: 'width', label: translate(language, 'New range, each side'), value: recipe.range.kind === 'PERCENT' ? recipe.range.percent : '', before: '', after: '%', empty: translate(language, 'Same width') }, slippage(recipe.slippageBps)];
-    case 'CONVERT': return [slippage(recipe.slippageBps)];
+    case 'CONVERT': case 'ALLOCATE': return [slippage(recipe.slippageBps)];
     case 'SUPPLY': return [{ id: 'keep', label: translate(language, 'Keep in the wallet'), value: recipe.keep, before: '', after: symbol }];
     default: return [];
   }
@@ -84,6 +87,9 @@ export function guardianFields(settings: GuardianSettings, language: Language): 
   const held = nodesOf(expression.root).flatMap(node => node.op === 'SUSTAINED' ? [{ id: `for:${node.id}`, label: translate(language, 'For at least'), before: '', ...timeOf(node.minutes, language) }] : []);
   // As a person of this language writes it. What they type is read in both.
   const written = (field: GuardianField): GuardianField => language === 'PT' ? { ...field, value: field.value.replace('.', ',') } : field;
+  // One on a schedule looks on its days: the interval of its condition and the time between two alerts say nothing of it.
+  const { schedule } = settings;
+  if (schedule) return [...leavesOf(expression.root).flatMap(leaf => leafField(leaf, symbol, language)), ...schedule.frequency === 'MONTHLY' ? [{ id: 'day', label: translate(language, 'Day of the month'), value: String(schedule.monthDays![0]), before: '', after: '' }] : [], ...mode === 'PREPARE' ? recipeFields(recipe, symbol, language) : []].map(written);
   return [...leavesOf(expression.root).flatMap(leaf => leafField(leaf, symbol, language)), ...held, { id: 'every', label: translate(language, 'Check every'), before: '', ...timeOf(expression.checkEveryMinutes, language) },
     ...mode === 'MONITOR' ? [] : [{ id: 'cooldown', label: translate(language, 'Time between alerts'), before: '', ...timeOf(cooldownMinutes, language) }], ...mode === 'PREPARE' ? recipeFields(recipe, symbol, language) : []].map(written);
 }
@@ -96,8 +102,8 @@ const mapped = (node: Node, change: (node: Node) => Node): Node => change(node.o
 export function checkedSettings(settings: GuardianSettings): GuardianSettings | null {
   const { name, timezone, telegram, ...block } = settings, read = readGuardian({ ...block, version: GUARDIAN_VERSION, id: UNSAVED_GUARDIAN, account: null });
   if (!read.ok) return null;
-  const { type, mode, scope, expression, cooldownMinutes, recovery, recipe } = read.guardian;
-  return { name, type, mode, scope, expression, cooldownMinutes, recovery, recipe, timezone, telegram };
+  const { type, mode, scope, expression, cooldownMinutes, recovery, recipe, schedule } = read.guardian;
+  return { name, type, mode, scope, expression, cooldownMinutes, recovery, recipe, ...schedule ? { schedule } : {}, timezone, telegram };
 }
 /** The settings with one value changed, or null when what was typed is no value for it: the card then keeps the text and offers no button. */
 export function withGuardianField(settings: GuardianSettings, { id, scale }: Pick<GuardianField, 'id' | 'scale'>, raw: string): GuardianSettings | null {
@@ -108,11 +114,12 @@ export function withGuardianField(settings: GuardianSettings, { id, scale }: Pic
   if (id.startsWith('is:')) return root(node => node.op === 'IS' && `is:${node.id}` === id ? { ...node, value: fell(node) ? `-${value}` : value } : node);
   if (id.startsWith('for:')) return minutes === null ? null : root(node => node.op === 'SUSTAINED' && `for:${node.id}` === id ? { ...node, minutes } : node);
   if (id === 'every') return minutes === null ? null : checkedSettings({ ...settings, expression: { ...expression, checkEveryMinutes: minutes } });
+  if (id === 'day') return settings.schedule?.frequency === 'MONTHLY' && /^[0-9]{1,2}$/.test(value) ? checkedSettings({ ...settings, schedule: { ...settings.schedule, monthDays: [Number(value)] } }) : null;
   if (id === 'cooldown') return minutes === null ? null : checkedSettings({ ...settings, cooldownMinutes: minutes });
   if (id === 'goal' && (recipe?.kind === 'REPAY' || recipe?.kind === 'ADD_COLLATERAL')) return checkedSettings({ ...settings, recipe: { ...recipe, target: { ...recipe.target, value } } });
   if (id === 'width' && recipe?.kind === 'REBALANCE') return checkedSettings({ ...settings, recipe: { ...recipe, range: { kind: 'PERCENT', percent: value } } });
   if (id === 'keep' && recipe?.kind === 'SUPPLY') return checkedSettings({ ...settings, recipe: { ...recipe, keep: value } });
-  if (id === 'slippage' && (recipe?.kind === 'REBALANCE' || recipe?.kind === 'CONVERT')) {
+  if (id === 'slippage' && (recipe?.kind === 'REBALANCE' || recipe?.kind === 'CONVERT' || recipe?.kind === 'ALLOCATE')) {
     // Basis points exactly: a third decimal of a percent is not one.
     const [whole = '0', part = ''] = value.split('.');
     return part.length > 2 ? null : checkedSettings({ ...settings, recipe: { ...recipe, slippageBps: Number(whole) * 100 + Number(part.padEnd(2, '0')) } });
@@ -135,6 +142,7 @@ export function recipeStart(kind: GuardianRecipe['kind'], { expression, recipe }
     case 'SUPPLY': return { kind, keep: '0' };
     case 'WITHDRAW': case 'COLLECT': case 'EXIT': case 'MIGRATE': return { kind };
     case 'CONVERT': return null;
+    case 'ALLOCATE': return { kind, slippageBps: 100 };
   }
 }
 /** What this Guardian can be set to prepare on a card. */
@@ -144,6 +152,32 @@ export function withGuardianMode(settings: GuardianSettings, mode: GuardianMode,
   const offered = recipesOffered(settings), recipe = mode !== 'PREPARE' ? null : (kind ? offered.find(item => item.kind === kind) : settings.recipe ?? offered[0]) ?? null;
   return { ...settings, mode: mode === 'PREPARE' && !recipe ? 'NOTIFY' : mode, recipe };
 }
+
+// ── A target allocation ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+export type PortfolioScope = Extract<GuardianScope, { readonly kind: 'PORTFOLIO' }>;
+/** What a Guardian of an allocation is called until its owner names it. */
+export const allocationName = (target: TargetAllocation, language: Language): string => `${guardianTypeText('ALLOCATION', language)} · ${allocationWords(target, language)}`.slice(0, 80).trim();
+/** Whether FloFi gave it this name, so a new target takes a new one with it. A name its owner wrote stays. */
+const namedByTarget = (name: string, target: TargetAllocation): Language | null => (['EN', 'PT'] as const).find(language => allocationName(target, language) === name) ?? null;
+const retargeted = (settings: GuardianSettings, scope: PortfolioScope, target: TargetAllocation): GuardianSettings | null => {
+  const language = namedByTarget(settings.name, scope.target);
+  return checkedSettings({ ...settings, ...language ? { name: allocationName(target, language) } : {}, scope: { ...scope, target } });
+};
+/** Hundredths of a percent, exactly: a third decimal is not one. */
+function bpsOf(raw: string): number | null {
+  const [whole = '0', part = ''] = (typed(raw) ?? 'x').split('.');
+  return /^[0-9]{1,3}$/.test(whole) && part.length <= 2 ? Number(whole) * 100 + Number(part.padEnd(2, '0')) : null;
+}
+/** The weights of `items` as typed, by asset. The settings with them while each is a number and they add up to exactly 100%; else null, with what they add up to. One at zero leaves the target. */
+export function withWeights(settings: GuardianSettings, scope: PortfolioScope, items: TargetAllocation, texts: Readonly<Record<string, string>>): { readonly settings: GuardianSettings | null; readonly totalBps: number | null } {
+  const weights = items.map(item => { const text = texts[targetAssetKey(item)]; return { ...item, bps: text === undefined ? item.bps : text.trim() === '' ? 0 : bpsOf(text) }; }), totalBps = weights.some(item => item.bps === null) ? null : weights.reduce((sum, item) => sum + item.bps!, 0);
+  return { settings: totalBps === WHOLE_BPS ? retargeted(settings, scope, weights.filter(item => item.bps) as TargetAllocation) : null, totalBps };
+}
+/** The settings over these wallets, or null when none is left. */
+export const withWallets = (settings: GuardianSettings, scope: PortfolioScope, wallets: readonly GuardianWallet[]): GuardianSettings | null => wallets.length ? checkedSettings({ ...settings, scope: { ...scope, wallets } }) : null;
+export const inPortfolio = (scope: PortfolioScope, wallet: GuardianWallet): boolean => scope.wallets.some(item => ownerKey(item) === ownerKey(wallet));
+/** What a saved Guardian of an allocation becomes with the settings of a draft: the draft's, under the name its owner gave it. */
+export const ontoSaved = (draft: GuardianSettings, saved: GuardianSettings): GuardianSettings => saved.scope.kind === 'PORTFOLIO' && !namedByTarget(saved.name, saved.scope.target) ? { ...draft, name: saved.name } : draft;
 
 // ── Where, and in which wallets ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** The wallets a draft can be created in: the ones where its scope can name something, at most as many as one Guardian covers. One position is in one wallet. */
@@ -204,4 +238,4 @@ export const keptCards = (records: readonly GuardianCardRecord[]): readonly Guar
   return card.kind === 'PICK' || card.kind === 'DRAFT' && card.choose ? [] : card.kind === 'DRAFT' ? [{ ...record, card: { ...card, places: card.places.filter(place => samePlace(place.scope, card.settings.scope)) } }] : [record];
 });
 /** Whether a kind of Guardian watches positions, which are the ones a card can be narrowed to. */
-export const watchesPositions = (type: GuardianType): boolean => GUARDIAN_TARGET[type] !== 'ASSET';
+export const watchesPositions = (type: GuardianType): boolean => GUARDIAN_TARGET[type] === 'POSITION' || GUARDIAN_TARGET[type] === 'DEPOSIT';

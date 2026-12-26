@@ -14,7 +14,7 @@
  */
 import { formatWhen } from '../automations/explain.ts';
 import { inUnit, networkName, say as bilingual } from '../automations/expression.ts';
-import { GUARDIAN_TYPES, guardianPreset, guardianText, guardianTypeText, type GuardianExpression, type GuardianRecipe, type GuardianType } from '../automations/guardian.ts';
+import { WATCHED_TYPES, guardianPreset, guardianText, guardianTypeText, scopeNames, type GuardianExpression, type GuardianRecipe, type GuardianType } from '../automations/guardian.ts';
 import type { GuardiansView, RuleHistoryView } from '../automations/views.ts';
 import type { Language } from '../i18n/language.ts';
 import { translate } from '../i18n/translate.ts';
@@ -46,7 +46,7 @@ const LISTED = 10, DETAILED = 3, TARGETS = 10, STEPS = 10, HISTORIES = 6, RULE_I
 /** What a conversation kept, checked again, or null. */
 export function guardianThreadOf(value: unknown): GuardianThread | null {
   const { key, ids, focus, types } = (value ?? {}) as Partial<Record<keyof GuardianThread, unknown>>, rule = (id: unknown): id is string => typeof id === 'string' && RULE_ID.test(id);
-  return typeof key === 'string' && Array.isArray(ids) && ids.length > 0 && ids.length <= LISTED && ids.every(rule) && Array.isArray(types) && types.every(type => (GUARDIAN_TYPES as readonly unknown[]).includes(type))
+  return typeof key === 'string' && Array.isArray(ids) && ids.length > 0 && ids.length <= LISTED && ids.every(rule) && Array.isArray(types) && types.every(type => (WATCHED_TYPES as readonly unknown[]).includes(type))
     && (focus === undefined || rule(focus) && ids.includes(focus)) ? { key, ids, ...focus === undefined ? {} : { focus }, types: types as GuardianType[] } : null;
 }
 /**
@@ -105,8 +105,8 @@ function named({ guardian, targets, state }: GuardianEntry, { types, protocols, 
   if (!guardian) return !types && !protocols && !networks && !assets;
   const { scope } = guardian, among = (said: readonly string[] | undefined, own: readonly string[], seen: readonly (string | null)[]) => !said || (own.length ? own : seen).some(name => name !== null && said.includes(name)) || !own.length && !targets.length;
   const holds = (target: WatchedTarget, symbol: string) => [target.symbol ?? '', ...target.label.split(/[/·\s]+/)].some(name => plain(name) === plain(symbol));
-  return (!types || types.includes(guardian.type)) && among(protocols, scope.kind === 'POSITION' ? [scope.protocol] : scope.protocols, targets.map(target => target.protocol))
-    && among(networks, scope.kind === 'POSITION' ? [scope.network] : scope.networks, targets.map(target => target.network)) && (!assets || !targets.length || targets.some(target => assets.every(symbol => holds(target, symbol))));
+  return (!types || types.includes(guardian.type)) && among(protocols, scopeNames(scope).protocols, targets.map(target => target.protocol))
+    && among(networks, scopeNames(scope).networks, targets.map(target => target.network)) && (!assets || !targets.length || targets.some(target => assets.every(symbol => holds(target, symbol))));
 }
 /** The Guardians a message is about, or the place in the list that is not there. */
 function chosen(entries: readonly GuardianEntry[], intent: GuardianIntent, last: GuardianThread | null): { readonly entries: readonly GuardianEntry[] } | { readonly missing: number } {

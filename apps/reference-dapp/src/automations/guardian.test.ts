@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
 import { evaluateExpression } from './expression.ts';
-import { GUARDIAN_LIMITS, GUARDIAN_METRICS, GUARDIAN_RECIPES, GUARDIAN_TYPES, guardianMetrics, guardianPreset, guardianScopeText, guardianText, readGuardian, readGuardianExpression, targetKey, targetMark, type Guardian, type GuardianType } from './guardian.ts';
+import { WATCHED_TYPES, GUARDIAN_LIMITS, GUARDIAN_METRICS, GUARDIAN_RECIPES, GUARDIAN_TYPES, guardianMetrics, guardianPreset, guardianScopeText, guardianText, readGuardian, readGuardianExpression, targetKey, targetMark, type Guardian, type GuardianType } from './guardian.ts';
 
 const ID = `grd_${'a'.repeat(26)}`;
 const guardian = (type: GuardianType = 'LENDING', over: Partial<Guardian> = {}): Guardian => ({ version: 1, id: ID, account: null, type, mode: 'NOTIFY', scope: { kind: 'WALLET', networks: [], protocols: [], assets: [] }, recipe: null, ...guardianPreset(type), ...over });
@@ -15,7 +15,7 @@ describe('Guardian model', () => {
       for (const language of ['EN', 'PT'] as const) expect(guardianText(value.expression, language)).not.toMatch(/undefined|null|\[object/);
       expect(guardianMetrics(type).length).toBeGreaterThan(0);
     }
-    expect(new Set(GUARDIAN_TYPES.flatMap(guardianMetrics)).size).toBe(GUARDIAN_METRICS.length);
+    expect(new Set(WATCHED_TYPES.flatMap(guardianMetrics)).size).toBe(GUARDIAN_METRICS.length);
   });
   it('refuses what it does not know, closed on every key', () => {
     expect(code({ ...guardian(), version: 2 })).toBe('GUARDIAN_VERSION_UNSUPPORTED');
@@ -40,7 +40,7 @@ describe('Guardian model', () => {
     expect(code(guardian('LIQUIDITY', { mode: 'PREPARE', recipe: { kind: 'REBALANCE', range: { kind: 'KEEP_WIDTH' }, slippageBps: 50 } }))).toBeNull();
     expect(code(guardian('LENDING', { mode: 'PREPARE', recipe: { kind: 'EXIT' } }))).toBe('GUARDIAN_RECIPE_INVALID');
     expect(code(guardian('LENDING', { mode: 'PREPARE', recipe: { kind: 'REPAY', target: { metric: 'HEALTH_FACTOR', value: '1' } } }))).toBe('GUARDIAN_RECIPE_INVALID');
-    expect(Object.keys(GUARDIAN_RECIPES)).toEqual([...GUARDIAN_TYPES]);
+    expect(Object.keys(GUARDIAN_RECIPES)).toEqual([...WATCHED_TYPES]);
   });
   it('says a change as a change', () => {
     const expression = (metric: string, value: string, comparison = 'GT') => { const read = readGuardianExpression({ version: 1, checkEveryMinutes: 15, root: { op: 'IS', id: 'c1', metric, comparison, value, change: true } }, 'LENDING'); if (!read.ok) throw new Error(read.code); return read.expression; };

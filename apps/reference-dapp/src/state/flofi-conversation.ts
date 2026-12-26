@@ -117,6 +117,8 @@ import { conversationCopy } from '../domain/conversation-copy';
 import { emptyPreparedWorkflow, emptyWorkflow, isPreparedWorkflow } from '../domain/initial-workflow';
 import { aboutCurrentWorkflow, addsOperation, asksForOperation, extendsCurrentWorkflow } from '../domain/workflow-renewal';
 import { GUARDIAN_RECALL, preparedNotes, preparedTitle, type GuardianMemory } from '../domain/guardian-chat';
+import type { AllocationAsk } from '../domain/allocation-ask';
+import { readAllocationLink } from '../domain/allocation-link';
 import { keptCards, type GuardianCard, type GuardianCardRecord, type GuardianThen } from '../domain/guardian-card';
 import type { PreparedWorkflowView } from '../automations/views';
 import { shortAddress } from '../domain/wallet-portfolio';
@@ -1108,6 +1110,26 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       append(scope, { role: 'ai', text: reply.text, options: reply.options, ...reply.markdown ? { rich: true } : {}, ...reply.link ? { link: reply.link } : {}, ...privateNotesOf(reply), ...cards });
     } finally { if (scope === session.current) { lock.current = false; setSending(false); } }
   }
+  // BUILD-FLOFI-STRATEGY-INTELLIGENCE-002: what a chat without wallets asked of an allocation, opened here by its link (`domain/allocation-link.ts`). It is answered as if it had been asked here, once, and taken out of the
+  // address: it prepares and creates nothing, and each of its buttons is still the person's to press.
+  const [linkedAllocation, setLinkedAllocation] = useState<AllocationAsk | null>(null);
+  useEffect(() => {
+    if (!direct) return;
+    const read = () => {
+      const { hash = '', pathname = '', search = '' } = window.location ?? {};
+      if (!hash.startsWith('#allocation=')) return;
+      window.history.replaceState(window.history.state, '', pathname + search);
+      setLinkedAllocation(readAllocationLink(hash));
+    };
+    read();
+    window.addEventListener('hashchange', read);
+    return () => window.removeEventListener('hashchange', read);
+  }, [direct]);
+  useEffect(() => {
+    if (!linkedAllocation || thread.key !== conversationKey || lock.current || copilot.busy || !copilot.chooseGuardian) return;
+    setLinkedAllocation(null);
+    void chooseGuardian({ op: 'ALLOCATION', ask: linkedAllocation });
+  });
   /**
    * Whether the conversation a card was drawn in is still the one on screen. The service can answer its button after the person opened another one, or signed in to another account: what it says names their
    * contacts, wallets or Guardians, and it belongs to no other conversation. The card is there again where it was, and pressing it does nothing twice.

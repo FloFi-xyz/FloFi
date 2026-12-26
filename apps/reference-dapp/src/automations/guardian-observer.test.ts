@@ -65,7 +65,7 @@ describe('what a deployment can offer', () => {
     const port = {} as YieldReadPort, price: PriceSource = { ...OFF_SOURCE, id: 'chainlink', assets: ['USDC'] };
     expect([...observerOf({}).guardians.metrics()]).toEqual([]);
     expect([...observerOf({ portfolio: reads(snapshotOf([], [])) }).guardians.metrics()]).toEqual(['HEALTH_FACTOR', 'LTV', 'LIQUIDATION_DISTANCE', 'COLLATERAL_USD', 'DEBT_USD', 'BORROW_APY', 'SUPPLY_APY',
-      'IN_RANGE', 'RANGE_DISTANCE', 'POSITION_USD', 'POOL_TVL_USD', 'FEES_USD', 'EXPOSURE_USD']);
+      'IN_RANGE', 'RANGE_DISTANCE', 'POSITION_USD', 'POOL_TVL_USD', 'FEES_USD', 'EXPOSURE_USD', 'ALLOCATION_DRIFT']);
     const metrics = observerOf({ portfolio: reads(snapshotOf([], [])), yields: port, price }).guardians.metrics();
     for (const metric of ['MARKET_LIQUIDITY_USD', 'PEG_DEVIATION', 'BETTER_APY'] as const) expect(metrics).toContain(metric);
   });

@@ -23,7 +23,7 @@ import { automationHarness, enabledRuntime, ORIGIN, OWNER_A, OWNER_B, weeklyDca 
 import { dispatchAutomations } from './dispatch.ts';
 import { OCCURRENCE_TTL } from './evaluator.ts';
 import { formatWhen } from './explain.ts';
-import type { Guardian, GuardianObserver, GuardianTargetView } from './guardian.ts';
+import { guardianPreset, type Guardian, type GuardianObserver, type GuardianTargetView } from './guardian.ts';
 import { encodeGuardianReport } from './guardian-evaluator.ts';
 import { aave, guardianOf, observed, scriptedGuardians, target } from './guardian-evaluator.test-harness.ts';
 import { NO_LIMITS } from './limits.ts';
@@ -221,6 +221,17 @@ describe('a Guardian\'s alert', () => {
     // Neither the provider nor a log learns of the other text, the mark, a figure or whose wallet it is.
     expect(JSON.stringify(d.api.calls)).not.toMatch(/granted|[0-9a-f]{64}/);
     expect(d.logs.join('\n')).not.toMatch(/1\.42|1\.5|Aave|0xa1a1|[0-9a-f]{64}/);
+  });
+  it('BUILD-FLOFI-STRATEGY-INTELLIGENCE-002: of a portfolio of several wallets, the figures go out only while every one of them is the account\'s', async () => {
+    const PORTFOLIO = { type: 'ALLOCATION', ...guardianPreset('ALLOCATION'), schedule: { frequency: 'MONTHLY', weekday: null, time: '09:00', monthDays: [1] },
+      scope: { kind: 'PORTFOLIO', target: [{ coin: 'BTC', bps: 10_000 }], only: false, wallets: [OWNER_A, OWNER_B].map(({ namespace, address }) => ({ namespace: namespace as 'eip155', address })) } } as Partial<Guardian>;
+    const said = (d: Deployment) => d.read(TELEGRAM_USER).at(-1)!, plain = ['Allocation Guardian', 'Your condition is met.', 'Wallets: 2'], d = deployment();
+    await d.linkAccount(OWNER_A, await d.chat(TELEGRAM_USER)); await d.consent(true);
+    // The second wallet is not the account's: its share is in the figure, so none is told.
+    await raised(d, OWNER_A, PORTFOLIO); await d.dispatch(); expect(said(d).slice(0, 3)).toEqual(plain);
+    await d.hold(OWNER_B); await raised(d, OWNER_A, PORTFOLIO); await d.dispatch(); expect(said(d)[0]).toBe('Allocation Guardian “My Aave loan”'); expect(said(d)).toContain('Wallets: 2');
+    // It left after the check that found it.
+    await raised(d, OWNER_A, PORTFOLIO); await t.db.query('DELETE FROM flofi_account_identities WHERE subject = $1', [OWNER_B.address]); await d.dispatch(); expect(said(d).slice(0, 3)).toEqual(plain);
   });
   it('without the consent, where it was never installed or cannot be read, and for a wallet of no account, the alert goes out without a figure', async () => {
     const d = deployment();

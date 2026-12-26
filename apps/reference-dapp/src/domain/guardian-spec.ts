@@ -15,7 +15,7 @@
 import { AAVE_V3_MARKETS } from '@defi-workflow-engine/action-registry';
 import { canonicalDecimal, compareDecimals } from '../automations/decimal.ts';
 import { COMPARISONS, display, durationText, EXPRESSION_LIMITS, inUnit, leavesOf, networkName, nodesOf, say, type Comparison, type TimeWindow } from '../automations/expression.ts';
-import { comparesMarkets, GUARDIAN_LIMITS, GUARDIAN_METRICS, GUARDIAN_MODES, GUARDIAN_RECIPES, GUARDIAN_TARGET, GUARDIAN_TYPES, guardianChange, guardianMetrics, guardianMetricText, guardianMetricUnit, guardianPreset, readGuardianExpression, readGuardianRecipe,
+import { scopeNames, comparesMarkets, GUARDIAN_LIMITS, GUARDIAN_METRICS, GUARDIAN_MODES, GUARDIAN_RECIPES, GUARDIAN_TARGET, GUARDIAN_TYPES, guardianChange, guardianMetrics, guardianMetricText, guardianMetricUnit, guardianPreset, readGuardianExpression, readGuardianRecipe, WATCHED_TYPES,
   type GuardianExpression, type GuardianMetric, type GuardianMode, type GuardianRecipe, type GuardianScope, type GuardianType } from '../automations/guardian.ts';
 import { validTime } from '../automations/schedule.ts';
 import { MARKET_NETWORKS } from '../automations/trigger.ts';
@@ -215,7 +215,7 @@ export function guardianLacks({ code, metric, metrics }: GuardianQuestion, { che
 }
 /** A Guardian as it is after the edit of a call, or what this Guardian leaves open of it. The card of the chat, a card on screen and the link of Telegram are all made of this. */
 export function guardianEditedBy(current: GuardianSettled & { readonly scope: GuardianScope }, set: GuardianSet): ReturnType<typeof guardianEdited> {
-  const { type, scope, expression, recipe } = current, networks = scope.kind === 'WALLET' ? scope.networks : [scope.network], protocols = scope.kind === 'WALLET' ? scope.protocols : [scope.protocol], said = guardianChangeOf(set, type, networks, expression);
+  const { type, scope, expression, recipe } = current, { networks, protocols } = scopeNames(scope), said = guardianChangeOf(set, type, networks, expression);
   const open = (code: GuardianQuestion['code']) => ({ ok: false as const, missing: [{ code, at: 0, end: 0 }] }), health = (of: GuardianExpression) => leavesOf(of.root).some(leaf => leaf.metric === 'HEALTH_FACTOR');
   if (!said.ok) return open(said.code === 'METRIC_NOT_OF_TYPE' ? 'ONE_KIND' : said.code === 'COIN_NOT_THERE' ? 'CONVERT_TO' : 'RECIPE');
   const next = guardianEdited(current, { ...said.value, recipe: said.value.recipe && (recipeOver(set.prepare, said.value.recipe, recipe) ?? recipe) }, true);
@@ -338,7 +338,7 @@ const placesIn = (value: unknown, field: string): readonly number[] => [...new S
 const WHERE = ['types', 'networks', 'protocols', 'assets', 'state'] as const;
 function whereOf(value: unknown, path: string): GuardianWhereAsk {
   const raw = fieldsOf(value, path, WHERE);
-  return { ...raw.types ? { types: manyOf(GUARDIAN_TYPES, raw.types, `${path}types`) } : {}, ...raw.networks ? { networks: manyOf(PORTFOLIO_NETWORKS, raw.networks, `${path}networks`) } : {}, ...raw.protocols ? { protocols: manyOf(PORTFOLIO_PROTOCOLS, raw.protocols, `${path}protocols`) } : {},
+  return { ...raw.types ? { types: manyOf(WATCHED_TYPES, raw.types, `${path}types`) } : {}, ...raw.networks ? { networks: manyOf(PORTFOLIO_NETWORKS, raw.networks, `${path}networks`) } : {}, ...raw.protocols ? { protocols: manyOf(PORTFOLIO_PROTOCOLS, raw.protocols, `${path}protocols`) } : {},
     ...raw.assets ? { assets: symbolsOf(raw.assets, `${path}assets`) } : {}, ...raw.state ? { state: among(['ACTIVE', 'PAUSED'] as const, raw.state, `${path}state`) } : {} };
 }
 function whichOf(value: unknown): GuardianWhich {

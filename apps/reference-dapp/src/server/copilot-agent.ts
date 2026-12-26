@@ -40,6 +40,10 @@ import { assetName, backtestFigures, backtestNote, type BacktestCard } from '../
 import { OWN_CLOCK_ZONE } from '../domain/automation-zone';
 import { ACCOUNT_INSTRUCTION, ACCOUNT_TOOLS } from './copilot-account-tools';
 import { COPILOT_BACKTEST_TOOL_NAME } from './copilot-backtest-tool.ts';
+import { ALLOCATION_BACKTEST_TOOL_NAME, ALLOCATION_INSTRUCTION, ALLOCATION_TOOL, ALLOCATION_TOOL_NAME, targetSaid } from './copilot-allocation-tool.ts';
+import { readAllocationCall } from '../domain/allocation-ask';
+import { portfolioFigures } from '../domain/portfolio-strategy-text';
+import { targetSymbol, withAllocations } from '../domain/portfolio-target';
 import { COPILOT_KNOWLEDGE_TOOL_NAME } from './copilot-knowledge-tool.ts';
 import { AUTOMATION_INSTRUCTION, automationToolCall, CHANGE_AUTOMATION_TOOL, isAutomationTool, MANAGE_AUTOMATIONS_TOOL, PROPOSE_AUTOMATIONS_TOOL } from './copilot-automation-tools';
 import { GUARDIAN_INSTRUCTION, GUARDIAN_TOOL, GUARDIAN_TOOL_NAME } from './copilot-guardian-tool';
@@ -132,6 +136,8 @@ const WEB_PRESENTATION = 'This chat renders Markdown: use headings, bold, lists,
   'refer to it, its format or its keys in your words. An action button sends its label as the user\'s next message: write it as the user would ask ("Compare the top 3 ' +
   'by liquidity", "Research BONK"), never a confirmation. Pictures of figures are for the ones a FloFi tool returns in this turn, and FloFi says how to draw them then.';
 /** Characters of the backtest cards of one turn: a chat message has room for one comparison with everything in it, or two short ones, beside the model's words. */
+/** The tools that test something on past prices: they run one after another, over the memory of the conversation. */
+const BACKTESTS: ReadonlySet<string> = new Set([COPILOT_BACKTEST_TOOL_NAME, ALLOCATION_BACKTEST_TOOL_NAME]);
 const BACKTEST_CARDS_MAX = Object.freeze({ WEB: 12_000, CHAT: 2_900 }), /** Of these and the yield cards beside them, in one chat message. */ CHAT_CARDS_MAX = 3_300;
 /**
  * BUILD-FLOFI-AGENTIC-HARNESS-002 (P07): how figures are drawn, said once in a turn, after the first read that brought some. FloFi drops a block with a number it did not read in the turn, so before one there is nothing to draw,
@@ -215,8 +221,8 @@ const MARKETS = `- Yields (APY, lending and staking rates, where an asset can ea
 - A price or conversion question about SOL, ETH or BTC is answered with get_market_price when it is among your tools: give the converted amount, the price, its source and when it was observed in one or two sentences, and say it is indicative and not a swap quote. If every source is unavailable, say that plainly.`;
 /** What a surface has beyond answers and workflows, each only where its tools are offered (`toolsOn`): a model is never told of a tool it does not have. */
 const OWN_NOTES: Readonly<Record<CopilotAgentSurface, string>> = Object.freeze({
-  WEB: [OWN_MONEY, GUARDIAN_INSTRUCTION, AUTOMATION_INSTRUCTION, ACCOUNT_INSTRUCTION, guidedInstruction('WEB'), MARKETS].join('\n'),
-  TELEGRAM: [OWN_MONEY, GUARDIAN_INSTRUCTION, AUTOMATION_INSTRUCTION, '- The user\'s contacts, wallets, saved plans and settings are kept in the FloFi web app: say so when they ask to see or change one here.', guidedInstruction('TELEGRAM'), MARKETS].join('\n'),
+  WEB: [OWN_MONEY, GUARDIAN_INSTRUCTION, AUTOMATION_INSTRUCTION, ACCOUNT_INSTRUCTION, guidedInstruction('WEB'), MARKETS, ALLOCATION_INSTRUCTION].join('\n'),
+  TELEGRAM: [OWN_MONEY, GUARDIAN_INSTRUCTION, AUTOMATION_INSTRUCTION, '- The user\'s contacts, wallets, saved plans and settings are kept in the FloFi web app: say so when they ask to see or change one here.', guidedInstruction('TELEGRAM'), MARKETS, ALLOCATION_INSTRUCTION].join('\n'),
   WHATSAPP: ['- The user\'s balance, positions, Guardians, contacts, wallets, saved plans and settings are not shown or changed in this chat: say that they are in the FloFi web app.', AUTOMATION_INSTRUCTION,
     '- PERPS and NATIVE BITCOIN: FloFi\'s web app has guided flows for Jupiter Perps on Solana and for buying, sending or converting native Bitcoin. They are not in this chat: say where they are when the user asks for one, and never author them through a workflow capability.'].join('\n'),
 });
@@ -475,28 +481,32 @@ const workflowSent = (name: string, first: boolean): Schema => { const sent = as
 const WORKFLOW_TOOLS: readonly Schema[] = Object.freeze(Object.keys(WORKFLOW_SCHEMAS).map((name, at) => ({ type: 'function', name, strict: false,
   description: WORKFLOW_DESCRIPTIONS[name], parameters: compactSchema(workflowSent(name, at === 0), 60) })));
 /** The capabilities a request carries only when they are needed, by the set that adds them (`tool-catalogue.ts`). */
-const SET_TOOLS: Readonly<Record<ToolSet, readonly Schema[]>> = Object.freeze(Object.fromEntries(TOOL_SETS.map(set => [set, Object.freeze([...WORKFLOW_TOOLS, sentTool(PROPOSE_AUTOMATIONS_TOOL), sentTool(CHANGE_AUTOMATION_TOOL)].filter(tool => toolEntry(String(tool.name))?.set === set))])) as unknown as Record<ToolSet, readonly Schema[]>);
+const SET_TOOLS: Readonly<Record<ToolSet, readonly Schema[]>> = Object.freeze(Object.fromEntries(TOOL_SETS.map(set => [set, Object.freeze([...WORKFLOW_TOOLS, sentTool(PROPOSE_AUTOMATIONS_TOOL), sentTool(CHANGE_AUTOMATION_TOOL), sentTool(ALLOCATION_TOOL)].filter(tool => toolEntry(String(tool.name))?.set === set))])) as unknown as Record<ToolSet, readonly Schema[]>);
 const STARTS_WITH: readonly Schema[] = Object.freeze(WORKFLOW_TOOLS.filter(tool => !toolEntry(String(tool.name))?.set));
 const setOf = (name: string): ToolSet | null => toolEntry(name)?.set ?? null;
+/** The sets with something a surface offers: a chat that shows no portfolio has no allocations to open, and hears of none. */
+const setsOn = (surface: CopilotAgentSurface): readonly ToolSet[] => surface === 'WHATSAPP' ? USUAL_SETS : TOOL_SETS;
+/** What opens when no set is named, and what work in progress starts with. A target allocation is asked for by its name, so every other turn carries one line about it and none of its fields. */
+const USUAL_SETS: readonly ToolSet[] = Object.freeze(TOOL_SETS.filter(set => set !== 'ALLOCATION'));
 /**
  * BUILD-FLOFI-AGENTIC-PERFORMANCE-001: these argument schemas are most of a request. A turn with no
  * workflow work in progress starts without them; the model adds them itself, whenever it decides it needs them, with this tool (never a guess from
  * the user's words). A turn whose FloFi state shows work in progress (steps, an open proposal or request, an engine result) has them from the start.
  *
  * BUILD-FLOFI-AGENTIC-HARNESS-002 (P02): proposing steps is not one of them any more: a swap said in free words cost one request only to open it. What is left is what changes work there is, or what most
- * turns do not need, in two sets, and the model names the one it needs. With none named it gets both.
+ * turns do not need, in sets, and the model names the one it needs. With none named it gets the first two (`USUAL_SETS`).
  */
 export const OPEN_WORKFLOW_TOOL_NAME = 'open_workflow_capabilities';
-const OPEN_WORKFLOW_TOOL = { type: 'function', name: OPEN_WORKFLOW_TOOL_NAME, strict: false,
+const openWorkflowTool = (surface: CopilotAgentSurface) => ({ type: 'function', name: OPEN_WORKFLOW_TOOL_NAME, strict: false,
   description: 'Adds capabilities to your tools for the rest of this turn, when the user wants one done and it is not in your tools yet. PLAN: change or remove a step, plan the steps for a goal, manage existing liquidity positions. ' +
-    'AUTOMATIONS: create or change alerts, scheduled price reports, scheduled Aave deposits, scheduled or conditional purchases and sales, and plans that repeat; test a recurring purchase on past prices. It shows the user nothing.',
-  parameters: { type: 'object', additionalProperties: false, properties: { need: { type: 'array', items: { type: 'string', enum: [...TOOL_SETS] }, description: 'Only what this request needs.' } } } };
-/** The sets a call of the opener names. Anything else in it opens all: nothing here is a request of the person's, and a model must never be left without a way to what it needs. */
-function setsAsked(raw: string): readonly ToolSet[] {
+    'AUTOMATIONS: create or change alerts, scheduled price reports, scheduled Aave deposits, scheduled or conditional purchases and sales, and plans that repeat; test a recurring purchase on past prices. ' + (setsOn(surface).includes('ALLOCATION') ? 'ALLOCATION: a target allocation in percentages, against their portfolio or on past prices. ' : '') + 'It shows the user nothing.',
+  parameters: { type: 'object', additionalProperties: false, properties: { need: { type: 'array', items: { type: 'string', enum: [...setsOn(surface)] }, description: 'Only what this request needs.' } } } });
+/** The sets a call of the opener names. Anything else in it opens the usual ones, or what is still closed when those are open: nothing here is a request of the person's, and a model must never be left without a way to what it needs. */
+function setsAsked(raw: string, surface: CopilotAgentSurface, opened: readonly ToolSet[]): readonly ToolSet[] {
   let value: unknown;
   try { value = JSON.parse(raw || '{}'); } catch { value = null; }
-  const asked = record(value) && Array.isArray(value.need) ? TOOL_SETS.filter(set => (value.need as unknown[]).includes(set)) : [];
-  return asked.length ? asked : TOOL_SETS;
+  const asked = record(value) && Array.isArray(value.need) ? setsOn(surface).filter(set => (value.need as unknown[]).includes(set)) : [];
+  return asked.length ? asked : USUAL_SETS.every(set => opened.includes(set)) ? setsOn(surface) : USUAL_SETS;
 }
 /**
  * BUILD-FLOFI-DEFI-INTELLIGENCE-001 (A04): the one way a model takes part in an answer about the person's own money, on every surface that can show it. The model says what was asked, in
@@ -543,8 +553,8 @@ const SURFACE_TOOLS: Readonly<Record<CopilotAgentSurface, readonly Schema[]>> = 
  */
 export function agentToolDefinitions(options: { readonly surface: CopilotAgentSurface; readonly workflow: boolean; readonly open?: readonly ToolSet[] }): readonly Schema[] {
   if (!options.workflow) return [REFERENCE_TOOL];
-  const open = TOOL_SETS.filter(set => options.open?.includes(set) ?? true);
-  return [REFERENCE_TOOL, ...STARTS_WITH, ...options.surface === 'WEB' ? [LIFECYCLE_TOOL] : [], ...open.length < TOOL_SETS.length ? [OPEN_WORKFLOW_TOOL] : [], ...open.flatMap(set => SET_TOOLS[set])];
+  const sets = setsOn(options.surface), open = sets.filter(set => options.open?.includes(set) ?? true);
+  return [REFERENCE_TOOL, ...STARTS_WITH, ...options.surface === 'WEB' ? [LIFECYCLE_TOOL] : [], ...open.length < sets.length ? [openWorkflowTool(options.surface)] : [], ...open.flatMap(set => SET_TOOLS[set])];
 }
 /**
  * FloFi's own state shows workflow work in progress: steps on the canvas or an open proposal (the card), or a request FloFi was still completing
@@ -752,7 +762,7 @@ type AskRead = { readonly ok: true; readonly ask: SurfaceAsk } | { readonly ok: 
  * A call of one of the tools FloFi answers itself, as the closed request the surface acts on, or what the model has to correct. Null for any other tool. Each
  * request is read by its own module, which the surface runs again; nothing else of what the model wrote leaves this function.
  */
-function surfaceAskCall(name: string, raw: string, surface: CopilotAgentSurface, tested: Pick<BacktestDesk, 'memory' | 'timezone'>): AskRead | null {
+function surfaceAskCall(name: string, raw: string, surface: CopilotAgentSurface, tested: Pick<BacktestDesk, 'memory' | 'timezone' | 'market' | 'knows' | 'keepPortfolio'>): AskRead | null {
   const refused = (read: { readonly code: string; readonly field: string; readonly detail: string }): AskRead => ({ ok: false, output: { ok: false, code: read.code, field: read.field, detail: read.detail } });
   const named = isAutomationTool(name) ? withTested(raw, tested) : null;
   if (named && !named.ok) return refused(named);
@@ -765,8 +775,14 @@ function surfaceAskCall(name: string, raw: string, surface: CopilotAgentSurface,
   if (name === PORTFOLIO_TOOL_NAME) { const { followUp: _followUp, ...asked } = portfolioIntentOf(value); void _followUp; return { ok: true, ask: { kind: 'PORTFOLIO', asked } }; }
   if (name === PORTFOLIO_YIELD_TOOL_NAME) return { ok: true, ask: { kind: 'EARNING', asked: yieldScopeOf(value) } };
   if (name === LANGUAGE_TOOL_NAME) { const asked = readReplyLanguage(value); return asked ? { ok: true, ask: { kind: 'LANGUAGE', asked } } : refused({ code: 'ARGUMENTS_INVALID', field: 'language', detail: `one of ${REPLY_LANGUAGE_CHOICES.join(', ')}` }); }
-  if (name !== GUARDIAN_TOOL_NAME && !isAccountTool(name)) return null;
+  if (name !== GUARDIAN_TOOL_NAME && name !== ALLOCATION_TOOL_NAME && !isAccountTool(name)) return null;
   if (!whole) return refused({ code: 'ARGUMENTS_INVALID', field: 'arguments', detail: 'not valid JSON' });
+  if (name === ALLOCATION_TOOL_NAME) {
+    const read = readAllocationCall(value, allocation => targetSaid(allocation, tested));
+    // Kept here too: a later call of this turn can be about the allocation this one named, by the number the surface gives it.
+    if (read.ok) tested.keepPortfolio(withAllocations(tested.memory()?.portfolio, [read.ask.target]).memory);
+    return read.ok ? { ok: true, ask: { kind: 'ALLOCATION', asked: read.ask } } : refused(read);
+  }
   if (name === GUARDIAN_TOOL_NAME) { const read = readGuardianCall(value); return read.ok ? { ok: true, ask: { kind: 'GUARDIANS', asked: read.call } } : refused(read); }
   const read = readAccountCall(name, value);
   return read.ok ? { ok: true, ask: { kind: 'ACCOUNT', asked: read.call } } : refused(read);
@@ -967,7 +983,7 @@ function onlyShows({ name, arguments: raw }: ToolCall): boolean {
 }
 /** What a call of a tool of the agent's own is about, by its name: a call that is not whole has nothing else to be known by. Null for a read. */
 const kindOf = (name: string): NotRunKind | null => name === 'workflow_lifecycle' || Object.hasOwn(WORKFLOW_SCHEMAS, name) ? 'PLAN' : isAutomationTool(name) ? 'AUTOMATIONS' : isAccountTool(name) ? 'ACCOUNT' : name === GUARDIAN_TOOL_NAME ? 'GUARDIANS'
-  : name === GUIDED_TOOL_NAME ? 'GUIDED' : name === PORTFOLIO_TOOL_NAME ? 'PORTFOLIO' : name === PORTFOLIO_YIELD_TOOL_NAME ? 'EARNING' : name === LANGUAGE_TOOL_NAME ? 'LANGUAGE' : null;
+  : name === GUIDED_TOOL_NAME ? 'GUIDED' : name === PORTFOLIO_TOOL_NAME ? 'PORTFOLIO' : name === PORTFOLIO_YIELD_TOOL_NAME ? 'EARNING' : name === LANGUAGE_TOOL_NAME ? 'LANGUAGE' : name === ALLOCATION_TOOL_NAME ? 'ALLOCATION' : null;
 /** The kinds of knowledge that say how things are now (`evidenceOf`): only they stand behind a figure in a reply. */
 const CURRENT: ReadonlySet<string> = new Set(['LIVE', 'ACCOUNT']);
 /**
@@ -1067,7 +1083,10 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
   if (!release) { report('COPILOT_BUSY'); return { ok: false, code: 'COPILOT_BUSY' }; }
   const toolkit = deps.toolkit ?? null, budget = { ...COPILOT_AGENT_BUDGET, ...deps.budget }, language = forced ?? deps.toolLanguage ?? 'EN';
   // An engine result, or FloFi state showing workflow work in progress, offers the workflow capabilities at once; otherwise the model opens them.
-  let opened: readonly ToolSet[] = deps.leanStart !== true || Boolean(feedback) || backtests !== null || workflowInProgress(context.card, (input as { awaiting?: unknown }).awaiting === true) ? TOOL_SETS : [];
+  // The allocations open when the conversation has some: a workflow in progress has no use for them.
+  const working = Boolean(feedback) || Boolean(backtests?.scenarios.length) || workflowInProgress(context.card, (input as { awaiting?: unknown }).awaiting === true);
+  const sets = setsOn(surface);
+  let opened: readonly ToolSet[] = deps.leanStart !== true ? sets : sets.filter(set => set === 'ALLOCATION' ? Boolean(backtests?.portfolio) : working);
   // A turn that answers an engine result only corrects or phrases that one request: what FloFi does for the person itself is not offered again.
   // But for a dismissal FloFi could not make, and for a change of one of more proposals than a call holds: its tool is the only one that says it.
   const dismissal = record(feedback?.intent) && feedback.intent.kind === 'AUTOMATIONS' && record(feedback.intent.call) && (feedback.intent.call.op === 'DISMISS' || feedback.text.startsWith('PROPOSALS_LEFT_OUT')) && !feedback.final;
@@ -1076,7 +1095,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
   const readsOf = (set: ToolSet | null) => (toolkit?.definitions ?? []).filter(tool => setOf(String(tool.name)) === set).map(sentRead);
   const toolsFor = (open: readonly ToolSet[]) => [...readsOf(null), ...ownTools(open), ...feedback?.final ? [] : open.flatMap(readsOf)];
   let tools = toolsFor(opened);
-  const ownNames = new Set([...ownTools(TOOL_SETS), ...ownTools([])].map(tool => String(tool.name)));
+  const ownNames = new Set([...ownTools(sets), ...ownTools([])].map(tool => String(tool.name)));
   const turn = askedInTurn(Boolean(feedback));
   // What a reply may quote an address from: the user's own words, what FloFi's tools returned in this turn and FloFi's market memory (P02).
   const facts: string[] = [...messages.filter(message => message.role === 'user').map(message => message.text),
@@ -1094,9 +1113,10 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
   const seenTests = (): BacktestMemory | null => {
     const seen = new Map<string, KeptScenario>();
     for (const item of [...testedBefore?.scenarios ?? [], ...tests.flatMap(card => card.memory.scenarios.filter(({ id }) => card.shown.includes(id)))]) { seen.delete(item.id); seen.set(item.id, item); }
-    return seen.size ? { scenarios: [...seen.values()].slice(-BACKTEST_LIMITS.kept) } : null;
+    const portfolio = tests.findLast(card => card.portfolio)?.memory.portfolio ?? testedBefore?.portfolio;
+    return seen.size || portfolio ? { scenarios: [...seen.values()].slice(-BACKTEST_LIMITS.kept), ...portfolio ? { portfolio } : {} } : null;
   };
-  const desk: BacktestDesk = { timezone, memory: () => backtests, keep: scenarios => { const next = withScenarios(backtests, scenarios); backtests = next.memory; return next; },
+  const desk: BacktestDesk = { timezone, memory: () => backtests, keep: scenarios => { const next = withScenarios(backtests, scenarios); backtests = next.memory; return next; }, keepPortfolio: portfolio => backtests = { scenarios: backtests?.scenarios ?? [], portfolio },
     // A token found in this same turn is one FloFi listed.
     get market() { const found = marketCalls.flatMap(call => { const patch = marketContextFromTools([call], ''), view = patch && agentMarketView(applyMarketPatch(null, patch)); return view ? [...view.list, ...view.focus] : []; }); return found.length ? { list: [...found, ...market?.list ?? []], focus: market?.focus ?? [] } : market; },
     knows: address => { const known = facts.join('\n'); return address.startsWith('0x') ? known.toLowerCase().includes(address.toLowerCase()) : known.includes(address); } };
@@ -1123,7 +1143,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
   const shownReply = (raw: string, reserve = 0): Reply => {
     const room = Math.max(200, replyMax - reserve - testRoom() - (yields && surface !== 'WEB' ? yields.text.length + 2 : 0)), { text: written, cut } = drawn(raw, room);
     // Beside a backtest, an amount or a percentage nothing here gave goes with its sentence: FloFi's own card has the figures.
-    const beside = (words: string) => tests.length ? withoutOtherFigures(words, [...stated, ...reference], [...figures, ...reference], { assets: [...new Set(tests.flatMap(card => card.memory.scenarios.map(assetName)))], spared: sentence => documented(sentence, passages) }) : words, text = beside(written);
+    const beside = (words: string) => tests.length ? withoutOtherFigures(words, [...stated, ...reference], [...figures, ...reference], { assets: [...new Set(tests.flatMap(card => [...card.memory.scenarios.map(assetName), ...card.memory.portfolio?.allocations.flatMap(({ target }) => target.map(targetSymbol)) ?? []]))], spared: sentence => documented(sentence, passages) }) : words, text = beside(written);
     // A rate or a yearly amount no source stated: FloFi's own card, or its word on why there is none, answers alone.
     const own = yieldCode === null ? withoutUnreadRates(text, [...stated, ...said, ...figures], sentence => namesProtocol(sentence) && !documented(sentence, passages)) : passages.size ? onlyFounded(text, passages, sentence => yieldProseGrounded(sentence, stated, figures)) : yieldProseGrounded(text, stated, figures) ? text : '', unsourced = raw ? Boolean(text) : kept.unsourced;
     if (!kept.text) return { text: own, own, cut, unsourced };
@@ -1169,7 +1189,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
       // A tab opened before these requests were a list reads the two that existed then.
       ...only && asks.length === 1 && !terminal ? only.kind === 'PORTFOLIO' ? { portfolio: only.asked } : only.kind === 'EARNING' ? { earning: only.asked } : {} : {},
       ...truncated || reply.cut ? { truncated: true } : {}, ...context.key ? { contextKey: context.key } : {}, ...usedTools.size ? { tools: [...usedTools] } : {},
-      ...remembered ? { market: remembered } : {}, ...yields ? { yields: { text: yields.text, context: yields.context } } : {}, ...tests.length ? { backtest: { text: tests.map(card => card.text).join('\n\n'), memory: seenTests()!, shown: [...new Set(tests.flatMap(card => card.shown))] } } : {} };
+      ...remembered ? { market: remembered } : {}, ...yields ? { yields: { text: yields.text, context: yields.context } } : {}, ...tests.length ? { backtest: { text: tests.map(card => card.text).join('\n\n'), memory: seenTests()!, shown: [...new Set(tests.flatMap(card => card.shown))], ...tests.some(card => card.portfolio) ? { portfolio: true as const } : {} } } : {} };
   };
   try {
     const base = buildAgentRequest(deps.settings, messages, { surface, tools, glossary, replyLanguage: forced, languageAsked: (input as { languageAsked?: unknown }).languageAsked === true, card: context.card, feedback, market, backtests });
@@ -1226,13 +1246,13 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
       for (const call of read.calls) {
         if (!ownNames.has(call.name) || call.name === 'flofi_reference') continue;
         trace.categories.add(toolEntry(call.name)?.category ?? 'WORKFLOW');
-        if (call.name === OPEN_WORKFLOW_TOOL_NAME) { const sets = setsAsked(call.arguments); sets.forEach(set => opening.add(set)); outputs.set(call.call_id, JSON.stringify({ ok: true, added: sets.flatMap(set => [...SET_TOOLS[set], ...readsOf(set)].map(tool => tool.name)) })); continue; }
+        if (call.name === OPEN_WORKFLOW_TOOL_NAME) { const named = setsAsked(call.arguments, surface, opened); named.forEach(set => opening.add(set)); outputs.set(call.call_id, JSON.stringify({ ok: true, added: named.flatMap(set => [...SET_TOOLS[set], ...readsOf(set)].map(tool => tool.name)) })); continue; }
         // A capability the model was not offered yet is never run: it wrote the arguments without having read what they are. It has the set from the next round on, and is told so.
         const closed = setOf(call.name);
         if (closed && !opened.includes(closed)) { opening.add(closed); refuse(call, { ok: false, code: 'CAPABILITY_NOT_OPEN', hint: 'It is in your tools from now on: call it again with the arguments it takes.' }); continue; }
         // After the turn read text from outside, no change of the account runs at once: whatever that text says, the person is asked first.
         if ((corrected || passages.size > 0 && !onlyShows(call)) && confirmationOn(call.name, surface) === 'BY_OPERATION') { refuse(call, ASK_FIRST); continue; }
-        const planned = workflowCall(call.name, call.arguments, forced), asked = planned ? null : surfaceAskCall(call.name, call.arguments, surface, { memory: seenTests, timezone });
+        const planned = workflowCall(call.name, call.arguments, forced), asked = planned ? null : surfaceAskCall(call.name, call.arguments, surface, call.name === ALLOCATION_TOOL_NAME ? desk : { ...desk, memory: seenTests, market: desk.market });
         if (asked) trace.calls += 1;
         if (planned?.ok || asked?.ok) {
           const has = planned?.ok ? turn.change(planned.terminal) : asked?.ok ? turn.ask(asked.ask) : false;
@@ -1254,7 +1274,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
         else if (taken.length) deps.onEvent?.({ type: 'progress', step: 'TOOLS', tools: [...new Set(taken)] });
         return done(partial, 'WHOLE');
       }
-      if ([...opening].some(set => !opened.includes(set))) { opened = TOOL_SETS.filter(set => opening.has(set) || opened.includes(set)); tools = toolsFor(opened); }
+      if ([...opening].some(set => !opened.includes(set))) { opened = sets.filter(set => opening.has(set) || opened.includes(set)); tools = toolsFor(opened); }
       const admitted = reads.slice(0, Math.max(0, Math.min(budget.maxCallsPerRound, budget.maxToolCalls - trace.calls)));
       for (const call of admitted) usedTools.add(call.name);
       // Only what is running: FloFi starts what it was handed when the turn is over.
@@ -1273,10 +1293,10 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
           for (const words of Object.values(found)) if (typeof words === 'string') reference.push(...percentagesIn(words), ...numbersInText(words).map(amount => ({ amount })));
           output = JSON.stringify(helped(found));
         } else if (toolkit) {
-          const run = () => toolkit.run(call.name, call.arguments, { card: context.card, language, ...call.name === COPILOT_BACKTEST_TOOL_NAME ? { desk } : {} }), reading = call.name === COPILOT_BACKTEST_TOOL_NAME ? tested.then(run) : run();
-          if (call.name === COPILOT_BACKTEST_TOOL_NAME) tested = reading.catch(() => undefined);
+          const run = () => toolkit.run(call.name, call.arguments, { card: context.card, language, ...BACKTESTS.has(call.name) ? { desk } : {} }), reading = BACKTESTS.has(call.name) ? tested.then(run) : run();
+          if (BACKTESTS.has(call.name)) tested = reading.catch(() => undefined);
           result = await reading;
-          if (call.name === COPILOT_BACKTEST_TOOL_NAME && result.outcome !== 'OK') refusedTests.add(callKey(call));
+          if (BACKTESTS.has(call.name) && result.outcome !== 'OK') refusedTests.add(callKey(call));
           const told = result.documents && Array.isArray(result.output.passages) ? { ...result.output, passages: result.output.passages.map((item: unknown) => record(item) && typeof item.ref === 'string' && passages.has(item.ref) ? { ref: item.ref, givenBefore: true } : item) } : answerForModel(call.name, result.output);
           trace.calls += 1; if (result.category) trace.categories.add(result.category); if (result.outcome !== 'OK' || !result.documents && told !== result.output) trace.failures += 1;
           marketRead = result.category === 'MARKET_DATA' && result.outcome === 'OK';
@@ -1299,7 +1319,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
           // One message, or the memory its buttons speak of, holds no more: the model is told that this one is not shown.
           trace.failures += 1; answered.delete(callKey(call)); output = JSON.stringify({ ok: false, code: 'BACKTEST_ANSWER_FULL', next: NEXT.NO_MORE });
         }
-        else if (served && result?.backtest) { if (!tests.some(card => card.text === result!.backtest!.text)) tests.push(result.backtest); testsMayAnswer(); const read = backtestFigures(result.output); figures.push(...read); stated.push(...read); }
+        else if (served && result?.backtest) { if (!tests.some(card => card.text === result!.backtest!.text)) tests.push(result.backtest); testsMayAnswer(); const read = result.backtest.portfolio ? portfolioFigures(result.output) : backtestFigures(result.output); figures.push(...read); stated.push(...read); }
         // P05: a figure of now is one the market, the chain or the person's own state gave. A reviewed text, what FloFi can do, a refusal and the number the model itself put in the call are none of these.
         else if (served && CURRENT.has(evidenceOf(call.name))) { const own = new Set(numbersInJson(call.arguments)), read = numbersInJson(output).filter(value => !own.has(value)); figures.push(...read); stated.push(...read); live.push(...read); brought ||= read.length > 0; }
         outputs.set(call.call_id, output);

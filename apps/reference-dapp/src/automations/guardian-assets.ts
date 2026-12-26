@@ -36,7 +36,7 @@ import { committedTo, type CommitmentReader, type Commitments } from './commitme
 import { bounded, failed, fresh, joined, LENDING, MAX_AGE_MS, networkGap, noUnits, older, PORTFOLIO_SOURCE, provedAbsent, reading, valueOf, type Failed, type Rate, type ReadSources } from './condition-observer.ts';
 import { canonicalDecimal, compareDecimals, formatScaled, percentOf, subtractDecimals } from './decimal.ts';
 import { leavesOf, nativeAsset, predicateTruth, yieldSubjectKey, type Reading } from './expression.ts';
-import { targetKey, type Guardian, type GuardianMetric, type GuardianObserved, type GuardianObserver, type GuardianPredicate, type GuardianSubject, type MarketChoice } from './guardian.ts';
+import { scopeNames, targetKey, type Guardian, type GuardianMetric, type GuardianObserved, type GuardianObserver, type GuardianPredicate, type GuardianSubject, type MarketChoice } from './guardian.ts';
 import { tokenObservationFresh, type TokenObservation, type TokenPriceResult, type TokenPriceSource } from './market-source.ts';
 import type { PriceSource } from './price-source.ts';
 import { marketTokenKey, type MarketToken } from './trigger.ts';
@@ -252,8 +252,8 @@ function marketReading(metric: GuardianMetric, rate: Rate): Reading {
 async function deposits({ owner, guardian: { scope }, now }: Input, leaves: readonly GuardianPredicate[], { sources }: Reads): Promise<GuardianObserved> {
   const read = await sources.snapshot(owner, now, 'POSITIONS');
   if (!read.ok) return nothing(read.code);
-  const { snapshot } = read, one = scope.kind === 'POSITION', protocols = one ? [scope.protocol] : scope.protocols, networks = one ? [scope.network] : scope.networks;
-  const wanted = (row: SnapshotRow) => within(networks, row.network) && (!protocols.length || protocols.includes(row.protocol ?? '')) && (scope.kind === 'POSITION' ? row.positionId === scope.positionId && row.asset.key === scope.asset : !scope.assets.length || scope.assets.includes(row.asset.key));
+  const { snapshot } = read, one = scope.kind === 'POSITION', { protocols, networks, assets: named } = scopeNames(scope);
+  const wanted = (row: SnapshotRow) => within(networks, row.network) && (!protocols.length || protocols.includes(row.protocol ?? '')) && (scope.kind === 'POSITION' ? row.positionId === scope.positionId && row.asset.key === scope.asset : !named.length || named.includes(row.asset.key));
   // A withdrawal leaves something behind (FloFi's own never takes a whole Aave deposit): less than a dollar is that, and in the one deposit its owner chose, less than a cent.
   const left = (row: SnapshotRow) => row.units !== null && UNITS.test(row.units) && !noUnits(row) && !(row.valueUsd !== null && compareDecimals(row.valueUsd, one ? ONE_CENT : ONE_DOLLAR) === -1);
   // Of all deposits, the ones in a market FloFi reads. The one its owner chose is followed whatever its market is, and says so: it was not withdrawn.
@@ -328,6 +328,7 @@ const rateReading = (rate: Rate): Reading => rate.ok ? reading(canonicalDecimal(
 // ── One check ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** The part of a scope this wallet can be in, or null when that is nothing: an empty list would mean "everything". */
 function ownScope(scope: Guardian['scope'], owner: Input['owner']): Guardian['scope'] | null {
+  if (scope.kind === 'PORTFOLIO') return null;
   if (scope.kind === 'POSITION') return livesOn(owner, scope.network) ? scope : null;
   const networks = scope.networks.filter(network => livesOn(owner, network)), assets = scope.assets.filter(key => livesOn(owner, assetOfKey(key).network));
   return scope.networks.length && !networks.length || scope.assets.length && !assets.length ? null : { ...scope, networks, assets };

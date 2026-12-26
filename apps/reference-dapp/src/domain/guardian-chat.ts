@@ -12,7 +12,7 @@
  * What an answer needs is asked for (`READ`), and the same message is read again with it. Pure: no I/O, no clock of its own.
  */
 import { inUnit, leavesOf, networkName, say } from '../automations/expression.ts';
-import { GUARDIAN_RECIPES, GUARDIAN_TYPES, guardianMetricText, guardianScopeText, guardianTypeText, readGuardianRecipe, readPositionScope, targetMark, targetKey, type GuardianRecipe, type GuardianScope,
+import { GUARDIAN_RECIPES, guardianMetricText, guardianScopeText, guardianTypeText, readGuardianRecipe, readPositionScope, scopeNames, targetMark, targetKey, WATCHED_TYPES, type GuardianRecipe, type GuardianScope,
   type GuardianType } from '../automations/guardian.ts';
 import type { GuardianPrepareDetail, GuardianPrepareRequest, GuardianRuleRef, GuardiansView, PreparedWorkflowView, RuleHistoryView } from '../automations/views.ts';
 import type { Language } from '../i18n/language.ts';
@@ -47,7 +47,7 @@ const LISTED_MAX = 50;
 export function guardianMemoryOf(value: unknown): GuardianMemory | null {
   const raw = value as Readonly<Record<string, unknown>> | null;
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.ids) || raw.ids.length > LISTED_MAX || !raw.ids.every(isGuardianRef) || typeof raw.key !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(raw.key)) return null;
-  const ids = raw.ids as readonly string[], types = Array.isArray(raw.types) ? GUARDIAN_TYPES.filter(type => (raw.types as unknown[]).includes(type)) : [], reopen = reopenOf(raw.reopen);
+  const ids = raw.ids as readonly string[], types = Array.isArray(raw.types) ? WATCHED_TYPES.filter(type => (raw.types as unknown[]).includes(type)) : [], reopen = reopenOf(raw.reopen);
   return { ids, ...ids.includes(raw.focus as string) ? { focus: raw.focus as string } : {}, ...types.length ? { types } : {}, ...raw.last === true ? { last: true as const } : {}, key: raw.key, ...reopen ? { reopen } : {} };
 }
 function reopenOf(value: unknown): GuardianReopen | null {
@@ -104,6 +104,8 @@ const BUTTONS: Readonly<Record<keyof typeof VERBS, string>> = { DRAFT: 'Create',
 const draftRef = (at: number): string => `draft:${at}`;
 const draftsOf = (cards: readonly GuardianCard[]) => cards.flatMap((card, at) => card.kind === 'DRAFT' ? [{ card, id: draftRef(at) }] : []);
 /** What "it", "all of them" and a number mean now: a draft on screen, else the list shown last. */
+/** The networks a scope looks at, by name or by the assets it names. */
+const networksIn = (scope: GuardianScope): readonly string[] => scope.kind === 'POSITION' ? [scope.network] : [...scopeNames(scope).networks, ...scopeNames(scope).assets.map(key => key.slice(0, key.indexOf(':')))];
 function pointed({ memory, cards }: Pick<GuardianGiven, 'memory' | 'cards'>): { readonly ids: readonly string[]; readonly focus?: string; readonly types?: readonly GuardianType[] } | null {
   const drafts = draftsOf(cards), types = [...new Set(drafts.map(({ card }) => card.settings.type))];
   return drafts.length ? { ids: drafts.map(item => item.id), ...drafts.length === 1 ? { focus: drafts[0]!.id } : {}, types } : memory?.last && memory.ids.length ? memory : null;
@@ -127,7 +129,7 @@ export function guardianAnswer(text: string, given: GuardianGiven): GuardianOutc
   return answered ? requested(answered, given, ask!.id) : requested(text, given);
 }
 /** The person pressed one of the choices of a card. */
-export const guardianChosen = (then: GuardianThen, given: GuardianGiven): GuardianOutcome => left(given) ? unread('ACCOUNT_CHANGED', given.language)
+export const guardianChosen = (then: Exclude<GuardianThen, { readonly op: 'ALLOCATION' }>, given: GuardianGiven): GuardianOutcome => left(given) ? unread('ACCOUNT_CHANGED', given.language)
   : then.op === 'PREPARE' ? prepared(then, given) : then.op === 'CALL' ? cardNoted(called(then.call, () => then.unsaid, given, then.id)) : requested(then.request, given, then.id) ?? says(translate(given.language, 'This Guardian no longer exists.'), GUARDIAN_RECALL.REFUSED);
 
 function requested(message: string, given: GuardianGiven, only?: string): GuardianOutcome | null {
@@ -182,9 +184,9 @@ function naming(entries: readonly GuardianEntry[], said: readonly string[] | und
 type Where = Pick<GuardianIntent, 'types' | 'protocols' | 'networks' | 'assets' | 'state'>;
 function filtered(entries: readonly GuardianEntry[], { types, protocols, networks, assets, state }: Where): readonly GuardianEntry[] {
   const kind = types?.length ? entries.filter(entry => entry.guardian && types.includes(entry.guardian.type)) : entries;
-  const at = naming(kind, protocols, entry => scopesOf(entry).flatMap(scope => scope.kind === 'POSITION' ? [scope.protocol] : scope.protocols), entry => entry.targets.flatMap(target => target.protocol ?? []),
+  const at = naming(kind, protocols, entry => scopesOf(entry).flatMap(scope => scopeNames(scope).protocols), entry => entry.targets.flatMap(target => target.protocol ?? []),
     entry => entry.guardian && !entry.targets.length ? Object.keys(PROTOCOL_TYPES).filter(name => PROTOCOL_TYPES[name]!.includes(entry.guardian!.type)) : []);
-  const on = naming(at, networks, entry => scopesOf(entry).flatMap(scope => scope.kind === 'POSITION' ? [scope.network] : [...scope.networks, ...scope.assets.map(key => key.slice(0, key.indexOf(':')))]), entry => entry.targets.map(target => target.network));
+  const on = naming(at, networks, entry => scopesOf(entry).flatMap(networksIn), entry => entry.targets.map(target => target.network));
   const wanted = assets?.map(symbol => symbol.toUpperCase()), of = (entry: GuardianEntry) => entry.targets.map(target => [...symbolsIn(target.label), ...target.symbol ? [target.symbol.toUpperCase()] : []]);
   const coins = (entry: GuardianEntry) => scopesOf(entry).flatMap(scope => scope.kind === 'WALLET' ? scope.assets.flatMap(key => PEGS.get(key)?.symbol.toUpperCase() ?? []) : []);
   // Two symbols are the two sides of one pool.
@@ -201,8 +203,8 @@ export function setApart(entry: GuardianEntry, { types, protocols, networks, ass
   if (!guardian) return true;
   const pair = types?.some(type => type === 'LIQUIDITY' || type === 'REWARDS') && assets?.length === 2, wanted = assets?.map(symbol => symbol.toUpperCase()), names = targets.map(target => [...symbolsIn(target.label), ...target.symbol ? [target.symbol.toUpperCase()] : []]);
   const own = [...symbolsIn(entry.name), ...scopes.flatMap(scope => scope.kind === 'WALLET' ? scope.assets.flatMap(key => PEGS.get(key)?.symbol.toUpperCase() ?? []) : [])];
-  return any(types, [guardian.type]) && any(protocols, [...scopes.flatMap(scope => scope.kind === 'POSITION' ? [scope.protocol] : scope.protocols), ...targets.flatMap(target => target.protocol ?? []), ...targets.length || scopes.some(scope => scope.kind === 'POSITION' || scope.protocols.length) ? [] : Object.keys(PROTOCOL_TYPES).filter(name => PROTOCOL_TYPES[name]!.includes(guardian.type))])
-    && any(networks, [...scopes.flatMap(scope => scope.kind === 'POSITION' ? [scope.network] : [...scope.networks, ...scope.assets.map(key => key.slice(0, key.indexOf(':')))]), ...targets.map(target => target.network)]) && (!wanted?.length || [own, ...names].some(list => pair ? wanted.every(name => list.includes(name)) : wanted.some(name => list.includes(name))));
+  return any(types, [guardian.type]) && any(protocols, [...scopes.flatMap(scope => scopeNames(scope).protocols), ...targets.flatMap(target => target.protocol ?? []), ...targets.length || scopes.some(scope => scopeNames(scope).protocols.length) ? [] : Object.keys(PROTOCOL_TYPES).filter(name => PROTOCOL_TYPES[name]!.includes(guardian.type))])
+    && any(networks, [...scopes.flatMap(networksIn), ...targets.map(target => target.network)]) && (!wanted?.length || [own, ...names].some(list => pair ? wanted.every(name => list.includes(name)) : wanted.some(name => list.includes(name))));
 }
 /** Whether the words describe Guardians, beside pointing at the ones just shown. */
 const describes = ({ types, protocols, networks, assets, state }: GuardianIntent, last: ReturnType<typeof pointed>): boolean => Boolean(protocols?.length || networks?.length || assets?.length || state || types?.length && types.join() !== last?.types?.join());
@@ -464,7 +466,7 @@ export const preparedTitle = ({ stage, steps }: PreparedWorkflowView, language: 
 function prepared(asked: Preparing, given: GuardianGiven): GuardianOutcome {
   const { language, facts, memory, key } = given, read = facts.prepared?.key === prepareKey(asked) ? facts.prepared.read : null, list = memory ?? { ids: [], key };
   // An alert and a Guardian name their target by a mark: which position it is opens the second half of a rebalance later, so the Guardians are read beside it.
-  if (!read) return { kind: 'READ', read: { prepare: asked, ...asked.request.from === 'POSITION' || facts.view ? {} : { view: true } } };
+  if (!read) return { kind: 'READ', read: { prepare: asked, ...asked.request.from === 'POSITION' || asked.request.from === 'ALLOCATION' || facts.view ? {} : { view: true } } };
   if (read.ok) {
     const { reopen: _reopen, last: _last, ...rest } = list, next = read.value.recipe === 'REBALANCE' && read.value.stage.of === 2 && read.value.stage.step === 1 ? reopenFor(asked, given) : null; void _reopen; void _last;
     return says('', GUARDIAN_RECALL.PREPARED, { prepared: read.value, memory: { ...rest, ...next ? { reopen: next } : {} } });
@@ -476,6 +478,7 @@ function prepared(asked: Preparing, given: GuardianGiven): GuardianOutcome {
 }
 /** Which position the second half is about: the one asked for, or the target of the Guardian the first half came from. */
 function reopenFor({ owner, request }: Preparing, { facts }: GuardianGiven): GuardianReopen | null {
+  if (request.from === 'ALLOCATION') return null;
   const entries = facts.view?.ok ? groupGuardians(facts.view.value) : [], from = request.from === 'POSITION' ? null : entries.find(entry => request.from === 'RULE' ? entry.rules.some(rule => rule.ruleId === request.ruleId) : entry.pending.some(alert => alert.occurrenceId === request.occurrenceId));
   const target = request.from === 'POSITION' ? null : from?.targets.find(item => item.mark === request.target && walletKey(item.owner) === walletKey(owner)), recipe = request.from === 'POSITION' ? request.recipe : from?.guardian?.recipe;
   const place = request.from === 'POSITION' ? readPositionScope({ network: request.network, protocol: request.protocol, positionId: request.positionId, asset: null }) : target ? readPositionScope({ network: target.network, protocol: target.protocol, positionId: target.positionId, asset: null }) : null;
@@ -519,7 +522,7 @@ function fromPosition(type: GuardianType, where: Where, recipe: GuardianRecipe, 
   return chosenOf(options, given) ?? says(translate(language, wholeOf(portfolio.value) ? 'No position of yours matches that.' : 'Your positions could not all be read, and none that was read matches that.'), GUARDIAN_RECALL.REFUSED);
 }
 /** The kind of a Guardian in a request FloFi writes to its own reader, always in English and never shown. */
-const KIND_NOUN: Readonly<Record<GuardianType, readonly [string]>> = { LENDING: ['loan'], LIQUIDITY: ['pool'], STABLECOIN: ['stablecoin'], YIELD: ['yield'], IDLE: ['idle balance'], REWARDS: ['rewards'] };
+const KIND_NOUN: Readonly<Record<GuardianType, readonly [string]>> = { LENDING: ['loan'], LIQUIDITY: ['pool'], STABLECOIN: ['stablecoin'], YIELD: ['yield'], IDLE: ['idle balance'], REWARDS: ['rewards'], ALLOCATION: ['allocation'] };
 function preparing(message: string, intent: GuardianIntent, entries: readonly GuardianEntry[], view: GuardiansView, given: GuardianGiven, only?: string): GuardianOutcome {
   const { language } = given, said = intent.draft, recipe = said?.recipe ?? null, { words } = guardianWords(message, language), ofGuardian = Boolean(only) || intent.followUp || hasWord(words, 'GUARD', 'ALERTS');
   if (said?.missing.length && !(ofGuardian && said.missing.every(item => item.code === 'RECIPE'))) return asks(message, said.missing, given, only ? { id: only } : {});
@@ -628,7 +631,7 @@ const openCards = (cards: readonly GuardianCard[]): readonly OpenCard[] => cards
 /** Whether a card can be of what a call says it is about. One without a place is of every one. */
 function isOf({ settings: { type, scope } }: OpenCard, { types, networks, protocols, assets }: GuardianWhereAsk): boolean {
   const any = (said: readonly string[] | undefined, own: readonly string[]) => !said?.length || !own.length || said.some(name => own.includes(name)), keys = scope.kind === 'WALLET' ? scope.assets : [], coins = keys.map(key => PEGS.get(key)?.symbol.toUpperCase());
-  return (!types?.length || types.includes(type)) && any(protocols, scope.kind === 'POSITION' ? [scope.protocol] : scope.protocols.length ? scope.protocols : Object.keys(PROTOCOL_TYPES).filter(name => PROTOCOL_TYPES[name]!.includes(type))) && any(networks, scope.kind === 'POSITION' ? [scope.network] : [...scope.networks, ...keys.map(key => key.slice(0, key.indexOf(':')))])
+  return (!types?.length || types.includes(type)) && any(protocols, scopeNames(scope).protocols.length ? scopeNames(scope).protocols : Object.keys(PROTOCOL_TYPES).filter(name => PROTOCOL_TYPES[name]!.includes(type))) && any(networks, scope.kind === 'POSITION' ? [scope.network] : [...scopeNames(scope).networks, ...keys.map(key => key.slice(0, key.indexOf(':')))])
     && any(assets?.map(symbol => symbol.toUpperCase()), coins.every((coin): coin is string => coin !== undefined) ? coins : []);
 }
 /**

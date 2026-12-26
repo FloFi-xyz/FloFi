@@ -417,6 +417,7 @@ function preparedOf(words: Words, type: GuardianType, where: GuardianWhere): Pre
       if (!reachable || second || !known) questions.push(question('TARGET', number ? [number] : anchor, { ...number ? { amount: number.n } : {}, ...elsewhere(where) ? { metric: 'LTV' as const } : {} }));
       return done(reachable ? { kind, target: { metric, value } } : null);
     }
+    case 'ALLOCATE': return done({ kind, slippageBps: slippage() });
     case 'REBALANCE': {
       const value = number?.n.value ?? null, width = value !== null && number!.n.unit === 'PERCENT' && has(words, 'EACHSIDE') && compareDecimals(value, '0') === 1 && compareDecimals(value, '90') !== 1 && (value.split('.')[1]?.length ?? 0) <= 2;
       // "A 10% range": ten on each side of the price, or ten in all.

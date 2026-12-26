@@ -60,15 +60,16 @@ const SETTINGS = ['name', 'type', 'mode', 'scope', 'expression', 'cooldownMinute
 /** What the owner sent, in its canonical form, so the same Guardian asked twice is the same request. */
 function settingsOf(value: unknown): { readonly ok: true; readonly settings: GuardianSettings } | ReturnType<typeof refused> {
   const raw = objectOf(value);
-  if (!raw || Object.keys(raw).length !== SETTINGS.length || !SETTINGS.every(key => Object.hasOwn(raw, key)) || typeof raw.telegram !== 'boolean') return refused('AUTOMATION_INPUT_INVALID');
+  // Only a Guardian of an allocation has a schedule, and it says so itself (`readGuardian`).
+  if (!raw || Object.keys(raw).filter(key => key !== 'schedule').length !== SETTINGS.length || !SETTINGS.every(key => Object.hasOwn(raw, key)) || typeof raw.telegram !== 'boolean') return refused('AUTOMATION_INPUT_INVALID');
   const { name, timezone, telegram, ...block } = raw;
   if (!validName(name)) return refused('AUTOMATION_NAME_INVALID');
   if (!validTimeZone(timezone)) return refused('AUTOMATION_SCHEDULE_INVALID');
   // The identity is the server's to give, so a request that brings one is refused above. This one only lets the block be read.
   const read = readGuardian({ ...block, version: GUARDIAN_VERSION, id: UNSAVED_GUARDIAN, account: null });
   if (!read.ok) return read;
-  const { type, mode, scope, expression, cooldownMinutes, recovery, recipe } = read.guardian;
-  return { ok: true, settings: { name: name.trim(), type, mode, scope, expression, cooldownMinutes, recovery, recipe, timezone, telegram } };
+  const { type, mode, scope, expression, cooldownMinutes, recovery, recipe, schedule } = read.guardian;
+  return { ok: true, settings: { name: name.trim(), type, mode, scope, expression, cooldownMinutes, recovery, recipe, ...schedule ? { schedule } : {}, timezone, telegram } };
 }
 const ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567';
 /**
@@ -146,6 +147,8 @@ export async function createGuardian(draft: unknown, wallets: unknown, proposalI
   if (typeof proposalId !== 'string' || !PROPOSAL_ID.test(proposalId)) return refused('AUTOMATION_INPUT_INVALID');
   if (!read.ok) return read;
   const { settings } = read, id = guardianIdOf(proposalId, settings);
+  // One rule watches all the wallets of a portfolio, from one of them: a rule in each would tell of the same drift as many times.
+  if (settings.scope.kind === 'PORTFOLIO' && (chosen.owners.length !== 1 || !settings.scope.wallets.some(wallet => walletKey(wallet) === walletKey(chosen.owners[0]!)))) return refused('GUARDIAN_SCOPE_INVALID');
   return each(chosen.owners, WALLET_READS, async owner => {
     const input = guardianAutomationIn(owner, settings, id);
     if (!input) return kept(owner, 'CONDITION_WALLET_NETWORK_MISMATCH');

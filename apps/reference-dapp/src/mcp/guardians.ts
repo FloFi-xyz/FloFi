@@ -14,7 +14,7 @@
  */
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { nativeAsset, networkName, say } from '../automations/expression.ts';
-import { GUARDIAN_LIFECYCLE, GUARDIAN_LIMITS, GUARDIAN_METRICS, GUARDIAN_MODES, GUARDIAN_RECIPES, GUARDIAN_TARGET, GUARDIAN_TYPE_WORDS, GUARDIAN_TYPES, guardianMetrics, guardianPreset, guardianText, guardianTypeText,
+import { GUARDIAN_LIFECYCLE, AUTHORED_METRICS, GUARDIAN_LIMITS, GUARDIAN_MODES, GUARDIAN_RECIPES, GUARDIAN_TARGET, GUARDIAN_TYPE_WORDS, GUARDIAN_TYPES, scopeNames, guardianMetrics, guardianPreset, guardianText, guardianTypeText,
   type GuardianExpression } from '../automations/guardian.ts';
 import { MARKET_NETWORKS } from '../automations/trigger.ts';
 import type { GuardiansView, HistoryEntryView, OverviewView, RuleHistoryView } from '../automations/views.ts';
@@ -38,7 +38,7 @@ const Decimal = (description: string) => Type.String({ pattern: '^-?(?:0|[1-9][0
 const Language = Type.Optional(Type.Union([Type.Literal('EN'), Type.Literal('PT')], { description: 'Language of FloFi\'s words. Default EN.' }));
 const GuardianId = Type.String({ pattern: '^(?:grd|aut)_[a-z2-7]{26}$', description: 'A guardianId of list_guardians, or the ruleId of one of its wallets. A lookup key, not an access grant.' });
 const Condition = Type.Object({
-  metric: literals(GUARDIAN_METRICS, `What is compared, of each position or asset by itself. ${GUARDIAN_TYPES.map(type => `${type}: ${guardianMetrics(type).join(', ')}`).join('. ')}. IN_RANGE takes nothing else and means that the pool price is out of the range.`),
+  metric: literals(AUTHORED_METRICS, `What is compared, of each position or asset by itself. ${GUARDIAN_TYPES.map(type => `${type}: ${guardianMetrics(type).join(', ')}`).join('. ')}. IN_RANGE takes nothing else and means that the pool price is out of the range.`),
   comparison: Type.Optional(literals(['LT', 'LTE', 'GT', 'GTE'] as const, 'LT below, LTE at or below, GT above, GTE at or above.')),
   threshold: Type.Optional(Decimal('The person\'s own number, never one you chose. Rates, LTV, distances and deviations in percent (70 is 70%), *_USD in US dollars, BETTER_APY in percentage points, AVAILABLE_BALANCE in units of the asset, HEALTH_FACTOR as its ratio.')),
   sinceFirstCheck: Type.Optional(Type.Literal(true, { description: 'Compare how far the figure moved since the Guardian\'s first check: percentage points for a rate, percent for an amount. Negative for a fall.' })),
@@ -54,7 +54,7 @@ const SETTINGS = {
   cooldownMinutes: Type.Optional(Type.Integer({ minimum: 0, maximum: GUARDIAN_LIMITS.cooldownMinutes, description: 'The least time between two alerts about the same position or asset.' })),
   tellWhenOver: Type.Optional(Type.Boolean({ description: 'Whether the owner is also told when an alert is over.' })),
   prepare: Type.Optional(Type.Object({
-    step: literals([...new Set(Object.values(GUARDIAN_RECIPES).flat())], `What to prepare. ${GUARDIAN_TYPES.map(type => `${type}: ${GUARDIAN_RECIPES[type].join(', ')}`).join('. ')}. FloFi reads the amount from the position when its owner opens it.`),
+    step: literals([...new Set(GUARDIAN_TYPES.flatMap(type => GUARDIAN_RECIPES[type]))], `What to prepare. ${GUARDIAN_TYPES.map(type => `${type}: ${GUARDIAN_RECIPES[type].join(', ')}`).join('. ')}. FloFi reads the amount from the position when its owner opens it.`),
     untilMetric: Type.Optional(literals(['HEALTH_FACTOR', 'LTV'] as const, 'REPAY and ADD_COLLATERAL: the figure to restore.')), until: Type.Optional(Decimal('REPAY and ADD_COLLATERAL: the person\'s own goal for it.')),
     rangePercent: Type.Optional(Decimal('REBALANCE: the new range on each side of the price, in percent. Default: as wide as it is now.')), coin: Type.Optional(literals(['USDC', 'USDT'] as const, 'CONVERT: the coin to convert into.')),
     keep: Type.Optional(Decimal('SUPPLY: units of the asset that stay in the wallet. Default 0.')) }, { ...strict, description: 'Only with mode PREPARE.' })),
@@ -155,7 +155,7 @@ export async function guardianChange(port: AutomationReadPort, owners: readonly 
   const { entry } = await ownGuardian(port, owners, guardianId, budget), { guardian } = entry, ruleId = entry.rules[0]!.ruleId, common = { guardianId: entry.id, name: typeLabel(entry, language), change, state: entry.state, stateLabel: statusLabel(entry, language), applied: false as const };
   if (!guardianRefs(entry, change).length) refuse('GUARDIAN_CHANGE_NOT_POSSIBLE', { guardianId: entry.id, state: entry.state, message: guardian ? `This Guardian cannot take ${change} in the state it is in.` : 'A newer FloFi saved this Guardian: it can only be paused or deleted.' });
   if (change !== 'EDIT' || !guardian) return { ...common, link: `${origin}${guardianLinkPath(change === 'EDIT' ? { kind: 'CHANGE', ruleId, op: change, edit: null } : { kind: 'CHANGE', ruleId, op: change }) ?? unlinkable()}` };
-  const { type } = guardian, touches = settings.conditions || settings.checkEveryMinutes !== undefined || settings.join || settings.sustainedMinutes !== undefined, mode = built(guardianMode(settings, guardian.mode)), own = guardian.scope.kind === 'WALLET' ? guardian.scope.networks : [guardian.scope.network];
+  const { type } = guardian, touches = settings.conditions || settings.checkEveryMinutes !== undefined || settings.join || settings.sustainedMinutes !== undefined, mode = built(guardianMode(settings, guardian.mode)), own = scopeNames(guardian.scope).networks;
   // Each part alone first, for a refusal in the words of every stored Guardian. Then over the ones it has: what the app did not name stays, as in FloFi's own chat.
   if (touches) built(guardianCondition(type, settings, guardian.expression)); if (settings.prepare) built(guardianRecipe(type, settings.prepare, own));
   if (mode === 'PREPARE' && !settings.prepare && !guardian.recipe) refuse('GUARDIAN_RECIPE_INVALID', { message: 'Say in prepare what it should prepare.' });

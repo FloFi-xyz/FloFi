@@ -7,7 +7,7 @@
  *
  *   TRUE, not told    an alert, also at the first check: a danger that was there when the Guardian was created, or when a position was found, is never swallowed
  *   TRUE, cooling     nothing is used up: it is told when the time between two alerts ends, if it still holds
- *   TRUE, told        nothing: nobody is told twice of the same thing
+ *   TRUE, told        nothing: nobody is told twice of the same thing. A Guardian on a schedule (`schedule`) is told again at a later run, once the alert of the one before has lapsed: its owner asked for each run
  *   FALSE, told       it is over; an alert whose every target is over is cleared
  *   UNKNOWN           changes nothing, whatever the reason: it never fires, clears or closes. Only its sustained clocks go on waiting, or expire
  *   not listed        by a whole scan: closed, and its state is dropped. By a partial one: not read. An asset that was spent keeps the time of its last alert until the time
@@ -131,7 +131,7 @@ export const unreadChecks = (state: TriggerState): number => count(state.guard?.
 // ── One target, read once ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 export const POSITION_LIQUIDATED = 'POSITION_LIQUIDATED';
 /** What a comparison of one target has no answer to although everything was read: nothing went unread. It still never fires, and its reason is shown. */
-const NO_ANSWER: ReadonlySet<string> = new Set(['NO_OTHER_MARKET', 'NO_LENDING_MARKET', 'NO_QUALIFYING_MARKET', 'POSITION_NO_DEBT', 'PEG_NOT_SUPPORTED', 'POSITION_RISK_NOT_STATED']);
+const NO_ANSWER: ReadonlySet<string> = new Set(['NO_OTHER_MARKET', 'NO_LENDING_MARKET', 'NO_QUALIFYING_MARKET', 'POSITION_NO_DEBT', 'PEG_NOT_SUPPORTED', 'POSITION_RISK_NOT_STATED', 'ALLOCATION_EMPTY']);
 /** On which side of a threshold each risk figure of a loan is dangerous. */
 const DANGER: Readonly<Partial<Record<GuardianMetric, 'LOW' | 'HIGH'>>> = Object.freeze({ HEALTH_FACTOR: 'LOW', LIQUIDATION_DISTANCE: 'LOW', LTV: 'HIGH' });
 /** What a liquidated loan reads as: past every threshold on its dangerous side. The figure is a placeholder and is never shown. */
@@ -229,7 +229,7 @@ const subjectOf = ({ label, network, protocol, positionId, asset, symbol, backsD
 
 /** One check of a Guardian, or null when its stored state cannot be read (nothing may be decided then). `state` is the rule's whole trigger state: `epoch` counts its alerts. */
 export function stepGuardian(guardian: Guardian, observed: GuardianObserved, state: TriggerState, context: GuardianContext): GuardianStep | null {
-  const { expression, scope, mode, recipe } = guardian, guard = guardOf(state.guard, expression);
+  const { expression, scope, mode, recipe, schedule } = guardian, guard = guardOf(state.guard, expression);
   if (!guard) return null;
   const at = instant(context), sustained = sustainedIds(expression), prior = statesOf(guard, context.version, sustained), complete = observed.scan === 'COMPLETE', { listed, doubled } = listedOf(observed);
   const most = trackable(expression), asset = GUARDIAN_TARGET[guardian.type] === 'ASSET', names = new Map((context.previous?.targets ?? []).map(target => [targetMark(target.key), target]));
@@ -248,7 +248,9 @@ export function stepGuardian(guardian: Guardian, observed: GuardianObserved, sta
     // A loan that was repaid, asked what only a debt answers: it is no target of this Guardian any more.
     if (target.aside && checked.unanswerable) { followed.delete(mark); continue; }
     let { told, last } = checked.state;
-    if (truth === 'TRUE' && (told === null || liquidation)) {
+    // On a schedule each run asks anew: what was told at an earlier one, whose alert has lapsed since, is told again while it still holds.
+    const lapsed = schedule !== undefined && told !== null && (last === null || at - last >= ALERT_MS);
+    if (truth === 'TRUE' && (told === null || liquidation || lapsed)) {
       if (!liquidation && last !== null && at < last + guardian.cooldownMinutes * MINUTE) waiting = true;
       else { if (told !== null) struck.add(told); crossed.add(mark); told = state.epoch + 1; last = at; }
     } else if (truth === 'FALSE' && told !== null) { over.add(mark); clear.add(told); told = null; }

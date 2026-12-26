@@ -54,7 +54,7 @@ class Chat {
     const calls = list.map(args => { const read = readGuardianCall(args); if (!read.ok) throw new Error(`${text}: ${read.code} ${read.field}`); return read.call; });
     this.words.push(text); return this.settle(given => guardianCalls(calls, given, this.words));
   }
-  press(at = 0): Said { const card = this.cards.at(-1); if (card?.kind !== 'PICK') throw new Error('no choice'); const { then } = card.items[at]!; return this.settle(given => guardianChosen(then, given)); }
+  press(at = 0): Said { const card = this.cards.at(-1); if (card?.kind !== 'PICK') throw new Error('no choice'); const { then } = card.items[at]!; if (then.op === 'ALLOCATION') throw new Error('not a Guardian'); return this.settle(given => guardianChosen(then, given)); }
 }
 const card = <K extends GuardianCard['kind']>(said: Said, kind: K): Extract<GuardianCard, { kind: K }> => { const found = said.cards?.find(item => item.kind === kind); if (!found) throw new Error(`no ${kind}: ${JSON.stringify(said).slice(0, 300)}`); return found as Extract<GuardianCard, { kind: K }>; };
 const condition = (said: Said, kind: 'DRAFT' | 'EDIT' = 'DRAFT') => guardianText(card(said, kind).settings.expression, 'EN');

@@ -82,4 +82,10 @@ export const portugueseGuardianPrepare: Readonly<Record<string, string>> = Objec
   'Rates change at any time.': 'As taxas mudam a qualquer momento.',
   'It will also back the loan you have there.': 'Também vai garantir o empréstimo que você tem lá.',
   'What your open workflows need was not checked.': 'O que os seus fluxos abertos precisam não foi verificado.',
+  // Portfolio allocations (BUILD-FLOFI-STRATEGY-INTELLIGENCE-002)
+  'No swap FloFi can make brings this portfolio closer to its target now.': 'Nenhuma troca que o FloFi pode fazer aproxima esta carteira do alvo agora.',
+  'Each network is a workflow of its own. Choose which to prepare first.': 'Cada rede é um fluxo próprio. Escolha qual preparar primeiro.',
+  'The balances changed and this is not part of the adjustments any more. Compare again.': 'Os saldos mudaram e isto não faz mais parte dos ajustes. Compare de novo.',
+  'These adjustments are from a while ago. Compare again to use the balances and prices of now.': 'Estes ajustes são de algum tempo atrás. Compare de novo para usar os saldos e preços de agora.',
+  'Only what is in this wallet on this network is swapped.': 'Só o que está nesta carteira nesta rede é trocado.',
 });

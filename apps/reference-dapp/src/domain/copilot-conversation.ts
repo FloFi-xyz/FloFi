@@ -64,7 +64,9 @@ import { copilotLendingOwner, lendingChatPositionsText, lendingComparisonAnswer,
   type OpenLendingQuestion } from './solana-lending-copilot';
 import { agentMarketView, applyMarketPatch, marketPatchOf } from './market-agent-context';
 import { backtestMemoryOf, isTestedRule, type BacktestMemory } from './backtest-scenario';
-import { backtestRecall, type BacktestCard } from './backtest-text';
+import { testedRecall, type BacktestCard } from './backtest-text';
+import { allocationAskOf, type AllocationAsk } from './allocation-ask';
+import { allocationAnswer } from './allocation-chat';
 import { OWN_CLOCK_ZONE } from './automation-zone';
 import { ambiguousAnswer, marketAnswer, marketLocalTurn, marketUnsupportedText, sameToken, type CopilotMarketFacts, type CopilotMarketRead, type MarketContext, type MarketTokenRef } from './market-intelligence-chat';
 import { marketMonitorAmbiguous, marketMonitorAnswer, marketMonitorAskText, marketMonitorSearch, marketMonitorTurn, marketMonitorUnsupportedText, monitorRequestLanguage, purchaseAnswered, searchChains, type MarketMonitorTurn,
@@ -2627,8 +2629,23 @@ function guardianSaid(state: CopilotConversation, env: CopilotEnvironment, outco
   return answered(value, { guardians: memory ?? withoutLastGuardians(state.guardians?.key === key ? state.guardians : null), guardianAsk: ask ?? null, guardianCards: cards?.length ? cards : null, conditionAsk: null,
     ...listed ? { yields: null, portfolio: null, ...state.automation?.created === false ? { automation: null } : {} } : {} }, listed ? null : undefined);
 }
+/**
+ * BUILD-FLOFI-STRATEGY-INTELLIGENCE-002: the person's portfolio against a target allocation, answered by FloFi from the snapshot the surface reads on request. The history keeps that it was shown, and the allocation itself,
+ * which the person wrote: what they hold is in neither.
+ */
+function allocationTurn(state: CopilotConversation, env: CopilotEnvironment, language: CopilotLanguage, ask: AllocationAsk, answered: (value: CopilotReply, summary: string, extra: Partial<CopilotConversation>) => TurnStart): TurnStart {
+  const read = env.portfolioReport, closed: Partial<CopilotConversation> = { guardianAsk: null, guardianCards: null, yields: null };
+  if (!read) return { kind: 'LOCAL', reply: reply('ANSWER', '', { code: PORTFOLIO_READ_CODE, portfolioRead: true }), next: state };
+  if (!read.ok) return read.code === 'PORTFOLIO_NO_ACCOUNT' ? answered(reply('ANSWER', portfolioConnectText({ ask: 'ALLOCATION' }, language), { topic: 'MARKET_DATA', ...env.canvasDrafts ? { options: [connectWalletOption(language)] } : {} }), PORTFOLIO_RECALL.WALLET, closed)
+    : answered(reply('ANSWER', portfolioFailedText(read.code, language), { topic: 'MARKET_DATA' }), PORTFOLIO_RECALL.UNREAD, closed);
+  const key = portfolioKeyOf(env), { text, recall, cards, link, memory } = allocationAnswer(ask, { report: read.report, memory: state.backtests?.portfolio, language, place: env.surface === 'WEB' ? 'WEB' : 'TELEGRAM', timezone: env.timezone ?? 'UTC', now: env.now ?? Date.now() });
+  const backtests: BacktestMemory = { scenarios: state.backtests?.scenarios ?? [], portfolio: memory }, guardians = cards.length ? { ids: [], key } : null;
+  return answered(reply('ANSWER', text, { recall, topic: 'MARKET_DATA', ...env.surface === 'WEB' ? { markdown: true as const } : {}, backtests, ...link ? { link } : {}, ...guardians ? { guardianCards: cards, guardians } : {} }), recall, { ...closed, backtests, ...guardians ? { guardians, guardianCards: cards } : {} });
+}
 /** The person pressed a choice of a card: the answer to what was asked, with nothing of it written as a message of theirs. */
 export function guardianChosenTurn(state: CopilotConversation, then: GuardianThen, env: CopilotEnvironment): TurnStart {
+  // Opened by a link: nobody said anything here yet, so only FloFi's own line is kept.
+  if (then.op === 'ALLOCATION') return allocationTurn(state, env, preferredLanguage(state, env) ?? state.language, then.ask, (value, summary, extra) => ({ kind: 'LOCAL', reply: value, next: { ...state, ...extra, transcript: bounded([...state.transcript, { role: 'assistant', text: summary }]) } }));
   const outcome = guardianChosen(then, guardianGiven(state, env, preferredLanguage(state, env) ?? state.language));
   return guardianSaid(state, env, outcome, (value, extra, market) => {
     const said: TranscriptEntry = { role: 'assistant', text: outcome.kind === 'SAY' ? outcome.recall : '' }, last = state.transcript.at(-1);
@@ -3554,9 +3571,9 @@ export const languageAskedIn = (lines: readonly string[]): CopilotLanguage | nul
 /** What was not done, by the name a person has for it: one, and several of a kind. */
 const NOT_DONE: Readonly<Record<CopilotLanguage, { readonly lead: string; readonly again: string; readonly and: string; readonly more: string; /** Of the plan too, in a turn that did something with it. */ readonly others: readonly [one: string, several: string] } & Readonly<Record<NotRunKind, readonly [one: string, several: string]>>>> = {
   EN: { lead: 'Not done: ', again: 'Ask for it again.', and: ' and ', more: 'the rest of your message', PLAN: ['the change to the plan', 'the changes to the plan'], others: ['the other request about the plan', 'the other requests about the plan'], AUTOMATIONS: ['an automation', 'the automations'], GUARDIANS: ['the Guardian', 'the Guardians'], ACCOUNT: ['what you asked about your account', 'what you asked about your account'],
-    PORTFOLIO: ['the portfolio report', 'the portfolio reports'], EARNING: ['what your assets can earn', 'what your assets can earn'], GUIDED: ['the Bitcoin or Perps request', 'the Bitcoin or Perps requests'], LANGUAGE: ['the change of language', 'the change of language'] },
+    PORTFOLIO: ['the portfolio report', 'the portfolio reports'], EARNING: ['what your assets can earn', 'what your assets can earn'], GUIDED: ['the Bitcoin or Perps request', 'the Bitcoin or Perps requests'], ALLOCATION: ['the portfolio allocation', 'the portfolio allocations'], LANGUAGE: ['the change of language', 'the change of language'] },
   PT: { lead: 'Não fiz: ', again: 'Peça de novo.', and: ' e ', more: 'o resto da mensagem', PLAN: ['a mudança do plano', 'as mudanças do plano'], others: ['o outro pedido sobre o plano', 'os outros pedidos sobre o plano'], AUTOMATIONS: ['uma automação', 'as automações'], GUARDIANS: ['o Guardian', 'os Guardians'], ACCOUNT: ['o que você pediu da sua conta', 'o que você pediu da sua conta'],
-    PORTFOLIO: ['o relatório da carteira', 'os relatórios da carteira'], EARNING: ['quanto seus ativos podem render', 'quanto seus ativos podem render'], GUIDED: ['o pedido de Bitcoin ou Perps', 'os pedidos de Bitcoin ou Perps'], LANGUAGE: ['a troca de idioma', 'a troca de idioma'] },
+    PORTFOLIO: ['o relatório da carteira', 'os relatórios da carteira'], EARNING: ['quanto seus ativos podem render', 'quanto seus ativos podem render'], GUIDED: ['o pedido de Bitcoin ou Perps', 'os pedidos de Bitcoin ou Perps'], ALLOCATION: ['a alocação da carteira', 'as alocações da carteira'], LANGUAGE: ['a troca de idioma', 'a troca de idioma'] },
 };
 const NOT_RUN_KINDS: ReadonlySet<unknown> = new Set(Object.keys(NOT_DONE.EN).filter(key => key === key.toUpperCase()));
 /** One short sentence that names what was not done, in the order it was asked for. Fewer kinds than `count`: something more was not done, and FloFi cannot say what. `planned`: the same turn did one thing about the plan. */
@@ -3593,6 +3610,7 @@ function readAsk(value: unknown): SurfaceAsk | null {
     case 'AUTOMATIONS': { const read = readAutomationCall(asked); return read.ok ? { kind, asked: read.call } : null; }
     case 'ACCOUNT': { const call = accountAskOf(asked); return call && { kind, asked: call }; }
     case 'GUIDED': { const read = readGuidedCall(asked); return read.ok ? { kind, asked: read.call } : null; }
+    case 'ALLOCATION': { const ask = allocationAskOf(asked); return ask && { kind, asked: ask }; }
     case 'LANGUAGE': { const read = readReplyLanguage(asked); return read && { kind, asked: read }; }
     default: return null;
   }
@@ -3678,6 +3696,7 @@ export function answerAgentAsk(pending: PendingTurn, state: CopilotConversation,
     // Only of an action does FloFi read the words beside the call ("except stablecoins"): a sentence is the model's reading, which the call states.
     case 'PORTFOLIO': { const intent: PortfolioIntent = { ...ask.asked, followUp: false }; start = agentEnv.portfolioReads && portfolioTurn(asked, text, agentEnv, chosen, pending.portfolio ?? null, { asked: readersRun(agentEnv) ? fittedTo(text, intent) : intent }) || elsewhere(); break; }
     case 'EARNING': start = agentEnv.portfolioReads && agentEnv.yieldReads && yieldTurn(asked, text, agentEnv, chosen, { kind: 'HOLDINGS', scope: ask.asked }) || elsewhere(); break;
+    case 'ALLOCATION': start = agentEnv.portfolioReads ? allocationTurn(asked, agentEnv, chosen, ask.asked, (value, summary, extra) => answeredTurn(asked, text, chosen, value, summary, null, extra)) : elsewhere(); break;
     case 'LANGUAGE': {
       const languageSet = ask.asked.language === 'FOLLOW' ? null : ask.asked.language, language = languageSet ?? messageLanguage(text) ?? questionLanguage(text) ?? detectLanguage(text) ?? chosen, copy = learningCopy(language);
       start = answeredTurn(asked, text, language, reply('ANSWER', languageSet ? copy.language(languageSet) : copy.languageFollows, { recall: ASKS_RECALL.LANGUAGE[ask.asked.language], languageSet }), ASKS_RECALL.LANGUAGE[ask.asked.language], undefined, { languageSet, language });
@@ -3819,7 +3838,7 @@ function agentSaid({ text: written, truncated, yields, backtest }: Pick<Answered
   const memory = backtest ? backtestMemoryOf(backtest.memory) : null, tested = memory ? backtest! : null, markets = yields && yieldContextOf(yields.context) ? yields : null;
   const card = markets || tested ? { text: [tested?.text, markets?.text].filter(Boolean).join('\n\n') } : null, text = written.trim(), named = withContactNames(text, state.recipientMasks), words = truncated && text ? `${named}\n\n${copilotCopy(language).agentTruncated}` : named;
   // What a model reads of it later: its own words and the ids of the markets, never the card, whose names a provider wrote.
-  const noted = card ? [tested ? backtestRecall(shownLetters(tested)) : '', markets ? yieldNote(markets.context) : ''].filter(Boolean).join('\n') : null, own = agentEntry(text), entry: TranscriptEntry | null = noted ? { ...own, text: [own.text, noted].filter(Boolean).join('\n') } : text ? own : null;
+  const noted = card ? [tested ? testedRecall(shownLetters(tested), tested.portfolio ? memory!.portfolio : null) : '', markets ? yieldNote(markets.context) : ''].filter(Boolean).join('\n') : null, own = agentEntry(text), entry: TranscriptEntry | null = noted ? { ...own, text: [own.text, noted].filter(Boolean).join('\n') } : text ? own : null;
   const kept: Partial<CopilotReply> = card && noted ? { recall: `${own.text.slice(0, Math.max(0, PORTFOLIO_RECALL_MAX - noted.length - 1)).replace(/[\uD800-\uDBFF]$/, '')}\n${noted}`.trim(), ...markets ? { yields: markets.context } : {}, ...memory ? { backtests: memory } : {} } : {};
   return { text, card, said: card ? [words, card.text].filter(Boolean).join('\n\n') : words, entry, kept };
 }

@@ -135,6 +135,7 @@ export function sealReply(ctx: Pick<DeliveryContext, 'tenantId' | 'keys'>, outbo
 /** BUILD-AUTOMATION-001: the owner's own FloFi Automations workspace, optionally one occurrence, or the Agents page with one Guardian open or a link FloFi wrote for it (`guardian-link.ts`) — never a secret. */
 import { cloakHandoffUrl, readCloakHandoff } from '../../domain/cloak-intent.ts';
 import { isAutomationHandoff } from '../../domain/automation-link.ts';
+import { isAllocationLink } from '../../domain/allocation-link.ts';
 import { isGuardianLink } from '../../domain/guardian-link.ts';
 function privatePage(url: string) {
   const seed = readCloakHandoff(url.slice('/app/dashboard'.length));
@@ -142,7 +143,7 @@ function privatePage(url: string) {
 }
 export function workspaceLink(url: string, origin: string): boolean {
   const workspace = `${origin}/app/automations`, occurrence = `${workspace}?occurrence=`;
-  return (url.startsWith(origin) && (privatePage(url.slice(origin.length)) || isAutomationHandoff(url.slice(origin.length)) || isGuardianLink(url.slice(origin.length)))) || url === workspace
+  return (url.startsWith(origin) && (privatePage(url.slice(origin.length)) || isAutomationHandoff(url.slice(origin.length)) || isGuardianLink(url.slice(origin.length)) || isAllocationLink(url.slice(origin.length)))) || url === workspace
     || (url.startsWith(occurrence) && /^occ_[a-z2-7]{26}$/.test(url.slice(occurrence.length))) || FLOFI_PAGES.some(page => url === `${origin}${page}`);
 }
 /**
@@ -163,7 +164,7 @@ export const safeWalletLinks = (links: NonNullable<ChannelReply['walletLinks']>,
  */
 export const FLOFI_PAGES: readonly string[] = Object.freeze(['/app', '/app/automations', '/app/credentials', '/app/workflows', '/app/dashboard', '/app/agents', '/app/passkeys',
   '/app/privacy', '/connections']);
-export const pageLink = (url: string): boolean => FLOFI_PAGES.includes(url) || privatePage(url) || isAutomationHandoff(url) || isGuardianLink(url);
+export const pageLink = (url: string): boolean => FLOFI_PAGES.includes(url) || privatePage(url) || isAutomationHandoff(url) || isGuardianLink(url) || isAllocationLink(url);
 export const newOutboxId = () => channelRowId('cho');
 
 const UNSAFE = [/0x[0-9a-fA-F]{67,}/, /[A-Za-z0-9+/]{200,}={0,2}/, /flofi_(?:at|rt|code|csrf)_/, /\bBearer\s/i, /flofi_[a-z]{0,6}hs_/];
@@ -284,7 +285,7 @@ async function send(ctx: DeliveryContext, address: ChannelAddress, reply: Channe
     delete outgoing.portfolioTag;
     // The figures leave FloFi only under a grant that is live now. The text without them is the message, never a failure.
     const live = granted && textSafe(granted.text) ? await ctx.grants?.(o.conversationId).catch(() => null) : null;
-    if (granted && live?.includes(granted.mark)) Object.assign(outgoing, { text: granted.text, format: granted.format });
+    if (granted && [granted.mark, ...granted.also ?? []].every(mark => live?.includes(mark))) Object.assign(outgoing, { text: granted.text, format: granted.format });
     try { result = await ctx.adapter.send(address, outgoing, o.outboxId, { kind: o.kind, windowOpen, ...image ? { image } : {} }); }
     catch { result = { ok: false, code: 'PROVIDER_SEND_FAILED', failure: 'UNCERTAIN', retryAfterMs: null }; }
     const done = { result, sends: attempt + 1 };

@@ -21,7 +21,7 @@ import type { AutomationLogger } from './log.ts';
 import { automationRuntime, newAutomationId, type AutomationHost, type AutomationSeams } from './runtime.ts';
 import { createAutomationService } from './service.ts';
 import { createPgDelegationStore } from '../delegation/pg-store.ts';
-import { isAssetKey, readGuardianRecipe, readPositionScope } from './guardian.ts';
+import { allocationSwapsOf, isAllocationPlace, isAssetKey, readGuardianRecipe, readPositionScope } from './guardian.ts';
 import type { Owner } from './store.ts';
 import { assertSchedule, canonicalSchedule, scheduleShape } from './schedule.ts';
 import type { GuardianPrepareRequest, SchedulePatchView } from './views.ts';
@@ -75,7 +75,7 @@ function schedulePatch(value: unknown): { readonly schedule: SchedulePatchView }
   return { schedule: scheduleShape(schedule) };
 }
 
-/** What to prepare, closed on every key: an alert or a Guardian of the owner's by its id and one of its targets by its mark, or one position by the names a scan gives it. */
+/** What to prepare, closed on every key: an alert or a Guardian of the owner's by its id and one of its targets by its mark, one position by the names a scan gives it, or the swaps of a rebalance they pressed. */
 function prepareRequest(value: unknown): GuardianPrepareRequest {
   const picks = value !== null && typeof value === 'object' && Object.hasOwn(value, 'choice'), read = (...keys: string[]) => closedObject(value, picks ? [...keys, 'choice'] : keys);
   const mark = (item: unknown) => typeof item === 'string' && /^[0-9a-f]{8}$/.test(item) ? item : invalid();
@@ -83,14 +83,19 @@ function prepareRequest(value: unknown): GuardianPrepareRequest {
   const choice = ({ choice: item }: Record<string, unknown>): Pick<GuardianPrepareRequest, 'choice'> => {
     if (!picks) return {};
     const { asset, market } = closedObject(item, ['asset', 'market']);
-    return (asset === null || isAssetKey(asset)) && (market === null || typeof market === 'string' && parseYieldMarketId(market)) && (asset ?? market) !== null ? { choice: { asset, market } } : invalid();
+    return (asset === null || isAssetKey(asset)) && (market === null || typeof market === 'string' && (isAllocationPlace(market) || parseYieldMarketId(market))) && (asset ?? market) !== null ? { choice: { asset, market } } : invalid();
   };
   switch ((value as { from?: unknown } | null)?.from) {
     case 'OCCURRENCE': { const raw = read('from', 'occurrenceId', 'target'); return { from: 'OCCURRENCE', occurrenceId: id(raw.occurrenceId), target: raw.target === null ? null : mark(raw.target), ...choice(raw) }; }
     case 'RULE': { const raw = read('from', 'ruleId', 'target'); return { from: 'RULE', ruleId: id(raw.ruleId), target: mark(raw.target), ...choice(raw) }; }
     case 'POSITION': {
-      const raw = read('from', 'network', 'protocol', 'positionId', 'asset', 'recipe'), { network, protocol, positionId, asset } = raw, place = readPositionScope({ network, protocol, positionId, asset }) ?? invalid();
-      return { from: 'POSITION', network: place.network, protocol: place.protocol, positionId: place.positionId, asset: place.asset, recipe: readGuardianRecipe(raw.recipe) ?? invalid(), ...choice(raw) };
+      const raw = read('from', 'network', 'protocol', 'positionId', 'asset', 'recipe'), { network, protocol, positionId, asset } = raw, place = readPositionScope({ network, protocol, positionId, asset }) ?? invalid(), recipe = readGuardianRecipe(raw.recipe);
+      return { from: 'POSITION', network: place.network, protocol: place.protocol, positionId: place.positionId, asset: place.asset, recipe: recipe?.kind === 'ALLOCATE' ? invalid() : recipe ?? invalid(), ...choice(raw) };
+    }
+    case 'ALLOCATION': {
+      const { network, swaps, observedAt } = closedObject(value, ['from', 'network', 'swaps', 'observedAt']);
+      if (typeof network !== 'string' || typeof observedAt !== 'string' || observedAt.length > 32 || Number.isNaN(Date.parse(observedAt))) return invalid();
+      return { from: 'ALLOCATION', network, swaps: allocationSwapsOf(swaps, network) ?? invalid(), observedAt };
     }
     default: return invalid();
   }

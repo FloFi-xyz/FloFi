@@ -8,11 +8,13 @@
  */
 import { useId, useRef, useState, type ReactNode } from 'react';
 import { changeGuardian, createGuardian, editGuardian } from '../app/guardian-action';
+import { targetAssetKey } from '../automations/allocation';
+import { scheduleText } from '../automations/explain';
 import { leavesOf } from '../automations/expression';
-import { guardianText, type GuardianRecipe } from '../automations/guardian';
+import { allocationWords, GUARDIAN_LIMITS, guardianText, type GuardianRecipe } from '../automations/guardian';
 import type { GuardianChangeView } from '../automations/views';
-import { draftWallets, guardianFields, recipesOffered, samePlace, symbolCounted, watchesPositions, withGuardianField, withGuardianMode, withPlace, type GuardianCard, type GuardianCardRecord, type GuardianChangeCard, type GuardianDraftCard,
-  type GuardianEditCard, type GuardianField, type GuardianPickCard, type GuardianThen } from '../domain/guardian-card';
+import { draftWallets, guardianFields, inPortfolio, ontoSaved, recipesOffered, samePlace, symbolCounted, watchesPositions, withGuardianField, withGuardianMode, withPlace, withWallets, withWeights, type GuardianCard, type GuardianCardRecord, type GuardianChangeCard, type GuardianDraftCard,
+  type GuardianEditCard, type GuardianField, type GuardianPickCard, type GuardianThen, type PortfolioScope } from '../domain/guardian-card';
 import { guardianModeText } from '../domain/guardian-chat';
 import { guardianChanges, guardianMarkets } from '../domain/guardian-link';
 import { changeProblems, groupGuardians, guardianRefs, guardianSettings, refusalText, walletKey, type GuardianEntry, type GuardianSettings, type GuardianWallet } from '../domain/guardian-view';
@@ -29,7 +31,7 @@ type Shared = { readonly record: GuardianCardRecord; readonly guardians: Guardia
 type Tr = ReturnType<typeof useLocale>['t'];
 type Problems = readonly { readonly wallet: string | null; readonly text: string }[];
 const STEP: Readonly<Record<GuardianRecipe['kind'], string>> = { REPAY: 'repay part of the debt', ADD_COLLATERAL: 'add collateral', WITHDRAW: 'withdraw the deposit', COLLECT: 'collect the fees', EXIT: 'close the position',
-  MIGRATE: 'move the deposit to another market', REBALANCE: 'rebalance the position', CONVERT: 'convert the stablecoin', SUPPLY: 'supply the available balance' };
+  MIGRATE: 'move the deposit to another market', REBALANCE: 'rebalance the position', CONVERT: 'convert the stablecoin', SUPPLY: 'supply the available balance', ALLOCATE: 'rebalance the portfolio' };
 const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
 export function GuardianCards({ records, owner, proof, disabled, onChange, onChoose, scope }: { readonly records: readonly GuardianCardRecord[]; readonly owner: WorkflowOwner | null; readonly proof?: ReturnType<typeof useWalletProof> | undefined; readonly disabled: boolean;
@@ -37,7 +39,7 @@ export function GuardianCards({ records, owner, proof, disabled, onChange, onCho
   const guardians = useGuardians({ enabled: true, wallet: owner }), account = scope === undefined ? [] as const : [scope] as const;
   return <>{records.map(record => { const { card } = record, shared = { record, guardians, disabled, onChange, account };
     return card.kind === 'PICK' ? <PickCard key={record.proposalId} card={card} disabled={disabled} onChoose={onChoose}/> : card.kind === 'CHANGE' ? <ChangeCard key={record.proposalId} {...shared} card={card}/>
-      : card.kind === 'EDIT' ? <EditCard key={record.proposalId} {...shared} card={card}/> : <DraftCard key={record.proposalId} {...shared} card={card} owner={owner} proof={proof}/>; })}</>;
+      : card.kind === 'EDIT' ? <EditCard key={record.proposalId} {...shared} card={card}/> : card.settings.scope.kind === 'PORTFOLIO' ? <PortfolioDraftCard key={record.proposalId} {...shared} card={card} scope={card.settings.scope} owner={owner} proof={proof}/> : <DraftCard key={record.proposalId} {...shared} card={card} owner={owner} proof={proof}/>; })}</>;
 }
 const Frame = ({ title, children }: { readonly title: string; readonly children: ReactNode }) => { const id = useId(); return <section className={`automation-card copilot-automation-proposal ${styles.card}`} aria-labelledby={id}><h3 id={id}>{title}</h3>{children}</section>; };
 const Row = ({ label, children }: { readonly label: string; readonly children: ReactNode }) => <div className={styles.row}><dt>{label}</dt><dd>{children}</dd></div>;
@@ -51,6 +53,22 @@ const ProblemList = ({ problems }: { readonly problems: Problems }) => problems.
 const problemsOf = (result: GuardianChangeResult, language: 'EN' | 'PT'): Problems => result.ok ? changeProblems(result.value, language) : [{ wallet: null, text: refusalText(result.code, language) }];
 const doneOf = (result: GuardianChangeResult): GuardianChangeView => result.ok ? result.value.filter(item => item.ok) : [];
 
+/** The weights of a target. The card can be used only while they add up to exactly 100%. */
+function Weights({ settings, scope, locked, onSettings, onValid }: { readonly settings: GuardianSettings; readonly scope: PortfolioScope; readonly locked: boolean; readonly onSettings: (settings: GuardianSettings) => void; readonly onValid: (valid: boolean) => void }) {
+  const { t, language: shown } = useLocale(), language = shown === 'PT' ? 'PT' : 'EN', written = (bps: number) => { const text = String(bps / 100); return language === 'PT' ? text.replace('.', ',') : text; };
+  // The assets shown are the ones it started with: one set to zero leaves the target and not the card, so it can come back.
+  const [items] = useState(scope.target), [texts, setTexts] = useState<Readonly<Record<string, string>>>(() => Object.fromEntries(items.map(item => [targetAssetKey(item), written(item.bps)]))), { totalBps } = withWeights(settings, scope, items, texts), whole = totalBps === 10_000;
+  const typed = (key: string, text: string) => { const values = { ...texts, [key]: text }, next = withWeights(settings, scope, items, values).settings; setTexts(values); if (next) onSettings(next); onValid(next !== null); };
+  return <fieldset className={styles.target} disabled={locked}><legend>{t('Target allocation')}</legend><div className={styles.fields}>{items.map(item => { const key = targetAssetKey(item), name = allocationWords([item], language).replace(/^\S+ /, ''); return <label key={key} className={styles.field}><span>{name}</span>
+    <span className={styles.value} data-invalid={!whole || undefined}><input inputMode="decimal" autoComplete="off" maxLength={6} value={texts[key]} aria-invalid={!whole || undefined} onChange={event => typed(key, event.target.value)}/><i>%</i></span></label>; })}</div>
+    {!whole && <p role="alert">{totalBps === null ? t('Enter a percentage for each asset.') : t('The total is {0}%. It has to be 100%.', written(totalBps))}</p>}</fieldset>;
+}
+/** The wallets a target is compared with. `home`: the one a saved Guardian lives in, which stays. */
+function PortfolioWallets({ settings, scope, wallets, home = null, locked, onSettings }: { readonly settings: GuardianSettings; readonly scope: PortfolioScope; readonly wallets: readonly GuardianWallet[]; readonly home?: GuardianWallet | null; readonly locked: boolean; readonly onSettings: (settings: GuardianSettings) => void }) {
+  const { t } = useLocale(), mark = (wallet: GuardianWallet, on: boolean) => { const next = withWallets(settings, scope, wallets.filter(item => walletKey(item) === walletKey(wallet) ? on : inPortfolio(scope, item))); if (next) onSettings(next); };
+  return wallets.length ? <fieldset className={styles.checks} disabled={locked}><legend>{t('Wallets')}</legend>{wallets.map(wallet => <label key={walletKey(wallet)}><input type="checkbox" checked={inPortfolio(scope, wallet)} disabled={home !== null && walletKey(home) === walletKey(wallet) || !inPortfolio(scope, wallet) && scope.wallets.length >= GUARDIAN_LIMITS.wallets}
+    onChange={event => mark(wallet, event.target.checked)}/> <code>{shortAddress(wallet.address)}</code></label>)}</fieldset> : null;
+}
 /** The values of a Guardian as inputs. What is typed stays as typed while it is no value, and the button waits. */
 function Settings({ settings, starts, locked, telegram, onSettings, onValid }: { readonly settings: GuardianSettings; readonly starts: GuardianDraftCard['starts']; readonly locked: boolean; readonly telegram: boolean;
   readonly onSettings: (settings: GuardianSettings) => void; readonly onValid: (valid: boolean) => void }) {
@@ -62,12 +80,14 @@ function Settings({ settings, starts, locked, telegram, onSettings, onValid }: {
     const values = { ...texts, [field.id]: text }, next = withGuardianField(settings, field, text);
     setTexts(values);
     if (next) onSettings(next);
-    onValid(invalid(values).length === 0);
+    onValid(invalid(values).length === 0 && weighed);
   };
   const markets = guardianMarkets(settings.expression, language), elsewhere = leavesOf(settings.expression.root).some(leaf => leaf.market?.networks.length);
+  const { schedule, scope } = settings, portfolio = scope.kind === 'PORTFOLIO' ? scope : null, [weighed, setWeighed] = useState(true);
   const recipes = recipesOffered(settings), mode = (value: string) => { const [kind = 'NOTIFY', recipe] = value.split(':') as [GuardianSettings['mode'], GuardianRecipe['kind']?]; onSettings(withGuardianMode(settings, kind, recipe)); };
   return <>
-    <dl className={styles.rows}><Row label={t('Condition')}>{capital(guardianText(settings.expression, language, symbolCounted(settings), settings.timezone))}</Row>
+    {portfolio && <Weights settings={settings} scope={portfolio} locked={locked} onSettings={onSettings} onValid={valid => { setWeighed(valid); onValid(valid && wrong.length === 0); }}/>}
+    <dl className={styles.rows}>{portfolio?.only && <Row label={t('Compared with')}>{t('Only these assets')}</Row>}{schedule && <Row label={t('When')}>{scheduleText({ schedule, timezone: settings.timezone }, language)}</Row>}{!portfolio && <Row label={t('Condition')}>{capital(guardianText(settings.expression, language, symbolCounted(settings), settings.timezone))}</Row>}
       {/* The other markets a condition compares with are not in its sentence, and nobody can agree to what is not on the card. */ markets && (elsewhere || markets.minTvl) && <>
         <Row label={t('Markets')}>{markets.networks}</Row>{markets.minTvl && <Row label={t('Minimum TVL (USD)')}>{markets.minTvl}{starts.includes('tvl') && <em className={styles.start}>{t('Starting point')}</em>}</Row>}</>}</dl>
     <div className={styles.fields}>{fields.map(field => <label key={field.id} className={styles.field}><span>{field.label}{(starts === 'ALL' || starts.includes(field.id)) && texts[field.id] === undefined ? <em className={styles.start}>{t('Starting point')}</em> : null}</span>
@@ -76,8 +96,8 @@ function Settings({ settings, starts, locked, telegram, onSettings, onValid }: {
       <label className={`${styles.field} ${styles.wide}`}><span>{t('When it happens')}</span><select value={settings.mode === 'PREPARE' ? `PREPARE:${settings.recipe?.kind}` : settings.mode} disabled={locked} onChange={event => mode(event.target.value)}>
         {(['MONITOR', 'NOTIFY'] as const).map(item => <option key={item} value={item}>{guardianModeText(item, language)}</option>)}
         {recipes.map(({ kind }) => <option key={kind} value={`PREPARE:${kind}`}>{t('Notify me and prepare: {0}', t(STEP[kind]))}</option>)}</select></label></div>
-    {settings.mode !== 'MONITOR' && <div className={styles.checks}>
-      <label><input type="checkbox" checked={settings.recovery} disabled={locked} onChange={event => onSettings({ ...settings, recovery: event.target.checked })}/> {t('Tell me when it is over')}</label>
+    {settings.mode !== 'MONITOR' && (!schedule || telegram) && <div className={styles.checks}>
+      {!schedule && <label><input type="checkbox" checked={settings.recovery} disabled={locked} onChange={event => onSettings({ ...settings, recovery: event.target.checked })}/> {t('Tell me when it is over')}</label>}
       {telegram && <label><input type="checkbox" checked={settings.telegram} disabled={locked} onChange={event => onSettings({ ...settings, telegram: event.target.checked })}/> Telegram</label>}</div>}
   </>;
 }
@@ -113,6 +133,35 @@ function DraftCard({ record: { proposalId }, card, guardians, disabled, onChange
   </Frame>;
 }
 
+/**
+ * BUILD-FLOFI-STRATEGY-INTELLIGENCE-002: a Guardian of an allocation. One rule watches all the wallets marked, from the first of them. Where the person already has one, the card says which and what it would change, and they
+ * can make another instead.
+ */
+function PortfolioDraftCard({ record: { proposalId }, card, scope, guardians, disabled, onChange, account, owner, proof }: Shared & { readonly card: GuardianDraftCard; readonly scope: PortfolioScope; readonly owner: WorkflowOwner | null; readonly proof?: ReturnType<typeof useWalletProof> | undefined }) {
+  const { t, language: shown } = useLocale(), language = shown === 'PT' ? 'PT' : 'EN', { settings } = card, { view } = guardians, wallets: readonly GuardianWallet[] = view?.wallets.map(({ namespace, address }) => ({ namespace, address })) ?? [];
+  const [valid, setValid] = useState(true), [saving, setSaving] = useState(false), [problems, setProblems] = useState<Problems>([]), [picked, setPicked] = useState<string | undefined>(undefined);
+  // Only the wallets this visit read as the person's own are sent, whatever the card was drawn with.
+  const chosen = wallets.filter(wallet => inPortfolio(scope, wallet)), sent = withWallets(settings, scope, chosen);
+  const saved = view ? groupGuardians(view).filter(entry => entry.guardian?.scope.kind === 'PORTFOLIO' && guardianRefs(entry, 'EDIT').length === 1 && chosen.some(wallet => walletKey(wallet) === walletKey(entry.rules[0]!.owner))) : [];
+  const over = saved.find(entry => entry.id === (picked ?? (saved.length === 1 ? saved[0]!.id : ''))) ?? null, before = over && guardianSettings(over), next = sent && before ? ontoSaved(sent, before) : sent;
+  const changes = before && next ? guardianChanges(before, next, language) : [];
+  async function save() {
+    setSaving(true); setProblems([]);
+    const result = await guardians.change(() => over ? editGuardian(guardianRefs(over, 'EDIT'), next!, ...account) : createGuardian(next!, chosen.slice(0, 1), proposalId, ...account)), [done] = doneOf(result), rule = over?.id ?? done?.ruleId;
+    setSaving(false);
+    if (done) onChange(proposalId, null, { ids: rule ? [rule] : [], text: [over ? t('Saved.') : t('Guardian created: {0}.', next!.name), ...problemsOf(result, language).map(item => item.text)].join(' ') }); else setProblems(problemsOf(result, language));
+  }
+  return <Frame title={next?.name ?? settings.name}>
+    {saved.length > 0 && <label className={`${styles.field} ${styles.wide}`}><span>{t('Save as')}</span><select value={over?.id ?? ''} disabled={saving} onChange={event => setPicked(event.target.value)}>{saved.map(entry => <option key={entry.id} value={entry.id}>{t('Change: {0}', entry.name)}</option>)}<option value="">{t('New Guardian')}</option></select></label>}
+    {changes.length > 0 && <dl className={styles.rows}>{changes.map(({ label, was, now }) => <Row key={label} label={label}>{`${was} → ${now}`}</Row>)}</dl>}
+    <Settings settings={settings} starts={card.starts} locked={saving} telegram={view?.telegramLinked === true} onSettings={value => onChange(proposalId, { ...card, settings: value })} onValid={setValid}/>
+    <PortfolioWallets settings={settings} scope={scope} wallets={wallets} locked={saving} onSettings={value => onChange(proposalId, { ...card, settings: value })}/>
+    {guardians.read && !wallets.length && owner && proof && <WalletProof namespace={owner.namespace} proof={proof}/>}
+    <ProblemList problems={problems}/>
+    {guardians.off ? <p role="alert">{refusalText(guardians.code!, language)}</p> : <Actions t={t} label={t(over ? 'Save' : 'Create')} busy={saving} disabled={disabled || !valid || !next || guardians.busy} onPress={() => void save()} onClose={() => onChange(proposalId, null)}/>}
+  </Frame>;
+}
+
 const entryOf = (guardians: Guardians, id: string): GuardianEntry | null => guardians.view ? groupGuardians(guardians.view).find(entry => entry.id === id || entry.rules.some(rule => rule.ruleId === id)) ?? null : null;
 function EditCard({ record: { proposalId }, card, guardians, disabled, onChange, account }: Shared & { readonly card: GuardianEditCard }) {
   const { t, language: shown } = useLocale(), language = shown === 'PT' ? 'PT' : 'EN', { settings } = card, entry = entryOf(guardians, card.id), refs = entry ? guardianRefs(entry, 'EDIT') : [];
@@ -131,10 +180,17 @@ function EditCard({ record: { proposalId }, card, guardians, disabled, onChange,
   return <Frame title={settings.name}>
     {(now && now !== next || changes.length > 0) && <dl className={styles.rows}>{now && now !== next && <Row label={t('Now')}>{capital(now)}</Row>}{changes.map(({ label, was, now: then }) => <Row key={label} label={label}>{`${was} → ${then}`}</Row>)}</dl>}
     <Settings settings={settings} starts={card.starts ?? []} locked={saving} telegram={guardians.view?.telegramLinked === true} onSettings={value => onChange(proposalId, { ...card, settings: value })} onValid={setValid}/>
+    {settings.scope.kind === 'PORTFOLIO' && entry && <PortfolioWallets settings={settings} scope={settings.scope} wallets={guardians.view?.wallets.map(({ namespace, address }) => ({ namespace, address })) ?? []} home={entry.rules[0]!.owner} locked={saving} onSettings={value => onChange(proposalId, { ...card, settings: value })}/>}
     {guardians.read && !refs.length && <p role="alert">{entry ? t('This Guardian cannot be edited here. Create a new one instead.') : t('This Guardian no longer exists.')}</p>}
     <ProblemList problems={problems}/>
     <Actions t={t} label={t('Save')} busy={saving} disabled={disabled || !valid || !refs.length || guardians.busy} onPress={() => void save()} onClose={() => onChange(proposalId, null)}/>
   </Frame>;
+}
+
+/** The same card where Guardians are listed: one of an allocation is changed on it, there as in the chat. */
+export function GuardianEdit({ entry, guardians, onClose }: { readonly entry: GuardianEntry; readonly guardians: Guardians; readonly onClose: () => void }) {
+  const [settings, setSettings] = useState(() => guardianSettings(entry));
+  return settings && <EditCard record={{ proposalId: entry.id, key: entry.id, card: { kind: 'EDIT', id: entry.id, settings } }} card={{ kind: 'EDIT', id: entry.id, settings }} guardians={guardians} disabled={false} account={[]} onChange={(_id, card) => { if (card?.kind === 'EDIT') setSettings(card.settings); else onClose(); }}/>;
 }
 
 const VERB = { PAUSE: ['Pause', 'Paused.', 'Paused in {0} of {1}.'], RESUME: ['Resume', 'Resumed.', 'Resumed in {0} of {1}.'], DELETE: ['Delete', 'Deleted.', 'Deleted in {0} of {1}.'] } as const;

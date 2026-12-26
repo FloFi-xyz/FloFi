@@ -135,6 +135,7 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
   YIELD_SOURCE_DISABLED: 'The source of this market is not enabled here. Choose another one.', YIELD_HISTORY_UNAVAILABLE: 'There is no history of this market here, so its change cannot be checked.',
   // Guardians (`guardian.ts`, `service.ts`). Their own pages word some of these for themselves (`domain/guardian-view.ts`).
   GUARDIAN_INVALID: 'Check the fields and try again.', GUARDIAN_VERSION_UNSUPPORTED: 'This Guardian was made for another version of FloFi.', GUARDIAN_SCOPE_INVALID: 'Choose again what this Guardian watches.',
+  GUARDIAN_WALLET_NOT_IN_ACCOUNT: 'One of these wallets is not in your account. Leave it out, or add it to your account first.',
   GUARDIAN_CONDITION_INVALID: 'This Guardian cannot check that value. Choose another one.', GUARDIAN_RECIPE_INVALID: 'Choose again what this Guardian prepares.', GUARDIAN_NOT_FOUND: 'This Guardian no longer exists.',
   GUARDIAN_EDIT_REQUIRED: 'Edit this Guardian on the Agents page.', GUARDIAN_TYPE_FIXED: 'A saved Guardian keeps its type. Create a new one instead.', GUARDIAN_WALLET_REVOKED: 'This wallet left your account, so FloFi stopped watching it.',
   GUARDIAN_RECIPE_UNSUPPORTED: 'FloFi cannot prepare that for this position yet. The alert still works.', GUARDIAN_HAS_NO_RECIPE: 'This Guardian only alerts. Choose what it should prepare first.',

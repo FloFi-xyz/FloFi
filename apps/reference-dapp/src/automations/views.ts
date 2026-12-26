@@ -148,8 +148,11 @@ export type GuardianChangeView = readonly { readonly namespace: 'eip155' | 'sola
  * always the verified wallet of the call, and the position is read again from the server's own scan: a request can only choose among what that wallet holds.
  */
 export type GuardianPrepareRequest = ({ readonly from: 'OCCURRENCE'; readonly occurrenceId: string; readonly target: string | null } | { readonly from: 'RULE'; readonly ruleId: string; readonly target: string }
-  | { readonly from: 'POSITION'; readonly network: string; readonly protocol: string; readonly positionId: string; readonly asset: string | null; readonly recipe: import('./guardian').GuardianRecipe }) & {
-  /** What the owner picked when there was more than one way (a loan with two debts, a deposit with several other markets): a token of the position, another market, or both. Absent: nothing was picked. */
+  | { readonly from: 'POSITION'; readonly network: string; readonly protocol: string; readonly positionId: string; readonly asset: string | null; readonly recipe: import('./guardian').GuardianRecipe }
+  /** The swaps the owner was shown and pressed, for their portfolio to reach a target: exactly these, in this wallet, or none. `observedAt`: when what they were worked out from was read. */
+  | { readonly from: 'ALLOCATION'; readonly network: string; readonly swaps: readonly import('./guardian').AllocationSwap[]; readonly observedAt: string }) & {
+  /** What the owner picked when there was more than one way (a loan with two debts, a deposit with several other markets): a token of the position, another market, or both. Of an allocation, the wallet and network
+   *  to swap in, as `market`. Absent: nothing was picked. */
   readonly choice?: { readonly asset: string | null; readonly market: string | null } };
 /**
  * Why nothing was prepared, beside the code, on the owner's own screen only: what is missing, and the ways there are when the owner has to pick one (the same request is then sent again with

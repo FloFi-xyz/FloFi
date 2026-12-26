@@ -29,8 +29,9 @@ import { ABOVE_ANY_THRESHOLD, atLeast, bounded, debtFree, evidenceOf, failed, fr
   type ConditionObserverDeps, type Price, type Rate, type ReadSources, type RiskMetric } from './condition-observer.ts';
 import { canonicalDecimal, compareDecimals, formatScaled, parseScaled, percentOf, subtractDecimals, TOKEN_PRICE_SCALE, truncateDecimal } from './decimal.ts';
 import { leavesOf, predicateTruth, priceSubjectKey, yieldSubjectKey, type PriceSubject, type Reading } from './expression.ts';
+import { allocationGuardian } from './guardian-allocation.ts';
 import { assetGuardian, assetGuardianMetrics, type AssetGuardianDeps } from './guardian-assets.ts';
-import { GUARDIAN_METRICS, targetKey, targetMark, type Guardian, type GuardianMetric, type GuardianObserved, type GuardianObserver, type GuardianPredicate, type GuardianScope,
+import { scopeNames, GUARDIAN_METRICS, targetKey, targetMark, type Guardian, type GuardianMetric, type GuardianObserved, type GuardianObserver, type GuardianPredicate, type GuardianScope,
   type GuardianSubject } from './guardian.ts';
 import { MARKET_NETWORKS } from './trigger.ts';
 
@@ -58,7 +59,7 @@ type Place = { readonly network: string; readonly protocol: string | null; reado
 const named = (names: readonly string[], name: string | null) => !names.length || name !== null && names.includes(name);
 const inScope = (scope: GuardianScope, { network, protocol, positionId }: Place): boolean => scope.kind === 'POSITION'
   ? network === scope.network && protocol === scope.protocol && positionId === scope.positionId
-  : named(scope.networks, network) && named(scope.protocols, protocol);
+  : named(scopeNames(scope).networks, network) && named(scopeNames(scope).protocols, protocol);
 const kinds = (rows: readonly SnapshotRow[], kind: SnapshotRow['kind']) => rows.filter(row => row.kind === kind);
 const left = (rows: readonly SnapshotRow[]) => rows.filter(row => !noUnits(row));
 const owes = (position: Position) => position.liquidated || position.risk !== null || left(kinds(position.rows, 'DEBT')).length > 0;
@@ -148,7 +149,7 @@ async function marketWorth(positions: readonly Position[], sources: ReadSources,
  * wallet, as it is outside its Portfolio, and a gap for one that names it: the owner would take silence for an answer.
  */
 function scanOf(snapshot: PortfolioSnapshot, { type, scope }: Guardian, now: Date): Pick<GuardianObserved, 'scan' | 'code'> {
-  const positionId = scope.kind === 'POSITION' ? scope.positionId : null, asked = scope.kind === 'POSITION' || scope.networks.length > 0;
+  const positionId = scope.kind === 'POSITION' ? scope.positionId : null, asked = scopeNames(scope).networks.length > 0;
   const scans = snapshot.coverage.protocols.filter(({ network, protocol }) => LENDING.has(protocol) === (type === 'LENDING') && inScope(scope, { network, protocol, positionId }));
   const exists = (scan: SnapshotProtocolCoverage) => scan.protocol !== 'Aave V3' || AAVE_NETWORKS.has(scan.network);
   // A position in a pool FloFi never lists is no target of anybody: it takes nothing away from what is said of the ones that are.
@@ -344,7 +345,7 @@ async function positionGuardian({ owner, guardian, now, known }: Input, sources:
 export function createGuardianObserver(deps: GuardianObserverDeps): GuardianObserver {
   const { sources, assets = assetGuardian } = deps, portfolio = Boolean(deps.portfolio), yields = sources.yields !== null;
   const forAssets: AssetGuardianDeps = { price: deps.price, tokens: deps.tokens, commitments: deps.commitments ?? null };
-  const own: readonly GuardianMetric[] = portfolio ? [...LENDING_METRICS, ...LIQUIDITY_METRICS, ...yields ? ['MARKET_LIQUIDITY_USD' as const] : [], ...deps.volumes ? ['POOL_APY' as const] : [], ...deps.openings ? ['IMPERMANENT_LOSS' as const] : [], ...deps.rewards ? ['CLAIMABLE_USD' as const] : []] : [];
+  const own: readonly GuardianMetric[] = portfolio ? [...LENDING_METRICS, ...LIQUIDITY_METRICS, 'ALLOCATION_DRIFT', ...yields ? ['MARKET_LIQUIDITY_USD' as const] : [], ...deps.volumes ? ['POOL_APY' as const] : [], ...deps.openings ? ['IMPERMANENT_LOSS' as const] : [], ...deps.rewards ? ['CLAIMABLE_USD' as const] : []] : [];
   const offered = new Set<GuardianMetric>([...own, ...assetGuardianMetrics({ ...forAssets, yields, portfolio })]);
   const metrics: ReadonlySet<GuardianMetric> = new Set(GUARDIAN_METRICS.filter(metric => offered.has(metric)));
   return Object.freeze({
@@ -352,7 +353,7 @@ export function createGuardianObserver(deps: GuardianObserverDeps): GuardianObse
     async observe(input: Input) {
       try {
         const { type } = input.guardian;
-        return await (type === 'LENDING' || type === 'LIQUIDITY' || type === 'REWARDS' ? positionGuardian(input, sources, deps) : assets(input, sources, forAssets));
+        return await (type === 'ALLOCATION' ? allocationGuardian(input, sources) : type === 'LENDING' || type === 'LIQUIDITY' || type === 'REWARDS' ? positionGuardian(input, sources, deps) : assets(input, sources, forAssets));
       } catch { return unread('READING_FAILED'); }
     },
   } satisfies GuardianObserver);

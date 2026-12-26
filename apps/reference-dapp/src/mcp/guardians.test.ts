@@ -4,7 +4,7 @@
  * another account's Guardian and an unknown id are one answer, every read is made as a wallet of the caller, no tool changes anything, and a link opens on the Agents page as exactly what was asked.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { GUARDIAN_METRICS, guardianMetrics, guardianPreset, GUARDIAN_TYPES, type GuardianView } from '../automations/guardian';
+import { AUTHORED_METRICS, guardianMetrics, guardianPreset, GUARDIAN_TYPES, type GuardianView } from '../automations/guardian';
 import { nextPriceCheck } from '../automations/schedule';
 import { walletOffset } from '../automations/guardian-evaluator';
 import type { HistoryEntryView, RuleView } from '../automations/views';
@@ -163,7 +163,7 @@ describe('a draft', () => {
       [{ type: 'STABLECOIN', checkEveryMinutes: 30 }, 'CONDITION_SUSTAINED_INVALID', /checkEveryMinutes/], [{ type: 'IDLE', checkEveryMinutes: 240 }, 'CONDITION_SUSTAINED_INVALID', /checkEveryMinutes/]] as const) expect((await draft(args)).output, JSON.stringify(args)).toMatchObject({ ok: false, code, message: expect.stringMatching(said) });
     // The input itself is closed: no wallet, no name, no slippage, no other field.
     for (const more of [{ owner: EVM_A.address }, { name: 'x' }, { slippageBps: 300 }, { assets: [EVM_A.address] }, { networks: ['bitcoin'] }]) expect((await draft({ type: 'LENDING', ...more })).isError, JSON.stringify(more)).toBe(true);
-    expect(new Set(GUARDIAN_TYPES.flatMap(guardianMetrics)).size).toBe(GUARDIAN_METRICS.length);
+    expect(new Set(GUARDIAN_TYPES.flatMap(guardianMetrics)).size).toBe(AUTHORED_METRICS.length);
   });
 });
 

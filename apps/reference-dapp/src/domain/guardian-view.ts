@@ -13,7 +13,7 @@
 import type { GuardianAutomationInput } from '../automations/definition.ts';
 import { ERROR_TEXT, OUTCOME_LABEL, readingProblem } from '../automations/explain.ts';
 import { networkName, say } from '../automations/expression.ts';
-import { GUARDIAN_LIMITS, GUARDIAN_TARGET, guardianMetricText, guardianScopeText, guardianTypeText, guardianValueText, targetMark, type GuardianAttention, type GuardianDraft,
+import { GUARDIAN_LIMITS, GUARDIAN_TARGET, guardianMetricText, guardianScopeText, guardianTypeText, guardianValueText, PORTFOLIO_TARGET, targetMark, type GuardianAttention, type GuardianDraft,
   type GuardianReadingView, type GuardianScope, type GuardianTargetState, type GuardianTargetView, type GuardianType, type GuardianView } from '../automations/guardian.ts';
 import { NO_LIMITS } from '../automations/limits.ts';
 import type { GuardianChangeView, GuardianRuleRef, GuardiansView, HistoryEntryView, OccurrenceView, RuleView } from '../automations/views.ts';
@@ -125,13 +125,13 @@ export const guardianRefs = (entry: Pick<GuardianEntry, 'rules'>, change: Guardi
 export function guardianSettings({ rules }: Pick<GuardianEntry, 'rules'>): GuardianSettings | null {
   const rule = rules.find(item => item.guardian), guardian = rule?.guardian;
   if (!rule || !guardian) return null;
-  const { type, mode, expression, cooldownMinutes, recovery, recipe } = guardian;
-  return { name: rule.name, type, mode, scope: wholeScope(rules, guardian), expression, cooldownMinutes, recovery, recipe, timezone: rule.timezone, telegram: rule.telegramEnabled !== false };
+  const { type, mode, expression, cooldownMinutes, recovery, recipe, schedule } = guardian;
+  return { name: rule.name, type, mode, scope: wholeScope(rules, guardian), expression, cooldownMinutes, recovery, recipe, ...schedule ? { schedule } : {}, timezone: rule.timezone, telegram: rule.telegramEnabled !== false };
 }
 /** The automation a Guardian is: a condition trigger without an action, whose limits are the Guardian's own. The service adds the account and keeps `id` as given, so several wallets share it. */
 export function guardianAutomation(settings: Omit<GuardianSettings, 'telegram'>, id: string, expiresAt: string | null = null): GuardianAutomationInput {
-  const { name, timezone, type, mode, scope, expression, cooldownMinutes, recovery, recipe } = settings;
-  return { version: 1, kind: 'PRICE_TRIGGER', name, timezone, guardian: { id, type, mode, scope, expression, cooldownMinutes, recovery, recipe }, action: null, limits: NO_LIMITS, expiresAt };
+  const { name, timezone, type, mode, scope, expression, cooldownMinutes, recovery, recipe, schedule } = settings;
+  return { version: 1, kind: 'PRICE_TRIGGER', name, timezone, guardian: { id, type, mode, scope, expression, cooldownMinutes, recovery, recipe, ...schedule ? { schedule } : {} }, action: null, limits: NO_LIMITS, expiresAt };
 }
 
 // ── One scope over several wallets ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -139,7 +139,7 @@ type PositionKind = 'LENDING' | 'LIQUIDITY';
 /** The protocols whose positions FloFi reads, by the kind of wallet they live in and what they hold. */
 const PROTOCOLS: Readonly<Record<GuardianWallet['namespace'], Readonly<Record<PositionKind, readonly PositionProtocol[]>>>> = {
   eip155: { LENDING: ['Aave V3'], LIQUIDITY: ['Uniswap V3'] }, solana: { LENDING: ['Kamino Lend', 'Jupiter Lend'], LIQUIDITY: ['Orca Whirlpools', 'Raydium CLMM'] } };
-const KIND: Readonly<Record<GuardianType, PositionKind | null>> = { LENDING: 'LENDING', YIELD: 'LENDING', LIQUIDITY: 'LIQUIDITY', REWARDS: 'LIQUIDITY', STABLECOIN: null, IDLE: null };
+const KIND: Readonly<Record<GuardianType, PositionKind | null>> = { LENDING: 'LENDING', YIELD: 'LENDING', LIQUIDITY: 'LIQUIDITY', REWARDS: 'LIQUIDITY', STABLECOIN: null, IDLE: null, ALLOCATION: null };
 const LISTS = ['networks', 'protocols', 'assets'] as const;
 const protocolsIn = (namespace: GuardianWallet['namespace']): readonly string[] => Object.values(PROTOCOLS[namespace]).flat();
 /**
@@ -148,6 +148,8 @@ const protocolsIn = (namespace: GuardianWallet['namespace']): readonly string[] 
  * whose every name is left out is that refusal, never an empty one.
  */
 export function scopeIn(scope: GuardianScope, { namespace }: Pick<GuardianWallet, 'namespace'>): GuardianScope | null {
+  // A portfolio is watched whole, from one of its wallets.
+  if (scope.kind === 'PORTFOLIO') return scope;
   const lives = (network: string) => (walletNetworks(namespace) as readonly string[]).includes(network), foreign = protocolsIn(namespace === 'solana' ? 'eip155' : 'solana');
   if (scope.kind === 'POSITION') return lives(scope.network) ? scope : null;
   const own = { networks: scope.networks.filter(lives), protocols: scope.protocols.filter(protocol => !foreign.includes(protocol)), assets: scope.assets.filter(key => lives(key.slice(0, key.indexOf(':')))) };
@@ -164,7 +166,7 @@ export function guardianAutomationIn(wallet: Pick<GuardianWallet, 'namespace'>, 
  */
 function wholeScope(rules: readonly GuardianRule[], { type, scope: own }: Pick<GuardianView, 'type' | 'scope'>): GuardianScope {
   const parts = rules.flatMap(({ owner, guardian }) => guardian?.scope.kind === 'WALLET' ? [{ owner, scope: guardian.scope }] : []), kind = KIND[type];
-  if (own.kind === 'POSITION') return own;
+  if (own.kind !== 'WALLET') return own;
   const all = (list: (typeof LISTS)[number], every: (namespace: GuardianWallet['namespace']) => readonly string[]) =>
     [...new Set(parts.flatMap(({ owner, scope }) => scope[list].length || parts.every(part => !part.scope[list].length) ? scope[list] : every(owner.namespace)))].sort();
   return { kind: 'WALLET', networks: all('networks', walletNetworks), protocols: all('protocols', namespace => kind ? PROTOCOLS[namespace][kind] : []), assets: all('assets', () => []) };
@@ -230,6 +232,7 @@ const isAt = (place: Place, position: GuardedPosition, network: string): boolean
  */
 function covers({ type, scope, report }: GuardianView, position: GuardedPosition, network: string): boolean {
   if (scope.kind === 'POSITION') return isAt(scope, position, network);
+  if (scope.kind === 'PORTFOLIO') return false;
   const named = (list: readonly string[], name: string | null | undefined) => !list.length || Boolean(name) && list.includes(name!);
   return KIND[type] === position.kind && (!report || report.scan !== 'COMPLETE' && !report.untracked)
     && named(scope.networks, network) && named(scope.protocols, position.protocol) && named(scope.assets, position.asset);
@@ -278,7 +281,7 @@ export const alertsLabel = ({ alerts }: Pick<GuardianEntry, 'alerts'>, language:
   : alerts === 'TELEGRAM' ? translate(language, 'FloFi and Telegram') : translate(language, 'FloFi, and Telegram for some wallets');
 /** What a target is, without a figure: "WETH/USDC · Uniswap V3 · Base", "Aave V3 · Base", "USDC · Solana". A label that already names its protocol is not followed by it again. */
 export const targetLine = ({ label, protocol, network }: Pick<GuardianTargetView, 'label' | 'protocol' | 'network'>): string =>
-  [label, ...protocol && !label.includes(protocol) ? [protocol] : [], networkName(network)].join(' · ');
+  [label, ...protocol && !label.includes(protocol) ? [protocol] : [], ...network === PORTFOLIO_TARGET ? [] : [networkName(network)]].join(' · ');
 const TARGET_WORDS: Readonly<Record<Exclude<GuardianTargetState, 'OPEN' | 'UNREAD'>, Words>> = { CLOSED: ['Closed', 'Fechada'], LIQUIDATED: ['Liquidated', 'Liquidada'] };
 /** A comparison that was decided although its figure has no number: the position has no such limit. */
 const LIMITLESS: Readonly<Record<string, string>> = { POSITION_NO_DEBT: 'no debt', POSITION_FULL_RANGE: 'full range', NO_QUALIFYING_MARKET: 'no other market qualifies now' };
@@ -290,6 +293,8 @@ export function readingLine(reading: GuardianReadingView, symbol: string | null,
   const name = capital(guardianMetricText(reading.metric, language)), value = reading.value === null ? null : guardianValueText(reading.metric, reading.value, symbol, language);
   if (value === null) return reading.truth !== 'UNKNOWN' && reading.code !== null && LIMITLESS[reading.code] ? `${name}: ${translate(language, LIMITLESS[reading.code]!)}` : `${name} ${DASH}`;
   if (reading.metric === 'IN_RANGE') return capital(value);
+  // Of a portfolio, the asset that is farthest from its target.
+  if (reading.metric === 'ALLOCATION_DRIFT') return `${name} ${value}${symbol ? ` (${symbol})` : ''}`;
   return `${name} ${value}${reading.from && reading.from !== reading.value ? ` (${say(language, 'was', 'era')} ${guardianValueText(reading.metric, reading.from, symbol, language)})` : ''}`;
 }
 /** What the latest check read of a target, the comparisons that hold first; what became of it when it is not there any more. */

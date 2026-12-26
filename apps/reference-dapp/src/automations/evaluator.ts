@@ -44,8 +44,8 @@ import type { AutomationLogger } from './log.ts';
 import { observationFresh, type PriceObservation, type PriceResult, type PriceSource } from './price-source.ts';
 import { tokenObservationFresh, type TokenObservation, type TokenPriceResult, type TokenPriceSource } from './market-source.ts';
 import { dueAt, latestSlotAtOrBefore, nextPriceCheck, nextSlotAfter, periodStart, type Schedule } from './schedule.ts';
-import { GUARDIAN_TARGET, parseGuardian, type Guardian, type GuardianObserved, type GuardianObserver, type GuardianTargetView } from './guardian.ts';
-import { ALERT_MS, BUSY_RETRY_MS, encodeGuardianReport, followedMarks, guardianReport, postponedGuard, stepGuardian, walletOffset } from './guardian-evaluator.ts';
+import { GUARDIAN_TARGET, ownerKey, parseGuardian, type Guardian, type GuardianObserved, type GuardianObserver, type GuardianTargetView } from './guardian.ts';
+import { ALERT_MS, BUSY_RETRY_MS, encodeGuardianReport, followedMarks, guardianReport, postponedGuard, stepGuardian, unreadChecks, walletOffset } from './guardian-evaluator.ts';
 import { evaluateExpression, expressionEvidence, hasSustained, parseExpression, predicatesOf, sustainedBefore, sustainedClocks, sustainedFresh, sustainedUnproven, sustainState, type ConditionObserver, type Expression, type Predicate, type Reading } from './expression.ts';
 import { RESERVE_NETWORK_OFF, RESERVE_NOT_READ, supplyOf, type ReserveReader, type ReserveState } from './supply.ts';
 import type { Attention, AutomationStore, EvaluationCommit, EvaluationReads, EvaluationResult, NewEvaluation, NewOccurrence, Owner, RuleRecord } from './store.ts';
@@ -241,8 +241,22 @@ async function watched(deps: EvaluatorDeps, rule: RuleRecord, guardian: Guardian
     if (!deps.authorized) return { guardian, found: { scan: 'UNAVAILABLE', code: 'GUARDIAN_ACCOUNT_UNVERIFIED', targets: [] } };
     if (!await deps.authorized(rule.owner, guardian.account)) return { guardian, found: 'REVOKED' };
   }
+  // A portfolio can be of several wallets of one account. Each is asked for, and one that left ends the whole: a share of what is left would be another number. Without an account there is only the rule's own.
+  if (guardian.scope.kind === 'PORTFOLIO') for (const wallet of guardian.scope.wallets) {
+    if (ownerKey(wallet) === ownerKey(rule.owner)) continue;
+    if (guardian.account === null || !deps.authorized) return { guardian, found: { scan: 'UNAVAILABLE', code: 'GUARDIAN_ACCOUNT_UNVERIFIED', targets: [] } };
+    if (!await deps.authorized(wallet, guardian.account)) return { guardian, found: 'REVOKED' };
+  }
   return { guardian, found: await readGuarded(deps.guardians, rule.owner, guardian, now, followedMarks(guardian, rule.triggerState)) };
 }
+/** A scheduled Guardian that could not read everything looks again after this long, this many times, and then waits for its next run: a month is too long to wait for one network, and a day of tries is enough. */
+const SCHEDULED_RETRY_MS = 3_600_000, SCHEDULED_RETRIES = 12;
+/** When a Guardian looks next. `unread`: checks in a row that left something unread, this one included. */
+const nextWatch = ({ schedule }: Guardian, timezone: string, now: Date, usual: number, unread: number): number => {
+  if (!schedule) return usual;
+  const run = nextSlotAfter({ ...schedule, timezone }, now.getTime()).at;
+  return unread > 0 && unread <= SCHEDULED_RETRIES ? Math.min(run, now.getTime() + SCHEDULED_RETRY_MS) : run;
+};
 /** A Guardian: each of its targets by its own state, then at most one alert for the ones that crossed now. */
 function guarded(deps: EvaluatorDeps, rule: RuleRecord, now: Date, watch: Watched | null): EvaluationCommit {
   const record = (outcome: string, detail: Readonly<Record<string, unknown>> | null = null): readonly NewEvaluation[] => rule.lastOutcome === outcome ? [] : [{ at: now, outcome, triggerKey: null, occurrenceId: null, observation: null, detail }];
@@ -268,7 +282,7 @@ function guarded(deps: EvaluatorDeps, rule: RuleRecord, now: Date, watch: Watche
   const unknown = outcome === 'CONDITION_UNKNOWN', evaluations = happened.length || rule.lastOutcome === outcome ? happened
     : [entry(outcome, unknown ? report.targets.filter(target => target.truth === 'UNKNOWN') : report.targets.filter(target => target.closedAt === undefined), null, unknown && step.code ? { code: step.code } : null)];
   const keys = (epochs: readonly number[]) => epochs.map(epoch => `price:${epoch}`);
-  return { nextEvaluationAt: new Date(Math.min(nextPriceCheck(now.getTime(), every, offset), nextPriceCheck(now.getTime(), step.nextCheckMinutes, offset))), triggerState: step.state,
+  return { nextEvaluationAt: new Date(nextWatch(guardian, rule.timezone, now, Math.min(nextPriceCheck(now.getTime(), every, offset), nextPriceCheck(now.getTime(), step.nextCheckMinutes, offset)), unreadChecks(step.state))), triggerState: step.state,
     lastObservation: encodeGuardianReport(report), lastOutcome: outcome, occurrence, evaluations,
     ...alerts && step.cleared.length ? { cleared: keys(step.cleared) } : {}, ...alerts && step.ended.length ? { ended: { keys: keys(step.ended), outcome: GUARDIAN_TARGET[guardian.type] === 'ASSET' ? 'CONDITION_CLEARED' : 'GUARDIAN_POSITION_CLOSED' } } : {}, ...alerts && step.replaced.length ? { replaced: keys(step.replaced) } : {} };
 }

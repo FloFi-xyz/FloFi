@@ -165,7 +165,7 @@ describe('with the lean start', () => {
     expect(told(1)).toEqual([{ ok: false, code: 'CAPABILITY_NOT_OPEN', hint: expect.stringContaining('from now on') }, HANDED]); expect(told(2)[0]).toMatchObject({ ok: true, added: expect.arrayContaining(['change_workflow_step', 'propose_automations', 'change_automation']) });
     // A call of a closed one opens its set, so calling it again is all it takes.
     expect(bodies[1]!.tools.map(tool => tool.name)).toEqual(expect.arrayContaining(['open_workflow_capabilities', 'propose_automations'])); expect(bodies[1]!.tools.map(tool => tool.name)).not.toContain('change_workflow_step');
-    const names = (at: number) => bodies[at]!.tools.map(tool => tool.name); expect(names(0)).not.toContain('propose_automations'); expect(names(2)).toEqual(expect.arrayContaining(['propose_automations', 'change_automation'])); expect(names(2)).not.toContain('open_workflow_capabilities');
+    const names = (at: number) => bodies[at]!.tools.map(tool => tool.name); expect(names(0)).not.toContain('propose_automations'); expect(names(2)).toEqual(expect.arrayContaining(['propose_automations', 'change_automation'])); expect(names(2)).not.toContain('rebalance_portfolio');
     expect(good(result)).toMatchObject({ asks: [{ asked: { op: 'PAUSE' } }, { asked: { op: 'PROPOSE', rules: [{ kind: 'PRICE_REPORT' }] } }] });
   });
 });

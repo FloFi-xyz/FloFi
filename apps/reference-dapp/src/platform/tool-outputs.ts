@@ -128,6 +128,14 @@ const BACKTEST = shape({ ...READ, scenarios: list(either(shape({ ...SCENARIO, st
   compared: opt(one('SAME_TOTAL', 'SAME_AMOUNT')), lumpSum: opt(shape({ date: text, ...BOUGHT, assumes: text })), history: shape({ source: text, granularity: text, firstClose: text, lastClose: text, daysWithoutClose: texts }), costs: text,
   notes: texts });
 
+/** An allocation by its number, on past prices. What the model reads is public prices and the person's own percentages: nothing of what they hold. */
+const WEIGHTS = list(shape({ asset: text, network: opt(text), address: opt(text), percent: DECIMAL })), COLUMN = { allocation: whole, assets: WEIGHTS, rebalance: one('HOLD', 'MONTHLY') };
+const ALLOCATION_BACKTEST = shape({ ...READ, hypothetical: YES, capitalUsd: DECIMAL, capitalNotSaid: opt(YES), start: text, end: text, columns: list(either(
+  shape({ ...COLUMN, status: only('TESTED'), finalUsd: DECIMAL, resultUsd: DECIMAL, resultPercent: DECIMAL, capitalUsd: DECIMAL, largestFallPercent: DECIMAL, fallFrom: opt(text), fallTo: opt(text), volatilityPercent: maybe(DECIMAL), driftPoints: DECIMAL, largestDriftPoints: DECIMAL, rebalances: texts, tradedUsd: DECIMAL,
+    finalShares: list(shape({ asset: text, percent: DECIMAL })), boughtAtClose: text, valuedAtClose: text, days: whole, daysWithoutClose: whole }),
+  shape({ ...COLUMN, status: only('PRICES_MISSING'), missing: list(shape({ asset: text, close: text, of: one('START', 'REBALANCE', 'END') })), supportedPeriod: maybe(shape({ start: text, end: text })) }))),
+  history: shape({ source: text, granularity: text, firstClose: text, lastClose: text, daysWithoutClose: texts }), costs: text, notes: texts });
+
 /** The answer of every tool a chat surface offers. */
 export const TOOL_OUTPUTS: Readonly<Record<string, ToolAnswer>> = Object.freeze({
   get_capabilities: answer(shape({ ok: YES, scope: text, networks: list(shape({ network: text, name: text, availability: text, realFunds: flag, universalBridge: flag, actions: list(CAPABILITY) })),
@@ -160,7 +168,7 @@ export const TOOL_OUTPUTS: Readonly<Record<string, ToolAnswer>> = Object.freeze(
     { readOnly: opt(YES), asset: opt(text), failures: opt(list(shape({ source: text, code: CODE }))), note: opt(text), detail: opt(text) }),
   discover_yield_markets: answer(shape({ ...YIELDS, order: one('APY', 'TVL'), shown: whole, matching: whole })), compare_yield_markets: answer(shape({ ...YIELDS, missing: texts })),
   get_yield_history: answer(shape({ ...READ, days: whole, now: opt(YIELD_MARKET), history: maybe(list(shape({ at: text, apyPercent: RATE }))), stale: opt(flag), reason: opt(text), notes: texts })),
-  backtest_recurring_buy: answer(BACKTEST),
+  backtest_recurring_buy: answer(BACKTEST), backtest_allocation: answer(ALLOCATION_BACKTEST),
   // Whether a chat is linked, until when, and how to link one. Never which chat, which wallet or which account.
   get_notification_status: answer(either(
     shape({ ...READ, telegram: one('SIGN_IN_REQUIRED', 'NOT_AVAILABLE_ON_THIS_DEPLOYMENT'), note: text }), shape({ ...READ, telegram: only('NOT_CONNECTED'), howToConnect: text, note: text }),
@@ -168,7 +176,7 @@ export const TOOL_OUTPUTS: Readonly<Record<string, ToolAnswer>> = Object.freeze(
     { readOnly: opt(YES), reason: opt(CODE), reasons: opt(list(CODE)), note: opt(text) }),
   open_workflow_capabilities: answer(shape({ ok: YES, added: texts })),
   // Requests FloFi takes to where the person is.
-  show_portfolio_report: HANDED, show_portfolio_yield: HANDED, show_activity: HANDED, open_page: HANDED, manage_recipients: HANDED, manage_wallets: HANDED, manage_plans: HANDED, manage_settings: HANDED, manage_guardians: HANDED,
+  show_portfolio_report: HANDED, show_portfolio_yield: HANDED, show_activity: HANDED, open_page: HANDED, manage_recipients: HANDED, manage_wallets: HANDED, manage_plans: HANDED, manage_settings: HANDED, manage_guardians: HANDED, rebalance_portfolio: HANDED,
   propose_automations: HANDED, change_automation: HANDED, manage_automations: HANDED, set_reply_language: HANDED, propose_workflow_steps: HANDED, change_workflow_step: HANDED, remove_workflow_step: HANDED, plan_workflow_for_goal: HANDED,
   manage_liquidity_position: HANDED, start_guided_flow: HANDED, workflow_lifecycle: HANDED,
 });
