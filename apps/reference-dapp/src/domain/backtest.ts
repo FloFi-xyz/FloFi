@@ -13,7 +13,7 @@
 import { AMOUNT_SCALE, decimalFromNumber, formatScaled, parseScaled, percentOf } from '../automations/decimal.ts';
 import { addDays, dateKey, dateOf, endOfDay, localToInstant, nextSlotAfter, type Slot } from '../automations/schedule.ts';
 import { platformFeeAmount } from '../platform-fee/policy.ts';
-import type { BacktestCoin, Scenario } from './backtest-scenario.ts';
+import { onListedZone, type BacktestCoin, type Scenario } from './backtest-scenario.ts';
 import { DAY_MS, type DailyClose } from './price-series.ts';
 
 /** After midnight UTC, until the provider publishes the close of that midnight (CoinGecko: "available after 00:35 UTC"). */
@@ -31,8 +31,9 @@ const startOf = ({ start, schedule }: Scenario): number => localToInstant(dateOf
 export const endsAt = ({ end, schedule }: Scenario, now: number): number => Math.min(Date.parse(endOfDay(end, schedule.timezone)), now);
 /** Every purchase of the period, by the calendar an automation with this schedule runs on. */
 export function occurrencesOf(scenario: Scenario, now: number): readonly Slot[] {
-  const last = endsAt(scenario, now), slots: Slot[] = [];
-  for (let slot = nextSlotAfter(scenario.schedule, startOf(scenario) - 1); slot.at <= last; slot = nextSlotAfter(scenario.schedule, slot.at)) slots.push(slot);
+  const schedule = onListedZone(scenario.schedule), slots: Slot[] = [], date = (slot: Slot) => slot.key.slice(0, 10);
+  // By the date it is of: where the clocks change at midnight, a late purchase of one day is made in the first minutes of the next.
+  for (let slot = nextSlotAfter(schedule, startOf(scenario) - 1); slot.at <= now && date(slot) <= scenario.end; slot = nextSlotAfter(schedule, slot.at)) if (date(slot) >= scenario.start) slots.push(slot);
   return slots;
 }
 
@@ -122,12 +123,12 @@ function supportedPeriod(scenario: Scenario, slots: readonly Slot[], prices: Rea
 }
 /**
  * The variant that puts in the same total as `base`: the total over its own number of purchases, cut to the six decimals a dollar coin has. The two totals then differ by less than a millionth for each
- * purchase, and never upwards. As it was when either has no purchase, which is said of it anyway.
+ * purchase. An amount that was cut this way goes back to the one in whole cents it came from: 100, not 99.999999. As it was when either has no purchase, which is said of it anyway.
  */
 export function withSameTotal(base: Scenario, variant: Scenario, now: number): Scenario {
   const [ours, theirs] = [occurrencesOf(base, now).length, occurrencesOf(variant, now).length];
   if (!ours || !theirs || ours === theirs && base.amount === variant.amount) return variant;
-  const each = parseScaled(base.amount, SPEND_DECIMALS)! * BigInt(ours) / BigInt(theirs);
+  const from = parseScaled(base.amount, SPEND_DECIMALS)!, cut = from * BigInt(ours) / BigInt(theirs), back = cut + 1n, each = back % 10_000n === 0n && back * BigInt(theirs) / BigInt(ours) === from ? back : cut;
   return each > 0n ? { ...variant, amount: formatScaled(each, SPEND_DECIMALS) } : variant;
 }
 /** FloFi's own fee of today on these purchases: an estimate, because it is applied to days it was not in force, and it is in no figure above. */

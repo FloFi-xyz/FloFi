@@ -9,13 +9,13 @@
  *
  * Every argument is checked here (the definition is not strict), the read is admitted first, every failure is a closed code, and nothing throws. Nothing here quotes, prepares, signs or sends.
  */
-import type { PriceSubject } from '../automations/expression.ts';
+import { priceSubjectKey, type PriceSubject } from '../automations/expression.ts';
 import { observedOf } from '../automations/assets.ts';
 import { networkIdentity } from '../domain/network-registry.ts';
 import { resolveAssetReference } from '../domain/asset-catalogs.ts';
 import { automationToken, type TokenNetwork } from '../domain/automation-token.ts';
 import { assetSymbol, CALL_FIELDS, refusalOf, RULE_NETWORKS, RULE_WEEKDAYS, type RuleNetwork } from '../domain/automation-rules.ts';
-import { BACKTEST_COINS, BACKTEST_FREQUENCIES, BACKTEST_LIMITS, BACKTEST_SPENDS, changedParts, readBacktestCall, scenarioOf, type BacktestDesk, type Scenario, type TestedAsset } from '../domain/backtest-scenario.ts';
+import { BACKTEST_COINS, BACKTEST_FREQUENCIES, BACKTEST_LIMITS, BACKTEST_SPENDS, changedParts, readBacktestCall, sameScenario, scenarioOf, type BacktestDesk, type Scenario, type TestedAsset } from '../domain/backtest-scenario.ts';
 import { backtest, boughtAtOnce, coverageOf, feeEstimateUsd, withSameTotal, type Tested } from '../domain/backtest.ts';
 import { backtestText, resultView, type BacktestPlace, type BacktestView, type ShownScenario } from '../domain/backtest-text.ts';
 import { platformFeeActivation } from '../platform-fee/activation.ts';
@@ -23,7 +23,7 @@ import type { CopilotExtraTools, CopilotToolResult } from '../platform/copilot-t
 import { deploymentPriceHistory, type PriceHistoryPort } from './price-history.ts';
 
 export const COPILOT_BACKTEST_TOOL_NAME = 'backtest_recurring_buy';
-export type CopilotBacktestDeps = { readonly history: PriceHistoryPort | null; /** The chat's own market limits; false refuses the read before the source is asked. */ readonly admit: () => Promise<boolean>; readonly place: BacktestPlace;
+export type CopilotBacktestDeps = { readonly history: PriceHistoryPort | null; /** The chat's own market limits, at the most requests the read can make: one for each asset. False refuses it before the source is asked and before anything is worked out. */ readonly admit: (cost: number) => Promise<boolean>; readonly place: BacktestPlace;
   /** Loads the official catalogs a call names (`authoringCatalogPreparer`). */ readonly prepareCatalogs?: ((text: string, intent?: unknown) => Promise<void>) | undefined; /** Whether FloFi charges its fee now (`platform-fee/activation.ts`). */ readonly feeCharged: () => boolean; readonly now?: () => number };
 
 const text = (description: string) => ({ type: 'string', description }), day = (description: string) => text(`${description} YYYY-MM-DD.`);
@@ -57,7 +57,7 @@ export function testedAsset(asset: string, network: RuleNetwork | null, { market
   if (official.kind === 'AMBIGUOUS') return refuse('ASSET_AMBIGUOUS', field, `several tokens on ${name} answer to that: ${official.assets.slice(0, 4).map(item => item.symbol).join(', ')}. Ask the user which one`);
   const row = found ?? (listed.length === 1 ? listed[0]! : null), token = row ? automationToken(on as TokenNetwork, { address: row.address!, symbol: row.symbol, decimals: row.decimals! }) : null;
   return token ? { token } : official.kind === 'UNAVAILABLE' && on !== 'solana' ? refuse('ASSET_CATALOG_UNAVAILABLE', field, `the list of tokens on ${name} could not be read now`)
-    : refuse('ASSET_UNKNOWN', field, `FloFi does not know this token on ${name} yet. Find it with research_token or discover_tokens first, or ask the user for its contract`);
+    : refuse('ASSET_NOT_LISTED', field, `FloFi does not know this token on ${name} yet. Find it with research_token or discover_tokens first, then call this again, or ask the user for its contract`);
 }
 const subjectOf = ({ coin, token }: TestedAsset): PriceSubject => coin ? { asset: observedOf(coin) } : { asset: 'TOKEN', token };
 
@@ -74,28 +74,30 @@ export function copilotBacktestTool({ history, admit, place, prepareCatalogs, fe
     if (!history) return refused('PRICE_HISTORY_NOT_ENABLED');
     if ([call.said, ...call.variants].some(item => item.asset !== null)) await prepareCatalogs?.(raw.slice(0, 2_000), value);
     const context = { timezone: desk.timezone, now: at };
-    let first: Scenario, others: readonly Scenario[];
+    let first: Scenario, variants: readonly Scenario[];
     try {
       const assetOf = (item: typeof call.said, field: string): TestedAsset | null => item.asset === null ? null : testedAsset(item.asset, item.network, desk, `${field}.asset`);
       first = held ?? scenarioOf(call.said, null, assetOf(call.said, 'arguments'), context);
-      const variants = call.variants.map((item, index) => scenarioOf(item, first, assetOf(item, `variants[${index}]`), context, `variants[${index}]`));
-      others = call.keep === 'SAME_TOTAL' ? variants.map(item => withSameTotal(first, item, at)) : variants;
+      variants = call.variants.map((item, index) => scenarioOf(item, first, assetOf(item, `variants[${index}]`), context, `variants[${index}]`));
     } catch (cause) { return said(cause); }
-    if (!await admit()) return refused('MARKET_REQUEST_LIMITED');
+    if (!await admit(new Set([first, ...variants].map(({ asset }) => priceSubjectKey(subjectOf(asset)))).size)) return refused('MARKET_REQUEST_LIMITED');
     // One answer for each asset, shared by its scenarios: they are compared on the same closes.
     const closes = new Map<string, Awaited<ReturnType<PriceHistoryPort['daily']>>>();
-    for (const { asset } of [first, ...others]) { const key = JSON.stringify(asset); if (!closes.has(key)) closes.set(key, await history.daily(subjectOf(asset))); }
-    const answers = [first, ...others].map(({ asset }) => closes.get(JSON.stringify(asset))!), failed = answers.find(answer => !answer.ok);
+    for (const { asset } of [first, ...variants]) { const subject = subjectOf(asset), key = priceSubjectKey(subject); if (!closes.has(key)) closes.set(key, await history.daily(subject)); }
+    const answers = [...closes.values()], failed = answers.find(answer => !answer.ok), seriesOf = ({ asset }: Scenario) => { const answer = closes.get(priceSubjectKey(subjectOf(asset)))!; return answer.ok ? answer.closes : []; };
     if (failed && !failed.ok) return refused(failed.code === 'PRICE_NOT_STATED' ? 'PRICE_HISTORY_NOT_FOUND' : 'PRICE_HISTORY_UNAVAILABLE');
-    const series = answers.map(answer => answer.ok ? answer.closes : []), coverage = coverageOf(series[0]!);
-    if (!coverage || series.some(item => !coverageOf(item))) return refused('PRICE_HISTORY_NOT_FOUND');
-    const results = [first, ...others].map((scenario, index) => backtest(scenario, series[index]!, at)), lead = results[0]!;
+    const coverage = coverageOf(seriesOf(first));
+    if (!coverage || answers.some(answer => answer.ok && !coverageOf(answer.closes))) return refused('PRICE_HISTORY_NOT_FOUND');
+    // Purchases without a price put nothing in: taking the part of the period that has them is no reason to buy more each time.
+    const lead = backtest(first, seriesOf(first), at), sameTotal = call.keep === 'SAME_TOTAL' && (lead.status === 'TESTED' || !variants.some(item => changedParts(first, item).includes('PERIOD'))), changed = sameTotal ? variants.map(item => withSameTotal(first, item, at)) : variants;
+    // A change that changes nothing (the time FloFi had assumed, now said) is the scenario it started from, and not another one beside it.
+    const start = changed.find(item => sameScenario(first, item)) ?? first, others = changed.filter((item, index) => !sameScenario(first, item) && changed.findIndex(other => sameScenario(other, item)) === index);
     if (lead.status === 'NO_PURCHASES' && !others.length) return said(refusalFor(() => absent('arguments.days', `another period: no purchase falls between ${first.start} and ${first.end}`)));
-    const { memory, kept } = desk.keep([first, ...others]), shown = kept.map((scenario, index): ShownScenario => ({ scenario, result: results[index]!, changed: index ? changedParts(first, scenario) : [], coverage: coverageOf(series[index]!)! }));
+    const { memory, kept } = desk.keep([start, ...others]), shown = kept.map((scenario, index): ShownScenario => ({ scenario, result: index ? backtest(scenario, seriesOf(scenario), at) : lead, changed: index ? changedParts(first, scenario) : [], coverage: coverageOf(seriesOf(scenario))! }));
     const charged = feeCharged(), fees = charged ? Object.fromEntries(shown.flatMap(({ scenario, result }) => result.status === 'TESTED' && scenario.asset.coin ? [[scenario.id, feeEstimateUsd(scenario, result.count)]] : [])) : null;
-    // Of a change that has no prices, only what is missing is shown: the scenario it started from is on screen already.
-    const visible = shown.length > 1 && shown.slice(1).every(({ result }) => result.status !== 'TESTED') ? shown.slice(1) : shown;
-    const view: BacktestView = { shown: visible, keep: call.keep ?? 'SAME_AMOUNT', atOnce: call.lumpSum && lead.status === 'TESTED' ? boughtAtOnce(first, lead as Tested) : null, mocked: answers.some(answer => answer.ok && answer.mocked), fees };
+    // Of a change that has no prices, only what is missing is shown: the scenario it started from is on screen already. One this call brought is not, and is shown.
+    const visible = held && shown.length > 1 && shown.slice(1).every(({ result }) => result.status !== 'TESTED') ? shown.slice(1) : shown;
+    const view: BacktestView = { shown: visible, keep: sameTotal ? 'SAME_TOTAL' : 'SAME_AMOUNT', atOnce: call.lumpSum && lead.status === 'TESTED' ? boughtAtOnce(first, lead as Tested) : null, mocked: answers.some(answer => answer.ok && answer.mocked), fees };
     const output = { ok: true, readOnly: true, scenarios: shown.map(item => ({ ...resultView(item), ...fees?.[item.scenario.id] ? { feeEstimateUsd: fees[item.scenario.id] } : {} })), ...others.length ? { compared: view.keep } : {}, ...view.atOnce ? { lumpSum: { ...view.atOnce, valuation: undefined, assumes: 'all of it available on the first day' } } : {},
       history: { source: 'CoinGecko', granularity: 'one close a day, 00:00 UTC', firstClose: coverage.first, lastClose: coverage.last, daysWithoutClose: coverage.missing.slice(0, 12) }, costs: 'Not included: gas, protocol fees and slippage of those days are not known.', notes: NOTES };
     return { name: COPILOT_BACKTEST_TOOL_NAME, category: 'BACKTEST', outcome: 'OK', output: JSON.parse(JSON.stringify(output)) as Record<string, unknown>, backtest: { text: backtestText(view, language, place), memory, shown: visible.map(({ scenario }) => scenario.id) } };
@@ -114,5 +116,5 @@ function refusalFor(read: () => never): unknown { try { return read(); } catch (
 
 type Env = Readonly<Record<string, string | undefined>>;
 /** The tool of this deployment: its price history, and whether it charges its fee now. */
-export const deploymentBacktestTool = (env: Env, place: BacktestPlace, admit: () => Promise<boolean>, prepareCatalogs?: CopilotBacktestDeps['prepareCatalogs']): CopilotExtraTools =>
+export const deploymentBacktestTool = (env: Env, place: BacktestPlace, admit: CopilotBacktestDeps['admit'], prepareCatalogs?: CopilotBacktestDeps['prepareCatalogs']): CopilotExtraTools =>
   copilotBacktestTool({ history: deploymentPriceHistory(env), admit, place, prepareCatalogs, feeCharged: () => platformFeeActivation(env).collection.active });

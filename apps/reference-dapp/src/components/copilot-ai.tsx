@@ -981,7 +981,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
         if (out.feedback && agentRequest && rounds < COPILOT_AGENT_LIMITS.maxFeedbackRounds) {
           rounds += 1;
           // Beside a corrected call the model has nothing to add to what it said already. Whether it only answers in words is known once it is whole.
-          const again = await ask({ ...agentRequest, engine: { ...out.feedback, final: rounds === COPILOT_AGENT_LIMITS.maxFeedbackRounds } }, quiet || worded);
+          const again = await ask({ ...agentRequest, ...out.next.backtests ? { backtests: out.next.backtests } : {}, engine: { ...out.feedback, final: rounds === COPILOT_AGENT_LIMITS.maxFeedbackRounds } }, quiet || worded);
           if (ended()) return dropped;
           if (!again.ok && again.code === 'COPILOT_CANCELLED') return stopped();
           // The corrected call takes this one's place, from the state this one started with.

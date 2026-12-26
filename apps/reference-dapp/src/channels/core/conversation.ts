@@ -969,7 +969,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     const corrected = async (out: AgentTurnResult): Promise<{ readonly again: readonly TurnPart[] } | { readonly out: AgentTurnResult }> => {
       if (!out.feedback || telegram && awaitingSwapNetwork(out.next) || portfolio && awaitingAmount(out.next)?.relative || rounds >= COPILOT_AGENT_LIMITS.maxFeedbackRounds || leftMs() < CHANNEL_AGENT_FEEDBACK_MIN_MS) return { out };
       rounds += 1;
-      const again = await ask({ ...sent, engine: { ...out.feedback, final: rounds === COPILOT_AGENT_LIMITS.maxFeedbackRounds } });
+      const again = await ask({ ...sent, ...out.next.backtests ? { backtests: out.next.backtests } : {}, engine: { ...out.feedback, final: rounds === COPILOT_AGENT_LIMITS.maxFeedbackRounds } });
       const next = doing && again.ok && (again.intent !== null || again.asks?.length) ? afterCorrection(doing, again, queue, did) : null;
       return next ? { again: next } : { out: phraseAgentOutcome(out, again) };
     };
@@ -1054,12 +1054,14 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
       while (queue.length) {
         const part = queue.shift()!, { step, result } = part, key = stepKey(part);
         doing = part;
-        // What the model wrote is said first, once: beside a corrected call it is the same answer again.
-        if (step.kind === 'WORDS') { if (spoke) continue; spoke = true; }
+        // What the model wrote is said first, once: beside a corrected call it is the same answer again. A backtest it made there is another one, and has its card.
+        const again = step.kind === 'WORDS' && spoke;
+        if (again && !step.result.backtest) continue;
+        if (step.kind === 'WORDS') spoke = true;
         const acted = parts.some(part => ACTS.has(part.action)), rest = () => { const convo = exchange(at, NOTED.REST); done({ convo, decision: decision('REPLY', 'ONE_AT_A_TIME', [text(agentCopy(language).one)], withCopilot({ ...at.base }, convo, env)) }); };
         // The plan the model read is not the one shown any more: the second change is asked for again, after the first.
         if (acted && (step.kind === 'PLAN' && result.intent !== null)) { rest(); continue; }
-        const from = at, took = step.kind === 'ASK' ? await askStep(step.ask, result) : await planStep(step, result);
+        const from = at, took = step.kind === 'ASK' ? await askStep(step.ask, result) : await planStep(again && step.kind === 'WORDS' ? { ...step, result: { ...step.result, text: '' } } : step, result);
         if ('again' in took) queue.splice(0, queue.length, ...took.again);
         else if (acted && ACTS.has(took.decision.action)) { at = from; rest(); }
         else {

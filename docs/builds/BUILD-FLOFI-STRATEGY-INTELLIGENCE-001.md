@@ -47,7 +47,8 @@ is used with its own date. The percentage is over the total put in.
 **Precision.** Amounts, prices and quantities are integers at 18 decimals. A quantity is cut to the asset's decimals. Money is rounded once, to the cent.
 
 **Same total.** The total of the first scenario over the number of purchases of the other, cut to six decimals. The totals then differ by less than a millionth of a dollar for each purchase. The card says from
-which amount to which. Without that request each purchase keeps its amount and the card shows the different totals.
+which amount to which. Going back to the first frequency gives the first amount again. Taking the part of a period that has prices changes no amount, because the purchases without a price put nothing in. Without
+that request each purchase keeps its amount and the card shows the different totals.
 
 **All at once.** Only when asked. It buys the whole total at the first purchase's price, and the card says that it assumes all of the money was there that day.
 
@@ -57,11 +58,20 @@ in no other figure. A dollar stablecoin counts as one dollar, which the card say
 **Missing prices.** The period stays the one asked for. The card names the history there is, the purchases without a price and the longest part that can be tested. Another period needs the person to accept it.
 
 **What nobody said.** Asset, amount, frequency, weekday and period are asked for. The time defaults to 09:00, as in every automation form, and the zone is the device's. Both are said on the card. The zone goes to
-FloFi's server for the calendar and never to the model's provider. Telegram knows no zone, so its hours are counted in UTC and the card says so.
+FloFi's server for the calendar and never to the model's provider, also when a refused automation goes back to it. A device on a zone no automation can use (`Etc/GMT+3`) keeps its chat, and its backtests are
+counted in UTC. Telegram knows no zone, so its hours are counted in UTC too, and the card says so.
+
+**What the person saw.** Only a scenario whose card was shown is remembered, six at most. A card that has no room in the reply is not shown, its letter is not kept, and the model is told so.
 
 **The automation.** `propose_automations` takes the letter of a scenario. FloFi fills in the asset, amount, days, time, zone and first date, and refuses a value that was not tested. The page holds the rule against its
-own memory before it accepts an amount the person did not type. Everything after that is the existing path: network and route are checked as they are today, and the card says that the test is past and that each
-purchase will have its own quote, costs and review.
+own memory. An amount the person did not type is accepted only for a scenario that was on screen when they wrote: a scenario tested in the same message still needs an amount of theirs. Everything after that is the
+existing path: network and route are checked as they are today, and the card says that the test is past and that each purchase will have its own quote, costs and review. In Telegram it also says that the test
+counted in UTC and that the automation will use the person's own zone.
+
+**The words beside the card.** A sentence with an amount or a percentage that nothing in the turn gave is dropped. What a cited document or FloFi's own reviewed text says stays.
+
+**Limits of a request.** The scenarios that come back with a request are read again under the limits of a new one (731 days, six scenarios). A read costs the chat's market limits one unit for each asset, before
+anything is worked out.
 
 ## 4. Coverage of the real history
 
@@ -83,6 +93,7 @@ Until then: the reader asks for 92 days and the tool takes the days that come ba
 | Gaps are explicit, and only prices known at each purchase are used | `backtest.test.ts`: multiplying every later price by ten moves no earlier purchase |
 | One part changes, the others stay, and the automation is the chosen scenario | `backtest-scenario.test.ts`, `semantic-web.test.ts`, `semantic-telegram.test.ts`, `chat-agent.spec.ts` (in the browser, up to the proposal) |
 | Estimates, unknown costs and the past are told apart | `copilot-backtest-tool.test.ts` |
+| Two proposals never mix clocks, and a corrected proposal keeps the scenarios of its message | `semantic-web.test.ts`, `semantic-telegram.test.ts` |
 | Fixtures stay in tests | `test-utils/backtest-fixture.ts`. A deployment without a provider answers `PRICE_HISTORY_NOT_ENABLED` |
 
 ## 6. Limits that remain
@@ -90,7 +101,9 @@ Until then: the reader asks for 92 days and the tool takes the days that come ba
 - One asset for each scenario, weekly or every 14 days, paid in dollars or a dollar stablecoin. "Quinzenal" is every 14 days here, never twice a month.
 - About 90 days of history. The provider may still correct a close of the last two days.
 - One price a day: two times of the same day usually give the same result.
-- A Solana token other than SOL has to be in the conversation's market list, because FloFi has no official symbol catalog there.
+- For some minutes after 00:35 UTC the provider's answer may still lack the newest close. A purchase of those minutes is then a gap, never priced with an older close.
+- A Solana token other than SOL has to be found in the conversation first, because FloFi has no official symbol catalog there.
+- The check of the words beside the card reads figures, not meaning: a wrong sentence without a figure, or with one written in words, stays.
 - WhatsApp and MCP do not have the tool.
 - With the automations open a request is about 2,400 characters longer, and 290 on every web or Telegram turn.
 

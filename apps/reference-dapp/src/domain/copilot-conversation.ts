@@ -3691,7 +3691,7 @@ export function answerAgentAsk(pending: PendingTurn, state: CopilotConversation,
         if (invalid) feedback = { intent: { kind: 'AUTOMATIONS', call: ask.asked }, outcome: 'CLARIFICATION', text: invalid, options: [] };
         break;
       }
-      const call = ask.asked as ProposeCall, ctx: RuleContext = { ...rulesContext(asked, agentEnv, spoken, words, call), beside: result?.ok ? JSON.stringify([result.intent, (result.asks ?? []).filter(other => other.kind !== 'AUTOMATIONS')]) : '' }, before = ownRules(pending.before, agentEnv), waiting = before.filter(item => !item.created && (asked.proposals ?? []).includes(item)), made = proposeRules(call, ctx),
+      const call = ask.asked as ProposeCall, ctx: RuleContext = { ...rulesContext(asked, agentEnv, spoken, words, call, pending.before.backtests ?? null), beside: result?.ok ? JSON.stringify([result.intent, (result.asks ?? []).filter(other => other.kind !== 'AUTOMATIONS')]) : '' }, before = ownRules(pending.before, agentEnv), waiting = before.filter(item => !item.created && (asked.proposals ?? []).includes(item)), made = proposeRules(call, ctx),
         left = dropsOne(made, call, waiting.map(item => item.input), before.filter(item => item.created).map(item => item.input)),
         outcome: RulesOutcome = left ? { kind: 'INVALID', code: 'PROPOSALS_LEFT_OUT', field: 'rules', detail: `${waiting.length} proposals wait on screen and this call holds ${call.rules.length}. Nothing changed. ${waiting.length > RULE_LIMITS.rules ? 'They are more than one call holds: DISMISS the place of the one the user means and propose it changed, without replaces, in one answer' : 'Send again every one that stays, with the change in the one the user means'}, or the same call with dropsRest true if they want the others gone` } : made,
         said = rulesSaid(outcome, asked, agentEnv, spoken, before);
@@ -3746,11 +3746,11 @@ function rulesDismissed(state: CopilotConversation, places: DismissCall['places'
   return { said: reply('ANSWER', copy.dismissed(inputs.length), { recall, topic: 'AUTOMATIONS', automationsDismissed: inputs }), state: inputs.reduce((left, input) => automationDismissed(left, input), state) };
 }
 /** What typed rules are resolved with: the wallet and the markets as for a written condition, the person's own messages, and the proposals a change is of. */
-function rulesContext(state: CopilotConversation, env: CopilotEnvironment, language: CopilotLanguage, said: readonly string[], call: ProposeCall): RuleContext {
+function rulesContext(state: CopilotConversation, env: CopilotEnvironment, language: CopilotLanguage, said: readonly string[], call: ProposeCall, /** The backtests there were when they wrote. */ seen: BacktestMemory | null | undefined = state.backtests): RuleContext {
   const all = ownRules(state, env), open = all.filter(item => !item.created), legacy = shownProposal(state);
   // One that was created is still what "make it 25" is of: its clock and the position it names were chosen once.
   const shown = open.length ? open.map(item => item.input) : legacy ? [legacy] : all.slice(-call.rules.length).map(item => item.input);
-  return { ...conditionContext(state, env, language), said, marketFacts: env.marketFacts, shown, tested: rule => isTestedRule(rule, state.backtests, env.timezone ?? 'UTC'), ...env.plan ? { plan: state.draft ? { ok: false, text: null, open: true } : env.plan } : {} };
+  return { ...conditionContext(state, env, language), said, marketFacts: env.marketFacts, shown, tested: rule => isTestedRule(rule, seen, env.timezone ?? 'UTC') ? 'SEEN' : isTestedRule(rule, state.backtests, env.timezone ?? 'UTC') ? 'NEW' : null, testedTokens: state.backtests?.scenarios.flatMap(({ asset }) => asset.token ?? []), ...env.plan ? { plan: state.draft ? { ok: false, text: null, open: true } : env.plan } : {} };
 }
 type RulesSaid = { readonly read: CopilotReply } | { readonly reply: CopilotReply; readonly line: string; readonly extra: Partial<CopilotConversation>; readonly market?: MarketContext; /** For the model, never shown. */ readonly invalid?: string };
 /** Its line in the history. A proposal is kept whole, at the length of a model's own reply: to change one number the model says all of it again. */

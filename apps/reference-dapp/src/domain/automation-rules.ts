@@ -26,7 +26,7 @@ import type { Language } from '../i18n/language.ts';
 import { translate } from '../i18n/translate.ts';
 import { officialCatalogLoaded } from './asset-catalogs.ts';
 import { addressKind, automationToken, CATALOG_UNREAD, TOKEN_NETWORKS, tokenNetwork, tokenSaleIssue, tokenSwapAsset, type TokenNetwork } from './automation-token.ts';
-import { hoursRead } from './automation-zone.ts';
+import { hoursRead, onOwnClock } from './automation-zone.ts';
 import { holdingFor, totalFor, intervalOf, listedMarket, marketFor, marketIs, marketOfId, networkOfProtocol, numbered, positionFor, protocolWords, tokenAtAddress, tokenBySymbol, type ConditionContext, type ConditionLookup, type NeedCode, type Resolved } from './condition-authoring.ts';
 import { checkDraft, searchableAsset, subjectKind, type DraftNode, type DraftPredicate, type DraftSubject, type SubjectKind } from './condition-draft.ts';
 import { flat } from './condition-edit.ts';
@@ -489,6 +489,7 @@ export const RULE_TEXT = {
   BUY_AMOUNT: { EN: 'How much {0} should each purchase use?', PT: 'Quanto {0} usar em cada compra?' }, SELL_AMOUNT: { EN: 'How much {0} should each sale use?', PT: 'Quanto {0} vender em cada venda?' }, OPERATION_AMOUNT: { EN: 'How much {0} should each run use?', PT: 'Quanto {0} usar em cada vez?' }, DEPOSIT_AMOUNT: { EN: 'How much {0} should each deposit use?', PT: 'Quanto {0} depositar a cada vez?' },
   DEPOSIT_NETWORK: { EN: 'Deposit {0} on which network: {1}?', PT: 'Depositar {0} em qual rede: {1}?' }, DEPOSIT_CAP: { EN: 'The limit of a deposit is in {0}, what it deposits. How much {0} per {1}, at most? Write the number and {0}.', PT: 'O limite de um depósito é em {0}, o que ele deposita. Quanto {0} por {1}, no máximo? Escreva o número e {0}.' },
   TESTED: { EN: 'From scenario {0} of the backtest, which is past. Each purchase will have its own quote, costs and review.', PT: 'Vem do cenário {0} do teste, que é passado. Cada compra terá cotação, custos e revisão próprios.' },
+  TESTED_CLOCK: { EN: 'The backtest counted the time in UTC. The automation will use your own time zone.', PT: 'O teste contou o horário em UTC. A automação vai usar o seu fuso.' },
   PLAN_KEPT: { EN: 'It repeats what this proposal already had, not the plan as it is now.', PT: 'Ela repete o que esta proposta já tinha, não o plano como está agora.' },
   PLAN_OWN: { EN: 'Repeating this operation on a condition about your own wallet is set up in FloFi, on the Automations page. Nothing was created.', PT: 'Repetir esta operação com uma condição sobre a sua carteira é configurado no FloFi, na página Automações. Nada foi criado.' },
   PLAN_OPEN: { EN: 'Finish this operation first. Then FloFi can repeat it.', PT: 'Termine primeiro esta operação. Depois o FloFi pode repeti-la.' },
@@ -512,7 +513,11 @@ export const RULE_RECALL = Object.freeze({
 export type RulePlan = ({ readonly ok: true; readonly strategy: StrategyInput } | { readonly ok: false; readonly text: string | null; readonly open?: true }) & { /** This same message wrote the plan: a proposal it changes takes it. Otherwise that proposal keeps its own. */ readonly written?: true };
 /** `said`: the person's own messages of this conversation. `marketFacts`: what a token search or research of this message found. `shown`: the proposals on screen nobody created yet. */
 export type RuleContext = ConditionContext & { readonly said: readonly string[]; /** What a RECURRING_PLAN repeats. */ readonly plan?: RulePlan | undefined; readonly marketFacts?: CopilotMarketFacts | undefined; readonly shown?: readonly AutomationInput[] | undefined; /** What else the message asked for, as its typed calls hold it: a token named for that one was not left out of a rule. */ readonly beside?: string;
-  /** BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: whether a rule is, part by part, the scenario it names of the backtests this conversation holds (`isTestedRule`). FloFi worked its amount out and showed it, so it is theirs without being written. */ readonly tested?: ((rule: RuleProposal) => boolean) | undefined };
+  /**
+   * BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: whether a rule is, part by part, the scenario it names of the backtests this conversation holds (`isTestedRule`). SEEN: it was on screen when they wrote, so an amount FloFi worked
+   * out for it is theirs without being written. NEW: this same turn made it, and its amount has to be theirs as any other.
+   */
+  readonly tested?: ((rule: RuleProposal) => 'SEEN' | 'NEW' | null) | undefined; /** The exact tokens of those scenarios, which stay known after another list took the place of the one they came from. */ readonly testedTokens?: readonly MarketToken[] | undefined };
 /** One answer of the person to a choice FloFi listed: what one place of the call names. `at`: `<rule>.<node>.<about|against>`, `<rule>.trade` (and its `.spend` or `.quote`) or `<rule>.report.<i>`. */
 export type RulePick = { readonly at: string } & ({ readonly subject: DraftSubject; readonly asset?: undefined } | { readonly asset: RuleAsset; readonly subject?: undefined });
 export type RuleOption = { readonly label: string; readonly pick: RulePick };
@@ -538,9 +543,9 @@ const NAMED: Readonly<Record<string, string>> = Object.freeze({ BITCOIN: 'BTC', 
 export const assetSymbol = (asset: string): string => { const plain = asset.trim().replace(/^\$/, ''), upper = plain.toUpperCase(); return NAMED[upper] ?? (plain === plain.toLowerCase() ? upper : plain); };
 /** What an amount is said to be in: USD for dollars, else the asset. */
 export const amountUnit = (said: string): string => /^(?:US\$|\$|USD|DOLLARS?)$/i.test(said.trim()) ? 'USD' : assetSymbol(said).toUpperCase();
-/** An address the person wrote, FloFi listed in this conversation, or one of the proposals on screen holds: a model never brings one of its own. */
+/** An address the person wrote, FloFi listed in this conversation, a scenario they tested buys, or one of the proposals on screen holds: a model never brings one of its own. */
 const written = (address: string, { said }: RuleContext): boolean => groundedAddress(said.join('\n'), address) || said.some(message => message.split(/[^A-Za-z0-9]+/).includes(address));
-const carried = (address: string, ctx: RuleContext): boolean => written(address, ctx) || [...ctx.market?.list ?? [], ...ctx.market?.focus ?? []].some(token => token.address === address || token.address.toLowerCase() === address.toLowerCase()) || JSON.stringify(ctx.shown ?? []).includes(address);
+const carried = (address: string, ctx: RuleContext): boolean => written(address, ctx) || Boolean(ctx.testedTokens?.some(({ mint }) => mint === address)) || [...ctx.market?.list ?? [], ...ctx.market?.focus ?? []].some(token => token.address === address || token.address.toLowerCase() === address.toLowerCase()) || JSON.stringify(ctx.shown ?? []).includes(address);
 
 /** Where money goes: only an address the person wrote, or the one a proposal on screen already pays. The contract of a token FloFi listed is an address too, and no wallet. */
 const payable = (address: string, ctx: RuleContext): boolean => written(address, ctx) || (ctx.shown ?? []).some(input => 'action' in input && input.action?.kind === 'ROUTE' && input.action.asset !== 'TOKEN' && input.action.recipient === address);
@@ -1025,7 +1030,7 @@ export function proposeRules(call: ProposeCall, ctx: RuleContext, picks: readonl
   const put = rules.find(rule => rule.deposit && !amountTheirs(rule.deposit.amount, context))?.deposit;
   if (put) return { kind: 'ASK', text: amountQuestion('DEPOSIT', assetSymbol(put.asset), ctx.language), options: [], pending: null, recall: RULE_RECALL.AMOUNT,
     invalid: `trade.amount: the user has not said how much each deposit uses (they did not write ${put.amount} as what to deposit). Ask them; never choose it yourself` };
-  const unsaid = rules.find(rule => rule.trade && !context.tested?.(rule) && (!amountTheirs(rule.trade.amount, context) || onlyThePrice(rule, context)))?.trade;
+  const unsaid = rules.find(rule => rule.trade && context.tested?.(rule) !== 'SEEN' && (!amountTheirs(rule.trade.amount, context) || onlyThePrice(rule, context)))?.trade;
   if (unsaid) return { kind: 'ASK', text: amountQuestion(unsaid.side, unsaid.side === 'SELL' ? assetSymbol(unsaid.asset) : unsaid.spend && amountUnit(unsaid.spend) !== 'USD' ? assetSymbol(unsaid.spend) : unsaid.quote ?? purchaseQuote(unsaid.network), ctx.language), options: [], pending: null, recall: RULE_RECALL.AMOUNT,
     invalid: `trade.amount: the user has not said how much each trade uses (they did not write ${unsaid.amount} as what to spend). Ask them; never choose it yourself. If they only asked to be told, send the automation again without trade` };
   for (const [i, rule] of rules.entries()) { const sold = capElsewhere(rule, context), { limits } = rule, [key, one, does] = rule.deposit ? ['DEPOSIT_CAP', 'a deposit', 'deposit'] as const : ['CAP', 'a sale', 'sell'] as const;
@@ -1034,8 +1039,8 @@ export function proposeRules(call: ProposeCall, ctx: RuleContext, picks: readonl
   if (pricesCrossed(rules, context)) return { kind: 'ASK', text: ruleText('PRICES', ctx.language), options: [], pending: null, recall: RULE_RECALL.PRICES, invalid: 'The user\'s message gives each token its own number, and these automations have them the other way round. Send the whole call again with the number of each token, or ask' };
   try {
     const results = rules.map((rule, i) => {
-      // The clock a proposal was put on, on its card, stays until the person names another.
-      const before = context.shown?.length === rules.length ? context.shown[i] : undefined;
+      // The clock a proposal was put on, on its card, stays until the person names another. A tested scenario is on the clock it was tested on, whatever it takes the place of.
+      const before = context.shown?.length === rules.length && !context.tested?.(rule) ? context.shown[i] : undefined;
       return compiled(rule, i, resolver, before ? 'schedule' in before ? before.schedule.timezone : before.timezone : ctx.timezone);
     });
     const read = resolver.read();
@@ -1046,7 +1051,7 @@ export function proposeRules(call: ProposeCall, ctx: RuleContext, picks: readonl
       if (result && 'told' in result) return { kind: 'ASK', text: result.told, options: [], pending: null, recall: result.plan ? RULE_RECALL.PLAN : RULE_RECALL.TOLD };
       if (result && 'form' in result) return { kind: 'FORM', ...result.form, recall: RULE_RECALL.FORM };
       if (!result) return { kind: 'INVALID', code: 'CONDITION_INVALID', field: `rules[${i}]`, detail: 'FloFi could not read every part of it' };
-      items.push({ input: result.input, notes: [...context.tested?.(rules[i]!) ? [ruleText('TESTED', context.language, rules[i]!.scenario!)] : [], ...keptPlan(rules[i]!, i, context), ...unwritten(rules[i]!, result.input, ctx), ...tokensUnsaid(rules[i]!, context, picks), ...protocolUnsaid(rules[i]!, context)], recall: proposalRecall(result.input) });
+      items.push({ input: result.input, notes: [...context.tested?.(rules[i]!) ? [ruleText('TESTED', context.language, rules[i]!.scenario!), ...onOwnClock(result.input) ? [ruleText('TESTED_CLOCK', context.language)] : []] : [], ...keptPlan(rules[i]!, i, context), ...unwritten(rules[i]!, result.input, ctx), ...tokensUnsaid(rules[i]!, context, picks), ...protocolUnsaid(rules[i]!, context)], recall: proposalRecall(result.input) });
     }
     return { kind: 'PROPOSALS', items, replaces: call.replaces };
   } catch (cause) {

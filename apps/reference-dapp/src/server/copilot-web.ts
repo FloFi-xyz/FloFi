@@ -50,7 +50,7 @@ export function webMarketTools() {
   // BUILD-FLOFI-DEFI-INTELLIGENCE-001 (B03): yield markets over the one service every surface reads, under the same limits as the chat's own yield reads (`app/api/yields`). Read only.
   return combineExtraTools(publicMarketTools(process.env, admit), copilotYieldTools({ port: deploymentYieldPort(process.env), place: 'WEB', admit: () => admit() }),
     // BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: a recurring purchase on past prices, from the history the automations' conditions read, under the same limits. Read only.
-    deploymentBacktestTool(process.env, 'WEB', () => admit(), authoringCatalogPreparer(process.env)), knowledgeTools(process.env, deps.host),
+    deploymentBacktestTool(process.env, 'WEB', admit, authoringCatalogPreparer(process.env)), knowledgeTools(process.env, deps.host),
     copilotNotificationTool({ principals: historyPrincipals, overview: owner => automationOperation('overview', [], owner) }));
 }
 

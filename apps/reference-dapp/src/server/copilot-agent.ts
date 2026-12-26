@@ -35,8 +35,8 @@ import { CONCEPT_IDS, answerConcept, type ConceptId } from '../domain/intelligen
 import { PLATFORM_TOPICS, platformAnswer, type PlatformSurface, type PlatformTopic } from '../domain/intelligence/platform-guide';
 import { checkedMarks, documented, numberedSources, onlyFounded, sourceList, withoutOwnSources, type DocumentPassage } from '../domain/document-citations';
 import { readGuardianCall } from '../domain/guardian-spec';
-import { backtestMemoryOf, withScenarioRules, withScenarios, type BacktestDesk, type BacktestMemory } from '../domain/backtest-scenario';
-import { backtestFigures, backtestNote, type BacktestCard } from '../domain/backtest-text';
+import { BACKTEST_LIMITS, backtestMemoryOf, withScenarioRules, withScenarios, listedZone, zoneSaid, type BacktestDesk, type BacktestMemory, type KeptScenario } from '../domain/backtest-scenario';
+import { assetName, backtestFigures, backtestNote, type BacktestCard } from '../domain/backtest-text';
 import { OWN_CLOCK_ZONE } from '../domain/automation-zone';
 import { ACCOUNT_INSTRUCTION, ACCOUNT_TOOLS } from './copilot-account-tools';
 import { COPILOT_BACKTEST_TOOL_NAME } from './copilot-backtest-tool.ts';
@@ -55,14 +55,13 @@ import { namesProtocol, YIELD_CARD_LIMITS, YIELD_NETWORKS, YIELD_PROTOCOLS, yiel
 import { joinedCards, yieldFailedText, yieldUnsourcedText, type YieldCard } from '../domain/yield-chat-text';
 import { copilotNetworkRule, copilotSupportsSection } from './copilot-capabilities';
 import { networkScope } from './network-scope.ts';
-import { ruleTimeZone } from '../domain/copilot-automation';
 import { activeNetworkScope } from '../domain/network-scope';
 import { solanaLendingOffers, universalNames } from '../domain/authoring-capabilities';
 import { ROUTER_NETWORK_OPTIONS } from '../domain/router-authoring';
 import { COPILOT_SERVER_LIMITS, CopilotServiceError, PUBLIC_CODES, addUsage, billingRequest, replyLanguageOf, requestContext, retryAfterSeconds,
   type BillingRequest, type CopilotHttpResponse, type CopilotLimiter, type CopilotModelSettings, type CopilotTelemetry, type CopilotTransport,
   type CopilotUsage } from './copilot-service.ts';
-import { agentMarketNote, agentMarketOf, marketContextFromTools, type AgentMarketView, type MarketToolCall } from '../domain/market-agent-context';
+import { agentMarketNote, agentMarketOf, agentMarketView, applyMarketPatch, marketContextFromTools, type AgentMarketView, type MarketToolCall } from '../domain/market-agent-context';
 import { COINGECKO_CREDIT } from '../domain/market-overview';
 import { sourceLine } from '../domain/market-intelligence-chat';
 import { priceSourceLines } from './copilot-price-tool.ts';
@@ -132,6 +131,8 @@ const WEB_PRESENTATION = 'This chat renders Markdown: use headings, bold, lists,
   '{"type":"actions","items":[{"label":"…","kind":"compare|details|amount|protocol|research|workflow"}]}. FloFi draws the block; never ' +
   'refer to it, its format or its keys in your words. An action button sends its label as the user\'s next message: write it as the user would ask ("Compare the top 3 ' +
   'by liquidity", "Research BONK"), never a confirmation. Pictures of figures are for the ones a FloFi tool returns in this turn, and FloFi says how to draw them then.';
+/** Characters of the backtest cards of one turn: a chat message has room for one comparison with everything in it, or two short ones, beside the model's words. */
+const BACKTEST_CARDS_MAX = Object.freeze({ WEB: 12_000, CHAT: 2_900 }), /** Of these and the yield cards beside them, in one chat message. */ CHAT_CARDS_MAX = 3_300;
 /**
  * BUILD-FLOFI-AGENTIC-HARNESS-002 (P07): how figures are drawn, said once in a turn, after the first read that brought some. FloFi drops a block with a number it did not read in the turn, so before one there is nothing to draw,
  * and most turns paid for this and had no use for it.
@@ -944,6 +945,13 @@ function checkedFeedback(feedback: CopilotAgentFeedback | null): CopilotAgentFee
   if (!read?.ok) throw new Error('COPILOT_INPUT_INVALID');
   return { ...feedback, intent: { kind: 'AUTOMATIONS', call: read.call } };
 }
+/** A tested scenario carries the clock it was tested on, which FloFi may have taken from another device of theirs. No provider is told a clock the person did not name, so the call goes back without it. */
+function withoutTestedZone(feedback: CopilotAgentFeedback | null, memory: BacktestMemory | null): CopilotAgentFeedback | null {
+  const call = record(feedback?.intent) && feedback.intent.kind === 'AUTOMATIONS' && record(feedback.intent.call) ? feedback.intent.call : null;
+  if (!feedback || !call || !Array.isArray(call.rules)) return feedback;
+  const named = (id: unknown) => { const scenario = memory?.scenarios.find(item => item.id === id); return scenario ? zoneSaid(scenario) !== null : false; };
+  return { ...feedback, intent: { kind: 'AUTOMATIONS', call: { ...call, rules: call.rules.map((rule: unknown) => record(rule) && rule.scenario && !named(rule.scenario) ? { ...rule, timezone: null } : rule) } } };
+}
 /** FloFi's own source line under an answer of its market tools: the oldest time of the turn's reads, and that one was stale. The model's own credit takes its place only with that time, and never for a stale one. */
 function marketSourceLines(calls: readonly MarketToolCall[], text: string, language: 'EN' | 'PT'): readonly string[] {
   const reads = calls.flatMap(({ output }) => [output, ...record(output) && Array.isArray(output.tokens) ? output.tokens as unknown[] : []]).filter(record), [oldest] = reads.flatMap(({ retrievedAt }) => typeof retrievedAt === 'string' ? [retrievedAt] : []).sort(), stale = reads.some(read => read.stale === true);
@@ -1051,7 +1059,9 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
     // BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: the scenarios tested in this conversation and the clock of the device, checked the same way. The clock is for FloFi's own calendar and is never written to a provider.
     const { backtests: tested, timezone: clock } = input as { backtests?: unknown; timezone?: unknown };
     if (tested !== undefined && !(backtests = backtestMemoryOf(tested))) throw new Error('COPILOT_INPUT_INVALID');
-    if (clock !== undefined) { if (typeof clock !== 'string' || !ruleTimeZone(clock)) throw new Error('COPILOT_INPUT_INVALID'); timezone = clock; } }
+    // A device can be on a clock no automation runs on (Etc/GMT+3). Its chat works all the same, and a backtest says that it counts in UTC.
+    if (clock !== undefined) { if (typeof clock !== 'string') throw new Error('COPILOT_INPUT_INVALID'); if (listedZone(clock)) timezone = clock; }
+    feedback = withoutTestedZone(feedback, backtests); }
   catch { report('COPILOT_INPUT_INVALID'); return { ok: false, code: 'COPILOT_INPUT_INVALID' }; }
   const release = deps.limiter ? deps.limiter.acquire() : () => undefined;
   if (!release) { report('COPILOT_BUSY'); return { ok: false, code: 'COPILOT_BUSY' }; }
@@ -1079,11 +1089,21 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
   const cards: YieldCard[] = [];
   let yields: YieldCard | null = null, yieldCode: string | null = null;
   // BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: the backtests of this turn, as FloFi shows them itself, and the scenarios a later call of the turn starts from.
-  const tests: BacktestCard[] = [], testRoom = () => surface === 'WEB' ? 0 : tests.reduce((sum, card) => sum + card.text.length + 2, 0);
-  const desk: BacktestDesk = { timezone, memory: () => backtests, keep: scenarios => { const next = withScenarios(backtests, scenarios); backtests = next.memory; return next; }, market,
+  const tests: BacktestCard[] = [], testedBefore = backtests, testsLength = (more?: BacktestCard) => [...tests, ...more ? [more] : []].reduce((sum, card) => sum + card.text.length + 2, 0), testRoom = () => surface === 'WEB' ? 0 : testsLength();
+  /** The scenarios the person was shown, before or now: one whose card had no room keeps its letter for this turn, and is nothing they can have chosen. */
+  const seenTests = (): BacktestMemory | null => {
+    const seen = new Map<string, KeptScenario>();
+    for (const item of [...testedBefore?.scenarios ?? [], ...tests.flatMap(card => card.memory.scenarios.filter(({ id }) => card.shown.includes(id)))]) { seen.delete(item.id); seen.set(item.id, item); }
+    return seen.size ? { scenarios: [...seen.values()].slice(-BACKTEST_LIMITS.kept) } : null;
+  };
+  const desk: BacktestDesk = { timezone, memory: () => backtests, keep: scenarios => { const next = withScenarios(backtests, scenarios); backtests = next.memory; return next; },
+    // A token found in this same turn is one FloFi listed.
+    get market() { const found = marketCalls.flatMap(call => { const patch = marketContextFromTools([call], ''), view = patch && agentMarketView(applyMarketPatch(null, patch)); return view ? [...view.list, ...view.focus] : []; }); return found.length ? { list: [...found, ...market?.list ?? []], focus: market?.focus ?? [] } : market; },
     knows: address => { const known = facts.join('\n'); return address.startsWith('0x') ? known.toLowerCase().includes(address.toLowerCase()) : known.includes(address); } };
   const stated: GroundFigure[] = messages.flatMap(message => message.role === 'user' ? percentagesIn(message.text) : []);
   const said: readonly GroundFigure[] = messages.flatMap(message => message.role === 'user' ? [] : percentagesIn(message.text));
+  /** The figures of FloFi's own reviewed texts this turn read: a rule or an example, never a figure of now nor one to draw. */
+  const reference: GroundFigure[] = [];
   // BUILD-FLOFI-AGENTIC-RAG-001: the document passages this turn was given, by their ref. A reply keeps the refs while the turn runs (`checkedMarks`), and the person reads numbers and FloFi's list of sources.
   const passages = new Map<string, DocumentPassage>(), live: GroundFigure[] = [], documentary = toolkit?.definitions.some(tool => tool.name === COPILOT_KNOWLEDGE_TOOL_NAME) === true;
   /** What the person reads of the words. Taking a mark out can join what it kept apart, so links and addresses are looked for once more in what is left. */
@@ -1103,12 +1123,13 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
   const shownReply = (raw: string, reserve = 0): Reply => {
     const room = Math.max(200, replyMax - reserve - testRoom() - (yields && surface !== 'WEB' ? yields.text.length + 2 : 0)), { text: written, cut } = drawn(raw, room);
     // Beside a backtest, an amount or a percentage nothing here gave goes with its sentence: FloFi's own card has the figures.
-    const text = tests.length ? withoutOtherFigures(written, stated, figures) : written;
+    const beside = (words: string) => tests.length ? withoutOtherFigures(words, [...stated, ...reference], [...figures, ...reference], { assets: [...new Set(tests.flatMap(card => card.memory.scenarios.map(assetName)))], spared: sentence => documented(sentence, passages) }) : words, text = beside(written);
     // A rate or a yearly amount no source stated: FloFi's own card, or its word on why there is none, answers alone.
     const own = yieldCode === null ? withoutUnreadRates(text, [...stated, ...said, ...figures], sentence => namesProtocol(sentence) && !documented(sentence, passages)) : passages.size ? onlyFounded(text, passages, sentence => yieldProseGrounded(sentence, stated, figures)) : yieldProseGrounded(text, stated, figures) ? text : '', unsourced = raw ? Boolean(text) : kept.unsourced;
     if (!kept.text) return { text: own, own, cut, unsourced };
     const whole = drawn(joinedWords(kept.text, own), room);
-    return { text: whole.text, own, cut: cut || kept.cut || whole.cut, unsourced };
+    // What was said before the backtest answered is beside its card now.
+    return { text: beside(whole.text), own, cut: cut || kept.cut || whole.cut, unsourced };
   };
   // `partial`: the last words of the turn that are not kept yet.
   let response: CopilotHttpResponse | null = null, partial = '', writing: ReturnType<typeof streamedText> | null = null;
@@ -1118,6 +1139,8 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
   // BUILD-FLOFI-AGENTIC-HARNESS-002 (P08): the reads of this turn whose answer the model has, by the exact call. `false`: its source did not answer, and may the next time. What FloFi knows of itself does not change within a
   // turn, so asking again only costs a round; a quote, a price, a market or the state of an account is read again whenever it is asked for.
   const answered = new Map<string, boolean>(), callKey = (call: ToolCall) => { let args: unknown = call.arguments; try { args = JSON.parse(call.arguments); } catch { /* as it was written */ } return `${call.name} ${JSON.stringify(args)}`; };
+  /** The backtests that were refused. A token found or a scenario tested since can answer the same call. */
+  const refusedTests = new Set<string>(), testsMayAnswer = () => { for (const key of refusedTests) answered.delete(key); refusedTests.clear(); };
   // P05: the one time the model was told that its reply says something was done and nothing was.
   let corrected = false, half = false, drawing = false;
   // P02: this turn's market tool results, for the conversation's market memory (`marketContextFromTools`).
@@ -1146,7 +1169,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
       // A tab opened before these requests were a list reads the two that existed then.
       ...only && asks.length === 1 && !terminal ? only.kind === 'PORTFOLIO' ? { portfolio: only.asked } : only.kind === 'EARNING' ? { earning: only.asked } : {} : {},
       ...truncated || reply.cut ? { truncated: true } : {}, ...context.key ? { contextKey: context.key } : {}, ...usedTools.size ? { tools: [...usedTools] } : {},
-      ...remembered ? { market: remembered } : {}, ...yields ? { yields: { text: yields.text, context: yields.context } } : {}, ...tests.length && backtests ? { backtest: { text: tests.map(card => card.text).join('\n\n'), memory: backtests, shown: [...new Set(tests.flatMap(card => card.shown))] } } : {} };
+      ...remembered ? { market: remembered } : {}, ...yields ? { yields: { text: yields.text, context: yields.context } } : {}, ...tests.length ? { backtest: { text: tests.map(card => card.text).join('\n\n'), memory: seenTests()!, shown: [...new Set(tests.flatMap(card => card.shown))] } } : {} };
   };
   try {
     const base = buildAgentRequest(deps.settings, messages, { surface, tools, glossary, replyLanguage: forced, languageAsked: (input as { languageAsked?: unknown }).languageAsked === true, card: context.card, feedback, market, backtests });
@@ -1209,7 +1232,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
         if (closed && !opened.includes(closed)) { opening.add(closed); refuse(call, { ok: false, code: 'CAPABILITY_NOT_OPEN', hint: 'It is in your tools from now on: call it again with the arguments it takes.' }); continue; }
         // After the turn read text from outside, no change of the account runs at once: whatever that text says, the person is asked first.
         if ((corrected || passages.size > 0 && !onlyShows(call)) && confirmationOn(call.name, surface) === 'BY_OPERATION') { refuse(call, ASK_FIRST); continue; }
-        const planned = workflowCall(call.name, call.arguments, forced), asked = planned ? null : surfaceAskCall(call.name, call.arguments, surface, desk);
+        const planned = workflowCall(call.name, call.arguments, forced), asked = planned ? null : surfaceAskCall(call.name, call.arguments, surface, { memory: seenTests, timezone });
         if (asked) trace.calls += 1;
         if (planned?.ok || asked?.ok) {
           const has = planned?.ok ? turn.change(planned.terminal) : asked?.ok ? turn.ask(asked.ask) : false;
@@ -1238,6 +1261,8 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
       if (admitted.length) { turn.answered(); deps.onEvent?.({ type: 'progress', step: 'TOOLS', tools: [...new Set(admitted.map(call => call.name))] }); }
       let brought = false;
       const given: DocumentPassage[] = [];
+      // One backtest after another, in the order they were asked: the letters follow it, and the second may start from the first.
+      let tested: Promise<unknown> = Promise.resolve();
       const toolsStarted = now(), readYields = new Map<string, Awaited<ReturnType<CopilotToolkit['run']>>>();
       await within(Promise.all(admitted.map(async call => {
         let output: string, marketRead = false, result: Awaited<ReturnType<CopilotToolkit['run']>> | null = null;
@@ -1245,9 +1270,13 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
         if (call.name === 'flofi_reference') {
           const found = referenceLookup(call.arguments, language, surface);
           trace.calls += 1; trace.categories.add('REFERENCE'); if (found.ok !== true) trace.failures += 1;
+          for (const words of Object.values(found)) if (typeof words === 'string') reference.push(...percentagesIn(words), ...numbersInText(words).map(amount => ({ amount })));
           output = JSON.stringify(helped(found));
         } else if (toolkit) {
-          result = await toolkit.run(call.name, call.arguments, { card: context.card, language, ...call.name === COPILOT_BACKTEST_TOOL_NAME ? { desk } : {} });
+          const run = () => toolkit.run(call.name, call.arguments, { card: context.card, language, ...call.name === COPILOT_BACKTEST_TOOL_NAME ? { desk } : {} }), reading = call.name === COPILOT_BACKTEST_TOOL_NAME ? tested.then(run) : run();
+          if (call.name === COPILOT_BACKTEST_TOOL_NAME) tested = reading.catch(() => undefined);
+          result = await reading;
+          if (call.name === COPILOT_BACKTEST_TOOL_NAME && result.outcome !== 'OK') refusedTests.add(callKey(call));
           const told = result.documents && Array.isArray(result.output.passages) ? { ...result.output, passages: result.output.passages.map((item: unknown) => record(item) && typeof item.ref === 'string' && passages.has(item.ref) ? { ref: item.ref, givenBefore: true } : item) } : answerForModel(call.name, result.output);
           trace.calls += 1; if (result.category) trace.categories.add(result.category); if (result.outcome !== 'OK' || !result.documents && told !== result.output) trace.failures += 1;
           marketRead = result.category === 'MARKET_DATA' && result.outcome === 'OK';
@@ -1256,7 +1285,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
         const fits = trace.bytes + Buffer.byteLength(output, 'utf8') <= budget.maxToolOutputBytes, served = fits && result?.outcome === 'OK';
         // What the model did not get was not answered.
         if (!fits) { answered.delete(callKey(call)); output = JSON.stringify({ ok: false, code: 'TOOL_BUDGET_EXHAUSTED', next: NEXT.LIMITED }); }
-        else if (marketRead) { marketData = true; marketCalls.push({ name: call.name, args: call.arguments, output: result!.output }); }
+        else if (marketRead) { marketData = true; marketCalls.push({ name: call.name, args: call.arguments, output: result!.output }); testsMayAnswer(); }
         else if (result?.category === 'PRICE' && result.outcome === 'OK') prices.push(result.output);
         trace.bytes += Buffer.byteLength(output, 'utf8');
         // P05: only what a source answered stands behind an address in the reply. A refusal repeats the call, so an address the model made up would come back from it as known.
@@ -1265,7 +1294,12 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
         if (served && result?.documents) given.push(...result.documents);
         // Within its budget, a yield tool's answer waits for the others of the round: what is shown follows the order of the calls, not of the answers.
         if (result?.category === 'YIELD') { if (!output.includes('"TOOL_BUDGET_EXHAUSTED"')) readYields.set(call.call_id, result); yieldCode ??= 'YIELD_DATA_UNAVAILABLE'; }
-        else if (served && result?.backtest) { if (!tests.some(card => card.text === result!.backtest!.text)) tests.push(result.backtest); const read = backtestFigures(result.output); figures.push(...read); stated.push(...read); }
+        else if (served && result?.backtest && (testsLength(result.backtest) > BACKTEST_CARDS_MAX[surface === 'WEB' ? 'WEB' : 'CHAT'] || surface !== 'WEB' && testsLength(result.backtest) + (yields?.text.length ?? 0) > CHAT_CARDS_MAX
+          || new Set([...tests, result.backtest].flatMap(card => card.shown)).size > BACKTEST_LIMITS.kept)) {
+          // One message, or the memory its buttons speak of, holds no more: the model is told that this one is not shown.
+          trace.failures += 1; answered.delete(callKey(call)); output = JSON.stringify({ ok: false, code: 'BACKTEST_ANSWER_FULL', next: NEXT.NO_MORE });
+        }
+        else if (served && result?.backtest) { if (!tests.some(card => card.text === result!.backtest!.text)) tests.push(result.backtest); testsMayAnswer(); const read = backtestFigures(result.output); figures.push(...read); stated.push(...read); }
         // P05: a figure of now is one the market, the chain or the person's own state gave. A reviewed text, what FloFi can do, a refusal and the number the model itself put in the call are none of these.
         else if (served && CURRENT.has(evidenceOf(call.name))) { const own = new Set(numbersInJson(call.arguments)), read = numbersInJson(output).filter(value => !own.has(value)); figures.push(...read); stated.push(...read); live.push(...read); brought ||= read.length > 0; }
         outputs.set(call.call_id, output);
@@ -1275,7 +1309,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
         if (!result) continue;
         yieldCode = result.outcome;
         if (result.yields && !cards.some(card => card.text === result.yields!.text)) {
-          const joined = joinedCards([...cards, result.yields], YIELD_CARD_LIMITS.room[surface === 'WEB' ? 'WEB' : 'TELEGRAM']);
+          const all = joinedCards([...cards, result.yields], YIELD_CARD_LIMITS.room[surface === 'WEB' ? 'WEB' : 'TELEGRAM']), joined = all && tests.length && surface !== 'WEB' && all.text.length + testRoom() > CHAT_CARDS_MAX ? null : all;
           // The person sees every answer the model was given, or the model is told that this one is not shown and gets none of its figures.
           if (!joined) { trace.failures += 1; answered.delete(callKey(call)); outputs.set(call.call_id, JSON.stringify({ ok: false, code: 'YIELD_ANSWER_FULL', next: NEXT.NO_MORE })); continue; }
           cards.push(result.yields); yields = joined;

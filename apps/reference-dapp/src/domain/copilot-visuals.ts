@@ -324,8 +324,11 @@ export function withoutUnreadRates(text: string, known: readonly GroundFigure[],
   return text.split(/(```[\s\S]*?(?:```|$))/).map((part, index) => index % 2 ? part : part.split(SENTENCE).reduce((kept, sentence, at, all) => at % 2 ? kept
     : CLAIMED_RATE.test(sentence) && !SUPPOSED.test(sentence) && !percentagesGrounded(sentence, known) && names(sentence) ? kept : kept + sentence + (all[at + 1] ?? ''), '')).join('').replace(/\n{3,}/g, '\n\n').trim();
 }
-/** An amount as people write one: "US$ 1.300,50", "1300 USDC", "0,42 ETH". */
-const MONEY_TEXT = /(?:US\$|R\$|\$)\s?(\d[\d.,]*)|(?<![\p{L}\d.,])(\d[\d.,]*)\s?(?:US[A-Z]{1,3}|d[oó]lar(?:es)?|dollars?|bucks|reais|(?:W?ETH|W?BTC|SOL))(?![\p{L}\d])/giu;
+/** Thousands, millions, billions and trillions, as both languages write them after a number. */
+const SCALE_WORD = String.raw`k|mil(?!h)|thousand|milh(?:ão|ao|ões|oes)|millions?|mi|m|bilh(?:ão|ao|ões|oes)|billions?|bi|b|trilh(?:ão|ao|ões|oes)|trillions?|tri`;
+const scaleOf = (word: string | undefined): number => !word ? 1 : /^(?:k|mil|thousand)$/i.test(word) ? 1e3 : /^m/i.test(word) ? 1e6 : /^b/i.test(word) ? 1e9 : 1e12;
+/** An amount as people write one: "US$ 1.300,50", "USD 1,300", "1300 USDC", "0,42 ETH", "13 mil dólares". `assets`: what else a quantity can be of. */
+const amountsIn = (assets: readonly string[]) => new RegExp(String.raw`(?:US\$|R\$|\$|(?<![\p{L}\d])(?:USD[CTG]?)\s)\s?(\d[\d.,]*)(?:\s?(${SCALE_WORD})(?![\p{L}\d]))?|(?<![\p{L}\d.,])(\d[\d.,]*)\s?(?:(${SCALE_WORD})\s(?:de\s)?)?(?:US[A-Z]{1,3}|d[oó]lar(?:es)?|dollars?|bucks|reais|W?ETH|W?BTC|SOL${assets.map(name => `|${name.replace(/[^\p{L}\d]/gu, String.raw`\$&`)}`).join('')})(?![\p{L}\d])`, 'giu');
 /** What a written number can be: "1.300" is a thousand and three hundred to one person, and one and three tenths to another. */
 function numberReadings(raw: string): readonly number[] {
   const said = raw.replace(/[.,]+$/, ''), last = Math.max(said.lastIndexOf('.'), said.lastIndexOf(',')), whole = Number(said.replace(/[.,]/g, '')), decimal = last < 0 ? whole : Number(`${said.slice(0, last).replace(/[.,]/g, '')}.${said.slice(last + 1)}`);
@@ -333,10 +336,18 @@ function numberReadings(raw: string): readonly number[] {
 }
 /**
  * BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: the words beside a card of FloFi's own figures, without the sentences that state an amount or a percentage nothing in the turn gives: one a model added up, rounded away or remembered is
- * never shown beside the ones that were worked out. Sentences with no such figure stay as they were written.
+ * never shown beside the ones that were worked out. Sentences with no such figure stay as they were written, and so do the ones `spared`: what a document said is held to its own source. "1 ETH" is what a
+ * price is of, and "1,6 bilhão" the figure it rounds. `assets`: the names of what was tested.
  */
-export function withoutOtherFigures(text: string, stated: readonly GroundFigure[], figures: readonly GroundFigure[]): string {
-  const grounded = (sentence: string) => percentagesGrounded(sentence, stated) && [...sentence.matchAll(MONEY_TEXT)].every(match => numberReadings(match[1] ?? match[2]!).some(value => figureGrounded(value, figures) || figureGrounded(-value, figures)));
+export function withoutOtherFigures(text: string, stated: readonly GroundFigure[], figures: readonly GroundFigure[], { assets = [], spared = () => false }: { readonly assets?: readonly string[]; readonly spared?: (sentence: string) => boolean } = {}): string {
+  const amounts = amountsIn(assets), magnitudes = figures.flatMap(item => typeof item === 'number' ? [Math.abs(item)] : 'amount' in item ? [Math.abs(item.amount)] : []);
+  const given = (raw: string, scale: number) => numberReadings(raw).some(value => {
+    if (scale === 1) return figureGrounded(value, figures) || figureGrounded(-value, figures);
+    // As close as its last digit says.
+    const places = Number.isInteger(value) ? 0 : /\d+$/.exec(raw.replace(/[.,]+$/, ''))![0].length;
+    return magnitudes.some(figure => Math.abs(figure - value * scale) <= scale / 10 ** places / 2);
+  });
+  const grounded = (sentence: string) => { const plain = sentence.replace(/[*_`~]/g, ''); return percentagesGrounded(plain, stated) && [...plain.matchAll(amounts)].every(match => match[3] === '1' && !match[4] || given(match[1] ?? match[3]!, scaleOf(match[2] ?? match[4]))) || spared(sentence); };
   return text.split(SENTENCE).reduce((kept, sentence, at, all) => at % 2 ? kept : grounded(sentence) ? kept + sentence + (all[at + 1] ?? '') : kept, '').replace(/\n{3,}/g, '\n\n').trim();
 }
 /**

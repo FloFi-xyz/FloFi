@@ -32,6 +32,12 @@ describe('the calendar', () => {
     expect(slots).toEqual(automated(scenario.schedule, first! - DAY_MS, Date.parse(`${end}T23:59:59Z`)));
     const said = slots.map(at => new Date(at).toISOString().slice(0, 16)); for (const at of some) expect(said).toContain(at);
   });
+  it('counts a purchase on the date it is of, where the clocks change at midnight', () => {
+    // 23:00 becomes 00:00 there on Saturday 27 March 2027, so a purchase at 23:30 of that day is made in the first hour of the next.
+    const late = { frequency: 'WEEKLY', weekday: 6, time: '23:30', timezone: 'America/Scoresbysund' } as const, now = Date.parse('2027-04-10T12:00:00Z'), dates = (start: string, end: string) => occurrencesOf(of({ start, end, schedule: late }), now).map(slot => slot.key.slice(0, 10));
+    expect(dates('2027-03-20', '2027-03-27')).toEqual(['2027-03-20', '2027-03-27']); expect(dates('2027-03-28', '2027-04-04')).toEqual(['2027-04-03']);
+  });
+  it('runs on a zone by any of its names, as a browser may give it', () => { for (const [theirs, ours] of [['Asia/Kolkata', 'Asia/Calcutta'], ['Europe/Kyiv', 'Europe/Kiev']] as const) expect(occurrencesOf(of({ schedule: { timezone: theirs } }), NOW).map(({ at }) => at)).toEqual(occurrencesOf(of({ schedule: { timezone: ours } }), NOW).map(({ at }) => at)); });
   it('has the first and the last day whole, on their own clock, and nothing after now', () => {
     const daily = (start: string, end: string, now = NOW) => occurrencesOf(of({ start, end, schedule: { weekday: 1, time: '23:30' } }), now).map(slot => slot.key);
     expect(daily('2026-12-07', '2026-12-14')).toEqual(['2026-12-07T23:30', '2026-12-14T23:30']); // 02:30 UTC of the next day, still the 14th there
@@ -85,6 +91,10 @@ describe('a comparison', () => {
     const [a, b] = [tested(weekly), tested(equal)]; expect(b.investedUsd).toBe(a.investedUsd); expect(equal.schedule).toEqual(fortnight.schedule);
     // Nothing but the days they buy on can tell them apart: at one price they are the same.
     const flat = fixtureCloses(NOW, { price: () => 2000 }); expect(tested(equal, flat)).toMatchObject({ investedUsd: '1300.00', valueUsd: '1300.00', resultUsd: '0.00', resultPercent: '0' });
+  });
+  it('with the same total comes back to the amount it started from: 100, not 99.999999', () => {
+    const weekly = of(), fortnight = of({ schedule: { frequency: 'BIWEEKLY', from: '2026-09-21' } });
+    for (const amount of ['100', '50.5', '33.33', '1000000']) { const there = withSameTotal({ ...weekly, amount }, { ...fortnight, amount }, NOW); expect(withSameTotal(there, { ...weekly, amount: there.amount }, NOW).amount, amount).toBe(amount); }
   });
   it('with the same number of purchases changes no amount', () => { expect(withSameTotal(of(), of({ schedule: { weekday: 5 } }), NOW).amount).toBe('100'); });
   it('with everything bought at once uses the first purchase, its price and the whole total', () => {

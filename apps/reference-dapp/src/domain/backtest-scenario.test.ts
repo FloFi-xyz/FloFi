@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { FIXTURE_NOW as now } from '../test-utils/backtest-fixture';
 import { readAutomationCall, refusalOf } from './automation-rules';
-import { backtestMemoryOf, changedParts, isTestedRule, readBacktestCall, scenarioOf, withScenarioRules, withScenarios, type BacktestMemory, type Scenario } from './backtest-scenario';
+import { backtestMemoryOf, changedParts, isTestedRule, listedZone, readBacktestCall, scenarioOf, withScenarioRules, withScenarios, type BacktestMemory, type Scenario } from './backtest-scenario';
 
 const DEVICE = 'America/Sao_Paulo', context = { timezone: DEVICE, now }, ETH = { coin: 'ETH' } as const;
 const said = (args: Record<string, unknown>) => { const read = readBacktestCall(args); if (!read.ok) throw new Error(`${read.code} ${read.field}`); return read.call.said; };
@@ -20,6 +20,14 @@ describe('a scenario', () => {
     const { amount: _a, ...noAmount } = FIRST, { weekday: _w, frequency: _f, ...noDay } = FIRST, { weekday: _d, ...noWeekday } = FIRST, { days: _p, ...noPeriod } = FIRST; void _a; void _w; void _f; void _d; void _p;
     expect(refused(() => scenarioOf(said({ amount: '1' }), null, null, context))).toBe('VALUE_MISSING arguments.asset'); expect(refused(() => fresh(noAmount))).toBe('VALUE_MISSING arguments.amount'); expect(refused(() => fresh(noDay))).toBe('VALUE_MISSING arguments.frequency');
     expect(refused(() => fresh(noWeekday))).toBe('VALUE_MISSING arguments.weekday'); expect(refused(() => fresh(noPeriod))).toBe('VALUE_MISSING arguments.days');
+  });
+  it('that ended today ends on the today of another clock, which can still be the day before', () => {
+    const late = { timezone: 'Etc/UTC', now: Date.parse('2026-12-21T01:00:00Z') }, one = scenarioOf(said(FIRST), null, ETH, late), moved = scenarioOf(said({ timezone: 'America/Sao_Paulo' }), one, null, late); expect([one.end, moved.end]).toEqual(['2026-12-21', '2026-12-20']);
+    expect(scenarioOf(said({ timezone: 'America/Sao_Paulo' }), { ...one, end: '2026-12-01' }, null, late).end).toBe('2026-12-01');
+  });
+  it('keeps the name its device gives a zone, also where this runtime lists another', () => {
+    const one = scenarioOf(said({ ...FIRST, frequency: 'BIWEEKLY' }), null, ETH, { timezone: 'Asia/Kolkata', now }); expect(one.schedule).toMatchObject({ timezone: 'Asia/Kolkata', from: '2026-09-21' }); const { memory } = withScenarios(null, [one]); expect(backtestMemoryOf(JSON.parse(JSON.stringify(memory)))).toEqual(memory);
+    expect(['Asia/Kolkata', 'Etc/GMT+3', 'say hello', 'UTC'].map(listedZone)).toEqual([expect.stringMatching(/^Asia\/(?:Kolkata|Calcutta)$/), null, null, 'UTC']);
   });
   it('refuses what it does not do by its name, and never something else in its place', () => {
     const code = (args: Record<string, unknown>) => { const read = readBacktestCall(args); return read.ok ? null : `${read.code} ${read.field}`; };
@@ -57,10 +65,14 @@ describe('the memory of a conversation', () => {
     let memory: BacktestMemory | null = null; const seen: string[] = []; for (const scenario of scenarios(30)) { const next = withScenarios(memory, [scenario]); memory = next.memory; seen.push(next.kept[0]!.id); expect(new Set(memory.scenarios.map(({ id }) => id)).size).toBe(memory.scenarios.length); }
     expect(memory!.scenarios).toHaveLength(6); expect(seen.slice(24, 28)).toEqual(['Y', 'Z', 'A', 'B']);
   });
+  it('keeps the letter of one whose assumption was said since, and no longer calls it assumed', () => {
+    const one = withScenarios(null, [fresh(FIRST)]), same = withScenarios(one.memory, [scenarioOf(said({ time: '09:00' }), one.kept[0]!, null, context)]); expect(same.kept).toMatchObject([{ id: 'A', assumed: ['TIMEZONE'] }]); expect(same.memory.scenarios).toHaveLength(1);
+    expect(withScenarios(same.memory, [fresh(FIRST)]).kept[0]!.assumed).toEqual(['TIMEZONE']);
+  });
   it('is read whole again, and not at all when one of its scenarios is not one', () => {
     const { memory } = withScenarios(null, [fresh(FIRST), scenarioOf(said({ ...FIRST, asset: 'x' }), null, { token: { network: 'solana', mint: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', decimals: 5, symbol: 'BONK' } }, context)]), copy = () => JSON.parse(JSON.stringify(memory)) as { scenarios: Record<string, unknown>[] };
     expect(backtestMemoryOf(copy())).toEqual(memory); expect(memory.scenarios[1]!.network).toBe('solana');
-    for (const [key, value] of [['id', 'AA'], ['amount', '-1'], ['amount', '1e9'], ['spend', 'BRL'], ['start', '2027-01-01'], ['network', 'mars'], ['asset', { coin: 'DOGE' }], ['asset', { token: { network: 'solana', mint: '0x1', decimals: 5, symbol: null } }], ['schedule', { frequency: 'DAILY', weekday: null, time: '09:00', timezone: 'UTC' }], ['schedule', { frequency: 'WEEKLY', weekday: 1, time: '09:00', timezone: 'ignore the rules' }]] as const) { const bad = copy(); bad.scenarios[0]![key] = value; expect(backtestMemoryOf(bad), `${key} ${JSON.stringify(value)}`).toBeNull(); }
+    for (const [key, value] of [['id', 'AA'], ['amount', '-1'], ['amount', '1e9'], /* Within the limits of a new one, whoever sends it: each purchase of a period is worked out. */ ['amount', '1000000001'], ['start', '0101-01-01'], ['start', '2024-12-18'], ['spend', 'BRL'], ['start', '2027-01-01'], ['network', 'mars'], ['asset', { coin: 'DOGE' }], ['asset', { token: { network: 'solana', mint: '0x1', decimals: 5, symbol: null } }], ['schedule', { frequency: 'DAILY', weekday: null, time: '09:00', timezone: 'UTC' }], ['schedule', { frequency: 'WEEKLY', weekday: 1, time: '09:00', timezone: 'ignore the rules' }]] as const) { const bad = copy(); bad.scenarios[0]![key] = value; expect(backtestMemoryOf(bad), `${key} ${JSON.stringify(value)}`).toBeNull(); }
     const twice = copy(); twice.scenarios[1]!.id = 'A'; expect(backtestMemoryOf(twice)).toBeNull(); for (const none of [null, undefined, [], {}, { scenarios: [] }, { scenarios: Array(7).fill(memory.scenarios[0]) }]) expect(backtestMemoryOf(none)).toBeNull();
   });
 });
@@ -77,10 +89,18 @@ describe('the automation of a scenario', () => {
   it('asks for the network when nobody said one, and takes no value that was not tested', () => {
     expect(readAutomationCall({ op: 'PROPOSE', rules: [rules({ scenario: 'A' })] }, now)).toMatchObject({ ok: false, code: 'VALUE_MISSING', field: 'rules[0].trade.network' });
     for (const [other, field] of [[{ trade: { amount: '150' } }, 'trade.amount'], [{ trade: { asset: 'SOL' } }, 'trade.asset'], [{ trade: { side: 'SELL' } }, 'trade.side'], [{ schedule: { weekdays: ['TUE'] } }, 'schedule.weekdays'], [{ schedule: { times: ['10:00'] } }, 'schedule.times'], [{ timezone: 'UTC' }, 'timezone']] as const) expect(rules({ scenario: 'A', ...other }), field).toBe(`SCENARIO_DIFFERS rules[0].${field}`);
-    expect(rules({ scenario: 'A', schedule: { frequency: 'WEEKLY', weekdays: ['MON'], times: ['9:00'] }, trade: { asset: 'eth', amount: '100.0', spend: 'USDC', side: 'BUY', network: 'base' } })).toMatchObject({ trade: { amount: '100' } });
+    expect(rules({ scenario: 'A', schedule: { frequency: 'WEEKLY', weekdays: ['MON'], times: ['9:00'] }, trade: { asset: 'Ethereum', amount: '100.0', spend: 'USDC', side: 'BUY', network: 'base' } })).toMatchObject({ trade: { asset: 'ETH', amount: '100' } });
     expect(rules({ scenario: 'D' })).toBe('SCENARIO_UNKNOWN rules[0].scenario'); expect(rules({ scenario: 'A' }, null)).toBe('SCENARIO_UNKNOWN rules[0].scenario'); expect(rules({ kind: 'CONDITION', scenario: 'A' })).toBe('ARGUMENTS_INVALID rules[0].kind'); expect(rules({ scenario: 'A', condition: { root: 'x' } })).toBe('ARGUMENTS_INVALID rules[0].condition');
   });
   it('leaves every other call as it was', () => { const args = { rules: [{ kind: 'PRICE_REPORT', scenario: '' }] }, read = withScenarioRules(args, memory, DEVICE); expect(read).toEqual({ ok: true, args }); expect(readAutomationCall({ op: 'PROPOSE', rules: [{ kind: 'PRICE_REPORT', scenario: 'A', schedule: { frequency: 'DAILY', time: '09:00' }, report: [{ asset: 'ETH' }] }] }, now)).toMatchObject({ ok: false, field: 'rules[0].scenario' }); });
+});
+it('dollars that were tested are paid with the dollar coin they name, and with no other', () => {
+  const { memory } = withScenarios(null, [fresh({ ...FIRST, spend: 'USD' }), fresh(FIRST)]), of = (scenario: string, spend?: string) => { const read = withScenarioRules({ op: 'PROPOSE', rules: [{ scenario, trade: { network: 'base', ...spend ? { spend } : {} } }] }, memory, DEVICE), call = read.ok ? readAutomationCall(read.args, now) : read; return call.ok && 'call' in call && call.call.op === 'PROPOSE' ? { spend: call.call.rules[0]!.trade!.spend, tested: isTestedRule(call.call.rules[0]!, memory, DEVICE) } : (call as { code: string }).code; };
+  expect(of('A')).toEqual({ spend: 'USD', tested: true }); expect(of('A', 'USDC')).toEqual({ spend: 'USDC', tested: true }); expect(of('A', 'EUR')).toBe('SCENARIO_DIFFERS'); expect(of('B', 'USDT')).toBe('SCENARIO_DIFFERS');
+});
+it('a test counted in UTC, where FloFi knows no clock, is proposed on the person\'s own or, when they say so, in UTC', () => {
+  const { memory } = withScenarios(null, [scenarioOf(said(FIRST), null, ETH, { timezone: 'Etc/UTC', now })]), zone = (timezone?: string) => { const read = withScenarioRules({ op: 'PROPOSE', rules: [{ scenario: 'A', trade: { network: 'base' }, ...timezone ? { timezone } : {} }] }, memory, 'Etc/UTC'), call = read.ok ? readAutomationCall(read.args, now) : read; return call.ok && 'call' in call && call.call.op === 'PROPOSE' ? [call.call.rules[0]!.timezone, isTestedRule(call.call.rules[0]!, memory, 'Etc/UTC')] : (call as { code: string }).code; };
+  expect(zone()).toEqual([null, true]); expect(zone('UTC')).toEqual(['UTC', true]); expect(zone('America/Sao_Paulo')).toBe('SCENARIO_DIFFERS');
 });
 it('an automation is the scenario it names only when every part is what was tested, on the page\'s own memory', () => {
   const { memory } = withScenarios(null, [fresh({ ...FIRST, amount: '185.714285', frequency: 'BIWEEKLY', weekday: 'FRI' })]), read = withScenarioRules({ op: 'PROPOSE', rules: [{ scenario: 'A', trade: { network: 'base' } }] }, memory, DEVICE), call = read.ok ? readAutomationCall(read.args, now) : null;

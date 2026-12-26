@@ -36,7 +36,7 @@ const W = {
   QUANTITY: { EN: 'Bought', PT: 'Quantidade comprada' }, QUANTITY_SHORT: { EN: 'Bought, {0}', PT: 'Comprado, {0}' }, AVERAGE: { EN: 'Average price', PT: 'Preço médio' }, COUNT: { EN: 'Purchases', PT: 'Compras' }, EACH: { EN: 'Each', PT: 'Por compra' }, AT_ONCE: { EN: 'All at once', PT: 'Compra única' },
   PERIOD: { EN: 'Period: {0} to {1}.', PT: 'Período: {0} a {1}.' }, PERIOD_OF: { EN: 'Period of {2}: {0} to {1}.', PT: 'Período de {2}: {0} a {1}.' }, DATES: { EN: 'Purchases on {0}.', PT: 'Compras em {0}.' }, SPAN: { EN: '{0} purchases, {1} to {2}.', PT: '{0} compras, de {1} a {2}.' }, SPAN_ONE: { EN: '1 purchase, on {1}.', PT: '1 compra, em {1}.' },
   VALUED: { EN: 'Final value at {0} per {1}, the close of {2} (00:00 UTC).', PT: 'Valor final a {0} por {1}, no fechamento de {2} (00:00 UTC).' },
-  CHANGED: { EN: 'Changed from {0} to {1}: {2}. The rest is the same.', PT: 'Mudou de {0} para {1}: {2}. O resto é igual.' }, SAME_THING: { EN: 'Scenarios {0} and {1} are the same.', PT: 'Os cenários {0} e {1} são iguais.' },
+  CHANGED: { EN: 'Changed from {0} to {1}: {2}. The rest is the same.', PT: 'Mudou de {0} para {1}: {2}. O resto é igual.' },
   EQUAL: { EN: 'Basis: same amount in each purchase and same total.', PT: 'Base da comparação: mesmo valor por compra e mesmo total.' },
   SAME_TOTAL: { EN: 'Basis: same total put in. {0} makes {1} purchases and not {2}, so each one goes from {3} to {4}.', PT: 'Base da comparação: mesmo total aportado. {0} faz {1} compras em vez de {2}, então cada uma passa de {3} para {4}.' },
   SAME_AMOUNT: { EN: 'Basis: same amount in each purchase. The totals differ: {0}.', PT: 'Base da comparação: mesmo valor por compra. Os totais são diferentes: {0}.' }, IN: { EN: '{1} in {0}', PT: '{1} em {0}' },
@@ -65,8 +65,8 @@ const locale = (language: Language) => language === 'PT' ? 'pt-BR' : 'en-US';
 const amountText = (w: Say, { amount, spend }: Pick<Scenario, 'amount' | 'spend'>): string => spend === 'USD' ? new Intl.NumberFormat(locale(w.language), { style: 'currency', currency: 'USD', minimumFractionDigits: 0, maximumFractionDigits: 6 }).format(Number(amount)) : `${new Intl.NumberFormat(locale(w.language), { maximumFractionDigits: 6 }).format(Number(amount))} ${spend}`;
 const priceText = (w: Say, value: string): string => { const price = Number(value); return new Intl.NumberFormat(locale(w.language), { style: 'currency', currency: 'USD', ...price >= 1 ? { maximumFractionDigits: 2 } : { maximumSignificantDigits: 6 } }).format(price); };
 const quantityText = (w: Say, value: string, name: string): string => `${new Intl.NumberFormat(locale(w.language), { maximumFractionDigits: 8 }).format(Number(value))} ${name}`;
-const percentText = (w: Say, value: string): string => `${value.startsWith('-') ? '−' : value === '0' ? '' : '+'}${new Intl.NumberFormat(locale(w.language), { maximumFractionDigits: 2 }).format(Math.abs(Number(value)))}%`;
-const signedMoney = (w: Say, value: string): string => `${value.startsWith('-') || value === '0' ? '' : '+'}${moneyText(value, w.language)}`;
+const percentText = (w: Say, value: string): string => `${value.startsWith('-') ? '−' : Number(value) === 0 ? '' : '+'}${new Intl.NumberFormat(locale(w.language), { maximumFractionDigits: 2 }).format(Math.abs(Number(value)))}%`;
+const signedMoney = (w: Say, value: string): string => `${value.startsWith('-') || Number(value) === 0 ? '' : '+'}${moneyText(value, w.language)}`;
 /** "28/09/2026" or "28 Sep 2026". */
 const date = (w: Say, day: string): string => new Intl.DateTimeFormat(w.language === 'PT' ? 'pt-BR' : 'en-GB', { timeZone: 'UTC', day: '2-digit', month: w.language === 'PT' ? '2-digit' : 'short', year: 'numeric' }).format(Date.parse(`${day}T00:00:00Z`));
 /** "28/09" or "28 Sep": the year is said by the period. */
@@ -118,17 +118,18 @@ function comparedCard(w: Say, tested: readonly Shown[], atOnce: BacktestView['at
 }
 /** Why the scenarios can be put side by side: what is equal between them, and what FloFi changed for it. */
 function basis(w: Say, first: ShownScenario, others: readonly ShownScenario[], keep: BacktestView['keep']): string[] {
-  const count = ({ result }: ShownScenario) => result.status === 'TESTED' ? result.count : null, all = [first, ...others], own = count(first);
+  const count = ({ result }: ShownScenario) => result.status === 'NO_PURCHASES' ? 0 : result.count, all = [first, ...others], own = count(first);
   const totals = all.filter(isTested).map(({ scenario, result }) => w.t(W.IN, scenario.id, moneyText(result.investedUsd, w.language))).join(', ');
-  if (all.filter(isTested).length < 2) return [];
-  if (keep === 'SAME_TOTAL') { const moved = others.filter(item => isTested(item) && count(item) !== own); return moved.length ? moved.map(item => w.t(W.SAME_TOTAL, item.scenario.id, String(count(item)), String(own), amountText(w, first.scenario), amountText(w, item.scenario))) : [w.t(W.EQUAL)]; }
+  // An amount FloFi worked out is said also where only one of them has prices: nobody typed it, and an automation would take it.
+  const moved = keep === 'SAME_TOTAL' ? others.filter(item => item.scenario.amount !== first.scenario.amount) : [];
+  if (!moved.length && all.filter(isTested).length < 2) return [];
+  if (keep === 'SAME_TOTAL') { return moved.length ? moved.map(item => w.t(W.SAME_TOTAL, item.scenario.id, String(count(item)), String(own), amountText(w, first.scenario), amountText(w, item.scenario))) : [w.t(W.EQUAL)]; }
   if (others.some(item => item.changed.includes('AMOUNT'))) return [w.t(W.OWN_AMOUNT, totals)];
   return [others.some(item => count(item) !== own) ? w.t(W.SAME_AMOUNT, totals) : w.t(W.EQUAL)];
 }
 function changes(w: Say, first: ShownScenario, others: readonly ShownScenario[], keep: BacktestView['keep']): string[] {
   // The amount that follows from the same total is said with the total.
-  return others.map(({ scenario, changed }) => { const parts = changed.filter(part => part !== 'AMOUNT' || keep !== 'SAME_TOTAL'); return !parts.length ? w.t(W.SAME_THING, first.scenario.id, scenario.id)
-    : w.t(W.CHANGED, first.scenario.id, scenario.id, parts.map(part => `${PARTS[part][w.language]} (${partText(w, part, first.scenario)} → ${partText(w, part, scenario)})`).join(', ')); });
+  return others.map(({ scenario, changed }) => { const parts = changed.filter(part => part !== 'AMOUNT' || keep !== 'SAME_TOTAL'); return w.t(W.CHANGED, first.scenario.id, scenario.id, parts.map(part => `${PARTS[part][w.language]} (${partText(w, part, first.scenario)} → ${partText(w, part, scenario)})`).join(', ')); });
 }
 function gapPieces(w: Say, { scenario, result, coverage }: ShownScenario): Piece[] {
   if (result.status === 'TESTED') return [];
@@ -154,7 +155,7 @@ export function backtestText(view: BacktestView, language: Language, place: Back
   const spans = compared ? tested.map(item => { const days = own(item), { scenario } = item; return w.t(W.ROW, scenario.id, amountText(w, scenario), assetName(scenario), whenText(w, scenario), w.t(days.length === 1 ? W.SPAN_ONE : W.SPAN, String(days.length), days[0]!, days.at(-1)!)); }) : [];
   const periods = unique(tested.map(period)).length === 1 ? [w.t(W.PERIOD, date(w, alone!.scenario.start), date(w, alone!.scenario.end))] : tested.map(({ scenario }) => w.t(W.PERIOD_OF, date(w, scenario.start), date(w, scenario.end), scenario.id));
   const valued = unique(tested.map(({ scenario, result }) => w.t(W.VALUED, priceText(w, result.valuation.priceUsd), assetName(scenario), date(w, result.valuation.close))));
-  const facts = !tested.length ? [] : [...spans, ...compared ? [...changes(w, first!, others, view.keep), ...basis(w, first!, others, view.keep)] : [], ...atOnce ? [w.t(W.ONCE_NOTE, moneyText(atOnce.investedUsd, language), date(w, atOnce.date))] : [],
+  const facts = !tested.length ? [] : [...spans, ...compared || others.length ? [...changes(w, first!, others, view.keep), ...basis(w, first!, others, view.keep)] : [], ...atOnce ? [w.t(W.ONCE_NOTE, moneyText(atOnce.investedUsd, language), date(w, atOnce.date))] : [],
     ...compared ? [[...periods, ...valued].join(' ')] : [[...periods, w.t(W.DATES, some(w, own(alone!), place === 'WEB' ? 14 : 8))].join(' '), ...valued], ...assumptions(w, tested, view)];
   const pieces: Piece[] = [...compared ? comparedCard(w, tested, atOnce) : alone ? oneCard(w, alone) : [], ...lines(facts), ...view.shown.flatMap(item => gapPieces(w, item)), ...view.mocked ? [paragraph(w.t(W.MOCKED))] : [],
     paragraph(w.t(W.SOURCE, date(w, first!.coverage.first), date(w, first!.coverage.last)))];
