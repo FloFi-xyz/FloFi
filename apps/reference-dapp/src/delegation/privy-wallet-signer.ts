@@ -7,7 +7,8 @@
  * twice moves nothing. Privy's enclave checks the wallet's policy first and refuses whatever the policy does not allow; what comes back is decoded and
  * compared field by field here, so a transaction that is not the one asked for is never used.
  */
-import { base58Encode, erc7710, fromBase64, parseTransaction, toBase64, unsignedTransactionBytes, verifyEd25519 } from '@defi-workflow-engine/reference-compiler';
+import { exactlyMessage } from './automation-wallet-solana.ts';
+import { erc7710, toBase64, unsignedTransactionBytes } from '@defi-workflow-engine/reference-compiler';
 import { privySdk, statusOf, WALLET_PROVIDER_UNAVAILABLE, type PrivyApp } from './privy-wallet-admin.ts';
 
 const D = erc7710;
@@ -54,14 +55,6 @@ export function privyWalletSigner(app: PrivyApp, key: () => string, transport?: 
 function refusal(cause: unknown): Error {
   const status = statusOf(cause);
   return new Error(status !== null && status >= 400 && status < 500 && status !== 408 && status !== 409 && status !== 429 ? 'AUTOMATION_WALLET_SIGNATURE_REFUSED' : WALLET_PROVIDER_UNAVAILABLE, { cause });
-}
-/** `raw` is `message` with one signature, the wallet's own over those bytes, and nothing else. */
-export function exactlyMessage(raw: unknown, address: string, message: Uint8Array): { readonly raw: string; readonly hash: string } {
-  try {
-    const bytes = fromBase64(raw, 2_048), wire = parseTransaction(bytes), [signature] = wire.signatures;
-    if (wire.signatures.length !== 1 || !signature || Buffer.compare(Buffer.from(wire.message), Buffer.from(message)) !== 0 || !verifyEd25519(signature, message, address)) throw new Error('MISMATCH');
-    return { raw: toBase64(bytes), hash: base58Encode(signature) };
-  } catch { throw new Error('AUTOMATION_WALLET_SIGNATURE_MISMATCH'); }
 }
 /** `raw` is `tx`, signed by `address`, and nothing else. */
 export function exactly(raw: unknown, address: string, tx: erc7710.Eip1559): { readonly raw: string; readonly hash: string } {

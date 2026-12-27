@@ -5,18 +5,21 @@
  * Privy evaluates EVERY instruction of a Solana transaction and refuses the transaction unless each one is allowed. So a permission is a short list of instructions, each with its accounts and its
  * amount fixed, and whatever is not on it is refused: another program, `Approve`, `SetAuthority`, a durable nonce, a transfer anywhere else.
  *
+ * A matching rule can be used repeatedly. This policy alone cannot cap a whole message. Preserve it for old grants and loopback tests only.
+ * readRun independently requires a single exact debit (plus one wrap where needed), the required accounts and no trailing instructions.
+ *
  *   a payment   System `Transfer` (SOL) or `TransferChecked` (a token): from this wallet, to this recipient, at most this amount
  *   a swap      Jupiter `route_v2`: from this wallet's own account of what is sold, into the OWNER's account of what is bought, at most this amount, and at least so much back. The bound on what
  *               comes back is two arguments of the instruction, the quoted amount and the slippage under it, and Jupiter's program holds the swap to both
  *   an account  the token accounts those two need, each by its own address. The instruction is in every run, also for an account that is there: it fails when the account no longer belongs to who it is
  *               for (an owner can be made to sign one away), so nothing is ever paid into one that somebody else took
- *   fees        Compute Budget, its two instructions and no other: the units, and the bid for each, up to a ceiling. The most ONE transaction can cost is therefore in the policy; how many there are is not,
+ *   fees        Compute Budget, its two instructions and no other: the units, and the bid for each, up to a ceiling. Those ceilings are per instruction,
  *               so the owner's own ceiling per run is FloFi's check and the balance is the limit, as with gas on the other networks
  *
  * Addresses that a condition reads are kept in the transaction itself: Privy does not look into address lookup tables and refuses when it would have to (`pinned`).
  */
 import { JUPITER_SOLANA_MAINNET, SOLANA_MAINNET_TRANSFER, solanaTokenOn } from '@defi-workflow-engine/action-registry';
-import { associatedTokenAddress, readU64, solanaAddress, solanaKeyOnCurve, solanaTokenAmount, u32Bytes, u64Bytes, type RawSolanaAccount, type SolanaInstruction } from '@defi-workflow-engine/reference-compiler';
+import { base58Encode, fromBase64, parseTransaction, toBase64, verifyEd25519, associatedTokenAddress, readU64, solanaAddress, solanaKeyOnCurve, solanaTokenAmount, u32Bytes, u64Bytes, type RawSolanaAccount, type SolanaInstruction } from '@defi-workflow-engine/reference-compiler';
 import { readAnchor, type AnchorIdl } from './anchor-idl.ts';
 import { JUPITER_ROUTE_IDL } from './jupiter-route-idl.ts';
 
@@ -133,7 +136,7 @@ export function readRun(call: SolanaCall, wallet: string, list: readonly SolanaI
   const limit = next(ix => ix.programId === P.computeBudget && ix.data.length === 5 && ix.data[0] === 2 && !ix.accounts.length), bid = next(ix => ix.programId === P.computeBudget && ix.data.length === 9 && ix.data[0] === 3 && !ix.accounts.length);
   if (!limit) return null;
   const units = BigInt(new DataView(limit.data.buffer, limit.data.byteOffset).getUint32(1, true)), price = bid ? readU64(bid.data, 1) : 0n, amount = BigInt(call.amount), opens: string[] = [];
-  if (price > MAX_UNIT_PRICE || units > BigInt(mostUnits(call))) return null;
+  if (units === 0n || price > MAX_UNIT_PRICE || units > BigInt(mostUnits(call))) return null;
   if (a.wrapped) { exact(unwrap(a.wrapped, wallet)); if (!exact(transferSol(wallet, a.wrapped, amount + TOKEN_ACCOUNT_RENT))) return null; }
   for (const o of a.open) { if (!exact(openAccount(wallet, o))) return null; opens.push(o.address); }
   let found: ReturnType<typeof readRoute> = null;
@@ -144,3 +147,12 @@ export function readRun(call: SolanaCall, wallet: string, list: readonly SolanaI
 }
 /** The most a run can cost its wallet in lamports beside what it moves: the signature, the bid for its units, and the accounts it opens and leaves open. */
 export const solanaFee = (run: Pick<SolanaRead, 'units' | 'price' | 'opens'>, wrapped: string | null): bigint => BigInt(SOLANA_MAINNET_TRANSFER.baseFeeLamports) + (run.units * run.price + 999_999n) / 1_000_000n + TOKEN_ACCOUNT_RENT * BigInt(run.opens.filter(o => o !== wrapped).length);
+
+/** `raw` is `message` with one signature, the wallet's own over those bytes, and nothing else. */
+export function exactlyMessage(raw: unknown, address: string, message: Uint8Array): { readonly raw: string; readonly hash: string } {
+  try {
+    const bytes = fromBase64(raw, 2_048), wire = parseTransaction(bytes), [signature] = wire.signatures;
+    if (wire.signatures.length !== 1 || !signature || Buffer.compare(Buffer.from(wire.message), Buffer.from(message)) !== 0 || !verifyEd25519(signature, message, address)) throw new Error('MISMATCH');
+    return { raw: toBase64(bytes), hash: base58Encode(signature) };
+  } catch { throw new Error('AUTOMATION_WALLET_SIGNATURE_MISMATCH'); }
+}

@@ -24,21 +24,24 @@ import { bindingSpend, planSlippage } from '../automations/plan.ts';
 import { nextSlotAfter } from '../automations/schedule.ts';
 import { supplyStrategy } from '../automations/supply.ts';
 import { compileSchema } from '../engine/strategy-spec';
+import { composeWorkflowBound } from '../engine/strategy-engine';
+import { integratedFeePlan } from '../platform-fee/integrated.ts';
 import { ENGINE_VERSION } from '../platform/index.ts';
 import type { AuthorityAdapter } from './adapters.ts';
 import { passkeyAnchor } from './adapters.ts';
 import { automationWalletGraph, scopeHash, type StepBinding } from './authority.ts';
-import { AUTOMATION_WALLET, automationWalletWorkflow, boughtOf, chainIdOf, encodeCall, feeAsset, isSolana, maxFeeOf, minimumOfCalls, spentOf, SUPPLY_GAS, SWAP_GAS, SWAP_GAS_USUAL, walletKey, withMargin, type AutomationWalletScope } from './automation-wallet.ts';
+import { AUTOMATION_WALLET, automationWalletWorkflow, boughtOf, chainIdOf, encodeCall, FEE_SWAP_GAS_USUAL, feeAsset, feeOfCalls, isSolana, maxFeeOf, minimumOfCalls, sameCalls, spentOf, SUPPLY_GAS, SWAP_GAS, SWAP_GAS_USUAL, walletKey, withMargin, type AutomationWalletScope } from './automation-wallet.ts';
 import { askRoute } from './automation-wallet-jupiter.ts';
 import { prepareSolanaReturn, readSolanaReturn, solanaHoldings, usualSolanaFee } from './automation-wallet-solana-funds.ts';
 import { simulatesTogether } from './automation-wallet-driver.ts';
 import { isSolanaCall, keptBack, SOLANA_CHAIN } from './automation-wallet-solana.ts';
-import { bestQuote } from './automation-wallet-swap.ts';
-import { domainDigest } from './canonical.ts';
+import { feeProblem } from './automation-wallet-fee.ts';
+import { bestQuote, type SwapFee } from './automation-wallet-swap.ts';
+import { canonicalJson, domainDigest } from './canonical.ts';
 import { buildManifest, manifestHash, type DelegatedAuthorizationManifest, type LimitsInput } from './manifest.ts';
 import type { GrantRecord } from './pg-store.ts';
 import type { DelegationServiceDeps } from './service.ts';
-import { assetKey, workflowRequirement, type WorkflowRequirement } from './steps.ts';
+import { assetKey, requirementOf, type WorkflowRequirement } from './steps.ts';
 import type { AutomationWalletFundsView, AutomationWalletPreviewView, CreatedView, GrantView, ManifestView, UnsignedReturnView } from './views.ts';
 import type { Owner } from './pg-store.ts';
 
@@ -63,6 +66,12 @@ type Read = { readonly v: ValidatedInput; readonly binding: Binding; readonly re
   readonly amount: bigint; readonly recipient: string; readonly asset: string; readonly chain: string };
 export type AutomationWalletServiceDeps = DelegationServiceDeps & { readonly adapter: AuthorityAdapter | null; readonly grantView: (g: GrantRecord) => GrantView;
   readonly manifestView: (m: DelegatedAuthorizationManifest, requirement: WorkflowRequirement | null) => ManifestView; readonly networkLabel: (chain: string) => string };
+
+/** A swap that would carry the FloFi fee and cannot run here: what the fee would be is shown, and nothing is created. */
+class AutomaticSwapUnavailable extends Error {
+  readonly estimate: NonNullable<AutomationWalletPreviewView['estimate']>;
+  constructor(estimate: NonNullable<AutomationWalletPreviewView['estimate']>) { super('AUTOMATION_WALLET_SWAPS_OFF'); this.estimate = estimate; }
+}
 
 export function createAutomationWalletService(deps: AutomationWalletServiceDeps) {
   const { store, config } = deps;
@@ -91,15 +100,29 @@ export function createAutomationWalletService(deps: AutomationWalletServiceDeps)
     const limit = bindingViolation(v.definition.limits, bindingSpend(bound.binding.strategy), planSlippage(bound.binding.strategy));
     if (limit) refuse(limit);
     if (v.definition.condition && !deps.observable?.(v.definition.condition.asset)) refuse('PRICE_ASSET_NOT_OBSERVABLE');
-    const composed = workflowRequirement(bound.binding.strategy, bound.binding.workflowHash);
+    const workflow = composeWorkflowBound(bound.binding.strategy, bound.binding.workflowHash);
+    if (!workflow.ok) return refuse(workflow.code);
+    const composed = requirementOf(workflow);
     if (!composed.ok) return refuse(composed.code);
     // The wallet that owns the automation is the one what is bought or deposited comes back to, so it has to be of the network it runs on.
     const requirement = composed.value, [first] = requirement.steps, output = first?.action === 'swap' ? first.outputs[0] : undefined;
+    // The same decision as a manual swap: the canonical fee of what is sold, taken from it, or none while FloFi collects none.
+    const plan = output ? integratedFeePlan(process.env, workflow.steps[0]!.workflow, { supported: true, now: now.getTime() }) : null, collected = plan?.kind === 'COLLECT' ? plan : null, sold = first?.inputs[0];
     if (first?.namespace === 'solana' && !config.wallets!.chains.includes(SOLANA_CHAIN)) refuse('AUTOMATION_WALLET_EVM_ONLY');
     if (first && first.namespace !== owner.namespace) refuse('AUTOMATION_WALLET_OWNER_NETWORK');
     if (terms.minimumReceived !== undefined && !output) refuse('DELEGATION_INPUT_INVALID');
-    const minimum = output ? terms.minimumReceived === undefined ? null : units(terms.minimumReceived, output.decimals, 'MANIFEST_MINIMUM_REQUIRED').toString() : null, capability = automationWalletWorkflow(requirement, owner.address, config.wallets!, minimum);
+    const minimum = output ? terms.minimumReceived === undefined ? null : units(terms.minimumReceived, output.decimals, 'MANIFEST_MINIMUM_REQUIRED').toString() : null,
+      charged: SwapFee | null = collected?.namespace === 'eip155' ? { policyId: collected.policyId, treasury: collected.treasury.toLowerCase(), amount: collected.line.fee } : null;
+    if (collected && sold && !(config.wallets!.swaps && charged)) {
+      // Said only of a swap this deployment could otherwise run: the network, the pair and the slippage are the ones that would be asked for.
+      const could = automationWalletWorkflow(requirement, owner.address, { ...config.wallets!, swaps: true }, minimum ?? '1', charged);
+      if (could.ok) throw new AutomaticSwapUnavailable({ symbol: sold.symbol, fee: display(BigInt(collected.line.fee), sold.decimals), net: display(BigInt(collected.net), sold.decimals) });
+    }
+    const capability = automationWalletWorkflow(requirement, owner.address, config.wallets!, minimum, charged);
     if (!capability.ok) return refuse(capability.code);
+    // The fee is of exactly what this step sells, or nothing is set up. One that FloFi would owe and cannot take is not left out in silence.
+    if (plan?.kind === 'NOT_COLLECTED' || collected && (!sold || collected.treatment !== 'DEDUCTED' || collected.line.chainId !== sold.chain || collected.line.address.toLowerCase() !== sold.address.toLowerCase() || collected.line.decimals !== sold.decimals
+      || collected.debit !== sold.amount.toString())) refuse('AUTOMATION_WALLET_SWAPS_OFF');
     if (endsBeforeFirstRun(v.definition.schedule, expiresAt, now.getTime())) refuse('AUTOMATION_EXPIRES_BEFORE_FIRST_RUN');
     const step = requirement.steps[0]!, input = step.inputs[0]!, { need } = capability, fee = units(terms.maxNetworkFee, feeAsset(step.chain).decimals, 'MANIFEST_NETWORK_FEE_REQUIRED');
     const scope: AutomationWalletScope = { mechanism: AUTOMATION_WALLET, kind: 'AUTOMATION_WALLET', chain: step.chain, workflowHash: requirement.workflowHash, calls: need.calls, maxNetworkFee: fee.toString(),
@@ -113,7 +136,7 @@ export function createAutomationWalletService(deps: AutomationWalletServiceDeps)
     expiresAt: r.expiresAt, timezone: r.v.timezone, engineVersion: ENGINE_VERSION, requirement: r.requirement, bindings, limits: r.limits }); };
   /** The limits agree with the automation, checked before a wallet, a policy or a signature exists. */
   function dry(owner: Owner, r: Read): DelegatedAuthorizationManifest {
-    const capability = automationWalletWorkflow(r.requirement, owner.address, config.wallets!, minimumOfCalls(r.scope.calls));
+    const capability = automationWalletWorkflow(r.requirement, owner.address, config.wallets!, minimumOfCalls(r.scope.calls), feeOfCalls(r.scope.calls));
     if (!capability.ok) return refuse(capability.code);
     return manifestOf(owner, r, [{ stepIndex: 0, credentialId: 'preview', grantId: 'preview', mechanism: AUTOMATION_WALLET, chain: r.chain, walletAddress: owner.address, grantCommitment: '0x' + '0'.repeat(64), need: capability.need }], 'dau_preview' + 'a'.repeat(15));
   }
@@ -137,8 +160,8 @@ export function createAutomationWalletService(deps: AutomationWalletServiceDeps)
       const [call] = calls;
       // What a swap bids comes with its route. Without one there is no figure of now, and a low one would be signed as a limit that stops every run.
       if (isSolana(chain)) return call && isSolanaCall(call) && (call.kind !== 'JUPITER_SWAP' || bid !== null) ? display(usualSolanaFee(call, bid ?? 0n), 9) : null;
-      const t = reader(chain), swapGas = calls.length > 1 && calls.some(c => c.kind === 'UNISWAP_V3_SWAP') && !await simulatesTogether(t) ? SWAP_GAS : withMargin(SWAP_GAS_USUAL), [price, tip] = (await Promise.all([t.rpc('eth_gasPrice', []), t.rpc('eth_maxPriorityFeePerGas', [])])).map(v => BigInt(String(v))), gas = calls.reduce((n, c) => n + (c.kind === 'AAVE_V3_SUPPLY' ? SUPPLY_GAS : c.kind === 'UNISWAP_V3_SWAP' ? swapGas : withMargin(65_000n)), 0n);
-      const posting = chain === 'eip155:8453' ? BigInt(String(await t.rpc('eth_call', [{ to: '0x420000000000000000000000000000000000000f', data: D.selectorOf('getL1FeeUpperBound(uint256)') + (256).toString(16).padStart(64, '0') }, 'latest']))) * 2n * BigInt(calls.length) : 0n;
+      const t = reader(chain), swapGas = calls.length > 1 && calls.some(c => c.kind === 'UNISWAP_V3_SWAP') && !await simulatesTogether(t) ? SWAP_GAS : withMargin(feeOfCalls(calls) ? FEE_SWAP_GAS_USUAL : SWAP_GAS_USUAL), [price, tip] = (await Promise.all([t.rpc('eth_gasPrice', []), t.rpc('eth_maxPriorityFeePerGas', [])])).map(v => BigInt(String(v))), gas = calls.reduce((n, c) => n + (c.kind === 'AAVE_V3_SUPPLY' ? SUPPLY_GAS : c.kind === 'UNISWAP_V3_SWAP' ? swapGas : withMargin(65_000n)), 0n);
+      const posting = chain === 'eip155:8453' ? BigInt(String(await t.rpc('eth_call', [{ to: '0x420000000000000000000000000000000000000f', data: D.selectorOf('getL1FeeUpperBound(uint256)') + (feeOfCalls(calls) ? 1_024 : 256).toString(16).padStart(64, '0') }, 'latest']))) * 2n * BigInt(calls.length) : 0n;
       return display(gas * maxFeeOf(price!, tip!) + posting, 18);
     } catch { return null; }
   }
@@ -159,7 +182,18 @@ export function createAutomationWalletService(deps: AutomationWalletServiceDeps)
   }
   const balance = async (chain: string, token: string, who: string) => BigInt(String(await reader(chain).rpc('eth_call', [{ to: token, data: D.selectorOf('balanceOf(address)') + who.slice(2).padStart(64, '0') }, 'latest'])).slice(0, 66));
 
+  // Check again when a pending enrollment or passkey challenge crosses a rollout.
+  // Recovery, balance and revocation deliberately do not use this guard.
+  function requireEnabled(scope: AutomationWalletScope) {
+    if (!config.wallets?.open) return refuse('AUTOMATION_WALLETS_OFF');
+    if (!config.wallets.chains.includes(scope.chain)) refuse(isSolana(scope.chain) ? 'AUTOMATION_WALLET_EVM_ONLY' : 'AUTOMATION_WALLET_CHAIN_OFF');
+    if (!config.wallets.swaps && minimumOfCalls(scope.calls) !== null) refuse('AUTOMATION_WALLET_SWAPS_OFF');
+    const changed = feeProblem(scope, deps.now());
+    if (changed) refuse(changed);
+  }
+
   return {
+    requireEnabled,
     async requireAccount(owner: Owner, grantId: string) {
       const record = await owned(owner, grantId);
       if (!deps.accountId || record.grant.enrollment.accountId !== deps.accountId) refuse('AUTOMATION_WALLET_FLOFI_ACCOUNT_REQUIRED');
@@ -173,7 +207,10 @@ export function createAutomationWalletService(deps: AutomationWalletServiceDeps)
         const r = await read(owner, raw), manifest = dry(owner, r), token = tokenOf(r.scope), bought = boughtOf(r.scope), { bid, ...brings } = await boughtNow(r), networkFeeNow = await feeNow(r.chain, r.scope.calls, bid ?? null);
         return { ok: true, problem: null, networkFeeNow, automation: { workflowHash: r.requirement.workflowHash, chain: r.chain, network: deps.networkLabel(r.chain), symbol: token.symbol, amount: display(r.amount, token.decimals), recipient: r.recipient,
           credited: r.recipient === owner.address, feeSymbol: feeAsset(r.chain).symbol, ...bought ? { bought: { symbol: bought.symbol, ...brings } } : {}, manifest: deps.manifestView(manifest, r.requirement) } };
-      } catch (cause) { return { ok: false, problem: codeOf(cause, 'DELEGATION_INPUT_INVALID'), automation: null }; }
+      } catch (cause) {
+        if (cause instanceof AutomaticSwapUnavailable) return { ok: false, problem: cause.message, automation: null, estimate: cause.estimate };
+        return { ok: false, problem: codeOf(cause, 'DELEGATION_INPUT_INVALID'), automation: null };
+      }
     },
 
     async prepare(owner: Owner, input: unknown): Promise<GrantView> {
@@ -190,13 +227,13 @@ export function createAutomationWalletService(deps: AutomationWalletServiceDeps)
       const passkey = await store.passkey(owner, passkeyId);
       if (!passkey || passkey.revokedAt) return refuse('PASSKEY_REQUIRED');
       const transport = reader(r.chain), grantId = deps.newId('grt');
-      // An enrollment nobody finished holds the wallet's one place, and no key was ever read back for it.
-      for (const old of await store.grants(owner)) if (old.mechanism === AUTOMATION_WALLET && old.walletAddress === wallet && old.state === 'PENDING_SIGNATURE')
-        await store.settleEnrollment(owner, old.grantId, old.version, { ok: false, code: 'ENROLLMENT_REPLACED' }, now);
       const reserved = isSolana(r.chain) ? null : await store.sessionNextNonce(r.chain, wallet), scope: AutomationWalletScope = isSolana(r.chain) ? { ...r.scope, wallet } : r.scope;
       if (reserved !== null && reserved > BigInt(String(await transport.rpc('eth_getTransactionCount', [wallet, 'latest'])))) refuse('AUTOMATION_WALLET_NONCE_PENDING');
       const anchor = passkeyAnchor({ owner: ownerKey(owner), grantId, chain: r.chain, walletAddress: wallet, passkeyId: passkey.passkeyId, publicKeySpki: passkey.publicKeySpki });
       const enrollment = await adapter().prepareEnrollment({ accessToken: given?.accessToken, grantId, walletAddress: wallet, chain: r.chain, scope, sessionAddress: wallet, anchor, owner: owner.address }, transport);
+      // Keep interrupted setup recoverable until Privy confirms this wallet has no signers.
+      for (const old of await store.grants(owner)) if (old.mechanism === AUTOMATION_WALLET && old.walletAddress === wallet && old.state === 'PENDING_SIGNATURE')
+        await store.settleEnrollment(owner, old.grantId, old.version, { ok: false, code: 'ENROLLMENT_REPLACED' }, now);
       const credential = await store.credential(owner, { namespace: owner.namespace, address: wallet }, 'Automation wallet', () => deps.newId('crd'), now);
       const grant = await store.insertGrant(owner, { accountId: deps.accountId ?? null, grantId, credentialId: credential.credentialId, chain: r.chain, mechanism: AUTOMATION_WALLET, scope, scopeHash: scopeHash(scope), passkeyId: passkey.passkeyId,
         // The wallet's id and the grant's: a wallet serves one grant after another, never two at once (`credential_grants_automation_wallet`).
@@ -207,10 +244,11 @@ export function createAutomationWalletService(deps: AutomationWalletServiceDeps)
 
     async complete(owner: Owner, grantId: string, response: unknown): Promise<GrantView> {
       if (!config.wallets?.open) refuse('AUTOMATION_WALLETS_OFF');
-      const { grant } = await this.requireAccount(owner, grantId);
+      const { grant, scope } = await this.requireAccount(owner, grantId);
       // The same answer asked for twice: a reply that was lost is not a second enrollment.
       if (grant.state === 'ACTIVE') return deps.grantView(grant);
       if (grant.state !== 'PENDING_SIGNATURE') refuse(`CREDENTIAL_${grant.state}`);
+      requireEnabled(scope);
       const verified = await adapter().verifyEnrollment(grant, response, reader(grant.chain));
       if (!verified.ok && verified.retryable) refuse(verified.code);
       const settled = await store.settleEnrollment(owner, grantId, grant.version, verified, deps.now());
@@ -225,8 +263,9 @@ export function createAutomationWalletService(deps: AutomationWalletServiceDeps)
       const r = await read(owner, given.source), { grant, scope } = await this.requireAccount(owner, given.grantId), now = deps.now(), authorizationId = deps.newId('dau');
       const graph = automationWalletGraph(r.requirement, grant, owner.address, config.wallets!, now.getTime());
       if (!graph.ok) return refuse(graph.failures[0]!.code);
-      // What the wallet signed is what is authorized here: its fee and its last day are not rewritten afterwards.
-      if (scope.maxNetworkFee !== r.scope.maxNetworkFee || scope.expiresAt !== r.scope.expiresAt || minimumOfCalls(scope.calls) !== minimumOfCalls(r.scope.calls)) refuse('AUTHORIZATION_WORKFLOW_MISMATCH');
+      if (canonicalJson(feeOfCalls(scope.calls)) !== canonicalJson(feeOfCalls(r.scope.calls))) refuse('PLATFORM_FEE_CHANGED');
+      // What the wallet signed is what is authorized here: its calls, with the FloFi fee in them, its fee ceiling and its last day are not rewritten afterwards.
+      if (scope.maxNetworkFee !== r.scope.maxNetworkFee || scope.expiresAt !== r.scope.expiresAt || !sameCalls(scope.calls, r.scope.calls)) refuse('AUTHORIZATION_WORKFLOW_MISMATCH');
       const ruleId = deps.newId('aut'), schedule = r.v.definition.schedule, proposalId = given.proposalId;
       if (proposalId !== undefined && (typeof proposalId !== 'string' || !/^[a-zA-Z0-9._:-]{1,256}$/.test(proposalId))) return refuse('DELEGATION_INPUT_INVALID');
       const manifest = { ...manifestOf(owner, r, graph.bindings, authorizationId), automation: { ruleId, kind: r.v.kind, definition: r.v.definition } };
@@ -246,11 +285,10 @@ export function createAutomationWalletService(deps: AutomationWalletServiceDeps)
       if (!a?.ruleId || a.state !== 'ACTIVE' || !a.activeRevision) return refuse('DELEGATED_AUTHORIZATION_REQUIRED');
       const rev = await store.revision(authorizationId, a.activeRevision), credential = rev?.manifest.credentials[0];
       if (!rev?.passkeyId || credential?.mechanism !== AUTOMATION_WALLET) return refuse('DELEGATED_AUTHORIZATION_REQUIRED');
-      const { grant } = await this.requireAccount(owner, credential.grantId), rule = await deps.automations.getRule(owner, a.ruleId);
+      const { grant, scope } = await this.requireAccount(owner, credential.grantId), rule = await deps.automations.getRule(owner, a.ruleId);
       if (!rule || rule.authorizationId !== authorizationId || rule.state !== 'PAUSED' || grant.state !== 'ACTIVE' || grant.expiresAt <= now) return refuse('DELEGATED_AUTHORIZATION_REQUIRED');
       // Its authorization is good and this deployment does not serve it now: every due date would only be stopped.
-      if (!config.wallets!.chains.includes(grant.chain)) return refuse(isSolana(grant.chain) ? 'AUTOMATION_WALLET_EVM_ONLY' : 'AUTOMATION_WALLET_CHAIN_OFF');
-      if (!config.wallets!.swaps && grant.scope.mechanism === AUTOMATION_WALLET && boughtOf(grant.scope)) return refuse('AUTOMATION_WALLET_SWAPS_OFF');
+      requireEnabled(scope);
       const passkey = await store.passkey(owner, rev.passkeyId);
       if (!passkey || passkey.revokedAt) return refuse('PASSKEY_REVOKED');
       const schedule = rule.definition.schedule, cursor = Math.max(now.getTime(), rule.scheduleCursor?.getTime() ?? 0);

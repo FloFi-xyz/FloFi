@@ -68,7 +68,7 @@ export function PlatformFees({ totals, activation, period, environment, language
       {' — '}{Object.entries(totals.attentionByCode).map(([code, n], i) => <span key={code}>{i ? ' · ' : ''}{ATTENTION_LABELS[code] ? copy(ATTENTION_LABELS[code]) : code} {count(n)}</span>)}</p> : null}
     {totals?.migrated && Object.keys(totals.byOrigin).length ? <p className="admin-diff">{copy('Executions with an accrued or collected fee, by origin:')}{' '}
       {Object.entries(totals.byOrigin).map(([origin, n], i) => <span key={origin}>{i ? ' · ' : ''}{copy(ORIGIN_LABELS[origin] ?? 'Unknown origin')} {count(n ?? 0)}</span>)}</p> : null}
-    <p className="admin-diff">{copy('Collected revenue is reported only from collected ledger rows, from the transactions that proved them; amounts that moved but need attention are shown apart. ' +
+    <p className="admin-diff">{copy('Collected revenue is reported only from collected ledger rows and settled automatic swaps, from the transactions that proved them; amounts that moved but need attention are shown apart. ' +
       'Amounts stay in each token’s own units and are never added across tokens or converted to money here.')}</p>
   </section>;
 }

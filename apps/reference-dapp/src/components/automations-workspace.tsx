@@ -35,7 +35,7 @@ import { nodesOf } from '../automations/expression';
 import type { ReviewView } from '../delegation/views';
 import { AuthorizationReview, DelegatedAuthorizations, DELEGATION_ERROR_TEXT, useDelegation } from './delegated-automations';
 import { AutomaticAutomations } from './automatic-list';
-import { AutomaticSetup } from './automatic-setup';
+import { AutomaticSetup, AutomaticSwapEstimate } from './automatic-setup';
 import { automaticIssue, automaticText } from '../domain/automatic-mode';
 import { CanvasAutomation, type CanvasAutomationDraft } from './canvas-automation';
 import { bindingViolation, NO_LIMITS } from '../automations/limits';
@@ -1342,6 +1342,10 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
   // ADR-0012: whether what is in the form now can be automatic. Without it the choice stays "Ask every time", with the reason beside it.
   const automaticKnown = proven && heldDraft !== null && Boolean(delegation.overview || delegation.code), automaticWhy = !automaticKnown ? null : automaticIssue({ kind: creating ?? 'SCHEDULED_DCA', several: heldDraft.kind === 'PRICE_TRIGGER' && heldDraft.several === true, action: heldDraft.source === 'SUPPLY' ? { kind: 'SUPPLY', network: heldDraft.network ?? '' }
     : heldDraft.source === 'PLAN' ? { kind: 'PLAN', strategy: heldDraft.plan ?? null } : heldDraft.source === 'NONE' ? null : { kind: 'ROUTE', asset: heldDraft.asset ?? '', side: heldDraft.side ?? 'BUY', network: heldDraft.network ?? '', token: heldDraft.asset === 'TOKEN' ? heldDraft.token ?? null : null, slippageBps: Number(heldDraft.slippageBps) } }, owner?.namespace ?? '', delegation.overview?.availability.automationWallet);
+  let swapEstimate: AutomationInput | null = null;
+  if (heldDraft && creationStep === 3 && automaticWhy === 'AUTOMATION_WALLET_SWAPS_OFF') {
+    try { swapEstimate = inputOf(heldDraft); } catch { /* incomplete draft */ }
+  }
   const automaticAllowed = automaticKnown && delegationReady && automaticWhy === null, automaticChosen = mode === 'DELEGATED' && automaticAllowed;
   const live = rules.filter(r => r.state !== 'ARCHIVED'), archived = rules.filter(r => r.state === 'ARCHIVED');
   const otherOverview = otherRead?.value ?? null, otherRules = otherOverview?.rules ?? [], otherById = new Map(otherRules.map(r => [r.ruleId, r]));
@@ -1426,7 +1430,8 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
                       : <><div className="delegation-mode" role="radiogroup" aria-label={t('Execution')}>
                         <label><input type="radio" name="automation-mode" disabled={automaticLocked} checked={!automaticChosen} onChange={() => setMode('CONFIRM')}/> {t('Ask every time')}</label>
                         <label><input type="radio" name="automation-mode" aria-describedby={automaticWhy ? 'automation-mode-why' : undefined} checked={automaticChosen} disabled={!automaticAllowed || automaticLocked} onChange={() => setMode('DELEGATED')}/> {t('Automatic within limits')}</label>
-                      {automaticWhy && <p className="muted" id="automation-mode-why" aria-live="polite">{automaticText(automaticWhy, language === 'PT' ? 'PT' : 'EN')}</p>}</div>
+                      {automaticWhy && <p className="muted" id="automation-mode-why" aria-live="polite">{automaticText(automaticWhy, language === 'PT' ? 'PT' : 'EN')}
+                        {swapEstimate && <AutomaticSwapEstimate key={JSON.stringify([owner, swapEstimate])} owner={owner} automation={swapEstimate}/>}</p>}</div>
                         {/* What spends without asking again needs this wallet's own signature in this browser, also where the FloFi account already holds it. */}
                         {!proven && proof && creating !== 'DAILY_WATCH' && <div className="automation-row-actions"><span className="muted">{t('To make it automatic, verify this wallet first.')}</span><WalletProof namespace={owner.namespace} proof={proof} automationOwner={owner.address} verifyLabel onDemand/></div>}
                         {handed && <p role="status">{t(handed === 'READY' ? 'Filled in from a link. Check it before you create it.' : 'Filled in from a link. Check it and choose what is missing.')}</p>}

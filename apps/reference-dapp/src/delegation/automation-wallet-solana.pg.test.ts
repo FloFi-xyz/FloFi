@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { certifiedForwardHistory, createPostgresWorkQueue, createWorker, forwardMigrationSqlUrl, loadMigrations, migrate, type Database, type Logger } from '@defi-workflow-engine/cloud-runtime';
-import { compileMessageV0, decompileMessageV0, fromBase64, parseMessageV0, parseTransaction, serializeMessageV0, serializeTransaction, toBase64, type SolanaInstruction } from '@defi-workflow-engine/reference-compiler';
+import { compileMessageV0, decompileMessageV0, fromBase64, parseMessageV0, parseTransaction, serializeMessageV0, serializeTransaction, toBase64, unsignedTransactionBytes, type SolanaInstruction } from '@defi-workflow-engine/reference-compiler';
 import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
 import { createAccountStore } from '../accounts/account-store.ts';
 import { evaluateRule } from '../automations/evaluator.ts';
@@ -20,9 +20,9 @@ import { fromB64url } from '../passkeys/webauthn.ts';
 import { typedId } from '../platform/ids.ts';
 import { readAnchor } from './anchor-idl.ts';
 import { policyOf, type AutomationWalletScope } from './automation-wallet.ts';
-import { accountOf, accountsOf, MAX_UNIT_PRICE, mostUnits, readRoute, SOL_MINT, SOLANA_CHAIN, solanaInstructions, TOKEN_ACCOUNT_RENT, transferSol, transferToken } from './automation-wallet-solana.ts';
+import { accountOf, accountsOf, MAX_UNIT_PRICE, mostUnits, readRoute, readRun, isSolanaCall, SOL_MINT, SOLANA_CHAIN, solanaInstructions, TOKEN_ACCOUNT_RENT, transferSol, transferToken } from './automation-wallet-solana.ts';
 import { solanaDouble, TABLE, USDC_MINT, USDT_MINT } from './automation-wallet-solana.test-harness.ts';
-import { privyDouble, solanaKey, type SolanaDoubleWallet } from './automation-wallet.test-harness.ts';
+import { instructionPolicyAllows, privyDouble, solanaKey, type SolanaDoubleWallet } from './automation-wallet.test-harness.ts';
 import type { DelegationConfig } from './config.ts';
 import { delegationHandlers, executorDeps } from './executor-runtime.ts';
 import type { ExecutorDeps } from './executor.ts';
@@ -47,7 +47,7 @@ async function setup(options: { readonly chains?: readonly string[]; readonly sw
   let clock = new Date('2026-11-02T08:00:00Z');
   const now = () => clock, db: Database = t.db, privy = privyDouble(() => Math.floor(clock.getTime() / 1000)), chain = solanaDouble(), lines: string[] = [], log = (event: string, fields: Readonly<Record<string, unknown>>) => { lines.push(JSON.stringify({ event, ...fields })); };
   const account = await createAccountStore(db, tenantId).signInPrivy({ privyUser: 'did:privy:person01', identities: [], method: 'google' });
-  const config: DelegationConfig = { enabled: true, tenantId, mode: 'PRODUCTION', harnessUrl: null, rpc: {}, passkeyOrigin: ORIGIN, mainnetChains: [], wallets: { open: true, chains: options.chains ?? [BASE, SOLANA_CHAIN], signerId: privy.signerId, swaps: options.swaps ?? true }, signer: { kind: 'none' }, executor: true, hosted: false };
+  const config: DelegationConfig = { enabled: true, tenantId, mode: 'MOCKED_HARNESS', harnessUrl: null, rpc: {}, passkeyOrigin: ORIGIN, mainnetChains: [], wallets: { open: true, chains: options.chains ?? [BASE, SOLANA_CHAIN], signerId: privy.signerId, swaps: options.swaps ?? true }, signer: { kind: 'none' }, executor: true, hosted: false };
   const hook: { rpc: null | ((method: string, params: readonly unknown[]) => Promise<unknown> | undefined) } = { rpc: null };
   const seams = { rpc: (id: string) => id === SOLANA_CHAIN ? (method: string, params: readonly unknown[]) => hook.rpc?.(method, params) ?? chain.rpc(method, params) : null, jupiter: chain.jupiter, walletAdmin: privyWalletAdmin(privy.app, privy.transport), walletSigner: privyWalletSigner(privy.app, () => privy.authorizationKey, privy.transport), now };
   const rt = delegationRuntime(config, { db, tenantId }, seams), automations = createPgAutomationStore(db, tenantId);
@@ -121,6 +121,24 @@ describe('payments', { timeout: 60_000 }, () => {
 });
 
 describe('swaps through Jupiter', { timeout: 60_000 }, () => {
+  it('previews the canonical deduction but cannot enroll or record a payment with an unbound fee', async () => {
+    const s = await setup(), src = s.source(buy({ amount: '100' }), least);
+    s.set('2026-12-01T10:00:00Z');
+    vi.stubEnv('FLOFI_PLATFORM_FEE_ACCOUNTING_FROM', '2026-11-30T00:00:00Z');
+    vi.stubEnv('FLOFI_PLATFORM_FEE_COLLECTION', 'on');
+    vi.stubEnv('FLOFI_PLATFORM_FEE_POLICY_APPROVAL', 'test-003');
+    vi.stubEnv('FLOFI_PLATFORM_FEE_TREASURY_EVM', '0x52908400098527886E0F7030069857D2E4169EE7');
+    vi.stubEnv('FLOFI_PLATFORM_FEE_TREASURY_SOLANA', '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU');
+    try {
+      const preview = await s.service.wallets.preview(s.owner, src);
+      expect(preview).toEqual({ ok: false, automation: null, problem: 'AUTOMATION_WALLET_SWAPS_OFF', estimate: { symbol: 'USDC', fee: '0.8', net: '99.2' } });
+      await expect(s.enroll(src)).rejects.toThrow('AUTOMATION_WALLET_SWAPS_OFF');
+      expect(s.privy.policies.size).toBe(0);
+      expect(s.privy.control.signatures).toBe(0);
+      expect((await t.db.query('SELECT 1 FROM platform_fee_ledger')).rows).toHaveLength(0);
+      expect((await s.service.wallets.preview(s.owner, s.source())).ok).toBe(true);
+    } finally { vi.unstubAllEnvs(); }
+  });
   it('buys SOL into the owner\'s own wallet at the price of the moment', async () => {
     const s = await setup(), src = s.source(buy(), least), seen = await s.service.wallets.preview(s.owner, src);
     expect(seen).toMatchObject({ ok: true, automation: { credited: true, recipient: s.owner.address, feeSymbol: 'SOL', bought: { symbol: 'SOL', now: '0.4', most: '0.398' } } });
@@ -180,11 +198,46 @@ describe('swaps through Jupiter', { timeout: 60_000 }, () => {
 });
 
 describe('what the permission allows, checked by the policy itself', { timeout: 60_000 }, () => {
+  it.each(['SOL', 'USDC'])('two individually permitted %s sends exceed the run. Only the extra whole-message check rejects them', async asset => {
+    const s = await setup(), a = await s.authorize(s.source(send({ asset }))), w = a.wallet.address;
+    const signer = privyWalletSigner(s.privy.app, () => s.privy.authorizationKey, s.privy.transport);
+    const scope = (await s.rt.store.grantById(a.grant.grantId))!.scope as AutomationWalletScope, call = scope.calls[0]!;
+    if (!isSolanaCall(call)) throw new Error('EXPECTED_SOLANA_CALL');
+    const good = solanaInstructions(call, w, { units: 60_000, price: 1n, missing: new Set() });
+    const message = (list: SolanaInstruction[]) => serializeMessageV0(compileMessageV0(w, list, USDT_MINT, {}));
+    const ask = (list: SolanaInstruction[]) => signer.signAutomationMessage({ address: w, walletId: a.wallet.id }, message(list), 'r'.repeat(24));
+    const policy = s.privy.policies.get(a.policyId), perInstruction = (list: SolanaInstruction[]) =>
+      instructionPolicyAllows(policy, toBase64(unsignedTransactionBytes(message(list))), s.now().getTime() / 1000);
+    expect(perInstruction(good)).toBe(true);
+    expect(readRun(call, w, good)).not.toBeNull();
+    for (const extra of [good.at(-1)!, good[0]!]) {
+      const bad = [...good, extra];
+      expect(perInstruction(bad)).toBe(true);
+      expect(readRun(call, w, bad)).toBeNull();
+      await expect(ask(bad)).rejects.toThrow('AUTOMATION_WALLET_SIGNATURE_REFUSED');
+    }
+    const diverted = [...good, transferSol(w, s.owner.address, 1n)];
+    expect(perInstruction(diverted)).toBe(false);
+    await expect(ask(diverted)).rejects.toThrow('AUTOMATION_WALLET_SIGNATURE_REFUSED');
+    expect(s.privy.control.signatures).toBe(0);
+    expect(s.chain.state.sends).toBe(0);
+    await expect(ask(good)).resolves.toHaveProperty('hash');
+  });
   it('signs a run of this grant and refuses every other instruction, account, amount and authority', async () => {
     const s = await setup(), a = await s.authorize(s.source(buy(), least)), w = a.wallet.address, wallet = { walletId: a.wallet.id, address: w }, signer = privyWalletSigner(s.privy.app, () => s.privy.authorizationKey, s.privy.transport), blockhash = USDT_MINT, thief = solanaKey().address, tables = { [TABLE]: [USDC_MINT] }, budget = (code: number, value: bigint, size: number): SolanaInstruction => ({ programId: 'ComputeBudget111111111111111111111111111111', accounts: [], data: Uint8Array.from([code, ...Array.from({ length: size }, (_, i) => Number(value >> BigInt(8 * i) & 255n))]) });
     const scope = (await s.rt.store.grantById(a.grant.grantId))!.scope as AutomationWalletScope, call = scope.calls[0] as Extract<AutomationWalletScope['calls'][number], { kind: 'JUPITER_SWAP' }>, route = (query: Record<string, string>) => s.chain.jupiter(query).then(b => { const ix = (b as { swapInstruction: { programId: string; data: string; accounts: SolanaInstruction['accounts'] } }).swapInstruction; return { ...ix, data: fromBase64(ix.data) }; });
     const query = { inputMint: USDC_MINT, outputMint: SOL_MINT, amount: '25000000', taker: w, slippageBps: '50', nativeDestinationAccount: s.owner.address }, swap = await route(query), good = solanaInstructions(call, w, { units: 100_000, price: 1n, missing: new Set([accountOf(w, SOL_MINT)]), swap });
     const ask = (list: readonly SolanaInstruction[], from = tables, payer = w) => signer.signAutomationMessage(wallet, serializeMessageV0(compileMessageV0(payer, list, blockhash, from)), 'a'.repeat(24)), plus = (ix: SolanaInstruction) => [...good, ix], token = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', src = accountOf(w, USDC_MINT), m = (pubkey: string, isSigner = false, isWritable = true) => ({ pubkey, isSigner, isWritable });
+    const double = plus(swap), wire = toBase64(unsignedTransactionBytes(serializeMessageV0(compileMessageV0(w, double, blockhash, tables))));
+    expect(instructionPolicyAllows(s.privy.policies.get(a.policyId), wire, s.now().getTime() / 1000)).toBe(true);
+    expect(readRun(call, w, double)).toBeNull();
+    await expect(ask(double)).rejects.toThrow('AUTOMATION_WALLET_SIGNATURE_REFUSED');
+    const wrongMint = good.map(ix => ix === swap ? { ...swap, accounts: swap.accounts.map((account, i) => i === 3 ? m(USDT_MINT, false, false) : account) } : ix);
+    expect(instructionPolicyAllows(s.privy.policies.get(a.policyId), toBase64(unsignedTransactionBytes(serializeMessageV0(compileMessageV0(w, wrongMint, blockhash, tables)))), s.now().getTime() / 1000)).toBe(true);
+    expect(readRun(call, w, wrongMint)).toBeNull();
+    await expect(ask(wrongMint)).rejects.toThrow('AUTOMATION_WALLET_SIGNATURE_REFUSED');
+    expect(s.privy.control.signatures).toBe(0);
+    expect(s.chain.state.sends).toBe(0);
     await expect(ask(good)).resolves.toMatchObject({ hash: expect.stringMatching(/^[1-9A-HJ-NP-Za-km-z]{64,90}$/) });
     const cheap = await (async () => { const before = s.chain.state.price[USDC_MINT]!; s.chain.state.price[USDC_MINT] = 11_000_000n; const ix = await route(query); s.chain.state.price[USDC_MINT] = before; return ix; })();
     const bytes = (at: number, value: number) => { const data = Uint8Array.from(swap.data); data[at] = value; return { ...swap, data }; };
@@ -194,7 +247,11 @@ describe('what the permission allows, checked by the policy itself', { timeout: 
       'a fee bid over the ceiling, alone': [budget(3, MAX_UNIT_PRICE + 1n, 8)], 'more units than a run takes, alone': [budget(2, BigInt(mostUnits(call)) + 1n, 4)], 'any other budget instruction': [budget(1, 262_144n, 4)],
       'another source': [{ ...swap, accounts: swap.accounts.map((x, i) => i === 1 ? m(accountOf(w, USDT_MINT)) : x) }], 'another program with the same bytes': [{ ...swap, programId: thief }], 'a token transfer': plus(transferToken(src, USDC_MINT, accountOf(thief, USDC_MINT), w, 1n, 6)), 'a SOL transfer': plus(transferSol(w, thief, 1n)), approve: plus({ programId: token, accounts: [m(src), m(thief), m(w, true)], data: Uint8Array.from([4, 1, 0, 0, 0, 0, 0, 0, 0]) }),
       'a change of authority': plus({ programId: token, accounts: [m(src), m(w, true)], data: Uint8Array.from([6, 2, 1, ...Buffer.alloc(32, 7)]) }), 'closing to another': plus({ programId: token, accounts: [m(src), m(thief), m(w, true)], data: Uint8Array.of(9) }), 'an account of somebody else': plus({ programId: 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL', accounts: [m(w, true), m(accountOf(thief, USDC_MINT)), m(thief), m(USDC_MINT), m('11111111111111111111111111111111'), m(token)], data: Uint8Array.of(1) }),
-      'a durable nonce': plus({ programId: '11111111111111111111111111111111', accounts: [m(thief), m(thief), m(w, true)], data: Uint8Array.from([4, 0, 0, 0]) }), 'an unknown program': plus({ programId: thief, accounts: [m(w, true)], data: Uint8Array.of(0) }) })) await expect(ask(list), why).rejects.toThrow('AUTOMATION_WALLET_SIGNATURE_REFUSED');
+      'a durable nonce': plus({ programId: '11111111111111111111111111111111', accounts: [m(thief), m(thief), m(w, true)], data: Uint8Array.from([4, 0, 0, 0]) }), 'an unknown program': plus({ programId: thief, accounts: [m(w, true)], data: Uint8Array.of(0) }) })) {
+      const encoded = toBase64(unsignedTransactionBytes(serializeMessageV0(compileMessageV0(w, list, blockhash, tables))));
+      expect(instructionPolicyAllows(s.privy.policies.get(a.policyId), encoded, s.now().getTime() / 1000), why).toBe(false);
+      await expect(ask(list), why).rejects.toThrow('AUTOMATION_WALLET_SIGNATURE_REFUSED');
+    }
     // An address the policy has to read, left to a lookup table: Privy cannot see it and refuses. FloFi keeps it in the transaction.
     await expect(ask(good, { [TABLE]: [SOL_MINT] })).rejects.toThrow('AUTOMATION_WALLET_SIGNATURE_REFUSED'); await expect(ask(good, { [TABLE]: [s.owner.address] })).rejects.toThrow('AUTOMATION_WALLET_SIGNATURE_REFUSED');
     const { PrivyClient } = await import('@privy-io/node'), client = new PrivyClient({ appId: s.privy.app.appId, appSecret: s.privy.app.appSecret, apiUrl: s.privy.app.apiUrl, fetch: s.privy.transport, maxRetries: 0 }), context = { authorization_context: { authorization_private_keys: [s.privy.authorizationKey] } };

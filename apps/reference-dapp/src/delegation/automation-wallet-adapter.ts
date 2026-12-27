@@ -54,9 +54,11 @@ export function automationWalletAdapter(admin: AutomationWalletAdmin, signerId: 
   const plain = async (grant: Pick<GrantRecord, 'walletAddress' | 'chain'>, t: ChainTransport) => isSolana(grant.chain) ? await plainSolana(grant.walletAddress, t) : ['0x', '0x0'].includes(String(await t.rpc('eth_getCode', [grant.walletAddress, 'latest'])).toLowerCase());
   return {
     mechanism: AUTOMATION_WALLET,
-    async prepareEnrollment(input) {
+    async prepareEnrollment(input, transport) {
       const scope = input.scope;
       if (scope.mechanism !== AUTOMATION_WALLET || scope.chain !== input.chain || !input.owner) return fail('CREDENTIAL_SCOPE_INVALID');
+      // Never a live policy on Solana: the policy holds each instruction and nothing holds their sum.
+      if (transport.provenance !== 'MOCKED' && isSolana(scope.chain)) return fail('AUTOMATION_WALLET_EVM_ONLY');
       // The wallet has to be one Privy generated for the person signed in here, after their first: never somebody else's, their FloFi Wallet, or one whose key they imported.
       const person = await admin.person(input.accessToken);
       if (!person.automationWallets.includes(input.walletAddress)) return fail('AUTOMATION_WALLET_NOT_FOUND');
@@ -87,7 +89,19 @@ export function automationWalletAdapter(admin: AutomationWalletAdmin, signerId: 
         return current.state === 'ACTIVE' ? { state: 'ACTIVE', verification: { reason: 'VERIFIED', at, provenance: t.provenance } } : { state: current.state, verification: { reason: current.reason, at } };
       } catch { return { state: 'UNCERTAIN', verification: { reason: 'CHAIN_READ_FAILED', at } }; }
     },
-    async prepareRevocation(grant) { return { kind: 'REMOVE_AUTOMATION_SIGNER', wallet: grant.walletAddress, signerId: enrollmentOf(grant).enrollment.signerId }; },
+    async prepareRevocation(grant) {
+      const { enrollment: e } = enrollmentOf(grant);
+      if (grant.state === 'PENDING_SIGNATURE' || grant.state === 'FAILED') {
+        // removeSigners removes all signers. Only offer it for this exact enrollment.
+        const wallet = await admin.wallet(grant.walletAddress, grant.chain);
+        if (!wallet || wallet.walletId !== e.walletId) return fail('AUTOMATION_WALLET_NOT_FOUND');
+        if (!wallet.signers.length) return { kind: 'AUTOMATION_SIGNER_ABSENT' };
+        const [signer] = wallet.signers;
+        if (wallet.signers.length !== 1 || signer?.signerId !== e.signerId || signer.policyIds.length !== 1 || signer.policyIds[0] !== e.policyId)
+          return fail('AUTOMATION_WALLET_IN_USE');
+      }
+      return { kind: 'REMOVE_AUTOMATION_SIGNER', wallet: grant.walletAddress, signerId: e.signerId };
+    },
     async verifyRevocation(grant): Promise<AuthorityState> {
       try {
         const { enrollment: e } = enrollmentOf(grant), wallet = await admin.wallet(grant.walletAddress, grant.chain);

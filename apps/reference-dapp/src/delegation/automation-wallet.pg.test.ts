@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { certifiedForwardHistory, createPostgresWorkQueue, createWorker, forwardMigrationSqlUrl, loadMigrations, migrate, type Database, type Logger } from '@defi-workflow-engine/cloud-runtime';
 import { AAVE_V3_LENDING_PROFILES, AAVE_V3_POOL_UPGRADES } from '@defi-workflow-engine/action-registry';
-import { erc7710 } from '@defi-workflow-engine/reference-compiler';
+import { encodeSwapWithPlatformFee, erc7710 } from '@defi-workflow-engine/reference-compiler';
 import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
 import { automationLogger } from '../automations/log.ts';
 import { evaluateRule } from '../automations/evaluator.ts';
@@ -19,9 +19,12 @@ import type { PriceSource } from '../automations/price-source.ts';
 import { fromB64url } from '../passkeys/webauthn.ts';
 import { createTestAuthenticator } from '../passkeys/passkey.test-harness.ts';
 import { typedId } from '../platform/ids.ts';
+import { platformFeeAmounts, PLATFORM_FEE_TREATMENT } from '../platform-fee/policy.ts';
+import { automaticFeeOf } from '../platform-fee/integrated-leg.ts';
+import { loadFeeTotals } from '../platform-fee/ledger';
 import { grantDigest, policyHash, policyOf } from './automation-wallet.ts';
 import { postingGas } from './automation-wallet-driver.ts';
-import { FLAT, FLAT_SIGNATURE, poolOf, SWAP_VENUES } from './automation-wallet-swap.ts';
+import { encodeSwap, feeWords, FLAT, FLAT_SIGNATURE, poolOf, SWAP_VENUES, type SwapCall } from './automation-wallet-swap.ts';
 import { privyDouble, signAs, signDigestAs, type DoubleWallet } from './automation-wallet.test-harness.ts';
 import { evmWallet } from './delegation.test-harness.ts';
 import { createEvmDouble } from './harness/evm-double.ts';
@@ -505,6 +508,32 @@ const PRICE = 400_000_000_000_000n;
 const buy = (patch: Record<string, unknown> = {}) => ({ kind: 'ROUTE', asset: 'WETH', side: 'BUY', network: 'base', amount: '25', slippageBps: 100, ...patch });
 describe('swaps', { timeout: 60_000 }, () => {
   const least = { minimumReceived: '0.009' };
+  it('rechecks the switch for a pending enrollment and an outstanding passkey challenge', async () => {
+    const s = await setup({ swaps: true }), source = s.source(buy(), least), a = await s.enroll(source);
+    const c = await s.service.wallets.create(s.owner, { source, grantId: a.grant.grantId }), review = await s.service.authorizationReview(s.owner, c.authorizationId);
+    const wallet = await s.privy.createWallet(), pending = await s.service.wallets.prepare(s.owner, { accessToken: s.privy.accessToken(), source, walletAddress: wallet.address, passkeyId: s.passkeyId });
+    const e = pending.enrollment as { digest: string; policyId: string };
+    s.privy.addSigner(wallet.address, e.policyId);
+    Object.assign(s.config.wallets!, { swaps: false });
+    await expect(s.service.wallets.complete(s.owner, pending.grantId, { signature: await signDigestAs(wallet.key, e.digest) })).rejects.toThrow('AUTOMATION_WALLET_SWAPS_OFF');
+    await expect(s.service.authorizationSign(s.owner, c.authorizationId, review.revision, s.passkey.assert(fromB64url(review.challenge), ORIGIN, 'localhost'))).rejects.toThrow('AUTOMATION_WALLET_SWAPS_OFF');
+    expect((await s.rt.store.authorization(s.owner, c.authorizationId))?.state).toBe('PENDING_SIGNATURE');
+    s.privy.removeSigners(wallet.address);
+    s.privy.addSigner(wallet.address, 'other-policy');
+    await expect(s.service.credentialRevoke(s.owner, pending.grantId)).rejects.toThrow('AUTOMATION_WALLET_IN_USE');
+    s.privy.removeSigners(wallet.address);
+    for (const state of ['PENDING_SIGNATURE', 'FAILED']) {
+      // A late attachment by another tab must still be removable after cancellation.
+      s.privy.addSigner(wallet.address, e.policyId);
+      expect(await s.service.credentialRevoke(s.owner, pending.grantId)).toMatchObject({ state, revocation: { kind: 'REMOVE_AUTOMATION_SIGNER' } });
+      await expect(s.service.credentialRevocationComplete(s.owner, pending.grantId, {})).rejects.toThrow('AUTOMATION_SIGNER_NOT_REMOVED');
+      s.privy.removeSigners(wallet.address);
+      expect(await s.service.credentialRevocationComplete(s.owner, pending.grantId, {})).toMatchObject({ state: 'FAILED', interrupted: true, absent: true });
+    }
+    s.fund(wallet.address);
+    expect(await s.service.wallets.returnPrepare(s.owner, pending.grantId, 'TOKEN')).toMatchObject({ recipient: s.owner.address });
+    expect(s.privy.control.signatures).toBe(0);
+  });
   it('the policy reads the router\'s own bytes: its named function has the router\'s selector and the same layout', () => {
     expect(D.selectorOf(FLAT_SIGNATURE)).toBe(D.EXACT_INPUT_SINGLE_METHOD); expect(D.selectorOf('exactInputSingle((address,address,uint24,address,uint256,uint256,uint160))')).toBe(D.EXACT_INPUT_SINGLE_METHOD);
     const data = D.workflowCallData({ kind: 'UNISWAP_V3_EXACT_INPUT_SINGLE', router: SWAP_VENUES[BASE]!.router, tokenIn: USDC.asset, tokenOut: WETH.asset, fee: 500, amountIn: 7n, amountOutMinimum: 9n }, PAYEE).data;
@@ -516,6 +545,10 @@ describe('swaps', { timeout: 60_000 }, () => {
     const a = await s.authorize(src), signed = s.main.signatures; s.fund(a.wallet.address);
     await s.trigger(a.ruleId); await s.drain('w', 2);
     expect((await s.history())[0]).toMatchObject({ state: 'SETTLED', steps: [{ state: 'RECONCILED', spent: [{ symbol: 'USDC', amount: '25' }], received: [{ symbol: 'WETH', amount: '0.01' }] }] });
+    const [step] = await s.rt.store.steps((await s.history())[0]!.executionId);
+    // Where FloFi collects no fee, the swap is the whole amount and nothing says one was taken.
+    expect(automaticFeeOf(step!.reconciliation)).toBeNull(); expect(seen.automation!.manifest.platformFee).toBeUndefined(); expect((await s.history())[0]!.steps[0]!.platformFee).toBeUndefined();
+    expect((await t.db.query('SELECT 1 FROM platform_fee_ledger')).rows).toHaveLength(0);
     expect(s.evm.control.balance('WETH', s.owner.address)).toBe(10n ** 16n); expect(s.evm.control.balance('WETH', a.wallet.address)).toBe(0n); expect(s.evm.control.balance('USDC', a.wallet.address)).toBe(usdc(75));
     // The next one is quoted again: another price, another minimum, the same permission.
     s.evm.control.setPrice(PRICE * 11n / 10n); await s.trigger(a.ruleId); await s.drain('w', 2);
@@ -546,6 +579,14 @@ describe('swaps', { timeout: 60_000 }, () => {
     const call = (patch: Partial<{ tokenIn: string; tokenOut: string; amountIn: bigint; amountOutMinimum: bigint }> = {}, to = s.owner.address) => D.workflowCallData({ kind: 'UNISWAP_V3_EXACT_INPUT_SINGLE', router, tokenIn: USDC.asset, tokenOut: WETH.asset, fee: 500, amountIn: usdc(25), amountOutMinimum: 9n * 10n ** 15n, ...patch }, to).data;
     const tx = (patch: Partial<erc7710.Eip1559> = {}): erc7710.Eip1559 => ({ chainId: 8453n, nonce: 0n, maxPriorityFeePerGas: 1n, maxFeePerGas: 10n, gasLimit: 200_000n, to: router, value: 0n, data: call(), ...patch }), other = AAVE_V3_LENDING_PROFILES.find(p => p.chain === BASE && ![USDC.asset, WETH.asset].includes(p.asset))!.asset;
     await expect(signer.signAutomationTransaction(wallet, tx(), 'a'.repeat(24))).resolves.toMatchObject({ raw: expect.stringMatching(/^0x02/) });
+    const { net, fee, debit } = platformFeeAmounts(usdc(25), PLATFORM_FEE_TREATMENT.swap!);
+    expect(net + fee).toBe(debit);
+    const withFee = encodeSwapWithPlatformFee({ tokenIn: USDC.asset, tokenOut: WETH.asset, fee: 500, recipient: s.owner.address, amountIn: net,
+      amountOutMinimum: 9n * 10n ** 15n, sqrtPriceLimitX96: 0n, deadline: BigInt(s.now().getTime() / 1000 + 300), platformFee: { amount: fee, treasury: PAYEE } });
+    const feeOnly = D.ERC20_TRANSFER_METHOD + PAYEE.slice(2).padStart(64, '0') + fee.toString(16).padStart(64, '0');
+    for (const attempt of [tx({ data: '0x' + Buffer.from(withFee).toString('hex') }), tx({ to: USDC.asset, data: feeOnly })])
+      await expect(signer.signAutomationTransaction(wallet, attempt, 'f'.repeat(24))).rejects.toThrow('AUTOMATION_WALLET_SIGNATURE_REFUSED');
+    expect(s.privy.control.signatures).toBe(1);
     for (const [why, patch] of Object.entries({ recipient: { data: call({}, PAYEE) }, 'the wallet itself': { data: call({}, a.wallet.address) }, bought: { data: call({ tokenOut: other }) }, sold: { data: call({ tokenIn: other }) }, amount: { data: call({ amountIn: usdc(25) + 1n }) }, 'a price to stop at': { data: call().slice(0, -1) + '1' }, minimum: { data: call({ amountOutMinimum: 9n * 10n ** 15n - 1n }) },
       network: { chainId: 1n }, value: { value: 1n }, router: { to: USDC.pool }, multicall: { data: D.selectorOf('multicall(uint256,bytes[])') + call().slice(10) }, other: { data: D.selectorOf('exactInput((bytes,address,uint256,uint256))') + call().slice(10) }, transfer: { to: USDC.asset, data: D.ERC20_TRANSFER_METHOD + PAYEE.slice(2).padStart(64, '0') + '1'.padStart(64, '0') },
       'approval of another': { to: USDC.asset, data: D.APPROVE_METHOD + PAYEE.slice(2).padStart(64, '0') + '1'.padStart(64, '0') } } as Record<string, Partial<erc7710.Eip1559>>))
@@ -615,10 +656,135 @@ describe('swaps', { timeout: 60_000 }, () => {
     const rule = (await s.automations.ruleById(a.ruleId))!; await s.automations.setState(s.owner, a.ruleId, rule.version, 'PAUSED', s.now()); await s.drain('w', 2);
     expect((await s.history())[0]).toMatchObject({ state: 'BLOCKED', code: 'AUTOMATION_PAUSED' }); expect(s.privy.control.signatures).toBe(0);
   });
+  describe('with the FloFi fee', () => {
+    const TREASURY = '0x52908400098527886E0F7030069857D2E4169EE7', treasury = TREASURY.toLowerCase(), another = '0x8617E340B3D01FA5F11F306F4090FD50E238070D';
+    const collecting = (patch: Record<string, string> = {}) => { for (const [name, value] of Object.entries({ ACCOUNTING_FROM: '2026-11-30T00:00:00Z', COLLECTION: 'on', POLICY_APPROVAL: 'test-003', TREASURY_EVM: TREASURY, TREASURY_SOLANA: '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU', ...patch })) vi.stubEnv(`FLOFI_PLATFORM_FEE_${name}`, value); };
+    const revenue = (environment = 'MAINNET') => loadFeeTotals(t.db, tenantId, { from: new Date('2026-01-01T00:00:00Z'), to: new Date('2100-01-01T00:00:00Z') }, environment);
+    async function started(action: unknown = buy({ amount: '100' }), terms: Record<string, unknown> = { minimumReceived: '0.03', budget: { amount: '250', period: 'MONTH' } }) {
+      const s = await setup({ swaps: true }); s.set('2026-12-01T10:00:00Z'); collecting();
+      return { s, src: s.source(action, terms), got: () => s.evm.control.balance('USDC', treasury) };
+    }
+    afterEach(() => { vi.unstubAllEnvs(); });
+
+    it('takes 0.80% out of the amount in the swap\'s own transaction, once per run, and counts it once', async () => {
+      const { s, src, got } = await started(), seen = await s.service.wallets.preview(s.owner, src);
+      // 100 USDC: 0.8 to FloFi and 99.2 swapped. The price of a run is of what is really swapped.
+      expect(seen).toMatchObject({ ok: true, automation: { amount: '100', bought: { now: '0.03968' }, manifest: { platformFee: { symbol: 'USDC', amount: '0.8', net: '99.2' }, enforcement: { 'FloFi fee and where it goes': ['WALLET_PROVIDER_POLICY:EVM_PRIVY_AUTOMATION_WALLET_V1'] } } } });
+      const a = await s.authorize(src); s.fund(a.wallet.address, usdc(300));
+      expect(a.review.manifest.platformFee).toEqual({ symbol: 'USDC', amount: '0.8', net: '99.2' });
+      await s.trigger(a.ruleId); await s.drain('w', 3);
+      expect((await s.history())[0]).toMatchObject({ state: 'SETTLED', steps: [{ spent: [{ symbol: 'USDC', amount: '100' }], received: [{ symbol: 'WETH', amount: '0.03968' }], platformFee: { symbol: 'USDC', amount: '0.8', net: '99.2' } }] });
+      expect(got()).toBe(800_000n); expect(s.evm.control.balance('USDC', a.wallet.address)).toBe(usdc(200)); expect(s.evm.control.balance('USDC', SWAP_VENUES[BASE]!.router)).toBe(0n); expect(s.evm.control.balance('WETH', s.owner.address)).toBe(3968n * 10n ** 13n);
+      expect(s.privy.control.signatures).toBe(2);
+      const [step] = await s.rt.store.steps((await s.history())[0]!.executionId), fee = automaticFeeOf(step!.reconciliation)!;
+      expect(fee).toMatchObject({ chain: BASE, address: USDC.asset, decimals: 6, amount: '800000', treasury, policyId: 'flofi-platform-fee/v3-80bps-integrated' });
+      expect((step!.submission!.hashes as string[]).at(-1)).toBe(fee.transactionHash);
+      // Reading the same receipt again, or a second delivery of the same occurrence, takes and counts nothing more.
+      await t.db.query(`UPDATE work_items SET state = 'READY', completed_at = NULL, available_at = now() WHERE kind = 'delegation.execute'`); await s.drain('w', 3);
+      expect(got()).toBe(800_000n); expect((await s.history())).toHaveLength(1);
+      const line = { chainId: BASE, address: USDC.asset, decimals: 6, fee: '800000' };
+      expect(await revenue()).toMatchObject({ byState: { COLLECTED: 1 }, byOrigin: { automation: 1 }, collectedByAsset: [line], collectedByOriginAsset: [{ ...line, origin: 'automation' }], dueByAsset: [] });
+      for (const other of ['MOCKED', 'PUBLIC_TESTNET']) expect((await revenue(other)).collectedByAsset).toEqual([]);
+      // The next run is another swap and another fee. The budget counts what leaves the wallet, the fee in it, so a third does not fit.
+      await s.trigger(a.ruleId); await s.drain('w', 3); await s.trigger(a.ruleId); await s.drain('w', 3);
+      expect((await s.history())[0]).toMatchObject({ state: 'BLOCKED', code: 'LIMIT_PERIOD_AMOUNT' }); expect(got()).toBe(1_600_000n);
+      expect((await s.executions(a.authorizationId)).budget[0]!.periods).toEqual([{ period: 'MONTH', limit: '250', spent: '200', reserved: '0', remaining: '50' }]);
+      expect(await revenue()).toMatchObject({ byState: { COLLECTED: 2 }, collectedByAsset: [{ fee: '1600000' }] });
+    });
+    it('takes it in ETH from a swap of ETH, which needs no approval', async () => {
+      const { s, src } = await started(buy({ asset: 'ETH', side: 'SELL', amount: '0.01' }), { minimumReceived: '20', budget: { amount: '1', period: 'MONTH' } }), a = await s.authorize(src), before = s.evm.control.native(treasury);
+      s.fund(a.wallet.address, 0n); await s.trigger(a.ruleId); await s.drain('w', 3);
+      expect((await s.history())[0]).toMatchObject({ state: 'SETTLED', steps: [{ spent: [{ symbol: 'ETH', amount: '0.01' }], received: [{ symbol: 'USDC', amount: '24.8' }], platformFee: { symbol: 'ETH', amount: '0.00008' } }] });
+      expect(s.evm.control.native(treasury) - before).toBe(8n * 10n ** 13n); expect(s.privy.control.signatures).toBe(1); expect(await revenue()).toMatchObject({ collectedByAsset: [{ fee: '80000000000000', decimals: 18 }] });
+    });
+    it('the policy holds every word of the call: nothing in it can be changed, added, taken out or paid to another', async () => {
+      for (const native of [false, true]) {
+        const { s, src } = native ? await started(buy({ asset: 'ETH', side: 'SELL', amount: '0.01' }), { minimumReceived: '20', budget: { amount: '1', period: 'MONTH' } }) : await started(), a = await s.authorize(src);
+        const wallet = { walletId: a.wallet.id, address: a.wallet.address }, signer = privyWalletSigner(s.privy.app, () => s.privy.authorizationKey, s.privy.transport), router = SWAP_VENUES[BASE]!.router;
+        const [grant] = await s.rt.store.grants(s.owner), call = (grant!.scope as unknown as { calls: SwapCall[] }).calls.at(-1)! as SwapCall & { fee: NonNullable<SwapCall['fee']> }, least = BigInt(call.minimum), last = BigInt(Date.parse('2026-12-31T00:00:00Z') / 1000);
+        const good = encodeSwap(call, 500, least, last), tx = (patch: Partial<erc7710.Eip1559> = {}): erc7710.Eip1559 => ({ chainId: 8453n, nonce: 0n, maxPriorityFeePerGas: 1n, maxFeePerGas: 10n, gasLimit: 400_000n, to: good.to, value: good.value, data: good.data, ...patch });
+        const signs = (patch: Partial<erc7710.Eip1559> = {}) => signer.signAutomationTransaction(wallet, tx(patch), 'a'.repeat(24)).then(() => true, (e: Error) => { expect(e.message).toBe('AUTOMATION_WALLET_SIGNATURE_REFUSED'); return false; });
+        expect(await signs()).toBe(true);
+        const words = good.data.slice(10).match(/.{64}/g)!, kinds = feeWords(call, { pool: 500, minimum: least, deadline: last }), put = (i: number, v: bigint) => ({ data: good.data.slice(0, 10) + words.map((w, k) => k === i ? v.toString(16).padStart(64, '0') : w).join('') });
+        expect(words).toHaveLength(native ? 22 : 24);
+        for (const [i, kind] of kinds.entries()) {
+          const value = BigInt('0x' + words[i]!), up = await signs(put(i, value + 1n)), down = value > 0n && await signs(put(i, value - 1n));
+          expect([up, down], `${kind.name} ${i}`).toEqual(kind.is === 'pool' ? [true, true] : kind.is === 'minimum' ? [true, false] : kind.is === 'deadline' ? [false, true] : [false, false]);
+        }
+        const net = BigInt(call.amount) - BigInt(call.fee.amount), manual = (to: string, amount: bigint) => '0x' + Buffer.from(encodeSwapWithPlatformFee({ tokenIn: call.tokenIn, tokenOut: call.tokenOut, fee: 500, recipient: call.recipient, amountIn: net, amountOutMinimum: least, sqrtPriceLimitX96: 0n, deadline: last, platformFee: { amount, treasury: to }, ...native ? { native: 'INPUT' as const, weth: call.tokenIn } : {} })).toString('hex');
+        const signatures = s.privy.control.signatures;
+        for (const [why, patch] of Object.entries({ 'the same calls laid out as anyone would': { data: manual(treasury, BigInt(call.fee.amount)) }, 'another treasury': { data: encodeSwap({ ...call, fee: { ...call.fee, treasury: PAYEE } }, 500, least, last).data }, 'the swap with no fee': { data: D.workflowCallData({ kind: 'UNISWAP_V3_EXACT_INPUT_SINGLE', router, tokenIn: call.tokenIn, tokenOut: call.tokenOut, fee: 500, amountIn: BigInt(call.amount), amountOutMinimum: least }, call.recipient).data },
+          'a fee alone': { to: USDC.asset, value: 0n, data: D.ERC20_TRANSFER_METHOD + treasury.slice(2).padStart(64, '0') + '1'.padStart(64, '0') }, 'ETH to the treasury': { to: treasury, data: '0x' }, 'an empty list': { data: '0x5ae401dc' + [last, 64n, 0n].map(v => v.toString(16).padStart(64, '0')).join('') }, value: { value: good.value + 1n }, network: { chainId: 1n }, cut: { data: good.data.slice(0, -64) } } as Record<string, Partial<erc7710.Eip1559>>))
+          expect(await signs(patch), why).toBe(false);
+        expect(s.privy.control.signatures).toBe(signatures);
+      }
+    });
+    it('a swap that fails on the network pays no fee, and none is counted', async () => {
+      const { s, src, got } = await started(), a = await s.authorize(src); s.fund(a.wallet.address); let sends = 0;
+      s.hook.rpc = method => { if (method === 'eth_sendRawTransaction' && ++sends === 2) s.evm.control.setPrice(PRICE / 2n); return undefined; };
+      await s.trigger(a.ruleId); await s.drain('w', 4);
+      expect((await s.history())[0]).toMatchObject({ code: 'SUBMISSION_REVERTED', steps: [{ state: 'REVERTED', spent: [], received: [] }] });
+      expect(got()).toBe(0n); expect(s.evm.control.balance('USDC', a.wallet.address)).toBe(usdc(100)); expect((await revenue()).collectedByAsset).toEqual([]);
+    });
+    it('a receipt that does not show the exact fee at the treasury is not settled and not counted, until it does', async () => {
+      const { s, src } = await started(), a = await s.authorize(src); s.fund(a.wallet.address);
+      s.hook.rpc = (method, params) => method === 'eth_getTransactionReceipt' ? s.evm.rpc(method, params).then(r => r && { ...r as { logs: { topics: string[] }[] }, logs: (r as { logs: { topics: string[] }[] }).logs.filter(l => !l.topics[2]?.endsWith(treasury.slice(2))) }) : undefined;
+      await s.trigger(a.ruleId); await s.drain('w', 3); expect((await s.history())[0]).toMatchObject({ state: 'UNCERTAIN', steps: [{ code: 'RECONCILIATION_MISMATCH' }] }); expect((await revenue()).collectedByAsset).toEqual([]);
+      s.hook.rpc = null; await s.drain('w', 2); expect((await s.history())[0]!.state).toBe('SETTLED'); expect((await revenue()).collectedByAsset).toMatchObject([{ fee: '800000' }]); expect(s.privy.control.signatures).toBe(2);
+    });
+    it('runs only while the fee is the one accepted: the kill switch or another treasury stops it before a signature, and again before it is sent', async () => {
+      const { s, src, got } = await started(), a = await s.authorize(src); s.fund(a.wallet.address, usdc(300));
+      for (const patch of [{ COLLECTION: 'off' }, { TREASURY_EVM: another }, { POLICY_APPROVAL: '' }]) {
+        collecting(patch); await s.trigger(a.ruleId); await s.drain('w', 2); expect((await s.history())[0], JSON.stringify(patch)).toMatchObject({ state: 'BLOCKED', code: 'PLATFORM_FEE_CHANGED' }); collecting();
+      }
+      expect(s.privy.control.signatures).toBe(0);
+      s.privy.control.beforeSign = async () => { collecting({ COLLECTION: 'off' }); };
+      await s.trigger(a.ruleId); await s.drain('w', 3); s.privy.control.beforeSign = null;
+      // The approval was signed and the swap was not: neither leaves.
+      expect((await s.history())[0]).toMatchObject({ state: 'BLOCKED', code: 'SUBMISSION_WITHHELD' }); expect(s.privy.control.signatures).toBe(1);
+      expect(got()).toBe(0n); expect(s.evm.control.balance('USDC', a.wallet.address)).toBe(usdc(300)); expect((await revenue()).collectedByAsset).toEqual([]);
+    });
+    it('a swap already signed is not sent once the collection is off, and one already sent is settled and counted for what it was', async () => {
+      const eth = [buy({ asset: 'ETH', side: 'SELL', amount: '0.01' }), { minimumReceived: '20', budget: { amount: '1', period: 'MONTH' } }] as const;
+      for (const sent of [false, true]) {
+        const { s, src } = await started(...eth), a = await s.authorize(src), before = s.evm.control.native(treasury); s.fund(a.wallet.address, 0n); let sends = 0;
+        // One signature: the only call of a swap of ETH. The switch goes off with its bytes stored, or right after they left.
+        if (!sent) s.privy.control.beforeSign = async () => { collecting({ COLLECTION: 'off' }); };
+        s.hook.rpc = method => { if (method === 'eth_sendRawTransaction' && ++sends && sent) collecting({ COLLECTION: 'off' }); return undefined; };
+        await s.trigger(a.ruleId); await s.drain('w', 3); s.privy.control.beforeSign = null;
+        expect(s.privy.control.signatures).toBe(1); expect(sends).toBe(sent ? 1 : 0); expect(s.evm.control.native(treasury) - before).toBe(sent ? 8n * 10n ** 13n : 0n);
+        expect((await s.history())[0]).toMatchObject(sent ? { state: 'SETTLED', steps: [{ platformFee: { symbol: 'ETH', amount: '0.00008' } }] } : { state: 'UNCERTAIN', steps: [{ code: 'SUBMISSION_WITHHELD' }] });
+      }
+    });
+    it('nothing is set up, signed or created with a fee that is not the one of now, and a permission given without a fee is never charged', async () => {
+      const { s, src, got } = await started(), wallet = await s.privy.createWallet(), pending = await s.service.wallets.prepare(s.owner, { accessToken: s.privy.accessToken(), source: src, walletAddress: wallet.address, passkeyId: s.passkeyId }), e = pending.enrollment as { digest: string; policyId: string };
+      s.privy.addSigner(wallet.address, e.policyId); collecting({ TREASURY_EVM: another });
+      await expect(s.service.wallets.complete(s.owner, pending.grantId, { signature: await signDigestAs(wallet.key, e.digest) })).rejects.toThrow('PLATFORM_FEE_CHANGED');
+      collecting(); const x = await s.enroll(src);
+      for (const now of [{ TREASURY_EVM: another }, { COLLECTION: 'off' }]) { collecting(now); await expect(s.service.wallets.create(s.owner, { source: src, grantId: x.grant.grantId })).rejects.toThrow('PLATFORM_FEE_CHANGED'); }
+      // Nor is a passkey asked for: the review of what was created before the change says it first.
+      collecting(); const y = await s.enroll(src), made = await s.service.wallets.create(s.owner, { source: src, grantId: y.grant.grantId }); collecting({ TREASURY_EVM: another });
+      await expect(s.service.authorizationReview(s.owner, made.authorizationId)).rejects.toThrow('PLATFORM_FEE_CHANGED');
+      collecting({ COLLECTION: 'off' }); const free = await s.authorize(src); collecting(); s.fund(free.wallet.address);
+      await s.trigger(free.ruleId); await s.drain('w', 3); expect((await s.history())[0]).toMatchObject({ state: 'SETTLED', steps: [{ spent: [{ amount: '100' }], received: [{ amount: '0.04' }] }] }); expect(got()).toBe(0n); expect((await revenue()).collectedByAsset).toEqual([]);
+    });
+    it('says what the fee would be where swaps are off, and creates nothing', async () => {
+      const { s, src } = await started(); Object.assign(s.config.wallets!, { swaps: false });
+      expect(await s.service.wallets.preview(s.owner, src)).toEqual({ ok: false, automation: null, problem: 'AUTOMATION_WALLET_SWAPS_OFF', estimate: { symbol: 'USDC', fee: '0.8', net: '99.2' } });
+      await expect(s.enroll(src)).rejects.toThrow('AUTOMATION_WALLET_SWAPS_OFF'); expect(s.privy.policies.size).toBe(0);
+      // Not of a swap that could not be automatic anyway.
+      for (const patch of [{ slippageBps: 1_500 }, { asset: 'ETH' }]) expect(await s.service.wallets.preview(s.owner, s.source(buy({ amount: '100', ...patch }), { minimumReceived: '0.03' }))).not.toHaveProperty('estimate');
+      expect((await s.service.wallets.preview(s.owner, s.source())).ok).toBe(true);
+    });
+  });
   it('the permissions people already gave compile to the very same policy', () => {
     const scope = { mechanism: 'EVM_PRIVY_AUTOMATION_WALLET_V1' as const, kind: 'AUTOMATION_WALLET' as const, chain: BASE, workflowHash: '0x' + '1'.repeat(64), maxNetworkFee: '1', validFrom: '2026-11-02T08:00:00Z', expiresAt: '2026-12-31T00:00:00Z' };
     expect([policyHash(policyOf({ ...scope, calls: [{ kind: 'ERC20_TRANSFER', token: USDC.asset, recipient: PAYEE, amount: '25000000' }] }, 'grt_x')), policyHash(policyOf({ ...scope, calls: [{ kind: 'ERC20_APPROVE', token: USDC.asset, spender: USDC.pool.toLowerCase(), amount: '5' }, { kind: 'AAVE_V3_SUPPLY', pool: USDC.pool.toLowerCase(), asset: USDC.asset, amount: '5', onBehalfOf: PAYEE }] }, 'grt_x'))])
       .toEqual(['0xec025a83acc33c088e4e530eb838131efc73f96bc4d7bce46881b9d9aa00c67c', '0x051ec3aa5b4524f25ea030a86175db44855053bf1061505f221d0485f2a858f8']);
+    // A swap given before the FloFi fee was part of one (#380): a token sold, and ETH.
+    const v = SWAP_VENUES[BASE]!, old = (native: boolean): SwapCall => ({ kind: 'UNISWAP_V3_SWAP', router: v.router, tokenIn: native ? v.weth : USDC.asset, tokenOut: native ? USDC.asset : v.weth, recipient: '0x' + 'c4'.repeat(20), amount: '25000000', minimum: '7', native });
+    expect([policyHash(policyOf({ ...scope, calls: [{ kind: 'ERC20_APPROVE', token: USDC.asset, spender: v.router, amount: '25000000' }, old(false)] }, 'grt_x')), policyHash(policyOf({ ...scope, calls: [old(true)] }, 'grt_x'))])
+      .toEqual(['0xffcb1aa02030fff4be3a488d21821f0c2cea705d1bda51f17ed5a2f62cd86a65', '0xf6c8f7580130470b413a617fe6890b20d2cdfe12e14ecd8bcb84c229c5d5a2c2']);
     // And the statement the wallet signed for them, which is checked again before every run.
     expect(grantDigest({ grantId: 'grt_x', owner: PAYEE, wallet: USDC.pool.toLowerCase(), policyId: 'policy1', signerId: 'signer1', anchor: '0x' + '3'.repeat(64), scope: { ...scope, calls: [{ kind: 'ERC20_TRANSFER', token: USDC.asset, recipient: PAYEE, amount: '25000000' }] } })).toBe('0x18637adb28e54fab4ad9250bbfcbdf4b7c9f72553d012f1c844ea684eb3b8a58');
     expect(FLAT).toMatch(/^[a-zA-Z0-9_]+$/);

@@ -33,6 +33,14 @@ const BALANCE_OF = D.selectorOf('balanceOf(address)'), ALLOWANCE = D.selectorOf(
 const QUOTE = '0xc6a5026a', GET_USER_ACCOUNT_DATA = D.selectorOf('getUserAccountData(address)'), MULTICALL_DEADLINE = '0x5ae401dc';
 /** OP Stack GasPriceOracle predeploy, `getL1FeeUpperBound(uint256)` and the modelled L1 data price (wei per calldata byte). */
 const GAS_PRICE_ORACLE = '0x420000000000000000000000000000000000000f', L1_FEE_UPPER_BOUND = '0xf1c7a58b', L1_WEI_PER_BYTE = 2_000_000n;
+/** SwapRouter02's own calls that carry the FloFi fee: `pull`, `sweepToken`, `wrapETH`, `unwrapWETH9` (to an address). */
+const PULL = '0xf2d5d56b', SWEEP_TOKEN = '0xdf2ab5bb', WRAP_ETH = '0x1c58db4f', UNWRAP_WETH9 = '0x49404b7c';
+/** The `bytes[]` a contract reads from its calldata: by offset and length, wherever they point, as Solidity does (never only the canonical layout). */
+function calledIn(data: string): string[] {
+  const bytes = data.slice(10), at = (offset: number) => { const w = bytes.slice(offset * 2, offset * 2 + 64); if (w.length !== 64 || BigInt('0x' + w) > 100_000n) throw new EvmDoubleError('ABI'); return Number(BigInt('0x' + w)); };
+  const list = at(32), base = list + 32;
+  return Array.from({ length: at(list) }, (_, i) => { const start = base + at(base + 32 * i), length = at(start), call = bytes.slice((start + 32) * 2, (start + 32 + length) * 2); if (call.length !== length * 2) throw new EvmDoubleError('ABI'); return '0x' + call; });
+}
 const word = (v: bigint) => '0x' + v.toString(16).padStart(64, '0');
 const topic = (a: string) => '0x' + a.slice(2).padStart(64, '0');
 const lower = (a: string) => a.toLowerCase();
@@ -92,11 +100,18 @@ export function createEvmDouble(chainId: number, clock: () => number = () => Mat
   const quote = (tokenIn: string, amountIn: bigint) => lower(tokenIn) === profile.usdc ? amountIn * wethPerUsdc / 1_000_000n : amountIn * 1_000_000n / wethPerUsdc;
   const fail = (reason: string): never => { throw new EvmDoubleError(reason); };
 
+  /** The router wraps ETH it holds, logged as this network's wrapped ether does. */
+  function wrapped(amount: bigint): Receipt['logs'] {
+    const router = profile.router, coin = native.get(router) ?? 0n;
+    if (coin < amount) fail('ETH');
+    native.set(router, coin - amount); setBal(profile.weth, router, bal(profile.weth, router) + amount);
+    return [chainId === 42161 ? { address: profile.weth, topics: [TRANSFER, topic(ZERO), topic(router)], data: word(amount) } : { address: profile.weth, topics: [D.keccakHex('Deposit(address,uint256)'), topic(router)], data: word(amount) }];
+  }
   /** Executes one call AS `account` (the owner's 7702 account), returning its logs. Throws (revert) on any failure. */
-  function execute(account: string, call: erc7710.Call): Receipt['logs'] {
+  function execute(account: string, call: erc7710.Call, held = false): Receipt['logs'] {
     // ADR-0012: the router wraps ETH sent with `exactInputSingle` of wrapped ether. Nothing else modelled here takes a value.
     const etherIn = call.value !== 0n && call.data.startsWith(D.EXACT_INPUT_SINGLE_METHOD) && lower(call.target) === profile.router;
-    if (call.value !== 0n && !etherIn) fail('VALUE_UNSUPPORTED');
+    if (call.value !== 0n && !etherIn && !(call.data.startsWith(MULTICALL_DEADLINE) && lower(call.target) === profile.router)) fail('VALUE_UNSUPPORTED');
     const method = call.data.slice(0, 10), target = lower(call.target);
     if (method === D.APPROVE_METHOD && tokens().includes(target)) {
       const [spender, amount] = D.abiDecode(['address', 'uint256'], D.bytesOf('0x' + call.data.slice(10))) as [string, bigint];
@@ -106,6 +121,14 @@ export function createEvmDouble(chainId: number, clock: () => number = () => Mat
     if (method === D.EXACT_INPUT_SINGLE_METHOD && target === profile.router) {
       const [tokenIn, tokenOut, , recipient, amountIn, minOut] = D.abiDecode(['address', 'address', 'uint256', 'address', 'uint256', 'uint256', 'uint256'],
         D.bytesOf('0x' + call.data.slice(10))) as [string, string, bigint, string, bigint, bigint, bigint];
+      // Inside a multicall the router pays with ETH it holds, which it wraps first, where that covers the swap.
+      if (held && lower(tokenIn) === profile.weth && (native.get(target) ?? 0n) >= amountIn) {
+        const out = quote(tokenIn, amountIn), wrap = wrapped(amountIn);
+        if (out < minOut) fail('Too little received');
+        setBal(tokenIn, target, bal(tokenIn, target) - amountIn); setBal(tokenIn, pool, bal(tokenIn, pool) + amountIn);
+        setBal(tokenOut, pool, bal(tokenOut, pool) - out); setBal(tokenOut, recipient, bal(tokenOut, recipient) + out); routerOut = out;
+        return [{ address: lower(tokenOut), topics: [TRANSFER, topic(pool), topic(recipient)], data: word(out) }, ...wrap, { address: lower(tokenIn), topics: [TRANSFER, topic(target), topic(pool)], data: word(amountIn) }];
+      }
       const allowance = allowances.get(allowanceKey(tokenIn, account, profile.router)) ?? 0n;
       if (etherIn ? lower(tokenIn) !== profile.weth || call.value !== amountIn || (native.get(account) ?? 0n) < amountIn : allowance < amountIn) fail('STF');
       if (!etherIn && bal(tokenIn, account) < amountIn) fail('STF');
@@ -127,9 +150,33 @@ export function createEvmDouble(chainId: number, clock: () => number = () => Mat
     // P0 universal execution: SwapRouter02 `multicall(uint256 deadline, bytes[] data)` — refused after the deadline ('Transaction too old'), else
     // each inner call to the router itself, in order (the batched swap's deadline guard).
     if (method === MULTICALL_DEADLINE && target === profile.router) {
-      const [deadline, inner] = D.abiDecode(['uint256', { array: 'bytes' }], D.bytesOf('0x' + call.data.slice(10))) as [bigint, string[]];
-      if (BigInt(clock()) > deadline) fail('Transaction too old');
-      return inner.flatMap(data => execute(account, { target, value: 0n, data }));
+      if (BigInt(clock()) > BigInt('0x' + call.data.slice(10, 74))) fail('Transaction too old');
+      const inner = calledIn(call.data), before = snapshotState();
+      // ETH sent with the call waits in the router: its swap wraps what it needs, and `wrapETH` the rest. All of it is undone if any call fails.
+      try {
+        if ((native.get(account) ?? 0n) < call.value) fail('insufficient funds');
+        native.set(account, (native.get(account) ?? 0n) - call.value); native.set(target, (native.get(target) ?? 0n) + call.value);
+        return inner.flatMap(data => execute(account, { target, value: 0n, data }, true));
+      } catch (cause) { restoreState(before); throw cause; }
+    }
+    if (held && method === PULL) {
+      const [token, amount] = D.abiDecode(['address', 'uint256'], D.bytesOf('0x' + call.data.slice(10))) as [string, bigint], allowance = allowances.get(allowanceKey(token, account, target)) ?? 0n;
+      if (allowance < amount || bal(token, account) < amount) fail('STF');
+      allowances.set(allowanceKey(token, account, target), allowance - amount); setBal(token, account, bal(token, account) - amount); setBal(token, target, bal(token, target) + amount);
+      return [{ address: lower(token), topics: [TRANSFER, topic(account), topic(target)], data: word(amount) }];
+    }
+    if (held && method === SWEEP_TOKEN) {
+      const [token, least, to] = D.abiDecode(['address', 'uint256', 'address'], D.bytesOf('0x' + call.data.slice(10))) as [string, bigint, string], all = bal(token, target);
+      if (all < least) fail('Insufficient token');
+      setBal(token, target, 0n); setBal(token, to, bal(token, to) + all);
+      return [{ address: lower(token), topics: [TRANSFER, topic(target), topic(lower(to))], data: word(all) }];
+    }
+    if (held && method === WRAP_ETH) { const [amount] = D.abiDecode(['uint256'], D.bytesOf('0x' + call.data.slice(10))) as [bigint]; return wrapped(amount); }
+    if (held && method === UNWRAP_WETH9) {
+      const [least, to] = D.abiDecode(['uint256', 'address'], D.bytesOf('0x' + call.data.slice(10))) as [bigint, string], all = bal(profile.weth, target);
+      if (all < least) fail('Insufficient WETH9');
+      setBal(profile.weth, target, 0n); native.set(lower(to), (native.get(lower(to)) ?? 0n) + all);
+      return [chainId === 42161 ? { address: profile.weth, topics: [TRANSFER, topic(target), topic(ZERO)], data: word(all) } : { address: profile.weth, topics: [D.keccakHex('Withdrawal(address,uint256)'), topic(target)], data: word(all) }];
     }
     // BUILD-FLOFI-UNIVERSAL-WORKFLOW-002: an owner's ERC-20 transfer (user-funded batches).
     if (method === D.ERC20_TRANSFER_METHOD && tokens().includes(target)) {
@@ -237,7 +284,9 @@ export function createEvmDouble(chainId: number, clock: () => number = () => Mat
   function returnDataOf(call: erc7710.Call, logs: Receipt['logs']): string {
     const method = call.data.slice(0, 10);
     if (method === D.EXACT_INPUT_SINGLE_METHOD) return word(routerOut);
-    // A deadline multicall of one swap returns `bytes[]` holding that swap's output word (a guard with no inner call: zero).
+    // A deadline multicall returns `bytes[]`: the swap's output word, and nothing for each fee call after it (a guard with no inner call: zero).
+    const inside = method === MULTICALL_DEADLINE ? calledIn(call.data).length : 0;
+    if (inside > 1) return '0x' + [32n, BigInt(inside), ...Array.from({ length: inside }, (_, i) => BigInt(32 * inside + (i ? 32 + 32 * i : 0))), 32n, routerOut, ...Array.from({ length: inside - 1 }, () => 0n)].map(v => v.toString(16).padStart(64, '0')).join('');
     if (method === MULTICALL_DEADLINE) return '0x' + [32n, 1n, 32n, 32n, logs.length ? routerOut : 0n].map(v => v.toString(16).padStart(64, '0')).join('');
     if (method === D.APPROVE_METHOD || method === D.ERC20_TRANSFER_METHOD) return word(1n);
     return '0x';
@@ -355,9 +404,9 @@ export function createEvmDouble(chainId: number, clock: () => number = () => Mat
           const state = snapshotState();
           try { execute(lower((p[0] as { from?: string }).from ?? ZERO), { target: to, value: 0n, data: call.data }); return word(1n); } finally { restoreState(state); }
         }
-        if (to === profile.router && selector === D.EXACT_INPUT_SINGLE_METHOD) {
-          const state = snapshotState();
-          try { execute(lower((p[0] as { from?: string }).from ?? ZERO), { target: to, value: BigInt((p[0] as { value?: string }).value ?? '0x0'), data: call.data }); return word(routerOut); } finally { restoreState(state); }
+        if (to === profile.router && (selector === D.EXACT_INPUT_SINGLE_METHOD || selector === MULTICALL_DEADLINE)) {
+          const state = snapshotState(), sent = { target: to, value: BigInt((p[0] as { value?: string }).value ?? '0x0'), data: call.data };
+          try { const logs = execute(lower((p[0] as { from?: string }).from ?? ZERO), sent); return returnDataOf(sent, logs); } finally { restoreState(state); }
         }
         if (to === aave?.pool && selector === D.AAVE_V3_SUPPLY_METHOD) {
           const state = snapshotState();
@@ -412,7 +461,7 @@ export function createEvmDouble(chainId: number, clock: () => number = () => Mat
             catch (cause) { restoreState(before); throw cause; }
           }
           // ADR-0012: a plain account calling a modelled token or the Aave Pool itself (an automation wallet, or its owner taking funds back), and ETH sent with no data.
-          if (!signed.tx.data.startsWith(D.REDEEM_DELEGATIONS_SELECTOR) && (tokens().includes(lower(signed.tx.to)) || aave?.pool === lower(signed.tx.to) || profile.router === lower(signed.tx.to) && signed.tx.data.startsWith(D.EXACT_INPUT_SINGLE_METHOD))) return execute(signed.from, { target: lower(signed.tx.to), value: signed.tx.value, data: signed.tx.data });
+          if (!signed.tx.data.startsWith(D.REDEEM_DELEGATIONS_SELECTOR) && (tokens().includes(lower(signed.tx.to)) || aave?.pool === lower(signed.tx.to) || profile.router === lower(signed.tx.to) && [D.EXACT_INPUT_SINGLE_METHOD, MULTICALL_DEADLINE].some(m => signed.tx.data.startsWith(m)))) return execute(signed.from, { target: lower(signed.tx.to), value: signed.tx.value, data: signed.tx.data });
           if (signed.tx.data === '0x' && signed.tx.value > 0n) { native.set(signed.from, (native.get(signed.from) ?? 0n) - signed.tx.value); native.set(lower(signed.tx.to), (native.get(lower(signed.tx.to)) ?? 0n) + signed.tx.value); return []; }
           if (lower(signed.tx.to) !== F.delegationManager || !signed.tx.data.startsWith(D.REDEEM_DELEGATIONS_SELECTOR)) fail('CALL_NOT_MODELED');
           return redeem(signed.from, signed.tx.data);
@@ -464,6 +513,7 @@ export function createEvmDouble(chainId: number, clock: () => number = () => Mat
   /** Test and harness controls (never reachable through the product's RPC allowlist). */
   const control = {
     fund(owner: string, token: 'USDC' | 'WETH', amount: bigint) { setBal(token === 'USDC' ? profile.usdc : profile.weth, lower(owner), amount); },
+    native(owner: string) { return native.get(lower(owner)) ?? 0n; },
     fundNative(account: string, wei: bigint) { native.set(lower(account), wei); },
     /** The owner's wallet upgraded its EOA to the MetaMask EIP-7702 stateless delegator (FloFi never does this). */
     upgrade(owner: string) { code.set(lower(owner), D.DELEGATOR_DESIGNATOR); },

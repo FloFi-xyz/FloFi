@@ -185,8 +185,8 @@ const portuguese: Readonly<Record<string, string>> = {
   "Fee proven on a workflow that did not complete": "Taxa comprovada em um fluxo não concluído",
   "Moved amount differs from the authorized fee": "Valor movido difere da taxa autorizada",
   "No matching fee authorization": "Sem autorização de taxa correspondente",
-  "Collected revenue is reported only from collected ledger rows, from the transactions that proved them; amounts that moved but need attention are shown apart. Amounts stay in each token’s own units and are never added across tokens or converted to money here.":
-    "A receita cobrada é informada somente a partir de linhas cobradas do livro, pelas transações que as comprovaram; valores movidos que requerem atenção aparecem à parte. Os valores ficam na unidade de cada token e nunca são somados entre tokens nem convertidos em dinheiro aqui.",
+  "Collected revenue is reported only from collected ledger rows and settled automatic swaps, from the transactions that proved them; amounts that moved but need attention are shown apart. Amounts stay in each token’s own units and are never added across tokens or converted to money here.":
+    "A receita cobrada é informada somente a partir de linhas cobradas do livro e de trocas automáticas concluídas, pelas transações que as comprovaram; valores movidos que requerem atenção aparecem à parte. Os valores ficam na unidade de cada token e nunca são somados entre tokens nem convertidos em dinheiro aqui.",
   "No Review records the fee basis the owner authorized yet.": "Nenhuma Revisão registra ainda a base de taxa autorizada pelo dono.",
   "Collection pending": "Cobrança pendente",
   "Collected": "Cobrada",

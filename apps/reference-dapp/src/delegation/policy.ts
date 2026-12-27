@@ -48,6 +48,7 @@ export type StepPlan = {
   readonly recipient: string;
   readonly slippageBps: number; readonly quotedAt: number; readonly destinationChain: string | null;
   /** The most this step's transactions can cost in network fees, in wei, where the owner's limits have a ceiling for it. */ readonly networkFee?: string;
+  /** The FloFi fee inside this step's spend, where it carries one. */ readonly platformFee?: { readonly asset: string; readonly policyId: string; readonly treasury: string; readonly amount: string };
   readonly healthFactorAfter: string | null; readonly provenance: 'MOCKED' | 'PUBLIC_READ_ONLY'; readonly simulationHash: string;
 };
 
@@ -83,6 +84,8 @@ export function stepPolicyViolation(m: DelegatedAuthorizationManifest, step: Ste
     if (!binding.exact && minimum.amount < floor) return 'SLIPPAGE_ABOVE_CAP';
   }
   if (m.limits.minimumReceive !== undefined && !(plan.minimumReceive.length === 1 && plan.minimumReceive[0]!.amount >= BigInt(m.limits.minimumReceive))) return 'MINIMUM_OUTPUT_INVALID';
+  const fee = m.limits.platformFee, taken = plan.platformFee;
+  if (fee?.asset !== taken?.asset || fee?.amount !== taken?.amount || fee?.treasury !== taken?.treasury || fee?.policyId !== taken?.policyId) return 'PLATFORM_FEE_CHANGED';
   // The floor binds every step that can lower the account's health factor (Borrow, Withdraw); a swap or a supply cannot.
   if (m.limits.minHealthFactor !== null && ['borrow', 'withdraw'].includes(plan.actionType)
     && (plan.healthFactorAfter === null || !(Number(plan.healthFactorAfter) >= Number(m.limits.minHealthFactor))))

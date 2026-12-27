@@ -49,7 +49,7 @@ export async function delegationOperation<T>(method: DelegationOperation, args: 
     const now = seams.now ?? (() => new Date());
     if (FRESH_SESSION_OPERATIONS.has(method) && now().getTime() - principal.issuedAt > FRESH_SESSION_MS) return { ok: false, code: 'PASSKEY_FRESH_SIGN_IN_REQUIRED' };
     const owner = { namespace: principal.namespace, address: principal.address }, proven = sessions.map(s => ({ namespace: s.namespace, address: s.address }));
-    const account = method.startsWith('automationWallet') || method === 'authorizationSign' || method === 'authorizationReview' ? await (seams.account ?? notificationAccount)() : null;
+    const account = method.startsWith('automationWallet') || ['authorizationSign', 'authorizationReview', 'credentialRevoke', 'credentialRevocationComplete'].includes(method) ? await (seams.account ?? notificationAccount)() : null;
     const env = seams.env ?? process.env;
     if (flowRuntimeKind(env) === 'remote') {
       const base = cloudApiBaseUrl(env)!;
