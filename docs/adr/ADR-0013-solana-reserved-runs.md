@@ -13,6 +13,7 @@ Privy evaluates each instruction of a Solana transaction alone. Two payments tha
 | A condition on the whole transaction: how many instructions, their sum, an exact message, what the balance loses | None. Four Solana condition sources, all about one instruction. Every instruction [must be allowed on its own](https://docs.privy.io/controls/policies/overview) |
 | Adding up signatures (`aggregations`) | EVM only (`eth_signTransaction`, `eth_signUserOperation`), and counted after signing |
 | Privy's own [`transfer` action](https://docs.privy.io/wallets/actions/transfer/policies) | A policy can hold the asset, amount and destination of the request, on Solana too. Payments only (option B) |
+| A condition on a message (`message.content`) | For messages, not transactions. An exact one would also need an account with a durable nonce for each run, and whether Privy signs a transaction that way is not documented. Not proposed |
 | Privy's own swap action | [Policies cannot evaluate swaps yet](https://docs.privy.io/controls/policies/example-policies/granular-mfa). It also takes up to 0.25% and has no place for FloFi's fee |
 
 Privy's pages were read through a search service, because this environment cannot open that site. The types of the SDK were read directly.
@@ -51,11 +52,12 @@ The approved wallet, policy, key, passkey and scheduler stay. What changes is wh
 | A stolen FloFi key can still | Until |
 |---|---|
 | send a run that is due and that the owner paused, or that FloFi held back for its budget, its fee or a failed simulation. Those are FloFi's checks, as in ADR-0012 | the signer is removed at Privy, which is what pausing would have to do here |
+| send the run of a price trigger before its price is reached. That run has no known time, so its window is open from the start | the run is sent or the last day passes |
 | send again a token run whose account somebody refilled inside its window. A token account stays open when it is empty | the window ends. The owner's screen would never pay into one twice |
 | send more SOL than one run when somebody put more in the account. `CloseAccount` names no amount, so the rule fixes the account and the recipient and not how much | - (it can only reach the recipient) |
 | spend the SOL kept for network fees and for opening the recipient's account | it is gone |
 
-**Evidence so far.** The first two rows were run against the real SPL Token program (its 134,080 bytes, in the local virtual machine `litesvm` 0.3.3; no network, no funds):
+**Evidence so far.** The first two rows were run once against the real SPL Token program (its 134,080 bytes, in the local virtual machine `litesvm` 0.3.3; no network, no funds). FloFi does not depend on that machine and the script is not kept, so this has to become a test if the option is approved:
 
 | Transaction | Result |
 |---|---|
@@ -80,7 +82,7 @@ The time window and the conditions on the source account are Privy's, and **no r
 
 ## Before building it
 
-1. The owner's approval of this ADR, or of another option.
+1. The owner's approval of this ADR, or of another option. It includes two changes to ADR-0012: pausing would remove the signer at Privy instead of only stopping FloFi, and the main wallet would sign a new kind of setup, which opens and funds one account per run.
 2. In a test app, with empty wallets: Privy accepts a policy with one rule per run, signs a run inside its window, and refuses it before, after, from another account and beside another run.
 3. The privacy notice, which already names Privy and the Solana RPC.
 4. The number of runs one authorization may have, and what the owner sees of money that is set aside.

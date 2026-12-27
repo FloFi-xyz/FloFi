@@ -20,7 +20,7 @@ const inputs: Readonly<Record<string, SolanaAcceptanceInput>> = { 'SOL payment':
 
 describe('what the owner asks Privy about Solana', () => {
   it.each(Object.keys(inputs))('%s: each instruction alone is held as expected, and what decides is signed all the same', name => {
-    const kit = solanaAcceptanceOf(inputs[name]!), signed = Object.fromEntries(kit.cases.map(item => [item.id, instructionPolicyAllows(kit[item.under] as never, item.transaction, now)]));
+    const kit = solanaAcceptanceOf(inputs[name]!), answers = (list: Readonly<Record<string, boolean>>) => Object.fromEntries(Object.entries(list).map(([id, ok]) => [id, ok ? 'SIGNED' as const : 'POLICY_DENIED' as const])), signed = Object.fromEntries(kit.cases.map(item => [item.id, instructionPolicyAllows(kit[item.under] as never, item.transaction, now)]));
     for (const item of kit.cases.filter(item => !item.decides)) expect(signed[item.id], item.id).toBe(item.expect === 'ALLOW');
     const deciding = kit.cases.filter(item => item.decides);
     expect(deciding.map(item => item.id)).toEqual(expect.arrayContaining(['two-runs-in-one-transaction', 'two-smaller-runs-that-exceed-one', 'the-network-fee-said-twice']));
@@ -28,12 +28,17 @@ describe('what the owner asks Privy about Solana', () => {
     const list = (transaction: string) => decompileMessageV0(parseMessageV0(parseTransaction(fromBase64(transaction, 2_048)).message), {});
     for (const item of deciding) { expect(signed[item.id], item.id).toBe(true); expect(readRun(kit.call, WALLET, list(item.transaction)), item.id).toBeNull(); }
     expect(readRun(kit.call, WALLET, list(kit.cases[0]!.transaction))).not.toBeNull();
-    expect(solanaAccepted(kit.cases, signed)).toBe(false);
+    expect(solanaAccepted(inputs[name]!, answers(signed))).toBe(false);
   });
-  it('accepts only a provider that refuses every deciding case too, and never an answer that is missing', () => {
-    const { cases } = solanaAcceptanceOf(inputs['USDC payment']!), ideal = Object.fromEntries(cases.map(item => [item.id, item.expect === 'ALLOW']));
-    expect(solanaAccepted(cases, ideal)).toBe(true); expect(solanaAccepted(cases, { ...ideal, 'two-runs-in-one-transaction': true })).toBe(false); expect(solanaAccepted(cases.filter(item => !item.decides), ideal)).toBe(false);
-    const { 'one-run': _asked, ...missing } = ideal; void _asked; expect(solanaAccepted(cases, missing)).toBe(false); expect(solanaAccepted([], {})).toBe(false);
+  it('two runs that sell SOL are two whole ones: each wraps, swaps and unwraps', () => {
+    const { cases } = solanaAcceptanceOf(inputs['SOL to USDC']!), of = (id: string) => decompileMessageV0(parseMessageV0(parseTransaction(fromBase64(cases.find(item => item.id === id)!.transaction, 2_048)).message), {}).filter(ix => !ix.programId.startsWith('ComputeBudget'));
+    const once = of('one-run'); expect(once.length).toBeGreaterThan(3); expect(of('two-runs-in-one-transaction')).toEqual([...once, ...once]); expect(of('two-smaller-runs-that-exceed-one')).toHaveLength(2 * once.length);
+  });
+  it('accepts only a provider that refuses every deciding case for its policy: an error is no refusal, and no case can be left out', () => {
+    const input = inputs['USDC payment']!, { cases } = solanaAcceptanceOf(input), ideal = Object.fromEntries(cases.map(item => [item.id, item.expect === 'ALLOW' ? 'SIGNED' as const : 'POLICY_DENIED' as const]));
+    expect(solanaAccepted(input, ideal)).toBe(true); expect(solanaAccepted(input, {})).toBe(false);
+    for (const { id } of cases) { const { [id]: _left, ...others } = ideal; void _left; expect(solanaAccepted(input, others), id).toBe(false); expect(solanaAccepted(input, { ...ideal, [id]: 'FAILED' }), id).toBe(false); }
+    for (const { id } of cases.filter(item => item.decides)) expect(solanaAccepted(input, { ...ideal, [id]: 'SIGNED' }), id).toBe(false);
   });
   it('asks nothing about a token, an address or an amount FloFi would not authorize', () => {
     for (const bad of [{ asset: 'WIF' }, { recipient: WALLET }, { recipient: 'x' }, { amount: '0' }, { amount: '1.5' }, { expiresAt: 'soon' }]) expect(() => solanaAcceptanceOf({ ...inputs['USDC payment']!, ...bad } as SolanaAcceptanceInput)).toThrow();
@@ -48,6 +53,37 @@ describe('what the owner asks Privy about Solana', () => {
     const entry = createRequire(import.meta.url).resolve('@privy-io/node'), root = entry.slice(0, entry.indexOf(join('@privy-io', 'node')) + join('@privy-io', 'node').length), types = ['resources/aggregations.d.ts', 'resources/policies/policies.d.ts', 'resources/policies.d.ts'].flatMap(file => { try { return [readFileSync(join(root, file), 'utf8')]; } catch { return []; } }).join('\n');
     expect(/type AggregationMethod = ([^;]+);/.exec(types)?.[1]).toBe('\'eth_signTransaction\' | \'eth_signUserOperation\'');
     expect([...new Set([...types.matchAll(/field_source: '(solana_[a-z_]+)'/g)].map(match => match[1]))].sort()).toEqual(['solana_instruction_data', 'solana_program_instruction', 'solana_system_program_instruction', 'solana_token_program_instruction']);
+    // Nor another field of those four, or another kind of condition under any name.
+    expect([/interface SolanaProgramInstructionCondition \{\s*field: ([^;]+);/.exec(types)?.[1], /type SolanaSystemProgramInstructionConditionField = ([^;]+);/.exec(types)?.[1], /type SolanaTokenProgramInstructionConditionField = ([^;]+);/.exec(types)?.[1]]).toMatchInlineSnapshot(`
+      [
+        "'programId'",
+        "'instructionName' | 'Transfer.from' | 'Transfer.to' | 'Transfer.lamports'",
+        "'instructionName' | 'Transfer.source' | 'Transfer.destination' | 'Transfer.authority' | 'Transfer.amount' | 'TransferChecked.source' | 'TransferChecked.destination' | 'TransferChecked.authority' | 'TransferChecked.amount' | 'TransferChecked.mint' | 'Burn.account' | 'Burn.mint' | 'Burn.authority' | 'Burn.amount' | 'MintTo.mint' | 'MintTo.account' | 'MintTo.authority' | 'MintTo.amount' | 'CloseAccount.account' | 'CloseAccount.destination' | 'CloseAccount.authority' | 'InitializeAccount3.account' | 'InitializeAccount3.mint' | 'InitializeAccount3.owner'",
+      ]
+    `);
+    expect(/type PolicyCondition = ([^;]+);/.exec(types)?.[1]?.split(' | ')).toMatchInlineSnapshot(`
+      [
+        "EthereumTransactionCondition",
+        "EthereumCalldataCondition",
+        "EthereumTypedDataDomainCondition",
+        "EthereumTypedDataMessageCondition",
+        "Ethereum7702AuthorizationCondition",
+        "TempoTransactionCondition",
+        "SolanaProgramInstructionCondition",
+        "SolanaInstructionDataCondition",
+        "SolanaSystemProgramInstructionCondition",
+        "SolanaTokenProgramInstructionCondition",
+        "SystemCondition",
+        "TronTransactionCondition",
+        "TronCalldataCondition",
+        "XrplTransactionCondition",
+        "SuiTransactionCommandCondition",
+        "SuiTransferObjectsCommandCondition",
+        "ActionRequestBodyCondition",
+        "AggregationCondition",
+        "MessageSigningCondition",
+      ]
+    `);
     expect(dirname(root)).toContain('@privy-io');
   });
 });

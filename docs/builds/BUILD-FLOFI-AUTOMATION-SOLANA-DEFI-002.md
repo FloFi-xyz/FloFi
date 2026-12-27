@@ -30,7 +30,7 @@ per run keeps two runs from being signed together. By design that holds schedule
 | Privy accepts or refuses any of it | **None. No real provider answer exists** |
 
 **Prepared for the owner:** `delegation/automation-wallet-solana-acceptance.ts` prints the policy and every unsigned transaction with the expected answer, for a test app with an empty wallet. Nothing Privy signs there can be executed, because the
-blockhash is no block's. `solanaAccepted` says yes only if the deciding cases are refused too. A test reads the SDK FloFi has installed (0.36.0) and fails when an upgrade brings a total for Solana signatures.
+blockhash is no block's. `solanaAccepted` says yes only if Privy refuses the deciding cases for the policy too; an error is no refusal. A test reads the SDK FloFi has installed (0.36.0) and fails when an upgrade brings a total for Solana signatures or another condition.
 
 **The 0.80% fee** stays as it is: collected on manual Solana swaps, and part of no automatic one, because there is none.
 
@@ -44,9 +44,18 @@ blockhash is no block's. `solanaAccepted` says yes only if the deciding cases ar
 | Raydium locked positions | The wallet's fee NFT names the lock, the lock names the position, and the locking program holds the position's NFT. Any link missing and the position is not shown | `@raydium-io/raydium-sdk-v2` 0.2.89-alpha |
 | Aave rewards | The reader of build COMPLETE-001, unchanged. Its answer is now in the portfolio too, not only in the Guardian | `server/aave-rewards.ts` |
 | Impermanent loss | FloFi's own withdrawals after the opening are chained: the liquidity each one says it left has to match. What is left is compared with the same share of what went in | `server/position-openings.ts` |
-| Fees earned since a position was opened | What each FloFi run paid beyond principal, plus what waits now, at today's prices. It is the least there is, because a collection made elsewhere leaves no trace here, so it can prove "more than" and never "less than". A new figure of the pool Guardian | same |
+| Total of fees collected in FloFi and still to collect | What each FloFi run paid beyond principal, plus what waits now, at today's prices. Its name says what it counts, because a collection made elsewhere leaves no trace here. A new figure of the pool Guardian | same |
 
-**Checked against the protocols' own code.** Test accounts are written with Kamino's and Raydium's own published encoders, and the amounts are compared with their own functions. Values are synthetic: no live account was read.
+**Checked against the protocols' own code.** Test accounts are written with Kamino's and Raydium's own published encoders, and the amounts are compared with their own functions. Those values are synthetic.
+
+**Read once on mainnet, on 2026-12-27**, public accounts only, no key and nothing sent. No address is kept here.
+
+| Read | Result |
+|---|---|
+| Kamino Main Market | 58 reserves, 27 farms, all decoded. 7 were paying, and none of the 27 follows the oracle price |
+| 3 real Kamino stakes, against Kamino's own function | equal, one of them above zero (12,750,078 units both ways) |
+| 6 real Raydium positions of pools that pay a reward, against Raydium's own SDK | fees and rewards equal in all 6, above zero in 2 |
+| A real locked Raydium position, from the wallet that holds the fee NFT | found and marked locked. The position recorded 0 fees and was owed 1,144,351 and 67,070 units, which is the gap this build closes |
 
 **What each surface says**
 
@@ -54,7 +63,7 @@ blockhash is no block's. `solanaAccepted` says yes only if the deciding cases ar
 - **Zero, unknown and partly known are three things.** Zero is said only when the program said so. Unread rewards are named ("The rewards of these positions could not be read"), and make the sum partial. A figure that is the least there is shows "≥".
 - A reward that the protocol does not let be claimed yet says so, and does not count for an alert on what can be claimed.
 - No model call was added. The chat answers these questions with the same content-free tool.
-- **Guardian:** "rewards to claim" now works for Kamino loans and Raydium positions, beside Aave. "Fees earned since it was opened" is new. Asking for either where it cannot be known is refused with the reason.
+- **Guardian:** "rewards to claim" now works for Kamino loans and Raydium positions, beside Aave. "Total of fees collected in FloFi and still to collect" is new. Asking for either where it cannot be known is refused with the reason.
 
 ## 4. Not done, and why
 
@@ -67,14 +76,36 @@ blockhash is no block's. `solanaAccepted` says yes only if the deciding cases ar
 - **Rate of return of a position:** not calculated. Nothing gives it without assuming a cost or a period.
 - **Orca:** fees stay the recorded ones. The request named Raydium.
 - **Raydium farms (staking of the older pools):** not read. A concentrated position is not staked: its rewards are the pool's, which are read.
-- **Aave rewards** are asked only where the wallet has a position now.
+- **Aave rewards** are asked only where the wallet has a position now. What an account still has to claim after it withdrew everything is not looked for, and the page does not say so.
 - **Known before this build and left as it was:** a wallet with more than 100 automation permissions sees the newest 100 when it chooses an automation wallet.
 
 ## 5. Migrations, variables, order, rollback
 
-No migration and no variable. Order: API first, then worker and Web, as usual. An API from before this build says nothing of Kamino rewards, and the page then says that they could not be read. Rollback is the previous deployment: nothing is stored in a new form, except
-that a Guardian created with a new figure is read by an older worker as a condition it does not know, and waits.
+No migration and no variable. Order: **worker, API, Web**, so that nobody can save a Guardian the worker cannot read yet. An API from before this build says nothing of Kamino rewards, and the page then says that they could not be read.
+
+Rollback is the previous deployment, and nothing is stored in a new form, with one exception: a Guardian saved with a new figure (the total of fees, or rewards of a pool). An older worker cannot read any of its conditions, so **that whole Guardian stops watching, without
+telling its owner**, and looks again every hour. It goes on by itself when the worker is forward again. A Guardian of rewards on Kamino keeps running and finds them unknown.
 
 ## 6. Review and checks
 
-REVIEW_TABLE
+One round of the eleven reviews the impact report requires, three at a time, read only. Every finding was checked in the code first.
+
+| Review | What it changed |
+|---|---|
+| Security, liquidity | A pool anyone can open cannot raise an alert with a token of its own: that reward has no price unless FloFi lists the token. Locked liquidity left every sum. A huge mint account or a node that does not answer cannot take the positions with it |
+| Lending | Rewards still owed after leaving a registered reserve are read, and waiting for them never costs the positions their time. What can be claimed now and what cannot yet are two amounts |
+| Automations | A figure the protocol does not state no longer shows as "could not be read". The new fees figure says what it counts, so it works above and below. A figure that could never be read is refused when the Guardian is made or edited |
+| Protocol integrations | The extra Raydium reads follow the time the scan really has. "At least zero" is partial and not "nothing to collect" |
+| Workflow | A registered reserve in use on one side is asked about on both. No new data reaches Simulate, Review, signing or reconciliation |
+| MCP | Positions say `locked` and their rewards. The sum is partial when a protocol did not answer |
+| Chat | Somebody whose only MEME is in locked liquidity is not told that they have none. Actions are offered only where there are any |
+| Wallet execution | `solanaAccepted` takes only a refusal for the policy, of every case. Selling SOL twice is asked as two whole runs. ADR-0013 names two more things a stolen key could do |
+| Frontend | "Partial" has its reason also without a mouse, an unread reward is a dash, and the Guardian form offers to prepare nothing on Raydium |
+| Infrastructure | The new suites are required, one test no longer depends on the speed of the machine, and the order of deployment is worker first |
+
+Not changed after a review, on purpose: Aave rewards left behind by a wallet with no position there are not looked for (section 4), and an alert on the rewards of a farm that follows Kamino's oracle price may not clear by itself after a claim. None of the 27 farms read
+was one of those.
+
+**Checks:** the affected unit suites and PostgreSQL suites, the types of the whole app and a production build ran locally. The page was looked at on desktop and on a phone, with invented figures. CircleCI certifies the revision.
+
+**Not checked:** Privy with a real app, the readers under real load, and the alerts with real messages.

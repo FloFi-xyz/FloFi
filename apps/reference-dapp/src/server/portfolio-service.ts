@@ -50,7 +50,7 @@ const SNAPSHOT_BUDGET_MS = 20_000, SNAPSHOT_PRICING_MS = 10_000, STEP_MS = 6_000
  * How much of the time left a wallet's balances may take (14 s of 20 s: discovery follows them), and the last step before the end. Each reader stops a little
  * before the snapshot does, by its own budget, because only the reader can return the networks that did answer.
  */
-const BALANCES_SHARE = 0.7, LAST_SHARE = 0.95;
+const CLAIMS_MS = 3_000, BALANCES_SHARE = 0.7, LAST_SHARE = 0.95;
 /** How long a snapshot or a channel's balance read waits for one of the process's two read slots before it says it is busy. */
 const SLOT_WAIT_MS = 4_000;
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
@@ -521,7 +521,7 @@ export async function readPortfolioSnapshot({ wallets: input, env = process.env,
   // The catalogs only say what an address is; each is loaded once, for the networks a position was found on.
   const positioned = new Map<PortfolioNetworkId, 'live' | 'harness'>(reads.flatMap(read => (read.positions ?? []).filter(scan => scan.positions.length)
     .map(scan => [networkIdentity(scan.chain)!.key as PortfolioNetworkId, scan.provenance === 'MOCKED' ? 'harness' : 'live'] as const)));
-  const claiming = claims ? aaveRewards(wallets, reads, env, seams.rewards, now, step) : null;
+  const claiming = claims ? aaveRewards(wallets, reads, env, seams.rewards, now, () => Math.min(step(), CLAIMS_MS)) : null;
   claiming?.catch(() => undefined);
   const catalogs: Catalogs = new Map(await Promise.all([...positioned].map(async ([network, mode]) =>
     [network, await withBudget(() => catalogOf(network, mode, seams), step(), 'CATALOG_TIMEOUT').catch(() => null)] as const)));

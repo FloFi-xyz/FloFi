@@ -5262,7 +5262,10 @@
     "app.delegation.automation-wallet-fee",
     "app.delegation.boundaries",
     "app.domain.automatic-mode",
-    "app.components.automatic-setup"
+    "app.components.automatic-setup",
+    "app.server.raydium-owed",
+    "reference-compiler.kamino-farms",
+    "app.delegation.automation-wallet-solana-acceptance"
   ],
   "modules": [
     {
@@ -10622,7 +10625,7 @@
       "gaps": [
         "Live Aave positions and real-wallet state transitions require separate acceptance on supported networks.",
         "Kamino Lend and Jupiter Lend on Solana mainnet-beta are implemented, tested on MOCKED closed replay only (compiler mocks and the 127.0.0.1:8552 loopback harness) and verified against live mainnet state read-only; no owner-executed mainnet transaction has been reconciled (registry evidenceMaturity null), so mainnet execution awaits the wallet owner's explicit acceptance through the reviewed flow.",
-        "Kamino Farms rewards are checked against accounts written by Kamino's own codec and its own pending-reward function, with synthetic values. No live farm was read from this build, and a farm whose rate follows a price of Kamino's oracle states only what it already issued."
+        "Kamino Farms rewards are checked against accounts written by Kamino's own codec and its own pending-reward function, with synthetic values, and once by hand on mainnet against that function (docs/builds/BUILD-FLOFI-AUTOMATION-SOLANA-DEFI-002.md section 3), which no suite repeats. A farm whose rate follows a price of Kamino's oracle states only what it already issued."
       ]
     },
     {
@@ -12045,7 +12048,7 @@
       "gaps": [
         "Liquidity conversion sequences now have canonical token-specific bindings and owner-wallet runtime support; current-state per-step previews do not establish a full post-prefix mainnet simulation.",
         "Mapped fork suites include existing owner-gated cases that may skip; a successful stage is not proof those optional cases ran.",
-        "Raydium fees, rewards and locked positions are checked against accounts and amounts from Raydium's own SDK, with synthetic values. No live position was read from this build, and the layout of the locking program has no published interface beyond that SDK."
+        "Raydium fees, rewards and locked positions are checked against accounts and amounts from Raydium's own SDK, with synthetic values, and once by hand on mainnet against that SDK (docs/builds/BUILD-FLOFI-AUTOMATION-SOLANA-DEFI-002.md section 3), which no suite repeats. The layout of the locking program has no published interface beyond that SDK."
       ]
     },
     {

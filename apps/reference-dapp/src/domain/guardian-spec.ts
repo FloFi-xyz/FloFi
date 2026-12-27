@@ -153,8 +153,9 @@ export function guardianNowhere({ type, protocols = [], networks = [], condition
   if (onlyElsewhere && health >= 0) return refusal('HEALTH_FACTOR_ONLY_ON_AAVE', at(`conditions[${health}].metric`), 'Only Aave states a health factor. Elsewhere use LIQUIDATION_DISTANCE or LTV, and ask the person for that number.', CONDITION);
   const asks = (metric: GuardianMetric) => conditions?.findIndex(item => item.metric === metric) ?? -1, claims = asks('CLAIMABLE_USD'), loss = asks('IMPERMANENT_LOSS'), earned = asks('FEES_EARNED_USD'), readOnly = protocols.length > 0 && protocols.every(name => name === 'Raydium CLMM');
   const stated = CLAIMS_OF[type] ?? [], claimed = stated.some(name => (!protocols.length || (protocols as readonly string[]).includes(name)) && isOn(name, networks));
-  if (claims >= 0 && !claimed) return refusal('NOT_READ_THERE', at(`conditions[${claims}].metric`), `FloFi reads the rewards to claim of ${stated.join(' and ') || 'loans and pools'} only. Tell the person, and offer another figure.`, CONDITION);
-  if (readOnly && earned >= 0) return refusal('NOT_READ_THERE', at(`conditions[${earned}].metric`), 'What a position earned since it was opened is known only of one opened in FloFi, which opens none on Raydium. Offer the fees to collect (FEES_USD).', CONDITION);
+  // Of a kind that never compares it, the kind is what is wrong, and that is said next.
+  if (claims >= 0 && !claimed && guardianMetrics(type).includes('CLAIMABLE_USD')) return refusal('NOT_READ_THERE', at(`conditions[${claims}].metric`), `FloFi reads the rewards to claim of ${stated.join(' and ') || 'loans and pools'} only. Tell the person, and offer another figure.`, CONDITION);
+  if (readOnly && earned >= 0) return refusal('NOT_READ_THERE', at(`conditions[${earned}].metric`), 'FEES_EARNED_USD counts the fees FloFi collected, and it collects none on Raydium. Offer the fees to collect (FEES_USD).', CONDITION);
   if (readOnly && loss >= 0) return refusal('NOT_READ_THERE', at(`conditions[${loss}].metric`), 'Impermanent loss needs a position opened in FloFi, which opens none on Raydium. Tell the person, and offer another figure.', CONDITION);
   if (readOnly && prepare) return refusal('NOT_READ_THERE', at('prepare'), 'FloFi only reads Raydium positions: it prepares nothing for them. Offer an alert.', RECIPE);
   return onlyElsewhere && prepare?.untilMetric === 'HEALTH_FACTOR' ? refusal('HEALTH_FACTOR_ONLY_ON_AAVE', at('prepare.untilMetric'), 'Only Aave states a health factor. Elsewhere the goal is an LTV: ask the person for it.', RECIPE) : null;
@@ -222,7 +223,10 @@ export function guardianEditedBy(current: GuardianSettled & { readonly scope: Gu
   const open = (code: GuardianQuestion['code']) => ({ ok: false as const, missing: [{ code, at: 0, end: 0 }] }), health = (of: GuardianExpression) => leavesOf(of.root).some(leaf => leaf.metric === 'HEALTH_FACTOR');
   if (!said.ok) return open(said.code === 'METRIC_NOT_OF_TYPE' ? 'ONE_KIND' : said.code === 'COIN_NOT_THERE' ? 'CONVERT_TO' : 'RECIPE');
   const next = guardianEdited(current, { ...said.value, recipe: said.value.recipe && (recipeOver(set.prepare, said.value.recipe, recipe) ?? recipe) }, true);
-  return next.ok && health(next.value.expression) && !health(expression) && withoutHealth(protocols, networks) ? open('NOT_STATED') : next;
+  if (next.ok && health(next.value.expression) && !health(expression) && withoutHealth(protocols, networks)) return open('NOT_STATED');
+  // A figure that nothing it watches states would take the place of one that works, and never be read.
+  const nowhere = (of: GuardianExpression) => guardianNowhere({ type, protocols: protocols as readonly PortfolioProtocol[], networks: networks as readonly PortfolioNetwork[], conditions: leavesOf(of.root).map(({ metric }) => ({ metric })) }) !== null;
+  return next.ok && nowhere(next.value.expression) && !nowhere(expression) ? open('NOT_OFFERED') : next;
 }
 const PARTS: readonly (readonly (keyof GuardianSet)[])[] = [['threshold'], ['conditions', 'join'], ['sustainedMinutes', 'checkEveryMinutes'], ['during'], ['mode', 'prepare'], ['cooldownMinutes'], ['tellWhenOver']];
 /** The parts of an edit that this Guardian can take, when it leaves one of them open: what is open is asked, and the rest is not lost with it. `taken`: what of the call that is. */

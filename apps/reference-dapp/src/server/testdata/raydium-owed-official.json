@@ -1,5 +1,5 @@
 {
- "source": "@raydium-io/raydium-sdk-v2 0.2.89-alpha layouts, PositionUtils and updatePoolRewardInfos; synthetic values, no chain data",
+ "source": "@raydium-io/raydium-sdk-v2 0.2.89-alpha layouts, PositionUtils and updatePoolRewardInfos; synthetic values, no chain data. Made on 2026-12-27 by calling the package, which is GPL-3.0 and no dependency of FloFi: none of its code is here",
  "now": "1796000000",
  "cases": {
   "inRange": {

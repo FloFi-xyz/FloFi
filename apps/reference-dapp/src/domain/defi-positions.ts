@@ -40,7 +40,7 @@ export type PositionAsset = {
 export type PositionReward = { readonly address: string; readonly symbol: string; readonly decimals: number; /** Base units a claim would pay now. */ readonly units: string;
   /** More has accrued than could be worked out: `units` is the least it is owed. */ readonly recorded?: true; /** Owed, and the protocol does not let it be claimed yet. */ readonly waiting?: true };
 /**
- * BUILD-FLOFI-AUTOMATION-SOLANA-DEFI-002 (P02). READ: every reward the protocol's own program pays on this position, zero included. UNREAD: it could not be read (a closed code), which is never zero.
+ * BUILD-FLOFI-AUTOMATION-SOLANA-DEFI-002 (P02). READ: every reward of the programs FloFi asked about this position (its own reserves or pool, and on Kamino the reserves FloFi registers), zero included. UNREAD: it could not be read (a closed code), which is never zero.
  * IN_DEPOSIT: the protocol pays them into the deposit itself, so they are in its balance and there is nothing to claim. Absent: FloFi reads none for this protocol. Campaigns and points somebody
  * pays outside the protocol's program are in no state here, and none is claimed to exist.
  */

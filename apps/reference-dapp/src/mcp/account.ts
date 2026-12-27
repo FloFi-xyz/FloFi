@@ -147,10 +147,13 @@ export function positionsView(scans: readonly PositionScan[]) {
       ...scan.risk ? { risk: { healthFactor: wad(scan.risk.healthFactor), healthFactorWad: scan.risk.healthFactor, liquidationThresholdBps: scan.risk.liquidationThresholdBps } } : {},
       count: scan.positions.length,
       // An explicit allowlist of public facts: what the position holds and its range state; never prepared operations or position internals.
-      positions: scan.positions.slice(0, 20).map(p => ({ type: p.type, ...p.collateralEnabled != null ? { collateralEnabled: p.collateralEnabled } : {},
+      positions: scan.positions.slice(0, 20).map(p => ({ type: p.type, ...p.locked ? { locked: true } : {}, ...p.collateralEnabled != null ? { collateralEnabled: p.collateralEnabled } : {},
         assets: p.assets.map(a => ({ symbol: tokenSymbol(a.symbol, a.address), tokenAddress: a.address, decimals: a.decimals, units: a.units, valueUsd: a.valuation?.usd ?? null })),
         ...p.liquidity ? { liquidity: { feeTier: p.liquidity.feeTier, rangeState: p.liquidity.rangeState, status: p.liquidity.status, lowerPrice: p.liquidity.lowerPrice,
           upperPrice: p.liquidity.upperPrice, currentPrice: p.liquidity.currentPrice, priceUnit: untrustedText(`${p.liquidity.price.quote}/${p.liquidity.price.base}`, 64) } } : {},
+        // What its protocol's own program owes it. UNREAD is unknown, never none; IN_DEPOSIT is already in the balance.
+        ...p.rewards ? { rewards: { state: p.rewards.state, ...p.rewards.state === 'READ' ? { count: p.rewards.items.length, items: p.rewards.items.slice(0, 5).map(item => ({ symbol: tokenSymbol(item.symbol, item.address), tokenAddress: item.address,
+          decimals: item.decimals, units: item.units, ...item.recorded ? { atLeast: true } : {}, ...item.waiting ? { claimable: false } : {} })) } : {} } } : {},
         ...p.lending ? { lendingPosition: keys.indexOf(lendingKey(p.lending)) } : {} })),
       ...lending.length ? { lending: lending.slice(0, 20).map(lendingFacts) } : {},
       // What a lending scan could not cover or read (closed codes), never silence.
@@ -166,12 +169,12 @@ export const MAX_SUMMARY_ROWS = 20;
  * (`financial-display.ts`) says the same to a person.
  */
 export function portfolioSummaryView(snapshot: PortfolioSnapshot, left: SnapshotLeft = {}) {
-  const groups = snapshotGroups(snapshot), { totals, allocation, coverage } = snapshot, headline = snapshotHeadline(snapshot, left), parts = snapshotParts(snapshot, left), fees = collectablePart(snapshot), walletLabel = (index: number) => shortAddress(snapshot.wallets[index]!.address);
+  const groups = snapshotGroups(snapshot), { totals, allocation, coverage } = snapshot, headline = snapshotHeadline(snapshot, left), parts = snapshotParts(snapshot, left), fees = collectablePart(snapshot, left), walletLabel = (index: number) => shortAddress(snapshot.wallets[index]!.address);
   const share = (item: SnapshotShare) => ({ valueUsd: item.valueUsd, sharePercent: item.perMille / 10 });
   const token = (row: SnapshotRow) => ({ wallet: walletLabel(row.wallet), network: row.network, symbol: tokenSymbol(row.asset.symbol, row.asset.address), name: tokenName(row.asset.name), tokenAddress: row.asset.address,
     decimals: row.asset.decimals, displayUnits: row.displayUnits === undefined ? row.units : row.displayUnits, valueUsd: row.valueUsd, priceSource: row.price?.source ?? null, priceObservedAt: row.price?.observedAt ?? null,
     ...row.valueUsd === null ? { unpricedReason: row.unpriced ?? 'NO_PRICE' } : {} });
-  const capped = (rows: readonly SnapshotRow[]) => ({ count: rows.length, items: rows.slice(0, MAX_SUMMARY_ROWS).map(row => ({ ...token(row), ...row.protocol ? { protocol: row.protocol } : {}, kind: row.kind, ...row.recorded ? { atLeast: true } : {}, ...row.waiting ? { claimable: false } : {}, ...row.locked ? { locked: true } : {} })) });
+  const capped = (rows: readonly SnapshotRow[]) => ({ count: rows.length, items: rows.slice(0, MAX_SUMMARY_ROWS).map(row => ({ ...token(row), ...row.protocol ? { protocol: row.protocol } : {}, kind: row.kind, ...row.recorded ? { atLeast: true } : {}, ...row.waiting ? { claimable: false } : {} })) });
   return { available: true as const, observedAt: snapshot.observedAt, oldestObservedAt: snapshot.oldestObservedAt, mocked: snapshot.mocked,
     // `complete` is false when anything these totals cover was not read or priced, or a linked wallet is not in them: say "partial" beside the figure.
     totals: { netUsd: totals.netUsd, grossUsd: totals.grossUsd, walletUsd: totals.walletUsd, defiUsd: totals.defiUsd, debtUsd: totals.debtUsd, complete: headline.complete, leadingFigure: headline.kind,

@@ -61,7 +61,8 @@ export const portuguesePortfolioChat: Readonly<Record<string, string>> = Object.
   'Fees to collect': 'Taxas a coletar', 'Rewards to collect': 'Recompensas a coletar', 'Fees and rewards to collect{0}': 'Taxas e recompensas a coletar{0}', 'Fees and rewards to collect: {0}{1}': 'Taxas e recompensas a coletar: {0}{1}',
   'No fees or rewards were found in what could be read{0}': 'Nenhuma taxa ou recompensa foi encontrada no que pôde ser lido{0}',
   'Highest rate among the positions that could be read: {0} on {1}{2}': 'Maior taxa entre as posições que puderam ser lidas: {0} em {1}{2}', 'No rate was found in what could be read{0}': 'Nenhuma taxa foi encontrada no que pôde ser lido{0}',
-  'Liquidity that is locked for good is not in this figure.': 'A liquidez travada para sempre não entra neste valor.',
+  'Liquidity that is locked for good is in no total.': 'A liquidez travada para sempre não entra em nenhum total.',
+  'Rewards in tokens FloFi does not count: {0}.': 'Recompensas em tokens que a FloFi não conta: {0}.',
   'The protocol does not let some of these rewards be claimed yet.': 'O protocolo ainda não deixa resgatar algumas destas recompensas.',
   'No fees or rewards to collect were found{0}': 'Nenhuma taxa ou recompensa a coletar foi encontrada{0}', 'They are not part of your total until you collect them.': 'Elas não fazem parte do seu total até você coletar.',
   'Highest rate among your positions now: {0} on {1}{2}': 'Maior taxa entre as suas posições agora: {0} em {1}{2}', 'None of your positions has a rate FloFi can read now{0}': 'Nenhuma das suas posições tem uma taxa que a FloFi consiga ler agora{0}',
@@ -96,8 +97,8 @@ export const portuguesePortfolioChat: Readonly<Record<string, string>> = Object.
   'Your balances did not arrive in time, so FloFi shows no figure. Ask again in a moment.': 'Os seus saldos não chegaram a tempo, então a FloFi não mostra nenhum valor. Pergunte de novo em instantes.',
   'Your balances could not be read right now, so FloFi shows no figure. Ask again in a moment.': 'Os seus saldos não puderam ser lidos agora, então a FloFi não mostra nenhum valor. Pergunte de novo em instantes.',
   'FloFi does not read balances on {0}. It reads Ethereum, Base, Arbitrum One, Robinhood Chain, Solana and Bitcoin.': 'A FloFi não lê saldos em {0}. Ela lê Ethereum, Base, Arbitrum One, Robinhood Chain, Solana e Bitcoin.',
-  'FloFi does not read positions on {0}, so anything you have there is in no total. It reads Aave V3, Uniswap V3, Orca, Kamino Lend and Jupiter Lend.':
-    'A FloFi não lê posições em {0}, então o que você tiver lá não está em nenhum total. Ela lê Aave V3, Uniswap V3, Orca, Kamino Lend e Jupiter Lend.',
+  'FloFi does not read positions on {0}, so anything you have there is in no total. It reads Aave V3, Uniswap V3, Orca, Raydium, Kamino Lend and Jupiter Lend.':
+    'A FloFi não lê posições em {0}, então o que você tiver lá não está em nenhum total. Ela lê Aave V3, Uniswap V3, Orca, Raydium, Kamino Lend e Jupiter Lend.',
   // The analysis of price moves (domain/portfolio-intelligence-chat.ts): one price policy, the verified feed first
   'A verified Chainlink price is used first; CoinGecko\'s fills in the rest.': 'Um preço verificado da Chainlink é usado primeiro; o da CoinGecko completa o resto.',
   'SOL, USDC and USDT are valued by this deployment\'s verified Chainlink feed; CoinGecko values the rest.': 'SOL, USDC e USDT são avaliados pelo feed verificado da Chainlink desta instalação; a CoinGecko avalia o resto.',

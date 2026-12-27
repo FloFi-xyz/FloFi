@@ -611,8 +611,8 @@ export async function discoverKaminoPositions(rpc: SolanaRpc, profile: SolanaLen
   const reservesOf = (o: DecodedKaminoObligation) => [...o.deposits.map(d => d.reserve), ...o.borrows.map(b => b.reserve)];
   const reserveKeys = [...new Set(found.flatMap(f => reservesOf(f.obligation)))], at = found.length + 1;
   // The registered reserves too: what one of their farms issued stays owed after the obligation left it, and only the reserve names the farm.
-  const registered = profile.markets.map(item => item.address).filter(key => !reserveKeys.includes(key));
-  const read = await readAccounts(rpc, [...found.map(f => f.address), market, ...reserveKeys, ...registered]);
+  const registered = profile.markets.map(item => item.address), more = registered.filter(key => !reserveKeys.includes(key));
+  const read = await readAccounts(rpc, [...found.map(f => f.address), market, ...reserveKeys, ...more]);
   let lendingMarket: DecodedKaminoLendingMarket;
   try { lendingMarket = decodeKaminoLendingMarket(kaminoData(read.accounts[found.length], 'MARKET_INVALID')); } catch { return fail('MARKET_INVALID'); }
   const reserves = new Map<string, DecodedKaminoReserve | null>(reserveKeys.map((key, i) => {
@@ -635,10 +635,12 @@ export async function discoverKaminoPositions(rpc: SolanaRpc, profile: SolanaLen
   });
   if (!views.length) return views;
   // What its farms owe it, beside the position and never in the way of it: a reward that cannot be read is said to be unread, and the position stands.
-  const reserveOf = (entry: { readonly reserve: string }) => reserves.get(entry.reserve)!, left = registered.flatMap((_key, i) => { try { return [decodeReserveAccount(read.accounts[at + reserveKeys.length + i])]; } catch { return []; } });
+  const reserveOf = (entry: { readonly reserve: string }) => reserves.get(entry.reserve)!;
+  const known = new Map<string, DecodedKaminoReserve | null>([...reserves, ...more.map((key, i): [string, DecodedKaminoReserve | null] => { try { return [key, decodeReserveAccount(read.accounts[at + reserveKeys.length + i])]; } catch { return [key, null]; } })]);
+  const left = registered.flatMap(key => known.get(key) ?? []);
   const patience = Math.min(options.rewardsBudgetMs ?? 3_000, (options.rewardsBy ?? 5_000) - (Date.now() - started));
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const rewards = patience <= 0 ? null : await Promise.race([readKaminoObligationRewards((keys, slot) => readAccounts(rpc, keys, slot), owner, views.map(view => ({ address: view.obligation,
+  const rewards = patience <= 0 || left.length !== registered.length ? null : await Promise.race([readKaminoObligationRewards((keys, slot) => readAccounts(rpc, keys, slot), owner, views.map(view => ({ address: view.obligation,
     farms: kaminoRewardFarms([...view.deposits.map(reserveOf), ...left], [...view.borrows.map(reserveOf), ...left]) })), kaminoFarmUserStateAddress), new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), patience); })]);
   clearTimeout(timer);
   return views.map(view => ({ ...view, rewards: rewards?.get(view.obligation) ?? { ok: false, code: 'KAMINO_FARMS_UNAVAILABLE' } }));

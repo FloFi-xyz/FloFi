@@ -65,7 +65,7 @@ describe('what a deployment can offer', () => {
   it('is what it has a source for, of every type of Guardian', () => {
     const port = {} as YieldReadPort, price: PriceSource = { ...OFF_SOURCE, id: 'chainlink', assets: ['USDC'] };
     expect([...observerOf({}).guardians.metrics()]).toEqual([]);
-    expect([...observerOf({ portfolio: reads(snapshotOf([], [])) }).guardians.metrics()]).toEqual(['HEALTH_FACTOR', 'LTV', 'LIQUIDATION_DISTANCE', 'COLLATERAL_USD', 'DEBT_USD', 'BORROW_APY', 'SUPPLY_APY', 'CLAIMABLE_USD',
+    expect([...observerOf({ portfolio: reads(snapshotOf([], [])) }).guardians.metrics()]).toEqual(['HEALTH_FACTOR', 'LTV', 'LIQUIDATION_DISTANCE', 'COLLATERAL_USD', 'DEBT_USD', 'BORROW_APY', 'SUPPLY_APY',
       'IN_RANGE', 'RANGE_DISTANCE', 'POSITION_USD', 'POOL_TVL_USD', 'FEES_USD', 'EXPOSURE_USD', 'ALLOCATION_DRIFT']);
     const metrics = observerOf({ portfolio: reads(snapshotOf([], [])), yields: port, price }).guardians.metrics();
     for (const metric of ['MARKET_LIQUIDITY_USD', 'PEG_DEVIATION', 'BETTER_APY'] as const) expect(metrics).toContain(metric);
@@ -393,7 +393,7 @@ describe('what a pool pays, and what its price move cost a position', () => {
     expect(await seeWith(position('1', '1', '3000'), rate, {})).toBe('POOL_VOLUME_UNAVAILABLE'); const bare = observerOf({ portfolio: reads(snapshotOf([], evmScans)) }).guardians.metrics(); expect([bare.has('POOL_APY'), bare.has('IMPERMANENT_LOSS')]).toEqual([false, false]);
     expect([poolRate({ tier: 500, lpBps: 10_000 }, 0, '10'), poolRate({ tier: 500, lpBps: 10_000 }, 1, '0')]).toEqual(['0', null]);
   });
-  it('what it earned in fees is at least what its runs collected and what waits in it, at today\'s prices, only where the records account for its liquidity', async () => {
+  it('the fees collected in FloFi and the ones to collect are one figure at today\'s prices, only where the records account for its liquidity', async () => {
     const tokens = { id: 'fixture', maxAgeMs: 600_000, observe: async (asked: readonly { readonly mint: string }[]) => new Map(asked.map(token => [`base:${token.mint}`, { ok: true, observation: { priceUsd: token.mint === USDC ? '1' : '3000', observedAt: SCANNED, source: 'COINGECKO', evidence: 'PUBLIC_READ_ONLY' } }])) } as never;
     const earned = async (record: object, rows = position('1', '1', '3000'), value = '1') => { const own: ConditionObserverDeps = { price: OFF_SOURCE, tokens, portfolio: reads(snapshotOf(rows, evmScans)) };
       return told(await createGuardianObserver({ ...own, sources: createReadSources(own), openings: async () => ({ ok: true, byPosition: new Map([[NFT(7), { ...opened, ...record }]]) }) }).observe({ owner: OWNER_A, guardian: guardian('LIQUIDITY', WALLET, is('FEES_EARNED_USD', 'GT', value)), now: NOW }))[NFT(7)]?.[0]; };
@@ -401,8 +401,9 @@ describe('what a pool pays, and what its price move cost a position', () => {
     // Collected 0.002 WETH and 4 USDC, waiting 0.001 WETH and 2 USDC.
     expect(await earned({ collected: ['2000000000000000', '4000000'] }, fees)).toBe('15');
     expect(await earned({}, fees)).toBe('FEES_RECORD_INCOMPLETE'); expect(await earned({ collected: ['0', '0'], liquidity: '78' }, fees)).toBe('OPENING_CHANGED');
-    // Fees collected elsewhere leave no trace here, so it can prove "more than" and never "less than". Without a word on what waits, what was collected is still the least.
-    const collected = { collected: ['2000000000000000', '4000000'] }; expect(await earned(collected, fees, '20')).toBe('FEES_EARNED_AT_LEAST'); expect(await earned(collected, fees.filter(item => item.kind === 'LIQUIDITY'))).toBe('10');
+    // Below the threshold it is a figure too. Without a word on what waits, or only on what was recorded, it is the least there is.
+    const collected = { collected: ['2000000000000000', '4000000'] }, silent = fees.filter(item => item.kind === 'LIQUIDITY'), recorded = fees.map(item => item.kind === 'COLLECTABLE_FEE' ? { ...item, recorded: true as const } : item); expect(await earned(collected, fees, '20')).toBe('15');
+    expect([await earned(collected, silent), await earned(collected, silent, '20'), await earned(collected, recorded), await earned(collected, recorded, '20')]).toEqual(['10', 'POSITION_FEES_RECORDED_ONLY', '15', 'POSITION_FEES_RECORDED_ONLY']);
     // A run settled after the position was read may have collected what still counts as waiting there.
     const before = new Date(Date.parse(SCANNED) - 1_000).toISOString(); expect([await earned({ ...collected, changedAt: before }, fees), await earned({ ...collected, changedAt: SCANNED }, fees), await earned({ ...collected, changedAt: null }, fees)]).toEqual(['15', 'PORTFOLIO_STALE', 'PORTFOLIO_STALE']);
   });

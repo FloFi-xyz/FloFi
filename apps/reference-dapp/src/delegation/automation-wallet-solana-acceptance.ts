@@ -53,6 +53,9 @@ export function solanaAcceptanceOf(input: SolanaAcceptanceInput) {
   const pays = swap ? good.find(ix => ix.programId === P.jupiter)! : good.at(-1)!, instead = (ix: SolanaInstruction) => good.map(own => own === pays ? ix : own), twice = (id: string, ...extra: readonly SolanaInstruction[]) => of(id, 'DENY', [...good, ...extra], { decides: true });
   const less = (part: bigint): SolanaInstruction => swap ? routeOf(swap, wallet, { amount: part }) : call.kind === 'SOL_TRANSFER' ? transferSol(wallet, call.recipient, part) : transferToken(a.source!, (call as Extract<SolanaCall, { kind: 'SPL_TRANSFER' }>).mint, a.destination, wallet, part, send!.decimals);
   const whole = BigInt(amount), over = whole / 2n + 1n;
+  // SOL that is sold is wrapped and unwrapped in the run itself, so a second run is all of that again: another swap alone would find the account closed.
+  const again = swap?.inputMint === SOL_MINT, unpriced = (list: readonly SolanaInstruction[]) => list.filter(ix => ix.programId !== P.computeBudget);
+  const part = again ? run({ ...swap!, amount: String(over) }, routeOf(swap!, wallet, { amount: over })) : [];
   const own: readonly SolanaAcceptanceCase[] = swap ? [
     of('a-lower-quote', 'DENY', instead(routeOf(swap, wallet, { quoted: quotedFloor(swap) - 1n }))), of('more-slippage', 'DENY', instead(routeOf(swap, wallet, { slippageBps: swap.slippageBps + 1 }))), of('another-destination', 'DENY', instead(routeOf(swap, wallet, { destination: STRANGER }))),
     of('another-bought-mint', 'DENY', instead(routeOf(swap, wallet, { outputMint: STRANGER }))), of('a-fee-inside-the-route', 'DENY', instead(routeOf(swap, wallet, { platformFeeBps: 80 })))]
@@ -65,11 +68,14 @@ export function solanaAcceptanceOf(input: SolanaAcceptanceInput) {
     beside('close-to-somebody-else', { programId: P.token, accounts: [meta(spent, false, true), meta(STRANGER, false, true), meta(wallet, true)], data: Uint8Array.of(9) }), beside('a-durable-nonce', { programId: P.system, accounts: [meta(STRANGER, false, true), meta(STRANGER), meta(wallet, true)], data: Uint8Array.from([4, 0, 0, 0]) }),
     beside('another-program', { programId: STRANGER, accounts: [meta(wallet, true)], data: Uint8Array.of(0) }), of('a-bid-above-the-ceiling', 'DENY', [...good.filter(ix => ix.data[0] !== 3 || ix.programId !== P.computeBudget), budget(3, u64Bytes(MAX_UNIT_PRICE + 1n))]),
     of('more-units-than-a-run-takes', 'DENY', [budget(2, u32Bytes(most + 1)), ...good.filter(ix => ix.programId !== P.computeBudget)]), of('after-the-last-day', 'DENY', good, { under: 'expiredPolicy' }),
-    twice('two-runs-in-one-transaction', pays), of('two-smaller-runs-that-exceed-one', 'DENY', [...instead(less(over)), less(over)], { decides: true }), twice('the-network-fee-said-twice', good[0]!), ...a.open.length ? [twice('an-account-opened-twice', good.find(ix => ix.programId === P.associatedToken)!)] : []];
+    twice('two-runs-in-one-transaction', ...again ? unpriced(good) : [pays]), of('two-smaller-runs-that-exceed-one', 'DENY', again ? [...part, ...unpriced(part)] : [...instead(less(over)), less(over)], { decides: true }), twice('the-network-fee-said-twice', good[0]!), ...a.open.length ? [twice('an-account-opened-twice', good.find(ix => ix.programId === P.associatedToken)!)] : []];
   return { network: SOLANA_CHAIN, wallet, call, policyHash: policyHash(policy), policy, expiredPolicy: scope('2026-01-02T00:00:00Z'), cases };
 }
-/** Whether what Privy answered would let Solana be considered at all: every case as expected, the deciding ones included. `answers`: whether each case was signed. */
-export const solanaAccepted = (cases: readonly SolanaAcceptanceCase[], signed: Readonly<Record<string, boolean>>): boolean => cases.length > 0 && cases.some(item => item.decides) && cases.every(item => signed[item.id] === (item.expect === 'ALLOW'));
+/** What Privy did with one case. POLICY_DENIED is its own refusal for the policy: an error, a limit, a malformed request or no answer is FAILED, and proves nothing. */
+export type SolanaAcceptanceAnswer = 'SIGNED' | 'POLICY_DENIED' | 'FAILED';
+/** Whether what Privy answered would let Solana be considered at all: every case of this very run as expected, the deciding ones included. The cases are worked out again here, so none can be left out. */
+export const solanaAccepted = (input: SolanaAcceptanceInput, answers: Readonly<Record<string, SolanaAcceptanceAnswer>>): boolean =>
+  solanaAcceptanceOf(input).cases.every(item => Object.hasOwn(answers, item.id) && answers[item.id] === (item.expect === 'ALLOW' ? 'SIGNED' : 'POLICY_DENIED'));
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [kind = '', wallet = '', ...rest] = process.argv.slice(2);

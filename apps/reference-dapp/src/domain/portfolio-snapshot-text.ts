@@ -17,6 +17,7 @@ const said = (text: string, ...values: string[]): Said => ({ text, values });
 /** Every sentence this module can return, for the catalog's test: `{0}` is a list of names unless the sentence says otherwise. */
 export const SNAPSHOT_TEXT = Object.freeze({
   rewardsUnread: 'The rewards of these positions could not be read: {0}.',
+  collectableMore: 'These positions may have more to collect than FloFi could read: {0}.',
   nothingPriced: 'No total is shown because nothing that was read has a verified price.',
   assetsUnpriced: 'No total is shown because these assets have no verified price: {0}.',
   balancesUnread: 'No total is shown because balances could not be read: {0}.',
@@ -196,12 +197,22 @@ export function snapshotGroups(snapshot: PortfolioSnapshot): SnapshotGroups {
   return { assets: rows.filter(row => wallet(row) && !markedRow(row) && (row.catalog || countedAs(row) === 'WALLET' && (signedCents(row.valueUsd) ?? 0n) > 0n)), listed: rows.filter(row => wallet(row) && row.catalog && !markedRow(row)), unverified: rows.filter(row => wallet(row) && !row.catalog && !markedRow(row)), marked: rows.filter(markedRow),
     collectable: rows.filter(row => (row.kind === 'COLLECTABLE_FEE' || row.kind === 'REWARD') && !markedRow(row) && !(row.units !== null && /^0+$/.test(row.units))), unpriced: rows.filter(row => countedAs(row) !== null && row.valueUsd === null) };
 }
+/** A pool position that says nothing of its fees, and an amount that is only the least there is. */
+const feesUnstated = ({ rows }: PortfolioSnapshot, row: SnapshotRow): boolean => row.kind === 'LIQUIDITY' && !rows.some(other => other.kind === 'COLLECTABLE_FEE' && other.wallet === row.wallet && other.positionId === row.positionId);
+export const leastKnown = (row: SnapshotRow): boolean => (row.kind === 'COLLECTABLE_FEE' || row.kind === 'REWARD') && row.recorded === true && !markedRow(row);
 /**
- * What can be collected in all, and whether that is all of it: a row without a value, one that states only what was recorded so far, or a position whose rewards could not be read leaves more to know.
+ * What can be collected in all, and whether that is all of it: a protocol that was not read whole, a wallet left out, a row without a value, one that states only what was recorded so far (nothing too), a pool
+ * position that says nothing of its fees, or a position whose rewards could not be read leaves more to know.
  */
-export function collectablePart(snapshot: PortfolioSnapshot): SnapshotPart {
+export function collectablePart(snapshot: PortfolioSnapshot, left: SnapshotLeft = {}): SnapshotPart {
   const { collectable } = snapshotGroups(snapshot), sum = rowsPart(collectable);
-  return { usd: sum.usd, complete: sum.complete && !collectable.some(row => row.recorded) && !unreadRewards(snapshot).length };
+  const more = snapshot.rows.some(row => feesUnstated(snapshot, row) || leastKnown(row));
+  return { usd: sum.usd, complete: sum.complete && !more && !unreadRewards(snapshot).length && !walletsLeft(left).length && snapshot.coverage.protocols.every(protocolRead) };
+}
+/** Why the sum of what can be collected is not whole, in words: whatever makes `collectablePart` partial, except a row that says its own reason. */
+export function collectableGaps(snapshot: PortfolioSnapshot): readonly Said[] {
+  const { protocols } = snapshot.coverage, more = [...new Set(snapshot.rows.filter(row => feesUnstated(snapshot, row) || leastKnown(row)).map(row => `${row.protocol} · ${networkName(row.network)}`))];
+  return [...rewardsUnreadText(snapshot), ...more.length ? [said(SNAPSHOT_TEXT.collectableMore, list(more))] : [], ...snapshotGaps({ ...snapshot, rows: [], coverage: { ...snapshot.coverage, networks: [], protocols } })];
 }
 export const unreadRewards = (snapshot: PortfolioSnapshot) => (snapshot.rewards ?? []).filter(item => item.code !== null);
 /** The positions whose rewards could not be read, in words. */

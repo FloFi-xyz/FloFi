@@ -52,7 +52,7 @@ compares or shows.
 | Type | Figures |
 | --- | --- |
 | LENDING | health factor (Aave only), loan-to-value, distance to liquidation, collateral, debt, borrow rate, supply APY, liquidity of the market, rewards to claim (Aave and Kamino) |
-| LIQUIDITY | in range, distance to the range edge, position value, pool TVL, pool fee rate, impermanent loss, fees to collect, fees earned since it was opened, rewards to claim (Raydium only) |
+| LIQUIDITY | in range, distance to the range edge, position value, pool TVL, pool fee rate, impermanent loss, fees to collect, total of fees collected in FloFi and still to collect, rewards to claim (Raydium only) |
 | STABLECOIN | distance from the peg, amount held (wallet, supplied and in pools) |
 | YIELD | APY, without rewards, rewards, market TVL, market liquidity, extra APY of another market |
 | IDLE | balance available after the gas reserve and what open workflows need, highest APY available |
@@ -68,12 +68,13 @@ converted into each other.
   whole pool: not a forecast and not the position's own rate. A pool whose fee changes by itself has none.
 - **Impermanent loss.** What the position holds against having kept the tokens that opened it, both at the pool's price of the moment, fees apart. The tokens that opened it are the exact amounts of the FloFi run that did. What its owner took out of it through
   FloFi is in the same records, so what is left is compared with the same share of those tokens. A position opened elsewhere, or changed elsewhere since, has no benchmark and says so.
-- **Fees earned since it was opened.** What FloFi's own collections and withdrawals paid beyond principal, plus what waits in the position now, each token at today's price. It is measured and already earned: no rate and no
-  forecast. Only of a position opened in FloFi and changed only there.
+- **Total of fees collected in FloFi and still to collect.** What FloFi's own collections and withdrawals paid beyond principal, plus what waits in the position now, each token at today's price. It is measured: no rate and no
+  forecast. Fees collected in another app leave no trace here and are not in it, which is why it has this name. Only of a Uniswap or Orca position opened in FloFi whose liquidity its records account for; a run settled after the
+  position was read makes it unknown until the next read.
 - **Raydium.** Concentrated liquidity positions are read from the chain by the wallet's NFTs, with range, value, and the fees and pool rewards up to now, worked out as Raydium's program does from the pool, both ticks and the chain's clock at one
   slot. When those cannot be read, what the position recorded is the least it is owed. A position locked in Raydium's own locking program is found by the NFT the lock left in the wallet, when the whole chain of proof holds. It is in no total:
   nobody can take its liquidity out. FloFi prepares nothing for any of them.
-- **Kamino rewards.** What Kamino's farms program owes the obligation now, less the program's own fee on a claim, over the farms of its deposits and debts. A reward the program does not let be claimed yet is left out of this figure. FloFi prepares no claim.
+- **Kamino rewards.** What Kamino's farms program owes the obligation now, less the program's own fee on a claim, over the farms of its deposits and debts and of the three reserves FloFi registers, which may still owe an obligation that left them. A reward the program does not let be claimed yet is left out of this figure. FloFi prepares no claim.
 - **Jupiter Lend rewards** are paid into the exchange rate of the deposit: they are in its balance, and there is nothing to claim.
 - **Aave rewards.** What the market's own rewards contract says can be claimed now over every reserve of the market, also of a deposit that was withdrawn, each reward at its own price. FloFi prepares no claim. Rewards paid outside the protocol are not in it.
 - **Euro and real coins.** EURC, EURS and BRS are compared with one euro or one real: the market price of the exact address against Chainlink's EUR/USD or BRL/USD on Base. The rate may be six hours old while the currency

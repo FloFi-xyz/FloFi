@@ -1166,12 +1166,14 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
     } catch { return { code: 'PORTFOLIO_SUMMARY_UNAVAILABLE' }; } finally { clearTimeout(timer); }
   };
   register('get_portfolio', 'Portfolio and positions', 'Read-only portfolio of the account\'s linked wallets on the mainnets this deployment enables. `summary` is the total over ' +
-    'all of them (net worth, assets in wallets and in DeFi, debt, allocation by network, asset and protocol, lending risk, fees to collect, tokens outside FloFi\'s list and what ' +
+    'all of them (net worth, assets in wallets and in DeFi, debt, allocation by network, asset and protocol, lending risk, fees and rewards to collect, tokens outside FloFi\'s list and what ' +
     'could not be read), computed by the same service as the FloFi app, and `display` says it in EN and PT. `wallets` holds each wallet\'s balances (validated token catalogs) and, ' +
     'unless positions is false, its Aave, Uniswap, Orca, Raydium, Kamino Lend and Jupiter Lend positions (lending risk in each protocol\'s own terms, never an Aave health factor for ' +
     'Solana). USD comes from FloFi\'s verified price feed first, and from CoinGecko\'s price of the exact contract or mint where no feed serves the asset (priceSource says ' +
     'which); an asset with neither has no value, never an estimate. In `summary`, a token outside FloFi\'s list counts only when CoinGecko also states its market cap or FloFi ' +
     'registers it as a dollar coin: otherwise it has no value there, even where a price is quoted, and its reason or `notCounted` says so. Only linked wallets can be read (get_account); what could not be read is reported so, never as zero. ' +
+    'What can be collected is in no total: `atLeast` means that more may be due, `claimable: false` that the protocol does not let it be claimed yet, and `rewardsUnread` that the rewards of a position are unknown, not zero. ' +
+    'A `locked` position can never be withdrawn, so it is in no total either; its fees can still be collected. FloFi reads rewards and prepares no claim of them. ' +
     'Each figure carries its observedAt time; it is not a quote. Nothing is stored, signed or sent.', Schemas.portfolio, { readOnlyHint: true, destructiveHint: false,
     idempotentHint: false, openWorldHint: true }, async args => {
     const principal = ctx.principal, state = ctx.state, reads = portfolioReadState(principal);

@@ -95,7 +95,7 @@ describe('the page on the snapshot', () => {
     expect(shown).toMatch(/Fees and rewards to collect Partial Not in the total/); expect(shown).toMatch(/≥ 1\.25 USDC Reward · Kamino Lend · Solana · 7xKX…gAsU · not claimable yet \$1\.25/); expect(shown).toMatch(/\$4\.45 in all \(partial\)/);
     expect(html).toContain('title="The rewards of these positions could not be read: Kamino Lend · Solana');
     // Nothing to collect that is known, and something nobody read: the panel stays, or it would look like nothing is owed.
-    answer = ok({ ...whole, rows: whole.rows.filter(row => row.kind !== 'COLLECTABLE_FEE'), rewards: unread } as typeof whole); expect(text(await open().settle())).toMatch(/Fees and rewards to collect Partial/);
+    answer = ok({ ...whole, rows: whole.rows.filter(row => row.kind !== 'COLLECTABLE_FEE'), rewards: unread } as typeof whole); expect(text(await open().settle())).toMatch(/Fees and rewards to collect Partial Not in the total .*— Reward · /);
   });
   it('never says that nothing was found beside a net worth that counts a token outside the list', async () => {
     const whole = fixtureSnapshot(), outside = whole.rows.filter(row => row.asset.symbol === 'NOPE'); answer = ok({ ...whole, rows: outside } as typeof whole); let shown = text(await open().settle());

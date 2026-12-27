@@ -122,6 +122,7 @@ const LIFECYCLE_EN = {
       : `${shown} of your ${total} liquidity position${total === 1 ? ' is' : shown === 1 ? 's is' : 's are'} ${filter === 'IN' ? 'in range' : 'out of range'}:`,
   listMore: (hidden: number) => `${hidden} more not shown here: name the network or the pair to see them.`,
   listRounded: 'Amounts are rounded down to six decimals; ask about one position for its exact amounts.',
+  readOnlyAlone: 'Reading positions changes nothing.',
   readOnly: 'Reading positions changes nothing. Ask to collect fees, remove part of the liquidity or exit a position, and FloFi prepares it for Review; nothing is removed until you confirm and sign in your wallet.',
   inspectMany: (count: number, shown: number) => count > shown ? `${count} positions match; here are the first ${shown}. Name the network or the pair to narrow it down.`
     : `${count} positions match:`,
@@ -183,6 +184,7 @@ const LIFECYCLE_PT: LifecycleCopy = {
       : `${shown} das suas ${total} ${total === 1 ? 'posição' : 'posições'} de liquidez ${shown === 1 ? 'está' : 'estão'} ${filter === 'IN' ? 'dentro' : 'fora'} da faixa:`,
   listMore: hidden => `Mais ${hidden} não ${hidden === 1 ? 'aparece' : 'aparecem'} aqui: diga a rede ou o par para vê-las.`,
   listRounded: 'Valores arredondados para baixo com seis casas decimais; pergunte sobre uma posição para ver os valores exatos.',
+  readOnlyAlone: 'Ler posições não muda nada.',
   readOnly: 'Ler posições não muda nada. Peça para coletar taxas, remover parte da liquidez ou sair de uma posição, e o FloFi prepara para a revisão; nada é removido até você confirmar e assinar na sua carteira.',
   inspectMany: (count, shown) => count > shown ? `${count} posições correspondem; aqui estão as ${shown} primeiras. Diga a rede ou o par para restringir.`
     : `${count} posições correspondem:`,

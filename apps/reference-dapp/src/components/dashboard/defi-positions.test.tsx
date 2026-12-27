@@ -97,10 +97,12 @@ describe('Dashboard liquidity position actions', () => {
     const at = '2026-12-27T12:00:00.000Z', reward = (units: string, more: object = {}) => ({ address: 'KmnoTestMint11111111111111111111111111111111', symbol: 'KMNO', decimals: 6, units, ...more });
     const shown = (patch: Partial<PositionScan['positions'][number]>, language: 'EN' | 'PT' = 'EN') => { const [only] = scans(uniswap());
       return renderToStaticMarkup(<LocaleProvider initialLanguage={language}><PositionResults scans={[{ ...only!, positions: [{ ...only!.positions[0]!, ...patch }] }]} prepare={prepare}/></LocaleProvider>); };
-    expect(shown({ rewards: { state: 'READ', observedAt: at, items: [reward('2500000', { recorded: true, waiting: true })] } })).toMatch(/Rewards to collect · not claimable yet.*≥ .*2\.5/s);
-    expect(shown({ rewards: { state: 'UNREAD', code: 'KAMINO_FARMS_UNAVAILABLE' } })).toMatch(/Rewards to collect<\/dt><dd>Unavailable/);
-    for (const patch of [{}, { rewards: { state: 'READ', observedAt: at, items: [reward('0')] } as const }, { rewards: { state: 'IN_DEPOSIT' } as const }]) expect(shown(patch)).not.toContain('Rewards to collect');
-    expect(shown({ locked: true })).toContain('Locked for good'); expect(shown({ locked: true, rewards: { state: 'READ', observedAt: at, items: [reward('2500000')] } }, 'PT')).toMatch(/Travada para sempre.*Recompensas a coletar/s);
+    expect(shown({ rewards: { state: 'READ', observedAt: at, items: [reward('2500000', { recorded: true, waiting: true })] } })).toMatch(/Rewards to claim · not claimable yet.*≥ .*2\.5/s);
+    expect(shown({ rewards: { state: 'UNREAD', code: 'KAMINO_FARMS_UNAVAILABLE' } })).toMatch(/Rewards to claim<\/dt><dd>Unavailable/);
+    // None that was only recorded is not known to be none.
+    expect(shown({ rewards: { state: 'READ', observedAt: at, items: [reward('0', { recorded: true })] } })).toMatch(/Rewards to claim<\/dt><dd[^>]*>— KMNO/);
+    for (const patch of [{}, { rewards: { state: 'READ', observedAt: at, items: [reward('0')] } as const }, { rewards: { state: 'IN_DEPOSIT' } as const }]) expect(shown(patch)).not.toContain('Rewards to claim');
+    expect(shown({ locked: true })).toContain('Locked for good'); expect(shown({ locked: true, liquidity: uniswap({ manageable: { ok: false, reason: 'LIQUIDITY_LOCKED' }, operations: [] }) })).not.toContain('FloFi cannot prepare'); expect(shown({ locked: true, rewards: { state: 'READ', observedAt: at, items: [reward('2500000')] } }, 'PT')).toMatch(/Travada para sempre.*Recompensas a resgatar/s);
   });
   it('offers only the actions the verified view lists, and none without a hand-off or for an unmanageable position', () => {
     const all = renderToStaticMarkup(<PositionResults scans={scans(uniswap())} prepare={prepare}/>);

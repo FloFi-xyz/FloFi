@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY as SOLANA, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import { base58Encode, publicKeyBytes, type SolanaRpc } from '@defi-workflow-engine/reference-compiler';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { liquidityViewValid } from '../domain/copilot-positions';
 import type { LiquidityPositionView } from '../domain/liquidity-positions';
 import type { ValuePositionAsset } from './defi-positions-evm';
@@ -60,25 +60,26 @@ function world(item: Case, more: Readonly<Record<string, Raw | null>> = {}): Rec
     [pool.vaults[0]]: token(pool.mints[0], item.pool, 5n), [pool.vaults[1]]: token(pool.mints[1], item.pool, 6n), ...Object.fromEntries(item.arrays.map(({ start, data }) => [raydiumTickArrayAddress(item.pool, start), raw(data)])),
     ...Object.fromEntries(item.mints.flatMap((mint, i) => [[mint, mintOf(6)], [item.vaults[i]!, token(mint, item.pool, 2n ** 64n - 1n)]])), ...more };
 }
-const lock = (item: Case, patch: { readonly mint?: string; readonly certificate?: string } = {}): Raw => { const data = new Uint8Array(241); [[9, OWNER], [41, item.pool], [73, raydiumPositionAddress(item.nft)], [105, patch.certificate ?? HELD], [137, patch.mint ?? FEE_NFT]].forEach(([at, address]) => data.set(publicKeyBytes(address as string), at as number)); return { owner: RAYDIUM_LOCK_PROGRAM, data }; };
+const lock = (item: Case, patch: { readonly mint?: string; readonly certificate?: string; readonly kind?: string } = {}): Raw => { const data = new Uint8Array(241); data.set(Buffer.from(patch.kind ?? '34170507aa5a6cd5', 'hex')); [[9, OWNER], [41, item.pool], [73, raydiumPositionAddress(item.nft)], [105, patch.certificate ?? HELD], [137, patch.mint ?? FEE_NFT]].forEach(([at, address]) => data.set(publicKeyBytes(address as string), at as number)); return { owner: RAYDIUM_LOCK_PROGRAM, data }; };
 /** The tokens of these accounts are no real ones, so they have no symbol a surface takes. */
 const named = (view: LiquidityPositionView) => ({ ...view, token0: { ...view.token0, symbol: 'AAA' }, token1: { ...view.token1, symbol: 'BBB' } });
 const unvalued: ValuePositionAsset = asset => ({ ...asset, valuation: null });
-/** `refused`: any request that names this account fails. */
-async function read(nft: string, accounts: Readonly<Record<string, Raw | null>>, refused?: string) {
+/** `refused`: any request that names this account fails, or with `until` never answers a scan that must end by then. */
+async function read(nft: string, accounts: Readonly<Record<string, Raw | null>>, refused?: string, until?: number) {
   const own = key(100), all: Record<string, Raw | null> = { ...accounts, [own]: token(nft, OWNER, 1n) }, asked: (readonly string[])[] = [], encoded = (item: Raw) => ({ owner: item.owner, lamports: 1, executable: false, rentEpoch: 0, data: [Buffer.from(item.data).toString('base64'), 'base64'] });
   const rpc: SolanaRpc = async (method, params) => {
     if (method === 'getGenesisHash') return SOLANA.genesisHash;
     if (method === 'getTokenAccountsByOwner') return { context: { slot: 10 }, value: (params[1] as { programId: string }).programId === TOKEN ? [{ pubkey: own, account: encoded(all[own]!) }] : [] };
-    asked.push(params[0] as string[]); if (refused && (params[0] as string[]).includes(refused)) throw new Error('refused');
+    asked.push(params[0] as string[]); if (refused && (params[0] as string[]).includes(refused)) { if (until !== undefined) await new Promise(() => undefined); throw new Error('refused'); }
     const { dataSlice } = params[1] as { dataSlice?: { offset: number; length: number } }, value = (params[0] as string[]).map(address => { const held = all[address]; return held ? encoded(dataSlice ? { ...held, data: held.data.slice(dataSlice.offset, dataSlice.offset + dataSlice.length) } : held) : null; });
     // A node answers no more than the client takes.
     if (value.some(account => account && account.data[0]!.length > 1_000_000)) throw new Error('too large');
     return { context: { slot: 11 }, value };
   };
-  return { scan: await raydiumPositions(rpc, OWNER, new Date('2026-12-27T12:00:00Z'), unvalued, await positionCertificates(rpc, OWNER)), asked };
+  return { scan: await raydiumPositions(rpc, OWNER, new Date('2026-12-27T12:00:00Z'), unvalued, await positionCertificates(rpc, OWNER), until), asked };
 }
 
+afterEach(() => { vi.useRealTimers(); });
 describe('the fees and rewards of a position in a wallet', () => {
   const item = of('inRange');
   it('are what they are now, from the pool, both ticks and the clock of one request', async () => {
@@ -108,6 +109,13 @@ describe('the fees and rewards of a position in a wallet', () => {
     for (const about of [item.vaults[0]!, CLOCK]) { const { scan } = await read(item.nft, world(item), about); expect(scan).toMatchObject({ status: 'COMPLETE', positions: [{ id: item.nft }] }); }
     expect((await read(item.nft, world(item), item.vaults[0]!)).scan.positions[0]!.rewards).toEqual({ state: 'UNREAD', code: 'RAYDIUM_REWARDS_UNAVAILABLE' }); expect((await read(item.nft, world(item), CLOCK)).scan.positions[0]!.liquidity!.collectable).toBeNull();
   });
+  it('take no more time than the scan has: a node that does not answer is not asked for more, and with no time left nothing extra is asked', async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-12-27T12:00:00Z') });
+    const start = Date.now(), reading = read(item.nft, world(item), CLOCK, start + 4_000); await vi.advanceTimersByTimeAsync(2_499); let ended = false; void reading.then(() => { ended = true; }); await vi.advanceTimersByTimeAsync(0); expect(ended).toBe(false);
+    await vi.advanceTimersByTimeAsync(1); const { scan, asked } = await reading; expect(asked.some(keys => keys.includes(CLOCK))).toBe(true);
+    expect(scan).toMatchObject({ status: 'COMPLETE', positions: [{ id: item.nft, rewards: { state: 'UNREAD' }, liquidity: { collectable: null } }] }); expect(asked.some(keys => keys.includes(item.vaults[0]!))).toBe(false);
+    const late = await read(item.nft, world(item), undefined, Date.now()); vi.useRealTimers(); expect(late.scan.status).toBe('COMPLETE'); expect(late.asked.some(keys => keys.includes(CLOCK) || keys.includes(item.vaults[0]!))).toBe(false);
+  });
   it('of a pool that pays no reward are none, which is a fact', async () => {
     expect((await read(of('sameArray').nft, world(of('sameArray')))).scan.positions[0]!.rewards).toMatchObject({ state: 'READ', items: [] });
   });
@@ -121,7 +129,7 @@ describe('a position locked in Raydium\'s own program', () => {
     expect(liquidityViewValid(named(found!.liquidity!))).toBe(true); expect(found!.rewards).toMatchObject({ state: 'READ' });
   });
   it('is refused when any link of the proof is missing: another lock, an NFT the program does not hold, or one that is somebody else\'s', async () => {
-    for (const { scan } of [await locked({ mint: key(77) }), await locked({}, { [HELD]: token(item.nft, OWNER, 1n) }), await locked({}, { [HELD]: token(key(78), RAYDIUM_LOCK_AUTHORITY, 1n) }), await locked({}, { [HELD]: null })])
+    for (const { scan } of [await locked({ mint: key(77) }), await locked({ kind: '0000000000000000' }), await locked({}, { [HELD]: token(item.nft, OWNER, 1n) }), await locked({}, { [HELD]: token(key(78), RAYDIUM_LOCK_AUTHORITY, 1n) }), await locked({}, { [HELD]: null })])
       expect(scan).toMatchObject({ status: 'PARTIAL', positions: [] });
   });
 });

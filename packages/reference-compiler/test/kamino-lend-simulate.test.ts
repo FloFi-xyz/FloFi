@@ -423,10 +423,16 @@ describe('Kamino Lend refusals: cluster, market, reserve, simulation, Review, re
     chain.seedFarm(farmOf(USDC.reserve), obligation, { ...paying, unclaimed: 700n });
     const [view] = await discoverKaminoPositions(chain.rpc, KAMINO_LEND_MAINNET, owner);
     expect(view!.deposits.map(deposit => deposit.reserve)).toEqual([SOL.reserve]); expect(view!.rewards).toMatchObject({ ok: true, observedAt: new Date(unix * 1_000).toISOString(), rewards: [{ mint: USDC.asset.mint, units: '705' }] });
+    // One that owes it in another use now (USDC, supplied before and borrowed since), and one that only another obligation of the owner still uses.
+    const second = chain.seedObligation(owner, { id: 1, deposits: [{ reserve: USDT.reserve, liquidity: 50n * USDC_UNIT }], borrows: [{ reserve: USDC.reserve, amount: 5n * USDC_UNIT }] });
+    for (const farm of [farmOf(SOL.reserve), farmOf(USDT.reserve)]) chain.seedFarm(farm, second, paying); chain.seedFarm(farmOf(USDC.reserve), second, { ...paying, unclaimed: 11n });
+    for (const reserve of [SOL.reserve, USDC.reserve, USDT.reserve]) { const debt = chain.reserve(reserve)!.farmDebt; if (debt !== '11111111111111111111111111111111') for (const holder of [obligation, second]) chain.seedFarm(debt, holder, paying); }
+    const owed = new Map((await discoverKaminoPositions(chain.rpc, KAMINO_LEND_MAINNET, owner)).map(item => [item.obligation, item.rewards]));
+    expect(owed.get(second)).toMatchObject({ ok: true, rewards: [{ units: '11' }] }); expect(owed.get(obligation)).toMatchObject({ ok: true, rewards: [{ units: '705' }] });
     // A farm that never answers, or a read that already used its time: the position is there, and its rewards are unread.
     const hangs: SolanaRpc = (method, params) => method === 'getMultipleAccounts' && (params[0] as string[]).includes(SOLANA_CLOCK_SYSVAR) ? new Promise(() => undefined) : chain.rpc(method, params);
-    for (const [rpc, options] of [[hangs, { rewardsBudgetMs: 20 }], [chain.rpc, { rewardsBy: 0 }]] as const) { const [found] = await discoverKaminoPositions(rpc, KAMINO_LEND_MAINNET, owner, options);
-      expect(found!.obligation).toBe(obligation); expect(found!.rewards).toEqual({ ok: false, code: 'KAMINO_FARMS_UNAVAILABLE' }); }
+    for (const [rpc, options] of [[hangs, { rewardsBudgetMs: 20 }], [chain.rpc, { rewardsBy: 0 }]] as const) { const found = (await discoverKaminoPositions(rpc, KAMINO_LEND_MAINNET, owner, options)).find(item => item.obligation === obligation);
+      expect(found!.rewards).toEqual({ ok: false, code: 'KAMINO_FARMS_UNAVAILABLE' }); }
   });
   it('refuses a wrong cluster, an emergency market, disabled borrowing, a reserve that differs from its pins or is not Active', async () => {
     const wrong = setup({ genesisHash: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG' });

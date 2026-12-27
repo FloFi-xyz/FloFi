@@ -328,7 +328,12 @@ describe('long lists and names from contracts', () => {
     expect(web({ ask: 'OVERVIEW' }, five).replaceAll('\\', '')).toContain('…and 1 more position, worth $1,000.00, with $500.00 owed on it.');
     // Liquidity that was locked for good is not something the person has, so it is not in what the rest is worth.
     const locked = fixtureRow({ symbol: 'USDC', address: FIXTURE_USDC, units: '1000000', usd: '1', group: 'USDC', kind: 'LIQUIDITY' as const, protocol: 'Raydium CLMM', positionId: 'z', discovery: 'POSITION' as const, locked: true });
-    expect(web({ ask: 'OVERVIEW' }, reportOf(fixtureSnapshot({ wallets, rows: [...[0, 1, 2, 3, 4].flatMap(loan), locked], risk: [] }))).replaceAll('\\', '')).toMatch(/…and 2 more positions, worth \$1,000\.00 together, with \$500\.00 owed on them\.\n- Liquidity that is locked for good is not in this figure\./);
+    expect(web({ ask: 'OVERVIEW' }, reportOf(fixtureSnapshot({ wallets, rows: [...[0, 1, 2, 3, 4].flatMap(loan), locked], risk: [] }))).replaceAll('\\', '')).toMatch(/…and 2 more positions, worth \$1,000\.00 together, with \$500\.00 owed on them\.\n- Liquidity that is locked for good is in no total\./);
+    // Said where it is listed too: the title does not have it.
+    const alone = web({ ask: 'POSITIONS' }, reportOf(fixtureSnapshot({ wallets, rows: [locked], risk: [] }))).replaceAll('\\', ''); expect(alone).toContain('Your DeFi positions: $0.00'); expect(alone).toContain('- Liquidity that is locked for good is in no total.');
+    // An asset held only there is not "you have none", and beside a balance it is said to be apart.
+    const meme = { ...locked, asset: { ...locked.asset, symbol: 'MEME', group: 'MEME' } }, only = web({ ask: 'BALANCE', assets: ['MEME'] }, reportOf(fixtureSnapshot({ wallets, rows: [meme], risk: [] })));
+    expect(only).toContain('No MEME is counted in your portfolio'); expect(only).toContain('Locked for good'); expect(only).not.toContain('You have no');
     for (const [ask, report, shown] of [['OVERVIEW', five, 4], ['POSITIONS', ten, 7]] as const) {
       const text = web({ ask }, report);
       expect(text.match(/^\| Base · Aave V3 · Deposit/gm), ask).toHaveLength(shown);

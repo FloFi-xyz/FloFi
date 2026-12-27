@@ -49,9 +49,10 @@ export const portugueseAutomationComplete: Readonly<Record<string, string>> = Ob
   'Your saved workflows could not be loaded.': 'Seus fluxos salvos não puderam ser carregados.',
   // Position Guardian
   'This protocol pays the rewards into the deposit itself': 'Este protocolo paga as recompensas dentro do próprio depósito', 'The rewards of this position could not be read': 'As recompensas desta posição não puderam ser lidas',
-  'Only the fees collected in FloFi and the ones waiting are known': 'Só as taxas coletadas no FloFi e as que estão esperando são conhecidas',
+  'This position was not opened in FloFi, so FloFi cannot work out that value.': 'Esta posição não foi aberta no FloFi, então o FloFi não consegue calcular esse valor.',
+  'The liquidity of this position was changed outside FloFi, so FloFi cannot work out that value.': 'A liquidez desta posição foi alterada fora do FloFi, então o FloFi não consegue calcular esse valor.',
   'Only the rewards recorded so far are known': 'Só as recompensas registradas até agora são conhecidas', 'FloFi has no record of every collection of this position': 'O FloFi não tem o registro de todas as coletas desta posição',
-  'Locked for good': 'Travada para sempre', 'not claimable yet': 'ainda não pode ser resgatada',
+  'Locked for good': 'Travada para sempre', 'not claimable yet': 'resgate ainda não liberado', 'Rewards to claim': 'Recompensas a resgatar',
   'This liquidity is locked for good. It only pays fees and rewards.': 'Esta liquidez está travada para sempre. Ela só paga taxas e recompensas.',
   'FloFi does not read the rewards of this protocol': 'O FloFi não lê as recompensas deste protocolo', 'The rewards of this account could not be read': 'As recompensas desta conta não puderam ser lidas',
   'FloFi does not read this network here': 'O FloFi não lê esta rede aqui', 'This market states no rewards': 'Este mercado não informa recompensas',
@@ -59,7 +60,7 @@ export const portugueseAutomationComplete: Readonly<Record<string, string>> = Ob
   'The source does not state what was traded in this pool': 'A fonte não informa o volume negociado nesta pool', 'FloFi has no record of what opened this position': 'O FloFi não tem registro de como esta posição foi aberta',
   'The liquidity of this position changed since it was opened': 'A liquidez desta posição mudou desde a abertura', 'The record of this position could not be read': 'O registro desta posição não pôde ser lido',
   'The exchange rate of this currency could not be read': 'A cotação desta moeda não pôde ser lida',
-  'FloFi reads this protocol but prepares no action for it.': 'O FloFi lê este protocolo, mas não prepara nenhuma ação para ele.',
+  'FloFi reads this protocol but prepares no action for it.': 'A FloFi lê este protocolo, mas não prepara nenhuma ação para ele.',
   // An ended automation, used again
   'Use again': 'Usar de novo', 'New automation from an ended one': 'Nova automação a partir de uma encerrada', 'Used again as a new automation': 'Usada de novo como uma nova automação', 'Created from an ended automation': 'Criada a partir de uma automação encerrada',
   'Only an automation that ended can be used again as a new one.': 'Só uma automação encerrada pode ser usada de novo como uma nova.',

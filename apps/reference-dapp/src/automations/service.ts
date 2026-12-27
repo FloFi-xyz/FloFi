@@ -482,7 +482,7 @@ export function createAutomationService(deps: ServiceDeps) {
       if (only?.state === 'CLOSED') refuse('POSITION_NOT_FOUND');
       if (!only || only.state === 'UNREAD') refuse('POSITIONS_UNAVAILABLE');
     }
-    if (scope.kind === 'POSITION') { const never = only?.readings.find(reading => reading.code === 'NO_OTHER_MARKET' || reading.code === 'NO_LENDING_MARKET' || reading.code === 'POSITION_RISK_NOT_STATED')?.code; if (never) refuse(never); }
+    if (scope.kind === 'POSITION') { const never = only?.readings.find(reading => reading.code === 'NO_OTHER_MARKET' || reading.code === 'NO_LENDING_MARKET' || reading.code === 'POSITION_RISK_NOT_STATED' || reading.code === 'OPENING_NOT_RECORDED' || reading.code === 'OPENING_CHANGED')?.code; if (never) refuse(never); }
     // Nobody was told of anything: the first check does that.
     return { guardian, seen: { ...step.report, targets: step.report.targets.map(target => ({ ...target, alerted: false })) } };
   }

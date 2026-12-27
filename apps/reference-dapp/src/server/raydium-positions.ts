@@ -28,13 +28,15 @@ import { raydiumArrayStart, raydiumOwed, RAYDIUM_TICKS_PER_ARRAY, type RaydiumPo
 export const RAYDIUM_CLMM_PROGRAM = 'CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK';
 /** The locking program and the account that holds what is locked in it (`CLMM_LOCK_PROGRAM_ID`, `CLMM_LOCK_AUTH_ID` of @raydium-io/raydium-sdk-v2). */
 export const RAYDIUM_LOCK_PROGRAM = 'LockrWmn6K5twhz3y9w1dQERbmgSaRkfnTeTKbpofwE', RAYDIUM_LOCK_AUTHORITY = 'kN1kEznaF5Xbd8LYuqtEFcxzWSBk5Fv6ygX6SqEGJVy';
+/** "account:LockedClmmPositionState", as every lock of a concentrated position on mainnet begins (read on 2026-12-27). */
+const LOCKED = '34170507aa5a6cd5';
 /** NFTs looked at, and positions valued. One RPC call reads 100 accounts. */
 export const RAYDIUM_CERTIFICATE_LIMIT = 100, RAYDIUM_POSITION_LIMIT = 25;
 const RPC_ACCOUNTS = 100, CLOCK = 'SysvarC1ock11111111111111111111111111111111', NONE = '11111111111111111111111111111111';
 /** Positions whose ticks are read in one request: each tick array is 10 KB. */
 const OWED_BATCH = 10, REWARDS = [0, 1, 2] as const, MINT_BYTES = 82;
-/** The most each extra read may take, and the time of the scan after which none is started or waited for: under the 12 s a scan has. */
-const OPTIONAL_MS = 3_000, OPTIONAL_BY_MS = 8_000;
+/** The most each extra read may take, what is kept of the scan's time after them, and the time a scan has when its caller names no end. */
+const OPTIONAL_MS = 3_000, KEPT_MS = 1_500, SCAN_MS = 10_000;
 const TOKEN_2022 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb', TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
 const invalid = () => new Error('POSITION_SOLANA_RPC_INVALID');
 
@@ -55,7 +57,7 @@ export function decodeRaydiumPosition(raw: Parameters<typeof account>[0]) {
 export const raydiumLockAddress = (mint: string): string => findProgramAddress([new TextEncoder().encode('locked_position'), publicKeyBytes(mint)], RAYDIUM_LOCK_PROGRAM);
 /** Which position the lock of the fee NFT `mint` holds, and in which token account its own NFT is (`LockClPositionLayoutV2`). */
 export function decodeRaydiumLock(raw: Parameters<typeof account>[0], mint: string) {
-  if (!raw || raw.owner !== RAYDIUM_LOCK_PROGRAM || raw.data.length !== 241 || key(raw.data, 137) !== mint) throw invalid();
+  if (!raw || raw.owner !== RAYDIUM_LOCK_PROGRAM || raw.data.length !== 241 || Buffer.from(raw.data.slice(0, 8)).toString('hex') !== LOCKED || key(raw.data, 137) !== mint) throw invalid();
   return { pool: key(raw.data, 41), position: key(raw.data, 73), certificate: key(raw.data, 105) };
 }
 export const raydiumTickArrayAddress = (pool: string, start: number): string => {
@@ -101,8 +103,8 @@ type Pool = ReturnType<typeof decodeRaydiumPool>;
 type Chosen = { readonly mint: string; readonly tokenAccount: string; readonly program: string; readonly address: string; readonly pool: string; /** Its lock, when the wallet holds the fee NFT and not the position's own. */ readonly lock?: { readonly address: string; readonly certificate: string } };
 type Owed = ReturnType<typeof raydiumOwed>;
 
-export async function raydiumPositions(rpc: SolanaRpc, owner: string, now: Date, value: ValuePositionAsset, certificates: PositionCertificates): Promise<Pick<PositionScan, 'status' | 'positions' | 'observedAt'>> {
-  const observedAt = now.toISOString(), started = Date.now();
+export async function raydiumPositions(rpc: SolanaRpc, owner: string, now: Date, value: ValuePositionAsset, certificates: PositionCertificates, until: number = Date.now() + SCAN_MS): Promise<Pick<PositionScan, 'status' | 'positions' | 'observedAt'>> {
+  const observedAt = now.toISOString();
   let partial = certificates.partial || certificates.candidates.length > RAYDIUM_CERTIFICATE_LIMIT, slot = certificates.slot;
   const read = async (keys: string[], more: object = {}) => {
     const snapshot = await readSolanaAccounts((method, params) => rpc(method, [params[0], { ...params[1] as object, ...more, minContextSlot: slot }]), keys);
@@ -144,10 +146,12 @@ export async function raydiumPositions(rpc: SolanaRpc, owner: string, now: Date,
   const extra = poolOf.size ? await readMany([...new Set([...configs, ...vaults])]) : new Map<string, never>(), paid = [...poolOf.values()].flatMap(pool => pool.rewards.flatMap(reward => reward ?? []));
   // What a pool pays beside its fees, and what was earned up to now, are extra: neither may fail the positions, nor take the time they have. Of a mint only its first bytes are asked, because whoever makes a token
   // decides how long its account is.
+  // One that did not answer in time still holds the endpoint's queue, so nothing extra is asked after it.
+  let stuck = false;
   const optional = async <T,>(work: () => Promise<T>, none: T): Promise<T> => {
-    const patience = Math.min(OPTIONAL_MS, OPTIONAL_BY_MS - (Date.now() - started)); let timer: ReturnType<typeof setTimeout> | undefined;
-    if (patience <= 0) return none;
-    try { return await Promise.race([work(), new Promise<T>(resolve => { timer = setTimeout(() => resolve(none), patience); })]); } catch { return none; } finally { clearTimeout(timer); }
+    const patience = Math.min(OPTIONAL_MS, until - KEPT_MS - Date.now()); let timer: ReturnType<typeof setTimeout> | undefined;
+    if (patience <= 0 || stuck) return none;
+    try { return await Promise.race([work(), new Promise<T>(resolve => { timer = setTimeout(() => { stuck = true; resolve(none); }, patience); })]); } catch { return none; } finally { clearTimeout(timer); }
   };
   const owedOf = await optional(() => owedNow(chosen, poolOf, at, read), new Map<string, Owed>());
   const bonus = paid.length ? await optional(async () => new Map([...await readMany([...new Set(paid.map(reward => reward.vault))]), ...await readMany([...new Set(paid.map(reward => reward.mint))], { dataSlice: { offset: 0, length: MINT_BYTES } })]), new Map<string, Raw>()) : new Map<string, Raw>();

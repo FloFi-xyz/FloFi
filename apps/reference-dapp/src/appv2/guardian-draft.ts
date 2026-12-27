@@ -12,7 +12,7 @@
 import { AAVE_V3_MARKETS } from '@defi-workflow-engine/action-registry';
 import { compareDecimals } from '../automations/decimal';
 import { GUARDIAN_LIMITS, GUARDIAN_RECIPES, GUARDIAN_TARGET, GUARDIAN_TYPES, comparesMarkets, guardianChange, guardianMetrics, guardianMetricUnit, guardianPreset, guardianTypeText, readGuardianExpression, readGuardianRecipe,
-  targetKey, type GuardianExpression, type GuardianMetric, type GuardianMode, type GuardianPredicate, type GuardianRecipe, type GuardianScope, type GuardianType, type MarketChoice } from '../automations/guardian';
+  CLAIMS_OF, targetKey, type GuardianExpression, type GuardianMetric, type GuardianMode, type GuardianPredicate, type GuardianRecipe, type GuardianScope, type GuardianType, type MarketChoice } from '../automations/guardian';
 import { MARKET_NETWORKS } from '../automations/trigger';
 import type { DefiPosition, PositionScan } from '../domain/defi-positions';
 import { walletNetworks } from '../domain/condition-draft';
@@ -137,15 +137,25 @@ export function onAave(draft: Pick<GuardianDraftForm, 'position' | 'wallets' | '
   if (position) return position.scope.protocol === 'Aave V3';
   return draft.protocols.length ? draft.protocols.every(name => name === 'Aave V3') : draft.networks.length ? !draft.networks.includes('solana') : owners.length > 0 && owners.every(owner => owner.namespace === 'eip155');
 }
+/** Whether something it watches states what can be claimed, and whether FloFi can have opened it: a figure nothing here states is not offered (`service.ts` would refuse it). */
+function stated(metric: GuardianMetric, draft: Pick<GuardianDraftForm, 'type' | 'position' | 'wallets' | 'networks' | 'protocols'>, context: Pick<FormContext, 'options' | 'wallets'>): boolean {
+  if (metric !== 'CLAIMABLE_USD' && metric !== 'IMPERMANENT_LOSS' && metric !== 'FEES_EARNED_USD') return true;
+  const position = positionOf(draft, context), owners = ownersOf(draft, context), reached = (protocol: string) => { const solana = protocol !== 'Aave V3' && protocol !== 'Uniswap V3';
+    return draft.networks.length ? draft.networks.some(network => (network === 'solana') === solana) : !owners.length || owners.some(owner => (owner.namespace === 'solana') === solana); };
+  const names = metric === 'CLAIMABLE_USD' ? CLAIMS_OF[draft.type] ?? [] : ['Uniswap V3', 'Orca Whirlpools'];
+  return position ? names.includes(position.scope.protocol) : names.some(name => (!draft.protocols.length || (draft.protocols as readonly string[]).includes(name)) && reached(name));
+}
 /** The figures that can be compared here. An amount of units is about one asset, so it needs one. */
 export const metricsFor = (draft: Pick<GuardianDraftForm, 'type' | 'position' | 'wallets' | 'networks' | 'protocols' | 'assets'>, context: FormContext): readonly GuardianMetric[] => guardianMetrics(draft.type)
-  .filter(metric => context.metrics.includes(metric) && (metric !== 'HEALTH_FACTOR' || onAave(draft, context)) && (metric !== 'AVAILABLE_BALANCE' || draft.assets.length === 1));
+  .filter(metric => context.metrics.includes(metric) && (metric !== 'HEALTH_FACTOR' || onAave(draft, context)) && stated(metric, draft, context) && (metric !== 'AVAILABLE_BALANCE' || draft.assets.length === 1));
 /** The kinds this deployment can read something of, and, for one position, the ones it can be watched for. */
 export const typesFor = ({ metrics, options }: Pick<FormContext, 'metrics' | 'options'>, fixed: boolean): readonly GuardianType[] =>
   GUARDIAN_TYPES.filter(type => guardianMetrics(type).some(metric => metrics.includes(metric)) && (!fixed || options.some(item => item.types.includes(type))));
+/** Whether all it watches is on Raydium, which FloFi reads and prepares nothing for. */
+const readsOnly = (draft: Pick<GuardianDraftForm, 'position'> & Partial<Pick<GuardianDraftForm, 'protocols'>>, context: Pick<FormContext, 'options'>): boolean => { const position = positionOf(draft, context), names = position ? [position.scope.protocol] : draft.protocols ?? []; return names.length > 0 && names.every(name => name === 'Raydium CLMM'); };
 /** What FloFi can prepare for it. A deposit inside a Jupiter vault cannot be moved to another market (`server/guardian-prepare.ts`), and a conversion needs a coin where it looks. */
-export const recipesFor = (draft: Pick<GuardianDraftForm, 'type' | 'position' | 'wallets' | 'networks' | 'assets'>, context: Pick<FormContext, 'options' | 'wallets'>): readonly GuardianRecipe['kind'][] =>
-  GUARDIAN_RECIPES[draft.type].filter(kind => kind === 'MIGRATE' ? !positionOf(draft, context)?.scope.positionId.includes(':JUPITER_VAULT:') : kind !== 'CONVERT' || coinsFor(draft, context).length > 0);
+export const recipesFor = (draft: Pick<GuardianDraftForm, 'type' | 'position' | 'wallets' | 'networks' | 'assets'> & Partial<Pick<GuardianDraftForm, 'protocols'>>, context: Pick<FormContext, 'options' | 'wallets'>): readonly GuardianRecipe['kind'][] =>
+  readsOnly(draft, context) ? [] : GUARDIAN_RECIPES[draft.type].filter(kind => kind === 'MIGRATE' ? !positionOf(draft, context)?.scope.positionId.includes(':JUPITER_VAULT:') : kind !== 'CONVERT' || coinsFor(draft, context).length > 0);
 
 /** The networks these wallets live on where something of this kind can be: a loan or a deposit is only where a lending market is. */
 const LENDING: ReadonlySet<string> = new Set([...AAVE_V3_MARKETS.flatMap(market => networkIdentity(market.chain)?.key ?? []), 'solana']);

@@ -141,6 +141,7 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
   GUARDIAN_EDIT_REQUIRED: 'Edit this Guardian on the Agents page.', GUARDIAN_TYPE_FIXED: 'A saved Guardian keeps its type. Create a new one instead.', GUARDIAN_WALLET_REVOKED: 'This wallet left your account, so FloFi stopped watching it.',
   GUARDIAN_RECIPE_UNSUPPORTED: 'FloFi cannot prepare that for this position yet. The alert still works.', GUARDIAN_HAS_NO_RECIPE: 'This Guardian only alerts. Choose what it should prepare first.',
   GUARDIAN_TARGET_REQUIRED: 'This alert is about more than one position. Choose one.', GUARDIAN_TARGET_NOT_FOUND: 'This alert is not about that position.', GUARDIAN_PREPARE_UNAVAILABLE: 'FloFi could not prepare this now. Try again in a moment.',
+  OPENING_NOT_RECORDED: 'This position was not opened in FloFi, so FloFi cannot work out that value.', OPENING_CHANGED: 'The liquidity of this position was changed outside FloFi, so FloFi cannot work out that value.',
   POSITION_NOT_FOUND: 'This position was not found in this wallet.', POSITION_RISK_NOT_STATED: 'This protocol does not state that value. Choose another one.', POSITION_LIQUIDATED: 'This position was liquidated, so there is nothing to prepare.',
   POSITIONS_UNAVAILABLE: 'Your positions could not be read now. Try again in a moment.', NO_OTHER_MARKET: 'FloFi can use no other market for this asset, so there is nothing to compare.',
   NO_LENDING_MARKET: 'FloFi has no lending market for this asset, so there is nothing to compare.',

@@ -48,7 +48,7 @@ type Target = GuardianObserved['targets'][number];
 const OF_A_DEBT: ReadonlySet<GuardianMetric> = new Set(['HEALTH_FACTOR', 'LTV', 'LIQUIDATION_DISTANCE', 'DEBT_USD', 'BORROW_APY']);
 const LENDING_METRICS: readonly GuardianMetric[] = ['HEALTH_FACTOR', 'LTV', 'LIQUIDATION_DISTANCE', 'COLLATERAL_USD', 'DEBT_USD', 'BORROW_APY', 'SUPPLY_APY'];
 const LIQUIDITY_METRICS: readonly GuardianMetric[] = ['IN_RANGE', 'RANGE_DISTANCE', 'POSITION_USD', 'POOL_TVL_USD', 'FEES_USD'];
-/** The most pools one check asks the volume of: more than a Guardian can follow. */
+/** The most pools one check asks the volume of, and the most positions it prices rewards or fees of: more than a Guardian can follow. */
 const MAX_POOLS = 12;
 const AAVE_NETWORKS: ReadonlySet<string> = new Set(AAVE_V3_MARKETS.flatMap(market => networkIdentity(market.chain)?.key ?? []));
 
@@ -294,7 +294,11 @@ function readingOf(leaf: GuardianPredicate, position: Position, { mocked, rates,
       return stated(impermanentLoss([first.units, second.units], opened.amounts, [first.asset.decimals, second.asset.decimals], first.pool.base, first.pool.price));
     }
     case 'POOL_TVL_USD': { const held = pool[0]?.poolTvlUsd; return held == null ? failed('POOL_TVL_NOT_READ') : stated(canonicalDecimal(held)); }
-    case 'FEES_EARNED_USD': return atLeast(leaf, earnings?.get(subject.key) ?? failed('OPENINGS_UNAVAILABLE'), 'FEES_EARNED_AT_LEAST');
+    case 'FEES_EARNED_USD': {
+      const read = earnings?.get(subject.key) ?? failed('OPENINGS_UNAVAILABLE'), waiting = kinds(rows, 'COLLECTABLE_FEE');
+      // What waits is known only as what was recorded, or not at all: the sum is then the least it is.
+      return !waiting.length || waiting.some(row => row.recorded) ? atLeast(leaf, read, 'POSITION_FEES_RECORDED_ONLY') : read;
+    }
     case 'FEES_USD': {
       const fees = kinds(rows, 'COLLECTABLE_FEE');
       // Collecting pays at least what the protocol last recorded, and possibly more.
@@ -350,8 +354,8 @@ function openingOf({ rows, subject }: Position, openings: PositionOpenings | nul
   return opened.liquidity !== sides[0].pool.liquidity || opened.tokens[0] !== poolToken(sides[0]) || opened.tokens[1] !== poolToken(sides[1]) ? 'OPENING_CHANGED' : { opened, sides };
 }
 /**
- * The least a position earned in fees since it was opened: what FloFi's own runs collected and what waits in it now, each at today's price of its token. Realized and measured: no rate and no forecast. The least,
- * because fees collected elsewhere leave the liquidity as it was and no trace here. A run settled after the position was read is not added to it: what it collected may still be among the fees that were read.
+ * The fees FloFi's own runs collected from a position and the ones waiting in it now, each at today's price of its token. Realized and measured: no rate and no forecast, and nothing about fees collected elsewhere.
+ * A run settled after the position was read is not added to it: what it collected may still be among the fees that were read.
  */
 async function earnedFees(position: Position, openings: PositionOpenings | null, sources: ReadSources, now: Date, mocked: boolean): Promise<Reading> {
   const found = openingOf(position, openings), { observedAt, subject: { network } } = position, waiting = kinds(position.rows, 'COLLECTABLE_FEE');
@@ -377,10 +381,10 @@ async function positionGuardian({ owner, guardian, now, known }: Input, sources:
     Promise.all(pools.map(async ([key, row]) => [key, await sources.once<PoolVolume>(now, `volume:${key}`, () => bounded<PoolVolume>(() => volumes!(networkIdentity(row.network)?.chain ?? '', row.pool.address), () => ({ ok: false, code: 'POOL_VOLUME_UNAVAILABLE' })), value => value.ok)] as const)),
     // One tenant's own records, so never through the memo every rule of the process shares.
     (metrics.has('IMPERMANENT_LOSS') || metrics.has('FEES_EARNED_USD')) && openings ? bounded<PositionOpenings>(() => openings(owner), () => ({ ok: false, code: 'OPENINGS_UNAVAILABLE' })) : null]);
-  const claimed = metrics.has('CLAIMABLE_USD') ? positions.filter(({ position, aside, unvalued }) => !position.liquidated && (!aside && !unvalued || known?.has(targetMark(position.subject.key)))).map(({ position }) => position) : [];
-  const claims = new Map((await Promise.all(claimed.map(async position => [position.subject.key, position.subject.protocol !== 'Aave V3' ? await rewardsOf(position, sources, now, snapshot.mocked)
+  const priced = metrics.has('CLAIMABLE_USD') || metrics.has('FEES_EARNED_USD') ? positions.filter(({ position, aside, unvalued }) => !position.liquidated && (!aside && !unvalued || known?.has(targetMark(position.subject.key)))).map(({ position }) => position).slice(0, MAX_POOLS) : [];
+  const claims = new Map((await Promise.all((metrics.has('CLAIMABLE_USD') ? priced : []).map(async position => [position.subject.key, position.subject.protocol !== 'Aave V3' ? await rewardsOf(position, sources, now, snapshot.mocked)
     : rewards ? await claimable(position, owner.address, rewards, sources, now, snapshot.mocked) : null] as const))).flatMap(([key, read]) => read ? [[key, read] as const] : []));
-  const earnings = new Map(metrics.has('FEES_EARNED_USD') ? await Promise.all(positions.map(async ({ position }) => [position.subject.key, await earnedFees(position, opened, sources, now, snapshot.mocked)] as const)) : []);
+  const earnings = new Map(metrics.has('FEES_EARNED_USD') ? await Promise.all(priced.map(async position => [position.subject.key, await earnedFees(position, opened, sources, now, snapshot.mocked)] as const)) : []);
   const figures: Figures = { mocked: snapshot.mocked, rates, volumes: new Map(traded), openings: opened, claims, earnings };
   // One figure that cannot be worked out costs only itself.
   const of = (leaf: GuardianPredicate, position: Position): Reading => { try { return readingOf(leaf, position, figures); } catch { return failed('READING_FAILED'); } };
@@ -390,7 +394,7 @@ async function positionGuardian({ owner, guardian, now, known }: Input, sources:
 export function createGuardianObserver(deps: GuardianObserverDeps): GuardianObserver {
   const { sources, assets = assetGuardian } = deps, portfolio = Boolean(deps.portfolio), yields = sources.yields !== null;
   const forAssets: AssetGuardianDeps = { price: deps.price, tokens: deps.tokens, commitments: deps.commitments ?? null };
-  const own: readonly GuardianMetric[] = portfolio ? [...LENDING_METRICS, ...LIQUIDITY_METRICS, 'ALLOCATION_DRIFT', ...yields ? ['MARKET_LIQUIDITY_USD' as const] : [], ...deps.volumes ? ['POOL_APY' as const] : [], ...deps.openings ? ['IMPERMANENT_LOSS' as const, 'FEES_EARNED_USD' as const] : [], 'CLAIMABLE_USD'] : [];
+  const own: readonly GuardianMetric[] = portfolio ? [...LENDING_METRICS, ...LIQUIDITY_METRICS, 'ALLOCATION_DRIFT', ...yields ? ['MARKET_LIQUIDITY_USD' as const] : [], ...deps.volumes ? ['POOL_APY' as const] : [], ...deps.openings ? ['IMPERMANENT_LOSS' as const] : [], ...deps.openings && deps.tokens ? ['FEES_EARNED_USD' as const] : [], ...deps.tokens ? ['CLAIMABLE_USD' as const] : []] : [];
   const offered = new Set<GuardianMetric>([...own, ...assetGuardianMetrics({ ...forAssets, yields, portfolio })]);
   const metrics: ReadonlySet<GuardianMetric> = new Set(GUARDIAN_METRICS.filter(metric => offered.has(metric)));
   return Object.freeze({

@@ -5791,6 +5791,8 @@ function resolveLiquidityPosition(intent: PositionIntent, state: CopilotConversa
   const candidates = all.filter(view => (!filter.protocol || view.ref.protocol === filter.protocol) && (!filter.chain || view.ref.chain === filter.chain) && pairMatches(view, filter.assets));
   const filters = [filter.protocol ? protocolName(filter.protocol) : null, filter.networkName, filter.assets.length ? filter.assets.join('/') : null].filter(Boolean).join(', ') || null;
   const reason = (manageable: LiquidityPositionView['manageable']) => p.reason[manageable.ok ? 'OPERATION_UNAVAILABLE' : manageable.reason];
+  // An operation is offered only where one of these positions takes it.
+  const readingNote = (shown: readonly LiquidityPositionView[]) => !shown.length || shown.some(view => view.operations.length) ? p.readOnly : p.readOnlyAlone;
 
   // Reads: FloFi's own answer from the verified facts (no PnL, APY or estimate; an unread amount is "unavailable").
   if (intent.operation === 'LIST') {
@@ -5800,7 +5802,7 @@ function resolveLiquidityPosition(intent: PositionIntent, state: CopilotConversa
       : view.rangeState === 'BELOW_RANGE' || view.rangeState === 'ABOVE_RANGE'));
     const shown = matched.slice(0, POSITION_FACT_LIMITS.maxListed);
     return positionAnswer(state, language, reply('ANSWER', p.list(matched.length, candidates.length, range), { notes: [...shown.map(view => positionLine(view, language)),
-      ...matched.length > shown.length ? [p.listMore(matched.length - shown.length)] : [], ...shown.length ? [p.listRounded] : [], ...notes, p.readOnly] }));
+      ...matched.length > shown.length ? [p.listMore(matched.length - shown.length)] : [], ...shown.length ? [p.listRounded] : [], ...notes, readingNote(shown)] }));
   }
   if (intent.operation === 'INSPECT') {
     if (!candidates.length) return positionAnswer(state, language, reply('ANSWER', p.listNone(filters), { notes }));
@@ -5809,7 +5811,7 @@ function resolveLiquidityPosition(intent: PositionIntent, state: CopilotConversa
     if (filter.ordinal && !picked) return positionAnswer(state, language, reply('ANSWER', p.noOrdinal(candidates.length), { notes: candidates.map(view => positionLine(view, language)) }));
     const shown = picked ? [picked] : candidates.slice(0, POSITION_FACT_LIMITS.maxInspected);
     return positionAnswer(state, language, reply('ANSWER', shown.length === 1 ? p.inspectOne(describePosition(shown[0]!, language)) : p.inspectMany(candidates.length, shown.length),
-      { notes: [...shown.flatMap(view => [...shown.length > 1 ? [describePosition(view, language)] : [], ...positionDetails(view, language, reason)]), ...notes, p.readOnly] }));
+      { notes: [...shown.flatMap(view => [...shown.length > 1 ? [describePosition(view, language)] : [], ...positionDetails(view, language, reason)]), ...notes, readingNote(shown)] }));
   }
 
   // Operations: the portion is the user's own words ("50%", "half", "metade"), the operation they named, or one of FloFi's buttons; never a guess.

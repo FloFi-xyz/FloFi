@@ -132,7 +132,10 @@ export const unreadChecks = (state: TriggerState): number => count(state.guard?.
 // ── One target, read once ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 export const POSITION_LIQUIDATED = 'POSITION_LIQUIDATED';
 /** What a comparison of one target has no answer to although everything was read: nothing went unread. It still never fires, and its reason is shown. */
-const NO_ANSWER: ReadonlySet<string> = new Set(['NO_OTHER_MARKET', 'NO_LENDING_MARKET', 'NO_QUALIFYING_MARKET', 'POSITION_NO_DEBT', 'PEG_NOT_SUPPORTED', 'POSITION_RISK_NOT_STATED', 'ALLOCATION_EMPTY']);
+const NO_ANSWER: ReadonlySet<string> = new Set(['NO_OTHER_MARKET', 'NO_LENDING_MARKET', 'NO_QUALIFYING_MARKET', 'POSITION_NO_DEBT', 'PEG_NOT_SUPPORTED', 'POSITION_RISK_NOT_STATED', 'ALLOCATION_EMPTY',
+  'REWARDS_NOT_READ', 'REWARDS_IN_DEPOSIT', 'OPENING_NOT_RECORDED', 'OPENING_CHANGED', 'FEES_RECORD_INCOMPLETE']);
+/** Read, and known only to be at least something that does not pass the threshold: nothing went unread, and the next check may know more. */
+const LEAST_KNOWN: ReadonlySet<string> = new Set(['POSITION_FEES_RECORDED_ONLY', 'REWARDS_RECORDED_ONLY']);
 /** On which side of a threshold each risk figure of a loan is dangerous. */
 const DANGER: Readonly<Partial<Record<GuardianMetric, 'LOW' | 'HIGH'>>> = Object.freeze({ HEALTH_FACTOR: 'LOW', LIQUIDATION_DISTANCE: 'LOW', LTV: 'HIGH' });
 /** What a liquidated loan reads as: past every threshold on its dangerous side. The figure is a placeholder and is never shown. */
@@ -181,8 +184,8 @@ function checkTarget(guardian: Guardian, target: Listed, prior: TargetState, at:
   const near = !ended && leaves.some(p => { const read = readings.get(p.id)!; return read.ok && read.unbounded === undefined && guardianMetricUnit(p.metric) !== 'STATE' && closeTo(read.value, p.value); });
   const running = nodesOf(expression.root).flatMap(node => node.op === 'SUSTAINED' && evaluation.nodes[node.id] !== 'TRUE' && Object.hasOwn(evaluation.clocks, node.id) ? [node.minutes - (at - evaluation.clocks[node.id]!.since) / MINUTE] : []);
   const silent = views.filter(view => view.truth === 'UNKNOWN'), truth: Truth = ended && asksDanger(expression.root) ? 'TRUE' : evaluation.truth;
-  const unread = silent.some(view => !NO_ANSWER.has(view.code ?? ''));
-  return { truth, readings: views, unread, unanswerable: truth === 'UNKNOWN' && silent.length > 0 && !unread, near, remaining: running.length ? Math.min(...running) : null,
+  const unread = silent.some(view => !NO_ANSWER.has(view.code ?? '') && !LEAST_KNOWN.has(view.code ?? ''));
+  return { truth, readings: views, unread, unanswerable: truth === 'UNKNOWN' && silent.length > 0 && silent.every(view => NO_ANSWER.has(view.code ?? '')), near, remaining: running.length ? Math.min(...running) : null,
     state: { told: prior.told, last: prior.last, liquidated: ended, clocks: evaluation.clocks, unproven: evaluation.unproven, fresh: evaluation.fresh, base } };
 }
 /** Within a tenth of the threshold, on either side of it. */

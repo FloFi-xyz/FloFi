@@ -154,10 +154,10 @@ export function positionOptionLabel(view: LiquidityPositionView, language: Copil
 }
 const LABELS: Readonly<Record<CopilotLanguage, Readonly<Record<string, string>>>> = {
   EN: { range: 'Range', current: 'current pool price', principal: 'Liquidity (principal at the current price)', owedUniswap: 'Owed tokens recorded on chain (may include principal removed earlier, not only fees)',
-    owedOrca: 'Fees owed recorded on chain', collectable: 'Collectable now', collectableUnknown: 'Collectable now: not read (Simulate states the exact amount before you sign)',
+    owedOrca: 'Fees owed recorded on chain', collectable: 'Collectable now', collectableUnread: 'Collectable now: not read', collectableUnknown: 'Collectable now: not read (Simulate states the exact amount before you sign)',
     locked: 'locked for good', can: 'FloFi can prepare', cannot: 'FloFi cannot prepare an operation for this position', read: 'Read on chain at', block: 'block', slot: 'slot', none: 'nothing' },
   PT: { range: 'Faixa', current: 'preço atual do pool', principal: 'Liquidez (principal ao preço atual)', owedUniswap: 'Tokens devidos registrados na rede (podem incluir principal removido antes, não só taxas)',
-    owedOrca: 'Taxas devidas registradas na rede', collectable: 'Coletável agora', collectableUnknown: 'Coletável agora: não lido (o Simulate mostra o valor exato antes de você assinar)',
+    owedOrca: 'Taxas devidas registradas na rede', collectable: 'Coletável agora', collectableUnread: 'Coletável agora: não lido', collectableUnknown: 'Coletável agora: não lido (o Simulate mostra o valor exato antes de você assinar)',
     locked: 'travada para sempre', can: 'O FloFi pode preparar', cannot: 'O FloFi não consegue preparar uma operação para esta posição', read: 'Lido na rede no', block: 'bloco', slot: 'slot', none: 'nada' },
 };
 const OPERATION_NAMES: Readonly<Record<CopilotLanguage, Readonly<Record<LiquidityPositionOperation, string>>>> = {
@@ -180,9 +180,9 @@ export function positionDetails(view: LiquidityPositionView, language: CopilotLa
     `${l.range}: ${range(view, w)} (ticks ${view.tickLower} ${language === 'PT' ? 'a' : 'to'} ${view.tickUpper}); ${current}; ${rangeStateText(view, w)}.`,
     `${l.principal}: ${exactly(view.principal)}.`,
     `${view.ref.protocol === 'ORCA' ? l.owedOrca : l.owedUniswap}: ${exactly(view.recordedOwed)}.`,
-    view.collectable ? `${l.collectable}: ${exactly(view.collectable)}.` : `${l.collectableUnknown}.`,
+    view.collectable ? `${l.collectable}: ${exactly(view.collectable)}.` : `${view.operations.length ? l.collectableUnknown : l.collectableUnread}.`,
     view.operations.length ? `${l.can}: ${view.operations.map(op => OPERATION_NAMES[language][op]).join(', ')}.` : `${l.cannot}: ${reason(view.manageable)}.`,
-    ...view.observedAtHeight === null ? [] : [`${l.read} ${view.ref.protocol === 'ORCA' ? l.slot : l.block} ${view.observedAtHeight}.`],
+    ...view.observedAtHeight === null ? [] : [`${l.read} ${view.ref.protocol === 'UNISWAP_V3' ? l.block : l.slot} ${view.observedAtHeight}.`],
   ];
 }
 

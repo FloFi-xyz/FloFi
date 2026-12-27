@@ -4,7 +4,7 @@
 import { TokenAmountText, TokenUnitsText } from '../token-amount-text';
 import { displayTokenAmount } from '../../domain/token-amount-display';
 import { createContext, useContext, useEffect, useId, useRef, useState, type Ref } from 'react';
-import { positionsWalletKey, type DefiPosition, type PositionAsset, type PositionRewards, type PositionScan, type PositionScanNotice, type PositionWallet } from '../../domain/defi-positions';
+import { positionsWalletKey, type DefiPosition, type PositionAsset, type PositionReward, type PositionRewards, type PositionScan, type PositionScanNotice, type PositionWallet } from '../../domain/defi-positions';
 import { lendingPositionActions, lendingPositionChoice, lendingPositionKey, lendingPositionTargets, type LendingPositionAction, type LendingPositionAmount,
   type LendingPositionTarget, type LendingPositionValue, type LendingPositionView } from '../../domain/solana-lending-positions';
 import type { SolanaLendingInput } from '../../domain/solana-lending-authoring';
@@ -294,10 +294,11 @@ function LendingPositionItem({ view, rows, now, prepare }: { view: LendingPositi
 /** What the protocol's own program owes a position, apart from its principal, its interest and its fees. One that is owed nothing has no line, and one that could not be read says so. */
 function RewardFacts({ rewards }: { rewards: PositionRewards | undefined }) {
   const { t } = useLocale();
-  if (rewards?.state === 'UNREAD') return <div><dt>{t('Rewards to collect')}</dt><dd>{t('Unavailable')}</dd></div>;
-  const due = rewards?.state === 'READ' ? rewards.items.filter(item => !/^0+$/.test(item.units)) : [];
-  return due.map(item => <div key={`${item.address}:${item.waiting ?? false}`}><dt>{t('Rewards to collect')}{item.waiting && <> · {t('not claimable yet')}</>}</dt>
-    <dd title={item.address}>{item.recorded && '≥ '}<TokenUnitsText units={item.units} decimals={item.decimals} symbol={item.symbol}/></dd></div>);
+  if (rewards?.state === 'UNREAD') return <div><dt>{t('Rewards to claim')}</dt><dd>{t('Unavailable')}</dd></div>;
+  // None is left out. None that was recorded, where more may be due, is not known.
+  const none = (item: PositionReward) => /^0+$/.test(item.units), due = rewards?.state === 'READ' ? rewards.items.filter(item => !none(item) || item.recorded) : [];
+  return due.map(item => <div key={`${item.address}:${item.waiting ?? false}`}><dt>{t('Rewards to claim')}{item.waiting && <> · {t('not claimable yet')}</>}</dt>
+    <dd title={item.address}>{none(item) ? <>— {item.symbol}</> : <>{item.recorded && '≥ '}<TokenUnitsText units={item.units} decimals={item.decimals} symbol={item.symbol}/></>}</dd></div>);
 }
 function LendingPositionFacts({ view, rewards, prepare }: { view: LendingPositionView; rewards: PositionRewards | undefined; prepare: PrepareLendingPosition | null }) {
   const { t, language, percent, value, amount } = useLendingFormat();
@@ -427,7 +428,6 @@ const unmanageable: Readonly<Record<string, string>> = {
   LEGACY_POSITION_TOKEN: 'This position token type is not managed by FloFi.',
   DELEGATED_POSITION_TOKEN: 'This position token is delegated, so FloFi does not manage it.',
   READ_ONLY_PROTOCOL: 'FloFi reads this protocol but prepares no action for it.',
-  LIQUIDITY_LOCKED: 'This liquidity is locked for good. It only pays fees and rewards.',
   REWARDS_UNSUPPORTED: 'This pool emits rewards FloFi does not model yet, so it cannot prepare actions for this position.',
 };
 
@@ -481,7 +481,7 @@ function LiquidityPositionFacts({ view, assets = [], rewards, locked = false, no
       <RewardFacts rewards={rewards}/>
       {verified && <div><dt>{t('Last verified')}</dt><dd>{verified}</dd></div>}
     </dl>
-    {!view.manageable.ok && <p className={styles.note}>{t(unmanageable[view.manageable.reason] ?? 'FloFi cannot prepare actions for this position.')}</p>}
+    {!view.manageable.ok && !locked && <p className={styles.note}>{t(unmanageable[view.manageable.reason] ?? 'FloFi cannot prepare actions for this position.')}</p>}
     {actions.length > 0 && <>
       <div className={styles.actions} role="group" aria-label={t('Position actions')}>
         {actions.includes('COLLECT') && <button type="button" className="ux-button ux-button-small" onClick={() => run(liquidityPositionChoiceFor(view, 'COLLECT'))}>{t('Collect fees')}</button>}
