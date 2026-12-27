@@ -516,7 +516,10 @@ function fromGuardians(found: Meant, any: boolean, wanted: (own: GuardianRecipe 
 function fromPosition(type: GuardianType, where: Where, recipe: GuardianRecipe, given: GuardianGiven): GuardianOutcome {
   const { language, facts } = given, portfolio = facts.portfolio!;
   if (!portfolio.ok) return says(`${codeText('POSITIONS_UNAVAILABLE', language)}.`, GUARDIAN_RECALL.UNREAD);
-  const options = placesFor(type, where, portfolio.value).map(({ label, wallet: owner, scope }): Option => ({ label, detail: null, asked: { owner, request: { from: 'POSITION', network: scope.network, protocol: scope.protocol, positionId: scope.positionId, asset: scope.asset, recipe } } }));
+  // FloFi only reads Raydium: a position there is no answer to "which one", and alone it is said to be read only.
+  const found = placesFor(type, where, portfolio.value), able = found.filter(({ scope }) => scope.protocol !== 'Raydium CLMM');
+  if (found.length && !able.length) return says(translate(language, 'FloFi reads Raydium positions and prepares nothing for them yet.'), GUARDIAN_RECALL.REFUSED);
+  const options = able.map(({ label, wallet: owner, scope }): Option => ({ label, detail: null, asked: { owner, request: { from: 'POSITION', network: scope.network, protocol: scope.protocol, positionId: scope.positionId, asset: scope.asset, recipe } } }));
   // The pool of an exit is in no list any more, and the words for the second half can name it as they named the first.
   if (!options.length && recipe.kind === 'REBALANCE' && given.memory?.reopen) return reopened(given.memory.reopen, given);
   return chosenOf(options, given) ?? says(translate(language, wholeOf(portfolio.value) ? 'No position of yours matches that.' : 'Your positions could not all be read, and none that was read matches that.'), GUARDIAN_RECALL.REFUSED);

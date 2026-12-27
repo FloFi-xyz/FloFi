@@ -32,8 +32,8 @@ export type LiquidityPositionManageability =
   /** POOL_NOT_VERIFIED: a Uniswap v3 pair or pool FloFi cannot verify (non-catalog token or pool). Orca discovery reads only the verified SOL/USDC
    * Whirlpool; positions on other Whirlpools are not listed (a documented follow-up). LEGACY_POSITION_TOKEN / DELEGATED_POSITION_TOKEN: an Orca
    * position token the verified engine does not manage. REWARDS_UNSUPPORTED: emitting reward state the engine refuses. READ_ONLY_PROTOCOL: FloFi reads
-   * the protocol and prepares nothing for it. */
-  | { readonly ok: false; readonly reason: 'POOL_NOT_VERIFIED' | 'LEGACY_POSITION_TOKEN' | 'DELEGATED_POSITION_TOKEN' | 'REWARDS_UNSUPPORTED' | 'READ_ONLY_PROTOCOL' };
+   * the protocol and prepares nothing for it. LIQUIDITY_LOCKED: it was locked for good in the protocol's own locking program. */
+  | { readonly ok: false; readonly reason: 'POOL_NOT_VERIFIED' | 'LEGACY_POSITION_TOKEN' | 'DELEGATED_POSITION_TOKEN' | 'REWARDS_UNSUPPORTED' | 'READ_ONLY_PROTOCOL' | 'LIQUIDITY_LOCKED' };
 export type LiquidityPositionView = {
   readonly ref: LiquidityPositionRef;
   readonly token0: LiquidityPositionToken; readonly token1: LiquidityPositionToken;

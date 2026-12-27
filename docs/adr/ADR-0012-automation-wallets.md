@@ -111,7 +111,8 @@ Evidence: [the build record](../builds/BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTIO
 - Such a swap now has a deadline. FloFi sets 30 minutes, and one that was signed and not mined dies with it. The policy allows no later than the last day.
 
 **Solana stays off, in code.** Privy evaluates each instruction and nothing holds their sum, so a stolen key could put several valid payments in one transaction. FloFi's own check is not a substitute. It needs a condition of Privy's on the whole transaction, or
-an authority this decision does not have.
+an authority this decision does not have. BUILD-FLOFI-AUTOMATION-SOLANA-DEFI-002 looked again at Privy's current SDK and documentation and found neither, so nothing here changes.
+[ADR-0013](./ADR-0013-solana-reserved-runs.md) proposes the smallest way out for payments, and is not approved.
 
 ## Consequences and residual risk
 

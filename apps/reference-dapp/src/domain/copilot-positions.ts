@@ -37,7 +37,7 @@ const token = (value: unknown) => !!value && typeof value === 'object' && typeof
   && /^[\x20-\x7e]{1,24}$/.test((value as { symbol: string }).symbol) && typeof (value as { address?: unknown }).address === 'string'
   && Number.isSafeInteger((value as { decimals?: unknown }).decimals) && (value as { decimals: number }).decimals >= 0 && (value as { decimals: number }).decimals <= 36;
 const pair = (value: unknown, ok: (item: unknown) => boolean) => Array.isArray(value) && value.length === 2 && value.every(ok);
-const MANAGEABILITY_REASONS = ['POOL_NOT_VERIFIED', 'LEGACY_POSITION_TOKEN', 'DELEGATED_POSITION_TOKEN', 'REWARDS_UNSUPPORTED', 'READ_ONLY_PROTOCOL'];
+const MANAGEABILITY_REASONS = ['POOL_NOT_VERIFIED', 'LEGACY_POSITION_TOKEN', 'DELEGATED_POSITION_TOKEN', 'REWARDS_UNSUPPORTED', 'READ_ONLY_PROTOCOL', 'LIQUIDITY_LOCKED'];
 /** A strict shape check of one discovery view (a surface hands the engine only views that pass it). */
 export function liquidityViewValid(value: unknown): value is LiquidityPositionView {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -154,11 +154,11 @@ export function positionOptionLabel(view: LiquidityPositionView, language: Copil
 }
 const LABELS: Readonly<Record<CopilotLanguage, Readonly<Record<string, string>>>> = {
   EN: { range: 'Range', current: 'current pool price', principal: 'Liquidity (principal at the current price)', owedUniswap: 'Owed tokens recorded on chain (may include principal removed earlier, not only fees)',
-    owedOrca: 'Fees owed recorded on chain', collectable: 'Collectable now', collectableUnknown: 'Collectable now: not read (Simulate states the exact amount before you sign)',
-    can: 'FloFi can prepare', cannot: 'FloFi cannot prepare an operation for this position', read: 'Read on chain at', block: 'block', slot: 'slot', none: 'nothing' },
+    owedOrca: 'Fees owed recorded on chain', collectable: 'Collectable now', collectableUnread: 'Collectable now: not read', collectableUnknown: 'Collectable now: not read (Simulate states the exact amount before you sign)',
+    locked: 'locked for good', can: 'FloFi can prepare', cannot: 'FloFi cannot prepare an operation for this position', read: 'Read on chain at', block: 'block', slot: 'slot', none: 'nothing' },
   PT: { range: 'Faixa', current: 'preço atual do pool', principal: 'Liquidez (principal ao preço atual)', owedUniswap: 'Tokens devidos registrados na rede (podem incluir principal removido antes, não só taxas)',
-    owedOrca: 'Taxas devidas registradas na rede', collectable: 'Coletável agora', collectableUnknown: 'Coletável agora: não lido (o Simulate mostra o valor exato antes de você assinar)',
-    can: 'O FloFi pode preparar', cannot: 'O FloFi não consegue preparar uma operação para esta posição', read: 'Lido na rede no', block: 'bloco', slot: 'slot', none: 'nada' },
+    owedOrca: 'Taxas devidas registradas na rede', collectable: 'Coletável agora', collectableUnread: 'Coletável agora: não lido', collectableUnknown: 'Coletável agora: não lido (o Simulate mostra o valor exato antes de você assinar)',
+    locked: 'travada para sempre', can: 'O FloFi pode preparar', cannot: 'O FloFi não consegue preparar uma operação para esta posição', read: 'Lido na rede no', block: 'bloco', slot: 'slot', none: 'nada' },
 };
 const OPERATION_NAMES: Readonly<Record<CopilotLanguage, Readonly<Record<LiquidityPositionOperation, string>>>> = {
   EN: { COLLECT: 'collect fees and owed tokens', DECREASE: 'remove part of the liquidity', EXIT: 'exit (remove all)' },
@@ -169,7 +169,8 @@ const range = (view: LiquidityPositionView, w: Copy) => `${view.lowerPrice}–${
 export function positionLine(view: LiquidityPositionView, language: CopilotLanguage): string {
   const w = WORDS[language], l = LABELS[language];
   const owed = view.recordedOwed.some(units => units !== '0') ? `; ${view.ref.protocol === 'ORCA' ? l.owedOrca : l.owedUniswap}: ${amountsText(view.recordedOwed, view, w)}` : '';
-  return `${describePosition(view, language)} — ${rangeStateText(view, w)}; ${l.range} ${range(view, w)}; ${amountsText(view.principal, view, w)}${owed}`;
+  const locked = !view.manageable.ok && view.manageable.reason === 'LIQUIDITY_LOCKED' ? `${l.locked}; ` : '';
+  return `${describePosition(view, language)} — ${locked}${rangeStateText(view, w)}; ${l.range} ${range(view, w)}; ${amountsText(view.principal, view, w)}${owed}`;
 }
 /** Everything FloFi verified about one position, exact amounts included (no PnL, APY or estimate). */
 export function positionDetails(view: LiquidityPositionView, language: CopilotLanguage, reason: (manageable: LiquidityPositionManageability) => string): string[] {
@@ -179,9 +180,9 @@ export function positionDetails(view: LiquidityPositionView, language: CopilotLa
     `${l.range}: ${range(view, w)} (ticks ${view.tickLower} ${language === 'PT' ? 'a' : 'to'} ${view.tickUpper}); ${current}; ${rangeStateText(view, w)}.`,
     `${l.principal}: ${exactly(view.principal)}.`,
     `${view.ref.protocol === 'ORCA' ? l.owedOrca : l.owedUniswap}: ${exactly(view.recordedOwed)}.`,
-    view.collectable ? `${l.collectable}: ${exactly(view.collectable)}.` : `${l.collectableUnknown}.`,
+    view.collectable ? `${l.collectable}: ${exactly(view.collectable)}.` : `${view.operations.length ? l.collectableUnknown : l.collectableUnread}.`,
     view.operations.length ? `${l.can}: ${view.operations.map(op => OPERATION_NAMES[language][op]).join(', ')}.` : `${l.cannot}: ${reason(view.manageable)}.`,
-    ...view.observedAtHeight === null ? [] : [`${l.read} ${view.ref.protocol === 'ORCA' ? l.slot : l.block} ${view.observedAtHeight}.`],
+    ...view.observedAtHeight === null ? [] : [`${l.read} ${view.ref.protocol === 'UNISWAP_V3' ? l.block : l.slot} ${view.observedAtHeight}.`],
   ];
 }
 

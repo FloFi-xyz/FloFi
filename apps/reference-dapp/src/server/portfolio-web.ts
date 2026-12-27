@@ -82,7 +82,7 @@ export async function webPortfolioSnapshot(request: WebPortfolioRequest, seams: 
   if (chosen.length && !held.size && !bitcoin.length && !await (seams.allowed ?? snapshotAllowed)()) return { ok: false, code: 'PORTFOLIO_BUSY' };
   // Not for a page nobody opened.
   const usable = request.idle ? [] : bitcoin.map(wallet => ({ address: wallet.address, value: (seams.spendable ?? readSpendable)(wallet, request.settled === true).catch((): Spendable => ({ code: 'BITCOIN_SPENDABLE_NOT_READ' })) }));
-  const read = await (seams.read ?? readPortfolioSnapshot)({ wallets: chosen, admit: seams.admit ?? webMarketAdmission, ...request.settled ? { settled: true } : {} });
+  const read = await (seams.read ?? readPortfolioSnapshot)({ wallets: chosen, claims: true, admit: seams.admit ?? webMarketAdmission, ...request.settled ? { settled: true } : {} });
   if (!read.ok) return read;
   // An answer that comes later is kept for the next read.
   const patience = usable.length ? new Promise<Spendable>(resolve => { setTimeout(() => resolve({ code: 'BITCOIN_SPENDABLE_NOT_READ' }), SPENDABLE_WAIT_MS).unref?.(); }) : null;

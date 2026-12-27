@@ -40,7 +40,7 @@ export const GUARDIAN_LIMITS = Object.freeze({ targets: 10, wallets: 6, predicat
 
 // ── What a Guardian compares ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 export type GuardianMetric = 'HEALTH_FACTOR' | 'LTV' | 'LIQUIDATION_DISTANCE' | 'COLLATERAL_USD' | 'DEBT_USD' | 'BORROW_APY' | 'SUPPLY_APY' | 'CLAIMABLE_USD' | 'MARKET_LIQUIDITY_USD'
-  | 'IN_RANGE' | 'RANGE_DISTANCE' | 'POSITION_USD' | 'POOL_APY' | 'IMPERMANENT_LOSS' | 'POOL_TVL_USD' | 'FEES_USD' | 'PEG_DEVIATION' | 'EXPOSURE_USD'
+  | 'IN_RANGE' | 'RANGE_DISTANCE' | 'POSITION_USD' | 'POOL_APY' | 'IMPERMANENT_LOSS' | 'POOL_TVL_USD' | 'FEES_USD' | 'FEES_EARNED_USD' | 'PEG_DEVIATION' | 'EXPOSURE_USD'
   | 'MARKET_APY' | 'MARKET_APY_BASE' | 'MARKET_APY_REWARD' | 'MARKET_TVL_USD' | 'BETTER_APY' | 'AVAILABLE_BALANCE' | 'AVAILABLE_USD' | 'BEST_APY' | 'ALLOCATION_DRIFT';
 /** `change`: the comparison may be on how far the figure moved since the Guardian first read it, in percentage points (a rate) or in percent of what it was (an amount). */
 type GuardianMetricRule = MetricRule & { readonly types: readonly GuardianType[]; readonly change?: 'POINTS' | 'PERCENT'; /** Compares with other markets, so it takes `market`. */ readonly markets?: true };
@@ -54,7 +54,7 @@ const RULES: Readonly<Record<GuardianMetric, GuardianMetricRule>> = Object.freez
   COLLATERAL_USD: usd(['LENDING'], true), DEBT_USD: usd(['LENDING'], true),
   /** The highest rate among the debts of the position. */ BORROW_APY: rate(['LENDING']),
   /** The rate of the deposits, weighted by their value. */ SUPPLY_APY: rate(['LENDING']),
-  /** Rewards the protocol's own contract says can be claimed now. Aave alone states them. */ CLAIMABLE_USD: usd(['LENDING']),
+  /** Rewards the protocol's own program says can be claimed now: Aave's and Kamino's on a loan, Raydium's on a pool position (`CLAIMS_OF`). */ CLAIMABLE_USD: usd(['LENDING', 'LIQUIDITY']),
   /** What can still be borrowed or withdrawn from the position's market: the lowest among the markets of its deposits. */ MARKET_LIQUIDITY_USD: usd(['LENDING', 'YIELD'], true),
   /** 1 in range, 0 out of range. */ IN_RANGE: { unit: 'STATE', private: true, digits: 0, max: '1', types: ['LIQUIDITY'] },
   /** How far the pool price is from the nearest bound, in percent of the pool price; 0 when it is outside. */ RANGE_DISTANCE: { unit: 'PERCENT', private: true, digits: percent, floor: '0', max: '100000', types: ['LIQUIDITY'] },
@@ -62,6 +62,7 @@ const RULES: Readonly<Record<GuardianMetric, GuardianMetricRule>> = Object.freez
   POOL_APY: { unit: 'PERCENT', private: true, digits: percent, floor: '0', max: RATE, types: ['LIQUIDITY'] },
   /** How much less the position's tokens are worth than the ones that opened it would be now, at the pool's own price. Fees are not in it. */ IMPERMANENT_LOSS: { unit: 'PERCENT', private: true, digits: percent, floor: '0', ceiling: '100', max: '100', types: ['LIQUIDITY'] },
   POSITION_USD: usd(['LIQUIDITY'], true), POOL_TVL_USD: usd(['LIQUIDITY'], true), FEES_USD: usd(['LIQUIDITY', 'REWARDS']),
+  /** The fees FloFi collected from a position opened in it, and the ones waiting there, at today's prices. It says what it counts: fees collected elsewhere are not in it, and leave no trace here. */ FEES_EARNED_USD: usd(['LIQUIDITY']),
   PEG_DEVIATION: { unit: 'PERCENT', private: false, digits: percent, above: '0', max: '1000', types: ['STABLECOIN'] },
   /** The coin in the wallet, supplied and in pools, now. */ EXPOSURE_USD: usd(['STABLECOIN']),
   MARKET_APY: rate(['YIELD']), MARKET_APY_BASE: rate(['YIELD']), MARKET_APY_REWARD: rate(['YIELD']), MARKET_TVL_USD: usd(['YIELD'], true),
@@ -71,6 +72,8 @@ const RULES: Readonly<Record<GuardianMetric, GuardianMetricRule>> = Object.freez
   AVAILABLE_USD: usd(['IDLE']), /** The highest rate FloFi can use for the asset. */ BEST_APY: rate(['IDLE'], true),
   /** How far the farthest asset is from its target, in percentage points of what is available in the wallets. */ ALLOCATION_DRIFT: { unit: 'POINTS', private: true, digits: percent, above: '0', max: '100', types: ['ALLOCATION'] },
 });
+/** The protocols whose rewards to claim FloFi reads, by the kind of Guardian that watches them. Jupiter Lend pays them into the deposit; the pools FloFi opens positions in pay none it reads. */
+export const CLAIMS_OF: Readonly<Partial<Record<GuardianType, readonly string[]>>> = Object.freeze({ LENDING: Object.freeze(['Aave V3', 'Kamino Lend']), LIQUIDITY: Object.freeze(['Raydium CLMM']) });
 export const GUARDIAN_METRICS: readonly GuardianMetric[] = Object.freeze(Object.keys(RULES) as GuardianMetric[]);
 /** The ones a form, a link or a tool writes a condition of (`GUARDIAN_TYPES`). */
 export const AUTHORED_METRICS: readonly GuardianMetric[] = Object.freeze(GUARDIAN_METRICS.filter(metric => RULES[metric].types.some(type => type !== 'ALLOCATION')));
@@ -310,7 +313,7 @@ type Words = readonly [en: string, pt: string];
 const METRIC_WORDS: Readonly<Record<GuardianMetric, Words>> = Object.freeze({ HEALTH_FACTOR: ['health factor', 'fator de saúde'], LTV: ['loan-to-value', 'LTV'], LIQUIDATION_DISTANCE: ['distance to liquidation', 'distância até a liquidação'],
   COLLATERAL_USD: ['collateral', 'garantia'], DEBT_USD: ['debt', 'dívida'], BORROW_APY: ['borrow rate', 'taxa do empréstimo'], SUPPLY_APY: ['supply APY', 'APY do depósito'], CLAIMABLE_USD: ['rewards to claim', 'recompensas a resgatar'],
   MARKET_LIQUIDITY_USD: ['available liquidity', 'liquidez disponível'], IN_RANGE: ['price range', 'faixa de preço'], RANGE_DISTANCE: ['distance to the range edge', 'distância até a borda da faixa'], POSITION_USD: ['position value', 'valor da posição'],
-  POOL_APY: ['pool fee rate', 'taxa de rendimento da pool'], IMPERMANENT_LOSS: ['impermanent loss', 'perda impermanente'], POOL_TVL_USD: ['pool TVL', 'TVL da pool'], FEES_USD: ['fees to collect', 'taxas a coletar'], PEG_DEVIATION: ['distance from its peg', 'distância da paridade'], EXPOSURE_USD: ['amount held', 'quantia que você tem'],
+  POOL_APY: ['pool fee rate', 'taxa de rendimento da pool'], IMPERMANENT_LOSS: ['impermanent loss', 'perda impermanente'], POOL_TVL_USD: ['pool TVL', 'TVL da pool'], FEES_USD: ['fees to collect', 'taxas a coletar'], FEES_EARNED_USD: ['total of fees collected in FloFi and still to collect', 'total de taxas coletadas no FloFi e a coletar'], PEG_DEVIATION: ['distance from its peg', 'distância da paridade'], EXPOSURE_USD: ['amount held', 'quantia que você tem'],
   MARKET_APY: ['APY', 'APY'], MARKET_APY_BASE: ['APY without rewards', 'APY sem recompensas'], MARKET_APY_REWARD: ['rewards APY', 'APY de recompensas'], MARKET_TVL_USD: ['market TVL', 'TVL do mercado'],
   BETTER_APY: ['extra APY elsewhere', 'APY a mais em outro mercado'], AVAILABLE_BALANCE: ['available balance', 'saldo disponível'], AVAILABLE_USD: ['available balance', 'saldo disponível'], BEST_APY: ['highest APY available', 'maior APY disponível'], ALLOCATION_DRIFT: ['largest difference from the target', 'maior diferença do alvo'] });
 export const guardianMetricText = (metric: GuardianMetric, language: Language): string => METRIC_WORDS[metric][language === 'PT' ? 1 : 0];

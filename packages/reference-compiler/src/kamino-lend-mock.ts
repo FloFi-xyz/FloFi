@@ -7,6 +7,7 @@ import { LIGHTHOUSE_PROGRAM } from './solana-wallet-change.js';
 import { evaluateMockedLighthouse } from './lighthouse-mock.js';
 import { decodeKaminoObligation, decodeKaminoReserve, kaminoFarmUserStateAddress, kaminoMarketAuthority, kaminoObligationAddress, kaminoReserveTotalSupplySf,
   kaminoUserMetadataAddress, KAMINO_DEFAULT_PUBKEY, type DecodedKaminoObligation, type DecodedKaminoReserve } from './kamino-lend.js';
+import { KAMINO_FARMS_ACCOUNTS, SOLANA_CLOCK_SYSVAR } from './kamino-farms.js';
 
 /**
  * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a MOCKED deterministic Solana mainnet-beta cluster with Kamino Lend for tests and the offline browser
@@ -75,6 +76,10 @@ function tokenData(mint: string, owner: string, amount: bigint, native: boolean)
   if (native) { view(d).setUint32(109, 1, true); putU64(d, 113, TOKEN_RENT); }
   return d;
 }
+/** A stake as `initialize_user` of the Farms program leaves it for an obligation (`UserState`): delegated, its owner the obligation's, and nothing earned. */
+const writeFarmUserState = (d: Uint8Array, farm: string, owner: string, obligation: string) => {
+  d.set(sha256(utf8('account:UserState')).subarray(0, 8), 0); putKey(d, 16, farm); putKey(d, 48, owner); d[80] = 1; putKey(d, 480, obligation);
+};
 const tokenOf = (a: MockedKaminoAccount | undefined) => a && a.owner === S.token && a.data.length === 165 ?
   { mint: base58Encode(a.data.subarray(0, 32)), owner: base58Encode(a.data.subarray(32, 64)), amount: readU64(a.data, 64), state: a.data[108]! } : null;
 
@@ -224,7 +229,7 @@ export function createMockedKaminoChain(options: MockedKaminoOptions = {}) {
       const o = obligationAt(2), r = reserveAt(4), farm = ix.data[8] === 0 ? r.farmCollateral : r.farmDebt;
       need(o.owner === a(1) && a(3) === lma && a(5) === farm && farm !== NONE && a(6) === kaminoFarmUserStateAddress(farm, a(2)) && a(7) === market && a(8) === K.farms,
         6006, 'InvalidAccountInput (farms)');
-      const d = new Uint8Array(K.farmUserStateSize); d.set(sha256(utf8('account:UserState')).subarray(0, 8), 0); putKey(d, 8, a(2)); putKey(d, 40, farm);
+      const d = new Uint8Array(K.farmUserStateSize); writeFarmUserState(d, farm, o.owner, a(2));
       createAccount(s, a(0), a(6), K.farms, d, index); ctx.units += 32_000; return;
     }
     if (name === I.refreshReserve) {
@@ -529,11 +534,31 @@ export function createMockedKaminoChain(options: MockedKaminoOptions = {}) {
     now().set(address, { lamports: mockedKaminoRent(d.length), owner: KLEND, data: d });
     return address;
   }
-  function seedFarmUserState(farm: string, obligation: string): string {
+  function seedFarmUserState(farm: string, obligation: string, obligationOwner?: string): string {
     const address = kaminoFarmUserStateAddress(farm, obligation), d = new Uint8Array(K.farmUserStateSize);
-    d.set(sha256(utf8('account:UserState')).subarray(0, 8), 0); putKey(d, 8, obligation); putKey(d, 40, farm);
+    writeFarmUserState(d, farm, obligationOf(now(), obligation)?.owner ?? obligationOwner ?? NONE, obligation);
     now().set(address, { lamports: mockedKaminoRent(d.length), owner: K.farms, data: d });
     return address;
+  }
+  /**
+   * The farm a reserve names, paying one token, the program's setting and the clock beside it: what an obligation's rewards are read from. `stake` and `unclaimed` are of the obligation given, whose stake
+   * `seedObligation` opened. The rate is per second from the start of time, in whole base units.
+   */
+  function seedFarm(farm: string, obligation: string, input: { readonly mint: string; readonly decimals: number; readonly unix: number; readonly perSecond?: bigint; readonly since?: number; readonly available?: bigint; readonly totalStake?: bigint;
+    readonly stake?: bigint; readonly unclaimed?: bigint; readonly feeBps?: bigint; readonly minimumClaimInterval?: bigint; readonly lastClaim?: bigint }): void {
+    const { farm: F, config: C } = KAMINO_FARMS_ACCOUNTS, config = base58Encode(sha256(utf8('kamino-farms:config'))), d = new Uint8Array(F.size), c = new Uint8Array(C.size), clock = new Uint8Array(40), at = 192;
+    d.set(disc(F.discriminator)); putKey(d, 40, config); putKey(d, at, input.mint); putU64(d, at + 32, BigInt(input.decimals)); putKey(d, at + 40, S.token); putU64(d, at + 152, input.available ?? U64_MAX);
+    for (let i = 0; i < 20; i++) putU64(d, at + 160 + 16 * i, i ? U64_MAX : 0n);
+    putU64(d, at + 168, input.perSecond ?? 0n); putU64(d, at + 480, input.minimumClaimInterval ?? 0n); putU64(d, at + 488, BigInt(input.since ?? input.unix)); putU64(d, 7_232, 1n); d[7_362] = 1;
+    putU128(d, 7_408, input.totalStake ?? input.stake ?? 0n); putU64(d, 7_568, U64_MAX);
+    c.set(disc(C.discriminator)); putU64(c, 40, input.feeBps ?? 0n); putU64(clock, 0, BigInt(state.slot)); putU64(clock, 32, BigInt(input.unix));
+    // A farm the obligation never had a stake in has no account of it.
+    if (!now().has(kaminoFarmUserStateAddress(farm, obligation)) && (input.stake || input.unclaimed)) seedFarmUserState(farm, obligation);
+    const user = now().get(kaminoFarmUserStateAddress(farm, obligation));
+    if (user) putU64(user.data, 248, input.unclaimed ?? 0n);
+    if (user) { putU64(user.data, 328, input.lastClaim ?? 0n); putU128(user.data, 408, input.stake ?? 0n); }
+    now().set(farm, { lamports: mockedKaminoRent(d.length), owner: K.farms, data: d }); now().set(config, { lamports: mockedKaminoRent(c.length), owner: K.farms, data: c });
+    now().set(SOLANA_CLOCK_SYSVAR, { lamports: mockedKaminoRent(40), owner: 'Sysvar1111111111111111111111111111111111111', data: clock });
   }
   /** An obligation as the program leaves it (also its user metadata and, by default, its farm user states). Reserve totals are left as read. */
   function seedObligation(owner: string, input: MockedKaminoSeededObligation = {}): string {
@@ -545,12 +570,12 @@ export function createMockedKaminoChain(options: MockedKaminoOptions = {}) {
     (input.deposits ?? []).forEach((dep, i) => {
       const r = reserveOf(now(), dep.reserve) ?? (() => { throw new Error('MOCK_RESERVE_MISSING'); })();
       writeDeposit(d, i, dep.reserve, dep.collateral ?? (dep.liquidity ?? 0n) * r.collateral.mintTotalSupply * ONE / totalSf(r));
-      if (input.farms !== false && r.farmCollateral !== NONE) seedFarmUserState(r.farmCollateral, address);
+      if (input.farms !== false && r.farmCollateral !== NONE) seedFarmUserState(r.farmCollateral, address, owner);
     });
     (input.borrows ?? []).forEach((b, i) => {
       const r = reserveOf(now(), b.reserve) ?? (() => { throw new Error('MOCK_RESERVE_MISSING'); })();
       writeBorrow(d, i, b.reserve, b.amount << 60n, r.liquidity.cumulativeBorrowRateBsf);
-      if (input.farms !== false && r.farmDebt !== NONE) seedFarmUserState(r.farmDebt, address);
+      if (input.farms !== false && r.farmDebt !== NONE) seedFarmUserState(r.farmDebt, address, owner);
     });
     now().set(address, { lamports: mockedKaminoRent(d.length), owner: KLEND, data: d });
     writeObligationTotals(now(), address);
@@ -579,7 +604,7 @@ export function createMockedKaminoChain(options: MockedKaminoOptions = {}) {
     if (flags.emergencyMode !== undefined) d[122] = flags.emergencyMode ? 1 : 0;
     if (flags.borrowDisabled !== undefined) d[124] = flags.borrowDisabled ? 1 : 0;
   }
-  return { state, rpc, profile, fundWallet, fundToken, seedUserMetadata, seedObligation, seedFarmUserState, patchReserve, setMarket, ata, thirdParty,
+  return { state, rpc, profile, fundWallet, fundToken, seedUserMetadata, seedObligation, seedFarmUserState, seedFarm, patchReserve, setMarket, ata, thirdParty,
     accrue: (bps: bigint) => accrue(now(), bps), advance: (blocks: number) => { state.blockHeight += blocks; state.slot += blocks; },
     account: (address: string) => now().get(address) ?? null, setAccount: (address: string, account: MockedKaminoAccount | null) => { if (account) now().set(address, account); else now().delete(address); },
     lamports: (address: string) => now().get(address)?.lamports ?? 0n, tokenBalance: (address: string) => tokenOf(now().get(address))?.amount ?? null,

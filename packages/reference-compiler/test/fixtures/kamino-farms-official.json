@@ -1,0 +1,399 @@
+{
+ "source": "@kamino-finance/farms-sdk 5.0.0 encoders and calculatePendingRewards; synthetic values, no chain data. Made on 2026-12-27 by calling the package, which is Apache-2.0 and no dependency of FloFi: none of its code is here",
+ "farms": "FarmsPZpWu9i7Kky8tPN37rs2TpmMrAZrC7S7vJa91Hr",
+ "owner": "BC9VDkQLYsib7xeSTFHcfyBusiaJNQMh1vfLyfy4c8BE",
+ "obligation": "8XNQCrp4nHKPK9FKwP86aTQ2rnFqM7vwbF9m5CuBbCky",
+ "farm": "Emq7agQfW1NSgbrUDDsUTJoQmo7Dwg5uqbTqjLASPVGo",
+ "config": "GzCHCyXtkhvjXkLfcbidYwBz2TMWsXdyX19syw1nVFZU",
+ "configAccount": {
+  "size": 2136,
+  "runs": [
+   [
+    0,
+    "lQicyqD8sNlKBZsznjvIs8Zhx1VT1xrq2kMT5mRESmwcF328RcajlfoAAAAAAAAApP6kbKncQ9mTbyNZPXF+m03KsAJ5y0QNG+Fs5AW1sOX/"
+   ]
+  ]
+ },
+ "cases": {
+  "schedule": {
+   "now": "1796000000",
+   "farm": {
+    "size": 8336,
+    "runs": [
+     [
+      0,
+      "xmbYSj9Co75KBZsznjvIs8Zhx1VT1xrq2kMT5mRESmwcF328Rcajle2GKefwoGfFd8BKXKbhKIG5Kyc+loXAn/Jby6/vKVcD"
+     ],
+     [
+      192,
+      "bmS+oZYBIqb8KXuMVbL1sNSqolifiUM9+iTsNIuEzzoGAAAAAAAAAAbd9uHXZaGT2cvhRs7reawctIXtX1s3kTqM9YV+/wCp"
+     ],
+     [
+      312,
+      "gf33ECZc48veTkmevrZ8NngQLBRPLSqp06xI8ajkQUUAkM15LwgAAGAN/2oAAAAAWBsAAAAAAAB4tQxrAAAAAIfWEgAAAAAAGMUMawAAAAAVFgUAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////w=="
+     ],
+     [
+      680,
+      "n6oMaw=="
+     ],
+     [
+      704,
+      "wLrNi6z3bg=="
+     ],
+     [
+      729,
+      "Ag=="
+     ],
+     [
+      896,
+      "KjXMrysa7fbC/6EzUHqk3frAU9HfUBehztitd46ErB0JAAAAAAAAAAbd9uHXZaGT2cvhRs7reawctIXtX1s3kTqM9YV+/wCp"
+     ],
+     [
+      1016,
+      "xN/FwZf7GwXGSeUHVaNVaAlqeHTr0hDrm88I+wyuSp5AS0wAAAAAAGBCC2sAAAAAoLsNAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAAgFEBAAAAAADEyAxr"
+     ],
+     [
+      1409,
+      "UDknjAQ="
+     ],
+     [
+      7232,
+      "AgAAAAAAAAAH"
+     ],
+     [
+      7288,
+      "0pQ0XmC3c1nhPXeUh+A5IeYSamr71kKsUdPolfIYw7v+AAAAAAAAAHObaCShvRaAg4PeR03MRpyfwAac7QayVn3FkRhB1EJJAAAB"
+     ],
+     [
+      7408,
+      "FJrBY2MH"
+     ],
+     [
+      7568,
+      "//////////8="
+     ]
+    ]
+   },
+   "user": {
+    "size": 920,
+    "runs": [
+     [
+      0,
+      "SLFV+Uynun4DAAAAAAAAAMyj40Ca4UT++dInveBLP3wWdzKomENEMBv73YLCO+fkl2/am2v7T5A43LDrgkzavX1Q+5Kl19YE28UfN9X4kHUBAAAAAAAAAAAAAJcgcatpriQDAAAAAAAAAEjcFFhzESE="
+     ],
+     [
+      248,
+      "KKAAAAAAAAAM"
+     ],
+     [
+      328,
+      "wYb9agAAAADwugxr"
+     ],
+     [
+      408,
+      "Fc1bBw=="
+     ],
+     [
+      472,
+      "/wAAAAAAAABvyW4N+3h83DwZXA/7PREBvafbXfK64tL/lSXTiqaNsg=="
+     ]
+    ]
+   },
+   "mints": [
+    "8RvwrntRzvt7U9M3f2BLj1ADHJyUWtcAyNF23s1q5psj",
+    "3qmhpv7GdE4yMqU2bRzTwADoLW4FyGjnTP1BLp6XxtvQ"
+   ],
+   "officialPending": null
+  },
+  "steady": {
+   "now": "1796000000",
+   "farm": {
+    "size": 8336,
+    "runs": [
+     [
+      0,
+      "xmbYSj9Co75KBZsznjvIs8Zhx1VT1xrq2kMT5mRESmwcF328Rcajle2GKefwoGfFd8BKXKbhKIG5Kyc+loXAn/Jby6/vKVcD"
+     ],
+     [
+      192,
+      "bmS+oZYBIqb8KXuMVbL1sNSqolifiUM9+iTsNIuEzzoGAAAAAAAAAAbd9uHXZaGT2cvhRs7reawctIXtX1s3kTqM9YV+/wCp"
+     ],
+     [
+      312,
+      "gf33ECZc48veTkmevrZ8NngQLBRPLSqp06xI8ajkQUUAkM15LwgAAGAN/2oAAAAAwM9qAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////w=="
+     ],
+     [
+      680,
+      "n6oMaw=="
+     ],
+     [
+      704,
+      "wLrNi6z3bg=="
+     ],
+     [
+      729,
+      "Ag=="
+     ],
+     [
+      896,
+      "KjXMrysa7fbC/6EzUHqk3frAU9HfUBehztitd46ErB0JAAAAAAAAAAbd9uHXZaGT2cvhRs7reawctIXtX1s3kTqM9YV+/wCp"
+     ],
+     [
+      1016,
+      "xN/FwZf7GwXGSeUHVaNVaAlqeHTr0hDrm88I+wyuSp5AS0wAAAAAAGBCC2sAAAAAoLsNAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAAgFEBAAAAAADEyAxr"
+     ],
+     [
+      1409,
+      "UDknjAQ="
+     ],
+     [
+      7232,
+      "AgAAAAAAAAAH"
+     ],
+     [
+      7288,
+      "0pQ0XmC3c1nhPXeUh+A5IeYSamr71kKsUdPolfIYw7v+AAAAAAAAAHObaCShvRaAg4PeR03MRpyfwAac7QayVn3FkRhB1EJJAAAB"
+     ],
+     [
+      7408,
+      "FJrBY2MH"
+     ],
+     [
+      7568,
+      "//////////8="
+     ]
+    ]
+   },
+   "user": {
+    "size": 920,
+    "runs": [
+     [
+      0,
+      "SLFV+Uynun4DAAAAAAAAAMyj40Ca4UT++dInveBLP3wWdzKomENEMBv73YLCO+fkl2/am2v7T5A43LDrgkzavX1Q+5Kl19YE28UfN9X4kHUBAAAAAAAAAAAAAJcgcatpriQDAAAAAAAAAEjcFFhzESE="
+     ],
+     [
+      248,
+      "KKAAAAAAAAAM"
+     ],
+     [
+      328,
+      "wYb9agAAAADwugxr"
+     ],
+     [
+      408,
+      "Fc1bBw=="
+     ],
+     [
+      472,
+      "/wAAAAAAAABvyW4N+3h83DwZXA/7PREBvafbXfK64tL/lSXTiqaNsg=="
+     ]
+    ]
+   },
+   "mints": [
+    "8RvwrntRzvt7U9M3f2BLj1ADHJyUWtcAyNF23s1q5psj",
+    "3qmhpv7GdE4yMqU2bRzTwADoLW4FyGjnTP1BLp6XxtvQ"
+   ],
+   "officialPending": [
+    "105393",
+    "95"
+   ]
+  },
+  "exhausted": {
+   "now": "1796000000",
+   "farm": {
+    "size": 8336,
+    "runs": [
+     [
+      0,
+      "xmbYSj9Co75KBZsznjvIs8Zhx1VT1xrq2kMT5mRESmwcF328Rcajle2GKefwoGfFd8BKXKbhKIG5Kyc+loXAn/Jby6/vKVcD"
+     ],
+     [
+      192,
+      "bmS+oZYBIqb8KXuMVbL1sNSqolifiUM9+iTsNIuEzzoGAAAAAAAAAAbd9uHXZaGT2cvhRs7reawctIXtX1s3kTqM9YV+/wCp"
+     ],
+     [
+      312,
+      "gf33ECZc48veTkmevrZ8NngQLBRPLSqp06xI8ajkQUXoAwAAAAAAAHBpC2sAAAAAQEIPAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////w=="
+     ],
+     [
+      680,
+      "gHcLaw=="
+     ],
+     [
+      7232,
+      "AQAAAAAAAAAH"
+     ],
+     [
+      7288,
+      "0pQ0XmC3c1nhPXeUh+A5IeYSamr71kKsUdPolfIYw7v+AAAAAAAAAHObaCShvRaAg4PeR03MRpyfwAac7QayVn3FkRhB1EJJAAAB"
+     ],
+     [
+      7408,
+      "uAs="
+     ],
+     [
+      7568,
+      "//////////8="
+     ]
+    ]
+   },
+   "user": {
+    "size": 920,
+    "runs": [
+     [
+      0,
+      "SLFV+Uynun4DAAAAAAAAAMyj40Ca4UT++dInveBLP3wWdzKomENEMBv73YLCO+fkl2/am2v7T5A43LDrgkzavX1Q+5Kl19YE28UfN9X4kHUB"
+     ],
+     [
+      408,
+      "6AM="
+     ],
+     [
+      472,
+      "/wAAAAAAAABvyW4N+3h83DwZXA/7PREBvafbXfK64tL/lSXTiqaNsg=="
+     ]
+    ]
+   },
+   "mints": [
+    "8RvwrntRzvt7U9M3f2BLj1ADHJyUWtcAyNF23s1q5psj"
+   ],
+   "officialPending": [
+    "333"
+   ]
+  },
+  "constantSlots": {
+   "now": "480000000",
+   "farm": {
+    "size": 8336,
+    "runs": [
+     [
+      0,
+      "xmbYSj9Co75KBZsznjvIs8Zhx1VT1xrq2kMT5mRESmwcF328Rcajle2GKefwoGfFd8BKXKbhKIG5Kyc+loXAn/Jby6/vKVcD"
+     ],
+     [
+      192,
+      "bmS+oZYBIqb8KXuMVbL1sNSqolifiUM9+iTsNIuEzzoGAAAAAAAAAAbd9uHXZaGT2cvhRs7reawctIXtX1s3kTqM9YV+/wCp"
+     ],
+     [
+      312,
+      "gf33ECZc48veTkmevrZ8NngQLBRPLSqp06xI8ajkQUUAgMakfo0DAPAQnBwAAAAAGQAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////w=="
+     ],
+     [
+      680,
+      "cTacHA=="
+     ],
+     [
+      728,
+      "AQQ="
+     ],
+     [
+      7232,
+      "AQAAAAAAAAAHAAAAAAAAAEDtlgQ="
+     ],
+     [
+      7288,
+      "0pQ0XmC3c1nhPXeUh+A5IeYSamr71kKsUdPolfIYw7v+AAAAAAAAAHObaCShvRaAg4PeR03MRpyfwAac7QayVn3FkRhB1EJJAQAB"
+     ],
+     [
+      7408,
+      "QO2WBA=="
+     ],
+     [
+      7568,
+      "//////////8="
+     ]
+    ]
+   },
+   "user": {
+    "size": 920,
+    "runs": [
+     [
+      0,
+      "SLFV+Uynun4DAAAAAAAAAMyj40Ca4UT++dInveBLP3wWdzKomENEMBv73YLCO+fkl2/am2v7T5A43LDrgkzavX1Q+5Kl19YE28UfN9X4kHUB"
+     ],
+     [
+      408,
+      "wNin"
+     ],
+     [
+      472,
+      "/wAAAAAAAABvyW4N+3h83DwZXA/7PREBvafbXfK64tL/lSXTiqaNsg=="
+     ]
+    ]
+   },
+   "mints": [
+    "8RvwrntRzvt7U9M3f2BLj1ADHJyUWtcAyNF23s1q5psj"
+   ],
+   "officialPending": [
+    "10972500"
+   ]
+  },
+  "undelegated": {
+   "now": "1796000000",
+   "farm": {
+    "size": 8336,
+    "runs": [
+     [
+      0,
+      "xmbYSj9Co75KBZsznjvIs8Zhx1VT1xrq2kMT5mRESmwcF328Rcajle2GKefwoGfFd8BKXKbhKIG5Kyc+loXAn/Jby6/vKVcD"
+     ],
+     [
+      192,
+      "bmS+oZYBIqb8KXuMVbL1sNSqolifiUM9+iTsNIuEzzoGAAAAAAAAAAbd9uHXZaGT2cvhRs7reawctIXtX1s3kTqM9YV+/wCp"
+     ],
+     [
+      312,
+      "gf33ECZc48veTkmevrZ8NngQLBRPLSqp06xI8ajkQUUAEKXU6AAAAHBpC2sAAAAAiBMAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAAAAAD//////////w=="
+     ],
+     [
+      680,
+      "8LoMaw=="
+     ],
+     [
+      706,
+      "jUn9Ggc="
+     ],
+     [
+      7232,
+      "AQAAAAAAAAAHAAAAAAAAAEBLTA=="
+     ],
+     [
+      7288,
+      "0pQ0XmC3c1nhPXeUh+A5IeYSamr71kKsUdPolfIYw7v+"
+     ],
+     [
+      7411,
+      "JaQACovKIgQ="
+     ],
+     [
+      7568,
+      "//////////8="
+     ]
+    ]
+   },
+   "user": {
+    "size": 920,
+    "runs": [
+     [
+      0,
+      "SLFV+Uynun4DAAAAAAAAAMyj40Ca4UT++dInveBLP3wWdzKomENEMBv73YLCO+fkl2/am2v7T5A43LDrgkzavX1Q+5Kl19YE28UfN9X4kHUAAAAAAAAAAAAAoN7Frck1Ng=="
+     ],
+     [
+      410,
+      "QAkpgMKisggB"
+     ],
+     [
+      472,
+      "/wAAAAAAAABvyW4N+3h83DwZXA/7PREBvafbXfK64tL/lSXTiqaNsg=="
+     ]
+    ]
+   },
+   "mints": [
+    "8RvwrntRzvt7U9M3f2BLj1ADHJyUWtcAyNF23s1q5psj"
+   ],
+   "officialPending": [
+    "4501500"
+   ]
+  }
+ }
+}

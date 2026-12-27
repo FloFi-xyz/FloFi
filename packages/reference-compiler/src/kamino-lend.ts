@@ -36,6 +36,7 @@ import { buildSolanaLendingArtifacts, closeWrappedSolInstruction, compileSolanaL
   ownerTokenAccount, ratioBps, fixedToDecimal, solanaLendingIntent, verifySolanaLendingCluster, wrapSolInstructions, SOLANA_LENDING_PROGRAM_VERSION, type KaminoObligationView,
   type SolanaLendingMarketView, type SolanaLendingReview, type SolanaLendingRiskCheck, type SolanaLendingSetupAccount, type SolanaLendingTokenDelta } from './solana-lending.js';
 import { unsignedTransactionBytes } from './kora.js';
+import { kaminoRewardFarms, readKaminoObligationRewards } from './kamino-farms.js';
 
 export const KAMINO_LEND_CODE = 'KAMINO_LEND';
 const X = KAMINO_LEND_CODE;
@@ -577,7 +578,9 @@ export type KaminoDiscoveryOptions = {
    * Receives every obligation that was found but not shown, with its closed reason code, and `{ obligation: '*', reason: 'DISCOVERY_VANILLA_IDS_ONLY' }`
    * when getProgramAccounts was unavailable: the result then covers only the vanilla ids and may miss Multiply/Leverage or higher-id obligations.
    */
-  readonly skipped?: { obligation: string; reason: string }[] };
+  readonly skipped?: { obligation: string; reason: string }[];
+  /** How long the obligations' rewards may take (default 3 s). They also stop at `rewardsBy` from the start of the read, so waiting for them never costs the positions their own time. */
+  readonly rewardsBudgetMs?: number; readonly rewardsBy?: number };
 /**
  * Every Main Market obligation of `owner`: getProgramAccounts when the RPC serves it, else the vanilla PDAs ids 0..3 (reported as partial coverage). The
  * obligations, the market and every reserve they reference are then read together at one slot and recomputed (CHAIN_RECOMPUTED). Elevation-group
@@ -587,6 +590,7 @@ export type KaminoDiscoveryOptions = {
  */
 export async function discoverKaminoPositions(rpc: SolanaRpc, profile: SolanaLendingProfile, ownerInput: string, options: KaminoDiscoveryOptions = {}): Promise<KaminoObligationView[]> {
   kaminoProfile(profile);
+  const started = Date.now();
   let owner: string;
   try { owner = solanaAddress(ownerInput); } catch { return fail('OWNER_INVALID'); }
   await verifySolanaLendingCluster(rpc, profile.genesisHash, X);
@@ -606,7 +610,9 @@ export async function discoverKaminoPositions(rpc: SolanaRpc, profile: SolanaLen
   found.sort((a, b) => a.address < b.address ? -1 : a.address > b.address ? 1 : 0);
   const reservesOf = (o: DecodedKaminoObligation) => [...o.deposits.map(d => d.reserve), ...o.borrows.map(b => b.reserve)];
   const reserveKeys = [...new Set(found.flatMap(f => reservesOf(f.obligation)))], at = found.length + 1;
-  const read = await readAccounts(rpc, [...found.map(f => f.address), market, ...reserveKeys]);
+  // The registered reserves too: what one of their farms issued stays owed after the obligation left it, and only the reserve names the farm.
+  const registered = profile.markets.map(item => item.address), more = registered.filter(key => !reserveKeys.includes(key));
+  const read = await readAccounts(rpc, [...found.map(f => f.address), market, ...reserveKeys, ...more]);
   let lendingMarket: DecodedKaminoLendingMarket;
   try { lendingMarket = decodeKaminoLendingMarket(kaminoData(read.accounts[found.length], 'MARKET_INVALID')); } catch { return fail('MARKET_INVALID'); }
   const reserves = new Map<string, DecodedKaminoReserve | null>(reserveKeys.map((key, i) => {
@@ -627,7 +633,17 @@ export async function discoverKaminoPositions(rpc: SolanaRpc, profile: SolanaLen
     const view = kaminoObligationView(f.address, obligation, reserves as Map<string, DecodedKaminoReserve>, read.slot, 'CHAIN_RECOMPUTED', lendingMarket);
     views.push({ ...view, deposits: view.deposits.map(priced), borrows: view.borrows.map(priced) });
   });
-  return views;
+  if (!views.length) return views;
+  // What its farms owe it, beside the position and never in the way of it: a reward that cannot be read is said to be unread, and the position stands.
+  const reserveOf = (entry: { readonly reserve: string }) => reserves.get(entry.reserve)!;
+  const known = new Map<string, DecodedKaminoReserve | null>([...reserves, ...more.map((key, i): [string, DecodedKaminoReserve | null] => { try { return [key, decodeReserveAccount(read.accounts[at + reserveKeys.length + i])]; } catch { return [key, null]; } })]);
+  const left = registered.flatMap(key => known.get(key) ?? []);
+  const patience = Math.min(options.rewardsBudgetMs ?? 3_000, (options.rewardsBy ?? 5_000) - (Date.now() - started));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const rewards = patience <= 0 || left.length !== registered.length ? null : await Promise.race([readKaminoObligationRewards((keys, slot) => readAccounts(rpc, keys, slot), owner, views.map(view => ({ address: view.obligation,
+    farms: kaminoRewardFarms([...view.deposits.map(reserveOf), ...left], [...view.borrows.map(reserveOf), ...left]) })), kaminoFarmUserStateAddress), new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), patience); })]);
+  clearTimeout(timer);
+  return views.map(view => ({ ...view, rewards: rewards?.get(view.obligation) ?? { ok: false, code: 'KAMINO_FARMS_UNAVAILABLE' } }));
 }
 
 /** The obligation after a landed transaction (reconciliation), read at or after `minContextSlot` with every reserve it references. */

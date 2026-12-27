@@ -49,6 +49,17 @@ describe('a new Guardian', () => {
     expect(metricsFor(draft({}, at, { type: 'IDLE' }), at)).toEqual(['AVAILABLE_USD']); expect(metricsFor(draft({ assets: [USDC_BASE] }, at, { type: 'IDLE' }), at)).toEqual(['AVAILABLE_BALANCE', 'AVAILABLE_USD']);
     expect(typesFor(context({ options: pool }), true)).toEqual(['LIQUIDITY', 'REWARDS']); expect(networksFor('LENDING', [EVM_A])).toEqual(['base', 'ethereum', 'arbitrum-one']); expect(networksFor('LIQUIDITY', [EVM_A, SOL_A])).toContain('robinhood');
   });
+  it('offers what can be claimed, and what an opening is needed for, only where something here states it', () => {
+    const of = (form: Partial<GuardianDraftForm>, at = context()) => metricsFor(draft(form, at, { type: 'LIQUIDITY' }), at).filter(metric => ['CLAIMABLE_USD', 'IMPERMANENT_LOSS', 'FEES_EARNED_USD'].includes(metric));
+    // Raydium pays rewards and FloFi opens nothing there; of Uniswap it is the other way round.
+    expect(of({ wallets: [walletKey(SOL_A)], protocols: ['Raydium CLMM'] })).toEqual(['CLAIMABLE_USD']); expect(of({ protocols: ['Uniswap V3'] })).toEqual(['IMPERMANENT_LOSS', 'FEES_EARNED_USD']); expect(of({ wallets: [walletKey(EVM_A)] })).toEqual(['IMPERMANENT_LOSS', 'FEES_EARNED_USD']);
+    expect(of({ wallets: [walletKey(SOL_A)] })).toHaveLength(3); const at = context({ options: pool }), one = draft({}, at, { position: pool[0]! }); expect(metricsFor(one, at)).not.toContain('CLAIMABLE_USD'); expect(addCondition(one, at).conditions.at(-1)!.metric).not.toBe('CLAIMABLE_USD');
+  });
+  it('offers to prepare nothing where FloFi only reads: a Raydium position, or a watch of Raydium alone', () => {
+    const [raydium] = watchOptionsOf(SOL_A, { chain: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', protocol: 'Raydium CLMM' }, [row({ id: 'nft', type: 'LIQUIDITY', assets: [asset('SOL', 'So11111111111111111111111111111111111111112')] })]), at = context({ options: [raydium!, ...pool] });
+    expect(recipesFor(draft({}, at, { position: raydium! }), at)).toEqual([]); expect(recipesFor(draft({}, at, { position: pool[0]! }), at).length).toBeGreaterThan(0);
+    const wide = (protocols: GuardianDraftForm['protocols']) => recipesFor(draft({ wallets: [walletKey(SOL_A)], protocols }, at, { type: 'LIQUIDITY' }), at).length > 0; expect([wide(['Raydium CLMM']), wide(['Raydium CLMM', 'Orca Whirlpools']), wide([])]).toEqual([false, true, true]);
+  });
   it('another kind starts again, with nothing of the last condition or recipe in it', () => {
     const at = context({ options: pool }), form = withType({ ...draft({}, at, { position: pool[0]! }), mode: 'PREPARE' }, 'REWARDS', at); expect(form).toMatchObject({ type: 'REWARDS', position: pool[0]!.key, mode: 'NOTIFY' }); expect(form.conditions.map(item => item.metric)).toEqual(['FEES_USD']);
   });

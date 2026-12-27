@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { AUTHORED_METRICS, GUARDIAN_RECIPES, GUARDIAN_TYPES, guardianMetrics, guardianPreset, readGuardianExpression } from '../automations/guardian';
 import { guardianEdited, guardianSettled } from './guardian-authoring';
-import { GUARDIAN_CALL_OPS, guardianChangeOf, guardianCondition, guardianRecipe, guardianSaidOf, guardianStarts, guardianUnsaid, quotes, readGuardianCall, type GuardianAsk, type GuardianCall, type GuardianSet } from './guardian-spec';
+import { guardianEditedBy, GUARDIAN_CALL_OPS, guardianChangeOf, guardianCondition, guardianRecipe, guardianSaidOf, guardianStarts, guardianUnsaid, quotes, readGuardianCall, type GuardianAsk, type GuardianCall, type GuardianSet } from './guardian-spec';
 
 const call = (value: unknown): GuardianCall => { const read = readGuardianCall(value); if (!read.ok) throw new Error(JSON.stringify(read)); return read.call; };
 const no = (value: unknown): readonly [string, string] => { const read = readGuardianCall(value); if (read.ok) throw new Error(`read: ${JSON.stringify(read.call)}`); expect(read.detail, 'the model is told what to do').toMatch(/\S/); return [read.code, read.field]; };
@@ -42,7 +42,9 @@ describe('a call', () => {
     ['two and no word between them', create({ type: 'LENDING', conditions: [HF, { metric: 'LTV', comparison: 'GT', threshold: '70' }] }), 'JOIN_REQUIRED', 'guardians[0].join'],
     ['five', create({ type: 'LENDING', join: 'ANY', conditions: Array.from({ length: 5 }, () => HF) }), 'CONDITIONS_TOO_MANY', 'guardians[0].conditions'],
     ['a time the checks cannot see', create({ type: 'LENDING', conditions: [HF], sustainedMinutes: 10, checkEveryMinutes: 60 }), 'SUSTAINED_INVALID', 'guardians[0].sustainedMinutes'], ['three minutes', create({ type: 'LENDING', sustainedMinutes: 3 }), 'NUMBER_OUT_OF_RANGE', 'guardians[0].sustainedMinutes'],
-    ['claims outside Aave', create({ type: 'LENDING', protocols: ['Kamino Lend'], conditions: [{ metric: 'CLAIMABLE_USD', comparison: 'GT', threshold: '20' }] }), 'NOT_READ_THERE', 'guardians[0].conditions[0].metric'],
+    ['claims where the rewards are in the deposit', create({ type: 'LENDING', protocols: ['Jupiter Lend'], conditions: [{ metric: 'CLAIMABLE_USD', comparison: 'GT', threshold: '20' }] }), 'NOT_READ_THERE', 'guardians[0].conditions[0].metric'],
+    ['claims of a pool that states none', create({ type: 'LIQUIDITY', protocols: ['Uniswap V3'], conditions: [{ metric: 'CLAIMABLE_USD', comparison: 'GT', threshold: '20' }] }), 'NOT_READ_THERE', 'guardians[0].conditions[0].metric'],
+    ['what a Raydium position earned since it was opened', create({ type: 'LIQUIDITY', protocols: ['Raydium CLMM'], conditions: [{ metric: 'FEES_EARNED_USD', comparison: 'GT', threshold: '20' }] }), 'NOT_READ_THERE', 'guardians[0].conditions[0].metric'],
     ['a loss on Raydium', create({ type: 'LIQUIDITY', protocols: ['Raydium CLMM'], conditions: [{ metric: 'IMPERMANENT_LOSS', comparison: 'GT', threshold: '5' }] }), 'NOT_READ_THERE', 'guardians[0].conditions[0].metric'],
     ['a step on Raydium', create({ type: 'LIQUIDITY', protocols: ['Raydium CLMM'], mode: 'PREPARE', prepare: { step: 'EXIT' } }), 'NOT_READ_THERE', 'guardians[0].prepare'],
     ['a health factor on Kamino', create({ type: 'LENDING', protocols: ['Kamino Lend'], conditions: [HF] }), 'HEALTH_FACTOR_ONLY_ON_AAVE', 'guardians[0].conditions[0].metric'],
@@ -125,6 +127,11 @@ describe('a change, from its fields', () => {
     // The number no comparison of it has is not put anywhere.
     expect(after({ threshold: { value: '15', unit: 'PERCENT' } })).toMatchObject({ ok: false, missing: [{ code: 'VALUE' }] });
     expect(after({ threshold: { metric: 'LIQUIDATION_DISTANCE', value: '15', unit: 'PERCENT' } })).toMatchObject({ value: { expression: { root: { metric: 'LIQUIDATION_DISTANCE', comparison: 'LT', value: '15' } } } });
+  });
+  it('a figure that nothing it watches states does not take the place of one that works', () => {
+    const pool = (protocol: string) => ({ ...guardianPreset('LIQUIDITY'), type: 'LIQUIDITY' as const, mode: 'NOTIFY' as const, recipe: null, scope: { kind: 'WALLET', wallets: [], networks: [], protocols: [protocol], assets: [] } }) as unknown as Parameters<typeof guardianEditedBy>[0];
+    const to = (metric: string, protocol: string) => { const next = guardianEditedBy(pool(protocol), set({ conditions: [{ metric, comparison: 'GT', threshold: '20' }] })); return next.ok ? 'OK' : next.missing[0]!.code; };
+    expect([to('CLAIMABLE_USD', 'Uniswap V3'), to('FEES_EARNED_USD', 'Raydium CLMM'), to('IMPERMANENT_LOSS', 'Raydium CLMM')]).toEqual(['NOT_OFFERED', 'NOT_OFFERED', 'NOT_OFFERED']); expect([to('CLAIMABLE_USD', 'Raydium CLMM'), to('FEES_EARNED_USD', 'Orca Whirlpools'), to('FEES_USD', 'Uniswap V3')]).toEqual(['OK', 'OK', 'OK']);
   });
   it('the mode, the cooldown, the end, a time and what to prepare are each a change of their own', () => {
     expect(after({ mode: 'MONITOR' })).toMatchObject({ value: { mode: 'MONITOR', expression: loan.expression } }); expect(after({ cooldownMinutes: 1_440 })).toMatchObject({ value: { cooldownMinutes: 1_440, mode: 'NOTIFY' } }); expect(after({ tellWhenOver: false })).toMatchObject({ value: { recovery: false } });
