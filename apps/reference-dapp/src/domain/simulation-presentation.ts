@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Product projections of existing records. No quoting, fee aggregation or execution decisions. */
 import { displaySymbolFor } from './token-display';
-import { BITCOIN_MAINNET, hashArtifactBytes, universalNetworkOfChain, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { BITCOIN_MAINNET, ELEVATED_SLIPPAGE_WARNING_BPS, hashArtifactBytes, universalNetworkOfChain, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { bridgeFailureMessage } from './bridge-failure';
 import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import type { useSupply } from '../state/supply-store';
@@ -82,7 +82,7 @@ export type FeeTreatment = 'ADDITIONAL' | 'CEILING' | 'INCLUDED' | 'COMPONENT' |
  * the public UI, a Review shows each one as a plain row when the simulation provides it (labels and values unchanged; display only).
  */
 export const REVIEW_COST_AND_RISK_DETAILS: readonly string[] = Object.freeze(['Budget', 'Total from your wallet', 'Spends at most', 'Health factor after',
-  'LTV after', 'Liquidation LTV', 'Debt ratio after', 'Liquidation threshold', 'FloFi limit (half of the liquidation limit)', 'Jupiter minimum before network fee', 'Transfer and FloFi fee']);
+  'LTV after', 'Liquidation LTV', 'Debt ratio after', 'Liquidation threshold', 'FloFi limit (half of the liquidation limit)', 'Jupiter minimum before network fee', 'Transfer and FloFi fee', 'Price impact']);
 /** V2 UX cleanup 001 (review: wallet-execution): a step's own material facts (the chat Review's `MATERIAL_STEP_DETAILS` shows them too). */
 export const REVIEW_STEP_FACTS: readonly string[] = Object.freeze(['Token mint', 'Step status', 'Funded by', 'Bound amount']);
 /** V2 UX cleanup 001 (owner decision): a new position's price range as the Review binds it (after tick rounding); never on a position-management Review. */
@@ -159,6 +159,20 @@ export function simulationPriceImpact(value: string, fractional: boolean): strin
   const scaled = fractional ? simulationAmount(digits.replace(/^0+(?=\d)/, ''), Math.max(0, fraction.length - 2)) : value.replace(/^-/, '');
   return scaled === null ? null : `${negative ? '-' : ''}${scaled}%`;
 }
+/**
+ * BUILD-FLOFI-STRATEGY-RISK-INTELLIGENCE-001 (P01): what the Review says of a risk its own evidence shows, and nothing otherwise. The line is the one FloFi already draws for the slippage a person sets (3%); neither stops
+ * anything. The impact is the quote's own figure, never worked out here: a quote that states none has none. Which sign a loss has
+ * is the provider's to say and was not seen in a recorded quote, so its size alone decides.
+ */
+export const PRICE_IMPACT_WARNING = 'The quote states a price impact above 3%. Check what you receive before authorizing.';
+export const SLIPPAGE_WARNING = 'Your max price difference is above 3%: you can receive well below the quote.';
+/** The two, for a view that shows a Review in short and has no room for its other notes. */
+export const RISK_WARNINGS: ReadonlySet<string> = new Set([PRICE_IMPACT_WARNING, SLIPPAGE_WARNING]);
+const elevatedImpact = (impact: string | null): boolean => impact !== null && Math.abs(Number(impact.replace('%', ''))) * 100 > ELEVATED_SLIPPAGE_WARNING_BPS;
+/** To the hundredth, unless that would read as the line itself ("3.00%"). */
+const shortImpact = (impact: string): string => { const short = Number(impact.replace('%', '')).toFixed(2); return Math.abs(Number(short)) * 100 > ELEVATED_SLIPPAGE_WARNING_BPS ? `${short}%` : impact; };
+export const elevatedSlippage = (workflow: Pick<Workflow, 'nodes'>): boolean => workflow.nodes.some(node => (node.actionType === 'asset.swap.exact-input' || node.actionType === 'asset.bridge') &&
+  node.userConstraints.some(constraint => constraint.kind === 'MAXIMUM_SLIPPAGE_BPS' && constraint.maximumBps > ELEVATED_SLIPPAGE_WARNING_BPS));
 const providerNames: Record<string, string> = {
   lifi: 'LI.FI', 'lifi.rest': 'LI.FI', across: 'Across', 'across.direct': 'Across',
   'across-v3': 'Across', ACROSS: 'Across', UNISWAP_V3: 'Uniswap V3', 'uniswap-v3': 'Uniswap V3',
@@ -842,6 +856,7 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
       result(s, simulationAmount(q.simulationResult.inputSpent, q.input.decimals, tokenIn), simulationAmount(q.simulationResult.outputReceived, q.output.decimals, tokenOut), q.format === 'gryloo.jupiter-review.v1' ? 'Jupiter' : 'Orca Whirlpools', simulationAmount(q.quote.otherAmountThreshold, q.output.decimals, tokenOut), q.slippageBps);
       if (s) {
         s.resultLabel = 'Simulated output'; s.priceImpact = simulationPriceImpact(q.quote.priceImpactPct, q.format === 'gryloo.jupiter-review.v1');
+        if (elevatedImpact(s.priceImpact)) { s.details.push({ label: 'Price impact', value: shortImpact(s.priceImpact!) }); warn('attention', PRICE_IMPACT_WARNING); }
         if (q.format === 'gryloo.jupiter-review.v1') s.details.push({ label: 'Aggregator', value: 'Jupiter' });
         const providers = [...new Set(q.quote.routePlan.map(p => simulationProvider(p.label)).filter(Boolean))];
         if (providers.length) s.details.push({ label: 'Route pools', value: providers.join(' · ') });
@@ -1128,6 +1143,8 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
       warn('attention', 'A route quote is available. Exact transaction and destination delivery simulation are not available.'); break;
     }
   }
+  // Wrapping and unwrapping ETH is 1:1, whatever limit the step carries.
+  if (elevatedSlippage(workflow) && steps.some(s => s.result !== null && s.resultLabel !== 'Exact output')) warn('attention', SLIPPAGE_WARNING);
   if (view.warnings.some(w => w.severity === 'blocking')) view.status = 'blocked';
   else if (view.warnings.some(w => w.severity === 'attention') || !steps.length || steps.some(s => s.result === null)) view.status = 'attention';
   if (view.status === 'attention' && steps.some(s => s.result !== null)) view.message = 'Review the attention items before continuing.';

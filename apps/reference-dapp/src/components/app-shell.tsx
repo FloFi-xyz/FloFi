@@ -113,7 +113,7 @@ import type { SimulationSource } from '../domain/simulation-presentation';
 import { SimulateWorkspace } from './simulate-workspace';
 import { ReviewSummaryPanel } from './review-summary-panel';
 import { networkQuestionPending, recordNeedsAttention } from '../domain/approved-ux';
-import { projectSimulation, simulationAmount, simulationError, simulationStatusPresentation } from '../domain/simulation-presentation';
+import { elevatedSlippage, projectSimulation, RISK_WARNINGS, SLIPPAGE_WARNING, simulationAmount, simulationError, simulationStatusPresentation } from '../domain/simulation-presentation';
 import { SigningSurface, type SigningCardRequest } from './signing-surface';
 import { TopBar, type ProductSection, type TopBarWalletView } from './top-bar';
 import { WorkflowCanvas } from './workflow-canvas';
@@ -995,7 +995,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // P0 hotfix (FIX 2, production 2026-11-13: Swap RECONCILED, Bridge "Not started" with no reason): the next step's refused simulation is shown.
   const stepRefusal = sequenceContinuing && !simulationSource.state.busy && simulationSource.state.error ? simulationError(simulationSource.state.error, simulationSource.kind) : null;
   const workflowProgress = sequence ? workflowProgressView({ sequence: sequencePresentation, live: liveStep, prepared: stepPrepared, refusal: stepRefusal }) : null;
-  const continuationSimulation = sequenceContinuing ? projectSimulation(runtimeWorkflow, context, simulationSource).steps[0] ?? null : null;
+  const continuationReview = sequenceContinuing ? projectSimulation(runtimeWorkflow, context, simulationSource) : null, continuationSimulation = continuationReview?.steps[0] ?? null;
   const continuationStep = sequence && sequencePresentation ? sequencePresentation.steps[sequence.cursor] ?? null : null;
   const previousStep = sequence && sequence.cursor > 0 && sequencePresentation ? sequencePresentation.steps[sequence.cursor - 1] ?? null : null;
   const executeContinuation: SequenceContinuation | null = sequenceFinishedIdle && sequence && sequencePresentation ? {
@@ -1003,7 +1003,8 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     spends: null, receives: null, previous: null, status: 'COMPLETED', reason: null }
     : sequenceContinuing && sequence && continuationStep ? { current: sequence.cursor + 1, total: sequence.steps.length, action: continuationStep.action, network: continuationStep.network,
       spends: continuationSimulation && continuationSimulation.input !== '—' ? continuationSimulation.input : continuationStep.funding?.bound ?? continuationStep.amount,
-      receives: continuationSimulation?.result ?? null,
+      receives: continuationSimulation?.result ?? null, priceImpact: continuationSimulation?.details.find(({ label }) => label === 'Price impact')?.value ?? null,
+      cautions: continuationReview?.warnings.flatMap(({ message }) => RISK_WARNINGS.has(message) ? [message] : []) ?? [],
       previous: previousStep ? { number: previousStep.number, delivered: previousStep.delivered } : null,
       // Workflow review: the destination blocks only a new simulation; a Review that can still be authorized is READY, not "blocked".
       status: simulationSource.state.busy || canvasAction.processing ? 'SIMULATING' : sequenceIssue || sequenceRestore || walletIssue || networkAction
@@ -1779,7 +1780,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
         primaryAction={groupedPrimary ? <button type="button" className="simulation-back" onClick={() => setTab('Build')}>{tr('Back to the Canvas')}</button> : executeAction}
         actionInFooter={chatFirst && !groupedPrimary && placement === 'footer'} review={executeReview}
         workflowProgress={workflowProgress} continuation={executeContinuationShown} workflowName={workflowName} workflow={runtimeWorkflow} context={context} source={simulationSource} authorization={authorization} wallet={reviewBinding.wallet} execution={executionStart} progress={executionProgress} recovery={executionProgress.recovery} invalidWorkflow={Boolean(reviewError || authoringIncomplete)} backToBuild={() => setTab('Build')} backToSimulate={() => setTab('Simulate')} startNewWorkflow={startNewWorkflow} openDashboard={() => setTab('Dashboard')}
-        workflowRun={groupedShown ? <EditorWorkflowRunPanel state={workflowRunHere} actionsOutside={reviewBlock && groupedPrimary} summary={<OperationSummary workflow={state.workflow} context={context}/>}/>
+        workflowRun={groupedShown ? <EditorWorkflowRunPanel state={workflowRunHere} actionsOutside={reviewBlock && groupedPrimary} caution={elevatedSlippage(state.workflow) ? SLIPPAGE_WARNING : null} summary={<OperationSummary workflow={state.workflow} context={context}/>}/>
           : editorRun.offered ? <EditorRunAction workflow={state.workflow} readiness={editorRun} steps={sequence?.steps.length ?? 0} pageWide={surface === 'workspace' && Boolean(presentation)}/> : undefined}
         technicalDetails={engineering && (executionStart.started || executionProgress.started || recoveryPath || localCowIntent) ? stageContent : undefined}/> : tab === 'Simulate' ?
         <SimulateWorkspace detailsOnly={chatFirst} sequenceNote={sequenceNote} workflowName={workflowName} returnToBuild={chatFirst ? undefined : () => setTab('Build')} simulationSource={simulationSource} simulationReason={simulationReason} review={embeddedReview}

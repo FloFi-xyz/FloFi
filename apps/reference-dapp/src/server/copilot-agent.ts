@@ -35,11 +35,12 @@ import { CONCEPT_IDS, answerConcept, type ConceptId } from '../domain/intelligen
 import { PLATFORM_TOPICS, platformAnswer, type PlatformSurface, type PlatformTopic } from '../domain/intelligence/platform-guide';
 import { checkedMarks, documented, numberedSources, onlyFounded, sourceList, withoutOwnSources, type DocumentPassage } from '../domain/document-citations';
 import { readGuardianCall } from '../domain/guardian-spec';
-import { BACKTEST_LIMITS, backtestMemoryOf, withScenarioRules, withScenarios, listedZone, zoneSaid, type BacktestDesk, type BacktestMemory, type KeptScenario } from '../domain/backtest-scenario';
+import { BACKTEST_LIMITS, backtestMemoryOf, memoryOf, scenariosOf, withScenarioRules, withScenarios, listedZone, zoneSaid, type BacktestDesk, type BacktestMemory, type KeptScenario } from '../domain/backtest-scenario';
 import { assetName, backtestFigures, backtestNote, type BacktestCard } from '../domain/backtest-text';
 import { OWN_CLOCK_ZONE } from '../domain/automation-zone';
 import { ACCOUNT_INSTRUCTION, ACCOUNT_TOOLS } from './copilot-account-tools';
 import { COPILOT_BACKTEST_TOOL_NAME } from './copilot-backtest-tool.ts';
+import { COPILOT_RISK_TOOL_NAME, riskFigures, riskSourceLines } from '../domain/risk-evidence.ts';
 import { ALLOCATION_BACKTEST_TOOL_NAME, ALLOCATION_INSTRUCTION, ALLOCATION_TOOL, ALLOCATION_TOOL_NAME, targetSaid } from './copilot-allocation-tool.ts';
 import { readAllocationCall } from '../domain/allocation-ask';
 import { portfolioFigures } from '../domain/portfolio-strategy-text';
@@ -138,6 +139,8 @@ const WEB_PRESENTATION = 'This chat renders Markdown: use headings, bold, lists,
 /** Characters of the backtest cards of one turn: a chat message has room for one comparison with everything in it, or two short ones, beside the model's words. */
 /** The tools that test something on past prices: they run one after another, over the memory of the conversation. */
 const BACKTESTS: ReadonlySet<string> = new Set([COPILOT_BACKTEST_TOOL_NAME, ALLOCATION_BACKTEST_TOOL_NAME]);
+/** The tools that read what the conversation knows of its assets and scenarios (`BacktestDesk`). */
+const WITH_DESK: ReadonlySet<string> = new Set([...BACKTESTS, COPILOT_RISK_TOOL_NAME]);
 const BACKTEST_CARDS_MAX = Object.freeze({ WEB: 12_000, CHAT: 2_900 }), /** Of these and the yield cards beside them, in one chat message. */ CHAT_CARDS_MAX = 3_300;
 /**
  * BUILD-FLOFI-AGENTIC-HARNESS-002 (P07): how figures are drawn, said once in a turn, after the first read that brought some. FloFi drops a block with a number it did not read in the turn, so before one there is nothing to draw,
@@ -218,6 +221,7 @@ const OWN_MONEY = '- The user\'s own money: what they have, hold, owe, supplied,
 const MARKETS = `- Yields (APY, lending and staking rates, where an asset can earn): use discover_yield_markets, compare_yield_markets and get_yield_history when they are among your tools, never your memory. FloFi shows the user the markets, rates, sources and times itself under your reply, so never write a rate, a difference or a yearly amount: say in a sentence or two what was looked for, what is missing and what is worth weighing. Never call a market the best or the safest. A market can be researched even when FloFi cannot act on it: say so, and offer a deposit only in one marked EXECUTABLE. For what the user's own funds could earn, or something better than a position of theirs, call show_portfolio_yield and write nothing about it.
 - Token market data on Solana, Base, Ethereum, Arbitrum One and Robinhood Chain (trending and new pools, searches, screens by any figure, research on one token, comparisons) comes from FloFi's CoinGecko market tools when they are among your tools: use them rather than saying FloFi cannot show it. Keep the network and exact mint or contract together. Never substitute WETH for ETH or a share price for a stock token. Report what a result covered: a trending list is CoinGecko's trending rank, not a volume ranking, and only coverage that says comprehensive is the whole market, otherwise it is the pages read. Give the retrieval time, and say what was unavailable or limited by the data plan instead of filling it in.
 - How a recurring purchase would have done in the past, or a change of one ("and on Friday?"): backtest_recurring_buy (opened with AUTOMATIONS), never your own sum. FloFi shows every figure itself, so write none, and never call it a forecast or a quote. To automate one, propose_automations with \`scenario\`.
+- Risk or safety of an asset, an order or a loan, when asked: check_risks (opened with RISK).
 - A price or conversion question about SOL, ETH or BTC is answered with get_market_price when it is among your tools: give the converted amount, the price, its source and when it was observed in one or two sentences, and say it is indicative and not a swap quote. If every source is unavailable, say that plainly.`;
 /** What a surface has beyond answers and workflows, each only where its tools are offered (`toolsOn`): a model is never told of a tool it does not have. */
 const OWN_NOTES: Readonly<Record<CopilotAgentSurface, string>> = Object.freeze({
@@ -487,7 +491,7 @@ const setOf = (name: string): ToolSet | null => toolEntry(name)?.set ?? null;
 /** The sets with something a surface offers: a chat that shows no portfolio has no allocations to open, and hears of none. */
 const setsOn = (surface: CopilotAgentSurface): readonly ToolSet[] => surface === 'WHATSAPP' ? USUAL_SETS : TOOL_SETS;
 /** What opens when no set is named, and what work in progress starts with. A target allocation is asked for by its name, so every other turn carries one line about it and none of its fields. */
-const USUAL_SETS: readonly ToolSet[] = Object.freeze(TOOL_SETS.filter(set => set !== 'ALLOCATION'));
+const USUAL_SETS: readonly ToolSet[] = Object.freeze(TOOL_SETS.filter(set => set !== 'ALLOCATION' && set !== 'RISK'));
 /**
  * BUILD-FLOFI-AGENTIC-PERFORMANCE-001: these argument schemas are most of a request. A turn with no
  * workflow work in progress starts without them; the model adds them itself, whenever it decides it needs them, with this tool (never a guess from
@@ -499,7 +503,7 @@ const USUAL_SETS: readonly ToolSet[] = Object.freeze(TOOL_SETS.filter(set => set
 export const OPEN_WORKFLOW_TOOL_NAME = 'open_workflow_capabilities';
 const openWorkflowTool = (surface: CopilotAgentSurface) => ({ type: 'function', name: OPEN_WORKFLOW_TOOL_NAME, strict: false,
   description: 'Adds capabilities to your tools for the rest of this turn, when the user wants one done and it is not in your tools yet. PLAN: change or remove a step, plan the steps for a goal, manage existing liquidity positions. ' +
-    'AUTOMATIONS: create or change alerts, scheduled price reports, scheduled Aave deposits, scheduled or conditional purchases and sales, and plans that repeat; test a recurring purchase on past prices. ' + (setsOn(surface).includes('ALLOCATION') ? 'ALLOCATION: a target allocation in percentages, against their portfolio or on past prices. ' : '') + 'It shows the user nothing.',
+    'AUTOMATIONS: create or change alerts, scheduled price reports, scheduled Aave deposits, scheduled or conditional purchases and sales, and plans that repeat; test a recurring purchase on past prices. ' + (setsOn(surface).includes('ALLOCATION') ? 'ALLOCATION: a target allocation in percentages, against their portfolio or on past prices. RISK: what is known of the risks of an asset, an order or a loan. ' : '') + 'It shows the user nothing.',
   parameters: { type: 'object', additionalProperties: false, properties: { need: { type: 'array', items: { type: 'string', enum: [...setsOn(surface)] }, description: 'Only what this request needs.' } } } });
 /** The sets a call of the opener names. Anything else in it opens the usual ones, or what is still closed when those are open: nothing here is a request of the person's, and a model must never be left without a way to what it needs. */
 function setsAsked(raw: string, surface: CopilotAgentSurface, opened: readonly ToolSet[]): readonly ToolSet[] {
@@ -965,7 +969,7 @@ function checkedFeedback(feedback: CopilotAgentFeedback | null): CopilotAgentFee
 function withoutTestedZone(feedback: CopilotAgentFeedback | null, memory: BacktestMemory | null): CopilotAgentFeedback | null {
   const call = record(feedback?.intent) && feedback.intent.kind === 'AUTOMATIONS' && record(feedback.intent.call) ? feedback.intent.call : null;
   if (!feedback || !call || !Array.isArray(call.rules)) return feedback;
-  const named = (id: unknown) => { const scenario = memory?.scenarios.find(item => item.id === id); return scenario ? zoneSaid(scenario) !== null : false; };
+  const named = (id: unknown) => { const scenario = scenariosOf(memory).find(item => item.id === id); return scenario ? zoneSaid(scenario) !== null : false; };
   return { ...feedback, intent: { kind: 'AUTOMATIONS', call: { ...call, rules: call.rules.map((rule: unknown) => record(rule) && rule.scenario && !named(rule.scenario) ? { ...rule, timezone: null } : rule) } } };
 }
 /** FloFi's own source line under an answer of its market tools: the oldest time of the turn's reads, and that one was stale. The model's own credit takes its place only with that time, and never for a stale one. */
@@ -1084,9 +1088,9 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
   const toolkit = deps.toolkit ?? null, budget = { ...COPILOT_AGENT_BUDGET, ...deps.budget }, language = forced ?? deps.toolLanguage ?? 'EN';
   // An engine result, or FloFi state showing workflow work in progress, offers the workflow capabilities at once; otherwise the model opens them.
   // The allocations open when the conversation has some: a workflow in progress has no use for them.
-  const working = Boolean(feedback) || Boolean(backtests?.scenarios.length) || workflowInProgress(context.card, (input as { awaiting?: unknown }).awaiting === true);
+  const working = Boolean(feedback) || scenariosOf(backtests).length > 0 || workflowInProgress(context.card, (input as { awaiting?: unknown }).awaiting === true);
   const sets = setsOn(surface);
-  let opened: readonly ToolSet[] = deps.leanStart !== true ? sets : sets.filter(set => set === 'ALLOCATION' ? Boolean(backtests?.portfolio) : working);
+  let opened: readonly ToolSet[] = deps.leanStart !== true ? sets : sets.filter(set => set === 'ALLOCATION' ? Boolean(backtests?.portfolio) : set !== 'RISK' && working);
   // A turn that answers an engine result only corrects or phrases that one request: what FloFi does for the person itself is not offered again.
   // But for a dismissal FloFi could not make, and for a change of one of more proposals than a call holds: its tool is the only one that says it.
   const dismissal = record(feedback?.intent) && feedback.intent.kind === 'AUTOMATIONS' && record(feedback.intent.call) && (feedback.intent.call.op === 'DISMISS' || feedback.text.startsWith('PROPOSALS_LEFT_OUT')) && !feedback.final;
@@ -1112,11 +1116,11 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
   /** The scenarios the person was shown, before or now: one whose card had no room keeps its letter for this turn, and is nothing they can have chosen. */
   const seenTests = (): BacktestMemory | null => {
     const seen = new Map<string, KeptScenario>();
-    for (const item of [...testedBefore?.scenarios ?? [], ...tests.flatMap(card => card.memory.scenarios.filter(({ id }) => card.shown.includes(id)))]) { seen.delete(item.id); seen.set(item.id, item); }
+    for (const item of [...scenariosOf(testedBefore), ...tests.flatMap(card => scenariosOf(card.memory).filter(({ id }) => card.shown.includes(id)))]) { seen.delete(item.id); seen.set(item.id, item); }
     const portfolio = tests.findLast(card => card.portfolio)?.memory.portfolio ?? testedBefore?.portfolio;
-    return seen.size || portfolio ? { scenarios: [...seen.values()].slice(-BACKTEST_LIMITS.kept), ...portfolio ? { portfolio } : {} } : null;
+    return seen.size || portfolio ? memoryOf([...seen.values()].slice(-BACKTEST_LIMITS.kept), portfolio) : null;
   };
-  const desk: BacktestDesk = { timezone, memory: () => backtests, keep: scenarios => { const next = withScenarios(backtests, scenarios); backtests = next.memory; return next; }, keepPortfolio: portfolio => backtests = { scenarios: backtests?.scenarios ?? [], portfolio },
+  const desk: BacktestDesk = { timezone, memory: () => backtests, keep: scenarios => { const next = withScenarios(backtests, scenarios); backtests = next.memory; return next; }, keepPortfolio: portfolio => backtests = memoryOf(scenariosOf(backtests), portfolio),
     // A token found in this same turn is one FloFi listed.
     get market() { const found = marketCalls.flatMap(call => { const patch = marketContextFromTools([call], ''), view = patch && agentMarketView(applyMarketPatch(null, patch)); return view ? [...view.list, ...view.focus] : []; }); return found.length ? { list: [...found, ...market?.list ?? []], focus: market?.focus ?? [] } : market; },
     knows: address => { const known = facts.join('\n'); return address.startsWith('0x') ? known.toLowerCase().includes(address.toLowerCase()) : known.includes(address); },
@@ -1144,7 +1148,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
   const shownReply = (raw: string, reserve = 0): Reply => {
     const room = Math.max(200, replyMax - reserve - testRoom() - (yields && surface !== 'WEB' ? yields.text.length + 2 : 0)), { text: written, cut } = drawn(raw, room);
     // Beside a backtest, an amount or a percentage nothing here gave goes with its sentence: FloFi's own card has the figures.
-    const beside = (words: string) => tests.length ? withoutOtherFigures(words, [...stated, ...reference], [...figures, ...reference], { assets: [...new Set(tests.flatMap(card => [...card.memory.scenarios.map(assetName), ...card.memory.portfolio?.allocations.flatMap(({ target }) => target.map(targetSymbol)) ?? []]))], spared: sentence => documented(sentence, passages) }) : words, text = beside(written);
+    const beside = (words: string) => tests.length ? withoutOtherFigures(words, [...stated, ...reference], [...figures, ...reference], { assets: [...new Set(tests.flatMap(card => [...scenariosOf(card.memory).map(assetName), ...card.memory.portfolio?.allocations.flatMap(({ target }) => target.map(targetSymbol)) ?? []]))], spared: sentence => documented(sentence, passages) }) : words, text = beside(written);
     // A rate or a yearly amount no source stated: FloFi's own card, or its word on why there is none, answers alone.
     const own = yieldCode === null ? withoutUnreadRates(text, [...stated, ...said, ...figures], sentence => namesProtocol(sentence) && !documented(sentence, passages)) : passages.size ? onlyFounded(text, passages, sentence => yieldProseGrounded(sentence, stated, figures)) : yieldProseGrounded(text, stated, figures) ? text : '', unsourced = raw ? Boolean(text) : kept.unsourced;
     if (!kept.text) return { text: own, own, cut, unsourced };
@@ -1155,7 +1159,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
   // `partial`: the last words of the turn that are not kept yet.
   let response: CopilotHttpResponse | null = null, partial = '', writing: ReturnType<typeof streamedText> | null = null;
   const left = () => budget.deadlineMs + COPILOT_AGENT_FINAL_GRACE_MS - (now() - started);
-  let marketData = false;
+  let marketData = false; /** What the risk tool answered in this turn, for the line that names its sources. */ const risks: Record<string, unknown>[] = [];
   const usedTools = new Set<string>();
   // BUILD-FLOFI-AGENTIC-HARNESS-002 (P08): the reads of this turn whose answer the model has, by the exact call. `false`: its source did not answer, and may the next time. What FloFi knows of itself does not change within a
   // turn, so asking again only costs a round; a quote, a price, a market or the state of an account is read again whenever it is asked for.
@@ -1179,7 +1183,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
     if (!reply.own && reply.unsourced && (text || !reply.text) && !yields && !asks.some(ask => ask.kind === 'EARNING')) reply = { ...reply, text: joinedWords(reply.text, yieldCode === null || yieldCode === 'OK' ? yieldUnsourcedText(language) : yieldFailedText(yieldCode, language)) };
     if (!reply.text && !turn.any && !yields && !tests.length) return fail('COPILOT_RESPONSE_INVALID');
     report('OK', terminal ? terminal.kind === 'INTENT' ? terminal.intent.kind : 'LIFECYCLE' : 'TEXT');
-    const lines = reply.text ? [...marketData ? marketSourceLines(marketCalls, reply.text, language) : [], ...priceSourceLines(prices, reply.text, language)] : [];
+    const lines = reply.text ? [...marketData ? marketSourceLines(marketCalls, reply.text, language) : [], ...priceSourceLines(prices, reply.text, language), ...riskSourceLines(risks, language)] : [];
     // The documents are listed after the text is what the person will read: words that were cut take their source with them.
     const credited = () => { const { text: words, documents } = readable(reply.text), whole = sourceList(documents, language, surface === 'WEB' ? 'WEB' : 'CHAT'), [title, ...listed] = whole.join('\n').length > replyMax / 2 ? sourceList(documents, language, 'BRIEF') : whole; return { words, credit: [lines.join('\n'), title ? `${title}\n${surface === 'WEB' ? '\n' : ''}${listed.join('\n')}` : ''].filter(Boolean).map(part => `\n\n${part}`).join('') }; };
     let final = credited();
@@ -1294,10 +1298,10 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
           for (const words of Object.values(found)) if (typeof words === 'string') reference.push(...percentagesIn(words), ...numbersInText(words).map(amount => ({ amount })));
           output = JSON.stringify(helped(found));
         } else if (toolkit) {
-          const run = () => toolkit.run(call.name, call.arguments, { card: context.card, language, ...BACKTESTS.has(call.name) ? { desk } : {} }), reading = BACKTESTS.has(call.name) ? tested.then(run) : run();
+          const run = () => toolkit.run(call.name, call.arguments, { card: context.card, language, ...WITH_DESK.has(call.name) ? { desk } : {} }), reading = BACKTESTS.has(call.name) ? tested.then(run) : run();
           if (BACKTESTS.has(call.name)) tested = reading.catch(() => undefined);
           result = await reading;
-          if (BACKTESTS.has(call.name) && result.outcome !== 'OK') refusedTests.add(callKey(call));
+          if (WITH_DESK.has(call.name) && result.outcome !== 'OK') refusedTests.add(callKey(call));
           const told = result.documents && Array.isArray(result.output.passages) ? { ...result.output, passages: result.output.passages.map((item: unknown) => record(item) && typeof item.ref === 'string' && passages.has(item.ref) ? { ref: item.ref, givenBefore: true } : item) } : answerForModel(call.name, result.output);
           trace.calls += 1; if (result.category) trace.categories.add(result.category); if (result.outcome !== 'OK' || !result.documents && told !== result.output) trace.failures += 1;
           marketRead = result.category === 'MARKET_DATA' && result.outcome === 'OK';
@@ -1317,10 +1321,12 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
         if (result?.category === 'YIELD') { if (!output.includes('"TOOL_BUDGET_EXHAUSTED"')) readYields.set(call.call_id, result); yieldCode ??= 'YIELD_DATA_UNAVAILABLE'; }
         else if (served && result?.backtest && (testsLength(result.backtest) > BACKTEST_CARDS_MAX[surface === 'WEB' ? 'WEB' : 'CHAT'] || surface !== 'WEB' && testsLength(result.backtest) + (yields?.text.length ?? 0) > CHAT_CARDS_MAX
           || new Set([...tests, result.backtest].flatMap(card => card.shown)).size > BACKTEST_LIMITS.kept)) {
-          // One message, or the memory its buttons speak of, holds no more: the model is told that this one is not shown.
-          trace.failures += 1; answered.delete(callKey(call)); output = JSON.stringify({ ok: false, code: 'BACKTEST_ANSWER_FULL', next: NEXT.NO_MORE });
+          // One message, or the memory its buttons speak of, holds no more: the model is told that this one is not shown, and to ask for less when nothing else is.
+          trace.failures += 1; answered.delete(callKey(call)); output = JSON.stringify({ ok: false, code: 'BACKTEST_ANSWER_FULL', next: tests.length ? NEXT.NO_MORE : NEXT.FEWER });
         }
         else if (served && result?.backtest) { if (!tests.some(card => card.text === result!.backtest!.text)) tests.push(result.backtest); testsMayAnswer(); const read = result.backtest.portfolio ? portfolioFigures(result.output) : backtestFigures(result.output); figures.push(...read); stated.push(...read); }
+        // A percentage of a risk is one, and never also a plain number: 0.5% of a pool would stand behind "50%".
+        else if (served && result?.category === 'RISK') { const read = riskFigures(result.output); figures.push(...read); stated.push(...read); live.push(...read); risks.push(result.output); }
         // P05: a figure of now is one the market, the chain or the person's own state gave. A reviewed text, what FloFi can do, a refusal and the number the model itself put in the call are none of these.
         else if (served && CURRENT.has(evidenceOf(call.name))) { const own = new Set(numbersInJson(call.arguments)), read = numbersInJson(output).filter(value => !own.has(value)); figures.push(...read); stated.push(...read); live.push(...read); brought ||= read.length > 0; }
         outputs.set(call.call_id, output);

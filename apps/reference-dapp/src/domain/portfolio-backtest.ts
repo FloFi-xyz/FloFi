@@ -18,7 +18,8 @@ import { addDays, dateKey, dateOf, nextSlotAfter, type Slot } from '../automatio
 import { closeDate, closeKnownAt, endsAt, roundedDecimal } from './backtest.ts';
 import { onListedZone } from './listed-zone.ts';
 import { boughtAt, capitalUnits, PORTFOLIO_LIMITS, targetSymbol, type PortfolioTest, type RebalanceMode } from './portfolio-target.ts';
-import { DAY_MS, SERIES_DAYS, seriesFigure, type DailyClose } from './price-series.ts';
+import type { DailyClose } from './price-series.ts';
+import { valueCurve } from './value-curve.ts';
 
 export type AssetCloses = ReadonlyMap<string, readonly DailyClose[]>;
 /** What a purchase, a rebalance or the value at the end has no price for. */
@@ -86,16 +87,12 @@ export function backtestPortfolio(target: TargetAllocation, test: PortfolioTest,
   /** Percentage points of the farthest asset, at eight decimals. */
   const driftAt = (total: bigint, day: number): bigint => target.reduce((far, { bps }, i) => { const off = worth(i, day) * 10n ** 10n / total - BigInt(bps) * 1_000_000n, size = off < 0n ? -off : off; return size > far ? size : far; }, 0n);
   split(capital, start);
-  const due = new Map(slots.map(slot => [closeKnownAt(slot.at), slot])), curve: DailyClose[] = [], rebalances: string[] = [];
-  let high = { value: 0n, day: start }, fall = { drop: 0n, from: 1n, high: start, day: start }, largest = { drift: 0n, day: start }, final = capital, skipped = 0;
+  const due = new Map(slots.map(slot => [closeKnownAt(slot.at), slot])), curve = valueCurve(), rebalances: string[] = [];
+  let largest = { drift: 0n, day: start }, final = capital, skipped = 0;
   for (let day = start; day <= last; day++) {
     if (!all.every(prices => prices.has(day))) { skipped += 1; continue; }
     final = value(day);
-    curve.push({ day, price: Number(formatScaled(final, SCALE)) });
-    if (final > high.value) high = { value: final, day };
-    // Compared as fractions, exactly: this fall over its high against the largest one over its own.
-    const drop = high.value - final;
-    if (drop * fall.from > fall.drop * high.value) fall = { drop, from: high.value, high: high.day, day };
+    curve.add(day, final);
     const drift = driftAt(final, day);
     if (drift > largest.drift) largest = { drift, day };
     const slot = due.get(day);
@@ -105,10 +102,9 @@ export function backtestPortfolio(target: TargetAllocation, test: PortfolioTest,
     traded += before.reduce((sum, was, i) => { const now_ = worth(i, day); return was > now_ ? sum + was - now_ : sum; }, 0n);
     rebalances.push(slot.key.slice(0, 10));
   }
-  const days = last - start, moved = days >= SERIES_DAYS.min ? seriesFigure('VOLATILITY', days, last * DAY_MS, curve) : null, [from, to] = [money(capital), money(final)];
+  const { fall, volatilityPercent, days } = curve.figures(), [from, to] = [money(capital), money(final)];
   return { status: 'TESTED', mode, capitalUsd: from, finalUsd: to, resultUsd: money(parseScaled(to, SCALE)! - parseScaled(from, SCALE)!), resultPercent: two(percentOf(formatScaled(final - capital, SCALE), formatScaled(capital, SCALE))!),
-    drawdown: fall.drop > 0n ? { percent: two(percentOf(formatScaled(fall.drop, SCALE), formatScaled(fall.from, SCALE))!), from: closeDate(fall.high), to: closeDate(fall.day) } : null,
-    volatilityPercent: moved?.ok ? two(moved.value) : null, drift: { final: two(formatScaled(driftAt(final, last), 8)), largest: two(formatScaled(largest.drift, 8)), at: closeDate(largest.day) },
+    drawdown: fall && { percent: two(fall.percent), from: closeDate(fall.from), to: closeDate(fall.to) }, volatilityPercent: volatilityPercent && two(volatilityPercent), drift: { final: two(formatScaled(driftAt(final, last), 8)), largest: two(formatScaled(largest.drift, 8)), at: closeDate(largest.day) },
     rebalances, tradedUsd: money(traded), shares: target.map((asset, i) => ({ asset: targetSymbol(asset), percent: two(percentOf(formatScaled(worth(i, last), SCALE), formatScaled(final, SCALE))!) })),
-    boughtAtClose: closeDate(start), valuedAtClose: closeDate(last), days: curve.length, daysWithoutClose: skipped };
+    boughtAtClose: closeDate(start), valuedAtClose: closeDate(last), days, daysWithoutClose: skipped };
 }

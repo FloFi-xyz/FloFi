@@ -14,6 +14,12 @@
  *   BETA        the covariance of the asset's returns with the reference's, over the variance of the reference's: 1 moves as the reference does, 2 twice as much, below 0 against it
  *
  * They describe days that are over. None of them is a forecast, and no surface may call one.
+ *
+ * BUILD-FLOFI-STRATEGY-RISK-INTELLIGENCE-001: two more figures for a backtest alone (`levelFigure`), which no automation reads. A close that is missing could be the very high, or move the average, so neither
+ * has a figure unless every close of its window is there.
+ *
+ *   FROM_HIGH     the newest close against the highest of the closes of the window (the one of `days` before included), in percent: zero at the high, never above it
+ *   FROM_AVERAGE  the newest close against the plain average of the last `days` closes, itself included, in percent: above zero it trades above its own average
  */
 export const DAY_MS = 86_400_000;
 export type DailyClose = { /** 00:00 UTC, in days since 1970. */ readonly day: number; readonly price: number };
@@ -62,4 +68,14 @@ export function seriesFigure(metric: SeriesMetric, days: number, now: number, as
   }
   const centre = mean(values);
   return figure(Math.sqrt(values.reduce((sum, value) => sum + (value - centre) ** 2, 0) / (values.length - 1)) * YEAR * 100, last);
+}
+export type LevelMetric = 'FROM_HIGH' | 'FROM_AVERAGE';
+export function levelFigure(metric: LevelMetric, days: number, now: number, asset: readonly DailyClose[]): SeriesFigure {
+  const own = new Map(asset.filter(({ price }) => Number.isFinite(price) && price > 0).map(({ day, price }) => [day, price])), today = Math.floor(now / DAY_MS), last = [today, today - 1].find(day => own.has(day));
+  if (!own.size) return refused('HISTORY_MISSING');
+  if (last === undefined) return refused('HISTORY_STALE');
+  const length = metric === 'FROM_HIGH' ? days + 1 : days, window = Array.from({ length }, (_, back) => own.get(last - back));
+  if (window.some(price => price === undefined)) return refused('HISTORY_GAP');
+  const prices = window as readonly number[];
+  return figure((prices[0]! / (metric === 'FROM_HIGH' ? Math.max(...prices) : mean(prices)) - 1) * 100, last);
 }

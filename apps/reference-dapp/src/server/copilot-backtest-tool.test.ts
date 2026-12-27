@@ -3,13 +3,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { registerFixtureCatalogs, resetNetworkCatalogs } from '../domain/intelligence/intelligence.test-harness';
 import { COPILOT_AGENT_VERSION, type CopilotAgentRequest, type CopilotAgentResult } from '../domain/copilot-agent';
+import { backtestNote } from '../domain/backtest-text';
 import { withoutOtherFigures } from '../domain/copilot-visuals';
+import { wroteIn } from '../domain/portfolio-target';
 import { copilotToolkitOf } from '../platform/copilot-tools';
 import { evidenceOf } from '../platform/tool-catalogue';
 import { backtestFixture, FIXTURE_NOW, fixtureCloses, fixtureDesk, historyOf } from '../test-utils/backtest-fixture';
 import { runCopilotAgent, type CopilotAgentDeps } from './copilot-agent';
 import type { CopilotExtraTools } from '../platform/copilot-tools';
-import type { BacktestDesk } from '../domain/backtest-scenario';
+import { scenariosOf, withScenarioRules, type BacktestDesk } from '../domain/backtest-scenario';
 import type { CopilotBacktestDeps } from './copilot-backtest-tool';
 import { createProviderTransport } from './copilot-providers';
 import { declaredAnswers } from './copilot-tool-answers.test-harness';
@@ -165,3 +167,61 @@ it('a sentence about the rest of the message stays: what a price is of, a figure
   expect(kept('Você teria 1.234 AERO.')).toBe(true); expect(kept('Você teria 1.234 AERO.', { assets: ['AERO'] })).toBe(false); expect(kept('A taxa é de 0,05%.', { spared: () => true })).toBe(true);
 });
 it('every answer above was the one the tool declares, served and refused', () => { both([NAME]); });
+
+describe('a purchase that depends on the price', () => {
+  // Every other week the price of ETH is 15% lower, from Thursday to Wednesday: only some Mondays are 10% or more below the one before.
+  const closes = fixtureCloses(FIXTURE_NOW, { price: day => Math.floor(day / 14) % 2 ? 2_550 : 3_000 }), history = { history: historyOf(closes) }, EIGHTY = { ...FIRST, days: 80 };
+  const RULE = { metric: 'PRICE_RETURN', side: 'LTE', value: '-10', days: 7, times: '2', otherwise: 'USUAL' }, wrote = (...texts: string[]) => fixtureDesk({ wrote: wroteIn(texts) });
+  const PT = 'compara comprar 100 USDC de ETH toda segunda às 9 com dobrar a compra quando o ETH cair 10% na semana, nos últimos 80 dias', EN = 'compare buying 100 USDC of ETH every Monday at 9 with doubling it after a 10% drop in a week, over the last 80 days';
+  it.each([['PT', PT, ['Base da comparação: mesmo capital, US$ 1.100,00, e mesmo período.', 'compra 200 USDC de ETH quando ETH caiu 10% ou mais em 7 dias; senão, 100 USDC.', 'Só análise, sem automação, para B: uma automação do FloFi compra sempre o mesmo valor.', 'Sem investir']],
+    ['EN', EN, ['Basis: same capital, $1,100.00, and same period.', 'buys 200 USDC of ETH when ETH fell 10% or more in 7 days, otherwise 100 USDC.', 'Analysis only, no automation, for B: a FloFi automation always buys the same amount.', 'Not invested']]] as const)('is set beside one that is always the same, on the same capital, with what stayed uninvested (%s)', async (language, said, parts) => {
+    const desk = wrote(said), { output, text } = await call({ ...EIGHTY, variants: [{ rule: RULE }] }, desk, history, language), [plain, ruled] = output.scenarios as Record<string, string>[];
+    expect(plain).toMatchObject({ capitalUsd: '1100.00', investedUsd: '1100.00', uninvestedUsd: '0.00' }); expect(ruled).toMatchObject({ capitalUsd: '1100.00', budget: '1100', budgetNotSaid: true, changed: ['RULE'], automation: 'ANALYSIS_ONLY_AMOUNTS', ruleDates: 11 }); expect(Number(ruled!.investedUsd) + Number(ruled!.uninvestedUsd)).toBe(1100); expect(Number(ruled!.ruleHeld)).toBeGreaterThan(0);
+    const read = text.replaceAll('\\', ''); for (const part of parts) expect(read).toContain(part); expect(read).toMatch(/scenario A"|cenário A"/); expect(read).not.toMatch(/(?:Prepare the automation of scenario|Prepara a automação do cenário) B|undefined|NaN|\{\d\}|Confira:|Check:/); expect(output).toMatchObject({ compared: 'SAME_TOTAL' });
+    expect(scenariosOf(desk.memory()).map(({ id, tested }) => [id, tested])).toEqual([['A', true], ['B', true]]);
+  });
+  it('changes one number and keeps the scenario before it, with its rule, its capital and its letter', async () => {
+    const desk = wrote(PT, 'e se cair 12%?'); await call({ ...EIGHTY, variants: [{ rule: RULE }] }, desk, history); const { output, result, text } = await call({ from: 'B', rule: { value: '-12' } }, desk, history);
+    expect(result.backtest!.shown).toEqual(['B', 'C']); expect(output.scenarios).toMatchObject([{ scenario: 'B', rule: { value: '-10', times: '2' }, budget: '1100' }, { scenario: 'C', rule: { value: '-12', times: '2', days: 7, otherwise: 'USUAL' }, budget: '1100' }]); expect(scenariosOf(desk.memory())).toHaveLength(3); expect(text).not.toContain('Check:');
+    expect((await call({ from: 'C', rule: { value: '-20' } }, desk, history)).text.replaceAll('\\', '')).toContain('Check 20%: the test used it, and it is not in your message in figures.'); expect((await call({ from: 'B', rule: 'NONE' }, desk, history)).output.scenarios.at(-1)).toMatchObject({ scenario: 'A', amount: '100' });
+  });
+  it('keeps the capital beside another frequency, and shares a whole capital out over the dates', async () => {
+    const { output } = await call({ ...EIGHTY, variants: [{ frequency: 'BIWEEKLY', rule: { ...RULE, metric: 'PRICE', side: 'LT', value: '2700', days: undefined } }] }, wrote(EN), history); expect(output.scenarios).toMatchObject([{ capitalUsd: '1100.00' }, { capitalUsd: '1100.00', frequency: 'BIWEEKLY' }]);
+    const shared = await call({ ...EIGHTY, amount: undefined, budget: '2200', variants: [{ rule: RULE }] }, wrote(EN), history); expect(shared.output.scenarios).toMatchObject([{ amount: '200', capitalUsd: '2200.00' }, { amount: '200', capitalUsd: '2200.00' }]); expect((await call({ ...EIGHTY, budget: '2200' }, wrote(EN), history)).output).toMatchObject({ code: 'ARGUMENTS_INVALID', field: 'arguments.budget' });
+  });
+  it('asks for what they did not say, and never brings a number of its own', async () => {
+    for (const [rule, field] of [[{ ...RULE, days: undefined }, 'days'], [{ ...RULE, value: undefined }, 'value'], [{ ...RULE, times: undefined }, 'amount'], [{ ...RULE, otherwise: undefined }, 'otherwise']] as const) expect((await call({ ...EIGHTY, variants: [{ rule }] }, wrote(PT), history)).output, field).toMatchObject({ ok: false, code: 'VALUE_MISSING', field: `variants[0].rule.${field}` });
+  });
+  it('that never bought, or cannot be worked out, is no test: no result, no button', async () => {
+    const never = await call({ ...EIGHTY, rule: { ...RULE, value: '-60', times: undefined, otherwise: 'SKIP' } }, wrote(PT), history, 'PT'); expect(never.output.scenarios).toMatchObject([{ status: 'NO_PURCHASES', ruleDates: 11, ruleHeld: 0 }]); expect(never.output.scenarios[0]).not.toHaveProperty('valueUsd'); expect(never.text).toContain('De 01/10/2026 a 20/12/2026 a condição não valeu em nenhuma das 11 datas: nada foi comprado e os US$ 1.100,00 ficaram sem investir.'); expect(never.text).toContain('Confira 60%: o teste usou, e não está em números na sua mensagem.'); expect(never.text).not.toContain('Prepara a automação');
+    const early = await call({ ...EIGHTY, days: 90, rule: { ...RULE, days: 30 } }, wrote(PT), history); expect(early.output.scenarios).toMatchObject([{ status: 'PRICES_MISSING', missingPurchases: [], missingForRule: ['2026-09-21', '2026-09-28', '2026-10-05', '2026-10-12', '2026-10-19'], supportedPeriod: { start: '2026-10-26' } }]); expect(early.text).toContain('On 5 of 13 dates the condition cannot be worked out'); expect(early.text).not.toContain('Prepare the automation'); expect(early.text).not.toContain('Prices are missing for the period asked');
+  });
+  it('has its button when an automation does exactly that', async () => {
+    const { output, text } = await call({ ...EIGHTY, rule: { ...RULE, times: undefined, otherwise: 'SKIP' } }, wrote(PT), history); expect(output.scenarios).toMatchObject([{ status: 'TESTED', automation: 'ITS_CARD_SAYS' }]); expect(text).toContain('Prepare the automation of scenario A'); expect(text).not.toContain('Analysis only'); expect(text).toContain('Capital: $1,100.00, enough to buy 100 USDC on every date, because you did not say another. The result in % is of it.');
+    // One that buys only then can be said by what it buys alone, and a capital of theirs is said as it is.
+    const only = await call({ ...EIGHTY, amount: undefined, rule: { ...RULE, times: undefined, amount: '100', otherwise: 'SKIP' } }, wrote(PT), history); expect(only.output.scenarios).toMatchObject([{ amount: '100', capitalUsd: '1100.00', automation: 'ITS_CARD_SAYS' }]); expect(only.output.scenarios[0]!.rule).not.toHaveProperty('amount');
+    const own = await call({ ...EIGHTY, budget: '900', rule: { ...RULE, times: undefined, otherwise: 'SKIP' } }, wrote(PT), history); expect(own.text).toContain('Capital: $900.00. The result in % is of it.'); expect(own.output.scenarios).toMatchObject([{ automation: 'ANALYSIS_ONLY_CAPITAL' }]);
+  });
+  it('tells the model nothing of the clock of the device: at any hour the answer is one, and only a zone that was said has a yes or a no', async () => {
+    const at = async (time: string, timezone?: string) => { const { output, text } = await call({ ...EIGHTY, time, ...timezone ? { timezone } : {}, rule: { ...RULE, times: undefined, otherwise: 'SKIP' } }, wrote(PT), history); return [(output.scenarios[0] as { automation?: string }).automation, text.includes('Prepare the automation')]; };
+    expect(await at('09:00')).toEqual(['ITS_CARD_SAYS', true]); expect(await at('21:30')).toEqual(['ITS_CARD_SAYS', false]); expect(await at('09:00', 'America/Sao_Paulo')).toEqual(['CAN_BE_PREPARED', true]); expect(await at('21:30', 'America/Sao_Paulo')).toEqual(['ANALYSIS_ONLY_HOUR', false]);
+  });
+  it('whose capital ended in the test has no automation, which would go on buying', async () => {
+    const { output, text } = await call({ ...EIGHTY, variants: [{ amount: '1000', rule: { ...RULE, times: undefined, otherwise: 'SKIP' } }] }, wrote(PT), history); expect(output.scenarios[1]).toMatchObject({ capitalUsd: '1100.00', investedUsd: '1100.00', automation: 'ANALYSIS_ONLY_CAPITAL', capitalRanOut: expect.any(String) }); expect(text).not.toContain('Prepare the automation of scenario B');
+  });
+  it('keeps the amounts they said when another part changes, on the same capital', async () => {
+    const desk = wrote(PT); await call({ ...EIGHTY, variants: [{ rule: RULE }] }, desk, history); expect((await call({ from: 'B', weekday: 'FRI' }, desk, history)).output.scenarios.at(-1)).toMatchObject({ amount: '100', capitalUsd: '1100.00', weekday: 'FRI' }); expect((await call({ from: 'A', budget: '2200' }, desk, history)).output.scenarios.at(-1)).toMatchObject({ amount: '200', capitalUsd: '2200.00' });
+    expect((await call({ ...EIGHTY, amount: '900000000', rule: RULE }, wrote(PT), history)).output).toMatchObject({ ok: false, code: 'VALUE_INVALID', field: 'arguments.amount' });
+  });
+  it('refuses the opposite of a fall or a rise, and says it is not offered', async () => expect((await call({ ...EIGHTY, rule: { ...RULE, value: '10', times: undefined, otherwise: 'SKIP' } }, wrote(PT), history)).output).toMatchObject({ code: 'VALUE_INVALID', detail: expect.stringContaining('are not offered') }));
+  it('that is too long for one chat message is asked for with fewer scenarios, and never just dropped', async () => {
+    const rule = (more: object) => ({ rule: { ...RULE, times: '2', otherwise: 'USUAL', ...more } }), all = [rule({}), rule({ metric: 'FROM_HIGH' }), rule({ metric: 'PRICE', side: 'LT', value: '3000', days: undefined, times: undefined, otherwise: 'SKIP' })], first = { ...EIGHTY, days: 60, amount: '1234.56', time: undefined };
+    const { result, sent } = await turn('OPENAI', [{ name: NAME, args: { ...first, variants: all, lumpSum: true } }, { name: NAME, args: { ...first, variants: all.slice(0, 1) } }, 'x'], {}, { surface: 'TELEGRAM', tools: backtestFixture('TELEGRAM', history) });
+    expect(sent[1]).toContain('BACKTEST_ANSWER_FULL'); expect(sent[1]).toContain('with fewer of them'); expect(sent[2]).not.toContain('No more calls in this turn'); expect(good(result).backtest).toMatchObject({ shown: ['A', 'B'] }); expect(scenariosOf(good(result).backtest!.memory).map(({ id }) => id)).toEqual(['A', 'B']);
+  });
+  it('a scenario without a result stays in the conversation and no automation can come from it, one that is always the same too', async () => {
+    const desk = fixtureDesk(); await call({ ...FIRST, days: 180 }, desk); expect(scenariosOf(desk.memory())).toMatchObject([{ id: 'A' }]); expect(withScenarioRules({ rules: [{ scenario: 'A', trade: { network: 'base' } }] }, desk.memory(), desk.timezone)).toMatchObject({ ok: false, code: 'SCENARIO_NOT_TESTED' });
+    await call({ from: 'A', days: 80 }, desk); expect(withScenarioRules({ rules: [{ scenario: 'B', trade: { network: 'base' } }] }, desk.memory(), desk.timezone)).toMatchObject({ ok: true }); expect(backtestNote(desk.memory()!)).toMatch(/"scenario":"A"[^}]*"notTested":true/);
+  });
+  it('fits a Telegram message, two at a time', async () => { const { text } = await call({ ...EIGHTY, variants: [{ rule: RULE }] }, wrote(PT), history, 'PT', 'TELEGRAM'); expect(text).not.toMatch(/```|\*\*|\\/); expect(text.length).toBeLessThan(2_300); });
+});

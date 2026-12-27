@@ -121,10 +121,13 @@ const YIELDS = { ...READ, markets: list(YIELD_MARKET), complete: flag, broadDisc
 
 // ── Backtests ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** A scenario by its letter, as it was said, and what past prices give for it or why they give nothing. `timeNotSaid`: FloFi filled it in; a time zone nobody said is the device's, and is not named. */
-const SCENARIO = { scenario: text, asset: text, address: opt(text), network: opt(text), amount: DECIMAL, spend: text, frequency: one('WEEKLY', 'BIWEEKLY'), weekday: text, time: text, timeNotSaid: opt(YES), timezone: opt(text), firstDate: opt(text), start: text, end: text, changed: opt(texts) };
-const BOUGHT = { count: whole, investedUsd: DECIMAL, quantity: DECIMAL, averagePriceUsd: DECIMAL, valueUsd: DECIMAL, resultUsd: DECIMAL, resultPercent: DECIMAL };
-const BACKTEST = shape({ ...READ, scenarios: list(either(shape({ ...SCENARIO, status: only('TESTED'), ...BOUGHT, dates: texts, valuedAtClose: text, valuationPriceUsd: DECIMAL, feeEstimateUsd: opt(DECIMAL) }), shape({ ...SCENARIO, status: only('NO_PURCHASES') }),
-  shape({ ...SCENARIO, status: only('PRICES_MISSING'), count: whole, missingPurchases: texts, missingFinalValue: flag, supportedPeriod: maybe(shape({ start: text, end: text, purchases: whole })) }))),
+const SCENARIO = { scenario: text, asset: text, address: opt(text), network: opt(text), amount: DECIMAL, spend: text, frequency: one('WEEKLY', 'BIWEEKLY'), weekday: text, time: text, timeNotSaid: opt(YES), timezone: opt(text), firstDate: opt(text), start: text, end: text, notTested: opt(YES), changed: opt(texts),
+  // What a date buys when it is not always the amount, and the capital there is for it.
+  rule: opt(shape({ metric: text, side: text, value: DECIMAL, days: opt(whole), amount: opt(DECIMAL), times: opt(DECIMAL), otherwise: one('USUAL', 'SKIP') })), budget: opt(DECIMAL), budgetNotSaid: opt(YES) };
+const RULED = { ruleDates: opt(whole), ruleHeld: opt(whole) };
+const BOUGHT = { count: whole, capitalUsd: DECIMAL, investedUsd: DECIMAL, uninvestedUsd: DECIMAL, largestFallPercent: DECIMAL, volatilityPercent: maybe(DECIMAL), quantity: DECIMAL, averagePriceUsd: DECIMAL, valueUsd: DECIMAL, resultUsd: DECIMAL, resultPercent: DECIMAL };
+const BACKTEST = shape({ ...READ, scenarios: list(either(shape({ ...SCENARIO, status: only('TESTED'), ...BOUGHT, ...RULED, fallFrom: opt(text), fallTo: opt(text), capitalRanOut: opt(text), automation: opt(text), dates: texts, valuedAtClose: text, valuationPriceUsd: DECIMAL, feeEstimateUsd: opt(DECIMAL) }), shape({ ...SCENARIO, ...RULED, status: only('NO_PURCHASES') }),
+  shape({ ...SCENARIO, status: only('PRICES_MISSING'), count: whole, missingPurchases: texts, missingForRule: opt(texts), missingFinalValue: flag, supportedPeriod: maybe(shape({ start: text, end: text, purchases: whole })) }))),
   compared: opt(one('SAME_TOTAL', 'SAME_AMOUNT')), lumpSum: opt(shape({ date: text, ...BOUGHT, assumes: text })), history: shape({ source: text, granularity: text, firstClose: text, lastClose: text, daysWithoutClose: texts }), costs: text,
   notes: texts });
 
@@ -135,6 +138,11 @@ const ALLOCATION_BACKTEST = shape({ ...READ, hypothetical: YES, capitalUsd: DECI
     finalShares: list(shape({ asset: text, percent: DECIMAL })), boughtAtClose: text, valuedAtClose: text, days: whole, daysWithoutClose: whole }),
   shape({ ...COLUMN, status: only('PRICES_MISSING'), missing: list(shape({ asset: text, close: text, of: one('START', 'REBALANCE', 'END') })), supportedPeriod: maybe(shape({ start: text, end: text })) }))),
   history: shape({ source: text, granularity: text, firstClose: text, lastClose: text, daysWithoutClose: texts }), costs: text, notes: texts });
+
+// ── Risk ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/** One item for each thing known or not known, never a score. The figures are the item's own, by the name it gives them, and `means` says what it stands for. */
+const RISK = shape({ ...READ, asset: text, network: opt(text), address: opt(text), evidence: list(shape({ kind: one('FACT', 'ESTIMATE', 'UNAVAILABLE'), code: text, means: text, source: said, asOf: said, stale: opt(YES), values: opt(shape({ coin: opt(text), present: opt(flag), flagged: opt(flag), completed: opt(flag), percent: opt(number), orderUsd: opt(number), largestPoolUsd: opt(number), from: opt(text), to: opt(text), high: opt(text), low: opt(text),
+  percentPerYear: opt(number), days: opt(whole), collateral: opt(flag), listed: opt(flag), open: opt(flag), isolated: opt(flag), reserve: opt(text), known: opt(flag), maxLtvPercent: opt(number), liquidationThresholdPercent: opt(number), atMaxLtvPercent: opt(number) })) })), testData: opt(YES), notes: texts });
 
 /** The answer of every tool a chat surface offers. */
 export const TOOL_OUTPUTS: Readonly<Record<string, ToolAnswer>> = Object.freeze({
@@ -168,7 +176,7 @@ export const TOOL_OUTPUTS: Readonly<Record<string, ToolAnswer>> = Object.freeze(
     { readOnly: opt(YES), asset: opt(text), failures: opt(list(shape({ source: text, code: CODE }))), note: opt(text), detail: opt(text) }),
   discover_yield_markets: answer(shape({ ...YIELDS, order: one('APY', 'TVL'), shown: whole, matching: whole })), compare_yield_markets: answer(shape({ ...YIELDS, missing: texts })),
   get_yield_history: answer(shape({ ...READ, days: whole, now: opt(YIELD_MARKET), history: maybe(list(shape({ at: text, apyPercent: RATE }))), stale: opt(flag), reason: opt(text), notes: texts })),
-  backtest_recurring_buy: answer(BACKTEST), backtest_allocation: answer(ALLOCATION_BACKTEST),
+  backtest_recurring_buy: answer(BACKTEST), backtest_allocation: answer(ALLOCATION_BACKTEST), check_risks: answer(RISK),
   // Whether a chat is linked, until when, and how to link one. Never which chat, which wallet or which account.
   get_notification_status: answer(either(
     shape({ ...READ, telegram: one('SIGN_IN_REQUIRED', 'NOT_AVAILABLE_ON_THIS_DEPLOYMENT'), note: text }), shape({ ...READ, telegram: only('NOT_CONNECTED'), howToConnect: text, note: text }),

@@ -4743,6 +4743,22 @@
     "cloud-runtime.certificate-0051.pg": {
       "path": "packages/cloud-runtime/test/certificate-0051.pg.test.ts",
       "stage": "postgres"
+    },
+    "app.domain.buy-rule": {
+      "path": "apps/reference-dapp/src/domain/buy-rule.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.risk-evidence": {
+      "path": "apps/reference-dapp/src/domain/risk-evidence.test.ts",
+      "stage": "unit"
+    },
+    "app.server.copilot-risk-tool": {
+      "path": "apps/reference-dapp/src/server/copilot-risk-tool.test.ts",
+      "stage": "unit"
+    },
+    "app.components.workflow-progress-panel": {
+      "path": "apps/reference-dapp/src/components/workflow-progress-panel.test.tsx",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -5220,6 +5236,9 @@
     "app.domain.backtest",
     "app.domain.backtest-scenario",
     "app.server.copilot-backtest-tool",
+    "app.domain.buy-rule",
+    "app.domain.risk-evidence",
+    "app.server.copilot-risk-tool",
     "app.delegation.automation-wallet-fee",
     "app.delegation.boundaries",
     "app.domain.automatic-mode"
@@ -7815,7 +7834,8 @@
         "app.components.connections-panel",
         "app.components.header-settings",
         "app.components.product-workspace",
-        "app.components.wallet-selector"
+        "app.components.wallet-selector",
+        "app.components.workflow-progress-panel"
       ],
       "gaps": [
         "Browser profiles cover selected journeys; full accessibility audit, device matrix and language completeness remain acceptance gaps."
@@ -8441,10 +8461,13 @@
         "apps/reference-dapp/src/domain/backtest-text.ts",
         "apps/reference-dapp/src/domain/backtest.ts",
         "apps/reference-dapp/src/server/copilot-backtest-tool.ts",
-        "apps/reference-dapp/src/domain/listed-zone.ts"
+        "apps/reference-dapp/src/domain/listed-zone.ts",
+        "apps/reference-dapp/src/domain/buy-rule.ts",
+        "apps/reference-dapp/src/domain/value-curve.ts"
       ],
       "suites": [
         "app.domain.backtest",
+        "app.domain.buy-rule",
         "app.domain.backtest-scenario",
         "app.server.copilot-backtest-tool",
         "app.server.price-history",
@@ -8453,11 +8476,14 @@
         "app.domain.conversation-persistence",
         "app.evaluation.semantic-web",
         "app.evaluation.semantic-telegram",
-        "app.e2e.chat-agent"
+        "app.e2e.chat-agent",
+        "app.server.copilot-risk-tool",
+        "app.domain.portfolio-backtest"
       ],
       "gaps": [
         "BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: every suite uses invented closes. The coverage of the configured provider (assets, dates, days without a close) is read by the owner with price-history.live.test.ts and their own key; no CI job calls the provider.",
-        "A backtest is one daily reference price before costs. Gas, protocol fees and slippage of past days are not modelled and are said to be missing. Scripted answers do not show that a real model picks the tool or its fields."
+        "A backtest is one daily reference price before costs. Gas, protocol fees and slippage of past days are not modelled and are said to be missing. Scripted answers do not show that a real model picks the tool or its fields.",
+        "BUILD-FLOFI-STRATEGY-RISK-INTELLIGENCE-001: a purchase with a rule becomes an automation only where the scheduler decides the same dates, which app.domain.buy-rule checks with the worker's own decision on invented closes. No worker ran one against live prices. How far back the provider's plan goes was not read, so the window is the 92 days it was."
       ]
     },
     {
@@ -14013,7 +14039,8 @@
         "flofi-security",
         "flofi-mcp",
         "flofi-automations",
-        "flofi-channels"
+        "flofi-channels",
+        "flofi-lending"
       ],
       "sharedFinancialCore": false,
       "sources": [
@@ -14048,7 +14075,10 @@
         "apps/reference-dapp/src/domain/market-token-program.ts",
         "apps/reference-dapp/src/server/market-mint-programs.ts",
         "apps/reference-dapp/src/server/price-history.ts",
-        "apps/reference-dapp/src/server/pool-volume.ts"
+        "apps/reference-dapp/src/server/pool-volume.ts",
+        "apps/reference-dapp/src/domain/risk-evidence.ts",
+        "apps/reference-dapp/src/server/copilot-risk-tool.ts",
+        "apps/reference-dapp/src/server/token-risk.ts"
       ],
       "suites": [
         "app.server.market-overview",
@@ -14073,7 +14103,9 @@
         "app.domain.market-agent-context",
         "app.server.market-mint-programs",
         "app.server.price-history",
-        "app.server.pool-volume"
+        "app.server.pool-volume",
+        "app.domain.risk-evidence",
+        "app.server.copilot-risk-tool"
       ],
       "gaps": [
         "Informational CoinGecko market data (V2 home cards and the token selector preview): unit suites use recorded response shapes; live reads with the configured Pro key were verified only on loopback (2026-12-07), no CI job calls the provider, and Staging needs COINGECKO_API_PLAN=pro. Nothing in quotes, simulation or execution reads it.",
@@ -14084,7 +14116,8 @@
         "CG-005 Intelligence to Execution (swap, buy, sell or bridge a token named from the chat's market context by position, research, comparison, symbol within the context or pasted mint; EN/PT): unit suite with mocked CoinGecko HTTP and the real conversation engine, authoring, commands and editor; proposals use the existing universal bridge (any other network to or from a Solana mint as mint@decimals) and the existing Jupiter swap (SOL/USDC/USDT only, so a same-network Solana swap into a discovered token is refused as unsupported). No route, quote, Simulate, Review or signing was exercised against a live provider, and no browser test covers it.",
         "CG-008 Market Monitoring (CoinGecko token prices in automation conditions and watches, chat authoring): unit and loopback PostgreSQL suites use recorded CoinGecko response shapes and a scripted token source only; no live CoinGecko read from the web deployment or the Railway worker has been verified from this build, and the worker reads token prices only where COINGECKO_API_KEY (and COINGECKO_API_PLAN) are set on it.",
         "CG-009 certification: the browser profiles market-intelligence and market-monitoring run on MOCKED loopback harnesses (CoinGecko fixtures, mocked Solana chain) through V2 for discovery and monitoring. Technical simulation details remain on /__engineering. Live CoinGecko answers were not verified from this build (the provider refuses onchain endpoints without a key); live Jupiter /build and Solana RPC reads were verified read-only for tokens named by exact mint; an owner-signed mainnet swap, the staged product and the real ChatGPT and Claude MCP clients remain owner validation (docs/deploy/RELEASE-COINGECKO-MARKET-INTELLIGENCE.md).",
-        "BUILD-FLOFI-MARKET-INTELLIGENCE-MULTICHAIN-001 (Base, Ethereum, Arbitrum One and Robinhood Chain across CG-002 to CG-008; MCP discover_tokens, research_token, compare_tokens and analyze_portfolio; Telegram public market reads): unit and loopback PostgreSQL suites with recorded CoinGecko response shapes, mocked wallet reads and the real conversation, MCP, channel and automation engines. No live CoinGecko read with a key, no browser profile, no EVM route, quote, Simulate or signing against a live provider and no real Telegram delivery were exercised. EVM direct swaps from market data are limited to each network's official swap catalog (a bridge leg may carry an exact contract, checked at Simulate); native ETH has no onchain pool data and no portfolio history beyond 24 hours (docs/builds/BUILD-FLOFI-MARKET-INTELLIGENCE-MULTICHAIN-001.md)."
+        "BUILD-FLOFI-MARKET-INTELLIGENCE-MULTICHAIN-001 (Base, Ethereum, Arbitrum One and Robinhood Chain across CG-002 to CG-008; MCP discover_tokens, research_token, compare_tokens and analyze_portfolio; Telegram public market reads): unit and loopback PostgreSQL suites with recorded CoinGecko response shapes, mocked wallet reads and the real conversation, MCP, channel and automation engines. No live CoinGecko read with a key, no browser profile, no EVM route, quote, Simulate or signing against a live provider and no real Telegram delivery were exercised. EVM direct swaps from market data are limited to each network's official swap catalog (a bridge leg may carry an exact contract, checked at Simulate); native ETH has no onchain pool data and no portfolio history beyond 24 hours (docs/builds/BUILD-FLOFI-MARKET-INTELLIGENCE-MULTICHAIN-001.md).",
+        "BUILD-FLOFI-STRATEGY-RISK-INTELLIGENCE-001: what is known of the risks of an asset is what CoinGecko, the daily closes and Aave state. Every suite uses invented answers. EVM mint, pause and freeze powers have no source here and are said to be unavailable."
       ]
     },
     {
