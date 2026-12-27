@@ -24,7 +24,7 @@ export const PORTFOLIO_ASKS = Object.freeze(['TOTAL', 'OVERVIEW', 'BALANCE', 'HO
   'MOVERS', 'PERFORMANCE', 'PNL'] as const);
 /**
  * TOTAL how much there is; OVERVIEW all of it at once; BALANCE of one asset or class; HOLDINGS the list; NETWORKS and ALLOCATION how it is spread; WALLETS each one's part; POSITIONS and DEBT
- * in DeFi; AVAILABLE what sits in the wallets; UNPRICED what has no value; FEES what a position would pay now; BEST_RATE the person's own positions by their rate now. The last
+ * in DeFi; AVAILABLE what can be used from the wallets; UNPRICED what has no value; FEES what a position would pay now; BEST_RATE the person's own positions by their rate now. The last
  * three are answered by the existing analysis of price moves and PnL, everything else by the portfolio snapshot.
  */
 export type PortfolioAskKind = (typeof PORTFOLIO_ASKS)[number];
@@ -47,7 +47,8 @@ export type PortfolioScopeAsk = {
    * What the question also asked for and no report does, said above the answer: a part left out ("except stablecoins"), another unit ("in ETH", "em reais") or another date ("last
    * week"). The answer is then the whole, never the opposite part or a figure of something else. Read from the person's words, or said by the model that read them, each time; never stored.
    */
-  readonly unserved?: 'EXCLUDED' | 'CONVERTED' | 'PAST' };
+  readonly unserved?: 'EXCLUDED' | 'CONVERTED' | 'PAST';
+  /** BUILD-FLOFI-UFA-002: AVAILABLE of one asset only: the amount the person asks whether they can use, a plain decimal in that asset's units. Theirs, of this question alone: never stored. */ readonly amount?: string };
 /** Every kind of it, as a model says it (`unserved` of `show_portfolio_report`). */
 export const PORTFOLIO_UNSERVED = Object.freeze(['EXCLUDED', 'CONVERTED', 'PAST'] as const satisfies readonly NonNullable<PortfolioScopeAsk['unserved']>[]);
 export type PortfolioIntent = PortfolioScopeAsk & { /** Read from the question before it: some of its scope came from there. */ readonly followUp: boolean };
@@ -540,13 +541,13 @@ const asking = (raw: string): string => normalizedQuestion(raw)
   .replace(/\s+/g, ' ').trim();
 /** The thread after `intent` was answered. */
 export function threadAfter(intent: PortfolioIntent, thread: PortfolioThread | null): PortfolioThread {
-  const { followUp, unserved: _said, ...scope } = intent; void _said;
+  const { followUp, unserved: _said, amount: _asked, ...scope } = intent; void _said; void _asked;
   return { root: followUp && thread ? thread.root : scope, last: scope };
 }
 
 // ── The closed form ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const record = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-const SYMBOL = /^[A-Z][A-Z0-9.]{0,11}$/, UNREAD_NAME = /^[A-Za-z][A-Za-z ]{1,24}$/;
+const SYMBOL = /^[A-Z][A-Z0-9.]{0,11}$/, AMOUNT = /^[0-9]{1,30}(?:\.[0-9]{1,18})?$/, UNREAD_NAME = /^[A-Za-z][A-Za-z ]{1,24}$/;
 /**
  * A scope read back from outside this module (a model's tool call, a stored message, a server's answer): only the closed fields, each checked; anything else is left out. Null
  * when it names no question FloFi answers. Nothing of what was sent is echoed, so a figure or an address put in a field goes nowhere.
@@ -560,7 +561,8 @@ export function portfolioScopeOf(value: unknown): PortfolioScopeAsk | null {
   const days = value.days === 'TOO_LONG' ? 'TOO_LONG' as const : typeof value.days === 'number' && Number.isInteger(value.days) && value.days >= 1 ? value.days > PORTFOLIO_MAX_DAYS ? 'TOO_LONG' as const : value.days : undefined;
   const unread = record(value.unread) && (value.unread.kind === 'NETWORK' || value.unread.kind === 'PROTOCOL') && typeof value.unread.name === 'string' && UNREAD_NAME.test(value.unread.name)
     && [...OTHER_NETWORKS, ...OTHER_PROTOCOLS].some(([name]) => name === (value.unread as { name: string }).name) ? { kind: value.unread.kind, name: value.unread.name } as PortfolioUnread : undefined;
-  const ask = value.ask as PortfolioAskKind, unserved = PORTFOLIO_UNSERVED.find(kind => kind === value.unserved), scope = scopeOf(ask, { networks, assets: list(assets), protocols, wallet, unread }, days);
+  const ask = value.ask as PortfolioAskKind, unserved = PORTFOLIO_UNSERVED.find(kind => kind === value.unserved), named = scopeOf(ask, { networks, assets: list(assets), protocols, wallet, unread }, days);
+  const amount = ask === 'AVAILABLE' && named.assets?.length === 1 && named.assets[0] !== STABLECOINS && typeof value.amount === 'string' && AMOUNT.test(value.amount) && /[1-9]/.test(value.amount) ? value.amount : undefined, scope = amount === undefined ? named : { ...named, amount };
   // As from the words (`served`): the whole when a part is left out, as what is named may be that very part; and a period is what a timed question is about, not another date.
   if (unserved === 'EXCLUDED') return TIMED.has(ask) ? { ...scopeOf(ask, {}, days), unserved } : { ask: 'OVERVIEW', unserved };
   return unserved === undefined || unserved === 'PAST' && TIMED.has(ask) ? scope : { ...scope, unserved };
@@ -574,7 +576,7 @@ export const portfolioIntentOf = (value: unknown): PortfolioIntent => ({ ...port
 export type PortfolioSubject = { readonly thread: PortfolioThread; readonly key: string };
 export function portfolioSubjectOf(value: unknown): PortfolioSubject | null {
   if (!record(value) || typeof value.key !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(value.key) || !record(value.thread)) return null;
-  const kept = (scope: PortfolioScopeAsk | null) => { if (!scope) return null; const { unserved: _said, ...rest } = scope; void _said; return rest; };
+  const kept = (scope: PortfolioScopeAsk | null) => { if (!scope) return null; const { unserved: _said, amount: _asked, ...rest } = scope; void _said; void _asked; return rest; };
   const root = kept(portfolioScopeOf(value.thread.root)), last = kept(portfolioScopeOf(value.thread.last));
   return root && last ? { thread: { root, last }, key: value.key } : null;
 }
@@ -612,7 +614,9 @@ export function fittedTo(raw: string, intent: PortfolioIntent): PortfolioIntent 
   const text = asking(raw), plain = withoutUnit(text), parts = partsOf(raw, plain), unit = plain !== text;
   const { followUp, ...scope } = intent, assets = unit ? scope.assets?.filter(asset => parts.assets?.includes(asset)) : scope.assets, { assets: _asked, ...rest } = scope; void _asked;
   const kept: PortfolioScopeAsk = assets?.length ? { ...rest, assets } : { ...rest, ...rest.ask === 'BALANCE' ? { ask: 'TOTAL' as const } : {} };
-  return { ...served(kept, plain, unit, parts), followUp };
+  const { amount, ...fitted } = served(kept, plain, unit, parts), same = fitted.ask === 'AVAILABLE' && fitted.assets?.length === 1 && fitted.assets[0] === scope.assets?.[0];
+  // An amount is of the asset it was asked with, and of no other.
+  return { ...fitted, ...amount !== undefined && same ? { amount } : {}, followUp };
 }
 const REFUSES = w('can not|could not|unable|not able|(?:do|does|did) not (?:currently |directly |actually )?(?:have|see|show|get|offer|provide|know)|no (?:access|tool|way|visibility|live)|not (?:available|possible|visible|supported)|nao (?:consigo|consegue|posso|tenho|da|e possivel|mostra|mostro|tem|pode|esta disponivel|vejo|ha|sei|sabe)|sem acesso|no (?:puedo|puede|tengo|es posible|veo|se)|without access|ne (?:peux|peut|vois) pas|pas acces|kann (?:\\w+ ){0,5}nicht|non (?:posso|ho accesso|vedo)');
 /** What the refusal is about: the user's own ("your balance", "quanto você tem"), or balances and portfolios as such. "You cannot add tokens" refuses something else. */

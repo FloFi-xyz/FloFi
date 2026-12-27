@@ -30,7 +30,7 @@ export type PortfolioAccount = { readonly ecosystem: PortfolioEcosystem; readonl
 export type PortfolioNetwork = {
   readonly id: PortfolioNetworkId; readonly name: string; readonly chain: string; readonly chainId: number | null;
   readonly ecosystem: PortfolioEcosystem; readonly status: PortfolioNetworkStatus; readonly provenance: PortfolioProvenance | null;
-  /** When the balances were read (null unless READ), and the EVM block or Solana slot they were read at. */
+  /** When the reading of the balances began (null unless READ), and the EVM block or Solana slot they were read at. */
   readonly observedAt: string | null; readonly block: string | null; readonly slot: number | null;
   readonly tokens: PortfolioTokenCoverage | null;
   /** Listed tokens whose balance was not checked or could not be identified (never valued, never shown). */

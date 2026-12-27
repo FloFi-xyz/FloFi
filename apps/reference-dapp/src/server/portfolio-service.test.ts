@@ -16,6 +16,7 @@ import { createCoinGeckoOnchainProvider } from './coingecko-onchain';
 import './defi-positions';
 import { createPortfolioIntelligence } from './portfolio-intelligence';
 import { readPortfolioSnapshot, SNAPSHOT_MAX_WALLETS, type PortfolioSnapshotSeams } from './portfolio-service';
+import type { LandedMove } from './wallet-holds';
 import type { WalletPortfolioSeams } from './wallet-portfolio';
 
 /** The Aave market reads of the real position scan, where a test gives them. */
@@ -229,6 +230,18 @@ describe('positions', () => {
       rewards: { state: 'READ', items: [{ address: lure, symbol: 'RICH', decimals: 6, units: '5000000000' }], observedAt: CHAIN_NOW.toISOString() } } as unknown as PositionScan['positions'][number];
     const value = await snapshot([solana()], { prices: feeds({ SOL: '150', USDC: '1' }), solana: { lamports: 0n } }, { prices: cg.prices, positions: async () => [scan({ protocol: 'Raydium CLMM', network: 'Solana', chain: SOLANA, positions: [position] })] });
     expect(value.rows.find(row => row.kind === 'REWARD')).toMatchObject({ unpriced: 'LOW_LIQUIDITY', valueUsd: null }); expect(snapshotGroups(value).collectable).toEqual([]);
+  });
+
+  it('BUILD-FLOFI-UFA-002: asks what is held of the proven wallets alone, beside the balances, and a record that does not answer in time is unknown and costs nothing else', async () => {
+    const asked: string[] = [], holds = async (owner: { readonly address: string }) => { asked.push(owner.address); return { code: null, held: [{ asset: `base:${BASE_USDC}`, units: '5', sent: '0', operations: 1 }], landed }; };
+    let landed: readonly LandedMove[] = [];
+    const read = async (more: object) => { const result = await readPortfolioSnapshot({ wallets: [evm(), evm(EVM_OTHER, { verified: false })], env: {}, seams: { limiter: null, now: () => CHAIN_NOW, positions: async () => [], prices: market({}).prices, discovery: { indexer: null }, wallet: { ...worldSeams({ prices: feeds({ USDC: '1' }), catalogs: { base: [catalogAssetOf('base', 'USDC', BASE_USDC, 6, 'STABLECOIN')] }, evm: { base: { balances: { [BASE_USDC]: 9n } } } }), now: () => CHAIN_NOW } }, ...more }); if (!result.ok) throw new Error(result.code); return result.snapshot; };
+    // Money that left after the balance was read is still in it, so it is held as maybe gone; what left before is in the balance already, and a bridge's is on its way.
+    const at = (ms: number) => new Date(CHAIN_NOW.getTime() + ms).toISOString(), move = (ms: number, more: object = {}) => ({ asset: `base:${BASE_USDC}`, network: 'base', units: '3', at: at(ms), ...more }); landed = [move(5_000), move(-60_000), move(-60_000, { to: 'solana' }), move(5_000, { to: 'solana' })];
+    expect((await read({ holds })).holds).toEqual([{ wallet: 0, code: null, held: [{ asset: `base:${BASE_USDC}`, units: '11', sent: '6', operations: 3 }], inTransit: [{ asset: `base:${BASE_USDC}`, units: '3', from: 'base', to: 'solana' }] }]); landed = []; asked.length = 0;
+    // An address nobody proved says nothing of what its owner is doing, and neither does a caller who did not ask.
+    expect((await read({ holds })).holds).toEqual([{ wallet: 0, code: null, held: [{ asset: `base:${BASE_USDC}`, units: '5', sent: '0', operations: 1 }], inTransit: [] }]); expect(asked).toEqual([EVM_WALLET]);
+    expect(await read({})).not.toHaveProperty('holds'); expect(asked).toHaveLength(1); expect((await read({ holds: () => Promise.reject(new Error('down')) })).holds).toEqual([{ wallet: 0, code: 'HOLDS_UNAVAILABLE', held: [], inTransit: [] }]);
   });
 
   it('values liquidity that was locked for good and counts it in no total; its fees and rewards are the owner\'s', async () => {

@@ -12,6 +12,8 @@ FloFi and never sent to an AI model.
 | Piece | File | What it does |
 | --- | --- | --- |
 | Contract and arithmetic | `domain/portfolio-snapshot.ts` | `flofi.portfolio-snapshot.v1`, exact cents, no I/O |
+| What can be used | `domain/spendable-balance.ts` | One source per wallet, network and asset, split into free and held parts that add up to the balance, no I/O |
+| What open work holds | `server/wallet-holds.ts` | FloFi's own records of a proven wallet, database only: `automations/commitments.ts` plus operations asked for, landed and on their way |
 | Composer | `server/portfolio-service.ts` | `readPortfolioSnapshot({ wallets, admit, settled })`, up to 6 wallets the caller already authorized |
 | Balances | `server/wallet-portfolio.ts`, `server/bitcoin-wallet/read.ts` | Ethereum, Base, Arbitrum One, Robinhood Chain, Solana, Bitcoin |
 | Positions | `server/defi-positions*.ts` | Aave V3, Uniswap v3, Kamino Lend, Jupiter Lend, Orca |
@@ -42,6 +44,16 @@ promised for the same wallets only. A wallet that is not proven gets its public 
 **Limits.** 20 s for reads and about 10 s more for prices. One slow network or protocol costs only itself. Balances are held 30 s when
 complete and 5 s when not. A settled transaction drops the wallet's entries. Up to 180 tokens outside the catalog are read per
 network; past that the network is partial.
+
+### What can be used
+
+`balanceSources` splits each balance of the snapshot into free, reserved, network fees, frozen, protected, unusable and unknown. The
+parts add up to the balance in base units, and their values to the row's cents. A source also carries the least and the most that can be
+free. They differ when an operation was sent and nobody knows its result, or when FloFi's records were not read. `spendCheck` answers
+"do I have enough" from one source at a time and says "not known" between the two bounds. The same asset on several networks is one line
+only where `issuerAsset` proves the issuer. The chat, Telegram, the Portfolio page, `get_portfolio` and the idle balance Guardian share
+this subtraction. The figure is an estimate: Simulate, Review and the wallet decide. See the
+[build record](../builds/BUILD-FLOFI-UFA-002.md).
 
 ### Why the chat used to refuse
 
