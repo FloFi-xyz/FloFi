@@ -19,6 +19,7 @@ import { formatObservedAt, formatTokenAmount, holdingKey, partialValuation, port
 import { bitcoinToRead, portfolioRequest } from '../domain/portfolio-request';
 import type { SnapshotPriceSource, SnapshotRow } from '../domain/portfolio-snapshot';
 import { networkName, snapshotGroups, UNPRICED_TEXT } from '../domain/portfolio-snapshot-text';
+import { balanceSources } from '../domain/spendable-balance';
 import { formatScaled } from '../automations/decimal';
 import { positionsWalletKey, type DefiPosition, type PositionScan, type PositionWallet } from '../domain/defi-positions';
 import { lendingPositionKey } from '../domain/solana-lending-positions';
@@ -344,16 +345,17 @@ const PrivateBalancePanel = process.env.FLOFI_CLOAK_REVISION
   ? lazy(() => import('./private-balance').then(module => ({ default: module.PrivateBalancePanel }))) : null;
 
 /** One line of the assets table: a balance of the snapshot, or of the connected wallets' read until there is one. */
-type AssetLine = { readonly key: string; readonly symbol: string; readonly name: string | null; readonly network: string; readonly address: string | null; readonly amount: string | null; readonly code: string | null;
+type AssetLine = { readonly key: string; readonly symbol: string; readonly name: string | null; readonly network: string; readonly address: string | null; readonly amount: string | null; /** What can be used of it, when open work or its issuer holds a part back. */ readonly available?: string; readonly code: string | null;
   readonly valueUsd: string | null; readonly why: string | null; readonly price: { readonly source: SnapshotPriceSource; readonly observedAt: string } | null };
-const snapshotLines = ({ snapshot }: PortfolioOverview, language: Language): AssetLine[] => snapshotGroups(snapshot).assets.map((row: SnapshotRow, i, all) => {
-  const units = row.displayUnits === undefined ? row.units : row.displayUnits;
+const snapshotLines = ({ snapshot }: PortfolioOverview, language: Language): AssetLine[] => { const sources = balanceSources(snapshot); return snapshotGroups(snapshot).assets.map((row: SnapshotRow, i, all) => {
+  const units = row.displayUnits === undefined ? row.units : row.displayUnits, source = sources.find(item => item.wallet === row.wallet && item.asset.key === row.asset.key && item.units?.toString() === row.units);
   // Two tokens of one network can share a symbol: the one outside FloFi's list then says which contract it is.
   const twin = !row.catalog && row.asset.address !== null && all.some(({ network, asset }) => network === row.network && asset.symbol === row.asset.symbol && asset.key !== row.asset.key);
   return { key: `${row.wallet}:${row.asset.key}:${i}`, symbol: twin ? `${row.asset.symbol} (${shortAddress(row.asset.address!)})` : row.asset.symbol, name: row.catalog ? row.asset.name : [row.asset.name, row.asset.address].filter(Boolean).join(' · '), network: networkName(row.network), address: snapshot.wallets[row.wallet]!.address,
-    amount: units === null ? null : formatTokenAmount(units, row.asset.decimals, language), code: units === null ? row.unpriced : null, valueUsd: row.valueUsd, why: row.valueUsd === null ? UNPRICED_TEXT[row.unpriced ?? 'NO_PRICE'] : null,
+    amount: units === null ? null : formatTokenAmount(units, row.asset.decimals, language), ...source && source.free !== null && source.free === source.least && (source.held.reserved > 0n || source.held.frozen > 0n) ? { available: formatTokenAmount(source.free.toString(), row.asset.decimals, language) } : {},
+    code: units === null ? row.unpriced : null, valueUsd: row.valueUsd, why: row.valueUsd === null ? UNPRICED_TEXT[row.unpriced ?? 'NO_PRICE'] : null,
     price: row.price };
-});
+}); };
 const NO_OPENER: GuardianOpener = { wallets: { evm: null, solana: null }, open: () => 'GUARDIAN_PREPARE_UNAVAILABLE' };
 /** P01: the longest the balances wait for the first history answer of a visit before they are drawn anyway. */
 const HISTORY_WAIT_MS = 3_000;
@@ -457,8 +459,10 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
         <div className={styles.stats}>
           {overall ? <Parts {...overall} language={language} scanned={!unread.length}/> : <>
             <PartCard label={tr('In wallets')} part={{ usd: portfolio?.pricedTotalUsd ?? null, complete: !portfolio || !partialValuation(portfolio) }} language={language} busy={balances.loading} waiting={waiting}/>
+            {/* Its second line has its place from the start, so nothing below moves when it comes. */}
+            <PartCard label={tr('Available')} part={{ usd: null, complete: true }} language={language} busy={whole.loading} waiting={waiting} note={<p className={styles.statNote}>{'\u00a0'}</p>}/>
             <PartCard label={tr('In DeFi positions')} part={{ usd: inPositions, complete: inPositions === null || heldPriced === held.length && scanState === 'complete' && (positions.wallets?.length ?? 0) < 2 }} language={language} busy={positions.loading || whole.loading} waiting={waiting}
-              note={positions.scans && held.length > 0 ? <p className={styles.statNote}>{heldPriced === held.length ? tr('Verified prices only') : tr('{0} of {1} holdings priced', heldPriced, held.length)}
+              note={!waiting && positions.scans && held.length > 0 ? <p className={styles.statNote}>{heldPriced === held.length ? tr('Verified prices only') : tr('{0} of {1} holdings priced', heldPriced, held.length)}
                 {positions.selected && (positions.wallets?.length ?? 0) > 1 && <> · {shortAddress(positions.selected.address)}</>}</p> : undefined}/>
             <PartCard label={tr('Debt')} part={{ usd: null, complete: true }} language={language} busy={whole.loading} waiting={waiting}/></>}
         </div>
@@ -489,7 +493,7 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
                 <td title={line.name ?? undefined}>{line.symbol}</td>
                 <td>{line.network}</td>
                 <td title={line.address ?? undefined}>{line.address ? shortAddress(line.address) : '—'}</td>
-                <td className={styles.end} data-code={line.code ?? undefined}>{line.amount ?? tr('Unavailable')}</td>
+                <td className={styles.end} data-code={line.code ?? undefined}>{line.amount ?? tr('Unavailable')}{line.available !== undefined && <small>{tr('Available: {0}', line.available)}</small>}</td>
                 <td className={styles.end} title={line.price?.source === 'COINGECKO' ? 'CoinGecko' : line.price?.source === 'CHAINLINK' ? 'Chainlink' : undefined}>{line.valueUsd !== null ? formatUsd(line.valueUsd, language) : '—'}
                   {line.why && <small>{tr(line.why)}</small>}</td>
               </tr>)}</tbody>

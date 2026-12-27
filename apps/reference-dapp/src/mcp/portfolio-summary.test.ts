@@ -70,6 +70,19 @@ describe('get_portfolio', () => {
     expect(spoken.EN).toContain('Not counted, as suspected spam or with too little market: 2'); expect(spoken.EN).toContain('Fees and rewards to collect, not in the total: $3.20'); expect(spoken.EN).toContain('Aave V3 · Base: Health factor 2.4666. Liquidation starts below 1.');
     expect(spoken.EN.at(-1)).toBe('Read Dec 20, 2026, 12:00 PM UTC. Reference values, not a quote.'); expect(spoken.PT).toHaveLength(spoken.EN.length);
   });
+  it('BUILD-FLOFI-UFA-002: says what can be used apart from what is there, each wallet and network by itself, with why the rest cannot', async () => {
+    const base = fixtureInput(), usdc = base.rows[0]!.asset.key, ask = async (snapshot: ReturnType<typeof fixtureSnapshot>) => (await acceptPortfolio({ wallets: [EVM, SOL, OTHER], portfolio: portOf(ok(snapshot)).port }).callTool('get_portfolio', {})).output as Output;
+    const whole = await ask(fixtureSnapshot({ holds: [{ wallet: 0, code: null, held: [{ asset: usdc, units: '40000000', sent: '15000000', operations: 2 }], inTransit: [{ asset: usdc, units: '25000000', from: 'base', to: 'solana' }] }, ...base.holds!.slice(1)] }));
+    expect(whole.summary).toMatchObject({ totals: { walletUsd: '2162.00', defiUsd: '5000.00' }, availability: { basis: 'ESTIMATE_BEFORE_NETWORK_FEE_AND_SIMULATION', availableUsd: '2068.00', complete: false, notConfirmed: ['OPERATION_UNSETTLED'], heldUsd: { reserved: '40.00', networkFees: '42.00', unusable: '12.00' },
+      inTransit: [{ from: 'base', to: 'solana', units: '25000000', symbol: 'USDC', decimals: 6 }] } });
+    const { items } = (whole.summary as unknown as { availability: { items: Record<string, unknown>[] } }).availability; expect(items.map(item => item.symbol)).toEqual(['ETH', 'USDC', 'SOL', 'NOPE']);
+    expect(items[1]).toMatchObject({ wallet: '0x1111…1111', network: 'base', balanceUnits: '100000000', availableUnits: '60000000', least: '60000000', most: '75000000', availableUsd: '60.00', held: { reserved: '40000000' }, notConfirmed: 'OPERATION_UNSETTLED' });
+    expect(items[3]).toMatchObject({ availableUnits: '0', most: '0', held: { unusable: '12000000000000000000' } }); expect(items[3]).not.toHaveProperty('notConfirmed');
+    expect(whole.display.EN).toContain('Available (estimate): $2,068.00 (partial). Reserved $40.00 · Network fees $42.00 · Outside FloFi $12.00. An operation is still being confirmed.'); expect(whole.display.PT).toContain('Disponível (estimativa): US$ 2.068,00 (parcial). Reservado US$ 40,00 · Taxas de rede US$ 42,00 · Fora da FloFi US$ 12,00. Há uma operação sendo confirmada.');
+    // Records nobody read are not records of nothing: no part is said to be zero.
+    const unread = (await ask(fixtureSnapshot({ holds: [] }))).summary as unknown as { availability: { notConfirmed: string[]; heldUsd: object; items: Record<string, unknown>[] } }; expect(unread.availability.notConfirmed).toEqual(['HOLDS_NOT_READ']); expect(unread.availability.heldUsd).not.toHaveProperty('reserved');
+    expect(unread.availability.items[1]).toMatchObject({ least: '0', most: '100000000', notConfirmed: 'HOLDS_NOT_READ' });
+  });
   it('a partial total says so beside the figure and names what is missing in both languages, never as zero and never as a code', async () => {
     const { output } = await acceptPortfolio({ wallets: [EVM, SOL, OTHER], portfolio: portOf(ok(partialFixture())).port }).callTool('get_portfolio', {}), { summary, display } = output as Output;
     expect(summary.totals).toMatchObject({ netUsd: null, grossUsd: '162.00', debtUsd: null, complete: false, leadingFigure: 'ASSETS' }); expect(summary).toMatchObject({ unpriced: { count: 1, items: [{ symbol: 'WEIRD', valueUsd: null, unpricedReason: 'PRICES_UNAVAILABLE' }] } });

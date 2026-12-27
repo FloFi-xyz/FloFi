@@ -19,6 +19,7 @@ import { provenBitcoinWallet, type ProvenBitcoinWallet } from './bitcoin-wallet/
 import { accountWalletPrincipals } from './history-principals';
 import { platformStateHost } from './platform-state-host';
 import { readPortfolioSnapshot, SNAPSHOT_MAX_WALLETS } from './portfolio-service';
+import { deploymentHolds, type HoldReader } from './wallet-holds';
 import type { MarketAdmission } from './portfolio-admission';
 import { publicRequestAllowed, WEB_MARKET_LIMIT, WEB_PORTFOLIO_LIMIT, webMarketDeploymentLimit } from './public-request-limit';
 import { currentWalletPrincipals, type WalletPrincipal } from './session-principal';
@@ -32,10 +33,11 @@ export const webMarketAdmission: MarketAdmission = async cost => await publicReq
 const snapshotAllowed = () => publicRequestAllowed(headers, WEB_PORTFOLIO_LIMIT, process.env, deps);
 
 export type WebPortfolioSeams = { readonly proven?: () => Promise<readonly WalletPrincipal[]>; readonly account?: () => Promise<readonly WalletPrincipal[]>;
-  readonly bitcoin?: (accessToken: string | null, address: string) => Promise<Pick<ProvenBitcoinWallet, 'address'> & Partial<ProvenBitcoinWallet>>; readonly spendable?: typeof readSpendable; readonly read?: typeof readPortfolioSnapshot; readonly admit?: MarketAdmission; readonly allowed?: () => Promise<boolean> };
+  readonly bitcoin?: (accessToken: string | null, address: string) => Promise<Pick<ProvenBitcoinWallet, 'address'> & Partial<ProvenBitcoinWallet>>; readonly spendable?: typeof readSpendable; readonly read?: typeof readPortfolioSnapshot; readonly holds?: HoldReader; readonly admit?: MarketAdmission; readonly allowed?: () => Promise<boolean> };
 
 const text = (value: unknown, max: number): value is string => typeof value === 'string' && value.length > 0 && value.length <= max;
-const SPENDABLE_MS = 5 * 60_000, SPENDABLE_WAIT_MS = 2_500;
+/** How long a wallet's own read is reused. It decides what can be spent, so no longer than a page keeps its figures; and only while the wallet's balance and mempool are the ones it was read with (`fits`). */
+const SPENDABLE_MS = 60_000, SPENDABLE_WAIT_MS = 2_500;
 type Spendable = Parameters<typeof withSpendable>[1];
 const spendables = new Map<string, { readonly value: Promise<Spendable>; readonly until: number }>();
 /** What of a proven wallet its owner can spend now, from the transfer engine's own verified read (plain bitcoin no transfer holds). Never throws. */
@@ -53,6 +55,13 @@ async function readSpendable(wallet: Partial<ProvenBitcoinWallet> & { readonly a
   void value.then(read => { if ('code' in read) spendables.delete(key); });
   while (spendables.size > 200) spendables.delete(spendables.keys().next().value!);
   return value;
+}
+const readWith = new WeakMap<object, string>();
+/** Whether a kept read is still of this balance: the first snapshot it answers says which one that is. */
+function fits(read: Spendable, item: BitcoinHoldings): boolean {
+  const balance = `${item.confirmedSats}|${item.pendingSats}`, before = readWith.get(read);
+  if (before === undefined) readWith.set(read, balance);
+  return before === undefined || before === balance;
 }
 const KEYS = new Set(['evm', 'solana', 'bitcoin', 'moreBitcoin', 'accessToken', 'settled', 'idle']);
 /** The browser's request, or null when it is anything else. */
@@ -93,15 +102,18 @@ export async function webPortfolioSnapshot(request: WebPortfolioRequest, seams: 
   const chosen = wallets.slice(0, SNAPSHOT_MAX_WALLETS);
   if (chosen.length && !chosen.some(wallet => wallet.verified) && !await (seams.allowed ?? snapshotAllowed)()) return { ok: false, code: 'PORTFOLIO_BUSY' };
   // Not for a page nobody opened.
-  const usable = request.idle ? [] : bitcoin.map(wallet => ({ address: wallet.address, value: (seams.spendable ?? readSpendable)(wallet, request.settled === true).catch((): Spendable => ({ code: 'BITCOIN_SPENDABLE_NOT_READ' })) }));
-  const read = await (seams.read ?? readPortfolioSnapshot)({ wallets: chosen, claims: true, admit: seams.admit ?? webMarketAdmission, ...request.settled ? { settled: true } : {} });
+  const spendable = (wallet: (typeof bitcoin)[number], settled: boolean) => (seams.spendable ?? readSpendable)(wallet, settled).catch((): Spendable => ({ code: 'BITCOIN_SPENDABLE_NOT_READ' }));
+  const usable = request.idle ? [] : bitcoin.map(wallet => ({ address: wallet.address, value: spendable(wallet, request.settled === true), again: () => spendable(wallet, true) }));
+  const read = await (seams.read ?? readPortfolioSnapshot)({ wallets: chosen, claims: true, holds: seams.holds ?? deploymentHolds(), admit: seams.admit ?? webMarketAdmission, ...request.settled ? { settled: true } : {} });
   if (context.state === 'UNAVAILABLE') return { ok: false, code: 'PORTFOLIO_UNAVAILABLE' };
   if (!read.ok) return read;
   // An answer that comes later is kept for the next read.
   const patience = usable.length ? new Promise<Spendable>(resolve => { setTimeout(() => resolve({ code: 'BITCOIN_SPENDABLE_NOT_READ' }), SPENDABLE_WAIT_MS).unref?.(); }) : null;
   const holdings = await Promise.all((read.snapshot.bitcoin ?? []).map(async (item): Promise<BitcoinHoldings> => {
     const own = usable.find(({ address }) => address === read.snapshot.wallets[item.wallet]?.address);
-    return own ? withSpendable(item, await Promise.race([own.value, patience!])) : item;
+    if (!own) return item;
+    const usual = await Promise.race([own.value, patience!]);
+    return withSpendable(item, 'code' in usual || fits(usual, item) ? usual : await Promise.race([own.again(), patience!]));
   }));
   return { ok: true, snapshot: holdings.length ? { ...read.snapshot, bitcoin: holdings } : read.snapshot, omittedWallets: wallets.length - chosen.length,
     bitcoin: !asked.length ? 'NONE' : bitcoin.length < asked.length ? 'NOT_PROVEN' : 'READ' };

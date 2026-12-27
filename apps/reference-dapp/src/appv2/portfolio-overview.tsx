@@ -7,10 +7,10 @@
  *
  * Presentation only: no read, price or sum of its own. Each figure is the snapshot's (or an exact sum of its rows) and each sentence is the one every surface says.
  */
-import { useId, type ReactNode } from 'react';
+import { Fragment, useId, type ReactNode } from 'react';
 import { useLocale } from '../i18n/locale';
 import type { PortfolioSnapshot, SnapshotRow, SnapshotShare } from '../domain/portfolio-snapshot';
-import { collectableGaps, collectablePart, leastKnown, liquidatable, moneyText, networkName, riskText, snapshotGaps, snapshotGroups, snapshotHeadline, networksOff, snapshotParts, UNPRICED_TEXT, unreadRewards, walletsLeft, type Said,
+import { availablePart, collectableGaps, collectablePart, leastKnown, liquidatable, moneyText, networkName, riskText, snapshotGaps, snapshotGroups, snapshotHeadline, networksOff, snapshotParts, UNPRICED_TEXT, unreadRewards, walletsLeft, type Said,
   type SnapshotLeft, type SnapshotPart } from '../domain/portfolio-snapshot-text';
 import { holdingsTotal, type BitcoinHoldings } from '../domain/bitcoin-holdings';
 import { centsText, signedCents } from '../domain/portfolio-intelligence';
@@ -59,17 +59,22 @@ export function leadingOf({ snapshot, left }: PortfolioOverview, tr: ReturnType<
 }
 
 /** One part of the total. Its state is in its label, where the figure is. */
-export function PartCard({ label, part, language, busy = false, waiting = false, note }: { label: string; part: SnapshotPart; language: Language; busy?: boolean; /** Nothing of it is drawn yet: its place is kept. */ waiting?: boolean; note?: ReactNode }) {
+export function PartCard({ label, part, language, busy = false, waiting = false, why = [], note }: { label: string; part: SnapshotPart; language: Language; busy?: boolean; /** Nothing of it is drawn yet: its place is kept. */ waiting?: boolean;
+  /** Why it is partial: a hint, read aloud and never drawn. */ why?: readonly string[]; note?: ReactNode }) {
   const { t: tr } = useLocale();
   return <div className={styles.stat} aria-busy={busy}>
-    <span className={styles.statLabel}>{part.complete || waiting ? label : tr('{0} · partial', label)}</span>
+    <span className={styles.statLabel} title={why.join('\n') || undefined}>{part.complete || waiting ? label : tr('{0} · partial', label)}</span>
     <p className={styles.statValue}>{waiting ? '\u00a0' : money(part.usd, language)}</p>
-    {!waiting && (note ?? (part.usd === null && !busy ? <span className={styles.srOnly}>{tr('Not known')}</span> : null))}
+    {why.map(reason => <span key={reason} className={styles.srOnly}>{reason}</span>)}
+    {!waiting && part.usd === null && !busy && <span className={styles.srOnly}>{tr('Not known')}</span>}
+    {note}
   </div>;
 }
 export function Parts({ snapshot, left, language, scanned = true }: PortfolioOverview & { language: Language; /** False: the positions drawn on the page were not read whole. */ scanned?: boolean }) {
-  const { t: tr } = useLocale(), parts = snapshotParts(snapshot, left);
-  return <><PartCard label={tr('In wallets')} part={parts.wallet} language={language}/><PartCard label={tr('In DeFi positions')} part={scanned ? parts.defi : { ...parts.defi, complete: false }} language={language}/>
+  const { t: tr } = useLocale(), say = useSay(), parts = snapshotParts(snapshot, left), available = availablePart(snapshot, left);
+  return <><PartCard label={tr('In wallets')} part={parts.wallet} language={language}/>
+    <PartCard label={tr('Available')} part={available} language={language} why={available.why.map(say)} note={<p className={styles.statNote}>{available.held.map(({ label, usd }, i) => <Fragment key={label}>{i > 0 && ' · '}<span className={own.whole}>{tr(label)} {money(usd, language)}</span></Fragment>)}{!available.held.length && '\u00a0'}</p>}/>
+    <PartCard label={tr('In DeFi positions')} part={scanned ? parts.defi : { ...parts.defi, complete: false }} language={language}/>
     <PartCard label={tr('Debt')} part={parts.debt} language={language}/></>;
 }
 

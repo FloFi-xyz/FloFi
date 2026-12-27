@@ -9,6 +9,7 @@
 import { networkIdentity } from './network-registry.ts';
 import { centsText, signedCents } from './portfolio-intelligence.ts';
 import { countedAs, markedRow, type PortfolioSnapshot, type SnapshotNetworkCoverage, type SnapshotProtocolCoverage, type SnapshotRisk, type SnapshotRow, type SnapshotUnpriced, type SnapshotWallet } from './portfolio-snapshot.ts';
+import { balanceOverview, HELD_PARTS, type BalanceOverview, type HeldPart } from './spendable-balance.ts';
 import { formatUsdValue, shortAddress, type PortfolioLanguage } from './wallet-portfolio.ts';
 
 export type Said = { readonly text: string; readonly values: readonly string[] };
@@ -47,7 +48,16 @@ export const SNAPSHOT_TEXT = Object.freeze({
   bitcoinUnknown: 'FloFi could not check now whether your account has a Bitcoin wallet. If it does, it is not in these figures.',
   bitcoinOther: 'Another Bitcoin wallet of your account is not in these figures.',
   bitcoinOthers: '{0} other Bitcoin wallets of your account are not in these figures.',
+  // BUILD-FLOFI-UFA-002: why what can be used is not known whole
+  holdsUnread: 'Open operations not checked.',
+  holdsUnverified: 'Verify or link this wallet: {0}.',
+  unsettled: 'An operation is still being confirmed.',
+  ownRules: 'Not confirmed: {0}.',
+  bitcoinSpendable: 'Spendable bitcoin not read.',
+  availableUnpriced: 'Some balances have no verified price and are not in this figure.',
 });
+/** What keeps a part of a balance from being used, in a word or two beside its value. */
+export const HELD_LABEL = Object.freeze({ reserved: 'Reserved', networkFees: 'Network fees', frozen: 'Frozen', protected: 'Protected', unusable: 'Outside FloFi', unknown: 'Not confirmed' } as const satisfies Record<HeldPart, string>);
 /** Why an asset has no value, as a person reads it beside the asset. */
 export const UNPRICED_TEXT = Object.freeze({
   NO_PRICE: 'No verified price', PRICES_UNAVAILABLE: 'Price could not be read now', BALANCE_UNAVAILABLE: 'Balance could not be read',
@@ -137,6 +147,18 @@ export function snapshotParts(snapshot: PortfolioSnapshot, left: SnapshotLeft = 
   const read = networks.every(network => network.status === 'NOT_ENABLED' || network.status === 'COMPLETE' && !discoveryGap(network));
   return { wallet: { usd: walletUsd, complete: whole && read && !unpriced('WALLET') && !snapshot.rows.some(row => row.kind === 'RECEIPT' && !markedRow(row)) },
     defi: { usd: defiUsd, complete: whole && protocols.every(protocolRead) && !unpriced('DEFI') }, debt: { usd: debtUsd, complete: whole && debtSearched(protocols) && !unpriced('DEBT') } };
+}
+/**
+ * BUILD-FLOFI-UFA-002: what can be used of what is in the wallets, with why it is not whole and the value of what is held back. With `held` it adds up to the wallets' part. An estimate: the network fee and
+ * the last word on any operation are its simulation's.
+ */
+export function availablePart(snapshot: PortfolioSnapshot, left: SnapshotLeft = {}): SnapshotPart & { readonly why: readonly Said[]; /** The part of `why` that no other gap of the snapshot says. */ readonly unsure: readonly Said[]; readonly held: readonly { readonly label: string; readonly usd: string }[]; readonly overview: BalanceOverview } {
+  const overview = balanceOverview(snapshot), missing = walletsLeft(left), { gaps, sources } = overview, unproven = [...new Set(sources.filter(source => source.gap === 'WALLET_NOT_PROVEN').map(source => walletName(snapshot.wallets[source.wallet]!)))];
+  const own = sources.filter(source => source.gap === 'OWN_RULES' || source.gap === 'BALANCE_NOT_READ').map(source => `${source.asset.symbol} · ${networkName(source.network)}`);
+  const unsure = [...gaps.includes('OPERATION_UNSETTLED') ? [said(SNAPSHOT_TEXT.unsettled)] : [], ...gaps.includes('HOLDS_NOT_READ') ? [said(SNAPSHOT_TEXT.holdsUnread)] : [], ...unproven.length ? [said(SNAPSHOT_TEXT.holdsUnverified, list(unproven))] : [],
+    ...own.length ? [said(SNAPSHOT_TEXT.ownRules, list(own))] : [], ...gaps.includes('BITCOIN_NOT_READ') ? [said(SNAPSHOT_TEXT.bitcoinSpendable)] : []];
+  const why = [...missing, ...gaps.includes('NETWORK_NOT_READ') ? snapshotGaps(snapshot).filter(gap => gap.text === SNAPSHOT_TEXT.networks || gap.text === SNAPSHOT_TEXT.networksPartly) : [], ...unsure, ...gaps.includes('NO_PRICE') ? [said(SNAPSHOT_TEXT.availableUnpriced)] : []];
+  return { usd: overview.availableUsd, complete: overview.complete && !missing.length, why, unsure, held: HELD_PARTS.flatMap(part => signedCents(overview.heldUsd[part])! > 0n ? [{ label: HELD_LABEL[part], usd: overview.heldUsd[part] }] : []), overview };
 }
 /** Everything the totals miss because it was not read, in words. Empty when all of it was. */
 export function snapshotGaps(snapshot: PortfolioSnapshot): readonly Said[] {

@@ -26,7 +26,7 @@ import type { DefiPosition, PositionAsset, PositionScan, PositionWallet } from '
 import { networkIdentity } from '../domain/network-registry.ts';
 import { peggedAsset } from '../domain/pegged-assets.ts';
 import { centsText, valueCents } from '../domain/portfolio-intelligence.ts';
-import { buildPortfolioSnapshot, discoveredTokenMark, REWARD_PROTOCOLS, type PortfolioSnapshotResult, type SnapshotAsset, type SnapshotLiquidated, type SnapshotNetworkCoverage, type SnapshotProtocolRead, type SnapshotRewardsRead, type SnapshotRisk,
+import { buildPortfolioSnapshot, discoveredTokenMark, REWARD_PROTOCOLS, type PortfolioSnapshotResult, type SnapshotAsset, type SnapshotHolds, type SnapshotTransit, type SnapshotLiquidated, type SnapshotNetworkCoverage, type SnapshotProtocolRead, type SnapshotRewardsRead, type SnapshotRisk,
   type SnapshotRowInput, type SnapshotUnpriced, type SnapshotWallet } from '../domain/portfolio-snapshot.ts';
 import { displayPriceAsset } from '../domain/price-assets.ts';
 import { lendingPositionKey, type LendingPositionAmount } from '../domain/solana-lending-positions.ts';
@@ -37,6 +37,7 @@ import { acquireSlot, portfolioLimiter, type MarketAdmission } from './portfolio
 import { portfolioIntelligence, type PortfolioIntelligence } from './portfolio-intelligence.ts';
 import { discoverWalletTokens, type NetworkDiscovery, type TokenDiscoverySeams } from './token-discovery.ts';
 import type { BitcoinReader } from './universal-router/bitcoin-chain.ts';
+import type { HoldReader, WalletHolds } from './wallet-holds.ts';
 import { cachedWalletPortfolio, EVM_NETWORKS, portfolioEvmCatalog, portfolioGate, portfolioPriceSource, portfolioSolanaCatalog, readWalletPortfolio, withBudget,
   type WalletPortfolioSeams } from './wallet-portfolio.ts';
 
@@ -51,7 +52,7 @@ const SNAPSHOT_BUDGET_MS = 20_000, SNAPSHOT_PRICING_MS = 10_000, STEP_MS = 6_000
  * How much of the time left a wallet's balances may take (14 s of 20 s: discovery follows them), and the last step before the end. Each reader stops a little
  * before the snapshot does, by its own budget, because only the reader can return the networks that did answer.
  */
-const CLAIMS_MS = 3_000, BALANCES_SHARE = 0.7, LAST_SHARE = 0.95;
+const CLAIMS_MS = 3_000, HOLDS_MS = 3_000, BALANCES_SHARE = 0.7, LAST_SHARE = 0.95;
 /** How long a snapshot or a channel's balance read waits for one of the process's two read slots before it says it is busy. */
 const SLOT_WAIT_MS = 4_000;
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
@@ -206,6 +207,26 @@ async function readPositions(wallets: readonly SnapshotWallet[], seams: Portfoli
     }
   });
   return new Map(owners.map(({ index }, turn) => [index, scans[turn]!]));
+}
+
+type HeldWallet = WalletHolds & { readonly wallet: number };
+/** What FloFi's records hold of each wallet its caller proved, two at a time, from the database alone. A wallet nobody proved is never asked about: this would say what its owner is doing. */
+const heldOf = (wallets: readonly SnapshotWallet[], read: HoldReader, now: () => Date): Promise<readonly HeldWallet[]> =>
+  mapLimit(wallets.flatMap(({ namespace, address, verified }, wallet) => verified && namespace !== 'bip122' ? [{ wallet, owner: { namespace, address } }] : []), 2, async ({ wallet, owner }): Promise<HeldWallet> =>
+    ({ wallet, ...await withBudget(() => read(owner, now()), HOLDS_MS, 'HOLDS_TIMEOUT').catch((): WalletHolds => ({ code: 'HOLDS_UNAVAILABLE', held: [], landed: [] })) }));
+/** A node can answer from the block before the newest one. */
+const SETTLE_MS = 1_000;
+/** Beside the balances they were read with. Money that left after a balance was read (it is kept for 30 seconds) is still in that figure, so it is held as maybe gone; money that left before is not, and a bridge's is on its way. */
+export function besideBalances(wallets: readonly HeldWallet[], networks: readonly SnapshotNetworkCoverage[]): readonly SnapshotHolds[] {
+  return wallets.map(({ wallet, code, held, landed }) => {
+    const all = new Map(held.map(item => [item.asset, item])), inTransit: SnapshotTransit[] = [];
+    for (const { asset, network, units, at, to } of landed) {
+      const observedAt = networks.find(item => item.wallet === wallet && item.network === network)?.observedAt, before = all.get(asset);
+      if (observedAt && Date.parse(observedAt) < Date.parse(at) + SETTLE_MS) all.set(asset, { asset, units: (BigInt(before?.units ?? 0) + BigInt(units)).toString(), sent: (BigInt(before?.sent ?? 0) + BigInt(units)).toString(), operations: (before?.operations ?? 0) + 1 });
+      else if (to !== undefined) inTransit.push({ asset, units, from: network, to });
+    }
+    return { wallet, code, held: [...all.values()], inTransit };
+  });
 }
 
 // ── Rows ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -484,8 +505,9 @@ async function servedNetworks(networks: readonly string[], env: Env, seams: Port
  * (positions are dropped where the operation is reconciled, `forgetWalletPositions`). `admit` absent: this call is not metered here. `parts`: POSITIONS reads what the
  * protocols say of the wallets and nothing else (above). PORTFOLIO_BUSY then means that the process had no room to scan any of them, so nothing was asked.
  */
-export async function readPortfolioSnapshot({ wallets: input, env = process.env, seams = {}, admit, settled = false, parts = 'ALL', claims = false }: { readonly wallets: readonly SnapshotWallet[]; readonly env?: Env;
-  readonly seams?: PortfolioSnapshotSeams; readonly admit?: MarketAdmission; readonly settled?: boolean; readonly parts?: 'ALL' | 'POSITIONS'; /** Also what can be claimed on Aave, which only a surface that shows it asks for. */ readonly claims?: boolean }): Promise<PortfolioSnapshotResult> {
+export async function readPortfolioSnapshot({ wallets: input, env = process.env, seams = {}, admit, settled = false, parts = 'ALL', claims = false, holds }: { readonly wallets: readonly SnapshotWallet[]; readonly env?: Env;
+  readonly seams?: PortfolioSnapshotSeams; readonly admit?: MarketAdmission; readonly settled?: boolean; readonly parts?: 'ALL' | 'POSITIONS'; /** Also what can be claimed on Aave, which only a surface that shows it asks for. */ readonly claims?: boolean;
+  /** BUILD-FLOFI-UFA-002: also what FloFi's own records hold of the proven wallets (`wallet-holds.ts`). Absent: nobody asked, and no part of a balance can be called free. */ readonly holds?: HoldReader }): Promise<PortfolioSnapshotResult> {
   let wallets: readonly SnapshotWallet[];
   try { wallets = snapshotWallets(input); } catch (error) { return { ok: false, code: codeOf(error, 'PORTFOLIO_INPUT_INVALID') }; }
   const alone = parts === 'POSITIONS', waitMs = seams.slotWaitMs ?? SLOT_WAIT_MS;
@@ -499,6 +521,8 @@ export async function readPortfolioSnapshot({ wallets: input, env = process.env,
   const until = alone ? Date.now() + waitMs : null, now = seams.now ?? (() => new Date()), started = until ?? Date.now();
   const remaining = () => started + (seams.budgetMs ?? SNAPSHOT_BUDGET_MS) - Date.now();
   const step = () => Math.min(STEP_MS, remaining() + SNAPSHOT_PRICING_MS);
+  // Beside the balances, from the database alone.
+  const holding = holds && !alone ? heldOf(wallets, holds, now) : null;
   let reads: readonly WalletRead[];
   try {
     // The slot is the balances': it goes back when they are read. The scans have their own two, and a slow protocol must not keep others from their balances.
@@ -551,9 +575,9 @@ export async function readPortfolioSnapshot({ wallets: input, env = process.env,
   });
   const bitcoin = alone ? [] : reads.flatMap((read, wallet) => read.bitcoin ? [{ wallet, confirmedSats: read.bitcoin.sats, pendingSats: read.bitcoin.pending, spendableSats: null, reservedSats: null, protectedSats: null,
     observedAt: read.bitcoin.observedAt, code: 'BITCOIN_SPENDABLE_NOT_READ' }] : []);
-  const claimed = await claiming?.catch(() => null);
+  const claimed = await claiming?.catch(() => null), held = besideBalances(await holding ?? [], networks);
   if (claimed) { drafts.push(...claimed.drafts); rewards.push(...claimed.read); }
   const rows = withPoolValues(drafts, await price(drafts, env, seams, alone ? NO_MARKET : admit, now, step));
-  return { ok: true, snapshot: buildPortfolioSnapshot({ observedAt: now().toISOString(), wallets, rows, networks, protocols, risk, liquidated, rewards, bitcoin, ...parts === 'POSITIONS' ? { parts } : {},
+  return { ok: true, snapshot: buildPortfolioSnapshot({ observedAt: now().toISOString(), wallets, rows, networks, protocols, risk, liquidated, rewards, bitcoin, holds: held, ...parts === 'POSITIONS' ? { parts } : {},
     mocked: drafts.some(draft => draft.mocked) || rows.some(row => row.price?.source === 'FIXTURE') || reads.some(read => read.balances?.mocked) }) };
 }

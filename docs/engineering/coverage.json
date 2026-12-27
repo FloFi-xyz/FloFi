@@ -4787,6 +4787,14 @@
     "reference-compiler.kamino-farms": {
       "path": "packages/reference-compiler/test/kamino-farms.test.ts",
       "stage": "unit"
+    },
+    "app.domain.spendable-balance": {
+      "path": "apps/reference-dapp/src/domain/spendable-balance.test.ts",
+      "stage": "unit"
+    },
+    "app.server.wallet-holds.pg": {
+      "path": "apps/reference-dapp/src/server/wallet-holds.pg.test.ts",
+      "stage": "postgres"
     }
   },
   "requiredUnitSuites": [
@@ -5273,7 +5281,8 @@
     "app.components.automatic-setup",
     "app.server.raydium-owed",
     "reference-compiler.kamino-farms",
-    "app.delegation.automation-wallet-solana-acceptance"
+    "app.delegation.automation-wallet-solana-acceptance",
+    "app.domain.spendable-balance"
   ],
   "modules": [
     {
@@ -14588,7 +14597,8 @@
         "flofi-liquidity",
         "flofi-mcp",
         "flofi-security",
-        "flofi-wallet-execution"
+        "flofi-wallet-execution",
+        "flofi-workflow"
       ],
       "sharedFinancialCore": false,
       "sources": [
@@ -14606,7 +14616,9 @@
         "apps/reference-dapp/src/state/portfolio-snapshot.ts",
         "apps/reference-dapp/src/domain/native-reserve.ts",
         "apps/reference-dapp/src/domain/pegged-assets.ts",
-        "apps/reference-dapp/src/domain/bitcoin-holdings.ts"
+        "apps/reference-dapp/src/domain/bitcoin-holdings.ts",
+        "apps/reference-dapp/src/domain/spendable-balance.ts",
+        "apps/reference-dapp/src/server/wallet-holds.ts"
       ],
       "suites": [
         "app.e2e.quiet-loading",
@@ -14629,12 +14641,16 @@
         "app.e2e.portfolio-ux004",
         "app.e2e.copilot-conversation",
         "app.domain.native-reserve",
-        "app.domain.pegged-assets"
+        "app.domain.pegged-assets",
+        "app.domain.spendable-balance",
+        "app.server.wallet-holds.pg",
+        "app.automations.commitments.pg"
       ],
       "gaps": [
         "BUILD-FLOFI-DEFI-INTELLIGENCE-001 (A): one portfolio snapshot for the chat, Telegram, MCP, the Portfolio page and conditions. Unit suites use scripted chains, prices and index answers and closed replay in the browser; no live RPC, Alchemy index or price read is verified from this build.",
         "Token discovery outside the catalog needs GRYLOO_ALCHEMY_API_KEY on EVM networks and is bounded per read; a wallet with hundreds of unknown tokens can stay partial, and is then labelled partial.",
-        "Private balances are never part of the snapshot. What a real model does with the content-free report tool is measured only by the live agent evaluation, which needs provider keys."
+        "Private balances are never part of the snapshot. What a real model does with the content-free report tool is measured only by the live agent evaluation, which needs provider keys.",
+        "Available balances are an estimate before the network fee and the simulation. Drafts that live only in a browser, and a bridge that starts from Bitcoin while it is on its way, are not seen by the holds reader."
       ]
     },
     {
@@ -14937,6 +14953,7 @@
     "app.automations.plan.pg",
     "app.server.position-openings.pg",
     "app.delegation.automation-wallet.pg",
-    "app.delegation.automation-wallet-solana.pg"
+    "app.delegation.automation-wallet-solana.pg",
+    "app.server.wallet-holds.pg"
   ]
 }

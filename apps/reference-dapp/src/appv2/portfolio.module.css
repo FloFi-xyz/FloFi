@@ -33,3 +33,5 @@
   .allocation { grid-template-columns: minmax(0, 1fr); }
   .row { padding: 12px 16px; }
 }
+/* A label and its figure stay on one line. */
+.whole { white-space: nowrap; }
