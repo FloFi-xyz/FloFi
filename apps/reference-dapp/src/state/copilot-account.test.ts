@@ -125,6 +125,12 @@ describe('one ask, answered', () => {
     const remove: AccountAsk = { area: 'RECIPIENTS', op: 'REMOVE', ref: { which: 'LAST' } }; await say({ area: 'RECIPIENTS', op: 'LIST', ref: { name: 'Ana' } }); expect(await say(remove)).toMatchObject({ card: { kind: 'CONFIRM', write: { label: 'Ana' } } });
     conversation = 'two'; expect(await say(remove)).toMatchObject({ text: 'Which saved contact?', card: { kind: 'PICK' } });
   });
+  it('keeps failure to read Bitcoin distinct from an empty account', async () => {
+    f.bitcoin.mockRejectedValueOnce(new Error('unavailable'));
+    const result = await say({ area: 'WALLETS', op: 'RECEIVE', ecosystem: 'BITCOIN' });
+    expect(result.card).toBeNull();
+    expect(f.bitcoin).toHaveBeenCalledOnce();
+  });
   it('says that a Bitcoin address is their own, and reads that wallet for no other address', async () => {
     const own = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4'; expect((await say({ area: 'RECIPIENTS', op: 'SAVE', label: 'Cofre', address: NEW }, [`Cofre ${NEW}`])).text).not.toContain('own wallet'); expect(f.bitcoin).not.toHaveBeenCalled();
     expect((await say({ area: 'RECIPIENTS', op: 'SAVE', label: 'Meu BTC', address: own }, [`guarda ${own} como Meu BTC`])).text).toBe(`Saved “Meu BTC”: ${own} (Bitcoin). It is your own wallet “Bitcoin”.`);

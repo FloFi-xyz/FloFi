@@ -9,6 +9,7 @@
  * BUILD-BITCOIN-WALLET-005 (P07): every Bitcoin wallet of the account is read, and beside each confirmed balance what of it can be spent now, by the same
  * verified read a transfer starts from. That read is slower and metered: it runs beside the snapshot, is kept five minutes and holds the snapshot back two seconds and a half at most.
  */
+import { distinctWallets, walletContext } from '../domain/wallet-context';
 import { headers } from 'next/headers';
 import type { SnapshotWallet, WebPortfolioRequest, WebPortfolioResult } from '../domain/portfolio-snapshot';
 import { withSpendable, type BitcoinHoldings } from '../domain/bitcoin-holdings';
@@ -67,22 +68,34 @@ export async function webPortfolioSnapshot(request: WebPortfolioRequest, seams: 
   // BUILD-FLOFI-PERFORMANCE-CORE-001: a page nobody opened yet never takes prices from the people who are looking at one. The Demo plan's minute is one bucket of
   // about two dozen requests for the whole deployment, so there it is read when the person reaches for the page.
   if (request.idle && process.env.COINGECKO_API_PLAN !== 'pro') return { ok: false, code: 'PORTFOLIO_IDLE_NOT_SERVED' };
-  // A session store that does not answer proves nothing: its wallets are not added and a connected one is not verified.
-  const asked = request.bitcoin === null ? [] : [request.bitcoin, ...request.moreBitcoin ?? []];
-  const [proven, account, owned] = await Promise.all([(seams.proven ?? currentWalletPrincipals)().catch(() => []), (seams.account ?? (() => accountWalletPrincipals()))().catch(() => []),
-    Promise.all(asked.map(address => (seams.bitcoin ?? provenBitcoinWallet)(request.accessToken ?? null, address).catch(() => null)))]);
+  // Read only within this request's proven account. Keep public, connected reads possible
+  // on a store outage, but never present an incomplete inventory as an empty portfolio.
+  const asked = request.bitcoin === null ? [] : distinctWallets([request.bitcoin, ...request.moreBitcoin ?? []]
+    .map(address => ({ namespace: 'bip122' as const, address }))).map(wallet => wallet.address);
+  let unavailable = false;
+  const failed = () => { unavailable = true; return []; };
+  const [proven, account, owned] = await Promise.all([(seams.proven ?? currentWalletPrincipals)().catch(failed), (seams.account ?? (() => accountWalletPrincipals(process.env, { unread: 'throw' })))().catch(failed),
+    Promise.all(asked.map(address => (seams.bitcoin ?? provenBitcoinWallet)(request.accessToken ?? null, address).catch((error: unknown) => {
+      if (!(error instanceof Error && error.message === 'BITCOIN_WALLET_PROOF_REQUIRED')) unavailable = true;
+      return null;
+    })))]);
   const bitcoin = owned.filter(wallet => wallet !== null);
-  const key = (namespace: string, address: string) => `${namespace}:${namespace === 'eip155' ? address.toLowerCase() : address}`;
-  const held = new Map([...proven, ...account].map(wallet => [key(wallet.namespace, wallet.address), wallet])), wallets = new Map<string, SnapshotWallet>();
-  for (const [namespace, address] of [['eip155', request.evm], ['solana', request.solana]] as const) if (address !== null)
-    wallets.set(key(namespace, address), { namespace, address, verified: held.has(key(namespace, address)), origin: 'CONNECTED' });
-  for (const { address } of bitcoin) wallets.set(key('bip122', address), { namespace: 'bip122', address, verified: true, origin: 'CONNECTED' });
-  for (const [id, wallet] of held) if (!wallets.has(id)) wallets.set(id, { ...wallet, verified: true, origin: 'ACCOUNT' });
-  const chosen = [...wallets.values()].slice(0, SNAPSHOT_MAX_WALLETS);
-  if (chosen.length && !held.size && !bitcoin.length && !await (seams.allowed ?? snapshotAllowed)()) return { ok: false, code: 'PORTFOLIO_BUSY' };
+  const context = walletContext([
+    ...request.evm === null ? [] : [{ namespace: 'eip155' as const, address: request.evm, origin: 'CONNECTED' as const, readable: true }],
+    ...request.solana === null ? [] : [{ namespace: 'solana' as const, address: request.solana, origin: 'CONNECTED' as const, readable: true }],
+    ...bitcoin.map(wallet => ({ namespace: 'bip122' as const, address: wallet.address, origin: 'CONNECTED' as const, provider: wallet.wallet ?? 'bitcoin', verified: true, readable: true })),
+    ...proven.map(wallet => ({ ...wallet, origin: 'PROOF' as const, verified: true, readable: true })),
+    ...account.map(wallet => ({ ...wallet, origin: 'ACCOUNT' as const, verified: true, readable: true })),
+  ], unavailable ? 'UNAVAILABLE' : 'READY');
+  const wallets = context.wallets.filter(wallet => wallet.readable).map(({ namespace, address, verified, connected }): SnapshotWallet =>
+    ({ namespace, address, verified, origin: connected ? 'CONNECTED' : 'ACCOUNT' }));
+  if (!wallets.length && (unavailable || asked.length)) return { ok: false, code: 'PORTFOLIO_UNAVAILABLE' };
+  const chosen = wallets.slice(0, SNAPSHOT_MAX_WALLETS);
+  if (chosen.length && !chosen.some(wallet => wallet.verified) && !await (seams.allowed ?? snapshotAllowed)()) return { ok: false, code: 'PORTFOLIO_BUSY' };
   // Not for a page nobody opened.
   const usable = request.idle ? [] : bitcoin.map(wallet => ({ address: wallet.address, value: (seams.spendable ?? readSpendable)(wallet, request.settled === true).catch((): Spendable => ({ code: 'BITCOIN_SPENDABLE_NOT_READ' })) }));
   const read = await (seams.read ?? readPortfolioSnapshot)({ wallets: chosen, claims: true, admit: seams.admit ?? webMarketAdmission, ...request.settled ? { settled: true } : {} });
+  if (context.state === 'UNAVAILABLE') return { ok: false, code: 'PORTFOLIO_UNAVAILABLE' };
   if (!read.ok) return read;
   // An answer that comes later is kept for the next read.
   const patience = usable.length ? new Promise<Spendable>(resolve => { setTimeout(() => resolve({ code: 'BITCOIN_SPENDABLE_NOT_READ' }), SPENDABLE_WAIT_MS).unref?.(); }) : null;
@@ -90,6 +103,6 @@ export async function webPortfolioSnapshot(request: WebPortfolioRequest, seams: 
     const own = usable.find(({ address }) => address === read.snapshot.wallets[item.wallet]?.address);
     return own ? withSpendable(item, await Promise.race([own.value, patience!])) : item;
   }));
-  return { ok: true, snapshot: holdings.length ? { ...read.snapshot, bitcoin: holdings } : read.snapshot, omittedWallets: wallets.size - chosen.length,
+  return { ok: true, snapshot: holdings.length ? { ...read.snapshot, bitcoin: holdings } : read.snapshot, omittedWallets: wallets.length - chosen.length,
     bitcoin: !asked.length ? 'NONE' : bitcoin.length < asked.length ? 'NOT_PROVEN' : 'READ' };
 }

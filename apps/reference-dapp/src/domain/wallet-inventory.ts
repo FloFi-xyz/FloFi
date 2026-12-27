@@ -10,12 +10,14 @@
  * wallet joins the entry of the same canonical account identity (ecosystem + address), preferring the connected one, so the same wallet is
  * never listed twice. Matching is by identity only, never by label. Display only: nothing here connects, signs or authorizes.
  */
-import { isLegacyWallet, isPrivyWallet, type AccountWallet } from '../accounts/account-model';
-import { canonicalUniversalAddress, isUniversalQuoteSubject, UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
+import { UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
+import { isLegacyWallet, isPrivyWallet, type AccountWallet, type AccountView } from '../accounts/account-model';
+import { operationWalletAddress, walletContext, walletKey, type WalletEvidence } from './wallet-context.ts';
+export { operationWalletAddress } from './wallet-context.ts';
 import type { SavedWallet } from './credentials';
 import type { WalletEcosystem } from '../wallet/wallet-registry';
 
-export type ActiveWallet = { readonly ecosystem: WalletEcosystem; readonly address: string; readonly providerKey: string; readonly providerName: string; readonly network: string | null };
+export type ActiveWallet = { readonly ecosystem: WalletEcosystem; readonly address: string; readonly providerKey: string; readonly providerName: string; readonly network: string | null; readonly canSign?: boolean };
 export type WalletDesignation = 'privy' | 'legacy' | 'external';
 export type WalletInventoryEntry = {
   readonly key: string; readonly ecosystem: WalletEcosystem; readonly address: string;
@@ -35,18 +37,11 @@ export function operationWalletEcosystem(chain: string | null | undefined): Wall
   return null;
 }
 
-/** Check address compatibility only. Connection, account ownership and signing authority come from the caller's session. */
-export function operationWalletAddress(ecosystem: WalletEcosystem, address: unknown): string | null {
-  try {
-    const canonical = canonicalUniversalAddress(UNIVERSAL_NETWORKS[ecosystem === 'evm' ? 'base' : 'solana'], address);
-    return isUniversalQuoteSubject(canonical) ? null : canonical;
-  } catch { return null; }
-}
-
 /** Select only among the candidates admitted by the connection or account boundary. */
 export function resolveOperationWallet(ecosystem: WalletEcosystem, candidates: readonly string[], override?: string | null):
   { readonly kind: 'RESOLVED'; readonly address: string } | { readonly kind: 'MISSING' | 'AMBIGUOUS' | 'UNSUPPORTED' | 'UNAUTHORIZED' } {
-  const addresses = [...new Set(candidates.flatMap(candidate => operationWalletAddress(ecosystem, candidate) ?? []))];
+  const { wallets } = walletContext(candidates.map(address => ({ namespace: ecosystem === 'evm' ? 'eip155' : 'solana', address, origin: 'ACCOUNT', readable: true })));
+  const addresses = wallets.flatMap(wallet => wallet.canonical ?? []);
   if (override != null) {
     const address = operationWalletAddress(ecosystem, override);
     if (!address) return { kind: 'UNSUPPORTED' };
@@ -55,7 +50,8 @@ export function resolveOperationWallet(ecosystem: WalletEcosystem, candidates: r
   if (addresses.length === 1) return { kind: 'RESOLVED', address: addresses[0]! };
   return { kind: addresses.length ? 'AMBIGUOUS' : candidates.length ? 'UNSUPPORTED' : 'MISSING' };
 }
-const identity = (ecosystem: WalletEcosystem, address: string) => `${ecosystem}:${canonicalWalletAddress(ecosystem, address)}`;
+export const walletIdentity = (ecosystem: WalletEcosystem, address: string) =>
+  walletKey({ namespace: ecosystem === 'evm' ? 'eip155' : 'solana', address });
 const sameProvider = (saved: SavedWallet, active: ActiveWallet) => saved.ecosystem === active.ecosystem && saved.providerKey === active.providerKey &&
   canonicalWalletAddress(saved.ecosystem, saved.address) === canonicalWalletAddress(active.ecosystem, active.address);
 
@@ -80,7 +76,7 @@ export function walletInventory(input: { readonly account: readonly AccountWalle
   // place (account order, first), so connecting or disconnecting it never remounts or moves its card.
   const accountEntries: Draft[] = [];
   for (const wallet of input.account) {
-    const matches = drafts.filter(draft => draft.account === null && identity(draft.ecosystem, draft.address) === identity(wallet.ecosystem, wallet.address));
+    const matches = drafts.filter(draft => draft.account === null && walletIdentity(draft.ecosystem, draft.address) === walletIdentity(wallet.ecosystem, wallet.address));
     const target = matches.find(draft => draft.active) ?? matches[0];
     if (target) { drafts.splice(drafts.indexOf(target), 1); accountEntries.push({ ...target, key: `account:${wallet.id}`, account: wallet, label: wallet.label }); continue; }
     accountEntries.push({ key: `account:${wallet.id}`, ecosystem: wallet.ecosystem, address: wallet.address, label: wallet.label, providerName: wallet.providerName,
@@ -95,4 +91,31 @@ export function walletInventory(input: { readonly account: readonly AccountWalle
 export function walletStatus(entry: Pick<WalletInventoryEntry, 'active' | 'saved' | 'account'>): WalletStatus {
   if (entry.active) return entry.saved || entry.account ? 'Active' : 'Connected · not saved';
   return entry.saved && !entry.account ? 'Saved' : 'Not connected';
+}
+
+/** Project a single authenticated view and this page's inventory. The caller may
+ * include only the Bitcoin proofs and delegation links of this same account.
+ * Provider-specific rows stay available for management, one per identity for display. */
+export function accountWalletContext(account: Pick<AccountView, 'accountId' | 'wallets'> | null,
+  device: Omit<Parameters<typeof walletInventory>[0], 'account'>, extra: readonly WalletEvidence[] = []) {
+  const entries = walletInventory({ ...device, account: account?.wallets ?? [] });
+  const evidence: WalletEvidence[] = [];
+  const display = new Map<string, WalletInventoryEntry>();
+  for (const entry of entries) {
+    const { ecosystem, address, active, saved } = entry, namespace = ecosystem === 'evm' ? 'eip155' : 'solana';
+    if (entry.account) evidence.push({ namespace, address, origin: 'ACCOUNT', verified: true, provider: entry.account.provider, readable: true });
+    if (saved) evidence.push({ namespace, address, origin: 'SAVED', provider: saved.providerKey });
+    if (active) {
+      const chain = active.network === 'solana:mainnet' ? UNIVERSAL_NETWORKS.solana.chain : active.network;
+      evidence.push({ namespace, address, origin: 'CONNECTED', provider: active.providerKey, readable: true,
+        ...chain ? { session: { chain, canSign: active.canSign === true } } : {} });
+    }
+    const id = walletIdentity(ecosystem, address);
+    if (!display.has(id) || active) display.set(id, entry);
+  }
+  const context = walletContext([...evidence, ...extra.filter(item => account || item.origin === 'GRANT')]);
+  const reserved = new Set(context.wallets.filter(wallet => wallet.automation).map(wallet => wallet.id));
+  const primary = context.wallets.flatMap(wallet => !wallet.automation && display.has(wallet.id) ? [display.get(wallet.id)!] : []);
+  const ordinary = entries.filter(entry => !reserved.has(walletIdentity(entry.ecosystem, entry.address)));
+  return { ...context, accountId: account?.accountId ?? null, entries: ordinary, primary };
 }

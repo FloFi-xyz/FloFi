@@ -113,6 +113,14 @@ describe('saving a contact', () => {
     expect(maskSavedRecipients(`salva ${EVM} como Ana`, [ana, bob], new Map([[ana.id, '[#1]']]))).toBe('salva [#1] como [#1]');
     expect(run('manage_recipients', { op: 'SAVE', label: '[#1]', address: '[#1]' }, { words: [`salva ${EVM} como Ana`], masks: [ana, bob] })).toMatchObject({ kind: 'SHOW', card: { only: [ana.id] } });
   });
+  it('does not present a saved reference alone as a receiving wallet or proof of ownership', () => {
+    const wallets = { list: [wallet({ connected: false, shown: false, accountId: null, savedId: 'device' })] };
+    const answer = run('manage_recipients', { op: 'SAVE', label: 'Cofre', address: OWN_EVM }, { words: [`salva ${OWN_EVM} como Cofre`], wallets });
+    expect(write(answer)).toMatchObject({ own: null });
+    expect(run('manage_wallets', { op: 'RECEIVE', place: 1 }, { wallets, words: ['first'] }).kind).not.toBe('SHOW');
+    expect(run('manage_wallets', { op: 'RECEIVE' }, { wallets }, 'account:evm').kind).not.toBe('SHOW');
+    expect(run('manage_wallets', { op: 'RECEIVE', ecosystem: 'EVM' }, { wallets })).toMatchObject({ card: { write: { op: 'WALLET_CONNECT' } } });
+  });
   it('says so when the address is a wallet of their own', () => {
     const answer = run('manage_recipients', { op: 'SAVE', label: 'Cofre', address: OWN_EVM }, { words: [`salva ${OWN_EVM} como Cofre`] });
     expect(write(answer)).toMatchObject({ own: 'Main' }); expect(accountDone(write(answer)!, 'EN')).toBe(`Saved “Cofre”: ${OWN_EVM} (EVM). It is your own wallet “Main”.`);

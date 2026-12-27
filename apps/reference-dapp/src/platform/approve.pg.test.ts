@@ -101,6 +101,7 @@ describe('BUILD-DEVELOPER-001 /approve for any requester kind', () => {
 
   it('keeps the wallet proof mandatory: the workflow\'s namespace, proven server-side', async () => {
     const { surface, request } = setup(), evmProposal = await request(), solanaProposal = await request(DEVNET_SWAP);
+    expect(await refusal(claimApproval(surface, evmProposal.secret, [evm(1), evm(2)], false))).toBe('EVM_WALLET_PROOF_REQUIRED');
     expect(await refusal(claimApproval(surface, evmProposal.secret, [], false))).toBe('EVM_WALLET_PROOF_REQUIRED');
     expect(await refusal(claimApproval(surface, evmProposal.secret, [SOLANA], false))).toBe('EVM_WALLET_PROOF_REQUIRED');
     expect(await refusal(claimApproval(surface, solanaProposal.secret, [evm(1)], false))).toBe('SOLANA_WALLET_PROOF_REQUIRED');

@@ -301,7 +301,9 @@ export function accountAbout(decided: AccountResolution): string | undefined {
 
 // ── Contacts ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const namedRecipient = (recipient: SavedRecipient): Named => ({ id: recipient.id, names: [recipient.label], address: recipient.address, label: recipient.label, detail: `${text.ecosystem[recipient.ecosystem]} · ${recipient.address}` });
-const ownAt = (address: string, facts: AccountFacts): string | null => facts.wallets.list.find(wallet => wallet.address === address || wallet.ecosystem === 'EVM' && wallet.address.toLowerCase() === address)?.label ?? null;
+const ownAt = ({ address, ecosystem }: Pick<OwnWallet, 'address' | 'ecosystem'>, facts: AccountFacts): string | null =>
+  facts.wallets.list.find(wallet => wallet.ecosystem === ecosystem && (wallet.accountId || wallet.connected) &&
+    (wallet.address === address || ecosystem === 'EVM' && wallet.address.toLowerCase() === address))?.label ?? null;
 /** The address of a contact to save, or why it is none. */
 function addressToSave(given: string | undefined, named: SavedRecipientEcosystem | undefined, facts: AccountFacts, language: Language): { readonly address: string; readonly ecosystem: SavedRecipientEcosystem } | AccountResolution {
   if (!given) return ask(text.askAddress(language));
@@ -369,7 +371,7 @@ function recipients(asked: Extract<AccountAsk, { readonly area: 'RECIPIENTS' }>,
     }
     const name = contactName(asked.label, null, facts, language);
     if (settled(name)) return name;
-    const write: AccountWrite = { op: 'RECIPIENT_SAVE', label: name.label, ...place, own: ownAt(place.address, facts) };
+    const write: AccountWrite = { op: 'RECIPIENT_SAVE', label: name.label, ...place, own: ownAt(place, facts) };
     return wrote(name.label, facts) && !passedOn(name.label, null, facts) && !savedCrossed(name.label, place.address, facts) ? { kind: 'DO', write } : confirm(write, language);
   }
   const named = list.map(namedRecipient);
@@ -392,7 +394,7 @@ function recipients(asked: Extract<AccountAsk, { readonly area: 'RECIPIENTS' }>,
   if (settled(place)) return about(place, target.id);
   const held = list.find(recipient => recipient.ecosystem === place.ecosystem && recipient.address === place.address);
   if (held) return saved(held, language);
-  return confirm({ op: 'RECIPIENT_CHANGE_ADDRESS', id: target.id, label: target.label, from: target.address, ...place, own: ownAt(place.address, facts) }, language);
+  return confirm({ op: 'RECIPIENT_CHANGE_ADDRESS', id: target.id, label: target.label, from: target.address, ...place, own: ownAt(place, facts) }, language);
 }
 
 // ── Wallets ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -401,7 +403,10 @@ const connectWallet = (ecosystem: SavedRecipientEcosystem | undefined, language:
   : confirm({ op: 'WALLET_CONNECT', key: null, label: null, address: null, ecosystem: ecosystem ?? null }, language);
 const connectThis = (wallet: OwnWallet, language: Language): AccountResolution => confirm({ op: 'WALLET_CONNECT', key: wallet.key, label: wallet.label, address: wallet.address, ecosystem: wallet.ecosystem === 'SOLANA' ? 'SOLANA' : 'EVM' }, language);
 function wallets(asked: Extract<AccountAsk, { readonly area: 'WALLETS' }>, facts: AccountFacts, language: Language, picked: string | undefined): AccountResolution {
-  const { op, ref, ecosystem } = asked, all = facts.wallets.list, list = ecosystem ? all.filter(wallet => wallet.ecosystem === ecosystem) : all, current = all.find(wallet => wallet.shown)?.key;
+  const { op, ref, ecosystem } = asked, all = facts.wallets.list, current = all.find(wallet => wallet.shown)?.key;
+  const matching = ecosystem ? all.filter(wallet => wallet.ecosystem === ecosystem) : all;
+  // Device-only references can be managed, but are never presented as the person's receiving addresses.
+  const list = op === 'RECEIVE' ? matching.filter(wallet => wallet.connected || wallet.accountId) : matching;
   if (op === 'CREATE' || op === 'IMPORT') return facts.wallets.managed ? show(text.walletPage(op, language), { kind: 'PAGE', page: op === 'CREATE' ? 'CREATE_WALLET' : 'IMPORT_WALLET' }) : refuse(text.walletPageOff(language));
   if ((op === 'LIST' || op === 'RECEIVE') && !ref && !picked) {
     if (!list.length) return op === 'RECEIVE' && !facts.wallets.unread ? connectWallet(ecosystem, language) : { kind: 'REFUSED', text: text.empty('WALLETS', ecosystem ?? null, language, facts.wallets.unread), card: null, recall: ACCOUNT_RECALL.NOTHING };
@@ -431,6 +436,7 @@ function wallets(asked: Extract<AccountAsk, { readonly area: 'WALLETS' }>, facts
     }
     target = all.find(wallet => wallet.key === found.one)!;
   }
+  if (op === 'RECEIVE' && !list.includes(target)) return which(gone(named), named, asked, 'WALLETS', language);
   const only: AccountCard = { kind: 'LIST', area: 'WALLETS', only: [target.key] };
   switch (op) {
     case 'LIST': return show(text.here('WALLETS', language), only);

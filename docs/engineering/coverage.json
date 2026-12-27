@@ -2242,6 +2242,14 @@
       "path": "packages/reference-linter/test/artifact-digest.test.ts",
       "stage": "unit"
     },
+    "app.platform.approve.pg": {
+      "path": "apps/reference-dapp/src/platform/approve.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.mcp.oauth.gateway-oauth.pg": {
+      "path": "apps/reference-dapp/src/mcp/oauth/gateway-oauth.pg.test.ts",
+      "stage": "postgres"
+    },
     "app.platform.state-host.pg": {
       "path": "apps/reference-dapp/src/platform/state-host.pg.test.ts",
       "stage": "postgres"
@@ -8938,6 +8946,8 @@
       "id": "domain--security",
       "primary": "flofi-security",
       "dependencies": [
+        "flofi-automations",
+        "flofi-channels",
         "flofi-chat",
         "flofi-data-privacy",
         "flofi-developers",
@@ -8948,6 +8958,7 @@
       "sharedFinancialCore": false,
       "sources": [
         "apps/reference-dapp/src/domain/credentials.ts",
+        "apps/reference-dapp/src/domain/wallet-context.ts",
         "apps/reference-dapp/src/domain/wallet-inventory.ts",
         "apps/reference-dapp/src/domain/bip39-english.ts"
       ],
@@ -9791,6 +9802,7 @@
         "apps/reference-dapp/src/mcp/guardians.ts"
       ],
       "suites": [
+        "app.mcp.oauth.gateway-oauth.pg",
         "app.mcp.tool-schemas",
         "app.mcp.automation-status",
         "app.mcp.deadline",
@@ -9998,6 +10010,7 @@
         "apps/reference-dapp/src/server/route-span.ts"
       ],
       "suites": [
+        "app.platform.approve.pg",
         "action-registry.engineering-regression",
         "app.platform.engineering-continuity",
         "app.platform.explain",

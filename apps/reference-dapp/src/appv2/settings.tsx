@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
+import { reservedWallets } from '../domain/wallet-context';
+import { solanaSessionCanSign } from '../wallet/solana-wallet';
+import { useFloFiPrivy } from '../accounts/privy-context';
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocale } from '../i18n/locale';
@@ -10,7 +13,7 @@ import { ExportWalletDialog, isPrivyExportPending, useAccountDeletion } from '..
 import { accountMessage } from '../components/account/account-messages';
 import { accountState, type AccountState } from '../app/account-action';
 import { exportActions, IDENTITY_LABEL, type AccountWallet } from '../accounts/account-model';
-import { walletInventory } from '../domain/wallet-inventory';
+import { accountWalletContext, canonicalWalletAddress } from '../domain/wallet-inventory';
 import { useBuild009Wallet } from '../state/build009-wallet-store';
 import { useJupiter } from '../state/jupiter-store';
 import { useCredentials } from '../state/credentials-store';
@@ -63,7 +66,7 @@ export function SettingsDialog({ tab, setTab, close, settings, wallet, wallets, 
   const tabs = TABS, shown = tab;
   // The account as the server reports it (public data only), read when the dialog opens and again after a change made here.
   const [account, setAccount] = useState<AccountState | null>(null), [accountRead, setAccountRead] = useState(false);
-  const loadAccount = useCallback(() => { void accountState().then(setAccount, () => setAccount(null)).finally(() => setAccountRead(true)); }, []);
+  const loadAccount = useCallback(() => { setAccountRead(false); void accountState().then(setAccount, () => setAccount(null)).finally(() => setAccountRead(true)); }, []);
   useEffect(() => { loadAccount(); }, [loadAccount]);
   // A modal dialog of the platform: focus is held inside it, Escape closes it, and the page behind is inert.
   useEffect(() => {
@@ -101,7 +104,7 @@ export function SettingsDialog({ tab, setTab, close, settings, wallet, wallets, 
         <div id={panelId} role="tabpanel" aria-labelledby={`${panelId}-${shown}`} className={styles.panelBody} tabIndex={-1}>
           {shown === 'general' && <General settings={settings}/>}
           {shown === 'account' && <Account settings={settings} account={account} read={accountRead}/>}
-          {shown === 'wallets' && <Wallets wallet={wallet} wallets={wallets} account={account} leave={leave}/>}
+          {shown === 'wallets' && <Wallets wallet={wallet} wallets={wallets} account={account} read={accountRead} retry={loadAccount} leave={leave}/>}
           {/* The wallet's execution records: the existing list, with the existing page's own data and actions (see history.tsx). A record opens
               on its own page, so the dialog closes behind the link. */}
           {shown === 'history' && <div className="app-shell" style={{ display: 'contents' }} onClick={event => { if (event.target instanceof Element && event.target.closest('a[href*="/dashboard/runs/"]')) leave(); }}>
@@ -247,21 +250,21 @@ function DeleteAccountConfirm({ managed }: { managed: boolean }) {
   </>;
 }
 
-function Wallets({ wallet, wallets, account, leave }: { wallet: TopBarWalletView; wallets: ShellView['wallets']; account: AccountState | null; leave(): void }) {
+function Wallets({ wallet, wallets, account, read, retry, leave }: { read: boolean; retry(): void; wallet: TopBarWalletView; wallets: ShellView['wallets']; account: AccountState | null; leave(): void }) {
   const { t: tr } = useLocale();
-  const evm = useBuild009Wallet(), solana = useJupiter(), credentials = useCredentials();
+  const evm = useBuild009Wallet(), solana = useJupiter(), credentials = useCredentials(), privy = useFloFiPrivy();
   const [copied, setCopied] = useState<{ readonly key: string; readonly ok: boolean } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   // The same inventory the Credentials page lists: the account's wallets, this device's saved ones and the ones connected now.
-  const active: ConnectedWallet[] = [];
+  const active: (ConnectedWallet & { canSign?: boolean })[] = [];
   if (evm.account) active.push({ ecosystem: 'evm', address: evm.account, providerKey: evm.provider?.key ?? 'injected', providerName: evm.provider?.name ?? 'Browser wallet', network: evmNetworkRef(evm.chainId) });
-  if (solana.session) active.push({ ecosystem: 'solana', address: solana.session.account.address, providerKey: solana.session.wallet.name, providerName: solana.session.wallet.name, network: solana.session.chain });
+  if (solana.session) active.push({ ecosystem: 'solana', address: solana.session.account.address, providerKey: solana.session.wallet.name, providerName: solana.session.wallet.name, network: solana.session.chain, canSign: solanaSessionCanSign(solana.session) });
   const signedIn = Boolean(account?.availability.accounts && account.account);
-  const entries = walletInventory({ account: signedIn ? account!.account!.wallets : [], saved: credentials.wallets, active,
-    isFloFiProvider: item => isFloFiWalletChoice({ ecosystem: item.ecosystem, key: item.providerKey }) });
+  const { primary: entries } = accountWalletContext(signedIn ? account!.account : null, { saved: credentials.wallets, active,
+    isFloFiProvider: item => isFloFiWalletChoice({ ecosystem: item.ecosystem, key: item.providerKey }) }, reservedWallets(privy?.automation));
   const shown = wallet.active;
-  const primary = (ecosystem: string, address: string) => Boolean(shown && shown.ecosystem === ecosystem && shown.address.toLowerCase() === address.toLowerCase());
+  const primary = (ecosystem: string, address: string) => Boolean(shown && shown.ecosystem === ecosystem && canonicalWalletAddress(shown.ecosystem, shown.address) === canonicalWalletAddress(shown.ecosystem, address));
   // Export and import are the existing ones, with their own eligibility: a wallet FloFi's provider keeps for the account can be exported (an
   // external wallet's key never leaves its own app), and a wallet is imported on the existing page built for typing a key.
   const exportable: readonly AccountWallet[] = signedIn ? account!.account!.wallets.filter(item => exportActions(item).length > 0) : [];
@@ -277,9 +280,12 @@ function Wallets({ wallet, wallets, account, leave }: { wallet: TopBarWalletView
     try { await navigator.clipboard.writeText(address); setCopied({ key, ok: true }); timer.current = setTimeout(() => setCopied(null), 2000); }
     catch { setCopied({ key, ok: false }); }
   }
+  const unavailable = !account || account.accountUnavailable || account.accountChanged;
   const connected = Boolean(wallets.evm || wallets.solana);
   return <>
     <div className={styles.group}>
+      {!read ? <p className={styles.empty} role="status"><Waiting>{tr('Checking your FloFi session…')}</Waiting></p>
+        : unavailable && <Row label={tr(accountMessage('ACCOUNTS_UNAVAILABLE'))}><button type="button" className={styles.pill} onClick={retry}>{tr('Try again')}</button></Row>}
       {entries.length ? entries.map(entry => <div key={entry.key} className={styles.row}>
         <span className={styles.rowText}>
           <span className={styles.rowLabel}>{entry.ecosystem === 'solana' ? 'Solana' : tr('Ethereum and EVM networks')}
@@ -289,7 +295,7 @@ function Wallets({ wallet, wallets, account, leave }: { wallet: TopBarWalletView
           <span className={styles.rowHint}>{entry.label}</span>
         </span>
         <button type="button" className={styles.pill} onClick={() => void copy(entry.key, entry.address)}>{tr(copied?.key === entry.key && copied.ok ? 'Copied' : 'Copy')}</button>
-      </div>) : <p className={styles.empty}>{wallet.state === 'restoring' || wallet.state === 'initializing' ? <Waiting>{tr(wallet.state === 'restoring' ? 'Restoring wallet…' : 'Setting up your wallet…')}</Waiting> : tr('No wallet connected.')}</p>}
+      </div>) : read && !unavailable && <p className={styles.empty}>{wallet.state === 'restoring' || wallet.state === 'initializing' ? <Waiting>{tr(wallet.state === 'restoring' ? 'Restoring wallet…' : 'Setting up your wallet…')}</Waiting> : tr('No wallet connected.')}</p>}
     </div>
     <span className={styles.srOnly} role="status" aria-live="polite">{copied ? tr(copied.ok ? 'Address copied.' : 'Copy unavailable.') : ''}</span>
     <div className={styles.actions}>

@@ -2,8 +2,10 @@
 import { describe, expect, it } from 'vitest';
 import type { AccountWallet } from '../accounts/account-model';
 import type { SavedWallet } from './credentials';
-import { UNIVERSAL_QUOTE_SUBJECTS } from '@defi-workflow-engine/workflow-contracts';
-import { resolveOperationWallet, walletInventory, walletStatus, type ActiveWallet } from './wallet-inventory';
+import type { DelegationOverviewView } from '../delegation/views';
+import { automationEvidence, resolveWallet, walletContext, type WalletEvidence } from './wallet-context';
+import { UNIVERSAL_NETWORKS, UNIVERSAL_QUOTE_SUBJECTS } from '@defi-workflow-engine/workflow-contracts';
+import { accountWalletContext, resolveOperationWallet, walletInventory, walletStatus, type ActiveWallet } from './wallet-inventory';
 
 // Synthetic addresses only.
 const EVM = '0x' + '4'.repeat(40), SOL = '7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV', MM = '0x' + '5'.repeat(40);
@@ -68,5 +70,60 @@ describe('BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001 one Wallets section (P1-03, T0
     const before = walletInventory({ account: wallets, saved: [], active: [] }).map(entry => entry.key);
     const after = walletInventory({ account: wallets, saved: [], active: [active('evm', EVM, 'xyz.flofi.wallet:' + EVM)] }).map(entry => entry.key);
     expect(after).toEqual(before);
+  });
+});
+
+describe('UFA-001 scoped account inventory', () => {
+  const base = UNIVERSAL_NETWORKS.base.chain, solana = UNIVERSAL_NETWORKS.solana.chain;
+  const btc = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4';
+  const sign = { chain: base, use: 'SIGN' as const, enabled: true };
+  const connection = (address: string, provider = 'browser'): WalletEvidence => ({ namespace: 'eip155', address, provider, origin: 'CONNECTED',
+    session: { chain: base, canSign: true } });
+
+  it('projects one account without sharing permissions across providers, ecosystems, sessions or grants', () => {
+    const view = { accountId: 'account-a', wallets: [account('evm', EVM, 'generated'), account('solana', SOL, 'external', 'Phantom')] };
+    const device = { saved: [saved('evm', EVM, 'rabby'), saved('evm', EVM, 'browser')], active: [active('evm', EVM, 'browser')] };
+    const context = accountWalletContext(view, device, [
+      { namespace: 'bip122', address: btc, provider: 'FLOFI_EMBEDDED', verified: true, readable: true, origin: 'ACCOUNT' },
+      { namespace: 'bip122', address: btc.toUpperCase(), origin: 'PROOF', verified: true },
+      { namespace: 'eip155', address: MM, origin: 'GRANT', grant: { grantId: 'g', authorizationId: 'a', chain: base, state: 'ACTIVE', available: true } },
+      connection(MM),
+    ]);
+    expect(context.accountId).toBe(view.accountId);
+    expect(context.primary).toHaveLength(2);
+    expect(context.wallets).toHaveLength(4);
+    expect(context.wallets[0]).toMatchObject({ verified: true, connected: true, signing: [] });
+    expect(context.wallets[1]).toMatchObject({ verified: true, connected: false, networks: [solana] });
+    expect(context.wallets[2]).toMatchObject({ verified: true, canonical: btc, readable: true, signing: [] });
+    expect(context.wallets[3]).toMatchObject({ automation: true, readable: false, receivable: false, signing: [], grants: [{ grantId: 'g' }] });
+    expect(resolveWallet(context, sign).kind).toBe('UNAUTHORIZED');
+    expect(resolveWallet(context, { ...sign, chain: solana }).kind).toBe('DISCONNECTED');
+    expect(resolveWallet(context, { ...sign, chain: solana, use: 'RECEIVE' })).toEqual({ kind: 'RESOLVED', address: SOL });
+    expect(resolveWallet(context, { ...sign, chain: UNIVERSAL_NETWORKS.bitcoin.chain, use: 'RECEIVE' }).kind).toBe('UNSUPPORTED');
+    expect(accountWalletContext(null, device, [connection(MM)]).wallets).toMatchObject([{ verified: false, signing: [] }]);
+  });
+
+  it('uses only current signer capabilities on the selected network and never substitutes another bound address', () => {
+    const readOnly: WalletEvidence = { namespace: 'eip155', address: MM, origin: 'ACCOUNT', verified: true, readable: true };
+    const one = walletContext([readOnly, connection(EVM), connection(EVM)]);
+    expect(resolveWallet(one, sign)).toEqual({ kind: 'RESOLVED', address: EVM });
+    expect(resolveWallet(one, { ...sign, enabled: false }).kind).toBe('DISABLED');
+    expect(resolveWallet(one, { ...sign, chain: 'eip155:999999' }).kind).toBe('UNSUPPORTED');
+    expect(resolveWallet(one, { ...sign, chain: UNIVERSAL_NETWORKS.ethereum.chain }).kind).toBe('UNAUTHORIZED');
+    expect(resolveWallet(one, { ...sign, address: MM }).kind).toBe('DISCONNECTED');
+    expect(resolveWallet(one, { ...sign, bound: MM, address: EVM }).kind).toBe('UNAUTHORIZED');
+    const two = walletContext([connection(EVM), connection(MM)]);
+    expect(resolveWallet(two, sign).kind).toBe('AMBIGUOUS');
+    expect(resolveWallet(two, { ...sign, bound: MM })).toEqual({ kind: 'RESOLVED', address: MM });
+    expect(resolveWallet(walletContext([connection(EVM), connection(EVM, 'second')]), sign).kind).toBe('AMBIGUOUS');
+    for (const state of ['LOADING', 'UNAVAILABLE'] as const) expect(resolveWallet(walletContext([connection(EVM)], state), sign).kind).toBe(state);
+    expect(resolveWallet(walletContext([]), sign).kind).toBe('MISSING');
+  });
+
+  it('keeps production Solana automation off even if a stale overview lists the chain', () => {
+    const overview = { availability: { enabled: true, mode: 'PRODUCTION', automationWallet: { unavailable: null, chains: [solana] } },
+      authorizations: [{ authorizationId: 'auth', manifest: {}, wallet: { grantId: 'grant', address: SOL, state: 'ACTIVE', chain: solana } }] } as unknown as DelegationOverviewView;
+    expect(automationEvidence(overview)[0]?.grant).toMatchObject({ authorizationId: 'auth', available: false });
+    expect(walletContext(automationEvidence(overview)).wallets[0]?.signing).toEqual([]);
   });
 });
