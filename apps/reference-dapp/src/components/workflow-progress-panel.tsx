@@ -17,6 +17,7 @@ export type SequenceContinuation = {
   /** The step's action, network and what it spends (its card, or the bound amount an earlier step delivered). */
   readonly action: string; readonly network: string; readonly spends: string | null;
   /** What this step's own fresh simulation estimates it receives (null until simulated). */ readonly receives: string | null;
+  /** BUILD-FLOFI-STRATEGY-RISK-INTELLIGENCE-001: the risks this step's own Review shows (`RISK_WARNINGS`), and its price impact when that is one of them. */ readonly cautions?: readonly string[]; readonly priceImpact?: string | null;
   /** The step before it, completed and reconciled, and what its record proves it delivered. */ readonly previous: { readonly number: number; readonly delivered: string | null } | null;
   /** SIMULATING: its read-only simulation is running; READY: its fresh Review waits for the owner's authorization; SIMULATE: it needs a simulation
    * (the automatic one did not run or did not succeed); BLOCKED: it cannot continue now (`reason`); COMPLETED: every step is completed and
@@ -59,8 +60,10 @@ export function SequenceContinuationPanel({ continuation, progress, action }: { 
     <dl className="simulation-summary-values sequence-continuation-values">
       <div><dt>{t('Spends')}</dt><dd>{c.spends ?? '—'}</dd></div>
       <div><dt>{t('Receives (estimate)')}</dt><dd>{c.receives ?? (c.status === 'SIMULATING' ? t('Simulating…') : '—')}</dd></div>
+      {c.priceImpact && <div><dt>{t('Price impact')}</dt><dd>{c.priceImpact}</dd></div>}
     </dl>
     <p className="sequence-continuation-message">{message}</p>
+    {c.cautions?.map(caution => <p key={caution} className="review-panel-note review-panel-warning">{t(caution)}</p>)}
     <div className="canvas-primary-action execution-lifecycle-actions">{action}</div>
     {progress && <WorkflowProgressList progress={progress}/>}
   </section>;

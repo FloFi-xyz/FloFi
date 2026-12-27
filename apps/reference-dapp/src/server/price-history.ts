@@ -45,7 +45,8 @@ export function deploymentPriceHistory(env: Env): PriceHistoryPort | null {
   histories.set(env, held);
   return held.port;
 }
-export function createPriceHistory({ env, fetcher = fetch, now = Date.now }: { readonly env: Env; readonly fetcher?: Fetch; readonly now?: () => number }): PriceHistoryPort | null {
+export function createPriceHistory({ env, fetcher = fetch, now = Date.now, days = SERIES_DAYS.max + 2 }: { readonly env: Env; readonly fetcher?: Fetch; readonly now?: () => number;
+  /** The days asked for. A deployment asks for the longest window of a condition and no more: how far back a plan goes, and what its terms allow, was not proved. Only the owner's own check of that asks for others (`price-history.live.test.ts`). */ readonly days?: number }): PriceHistoryPort | null {
   const config = coinGeckoConfig(env), mocked = coinGeckoHarness(env);
   if (!config) return null;
   const held = new Map<string, { readonly read: Promise<PriceHistory>; until: number }>();
@@ -57,7 +58,7 @@ export function createPriceHistory({ env, fetcher = fetch, now = Date.now }: { r
   }
   const spread = (key: string): number => [...key].reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) % SPREAD_MS, 7);
   const pathOf = (subject: PriceSubject): string | null => {
-    const query = `market_chart?vs_currency=usd&days=${SERIES_DAYS.max + 2}&interval=daily`;
+    const query = `market_chart?vs_currency=usd&days=${days}&interval=daily`;
     if (subject.asset !== 'TOKEN') return COINS[subject.asset] ? `/coins/${COINS[subject.asset]}/${query}` : null;
     const platform = MARKET_ASSET_PLATFORMS[networkIdentity(subject.token.network)?.chain ?? '']?.platform;
     return platform ? `/coins/${platform}/contract/${encodeURIComponent(subject.token.mint)}/${query}` : null;

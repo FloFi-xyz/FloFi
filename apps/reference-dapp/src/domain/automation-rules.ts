@@ -177,7 +177,7 @@ function clock(raw: Raw, key: string, field: string, midnight = false): string |
 const zoneOf = (raw: Raw, field: string): string | null => { const zone = text(raw, 'timezone', field); return zone === null || ruleTimeZone(zone) ? zone : refuse('VALUE_INVALID', `${field}.timezone`, 'an IANA time zone, for example Europe/Lisbon'); };
 
 /** The readers of one field of a call, for another call that is refused in the same words (`backtest-scenario.ts`). */
-export const CALL_FIELDS = Object.freeze({ refuse, absent, record, list, text, one, flag, network, positive, whole, clock, zone: zoneOf });
+export const CALL_FIELDS = Object.freeze({ refuse, absent, record, list, text, one, flag, network, positive, decimal, whole, clock, zone: zoneOf });
 
 const SUBJECT_KEYS = ['type', 'asset', 'network', 'networks', 'protocol', 'id', 'assets'], OF_KIND: Readonly<Record<SubjectKind, readonly RuleSubject['type'][]>> = Object.freeze({ PRICE: ['ASSET'], PEG: ['ASSET'], YIELD: ['MARKET', 'BEST_MARKET'], MARKET: ['MARKET'],
   HOLDING: ['MY_ASSET'], NETWORK: ['MY_NETWORK'], WALLET: ['MY_WALLET'], POSITION: ['MY_POSITION'] });
@@ -380,13 +380,13 @@ function ruleOf(value: unknown, field: string, now: number): RuleProposal {
   else if (kind === 'CONDITION') unused(['schedule', 'report'], 'a CONDITION has no schedule: its days and hours are a TIME node inside the condition');
   else unused(['condition', 'checkEveryMinutes', ...kind === 'PRICE_REPORT' ? ['trade'] : ['report']], `not used for ${kind}`);
   if (kind !== 'RECURRING_PLAN' && (kind !== 'RECURRING_DEPOSIT' || !blank(raw.trade))) unused(['deposit'], `not used for ${kind}`);
-  if (kind !== 'RECURRING_TRADE') unused(['scenario'], 'only of a RECURRING_TRADE');
+  if (kind !== 'RECURRING_TRADE' && kind !== 'CONDITION') unused(['scenario'], 'only of a RECURRING_TRADE');
   const said = text(raw, 'scenario', field, 1), scenario = said && !/^[A-Z]$/.test(said) ? refuse('ARGUMENTS_INVALID', `${field}.scenario`, 'the letter FloFi showed the scenario by') : said, base = { kind, name: text(raw, 'name', field, 80), timezone: zoneOf(raw, field), checkEveryMinutes, report: [], condition: null, schedule: null, trade: null, limits: limitsOf(raw.limits, `${field}.limits`, now) };
   if (kind === 'RECURRING_PLAN' && !blank(raw.condition)) return { ...base, condition: conditionOf(raw.condition, `${field}.condition`, now, checkEveryMinutes) };
   if (kind === 'CONDITION') {
     if (blank(raw.condition)) return absent(`${field}.condition`, 'what has to be true');
     if (base.limits && blank(raw.trade) && base.limits.amount) return refuse('ARGUMENTS_INVALID', `${field}.limits.amount`, 'an alert spends nothing');
-    return { ...base, condition: conditionOf(raw.condition, `${field}.condition`, now, checkEveryMinutes), trade: blank(raw.trade) ? null : tradeOf(raw.trade, `${field}.trade`) };
+    return { ...base, condition: conditionOf(raw.condition, `${field}.condition`, now, checkEveryMinutes), trade: blank(raw.trade) ? null : tradeOf(raw.trade, `${field}.trade`), ...scenario ? { scenario } : {} };
   }
   const schedule = scheduleOf(raw.schedule, `${field}.schedule`), { limits } = base;
   if (kind === 'PRICE_REPORT' && limits && (limits.amount || limits.times || limits.cooldownMinutes)) return refuse('ARGUMENTS_INVALID', `${field}.limits`, 'a report only has an end: `until`');

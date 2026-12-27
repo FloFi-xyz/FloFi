@@ -80,7 +80,7 @@ describe('the figures', () => {
     expect(tested(of({ asset: token }), closes)).toMatchObject({ averagePriceUsd: expect.stringMatching(/^0\.0000123/), purchases: expect.arrayContaining([expect.objectContaining({ quantity: '8130081.30081' })]) });
     expect(tested(of({ asset: { coin: 'BTC' } }), fixtureCloses(NOW, { price: () => 90_000 })).purchases[0]!.quantity).toBe('0.00111111');
   });
-  it('of FloFi\'s fee are an estimate of today\'s rate, beside the result and never in it', () => { expect(feeEstimateUsd(of(), 13)).toBe('10.40'); expect(feeEstimateUsd(of({ amount: '185.714285' }), 7)).toBe('10.40'); });
+  it('of FloFi\'s fee are an estimate of today\'s rate, beside the result and never in it', () => { expect(feeEstimateUsd(tested(of()))).toBe('10.40'); expect(feeEstimateUsd(tested(of({ amount: '185.714285', schedule: { frequency: 'BIWEEKLY', from: '2026-09-21' } })))).toBe('10.40'); });
 });
 
 describe('a comparison', () => {
@@ -98,7 +98,7 @@ describe('a comparison', () => {
   });
   it('with the same number of purchases changes no amount', () => { expect(withSameTotal(of(), of({ schedule: { weekday: 5 } }), NOW).amount).toBe('100'); });
   it('with everything bought at once uses the first purchase, its price and the whole total', () => {
-    const scenario = of(), result = tested(scenario), once = boughtAtOnce(scenario, result);
+    const scenario = of(), result = tested(scenario), once = boughtAtOnce(scenario, result, fixtureCloses(NOW));
     expect(once).toMatchObject({ date: '2026-09-21', count: 1, investedUsd: '1300.00', valuation: result.valuation }); expect(Number(once.valueUsd)).toBeCloseTo(1300 / Number(result.purchases[0]!.priceUsd) * Number(result.valuation.priceUsd), 2);
   });
 });

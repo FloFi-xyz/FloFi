@@ -8,7 +8,7 @@ import { payableCosts } from './conversation-lifecycle';
 import { translate } from '../i18n/translate';
 import { projectReview } from './review-presentation';
 import { reviewFixture, reviewNow } from '../test-utils/review-fixture';
-import { EXECUTION_PAUSED_MESSAGE, projectSimulation, simulationStatusPresentation, simulationAmount, simulationPriceImpact, simulationError, SIMULATION_AVAILABILITY_CHECKING, type SimulationSource, simulationProvider } from './simulation-presentation';
+import { EXECUTION_PAUSED_MESSAGE, PRICE_IMPACT_WARNING, projectSimulation, REVIEW_COST_AND_RISK_DETAILS, SLIPPAGE_WARNING, simulationStatusPresentation, simulationAmount, simulationPriceImpact, simulationError, SIMULATION_AVAILABILITY_CHECKING, type SimulationSource, simulationProvider } from './simulation-presentation';
 const context = createBaseSepoliaReviewContext(), now = Date.parse('2026-10-06T12:00:00Z');
 const expiry = new Date(now + 120_000).toISOString();
 const swap = editorReducer(initialEditor(), { type: 'ADD_SWAP', direction: 'USDC_TO_WETH', amount: '100', slippage: '50', source: 'CHAT', baseRevision: 0 }, context).workflow;
@@ -311,6 +311,24 @@ describe('fork validity and live-quote boundaries', () => {
   });
 });
 
+
+describe('BUILD-FLOFI-STRATEGY-RISK-INTELLIGENCE-001: a risk the evidence shows', () => {
+  const swapOf = (slippage: string) => editorReducer(initialEditor(), { type: 'ADD_SOLANA_SWAP', input: { network: 'Solana Devnet', from: 'devUSDC', to: 'SOL', amount: '100', slippage }, source: 'CANVAS', baseRevision: 0 }, context).workflow;
+  const reviewed = (format: 'gryloo.jupiter-review.v1' | 'gryloo.orca-devnet-review.v1', priceImpactPct: string, slippage = '50') => { const workflow = swapOf(slippage); return project(snapshot('solana-swap', { record: { provenance: 'PUBLIC_MAINNET', verdict: 'PENDING', error: null, review: {
+    format, workflow, cluster: 'mainnet-beta', expiresAt: expiry, input: { symbol: 'USDC', decimals: 6 }, output: { symbol: 'SOL', decimals: 9 }, slippageBps: Number(slippage), quote: { otherAmountThreshold: '95000000', outAmount: '100000000', priceImpactPct, routePlan: [] }, estimatedFeeLamports: '5000',
+    simulationResult: { inputSpent: '100000000', outputReceived: '100000000', accountCreationLamports: '0', feeLamports: '5000' }, simulatedTrade: { lpFee: '0', protocolFee: '0', inputTransferFee: '0', outputTransferFee: '0' } } } }), now, workflow); };
+  // Jupiter states a fraction and Orca a percentage.
+  it.each([['gryloo.jupiter-review.v1', '0.0412', '4.12%'], ['gryloo.orca-devnet-review.v1', '4.1234', '4.12%'], ['gryloo.jupiter-review.v1', '-0.2', '-20.00%']] as const)('%s: a price impact above 3% is said with its figure, and stops nothing', (format, impact, shown) => {
+    const result = reviewed(format, impact); expect(result.warnings).toContainEqual({ severity: 'attention', message: PRICE_IMPACT_WARNING }); expect(result.steps[0]!.details).toContainEqual({ label: 'Price impact', value: shown }); expect(result.status).toBe('attention'); expect(REVIEW_COST_AND_RISK_DETAILS).toContain('Price impact');
+  });
+  it.each([['gryloo.jupiter-review.v1', '0.03'], ['gryloo.jupiter-review.v1', '-0.02'], ['gryloo.orca-devnet-review.v1', '0.08'], ['gryloo.jupiter-review.v1', 'x']] as const)('%s with %s says nothing: the Review of an ordinary swap is what it was', (format, impact) => {
+    const result = reviewed(format, impact); expect(result.warnings).toEqual([]); expect(result.steps[0]!.details.map(({ label }) => label)).not.toContain('Price impact'); expect(result.status).toBe('ready');
+  });
+  it('a slippage limit above 3% is said once a result is there, on every Review of the workflow', () => {
+    expect(reviewed('gryloo.jupiter-review.v1', '0', '301').warnings).toEqual([{ severity: 'attention', message: SLIPPAGE_WARNING }]); expect(reviewed('gryloo.jupiter-review.v1', '0', '300').warnings).toEqual([]);
+    expect(projectSimulation(swapOf('400'), context).warnings).toEqual([]);
+  });
+});
 
 describe('Orca recorded protocol costs', () => {
   it('renders real protocol fee components as already included, preserving percentage units and omitting zero categories', () => {

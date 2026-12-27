@@ -13,7 +13,7 @@ import { chooseTheme } from './build-entry-navigation';
 import { answered, call, card, contactsOf, expect, fits, lastAnswer, log, say, send, signedIn, test, type AgentCall, type ScriptedAgent } from './chat-agent-fixtures';
 import { copilotToolkitOf } from '../src/platform/copilot-tools';
 import { allocationLinkPath } from '../src/domain/allocation-link';
-import { allocationFixture, backtestFixture } from '../src/test-utils/backtest-fixture';
+import { allocationFixture, backtestFixture, fixtureCloses, historyOf } from '../src/test-utils/backtest-fixture';
 import { readWorkflowIr } from './fixtures';
 import { installJourneyWallet, walletRequests } from './journey-fixtures';
 
@@ -405,10 +405,12 @@ test.describe('on a phone, in Portuguese', () => {
   });
 });
 
+/** Whole weeks, Monday to Sunday, that ended before today: a test counts the same purchases whatever day it runs. */
+const wholeWeeks = (weeks: number) => { const day = 86_400_000, today = Math.floor(Date.now() / day), end = today - ((new Date(today * day).getUTCDay() || 7)), date = (at: number) => new Date(at * day).toISOString().slice(0, 10); return { start: date(end - weeks * 7 + 1), end: date(end) }; };
 test('a recurring purchase is tried on past prices, changed one part at a time, and proposed exactly as it was tested', async ({ page, agent, networkGuard }) => {
   test.setTimeout(90_000); const { wallet } = await open(page), backtest = (args: Readonly<Record<string, unknown>>) => call('backtest_recurring_buy', args), sheet = (name: string | RegExp) => log(page).getByRole('group', { name }).last();
   agent.toolkit = copilotToolkitOf('PUBLIC_MAINNET', { market: backtestFixture('WEB', { now: Date.now }) });
-  agent.turn({ calls: [backtest({ asset: 'ETH', amount: '100', spend: 'USDC', frequency: 'WEEKLY', weekday: 'MON', time: '09:00', days: 84 })] }, { text: 'I tested it on past prices.' });
+  agent.turn({ calls: [backtest({ asset: 'ETH', amount: '100', spend: 'USDC', frequency: 'WEEKLY', weekday: 'MON', time: '09:00', ...wholeWeeks(12) })] }, { text: 'I tested it on past prices.' });
   await say(page, 'if I had bought ETH with 100 USDC every Monday at 9 for the last 84 days, what would I have?');
   const first = sheet('Scenario A: 100 USDC into ETH'); await expect(first).toContainText('Before costs'); await expect(first).toContainText('$1,200.00'); await expect(log(page)).toContainText('Not included: gas, protocol fees and slippage');
   agent.turn({ calls: [backtest({ from: 'A', weekday: 'FRI', keep: 'SAME_TOTAL' })] }, { text: 'Side by side.' }); await say(page, 'compare it with Friday, same total');
@@ -421,6 +423,27 @@ test('a recurring purchase is tried on past prices, changed one part at a time, 
   const proposal = card(page, PROPOSAL); await expect(proposal).toContainText('200 USDC'); await expect(proposal).toContainText('Every two weeks'); await expect(proposal).toContainText('From scenario C of the backtest, which is past.'); await expect(proposal).toContainText('Friday at 09:00'); await expect(button(proposal, 'Create automation')).toBeVisible();
   expect(JSON.stringify((JSON.parse(agent.bodies.at(-1)!) as { request: { backtests: unknown } }).request.backtests)).toMatch(/"id":"C"/); expect(await rules(wallet)).toEqual([]);
   await unasked(page); networkGuard.assertClean();
+});
+
+test.describe('on a clock where nine in the morning is far from the close of the day', () => {
+test.use({ timezoneId: 'America/Sao_Paulo' });
+test('a purchase that depends on the price is set beside one that does not, on the same capital, and becomes an automation only where one does the same', async ({ page, agent, networkGuard }) => {
+  test.setTimeout(90_000); const { wallet } = await open(page), backtest = (args: Readonly<Record<string, unknown>>) => call('backtest_recurring_buy', args), sheet = () => log(page).getByRole('group', { name: 'Backtest, before costs' }).last(), said = (text: string | RegExp) => expect(log(page)).toContainText(text);
+  // 15% lower every other fortnight, so the price falls 10% in a week before some Mondays and not before others.
+  agent.toolkit = copilotToolkitOf('PUBLIC_MAINNET', { market: backtestFixture('WEB', { now: Date.now, history: historyOf(fixtureCloses(Date.now(), { price: day => Math.floor(day / 14) % 2 ? 2_550 : 3_000 })) }) });
+  agent.turn({ calls: [backtest({ asset: 'ETH', amount: '100', spend: 'USDC', frequency: 'WEEKLY', weekday: 'MON', time: '09:00', ...wholeWeeks(11), variants: [{ rule: { metric: 'PRICE_RETURN', side: 'LTE', value: '-10', days: 7, times: '2', otherwise: 'USUAL' } }] })] }, { text: 'Side by side, on the same capital.' });
+  await say(page, 'compare buying 100 USDC of ETH every Monday at 9 with doubling it after a 10% drop in 7 days, over the last 77 days');
+  for (const label of ['Not invested', 'Largest fall', 'Volatility']) await expect(sheet()).toContainText(label); await said('Basis: same capital, $1,100.00, and same period.'); await said('buys 200 USDC of ETH when ETH fell 10% or more in 7 days, otherwise 100 USDC.'); await said('Analysis only, no automation, for B: a FloFi automation always buys the same amount.');
+  await expect(log(page).getByRole('button', { name: 'Prepare the automation of scenario A' })).toBeVisible(); await expect(log(page).getByRole('button', { name: 'Prepare the automation of scenario B' })).toHaveCount(0);
+  for (const theme of ['light', 'dark'] as const) { await page.setViewportSize({ width: 1440, height: 900 }); await chooseTheme(page, theme); for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 844 }); expect(await fits(page), `${theme} at ${width}px`).toEqual([]); } }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  agent.turn({ calls: [backtest({ from: 'B', rule: { times: '1', otherwise: 'SKIP' } })] }, { text: 'Now only on the falls.' }); await say(page, 'and buying the 100 only when it falls'); await said('buys 100 USDC of ETH only when ETH fell 10% or more in 7 days.'); expect(await rules(wallet)).toEqual([]);
+  agent.calls([call('propose_automations', { rules: [{ scenario: 'C', trade: { network: 'base' } }] })]); await say(page, 'prepare the automation with that one on Base');
+  const proposal = card(page, PROPOSAL); await expect(proposal).toContainText('100 USDC'); await expect(proposal).toContainText('From scenario C of the backtest, which is past.'); expect(await rules(wallet)).toEqual([]);
+  // This server has no price history, so nothing here can watch the condition: the card says so and creates nothing. The exact condition is proven in buy-rule.test.ts.
+  await expect(proposal).toContainText('FloFi cannot read one of these values here.'); await expect(button(proposal, 'Create automation')).toBeDisabled(); expect(await rules(wallet)).toEqual([]);
+  await unasked(page); networkGuard.assertClean();
+});
 });
 
 const allocate = (op: string, more: Readonly<Record<string, unknown>> = {}): AgentCall => call('rebalance_portfolio', { op, ...more }), MIX = { assets: [{ asset: 'BTC', percent: '50' }, { asset: 'ETH', percent: '30' }, { asset: 'SOL', percent: '20' }] };

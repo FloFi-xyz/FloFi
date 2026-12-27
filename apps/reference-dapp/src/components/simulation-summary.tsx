@@ -55,7 +55,8 @@ export function SimulationSummary({ workflow, context, source, invalidWorkflow =
       {details.steps.length ? <ol className="simulation-results">{details.steps.map(step => <li key={step.id}>
         <div className="simulation-step-title">{multiple && <span className="simulation-step-number">{tr(step.number)}</span>}<strong>{tr(step.action)}</strong></div>
         <div className="simulation-input"><TokenAmount value={step.input} configured/></div>
-        <SimulationOutcome step={step}/>
+        {/* Its price impact is under Market impact below, with every digit. */}
+        <SimulationOutcome step={{ ...step, details: step.details.filter(({ label }) => label !== 'Price impact') }}/>
       </li>)}</ol> : <p className="simulation-empty-value">—</p>}
     </section>
     <section className="simulation-summary-section" aria-label={tr("Route")}>

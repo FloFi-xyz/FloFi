@@ -6,6 +6,7 @@ import { useLocale } from '../i18n/locale';
 import type { Workflow } from '../domain/initial-workflow';
 import { EditorWorkflowRunPanel, workflowRunErrorText, type EditorWorkflowRunState } from './editor-workflow-run';
 import { OperationSummary } from './operation-summary';
+import { elevatedSlippage, SLIPPAGE_WARNING } from '../domain/simulation-presentation';
 import { SimulationExplainer, SimulationPanelHead, usePanelFocus } from './review-summary-panel';
 
 /**
@@ -36,7 +37,7 @@ export function GroupedSimulationPanel({ state, canvasWorkflow, context, action,
     : t('Check the expected result, costs and possible risks.');
   return <section {...root} className="review-panel-approved simulation-context-panel" aria-label={t(view === 'ready' ? 'Simulation result' : 'Simulation')} data-review-state={view}>
     <SimulationPanelHead title={title} subtitle={subtitle}/>
-    {view === 'ready' || view === 'blocked' ? <EditorWorkflowRunPanel state={state} stage="simulate" actionsOutside next={view === 'ready' ? next : null}/>
+    {view === 'ready' || view === 'blocked' ? <EditorWorkflowRunPanel state={state} stage="simulate" actionsOutside next={view === 'ready' ? next : null} caution={view === 'ready' && elevatedSlippage(canvasWorkflow) ? SLIPPAGE_WARNING : null}/>
       : <OperationSummary workflow={canvasWorkflow} context={context} heading={null} variant="icons"/>}
     {view === 'busy' && <p className="review-panel-status" role="status">{t('Simulating workflow…')}</p>}
     {/* A request that failed before any result (wallet not connected, rate limit, RPC) is said here, never a silent return to "Simulate workflow". */}

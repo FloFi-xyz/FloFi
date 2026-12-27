@@ -26,13 +26,14 @@ export const NEXT = Object.freeze({
   NO_CONTEXT: 'The page sent no such state. Say that you cannot see it, never what it may be.',
   ANSWERED: 'This same call was answered above in this turn and would say the same. Use that answer, change the arguments, or tell the user.',
   NEXT_ROUND: 'There was no room for it in this reply. Call it again in the next one if you still need it.',
+  FEWER: 'One message has no room for that many side by side, and none was shown. Call it again now with fewer of them or without lumpSum, and tell the user that the others can come next.',
   NO_MORE: 'No more calls in this turn. Answer with what you have and say what you could not check.',
   TELL: 'Tell the user plainly that FloFi could not do this, and what they can do instead. Never put something else in its place.',
 } as const);
 type Next = keyof typeof NEXT;
 /** The first that fits says it. A code nobody listed is told to the person: nothing is tried in its place. */
 const BY_CODE: readonly (readonly [RegExp, Next])[] = Object.freeze([
-  [/^ARGUMENTS_INVALID$|^VALUE_(?:INVALID|MISSING)$|^ADDRESS_NOT_SAID$|^ASSET_NOT_LISTED$|^SCENARIO_UNKNOWN$|^ALLOCATION_(?:UNKNOWN|NOT_100)$|^TOOL_ARGUMENTS_INVALID$|_REQUEST_INVALID$|^STRATEGY_JSON_INVALID$|^CODE_INVALID$|^LENDING_COLLATERAL_ONLY_FOR_BORROW$/, 'CORRECT'],
+  [/^ARGUMENTS_INVALID$|^VALUE_(?:INVALID|MISSING)$|^ADDRESS_NOT_SAID$|^ASSET_NOT_LISTED$|^SCENARIO_(?:UNKNOWN|NOT_TESTED)$|^ALLOCATION_(?:UNKNOWN|NOT_100)$|^TOOL_ARGUMENTS_INVALID$|_REQUEST_INVALID$|^STRATEGY_JSON_INVALID$|^CODE_INVALID$|^LENDING_COLLATERAL_ONLY_FOR_BORROW$/, 'CORRECT'],
   [/^DOCUMENTS_NOT_FOUND$/, 'REWORD'], [/^DOCUMENTS_UNAVAILABLE$/, 'NO_DOCUMENTS'],
   [/^ALREADY_ANSWERED$/, 'ANSWERED'], [/^TOOL_BUDGET_EXHAUSTED$|_LIMITED$/, 'LIMITED'],
   [/^UNIVERSAL_ROUTES_NOT_COMPARABLE$/, 'CHOOSE'], [/^SAME_NETWORK$/, 'ONE_NETWORK'], [/^AMOUNT_INVALID$/, 'AMOUNT'],

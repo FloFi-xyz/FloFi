@@ -15,7 +15,7 @@ import { workflowSteps, type StepDetail } from '../domain/workflow-steps';
 import { OWN_CLOCK_ZONE, timeZoneOf } from '../domain/automation-zone';
 import { DEVICE_ZONE, OWN_EVM } from './world';
 import { assetName } from '../domain/backtest-text';
-import type { BacktestMemory } from '../domain/backtest-scenario';
+import { scenariosOf, type BacktestMemory } from '../domain/backtest-scenario';
 
 type Raw = Readonly<Record<string, unknown>>;
 const shown = (value: unknown): string => typeof value === 'string' || typeof value === 'number' ? String(value) : value && typeof value === 'object' && 'symbol' in value ? String((value as { symbol: unknown }).symbol) : '';
@@ -62,8 +62,10 @@ function tree<L extends Leaf>(node: TreeNode<L>): string {
 export const expressionLine = <L extends Leaf>({ root }: { readonly root: TreeNode<L> }): string => tree(root);
 /** The clock of an automation that has hours, when it is not the person's own: the page's device, or in a chat the zone their form will take. */
 const clockLine = (input: AutomationInput, timed: boolean): string => { const zone = timeZoneOf(input); return !timed || zone === DEVICE_ZONE || zone === OWN_CLOCK_ZONE ? '' : ` ${zone}`; };
+/** What a purchase depends on, what it buys then and on the other dates, and the capital there is for it. */
+const ruleLine = ({ rule, budget }: BacktestMemory['scenarios'][number]): string => rule ? ` WHEN ${rule.metric} ${rule.side} ${rule.value}${rule.days ? ` ${rule.days}D` : ''} ${rule.amount ?? `x${rule.times ?? '1'}`} ELSE ${rule.otherwise} OF ${plain(budget!)}` : '';
 /** The recurring purchases a conversation tested, as they were tested: never a figure of the result. */
-export const backtestLines = ({ scenarios }: BacktestMemory): readonly string[] => scenarios.map(item => `${item.id} BUY ${assetName(item)} ${plain(item.amount)} ${item.spend} EVERY ${item.schedule.frequency === 'BIWEEKLY' ? '2 WEEKS ' : ''}${DAY[item.schedule.weekday]} ${item.schedule.time} ${item.start}..${item.end}`);
+export const backtestLines = (memory: BacktestMemory): readonly string[] => scenariosOf(memory).map(item => `${item.id} BUY ${assetName(item)} ${plain(item.amount)} ${item.spend} EVERY ${item.schedule.frequency === 'BIWEEKLY' ? '2 WEEKS ' : ''}${DAY[item.schedule.weekday]} ${item.schedule.time} ${item.start}..${item.end}${ruleLine(item)}`);
 /** The allocations a conversation holds, by number, then the ones on screen and what they were last tested on: never a figure of a wallet or of a result. */
 export const allocationLines = ({ portfolio }: BacktestMemory): readonly string[] => !portfolio ? [] : [...portfolio.allocations.toSorted((a, b) => a.id - b.id).map(({ id, target }) => `#${id} ${allocationWords(target, 'EN')}`), `SHOWN ${portfolio.shown.join(',')}${portfolio.test ? ` TESTED ${portfolio.test.modes.join('+')} ${portfolio.test.start}..${portfolio.test.end}` : ''}`];
 const everyLine = ({ frequency, weekday, monthDays, time }: { readonly frequency: string; readonly weekday?: number | null; readonly monthDays?: readonly number[]; readonly time: string }): string => `EVERY ${frequency === 'MONTHLY' ? `MONTH ON ${(monthDays ?? []).join(',')}` : frequency === 'WEEKLY' ? DAY[weekday!] : 'DAY'} ${time}`;

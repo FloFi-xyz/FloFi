@@ -1346,7 +1346,8 @@ export function EditorWorkflowSimulateAction({ state, disabled = false, reason =
   </div>;
 }
 
-export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 'execute', summary = null, next = null }: { state: EditorWorkflowRunState;
+export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 'execute', summary = null, next = null, caution = null }: { state: EditorWorkflowRunState;
+  /** BUILD-FLOFI-STRATEGY-RISK-INTELLIGENCE-001: a risk of the workflow as it was set, said before the button that goes on from the result and in the Review the owner authorizes (`SLIPPAGE_WARNING`). A catalog key. */ caution?: string | null;
   /** UX-05: on Simulate, the panel's one next action once the result is valid (Continue to authorization: navigation to Execute only). */
   next?: ReactNode;
   /** The chat-first Editor hosts the Review's primary action in its footer (`EditorWorkflowRunPrimaryAction`); the panel shows none before a run. */
@@ -1758,6 +1759,7 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
         {review.groups.map(g => platformFeeRow(g, undefined))}{healthRows}
       </dl>
       {nativeLater}
+      {caution && <p className="review-panel-note review-panel-warning">{tr(caution)}</p>}
       {/* UX-05: the ONE next action of a valid result, in the panel where the owner reads it (navigation to Execute; nothing is signed here). */}
       {next && <div className="simulation-panel-action">{next}</div>}
     </>}
@@ -1801,6 +1803,7 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
         {!walletPays && <p className="review-panel-note">{feeNote}</p>}
         {/* V2 UX cleanup 001: a wallet batch's on-chain deadline, before it is signed. */}
         {deadlineNote}
+        {caution && <p className="review-panel-note review-panel-warning">{tr(caution)}</p>}
         {/* V2 UX cleanup 001: the quiet control that sat under Technical details. The chat-first Editor's footer hosts the ONE action (and "Refresh
             review" once a Review expires or cannot be grouped), so it is drawn only where the panel keeps its own actions. */}
         {quietReview === 'below' && !footerActions && <p className="review-block-again-row">{reviewAgain}</p>}

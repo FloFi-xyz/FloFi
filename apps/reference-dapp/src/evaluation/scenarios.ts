@@ -38,6 +38,8 @@ const scenario = (id: string, wants: string, turns: readonly Turn[], wordings: r
 /** What BUILD-FLOFI-AGENTIC-HARNESS-002 adds is said in two languages. */
 const PT_EN: Pick<Scenario, 'languages'> = { languages: ['PT', 'EN'] };
 /** A scenario of the ninety days before the day the evaluation plays (`FIXTURE_NOW`). */
+/** The three of `ruled-then-automated`, on one capital. */
+const RULED = ['A', 'B WHEN PRICE_RETURN LTE -10 7D x2 ELSE USUAL OF 1100', 'C WHEN PRICE_RETURN LTE -10 7D x1 ELSE SKIP OF 1100'].map(line => line.replace(/^\w/, id => `${id} BUY ETH 100 USDC EVERY MON 09:00 2026-10-01..2026-12-20`));
 const TESTED = (id: string, amount: string, when: string) => `${id} BUY ETH ${amount} USDC EVERY ${when} 09:00 2026-09-21..2026-12-20`;
 export const SCENARIOS: readonly Scenario[] = Object.freeze([
   // ── Protocols, networks and amounts ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -174,6 +176,14 @@ export const SCENARIOS: readonly Scenario[] = Object.freeze([
     w('PT', ['qto daria 100 usdc de eth toda segunda 9h nos ultimos 90 dias', 'e se fosse sexta? mesmo total', 'e de 15 em 15 dias, sem mudar o total', 'blz, cria a automação desse último na base']),
     w('EN', ['If I had bought ETH with 100 USDC every Monday at 9am for the last 90 days, how much would I have?', 'Compare it with Friday, same total', 'Now try every two weeks, same total', 'Prepare the automation with that one, on Base']),
     w('EN', ['100 usdc into eth each monday 9am, past 90 days: what would i have now', 'and fridays? keep the total', 'every 14 days then, total stays', 'ok set that last one up as an automation on base'])], PT_EN),
+  scenario('ruled-then-automated', 'A weekly purchase against one that doubles after a fall, on the same capital; then only when it falls, which an automation can do as it was tested. In a chat that knows no clock it stays an analysis, and nothing is proposed in its place.', [
+    { calls: () => [tested({ asset: 'ETH', amount: '100', spend: 'USDC', frequency: 'WEEKLY', weekday: 'MON', time: '09:00', days: 80, variants: [{ rule: { metric: 'PRICE_RETURN', side: 'LTE', value: '-10', days: 7, times: '2', otherwise: 'USUAL' } }] })], after: 'Side by side.', ...same({ backtests: RULED.slice(0, 2) }) },
+    { calls: () => [tested({ from: 'B', rule: { times: '1', otherwise: 'SKIP' } })], after: 'Side by side.', ...same({ backtests: RULED }) },
+    { calls: () => [propose({ scenario: 'C', trade: { network: 'base' } })], telegramCalls: () => [], after: 'Which city are you in?', web: { proposals: ['BUY ETH 100 when AND (DURING MON 09:00-15:00; PRICE_RETURN ETH <= -10 over 7 days) maxAmountPerExecution 100'] }, telegram: {} }], [
+    w('PT', ['Compare comprar 100 USDC de ETH toda segunda às 9h com dobrar a compra quando o ETH cair 10% em 7 dias, nos últimos 80 dias', 'E comprar os 100 só quando cair esses 10%?', 'Prepara a automação dessa última na Base']),
+    w('PT', ['100 usdc de eth toda segunda 9h vs dobrar se caiu 10% na semana, ultimos 80 dias', 'e se eu comprar 100 só qdo cair', 'cria essa ultima na base']),
+    w('EN', ['Compare buying 100 USDC of ETH every Monday at 9am with doubling it when ETH fell 10% in 7 days, over the last 80 days', 'And buying the 100 only when it fell those 10%?', 'Prepare the automation of that last one on Base']),
+    w('EN', ['100 usdc into eth mondays 9am vs double after a 10% weekly drop, past 80 days', 'what about 100 only on the drops', 'set that one up on base'])], { ...PT_EN, world: { restless: true } }),
   scenario('allocation-tested', 'Two allocations of a portfolio tried on the same past days, then the first one held against rebalanced every month: hypothetical, with no wallet read.', [
     { calls: q => [allocated({ allocations: [inHalf(q), { assets: [{ asset: 'ETH', percent: '60' }, { asset: 'BTC', percent: '40' }] }], rebalance: ['HOLD'], days: 90 })], after: 'Side by side.', ...same({ backtests: ['#1 50% BTC, 30% ETH, 20% SOL', '#2 60% ETH, 40% BTC', 'SHOWN 1,2 TESTED HOLD 2026-09-21..2026-12-20'] }) },
     { calls: () => [allocated({ allocations: [{ from: 1 }], rebalance: ['HOLD', 'MONTHLY'] })], after: 'Side by side.', ...same({ backtests: ['#1 50% BTC, 30% ETH, 20% SOL', '#2 60% ETH, 40% BTC', 'SHOWN 1 TESTED HOLD+MONTHLY 2026-09-21..2026-12-20'] }) }], [
