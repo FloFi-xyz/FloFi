@@ -89,16 +89,15 @@ export function automationWalletAdapter(admin: AutomationWalletAdmin, signerId: 
         return current.state === 'ACTIVE' ? { state: 'ACTIVE', verification: { reason: 'VERIFIED', at, provenance: t.provenance } } : { state: current.state, verification: { reason: current.reason, at } };
       } catch { return { state: 'UNCERTAIN', verification: { reason: 'CHAIN_READ_FAILED', at } }; }
     },
-    async prepareRevocation(grant) {
+    async prepareRevocation(grant, _transport, closed = []) {
       const { enrollment: e } = enrollmentOf(grant);
       if (grant.state === 'PENDING_SIGNATURE' || grant.state === 'FAILED') {
-        // removeSigners removes all signers. Only offer it for this exact enrollment.
+        // removeSigners removes all signers. Only offer it where each is FloFi's key under this enrollment, or under one of this wallet that was closed: a page left open can still add that one.
         const wallet = await admin.wallet(grant.walletAddress, grant.chain);
         if (!wallet || wallet.walletId !== e.walletId) return fail('AUTOMATION_WALLET_NOT_FOUND');
         if (!wallet.signers.length) return { kind: 'AUTOMATION_SIGNER_ABSENT' };
-        const [signer] = wallet.signers;
-        if (wallet.signers.length !== 1 || signer?.signerId !== e.signerId || signer.policyIds.length !== 1 || signer.policyIds[0] !== e.policyId)
-          return fail('AUTOMATION_WALLET_IN_USE');
+        const ours = new Set([e.policyId, ...closed]);
+        if (wallet.signers.some(s => s.signerId !== e.signerId || !s.policyIds.length || s.policyIds.some(id => !ours.has(id)))) return fail('AUTOMATION_WALLET_IN_USE');
       }
       return { kind: 'REMOVE_AUTOMATION_SIGNER', wallet: grant.walletAddress, signerId: e.signerId };
     },
