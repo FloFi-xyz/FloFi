@@ -53,8 +53,8 @@ import { afterCorrection, stepKey, type TurnPart } from '../../domain/agent-turn
 import { guidedRecall, type GuidedAsk } from '../../domain/guided-flows';
 import { grantedReport, portfolioAnswer, shareBalance, type TelegramPortfolio } from './portfolio.ts';
 import { yieldContextOf, YIELD_READS_PER_TURN, type YieldFacts, type YieldRead } from '../../domain/yield-chat';
-import { agentTurnSteps, answerAgentAsk, awaitingAmount, awaitingSwapNetwork, bareReply, bounded, resolveWalletShare, PRIVACY_PT, privacyUnavailable, requestsPrivacy, closeSegment, emptyConversation, failureText, finishAgentTurn, finishTurn, localReadFallback, noteSurfaceReply, phraseAgentOutcome, recordProposal, saysNotDone, saysRequestDropped, shareAnswerIn, startTurn, type AgentTurnResult, type AgentTurnStep, type CopilotConversation, type CopilotEnvironment,
-  aboutCondition, yieldTurn, type CopilotLearning, type CopilotReply, type CopilotRequestV2, type CopilotResultV2, type MemoryAction } from '../../domain/copilot-conversation';
+import { agentTurnSteps, answerAgentAsk, awaitingAmount, awaitingSwapNetwork, bareReply, bounded, resolveSourceAsked, resolveWalletShare, sourceAsked, PRIVACY_PT, privacyUnavailable, requestsPrivacy, closeSegment, emptyConversation, failureText, finishAgentTurn, finishTurn, localReadFallback, noteSurfaceReply, phraseAgentOutcome, recordProposal, saysNotDone, saysRequestDropped, shareAnswerIn, startTurn, type AgentTurnResult, type AgentTurnStep, type CopilotConversation, type CopilotEnvironment,
+  aboutCondition, yieldTurn, type CopilotLearning, type CopilotReply, type FoundSource, type CopilotRequestV2, type CopilotResultV2, type MemoryAction } from '../../domain/copilot-conversation';
 import { parseLexicon, type LexiconEntry } from '../../domain/copilot-lexicon';
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult, type SurfaceAsk } from '../../domain/copilot-agent';
 import { detectLanguage } from '../../domain/conversation-language';
@@ -79,6 +79,7 @@ import { guidedChannelTurn } from './guided-flows.ts';
 import { channelLearningCopy } from './learning-copy.ts';
 import { canonicalWorkflow, oneProposal, stepCommands, strategyOfCommand } from './strategy.ts';
 import type { RulePlan } from '../../domain/automation-rules.ts';
+import { walletKey } from '../../domain/wallet-context.ts';
 import type { ChannelReply, InboundContent, ReplyChoice } from './types.ts';
 
 /**
@@ -119,6 +120,7 @@ export type ChannelState = {
   readonly guardians?: GuardianThread | null;
   readonly shareWallet?: import('../../platform/handoff-store.ts').WalletRef;
   readonly choosingWallet?: boolean;
+  /** BUILD-FLOFI-UFA-003: where the open request can come from, found under `portfolioTag`: the proposal it becomes is of that wallet, and stands only under that grant. */ readonly sources?: readonly FoundSource[];
   readonly v: 1; readonly language: ChannelLanguage;
   /** The Copilot conversation (bounded transcript, open request, FloFi's open question, referents), snapshots encoded by marker. */
   readonly copilot: unknown;
@@ -471,15 +473,21 @@ function guidedWords(transcript: CopilotConversation['transcript']): string {
   }
   return words.join('\n');
 }
+const firstStep = (value: Command): Command => value.type === 'ADD_SEQUENCE' && value.steps.length ? { ...value.steps[0]!, source: value.source, baseRevision: 0 } as Command : value;
 /** Whether a proposal says again the step it would come after: the model restated the plan instead of going on with it. */
 const restates = (command: Command, pending: Command): boolean => {
-  const first = (value: Command) => value.type === 'ADD_SEQUENCE' && value.steps.length ? { ...value.steps[0]!, source: value.source, baseRevision: 0 } as Command : value;
-  const now = strategyOfCommand(first(command));
-  return now !== null && JSON.stringify(now) === JSON.stringify(strategyOfCommand(first(pending)));
+  const now = strategyOfCommand(firstStep(command));
+  return now !== null && JSON.stringify(now) === JSON.stringify(strategyOfCommand(firstStep(pending)));
 };
 
 /** The state with nothing left of a wallet whose balance a proposal was made of. */
-const withoutShare = ({ shareWallet: _wallet, portfolioTag: _tag, choosingWallet: _choosing, ...state }: ChannelState): ChannelState => { void _wallet; void _tag; void _choosing; return state; };
+const withoutShare = ({ shareWallet: _wallet, portfolioTag: _tag, choosingWallet: _choosing, sources: _sources, ...state }: ChannelState): ChannelState => { void _wallet; void _tag; void _choosing; void _sources; return state; };
+/** What the first step of a proposal takes: of which token, on which network, how much. */
+function spendsOf(command: Command): Omit<FoundSource, 'wallet'> | null {
+  const spec = strategyOfCommand(firstStep(command)) as Readonly<Record<string, unknown>> | null, network = spec?.sourceNetwork ?? spec?.network, asset = spec?.inputAsset ?? spec?.asset;
+  return typeof network === 'string' && typeof asset === 'string' ? { network, asset, amount: typeof spec?.amount === 'string' ? spec.amount : null } : null;
+}
+const sameSource = (one: Omit<FoundSource, 'wallet'> | null, other: Omit<FoundSource, 'wallet'> | null): boolean => one !== null && other !== null && one.network === other.network && one.asset.toUpperCase() === other.asset.toUpperCase();
 
 /** One turn. `interpret` is called at most once, only when the engine asks for the model, and never for a local or exact command. */
 export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
@@ -632,7 +640,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
       steps: edited ? [] : next.slice(0, -1), pending: last }, { command: last });
   }
   const portfolio = telegram ? input.portfolio : null, market = telegram ? input.market : null, yields = telegram ? input.yields ?? null : null;
-  let env: CopilotEnvironment = { ...environment(pending, learning, surface, input.lending ? {} : null, agentic), ...market ? { marketReads: true } : {}, ...portfolio ? { telegramPortfolio: true } : {}, ...yields ? { accountKey: portfolio?.tag ?? null } : {},
+  let env: CopilotEnvironment = { ...environment(pending, learning, surface, input.lending ? {} : null, agentic), ...market ? { marketReads: true } : {}, ...portfolio ? { telegramPortfolio: true, ...agentic ? { sourceReads: true } : {} } : {}, ...yields ? { accountKey: portfolio?.tag ?? null } : {},
     // Nothing here sends a figure from a balance as if the person had typed it.
     ...agentic ? { balanceAnswer: false } : {} };
   const conversation = decodeCopilot(state.copilot, env, clock());
@@ -861,25 +869,35 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     let shareWallet: ChannelState['shareWallet'];
     // "And then bridge USDC to Arbitrum", "how much?", "5": the answer says nothing of the plan, and the request it completes does.
     const requested = agentic ? (next.draft ?? conversation.draft)?.extras?.typed?.placement : undefined;
+    // BUILD-FLOFI-UFA-003: where the money can come from, in the wallets the grant holds. Any of them signs, by the link its owner opens. Read only when it can answer what FloFi is about to ask.
+    const looks = portfolio && reply.kind === 'CLARIFICATION' && !state.steps?.length && !choice && sourceAsked(next, env) ? resolveSourceAsked(next, env, await grantedReport(portfolio, undefined).catch(() => null), { evm: null, solana: null, any: true }) : null;
+    const sourced = looks?.found ?? [];
+    // The request it completes may have been looked for a message before: "send 20 dollars", and then to whom.
+    const sources = looks?.sources ?? (conversation.draft && state.portfolioTag === portfolio?.tag ? state.sources : undefined) ?? [];
+    if (looks) ({ reply, next } = looks);
+    const spends = reply.command && AUTHORING.has(reply.command.type) ? spendsOf(reply.command) : null, from = sources.find(source => sameSource(source, spends) && source.amount === spends!.amount);
+    if (from?.wallet) shareWallet = from.wallet;
     const amount = awaitingAmount(next);
+    const found = looks?.sources.length === 1 ? looks.sources[0]!.wallet : null;
     if (portfolio && amount?.relative && reply.kind === 'CLARIFICATION' && !state.steps?.length) {
-      const read = await shareBalance(portfolio, amount, next.language, choice ? Number(choice[1]) : undefined);
-      if (read?.question) return { convo: next, decision: decision('REPLY', 'CHOOSE_BALANCE', greet([text(read.question)], at.first),
+      const read = await shareBalance(portfolio, amount, next.language, choice ? Number(choice[1]) : found ? portfolio.wallets.findIndex(item => walletKey(item) === walletKey(found)) + 1 || undefined : undefined);
+      if (read?.question) return { convo: next, decision: decision('REPLY', 'CHOOSE_BALANCE', greet([text([...sourced, read.question].join('\n'))], at.first),
         { ...withCopilot(at.base, next, env), choosingWallet: true, walletAsked: true, portfolioTag: portfolio.tag }) };
       const filled = read?.portfolio && resolveWalletShare(next, env, read.portfolio, read.wallet);
       if (filled && read?.wallet) {
         next = filled.next;
         shareWallet = read.wallet;
-        reply = { ...filled.reply, notes: [read.label, ...filled.reply.notes] };
+        reply = { ...filled.reply, notes: [...sourced, read.label, ...filled.reply.notes] };
       } else reply = { ...reply, text: (next.language === 'PT' ? 'Não consegui confirmar o saldo disponível. ' : 'I could not confirm the available balance. ') + amount.question };
     }
     // The swap is complete but for its network: Telegram restates it in one line above the network buttons.
-    const swap = telegram && reply.kind === 'CLARIFICATION' ? awaitingSwapNetwork(next) : null;
-    if (swap) reply = { ...reply, options: withoutSolana(reply.options, `${swap.input} ${swap.output}`), notes: [],
+    const swap = telegram && reply.kind === 'CLARIFICATION' && !looks?.holds ? awaitingSwapNetwork(next) : null;
+    if (swap) reply = { ...reply, options: withoutSolana(reply.options, `${swap.input} ${swap.output}`), notes: looks ? reply.notes : [],
       text: channelCopy(next.language).swapNetwork(next.language === 'PT' ? swap.amount.replace('.', ',') : swap.amount, swap.input, swap.output) };
     const metrics = turnMetrics(conversation, reply, next, interpreted, 'CHANNEL');
     const lm = channelCopy(next.language), learned = reply.learning ? { learning: reply.learning } : {}, requests = (state.requests ?? 0) + 1;
-    const wallet = shareWallet && portfolio ? { shareWallet, portfolioTag: portfolio.tag, choosingWallet: false } : {};
+    const wallet = shareWallet && portfolio ? { shareWallet, portfolioTag: portfolio.tag, choosingWallet: false } : (looks?.holds || from) && portfolio ? { portfolioTag: portfolio.tag, choosingWallet: false } : {}, { sources: _sources, ...unfound } = at.base, keptSources = next.draft?.question && sources.length ? { sources } : {};
+    void _sources; at = { ...at, base: unfound };
     // BUILD-FLOFI-AI-ORCHESTRATION-001: "cancel that" is what CANCEL does to the proposal (its live link is withdrawn, and one already being signed is said to be), and the conversation goes on.
     if (reply.dismiss) return { convo: next, decision: decision('CANCEL', 'CANCELLED', greet([], at.first), { ...withCopilot({ ...withoutShare(at.base), requests, asked: [] }, next, env), pending: null, steps: [], approvalId: null }, { metrics }) };
     if (reply.command && AUTHORING.has(reply.command.type)) {
@@ -890,11 +908,12 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
       if (after && (agentic ? stepCommands([...before, command]).length > MAX_WORKFLOW_STEPS : before.length >= MAX_WORKFLOW_STEPS)) return { convo: at.convo, decision: decision('REPLY', 'STEPS_FULL', greet([text(lm.stepsFull(MAX_WORKFLOW_STEPS))], at.first), withCopilot(at.base, exchange(at, NOTED.REFUSED), env), { metrics }) };
       const steps = continues ? { steps: before } : revises && open === null || placement === 'NEW' && open !== null ? { steps: [] } : {};
       // Only the wallet whose balance was read may claim what was made of it; a request of its own is not bound to it.
-      if (agentic && !revises && !after && !shareWallet) at = { ...at, base: withoutShare(at.base) };
+      // So is a change of it that takes another token, or from another network: the wallet was the one that had the first.
+      if (agentic && (revises ? at.base.shareWallet && !sameSource(spends, state.pending && spendsOf(state.pending)) : !after) && !shareWallet) at = { ...at, base: withoutShare(at.base) };
       const proposed = withCopilot({ ...at.base, language: next.language, requests, ...wallet, ...steps, ...agentic ? { signing: true, asked: [] } : {} }, next, environment(command, learning, surface, null, agentic), { pending: command });
       // The approval message is a picture with a short caption, which holds none of the notes: what is FloFi's reading and not the person's words is said before it.
       const toThemselves = stepCommands([command]).some(step => step.type === 'ADD_RH_TRANSFER' && step.input.recipient === 'CONNECTED_OWNER');
-      const read = agentic ? reply.notes.filter(note => readingNote(note, toThemselves)) : [], notes = read.length ? reply.notes.filter(note => !read.includes(note)) : reply.notes;
+      const read = agentic ? reply.notes.filter(note => sourced.includes(note) || readingNote(note, toThemselves)) : [], notes = read.length ? reply.notes.filter(note => !read.includes(note)) : reply.notes;
       return { convo: next, decision: decision('PROPOSE', 'PROPOSED_INTERPRETED', read.length ? greet([text(read.join('\n'))], at.first) : [], proposed, { command, aiInterpreted: true, notes, ...revises ? { revises: true as const } : {}, ...learned, metrics }) };
     }
     // BUILD-CHAT-LEARNING-001: FloFi's memory offer is answered like its questions (buttons, or the number of the choice). BUILD-FLOFI-UNIFIED-COPILOT-001:
@@ -920,11 +939,11 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     const body = telegram && next.rulesAsk ? whole.split('\n').map(telegramPlain).join('\n') : whole;
     // The buttons of FloFi's question stay its own while it is open, for the person who goes back to that message. The same words asked of another request ("which network?") are another question.
     const open = agentic && next.draft?.question !== undefined && next.draft.question === conversation.draft?.question && JSON.stringify(next.draft.intent) === JSON.stringify(conversation.draft.intent);
-    const after = withCopilot({ ...at.base, language: next.language, choices: [...choices, ...at.base.choices], requests, ...wallet, ...agentic ? { asked: open ? [...state.choices, ...state.asked ?? []].filter(choice => !isModelQuestion(choice)).slice(0, MAX_ASKED) : [] } : {} }, next, env);
+    const after = withCopilot({ ...at.base, language: next.language, choices: [...choices, ...at.base.choices], requests, ...wallet, ...keptSources, ...agentic ? { asked: open ? [...state.choices, ...state.asked ?? []].filter(choice => !isModelQuestion(choice)).slice(0, MAX_ASKED) : [] } : {} }, next, env);
     const replies = reply.automations?.length ? automationMessages(reply.automations, spoken).map(item => onPage({ ...item, text: inertText(item.text) })) : market && reply.markdown && reply.topic === 'MARKET_DATA' ? marketMessages(body, choices, page) : [{ text: body, choices, link: page }];
     return { convo: next, decision: decision('REPLY', `COPILOT_${reply.kind}`, introduced || !at.first ? replies : [text(lm.firstContact(input.support, input.privacy)), ...replies], after,
       // What their own assets could earn leaves only under their grant, with a question of FloFi's still open too.
-      { ...reply.memory ? { memory: reply.memory } : {}, ...learned, metrics, ...reply.yields?.key !== undefined ? { privateReport: true } : {} }) };
+      { ...reply.memory ? { memory: reply.memory } : {}, ...learned, metrics, ...reply.yields?.key !== undefined || looks?.holds ? { privateReport: true } : {} }) };
   };
   const choice = portfolio && state.choosingWallet && awaitingAmount(conversation)?.relative
     ? /^(?:wallet|carteira)\s+([1-9]\d*)$/i.exec(raw.trim()) : null;
@@ -967,7 +986,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     const linked = (reply: ChannelReply, outcome: string, line: string): Step => { const convo = exchange(at, line); return { convo, decision: decision('REPLY', outcome, greet([reply], at.first), withCopilot(at.base, { ...convo, language }, env)) }; };
     /** The model may correct a call FloFi's engine stopped, within the turn's rounds and time. Null: it may not, or it has nothing better, and `out` stands in FloFi's words or its own. */
     const corrected = async (out: AgentTurnResult): Promise<{ readonly again: readonly TurnPart[] } | { readonly out: AgentTurnResult }> => {
-      if (!out.feedback || telegram && awaitingSwapNetwork(out.next) || portfolio && awaitingAmount(out.next)?.relative || rounds >= COPILOT_AGENT_LIMITS.maxFeedbackRounds || leftMs() < CHANNEL_AGENT_FEEDBACK_MIN_MS) return { out };
+      if (!out.feedback || telegram && awaitingSwapNetwork(out.next) || portfolio && (awaitingAmount(out.next)?.relative || !state.steps?.length && sourceAsked(out.next, env)) || rounds >= COPILOT_AGENT_LIMITS.maxFeedbackRounds || leftMs() < CHANNEL_AGENT_FEEDBACK_MIN_MS) return { out };
       rounds += 1;
       const again = await ask({ ...sent, ...out.next.backtests ? { backtests: out.next.backtests } : {}, engine: { ...out.feedback, final: rounds === COPILOT_AGENT_LIMITS.maxFeedbackRounds } });
       const next = doing && again.ok && (again.intent !== null || again.asks?.length) ? afterCorrection(doing, again, queue, did) : null;

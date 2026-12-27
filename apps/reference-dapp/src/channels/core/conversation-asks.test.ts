@@ -59,10 +59,11 @@ const WIF = '0x' + 'f1'.repeat(20), WIF_TOO = '0x' + 'f2'.repeat(20);
 /** A token search: two contracts called WIF on Base, and nothing by any other name. */
 const found = (query: string, chain: string) => ({ mode: 'search', outcome: 'OK', coverage: {}, counts: {}, retrievedAt: AT, rows: query.toUpperCase() !== 'WIF' || chain !== 'eip155:8453' ? [] : [WIF, WIF_TOO].map(address => ({
   token: { chain, address, symbol: 'WIF', name: 'wif.example', decimals: 18 }, pool: { address: '0x' + '12'.repeat(20), name: 'WIF / USDC', dex: 'uniswap-v3' }, liquidityUsd: 1, volume24hUsd: 1, priceChange24h: 0, fdvUsd: null, marketCapUsd: null, ageHours: 1 })) }) as unknown as MarketDiscoveryView;
-type Options = { language?: 'EN' | 'PT'; surface?: 'TELEGRAM' | 'WHATSAPP'; grant?: 'NONE' | 'NOT_HERE'; agent?: boolean; cloak?: boolean; /** The public yield markets are read here (invented rates). */ yields?: boolean; /** The reply language they saved. */ learning?: 'EN' | 'PT' };
-function chat({ language = 'EN', surface = 'TELEGRAM', grant, agent = true, cloak = false, yields = false, learning }: Options = {}) {
+type Options = { language?: 'EN' | 'PT'; surface?: 'TELEGRAM' | 'WHATSAPP'; grant?: 'NONE' | 'NOT_HERE'; agent?: boolean; cloak?: boolean; /** The public yield markets are read here (invented rates). */ yields?: boolean; /** The reply language they saved. */ learning?: 'EN' | 'PT'; /** How many balance reads fail before one answers: a request with no network is then asked for one, as FloFi asks when it cannot see where the money is. */ unread?: number };
+function chat({ language = 'EN', surface = 'TELEGRAM', grant, agent = true, cloak = false, yields = false, learning, unread = 0 }: Options = {}) {
   const requests: CopilotAgentRequest[] = [], searched: string[] = [], snapshot = vi.fn(async (wallets: readonly SnapshotWallet[]) => ({ ok: true as const, snapshot: fixtureSnapshot({ wallets }) })), view = vi.fn(async () => ({ ok: true as const, value: guardiansView([loan]) }));
   const access = { tag: 'grant-one', wallets: [{ namespace: 'eip155', address: FIXTURE_EVM }, { namespace: 'solana', address: FIXTURE_SOLANA }, { namespace: 'eip155', address: FIXTURE_OTHER_EVM }], port: { balances: vi.fn(), snapshot }, guardians: { view, histories: async () => [] } } as unknown as TelegramPortfolio;
+  for (let failed = 0; failed < unread; failed++) snapshot.mockResolvedValueOnce({ ok: false, code: 'PORTFOLIO_UNAVAILABLE' } as never);
   let state: ChannelState = { ...freshState(language), greeted: true }, clock = Date.parse(AT), script: CopilotAgentResult[] = [];
   const model: ChannelAgent = async request => { requests.push(request); const next = script.shift(); if (!next) throw new Error('unexpected model call'); return next; };
   const turn = async (content: InboundContent, answers: readonly CopilotAgentResult[]) => {
@@ -110,7 +111,7 @@ describe('several things in one message', () => {
     const c = chat(), out = await c.say('swap 10 USDC to ETH on Base, and what is slippage?', { ...says('Slippage is a price gap.'), ...swap() }); expect([out.action, out.texts, out.after]).toEqual(['PROPOSE', ['Slippage is a price gap.'], undefined]);
     expect(await c.say('yes')).toMatchObject({ outcome: 'AUTHORIZATION_REFUSED', command: null }); expect(c.requests).toHaveLength(1); expect(c.history().slice(0, 3).map(entry => entry.role)).toEqual(['user', 'assistant', 'assistant']);
     // FloFi's question after the words is the one a network's name alone answers.
-    const asked = chat(), question = await asked.say('swap 10 USDC to ETH, and what is Base?', { ...says('Base is a rollup.'), ...swap({ network: null }) }); expect(question.texts).toEqual(['Base is a rollup.', 'Swap 10 USDC for ETH. On which network?']);
+    const asked = chat({ unread: 1 }), question = await asked.say('swap 10 USDC to ETH, and what is Base?', { ...says('Base is a rollup.'), ...swap({ network: null }) }); expect(question.texts).toEqual(['Base is a rollup.', 'Swap 10 USDC for ETH. On which network?\nBalance not checked.']);
     expect((await asked.say('Base')).action).toBe('PROPOSE'); expect(asked.requests).toHaveLength(1);
     const wrong = propose({ kind: 'CONDITION', condition: { root: 'c1', nodes: [{ id: 'c1', type: 'COMPARE', metric: 'PRICE', side: 'GT', value: '2', about: { type: 'ASSET', asset: 'NOPE', network: 'base' } }] } });
     const again = await chat().say('what is an oracle? and warn me when nope passes 2', { ...asks(wrong), text: 'It brings prices on chain.' }, { ...asks(propose(alert('ETH', 'GT', '2'))), text: 'An oracle brings prices on chain. I used ETH.' });
@@ -125,7 +126,7 @@ describe('several things in one message', () => {
     expect(second).toMatchObject({ action: 'PROPOSE', command: { type: 'ADD_CRYPTO_ACTION' } }); expect(second.after!.map(reply => reply.text)).toEqual(['Eu preparo uma coisa por vez. Peça o resto depois desta.']); expect(other.state.pending).toEqual(second.command);
   });
   it('two questions of one turn have their own buttons: one pressed under a message answers that message, and a number answers the last question', async () => {
-    const ask = async () => { const c = chat(), out = await c.say('warn me if WIF on Base passes 2, and swap 10 USDC to ETH', { ...swap({ network: null }), ok: true, lifecycle: null, text: '', intentAt: 1, asks: [whichWif()] }); return { c, tokens: out.replies.find(reply => reply.choices[0]?.label.startsWith('WIF'))!.choices, networks: out.replies.at(-1)!.choices, ids: out.choices.map(choice => choice.id) }; };
+    const ask = async () => { const c = chat({ unread: 1 }), out = await c.say('warn me if WIF on Base passes 2, and swap 10 USDC to ETH', { ...swap({ network: null }), ok: true, lifecycle: null, text: '', intentAt: 1, asks: [whichWif()] }); return { c, tokens: out.replies.find(reply => reply.choices[0]?.label.startsWith('WIF'))!.choices, networks: out.replies.at(-1)!.choices, ids: out.choices.map(choice => choice.id) }; };
     const { c, tokens, networks, ids } = await ask(); expect(tokens).toHaveLength(2); expect(networks.map(choice => choice.label)).toContain('Base'); expect(new Set(ids).size).toBe(ids.length);
     const picked = await c.tap(tokens[1]!.id); expect(picked).toMatchObject({ outcome: 'COPILOT_AUTOMATION_PROPOSAL', command: null }); expect(handoffs(picked.links)[0]).toMatchObject({ input: { expression: { root: { subject: { token: { network: 'base', mint: WIF_TOO } } } } } });
     // The swap is still waiting for its network, and the button under that question is the one that answers it. Pressed first, it leaves the other question, whose button then does nothing else.
@@ -145,7 +146,7 @@ describe('several things in one message', () => {
     expect(sent.action).toBe('PROPOSE'); expect(sent.texts).toHaveLength(1); expect(sent.texts[0]!.split('\n').sort()).toEqual(['The destination address comes from an earlier message of yours in this conversation. Check it before you apply.', '“ten thousand” → 10,000 USDC']);
   });
   it('what their own assets could earn leaves only under the grant while a question of FloFi\'s is open too', async () => {
-    const c = chat({ yields: true }); await c.say('swap 10 USDC to ETH', { ...says(''), ...swap({ network: null }) }); const out = await c.say('what could my tokens earn?', asks(earning()));
+    const c = chat({ yields: true, unread: 1 }); await c.say('swap 10 USDC to ETH', { ...says(''), ...swap({ network: null }) }); const out = await c.say('what could my tokens earn?', asks(earning()));
     expect(out.text).toMatch(/4\.12/); expect(out).toMatchObject({ action: 'REPLY', command: null, privateReport: true }); expect((c.state.copilot as { draft: unknown }).draft).not.toBeNull();
     // The public markets are nobody's.
     const none = chat({ yields: true, grant: 'NONE' }), refused = await none.say('what could my tokens earn?', asks(earning())); expect(refused.outcome).toBe('PORTFOLIO_CONSENT_REQUIRED'); expect(refused.privateReport).toBeUndefined();
@@ -201,7 +202,7 @@ describe('automations', () => {
     const weekly = chat(); await weekly.say('buy 20 USDC of ETH on Base every Monday at 9', asks(automations({ op: 'PROPOSE', rules: [{ kind: 'RECURRING_TRADE', schedule: { frequency: 'WEEKLY', weekday: 'MON', time: '09:00' }, trade: { side: 'BUY', asset: 'ETH', network: 'base', amount: '20', spend: 'USDC', quote: 'USDC' } }] })));
     expect((await weekly.say('forget it', asks(drop('1')))).text).toMatch(/^Proposal dropped\.\nA purchase of ETH with 20 USDC on Base, every week on Monday at 09:00/);
     // FloFi's own question about something else is still open after it, and still said to be.
-    const asking = chat(); await asking.say('warn me if ETH drops under 3000', asks(propose(alert('ETH', 'LT', '3000')))); await asking.say('swap 10 USDC to ETH', { ...says(''), ...swap({ network: null }) }); const aside = await asking.say('and drop that alert', asks(drop('1')));
+    const asking = chat({ unread: 1 }); await asking.say('warn me if ETH drops under 3000', asks(propose(alert('ETH', 'LT', '3000')))); await asking.say('swap 10 USDC to ETH', { ...says(''), ...swap({ network: null }) }); const aside = await asking.say('and drop that alert', asks(drop('1')));
     expect(aside.text).toMatch(/^Proposal dropped\.[\s\S]*Automations page\.\n[\s\S]*network/i); expect((asking.state.copilot as { draft: unknown }).draft).not.toBeNull(); expect(asking.history().at(-1)!.text).toContain('that is not known here');
     // The same message may ask for more, and an approval that is open is another thing altogether.
     const mixed = chat(); await mixed.say('10 USDC to ETH on Base, and warn me if ETH drops under 3000', { ...says(''), ...swap(), intentAt: 0, asks: [propose(alert('ETH', 'LT', '3000'))] }); const pending = mixed.state.pending; const more = await mixed.say('forget the alert, how much do I have?', asks(drop('1'), portfolio()));
@@ -298,7 +299,7 @@ describe('an answer is to the last thing asked', () => {
     expect((await chat({ agent: false }).say('yes')).outcome).toBe('AUTHORIZATION_REFUSED');
   });
   it('a button under an older question is never taken for the same place in a newer one', async () => {
-    const c = chat(), first = await c.say('swap 10 USDC to ETH', network), base = first.choices.find(choice => choice.label === 'Base')!; expect(first.text).toBe('Swap 10 USDC for ETH. On which network?');
+    const c = chat({ unread: 2 }), first = await c.say('swap 10 USDC to ETH', network), base = first.choices.find(choice => choice.label === 'Base')!; expect(first.text).toBe('Swap 10 USDC for ETH. On which network?\nBalance not checked.');
     // FloFi's question is still open after an answer about something else, so its own button still answers it.
     await c.say('what is Base?', says('A rollup.')); const answered = await c.tap(base.id); expect(answered).toMatchObject({ action: 'PROPOSE', command: { type: 'ADD_CRYPTO_ACTION' } });
     // Pressed again it is over, and nothing is proposed twice.
@@ -307,11 +308,11 @@ describe('an answer is to the last thing asked', () => {
     expect((await chat({ language: 'PT' }).tap('c1')).text).toBe('Essa pergunta já passou. Escreva o que você quer fazer.');
   });
   it('a network typed after another exchange, or in answer to a question of the model\'s own, is the model\'s to read', async () => {
-    const c = chat(); await c.say('swap 10 USDC to ETH', network); await c.say('actually make it 20', says('Sure. Which network: Base or Arbitrum?'));
+    const c = chat({ unread: 1 }); await c.say('swap 10 USDC to ETH', network); await c.say('actually make it 20', says('Sure. Which network: Base or Arbitrum?'));
     expect((await c.say('Base', { ...says(''), ...swap({ amount: '20' }) })).action).toBe('PROPOSE'); expect(JSON.stringify(c.state.pending)).toContain('"20"'); expect(c.requests).toHaveLength(3);
     const own = chat(), asked = await own.say('0.1 usdc to eth', says('Which network?')); expect(asked.choices.map(choice => choice.label)).toContain('Base'); await own.tap(asked.choices[0]!.id, says('Got it.')); expect(own.requests.at(-1)!.messages.at(-1)!.text).toBe('Base');
     // Right under FloFi's question, its text or its number is the button.
-    for (const word of ['base', '1']) { const d = chat(); await d.say('swap 10 USDC to ETH', network); expect((await d.say(word)).action, word).toBe('PROPOSE'); expect(d.requests, word).toHaveLength(1); }
+    for (const word of ['base', '1']) { const d = chat({ unread: 1 }); await d.say('swap 10 USDC to ETH', network); expect((await d.say(word)).action, word).toBe('PROPOSE'); expect(d.requests, word).toHaveLength(1); }
   });
   it('"sair" asks before it ends the messages, and a private request is no mode to leave', async () => {
     {
@@ -360,7 +361,7 @@ describe('when the provider does not answer', () => {
     }
   });
   it('what was open stays open, and an exact command still works', async () => {
-    const c = chat(); await c.say('swap 10 USDC to ETH', { ...says(''), ...swap({ network: null }) }); expect((await c.say('how much do I have?', BUSY)).outcome).toBe('PORTFOLIO_READ');
+    const c = chat({ unread: 1 }); await c.say('swap 10 USDC to ETH', { ...says(''), ...swap({ network: null }) }); expect((await c.say('how much do I have?', BUSY)).outcome).toBe('PORTFOLIO_READ');
     expect((await c.say('and what about gas on it all?', BUSY)).command).toBeNull(); expect((c.state.copilot as { draft: unknown }).draft).not.toBeNull(); expect((await chat().say('swap 1 USDC to WETH on Base slippage 50 bps')).action).toBe('PROPOSE');
   });
 });
@@ -440,7 +441,7 @@ describe('a button under an approval', () => {
 
 describe('the conversation a chat keeps', () => {
   it('opens as an older version left it: nothing of the new fields is needed', async () => {
-    const c = chat(); await c.say('swap 10 USDC to ETH', { ...says(''), ...swap({ network: null }) });
+    const c = chat({ unread: 1 }); await c.say('swap 10 USDC to ETH', { ...says(''), ...swap({ network: null }) });
     // As the build before this one stored it: buttons by place alone, no newer field, and a private context that lasted.
     const { signing: _signing, asked: _asked, walletAsked: _wallet, ...old } = c.state, copilot = { ...(old.copilot as Raw) }; void _signing; void _asked; void _wallet; for (const field of ['proposals', 'rulesAsk', 'derived']) delete copilot[field];
     c.state = parseState(JSON.stringify({ ...old, copilot, choices: old.choices.map((choice, at) => ({ id: `c${at + 1}`, label: choice.label })) }), 'EN'); expect((await c.tap('c1')).action).toBe('PROPOSE');
@@ -470,4 +471,31 @@ describe('the conversation a chat keeps', () => {
 it('a new Guardian and a change of one are links beside the rest of the message', async () => {
   const out = await chat({ language: 'PT' }).say('avisa se a saúde do meu empréstimo cair de 1.3 e troca 10 USDC por ETH na Base', { ...swap(), ok: true, lifecycle: null, text: '', intentAt: 1, asks: [guardians({ op: 'CREATE', guardians: [{ type: 'LENDING', conditions: [{ metric: 'HEALTH_FACTOR', comparison: 'LT', threshold: '1.3' }] }] })] });
   expect(out).toMatchObject({ action: 'PROPOSE' }); expect(out.privateReport).toBeUndefined(); expect(readGuardianLink(out.links[0]!.slice(GUARDIANS_PAGE.length))).toMatchObject({ kind: 'DRAFT', draft: { type: 'LENDING' } });
+});
+
+describe('BUILD-FLOFI-UFA-003: where the money can come from', () => {
+  const pays = (fields: Raw) => ({ ...says(''), ...plan({ actions: [act.transfer({ network: null, asset: null, amount: null, recipient: ANA, ...fields })] }) });
+  it('a request with no network is the one balance that covers it, in the wallet that has it, under the grant and with one read', async () => {
+    const c = chat({ language: 'PT' }), out = await c.say('troca 10 USDC por ETH', { ...says(''), ...swap({ network: null }) });
+    expect(out).toMatchObject({ action: 'PROPOSE', command: { type: 'ADD_CRYPTO_ACTION' } }); expect(out.texts).toEqual(['Sai de: USDC · Base']); expect(c.snapshot).toHaveBeenCalledTimes(1);
+    expect(c.state).toMatchObject({ portfolioTag: 'grant-one' }); expect(JSON.stringify(c.history())).not.toMatch(PRIVATE);
+    // The request that says its network reads nothing.
+    const whole = chat(); await whole.say('put 10 USDC into ETH on Base', { ...says(''), ...swap() }); expect(whole.snapshot).not.toHaveBeenCalled(); expect(whole.state.portfolioTag).toBeUndefined();
+  });
+  it('dollars are converted, and said before the link', async () => {
+    const c = chat({ language: 'PT' }), out = await c.say(`manda 20 dólares para ${ANA}`, pays({ share: { kind: 'USD', value: '20' } })); expect(out.action).toBe('PROPOSE'); expect(out.texts[0]!.split('\n')).toEqual(['Sai de: USDC · Base', 'US$ 20 ≈ 20 USDC']);
+  });
+  it('what no balance covers is said with what there is, only under the grant, and no model hears it', async () => {
+    const c = chat(), out = await c.say(`send 900000 USDC to ${ANA}`, pays({ asset: 'USDC', amount: '900000' })); expect(out).toMatchObject({ action: 'REPLY', command: null, privateReport: true }); expect(out.text).toMatch(/^Not enough balance\. Another amount\?\nAvailable: /);
+    await c.say('why?', says('Because.')); expect(JSON.stringify(c.requests.at(-1))).not.toMatch(PRIVATE); expect(JSON.stringify(c.requests.at(-1))).not.toMatch(/Not enough|Available/);
+  });
+  const changed = (changes: Raw) => plan({ language: 'PT', mode: 'EDIT', target: { step: null, ordinal: null }, changes }, 'change_workflow_step');
+  it('found a message before the request is whole: the proposal is still of that wallet and under the grant, until it takes something else', async () => {
+    const c = chat({ language: 'PT' }), asked = await c.say('manda 20 dólares', { ...says(''), ...plan({ actions: [act.transfer({ network: null, asset: null, amount: null, recipient: null, share: { kind: 'USD', value: '20' } })] }) }); expect(asked).toMatchObject({ action: 'REPLY', privateReport: true }); expect(c.state.shareWallet).toBeUndefined();
+    const whole = await c.say(`para ${ANA}`, { ...says(''), ...changed({ recipient: ANA }) }); expect(whole.action).toBe('PROPOSE'); expect(c.state).toMatchObject({ portfolioTag: 'grant-one', shareWallet: { namespace: 'eip155' } });
+    const moved = await c.say('melhor pela Arbitrum', { ...says(''), ...changed({ network: 'ARBITRUM' }) }); expect(moved.action).toBe('PROPOSE'); expect(c.state.shareWallet).toBeUndefined();
+  });
+  it('without the grant, or on WhatsApp, nothing is read and the network is asked as before', async () => {
+    for (const options of [{ grant: 'NONE' }, { surface: 'WHATSAPP' }] as const) { const c = chat(options), out = await c.say('swap 10 USDC to ETH', { ...says(''), ...swap({ network: null }) }); expect(out).toMatchObject({ action: 'REPLY', command: null }); expect(out.choices.map(choice => choice.label)).toContain('Base'); expect(c.snapshot).not.toHaveBeenCalled(); }
+  });
 });

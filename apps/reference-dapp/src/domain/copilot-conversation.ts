@@ -2,6 +2,7 @@
 import { AGENT_COPY, agentTypedOf, BALANCE_ANSWER, changedAmount, contactNumber, type AgentChange, type AgentStep, type AgentTyped } from './agent-typed';
 import { holdsRecoveryPhrase } from './bip39-english';
 import { typesExportedKey, withoutExportedKeys } from './exported-keys';
+import { looksForSource, mostOf, placeName, resolveSource, SOURCE_COPY, type FinancialAmount, type FinancialIntent, type FundingNeed, type FundingSource, type Signers } from './financial-intent';
 import { relativeAnswerIn, relativeAmountIn, walletShare, type RelativeAmount } from './relative-amount';
 import { figureOfAnother, spokenNumbers, type WrittenPart } from './written-number';
 import { parseCloakIntent } from './cloak-intent';
@@ -28,11 +29,12 @@ import type { Workflow } from './initial-workflow';
 import { lendingDetails } from './lending-authoring';
 import { workflowSteps, type WorkflowStep } from './workflow-steps';
 import { editCommandFor, removeCommandFor } from './workflow-edits';
-import { COINS_OF, COPILOT_AUTHORING_COMMANDS, COPILOT_NETWORK_LABEL, COPILOT_POOLS, addressesWritten, amountInWords, amountQuote, amountReadings, amountsBesideShare, checkedAmount, requestAssetLeftOut, writesAmount, writtenInstead, canonicalDecimal, copilotRejection, groundedAddress, groundedAmount, goalTokenLeft, groundedSigned, liquidityUnits, mentionedNetworks,
+import { COINS_OF, COPILOT_AUTHORING_COMMANDS, COPILOT_NETWORK_LABEL, COPILOT_POOLS, addressesWritten, amountInWords, amountQuote, amountReadings, amountsBesideShare, writtenAsDollars, writtenAsToken, checkedAmount, requestAssetLeftOut, writesAmount, writtenInstead, canonicalDecimal, copilotRejection, groundedAddress, groundedAmount, goalTokenLeft, groundedSigned, liquidityUnits, mentionedNetworks,
   nativeAssetNetwork, networkSaid, oneToken, percentWritten, protocolsSpelled, tokenNamed, planCopilotActions, proposalFromPlan, SELF_RECIPIENT, writtenPayments, type CarriedField, type CopilotOutcome, type Grounding, type SwapSource, type WrittenPayment,
   lendingWordsKeep, type LendingChoice } from './copilot-authoring';
 import { SOLANA_LIQUIDITY_DEFAULT_SLIPPAGE, solanaLiquidityDetails, type SolanaLiquidityInput } from './solana-liquidity-authoring';
 import { formatTokenAmount, parseTokenAmount } from './jupiter-authoring';
+import { formatTokenAmount as shownAmount, shortAddress } from './wallet-portfolio';
 import { ORCA_WHIRLPOOLS_DEVNET_LIQUIDITY } from '@defi-workflow-engine/action-registry';
 import { orcaLiquidityAmounts, orcaSqrtPriceAtTick } from '@defi-workflow-engine/reference-compiler';
 import { COPILOT_LIMITS, hasUnsafeCharacters, safeCopilotProse, type CopilotAction, type CopilotFeeTier, type CopilotLendingAction, type CopilotNetwork,
@@ -446,6 +448,11 @@ export type CopilotEnvironment = {
    * whose amount is not known is asked about, as before (the approval surfaces and the channels show no Canvas).
    */
   readonly canvasDrafts?: boolean;
+  /**
+   * BUILD-FLOFI-UFA-003: the surface looks for the balance a request can come from (`sourceAsked`, then `resolveSourceAsked` with its portfolio read). Only then is a value in dollars kept as one:
+   * without a price and a balance to convert it with, it is asked as an amount, as before.
+   */
+  readonly sourceReads?: boolean;
 };
 /** Engineering scope only: one FloFi-registered Orca position of the connected Solana Devnet wallet, as the position registry and the chain report it. */
 export type CopilotPosition = { readonly positionMint: string; readonly status: string; readonly tickLower: number | null; readonly tickUpper: number | null;
@@ -499,6 +506,7 @@ export type CopilotReply = {
   readonly drafts?: readonly CanvasSetupDraft[];
   /** BUILD-FLOFI-AI-ORCHESTRATION-001: the person asked to drop the proposal that is open: the surface discards it, exactly as its Dismiss button does. */
   readonly dismiss?: true;
+  /** BUILD-FLOFI-UFA-003: the request is covered only by several balances together, which no operation here takes from. What is known of it, for the surface; nothing of it is stored or told to a model. */ readonly funding?: FundingNeed;
   /** Whether the person means a plan of their own or the one shown, as the agent read it (absent: not said). It decides where the proposal goes, never what it is. */
   readonly placement?: 'NEW' | 'CONTINUE';
   /** BUILD-FLOFI-AGENTIC-HARNESS-002 (P06): the model asked for one more of a step there is (REPEAT). Without it, the step just added said again is that step, never a second one. */ readonly again?: true;
@@ -1815,9 +1823,13 @@ export function awaitingSwapNetwork(state: CopilotConversation): { readonly amou
  * qualifies only when it waits for exactly the amount of one open action whose asset and network the person stated (FIX-01: both
  * clarification paths carry the same structured metadata; the model's wording never widens what a shortcut may do).
  */
+/** FloFi asked for another amount, or which balance, of a request in dollars: a bare figure is dollars too. After any other question of FloFi's it is of the token that question names. */
+const dollarsAsked = (draft: Draft): boolean => draft.line === ASKED_SOURCE && stepTyped(draft.extras ?? {}, 0).worth !== undefined;
 export function awaitingAmount(state: CopilotConversation): AwaitingAmount | null {
   const draft = state.draft;
   if (!draft || !draft.amountFill || draft.depositFill || draft.rangeHold || !draft.question || draft.intent.kind !== 'ACTION') return null;
+  // Another value in dollars is what is asked there: a figure of the token would be read as one.
+  if (dollarsAsked(draft)) return null;
   if ((draft.expected ?? []).length !== 1 || draft.expected![0] !== 'amount' || draft.extras?.planned || draft.extras?.target) return null;
   const action = draft.intent.action;
   const spent = action.type === 'SWAP' ? { kind: 'SWAP' as const, asset: action.inputAsset, network: action.network }
@@ -1841,6 +1853,96 @@ export function awaitingAmount(state: CopilotConversation): AwaitingAmount | nul
     ...action.type === 'SWAP' && action.outputAsset && action.outputAsset !== 'OTHER' && settled('outputAsset', action.outputAsset) ? { canBridge: true as const } : {},
     ...draft.relative ? { relative: draft.relative } : {} };
 }
+/** The request without its value in dollars, once that is an amount. */
+const withoutWorth = (extras: Extras): Extras => {
+  if (!extras.typed) return extras;
+  const { steps, change, goal, ...rest } = extras.typed, bare = <T extends AgentStep>({ worth: _worth, ...step }: T) => { void _worth; return step; };
+  return { ...extras, typed: { ...rest, ...steps ? { steps: steps.map(bare) } : {}, ...change ? { change: bare(change) } : {}, ...goal ? { goal: bare(goal) } : {} } };
+};
+/** The value in dollars after a change of the open request: "make it 30" is 30 dollars, and 30 USDC, a share or another token is no value any more. */
+const worthAfter = (worth: string | undefined, moved: boolean, amount: string | null, asset: string | null, state: CopilotConversation): string | undefined =>
+  !worth || !moved ? worth : amount !== null && !writtenAsToken(state.segment.at(-1) ?? '', amount, asset) ? amount : undefined;
+/**
+ * BUILD-FLOFI-UFA-003: FloFi's open question as what the person wants done with their money, each field said or not said. Null: no question, or one about something else (several steps, a step of the
+ * plan, a debt, a deposit or a pool, which take from no balance of a wallet).
+ */
+export function financialIntentOf(state: CopilotConversation, env?: Pick<CopilotEnvironment, 'recipients'>): FinancialIntent | null {
+  const draft = state.draft, extras = draft?.extras ?? {};
+  if (!draft?.question || extras.planned || extras.target || extras.market || draft.depositFill || draft.rangeHold || (draft.shown ?? []).length && draft.expected?.includes('amount')) return null;
+  const typed = stepTyped(extras, 0), known = (value: CopilotNetwork | null | undefined): CopilotNetworkId | null => value && value !== 'OTHER' ? value : null, said = (value: string | null | undefined) => value && value !== 'OTHER' && !fiatReference(value) ? value : null;
+  const amountOf = (value: string | null): FinancialAmount | null => value !== null ? { kind: 'TOKEN', value } : typed.worth ? { kind: 'USD', value: typed.worth } : typed.share || draft.relative ? { kind: 'SHARE' } : null;
+  const made = (intent: Omit<FinancialIntent, 'unresolved'>, asksRecipient = false): FinancialIntent => ({ ...intent, unresolved: [...intent.amount === null ? ['amount' as const] : [], ...intent.spends === null ? ['spends' as const] : [],
+    ...intent.network === null ? ['network' as const] : [], ...intent.goal === 'CONVERT' && intent.receives === null ? ['receives' as const] : [], ...asksRecipient ? ['recipient' as const] : []] });
+  if (draft.intent.kind === 'GOAL') {
+    const { source, target } = draft.intent.goal, on = known(target.network);
+    if (target.use === 'LIQUIDITY') return null;
+    return made({ goal: target.use === 'SUPPLY' ? 'EARN' : on ? 'MOVE' : 'CONVERT', spends: said(source.asset), receives: said(target.asset), amount: amountOf(source.amount), network: known(source.network), destination: on, pays: null, protocol: extras.typed?.goal?.protocol ?? null });
+  }
+  if (draft.intent.kind !== 'ACTION') return null;
+  const { action } = draft.intent;
+  switch (action.type) {
+    case 'SWAP': return made({ goal: 'CONVERT', spends: said(action.inputAsset), receives: said(action.outputAsset), amount: amountOf(action.amount), network: known(action.network), destination: null, pays: null, protocol: null });
+    case 'BRIDGE': return made({ goal: 'MOVE', spends: said(action.asset), receives: said(action.outputAsset), amount: amountOf(action.amount), network: known(action.sourceNetwork), destination: known(action.destinationNetwork), crosses: true, pays: null, protocol: null });
+    case 'SUPPLY': return made({ goal: 'EARN', spends: said(action.asset), receives: null, amount: amountOf(action.amount), network: known(action.network), destination: null, pays: null, protocol: action.protocol });
+    case 'TRANSFER': {
+      const contact = typed.recipientRef && typed.recipientRef !== 'SELF' ? contactFor(typed.recipientRef, typed.recipientName, env?.recipients ?? [], state) : null, id = extras.savedRecipient ?? typed.recipientId, saved = (id ? env?.recipients?.find(item => item.id === id) : contact && typeof contact === 'object' && 'ecosystem' in contact ? contact : undefined)?.ecosystem ?? null, pays = action.recipient ? action.recipient.startsWith('0x') ? 'EVM' as const : 'SOLANA' as const : saved === 'EVM' || saved === 'SOLANA' ? saved : null;
+      return made({ goal: 'SEND', spends: said(action.asset), receives: null, amount: amountOf(action.amount), network: known(action.network), destination: null, pays, protocol: null }, !action.recipient && !extras.savedRecipient && !typed.recipientRef);
+    }
+    default: return null;
+  }
+}
+/** Whether a read of the person's balances can answer FloFi's open question, or part of it. */
+export const sourceAsked = (state: CopilotConversation, env: Pick<CopilotEnvironment, 'recipients' | 'pending' | 'sourceReads'>): boolean => env.sourceReads === true && activeNetworkScope() === 'PUBLIC_MAINNET'
+  // What goes on with a proposal still open takes what that one leaves, which no balance says yet.
+  && !(env.pending && state.draft?.extras?.typed?.placement === 'CONTINUE') && looksForSource(financialIntentOf(state, env));
+/** What a read of the balances answered. `holds`: it says what the person has, so it goes to them alone. */
+export type SourceAnswer = Result & { readonly holds: boolean; /** Of the reply's notes, the ones that say where the money comes from and how much of it dollars are. */ readonly found: readonly string[]; /** What it can come from, with the one wallet that has it when no other of theirs could be meant. */ readonly sources: readonly FoundSource[] };
+export type FoundSource = { readonly network: string; readonly asset: string; readonly amount: string | null; readonly wallet: { readonly namespace: 'eip155' | 'solana'; readonly address: string } | null };
+/**
+ * BUILD-FLOFI-UFA-003: the open request with the one balance that covers it, read by the surface for the person who asks. What it finds takes the engine's normal path: a proposal, or the next question.
+ * Null: there was nothing to look for, or what was read is of another moment, and the question stands. The model never learns what was found: the history keeps that FloFi asked, and no balance.
+ */
+export function resolveSourceAsked(state: CopilotConversation, env: CopilotEnvironment, report: PortfolioReadResult | null, signers: Signers): SourceAnswer | null {
+  const draft = state.draft, intent = financialIntentOf(state, env);
+  if (!draft || !intent || !sourceAsked(state, env) || contextChange(draft.snapshot, snapshotOf(env))) return null;
+  const language = state.language === 'PT' ? 'PT' : 'EN', copy = SOURCE_COPY[language], m = copilotCopy(language), found = report?.ok && !report.report.snapshot.mocked ? resolveSource(intent, report.report.snapshot, signers, report.report.omittedWallets > 0) : { kind: 'UNKNOWN' as const };
+  // The question was already asked once: this is its answer, not another one.
+  const before: CopilotConversation = { ...state, clarifications: Math.max(0, state.clarifications - 1), transcript: state.transcript.at(-1)?.role === 'assistant' ? state.transcript.slice(0, -1) : state.transcript };
+  if (!found) return null;
+  // A step already in the plan takes or gives that token there, or gives what this one is to use: today's balance does not say what will be left.
+  const planned = draft.snapshot.workflow.nodes.some(node => !node.actionType.startsWith('mock-')), touches = (item: FundingSource) => { const source = amountSource({ asset: item.symbol, network: item.network }); return !source || workflowTouches(draft.snapshot.workflow, source); };
+  if (planned && (found.kind === 'RESOLVED' ? touches(found.from) : found.kind === 'CHOICES' ? found.from.some(touches) : true)) return null;
+  const place = (item: FundingSource) => `${item.symbol} · ${placeName(item)}`, fields = draft.intent.kind === 'GOAL' ? { asset: 'sourceAsset', network: 'sourceNetwork' } : draft.intent.kind === 'ACTION' && draft.intent.action.type === 'SWAP' ? { asset: 'inputAsset', network: 'network' }
+    : { asset: 'asset', network: draft.intent.kind === 'ACTION' && draft.intent.action.type === 'BRIDGE' ? 'sourceNetwork' : 'network' };
+  // A deposit with no network named is made where the money is: nothing was said that moves it anywhere else.
+  const patchOf = (item: FundingSource) => ({ [fields.asset]: intent.spends ?? item.symbol, [fields.network]: item.network, ...draft.intent.kind === 'GOAL' && intent.goal === 'EARN' && intent.destination === null ? { targetNetwork: item.network } : {} }), usd = intent.amount?.kind === 'USD' ? intent.amount.value : null;
+  const asked = intent.amount?.kind === 'TOKEN' ? intent.amount.value : null;
+  const sourceOf = (item: FundingSource, only: boolean, amount: string | null): FoundSource => { const { namespace, address } = (report as Extract<PortfolioReadResult, { ok: true }>).report.snapshot.wallets[item.source.wallet]!;
+    return { network: item.source.network, asset: item.symbol, amount, wallet: only && (namespace === 'eip155' || namespace === 'solana') ? { namespace, address } : null }; };
+  if (found.kind === 'RESOLVED') {
+    const carried = [...new Set([...draft.extras?.carried ?? [], fields.asset, fields.network, ...found.amount !== null ? ['amount'] : []])] as CarriedField[], extras = { ...found.amount !== null ? withoutWorth(draft.extras ?? {}) : draft.extras ?? {}, carried };
+    const result = sealed(tallied(resolveIntent(patchIntent(draft.intent, { ...patchOf(found.from), ...found.amount !== null ? { amount: found.amount } : {} }), before, env, null, extras), env), env);
+    const notes = [...intent.network === null || intent.spends === null ? [`${copy.from}: ${place(found.from)}`] : [], ...usd !== null && found.amount !== null ? [`${copy.dollars(usd)} ≈ ${language === 'PT' ? found.amount.replace('.', ',') : found.amount} ${found.from.symbol}`] : [], ...found.sure ? [] : [copy.partial]];
+    return { ...result, reply: { ...result.reply, notes: [...notes, ...result.reply.notes] }, holds: notes.length > 0, found: notes, sources: [sourceOf(found.from, found.only, found.amount ?? asked)] };
+  }
+  const { relative: _relative, ...open } = draft; void _relative;
+  const say = (text: string, options: Draft['options'], notes: readonly string[], extra: Partial<CopilotReply> = {}): SourceAnswer => {
+    // With no balance to pick, what can still change is how much.
+    const asked = question(before, m, text, options.map(option => option.label), { ...open, options, ...options.length ? {} : { amountFill: draft.intent.kind === 'ACTION', expected: [...new Set<DraftField>(['amount', ...open.expected ?? []])] }, ...intent.amount?.kind === 'SHARE' && draft.relative ? { relative: draft.relative } : {} }, notes, { ...extra, recall: ASKED_SOURCE });
+    // What was found of their balances is said to the person alone.
+    return { ...asked, holds: true, found: notes, sources: [], next: { ...asked.next, ...asked.next.draft ? { draft: { ...asked.next.draft, line: ASKED_SOURCE } } : {}, transcript: asked.next.transcript.map((entry, at, all) => at === all.length - 1 ? { ...entry, text: COPILOT_TRANSCRIPT.asked + ASKED_SOURCE } : entry) } };
+  };
+  const held = (item: FundingSource, units = item.source.least) => `${shownAmount(units.toString(), item.source.asset.decimals, language)} ${place(item)}`;
+  switch (found.kind) {
+    case 'CHOICES': return { ...say(copy.which, found.from.slice(0, COPILOT_LIMITS.maxOptions).map(item => ({ label: place(item), fill: { kind: 'ACTION' as const, patch: patchOf(item) } })), []), sources: found.from.map(item => sourceOf(item, false, asked)) };
+    case 'DISTRIBUTED': return say(copy.several, [], found.from.map(item => held(item)), { funding: found.need });
+    case 'ELSEWHERE': return say(copy.elsewhere, [], found.from.map(item => `${place(item)} · ${shortAddress((report as Extract<PortfolioReadResult, { ok: true }>).report.snapshot.wallets[item.source.wallet]!.address)}`));
+    case 'SHORT': return say(copy.short, [], found.best ? [`${copy.available}: ${held(found.best, mostOf(intent, found.best))}`] : []);
+    case 'UNKNOWN': return { reply: { kind: 'CLARIFICATION', text: draft.question!, options: draft.shown ?? [], notes: [copy.unread] }, next: state, holds: false, found: [], sources: [] };
+  }
+}
+/** What the history has of an answer that came from a balance. */
+const ASKED_SOURCE = 'which balance to use, or another amount';
 /** BUILD-FLOFI-PRODUCT-FIX-010 (P11): the token FloFi's open question is about to spend, while that question is only on which network. Null for any other question, and for one of several steps. */
 export function awaitingNetwork(state: CopilotConversation): { readonly asset: string } | null {
   const draft = state.draft, expected = draft?.expected ?? [];
@@ -2986,8 +3088,8 @@ function readTurn(current: CopilotConversation, raw: string, env: CopilotEnviron
   }
   if (state.draft?.question && (readers ? resumeRequest(text) : [ASSIST_COPY.EN.resumeOption, ASSIST_COPY.PT.resumeOption].some(label => label === text)) && !contextChange(state.draft.snapshot, snapshotOf(env))) {
     const draft = state.draft;
-    return { kind: 'LOCAL', reply: reply('CLARIFICATION', ASSIST_COPY[language].resumed(state.draft.question), { options: draft.shown ?? draft.options.map(option => option.label) }),
-      next: aside(state, text, COPILOT_TRANSCRIPT.asked + draft.question, { concept: null }) };
+    return { kind: 'LOCAL', reply: reply('CLARIFICATION', ASSIST_COPY[language].resumed(state.draft.question), { options: draft.shown ?? draft.options.map(option => option.label), ...draft.line !== undefined ? { recall: draft.line } : {} }),
+      next: aside(state, text, askedLine(draft), { concept: null }) };
   }
   const catalogQuestion = readers ? swapCatalogQuestion(text) : null;
   if (catalogQuestion) return { kind: 'LOCAL', reply: reply('ANSWER',
@@ -3125,7 +3227,7 @@ function readTurn(current: CopilotConversation, raw: string, env: CopilotEnviron
       // "Half a USDC" is half of one, which the model reads; only a share of what they hold is FloFi's to fill.
       const relative = !readers && amountInWords(text, waiting.asset) ? null : shareAnswerIn(text, waiting.asset);
       if (relative) return { kind: 'LOCAL', reply: reply('CLARIFICATION', draft.question, { options: [] }),
-        next: { ...withUser(state, text), draft: { ...draft, relative } } };
+        next: { ...withUser(state, text), draft: { ...draft, relative, ...draft.extras ? { extras: withoutWorth(draft.extras) } : {} } } };
       // An explicit choice changes only the funding side. Keep the requested output on the original chain and
       // let the existing universal bridge planner ask for a fresh source amount and validate the route.
       const funding = env.surface === 'TELEGRAM' ? null : /^(?:use (\w+) from|usar (\w+) (?:da|de)) (.+)$/i.exec(text);
@@ -3219,10 +3321,17 @@ function readTurn(current: CopilotConversation, raw: string, env: CopilotEnviron
         const filled = patchIntent(draft.intent, { amount, inputAsset: unit }, draft.expected);
         return local(resolveIntent(filled, answeredDraft(state, filled, picked), env, null, extras));
       }
-      const intent = option?.fill.kind === 'ACTION' ? patchIntent(draft.intent, option.fill.patch, draft.expected) : patchIntent(draft.intent, { amount }, draft.expected);
+      // BUILD-FLOFI-UFA-003: another figure for a value in dollars is another value in dollars, unless it is written with its token.
+      if (!option && !unit && env.sourceReads && env.balanceAnswer !== true && dollarsAsked(draft)) {
+        const typed = stepTyped(extras, 0), next = answeredDraft(state, draft.intent, picked);
+        return local(resolveIntent(draft.intent, typed.worth === amount ? next : { ...next, clarifications: 0 }, env, null, withStepTyped(extras, 0, { ...typed, worth: amount! })));
+      }
+      // "20 USDC" where no token was said yet answers both.
+      const unnamed = unit && draft.intent.kind === 'ACTION' && draft.intent.action.type !== 'LIQUIDITY' && inputAssetOf(draft.intent.action) === null ? { [draft.intent.action.type === 'SWAP' ? 'inputAsset' : 'asset']: unit } : {};
+      const intent = option?.fill.kind === 'ACTION' ? patchIntent(draft.intent, option.fill.patch, draft.expected) : patchIntent(draft.intent, { amount, ...unnamed }, draft.expected);
       // BUILD-FLOFI-AI-ORCHESTRATION-001: 25%, 50%, 75% and Max send the figure as the person's answer, and it says what their wallet holds: no model reads it.
       const fromBalance = env.agent === true && !option && amount !== null && waiting !== null && env.balanceAnswer !== false;
-      return local(resolveIntent(intent, answeredDraft(fromBalance ? withDerived(state, env, amount) : state, intent, picked, fromBalance ? BALANCE_ANSWER : undefined), env, null, extras));
+      return local(resolveIntent(intent, answeredDraft(fromBalance ? withDerived(state, env, amount) : state, intent, picked, fromBalance ? BALANCE_ANSWER : undefined), env, null, option ? extras : withoutWorth(extras)));
     }
   }
   // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (R09–R12): "adicione mais 10 USDC para Pedro", "remova a Dayane", "mude o Caio para 25": an edit of
@@ -4102,10 +4211,10 @@ function revisedDraft(draft: Draft, intent: Extract<CopilotIntentV2, { kind: 'ED
     const spent: CopilotAction = { type: 'SWAP', network: goal.source.network, inputAsset: goal.source.asset, outputAsset: goal.target.asset, amount: kept, slippageBps: null }, { protocol, payment: _payment, ...change } = typed.change ?? {}; void _payment;
     const changed = typedChanges({ composition: false, role: null, actions: [spent] }, { ...NO_CHANGES, amount }, change, m.subject.request, language, state, env);
     if ('result' in changed) return stillOpen(draft, changed.result, state);
-    const { computed, noted: _noted, ...settledBefore } = before, { share, amountSaid, recipientRef, recipientName, recipientId, ...others } = before.typed?.goal ?? {}, moved = changed.changes.amount !== null || change.share !== undefined || kept !== source.amount, paid = recipient !== null || change.recipientRef !== undefined; void _noted;
-    return { intent: { ...draft.intent, language, goal: { ...goal, source: { ...goal.source, amount: change.share ? null : changed.changes.amount ?? kept }, recipient: paid ? recipient : goal.recipient ?? null } },
+    const { computed, noted: _noted, ...settledBefore } = before, { share, worth, amountSaid, recipientRef, recipientName, recipientId, ...others } = before.typed?.goal ?? {}, moved = changed.changes.amount !== null || change.share !== undefined || kept !== source.amount, dollars = worthAfter(worth, moved, inputAsset ? null : amount, goal.source.asset, state), paid = recipient !== null || change.recipientRef !== undefined; void _noted;
+    return { intent: { ...draft.intent, language, goal: { ...goal, source: { ...goal.source, amount: change.share || dollars ? null : changed.changes.amount ?? kept }, recipient: paid ? recipient : goal.recipient ?? null } },
       extras: { ...settledBefore, ...changed.note ? { noted: changed.note } : {}, ...changed.settled || computed?.length && !moved ? { computed: [0] } : {},
-        typed: { ...before.typed, goal: { ...others, ...!moved && share ? { share } : {}, ...!moved && amountSaid ? { amountSaid } : {}, ...!paid && recipientRef ? { recipientRef, ...recipientName ? { recipientName } : {}, ...recipientId ? { recipientId } : {} } : {},
+        typed: { ...before.typed, goal: { ...others, ...dollars ? { worth: dollars } : {}, ...!moved && share ? { share } : {}, ...!moved && amountSaid ? { amountSaid } : {}, ...!paid && recipientRef ? { recipientRef, ...recipientName ? { recipientName } : {}, ...recipientId ? { recipientId } : {} } : {},
           ...changed.step, ...protocol ? { protocol } : {} } } }, ...changed.derived ? { derived: changed.derived } : {} };
   }
   const { at, elsewhere } = draftSteps(draft, target, typed, env);
@@ -4118,11 +4227,14 @@ function revisedDraft(draft: Draft, intent: Extract<CopilotIntentV2, { kind: 'ED
   if ('result' in changed) return stillOpen(draft, changed.result, state);
   const applied = applyChanges(base, changed.changes, true);
   if (!applied.ok) return notInRequest(applied.field);
-  const now = changed.released(applied.base.actions[0]!), next: CopilotIntentV2 = draft.intent.kind === 'COMPOSITION' ? { ...draft.intent, language, actions: actions.map((item, place) => place === index ? now : item) }
+  const { worth } = stepTyped(before, index), { changes: { inputAsset: otherAsset, amount: figure } } = intent, revised = changed.released(applied.base.actions[0]!);
+  const dollars = worthAfter(worth, 'amount' in revised && 'amount' in action && action.amount !== revised.amount || typed.change?.share !== undefined, otherAsset ? null : figure, inputAssetOf(revised), state);
+  const now = dollars && 'amount' in revised ? { ...revised, amount: null } as CopilotAction : revised, next: CopilotIntentV2 = draft.intent.kind === 'COMPOSITION' ? { ...draft.intent, language, actions: actions.map((item, place) => place === index ? now : item) }
     : { ...draft.intent, language, action: now } as CopilotIntentV2;
   // What the earlier call said of a field stands until this one says something else of it.
-  const { share, amountSaid, recipientRef, recipientName, recipientId, ...others } = stepTyped(before, index), moved = !('amount' in action) || !('amount' in now) || action.amount !== now.amount || typed.change?.share !== undefined, paid = changed.changes.recipient !== null || typed.change?.recipientRef !== undefined;
-  const step: AgentStep = { ...others, ...!moved && share ? { share } : {}, ...!moved && amountSaid ? { amountSaid } : {},
+  const { share, worth: _worth, amountSaid, recipientRef, recipientName, recipientId, ...others } = stepTyped(before, index), moved = dollars !== worth || !('amount' in action) || !('amount' in now) || action.amount !== now.amount || typed.change?.share !== undefined, paid = changed.changes.recipient !== null || typed.change?.recipientRef !== undefined;
+  void _worth;
+  const step: AgentStep = { ...others, ...dollars ? { worth: dollars } : {}, ...!moved && share ? { share } : {}, ...!moved && amountSaid ? { amountSaid } : {},
     ...!paid && recipientRef ? { recipientRef, ...recipientName ? { recipientName } : {}, ...recipientId ? { recipientId } : {} } : {}, ...changed.step };
   const kept = agentCarriedOver(draft, next), steps = actions.map((_, place) => place === index ? step : stepTyped(before, place)), several = draft.intent.kind === 'COMPOSITION';
   const computed = [...(before.computed ?? []).filter(place => place !== index || !moved), ...several && changed.settled ? [index] : []];
@@ -4864,6 +4976,13 @@ function resolveGoal(intent: Extract<CopilotIntentV2, { kind: 'GOAL' }>, state: 
   // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the agent's goal is its reading of the whole conversation; only a typed address must still be the user's own.
   if (env.agent && intent.goal.recipient && !carried.has('recipient') && !groundedAddress(conversationWords(state, env), intent.goal.recipient)) return question(state, m, m.addressNotFound('recipient'), [],
     { intent: { ...intent, goal: { ...intent.goal, recipient: null } }, expected: ['recipient'], amountFill: false, snapshot: snapshotOf(env), extras, options: [] });
+  const value = worthAsked(intent.goal.source.amount, stepTyped(extras, 0), state, env, extras, language);
+  if (value?.unsaid) return question(state, m, value.unsaid, [], null);
+  if (value) {
+    const { source } = intent.goal, { worth: _worth, ...typed } = stepTyped(extras, 0); void _worth;
+    intent = { ...intent, goal: { ...intent.goal, source: { ...source, amount: null, ...fiatReference(source.asset) === 'USD' ? { asset: null } : {} } } };
+    extras = { ...extras, typed: { ...extras.typed, goal: { ...extras.typed?.goal, ...typed, worth: value.worth } } };
+  }
   const goal = env.agent ? intent.goal
     : groundedGoal(intent.goal, text, carried), grounded: Extract<CopilotIntentV2, { kind: 'GOAL' }> = { ...intent, goal };
   const prose = intent.answer ? lendingProse(state, intent.answer) : null, explained = prose ? [c.explanation(prose)] : [];
@@ -4880,7 +4999,8 @@ function resolveGoal(intent: Extract<CopilotIntentV2, { kind: 'GOAL' }>, state: 
       ({ label: ['Kamino Lend', 'Jupiter Lend'][at]!, fill: { kind: 'EXTRAS', extras: { ...extras, typed: { ...extras.typed, goal: { ...extras.typed?.goal, protocol } }, lending: { 0: { protocol: LENDING_PROTOCOL_ID[protocol]! } } } } })) });
   // What the agent typed for the goal belongs to the step that spends the person's own funds (its amount) and to the last one (whose it ends up).
   // An amount FloFi computed for the goal ("10% more") is its own arithmetic in the step that spends it.
-  const own = new Set<CarriedField>(extras.typed && extras.computed?.includes(0) ? ['amount'] : []);
+  // Where it comes from was read in a balance (`resolveSourceAsked`): settled in the step that takes it, whatever word the person used for the money.
+  const own = new Set<CarriedField>([...extras.typed && extras.computed?.includes(0) || carried.has('amount') ? ['amount' as const] : [], ...carried.has('sourceAsset') ? ['asset', 'inputAsset', 'network', 'sourceNetwork'] as const : []]);
   const goalSteps = (count: number): Extras => { const { protocol: _protocol, recipientRef, recipientName, recipientId, ...first } = extras.typed?.goal ?? {}; void _protocol;
     const last: AgentStep = { ...recipientRef ? { recipientRef } : {}, ...recipientName ? { recipientName } : {}, ...recipientId ? { recipientId } : {} };
     return !extras.typed ? {} : { ...extras, typed: { ...extras.typed, steps: Array.from({ length: count }, (_, at): AgentStep => ({ ...at === 0 ? first : {}, ...at === count - 1 ? last : {} })) } }; };
@@ -4893,7 +5013,7 @@ function resolveGoal(intent: Extract<CopilotIntentV2, { kind: 'GOAL' }>, state: 
   const plan: GoalPlan = droppedTarget ? { kind: 'NEEDS', field: 'targetAsset', options: [...new Set(supplyAssets)].slice(0, COPILOT_LIMITS.maxOptions) }
     : planGoal({ ...plannerGoal(goal), ...lendingProtocol ? { lendingProtocol } : {} }, activeNetworkScope());
   // "Put all my USDC into SOL": one step whose amount is a share of the balance is asked, and answered, like the same step asked for by name.
-  if (plan.kind === 'NEEDS' && plan.field === 'amount' && extras.typed?.goal?.share) {
+  if (plan.kind === 'NEEDS' && plan.field === 'amount' && (extras.typed?.goal?.share || extras.typed?.goal?.worth)) {
     const one = planGoal({ ...plannerGoal({ ...goal, source: { ...goal.source, amount: DRAFT_PROBE_AMOUNT } }), ...lendingProtocol ? { lendingProtocol } : {} }, activeNetworkScope());
     if (one.kind === 'PLAN' && one.steps.length === 1) {
       const action = { ...stepCopilotAction(one.steps[0]!, goal.recipient ?? null), amount: null } as CopilotAction;
@@ -6152,6 +6272,16 @@ function readingNotes(action: CopilotAction, g: Grounding, saved: readonly strin
   }
   return [...new Set(notes)];
 }
+/**
+ * BUILD-FLOFI-UFA-003: the value in dollars a step takes: as the agent typed it, or an amount the person wrote as dollars alone. Null: it takes none. `unsaid`: a figure nobody said, with FloFi's question.
+ */
+function worthAsked(amount: string | null, typed: AgentStep, state: CopilotConversation, env: CopilotEnvironment, extras: Extras, language: CopilotLanguage): { readonly worth: string; readonly unsaid: string | null } | null {
+  if (!env.sourceReads || !extras.typed || extras.revised || (extras.carried ?? []).includes('amount')) return null;
+  const worth = typed.worth ?? (amount !== null && !typed.share && writtenAsDollars(state.segment.join('\n'), amount) ? amount : null);
+  if (worth === null) return null;
+  const known = checkedAmount(worth, { text: segmentText(state), addressText: conversationWords(state, env), language, step: typed });
+  return { worth, unsaid: known.ok ? null : known.question };
+}
 /** Planners → exact grammar → (for an existing step) the typed edit command → editor preview → proposal. */
 function author(intent: CopilotIntentV2, actions: readonly CopilotAction[], composition: boolean, carriedIn: ReadonlySet<CarriedField>, state: CopilotConversation,
   env: CopilotEnvironment, notes: readonly string[], describe: (sentence: string) => string, label: string, editNodeId: string | null = null,
@@ -6165,6 +6295,18 @@ function author(intent: CopilotIntentV2, actions: readonly CopilotAction[], comp
   }
   // BUILD-BASE-001: the conversation (CopilotIntentV2) authors on the catalog networks too. PR B: with the verified Orca price and the funding swap.
   // BUILD-CHAT-LEARNING-001: learned vocabulary may only widen which networks/tokens the user named (see `Grounding.lexicon`).
+  // BUILD-FLOFI-UFA-003: "50 dólares de SOL" is a value. It stays one, whatever token it is paid with, until FloFi has a price to say how much of that token it is.
+  if (!composition && intent.kind === 'ACTION' && actions.length === 1) {
+    const [action] = actions as [CopilotAction], typed = stepTyped(extras, 0);
+    if (action.type === 'SWAP' || action.type === 'BRIDGE' || action.type === 'TRANSFER' || action.type === 'SUPPLY') {
+      const value = worthAsked(action.amount, typed, state, env, extras, language);
+      if (value?.unsaid) return question(state, m, value.unsaid, [], null);
+      if (value) {
+        actions = [{ ...action, amount: null, ...fiatReference(inputAssetOf(action)) === 'USD' ? action.type === 'SWAP' ? { inputAsset: null } : { asset: null } : {} } as CopilotAction];
+        extras = withStepTyped(extras, 0, { ...typed, worth: value.worth });
+      }
+    }
+  }
   const lexicon = lexiconOf(state, env);
   // BUILD-FLOFI-UNIFIED-COPILOT-001: unambiguous typos of network and coin names ("arbriturm", "etheruem") are read as the name they clearly are,
   // but FloFi always says how it read them before it proposes: a corrected word never becomes a proposal in the same turn it was written.
