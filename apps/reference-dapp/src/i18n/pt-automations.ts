@@ -9,6 +9,7 @@ export const portugueseAutomations: Readonly<Record<string, string>> = {
   'Link and verify your Bitcoin wallet to sell BTC.': 'Vincule e verifique a sua carteira Bitcoin para vender BTC.',
   'Connect the wallet for the stablecoin network. BTC sales also require your verified Bitcoin wallet.': 'Conecte a carteira da rede da stablecoin. A venda de BTC também exige a sua carteira Bitcoin verificada.',
   // Workspace
+  'Editing is unavailable right now: the token list of this network could not be read. Try again in a moment.': 'Não dá para editar agora: a lista de tokens desta rede não pôde ser lida. Tente de novo em instantes.',
   'Edit': 'Editar', 'Automations': 'Automações', 'Open Automations': 'Abrir Automações', 'Loading automations…': 'Carregando as automações…',
   'FloFi evaluates the schedules and price conditions you set, and asks you before every execution. Nothing runs or signs on its own: each proposal goes through a fresh simulation, your Strategy Manifest review and your own wallet signature.':
     'O FloFi avalia os agendamentos e as condições de preço que definir e pergunta-lhe antes de cada execução. Nada corre nem assina sozinho: cada proposta passa por uma nova simulação, pela sua revisão do Strategy Manifest e pela assinatura da sua própria carteira.',

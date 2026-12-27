@@ -95,7 +95,10 @@ export async function claimApprovalHandoff(secret: string, share: boolean | null
     if (remoteAutomationApproval(secret)) {
       const claimed = await remoteApproval<ClaimedProposal>('claim', [secret, share === true]);
       // The API recorded the run of a recurring operation; this server starts it and loads its first step.
-      return { ok: true, value: claimed.view.executionPlan === 'SEQUENTIAL' ? await workflowRunClaimed(await surface(), claimed.view.approvalId, await currentWalletPrincipals()) : claimed };
+      if (claimed.view.executionPlan !== 'SEQUENTIAL') return { ok: true, value: claimed };
+      const started = await workflowRunClaimed(await surface(), claimed.view.approvalId, await currentWalletPrincipals());
+      // KAN-146: where it came from is the API's to say, in the claim it proved.
+      return { ok: true, value: { ...started, ...claimed.origin ? { origin: claimed.origin } : {} } };
     }
     const value = await claimApproval(await surface(), secret, await currentWalletPrincipals(), share === null ? null : share === true);
     notify(secret); return { ok: true, value };

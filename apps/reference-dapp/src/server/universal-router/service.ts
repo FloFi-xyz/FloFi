@@ -70,6 +70,11 @@ const isObject = evm.isObject;
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
 const REFUSALS = [4001, 4100, 4200];
 /** Provider failures that say nothing about the route (retry later) rather than "the reviewed route is no longer offered". */
+/**
+ * KAN-143: a provider failure that says nothing of the route and usually ends at once (a limit on requests, a server error, a dropped connection, an unreadable answer).
+ * The re-check just before the wallet asks once more after a pause; a timeout already took all the time a request has, and an access or address error answers the same.
+ */
+const PASSING = /_(HTTP_(?:425|5\d\d)|RATE_LIMITED|UNAVAILABLE|RESPONSE_INVALID)$/, REQUOTE_PAUSE_MS = 700;
 const AVAILABILITY = /_(HTTP_\d+|RATE_LIMITED|TIMEOUT|UNAVAILABLE|RESPONSE_TOO_LARGE|RESPONSE_INVALID|URL_INVALID)$/;
 const SCAN_BLOCKS = 2_000, SCAN_WINDOWS = 5;
 /** BUILD-FLOFI-MAYAN-INTEGRATION-001: Review failures that belong to one route (not to the owner or the chain): the next executable route may be reviewed. */
@@ -855,10 +860,15 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     if (outputRefusal) return invalidate(outputRefusal);
     let fresh: UniversalRoute;
     try {
-      fresh = asked ? await asked() : await requoteOf(record, f);
+      fresh = await (asked ? asked() : requoteOf(record, f)).catch(async cause => {
+        if (!(cause instanceof Error) || !PASSING.test(cause.message)) throw cause;
+        await new Promise(resolve => setTimeout(resolve, REQUOTE_PAUSE_MS));
+        return requoteOf(record, f);
+      });
     } catch (cause) {
       const code = cause instanceof Error ? cause.message : '';
-      if (AVAILABILITY.test(code) || !CODE.test(code)) fail('UNIVERSAL_ROUTE_REVALIDATION_UNAVAILABLE');
+      // The cause goes to the operational log (closed codes only, `failure.ts`), which could not say what the provider had answered.
+      if (AVAILABILITY.test(code) || !CODE.test(code)) throw new Error('UNIVERSAL_ROUTE_REVALIDATION_UNAVAILABLE', { cause });
       if (isBitcoin(route.destinationChain) && isBitcoinQuotePolicyRefusal(code)) {
         return invalidate(code);
       }

@@ -10,7 +10,7 @@ import { HookHarness } from '../test-utils/hook-harness';
 type Proof = { proven: string | null; connected: string | null; checking: boolean; busy: boolean; error: string | null };
 const NO_PROOF: Proof = { proven: null, connected: null, checking: false, busy: false, error: null };
 const f = vi.hoisted(() => ({ language: 'EN' as 'EN' | 'PT', offered: true, presence: null as { accounts: boolean; signedIn: boolean } | null, asked: [] as boolean[], proofs: {} as Record<string, Partial<Proof>>,
-  workflow: { workflowId: 'w', revision: 0, nodes: [] as unknown[] }, view: null as Record<string, unknown> | null, claim: vi.fn(), read: vi.fn(), hash: '0xhash' }));
+  workflow: { workflowId: 'w', revision: 0, nodes: [] as unknown[] }, view: null as Record<string, unknown> | null, claim: vi.fn(), read: vi.fn(), apply: vi.fn(), hash: '0xhash' }));
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 vi.mock('react-dom', async original => ({ ...await original<typeof import('react-dom')>(), createPortal: (node: ReactNode) => node }));
 vi.mock('../i18n/locale', async original => {
@@ -20,7 +20,7 @@ vi.mock('../i18n/locale', async original => {
 vi.mock('../accounts/privy-context', () => ({ useAccountsOffered: () => f.offered, useFloFiPrivy: () => null }));
 vi.mock('../state/product-bootstrap', () => ({ useProductBootstrap: () => ({ walletHint: [], copilotMode: null }) }));
 vi.mock('../state/account-presence', () => ({ useAccountPresence: (enabled: boolean) => { f.asked.push(enabled); return { presence: enabled ? f.presence : null, prefetch: () => undefined }; } }));
-vi.mock('../state/workflow-store', () => ({ useWorkflow: () => ({ state: { workflow: f.workflow }, restoreWorkflow: () => undefined }) }));
+vi.mock('../state/workflow-store', () => ({ useWorkflow: () => ({ state: { workflow: f.workflow }, restoreWorkflow: (workflow: typeof f.workflow) => { f.workflow = workflow; } }) }));
 vi.mock('../domain/saved-workflow', () => ({ savedWorkflowHash: () => f.hash }));
 vi.mock('./wallet-selector', () => ({ useWalletSelector: () => ({ choose: async () => null }) }));
 vi.mock('../state/jupiter-store', () => ({ useOptionalJupiter: () => null }));
@@ -28,7 +28,7 @@ vi.mock('../state/build009-wallet-store', () => ({ useOptionalBuild009Wallet: ()
 vi.mock('../app/wallet-session-action', () => ({}));
 vi.mock('./wallet-proof', async original => ({ ...await original<typeof import('./wallet-proof')>(),
   useWalletProof: (namespace: string | null) => ({ ...NO_PROOF, ...namespace ? f.proofs[namespace] : {}, refresh: async () => undefined, proveEvm: async () => undefined, proveSolana: async () => undefined }) }));
-vi.mock('../app/approve-action', () => ({ approvalHandoffView: f.read, claimApprovalHandoff: f.claim, approvalHandoffPreview: async () => ({ ok: false, code: 'UNUSED' }) }));
+vi.mock('../app/approve-action', () => ({ approvalHandoffView: f.read, claimApprovalHandoff: f.claim, markApprovalApplied: f.apply, approvalHandoffPreview: async () => ({ ok: false, code: 'UNUSED' }) }));
 vi.mock('./workflow-run-panel', () => ({ WorkflowRunPanel: () => null }));
 vi.mock('./approval-bitcoin-bridge', () => ({ ApprovalBitcoinBridge: () => null }));
 vi.mock('./dashboard/bitcoin-chat-card', () => ({ BitcoinChatCard: () => null }));
@@ -68,6 +68,7 @@ const inAutomation = { onAutomationChange: () => undefined };
 
 beforeEach(() => {
   f.language = 'EN'; f.offered = true; f.presence = { accounts: true, signedIn: false }; f.proofs = {}; f.workflow = { workflowId: 'w', revision: 0, nodes: [] };
+  f.apply.mockImplementation(async () => ({ ok: true, value: { ...f.view, status: 'APPLIED', claimedByYou: true } }));
   f.read.mockImplementation(async (secret: string) => secret === SECRET ? { ok: true, value: f.view } : { ok: false, code: 'HANDOFF_NOT_FOUND' });
   f.claim.mockImplementation(async () => ({ ok: true, value: { view: { ...f.view, status: 'APPLIED', claimedByYou: true, automationOwner: OWNER }, workflow: null } }));
   newTab(); tab.location.hash = `#${SECRET}`;
@@ -174,5 +175,36 @@ describe('the proposal\'s link stays in this tab', () => {
     tab.location.search = '?view=canvas'; tab.location.hash = `#${SECRET}`;
     takeSecret(); await settle();
     expect(tab.location).toMatchObject({ pathname: '/approve', search: '?view=canvas', hash: '' });
+  });
+});
+
+describe('KAN-126: a run that waits for "Choose how to authorize" has no step to confirm yet', () => {
+  const transfer = { requesterKind: 'CHANNEL_CONVERSATION', clientName: 'Telegram', executionPlan: 'SEQUENTIAL', steps: [{ index: 0, action: 'transfer', network: 'base', destinationNetwork: null }] };
+  const leftover = { workflowId: 'workflow-local', revision: 1, nodes: [] as unknown[] }, step = { workflowId: 'workflow-local', revision: 1, nodes: [{ nodeId: 'send' }] as unknown[] };
+  const claimedRun = (workflow: unknown) => ({ ok: true, value: { view: { ...f.view, status: 'CLAIMED', claimedByYou: true, workflowRun: { run: {}, stepWallet: OWNER } }, workflow } });
+  const run = (page: ReactElement<Props>[]) => page.find(element => typeof element.props.onProposal === 'function')!.props as { onProposal: (proposal: unknown) => void };
+  beforeEach(() => { f.proofs = { eip155: { proven: OWNER, connected: OWNER } }; f.workflow = leftover; });
+
+  it('never sends the previewed or remembered workflow as the applied one, so no mismatch is shown and nothing says it is loading', async () => {
+    f.claim.mockImplementation(async () => claimedRun(null));
+    f.apply.mockResolvedValue({ ok: false, code: 'HANDOFF_WORKFLOW_MISMATCH' });
+    const { page } = await open(transfer);
+    expect(f.claim).toHaveBeenCalledOnce(); expect(f.apply).not.toHaveBeenCalled();
+    expect(page.filter(element => element.props.role === 'alert')).toEqual([]);
+    expect(page.some(element => element.props.role === 'status' && textOf(element).includes('Loading your exact proposal'))).toBe(false);
+  });
+  it('confirms the exact step once, when the run loads it after the choice', async () => {
+    f.claim.mockImplementation(async () => claimedRun(null));
+    const { page } = await open(transfer);
+    run(page).onProposal(claimedRun(step).value);
+    host.render(() => ApprovalHandoff({ slot: { nodeType: 1 } as unknown as HTMLElement })); await settle();
+    expect(f.apply).toHaveBeenCalledExactlyOnceWith(SECRET, step);
+  });
+  it('still reports a mismatch the server finds in the loaded workflow', async () => {
+    f.claim.mockImplementation(async () => claimedRun(step));
+    f.apply.mockResolvedValue({ ok: false, code: 'HANDOFF_WORKFLOW_MISMATCH' });
+    const { page } = await open(transfer);
+    expect(f.apply).toHaveBeenCalledWith(SECRET, step);
+    expect(page.some(element => element.props.role === 'alert')).toBe(true);
   });
 });

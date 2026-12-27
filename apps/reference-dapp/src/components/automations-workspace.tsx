@@ -42,9 +42,9 @@ import { bindingViolation, NO_LIMITS } from '../automations/limits';
 import { endsBeforeFirstRun, movedBy, planBy, validateAutomationInput, type AutomationInput } from '../automations/definition';
 import { automationCapabilityIssue } from '../domain/copilot-automation';
 import { readAutomationHandoff, type AutomationHandoff } from '../domain/automation-link';
-import { movedOf, named as assetName, operationOf, planSlippage } from '../automations/plan';
+import { movedOf, named as assetName, operationOf, planSlippage, runsAsWorkflow } from '../automations/plan';
 import { PlanChoice, PlanSummary } from './automation-plan';
-import { browserZone, conditionCheck, deposits, draftOfPlan, draftOfRoute, draftOfReuse, draftOfRule, draftOfSupply, editableRule, editedInput, initialDraft, inputOf, plannedOf, planOwner, plans, planSpend, reusableRule, type AutomationForm as Draft, type Traded } from '../domain/automation-form';
+import { browserZone, conditionCheck, deposits, draftOfPlan, draftOfRoute, draftOfReuse, draftOfRule, draftOfSupply, editableRule, editedInput, editWaits, initialDraft, inputOf, plannedOf, planOwner, plans, planSpend, reusableRule, reusedInput, type AutomationForm as Draft, type Traded } from '../domain/automation-form';
 export { draftOfRoute, draftOfRule } from '../domain/automation-form';
 import { observedOf, type RouteAction } from '../automations/assets';
 import { TOKEN_SALE_UNAVAILABLE, tokenRouteOf, tokenSaleIssue, tokenSellable, tokenSwapAsset, sameToken, WATCH_MAX, type AutomationToken } from '../domain/automation-token';
@@ -266,6 +266,7 @@ function RuleCard({ capabilities, rule, busy, run, owner, onHistory, onCanvas }:
     {editable && (editing ? <CreateForm editing={editing} initial={draftOfRule(editing)} capabilities={capabilities} owner={owner}
       busy={busy} run={run} onCreated={() => setEditing(null)}/>
       : <button type="button" className="workspace-action" disabled={busy} onClick={() => setEditing(rule)}>{t('Edit')}</button>)}
+    {capabilities && editWaits(rule) && <p className="muted" data-edit-waits="">{t('Editing is unavailable right now: the token list of this network could not be read. Try again in a moment.')}</p>}
     {/* KAN-111: an ended automation never comes back by itself. It fills in the form of a new one, which its owner checks and creates; this one stays ended, with its history. */}
     {capabilities && reusableRule(rule) && (reusing ? <CreateForm reusing={reusing} initial={draftOfReuse(reusing, Date.now())} capabilities={capabilities} owner={owner} busy={busy} run={run} onCreated={() => setReusing(null)}/>
       : <button type="button" className="workspace-action" disabled={busy} data-reuse="" onClick={() => setReusing(rule)}>{t('Use again')}</button>)}
@@ -451,7 +452,7 @@ export function CreateForm({ editing, reusing, capabilities, owner, busy, run, i
   const effectiveRoute: FormRoute | undefined = needsOther && d.asset === 'TOKEN' ? tokenFormRoute(routeCapabilities, d.token) : needsOther ? routeCapabilities?.routes.find(r => r.asset === d.asset && r.network === d.network && r.quote === route?.quote && r.side === route?.side) : route;
   const notifyOnly = d.kind === 'DAILY_WATCH' || d.source === 'NONE';
   const effectiveMarket = needsOther ? routeCapabilities?.supplies?.find(item => item.network === d.network) : market;
-  const planCapability = (needsOther ? routeCapabilities : capabilities)?.plans, planUnavailable = repeating && Boolean(d.plan) && !planCapability?.executable;
+  const planCapability = (needsOther ? routeCapabilities : capabilities)?.plans, /* A swap repeated as an operation keeps the swap's own flow: it needs no workflow runs. */ planUnavailable = repeating && Boolean(d.plan) && runsAsWorkflow(d.plan) && !planCapability?.executable;
   const actionIssue = repeating ? planUnavailable : supplying ? Boolean(market) && !effectiveMarket?.executable : trades && (!effectiveRoute || !effectiveRoute.executable);
   /** Why this deposit cannot be created, at any step: its market has no such asset or is not handed over here, or none of them is. */
   const supplyIssue = !supplying ? null : market && d.supplyAsset && !market.assets.includes(d.supplyAsset) ? 'AUTOMATION_SUPPLY_ASSET_UNSUPPORTED' : needsOther || market?.executable ? null : market || d.network ? market?.reason ?? 'OWNER_EXECUTION_NOT_IMPLEMENTED'
@@ -492,7 +493,7 @@ export function CreateForm({ editing, reusing, capabilities, owner, busy, run, i
     if (incomplete) { setIssue(incomplete); return; }
     let input: AutomationInput;
     try {
-      input = editing ? editedInput(d, editing) : inputOf(d);
+      input = editing ? editedInput(d, editing) : reusing ? reusedInput(d, reusing) : inputOf(d);
     } catch { setIssue(validTimeZone(d.timezone) ? 'AUTOMATION_EXPIRY_INVALID' : 'AUTOMATION_ZONE_INVALID'); return; }
     const valid = validateAutomationInput(input, Date.now());
     if (!valid.ok) { setIssue(valid.code); return; }

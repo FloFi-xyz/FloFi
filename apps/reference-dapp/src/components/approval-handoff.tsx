@@ -46,6 +46,8 @@ import { APPROVAL_DECLINE_EVENT, type SigningCardRequest } from './signing-surfa
 import { activeNetworkScope, mainnetCounterpart, TEST_NETWORK_NOT_AVAILABLE } from '../domain/network-scope';
 import { networkIdentity } from '../domain/network-registry';
 import { WorkflowRunPanel } from './workflow-run-panel';
+import { occurrenceDate } from '../appv2/automation-reference';
+import type { ApprovalOrigin } from '../platform/approve';
 import { McpRoutePage, McpRouteState } from './mcp-route-state';
 import { APPROVAL_NOTICE, approvalNoticePhase, type ApprovalNoticeExecution } from '../domain/approval-notice';
 
@@ -167,7 +169,7 @@ export function takeSecret(presented = typeof window === 'undefined' ? '' : wind
  * wallet). `onClaimedWallet`: the proven wallet the loaded proposal belongs to (null until loaded). `onSigningCardChange` (V2-MCP-APPROVAL-UX-003):
  * what the signing card may say about this request (whether "Reject request" is offered, see `declinable`; whether an AI client sent it).
  */
-export function ApprovalHandoff({ onAutomationId, onAutomationChange, slot = null, surface = 'canvas', embedded = false, onSurfaceChange, onAvailabilityChange, onGateChange, onSigningCardChange, onClaimedWallet, onClaimedDestination, execution = null }: { onAutomationId?: (id: string | null) => void; onAutomationChange?: ((automation: boolean) => void) | undefined; slot?: HTMLElement | null;
+export function ApprovalHandoff({ onAutomationId, onAutomationOrigin, onAutomationChange, slot = null, surface = 'canvas', embedded = false, onSurfaceChange, onAvailabilityChange, onGateChange, onSigningCardChange, onClaimedWallet, onClaimedDestination, execution = null }: { onAutomationId?: (id: string | null) => void; /** KAN-146: the automation and date the claimed proposal came from. */ onAutomationOrigin?: (origin: ApprovalOrigin | null) => void; onAutomationChange?: ((automation: boolean) => void) | undefined; slot?: HTMLElement | null;
   /** BUILD-FLOFI-UNIVERSAL-CHANNEL-EXECUTION-PARITY-001: the shown execution's phase (AppShell), so a loaded proposal's notice follows it. */
   execution?: ApprovalNoticeExecution;
   surface?: 'signing' | 'canvas'; embedded?: boolean; onSurfaceChange?: ((surface: 'signing' | 'canvas') => void) | undefined; onAvailabilityChange?: (available: boolean) => void;
@@ -193,6 +195,9 @@ export function ApprovalHandoff({ onAutomationId, onAutomationChange, slot = nul
   const [copied, setCopied] = useState(false);
   const [claimedBy, setClaimedBy] = useState<string | null>(null);
   const [claimedDestination, setClaimedDestination] = useState<{ workflowId: string; address: string } | null>(null);
+  /** KAN-126: whether the claim or the run put its own workflow in the editor. A run that still waits for "Choose how to authorize" loads none yet. */
+  const [applicable, setApplicable] = useState(false);
+  const [origin, setOrigin] = useState<ApprovalOrigin | null>(null);
   const applying = useRef<number | null>(null);
   const acting = useRef(false);
   const generation = useRef(0);
@@ -229,7 +234,7 @@ export function ApprovalHandoff({ onAutomationId, onAutomationChange, slot = nul
       const manage = new URLSearchParams(window.location.search).get('view') === 'receipt-sharing';
       generation.current++;
       onAvailabilityChange?.(false);
-      setSecret(found); setView(null); setPreview(null); setResolved(false); setError(null); setClaimed(false); setShare(null); setRecovery(null); setClosed(false); setClaimedBy(null);
+      setSecret(found); setView(null); setPreview(null); setResolved(false); setError(null); setClaimed(false); setApplicable(false); setOrigin(null); setShare(null); setRecovery(null); setClosed(false); setClaimedBy(null);
       setDeclinedFrom(null);
       setSharingOnly(manage);
       if (!found) { setResolved(true); return; }
@@ -311,17 +316,18 @@ export function ApprovalHandoff({ onAutomationId, onAutomationChange, slot = nul
     previewed.current = generation.current;
     restoreWorkflow(preview.workflow as SemanticWorkflow);
   }, [preview, available, claimed, restoreWorkflow]);
-  // Once the proposal is applied, the server checks that the FloFi workflow hashes to exactly the proposal.
+  // Once the proposal is applied, the server checks that the FloFi workflow hashes to exactly the proposal. KAN-126: only a workflow the claim or the run loaded is
+  // sent; the previewed cards of a run no step of which waits for its owner yet (or a workflow this browser kept) are not it, and were refused as a mismatch.
   useEffect(() => {
     const current = generation.current;
-    if (!secret || !claimed || applying.current === current || view?.status === 'APPLIED' || state.workflow.revision === 0) return;
+    if (!secret || !claimed || !applicable || applying.current === current || view?.status === 'APPLIED' || state.workflow.revision === 0) return;
     applying.current = current;
     void markApprovalApplied(secret, state.workflow).then(result => {
       if (current !== generation.current) return;
       if (result.ok) setView(result.value); else setError(result.code);
     }).catch(() => { if (current === generation.current) setError('APPROVAL_UNAVAILABLE'); })
       .finally(() => { if (applying.current === current) applying.current = null; });
-  }, [state.workflow, claimed, secret, view?.status]);
+  }, [state.workflow, claimed, applicable, secret, view?.status]);
 
   async function run(action: () => Promise<void>) {
     if (acting.current) return; acting.current = true; setBusy(true); setError(null);
@@ -340,13 +346,13 @@ export function ApprovalHandoff({ onAutomationId, onAutomationChange, slot = nul
     if (current !== generation.current) return;
     if (automationChat && !result.view.automationOwner) throw new Error('APPROVAL_UNAVAILABLE');
     // BUILD-CHAT-E2E-001: a multi-step workflow's step is signed by the run's wallet of that step's own namespace.
-    setView(result.view); setClaimed(true); setClaimedBy(result.view.requesterKind === 'AUTOMATION_RULE' && result.view.executionPlan !== 'SEQUENTIAL' ? result.view.automationOwner ?? null : result.view.workflowRun?.stepWallet ?? claimant);
+    setView(result.view); setClaimed(true); setOrigin(result.origin ?? null); setClaimedBy(result.view.requesterKind === 'AUTOMATION_RULE' && result.view.executionPlan !== 'SEQUENTIAL' ? result.view.automationOwner ?? null : result.view.workflowRun?.stepWallet ?? claimant);
     const address = result.view.workflowRun?.stepDestinationWallet;
     setClaimedDestination(address && result.workflow ? { workflowId: result.workflow.workflowId, address } : null);
     // Reuse the existing validated workflow restoration path, which invalidates prior Review authority even if the hash is unchanged.
     // Simulation, Manifest Review and transaction signatures remain separate actions. A multi-step workflow may have no step to load yet
     // (the owner chooses how to authorize it, or the previous step has not reconciled).
-    if (result.workflow) restoreWorkflow(result.workflow as SemanticWorkflow);
+    if (result.workflow) { restoreWorkflow(result.workflow as SemanticWorkflow); setApplicable(true); }
   });
   /** BUILD-CHAT-E2E-001: a run update. Only a loaded step (continue, start, resume) enters the editor; a status poll never does. */
   const onRunProposal = useCallback((proposal: ClaimedProposal) => {
@@ -354,7 +360,7 @@ export function ApprovalHandoff({ onAutomationId, onAutomationChange, slot = nul
     if (proposal.workflow) {
       const address = proposal.view.workflowRun?.stepDestinationWallet;
       setClaimedDestination(address ? { workflowId: proposal.workflow.workflowId, address } : null);
-      restoreWorkflow(proposal.workflow as SemanticWorkflow);
+      restoreWorkflow(proposal.workflow as SemanticWorkflow); setApplicable(true);
       setClaimedBy(proposal.view.workflowRun?.stepWallet ?? null);
     }
   }, [restoreWorkflow]);
@@ -418,6 +424,8 @@ export function ApprovalHandoff({ onAutomationId, onAutomationChange, slot = nul
   const loadedFor = loaded ? claimedBy : null;
   const automationId = loaded && view.requesterKind === 'AUTOMATION_RULE' && !automationRun ? view.approvalId : null;
   useEffect(() => { onAutomationId?.(automationId); return () => onAutomationId?.(null); }, [automationId, onAutomationId]);
+  const shownOrigin = loaded ? origin : null;
+  useEffect(() => { onAutomationOrigin?.(shownOrigin); return () => onAutomationOrigin?.(null); }, [shownOrigin, onAutomationOrigin]);
   const blocked = available && !loaded;
   useEffect(() => {
     onGateChange?.(blocked);
@@ -597,6 +605,8 @@ export function ApprovalHandoff({ onAutomationId, onAutomationChange, slot = nul
   const notice = APPROVAL_NOTICE[approvalNoticePhase(execution, view.workflowRun?.run)];
   if (loaded) message = <p role="status">{recovery ? tr('Proposal restored for its proven owner. Run a fresh simulation before approval. Existing runs remain available in Your runs; reconcile an interrupted run before starting again.')
     : <><strong>{tr(notice[0])}</strong> {tr(notice[1])}</>}</p>;
+  // KAN-126: the run waits for its owner's choice, which its own panel below asks for: nothing is loading.
+  else if (claimed && !busy && !applicable && view.workflowRun) message = null;
   else if (claimed || busy) message = <p role="status"><strong>{tr("Nothing is authorized yet.")}</strong> {tr('Loading your exact proposal…')}</p>;
   else if (recoverable) message = <p><strong>{tr("Nothing is authorized yet.")}</strong>{tr(" This proposal is already in a FloFi workflow for your wallet. Restore it to continue. An interrupted run stays in Your runs: reconcile it before starting again.")}</p>;
   else if (view.claimedByAnotherWallet) message = <p><strong>{tr("Nothing is authorized yet.")}</strong>{tr(" Another wallet already opened this proposal. If it was yours, connect that wallet; otherwise ask for a new proposal.")}</p>;
@@ -607,6 +617,7 @@ export function ApprovalHandoff({ onAutomationId, onAutomationChange, slot = nul
       <p className="approval-notice-source"><svg className="approval-notice-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8"
         strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01"/></svg>
         <span className="eyebrow">{tr(view.developerProjectId ? 'Request sent by {0} (unverified project name)' : 'Request sent by {0}', view.clientName)}</span>
+        {origin && <span className="approval-network" data-automation-reference="approval">{origin.name} · {occurrenceDate(origin, language)}</span>}
         <span className="status-badge info" aria-label={tr("Approval status")}>{tr(STATUS_TEXT[view.status] ?? view.status)}</span>
         <span className="approval-network">{tr(view.networkEnvironment === 'MAINNET' ? 'Mainnet' : 'Public testnet')} · {tr(networks)}{real ? <> · <strong>{tr('Real funds')}</strong></> : null}</span></p>
       {message}
@@ -616,7 +627,7 @@ export function ApprovalHandoff({ onAutomationId, onAutomationChange, slot = nul
         {wrongWallet && <button type="button" className="secondary" disabled={proof.busy} onClick={prove}>{tr('Use another wallet')}</button>}
         {!claimed && (!allProven || wrongWallet) && signIn}
         {recoverable && allProven && <button type="button" className="primary" disabled={busy} onClick={() => void claim()}>{tr('Restore proposal')}</button>}
-        {error && !needsSharingChoice && !wrongWallet && !loaded && proven && !recoverable && <button type="button" className="secondary" disabled={busy} onClick={() => void (claimed
+        {error && !needsSharingChoice && !wrongWallet && !loaded && proven && !recoverable && <button type="button" className="secondary" disabled={busy} onClick={() => void (claimed && applicable
           ? run(async () => { const current = generation.current, result = unwrap(await markApprovalApplied(secret!, state.workflow)); if (current === generation.current) setView(result); })
           : claim())}>{tr('Retry loading proposal')}</button>}
         {!claimed && <button type="button" className="quiet" data-close-approval="" disabled={busy} onClick={() => close()}>{tr('Close approval')}</button>}

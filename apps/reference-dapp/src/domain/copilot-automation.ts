@@ -4,6 +4,7 @@ import { COPILOT_NETWORK_IDS, networkIdentity } from './network-registry';
 import { groundedAmount, mentionedNetworks, TESTNET_WORDS } from './copilot-authoring';
 import { validateAutomationInput, type AutomationInput } from '../automations/definition';
 import { observedOf, quoteOfNetwork, routeStrategy } from '../automations/assets';
+import { runsAsWorkflow } from '../automations/plan';
 import type { CapabilityView } from '../automations/views';
 import type { CopilotLanguage } from './copilot-messages';
 import { portugueseAutomations } from '../i18n/pt-automations';
@@ -523,7 +524,7 @@ export function automationCapabilityIssue(input: AutomationInput, capabilities: 
   // policy, a wallet of the other kind, a flow not enabled), instead of one sentence for every cause.
   const blocked = (reason: string | null | undefined) => reason && Object.hasOwn(ERROR_TEXT, reason) && ERROR_TEXT[reason] || 'This action is not enabled on this deployment.';
   // An operation or a workflow repeated whole: the server names the step it cannot hand over; here only whether it repeats them at all.
-  if (action?.kind === 'PLAN') return capabilities.plans?.executable ? null : blocked(capabilities.plans?.reason ?? 'WORKFLOW_RUNS_NOT_ENABLED');
+  if (action?.kind === 'PLAN') return capabilities.plans?.executable || !runsAsWorkflow(action.strategy) ? null : blocked(capabilities.plans?.reason ?? 'WORKFLOW_RUNS_NOT_ENABLED');
   if (action?.kind === 'SUPPLY') {
     const market = capabilities.supplies?.find(item => item.network === action.network);
     return !market?.executable ? blocked(market?.reason) : market.assets.includes(action.asset) ? null : ERROR_TEXT.AUTOMATION_SUPPLY_ASSET_UNSUPPORTED!;
