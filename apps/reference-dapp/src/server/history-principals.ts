@@ -24,12 +24,12 @@ type Env = Readonly<Record<string, string | undefined>>;
 export type HistoryPrincipalSeams = { readonly proven?: () => Promise<readonly WalletPrincipal[]>; readonly account?: () => Promise<readonly WalletPrincipal[]> };
 
 /** The wallets held by this request's verified FloFi account session; empty without an account, a database or inside embedded approval. */
-export async function accountWalletPrincipals(env: Env = process.env, seams: { host?: AccountHost | null; embedded?: boolean } = {}): Promise<readonly WalletPrincipal[]> {
+export async function accountWalletPrincipals(env: Env = process.env, seams: { host?: AccountHost | null; embedded?: boolean; unread?: 'null' | 'throw' } = {}): Promise<readonly WalletPrincipal[]> {
   const embedded = seams.embedded ?? (await headers()).get('x-flofi-pathname') === EMBEDDED_APPROVAL_PATH;
   if (embedded) return [];
   const host = seams.host !== undefined ? seams.host : await accountHost(env);
   if (!host) return [];
-  const session = await currentAccountSession(host, env);
+  const session = await currentAccountSession(host, env, seams.unread);
   if (!session) return [];
   return host.store.walletAddresses(session.accountId);
 }

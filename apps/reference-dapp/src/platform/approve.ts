@@ -13,6 +13,7 @@
  * A deployment's surface is assembled from per-surface CONTRIBUTIONS (each: an approval-link scheme and the profiles of the requester
  * kinds it serves); a requester kind without a profile, or a secret no registered scheme owns, is simply not found.
  */
+import { provenWallet } from '../domain/wallet-context.ts';
 import { isReviewedGas } from '../workflow-runs/execution-groups.ts';
 import type { Database } from '@defi-workflow-engine/cloud-runtime';
 import type { Workflow } from '../domain/initial-workflow';
@@ -215,13 +216,13 @@ export async function previewApproval(surface: ApprovalSurface, secret: unknown,
 export async function claimApproval(surface: ApprovalSurface, secret: unknown, wallets: readonly WalletRef[], share: boolean | null, now = new Date()): Promise<ClaimedProposal> {
   const { handoff: current, digest, kinds, profile } = await locate(surface, secret, now);
   const namespace = approvalNamespace(current.plan, current.requesterKind), sequence = current.plan.kind === 'SEQUENTIAL';
-  const wallet = wallets.find(w => w.namespace === namespace) ?? refuse(namespace === 'solana' ? 'SOLANA_WALLET_PROOF_REQUIRED' : 'EVM_WALLET_PROOF_REQUIRED');
+  const wallet = provenWallet(wallets, namespace) ?? refuse(namespace === 'solana' ? 'SOLANA_WALLET_PROOF_REQUIRED' : 'EVM_WALLET_PROOF_REQUIRED');
   // BUILD-CHAT-E2E-001: a sequence needs this deployment's workflow runs and a proven wallet of EVERY namespace it uses, before it is claimed.
   if (sequence && !surface.workflowRuns) refuse('WORKFLOW_RUNS_NOT_ENABLED');
   // BUILD-FLOFI-UNIVERSAL-CHANNEL-EXECUTION-PARITY-001 (flofi-workflow review): a run of ONE step needs the certified one-step schema; ask BEFORE the
   // claim commits, so a reversed 0032 or a failed read refuses with nothing claimed (never a CLAIMED handoff whose run can never be created).
   if (sequence && current.plan.steps.length === 1 && !await surface.workflowRuns!.store.singleStepRuns().catch(() => false)) refuse('WORKFLOW_RUN_SINGLE_STEP_NOT_ENABLED');
-  if (sequence) for (const ns of planNamespaces(current.plan)) if (!wallets.some(w => w.namespace === ns)) refuse(ns === 'solana' ? 'SOLANA_WALLET_PROOF_REQUIRED' : 'EVM_WALLET_PROOF_REQUIRED');
+  if (sequence) for (const ns of planNamespaces(current.plan)) if (!provenWallet(wallets, ns)) refuse(ns === 'solana' ? 'SOLANA_WALLET_PROOF_REQUIRED' : 'EVM_WALLET_PROOF_REQUIRED');
   const verified = await verifyHandoff(current, surface.runtime, profile.policy);
   // The requester's own rule reads only the handoff's immutable requester data, so deciding it before the row lock is exact.
   const rule = profile.claimPolicy ? await profile.claimPolicy(current, wallet) : { ok: true } as const;

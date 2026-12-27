@@ -14,7 +14,8 @@
  * addresses are ever read or accepted: no private key, seed phrase or secret is asked for or stored. Nothing here connects, signs or sends.
  */
 import { bitcoinAddressRefusal, parseBitcoinAddress, isUniversalQuoteSubject, UNIVERSAL_NETWORKS, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
-import { operationWalletAddress } from './wallet-inventory';
+import { walletIdentity } from './wallet-inventory';
+import { operationWalletAddress, walletContext } from './wallet-context';
 
 export type DestinationEcosystem = 'evm' | 'solana';
 export type DestinationSource = 'SESSION' | 'ACCOUNT' | 'SAVED' | 'MANUAL';
@@ -53,17 +54,27 @@ export type DestinationResolution =
   | { readonly kind: 'UNAVAILABLE' }
   | { readonly kind: 'NONE' };
 
-const canonical = (ecosystem: DestinationEcosystem, address: string) => ecosystem === 'evm' ? address.toLowerCase() : address;
-/** Review P2: a candidate is used only when its ADDRESS is valid for the ecosystem (the same canonical check the server binds), not just its label. */
-const validFor = (ecosystem: DestinationEcosystem, address: string) => operationWalletAddress(ecosystem, address.trim()) !== null;
-const unique = (wallets: readonly DestinationCandidate[]) => wallets.filter((wallet, index) =>
-  wallets.findIndex(other => canonical(other.ecosystem, other.address) === canonical(wallet.ecosystem, wallet.address)) === index);
+const unique = (wallets: readonly DestinationCandidate[]) => {
+  const byId = new Map<string, DestinationCandidate>();
+  for (const wallet of wallets) {
+    const address = wallet.address.trim(), id = walletIdentity(wallet.ecosystem, address);
+    if (!byId.has(id)) byId.set(id, address === wallet.address ? wallet : { ...wallet, address });
+  }
+  return [...byId.values()];
+};
 
-/** The owner's destination wallet of `ecosystem` by the order above. */
+/** Keep the existing session/account/device precedence, including an explicit
+ * choice when an account read failed. A receiving address never needs a signer. */
 export function resolveDestinationWallet(ecosystem: DestinationEcosystem, inventory: DestinationInventory): DestinationResolution {
-  const of = (tier: readonly DestinationCandidate[]) => unique(tier.filter(wallet => wallet.ecosystem === ecosystem && validFor(ecosystem, wallet.address)));
-  const all = unique([...of(inventory.session), ...of(inventory.account), ...of(inventory.saved)]);
-  for (const [index, tier] of [of(inventory.session), of(inventory.account), of(inventory.saved)].entries()) {
+  const of = (tier: readonly DestinationCandidate[]) => {
+    const candidates = unique(tier.filter(wallet => wallet.ecosystem === ecosystem));
+    const { wallets } = walletContext(candidates.map(wallet => ({ namespace: ecosystem === 'evm' ? 'eip155' : 'solana',
+      address: wallet.address, provider: wallet.providerName, origin: wallet.source === 'SESSION' ? 'CONNECTED' : wallet.source === 'ACCOUNT' ? 'ACCOUNT' : 'SAVED' })));
+    return candidates.filter((_, index) => wallets[index]?.receivable);
+  };
+  const tiers = [of(inventory.session), of(inventory.account), of(inventory.saved)];
+  const all = unique(tiers.flat());
+  for (const [index, tier] of tiers.entries()) {
     // The session tier answers at once; the account tier (and the saved one below it) waits for the account's wallets to be read.
     if (index === 1 && inventory.loading) return { kind: 'LOADING' };
     if (index >= 1 && inventory.accountUnavailable && tier.length) return { kind: 'CHOOSE', candidates: all, unconfirmed: true };

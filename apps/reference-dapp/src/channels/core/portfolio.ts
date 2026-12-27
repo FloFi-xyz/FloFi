@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Only the deployment's consent lookup constructs this port. Neither the
 // Telegram sender nor a model supplies an account, wallet address or balance.
+import { distinctWallets, operationWalletAddress, resolveWallet, walletContext, walletKey } from '../../domain/wallet-context.ts';
 import { amountSource, type AwaitingAmount } from '../../domain/amount-shortcuts.ts';
 import { portfolioFailedText, portfolioHeldNowText, portfolioReportText, portfolioUnreadText } from '../../domain/portfolio-chat.ts';
 import { PORTFOLIO_EVM_NETWORKS, type PortfolioIntent } from '../../domain/portfolio-intent.ts';
@@ -51,25 +52,30 @@ export async function portfolioAnswer(access: TelegramPortfolio, intent: Portfol
 export async function grantedReport(access: TelegramPortfolio, networks: readonly string[] | undefined): Promise<PortfolioReadResult> {
   const bitcoin = access.bitcoin && (!networks?.length || networks.includes('bitcoin')) ? [{ namespace: 'bip122' as const, address: access.bitcoin }] : [];
   // A question about Bitcoin alone needs no other wallet, and none is missing from its answer.
-  const { wallets: others, omitted } = bitcoin.length && networks?.length && networks.every(network => network === 'bitcoin') ? { wallets: [], omitted: 0 } : readable(access.wallets, networks ?? [], MAX_WALLETS - bitcoin.length);
+  const { wallets: others, omitted } = bitcoin.length && networks?.length && networks.every(network => network === 'bitcoin') ? { wallets: [], omitted: 0 } : readable(distinctWallets(access.wallets), networks ?? [], MAX_WALLETS - bitcoin.length);
   const wallets = [...others, ...bitcoin], result = await access.port.snapshot?.(wallets.map(({ namespace, address }): SnapshotWallet => ({ namespace, address, verified: true, origin: 'ACCOUNT' })))
     .catch(() => null) ?? null;
   if (!result?.ok) return { ok: false, code: result?.code ?? 'PORTFOLIO_UNAVAILABLE' };
   // Test data, or an answer about any wallet that was not asked for, is never shown as this person's.
   const asked = new Set(wallets.map(walletKey));
-  if (result.snapshot.mocked || result.snapshot.wallets.length !== asked.size || !result.snapshot.wallets.every(wallet => asked.has(walletKey(wallet)))) return { ok: false, code: 'PORTFOLIO_INVALID_RESPONSE' };
+  if (result.snapshot.mocked || result.snapshot.wallets.length !== asked.size || distinctWallets(result.snapshot.wallets).length !== asked.size || !result.snapshot.wallets.every(wallet => asked.has(walletKey(wallet)))) return { ok: false, code: 'PORTFOLIO_INVALID_RESPONSE' };
   return { ok: true, report: { snapshot: result.snapshot, omittedWallets: omitted, bitcoin: access.bitcoin ? 'READ' : 'NONE' } };
 }
-const walletKey = (wallet: { readonly namespace: string; readonly address: string }) => `${wallet.namespace}:${wallet.namespace === 'eip155' ? wallet.address.toLowerCase() : wallet.address}`;
+
 
 /** Use one wallet's balance only. An ambiguous source needs the user's
  * explicit numbered choice, never the first, the largest or an aggregate. */
 export async function shareBalance(access: TelegramPortfolio, request: AwaitingAmount, language: PortfolioLanguage, choice?: number) {
   const source = amountSource(request);
   if (!source) return null;
-  const eligible = access.wallets.filter(w => w.namespace === (source.ecosystem === 'solana' ? 'solana' : 'eip155'));
-  const wallet = choice === undefined ? eligible.length === 1 ? eligible[0] : null : access.wallets[choice - 1];
-  if (!wallet || !eligible.includes(wallet)) {
+  const namespace = source.ecosystem === 'solana' ? 'solana' : 'eip155';
+  const eligible = distinctWallets(access.wallets).filter(w => w.namespace === namespace && operationWalletAddress(source.ecosystem, w.address));
+  const explicit = choice === undefined ? null : access.wallets[choice - 1];
+  const context = walletContext(eligible.map(item => ({ ...item, origin: 'ACCOUNT', verified: true, readable: true })));
+  const resolution = resolveWallet(context, { chain: source.chain, use: 'READ', enabled: true, address: explicit?.address ?? null });
+  const wallet = resolution.kind === 'RESOLVED' && (choice === undefined || explicit?.namespace === namespace)
+    ? eligible.find(item => walletKey(item) === walletKey({ namespace, address: resolution.address })) : null;
+  if (!wallet) {
     if (!eligible.length) return null;
     const labels = eligible.map(w => `${language === 'PT' ? 'Carteira' : 'Wallet'} ${access.wallets.indexOf(w) + 1} · ${shortAddress(w.address)}`);
     return { question: [language === 'PT' ? 'Qual saldo quer usar? Responda com “Carteira” e o número.' : 'Which balance should I use? Reply with “Wallet” and its number.', ...labels].join('\n') };

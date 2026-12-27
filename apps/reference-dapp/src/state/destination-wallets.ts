@@ -6,6 +6,8 @@
  * public addresses saved in Credentials → Wallets — resolved by `resolveDestinationWallet`. Public addresses only; nothing here connects,
  * signs or sends, and nothing is written to the workflow by itself.
  */
+import { reservedWallets, walletKey } from '../domain/wallet-context';
+import { walletIdentity } from '../domain/wallet-inventory';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFloFiPrivy } from '../accounts/privy-context';
 import { accountState } from '../app/account-action';
@@ -201,10 +203,14 @@ export function useDestinationInventory(evm: SessionEvmWallet): DestinationInven
       ...solanaSession ? [{ ecosystem: 'solana' as const, address: solanaSession.account.address, providerName: solanaSession.wallet.name, source: 'SESSION' as const }] : []];
     const linked: DestinationCandidate[] = [
       ...(privy?.embedded ?? []).map(wallet => ({ ecosystem: wallet.ecosystem, address: wallet.address, providerName: 'FloFi Wallet', source: 'ACCOUNT' as const })),
-      ...account.map(wallet => ({ ...wallet, source: 'ACCOUNT' as const }))];
+      ...(loading ? [] : account).map(wallet => ({ ...wallet, source: 'ACCOUNT' as const }))];
     const saved = credentials.wallets.map(wallet => ({ ecosystem: wallet.ecosystem, address: wallet.address, providerName: wallet.providerName, source: 'SAVED' as const }));
-    return { session, account: linked, saved, loading, accountUnavailable: accountFailed };
-  }, [evm?.account, evm?.provider?.name, solanaSession, privy?.embedded, account, credentials.wallets, loading, accountFailed]);
+    // Privy keeps these separate from its ordinary embedded wallets. An old
+    // device reference for the same address must not put one back in the list.
+    const reserved = new Set(reservedWallets(privy?.automation).map(walletKey));
+    const ordinary = (item: DestinationCandidate) => !reserved.has(walletIdentity(item.ecosystem, item.address));
+    return { session: session.filter(ordinary), account: linked.filter(ordinary), saved: saved.filter(ordinary), loading, accountUnavailable: !loading && accountFailed };
+  }, [evm?.account, evm?.provider?.name, solanaSession, privy?.embedded, privy?.automation, account, credentials.wallets, loading, accountFailed]);
 }
 /** The resolved destination wallet of each ecosystem (see `resolveDestinationWallet`). */
 export function useDestinationWallets(evm: SessionEvmWallet): { readonly inventory: DestinationInventory; readonly evm: DestinationResolution; readonly solana: DestinationResolution } {

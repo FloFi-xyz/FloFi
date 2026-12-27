@@ -9,7 +9,7 @@ import { FIXTURE_AT, FIXTURE_EVM, FIXTURE_OTHER_EVM, FIXTURE_SOLANA, fixtureInpu
 import type { CopilotAgentRequest, CopilotAgentResult } from '../../domain/copilot-agent';
 import { PORTFOLIO_RECALL } from '../../domain/portfolio-chat';
 import { decideTurn, freshState, parseState, type ChannelState } from '../core/conversation.ts';
-import { grantedReport, portfolioAnswer, type TelegramPortfolio } from '../core/portfolio.ts';
+import { grantedReport, portfolioAnswer, shareBalance, type TelegramPortfolio } from '../core/portfolio.ts';
 
 beforeAll(() => { registerFixtureCatalogs(); setActiveNetworkScope('PUBLIC_MAINNET'); });
 afterAll(() => { resetNetworkCatalogs(); setActiveNetworkScope(null); });
@@ -260,4 +260,17 @@ it('BUILD-BITCOIN-WALLET-005 (P07): reads the Bitcoin wallet linked to the accou
   // Nor does its answer say that there is no Bitcoin wallet.
   expect(await grantedReport({ ...access, wallets: many.slice(0, 1) }, ['base'])).toMatchObject({ report: { bitcoin: 'READ' } });
   const { bitcoin: _none, ...without } = access; void _none; expect(await grantedReport({ ...without, wallets: many.slice(0, 1) }, undefined)).toMatchObject({ report: { bitcoin: 'NONE' } });
+});
+
+it('resolves only the unique granted address and preserves the displayed numbering for explicit choices', async () => {
+  const request = { field: 'amount', action: 'SWAP', asset: 'USDC', network: 'BASE', question: '' } as const;
+  const read = vi.fn(async () => balances()), access = { ...turn('').portfolio, port: { balances: read },
+    wallets: [{ ...wallet, address: 'invalid' }, wallet, { ...wallet }] };
+  expect(await shareBalance(access, request, 'EN')).toMatchObject({ wallet });
+  expect(read).toHaveBeenCalledWith(wallet);
+  expect(await shareBalance(access, request, 'EN', 3)).toMatchObject({ wallet });
+  read.mockClear();
+  expect(await shareBalance(access, request, 'EN', 1)).toHaveProperty('question');
+  expect(await shareBalance(access, request, 'EN', 4)).toHaveProperty('question');
+  expect(read).not.toHaveBeenCalled();
 });

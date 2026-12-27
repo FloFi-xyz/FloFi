@@ -23,7 +23,9 @@ describe('the browser\'s own portfolio read', () => {
   });
   it('proves nothing when the session store does not answer, and adds no wallet of an earlier session', async () => {
     const { read, all } = seams({ proven: async () => { throw new Error('down'); }, account: async () => { throw new Error('down'); } });
-    await webPortfolioSnapshot(ask({ evm: EVM }), all);
+    expect(await webPortfolioSnapshot(ask(), all)).toEqual({ ok: false, code: 'PORTFOLIO_UNAVAILABLE' });
+    expect(read).not.toHaveBeenCalled();
+    expect(await webPortfolioSnapshot(ask({ evm: EVM }), all)).toEqual({ ok: false, code: 'PORTFOLIO_UNAVAILABLE' });
     expect(read.mock.calls[0]![0].wallets).toEqual([{ namespace: 'eip155', address: EVM, verified: false, origin: 'CONNECTED' }]);
   });
   it('leaves an unproven Bitcoin address out and says so', async () => {
@@ -77,6 +79,11 @@ describe('the browser side of it', () => {
       return Response.json(idle ? { ok: false, code: 'PORTFOLIO_IDLE_NOT_SERVED' } : { ok: false, code: 'OWN_READ' }); }) as unknown as typeof fetch;
     const [idle, open] = await Promise.all([loadPortfolioSnapshot('idle', { ...ask({ evm: EVM }), idle: true }, fetcher), loadPortfolioSnapshot('idle', ask({ evm: EVM }), fetcher)]);
     expect([idle, open]).toEqual([{ ok: false, code: 'PORTFOLIO_IDLE_NOT_SERVED' }, { ok: false, code: 'OWN_READ' }]); expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+  it('keeps additional Bitcoin wallets in the identity of an in-flight read', async () => {
+    const fetcher = vi.fn(async () => Response.json(answer([])));
+    await Promise.all(['one', 'two'].map(address => loadPortfolioSnapshot('scope', ask({ bitcoin: BTC, moreBitcoin: [address] }), fetcher)));
+    expect(fetcher).toHaveBeenCalledTimes(2);
   });
   it('shares one request in flight per session and never an answer between two', async () => {
     const fetcher = vi.fn(async () => json({ ...answer([{ namespace: 'eip155', address: EVM.toLowerCase(), verified: true, origin: 'CONNECTED' }]), omittedWallets: 0, bitcoin: 'NONE' })) as unknown as typeof fetch;

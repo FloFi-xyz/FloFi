@@ -29,6 +29,7 @@ import { assertFirstUseOperation, firstUseMaxCost, isFirstUse, stagedFactsOf, st
 import { chosenEvmProvider, evmWalletIdentity, injected, isFloFiWalletKey, type EvmProvider } from '../wallet/evm-discovery';
 import { bindFloFiSigning } from '../wallet/flofi-wallet-channel';
 import { ownBatchOf, OWN_BATCH_CAPABILITY } from '../user-funded/own-batch';
+import { operationWalletAddress } from '../domain/wallet-context';
 import { atomicProfile, CAPABILITIES_TIMEOUT_MS, capabilitiesInTime, reportedAtomic, reportedPaymasterService } from '../domain/wallet-capabilities';
 import { circleSigningContext, firstUseSigningContext, floFiRefusalCode, OPERATION_REVOKE_GAS, operationRevokeSigningContext, REJECTED_CODE, solanaBatchSigningContext, solanaStepSigningContext, walletBatchSigningContext } from '../wallet/flofi-signing';
 import { isFloFiSolanaWalletName } from '../wallet/flofi-solana-wallet';
@@ -146,7 +147,12 @@ async function dispatchBatch(request: eip5792.SendCallsRequest, onSending: (() =
   if (sponsorship?.required && !sponsored) fail('GAS_SPONSORSHIP_WALLET_UNSUPPORTED');
   const accounts = await provider.request({ method: 'eth_accounts', params: [] }).catch(notSent('WALLET_ACCOUNT_MISMATCH'));
   const selected = Array.isArray(accounts) && typeof accounts[0] === 'string' ? accounts[0].toLowerCase() : null;
-  if (selected !== request.from.toLowerCase()) fail('WALLET_ACCOUNT_MISMATCH');
+  if (!selected || operationWalletAddress('evm', selected) !== request.from.toLowerCase()) fail('WALLET_ACCOUNT_MISMATCH');
+  // The account prompt may outlive the selected provider or chain. The reviewed
+  // atomic profile belongs to that provider. Never switch providers or networks here.
+  const currentChain = await provider.request({ method: 'eth_chainId', params: [] }).catch(notSent('WALLET_WRONG_NETWORK'));
+  if (typeof currentChain !== 'string' || currentChain.toLowerCase() !== request.chainId.toLowerCase()) fail('WALLET_WRONG_NETWORK');
+  if (evmProvider() !== provider) fail('WALLET_ACCOUNT_MISMATCH');
   // A throw from `onSending` (e.g. another tab already handed this group to the wallet) propagates as is: `wallet_sendCalls` is never requested.
   onSending?.();
   // Exactly the prepared request: atomic required; the only capability ever added is FloFi's own paymaster service (an optional one unless required).

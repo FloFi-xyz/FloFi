@@ -11,6 +11,7 @@
  *   view             the run's public status: steps, states, transaction hashes, explorer links, reconciled amounts, evidence and the
  *                    authorization plan. A requester sees step outcomes only when the owner shares status (the existing consent rule)
  */
+import { provenWallet } from '../domain/wallet-context.ts';
 import { workflowFeeBasis } from '../platform-fee/principal';
 import { platformFeeActivation } from '../platform-fee/activation';
 import { bestBridgeStep, externalOneStepPlan } from '../platform/external-single-step.ts';
@@ -113,7 +114,7 @@ export async function ensureForClaim(deps: WorkflowRunDeps, h: HandoffRecord, wo
   // emergency reversal of 0032), never a raw constraint violation.
   if (workflow.steps.length === 1 && !await deps.store.singleStepRuns().catch(() => false)) refuse('WORKFLOW_RUN_SINGLE_STEP_NOT_ENABLED');
   const bound: Partial<Record<WalletRef['namespace'], string>> = {};
-  for (const namespace of planNamespaces(h.plan)) bound[namespace] = (wallets.find(w => w.namespace === namespace) ?? refuse(proofCode(namespace))).address;
+  for (const namespace of planNamespaces(h.plan)) bound[namespace] = (provenWallet(wallets, namespace) ?? refuse(proofCode(namespace))).address;
   const primary = planNamespace(h.plan), owner = { namespace: primary, address: bound[primary]! };
   if (h.claimed && (h.claimed.namespace !== owner.namespace || h.claimed.address !== owner.address)) refuse('WORKFLOW_RUN_OWNER_MISMATCH');
   const now = deps.now();
