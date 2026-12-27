@@ -79,17 +79,19 @@ describe('no network in the request', () => {
 });
 describe('dollars, tokens and shares', () => {
   it('a value in dollars is converted at the observed price, rounded down, and never read as that many USDC', () => {
-    const chat = new Chat(world([solana('100000000', '0.998')])), reply = chat.say('Compre 50 dólares de SOL', swap({ outputAsset: 'SOL', ...usd('50') }));
+    const chat = new Chat(world([solana('100000000', '0.998')])), reply = chat.say('Compre 50 dólares de SOL com USDC', swap({ inputAsset: 'USDC', outputAsset: 'SOL', ...usd('50') }));
     expect(reply).toMatchObject({ kind: 'PROPOSAL' }); expect(reply.notes).toEqual(expect.arrayContaining(['Sai de: USDC · Solana', 'US$ 50 ≈ 50,1002 USDC'])); expect(reply.sentence).toContain('50.1002 USDC');
   });
   it('also when the model gives the figure as an amount, or names the dollar token it is paid with', () => {
-    for (const action of [swap({ outputAsset: 'SOL', amount: '50' }), swap({ network: 'SOLANA', inputAsset: 'USDC', outputAsset: 'SOL', amount: '50' }), swap({ inputAsset: 'USD', outputAsset: 'SOL', amount: '50' })])
+    for (const action of [swap({ inputAsset: 'USDC', outputAsset: 'SOL', amount: '50' }), swap({ network: 'SOLANA', inputAsset: 'USDC', outputAsset: 'SOL', amount: '50' })])
       expect(new Chat(world([solana('100000000', '0.998')])).say('Compre 50 dólares de SOL com USDC', action).sentence, JSON.stringify(action)).toContain('50.1002 USDC');
     // Fifty USDC is fifty USDC.
     for (const text of ['Troque 50 USDC por SOL', 'Troque $50 USDC por SOL']) expect(new Chat(world([solana('100000000', '0.998')])).say(text, swap({ inputAsset: 'USDC', outputAsset: 'SOL', amount: '50' })).sentence, text).toContain('swap 50 USDC');
   });
-  it('is paid with a dollar token first, and with another one only when the person picks it', () => {
-    expect(new Chat(world([usdc('30000000'), eth('1000000000000000000')]), [contact('p', 'Pedro', PEDRO)]).say('Envie 20 dólares ao Pedro', send({ ...usd('20'), ...toPedro }))).toMatchObject({ kind: 'PROPOSAL', notes: expect.arrayContaining(['Sai de: USDC · Base', 'US$ 20 ≈ 20 USDC']) });
+  it('with no token said it is asked, a dollar one first, also when only one covers it or when the model wrote one', () => {
+    for (const asset of [null, 'USDC', 'USD']) { const chat = new Chat(world([usdc('30000000'), eth('1000000000000000000')]), [contact('p', 'Pedro', PEDRO)]);
+      expect(chat.say('Envie 20 dólares ao Pedro', send({ asset, ...usd('20'), ...toPedro })), String(asset)).toMatchObject({ kind: 'CLARIFICATION', text: 'De qual saldo sai?', options: ['USDC · Base'] });
+      expect(chat.pick('USDC · Base'), String(asset)).toMatchObject({ kind: 'PROPOSAL', notes: expect.arrayContaining(['US$ 20 ≈ 20 USDC']) }); }
     const chat = new Chat(world([eth('1000000000000000000')]), [contact('p', 'Pedro', PEDRO)]); expect(chat.say('Envie 20 dólares ao Pedro', send({ ...usd('20'), ...toPedro }))).toMatchObject({ kind: 'CLARIFICATION', options: ['ETH · Base'] });
     const picked = chat.pick('ETH · Base'); expect(picked).toMatchObject({ kind: 'PROPOSAL' }); expect(picked.notes).toContain('US$ 20 ≈ 0,005 ETH');
   });
@@ -126,14 +128,14 @@ describe('when no single balance does it', () => {
 describe('a goal, and the other operations', () => {
   const goal = (source: Record<string, unknown>, target: Record<string, unknown>, more: Record<string, unknown> = {}) => ({ language: 'PT', goal: { source: { network: null, asset: null, amount: null, ...source }, target: { network: null, asset: null, use: 'HOLD', ...target }, ...more } });
   it('200 dollars to earn: what it takes comes from the balance, and the protocol that is named is kept', () => {
-    const chat = new Chat(world([usdc('300000000')])), reply = chat.call('Quero colocar 200 dólares para render na Aave', 'plan_workflow_for_goal', goal({}, { use: 'SUPPLY' }, { ...usd('200'), protocol: 'AAVE_V3' }));
-    expect(reply).toMatchObject({ kind: 'PROPOSAL', notes: expect.arrayContaining(['Sai de: USDC · Base', 'US$ 200 ≈ 200 USDC']) }); expect(reply.sentence).toMatch(/200 USDC .*Aave.*Base/i);
+    const chat = new Chat(world([usdc('300000000')])), asked = chat.call('Quero colocar 200 dólares para render na Aave', 'plan_workflow_for_goal', goal({}, { use: 'SUPPLY' }, { ...usd('200'), protocol: 'AAVE_V3' })); expect(asked).toMatchObject({ kind: 'CLARIFICATION', options: ['USDC · Base'] }); const reply = chat.pick('USDC · Base');
+    expect(reply).toMatchObject({ kind: 'PROPOSAL', notes: expect.arrayContaining(['US$ 200 ≈ 200 USDC']) }); expect(reply.sentence).toMatch(/200 USDC .*Aave.*Base/i);
     // On Solana the protocol is theirs to choose, and Aave is not there.
-    const solanaOnly = () => new Chat(world([solana('300000000')])); expect(solanaOnly().call('Quero colocar 200 dólares para render', 'plan_workflow_for_goal', goal({}, { use: 'SUPPLY' }, usd('200')))).toMatchObject({ kind: 'CLARIFICATION', options: ['Kamino Lend', 'Jupiter Lend'] });
+    const solanaOnly = () => new Chat(world([solana('300000000')])); const lends = solanaOnly(); lends.call('Quero colocar 200 dólares para render', 'plan_workflow_for_goal', goal({}, { use: 'SUPPLY' }, usd('200'))); expect(lends.pick('USDC · Solana')).toMatchObject({ kind: 'CLARIFICATION', options: ['Kamino Lend', 'Jupiter Lend'] });
     expect(solanaOnly().call('Quero colocar 200 dólares na Aave', 'plan_workflow_for_goal', goal({}, { use: 'SUPPLY' }, { ...usd('200'), protocol: 'AAVE_V3' })).command).toBeUndefined();
   });
   it('a deposit and a bridge, asked for by name', () => {
-    const lent = new Chat(world([usdc('300000000')])).say('Deposite 200 dólares na Aave', { type: 'SUPPLY', network: null, asset: null, amount: null, beneficiary: null, protocol: 'AAVE_V3', ...usd('200') }); expect(lent).toMatchObject({ kind: 'PROPOSAL' }); expect(lent.notes).toContain('US$ 200 ≈ 200 USDC');
+    const lent = new Chat(world([usdc('300000000')])).say('Deposite 200 dólares de USDC na Aave', { type: 'SUPPLY', network: null, asset: 'USDC', amount: null, beneficiary: null, protocol: 'AAVE_V3', ...usd('200') }); expect(lent).toMatchObject({ kind: 'PROPOSAL' }); expect(lent.notes).toContain('US$ 200 ≈ 200 USDC');
     const moved = new Chat(world([usdc('300000000')])).say('Leve 50 USDC para a Arbitrum', { type: 'BRIDGE', sourceNetwork: null, destinationNetwork: 'ARBITRUM', asset: 'USDC', outputAsset: null, amount: '50', recipient: null }); expect(moved).toMatchObject({ kind: 'PROPOSAL' }); expect(moved.sentence).toContain('from Base to Arbitrum');
   });
   it('a figure in dollars nobody said is asked, never converted', () => {
@@ -177,7 +179,7 @@ describe('a balance that is there and cannot pay it here', () => {
   });
   it('a bridge does not start where it ends, and a named protocol is where its deposit goes', () => {
     const chat = new Chat(world([usdc('60000000'), arbitrum('500000000')])); expect(chat.say('Leve 50 USDC para a Arbitrum', { type: 'BRIDGE', sourceNetwork: null, destinationNetwork: 'ARBITRUM', asset: 'USDC', outputAsset: null, amount: '50', recipient: null }).sentence).toContain('from Base to Arbitrum');
-    const aave = new Chat(world([usdc('300000000'), solana('900000000')])); expect(aave.call('Coloca 200 dólares na Aave para mim', 'plan_workflow_for_goal', { language: 'PT', goal: { source: { network: null, asset: null, amount: null }, target: { network: null, asset: null, use: 'SUPPLY' }, ...usd('200'), protocol: 'AAVE_V3', recipientRef: 'SELF' } }).notes).toContain('Sai de: USDC · Base');
+    const aave = new Chat(world([usdc('300000000'), solana('900000000')])); expect(aave.call('Coloca 200 dólares na Aave para mim', 'plan_workflow_for_goal', { language: 'PT', goal: { source: { network: null, asset: null, amount: null }, target: { network: null, asset: null, use: 'SUPPLY' }, ...usd('200'), protocol: 'AAVE_V3', recipientRef: 'SELF' } }).options).toEqual(['USDC · Base']);
   });
 });
 describe('what stays the person\'s', () => {

@@ -479,11 +479,14 @@ describe('BUILD-FLOFI-UFA-003: where the money can come from', () => {
     const c = chat({ language: 'PT' }), out = await c.say('troca 10 USDC por ETH', { ...says(''), ...swap({ network: null }) });
     expect(out).toMatchObject({ action: 'PROPOSE', command: { type: 'ADD_CRYPTO_ACTION' } }); expect(out.texts).toEqual(['Sai de: USDC · Base']); expect(c.snapshot).toHaveBeenCalledTimes(1);
     expect(c.state).toMatchObject({ portfolioTag: 'grant-one' }); expect(JSON.stringify(c.history())).not.toMatch(PRIVATE);
+    // Dollars with no token: the one that covers them is a button, and what it becomes is under the grant too.
+    const dollars = chat({ language: 'PT' }), asked = await dollars.say(`manda 20 dólares para ${ANA}`, pays({ share: { kind: 'USD', value: '20' } })); expect(asked).toMatchObject({ action: 'REPLY', privateReport: true }); expect(asked.choices.map(choice => choice.label)).toEqual(['USDC · Base']);
+    expect((await dollars.tap(asked.choices[0]!.id)).action).toBe('PROPOSE'); expect(dollars.state.portfolioTag).toBe('grant-one');
     // The request that says its network reads nothing.
     const whole = chat(); await whole.say('put 10 USDC into ETH on Base', { ...says(''), ...swap() }); expect(whole.snapshot).not.toHaveBeenCalled(); expect(whole.state.portfolioTag).toBeUndefined();
   });
   it('dollars are converted, and said before the link', async () => {
-    const c = chat({ language: 'PT' }), out = await c.say(`manda 20 dólares para ${ANA}`, pays({ share: { kind: 'USD', value: '20' } })); expect(out.action).toBe('PROPOSE'); expect(out.texts[0]!.split('\n')).toEqual(['Sai de: USDC · Base', 'US$ 20 ≈ 20 USDC']);
+    const c = chat({ language: 'PT' }), out = await c.say(`manda 20 dólares em USDC para ${ANA}`, pays({ asset: 'USDC', share: { kind: 'USD', value: '20' } })); expect(out.action).toBe('PROPOSE'); expect(out.texts[0]!.split('\n')).toEqual(['Sai de: USDC · Base', 'US$ 20 ≈ 20 USDC']);
   });
   it('what no balance covers is said with what there is, only under the grant, and no model hears it', async () => {
     const c = chat(), out = await c.say(`send 900000 USDC to ${ANA}`, pays({ asset: 'USDC', amount: '900000' })); expect(out).toMatchObject({ action: 'REPLY', command: null, privateReport: true }); expect(out.text).toMatch(/^Not enough balance\. Another amount\?\nAvailable: /);
@@ -491,7 +494,7 @@ describe('BUILD-FLOFI-UFA-003: where the money can come from', () => {
   });
   const changed = (changes: Raw) => plan({ language: 'PT', mode: 'EDIT', target: { step: null, ordinal: null }, changes }, 'change_workflow_step');
   it('found a message before the request is whole: the proposal is still of that wallet and under the grant, until it takes something else', async () => {
-    const c = chat({ language: 'PT' }), asked = await c.say('manda 20 dólares', { ...says(''), ...plan({ actions: [act.transfer({ network: null, asset: null, amount: null, recipient: null, share: { kind: 'USD', value: '20' } })] }) }); expect(asked).toMatchObject({ action: 'REPLY', privateReport: true }); expect(c.state.shareWallet).toBeUndefined();
+    const c = chat({ language: 'PT' }), asked = await c.say('manda 20 dólares em USDC', { ...says(''), ...plan({ actions: [act.transfer({ network: null, asset: 'USDC', amount: null, recipient: null, share: { kind: 'USD', value: '20' } })] }) }); expect(asked).toMatchObject({ action: 'REPLY', privateReport: true }); expect(c.state.shareWallet).toBeUndefined();
     const whole = await c.say(`para ${ANA}`, { ...says(''), ...changed({ recipient: ANA }) }); expect(whole.action).toBe('PROPOSE'); expect(c.state).toMatchObject({ portfolioTag: 'grant-one', shareWallet: { namespace: 'eip155' } });
     const moved = await c.say('melhor pela Arbitrum', { ...says(''), ...changed({ network: 'ARBITRUM' }) }); expect(moved.action).toBe('PROPOSE'); expect(c.state.shareWallet).toBeUndefined();
   });

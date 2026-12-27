@@ -127,9 +127,9 @@ export function resolveSource(intent: FinancialIntent, snapshot: PortfolioSnapsh
     return unsure ? { kind: 'UNKNOWN' } : holding.length === 1 ? { kind: 'RESOLVED', from: holding[0]!, only: only(all.filter(item => item.source.least > 0n), holding[0]!), sure: true, amount: null } : holding.length ? { kind: 'CHOICES', from: holding } : elsewhere.length ? { kind: 'ELSEWHERE', from: elsewhere } : null;
   }
   const { amount } = intent, dollars = amount.kind === 'USD', fits = (item: FundingSource) => { const need = needed(intent, item); return need !== null && item.source.least >= need.total; };
-  // A token nobody named for a value in dollars is a dollar one first. Anything else is offered and never taken.
+  // A token nobody named for a value in dollars is offered and never taken, also when it is the only one: a dollar one first, and any other when there is none.
   const unnamed = intent.spends === null, offered = unnamed ? all.filter(isDollar) : all, enough = places(offered.filter(item => signs(item) && fits(item)));
-  if (enough.length === 1) {
+  if (enough.length === 1 && !unnamed) {
     const from = enough[0]!, need = needed(intent, from)!, written = dollars ? shortcutAnswer(need.amount, from.source.asset.decimals) : null;
     return dollars && written === null ? { kind: 'UNKNOWN' } : { kind: 'RESOLVED', from, only: !unsure && only(offered.filter(fits), from), sure: !unsure, amount: written };
   }

@@ -164,7 +164,9 @@ test('BUILD-FLOFI-UFA-003: where the money comes from is found in the balances, 
   agent.calls([step({ inputAsset: 'USDC', amount: '90000' })]); await say(page, 'troque 90000 USDC por ETH');
   await expect(log(page)).toContainText('Saldo insuficiente. Outro valor?'); await expect(log(page)).toContainText(/Disponível: [\d.,]+ USDC · Base/); await page.screenshot({ path: test.info().outputPath('short.png') });
   agent.calls([step({ share: { kind: 'USD', value: '20' } })]); await say(page, 'então compre 20 dólares de ETH');
-  await expect(log(page)).toContainText('Sai de: USDC · Base'); await expect(log(page)).toContainText('US$ 20 ≈ 20 USDC'); await expect(button(page.locator('.copilot-after'), 'Simulate workflow')).toBeEnabled();
+  // No token was said, so the one that covers it is theirs to press.
+  await button(log(page), 'USDC · Base').click(); await answered(page);
+  await expect(log(page)).toContainText('US$ 20 ≈ 20 USDC'); await expect(button(page.locator('.copilot-after'), 'Simulate workflow')).toBeEnabled();
   expect(await fits(page)).toEqual([]); await page.screenshot({ path: test.info().outputPath('dollars.png') });
   agent.says('Certo.'); await say(page, 'obrigado'); kept(agent, [/Saldo insuficiente/, /Disponível/, /Sai de/, wallet.address]);
   await unasked(page); networkGuard.assertClean();

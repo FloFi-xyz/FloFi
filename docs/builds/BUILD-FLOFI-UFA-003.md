@@ -22,22 +22,23 @@ Base `dfc174cf` (PR #388). P01 to P07 only. No schema, dependency, environment v
 
 | Found | Answer |
 | --- | --- |
-| One place covers it | The proposal, with "From: USDC · Base" and, for dollars, "US$ 20 ≈ 20 USDC" |
+| One place covers it | The proposal, with "From: USDC · Base" and, for dollars of a token they named, "US$ 20 ≈ 20 USDC" |
+| Dollars, and no token was said | Which balance, also when only one covers it: a dollar token first, any other when there is none |
 | Several do | Which balance, with only those as buttons |
-| Only tokens that are no dollar | Those as buttons. None is picked for the person |
 | Only several together | That no single balance covers it. Nothing is composed |
 | Another wallet of theirs has it | That it is not connected here |
 | Not enough | That, with what is available after FloFi's fee |
 | It is there but cannot pay this here (another network, kind of address or precision) | The question that was open. It is not called a small balance |
 | Something was not read or is not settled | The question that was open, and that the balance was not checked. When one place already covers it, that one, and that the others were not checked |
 
-A goal such as "50 dollars of SOL on Solana" with USDC on Base becomes the bridge FloFi already composes. A deposit with no network named is
+A goal such as "50 USDC of SOL on Solana" with USDC on Base becomes the bridge FloFi already composes. A deposit with no network named is
 made where the money is, in the protocol that was named; on Solana the protocol is still asked.
 
 ## Rules
 
 - A value in dollars becomes an amount only at the snapshot's observed price, in integers, rounded down. It is never read as that many USDC.
   "$50 USDC" is fifty USDC.
+- Dollars name no coin (KAN-108). A token the model wrote and the person did not is dropped, and the balance is theirs to press.
 - A figure in dollars must be one the person said. One the model made up is asked, and no balance is read for it.
 - After "another amount?" a bare figure is dollars again, "0.01 ETH" is ETH, and the 25% to Max buttons are not shown, because they write tokens.
 - A token is known by its contract in the registry. The network must have the operation, the other token of a swap, and the recipient's kind of address.

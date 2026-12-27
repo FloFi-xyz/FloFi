@@ -4976,11 +4976,11 @@ function resolveGoal(intent: Extract<CopilotIntentV2, { kind: 'GOAL' }>, state: 
   // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the agent's goal is its reading of the whole conversation; only a typed address must still be the user's own.
   if (env.agent && intent.goal.recipient && !carried.has('recipient') && !groundedAddress(conversationWords(state, env), intent.goal.recipient)) return question(state, m, m.addressNotFound('recipient'), [],
     { intent: { ...intent, goal: { ...intent.goal, recipient: null } }, expected: ['recipient'], amountFill: false, snapshot: snapshotOf(env), extras, options: [] });
-  const value = worthAsked(intent.goal.source.amount, stepTyped(extras, 0), state, env, extras, language);
+  const value = worthAsked({ ...intent.goal.source, settled: carried.has('sourceAsset') }, stepTyped(extras, 0), state, env, extras, language);
   if (value?.unsaid) return question(state, m, value.unsaid, [], null);
   if (value) {
     const { source } = intent.goal, { worth: _worth, ...typed } = stepTyped(extras, 0); void _worth;
-    intent = { ...intent, goal: { ...intent.goal, source: { ...source, amount: null, ...fiatReference(source.asset) === 'USD' ? { asset: null } : {} } } };
+    intent = { ...intent, goal: { ...intent.goal, source: { ...source, amount: null, asset: value.asset } } };
     extras = { ...extras, typed: { ...extras.typed, goal: { ...extras.typed?.goal, ...typed, worth: value.worth } } };
   }
   const goal = env.agent ? intent.goal
@@ -6275,12 +6275,15 @@ function readingNotes(action: CopilotAction, g: Grounding, saved: readonly strin
 /**
  * BUILD-FLOFI-UFA-003: the value in dollars a step takes: as the agent typed it, or an amount the person wrote as dollars alone. Null: it takes none. `unsaid`: a figure nobody said, with FloFi's question.
  */
-function worthAsked(amount: string | null, typed: AgentStep, state: CopilotConversation, env: CopilotEnvironment, extras: Extras, language: CopilotLanguage): { readonly worth: string; readonly unsaid: string | null } | null {
+function worthAsked({ amount, asset, network, settled }: { readonly amount: string | null; readonly asset: string | null; readonly network: CopilotNetwork | null; /** The token is FloFi's own finding, or was pressed. */ readonly settled: boolean }, typed: AgentStep, state: CopilotConversation, env: CopilotEnvironment, extras: Extras, language: CopilotLanguage):
+  { readonly worth: string; readonly unsaid: string | null; /** The token they said it is paid with. Null: the model's own, which is no token of theirs. */ readonly asset: string | null } | null {
   if (!env.sourceReads || !extras.typed || extras.revised || (extras.carried ?? []).includes('amount')) return null;
   const worth = typed.worth ?? (amount !== null && !typed.share && writtenAsDollars(state.segment.join('\n'), amount) ? amount : null);
   if (worth === null) return null;
   const known = checkedAmount(worth, { text: segmentText(state), addressText: conversationWords(state, env), language, step: typed });
-  return { worth, unsaid: known.ok ? null : known.question };
+  // "USD" and "dólares" name no coin: without them, whether the token is still among their words.
+  const spoken = `${segmentText(state)}\n${conversationWords(state, env)}`.replace(/\p{L}+/gu, word => fiatReference(word) ? '' : word), named = asset !== null && fiatReference(asset) !== 'USD' && (settled || tokenNamed(asset, network, spoken, lexiconOf(state, env)));
+  return { worth, unsaid: known.ok ? null : known.question, asset: named || asset === 'OTHER' ? asset : null };
 }
 /** Planners → exact grammar → (for an existing step) the typed edit command → editor preview → proposal. */
 function author(intent: CopilotIntentV2, actions: readonly CopilotAction[], composition: boolean, carriedIn: ReadonlySet<CarriedField>, state: CopilotConversation,
@@ -6299,10 +6302,10 @@ function author(intent: CopilotIntentV2, actions: readonly CopilotAction[], comp
   if (!composition && intent.kind === 'ACTION' && actions.length === 1) {
     const [action] = actions as [CopilotAction], typed = stepTyped(extras, 0);
     if (action.type === 'SWAP' || action.type === 'BRIDGE' || action.type === 'TRANSFER' || action.type === 'SUPPLY') {
-      const value = worthAsked(action.amount, typed, state, env, extras, language);
+      const key = action.type === 'SWAP' ? 'inputAsset' : 'asset', value = worthAsked({ amount: action.amount, asset: inputAssetOf(action), network: inputNetworkOf(action), settled: (extras.carried ?? []).includes(key) }, typed, state, env, extras, language);
       if (value?.unsaid) return question(state, m, value.unsaid, [], null);
       if (value) {
-        actions = [{ ...action, amount: null, ...fiatReference(inputAssetOf(action)) === 'USD' ? action.type === 'SWAP' ? { inputAsset: null } : { asset: null } : {} } as CopilotAction];
+        actions = [{ ...action, amount: null, [key]: value.asset } as CopilotAction];
         extras = withStepTyped(extras, 0, { ...typed, worth: value.worth });
       }
     }
