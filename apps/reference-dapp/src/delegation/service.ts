@@ -376,7 +376,7 @@ export function createDelegationService(deps: DelegationServiceDeps) {
       if (grant.mechanism === AUTOMATION_WALLET && !await store.currentWalletGrant(grant)) refuse('AUTOMATION_WALLET_IN_USE');
       const pending = unfinished(grant);
       if (pending) await wallets.requireAccount(owner, grantId);
-      const revocation = await adapterOf(grant.mechanism, deps.walletAdapter).prepareRevocation(grant, transport);
+      const revocation = await adapterOf(grant.mechanism, deps.walletAdapter).prepareRevocation(grant, transport, pending ? await store.closedWalletPolicies(grant) : []);
       // A pending grant cannot execute. Keep its wallet reserved until Privy confirms there is no signer.
       if (pending) return revocation.kind === 'AUTOMATION_SIGNER_ABSENT'
         ? closeEnrollment(owner, grant)

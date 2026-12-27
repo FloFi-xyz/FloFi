@@ -150,6 +150,11 @@ export function createPgDelegationStore(db: Database, tenantId: string) {
         ORDER BY (state IN ('PENDING_SIGNATURE','ACTIVE','UNCERTAIN','REVOCATION_REQUESTED')) DESC, created_at DESC, grant_id DESC LIMIT 1`, [grant.walletAddress, AUTOMATION_WALLET])).rows[0];
       return row?.tenant_id === tenantId && row?.grant_id === grant.grantId;
     },
+    /** The policies of setups of this wallet that ended before they were a permission, of the same FloFi account. No automation ever had one, and none can: FAILED is final. */
+    async closedWalletPolicies(grant: GrantRecord): Promise<readonly string[]> {
+      return (await db.query<{ policy: string | null }>(`SELECT enrollment->>'policyId' AS policy FROM credential_grants WHERE tenant_id = $1 AND session_address = $2 AND mechanism = $3 AND chain = $4
+        AND state = 'FAILED' AND enrollment->>'accountId' = $5 ORDER BY created_at DESC LIMIT 100`, [tenantId, grant.walletAddress, AUTOMATION_WALLET, grant.chain, grant.enrollment.accountId ?? null])).rows.flatMap(row => row.policy ?? []);
+    },
     async claimWalletGrant(tx: Queryable, owner: Owner, grantId: string): Promise<boolean> {
       const g = (await tx.query('SELECT state, mechanism FROM credential_grants WHERE tenant_id = $1 AND owner_namespace = $2 AND owner_account = $3 AND grant_id = $4 FOR UPDATE',
         [tenantId, owner.namespace, owner.address, grantId])).rows[0];

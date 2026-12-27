@@ -4759,6 +4759,10 @@
     "app.components.workflow-progress-panel": {
       "path": "apps/reference-dapp/src/components/workflow-progress-panel.test.tsx",
       "stage": "unit"
+    },
+    "app.components.automatic-setup": {
+      "path": "apps/reference-dapp/src/components/automatic-setup.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -5241,7 +5245,8 @@
     "app.server.copilot-risk-tool",
     "app.delegation.automation-wallet-fee",
     "app.delegation.boundaries",
-    "app.domain.automatic-mode"
+    "app.domain.automatic-mode",
+    "app.components.automatic-setup"
   ],
   "modules": [
     {
@@ -7485,7 +7490,8 @@
         "app.components.copilot-automation-calls",
         "app.components.schedule-fields",
         "app.components.automation-plan",
-        "app.domain.automatic-mode"
+        "app.domain.automatic-mode",
+        "app.components.automatic-setup"
       ],
       "gaps": [
         "CONFIRM_EACH_TIME proposals are supported; automatic runs are certified against doubles only, and live execution is not certified."
