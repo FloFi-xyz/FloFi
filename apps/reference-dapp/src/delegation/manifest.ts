@@ -9,7 +9,7 @@
  * change produces a new revision that must be signed again; `wideningOf` names every way a revision grants more than its predecessor.
  */
 import { ENFORCEMENT, type Mechanism } from './capabilities.ts';
-import { AUTOMATION_WALLET, encodeCall } from './automation-wallet.ts';
+import { AUTOMATION_WALLET, minimumOfCalls, targetOf } from './automation-wallet.ts';
 import { canonicalJson, domainDigest } from './canonical.ts';
 import type { StepBinding } from './authority.ts';
 import { assetKey, type WorkflowRequirement } from './steps.ts';
@@ -31,7 +31,8 @@ export type DelegatedAuthorizationManifest = {
   readonly assets: readonly ManifestAsset[]; readonly recipients: readonly string[];
   readonly limits: { readonly maxExecutionsPerPeriod: { readonly count: number; readonly period: Period } | null; readonly cooldownSeconds: number;
     readonly maxSlippageBps: number; readonly quoteMaxAgeSeconds: number; readonly minHealthFactor: string | null;
-    /** ADR-0012: the highest network fee of one execution, in wei. Only, and always, where an automation wallet pays it. */ readonly maxNetworkFee?: string };
+    /** ADR-0012: the highest network fee of one execution, in wei or lamports. Only, and always, where an automation wallet pays it. */ readonly maxNetworkFee?: string;
+    /** ADR-0012: the least one swap of an automation wallet may bring, in native units of what is bought. Only, and always, for such a swap. */ readonly minimumReceive?: string };
   readonly credentials: readonly ManifestCredential[];
   readonly enforcement: Readonly<Record<string, readonly string[]>>;
 };
@@ -80,7 +81,7 @@ export function buildManifest(input: ManifestInput): DelegatedAuthorizationManif
     // BUILD-FLOFI-SINGLE-AUTH-WORKFLOW-UX-001: an Aave step touches its Pool, and a Supply also its asset (the exact approval).
     else if (b.need.kind === 'EVM_AAVE_V3_SUPPLY') { entry.targets.add(b.need.pool); entry.targets.add(b.need.asset); }
     else if (b.need.kind === 'EVM_AAVE_V3_BORROW') entry.targets.add(b.need.pool);
-    else if (b.need.kind === 'AUTOMATION_WALLET_CALLS') for (const call of b.need.calls) entry.targets.add(encodeCall(call).to);
+    else if (b.need.kind === 'AUTOMATION_WALLET_CALLS') for (const call of b.need.calls) entry.targets.add(targetOf(call));
     else { entry.targets.add(b.need.mint); for (const program of b.need.programs) entry.targets.add(program); }
   }
   const mechanisms = [...new Set(input.bindings.map(b => b.mechanism))].sort();
@@ -91,6 +92,8 @@ export function buildManifest(input: ManifestInput): DelegatedAuthorizationManif
     for (const rule of ENFORCEMENT[m].balance ?? []) (enforcement[rule] ??= []).push('WALLET_BALANCE');
     for (const rule of ENFORCEMENT[m].application) (enforcement[rule] ??= []).push('APPLICATION_GATEWAY');
   }
+  const swapped = input.bindings.map(b => b.need.kind === 'AUTOMATION_WALLET_CALLS' ? minimumOfCalls(b.need.calls) : null).find(m => m !== null) ?? null;
+  if (swapped !== null) { enforcement['least you receive per execution'] = [`WALLET_PROVIDER_POLICY:${AUTOMATION_WALLET}`]; enforcement['max price difference from a fresh quote'] = ['APPLICATION_GATEWAY']; }
   for (const rule of Object.keys(enforcement)) enforcement[rule] = [...new Set(enforcement[rule])].sort();
   const manifest: DelegatedAuthorizationManifest = {
     type: 'flofi.delegated-authorization-manifest', version: 1, owner: input.owner, authorizationId: input.authorizationId, revision: input.revision,
@@ -102,7 +105,7 @@ export function buildManifest(input: ManifestInput): DelegatedAuthorizationManif
     limits: { maxExecutionsPerPeriod: input.limits.maxExecutionsPerPeriod, cooldownSeconds: input.limits.cooldownSeconds,
       maxSlippageBps: input.limits.maxSlippageBps, quoteMaxAgeSeconds: QUOTE_MAX_AGE_SECONDS,
       // A workflow that borrows carries FloFi's Borrow health-factor floor (2.0, BORROW_MINIMUM_HEALTH_FACTOR) into its authorization.
-      minHealthFactor: r.steps.some(s => s.action === 'borrow') ? '2' : null, ...input.limits.maxNetworkFee === undefined ? {} : { maxNetworkFee: input.limits.maxNetworkFee } },
+      minHealthFactor: r.steps.some(s => s.action === 'borrow') ? '2' : null, ...input.limits.maxNetworkFee === undefined ? {} : { maxNetworkFee: input.limits.maxNetworkFee }, ...swapped === null ? {} : { minimumReceive: swapped } },
     credentials: input.bindings.map(b => ({ stepIndex: b.stepIndex, credentialId: b.credentialId, grantId: b.grantId, chain: b.chain, mechanism: b.mechanism,
       walletAddress: b.walletAddress, grantCommitment: b.grantCommitment })),
     enforcement,
@@ -122,6 +125,7 @@ export function manifestProblem(m: DelegatedAuthorizationManifest, requirement: 
   if (requirement.steps.some(s => s.slippageBps !== null && s.slippageBps > m.limits.maxSlippageBps)) return 'MANIFEST_SLIPPAGE_BELOW_WORKFLOW';
   if (!Number.isInteger(m.limits.cooldownSeconds) || m.limits.cooldownSeconds < 0 || m.limits.cooldownSeconds > 31 * 86_400) return 'MANIFEST_COOLDOWN_INVALID';
   if (m.credentials.some(c => c.mechanism === AUTOMATION_WALLET) && !/^[1-9][0-9]{0,30}$/.test(m.limits.maxNetworkFee ?? '')) return 'MANIFEST_NETWORK_FEE_REQUIRED';
+  if (m.credentials.some(c => c.mechanism === AUTOMATION_WALLET) && requirement.steps.some(s => s.action === 'swap') !== /^[1-9][0-9]{0,77}$/.test(m.limits.minimumReceive ?? '')) return 'MANIFEST_MINIMUM_REQUIRED';
   const count = m.limits.maxExecutionsPerPeriod;
   if (count && (!Number.isInteger(count.count) || count.count < 1 || count.count > 1_000 || !PERIODS.includes(count.period))) return 'MANIFEST_COUNT_INVALID';
   for (const [key, amount] of spend) {
@@ -162,6 +166,7 @@ export function wideningOf(previous: DelegatedAuthorizationManifest, next: Deleg
   if (pc && (!nc || nc.period !== pc.period || nc.count > pc.count)) out.add('EXECUTION_COUNT_INCREASED');
   if (next.limits.cooldownSeconds < previous.limits.cooldownSeconds) out.add('COOLDOWN_DECREASED');
   if (next.limits.maxSlippageBps > previous.limits.maxSlippageBps) out.add('SLIPPAGE_INCREASED');
+  if (BigInt(next.limits.minimumReceive ?? 0) < BigInt(previous.limits.minimumReceive ?? 0)) out.add('MINIMUM_DECREASED');
   if (BigInt(next.limits.maxNetworkFee ?? 0) > BigInt(previous.limits.maxNetworkFee ?? 0)) out.add('NETWORK_FEE_INCREASED');
   if (Date.parse(next.expiresAt) > Date.parse(previous.expiresAt)) out.add('EXPIRY_EXTENDED');
   if (Date.parse(next.validFrom) < Date.parse(previous.validFrom)) out.add('VALIDITY_EXTENDED');

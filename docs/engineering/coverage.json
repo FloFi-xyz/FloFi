@@ -4724,6 +4724,14 @@
       "path": "apps/reference-dapp/src/delegation/automation-wallet.pg.test.ts",
       "stage": "postgres"
     },
+    "app.delegation.automation-wallet-solana.pg": {
+      "path": "apps/reference-dapp/src/delegation/automation-wallet-solana.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.delegation.boundaries": {
+      "path": "apps/reference-dapp/src/delegation/boundaries.test.ts",
+      "stage": "unit"
+    },
     "app.domain.automatic-mode": {
       "path": "apps/reference-dapp/src/domain/automatic-mode.test.ts",
       "stage": "unit"
@@ -5207,7 +5215,9 @@
     "app.components.automation-plan",
     "app.domain.backtest",
     "app.domain.backtest-scenario",
-    "app.server.copilot-backtest-tool"
+    "app.server.copilot-backtest-tool",
+    "app.delegation.boundaries",
+    "app.domain.automatic-mode"
   ],
   "modules": [
     {
@@ -8128,27 +8138,41 @@
         "flofi-data-privacy",
         "flofi-infrastructure-ci",
         "flofi-lending",
+        "flofi-payments-billing",
+        "flofi-protocol-integrations",
+        "flofi-swap",
         "flofi-transfer-payments",
         "flofi-wallet-execution",
         "flofi-workflow"
       ],
       "sharedFinancialCore": false,
       "sources": [
+        "apps/reference-dapp/src/delegation/anchor-idl.ts",
         "apps/reference-dapp/src/delegation/automation-wallet-adapter.ts",
         "apps/reference-dapp/src/delegation/automation-wallet-driver.ts",
+        "apps/reference-dapp/src/delegation/automation-wallet-jupiter.ts",
         "apps/reference-dapp/src/delegation/automation-wallet-service.ts",
+        "apps/reference-dapp/src/delegation/automation-wallet-solana-driver.ts",
+        "apps/reference-dapp/src/delegation/automation-wallet-solana-funds.ts",
+        "apps/reference-dapp/src/delegation/automation-wallet-solana.ts",
+        "apps/reference-dapp/src/delegation/automation-wallet-swap.ts",
         "apps/reference-dapp/src/delegation/automation-wallet.ts",
+        "apps/reference-dapp/src/delegation/jupiter-route-idl.ts",
+        "apps/reference-dapp/src/delegation/jupiter-route.fixture.ts",
         "apps/reference-dapp/src/delegation/privy-wallet-admin.ts",
         "apps/reference-dapp/src/delegation/privy-wallet-signer.ts"
       ],
       "suites": [
         "app.delegation.adversarial.pg",
         "app.delegation.automation-wallet.pg",
+        "app.delegation.automation-wallet-solana.pg",
+        "app.delegation.boundaries",
         "app.domain.automatic-mode",
         "cloud-runtime.certificate-0051.pg"
       ],
       "gaps": [
-        "Privy is a double that evaluates the policy FloFi writes. That Privy itself evaluates it the same way is checked on a real app before activation (docs/deploy/AUTOMATION-WALLETS.md section 4); no live authorization or execution is certified."
+        "Privy is a double that evaluates the policy FloFi writes, swaps and Solana instructions included. That Privy itself reads a swap's calldata and an instruction the same way is checked on a real app before each part is activated (docs/deploy/AUTOMATION-WALLETS.md section 4); no live authorization or execution is certified.",
+        "Uniswap, Jupiter and the Solana ledger are doubles. The shapes FloFi signs were simulated once, read-only, against public mainnet state (docs/builds/BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-002.md); prices, liquidity and provider answers of the day are not certified, and the Solana journey has no browser suite."
       ]
     },
     {
@@ -8200,7 +8224,8 @@
         "app.mcp.oauth.foundation",
         "app.state.review-authorization",
         "cloud-runtime.tenancy.pg",
-        "app.delegation.steps-symbols"
+        "app.delegation.steps-symbols",
+        "app.delegation.boundaries"
       ],
       "gaps": [
         "Adversarial fixtures and isolation tests are not a penetration test or proof against all attacks."
@@ -14817,6 +14842,7 @@
     "app.automations.calendar.pg",
     "app.automations.plan.pg",
     "app.server.position-openings.pg",
-    "app.delegation.automation-wallet.pg"
+    "app.delegation.automation-wallet.pg",
+    "app.delegation.automation-wallet-solana.pg"
   ]
 }

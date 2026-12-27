@@ -29,6 +29,9 @@ const argsOf = (request: HttpRequest) => {
 };
 export type DelegationApiDeps = { readonly db: Database; readonly tenantId: string; readonly logger: Logger; readonly now?: () => Date };
 export function delegationApiRoutes(env: Env, deps: DelegationApiDeps): Route[] {
+  const read = readDelegationConfig(env);
+  // As the worker does: a part turned on wrongly stays off here, and the log names the variable.
+  for (const variable of read.enabled ? read.wallets?.ignored ?? [] : []) deps.logger.warn('delegation.automation_wallet_variable_ignored', { variable });
   const now = deps.now ?? (() => new Date()), idempotency = createIdempotencyStore({ db: deps.db, tenantId: deps.tenantId });
   return [{ method: 'POST', name: 'delegation', pattern: /^\/v1\/delegation\/([A-Za-z]{1,40})$/, handler: async (request, match) => {
     const method = match[1]!;

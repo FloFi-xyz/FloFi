@@ -55,7 +55,7 @@ export function createJupiterHttp(buildEndpoint: string, apiKey: string | undefi
       }
       if (response.status === 429) throw new Error('JUPITER_RATE_LIMITED');
       if (response.status === 400 && /No routes found/.test(body)) throw new Error('JUPITER_NO_ROUTE');
-      if (!response.ok) throw new Error('JUPITER_UNAVAILABLE');
+      if (!response.ok) throw new Error('JUPITER_UNAVAILABLE', { cause: new Error(`JUPITER_HTTP_${response.status}`) });
       return JSON.parse(body) as unknown;
     }
     throw new Error('JUPITER_UNAVAILABLE');

@@ -180,7 +180,7 @@ function GrantCard({ g, owner, busy, run }: { g: GrantView; owner: WorkflowOwner
       String(g.scope.maxCalls), String(g.callsUsed))
       : g.scope.kind === 'EVM_WORKFLOW' ? t('Workflow authorization: exactly {0} calls of one workflow run (steps {1}), each usable once; nothing else', String(g.scope.calls),
         g.scope.steps.map(x => String(x + 1)).join(', '))
-      : g.scope.kind === 'AUTOMATION_WALLET' ? t(g.scope.action === 'DEPOSIT' ? 'Deposit exactly {0} {1} in Aave V3, credited to {2}' : 'Send exactly {0} {1} to {2}', g.scope.amount, g.scope.symbol, g.scope.recipient)
+      : g.scope.kind === 'AUTOMATION_WALLET' ? g.scope.bought ? t('Swap exactly {0} {1} for at least {2} {3}, into {4}', g.scope.amount, g.scope.symbol, g.scope.bought.minimum, g.scope.bought.symbol, g.scope.recipient) : t(g.scope.action === 'DEPOSIT' ? 'Deposit exactly {0} {1} in Aave V3, credited to {2}' : 'Send exactly {0} {1} to {2}', g.scope.amount, g.scope.symbol, g.scope.recipient)
       : t('Spend up to {0} from this wallet’s token account; recipient and program are checked by FloFi, not on-chain', g.scope.tokens.map(x => `${x.amount} ${x.symbol}`).join(', '))}</p>
     <p className="muted">{t('Expires {0}', new Date(g.expiresAt).toLocaleDateString())}{g.verifiedAt ? ` · ${t('verified {0}', new Date(g.verifiedAt).toLocaleString())}` : ''}</p>
     <div className="automation-row-actions">

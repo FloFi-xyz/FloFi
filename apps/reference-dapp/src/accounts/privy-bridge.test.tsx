@@ -33,7 +33,7 @@ vi.mock('@privy-io/react-auth', () => ({
 vi.mock('@privy-io/react-auth/solana', () => ({
   defaultSolanaRpcsPlugin: () => ({}), toSolanaWalletConnectors: () => ({}),
   useCreateWallet: () => ({ createWallet: unused }), useImportWallet: () => ({ importWallet: unused }), useExportWallet: () => ({ exportWallet: unused }),
-  useSignTransaction: () => ({ signTransaction: async (input: Record<string, unknown>) => { sdk.signedSolana.push(input); return { signedTransaction: Uint8Array.of(9) }; } }), useSignMessage: () => ({ signMessage: unused }),
+  useSignTransaction: () => ({ signTransaction: async (input: Record<string, unknown>) => { sdk.signedSolana.push(input); return { signedTransaction: Uint8Array.of(9) }; } }), useSignMessage: () => ({ signMessage: async (input: Record<string, unknown>) => { sdk.signedSolana.push(input); return { signature: Uint8Array.of(1, 255) }; } }),
   useWallets: () => ({ wallets: sdk.solanaWallets, ready: sdk.solanaReady }),
 }));
 vi.mock('next/navigation', () => ({ usePathname: () => '/app' }));
@@ -95,6 +95,16 @@ describe('Privy bridge signing readiness (issue #149)', () => {
     await expect(automation.addSigner(AUTOMATION, { signerId: 'flofi-signer', policyId: '' })).rejects.toThrow('AUTOMATION_POLICY_REFUSED'); expect(sdk.signers).toEqual([]);
     await automation.addSigner(AUTOMATION, signer); await automation.removeSigners(AUTOMATION);
     expect(sdk.signers).toEqual([{ add: { address: AUTOMATION, signers: [{ signerId: 'flofi-signer', policyIds: ['policy-1'] }] } }, { remove: { address: AUTOMATION } }]);
+  });
+  it('ADR-0012: the same on Solana, on Privy’s own screens, and never with the person’s FloFi Wallet', async () => {
+    const AUTOMATION = 'So1ana'.repeat(7).replaceAll('0', 'o').replaceAll('l', 'L').slice(0, 40), object = { address: AUTOMATION, standardWallet: { name: 'Privy', isPrivyWallet: true } };
+    sdk.further = [{ type: 'wallet', walletClientType: 'privy', chainType: 'solana', address: AUTOMATION, imported: false, walletIndex: 1 }]; sdk.solanaReady = true; sdk.solanaWallets = [object, { address: SOLANA, standardWallet: { name: 'Privy', isPrivyWallet: true } }]; sdk.signedSolana = [];
+    const privy = await bridge(), automation = privy.automation!, solana = automation.solana!, review = { title: 'Automation wallet', action: 'Allow one automation', description: 'Only this' };
+    expect(solana.wallets).toEqual([AUTOMATION]); expect(automation.wallets).toEqual([]); expect(privy.embedded.map(w => w.address)).toEqual([EVM.toLowerCase(), SOLANA]); expect(privy.canSign('solana', AUTOMATION)).toBe(false);
+    for (const attempt of [() => solana.signMessage(SOLANA, 'x'), () => solana.signTransaction(SOLANA, 'AQID'), () => automation.addSigner(SOLANA, { signerId: 'flofi-signer', policyId: 'policy-1' }), () => automation.removeSigners(SOLANA)]) await expect(attempt()).rejects.toThrow('FLOFI_WALLET_ACCOUNT_MISMATCH');
+    expect(await solana.signMessage(AUTOMATION, 'Let FloFi run', review)).toBe('0x01ff'); expect(await solana.signTransaction(AUTOMATION, 'AQID', review)).toBe('CQ=='); await automation.addSigner(AUTOMATION, { signerId: 'flofi-signer', policyId: 'policy-1' });
+    expect(sdk.signedSolana).toMatchObject([{ message: new TextEncoder().encode('Let FloFi run'), wallet: object, options: { uiOptions: { title: review.title, description: review.description } } }, { transaction: Uint8Array.of(1, 2, 3), wallet: object, chain: 'solana:mainnet' }]);
+    expect(sdk.signers).toEqual([{ add: { address: AUTOMATION, signers: [{ signerId: 'flofi-signer', policyIds: ['policy-1'] }] } }]);
   });
   it('publishes the connected external wallets for display as their ecosystems become ready', async () => {
     sdk.evmWallets = [{ address: EVM, chainId: 'eip155:42161', connectorType: 'injected', meta: { name: 'MetaMask' } }];

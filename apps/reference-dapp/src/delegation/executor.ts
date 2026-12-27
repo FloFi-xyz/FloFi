@@ -42,7 +42,7 @@ import { authorizationDigest, credentialCommitments, executionSpend, manifestHas
 import type { DelegationStore, ExecutionRecord, GrantRecord, RevisionRecord, StepRecord } from './pg-store.ts';
 import { periodStarts, reservationViolation, stepPolicyViolation, type StepPlan } from './policy.ts';
 import type { ExecutionState } from './state-machine.ts';
-import { assetKey, narrowedStep, workflowRequirement, type StepRequirement, type WorkflowRequirement } from './steps.ts';
+import { addressOfKey, assetKey, narrowedStep, workflowRequirement, type StepRequirement, type WorkflowRequirement } from './steps.ts';
 import { executionRefusal } from '../server/execution-guard.ts';
 import { prepareBoundCatalog } from '../automations/binding.ts';
 import { consumption } from '../engine/workflow-bindings';
@@ -59,7 +59,7 @@ export type ExecutorDeps = {
   /** Executor transport of a chain, or null when the chain is not enabled here. Read only, except for what an automation wallet signed. */
   readonly transport: (chain: string, mechanism?: Mechanism) => ChainTransport | null;
   /** ADR-0012: automation wallets, where this deployment has them. */
-  readonly walletAdapter?: AuthorityAdapter | null; readonly walletSigner?: AutomationWalletSigner | null;
+  readonly walletAdapter?: AuthorityAdapter | null; readonly walletSigner?: AutomationWalletSigner | null; readonly jupiter?: StepContext['jupiter'];
   readonly signer: SignerUser; readonly now: () => Date; readonly newId: (prefix: 'dex') => string;
   readonly log: (event: string, fields: Readonly<Record<string, string | number | boolean | null>>) => void;
   /** Product access is checked only before new signing/submission; submitted attempts remain observable. */
@@ -99,7 +99,7 @@ export function ownCallsByGrant(steps: readonly Pick<StepRecord, 'grantId' | 'su
   return used;
 }
 /** Simulation failures that say nothing about the step (transport, reorg, rate limit): the pass retries instead of stopping the run. */
-export const transientSimulation = (code: string): boolean => code === 'DELEGATION_RPC_UNAVAILABLE' || code === 'SIGNER_KMS_UNAVAILABLE' || code === 'AUTOMATION_WALLET_PROVIDER_UNAVAILABLE' || code === 'ASSET_CATALOG_UNAVAILABLE' || code === 'AUTOMATION_WALLET_NONCE_PENDING' || /_REORG$/.test(code)
+export const transientSimulation = (code: string): boolean => code === 'DELEGATION_RPC_UNAVAILABLE' || code === 'SIGNER_KMS_UNAVAILABLE' || code === 'AUTOMATION_WALLET_PROVIDER_UNAVAILABLE' || code === 'ASSET_CATALOG_UNAVAILABLE' || code === 'AUTOMATION_WALLET_NONCE_PENDING' || code === 'JUPITER_UNAVAILABLE' || code === 'JUPITER_QUOTE_TIMEOUT' || code === 'SOLANA_RPC_INVALID' || code === 'AUTOMATION_WALLET_SIMULATION_INVALID' || /_REORG$/.test(code)
   || /RATE_LIMITED$/.test(code);
 /** BUILD-FLOFI-UNIVERSAL-SINGLE-AUTH-MAINNET-001: refuse to sign a step this close to its grant's expiry (a two-call step could straddle it). */
 export const GRANT_EXPIRY_MARGIN_MS = 5 * 60_000;
@@ -111,7 +111,7 @@ export const GRANT_EXPIRY_MARGIN_MS = 5 * 60_000;
 export function executorGasRefusal(grant: Pick<GrantRecord, 'chain' | 'sessionAddress' | 'walletAddress'> & { readonly mechanism?: Mechanism }): string | null {
   try {
     // ADR-0012: an automation wallet is the owner's own. It sends, and pays, for itself; any other sender on such a grant is refused like the rest.
-    if (grant.mechanism === AUTOMATION_WALLET) { assertUserFundedSubmission({ kind: 'EVM_TRANSACTION', feePayer: grant.sessionAddress, ownerWallet: grant.walletAddress, sponsorship: null }); return null; }
+    if (grant.mechanism === AUTOMATION_WALLET) { assertUserFundedSubmission({ kind: grant.chain.startsWith('solana:') ? 'SOLANA_TRANSACTION' : 'EVM_TRANSACTION', feePayer: grant.sessionAddress, ownerWallet: grant.walletAddress, sponsorship: null }); return null; }
     assertUserFundedSubmission({ kind: grant.chain.startsWith('solana:') ? 'SOLANA_TRANSACTION' : 'EVM_TRANSACTION', feePayer: grant.sessionAddress,
       ownerWallet: grant.walletAddress, flofiControlled: [grant.sessionAddress] });
     return null;
@@ -158,7 +158,7 @@ async function verifyAuthorityChain(deps: ExecutorDeps, source: SourceFacts, rev
   // (they are already in `callsUsed`), or a grant sized exactly for the workflow would stop it after its first step.
   const wallet = [...grants.values()].find(g => g.mechanism === AUTOMATION_WALLET) ?? null;
   const own = executionId ? ownCallsByGrant(await deps.store.steps(executionId)) : new Map<string, number>();
-  const graph = wallet ? automationWalletGraph(req.value, grants.size === 1 ? wallet : null, source.owner.address, deps.config.wallets?.chains ?? [], now.getTime()) : resolveAuthorityGraph(req.value, [...grants.values()].map(g => ({ ...g, callsUsed: Math.max(0, g.callsUsed - (own.get(g.grantId) ?? 0)) })),
+  const graph = wallet ? automationWalletGraph(req.value, grants.size === 1 ? wallet : null, source.owner.address, deps.config.wallets ?? { chains: [] }, now.getTime()) : resolveAuthorityGraph(req.value, [...grants.values()].map(g => ({ ...g, callsUsed: Math.max(0, g.callsUsed - (own.get(g.grantId) ?? 0)) })),
     deps.config.mode, now.getTime(), m.credentials, deps.config.mainnetChains);
   if (!graph.ok) return { ok: false, code: graph.failures[0]!.code };
   // Read-only on-chain re-verification of every grant before anything is reserved (external revocation, expiry, account change).
@@ -370,7 +370,7 @@ async function run(deps: ExecutorDeps, start: ExecutionRecord, verified: Awaited
     if (step.state === 'REVERTED') return endReverted(k, step.code ?? 'SUBMISSION_REVERTED', ((step.reconciliation?.spent ?? []) as { asset: string; amount: string }[]).map(s => ({ asset: s.asset, amount: BigInt(s.amount) })));
     const grant = await deps.store.grantById(step.grantId);
     const transport = grant ? deps.transport(grant.chain, grant.mechanism) : null;
-    const wallets = grant?.mechanism === AUTOMATION_WALLET ? { ...deps.walletSigner ? { walletSigner: deps.walletSigner } : {}, mayBroadcast: () => stillAllowed(deps, e, grant.grantId) } : {};
+    const wallets = grant?.mechanism === AUTOMATION_WALLET ? { ...deps.walletSigner ? { walletSigner: deps.walletSigner } : {}, ...deps.jupiter ? { jupiter: deps.jupiter } : {}, mayBroadcast: () => stillAllowed(deps, e, grant.grantId) } : {};
     if (!grant || !transport) {
       if (['PENDING', 'SIMULATED', 'POLICY_VERIFIED'].includes(step.state)) return stopBefore(k, 'DELEGATION_CHAIN_UNAVAILABLE');
       return outcome(PENDING_RETRY_MS);
@@ -572,7 +572,7 @@ function recoveryContext(step: StepRecord, grant: GrantRecord, transport: ChainT
   if (scope.mechanism === AUTOMATION_WALLET) {
     const spend = plan.spend[0], last = scope.calls.at(-1);
     if (!spend || !last) return null;
-    need = { kind: 'AUTOMATION_WALLET_CALLS', asset: spend.asset.split('/erc20:')[1] ?? '', amount: spend.amount, recipient: plan.recipient.split(':').at(-1)!, calls: scope.calls };
+    need = { kind: 'AUTOMATION_WALLET_CALLS', asset: addressOfKey(spend.asset), amount: spend.amount, recipient: plan.recipient.split(':').at(-1)!, calls: scope.calls };
   } else if (scope.mechanism === 'EVM_ERC7710_METAMASK_V1_3') {
     const calls = (prepared?.calls ?? []) as { target: string; data: string }[];
     const swap = calls.find(c => c.data.startsWith(erc7710.EXACT_INPUT_SINGLE_METHOD));
@@ -594,7 +594,7 @@ function recoveryContext(step: StepRecord, grant: GrantRecord, transport: ChainT
     const account = scope.accounts.find(a => a.mint === mint);
     need = { kind: 'SOLANA_SPL_SPEND', mint, decimals: account?.decimals ?? 0, amount: plan.spend[0]!.amount, programs: plan.targets.filter(t => t !== mint) };
   }
-  const output = plan.minimumReceive[0]?.asset.split(/\/(?:erc20|token):/)[1] ?? '';
+  const output = plan.minimumReceive[0] ? addressOfKey(plan.minimumReceive[0].asset) : '';
   return { grant, transport, now: deps.now, mainnet: deps.config.mainnetChains,
     binding: { stepIndex: step.stepIndex, credentialId: step.credentialId, grantId: step.grantId, mechanism: step.mechanism, chain: step.chain,
       walletAddress: grant.walletAddress, grantCommitment: step.grantCommitment, need },

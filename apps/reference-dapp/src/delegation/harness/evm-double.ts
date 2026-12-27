@@ -94,7 +94,9 @@ export function createEvmDouble(chainId: number, clock: () => number = () => Mat
 
   /** Executes one call AS `account` (the owner's 7702 account), returning its logs. Throws (revert) on any failure. */
   function execute(account: string, call: erc7710.Call): Receipt['logs'] {
-    if (call.value !== 0n) fail('VALUE_UNSUPPORTED');
+    // ADR-0012: the router wraps ETH sent with `exactInputSingle` of wrapped ether. Nothing else modelled here takes a value.
+    const etherIn = call.value !== 0n && call.data.startsWith(D.EXACT_INPUT_SINGLE_METHOD) && lower(call.target) === profile.router;
+    if (call.value !== 0n && !etherIn) fail('VALUE_UNSUPPORTED');
     const method = call.data.slice(0, 10), target = lower(call.target);
     if (method === D.APPROVE_METHOD && tokens().includes(target)) {
       const [spender, amount] = D.abiDecode(['address', 'uint256'], D.bytesOf('0x' + call.data.slice(10))) as [string, bigint];
@@ -105,19 +107,20 @@ export function createEvmDouble(chainId: number, clock: () => number = () => Mat
       const [tokenIn, tokenOut, , recipient, amountIn, minOut] = D.abiDecode(['address', 'address', 'uint256', 'address', 'uint256', 'uint256', 'uint256'],
         D.bytesOf('0x' + call.data.slice(10))) as [string, string, bigint, string, bigint, bigint, bigint];
       const allowance = allowances.get(allowanceKey(tokenIn, account, profile.router)) ?? 0n;
-      if (allowance < amountIn) fail('STF');
-      if (bal(tokenIn, account) < amountIn) fail('STF');
+      if (etherIn ? lower(tokenIn) !== profile.weth || call.value !== amountIn || (native.get(account) ?? 0n) < amountIn : allowance < amountIn) fail('STF');
+      if (!etherIn && bal(tokenIn, account) < amountIn) fail('STF');
       const out = quote(tokenIn, amountIn);
       if (out < minOut) fail('Too little received');
       // A v3 pool refuses an input it did not fully receive (a fee-on-transfer input token).
       if (feeOf(tokenIn, amountIn) > 0n) fail('IIA');
-      allowances.set(allowanceKey(tokenIn, account, profile.router), allowance - amountIn);
-      setBal(tokenIn, account, bal(tokenIn, account) - amountIn); setBal(tokenIn, pool, bal(tokenIn, pool) + amountIn);
+      if (etherIn) native.set(account, (native.get(account) ?? 0n) - amountIn);
+      else { allowances.set(allowanceKey(tokenIn, account, profile.router), allowance - amountIn); setBal(tokenIn, account, bal(tokenIn, account) - amountIn); }
+      setBal(tokenIn, pool, bal(tokenIn, pool) + amountIn);
       // The router checks and returns the pool's output; a fee-on-transfer output token then delivers less to the recipient.
       const fee = feeOf(tokenOut, out);
       setBal(tokenOut, pool, bal(tokenOut, pool) - out); setBal(tokenOut, recipient, bal(tokenOut, recipient) + out - fee);
       routerOut = out;
-      return [{ address: lower(tokenIn), topics: [TRANSFER, topic(account), topic(pool)], data: word(amountIn) },
+      return [{ address: lower(tokenIn), topics: [TRANSFER, topic(etherIn ? profile.router : account), topic(pool)], data: word(amountIn) },
         ...fee > 0n ? [{ address: lower(tokenOut), topics: [TRANSFER, topic(pool), topic(ZERO)], data: word(fee) }] : [],
         { address: lower(tokenOut), topics: [TRANSFER, topic(pool), topic(recipient)], data: word(out - fee) }];
     }
@@ -240,11 +243,11 @@ export function createEvmDouble(chainId: number, clock: () => number = () => Mat
     return '0x';
   }
   function snapshotState() {
-    return { balances: new Map(balances), allowances: new Map(allowances), supplied: new Map(supplied), debt: new Map(debt), collateralOn: new Set(collateralOn),
+    return { balances: new Map(balances), native: new Map(native), allowances: new Map(allowances), supplied: new Map(supplied), debt: new Map(debt), collateralOn: new Set(collateralOn),
       depositId: nextDepositId };
   }
   function restoreState(snapshot: ReturnType<typeof snapshotState>) {
-    balances.clear(); snapshot.balances.forEach((v, k) => balances.set(k, v)); allowances.clear(); snapshot.allowances.forEach((v, k) => allowances.set(k, v));
+    balances.clear(); snapshot.balances.forEach((v, k) => balances.set(k, v)); native.clear(); snapshot.native.forEach((v, k) => native.set(k, v)); allowances.clear(); snapshot.allowances.forEach((v, k) => allowances.set(k, v));
     supplied.clear(); snapshot.supplied.forEach((v, k) => supplied.set(k, v)); debt.clear(); snapshot.debt.forEach((v, k) => debt.set(k, v));
     collateralOn.clear(); snapshot.collateralOn.forEach(v => collateralOn.add(v));
     nextDepositId = snapshot.depositId;
@@ -352,6 +355,10 @@ export function createEvmDouble(chainId: number, clock: () => number = () => Mat
           const state = snapshotState();
           try { execute(lower((p[0] as { from?: string }).from ?? ZERO), { target: to, value: 0n, data: call.data }); return word(1n); } finally { restoreState(state); }
         }
+        if (to === profile.router && selector === D.EXACT_INPUT_SINGLE_METHOD) {
+          const state = snapshotState();
+          try { execute(lower((p[0] as { from?: string }).from ?? ZERO), { target: to, value: BigInt((p[0] as { value?: string }).value ?? '0x0'), data: call.data }); return word(routerOut); } finally { restoreState(state); }
+        }
         if (to === aave?.pool && selector === D.AAVE_V3_SUPPLY_METHOD) {
           const state = snapshotState();
           try { execute(lower((p[0] as { from?: string }).from ?? ZERO), { target: to, value: 0n, data: call.data }); return '0x'; }
@@ -405,7 +412,7 @@ export function createEvmDouble(chainId: number, clock: () => number = () => Mat
             catch (cause) { restoreState(before); throw cause; }
           }
           // ADR-0012: a plain account calling a modelled token or the Aave Pool itself (an automation wallet, or its owner taking funds back), and ETH sent with no data.
-          if (!signed.tx.data.startsWith(D.REDEEM_DELEGATIONS_SELECTOR) && (tokens().includes(lower(signed.tx.to)) || aave?.pool === lower(signed.tx.to))) return execute(signed.from, { target: lower(signed.tx.to), value: signed.tx.value, data: signed.tx.data });
+          if (!signed.tx.data.startsWith(D.REDEEM_DELEGATIONS_SELECTOR) && (tokens().includes(lower(signed.tx.to)) || aave?.pool === lower(signed.tx.to) || profile.router === lower(signed.tx.to) && signed.tx.data.startsWith(D.EXACT_INPUT_SINGLE_METHOD))) return execute(signed.from, { target: lower(signed.tx.to), value: signed.tx.value, data: signed.tx.data });
           if (signed.tx.data === '0x' && signed.tx.value > 0n) { native.set(signed.from, (native.get(signed.from) ?? 0n) - signed.tx.value); native.set(lower(signed.tx.to), (native.get(lower(signed.tx.to)) ?? 0n) + signed.tx.value); return []; }
           if (lower(signed.tx.to) !== F.delegationManager || !signed.tx.data.startsWith(D.REDEEM_DELEGATIONS_SELECTOR)) fail('CALL_NOT_MODELED');
           return redeem(signed.from, signed.tx.data);

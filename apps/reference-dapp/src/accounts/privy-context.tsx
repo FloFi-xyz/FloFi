@@ -45,6 +45,10 @@ export type PrivyAutomationWallets = {
   readonly signTransaction: (address: string, tx: PrivyEvmTransaction, review?: PrivyReview) => Promise<string>;
   /** Adds FloFi's key, which can then sign only what the policy allows. Never without a policy. */ readonly addSigner: (address: string, signer: { readonly signerId: string; readonly policyId: string }) => Promise<void>;
   /** Takes every key other than the person's own off the wallet. */ readonly removeSigners: (address: string) => Promise<void>;
+  /** The same on Solana (BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-002): signers are added and taken off by the two above. Absent where a stand-in has none. */
+  readonly solana?: { readonly wallets: readonly string[]; readonly create: () => Promise<{ readonly address: string }>;
+    /** The statement, as text on Privy's screen. The signature comes back as 0x-hex. */ readonly signMessage: (address: string, message: string, review?: PrivyReview) => Promise<string>;
+    /** A whole transaction in base64, signed. */ readonly signTransaction: (address: string, transaction: string, review?: PrivyReview) => Promise<string> } | undefined;
 };
 /** What Privy's confirmation screen states about a transaction: FloFi's server-built summary of the reviewed attempt. */
 export type PrivyReview = { readonly title: string; readonly action: string; readonly description: string };

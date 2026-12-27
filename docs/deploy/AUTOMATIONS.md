@@ -234,6 +234,8 @@ proposal, and never from one to the other. The owner is told how it ended. A rul
 - **Pause** stops a run that is queued, being signed or signed and not sent. **Resume** (Automations page only) needs the authorization and the wallet's permission
   to be active still.
 - **Edit, rebind, replace** are refused (`DELEGATED_REAUTHORIZATION_REQUIRED`): another amount, payee, fee or last day is another authorization.
+- **Swaps and Solana** (BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-002) are turned on apart. A swap also needs the least the owner accepts per run, and each run takes a fresh quote. Under that
+  minimum it does not run, and the next due date tries again. On Solana a transaction that did not get in ends by itself with its blockhash and needs nothing from the owner.
 - **Uncertain**: a signed run without a confirmed result holds the next ones (`PREVIOUS_EXECUTION_UNSETTLED`). Nothing is signed again for it. If the network dropped it,
   the owner can replace it by returning funds from that wallet. For a partially completed Aave deposit, return the token first and then ETH. A finalized nonce and a second receipt check establish replacement. A replaced action did not execute. An earlier approval or a replacement can still have cost gas.
 
