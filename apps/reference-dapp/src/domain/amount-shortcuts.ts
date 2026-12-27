@@ -155,7 +155,7 @@ export function amountShortcuts(units: bigint, source: Pick<AmountSource, 'decim
 }
 
 /** The largest amount x with x + floor(x × 80 / 10 000) ≤ balance: the estimate is low by at most a unit or two, which the loop adds back. */
-function feeOnTopCapacity(balance: bigint): bigint {
+export function feeOnTopCapacity(balance: bigint): bigint {
   const fits = (x: bigint) => x + x * BigInt(PLATFORM_FEE_BPS) / PLATFORM_FEE_DENOMINATOR <= balance;
   let x = balance * PLATFORM_FEE_DENOMINATOR / (PLATFORM_FEE_DENOMINATOR + BigInt(PLATFORM_FEE_BPS));
   while (fits(x + 1n)) x += 1n;

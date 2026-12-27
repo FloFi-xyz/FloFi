@@ -18,6 +18,8 @@ import { amountReadings, canonicalDecimal } from './written-number';
 
 export type AgentShare = TypedShare;
 export const AGENT_SHARE_KINDS = ['ALL', 'PERCENT', 'FRACTION', 'ALL_EXCEPT'] as const;
+/** BUILD-FLOFI-UFA-003: how much a new step takes, when it is no amount of the token: a share of a balance, or a value in dollars. */
+export const STEP_SHARE_KINDS = [...AGENT_SHARE_KINDS, 'USD'] as const;
 export const AMOUNT_CHANGE_OPS = ['INCREASE', 'DECREASE', 'MULTIPLY'] as const;
 /** A change of an amount the request already has: FloFi computes the result, in the asset's own units. */
 export type AgentAmountChange = { readonly op: (typeof AMOUNT_CHANGE_OPS)[number]; readonly value: string; readonly unit: 'TOKEN' | 'PERCENT' };
@@ -26,7 +28,7 @@ export type AgentAmountChange = { readonly op: (typeof AMOUNT_CHANGE_OPS)[number
  * An address the person typed goes in the intent itself.
  */
 export type AgentRecipientRef = 'SELF' | 'NAMED' | `#${number}`;
-export type AgentStep = { readonly share?: AgentShare; readonly amountSaid?: string; readonly recipientRef?: AgentRecipientRef; readonly recipientName?: string;
+export type AgentStep = { readonly share?: AgentShare; /** The amount as a value in dollars, never as an amount of a dollar token: FloFi converts it at an observed price. */ readonly worth?: string; readonly amountSaid?: string; readonly recipientRef?: AgentRecipientRef; readonly recipientName?: string;
   /** Set by FloFi alone, from its own button: the saved recipient picked among several. Never read from a model's answer. */ readonly recipientId?: string };
 export const AGENT_PAYMENT_OPS = ['ADD', 'CHANGE', 'EACH', 'REMOVE'] as const;
 /** Which payment of a Batch Payment a change is about: one more, one of its recipients (by contact number, name or address), or every one. */
@@ -70,8 +72,15 @@ export const contactNumber = (value: unknown): `#${number}` | undefined => {
   const found = typeof value === 'string' ? /^\s*\[?#([1-9]\d{0,2})\]?\s*$/.exec(value) : null;
   return found ? `#${Number(found[1])}` : undefined;
 };
+/** A value in dollars, as the call writes it (`share: {kind: "USD"}`) or as FloFi kept it. */
+function worthOf(value: Fields, field: string): string | undefined {
+  const share = isFields(value.share) && value.share.kind === 'USD' ? value.share.value : value.worth;
+  if (absent(share)) return undefined;
+  const number = typeof share === 'string' ? share.trim().replace(/^(?:US)?\$\s*/i, '') : '';
+  return DECIMAL.test(number) && /[1-9]/.test(number) ? number : wrong(`${field}.share.value`, 'expected a value in dollars like "20" or "19.90"');
+}
 function stepOf(value: Fields, field: string): AgentStep {
-  const share = shareOf(value.share, `${field}.share`), said = value.amountSaid;
+  const worth = worthOf(value, field), share = isFields(value.share) && value.share.kind === 'USD' ? undefined : shareOf(value.share, `${field}.share`), said = value.amountSaid;
   const quote = absent(said) || said === '' ? undefined : words(said, AGENT_TYPED_LIMITS.maxQuote) ?? wrong(`${field}.amountSaid`, 'expected the short piece of the user\'s own message that states the amount');
   const ref = absent(value.recipientRef) ? undefined : contactNumber(value.recipientRef) ?? one(['SELF', 'NAMED'] as const, value.recipientRef)
     ?? wrong(`${field}.recipientRef`, 'expected "SELF", "NAMED" or a contact number like "#1"');
@@ -79,7 +88,7 @@ function stepOf(value: Fields, field: string): AgentStep {
   if (ref === 'NAMED' && !name) return wrong(`${field}.recipientName`, 'the contact\'s name is needed with recipientRef "NAMED"');
   // A name given without its reference is the same statement.
   const whose = ref ?? (name ? 'NAMED' as const : undefined);
-  return { ...share ? { share } : {}, ...quote ? { amountSaid: quote } : {}, ...whose ? { recipientRef: whose } : {}, ...whose === 'NAMED' ? { recipientName: name! } : {} };
+  return { ...share ? { share } : worth ? { worth } : {}, ...quote ? { amountSaid: quote } : {}, ...whose ? { recipientRef: whose } : {}, ...whose === 'NAMED' ? { recipientName: name! } : {} };
 }
 function amountChangeOf(value: unknown, field: string): AgentAmountChange | undefined {
   if (absent(value)) return undefined;
