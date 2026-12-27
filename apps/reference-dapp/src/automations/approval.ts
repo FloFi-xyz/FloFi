@@ -14,7 +14,7 @@
  * channel message ever carries one. Claiming it is the start of FloFi's unchanged flow: the re-composed strategy must reproduce its
  * workflow hash, then the owner runs a fresh simulation, reviews the Strategy Manifest, approves and signs with their own wallet.
  */
-import { approvalLinkScheme, HANDOFF_SECONDS, type ApprovalContributor, type ApprovalLinkScheme, type ApprovalRequester, type ClaimPolicy, type HandoffRules,
+import { approvalLinkScheme, HANDOFF_SECONDS, type ApprovalContributor, type ApprovalKindProfile, type ApprovalLinkScheme, type ApprovalRequester, type ClaimPolicy, type HandoffRules,
   type RequesterScope, type WalletRef } from '../platform/index.ts';
 import type { AutomationConfig, AutomationKeys } from './config.ts';
 import { readAutomationConfig } from './config.ts';
@@ -69,6 +69,14 @@ export function automationClaimPolicy(store: Pick<AutomationStore, 'ruleById' | 
   };
 }
 
+/** KAN-146: the automation and the date behind a handoff, read again from the durable occurrence; null when it is not that rule's or that handoff's. */
+export function automationOrigin(store: Pick<AutomationStore, 'ruleById' | 'occurrenceById'>): NonNullable<ApprovalKindProfile['origin']> {
+  return async handoff => {
+    const { occurrenceId } = handoff.requesterContext as { occurrenceId?: unknown };
+    const [occurrence, rule] = typeof occurrenceId === 'string' ? await Promise.all([store.occurrenceById(occurrenceId), store.ruleById(handoff.requesterRef)]) : [null, null];
+    return occurrence && rule && occurrence.ruleId === rule.ruleId && occurrence.handoffId === handoff.handoffId ? { name: rule.name, dueAt: occurrence.dueAt.toISOString(), timezone: rule.timezone } : null;
+  };
+}
 /**
  * Automations' contribution to /approve, or null while they are not enabled on this deployment. No viewer requester: sharing stays the owner's choice.
  * `now` is the clock the deployment's approval routes pass to the shared functions, so the claim policy decides expiry on that same clock.
@@ -76,6 +84,8 @@ export function automationClaimPolicy(store: Pick<AutomationStore, 'ruleById' | 
 export function automationApprovalContributor(env: Env, config: AutomationConfig | null = null, now: () => Date = () => new Date()): ApprovalContributor | null {
   const resolved = config ?? readAutomationConfig(env);
   if (!resolved.enabled) return null;
-  return host => ({ scheme: automationApprovalScheme(resolved.keys),
-    profiles: { AUTOMATION_RULE: { policy: resolved.policy, claimPolicy: automationClaimPolicy(createPgAutomationStore(host.db, host.tenantId), now) } } });
+  return host => {
+    const store = createPgAutomationStore(host.db, host.tenantId);
+    return { scheme: automationApprovalScheme(resolved.keys), profiles: { AUTOMATION_RULE: { policy: resolved.policy, claimPolicy: automationClaimPolicy(store, now), origin: automationOrigin(store) } } };
+  };
 }

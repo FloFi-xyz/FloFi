@@ -33,6 +33,8 @@ import { atomicProfile } from '../domain/wallet-capabilities.ts';
 
 /** A requester kind's own rule for who may claim its handoffs (e.g. only an intended wallet). Evaluated on the handoff's immutable data. */
 export type ClaimPolicy = (handoff: HandoffRecord, wallet: WalletRef) => Promise<ClaimVerdict> | ClaimVerdict;
+/** KAN-146: what an automation's proposal came from, for its proven owner only: the rule's name and the date it is about, on the rule's own clock. */
+export type ApprovalOrigin = { readonly name: string; readonly dueAt: string; readonly timezone: string };
 export type ClaimVerdict = { readonly ok: true } | { readonly ok: false; readonly code: string };
 /** How /approve treats one requester kind. */
 export type ApprovalKindProfile = {
@@ -40,6 +42,8 @@ export type ApprovalKindProfile = {
   readonly policy: HandoffPolicy;
   /** An extra claim rule of this kind; none means any proven wallet of the workflow's namespace may claim. */
   readonly claimPolicy?: ClaimPolicy;
+  /** Where a handoff of this kind came from, read for a wallet that already claimed it. Presentation only: a failed read leaves it out. */
+  readonly origin?: (handoff: HandoffRecord) => Promise<ApprovalOrigin | null>;
   /** The requester this browser itself is, if any (an MCP account's own browser): its status sharing defaults on. */
   readonly viewerRequester?: () => Promise<RequesterScope | null>;
   readonly receiptRecovery?: {
@@ -136,6 +140,11 @@ export async function viewAppliedMcpApproval(surface: ApprovalSurface, approvalI
   return { ...view, ...allowed ? { receiptConsentAllowed: true as const } : {} };
 }
 
+const originOf = async (profile: ApprovalKindProfile, h: HandoffRecord): Promise<{ readonly origin?: ApprovalOrigin }> => {
+  const origin = await profile.origin?.(h).catch(() => null);
+  return origin ? { origin } : {};
+};
+
 /** An APPLIED link is consumed. Recovery uses its public id plus the claimant's proven wallet, re-verifying the exact proposal.
  * No capability is reissued, no status changes, no simulation/Review/authorization survives a reload. */
 export async function resumeApproval(surface: ApprovalSurface, approvalId: unknown, wallets: readonly WalletRef[]): Promise<ClaimedProposal> {
@@ -151,7 +160,7 @@ export async function resumeApproval(surface: ApprovalSurface, approvalId: unkno
     if (runs.recordOnly) return refuse('WORKFLOW_RUNS_NOT_ENABLED');
     const run = await ownedRun(runs, h.handoffId, wallets);
     await assertLiveRunAuthority(h, profile, wallets, run.expiresAt, runs.now());
-    return continueSequential(runs, run, wallets, approvalView(h, null, await viewerOf(profile, wallets)));
+    return { ...await continueSequential(runs, run, wallets, approvalView(h, null, await viewerOf(profile, wallets))), ...await originOf(profile, h) };
   }
   const profile = surface.profiles[h.requesterKind] ?? refuse('HANDOFF_NOT_FOUND');
   if (h.plan.flow === 'bitcoin-transfer' && profile.claimPolicy) {
@@ -161,7 +170,7 @@ export async function resumeApproval(surface: ApprovalSurface, approvalId: unkno
   const verified = await verifyHandoff(h, surface.runtime, profile.policy);
   if (!verified.ok) return refuse(verified.code);
   return { view: approvalView(h, verified, await viewerOf(profile, wallets)), command: verified.composition.command,
-    workflow: verified.composition.workflow, workflowHash: verified.composition.workflowHash, workflowId: verified.composition.workflow.workflowId };
+    workflow: verified.composition.workflow, workflowHash: verified.composition.workflowHash, workflowId: verified.composition.workflow.workflowId, ...await originOf(profile, h) };
 }
 
 /** The proposal behind a secret, re-verified now. Seeing it grants nothing. */
@@ -226,9 +235,10 @@ export async function claimApproval(surface: ApprovalSurface, secret: unknown, w
   if (!claimed.ok) return refuse(claimed.code);
   if (!verified.ok) return refuse(verified.code);
   const view = approvalView(claimed.handoff, verified, await viewerOf(profile, wallets));
-  if (sequence) return claimSequential(surface.workflowRuns!, claimed.handoff, verified.workflow, wallets, view);
+  const origin = await originOf(profile, claimed.handoff);
+  if (sequence) return { ...await claimSequential(surface.workflowRuns!, claimed.handoff, verified.workflow, wallets, view), ...origin };
   return { view, command: verified.composition.command, workflow: verified.composition.workflow,
-    workflowHash: verified.composition.workflowHash, workflowId: verified.composition.workflow.workflowId };
+    workflowHash: verified.composition.workflowHash, workflowId: verified.composition.workflow.workflowId, ...origin };
 }
 
 /**

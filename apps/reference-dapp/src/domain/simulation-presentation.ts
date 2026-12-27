@@ -579,7 +579,14 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
   if (source.state.busy) { view.message = 'Updating the simulation…'; return view; }
   if (source.kind === 'solana-swap' && source.state.record?.attempt?.state === 'REVERTED' &&
       /^(?:JUPITER|DEVNET_SWAP)_SWAP_FAILED$/.test(source.state.record.error ?? '')) return stop(simulationError(source.state.record.error!));
-  if (source.state.error) return stop(simulationError(source.state.error, source.kind));
+  // KAN-143: the provider did not answer the re-check made just before the wallet. The accepted quote is untouched and nothing was sent, so it stays on screen with
+  // its amounts, fees and validity, and can be tried again; the checks below still decide whether it is this workflow's and still in time.
+  // Of the requests made so far only two kinds leave nothing open: one proven unsent under an earlier Review, and a confirmed approval or unwrap.
+  const held = source.kind === 'universal' && source.state.error === 'UNIVERSAL_ROUTE_REVALIDATION_UNAVAILABLE' ? source.state.record : null;
+  const unchecked = Boolean(held && held.phase === 'AUTHORIZED' && held.authorization === held.review.commitment && held.attempts.every(a => !a.transactionHash && a.state === 'CANCELLED'
+    && a.reviewCommitment !== held.review.commitment || a.step !== 'DEPOSIT' && a.state === 'CONFIRMED' && a.reconciled));
+  if (source.state.error && !unchecked) return stop(simulationError(source.state.error, source.kind));
+  if (unchecked) warn('attention', simulationError(source.state.error!, source.kind));
   // BUILD-FLOFI-MAINNET-EXEC-002 (review P1): a bridge re-quoted in place after a refusal shows its fresh, authorizable Review — with why the earlier
   // one could not run (visible, never technical) — instead of blocking it.
   const requoted = 'requoted' in source.state ? (source.state as { readonly requoted?: { readonly code: string } | null }).requoted : null;

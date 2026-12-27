@@ -55,6 +55,8 @@ import { bitcoinRoute, recordableSpend, spendOf, EXECUTION_ROUTES, isTradedAsset
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import type { TokenPriceSource } from './market-source.ts';
 import { bindStrategy, prepareBoundCatalog, prepareTokenCatalog, singleStrategy, sourceDrift, strategyOfSavedWorkflow, verifyBinding, type Binding } from './binding.ts';
+import { networkIdentity } from '../domain/network-registry.ts';
+import { officialCatalogLoaded } from '../domain/asset-catalogs.ts';
 import type { AutomationConfig } from './config.ts';
 import { endsBeforeFirstRun, validateAutomationInput, type ActionRequest, type Definition, type ValidatedInput } from './definition.ts';
 import { conditionReport, evaluateExpression, evidenceOf, expressionEvidence, expressionText, leavesOf, networkName, nodesOf, parseExpression, predicatesOf, sustainedClocks, sustainedProgress, sustainedUnproven, windowsReachable, type ConditionObserver,
@@ -184,18 +186,40 @@ function guardianView(rule: RuleRecord, seen?: GuardianReportView | null): Pick<
   const guardian = parseGuardian(rule.definition.guardian);
   return { guardian: guardian && guardianOf(guardian, rule, seen ?? guardianReport(rule.lastObservation)) };
 }
+/** KAN-144: how long a page of automations waits for a token list before it answers without it; the read goes on, and the next page has it. */
+const CATALOG_WAIT_MS = 3_000;
+/**
+ * KAN-144: a rule that trades a listed token is written back as the form's own fields only where the official catalog of its network is loaded, which an API instance
+ * that has just started has not done. A read of rules loads what they name first; it answers without it when the list cannot be read in time (`editWaits`).
+ */
+async function catalogsOf(rules: readonly RuleRecord[]): Promise<void> {
+  // One token for each network: they share its list. A list this process already reads the token from is not asked for again.
+  const named = new Map<string, MarketToken>();
+  for (const rule of rules) {
+    const token = rule.binding && rule.executionMode === 'CONFIRM_EACH_TIME' ? actionToken(rule.definition) : null;
+    if (token && token.network !== 'solana' && marketSwapAsset(token) === null) named.set(token.network, token);
+  }
+  if (!named.size) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([Promise.all([...named.values()].map(prepareTokenCatalog)), new Promise(resolve => { timer = setTimeout(resolve, CATALOG_WAIT_MS); })]);
+  clearTimeout(timer);
+}
 export function ruleView(rule: RuleRecord, pending = 0, first?: ExpressionEvidence | null, seen?: GuardianReportView | null): RuleView {
   const d = rule.definition, c = d.condition;
-  let editRoute, editSupply, editPlan;
+  let editRoute, editSupply, editPlan, editWaits = false;
   if (rule.binding && rule.executionMode === 'CONFIRM_EACH_TIME') {
     try {
       const route = actionRequestOf({ ...rule.binding, source: null }, actionToken(d));
       if (route.kind === 'ROUTE') editRoute = route;
       if (route.kind === 'SUPPLY') editSupply = route;
       if (route.kind === 'PLAN') editPlan = route;
-    } catch { /* Older bindings remain readable. */ }
+    } catch {
+      // Older bindings remain readable. KAN-144: one that names its token may only be waiting for the catalog of its network.
+      const token = actionToken(d);
+      editWaits = token !== null && token.network !== 'solana' && marketSwapAsset(token) === null && !officialCatalogLoaded(networkIdentity(token.network)!.chain);
+    }
   }
-  return { ...editRoute ? { editRoute } : {}, ...editSupply ? { editSupply } : {}, ...editPlan ? { editPlan } : {}, ...rule.telegramEnabled !== undefined ? { telegramEnabled: rule.telegramEnabled } : {}, ...rule.proposal ? { proposalId: rule.proposal.id } : {}, ruleId: rule.ruleId, name: rule.name, kind: rule.kind, state: rule.state, executionMode: rule.executionMode, authorizationId: rule.authorizationId,
+  return { ...editRoute ? { editRoute } : {}, ...editSupply ? { editSupply } : {}, ...editPlan ? { editPlan } : {}, ...editWaits ? { editWaits: true as const } : {}, ...rule.telegramEnabled !== undefined ? { telegramEnabled: rule.telegramEnabled } : {}, ...rule.proposal ? { proposalId: rule.proposal.id } : {}, ruleId: rule.ruleId, name: rule.name, kind: rule.kind, state: rule.state, executionMode: rule.executionMode, authorizationId: rule.authorizationId,
     version: rule.version, timezone: rule.timezone,
     schedule: d.schedule ? scheduleShape(d.schedule) : null,
     condition: conditionView(c), ...expressionView(rule, first), ...guardianView(rule, seen),
@@ -282,6 +306,8 @@ function actionRequestOf(binding: Binding, token: MarketToken | null): ActionReq
   // A recurring buy of an exact token names that token again, never the symbol or listed asset its swap resolves to.
   if (token && strategy?.action === 'swap' && side && typeof strategy.slippageBps === 'number' && tradesToken(strategy, token))
     return { kind: 'ROUTE', asset: 'TOKEN', token: { ...token }, side, network: token.network, amount: strategy.amount, slippageBps: strategy.slippageBps };
+  // KAN-144: a swap saved from a workflow or as an operation names no token of its own: it is the whole operation it always was.
+  if (!token && strategy?.action === 'swap' && !asset) return { kind: 'PLAN', strategy: binding.strategy };
   if (token || !strategy || strategy.action !== 'swap' || !asset || !side || typeof strategy.slippageBps !== 'number') return refuse('AUTOMATION_ACTION_UNSUPPORTED');
   return { kind: 'ROUTE', asset, side, network: strategy.network as SwapNetwork as Extract<ActionRequest, { kind: 'ROUTE' }>['network'], amount: strategy.amount,
     slippageBps: strategy.slippageBps };
@@ -696,6 +722,7 @@ export function createAutomationService(deps: ServiceDeps) {
     async editSchedule(owner: Owner, ruleId: string, version: number, patch: { readonly schedule: SchedulePatchView }, account: string | null): Promise<RuleView> {
       const current = await store.getRule(owner, ruleId) ?? refuse('AUTOMATION_NOT_FOUND');
       if (current.version !== version) refuse('AUTOMATION_VERSION_CONFLICT');
+      await catalogsOf([current]);
       const input = replacementInput(current, canonicalSchedule({ ...patch.schedule, timezone: current.timezone }));
       return this.edit(owner, ruleId, version, input, current.telegramEnabled ?? true, account);
     },
@@ -733,7 +760,7 @@ export function createAutomationService(deps: ServiceDeps) {
       // Only the evidence of a condition can have outlived the comparisons it names.
       const edited: ReadonlyMap<string, Date> = [...occurrences, ...applied].some(o => evidenceOf(o.observation) || guardianReport(o.observation)?.targets.some(target => target.network === PORTFOLIO_TARGET)) ? await store.lastEdits(owner) : new Map();
       const open = occurrences.filter(o => o.state === 'PENDING_OWNER' || o.state === 'APPROVAL_CREATED');
-      const [notified, asHeld] = await Promise.all([notificationsOf(owner, occurrences.slice(0, 30)), asHeldNow(owner, rules)]);
+      const [notified, asHeld] = await Promise.all([notificationsOf(owner, occurrences.slice(0, 30)), asHeldNow(owner, rules), catalogsOf(rules)]);
       const pending = await Promise.all(open.map(o => occurrenceView(o, owned, true, notified, reads, editOf(o))));
       const history = occurrences.filter(o => !open.includes(o)).slice(0, 20);
       const live = new Set(applied.map(o => o.occurrenceId));
@@ -797,6 +824,7 @@ export function createAutomationService(deps: ServiceDeps) {
       if (action === 'ARCHIVE') for (const o of await store.listOccurrences(owner, { ruleId, limit: 50 }, now))
         if (o.handoffId) await deps.handoffs.revokeForRequester(o.handoffId, ruleScope(ruleId), now).catch(() => null);
       deps.log.info(action === 'PAUSE' ? 'automation.paused' : action === 'RESUME' ? 'automation.resumed' : 'automation.archived', { rule: ruleId, version: rule.version });
+      await catalogsOf([rule]);
       return (await asHeldNow(owner, [rule]))(ruleView(rule));
     },
 
@@ -874,7 +902,7 @@ export function createAutomationService(deps: ServiceDeps) {
     async history(owner: Owner, ruleId: string): Promise<RuleHistoryView> {
       const now = deps.now(), rule = await store.getRule(owner, ruleId) ?? refuse('AUTOMATION_NOT_FOUND');
       const [entries, list, edited, steps] = await Promise.all([store.history(owner, ruleId, 100), store.listOccurrences(owner, { ruleId, limit: 50 }, now), store.lastEdits(owner, ruleId),
-        rule.definition.guardian === undefined ? null : store.history(owner, ruleId, 50, GUARDIAN_LIFECYCLE)]);
+        rule.definition.guardian === undefined ? null : store.history(owner, ruleId, 50, GUARDIAN_LIFECYCLE), catalogsOf([rule])]);
       const owned = new Map([[rule.ruleId, rule]]), notified = await notificationsOf(owner, list), editedAt = edited.get(ruleId) ?? null;
       return { rule: (await asHeldNow(owner, [rule]))(ruleView(rule)), entries: entries.map(e => historyView(e, editedAt)), ...steps ? { steps: steps.map(e => historyView(e, editedAt)) } : {}, occurrences: await Promise.all(list.map((o, i) => occurrenceView(o, owned, i < 10, notified, undefined, editedAt))) };
     },

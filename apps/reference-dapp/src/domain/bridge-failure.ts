@@ -4,6 +4,9 @@ import { BITCOIN_ADDRESS_TYPES, BITCOIN_CORE_DUST_SATOSHIS } from '@defi-workflo
 export const isBitcoinQuotePolicyRefusal = (code: string) => code === 'RELAY_AMOUNT_TOO_LOW'
   || BITCOIN_ADDRESS_TYPES.some(type => code === `RELAY_BITCOIN_DUST_${type}`);
 
+/** The provider's own answer that it does not carry this bridge now: the reason a person needs, instead of "the quote moved". */
+export const isProviderRouteRefusal = (code: string) => isBitcoinQuotePolicyRefusal(code) || /^(?:RELAY|MAYAN|LIFI|ACROSS|LAYERZERO)_(?:NO_ROUTE|AMOUNT_TOO_LOW|AMOUNT_TOO_HIGH|INSUFFICIENT_LIQUIDITY)$/.test(code);
+
 /** Shared safe messages: technical codes stay available separately for support. */
 export function bridgeFailureMessage(code: string): string | null {
   if (/^ROUTER_(?:UNEXPECTED_CONTRACT|CONTRACT_CODE_MISSING|DEPLOYMENT_MISMATCH)$/.test(code))

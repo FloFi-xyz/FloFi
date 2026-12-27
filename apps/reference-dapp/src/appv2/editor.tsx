@@ -4,6 +4,7 @@ import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo
 import { createPortal } from 'react-dom';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { TextReplacements, useLocale } from '../i18n/locale';
+import { AutomationReference } from './automation-reference';
 import { CONCISE_TEXT } from './concise-text';
 import { CanvasWheelZoomContext } from '../components/canvas-navigator';
 import { StageViewportContext, type StageViewport } from '../components/simulate-workflow-canvas';
@@ -449,6 +450,10 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
     observer.observe(host, { childList: true, subtree: true });
     return () => observer.disconnect();
   }, [stageViewport]);
+  // KAN-146: what a proposal opened from an automation is, in the line that names its automation (`automation-reference.tsx`).
+  const only = view.plan.length === 1 ? view.plan[0]! : null;
+  const from = { phase: view.conversation?.phase ?? null, operation: only ? planValue(tr(only.amount), only.pair) || tr(only.action) : view.plan.length ? tr('{0} steps', view.plan.length) : null,
+    network: only ? only.chain.split(' → ').map(side => tr(plainNetwork(side))).join(' → ') : null };
   // Long operational statuses read as V2's short lines in the conversation, the plan card, the Canvas and the footer (`concise-text.ts`).
   return <TextReplacements replace={CONCISE_TEXT}><div className={styles.frame} data-resizing={resizing || undefined} style={{ '--chat': `${hidden ? 0 : chatWidth}px` } as CSSProperties}>
   <div ref={root} className={styles.editor} data-canvas={open ? 'open' : 'closed'} data-chat={hidden ? 'collapsed' : undefined}>
@@ -467,6 +472,7 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
           aria-expanded={!hidden} aria-controls={chatId} data-layout-toggle="" onClick={hideChat}><Icon>{paths.sidebar}</Icon></button>}
       </header>
       {!privateMode && view.saveStatus && <div className={styles.status}>{view.saveStatus}</div>}
+      {!privateMode && <AutomationReference {...from} state={open}/>}
       {/* The one conversation panel (the shell's element), in the approved conversation's look; the plan card is its last element. */}
       {privateMode ? <div ref={setPrivateHost} className={styles.conversation}/> : <div className={styles.conversation}><CopilotPresentationContext.Provider value={conversation}>{view.chat}</CopilotPresentationContext.Provider></div>}
     </section>
@@ -485,6 +491,7 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
             <button ref={closer} type="button" className={styles.round} data-canvas-close="" aria-label={tr('Close canvas')} title={tr('Close canvas')} disabled={privateMode && privateRunning} onClick={close}><Icon size={16} stroke={1.9}>{paths.close}</Icon></button>
           </div>
         </header>
+        {!privateMode && <AutomationReference {...from} state canvas/>}
         {/* The stage shown: the existing one, under the class its stylesheets expect. Its header's controls are drawn above, once. */}
         {/* The cards' token, bridge and Stocks panels open as the V2 token and network selector (`asset-picker.tsx`; the same choices); a
             card's settings name long choices briefly, with the selected one's explanation under the field (`compact-options.tsx`). */}

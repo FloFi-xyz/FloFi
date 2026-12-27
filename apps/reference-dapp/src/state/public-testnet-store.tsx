@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
 import { ConversationBindingContext } from './conversation-binding';
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { publicBegin, publicBeginGasless, publicObserve, publicPrepare, publicRefresh, publicReport, publicReportGasless, publicReview,
   publicStatus, publicSubmitGasless } from '../app/public-testnet-action';
@@ -17,6 +17,8 @@ import { floFiWalletMessage, PRE_SIGNATURE_CODES, signingContextOf } from '../wa
 import { OBSERVATION_TIMEOUT_MS, observationTransient, observeUntilSettled } from '../domain/observation-schedule';
 import { useDurableRecordSync } from './settlement-sync';
 import { gaslessUnsettled } from '../domain/gas-payment';
+import { isPristineDraft } from '../domain/initial-workflow';
+import { canonicalContent } from '../domain/step-content';
 import { createJourney, reportJourney, type Journey } from '../domain/journey-metrics';
 import { editorStorage, readPersistedEditor } from '../domain/editor-persistence';
 import { deploymentCapability } from './capability-snapshot';
@@ -34,6 +36,13 @@ export const publicRunInProgress = (run: Pick<PublicRun, 'outcome' | 'attempts'>
   !run.outcome && (run.attempts.some(attempt => ['PREPARED', 'HASH', 'PENDING', 'UNKNOWN', 'CONFIRMED'].includes(attempt.state)) ||
     // BUILD-FLOFI-GAS-ABSTRACTION-MULTICHAIN-003: a 0x Gasless trade relayed (or possibly relayed) to 0x, or a failure not yet final.
     (run.gasless ?? []).some(gaslessUnsettled));
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-013 (KAN-145): a run that got no further than its confirmed approval. Nothing of it is in flight and no swap was ever requested, so it
+ * concerns only the workflow it was made for: the Canvas of another purchase neither shows it as its execution nor continues it.
+ */
+export const publicRunApprovedOnly = (run: Pick<PublicRun, 'outcome' | 'divergence' | 'attempts'> & Partial<Pick<PublicRun, 'gasless'>>) =>
+  !run.outcome && !run.divergence && !run.gasless?.length && run.attempts.at(-1)?.state === 'CONFIRMED' &&
+  run.attempts.every(attempt => attempt.step === 'approval' && !['PREPARED', 'HASH', 'PENDING', 'UNKNOWN'].includes(attempt.state));
 /**
  * A gasless run the page stops following: settled (an outcome or a divergence), or whose latest attempt can no longer settle. Review CH2: a
  * FAILED attempt that is not final (0x said "failed" before the signed deadline) is still followed until the server makes it final.
@@ -213,6 +222,10 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
   const initialWorkflow = useRef(runtimeWorkflow);
   const restoreRef = useRef(restoreWorkflow); restoreRef.current = restoreWorkflow;
   const retired = Boolean(run && (recoveryOnly || source !== runtimeWorkflow));
+  // Compared whole: every workflow composed for a link or an automation has the same local id and revision, so the id never says which one it is.
+  // An edit of the Canvas the approval was made on, in this visit, still says that its Review has to be made again.
+  const unrelated = useMemo(() => Boolean(run && retired && publicRunApprovedOnly(run) && !isPristineDraft(runtimeWorkflow) && !sameWorkflow(run.workflow, runtimeWorkflow)
+    && (recoveryOnly || run.workflow.workflowId !== runtimeWorkflow.workflowId || runtimeWorkflow.revision <= run.workflow.revision)), [run, retired, recoveryOnly, runtimeWorkflow]);
   // BUILD-RH-002: the authored (else quoted) swap's network decides which deployment gate applies (BUILD-BASE-001: each catalog network its own).
   const authoredChain = runtimeWorkflow.nodes.find(node => node.actionType === 'asset.swap.exact-input')?.chainId ?? null;
   const authoredProfile = swapProfile(authoredChain ?? run?.quote.chainId);
@@ -276,7 +289,13 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
     journey.mark('review_requested');
     const approval = run?.attempts.at(-1);
     const resumeApproval = Boolean(run && !run.outcome && approval?.step === 'approval' &&
-      approval.state === 'CONFIRMED' && (recoveryOnly && run.workflow.workflowId === workflow.workflowId || source === workflow));
+      approval.state === 'CONFIRMED' && (recoveryOnly && sameWorkflow(run.workflow, workflow) || source === workflow));
+    // The same purchase, reopened from a saved plan with its fields in another order: a Review binds the exact bytes, so it gets a run of its own. The record is
+    // read again first, because its swap may have been requested in another tab since.
+    if (run && !resumeApproval && publicRunApprovedOnly(run) && canonicalContent(run.workflow) === canonicalContent(workflow)) {
+      const latest = unwrap(await publicStatus(run.quote.executionId));
+      if (!publicRunApprovedOnly(latest) && publicRunInProgress(latest)) { setRun(current => current?.quote.executionId === latest.quote.executionId ? latest : current); throw new Error('ATTEMPT_ALREADY_ACTIVE'); }
+    }
     const owner = profile && ownerBoundSwapReview(profile) ? await wallet.session() : null;
     if (profile && ownerBoundSwapReview(profile) && !owner) throw new Error('WALLET_NOT_CONNECTED');
     // BUILD-FLOFI-GAS-ABSTRACTION-MULTICHAIN-003: on Robinhood Chain a connected wallet lets the quote decide how the network fee is paid
@@ -317,10 +336,10 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
   }), [guarded, run]);
   // Switching only asks the wallet to move to the quoted (else the authored) swap's chain; it never signs or sends.
   const switchNetwork = useCallback(() => guarded('Switching wallet network', async () => {
-    const profile = swapProfile(run?.quote.chainId ?? workflowRef.current.nodes.find(n => n.actionType === 'asset.swap.exact-input')?.chainId);
+    const profile = swapProfile((unrelated ? null : run)?.quote.chainId ?? workflowRef.current.nodes.find(n => n.actionType === 'asset.swap.exact-input')?.chainId);
     if (!profile) throw new Error('REVIEW_REQUIRED');
     await wallet.switchTo(profile.chainHex);
-  }), [guarded, wallet, run]);
+  }), [guarded, wallet, run, unrelated]);
   /**
    * BUILD-FLOFI-GAS-ABSTRACTION-MULTICHAIN-003 (ADR-0010 §5): a reviewed 0x Gasless swap. The server prepares the signing attempt; the page checks
    * the typed data is exactly the reviewed one, asks the wallet for the approval (when needed) and the trade, and hands both signatures to the
@@ -510,7 +529,7 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
     read: async shown => { const result = await recordedRun(shown.id); return result.ok ? { ok: true, value: { id: result.value.quote.executionId, run: result.value } } : { ok: false }; },
     accept: ({ run: value }) => { setRun(value); if (!publicSyncDue(value)) setError(null); } });
   const signing = Boolean(signingAttempt && (run?.attempts.some(attempt => attempt.attemptId === signingAttempt) || run?.gasless?.some(attempt => attempt.attemptId === signingAttempt)));
-  return <Context.Provider value={{ available, catalogAvailable, chainAvailable, availabilityKnown: availability.known, run, recoveryOnly, retired, busy, signing, error, following: Boolean(followingRun && followingRun === run?.quote.executionId),
+  return <Context.Provider value={{ available, catalogAvailable, chainAvailable, availabilityKnown: availability.known, run: unrelated ? null : run, recoveryOnly: recoveryOnly && !unrelated, retired: retired && !unrelated, busy, signing, error, following: Boolean(followingRun && followingRun === run?.quote.executionId),
     requoted: requoted && requoted.runId === run?.quote.executionId ? requoted : null, simulate, review, execute, observe, switchNetwork }}>{children}</Context.Provider>;
 }
 export function usePublicTestnet(): Store { const value = useContext(Context); if (!value) throw new Error('PUBLIC_TESTNET_PROVIDER_MISSING'); return value; }

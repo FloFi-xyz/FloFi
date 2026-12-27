@@ -43,6 +43,7 @@ export type RuleView = {
   readonly editRoute?: Extract<import('./definition').ActionRequest, { kind: 'ROUTE' }>;
   /** The operation or workflow an edit starts from. */ readonly editPlan?: Extract<import('./definition').ActionRequest, { kind: 'PLAN' }>;
   /** The deposit an edit starts from, in the place of `editRoute`. */ readonly editSupply?: Extract<import('./definition').ActionRequest, { kind: 'SUPPLY' }>;
+  /** Its token list could not be read just now, so what an edit starts from cannot be written yet. */ readonly editWaits?: true;
   readonly proposalId?: string;
   readonly ruleId: string; readonly name: string; readonly kind: 'SCHEDULED_DCA' | 'PRICE_TRIGGER' | 'DAILY_WATCH'; readonly state: 'ACTIVE' | 'PAUSED' | 'EXPIRED' | 'ARCHIVED';
   readonly executionMode: 'CONFIRM_EACH_TIME' | 'DELEGATED_WITH_LIMITS'; readonly authorizationId: string | null; readonly version: number; readonly timezone: string;

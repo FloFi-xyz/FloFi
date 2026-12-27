@@ -496,7 +496,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
    */
   const watch = useRef<{ scope: number; language: ConversationLanguage; phase: string | null; runKey: string | null; continued: string | null;
     /** `requoted`: the runtime's in-place re-quote at the start (BUILD-FLOFI-MAINNET-EXEC-002); a different one after it is this start's refusal. */
-    start?: { error: string | null; active: boolean; idle: number; requoted?: unknown } | undefined;
+    start?: { error: string | null; /** The error of an earlier start is gone, so the same one again is this start's own. */ cleared?: boolean; active: boolean; idle: number; requoted?: unknown } | undefined;
     /**
      * BUILD-FLOFI-E2E-RELIABILITY-001: the next wallet request of a run that already has a confirmed one (a continuation), while it starts. A start
      * that ends without a new wallet request is reported with its reason (before, the chat stayed silent and repeated "0 of 1 actions completed").
@@ -1975,6 +1975,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     }
     if (!live) {
       const start = followed.start, active = bridge.controls.authorizing || bridge.controls.requesting || Boolean(bridge.source.state.busy);
+      if (start && bridge.source.state.error === null) start.cleared = true;
       if (start && active) { start.active = true; start.idle = 0; return; }
       // BUILD-FLOFI-CHAT-E2E-FIX-002: a start that ends with no execution record — a refused request (some runtimes keep the failure as their own
       // error, e.g. a balance too low) or an authorization that could not begin — is reported with the runtime's classified reason, never left
@@ -1982,7 +1983,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       // ADR-0010 (review CH1): the same for a run this conversation started and saw live with nothing submitted, which vanished from the
       // lifecycle (its only attempt abandoned) together with a new runtime error: that error is the start's refusal.
       const unsent = !start && followed.auto ? followed.unsent : undefined;
-      const error = bridge.source.state.error, newError = Boolean(error) && error !== (start ?? unsent)?.error;
+      const error = bridge.source.state.error, newError = Boolean(error) && (Boolean(start?.cleared) || error !== (start ?? unsent)?.error);
       const ended = !active && (bridge.controls.requestFailed || newError || Boolean(start && start.active) || Boolean(start && ++start.idle > 1));
       if (ended && (start || bridge.controls.requestFailed || Boolean(unsent) && newError)) {
         watch.current = null;
