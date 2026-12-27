@@ -10,7 +10,7 @@
 import { formatDisplayTokenAmount, type DisplayLanguage } from '../domain/token-amount-display.ts';
 import { markedRow, type PortfolioSnapshot, type SnapshotRow, type SnapshotShare } from '../domain/portfolio-snapshot.ts';
 import { centsText, signedCents } from '../domain/portfolio-intelligence.ts';
-import { collectablePart, moneyText, networkName, rewardsUnreadText, riskText, snapshotGaps, snapshotGroups, snapshotHeadline, snapshotLimits, snapshotParts, UNPRICED_TEXT, walletFigures, walletsLeft, type Said, type SnapshotLeft,
+import { availablePart, collectablePart, moneyText, networkName, rewardsUnreadText, riskText, snapshotGaps, snapshotGroups, snapshotHeadline, snapshotLimits, snapshotParts, UNPRICED_TEXT, walletFigures, walletsLeft, type Said, type SnapshotLeft,
   type SnapshotPart } from '../domain/portfolio-snapshot-text.ts';
 import { formatAllocationShare, formatObservedAt, formatTokenAmount, shortAddress } from '../domain/wallet-portfolio.ts';
 import { portuguesePortfolioPage } from '../i18n/pt-portfolio-page.ts';
@@ -116,10 +116,10 @@ function previewLines(kind: string, facts: unknown, language: DisplayLanguage): 
 
 // ── A portfolio (BUILD-FLOFI-DEFI-INTELLIGENCE-001) ─────────────────────────────────────────────────────────────────────────────────
 const PORTFOLIO_LABELS = {
-  EN: { NET: 'Net worth', ASSETS: 'Assets found', NONE: 'Assets found', partial: ' (partial)', unknown: 'not known', wallet: 'In wallets', defi: 'In DeFi positions', debt: 'Debt', byNetwork: 'By network', byAsset: 'By asset',
+  EN: { NET: 'Net worth', ASSETS: 'Assets found', NONE: 'Assets found', partial: ' (partial)', unknown: 'not known', wallet: 'In wallets', available: 'Available (estimate)', defi: 'In DeFi positions', debt: 'Debt', byNetwork: 'By network', byAsset: 'By asset',
     byProtocol: 'By protocol', byWallet: 'By wallet', others: 'Others', held: 'Wallet balances', deposited: 'Deposited', owed: 'Owed', unverified: 'Outside FloFi\'s list and not verified', hidden: 'Not counted, as suspected spam or with too little market',
     collectable: 'Fees and rewards to collect, not in the total', waiting: 'The protocol does not let some of these rewards be claimed yet.', locked: 'locked for good, not in the total', unpricedFees: 'Fees and rewards without a value', unpriced: 'Without a value', more: 'more', omitted: 'Linked wallets not in these figures', read: 'Read', reference: 'Reference values, not a quote.' },
-  PT: { NET: 'Patrimônio líquido', ASSETS: 'Ativos encontrados', NONE: 'Ativos encontrados', partial: ' (parcial)', unknown: 'não se sabe', wallet: 'Em carteiras', defi: 'Em posições DeFi', debt: 'Dívida', byNetwork: 'Por rede', byAsset: 'Por ativo',
+  PT: { NET: 'Patrimônio líquido', ASSETS: 'Ativos encontrados', NONE: 'Ativos encontrados', partial: ' (parcial)', unknown: 'não se sabe', wallet: 'Em carteiras', available: 'Disponível (estimativa)', defi: 'Em posições DeFi', debt: 'Dívida', byNetwork: 'Por rede', byAsset: 'Por ativo',
     byProtocol: 'Por protocolo', byWallet: 'Por carteira', others: 'Outros', held: 'Saldos em carteiras', deposited: 'Depositado', owed: 'Devido', unverified: 'Fora da lista da FloFi e não verificados', hidden: 'Não contados, por suspeita de spam ou mercado muito pequeno',
     collectable: 'Taxas e recompensas a coletar, fora do total', waiting: 'O protocolo ainda não deixa resgatar algumas dessas recompensas.', locked: 'travada para sempre, fora do total', unpricedFees: 'Taxas e recompensas sem valor', unpriced: 'Sem valor', more: 'a mais', omitted: 'Carteiras vinculadas fora destes valores', read: 'Lido em', reference: 'Valores de referência, não é uma cotação.' },
 } as const;
@@ -149,11 +149,12 @@ function portfolioLines(snapshot: PortfolioSnapshot, left: SnapshotLeft, languag
   const reason = (row: SnapshotRow) => words(row.kind === 'RECEIPT' ? 'Stands for a position FloFi does not read' : UNPRICED_TEXT[row.unpriced ?? 'NO_PRICE']), worth = (row: SnapshotRow) => row.valueUsd === null ? reason(row) : money(row.valueUsd);
   // An empty side of a position is nothing to say; a token FloFi does not count is in its own count below.
   const inKind = (...kinds: SnapshotRow['kind'][]) => snapshot.rows.filter(row => kinds.includes(row.kind) && !markedRow(row) && row.units !== '0');
+  const available = availablePart(snapshot, left), kept = available.held.map(({ label: text, usd }) => `${words(text)} ${money(usd)}`);
   const readAt = formatObservedAt(snapshot.observedAt, language), collectable = collectablePart(snapshot, left), unpricedFees = groups.collectable.filter(row => row.valueUsd === null);
   return [...snapshot.mocked ? [PORTFOLIO_MOCKED[language]] : [],
     `${label[headline.kind]}: ${headline.usd === null ? label.unknown : `${money(headline.usd)}${headline.complete ? '' : label.partial}`}`, ...headline.why ? [say(headline.why)] : [],
     `${label.wallet}: ${figure(parts.wallet)} · ${label.defi}: ${figure(parts.defi)} · ${label.debt}: ${figure(parts.debt)}`,
-    ...rows(label.held, groups.listed, row => `${amount(row)} ${named(row)} (${worth(row)})`),
+    ...rows(label.held, groups.listed, row => `${amount(row)} ${named(row)} (${worth(row)})`), `${label.available}: ${figure(available)}${kept.length ? `. ${kept.join(' · ')}` : ''}${available.unsure.length ? `. ${available.unsure.map(say).join(' ')}` : ''}`,
     ...rows(label.deposited, inKind('SUPPLIED', 'LIQUIDITY'), row => `${amount(row)} ${named(row)} · ${row.protocol} (${worth(row)}${row.locked ? `, ${label.locked}` : ''})`), ...rows(label.owed, inKind('DEBT'), row => `${amount(row)} ${named(row)} · ${row.protocol} (${worth(row)})`),
     ...shares(label.byNetwork, snapshot.allocation.byNetwork), ...shares(label.byAsset, snapshot.allocation.byAsset), ...shares(label.byProtocol, snapshot.allocation.byProtocol, item => item.key === 'WALLET' ? label.wallet : plain(item.label)),
     ...snapshot.wallets.length > 1 ? [`${label.byWallet}: ${walletFigures(snapshot).map(item => `${shortAddress(item.wallet.address)} ${item.assetsUsd === null ? label.unknown : `${money(item.assetsUsd)}${item.complete ? '' : label.partial}`}`).join(', ')}`] : [],

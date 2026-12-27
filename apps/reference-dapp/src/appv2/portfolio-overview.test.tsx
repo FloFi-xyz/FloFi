@@ -66,7 +66,7 @@ const release = async () => { host.unmount(); for (const end of waiting.splice(0
 describe('the page on the snapshot', () => {
   it('draws no figure while it reads, then all of them at once: no other label, amount or state comes first', async () => {
     answer = never; const html = await open().settle(), shown = text(html);
-    expect(shown).toMatch(/Net worth Reading… In wallets In DeFi positions Debt/); expect(shown).not.toMatch(/\$|—|Total balance|Partial|Not known|Connected wallets only/); expect(html).not.toContain('<table');
+    expect(shown).toMatch(/Net worth Reading… In wallets Available In DeFi positions Debt/); expect(shown).not.toMatch(/\$|—|Total balance|Partial|Not known|Connected wallets only/); expect(html).not.toContain('<table');
   });
   it('when the whole portfolio takes long, shows the connected balances meanwhile, says they are only those, then leads with the net worth and its state', async () => {
     const later = setTimeout; vi.stubGlobal('setTimeout', (run: () => void, ms?: number) => later(run, ms === SLOW_MS ? 0 : ms));
@@ -76,7 +76,17 @@ describe('the page on the snapshot', () => {
     expect(shown).toMatch(/Net worth \$5,662\.00 Complete In wallets \$2,162\.00/);
     // A whole figure says nothing about itself, and there is no panel of notes under it.
     expect(shown).not.toMatch(/leave out|Everything|Oldest figure|private balance/);
-    expect(shown).toMatch(/In wallets \$2,162\.00 In DeFi positions \$5,000\.00 Debt \$1,500\.00/); expect(shown).not.toContain('· partial');
+    expect(shown).toMatch(/In wallets \$2,162\.00 Available \$2,108\.00 Network fees \$42\.00 · Outside FloFi \$12\.00 In DeFi positions \$5,000\.00 Debt \$1,500\.00/); expect(shown).not.toContain('· partial');
+  });
+  it('BUILD-FLOFI-UFA-002: what can be used stands apart from what is there, adds up with what is held back, and a row says so only where open work or an issuer holds a part', async () => {
+    const base = fixtureInput(), usdc = base.rows[0]!.asset.key, holds = (held: object[]) => [{ wallet: 0, code: null, held, inTransit: [] }, ...base.holds!.slice(1)] as NonNullable<typeof base.holds>;
+    answer = ok(fixtureSnapshot({ holds: holds([{ asset: usdc, units: '40000000', sent: '0', operations: 1 }]) })); let shown = text(await open().settle());
+    expect(shown).toMatch(/In wallets \$2,162\.00 Available \$2,068\.00 Reserved \$40\.00 · Network fees \$42\.00 · Outside FloFi \$12\.00 In DeFi/); expect(shown).toContain('USDC Base 0x1111…1111 100 Available: 60 $100.00'); expect(shown.match(/Available:/g)).toHaveLength(1);
+    // Records that were not read make the figure partial, with the reason as its hint; and a wallet that was not proven says what to do.
+    await release(); answer = ok(fixtureSnapshot({ holds: [] })); const html = await open().settle(); shown = text(html); expect(shown).toMatch(/Available · partial \$2,108\.00 Open operations not checked\./); expect(html).toContain('title="Open operations not checked."');
+    expect(text(html.replace(/<(p|span)[^>]*srOnly[^>]*>.*?<\/\1>/g, ''))).not.toContain('not checked'); expect(shown).toMatch(/Net worth \$5,662\.00 Complete/);
+    language.value = 'PT'; await release(); answer = ok(fixtureSnapshot({ holds: holds([{ asset: usdc, units: '40000000', sent: '40000000', operations: 1 }]) })); shown = text(await open().settle());
+    expect(shown).toMatch(/Disponível · parcial \$2\.068,00 Há uma operação sendo confirmada\. Reservado \$40,00 · Taxas de rede \$42,00 · Fora da FloFi \$12,00/); expect(shown).toContain('Disponível: 60');
   });
   it('asks for the connected wallets once, and lists the allocation, the fees and the risk apart, with no list of wallets and no list apart of tokens outside FloFi’s list', async () => {
     const html = await open().settle(), shown = text(html);
@@ -107,13 +117,13 @@ describe('the page on the snapshot', () => {
   it('labels a partial figure where it is shown and names what is missing, never as zero and never as a code', async () => {
     answer = ok(partialFixture(), { omittedWallets: 2 }); const html = await open().settle(), shown = text(html);
     expect(shown).toMatch(/Assets found \$162\.00 Partial Net worth is not shown because debts could not be read: Aave V3 · Base \(0x1111…1111\)\./);
-    expect(shown).toMatch(/In wallets · partial \$162\.00 In DeFi positions · partial — Not known Debt · partial — Not known/);
+    expect(shown).toMatch(/In wallets · partial \$162\.00 Available · partial \$148\.00 .*Balances could not be read: Ethereum \(0x2222…2222\)\. .*Network fees \$2\.00 · Outside FloFi \$12\.00 In DeFi positions · partial — Not known Debt · partial — Not known/);
     expect(shown).toContain('Balances could not be read: Ethereum (0x2222…2222).'); expect(shown).toMatch(/WEIRD Base 0x1111…1111 7 — Price could not be read now/); expect(shown).toContain('2 more wallets of your account are not in these figures.');
     expect(shown).not.toMatch(/PORTFOLIO_|UNAVAILABLE|PRICES_/); expect(shown).not.toContain('$0.00');
   });
   it('draws only "Partial" beside a figure that is not whole: the reasons are the pill\'s hint and for a screen reader, never sentences on the page', async () => {
     answer = ok(partialFixture(), { omittedWallets: 2 }); const html = await open().settle(), drawn = text(html.replace(/<(p|span)[^>]*srOnly[^>]*>.*?<\/\1>/g, ''));
-    expect(drawn).toMatch(/Assets found \$162\.00 Partial In wallets · partial \$162\.00 In DeFi positions · partial — Debt · partial — Assets/);
+    expect(drawn).toMatch(/Assets found \$162\.00 Partial In wallets · partial \$162\.00 Available · partial \$148\.00 Network fees \$2\.00 · Outside FloFi \$12\.00 In DeFi positions · partial — Debt · partial — Assets/);
     expect(drawn).not.toMatch(/could not be read:|not shown because|Not known|may be missing|not in these figures/);
     expect(html).toMatch(/title="Net worth is not shown because debts could not be read: Aave V3 · Base \(0x1111…1111\)\.[^"]*Balances could not be read: Ethereum/);
   });

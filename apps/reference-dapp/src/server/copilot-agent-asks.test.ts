@@ -355,6 +355,8 @@ describe('proposed automations the person does not want', () => {
 it('what a portfolio report cannot do is said in a closed field, never dropped', async () => {
   const asked = async (args: object) => good((await turn([ask(call('show_portfolio_report', args))])).result).asks; expect(await asked({ ask: 'BALANCE', assets: ['STABLECOINS'], unserved: 'EXCLUDED' })).toEqual([{ kind: 'PORTFOLIO', asked: { ask: 'OVERVIEW', unserved: 'EXCLUDED' } }]);
   expect(await asked({ ask: 'TOTAL', unserved: 'CONVERTED' })).toEqual([{ kind: 'PORTFOLIO', asked: { ask: 'TOTAL', unserved: 'CONVERTED' } }]); expect(await asked({ ask: 'TOTAL', unserved: 'in reais, please' })).toEqual([{ kind: 'PORTFOLIO', asked: { ask: 'TOTAL' } }]);
+  // BUILD-FLOFI-UFA-002: "do I have enough" is the person's own amount and asset, checked by FloFi; the model is told no figure.
+  expect(await asked({ ask: 'AVAILABLE', assets: ['USDC'], amount: '250' })).toEqual([{ kind: 'PORTFOLIO', asked: { ask: 'AVAILABLE', assets: ['USDC'], amount: '250' } }]);
 });
 
 describe('the language of a reply', () => {

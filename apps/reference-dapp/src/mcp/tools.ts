@@ -1173,6 +1173,8 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
     'which); an asset with neither has no value, never an estimate. In `summary`, a token outside FloFi\'s list counts only when CoinGecko also states its market cap or FloFi ' +
     'registers it as a dollar coin: otherwise it has no value there, even where a price is quoted, and its reason or `notCounted` says so. Only linked wallets can be read (get_account); what could not be read is reported so, never as zero. ' +
     'What can be collected is in no total: `atLeast` means that more may be due, `claimable: false` that the protocol does not let it be claimed yet, and `rewardsUnread` that the rewards of a position are unknown, not zero. ' +
+    '`availability` is what can be used of the balances and why the rest cannot: each item is one wallet on one network, the most one operation can take from, so never add items up for an operation and never treat a deposit as available. ' +
+    'Between `least` and `most` it is not confirmed. It is an estimate: the network fee and the final conditions come from simulate_strategy and the Review. ' +
     'A `locked` position can never be withdrawn, so it is in no total either; its fees can still be collected. FloFi reads rewards and prepares no claim of them. ' +
     'Each figure carries its observedAt time; it is not a quote. Nothing is stored, signed or sent.', Schemas.portfolio, { readOnlyHint: true, destructiveHint: false,
     idempotentHint: false, openWorldHint: true }, async args => {

@@ -168,8 +168,10 @@ describe('BUILD-CHANNELS-001 channel boundaries', () => {
     const portfolio = code(join(app, 'src/server/portfolio-reads.ts'));
     // BUILD-FLOFI-DEFI-INTELLIGENCE-001 (intentional change of this pin): balances are valued, and the snapshot composed, by the canonical service every
     // surface shares (it reads through `wallet-portfolio.ts`); positions stay the same scan. The service and its token discovery only read, too.
-    expect([...portfolio.matchAll(/import\('([^']+)'\)/g)].map(m => m[1])).toEqual(['./portfolio-service.ts', './defi-positions.ts']);
-    for (const file of ['src/server/portfolio-service.ts', 'src/server/token-discovery.ts', 'src/server/wallet-portfolio.ts'])
+    // BUILD-FLOFI-UFA-002 (intentional change of this pin): and what FloFi's own records hold of those wallets, which are SELECTs and nothing else, so that a balance somebody's open work needs is never called free.
+    expect([...portfolio.matchAll(/import\('([^']+)'\)/g)].map(m => m[1])).toEqual(['./portfolio-service.ts', './defi-positions.ts', './wallet-holds.ts']);
+    for (const file of ['src/server/wallet-holds.ts', 'src/automations/commitments.ts']) expect(code(join(app, file)), file).not.toMatch(/\b(?:INSERT|UPDATE|DELETE|TRUNCATE|MERGE|LOCK|CALL)\b|\.transaction\(/);
+    for (const file of ['src/server/portfolio-service.ts', 'src/server/token-discovery.ts', 'src/server/wallet-portfolio.ts', 'src/server/wallet-holds.ts', 'src/automations/commitments.ts'])
       expect(code(join(app, file)), file).not.toMatch(/eth_sendTransaction|sendRawTransaction|signTransaction|signMessage|sendTransaction|privateKey|createWalletClient|callFlow\(|\.(?:simulate|review|begin|submit)\(/);
     expect(portfolio).not.toMatch(/signTransaction|signMessage|sendTransaction|privateKey|createWalletClient|callFlow\(|\.(?:simulate|review|begin|submit|observe)\(/);
     // Telegram can use the web's public market reads, without any account, wallet, portfolio, workflow or execution endpoint.

@@ -29,6 +29,7 @@ import { networkIdentity } from '../domain/network-registry.ts';
 import { PEGS, type PeggedAsset } from '../domain/pegged-assets.ts';
 import { centsText, valueCents } from '../domain/portfolio-intelligence.ts';
 import { DISCOVERY_LIQUIDITY_FLOOR_USD, ownedRows, type PortfolioSnapshot, type SnapshotRow } from '../domain/portfolio-snapshot.ts';
+import { freeOf } from '../domain/spendable-balance.ts';
 import { crossNetworkAsset, marketOfPosition, protocolKey } from '../domain/yield-comparison.ts';
 import { aaveSupplyExecution, aaveYieldProfile, solanaSupplyExecution, solanaYieldMarket } from '../domain/yield-execution.ts';
 import { aaveYieldId, solanaLendingYieldId, yieldAssetKey, type YieldMarket } from '../domain/yield-market.ts';
@@ -297,7 +298,7 @@ export function idleParts(snapshot: PortfolioSnapshot, key: string, commitments:
   if (reserve === null) return failed('NATIVE_RESERVE_UNKNOWN');
   if (!commitments?.ok) return failed(commitments ? commitments.code : 'COMMITMENTS_NOT_READ');
   const sum = (of: (row: SnapshotRow) => string | undefined) => rows.reduce((total, row) => total + BigInt(of(row) ?? '0'), 0n), balance = sum(row => row.units!), frozen = sum(row => row.frozenUnits), needed = committedTo(commitments.byAsset, key);
-  const left = balance - frozen - reserve - needed.units, free = left > 0n ? left : 0n, price = rows.find(row => row.price !== null)?.price ?? null, text = (units: bigint) => formatScaled(units, decimals);
+  const { free } = freeOf(balance, { frozen, reserved: needed.units, networkFees: reserve }), price = rows.find(row => row.price !== null)?.price ?? null, text = (units: bigint) => formatScaled(units, decimals);
   const cents = free === 0n ? 0n : price ? valueCents(free.toString(), decimals, price.usd) : null;
   return { ok: true, balance: text(balance), frozen: text(frozen), reserve: text(reserve), committed: text(needed.units), workflows: needed.workflows, available: text(free), availableUsd: cents === null ? null : centsText(cents),
     unpriced: cents === null ? rows[0]?.unpriced ?? 'NO_PRICE' : null, observedAt: network.observedAt ?? snapshot.observedAt };

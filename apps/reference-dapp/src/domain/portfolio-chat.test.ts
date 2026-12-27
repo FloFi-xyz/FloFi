@@ -5,7 +5,7 @@ import { parseVisual, type Visual } from './copilot-visuals';
 import { PORTFOLIO_RECALL, portfolioConnectText, portfolioFailedText, portfolioNotHereText, portfolioPart, portfolioReportList, portfolioReportText, portfolioUnreadText, privateReport, recalledText,
   type PortfolioReport } from './portfolio-chat';
 import { PORTFOLIO_ASKS, type PortfolioScopeAsk } from './portfolio-intent';
-import type { PortfolioSnapshot } from './portfolio-snapshot';
+import type { PortfolioSnapshot, SnapshotHolds, SnapshotRowInput } from './portfolio-snapshot';
 
 const reportOf = (snapshot: PortfolioSnapshot = fixtureSnapshot(), more: Partial<PortfolioReport> = {}): PortfolioReport => ({ snapshot, omittedWallets: 0, bitcoin: 'NONE', ...more });
 const web = (scope: PortfolioScopeAsk, report = reportOf(), language: 'EN' | 'PT' = 'EN') => portfolioReportText(scope, report, language, 'WEB');
@@ -162,8 +162,8 @@ describe('tokens outside FloFi\'s list', () => {
     const base = fixtureInput(), twin = (address: string) => fixtureRow({ symbol: 'PEPE', address, units: '5000000', usd: '1', catalog: false, discovery: 'INDEXER' }), report = reportOf(fixtureSnapshot({ rows: [...base.rows, twin(PEPE), twin(FAKE)] }));
     expect(first(web({ ask: 'BALANCE', assets: ['PEPE'] }, report))).toBe('### You have $10.00 in PEPE that FloFi does not verify');
   });
-  it('available: its value and never $0.00; one no total counts is named with the reason', () => {
-    expect(first(web({ ask: 'AVAILABLE', assets: ['NOPE'] }))).toBe('### Available in your wallets: $12.00 · NOPE');
+  it('available: its value and never $0.00, with what keeps it from being used; one no total counts is named with the reason', () => {
+    expect(first(web({ ask: 'AVAILABLE', assets: ['NOPE'] }))).toBe('### Outside FloFi: 12 NOPE, worth $12.00');
     for (const ask of ['BALANCE', 'AVAILABLE'] as const) {
       const text = web({ ask, assets: ['THIN'] }).replaceAll('\\', '');
       expect(first(text)).toBe('### No THIN is counted in your portfolio');
@@ -273,7 +273,50 @@ describe('positions, debt, fees and rates', () => {
   it('fees to collect are apart from every total; what is available is in no position', () => {
     expect(web({ ask: 'FEES' })).toContain('They are not part of your total until you collect them.');
     expect(web({ ask: 'FEES' }).split('\n')[0]).toBe('### Fees and rewards to collect: $3.20');
-    expect(web({ ask: 'AVAILABLE' }).split('\n')[0]).toBe('### Available in your wallets: $2,162.00');
+    // $2,162.00 is in the wallets: $42.00 of it is the ether and the SOL left for network fees, and $12.00 a token outside FloFi's list.
+    const text = telegram({ ask: 'AVAILABLE' }); expect(text.split('\n')[0]).toBe('Available in your wallets: $2,108.00');
+    for (const line of ['Network fees: 0.01 ETH · Ethereum · 0x2222…2222; 0.01 SOL · Solana · 7xKX…gAsU.', 'Outside FloFi: 12 NOPE · Base · 0x1111…1111.', 'Also in DeFi positions: $5,000.00.']) expect(text).toContain(line);
+  });
+  describe('BUILD-FLOFI-UFA-002: what can be used', () => {
+    const base = fixtureInput(), held = (units: string, sent = '0', inTransit: SnapshotHolds['inTransit'] = []): SnapshotHolds[] => [{ wallet: 0, code: null, held: [{ asset: `base:${FIXTURE_USDC}`, units, sent, operations: 1 }], inTransit }, ...base.holds!.slice(1)];
+    const ask = (scope: Partial<PortfolioScopeAsk>, change: Parameters<typeof fixtureSnapshot>[0] = {}, language: 'EN' | 'PT' = 'EN') => telegram({ ask: 'AVAILABLE', ...scope }, reportOf(fixtureSnapshot(change)), language), usdc = { assets: ['USDC'], networks: ['base'] } as const;
+    it('leaves out what open work holds, says why, and tells money on its way from money that is there', () => {
+      const text = ask(usdc, { holds: held('40000000', '0', [{ asset: `base:${FIXTURE_USDC}`, units: '25000000', from: 'base', to: 'solana' }]) });
+      expect(text.split('\n')[0]).toBe('Available in your wallets: 60 USDC, worth $60.00 · Base'); expect(text).toContain('Reserved: 40 USDC · Base'); expect(text).toContain('In transit: 25 USDC · Base → Solana.');
+    });
+    it('a figure that could be lower, higher or both says which, and never stands as the whole', () => {
+      expect(ask(usdc, { holds: [] }).split('\n')[0]).toBe('Available in your wallets: up to 100 USDC, worth $100.00 · Base'); expect(ask(usdc, { holds: [] })).toContain('Open operations not checked.');
+      const down = base.networks.map(item => item.network === 'ethereum' ? { ...item, status: 'UNAVAILABLE' as const, observedAt: null, code: 'PORTFOLIO_RPC_UNAVAILABLE' } : item), rows = base.rows.filter(row => row.network !== 'ethereum');
+      expect(ask({}, { networks: down, rows }).split('\n')[0]).toBe('Available in your wallets: at least $148.00'); expect(ask({}, { networks: down, rows, holds: [] }).split('\n')[0]).toBe('Available, of what was checked: $148.00');
+      expect(ask(usdc, { holds: held('40000000', '30000000') })).toContain('An operation is still being confirmed.');
+      expect(ask(usdc, { holds: [], wallets: base.wallets.map(wallet => ({ ...wallet, verified: false })) })).toContain('Verify or link this wallet: 0x1111…1111.');
+    });
+    it('answers whether there is enough from one wallet on one network, in both languages, and never says no to what was not read', () => {
+      const other = fixtureRow({ wallet: 2, network: 'ethereum', symbol: 'USDC', address: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', units: '50000000', usd: '1', group: 'USDC' }), change = { rows: [...base.rows.filter(row => row.kind === 'LIQUID'), other] }, first = (amount: string, more: object = {}, language: 'EN' | 'PT' = 'EN') => ask({ assets: ['USDC'], amount }, { ...change, ...more }, language).split('\n')[0];
+      expect([first('80'), first('80', {}, 'PT')]).toEqual(['You can use 80 USDC: 100 USDC free on Base · 0x1111…1111', 'Você pode usar 80 USDC: 100 USDC livres em Base · 0x1111…1111']); expect(ask({ assets: ['USDC'], amount: '80' }, change)).toContain('Estimate, before fees and the simulation.');
+      expect(first('120.5')).toBe('You have 120.5 USDC available, but not in one place'); expect(first('151')).toBe('You do not have 151 USDC available');
+      expect(first('80', { holds: held('40000000', '40000000') })).toBe('FloFi could not confirm that you have 80 USDC available'); expect(first('80', { holds: held('40000000') })).toBe('You have 80 USDC available, but not in one place'); expect(first('80', { holds: [] })).toBe('FloFi could not confirm that you have 80 USDC available');
+      // Nothing of it is there, or none a total counts: the same words as without an amount. A price is not needed to know that there is not enough.
+      expect(ask({ assets: ['TSLA'], amount: '1' }, change).split('\n')[0]).toBe('No TSLA is in your wallets'); expect(ask({ assets: ['THIN'], amount: '5' }).split('\n')[0]).toBe('No THIN is counted in your portfolio');
+      const unpriced = { rows: [{ ...base.rows[0]!, price: null, unpriced: 'NO_PRICE' as const }] }; expect(ask({ assets: ['USDC'], amount: '120' }, unpriced).split('\n')[0]).toBe('You do not have 120 USDC available'); expect(ask({ assets: ['USDC'] }, { ...unpriced, holds: [] }).split('\n')[0]).toBe('Available in your wallets: up to 100 USDC');
+    });
+    it('an amount of an asset is never answered with a wrapped form of it while the asset itself is there, and names what it answers with when it is not', () => {
+      const weth = fixtureRow({ wallet: 0, network: 'base', symbol: 'WETH', address: '0x4200000000000000000000000000000000000006', decimals: 18, units: '5000000000000000000', usd: '4000', group: 'ETH' }), first = (rows: readonly SnapshotRowInput[], amount: string) => ask({ assets: ['ETH'], amount }, { rows }).split('\n')[0];
+      expect(first([...base.rows, weth], '1')).toBe('You do not have 1 ETH available'); expect(ask({ assets: ['ETH'], amount: '1' }, { rows: [...base.rows, weth] })).toContain('5 WETH'); expect(first([...base.rows, weth], '0.2')).toBe('You can use 0.2 ETH: 0.49 ETH free on Ethereum · 0x2222…2222'); expect(first([weth], '1')).toBe('You can use 1 WETH: 5 WETH free on Base');
+    });
+    it('says a bitcoin wallet that only receives, and a token by the amount it shows, never by the one that moves', () => {
+      const bitcoin = { wallets: [...base.wallets, { namespace: 'bip122' as const, address: 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', verified: true, origin: 'CONNECTED' as const }], rows: [fixtureRow({ wallet: 3, network: 'bitcoin', symbol: 'BTC', decimals: 8, units: '1000000', usd: '100000', group: 'BTC' })],
+        bitcoin: [{ wallet: 3, confirmedSats: '1000000', pendingSats: '0', spendableSats: null, reservedSats: null, protectedSats: null, observedAt: base.observedAt, code: 'BITCOIN_WALLET_SIGNING_UNAVAILABLE' }] };
+      expect(ask({}, bitcoin)).toContain('Outside FloFi: 0.01 BTC · Bitcoin'); const odd = (displayUnits: string | null) => ask({}, { rows: [...base.rows, fixtureRow({ symbol: 'SHARE', address: '0x' + '7'.repeat(40), units: '777000000', displayUnits, usd: '1', catalog: false, discovery: 'INDEXER' })] });
+      expect(odd('5000000')).toContain('5 SHARE'); expect(odd(null)).toMatch(/Outside FloFi: .*SHARE · Base/); for (const text of [odd('5000000'), odd(null)]) expect(text).not.toContain('777');
+    });
+    it('every title of the answer is known as a report, so a model is never told it from a stored message', () => {
+      const down = { networks: base.networks.map(item => item.network === 'ethereum' ? { ...item, status: 'UNAVAILABLE' as const, observedAt: null, code: 'PORTFOLIO_RPC_UNAVAILABLE' } : item), rows: base.rows.filter(row => row.network !== 'ethereum') };
+      for (const language of ['EN', 'PT'] as const) for (const text of [ask({}, {}, language), ask({}, down, language), ask({}, { holds: [] }, language), ask({}, { ...down, holds: [] }, language), ask({ assets: ['NOPE'] }, {}, language), ...['1', '99999'].flatMap(amount => [ask({ assets: ['USDC'], amount }, {}, language), ask({ assets: ['USDC'], amount }, { holds: [] }, language)])]) expect(privateReport(text), text.split('\n')[0]).toBe(true);
+    });
+    it('no total of one name adds up two contracts, and the figures the model may know of stay none', () => {
+      const twin = fixtureRow({ symbol: 'USDC', address: '0x' + 'e'.repeat(40), units: '7000000', usd: '1' }), text = ask({ assets: ['USDC'] }, { rows: [base.rows[0]!, twin] }); expect(text.split('\n')[0]).toBe('Available in your wallets: $107.00 · USDC'); expect(privateReport(text)).toBe(true);
+    });
   });
   it('a figure that something is missing from says so beside it, for every question that has one', () => {
     const base = fixtureInput(), unread = (network: string | null, protocols: readonly string[]) => reportOf(fixtureSnapshot({

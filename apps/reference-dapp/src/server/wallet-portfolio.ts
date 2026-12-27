@@ -262,7 +262,8 @@ async function readEvmNetwork(id: CatalogNetworkId, mode: ReadMode, owner: strin
     .then(value => ({ ok: true as const, value }), (error: unknown) => ({ ok: false as const, code: codeOf(error, runtime.catalogUnavailableCode) }));
   const chainId = await rpc('eth_chainId', []);
   if (quantity(chainId) !== BigInt(runtime.chainId)) throw new Error('WRONG_PROVIDER_CHAIN');
-  const block = quantity(await rpc('eth_blockNumber', [])), at = `0x${block.toString(16)}`;
+  // The time of the block every balance is read at, not of the last answer: money that leaves in between is not in them (`besideBalances`, `portfolio-service.ts`).
+  const observedAt = now().toISOString(), block = quantity(await rpc('eth_blockNumber', [])), at = `0x${block.toString(16)}`;
   const code = await rpc('eth_getCode', [MULTICALL3, at]);
   const multicall = typeof code === 'string' && /^0x[0-9a-fA-F]+$/.test(code) && code.length > 2;
   const listed = await catalog;
@@ -306,7 +307,7 @@ async function readEvmNetwork(id: CatalogNetworkId, mode: ReadMode, owner: strin
       native: false, logo: token.logoUrl, priceAsset: evmPriceAsset(runtime.chain, token) });
   }
   return { holdings, unlisted: 0, network: { id, name: runtime.name, chain: runtime.chain, chainId: runtime.chainId, ecosystem: 'evm', status: 'READ', provenance,
-    observedAt: now().toISOString(), block: block.toString(), slot: null, tokens: coverage, uncheckedTokens: unchecked, code: coverage === 'ALL' ? null : failure } };
+    observedAt, block: block.toString(), slot: null, tokens: coverage, uncheckedTokens: unchecked, code: coverage === 'ALL' ? null : failure } };
 }
 
 // ── Solana ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -380,7 +381,7 @@ async function readSolanaNetwork(mode: ReadMode, owner: string, env: Env, seams:
   const catalog = portfolioSolanaCatalog(mode, seams)
     .then(value => ({ ok: true as const, value }), () => ({ ok: false as const }));
   await verifySolanaCluster(rpc, JUPITER_SOLANA_MAINNET.genesisHash);
-  const { slot, accounts } = await readSolanaAccounts(rpc, [owner]);
+  const observedAt = now().toISOString(), { slot, accounts } = await readSolanaAccounts(rpc, [owner]);
   const lamports = accounts[0]?.lamports ?? 0n;
   const classic = new Map<string, MintBalance>(), token2022 = new Map<string, MintBalance>();
   let failedPrograms = 0, unreadable = 0, failure: string | null = null;
@@ -435,7 +436,7 @@ async function readSolanaNetwork(mode: ReadMode, owner: string, env: Env, seams:
   if (!listed.ok) failure ??= 'SOLANA_TOKEN_CATALOG_UNAVAILABLE';
   if (unreadable) failure ??= 'SOLANA_TOKEN_ACCOUNT_UNREADABLE';
   return { holdings, unlisted: outside.length, outside, network: { id: 'solana', name: SOLANA_NAME, chain: JUPITER_SOLANA_MAINNET.chain, chainId: null, ecosystem: 'solana', status: 'READ',
-    provenance, observedAt: now().toISOString(), block: null, slot, tokens: coverage, uncheckedTokens: unidentified + unreadable,
+    provenance, observedAt, block: null, slot, tokens: coverage, uncheckedTokens: unidentified + unreadable,
     code: coverage === 'ALL' ? null : failure } };
 }
 

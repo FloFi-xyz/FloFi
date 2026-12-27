@@ -12,6 +12,13 @@ export const portuguesePortfolioPage: Readonly<Record<string, string>> = Object.
   'Some balances have no verified price and are not in this figure.': 'Alguns saldos estão sem preço verificado e não entram neste valor.',
   'Refresh failed. Try again.': 'Não foi possível atualizar. Tente de novo.',
   'Not known': 'Não se sabe',
+  // What can be used (BUILD-FLOFI-UFA-002)
+  'Available': 'Disponível', 'Available: {0}': 'Disponível: {0}', 'Reserved': 'Reservado', 'Network fees': 'Taxas de rede', 'Frozen': 'Congelado', 'Protected': 'Protegido', 'Outside FloFi': 'Fora da FloFi', 'Not confirmed': 'Não confirmado',
+  'Open operations not checked.': 'Operações em andamento não conferidas.',
+  'Verify or link this wallet: {0}.': 'Verifique ou vincule esta carteira: {0}.',
+  'An operation is still being confirmed.': 'Há uma operação sendo confirmada.',
+  'Not confirmed: {0}.': 'Não confirmado: {0}.',
+  'Spendable bitcoin not read.': 'Bitcoin disponível não lido.',
   // Allocation
   'Allocation': 'Distribuição', 'By network': 'Por rede', 'By asset': 'Por ativo', 'By protocol': 'Por protocolo', 'Others': 'Outros',
   // Wallets

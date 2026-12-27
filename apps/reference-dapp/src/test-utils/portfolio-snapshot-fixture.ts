@@ -43,6 +43,8 @@ export const fixtureInput = (change: Partial<SnapshotInput> = {}): SnapshotInput
     { wallet: 1, network: 'solana', protocol: 'Orca Whirlpools', status: 'COMPLETE', observedAt: FIXTURE_AT, lending: false, gap: 'NONE' },
     { wallet: 2, network: 'base', protocol: 'Aave V3', status: 'COMPLETE', observedAt: FIXTURE_AT, lending: true, gap: 'NONE' },
   ],
+  // FloFi's records were read for each of them, and nothing is held.
+  holds: [0, 1, 2].map(wallet => ({ wallet, code: null, held: [], inTransit: [] })),
   risk: [{ wallet: 0, network: 'base', protocol: 'Aave V3', positionId: AAVE, healthFactor: '2.4666', ltvBps: 3000, liquidationLtvBps: 7400 }], ...change });
 export const fixtureSnapshot = (change: Partial<SnapshotInput> = {}): PortfolioSnapshot => buildPortfolioSnapshot(fixtureInput(change));
 /** The same person on a worse day: Ethereum did not answer for the second wallet, Aave did not answer for the first, and one balance has no price. */

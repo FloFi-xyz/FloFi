@@ -521,13 +521,14 @@ export const PORTFOLIO_TOOL: Schema = Object.freeze({ type: 'function', name: PO
   description: 'Show the user their own portfolio: FloFi reads their wallets and DeFi positions and shows them the report itself. For any question about what they have, hold, owe or could collect. Read only.',
   parameters: { type: 'object', additionalProperties: false, required: ['ask'], properties: {
     ask: { type: 'string', enum: [...PORTFOLIO_ASKS], description: 'TOTAL how much they have. OVERVIEW everything at once (when unsure). BALANCE of the assets named. HOLDINGS their tokens. NETWORKS, WALLETS or ALLOCATION how it is ' +
-      'spread. POSITIONS in DeFi. DEBT debt, collateral and health factor. AVAILABLE what is idle in the wallets. UNPRICED what has no price. FEES what they could collect. BEST_RATE which of their positions earns the most ' +
-      'now. MOVERS which of their tokens went up or down. PERFORMANCE over a period. PNL profit or loss.' },
+      'spread. POSITIONS in DeFi. DEBT debt, collateral and health factor. AVAILABLE what they can use now, or if it covers `amount`. UNPRICED what has no price. FEES what they could collect. BEST_RATE which of their positions earns the most ' +
+      'now. MOVERS which went up or down. PERFORMANCE over a period. PNL profit or loss.' },
     networks: { type: 'array', items: { type: 'string', enum: [...PORTFOLIO_NETWORKS] }, description: 'Only the networks they named.' },
-    assets: { type: 'array', items: { type: 'string' }, description: `Only the assets they named, as symbols, or "${STABLECOINS}" for stablecoins. Never an address or an amount.` },
+    assets: { type: 'array', items: { type: 'string' }, description: `Only the assets they named, as symbols, or "${STABLECOINS}". Never an address.` },
     protocols: { type: 'array', items: { type: 'string', enum: [...PORTFOLIO_PROTOCOLS] }, description: 'Only the protocols they named.' },
-    wallet: { type: 'string', enum: ['CONNECTED', 'OTHERS'], description: 'Only when they asked about the connected wallet, or about their other wallets.' },
-    days: { type: 'integer', description: 'The period in days, for MOVERS or PERFORMANCE, when they named one.' },
+    amount: { type: 'string', description: 'AVAILABLE: the amount of the one asset, a plain decimal.' },
+    wallet: { type: 'string', enum: ['CONNECTED', 'OTHERS'], description: 'Only when they asked about the connected wallet, or the others.' },
+    days: { type: 'integer', description: 'MOVERS, PERFORMANCE: the period they named.' },
     unserved: { type: 'string', enum: [...PORTFOLIO_UNSERVED], description: 'What no report does; FloFi says so. EXCLUDED: a part left out ("except stablecoins"). CONVERTED: not in US dollars. PAST: on an earlier date.' } } } });
 /** The language of FloFi's own messages in a conversation, on every surface: the model's own words need no tool. */
 const LANGUAGE_TOOL_NAME = 'set_reply_language', LANGUAGE_TOOL: Schema = Object.freeze({ type: 'function', name: LANGUAGE_TOOL_NAME, strict: false,

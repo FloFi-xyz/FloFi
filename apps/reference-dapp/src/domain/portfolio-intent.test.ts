@@ -456,6 +456,14 @@ describe('the closed form', () => {
     expect(portfolioIntentOf({ ask: 'PNL', days: 7, unserved: 'PAST' })).toEqual({ ask: 'PNL', days: 7, followUp: false }); for (const bad of ['except my USDC', 'excluded', 7, ['PAST'], null]) expect(portfolioIntentOf({ ask: 'TOTAL', unserved: bad })).toEqual({ ask: 'TOTAL', followUp: false });
     for (const scope of [{ ask: 'OVERVIEW', unserved: 'EXCLUDED' }, { ask: 'MOVERS', days: 7, unserved: 'EXCLUDED' }, { ask: 'TOTAL', unserved: 'PAST' }]) expect(portfolioScopeOf(scope)).toEqual(scope);
   });
+  it('BUILD-FLOFI-UFA-002: an amount is kept only as a plain decimal of one asset asked about, and belongs to that question alone', () => {
+    const asked = { ask: 'AVAILABLE', assets: ['USDC'], amount: '80.5' } as const; expect(portfolioIntentOf(asked)).toEqual({ ...asked, followUp: false }); expect(portfolioScopeOf(asked)).toEqual(asked);
+    for (const amount of ['0', '0.00', '-5', '1,000', '1e9', ' 80', '80 USDC', 'all', '', 80, null, ['80'], '9'.repeat(31), '0.' + '1'.repeat(19)]) expect(portfolioIntentOf({ ...asked, amount }), String(amount)).toEqual({ ask: 'AVAILABLE', assets: ['USDC'], followUp: false });
+    for (const other of [{ ask: 'BALANCE', assets: ['USDC'] }, { ask: 'AVAILABLE' }, { ask: 'AVAILABLE', assets: ['USDC', 'ETH'] }, { ask: 'AVAILABLE', assets: ['STABLECOINS'] }]) expect(portfolioIntentOf({ ...other, amount: '80' })).not.toHaveProperty('amount');
+    // Of the asset it was asked with: one the words do not bear out takes its amount along.
+    expect(fittedTo('can I use 50 LINK? show it in reais', { ask: 'AVAILABLE', assets: ['LINK'], amount: '50', followUp: false })).not.toHaveProperty('amount'); expect(fittedTo('Can I use 50 USDC?', { ask: 'AVAILABLE', assets: ['USDC'], amount: '50', followUp: false })).toMatchObject({ assets: ['USDC'], amount: '50' });
+    expect(threadAfter({ ...asked, followUp: false }, null).last).toEqual({ ask: 'AVAILABLE', assets: ['USDC'] }); expect(portfolioSubjectOf({ thread: { root: asked, last: asked }, key: 'abc123' })?.thread).toEqual({ root: { ask: 'AVAILABLE', assets: ['USDC'] }, last: { ask: 'AVAILABLE', assets: ['USDC'] } });
+  });
   it('a model\'s call is held to the words: "except" and "worth in" never become the opposite part', () => {
     expect(fittedTo('How much do I have apart from my trading USDC?', { ask: 'BALANCE', assets: ['USDC'], followUp: false })).toEqual({ ask: 'OVERVIEW', unserved: 'EXCLUDED', followUp: false });
     expect(fittedTo('so what would my whole portfolio be worth in ETH, roughly?', { ask: 'BALANCE', assets: ['ETH'], followUp: false })).toEqual({ ask: 'TOTAL', unserved: 'CONVERTED', followUp: false });

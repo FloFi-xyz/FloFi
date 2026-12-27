@@ -21,6 +21,7 @@ import { centsText, signedCents } from './portfolio-intelligence.ts';
 import { PORTFOLIO_EVM_NETWORKS, STABLECOINS, type PortfolioAskKind, type PortfolioNetwork, type PortfolioScopeAsk } from './portfolio-intent.ts';
 import { buildPortfolioSnapshot, countedAs, markedRow, type PortfolioSnapshot, type SnapshotProtocolCoverage, type SnapshotProtocolRead, type SnapshotRow, type WebPortfolioResult } from './portfolio-snapshot.ts';
 import { collectablePart, moneyText, networkName, rewardsUnreadText, riskText, rowsPart, rowsTotal, SNAPSHOT_TEXT, snapshotGaps, snapshotGroups, networksOff, snapshotParts, UNPRICED_TEXT, walletFigures, type Said } from './portfolio-snapshot-text.ts';
+import { assetBalances, assetIdentity, balanceOverview, balanceSources, spendCheck, type BalanceOverview, type BalanceSource, type HeldPart } from './spendable-balance.ts';
 import { ratePercent } from './yield-text.ts';
 import { holdingsTotal } from './bitcoin-holdings.ts';
 import { formatAllocationShare, formatTokenAmount, shortAddress } from './wallet-portfolio.ts';
@@ -57,7 +58,8 @@ const PRIVATE_MARKS: readonly string[] = [...new Set((['EN', 'PT'] as const).fla
 const REPORT_OPENINGS = ['You have {0}{1}', 'You have at least {0}{1}', 'You owe {0}{1}', 'You owe at least {0}{1}', 'You have no {0}{1}', 'No {0} was found in what could be read{1}', 'No {0} is in your wallets{1}', 'No {0} is counted in your portfolio{1}',
   'No total can be shown{0}', 'Nothing was found{0}', 'Nothing was found in what could be read{0}', 'You have no debt in the protocols FloFi reads{0}', 'No debt was found in what could be read{0}', 'Your debt has no value to show{0}',
   'You have no positions in the protocols FloFi reads{0}', 'No position was found in what could be read{0}', 'Your DeFi positions{0}', 'None of your positions has a rate FloFi can read now{0}', 'No rate was found in what could be read{0}',
-  'Highest rate among your positions now: {0} on {1}{2}', 'Highest rate among the positions that could be read: {0} on {1}{2}', 'What is in your wallets has no value to show{0}', 'Available in your wallets: {0}{1}', 'Your tokens{0}',
+  'Highest rate among your positions now: {0} on {1}{2}', 'Highest rate among the positions that could be read: {0} on {1}{2}', 'What is in your wallets has no value to show{0}', 'Available in your wallets: {0}{1}', 'Available, of what was checked: {0}{1}', 'What you can use could not be confirmed{0}', 'You can use {0}: {1} free on {2}', 'You do not have {0} available{1}', 'FloFi could not confirm that you have {0} available{1}',
+  'You have {0} available, but not in one place{1}', 'Outside FloFi: {0}{1}', 'Your tokens{0}',
   'No tokens were found in your wallets{0}', 'No tokens were found in what could be read{0}', 'Without a price{0}', 'Every balance that was read has a price{0}', 'Fees and rewards to collect{0}', 'No fees or rewards to collect were found{0}',
   'No fees or rewards were found in what could be read{0}', '{0} in each wallet{1}', 'One wallet was read{0}', '{0} wallets were read{1}', 'FloFi knows no other wallet of yours: every wallet connected here or in your account was already counted.'] as const;
 /** "$7,162.00", "US$ 7.162,00", "at least 100 USDC": money, or a quantity with a token's symbol. */
@@ -171,7 +173,7 @@ function shareBars(w: Writer, heading: string, bars: readonly Bar[]): Piece[] {
 
 // ── Rows in words ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const byValue = (a: SnapshotRow, b: SnapshotRow) => { const difference = (signedCents(b.valueUsd) ?? -1n) - (signedCents(a.valueUsd) ?? -1n); return difference > 0n ? 1 : difference < 0n ? -1 : 0; };
-const nameOf = (w: Writer, row: SnapshotRow) => shownInert(row.asset.symbol, 20) ?? w.t('unnamed token');
+const nameOf = (w: Writer, row: Pick<SnapshotRow, 'asset'>) => shownInert(row.asset.symbol, 20) ?? w.t('unnamed token');
 const amountOf = (w: Writer, row: SnapshotRow) => { const units = row.displayUnits === undefined ? row.units : row.displayUnits;
   return units === null ? w.t('balance not shown') : `${formatTokenAmount(units, row.asset.decimals, w.language)} ${nameOf(w, row)}`; };
 const valueOf = (w: Writer, row: SnapshotRow) => row.valueUsd === null ? w.t('no value') : usd(w, row.valueUsd);
@@ -268,7 +270,7 @@ const assetBars = (w: Writer, snapshot: PortfolioSnapshot) => shareBars(w, w.t('
   return { label: same && row ? `${symbol} · ${networkName(row.network)}` : symbol, perMille: share.perMille, symbol, ...mint ? { mint } : {} }; }));
 /** The rows' one amount, when they are one asset ("100 USDC"): the same token on several networks, never two contracts that only share a name. Null otherwise. */
 function amountIn(w: Writer, rows: readonly SnapshotRow[]): string | null {
-  const one = rows.length > 0 && new Set(rows.map(row => `${row.asset.symbol}|${row.asset.decimals}${vouched(row) ? '' : `|${row.asset.key}`}`)).size === 1 && rows.every(row => row.units !== null && row.displayUnits === undefined);
+  const one = rows.length > 0 && new Set(rows.map(row => `${assetIdentity(row)}|${row.asset.decimals}`)).size === 1 && rows.every(row => row.units !== null && row.displayUnits === undefined);
   return one ? `${formatTokenAmount(String(rows.reduce((sum, row) => sum + BigInt(row.units!), 0n)), rows[0]!.asset.decimals, w.language)} ${nameOf(w, rows[0]!)}` : null;
 }
 /** Each wallet's part of what was asked, so the lines add up to the figure they stand under. `snapshot`: the part, with its own rows and coverage. */
@@ -377,12 +379,62 @@ function ratePieces({ w, part: { snapshot }, scope, whole }: Context): Piece[] {
   return [title(w.t(all ? 'Highest rate among your positions now: {0} on {1}{2}' : 'Highest rate among the positions that could be read: {0} on {1}{2}', rateOf(w, rated[0]!), `${nameOf(w, rated[0]!)} · ${rated[0]!.protocol ?? ''} · ${networkName(rated[0]!.network)}`, '')),
     ...table([w.t('Position'), w.t('Rate now'), w.t('Balance'), w.t('Value')], ['l', 'r', 'r', 'r'], shown.map(row => [whereOf(w, snapshot, row, false), rateOf(w, row), amountOf(w, row), valueOf(w, row)])), ...lines([...rest, ...said])];
 }
+/** What may be less than the figure says: nobody read what open work holds of it. Every other gap can only hide more. */
+const MAY_BE_LESS: ReadonlySet<string> = new Set(['HOLDS_NOT_READ', 'WALLET_NOT_PROVEN']);
+/** What of the person's balances can be used, from the sources of `spendable-balance.ts`: never a deposit, and never what is held back, which is said apart with its reason. */
 function availablePieces(context: Context): Piece[] {
-  const { w, part, scope, report } = context, { snapshot } = part, rows = liquid(snapshot), { shown, rest } = cut(w, rows, LISTED), total = snapshot.totals.walletUsd, where = scopeText(w, snapshot, scope), place = scopeText(w, snapshot, scope, false);
-  const asked = Boolean(scope.assets?.length), deposited = asked ? portfolioPart(report.snapshot, { ...scope, ask: 'POSITIONS' }).snapshot.totals.defiUsd : null, elsewhere = deposited !== null && signedCents(deposited)! > 0n ? [w.t('Also in DeFi positions: {0}.', usd(w, deposited))] : [];
-  if (asked && !rows.length) return [...part.uncounted.length ? uncountedPieces(context) : [title(w.t(context.whole ? 'No {0} is in your wallets{1}' : 'No {0} was found in what could be read{1}', assetNames(w, scope), place))], ...lines(elsewhere)];
-  return [title(total === null ? w.t('What is in your wallets has no value to show{0}', where) : w.t(context.whole ? 'Available in your wallets: {0}{1}' : 'Available in your wallets: at least {0}{1}', usd(w, total), where)), ...tokenTable(w, snapshot, shown, false),
-    ...lines([...rest, ...elsewhere]), ...apart(context)];
+  const { w, part, scope, report, whole } = context, { snapshot } = part, where = scopeText(w, snapshot, scope), place = scopeText(w, snapshot, scope, false), asked = Boolean(scope.assets?.length);
+  const covers = (item: { readonly wallet: number; readonly network: string }) => snapshot.coverage.networks.some(own => own.wallet === item.wallet && own.network === item.network);
+  const sources = balanceSources(report.snapshot).filter(source => snapshot.rows.some(row => row.kind === 'LIQUID' && row.wallet === source.wallet && row.asset.key === source.asset.key)), overview = balanceOverview(report.snapshot, sources, covers);
+  const deposited = portfolioPart(report.snapshot, { ...scope, ask: 'POSITIONS' }).snapshot.totals.defiUsd, elsewhere = deposited !== null && signedCents(deposited)! > 0n ? [w.t('Also in DeFi positions: {0}.', usd(w, deposited))] : [];
+  if (asked && !sources.length) return [...part.uncounted.length ? uncountedPieces(context) : [title(w.t(whole ? 'No {0} is in your wallets{1}' : 'No {0} was found in what could be read{1}', assetNames(w, scope), place))], ...lines(elsewhere)];
+  // All of it is theirs, and none of it is anything an operation here could take: said with its value, never as zero available.
+  if (asked && sources.every(source => source.units !== null && source.held.unusable === source.units)) { const { totals } = snapshot, rows = liquid(snapshot), one = amountIn(w, rows), worth = totals.walletUsd === null ? null : usd(w, totals.walletUsd);
+    return [title(w.t('Outside FloFi: {0}{1}', one && worth ? atLeast(w, whole, w.t('{0}, worth {1}', one, worth)) : one || worth ? atLeast(w, whole, (one ?? worth)!) : assetNames(w, scope), one || !worth ? place : where)), ...tokenTable(w, snapshot, rows, false), ...lines(elsewhere), ...apart(context)]; }
+  const symbol = (source: BalanceSource) => shownInert(source.asset.symbol, 20) ?? w.t('unnamed token'), amount = (units: bigint, source: BalanceSource) => `${formatTokenAmount(units.toString(), source.asset.decimals, w.language)} ${symbol(source)}`;
+  const many = several(report.snapshot), at = (source: BalanceSource) => `${networkName(source.network)}${many ? ` · ${walletOf(report.snapshot, source.wallet)}` : ''}`;
+  const check = scope.amount === undefined ? null : checkOf(context, sources, coversAll(report, scope) && !overview.gaps.includes('NETWORK_NOT_READ')), first = check ? checkedTitle(context, check, amount, at, place) : null;
+  const usable = sources.filter(source => source.free === null || source.free > 0n || source.held.unknown > 0n).toSorted((a, b) => { const [x, y] = [a.freeCents ?? -1n, b.freeCents ?? -1n]; return x === y ? 0 : x > y ? -1 : 1; }), shown = usable.slice(0, LISTED);
+  const rows = table([w.t('Token'), w.t('Network'), w.t('Available'), w.t('Value')], ['l', 'l', 'r', 'r'], shown.map(source => [nameOf(w, source), at(source), source.free === null || source.free === 0n ? w.t('not known') : amount(source.free, source),
+    source.freeCents === null || source.free === 0n ? w.t('no value') : usd(w, centsText(source.freeCents))]));
+  const group = asked ? assetBalances(sources) : [], one = group.length === 1 && group[0]!.free !== null && group[0]!.free > 0n ? amount(group[0]!.free, group[0]!.sources[0]!) : null, total = overview.availableUsd;
+  // An amount needs no price to be whole.
+  const less = overview.gaps.some(gap => MAY_BE_LESS.has(gap)), more = !coversAll(report, scope) || overview.gaps.some(gap => !MAY_BE_LESS.has(gap) && !(one && gap === 'NO_PRICE')), figure = one ? total === null ? one : w.t('{0}, worth {1}', one, usd(w, total)) : total === null ? null : usd(w, total);
+  const heading = figure === null ? w.t(overview.gaps.length === 1 && overview.gaps[0] === 'NO_PRICE' ? 'What is in your wallets has no value to show{0}' : 'What you can use could not be confirmed{0}', where)
+    : w.t(less && more ? 'Available, of what was checked: {0}{1}' : less ? 'Available in your wallets: up to {0}{1}' : more ? 'Available in your wallets: at least {0}{1}' : 'Available in your wallets: {0}{1}', figure, one ? place : where);
+  return [title(first ?? heading), ...rows, ...lines([...usable.length > shown.length ? [w.t('…and {0} more.', String(usable.length - shown.length))] : [], ...heldLines(context, overview, amount, at), ...elsewhere,
+    ...check?.verdict === 'ENOUGH' ? [w.t('Estimate, before fees and the simulation.')] : []]), ...apart(context)];
+}
+type Checked = NonNullable<ReturnType<typeof spendCheck>>;
+const VERDICTS = ['ENOUGH', 'UNKNOWN', 'SPLIT', 'NOT_ENOUGH'] as const;
+/** Whether an amount can be used: of the asset itself when it is there, and of a wrapped form of it only when it is not. Each asset by itself, because one operation takes one of them. */
+function checkOf({ scope }: Context, sources: readonly BalanceSource[], whole: boolean): Checked | null {
+  const exact = sources.filter(source => source.asset.symbol.toUpperCase() === scope.assets?.[0]), checks = assetBalances(exact.length ? exact : sources).flatMap(group => spendCheck(group.sources, scope.amount!, whole) ?? []);
+  return checks.toSorted((a, b) => VERDICTS.indexOf(a.verdict) - VERDICTS.indexOf(b.verdict))[0] ?? null;
+}
+/** The same in one line. One operation takes from one wallet on one network, so what several have together is told apart from what can be used. */
+function checkedTitle({ w, scope }: Context, { verdict, sources }: Checked, amount: (units: bigint, source: BalanceSource) => string, at: (source: BalanceSource) => string, place: string): string {
+  const [best] = sources, asked = `${formatPlain(scope.amount!, w.language)} ${assetNames(w, scope)}`, found = best ? `${formatPlain(scope.amount!, w.language)} ${nameOf(w, best)}` : asked;
+  if (verdict === 'ENOUGH') return w.t('You can use {0}: {1} free on {2}', found, amount(best!.free!, best!), at(best!));
+  if (verdict === 'SPLIT') return w.t('You have {0} available, but not in one place{1}', found, place);
+  return w.t(verdict === 'NOT_ENOUGH' ? 'You do not have {0} available{1}' : 'FloFi could not confirm that you have {0} available{1}', asked, place);
+}
+const formatPlain = (amount: string, language: Language) => { const [whole = '0', fraction = ''] = amount.split('.'); return formatTokenAmount(`${whole}${fraction}`.replace(/^0+(?=\d)/, ''), fraction.length, language); };
+const HELD_TEXT: Readonly<Partial<Record<HeldPart, string>>> = { reserved: 'Reserved: {0}.', networkFees: 'Network fees: {0}.', frozen: 'Frozen: {0}.', unusable: 'Outside FloFi: {0}.' };
+/** What is not free, each amount with its reason, and what is on its way. Bitcoin has its own lines (`bitcoinLines`). */
+function heldLines({ w, report }: Context, { sources, gaps, inTransit }: BalanceOverview, amount: (units: bigint, source: BalanceSource) => string, at: (source: BalanceSource) => string): string[] {
+  const few = (items: readonly string[]) => items.slice(0, 6).join('; ') + (items.length > 6 ? '; …' : ''), coins = sources.filter(source => source.network !== 'bitcoin'), out: string[] = [];
+  // A token that shows another amount than the one that moves is said as it is shown, or by its name alone.
+  const said = (source: BalanceSource, units: bigint) => source.shown === undefined ? amount(units, source) : source.shown === null ? shownInert(source.asset.symbol, 20) ?? w.t('unnamed token') : amount(BigInt(source.shown), source);
+  for (const [part, text] of Object.entries(HELD_TEXT)) { const held = (part === 'unusable' ? sources : coins).filter(source => source.held[part as HeldPart] > 0n); if (held.length) out.push(w.t(text, few(held.map(source => `${said(source, source.held[part as HeldPart])} · ${at(source)}`)))); }
+  const moving = inTransit.flatMap(item => { const asset = report.snapshot.rows.find(row => row.asset.key === item.asset)?.asset, to = item.to === null ? '' : ` → ${networkName(item.to)}`;
+    return asset ? [`${formatTokenAmount(item.units, asset.decimals, w.language)} ${shownInert(asset.symbol, 20) ?? w.t('unnamed token')} · ${networkName(item.from)}${to}`] : [`${networkName(item.from)}${to}`]; });
+  if (moving.length) out.push(w.t('In transit: {0}.', few(moving)));
+  const unproven = [...new Set(sources.filter(source => source.gap === 'WALLET_NOT_PROVEN').map(source => walletOf(report.snapshot, source.wallet)))];
+  if (gaps.includes('OPERATION_UNSETTLED')) out.push(w.t('An operation is still being confirmed.'));
+  if (gaps.includes('HOLDS_NOT_READ')) out.push(w.t('Open operations not checked.'));
+  if (unproven.length) out.push(w.t('Verify or link this wallet: {0}.', unproven.join(', ')));
+  return out;
 }
 function bodyOf(context: Context): Piece[] {
   const { w, part, scope } = context, { snapshot } = part, where = scopeText(w, snapshot, scope), groups = snapshotGroups(snapshot), wallets = [...new Set(snapshot.coverage.networks.map(item => item.wallet))];
@@ -463,11 +515,13 @@ function unheld(snapshot: PortfolioSnapshot, scope: PortfolioScopeAsk): readonly
   return scope.networks && !(scope.networks.length > 1 && PORTFOLIO_EVM_NETWORKS.every(key => scope.networks!.includes(key))) ? scope.networks.filter(key => !snapshot.coverage.networks.some(item => item.network === key)) : [];
 }
 
-/** Whether everything the question covers was read and priced, the wallets left out included. */
-function isWhole(report: PortfolioReport, part: PortfolioPart, scope: PortfolioScopeAsk): boolean {
+/** Whether every wallet and network the question covers is in the report at all. */
+function coversAll(report: PortfolioReport, scope: PortfolioScopeAsk): boolean {
   const bitcoin = (!scope.networks || scope.networks.includes('bitcoin')) && (!scope.assets || scope.assets.includes('BTC')) && !scope.protocols && !POSITION_ASKS.has(scope.ask);
-  return part.snapshot.totals.complete && !report.omittedWallets && !(bitcoin && report.bitcoin === 'NOT_PROVEN') && !unheld(report.snapshot, scope).length;
+  return !report.omittedWallets && !(bitcoin && report.bitcoin === 'NOT_PROVEN') && !unheld(report.snapshot, scope).length;
 }
+/** Whether everything the question covers was read and priced, the wallets left out included. */
+const isWhole = (report: PortfolioReport, part: PortfolioPart, scope: PortfolioScopeAsk): boolean => part.snapshot.totals.complete && coversAll(report, scope);
 /** The answer to a question from one read of the portfolio. The web form is FloFi's own Markdown with its cards; the other is plain lines, for a chat that shows text as written. */
 export function portfolioReportText(asked: PortfolioScopeAsk, report: PortfolioReport, language: Language, place: PortfolioPlace): string {
   const w: Writer = { language, place, t: (text, ...values) => values.length ? translate(language, text, ...values) : translate(language, text) }, count = report.snapshot.wallets.length;

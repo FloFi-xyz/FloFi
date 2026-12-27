@@ -99,6 +99,14 @@ export type SnapshotLiquidated = { readonly wallet: number; readonly network: st
  * unknown. A position that is not here was not asked about, which says nothing either.
  */
 export type SnapshotRewardsRead = { readonly wallet: number; readonly network: string; readonly protocol: string; readonly positionId: string; readonly code: string | null };
+/**
+ * BUILD-FLOFI-UFA-002: what FloFi's own records say of one proven wallet's balances: what its open work still needs, asset by asset, and what left it and did not arrive yet. `code` null: they were read, so an
+ * asset that is not here is needed by nothing FloFi can see. A code: they were not, and how much of the balances is free is unknown. Amounts are base units; `asset` is `SnapshotAsset.key`.
+ */
+export type SnapshotHolds = { readonly wallet: number; readonly code: string | null;
+  readonly held: readonly { readonly asset: string; readonly units: string; /** The part of `units` that was sent and is not settled: it may have left the balance already. */ readonly sent: string; /** Pieces of open work. */ readonly operations: number }[];
+  /** On its way to another network. In no balance and no total until it arrives. */ readonly inTransit: readonly SnapshotTransit[] };
+export type SnapshotTransit = { readonly asset: string; readonly units: string; /** Registry key of the network it left, and of the one it goes to (null: not stated). */ readonly from: string; readonly to: string | null };
 export type SnapshotShare = { readonly key: string; readonly label: string; readonly valueUsd: string; /** Of the priced gross assets, in thousandths. */ readonly perMille: number };
 export type SnapshotTotals = { readonly grossUsd: string | null; readonly walletUsd: string | null; readonly defiUsd: string | null; readonly debtUsd: string | null;
   /** Signed. */ readonly netUsd: string | null;
@@ -115,6 +123,7 @@ export type PortfolioSnapshot = {
   /** Absent: none was found. */ readonly liquidated?: readonly SnapshotLiquidated[];
   /** Absent: no position whose rewards FloFi reads. */ readonly rewards?: readonly SnapshotRewardsRead[];
   /** BUILD-BITCOIN-WALLET-005: each Bitcoin wallet that was read, its mempool and what of it can be spent. Its confirmed balance is the row's; nothing here is in a total. */ readonly bitcoin?: readonly BitcoinHoldings[];
+  /** Absent, or without a wallet: nobody asked what is held of it, which is no answer either. Only a wallet its caller proved is ever asked about. */ readonly holds?: readonly SnapshotHolds[];
   /** POSITIONS: only the positions were asked for. Absent: everything was. */ readonly parts?: 'POSITIONS';
   readonly coverage: { readonly networks: readonly SnapshotNetworkCoverage[]; readonly protocols: readonly SnapshotProtocolCoverage[];
     /** Rows that should count and have no value (with their reason). Rows marked SUSPECTED_SPAM or LOW_LIQUIDITY are the second count, not this one. */
@@ -145,7 +154,7 @@ export type SnapshotRowInput = Omit<SnapshotRow, 'valueUsd'>;
 export type SnapshotProtocolRead = Omit<SnapshotProtocolCoverage, 'debtUnknown' | 'notServed'> & { readonly lending: boolean; readonly gap: 'NONE' | 'LIMITED' | 'MISSING' };
 export type SnapshotInput = { readonly observedAt: string; readonly wallets: readonly SnapshotWallet[]; readonly rows: readonly SnapshotRowInput[];
   readonly networks: readonly SnapshotNetworkCoverage[]; readonly protocols: readonly SnapshotProtocolRead[]; readonly risk: readonly SnapshotRisk[]; readonly mocked: boolean;
-  readonly liquidated?: readonly SnapshotLiquidated[]; readonly rewards?: readonly SnapshotRewardsRead[]; readonly bitcoin?: readonly BitcoinHoldings[]; readonly parts?: 'POSITIONS' };
+  readonly liquidated?: readonly SnapshotLiquidated[]; readonly rewards?: readonly SnapshotRewardsRead[]; readonly bitcoin?: readonly BitcoinHoldings[]; readonly holds?: readonly SnapshotHolds[]; readonly parts?: 'POSITIONS' };
 
 /** Reserves (over all its pools, as the price source states them) below which a token outside the catalog is not counted: its price is whoever last traded it. */
 export const DISCOVERY_LIQUIDITY_FLOOR_USD = 10_000;
@@ -258,7 +267,7 @@ export function buildPortfolioSnapshot(input: SnapshotInput): PortfolioSnapshot 
       byProtocol: shares(known, row => row.protocol === null ? { key: 'WALLET', label: 'Wallet' } : { key: row.protocol, label: row.protocol }),
       byWallet: shares(known, row => { const { namespace, address } = input.wallets[row.wallet]!; return { key: `${namespace}:${address}`, label: shortAddress(address) }; }),
     },
-    risk: input.risk, ...input.liquidated?.length ? { liquidated: input.liquidated } : {}, ...input.rewards?.length ? { rewards: input.rewards } : {}, ...input.bitcoin?.length ? { bitcoin: input.bitcoin } : {}, ...input.parts ? { parts: input.parts } : {},
+    risk: input.risk, ...input.liquidated?.length ? { liquidated: input.liquidated } : {}, ...input.rewards?.length ? { rewards: input.rewards } : {}, ...input.bitcoin?.length ? { bitcoin: input.bitcoin } : {}, ...input.holds?.length ? { holds: input.holds } : {}, ...input.parts ? { parts: input.parts } : {},
     coverage: { networks: input.networks,
       protocols: input.protocols.map(protocol => { const { wallet: index, network, protocol: name, status, observedAt } = protocol;
         return { wallet: index, network, protocol: name, status, observedAt, ...debtUnknown(protocol) ? { debtUnknown: true } : {}, ...notServed(protocol) ? { notServed: true } : {}, ...protocol.accounted ? { accounted: true } : {}, ...protocol.otherPools ? { otherPools: true } : {} }; }),

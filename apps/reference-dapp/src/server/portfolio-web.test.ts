@@ -50,6 +50,10 @@ describe('the browser\'s own portfolio read', () => {
     expect((await run(async () => { throw new Error('down'); }))!.snapshot.bitcoin![0]).toMatchObject({ spendableSats: null, code: 'BITCOIN_SPENDABLE_NOT_READ' });
     vi.stubEnv('COINGECKO_API_PLAN', 'pro'); usable.mockClear(); try { expect((await run(usable, { idle: true }))!.snapshot.bitcoin![0]!.spendableSats).toBeNull(); expect(usable).not.toHaveBeenCalled(); } finally { vi.unstubAllEnvs(); }
     const partly = await run(usable, {}, [BTC]); expect(partly).toMatchObject({ bitcoin: 'NOT_PROVEN' }); expect(partly!.snapshot.bitcoin).toHaveLength(1);
+    // A kept read stands only for the balance it was read with: when the chain moved, it is read again, once, and never fitted to the new one.
+    let sats = '1000'; const kept = { spendableSats: '600', reservedSats: '300' }, moved = vi.fn(async (_: unknown, settled: boolean) => settled ? { spendableSats: '1100', reservedSats: '300' } : kept), shown = async () => { read.mockImplementationOnce(async input => { const found = answer(input.wallets); return { ...found, snapshot: { ...found.snapshot, bitcoin: [holdings(sats, 1)] } as PortfolioSnapshot }; }); return (await run(moved as never, {}, [BTC]))!.snapshot.bitcoin![0]; };
+    expect(await shown()).toMatchObject({ spendableSats: '600', protectedSats: '100' }); expect(await shown()).toMatchObject({ spendableSats: '600' }); expect(moved.mock.calls.filter(call => call[1])).toHaveLength(0);
+    sats = '1500'; expect(await shown()).toMatchObject({ spendableSats: '1100', reservedSats: '300', protectedSats: '100' }); expect(moved.mock.calls.filter(call => call[1])).toHaveLength(1);
     // A slow read never holds the snapshot: it is answered without that part.
     vi.useFakeTimers(); try { const slow = run(() => new Promise(() => undefined)); await vi.advanceTimersByTimeAsync(2_600); expect((await slow)!.snapshot.bitcoin![0]!.spendableSats).toBeNull(); } finally { vi.useRealTimers(); }
     for (const moreBitcoin of [[SECOND, 'bc1qthird', 'bc1qfourth'], [1], 'bc1q', ['']]) expect(webPortfolioRequest({ evm: null, solana: null, bitcoin: BTC, moreBitcoin })).toBeNull();

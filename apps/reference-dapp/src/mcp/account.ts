@@ -16,8 +16,10 @@
 import { canonicalRunLifecycle } from '../domain/canonical-execution-status.ts';
 import type { PositionScan } from '../domain/defi-positions.ts';
 import type { LendingPositionAmount, LendingPositionView } from '../domain/solana-lending-positions.ts';
-import { collectablePart, networkName, riskText, snapshotGroups, snapshotHeadline, snapshotParts, unreadRewards, walletFigures, type SnapshotLeft } from '../domain/portfolio-snapshot-text.ts';
+import { availablePart, collectablePart, networkName, riskText, snapshotGroups, snapshotHeadline, snapshotParts, unreadRewards, walletFigures, type SnapshotLeft } from '../domain/portfolio-snapshot-text.ts';
 import type { PortfolioSnapshot, SnapshotRow, SnapshotShare } from '../domain/portfolio-snapshot.ts';
+import { centsText, signedCents } from '../domain/portfolio-intelligence.ts';
+import { HELD_PARTS } from '../domain/spendable-balance.ts';
 import { shortAddress, type WalletPortfolio } from '../domain/wallet-portfolio.ts';
 import { conversationState, executionState } from '../platform/conversation-state.ts';
 import { principalOwners, principalScopes, type McpPrincipal, type McpWalletOwner } from './config.ts';
@@ -183,6 +185,8 @@ export function portfolioSummaryView(snapshot: PortfolioSnapshot, left: Snapshot
     allocation: { of: 'PRICED_ASSETS_BEFORE_DEBTS', byNetwork: allocation.byNetwork.map(item => ({ network: item.key, name: networkName(item.key), ...share(item) })),
       byAsset: allocation.byAsset.slice(0, MAX_SUMMARY_ROWS).map(item => ({ asset: item.key, symbol: tokenSymbol(item.label, null), ...share(item) })), assetsOmitted: Math.max(0, allocation.byAsset.length - MAX_SUMMARY_ROWS),
       byProtocol: allocation.byProtocol.map(item => ({ protocol: item.key, ...share(item) })) },
+    // What can be used of the balances, before any network fee: one operation takes from one wallet on one network, so each item stands alone. `least` and `most` differ while something is not confirmed.
+    availability: availabilityView(snapshot, left, walletLabel),
     risk: snapshot.risk.filter(risk => riskText(risk, 'EN') !== null).map(risk => ({ wallet: walletLabel(risk.wallet), network: risk.network, protocol: risk.protocol, healthFactor: risk.healthFactor, ltvBps: risk.ltvBps, liquidationLtvBps: risk.liquidationLtvBps })),
     // Apart from every total: what collecting would pay now, fees and the rewards of the protocols' own programs. `complete` false: some of them have no price, state only what was recorded, or could
     // not be read (`rewardsUnread`), so the sum is the least there is. Campaigns paid outside a protocol are not looked for.
@@ -193,6 +197,19 @@ export function portfolioSummaryView(snapshot: PortfolioSnapshot, left: Snapshot
     coverage: { networks: coverage.networks.map(network => ({ wallet: walletLabel(network.wallet), network: network.network, status: network.status, tokensOutsideList: network.discovery, observedAt: network.observedAt })),
       protocols: coverage.protocols.map(protocol => ({ wallet: walletLabel(protocol.wallet), network: protocol.network, protocol: protocol.protocol, status: protocol.status, ...protocol.debtUnknown ? { debtUnknown: true } : {}, ...protocol.notServed ? { notServed: true } : {}, observedAt: protocol.observedAt })),
       privateBalances: coverage.privateBalances } };
+}
+
+function availabilityView(snapshot: PortfolioSnapshot, left: SnapshotLeft, walletLabel: (index: number) => string) {
+  const { complete, overview } = availablePart(snapshot, left), sources = overview.sources.filter(source => source.units !== 0n).toSorted((a, b) => { const [x, y] = [a.valueCents ?? -1n, b.valueCents ?? -1n]; return x === y ? 0 : x > y ? -1 : 1; });
+  const asset = (key: string) => snapshot.rows.find(row => row.asset.key === key)?.asset, text = (units: bigint | null) => units === null ? null : units.toString();
+  return { basis: 'ESTIMATE_BEFORE_NETWORK_FEE_AND_SIMULATION' as const, availableUsd: overview.availableUsd, complete, notConfirmed: overview.gaps,
+    // Only what is held back: a part that is not here was not found, and `notConfirmed` says whether it was looked for.
+    heldUsd: Object.fromEntries(HELD_PARTS.flatMap(part => signedCents(overview.heldUsd[part])! > 0n ? [[part, overview.heldUsd[part]]] : [])),
+    // A token that shows another amount than the one that moves is stated as it is shown, as in `wallets`, and never in the units that move.
+    count: sources.length, items: sources.slice(0, MAX_SUMMARY_ROWS).map(source => { const own = source.shown === undefined, none = source.most === 0n ? '0' : null; return { wallet: walletLabel(source.wallet), network: source.network, symbol: tokenSymbol(source.asset.symbol, source.asset.address), tokenAddress: source.asset.address, decimals: source.asset.decimals,
+      balanceUnits: own ? text(source.units) : source.shown, availableUnits: own ? text(source.free) : none, least: text(source.least), most: own ? text(source.most) : none, availableUsd: source.freeCents === null ? null : centsText(source.freeCents),
+      held: Object.fromEntries(HELD_PARTS.flatMap(part => source.held[part] > 0n ? [[part, own ? source.held[part].toString() : source.shown]] : [])), ...source.gap ? { notConfirmed: source.gap } : {}, observedAt: source.observedAt }; }),
+    inTransit: overview.inTransit.slice(0, MAX_SUMMARY_ROWS).map(item => { const known = asset(item.asset); return { wallet: walletLabel(item.wallet), from: item.from, to: item.to, units: item.units, ...known ? { symbol: tokenSymbol(known.symbol, known.address), decimals: known.decimals } : { assetKey: item.asset } }; }) };
 }
 
 /** Recent runs of the linked wallets, newest first, with each run's canonical lifecycle and conversational state. A failed read is INCOMPLETE. */

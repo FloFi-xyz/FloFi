@@ -33,7 +33,13 @@ export type Commitment = { readonly units: bigint; readonly workflows: number };
 export type Commitments = { readonly ok: true; readonly byAsset: ReadonlyMap<string, Commitment> } | { readonly ok: false; readonly code: string };
 /** What an observer is given: the reads of one wallet, already bound to this deployment's database and tenant. Never throws. */
 export type CommitmentReader = (owner: { readonly namespace: string; readonly address: string }, now: Date) => Promise<Commitments>;
+/**
+ * BUILD-FLOFI-UFA-002: work whose money is known to have left the wallet before its record says so, by a step's `<run>:<index>` or a proposal's handoff id (`server/wallet-holds.ts`). DONE is what
+ * RECONCILED will say. ON_ITS_WAY: a bridge that is still delivering, so what waits for the delivery still waits.
+ */
+export type LeftWork = ReadonlyMap<string, 'DONE' | 'ON_ITS_WAY'>;
 export type CommitmentOptions = {
+  /** Absent: a step that may have been sent still counts. */ readonly left?: LeftWork;
   /** FloFi's fee is added on top of an exact transfer while this deployment collects it (`platformFeeActivation(env).collection.active`): the wallet then needs both. */ readonly feeOnTop?: boolean;
   /** Tests only: how the official catalogs a stored strategy names are loaded. */ readonly prepareCatalogs?: (strategy: unknown) => Promise<boolean | void> };
 
@@ -49,7 +55,7 @@ const keyOf = (asset: Pick<AssetIdentity, 'chainId' | 'address'>): string | null
 export const committedTo = (byAsset: ReadonlyMap<string, Commitment>, key: string): Commitment => byAsset.get(key === `solana:${WRAPPED_SOL}` ? 'solana:native' : key) ?? { units: 0n, workflows: 0 };
 
 type Work = { readonly strategy: unknown; readonly hash: string; /** One entry per step; absent: none of it started. */ readonly steps?: readonly { readonly state: string; readonly strategy: unknown }[] };
-const ENDED: ReadonlySet<string> = new Set(['RECONCILED', 'FAILED', 'SKIPPED']);
+const ENDED: ReadonlySet<string> = new Set(['RECONCILED', 'FAILED', 'SKIPPED', 'ON_ITS_WAY']);
 /** The actions that only bring something in. Every other one takes something out of the wallet and states the most it takes (`MAXIMUM_INPUT`). */
 const BRINGS: ReadonlySet<string> = new Set(['borrow', 'withdraw']);
 type Limit = { readonly kind: string; readonly quantity: { readonly asset: { readonly chainId: string }; readonly amount: string } };
@@ -109,6 +115,9 @@ const RUNS = `WITH mine AS (
   SELECT r.run_id, r.handoff_id, r.strategy, r.workflow_hash, (SELECT coalesce(jsonb_agg(jsonb_build_object('state', s.state, 'strategy', CASE WHEN s.bound IS NOT NULL THEN s.strategy END)
       ORDER BY s.step_index), '[]') FROM workflow_run_steps s WHERE s.tenant_id = r.tenant_id AND s.run_id = r.run_id) AS steps
     FROM mine JOIN workflow_runs r ON r.tenant_id = $1 AND r.run_id = mine.run_id LIMIT $5`;
+/** The same runs, as a condition on the row `r` of a query that binds the tenant, the namespace, the account and the time as $1 to $4. */
+export const countedRun = (r: string): string => `(${r}.owner_namespace = $2 AND ${r}.owner_account = $3 AND (${r}.state IN ('RUNNING', 'ATTENTION') OR ${r}.state IN ('PENDING', 'HALTED') AND ${r}.expires_at > $4)
+  OR ${r}.wallets->>$2 = $3 AND (${r}.state IN ('RUNNING', 'ATTENTION') OR ${r}.state = 'PENDING' AND ${r}.expires_at > $4))`;
 /** Without the ones a workflow run took over (the run says what is left of them), and the ones the product already calls completed because their approval was applied (`service.ts`). */
 const PROPOSALS = `SELECT o.occurrence_id, o.handoff_id, o.strategy, o.workflow_hash FROM automation_occurrences o WHERE o.tenant_id = $1 AND o.owner_namespace = $2 AND o.owner_account = $3
   AND o.state IN ('PENDING_OWNER', 'APPROVAL_CREATED') AND o.expires_at > $4 AND o.strategy IS NOT NULL
@@ -131,8 +140,9 @@ export async function commitmentsOf(db: Queryable, tenantId: string, owner: Owne
     const byAsset = new Map<string, Commitment>(), add = (needs: ReadonlyMap<string, bigint>) => { for (const [key, units] of needs) { const held = byAsset.get(key) ?? { units: 0n, workflows: 0 };
       byAsset.set(key, { units: held.units + units, workflows: held.workflows + 1 }); } };
     const proposed = new Set(proposals.map(row => row.handoff_id)), counted = new Set(runs.map(row => row.run_id));
-    for (const row of [...runs, ...proposals, ...approvals.filter(item => !proposed.has(item.handoff_id))]) {
-      const work: Work = { strategy: row.strategy, hash: row.workflow_hash, ...row.steps ? { steps: row.steps } : {} };
+    const { left } = options, stateOf = (run: string | undefined, index: number, state: string) => { const known = ENDED.has(state) ? undefined : left?.get(`${run}:${index}`); return known === 'DONE' ? 'RECONCILED' : known ?? state; };
+    for (const row of [...runs, ...proposals.filter(item => item.handoff_id === null || !left?.has(item.handoff_id)), ...approvals.filter(item => !proposed.has(item.handoff_id))]) {
+      const work: Work = { strategy: row.strategy, hash: row.workflow_hash, ...row.steps ? { steps: row.steps.map((step, index) => ({ ...step, state: stateOf(row.run_id, index, step.state) })) } : {} };
       add(needsOf(work, await recomposed(work, options.prepareCatalogs), owner.namespace, options.feeOnTop === true));
     }
     const executions = new Map<string, Map<string, bigint>>();
