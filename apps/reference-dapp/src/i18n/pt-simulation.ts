@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 export const portugueseSimulation: Readonly<Record<string, string>> = {
+  "Your max price difference is above 3%: you can receive well below the quote.": "Sua diferença máxima de preço está acima de 3%: você pode receber bem menos do que a cotação.",
+  "The quote states a price impact above 3%. Check what you receive before authorizing.": "A cotação indica impacto no preço acima de 3%. Confira quanto você recebe antes de autorizar.",
   "Journal attempt": "Tentativa no diário",
   "Journaled before request": "Registrado no diário antes do pedido",
   "PREPARED → SUBMITTING (fsynced)": "PREPARED → SUBMITTING (sincronizado em disco)",

@@ -32,9 +32,9 @@ export type McpToolScope = 'flofi.strategy' | 'flofi.approval' | 'flofi.runs';
 export type ToolTimeout = 'READ_ONLY' | 'STATUS_READ' | 'EFFECT_UNKNOWN';
 /**
  * What a turn with nothing in progress may start without. PLAN: what changes, removes or finishes work there is, and an outcome to plan for. AUTOMATIONS: creating and changing one. ALLOCATION: a target allocation, tested on past
- * prices or held against the person's portfolio. A model always sees the opener that adds them.
+ * prices or held against the person's portfolio. RISK: what is known of the risks of an asset, an order or a loan. A model always sees the opener that adds them.
  */
-export const TOOL_SETS = ['PLAN', 'AUTOMATIONS', 'ALLOCATION'] as const;
+export const TOOL_SETS = ['PLAN', 'AUTOMATIONS', 'ALLOCATION', 'RISK'] as const;
 export type ToolSet = (typeof TOOL_SETS)[number];
 type Surfaces = Readonly<{ WEB?: AgentPermission; TELEGRAM?: AgentPermission; WHATSAPP?: AgentPermission; MCP?: McpToolScope; MCP_APP?: McpToolScope }>;
 export type ToolEntry = { readonly risk: ToolRisk;
@@ -88,6 +88,8 @@ export const TOOL_CATALOGUE = Object.freeze({
   // Guardian comes only from a button of theirs, and the model hears of neither.
   backtest_allocation: tool('BACKTEST', WEB_TELEGRAM, { set: 'ALLOCATION' }),
   rebalance_portfolio: tool('PORTFOLIO', OWN_CHAT, { ...account, confirmation: 'CARD', confirmationInChat: 'LINK', set: 'ALLOCATION' }),
+  // BUILD-FLOFI-STRATEGY-RISK-INTELLIGENCE-001: public facts of one asset, put together from the readers above (`server/copilot-risk-tool.ts`), only when they are asked for. It refuses, scores and starts nothing.
+  check_risks: tool('RISK', WEB_TELEGRAM, { set: 'RISK' }),
   // BUILD-FLOFI-AGENTIC-RAG-001: FloFi's documents (`server/copilot-knowledge-tool.ts`), where the deployment has them. Nothing of a document is a figure of now, a permission or a capability.
   search_documents: tool('DOCUMENTATION', WEB_TELEGRAM),
   // The person's own money, account and settings: the model names the operation and never receives what is read.
@@ -166,7 +168,7 @@ export const toolsOn = (surface: ToolSurface): readonly ToolId[] => IDS.filter(i
  * DOCUMENT: a text somebody wrote and reviewed. HISTORICAL: what past prices give, which says nothing of now. LIVE: the market or the chain, observed at a time the answer states. CAPABILITY: what FloFi can do. ACCOUNT: the person's own state.
  */
 export type EvidenceKind = 'DOCUMENT' | 'HISTORICAL' | 'LIVE' | 'CAPABILITY' | 'ACCOUNT';
-const EVIDENCE: Readonly<Record<string, EvidenceKind>> = Object.freeze({ REFERENCE: 'DOCUMENT', EXPLANATION: 'DOCUMENT', DOCUMENTATION: 'DOCUMENT', BACKTEST: 'HISTORICAL', ROUTE: 'LIVE', QUOTE: 'LIVE', MARKET: 'LIVE', MARKET_DATA: 'LIVE', PRICE: 'LIVE', YIELD: 'LIVE',
+const EVIDENCE: Readonly<Record<string, EvidenceKind>> = Object.freeze({ REFERENCE: 'DOCUMENT', EXPLANATION: 'DOCUMENT', DOCUMENTATION: 'DOCUMENT', BACKTEST: 'HISTORICAL', ROUTE: 'LIVE', QUOTE: 'LIVE', MARKET: 'LIVE', MARKET_DATA: 'LIVE', PRICE: 'LIVE', YIELD: 'LIVE', RISK: 'LIVE',
   WORKFLOW: 'ACCOUNT', WALLET: 'ACCOUNT', ACCOUNT: 'ACCOUNT', PORTFOLIO: 'ACCOUNT' });
 /** A tool FloFi does not have is evidence of nothing current. */
 export const evidenceOf = (id: string): EvidenceKind => EVIDENCE[toolEntry(id)?.category ?? ''] ?? 'CAPABILITY';

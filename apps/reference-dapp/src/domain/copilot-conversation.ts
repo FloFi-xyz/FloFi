@@ -63,7 +63,7 @@ import { copilotLendingOwner, lendingChatPositionsText, lendingComparisonAnswer,
   lendingUnsupportedText, positionsFor, solanaLendingTalk, withoutLendingPromises, type CopilotLendingFacts, type CopilotLendingRead, type LendingLocalTurn,
   type OpenLendingQuestion } from './solana-lending-copilot';
 import { agentMarketView, applyMarketPatch, marketPatchOf } from './market-agent-context';
-import { backtestMemoryOf, isTestedRule, type BacktestMemory } from './backtest-scenario';
+import { backtestMemoryOf, isTestedRule, memoryOf, scenariosOf, type BacktestMemory } from './backtest-scenario';
 import { testedRecall, type BacktestCard } from './backtest-text';
 import { allocationAskOf, type AllocationAsk } from './allocation-ask';
 import { allocationAnswer } from './allocation-chat';
@@ -2639,7 +2639,7 @@ function allocationTurn(state: CopilotConversation, env: CopilotEnvironment, lan
   if (!read.ok) return read.code === 'PORTFOLIO_NO_ACCOUNT' ? answered(reply('ANSWER', portfolioConnectText({ ask: 'ALLOCATION' }, language), { topic: 'MARKET_DATA', ...env.canvasDrafts ? { options: [connectWalletOption(language)] } : {} }), PORTFOLIO_RECALL.WALLET, closed)
     : answered(reply('ANSWER', portfolioFailedText(read.code, language), { topic: 'MARKET_DATA' }), PORTFOLIO_RECALL.UNREAD, closed);
   const key = portfolioKeyOf(env), { text, recall, cards, link, memory } = allocationAnswer(ask, { report: read.report, memory: state.backtests?.portfolio, language, place: env.surface === 'WEB' ? 'WEB' : 'TELEGRAM', timezone: env.timezone ?? 'UTC', now: env.now ?? Date.now() });
-  const backtests: BacktestMemory = { scenarios: state.backtests?.scenarios ?? [], portfolio: memory }, guardians = cards.length ? { ids: [], key } : null;
+  const backtests: BacktestMemory = memoryOf(scenariosOf(state.backtests), memory), guardians = cards.length ? { ids: [], key } : null;
   return answered(reply('ANSWER', text, { recall, topic: 'MARKET_DATA', ...env.surface === 'WEB' ? { markdown: true as const } : {}, backtests, ...link ? { link } : {}, ...guardians ? { guardianCards: cards, guardians } : {} }), recall, { ...closed, backtests, ...guardians ? { guardians, guardianCards: cards } : {} });
 }
 /** The person pressed a choice of a card: the answer to what was asked, with nothing of it written as a message of theirs. */
@@ -3769,7 +3769,7 @@ function rulesContext(state: CopilotConversation, env: CopilotEnvironment, langu
   const all = ownRules(state, env), open = all.filter(item => !item.created), legacy = shownProposal(state);
   // One that was created is still what "make it 25" is of: its clock and the position it names were chosen once.
   const shown = open.length ? open.map(item => item.input) : legacy ? [legacy] : all.slice(-call.rules.length).map(item => item.input);
-  return { ...conditionContext(state, env, language), said, marketFacts: env.marketFacts, shown, tested: rule => isTestedRule(rule, seen, env.timezone ?? 'UTC') ? 'SEEN' : isTestedRule(rule, state.backtests, env.timezone ?? 'UTC') ? 'NEW' : null, testedTokens: state.backtests?.scenarios.flatMap(({ asset }) => asset.token ?? []), ...env.plan ? { plan: state.draft ? { ok: false, text: null, open: true } : env.plan } : {} };
+  return { ...conditionContext(state, env, language), said, marketFacts: env.marketFacts, shown, tested: rule => isTestedRule(rule, seen, env.timezone ?? 'UTC') ? 'SEEN' : isTestedRule(rule, state.backtests, env.timezone ?? 'UTC') ? 'NEW' : null, testedTokens: scenariosOf(state.backtests).flatMap(({ asset }) => asset.token ?? []), ...env.plan ? { plan: state.draft ? { ok: false, text: null, open: true } : env.plan } : {} };
 }
 type RulesSaid = { readonly read: CopilotReply } | { readonly reply: CopilotReply; readonly line: string; readonly extra: Partial<CopilotConversation>; readonly market?: MarketContext; /** For the model, never shown. */ readonly invalid?: string };
 /** Its line in the history. A proposal is kept whole, at the length of a model's own reply: to change one number the model says all of it again. */

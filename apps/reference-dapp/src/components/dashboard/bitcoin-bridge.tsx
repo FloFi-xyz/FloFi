@@ -10,12 +10,13 @@
  */
 import { revalidatePortfolio } from '../../appv2/portfolio-store';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { BITCOIN_ORIGIN_RELAY_OUTPUTS, UNIVERSAL_NETWORKS, UNIVERSAL_SOURCE_NETWORK_KEYS, type UniversalSourceNetworkKey } from '@defi-workflow-engine/workflow-contracts';
+import { BITCOIN_ORIGIN_RELAY_OUTPUTS, ELEVATED_SLIPPAGE_WARNING_BPS, UNIVERSAL_NETWORKS, UNIVERSAL_SOURCE_NETWORK_KEYS, type UniversalSourceNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { bitcoinBridgeBegin, bitcoinBridgeInfo, bitcoinBridgeList, bitcoinBridgeObserve, bitcoinBridgeReview, bitcoinBridgeSimulate, bitcoinBridgeStatus,
   bitcoinBridgeSubmit, bitcoinBridgeWalletFailure, bitcoinTransferInvalidate, bitcoinTransferSpendable } from '../../app/bitcoin-transfer-action';
 import { formatBtc, parseBitcoinAmount, type BitcoinTransferAmount } from '../../domain/bitcoin-amount';
 import { approvalBridge, BITCOIN_BRIDGE_STATUS_LABELS, bitcoinBridgeLinks, bitcoinBridgeObserving } from '../../domain/bitcoin-bridge-status';
 import type { BitcoinOriginLockedRequest } from '../../domain/bitcoin-bridge-authoring';
+import { SLIPPAGE_WARNING } from '../../domain/simulation-presentation';
 import { useLocale } from '../../i18n/locale';
 import type { BitcoinBridgeRecord } from '../../server/bitcoin-wallet/bridge-service';
 import { useVisiblePoll } from '../../state/settlement-sync';
@@ -216,6 +217,7 @@ export function BitcoinBridge({ owner, wallet = 'UNISAT', currentPrivyToken, def
       <div><dt>{t('Status')}</dt><dd>{t(BITCOIN_BRIDGE_STATUS_LABELS[record!.status])}</dd></div>
     </dl>}
     {record?.status === 'REVIEW_READY' && <p className={styles.note}>{t('The network fee of this deposit cannot be raised later: a low one may keep it waiting.')}</p>}
+    {record?.status === 'REVIEW_READY' && (locked?.slippageBps ?? 0) > ELEVATED_SLIPPAGE_WARNING_BPS && <p className={styles.note}>{t(SLIPPAGE_WARNING)}</p>}
     {record?.status === 'REVIEW_READY' && <div className={styles.controls}>
       {onContinue ? <button type="button" className="ux-button ux-button-small" disabled={busy || expired} onClick={onContinue}>{t('Continue to authorization')}</button>
         : <button type="button" className="ux-button ux-button-small" disabled={busy || expired} onClick={() => void sign(record)}>{t('Approve and sign in {0}', walletName)}</button>}

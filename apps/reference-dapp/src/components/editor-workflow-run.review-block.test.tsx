@@ -24,6 +24,7 @@ const { LocaleProvider } = await import('../i18n/locale');
 import type { EditorWorkflowRunState } from './editor-workflow-run';
 import type { Language } from '../i18n/locale';
 import { swapBridgeReview } from '../domain/review-block-test-harness';
+import { SLIPPAGE_WARNING } from '../domain/simulation-presentation';
 
 const state = (patch: Partial<EditorWorkflowRunState>): EditorWorkflowRunState => ({ available: true, phase: 'reviewed', review: swapBridgeReview(), error: null, run: null,
   updated: [], started: false, grouped: true, unrecorded: false, visible: true, stepByStep: false, unloaded: false, canReview: true,
@@ -185,6 +186,11 @@ describe('board 06: the Review before authorization', () => {
     }
     const plain = render(state({}));
     expect(plain).not.toContain('data-platform-fee'); expect(plain).not.toContain('health factor');
+  });
+  it('BUILD-FLOFI-STRATEGY-RISK-INTELLIGENCE-001: a price difference above 3% is said once in the result, before what goes on from it, and in the Review the owner authorizes', () => {
+    const panel = (stage: 'execute' | 'simulate', caution: string | null, language: Language = 'EN') => renderToStaticMarkup(<LocaleProvider initialLanguage={language}><EditorWorkflowRunPanel state={state({})} stage={stage} actionsOutside caution={caution} next={<button type="button">Go on</button>}/></LocaleProvider>);
+    for (const stage of ['execute', 'simulate'] as const) { expect(panel(stage, SLIPPAGE_WARNING).split('Your max price difference is above 3%'), stage).toHaveLength(2); expect(panel(stage, null), stage).not.toContain('review-panel-warning'); expect(panel(stage, SLIPPAGE_WARNING, 'PT'), stage).toContain('Sua diferença máxima de preço está acima de 3%'); }
+    const simulated = panel('simulate', SLIPPAGE_WARNING); expect(simulated.indexOf('Your max price difference')).toBeLessThan(simulated.indexOf('Go on')); expect(primary(state({}))).not.toContain('disabled');
   });
   it('while the Review is prepared it says so, in the same block', () => {
     const html = render(state({ review: null, phase: 'reviewing' }));

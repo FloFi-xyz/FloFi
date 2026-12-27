@@ -10,7 +10,7 @@ import { copilotToolkitOf } from '../platform/copilot-tools';
 import { combineExtraTools } from '../server/copilot-price-tool';
 import { copilotYieldTools } from '../server/copilot-yield-tools';
 import { NO_LIMITS } from '../automations/limits';
-import { allocationFixture, backtestFixture } from '../test-utils/backtest-fixture';
+import { allocationFixture, backtestFixture, historyOf, RESTLESS } from '../test-utils/backtest-fixture';
 import { yieldFixture } from '../test-utils/yield-chat-fixture';
 import { scriptedProvider, type Round, type ToolCall } from './provider-double.test-harness';
 import { automationLine } from './closed-result';
@@ -19,7 +19,7 @@ import { openWebChat } from './web-chat.test-harness';
 import { timeZoneOf } from '../domain/automation-zone';
 import { DEVICE_ZONE, OWN_EVM } from './world';
 
-closedSuite('WEB', scenario => copilotToolkitOf('PUBLIC_MAINNET', { market: combineExtraTools(copilotYieldTools({ port: yieldFixture({ provider: scenario.world?.provider === true }), place: 'WEB', admit: async () => true }), backtestFixture('WEB'), allocationFixture('WEB')) }));
+closedSuite('WEB', scenario => copilotToolkitOf('PUBLIC_MAINNET', { market: combineExtraTools(copilotYieldTools({ port: yieldFixture({ provider: scenario.world?.provider === true }), place: 'WEB', admit: async () => true }), backtestFixture('WEB', scenario.world?.restless ? { history: historyOf(RESTLESS) } : {}), allocationFixture('WEB')) }));
 
 it('a proposal that is corrected starts from the backtest of the same message: its letter is known, and a new one is another letter', async () => {
   const first: ToolCall = ['backtest_recurring_buy', { asset: 'ETH', amount: '100', spend: 'USDC', frequency: 'WEEKLY', weekday: 'MON', time: '09:00', days: 90 }], robinhood: ToolCall = ['propose_automations', { rules: [{ kind: 'RECURRING_TRADE', scenario: 'A', trade: { asset: 'ETH', network: 'robinhood' } }] }];

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: invented daily closes for the tests of a backtest. They stand in for a provider here and nowhere else: a deployment reads `server/price-history.ts`. */
-import { withScenarios, type BacktestDesk, type BacktestMemory } from '../domain/backtest-scenario';
+import { memoryOf, scenariosOf, withScenarios, type BacktestDesk, type BacktestMemory } from '../domain/backtest-scenario';
 import type { BacktestPlace } from '../domain/backtest-text';
 import { DAY_MS, type DailyClose } from '../domain/price-series';
 import { copilotBacktestTool, type CopilotBacktestDeps } from '../server/copilot-backtest-tool';
@@ -13,6 +13,8 @@ export function fixtureCloses(now = FIXTURE_NOW, { days = 92, price = (day: numb
   const last = Math.floor(now / DAY_MS), out = new Set(without.map(date => Date.parse(date) / DAY_MS));
   return Array.from({ length: days }, (_, at) => last - days + 1 + at).filter(day => !out.has(day)).map(day => ({ day, price: price(day) }));
 }
+/** A price that is 15% lower every other fortnight: a fall of 10% in a week happens on some of its Mondays only. */
+export const RESTLESS = fixtureCloses(FIXTURE_NOW, { price: day => Math.floor(day / 14) % 2 ? 2_550 : 3_000 });
 export const historyOf = (closes: readonly DailyClose[]) => ({ daily: async (): Promise<PriceHistory> => ({ ok: true, closes, source: 'COINGECKO', mocked: true }) });
 export const backtestFixture = (place: BacktestPlace, more: Partial<CopilotBacktestDeps> = {}) => copilotBacktestTool({ history: historyOf(fixtureCloses(more.now?.() ?? FIXTURE_NOW)), admit: async () => true, place, feeCharged: () => false, now: () => FIXTURE_NOW, ...more });
 /** One series for each asset, so two allocations are not worth the same. */
@@ -23,5 +25,5 @@ export const allocationFixture = (place: BacktestPlace, more: Partial<Allocation
 /** What a conversation gives the tool, kept from one call to the next. */
 export function fixtureDesk(more: Partial<BacktestDesk> = {}): BacktestDesk {
   let memory: BacktestMemory | null = null;
-  return { timezone: 'America/Sao_Paulo', memory: () => memory, keep: scenarios => { const next = withScenarios(memory, scenarios); memory = next.memory; return next; }, keepPortfolio: portfolio => { memory = { scenarios: memory?.scenarios ?? [], portfolio }; return memory; }, market: null, knows: () => false, wrote: { percent: () => true, words: () => true, number: () => true }, ...more };
+  return { timezone: 'America/Sao_Paulo', memory: () => memory, keep: scenarios => { const next = withScenarios(memory, scenarios); memory = next.memory; return next; }, keepPortfolio: portfolio => { memory = memoryOf(scenariosOf(memory), portfolio); return memory; }, market: null, knows: () => false, wrote: { percent: () => true, words: () => true, number: () => true }, ...more };
 }
