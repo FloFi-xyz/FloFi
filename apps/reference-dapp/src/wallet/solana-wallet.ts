@@ -115,6 +115,14 @@ export function isSolanaSessionActive(session: SolanaSession): boolean {
     issued.chain === session.chain && issued.address === session.account.address && !invalidatedSessions.has(session) && registeredWallets().includes(session.wallet) &&
     session.wallet.accounts.some(account => account.address === session.account.address && account.chains.includes(session.chain));
 }
+// Re-read what this exact Wallet Standard provider still exposes, even if it
+// revoked an account or a feature without emitting a change event.
+export function solanaSessionCanSign(session: SolanaSession): boolean {
+  const feature = session.wallet.features['solana:signTransaction'] as Partial<SignFeature> | undefined;
+  return isSolanaSessionActive(session) && typeof feature?.signTransaction === 'function'
+    && session.account.features.includes('solana:signTransaction') && session.wallet.accounts.some(account =>
+      account.address === session.account.address && account.chains.includes(session.chain) && account.features.includes('solana:signTransaction'));
+}
 let nextIdentity = 1;
 export function solanaProviderIdentity(wallet: StandardWallet): number {
   const existing = identities.get(wallet); if (existing) return existing;

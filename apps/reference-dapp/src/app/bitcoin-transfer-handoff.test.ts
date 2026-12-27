@@ -3,6 +3,7 @@
  * BUILD-BITCOIN-WALLET-005: a native BTC run bound to an approval pays exactly what the approval names: every recipient, every amount, nobody else. The
  * comparison is made before a run is created and again before the wallet is asked to sign. Every service is a double; nothing is signed or sent.
  */
+import { BITCOIN_MAINNET } from '@defi-workflow-engine/workflow-contracts';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAuthoredBatchPayment } from '../domain/batch-payment-authoring';
 import { createBitcoinTransferNodeFrom } from '../domain/bitcoin-transfer-authoring';
@@ -45,7 +46,7 @@ describe.each(CASES)('an approval and %s', (_name, workflow, request, allowed) =
   it('asks the wallet only when they are the same payments and the run is the approval’s own', async () => {
     f.workflow = workflow;
     const { recipient, amount, payments } = request;
-    f.status = { review: { handoffId: HANDOFF, recipient, amountSats: amount.sats, ...payments ? { payments } : {} } };
+    f.status = { review: { network: BITCOIN_MAINNET, wallet: 'XVERSE', owner: OWNER, handoffId: HANDOFF, recipient, amountSats: amount.sats, ...payments ? { payments } : {} } };
     expect(await bitcoinTransferBegin(null, RUN, OWNER)).toMatchObject({ ok: allowed }); expect(made('begin')).toBe(allowed); expect(f.bindRuns).toHaveBeenCalledTimes(allowed ? 1 : 0); if (allowed) expect(f.bindRuns).toHaveBeenCalledWith(HANDOFF, [RUN]);
     // An approval that can hold no more runs takes none in, and nothing is signed for it.
     f.calls = []; f.runIds = [];
@@ -56,9 +57,16 @@ describe.each(CASES)('an approval and %s', (_name, workflow, request, allowed) =
 it('a fee raise binds its run when it is signed, not when it is previewed, and a full approval never stops it', async () => {
   f.status = { review: { owner: OWNER, handoffId: HANDOFF } };
   expect(await bitcoinTransferBump(null, { id: RUN, kind: 'RBF', fee: { kind: 'CUSTOM', satPerVbyte: 20 } })).toMatchObject({ ok: true }); expect(f.bindRuns).not.toHaveBeenCalled();
-  f.status = { review: { handoffId: HANDOFF, recovery: { kind: 'RBF', of: RUN }, recipient: R, amountSats: '1' } }; f.runIds = []; f.bindRuns.mockRejectedValue(new Error('full'));
+  f.status = { review: { network: BITCOIN_MAINNET, wallet: 'XVERSE', owner: OWNER, handoffId: HANDOFF, recovery: { kind: 'RBF', of: RUN }, recipient: R, amountSats: '1' } }; f.runIds = []; f.bindRuns.mockRejectedValue(new Error('full'));
   expect(await bitcoinTransferBegin(null, RUN, OWNER)).toMatchObject({ ok: true }); expect(f.bindRuns).toHaveBeenCalledWith(HANDOFF, [RUN]); expect(made('begin')).toBe(true);
   // One that is refused (the first version confirmed meanwhile) is never one of the approval's runs.
   f.bindRuns.mockClear(); f.refuse = 'BITCOIN_FEE_BUMP_CONFIRMED';
   try { expect(await bitcoinTransferBegin(null, RUN, OWNER)).toMatchObject({ ok: false, code: 'BITCOIN_FEE_BUMP_CONFIRMED' }); expect(f.bindRuns).not.toHaveBeenCalled(); } finally { f.refuse = null; }
+});
+
+it('refuses another proven Bitcoin connector for the same address before binding or reserving', async () => {
+  f.status = { review: { network: BITCOIN_MAINNET, wallet: 'UNISAT', owner: OWNER, handoffId: HANDOFF } };
+  expect(await bitcoinTransferBegin(null, RUN, OWNER)).toMatchObject({ ok: false, code: 'BITCOIN_TRANSFER_WALLET_CHANGED' });
+  expect(made('begin')).toBe(false);
+  expect(f.bindRuns).not.toHaveBeenCalled();
 });

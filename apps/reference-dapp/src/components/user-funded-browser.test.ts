@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { eip5792 } from '@defi-workflow-engine/reference-compiler';
 
 /** The owner's wallet in these tests: an in-process EIP-1193 double (no network). Each test sets how it answers each method. */
-const wallet = vi.hoisted(() => ({ answers: {} as Record<string, (params: unknown[]) => unknown>, log: [] as string[] }));
+const wallet = vi.hoisted(() => ({ changed: false, answers: {} as Record<string, (params: unknown[]) => unknown>, log: [] as string[] }));
 vi.mock('../wallet/evm-discovery', () => {
   const provider = { request: async ({ method, params = [] }: { method: string; params?: unknown[] }) => {
     wallet.log.push(method);
@@ -15,7 +15,7 @@ vi.mock('../wallet/evm-discovery', () => {
     if (!answer) throw Object.assign(new Error('Method not supported'), { code: 4200 });
     return answer(params);
   } };
-  return { chosenEvmProvider: () => provider, injected: () => provider, evmWalletIdentity: () => null, isFloFiWalletKey: () => false };
+  return { chosenEvmProvider: () => wallet.changed ? { ...provider } : provider, injected: () => provider, evmWalletIdentity: () => null, isFloFiWalletKey: () => false };
 });
 const { batchOutcome, batchSponsorshipOf, reportedPaymasterService, revokeUserOperation, sendWalletBatch, walletBatchHashes, walletProfile } = await import('./user-funded-browser');
 const { walletBatchRefusalCode } = await import('../workflow-runs/state-machine');
@@ -77,10 +77,22 @@ describe('sendWalletBatch', () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
+  it.each(['chain', 'provider'])('refuses a change of %s during the final account check before claiming a dispatch', async change => {
+    wallet.answers.eth_accounts = () => {
+      if (change === 'chain') wallet.answers.eth_chainId = () => '0x1';
+      else wallet.changed = true;
+      return [OWNER];
+    };
+    try {
+      await expect(sendWalletBatch(request, onSending)).rejects.toThrow(change === 'chain' ? 'WALLET_WRONG_NETWORK' : 'WALLET_ACCOUNT_MISMATCH');
+      expect(onSending).not.toHaveBeenCalled();
+      expect(sent()).toBe(0);
+    } finally { wallet.changed = false; }
+  });
   it('asks the wallet once and calls onSending exactly once, immediately before wallet_sendCalls', async () => {
     await expect(sendWalletBatch(request, onSending)).resolves.toBe(BATCH);
     expect(onSending).toHaveBeenCalledTimes(1);
-    expect(wallet.log).toEqual(['eth_chainId', 'eth_accounts', 'onSending', 'wallet_sendCalls']);
+    expect(wallet.log).toEqual(['eth_chainId', 'eth_accounts', 'eth_chainId', 'onSending', 'wallet_sendCalls']);
   });
   it('a duplicate id (5720) returns the group\'s own id: the batch was sent before and is read back, never sent twice', async () => {
     wallet.answers.wallet_sendCalls = rpcError(eip5792.DUPLICATE_ID);
@@ -104,7 +116,7 @@ describe('sendWalletBatch', () => {
   it('a throw from onSending (another tab handed the group over) propagates unchanged and wallet_sendCalls is never requested', async () => {
     const refusal = new Error('WALLET_BATCH_SEND_UNCONFIRMED');
     await expect(sendWalletBatch(request, () => { throw refusal; })).rejects.toBe(refusal);
-    expect(wallet.log).toEqual(['eth_chainId', 'eth_accounts']);
+    expect(wallet.log).toEqual(['eth_chainId', 'eth_accounts', 'eth_chainId']);
     expect(sent()).toBe(0);
   });
   it('a failed network switch is "nothing was sent" (WALLET_WRONG_NETWORK), never a raw wallet error; onSending never runs', async () => {
@@ -132,7 +144,7 @@ describe('sendWalletBatch', () => {
     wallet.answers.eth_chainId = () => chain;
     wallet.answers.wallet_switchEthereumChain = () => { chain = '0x2105'; return null; };
     await expect(sendWalletBatch(request, onSending)).resolves.toBe(BATCH);
-    expect(wallet.log).toEqual(['eth_chainId', 'wallet_switchEthereumChain', 'eth_chainId', 'eth_accounts', 'onSending', 'wallet_sendCalls']);
+    expect(wallet.log).toEqual(['eth_chainId', 'wallet_switchEthereumChain', 'eth_chainId', 'eth_accounts', 'eth_chainId', 'onSending', 'wallet_sendCalls']);
   });
   it('after wallet_sendCalls was requested: a pre-send refusal code is WALLET_BATCH_NOT_SENT, anything else stays "may have been sent"', async () => {
     wallet.answers.wallet_sendCalls = rpcError(5750);
@@ -179,7 +191,7 @@ describe('sendWalletBatch', () => {
       const params = ((wallet.answers.wallet_sendCalls as Mock).mock.calls[0]![0] as unknown[])[0] as { calls: unknown[] };
       expect(params.calls).toEqual(request.calls);
       // The account check stays the last read before the wallet is asked to send.
-      expect(wallet.log).toEqual(['eth_chainId', 'wallet_getCapabilities', 'eth_accounts', 'onSending', 'wallet_sendCalls']);
+      expect(wallet.log).toEqual(['eth_chainId', 'wallet_getCapabilities', 'eth_accounts', 'eth_chainId', 'onSending', 'wallet_sendCalls']);
     });
     it('a wallet without it (or that cannot say) gets the plain owner-paid batch; a wallet refusing the capability (5700) gets it once more without', async () => {
       wallet.answers.wallet_getCapabilities = () => ({ '0x2105': { atomic: { status: 'supported' } } });

@@ -240,6 +240,14 @@ describe('whose wallet it is comes typed', () => {
     // The mask of a contact, or its number, written where an address goes.
     expect(step(session([], BOOK), 'send 10 USDC on Base to Ana', send({ recipient: '[#1]' })).reply.command).toMatchObject({ input: { recipient: ANA } });
   });
+  it('UFA-001 prepares one Solana transfer to Pedro without disclosing the saved recipient to the model', () => {
+    const recipient = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU';
+    const s = session([], [contact('p', 'Pedro', recipient, 'SOLANA')]);
+    const out = step(s, 'Envie 20 USDC na Solana para Pedro.', { ...send({ network: 'SOLANA', amount: '20' }), recipientRef: '#1' }, { language: 'PT' });
+    expect(out.reply).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_RH_TRANSFER', input: { recipient, amount: '20' } } });
+    expect(JSON.stringify(out.request)).not.toContain('Pedro');
+    expect(JSON.stringify(out.request)).not.toContain(recipient);
+  });
   it('a contact named two messages ago is still the one', () => {
     const s = session([], BOOK);
     said(s, 'send 10 USDC to Ana', 'Which network should I use?'); said(s, 'which one is cheaper?', 'Base is usually cheaper than Ethereum.');

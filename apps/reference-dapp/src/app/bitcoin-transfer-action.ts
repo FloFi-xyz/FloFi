@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use server';
+import { provenWallet, resolveWallet, walletContext } from '../domain/wallet-context';
 import { cookies } from 'next/headers';
 import { remoteApproval, remoteAutomationRecovery } from '../server/automation-operation';
 import type { ClaimedProposal } from '../platform/index';
@@ -7,7 +8,7 @@ import { approvalSurface } from '../server/approval-surface';
 import { currentWalletPrincipals } from '../server/session-principal';
 import { resumeApproval } from '../platform/approve';
 import { validateBitcoinBatchPaymentWorkflow, validateBitcoinTransferWorkflow } from '@defi-workflow-engine/reference-linter';
-import { isBitcoinBatchPaymentNode, isBitcoinOriginBridgeNode, readBitcoinOriginBridge, type BitcoinOriginBridgeFields, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { BITCOIN_MAINNET, isBitcoinBatchPaymentNode, isBitcoinOriginBridgeNode, readBitcoinOriginBridge, type BitcoinOriginBridgeFields, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 /**
  * BUILD-BITCOIN-WALLET-003: native BTC transfers from a proven Bitcoin wallet (`bitcoin-transfer`). Every action derives the FloFi account from the
  * verified HttpOnly session and proves the source address belongs to it (the UniSat proof cookie, or a Privy wallet of this account) before any
@@ -20,7 +21,7 @@ import { isBitcoinBatchPaymentNode, isBitcoinOriginBridgeNode, readBitcoinOrigin
 import { UNIVERSAL_ROUTER_DEPLOYMENT } from '@defi-workflow-engine/action-registry';
 import { createFileExecutionStorage } from '@defi-workflow-engine/reference-executor';
 import { provenBitcoinWallet, signedInAccount } from '../server/bitcoin-wallet/ownership';
-import { createBitcoinTransferService, type BitcoinFeeOptions, type BitcoinSpendable, type BitcoinTransferBegin, type BitcoinTransferRecord,
+import { BITCOIN_SIGNING_WALLETS, createBitcoinTransferService, type BitcoinFeeOptions, type BitcoinSpendable, type BitcoinTransferBegin, type BitcoinTransferRecord,
   type BitcoinTransferService } from '../server/bitcoin-wallet/transfer-service';
 import { bitcoinClassifierFrom } from '../server/bitcoin-wallet/classifier';
 import { createEsploraBroadcaster } from '../server/bitcoin-wallet/network';
@@ -143,6 +144,14 @@ export async function bitcoinTransferBegin(accessToken: string | null, id: strin
     const current = await run('status', [id, proven.accountId], service => service.status(id, proven.accountId));
     if (!current.ok) return current;
     const review = current.value.review;
+    // A fresh proof for the same address in a different connector cannot
+    // replace the reviewed PSBT signer. The service still checks execution
+    // availability, account, commitment and the exclusive outpoint claims.
+    const context = walletContext([{ namespace: 'bip122', address: proven.address, origin: 'CONNECTED', provider: proven.wallet,
+      verified: true, session: { chain: BITCOIN_MAINNET, canSign: BITCOIN_SIGNING_WALLETS.some(name => name === proven.wallet) } }]);
+    const signer = resolveWallet(context, { chain: review.network, use: 'BITCOIN_PSBT', bound: review.owner, provider: review.wallet,
+      enabled: review.wallet !== 'FLOFI_EMBEDDED' });
+    if (signer.kind !== 'RESOLVED') throw new Error('BITCOIN_TRANSFER_WALLET_CHANGED');
     if (review.handoffId && review.recovery) {
       // P06: it pays exactly what the run it helps pays, which was compared with the approval when that run was signed. Its status is shared once it is handed to the
       // wallet, never when that is refused; an approval that can hold no more runs never stops the owner from helping their own payment.
@@ -260,12 +269,13 @@ async function handoffBridge(handoffId: string, bitcoinSource: string, bitcoinAc
   // A connected destination wallet is the owner's own: the wallet of that network signed in to this session (Sign-In With Ethereum / Solana), or a
   // sequential run's own wallet below. Never an arbitrary address the browser sends.
   const namespace = exact.destinationChain.startsWith('solana:') ? 'solana' : 'eip155';
-  let connected: string | null = wallets.find(w => w.namespace === namespace)?.address ?? null;
+  let connected: string | null = provenWallet(wallets, namespace)?.address ?? null;
   if (proposal.view.workflowRun) {
     if (proposal.view.workflowRun.step?.index !== 0) throw new Error('HANDOFF_WORKFLOW_MISMATCH');
     const run = await surface.workflowRuns?.store.byHandoff(handoffId);
     if (!run) throw new Error('HANDOFF_WORKFLOW_MISMATCH');
-    connected = run.wallets[namespace] ?? null;
+    const bound = run.wallets[namespace];
+    connected = bound ? provenWallet(wallets, namespace, bound)?.address ?? null : null;
     if (!connected) throw new Error(namespace === 'solana' ? 'SOLANA_WALLET_PROOF_REQUIRED' : 'EVM_WALLET_PROOF_REQUIRED');
   }
   return { surface, wallets, exact, connected, automation: claim.requesterKind === 'AUTOMATION_RULE', held: claim.runIds?.length ?? 0 };

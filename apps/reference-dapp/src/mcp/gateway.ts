@@ -270,12 +270,17 @@ async function serve(request: Request, options: GatewayOptions, budget: RequestB
       if (!linked) return reject(503, 'MCP_OAUTH_STORE_UNAVAILABLE');
       principal = Object.freeze({ ...principal, ...linked });
     }
-    if (portfolioReads.status === 'ENABLED') simulationWallets = async () => (await wallets())?.portfolioOwners ?? [];
+    const checkedWallets = async () => {
+      const linked = await wallets();
+      if (!linked) throw new Error('MCP_OAUTH_STORE_UNAVAILABLE');
+      return linked;
+    };
+    if (portfolioReads.status === 'ENABLED') simulationWallets = async () => (await checkedWallets()).portfolioOwners;
     // A configured consent instant earlier than the disclosure would backdate consent: nothing is read, and the operator is told (no addresses logged).
     if (portfolioReads.status === 'NOT_ENABLED' && portfolioReads.cause === 'BEFORE_DISCLOSURE') logger?.warn('mcp.portfolio_consent_before_disclosure');
     // BUILD-FLOFI-POST-257-HOTFIX-001 (P1-5): the same eligible links, loaded lazily (plan_strategy reads them only for a supply step whose
     // beneficiary the person left out).
-    accountWallets = async () => (await wallets())?.owners ?? [];
+    accountWallets = async () => (await checkedWallets()).owners;
   }
   // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P03): the subject of a Bitcoin-origin quote: the FloFi account this OAuth account is bound to (the account
   // identity verified above for this request) and the UniSat address that account durably linked on FloFi (schema 41; none before it). Read lazily, only when a

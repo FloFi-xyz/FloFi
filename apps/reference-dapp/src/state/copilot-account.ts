@@ -6,6 +6,7 @@
  *
  * Every read and write names the account this page was loaded for (`scope`), and the server refuses it when the browser is signed in to another one meanwhile (`accounts/account-scope.ts`).
  */
+import { reservedWallets } from '../domain/wallet-context';
 import { useMemo, useRef, useState } from 'react';
 import { readTheme, selectTheme } from '../accounts/account-theme';
 import { useFloFiPrivy } from '../accounts/privy-context';
@@ -19,7 +20,7 @@ import type { LastSwap } from '../domain/last-swap';
 import { readLastSwap } from './last-swap';
 import { bitcoinToRead } from '../domain/portfolio-request';
 import { ecosystemOfAddress } from '../domain/saved-recipients';
-import { canonicalWalletAddress, walletInventory, type ActiveWallet, type WalletInventoryEntry } from '../domain/wallet-inventory';
+import { accountWalletContext, canonicalWalletAddress, type ActiveWallet, type WalletInventoryEntry } from '../domain/wallet-inventory';
 import { useLocale } from '../i18n/locale';
 import type { Language } from '../i18n/language';
 import { isFloFiWalletChoice } from '../wallet/flofi-wallet-sync';
@@ -112,31 +113,42 @@ export function useCopilotAccount({ scope: verified, conversation = '', shell }:
   if (verified !== null) known.current = verified;
   const scope = known.current, privy = useFloFiPrivy(), evm = useBuild009Wallet(), solana = useJupiter(), credentials = useCredentials(), recipients = useSavedRecipients(), { language, setLanguage } = useLocale(), { state: { workflow } } = useWorkflow();
   /** The account as this page last read it for the chat, and the Bitcoin address with it. Never written anywhere, and dropped with the account it belongs to. */
-  const [held, setHeld] = useState<{ readonly scope: string | null; readonly account: AccountState | null; readonly bitcoin: string | null }>({ scope, account: null, bitcoin: null });
+  const [held, setHeld] = useState<{ readonly scope: string | null; readonly account: AccountState | null; readonly bitcoin: string | null; readonly bitcoinUnread?: boolean }>({ scope, account: null, bitcoin: null });
   const contacts = useRef<SavedRecipientsState | null>(null), heldNow = useRef(held), here = `${scope ?? ''}|${conversation}`, last = useRef<{ readonly of: string; readonly value: Last; /** The message each area was last asked about in. */ readonly said: { readonly [A in Area]?: string | undefined } }>({ of: here, value: {}, said: {} });
   const hold = (next: typeof held) => { heldNow.current = next; setHeld(next); };
   const latest = useRef({ evm, solana, shell, scope, here, language, privy, workflow });
   latest.current = { evm, solana, shell, scope, here, language, privy, workflow };
-  const listed = (state: AccountState | null): readonly WalletInventoryEntry[] => {
+  const inventory = (state: AccountState | null) => {
     const { evm: first, solana: { session } } = latest.current;
     const active: ActiveWallet[] = [...first.account ? [{ ecosystem: 'evm' as const, address: first.account, providerKey: first.provider?.key ?? 'injected', providerName: first.provider?.name ?? BROWSER_WALLET, network: evmNetworkRef(first.chainId) }] : [],
       ...session ? [{ ecosystem: 'solana' as const, address: session.account.address, providerKey: session.wallet.name, providerName: session.wallet.name, network: session.chain }] : []];
-    return walletInventory({ account: state?.availability.accounts ? state.account?.wallets ?? [] : [], saved: loadCredentials().wallets, active, isFloFiProvider: item => isFloFiWalletChoice({ ecosystem: item.ecosystem, key: item.providerKey }) });
+    const bitcoin = heldNow.current.scope === latest.current.scope ? heldNow.current.bitcoin : null;
+    return accountWalletContext(state?.availability.accounts ? state.account : null, { saved: loadCredentials().wallets, active,
+      isFloFiProvider: item => isFloFiWalletChoice({ ecosystem: item.ecosystem, key: item.providerKey }) },
+      [...reservedWallets(latest.current.privy?.automation),
+        ...bitcoin ? [{ namespace: 'bip122' as const, address: bitcoin, origin: 'PROOF' as const, verified: true, readable: true }] : []]);
+  };
+  const listed = (state: AccountState | null): readonly WalletInventoryEntry[] => inventory(state).entries;
+  const personal = (state: AccountState | null, withBitcoin: boolean) => {
+    const { entries, wallets } = inventory(state);
+    const bitcoin = withBitcoin ? wallets.find(item => item.namespace === 'bip122' && item.verified)?.canonical : null;
+    return ownWallets(entries, shown(), bitcoin ?? null);
   };
   const accountHeld = () => heldNow.current.scope === latest.current.scope ? heldNow.current.account : null;
   const shown = () => { const owner = latest.current.shell.plans.owner; return owner ? owner.namespace === 'solana' ? 'solana' as const : 'evm' as const : null; };
   /** The Bitcoin address this account proved (UniSat's, else its own), read only when it is asked about. */
-  async function readBitcoin(mine: string): Promise<string | null> {
+  async function readBitcoin(mine: string): Promise<string | null | undefined> {
     const active = latest.current.privy, session = active?.ready && active.authenticated ? await active.getAccessToken().catch(() => null) : null, list = await bitcoinWalletList(session, mine);
-    return list.ok ? bitcoinToRead(list.value).address : null;
+    if (!list.ok || active?.authenticated && !session && !list.value.external) return undefined;
+    return bitcoinToRead(list.value).address;
   }
   /** `mine`: the account it is read for. Another one's is never answered, and what the page held of its own goes once the session is not its own any more. */
   async function readAccount(withBitcoin: boolean, mine: string): Promise<AccountState | AccountUnread> {
     const prior = heldNow.current.scope === mine ? heldNow.current.bitcoin : null;
     const [account, proved] = await Promise.all([accountState(mine).catch(() => null),
-      withBitcoin ? Promise.race([readBitcoin(mine).catch(() => null), new Promise<null>(resolve => setTimeout(() => resolve(null), BITCOIN_WAIT_MS))]) : prior]);
+      withBitcoin ? Promise.race([readBitcoin(mine).catch(() => undefined), new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), BITCOIN_WAIT_MS))]) : prior]);
     const read = !account || account.accountUnavailable ? 'ACCOUNT_UNCHECKED' : account.accountChanged ? 'ACCOUNT_SESSION_CHANGED' : !account.account ? 'ACCOUNT_SESSION_REQUIRED' : account, own = typeof read !== 'string';
-    if (latest.current.scope === mine) hold({ scope: mine, account: own ? read : null, bitcoin: own || read === 'ACCOUNT_UNCHECKED' ? proved : null });
+    if (latest.current.scope === mine) hold({ scope: mine, account: own ? read : null, bitcoin: own ? proved ?? null : null, bitcoinUnread: proved === undefined });
     return read;
   }
   const remembered = (): Last => last.current.of === latest.current.here ? last.current.value : {};
@@ -176,7 +188,7 @@ export function useCopilotAccount({ scope: verified, conversation = '', shell }:
         await until(() => !latest.current.evm.restoring && !latest.current.solana.restoring);
         const read = mine ? await readAccount(withBitcoin, mine) : null, account = typeof read === 'string' ? null : read, known = account ?? accountHeld();
         if (read === 'ACCOUNT_SESSION_CHANGED') over();
-        return { list: ownWallets(listed(known), shown(), withBitcoin ? heldNow.current.bitcoin : null), managed: Boolean(known?.availability.accounts && known.availability.managedWallets), unread: mine !== null && !account };
+        return { list: personal(known, withBitcoin), managed: Boolean(known?.availability.accounts && known.availability.managedWallets), unread: mine !== null && (!account || withBitcoin && heldNow.current.bitcoinUnread === true) };
       },
       plans: async () => { await until(() => !latest.current.shell.plans.loading); return latest.current.shell.plans; } });
     const act = async (id: string, write: AccountWrite, said: Language, mine: string | null, of: string): Promise<AccountOutcome> => {
@@ -223,5 +235,5 @@ export function useCopilotAccount({ scope: verified, conversation = '', shell }:
   if (proven) contacts.current = recipients; else if (!recipients.recipients.length) contacts.current = null;
   const own = proven || !recipients.recipients.length ? recipients : contacts.current?.scope === scope ? contacts.current : NO_CONTACTS;
   // The wallets are put together only when a card draws them: the shell renders far more often than that.
-  return { ...actions, view: { recipients: own, get wallets() { return ownWallets(listed(mine?.account ?? null), shown(), mine?.bitcoin ?? null); }, plans: shell.plans, several: Boolean(evm.account && solana.session), notifications: shell.notifications } };
+  return { ...actions, view: { recipients: own, get wallets() { return personal(mine?.account ?? null, true); }, plans: shell.plans, several: Boolean(evm.account && solana.session), notifications: shell.notifications } };
 }

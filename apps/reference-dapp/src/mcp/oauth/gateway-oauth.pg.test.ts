@@ -89,6 +89,16 @@ describe('BUILD-MCP-002 /api/mcp as an OAuth protected resource', () => {
       .toEqual({ ok: false, code: 'MCP_SIMULATION_RATE_LIMITED' });
   });
 
+  it('does not turn a failed consented wallet lookup into a missing simulation subject', async () => {
+    const tokens = await connect('flofi.strategy flofi.approval flofi.runs'), base = state();
+    const client = session({ env: env({ FLOFI_MCP_PORTFOLIO_LINKS_FROM: '2026-11-24T05:00:00Z' }), token: tokens.access_token,
+      state: { ...base, links: { ...base.links, active: async () => { throw new Error('unavailable'); } } } });
+    const strategy = { action: 'swap', network: 'solana', inputAsset: 'USDC', outputAsset: 'SOL', amount: '5' };
+    const composed = (await client.callTool('compose_strategy', { strategy })).output as { workflowHash: string };
+    expect((await client.callTool('simulate_strategy', { strategy, workflowHash: composed.workflowHash })).output)
+      .toMatchObject({ ok: false, code: 'MCP_OAUTH_STORE_UNAVAILABLE' });
+  });
+
   it('fails closed when the OAuth store is unavailable or OAuth is misconfigured; never falls back to another credential', async () => {
     const tokens = await connect();
     const remote = await session({ env: env({ API_BASE_URL: 'https://api.flofi.test' }), token: tokens.access_token }).post(LIST);

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
+import { resolveWallet, walletContext } from '../domain/wallet-context';
+import { UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
 import { attachTransferMessage, confirmTransferMessage } from '../app/transfer-message-action';
 import { transferMessageFor } from './transfer-message-draft';
 import { transferMessageKey } from '../domain/transfer-message';
@@ -8,7 +10,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { useWorkflow } from './workflow-store';
 import { useJupiter } from './jupiter-store';
-import { signWithSolanaWallet, type SolanaWalletChain } from '../wallet/solana-wallet';
+import { solanaSessionCanSign, signWithSolanaWallet, type SolanaWalletChain } from '../wallet/solana-wallet';
 import { solanaTransferBegin, solanaTransferInvalidate, solanaTransferObserve, solanaTransferReview, solanaTransferSimulate, solanaTransferStatus,
   solanaTransferSubmit, solanaTransferWalletFailure, type SolanaTransferCluster } from '../app/solana-transfer-action';
 import { solanaTransferDetails } from '../domain/solana-transfer-authoring';
@@ -125,6 +127,18 @@ export function SolanaTransferProvider({ children }: { children: ReactNode }) {
     if (!current || current.chain !== walletChainOf(networkOfCluster(own))) throw new Error(`${X}_WRONG_CLUSTER`);
     // A different connected account is never substituted for the reviewed owner: its own fresh simulation and Review are required.
     if (current.account.address !== record.review.owner) throw new Error(`${X}_WRONG_OWNER`);
+    const { review } = record;
+    function assertSigner() {
+      if (!current || latestSession.current !== current) throw new Error(`${X}_WALLET_CHANGED`);
+      if (own !== 'mainnet') return;
+      const { account, wallet } = current;
+      const canSign = current.chain === 'solana:mainnet' && solanaSessionCanSign(current);
+      const context = walletContext([{ namespace: 'solana', address: account.address, provider: wallet.name,
+        origin: 'CONNECTED', session: { chain: UNIVERSAL_NETWORKS.solana.chain, canSign } }]);
+      const signer = resolveWallet(context, { chain: review.chain, use: 'SIGN', enabled: enabled[own], bound: review.owner });
+      if (signer.kind !== 'RESOLVED') throw new Error(`${X}_WALLET_CHANGED`);
+    }
+    assertSigner();
     const snapshot = latest.current;
     // V2-UX-TRANSFERS-002: the step's private message is kept with this run before anything is prepared or signed; a refusal stops the transfer
     // here with nothing sent. A transfer without a message never reaches this.
@@ -145,7 +159,7 @@ export function SolanaTransferProvider({ children }: { children: ReactNode }) {
       // BUILD-FLOFI-AUTH-WALLETS-001: FloFi Wallet signs only for the reviewed run it is told about (no effect on any other wallet).
       bindFloFiSigning(current.wallet, signingContextOf(record.id, 'solana-transfer'));
       signed = await signWithSolanaWallet(current, begin.value.unsignedTransaction, X, () => {
-        if (latestSession.current !== current) throw new Error(`${X}_WALLET_CHANGED`);
+        assertSigner();
         if (JSON.stringify(latest.current) !== JSON.stringify(snapshot)) throw new Error(`${X}_SEMANTIC_REVISION_CHANGED`);
       });
     } catch (cause) {

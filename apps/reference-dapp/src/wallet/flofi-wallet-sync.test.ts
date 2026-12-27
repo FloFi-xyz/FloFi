@@ -60,9 +60,11 @@ describe('FloFi Wallet entries', () => {
     info.unread = true; info.value = null;
     try { await sync.syncFloFiWallets({ force: true }); } finally { info.unread = false; }
     expect(solana.isSolanaSessionActive(session)).toBe(true);
+    expect(solana.solanaSessionCanSign(session)).toBe(true);
     expect(changed).not.toHaveBeenCalled();
     await sync.syncFloFiWallets({ force: true });
     expect(solana.isSolanaSessionActive(session)).toBe(false);
+    expect(solana.solanaSessionCanSign(session)).toBe(false);
     expect(changed).toHaveBeenCalledWith(null);
   });
   it('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P09): one of several Solana wallets is remembered and saved by the name it is listed with', async () => {

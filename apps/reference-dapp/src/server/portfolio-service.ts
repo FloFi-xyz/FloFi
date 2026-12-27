@@ -17,6 +17,7 @@
  *    for other tokens, no slot of the balances and no market request. Values come from the verified feeds and the protocols' own oracles, which is every deposit and debt and
  *    every pool of listed coins; a token only a market prices has no value there, with the reason, unless another surface asked for its price a moment ago.
  */
+import { walletKey } from '../domain/wallet-context.ts';
 import { AAVE_V3_MARKETS } from '@defi-workflow-engine/action-registry';
 import { solanaLendingApyBps } from '@defi-workflow-engine/reference-compiler';
 import { BITCOIN_MAINNET, isSolanaPublicKey, parseBitcoinAddress } from '@defi-workflow-engine/workflow-contracts';
@@ -102,7 +103,7 @@ function snapshotWallets(input: readonly SnapshotWallet[]): readonly SnapshotWal
     else if (wallet?.namespace === 'solana') { if (!isSolanaPublicKey(wallet.address)) throw new Error('PORTFOLIO_SOLANA_ADDRESS_INVALID'); address = wallet.address; }
     else if (wallet?.namespace === 'bip122') { address = parseBitcoinAddress(wallet.address)?.address ?? null; if (!address) throw new Error('PORTFOLIO_BITCOIN_ADDRESS_INVALID'); }
     if (address === null) throw new Error('PORTFOLIO_INPUT_INVALID');
-    const key = `${wallet.namespace}:${address}`, prior = wallets.get(key);
+    const key = walletKey({ namespace: wallet.namespace, address }), prior = wallets.get(key);
     wallets.set(key, { namespace: wallet.namespace, address, verified: wallet.verified === true || prior?.verified === true,
       origin: wallet.origin === 'CONNECTED' || prior?.origin === 'CONNECTED' ? 'CONNECTED' : 'ACCOUNT' });
   }
