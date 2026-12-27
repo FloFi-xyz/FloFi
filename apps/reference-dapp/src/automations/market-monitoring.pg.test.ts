@@ -4,6 +4,7 @@
  * occurrences, notifications and owner isolation), observed through a scripted token source standing in for CoinGecko (evidence MOCKED). The engine
  * runtime stub has no execution path: an occurrence is a proposal its owner would still quote, simulate, review and sign.
  */
+import { readFile } from 'node:fs/promises';
 import { createLogger, createPostgresWorkQueue, type Database } from '@defi-workflow-engine/cloud-runtime';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
@@ -15,14 +16,16 @@ import { evaluateRule } from './evaluator.ts';
 import { newAutomationId } from './runtime.ts';
 import type { Owner } from './store.ts';
 import type { MarketToken } from './trigger.ts';
+import { draftOfReuse, editableRule, editWaits, initialDraft, inputOfRule, reusableRule, reusedInput } from '../domain/automation-form.ts';
 
 // The official Base token list as this deployment would read it: available, or temporarily unreadable (never the network).
-const official = vi.hoisted(() => ({ available: true }));
+const official = vi.hoisted(() => ({ available: true, reads: 0, without: '' }));
 vi.mock('../server/catalog-networks.ts', async original => {
   const actual = await original<typeof import('../server/catalog-networks.ts')>();
   return { ...actual, CATALOG_NETWORKS: { ...actual.CATALOG_NETWORKS, base: { ...actual.CATALOG_NETWORKS.base, mode: () => 'live' as const, catalogFor: () => async () => {
+    official.reads++;
     if (!official.available) throw new Error('BASE_TOKEN_LIST_UNAVAILABLE');
-    return baseCatalog();
+    const list = baseCatalog(); return official.without ? { ...list, assets: list.assets.filter(asset => asset.address?.toLowerCase() !== official.without) } : list;
   } } } };
 });
 
@@ -294,5 +297,73 @@ describe('a recurring buy of any token with a supported swap, through the same l
     expect(await h.service().create(SOLANA_OWNER, tokenAlert({ condition: base }))).toMatchObject({ action: null, condition: { token: CBBTC } });
     expect(await h.service().create(OWNER_A, { version: 1, kind: 'DAILY_WATCH', name: 'Watch', schedule: { frequency: 'DAILY', weekday: null, time: '09:00', timezone: 'UTC' },
       watch: { assets: [], tokens: [BONK, CBBTC] }, expiresAt: null })).toMatchObject({ watch: { tokens: [BONK, CBBTC] } });
+  });
+  describe('KAN-144: its Edit, once the versioned edits are there', () => {
+    beforeAll(async () => { await t.db.query(await readFile(new URL('../../../../packages/cloud-runtime/optional-migrations/0048_automation_edits.sql', import.meta.url), 'utf8')); });
+    it('Edit stays on a cold instance; it keeps the schedule, the history and the open occurrence, and never repeats a date', async () => {
+      const h = automationHarness(t.db, { mainnetNetworks: ['base'] });
+      const rule = await h.service().create(OWNER_A, dca(CBBTC));
+      const route = { kind: 'ROUTE', asset: 'TOKEN', token: CBBTC, side: 'BUY', network: 'base', amount: '10' };
+      h.set('2026-10-09T09:00:30Z'); await dispatch(h);
+      resetNetworkCatalogs();
+      const shown = (await h.service().overview(OWNER_A)).rules[0]!;
+      expect(shown.editRoute).toMatchObject(route); expect(editableRule(shown)).toBe(true);
+      resetNetworkCatalogs(); expect((await h.service().history(OWNER_A, rule.ruleId)).rule.editRoute).toMatchObject(route);
+      resetNetworkCatalogs(); const paused = await h.service().setState(OWNER_A, rule.ruleId, shown.version, 'PAUSE');
+      expect(editableRule(paused)).toBe(true);
+      const active = await h.service().setState(OWNER_A, rule.ruleId, paused.version, 'RESUME');
+      // What the form submits when nothing but the name was changed: the same operation on the same dates.
+      const before = await occurrences(rule.ruleId), renamed = await h.service().edit(OWNER_A, rule.ruleId, active.version, { ...inputOfRule(active)!, name: 'Weekly cbBTC' }, true);
+      expect(renamed).toMatchObject({ ruleId: rule.ruleId, name: 'Weekly cbBTC', executionMode: 'CONFIRM_EACH_TIME', schedule: shown.schedule, action: { outputAsset: 'cbBTC', token: CBBTC } });
+      await dispatch(h);
+      expect(before).toHaveLength(1); expect(await occurrences(rule.ruleId)).toEqual(before);
+      // A larger amount is a new proposal to confirm on the next date; the date already proposed is not proposed again.
+      const input = inputOfRule(renamed)!, larger = await h.service().edit(OWNER_A, rule.ruleId, renamed.version, { ...input, action: { ...(input as { action: object }).action, amount: '20' }, limits: { ...NO_LIMITS, maxAmountPerExecution: '20' } }, true);
+      expect(larger).toMatchObject({ executionMode: 'CONFIRM_EACH_TIME', authorizationId: null, action: { amount: '20' } });
+      await dispatch(h); h.set('2026-10-10T09:00:30Z'); await dispatch(h); await dispatch(h);
+      expect((await occurrences(rule.ruleId)).map(o => o.trigger_key)).toEqual(['slot:2026-10-09T09:00', 'slot:2026-10-10T09:00']);
+      expect((await t.db.query('SELECT count(*)::int AS n FROM mcp_handoffs')).rows[0]!.n).toBe(0);
+    });
+    it('a token list that cannot be read leaves the rule readable and says why it cannot be edited now', async () => {
+      const h = automationHarness(t.db, { mainnetNetworks: ['base'] });
+      await h.service().create(OWNER_A, dca(CBBTC));
+      resetNetworkCatalogs(); official.available = false;
+      const [rule] = (await h.service().overview(OWNER_A)).rules;
+      expect(rule).toMatchObject({ name: 'Buy cbBTC', editWaits: true }); expect(rule!.editRoute).toBeUndefined();
+      expect([editableRule(rule!), editWaits(rule!)]).toEqual([false, true]);
+      official.available = true;
+      const [again] = (await h.service().overview(OWNER_A)).rules; expect([editableRule(again!), editWaits(again!)]).toEqual([true, false]);
+    });
+    it('the same buy saved as an operation, which names no token of its own, is edited as that operation', async () => {
+      const h = automationHarness(t.db, { mainnetNetworks: ['base'] }), strategy = { version: 1, action: 'swap', network: 'base', inputAsset: 'USDC', outputAsset: 'cbBTC', amount: '10', slippageBps: 50 };
+      const rule = await h.service().create(OWNER_A, { ...dca(CBBTC), action: { kind: 'PLAN', strategy }, limits: { ...NO_LIMITS, maxAmountPerExecution: '10', maxSlippageBps: 60 } });
+      h.set('2026-10-09T09:00:30Z'); await dispatch(h); resetNetworkCatalogs();
+      const shown = (await h.service().overview(OWNER_A)).rules[0]!, before = await occurrences(rule.ruleId);
+      expect(editableRule(shown)).toBe(true); expect(shown.editPlan).toEqual({ kind: 'PLAN', strategy });
+      resetNetworkCatalogs();
+      const renamed = await h.service().edit(OWNER_A, rule.ruleId, shown.version, { ...inputOfRule(shown)!, name: 'Weekly cbBTC' }, true);
+      // Its own limit on slippage is not a field of a whole operation: it stays.
+      expect(renamed).toMatchObject({ name: 'Weekly cbBTC', limits: shown.limits }); expect(renamed.limits.maxSlippageBps).toBe(60);
+      await dispatch(h); expect(await occurrences(rule.ruleId)).toEqual(before);
+      // Used again after it ended, it starts the same operation with that limit still on it.
+      const again = { ...renamed, state: 'ARCHIVED' as const }; expect(reusableRule(again)).toBe(true);
+      expect(reusedInput({ ...initialDraft(), ...draftOfReuse(again, Date.now()) }, again)).toMatchObject({ action: { kind: 'PLAN', strategy }, limits: { maxAmountPerExecution: '10', maxSlippageBps: 60 } });
+      // Its schedule alone, from another cold instance: the same operation on the new time.
+      resetNetworkCatalogs();
+      const moved = await h.service().editSchedule(OWNER_A, rule.ruleId, renamed.version, { schedule: { frequency: 'DAILY', weekday: null, time: '11:00' } as never }, null);
+      expect(moved).toMatchObject({ ruleId: rule.ruleId, schedule: { time: '11:00' }, action: { outputAsset: 'cbBTC', amount: '10' }, limits: shown.limits });
+    });
+    it('says nothing about trying again when the list was read and no longer has the token', async () => {
+      const h = automationHarness(t.db, { mainnetNetworks: ['base'] }); await h.service().create(OWNER_A, dca(CBBTC)); resetNetworkCatalogs(); official.without = CBBTC.mint;
+      const [rule] = (await h.service().overview(OWNER_A)).rules; official.without = '';
+      expect(rule!.editRoute).toBeUndefined(); expect(rule!.editWaits).toBeUndefined();
+    });
+    it('asks for the list of a network once, however many rules name it', async () => {
+      const h = automationHarness(t.db, { mainnetNetworks: ['base'] });
+      for (const amount of ['1', '2', '3']) await h.service().create(OWNER_A, dca(CBBTC, { amount }));
+      resetNetworkCatalogs(); official.reads = 0;
+      expect((await h.service().overview(OWNER_A)).rules.map(editableRule)).toEqual([true, true, true]); expect(official.reads).toBe(1);
+      await h.service().overview(OWNER_A); expect(official.reads).toBe(1);
+    });
   });
 });

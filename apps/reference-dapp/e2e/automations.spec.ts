@@ -116,6 +116,10 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     const plan = page.locator('[data-canvas="closed"]').getByRole('region', { name: /PLAN · 1 step/i });
     await expect(plan).toBeVisible();
     await expect(page.getByText('Automation provenance')).toHaveCount(0);
+    // KAN-146: one line says which automation, operation and date this is, here, after a reload and beside the Canvas.
+    const inChat = page.locator('[data-automation-reference="chat"]'), onCanvas = page.locator('[data-automation-reference="canvas"]');
+    const named = async (line: typeof inChat) => { await expect(line).toBeVisible(); await expect(line).toContainText('Weekly ETH'); await expect(line).toContainText('50 USDC → WETH'); await expect(line.locator('time')).toHaveText(/^\d{2} [A-Z][a-z]{2} 09:00$/); };
+    await named(inChat);
     await expect(page.locator('[data-appv2][data-area="editor"]')).toBeVisible();
     await expect(page.locator('.editor-stepper')).toBeHidden();
     await expect(page.locator('.product-areas')).toHaveCount(0);
@@ -140,6 +144,7 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     };
     await page.reload();
     await expect(plan).toBeVisible();
+    await named(inChat);
     expect(hashArtifactBytes('semantic-workflow', new TextEncoder().encode(await readWorkflowIr(page)))).toBe(workflowHash);
     await unchanged();
     await page.goto(new URL(`/approve#${applied.handoff_id}`, page.url()).href);
@@ -154,6 +159,21 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     await expect(authorize).toBeEnabled();
     await expect(authorize).toHaveAttribute('data-lifecycle-action', 'approve');
     await expect(page.locator('[data-lifecycle-action="approve"]')).toHaveCount(1);
+
+    // KAN-146: beside the Canvas the same line also says where the occurrence stands; on a phone the Canvas shows it, and the way back to the conversation keeps it.
+    const viewport = page.viewportSize()!;
+    await page.locator('[data-open-canvas]').click();
+    await named(inChat); await expect(inChat).toContainText(/Waiting for your review|Ready to authorize/); await expect(onCanvas).toBeHidden();
+    if (process.env.FLOFI_SHOTS) await page.screenshot({ path: `${process.env.FLOFI_SHOTS}/canvas-desktop.png` });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await named(onCanvas); await expect(onCanvas).toContainText(/Waiting for your review|Ready to authorize/);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    if (process.env.FLOFI_SHOTS) await page.screenshot({ path: `${process.env.FLOFI_SHOTS}/canvas-phone.png` });
+    await page.locator('[data-canvas-close]').click();
+    await named(inChat); await expect(plan).toBeVisible();
+    if (process.env.FLOFI_SHOTS) await page.screenshot({ path: `${process.env.FLOFI_SHOTS}/chat-phone.png` });
+    await page.setViewportSize(viewport);
+    await expect(authorize).toBeEnabled();
 
     // 8. No automatic signature: on /approve, through Simulate and the offered Review nothing was signed or sent (the session was already proven).
     const requests = await walletRequests(page);

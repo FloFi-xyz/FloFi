@@ -19,6 +19,8 @@ import { projectExecutionLifecycle, type ExecutionLifecycleSource } from '../../
 import { projectExecutionReceipt, projectLiveExecutionResult } from '../../domain/execution-receipt';
 import type { Workflow } from '../../domain/initial-workflow';
 import { projectDashboardRun } from '../../lib/dashboard/run-mapping';
+import { projectSimulation, simulationError, type SimulationSource } from '../../domain/simulation-presentation';
+import { reportUniversalFailure } from './failure.ts';
 import { createRelayProvider, type UniversalProviderAdapter } from './relay-provider.ts';
 import { createUniversalRouterService, universalExplorerTx, universalNeedsObservation, validateUniversalLog, type UniversalRecord } from './service.ts';
 import { createBitcoinReader } from './bitcoin-chain.ts';
@@ -250,6 +252,66 @@ describe('BTC-NATIVE-001 Review: native BTC to an explicit Bitcoin address', () 
     // The re-check runs before any transaction exists for the wallet to sign.
     await expect(c.service.begin(run.id, c.wallet.publicKey, w)).rejects.toThrow('RELAY_AMOUNT_TOO_LOW');
     expect(await c.service.load(run.id)).toMatchObject({ phase: 'PREPARED', authorization: null, requote: true, source: null, attempts: [] });
+  });
+});
+
+describe('KAN-143: 1 USDC on Solana to native BTC, when Relay does not answer the re-check just before the wallet', () => {
+  /** The same run, stored once; its Relay answers through `fails` until that list is empty. */
+  async function authorized() {
+    const c = await setup(), fails: string[] = [], quotes = { asked: 0 };
+    const service = c.restart(createRelayProvider({ http: { ...c.relayMock.http, post: async (...args) => {
+      quotes.asked++; const code = fails.shift(); if (code) throw new Error(code);
+      return c.relayMock.http.post(...args);
+    } } }));
+    const w = workflow({ sourceChain: UNIVERSAL_NETWORKS.solana.chain, inputAsset: { kind: 'TOKEN', address: USDC_SOLANA, decimals: 6 }, amount: '1000000' });
+    const run = await service.simulate(w, c.wallet.publicKey), record = await service.review(run.id, run.review.commitment, w);
+    quotes.asked = 0;
+    return { c, service, w, record, fails, quotes, begin: () => service.begin(run.id, c.wallet.publicKey, w) };
+  }
+  const shown = (record: UniversalRecord, error: string | null, now = T0) => projectSimulation(record.workflow as unknown as Workflow, createBaseSepoliaReviewContext(),
+    { kind: 'universal', state: { record: { ...record, provenance: 'PUBLIC_MAINNET' }, busy: false, error } } as unknown as SimulationSource, now);
+
+  it.each(['UNIVERSAL_PROVIDER_RATE_LIMITED', 'RELAY_HTTP_503', 'UNIVERSAL_PROVIDER_UNAVAILABLE'])('asks once more after %s and prepares the same reviewed transaction', async code => {
+    const t = await authorized(); t.fails.push(code);
+    const begun = await t.begin();
+    expect(begun).toMatchObject({ ecosystem: 'SOLANA', attempt: { step: 'DEPOSIT', state: 'PREPARED', reviewCommitment: t.record.review.commitment } });
+    expect(t.quotes.asked).toBe(2); expect(begun.record.attempts).toHaveLength(1);
+  });
+  it('still stops when it stays unanswered: nothing is prepared, the authorization stands and the log can name the cause', async () => {
+    const t = await authorized(); t.fails.push('UNIVERSAL_PROVIDER_RATE_LIMITED', 'RELAY_HTTP_503');
+    const refusal = await t.begin().then(() => null, (cause: unknown) => cause as Error);
+    expect(refusal).toMatchObject({ message: 'UNIVERSAL_ROUTE_REVALIDATION_UNAVAILABLE', cause: { message: 'RELAY_HTTP_503' } }); expect(t.quotes.asked).toBe(2);
+    const logged: Record<string, string>[] = []; reportUniversalFailure(refusal, 'begin', fields => { logged.push(fields); });
+    expect(logged).toMatchObject([{ code: 'UNIVERSAL_ROUTE_REVALIDATION_UNAVAILABLE', causeCode: 'RELAY_HTTP_503', provider: 'relay' }]);
+    const saved = await t.service.load(t.record.id);
+    expect(saved).toMatchObject({ phase: 'AUTHORIZED', attempts: [], error: null });
+    // The same authorization goes on once the provider answers, with one request to the wallet.
+    expect((await t.begin()).record.attempts).toHaveLength(1);
+  });
+  it.each(['UNIVERSAL_PROVIDER_TIMEOUT', 'RELAY_HTTP_401'])('does not ask again after %s', async code => {
+    const t = await authorized(); t.fails.push(code);
+    await expect(t.begin()).rejects.toThrow('UNIVERSAL_ROUTE_REVALIDATION_UNAVAILABLE'); expect(t.quotes.asked).toBe(1);
+  });
+  it('keeps the accepted quote on screen, with its BTC, minimum, fees and validity, and says why nothing was sent', async () => {
+    const { record } = await authorized(), before = shown(record, null), after = shown(record, 'UNIVERSAL_ROUTE_REVALIDATION_UNAVAILABLE');
+    expect(before.steps[0]!.result).toMatch(/^0\.0000\d+ BTC$/);
+    expect(after).toMatchObject({ status: 'attention', expiresAt: before.expiresAt, fees: before.fees, steps: [{ result: before.steps[0]!.result, minimum: before.steps[0]!.minimum, resultLabel: 'Estimated BTC', provider: 'Relay' }] });
+    expect(after.expiresAt).toBeGreaterThan(T0); expect(after.fees.length).toBeGreaterThan(0);
+    expect(after.warnings).toContainEqual({ severity: 'attention', message: simulationError('UNIVERSAL_ROUTE_REVALIDATION_UNAVAILABLE', 'universal') });
+  });
+  it('never revives a quote that expired, was not accepted, belongs to another workflow or already has a request', async () => {
+    const { record } = await authorized(), code = 'UNIVERSAL_ROUTE_REVALIDATION_UNAVAILABLE';
+    expect(shown(record, code, Date.parse(record.review.expiresAt))).toMatchObject({ status: 'blocked', steps: [{ result: null }] });
+    expect(shown({ ...record, authorization: null, phase: 'PREPARED' }, code).status).toBe('blocked');
+    const attempts = (...list: object[]) => shown({ ...record, attempts: list as unknown as UniversalRecord['attempts'] }, code);
+    const commitment = record.review.commitment, sent = { step: 'DEPOSIT', state: 'SUBMITTED', transactionHash: 'sig', reviewCommitment: commitment };
+    for (const open of [{}, sent, { ...sent, state: 'UNKNOWN', transactionHash: null }, { ...sent, state: 'CONFIRMED', reconciled: true }, { step: 'APPROVAL', state: 'CONFIRMED', reconciled: false }, { ...sent, state: 'CANCELLED', transactionHash: null }])
+      expect(attempts(open).status, JSON.stringify(open)).toBe('blocked');
+    // What leaves nothing open does not take the quote away: a request declined under an earlier Review, and a confirmed approval.
+    expect(attempts({ step: 'DEPOSIT', state: 'CANCELLED', transactionHash: null, reviewCommitment: 'earlier' }, { step: 'APPROVAL', state: 'CONFIRMED', transactionHash: '0x1', reconciled: true }).steps[0]!.result).toMatch(/BTC$/);
+    expect(projectSimulation({ ...record.workflow, revision: 9 } as unknown as Workflow, createBaseSepoliaReviewContext(),
+      { kind: 'universal', state: { record: { ...record, provenance: 'PUBLIC_MAINNET' }, busy: false, error: code } } as unknown as SimulationSource, T0).status).toBe('blocked');
+    expect(shown(record, 'RELAY_NO_ROUTE')).toMatchObject({ status: 'blocked', steps: [{ result: null }] });
   });
 });
 

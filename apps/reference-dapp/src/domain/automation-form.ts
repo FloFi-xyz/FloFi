@@ -109,18 +109,25 @@ export function draftOfRule(rule: RuleView): Partial<AutomationForm> {
 /** Whether the form can change this rule. An expression this page cannot read whole is never opened in it: what the form does not hold it would drop. */
 export const editableRule = (rule: RuleView): boolean => rule.guardian === undefined && rule.telegramEnabled !== undefined && !rule.attention && ruleCondition(rule).kind !== 'NEWER'
   && Boolean(!rule.action || rule.editRoute || rule.editSupply || rule.editPlan) && rule.executionMode === 'CONFIRM_EACH_TIME' && (rule.state === 'ACTIVE' || rule.state === 'PAUSED');
+/** KAN-144: a rule the form could change if FloFi had been able to read its token list: the page says so in the place of Edit. */
+export const editWaits = (rule: RuleView): boolean => rule.editWaits === true && !rule.attention && rule.executionMode === 'CONFIRM_EACH_TIME' && (rule.state === 'ACTIVE' || rule.state === 'PAUSED');
 /** Whether an ended rule can be the start of a new one in the form: the form has to hold all of it. */
 export const reusableRule = (rule: RuleView): boolean => rule.guardian === undefined && (rule.state === 'ARCHIVED' || rule.state === 'EXPIRED') && rule.executionMode === 'CONFIRM_EACH_TIME' && ruleCondition(rule).kind !== 'NEWER'
   && Boolean(!rule.action || rule.editRoute || rule.editSupply || rule.editPlan);
 /** An ended rule as the form's first draft: everything it did, and its last day only while that is still ahead. */
 export const draftOfReuse = (rule: RuleView, now: number): Partial<AutomationForm> => ({ ...draftOfRule(rule), ...rule.expiresAt && Date.parse(rule.expiresAt) > now ? {} : { expires: '' } });
+/** KAN-144: a whole operation has no field for the slippage limit, so the one the rule was saved with stays: it is never dropped by a form that did not ask. */
+const withSlippageOf = (input: AutomationInput, d: AutomationForm, rule: RuleView): AutomationInput => 'limits' in input && d.source === 'PLAN' && rule.limits.maxSlippageBps !== null
+  ? { ...input, limits: { ...input.limits, maxSlippageBps: rule.limits.maxSlippageBps } } : input;
+/** What a new automation started from an ended one submits. */
+export const reusedInput = (d: AutomationForm, rule: RuleView): AutomationInput => withSlippageOf(inputOf(d), d, rule);
 /** What an edit of `rule` submits: its expiry, the plan it came from and a limit nobody set stay as they are saved. */
 export function editedInput(d: AutomationForm, rule: RuleView): AutomationInput {
   let input: AutomationInput = { ...inputOf(d), expiresAt: rule.expiresAt };
   if (rule.source && 'action' in input) input = { ...input, action: { kind: 'SAVED_WORKFLOW', workflowId: rule.source.workflowId } };
   if ('limits' in input && !d.maxPerExecution && rule.limits.maxAmountPerExecution === null)
     input = { ...input, limits: { ...input.limits, maxAmountPerExecution: null } };
-  return input;
+  return withSlippageOf(input, d, rule);
 }
 /** A saved rule as the input that would save it again unchanged, or null when FloFi cannot write one (a Guardian, a condition of a newer FloFi, a delegated or an older binding). */
 export function inputOfRule(rule: RuleView): AutomationInput | null {

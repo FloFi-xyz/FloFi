@@ -170,6 +170,50 @@ describe('public swap durable recovery and explicit fresh Review', () => {
     store.review(); await settle();
     expect(publicReview).toHaveBeenCalledExactlyOnceWith(run.quote.executionId, 'fresh-manifest'); expect(publicBegin).not.toHaveBeenCalled();
   });
+  it('KAN-145: an earlier swap stopped after its approval is never refreshed for another swap that has the same local id', async () => {
+    // Every workflow FloFi composes for a link or an automation is `workflow-local`, revision 1: the id says nothing about which swap it is.
+    const composed = composeStrategy({ action: 'swap', network: 'base-sepolia', inputAsset: 'USDC', outputAsset: 'WETH', amount: '7' }), earlier = composeStrategy({ action: 'swap', network: 'base-sepolia', inputAsset: 'USDC', outputAsset: 'WETH', amount: '50' });
+    if (!composed.ok || !earlier.ok) throw Error('STRATEGY_FIXTURE_INVALID'); expect(composed.workflow.workflowId).toBe(earlier.workflow.workflowId);
+    run = { ...run, workflow: earlier.workflow as PublicRun['workflow'] }; vi.mocked(publicStatus).mockResolvedValue({ ok: true, value: run }); f.workflow = composed.workflow as Workflow;
+    const fresh = { ...run, attempts: [], workflow: composed.workflow as PublicRun['workflow'], quote: { ...run.quote, executionId: 'another-run' } }; vi.mocked(publicPrepare).mockResolvedValue({ ok: true, value: fresh });
+    read(); await settle();
+    // Nothing of the earlier purchase is in flight, so this one shows no restored execution, progress or "changed" state before it is simulated.
+    expect(store).toMatchObject({ run: null, recoveryOnly: false, retired: false, error: null });
+    store.simulate(); await settle();
+    expect(publicRefresh).not.toHaveBeenCalled(); expect(publicPrepare).toHaveBeenCalledTimes(1); expect(store).toMatchObject({ error: null, retired: false, run: { quote: { executionId: 'another-run' } } }); expect(publicBegin).not.toHaveBeenCalled();
+  });
+  it('KAN-145: an earlier swap whose transaction may still settle keeps blocking another purchase, and the approved one comes back with its own workflow', async () => {
+    const other = composeStrategy({ action: 'swap', network: 'base-sepolia', inputAsset: 'USDC', outputAsset: 'WETH', amount: '7' }); if (!other.ok) throw Error(other.code);
+    const own = run.workflow;
+    run = { ...run, attempts: [{ step: 'approval', state: 'CONFIRMED' }, { step: 'swap', state: 'UNKNOWN' }] } as unknown as PublicRun; vi.mocked(publicStatus).mockResolvedValue({ ok: true, value: run });
+    f.workflow = other.workflow as Workflow; read(); await settle();
+    expect(store).toMatchObject({ recoveryOnly: true, retired: true, run: { quote: { executionId: run.quote.executionId } } });
+    store.simulate(); await settle();
+    expect(store.error).toBe('ATTEMPT_ALREADY_ACTIVE'); expect(publicPrepare).not.toHaveBeenCalled(); expect(publicRefresh).not.toHaveBeenCalled();
+    host.unmount(); host = new HookHarness();
+    run = { ...run, attempts: [{ step: 'approval', state: 'CONFIRMED' }] } as unknown as PublicRun; vi.mocked(publicStatus).mockResolvedValue({ ok: true, value: run });
+    read(); await settle(); expect(store.run).toBeNull();
+    f.workflow = own as Workflow; read(); expect(store).toMatchObject({ recoveryOnly: true, run: { quote: { executionId: run.quote.executionId } } });
+    store.simulate(); await settle(); expect(publicRefresh).toHaveBeenCalledExactlyOnceWith(run.quote.executionId);
+  });
+  it('KAN-145: another purchase opened in the same visit does not show the one that stopped after its approval; an edit of that one still does', async () => {
+    const other = composeStrategy({ action: 'swap', network: 'base-sepolia', inputAsset: 'USDC', outputAsset: 'WETH', amount: '7' }), own = composeStrategy({ action: 'swap', network: 'base-sepolia', inputAsset: 'USDC', outputAsset: 'WETH', amount: '50' });
+    if (!other.ok || !own.ok) throw Error('STRATEGY_FIXTURE_INVALID');
+    vi.mocked(publicStatus).mockResolvedValue({ ok: false, code: 'EXECUTION_NOT_FOUND' });
+    f.workflow = own.workflow as Workflow; vi.mocked(publicPrepare).mockResolvedValueOnce({ ok: true, value: { ...run, workflow: own.workflow as PublicRun['workflow'] } });
+    read(); await settle(); store.simulate(); await settle(); expect(store).toMatchObject({ retired: false, run: { workflow: own.workflow } });
+    f.workflow = { ...own.workflow, revision: 2 } as Workflow; read(); expect(store).toMatchObject({ retired: true, run: { workflow: own.workflow } });
+    f.workflow = other.workflow as Workflow; read(); expect(store).toMatchObject({ retired: false, run: null });
+    store.review(); await settle(); store.execute(); await settle(); expect(store.error).toBe('REVIEW_REQUIRED'); expect(publicReview).not.toHaveBeenCalled(); expect(publicBegin).not.toHaveBeenCalled();
+  });
+  it('KAN-145: the same purchase with its fields in another order is read again before a second run, and never prepared once its swap was requested', async () => {
+    const reordered = JSON.parse(JSON.stringify(run.workflow, (_key, value: unknown) => value && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).reverse()) : value)) as Workflow;
+    f.workflow = reordered; read(); await settle(); expect(store.run).toBeNull();
+    vi.mocked(publicStatus).mockResolvedValue({ ok: true, value: { ...run, attempts: [...run.attempts, { step: 'swap', state: 'PENDING' }] } as unknown as PublicRun });
+    store.simulate(); await settle(); await settle();
+    expect(store).toMatchObject({ error: 'ATTEMPT_ALREADY_ACTIVE', recoveryOnly: true, run: { quote: { executionId: run.quote.executionId } } });
+    expect(publicPrepare).not.toHaveBeenCalled(); expect(publicRefresh).not.toHaveBeenCalled();
+  });
   it('does not overwrite an owner edit while the status response is pending', async () => {
     const response = deferred<Awaited<ReturnType<typeof publicStatus>>>(); vi.mocked(publicStatus).mockReturnValue(response.promise);
     read(); f.workflow = reviewFixture().workflow; read(); response.resolve({ ok: true, value: run }); await settle();

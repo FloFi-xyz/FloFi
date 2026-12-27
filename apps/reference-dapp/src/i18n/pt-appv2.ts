@@ -274,4 +274,6 @@ export const portugueseAppV2: Readonly<Record<string, string>> = {
   'Review step {0}': 'Revisar passo {0}',
   'Review batch (step {0})': 'Revisar lote (passo {0})',
   'Deleting your account…': 'Excluindo sua conta…',
+  // KAN-146: the automation an opened proposal came from.
+  'Waiting for your review': 'Aguardando sua revisão',
 };

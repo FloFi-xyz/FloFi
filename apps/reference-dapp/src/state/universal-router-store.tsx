@@ -18,7 +18,7 @@ import { universalBridgeOfWorkflow, type UniversalBridgeDetails } from '../domai
 import { resolvedAddress, useDestinationWallets } from './destination-wallets';
 import { DESTINATION_ISSUE, destinationIssue, destinationRequirement, type DestinationIssue, type DestinationRequirement } from '../domain/destination-wallet';
 import { bridgeReviewChanges, REQUOTE_IN_PLACE, requotableInPlace, type BridgeReviewChange } from '../domain/bridge-review-recovery';
-import { isBitcoinQuotePolicyRefusal } from '../domain/bridge-failure';
+import { isBitcoinQuotePolicyRefusal, isProviderRouteRefusal } from '../domain/bridge-failure';
 import { observeWalletNonce, walletNonceRefusal } from '../domain/wallet-nonce';
 import { useSettlementSync } from './settlement-sync';
 import { HELD_FOLLOW_MS, OBSERVATION_TIMEOUT_MS, observationTransient, observeUntilSettled } from '../domain/observation-schedule';
@@ -482,7 +482,7 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
             throw new Error('UNIVERSAL_REQUOTED_REVIEW_REQUIRED', { cause });
           }
           fallback();
-          if (isBitcoinQuotePolicyRefusal(refreshed.code)) throw new Error(refreshed.code, { cause });
+          if (isProviderRouteRefusal(refreshed.code)) throw new Error(refreshed.code, { cause });
         }
       }
       throw cause;

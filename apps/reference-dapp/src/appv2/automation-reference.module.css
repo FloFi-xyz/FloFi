@@ -1,0 +1,11 @@
+/* BUILD-FLOFI-PRODUCT-FIX-013 (KAN-146): the automation a proposal came from, in one line under the header. */
+.reference { flex: none; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: 0; padding: 8px 20px; border-bottom: 1px solid var(--v2-line);
+  color: var(--v2-muted); font: 400 13px/1.5 var(--v2-font-sans); }
+.reference strong { min-width: 0; overflow-wrap: anywhere; color: var(--v2-ink); font-weight: 600; }
+.what { min-width: 0; overflow-wrap: anywhere; }
+.reference time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.state { margin-left: auto; color: var(--v2-ink); font-weight: 500; white-space: nowrap; }
+/* The Canvas repeats it only where the conversation beside it is not on screen: collapsed, or a narrow column the Canvas fills. */
+.canvas { display: none; }
+[data-canvas="open"][data-chat="collapsed"] .canvas { display: flex; }
+@container (max-width: 640px) { [data-canvas="open"] .canvas { display: flex; padding: 8px 16px; } }

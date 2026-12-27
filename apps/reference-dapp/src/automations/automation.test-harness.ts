@@ -10,7 +10,7 @@ import { assembleApprovalSurface, createPgHandoffStore, fixedWindow, type Engine
 import { typedId } from '../platform/ids.ts';
 import type { WorkflowRunSurface } from '../platform/workflow-run-approvals.ts';
 import { createPgWorkflowRunStore, singleStepRunsSupported } from '../workflow-runs/pg-store.ts';
-import { automationApprovalScheme, automationClaimPolicy } from './approval.ts';
+import { automationApprovalScheme, automationClaimPolicy, automationOrigin } from './approval.ts';
 import { automationKeys, type AutomationConfig } from './config.ts';
 import { automationLogger } from './log.ts';
 import { createPgAutomationStore } from './pg-store.ts';
@@ -95,7 +95,7 @@ export function automationHarness(db: Database, options: { readonly tenantId?: s
     guardians: options.guardians ?? null, reserves: options.reserves ?? null, ...options.prepareGuardian ? { prepareGuardian: options.prepareGuardian } : {}, newId: newAutomationId, telegramAvailable: false, singleStepRuns: () => singleStepRunsSupported(database) });
   const runs: WorkflowRunSurface | null = options.runtime ? { store: createPgWorkflowRunStore(db, tenantId), runtime: engine, delegation: null, delegationFacts: null, now, log: () => undefined, newId: typedId, policyFor: () => config.policy } : null;
   const surface = () => assembleApprovalSurface([{ scheme: automationApprovalScheme(config.keys), profiles: { AUTOMATION_RULE: { policy: config.policy,
-    claimPolicy: automationClaimPolicy(store, now) } } }], handoffs, engine, runs);
+    claimPolicy: automationClaimPolicy(store, now), origin: automationOrigin(store) } } }], handoffs, engine, runs);
   return { tenantId, config, prices, log, lines, rt, store, handoffs, service, surface, now, runs,
     set(at: Date | string) { clock = new Date(at); }, advance(ms: number) { clock = new Date(clock.getTime() + ms); } };
 }

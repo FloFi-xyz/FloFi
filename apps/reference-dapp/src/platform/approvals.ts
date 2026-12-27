@@ -344,7 +344,7 @@ export type ApprovalView = ReturnType<typeof approvalView>;
  * reconciled yet, the owner still chooses the authorization mode, or the run ended).
  */
 export type ClaimedProposal = { readonly view: ApprovalView & { readonly workflowRun?: WorkflowRunClaim }; readonly command: Command | null; readonly workflow: Workflow | null;
-  readonly workflowHash: string; readonly workflowId: string | null };
+  readonly workflowHash: string; readonly workflowId: string | null; /** An automation's own name for it (see `ApprovalOrigin`). */ readonly origin?: import('./approve.ts').ApprovalOrigin };
 
 export type RunProgress = { readonly executionId: string; readonly flow: string; readonly status: string; readonly reconciled: boolean; readonly terminal: boolean;
   readonly refundVerified?: true;

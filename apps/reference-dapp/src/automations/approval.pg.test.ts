@@ -60,6 +60,8 @@ describe('BUILD-AUTOMATION-001 occurrence → shared approval → the owner’s 
     expect(await refusal(claimApproval(surface, secret, [wallet(OWNER_B)], false, h.now()))).toBe('AUTOMATION_OWNER_MISMATCH');
     expect(await refusal(claimApproval(surface, secret, [], false, h.now()))).toBe('EVM_WALLET_PROOF_REQUIRED');
     const claimed = await claimApproval(surface, secret, [wallet(OWNER_A)], false, h.now());
+    // KAN-146: its owner is told which automation and which date it is; the link alone never says it.
+    expect(claimed.origin).toEqual({ name: rule.name, dueAt: '2026-10-12T08:00:00.000Z', timezone: 'Europe/Lisbon' }); expect(JSON.stringify(view)).not.toContain(rule.name);
     // The re-composed proposal is exactly FloFi's own authoring command for "50 USDC → WETH on Base Sepolia": the owner's flow follows.
     expect(claimed.command).toMatchObject({ type: 'ADD_TESTNET_SWAP', direction: 'USDC_TO_WETH', amount: '50', slippage: '50' });
     const canonical = composeStrategy({ action: 'swap', network: 'base-sepolia', inputAsset: 'USDC', outputAsset: 'WETH', amount: '50', slippageBps: 50 });
@@ -86,6 +88,7 @@ describe('BUILD-AUTOMATION-001 occurrence → shared approval → the owner’s 
     await applyApproval(surface, secret, [wallet(OWNER_A)], canonical.workflow, h.now());
     const before = await counts();
     const restored = await resumeApproval(surface, approvalId, [wallet(OWNER_A)]);
+    expect(restored.origin).toMatchObject({ dueAt: '2026-10-12T08:00:00.000Z', timezone: 'Europe/Lisbon' });
     expect(restored).toMatchObject({ workflowHash: canonical.workflowHash, view: { requesterKind: 'AUTOMATION_RULE', status: 'APPLIED', authorized: false, authority: 'NONE' } });
     expect(restored.workflow).toMatchObject({ workflowId: restored.workflowId });
     // Wallet B (even proven), no wallet, or a malformed id: nothing.
