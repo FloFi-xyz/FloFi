@@ -36,6 +36,8 @@
  *   NEXT_PUBLIC_PRIVY_APP_ID, PRIVY_APP_SECRET   the app the accounts already use, now also in the API and the worker
  *
  * BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-002: two parts turned on apart. A mistake in one leaves that part off and everything above as it was (`ignored`).
+ * BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-003: Solana is available only with both loopback doubles. A live request to enable it is reported in `ignored`. Swaps there carry the FloFi fee
+ * where it is collected: every process that serves or runs them needs the same FLOFI_PLATFORM_FEE_* values.
  *
  *   FLOFI_AUTOMATION_WALLET_SWAPS      enabled | disabled (default): swaps, on each network that is on
  *   FLOFI_AUTOMATION_WALLET_SOLANA     enabled | disabled (default): Solana mainnet, with FLOFI_DELEGATION_RPC_SOLANA (https)
@@ -93,6 +95,8 @@ function widened(env: Env, wallets: AutomationWalletsConfig, rpc: Record<string,
     try { const url = new URL(env.FLOFI_DELEGATION_RPC_SOLANA ?? ''); if (url.protocol !== 'https:' || url.username || url.password) throw new Error('URL'); rpc[SOLANA_CHAIN] = url.toString(); }
     catch { ignored.push('FLOFI_DELEGATION_RPC_SOLANA'); solana = false; }
   }
+  // The Solana policy holds each instruction and cannot add them up. No deployment variable can waive that.
+  if (!mocked && solana) { ignored.push('FLOFI_AUTOMATION_WALLET_SOLANA'); solana = false; }
   return { ...wallets, ...swaps ? { swaps } : {}, ...solana ? { chains: [...wallets.chains, SOLANA_CHAIN] } : {}, ...ignored.length ? { ignored } : {} };
 }
 const LOOPBACK_URL = /^http:\/\/(?:127\.0\.0\.1|localhost):[1-9][0-9]{3,4}$/;

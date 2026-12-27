@@ -16,7 +16,7 @@ import { assertExecutionEnabled } from '../server/execution-guard.ts';
 import { AUTOMATION_WALLET, isSolana, targetOf, type AutomationWalletNeed } from './automation-wallet.ts';
 import { enrollmentOf } from './automation-wallet-adapter.ts';
 import { askRoute } from './automation-wallet-jupiter.ts';
-import { accountsOf, heldIn, isOpen, isSolanaCall, keptBack, mostUnits, pinned, readRun, SOL_MINT, solanaFee, solanaInstructions, type SolanaCall } from './automation-wallet-solana.ts';
+import { accountsOf, exactlyMessage, heldIn, isOpen, isSolanaCall, keptBack, mostUnits, pinned, readRun, SOL_MINT, solanaFee, solanaInstructions, type SolanaCall } from './automation-wallet-solana.ts';
 import type { Reconciled, StepContext, StepDriver } from './drivers.ts';
 import type { StepPlan } from './policy.ts';
 import { assetKey } from './steps.ts';
@@ -91,6 +91,15 @@ async function prepareRun(ctx: StepContext): ReturnType<StepDriver['simulate']> 
   return { plan, prepared };
 }
 
+// The network fee includes rent on accounts missing at the instant of the check.
+async function withinFee(ctx: StepContext, call: SolanaCall, p: Prepared): Promise<boolean> {
+  const wallet = ctx.binding.walletAddress, run = runOf(call, wallet, p);
+  if (!run) return false;
+  const a = accountsOf(call, wallet), there = a.open.length ? (await readSolanaAccounts(reader(ctx), a.open.map(o => o.address))).accounts : [];
+  const opens = a.open.filter((_, i) => !isOpen(there[i] ?? null)).map(o => o.address);
+  return solanaFee({ ...run, opens }, a.wrapped) <= BigInt(enrollmentOf(ctx.grant).scope.maxNetworkFee);
+}
+
 export const solanaWalletDriver: StepDriver = {
   id: 'AUTOMATION_WALLET_SOLANA',
   supports: ({ binding }) => binding.mechanism === AUTOMATION_WALLET && binding.need.kind === 'AUTOMATION_WALLET_CALLS' && isSolana(binding.chain),
@@ -103,19 +112,24 @@ export const solanaWalletDriver: StepDriver = {
     return scope.calls.length === 1 && call && isSolanaCall(call) && scope.wallet === ctx.binding.walletAddress && runOf(call, scope.wallet, p) ? null : 'GRANT_SCOPE_EXCEEDED';
   },
   async sign(ctx, prepared) {
-    const p = prepared as unknown as Prepared, signer = ctx.walletSigner ?? fail('AUTOMATION_WALLET_KEY_MISSING'), { enrollment } = enrollmentOf(ctx.grant), wallet = ctx.binding.walletAddress, message = fromBase64(p.message);
+    if (ctx.transport.provenance !== 'MOCKED') fail('AUTOMATION_WALLET_EVM_ONLY');
+    const p = prepared as unknown as Prepared, signer = ctx.walletSigner ?? fail('AUTOMATION_WALLET_KEY_MISSING'), { enrollment, scope } = enrollmentOf(ctx.grant), wallet = ctx.binding.walletAddress, message = fromBase64(p.message);
+    const [call] = scope.calls;
+    if (scope.calls.length !== 1 || !call || !isSolanaCall(call) || scope.wallet !== wallet || enrollment.owner === wallet) return fail('GRANT_SCOPE_EXCEEDED');
+    if (!await withinFee(ctx, call, p)) fail('GRANT_SCOPE_EXCEEDED');
     const signed = await signer.signAutomationMessage({ walletId: enrollment.walletId, address: wallet }, message, `${ctx.grant.grantId}-${sha256Hex(message).slice(2, 34)}`);
     return { submission: { kind: 'AUTOMATION_WALLET_TRANSACTIONS', from: wallet, txs: [{ ...signed, method: needOf(ctx).call.kind.toLowerCase() }], hashes: [signed.hash], ...p }, calls: 1, nextNonce: null };
   },
   async broadcast(ctx, submission) {
     const rpc = reader(ctx), s = submission as unknown as Submission, tx = s.txs[0] ?? fail('RECONCILIATION_MISMATCH');
+    if (ctx.transport.provenance !== 'MOCKED') fail('SUBMISSION_NOT_SENT');
+    if (s.txs.length !== 1 || exactlyMessage(tx.raw, ctx.binding.walletAddress, fromBase64(s.message)).hash !== tx.hash) fail('RECONCILIATION_MISMATCH');
     if (await landed(rpc, tx.hash)) return;
     if (await height(rpc) > s.lastValidBlockHeight) fail('SUBMISSION_EXPIRED');
     // The same message on the state of now: a price that left the minimum behind stops here and costs nothing. Without its signature, which no node is shown before the owner's permission is read again.
     await simulateSolanaMessage(rpc, fromBase64(s.message), [ctx.binding.walletAddress], 'AUTOMATION_WALLET').catch(refused).catch(() => fail('SUBMISSION_NOT_SENT'));
     // An account that was there when the fee was checked can have been closed since, and this run would pay for it again: the ceiling is held to what it costs now.
-    const { call } = needOf(ctx), wallet = ctx.binding.walletAddress, a = accountsOf(call, wallet), run = runOf(call, wallet, s) ?? fail('RECONCILIATION_MISMATCH'), there = a.open.length ? (await readSolanaAccounts(rpc, a.open.map(o => o.address))).accounts : [];
-    if (solanaFee({ ...run, opens: a.open.filter((_, i) => !isOpen(there[i] ?? null)).map(o => o.address) }, a.wrapped) > BigInt(enrollmentOf(ctx.grant).scope.maxNetworkFee)) fail('SUBMISSION_NOT_SENT');
+    if (!await withinFee(ctx, needOf(ctx).call, s)) fail('SUBMISSION_NOT_SENT');
     if (!await ctx.mayBroadcast?.()) fail('SUBMISSION_NOT_SENT');
     assertExecutionEnabled();
     let sent: unknown;

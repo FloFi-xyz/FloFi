@@ -2,6 +2,7 @@
 
 Date: 2026-12-26. Status: mechanism approved by the owner on 2026-12-26 ("Carteira de automação"), off by default; merged in PR #379.
 Amended 2026-12-27 by BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-002, which the owner asked for: swaps and Solana, below. The amendment takes effect when the owner merges it, and each part has its own switch, off by default.
+Amended 2026-12-27 by BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-003, which the owner asked for: the FloFi fee on EVM swaps, and Solana kept off in code. It takes effect when the owner merges it.
 Keeps [ADR-0008](./ADR-0008-user-funded-execution.md) invariant S1 and [ADR-0009](./ADR-0009-network-fee-sponsorship.md) as they are.
 
 ## Context
@@ -67,8 +68,9 @@ One swap of a fixed pair per run, `exactInputSingle` on the pinned Uniswap V3 ro
   policy names a function with those seven arguments and the router's own selector. It relies on nothing undocumented: a decoder that does not find the function finds no value, and the signature is refused.
 - The policy fixes the router, the network, both tokens, who receives, the amount, **the least that may be received**, no price limit, the ETH sent and the last day. The owner types that minimum; it is required.
 - For each run FloFi reads the best pool of the pair and asks for the higher of the owner's minimum and the fresh quote less the slippage.
-- **Refused:** buying ETH itself. The router pays in WETH, and unwrapping it takes a list of encoded calls that no policy can read. The screen says to choose WETH. Selling ETH is allowed: the value and the amount are both exact.
+- **Refused:** buying ETH itself. The router pays in WETH, and unwrapping it takes another list of encoded calls, which this policy does not have. The screen says to choose WETH. Selling ETH is allowed: the value and the amount are both exact.
 - **Refused:** aggregators and routers that take the output token or a path inside a list or bytes (LI.FI, Universal Router, V2 paths), because the policy cannot see them.
+- The FloFi fee: see the amendment of build 003 below.
 
 ### Solana
 
@@ -92,9 +94,24 @@ Sends of SOL or of a listed SPL token, and swaps through Jupiter (`route_v2`) in
 | total that can ever be spent, fees included | the balance of the automation wallet |
 | slippage under a fresh quote (EVM), when it runs, budget and runs per period, network fee per run, one run at a time, simulation | FloFi, before it asks for a signature |
 
-### Not collected
+## Amendment: the FloFi fee, and Solana's total (build 003, 2026-12-27)
 
-No FloFi fee is taken on an automatic swap. The integrated fee needs a list of calls (EVM) or an account the policy would have to allow (Solana). It is a revenue decision for the owner, not a limit of safety.
+Evidence: [the build record](../builds/BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-003.md).
+
+**An automatic EVM swap carries the same 0.80% as a manual one, in the same transaction.** This replaces what build 002 said, that a policy cannot read a list of calls. It cannot read any list, and it can hold one.
+
+- The transaction is the pinned router's `multicall(uint256,bytes[])` with three calls: the swap of the net amount into the owner's wallet, and the router's two calls that take the fee and pay it to the treasury. If one fails, all of it is undone.
+- Its number of calls, their places and their lengths are fixed, and each starts 28 bytes into a word. Every argument is then a whole word, and the call is a row of 24 words (22 when ETH is sold). The policy names a function with those words and the
+  router's own selector, as for the plain swap, and holds each by its value: count, offsets, lengths, selectors, both tokens, owner, net amount, fee and treasury. **Only three are the run's:** the pool of the pair, a minimum at or above the owner's, and a
+  deadline at or before the last day. No other list of calls, no transfer to the treasury and no approval is allowed.
+- The treasury, the fee, the net amount and the fee policy are in the calls the owner's wallet signs, in the policy at Privy and in the limits the passkey signs. FloFi asks before each signature and each broadcast if they are still the ones in
+  force. If not, nothing is sent. The fee is never changed or left out for them.
+- The amount per run, the approval and the budget count what leaves the wallet, the fee in it. The network fee is apart.
+- A fee counts as revenue when the finalized transaction's events show it. The settled step is the record, so no table was added.
+- Such a swap now has a deadline. FloFi sets 30 minutes, and one that was signed and not mined dies with it. The policy allows no later than the last day.
+
+**Solana stays off, in code.** Privy evaluates each instruction and nothing holds their sum, so a stolen key could put several valid payments in one transaction. FloFi's own check is not a substitute. It needs a condition of Privy's on the whole transaction, or
+an authority this decision does not have.
 
 ## Consequences and residual risk
 
@@ -107,7 +124,7 @@ No FloFi fee is taken on an automatic swap. The integrated fee needs a list of c
   fee. On Solana the policy caps what one transaction bids, about 0.07 SOL, and not how many there are.
 - **With swaps, a stolen key** can also swap sooner and more often than the schedule, at any price down to the owner's minimum, and could be paid by others for doing it. What is bought always reaches the owner's
   wallet, and never less than the minimum per run. So the minimum is the limit that matters, and the product asks the owner to write it.
-- **A swap on Ethereum, Base or Arbitrum One has no deadline** in its bytes: this function of the router takes none. One that was signed and not mined stays valid at its signed minimum until its nonce is used. On Solana the transaction dies with its
+- **A swap without the FloFi fee has no deadline** in its bytes: this function of the router takes none. One that was signed and not mined stays valid at its signed minimum until its nonce is used. On Solana the transaction dies with its
   blockhash, in about a minute.
 - **On Solana the minimum counts the slippage.** The policy can hold the quote and the slippage, not their product, so a run needs a quote high enough that the slippage still leaves the owner's minimum. The screen shows
   the highest minimum a run can meet now.

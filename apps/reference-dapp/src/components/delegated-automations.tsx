@@ -88,6 +88,7 @@ export function Limits({ m }: { m: ManifestView }) {
   const inputs = m.assets.filter(a => a.role === 'INPUT');
   return <ul className="delegation-limits">
     {inputs.map(a => <li key={`${a.asset}-x`}>{t('{0} {1} per execution', a.maxPerExecution ?? '0', a.symbol)}</li>)}
+    {m.platformFee && <li>{t('FloFi fee {0} {2} per run · Net swap {1} {2}', m.platformFee.amount, m.platformFee.net, m.platformFee.symbol)}</li>}
     {inputs.flatMap(a => a.budgets.map(b => <li key={`${a.asset}-${b.period}`}>{t('{0} {1} per {2}', b.amount, a.symbol, t(PERIOD[b.period] ?? b.period))}</li>))}
     {m.maxExecutionsPerPeriod && <li>{t('{0} executions per {1}', String(m.maxExecutionsPerPeriod.count), t(PERIOD[m.maxExecutionsPerPeriod.period] ?? ''))}</li>}
     {m.cooldownSeconds > 0 && <li>{t('Cooldown {0} min', String(Math.round(m.cooldownSeconds / 60)))}</li>}
@@ -146,7 +147,7 @@ export function AuthorizationReview({ review: initial, owner, busy, run, onDone 
   </section>;
   return <section className="automation-card delegation-review" aria-label={t('Authorization review')}>
     <h3 tabIndex={-1} ref={node => { if (node && !node.parentElement?.contains(document.activeElement)) node.focus(); }}>{t('Automatic execution allowed')}</h3>
-    {automatic && <p>{t('Your automation wallet pays network fees. FloFi charges no platform fee.')}</p>}
+    {automatic && <p>{t(m.platformFee ? 'Your automation wallet pays network fees.' : 'Your automation wallet pays network fees. FloFi charges no platform fee.')}</p>}
     <ul className="delegation-steps">{m.steps.map(s => <li key={s.stepIndex}><strong>{automatic ? <AutomaticAction m={m}/> : s.label}</strong> · {t(automatic ? 'automation wallet {0}' : 'wallet {0}', short(s.walletAddress))}</li>)}
       {automatic && <AutomaticRecipients m={m}/>}</ul>
     <p><strong>{t('Maximum:')}</strong></p>
@@ -172,11 +173,13 @@ function Moved({ sign, amount, symbol }: { sign: '+' | '−'; amount: string; sy
 }
 export function ExecutionRow({ e }: { e: ExecutionView }) {
   const { t, language } = useLocale(), automatic = e.steps.some(s => s.mechanism === 'EVM_PRIVY_AUTOMATION_WALLET_V1'), why = automaticReason(e.code, language === 'PT' ? 'PT' : 'EN');
+  const plain = (amount: string) => displayTokenAmount(amount, { language: language === 'PT' ? 'PT' : 'EN', marker: false })?.text ?? amount;
   return <li className="delegation-execution" data-state={e.state}>
     <span>{new Date(e.createdAt).toLocaleString()} · <strong>{t(STATE_TEXT[e.state] ?? e.state)}</strong>{e.code && e.state !== 'SETTLED' ? ` (${why ?? e.code})` : ''}
       {e.evidenceLevel && !automatic ? ` · ${t('evidence {0}', e.evidenceLevel)}` : ''}</span>
     <ul>{e.steps.map(s => <li key={s.step}>{t('Step {0}', String(s.step + 1))} · {s.network} · {t(STATE_TEXT[s.state] ?? s.state)}{automatic ? '' : ` · ${t('Credential {0}, grant {1}', short(s.credentialId), short(s.grantId))}`}
       {s.spent.map((x, i) => <Moved key={`spent-${i}`} sign="−" amount={x.amount} symbol={x.symbol}/>)}{s.received.map((x, i) => <Moved key={`received-${i}`} sign="+" amount={x.amount} symbol={x.symbol}/>)}
+      {s.platformFee && <> · {t('FloFi fee {0} {2} · Net swap {1} {2}', plain(s.platformFee.amount), plain(s.platformFee.net), s.platformFee.symbol)}</>}
       {s.submissions.length > 0 && <> · <code title={s.submissions.join(' ')}>{short(s.submissions.at(-1)!)}</code></>}</li>)}</ul>
     {/* BUILD-FLOFI-UNIVERSAL-WORKFLOW-002: FloFi's executor is retired, so a halted execution is never resumed by FloFi. */}
     {automatic && e.attention && e.state === 'UNCERTAIN' && <p role="note">{t('A transaction was signed and has no confirmed result yet. FloFi will not send another until this settles.')}</p>}

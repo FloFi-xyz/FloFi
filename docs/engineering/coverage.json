@@ -4720,6 +4720,10 @@
       "path": "apps/reference-dapp/src/server/guardian-prepare-allocation.test.ts",
       "stage": "unit"
     },
+    "app.delegation.automation-wallet-fee": {
+      "path": "apps/reference-dapp/src/delegation/automation-wallet-fee.test.ts",
+      "stage": "unit"
+    },
     "app.delegation.automation-wallet.pg": {
       "path": "apps/reference-dapp/src/delegation/automation-wallet.pg.test.ts",
       "stage": "postgres"
@@ -5216,6 +5220,7 @@
     "app.domain.backtest",
     "app.domain.backtest-scenario",
     "app.server.copilot-backtest-tool",
+    "app.delegation.automation-wallet-fee",
     "app.delegation.boundaries",
     "app.domain.automatic-mode"
   ],
@@ -8148,8 +8153,10 @@
       "sharedFinancialCore": false,
       "sources": [
         "apps/reference-dapp/src/delegation/anchor-idl.ts",
+        "apps/reference-dapp/src/delegation/automation-wallet-acceptance.ts",
         "apps/reference-dapp/src/delegation/automation-wallet-adapter.ts",
         "apps/reference-dapp/src/delegation/automation-wallet-driver.ts",
+        "apps/reference-dapp/src/delegation/automation-wallet-fee.ts",
         "apps/reference-dapp/src/delegation/automation-wallet-jupiter.ts",
         "apps/reference-dapp/src/delegation/automation-wallet-service.ts",
         "apps/reference-dapp/src/delegation/automation-wallet-solana-driver.ts",
@@ -8164,6 +8171,7 @@
       ],
       "suites": [
         "app.delegation.adversarial.pg",
+        "app.delegation.automation-wallet-fee",
         "app.delegation.automation-wallet.pg",
         "app.delegation.automation-wallet-solana.pg",
         "app.delegation.boundaries",
@@ -8172,7 +8180,7 @@
       ],
       "gaps": [
         "Privy is a double that evaluates the policy FloFi writes, swaps and Solana instructions included. That Privy itself reads a swap's calldata and an instruction the same way is checked on a real app before each part is activated (docs/deploy/AUTOMATION-WALLETS.md section 4); no live authorization or execution is certified.",
-        "Uniswap, Jupiter and the Solana ledger are doubles. The shapes FloFi signs were simulated once, read-only, against public mainnet state (docs/builds/BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-002.md); prices, liquidity and provider answers of the day are not certified, and the Solana journey has no browser suite."
+        "Uniswap, Jupiter and the Solana ledger are doubles. The shapes FloFi signs were simulated once, read-only, against public mainnet state (docs/builds/BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-002.md, and 003 for a swap with the FloFi fee); prices, liquidity and provider answers of the day are not certified, and the Solana journey has no browser suite."
       ]
     },
     {

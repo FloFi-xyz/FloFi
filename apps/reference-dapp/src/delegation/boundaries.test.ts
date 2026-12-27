@@ -183,14 +183,26 @@ describe('BUILD-AUTOMATION-002 configuration fails closed', () => {
       [{ PRIVY_APP_SECRET: '' }, 'PRIVY_APP_SECRET'], [{ FLOFI_DELEGATED_EXECUTION: 'enabled' }, 'FLOFI_AUTOMATION_WALLET_KEY']] as const)
       expect(readDelegationConfig({ ...hosted, ...wallets, ...extra }), reason).toMatchObject({ enabled: false, code: 'DELEGATION_CONFIGURATION_INVALID', reason });
   });
-  it('swaps and Solana are turned on apart, and a mistake in either leaves only that one off: what already runs keeps running', () => {
+  it('swaps are turned on apart; Solana needs both loopback doubles, even with a valid flag and RPC. Existing chains and recovery stay available', () => {
     const hosted = { FLOFI_DELEGATION: 'enabled', VERCEL: '1', FLOFI_PUBLIC_ORIGIN: 'https://app.flofi.test', FLOFI_PASSKEY_ORIGIN: 'https://app.flofi.test', FLOFI_DELEGATION_RPC_8453: 'https://rpc.example/base', FLOFI_AUTOMATION_WALLETS: 'enabled',
       FLOFI_AUTOMATION_WALLET_CHAINS: 'eip155:8453', FLOFI_AUTOMATION_WALLET_SIGNER_ID: 'signer00000001', NEXT_PUBLIC_PRIVY_APP_ID: 'appflofi000000000001', PRIVY_APP_SECRET: randomBytes(24).toString('hex') };
     const of = (extra: Record<string, string>) => { const c = readDelegationConfig({ ...hosted, ...extra }); return c.enabled ? c.wallets : c; }, solana = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
     // The configuration production runs today is read exactly as before.
     expect(of({})).toEqual({ chains: ['eip155:8453'], signerId: 'signer00000001', open: true });
-    expect(of({ FLOFI_AUTOMATION_WALLET_SWAPS: 'enabled' })).toMatchObject({ chains: ['eip155:8453'], swaps: true });
-    expect(of({ FLOFI_AUTOMATION_WALLET_SOLANA: 'enabled', FLOFI_DELEGATION_RPC_SOLANA: 'https://rpc.example/solana' })).toEqual({ chains: ['eip155:8453', solana], signerId: 'signer00000001', open: true });
+    const flags = { FLOFI_AUTOMATION_WALLET_SWAPS: 'enabled', FLOFI_AUTOMATION_WALLET_SOLANA: 'enabled' };
+    const locked = { ...hosted, ...flags, FLOFI_DELEGATION_RPC_SOLANA: 'https://rpc.example/solana', FLOFI_AUTOMATION_WALLET_CHAINS: 'eip155:8453,eip155:1,eip155:42161',
+      FLOFI_DELEGATION_RPC_1: 'https://rpc.example/eth', FLOFI_DELEGATION_RPC_42161: 'https://rpc.example/arb' };
+    for (const role of ['owner', 'worker'] as const) {
+      const c = readDelegationConfig(role === 'owner' ? locked : { ...locked, VERCEL: '', RAILWAY_ENVIRONMENT: 'production', FLOFI_DELEGATED_EXECUTION: 'enabled', FLOFI_AUTOMATION_WALLET_KEY: randomBytes(24).toString('hex') }, role);
+      expect(c).toMatchObject({ enabled: true, mode: 'PRODUCTION', rpc: { [solana]: locked.FLOFI_DELEGATION_RPC_SOLANA } });
+      expect(c.enabled && c.wallets).toEqual({ chains: ['eip155:8453', 'eip155:1', 'eip155:42161'], signerId: hosted.FLOFI_AUTOMATION_WALLET_SIGNER_ID, open: true, swaps: true, ignored: ['FLOFI_AUTOMATION_WALLET_SOLANA'] });
+    }
+    const local = { ...hosted, ...base, VERCEL: '', FLOFI_DELEGATION_HARNESS: 'MOCKED_LOOPBACK_ONLY', FLOFI_DELEGATION_HARNESS_URL: 'http://127.0.0.1:8560',
+      FLOFI_PRIVY_E2E: 'MOCKED_LOOPBACK_ONLY', PRIVY_API_URL: 'http://127.0.0.1:8581' };
+    expect(readDelegationConfig({ ...local, ...flags })).toMatchObject({ mode: 'MOCKED_HARNESS', wallets: { chains: ['eip155:8453', solana], swaps: true } });
+    expect(readDelegationConfig({ ...local, ...flags, PRIVY_API_URL: 'https://api.privy.io' })).toMatchObject({ enabled: false });
+    expect(of({ FLOFI_AUTOMATION_WALLET_SWAPS: 'enabled' })).toEqual({ ...of({}), swaps: true });
+    expect(of({ FLOFI_AUTOMATION_WALLET_SOLANA: 'enabled', FLOFI_DELEGATION_RPC_SOLANA: 'https://rpc.example/solana' })).toEqual({ ...of({}), ignored: ['FLOFI_AUTOMATION_WALLET_SOLANA'] });
     for (const [extra, ignored] of [[{ FLOFI_AUTOMATION_WALLET_SWAPS: 'yes' }, 'FLOFI_AUTOMATION_WALLET_SWAPS'], [{ FLOFI_AUTOMATION_WALLET_SOLANA: 'on' }, 'FLOFI_AUTOMATION_WALLET_SOLANA'], [{ FLOFI_AUTOMATION_WALLET_SOLANA: 'enabled' }, 'FLOFI_DELEGATION_RPC_SOLANA'],
       [{ FLOFI_AUTOMATION_WALLET_SOLANA: 'enabled', FLOFI_DELEGATION_RPC_SOLANA: 'http://rpc.example' }, 'FLOFI_DELEGATION_RPC_SOLANA']] as const) expect(of(extra), ignored).toEqual({ chains: ['eip155:8453'], signerId: 'signer00000001', open: true, ignored: [ignored] });
     // Turned off with its RPC still there: nothing new, and what people have can be settled, revoked and returned.

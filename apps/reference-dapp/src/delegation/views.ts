@@ -18,9 +18,10 @@ export type GrantScopeView = { readonly kind: 'EVM'; readonly router: string; re
 export type GrantView = { readonly grantId: string; readonly credentialId: string; readonly walletNamespace: 'eip155' | 'solana'; readonly walletAddress: string;
   readonly chain: string; readonly network: string; readonly mechanism: string; readonly state: string; readonly scope: GrantScopeView; readonly sessionAddress: string;
   readonly commitment: string | null; readonly passkeyId: string | null; readonly verifiedAt: string | null; readonly validFrom: string; readonly expiresAt: string; readonly callsUsed: number;
+  readonly interrupted?: boolean; /** An interrupted setup whose permission Privy confirmed is not there. */ readonly absent?: boolean;
   /** Only while PENDING_SIGNATURE: what the wallet must sign to enroll. */
   readonly enrollment: Readonly<Record<string, unknown>> | null;
-  /** Only while REVOCATION_REQUESTED: what the wallet must sign/send to revoke on-chain. */
+  /** Also returned for a pending signer removal. For REVOCATION_REQUESTED: what the wallet must sign/send to revoke on-chain. */
   readonly revocation: Readonly<Record<string, unknown>> | null;
   readonly onChain: readonly string[]; readonly application: readonly string[] };
 export type CredentialView = { readonly credentialId: string; readonly walletNamespace: 'eip155' | 'solana'; readonly walletAddress: string; readonly label: string;
@@ -41,10 +42,11 @@ export type ManifestView = { readonly authorizationId: string; readonly revision
   /** BUILD-FLOFI-SINGLE-AUTH-WORKFLOW-UX-001: the account health factor every Borrow/Withdraw step must keep (null: no such step). */
   readonly minHealthFactor?: string | null;
   /** ADR-0012: the most one execution may cost in network fees, in `feeSymbol`. */ readonly maxNetworkFee?: string; readonly feeSymbol?: string;
-  /** ADR-0012: the least one swap may bring. */ readonly minimumReceive?: { readonly symbol: string; readonly amount: string } };
+  /** ADR-0012: the least one swap may bring. */ readonly minimumReceive?: { readonly symbol: string; readonly amount: string };
+  /** The FloFi fee of one run, taken from what it spends, and what is left to swap. Absent: none. */ readonly platformFee?: { readonly symbol: string; readonly amount: string; readonly net: string } };
 export type ExecutionStepView = { readonly step: number; readonly state: string; readonly chain: string; readonly network: string; readonly credentialId: string; readonly grantId: string;
   readonly mechanism: string; readonly grantCommitment: string; readonly submissions: readonly string[]; readonly spent: readonly AmountView[]; readonly received: readonly AmountView[];
-  readonly code: string | null; readonly provenance: string | null };
+  readonly code: string | null; readonly provenance: string | null; /** The FloFi fee inside `spent`, once its own transaction proved it. */ readonly platformFee?: AmountView & { readonly net: string } };
 export type ExecutionView = { readonly executionId: string; readonly authorizationId: string; readonly revision: number; readonly ruleId: string | null; readonly occurrenceId: string | null;
   /** BUILD-CHAT-E2E-001: set instead of the rule and occurrence for a conversational workflow run's execution. */
   readonly workflowRunId: string | null;
@@ -76,7 +78,10 @@ export type PreviewView = { readonly ok: boolean; readonly workflowHash: string 
 export type ReviewView = { readonly authorizationId: string; readonly revision: number; readonly challenge: string; readonly passkey: { readonly passkeyId: string;
   readonly credentialId: string; readonly rpId: string }; readonly manifest: ManifestView; readonly widening: readonly string[]; readonly envelopeDigest: string };
 /** ADR-0012: whether an automation can run by itself, and what it would be allowed to do. */
-export type AutomationWalletPreviewView = { readonly ok: boolean; readonly problem: string | null; /** About what one run sets aside for network fees now, in the network's coin; null when it could not be read. */ readonly networkFeeNow?: string | null; readonly automation: { readonly workflowHash: string; readonly chain: string; readonly network: string; readonly symbol: string; readonly amount: string;
+export type AutomationWalletPreviewView = {
+  /** What the FloFi fee would be, on a swap refused here. Never an authorization or evidence of collection. */
+  readonly estimate?: { readonly symbol: string; readonly fee: string; readonly net: string };
+  readonly ok: boolean; readonly problem: string | null; /** About what one run sets aside for network fees now, in the network's coin; null when it could not be read. */ readonly networkFeeNow?: string | null; readonly automation: { readonly workflowHash: string; readonly chain: string; readonly network: string; readonly symbol: string; readonly amount: string;
   readonly recipient: string; /** What is bought or deposited goes to the owner's own wallet; false: a payment to someone. */ readonly credited: boolean; readonly feeSymbol: string;
   /** A swap: what it buys, and about how much of it one run would bring now (null when no quote could be read). `most`: the highest minimum a run could meet at that price, where slippage counts against it (Solana). */ readonly bought?: { readonly symbol: string; readonly now: string | null; readonly most?: string }; readonly manifest: ManifestView } | null };
 export type AutomationWalletFundsView = { readonly grantId: string; readonly wallet: string; readonly chain: string; readonly network: string; readonly symbol: string; readonly token: string; readonly native: string; readonly perExecution: string;

@@ -29,6 +29,7 @@ import { verifyAssertion } from '../passkeys/webauthn.ts';
 import { ADAPTERS, adapterOf, delegationOf, passkeyAnchor, type AuthorityAdapter } from './adapters.ts';
 import { automationWalletGraph, resolveAuthorityGraph, type StepBinding } from './authority.ts';
 import { AUTOMATION_WALLET } from './automation-wallet.ts';
+import { feeProblem } from './automation-wallet-fee.ts';
 import { walletGrantAnchored } from './automation-wallet-adapter.ts';
 import type { AutomationWalletSigner } from './privy-wallet-signer.ts';
 import type { Mechanism } from './capabilities.ts';
@@ -161,6 +162,9 @@ async function verifyAuthorityChain(deps: ExecutorDeps, source: SourceFacts, rev
   const graph = wallet ? automationWalletGraph(req.value, grants.size === 1 ? wallet : null, source.owner.address, deps.config.wallets ?? { chains: [] }, now.getTime()) : resolveAuthorityGraph(req.value, [...grants.values()].map(g => ({ ...g, callsUsed: Math.max(0, g.callsUsed - (own.get(g.grantId) ?? 0)) })),
     deps.config.mode, now.getTime(), m.credentials, deps.config.mainnetChains);
   if (!graph.ok) return { ok: false, code: graph.failures[0]!.code };
+  // A fee the owner accepted and FloFi no longer collects that way: this run neither charges it nor swaps without it.
+  const charged = wallet?.scope.mechanism === AUTOMATION_WALLET ? feeProblem(wallet.scope, now) : null;
+  if (charged) return { ok: false, code: charged };
   // Read-only on-chain re-verification of every grant before anything is reserved (external revocation, expiry, account change).
   for (const g of grants.values()) {
     const transport = deps.transport(g.chain);

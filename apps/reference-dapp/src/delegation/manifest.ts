@@ -9,9 +9,10 @@
  * change produces a new revision that must be signed again; `wideningOf` names every way a revision grants more than its predecessor.
  */
 import { ENFORCEMENT, type Mechanism } from './capabilities.ts';
-import { AUTOMATION_WALLET, minimumOfCalls, targetOf } from './automation-wallet.ts';
+import { AUTOMATION_WALLET, feeOfCalls, minimumOfCalls, targetOf } from './automation-wallet.ts';
 import { canonicalJson, domainDigest } from './canonical.ts';
 import type { StepBinding } from './authority.ts';
+import { platformFeeAmounts } from '../platform-fee/policy.ts';
 import { assetKey, type WorkflowRequirement } from './steps.ts';
 
 export type Period = 'DAY' | 'WEEK' | 'MONTH';
@@ -32,7 +33,8 @@ export type DelegatedAuthorizationManifest = {
   readonly limits: { readonly maxExecutionsPerPeriod: { readonly count: number; readonly period: Period } | null; readonly cooldownSeconds: number;
     readonly maxSlippageBps: number; readonly quoteMaxAgeSeconds: number; readonly minHealthFactor: string | null;
     /** ADR-0012: the highest network fee of one execution, in wei or lamports. Only, and always, where an automation wallet pays it. */ readonly maxNetworkFee?: string;
-    /** ADR-0012: the least one swap of an automation wallet may bring, in native units of what is bought. Only, and always, for such a swap. */ readonly minimumReceive?: string };
+    /** ADR-0012: the least one swap of an automation wallet may bring, in native units of what is bought. Only, and always, for such a swap. */ readonly minimumReceive?: string;
+    /** The FloFi fee of one execution, taken from what it spends: `net` is what is swapped. Only where the swap carries one. */ readonly platformFee?: { readonly asset: string; readonly policyId: string; readonly treasury: string; readonly amount: string; readonly net: string } };
   readonly credentials: readonly ManifestCredential[];
   readonly enforcement: Readonly<Record<string, readonly string[]>>;
 };
@@ -94,6 +96,8 @@ export function buildManifest(input: ManifestInput): DelegatedAuthorizationManif
   }
   const swapped = input.bindings.map(b => b.need.kind === 'AUTOMATION_WALLET_CALLS' ? minimumOfCalls(b.need.calls) : null).find(m => m !== null) ?? null;
   if (swapped !== null) { enforcement['least you receive per execution'] = [`WALLET_PROVIDER_POLICY:${AUTOMATION_WALLET}`]; enforcement['max price difference from a fresh quote'] = ['APPLICATION_GATEWAY']; }
+  const charged = input.bindings.flatMap(b => { const fee = b.need.kind === 'AUTOMATION_WALLET_CALLS' ? feeOfCalls(b.need.calls) : null; return fee && b.need.kind === 'AUTOMATION_WALLET_CALLS' ? [{ asset: assetKey({ chain: b.chain, address: b.need.asset }), ...fee, net: (b.need.amount - BigInt(fee.amount)).toString() }] : []; })[0];
+  if (charged) enforcement['FloFi fee and where it goes'] = [`WALLET_PROVIDER_POLICY:${AUTOMATION_WALLET}`];
   for (const rule of Object.keys(enforcement)) enforcement[rule] = [...new Set(enforcement[rule])].sort();
   const manifest: DelegatedAuthorizationManifest = {
     type: 'flofi.delegated-authorization-manifest', version: 1, owner: input.owner, authorizationId: input.authorizationId, revision: input.revision,
@@ -105,7 +109,7 @@ export function buildManifest(input: ManifestInput): DelegatedAuthorizationManif
     limits: { maxExecutionsPerPeriod: input.limits.maxExecutionsPerPeriod, cooldownSeconds: input.limits.cooldownSeconds,
       maxSlippageBps: input.limits.maxSlippageBps, quoteMaxAgeSeconds: QUOTE_MAX_AGE_SECONDS,
       // A workflow that borrows carries FloFi's Borrow health-factor floor (2.0, BORROW_MINIMUM_HEALTH_FACTOR) into its authorization.
-      minHealthFactor: r.steps.some(s => s.action === 'borrow') ? '2' : null, ...input.limits.maxNetworkFee === undefined ? {} : { maxNetworkFee: input.limits.maxNetworkFee }, ...swapped === null ? {} : { minimumReceive: swapped } },
+      minHealthFactor: r.steps.some(s => s.action === 'borrow') ? '2' : null, ...input.limits.maxNetworkFee === undefined ? {} : { maxNetworkFee: input.limits.maxNetworkFee }, ...swapped === null ? {} : { minimumReceive: swapped }, ...charged ? { platformFee: charged } : {} },
     credentials: input.bindings.map(b => ({ stepIndex: b.stepIndex, credentialId: b.credentialId, grantId: b.grantId, chain: b.chain, mechanism: b.mechanism,
       walletAddress: b.walletAddress, grantCommitment: b.grantCommitment })),
     enforcement,
@@ -126,6 +130,8 @@ export function manifestProblem(m: DelegatedAuthorizationManifest, requirement: 
   if (!Number.isInteger(m.limits.cooldownSeconds) || m.limits.cooldownSeconds < 0 || m.limits.cooldownSeconds > 31 * 86_400) return 'MANIFEST_COOLDOWN_INVALID';
   if (m.credentials.some(c => c.mechanism === AUTOMATION_WALLET) && !/^[1-9][0-9]{0,30}$/.test(m.limits.maxNetworkFee ?? '')) return 'MANIFEST_NETWORK_FEE_REQUIRED';
   if (m.credentials.some(c => c.mechanism === AUTOMATION_WALLET) && requirement.steps.some(s => s.action === 'swap') !== /^[1-9][0-9]{0,77}$/.test(m.limits.minimumReceive ?? '')) return 'MANIFEST_MINIMUM_REQUIRED';
+  const fee = m.limits.platformFee, sold = requirement.steps[0]?.inputs[0];
+  if (fee && (requirement.steps.length !== 1 || !sold || fee.asset !== assetKey(sold) || !NATIVE.test(fee.amount) || !NATIVE.test(fee.net) || BigInt(fee.amount) !== platformFeeAmounts(sold.amount, 'DEDUCTED').fee || BigInt(fee.amount) + BigInt(fee.net) !== sold.amount)) return 'PLATFORM_FEE_CHANGED';
   const count = m.limits.maxExecutionsPerPeriod;
   if (count && (!Number.isInteger(count.count) || count.count < 1 || count.count > 1_000 || !PERIODS.includes(count.period))) return 'MANIFEST_COUNT_INVALID';
   for (const [key, amount] of spend) {
@@ -167,6 +173,8 @@ export function wideningOf(previous: DelegatedAuthorizationManifest, next: Deleg
   if (next.limits.cooldownSeconds < previous.limits.cooldownSeconds) out.add('COOLDOWN_DECREASED');
   if (next.limits.maxSlippageBps > previous.limits.maxSlippageBps) out.add('SLIPPAGE_INCREASED');
   if (BigInt(next.limits.minimumReceive ?? 0) < BigInt(previous.limits.minimumReceive ?? 0)) out.add('MINIMUM_DECREASED');
+  const [was, is] = [previous.limits.platformFee, next.limits.platformFee];
+  if (is && (is.asset !== was?.asset || is.treasury !== was.treasury || is.policyId !== was.policyId || BigInt(is.amount) > BigInt(was.amount))) out.add('PLATFORM_FEE_CHANGED');
   if (BigInt(next.limits.maxNetworkFee ?? 0) > BigInt(previous.limits.maxNetworkFee ?? 0)) out.add('NETWORK_FEE_INCREASED');
   if (Date.parse(next.expiresAt) > Date.parse(previous.expiresAt)) out.add('EXPIRY_EXTENDED');
   if (Date.parse(next.validFrom) < Date.parse(previous.validFrom)) out.add('VALIDITY_EXTENDED');

@@ -33,7 +33,7 @@ import { TokenIdentity, TokenRouteNote } from './automation-token-picker';
 import { ConditionPreview, sourceText } from './condition-report';
 import styles from './copilot-automation-proposal.module.css';
 import { useDelegation, useDelegationEnabled } from './delegated-automations';
-import { AutomaticSetup } from './automatic-setup';
+import { AutomaticSetup, AutomaticSwapEstimate } from './automatic-setup';
 import { automaticIssue, automaticText } from '../domain/automatic-mode';
 import { WalletProof, type useWalletProof } from './wallet-proof';
 import { ZoneChoice } from './zone-choice';
@@ -213,7 +213,9 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
     {canDelegate && !created && !activated && <div className="delegation-mode" role="radiogroup" aria-label={t('Execution')}>
       <label><input type="radio" name={modeGroup} disabled={locked} checked={!automaticChosen} onChange={() => setMode('CONFIRM')}/> {t('Ask every time')}</label>
       <label><input type="radio" name={modeGroup} aria-describedby={automaticWhy ? `${modeGroup}-why` : undefined} checked={automaticChosen} disabled={locked || automaticWhy !== null} onChange={() => setMode('DELEGATED')}/> {t('Automatic within limits')}</label>
-      {automaticWhy && <p className="muted" id={`${modeGroup}-why`} aria-live="polite">{automaticText(automaticWhy, words)}</p>}
+      {automaticWhy && <p className="muted" id={`${modeGroup}-why`} aria-live="polite">{automaticText(automaticWhy, words)}
+        {owner && automaticWhy === 'AUTOMATION_WALLET_SWAPS_OFF' &&
+          <AutomaticSwapEstimate key={JSON.stringify([owner, input])} owner={owner} automation={input}/>}</p>}
     </div>}
     {/* Owner decision of 2026-12-23: figures and short labels only. Only the mode that spends without asking again says what it does. */}
     {!created && automaticChosen && <p>{t('It runs without asking again, from its own wallet, inside limits you sign once.')} {t('Set every limit and the expiry yourself: the assistant never chooses them.')}</p>}

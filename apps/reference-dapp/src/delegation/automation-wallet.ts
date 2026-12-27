@@ -19,7 +19,7 @@ import { eip712, erc7710, verifyEd25519 } from '@defi-workflow-engine/reference-
 import { resolveNetworkAsset } from '../domain/asset-catalogs.ts';
 import { canonicalJson, domainDigest } from './canonical.ts';
 import type { StepRequirement, WorkflowRequirement } from './steps.ts';
-import { FLAT, NATIVE_ETHER, SWAP_ABI, SWAP_VENUES, type SwapCall } from './automation-wallet-swap.ts';
+import { feeAbi, feeFits, feeShape, feeWords, FLAT, NATIVE_ETHER, SWAP_ABI, SWAP_VENUES, withFee, type SwapCall, type SwapFee } from './automation-wallet-swap.ts';
 import { isSolanaCall, SOL_MINT, SOLANA_CHAIN, solanaAsset, solanaRecipient, solanaRules, type SolanaCall, type SolanaCondition } from './automation-wallet-solana.ts';
 
 const D = erc7710;
@@ -62,14 +62,15 @@ export type AutomationWalletCapability = { readonly ok: true; readonly need: Aut
 /**
  * Whether one step can run from an automation wallet, and the exact calls it then takes. `owner` is the wallet that owns the automation: an Aave deposit is credited to it
  * and a swap pays it, and no other, so what the wallet spends comes back to the owner. `minimum`: the least one swap may bring, in native units of what is bought, which only the owner can say.
+ * `fee`: the FloFi fee an EVM swap carries, null where none is collected. Whether it is still the one of now is asked apart (`automation-wallet-fee.ts`).
  */
-export function automationWalletNeed(step: StepRequirement, owner: string, serve: AutomationWalletServe, minimum: string | null = null): AutomationWalletCapability {
+export function automationWalletNeed(step: StepRequirement, owner: string, serve: AutomationWalletServe, minimum: string | null = null, fee: SwapFee | null = null): AutomationWalletCapability {
   const refuse = (code: string): AutomationWalletCapability => ({ ok: false, code });
   if (step.namespace === 'solana') return solanaNeed(step, owner, serve, minimum);
   if (step.namespace !== 'eip155') return refuse('AUTOMATION_WALLET_EVM_ONLY');
   if (!AUTOMATION_WALLET_CHAINS.includes(step.chain)) return refuse('AUTOMATION_WALLET_CHAIN_UNSUPPORTED');
   if (!serve.chains.includes(step.chain)) return refuse('AUTOMATION_WALLET_CHAIN_OFF');
-  if (step.action === 'swap') return swapNeed(step, owner, serve, minimum);
+  if (step.action === 'swap') return swapNeed(step, owner, serve, minimum, fee);
   if (step.action !== 'transfer' && step.action !== 'supply') return refuse('AUTOMATION_WALLET_ACTION_UNSUPPORTED');
   const input = step.inputs[0], strategy = step.strategy as { readonly recipient?: unknown; readonly beneficiary?: unknown };
   if (step.inputs.length !== 1 || !input || input.amount <= 0n) return refuse('AUTOMATION_WALLET_ACTION_UNSUPPORTED');
@@ -90,10 +91,10 @@ export function automationWalletNeed(step: StepRequirement, owner: string, serve
     calls: [{ kind: 'ERC20_APPROVE', token: reserve.asset, spender: pool, amount }, { kind: 'AAVE_V3_SUPPLY', pool, asset: reserve.asset, amount, onBehalfOf: credited }] } };
 }
 /**
- * A swap of two registered tokens, or of ETH into one, on the pinned router and into the owner's wallet. Buying ETH itself is refused: the router hands over wrapped ether, and unwrapping it takes a
- * list of encoded calls no policy can read. The owner chooses WETH, and nothing is swapped for something else.
+ * A swap of two registered tokens, or of ETH into one, on the pinned router and into the owner's wallet. Buying ETH itself is refused: the router hands over wrapped ether, and unwrapping it takes
+ * another shape of call, which no policy here has. The owner chooses WETH, and nothing is swapped for something else.
  */
-function swapNeed(step: StepRequirement, owner: string, serve: AutomationWalletServe, minimum: string | null): AutomationWalletCapability {
+function swapNeed(step: StepRequirement, owner: string, serve: AutomationWalletServe, minimum: string | null, fee: SwapFee | null): AutomationWalletCapability {
   const refuse = (code: string): AutomationWalletCapability => ({ ok: false, code });
   if (!serve.swaps) return refuse('AUTOMATION_WALLET_SWAPS_OFF');
   const venue = SWAP_VENUES[step.chain], [input] = step.inputs, [output] = step.outputs, bps = step.slippageBps;
@@ -105,7 +106,8 @@ function swapNeed(step: StepRequirement, owner: string, serve: AutomationWalletS
   if (!sold || sold.decimals !== input.decimals || !bought || bought.decimals !== output.decimals) return refuse('AUTOMATION_WALLET_PAIR_UNSUPPORTED');
   if (sold.asset === bought.asset) return refuse('AUTOMATION_WALLET_ACTION_UNSUPPORTED');
   if (minimum === null || !/^[1-9][0-9]{0,77}$/.test(minimum)) return refuse('MANIFEST_MINIMUM_REQUIRED');
-  const amount = input.amount.toString(), swap: SwapCall = { kind: 'UNISWAP_V3_SWAP', router: venue.router, tokenIn: sold.asset, tokenOut: bought.asset, recipient: owner.toLowerCase(), amount, minimum, native };
+  const amount = input.amount.toString(), swap: SwapCall = { kind: 'UNISWAP_V3_SWAP', router: venue.router, tokenIn: sold.asset, tokenOut: bought.asset, recipient: owner.toLowerCase(), amount, minimum, native, ...fee ? { fee } : {} };
+  if (fee && !feeFits(swap, fee)) return refuse('PLATFORM_FEE_CHANGED');
   return { ok: true, need: { kind: 'AUTOMATION_WALLET_CALLS', asset: input.address, amount: input.amount, recipient: swap.recipient,
     calls: native ? [swap] : [{ kind: 'ERC20_APPROVE', token: sold.asset, spender: venue.router, amount }, swap] } };
 }
@@ -134,10 +136,12 @@ function solanaNeed(step: StepRequirement, owner: string, serve: AutomationWalle
 }
 /** The least a grant's swap may bring, as its owner fixed it; null for what is not a swap. */
 export const minimumOfCalls = (calls: readonly AutomationWalletCall[]): string | null => { const last = calls.at(-1); return last && 'minimum' in last ? last.minimum : null; };
+/** The FloFi fee a grant's swap carries, as its owner accepted it; null for what carries none. */
+export const feeOfCalls = (calls: readonly AutomationWalletCall[]): SwapFee | null => { const last = calls.at(-1); return last?.kind === 'UNISWAP_V3_SWAP' ? last.fee ?? null : null; };
 /** One automation, one wallet, one step: with a second step, what the first one leaves would need limits of its own. */
-export function automationWalletWorkflow(requirement: WorkflowRequirement, owner: string, serve: AutomationWalletServe, minimum: string | null = null): AutomationWalletCapability {
+export function automationWalletWorkflow(requirement: WorkflowRequirement, owner: string, serve: AutomationWalletServe, minimum: string | null = null, fee: SwapFee | null = null): AutomationWalletCapability {
   const [step] = requirement.steps;
-  return requirement.steps.length !== 1 || !step ? { ok: false, code: 'AUTOMATION_WALLET_ONE_STEP_ONLY' } : automationWalletNeed(step, owner, serve, minimum);
+  return requirement.steps.length !== 1 || !step ? { ok: false, code: 'AUTOMATION_WALLET_ONE_STEP_ONLY' } : automationWalletNeed(step, owner, serve, minimum, fee);
 }
 /** A token as a person reads it. `native`: it is the network's own coin, which is also what pays the fees. */
 export type ScopeAsset = { readonly address: string; readonly symbol: string; readonly decimals: number; readonly native: boolean };
@@ -209,11 +213,18 @@ export function policyOf(scope: AutomationWalletScope, grantId: string): Automat
   const rule = (name: string, to: string, own: readonly PolicyCondition[], value = '0x0'): PolicyRule => ({ name, method: 'eth_signTransaction', action: 'ALLOW', conditions: [
     isAddress('ethereum_transaction', 'to', to), { field_source: 'ethereum_transaction', field: 'chain_id', operator: 'eq', value: chainId },
     { field_source: 'ethereum_transaction', field: 'value', operator: 'eq', value }, ...own, { field_source: 'system', field: 'current_unix_timestamp', operator: 'lt', value: until }] });
+  /** With a fee every word of the call is held: the three the run chooses by their bound or the pair, all the others by their value. */
+  const feeRule = (call: SwapCall & { readonly fee: SwapFee }): PolicyRule => {
+    const abi = feeAbi(call), name = (word: string) => `${feeShape(call)}.${word}`;
+    return rule('Swap', call.router, feeWords(call, { pool: 0, minimum: BigInt(call.minimum), deadline: BigInt(until) }).flatMap(w => w.is === 'pool' ? [] : typeof w.value === 'string' ? [isAddress('ethereum_calldata', name(w.name), w.value, abi)]
+      : [number(name(w.name), w.is === 'minimum' ? 'gte' : w.is === 'deadline' ? 'lte' : 'eq', w.value.toString(), abi)]), call.native ? `0x${BigInt(call.amount).toString(16)}` : '0x0');
+  };
   return { version: '1.0', chain_type: 'ethereum', name: `FloFi ${grantId}`, rules: scope.calls.map(call =>
     isSolanaCall(call) ? fail('CREDENTIAL_SCOPE_INVALID') : call.kind === 'ERC20_TRANSFER' ? rule('Send', call.token, [isAddress('ethereum_calldata', 'transfer.to', call.recipient, TRANSFER_ABI), atMost('transfer.amount', call.amount, TRANSFER_ABI)])
       : call.kind === 'ERC20_APPROVE' ? rule('Approve', call.token, [isAddress('ethereum_calldata', 'approve.spender', call.spender, APPROVE_ABI), atMost('approve.amount', call.amount, APPROVE_ABI)])
         : call.kind === 'AAVE_V3_SUPPLY' ? rule('Deposit', call.pool, [isAddress('ethereum_calldata', 'supply.asset', call.asset, SUPPLY_ABI), atMost('supply.amount', call.amount, SUPPLY_ABI),
           isAddress('ethereum_calldata', 'supply.onBehalfOf', call.onBehalfOf, SUPPLY_ABI)])
+          : withFee(call) ? feeRule(call)
           // ETH sent beyond what is swapped would stay in the router for anyone to take. So with ETH both amounts are the exact one, and never with a price to stop at, which would swap only a part.
           : rule('Swap', call.router, [isAddress('ethereum_calldata', `${FLAT}.tokenIn`, call.tokenIn, SWAP_ABI), isAddress('ethereum_calldata', `${FLAT}.tokenOut`, call.tokenOut, SWAP_ABI), isAddress('ethereum_calldata', `${FLAT}.recipient`, call.recipient, SWAP_ABI),
             number(`${FLAT}.amountIn`, call.native ? 'eq' : 'lte', call.amount, SWAP_ABI), number(`${FLAT}.amountOutMinimum`, 'gte', call.minimum, SWAP_ABI), number(`${FLAT}.sqrtPriceLimitX96`, 'eq', '0', SWAP_ABI)], call.native ? `0x${BigInt(call.amount).toString(16)}` : '0x0')) };
@@ -277,8 +288,8 @@ export function grantSigned(g: GrantStatement, signature: unknown): boolean {
 export const SUPPLY_GAS = 1_500_000n;
 /** The gas a swap is given where the node cannot run it after its approval (`eth_simulateV1`): a crossing of several ticks, with the parent-chain cost of Arbitrum One. */
 export const SWAP_GAS = 1_000_000n;
-/** What a swap usually takes, for the fee shown before anyone chooses a ceiling. */
-export const SWAP_GAS_USUAL = 180_000n;
+/** What a swap usually takes, alone and with the FloFi fee in it, for the network fee shown before anyone chooses a ceiling. */
+export const SWAP_GAS_USUAL = 180_000n, FEE_SWAP_GAS_USUAL = 220_000n;
 /** Room over an estimate, and over the price of the moment. The owner's fee ceiling is held against these, and the screen that asks for a ceiling shows the same sum. */
 export const withMargin = (estimate: bigint): bigint => estimate * 3n / 2n;
 export const maxFeeOf = (gasPrice: bigint, tip: bigint): bigint => gasPrice * 2n + tip;

@@ -2,6 +2,11 @@
 /** BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-001 (ADR-0012): "Automatic within limits". The reasons it gives are in `domain/automatic-mode.ts`, in both languages. */
 export const portugueseAutomaticMode: Readonly<Record<string, string>> = {
   // Setting it up
+  'Setup closed': 'Configuração encerrada',
+  'Privy confirmed the permission is absent.': 'A Privy confirmou que a permissão não está ativa.',
+  'FloFi fee {0} {2} · Net swap {1} {2}': 'Taxa FloFi {0} {2} · Troca líquida {1} {2}', 'FloFi fee {0} {2} per run · Net swap {1} {2}': 'Taxa FloFi {0} {2} por execução · Troca líquida {1} {2}',
+  'FloFi fee included: {0} {1}.': 'Taxa FloFi incluída: {0} {1}.', 'FloFi fee and where it goes': 'taxa FloFi e para onde ela vai', 'Your automation wallet pays network fees.': 'A carteira de automação paga as taxas de rede.',
+  'Estimate · FloFi fee {0} {2} · Net swap {1} {2}': 'Estimativa · Taxa FloFi {0} {2} · Troca líquida {1} {2}',
   'Highest network fee per run ({0})': 'Maior taxa de rede por execução ({0})', 'A run sets aside about {0} {1} now, and usually spends less. Above your limit it does not run.': 'Agora uma execução reserva cerca de {0} {1}, e costuma gastar menos. Acima do seu limite ela não roda.',
   'Swap exactly {0} {1} for {2} on {3}, into your wallet {4}.': 'Trocar exatamente {0} {1} por {2} na {3}, direto para a sua carteira {4}.', 'Least to receive per run ({0})': 'Mínimo a receber por execução ({0})', 'One run would bring about {0} {1} now.': 'Agora uma execução traria cerca de {0} {1}.', 'Below this it does not swap.': 'Abaixo disso ela não troca.', 'With the max price difference, a run now can meet a minimum of up to {0} {1}.': 'Com a diferença máxima de preço, uma execução agora consegue cumprir um mínimo de até {0} {1}.', 'The price could not be read now.': 'Não foi possível ler o preço agora.',
   'No run yet: one needs {0} {1}, and {2} {1} more for fees and to keep the account': 'Nenhuma execução ainda: uma precisa de {0} {1}, e mais {2} {1} para taxas e para manter a conta', 'No run yet: keep at least {0} {1} for fees and to keep the account': 'Nenhuma execução ainda: mantenha pelo menos {0} {1} para taxas e para manter a conta',

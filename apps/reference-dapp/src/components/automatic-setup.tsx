@@ -51,11 +51,13 @@ async function until<T extends { readonly ok: boolean; readonly code?: string }>
 
 /** Takes FloFi's key off an automation wallet: the server stops using it first, then the person removes it, then Privy is asked if it is gone. */
 export async function releaseAutomationWallet(owner: WorkflowOwner, grant: Pick<GrantView, 'grantId' | 'walletAddress' | 'state'>): Promise<Outcome> {
-  if (grant.state !== 'REVOCATION_REQUESTED' && grant.state !== 'REVOKED') { const stopped = await credentialRevoke(owner, grant.grantId); if (!stopped.ok) return stopped; }
+  if (grant.state !== 'REVOCATION_REQUESTED' && grant.state !== 'REVOKED') { const stopped = await credentialRevoke(owner, grant.grantId); if (!stopped.ok) return stopped;
+    if (stopped.value.interrupted && !stopped.value.revocation) return { ok: true };
+  }
   if (grant.state === 'REVOKED') return { ok: true };
   try { await wallets().removeSigners(grant.walletAddress); } catch { return { ok: false, code: 'AUTOMATION_SIGNER_NOT_REMOVED' }; }
   const checked = await credentialRevocationComplete(owner, grant.grantId, {});
-  return !checked.ok ? checked : checked.value.state === 'REVOKED' ? { ok: true } : { ok: false, code: 'AUTOMATION_SIGNER_NOT_REMOVED' };
+  return !checked.ok ? checked : checked.value.state === 'REVOKED' || checked.value.interrupted ? { ok: true } : { ok: false, code: 'AUTOMATION_SIGNER_NOT_REMOVED' };
 }
 
 /** The wallets of this person that no automation uses. One an earlier attempt left with a permission is cleared before it is used again. */
@@ -64,12 +66,10 @@ async function freeWallets(owner: WorkflowOwner): Promise<readonly string[]> {
   if (!read.ok) return fail(read.code);
   const grants = read.value.credentials.flatMap(c => c.grants).filter(g => g.mechanism === MECHANISM), used = new Set(read.value.authorizations.flatMap(a => a.wallet ? [a.wallet.grantId] : [])), free: string[] = [];
   for (const address of held(owner)) {
-    const own = grants.filter(g => g.walletAddress === address), live = own.filter(g => !['PENDING_SIGNATURE', 'REVOKED', 'FAILED'].includes(g.state));
+    const own = grants.filter(g => g.walletAddress === address), live = own.filter(g => !['REVOKED', 'FAILED'].includes(g.state));
     if (own.some(g => used.has(g.grantId))) continue;
     let cleared = true;
     for (const grant of live) cleared = cleared && (await releaseAutomationWallet(owner, grant)).ok;
-    // Its statement may have been signed and the key added when the page was closed. This owner holds the wallet's one place, so no other automation loses anything.
-    if (cleared && own.some(g => g.state === 'PENDING_SIGNATURE')) await wallets().removeSigners(address).catch(() => undefined);
     if (cleared) free.push(address);
   }
   return free;
@@ -81,6 +81,31 @@ const sourceOf = (automation: AutomationInput, timezone: string, t: Terms) => ({
 /** What the wallet will be allowed to do, in one sentence: the exact amount, and where it goes. */
 function allowed(a: NonNullable<AutomationWalletPreviewView['automation']>, tr: (key: string, ...values: string[]) => string): string {
   return a.bought ? tr('Swap exactly {0} {1} for {2} on {3}, into your wallet {4}.', a.amount, a.symbol, a.bought.symbol, a.network, a.recipient) : a.manifest.actions.some(x => x.includes('supply')) ? tr('Deposit exactly {0} {1} in Aave V3 on {2}, credited to your wallet {3}.', a.amount, a.symbol, a.network, a.recipient) : tr('Send exactly {0} {1} on {2} to {3}.', a.amount, a.symbol, a.network, a.recipient);
+}
+
+/** The same, for the wallet's own window, which shows nothing else of the limits. */
+const described = (a: NonNullable<AutomationWalletPreviewView['automation']>, tr: (key: string, ...values: string[]) => string): string => { const fee = a.manifest.platformFee; return `${allowed(a, tr)}${fee ? ` ${tr('FloFi fee included: {0} {1}.', fee.amount, fee.symbol)}` : ''}`; };
+function probeSource(automation: AutomationInput, timezone: string) {
+  return sourceOf(automation, timezone, { amount: '99999999999', period: 'MONTH', count: '', countPeriod: 'MONTH', fee: '1', least: '1', lastDay: localDay(Date.now() + 365 * 86_400_000, timezone) });
+}
+
+/** Read-only, beside why this cannot be automatic here: only a fully specified swap with an activated fee can have an estimate. */
+export function AutomaticSwapEstimate({ owner, automation }: { owner: WorkflowOwner; automation: AutomationInput }) {
+  const { t } = useLocale();
+  const [estimate, setEstimate] = useState<AutomationWalletPreviewView['estimate']>();
+  const subject = JSON.stringify([owner, automation]);
+  useEffect(() => {
+    if (!swaps(automation)) return;
+    let live = true;
+    const timezone = 'schedule' in automation ? automation.schedule.timezone : automation.timezone;
+    const timer = setTimeout(() => {
+      void automationWalletPreview(owner, probeSource(automation, timezone)).then(r => {
+        if (live && r.ok) setEstimate(r.value.estimate);
+      }).catch(() => undefined);
+    }, 350);
+    return () => { live = false; clearTimeout(timer); };
+  }, [subject]);
+  return estimate ? <> {t('Estimate · FloFi fee {0} {2} · Net swap {1} {2}', estimate.fee, estimate.net, estimate.symbol)}</> : null;
 }
 
 export function AutomaticSetup({ owner, automation, proposalId, onLock, verify, onAuthorized, onAskInstead, disabled = false }: { owner: WorkflowOwner; /** Complete and valid, as the form would save it. */ automation: AutomationInput; proposalId?: string | undefined; onLock?: ((locked: boolean) => void) | undefined; verify?: (() => void) | undefined; onAuthorized?: ((ruleId: string) => void) | undefined;
@@ -99,7 +124,7 @@ export function AutomaticSetup({ owner, automation, proposalId, onLock, verify, 
   useEffect(() => {
     let live = true;
     setProbe(null);
-    void automationWalletPreview(owner, sourceOf(automation, timezone, { amount: '99999999999', period: 'MONTH', count: '', countPeriod: 'MONTH', fee: '1', least: '1', lastDay: localDay(Date.now() + 365 * 86_400_000, timezone) }))
+    void automationWalletPreview(owner, probeSource(automation, timezone))
       .then(r => { if (live) setProbe(r.ok ? r.value : { ok: false, problem: r.code, automation: null }); }, () => { if (live) setProbe({ ok: false, problem: 'DELEGATION_UNAVAILABLE', automation: null }); });
     return () => { live = false; };
   }, [ownerKey, subject]);
@@ -128,6 +153,8 @@ export function AutomaticSetup({ owner, automation, proposalId, onLock, verify, 
         const source = sourceOf(automation, timezone, draft), checked = await automationWalletPreview(owner, source);
         if (!checked.ok) return checked;
         if (checked.value.problem) return { ok: false, code: checked.value.problem };
+        // The fee is accepted as it was read here. Another one is shown first, and nothing is created with it.
+        if (JSON.stringify(checked.value.automation?.manifest.platformFee) !== JSON.stringify(probe?.automation?.manifest.platformFee)) { setProbe(checked.value); return { ok: false, code: 'PLATFORM_FEE_CHANGED' }; }
         setDoing('Preparing your automation wallet…');
         let grant: GrantView | null = null;
         for (const address of [...await freeWallets(owner), null]) {
@@ -142,7 +169,7 @@ export function AutomaticSetup({ owner, automation, proposalId, onLock, verify, 
         }
         const { typedData, message, policyId, signerId } = grant!.enrollment as { typedData?: PrivyTypedData; message?: string; policyId: string; signerId: string }, says = { title: t('Automation wallet'), action: t('Allow one automation') }, address = grant!.walletAddress, scope = checked.value.automation!;
         setDoing('Confirm in the FloFi Wallet window…');
-        const signature = message ? await onSolana().signMessage(address, message, { ...says, description: allowed(scope, t) }) : await wallets().signTypedData(address, typedData!, { ...says, description: allowed(scope, t) });
+        const signature = message ? await onSolana().signMessage(address, message, { ...says, description: described(scope, t) }) : await wallets().signTypedData(address, typedData!, { ...says, description: described(scope, t) });
         same();
         setDoing('Adding the permission…');
         await wallets().addSigner(address, { signerId, policyId });
@@ -161,11 +188,13 @@ export function AutomaticSetup({ owner, automation, proposalId, onLock, verify, 
   if (done) return <section className="delegation-flow" aria-label={t('Automation wallet')}>{messages}
     <p tabIndex={-1} ref={node => { node?.focus(); }} className="delegation-promise">{t('Now deposit in the automation wallet. From then on it runs by itself.')}</p><AutomationWalletFunds owner={owner} grantId={done.grantId}/></section>;
   if (!probe) return <p className="muted" role="status">{t('Checking if it can be automatic…')}</p>;
-  if (!probe.automation) return <div className="delegation-flow"><p role="alert">{automaticText(probe.problem, words) ?? t('FloFi could not complete this ({0}).', probe.problem ?? '')} {t('Nothing was created.')}</p><div className="automation-row-actions">{instead}</div></div>;
+  if (!probe.automation) return <div className="delegation-flow"><p role="alert">{automaticText(probe.problem, words) ?? t('FloFi could not complete this ({0}).', probe.problem ?? '')} {t('Nothing was created.')}</p>
+    {probe.estimate && <small className="muted">{t('Estimate · FloFi fee {0} {2} · Net swap {1} {2}', probe.estimate.fee, probe.estimate.net, probe.estimate.symbol)}</small>}<div className="automation-row-actions">{instead}</div></div>;
   const a = probe.automation, account = privy?.authenticated === true && Boolean(privy.automation), main = account && privy!.embedded.some(w => w.ecosystem === kind && !w.imported), bought = a.bought;
   const complete = Boolean(draft.amount && draft.fee && draft.lastDay && passkeyId && main && (!bought || draft.least));
   return <div className="delegation-flow automatic-setup">
-    <p className="delegation-promise">{t('FloFi will be able to do only this, without asking again:')} <strong>{allowed(a, t)}</strong></p>
+    <p className="delegation-promise">{t('FloFi will be able to do only this, without asking again:')} <strong>{allowed(a, t)}</strong>
+      {a.manifest.platformFee && <small className="muted"> {t('FloFi fee {0} {2} · Net swap {1} {2}', a.manifest.platformFee.amount, a.manifest.platformFee.net, a.manifest.platformFee.symbol)}</small>}</p>
     <div className={styles.limits}>
       {field(t('Budget ({0})', a.symbol), <span className={styles.amount}><input inputMode="decimal" autoComplete="off" aria-label={t('Budget ({0})', a.symbol)} value={draft.amount} disabled={busy} onChange={e => set({ amount: e.currentTarget.value.trim() })}/>{period(draft.period, t('Budget period'), p => set({ period: p }))}</span>)}
       {field(t('Most runs (optional)'), <span className={styles.amount}><input inputMode="numeric" autoComplete="off" aria-label={t('Most runs (optional)')} value={draft.count} disabled={busy} onChange={e => set({ count: e.currentTarget.value.replace(/\D/g, '').slice(0, 4) })}/>{period(draft.countPeriod, t('Runs period'), p => set({ countPeriod: p }))}</span>)}

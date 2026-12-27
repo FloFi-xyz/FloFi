@@ -59,3 +59,11 @@ export function collectedFeeOf(record: unknown): CollectedFee | null {
 export function legStillAuthorized(leg: ReviewedFeeLeg, plan: IntegratedFeePlan): boolean {
   return plan.kind === 'COLLECT' && plan.policyId === leg.policyId && sameTreasury(plan.treasury, leg.treasury) && plan.line.fee === leg.amount;
 }
+
+/** The fee an automatic swap's own mined transaction proved, as its settled step recorded it (`delegation/automation-wallet-driver.ts`). */
+export type AutomaticFee = { readonly chain: string; readonly address: string; readonly decimals: number; readonly amount: string; readonly policyId: string; readonly treasury: string; readonly transactionHash: string };
+export function automaticFeeOf(reconciliation: unknown): AutomaticFee | null {
+  const fee = (reconciliation as { evidence?: { platformFee?: Partial<AutomaticFee> & { verified?: unknown } } } | null)?.evidence?.platformFee;
+  return fee?.verified === true && [fee.chain, fee.address, fee.policyId, fee.treasury].every(v => typeof v === 'string') && Number.isInteger(fee.decimals) && typeof fee.amount === 'string' && /^[1-9][0-9]{0,77}$/.test(fee.amount) && /^0x[0-9a-f]{64}$/.test(fee.transactionHash ?? '')
+    ? fee as AutomaticFee : null;
+}

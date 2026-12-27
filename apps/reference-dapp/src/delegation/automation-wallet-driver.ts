@@ -12,14 +12,18 @@
  *
  * A swap (BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-002) adds a price. It is quoted in every pool of the pair at each run, takes the one that pays most, and asks the router for that quote less the
  * automation's slippage, never for less than the owner's own minimum. Its approval and the swap leave together: one waiting for the other to be mined would only let the price move in between.
+ *
+ * Where the FloFi fee is collected (BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-003) it is in the swap's own transaction, and what is quoted, swapped and held against the minimum is the net amount.
+ * It counts as received only when that transaction's own events show it reached the treasury: a swap that failed has none, and reading the same receipt again finds the same one.
  */
 import { AAVE_V3_POOL_UPGRADES } from '@defi-workflow-engine/action-registry';
 import { assertSupplyCap, erc7710, readSupplyState, reserveFlags, type SupplyRpc } from '@defi-workflow-engine/reference-compiler';
 import { assertExecutionEnabled } from '../server/execution-guard.ts';
-import { maxFeeOf, SUPPLY_GAS, SWAP_GAS, withMargin, AUTOMATION_WALLET, automationReserve, chainIdOf, encodeCall, isSolana, targetOf, type AutomationWalletNeed } from './automation-wallet.ts';
+import { feeOfCalls, maxFeeOf, SUPPLY_GAS, SWAP_GAS, withMargin, AUTOMATION_WALLET, automationReserve, chainIdOf, encodeCall, isSolana, targetOf, type AutomationWalletNeed } from './automation-wallet.ts';
 import { isSolanaCall } from './automation-wallet-solana.ts';
-import { bestQuote, encodeSwap, minimumOf, poolOf, readSwap, SWAP_VENUES, type SwapCall } from './automation-wallet-swap.ts';
+import { bestQuote, boughtIn, encodeSwap, minimumOf, NATIVE_ETHER, netOf, poolOf, readSwap, SWAP_VENUES, type SwapCall } from './automation-wallet-swap.ts';
 import { enrollmentOf } from './automation-wallet-adapter.ts';
+import { wrappedNativeOf } from '../server/universal-router/wrapped-native.ts';
 import { domainDigest } from './canonical.ts';
 import type { ChainTransport } from './chains.ts';
 import type { Reconciled, StepContext, StepDriver } from './drivers.ts';
@@ -30,12 +34,14 @@ const D = erc7710;
 const fail = (code: string): never => { throw new Error(code); };
 const TRANSFER = D.keccakHex('Transfer(address,address,uint256)');
 const GAS_ORACLE = '0x420000000000000000000000000000000000000f', L1_FEE_BOUND = D.selectorOf('getL1FeeUpperBound(uint256)');
-/** The largest signed transaction this driver makes is far below this many bytes. */
-const L1_BYTES = 512n, OP_STACK: ReadonlySet<string> = new Set(['eip155:8453']);
+/** The largest signed transaction this driver makes is far below this many bytes; with the FloFi fee in it a swap is some 900. */
+const l1Bytes = (need: AutomationWalletNeed) => feeOfCalls(need.calls) ? 1_024n : 512n, OP_STACK: ReadonlySet<string> = new Set(['eip155:8453']);
 /** An Aave deposit before its approval is mined cannot be estimated; this covers it with the parent-chain data cost of Arbitrum One. */
 const GAS_CEILING = 5_000_000n;
 /** Signed bytes are first sent within this time of the reading they rest on. */
 export const SEND_WINDOW_MS = 10 * 60_000;
+/** A swap with the FloFi fee carries a deadline the router checks: the send window, and time to be mined after it. Never past the grant's own last instant, which the policy holds. */
+const DEADLINE_SECONDS = 30 * 60;
 type Prepared = { readonly calls: readonly { readonly to: string; readonly data: string; readonly method: string; readonly gas: string; readonly value?: string }[]; readonly maxFeePerGas: string; readonly maxPriorityFeePerGas: string; readonly nonce: string;
   readonly before: { readonly token: string; readonly native: string }; readonly notAfter: number };
 type Sent = { readonly raw: string; readonly hash: string; readonly nonce: string; readonly method: string };
@@ -46,6 +52,21 @@ const needOf = (ctx: Pick<StepContext, 'binding'>): AutomationWalletNeed => ctx.
 const big = (v: unknown) => BigInt(String(v));
 const topicAddress = (t: unknown) => typeof t === 'string' && /^0x0{24}[0-9a-f]{40}$/i.test(t) ? '0x' + t.slice(26).toLowerCase() : null;
 const balanceOf = async (t: ChainTransport, token: string, who: string) => big(String(await t.rpc('eth_call', [{ to: token, data: D.selectorOf('balanceOf(address)') + who.slice(2).padStart(64, '0') }, 'latest'])).slice(0, 66));
+
+/**
+ * The FloFi fee of a mined swap, from that transaction's own events. A token goes from the wallet to the router, exactly the fee, and from the router to the treasury. ETH is wrapped by the router,
+ * exactly the fee, and unwrapped again to be paid out; the address it is paid to is in the signed bytes, and the transaction undoes whole if that payment fails. The router hands over all it holds of
+ * the asset, so the treasury may get more than the fee where a stranger left something there. What is recorded is the fee.
+ */
+function feeReceived(chain: string, swap: SwapCall, receipt: Receipt, wallet: string) {
+  const fee = swap.fee!, amount = BigInt(fee.amount), zero = '0x' + '0'.repeat(40), own = (receipt.logs ?? []).filter(l => l.address.toLowerCase() === swap.tokenIn);
+  const moved = (from: string, to: string) => own.filter(l => l.topics[0] === TRANSFER && topicAddress(l.topics[1]) === from && topicAddress(l.topics[2]) === to).map(l => BigInt(l.data));
+  const said = (event: string) => own.filter(l => l.topics[0] === D.keccakHex(event) && topicAddress(l.topics[1]) === swap.router).map(l => BigInt(l.data)), burns = wrappedNativeOf(chain, swap.tokenIn)?.events === 'MINT_BURN';
+  const taken = !swap.native ? moved(wallet, swap.router) : (burns ? moved(zero, swap.router) : said('Deposit(address,uint256)')).slice(1), given = !swap.native ? moved(swap.router, fee.treasury) : burns ? moved(swap.router, zero) : said('Withdrawal(address,uint256)');
+  if (taken.length !== 1 || taken[0] !== amount || given.length !== 1 || given[0]! < amount) fail('RECONCILIATION_MISMATCH');
+  const reserve = automationReserve(chain, swap.tokenIn) ?? fail('DRIVER_PROFILE_MISSING');
+  return { ...fee, chain, address: swap.native ? NATIVE_ETHER : swap.tokenIn, decimals: reserve.decimals, principal: swap.amount, transactionHash: receipt.transactionHash!.toLowerCase(), verified: true as const };
+}
 
 type Planned = { readonly to: string; readonly data: string; readonly method: string; readonly value: bigint };
 const hex = (v: bigint) => `0x${v.toString(16)}`;
@@ -93,8 +114,9 @@ export const automationWalletDriver: StepDriver = {
     // Something of this wallet is on its way (its owner taking funds back, for one). Its outcome changes every balance read here.
     if (big(pending) !== big(latest)) fail('AUTOMATION_WALLET_NONCE_PENDING');
     if (token < need.amount) fail('AUTOMATION_WALLET_BALANCE_LOW');
+    const until = Math.floor(Date.parse(ctx.grant.scope.expiresAt) / 1000), deadline = BigInt(Math.min(Math.floor(now / 1000) + DEADLINE_SECONDS, until));
     const quote = swap && (await bestQuote(t.rpc, chain, swap) ?? fail('SWAP_QUOTE_UNAVAILABLE')), minimum = swap && quote && (minimumOf(swap, quote.out, ctx.step.slippageBps ?? 0) ?? fail('SWAP_BELOW_MINIMUM'));
-    let calls: Planned[] = need.calls.map(call => call.kind === 'UNISWAP_V3_SWAP' ? encodeSwap(call, quote!.fee, minimum!) : isSolanaCall(call) ? fail('DRIVER_STEP_MISMATCH') : { ...encodeCall(call), value: 0n });
+    let calls: Planned[] = need.calls.map(call => call.kind === 'UNISWAP_V3_SWAP' ? encodeSwap(call, quote!.fee, minimum!, deadline) : isSolanaCall(call) ? fail('DRIVER_STEP_MISMATCH') : { ...encodeCall(call), value: 0n });
     const last = need.calls.at(-1)!;
     // An approval an earlier run left unused is for exactly this router and is spent first.
     if (swap && calls.length > 1 && big(await t.rpc('eth_call', [{ to: swap.tokenIn, data: D.selectorOf('allowance(address,address)') + wallet.slice(2).padStart(64, '0') + swap.router.slice(2).padStart(64, '0') }, 'latest'])) >= need.amount) calls = calls.slice(-1);
@@ -139,18 +161,18 @@ export const automationWalletDriver: StepDriver = {
       catch (cause) { if (cause instanceof Error && cause.message === 'DELEGATION_RPC_UNAVAILABLE') throw cause; estimate = fail('SIMULATION_REVERTED'); }
       // A token that answers `false` instead of reverting would be paid for and move nothing.
       const answer = String(await t.rpc('eth_call', [{ from: wallet, to: call.to, data: call.data, ...call.value ? { value: hex(call.value) } : {} }, 'latest']));
-      if (call.method === 'swap' ? !/^0x[0-9a-f]{64}$/i.test(answer) || big(answer) < minimum! : answer !== '0x' && !/^0x0{63}1$/.test(answer)) fail('SIMULATION_REVERTED');
+      if (call.method === 'swap' ? (boughtIn(swap!, answer) ?? -1n) < minimum! : answer !== '0x' && !/^0x0{63}1$/.test(answer)) fail('SIMULATION_REVERTED');
       gas.push(withMargin(estimate));
     }
     if (gas.some(g => g > GAS_CEILING)) fail('GAS_ESTIMATE_EXCESSIVE');
     const maxFeePerGas = maxFeeOf(big(gasPrice), big(tip));
-    const posting = OP_STACK.has(chain) ? big(await t.rpc('eth_call', [{ to: GAS_ORACLE, data: L1_FEE_BOUND + L1_BYTES.toString(16).padStart(64, '0') }, 'latest'])) * 2n * BigInt(calls.length) : 0n;
+    const posting = OP_STACK.has(chain) ? big(await t.rpc('eth_call', [{ to: GAS_ORACLE, data: L1_FEE_BOUND + l1Bytes(need).toString(16).padStart(64, '0') }, 'latest'])) * 2n * BigInt(calls.length) : 0n;
     const networkFee = gas.reduce((sum, g) => sum + g * maxFeePerGas, 0n) + posting;
     if (big(native) - (swap?.native ? need.amount : 0n) < networkFee) fail('AUTOMATION_WALLET_FEE_LOW');
     const prepared: Prepared = { calls: calls.map((c, i) => ({ to: c.to, data: c.data, method: c.method, gas: gas[i]!.toString(), ...c.value ? { value: c.value.toString() } : {} })), maxFeePerGas: maxFeePerGas.toString(), maxPriorityFeePerGas: big(tip).toString(), nonce: big(latest).toString(),
       before: { token: token.toString(), native: big(native).toString() }, notAfter: now + SEND_WINDOW_MS };
     const plan: StepPlan = { stepIndex: ctx.step.index, chain, actionType: ctx.step.actionTypes[0] ?? 'unknown', adapterId: ctx.step.adapterId ?? 'unknown', targets: [...new Set(calls.map(c => c.to))], spend: [{ asset: key, amount: need.amount }],
-      expectedReceive: quote ? [{ asset: assetKey(ctx.step.outputs[0]!), amount: quote.out }] : [], minimumReceive: quote ? [{ asset: assetKey(ctx.step.outputs[0]!), amount: minimum! }] : [], recipient: `${chain}:${need.recipient}`, slippageBps: swap ? ctx.step.slippageBps ?? 0 : 0, quotedAt: now, destinationChain: null, healthFactorAfter: null, networkFee: networkFee.toString(),
+      expectedReceive: quote ? [{ asset: assetKey(ctx.step.outputs[0]!), amount: quote.out }] : [], minimumReceive: quote ? [{ asset: assetKey(ctx.step.outputs[0]!), amount: minimum! }] : [], recipient: `${chain}:${need.recipient}`, slippageBps: swap ? ctx.step.slippageBps ?? 0 : 0, quotedAt: now, destinationChain: null, healthFactorAfter: null, networkFee: networkFee.toString(), ...swap?.fee ? { platformFee: { asset: key, ...swap.fee } } : {},
       provenance: t.provenance === 'MOCKED' ? 'MOCKED' : 'PUBLIC_READ_ONLY', simulationHash: domainDigest('flofi.automation-wallet-simulation.v1', { calls: calls.map(({ value, ...c }) => value ? { ...c, value } : c), networkFee, at: now }) };
     return { plan, prepared };
   },
@@ -160,7 +182,8 @@ export const automationWalletDriver: StepDriver = {
     const is = (c: Prepared['calls'][number], at: number): boolean => {
       const call = scope.calls[at], value = BigInt(c.value ?? '0');
       if (!call || isSolanaCall(call) || c.to !== targetOf(call)) return false;
-      return call.kind === 'UNISWAP_V3_SWAP' ? readSwap(call, { to: c.to, data: c.data, value }) !== null : value === 0n && c.data === encodeCall(call).data;
+      if (call.kind === 'UNISWAP_V3_SWAP') { const read = readSwap(call, { to: c.to, data: c.data, value }); return read !== null && (read.deadline === null || read.deadline * 1000n <= BigInt(Date.parse(scope.expiresAt))); }
+      return value === 0n && c.data === encodeCall(call).data;
     }, allowed = scope.calls;
     // The whole of it, or its last call alone when the approval before it is already on the chain.
     const from = allowed.length - calls.length;
@@ -230,7 +253,7 @@ export const automationWalletDriver: StepDriver = {
         total += x.gasLimit * x.maxFeePerGas;
         if (i >= index) remaining += x.gasLimit * x.maxFeePerGas;
       }
-      const posting = OP_STACK.has(ctx.step.chain) ? big(await ctx.transport.rpc('eth_call', [{ to: GAS_ORACLE, data: L1_FEE_BOUND + L1_BYTES.toString(16).padStart(64, '0') }, 'latest'])) * 2n : 0n;
+      const posting = OP_STACK.has(ctx.step.chain) ? big(await ctx.transport.rpc('eth_call', [{ to: GAS_ORACLE, data: L1_FEE_BOUND + l1Bytes(needOf(ctx)).toString(16).padStart(64, '0') }, 'latest'])) * 2n : 0n;
       if (total + posting * BigInt(sent.length) > BigInt(scope.maxNetworkFee) || remaining + posting * BigInt(p.calls.length) + (swap?.native ? BigInt(swap.amount) : 0n) > BigInt(p.before.native)) fail('SUBMISSION_WITHHELD');
     }
     /** Signed with room over an estimate that moves a little with every block (on Arbitrum One it carries the parent chain's cost): it has to cover the one of now, not repeat it. */
@@ -275,12 +298,13 @@ export const automationWalletDriver: StepDriver = {
     if (!action) return { status: 'REVERTED', spent: [], received: [], evidence, code: 'SUBMISSION_REPLACED' };
     if (action.status !== '0x1') return { status: 'REVERTED', spent: [], received: [], evidence };
     if (swap) {
-      // The pool's own transfers: the exact amount in, and what it sent to the owner, which is what was received.
+      // The pool's own transfers: the exact amount in (less the FloFi fee), and what it sent to the owner, which is what was received.
       const asked = readSwap(swap, D.decodeSignedEip1559(sent.at(-1)!.raw).tx) ?? fail('RECONCILIATION_MISMATCH'), pool = poolOf(SWAP_VENUES[ctx.step.chain] ?? fail('DRIVER_PROFILE_MISSING'), swap, asked.fee);
       const transfers = (token: string, from: string, to: string) => (action.logs ?? []).filter(l => l.address.toLowerCase() === token && l.topics[0] === TRANSFER && topicAddress(l.topics[1]) === from && topicAddress(l.topics[2]) === to).map(l => BigInt(l.data));
       const paid = transfers(swap.tokenIn, swap.native ? swap.router : wallet, pool), got = transfers(swap.tokenOut, pool, swap.recipient);
-      if (paid.length !== 1 || paid[0] !== need.amount || got.length !== 1 || got[0]! < asked.minimum) fail('RECONCILIATION_MISMATCH');
-      return { status: 'CONFIRMED', spent: [{ asset: key, amount: need.amount }], received: [{ asset: `${ctx.step.chain}/erc20:${swap.tokenOut}`, amount: got[0]! }], evidence: { ...evidence, pool, minimum: asked.minimum.toString() } };
+      if (paid.length !== 1 || paid[0] !== netOf(swap) || got.length !== 1 || got[0]! < asked.minimum) fail('RECONCILIATION_MISMATCH');
+      const platformFee = swap.fee ? { platformFee: feeReceived(ctx.step.chain, swap, action, wallet) } : {};
+      return { status: 'CONFIRMED', spent: [{ asset: key, amount: need.amount }], received: [{ asset: `${ctx.step.chain}/erc20:${swap.tokenOut}`, amount: got[0]! }], evidence: { ...evidence, pool, minimum: asked.minimum.toString(), ...platformFee } };
     }
     // The payment itself, not a balance: the owner may have moved funds in the same block.
     const moved = (action.logs ?? []).filter(l => l.address.toLowerCase() === need.asset && l.topics[0] === TRANSFER && topicAddress(l.topics[1]) === wallet);

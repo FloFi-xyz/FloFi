@@ -12,6 +12,8 @@
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } from 'node:crypto';
 import { formatRequestForAuthorizationSignature } from '@privy-io/node';
 import { base58Encode, erc7710, fromBase64, parseMessageV0, parseTransaction, readU64, serializeTransaction, toBase64 } from '@defi-workflow-engine/reference-compiler';
+import { JUPITER_SOLANA_MAINNET, SOLANA_MAINNET_TRANSFER } from '@defi-workflow-engine/action-registry';
+import { accountOf } from './automation-wallet-solana.ts';
 import { readAnchor, type AnchorIdl } from './anchor-idl.ts';
 import { checksum } from './automation-wallet.ts';
 import { evmWallet } from './evm-wallet.test-harness.ts';
@@ -54,15 +56,15 @@ export const allows = (policy: Json | undefined, method: string, tx: Json, now: 
   return !met.some(r => r.action === 'DENY') && met.some(r => r.action === 'ALLOW');
 };
 
-const PROGRAM = { system: '11111111111111111111111111111111', token: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' };
+const PROGRAM = { ...SOLANA_MAINNET_TRANSFER.programs, jupiter: JUPITER_SOLANA_MAINNET.programs.jupiter };
 /**
  * A Solana policy as Privy documents it: every instruction of the transaction needs an ALLOW rule of its own; a condition on an address that the transaction only names through a lookup table
  * cannot be evaluated, and the transaction is refused.
  */
-export function allowsSolana(policy: Json | undefined, transaction: string, now: number): boolean {
+export function instructionPolicyAllows(policy: Json | undefined, transaction: string, now: number): boolean {
   const message = parseMessageV0(parseTransaction(fromBase64(transaction, 2_048)).message), rules = ((policy?.rules ?? []) as Json[]).filter(r => r.method === 'signTransaction');
   const LOOKED_UP = 'in a lookup table';
-  return message.instructions.every(ix => {
+  return message.instructions.length > 0 && message.instructions.every(ix => {
     const programId = message.staticKeys[ix.programIdIndex]!, accounts = ix.accounts.map(i => ({ pubkey: message.staticKeys[i] ?? LOOKED_UP })), at = (i: number) => accounts[i]?.pubkey, data = ix.data;
     const fields: Record<string, Record<string, string | bigint | undefined>> = { solana_program_instruction: { programId },
       solana_system_program_instruction: programId === PROGRAM.system && data[0] === 2 && data.length === 12 ? { instructionName: 'Transfer', 'Transfer.from': at(0), 'Transfer.to': at(1), 'Transfer.lamports': readU64(data, 4) } : {},
@@ -81,6 +83,41 @@ export function allowsSolana(policy: Json | undefined, transaction: string, now:
     }));
     return met.length > 0 && met.every(r => r.action === 'ALLOW');
   });
+}
+
+/**
+ * Extra invariant required of a future signer. This is a separate test oracle,
+ * not a feature of the Privy rules above. For one exact-input run there must be
+ * exactly one payment or swap. Even two smaller payments are not that run.
+ */
+export function allowsSolana(policy: Json | undefined, transaction: string, now: number): boolean {
+  if (!instructionPolicyAllows(policy, transaction, now)) return false;
+  const message = parseMessageV0(parseTransaction(fromBase64(transaction, 2_048)).message);
+  const rules = policy!.rules as Json[], swap = rules.some(r => r.name === 'Swap'), wrap = rules.some(r => r.name === 'Wrap');
+  const open = rules.find(r => r.name === 'Token account');
+  const accounts = (open?.conditions as Json[] | undefined)?.find(c => c.operator === 'in')?.value as string[] | undefined;
+  const list = [...message.instructions];
+  function take(program: string, opcode?: number, account?: string): boolean {
+    const ix = list[0];
+    if (!ix || message.staticKeys[ix.programIdIndex] !== program || opcode !== undefined && ix.data[0] !== opcode ||
+        account && message.staticKeys[ix.accounts[1]!] !== account) return false;
+    list.shift();
+    return true;
+  }
+  if (message.header[0] !== 1 || !take(PROGRAM.computeBudget, 2)) return false;
+  take(PROGRAM.computeBudget, 3);
+  if (wrap) {
+    take(PROGRAM.token, 9);
+    if (!take(PROGRAM.system, 2)) return false;
+  }
+  for (const address of accounts ?? []) if (!take(PROGRAM.associatedToken, 1, address)) return false;
+  if (swap && list[0]) {
+    const source = message.staticKeys[list[0].accounts[1]!], mint = message.staticKeys[list[0].accounts[3]!];
+    // An inline source mint must derive the pinned account. Only the worker resolves lookup tables.
+    if (mint && source !== accountOf(message.staticKeys[0]!, mint)) return false;
+  }
+  if (swap ? !take(PROGRAM.jupiter) : open ? !take(PROGRAM.token, 12) : !take(PROGRAM.system, 2)) return false;
+  return (!wrap || take(PROGRAM.token, 9)) && list.length === 0;
 }
 
 export const DOUBLE_SIGNER_ID = 'signerflofi0000000000001';
