@@ -12,7 +12,7 @@ import { stepCapability, type CapabilityMode, type Mechanism, type TemplateNeed 
 import { domainDigest } from './canonical.ts';
 import type { Namespace, StepRequirement, WorkflowRequirement } from './steps.ts';
 import type { SerialWorkflowCall } from './workflow-grants.ts';
-import { AUTOMATION_WALLET, automationWalletWorkflow, minimumOfCalls, sameCalls, type AutomationWalletScope, type AutomationWalletServe } from './automation-wallet.ts';
+import { AUTOMATION_WALLET, automationWalletWorkflow, feeOfCalls, minimumOfCalls, sameCalls, type AutomationWalletScope, type AutomationWalletServe } from './automation-wallet.ts';
 
 export type EvmPairScope = { readonly tokenIn: string; readonly tokenOut: string; readonly perCallInputCap: string };
 /** BUILD-FLOFI-SINGLE-AUTH-WORKFLOW-UX-001: the Aave V3 market a grant may Supply to / Borrow from, per asset and per call (native units). */
@@ -150,8 +150,8 @@ export function resolveAuthorityGraph(requirement: WorkflowRequirement, grants: 
  */
 export function automationWalletGraph(requirement: WorkflowRequirement, grant: GrantView | null, owner: string, serve: AutomationWalletServe, now: number): AuthorityGraph {
   const failed = (code: string): AuthorityGraph => ({ ok: false, failures: [{ stepIndex: 0, code }], bindings: [] });
-  // The least a swap may bring is not in the workflow: it is the owner's own term, fixed in the grant they signed.
-  const capability = automationWalletWorkflow(requirement, owner, serve, grant?.scope.mechanism === AUTOMATION_WALLET ? minimumOfCalls(grant.scope.calls) : null);
+  // The least a swap may bring is not in the workflow, and neither is the FloFi fee: both are terms fixed in the grant the owner signed.
+  const calls = grant?.scope.mechanism === AUTOMATION_WALLET ? grant.scope.calls : [], capability = automationWalletWorkflow(requirement, owner, serve, minimumOfCalls(calls), feeOfCalls(calls));
   if (!capability.ok) return failed(capability.code);
   if (!grant) return failed('CREDENTIAL_NOT_FOUND');
   if (grant.scope.mechanism !== AUTOMATION_WALLET || grant.scope.workflowHash !== requirement.workflowHash) return failed('AUTHORIZATION_WORKFLOW_MISMATCH');

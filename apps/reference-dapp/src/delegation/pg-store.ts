@@ -145,7 +145,8 @@ export function createPgDelegationStore(db: Database, tenantId: string) {
     },
     /** Inside the rule's own creation: the grant is locked, ACTIVE, and no other automation of any state still to be signed or running has it. */
     async currentWalletGrant(grant: GrantRecord): Promise<boolean> {
-      const row = (await db.query(`SELECT grant_id,tenant_id FROM credential_grants WHERE session_address=$1 AND mechanism=$2 AND state <> 'FAILED'
+      const row = (await db.query(`SELECT grant_id,tenant_id FROM credential_grants WHERE session_address=$1 AND mechanism=$2
+        AND (state <> 'FAILED' OR verification->>'code' IN ('ENROLLMENT_CANCELLED','ENROLLMENT_EXPIRED'))
         ORDER BY (state IN ('PENDING_SIGNATURE','ACTIVE','UNCERTAIN','REVOCATION_REQUESTED')) DESC, created_at DESC, grant_id DESC LIMIT 1`, [grant.walletAddress, AUTOMATION_WALLET])).rows[0];
       return row?.tenant_id === tenantId && row?.grant_id === grant.grantId;
     },

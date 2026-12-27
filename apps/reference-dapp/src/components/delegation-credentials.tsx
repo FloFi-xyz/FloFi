@@ -168,11 +168,11 @@ function GrantCard({ g, owner, busy, run }: { g: GrantView; owner: WorkflowOwner
         return credentialRevocationComplete(owner, g.grantId, {});
       }
       return credentialRevocationComplete(owner, g.grantId, { signedTransaction: await signSolanaWith(g.walletAddress, String(payload.transaction), solana.session) });
-    }, g.scope.kind === 'AUTOMATION_WALLET' ? 'Revoked. FloFi can no longer sign with this wallet.' : 'Revocation submitted by your wallet and checked on-chain.');
+    }, g.interrupted || g.state === 'PENDING_SIGNATURE' ? 'Privy confirmed the permission is absent.' : g.scope.kind === 'AUTOMATION_WALLET' ? 'Revoked. FloFi can no longer sign with this wallet.' : 'Revocation submitted by your wallet and checked on-chain.');
   }
   return <li className="automation-card delegation-grant" aria-label={t('Credential {0} on {1}', short(g.walletAddress), g.network)} data-state={g.state}>
     <header className="automation-card-head"><div><h3>{g.network} · {short(g.walletAddress)}</h3><p>{t(g.mechanism === 'EVM_ERC7710_METAMASK_V1_3' ? 'MetaMask delegation (ERC-7710)' : g.scope.kind === 'AUTOMATION_WALLET' ? 'Automation wallet' : 'SPL token delegation')}</p></div>
-      <span className="automation-badge" data-state={g.state}>{t(STATE[g.state] ?? g.state)}</span></header>
+      <span className="automation-badge" data-state={g.state}>{t(g.interrupted ? 'Setup closed' : STATE[g.state] ?? g.state)}</span></header>
     {g.scope.kind === 'EVM' && g.scope.aave && <p>{t('Aave V3 for this wallet only: supply {0}; variable-rate borrow {1} (on-chain ceiling per call: {2})',
       g.scope.aave.supply.map(x => `${x.asset} ≤ ${x.perCallCap}`).join(', ') || '—', g.scope.aave.borrow.map(x => `${x.asset} ≤ ${x.perCallCap}`).join(', ') || '—',
       g.scope.aave.borrow.map(x => `< ${x.onChainCeiling} ${x.asset}`).join(', ') || '—')}</p>}
@@ -187,7 +187,7 @@ function GrantCard({ g, owner, busy, run }: { g: GrantView; owner: WorkflowOwner
       {(g.state === 'ACTIVE' || g.state === 'UNCERTAIN') && <button type="button" className="workspace-action" disabled={busy} onClick={() => void run(() => credentialReverify(owner, g.grantId), g.scope.kind === 'AUTOMATION_WALLET' ? 'Checked with Privy.' : 'Verified on-chain.')}>{t('Verify again')}</button>}
       {['ACTIVE', 'UNCERTAIN', 'EXPIRED'].includes(g.state) && <button type="button" className="workspace-action workspace-action-danger" disabled={busy} onClick={() => void run(() => credentialRevoke(owner, g.grantId),
         g.scope.kind === 'AUTOMATION_WALLET' ? 'FloFi stopped using this wallet. Now take its permission off.' : 'FloFi stopped using this Credential. Now confirm the on-chain revocation in your wallet.')}>{t('Revoke credential')}</button>}
-      {g.state === 'REVOCATION_REQUESTED' && <button type="button" className="workspace-action primary-action" disabled={busy} onClick={() => void finishRevocation()}>{t(g.scope.kind === 'AUTOMATION_WALLET' ? 'Finish revoking' : 'Revoke on-chain with your wallet')}</button>}
+      {(g.state === 'REVOCATION_REQUESTED' || g.interrupted || g.state === 'PENDING_SIGNATURE' && g.scope.kind === 'AUTOMATION_WALLET') && <button type="button" className={`workspace-action${g.absent ? '' : ' primary-action'}`} disabled={busy} onClick={() => void finishRevocation()}>{t(g.absent ? 'Verify again' : g.scope.kind === 'AUTOMATION_WALLET' ? 'Finish revoking' : 'Revoke on-chain with your wallet')}</button>}
     </div>
   </li>;
 }

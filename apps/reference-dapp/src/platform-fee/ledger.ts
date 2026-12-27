@@ -35,7 +35,7 @@ import { accountedExecution, type FeeActivation } from './activation';
 import { readRunRecord } from '../admin/analytics/indexer.ts';
 import { singleFlowEnvironment, singleFlowFeeBasis, singleFlowOutcome } from './single-flow';
 import { SETTLEMENT_WORKFLOW_PREFIX, type Collection } from './settlement';
-import { reviewedFeeLeg } from './integrated-leg.ts';
+import { automaticFeeOf, reviewedFeeLeg } from './integrated-leg.ts';
 
 export type LedgerState = 'DUE' | 'NOT_APPLICABLE' | 'WAIVED' | 'UNSUPPORTED' | 'COLLECTION_PENDING' | 'COLLECTED' | 'COLLECTION_FAILED';
 export type LedgerEntry = { readonly workflowRunId: string; readonly state: LedgerState; readonly reason: string | null; readonly lines: readonly FeeLine[];
@@ -274,7 +274,9 @@ async function accrueSingleFlows(db: Database, tenantId: string, activation: Fee
 }
 
 /** Admin read model: ledger rows whose execution completed (or, for a waived one, was accounted) in the period, aggregated per state, exact asset and
- * origin; no identifier leaves. Never converted to money. */
+ * origin; no identifier leaves. Never converted to money.
+ * BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-003: an automatic swap has no run and no row here. Its settled step is its record, written once and never again, with the fee its own transaction
+ * proved: that is collected revenue like any other, of the automation origin, on the day it settled. */
 export type FeeTotals = {
   readonly migrated: boolean;
   readonly byState: Readonly<Partial<Record<LedgerState, number>>>;
@@ -358,6 +360,20 @@ export async function loadFeeTotals(db: Queryable, tenantId: string, period: { r
         collectedByOrigin.set(originKey, line);
       }
     }
+  }
+  // One settled step, one transaction, one fee. `evidence` says whether it ran against the loopback harness.
+  const automatic = environment === 'PUBLIC_TESTNET' ? [] : (await db.query<{ reconciliation: unknown }>(`SELECT s.reconciliation FROM delegated_execution_steps s
+    WHERE s.tenant_id = $1 AND s.state = 'RECONCILED' AND s.updated_at >= $2 AND s.updated_at < $3 AND s.reconciliation #>> '{evidence,platformFee,verified}' = 'true'
+      AND (s.reconciliation #>> '{evidence,provenance}' = 'MOCKED') = $4 LIMIT 20001`, [tenantId, period.from, period.to, environment === 'MOCKED'])).rows;
+  if (automatic.length > 20_000) throw new Error('PLATFORM_FEE_TOTALS_TRUNCATED');
+  for (const row of automatic) {
+    const fee = automaticFeeOf(row.reconciliation);
+    if (!fee) throw new Error('PLATFORM_FEE_EVIDENCE_INVALID');
+    const key = `${fee.chain}|${fee.address}|${fee.decimals}`, asset = { chainId: fee.chain, address: fee.address, decimals: fee.decimals, fee: 0n };
+    const all = collected.get(key) ?? { ...asset }, own = collectedByOrigin.get('automation|' + key) ?? { ...asset, origin: 'automation' };
+    all.fee += BigInt(fee.amount); own.fee += BigInt(fee.amount);
+    collected.set(key, all); collectedByOrigin.set('automation|' + key, own);
+    byState.COLLECTED = (byState.COLLECTED ?? 0) + 1; byOrigin.automation = (byOrigin.automation ?? 0) + 1;
   }
   return { migrated: true, byState, byOrigin: byOrigin as FeeTotals['byOrigin'],
     dueByAsset: [...due.values()].map(d => ({ ...d, fee: d.fee.toString() })).sort((a, b) => a.chainId.localeCompare(b.chainId) || a.address.localeCompare(b.address)),

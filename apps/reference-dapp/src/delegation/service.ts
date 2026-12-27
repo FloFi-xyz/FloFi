@@ -42,6 +42,7 @@ import { digestBytes } from './canonical.ts';
 import type { ChainTransport } from './chains.ts';
 import type { DelegationConfig } from './config.ts';
 import { EXECUTOR_FUNDED_GAS_RETIRED } from './config.ts';
+import { automaticFeeOf } from '../platform-fee/integrated-leg.ts';
 import { delegatedInputOf } from './automation-source.ts';
 import { isCredentialInput, type CredentialInput, type DelegatedAutomationInput } from './definition.ts';
 import { authorizationDigest, buildManifest, executionSpend, manifestHash, universalAuthorization, walletWorkflowAuthorization, wideningOf, type DelegatedAuthorizationManifest,
@@ -90,6 +91,12 @@ export function createDelegationService(deps: DelegationServiceDeps) {
       ...bought ? { bought: { symbol: bought.symbol, minimum: display(bought.minimum, bought.decimals) } } : {}, feeSymbol: fee.symbol,
       recipient: call.kind === 'AAVE_V3_SUPPLY' ? call.onBehalfOf : 'recipient' in call ? call.recipient : call.spender, maxNetworkFee: display(s.maxNetworkFee, fee.decimals) };
   };
+  const interrupted = (g: GrantRecord) => g.mechanism === AUTOMATION_WALLET && g.state === 'FAILED'
+    && (g.verification?.code === 'ENROLLMENT_CANCELLED' || g.verification?.code === 'ENROLLMENT_EXPIRED');
+  const unfinished = (g: GrantRecord) => g.mechanism === AUTOMATION_WALLET && (g.state === 'PENDING_SIGNATURE' || interrupted(g));
+  async function closeEnrollment(owner: Owner, grant: GrantRecord) {
+    return grantView(grant.state === 'FAILED' ? grant : await store.settleEnrollment(owner, grant.grantId, grant.version, { ok: false, code: 'ENROLLMENT_CANCELLED' }, deps.now()));
+  }
   function grantView(g: GrantRecord): GrantView {
     const s = g.scope, decimals = (mint: string) => s.mechanism === 'SOLANA_SPL_DELEGATE_V1' ? s.accounts.find(a => a.mint === mint)?.decimals ?? 0 : 0;
     const profile = delegationSwapProfile(g.chain, config.mainnetChains), symbol = (token: string) => profile ? token === profile.usdc ? 'USDC' : token === profile.weth ? 'WETH' : token : token;
@@ -106,7 +113,7 @@ export function createDelegationService(deps: DelegationServiceDeps) {
       : { kind: 'SOLANA' as const, tokens: (s as Extract<GrantScope, { mechanism: 'SOLANA_SPL_DELEGATE_V1' }>).accounts.map(a => ({ symbol: Object.values(SOLANA_DEVNET_TOKENS).find(t => t.mint === a.mint)?.symbol ?? a.mint,
           amount: display(a.amount, decimals(a.mint)), tokenAccount: a.tokenAccount })) };
     return { grantId: g.grantId, credentialId: g.credentialId, walletNamespace: g.walletNamespace, walletAddress: g.walletAddress, chain: g.chain, network: networkLabel(g.chain),
-      mechanism: g.mechanism, state: g.state, scope, sessionAddress: g.sessionAddress, commitment: g.commitment, passkeyId: g.passkeyId, verifiedAt: g.verifiedAt,
+      mechanism: g.mechanism, state: g.state, ...interrupted(g) ? { interrupted: true, ...g.verification?.code === 'ENROLLMENT_CANCELLED' ? { absent: true } : {} } : {}, scope, sessionAddress: g.sessionAddress, commitment: g.commitment, passkeyId: g.passkeyId, verifiedAt: g.verifiedAt,
       validFrom: s.validFrom, expiresAt: s.expiresAt, callsUsed: g.callsUsed, enrollment: g.state === 'PENDING_SIGNATURE' ? Object.fromEntries(Object.entries(g.enrollment).filter(([key]) => key !== 'accountId' && key !== 'personDigest')) : null,
       revocation: g.state === 'REVOCATION_REQUESTED' ? g.revocation : null, onChain: ENFORCEMENT[g.mechanism].provider ?? ENFORCEMENT[g.mechanism].onChain, application: ENFORCEMENT[g.mechanism].application };
   }
@@ -124,6 +131,7 @@ export function createDelegationService(deps: DelegationServiceDeps) {
         budgets: a.budgets.map(b => ({ period: b.period, amount: display(b.amount, a.decimals) })) })),
       recipients: m.recipients, maxExecutionsPerPeriod: m.limits.maxExecutionsPerPeriod, cooldownSeconds: m.limits.cooldownSeconds, maxSlippageBps: m.limits.maxSlippageBps, minHealthFactor: m.limits.minHealthFactor, ...m.limits.maxNetworkFee === undefined ? {} : { maxNetworkFee: display(m.limits.maxNetworkFee, feeAsset(m.chains[0]!).decimals), feeSymbol: feeAsset(m.chains[0]!).symbol },
       ...m.limits.minimumReceive === undefined ? {} : { minimumReceive: m.assets.filter(a => a.role === 'OUTPUT').map(a => ({ symbol: a.symbol, amount: display(m.limits.minimumReceive!, a.decimals) }))[0]! },
+      ...m.assets.filter(a => a.asset === m.limits.platformFee?.asset).slice(0, 1).reduce((_, a) => ({ platformFee: { symbol: a.symbol, amount: display(m.limits.platformFee!.amount, a.decimals), net: display(m.limits.platformFee!.net, a.decimals) } }), {}),
       validFrom: m.validFrom, expiresAt: m.expiresAt, enforcement: m.enforcement, setupSignatures };
   }
   async function budgetView(m: DelegatedAuthorizationManifest): Promise<BudgetView[]> {
@@ -152,6 +160,7 @@ export function createDelegationService(deps: DelegationServiceDeps) {
       settledAt: e.settledAt?.toISOString() ?? null, evidenceLevel: (e.evidence?.evidenceLevel as string | undefined) ?? null,
       steps: steps.map(s => ({ step: s.stepIndex, state: s.state, chain: s.chain, network: networkLabel(s.chain), credentialId: s.credentialId, grantId: s.grantId, mechanism: s.mechanism,
         grantCommitment: s.grantCommitment, submissions: ((s.submission?.hashes ?? []) as string[]), spent: amounts(s.reconciliation?.spent), received: amounts(s.reconciliation?.received),
+        ...amounts([automaticFeeOf(s.reconciliation)].flatMap(fee => fee && manifest?.limits.platformFee ? [{ asset: manifest.limits.platformFee.asset, amount: fee.amount }] : [])).reduce((_, platformFee) => ({ platformFee: { ...platformFee, net: manifest!.assets.filter(a => a.asset === platformFee.asset).map(a => display(manifest!.limits.platformFee!.net, a.decimals))[0] ?? '' } }), {}),
         code: s.code, provenance: (s.reconciliation?.evidence as { provenance?: string } | undefined)?.provenance ?? null })) };
   }
   async function liveGrants(owner: Owner) { return (await store.grants(owner)); }
@@ -365,7 +374,13 @@ export function createDelegationService(deps: DelegationServiceDeps) {
       const grant = await store.grant(owner, grantId) ?? refuse('CREDENTIAL_NOT_FOUND');
       const transport = deps.transport(grant.chain, 'owner') ?? refuse('DELEGATION_CHAIN_UNAVAILABLE');
       if (grant.mechanism === AUTOMATION_WALLET && !await store.currentWalletGrant(grant)) refuse('AUTOMATION_WALLET_IN_USE');
+      const pending = unfinished(grant);
+      if (pending) await wallets.requireAccount(owner, grantId);
       const revocation = await adapterOf(grant.mechanism, deps.walletAdapter).prepareRevocation(grant, transport);
+      // A pending grant cannot execute. Keep its wallet reserved until Privy confirms there is no signer.
+      if (pending) return revocation.kind === 'AUTOMATION_SIGNER_ABSENT'
+        ? closeEnrollment(owner, grant)
+        : { ...grantView(grant), revocation };
       const requested = await store.requestRevocation(owner, grantId, revocation, deps.now());
       await deps.signer?.destroy(grant.sessionKeyRef).catch(() => undefined);
       deps.log('delegation.credential_revocation_requested', { grant: grantId });
@@ -373,9 +388,17 @@ export function createDelegationService(deps: DelegationServiceDeps) {
     },
     async credentialRevocationComplete(owner: Owner, grantId: string, response: unknown): Promise<GrantView> {
       const grant = await store.grant(owner, grantId) ?? refuse('CREDENTIAL_NOT_FOUND');
-      if (grant.state !== 'REVOCATION_REQUESTED' && grant.state !== 'UNCERTAIN') refuse('CREDENTIAL_REVOCATION_NOT_REQUESTED');
+      const pending = unfinished(grant);
+      if (pending) {
+        await wallets.requireAccount(owner, grantId);
+        if (!await store.currentWalletGrant(grant)) refuse('AUTOMATION_WALLET_IN_USE');
+      } else if (grant.state !== 'REVOCATION_REQUESTED' && grant.state !== 'UNCERTAIN') refuse('CREDENTIAL_REVOCATION_NOT_REQUESTED');
       const transport = deps.transport(grant.chain, 'owner') ?? refuse('DELEGATION_CHAIN_UNAVAILABLE');
       const outcome = await adapterOf(grant.mechanism, deps.walletAdapter).verifyRevocation(grant, response, transport);
+      if (pending) {
+        if (outcome.state !== 'REVOKED') refuse('AUTOMATION_SIGNER_NOT_REMOVED');
+        return closeEnrollment(owner, grant);
+      }
       return grantView(await store.confirmRevocation(owner, grantId, outcome.state === 'REVOKED' ? 'REVOKED' : 'UNCERTAIN', outcome.verification, deps.now()));
     },
 
@@ -407,8 +430,8 @@ export function createDelegationService(deps: DelegationServiceDeps) {
       if (a.state !== 'PENDING_SIGNATURE') refuse(`AUTHORIZATION_${a.state}`);
       const rev = await store.revision(authorizationId, a.latestRevision) ?? refuse('AUTHORIZATION_NOT_FOUND');
       if (rev.manifest.credentials.some(c => c.mechanism === AUTOMATION_WALLET)) {
-        await wallets.requireAccount(owner, rev.manifest.credentials[0]!.grantId);
-        if (!config.wallets?.open) refuse('AUTOMATION_WALLETS_OFF');
+        // What the signature would be refused for is said before it is asked.
+        wallets.requireEnabled((await wallets.requireAccount(owner, rev.manifest.credentials[0]!.grantId)).scope);
         if (!await prepareBoundCatalog(rev.strategy)) refuse('ASSET_CATALOG_UNAVAILABLE');
       }
       const composed = composeWorkflowBound(rev.strategy, rev.workflowHash);
@@ -437,7 +460,10 @@ export function createDelegationService(deps: DelegationServiceDeps) {
     async authorizationSign(owner: Owner, authorizationId: string, revision: number, assertion: unknown): Promise<AuthorizationView> {
       const a = await store.authorization(owner, authorizationId) ?? refuse('AUTHORIZATION_NOT_FOUND');
       const rev = await store.revision(authorizationId, revision) ?? refuse('AUTHORIZATION_NOT_FOUND');
-      if (rev.manifest.credentials[0]?.mechanism === AUTOMATION_WALLET) await wallets.requireAccount(owner, rev.manifest.credentials[0].grantId);
+      if (rev.manifest.credentials[0]?.mechanism === AUTOMATION_WALLET) {
+        const { scope } = await wallets.requireAccount(owner, rev.manifest.credentials[0].grantId);
+        wallets.requireEnabled(scope);
+      }
       if (!config.wallets?.open && rev.manifest.credentials.some(c => c.mechanism === AUTOMATION_WALLET)) refuse('AUTOMATION_WALLETS_OFF');
       if (!rev.envelope || !rev.envelopeDigest || a.latestRevision !== revision) refuse('AUTHORIZATION_NOT_PENDING');
       const passkey = await store.passkey(owner, rev.envelope!.passkeyId);
