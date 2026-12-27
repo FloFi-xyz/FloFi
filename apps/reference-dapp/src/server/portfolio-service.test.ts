@@ -205,7 +205,8 @@ describe('positions', () => {
     expect(value.rewards?.map(item => [item.positionId.split(':').at(-1), item.code])).toEqual([[one, null], [two, 'REWARDS_NOT_READ']]);
     expect(collectablePart(value)).toEqual({ usd: '2.00', complete: false });
     // Nothing recorded so far, and a pool that says nothing of its fees, are not "nothing to collect".
-    const bare = (rows: SnapshotRow[]) => collectablePart({ ...value, rows, rewards: [] }), of = value.rows.find(row => row.kind === 'REWARD')!, { recorded: _recorded, ...whole } = of, fee = { ...whole, kind: 'COLLECTABLE_FEE' as const, units: '0', valueUsd: '0.00' };
+    const bare = (rows: SnapshotRow[]) => collectablePart({ ...value, rows, rewards: [] }), of = value.rows.find(row => row.kind === 'REWARD')!, { recorded: _left, ...whole } = of, fee = { ...whole, kind: 'COLLECTABLE_FEE' as const, units: '0', valueUsd: '0.00' };
+    void _left;
     expect(bare([{ ...of, units: '0', recorded: true }])).toEqual({ usd: null, complete: false }); expect(bare([{ ...whole, units: '0' }])).toEqual({ usd: null, complete: true });
     expect(collectableGaps({ ...value, rows: [{ ...of, units: '0', recorded: true }], rewards: [] }).map(gap => gap.text)).toContain('These positions may have more to collect than FloFi could read: {0}.');
     expect([bare([{ ...of, kind: 'LIQUIDITY' }]).complete, bare([{ ...of, kind: 'LIQUIDITY' }, fee]).complete]).toEqual([false, true]);
