@@ -25,6 +25,7 @@ import { loadFeeTotals } from '../platform-fee/ledger';
 import { grantDigest, policyHash, policyOf } from './automation-wallet.ts';
 import { postingGas } from './automation-wallet-driver.ts';
 import { encodeSwap, feeWords, FLAT, FLAT_SIGNATURE, poolOf, SWAP_VENUES, type SwapCall } from './automation-wallet-swap.ts';
+import type { GrantView } from './views.ts';
 import { privyDouble, signAs, signDigestAs, type DoubleWallet } from './automation-wallet.test-harness.ts';
 import { evmWallet } from './delegation.test-harness.ts';
 import { createEvmDouble } from './harness/evm-double.ts';
@@ -490,6 +491,46 @@ describe('what can be automatic', { timeout: 60_000 }, () => {
     await t.db.query('DROP INDEX credential_grants_automation_wallet');
     expect((await s.service.overview(s.owner)).availability.automationWallet).toMatchObject({ unavailable: 'AUTOMATION_WALLET_SCHEMA_REQUIRED' });
     await expect(run('automationWalletPrepare', { source: s.source(), walletAddress: (await s.privy.createWallet()).address, passkeyId: s.passkeyId })).rejects.toThrow('AUTOMATION_WALLET_SCHEMA_REQUIRED');
+  });
+  describe('two pages open on one new wallet', () => {
+    /** The second page replaces the first one's setup, or closes it before it prepares its own, as the screen does. */
+    async function two(how: 'replaced' | 'closed' = 'replaced') {
+      const s = await setup(), wallet = await s.privy.createWallet(), policy = (g: GrantView) => (g.enrollment as { policyId: string }).policyId;
+      const prepare = () => s.service.wallets.prepare(s.owner, { accessToken: s.privy.accessToken(), source: s.source(), walletAddress: wallet.address, passkeyId: s.passkeyId });
+      const first = await prepare(); if (how === 'closed') expect(await s.service.credentialRevoke(s.owner, first.grantId)).toMatchObject({ state: 'FAILED', interrupted: true, absent: true });
+      s.plus(1_000); const second = await prepare();
+      return { s, wallet, prepare, first, second, policy, signers: () => wallet.signers.length };
+    }
+    it.each([['replaced', 'still open'], ['closed', 'still open'], ['replaced', 'cancelled too'], ['closed', 'cancelled too']] as const)('the key one of them adds for the setup the other %s can be taken off, with the newer setup %s, and the wallet is used again', async (how, newer) => {
+      const { s, wallet, prepare, first, second, policy, signers } = await two(how);
+      if (newer === 'cancelled too') expect(await s.service.credentialRevoke(s.owner, second.grantId)).toMatchObject({ state: 'FAILED', interrupted: true, absent: true });
+      // The page that was left open goes on: Privy takes the key, and FloFi accepts nothing for it.
+      s.privy.addSigner(wallet.address, policy(first));
+      await expect(s.service.wallets.complete(s.owner, first.grantId, { signature: await signDigestAs(wallet.key, (first.enrollment as { digest: string }).digest) })).rejects.toThrow('CREDENTIAL_FAILED');
+      await expect(prepare()).rejects.toThrow('AUTOMATION_WALLET_IN_USE');
+      expect(await s.service.credentialRevoke(s.owner, second.grantId)).toMatchObject({ revocation: { kind: 'REMOVE_AUTOMATION_SIGNER', wallet: wallet.address } });
+      await expect(s.service.credentialRevocationComplete(s.owner, second.grantId, {})).rejects.toThrow('AUTOMATION_SIGNER_NOT_REMOVED');
+      s.privy.removeSigners(wallet.address);
+      expect(await s.service.credentialRevocationComplete(s.owner, second.grantId, {})).toMatchObject({ state: 'FAILED', interrupted: true, absent: true });
+      expect(signers()).toBe(0); expect((await prepare()).state).toBe('PENDING_SIGNATURE'); expect(s.privy.control.signatures).toBe(0);
+    });
+    it('both keys are taken off together, and one FloFi does not know keeps all of them where they are', async () => {
+      const { s, wallet, first, second, policy } = await two(); s.privy.addSigner(wallet.address, policy(first)); s.privy.addSigner(wallet.address, policy(second));
+      expect(await s.service.credentialRevoke(s.owner, second.grantId)).toMatchObject({ revocation: { kind: 'REMOVE_AUTOMATION_SIGNER' } });
+      // The replaced one cannot ask for it: the newer has the wallet.
+      await expect(s.service.credentialRevoke(s.owner, first.grantId)).rejects.toThrow('AUTOMATION_WALLET_IN_USE');
+      s.privy.addSigner(wallet.address, 'policy-of-somebody-else'); await expect(s.service.credentialRevoke(s.owner, second.grantId)).rejects.toThrow('AUTOMATION_WALLET_IN_USE');
+      // Privy may keep one key with both policies: both known is offered, one unknown among them is not.
+      for (const [more, known] of [[policy(second), true], ['policy-of-somebody-else', false]] as const) { s.privy.removeSigners(wallet.address); s.privy.addSigner(wallet.address, policy(first)); wallet.signers[0]!.override_policy_ids.push(more); const asked = s.service.credentialRevoke(s.owner, second.grantId); await (known ? expect(asked).resolves.toMatchObject({ revocation: { kind: 'REMOVE_AUTOMATION_SIGNER' } }) : expect(asked).rejects.toThrow('AUTOMATION_WALLET_IN_USE')); }
+      // Another key and a key with no policy are refused too.
+      wallet.signers = [{ signer_id: 'another-signer', override_policy_ids: [policy(first)] }]; await expect(s.service.credentialRevoke(s.owner, second.grantId)).rejects.toThrow('AUTOMATION_WALLET_IN_USE');
+      s.privy.removeSigners(wallet.address); s.privy.addSigner(wallet.address, policy(first)); wallet.signers[0]!.override_policy_ids = []; await expect(s.service.credentialRevoke(s.owner, second.grantId)).rejects.toThrow('AUTOMATION_WALLET_IN_USE');
+    });
+    it('a policy counts as closed only on its own wallet, of its own account, and never while a permission has it', async () => {
+      const { s, wallet, first, second, policy } = await two(), other = await s.enroll(); s.privy.addSigner(wallet.address, other.policyId); await expect(s.service.credentialRevoke(s.owner, second.grantId)).rejects.toThrow('AUTOMATION_WALLET_IN_USE');
+      const grant = (await s.rt.store.grant(s.owner, second.grantId))!, closed = (more: object) => s.rt.store.closedWalletPolicies({ ...grant, ...more });
+      expect(await closed({})).toEqual([policy(first)]); expect(await closed({ enrollment: { ...grant.enrollment, accountId: 'another-account' } })).toEqual([]); expect(await closed({ enrollment: {} })).toEqual([]); expect(await closed({ walletAddress: other.wallet.address })).toEqual([]); expect(await closed({ chain: 'eip155:1' })).toEqual([]);
+    });
   });
   it('the store itself refuses bytes of a grant that name another payer', async () => {
     const s = await setup(), a = await s.authorize(); s.fund(a.wallet.address); await s.trigger(a.ruleId);

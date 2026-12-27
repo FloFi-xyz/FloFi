@@ -60,19 +60,39 @@ export async function releaseAutomationWallet(owner: WorkflowOwner, grant: Pick<
   return !checked.ok ? checked : checked.value.state === 'REVOKED' || checked.value.interrupted ? { ok: true } : { ok: false, code: 'AUTOMATION_SIGNER_NOT_REMOVED' };
 }
 
+/** A wallet no automation uses, and its last setup when that was closed before it was a permission. `null` address: a new one. */
+export type FreeWallet = { readonly address: string | null; readonly closed: GrantView | null };
 /** The wallets of this person that no automation uses. One an earlier attempt left with a permission is cleared before it is used again. */
-async function freeWallets(owner: WorkflowOwner): Promise<readonly string[]> {
+export async function freeWallets(owner: WorkflowOwner): Promise<readonly FreeWallet[]> {
   const read = await delegationOverview(owner);
   if (!read.ok) return fail(read.code);
-  const grants = read.value.credentials.flatMap(c => c.grants).filter(g => g.mechanism === MECHANISM), used = new Set(read.value.authorizations.flatMap(a => a.wallet ? [a.wallet.grantId] : [])), free: string[] = [];
+  const grants = read.value.credentials.flatMap(c => c.grants).filter(g => g.mechanism === MECHANISM), used = new Set(read.value.authorizations.flatMap(a => a.wallet ? [a.wallet.grantId] : [])), free: FreeWallet[] = [];
   for (const address of held(owner)) {
     const own = grants.filter(g => g.walletAddress === address), live = own.filter(g => !['REVOKED', 'FAILED'].includes(g.state));
     if (own.some(g => used.has(g.grantId))) continue;
     let cleared = true;
     for (const grant of live) cleared = cleared && (await releaseAutomationWallet(owner, grant)).ok;
-    if (cleared) free.push(address);
+    if (cleared) free.push({ address, closed: own.find(g => g.interrupted) ?? null });
   }
   return free;
+}
+
+/** Prepares on a wallet. A page left open can have added FloFi's key after its setup was closed: a wallet refused for having one is asked for again once that key is off. */
+export async function prepareOn<T extends Outcome>(owner: WorkflowOwner, { closed }: FreeWallet, prepare: () => Promise<T>): Promise<T> {
+  const first = await prepare();
+  return first.code !== 'AUTOMATION_WALLET_IN_USE' || !closed || !(await releaseAutomationWallet(owner, closed)).ok ? first : prepare();
+}
+/** Adds FloFi's key under the policy of a setup, only while FloFi still waits for it: another page may have closed or replaced it while the wallet's window was open. `same`: the page is still the owner's. */
+export async function addKey(owner: WorkflowOwner, { grantId, walletAddress }: Pick<GrantView, 'grantId' | 'walletAddress'>, key: { readonly signerId: string; readonly policyId: string }, same: () => void): Promise<Outcome> {
+  const open = await setupOpen(owner, grantId);
+  if (!open.ok) return open;
+  same();
+  await wallets().addSigner(walletAddress, key);
+  return open;
+}
+async function setupOpen(owner: WorkflowOwner, grantId: string): Promise<Outcome> {
+  const read = await delegationOverview(owner);
+  return !read.ok ? read : read.value.credentials.some(c => c.grants.some(g => g.grantId === grantId && g.state === 'PENDING_SIGNATURE')) ? { ok: true } : { ok: false, code: 'AUTOMATION_SETUP_CLOSED' };
 }
 
 type Terms = { amount: string; period: typeof PERIODS[number]; count: string; countPeriod: typeof PERIODS[number]; fee: string; lastDay: string; least: string };
@@ -157,11 +177,12 @@ export function AutomaticSetup({ owner, automation, proposalId, onLock, verify, 
         if (JSON.stringify(checked.value.automation?.manifest.platformFee) !== JSON.stringify(probe?.automation?.manifest.platformFee)) { setProbe(checked.value); return { ok: false, code: 'PLATFORM_FEE_CHANGED' }; }
         setDoing('Preparing your automation wallet…');
         let grant: GrantView | null = null;
-        for (const address of [...await freeWallets(owner), null]) {
+        for (const free of [...await freeWallets(owner), { address: null, closed: null }]) {
+          const { address } = free;
           const walletAddress = address ?? (await (kind === 'solana' ? onSolana() : wallets()).create()).address;
           same();
           const accessToken = await currentFloFiPrivy()?.getAccessToken();
-          const prepared = await until(() => automationWalletPrepare(owner, { accessToken, source, walletAddress, passkeyId }), 'AUTOMATION_WALLET_NOT_FOUND');
+          const prepared = await prepareOn(owner, free, () => until(() => automationWalletPrepare(owner, { accessToken, source, walletAddress, passkeyId }), 'AUTOMATION_WALLET_NOT_FOUND'));
           // Another owner of the same person may be using it. A new one always can be made.
           if (!prepared.ok && ['AUTOMATION_WALLET_IN_USE', 'AUTOMATION_WALLET_NONCE_PENDING'].includes(prepared.code) && address) continue;
           if (!prepared.ok) return prepared;
@@ -172,9 +193,11 @@ export function AutomaticSetup({ owner, automation, proposalId, onLock, verify, 
         const signature = message ? await onSolana().signMessage(address, message, { ...says, description: described(scope, t) }) : await wallets().signTypedData(address, typedData!, { ...says, description: described(scope, t) });
         same();
         setDoing('Adding the permission…');
-        await wallets().addSigner(address, { signerId, policyId });
+        const added = await addKey(owner, grant!, { signerId, policyId }, same);
+        if (!added.ok) return added;
         const enrolled = await until(() => automationWalletComplete(owner, grant!.grantId, { signature }), 'AUTOMATION_SIGNER_NOT_ADDED');
-        if (!enrolled.ok) return enrolled;
+        // Closed in the moment between: its key comes off with the next setup.
+        if (!enrolled.ok) return enrolled.code === 'CREDENTIAL_FAILED' ? { ok: false, code: 'AUTOMATION_SETUP_CLOSED' } : enrolled;
         const created = await automationWalletCreate(owner, { source, ...proposalId ? { proposalId } : {}, grantId: grant!.grantId });
         if (!created.ok) return created;
         const opens = await authorizationReview(owner, created.value.authorizationId);

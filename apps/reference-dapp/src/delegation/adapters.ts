@@ -35,7 +35,8 @@ export interface AuthorityAdapter {
   readonly prepareEnrollment: (input: EnrollmentInput, transport: ChainTransport) => Promise<Readonly<Record<string, unknown>>>;
   readonly verifyEnrollment: (grant: GrantRecord, response: unknown, transport: ChainTransport) => Promise<Verified>;
   readonly reconcileAuthorityState: (grant: GrantRecord, transport: ChainTransport, now: Date) => Promise<AuthorityState>;
-  readonly prepareRevocation: (grant: GrantRecord, transport: ChainTransport) => Promise<Readonly<Record<string, unknown>>>;
+  /** `closed`: policies of setups of the same wallet that were closed before they were a permission. */
+  readonly prepareRevocation: (grant: GrantRecord, transport: ChainTransport, closed?: readonly string[]) => Promise<Readonly<Record<string, unknown>>>;
   readonly verifyRevocation: (grant: GrantRecord, response: unknown, transport: ChainTransport) => Promise<AuthorityState>;
 }
 
