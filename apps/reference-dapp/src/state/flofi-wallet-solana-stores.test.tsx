@@ -7,6 +7,7 @@
 import type { ComponentType, ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SOLANA_MAINNET_TRANSFER, SOLANA_DEVNET_TRANSFER } from '@defi-workflow-engine/action-registry';
 import { FLOFI_WALLET_MESSAGES } from '../wallet/flofi-signing';
 import { HookHarness } from '../test-utils/hook-harness';
 import { solanaWire } from '../test-utils/solana-wire';
@@ -76,9 +77,19 @@ beforeEach(() => {
   unregister = solana.registerSolanaWallet(wallet);
 });
 afterEach(() => { unregister(); host.unmount(); vi.unstubAllGlobals(); });
-const run = (c: Case) => { f.record = { id: c.id, format: 'flofi.universal-bridge-run.v1', owner: OWNER, workflow: f.workflow, authorization: null, phase: 'PREPARED', verdict: 'PENDING', error: null, attempts: [], attempt: null,
+const run = (c: Case, chain = SOLANA_MAINNET_TRANSFER.chain) => { f.record = { id: c.id, format: 'flofi.universal-bridge-run.v1', owner: OWNER, workflow: f.workflow, authorization: null, phase: 'PREPARED', verdict: 'PENDING', error: null, attempts: [], attempt: null,
   observations: [], unsigned: base64(solanaWire([OWNER]).wire), journal: { entries: [] },
-  review: { workflow: f.workflow, owner: OWNER, cluster: 'mainnet-beta', commitment: 'c', recipient: '0x' + '2'.repeat(40), expiresAt: '2999-01-01T00:00:00.000Z', source: { ecosystem: 'SOLANA' }, intent: { sourceChain: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp' } } }; };
+  review: { workflow: f.workflow, owner: OWNER, cluster: 'mainnet-beta', chain, commitment: 'c', recipient: '0x' + '2'.repeat(40), expiresAt: '2999-01-01T00:00:00.000Z', source: { ecosystem: 'SOLANA' }, intent: { sourceChain: SOLANA_MAINNET_TRANSFER.chain } } }; };
+
+it('blocks a transfer reviewed for another chain before begin or signature', async () => {
+  const transferCase = CASES.find(c => c.flow === 'solana-transfer')!;
+  run(transferCase, SOLANA_DEVNET_TRANSFER.chain);
+  await execute(transferCase);
+  expect(store.error).toBe('SOLANA_TRANSFER_WALLET_CHANGED');
+  expect(f.begun).toBe(0);
+  expect(asked).toEqual([]);
+  expect(f.submits).toBe(0);
+});
 
 describe.each(CASES)('P10 $name with FloFi Wallet', c => {
   it.each([

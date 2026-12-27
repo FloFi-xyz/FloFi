@@ -4,10 +4,8 @@
  * Never persist, send to a model, accept from a client or use as proof. In particular a
  * connected provider, an account link and permission to read positions are independent.
  */
-import type { PrivyAutomationWallets } from '../accounts/privy-context';
 import { canonicalUniversalAddress, isUniversalQuoteSubject, parseBitcoinAddress, UNIVERSAL_NETWORKS, universalNetworkOfChain } from '@defi-workflow-engine/workflow-contracts';
 import type { SnapshotWallet } from './portfolio-snapshot.ts';
-import type { WalletRef } from '../platform/handoff-store.ts';
 import type { AuthorizationView, DelegationOverviewView } from '../delegation/views.ts';
 
 type Reference = Pick<SnapshotWallet, 'namespace' | 'address'>;
@@ -23,7 +21,8 @@ export type WalletEvidence = Reference & {
   };
 };
 // Also exclude automation wallets for which no grant was loaded on this surface.
-export function reservedWallets(automation?: PrivyAutomationWallets): WalletEvidence[] {
+export function reservedWallets(automation?: { readonly wallets: readonly string[];
+  readonly solana?: { readonly wallets: readonly string[] } | undefined }): WalletEvidence[] {
   return [
     ...(automation?.wallets ?? []).map(address => ({ namespace: 'eip155' as const, address, origin: 'GRANT' as const, provider: 'privy' })),
     ...(automation?.solana?.wallets ?? []).map(address => ({ namespace: 'solana' as const, address, origin: 'GRANT' as const, provider: 'privy' })),
@@ -132,7 +131,7 @@ export function resolveWallet(context: WalletContext, request: {
 }
 
 /** A handoff can use only fresh server proofs. Keep the original proof object and its exact binding. */
-export function provenWallet(wallets: readonly WalletRef[], namespace: WalletRef['namespace'], bound?: string): WalletRef | null {
+export function provenWallet<T extends Reference>(wallets: readonly T[], namespace: T['namespace'], bound?: string): T | null {
   const proofs = distinctWallets(wallets.filter(wallet => wallet.namespace === namespace && (bound === undefined || wallet.address === bound)));
   return proofs.length === 1 ? proofs[0]! : null;
 }
