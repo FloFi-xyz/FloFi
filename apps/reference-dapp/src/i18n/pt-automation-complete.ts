@@ -48,6 +48,11 @@ export const portugueseAutomationComplete: Readonly<Record<string, string>> = Ob
   'Write up to 12 days from 1 to 31, for example 1, 15.': 'Escreva até 12 dias, de 1 a 31, por exemplo 1, 15.',
   'Your saved workflows could not be loaded.': 'Seus fluxos salvos não puderam ser carregados.',
   // Position Guardian
+  'This protocol pays the rewards into the deposit itself': 'Este protocolo paga as recompensas dentro do próprio depósito', 'The rewards of this position could not be read': 'As recompensas desta posição não puderam ser lidas',
+  'Only the fees collected in FloFi and the ones waiting are known': 'Só as taxas coletadas no FloFi e as que estão esperando são conhecidas',
+  'Only the rewards recorded so far are known': 'Só as recompensas registradas até agora são conhecidas', 'FloFi has no record of every collection of this position': 'O FloFi não tem o registro de todas as coletas desta posição',
+  'Locked for good': 'Travada para sempre', 'not claimable yet': 'ainda não pode ser resgatada',
+  'This liquidity is locked for good. It only pays fees and rewards.': 'Esta liquidez está travada para sempre. Ela só paga taxas e recompensas.',
   'FloFi does not read the rewards of this protocol': 'O FloFi não lê as recompensas deste protocolo', 'The rewards of this account could not be read': 'As recompensas desta conta não puderam ser lidas',
   'FloFi does not read this network here': 'O FloFi não lê esta rede aqui', 'This market states no rewards': 'Este mercado não informa recompensas',
   'The fee of this pool is not fixed, or could not be read': 'A taxa desta pool não é fixa ou não pôde ser lida', 'What was traded in this pool could not be read': 'O volume negociado nesta pool não pôde ser lido',

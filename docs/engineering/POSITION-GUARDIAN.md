@@ -13,7 +13,8 @@ It is an automation rule, not a second engine. It never signs, submits, approves
 | Model, closed reader, metrics, presets, words | `automations/guardian.ts` |
 | Readings of loans, pools and fees | `automations/guardian-observer.ts` |
 | Readings of stablecoins, deposits and idle balances | `automations/guardian-assets.ts`, `automations/commitments.ts`, `domain/pegged-assets.ts` |
-| Raydium positions, pool volume, what opened a position, Aave rewards | `server/raydium-positions.ts`, `server/pool-volume.ts`, `server/position-openings.ts`, `server/aave-rewards.ts` |
+| Raydium positions, pool volume, what opened a position, Aave rewards | `server/raydium-positions.ts`, `server/raydium-owed.ts`, `server/pool-volume.ts`, `server/position-openings.ts`, `server/aave-rewards.ts` |
+| Kamino rewards | `packages/reference-compiler/src/kamino-farms.ts`, stated with the position by `server/defi-positions-solana-lending.ts` |
 | Readings of a portfolio against a target | `automations/allocation.ts`, `automations/guardian-allocation.ts`, `domain/portfolio-allocation.ts` |
 | One check: state per target, alerts, recovery, next check | `automations/guardian-evaluator.ts` |
 | Save, edit, prepare, views | `automations/service.ts` |
@@ -50,8 +51,8 @@ compares or shows.
 
 | Type | Figures |
 | --- | --- |
-| LENDING | health factor (Aave only), loan-to-value, distance to liquidation, collateral, debt, borrow rate, supply APY, liquidity of the market, rewards to claim (Aave only) |
-| LIQUIDITY | in range, distance to the range edge, position value, pool TVL, pool fee rate, impermanent loss, fees to collect |
+| LENDING | health factor (Aave only), loan-to-value, distance to liquidation, collateral, debt, borrow rate, supply APY, liquidity of the market, rewards to claim (Aave and Kamino) |
+| LIQUIDITY | in range, distance to the range edge, position value, pool TVL, pool fee rate, impermanent loss, fees to collect, fees earned since it was opened, rewards to claim (Raydium only) |
 | STABLECOIN | distance from the peg, amount held (wallet, supplied and in pools) |
 | YIELD | APY, without rewards, rewards, market TVL, market liquidity, extra APY of another market |
 | IDLE | balance available after the gas reserve and what open workflows need, highest APY available |
@@ -65,9 +66,15 @@ converted into each other.
   means the same everywhere.
 - **Pool fee rate.** The last 24 hours of CoinGecko's volume for that exact pool address, times the pool's own fee and the part of it that goes to the liquidity, for a year, over what the pool holds. It is simple, measured and of the
   whole pool: not a forecast and not the position's own rate. A pool whose fee changes by itself has none.
-- **Impermanent loss.** What the position holds against having kept the tokens that opened it, both at the pool's price of the moment, fees apart. The tokens that opened it are the exact amounts of the FloFi run that did. A
-  position opened elsewhere, or whose liquidity changed since, has no benchmark and says so.
-- **Raydium.** Concentrated liquidity positions are read from the chain by the wallet's NFTs, with range, value and recorded fees. FloFi prepares nothing for them. A position locked in another program is not found.
+- **Impermanent loss.** What the position holds against having kept the tokens that opened it, both at the pool's price of the moment, fees apart. The tokens that opened it are the exact amounts of the FloFi run that did. What its owner took out of it through
+  FloFi is in the same records, so what is left is compared with the same share of those tokens. A position opened elsewhere, or changed elsewhere since, has no benchmark and says so.
+- **Fees earned since it was opened.** What FloFi's own collections and withdrawals paid beyond principal, plus what waits in the position now, each token at today's price. It is measured and already earned: no rate and no
+  forecast. Only of a position opened in FloFi and changed only there.
+- **Raydium.** Concentrated liquidity positions are read from the chain by the wallet's NFTs, with range, value, and the fees and pool rewards up to now, worked out as Raydium's program does from the pool, both ticks and the chain's clock at one
+  slot. When those cannot be read, what the position recorded is the least it is owed. A position locked in Raydium's own locking program is found by the NFT the lock left in the wallet, when the whole chain of proof holds. It is in no total:
+  nobody can take its liquidity out. FloFi prepares nothing for any of them.
+- **Kamino rewards.** What Kamino's farms program owes the obligation now, less the program's own fee on a claim, over the farms of its deposits and debts. A reward the program does not let be claimed yet is left out of this figure. FloFi prepares no claim.
+- **Jupiter Lend rewards** are paid into the exchange rate of the deposit: they are in its balance, and there is nothing to claim.
 - **Aave rewards.** What the market's own rewards contract says can be claimed now over every reserve of the market, also of a deposit that was withdrawn, each reward at its own price. FloFi prepares no claim. Rewards paid outside the protocol are not in it.
 - **Euro and real coins.** EURC, EURS and BRS are compared with one euro or one real: the market price of the exact address against Chainlink's EUR/USD or BRL/USD on Base. The rate may be six hours old while the currency
   market is open, and as old as the weekend while it is closed.
@@ -82,8 +89,8 @@ converted into each other.
 - **Available balance.** Open work counts what a withdrawal or a loan will bring only for its exact amount. What a swap or a bridge will bring counts only
   for the step that is bound to it.
 
-Not read, and not offered: Orca pools other than the registered SOL/USDC, a pool rate of the position alone, Kamino and Jupiter Lend rewards (their reward accounts have no verified reader here), and any claim of a
-reward. Orca and Raydium fees are the recorded ones and can be higher. A balance added over the wallet's networks is a condition of the Automations page (`TOTAL_BALANCE`), not of a Guardian.
+Not read, and not offered: Orca pools other than the registered SOL/USDC, a pool rate of the position alone, campaigns and points paid outside a protocol's own program, and any claim of a
+reward. Orca fees are the recorded ones and can be higher. A balance added over the wallet's networks is a condition of the Automations page (`TOTAL_BALANCE`), not of a Guardian.
 
 ## 3. A check
 

@@ -14,7 +14,7 @@ import { holdingAmount, lendingHoldings, type LendingPositionsRead } from '../do
 import { parseTokenAmount } from '../domain/jupiter-authoring';
 import { forgetWalletPositions, readWalletPositions } from './defi-positions';
 import { positionScanCache } from './defi-positions-cache';
-import { forgetSolanaLendingPositionsAfter, solanaLendingPositionScan, solanaLendingScan } from './defi-positions-solana-lending';
+import { forgetSolanaLendingPositionsAfter, solanaLendingPositionScan, solanaLendingRewards, solanaLendingScan } from './defi-positions-solana-lending';
 import { forgetSolanaLendingReads, solanaLendingMarketsRead, solanaLendingPositionsRead } from './solana-lending-reads';
 
 const NOW_S = Math.floor(Date.parse('2026-11-29T04:00:00.000Z') / 1000), SOL = 1_000_000_000n, NOW = new Date('2026-11-29T04:00:00.000Z');
@@ -78,6 +78,29 @@ describe('Dashboard lending scans (Kamino Lend, Jupiter Lend)', () => {
     expect(JSON.stringify(scan)).not.toMatch(/healthFactor/i);
   });
 
+  it('BUILD-FLOFI-AUTOMATION-SOLANA-DEFI-002: Kamino Lend states what its farms owe the obligation, once, at the chain\'s own time; one it cannot read is unread; Jupiter Lend Earn pays into the deposit', async () => {
+    vi.useFakeTimers({ now: REFRESHED, toFake: ['Date'] });
+    const { kamino, jupiter } = loopback(), owner = createMockedSolanaWallet().owner, sol = reserveOf('kamino-main-sol'), farm = kamino.reserve(sol)!.farmCollateral, unix = Math.floor(REFRESHED.getTime() / 1_000);
+    const obligation = kamino.seedObligation(owner, { deposits: [{ reserve: sol, liquidity: 10n * SOL }], borrows: [{ reserve: reserveOf('kamino-main-usdc'), amount: 100_000_000n }] });
+    const read = async () => { forgetSolanaLendingReads(); return (await solanaLendingScan('kamino-lend', owner, KAMINO, REFRESHED)).positions.map(position => position.rewards); };
+    // The farm of the deposit answers and those of the other registered reserves do not: the obligation is unread, never owed what one of them says alone.
+    const others = ['kamino-main-usdc', 'kamino-main-usdt'].map(id => kamino.reserve(reserveOf(id))!.farmCollateral);
+    kamino.seedFarm(farm, obligation, { mint: EARN_USDC.asset.mint, decimals: 6, unix, since: unix - 100, perSecond: 1_000n, totalStake: 40n, stake: 10n, unclaimed: 7n, feeBps: 200n });
+    expect((await read())[0]).toEqual({ state: 'UNREAD', code: 'KAMINO_FARMS_FARM_INVALID' }); for (const other of others) kamino.seedFarm(other, obligation, { mint: EARN_USDC.asset.mint, decimals: 6, unix, feeBps: 200n });
+    // A quarter of 100,000 and the 7 already issued, less 2%; on the first of the two rows alone.
+    expect(await read()).toEqual([{ state: 'READ', observedAt: REFRESHED.toISOString(), items: [{ address: EARN_USDC.asset.mint, symbol: 'USDC', decimals: 6, units: String(25_007n - 25_007n * 200n / 10_000n) }] }, undefined]);
+    kamino.seedFarm(farm, obligation, { mint: EARN_USDC.asset.mint, decimals: 6, unix, unclaimed: 7n, minimumClaimInterval: 60n, lastClaim: BigInt(unix) - 5n });
+    expect((await read())[0]).toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ units: '7', waiting: true }), expect.objectContaining({ units: '0' })]) });
+    jupiter.fundToken(owner, EARN_USDC.fTokenMint, 5_000_000n);
+    expect((await solanaLendingScan('jupiter-lend', owner, JUPITER, NOW)).positions.map(position => position.rewards)).toEqual([{ state: 'IN_DEPOSIT' }]);
+  });
+  it('an answer about rewards that is not whole is unread, never zero', () => {
+    const view = { model: 'KAMINO_OBLIGATION' } as never, of = (rewards: unknown) => solanaLendingRewards({ protocol: 'kamino-lend', marketId: null, manageable: false, view: { ...view as object, rewards } as never });
+    const good = { ok: true, observedAt: NOW.toISOString(), slot: 1, rewards: [{ mint: EARN_USDC.asset.mint, decimals: 6, units: '5', feeUnits: '0', atLeast: true, waiting: false }] };
+    expect(of(good)).toEqual({ state: 'READ', observedAt: NOW.toISOString(), items: [{ address: EARN_USDC.asset.mint, symbol: 'USDC', decimals: 6, units: '5', recorded: true }] });
+    for (const bad of [undefined, null, { ok: false, code: 'https://key@host' }, { ...good, observedAt: 'x' }, { ...good, rewards: [{ ...good.rewards[0], units: '-1' }] }, { ...good, rewards: [{ ...good.rewards[0], mint: 'x' }] }, { ...good, rewards: 'none' }]) expect(of(bad)).toEqual({ state: 'UNREAD', code: 'KAMINO_FARMS_UNAVAILABLE' });
+    expect(of({ ok: false, code: 'KAMINO_FARMS_FARM_INVALID' })).toEqual({ state: 'UNREAD', code: 'KAMINO_FARMS_FARM_INVALID' });
+  });
   it('Jupiter Lend: an Earn deposit (not collateral, no risk metric, withdrawable now) and a Borrow vault position (debt ratio vs collateral factor vs liquidation threshold)', async () => {
     const { jupiter } = loopback(), owner = createMockedSolanaWallet().owner;
     jupiter.fundWallet(owner, SOL);

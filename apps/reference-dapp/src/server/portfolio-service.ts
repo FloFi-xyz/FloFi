@@ -17,6 +17,7 @@
  *    for other tokens, no slot of the balances and no market request. Values come from the verified feeds and the protocols' own oracles, which is every deposit and debt and
  *    every pool of listed coins; a token only a market prices has no value there, with the reason, unless another surface asked for its price a moment ago.
  */
+import { AAVE_V3_MARKETS } from '@defi-workflow-engine/action-registry';
 import { solanaLendingApyBps } from '@defi-workflow-engine/reference-compiler';
 import { BITCOIN_MAINNET, isSolanaPublicKey, parseBitcoinAddress } from '@defi-workflow-engine/workflow-contracts';
 import type { PriceFeedAsset } from '../automations/price-source.ts';
@@ -24,11 +25,12 @@ import type { DefiPosition, PositionAsset, PositionScan, PositionWallet } from '
 import { networkIdentity } from '../domain/network-registry.ts';
 import { peggedAsset } from '../domain/pegged-assets.ts';
 import { centsText, valueCents } from '../domain/portfolio-intelligence.ts';
-import { buildPortfolioSnapshot, discoveredTokenMark, type PortfolioSnapshotResult, type SnapshotAsset, type SnapshotLiquidated, type SnapshotNetworkCoverage, type SnapshotProtocolRead, type SnapshotRisk,
+import { buildPortfolioSnapshot, discoveredTokenMark, REWARD_PROTOCOLS, type PortfolioSnapshotResult, type SnapshotAsset, type SnapshotLiquidated, type SnapshotNetworkCoverage, type SnapshotProtocolRead, type SnapshotRewardsRead, type SnapshotRisk,
   type SnapshotRowInput, type SnapshotUnpriced, type SnapshotWallet } from '../domain/portfolio-snapshot.ts';
 import { displayPriceAsset } from '../domain/price-assets.ts';
 import { lendingPositionKey, type LendingPositionAmount } from '../domain/solana-lending-positions.ts';
-import { normalizeEvmAddress, type PortfolioNetworkId, type WalletPortfolio } from '../domain/wallet-portfolio.ts';
+import { normalizeEvmAddress, shortAddress, type PortfolioNetworkId, type WalletPortfolio } from '../domain/wallet-portfolio.ts';
+import type { AaveRewardReader } from './aave-rewards.ts';
 import type { AdmissionLimiter } from './admission-limiter.ts';
 import { acquireSlot, portfolioLimiter, type MarketAdmission } from './portfolio-admission.ts';
 import { portfolioIntelligence, type PortfolioIntelligence } from './portfolio-intelligence.ts';
@@ -154,6 +156,7 @@ export type PortfolioSnapshotSeams = {
   readonly positions?: (wallet: PositionWallet) => Promise<readonly PositionScan[]>;
   readonly prices?: Pick<PortfolioIntelligence, 'references'>;
   readonly bitcoin?: Pick<BitcoinReader, 'indexers'>;
+  /** What a wallet can claim on an Aave market. Default: this deployment's own reader. */ readonly rewards?: AaveRewardReader;
   readonly now?: () => Date; readonly budgetMs?: number; readonly slotWaitMs?: number;
   /** Null: not limited (tests). Default: the process's shared portfolio limiter. */ readonly limiter?: AdmissionLimiter | null;
 };
@@ -209,12 +212,14 @@ async function readPositions(wallets: readonly SnapshotWallet[], seams: Portfoli
 type Draft = { readonly row: Omit<SnapshotRowInput, 'price' | 'unpriced'>; readonly chain: string; readonly price: SnapshotRowInput['price']; readonly unpriced: SnapshotUnpriced | null;
   readonly trusted: boolean; readonly suspicious: boolean; readonly lures?: boolean; readonly mocked: boolean; readonly oracle: { readonly usd: string; readonly observedAt: string } | null;
   /** What the pool of a position holds of one of its tokens: priced with the rows to value the pool (`withPoolValues`), and never a row of the wallet. */ readonly reserve?: true;
+  /** The asset whose price is this one's: an aToken paid as a reward is worth its own reserve, one for one. Absent: its own. */ readonly pricedAs?: string;
   /** A verified pool's own price, for this side of a position in it: `price` of the other token for one of the token at `base`. */ readonly pool?: PoolSide };
 type PoolSide = { readonly side: number; readonly base: number; readonly price: string };
 type CatalogEntry = { readonly symbol: string; readonly name: string; readonly logo: string | null };
 type Catalogs = ReadonlyMap<string, ReadonlyMap<string, CatalogEntry> | null>;
 const BITCOIN_ASSET: SnapshotAsset = Object.freeze({ key: 'bitcoin:native', group: 'BTC', address: null, symbol: 'BTC', name: 'Bitcoin', decimals: 8, logo: null });
 /** The verified feed an exact asset follows (its own identity on that chain, never its symbol), or null. */
+const priceAddress = (draft: Draft) => draft.pricedAs ?? draft.row.asset.address;
 const feedOf = (chain: string, address: string | null, decimals: number): PriceFeedAsset | null => chain === BITCOIN_MAINNET ? 'BTC'
   : displayPriceAsset(address === null ? { chainId: chain, nativeId: chain.startsWith('eip155:') ? 'ETH' : 'SOL', decimals } : { chainId: chain, address, decimals });
 function assetOf(network: string, chain: string, asset: { readonly address: string | null; readonly symbol: string; readonly name: string | null; readonly decimals: number; readonly logo: string | null }): SnapshotAsset {
@@ -246,6 +251,15 @@ function apyOfApr(aprBps: number | null | undefined): string | null {
   const size = Math.abs(bps), fraction = String(size % 100).padStart(2, '0').replace(/0+$/, '');
   return `${bps < 0 ? '-' : ''}${Math.floor(size / 100)}${fraction ? `.${fraction}` : ''}`;
 }
+const positionIdOf = (scan: PositionScan, position: DefiPosition): string => position.lending ? lendingPositionKey(position.lending.ref)
+  : position.type === 'LIQUIDITY' ? `${scan.chain}:${scan.protocol}:${position.id}` : `${scan.chain}:${scan.protocol}`;
+/** Whether the rewards of each position of a scan were read. A protocol that states them and says nothing (an API from before this build) did not say zero. */
+function rewardsRead(wallet: number, network: string, scan: PositionScan): SnapshotRewardsRead[] {
+  if (!REWARD_PROTOCOLS.has(scan.protocol)) return [];
+  const states = new Map<string, NonNullable<DefiPosition['rewards']> | undefined>();
+  for (const position of scan.positions) { const id = positionIdOf(scan, position); states.set(id, states.get(id) ?? position.rewards); }
+  return [...states].map(([positionId, rewards]) => ({ wallet, network, protocol: scan.protocol, positionId, code: rewards?.state === 'READ' ? null : rewards?.state === 'UNREAD' ? rewards.code : 'REWARDS_NOT_READ' }));
+}
 const LENDING_KIND = { SUPPLIED: 'SUPPLIED', VARIABLE_DEBT: 'DEBT', LIQUIDITY: 'LIQUIDITY' } as const;
 function positionDrafts(wallet: number, scan: PositionScan, network: string, catalogs: Catalogs): Draft[] {
   const catalog = catalogs.get(network) ?? null, mocked = scan.provenance !== 'PUBLIC_MAINNET', solana = scan.chain.startsWith('solana:');
@@ -268,19 +282,25 @@ function positionDrafts(wallet: number, scan: PositionScan, network: string, cat
       row: { wallet, network, kind, protocol: scan.protocol, positionId, asset: assetOf(network, scan.chain, { ...asset, symbol: listed?.symbol ?? asset.symbol, name: listed?.name ?? null, logo: listed?.logo ?? null }),
         units, discovery: 'POSITION', catalog: listed !== null, apyPercent, ...apyRewardedPercent !== null ? { apyRewardedPercent } : {},
         ...kind === 'LIQUIDITY' && position.liquidity ? { rangeState: position.liquidity.rangeState } : {}, ...kind === 'LIQUIDITY' && position.pool ? { range: position.pool.range, poolTvlUsd: null } : {},
-        ...kind === 'LIQUIDITY' && verified(position) ? { poolVerified: true } : {}, ...kind === 'LIQUIDITY' ? poolOf(position, position.assets.indexOf(asset)) : {},
+        ...kind === 'LIQUIDITY' && position.locked ? { locked: true } : {}, ...kind === 'LIQUIDITY' && verified(position) ? { poolVerified: true } : {}, ...kind === 'LIQUIDITY' ? poolOf(position, position.assets.indexOf(asset)) : {},
         ...kind === 'SUPPLIED' && (position.collateralEnabled === false || position.collateralEnabled === null) ? { collateral: position.collateralEnabled } : {} } };
   };
+  /** What the protocol's own program owes the position beside the rest: each token once, and one that is owed nothing too, because that was read. */
+  const rewards = (position: DefiPosition, positionId: string): Draft[] => position.rewards?.state !== 'READ' ? [] : position.rewards.items.map(({ units, recorded, waiting, ...item }) => {
+    const reward = draft(position, positionId, { ...item, units, valuation: null }, 'REWARD', units, null);
+    // Trusted as the other tokens of its position are: a lending market's own farm, but not a pool anyone can open to pay a token of theirs (`draft`).
+    return { ...reward, row: { ...reward.row, ...recorded ? { recorded } : {}, ...waiting ? { waiting } : {} } };
+  });
   return scan.positions.flatMap(position => {
     // An Aave account is one position: every supply backs every debt. A lending view or a liquidity NFT is its own.
-    const positionId = position.lending ? lendingPositionKey(position.lending.ref) : position.type === 'LIQUIDITY' ? `${scan.chain}:${scan.protocol}:${position.id}` : `${scan.chain}:${scan.protocol}`;
+    const positionId = positionIdOf(scan, position);
     const rates = position.lending ? position.type === 'VARIABLE_DEBT' ? position.lending.borrowed : position.lending.supplied : [];
     const rate = (asset: PositionAsset, i: number): LendingPositionAmount | undefined => rates[i]?.mint === asset.address ? rates[i] : rates.find(entry => entry.mint === asset.address);
     const rows = position.assets.map((asset, i) => { const own = position.lending ? rate(asset, i) : undefined;
       return draft(position, positionId, asset, LENDING_KIND[position.type], asset.units, position.type === 'LIQUIDITY' ? null : position.lending ? apyOfApr(own?.aprBps) : position.apyPercent ?? null,
         // Rewards a protocol pays into the deposit itself compound with it, exactly as the yield market of the same deposit states them (`yield-service.ts`).
         position.type === 'SUPPLIED' && typeof own?.aprBps === 'number' && own.rewardsAprBps ? apyOfApr(own.aprBps + own.rewardsAprBps) : null); });
-    if (position.type !== 'LIQUIDITY') return rows;
+    if (position.type !== 'LIQUIDITY') return [...rows, ...rewards(position, positionId)];
     // What a collection would pay now, when the protocol's own collect could be read: nothing is an answer too, and a watch needs it to know that the fees were collected. Else what
     // it already recorded as owed, marked: more can have accrued since, so an amount that is not recorded says nothing. Listed, never in gross.
     const collectable = position.liquidity?.collectable ?? null, reserves = position.pool?.reserves ?? null;
@@ -290,8 +310,32 @@ function positionDrafts(wallet: number, scan: PositionScan, network: string, cat
       const fee = draft(position, positionId, asset, 'COLLECTABLE_FEE', asset.recordedOwedUnits, null);
       return [{ ...fee, row: { ...fee.row, recorded: true } }];
     });
-    return [...rows, ...fees, ...reserves ? position.assets.map((asset, i): Draft => ({ ...draft(position, positionId, asset, 'LIQUIDITY', reserves[i] ?? null, null), reserve: true })) : []];
+    return [...rows, ...fees, ...rewards(position, positionId), ...reserves ? position.assets.map((asset, i): Draft => ({ ...draft(position, positionId, asset, 'LIQUIDITY', reserves[i] ?? null, null), reserve: true })) : []];
   });
+}
+
+/**
+ * What an Aave account can claim, by the reader the Guardian uses (`aave-rewards.ts`), as rows of the same position. Asked only where the wallet has a position there now, and only when the caller wants what can be
+ * collected (`claims`): a rule compares none of it, and a Guardian asks the reader itself. A read that failed is said, never a zero.
+ */
+async function aaveRewards(wallets: readonly SnapshotWallet[], reads: readonly WalletRead[], env: Env, reader: AaveRewardReader | undefined, now: () => Date, step: () => number): Promise<{ readonly drafts: readonly Draft[]; readonly read: readonly SnapshotRewardsRead[] }> {
+  const accounts = reads.flatMap((read, wallet) => (read.positions ?? []).filter(scan => scan.protocol === 'Aave V3' && scan.positions.length > 0 && scan.provenance === 'PUBLIC_MAINNET').map(scan => ({ wallet, scan, network: networkIdentity(scan.chain)!.key })));
+  if (!accounts.length) return { drafts: [], read: [] };
+  const ask = reader ?? (await import('./aave-rewards.ts')).deploymentAaveRewards(env);
+  const found = await Promise.all(accounts.map(async ({ wallet, scan, network }): Promise<{ readonly drafts: readonly Draft[]; readonly read: readonly SnapshotRewardsRead[] }> => {
+    const positionId = `${scan.chain}:${scan.protocol}`, base = { wallet, network, protocol: scan.protocol, positionId };
+    const read = await withBudget(() => ask(network, wallets[wallet]!.address, now()), step(), 'AAVE_REWARDS_UNAVAILABLE').catch(() => ({ ok: false as const, code: 'AAVE_REWARDS_UNAVAILABLE' }));
+    // A market without a rewards contract is nothing to miss. Anything else that did not answer is.
+    if (!read.ok) return { drafts: [], read: read.code === 'AAVE_REWARDS_UNSUPPORTED' ? [] : [{ ...base, code: read.code }] };
+    return { read: [{ ...base, code: null }], drafts: read.rewards.map(({ address, units, decimals, underlying }): Draft => ({ chain: scan.chain, trusted: true, suspicious: false, mocked: false, oracle: null, price: null, unpriced: null, ...underlying ? { pricedAs: underlying } : {},
+      row: { ...base, kind: 'REWARD', asset: assetOf(network, scan.chain, { address, symbol: symbolOf(scan.chain, underlying ?? address, underlying !== null) ?? shortAddress(address), name: null, decimals, logo: null }), units, discovery: 'POSITION', catalog: false, apyPercent: null } })) };
+  }));
+  return { drafts: found.flatMap(item => item.drafts), read: found.flatMap(item => item.read) };
+}
+/** What a market's own registry calls one of its assets; an aToken takes the name Aave gives it. */
+function symbolOf(chain: string, address: string, aToken: boolean): string | null {
+  const reserve = AAVE_V3_MARKETS.find(market => market.chain === chain)?.reserves.find(item => item.asset.toLowerCase() === address.toLowerCase());
+  return reserve ? `${aToken ? 'a' : ''}${reserve.symbol}` : null;
 }
 
 // ── Coverage and risk ────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -336,7 +380,7 @@ function riskRows(wallet: number, network: string, scan: PositionScan): Snapshot
 /** Every draft priced by the one policy: each feed observed once, each CoinGecko asset asked once, the oracle last. */
 async function price(drafts: readonly Draft[], env: Env, seams: PortfolioSnapshotSeams, admit: MarketAdmission | undefined, now: () => Date, step: () => number): Promise<readonly SnapshotRowInput[]> {
   const wants = (draft: Draft) => draft.unpriced === null && positive(draft.row.units);
-  const feed = (draft: Draft) => feedOf(draft.chain, draft.row.asset.address, draft.row.asset.decimals);
+  const feed = (draft: Draft) => feedOf(draft.chain, priceAddress(draft), draft.row.asset.decimals);
   // The balance read already observed the feeds of what it found: the newest of those serves every row of that asset, so one snapshot has one price for it.
   const feeds = new Map<PriceFeedAsset, NonNullable<SnapshotRowInput['price']>>();
   for (const draft of drafts) {
@@ -354,15 +398,17 @@ async function price(drafts: readonly Draft[], env: Env, seams: PortfolioSnapsho
   // A receipt counts in no total: its market is asked about only when its text looks like a lure, to tell a real share from spam.
   const receipt = (draft: Draft) => draft.row.kind === 'RECEIPT', open = drafts.filter(draft => wants(draft) && !draft.mocked && draft.chain !== BITCOIN_MAINNET && !fromFeed(draft) && (!receipt(draft) || draft.suspicious));
   // Two charges of one pass: assets FloFi knows first, so a wallet full of airdrops can never spend the budget its real balances need.
+  // Rewards are in the second one: they are in no total, so they never take the place of what is.
+  const first = (draft: Draft) => draft.trusted && draft.row.kind !== 'REWARD';
   const { references } = seams.prices ?? portfolioIntelligence, unanswered = () => ({ unvalued: 'PRICES_UNAVAILABLE' as const });
-  const ask = (list: readonly Draft[]) => withBudget(() => references(list.map(({ chain, row }) => ({ chain, address: row.asset.address })), admit), step(), 'PRICE_TIMEOUT').catch(() => unanswered);
-  const known = await ask(open.filter(draft => draft.trusted)), others = await ask(open.filter(draft => !draft.trusted));
+  const ask = (list: readonly Draft[]) => withBudget(() => references(list.map(draft => ({ chain: draft.chain, address: priceAddress(draft) })), admit), step(), 'PRICE_TIMEOUT').catch(() => unanswered);
+  const known = await ask(open.filter(first)), others = await ask(open.filter(draft => !first(draft)));
   return drafts.map((draft): SnapshotRowInput => {
     if (!wants(draft)) return { ...draft.row, price: null, unpriced: draft.unpriced };
     if (receipt(draft) && !draft.suspicious) return { ...draft.row, price: null, unpriced: 'NO_PRICE' };
     const verified = fromFeed(draft);
     if (verified) return { ...draft.row, price: verified, unpriced: null };
-    const answer = draft.mocked || draft.chain === BITCOIN_MAINNET ? { unvalued: 'NO_PRICE' as const } : (draft.trusted ? known : others)({ chain: draft.chain, address: draft.row.asset.address });
+    const answer = draft.mocked || draft.chain === BITCOIN_MAINNET ? { unvalued: 'NO_PRICE' as const } : (first(draft) ? known : others)({ chain: draft.chain, address: priceAddress(draft) });
     // An answer that states no market cap for any token did not say that this one is not verified: for a token nobody else vouches for, that price was not read whole.
     const registered = peggedAsset(draft.row.network, draft.row.asset.address) !== null, quoted = 'quote' in answer ? answer.quote : null, unread = quoted?.capUnread === true && !draft.trusted && !registered && !receipt(draft);
     const quote = unread ? null : quoted, unknown = unread || 'unvalued' in answer && answer.unvalued === 'PRICES_UNAVAILABLE';
@@ -437,8 +483,8 @@ async function servedNetworks(networks: readonly string[], env: Env, seams: Port
  * (positions are dropped where the operation is reconciled, `forgetWalletPositions`). `admit` absent: this call is not metered here. `parts`: POSITIONS reads what the
  * protocols say of the wallets and nothing else (above). PORTFOLIO_BUSY then means that the process had no room to scan any of them, so nothing was asked.
  */
-export async function readPortfolioSnapshot({ wallets: input, env = process.env, seams = {}, admit, settled = false, parts = 'ALL' }: { readonly wallets: readonly SnapshotWallet[]; readonly env?: Env;
-  readonly seams?: PortfolioSnapshotSeams; readonly admit?: MarketAdmission; readonly settled?: boolean; readonly parts?: 'ALL' | 'POSITIONS' }): Promise<PortfolioSnapshotResult> {
+export async function readPortfolioSnapshot({ wallets: input, env = process.env, seams = {}, admit, settled = false, parts = 'ALL', claims = false }: { readonly wallets: readonly SnapshotWallet[]; readonly env?: Env;
+  readonly seams?: PortfolioSnapshotSeams; readonly admit?: MarketAdmission; readonly settled?: boolean; readonly parts?: 'ALL' | 'POSITIONS'; /** Also what can be claimed on Aave, which only a surface that shows it asks for. */ readonly claims?: boolean }): Promise<PortfolioSnapshotResult> {
   let wallets: readonly SnapshotWallet[];
   try { wallets = snapshotWallets(input); } catch (error) { return { ok: false, code: codeOf(error, 'PORTFOLIO_INPUT_INVALID') }; }
   const alone = parts === 'POSITIONS', waitMs = seams.slotWaitMs ?? SLOT_WAIT_MS;
@@ -464,7 +510,7 @@ export async function readPortfolioSnapshot({ wallets: input, env = process.env,
 
   // Loaded here, not with the module: a surface that only values balances never loads the position readers.
   const facts: ScanFacts = await import('./defi-positions.ts');
-  const networks: SnapshotNetworkCoverage[] = [], protocols: SnapshotProtocolRead[] = [], risk: SnapshotRisk[] = [], liquidated: SnapshotLiquidated[] = [];
+  const networks: SnapshotNetworkCoverage[] = [], protocols: SnapshotProtocolRead[] = [], risk: SnapshotRisk[] = [], liquidated: SnapshotLiquidated[] = [], rewards: SnapshotRewardsRead[] = [];
   // Asked only where the answer decides something: a scan that is off here, or a wallet that no scan answered for.
   const unsure = !alone ? [] : reads.flatMap((read, index) => {
     const { namespace } = wallets[index]!;
@@ -475,6 +521,8 @@ export async function readPortfolioSnapshot({ wallets: input, env = process.env,
   // The catalogs only say what an address is; each is loaded once, for the networks a position was found on.
   const positioned = new Map<PortfolioNetworkId, 'live' | 'harness'>(reads.flatMap(read => (read.positions ?? []).filter(scan => scan.positions.length)
     .map(scan => [networkIdentity(scan.chain)!.key as PortfolioNetworkId, scan.provenance === 'MOCKED' ? 'harness' : 'live'] as const)));
+  const claiming = claims ? aaveRewards(wallets, reads, env, seams.rewards, now, step) : null;
+  claiming?.catch(() => undefined);
   const catalogs: Catalogs = new Map(await Promise.all([...positioned].map(async ([network, mode]) =>
     [network, await withBudget(() => catalogOf(network, mode, seams), step(), 'CATALOG_TIMEOUT').catch(() => null)] as const)));
   const drafts = reads.flatMap((read, index): Draft[] => {
@@ -494,6 +542,7 @@ export async function readPortfolioSnapshot({ wallets: input, env = process.env,
     if (read.positions) for (const scan of read.positions) {
       const network = networkIdentity(scan.chain)!.key;
       protocols.push(protocolRead(index, network, scan, facts.LENDING_PROTOCOLS.has(scan.protocol), enabled(network))); risk.push(...riskRows(index, network, scan));
+      rewards.push(...rewardsRead(index, network, scan));
       liquidated.push(...(scan.liquidated ?? []).map(positionId => ({ wallet: index, network, protocol: scan.protocol, positionId })));
     } else protocols.push(...unscanned(index, wallet.namespace, wallet.verified ? 'UNAVAILABLE' : 'WALLET_UNVERIFIED', facts, enabled));
     return [...balances ? [...balanceDrafts(index, balances), ...discoveryDrafts(index, read.discovery, balances.networks.some(network => network.provenance === 'MOCKED'))] : [],
@@ -501,7 +550,9 @@ export async function readPortfolioSnapshot({ wallets: input, env = process.env,
   });
   const bitcoin = alone ? [] : reads.flatMap((read, wallet) => read.bitcoin ? [{ wallet, confirmedSats: read.bitcoin.sats, pendingSats: read.bitcoin.pending, spendableSats: null, reservedSats: null, protectedSats: null,
     observedAt: read.bitcoin.observedAt, code: 'BITCOIN_SPENDABLE_NOT_READ' }] : []);
+  const claimed = await claiming?.catch(() => null);
+  if (claimed) { drafts.push(...claimed.drafts); rewards.push(...claimed.read); }
   const rows = withPoolValues(drafts, await price(drafts, env, seams, alone ? NO_MARKET : admit, now, step));
-  return { ok: true, snapshot: buildPortfolioSnapshot({ observedAt: now().toISOString(), wallets, rows, networks, protocols, risk, liquidated, bitcoin, ...parts === 'POSITIONS' ? { parts } : {},
+  return { ok: true, snapshot: buildPortfolioSnapshot({ observedAt: now().toISOString(), wallets, rows, networks, protocols, risk, liquidated, rewards, bitcoin, ...parts === 'POSITIONS' ? { parts } : {},
     mocked: drafts.some(draft => draft.mocked) || rows.some(row => row.price?.source === 'FIXTURE') || reads.some(read => read.balances?.mocked) }) };
 }

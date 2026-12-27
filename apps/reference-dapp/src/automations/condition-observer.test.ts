@@ -245,6 +245,9 @@ describe('the owner\'s own wallet', () => {
     expect([await ask({ metric: 'POSITION_USD', subject: uni('n:1') }, fees), await ask({ metric: 'POSITION_USD', subject: uni(null) }, fees), await ask({ metric: 'COLLECTABLE_FEES_USD', subject: uni('n:1') }, fees),
       await ask({ metric: 'COLLECTABLE_FEES_USD', subject: uni('n:2') }, fees)]).toEqual(['110', '115', '2.15', 'POSITION_FEES_NOT_READ']);
     expect(await ask({ metric: 'POSITION_USD', subject: uni('n:1') }, having({ rows: [pool('n:1', 'LIQUIDITY', '50.00'), pool('n:1', 'LIQUIDITY', null)] }))).toBe('NO_PRICE');
+    // Liquidity locked for good is read where that position is asked about, and is in no sum; its fees are its owner's like any other.
+    const locked = having({ rows: [pool('n:1', 'LIQUIDITY', '50.00'), pool('n:1', 'COLLECTABLE_FEE', '1.00'), { ...pool('n:3', 'LIQUIDITY', '10000.00'), locked: true }, pool('n:3', 'COLLECTABLE_FEE', '7.00')] });
+    expect([await ask({ metric: 'POSITION_USD', subject: uni(null) }, locked), await ask({ metric: 'POSITION_USD', subject: uni('n:3') }, locked), await ask({ metric: 'COLLECTABLE_FEES_USD', subject: uni(null) }, locked)]).toEqual(['50', '10000', '8']);
   });
   it('a missing position is unknown, never zero; several and none named is not a choice FloFi makes', async () => {
     // Part of a lending account was not read: what is left of it is not its value, nor the rate of the only deposit still listed.

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createSolanaLendingNode, type SemanticWorkflow, type SolanaLendingAmountMode, type SolanaLendingOperation } from '@defi-workflow-engine/workflow-contracts';
 import { JUPITER_LEND_MAINNET, KAMINO_LEND_MAINNET, KAMINO_LEND_PROGRAM, KAMINO_MAIN_MARKET, type KaminoReserveMarket } from '@defi-workflow-engine/action-registry';
 import { decompileMessageV0, fromBase64, parseMessageV0, parseTransaction, toBase64 } from '../src/solana.js';
+import type { SolanaRpc } from '../src/solana-swap.js';
 import { createMockedSolanaWallet } from '../src/jupiter-mock.js';
 import { applyMockedPhantomLighthouseGuards } from '../src/lighthouse-mock.js';
 import { assertSolanaLendingReview, verifySignedSolanaLending, type SolanaLendingReview } from '../src/solana-lending.js';
@@ -10,6 +11,7 @@ import { discoverKaminoPositions, kaminoFarmUserStateAddress, kaminoObligationAd
   readKaminoPositionAfter, simulateKaminoLending } from '../src/kamino-lend.js';
 import { createMockedKaminoChain, mockedKaminoRent, type MockedKaminoOptions } from '../src/kamino-lend-mock.js';
 import type { KaminoObligationView } from '../src/solana-lending.js';
+import { SOLANA_CLOCK_SYSVAR } from '../src/kamino-farms.js';
 
 /** MOCKED engine certification: a deterministic in-process chain seeded with real Main Market bytes; nothing reaches a public network or signs for real. */
 const NOW = Date.parse('2026-11-29T04:00:00.000Z'), CHAIN = KAMINO_LEND_MAINNET.chain, KLEND = KAMINO_LEND_PROGRAM.klend;
@@ -407,10 +409,24 @@ describe('Kamino Lend refusals: cluster, market, reserve, simulation, Review, re
     expect(views.map(v => v.obligation)).toEqual([id120]);
     expect(skipped).toEqual([{ obligation: '*', reason: 'DISCOVERY_VANILLA_IDS_ONLY' }]);
     // 150 derived ids: one request of 100 and one of 50 at or after the first batch's slot; the obligation, market and reserve then in one request.
-    expect(batches.map(b => b.size)).toEqual([100, 50, 3]);
+    // With them the two other registered reserves, which only say what farm they have. Then what its rewards rest on, once the position is read: the clock, the three farms and this obligation's stake in each.
+    expect(batches.map(b => b.size)).toEqual([100, 50, 5, 7]);
     expect(batches[0]!.minContextSlot).toBeUndefined();
     expect(batches[1]!.minContextSlot).toBe(c.chain.state.slot);
     expect(batches[2]!.minContextSlot).toBeUndefined();
+  });
+  it('states what the farms owe beside the obligation: also of a registered reserve it already left, and never at the cost of the position', async () => {
+    const { chain, owner } = setup(), unix = 1_796_000_000, farmOf = (reserve: string) => chain.reserve(reserve)!.farmCollateral, paying = { mint: USDC.asset.mint, decimals: 6, unix };
+    const obligation = chain.seedObligation(owner, { deposits: [{ reserve: SOL.reserve, liquidity: 2n * SOL_UNIT }] });
+    chain.seedFarm(farmOf(SOL.reserve), obligation, { ...paying, unclaimed: 5n, stake: 1n }); chain.seedFarm(farmOf(USDT.reserve), obligation, paying);
+    // It has no USDC any more, and 700 are still owed to it there.
+    chain.seedFarm(farmOf(USDC.reserve), obligation, { ...paying, unclaimed: 700n });
+    const [view] = await discoverKaminoPositions(chain.rpc, KAMINO_LEND_MAINNET, owner);
+    expect(view!.deposits.map(deposit => deposit.reserve)).toEqual([SOL.reserve]); expect(view!.rewards).toMatchObject({ ok: true, observedAt: new Date(unix * 1_000).toISOString(), rewards: [{ mint: USDC.asset.mint, units: '705' }] });
+    // A farm that never answers, or a read that already used its time: the position is there, and its rewards are unread.
+    const hangs: SolanaRpc = (method, params) => method === 'getMultipleAccounts' && (params[0] as string[]).includes(SOLANA_CLOCK_SYSVAR) ? new Promise(() => undefined) : chain.rpc(method, params);
+    for (const [rpc, options] of [[hangs, { rewardsBudgetMs: 20 }], [chain.rpc, { rewardsBy: 0 }]] as const) { const [found] = await discoverKaminoPositions(rpc, KAMINO_LEND_MAINNET, owner, options);
+      expect(found!.obligation).toBe(obligation); expect(found!.rewards).toEqual({ ok: false, code: 'KAMINO_FARMS_UNAVAILABLE' }); }
   });
   it('refuses a wrong cluster, an emergency market, disabled borrowing, a reserve that differs from its pins or is not Active', async () => {
     const wrong = setup({ genesisHash: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG' });

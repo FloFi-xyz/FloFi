@@ -80,6 +80,7 @@ export * from './solana-transfer.js';
 export * from './solana-platform-fee.js';
 export * from './solana-lending.js';
 export * from './kamino-lend.js';
+export * from './kamino-farms.js';
 export * from './jupiter-lend.js';
 export * from './solana-lending-dispatch.js';
 export * from './kamino-lend-mock.js';

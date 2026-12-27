@@ -61,6 +61,8 @@ export const portuguesePortfolioChat: Readonly<Record<string, string>> = Object.
   'Fees to collect': 'Taxas a coletar', 'Rewards to collect': 'Recompensas a coletar', 'Fees and rewards to collect{0}': 'Taxas e recompensas a coletar{0}', 'Fees and rewards to collect: {0}{1}': 'Taxas e recompensas a coletar: {0}{1}',
   'No fees or rewards were found in what could be read{0}': 'Nenhuma taxa ou recompensa foi encontrada no que pôde ser lido{0}',
   'Highest rate among the positions that could be read: {0} on {1}{2}': 'Maior taxa entre as posições que puderam ser lidas: {0} em {1}{2}', 'No rate was found in what could be read{0}': 'Nenhuma taxa foi encontrada no que pôde ser lido{0}',
+  'Liquidity that is locked for good is not in this figure.': 'A liquidez travada para sempre não entra neste valor.',
+  'The protocol does not let some of these rewards be claimed yet.': 'O protocolo ainda não deixa resgatar algumas destas recompensas.',
   'No fees or rewards to collect were found{0}': 'Nenhuma taxa ou recompensa a coletar foi encontrada{0}', 'They are not part of your total until you collect them.': 'Elas não fazem parte do seu total até você coletar.',
   'Highest rate among your positions now: {0} on {1}{2}': 'Maior taxa entre as suas posições agora: {0} em {1}{2}', 'None of your positions has a rate FloFi can read now{0}': 'Nenhuma das suas posições tem uma taxa que a FloFi consiga ler agora{0}',
   'Deposits whose rate could not be read: {0}.': 'Depósitos cuja taxa não pôde ser lida: {0}.', 'Rates change all the time. This is the order they are in now, not advice.': 'As taxas mudam o tempo todo. Esta é a ordem em que estão agora, não uma recomendação.',

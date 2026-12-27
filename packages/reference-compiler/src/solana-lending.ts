@@ -16,6 +16,7 @@ import { associatedTokenAddress, compileMessageV0, fromBase64, serializeMessageV
   type SolanaInstruction } from './solana.js';
 import { solanaSwapArtifactHash, solanaSwapHash, verifySignedSolanaSwap, verifySolanaCluster, type SignedSolanaTransaction, type SolanaRpc } from './solana-swap.js';
 import { unsignedTransactionBytes } from './kora.js';
+import type { KaminoObligationRewards } from './kamino-farms.js';
 
 export const SOLANA_LENDING_CODE = 'SOLANA_LENDING';
 const fail = (code: string, cause?: unknown): never => { throw new Error(`${SOLANA_LENDING_CODE}_${code}`, cause === undefined ? undefined : { cause }); };
@@ -73,6 +74,7 @@ export type KaminoObligationView = { readonly model: 'KAMINO_OBLIGATION'; readon
   readonly borrowLimitUsd: string; readonly liquidationLimitUsd: string;
   /** Borrow-factor-adjusted debt / deposits; max LTV = borrow limit / deposits; liquidation LTV = liquidation limit / deposits (bps; null without deposits). */
   readonly ltvBps: number | null; readonly maxLtvBps: number | null; readonly liquidationLtvBps: number | null;
+  /** What Kamino's own farms program owes this obligation (discovery only; `kamino-farms.ts`): apart from its deposits, whose interest is in the amounts above. */ readonly rewards?: KaminoObligationRewards;
   readonly slot: number; readonly source: 'SIMULATED' | 'CHAIN_RECOMPUTED' };
 /** Jupiter Lend Borrow vault position (NFT). Amounts are native units including accrued interest; prices are the vault oracle's. */
 export type JupiterVaultPositionView = { readonly model: 'JUPITER_VAULT'; readonly vaultId: number; readonly position: string | null; readonly nftId: number | null;

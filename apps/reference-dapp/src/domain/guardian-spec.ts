@@ -15,7 +15,7 @@
 import { AAVE_V3_MARKETS } from '@defi-workflow-engine/action-registry';
 import { canonicalDecimal, compareDecimals } from '../automations/decimal.ts';
 import { COMPARISONS, display, durationText, EXPRESSION_LIMITS, inUnit, leavesOf, networkName, nodesOf, say, type Comparison, type TimeWindow } from '../automations/expression.ts';
-import { scopeNames, comparesMarkets, GUARDIAN_LIMITS, GUARDIAN_METRICS, GUARDIAN_MODES, GUARDIAN_RECIPES, GUARDIAN_TARGET, GUARDIAN_TYPES, guardianChange, guardianMetrics, guardianMetricText, guardianMetricUnit, guardianPreset, readGuardianExpression, readGuardianRecipe, WATCHED_TYPES,
+import { CLAIMS_OF, scopeNames, comparesMarkets, GUARDIAN_LIMITS, GUARDIAN_METRICS, GUARDIAN_MODES, GUARDIAN_RECIPES, GUARDIAN_TARGET, GUARDIAN_TYPES, guardianChange, guardianMetrics, guardianMetricText, guardianMetricUnit, guardianPreset, readGuardianExpression, readGuardianRecipe, WATCHED_TYPES,
   type GuardianExpression, type GuardianMetric, type GuardianMode, type GuardianRecipe, type GuardianScope, type GuardianType } from '../automations/guardian.ts';
 import { validTime } from '../automations/schedule.ts';
 import { MARKET_NETWORKS } from '../automations/trigger.ts';
@@ -151,8 +151,10 @@ export function guardianNowhere({ type, protocols = [], networks = [], condition
   if (elsewhere) return refusal('PROTOCOL_NOT_ON_NETWORK', at('networks'), `${elsewhere} has no positions on ${networks.map(networkName).join(' or ')}. Ask the person which one they mean.`);
   const onlyElsewhere = withoutHealth(protocols, networks), health = conditions?.findIndex(item => item.metric === 'HEALTH_FACTOR') ?? -1;
   if (onlyElsewhere && health >= 0) return refusal('HEALTH_FACTOR_ONLY_ON_AAVE', at(`conditions[${health}].metric`), 'Only Aave states a health factor. Elsewhere use LIQUIDATION_DISTANCE or LTV, and ask the person for that number.', CONDITION);
-  const asks = (metric: GuardianMetric) => conditions?.findIndex(item => item.metric === metric) ?? -1, claims = asks('CLAIMABLE_USD'), loss = asks('IMPERMANENT_LOSS'), readOnly = protocols.length > 0 && protocols.every(name => name === 'Raydium CLMM');
-  if (onlyElsewhere && claims >= 0) return refusal('NOT_READ_THERE', at(`conditions[${claims}].metric`), 'FloFi reads the rewards to claim of Aave only. Tell the person, and offer another figure.', CONDITION);
+  const asks = (metric: GuardianMetric) => conditions?.findIndex(item => item.metric === metric) ?? -1, claims = asks('CLAIMABLE_USD'), loss = asks('IMPERMANENT_LOSS'), earned = asks('FEES_EARNED_USD'), readOnly = protocols.length > 0 && protocols.every(name => name === 'Raydium CLMM');
+  const stated = CLAIMS_OF[type] ?? [], claimed = stated.some(name => (!protocols.length || (protocols as readonly string[]).includes(name)) && isOn(name, networks));
+  if (claims >= 0 && !claimed) return refusal('NOT_READ_THERE', at(`conditions[${claims}].metric`), `FloFi reads the rewards to claim of ${stated.join(' and ') || 'loans and pools'} only. Tell the person, and offer another figure.`, CONDITION);
+  if (readOnly && earned >= 0) return refusal('NOT_READ_THERE', at(`conditions[${earned}].metric`), 'What a position earned since it was opened is known only of one opened in FloFi, which opens none on Raydium. Offer the fees to collect (FEES_USD).', CONDITION);
   if (readOnly && loss >= 0) return refusal('NOT_READ_THERE', at(`conditions[${loss}].metric`), 'Impermanent loss needs a position opened in FloFi, which opens none on Raydium. Tell the person, and offer another figure.', CONDITION);
   if (readOnly && prepare) return refusal('NOT_READ_THERE', at('prepare'), 'FloFi only reads Raydium positions: it prepares nothing for them. Offer an alert.', RECIPE);
   return onlyElsewhere && prepare?.untilMetric === 'HEALTH_FACTOR' ? refusal('HEALTH_FACTOR_ONLY_ON_AAVE', at('prepare.untilMetric'), 'Only Aave states a health factor. Elsewhere the goal is an LTV: ask the person for it.', RECIPE) : null;

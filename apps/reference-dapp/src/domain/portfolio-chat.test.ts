@@ -326,6 +326,9 @@ describe('long lists and names from contracts', () => {
       fixtureRow({ symbol: 'USDC', address: FIXTURE_USDC, units: '500000000', usd: '1', group: 'USDC', kind: 'DEBT' as const, protocol: 'Aave V3', positionId: `p${index}`, discovery: 'POSITION' as const })];
     const five = reportOf(fixtureSnapshot({ wallets, rows: [0, 1, 2, 3, 4].flatMap(loan), risk: [] })), ten = reportOf(fixtureSnapshot({ wallets, rows: Array.from({ length: 10 }, (_, index) => loan(index)).flat(), risk: [] }));
     expect(web({ ask: 'OVERVIEW' }, five).replaceAll('\\', '')).toContain('…and 1 more position, worth $1,000.00, with $500.00 owed on it.');
+    // Liquidity that was locked for good is not something the person has, so it is not in what the rest is worth.
+    const locked = fixtureRow({ symbol: 'USDC', address: FIXTURE_USDC, units: '1000000', usd: '1', group: 'USDC', kind: 'LIQUIDITY' as const, protocol: 'Raydium CLMM', positionId: 'z', discovery: 'POSITION' as const, locked: true });
+    expect(web({ ask: 'OVERVIEW' }, reportOf(fixtureSnapshot({ wallets, rows: [...[0, 1, 2, 3, 4].flatMap(loan), locked], risk: [] }))).replaceAll('\\', '')).toMatch(/…and 2 more positions, worth \$1,000\.00 together, with \$500\.00 owed on them\.\n- Liquidity that is locked for good is not in this figure\./);
     for (const [ask, report, shown] of [['OVERVIEW', five, 4], ['POSITIONS', ten, 7]] as const) {
       const text = web({ ask }, report);
       expect(text.match(/^\| Base · Aave V3 · Deposit/gm), ask).toHaveLength(shown);

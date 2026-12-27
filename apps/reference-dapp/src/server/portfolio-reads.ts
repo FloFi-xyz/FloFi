@@ -16,6 +16,6 @@ export function deploymentPortfolioPort(env: Env = process.env, options: { reado
   return {
     balances: async wallet => (await service()).readValuedWallet(wallet, { env, admit }),
     positions: async wallet => (await import('./defi-positions.ts')).readWalletPositions(wallet),
-    snapshot: async wallets => (await service()).readPortfolioSnapshot({ wallets, env, admit }),
+    snapshot: async wallets => (await service()).readPortfolioSnapshot({ wallets, env, admit, claims: true }),
   };
 }

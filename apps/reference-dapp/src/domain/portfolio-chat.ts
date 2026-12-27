@@ -20,7 +20,7 @@ import { networkIdentity } from './network-registry.ts';
 import { centsText, signedCents } from './portfolio-intelligence.ts';
 import { PORTFOLIO_EVM_NETWORKS, STABLECOINS, type PortfolioAskKind, type PortfolioNetwork, type PortfolioScopeAsk } from './portfolio-intent.ts';
 import { buildPortfolioSnapshot, countedAs, markedRow, type PortfolioSnapshot, type SnapshotProtocolCoverage, type SnapshotProtocolRead, type SnapshotRow, type WebPortfolioResult } from './portfolio-snapshot.ts';
-import { moneyText, networkName, riskText, rowsPart, rowsTotal, SNAPSHOT_TEXT, snapshotGaps, snapshotGroups, networksOff, snapshotParts, UNPRICED_TEXT, walletFigures, type Said } from './portfolio-snapshot-text.ts';
+import { collectablePart, moneyText, networkName, rewardsUnreadText, riskText, rowsPart, rowsTotal, SNAPSHOT_TEXT, snapshotGaps, snapshotGroups, networksOff, snapshotParts, UNPRICED_TEXT, walletFigures, type Said } from './portfolio-snapshot-text.ts';
 import { ratePercent } from './yield-text.ts';
 import { holdingsTotal } from './bitcoin-holdings.ts';
 import { formatAllocationShare, formatTokenAmount, shortAddress } from './wallet-portfolio.ts';
@@ -113,7 +113,8 @@ export function portfolioPart(snapshot: PortfolioSnapshot, asked: PortfolioScope
   const only = (rows: readonly SnapshotRow[]): PortfolioSnapshot => buildPortfolioSnapshot({ observedAt: snapshot.observedAt, wallets: snapshot.wallets, rows, mocked: snapshot.mocked,
     // A question about positions is not made partial by a balance that could not be read, nor one about idle balances by a position.
     networks: snapshot.coverage.networks.filter(place).map(item => defi ? { ...item, status: 'COMPLETE' as const, discovery: 'COMPLETE' as const, code: null } : item),
-    protocols: idle ? [] : snapshot.coverage.protocols.filter(item => place(item) && protocol(item.protocol)).map(readOf), risk: snapshot.risk.filter(item => place(item) && protocol(item.protocol)) });
+    protocols: idle ? [] : snapshot.coverage.protocols.filter(item => place(item) && protocol(item.protocol)).map(readOf), risk: snapshot.risk.filter(item => place(item) && protocol(item.protocol)),
+    rewards: idle ? [] : (snapshot.rewards ?? []).filter(item => place(item) && protocol(item.protocol)) });
   const rows = snapshot.rows.filter(row => place(row) && protocol(row.protocol) && !(defi && row.protocol === null) && !(idle && row.protocol !== null)), named = scope.assets?.length ? rows.filter(row => scope.assets!.some(filter => called(row, filter))) : rows;
   const part = { whole: only(rows), doubted: false, others: [] as readonly SnapshotRow[], uncounted: [] as readonly SnapshotRow[] };
   if (!scope.assets?.length) return { ...part, snapshot: scope.networks || scope.protocols || scope.wallet !== undefined || defi || idle ? only(rows) : snapshot };
@@ -183,7 +184,7 @@ const whereOf = (w: Writer, snapshot: PortfolioSnapshot, row: SnapshotRow, kind 
   ...several(snapshot) ? [walletOf(snapshot, row.wallet)] : []].join(' · ');
 /** What a deposit earns in all, its protocol's own rewards included where they are paid into it: the rate the yield answers show for the same position (`yield-chat-text.ts`), written the same way. */
 const rateValue = (row: SnapshotRow): string | null => row.apyRewardedPercent ?? row.apyPercent;
-const rateOf = (w: Writer, row: SnapshotRow) => row.kind === 'LIQUIDITY' ? row.rangeState ? w.t(RANGE[row.rangeState]!) : '—' : rateValue(row) === null ? w.t('rate not read') : w.t('{0} APY', ratePercent(rateValue(row), w.language)!);
+const rateOf = (w: Writer, row: SnapshotRow) => row.kind === 'LIQUIDITY' ? row.locked ? w.t('Locked for good') : row.rangeState ? w.t(RANGE[row.rangeState]!) : '—' : rateValue(row) === null ? w.t('rate not read') : w.t('{0} APY', ratePercent(rateValue(row), w.language)!);
 /** The first `max` rows, and how many more there are with what they add up to. */
 function cut(w: Writer, rows: readonly SnapshotRow[], max: number): { readonly shown: readonly SnapshotRow[]; readonly rest: readonly string[] } {
   if (rows.length <= max) return { shown: rows, rest: [] };
@@ -199,11 +200,12 @@ function cutPositions(w: Writer, rows: readonly SnapshotRow[], max: number): { r
     if (taken && shown.length + own.length > max) break;
     shown.push(...own); taken++;
   }
-  const rest = rows.filter(row => !shown.includes(row)), assets = rowsPart(rest.filter(row => row.kind !== 'DEBT')), debts = rowsPart(rest.filter(row => row.kind === 'DEBT')), left = keys.length - taken, count = String(left);
+  const rest = rows.filter(row => !shown.includes(row)), assets = rowsPart(rest.filter(row => row.kind !== 'DEBT' && !row.locked)), debts = rowsPart(rest.filter(row => row.kind === 'DEBT')), left = keys.length - taken, count = String(left);
   if (!rest.length) return { shown, rest: [] };
+  const locked = rest.some(row => row.locked) ? [w.t('Liquidity that is locked for good is not in this figure.')] : [];
   const worth = assets.usd === null ? null : atLeast(w, assets.complete, usd(w, assets.usd)), owed = debts.usd === null ? null : atLeast(w, debts.complete, usd(w, debts.usd));
-  if (left === 1) return { shown, rest: [worth === null ? w.t('…and 1 more position, without a value.') : owed === null ? w.t('…and 1 more position, worth {0}.', worth) : w.t('…and 1 more position, worth {0}, with {1} owed on it.', worth, owed)] };
-  return { shown, rest: [worth === null ? w.t('…and {0} more positions, without a value.', count) : owed === null ? w.t('…and {0} more positions, worth {1} together.', count, worth) : w.t('…and {0} more positions, worth {1} together, with {2} owed on them.', count, worth, owed)] };
+  if (left === 1) return { shown, rest: [worth === null ? w.t('…and 1 more position, without a value.') : owed === null ? w.t('…and 1 more position, worth {0}.', worth) : w.t('…and 1 more position, worth {0}, with {1} owed on it.', worth, owed), ...locked] };
+  return { shown, rest: [worth === null ? w.t('…and {0} more positions, without a value.', count) : owed === null ? w.t('…and {0} more positions, worth {1} together.', count, worth) : w.t('…and {0} more positions, worth {1} together, with {2} owed on them.', count, worth, owed), ...locked] };
 }
 const phrase = (w: Writer, said: Said) => w.t(said.text, ...said.values.map(value => shownInert(value, 400) ?? ''));
 
@@ -409,10 +411,12 @@ function bodyOf(context: Context): Piece[] {
         shown.map(row => [nameOf(w, row), whereOf(w, snapshot, row, row.kind !== 'LIQUID'), amountOf(w, row), w.t(UNPRICED_TEXT[row.unpriced ?? 'NO_PRICE'])])), ...lines([...rest, ...shown.length ? [w.t('None of these is in your total.')] : []])];
     }
     case 'FEES': {
-      const { shown, rest } = cut(w, groups.collectable, 12), total = rowsTotal(groups.collectable);
-      return [title(shown.length ? total === null ? w.t('Fees and rewards to collect{0}', where) : w.t('Fees and rewards to collect: {0}{1}', atLeast(w, context.whole && rowsPart(groups.collectable).complete, usd(w, total)), where)
-        : w.t(context.whole ? 'No fees or rewards to collect were found{0}' : 'No fees or rewards were found in what could be read{0}', where)),
-        ...table([w.t('Position'), w.t('Balance'), w.t('Value')], ['l', 'r', 'r'], shown.map(row => [whereOf(w, snapshot, row, false), amountOf(w, row), valueOf(w, row)])), ...lines([...rest, ...shown.length ? [w.t('They are not part of your total until you collect them.')] : []])];
+      const { shown, rest } = cut(w, groups.collectable, 12), total = rowsTotal(groups.collectable), all = context.whole && collectablePart(snapshot).complete;
+      return [title(shown.length ? total === null ? w.t('Fees and rewards to collect{0}', where) : w.t('Fees and rewards to collect: {0}{1}', atLeast(w, all, usd(w, total)), where)
+        : w.t(all ? 'No fees or rewards to collect were found{0}' : 'No fees or rewards were found in what could be read{0}', where)),
+        ...table([w.t('Position'), w.t('Balance'), w.t('Value')], ['l', 'r', 'r'], shown.map(row => [whereOf(w, snapshot, row), amountOf(w, row), valueOf(w, row)])),
+        ...lines([...rest, ...shown.some(row => row.waiting) ? [w.t('The protocol does not let some of these rewards be claimed yet.')] : [], ...rewardsUnreadText(snapshot).map(item => phrase(w, item)),
+          ...shown.length ? [w.t('They are not part of your total until you collect them.')] : []])];
     }
     case 'BEST_RATE': return ratePieces(context);
     case 'OVERVIEW': {

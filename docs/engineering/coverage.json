@@ -4767,6 +4767,18 @@
     "app.appv2.automation-reference": {
       "path": "apps/reference-dapp/src/appv2/automation-reference.test.tsx",
       "stage": "unit"
+    },
+    "app.server.raydium-owed": {
+      "path": "apps/reference-dapp/src/server/raydium-owed.test.ts",
+      "stage": "unit"
+    },
+    "app.delegation.automation-wallet-solana-acceptance": {
+      "path": "apps/reference-dapp/src/delegation/automation-wallet-solana-acceptance.test.ts",
+      "stage": "unit"
+    },
+    "reference-compiler.kamino-farms": {
+      "path": "packages/reference-compiler/test/kamino-farms.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -8189,6 +8201,7 @@
         "apps/reference-dapp/src/delegation/automation-wallet-fee.ts",
         "apps/reference-dapp/src/delegation/automation-wallet-jupiter.ts",
         "apps/reference-dapp/src/delegation/automation-wallet-service.ts",
+        "apps/reference-dapp/src/delegation/automation-wallet-solana-acceptance.ts",
         "apps/reference-dapp/src/delegation/automation-wallet-solana-driver.ts",
         "apps/reference-dapp/src/delegation/automation-wallet-solana-funds.ts",
         "apps/reference-dapp/src/delegation/automation-wallet-solana.ts",
@@ -8206,11 +8219,13 @@
         "app.delegation.automation-wallet-solana.pg",
         "app.delegation.boundaries",
         "app.domain.automatic-mode",
-        "cloud-runtime.certificate-0051.pg"
+        "cloud-runtime.certificate-0051.pg",
+        "app.delegation.automation-wallet-solana-acceptance"
       ],
       "gaps": [
         "Privy is a double that evaluates the policy FloFi writes, swaps and Solana instructions included. That Privy itself reads a swap's calldata and an instruction the same way is checked on a real app before each part is activated (docs/deploy/AUTOMATION-WALLETS.md section 4); no live authorization or execution is certified.",
-        "Uniswap, Jupiter and the Solana ledger are doubles. The shapes FloFi signs were simulated once, read-only, against public mainnet state (docs/builds/BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-002.md, and 003 for a swap with the FloFi fee); prices, liquidity and provider answers of the day are not certified, and the Solana journey has no browser suite."
+        "Uniswap, Jupiter and the Solana ledger are doubles. The shapes FloFi signs were simulated once, read-only, against public mainnet state (docs/builds/BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-002.md, and 003 for a swap with the FloFi fee); prices, liquidity and provider answers of the day are not certified, and the Solana journey has no browser suite.",
+        "Solana stays blocked in code: Privy evaluates each instruction alone and nothing it offers holds their sum. The questions for a real test app are a command; no real provider answer exists. docs/adr/ADR-0013-solana-reserved-runs.md is a proposal, not approved and not built."
       ]
     },
     {
@@ -10576,7 +10591,8 @@
         "packages/reference-compiler/src/kamino-lend.ts",
         "packages/reference-compiler/src/kamino-lend-mock.ts",
         "packages/reference-compiler/src/jupiter-lend.ts",
-        "packages/reference-compiler/src/jupiter-lend-mock.ts"
+        "packages/reference-compiler/src/jupiter-lend-mock.ts",
+        "packages/reference-compiler/src/kamino-farms.ts"
       ],
       "suites": [
         "app.server.lending-composition-service",
@@ -10600,11 +10616,13 @@
         "app.server.solana-lending-service",
         "app.server.solana-lending-flow",
         "app.server.solana-lending-reads",
-        "app.e2e.solana-lending-cards"
+        "app.e2e.solana-lending-cards",
+        "reference-compiler.kamino-farms"
       ],
       "gaps": [
         "Live Aave positions and real-wallet state transitions require separate acceptance on supported networks.",
-        "Kamino Lend and Jupiter Lend on Solana mainnet-beta are implemented, tested on MOCKED closed replay only (compiler mocks and the 127.0.0.1:8552 loopback harness) and verified against live mainnet state read-only; no owner-executed mainnet transaction has been reconciled (registry evidenceMaturity null), so mainnet execution awaits the wallet owner's explicit acceptance through the reviewed flow."
+        "Kamino Lend and Jupiter Lend on Solana mainnet-beta are implemented, tested on MOCKED closed replay only (compiler mocks and the 127.0.0.1:8552 loopback harness) and verified against live mainnet state read-only; no owner-executed mainnet transaction has been reconciled (registry evidenceMaturity null), so mainnet execution awaits the wallet owner's explicit acceptance through the reviewed flow.",
+        "Kamino Farms rewards are checked against accounts written by Kamino's own codec and its own pending-reward function, with synthetic values. No live farm was read from this build, and a farm whose rate follows a price of Kamino's oracle states only what it already issued."
       ]
     },
     {
@@ -11959,7 +11977,8 @@
         "app.server.jupiter-lend-http",
         "app.server.solana-rpc",
         "app.server.defi-positions-solana-lending",
-        "app.e2e.solana-lending-cards"
+        "app.e2e.solana-lending-cards",
+        "reference-compiler.kamino-farms"
       ],
       "gaps": [
         "Live Aave positions and real-wallet state transitions require separate acceptance on supported networks.",
@@ -11989,7 +12008,9 @@
         "apps/reference-dapp/src/server/uniswap-network-fee.ts",
         "apps/reference-dapp/src/server/orca-mainnet-harness.ts",
         "apps/reference-dapp/src/server/raydium-positions.ts",
-        "apps/reference-dapp/src/server/position-openings.ts"
+        "apps/reference-dapp/src/server/position-openings.ts",
+        "apps/reference-dapp/src/server/raydium-owed.ts",
+        "apps/reference-dapp/src/server/testdata/raydium-owed-official.json"
       ],
       "suites": [
         "app.server.copilot-pool-integration",
@@ -12018,11 +12039,13 @@
         "app.e2e.orca-position-management",
         "app.backend.solana-cloud.pg",
         "app.server.raydium-positions",
-        "app.server.position-openings.pg"
+        "app.server.position-openings.pg",
+        "app.server.raydium-owed"
       ],
       "gaps": [
         "Liquidity conversion sequences now have canonical token-specific bindings and owner-wallet runtime support; current-state per-step previews do not establish a full post-prefix mainnet simulation.",
-        "Mapped fork suites include existing owner-gated cases that may skip; a successful stage is not proof those optional cases ran."
+        "Mapped fork suites include existing owner-gated cases that may skip; a successful stage is not proof those optional cases ran.",
+        "Raydium fees, rewards and locked positions are checked against accounts and amounts from Raydium's own SDK, with synthetic values. No live position was read from this build, and the layout of the locking program has no published interface beyond that SDK."
       ]
     },
     {
@@ -14714,7 +14737,8 @@
       "gaps": [
         "BUILD-FLOFI-POSITION-GUARDIAN-001: Guardians as automation rules. Unit and PostgreSQL suites script the wallet, markets and prices; no live RPC, price provider, Telegram or model is called.",
         "Orca fees are the recorded ones only, so a fee Guardian on Orca can alert and cannot prove that the fees are back to zero. A rule follows at most ten targets.",
-        "BUILD-FLOFI-AUTOMATION-COMPLETE-001: Raydium accounts, CoinGecko history and volume, Chainlink EUR/USD and BRL/USD and Aave reward contracts are scripted in every suite. Kamino and Jupiter Lend rewards are not read, and FloFi prepares no claim."
+        "BUILD-FLOFI-AUTOMATION-COMPLETE-001: Raydium accounts, CoinGecko history and volume, Chainlink EUR/USD and BRL/USD and Aave reward contracts are scripted in every suite. FloFi prepares no claim.",
+        "BUILD-FLOFI-AUTOMATION-SOLANA-DEFI-002: rewards to claim come from the programs of Aave, Kamino and Raydium. Campaigns and points paid outside them are not read. What a position lost or earned since it was opened is known only when it was opened in FloFi and changed only there."
       ]
     },
     {

@@ -195,7 +195,7 @@ tokens were not looked for.
 
 - Six wallets per snapshot. The rest are counted, not read.
 - Robinhood Chain has no indexed token source: tokens outside its catalog are not found.
-- Aave rewards are not read on chain. A rewards rate is the provider's, when it is on, and is never added to the chain's rate.
+- Rewards to claim are read from the programs of Aave, Kamino and Raydium, listed apart from every total, and said to be unread when they are. A rewards **rate** is the provider's, when it is on, and is never added to the chain's rate.
 - Where a lending flow is switched off in a deployment, net value is withheld on that network, because a debt there could not be seen.
 - Telegram and MCP know the lending markets FloFi reads on chain. For another protocol, a condition is written on the Automations page.
 - FloFi's own reader, used without an agent, asks about numbers in words ("three thousand"), "up 10%" and "20% below now", and reads no Spanish.

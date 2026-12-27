@@ -16,7 +16,7 @@
 import { canonicalRunLifecycle } from '../domain/canonical-execution-status.ts';
 import type { PositionScan } from '../domain/defi-positions.ts';
 import type { LendingPositionAmount, LendingPositionView } from '../domain/solana-lending-positions.ts';
-import { networkName, riskText, rowsPart, snapshotGroups, snapshotHeadline, snapshotParts, walletFigures, type SnapshotLeft } from '../domain/portfolio-snapshot-text.ts';
+import { collectablePart, networkName, riskText, snapshotGroups, snapshotHeadline, snapshotParts, unreadRewards, walletFigures, type SnapshotLeft } from '../domain/portfolio-snapshot-text.ts';
 import type { PortfolioSnapshot, SnapshotRow, SnapshotShare } from '../domain/portfolio-snapshot.ts';
 import { shortAddress, type WalletPortfolio } from '../domain/wallet-portfolio.ts';
 import { conversationState, executionState } from '../platform/conversation-state.ts';
@@ -166,12 +166,12 @@ export const MAX_SUMMARY_ROWS = 20;
  * (`financial-display.ts`) says the same to a person.
  */
 export function portfolioSummaryView(snapshot: PortfolioSnapshot, left: SnapshotLeft = {}) {
-  const groups = snapshotGroups(snapshot), { totals, allocation, coverage } = snapshot, headline = snapshotHeadline(snapshot, left), parts = snapshotParts(snapshot, left), fees = rowsPart(groups.collectable), walletLabel = (index: number) => shortAddress(snapshot.wallets[index]!.address);
+  const groups = snapshotGroups(snapshot), { totals, allocation, coverage } = snapshot, headline = snapshotHeadline(snapshot, left), parts = snapshotParts(snapshot, left), fees = collectablePart(snapshot), walletLabel = (index: number) => shortAddress(snapshot.wallets[index]!.address);
   const share = (item: SnapshotShare) => ({ valueUsd: item.valueUsd, sharePercent: item.perMille / 10 });
   const token = (row: SnapshotRow) => ({ wallet: walletLabel(row.wallet), network: row.network, symbol: tokenSymbol(row.asset.symbol, row.asset.address), name: tokenName(row.asset.name), tokenAddress: row.asset.address,
     decimals: row.asset.decimals, displayUnits: row.displayUnits === undefined ? row.units : row.displayUnits, valueUsd: row.valueUsd, priceSource: row.price?.source ?? null, priceObservedAt: row.price?.observedAt ?? null,
     ...row.valueUsd === null ? { unpricedReason: row.unpriced ?? 'NO_PRICE' } : {} });
-  const capped = (rows: readonly SnapshotRow[]) => ({ count: rows.length, items: rows.slice(0, MAX_SUMMARY_ROWS).map(row => ({ ...token(row), ...row.protocol ? { protocol: row.protocol } : {}, kind: row.kind })) });
+  const capped = (rows: readonly SnapshotRow[]) => ({ count: rows.length, items: rows.slice(0, MAX_SUMMARY_ROWS).map(row => ({ ...token(row), ...row.protocol ? { protocol: row.protocol } : {}, kind: row.kind, ...row.recorded ? { atLeast: true } : {}, ...row.waiting ? { claimable: false } : {}, ...row.locked ? { locked: true } : {} })) });
   return { available: true as const, observedAt: snapshot.observedAt, oldestObservedAt: snapshot.oldestObservedAt, mocked: snapshot.mocked,
     // `complete` is false when anything these totals cover was not read or priced, or a linked wallet is not in them: say "partial" beside the figure.
     totals: { netUsd: totals.netUsd, grossUsd: totals.grossUsd, walletUsd: totals.walletUsd, defiUsd: totals.defiUsd, debtUsd: totals.debtUsd, complete: headline.complete, leadingFigure: headline.kind,
@@ -181,8 +181,9 @@ export function portfolioSummaryView(snapshot: PortfolioSnapshot, left: Snapshot
       byAsset: allocation.byAsset.slice(0, MAX_SUMMARY_ROWS).map(item => ({ asset: item.key, symbol: tokenSymbol(item.label, null), ...share(item) })), assetsOmitted: Math.max(0, allocation.byAsset.length - MAX_SUMMARY_ROWS),
       byProtocol: allocation.byProtocol.map(item => ({ protocol: item.key, ...share(item) })) },
     risk: snapshot.risk.filter(risk => riskText(risk, 'EN') !== null).map(risk => ({ wallet: walletLabel(risk.wallet), network: risk.network, protocol: risk.protocol, healthFactor: risk.healthFactor, ltvBps: risk.ltvBps, liquidationLtvBps: risk.liquidationLtvBps })),
-    // Apart from every total: what collecting would pay now. `complete` false: some of them have no price, so the sum is of the others.
-    collectable: { inTotals: false, valueUsd: fees.usd, complete: fees.complete, ...capped(groups.collectable) },
+    // Apart from every total: what collecting would pay now, fees and the rewards of the protocols' own programs. `complete` false: some of them have no price, state only what was recorded, or could
+    // not be read (`rewardsUnread`), so the sum is the least there is. Campaigns paid outside a protocol are not looked for.
+    collectable: { inTotals: false, valueUsd: fees.usd, complete: fees.complete, ...capped(groups.collectable), ...unreadRewards(snapshot).length ? { rewardsUnread: unreadRewards(snapshot).slice(0, MAX_SUMMARY_ROWS).map(item => ({ wallet: walletLabel(item.wallet), network: item.network, protocol: item.protocol })) } : {} },
     // Read on chain and outside FloFi's list: the name is the token's own claim, and being listed makes nothing safe or executable.
     unverifiedTokens: { verified: false, ...capped(groups.unverified), notCounted: { reason: 'SUSPECTED_SPAM_OR_LOW_LIQUIDITY', count: coverage.suspectedSpamCount } },
     unpriced: capped(groups.unpriced),

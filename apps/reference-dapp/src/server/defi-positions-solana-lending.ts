@@ -14,11 +14,11 @@
  * positions, and the scan names it (`liquidated`). And Kamino computes a loan's risk from prices kept in its reserves: one older than the reserve itself allows is an old
  * figure, so what rests on it is null with its reason, never shown as the risk now.
  */
-import { JUPITER_LEND_MAINNET, KAMINO_LEND_MAINNET, KAMINO_MAIN_MARKET, type JupiterEarnMarket, type JupiterVaultMarket } from '@defi-workflow-engine/action-registry';
-import { solanaLendingFullRepayCeiling, type JupiterEarnPositionView, type JupiterVaultPositionView, type KaminoObligationView, type SolanaLendingDiscoveredPosition,
+import { JUPITER_LEND_MAINNET, KAMINO_LEND_MAINNET, KAMINO_MAIN_MARKET, SOLANA_MAINNET_TOKENS, type JupiterEarnMarket, type JupiterVaultMarket } from '@defi-workflow-engine/action-registry';
+import { solanaLendingFullRepayCeiling, type KaminoObligationRewards, type JupiterEarnPositionView, type JupiterVaultPositionView, type KaminoObligationView, type SolanaLendingDiscoveredPosition,
   type SolanaLendingMarketsRead, type SolanaLendingMarketView } from '@defi-workflow-engine/reference-compiler';
 import type { SolanaLendingProtocol } from '@defi-workflow-engine/workflow-contracts';
-import type { DefiPosition, PositionAsset, PositionScan, PositionScanNotice } from '../domain/defi-positions.ts';
+import type { DefiPosition, PositionAsset, PositionRewards, PositionScan, PositionScanNotice } from '../domain/defi-positions.ts';
 import { lendingPositionKey, type LendingPositionAmount, type LendingPositionIdentifier, type LendingPositionReadOnly, type LendingPositionValue,
   type LendingPositionView } from '../domain/solana-lending-positions.ts';
 import { forgetWalletPositions } from './defi-positions-cache.ts';
@@ -171,13 +171,34 @@ const asset = (entry: LendingPositionAmount): Omit<PositionAsset, 'valuation'> =
  * A position's rows: what it supplies (collateral, except an Earn deposit) and what it owes, each carrying the same view. Unvalued here: the
  * Dashboard attaches a fresh live Chainlink valuation to PUBLIC_MAINNET scans only (SOL, USDC, USDT), apart from the protocol's oracle values.
  */
-function rowsOf(view: LendingPositionView): DefiPosition[] {
+function rowsOf(view: LendingPositionView, rewards: PositionRewards | undefined): DefiPosition[] {
   const value = (entry: Omit<PositionAsset, 'valuation'>): PositionAsset => ({ ...entry, valuation: null });
   const key = lendingPositionKey(view.ref), rows: DefiPosition[] = [];
   if (view.supplied.length || !view.borrowed.length)
     rows.push({ id: `${key}:SUPPLIED`, type: 'SUPPLIED', assets: view.supplied.map(entry => value(asset(entry))), collateralEnabled: view.ref.kind !== 'JUPITER_EARN', lending: view });
   if (view.borrowed.length) rows.push({ id: `${key}:VARIABLE_DEBT`, type: 'VARIABLE_DEBT', assets: view.borrowed.map(entry => value(asset(entry))), lending: view });
-  return rows;
+  // Of the position and not of one side of it: said on the first of its rows alone, so that nobody adds it twice.
+  return rows.map((row, i) => i || !rewards ? row : { ...row, rewards });
+}
+/** What FloFi's own registry calls a reward's token, by its mint. */
+const SYMBOLS: ReadonlyMap<string, string> = new Map(Object.values(SOLANA_MAINNET_TOKENS).map(token => [token.mint, token.symbol]));
+const REWARD_CODE = /^KAMINO_[A-Z_]{3,70}$/;
+/**
+ * What the protocol owes a position beside its principal and its interest. Kamino's farms are read with the obligation (`kamino-farms.ts`); whatever did not come whole and well formed is unread, never
+ * zero, an API from before this build included. Jupiter Lend raises the exchange rate of an Earn deposit with its rewards, so they are in the balance and its program has nothing to claim; of a vault it
+ * states none, and nothing is said.
+ */
+export function solanaLendingRewards(found: SolanaLendingDiscoveredPosition): PositionRewards | undefined {
+  const { view } = found;
+  if (view.model === 'JUPITER_EARN') return { state: 'IN_DEPOSIT' };
+  if (view.model !== 'KAMINO_OBLIGATION') return undefined;
+  const read = view.rewards as Partial<Record<'ok' | 'code' | 'rewards' | 'observedAt', unknown>> | undefined, unread = (code: unknown): PositionRewards => ({ state: 'UNREAD', code: typeof code === 'string' && REWARD_CODE.test(code) ? code : 'KAMINO_FARMS_UNAVAILABLE' });
+  if (!read || read.ok !== true) return unread(read?.code);
+  if (!Array.isArray(read.rewards) || read.rewards.length > 40 || typeof read.observedAt !== 'string' || !Number.isFinite(Date.parse(read.observedAt))) return unread(null);
+  const items = (read.rewards as Extract<KaminoObligationRewards, { ok: true }>['rewards']).map(reward => typeof reward?.mint === 'string' && BASE58.test(reward.mint) && Number.isInteger(reward.decimals) && reward.decimals >= 0 && reward.decimals <= 18 && units(reward.units) !== null
+    ? { address: reward.mint, symbol: SYMBOLS.get(reward.mint) ?? shortMint(reward.mint), decimals: reward.decimals, units: units(reward.units)!,
+      ...reward.atLeast ? { recorded: true as const } : {}, ...reward.waiting ? { waiting: true as const } : {} } : null);
+  return items.some(item => item === null) ? unread(null) : { state: 'READ', items: items.flatMap(item => item ?? []), observedAt: read.observedAt };
 }
 
 /**
@@ -200,10 +221,10 @@ export function solanaLendingPositionScan(protocol: SolanaLendingProtocol, owner
   if (read === 'MOCKED' && options.hosted) return empty('UNAVAILABLE', [{ code: 'SOLANA_LENDING_MOCKED_ON_HOSTED_DEPLOYMENT', position: null }]);
   const failed = notices.some(n => n.position === null && !COVERAGE_CODES.has(n.code));
   if (failed && !found.length) return { ...empty('UNAVAILABLE', notices), provenance: read === 'MOCKED' ? 'MOCKED' : 'PUBLIC_MAINNET' };
-  const rates = ratesOf(protocol, markets), views: LendingPositionView[] = [];
+  const rates = ratesOf(protocol, markets), views: { readonly view: LendingPositionView; readonly rewards: PositionRewards | undefined }[] = [];
   for (const p of found) {
     const view = solanaLendingPositionView(p, owner, rates, options.now);
-    if (view) views.push(view); else notices.push({ code: 'SOLANA_LENDING_POSITION_UNREADABLE', position: null });
+    if (view) views.push({ view, rewards: solanaLendingRewards(p) }); else notices.push({ code: 'SOLANA_LENDING_POSITION_UNREADABLE', position: null });
   }
   if (views.length && rates.unavailable) notices.push({ code: 'SOLANA_LENDING_RATES_UNAVAILABLE', position: null });
   // By the key the position had while it was listed, so whoever watched it finds it.
@@ -211,7 +232,7 @@ export function solanaLendingPositionScan(protocol: SolanaLendingProtocol, owner
     ? [lendingPositionKey({ protocol, chain: setup.chain, kind: 'JUPITER_VAULT', positionId: n.position, owner })] : []);
   const observed = discovery.observedAt?.[protocol];
   return { ...setup, status: notices.length ? 'PARTIAL' : 'COMPLETE', observedAt: observed && Number.isFinite(Date.parse(observed)) ? observed : options.now.toISOString(),
-    provenance: read === 'MOCKED' ? 'MOCKED' : 'PUBLIC_MAINNET', positions: views.flatMap(rowsOf), ...notices.length ? { notices } : {}, ...liquidated.length ? { liquidated } : {} };
+    provenance: read === 'MOCKED' ? 'MOCKED' : 'PUBLIC_MAINNET', positions: views.flatMap(({ view, rewards }) => rowsOf(view, rewards)), ...notices.length ? { notices } : {}, ...liquidated.length ? { liquidated } : {} };
 }
 
 /** Read one protocol's positions (and its current rates, in parallel) for the connected Solana wallet, through the shared reads only. */

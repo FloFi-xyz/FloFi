@@ -10,7 +10,7 @@
 import { useId, type ReactNode } from 'react';
 import { useLocale } from '../i18n/locale';
 import type { PortfolioSnapshot, SnapshotRow, SnapshotShare } from '../domain/portfolio-snapshot';
-import { liquidatable, moneyText, networkName, riskText, rowsPart, snapshotGaps, snapshotGroups, snapshotHeadline, networksOff, snapshotParts, UNPRICED_TEXT, walletsLeft, type Said,
+import { collectablePart, liquidatable, moneyText, networkName, rewardsUnreadText, riskText, snapshotGaps, snapshotGroups, snapshotHeadline, networksOff, snapshotParts, UNPRICED_TEXT, walletsLeft, type Said,
   type SnapshotLeft, type SnapshotPart } from '../domain/portfolio-snapshot-text';
 import { holdingsTotal, type BitcoinHoldings } from '../domain/bitcoin-holdings';
 import { centsText, signedCents } from '../domain/portfolio-intelligence';
@@ -96,17 +96,17 @@ export function Allocation({ snapshot, language }: { snapshot: PortfolioSnapshot
 
 /** Fees and rewards, and the risk of what is borrowed: beside the positions, apart from every total. */
 export function PositionFacts({ snapshot, language }: { snapshot: PortfolioSnapshot; language: Language }) {
-  const { t: tr } = useLocale(), say = useSay(), { collectable } = snapshotGroups(snapshot), total = rowsPart(collectable);
+  const { t: tr } = useLocale(), say = useSay(), { collectable } = snapshotGroups(snapshot), total = collectablePart(snapshot), unread = rewardsUnreadText(snapshot).map(say).join(' ');
   const risks = snapshot.risk.flatMap(risk => { const text = riskText(risk, language); return text ? [{ risk, text }] : []; });
-  if (!collectable.length && !risks.length) return null;
+  if (!collectable.length && !risks.length && !unread) return null;
   const of = (wallet: number) => snapshot.wallets.length > 1 && <> · {shortAddress(snapshot.wallets[wallet]!.address)}</>;
   return <div className={own.pair}>
     {risks.length > 0 && <Panel title={tr('Loan risk')}><ul className={own.rows}>{risks.map(({ risk, text }) => <li key={`${risk.wallet}:${risk.network}:${risk.protocol}:${risk.positionId}`} className={own.row}>
       <div>{risk.protocol} · {networkName(risk.network)}{of(risk.wallet)}{text.map(sentence => <small key={sentence.text}>{say(sentence)}</small>)}</div>
       {liquidatable(risk) && <span className={styles.pill} data-tone="attention">{tr('Past its limit')}</span>}</li>)}</ul></Panel>}
-    {collectable.length > 0 && <Panel title={tr('Fees and rewards to collect')} aside={<span className={styles.pill}>{tr('Not in the total')}</span>}><ul className={own.rows}>
-      {collectable.map((row, i) => <li key={`${row.wallet}:${row.positionId}:${row.asset.key}:${i}`} className={own.row}><div>{amountOf(row, language) ?? '—'} {row.asset.symbol}<small>{row.protocol} · {networkName(row.network)}{of(row.wallet)}</small></div>
-        <div>{row.valueUsd !== null ? formatUsd(row.valueUsd, language) : <small>{tr(UNPRICED_TEXT[row.unpriced ?? 'NO_PRICE'])}</small>}</div></li>)}</ul>
+    {(collectable.length > 0 || unread) && <Panel title={tr('Fees and rewards to collect')} aside={<>{unread && <span className={styles.pill} title={unread}>{tr('Partial')}</span>}<span className={styles.pill}>{tr('Not in the total')}</span></>}>{collectable.length > 0 && <ul className={own.rows}>
+      {collectable.map((row, i) => <li key={`${row.wallet}:${row.positionId}:${row.asset.key}:${i}`} className={own.row}><div>{row.recorded && '≥ '}{amountOf(row, language) ?? '—'} {row.asset.symbol}<small>{row.kind === 'REWARD' && <>{tr('Reward')} · </>}{row.protocol} · {networkName(row.network)}{of(row.wallet)}{row.waiting && <> · {tr('not claimable yet')}</>}</small></div>
+        <div>{row.valueUsd !== null ? formatUsd(row.valueUsd, language) : <small>{tr(UNPRICED_TEXT[row.unpriced ?? 'NO_PRICE'])}</small>}</div></li>)}</ul>}
       {total.usd !== null && collectable.length > 1 && <div className={styles.panelFoot}><p className={styles.note}>{tr(total.complete ? '{0} in all' : '{0} in all (partial)', money(total.usd, language))}</p></div>}</Panel>}
   </div>;
 }
