@@ -73,7 +73,7 @@ afterAll(async () => {
 });
 
 /** The read-only tools of a scenario: FloFi's own, over closed yield markets, so the right result is the same in every run. */
-const closedTools = ({ provider = false, restless = false }: NonNullable<(typeof SCENARIOS)[number]['world']>, place: Surface): CopilotToolkit => turnToolkit(copilotToolkitOf('PUBLIC_MAINNET', { market: combineExtraTools(copilotYieldTools({ port: yieldFixture({ provider }), place, admit: async () => true }), backtestFixture(place, restless ? { history: historyOf(RESTLESS) } : {})) }))!;
+const closedTools = (world: (typeof SCENARIOS)[number]['world'], place: Surface): CopilotToolkit => turnToolkit(copilotToolkitOf('PUBLIC_MAINNET', { market: combineExtraTools(copilotYieldTools({ port: yieldFixture({ provider: world?.provider === true }), place, admit: async () => true }), backtestFixture(place, world?.restless ? { history: historyOf(RESTLESS) } : {})) }))!;
 /** The deployment's own read-only tools for a conversation; a TOOL_FAILURE case gets ports that fail the way a provider outage does. */
 function conversationTools(item: EvalCase): CopilotToolkit | null {
   const delay = (ms: number) => new Promise<void>(done => setTimeout(done, ms)), late = async (code: string) => { await delay(4_000); return { ok: false as const, code }; };
@@ -89,7 +89,7 @@ describe('the evaluation with real models', () => {
 });
 describe.skipIf(!asked || !READY || !PROVIDERS.length || !SUITES.includes('semantic'))('the semantic scenarios with real models', () => {
   for (const model of PROVIDERS) for (const path of PATHS) it(`${model.id} ${model.model}: ${path}`, async () => {
-    const scenarios = wanted(SCENARIOS), file = await runSemantic({ model: { ...model, timeoutMs: 90_000 }, path, out: OUT, commit, source: 'REAL_MODEL', shard: SHARD, price: priceOf(model.id), scenarios, surfaces: SURFACES, languages: LANGUAGES, stopped: BUDGET.stopped, choice: CHOICE!, toolkit: (scenario, surface) => closedTools(scenario.world ?? {}, surface),
+    const scenarios = wanted(SCENARIOS), file = await runSemantic({ model: { ...model, timeoutMs: 90_000 }, path, out: OUT, commit, source: 'REAL_MODEL', shard: SHARD, price: priceOf(model.id), scenarios, surfaces: SURFACES, languages: LANGUAGES, stopped: BUDGET.stopped, choice: CHOICE!, toolkit: (scenario, surface) => closedTools(scenario.world, surface),
       onProgress: (done, of) => { if (done % 20 === 0 || done === of) console.info(`[copilot-agent-eval] semantic ${model.id} ${path}: ${done} of ${of}`); } });
     const { all, heldOut } = file.numbers; console.info('[copilot-agent-eval]', JSON.stringify({ suite: 'semantic', provider: model.id, path, all, heldOut }));
     expect(file.coverage.planned).toBe(semanticPlan(scenarios, path === 'agent' ? SURFACES : SURFACES.filter(surface => surface === 'WEB'), CHOICE!, LANGUAGES).length); expect(BUDGET.stopped(), 'the run was not stopped before its end').toBeNull(); expect(all.wordings, 'every planned wording of this part was played').toBe(Math.floor((file.coverage.planned - SHARD.part) / SHARD.of) + 1);
