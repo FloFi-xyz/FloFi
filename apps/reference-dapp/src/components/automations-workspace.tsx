@@ -367,8 +367,8 @@ export function draftOfHandoff(handed: AutomationHandoff): Partial<Draft> {
     asset: c.asset, ...c.asset === 'TOKEN' ? { token: c.token } : {}, ...does };
 }
 
-export function CreateForm({ editing, reusing, capabilities, owner, busy, run, initial, onCreated, initialStep = 1, unfinished = false, onDraftChange, onStepChange, otherWallet = null, automatic = null }: { /** "Automatic within limits" was chosen: the last step sets it up instead of creating a rule that asks every time. */ automatic?: { readonly lock: (held: boolean) => void; readonly verify?: (() => void) | undefined; readonly onAuthorized: () => void; readonly onAskInstead: () => void } | null; /** The condition came with parts to choose: each says what it misses from the start. */ unfinished?: boolean; editing?: RuleView; /** The ended automation this new one starts from. */ reusing?: RuleView; capabilities: CapabilityView; owner: WorkflowOwner; busy: boolean;
-  run: (work: () => Promise<{ ok: boolean; code?: string }>, done?: Done) => Promise<boolean>; initial?: Partial<Draft>; onCreated?: () => void; initialStep?: number; onDraftChange?: (draft: Draft) => void; onStepChange?: (step: number) => void;
+export function CreateForm({ editing, reusing, capabilities, owner, busy, run, initial, onCreated, initialStep = 1, unfinished = false, onHeld, onDraftChange, onStepChange, otherWallet = null, automatic = null }: { /** "Automatic within limits" was chosen: the last step sets it up instead of creating a rule that asks every time. */ automatic?: { readonly lock: (held: boolean) => void; readonly verify?: (() => void) | undefined; readonly onAuthorized: () => void; readonly onAskInstead: () => void } | null; /** The condition came with parts to choose: each says what it misses from the start. */ unfinished?: boolean; editing?: RuleView; /** The ended automation this new one starts from. */ reusing?: RuleView; capabilities: CapabilityView; owner: WorkflowOwner; busy: boolean;
+  run: (work: () => Promise<{ ok: boolean; code?: string }>, done?: Done) => Promise<boolean>; initial?: Partial<Draft>; onCreated?: () => void; initialStep?: number; /** What the form holds now, its own defaults included; null when it is gone. Never a draft to restore: nobody may have typed any of it. */ onHeld?: (draft: Draft | null) => void; onDraftChange?: (draft: Draft) => void; onStepChange?: (step: number) => void;
   otherWallet?: RouteWallet | null }) {
   const { t, language } = useLocale(), text = useAutomationText();
   const [telegram, setTelegram] = useState(editing?.telegramEnabled ?? true);
@@ -392,6 +392,10 @@ export function CreateForm({ editing, reusing, capabilities, owner, busy, run, i
   const move = (next: number) => { setStep(next); onStepChange?.(next); setIssue(null); requestAnimationFrame(() => heading.current?.focus()); };
   /** The form as it is when an answer comes back, not as it was when it was asked for. */
   const nowDraft = useRef(d); nowDraft.current = d;
+  // Told also when nobody typed it: as the form opens, and when it moves to a network that can be used. What the page says about automatic mode is about this and nothing older.
+  const tellHeld = useRef(onHeld); tellHeld.current = onHeld;
+  useEffect(() => { tellHeld.current?.(d); }, [d]);
+  useEffect(() => () => tellHeld.current?.(null), []);
   const update = (patch: Partial<Draft>) => { const next = { ...d, ...patch }; setD(next); onDraftChange?.(next); setIssue(null); setPlanIssue(null); };
   /** Another asset to deposit: what was typed of the one before, its amount and its caps, is not a number of this one. */
   const depositOf = (supplyAsset: string) => ({ supplyAsset, amount: '', maxPerExecution: '', periodAmount: '' });
@@ -1082,7 +1086,7 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
   const [snapshot, setSnapshot] = useState<{ scope: typeof scope; value: OverviewView; last?: true } | null>(remembered ? { scope, value: remembered, last: true } : null);
   const [access, setAccess] = useState<{ scope: typeof scope; required: boolean } | null>(null);
   const [creating, setCreating] = useState<Kind | null>(null);
-  const [creationDraft, setCreationDraft] = useState<Partial<Draft>>({}), [creationStep, setCreationStep] = useState(1);
+  const [heldDraft, setHeldDraft] = useState<Draft | null>(null), [creationDraft, setCreationDraft] = useState<Partial<Draft>>({}), [creationStep, setCreationStep] = useState(1);
   const [handed, setHanded] = useState<'READY' | 'UNFINISHED' | null>(null);
   /** How many links opened the form: each one starts it again, so a second link never shows what the first one held. */
   const [opened, setOpened] = useState(0);
@@ -1336,8 +1340,8 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
   const [automaticLocked, lockAutomatic] = useState(false);
   const delegationReady = delegation.overview?.availability.enabled === true;
   // ADR-0012: whether what is in the form now can be automatic. Without it the choice stays "Ask every time", with the reason beside it.
-  const automaticKnown = proven && Boolean(delegation.overview || delegation.code), automaticWhy = !automaticKnown ? null : automaticIssue({ kind: creating ?? 'SCHEDULED_DCA', several: creationDraft.kind === 'PRICE_TRIGGER' && creationDraft.several === true, action: creationDraft.source === 'SUPPLY' ? { kind: 'SUPPLY', network: creationDraft.network ?? '' }
-    : creationDraft.source === 'PLAN' ? { kind: 'PLAN', strategy: creationDraft.plan ?? null } : creationDraft.source === 'NONE' ? null : { kind: 'ROUTE' } }, owner?.namespace ?? '', delegation.overview?.availability.automationWallet);
+  const automaticKnown = proven && heldDraft !== null && Boolean(delegation.overview || delegation.code), automaticWhy = !automaticKnown ? null : automaticIssue({ kind: creating ?? 'SCHEDULED_DCA', several: heldDraft.kind === 'PRICE_TRIGGER' && heldDraft.several === true, action: heldDraft.source === 'SUPPLY' ? { kind: 'SUPPLY', network: heldDraft.network ?? '' }
+    : heldDraft.source === 'PLAN' ? { kind: 'PLAN', strategy: heldDraft.plan ?? null } : heldDraft.source === 'NONE' ? null : { kind: 'ROUTE', asset: heldDraft.asset ?? '', side: heldDraft.side ?? 'BUY', network: heldDraft.network ?? '', token: heldDraft.asset === 'TOKEN' ? heldDraft.token ?? null : null, slippageBps: Number(heldDraft.slippageBps) } }, owner?.namespace ?? '', delegation.overview?.availability.automationWallet);
   const automaticAllowed = automaticKnown && delegationReady && automaticWhy === null, automaticChosen = mode === 'DELEGATED' && automaticAllowed;
   const live = rules.filter(r => r.state !== 'ARCHIVED'), archived = rules.filter(r => r.state === 'ARCHIVED');
   const otherOverview = otherRead?.value ?? null, otherRules = otherOverview?.rules ?? [], otherById = new Map(otherRules.map(r => [r.ruleId, r]));
@@ -1368,8 +1372,7 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
     {addAutomation && <button type="button" className="ux-link" onClick={addAutomation}>{t('Create in Canvas')}</button>}</div>}</>;
   const verify = proof && owner ? <WalletProof namespace={owner.namespace} proof={proof} automationOwner={owner.address} onDemand={!creating && !canvas}/> : null;
   return <section className="ux-page automations" aria-label={t('Automations')}>
-    <header className="ux-page-head"><div><h1>{t('Automations')}</h1>
-      <p>{t(delegation.overview?.availability.automationWallet?.unavailable === null ? 'Routines that prepare proposals for you to sign, or run by themselves within limits you signed.' : 'Routines that prepare proposals. You review and sign each one.')}</p></div>
+    <header className="ux-page-head"><div><h1>{t('Automations')}</h1></div>
       {overview && owner && <span className="automation-session">{t('Wallet session verified')} · <code>{owner.address.slice(0, 6)}…{owner.address.slice(-4)}</code></span>}</header>
     {enabled && owner && overview && !verificationRequired && <div className="ux-panel"><Notifications key={`${ownerKey}:${accountKey}`} overview={overview} owner={owner} busy={held} run={run} reload={reloadPrimary} poll={pollPrimary}
                 {...perWalletLinks && ownerWallet ? { wallet: t('Notifications for your {0} wallet {1}', ...ownerWallet) } : {}}/>{perWalletLinks && otherKind_ && <Notifications key={`${other!.namespace}:${other!.address}`} reload={reloadOther} poll={pollOther} overview={otherOverview!} owner={other!} busy={busy} run={runOther}
@@ -1422,12 +1425,12 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
                     {!creating ? routines(overview.capabilities)
                       : <><div className="delegation-mode" role="radiogroup" aria-label={t('Execution')}>
                         <label><input type="radio" name="automation-mode" disabled={automaticLocked} checked={!automaticChosen} onChange={() => setMode('CONFIRM')}/> {t('Ask every time')}</label>
-                        <label><input type="radio" name="automation-mode" checked={automaticChosen} disabled={!automaticAllowed || automaticLocked} onChange={() => setMode('DELEGATED')}/> {t('Automatic within limits')}</label>
-                      </div><p className="muted">{t(automaticChosen ? 'It runs without asking again, from its own wallet, inside limits you sign once.' : 'Your wallet confirms and pays network fees.')}{!automaticChosen && automaticWhy && <> {automaticText(automaticWhy, language === 'PT' ? 'PT' : 'EN')}</>}</p>
+                        <label><input type="radio" name="automation-mode" aria-describedby={automaticWhy ? 'automation-mode-why' : undefined} checked={automaticChosen} disabled={!automaticAllowed || automaticLocked} onChange={() => setMode('DELEGATED')}/> {t('Automatic within limits')}</label>
+                      {automaticWhy && <p className="muted" id="automation-mode-why" aria-live="polite">{automaticText(automaticWhy, language === 'PT' ? 'PT' : 'EN')}</p>}</div>
                         {/* What spends without asking again needs this wallet's own signature in this browser, also where the FloFi account already holds it. */}
-                        {!proven && proof && owner.namespace === 'eip155' && creating !== 'DAILY_WATCH' && <div className="automation-row-actions"><span className="muted">{t('To make it automatic, verify this wallet first.')}</span><WalletProof namespace={owner.namespace} proof={proof} automationOwner={owner.address} verifyLabel onDemand/></div>}
+                        {!proven && proof && creating !== 'DAILY_WATCH' && <div className="automation-row-actions"><span className="muted">{t('To make it automatic, verify this wallet first.')}</span><WalletProof namespace={owner.namespace} proof={proof} automationOwner={owner.address} verifyLabel onDemand/></div>}
                         {handed && <p role="status">{t(handed === 'READY' ? 'Filled in from a link. Check it before you create it.' : 'Filled in from a link. Check it and choose what is missing.')}</p>}
-                        <CreateForm key={`${ownerKey}:${creating}:${opened}`} automatic={automaticChosen ? { lock: lockAutomatic, verify: proof?.proveEvm, onAuthorized: () => { void refresh(); void refreshDelegation(); }, onAskInstead: () => setMode('CONFIRM') } : null} capabilities={overview.capabilities} owner={owner} busy={held} run={run} onCreated={() => { setHanded(null); setCreating(null); }} initialStep={creationStep} unfinished={handed === 'UNFINISHED'} onStepChange={setCreationStep} onDraftChange={setCreationDraft} otherWallet={otherWallet} initial={{ kind: creating, ...(creating === 'PRICE_TRIGGER' && !overview.capabilities.routes.some(r => r.executable || mayOwn(r, otherWallet)) ? { source: 'NONE' as const } : {}), ...creationDraft }}/></>}
+                        <CreateForm key={`${ownerKey}:${creating}:${opened}`} automatic={automaticChosen ? { lock: lockAutomatic, verify: owner.namespace === 'solana' ? proof?.proveSolana : proof?.proveEvm, onAuthorized: () => { void refresh(); void refreshDelegation(); }, onAskInstead: () => setMode('CONFIRM') } : null} capabilities={overview.capabilities} owner={owner} busy={held} run={run} onCreated={() => { setHanded(null); setCreating(null); }} initialStep={creationStep} unfinished={handed === 'UNFINISHED'} onStepChange={setCreationStep} onHeld={setHeldDraft} onDraftChange={setCreationDraft} otherWallet={otherWallet} initial={{ kind: creating, ...(creating === 'PRICE_TRIGGER' && !overview.capabilities.routes.some(r => r.executable || mayOwn(r, otherWallet)) ? { source: 'NONE' as const } : {}), ...creationDraft }}/></>}
                   </>}
               </section>
               <section className="ux-panel" aria-labelledby="automation-rules">

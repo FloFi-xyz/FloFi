@@ -6,7 +6,7 @@
  *
  *   Ask every time          AUTOMATION-001 unchanged: its own create form, prefilled with the Canvas's one step (one-step workflows only,
  *                           as AUTOMATION-001's owner execution is one step).
- *   Automatic within limits what this panel reads are swaps, which cannot be automatic yet (ADR-0012): the choice says so. A transfer or an Aave deposit is made automatic on the Automations page.
+ *   Automatic within limits made on the Automations page, where its limits are written and signed (ADR-0012). The choice here says so, or why this workflow cannot be automatic at all.
  */
 import { useEffect, useState, type ReactNode } from 'react';
 import { canvasAutomationSteps } from '../app/automation-action';
@@ -62,7 +62,7 @@ export function CanvasAutomation({ canvas, confirm }: { canvas: CanvasAutomation
       <div className="delegation-mode" role="radiogroup" aria-label={t('Execution')}>
         <label><input type="radio" name="canvas-automation-mode" checked readOnly/> {t('Ask every time')}</label>
         <label><input type="radio" name="canvas-automation-mode" checked={false} disabled readOnly/> {t('Automatic within limits')}</label>
-        <p className="muted">{t('Your wallet confirms and pays network fees.')} {automaticText(steps.steps.length > 1 ? 'AUTOMATION_WALLET_ONE_STEP_ONLY' : 'AUTOMATION_WALLET_SWAP_UNSUPPORTED', language === 'PT' ? 'PT' : 'EN')}</p>
+        <p className="muted">{automaticText(steps.steps.length > 1 ? 'AUTOMATION_WALLET_ONE_STEP_ONLY' : 'AUTOMATION_WALLET_IN_AUTOMATIONS', language === 'PT' ? 'PT' : 'EN')}</p>
       </div>
       {steps.steps.length === 1 ? confirm(steps.steps[0]!.route)
         : <p className="muted">{t('Ask every time runs one-step workflows. This workflow has {0} steps: run it from the Canvas, where your own wallet confirms and pays for each step.', String(steps.steps.length))}</p>}

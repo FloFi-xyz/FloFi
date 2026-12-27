@@ -174,6 +174,9 @@ describe('Privy users (read with the app secret, never from the browser)', () =>
     expect(readPrivyUser(user([google, embeddedEvm, second]), USER).wallets.map(w => w.address)).toEqual([embeddedEvm.address]);
     // A wallet whose key the person imported is theirs whatever number it has.
     expect(readPrivyUser(user([google, { ...second, imported: true }]), USER).wallets).toHaveLength(1);
+    // The same on Solana, where each network has an order of its own.
+    const main = { ...embeddedEvm, id: 'privywalletsol0000000001', chain_type: 'solana', address: '9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin' }, further = { ...main, id: 'privywalletsol0000000002', address: 'H8sMJSCQxfKiFTCfDR3DUMLPwcRbM61LGFJ8N4dK3WjS', wallet_index: 1 };
+    const read = readPrivyUser(user([google, embeddedEvm, second, main, further]), USER); expect(read.wallets.map(w => w.address)).toEqual([embeddedEvm.address, main.address]); expect(read.automationWallets).toEqual([second.address, further.address]);
   });
   it('is strict: an embedded wallet is never a sign-in identity, an external wallet never a managed wallet, and malformed entries are ignored', () => {
     const parsed = readPrivyUser(user([

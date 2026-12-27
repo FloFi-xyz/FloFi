@@ -138,6 +138,11 @@ describe('Privy errors and wallets', () => {
     ]);
     expect(embeddedWallets(null)).toEqual([]);
   });
+  it('ADR-0012: a further generated Solana wallet is an automation wallet too, listed apart from the EVM ones', () => {
+    const at = (address: string, walletIndex: number | null, imported = false) => ({ type: 'wallet', walletClientType: 'privy', chainType: 'solana', address, walletIndex, imported }), [main, first, second, own] = ['A', 'B', 'C', 'D'].map(x => x.repeat(40)) as [string, string, string, string];
+    const user = { linkedAccounts: [at(second, 2), at(main, 0), at(first, 1), at(own, 3, true)] } as never;
+    expect(automationWallets(user, 'solana')).toEqual([first, second]); expect(automationWallets(user)).toEqual([]); expect(embeddedWallets(user).map(w => w.address)).toEqual([main, own]);
+  });
   it('ADR-0012: a further generated EVM wallet is an automation wallet, never one of the person\'s FloFi Wallets', () => {
     const wallet = (address: string, more: Record<string, unknown>) => ({ type: 'wallet', walletClientType: 'privy', connectorType: 'embedded', chainType: 'ethereum', imported: false, address: `0x${address.repeat(40)}`, ...more });
     const user = { linkedAccounts: [wallet('B', { walletIndex: 2 }), wallet('A', { walletIndex: 0 }), wallet('C', { walletIndex: 1 }), wallet('D', { walletIndex: 3, imported: true }), wallet('E', { walletIndex: null }), wallet('F', { walletIndex: 1, walletClientType: 'metamask' })] } as unknown as Parameters<typeof embeddedWallets>[0];

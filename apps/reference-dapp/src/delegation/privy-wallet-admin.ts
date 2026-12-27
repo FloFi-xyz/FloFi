@@ -8,7 +8,7 @@
  */
 import type { PrivyClient } from '@privy-io/node';
 import { createPrivyServer, officialPrivyApi, type PrivyServerConfig } from '../accounts/privy-server.ts';
-import type { AutomationWalletPolicy, OwnerFacts, PolicyFacts, WalletFacts } from './automation-wallet.ts';
+import { isSolana, walletKey, type AutomationWalletPolicy, type OwnerFacts, type PolicyFacts, type WalletFacts } from './automation-wallet.ts';
 
 export const WALLET_PROVIDER_UNAVAILABLE = 'AUTOMATION_WALLET_PROVIDER_UNAVAILABLE';
 /** The person signed in at Privy in the browser that asks, proven by their access token, and their automation wallets as Privy lists them. */
@@ -16,7 +16,7 @@ export type WalletPerson = { readonly userId: string; readonly automationWallets
 export interface AutomationWalletAdmin {
   readonly person: (accessToken: unknown) => Promise<WalletPerson>;
   /** An embedded wallet by its address, or null when this app has none there. */
-  readonly wallet: (address: string) => Promise<WalletFacts | null>;
+  readonly wallet: (address: string, chain: string) => Promise<WalletFacts | null>;
   readonly owner: (ownerId: string) => Promise<OwnerFacts | null>;
   readonly policy: (policyId: string) => Promise<PolicyFacts | null>;
   /** A policy only `ownerId` can change. The same grant asks for the same policy, never for a second one. */
@@ -45,12 +45,12 @@ export function privyWalletAdmin(app: PrivyApp, transport?: typeof fetch, sdk: S
       const { userId } = await accounts.verify(accessToken), user = await accounts.user(userId);
       return { userId, automationWallets: user.automationWallets ?? [] };
     },
-    async wallet(address) {
+    async wallet(address, chain) {
       const w = await read(async () => (await sdk()).wallets().getWalletByAddress({ address }));
       // An archived wallet, or one a custodian holds, is not the person's own embedded wallet.
-      if (!w || w.chain_type !== 'ethereum' || w.archived_at || w.custody) return null;
-      if (!Array.isArray(w.additional_signers) || String(w.address).toLowerCase() !== address.toLowerCase()) throw new Error('AUTOMATION_WALLET_PROVIDER_ANSWER_INVALID');
-      return { walletId: id(w.id), address: String(w.address).toLowerCase(), ownerId: w.owner_id ?? null, signers: w.additional_signers.map(s => ({ signerId: String(s.signer_id), policyIds: (s.override_policy_ids ?? []).map(String) })) };
+      if (!w || w.chain_type !== (isSolana(chain) ? 'solana' : 'ethereum') || w.archived_at || w.custody) return null;
+      if (!Array.isArray(w.additional_signers) || walletKey(chain, String(w.address)) !== walletKey(chain, address)) throw new Error('AUTOMATION_WALLET_PROVIDER_ANSWER_INVALID');
+      return { walletId: id(w.id), address: walletKey(chain, String(w.address)), ownerId: w.owner_id ?? null, signers: w.additional_signers.map(s => ({ signerId: String(s.signer_id), policyIds: (s.override_policy_ids ?? []).map(String) })) };
     },
     async owner(ownerId) {
       const q = await read(async () => (await sdk()).keyQuorums().get(ownerId));

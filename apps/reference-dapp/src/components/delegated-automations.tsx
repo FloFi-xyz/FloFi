@@ -91,7 +91,8 @@ export function Limits({ m }: { m: ManifestView }) {
     {inputs.flatMap(a => a.budgets.map(b => <li key={`${a.asset}-${b.period}`}>{t('{0} {1} per {2}', b.amount, a.symbol, t(PERIOD[b.period] ?? b.period))}</li>))}
     {m.maxExecutionsPerPeriod && <li>{t('{0} executions per {1}', String(m.maxExecutionsPerPeriod.count), t(PERIOD[m.maxExecutionsPerPeriod.period] ?? ''))}</li>}
     {m.cooldownSeconds > 0 && <li>{t('Cooldown {0} min', String(Math.round(m.cooldownSeconds / 60)))}</li>}
-    {m.maxNetworkFee ? <li>{t('up to {0} ETH in network fees per run', m.maxNetworkFee)}</li> : <li>{t('{0}% slippage', String(m.maxSlippageBps / 100))}</li>}
+    {m.minimumReceive && <li>{t('at least {0} {1} received per run', m.minimumReceive.amount, m.minimumReceive.symbol)}</li>}
+    {m.maxNetworkFee ? <><li>{t('up to {0} {1} in network fees per run', m.maxNetworkFee, m.feeSymbol ?? 'ETH')}</li>{m.minimumReceive && <li>{t('{0}% slippage', String(m.maxSlippageBps / 100))}</li>}</> : <li>{t('{0}% slippage', String(m.maxSlippageBps / 100))}</li>}
     {m.trigger && <li>{m.trigger.condition ? `${conditionText(m.trigger.condition, locale)} · ${m.trigger.timezone}` : scheduleText(m.trigger, locale)}</li>}
     <li>{t('expires {0}', date(m.expiresAt))}</li>
   </ul>;
@@ -100,6 +101,7 @@ export function Limits({ m }: { m: ManifestView }) {
 /** What an automatic run does, in words: the exact amount, and what is done with it. */
 export function AutomaticAction({ m }: { m: ManifestView }) {
   const { t } = useLocale(), spent = m.assets.find(a => a.role === 'INPUT'), deposit = m.actions.some(a => a.includes('supply'));
+  if (m.minimumReceive) return <>{t('Swap {0} {1} for {2} on {3}', spent?.maxPerExecution ?? '', spent?.symbol ?? '', m.minimumReceive.symbol, m.networks[0] ?? '')}</>;
   return <>{t(deposit ? 'Deposit {0} {1} in Aave V3 on {2}' : 'Send {0} {1} on {2}', spent?.maxPerExecution ?? '', spent?.symbol ?? '', m.networks[0] ?? '')}</>;
 }
 /** Where it goes, whole. */

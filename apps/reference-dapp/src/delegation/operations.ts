@@ -15,7 +15,7 @@ import { marketSourcesOf } from '../automations/market-source.ts';
 import type { Owner } from '../automations/store.ts';
 import { typedId } from '../platform/ids.ts';
 import { EXECUTOR_FUNDED_GAS_RETIRED, type DelegationConfig } from './config.ts';
-import { delegationRuntime, signerAdmin, signerProvider, transportFor, walletAdapterOf, type DelegationSeams } from './runtime.ts';
+import { delegationRuntime, jupiterOf, signerAdmin, signerProvider, transportFor, walletAdapterOf, type DelegationSeams } from './runtime.ts';
 import { createDelegationService, type DelegationService } from './service.ts';
 import { DELEGATION_EXECUTE_RUN_KIND } from './run-source.ts';
 import type { WorkflowRunStore } from '../workflow-runs/pg-store.ts';
@@ -39,7 +39,7 @@ export function ownerDelegationService(config: DelegationConfig, automationConfi
   const provider = signerProvider(config, seams);
   const market = marketSourcesOf(env, priceSourceOf(automationConfig.price));
   return createDelegationService({ config, accountId, observable: asset => asset === 'TOKEN' ? !!market.tokens : market.price.assets.some(a => a === asset), db: host.db, store: rt.store, automations: createPgAutomationStore(host.db, host.tenantId),
-    signer: provider ? signerAdmin(provider) : null, transport: (chain, purpose) => transportFor(config, chain, purpose, seams), walletAdapter: walletAdapterOf(config, seams), now, newId: typedId, log });
+    signer: provider ? signerAdmin(provider) : null, transport: (chain, purpose) => transportFor(config, chain, purpose, seams), walletAdapter: walletAdapterOf(config, seams), jupiter: jupiterOf(config, seams), now, newId: typedId, log });
 }
 
 const invalid = (): never => { throw new Error('DELEGATION_INPUT_INVALID'); };

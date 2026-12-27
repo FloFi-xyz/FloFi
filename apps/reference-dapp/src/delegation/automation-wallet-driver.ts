@@ -9,16 +9,22 @@
  *   sign        Privy signs under the policy; the answer is compared with what was asked (`privy-wallet-signer.ts`)
  *   broadcast   the stored bytes, and only while the owner still lets the automation run (`mayBroadcast`)
  *   reconcile   the token's own Transfer event, of exactly this amount, from this wallet, to whom it was for
+ *
+ * A swap (BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-002) adds a price. It is quoted in every pool of the pair at each run, takes the one that pays most, and asks the router for that quote less the
+ * automation's slippage, never for less than the owner's own minimum. Its approval and the swap leave together: one waiting for the other to be mined would only let the price move in between.
  */
 import { AAVE_V3_POOL_UPGRADES } from '@defi-workflow-engine/action-registry';
 import { assertSupplyCap, erc7710, readSupplyState, reserveFlags, type SupplyRpc } from '@defi-workflow-engine/reference-compiler';
 import { assertExecutionEnabled } from '../server/execution-guard.ts';
-import { maxFeeOf, SUPPLY_GAS, withMargin, AUTOMATION_WALLET, automationReserve, chainIdOf, encodeCall, type AutomationWalletNeed } from './automation-wallet.ts';
+import { maxFeeOf, SUPPLY_GAS, SWAP_GAS, withMargin, AUTOMATION_WALLET, automationReserve, chainIdOf, encodeCall, isSolana, targetOf, type AutomationWalletNeed } from './automation-wallet.ts';
+import { isSolanaCall } from './automation-wallet-solana.ts';
+import { bestQuote, encodeSwap, minimumOf, poolOf, readSwap, SWAP_VENUES, type SwapCall } from './automation-wallet-swap.ts';
 import { enrollmentOf } from './automation-wallet-adapter.ts';
 import { domainDigest } from './canonical.ts';
 import type { ChainTransport } from './chains.ts';
 import type { Reconciled, StepContext, StepDriver } from './drivers.ts';
 import type { StepPlan } from './policy.ts';
+import { assetKey } from './steps.ts';
 
 const D = erc7710;
 const fail = (code: string): never => { throw new Error(code); };
@@ -30,7 +36,7 @@ const L1_BYTES = 512n, OP_STACK: ReadonlySet<string> = new Set(['eip155:8453']);
 const GAS_CEILING = 5_000_000n;
 /** Signed bytes are first sent within this time of the reading they rest on. */
 export const SEND_WINDOW_MS = 10 * 60_000;
-type Prepared = { readonly calls: readonly { readonly to: string; readonly data: string; readonly method: string; readonly gas: string }[]; readonly maxFeePerGas: string; readonly maxPriorityFeePerGas: string; readonly nonce: string;
+type Prepared = { readonly calls: readonly { readonly to: string; readonly data: string; readonly method: string; readonly gas: string; readonly value?: string }[]; readonly maxFeePerGas: string; readonly maxPriorityFeePerGas: string; readonly nonce: string;
   readonly before: { readonly token: string; readonly native: string }; readonly notAfter: number };
 type Sent = { readonly raw: string; readonly hash: string; readonly nonce: string; readonly method: string };
 type Receipt = { readonly blockHash?: string; readonly transactionHash?: string; readonly from?: string; readonly status?: string; readonly blockNumber?: string; readonly gasUsed?: string; readonly effectiveGasPrice?: string; readonly l1Fee?: string | null; readonly logs?: readonly { readonly address: string; readonly topics: readonly string[]; readonly data: string }[] };
@@ -41,6 +47,33 @@ const big = (v: unknown) => BigInt(String(v));
 const topicAddress = (t: unknown) => typeof t === 'string' && /^0x0{24}[0-9a-f]{40}$/i.test(t) ? '0x' + t.slice(26).toLowerCase() : null;
 const balanceOf = async (t: ChainTransport, token: string, who: string) => big(String(await t.rpc('eth_call', [{ to: token, data: D.selectorOf('balanceOf(address)') + who.slice(2).padStart(64, '0') }, 'latest'])).slice(0, 66));
 
+type Planned = { readonly to: string; readonly data: string; readonly method: string; readonly value: bigint };
+const hex = (v: bigint) => `0x${v.toString(16)}`;
+const swapOf = (need: AutomationWalletNeed): SwapCall | null => { const last = need.calls.at(-1); return last?.kind === 'UNISWAP_V3_SWAP' ? last : null; };
+/** Arbitrum One charges what it costs to post a transaction on Ethereum as gas of its own, on top of running it. A simulation leaves that part out; the network's own estimator gives it. */
+const ARBITRUM = 'eip155:42161', NODE_INTERFACE = '0x00000000000000000000000000000000000000c8';
+export async function postingGas(t: ChainTransport, chain: string, call: { readonly to: string; readonly data: string }): Promise<bigint> {
+  if (chain !== ARBITRUM) return 0n;
+  const bytes = call.data.slice(2), size = bytes.length / 2, word = (n: number) => n.toString(16).padStart(64, '0');
+  const answer = String(await t.rpc('eth_call', [{ to: NODE_INTERFACE, data: D.selectorOf('gasEstimateL1Component(address,bool,bytes)') + call.to.slice(2).padStart(64, '0') + word(0) + word(96) + word(size) + bytes.padEnd(Math.ceil(size / 32) * 64, '0') }, 'latest']));
+  return /^0x[0-9a-f]{192}$/i.test(answer) ? BigInt(answer.slice(0, 66)) : fail('DELEGATION_RPC_UNAVAILABLE');
+}
+/** A node that says it has no such method, in the words the common ones use. */
+const lacks = (cause: unknown): boolean => /method|unsupported|not (?:supported|available|whitelisted)|METHOD_FORBIDDEN/i.test([cause, cause instanceof Error ? cause.cause : null].map(c => c instanceof Error ? c.message : '').join(' '));
+/** Whether a node runs several calls together. Where it does not, a run sets aside the most a swap can take. */
+export const simulatesTogether = (t: ChainTransport): Promise<boolean> => t.rpc('eth_simulateV1', [{ blockStateCalls: [{ calls: [] }], validation: false }, 'latest']).then(() => true, cause => !lacks(cause));
+/** The gas of calls that depend on each other, run in order by the node on the state of now and then discarded. Null where a node does not offer it, which is not the same as one that did not answer. */
+async function dryRun(t: ChainTransport, wallet: string, calls: readonly (Pick<Planned, 'to' | 'data' | 'value'> & { readonly gasLimit?: bigint })[]): Promise<readonly bigint[] | null> {
+  let answer: unknown;
+  try { answer = await t.rpc('eth_simulateV1', [{ blockStateCalls: [{ calls: calls.map(c => ({ from: wallet, to: c.to, data: c.data, value: hex(c.value), ...c.gasLimit ? { gas: hex(c.gasLimit) } : {} })) }], validation: false, traceTransfers: false }, 'latest']); }
+  catch (cause) {
+    if (lacks(cause)) return null;
+    return fail(cause instanceof Error && cause.message === 'DELEGATION_RPC_UNAVAILABLE' ? 'DELEGATION_RPC_UNAVAILABLE' : 'SIMULATION_REVERTED');
+  }
+  const results = (answer as { calls?: { status?: string; gasUsed?: string }[] }[] | null)?.[0]?.calls;
+  if (!Array.isArray(results) || results.length !== calls.length) return null;
+  return results.some(r => r.status !== '0x1') ? fail('SIMULATION_REVERTED') : results.map(r => big(r.gasUsed));
+}
 /**
  * A node's answer that is not about the transaction (a rate limit, a header it does not have yet) is no verdict: only a refusal to run the call is. Everything else is asked again later.
  */
@@ -50,18 +83,21 @@ const patient = (t: ChainTransport): ChainTransport => ({ ...t, rpc: (method, pa
 }) });
 export const automationWalletDriver: StepDriver = {
   id: 'AUTOMATION_WALLET',
-  supports: ({ binding }) => binding.mechanism === AUTOMATION_WALLET && binding.need.kind === 'AUTOMATION_WALLET_CALLS',
+  supports: ({ binding }) => binding.mechanism === AUTOMATION_WALLET && binding.need.kind === 'AUTOMATION_WALLET_CALLS' && !isSolana(binding.chain),
   async simulate(ctx) {
-    const need = needOf(ctx), t = patient(ctx.transport), chain = ctx.step.chain, wallet = ctx.binding.walletAddress, now = ctx.now().getTime(), key = `${chain}/erc20:${need.asset}`;
+    const need = needOf(ctx), t = patient(ctx.transport), chain = ctx.step.chain, wallet = ctx.binding.walletAddress, now = ctx.now().getTime(), key = assetKey({ chain, address: need.asset }), swap = swapOf(need);
     if (big(await t.rpc('eth_chainId', [])) !== BigInt(chainIdOf(chain))) fail('WRONG_PROVIDER_CHAIN');
     const [code, latest, pending, native, token, gasPrice, tip] = await Promise.all([t.rpc('eth_getCode', [wallet, 'latest']), t.rpc('eth_getTransactionCount', [wallet, 'latest']), t.rpc('eth_getTransactionCount', [wallet, 'pending']),
-      t.rpc('eth_getBalance', [wallet, 'latest']), balanceOf(t, need.asset, wallet), t.rpc('eth_gasPrice', []), t.rpc('eth_maxPriorityFeePerGas', [])]);
+      t.rpc('eth_getBalance', [wallet, 'latest']), swap?.native ? t.rpc('eth_getBalance', [wallet, 'latest']).then(big) : balanceOf(t, need.asset, wallet), t.rpc('eth_gasPrice', []), t.rpc('eth_maxPriorityFeePerGas', [])]);
     if (!['0x', '0x0'].includes(String(code).toLowerCase())) fail('AUTOMATION_WALLET_CODE_PRESENT');
     // Something of this wallet is on its way (its owner taking funds back, for one). Its outcome changes every balance read here.
     if (big(pending) !== big(latest)) fail('AUTOMATION_WALLET_NONCE_PENDING');
     if (token < need.amount) fail('AUTOMATION_WALLET_BALANCE_LOW');
-    let calls = need.calls.map(encodeCall);
+    const quote = swap && (await bestQuote(t.rpc, chain, swap) ?? fail('SWAP_QUOTE_UNAVAILABLE')), minimum = swap && quote && (minimumOf(swap, quote.out, ctx.step.slippageBps ?? 0) ?? fail('SWAP_BELOW_MINIMUM'));
+    let calls: Planned[] = need.calls.map(call => call.kind === 'UNISWAP_V3_SWAP' ? encodeSwap(call, quote!.fee, minimum!) : isSolanaCall(call) ? fail('DRIVER_STEP_MISMATCH') : { ...encodeCall(call), value: 0n });
     const last = need.calls.at(-1)!;
+    // An approval an earlier run left unused is for exactly this router and is spent first.
+    if (swap && calls.length > 1 && big(await t.rpc('eth_call', [{ to: swap.tokenIn, data: D.selectorOf('allowance(address,address)') + wallet.slice(2).padStart(64, '0') + swap.router.slice(2).padStart(64, '0') }, 'latest'])) >= need.amount) calls = calls.slice(-1);
     if (last.kind === 'AAVE_V3_SUPPLY') {
       const reserve = automationReserve(chain, need.asset) ?? fail('DRIVER_PROFILE_MISSING'), rpc: SupplyRpc = (method, params) => t.rpc(method, params);
       const state = await readSupplyState(rpc, reserve, wallet, last.onBehalfOf);
@@ -94,36 +130,41 @@ export const automationWalletDriver: StepDriver = {
         if ((await t.rpc('eth_getBlockByNumber', [tag, false]) as { hash?: string })?.hash !== state.blockHash) fail('SUPPLY_REORG');
       }
     }
-    const gas: bigint[] = [];
+    const gas: bigint[] = [], together = swap && calls.length > 1 ? await dryRun(t, wallet, calls) : null;
     for (const [i, call] of calls.entries()) {
-      // Only the first call can be run now: a deposit needs its approval mined first.
-      if (i > 0) { gas.push(SUPPLY_GAS); continue; }
+      // Only the first call can be run now: what follows needs its approval mined first.
+      if (i > 0) { gas.push(!swap ? SUPPLY_GAS : together ? withMargin(together[i]! + await postingGas(t, chain, call)) : SWAP_GAS); continue; }
       let estimate: bigint;
-      try { estimate = big(await t.rpc('eth_estimateGas', [{ from: wallet, to: call.to, value: '0x0', data: call.data }])); }
+      try { estimate = big(await t.rpc('eth_estimateGas', [{ from: wallet, to: call.to, value: hex(call.value), data: call.data }])); }
       catch (cause) { if (cause instanceof Error && cause.message === 'DELEGATION_RPC_UNAVAILABLE') throw cause; estimate = fail('SIMULATION_REVERTED'); }
       // A token that answers `false` instead of reverting would be paid for and move nothing.
-      const answer = String(await t.rpc('eth_call', [{ from: wallet, to: call.to, data: call.data }, 'latest']));
-      if (answer !== '0x' && !/^0x0{63}1$/.test(answer)) fail('SIMULATION_REVERTED');
+      const answer = String(await t.rpc('eth_call', [{ from: wallet, to: call.to, data: call.data, ...call.value ? { value: hex(call.value) } : {} }, 'latest']));
+      if (call.method === 'swap' ? !/^0x[0-9a-f]{64}$/i.test(answer) || big(answer) < minimum! : answer !== '0x' && !/^0x0{63}1$/.test(answer)) fail('SIMULATION_REVERTED');
       gas.push(withMargin(estimate));
     }
     if (gas.some(g => g > GAS_CEILING)) fail('GAS_ESTIMATE_EXCESSIVE');
     const maxFeePerGas = maxFeeOf(big(gasPrice), big(tip));
     const posting = OP_STACK.has(chain) ? big(await t.rpc('eth_call', [{ to: GAS_ORACLE, data: L1_FEE_BOUND + L1_BYTES.toString(16).padStart(64, '0') }, 'latest'])) * 2n * BigInt(calls.length) : 0n;
     const networkFee = gas.reduce((sum, g) => sum + g * maxFeePerGas, 0n) + posting;
-    if (big(native) < networkFee) fail('AUTOMATION_WALLET_FEE_LOW');
-    const prepared: Prepared = { calls: calls.map((c, i) => ({ to: c.to, data: c.data, method: c.method, gas: gas[i]!.toString() })), maxFeePerGas: maxFeePerGas.toString(), maxPriorityFeePerGas: big(tip).toString(), nonce: big(latest).toString(),
+    if (big(native) - (swap?.native ? need.amount : 0n) < networkFee) fail('AUTOMATION_WALLET_FEE_LOW');
+    const prepared: Prepared = { calls: calls.map((c, i) => ({ to: c.to, data: c.data, method: c.method, gas: gas[i]!.toString(), ...c.value ? { value: c.value.toString() } : {} })), maxFeePerGas: maxFeePerGas.toString(), maxPriorityFeePerGas: big(tip).toString(), nonce: big(latest).toString(),
       before: { token: token.toString(), native: big(native).toString() }, notAfter: now + SEND_WINDOW_MS };
     const plan: StepPlan = { stepIndex: ctx.step.index, chain, actionType: ctx.step.actionTypes[0] ?? 'unknown', adapterId: ctx.step.adapterId ?? 'unknown', targets: [...new Set(calls.map(c => c.to))], spend: [{ asset: key, amount: need.amount }],
-      expectedReceive: [], minimumReceive: [], recipient: `${chain}:${need.recipient}`, slippageBps: 0, quotedAt: now, destinationChain: null, healthFactorAfter: null, networkFee: networkFee.toString(),
-      provenance: t.provenance === 'MOCKED' ? 'MOCKED' : 'PUBLIC_READ_ONLY', simulationHash: domainDigest('flofi.automation-wallet-simulation.v1', { calls, networkFee, at: now }) };
+      expectedReceive: quote ? [{ asset: assetKey(ctx.step.outputs[0]!), amount: quote.out }] : [], minimumReceive: quote ? [{ asset: assetKey(ctx.step.outputs[0]!), amount: minimum! }] : [], recipient: `${chain}:${need.recipient}`, slippageBps: swap ? ctx.step.slippageBps ?? 0 : 0, quotedAt: now, destinationChain: null, healthFactorAfter: null, networkFee: networkFee.toString(),
+      provenance: t.provenance === 'MOCKED' ? 'MOCKED' : 'PUBLIC_READ_ONLY', simulationHash: domainDigest('flofi.automation-wallet-simulation.v1', { calls: calls.map(({ value, ...c }) => value ? { ...c, value } : c), networkFee, at: now }) };
     return { plan, prepared };
   },
   async authorize(ctx, prepared) {
-    const { scope } = enrollmentOf(ctx.grant), allowed = scope.calls.map(encodeCall), { calls } = prepared as unknown as Prepared;
-
+    const { scope } = enrollmentOf(ctx.grant), { calls } = prepared as unknown as Prepared;
+    /** One planned call is the grant's call in that place: byte for byte, or for a swap in everything the owner fixed. */
+    const is = (c: Prepared['calls'][number], at: number): boolean => {
+      const call = scope.calls[at], value = BigInt(c.value ?? '0');
+      if (!call || isSolanaCall(call) || c.to !== targetOf(call)) return false;
+      return call.kind === 'UNISWAP_V3_SWAP' ? readSwap(call, { to: c.to, data: c.data, value }) !== null : value === 0n && c.data === encodeCall(call).data;
+    }, allowed = scope.calls;
     // The whole of it, or its last call alone when the approval before it is already on the chain.
     const from = allowed.length - calls.length;
-    return calls.length > 0 && (from === 0 || calls.length === 1) && calls.every((c, i) => c.to === allowed[from + i]?.to && c.data === allowed[from + i]?.data) ? null : 'GRANT_SCOPE_EXCEEDED';
+    return calls.length > 0 && (from === 0 || calls.length === 1) && calls.every((c, i) => is(c, from + i)) ? null : 'GRANT_SCOPE_EXCEEDED';
   },
   async sign(ctx, prepared) {
     const p = prepared as unknown as Prepared, signer = ctx.walletSigner ?? fail('AUTOMATION_WALLET_KEY_MISSING'), { enrollment } = enrollmentOf(ctx.grant), wallet = ctx.binding.walletAddress, chainId = chainIdOf(ctx.step.chain);
@@ -132,7 +173,7 @@ export const automationWalletDriver: StepDriver = {
     const txs: Sent[] = [];
     for (const [i, c] of p.calls.entries()) {
       if (i > 0 && !await ctx.mayBroadcast?.()) fail('SUBMISSION_WITHHELD');
-      const tx: erc7710.Eip1559 = { chainId: BigInt(chainId), nonce: base + BigInt(i), maxPriorityFeePerGas: BigInt(p.maxPriorityFeePerGas), maxFeePerGas: BigInt(p.maxFeePerGas), gasLimit: BigInt(c.gas), to: c.to, value: 0n, data: c.data };
+      const tx: erc7710.Eip1559 = { chainId: BigInt(chainId), nonce: base + BigInt(i), maxPriorityFeePerGas: BigInt(p.maxPriorityFeePerGas), maxFeePerGas: BigInt(p.maxFeePerGas), gasLimit: BigInt(c.gas), to: c.to, value: BigInt(c.value ?? '0'), data: c.data };
       const signed = await signer.signAutomationTransaction({ walletId: enrollment.walletId, address: wallet }, tx, `${ctx.grant.grantId}-${D.eip1559SigningHash(tx).slice(2, 34)}`);
       txs.push({ ...signed, nonce: tx.nonce.toString(), method: c.method });
     }
@@ -141,8 +182,8 @@ export const automationWalletDriver: StepDriver = {
   async broadcast(ctx, submission) {
     if (big(await ctx.transport.rpc('eth_chainId', [])) !== BigInt(chainIdOf(ctx.step.chain))) fail('WRONG_PROVIDER_CHAIN');
     const late = ctx.now().getTime() > Number(submission.notAfter);
-    let waiting = false;
-    const sent = (submission.txs ?? []) as readonly Sent[];
+    let waiting = false, leaving = false;
+    const sent = (submission.txs ?? []) as readonly Sent[], swap = swapOf(needOf(ctx));
     for (const [index, tx] of sent.entries()) {
       // What the chain already has is only watched. The rest is new to it: it needs the owner's permission as it is now, not as it was when signed.
       const seen = await ctx.transport.rpc('eth_getTransactionReceipt', [tx.hash]) as Receipt | null;
@@ -152,41 +193,56 @@ export const automationWalletDriver: StepDriver = {
       }
       if (await ctx.transport.rpc('eth_getTransactionByHash', [tx.hash])) { waiting = true; continue; }
       if (late) fail('SUBMISSION_STALE');
-      if (index > 0) {
+      if (index > 0 && !leaving) {
         const previous = sent[index - 1]!, receipt = await ctx.transport.rpc('eth_getTransactionReceipt', [previous.hash]) as Receipt | null;
         if (!receipt) return;
         if (receipt.status !== '0x1' || !mined(receipt, previous.hash, ctx.binding.walletAddress)) fail('SUBMISSION_WITHHELD');
       }
       // A restart, a slow signer or an approval can separate simulation from submission. Recheck the remaining
       // calls using the mined allowance and the fees of the exact signed bytes, including any earlier approval.
-      const fresh = await automationWalletDriver.simulate(ctx), p = fresh.prepared as unknown as Prepared;
-      const decoded = sent.map(s => D.decodeSignedEip1559(s.raw)), { scope } = enrollmentOf(ctx.grant);
-      if (p.calls.length !== sent.length - index || await automationWalletDriver.authorize(ctx, fresh.prepared)) fail('SUBMISSION_WITHHELD');
-      let remaining = 0n, total = 0n;
-      for (const [i, signed] of decoded.entries()) {
-        const c = p.calls[i - index], x = signed.tx;
-        if (signed.hash !== sent[i]!.hash || signed.from !== ctx.binding.walletAddress || x.chainId !== BigInt(chainIdOf(ctx.step.chain)) ||
-          x.value !== 0n || x.nonce !== BigInt(p.nonce) + BigInt(i - index) || i >= index &&
-          (!c || x.to !== c.to || x.data !== c.data || x.gasLimit < BigInt(c.gas))) fail('SUBMISSION_WITHHELD');
-        total += x.gasLimit * x.maxFeePerGas;
-        if (i >= index) remaining += x.gasLimit * x.maxFeePerGas;
-      }
-      const posting = OP_STACK.has(ctx.step.chain) ? big(await ctx.transport.rpc('eth_call', [{ to: GAS_ORACLE, data: L1_FEE_BOUND + L1_BYTES.toString(16).padStart(64, '0') }, 'latest'])) * 2n : 0n;
-      if (total + posting * BigInt(sent.length) > BigInt(scope.maxNetworkFee) || remaining + posting * BigInt(p.calls.length) > BigInt(p.before.native)) fail('SUBMISSION_WITHHELD');
+      // A swap right behind the approval that just left was checked with it.
+      if (!leaving) await recheck(index);
       if (!await ctx.mayBroadcast?.()) fail('SUBMISSION_WITHHELD');
       if (ctx.now().getTime() > Number(submission.notAfter)) fail('SUBMISSION_STALE');
       assertExecutionEnabled();
       try { await ctx.transport.rpc('eth_sendRawTransaction', [tx.raw]); }
       catch (cause) {
-        if (await ctx.transport.rpc('eth_getTransactionByHash', [tx.hash]).catch(() => null)) continue;
+        if (await ctx.transport.rpc('eth_getTransactionByHash', [tx.hash]).catch(() => null)) { leaving = swap !== null; continue; }
         throw new Error(cause instanceof Error && /nonce/i.test(cause.message) ? 'SUBMISSION_NONCE_CONFLICT' : 'SUBMISSION_BROADCAST_FAILED', { cause });
       }
+      leaving = swap !== null;
     }
     // The network has it and does not take it: its fee fell behind. FloFi signs no other, so its owner is told and can replace it.
     if (waiting && late) fail('SUBMISSION_UNCONFIRMED');
+    async function recheck(index: number): Promise<void> {
+      const fresh = await automationWalletDriver.simulate(ctx), p = fresh.prepared as unknown as Prepared;
+      const decoded = sent.map(s => D.decodeSignedEip1559(s.raw)), { scope } = enrollmentOf(ctx.grant);
+      if (p.calls.length !== sent.length - index || await automationWalletDriver.authorize(ctx, fresh.prepared)) fail('SUBMISSION_WITHHELD');
+      // A swap's signed bytes themselves, with the gas and the pool they name, on the state of now.
+      const t = patient(ctx.transport), rest = decoded.slice(index).map(s => s.tx), ran = swap === null ? null : await dryRun(t, ctx.binding.walletAddress, rest).catch((cause: unknown) => fail(cause instanceof Error && cause.message === 'DELEGATION_RPC_UNAVAILABLE' ? cause.message : 'SUBMISSION_WITHHELD'));
+      const needs = ran && await Promise.all(rest.map(async (x, i) => ran[i]! + await postingGas(t, ctx.step.chain, x)));
+      let remaining = 0n, total = 0n;
+      for (const [i, signed] of decoded.entries()) {
+        const c = p.calls[i - index], x = signed.tx;
+        if (signed.hash !== sent[i]!.hash || signed.from !== ctx.binding.walletAddress || x.chainId !== BigInt(chainIdOf(ctx.step.chain)) ||
+          x.nonce !== BigInt(p.nonce) + BigInt(i - index) || i < index && x.value !== 0n || i >= index &&
+          (!c || x.to !== c.to || x.value !== BigInt(c.value ?? '0') || (c.method === 'swap' ? !stillFair(x, fresh.plan) : x.data !== c.data) || (needs ? x.gasLimit < needs[i - index]! : !enough(x.gasLimit, BigInt(c.gas))))) fail('SUBMISSION_WITHHELD');
+        total += x.gasLimit * x.maxFeePerGas;
+        if (i >= index) remaining += x.gasLimit * x.maxFeePerGas;
+      }
+      const posting = OP_STACK.has(ctx.step.chain) ? big(await ctx.transport.rpc('eth_call', [{ to: GAS_ORACLE, data: L1_FEE_BOUND + L1_BYTES.toString(16).padStart(64, '0') }, 'latest'])) * 2n : 0n;
+      if (total + posting * BigInt(sent.length) > BigInt(scope.maxNetworkFee) || remaining + posting * BigInt(p.calls.length) + (swap?.native ? BigInt(swap.amount) : 0n) > BigInt(p.before.native)) fail('SUBMISSION_WITHHELD');
+    }
+    /** Signed with room over an estimate that moves a little with every block (on Arbitrum One it carries the parent chain's cost): it has to cover the one of now, not repeat it. */
+    function enough(signed: bigint, planned: bigint): boolean { return signed * 30n >= planned * 22n; }
+    /** The minimum that was signed can still be met, and is not left far under the price of now: at most the automation's slippage once more. */
+    function stillFair(x: { readonly to: string; readonly data: string; readonly value: bigint }, plan: StepPlan): boolean {
+      const read = swap && readSwap(swap, x), out = plan.expectedReceive[0]?.amount ?? 0n, least = plan.minimumReceive[0]?.amount ?? 0n;
+      return !!read && read.minimum <= out && read.minimum * 10_000n >= least * BigInt(10_000 - plan.slippageBps);
+    }
   },
   async reconcile(ctx, submission): Promise<Reconciled> {
-    const need = needOf(ctx), t = patient(ctx.transport), wallet = ctx.binding.walletAddress, key = `${ctx.step.chain}/erc20:${need.asset}`, sent = (submission.txs ?? []) as readonly Sent[];
+    const need = needOf(ctx), t = patient(ctx.transport), wallet = ctx.binding.walletAddress, key = assetKey({ chain: ctx.step.chain, address: need.asset }), swap = swapOf(need), sent = (submission.txs ?? []) as readonly Sent[];
     /**
      * Its place in the wallet's order went to another transaction, so this one can never happen. That is final and releases the budget, so it is not concluded from two nodes a block apart: the
      * place has to be taken in a finalized block, and the receipt is asked for once more after that. A node that cannot say what is final proves nothing.
@@ -218,6 +274,14 @@ export const automationWalletDriver: StepDriver = {
     const action = receipts.at(-1), to = need.calls.at(-1)!.kind === 'AAVE_V3_SUPPLY' ? automationReserve(ctx.step.chain, need.asset)?.aToken.toLowerCase() ?? fail('DRIVER_PROFILE_MISSING') : need.recipient;
     if (!action) return { status: 'REVERTED', spent: [], received: [], evidence, code: 'SUBMISSION_REPLACED' };
     if (action.status !== '0x1') return { status: 'REVERTED', spent: [], received: [], evidence };
+    if (swap) {
+      // The pool's own transfers: the exact amount in, and what it sent to the owner, which is what was received.
+      const asked = readSwap(swap, D.decodeSignedEip1559(sent.at(-1)!.raw).tx) ?? fail('RECONCILIATION_MISMATCH'), pool = poolOf(SWAP_VENUES[ctx.step.chain] ?? fail('DRIVER_PROFILE_MISSING'), swap, asked.fee);
+      const transfers = (token: string, from: string, to: string) => (action.logs ?? []).filter(l => l.address.toLowerCase() === token && l.topics[0] === TRANSFER && topicAddress(l.topics[1]) === from && topicAddress(l.topics[2]) === to).map(l => BigInt(l.data));
+      const paid = transfers(swap.tokenIn, swap.native ? swap.router : wallet, pool), got = transfers(swap.tokenOut, pool, swap.recipient);
+      if (paid.length !== 1 || paid[0] !== need.amount || got.length !== 1 || got[0]! < asked.minimum) fail('RECONCILIATION_MISMATCH');
+      return { status: 'CONFIRMED', spent: [{ asset: key, amount: need.amount }], received: [{ asset: `${ctx.step.chain}/erc20:${swap.tokenOut}`, amount: got[0]! }], evidence: { ...evidence, pool, minimum: asked.minimum.toString() } };
+    }
     // The payment itself, not a balance: the owner may have moved funds in the same block.
     const moved = (action.logs ?? []).filter(l => l.address.toLowerCase() === need.asset && l.topics[0] === TRANSFER && topicAddress(l.topics[1]) === wallet);
     if (moved.length !== 1 || topicAddress(moved[0]!.topics[2]) !== to || BigInt(moved[0]!.data) !== need.amount) fail('RECONCILIATION_MISMATCH');

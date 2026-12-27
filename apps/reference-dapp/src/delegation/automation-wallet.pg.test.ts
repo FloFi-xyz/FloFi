@@ -19,7 +19,9 @@ import type { PriceSource } from '../automations/price-source.ts';
 import { fromB64url } from '../passkeys/webauthn.ts';
 import { createTestAuthenticator } from '../passkeys/passkey.test-harness.ts';
 import { typedId } from '../platform/ids.ts';
-import { policyOf } from './automation-wallet.ts';
+import { grantDigest, policyHash, policyOf } from './automation-wallet.ts';
+import { postingGas } from './automation-wallet-driver.ts';
+import { FLAT, FLAT_SIGNATURE, poolOf, SWAP_VENUES } from './automation-wallet-swap.ts';
 import { privyDouble, signAs, signDigestAs, type DoubleWallet } from './automation-wallet.test-harness.ts';
 import { evmWallet } from './delegation.test-harness.ts';
 import { createEvmDouble } from './harness/evm-double.ts';
@@ -63,13 +65,13 @@ function reserveReads(profile: typeof USDC, control: { frozen: boolean; treasury
   };
 }
 
-async function setup(options: { readonly chains?: readonly string[] } = {}) {
+async function setup(options: { readonly chains?: readonly string[]; readonly swaps?: boolean } = {}) {
   let clock = new Date('2026-11-02T08:00:00Z');
   const now = () => clock, db: Database = t.db, seconds = () => Math.floor(clock.getTime() / 1000), privy = privyDouble(seconds), lines: string[] = [], log = (event: string, fields: Readonly<Record<string, unknown>>) => { lines.push(JSON.stringify({ event, ...fields })); };
   const accounts = createAccountStore(db, tenantId);
   const account = await accounts.signInPrivy({ privyUser: 'did:privy:person01', identities: [], method: 'google' });
-  const config: DelegationConfig = { enabled: true, tenantId, mode: 'PRODUCTION', harnessUrl: null, rpc: { [BASE]: 'https://rpc.example' }, passkeyOrigin: ORIGIN, mainnetChains: [], wallets: { open: true, chains: options.chains ?? [BASE], signerId: privy.signerId }, signer: { kind: 'none' }, executor: true, hosted: false };
-  const profile = { router: '0x2626664c2603336e57b271c5c0b26f421741e481', quoter: '0x3d4e44eb1374240ce5f1b871ab261cd16335b76a', usdc: USDC.asset, weth: WETH.asset };
+  const config: DelegationConfig = { enabled: true, tenantId, mode: 'PRODUCTION', harnessUrl: null, rpc: { [BASE]: 'https://rpc.example' }, passkeyOrigin: ORIGIN, mainnetChains: [], wallets: { open: true, chains: options.chains ?? [BASE], signerId: privy.signerId, ...options.swaps ? { swaps: true } : {} }, signer: { kind: 'none' }, executor: true, hosted: false };
+  const profile = { router: '0x2626664c2603336e57b271c5c0b26f421741e481', quoter: '0x3d4e44eb1374240ce5f1b871ab261cd16335b76a', usdc: USDC.asset, weth: WETH.asset, pool: poolOf(SWAP_VENUES[BASE]!, { kind: 'UNISWAP_V3_SWAP', router: '', tokenIn: USDC.asset, tokenOut: WETH.asset, recipient: '', amount: '1', minimum: '1', native: false }, 100) };
   const evm = createEvmDouble(8453, seconds, { profile, aave: { pool: USDC.pool, reserves: [{ asset: USDC.asset, aToken: USDC.aToken, variableDebtToken: USDC.variableDebtToken, decimals: 6, price: 100_000_000n, ltvBps: 7500n, liquidationThresholdBps: 7800n }] } });
   const reserve = { frozen: false, treasury: 0n }, reads = reserveReads(USDC, reserve), hook: { rpc: null | ((method: string, params: readonly unknown[]) => Promise<unknown> | undefined) } = { rpc: null }, impl = (USDC as unknown as Record<string, string>);
   const rpc = async (method: string, params: readonly unknown[]): Promise<unknown> => {
@@ -472,7 +474,7 @@ describe('what can be automatic', { timeout: 60_000 }, () => {
     expect((await s.service.wallets.preview(s.owner, s.source())).automation).toMatchObject({ symbol: 'USDC', amount: '25', recipient: PAYEE, credited: false, network: 'Base' });
     expect((await s.service.wallets.preview(s.owner, s.source(deposit()))).automation).toMatchObject({ recipient: s.owner.address, credited: true });
     const steps = { kind: 'PLAN', strategy: { version: 2, steps: [send().strategy, { ...send().strategy, amount: '1' }].map(step => Object.fromEntries(Object.entries(step).filter(([key]) => key !== 'version'))) } };
-    for (const [src, code] of [[s.source(swap), 'AUTOMATION_WALLET_SWAP_UNSUPPORTED'], [s.source(steps), 'AUTOMATION_WALLET_ONE_STEP_ONLY'], [s.source(send({ asset: 'ETH' })), 'AUTOMATION_WALLET_ASSET_UNSUPPORTED'], [s.source(send({ network: 'arbitrum-one' })), 'AUTOMATION_WALLET_CHAIN_OFF'],
+    for (const [src, code] of [[s.source(swap), 'AUTOMATION_WALLET_SWAPS_OFF'], [s.source(steps), 'AUTOMATION_WALLET_ONE_STEP_ONLY'], [s.source(send({ asset: 'ETH' })), 'AUTOMATION_WALLET_ASSET_UNSUPPORTED'], [s.source(send({ network: 'arbitrum-one' })), 'AUTOMATION_WALLET_CHAIN_OFF'],
       [s.source(send({ network: 'solana', asset: 'USDC', recipient: '9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin' })), 'AUTOMATION_WALLET_EVM_ONLY'], [s.source(send(), { budget: { amount: '24', period: 'MONTH' } }), 'MANIFEST_BUDGET_BELOW_EXECUTION'], [s.source(send(), { maxNetworkFee: '0' }), 'MANIFEST_NETWORK_FEE_REQUIRED'],
       [s.source(send(), { expiresAt: '2026-11-02T08:30:00Z' }), 'AUTOMATION_EXPIRES_BEFORE_FIRST_RUN'], [{ version: 1, automation: {}, terms: {} }, 'DELEGATION_INPUT_INVALID']] as const) expect(await why(src), code).toBe(code);
     expect(s.privy.log.filter(r => r.method === 'POST' && r.path === '/v1/policies')).toEqual([]); expect((await t.db.query('SELECT 1 FROM automation_rules')).rowCount).toBe(0);
@@ -495,5 +497,130 @@ describe('what can be automatic', { timeout: 60_000 }, () => {
     const p = policyOf({ mechanism: 'EVM_PRIVY_AUTOMATION_WALLET_V1', kind: 'AUTOMATION_WALLET', chain: BASE, workflowHash: '0x' + '1'.repeat(64), maxNetworkFee: '1', validFrom: '2026-11-02T08:00:00Z', expiresAt: '2026-12-31T00:00:00Z',
       calls: [{ kind: 'ERC20_APPROVE', token: USDC.asset, spender: USDC.pool, amount: '5' }, { kind: 'AAVE_V3_SUPPLY', pool: USDC.pool, asset: USDC.asset, amount: '5', onBehalfOf: PAYEE }] }, 'grt_x');
     expect(p.rules.map(r => [r.name, r.method, r.conditions.map(c => c.field)])).toEqual([['Approve', 'eth_signTransaction', ['to', 'chain_id', 'value', 'approve.spender', 'approve.amount', 'current_unix_timestamp']], ['Deposit', 'eth_signTransaction', ['to', 'chain_id', 'value', 'supply.asset', 'supply.amount', 'supply.onBehalfOf', 'current_unix_timestamp']]]);
+  });
+});
+
+/** 2,500 USDC for one WETH, in the double's unit: wei of WETH for one USDC. */
+const PRICE = 400_000_000_000_000n;
+const buy = (patch: Record<string, unknown> = {}) => ({ kind: 'ROUTE', asset: 'WETH', side: 'BUY', network: 'base', amount: '25', slippageBps: 100, ...patch });
+describe('swaps', { timeout: 60_000 }, () => {
+  const least = { minimumReceived: '0.009' };
+  it('the policy reads the router\'s own bytes: its named function has the router\'s selector and the same layout', () => {
+    expect(D.selectorOf(FLAT_SIGNATURE)).toBe(D.EXACT_INPUT_SINGLE_METHOD); expect(D.selectorOf('exactInputSingle((address,address,uint24,address,uint256,uint256,uint160))')).toBe(D.EXACT_INPUT_SINGLE_METHOD);
+    const data = D.workflowCallData({ kind: 'UNISWAP_V3_EXACT_INPUT_SINGLE', router: SWAP_VENUES[BASE]!.router, tokenIn: USDC.asset, tokenOut: WETH.asset, fee: 500, amountIn: 7n, amountOutMinimum: 9n }, PAYEE).data;
+    expect(D.abiDecode(['address', 'address', 'uint256', 'address', 'uint256', 'uint256', 'uint256'], D.bytesOf('0x' + data.slice(10)))).toEqual([USDC.asset, WETH.asset, 500n, PAYEE, 7n, 9n, 0n]);
+  });
+  it('buys on each due date from the automation wallet into the owner\'s own, at the price of the moment, with no signature of the owner', async () => {
+    const s = await setup({ swaps: true }), src = s.source(buy(), least), seen = await s.service.wallets.preview(s.owner, src);
+    expect(seen).toMatchObject({ ok: true, automation: { symbol: 'USDC', amount: '25', recipient: s.owner.address, credited: true, feeSymbol: 'ETH', bought: { symbol: 'WETH', now: '0.01' }, manifest: { minimumReceive: { symbol: 'WETH', amount: '0.009' }, maxSlippageBps: 100 } } });
+    const a = await s.authorize(src), signed = s.main.signatures; s.fund(a.wallet.address);
+    await s.trigger(a.ruleId); await s.drain('w', 2);
+    expect((await s.history())[0]).toMatchObject({ state: 'SETTLED', steps: [{ state: 'RECONCILED', spent: [{ symbol: 'USDC', amount: '25' }], received: [{ symbol: 'WETH', amount: '0.01' }] }] });
+    expect(s.evm.control.balance('WETH', s.owner.address)).toBe(10n ** 16n); expect(s.evm.control.balance('WETH', a.wallet.address)).toBe(0n); expect(s.evm.control.balance('USDC', a.wallet.address)).toBe(usdc(75));
+    // The next one is quoted again: another price, another minimum, the same permission.
+    s.evm.control.setPrice(PRICE * 11n / 10n); await s.trigger(a.ruleId); await s.drain('w', 2);
+    expect((await s.history())[0]).toMatchObject({ state: 'SETTLED', steps: [{ received: [{ amount: '0.011' }] }] });
+    expect(s.main.signatures).toBe(signed); expect(s.privy.control.signatures).toBe(4);
+    expect((await s.executions(a.authorizationId)).budget[0]!.periods).toEqual([{ period: 'MONTH', limit: '100', spent: '50', reserved: '0', remaining: '50' }]);
+  });
+  it('sells when its price is met, and sells ETH itself with one signature and no approval', async () => {
+    const s = await setup({ swaps: true }), sell = (asset: string, amount: string) => ({ version: 1, automation: { version: 1, name: 'Sell high', kind: 'PRICE_TRIGGER', timezone: 'UTC', action: buy({ asset, side: 'SELL', amount }), limits: NO_LIMITS, expiresAt: null, condition: { type: 'PRICE_ABOVE', asset: 'ETH', threshold: '3000', checkEveryMinutes: 15 } }, terms: { budget: { amount: '1', period: 'MONTH' }, maxExecutionsPerPeriod: null, maxNetworkFee: '0.01', expiresAt: '2026-12-31T00:00:00Z', minimumReceived: '20' } });
+    let priceUsd = '2900';
+    Object.assign(s.evaluator.price, { observe: async (asset: string, now: Date) => ({ ok: true, observation: { asset, priceUsd, observedAt: now.toISOString(), receivedAt: now.toISOString(), source: 'FIXTURE', evidence: 'MOCKED', provenance: {} } }) });
+    Object.assign(s.deps, { priceHolds: async () => Number(priceUsd) > 3000 });
+    for (const [asset, signatures] of [['WETH', 2], ['ETH', 1]] as const) {
+      const before = s.privy.control.signatures, a = await s.authorize(sell(asset, '0.01')); priceUsd = '2900';
+      s.evm.control.fund(a.wallet.address, 'WETH', asset === 'WETH' ? 10n ** 16n : 0n); s.evm.control.fundNative(a.wallet.address, eth / 10n);
+      await s.trigger(a.ruleId); await s.drain(); expect(s.privy.control.signatures).toBe(before);
+      priceUsd = '3100'; await s.trigger(a.ruleId); await s.drain('w', 2);
+      expect((await s.history()).find(e => e.authorizationId === a.authorizationId)).toMatchObject({ state: 'SETTLED', steps: [{ spent: [{ symbol: asset, amount: '0.01' }], received: [{ symbol: 'USDC', amount: '25' }] }] });
+      expect(s.privy.control.signatures - before).toBe(signatures);
+      expect(await s.service.wallets.funds(s.owner, a.grant.grantId)).toMatchObject({ symbol: asset, single: asset === 'ETH', feeSymbol: 'ETH' });
+      expect((await s.executions(a.authorizationId)).budget[0]).toMatchObject({ symbol: asset, periods: [{ limit: '1', spent: '0.01', reserved: '0', remaining: '0.99' }] });
+      if (asset === 'ETH') await expect(s.service.wallets.returnPrepare(s.owner, a.grant.grantId, 'TOKEN')).rejects.toThrow('DELEGATION_INPUT_INVALID');
+    }
+    expect(s.evm.control.balance('USDC', s.owner.address)).toBe(usdc(50));
+  });
+  it('signs that swap and no other: recipient, tokens, amount, minimum, network, value, router and method are refused by the policy', async () => {
+    const s = await setup({ swaps: true }), a = await s.authorize(s.source(buy(), least)), wallet = { walletId: a.wallet.id, address: a.wallet.address }, signer = privyWalletSigner(s.privy.app, () => s.privy.authorizationKey, s.privy.transport), router = SWAP_VENUES[BASE]!.router;
+    const call = (patch: Partial<{ tokenIn: string; tokenOut: string; amountIn: bigint; amountOutMinimum: bigint }> = {}, to = s.owner.address) => D.workflowCallData({ kind: 'UNISWAP_V3_EXACT_INPUT_SINGLE', router, tokenIn: USDC.asset, tokenOut: WETH.asset, fee: 500, amountIn: usdc(25), amountOutMinimum: 9n * 10n ** 15n, ...patch }, to).data;
+    const tx = (patch: Partial<erc7710.Eip1559> = {}): erc7710.Eip1559 => ({ chainId: 8453n, nonce: 0n, maxPriorityFeePerGas: 1n, maxFeePerGas: 10n, gasLimit: 200_000n, to: router, value: 0n, data: call(), ...patch }), other = AAVE_V3_LENDING_PROFILES.find(p => p.chain === BASE && ![USDC.asset, WETH.asset].includes(p.asset))!.asset;
+    await expect(signer.signAutomationTransaction(wallet, tx(), 'a'.repeat(24))).resolves.toMatchObject({ raw: expect.stringMatching(/^0x02/) });
+    for (const [why, patch] of Object.entries({ recipient: { data: call({}, PAYEE) }, 'the wallet itself': { data: call({}, a.wallet.address) }, bought: { data: call({ tokenOut: other }) }, sold: { data: call({ tokenIn: other }) }, amount: { data: call({ amountIn: usdc(25) + 1n }) }, 'a price to stop at': { data: call().slice(0, -1) + '1' }, minimum: { data: call({ amountOutMinimum: 9n * 10n ** 15n - 1n }) },
+      network: { chainId: 1n }, value: { value: 1n }, router: { to: USDC.pool }, multicall: { data: D.selectorOf('multicall(uint256,bytes[])') + call().slice(10) }, other: { data: D.selectorOf('exactInput((bytes,address,uint256,uint256))') + call().slice(10) }, transfer: { to: USDC.asset, data: D.ERC20_TRANSFER_METHOD + PAYEE.slice(2).padStart(64, '0') + '1'.padStart(64, '0') },
+      'approval of another': { to: USDC.asset, data: D.APPROVE_METHOD + PAYEE.slice(2).padStart(64, '0') + '1'.padStart(64, '0') } } as Record<string, Partial<erc7710.Eip1559>>))
+      await expect(signer.signAutomationTransaction(wallet, tx(patch), 'b'.repeat(24)), why).rejects.toThrow('AUTOMATION_WALLET_SIGNATURE_REFUSED');
+    s.set('2026-12-31T00:00:00Z'); await expect(signer.signAutomationTransaction(wallet, tx(), 'c'.repeat(24))).rejects.toThrow('AUTOMATION_WALLET_SIGNATURE_REFUSED');
+  });
+  it('takes no price from a pool that would swap only a part, and waits for a node that does not answer instead of taking a worse one', async () => {
+    const s = await setup({ swaps: true }), a = await s.authorize(s.source(buy(), least)); s.fund(a.wallet.address); const quoter = SWAP_VENUES[BASE]!.quoter, asks = (method: string, params: readonly unknown[]) => method === 'eth_call' && (params[0] as { to: string }).to === quoter;
+    s.hook.rpc = (method, params) => asks(method, params) ? s.evm.rpc(method, params).then(r => String(r).slice(0, 66) + 4295128740n.toString(16).padStart(64, '0') + '0'.repeat(128)) : undefined;
+    await s.trigger(a.ruleId); await s.drain(); expect((await s.history())[0]).toMatchObject({ state: 'BLOCKED', code: 'SWAP_QUOTE_UNAVAILABLE' });
+    let asked = 0; s.hook.rpc = (method, params) => asks(method, params) && ++asked === 1 ? Promise.reject(new Error('rate limit exceeded')) : undefined;
+    expect((await s.service.wallets.preview(s.owner, s.source(buy(), least))).automation).toMatchObject({ bought: { now: null } }); asked = 0;
+    await s.trigger(a.ruleId); await s.drain(); expect((await s.history())[0]!.state).toBe('RUNNING'); expect(s.privy.control.signatures).toBe(0);
+    // Nor is a busy node one that cannot simulate: the plan would set aside the gas of the worst case.
+    let simulated = 0; s.hook.rpc = method => method === 'eth_simulateV1' && ++simulated === 1 ? Promise.reject(new Error('too many requests')) : undefined;
+    await s.drain(); expect((await s.history())[0]!.state).toBe('RUNNING'); expect(s.privy.control.signatures).toBe(0); await s.drain('w', 2); expect((await s.history())[0]!.state).toBe('SETTLED');
+  });
+  it('adds on Arbitrum One what posting the transaction costs, as the network itself estimates it', async () => {
+    const asked: unknown[] = [], rpc = async (_: string, params: readonly unknown[]) => { asked.push(params[0]); return '0x' + [267n, 1n, 2n].map(v => v.toString(16).padStart(64, '0')).join(''); }, t = { chain: 'eip155:42161', provenance: 'MOCKED' as const, rpc }, call = { to: SWAP_VENUES['eip155:42161']!.router, data: '0x04e45aaf' + 'ab'.repeat(224) };
+    expect(await postingGas(t, 'eip155:42161', call)).toBe(267n); expect(await postingGas(t, BASE, call)).toBe(0n);
+    expect(asked).toEqual([{ to: '0x00000000000000000000000000000000000000c8', data: '0x77d488a2' + call.to.slice(2).padStart(64, '0') + [0n, 96n, 228n].map(v => v.toString(16).padStart(64, '0')).join('') + call.data.slice(2) + '0'.repeat(56) }]);
+    await expect(postingGas({ ...t, rpc: async () => '0x' }, 'eip155:42161', call)).rejects.toThrow('DELEGATION_RPC_UNAVAILABLE');
+  });
+  it('does not buy under the owner\'s minimum, signs nothing then, and buys again when the price is back', async () => {
+    const s = await setup({ swaps: true }), a = await s.authorize(s.source(buy(), least)); s.fund(a.wallet.address);
+    s.evm.control.setPrice(PRICE * 8n / 10n); await s.trigger(a.ruleId); await s.drain('w', 2);
+    expect((await s.history())[0]).toMatchObject({ state: 'BLOCKED', code: 'SWAP_BELOW_MINIMUM' }); expect(s.privy.control.signatures).toBe(0);
+    s.evm.control.setPrice(PRICE); await s.trigger(a.ruleId); await s.drain('w', 2); expect((await s.history())[0]!.state).toBe('SETTLED');
+  });
+  it('sends nothing at a price that left after it was signed, and the same bytes when it comes back in time', async () => {
+    const s = await setup({ swaps: true }), a = await s.authorize(s.source(buy(), least)); s.fund(a.wallet.address);
+    s.privy.control.beforeSign = async () => { s.evm.control.setPrice(PRICE * 97n / 100n); };
+    await s.trigger(a.ruleId); await s.drain('w', 2);
+    expect((await s.history())[0]).toMatchObject({ state: 'UNCERTAIN', steps: [{ code: 'SUBMISSION_WITHHELD' }] }); expect(s.evm.control.balance('USDC', a.wallet.address)).toBe(usdc(100)); expect((await s.executions(a.authorizationId)).budget[0]!.periods[0]).toMatchObject({ reserved: '25', spent: '0' });
+    s.evm.control.setPrice(PRICE); await s.drain('w', 3); expect((await s.history())[0]!.state).toBe('SETTLED'); expect(s.privy.control.signatures).toBe(2);
+  });
+  it('a crash between the approval and the swap finishes with the bytes already signed, and never approves twice', async () => {
+    const s = await setup({ swaps: true }), a = await s.authorize(s.source(buy(), least)); s.fund(a.wallet.address); let sends = 0;
+    s.hook.rpc = method => method === 'eth_sendRawTransaction' && ++sends === 2 ? Promise.reject(new Error('DELEGATION_RPC_UNAVAILABLE')) : undefined;
+    await s.trigger(a.ruleId); await s.drain(); expect(s.evm.control.balance('WETH', s.owner.address)).toBe(0n);
+    s.hook.rpc = null; await s.drain('w', 3); expect((await s.history())[0]).toMatchObject({ state: 'SETTLED' }); expect(s.privy.control.signatures).toBe(2); expect(s.evm.control.balance('WETH', s.owner.address)).toBe(10n ** 16n);
+  });
+  it('works where a node cannot simulate several calls, and refuses a receipt that does not show what arrived', async () => {
+    const s = await setup({ swaps: true }), a = await s.authorize(s.source(buy(), least)); s.fund(a.wallet.address); const cheap = Number((await s.service.wallets.preview(s.owner, s.source(buy(), least))).networkFeeNow); s.evm.control.disableSimulation();
+    // It then sets aside more, and the screen says so before a ceiling is signed.
+    expect(Number((await s.service.wallets.preview(s.owner, s.source(buy(), least))).networkFeeNow)).toBeGreaterThan(2 * cheap);
+    s.hook.rpc = (method, params) => method === 'eth_getTransactionReceipt' ? s.evm.rpc(method, params).then(r => r && { ...r as { logs: { address: string }[] }, logs: (r as { logs: { address: string }[] }).logs.filter(l => l.address !== WETH.asset) }) : undefined;
+    await s.trigger(a.ruleId); await s.drain('w', 2); expect((await s.history())[0]).toMatchObject({ state: 'UNCERTAIN', steps: [{ code: 'RECONCILIATION_MISMATCH' }] });
+    s.hook.rpc = null; await s.drain('w', 2); expect((await s.history())[0]!.state).toBe('SETTLED');
+  });
+  it('is off until it is turned on, and turning it off again stops swaps and nothing else', async () => {
+    const s = await setup({ swaps: true }), a = await s.authorize(s.source(buy(), least)), b = await s.authorize(); s.fund(a.wallet.address); s.fund(b.wallet.address);
+    Object.assign(s.config.wallets!, { swaps: false }); expect((await s.service.overview(s.owner)).availability.automationWallet).toMatchObject({ unavailable: null, swaps: false });
+    await s.trigger(a.ruleId); await s.trigger(b.ruleId); await s.drain('w', 2);
+    const all = await s.history(); expect(all.find(e => e.authorizationId === a.authorizationId)).toMatchObject({ state: 'BLOCKED', code: 'AUTOMATION_WALLET_SWAPS_OFF' }); expect(all.find(e => e.authorizationId === b.authorizationId)!.state).toBe('SETTLED');
+    // Nor is it resumed into dates that would only be stopped.
+    const rule = (await s.automations.ruleById(a.ruleId))!, paused = await s.automations.setState(s.owner, a.ruleId, rule.version, 'PAUSED', s.now()); await expect(s.service.wallets.resume(s.owner, a.authorizationId, (paused as { version?: number } | null)?.version ?? rule.version + 1)).rejects.toThrow('AUTOMATION_WALLET_SWAPS_OFF');
+    expect(await s.service.wallets.funds(s.owner, a.grant.grantId)).toMatchObject({ token: '100' }); expect(await s.service.wallets.revoke(s.owner, a.authorizationId)).toMatchObject({ state: 'REVOCATION_REQUESTED' });
+  });
+  it('pauses, and is not authorized for what cannot be limited or was not signed', async () => {
+    const s = await setup({ swaps: true }), why = async (src: unknown) => (await s.service.wallets.preview(s.owner, src)).problem;
+    for (const [src, code] of [[s.source(buy({ asset: 'ETH' }), least), 'AUTOMATION_WALLET_NATIVE_OUTPUT'], [s.source(buy()), 'MANIFEST_MINIMUM_REQUIRED'], [s.source(buy(), { minimumReceived: '0' }), 'MANIFEST_MINIMUM_REQUIRED'], [s.source(send(), least), 'DELEGATION_INPUT_INVALID'], [s.source(buy({ slippageBps: 1_500 }), least), 'AUTOMATION_WALLET_SLIPPAGE'],
+      [s.source({ kind: 'PLAN', strategy: { version: 1, action: 'swap', network: 'base', inputAsset: 'ETH', outputAsset: 'WETH', amount: '1', slippageBps: 0 } }, least), 'AUTOMATION_WALLET_ACTION_UNSUPPORTED']] as const) expect(await why(src), code).toBe(code);
+    const x = await s.enroll(s.source(buy(), least));
+    for (const src of [s.source(buy(), { minimumReceived: '0.008' }), s.source(buy({ slippageBps: 200 }), least), s.source(buy({ amount: '26' }), least)]) await expect(s.service.wallets.create(s.owner, { source: src, grantId: x.grant.grantId })).rejects.toThrow('AUTHORIZATION_WORKFLOW_MISMATCH');
+    const a = await s.authorize(s.source(buy(), least), x); s.fund(a.wallet.address); await s.trigger(a.ruleId);
+    const rule = (await s.automations.ruleById(a.ruleId))!; await s.automations.setState(s.owner, a.ruleId, rule.version, 'PAUSED', s.now()); await s.drain('w', 2);
+    expect((await s.history())[0]).toMatchObject({ state: 'BLOCKED', code: 'AUTOMATION_PAUSED' }); expect(s.privy.control.signatures).toBe(0);
+  });
+  it('the permissions people already gave compile to the very same policy', () => {
+    const scope = { mechanism: 'EVM_PRIVY_AUTOMATION_WALLET_V1' as const, kind: 'AUTOMATION_WALLET' as const, chain: BASE, workflowHash: '0x' + '1'.repeat(64), maxNetworkFee: '1', validFrom: '2026-11-02T08:00:00Z', expiresAt: '2026-12-31T00:00:00Z' };
+    expect([policyHash(policyOf({ ...scope, calls: [{ kind: 'ERC20_TRANSFER', token: USDC.asset, recipient: PAYEE, amount: '25000000' }] }, 'grt_x')), policyHash(policyOf({ ...scope, calls: [{ kind: 'ERC20_APPROVE', token: USDC.asset, spender: USDC.pool.toLowerCase(), amount: '5' }, { kind: 'AAVE_V3_SUPPLY', pool: USDC.pool.toLowerCase(), asset: USDC.asset, amount: '5', onBehalfOf: PAYEE }] }, 'grt_x'))])
+      .toEqual(['0xec025a83acc33c088e4e530eb838131efc73f96bc4d7bce46881b9d9aa00c67c', '0x051ec3aa5b4524f25ea030a86175db44855053bf1061505f221d0485f2a858f8']);
+    // And the statement the wallet signed for them, which is checked again before every run.
+    expect(grantDigest({ grantId: 'grt_x', owner: PAYEE, wallet: USDC.pool.toLowerCase(), policyId: 'policy1', signerId: 'signer1', anchor: '0x' + '3'.repeat(64), scope: { ...scope, calls: [{ kind: 'ERC20_TRANSFER', token: USDC.asset, recipient: PAYEE, amount: '25000000' }] } })).toBe('0x18637adb28e54fab4ad9250bbfcbdf4b7c9f72553d012f1c844ea684eb3b8a58');
+    expect(FLAT).toMatch(/^[a-zA-Z0-9_]+$/);
   });
 });

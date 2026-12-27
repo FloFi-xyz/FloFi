@@ -4,7 +4,6 @@ export const portugueseDelegation: Readonly<Record<string, string>> = {
   'Checked with Privy.': 'Verificação feita na Privy.',
   'Unable to load automation wallets.': 'Não foi possível carregar as carteiras de automação.',
   'Your automation wallet pays network fees. FloFi charges no platform fee.': 'A carteira de automação paga as taxas de rede. O FloFi não cobra taxa de plataforma.',
-  'Pause first. For an unfinished deposit, return the token, then ETH. A transaction already sent may still settle.': 'Pause primeiro. Se o depósito ficou incompleto, devolva o token e depois o ETH. Uma transação já enviada ainda pode ser concluída.',
   'Open Automations to deposit funds and manage this wallet.': 'Abra Automações para depositar fundos e gerenciar esta carteira.',
   // Canvas "Automate this workflow" and chat (BUILD-AUTOMATION-002 × PR #77)
   'Automate this workflow': 'Automatizar este fluxo', 'From your Canvas: {0}': 'Do seu Canvas: {0}', 'Reading your Canvas workflow…': 'Lendo o fluxo do seu Canvas…',

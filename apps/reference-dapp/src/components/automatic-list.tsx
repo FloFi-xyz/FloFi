@@ -27,7 +27,7 @@ function standing(a: AuthorizationView): { readonly state: string; readonly labe
 
 export function AutomaticAutomations({ overview, owner, busy, run, onReview }: { overview: DelegationOverviewView; owner: WorkflowOwner; busy: boolean; run: Run; onReview: (review: ReviewView) => void }) {
   const { t } = useLocale(), mine = overview.authorizations.filter(a => a.wallet);
-  if (!mine.length) return overview.authorizations.length ? null : <div className="workspace-empty"><p>{t('No automatic automations yet.')}</p></div>;
+  if (!mine.length) return overview.authorizations.length ? null : <p className="ux-panel-text">{t('No automatic automations yet.')}</p>;
   return <div className="automation-list">{mine.map(a => <AutomaticCard key={a.authorizationId} a={a} executions={overview.executions.filter(e => e.authorizationId === a.authorizationId)} owner={owner} busy={busy} run={run} onReview={onReview}/>)}</div>;
 }
 
@@ -48,7 +48,7 @@ function AutomaticCard({ a, executions, owner, busy, run, onReview }: { a: Autho
       <div><dt>{t('Next evaluation')}</dt><dd>{live && rule?.state === 'ACTIVE' && rule.nextEvaluationAt ? formatWhen(rule.nextEvaluationAt, rule.timezone, language === 'PT' ? 'PT' : 'EN') : '—'}</dd></div>
     </dl>
     {a.state !== 'PENDING_SIGNATURE' && <AutomationWalletFunds owner={owner} live={live} grantId={wallet.grantId} settled={settled}/>}
-    {executions.some(e => e.state === 'UNCERTAIN') && <p role="status">{t('Pause first. For an unfinished deposit, return the token, then ETH. A transaction already sent may still settle.')}</p>}
+    {executions.some(e => e.state === 'UNCERTAIN') && !wallet.chain.startsWith('solana:') && <p role="status">{t('Pause first. For an unfinished deposit or swap, return the token, then ETH. A transaction already sent may still settle.')}</p>}
     {at.state === 'REVOCATION_REQUESTED' && <p role="status">{t('FloFi already stopped. The permission is still on the wallet until you take it off.')}</p>}
     <div className="automation-row-actions">
       {a.state === 'PENDING_SIGNATURE' && <button type="button" className="workspace-action primary-action" disabled={busy} onClick={() => void run(async () => { const r = await authorizationReview(owner, a.authorizationId); if (r.ok) onReview(r.value); return r; })}>{t('Review and sign')}</button>}

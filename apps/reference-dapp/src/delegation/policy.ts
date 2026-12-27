@@ -12,7 +12,7 @@
 import { periodStart } from '../automations/schedule.ts';
 import type { StepBinding } from './authority.ts';
 import { recipientOf, type DelegatedAuthorizationManifest, type Period } from './manifest.ts';
-import { encodeCall } from './automation-wallet.ts';
+import { targetOf } from './automation-wallet.ts';
 import { assetKey, type StepRequirement } from './steps.ts';
 
 export type Usage = { readonly amounts: ReadonlyMap<string, ReadonlyMap<Period, bigint>>; readonly executions: ReadonlyMap<Period, number>;
@@ -82,6 +82,7 @@ export function stepPolicyViolation(m: DelegatedAuthorizationManifest, step: Ste
     // router reverts below it); a better price since then must not block the step, and a worse one already failed in the driver.
     if (!binding.exact && minimum.amount < floor) return 'SLIPPAGE_ABOVE_CAP';
   }
+  if (m.limits.minimumReceive !== undefined && !(plan.minimumReceive.length === 1 && plan.minimumReceive[0]!.amount >= BigInt(m.limits.minimumReceive))) return 'MINIMUM_OUTPUT_INVALID';
   // The floor binds every step that can lower the account's health factor (Borrow, Withdraw); a swap or a supply cannot.
   if (m.limits.minHealthFactor !== null && ['borrow', 'withdraw'].includes(plan.actionType)
     && (plan.healthFactorAfter === null || !(Number(plan.healthFactorAfter) >= Number(m.limits.minHealthFactor))))
@@ -89,8 +90,8 @@ export function stepPolicyViolation(m: DelegatedAuthorizationManifest, step: Ste
   // The grant itself must cover what this plan asks of it (the on-chain ceiling, re-checked off-chain before signing).
   const need = binding.need;
   if (need.kind === 'AUTOMATION_WALLET_CALLS') {
-    const s = plan.spend[0], to = need.calls.map(call => encodeCall(call).to);
-    if (plan.spend.length !== 1 || !s || s.asset !== `${plan.chain}/erc20:${need.asset}` || s.amount !== need.amount || !plan.targets.includes(to.at(-1)!) || plan.targets.some(t => !to.includes(t))) return 'GRANT_SCOPE_EXCEEDED';
+    const s = plan.spend[0], to = need.calls.map(targetOf);
+    if (plan.spend.length !== 1 || !s || s.asset !== assetKey({ chain: plan.chain, address: need.asset }) || s.amount !== need.amount || !plan.targets.includes(to.at(-1)!) || plan.targets.some(t => !to.includes(t))) return 'GRANT_SCOPE_EXCEEDED';
   } else if (need.kind === 'EVM_AAVE_V3_SUPPLY' || need.kind === 'EVM_AAVE_V3_BORROW') {
     const s = plan.spend[0];
     const beneficiary = 'beneficiary' in step.strategy && typeof step.strategy.beneficiary === 'string' ? step.strategy.beneficiary.toLowerCase() : null;

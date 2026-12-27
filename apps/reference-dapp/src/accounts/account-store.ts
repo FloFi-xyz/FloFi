@@ -491,8 +491,8 @@ export function createAccountStore(db: Database, tenantId: string) {
           revocation_requested_at=now(), revocation=jsonb_build_object('kind','REMOVE_AUTOMATION_SIGNER','wallet',session_address,'signerId',enrollment->>'signerId')
           WHERE tenant_id=$1 AND mechanism='EVM_PRIVY_AUTOMATION_WALLET_V1' AND state IN ('PENDING_SIGNATURE','ACTIVE','UNCERTAIN','REVOCATION_REQUESTED')
           AND (enrollment->>'accountId'=$2 OR owner_account IN (
-            SELECT address FROM flofi_account_wallets WHERE tenant_id=$1 AND account_id=$2 AND ecosystem='EVM'
-            UNION SELECT subject FROM flofi_account_identities WHERE tenant_id=$1 AND account_id=$2 AND kind='EIP155'))
+            SELECT address FROM flofi_account_wallets WHERE tenant_id=$1 AND account_id=$2 AND ecosystem IN ('EVM','SOLANA')
+            UNION SELECT subject FROM flofi_account_identities WHERE tenant_id=$1 AND account_id=$2 AND kind IN ('EIP155','SOLANA')))
           RETURNING grant_id`, scope);
         if (grants.rowCount) {
           const ids = grants.rows.map(row => row.grant_id);
@@ -660,7 +660,7 @@ export function createAccountStore(db: Database, tenantId: string) {
           AND address=$4 FOR UPDATE`, [tenantId, accountId, ecosystem === 'evm' ? 'EVM' : 'SOLANA', address]);
         if (!held.rows[0]) fail('ACCOUNT_WALLET_NOT_FOUND');
         if (isManagedProvider(held.rows[0]!.provider)) fail('ACCOUNT_WALLET_MANAGED_KEPT');
-        if (ecosystem === 'evm' && (await tx.query(`SELECT 1 FROM credential_grants WHERE tenant_id=$1 AND owner_account=$2 AND mechanism='EVM_PRIVY_AUTOMATION_WALLET_V1'
+        if ((await tx.query(`SELECT 1 FROM credential_grants WHERE tenant_id=$1 AND owner_account=$2 AND mechanism='EVM_PRIVY_AUTOMATION_WALLET_V1'
           AND state IN ('PENDING_SIGNATURE','ACTIVE','UNCERTAIN','REVOCATION_REQUESTED') LIMIT 1`, [tenantId, address])).rowCount) fail('AUTOMATION_WALLET_IN_USE');
         const removed = await tx.query('DELETE FROM flofi_account_wallets WHERE tenant_id=$1 AND account_id=$2 AND ecosystem=$3 AND address=$4',
           [tenantId, accountId, ecosystem === 'evm' ? 'EVM' : 'SOLANA', address]);
