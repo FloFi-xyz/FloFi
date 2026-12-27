@@ -23,6 +23,8 @@ export const portuguesePortfolioPage: Readonly<Record<string, string>> = Object.
   '{0} other Bitcoin wallets of your account are not in these figures.': 'Outras {0} carteiras Bitcoin da sua conta não estão nestes valores.',
   'No token of FloFi’s list was found on the networks read.': 'Nenhum token da lista da FloFi foi encontrado nas redes lidas.',
   // Fees, rewards and risk
+  'These positions may have more to collect than FloFi could read: {0}.': 'Estas posições podem ter mais a coletar do que a FloFi conseguiu ler: {0}.',
+  'The rewards of these positions could not be read: {0}.': 'Não foi possível ler as recompensas destas posições: {0}.', 'Reward': 'Recompensa',
   'Fees and rewards to collect': 'Taxas e recompensas a coletar', 'Not in the total': 'Fora do total', '{0} in all': '{0} ao todo',
   '{0} in all (partial)': '{0} ao todo (parcial)',
   'Loan risk': 'Risco dos empréstimos', 'Past its limit': 'Além do limite',

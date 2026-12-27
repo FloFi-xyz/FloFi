@@ -129,6 +129,15 @@ No run of this section exists yet. It is the owner's step, once per network (Bas
 
 ### Before turning on Solana
 
+The questions are a command, for a test app and an **empty** wallet of it. It prints the policy and every unsigned transaction with the expected answer, and needs no variable, key or network. From `apps/reference-dapp`, for 25 USDC:
+
+```bash
+node --experimental-strip-types src/delegation/automation-wallet-solana-acceptance.ts send <wallet> USDC 25000000 <recipient> 2026-12-31T00:00:00Z
+```
+
+`swap <wallet> <sold> <bought> <amount> <minimum> <slippage in basis points> <owner's wallet> <last instant>` prints the same for a swap. Give the wallet `policy` and ask Privy to sign each case; give it `expiredPolicy` for the case that says so.
+Only sign: never send. Their blockhash is no block's, so nothing Privy signs can be executed. Solana can be considered only if every case answers as `expect` says, **the ones with `decides` included** (`solanaAccepted`). An error, a limit or no answer is `FAILED` there, never a refusal. The command writes one route, through one pool and with no lookup table, so the other venues and the lookup table of step 4 are asked by hand.
+
 1. Confirm Solana embedded wallets are enabled and the policy is accepted. a swap carries about 50 KB of instruction definitions, under Privy's limits of 32 KB each and 128 KB in all.
 2. Privy **signs** the exact send of SOL, of USDC to a wallet that never had it (this opens its account) and of USDC to one that has it. The one-byte instructions (opening an account, Compute Budget) are the ones its documentation shows no example of. If any is refused, leave Solana off.
 3. Privy **refuses**: another recipient, another mint, a larger amount, `Approve`, `SetAuthority`, closing an account to another wallet, a durable nonce, an extra transfer beside the right one, and a bid above the ceiling.
@@ -138,7 +147,8 @@ No run of this section exists yet. It is the owner's step, once per network (Bas
 6. **The deciding case.** Put two sends in one message, each valid alone, that together exceed one run. Repeat with two swaps, a repeated compute instruction and one more valid instruction. Privy has to refuse each before a signature.
    Privy documents that it evaluates each instruction by itself, and offers no condition on how many there are or what they add up to. Its aggregations cover EVM signatures only, over windows of 1 to 72 hours, and are updated after signing.
    So these are expected to be **signed**, which is why Solana is blocked. FloFi's own check refuses them before it asks, and that is not enough: a stolen key does not go through it.
-7. What would unblock it: a condition of Privy's on the whole transaction (number of instructions, or an exact message), or another authority such as a program or a contract. The second needs the owner's approval first.
+7. What would unblock it: a condition of Privy's on the whole transaction (number of instructions, or an exact message), or another way to hold one run. [ADR-0013](../adr/ADR-0013-solana-reserved-runs.md) compares them and proposes one.
+   It is not approved and not built. A test reads the Privy SDK that FloFi has installed and fails when an upgrade brings a total for Solana signatures, another kind of condition or another field of the Solana ones, which is when to ask again.
    The FloFi fee on Solana then needs its own proof as in "Before turning on swaps". No real provider result exists for either family in build 003.
 
 If a #380 signer was ever attached, inventory pending enrollments as well as active grants. Blocking a feature does not remove a permission at Privy.

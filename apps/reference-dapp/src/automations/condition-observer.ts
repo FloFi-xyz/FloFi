@@ -26,7 +26,7 @@ import { exactCatalogSymbol } from '../domain/asset-catalogs.ts';
 import { displayPriceAsset, issuerAsset } from '../domain/price-assets.ts';
 import { seriesFigure, type SeriesMetric } from '../domain/price-series.ts';
 import type { PriceHistory, PriceHistoryPort } from '../server/price-history.ts';
-import { valueGap, type PortfolioSnapshot, type PortfolioSnapshotResult, type SnapshotNetworkCoverage, type SnapshotProtocolCoverage, type SnapshotRisk, type SnapshotRow } from '../domain/portfolio-snapshot.ts';
+import { ownedRows, valueGap, type PortfolioSnapshot, type PortfolioSnapshotResult, type SnapshotNetworkCoverage, type SnapshotProtocolCoverage, type SnapshotRisk, type SnapshotRow } from '../domain/portfolio-snapshot.ts';
 import type { YieldHistoryResult, YieldMarket, YieldMarketsResult, YieldReadPort } from '../domain/yield-market.ts';
 import { compareDecimals, formatScaled, percentOf, subtractDecimals } from './decimal.ts';
 import { holdingKey, METRICS, priceSubjectKey, seriesMetric, yieldSubjectKey, type ConditionObserver, type HoldingSubject, type Metric, type PositionSubject, type Predicate, type PriceSubject, type Reading,
@@ -188,7 +188,8 @@ function totalReading(p: Extract<Predicate, { metric: 'TOTAL_BALANCE' | 'TOTAL_B
 /** Units of any network's decimals are added at this many. */
 const TOTAL_SCALE = 36;
 function walletReading(p: Predicate, snapshot: PortfolioSnapshot): Reading {
-  const { rows, coverage, totals } = snapshot, networkOf = (network: string) => coverage.networks.find(item => item.network === network);
+  // Liquidity locked for good is in no figure of what the wallet has; a condition on that position itself reads it (`everyRow`).
+  const { coverage, totals } = snapshot, rows = ownedRows(snapshot), everyRow = snapshot.rows, networkOf = (network: string) => coverage.networks.find(item => item.network === network);
   const at = (network?: string) => (network ? networkOf(network)?.observedAt : null) ?? snapshot.oldestObservedAt ?? snapshot.observedAt;
   const value = (figure: string | null, network?: string): Reading => reading(figure, at(network), PORTFOLIO_SOURCE, snapshot.mocked);
   const inWallet = (row: SnapshotRow) => row.kind === 'LIQUID', inPositions = (row: SnapshotRow) => IN_POSITIONS.has(row.kind), isDebt = (row: SnapshotRow) => row.kind === 'DEBT';
@@ -282,7 +283,8 @@ function walletReading(p: Predicate, snapshot: PortfolioSnapshot): Reading {
       return found[0]!.apyPercent === null ? failed('YIELD_NOT_STATED') : reading(found[0]!.apyPercent, observedAt, PORTFOLIO_SOURCE, snapshot.mocked);
     }
     case 'POSITION_USD': case 'COLLECTABLE_FEES_USD': {
-      const all = positions(p.subject, rows.filter(inPositions)), fees = p.metric === 'COLLECTABLE_FEES_USD';
+      // Locked liquidity counts where its own position is asked about, never in a sum over the protocol; its fees are its owner's all the same.
+      const fees = p.metric === 'COLLECTABLE_FEES_USD', all = positions(p.subject, (fees || p.subject.positionId !== null ? everyRow : rows).filter(inPositions));
       if (all.missing || !all.whole) return all.missing ?? all.gap!;
       const part = fees ? positions(p.subject, rows.filter(row => row.kind === 'COLLECTABLE_FEE')).found : all.found;
       // A position whose fees were not read is not a position without fees, alone or among the ones a sum is of.
@@ -292,7 +294,7 @@ function walletReading(p: Predicate, snapshot: PortfolioSnapshot): Reading {
       return fees && part.some(row => row.recorded) ? atLeast(p, figure, 'POSITION_FEES_RECORDED_ONLY') : figure;
     }
     case 'IN_RANGE': {
-      const { found, missing, observedAt } = positions(p.subject, rows.filter(row => row.kind === 'LIQUIDITY'));
+      const { found, missing, observedAt } = positions(p.subject, everyRow.filter(row => row.kind === 'LIQUIDITY'));
       if (missing) return missing;
       // An emptied position is neither in nor out of its range. With several left and none named, FloFi does not choose which one the person meant.
       const open = found.filter(row => found.some(side => side.positionId === row.positionId && !noUnits(side)));

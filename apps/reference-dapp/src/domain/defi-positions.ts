@@ -36,6 +36,15 @@ export type PositionAsset = {
   readonly oraclePriceUsd?: string;
   readonly valuation: PositionValuation | null;
 };
+/** One token a protocol's own program owes a position beside its principal, its interest and its fees. */
+export type PositionReward = { readonly address: string; readonly symbol: string; readonly decimals: number; /** Base units a claim would pay now. */ readonly units: string;
+  /** More has accrued than could be worked out: `units` is the least it is owed. */ readonly recorded?: true; /** Owed, and the protocol does not let it be claimed yet. */ readonly waiting?: true };
+/**
+ * BUILD-FLOFI-AUTOMATION-SOLANA-DEFI-002 (P02). READ: every reward of the programs FloFi asked about this position (its own reserves or pool, and on Kamino the reserves FloFi registers), zero included. UNREAD: it could not be read (a closed code), which is never zero.
+ * IN_DEPOSIT: the protocol pays them into the deposit itself, so they are in its balance and there is nothing to claim. Absent: FloFi reads none for this protocol. Campaigns and points somebody
+ * pays outside the protocol's program are in no state here, and none is claimed to exist.
+ */
+export type PositionRewards = { readonly state: 'READ'; readonly items: readonly PositionReward[]; readonly observedAt: string } | { readonly state: 'UNREAD'; readonly code: string } | { readonly state: 'IN_DEPOSIT' };
 export type DefiPosition = {
   readonly id: string;
   readonly type: 'SUPPLIED' | 'VARIABLE_DEBT' | 'LIQUIDITY';
@@ -59,6 +68,8 @@ export type DefiPosition = {
    * to (its SUPPLIED and VARIABLE_DEBT rows carry the same view): protocol-native risk, rates, freshness and identifiers. Never an Aave health factor.
    */
   readonly lending?: LendingPositionView;
+  /** Said once a position: on the first of a lending position's two rows. */ readonly rewards?: PositionRewards;
+  /** A liquidity position whose liquidity was locked for good: it pays its owner fees and rewards, and is no part of what they hold. */ readonly locked?: true;
 };
 /** A coverage limit or a read failure of one scan (closed code; `position` names the position it concerns, when one). */
 export type PositionScanNotice = { readonly code: string; readonly position: string | null };

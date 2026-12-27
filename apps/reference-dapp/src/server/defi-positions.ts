@@ -151,12 +151,12 @@ export function solanaPositionSource(env: Env, cloud: string | null): { readonly
   return { endpoint: solanaRpcOverride(env.GRYLOO_SOLANA_RPC_URL, 'POSITION_SOLANA_RPC_CONFIGURATION_INVALID') ?? ORCA.rpc, loopback: false, provenance: 'PUBLIC_MAINNET' };
 }
 /** The pool protocols of one Solana wallet. Its NFTs are listed once and serve both; each protocol then answers for itself. */
-function solanaPoolScans(owner: string, now: Date, signal: AbortSignal): readonly ScanJob[] {
+function solanaPoolScans(owner: string, now: Date, signal: AbortSignal, until: number): readonly ScanJob[] {
   let opened: Promise<{ readonly rpc: SolanaRpc; readonly provenance: 'PUBLIC_MAINNET' | 'MOCKED'; readonly certificates: Promise<PositionCertificates> } | null> | undefined;
   const open = () => opened ??= solanaPoolReader(signal).then(reader => reader && { ...reader, certificates: positionCertificates(reader.rpc, owner) });
   return [{ source: SOLANA_SETUP, read: orcaPositions }, { source: RAYDIUM_SETUP, read: raydiumPositions }].map(({ source, read }) => ({ source, work: async () => {
     const reader = await open();
-    return reader ? { ...source, ...await read(reader.rpc, owner, now, unvalued, await reader.certificates), provenance: reader.provenance } : snapshotState(source, 'NETWORK_UNAVAILABLE');
+    return reader ? { ...source, ...await read(reader.rpc, owner, now, unvalued, await reader.certificates, until), provenance: reader.provenance } : snapshotState(source, 'NETWORK_UNAVAILABLE');
   } }));
 }
 async function solanaPoolReader(signal: AbortSignal): Promise<{ readonly rpc: SolanaRpc; readonly provenance: 'PUBLIC_MAINNET' | 'MOCKED' } | null> {
@@ -189,7 +189,7 @@ function readPositions(owner: PositionWallet, budgetMs: number): { readonly read
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Solana wallet is also scanned for its Kamino Lend and Jupiter Lend positions, one scan per protocol,
   // through the shared lending reads (their own flow gates, transports, 10 s budget and cache), within this scan's budget.
   const jobs: readonly ScanJob[] = owner.namespace === 'eip155' ? evmScans(owner.address, started, signal)
-    : [...solanaPoolScans(owner.address, started, signal),
+    : [...solanaPoolScans(owner.address, started, signal, started.getTime() + budgetMs),
       ...SOLANA_LENDING_POSITION_PROTOCOLS.map(protocol => ({ source: SOLANA_LENDING_POSITION_SETUP[protocol],
         work: () => solanaLendingScan(protocol, owner.address, process.env, started) }))];
   const finished = jobs.map(job => snapshotState(job.source, 'UNAVAILABLE'));
@@ -215,8 +215,9 @@ async function valuedScans(scans: readonly PositionScan[], signal: AbortSignal):
 /**
  * A scan that will not change by reading again soon: complete, unsupported, or (BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001) a Kamino Lend / Jupiter
  * Lend scan whose flow this deployment switched off — configuration, not a failed read, so it never shortens the wallet's cache to 5 s.
+ * One whose rewards could not be read is asked again soon.
  */
-const settledScan = (scan: PositionScan) => scan.status === 'COMPLETE' || scan.status === 'UNSUPPORTED' ||
+const settledScan = (scan: PositionScan) => scan.status === 'COMPLETE' && !scan.positions.some(position => position.rewards?.state === 'UNREAD') || scan.status === 'UNSUPPORTED' ||
   (scan.status === 'NETWORK_UNAVAILABLE' && (scan.protocol === 'Kamino Lend' || scan.protocol === 'Jupiter Lend'));
 /** `entry` after at most `ms`: the whole scan when it ends by then, else the protocols that finished, with the others unavailable. */
 function scansWithin(entry: CachedScan, ms: number): Promise<readonly PositionScan[]> {

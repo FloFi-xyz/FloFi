@@ -201,7 +201,7 @@ function protocolPositions(protocol: SolanaLendingProtocol, env: Env, owner: str
   if (source.kind === 'off') return Promise.resolve({ positions: [], notices: [{ protocol, reason: source.code, position: null }], provenance: null });
   const disabled = source.kind === 'cloud' ? knownDisabled(protocol) : null;
   if (disabled) return Promise.resolve({ positions: [], notices: [{ protocol, reason: disabled, position: null }], provenance: null });
-  return cached(`positions\0${protocol}\0${sourceKey(source)}\0${callerScope(source)}\0${owner}`, value => value.notices.length === 0, async () => {
+  return cached(`positions\0${protocol}\0${sourceKey(source)}\0${callerScope(source)}\0${owner}`, value => value.notices.length === 0 && !value.positions.some(({ view }) => view.model === 'KAMINO_OBLIGATION' && view.rewards?.ok === false), async () => {
     try {
       return await withBudget(async (guard, signal) => {
         if (source.kind === 'cloud') {

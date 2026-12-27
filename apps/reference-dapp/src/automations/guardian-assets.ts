@@ -28,7 +28,7 @@ import { nativeReserveOf } from '../domain/native-reserve.ts';
 import { networkIdentity } from '../domain/network-registry.ts';
 import { PEGS, type PeggedAsset } from '../domain/pegged-assets.ts';
 import { centsText, valueCents } from '../domain/portfolio-intelligence.ts';
-import { DISCOVERY_LIQUIDITY_FLOOR_USD, type PortfolioSnapshot, type SnapshotRow } from '../domain/portfolio-snapshot.ts';
+import { DISCOVERY_LIQUIDITY_FLOOR_USD, ownedRows, type PortfolioSnapshot, type SnapshotRow } from '../domain/portfolio-snapshot.ts';
 import { crossNetworkAsset, marketOfPosition, protocolKey } from '../domain/yield-comparison.ts';
 import { aaveSupplyExecution, aaveYieldProfile, solanaSupplyExecution, solanaYieldMarket } from '../domain/yield-execution.ts';
 import { aaveYieldId, solanaLendingYieldId, yieldAssetKey, type YieldMarket } from '../domain/yield-market.ts';
@@ -159,7 +159,7 @@ async function pegs(coins: readonly PeggedAsset[], leaves: readonly GuardianPred
 }
 /** What the wallet has of one coin now: in it, supplied and in pools. A pool gives up the other coin for the one that falls, so this is a figure of this moment. Debts are apart. */
 function exposure(snapshot: PortfolioSnapshot, coin: PeggedAsset, now: Date): Reading {
-  const network = snapshot.coverage.networks.find(item => item.network === coin.network), scans = snapshot.coverage.protocols.filter(scan => scan.network === coin.network), rows = snapshot.rows.filter(row => row.asset.key === coin.key && HELD.has(row.kind));
+  const network = snapshot.coverage.networks.find(item => item.network === coin.network), scans = snapshot.coverage.protocols.filter(scan => scan.network === coin.network), rows = ownedRows(snapshot).filter(row => row.asset.key === coin.key && HELD.has(row.kind));
   if (network?.status !== 'COMPLETE') return failed(network?.status === 'NOT_ENABLED' ? 'PORTFOLIO_NETWORK_NOT_ENABLED' : 'PORTFOLIO_NETWORK_UNAVAILABLE');
   if (!rows.some(row => row.kind === 'LIQUID') && !provedAbsent(coin, network.discovery)) return failed('PORTFOLIO_PARTIAL');
   // A figure needs more than the list: what a liquidated position has left is somewhere in it, and nobody can state it.
@@ -171,7 +171,7 @@ function exposure(snapshot: PortfolioSnapshot, coin: PeggedAsset, now: Date): Re
 function heldPegs(snapshot: PortfolioSnapshot, networks: readonly string[], now: Date): Pick<GuardianObserved, 'scan' | 'code'> & { readonly coins: readonly PeggedAsset[] } {
   const units = new Map<string, bigint | null>();
   // A registered coin is itself wherever it was found: a thin local market or a missing price takes nothing away from its being held.
-  for (const row of snapshot.rows) if (HELD.has(row.kind) && within(networks, row.network) && PEGS.has(row.asset.key)) {
+  for (const row of ownedRows(snapshot)) if (HELD.has(row.kind) && within(networks, row.network) && PEGS.has(row.asset.key)) {
     const held = units.get(row.asset.key), more = row.units !== null && UNITS.test(row.units) ? BigInt(row.units) : null;
     units.set(row.asset.key, held === null || more === null ? null : (held ?? 0n) + more);
   }
@@ -189,7 +189,7 @@ async function stablecoins({ owner, now }: Input, scope: WalletScope, leaves: re
   const strangers = named ? scope.assets.filter(key => !PEGS.has(key)) : [];
   return answered(held, [...held.coins.map(coin => target(assetSubject(coin.key, coin.symbol), readingsOf(leaves, leaf => leaf.metric === 'PEG_DEVIATION' ? distances.get(coin.key)?.get(leaf.id) ?? failed('READING_MISSING')
     : leaf.metric === 'EXPOSURE_USD' ? !read ? failed('READING_MISSING') : read.ok ? exposure(read.snapshot, coin, now) : read : failed('CONDITION_METRIC_UNAVAILABLE')),
-    read?.ok ? read.snapshot.rows.filter(row => row.asset.key === coin.key && HELD.has(row.kind)) : [])),
+    read?.ok ? ownedRows(read.snapshot).filter(row => row.asset.key === coin.key && HELD.has(row.kind)) : [])),
   ...strangers.map(key => target(assetSubject(key, null), readingsOf(leaves, () => failed('PEG_NOT_SUPPORTED'))))]);
 }
 

@@ -305,7 +305,7 @@ function PositionCard({ group, now, language, wallet, counted, watching }: { gro
   const symbols = liquidity ? `${liquidity.token0.symbol}/${liquidity.token1.symbol}` : [...new Set(group.rows.flatMap(row => row.assets.map(asset => asset.symbol)))].join(' · ');
   const title = lending ? lending.label : `${group.scan.protocol} · ${symbols}`;
   const debt = group.rows.some(row => row.type === 'VARIABLE_DEBT' && row.assets.some(asset => asset.units !== '0'));
-  const [tone, state] = liquidity ? liquidity.status === 'EMPTY' ? [undefined, 'No liquidity'] as const : liquidity.rangeState ? RANGE[liquidity.rangeState] : [undefined, 'Liquidity position'] as const
+  const [tone, state] = first.locked ? [undefined, 'Locked for good'] as const : liquidity ? liquidity.status === 'EMPTY' ? [undefined, 'No liquidity'] as const : liquidity.rangeState ? RANGE[liquidity.rangeState] : [undefined, 'Liquidity position'] as const
     : !lending && group.rows.every(row => row.type === 'VARIABLE_DEBT') ? ['attention', 'Variable debt'] as const : debt ? ['attention', 'Supplied and borrowed'] as const : ['info', 'Deposited'] as const;
   // P03 (BUILD-FLOFI-PRODUCT-FIX-002): a position with some assets priced shows the priced part marked partial (never as the total), not "unavailable".
   const values = heldValues(group.rows, now);
@@ -411,7 +411,8 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
     return portfolio?.accounts.find(account => account.ecosystem === ecosystem)?.address ?? null;
   };
   const groups = useMemo(() => positions.scans ? groupsOf(positions.scans) : [], [positions.scans]);
-  const held = groups.flatMap(group => heldValues(group.rows, now)), heldPriced = held.filter(value => value !== null).length;
+  // Liquidity that was locked for good is nobody's to take out: its card states its value, and no sum of what the wallet holds has it.
+  const held = groups.flatMap(group => heldValues(group.rows.filter(row => !row.locked), now)), heldPriced = held.filter(value => value !== null).length;
   const inPositions = heldPriced ? sumUsd(held) : null;
   // Only positions the wallet holds are drawn. A protocol or network that could not be read gets no card of its own: one line says the scan is
   // incomplete (so "nothing found" is never read as "nothing held"), and a protocol that is not scanned for this wallet is not mentioned.

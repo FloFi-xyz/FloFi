@@ -213,6 +213,10 @@ describe('preparing', () => {
     const other = new Chat(), asked = other.say('prepare the repayment', { op: 'PREPARE', prepare: REPAY }); expect(asked.prepared).toBeUndefined(); expect(asked.text).toBe('Go on with this?'); expect(other.reads, 'nothing was read or built').toEqual([]); expect(card(asked, 'PICK').items.map(item => item.label)).toEqual(['Repay the loan (Until: health factor 1.8)']);
     expect(other.press()).toMatchObject({ prepared: workflow });
     expect(card(new Chat().say('rebalance my pool', { op: 'PREPARE', prepare: { step: 'REBALANCE' } }), 'PICK').items).toHaveLength(2);
+    // FloFi only reads Raydium: a position there is never one of the choices, and alone it is said to be read only.
+    const pools = new Chat(), of = (protocol: string) => ({ ...pools.positions, rows: pools.positions.rows.map(item => item.kind === 'LIQUIDITY' && (protocol === 'ALL' || item.positionId === pools.positions.rows.find(row => row.kind === 'LIQUIDITY')!.positionId) ? { ...item, network: 'solana' as const, protocol: 'Raydium CLMM' } : item) });
+    const mixed = new Chat(); mixed.positions = of('ONE'); expect(JSON.stringify(mixed.say('exit my pool', { op: 'PREPARE', prepare: { step: 'EXIT' } }))).not.toContain('Raydium');
+    const alone = new Chat(); alone.positions = of('ALL'); expect(alone.say('exit my pool', { op: 'PREPARE', prepare: { step: 'EXIT' } }).text).toBe('FloFi reads Raydium positions and prepares nothing for them yet.');
   });
   it('of a Guardian that prepares it is that Guardian\'s, unless the person gave other values', () => {
     const own = guardianRule(EVM_A, 'a', guardianView('LENDING', { ...loan.guardian!, mode: 'PREPARE', recipe: { kind: 'REPAY', target: { metric: 'HEALTH_FACTOR', value: '2.5' } } })), mark = targetMark(target().key), asked = (pending: boolean, args: object, words = 'prepare the repayment') => {

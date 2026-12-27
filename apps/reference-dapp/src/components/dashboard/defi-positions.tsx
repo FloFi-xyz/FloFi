@@ -4,7 +4,7 @@
 import { TokenAmountText, TokenUnitsText } from '../token-amount-text';
 import { displayTokenAmount } from '../../domain/token-amount-display';
 import { createContext, useContext, useEffect, useId, useRef, useState, type Ref } from 'react';
-import { positionsWalletKey, type DefiPosition, type PositionAsset, type PositionScan, type PositionScanNotice, type PositionWallet } from '../../domain/defi-positions';
+import { positionsWalletKey, type DefiPosition, type PositionAsset, type PositionReward, type PositionRewards, type PositionScan, type PositionScanNotice, type PositionWallet } from '../../domain/defi-positions';
 import { lendingPositionActions, lendingPositionChoice, lendingPositionKey, lendingPositionTargets, type LendingPositionAction, type LendingPositionAmount,
   type LendingPositionTarget, type LendingPositionValue, type LendingPositionView } from '../../domain/solana-lending-positions';
 import type { SolanaLendingInput } from '../../domain/solana-lending-authoring';
@@ -193,7 +193,7 @@ export function PositionResults({ scans, prepare, prepareLending }: { scans: rea
             <strong>{t(typeLabel[group.position.type])}{group.position.type === 'LIQUIDITY' && <small> · {shortAddress(group.position.id)}</small>}</strong>
             {group.position.collateralEnabled === true && <small>{t('Enabled as collateral')}</small>}
             <ul>{group.position.assets.map(asset => <AssetLine key={asset.address} asset={asset} now={now}/>)}</ul>
-            {group.position.type === 'LIQUIDITY' && group.position.liquidity && <LiquidityPositionFacts view={group.position.liquidity} assets={group.position.assets} now={now}
+            {group.position.type === 'LIQUIDITY' && group.position.liquidity && <LiquidityPositionFacts view={group.position.liquidity} assets={group.position.assets} rewards={group.position.rewards} locked={group.position.locked === true} now={now}
               prepare={prepareAction}/>}
           </li>)}</ul>}
       </section>;
@@ -288,10 +288,19 @@ function LendingPositionItem({ view, rows, now, prepare }: { view: LendingPositi
       {row.assets.length ? <ul>{row.assets.map(asset => <AssetLine key={asset.address} asset={asset} now={now}/>)}</ul>
         : <small>{t('No supplied or borrowed amounts in this position.')}</small>}
     </div>)}
-    <LendingPositionFacts view={view} prepare={prepare}/>
+    <LendingPositionFacts view={view} rewards={rows.find(row => row.rewards)?.rewards} prepare={prepare}/>
   </li>;
 }
-function LendingPositionFacts({ view, prepare }: { view: LendingPositionView; prepare: PrepareLendingPosition | null }) {
+/** What the protocol's own program owes a position, apart from its principal, its interest and its fees. One that is owed nothing has no line, and one that could not be read says so. */
+function RewardFacts({ rewards }: { rewards: PositionRewards | undefined }) {
+  const { t } = useLocale();
+  if (rewards?.state === 'UNREAD') return <div><dt>{t('Rewards to claim')}</dt><dd>{t('Unavailable')}</dd></div>;
+  // None is left out. None that was recorded, where more may be due, is not known.
+  const none = (item: PositionReward) => /^0+$/.test(item.units), due = rewards?.state === 'READ' ? rewards.items.filter(item => !none(item) || item.recorded) : [];
+  return due.map(item => <div key={`${item.address}:${item.waiting ?? false}`}><dt>{t('Rewards to claim')}{item.waiting && <> · {t('not claimable yet')}</>}</dt>
+    <dd title={item.address}>{none(item) ? <>— {item.symbol}</> : <>{item.recorded && '≥ '}<TokenUnitsText units={item.units} decimals={item.decimals} symbol={item.symbol}/></>}</dd></div>);
+}
+function LendingPositionFacts({ view, rewards, prepare }: { view: LendingPositionView; rewards: PositionRewards | undefined; prepare: PrepareLendingPosition | null }) {
   const { t, language, percent, value, amount } = useLendingFormat();
   const kamino = view.ref.kind === 'KAMINO_OBLIGATION', vault = view.ref.kind === 'JUPITER_VAULT', earn = view.ref.kind === 'JUPITER_EARN';
   const oracle = kamino ? 'Kamino Lend' : vault ? 'Jupiter Lend' : undefined;
@@ -304,6 +313,7 @@ function LendingPositionFacts({ view, prepare }: { view: LendingPositionView; pr
       {view.supplied.filter(entry => entry.rewardsAprBps !== null).map((entry, i) => <div key={`rewards:${i}:${entry.mint}`}>
         <dt>{t('Rewards (APR, separate from the rate) · {0}', entry.symbol)}</dt><dd>{percent(entry.rewardsAprBps)}</dd></div>)}
       {view.borrowed.map((entry, i) => <div key={`borrow:${i}:${entry.mint}`}><dt>{t('Borrow rate (APR) · {0}', entry.symbol)}</dt><dd>{percent(entry.aprBps)}</dd></div>)}
+      <RewardFacts rewards={rewards}/>
       <div><dt>{t('Collateral value')}</dt><dd>{earn ? t('Not collateral (an Earn deposit never backs a loan)') : value(view.collateralValue, false, oracle)}</dd></div>
       {!earn && <div><dt>{t('Outstanding debt')}</dt><dd>{value(view.debtValue, true, kamino ? oracle : undefined)}</dd></div>}
       {!earn && hasDebt && <div><dt>{t('Accrued interest')}</dt><dd>{t('Included in the debt shown (not reported separately)')}</dd></div>}
@@ -426,7 +436,7 @@ const unmanageable: Readonly<Record<string, string>> = {
  * collection would pay now, last verification) and its capability-driven actions. The actions PREPARE the workflow and open the Editor; they
  * never simulate, sign or send anything.
  */
-function LiquidityPositionFacts({ view, assets = [], now = Date.now(), prepare }: { view: LiquidityPositionView; assets?: readonly PositionAsset[]; now?: number;
+function LiquidityPositionFacts({ view, assets = [], rewards, locked = false, now = Date.now(), prepare }: { view: LiquidityPositionView; assets?: readonly PositionAsset[]; rewards?: PositionRewards | undefined; locked?: boolean; now?: number;
   prepare: PreparePosition | null }) {
   const { t, language } = useLocale();
   const lang = language === 'PT' ? 'PT' : 'EN';
@@ -462,15 +472,16 @@ function LiquidityPositionFacts({ view, assets = [], now = Date.now(), prepare }
       <div><dt>{t('Range')}</dt><dd title={range.full ? undefined : range.exact}>{range.full ? t('Full range (0 to ∞)') : priced(`${range.lower} – ${range.upper}`)} · {t(view.rangeState ? rangeLabel[view.rangeState] : 'Range state unavailable')}</dd></div>
       <div><dt>{t('Current price')}</dt><dd title={view.currentPrice ?? undefined}>{view.currentPrice === null ? t('Unavailable') : priced(compactDecimal(view.currentPrice, lang))}</dd></div>
       {/* The position's status (an adjective, "Aberta"), never the catalog's verb "Open" → "Abrir" of the buttons. */}
-      <div><dt>{t('Liquidity')}</dt><dd>{t(view.status === 'OPEN' ? 'Open (has liquidity)' : 'Empty (no liquidity)')}</dd></div>
+      <div><dt>{t('Liquidity')}</dt><dd>{t(locked ? 'Locked for good' : view.status === 'OPEN' ? 'Open (has liquidity)' : 'Empty (no liquidity)')}</dd></div>
       <div><dt>{t('Principal')}</dt><dd>{pair(view.principal) ?? t('Unavailable')}</dd></div>
       <div><dt title={t('Fees and tokens the protocol has already checkpointed for this position. They are part of what a collection pays.')}>{t('Owed tokens and fees (recorded)')}</dt>
         <dd>{pair(view.recordedOwed) ?? t('Unavailable')}</dd></div>
       <div><dt title={t('Exactly what collecting would pay now: the recorded amounts plus the fees earned since. Your liquidity is not included.')}>{t('Collectable now')}</dt>
         <dd>{view.collectable ? pair(view.collectable) : t('Unavailable')}</dd></div>
+      <RewardFacts rewards={rewards}/>
       {verified && <div><dt>{t('Last verified')}</dt><dd>{verified}</dd></div>}
     </dl>
-    {!view.manageable.ok && <p className={styles.note}>{t(unmanageable[view.manageable.reason] ?? 'FloFi cannot prepare actions for this position.')}</p>}
+    {!view.manageable.ok && !locked && <p className={styles.note}>{t(unmanageable[view.manageable.reason] ?? 'FloFi cannot prepare actions for this position.')}</p>}
     {actions.length > 0 && <>
       <div className={styles.actions} role="group" aria-label={t('Position actions')}>
         {actions.includes('COLLECT') && <button type="button" className="ux-button ux-button-small" onClick={() => run(liquidityPositionChoiceFor(view, 'COLLECT'))}>{t('Collect fees')}</button>}

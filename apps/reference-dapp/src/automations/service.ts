@@ -63,7 +63,7 @@ import { conditionReport, evaluateExpression, evidenceOf, expressionEvidence, ex
   type Expression, type ExpressionEvidence, type Predicate } from './expression.ts';
 import { formatScaled } from './decimal.ts';
 import { limitViolation, readConditions, readGuarded } from './evaluator.ts';
-import { PORTFOLIO_TARGET, allocationPlace, allocationSwapsOf, GUARDIAN_LIFECYCLE, GUARDIAN_TARGET, guardianText, ownerKey, parseGuardian, readGuardianRecipe, targetKey, targetMark, type AllocationSwap, type Guardian, type GuardianAttention, type GuardianObserver, type GuardianRecipe, type GuardianReportView, type GuardianSubject,
+import { CLAIMS_OF, PORTFOLIO_TARGET, allocationPlace, allocationSwapsOf, GUARDIAN_LIFECYCLE, GUARDIAN_TARGET, guardianText, ownerKey, parseGuardian, readGuardianRecipe, targetKey, targetMark, type AllocationSwap, type Guardian, type GuardianAttention, type GuardianObserver, type GuardianRecipe, type GuardianReportView, type GuardianSubject,
   type GuardianView, type MarketChoice } from './guardian.ts';
 import { guardianReport, POSITION_LIQUIDATED, recheckGuardian, stepGuardian, UNREAD_CHECKS, unreadChecks, walletOffset } from './guardian-evaluator.ts';
 import { bindingViolation } from './limits.ts';
@@ -468,8 +468,8 @@ export function createAutomationService(deps: ServiceDeps) {
       for (const wallet of beside(owner, scope)) if (!await holds(wallet, guardian.account)) refuse('GUARDIAN_WALLET_NOT_IN_ACCOUNT');
     } else if ((scope.kind === 'POSITION' ? [scope.network] : [...scope.networks, ...scope.assets.map(networkOf)]).some(network => (network === 'solana') !== solana)) refuse('CONDITION_WALLET_NETWORK_MISMATCH');
     if (leaves.some(p => p.metric === 'HEALTH_FACTOR') && !reachable(['Aave V3'], sent, solana).length) refuse('POSITION_RISK_NOT_STATED');
-    // Claims are read from Aave alone, and what a position lost only from one that FloFi opened: anywhere else the figure would be unknown for ever.
-    if (leaves.some(p => p.metric === 'CLAIMABLE_USD') && !reachable(['Aave V3'], sent, solana).length || leaves.some(p => p.metric === 'IMPERMANENT_LOSS') && !reachable(POOLS, sent, solana).length) refuse('POSITION_RISK_NOT_STATED');
+    // Claims are read of the protocols that state them (`CLAIMS_OF`), and what a position lost only from one that FloFi opened: anywhere else the figure would be unknown for ever.
+    if (leaves.some(p => p.metric === 'CLAIMABLE_USD') && !reachable(CLAIMS_OF[type] ?? [], sent, solana).length || leaves.some(p => p.metric === 'IMPERMANENT_LOSS' || p.metric === 'FEES_EARNED_USD') && !reachable(POOLS, sent, solana).length) refuse('POSITION_RISK_NOT_STATED');
     if (recipe && !preparable(recipe, sent, solana)) refuse('GUARDIAN_RECIPE_UNSUPPORTED');
     if (!windowsReachable(expression, v.timezone, now.getTime(), walletOffset(owner))) refuse('CONDITION_WINDOW_NEVER_CHECKED');
     if (current && questionOf(guardian, v.timezone) === questionOf(current, edited!.timezone)) return { guardian, seen: null };
@@ -482,7 +482,7 @@ export function createAutomationService(deps: ServiceDeps) {
       if (only?.state === 'CLOSED') refuse('POSITION_NOT_FOUND');
       if (!only || only.state === 'UNREAD') refuse('POSITIONS_UNAVAILABLE');
     }
-    if (scope.kind === 'POSITION') { const never = only?.readings.find(reading => reading.code === 'NO_OTHER_MARKET' || reading.code === 'NO_LENDING_MARKET' || reading.code === 'POSITION_RISK_NOT_STATED')?.code; if (never) refuse(never); }
+    if (scope.kind === 'POSITION') { const never = only?.readings.find(reading => reading.code === 'NO_OTHER_MARKET' || reading.code === 'NO_LENDING_MARKET' || reading.code === 'POSITION_RISK_NOT_STATED' || reading.code === 'OPENING_NOT_RECORDED' || reading.code === 'OPENING_CHANGED')?.code; if (never) refuse(never); }
     // Nobody was told of anything: the first check does that.
     return { guardian, seen: { ...step.report, targets: step.report.targets.map(target => ({ ...target, alerted: false })) } };
   }

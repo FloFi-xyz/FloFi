@@ -57,6 +57,11 @@ describe('what one check decides, target by target', () => {
     const both = w.check(observed(loan('1.1'), loan('1.8', 'ethereum'), loan('2', 'arbitrum-one')));
     expect([both.outcome, keys(both.crossed), keys(both.over), both.cleared, both.state.epoch]).toEqual(['TRIGGERED', [aave().key], [aave('arbitrum-one').key], [2], 3]);
   });
+  it('a figure nothing states, or known only as the least it is, was read: the owner is not told that FloFi could not', () => {
+    for (const code of ['REWARDS_NOT_READ', 'REWARDS_IN_DEPOSIT', 'OPENING_NOT_RECORDED', 'OPENING_CHANGED', 'POSITION_FEES_RECORDED_ONLY', 'REWARDS_RECORDED_ONLY']) { const w = watch(guardianOf('LENDING', { expression: HF }));
+      for (let i = 0; i < 4; i++) w.check(observed(target(aave(), { c1: { ok: false, code } }))); expect([code, unreadChecks(w.state)]).toEqual([code, 0]); }
+    const w = watch(guardianOf('LENDING', { expression: HF })); w.check(observed(target(aave(), { c1: { ok: false, code: 'REWARDS_UNAVAILABLE' } }))); expect(unreadChecks(w.state)).toBe(1);
+  });
   it('a cooldown delays an alert and never swallows it', () => {
     const w = watch(guardianOf('LENDING', { expression: HF, cooldownMinutes: 60 }));
     w.check(observed(loan('1.4')));

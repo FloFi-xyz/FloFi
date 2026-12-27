@@ -1,0 +1,361 @@
+{
+ "source": "@raydium-io/raydium-sdk-v2 0.2.89-alpha layouts, PositionUtils and updatePoolRewardInfos; synthetic values, no chain data. Made on 2026-12-27 by calling the package, which is GPL-3.0 and no dependency of FloFi: none of its code is here",
+ "now": "1796000000",
+ "cases": {
+  "inRange": {
+   "pool": "7V7GvUXuddZ7ivd9NVYQ6Bn92KrHv6ZWSbGPyN2ugbGM",
+   "nft": "6pcMoVYa3w5PKHeUfFRdnj8yRXgJ6EjtQ2HaYZgCBEv3",
+   "poolAccount": {
+    "size": 1544,
+    "runs": [
+     [
+      0,
+      "9+3j9dfD3kb/FGigsylod1EXxRbdl7tTZg5GOVoz7CINXvpyg1dyFfQH9W6oRk2iC82H+UUMO2cED0eTC8UuLTX/AJ1DJCK0Denm4Jmtj0S9RGmYhpe+oon2/jhBgxC/rO46V6JlFHdfjZ99bpXd7129Jpu7mQNzTvvtSlFzKn6yXfbiPBqFFx6IMduEx/4UN1ohlQB6k9hUkMFTwGUNpUqfDQ63wdo+1iARSzHlYE1K047K6buYCb3ROCjSIiQ+N8nbhqdQd4kW3pajEyuhQhxC+upfObejsCji/DW+crkhG5stlklQHjUJBgoAJnsETFdoxqgXAAAAAAAAAFlnxrwNQQSpAAAAAAAAAADktf//AAAAADestugOVayqvAjvAAAAAABDm9Ne8nR4X4KS7A=="
+     ],
+     [
+      397,
+      "AmAN/2oAAAAAIGoUawAAAAAfuAxrAAAAAHm4tlhP75jmBUcJAAAAAAAVKyZsGQ=="
+     ],
+     [
+      454,
+      "RKLylCtJCsrDABR8qcLegg8SgOOwfKtOG4FZBHK3w+Dk4STIk/IdSzFTj13oaFXp6gyoTpyl9M5LeoBxhFTfKwf1bqhGTaILzYf5RQw7ZwQPR5MLxS4tNf8AnUMkIrQNgF8jhsT0gWOJ9x8DAAAAAAJgDf9qAAAAABjFDGsAAAAA2KUMawAAAADBf7OBtZNlxeVkCwAAAAAAyM/BFcg="
+     ],
+     [
+      623,
+      "Kj8DkDWQa6zyWrlRtM93fYGY9TzwxyqpSCLDeEdoqy7dMk/5BUkDRNfAfUDqOJt+z+4usCJ98JwTYwDUDk7TRAf1bqhGTaILzYf5RQw7ZwQPR5MLxS4tNf8AnUMkIrQNiA+01fiH9g8J8UMB"
+     ]
+    ]
+   },
+   "positionAccount": {
+    "size": 281,
+    "runs": [
+     [
+      0,
+      "Rm+WfuYPGXX+Vny2eqjH2r4WxhzlgNs/9K9xXbAnnFE+g2NPsrbwUfhgWXqUq9XM7x69P//DwDQ+YsfeWSCt+Iwh44oIzyzmevSx//+muf//CR+/YWYYAwAAAAAAAAAAABkO1DqgDz4D/oWtAAAAAAD8eO1IIJrb0rb4mAAAAAAAQvEIAAAAAAC4EgwAAAAAAIgZuhgeObPcfUMGAgAAAAA+AxUAAAAAABptzFTOjZYy7XK9AAAAAAA92CA="
+     ]
+    ]
+   },
+   "arrays": [
+    {
+     "start": -20400,
+     "data": {
+      "size": 10240,
+      "runs": [
+       [
+        0,
+        "wJtVzTH5gSpgWXqUq9XM7x69P//DwDQ+YsfeWSCt+Iwh44oIzyzmelCw//8="
+       ],
+       [
+        7100,
+        "9LH//8qScspA"
+       ],
+       [
+        7120,
+        "t7WdbIbTVAgAAAAAAAAAAPwaWyi4ohDMqxQZAAAAAACHJyKDx3z22DxuPgAAAAAAxYRI5hzB902Vz6IAAAAAAAf2THCBsWpk+09K"
+       ],
+       [
+        10124,
+        "AQ=="
+       ]
+      ]
+     }
+    },
+    {
+     "start": -18600,
+     "data": {
+      "size": 10240,
+      "runs": [
+       [
+        0,
+        "wJtVzTH5gSpgWXqUq9XM7x69P//DwDQ+YsfeWSCt+Iwh44oIzyzmeli3//8="
+       ],
+       [
+        9956,
+        "prn//wnIxzGt"
+       ],
+       [
+        9976,
+        "2ca+kljXrQUAAAAAAAAAAFwv829p7ktT/GooAAAAAADAoSdJJB15jH4ZFQAAAAAAp3zYJ2iaTw7sq3YAAAAAAPkUIsZ+neAu4/07"
+       ],
+       [
+        10124,
+        "AQ=="
+       ]
+      ]
+     }
+    }
+   ],
+   "fees": [
+    "688752907753051015",
+    "4028806906590157279"
+   ],
+   "rewards": [
+    "12610659732105617981",
+    "10759354625251166328"
+   ],
+   "mints": [
+    "5cvqSJY1qkPnkUsfpGJLjgZEMa4Y2nGRocajto1NGuXV",
+    "3qurUwzAy8gQsdTw2twodWWynkmzhzcRoZZxUjB6ncHB"
+   ],
+   "vaults": [
+    "GQT5FbxtTfgQKMogEwi7Cd65mx4x2UgzLRVKjHggNkzW",
+    "FtTbfoToTdA95EknyyqHB5xb63iPWeXiiTsQgFxgVho9"
+   ]
+  },
+  "below": {
+   "pool": "CE6tndbjsP4F6HEtDkjxtqaSnTYvzfj2TcCy81Hf7gaJ",
+   "nft": "Ctc1cx1fBMxjXeBAKXGCNxdGGG5ayReYYgqnFxAXEs5y",
+   "poolAccount": {
+    "size": 1544,
+    "runs": [
+     [
+      0,
+      "9+3j9dfD3kb/FGigsylod1EXxRbdl7tTZg5GOVoz7CINXvpyg1dyFfQH9W6oRk2iC82H+UUMO2cED0eTC8UuLTX/AJ1DJCK0Denm4Jmtj0S9RGmYhpe+oon2/jhBgxC/rO46V6JlFHdfjZ99bpXd7129Jpu7mQNzTvvtSlFzKn6yXfbiPBqFFx6IMduEx/4UN1ohlQB6k9hUkMFTwGUNpUqfDQ63wdo+1iARSzHlYE1K047K6buYCb3ROCjSIiQ+N8nbhqdQd4kW3pajEyuhQhxC+upfObejsCji/DW+crkhG5stlklQHjUJBgoA6KvWwXEIUhsQAAAAAAAAAPSja1u3vF1kAAAAAAAAAADQiv//AAAAAF4Jr5ih7hPjGhkuAAAAAACElWiclzJcbfBhPQ=="
+     ],
+     [
+      397,
+      "AmAN/2oAAAAAIGoUawAAAAAfuAxrAAAAAAthSYwLgJY/6RoHAAAAAAAGTrp/0Q=="
+     ],
+     [
+      454,
+      "RKLylCtJCsrDABR8qcLegg8SgOOwfKtOG4FZBHK3w+BhDtwOkvr5ZeaBJCsw1pMgb6MLLd++4jrdn+tshRJmbAf1bqhGTaILzYf5RQw7ZwQPR5MLxS4tNf8AnUMkIrQNZ2Mj8Bo2XkpRY0QC"
+     ]
+    ]
+   },
+   "positionAccount": {
+    "size": 281,
+    "runs": [
+     [
+      0,
+      "Rm+WfuYPGXX+sKjDoBwDGU8D/KUEiElGrlkY/u41/GoJyBA7FxJVDHCmy8URyhK3Fn296CPXUHEmJuZvwH4ldv2+IWvdKJ3a1/Sx//+muf//Ly92syouAgAAAAAAAAAAAD2ATTZycKcoJygRAAAAAAAYTxOAhjXgcmpM+v//////HGwMAAAAAABGggcAAAAAAOn5hYgi/shrsRCQ//////8M9DU="
+     ]
+    ]
+   },
+   "arrays": [
+    {
+     "start": -20400,
+     "data": {
+      "size": 10240,
+      "runs": [
+       [
+        0,
+        "wJtVzTH5gSqmy8URyhK3Fn296CPXUHEmJuZvwH4ldv2+IWvdKJ3a11Cw//8="
+       ],
+       [
+        7100,
+        "9LH//9oYwas5"
+       ],
+       [
+        7120,
+        "Y+f9VklUHw8AAAAAAAAAABCqKsDcxWqmn5UeAAAAAACx6/OIR+GmRzwUFwAAAAAAKp/IzBaL28kouU4="
+       ],
+       [
+        10124,
+        "AQ=="
+       ]
+      ]
+     }
+    },
+    {
+     "start": -18600,
+     "data": {
+      "size": 10240,
+      "runs": [
+       [
+        0,
+        "wJtVzTH5gSqmy8URyhK3Fn296CPXUHEmJuZvwH4ldv2+IWvdKJ3a11i3//8="
+       ],
+       [
+        9956,
+        "prn//9+IoLms"
+       ],
+       [
+        9976,
+        "Gi/QhPtc/w4AAAAAAAAAAOkLrH7JwyzKR1ANAAAAAAA4BCarPBKybL2cHAAAAAAAds9KQpCeXjYGj74="
+       ],
+       [
+        10124,
+        "AQ=="
+       ]
+      ]
+     }
+    }
+   ],
+   "fees": [
+    "4586078281745543953",
+    "6768253183528943355"
+   ],
+   "rewards": [
+    "3997194192176847726"
+   ],
+   "mints": [
+    "5cvqSJY1qkPnkUsfpGJLjgZEMa4Y2nGRocajto1NGuXV"
+   ],
+   "vaults": [
+    "7XsgwQQoc46TAxQqgf2JFMDNTtxejmXwtjQmGyRUeKz3"
+   ]
+  },
+  "above": {
+   "pool": "5R8mdgeK8evGHYrotvajoZwom5duTfRwr8yYGEurgYbF",
+   "nft": "J7cZixPhVufPTqrP7pmZCwTGS4Y9MwbzbfXjwmZ2mBc4",
+   "poolAccount": {
+    "size": 1544,
+    "runs": [
+     [
+      0,
+      "9+3j9dfD3kb/FGigsylod1EXxRbdl7tTZg5GOVoz7CINXvpyg1dyFfQH9W6oRk2iC82H+UUMO2cED0eTC8UuLTX/AJ1DJCK0Denm4Jmtj0S9RGmYhpe+oon2/jhBgxC/rO46V6JlFHdfjZ99bpXd7129Jpu7mQNzTvvtSlFzKn6yXfbiPBqFFx6IMduEx/4UN1ohlQB6k9hUkMFTwGUNpUqfDQ63wdo+1iARSzHlYE1K047K6buYCb3ROCjSIiQ+N8nbhqdQd4kW3pajEyuhQhxC+upfObejsCji/DW+crkhG5stlklQHjUJBjwAeLyFuHAnZdUmAAAAAAAAAIdTP7aWruBeAAAAAAAAAACQAQAAAAAAAG6q0G9WAVC/XEGMAAAAAAApMyG/Yh4er2naEQ=="
+     ],
+     [
+      397,
+      "AmAN/2oAAAAAIGoUawAAAAAfuAxrAAAAAJY9CQ1l3U4kncsCAAAAAAAgdAyI3Q=="
+     ],
+     [
+      454,
+      "RKLylCtJCsrDABR8qcLegg8SgOOwfKtOG4FZBHK3w+B0aPbmrAawlJ326/MHzP8TyBlbZ5P9o9gR/lbP9ukEVQf1bqhGTaILzYf5RQw7ZwQPR5MLxS4tNf8AnUMkIrQN5OHi7sF2/SAasHADAAAAAAJgDf9qAAAAACBqFGsAAAAAH7gMawAAAABqtU7kMnMHMZB7BQAAAAAA//////////8AAAAAAAAAACo/A5A1kGus8lq5UbTPd32BmPU88McqqUgiw3hHaKsu6MH3Iv9WQloZ4oA74mrPxBguR3ocRdgIUCvwD7wCo7MH9W6oRk2iC82H+UUMO2cED0eTC8UuLTX/AJ1DJCK0DQ9nduI5dGTVW64QAwAAAAACYA3/agAAAAAgahRrAAAAAB+4DGsAAAAAIdXJCxjIAQ+FtQwAAAAAABj8////////AAAAAAAAAADA3fnxnrmES1Auwj3rVIRgeZgIiJi1cGEYJSjWJTwyZaoIEZjgSXK3xh/mdig2qYFp+/OHKZ2xLBLxQ/jDmXcwB/VuqEZNogvNh/lFDDtnBA9HkwvFLi01/wCdQyQitA0c2PLHT6EQDwtcAgE="
+     ]
+    ]
+   },
+   "positionAccount": {
+    "size": 281,
+    "runs": [
+     [
+      0,
+      "Rm+WfuYPGXX+/khgCvDz3P6yARQ3uu2AA2Hif4odoZRAw3n/oI0LI0lBnXjfDw8avuY/Lk17DrxWdBWruUFu5NGhLCpbNl7hhoj///88AAAARaypn0U7AQAAAAAAAAAAAGYzUg3OTEqsjhsoAAAAAACvoKCChW1JBGV4EgAAAAAA2BUNAAAAAADUnwsAAAAAABIq/7z1YlxzVy1dAAAAAACSyyEAAAAAANkRnRJLqZvzK1qw//////8fVwcAAAAAAIgLP066YNt9pYhV///////U2xM="
+     ]
+    ]
+   },
+   "arrays": [
+    {
+     "start": -3600,
+     "data": {
+      "size": 10240,
+      "runs": [
+       [
+        0,
+        "wJtVzTH5gSpBnXjfDw8avuY/Lk17DrxWdBWruUFu5NGhLCpbNl7hhvDx//8="
+       ],
+       [
+        9788,
+        "iP///9tV8z/Y"
+       ],
+       [
+        9808,
+        "sRmdYYRT2ggAAAAAAAAAAIC83C0EiDHuzWsBAAAAAADGhmzOe7iHQLV6AAAAAAAA0OlCfPu9TCQTFnkAAAAAALaj3oFWqTiWySSMAAAAAACL2JB0jue3Terl3Q=="
+       ],
+       [
+        10124,
+        "AQ=="
+       ]
+      ]
+     }
+    },
+    {
+     "start": 0,
+     "data": {
+      "size": 10240,
+      "runs": [
+       [
+        0,
+        "wJtVzTH5gSpBnXjfDw8avuY/Lk17DrxWdBWruUFu5NGhLCpbNl7hhg=="
+       ],
+       [
+        212,
+        "PAAAAHGVxjEB"
+       ],
+       [
+        232,
+        "NFIr8srhVggAAAAAAAAAABHrGzMj0o+3CpUpAAAAAACfLC9BP7kYMPUJEwAAAAAAqPZAV1LO7s6NRtYAAAAAAK4WE+dnGnWnYrw8AAAAAAD/YJWILUfFNBiEMw=="
+       ],
+       [
+        10124,
+        "AQ=="
+       ]
+      ]
+     }
+    }
+   ],
+   "fees": [
+    "1213990844187035066",
+    "2028192974055902152"
+   ],
+   "rewards": [
+    "278430934040071159",
+    "5451035797466874044",
+    "1910850753515356826"
+   ],
+   "mints": [
+    "5cvqSJY1qkPnkUsfpGJLjgZEMa4Y2nGRocajto1NGuXV",
+    "3qurUwzAy8gQsdTw2twodWWynkmzhzcRoZZxUjB6ncHB",
+    "DysbWVRXfQnDVL4GE7eD8DnEH1zgZjGQvscWgtLTxbFS"
+   ],
+   "vaults": [
+    "8qR8CGPKniUmTTdaER8hdsJJRkzvme51udkPnpefhkUk",
+    "Gfb8Xo81rTkBroLHbdbTXoCLFgWZyJXQvjfXERKVdeLJ",
+    "CSjSnp9RqfJwnLxxbbtmgJngoPUikgxntGdPqpCBTLPy"
+   ]
+  },
+  "sameArray": {
+   "pool": "H5vJB7yzmi1E24S7rYsXBtasctBs37MBaAu2zWmA4Z6P",
+   "nft": "E9F568XqL2wc6GjKnNJ48dPgNzZJxUEnNxUiLnEsAhff",
+   "poolAccount": {
+    "size": 1544,
+    "runs": [
+     [
+      0,
+      "9+3j9dfD3kb/FGigsylod1EXxRbdl7tTZg5GOVoz7CINXvpyg1dyFfQH9W6oRk2iC82H+UUMO2cED0eTC8UuLTX/AJ1DJCK0Denm4Jmtj0S9RGmYhpe+oon2/jhBgxC/rO46V6JlFHdfjZ99bpXd7129Jpu7mQNzTvvtSlFzKn6yXfbiPBqFFx6IMduEx/4UN1ohlQB6k9hUkMFTwGUNpUqfDQ63wdo+1iARSzHlYE1K047K6buYCb3ROCjSIiQ+N8nbhqdQd4kW3pajEyuhQhxC+upfObejsCji/DW+crkhG5stlklQHjUJBgEAlQNLHfeJPhQYAAAAAAAAAMwfKBEvVG4HAAAAAAAAAAAHAAAAAAAAAMCjftTQp0wCKsRQAAAAAABEnDDzhLo90xIbAg=="
+     ]
+    ]
+   },
+   "positionAccount": {
+    "size": 281,
+    "runs": [
+     [
+      0,
+      "Rm+WfuYPGXX+w0R8bwwbv4IvhOEZxevH9zIXipEZFvhW1+dfjK5vI8ru/ZN/d/+WgXeXdwN+z1adeMK2Z4b5VSNfK/K75A4iAAMAAAAVAAAAtdTQRdckAAAAAAAAAAAAAGVmrzW9W+TorEPa//////+TWj1XN3D9x2mNxv//////bW0FAAAAAADLVgs="
+     ]
+    ]
+   },
+   "arrays": [
+    {
+     "start": 0,
+     "data": {
+      "size": 10240,
+      "runs": [
+       [
+        0,
+        "wJtVzTH5gSru/ZN/d/+WgXeXdwN+z1adeMK2Z4b5VSNfK/K75A4i"
+       ],
+       [
+        548,
+        "AwAAAMq6RroV"
+       ],
+       [
+        568,
+        "67m7pvjHVAUAAAAAAAAAALQ+aZusxJFdsi06AAAAAAA5JKBPFJQ6JZGyOA=="
+       ],
+       [
+        3572,
+        "FQAAAGe65X61"
+       ],
+       [
+        3592,
+        "eVbstbyJaw0AAAAAAAAAAAW92bRRnxIn/RU8AAAAAACrdTDHdyFpqhmzAg=="
+       ],
+       [
+        10124,
+        "AQ=="
+       ]
+      ]
+     }
+    }
+   ],
+   "fees": [
+    "630515116891652004",
+    "414720179081310073"
+   ],
+   "rewards": [],
+   "mints": [],
+   "vaults": []
+  }
+ }
+}

@@ -17,6 +17,7 @@ import { INITIAL_TRIGGER_STATE, marketTokenKey } from './trigger.ts';
 const NOW = new Date('2026-10-08T10:00:00.000Z'), later = (ms: number) => new Date(NOW.getTime() + ms), ago = (ms: number) => new Date(NOW.getTime() - ms).toISOString(), SCANNED = ago(20_000);
 const USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', WETH = '0x4200000000000000000000000000000000000006', SOLANA = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
 type Wallet = { readonly namespace: string; readonly address: string };
+const MINT_WITHOUT_PRICE = 'NoPriceTestMint1111111111111111111111111111';
 const SOL: Wallet = { namespace: 'solana', address: '7EYnhQoR9YM3N7UoaKRoA44Uy8JeaZV3qyouov87awMs' };
 type Row = Partial<Omit<SnapshotRow, 'asset'>> & { readonly symbol?: string; readonly address?: string };
 const row = ({ symbol = 'USDC', address = USDC, network = 'base', ...patch }: Row): SnapshotRow => ({ wallet: 0, network, kind: 'SUPPLIED', protocol: 'Aave V3',
@@ -334,8 +335,42 @@ describe('what an Aave account can claim', () => {
   it('is unknown when one of them has no price or the contract did not answer, never the part that is known', async () => {
     expect(await claim(due({ address: WETH, units: '1000000000000000', decimals: 18, underlying: null }, { address: OP, units: '1', decimals: 18, underlying: null }))).toBe('PRICE_NOT_STATED');
     expect(await claim(async () => ({ ok: false, code: 'AAVE_REWARDS_UNAVAILABLE' }))).toBe('AAVE_REWARDS_UNAVAILABLE'); expect(await claim(async () => { throw new Error('down'); })).toBe('AAVE_REWARDS_UNAVAILABLE');
-    // Another protocol's rewards are not read, and that is said of it.
-    expect(told(await see(snapshotOf([solana(KAMINO, 'Kamino Lend', { valueUsd: '10.00' })], solanaScans, {}, SOL), guardian('LENDING', WALLET, is('CLAIMABLE_USD', 'GT', '10')), {}, SOL))).toEqual({ [KAMINO]: ['REWARDS_NOT_READ'] });
+    // A loan whose rewards nobody said were read has no figure, however empty the snapshot is of them.
+    expect(told(await see(snapshotOf([solana(KAMINO, 'Kamino Lend', { valueUsd: '10.00' })], solanaScans, {}, SOL), guardian('LENDING', WALLET, is('CLAIMABLE_USD', 'GT', '10')), {}, SOL))).toEqual({ [KAMINO]: ['REWARDS_UNAVAILABLE'] });
+  });
+});
+
+describe('what a position on Solana can claim', () => {
+  const KMNO = 'KmnoTestMint11111111111111111111111111111111', CLMM = `${SOLANA}:Raydium CLMM:Nft1`, held = solana(KAMINO, 'Kamino Lend', { valueUsd: '10.00' });
+  const tokens = { id: 'fixture', maxAgeMs: 600_000, observe: async (asked: readonly { readonly mint: string }[]) => new Map(asked.map(token => [token.mint, token.mint === KMNO ? { ok: true, observation: { priceUsd: '0.05', observedAt: SCANNED, source: 'COINGECKO', evidence: 'PUBLIC_READ_ONLY' } } : { ok: false, code: 'PRICE_NOT_STATED' }])) } as never;
+  const reward = (units: string, patch: Row = {}) => solana(KAMINO, 'Kamino Lend', { kind: 'REWARD', symbol: 'KMNO', address: KMNO, units, valueUsd: null, unpriced: 'NO_PRICE', ...patch });
+  const was = (code: string | null, positionId = KAMINO, protocol = 'Kamino Lend') => ({ rewards: [{ wallet: 0, network: 'solana', protocol, positionId, code }] });
+  const claim = async (rows: readonly SnapshotRow[], patch: Partial<PortfolioSnapshot>, type: GuardianType = 'LENDING', value = '10') => Object.values<readonly string[]>(told(await see(snapshotOf(rows, [...solanaScans, scan('Raydium CLMM', 'solana')], patch, SOL), guardian(type, WALLET, is('CLAIMABLE_USD', 'GT', value)), { tokens }, SOL)))[0]?.[0];
+  it('is what the protocol owes it now at the price of its token, and nothing only when it was read as nothing', async () => {
+    // 400 KMNO at five cents.
+    expect(await claim([held, reward('400000000')], was(null))).toBe('20'); expect(await claim([held, reward('0')], was(null))).toBe('0'); expect(await claim([held], was(null))).toBe('0');
+    expect(await claim([held, reward('400000000')], was('KAMINO_FARMS_UNAVAILABLE'))).toBe('REWARDS_UNAVAILABLE'); expect(await claim([held], {})).toBe('REWARDS_UNAVAILABLE');
+    expect(await claim([held, reward('1', { address: MINT_WITHOUT_PRICE })], was(null))).toBe('PRICE_NOT_STATED');
+  });
+  it('leaves out what the protocol does not let be claimed yet, and of a part that is only recorded says no more than that it is at least that', async () => {
+    expect(await claim([held, reward('400000000', { waiting: true }), reward('100000000')], was(null))).toBe('5');
+    expect([await claim([held, reward('400000000', { recorded: true })], was(null)), await claim([held, reward('400000000', { recorded: true })], was(null), 'LENDING', '30')]).toEqual(['20', 'REWARDS_RECORDED_ONLY']);
+  });
+  it('is no part of what the loan is worth, and another position\'s is not this one\'s', async () => {
+    const other = `${KAMINO}x`, seen = await see(snapshotOf([held, reward('400000000', { positionId: other })], solanaScans, was(null), SOL), guardian('LENDING', WALLET, is('CLAIMABLE_USD', 'GT', '10'), is('COLLATERAL_USD', 'GT', '1')), { tokens }, SOL);
+    expect(told(seen)).toEqual({ [KAMINO]: ['0', '10'] });
+  });
+  it('Jupiter Lend pays into the deposit itself, and that is what is said of it', async () => {
+    expect(await claim([solana(EARN, 'Jupiter Lend', { collateral: false })], {})).toBe('REWARDS_IN_DEPOSIT');
+    // A vault states none, which is another thing.
+    expect(await claim([solana(VAULT, 'Jupiter Lend', { symbol: 'SOL' })], {})).toBe('REWARDS_NOT_READ');
+  });
+  it('of a pool position is Raydium\'s own reward, apart from its fees, also when its liquidity is locked for good; the pools FloFi opens positions in state none', async () => {
+    const sides = pool(7).filter(item => item.kind === 'LIQUIDITY').map(item => ({ ...item, network: 'solana', protocol: 'Raydium CLMM', positionId: CLMM, locked: true as const })), owed = reward('400000000', { protocol: 'Raydium CLMM', positionId: CLMM });
+    expect(await claim([...sides, owed], was(null, CLMM, 'Raydium CLMM'), 'LIQUIDITY')).toBe('20');
+    // Whoever opens a pool chooses what it pays: a token FloFi does not list is worth nothing anybody can state.
+    expect(await claim([...sides, { ...owed, catalog: false }], was(null, CLMM, 'Raydium CLMM'), 'LIQUIDITY')).toBe('NO_PRICE');
+    expect(told(await see(snapshotOf(pool(7), evmScans), guardian('LIQUIDITY', WALLET, is('CLAIMABLE_USD', 'GT', '10'))))).toEqual({ [NFT(7)]: ['REWARDS_NOT_READ'] });
   });
 });
 
@@ -357,6 +392,20 @@ describe('what a pool pays, and what its price move cost a position', () => {
     // A deployment without the source offers no such figure, and never works one out from something else.
     expect(await seeWith(position('1', '1', '3000'), rate, {})).toBe('POOL_VOLUME_UNAVAILABLE'); const bare = observerOf({ portfolio: reads(snapshotOf([], evmScans)) }).guardians.metrics(); expect([bare.has('POOL_APY'), bare.has('IMPERMANENT_LOSS')]).toEqual([false, false]);
     expect([poolRate({ tier: 500, lpBps: 10_000 }, 0, '10'), poolRate({ tier: 500, lpBps: 10_000 }, 1, '0')]).toEqual(['0', null]);
+  });
+  it('the fees collected in FloFi and the ones to collect are one figure at today\'s prices, only where the records account for its liquidity', async () => {
+    const tokens = { id: 'fixture', maxAgeMs: 600_000, observe: async (asked: readonly { readonly mint: string }[]) => new Map(asked.map(token => [`base:${token.mint}`, { ok: true, observation: { priceUsd: token.mint === USDC ? '1' : '3000', observedAt: SCANNED, source: 'COINGECKO', evidence: 'PUBLIC_READ_ONLY' } }])) } as never;
+    const earned = async (record: object, rows = position('1', '1', '3000'), value = '1') => { const own: ConditionObserverDeps = { price: OFF_SOURCE, tokens, portfolio: reads(snapshotOf(rows, evmScans)) };
+      return told(await createGuardianObserver({ ...own, sources: createReadSources(own), openings: async () => ({ ok: true, byPosition: new Map([[NFT(7), { ...opened, ...record }]]) }) }).observe({ owner: OWNER_A, guardian: guardian('LIQUIDITY', WALLET, is('FEES_EARNED_USD', 'GT', value)), now: NOW }))[NFT(7)]?.[0]; };
+    const fees = position('1', '1', '3000').map(item => item.kind !== 'COLLECTABLE_FEE' ? item : { ...item, units: item.asset.address === WETH ? '1000000000000000' : '2000000', asset: { ...item.asset, decimals: item.asset.address === WETH ? 18 : 6 } });
+    // Collected 0.002 WETH and 4 USDC, waiting 0.001 WETH and 2 USDC.
+    expect(await earned({ collected: ['2000000000000000', '4000000'] }, fees)).toBe('15');
+    expect(await earned({}, fees)).toBe('FEES_RECORD_INCOMPLETE'); expect(await earned({ collected: ['0', '0'], liquidity: '78' }, fees)).toBe('OPENING_CHANGED');
+    // Below the threshold it is a figure too. Without a word on what waits, or only on what was recorded, it is the least there is.
+    const collected = { collected: ['2000000000000000', '4000000'] }, silent = fees.filter(item => item.kind === 'LIQUIDITY'), recorded = fees.map(item => item.kind === 'COLLECTABLE_FEE' ? { ...item, recorded: true as const } : item); expect(await earned(collected, fees, '20')).toBe('15');
+    expect([await earned(collected, silent), await earned(collected, silent, '20'), await earned(collected, recorded), await earned(collected, recorded, '20')]).toEqual(['10', 'POSITION_FEES_RECORDED_ONLY', '15', 'POSITION_FEES_RECORDED_ONLY']);
+    // A run settled after the position was read may have collected what still counts as waiting there.
+    const before = new Date(Date.parse(SCANNED) - 1_000).toISOString(); expect([await earned({ ...collected, changedAt: before }, fees), await earned({ ...collected, changedAt: SCANNED }, fees), await earned({ ...collected, changedAt: null }, fees)]).toEqual(['15', 'PORTFOLIO_STALE', 'PORTFOLIO_STALE']);
   });
   it('the loss is against having kept what opened it, at the pool\'s price alone, and is nothing when the price is where it was', async () => {
     const openings = async () => ({ ok: true as const, byPosition: new Map([[NFT(7), opened]]) }), loss = is('IMPERMANENT_LOSS', 'GT', '1');

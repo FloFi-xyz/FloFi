@@ -89,7 +89,7 @@ describe('an edit that asks for another kind', () => {
 });
 describe('the words FloFi writes', () => {
   it('each figure is named so that it is found again, and no other of its kind is', () => {
-    const missing = AUTHORED_METRICS.filter(metric => !METRIC_PHRASES[metric]); expect(missing).toEqual<GuardianMetric[]>(['CLAIMABLE_USD', 'IN_RANGE', 'POOL_APY', 'MARKET_APY', 'BETTER_APY']);
+    const missing = AUTHORED_METRICS.filter(metric => !METRIC_PHRASES[metric]); expect(missing).toEqual<GuardianMetric[]>(['CLAIMABLE_USD', 'IN_RANGE', 'POOL_APY', 'FEES_EARNED_USD', 'MARKET_APY', 'BETTER_APY']);
     for (const type of GUARDIAN_TYPES) for (const metric of guardianMetrics(type)) for (const [i, language] of (['EN', 'PT'] as const).entries()) { const phrase = METRIC_PHRASES[metric]?.[i]; if (!phrase) continue;
       const text = language === 'EN' ? `change it to 5 ${phrase}` : `muda para 5 ${phrase}`, said = guardianDraft(text, { op: 'EDIT', types: [type] }, language), named = said?.change?.metrics.filter(item => guardianMetrics(type).includes(item)) ?? [];
       expect(named, `${type} ${text}`).toContain(metric); expect(named.filter(item => item !== metric && !(item.startsWith('AVAILABLE') && metric.startsWith('AVAILABLE')) && !(item === 'BETTER_APY' || item === 'MARKET_APY')), `${type} ${text}`).toEqual([]); }

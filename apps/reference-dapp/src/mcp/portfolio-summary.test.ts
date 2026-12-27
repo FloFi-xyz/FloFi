@@ -4,7 +4,7 @@
  * missing in EN and PT, keeps every field it had, reads only links that are still there, and cannot be broken by what a stranger called a token.
  */
 import { describe, expect, it, vi } from 'vitest';
-import type { PositionScan } from '../domain/defi-positions';
+import type { DefiPosition, PositionScan } from '../domain/defi-positions';
 import type { PortfolioSnapshotResult, SnapshotWallet } from '../domain/portfolio-snapshot';
 import type { WalletPortfolio } from '../domain/wallet-portfolio';
 import { assertSafeOutput } from '../platform/output-guard';
@@ -13,7 +13,7 @@ import { FIXTURE_EVM, FIXTURE_OTHER_EVM, FIXTURE_SOLANA, fixtureInput, fixtureRo
 import { BASE_USDC, CHAIN_NOW, catalogAssetOf, EVM_WALLET, feeds, tokenAt, worldSeams } from '../test-utils/portfolio-chain-fixtures';
 import { readPortfolioSnapshot, type PortfolioSnapshotSeams } from '../server/portfolio-service';
 import { webPortfolioSnapshot } from '../server/portfolio-web';
-import type { PortfolioReadPort } from './account';
+import { positionsView, type PortfolioReadPort } from './account';
 import { portfolioDisplay } from './financial-display';
 
 vi.mock('next/headers', () => ({ headers: async () => new Headers(), cookies: async () => ({ get: () => undefined }) }));
@@ -84,6 +84,9 @@ describe('get_portfolio', () => {
     const fees = await ask(fixtureSnapshot({ rows: [...base.rows, fee] })); expect(fees.summary).toMatchObject({ collectable: { valueUsd: '3.20', complete: false, count: 2 }, totals: { complete: true } });
     expect(fees.display.EN).toEqual(expect.arrayContaining(['Fees and rewards to collect, not in the total: $3.20 (partial)', 'Fees and rewards without a value: 90 SOL · Solana · Orca Whirlpools (Price could not be read now)']));
     expect(fees.display.PT).toEqual(expect.arrayContaining(['Taxas e recompensas a coletar, fora do total: US$ 3,20 (parcial)', 'Taxas e recompensas sem valor: 90 SOL · Solana · Orca Whirlpools (O preço não pôde ser lido agora)']));
+    // A protocol that did not answer, or a linked wallet left out, may hold more; a reward that cannot be claimed yet is said to be one.
+    const down = await ask(fixtureSnapshot({ rows: base.rows, protocols: base.protocols.map((protocol, i) => i ? protocol : { ...protocol, status: 'UNAVAILABLE' as const }) })); expect(down.summary).toMatchObject({ collectable: { complete: false } }); expect(down.display.EN).toContain('Fees and rewards to collect, not in the total: $3.20 (partial)');
+    const later = await ask(fixtureSnapshot({ rows: [...base.rows, fixtureRow({ wallet: 1, network: 'solana', symbol: 'KMNO', units: '1', usd: '1', kind: 'REWARD', protocol: 'Kamino Lend', positionId: 'k', discovery: 'POSITION', waiting: true })] })); expect(later.display.EN.join('\n')).toMatch(/to collect, not in the total: [^\n]+\. The protocol does not let some of these rewards be claimed yet\./);
     const alone = await ask(fixtureSnapshot({ rows: [...base.rows.filter(row => row.kind !== 'COLLECTABLE_FEE'), fee] })); expect(alone.display.EN).toContain('Fees and rewards to collect, not in the total: not known');
     const limited = await ask(fixtureSnapshot({ rows: base.rows.filter(row => row.protocol !== 'Aave V3'), risk: [], protocols: base.protocols.map(protocol => protocol.protocol === 'Kamino Lend' ? { ...protocol, status: 'PARTIAL', gap: 'LIMITED' } : protocol) }));
     expect(limited.display.EN[1]).toBe('In wallets: $2,162.00 · In DeFi positions: $0.00 (partial) · Debt: $0.00 (partial)'); expect(limited.summary).toMatchObject({ totals: { debtUsd: '0.00', partsComplete: { walletUsd: true, defiUsd: false, debtUsd: false } }, wallets: [{ debtComplete: true }, { debtUsd: null, debtComplete: false }, { debtComplete: true }] });
@@ -130,4 +133,11 @@ it('prices an MCP analysis on the deployment’s shared market budget, as every 
   vi.doMock('../server/portfolio-intelligence.ts', () => ({ createPortfolioIntelligence: () => ({ analyze }) })); vi.doMock('../server/portfolio-admission.ts', () => ({ deploymentMarketAdmission: (of: unknown) => { expect(of).toBe(env); return admission; } }));
   try { const { deploymentMarketPort } = await import('./market'); await deploymentMarketPort(env).portfolio(async () => balances(FIXTURE_EVM), { owner: FIXTURE_EVM, days: 1 }); expect(analyze).toHaveBeenCalledExactlyOnceWith({ owner: FIXTURE_EVM, days: 1 }, { admit: admission }); }
   finally { vi.doUnmock('../server/portfolio-intelligence.ts'); vi.doUnmock('../server/portfolio-admission.ts'); vi.resetModules(); }
+});
+it('says what a position is owed and that one is locked for good, and never that unread rewards are none', () => {
+  const SOL_MINT = 'So11111111111111111111111111111111111111112', USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  const pool = (rewards: DefiPosition['rewards'], more: object = {}): DefiPosition => ({ id: 'p', type: 'LIQUIDITY', assets: [{ address: SOL_MINT, symbol: 'SOL', decimals: 9, units: '1', valuation: null }], ...rewards ? { rewards } : {}, ...more });
+  const [out] = positionsView([{ protocol: 'Raydium CLMM', network: 'Solana', chain: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', status: 'COMPLETE', observedAt: '2026-11-29T12:00:00.000Z', provenance: 'PUBLIC_MAINNET', positions: [pool({ state: 'READ', observedAt: '2026-11-29T12:00:00.000Z', items: [{ address: USDC_MINT, symbol: 'USDC', decimals: 6, units: '7', recorded: true, waiting: true }] }, { locked: true }), pool({ state: 'UNREAD', code: 'RAYDIUM_REWARDS_UNAVAILABLE' }), pool(undefined)] }]);
+  expect(out!.positions[0]).toMatchObject({ locked: true, rewards: { state: 'READ', count: 1, items: [{ symbol: 'USDC', tokenAddress: USDC_MINT, units: '7', atLeast: true, claimable: false }] } });
+  expect(out!.positions[1]!.rewards).toEqual({ state: 'UNREAD' }); expect(out!.positions[1]).not.toHaveProperty('locked'); expect(out!.positions[2]).not.toHaveProperty('rewards');
 });

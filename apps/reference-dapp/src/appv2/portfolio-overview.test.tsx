@@ -88,6 +88,15 @@ describe('the page on the snapshot', () => {
     expect(shown).toMatch(/In wallets \$2,162\.00/);
     expect(shown).toMatch(/Fees and rewards to collect Not in the total 3\.2 USDC Orca Whirlpools · Solana · 7xKX…gAsU \$3\.20/); expect(shown).toMatch(/Loan risk Aave V3 · Base · 0x1111…1111 Health factor 2\.4666\. Liquidation starts below 1\./);
   });
+  it('tells a reward from a fee, marks one that is only a part or not claimable yet, and says which rewards were not read instead of leaving them out', async () => {
+    const whole = fixtureSnapshot(), fee = whole.rows.find(row => row.kind === 'COLLECTABLE_FEE')!, owed = { ...fee, kind: 'REWARD' as const, protocol: 'Kamino Lend', positionId: 'k1', valueUsd: '1.25', units: '1250000', recorded: true as const, waiting: true as const };
+    const unread = [{ wallet: owed.wallet, network: 'solana', protocol: 'Kamino Lend', positionId: 'k2', code: 'KAMINO_FARMS_UNAVAILABLE' }];
+    answer = ok({ ...whole, rows: [...whole.rows, owed], rewards: unread } as typeof whole); const html = await open().settle(), shown = text(html);
+    expect(shown).toMatch(/Fees and rewards to collect Partial Not in the total/); expect(shown).toMatch(/≥ 1\.25 USDC Reward · Kamino Lend · Solana · 7xKX…gAsU · not claimable yet \$1\.25/); expect(shown).toMatch(/\$4\.45 in all \(partial\)/);
+    expect(html).toContain('title="The rewards of these positions could not be read: Kamino Lend · Solana');
+    // Nothing to collect that is known, and something nobody read: the panel stays, or it would look like nothing is owed.
+    answer = ok({ ...whole, rows: whole.rows.filter(row => row.kind !== 'COLLECTABLE_FEE'), rewards: unread } as typeof whole); expect(text(await open().settle())).toMatch(/Fees and rewards to collect Partial Not in the total .*— Reward · /);
+  });
   it('never says that nothing was found beside a net worth that counts a token outside the list', async () => {
     const whole = fixtureSnapshot(), outside = whole.rows.filter(row => row.asset.symbol === 'NOPE'); answer = ok({ ...whole, rows: outside } as typeof whole); let shown = text(await open().settle());
     expect(shown).toMatch(/NOPE Base 0x1111…1111 12 \$12\.00/); expect(shown).not.toMatch(/No token of|No balances found/);
