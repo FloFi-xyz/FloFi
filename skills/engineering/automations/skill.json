@@ -45,6 +45,8 @@
       "apps/reference-dapp/src/domain/schedule-fields*",
       "apps/reference-dapp/src/domain/price-series*",
       "apps/reference-dapp/src/domain/backtest*",
+      "apps/reference-dapp/src/domain/buy-rule*",
+      "apps/reference-dapp/src/domain/value-curve*",
       "apps/reference-dapp/src/server/copilot-backtest*",
       "apps/reference-dapp/src/domain/portfolio-allocation*",
       "apps/reference-dapp/src/domain/portfolio-backtest*",

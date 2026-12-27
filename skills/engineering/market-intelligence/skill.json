@@ -37,6 +37,9 @@
       "apps/reference-dapp/src/appv2/market-*",
       "packages/reference-compiler/test/jupiter-unlisted-mints.test.ts",
       "apps/reference-dapp/src/server/price-history*",
+      "apps/reference-dapp/src/domain/risk-evidence*",
+      "apps/reference-dapp/src/server/copilot-risk*",
+      "apps/reference-dapp/src/server/token-risk*",
       "apps/reference-dapp/src/server/pool-volume*"
     ],
     "keywords": [
