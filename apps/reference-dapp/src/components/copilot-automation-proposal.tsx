@@ -212,8 +212,8 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
     {(route?.fundsClass === 'REAL_FUNDS' || deposit || (action?.kind === 'ROUTE' && action.asset === 'TOKEN')) && <p role="alert">{t('REAL FUNDS')}</p>}
     {canDelegate && !created && !activated && <div className="delegation-mode" role="radiogroup" aria-label={t('Execution')}>
       <label><input type="radio" name={modeGroup} disabled={locked} checked={!automaticChosen} onChange={() => setMode('CONFIRM')}/> {t('Ask every time')}</label>
-      <label><input type="radio" name={modeGroup} checked={automaticChosen} disabled={locked || automaticWhy !== null} onChange={() => setMode('DELEGATED')}/> {t('Automatic within limits')}</label>
-      {automaticWhy && <p className="muted">{automaticText(automaticWhy, words)}</p>}
+      <label><input type="radio" name={modeGroup} aria-describedby={automaticWhy ? `${modeGroup}-why` : undefined} checked={automaticChosen} disabled={locked || automaticWhy !== null} onChange={() => setMode('DELEGATED')}/> {t('Automatic within limits')}</label>
+      {automaticWhy && <p className="muted" id={`${modeGroup}-why`} aria-live="polite">{automaticText(automaticWhy, words)}</p>}
     </div>}
     {/* Owner decision of 2026-12-23: figures and short labels only. Only the mode that spends without asking again says what it does. */}
     {!created && automaticChosen && <p>{t('It runs without asking again, from its own wallet, inside limits you sign once.')} {t('Set every limit and the expiry yourself: the assistant never chooses them.')}</p>}
@@ -230,7 +230,7 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
       <button type="button" className="chat-action" data-variant="secondary" disabled={busy} onClick={toAlert}>{t('Create a price alert instead')}</button></div>)}
     {!created && watchable && <p>{t('You can still create it on the Automations page as an alert only.')}</p>}
     {!created && automaticChosen && owner ? <>
-      <AutomaticSetup key={`${ownerKey}:${JSON.stringify(input)}`} proposalId={proposalId} onLock={setLocked} verify={proof?.proveEvm} owner={owner} automation={input} disabled={!capabilities || Boolean(issue) || busy} onAuthorized={ruleId => {
+      <AutomaticSetup key={`${ownerKey}:${JSON.stringify(input)}`} proposalId={proposalId} onLock={setLocked} verify={owner.namespace === 'solana' ? proof?.proveSolana : proof?.proveEvm} owner={owner} automation={input} disabled={!capabilities || Boolean(issue) || busy} onAuthorized={ruleId => {
         if (!ownerKey) return;
         setReceipt({ owner: ownerKey, subject, proposalId, ruleId });
         setActivated(true); forgetPage('automations'); onCreated?.(ruleId);

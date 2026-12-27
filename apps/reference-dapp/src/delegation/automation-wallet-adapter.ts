@@ -12,7 +12,7 @@ import type { ChainTransport } from './chains.ts';
 import type { GrantRecord } from './pg-store.ts';
 import type { AutomationWalletAdmin } from './privy-wallet-admin.ts';
 import { domainDigest } from './canonical.ts';
-import { AUTOMATION_WALLET, grantDigest, grantSigned, grantTypedData, policyHash, policyOf, walletVerdict, type AutomationWalletScope, type GrantStatement, type WalletVerdict } from './automation-wallet.ts';
+import { AUTOMATION_WALLET, grantDigest, grantMessage, grantSigned, grantTypedData, isSolana, policyHash, policyOf, walletVerdict, type AutomationWalletScope, type GrantStatement, type WalletVerdict } from './automation-wallet.ts';
 
 const fail = (code: string): never => { throw new Error(code); };
 /** What an enrollment stored, all of it needed to check it again. */
@@ -35,18 +35,23 @@ export function walletGrantAnchored(grant: GrantRecord, anchor: string): boolean
   } catch { return false; }
 }
 
+/** The same on Solana: an address the System Program owns, with no data. One nobody funded yet does not exist, and is plain. */
+async function plainSolana(wallet: string, t: ChainTransport): Promise<boolean> {
+  const { value } = await t.rpc('getAccountInfo', [wallet, { encoding: 'base64', commitment: 'confirmed' }]) as { value: { owner?: unknown; data?: unknown } | null };
+  return value === null || value.owner === '11111111111111111111111111111111' && Array.isArray(value.data) && value.data[0] === '';
+}
 export function automationWalletAdapter(admin: AutomationWalletAdmin, signerId: string): AuthorityAdapter {
   /** Privy's record against the grant. A read that failed throws; it is never a verdict. */
   async function verdict(grant: GrantRecord): Promise<WalletVerdict> {
     const { enrollment: e, scope } = enrollmentOf(grant);
-    const wallet = await admin.wallet(grant.walletAddress);
+    const wallet = await admin.wallet(grant.walletAddress, grant.chain);
     if (!wallet || wallet.walletId !== e.walletId) return { state: 'UNCERTAIN', reason: 'AUTOMATION_WALLET_NOT_FOUND' };
     const [owner, policy] = await Promise.all([wallet.ownerId ? admin.owner(wallet.ownerId) : null, admin.policy(e.policyId)]);
     if (owner && (!owner.user || domainDigest('flofi.automation-owner.v1', owner.user) !== grant.enrollment.personDigest)) return { state: 'UNCERTAIN', reason: 'AUTOMATION_WALLET_OWNER_UNEXPECTED' };
-    return walletVerdict({ wallet: grant.walletAddress, signerId: e.signerId, policyId: e.policyId, policy: policyOf(scope, grant.grantId) }, wallet, owner, policy);
+    return walletVerdict({ chain: grant.chain, wallet: grant.walletAddress, signerId: e.signerId, policyId: e.policyId, policy: policyOf(scope, grant.grantId) }, wallet, owner, policy);
   }
   /** An address with code answers calls in its own way, so the plain transactions reviewed here would no longer be the whole story. */
-  const plain = async (grant: Pick<GrantRecord, 'walletAddress'>, t: ChainTransport) => ['0x', '0x0'].includes(String(await t.rpc('eth_getCode', [grant.walletAddress, 'latest'])).toLowerCase());
+  const plain = async (grant: Pick<GrantRecord, 'walletAddress' | 'chain'>, t: ChainTransport) => isSolana(grant.chain) ? await plainSolana(grant.walletAddress, t) : ['0x', '0x0'].includes(String(await t.rpc('eth_getCode', [grant.walletAddress, 'latest'])).toLowerCase());
   return {
     mechanism: AUTOMATION_WALLET,
     async prepareEnrollment(input) {
@@ -55,14 +60,14 @@ export function automationWalletAdapter(admin: AutomationWalletAdmin, signerId: 
       // The wallet has to be one Privy generated for the person signed in here, after their first: never somebody else's, their FloFi Wallet, or one whose key they imported.
       const person = await admin.person(input.accessToken);
       if (!person.automationWallets.includes(input.walletAddress)) return fail('AUTOMATION_WALLET_NOT_FOUND');
-      const wallet = await admin.wallet(input.walletAddress) ?? fail('AUTOMATION_WALLET_NOT_FOUND');
+      const wallet = await admin.wallet(input.walletAddress, input.chain) ?? fail('AUTOMATION_WALLET_NOT_FOUND');
       const owner = wallet.ownerId ? await admin.owner(wallet.ownerId) : null;
       if (!owner || owner.users !== 1 || owner.user !== person.userId || owner.keys !== 0 || owner.quorums !== 0) return fail('AUTOMATION_WALLET_OWNER_UNEXPECTED');
       // A wallet some key can already sign with is somebody's running automation, or something FloFi did not set up.
       if (wallet.signers.length) return fail('AUTOMATION_WALLET_IN_USE');
       const policy = policyOf(scope, input.grantId), policyId = await admin.createPolicy(policy, owner.ownerId, input.grantId);
       const statement: GrantStatement = { grantId: input.grantId, owner: input.owner, wallet: input.walletAddress, policyId, signerId, anchor: input.anchor, scope };
-      return { kind: 'AUTOMATION_WALLET_GRANT', privyUser: person.userId, personDigest: domainDigest('flofi.automation-owner.v1', person.userId), walletId: wallet.walletId, policyId, signerId, anchor: input.anchor, owner: input.owner, policyHash: policyHash(policy), typedData: grantTypedData(statement), digest: grantDigest(statement) };
+      return { kind: 'AUTOMATION_WALLET_GRANT', privyUser: person.userId, personDigest: domainDigest('flofi.automation-owner.v1', person.userId), walletId: wallet.walletId, policyId, signerId, anchor: input.anchor, owner: input.owner, policyHash: policyHash(policy), ...isSolana(scope.chain) ? { message: grantMessage(statement) } : { typedData: grantTypedData(statement) }, digest: grantDigest(statement) };
     },
     async verifyEnrollment(grant, response, t) {
       const signature = (response as { signature?: unknown } | null)?.signature, statement = statementOf(grant);
@@ -85,7 +90,7 @@ export function automationWalletAdapter(admin: AutomationWalletAdmin, signerId: 
     async prepareRevocation(grant) { return { kind: 'REMOVE_AUTOMATION_SIGNER', wallet: grant.walletAddress, signerId: enrollmentOf(grant).enrollment.signerId }; },
     async verifyRevocation(grant): Promise<AuthorityState> {
       try {
-        const { enrollment: e } = enrollmentOf(grant), wallet = await admin.wallet(grant.walletAddress);
+        const { enrollment: e } = enrollmentOf(grant), wallet = await admin.wallet(grant.walletAddress, grant.chain);
         if (!wallet || wallet.walletId !== e.walletId) return { state: 'UNCERTAIN', verification: { reason: 'AUTOMATION_WALLET_NOT_FOUND' } };
         return wallet.signers.some(s => s.signerId === e.signerId) ? { state: 'UNCERTAIN', verification: { reason: 'AUTOMATION_SIGNER_STILL_SET' } } : { state: 'REVOKED', verification: { reason: 'AUTOMATION_SIGNER_REMOVED' } };
       } catch { return { state: 'UNCERTAIN', verification: { reason: 'CHAIN_READ_FAILED' } }; }

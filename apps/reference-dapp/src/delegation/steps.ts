@@ -19,6 +19,15 @@ export type AssetAmount = AssetRef & { readonly amount: bigint };
 export const assetKey = (a: Pick<AssetRef, 'chain' | 'address'>): string => a.chain.startsWith('eip155:') && a.address.toLowerCase() === '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'
   ? `${a.chain}/native:ETH` : `${a.chain}/${a.chain.startsWith('solana:') ? 'token' : 'erc20'}:${a.address}`;
 
+/**
+ * ETH in the budget ledger (`delegated_budget_entries`, 0011), whose keys always name a contract or a mint: the same 0xeeee… marker the typed bindings use, which is no token. Written and read only
+ * through these two, so everywhere else ETH keeps its own key and is never taken for a token.
+ */
+export const ledgerKey = (key: string): string => key.replace(/\/native:ETH$/, '/erc20:0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee');
+export const fromLedgerKey = (key: string): string => key.replace(/\/erc20:0xe{40}$/, '/native:ETH');
+/** The address an asset key names, with the 0xeeee… marker for ETH. */
+export const addressOfKey = (key: string): string => key.endsWith('/native:ETH') ? '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee' : key.split(/\/(?:erc20|token):/)[1] ?? '';
+
 export type StepRequirement = {
   readonly index: number; readonly strategy: StrategySpec; readonly network: NetworkId; readonly chain: string; readonly namespace: Namespace;
   readonly action: StrategyAction; readonly actionTypes: readonly string[]; readonly adapterId: string | null;

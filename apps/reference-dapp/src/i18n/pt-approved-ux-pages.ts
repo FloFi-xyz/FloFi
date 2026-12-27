@@ -39,7 +39,6 @@ export const portugueseApprovedUxPages: Readonly<Record<string, string>> = {
     'Esta carteira não pertence a uma conta FloFi em que você entrou. Verifique-a para salvar e reabrir os fluxos dela; a verificação vale por tempo limitado neste navegador, só assina uma mensagem e nunca movimenta fundos.',
 
   // Automations (board 12).
-  'Routines that prepare proposals. You review and sign each one.': 'Rotinas que preparam propostas. Você revisa e assina cada uma.',
   'Recurring buy': 'Compra recorrente', 'Price trigger': 'Gatilho de preço', 'Daily watch': 'Vigiar diariamente',
   'Prepares a buy, a deposit in Aave V3, or an operation or workflow you already make in FloFi, on the days you choose.': 'Prepara uma compra, um depósito na Aave V3, ou uma operação ou um fluxo que você já faz no FloFi, nos dias que você escolher.',
   'Prepares a buy or a sell when the price reaches the value you chose.': 'Prepara uma compra ou venda quando o preço chega no valor que você escolheu.',

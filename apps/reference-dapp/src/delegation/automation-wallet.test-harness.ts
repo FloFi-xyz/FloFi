@@ -11,12 +11,16 @@
  */
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } from 'node:crypto';
 import { formatRequestForAuthorizationSignature } from '@privy-io/node';
-import { erc7710 } from '@defi-workflow-engine/reference-compiler';
+import { base58Encode, erc7710, fromBase64, parseMessageV0, parseTransaction, readU64, serializeTransaction, toBase64 } from '@defi-workflow-engine/reference-compiler';
+import { readAnchor, type AnchorIdl } from './anchor-idl.ts';
 import { checksum } from './automation-wallet.ts';
 import { evmWallet } from './evm-wallet.test-harness.ts';
 
 const D = erc7710;
 type Json = Record<string, unknown>;
+/** An ed25519 wallet of one person, as Privy would hold it. */
+export function solanaKey() { const { privateKey, publicKey } = generateKeyPairSync('ed25519'), address = base58Encode(publicKey.export({ format: 'der', type: 'spki' }).subarray(-32)); return { address, sign: (message: Uint8Array) => Uint8Array.from(sign(null, message, privateKey)) }; }
+export type SolanaDoubleWallet = { readonly id: string; readonly address: string; readonly key: ReturnType<typeof solanaKey>; ownerId: string | null; signers: { signer_id: string; override_policy_ids: string[] }[] };
 export type DoubleWallet = { readonly id: string; readonly address: string; readonly key: Awaited<ReturnType<typeof evmWallet>>; ownerId: string | null; signers: { signer_id: string; override_policy_ids: string[] }[] };
 const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 type Abi = readonly { readonly name: string; readonly inputs: readonly { readonly name: string; readonly type: string }[] }[];
@@ -50,6 +54,35 @@ export const allows = (policy: Json | undefined, method: string, tx: Json, now: 
   return !met.some(r => r.action === 'DENY') && met.some(r => r.action === 'ALLOW');
 };
 
+const PROGRAM = { system: '11111111111111111111111111111111', token: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' };
+/**
+ * A Solana policy as Privy documents it: every instruction of the transaction needs an ALLOW rule of its own; a condition on an address that the transaction only names through a lookup table
+ * cannot be evaluated, and the transaction is refused.
+ */
+export function allowsSolana(policy: Json | undefined, transaction: string, now: number): boolean {
+  const message = parseMessageV0(parseTransaction(fromBase64(transaction, 2_048)).message), rules = ((policy?.rules ?? []) as Json[]).filter(r => r.method === 'signTransaction');
+  const LOOKED_UP = 'in a lookup table';
+  return message.instructions.every(ix => {
+    const programId = message.staticKeys[ix.programIdIndex]!, accounts = ix.accounts.map(i => ({ pubkey: message.staticKeys[i] ?? LOOKED_UP })), at = (i: number) => accounts[i]?.pubkey, data = ix.data;
+    const fields: Record<string, Record<string, string | bigint | undefined>> = { solana_program_instruction: { programId },
+      solana_system_program_instruction: programId === PROGRAM.system && data[0] === 2 && data.length === 12 ? { instructionName: 'Transfer', 'Transfer.from': at(0), 'Transfer.to': at(1), 'Transfer.lamports': readU64(data, 4) } : {},
+      solana_token_program_instruction: programId !== PROGRAM.token ? {} : data[0] === 12 ? { instructionName: 'TransferChecked', 'TransferChecked.source': at(0), 'TransferChecked.mint': at(1), 'TransferChecked.destination': at(2), 'TransferChecked.authority': at(3), 'TransferChecked.amount': readU64(data, 1) }
+        : data[0] === 9 ? { instructionName: 'CloseAccount', 'CloseAccount.account': at(0), 'CloseAccount.destination': at(1), 'CloseAccount.authority': at(2) } : {} };
+    const met = rules.filter(r => (r.conditions as Json[]).every(c => {
+      let actual: string | bigint | undefined;
+      if (c.field_source === 'system') actual = BigInt(now);
+      else if (c.field_source === 'solana_instruction_data') {
+        const read = readAnchor(c.idl as AnchorIdl, { data, accounts }), [name, part, field] = String(c.field).split('.');
+        actual = read && read.name === name ? part === 'args' ? read.args[field!] as bigint : read.accounts[field!] : undefined;
+      } else actual = fields[String(c.field_source)]?.[String(c.field)];
+      if (actual === undefined || actual === LOOKED_UP) return false;
+      return typeof actual === 'bigint' ? c.operator === 'eq' ? actual === BigInt(String(c.value)) : c.operator === 'lt' ? actual < BigInt(String(c.value)) : c.operator === 'lte' ? actual <= BigInt(String(c.value)) : c.operator === 'gte' ? actual >= BigInt(String(c.value)) : false
+        : c.operator === 'eq' ? actual === c.value : c.operator === 'in' ? (c.value as string[]).includes(actual) : false;
+    }));
+    return met.length > 0 && met.every(r => r.action === 'ALLOW');
+  });
+}
+
 export const DOUBLE_SIGNER_ID = 'signerflofi0000000000001';
 /** `authorizationKey`: FloFi's key, for a double that runs in another process than FloFi (the browser suite). Without it, a new one of this run. */
 export function privyDouble(clock: () => number, authorizationKey?: string) {
@@ -62,8 +95,9 @@ export function privyDouble(clock: () => number, authorizationKey?: string) {
     return body + '.' + sign('sha256', Buffer.from(body), { key: identity.privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url');
   };
   const people = new Map<string, string>();
-  const wallets = new Map<string, DoubleWallet>(), policies = new Map<string, Json>(), quorums = new Map<string, Json>(), log: { readonly method: string; readonly path: string; readonly body: Json }[] = [];
+  const wallets = new Map<string, DoubleWallet>(), solana = new Map<string, SolanaDoubleWallet>(), policies = new Map<string, Json>(), quorums = new Map<string, Json>(), log: { readonly method: string; readonly path: string; readonly body: Json }[] = [];
   const control = { /** The next request gets no answer. */ down: false, /** Runs before a signature is made. */ beforeSign: null as null | (() => Promise<void>), /** Replaces the signed bytes. */ tamper: null as null | ((raw: string) => Promise<string>), signatures: 0 };
+  const shapeSolana = (w: SolanaDoubleWallet) => ({ id: w.id, address: w.address, chain_type: 'solana', additional_signers: w.signers, owner_id: w.ownerId, policy_ids: [], created_at: 1, exported_at: null, imported_at: null });
   const shape = (w: DoubleWallet) => ({ id: w.id, address: checksum(w.address), chain_type: 'ethereum', additional_signers: w.signers, owner_id: w.ownerId, policy_ids: [], created_at: 1, exported_at: null, imported_at: null });
   let made = 0;
   const transport = (async (input: Request | string | URL, init?: RequestInit) => {
@@ -73,10 +107,11 @@ export function privyDouble(clock: () => number, authorizationKey?: string) {
     if (path === '/v1/apps/appflofi00000000000000001/jwks.json') return answer(200, { keys: [{ ...identity.publicKey.export({ format: 'jwk' }), kid: 'mock', alg: 'ES256', use: 'sig' }] });
     if (path.startsWith('/v1/users/')) {
       const id = decodeURIComponent(path.slice('/v1/users/'.length));
-      return answer(200, { id, created_at: 1, linked_accounts: [...wallets.values()].filter(w => people.get(w.address) === id).map((w, index) => ({
-        type: 'wallet', id: w.id, address: w.address, chain_type: 'ethereum', wallet_client_type: 'privy', connector_type: 'embedded', imported: false, wallet_index: index + 1, delegated: w.signers.length > 0, user_can_sign: true,
-      })) });
+      return answer(200, { id, created_at: 1, linked_accounts: ([[wallets, 'ethereum'], [solana, 'solana']] as const).flatMap(([held, chain_type]) => [...held.values()].filter(w => people.get(w.address) === id).map((w, index) => ({
+        type: 'wallet', id: w.id, address: w.address, chain_type, wallet_client_type: 'privy', connector_type: 'embedded', imported: false, wallet_index: index + 1, delegated: w.signers.length > 0, user_can_sign: true,
+      }))) });
     }
+    if (path === '/v1/wallets/address' && solana.has(String(body.address))) return answer(200, shapeSolana(solana.get(String(body.address))!));
     if (path === '/v1/wallets/address') { const w = wallets.get(String(body.address).toLowerCase()); return w ? answer(200, shape(w)) : answer(404, { error: 'not found' }); }
     if (path.startsWith('/v1/key_quorums/')) { const q = quorums.get(path.split('/').at(-1)!); return q ? answer(200, q) : answer(404, { error: 'not found' }); }
     if (path === '/v1/policies' && request.method === 'POST') {
@@ -88,25 +123,33 @@ export function privyDouble(clock: () => number, authorizationKey?: string) {
     if (path.startsWith('/v1/policies/')) { const p = policies.get(path.split('/').at(-1)!); return p ? answer(200, p) : answer(404, { error: 'not found' }); }
     const rpc = /^\/v1\/wallets\/([^/]+)\/rpc$/.exec(path);
     if (rpc) {
-      const w = [...wallets.values()].find(x => x.id === rpc[1]), header = (name: string) => request.headers.get(name) ?? undefined;
+      const w = [...wallets.values(), ...solana.values()].find(x => x.id === rpc[1]), header = (name: string) => request.headers.get(name) ?? undefined;
       const payload = formatRequestForAuthorizationSignature({ version: 1, method: 'POST', url: `${url.origin}${path}`, body, headers: { 'privy-app-id': header('privy-app-id')!, ...header('privy-idempotency-key') ? { 'privy-idempotency-key': header('privy-idempotency-key')! } : {},
         ...header('privy-request-expiry') ? { 'privy-request-expiry': header('privy-request-expiry')! } : {} } });
       const signed = verify('sha256', payload, publicKey, Buffer.from(header('privy-authorization-signature') ?? '', 'base64')), signer = w?.signers.find(s => s.signer_id === signerId);
       if (!w || !signed || !signer) return answer(401, { error: 'no valid authorization' });
       const tx = ((body.params as Json | undefined)?.transaction ?? {}) as Json;
       // A signer with no policy of its own could sign anything: that is what Privy documents, so that is what happens here.
-      if (signer.override_policy_ids.length && !allows(policies.get(signer.override_policy_ids[0]!), String(body.method), tx, clock())) return answer(400, { error: 'RPC request denied due to policy violation' });
-      if (body.method !== 'eth_signTransaction') return answer(400, { error: 'not modelled' });
+      if (wallets.has(w.address) && signer.override_policy_ids.length && !allows(policies.get(signer.override_policy_ids[0]!), String(body.method), tx, clock())) return answer(400, { error: 'RPC request denied due to policy violation' });
+      const coin = [...solana.values()].find(x => x.id === rpc[1]), params = body.params as { transaction?: string; encoding?: string } | undefined;
+      if (coin && body.method === 'signTransaction' && params?.encoding === 'base64') {
+        if (signer.override_policy_ids.length && !allowsSolana(policies.get(signer.override_policy_ids[0]!), params.transaction!, clock())) return answer(400, { error: 'RPC request denied due to policy violation' });
+        await control.beforeSign?.();
+        control.signatures += 1;
+        const { message } = parseTransaction(fromBase64(params.transaction, 2_048)), raw = toBase64(serializeTransaction(coin.key.sign(message), message));
+        return answer(200, { method: 'signTransaction', data: { encoding: 'base64', signed_transaction: control.tamper ? await control.tamper(raw) : raw } });
+      }
+      if (body.method !== 'eth_signTransaction' || coin) return answer(400, { error: 'not modelled' });
       await control.beforeSign?.();
       const n = (v: unknown) => BigInt(String(v)), unsigned: erc7710.Eip1559 = { chainId: n(tx.chain_id), nonce: n(tx.nonce), maxPriorityFeePerGas: n(tx.max_priority_fee_per_gas), maxFeePerGas: n(tx.max_fee_per_gas), gasLimit: n(tx.gas_limit), to: String(tx.to), value: n(tx.value), data: String(tx.data) };
       control.signatures += 1;
-      const raw = await signAs(w.key, unsigned);
+      const raw = await signAs((w as DoubleWallet).key, unsigned);
       return answer(200, { method: 'eth_signTransaction', data: { encoding: 'rlp', signed_transaction: control.tamper ? await control.tamper(raw) : raw } });
     }
     return answer(404, { error: `not modelled ${path}` });
   }) as typeof fetch;
   return {
-    accessToken, transport, signerId, wallets, policies, quorums, log, control, app: { verificationKey: identity.publicKey.export({ format: 'pem', type: 'spki' }).toString(), appId: 'appflofi00000000000000001', appSecret: 'secret-for-tests-only-000000', apiUrl: 'https://api.privy.io' },
+    accessToken, transport, signerId, wallets, solana, policies, quorums, log, control, app: { verificationKey: identity.publicKey.export({ format: 'pem', type: 'spki' }).toString(), appId: 'appflofi00000000000000001', appSecret: 'secret-for-tests-only-000000', apiUrl: 'https://api.privy.io' },
     authorizationKey: privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64'),
     /** An embedded wallet of one person. */
     async createWallet(person = 'did:privy:person01'): Promise<DoubleWallet> {
@@ -117,9 +160,14 @@ export function privyDouble(clock: () => number, authorizationKey?: string) {
       wallets.set(address, w);
       return w;
     },
+    createSolanaWallet(person = 'did:privy:person01'): SolanaDoubleWallet {
+      const key = solanaKey(), ownerId = 'owner' + createHash('sha256').update(person).digest('hex').slice(0, 19), w: SolanaDoubleWallet = { id: `solana${String(solana.size + 1).padStart(18, '0')}`, address: key.address, key, ownerId, signers: [] };
+      quorums.set(ownerId, { id: ownerId, user_ids: [person], authorization_keys: [], authorization_threshold: 1, display_name: null }); people.set(key.address, person); solana.set(key.address, w);
+      return w;
+    },
     /** What the person does in their own browser (`addSigners`, `removeSigners`). */
-    addSigner(address: string, policyId: string) { wallets.get(address)!.signers.push({ signer_id: signerId, override_policy_ids: [policyId] }); },
-    removeSigners(address: string) { wallets.get(address)!.signers = []; },
+    addSigner(address: string, policyId: string) { (wallets.get(address) ?? solana.get(address))!.signers.push({ signer_id: signerId, override_policy_ids: [policyId] }); },
+    removeSigners(address: string) { (wallets.get(address) ?? solana.get(address))!.signers = []; },
   };
 }
 export type PrivyDouble = ReturnType<typeof privyDouble>;

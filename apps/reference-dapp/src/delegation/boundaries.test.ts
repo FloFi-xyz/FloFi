@@ -91,6 +91,7 @@ describe('BUILD-AUTOMATION-002 delegated-authority boundary', () => {
   it('ADR-0012: only the executor can ask Privy to sign with an automation wallet, and FloFi\'s key is read nowhere else', () => {
     const maker = SOURCES.filter(f => /\bprivyWalletSigner\(/.test(code(f))), user = SOURCES.filter(f => /\.signAutomationTransaction\(/.test(code(f)));
     expect(maker.sort()).toEqual(['src/delegation/executor-runtime.ts', 'src/delegation/privy-wallet-signer.ts']); expect(user).toEqual(['src/delegation/automation-wallet-driver.ts']);
+    expect(SOURCES.filter(f => /\.signAutomationMessage\(/.test(code(f)))).toEqual(['src/delegation/automation-wallet-solana-driver.ts']);
     const all = (dir: string): string[] => readdirSync(join(app, dir), { withFileTypes: true }).flatMap(e => e.isDirectory() ? all(`${dir}/${e.name}`) : /\.tsx?$/.test(e.name) && !/\.test\.|test-harness/.test(e.name) ? [`${dir}/${e.name}`] : []);
     expect([...all('src'), ...all('backend')].filter(f => code(f).includes('FLOFI_AUTOMATION_WALLET_KEY')).sort()).toEqual(['src/delegation/config.ts', 'src/delegation/executor-runtime.ts']);
     // The half of Privy that owner operations use reads and creates a policy. It has no way to sign, to add a signer or to change a policy.
@@ -100,7 +101,8 @@ describe('BUILD-AUTOMATION-002 delegated-authority boundary', () => {
       expect(closure(join(app, entry)), entry).not.toContain('src/delegation/privy-wallet-signer.ts');
     // Broadcasting: what the automation wallet itself pays for, and what its owner signed to take their funds back. Nothing here can ask a node to sign.
     for (const purpose of ['automation-wallet', 'automation-wallet-return'] as const) {
-      expect(allowedMethods('eip155:8453', purpose).has('eth_sendRawTransaction')).toBe(true); expect(allowedMethods('solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', purpose).has('sendTransaction')).toBe(false);
+      expect(allowedMethods('eip155:8453', purpose).has('eth_sendRawTransaction')).toBe(true); expect(allowedMethods('solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', purpose).has('sendTransaction')).toBe(true);
+      for (const forbidden of ['requestAirdrop', 'signTransaction', 'sendBundle']) expect(allowedMethods('solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', purpose).has(forbidden)).toBe(false);
       for (const forbidden of ['eth_sendTransaction', 'eth_sign', 'personal_sign', 'eth_signTransaction', 'eth_signTypedData_v4']) expect(allowedMethods('eip155:8453', purpose).has(forbidden)).toBe(false);
     }
     expect(code('src/delegation/service.ts') + code('src/delegation/automation-wallet-service.ts') + code('src/delegation/operations.ts')).not.toMatch(/'automation-wallet'(?!-)\)/);
@@ -180,6 +182,21 @@ describe('BUILD-AUTOMATION-002 configuration fails closed', () => {
       [{ FLOFI_AUTOMATION_WALLET_CHAINS: 'eip155:8453,eip155:8453' }, 'FLOFI_AUTOMATION_WALLET_CHAINS'], [{ FLOFI_AUTOMATION_WALLET_CHAINS: 'eip155:8453,eip155:1' }, 'FLOFI_DELEGATION_RPC_1'], [{ FLOFI_AUTOMATION_WALLET_SIGNER_ID: 'x y' }, 'FLOFI_AUTOMATION_WALLET_SIGNER_ID'],
       [{ PRIVY_APP_SECRET: '' }, 'PRIVY_APP_SECRET'], [{ FLOFI_DELEGATED_EXECUTION: 'enabled' }, 'FLOFI_AUTOMATION_WALLET_KEY']] as const)
       expect(readDelegationConfig({ ...hosted, ...wallets, ...extra }), reason).toMatchObject({ enabled: false, code: 'DELEGATION_CONFIGURATION_INVALID', reason });
+  });
+  it('swaps and Solana are turned on apart, and a mistake in either leaves only that one off: what already runs keeps running', () => {
+    const hosted = { FLOFI_DELEGATION: 'enabled', VERCEL: '1', FLOFI_PUBLIC_ORIGIN: 'https://app.flofi.test', FLOFI_PASSKEY_ORIGIN: 'https://app.flofi.test', FLOFI_DELEGATION_RPC_8453: 'https://rpc.example/base', FLOFI_AUTOMATION_WALLETS: 'enabled',
+      FLOFI_AUTOMATION_WALLET_CHAINS: 'eip155:8453', FLOFI_AUTOMATION_WALLET_SIGNER_ID: 'signer00000001', NEXT_PUBLIC_PRIVY_APP_ID: 'appflofi000000000001', PRIVY_APP_SECRET: randomBytes(24).toString('hex') };
+    const of = (extra: Record<string, string>) => { const c = readDelegationConfig({ ...hosted, ...extra }); return c.enabled ? c.wallets : c; }, solana = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
+    // The configuration production runs today is read exactly as before.
+    expect(of({})).toEqual({ chains: ['eip155:8453'], signerId: 'signer00000001', open: true });
+    expect(of({ FLOFI_AUTOMATION_WALLET_SWAPS: 'enabled' })).toMatchObject({ chains: ['eip155:8453'], swaps: true });
+    expect(of({ FLOFI_AUTOMATION_WALLET_SOLANA: 'enabled', FLOFI_DELEGATION_RPC_SOLANA: 'https://rpc.example/solana' })).toEqual({ chains: ['eip155:8453', solana], signerId: 'signer00000001', open: true });
+    for (const [extra, ignored] of [[{ FLOFI_AUTOMATION_WALLET_SWAPS: 'yes' }, 'FLOFI_AUTOMATION_WALLET_SWAPS'], [{ FLOFI_AUTOMATION_WALLET_SOLANA: 'on' }, 'FLOFI_AUTOMATION_WALLET_SOLANA'], [{ FLOFI_AUTOMATION_WALLET_SOLANA: 'enabled' }, 'FLOFI_DELEGATION_RPC_SOLANA'],
+      [{ FLOFI_AUTOMATION_WALLET_SOLANA: 'enabled', FLOFI_DELEGATION_RPC_SOLANA: 'http://rpc.example' }, 'FLOFI_DELEGATION_RPC_SOLANA']] as const) expect(of(extra), ignored).toEqual({ chains: ['eip155:8453'], signerId: 'signer00000001', open: true, ignored: [ignored] });
+    // Turned off with its RPC still there: nothing new, and what people have can be settled, revoked and returned.
+    expect(readDelegationConfig({ ...hosted, FLOFI_DELEGATION_RPC_SOLANA: 'https://rpc.example/solana' })).toMatchObject({ enabled: true, rpc: { [solana]: 'https://rpc.example/solana' }, wallets: { chains: ['eip155:8453'] } }); expect(of({ FLOFI_DELEGATION_RPC_SOLANA: 'http://rpc.example' })).toEqual({ chains: ['eip155:8453'], signerId: 'signer00000001', open: true, ignored: ['FLOFI_DELEGATION_RPC_SOLANA'] });
+    // The list of EVM networks is not where Solana is turned on.
+    expect(of({ FLOFI_AUTOMATION_WALLET_CHAINS: `eip155:8453,${solana}` })).toMatchObject({ enabled: false, reason: 'FLOFI_AUTOMATION_WALLET_CHAINS' });
   });
   it('the MOCKED harness is loopback only and local', () => {
     expect(readDelegationConfig({ ...base, FLOFI_DELEGATION_HARNESS: 'MOCKED_LOOPBACK_ONLY', FLOFI_DELEGATION_HARNESS_URL: 'http://evil.example:8560' }))

@@ -1,6 +1,7 @@
 # ADR-0012 — "Automatic within limits" from the owner's own automation wallet
 
-Date: 2026-12-26. Status: mechanism approved by the owner on 2026-12-26 ("Carteira de automação"), off by default; the PR is under review.
+Date: 2026-12-26. Status: mechanism approved by the owner on 2026-12-26 ("Carteira de automação"), off by default; merged in PR #379.
+Amended 2026-12-27 by BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-002, which the owner asked for: swaps and Solana, below. The amendment takes effect when the owner merges it, and each part has its own switch, off by default.
 Keeps [ADR-0008](./ADR-0008-user-funded-execution.md) invariant S1 and [ADR-0009](./ADR-0009-network-fee-sponsorship.md) as they are.
 
 ## Context
@@ -50,18 +51,66 @@ What was checked first, against documentation and source:
 
 ## Not decided here, and refused
 
-- **Swaps.** The recipient of a Uniswap V3 swap is inside a struct argument. Privy's documentation does not say a policy can read one, so the limit
-  cannot be proved. They stay refused until it is proved on a real app.
-- Native ETH as the asset sent, saved workflows, several steps, conditions with several parts, Guardians, Solana, Bitcoin and bridges.
+- Native ETH as the asset sent, saved workflows, several steps, conditions with several parts, Guardians, Bitcoin and bridges.
 - Sponsorship of these transactions.
+
+## Amendment: swaps and Solana (2026-12-27)
+
+The mechanism does not change: a second wallet of the owner, a policy only the owner can change, FloFi's key that signs under it, two proofs, one run at a time. What is added is what that policy may say.
+The evidence (documents, official SDK, read-only simulations on public networks) is in [the build record](../builds/BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-002.md#p01).
+
+### Swaps on Ethereum, Base and Arbitrum One
+
+One swap of a fixed pair per run, `exactInputSingle` on the pinned Uniswap V3 router, straight into the owner's main wallet.
+
+- The first version refused this because the arguments are inside a struct and Privy documents none. Every field of this struct has a fixed size, so its bytes are the same as seven arguments side by side. The
+  policy names a function with those seven arguments and the router's own selector. It relies on nothing undocumented: a decoder that does not find the function finds no value, and the signature is refused.
+- The policy fixes the router, the network, both tokens, who receives, the amount, **the least that may be received**, no price limit, the ETH sent and the last day. The owner types that minimum; it is required.
+- For each run FloFi reads the best pool of the pair and asks for the higher of the owner's minimum and the fresh quote less the slippage.
+- **Refused:** buying ETH itself. The router pays in WETH, and unwrapping it takes a list of encoded calls that no policy can read. The screen says to choose WETH. Selling ETH is allowed: the value and the amount are both exact.
+- **Refused:** aggregators and routers that take the output token or a path inside a list or bytes (LI.FI, Universal Router, V2 paths), because the policy cannot see them.
+
+### Solana
+
+Sends of SOL or of a listed SPL token, and swaps through Jupiter (`route_v2`) into the owner's main wallet. The wallet is a Solana embedded wallet of the same person, one per automation.
+
+- Privy evaluates **every instruction** of a Solana transaction, and one that no rule allows refuses all of it. The rules are the exact transfer, or the exact swap (accounts, both mints, amount, quoted amount, slippage, no
+  extra fee), the token accounts it needs by address, the wrapping of SOL inside the transaction, and the two Compute Budget instructions up to a ceiling. `Approve`, `SetAuthority`, a durable nonce or any other
+  program has no rule.
+- Addresses the policy reads are kept out of lookup tables, because Privy refuses what it cannot see.
+- Swaps use four pinned venues (Whirlpool, Raydium CLMM, Raydium CP, Meteora DLMM), which the policy's decoder knows. Another venue is not signed.
+- An account to be paid is always proved to belong to its owner in the same transaction.
+- **Refused:** Token-2022, tokens not on FloFi's list, and paying an address that is not a wallet.
+
+### What enforces what, for these
+
+| Limit | Enforced by |
+| --- | --- |
+| network, program or router, pair, recipient, amount, least received (EVM); quoted amount and slippage under it (Solana), last day | Privy's policy, before it signs |
+| the least that arrives | the router, or Jupiter's program, in the transaction itself |
+| the most one Solana transaction can bid in fees | Privy's policy |
+| total that can ever be spent, fees included | the balance of the automation wallet |
+| slippage under a fresh quote (EVM), when it runs, budget and runs per period, network fee per run, one run at a time, simulation | FloFi, before it asks for a signature |
+
+### Not collected
+
+No FloFi fee is taken on an automatic swap. The integrated fee needs a list of calls (EVM) or an account the policy would have to allow (Solana). It is a revenue decision for the owner, not a limit of safety.
 
 ## Consequences and residual risk
 
-- **Privy is trusted** to keep the wallet key in its enclave and to evaluate the policy. FloFi checks Privy's record before each run, and cannot
+- **Privy is trusted** to keep the wallet key in its enclave and to evaluate the policy. That it reads a swap's calldata and a Solana instruction as documented is proved here against doubles only, and on a real app before each
+  part is turned on ([AUTOMATION-WALLETS.md](../deploy/AUTOMATION-WALLETS.md) §4). FloFi checks Privy's record before each run, and cannot
   check the enclave.
 - **A stolen FloFi authorization key** can make the permitted payment to the permitted recipient, at most the balance of the wallet and until the last
   day, faster than the schedule. It cannot send anything anywhere else. Budget, frequency and fee ceiling are FloFi's own checks, so they do not
-  hold against that key. The fee ceiling too: a policy has no fee field, so the wallet's ETH could be spent on fees.
+  hold against that key. The fee ceiling too: an EVM policy has no fee field, so the wallet's ETH could be spent on fees. With swaps this matters more: the ETH or SOL there can be what is being sold and not only the
+  fee. On Solana the policy caps what one transaction bids, about 0.07 SOL, and not how many there are.
+- **With swaps, a stolen key** can also swap sooner and more often than the schedule, at any price down to the owner's minimum, and could be paid by others for doing it. What is bought always reaches the owner's
+  wallet, and never less than the minimum per run. So the minimum is the limit that matters, and the product asks the owner to write it.
+- **A swap on Ethereum, Base or Arbitrum One has no deadline** in its bytes: this function of the router takes none. One that was signed and not mined stays valid at its signed minimum until its nonce is used. On Solana the transaction dies with its
+  blockhash, in about a minute.
+- **On Solana the minimum counts the slippage.** The policy can hold the quote and the slippage, not their product, so a run needs a quote high enough that the slippage still leaves the owner's minimum. The screen shows
+  the highest minimum a run can meet now.
 - **A compromised FloFi server that holds a person's live Privy access token** could act as that person at Privy, as it already could for the FloFi
   Wallet. This decision neither adds nor removes that.
 - **Privy's aggregate limits** (rolling windows) are documented as disaster prevention with a 72-hour maximum, so they are not used as a budget.

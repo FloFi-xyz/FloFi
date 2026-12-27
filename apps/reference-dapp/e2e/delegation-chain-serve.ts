@@ -12,7 +12,7 @@
  * injected wallets reach `/control` from the test process. Evidence produced against these doubles is MOCKED, never a public execution.
  */
 import { createServer } from 'node:http';
-import { AAVE_V3_LENDING_PROFILES } from '@defi-workflow-engine/action-registry';
+import { AAVE_V3_LENDING_PROFILES, UNISWAP_V3_BASE, uniswapV3PoolAddress } from '@defi-workflow-engine/action-registry';
 import { associatedTokenAddress, splDelegation } from '@defi-workflow-engine/reference-compiler';
 import { createEvmDouble } from '../src/delegation/harness/evm-double.ts';
 import { createSolanaDouble, DEVNET_GENESIS } from '../src/delegation/harness/solana-double.ts';
@@ -21,7 +21,7 @@ export const DELEGATION_HARNESS_PORT = 8560;
 const BASE_SEPOLIA = 'eip155:84532', DEV_USDC = 'BRjpCHtyQLNCo8gqRUr8jtdAj5AjPYQaoqbvcZiHok1k';
 const ASSOCIATED_TOKEN_PROGRAM = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL';
 const BASE = 'eip155:8453', USDC = AAVE_V3_LENDING_PROFILES.find(p => p.chain === BASE && p.symbol === 'USDC')!.asset, WETH = AAVE_V3_LENDING_PROFILES.find(p => p.chain === BASE && p.symbol === 'WETH')!.asset;
-const newBase = () => createEvmDouble(8453, undefined, { profile: { router: '0x2626664c2603336e57b271c5c0b26f421741e481', quoter: '0x3d4e44eb1374240ce5f1b871ab261cd16335b76a', usdc: USDC, weth: WETH } });
+const newBase = () => createEvmDouble(8453, undefined, { profile: { router: '0x2626664c2603336e57b271c5c0b26f421741e481', quoter: '0x3d4e44eb1374240ce5f1b871ab261cd16335b76a', usdc: USDC, weth: WETH, pool: uniswapV3PoolAddress(UNISWAP_V3_BASE.factory, UNISWAP_V3_BASE.poolInitCodeHash, USDC, WETH, 100) } });
 let evm = createEvmDouble(84532), sol = createSolanaDouble(), base = newBase();
 const replacer = (_: string, value: unknown) => typeof value === 'bigint' ? value.toString() : value;
 
@@ -53,6 +53,7 @@ createServer(async (request, response) => {
       // A deposit in an automation wallet, and what an address holds on that Base.
       case 'MOCK_baseFund': base.control.fund(a!, 'USDC', BigInt(b!)); base.control.fundNative(a!, BigInt(c!)); reply({ result: true }); return;
       case 'MOCK_baseBalance': reply({ result: { usdc: base.control.balance('USDC', a!).toString(), sends: base.control.sends() } }); return;
+      case 'MOCK_baseWeth': reply({ result: base.control.balance('WETH', a!).toString() }); return;
       // The owner's own wallet transaction (revocation: `disableDelegation`), as the injected wallet's `eth_sendTransaction`.
       case 'MOCK_ownerSend': reply({ result: evm.control.ownerSend(a!, b!, c!) }); return;
       case 'MOCK_evmBalance': reply({ result: evm.control.balance(a as 'USDC' | 'WETH', b!).toString() }); return;

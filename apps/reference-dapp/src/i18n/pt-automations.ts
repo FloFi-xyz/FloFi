@@ -211,7 +211,6 @@ export const portugueseAutomations: Readonly<Record<string, string>> = {
   "No expiration": "Sem vencimento",
   "Automatic execution requires a supported bounded authorization and executor. It is unavailable for this session or deployment.": "A execução automática exige autorização com limites e um executor compatível. Ela está indisponível para esta sessão ou ambiente.",
   "No automations yet. Choose a routine above.": "Você ainda não tem automações. Escolha uma rotina acima.",
-  "Your wallet confirms and pays network fees.": "Sua carteira confirma e paga as taxas de rede.",
   "Telegram when connected": "Telegram quando conectado",
   "Edit automation": "Editar automação",
   "Automation updated.": "Automação atualizada.",

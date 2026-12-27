@@ -32,7 +32,7 @@ import type { NetworkId, StrategyInput, StrategySpec } from '../engine/strategy-
 import { ENGINE_VERSION } from '../platform/index.ts';
 import { b64url, fromB64url, rpIdOf, verifyAssertion, verifyRegistration } from '../passkeys/webauthn.ts';
 import { ADAPTERS, adapterOf, passkeyAnchor, type AuthorityAdapter } from './adapters.ts';
-import { AUTOMATION_WALLET, automationReserve } from './automation-wallet.ts';
+import { AUTOMATION_WALLET, boughtOf, feeAsset, spentOf } from './automation-wallet.ts';
 import { createAutomationWalletService } from './automation-wallet-service.ts';
 import { prepareBoundCatalog } from '../automations/binding.ts';
 import { automationWalletGraph, resolveAuthorityGraph, scopeHash, type EvmClassScope, type GrantScope, type StepBinding } from './authority.ts';
@@ -60,6 +60,7 @@ export type DelegationServiceDeps = {
   readonly config: DelegationConfig; readonly db: Database; readonly store: DelegationStore; readonly automations: AutomationStore;
   readonly signer: SignerAdmin | null; readonly transport: (chain: string, purpose: 'read' | 'owner' | 'automation-wallet-return') => ChainTransport | null;
   /** ADR-0012: automation wallets at Privy, or null where this deployment has none. It reads and prepares; it cannot sign. */ readonly walletAdapter?: AuthorityAdapter | null;
+  /** ADR-0012: Jupiter's route builder, to show what a swap would bring before its limits are written. */ readonly jupiter?: import('@defi-workflow-engine/reference-compiler').JupiterHttp | null;
   readonly now: () => Date; readonly newId: (prefix: string) => string;
   readonly log: (event: string, fields: Readonly<Record<string, string | number | boolean | null>>) => void;
 };
@@ -84,9 +85,10 @@ export function createDelegationService(deps: DelegationServiceDeps) {
   const passkeyView = (p: PasskeyRecord): PasskeyView => ({ passkeyId: p.passkeyId, label: p.label, credentialId: p.credentialId, createdAt: p.createdAt.toISOString(),
     lastUsedAt: p.lastUsedAt?.toISOString() ?? null, revoked: p.revokedAt !== null });
   const walletScope = (s: Extract<GrantScope, { mechanism: typeof AUTOMATION_WALLET }>) => {
-    const call = s.calls.at(-1)!, token = automationReserve(s.chain, call.kind === 'AAVE_V3_SUPPLY' ? call.asset : call.token);
-    return { kind: 'AUTOMATION_WALLET' as const, action: call.kind === 'AAVE_V3_SUPPLY' ? 'DEPOSIT' as const : 'SEND' as const, symbol: token?.symbol ?? '', amount: display(call.amount, token?.decimals ?? 18),
-      recipient: call.kind === 'AAVE_V3_SUPPLY' ? call.onBehalfOf : call.kind === 'ERC20_TRANSFER' ? call.recipient : call.spender, maxNetworkFee: display(s.maxNetworkFee, 18) };
+    const call = s.calls.at(-1)!, spent = spentOf(s), bought = boughtOf(s), fee = feeAsset(s.chain);
+    return { kind: 'AUTOMATION_WALLET' as const, action: call.kind === 'AAVE_V3_SUPPLY' ? 'DEPOSIT' as const : bought ? 'SWAP' as const : 'SEND' as const, symbol: spent?.symbol ?? '', amount: display(call.amount, spent?.decimals ?? 18),
+      ...bought ? { bought: { symbol: bought.symbol, minimum: display(bought.minimum, bought.decimals) } } : {}, feeSymbol: fee.symbol,
+      recipient: call.kind === 'AAVE_V3_SUPPLY' ? call.onBehalfOf : 'recipient' in call ? call.recipient : call.spender, maxNetworkFee: display(s.maxNetworkFee, fee.decimals) };
   };
   function grantView(g: GrantRecord): GrantView {
     const s = g.scope, decimals = (mint: string) => s.mechanism === 'SOLANA_SPL_DELEGATE_V1' ? s.accounts.find(a => a.mint === mint)?.decimals ?? 0 : 0;
@@ -120,7 +122,8 @@ export function createDelegationService(deps: DelegationServiceDeps) {
         network: networkLabel(c.chain), credentialId: c.credentialId, grantId: c.grantId, walletAddress: c.walletAddress, mechanism: c.mechanism })),
       assets: m.assets.map(a => ({ asset: a.asset, symbol: a.symbol, chain: a.chain, role: a.role, maxPerExecution: a.maxPerExecution === null ? null : display(a.maxPerExecution, a.decimals),
         budgets: a.budgets.map(b => ({ period: b.period, amount: display(b.amount, a.decimals) })) })),
-      recipients: m.recipients, maxExecutionsPerPeriod: m.limits.maxExecutionsPerPeriod, cooldownSeconds: m.limits.cooldownSeconds, maxSlippageBps: m.limits.maxSlippageBps, minHealthFactor: m.limits.minHealthFactor, ...m.limits.maxNetworkFee === undefined ? {} : { maxNetworkFee: display(m.limits.maxNetworkFee, 18) },
+      recipients: m.recipients, maxExecutionsPerPeriod: m.limits.maxExecutionsPerPeriod, cooldownSeconds: m.limits.cooldownSeconds, maxSlippageBps: m.limits.maxSlippageBps, minHealthFactor: m.limits.minHealthFactor, ...m.limits.maxNetworkFee === undefined ? {} : { maxNetworkFee: display(m.limits.maxNetworkFee, feeAsset(m.chains[0]!).decimals), feeSymbol: feeAsset(m.chains[0]!).symbol },
+      ...m.limits.minimumReceive === undefined ? {} : { minimumReceive: m.assets.filter(a => a.role === 'OUTPUT').map(a => ({ symbol: a.symbol, amount: display(m.limits.minimumReceive!, a.decimals) }))[0]! },
       validFrom: m.validFrom, expiresAt: m.expiresAt, enforcement: m.enforcement, setupSignatures };
   }
   async function budgetView(m: DelegatedAuthorizationManifest): Promise<BudgetView[]> {
@@ -266,7 +269,7 @@ export function createDelegationService(deps: DelegationServiceDeps) {
       // says. Every surface shows "Automatic within limits" unavailable with this reason instead of offering a choice that fails later.
       // Reading, revoking and ending existing authority stay available.
       return { availability: { enabled: true, mode: config.mode, executor: EXECUTOR_FUNDED_GAS_RETIRED, enrollment: EXECUTOR_FUNDED_GAS_RETIRED,
-          mainnetChains: config.mainnetChains, automationWallet: { unavailable: await wallets.unavailable(), chains: config.wallets?.chains ?? [] } },
+          mainnetChains: config.mainnetChains, automationWallet: { unavailable: await wallets.unavailable(), chains: config.wallets?.chains ?? [], swaps: config.wallets?.swaps === true } },
         passkeys: passkeys.map(passkeyView), authorizations: authViews, executions: await Promise.all(executions.map(executionView)), capabilities: capabilityRows(),
         credentials: credentials.map(c => ({ credentialId: c.credentialId, walletNamespace: c.walletNamespace, walletAddress: c.walletAddress, label: c.label,
           grants: grants.filter(g => g.credentialId === c.credentialId).map(grantView) })) };
@@ -413,7 +416,7 @@ export function createDelegationService(deps: DelegationServiceDeps) {
       if (!req?.ok) return refuse('AUTHORIZATION_WORKFLOW_MISMATCH');
       // Re-resolve the whole graph now: a grant that lapsed since creation fails here, before the owner signs anything.
       const grants = await store.grants(owner), now = deps.now(), first = rev.manifest.credentials[0];
-      const graph = first?.mechanism === AUTOMATION_WALLET ? automationWalletGraph(req.value, grants.find(g => g.grantId === first.grantId) ?? null, owner.address, config.wallets?.chains ?? [], now.getTime())
+      const graph = first?.mechanism === AUTOMATION_WALLET ? automationWalletGraph(req.value, grants.find(g => g.grantId === first.grantId) ?? null, owner.address, config.wallets ?? { chains: [] }, now.getTime())
         : resolveAuthorityGraph(req.value, grants, config.mode, now.getTime(), rev.manifest.credentials, config.mainnetChains);
       if (!graph.ok) return refuse(graph.failures[0]!.code);
       const passkeyIds = [...new Set(rev.manifest.credentials.map(c => grants.find(g => g.grantId === c.grantId)!.passkeyId))];

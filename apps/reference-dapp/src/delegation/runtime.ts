@@ -10,6 +10,8 @@
  * kms:GetPublicKey and the worker's kms:Sign on the one key ARN. `none` remains the default.
  */
 import type { Database } from '@defi-workflow-engine/cloud-runtime';
+import { JUPITER_SOLANA_MAINNET } from '@defi-workflow-engine/action-registry';
+import type { JupiterHttp } from '@defi-workflow-engine/reference-compiler';
 import { awsCredentialsFromEnv, awsKmsSignerProvider, localDisposableSignerProvider, memorySignerProvider, type AwsCredentials,
   type DelegatedSignerProvider } from '@defi-workflow-engine/reference-executor';
 import { DELEGATION_EXECUTE_KIND } from '../automations/pg-store.ts';
@@ -17,6 +19,8 @@ import { DELEGATION_EXECUTE_RUN_KIND } from './run-source.ts';
 import { guarded, httpRpc, type ChainTransport, type TransportPurpose } from './chains.ts';
 import type { DelegationConfig } from './config.ts';
 import { privyConfig } from '../accounts/privy-server.ts';
+import { createJupiterHttp } from '../server/jupiter-http.ts';
+import { isSolana } from './automation-wallet.ts';
 import type { AuthorityAdapter } from './adapters.ts';
 import { automationWalletAdapter } from './automation-wallet-adapter.ts';
 import { privyWalletAdmin, type AutomationWalletAdmin } from './privy-wallet-admin.ts';
@@ -31,7 +35,7 @@ export type DelegationSeams = { readonly rpc?: (chain: string) => Rpc | null; re
   /** The AWS credentials of the KMS provider (default: the standard AWS variables of this process, read per request). */
   readonly awsCredentials?: () => AwsCredentials;
   /** Privy's two halves for automation wallets (default: the official SDK, with this process's own Privy variables). */
-  readonly walletAdmin?: AutomationWalletAdmin; readonly walletSigner?: AutomationWalletSigner };
+  readonly walletAdmin?: AutomationWalletAdmin; readonly walletSigner?: AutomationWalletSigner; /** Jupiter's `/build` (default: FloFi's own client, or the loopback harness). */ readonly jupiter?: JupiterHttp };
 export const DELEGATION_WORK_KINDS = Object.freeze([DELEGATION_EXECUTE_KIND, DELEGATION_EXECUTE_RUN_KIND] as const);
 
 let memory: DelegatedSignerProvider | null = null;
@@ -68,6 +72,11 @@ export type DelegationRuntime = { readonly config: DelegationConfig; readonly ho
   readonly seams: DelegationSeams };
 export function delegationRuntime(config: DelegationConfig, host: DelegationHost, seams: DelegationSeams = {}): DelegationRuntime {
   return { config, host, store: createPgDelegationStore(host.db, host.tenantId), now: seams.now ?? (() => new Date()), seams };
+}
+/** Jupiter's route builder for swaps from an automation wallet on Solana, or null where this deployment has none. It reads: nothing is signed or sent there. */
+export function jupiterOf(config: DelegationConfig, seams: DelegationSeams = {}): JupiterHttp | null {
+  if (!config.wallets?.swaps || !config.wallets.chains.some(isSolana)) return null;
+  return seams.jupiter ?? (config.mode === 'MOCKED_HARNESS' ? createJupiterHttp(`${config.harnessUrl}/jupiter/build`, undefined) : createJupiterHttp(JUPITER_SOLANA_MAINNET.api + JUPITER_SOLANA_MAINNET.endpoint, process.env.JUPITER_API_KEY));
 }
 let walletAdmin: AutomationWalletAdmin | null = null;
 /** What this process may read and prepare at Privy for automation wallets, or null while they are off. It cannot sign. */

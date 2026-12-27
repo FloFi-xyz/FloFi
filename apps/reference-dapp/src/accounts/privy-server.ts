@@ -33,7 +33,7 @@ export type PrivyEmbeddedWallet = { readonly ecosystem: WalletEcosystem; readonl
   /** Whether the person granted Privy session signers (delegated actions) on it. FloFi never asks for this on a wallet listed here; an automation wallet (ADR-0012) is not one of them. */
   readonly delegated: boolean };
 export type PrivyUser = { readonly id: string;
-  /** ADR-0012: the EVM wallets Privy generated for the person after their first one. Never in `wallets`; absent when there are none. */ readonly automationWallets?: readonly string[];
+  /** ADR-0012: the EVM and Solana wallets Privy generated for the person after their first one of each. Never in `wallets`; absent when there are none. */ readonly automationWallets?: readonly string[];
   /** Verified identities FloFi can sign someone in with: Google/Apple subjects, a verified email, external wallets proven by signature. */
   readonly identities: readonly IdentityClaim[];
   /** The most recently verified sign-in method, or null when the user has none FloFi accepts (for example SMS only). */
@@ -168,8 +168,8 @@ export function readPrivyUser(value: unknown, userId: string, options: { readonl
       const ecosystem: WalletEcosystem = account.chain_type === 'ethereum' ? 'evm' : 'solana', address = canonicalAddress(ecosystem, account.address);
       if (!address) continue;
       if (account.wallet_client_type === 'privy' && account.connector_type === 'embedded') {
-        // ADR-0012: a further generated EVM wallet is an automation wallet, which holds what its owner deposited for one automation. It is never saved as a wallet of the account.
-        if (ecosystem === 'evm' && account.imported !== true && typeof account.wallet_index === 'number' && account.wallet_index > 0) { automationWallets.push(address); continue; }
+        // ADR-0012: a further generated wallet, on either network, is an automation wallet, which holds what its owner deposited for one automation. It is never saved as a wallet of the account.
+        if (account.imported !== true && typeof account.wallet_index === 'number' && account.wallet_index > 0) { automationWallets.push(address); continue; }
         wallets.push({ ecosystem, address, imported: account.imported === true, delegated: account.delegated === true,
           walletId: typeof account.id === 'string' && RESOURCE.test(account.id) ? account.id : null });
       } else if (account.wallet_client_type !== 'privy' && account.connector_type !== 'embedded') {

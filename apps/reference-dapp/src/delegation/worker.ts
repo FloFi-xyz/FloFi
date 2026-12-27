@@ -19,6 +19,8 @@ export function delegationWorkerParts(env: Env, db: Database, tenantId: string, 
   if (!config.enabled) return { disabled: config.code, reason: 'reason' in config ? config.reason ?? null : null };
   if (config.tenantId !== tenantId) return { disabled: 'DELEGATION_TENANT_MISMATCH', reason: null };
   const rt = delegationRuntime(config, { db, tenantId }, seams);
+  // A part of automation wallets turned on wrongly stays off while the rest runs: say which variable, never its value.
+  for (const variable of config.wallets?.ignored ?? []) logger.warn('delegation.automation_wallet_variable_ignored', { variable });
   const deps = executorDeps(rt, (event, fields) => logger.info(event, fields));
   if ('code' in deps) return { disabled: deps.code, reason: null };
   return { handlers: delegationHandlers(deps), sweep: () => sweepDelegation(rt) };

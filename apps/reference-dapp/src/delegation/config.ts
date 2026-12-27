@@ -34,6 +34,12 @@
  *   FLOFI_AUTOMATION_WALLET_SIGNER_ID  the id Privy gives FloFi's authorization key (public)
  *   FLOFI_AUTOMATION_WALLET_KEY        that key itself: only in the process with FLOFI_DELEGATED_EXECUTION=enabled. Its presence is checked here, its value never kept
  *   NEXT_PUBLIC_PRIVY_APP_ID, PRIVY_APP_SECRET   the app the accounts already use, now also in the API and the worker
+ *
+ * BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-002: two parts turned on apart. A mistake in one leaves that part off and everything above as it was (`ignored`).
+ *
+ *   FLOFI_AUTOMATION_WALLET_SWAPS      enabled | disabled (default): swaps, on each network that is on
+ *   FLOFI_AUTOMATION_WALLET_SOLANA     enabled | disabled (default): Solana mainnet, with FLOFI_DELEGATION_RPC_SOLANA (https)
+ *   JUPITER_API_KEY                    the key manual Solana swaps use, for routes on Solana
  */
 import { isHostedDeployment, publicOrigin, deploymentTenant } from '../server/deployment.ts';
 import { networkScope } from '../server/network-scope.ts';
@@ -41,6 +47,7 @@ import type { CapabilityMode } from './capabilities.ts';
 import { MAINNET_DELEGATION_CHAINS } from './profiles.ts';
 import { privyConfig } from '../accounts/privy-server.ts';
 import { AUTOMATION_WALLET_CHAINS } from './automation-wallet.ts';
+import { SOLANA_CHAIN } from './automation-wallet-solana.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 export type SignerChoice = { readonly kind: 'none' } | { readonly kind: 'memory' } | { readonly kind: 'local-disposable'; readonly directory: string }
@@ -57,7 +64,9 @@ export type DelegationConfig = {
   readonly wallets: AutomationWalletsConfig | null;
 };
 /** `open` false: nothing new is authorized or run, while what exists can be seen, settled, revoked and emptied. */
-export type AutomationWalletsConfig = { readonly chains: readonly string[]; readonly signerId: string; readonly open: boolean };
+export type AutomationWalletsConfig = { readonly chains: readonly string[]; readonly signerId: string; readonly open: boolean;
+  /** BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-002: swaps on those networks. Absent: off. */ readonly swaps?: boolean;
+  /** Variables of the parts turned on apart (swaps, Solana) that say something wrong. That part stays off; what already ran keeps running. Names only. */ readonly ignored?: readonly string[] };
 export type DelegationConfigResult = DelegationConfig | { readonly enabled: false; readonly code: 'DELEGATION_NOT_ENABLED' | 'DELEGATION_CONFIGURATION_INVALID'; readonly reason?: string };
 const invalid = (reason: string) => ({ enabled: false, code: 'DELEGATION_CONFIGURATION_INVALID', reason } as const);
 /** Automation wallets, null while off, or the variable that is wrong. */
@@ -70,6 +79,21 @@ function walletsOf(env: Env): AutomationWalletsConfig | null | { readonly wrong:
   const signerId = env.FLOFI_AUTOMATION_WALLET_SIGNER_ID ?? '';
   if (!/^[A-Za-z0-9_-]{8,64}$/.test(signerId)) return { wrong: 'FLOFI_AUTOMATION_WALLET_SIGNER_ID' };
   return privyConfig(env) ? { chains, signerId, open: flag === 'enabled' } : { wrong: 'PRIVY_APP_SECRET' };
+}
+/**
+ * Swaps and Solana are turned on one by one, on top of automation wallets that already work. A mistake in either one leaves that one off and says which variable it is: it never stops the
+ * transfers and deposits people already authorized.
+ */
+function widened(env: Env, wallets: AutomationWalletsConfig, rpc: Record<string, string>, mocked: boolean): AutomationWalletsConfig {
+  const ignored: string[] = [], on = (name: string) => { const value = env[name] ?? 'disabled'; if (!['enabled', 'disabled', ''].includes(value)) ignored.push(name); return value === 'enabled'; };
+  const swaps = on('FLOFI_AUTOMATION_WALLET_SWAPS');
+  let solana = on('FLOFI_AUTOMATION_WALLET_SOLANA');
+  // Read also with Solana off: a run already sent still settles, and people can still see, revoke and empty the wallets they have.
+  if (!mocked && (solana || env.FLOFI_DELEGATION_RPC_SOLANA)) {
+    try { const url = new URL(env.FLOFI_DELEGATION_RPC_SOLANA ?? ''); if (url.protocol !== 'https:' || url.username || url.password) throw new Error('URL'); rpc[SOLANA_CHAIN] = url.toString(); }
+    catch { ignored.push('FLOFI_DELEGATION_RPC_SOLANA'); solana = false; }
+  }
+  return { ...wallets, ...swaps ? { swaps } : {}, ...solana ? { chains: [...wallets.chains, SOLANA_CHAIN] } : {}, ...ignored.length ? { ignored } : {} };
 }
 const LOOPBACK_URL = /^http:\/\/(?:127\.0\.0\.1|localhost):[1-9][0-9]{3,4}$/;
 
@@ -145,7 +169,7 @@ export function readDelegationConfig(env: Env, role: 'owner' | 'worker' = 'owner
   if (unread) return invalid(`FLOFI_DELEGATION_RPC_${unread.slice('eip155:'.length)}`);
   let tenantId: string;
   try { tenantId = deploymentTenant(env); } catch { return invalid('TENANT_ID'); }
-  return { enabled: true, tenantId, mode: mocked ? 'MOCKED_HARNESS' : 'PRODUCTION', harnessUrl, rpc, passkeyOrigin, signer, executor, hosted, mainnetChains, wallets };
+  return { enabled: true, tenantId, mode: mocked ? 'MOCKED_HARNESS' : 'PRODUCTION', harnessUrl, rpc, passkeyOrigin, signer, executor, hosted, mainnetChains, wallets: wallets && widened(env, wallets, rpc, mocked) };
 }
 /**
  * Why delegated execution cannot run on this deployment (null: it can). A hosted deployment signs only with the AWS KMS provider; a local

@@ -19,6 +19,7 @@ import type { StrategyInput } from '../engine/strategy-spec';
 import type { GrantScope, GrantState, GrantView } from './authority.ts';
 import type { Mechanism } from './capabilities.ts';
 import { AUTOMATION_WALLET } from './automation-wallet.ts';
+import { fromLedgerKey, ledgerKey } from './steps.ts';
 import type { DelegatedAuthorizationManifest, Period, UniversalWorkflowAuthorization } from './manifest.ts';
 import type { Usage } from './policy.ts';
 import type { ExecutionState, StepState } from './state-machine.ts';
@@ -130,7 +131,7 @@ export function createPgDelegationStore(db: Database, tenantId: string) {
         count(DISTINCT execution_id) FILTER (WHERE month_start = $5)::int AS month, max(created_at) AS last
       FROM delegated_budget_entries WHERE tenant_id = $1 AND authorization_id = $2 AND state <> 'RELEASED'`,
     [tenantId, authorizationId, periods.DAY, periods.WEEK, periods.MONTH])).rows[0]!;
-    return { amounts: new Map(rows.map(r => [r.asset, new Map<Period, bigint>([['DAY', BigInt(r.day)], ['WEEK', BigInt(r.week)], ['MONTH', BigInt(r.month)]])])),
+    return { amounts: new Map(rows.map(r => [fromLedgerKey(r.asset), new Map<Period, bigint>([['DAY', BigInt(r.day)], ['WEEK', BigInt(r.week)], ['MONTH', BigInt(r.month)]])])),
       executions: new Map<Period, number>([['DAY', counts.day], ['WEEK', counts.week], ['MONTH', counts.month]]), lastExecutionAt: counts.last ? date(counts.last).getTime() : null };
   };
 
@@ -519,7 +520,7 @@ export function createPgDelegationStore(db: Database, tenantId: string) {
     async budget(authorizationId: string, executionId?: string): Promise<readonly BudgetEntry[]> {
       return (await db.query(`SELECT * FROM delegated_budget_entries WHERE tenant_id = $1 AND authorization_id = $2 AND ($3::text IS NULL OR execution_id = $3)
           ORDER BY entry_id`, [tenantId, authorizationId, executionId ?? null])).rows.map(r => ({ executionId: String(r.execution_id), stepIndex: Number(r.step_index),
-        asset: String(r.asset), reserved: BigInt(String(r.reserved_amount)), spent: r.spent_amount === null ? null : BigInt(String(r.spent_amount)), state: r.state as BudgetEntry['state'],
+        asset: fromLedgerKey(String(r.asset)), reserved: BigInt(String(r.reserved_amount)), spent: r.spent_amount === null ? null : BigInt(String(r.spent_amount)), state: r.state as BudgetEntry['state'],
         starts: { DAY: date(r.day_start), WEEK: date(r.week_start), MONTH: date(r.month_start) } }));
     },
     usageOf: (authorizationId: string, periods: Readonly<Record<Period, Date>>) => usage(db, authorizationId, periods),
@@ -565,7 +566,7 @@ export function createPgDelegationStore(db: Database, tenantId: string) {
       if (refused) return { ok: false as const, code: refused };
       for (const entry of input.entries) await tx.query(`INSERT INTO delegated_budget_entries (tenant_id, authorization_id, execution_id, step_index, asset, reserved_amount, state,
           day_start, week_start, month_start, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6::numeric, 'RESERVED', $7, $8, $9, $10, $10)`,
-      [tenantId, a.authorizationId, e.executionId, entry.stepIndex, entry.asset, entry.amount.toString(), input.periods.DAY, input.periods.WEEK, input.periods.MONTH, input.now]);
+      [tenantId, a.authorizationId, e.executionId, entry.stepIndex, ledgerKey(entry.asset), entry.amount.toString(), input.periods.DAY, input.periods.WEEK, input.periods.MONTH, input.now]);
       for (const s of input.steps) await tx.query(`INSERT INTO delegated_execution_steps (tenant_id, execution_id, step_index, state, credential_id, grant_id, mechanism, chain,
           grant_commitment, created_at, updated_at) VALUES ($1, $2, $3, 'PENDING', $4, $5, $6, $7, $8, $9, $9)`,
       [tenantId, e.executionId, s.stepIndex, s.credentialId, s.grantId, s.mechanism, s.chain, s.grantCommitment, input.now]);
@@ -654,7 +655,7 @@ export function createPgDelegationStore(db: Database, tenantId: string) {
     settleBudget: (executionId: string, spent: readonly { readonly stepIndex: number; readonly asset: string; readonly amount: bigint }[],
       release: readonly number[]) => db.transaction(async tx => {
       for (const s of spent) await tx.query(`UPDATE delegated_budget_entries SET state = 'SPENT', spent_amount = $5::numeric
-        WHERE tenant_id = $1 AND execution_id = $2 AND step_index = $3 AND asset = $4 AND state = 'RESERVED'`, [tenantId, executionId, s.stepIndex, s.asset, s.amount.toString()]);
+        WHERE tenant_id = $1 AND execution_id = $2 AND step_index = $3 AND asset = $4 AND state = 'RESERVED'`, [tenantId, executionId, s.stepIndex, ledgerKey(s.asset), s.amount.toString()]);
       if (release.length) await tx.query(`UPDATE delegated_budget_entries SET state = 'RELEASED' WHERE tenant_id = $1 AND execution_id = $2 AND step_index = ANY($3::int[])
         AND state = 'RESERVED'`, [tenantId, executionId, [...release]]);
     }),

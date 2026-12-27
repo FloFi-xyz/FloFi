@@ -27,12 +27,14 @@ const EVM_READ = new Set(['eth_chainId', 'eth_blockNumber', 'eth_call', 'eth_get
   'eth_maxPriorityFeePerGas', 'eth_estimateGas', 'eth_getBlockByNumber', 'eth_getTransactionReceipt', 'eth_getTransactionByHash', 'eth_simulateV1', 'eth_getLogs']);
 const USER_FUNDED_EVM_READ = new Set([...EVM_READ, 'debug_traceTransaction', 'trace_transaction']);
 const SOL_READ = new Set(['getLatestBlockhash', 'getAccountInfo', 'getBalance', 'getSignatureStatuses', 'getGenesisHash']);
+// An automation wallet's run on Solana is simulated whole and settled from its own transaction (BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-002). All read-only.
+const AUTOMATION_SOL_READ = new Set([...SOL_READ, 'getMultipleAccounts', 'getBlockHeight', 'getEpochInfo', 'getTransaction', 'simulateTransaction']);
 export function allowedMethods(chain: string, purpose: TransportPurpose): ReadonlySet<string> {
   const evm = chain.startsWith('eip155:');
   const read = evm ? EVM_READ : SOL_READ;
   if (purpose === 'user-funded-read') return evm ? USER_FUNDED_EVM_READ : read;
   if (purpose === 'read') return read;
-  if (purpose === 'automation-wallet' || purpose === 'automation-wallet-return') return evm ? new Set([...read, 'eth_sendRawTransaction']) : read;
+  if (purpose === 'automation-wallet' || purpose === 'automation-wallet-return') return evm ? new Set([...read, 'eth_sendRawTransaction']) : new Set([...AUTOMATION_SOL_READ, 'sendTransaction']);
   if (purpose === 'owner') return evm ? read : new Set([...read, 'sendTransaction']);
   // `executor`: S1 — no send method at all (a session-signed transaction would be FloFi-funded).
   return read;

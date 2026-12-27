@@ -363,7 +363,9 @@ work item every minute until the outbox message ends; nothing is sent twice.
 
 **Automation wallets ([ADR-0012](../adr/ADR-0012-automation-wallets.md)) are the only mechanism that executes.** Their variables
 (`FLOFI_AUTOMATION_WALLETS`, `FLOFI_AUTOMATION_WALLET_CHAINS`, `FLOFI_AUTOMATION_WALLET_SIGNER_ID` and the worker's **secret** `FLOFI_AUTOMATION_WALLET_KEY`), who
-sets each and the checks before turning them on are in [AUTOMATION-WALLETS.md](AUTOMATION-WALLETS.md). They are off by default. The rest of this section is
+sets each and the checks before turning them on are in [AUTOMATION-WALLETS.md](AUTOMATION-WALLETS.md). They are off by default. Swaps (`FLOFI_AUTOMATION_WALLET_SWAPS`) and Solana (`FLOFI_AUTOMATION_WALLET_SOLANA`,
+`FLOFI_DELEGATION_RPC_SOLANA`) are turned on apart, also off by default, and a wrong value there stops only that part. Automation wallets do need `FLOFI_DELEGATION`, `FLOFI_PASSKEY_ORIGIN`, the RPCs and, in the
+worker, `FLOFI_DELEGATED_EXECUTION`: where that guide and the table below differ, the guide is right. The rest of this section is
 the retired session signers.
 
 Off by default and fully opt-in on top of §5f. **Standard production sets none of these**, and if it did, nothing would execute:

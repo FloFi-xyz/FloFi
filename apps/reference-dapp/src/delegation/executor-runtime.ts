@@ -10,7 +10,7 @@ import { typedId } from '../platform/ids.ts';
 import { createPgWorkflowRunStore } from '../workflow-runs/pg-store.ts';
 import { executeOccurrence, executeWorkflowRun, type ExecutorDeps } from './executor.ts';
 import { DELEGATION_EXECUTE_RUN_KIND, WORKFLOW_RUN_ID } from './run-source.ts';
-import { DELEGATION_WORK_KINDS, signerProvider, signerUser, transportFor, walletAdapterOf, type DelegationRuntime } from './runtime.ts';
+import { DELEGATION_WORK_KINDS, jupiterOf, signerProvider, signerUser, transportFor, walletAdapterOf, type DelegationRuntime } from './runtime.ts';
 import { privyConfig } from '../accounts/privy-server.ts';
 import { deploymentPriceSource } from '../automations/config.ts';
 import { marketSourcesOf, tokenObservationFresh } from '../automations/market-source.ts';
@@ -35,7 +35,7 @@ export function executorDeps(rt: DelegationRuntime, log: ExecutorDeps['log']): E
   const provider = signerProvider(rt.config, rt.seams);
   const walletSigner = walletSignerOf(rt), walletAdapter = walletAdapterOf(rt.config, rt.seams);
   if (!provider && !(walletSigner && walletAdapter)) return { code: 'DELEGATED_SIGNER_UNAVAILABLE' };
-  const runs = createPgWorkflowRunStore(rt.host.db, rt.host.tenantId);
+  const runs = createPgWorkflowRunStore(rt.host.db, rt.host.tenantId), jupiter = jupiterOf(rt.config, rt.seams);
   const market = marketSourcesOf(process.env, deploymentPriceSource(process.env));
   return { async priceHolds(condition) {
     const now = rt.now();
@@ -46,7 +46,7 @@ export function executorDeps(rt: DelegationRuntime, log: ExecutorDeps['log']): E
     return price !== null && price > 0n && conditionMet(condition, price) && (o.asset === 'TOKEN'
       ? condition.asset === 'TOKEN' && marketTokenKey(o.token) === marketTokenKey(condition.token) && tokenObservationFresh(o, rt.now(), market.tokens?.maxAgeMs ?? 0)
       : o.asset === condition.asset && observationFresh(o, rt.now(), market.price?.maxAgeMs ?? 0));
-  }, store: rt.store, automations: createPgAutomationStore(rt.host.db, rt.host.tenantId), config: rt.config, signer: provider ? signerUser(provider) : { signEvmDigest: noSessionSigner, signSolanaMessage: noSessionSigner }, now: rt.now, walletSigner, walletAdapter,
+  }, store: rt.store, automations: createPgAutomationStore(rt.host.db, rt.host.tenantId), config: rt.config, signer: provider ? signerUser(provider) : { signEvmDigest: noSessionSigner, signSolanaMessage: noSessionSigner }, now: rt.now, walletSigner, walletAdapter, ...jupiter ? { jupiter } : {},
     transport: (chain, mechanism) => transportFor(rt.config, chain, mechanism === AUTOMATION_WALLET && walletSigner ? 'automation-wallet' : 'executor', rt.seams), newId: prefix => typedId(prefix), log, workflowRuns: { byId: runs.byId } };
 }
 
