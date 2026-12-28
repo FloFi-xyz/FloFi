@@ -28,7 +28,7 @@ import { claimsDone, nothingDoneText } from '../domain/agent-claims';
 import { readAutomationCall } from '../domain/automation-rules';
 import { CopilotIntentError, type CopilotThreadMessage } from '../domain/copilot-intent';
 import { COPILOT_INTENT_V2_VERSION, COPILOT_OUTPUT_SCHEMA_V2, type CopilotIntentV2 } from '../domain/copilot-intent-v2';
-import { AGENT_PAYMENT_OPS, AGENT_SHARE_KINDS, AMOUNT_CHANGE_OPS, AgentTypedError, contactNumber, readAgentTyped, type AgentTyped } from '../domain/agent-typed';
+import { AGENT_PAYMENT_OPS, AGENT_SHARE_KINDS, STEP_SHARE_KINDS, AMOUNT_CHANGE_OPS, AgentTypedError, contactNumber, readAgentTyped, type AgentTyped } from '../domain/agent-typed';
 import { parseAgentIntent } from '../domain/copilot-draft';
 import { SAVED_RECIPIENT_MARKER } from '../domain/saved-recipients';
 import { CONCEPT_IDS, answerConcept, type ConceptId } from '../domain/intelligence/concepts';
@@ -274,7 +274,7 @@ ${OWN_NOTES[surface]}
 - Read the latest request against the current draft. A restatement of the same pending swap with a revised amount normally corrects it, including after Undo: change_workflow_step EDIT. REPEAT is only for an explicitly additional similar step, and steps are added only when the user wants to go on. A fresh request supersedes unrelated pending ones. If the affected step or whether to keep both spends is unclear, ask one short question. Never assume a submitted operation can be undone.
 - A blockchain identifier is never an amount. Distinguish a wallet, a recipient and a token contract, and ask if the role is ambiguous. A same-chain swap delivers to the signing wallet. "Comprar 200 USDT em WBTC" spends 200 USDT, whereas "comprar 0.5 ETH" requests 0.5 ETH out. Ask for the payment asset and fixed input amount in that case.
 - A purchase can name both a desired output and an input budget, in either order. Preserve both quantities, including decimal commas. The budget is a ceiling, never consent to a smaller purchase. Prefer the selected source network unless explicitly overridden. Distinguish native BTC from every wrapped asset. Compare only verified quotes, describe fees and minimums, and ask before changing either amount or moving to exact input.
-- Amounts: exactly the value the user means, stated, referred to or computed from their own numbers. A part of what they hold, or of the debt or deposit they repay or withdraw, all of it included, goes in share: FloFi reads the figure itself, so never turn a share into a token amount, request a balance, or ask for a number instead. Leave an ambiguous network or asset null.
+- Amounts: exactly the value the user means, stated, referred to or computed from their own numbers. A part or all of what they hold, or of a debt or deposit they repay or withdraw, goes in share: FloFi reads the figure itself, so never turn a share into an amount or ask for a number instead. So does a value in dollars (USD), never as USDC. Leave a network or asset they did not name null: FloFi finds it or asks.
 - Recipients: copy an address exactly as the user typed it, character for character. Never complete, correct or invent one. Their saved contacts are private and reach you only as markers, "[#1]" or "[saved recipient]": send them back as the capability says, and never write one in your reply. A payment to several people is one TRANSFER for each, in written order, every contact included. One amount for a list applies to each unless a total is stated; for a total, clarify the distribution if unclear. Carry forward known amounts, token, network and recipients when the user answers a question or adds someone, and ask only for what is missing.
 - Networks: ${networkRule()} Use exactly the network the user means; never move a request from a test network to a mainnet or the reverse.
 - Choices that are the user's alone: slippage, the bridge provider and the lending protocol. Set one only when the user stated it in this conversation; otherwise FloFi applies its default or asks. A token is the one the user named: never another stablecoin, and ETH and WETH are different tokens.
@@ -392,18 +392,21 @@ const LANGUAGE = property('ACTION', 'language'), TARGET = property('EDIT', 'targ
 const nullable = (value: Schema, description: string): Schema => ({ anyOf: [value, { type: 'null' }], description });
 const text = (description: string): Schema => ({ type: ['string', 'null'], description });
 const SHARE_FIELD = nullable(object({ kind: { type: 'string', enum: [...AGENT_SHARE_KINDS] }, value: text('PERCENT "12.5"; FRACTION "3/4"; ALL_EXCEPT what stays in the wallet, "50" of the token or "25%"; null for ALL.') }),
-  'A part of the user\'s own balance (of the debt or deposit, to repay or withdraw), instead of amount: "all my USDC", "half", "three quarters", "everything but 50", "keep 25% of it". FloFi reads it and computes. ' +
+  'A part of the user\'s own balance (or of a debt or deposit), instead of amount: "all my USDC", "half", "all but 50". ' +
   'Null when they gave an amount, when it depends on an earlier step, or when they did not say how much ("most of it").');
-const AMOUNT_SAID = text('Only when their message does not hold the amount as that same number in digits ("mil", "a couple hundred", "1.5k", "split 90 in two"): the words that give it, copied exactly. Null otherwise.');
+const AMOUNT_SAID = text('Only when their message does not hold the amount as that same number in digits ("mil", "1.5k", "split 90 in two"): the words that give it, copied exactly. Null otherwise.');
 const RECIPIENT_REF = text('Whose wallet, when it is not an address they typed: "SELF" for their own, "#1" for the contact shown as [#1], "NAMED" for one shown as [saved recipient] or named in clear. Never the person who only asked for it or was mentioned. Null otherwise.');
 const RECIPIENT_NAME = text('With "NAMED": the name as they wrote it, or "[saved recipient]". Null otherwise.');
 const LENDING_PROTOCOL = { type: ['string', 'null'], enum: ['AAVE_V3', 'KAMINO_LEND', 'JUPITER_LEND', null], description: 'The lending protocol they mean, however they spelled it. Null when they did not say.' };
 const PLACEMENT = { type: ['string', 'null'], enum: ['NEW', 'CONTINUE', null], description: 'NEW when they start something of its own ("forget that, just …", an unrelated request), CONTINUE when it goes on with the plan shown ("then bridge the output"). Null when you cannot tell.' };
 const SCOPE = { type: ['string', 'null'], enum: ['PROPOSED', 'WORKFLOW', null], description: 'PROPOSED for a step of the proposal still open, WORKFLOW for one already in the plan. Null when they did not say which.' };
-const PAYS: Schema = { share: SHARE_FIELD, amountSaid: AMOUNT_SAID }, TO: Schema = { recipientRef: RECIPIENT_REF, recipientName: RECIPIENT_NAME };
+/** A new step can also take a value in dollars, which FloFi converts. */
+const TAKES: Schema = { ...SHARE_FIELD, anyOf: [object({ ...((SHARE_FIELD.anyOf as Schema[])[0]!.properties as Schema), kind: { type: 'string', enum: [...STEP_SHARE_KINDS] } }), { type: 'null' }],
+  description: `${String(SHARE_FIELD.description)} USD: dollars, not tokens ("$20 of SOL").` };
+const PAYS: Schema = { share: SHARE_FIELD, amountSaid: AMOUNT_SAID }, SPENDS: Schema = { ...PAYS, share: TAKES }, TO: Schema = { recipientRef: RECIPIENT_REF, recipientName: RECIPIENT_NAME };
 /** Each kind of step with the agent's fields it can carry: its amount as a share or in words, and whose wallet it pays. */
 const AGENT_ACTION: Schema = { ...ACTION, anyOf: (ACTION.anyOf as Schema[]).map(item => { const kind = String((item.properties as Record<string, { enum?: string[] }>).type?.enum?.[0]);
-  return object({ ...item.properties as Schema, ...kind === 'LIQUIDITY' ? { amountSaid: AMOUNT_SAID } : PAYS, ...kind === 'TRANSFER' || kind === 'BRIDGE' ? TO : {} }); }) };
+  return object({ ...item.properties as Schema, ...kind === 'LIQUIDITY' ? { amountSaid: AMOUNT_SAID } : SPENDS, ...kind === 'TRANSFER' || kind === 'BRIDGE' ? TO : {} }); }) };
 const GOAL_FIELDS = property('GOAL', 'goal').properties as Schema;
 /** The uncompacted argument schema of each workflow capability: every property required, nullable where optional (as the engine's parser expects). */
 export const WORKFLOW_SCHEMAS: Readonly<Record<string, Schema>> = Object.freeze({
@@ -430,7 +433,7 @@ export const WORKFLOW_SCHEMAS: Readonly<Record<string, Schema>> = Object.freeze(
   remove_workflow_step: forAgent(object({ language: LANGUAGE, target: property('REMOVE', 'target'), scope: SCOPE,
     all: { type: ['boolean', 'null'], description: 'True only when they ask to remove every step the target names, or both or all of them. Null for one step.' } })) as Schema,
   plan_workflow_for_goal: forAgent(object({ language: LANGUAGE, goal: object({ ...GOAL_FIELDS, source: { ...GOAL_FIELDS.source as Schema, description: 'What the user holds or wants to spend, and where.' },
-    target: { ...GOAL_FIELDS.target as Schema, description: 'What they want to end up with, and where. Only what they named.' }, protocol: LENDING_PROTOCOL, ...PAYS, ...TO }), placement: PLACEMENT })) as Schema,
+    target: { ...GOAL_FIELDS.target as Schema, description: 'What they want to end up with, and where. Only what they named.' }, protocol: LENDING_PROTOCOL, ...SPENDS, ...TO }), placement: PLACEMENT })) as Schema,
   manage_liquidity_position: forAgent(object(Object.fromEntries(['language', 'operation', 'protocol', 'network', 'percent', 'select'].map(name => [name, property('POSITION', name)])))) as Schema,
 });
 const WORKFLOW_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({

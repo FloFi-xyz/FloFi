@@ -31,7 +31,7 @@ import { mentionsOwnFunds, portfolioSubjectOf } from '../domain/portfolio-intent
 import { applyMarketPatch, marketPatchOf } from '../domain/market-agent-context';
 import { backtestMemoryOf } from '../domain/backtest-scenario';
 import { openAutomationCard, openAutomationCards, type ChatMessage } from '../domain/chat-message';
-import { askedBeside, answerAgentAsk, automationReplaced, DRAFT_DISMISSED, askedLine, bounded, contactsNamed, failureText, keptFromModels, keptInstead, localReadFallback, noteSurfaceReply, optionChosen, requestsPrivacy, resolveWalletShare, restNotDone, proposeHoldingSequence, automationCreated, automationDismissed, automationZoned, awaitingAmount as engineAwaitingAmount, awaitingNetwork as engineAwaitingNetwork, closeSegment, contextChange, emptyConversation, finishAgentTurn, finishTurn, observeWorkflow, phraseAgentOutcome, proposalApplied, recordProposal, startTurn, asksPortfolio, asksYields, asksGuardians, guardianCardsShown, guardianChosenTurn, guardiansSaved, needsWallets, portfolioKeyOf, portfolioOnlyTurn, withBalanceAmount, withContactsNamed, withRecall,
+import { askedBeside, answerAgentAsk, automationReplaced, DRAFT_DISMISSED, askedLine, bounded, contactsNamed, failureText, keptFromModels, keptInstead, localReadFallback, noteSurfaceReply, optionChosen, requestsPrivacy, resolveSourceAsked, resolveWalletShare, sourceAsked, restNotDone, proposeHoldingSequence, automationCreated, automationDismissed, automationZoned, awaitingAmount as engineAwaitingAmount, awaitingNetwork as engineAwaitingNetwork, closeSegment, contextChange, emptyConversation, finishAgentTurn, finishTurn, observeWorkflow, phraseAgentOutcome, proposalApplied, recordProposal, startTurn, asksPortfolio, asksYields, asksGuardians, guardianCardsShown, guardianChosenTurn, guardiansSaved, needsWallets, portfolioKeyOf, portfolioOnlyTurn, withBalanceAmount, withContactsNamed, withRecall,
   type NamedContact, type PendingTurn, type PortfolioReadResult, type TurnStart, type AgentTurnResult, type CopilotConversation, type CopilotEnvironment, type CopilotReply, type CopilotResultV2, type CopilotVerified, type ReplyLearning } from '../domain/copilot-conversation';
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult, type NotRunKind, type SurfaceAsk } from '../domain/copilot-agent';
 import type { AccountAskContext } from '../state/copilot-account';
@@ -360,6 +360,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     const interfaceLanguage = interfaceLanguageRef.current, replyLanguage = replyLanguageRef.current;
     return { ...interfaceLanguage ? { interfaceLanguage } : {}, ...replyLanguage ? { replyLanguage } : {}, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, workflow: current, context: store.context, wallet: now.wallet.account, walletChainId: now.wallet.chainId, pending: store.pending, facts,
       verified, ...view?.enabled ? { learning: view.learning } : {}, surface: 'WEB', poolReads: true, lendingReads: true, marketReads: true, portfolioReads: true, yieldReads: true, conditionReads: true, guardianReads: true, preparedAmounts: prepared.current, accountKey: accountRef.current?.scope ?? null,
+      ...agentic.current && (now.wallet.account || owners.solana) ? { sourceReads: true } : {},
       ...agentic.current ? { agent: true, structured: asked.current.structured, balanceAnswer: asked.current.balance, derivedAmounts: [...planAmounts(current), ...current === store.state.workflow ? [] : planAmounts(store.state.workflow, true)] } : {}, ...direct ? { canvasDrafts: true } : {} };
   }, []);
   const environmentNow = useCallback((): CopilotEnvironment => ({ ...contextNow(), ...recipientsNow() }), [contextNow, recipientsNow]);
@@ -749,10 +750,21 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       // BUILD-FLOFI-INTELLIGENCE-001: one content-free turn record (counters and codes only), best effort and never awaited by the chat.
       const measure = (reply: CopilotReply, next: CopilotConversation, interpreted: string | null) =>
         void copilotTurnReport(turnMetrics(before, reply, next, interpreted, 'WEB')).catch(() => undefined);
+      const fillSource = async (result: AgentTurnResult): Promise<AgentTurnResult | null> => {
+        const { snapshot: original } = result.next.draft!, evm = original.wallet, solana = original.solanaOwner ?? null;
+        const unchanged = () => !ended() && !contextChange(original, snapshotOf(environmentNow()));
+        if (!evm && !solana || !unchanged()) return ended() ? null : result;
+        const report = await readPortfolio(settled, false).catch(() => null);
+        if (!unchanged()) return ended() ? null : result;
+        return resolveSourceAsked(result.next, environmentNow(), report, { evm, solana }) ?? result;
+      };
       // Both a local answer and the agent's typed workflow call can leave a single amount open.
       // Resolve it once, before model feedback. A failed read leaves the existing balance controls available.
-      const fillShare = async (result: AgentTurnResult): Promise<AgentTurnResult | null> => {
+      const fillShare = async (given: AgentTurnResult): Promise<AgentTurnResult | null> => {
         if (ended()) return null;
+        // BUILD-FLOFI-UFA-003: where the money can come from, before how much of it. Read only when it can answer what FloFi is about to ask.
+        const result = given.reply.kind === 'CLARIFICATION' && sourceAsked(given.next, environmentNow()) ? await fillSource(given) : given;
+        if (!result || ended()) return null;
         const request = result.reply.kind === 'CLARIFICATION' ? engineAwaitingAmount(result.next) : null;
         if (!request?.relative || activeNetworkScope() !== 'PUBLIC_MAINNET') return result;
         const source = amountSource(request), original = result.next.draft!.snapshot;

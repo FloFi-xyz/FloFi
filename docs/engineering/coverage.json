@@ -4795,6 +4795,10 @@
     "app.server.wallet-holds.pg": {
       "path": "apps/reference-dapp/src/server/wallet-holds.pg.test.ts",
       "stage": "postgres"
+    },
+    "app.domain.financial-intent": {
+      "path": "apps/reference-dapp/src/domain/financial-intent.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -5282,7 +5286,8 @@
     "app.server.raydium-owed",
     "reference-compiler.kamino-farms",
     "app.delegation.automation-wallet-solana-acceptance",
-    "app.domain.spendable-balance"
+    "app.domain.spendable-balance",
+    "app.domain.financial-intent"
   ],
   "modules": [
     {
@@ -8724,7 +8729,8 @@
         "apps/reference-dapp/src/domain/exported-keys.ts",
         "apps/reference-dapp/src/domain/agent-claims.ts",
         "apps/reference-dapp/src/domain/percent-split.ts",
-        "apps/reference-dapp/src/domain/automation-about.ts"
+        "apps/reference-dapp/src/domain/automation-about.ts",
+        "apps/reference-dapp/src/domain/financial-intent.ts"
       ],
       "suites": [
         "app.domain.copilot-assist",
@@ -8807,7 +8813,8 @@
         "app.state.last-swap",
         "app.domain.exported-keys",
         "app.domain.agent-claims",
-        "app.domain.percent-split"
+        "app.domain.percent-split",
+        "app.domain.financial-intent"
       ],
       "gaps": [
         "Goal plans compose certified sequence steps including funded liquidity after a conversion when the position and range are stated; Channel Core uses the public-quote discovery adapter.",

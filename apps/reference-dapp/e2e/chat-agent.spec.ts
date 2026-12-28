@@ -157,6 +157,21 @@ test('the portfolio is shown whole, and a read that was refused is shown as one:
   await unasked(page); networkGuard.assertClean();
 });
 
+test('BUILD-FLOFI-UFA-003: where the money comes from is found in the balances, in dollars or tokens, and no model hears it', async ({ page, agent, networkGuard }) => {
+  const { wallet } = await open(page); await portfolio(page, wallet);
+  const step = (fields: Readonly<Record<string, unknown>>) => call('propose_workflow_steps', { language: 'PT', actions: [{ type: 'SWAP', outputAsset: 'ETH', ...fields }] });
+  // More than the one balance there is: said with what there is, and the request goes on with another amount.
+  agent.calls([step({ inputAsset: 'USDC', amount: '90000' })]); await say(page, 'troque 90000 USDC por ETH');
+  await expect(log(page)).toContainText('Saldo insuficiente. Outro valor?'); await expect(log(page)).toContainText(/Disponível: [\d.,]+ USDC · Base/); await page.screenshot({ path: test.info().outputPath('short.png') });
+  agent.calls([step({ share: { kind: 'USD', value: '20' } })]); await say(page, 'então compre 20 dólares de ETH');
+  // No token was said, so the one that covers it is theirs to press.
+  await button(log(page), 'USDC · Base').click(); await answered(page);
+  await expect(log(page)).toContainText('US$ 20 ≈ 20 USDC'); await expect(button(page.locator('.copilot-after'), 'Simulate workflow')).toBeEnabled();
+  expect(await fits(page)).toEqual([]); await page.screenshot({ path: test.info().outputPath('dollars.png') });
+  agent.says('Certo.'); await say(page, 'obrigado'); kept(agent, [/Saldo insuficiente/, /Disponível/, /Sai de/, wallet.address]);
+  await unasked(page); networkGuard.assertClean();
+});
+
 test('a plan is saved from the chat as it stands: no simulation, no wallet request, and its name stays here', async ({ page, agent, networkGuard }) => {
   const { wallet } = await open(page), simulated: string[] = [];
   page.on('request', request => { if (/simulat|quote|review/i.test(new URL(request.url()).pathname)) simulated.push(request.url()); });

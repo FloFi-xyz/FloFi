@@ -48,9 +48,11 @@ const PRIVATE = /7[,.]?162|5[,.]?662|388[,.]?56|777[,.]?12|1[,.]4213|My loan|My 
 const balances = async (wallet: { namespace: string; address: string }) => ({ format: 'flofi.wallet-portfolio.v2', accounts: [{ ecosystem: wallet.namespace === 'solana' ? 'solana' : 'evm', address: wallet.address }], observedAt: new Date().toISOString(), mocked: false, priceSource: null, pricedTotalUsd: null, unlisted: 0, unpricedCount: 1,
   networks: [{ id: 'base', name: 'Base', chain: 'eip155:8453', chainId: 8453, ecosystem: 'evm', status: 'READ', provenance: 'PUBLIC_MAINNET', observedAt: new Date().toISOString(), block: '1', slot: null, tokens: 'ALL', uncheckedTokens: 0, code: null }],
   holdings: [{ networkId: 'base', network: 'Base', chain: 'eip155:8453', symbol: 'USDC', name: 'USDC', address: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', decimals: 6, units: '777123456', displayUnits: '777123456', displayBasis: 'RAW', unavailableCode: null, native: false, provenance: 'PUBLIC_MAINNET', price: null, valueUsd: null, logo: null }] });
-function chat({ language = 'EN' as 'EN' | 'PT', agent = true } = {}) {
+/** `unread`: how many balance reads fail before one answers, so a request with no network is asked for one. */
+function chat({ language = 'EN' as 'EN' | 'PT', agent = true, unread = 0 } = {}) {
+  let failing = unread;
   const interpreter = channelInterpreter({ FLOFI_COPILOT: 'live', FLOFI_COPILOT_TELEMETRY: 'off' }, { enabled: true, billingSurface: 'TELEGRAM', toolkit: null, live: async () => ({ ok: true, provider: 'OPENAI', apiKey: 'sk-test', settings: { model: 'scripted', temperature: null, maxOutputTokens: 2_000, reasoningEffort: null, timeoutMs: 5_000 } }) as never })!;
-  const access = { tag: 'grant-one', wallets: [{ namespace: 'eip155', address: FIXTURE_EVM }, { namespace: 'solana', address: FIXTURE_SOLANA }, { namespace: 'eip155', address: FIXTURE_OTHER_EVM }], port: { balances, snapshot: async (wallets: never) => ({ ok: true, snapshot: fixtureSnapshot({ wallets }) }) },
+  const access = { tag: 'grant-one', wallets: [{ namespace: 'eip155', address: FIXTURE_EVM }, { namespace: 'solana', address: FIXTURE_SOLANA }, { namespace: 'eip155', address: FIXTURE_OTHER_EVM }], port: { balances, snapshot: async (wallets: never) => failing-- > 0 ? { ok: false, code: 'PORTFOLIO_UNAVAILABLE' } : { ok: true, snapshot: fixtureSnapshot({ wallets }) } },
     guardians: { view: async () => ({ ok: true, value: guardiansView(rules) }), histories: async () => [] } };
   let state: ChannelState = { ...freshState(language), greeted: true }, clock = Date.parse(AT);
   const turn = async (content: InboundContent, rounds: readonly Round[]) => {
@@ -115,7 +117,7 @@ describe('a plan of several steps is one plan', () => {
 
 describe('nothing older or already done answers for something newer', () => {
   it('a button under a question about another request is over, even when both ask the same words', async () => {
-    const c = chat(), first = await c.say('put 10 USDC into ETH', { calls: [steps([swap({ network: null })])] }), second = await c.say('no, put 5 USDC into USDT', { calls: [steps([swap({ network: null, outputAsset: 'USDT', amount: '5' })])] });
+    const c = chat({ unread: 2 }), first = await c.say('put 10 USDC into ETH', { calls: [steps([swap({ network: null })])] }), second = await c.say('no, put 5 USDC into USDT', { calls: [steps([swap({ network: null, outputAsset: 'USDT', amount: '5' })])] });
     expect(await c.tap(first.choices.find(choice => choice.label === 'Base')!.id)).toMatchObject({ outcome: 'CHOICE_CLOSED', command: null }); expect((await c.tap(second.choices.find(choice => choice.label === 'Base')!.id)).command).toMatchObject({ input: { amount: '5', selection: { to: 'USDT' } } });
   });
   it('a corrected answer that says the whole message again is done once, and nothing done is said to be left', async () => {

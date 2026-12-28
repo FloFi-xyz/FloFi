@@ -732,6 +732,17 @@ function moneyNotTokens(g: Grounding, value: string): boolean {
   const said = g.typed?.amountSaid;
   return said !== undefined && (/[$€£]/.test(said) || said.split(/[^\p{L}]+/u).some(word => fiatReference(word) !== null));
 }
+/**
+ * BUILD-FLOFI-UFA-003: whether the message writes this figure as dollars alone: "$50 of SOL", "50 dólares de SOL com USDC". Then it is a value, also where the token it is paid with is a dollar one.
+ * "$50 USDC" is fifty USDC.
+ */
+export function writtenAsDollars(text: string, value: string): boolean {
+  const written = [...withoutIdentifiers(text).matchAll(/(us\$|r\$|[$€£])?\s*(?<![\p{L}\d.,])(\d(?:[\d.,]*\d)?)(?:\s*(\p{L}[\p{L}\d]*))?/giu)].filter(match => amountReadings(match[2]!).includes(canonicalDecimal(value)));
+  return written.length > 0 && written.every(match => fiatReference(match[3]) === 'USD' || /^(?:us)?\$$/i.test(match[1] ?? '') && !/^(?:[A-Z][A-Z0-9]{2,}|usd[a-z])$/.test(match[3] ?? ''));
+}
+/** Whether the message writes this figure as an amount of a token: of the one that is spent, of a dollar token or of a network's own coin. "30 USDC" is no value in dollars. */
+export const writtenAsToken = (text: string, value: string, asset: string | null): boolean => figuresOf(text, canonicalDecimal(value))
+  .some(match => match[2] !== undefined && (/^(?:usd[cgt]|w?eth|sol|w?btc)$/i.test(match[2]) || match[2].toUpperCase() === asset?.toUpperCase()));
 /** The figure of a change as the message writes it, when that is a percentage and an amount was typed, or an amount and a percentage was typed. Null: the same, or not written. */
 function otherUnit(text: string, value: string, unit: 'TOKEN' | 'PERCENT', asset: string | null): string | null {
   if (unit === 'TOKEN') return percentOnlyAmount(text, value) ? `${value}%` : null;
