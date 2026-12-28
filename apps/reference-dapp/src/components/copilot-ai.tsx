@@ -608,8 +608,8 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   const [balanceRead, setBalanceRead] = useState<typeof lastRead.current>(null);
   useEffect(() => {
     if (!balanceRead) return;
-    const timer = window.setTimeout(() => setBalanceRead(null), Math.max(0, balanceRead.at + FUNDING_KEPT_MS - Date.now()));
-    return () => window.clearTimeout(timer);
+    const timer = setTimeout(() => setBalanceRead(null), Math.max(0, balanceRead.at + FUNDING_KEPT_MS - Date.now()));
+    return () => clearTimeout(timer);
   }, [balanceRead]);
   /** One read of the person's portfolio for the message being answered (`state/copilot-market-reads.ts`): never made for a message that does not ask about their funds. */
   const readPortfolio = useCallback((settled: () => Promise<void>, named = true): Promise<PortfolioReadResult> => {
