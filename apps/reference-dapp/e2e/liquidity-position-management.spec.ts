@@ -211,7 +211,7 @@ test('Dashboard → 50% withdrawal: discovered facts and capability-driven actio
     // The browser recovers the run and shows it reconciled with its evidence; the page itself never asked the wallet for a transaction.
     const workspace = await recoveredExecute(page);
     await expect(workspace).toContainText(W.completed, { timeout: 30_000 });
-    await expect(workspace).toContainText('1. Remove liquidity');
+    await expect(workspace).toContainText('1. Remove 50% of liquidity');
     await expect(workspace).toContainText('50% · #9001');
     await expect(workspace).toContainText(W.reconciled);
     await expect(workspace).toContainText(W.stays);

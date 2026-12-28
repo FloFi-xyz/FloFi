@@ -102,7 +102,7 @@ describe('central product locale catalog', () => {
     const messages = [...outcomes.map(outcome => financialObservationMessage({ outcome, checkedAt: '2026-10-28T00:00:00Z', reason: 'TEST' })),
       ...['UNIVERSAL_AWAITING_FINALITY', 'ROUTER_AWAITING_FINALITY'].map(reason => financialObservationMessage({ outcome: 'DESTINATION_OBSERVED', checkedAt: '', reason }))];
     // Execution reconciliation regression: a delivery that only awaits finality says so (network, not FloFi) and asks for nothing.
-    expect(financialObservationMessage({ outcome: 'DESTINATION_OBSERVED', checkedAt: '', reason: 'UNIVERSAL_AWAITING_FINALITY' })).toMatch(/network finality, not a FloFi delay\. FloFi checks it again automatically; no action or signature/);
+    expect(financialObservationMessage({ outcome: 'DESTINATION_OBSERVED', checkedAt: '', reason: 'UNIVERSAL_AWAITING_FINALITY' })).toBe('The network is still confirming the delivery. The status updates on its own; nothing to sign.');
     expect(financialObservationMessage({ outcome: 'DESTINATION_OBSERVED', checkedAt: '', reason: 'UNIVERSAL_DELIVERY_NOT_INDEPENDENTLY_VERIFIABLE' })).toMatch(/^A destination transfer was verified/);
     for (const message of new Set([...messages, ...Object.keys(portugueseFinancialExecution)])) {
       expect(translate('EN', message)).toBe(message);

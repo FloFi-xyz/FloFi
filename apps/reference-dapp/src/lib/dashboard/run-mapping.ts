@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Owner filter adapted from the Dashboard delivery; final truth reuses UX-005 projections.
-import { DESTINATION_OBSERVED_MESSAGE, type ExecutionLifecycle } from '../../domain/execution-lifecycle';
+import type { ExecutionLifecycle } from '../../domain/execution-lifecycle';
 import type { ExecutionRecovery } from '../../domain/execution-recovery';
 import { projectExecutionResult } from '../../domain/execution-result';
 import { REFUND_CONFIRMED_MESSAGE, REFUND_RECORDED_MESSAGE, refundObservationMessage } from '../../domain/financial-observation';
@@ -219,7 +219,7 @@ export function projectDashboardRun(run: DashboardRun, progress: ExecutionLifecy
   } else if (run.status === 'DESTINATION_OBSERVED' && !run.attentionRequired) {
     // BUILD-FLOFI-EXECUTION-UX-RELIABILITY-001 (EXEC-02): a bridge records DESTINATION_OBSERVED only once its fill is verified on the destination
     // chain; finality and the definitive reconciliation are still pending (never "completed", nothing to sign again).
-    status = 'In progress'; message = DESTINATION_OBSERVED_MESSAGE;
+    status = 'In progress'; message = 'Delivered on the destination network. Final confirmation is pending; the status updates on its own.';
   } else if (['RESERVED', 'SUBMITTING', 'PENDING', 'HASH', 'SOURCE_SUBMITTED', 'SOURCE_CONFIRMED', 'IN_FLIGHT', 'DESTINATION_OBSERVED', 'SIGNED', 'POSTING', 'POSTED', 'OPEN', 'SETTLING', 'FULFILLED', 'PARTIALLY_FILLED', 'PAYMENT_PENDING', 'PAYMENT_SETTLED'].includes(run.status)) {
     status = 'In progress'; message = 'The recorded execution is still awaiting its final outcome.';
   } else if (run.status === 'CONFIRMED') {

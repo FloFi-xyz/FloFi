@@ -23,6 +23,7 @@ import { circleUnavailableReason } from '../domain/token-fee';
 import { isIncludedNetworkFee, paidToPimlicoNote, SIGNATURES_LABEL } from '../domain/gas-payment';
 import type { NativeFeeShortfall } from '../user-funded/groups';
 import { OperationSummary, StepSummaryCard } from './operation-summary';
+import { localAmount, permissionText } from '../domain/token-amount-display';
 import { ReviewWalletAsks } from './review-wallet-asks';
 import { liquidityPositionResultRows, positionWorkflowOf } from '../domain/liquidity-position-summary';
 import { JUPITER_PERPS_MATERIAL_DETAILS } from '../domain/jupiter-perps-presentation';
@@ -122,7 +123,7 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
   // UX-01 / UX-03: each simulated step in the shared step card — its action, the amount the owner configured exactly as set (never reformatted)
   // and its simulated result, its network in a pill and a shortened recipient (full address one click away).
   const stepCard = (variant: 'icons' | 'numbered') => <StepSummaryCard variant={variant} items={sim.steps.map(s => ({ key: s.id, action: s.action, title: s.action,
-    amount: s === nativeSwap ? null : <>{t(s.input)}{s.result ? <>{' → '}<TokenAmountText className="numeric" value={s.result}/></> : null}</>,
+    amount: s === nativeSwap ? null : <>{localAmount(t(s.input), language)}{s.result ? <>{' → '}<TokenAmountText className="numeric" value={s.result}/></> : null}</>,
     network: s.networks.length ? s.networks.join(' → ') : null,
     recipient: s.destination ? { address: s.destination, own: Boolean(s.destinationOwned) } : null,
     // V2-UX-TRANSFERS-002: a single Send's private message (the sender's own draft; never part of the workflow or the transaction).
@@ -131,7 +132,7 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
   // A position-management workflow keeps its own rows; any other workflow states its steps in the step card above these rows (`stepCard`).
   const resultRows = <>
     {nativeSwap?.result && <>
-      <div><dt>{t('You swap')}</dt><dd className="numeric">{t(nativeSwap.input)}</dd></div>
+      <div><dt>{t('You swap')}</dt><dd className="numeric">{localAmount(t(nativeSwap.input), language)}</dd></div>
       <div><dt>{t('Estimated receipt')}</dt><dd className="numeric"><TokenAmountText value={`≈ ${nativeSwap.result}`}/></dd></div>
     </>}
     {position ? positionRows(stage) : <>
@@ -209,7 +210,7 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
         {/* UX-03: each token approval as "Access to <token>" — its limit and who may spend it — visible before anything is signed. */}
         {review.approvals.map((approval, index) => <div key={`${index}:${approval.symbol}:${approval.address}`} className="review-access-row" data-review-access={approval.symbol}><dt>{t('Access to {0}', approval.symbol)}</dt>
           <dd>{approval.unlimited ? t('This allowance has no spending cap. It remains available to the spender until changed or revoked.')
-            : <span className="numeric">{t(approval.value)}</span>}<small className="review-block-qualifier">{t('{0} can use it', t(approval.spender))}</small></dd></div>)}
+            : <span className="numeric">{permissionText(approval.value, language, t)}</span>}<small className="review-block-qualifier">{t('{0} can use it', t(approval.spender))}</small></dd></div>)}
         {signatures.map(line => <div key={line.label}><dt>{t(line.label)}</dt><dd>{t(line.value)}</dd></div>)}
         {!position && typeof walletRequests === 'number' && <div><dt>{t('Expected wallet confirmations')}</dt><dd>{walletRequests}</dd></div>}
       </ReviewWalletAsks>}

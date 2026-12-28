@@ -112,6 +112,7 @@ export const CIRCLE_REFUSAL: Readonly<Record<string, string>> = {
   FIRST_USE_MAXIMUM_EXCEEDED: 'This operation needs a higher network fee than the maximum you agreed to, so nothing was sent. Authorize again to see the new maximum.',
   FIRST_USE_DEADLINE_PASSED: 'FloFi did not send this request after its time window ended (it would only have failed and still cost you the network fee). It did not execute, and no network fee was taken.',
   CIRCLE_OPERATION_NOT_INCLUDED: CIRCLE_LEFT_OUT.CIRCLE_OPERATION_NOT_INCLUDED!,
+  USER_OPERATION_CANCELLED: 'You cancelled this request from your wallet, so its steps did not run and can no longer run.',
   FIRST_USE_NOT_INCLUDED: 'The network did not include this request before its time window ended, so its payments did not run and can no longer run. If the network still includes it, it can only cost its network fee.',
 };
 /**

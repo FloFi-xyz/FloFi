@@ -9,6 +9,8 @@ import { openEditorSection } from './build-entry-navigation';
 // fail-closed paths of the composed flow. They are diagnostic (never DEVNET_EXECUTED) and use the engineering panel's own buttons.
 const panel = (page: Page) => page.getByRole('region', { name: 'Solana Devnet swap and liquidity', exact: true });
 const phase = (page: Page, value: string) => expect(panel(page).locator(`[data-composition-phase="${value}"]`)).toBeVisible({ timeout: 30_000 });
+/** The steps the execution card says are completed. */
+const completedSteps = (page: Page) => page.locator('.execution-result-compact .execution-receipt-steps > li[data-tone="success"]');
 test.afterEach(async ({ page }, info) => { if (info.status !== info.expectedStatus) console.error('Composition failure:', await panel(page).locator('pre').textContent().catch(() => 'no panel')); });
 async function send(page: Page, text: string) {
   await sendChatCommand(page, text);
@@ -57,7 +59,7 @@ test('one reviewed swap, the reconciled output bound to the position, one freshl
   expect(evidence.bundle.receipts).toHaveLength(2);
   // Each operation's progress in the existing execution timeline.
   await openEditorSection(page, 'Execute');
-  await expect(page.locator('.execution-timeline .execution-step.execution-state-confirmed')).toHaveCount(2);
+  await expect(completedSteps(page)).toHaveCount(2);
   expect(errors).toEqual([]);
 });
 
@@ -123,12 +125,12 @@ test('a wallet that changes the reviewed swap is refused before broadcast; Execu
   await expect(panel(page).getByRole('status')).toContainText('Your wallet added 2 instruction(s) from Lighthouse that FloFi could not verify as read-only protection checks');
   // Execute: a concrete outcome and a way forward, never a terminal "Cancelled".
   await openEditorSection(page, 'Execute');
-  const swapStep = page.locator('.execution-timeline .execution-step').first();
-  await expect(swapStep).toHaveClass(/execution-state-not-submitted/);
-  await expect(swapStep).toContainText('that FloFi could not verify as read-only protection checks of the transaction you reviewed, so it did not send it and nothing reached Solana.');
-  await expect(page.locator('.execution-timeline .execution-step').nth(1)).toHaveClass(/execution-state-waiting/);
-  await expect(page.getByRole('complementary', { name: 'Execution result summary' })).toContainText('Transaction not submitted');
-  await expect(page.locator('.execution-timeline')).not.toContainText('Cancelled');
+  const outcome = page.getByRole('complementary', { name: 'Execution result summary' });
+  await expect(outcome).toContainText('Transaction not submitted');
+  // BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P04): the reason is in the card itself, with each step's state; there is no technical disclosure to open.
+  await expect(outcome.getByRole('note')).toContainText('that FloFi could not verify as read-only protection checks of the transaction you reviewed, so it did not send it and nothing reached Solana.');
+  await expect(outcome.locator('.execution-receipt-steps > li')).toHaveCount(2); await expect(outcome.locator('.execution-receipt-steps > li').nth(1)).toContainText('Not run');
+  await expect(completedSteps(page)).toHaveCount(0); await expect(outcome).not.toContainText('Cancelled');
   await page.locator('.execution-lifecycle-actions').getByRole('button', { name: 'Simulate again', exact: true }).click();
   await openSimulationDetails(page);
   await phase(page, 'SIMULATED');
@@ -145,7 +147,7 @@ test('a wallet that changes the reviewed swap is refused before broadcast; Execu
   await phase(page, 'COMPLETED');
   expect(await signRequests(page)).toBe(3); expect(await devnetControl({ action: 'sent' })).toBe(2);
   await openEditorSection(page, 'Execute');
-  await expect(page.locator('.execution-timeline .execution-step.execution-state-confirmed')).toHaveCount(2);
+  await expect(completedSteps(page)).toHaveCount(2);
   expect(errors).toEqual([]);
 });
 
@@ -164,7 +166,7 @@ test('a Phantom-like wallet signs the exact reviewed swap and position: both sen
   await phase(page, 'COMPLETED');
   expect(await signRequests(page)).toBe(2); expect(await devnetControl({ action: 'sent' })).toBe(2);
   await openEditorSection(page, 'Execute');
-  await expect(page.locator('.execution-timeline .execution-step.execution-state-confirmed')).toHaveCount(2);
+  await expect(completedSteps(page)).toHaveCount(2);
   expect(errors).toEqual([]);
 });
 
@@ -183,7 +185,7 @@ test('a Phantom wallet with Lighthouse protections signs verified guards on the 
   await phase(page, 'COMPLETED');
   expect(await signRequests(page)).toBe(2); expect(await devnetControl({ action: 'sent' })).toBe(2);
   await openEditorSection(page, 'Execute');
-  await expect(page.locator('.execution-timeline .execution-step.execution-state-confirmed')).toHaveCount(2);
+  await expect(completedSteps(page)).toHaveCount(2);
   expect(errors).toEqual([]);
 });
 
@@ -226,6 +228,6 @@ test('a reconciled swap continues to its Orca position through the Canvas after 
   expect(await signRequests(page)).toBe(1); expect(await devnetControl({ action: 'sent' })).toBe(2);
   expect(await runId()).toBe(run);
   await openEditorSection(page, 'Execute');
-  await expect(page.locator('.execution-timeline .execution-step.execution-state-confirmed')).toHaveCount(2);
+  await expect(completedSteps(page)).toHaveCount(2);
   expect(errors).toEqual([]);
 });

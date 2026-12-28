@@ -1766,10 +1766,6 @@
       "path": "apps/reference-dapp/src/components/live-canvas-build.test.tsx",
       "stage": "unit"
     },
-    "app.components.execute-details-choice": {
-      "path": "apps/reference-dapp/src/components/execute-details-choice.test.tsx",
-      "stage": "unit"
-    },
     "app.server.wallet-activity": {
       "path": "apps/reference-dapp/src/server/wallet-activity.test.ts",
       "stage": "unit"
@@ -3505,6 +3501,10 @@
       "path": "apps/reference-dapp/src/server/universal-router/route-economics.test.ts",
       "stage": "unit"
     },
+    "app.server.bridge-read-turns": {
+      "path": "apps/reference-dapp/src/server/bridge-read-turns.test.ts",
+      "stage": "unit"
+    },
     "app.server.bridge-read-rpc-log-range": {
       "path": "apps/reference-dapp/src/server/bridge-read-rpc-log-range.test.ts",
       "stage": "unit"
@@ -4970,7 +4970,6 @@
     "app.domain.canvas-execution",
     "app.components.live-canvas",
     "app.components.live-canvas-build",
-    "app.components.execute-details-choice",
     "app.server.wallet-activity",
     "app.components.wallet-activity",
     "app.components.saved-workflows",
@@ -7873,7 +7872,6 @@
         "app.domain.canvas-execution",
         "app.components.live-canvas",
         "app.components.live-canvas-build",
-        "app.components.execute-details-choice",
         "app.server.wallet-activity",
         "app.components.wallet-activity",
         "app.components.defi-positions",
@@ -11768,6 +11766,7 @@
         "apps/reference-dapp/src/server/bridge-build-estimate.ts",
         "apps/reference-dapp/src/server/bridge-discovery.ts",
         "apps/reference-dapp/src/server/bridge-read-rpc.ts",
+        "apps/reference-dapp/src/server/read-ahead.ts",
         "apps/reference-dapp/src/server/log-scan-rpc.ts",
         "apps/reference-dapp/src/server/bridge-service.ts",
         "apps/reference-dapp/src/server/build009-lifi.ts",
@@ -11856,6 +11855,7 @@
         "app.server.universal-router.layerzero-service",
         "app.server.universal-router.route-economics",
         "app.server.bridge-read-rpc-log-range",
+        "app.server.bridge-read-turns",
         "app.server.log-scan-rpc"
       ],
       "gaps": [

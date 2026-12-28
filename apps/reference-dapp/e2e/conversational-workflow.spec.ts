@@ -155,7 +155,8 @@ test('Build 0 request → card at once → Review in chat → workflow confirmat
   await expect(page.locator('.execution-status-panel')).toContainText('Execution completed');
   await page.screenshot({ path: '.tmp/build0-execute-result.png', fullPage: true });
   await expect(page.locator('.execution-status-panel')).toContainText('1 of 1');
-  await expect(page.locator('.execution-plan')).toContainText('Action transaction');
+  // BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P04): the transactions are the card's own explorer links, not a technical list beside it.
+  await expect(page.locator('.execution-status-panel').getByRole('link', { name: /View transaction/ })).toHaveCount(1);
   await expect(page.getByText(/^(Result details|View technical details)$/)).toHaveCount(0);
   await page.getByRole('button', { name: 'View in Dashboard', exact: true }).click();
   await expect(page).toHaveURL(/\/app\/dashboard$/);

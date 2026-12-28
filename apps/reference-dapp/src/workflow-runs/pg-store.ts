@@ -14,7 +14,7 @@
 import { CERTIFIED_FORWARD_MIGRATIONS, SHIPPED_MIGRATIONS, type Database, type Queryable, type Row } from '@defi-workflow-engine/cloud-runtime';
 import type { StrategyInput, StrategySpec } from '../engine/strategy-spec';
 import type { ApprovalRequesterKind, RequesterScope, WalletRef } from '../platform/handoff-store.ts';
-import { ADVANCE_REARM_COOLDOWN_MS, CIRCLE_OPERATION_NOT_INCLUDED, WALLET_BATCH_ANSWER_RECOVERED, WALLET_BATCH_NOT_EXECUTED, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_REQUEST_REJECTED, WORKFLOW_RUN_ADVANCE_KIND, canEndWorkflow, groupInFlight, walletBatchUnanswered, type RunMode,
+import { CLOSED_BATCH_RETRY_MS, CLOSED_BATCH_WATCH_MS, ADVANCE_REARM_COOLDOWN_MS, CIRCLE_OPERATION_NOT_INCLUDED, WALLET_BATCH_ANSWER_RECOVERED, WALLET_BATCH_NOT_EXECUTED, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_REQUEST_REJECTED, WORKFLOW_RUN_ADVANCE_KIND, canEndWorkflow, groupInFlight, walletBatchUnanswered, type RunMode,
   type RunState, type StepState } from './state-machine.ts';
 import type { ExecutionGroup, GroupStrategy, SigningTime } from './execution-groups.ts';
 import { plannedGroupCode } from './owner-step-circle.ts';
@@ -669,6 +669,29 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
       const row = (await db.query('SELECT at FROM workflow_run_events WHERE tenant_id = $1 AND run_id = $2 ORDER BY event_id DESC LIMIT 1', [tenantId, runId])).rows[0];
       return row ? date(row.at) : null;
     },
+    /**
+     * BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P01): stopped runs with a wallet batch whose outcome is unknown and that the chain was not asked about conclusively yet
+     * (nothing proven beside the closed group, no conclusive look recorded, no late answer of the wallet, which an operator compares), least recently asked first. Each is asked at most once per cooldown, and no longer than
+     * `CLOSED_BATCH_WATCH_MS` after it stopped. Reads only: `readClosedBatches` queues the read.
+     */
+    async closedBatchesToRead(limit: number, now: Date): Promise<readonly string[]> {
+      return (await db.query(`SELECT r.run_id FROM workflow_runs r
+          LEFT JOIN LATERAL (SELECT max(w.created_at) AS at FROM work_items w WHERE w.tenant_id = r.tenant_id AND w.kind = $2 AND w.dedupe_key = r.run_id) asked ON true
+        WHERE r.tenant_id = $1 AND r.state IN ('HALTED', 'CANCELLED') AND r.updated_at > $4::timestamptz - make_interval(secs => $5::double precision / 1000)
+          AND (asked.at IS NULL OR asked.at <= $4::timestamptz - make_interval(secs => $6::double precision / 1000))
+          AND NOT EXISTS (SELECT 1 FROM work_items w WHERE w.tenant_id = r.tenant_id AND w.kind = $2 AND w.dedupe_key = r.run_id AND w.state IN ('READY', 'LEASED'))
+          AND EXISTS (SELECT 1 FROM workflow_run_groups g WHERE g.tenant_id = r.tenant_id AND g.run_id = r.run_id AND g.code = $3 AND g.state IN ('BLOCKED', 'SKIPPED')
+            AND g.strategy = 'EVM_WALLET_BATCH' AND g.prepared->>'preparedAt' IS NOT NULL AND g.owner_authorization IS NULL AND g.submission IS NULL
+            AND NOT EXISTS (SELECT 1 FROM workflow_run_events e WHERE e.tenant_id = g.tenant_id AND e.run_id = g.run_id AND e.detail->>'group' = g.group_index::text
+              AND (e.kind = ANY($7::text[]) OR e.kind = 'GROUP_ANSWER_AFTER_STOP' AND (e.detail->>'batchIdReported' = 'true' OR e.detail->>'hashes' ~ '^[1-9][0-9]*$'))))
+        ORDER BY asked.at NULLS FIRST, r.run_id LIMIT $8`,
+      [tenantId, WORKFLOW_RUN_ADVANCE_KIND, WALLET_BATCH_OUTCOME_UNKNOWN, now, CLOSED_BATCH_WATCH_MS, CLOSED_BATCH_RETRY_MS, [AFTER_CLOSE_EVENT, BATCH_WINDOW_EVENT], Math.min(Math.max(1, limit), 50)])).rows
+        .map(r => String(r.run_id));
+    },
+    /** Queues the worker's own read of a stopped run's unknown batches (`lost-batch-answer.ts`); nothing when the run already has work waiting. */
+    readClosedBatches: async (runId: string): Promise<void> => { await db.query(`INSERT INTO work_items (tenant_id, kind, dedupe_key, run_id, payload, state, available_at)
+        VALUES ($1, $2, $3, NULL, jsonb_build_object('runId', $3::text, 'closedBatches', 'automatic'), 'READY', now())
+        ON CONFLICT (tenant_id, kind, dedupe_key) WHERE state IN ('READY', 'LEASED') DO NOTHING`, [tenantId, WORKFLOW_RUN_ADVANCE_KIND, runId]); },
     /**
      * Open runs whose advance item is missing (defense in depth; the sweep re-arms them).
      *

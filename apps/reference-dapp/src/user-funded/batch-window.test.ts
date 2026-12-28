@@ -67,6 +67,43 @@ describe('a batch whose answer was lost', () => {
   });
 });
 
+/**
+ * BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P01): the same two incidents as production really holds them (read on Base, 2026-12-28): the account had no code, and the
+ * public endpoint answers its whole history and refuses every log query. The proof asked for logs all the same, so neither could ever be told.
+ */
+describe('an account without code needs no logs', () => {
+  const plain: Sent = { block: 5_120, nonce: 61, to: PAYEE, value: 2n * 10n ** 15n }, bare = { code: () => '0x', dead: 'eth_getLogs' };
+  it('proves that the batch never ran while every log query is refused, and asks for none', async () => {
+    const nothing = chain([], bare), other = chain([plain], bare);
+    expect(await observeBatchWindow(nothing.transport, batch(7n * 10n ** 15n))).toMatchObject({ state: 'NOT_EXECUTED', transactions: 0, elsewhere: null });
+    expect(await observeBatchWindow(other.transport, batch(7n * 10n ** 15n))).toMatchObject({ state: 'NOT_EXECUTED', transactions: 1, elsewhere: null });
+    for (const read of [nothing, other]) expect(read.reads).not.toContain('eth_getLogs');
+  });
+  it('the same payment made on its own is still told, never read as the batch', async () => {
+    expect(await observeBatchWindow(chain([plain], bare).transport, batch(2n * 10n ** 15n))).toMatchObject({ state: 'NOT_EXECUTED', elsewhere: pad(0xaaa0) });
+  });
+  it('an account that has code, or had an authorization take effect inside the window, still needs its logs', async () => {
+    const p = batch(7n * 10n ** 15n), through = { block: 5_040, topic: erc4337.USER_OPERATION_EVENT_TOPIC };
+    // It is a pinned delegate throughout.
+    expect(await observeBatchWindow(chain([], { dead: 'eth_getLogs' }).transport, p)).toEqual({ state: 'UNPROVEN', reason: 'BATCH_WINDOW_RPC_UNAVAILABLE', final: false });
+    // No code at either end, but delegated and cleared again in between: an authorization used one of its numbers.
+    const between = { code: (b: number) => b >= 5_030 && b < 5_060 ? DELEGATED : '0x' };
+    const cycle: Sent[] = [{ block: 5_030, nonce: 61, to: OTHER, type: '0x4', authorizationList: [{ nonce: hex(62), address: erc4337.DELEGATOR_IMPLEMENTATION }] },
+      { block: 5_060, nonce: 63, to: OTHER, type: '0x4', authorizationList: [{ nonce: hex(64), address: address('00') }] }];
+    const extraNonces = [5_030, 5_060];
+    for (const logs of [[], [through]]) {
+      const seen = await observeBatchWindow(chain(cycle, { ...between, extraNonces, logs }).transport, p);
+      expect(seen.state).not.toBe('EXECUTED');
+      if (logs.length) expect(seen).toMatchObject({ state: 'UNPROVEN' });
+    }
+    expect(await observeBatchWindow(chain(cycle, { ...between, extraNonces, dead: 'eth_getLogs' }).transport, p)).toMatchObject({ state: 'UNPROVEN' });
+    // The same with every number explained: the clearing hides beside an authorization of a pinned delegate that did not take effect. Only the logs can tell.
+    const hidden: Sent[] = [cycle[0]!, { ...cycle[1]!, authorizationList: [{ nonce: hex(64), address: address('00') }, { nonce: hex(64), address: erc4337.DELEGATOR_IMPLEMENTATION }] }];
+    expect(await observeBatchWindow(chain(hidden, { ...between, extraNonces, logs: [through] }).transport, p)).toEqual({ state: 'UNPROVEN', reason: 'BATCH_WINDOW_ACCOUNT_OPERATION_FOUND', final: true });
+    expect(await observeBatchWindow(chain(hidden, { ...between, extraNonces, dead: 'eth_getLogs' }).transport, p)).toEqual({ state: 'UNPROVEN', reason: 'BATCH_WINDOW_RPC_UNAVAILABLE', final: false });
+  });
+});
+
 describe('the two incidents (sanitized)', () => {
   // One plain transfer of 0.002 ETH, in the second request's window only.
   const plain: Sent = { block: 5_520, nonce: 61, to: PAYEE, value: 2n * 10n ** 15n };

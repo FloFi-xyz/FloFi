@@ -647,7 +647,6 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
     fee('Network fee', gas.amount, gas.token.decimals, gas.token.symbol, `Paid from your ${gas.token.symbol} to Pimlico.`, 'CEILING');
     if (s) s.details.push({ label: 'Network fee payer (Pimlico)', value: gas.feePayer }, { label: 'Network fee payment address', value: gas.paymentAddress });
   };
-  const approvals = (required: boolean) => { if (required) warn('info', 'Token approval is required before execution.'); };
   const networkFees = (f: { totalUpperBoundWei: string | null; executionFeeUpperBoundWei: string; l1FeeUpperBoundWei: string | null }) => {
     if (f.totalUpperBoundWei !== null) fee('Maximum network fee', f.totalUpperBoundWei, 18, 'ETH', 'Includes execution and L1 data fees.', 'CEILING');
     else { fee('Maximum execution fee', f.executionFeeUpperBoundWei, 18, 'ETH', undefined, 'CEILING'); warn('attention', 'The L1 data fee is not available; the network fee total is incomplete.'); }
@@ -672,7 +671,6 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
       if (s) s.resultLabel = 'Expected action';
       for (const budget of q.manifest.gasBudgets) if ('nativeId' in budget.asset && budget.asset.nativeId === 'ETH') fee('Maximum network fee', budget.maximumAmount, budget.asset.decimals, 'ETH', undefined, 'CEILING');
       health(s, q.borrow?.expectedPostHealthFactor ?? q.repay?.expectedPostHealthFactor ?? q.withdraw?.expectedPostHealthFactor);
-      approvals(q.approvalRequired);
       if (q.borrow) warn('attention', 'Borrowing creates variable-rate debt and changes your collateral risk.');
       break;
     }
@@ -690,7 +688,6 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
         if (s && q.completed.includes(id)) s.details.push({ label: 'Step status', value: 'Already completed' });
       }
       for (const budget of q.manifest.gasBudgets) if ('nativeId' in budget.asset && budget.asset.nativeId === 'ETH') fee('Maximum network fee', budget.maximumAmount, budget.asset.decimals, 'ETH', 'Workflow ceiling, including L1 data fees.', 'CEILING');
-      approvals(q.calls.some(c => c.id === 'POOL_APPROVAL' || c.id === 'ROUTER_APPROVAL'));
       warn('attention', 'Borrowing creates variable-rate debt. Completed steps are not automatically reversed if a later step fails.');
       for (const uncertainty of q.simulation.uncertainty) {
         if (uncertainty.code === 'NON_ATOMIC_LENDING') warn('attention', 'Debt remains if the swap fails. The simulated health factor does not protect against future liquidation.');
@@ -715,9 +712,9 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
       for (const f of route.fees) if (f.chainId === route.inputToken.chainId && f.token.toLowerCase() === route.inputToken.address.toLowerCase() && BigInt(f.amount) > 0n) {
         fee(feeLabels[f.kind], f.amount, route.inputToken.decimals, route.inputToken.symbol, 'Included in the route fee total.', 'COMPONENT');
       }
-      fee('Route fee total', q.quote.feeTotal, route.inputToken.decimals, route.inputToken.symbol, 'Included in the quoted output; network fees are separate.', 'INCLUDED'); approvals(q.approvals.some(a => a.required));
+      fee('Route fee total', q.quote.feeTotal, route.inputToken.decimals, route.inputToken.symbol, 'Included in the quoted output; network fees are separate.', 'INCLUDED');
       if (s) s.destination = q.recipient;
-      warn('attention', 'Destination delivery is quoted. The simulation checks the source transactions; delivery and refunds are not simulated.');
+      warn('attention', 'The delivery is quoted, not simulated.');
       break;
     }
     case 'universal': {
@@ -764,7 +761,6 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
       // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (completion): one concise line; the Review's cost summary shows it once for the whole execution.
       if (reviewedFeeRate(q.feePolicy) === 10) fee('FloFi fee (0.1%)', flofiFeeUnits(route.inputAmount, 10), route.inputToken.decimals, route.inputToken.symbol, '', 'OBLIGATION');
       else fee('FloFi fee (0.80%)', flofiFeeUnits(route.inputAmount, 80), route.inputToken.decimals, route.inputToken.symbol, '', 'OBLIGATION');
-      approvals(q.source.ecosystem === 'EVM' && q.source.approvals.some(a => a.required));
       // BUILD-FLOFI-MAINNET-EXEC-002: the owner's asset identity changes on the way (material, always visible): WETH is unwrapped 1:1 into ETH first.
       const unwrapping = route.source.ecosystem === 'EVM' && route.source.unwrap !== undefined;
       if (unwrapping) warn('attention', 'The provider is paid in ETH: your {0} is first unwrapped 1:1 into ETH in your wallet (its own wallet request), then deposited. A refund, if any, arrives as ETH.'
@@ -777,9 +773,9 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
         const own = 'ownDestinations' in source.state ? (source.state as { readonly ownDestinations?: readonly string[] }).ownDestinations ?? [] : [];
         s.destination = q.recipient; s.destinationOwned = boundRecipientOwned(q.recipientKind, q.recipient, own);
       }
-      if (bitcoin) warn('info', 'Relay checks whether it can fill the order after deposit and does not publish a separate fill minimum. The simulation checks the source transaction. FloFi verifies any Bitcoin delivery or refund on chain.');
+      if (bitcoin) warn('info', 'The delivery is quoted, not simulated, and the provider sets no separate minimum for it.');
       // BUILD-NORA-002: a LayerZero send has no provider order: its own notice above says delivery is confirmed only on the destination chain.
-      else if (route.provider !== 'layerzero') warn('attention', 'Destination delivery is guaranteed by the provider order and proven on chain after it lands. The simulation checks the source transaction; delivery and refunds are not simulated.');
+      else if (route.provider !== 'layerzero') warn('attention', 'The provider\'s order sets the minimum you receive. The delivery is not simulated.');
       break;
     }
     case 'public': {
@@ -924,7 +920,7 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
       result(s, null, amounts.every(Boolean) ? amounts.join(' + ') : null, 'Uniswap V3', null, q.intent.slippageBps);
       if (s) s.resultLabel = 'Expected pool contribution';
       // The range is token0 per token1 (the pool's own order; WETH is token0 on Base and Arbitrum One), never a fixed "USDC per WETH".
-      range(s, q.range, `${q.token0.symbol} per ${q.token1.symbol}`); networkFees(q.fees); approvals(q.approvals.some(a => a.required));
+      range(s, q.range, `${q.token0.symbol} per ${q.token1.symbol}`); networkFees(q.fees);
       break;
     }
     case 'solana-pool': {

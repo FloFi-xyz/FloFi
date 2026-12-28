@@ -4,7 +4,7 @@ import { supersededUnsent } from './execution-lifecycle';
 import { universalRefundAsset, financialObservationMessage, relayRejectionMessage, type AllowanceObservation } from './financial-observation';
 import { type EvidenceBundle } from '@defi-workflow-engine/workflow-contracts';
 import { baseAssetRegistry } from '@defi-workflow-engine/action-registry';
-import { executionExplorer, type ExecutionLifecycle, type ExecutionLifecycleSource } from './execution-lifecycle';
+import { executionExplorer, universalDeliveryVerified, type ExecutionLifecycle, type ExecutionLifecycleSource } from './execution-lifecycle';
 import type { EvidenceComparison } from './execution-step-evidence';
 import { isUniswapPositionRecord, simulationAmount } from './simulation-presentation';
 import { quoteDecimals } from './public-testnet-swap';
@@ -23,6 +23,8 @@ export type OperationResultEvidence = { identifiers: EvidenceIdentifier[]; value
 export type ExecutionEvidence = { operations: Record<string, OperationResultEvidence>; wallet: string | null; knownCosts: EvidenceValue[]; details: (EvidenceValue & { copy?: boolean })[]; limitations: string[]; attention: string[] };
 const validUnits = (value: unknown): value is string => typeof value === 'string' && /^(0|[1-9][0-9]*)$/.test(value);
 
+/** The amount a verified delivery brought while its final confirmation is pending (`execution-receipt.ts` shows it on the live card). */
+export const DELIVERED_AMOUNT = 'Delivered (confirming)';
 export function projectExecutionEvidence(source: ExecutionLifecycleSource, progress: ExecutionLifecycle): ExecutionEvidence {
   const evidence: ExecutionEvidence = { operations: {}, wallet: null, knownCosts: [], details: [], limitations: [], attention: [] };
   const costs = new Map<string, { operation: string; chain: string; units: string; decimals: number; symbol: string }>();
@@ -190,6 +192,8 @@ export function projectExecutionEvidence(source: ExecutionLifecycleSource, progr
       identifier('destination', 'Refund transaction', record.refund?.transactionHash, 'transaction', review.intent.sourceChain);
       if (record.source?.safe) amount('DEPOSIT', 'Executed input', record.source.ownerDebit ?? record.source.inputAmount, review.route.inputToken.decimals, review.route.inputToken.symbol, review.intent.amount);
       if (record.verdict === 'RECONCILED' && record.destination?.safe) amount('destination', 'Actual received', record.destination.transferAmount, review.route.outputToken.decimals, review.route.outputToken.symbol, review.quote.expectedOutput);
+      // BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P03): the fill is verified on the destination and waits only for finality: its amount is shown as delivered, never as final.
+      if (record.verdict === 'PENDING' && record.phase === 'DESTINATION_OBSERVED' && record.destination) amount('destination', DELIVERED_AMOUNT, record.destination.transferAmount, review.route.outputToken.decimals, review.route.outputToken.symbol);
       allowanceFacts(record.allowanceObservation, review.route.inputToken.decimals, review.route.inputToken.symbol);
       if (record.observation) {
         detail('Last execution check', record.observation.checkedAt); detail('Observation reason', record.observation.reason);
@@ -219,7 +223,7 @@ export function projectExecutionEvidence(source: ExecutionLifecycleSource, progr
       identifier('destination', 'Refund transaction', record.refund?.transactionHash, 'transaction', record.refund?.chainId ?? route.sourceChain);
       if (record.source) amount('DEPOSIT', record.source.final ? 'Executed input' : 'Source debit confirmed · awaiting finality', record.source.ownerDebit, route.inputToken.decimals, route.inputToken.symbol, route.inputAmount);
       if (record.verdict === 'RECONCILED' && record.destination?.final) amount('destination', 'Actual received', record.destination.amount, route.outputToken.decimals, route.outputToken.symbol, route.expectedOutput);
-      if (record.destination && record.verdict !== 'RECONCILED') amount('destination', 'Destination amount observed · awaiting reconciliation', record.destination.amount, route.outputToken.decimals, route.outputToken.symbol);
+      if (record.destination && record.verdict !== 'RECONCILED') amount('destination', record.verdict === 'PENDING' && record.phase === 'DESTINATION_OBSERVED' && universalDeliveryVerified(record) ? DELIVERED_AMOUNT : 'Destination amount observed · awaiting reconciliation', record.destination.amount, route.outputToken.decimals, route.outputToken.symbol);
       if (!record.destination && record.verdict === 'PENDING' && record.error === 'UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS' && record.bitcoinDelivery)
         amount('destination', 'Destination amount observed · awaiting reconciliation', record.bitcoinDelivery.amount, route.outputToken.decimals, route.outputToken.symbol);
       if (record.refund && record.verdict === 'REFUNDED') {

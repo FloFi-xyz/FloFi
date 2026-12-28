@@ -6,7 +6,7 @@
 export const portugueseLiveCanvasActivity: Readonly<Record<string, string>> = {
   // Live Canvas
   'Execution status: {0}': 'Estado da execução: {0}', 'Live execution': 'Execução em andamento',
-  'Transactions, receipts and recorded evidence': 'Transações, comprovantes e evidências registradas', 'Your authorization': 'Sua autorização', 'Estimate from before execution': 'Estimativa anterior à execução',
+  'Your authorization': 'Sua autorização', 'Estimate from before execution': 'Estimativa anterior à execução',
   // History: wallet activity
   'History view': 'Visualização do histórico', 'Wallet activity': 'Atividade da carteira', 'Sent': 'Enviado',
   'Refresh wallet activity': 'Atualizar atividade da carteira', 'Loading wallet activity…': 'Carregando a atividade da carteira…', 'Load more activity': 'Carregar mais atividade',

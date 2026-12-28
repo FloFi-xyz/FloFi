@@ -50,7 +50,7 @@ export type ReconciledReceipt = { readonly transactionHash: string; readonly blo
 export type StepFacts = { readonly stepIndex: number; readonly spent: readonly { readonly asset: string; readonly amount: string }[];
   readonly received: readonly { readonly asset: string; readonly amount: string }[] };
 export type GroupReconciliation =
-  | { readonly status: 'PENDING' }
+  | { readonly status: 'PENDING'; /** What it waits for, when that is a read no provider answers. */ readonly waitingFor?: string }
   | { readonly status: 'RECONCILED'; readonly steps: readonly StepFacts[]; readonly gasPaid: GasPaidFact; readonly transactions: readonly string[]; readonly blockNumber: string | null;
       /**
        * Wallet batches: each receipt's block and logs, re-read from the chain (a bridge's deposit is identified from them). A sponsored batch or
@@ -153,9 +153,12 @@ export function attributeLegs(group: EvmGroupCalls, logs: readonly Log[]): { rea
   return { ok: true, steps };
 }
 
-type EvmTransaction = { readonly hash?: string; readonly to?: string | null; readonly input?: string; readonly value?: string };
+type EvmTransaction = { readonly nonce?: string; readonly hash?: string; readonly to?: string | null; readonly input?: string; readonly value?: string };
 /** Set only for a group containing a reviewed Batch Payment, including its earlier preparations. */
-type ReconciliationTransport = ChainTransport & { readonly batchPayment?: true };
+/** `delegationProven`: FloFi's own batch, whose account code `observeOwnBatch` already proved (it also decides when no provider keeps that block's state). */
+export type ReconciliationTransport = ChainTransport & { readonly batchPayment?: true; readonly delegationProven?: true };
+/** The account code that reads each batch encoding FloFi decodes. */
+const READS = { execute: '0xef0100' + erc4337.DELEGATOR_IMPLEMENTATION.slice(2).toLowerCase(), executeBatch: '0xef0100' + erc4337.SIMPLE_7702_ACCOUNT_V0_8.slice(2).toLowerCase() } as const;
 const sameHash = (actual: unknown, expected: string) => typeof actual === 'string' && actual.toLowerCase() === expected.toLowerCase();
 const word = (hex: string) => hex.replace(/^0x/, '').toLowerCase().padStart(64, '0');
 /**
@@ -231,7 +234,10 @@ export async function reconcileWalletBatch(t: ReconciliationTransport, group: Ev
       return { status: 'MISMATCH', code: 'RECONCILIATION_TRANSACTION_MISMATCH', gasPaid: null, transactions: [...hashes] };
     txs.push(tx);
   }
-  if (!batchCarriesCalls(group.owner, txs, evmCallsOf(group), t.batchPayment && group.calls.some(c => c.kind === 'NATIVE_TRANSFER')))
+  // BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P05, FA-17): native value (a transfer, or FloFi's own fee) leaves no log, so containing its bytes is no proof that it
+  // moved: a self-call FloFi cannot decode is never such a batch, whatever kind of workflow it belongs to.
+  const native = evmCallsOf(group).some(c => c.value > 0n);
+  if (!batchCarriesCalls(group.owner, txs, evmCallsOf(group), native))
     return { status: 'MISMATCH', code: 'RECONCILIATION_CALLS_MISMATCH', gasPaid: null, transactions: [...hashes] };
   const gasPaid: GasPaidFact = { payer: group.owner, amount: gas.toString(), unit: 'wei', source: 'RECEIPT' };
   // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: a batch the wallet split into several transactions (it ignored `atomicRequired`) that did not all
@@ -240,15 +246,26 @@ export async function reconcileWalletBatch(t: ReconciliationTransport, group: Ev
     return { status: 'MISMATCH', code: 'WALLET_BATCH_PARTIALLY_EXECUTED', gasPaid, transactions: [...hashes] };
   if (receipts.some(r => r.status !== '0x1')) return { status: 'REVERTED', code: 'SUBMISSION_REVERTED', gasPaid, transactions: [...hashes] };
   // A self-call to an account without code can succeed without executing any of the decoded native transfers.
-  // BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (security review): for every batch with native value, not only a Batch Payment (whose unreadable code also waits).
-  if (t.batchPayment ? group.calls.some(c => c.kind === 'NATIVE_TRANSFER') : evmCallsOf(group).some(c => c.value > 0n)) {
+  // BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (security review): for every batch with native value, not only a Batch Payment. BUILD-FLOFI-EXECUTION-RELIABILITY-004
+  // (P05, FA-12): and for each of them a code nobody could read decides nothing: it waits, never settles.
+  // A pinned delegate reads one of the two encodings only, and Simple7702Account accepts any other call without doing anything: a success under the wrong one of
+  // them proves nothing. Another wallet's own contract keeps the exact decoded calls as its proof.
+  if (native && !t.delegationProven) {
     for (const [index, tx] of txs.entries()) {
       if (tx.to?.toLowerCase() !== group.owner) continue;
       const block = receipts[index]!.blockNumber;
-      if (typeof block !== 'string' || !/^0x[0-9a-f]+$/i.test(block)) { if (!t.batchPayment) continue; return { status: 'PENDING' }; }
-      const code = await t.rpc('eth_getCode', [group.owner, block]).catch(() => null);
+      if (typeof block !== 'string' || !/^0x[0-9a-f]+$/i.test(block)) return { status: 'PENDING' };
+      let code = await t.rpc('eth_getCode', [group.owner, block]).catch(() => null);
+      // No provider keeps that block's state. Changing the code takes one of the account's numbers: with none used since, what it has now is what it had then.
+      if (typeof code !== 'string') {
+        const [now, next] = await Promise.all([t.rpc('eth_getCode', [group.owner, 'latest']), t.rpc('eth_getTransactionCount', [group.owner, 'latest'])]).catch(() => [null, null]);
+        if (typeof next === 'string' && typeof tx.nonce === 'string' && quantity(next) === quantity(tx.nonce) + 1n) code = now;
+      }
       if (code === '0x') return { status: 'MISMATCH', code: 'RECONCILIATION_CALLS_MISMATCH', gasPaid, transactions: [...hashes] };
-      if (t.batchPayment && (typeof code !== 'string' || !/^0x(?:[0-9a-f]{2})+$/i.test(code))) return { status: 'PENDING' };
+      if (typeof code !== 'string' || !/^0x(?:[0-9a-f]{2})+$/i.test(code)) return { status: 'PENDING', waitingFor: 'RECONCILIATION_ACCOUNT_STATE_UNAVAILABLE' };
+      const reader = READS[String(tx.input).toLowerCase().startsWith(erc4337.EXECUTE_SELECTOR) ? 'execute' : 'executeBatch'];
+      if (code.toLowerCase() !== reader && (Object.values(READS) as string[]).includes(code.toLowerCase()))
+        return { status: 'MISMATCH', code: 'RECONCILIATION_CALLS_MISMATCH', gasPaid, transactions: [...hashes] };
     }
   }
   const attributed = attributeLegs(group, receipts.flatMap(r => r.logs ?? []));

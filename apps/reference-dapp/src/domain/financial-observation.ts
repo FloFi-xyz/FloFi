@@ -53,7 +53,7 @@ export type AllowanceObservation = {
 /** The bridge services' code for a verified delivery that waits only for the source and destination safe blocks. */
 const FINALITY_WAIT = /^(UNIVERSAL|ROUTER)_AWAITING_FINALITY$/;
 /** The finality wait in plain words (§9.2): delivery found, network finality pending, nothing for the owner to do. */
-export const DESTINATION_FINALITY_MESSAGE = 'A delivery was found on the destination network and is waiting for network finality. This wait is network finality, not a FloFi delay. FloFi checks it again automatically; no action or signature is needed.';
+export const DESTINATION_FINALITY_MESSAGE = 'The network is still confirming the delivery. The status updates on its own; nothing to sign.';
 export const REFUND_CONFIRMED_MESSAGE = 'FloFi verified the refund on chain. The intended purchase or transfer did not complete.';
 /** A refund recorded from its on-chain receipt where FloFi did not establish finality (cross-chain router), or a workflow step's refund. */
 export const REFUND_RECORDED_MESSAGE = 'The provider refunded this operation on chain. The intended purchase or transfer did not complete.';

@@ -340,7 +340,7 @@ describe('round 4 U2: a run stopped at its expiry with a batch handed out and ne
     const answered = runOf({ state: 'COMPLETED', nextAction: 'NONE', steps: [{ ...step(0, 'RECONCILED'), code: OUTCOME_UNKNOWN }, { ...step(1, 'RECONCILED'), code: OUTCOME_UNKNOWN }],
       groups: [group(0, { state: 'RECONCILED', code: OUTCOME_UNKNOWN, signed: true, steps: [0, 1] })] });
     const html = render(state({ run: answered }));
-    expect(html).toContain('Reconciled');
+    expect(stepLabels(html)).toEqual(['Completed', 'Completed']);
     expect(html).not.toContain('may have executed');
   });
   it('any other stop at expiry keeps its own words', () => {
@@ -489,7 +489,7 @@ describe('round 5 C6: copy for the new codes (EN/PT)', () => {
 });
 
 /** The state words of the steps list (the group facts use other markup). */
-const stepLabels = (html: string) => [...html.matchAll(/class="workflow-run-state">([^<]*)</g)].map(m => m[1]);
+const stepLabels = (html: string) => [...html.matchAll(/class="editor-run-summary-state">([^<]*)</g)].map(m => m[1]);
 const BATCH = '0x' + '12'.repeat(32);
 
 describe('round 6 C1: a still-valid request says "wait, then try again" only when a fresh one will be possible at its expiry', () => {
@@ -666,7 +666,7 @@ describe('BUILD-FLOFI-MAINNET-EXEC-002 review round 2: a sponsored batch\'s gas 
   });
 });
 
-describe('BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004: Workflow progress says what the owner needs; engineering facts are under a collapsed "Details"', () => {
+describe('BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004: Workflow progress says what the owner needs; engineering facts are in the run\'s record, never in a "Details" section', () => {
   const FRIEND = '0x' + 'cd'.repeat(20), USDC = 'eip155:8453/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', HASH = '0x' + '9'.repeat(64), TX = `https://basescan.org/tx/${HASH}`;
   const amount = { asset: USDC, units: '100000', decimals: 6, symbol: 'USDC', text: '0.1 USDC' };
   const transfer = { index: 0, action: 'transfer', state: 'RECONCILED', flow: null, stepWorkflowHash: null, code: null, bound: null, outcome: { executionId: 'ex', kind: 'transfer',
@@ -674,8 +674,8 @@ describe('BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004: Workflow progress says what the 
   const completed = runOf({ state: 'COMPLETED', stepCount: 1, nextAction: 'NONE', steps: [transfer], groups: [group(0, { state: 'RECONCILED', signed: true,
     gasPaid: { amount: '21000000000000', unit: 'wei', payer: OWNER }, planned: { steps: [{ index: 0, spend: amount, expected: null, minimum: null, recipient: FRIEND }], calls: 1, approvals: 0,
       healthFactorAfter: null } })] });
-  const defaultView = (html: string) => html.split('<details class="review-panel-technical review-block-technical editor-run-details"')[0]!;
-  const details = (html: string) => html.split('editor-run-details"')[1]!;
+  // BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P04): the whole panel is the default view: there is no disclosure.
+  const defaultView = (html: string) => html;
   it('a completed transfer: status, operation and network, the amount sent, the recipient, the fee paid and a link — without hashes, calls or reconciliation words (EN/PT)', () => {
     const html = render(state({ run: completed, phase: 'done' })), shown = defaultView(html);
     expect(shown).toContain('Workflow completed');
@@ -686,9 +686,7 @@ describe('BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004: Workflow progress says what the 
     expect(shown).toContain(`href="${TX}"`); expect(shown).toContain('View transaction');
     // No transaction identifier as text (the link's own address is the explorer page), no mechanism, no reconciliation words.
     for (const technical of [`>${HASH.slice(0, 10)}`, `title="${HASH}"`, 'One wallet confirmation: one atomic transaction', 'Reconciled', 'Every step reconciled.']) expect(shown).not.toContain(technical);
-    // Every technical fact stays, one click away, collapsed by default.
-    expect(html).toMatch(/<details class="review-panel-technical review-block-technical editor-run-details"><summary>Details<\/summary>/);
-    for (const technical of ['Every step reconciled.', 'One wallet confirmation: one atomic transaction', `${HASH.slice(0, 10)}…`, FRIEND]) expect(details(html)).toContain(technical);
+    expect(html).not.toContain('<details');
     const pt = defaultView(render(state({ run: completed, phase: 'done' }), 'PT'));
     expect(pt).toContain('Fluxo concluído'); expect(pt).toContain('Você enviou'); expect(pt).toContain('Ver transação');
   });
@@ -723,9 +721,16 @@ describe('BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004: Workflow progress says what the 
     const halted = render(ended({ steps: [1, 1] }, { state: 'HALTED', halted: 'PARTIAL', stepCount: 2, currentStep: 1, nextAction: 'OWNER_DECIDES', steps: [step(0, 'RECONCILED'), step(1, 'FAILED')] }));
     expect(halted).toContain('its steps did not run and can no longer run'); expect(halted).toContain(END);
   });
-  it('Details is open while the owner is asked to authorize (its disclosures in view), collapsed otherwise', () => {
-    const due = runOf({ steps: [step(0, 'RECONCILED'), step(1, 'DELEGATED')], currentStep: 1, groups: [group(0, { state: 'RECONCILED', signed: true }), group(1, { state: 'PLANNED' })] });
-    expect(render(state({ run: due, review: review() }))).toMatch(/editor-run-details" open=""><summary>Details/);
-    expect(render(state({ run: completed, phase: 'done' }))).not.toMatch(/editor-run-details" open=""/);
+  it('BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P04): no "Details" section, while a step is still to be signed, sent or done; what a pending signature guarantees is in view', () => {
+    const minimum = { asset: USDC, units: '99000', decimals: 6, symbol: 'USDC', text: '0.099 USDC' };
+    const due = runOf({ steps: [step(0, 'RECONCILED'), step(1, 'DELEGATED')], currentStep: 1, groups: [group(0, { state: 'RECONCILED', signed: true }), group(1, { state: 'PLANNED',
+      planned: { steps: [{ index: 1, spend: amount, expected: null, minimum, recipient: FRIEND }], calls: 1, approvals: 0, healthFactorAfter: '2500000000000000000' } })] });
+    for (const review_ of [null, review()]) for (const language of ['EN', 'PT'] as const) for (const run of [due, completed]) {
+      const html = render(state({ run, review: review_ }), language);
+      expect(html).not.toContain('<details'); expect(html).not.toMatch(/>(?:Details|Detalhes)</);
+    }
+    const html = render(state({ run: due, review: review() }));
+    expect(html).toContain('Minimum (your slippage limit)'); expect(html).toContain('0.099 USDC'); expect(html).toContain('Aave health factor');
+    expect(render(state({ run: completed, phase: 'done' }))).not.toContain('Minimum (your slippage limit)');
   });
 });

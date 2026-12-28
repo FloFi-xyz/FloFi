@@ -1740,8 +1740,8 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     ? <ReviewSummaryPanel stage="execute" canvasWorkflow={state.workflow} workflow={runtimeWorkflow} context={context} source={simulationSource} authorization={authorization} wallet={reviewBinding.wallet}
       invalidWorkflow={Boolean(reviewError)} unavailableReason={simulationReason} sequenceNote={sequenceNote}/> : null;
   // The Execute footer's status: the live execution's own state (never a timer), else the Review's validity, else the simulation's status.
-  const liveTone = (state: string): FooterStatus['tone'] => state === 'complete' ? 'ready' : state === 'active' ? 'neutral' : state === 'uncertain' || state === 'attention' ? 'attention' : 'blocked';
-  const executeStatus: FooterStatus | null = liveExecution ? { tone: liveTone(liveExecution.state), text: liveExecution.label, processing: executionProcessing(liveExecution) }
+  // BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P04): the execution card states the live run's status; the footer under it never says it a second time.
+  const executeStatus: FooterStatus | null = liveExecution ? null
     : groupedPrimary && !reviewBlock && canvasRunStatus ? { tone: /attention/i.test(canvasRunStatus) ? 'attention' : 'neutral', text: canvasRunStatus, processing: canvasRunProcessing } : null;
   const executeSimulation = groupedPrimary ? reviewBlock ? reviewFooter : undefined : liveExecution ? undefined : authorization.key ? { ...footerSimulation, subject: 'review' as const } : footerSimulation;
   // Create never hosts an authorization (no authorization language there): once this step's simulation is valid, or a run is in progress, its one

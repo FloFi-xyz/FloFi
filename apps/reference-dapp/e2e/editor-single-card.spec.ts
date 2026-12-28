@@ -163,7 +163,7 @@ test('insufficient allowance: one Authorize asks the wallet for ONE wallet_sendC
   const authorizeFrom = log.mark();
   await footerAction(page).getByRole('button', { name: 'Execute workflow', exact: true }).click();
   await expect(panel(page)).toHaveAttribute('data-run-state', 'COMPLETED', { timeout: 90_000 });
-  await expect(panel(page)).toContainText('Every step reconciled.');
+  await expect(panel(page).locator('[role=status]', { hasText: 'Workflow completed' })).toBeVisible();
   const inWindow = log.counts(authorizeFrom);
   console.log(`[single-card] insufficient allowance: wallet requests in the Authorize window ${JSON.stringify(inWindow)}; whole test ${JSON.stringify(log.counts())}`);
   expect(log.asking(authorizeFrom)).toEqual(['wallet_sendCalls']);
@@ -195,7 +195,7 @@ test('insufficient allowance: one Authorize asks the wallet for ONE wallet_sendC
   // The completed result is the existing one (the card marked Completed, the run's reconciled step); no second step, no manual status check
   // was ever offered.
   await expect(page.locator('.composer-card').filter({ hasText: 'Swap' }).first()).toContainText('Completed');
-  await expect(panel(page)).toContainText('Received (reconciled)');
+  await expect(panel(page)).toContainText('You received');
   await expect(panel(page).getByRole('button', { name: 'Execute workflow', exact: true })).toHaveCount(0);
   expect(manual).toEqual([]);
 
@@ -205,7 +205,7 @@ test('insufficient allowance: one Authorize asks the wallet for ONE wallet_sendC
   await page.reload();
   await openEditorSection(page, 'Execute');
   const load = panel(page).getByRole('button', { name: 'Load workflow progress', exact: true });
-  // UX-004: the visible status of a completed run is "Workflow completed"; "Every step reconciled." is under its Details (asserted below).
+  // UX-004: the visible status of a completed run is "Workflow completed". BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P04): the run card has no Details disclosure.
   await expect(panel(page).locator('[role=status]', { hasText: 'Workflow completed' }).or(load)).toBeVisible({ timeout: 30_000 });
   if (await load.isVisible()) {
     // The automatic reload can reconcile while Playwright waits for the optional button to stabilize.
@@ -218,7 +218,7 @@ test('insufficient allowance: one Authorize asks the wallet for ONE wallet_sendC
     }
   }
   await expect(panel(page)).toHaveAttribute('data-run-state', 'COMPLETED', { timeout: 60_000 });
-  await expect(panel(page)).toContainText('Every step reconciled.');
+  await expect(panel(page).locator('[role=status]', { hasText: 'Workflow completed' })).toBeVisible();
   await expect(panel(page).getByRole('button', { name: 'Execute workflow', exact: true })).toHaveCount(0);
   const settledFrom = Date.now();
   await expect.poll(() => log.sent.length !== 1 ? `SENT ${log.sent.length}` : log.asking(reloaded).length ? `ASKED ${log.asking(reloaded).join(',')}`
@@ -275,7 +275,7 @@ test('existing sufficient allowance: ONE wallet_sendCalls with the swap only (no
   const authorizeFrom = log.mark();
   await footerAction(page).getByRole('button', { name: 'Execute workflow', exact: true }).click();
   await expect(panel(page)).toHaveAttribute('data-run-state', 'COMPLETED', { timeout: 90_000 });
-  await expect(panel(page)).toContainText('Every step reconciled.');
+  await expect(panel(page).locator('[role=status]', { hasText: 'Workflow completed' })).toBeVisible();
   console.log(`[single-card] sufficient allowance: wallet requests in the Authorize window ${JSON.stringify(log.counts(authorizeFrom))}; whole test ${JSON.stringify(log.counts())}`);
   expect(log.asking(authorizeFrom)).toEqual(['wallet_sendCalls']);
   expect(log.sent).toHaveLength(1);

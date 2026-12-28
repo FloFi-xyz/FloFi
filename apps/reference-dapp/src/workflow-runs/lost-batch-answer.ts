@@ -66,11 +66,12 @@ export async function lostBatchAnswer(deps: Deps, run: RunRecord, g: GroupRecord
 }
 
 /**
- * The same question about a batch whose group already closed as unknown (a run stopped or ended before this build looked at the chain). Asked only when an
- * operator's approved request says so (`admin/support/wallet-batch-recovery.ts`), never by itself: it changes what a finished run says. The closed records
- * stay as they are; the fact is added beside them. Returns whether the chain could not be read for one of them: only then is asking again of any use.
+ * The same question about a batch whose group already closed as unknown (a run stopped or ended while nobody could read the chain). BUILD-FLOFI-EXECUTION-RELIABILITY-004
+ * (P01): the worker asks it by itself (`closedBatchesToRead`), as it does for an open run; an operator can still ask for it now (`admin/support/wallet-batch-recovery.ts`).
+ * Only what the chain proves is added, beside the closed records, which stay as they are. A conclusive look that proves nothing is written down as such, so it
+ * is not repeated, and the outcome stays unknown. Returns whether the chain could not be read for one of them: only then is asking again of any use.
  */
-export async function settleClosedBatches(deps: Omit<Deps, 'store'> & { readonly store: Pick<WorkflowRunStore, 'settleClosedBatch'> }, run: RunRecord, groups: readonly GroupRecord[]): Promise<{ readonly unread: boolean }> {
+export async function settleClosedBatches(deps: Omit<Deps, 'store'> & { readonly store: Pick<WorkflowRunStore, 'settleClosedBatch' | 'recordBatchWindow'> }, run: RunRecord, groups: readonly GroupRecord[]): Promise<{ readonly unread: boolean }> {
   let unread = false;
   for (const g of groups) {
     const preparedAt = (g.prepared as { preparedAt?: unknown } | null)?.preparedAt;
@@ -83,6 +84,8 @@ export async function settleClosedBatches(deps: Omit<Deps, 'store'> & { readonly
         accountTransactions: seen.transactions } : seen.state === 'EXECUTED' ? { provenAtBlock: seen.block, blockHash: seen.blockHash } : {} });
     deps.log('workflow_run.closed_batch', { run: run.runId, group: g.groupIndex, code, recorded });
     if (seen.state === 'UNPROVEN' && !seen.final) unread = true;
+    // `elsewhere` is what a proof is not (`provenAtStop`): whatever its code, this event never reads as one.
+    else if (!recorded) await deps.store.recordBatchWindow(run.runId, g.groupIndex, preparedAt, code, { elsewhere: true, ...seen.state === 'NOT_EXECUTED' ? { fromBlock: seen.fromBlock, provenAtBlock: seen.provenAtBlock, blockHash: seen.blockHash } : {} });
   }
   return { unread };
 }

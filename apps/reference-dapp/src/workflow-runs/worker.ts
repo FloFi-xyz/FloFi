@@ -75,13 +75,14 @@ export function workflowRunHandlers(deps: RunnerDeps): Record<(typeof WORKFLOW_R
     [WORKFLOW_RUN_ADVANCE_KIND]: async (item, settle) => {
       const runId = item.payload.runId;
       if (typeof runId !== 'string' || !RUN_ID.test(runId)) { await settle({ outcome: 'DEAD', reason: 'WORK_PAYLOAD_INVALID' }); return; }
-      // BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P04): an operator's approved request to read the chain for a run that closed with an unknown wallet batch.
-      if (item.payload.closedBatches === 'approved') {
+      // BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P04), -RELIABILITY-004 (P01): read the chain for a run that closed with an unknown wallet batch, asked by the sweep or by an operator.
+      if (item.payload.closedBatches === 'approved' || item.payload.closedBatches === 'automatic') {
         const run = await deps.store.byId(runId);
         const { unread } = run && ['HALTED', 'CANCELLED'].includes(run.state)
           ? await settleClosedBatches({ store: deps.store, userFunded: deps.userFunded ?? null, now: deps.now, log: deps.log }, run, await deps.store.groups(runId)) : { unread: false };
-        // The chain could not be read: asked again for an hour, then the request ends unanswered (the outcome stays unknown and the operator may ask again).
-        if (unread && deps.now().getTime() - item.createdAt.getTime() < ADVANCE_TRANSIENT_WINDOW_MS) {
+        // The chain could not be read: an operator's request is asked again for an hour, then it ends unanswered (the outcome stays unknown and it may be asked again).
+        // The sweep's own is asked again by a later sweep (`CLOSED_BATCH_RETRY_MS`), never meanwhile.
+        if (unread && item.payload.closedBatches === 'approved' && deps.now().getTime() - item.createdAt.getTime() < ADVANCE_TRANSIENT_WINDOW_MS) {
           await settle({ outcome: 'RETRY', delayMs: Math.min(backoffMs(item.deliveries), ADVANCE_TRANSIENT_RETRY_MS), reason: 'WALLET_BATCH_WINDOW_UNREADABLE' });
           return;
         }
@@ -116,6 +117,8 @@ export async function sweepWorkflowRuns(store: WorkflowRunStore, db: Database, t
   // BUILD-FLOFI-EXECUTION-RECONCILIATION-002: a stopped (DEAD) run is re-armed only for a legitimate recovery condition (`openWithoutWork`).
   const open = await store.openWithoutWork(100, now);
   for (const runId of open) await store.advanceLater(runId);
+  // BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P01): a run that stopped while nobody could read the chain is not left unknown for good. A few at a time: each reads history.
+  for (const runId of await store.closedBatchesToRead(3, now)) await store.readClosedBatches(runId);
   return { expired: n, rearmed: open.length };
 }
 

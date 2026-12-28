@@ -4,7 +4,7 @@
  * settlement sync's stale-answer guard (EXEC-02) and the Assistant's read-only answers to "did it work?" about the current execution (CHAT-01).
  */
 import { describe, expect, it } from 'vitest';
-import { DESTINATION_OBSERVED_LABEL, DESTINATION_OBSERVED_MESSAGE, projectExecutionLifecycle, type ExecutionLifecycle, type ExecutionLifecycleSource } from './execution-lifecycle';
+import { DELIVERED_LABEL, DESTINATION_OBSERVED_LABEL, DESTINATION_OBSERVED_MESSAGE, projectExecutionLifecycle, universalDeliveryVerified, type ExecutionLifecycle, type ExecutionLifecycleSource } from './execution-lifecycle';
 import { reviewFixture } from '../test-utils/review-fixture';
 import { initialEditor } from './editor';
 import { createRouterNode } from './router-authoring';
@@ -15,6 +15,8 @@ import { executionQuestion, executionStatusAnswer, lifecycleRequest, type Lifecy
 import { translate } from '../i18n/translate';
 import { bounded, universalSimulationWalletsCurrent } from '../state/universal-router-store';
 import { DESTINATION_FINALITY_MESSAGE } from './financial-observation';
+import { DELIVERED_AMOUNT, projectExecutionEvidence } from './execution-evidence';
+import { projectLiveExecutionResult } from './execution-receipt';
 import { createUniversalBridgeFromInput } from './universal-bridge-authoring';
 
 const hash = `0x${'a'.repeat(64)}`, fill = `0x${'b'.repeat(64)}`;
@@ -74,10 +76,29 @@ describe('EXEC-02: a delivery observed on the destination while finality is pend
     const live = lifecycle(), destination = live.steps[0]!.operations.at(-1)!;
     expect(destination).toMatchObject({ title: 'Destination settlement', state: 'pending', phase: 'DESTINATION_OBSERVED', hash: fill, wallet: false });
     expect(translate('EN', destination.label, ...destination.labelArgs ?? [])).toBe('Transfer observed on Arbitrum');
-    expect(live).toMatchObject({ state: 'active', completed: 0, label: DESTINATION_OBSERVED_LABEL, message: DESTINATION_OBSERVED_MESSAGE });
+    expect(live).toMatchObject({ state: 'active', completed: 0, label: DELIVERED_LABEL, message: DESTINATION_OBSERVED_MESSAGE });
     expect(phaseCompletesStep('DESTINATION_OBSERVED')).toBe(false); expect(phaseLocksResubmission('DESTINATION_OBSERVED')).toBe(true);
     // The approval and the deposit stay confirmed with their hashes (already confirmed evidence is preserved).
     expect(live.steps[0]!.operations.slice(0, 2).map(op => [op.state, op.hash])).toEqual([['confirmed', hash], ['confirmed', hash.replace('a', 'd')]]);
+  });
+  // BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P03): the Across card said nothing of what had arrived until finality, minutes later.
+  it('shows what was delivered, as delivered and still confirming; plainly "Delivered" only once it is final', () => {
+    const review = { nodeId, intent: { sourceChain: 'eip155:8453', destinationChain: 'eip155:42161', amount: '1000000' }, quote: { expectedOutput: '990000' }, calls: [{ purpose: 'APPROVAL' }, { purpose: 'BRIDGE_DEPOSIT' }],
+      route: { inputToken: { symbol: 'USDC', decimals: 6 }, outputToken: { symbol: 'USDC', decimals: 6 }, routingProvider: 'across' } };
+    const of = (over: Over) => {
+      const run = { kind: 'router', state: { record: { ...record(over), review }, busy: false, signing: false, recovered: false } } as unknown as ExecutionLifecycleSource, live = projectExecutionLifecycle(workflow, reviewFixture().context, run);
+      return { ...live, evidence: projectExecutionEvidence(run, live) };
+    };
+    const source = { safe: true, ownerDebit: '1000000', inputAmount: '1000000' }, fillOf = (safe: boolean) => ({ transactionHash: fill, safe, transferAmount: '991234' });
+    const rows = (live: ExecutionLifecycle) => projectLiveExecutionResult(live).values.map(v => [v.label, v.value]);
+    const delivered = of({ source, destination: fillOf(false) } as Over), waiting = of({ phase: 'IN_FLIGHT', source, destination: null } as Over), final = of({ phase: 'RECONCILED', verdict: 'RECONCILED', source, destination: fillOf(true) } as Over);
+    expect(rows(delivered)).toContainEqual([DELIVERED_AMOUNT, '0.991234 USDC']); expect(translate('PT', DELIVERED_AMOUNT)).toBe('Entregue (em confirmação)');
+    expect(rows(delivered).map(([label]) => label)).not.toContain('Delivered'); expect(delivered).toMatchObject({ state: 'active', completed: 0 });
+    expect(JSON.stringify(rows(waiting))).not.toContain('0.991234'); expect(rows(waiting).map(([label]) => label)).not.toContain(DELIVERED_AMOUNT);
+    expect(rows(final).map(([label]) => label)).not.toContain(DELIVERED_AMOUNT); expect(rows(final)).toContainEqual(['Delivered', '0.991234 USDC']);
+    // The transfer, the delivery and the token approval each have their explorer link.
+    const result = projectLiveExecutionResult(delivered);
+    expect(result.settlementTransaction?.label).toBe('View destination transaction'); expect(result.transaction).not.toBeNull(); expect(result.approvals.map(a => a.label)).toEqual(['View token approval']);
   });
   it('the whole-workflow progress (Execute, Assistant, Dashboard) says the same', () => {
     const progress = workflowProgressView({ sequence: null, live: lifecycle() })!;
@@ -95,7 +116,7 @@ describe('EXEC-02: a delivery observed on the destination while finality is pend
   it('a divergent or recovery-required run is never worded as observed', () => {
     for (const over of [{ phase: 'RECONCILIATION_REQUIRED', verdict: 'DIVERGENT' }, { phase: 'RECOVERY_REQUIRED' }]) {
       const live = lifecycle(over);
-      expect(live.label).not.toBe(DESTINATION_OBSERVED_LABEL);
+      expect([DELIVERED_LABEL, DESTINATION_OBSERVED_LABEL]).not.toContain(live.label);
       expect(live.steps[0]!.operations.at(-1)!.phase).not.toBe('DESTINATION_OBSERVED');
     }
   });
@@ -176,12 +197,12 @@ describe('CHAT-01: status questions about the current execution', () => {
   it('"Deu certo?" after the delivery is observed: the destination fact, finality pending, no new signature — in Portuguese and English', () => {
     const asked = view(lifecycle());
     const pt = executionStatusAnswer(asked, 'OUTCOME', 'PT')!, en = executionStatusAnswer(asked, 'OUTCOME', 'EN')!;
-    expect(pt.text).toBe('Transferência observada no destino. Os fundos foram observados na rede de destino. A FloFi continua a verificar a finalização da operação. Não precisa assinar novamente.');
-    expect(en.text).toBe(`${DESTINATION_OBSERVED_LABEL}. ${DESTINATION_OBSERVED_MESSAGE}`);
+    expect(pt.text).toBe('Entregue · aguardando confirmação final. A FloFi está verificando o resultado final. O status se atualiza sozinho; nada a assinar.');
+    expect(en.text).toBe(`${DELIVERED_LABEL}. ${DESTINATION_OBSERVED_MESSAGE}`);
     expect(pt.text).not.toMatch(/proposta pendente/i); expect(en.text).not.toMatch(/completed|concluíd/i);
     expect(pt.notes.at(-1)).toBe('Somente leitura: nada foi proposto, alterado, assinado ou enviado.');
-    expect(executionStatusAnswer(asked, 'SIGNATURE', 'PT')!.text).toContain('Não precisa assinar novamente.');
-    expect(executionStatusAnswer(asked, 'RECEIVED', 'EN')!.text).toContain('observed on the destination chain');
+    expect(executionStatusAnswer(asked, 'SIGNATURE', 'PT')!.text).toContain('nada a assinar');
+    expect(executionStatusAnswer(asked, 'RECEIVED', 'EN')!.text).toContain('Delivered · awaiting final confirmation');
   });
   it('a reconciled run is "yes"; before the fill is observed "did I receive the tokens?" is not claimed', () => {
     const done = view(lifecycle({ phase: 'RECONCILED', verdict: 'RECONCILED', destination: { transactionHash: fill, safe: true } }));
@@ -201,7 +222,7 @@ describe('CHAT-01: status questions about the current execution', () => {
     const live = lifecycle(), progress = workflowProgressView({ sequence: null, live })!;
     const multi = { ...view(live), workflowProgress: { ...progress, total: 2 } };
     const pt = executionStatusAnswer(multi, 'SIGNATURE', 'PT')!.text;
-    expect(pt).toMatch(/^Transferência observada no destino\. Não para o que já foi enviado\./); expect(pt).not.toContain('Não precisa assinar novamente');
+    expect(pt).toMatch(/^Entregue · aguardando confirmação final\. Não para o que já foi enviado\./); expect(pt).not.toContain('Não precisa assinar novamente');
     const done = view(lifecycle({ phase: 'RECONCILED', verdict: 'RECONCILED', destination: { transactionHash: fill, safe: true } }));
     const step1 = { ...done, workflowProgress: { ...(done as unknown as { workflowProgress: object }).workflowProgress, total: 2, completed: 1, finished: false } } as unknown as LifecycleView;
     expect(executionStatusAnswer(step1, 'SIGNATURE', 'EN')!.text).toMatch(/^Not for what was already sent/);
@@ -209,7 +230,7 @@ describe('CHAT-01: status questions about the current execution', () => {
     // "Deu certo?" / "Recebi os tokens?" with later steps left: the transfer and where the workflow stands, never "no signature needed".
     for (const asked of ['OUTCOME', 'RECEIVED'] as const) {
       const text = executionStatusAnswer(multi, asked, 'PT')!.text;
-      expect(text).toMatch(/^Transferência observada no destino\. Ainda não terminou: 0 de 2 etapas concluídas/); expect(text).not.toContain('Não precisa assinar');
+      expect(text).toMatch(/^Entregue · aguardando confirmação final\. Ainda não terminou: 0 de 2 etapas concluídas/); expect(text).not.toContain('Não precisa assinar');
     }
   });
   it('says the next request is being prepared, or reviewed and waiting for Continue, instead of "no"', () => {
@@ -249,10 +270,19 @@ describe('§9.2: a universal bridge delivery observed, awaiting network finality
     source: { ownerDebit: '50000000000000000', final: true }, destination: { transactionHash: fill, amount: '49900000000000000', final: false }, refund: null,
     observation: { checkedAt: '2026-11-27T10:00:00Z', outcome: 'DESTINATION_OBSERVED', reason: 'UNIVERSAL_AWAITING_FINALITY' }, ...over },
     busy: false, signing: false, recovered: false } } as unknown as ExecutionLifecycleSource);
+  it('a delivery whose latest check did not tie it to this order is said as observed, never as delivered', () => {
+    const delivered = { transactionHash: fill, final: true, amount: '49900000000000000' };
+    expect(universal({ destination: delivered, observation: null }).label).toBe(DELIVERED_LABEL);
+    for (const error of ['UNIVERSAL_DELIVERY_ORDER_NOT_BOUND', 'UNIVERSAL_DELIVERY_NOT_INDEPENDENTLY_VERIFIABLE']) {
+      expect(universal({ destination: delivered, observation: null, error }).label, error).toBe(DESTINATION_OBSERVED_LABEL);
+      expect(universalDeliveryVerified({ destination: delivered, error })).toBe(false);
+    }
+    expect(universalDeliveryVerified({ destination: delivered, error: null })).toBe(true); expect(universalDeliveryVerified({ destination: null })).toBe(false);
+  });
   it('awaiting finality: "Transfer observed", the network-finality sentence and nothing to sign (Execute, Dashboard, workflow progress)', () => {
     const live = universal(), destination = live.steps[0]!.operations.at(-1)!;
     expect(destination).toMatchObject({ state: 'pending', phase: 'DESTINATION_OBSERVED', label: 'Destination observed · awaiting finality', awaitingFinality: true, wallet: false });
-    expect(live).toMatchObject({ state: 'active', completed: 0, label: DESTINATION_OBSERVED_LABEL, message: DESTINATION_FINALITY_MESSAGE });
+    expect(live).toMatchObject({ state: 'active', completed: 0, label: DELIVERED_LABEL, message: DESTINATION_FINALITY_MESSAGE });
     expect(live.message).not.toMatch(/wallet request requires your explicit confirmation/);
     const progress = workflowProgressView({ sequence: null, live })!;
     expect(progress).toMatchObject({ completed: 0, finished: false });
@@ -263,7 +293,7 @@ describe('§9.2: a universal bridge delivery observed, awaiting network finality
     const live = universal({ destination: { transactionHash: fill, amount: '49900000000000000', final: true }, observation: null });
     expect(live.steps[0]!.operations.at(-1)).toMatchObject({ phase: 'DESTINATION_OBSERVED', label: 'Destination observed · awaiting reconciliation' });
     expect(live.steps[0]!.operations.at(-1)!.awaitingFinality).toBeUndefined();
-    expect(live).toMatchObject({ state: 'active', completed: 0, label: DESTINATION_OBSERVED_LABEL, message: DESTINATION_OBSERVED_MESSAGE });
+    expect(live).toMatchObject({ state: 'active', completed: 0, label: DELIVERED_LABEL, message: DESTINATION_OBSERVED_MESSAGE });
   });
   it('reconciled: completed only now; a recovery that needs attention is never worded as observed', () => {
     const done = universal({ phase: 'RECONCILED', verdict: 'RECONCILED', destination: { transactionHash: fill, amount: '49900000000000000', final: true },
@@ -271,21 +301,33 @@ describe('§9.2: a universal bridge delivery observed, awaiting network finality
     expect(done).toMatchObject({ state: 'complete', completed: 1, label: 'Execution confirmed' });
     expect(done.steps[0]!.operations.at(-1)!.phase).not.toBe('DESTINATION_OBSERVED');
     const recovery = universal({ phase: 'RECOVERY_REQUIRED' });
-    expect(recovery.label).not.toBe(DESTINATION_OBSERVED_LABEL); expect(recovery.steps[0]!.operations.at(-1)!.phase).not.toBe('DESTINATION_OBSERVED');
+    expect([DELIVERED_LABEL, DESTINATION_OBSERVED_LABEL]).not.toContain(recovery.label); expect(recovery.steps[0]!.operations.at(-1)!.phase).not.toBe('DESTINATION_OBSERVED');
   });
   it('chat: "did it work?" and "do I need to sign?" name the network finality wait in EN and PT; reconciled is "yes"', () => {
     const asked = view(universal());
     const en = executionStatusAnswer(asked, 'OUTCOME', 'EN')!.text, pt = executionStatusAnswer(asked, 'OUTCOME', 'PT')!.text;
-    expect(en).toBe(`${DESTINATION_OBSERVED_LABEL}. ${DESTINATION_FINALITY_MESSAGE}`);
-    expect(pt).toBe('Transferência observada no destino. Uma entrega foi encontrada na rede de destino e aguarda a confirmação definitiva da rede. Esta espera é da própria rede, não um atraso da FloFi. A FloFi verifica de novo automaticamente; nenhuma ação ou assinatura é necessária.');
+    expect(en).toBe(`${DELIVERED_LABEL}. ${DESTINATION_FINALITY_MESSAGE}`);
+    expect(pt).toBe('Entregue · aguardando confirmação final. A rede ainda está confirmando a entrega. O status se atualiza sozinho; nada a assinar.');
     expect(executionStatusAnswer(asked, 'SIGNATURE', 'EN')!.text).toBe(DESTINATION_FINALITY_MESSAGE);
     expect(en).not.toMatch(/completed|reconciled on-chain/i);
     const reconciling = view(universal({ destination: { transactionHash: fill, amount: '49900000000000000', final: true }, observation: null }));
-    expect(executionStatusAnswer(reconciling, 'OUTCOME', 'EN')!.text).toBe(`${DESTINATION_OBSERVED_LABEL}. ${DESTINATION_OBSERVED_MESSAGE}`);
+    expect(executionStatusAnswer(reconciling, 'OUTCOME', 'EN')!.text).toBe(`${DELIVERED_LABEL}. ${DESTINATION_OBSERVED_MESSAGE}`);
   });
   it('the router (Across) says the finality wait too when its service reports it', () => {
     const live = lifecycle({ observation: { checkedAt: '2026-11-27T10:00:00Z', outcome: 'DESTINATION_OBSERVED', reason: 'ROUTER_AWAITING_FINALITY' } });
-    expect(live).toMatchObject({ label: DESTINATION_OBSERVED_LABEL, message: DESTINATION_FINALITY_MESSAGE });
+    expect(live).toMatchObject({ label: DELIVERED_LABEL, message: DESTINATION_FINALITY_MESSAGE });
     expect(lifecycle().message).toBe(DESTINATION_OBSERVED_MESSAGE);
+  });
+});
+
+describe('BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P04): the card without technical details still says why a request was not sent', () => {
+  it('shows the recorded reason of a step that stopped, once, and none for a run that goes on or completed', () => {
+    const reason = 'You rejected this wallet request. Earlier confirmed transactions and costs remain recorded.';
+    const live = lifecycle({ phase: 'IN_FLIGHT', destination: null }), id = live.steps[0]!.operations[0]!.id;
+    const evidence = { operations: { [id]: { identifiers: [], values: [], comparisons: [], fees: [], note: reason } }, wallet: null, knownCosts: [], details: [], limitations: [], attention: [] };
+    const at = (state: ExecutionLifecycle['steps'][number]['state']) => projectLiveExecutionResult({ ...live, evidence, steps: live.steps.map(step => ({ ...step, state })) }).notes;
+    for (const state of ['failed', 'cancelled', 'not-submitted', 'uncertain', 'expired'] as const) expect(at(state)).toEqual([{ text: reason, args: [] }]);
+    for (const state of ['pending', 'confirmed', 'waiting'] as const) expect(at(state)).toEqual([]);
+    expect(translate('PT', reason)).not.toBe(reason);
   });
 });

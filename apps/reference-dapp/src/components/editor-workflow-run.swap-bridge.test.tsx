@@ -3,7 +3,7 @@
  * P0 hotfix (E1): the Editor's whole-workflow panel for Swap → Bridge (Arbitrum One → Base), EN and PT, rendered from a given hook state — the
  * Review's one confirmation and the bridge row (what it spends, what arrives on Base, that the run waits for it), the step-by-step reasons for a
  * wallet without atomic batching, and the run's progress from durable facts: "Waiting for delivery on Base" until the bridge reconciled, "X of N
- * steps completed" from reconciled steps only, "Every step reconciled." only once the run COMPLETED. Rendering calls no server action and no wallet.
+ * steps completed" from reconciled steps only, "Workflow completed" only once the run COMPLETED. Rendering calls no server action and no wallet.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -102,9 +102,8 @@ describe('P0 hotfix E1: the Editor panel for Swap → Bridge', () => {
     const html = render(state({ run }));
     expect(html).toContain('Waiting for delivery on Base');
     expect(html).toContain('1 of 2 steps completed');
-    expect(html).toContain('Confirmed on Arbitrum One · Waiting for delivery on Base');
     expect(html).toContain('Your batch is confirmed on Arbitrum One. FloFi is waiting for the delivery on Base and keeps checking even if you leave this page');
-    expect(html).not.toContain('Every step reconciled.');
+    expect(html).not.toContain('Workflow completed');
     expect(html).not.toContain('>End workflow</button>');
     const pt = render(state({ run }), 'PT');
     expect(pt).toContain('Aguardando a entrega na Base');
@@ -114,7 +113,7 @@ describe('P0 hotfix E1: the Editor panel for Swap → Bridge', () => {
       groups: [group({ state: 'RECONCILED', delivery: { step: 1, chain: BASE, state: 'DELIVERED', fill: { hash: '0x' + 'f'.repeat(64), explorerUrl: null } } })] });
     const finished = render(state({ run: done, phase: 'done' }));
     expect(finished).toContain('2 of 2 steps completed');
-    expect(finished).toContain('Every step reconciled.');
+    expect(finished).toContain('Workflow completed');
     expect(finished).not.toContain('Waiting for delivery');
   });
 

@@ -15,6 +15,7 @@ import { walletChainRef } from '../wallet/evm-networks';
 import { integrationOf, NetworkBrandIcon, ProviderMark } from './brand-icon';
 import { PLATFORM_FEE_PERCENT_LABEL, PLATFORM_FEE_PERCENT_LABEL_PT } from '../platform-fee/policy';
 import { loadSavedRecipients, savedRecipientForAddress, useSavedRecipients } from '../state/saved-recipients-store';
+import { permissionText } from '../domain/token-amount-display';
 
 export { networkChoiceOptions };
 /**
@@ -187,7 +188,7 @@ export function ConversationReviewCard({ review, language }: { review: Conversat
       {/* A token permission is material: always visible, exact amount and spender. Its value already names the token ("Exactly 2 USDC"); the symbol
           is added only to a value that does not ("Unlimited approval"). */}
       {review.approvals.map(approval => <div key={`${approval.symbol}:${approval.spender}`} data-permission="true"><dt>{t('Permission')}</dt>
-        <dd>{t(approval.value)}{namesSymbol(approval.value, approval.symbol) ? '' : ` ${approval.symbol}`} → {t(approval.spender)}</dd></div>)}
+        <dd>{permissionText(approval.value, language, t)}{namesSymbol(approval.value, approval.symbol) ? '' : ` ${approval.symbol}`} → {t(approval.spender)}</dd></div>)}
     </dl>}
     {(visibleWarnings.length > 0 || sequence) && <ul className="conversation-review-warnings" aria-label={t('Risks and warnings')}>
       {sequence && <li data-severity="attention">{t('This workflow runs as {0} separate wallet transactions, one step at a time. If a later step fails or you stop, the earlier steps stay executed and their assets stay in your wallet.', sequence.total)}</li>}

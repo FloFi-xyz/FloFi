@@ -13,8 +13,11 @@ export const portugueseFinancialExecution: Readonly<Record<string, string>> = {
   'An earlier approval is confirmed. The remaining request did not complete. Network costs and token allowance may remain.': 'Uma aprovação anterior está confirmada. A solicitação restante não foi concluída. Ainda pode haver custos de rede e uma permissão de uso do token.',
   'The token approval is confirmed. Approval does not transfer your tokens. The source deposit needs its own wallet request.': 'A permissão de uso do token está confirmada. Aprovar não transfere seus tokens. O envio na origem precisa de uma solicitação própria na carteira.',
   'A destination transfer was verified on-chain. Finality and full reconciliation are still pending.': 'Uma transferência no destino foi verificada na rede. A confirmação definitiva e a verificação completa ainda estão pendentes.',
-  'A delivery was found on the destination network and is waiting for network finality. This wait is network finality, not a FloFi delay. FloFi checks it again automatically; no action or signature is needed.':
-    'Uma entrega foi encontrada na rede de destino e aguarda a confirmação definitiva da rede. Esta espera é da própria rede, não um atraso da FloFi. A FloFi verifica de novo automaticamente; nenhuma ação ou assinatura é necessária.',
+  'The network is still confirming the delivery. The status updates on its own; nothing to sign.': 'A rede ainda está confirmando a entrega. O status se atualiza sozinho; nada a assinar.',
+  'View token approval': 'Ver aprovação do token',
+  'Exactly {0}': 'Exatamente {0}',
+  'Delivered (confirming)': 'Entregue (em confirmação)',
+  'Delivered on the destination network. Final confirmation is pending; the status updates on its own.': 'Entregue na rede de destino. Falta a confirmação final; o status se atualiza sozinho.',
   'A refund was verified on-chain. Review its actual amount and the known transaction costs.': 'Um reembolso foi verificado na rede. Confira o valor real e os custos conhecidos das transações.',
   'Open your wallet to approve or reject. You can navigate and check status while waiting.': 'Abra sua carteira para aprovar ou recusar. Você pode navegar e verificar o status enquanto aguarda.',
   'The source transaction is confirmed. Destination delivery and the final result are checked separately.': 'A transação na origem está confirmada. O recebimento no destino e o resultado final são verificados separadamente.',

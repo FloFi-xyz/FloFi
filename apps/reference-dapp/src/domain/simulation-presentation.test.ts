@@ -162,7 +162,8 @@ describe('simulation financial presentation', () => {
     ]);
     expect(result.steps[1]?.details).toContainEqual({ label: 'Health factor after', value: '4' });
     expect(result.fees).toHaveLength(1); expect(result.fees[0]?.value).toBe('0.00042 ETH');
-    expect(result.status).toBe('attention'); expect(result.warnings.some(w => w.message.includes('approval'))).toBe(true);
+    expect(result.status).toBe('attention'); // P06: the token approval is a row of the Review (its limit and spender), never a notice as well.
+    expect(result.warnings.some(w => w.message.includes('approval'))).toBe(false);
   });
   it('keeps a partially covered workflow in attention with absent results for the other steps', () => {
     const workflow = editorReducer(initialEditor(), canvasAddCommand('lending', 0, '0x1111111111111111111111111111111111111111', '100'), context).workflow;
@@ -239,9 +240,9 @@ describe('router and liquidity records', () => {
     expect(result.steps[0]!.details).toContainEqual({ label: 'Route segment', value: 'Across · Base → Arbitrum One' });
     expect(result.fees.map(f => [f.label, f.value])).toEqual([['Maximum network fee', '0.00042 ETH'], ['Provider fee', '0.1 USDC'], ['Bridge relayer fee', '0.5 USDC'], ['Route fee total', '0.6 USDC']]);
     expect(result.fees.some(f => f.label === 'Estimated total')).toBe(false);
-    expect(result.warnings.some(w => w.message.includes('delivery and refunds are not simulated'))).toBe(true);
+    expect(result.warnings.map(w => w.message)).toContain('The delivery is quoted, not simulated.');
     // V2 UX cleanup 001 (owner decision): the cross-chain delivery caveat is a visible warning, never an explanatory (hidden) one.
-    expect(result.warnings.find(w => w.message.includes('delivery and refunds are not simulated'))?.technical).toBeUndefined();
+    expect(result.warnings.find(w => w.message === 'The delivery is quoted, not simulated.')?.technical).toBeUndefined();
     expect(result.expiresAt).toBe(now + 60_000); expect(result.status).toBe('attention');
   });
   it('BUILD-FLOFI-MAINNET-EXEC-002 (review round 2): a run re-quoted in place is authorizable — its fresh Review shows, with the reason visible, never blocked', () => {

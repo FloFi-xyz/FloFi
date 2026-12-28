@@ -174,6 +174,6 @@ describe('BUILD-NORA-002: surfaces after review', () => {
     }
     expect(userFacingError('UNIVERSAL_DELIVERY_DELAYED').EN).toMatch(/source transaction is confirmed.*never resubmits/);
     const source = (await import('node:fs')).readFileSync(new URL('./simulation-presentation.ts', import.meta.url), 'utf8');
-    expect(source).toMatch(/else if \(route\.provider !== 'layerzero'\) warn\('attention', 'Destination delivery is guaranteed/);
+    expect(source).toMatch(/else if \(route\.provider !== 'layerzero'\) warn\('attention', 'The provider\\'s order sets the minimum/);
   });
 });
