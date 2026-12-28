@@ -51,4 +51,4 @@ function keepLimit(workflowId: string, plan: string, { units, most }: ShownLimit
   try { localStorage.setItem(LIMITS, JSON.stringify(Object.fromEntries([...Object.entries(rest), [workflowId, { units, most, plan }] as const].slice(-MOST)))); } catch { /* kept in this page all the same */ }
 }
 /** A plan its person changed since has the amounts they gave it, and not the limit of the one before. */
-const limitOf = (workflow: Workflow): ShownLimit | null => { const kept = here.get(workflow.workflowId) ?? limits()[workflow.workflowId]; return kept && kept.plan === planOf(workflow) ? { units: kept.units, most: kept.most } : null; };
+const limitOf = (workflow: Workflow): ShownLimit | null => { const plan = planOf(workflow), kept = [here.get(workflow.workflowId), limits()[workflow.workflowId]].find(item => item?.plan === plan); return kept ? { units: kept.units, most: kept.most } : null; };

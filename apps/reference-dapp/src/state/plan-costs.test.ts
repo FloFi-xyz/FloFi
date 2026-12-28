@@ -23,11 +23,14 @@ describe('the estimate of a plan', () => {
   });
   it('BUILD-FLOFI-UFA-006: its figures last as long, and the limit it was given stays with that very plan', () => {
     const store = new Map<string, string>(); vi.stubGlobal('localStorage', { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => void store.set(key, value) }); vi.useFakeTimers();
-    const made = applyCommand(empty, command(FIXTURE.baseSwap)), shown = { brings: [null], fees: [{ way: 'UNKNOWN', asset: null, symbol: null, most: null, usd: null }], more: [0], routes: null, cost: null } as const, limit = { units: '100', most: '99' };
+    const made = applyCommand(empty, command(FIXTURE.baseSwap)), shown = { brings: [null], fees: [{ way: 'UNKNOWN', asset: null, symbol: null, most: null, usd: null, asks: null }], more: [0], routes: null, cost: null } as const, limit = { units: '100', most: '99' };
     rememberPlan(empty, command(FIXTURE.baseSwap), context, WHO, { shown, limit }); expect(planReview(made, WHO)).toEqual({ shown, limit, until: Date.now() + 10 * 60_000 }); expect(planCosts(made, WHO)).toBeNull();
     vi.advanceTimersByTime(10 * 60_000); expect(planReview(made, WHO)).toEqual({ shown: null, limit, until: null });
     // The same steps as a server gives them back, with their fields in another order.
     const turned = JSON.parse(JSON.stringify(made), (_key, value: unknown) => value && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).toReversed()) : value) as typeof made; expect(planReview(turned, WHO).limit).toEqual(limit); expect(planReview(applyCommand(made, command(FIXTURE.mainnetBridge, made)), WHO)).toEqual({ shown: null, limit: null, until: null });
+    // Another tab made another plan of the same workflow, with a limit of its own: each plan has its own.
+    const other = applyCommand(empty, command('swap 7 USDC to ETH on Base')), kept = { units: '7', most: '6' }, mine = store.get('flofi.plan-limits.v1')!; rememberPlan(empty, command('swap 7 USDC to ETH on Base'), context, WHO, { shown, limit: kept }); expect(planReview(other, WHO).limit).toEqual(kept); store.set('flofi.plan-limits.v1', mine); expect(planReview(made, WHO).limit).toEqual(limit);
+    rememberPlan(empty, command(FIXTURE.baseSwap), context, WHO, { shown, limit }); vi.advanceTimersByTime(10 * 60_000);
     // Nor does it depend on a store that keeps nothing.
     store.set('flofi.plan-limits.v1', '{"x":'); expect(planReview(made, WHO).limit).toEqual(limit); expect(planReview({ ...made, workflowId: 'another' }, WHO).limit).toBeNull(); vi.unstubAllGlobals();
   });

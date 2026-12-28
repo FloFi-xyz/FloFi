@@ -956,7 +956,7 @@ async function prepareUserFundedGroupOnce(deps: WorkflowRunDeps, run: RunRecord,
   // The exact validity, for the same reason (the preparation's own clock moved on while it read the chain). Nothing is stored or handed out.
   if ((r.value.prepared.kind !== 'EVM_USER_OPERATION' || stagedFactsOf(r.value.prepared)) && r.value.validUntil >= run.expiresAt) return refuse('WORKFLOW_RUN_EXPIRED');
   // BUILD-FLOFI-UFA-006 (P04): what was prepared from fresh quotes, compared with what the owner agreed to when the plan was started. Something else is refused, and something worse is shown to them first.
-  const agreed = agreedTerms(await deps.store.authorizationFacts(run.runId)), changes = agreed ? renewalOf(run, { prepared: r.value.prepared, chain: g.chain }, agreed) : [];
+  const agreed = agreedTerms(await deps.store.authorizationFacts(run.runId)), changes = agreed ? renewalOf(req.value, { prepared: r.value.prepared, chain: g.chain }, agreed) : [];
   if (changes === 'MISMATCH') return refuse(AUTHORIZATION_CODES.mismatch);
   if (changes.length) return { groupIndex, strategy: g.strategy, chain: g.chain, feePayer: g.feePayer, validUntil: null, prepared: { kind: AUTHORIZATION_CODES.renewal } as unknown as Prepared, handout: null, changes };
   // The new preparation must exclude the earlier one: on the same free number, or on a later one when the earlier number is spent. A number that moved

@@ -35,7 +35,8 @@ network fee is paid, the limit when there is one, and the least number of wallet
 The bound that is asked for has room: a quarter of a percent of what arrives, and a quarter of a fee. A fee is one for its whole group. A run can agree to 24 new bounds, no more. The approval is claimed only
 by the wallets the terms name: another one of the account leaves it open.
 
-The figures come from the owner's own page. A page that changed them could only change what its own owner is asked again. Without figures (a reload, or 10 minutes later) they are unknown: they bind nothing, and
+The figures come from the owner's own page. A page that changed them could only change what its own owner is asked again, or let a plan of theirs start past their own limit: the server checks the form of the limit
+and that every fee is known, and does not work it out again. Without figures (a reload, or 10 minutes later) they are unknown: they bind nothing, and
 the least of each step is asked for before it is signed.
 
 ## A limit
@@ -50,7 +51,7 @@ The limit left by UFA-005 is closed. When a run is created, every step must have
 `FUNDING_FEE_UNPAID` when it is missing, `FUNDING_FEE_UNREAD` when nobody can tell. What a token has to pay is held with the plan until its step ends, with what its owner agrees to since, so a second plan cannot spend it first. The coin of a
 network is checked and not held.
 
-Two estimates of UFA-005 were too low for this and changed. What is set aside for Circle covers what its permit asks for: on Ethereum at 1 gwei and 4,000 dollars, a payment sets aside 9.21 USDC, not 2.08. Inside
+Two estimates of UFA-005 were too low for this and changed. What is set aside for Circle covers what its permit asks for: on Ethereum at 1 gwei and 4,000 dollars, a payment sets aside 10.60 USDC, not 2.08. Inside
 a limit, the coin counts as the most a wallet is asked to allow. The floor of half a dollar stays, so at the usual gas price of Base and Arbitrum nothing changes.
 
 ## Reused
@@ -80,17 +81,30 @@ One round on `29a6d6de`: `flofi-workflow` (8 findings), `flofi-security` (8) and
 | Accepting a higher fee for a group of several steps kept more than was shown | One fee for the group, replaced and not added |
 | The channels still proposed a limit with the fees on top when a button or a balance completed the request | Asked wherever the request is completed |
 | What was set aside for Circle was less than its permit asks for | Worked out from the permit's own limits |
-| A plan was refused when gas rose 1% between the review and the claim | What was agreed is kept while it is at least half of what is needed now |
+| A plan was refused when gas rose 1% between the review and the claim | What was agreed is kept while it is at least four fifths of what is needed now |
 | Another wallet of the account used the approval up | The wallets are compared before the claim |
 | "Not now", or a refused mismatch, went on to load the step in its own flow for a FloFi Wallet | Said, and nothing is loaded |
 | New bounds could be written without end | 24 for a run. One already agreed to in another tab writes nothing |
 | A step added on the Canvas to a plan could make it impossible to run | A withdrawal, a loan and a step after the exact one are counted. What arrives is counted once |
 | The limit was lost in a browser that keeps nothing, or when a server reordered the plan | Kept in the page, and compared by content |
 | Something that could not be read passed as agreed | Refused |
+| A route's own charge could not be told from gas that moved | It is a figure of its own in the terms |
 | A renewed fee was not held, small moves asked again, and the wrong dollar token could be named | Fixed |
+
+A second, short look of `flofi-security` and `flofi-wallet-execution` at the fixes (`b92a1fa4`) found the four and three medium ones closed, and six low ones, fixed too: the last ones of the table, the limit with two
+tabs open, its notice when only a minimum gets worse, a delivery to Bitcoin, the priority fee of Circle's permit, and the rent of a payment on Solana.
 
 `flofi-automations`, `flofi-channels`, `flofi-chat`, `flofi-frontend-ux`, `flofi-infrastructure-ci` and `flofi-data-privacy` were not run: three reviewers is the most for a scope. The two lines of channels and the limit
 question were read by `flofi-workflow`, and the isolation of the terms by `flofi-security`.
+
+## CI
+
+Two things that were not of this build stopped its first certification, and are fixed here.
+
+- The type check ran out of memory, in CircleCI and in Vercel's build. `main` already used nearly all of the 5 GB heap (1.69 million types), and this build adds 0.4%. The heap is 6 GB now. A whole `next build` with it was
+  measured at 5.8 GB in all, on runners of 8 GB.
+- `e2e/delegated-execution.spec.ts` expected a run of the next Monday in the budget of this month, which is false from the last days of a month: today it is January 4. It now reads from the ledger which month the
+  spend was counted in, and expects the card of this month to say so.
 
 ## Limits
 

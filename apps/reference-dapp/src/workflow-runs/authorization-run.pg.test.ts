@@ -31,7 +31,7 @@ async function observed() {
 const key = (asset: string) => `${NETWORK}:${asset.split(':').at(-1)!.toLowerCase()}`;
 async function agreed(owner: string, least: (units: bigint, step: number) => bigint = units => units): Promise<AuthorizationTerms> {
   const steps = await observed();
-  return { format: 'flofi.authorization-terms.v1', wallets: { eip155: owner }, budget: [], fees: steps.map(() => ({ way: 'UNKNOWN', asset: null, symbol: null, most: null, usd: null })), routes: null, limit: null, walletAsks: 1, cost: null, steps: steps.map(({ spend, minimum }, index) => ({ action: 'SWAP', network: NETWORK, to: null, exact: false, recipient: null, uses: index ? [0] : [],
+  return { format: 'flofi.authorization-terms.v1', wallets: { eip155: owner }, budget: [], fees: steps.map(() => ({ way: 'UNKNOWN', asset: null, symbol: null, most: null, usd: null, asks: null })), routes: null, limit: null, walletAsks: 1, cost: null, steps: steps.map(({ spend, minimum }, index) => ({ action: 'SWAP', network: NETWORK, to: null, exact: false, recipient: null, uses: index ? [0] : [],
     spends: [{ asset: key(spend.asset), symbol: spend.symbol, decimals: spend.decimals, units: index ? (10n ** 18n).toString() : spend.units }], brings: { asset: key(minimum.asset), symbol: minimum.symbol, decimals: minimum.decimals, expected: null, least: least(BigInt(minimum.units), index).toString() } })) };
 }
 async function started(terms: (owner: string) => Promise<AuthorizationTerms>) {

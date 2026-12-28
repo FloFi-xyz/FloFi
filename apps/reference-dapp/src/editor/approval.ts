@@ -76,11 +76,11 @@ export function editorRequester(accountId: string, context: Readonly<Record<stri
   if (!ACCOUNT_ID.test(accountId)) throw new Error('ACCOUNT_SESSION_REQUIRED');
   return { kind: 'EDITOR_SESSION', ref: accountId, clientId: EDITOR_CLIENT_ID, displayName: EDITOR_DISPLAY_NAME, context };
 }
-/** BUILD-FLOFI-UFA-006: what the page showed its owner before they started the plan. Everything of it is checked (`agreedTerms`): `terms` is the exact text of the document (`domain/authorization-terms.ts`). */
+/** BUILD-FLOFI-UFA-006: what the page showed its owner before they started the plan. The form of all of it is checked, and `terms` has to be the exact text of the document the server builds from it (`reviewedTerms`). */
 export type EditorReview = { readonly terms: string; readonly wallets: TermWallets; readonly shown: unknown; readonly limit: unknown };
 /**
  * The terms of this workflow, built again here and found to be exactly the ones that were shown. The figures of the plan (quotes, fees) are the ones the page had: they can only bind its own owner's plan, and
- * every one of them is compared with what is prepared later. Refused: a review of something else, and a limit that what it takes does not provably fit.
+ * every one of them is compared with what is prepared later. Refused: a review of something else, and a limit that does not hold what the page worked out, or whose fees nobody knows.
  */
 function reviewedTerms(workflow: unknown, steps: number, review: EditorReview): AuthorizationTerms | { readonly code: string } {
   const { wallets } = review, changed = { code: AUTHORIZATION_CODES.changed }, text = (value: unknown) => value === null || typeof value === 'string' && value.length <= 64;

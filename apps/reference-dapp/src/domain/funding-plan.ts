@@ -52,9 +52,9 @@ export type FundingPlan = { readonly goal: FinancialGoal; /** In the order they 
 export const shownOf = ({ legs, ways, cost, fees, gathered }: FundingPlan): ShownPlan => ({ brings: [...legs.map(leg => ({ expected: leg.expected.units.toString(), least: leg.minimum.toString() })), ...gathered ? [null] : []], fees: ways.map(feeTerm),
   more: ways.map(way => way.kind === 'TOKEN' ? way.more : 0), routes: cost?.units.toString() ?? null, cost: totalOf(fees)?.toString() ?? null });
 function feeTerm(way: FeeWay): TermFee {
-  const network = networkIdentity(way.network)!.key, usd = way.kind === 'TOKEN' && way.keep === null ? null : way.usd?.toString() ?? null;
-  if (way.kind === 'NATIVE') return { way: 'NATIVE', asset: termKey(network, null), symbol: way.coin, most: way.most?.toString() ?? null, usd };
-  return way.kind === 'TOKEN' && way.address ? { way: 'TOKEN', asset: termKey(network, way.address), symbol: way.symbol, most: way.keep?.toString() ?? null, usd } : { way: way.kind, asset: null, symbol: null, most: null, usd };
+  const network = networkIdentity(way.network)!.key, usd = way.kind === 'TOKEN' && way.keep === null ? null : way.usd?.toString() ?? null, asks = way.asks > 0n ? way.asks.toString() : null;
+  if (way.kind === 'NATIVE') return { way: 'NATIVE', asset: termKey(network, null), symbol: way.coin, most: way.most?.toString() ?? null, usd, asks };
+  return way.kind === 'TOKEN' && way.address ? { way: 'TOKEN', asset: termKey(network, way.address), symbol: way.symbol, most: way.keep?.toString() ?? null, usd, asks } : { way: way.kind, asset: null, symbol: null, most: null, usd, asks };
 }
 /** What a caller knows of network fees: null facts were not read. Prices of the coins that pay networks, for a wallet that holds none of them. */
 export type FeeContext = { readonly facts: NetworkFeeFacts | null; readonly prices: FeePrices };
@@ -208,7 +208,7 @@ const groupable = (from: Purse, to: Destination) => certified(from, to.network) 
 /** A leg of this balance, before its amount is known. The coin itself pays out of the part left for fees. A trade that pays its fee out of what it brings promises no other step how much that is (`exact`). */
 function purseWay(from: Purse, to: Destination, book: Book, exact = false): FeeWay {
   const wallet = book.wallet(from.network), way = feeWay(legStep(from, 0n, to, book), from.asset.address === null ? { ...wallet, native: wallet.native === null ? null : from.source.held.networkFees } : wallet, book.fees.facts, book.fees.prices);
-  return exact && way.kind === 'TOKEN' && way.keep === null ? { native: way.native, usd: way.usd, most: way.most, coin: way.coin, network: way.network, kind: 'NONE', reason: 'NOT_COMPATIBLE' } : way;
+  return exact && way.kind === 'TOKEN' && way.keep === null ? { native: way.native, usd: way.usd, most: way.most, asks: way.asks, coin: way.coin, network: way.network, kind: 'NONE', reason: 'NOT_COMPATIBLE' } : way;
 }
 /** What must be left of the coin that is sent, for the step that sends it. */
 function headroom(spend: FundingSpend, book: Book): bigint { const step = finalStep(spend); return surely(step, networkFee(step, book.fees.facts, book.fees.prices)) ?? nativeReserveOf(spend.network.key) ?? 0n; }
@@ -239,12 +239,12 @@ export async function spendWithin(command: Command, context: ReviewContext, snap
   if (!asked || snapshot.mocked) return null;
   const limit = asked.amount, known: FeeContext = { facts: fees.facts, prices: feePrices(snapshot, fees.prices) }, one = worthOf(10n ** BigInt(asked.asset.decimals), asked, snapshot);
   const dollars = (usd: bigint | null): bigint | null => usd === null || !one ? null : (usd * 10n ** BigInt(asked.asset.decimals) + one - 1n) / one;
-  // A payment of a token on Solana opens the recipient's account when there is none, and nobody has looked.
+  // A payment of a token on Solana opens the recipient's account when there is none, and nobody has looked. Where the coin pays the fee, the most of it has that already.
   const opens = asked.goal === 'SEND' && asked.asset.address !== null && asked.network.chain.startsWith('solana:') ? dollars(accountRent(known.prices)) : 0n;
   // What is set aside where a token pays the fee; the most a wallet is asked to allow where the coin does. A fee out of the trade is not known.
   const inToken = (list: readonly FeeWay[]): bigint | null => list.reduce<bigint | null>((sum, way) => { const cost = way.kind === 'TOKEN' ? dollars(way.keep)
     : asked.asset.address === null && way.kind === 'NATIVE' && way.network === asked.network.name ? way.most : dollars(mostUsd(way));
-    return sum === null || cost === null ? null : sum + cost; }, opens);
+    return sum === null || cost === null ? null : sum + cost; }, list.at(-1)?.kind === 'NATIVE' ? 0n : opens);
   const first = stepFeeIn(command, context, snapshot, signers, fees), start = first && inToken([first]);
   if (start === null) return null;
   const net = (units: bigint) => tidy(asked.goal === 'SEND' ? feeOnTopCapacity(units) : units, asked);

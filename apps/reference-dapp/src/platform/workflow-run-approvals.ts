@@ -65,7 +65,8 @@ async function proposalOf(deps: WorkflowRunSurface, run: RunRecord, step: StepPr
   const bridge = step?.strategy.action === 'bridge' ? step.strategy : null;
   const destination = bridge && bridge.recipient === undefined && bridge.sourceNetwork.startsWith('solana') !== bridge.destinationNetwork.startsWith('solana')
     ? fresh.wallets[bridge.destinationNetwork.startsWith('solana') ? 'solana' : 'eip155'] : null;
-  const terms = agreedTerms(await deps.store.authorizationFacts(fresh.runId));
+  // Only shown here: a run whose terms this version cannot read is still shown, and can be ended. Nothing of it is prepared (`prepareUserFundedGroup`).
+  const facts = await deps.store.authorizationFacts(fresh.runId), terms = (() => { try { return agreedTerms(facts); } catch { return null; } })();
   const workflowRun: WorkflowRunClaim = { run: await runView(deps, fresh, { outcomes: true, owner: true }), plan: await ownerAuthorizationPlan(deps, fresh),
     step: step ? { index: step.stepIndex, count: step.stepCount } : null,
     stepWallet: network ? fresh.wallets[network.startsWith('solana') ? 'solana' : 'eip155'] ?? null : null,

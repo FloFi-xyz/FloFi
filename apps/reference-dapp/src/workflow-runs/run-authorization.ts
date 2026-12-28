@@ -15,14 +15,13 @@
 import { createHash } from 'node:crypto';
 import { agreedFee, changesOf, feeAsset, termKey, termNetwork, termsText, withChanges, type AuthorizationTerms, type PreparedTerms, type TermAmount, type TermChange, type TermFee, type TermStep } from '../domain/authorization-terms.ts';
 import { networkIdentity } from '../domain/network-registry.ts';
-import { composeWorkflowBound } from '../engine/strategy-engine';
-import { requirementOf } from '../delegation/steps.ts';
+import type { StepRequirement } from '../delegation/steps.ts';
 import type { HandoffRecord } from '../platform/handoff-store.ts';
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import type { AssetAmountFact, EvmGroupCalls } from '../user-funded/evm-calls.ts';
 import { plannedSteps } from '../user-funded/planned.ts';
 import type { FeeHold } from './funding-reservation.ts';
-import type { GroupRecord, RunRecord, RunEvent, WalletSet } from './pg-store.ts';
+import type { GroupRecord, RunEvent, WalletSet } from './pg-store.ts';
 
 export const AUTHORIZATION_BOUND = 'AUTHORIZATION_BOUND', AUTHORIZATION_RENEWED = 'AUTHORIZATION_RENEWED';
 export const AUTHORIZATION_CODES = Object.freeze({ changed: 'AUTHORIZATION_REVIEW_CHANGED', wallet: 'AUTHORIZATION_WALLET_CHANGED', renewal: 'AUTHORIZATION_RENEWAL_REQUIRED', mismatch: 'AUTHORIZATION_PLAN_MISMATCH' } as const);
@@ -34,12 +33,12 @@ const MOST_BYTES = 4_096;
 type Amount = readonly [asset: number, symbol: string, decimals: number, units: string];
 export type KeptTerms = { readonly format: AuthorizationTerms['format']; readonly wallets: AuthorizationTerms['wallets']; readonly assets: readonly string[]; readonly asks: number; readonly cost: string | null; readonly routes: Amount | null; readonly limit: readonly [...Amount, most: string] | null;
   readonly steps: readonly (readonly [TermStep['action'], string, string | null, readonly Amount[], boolean, readonly [number, string, number, string | null, string | null] | null, string | null, readonly number[]])[]; readonly budget: readonly Amount[];
-  readonly fees: readonly (readonly [TermFee['way'], number | null, string | null, string | null, string | null])[] };
+  readonly fees: readonly (readonly [TermFee['way'], number | null, string | null, string | null, string | null, string | null])[] };
 export function keptTerms({ format, wallets, steps, budget, fees, cost, routes, limit, walletAsks }: AuthorizationTerms): KeptTerms {
   const assets: string[] = [], place = (asset: string) => { const at = assets.indexOf(asset); return at < 0 ? assets.push(asset) - 1 : at; }, amount = ({ asset, symbol, decimals, units }: TermAmount): Amount => [place(asset), symbol, decimals, units];
   return { format, wallets, assets, asks: walletAsks, cost, routes: routes && amount(routes), limit: limit && [...amount(limit), limit.most],
     steps: steps.map(step => [step.action, step.network, step.to, step.spends.map(amount), step.exact, step.brings && [place(step.brings.asset), step.brings.symbol, step.brings.decimals, step.brings.expected, step.brings.least], step.recipient, step.uses]), budget: budget.map(amount),
-    fees: fees.map(fee => [fee.way, fee.asset === null ? null : place(fee.asset), fee.symbol, fee.most, fee.usd]) };
+    fees: fees.map(fee => [fee.way, fee.asset === null ? null : place(fee.asset), fee.symbol, fee.most, fee.usd, fee.asks]) };
 }
 /** The terms that were kept. Null: there were none. Something else in their place is refused: a run is never taken for one that has no terms because nobody could read them. */
 function readTerms(value: unknown): AuthorizationTerms | null {
@@ -49,7 +48,7 @@ function readTerms(value: unknown): AuthorizationTerms | null {
   const amount = ([asset, symbol, decimals, units]: readonly [number, string, number, string, ...string[]]): TermAmount => ({ asset: kept.assets[asset]!, symbol, decimals, units });
   return { format: kept.format, wallets: kept.wallets, walletAsks: kept.asks, cost: kept.cost, routes: kept.routes && amount(kept.routes), limit: kept.limit && { ...amount(kept.limit), most: kept.limit[4] }, budget: kept.budget.map(amount),
     steps: kept.steps.map(([action, network, to, spends, exact, brings, recipient, uses]) => ({ action, network, to, spends: spends.map(amount), exact, brings: brings && { asset: kept.assets[brings[0]]!, symbol: brings[1], decimals: brings[2], expected: brings[3], least: brings[4] }, recipient, uses })),
-    fees: kept.fees.map(([way, asset, symbol, most, usd]) => ({ way, asset: asset === null ? null : kept.assets[asset]!, symbol, most, usd })) };
+    fees: kept.fees.map(([way, asset, symbol, most, usd, asks]) => ({ way, asset: asset === null ? null : kept.assets[asset]!, symbol, most, usd, asks })) };
 }
 /** Whether these terms, with what a run writes beside them, fit where they are kept. */
 export const termsFit = (terms: AuthorizationTerms): boolean => storedBytes(keptTerms(terms)) <= MOST_BYTES - 1_024;
@@ -100,7 +99,7 @@ function feeOf(network: string, fee: PreparedFee | undefined): PreparedTerms['fe
  * What this group would do, in the words of the terms. Null: a part of it cannot be said in them, and what cannot be compared was not agreed. A Solana group says it transaction by transaction: what each spends and the least a swap brings. Whom it
  * pays is fixed by the run's strategy, and is verified on the exact bytes (`user-funded/groups.ts`).
  */
-export function preparedTerms(run: Pick<RunRecord, 'strategy' | 'workflowHash'>, g: Pick<GroupRecord, 'prepared' | 'chain'>): PreparedTerms | null {
+export function preparedTerms(requirement: { readonly steps: readonly StepRequirement[] }, g: Pick<GroupRecord, 'prepared' | 'chain'>): PreparedTerms | null {
   const prepared = g.prepared as { readonly group?: EvmGroupCalls; readonly fee?: PreparedFee } | null, network = networkIdentity(g.chain)?.key;
   if (!prepared || !network) return null;
   if (!prepared.group) {
@@ -110,9 +109,7 @@ export function preparedTerms(run: Pick<RunRecord, 'strategy' | 'workflowHash'>,
     const fact = (value: AssetAmountFact | null | undefined) => value ? { asset: keyOf(value.asset)!, units: value.amount } : null;
     return { steps: transactions.map(item => ({ index: item.stepIndex as number, minimum: fact(item.minimumOut), recipient: null, spend: fact(item.spend) })), fee: feeOf(network, prepared.fee) };
   }
-  const composed = composeWorkflowBound(run.strategy, run.workflowHash), requirement = composed.ok ? requirementOf(composed) : null;
-  if (!requirement?.ok) return null;
-  const amount = (value: { readonly asset: string; readonly units: string } | null) => value ? { asset: keyOf(value.asset)!, units: value.units } : null, planned = [...plannedSteps(requirement.value, prepared.group)];
+  const amount = (value: { readonly asset: string; readonly units: string } | null) => value ? { asset: keyOf(value.asset)!, units: value.units } : null, planned = [...plannedSteps(requirement, prepared.group)];
   if (!planned.length || planned.some(([, step]) => [step.spend, step.minimum].some(value => value && !keyOf(value.asset)))) return null;
   return { steps: planned.map(([index, step]) => ({ index, minimum: amount(step.minimum), recipient: step.recipient, spend: amount(step.spend) })), fee: feeOf(network, prepared.fee) };
 }
@@ -120,8 +117,8 @@ export function preparedTerms(run: Pick<RunRecord, 'strategy' | 'workflowHash'>,
  * Where this group, as it was just prepared, is worse than what was agreed. Each change carries the bound that is asked for, beyond the figure itself (a quarter of a percent of what arrives, a quarter of a
  * fee), so that a quote or a gas price that moves while the owner reads does not ask them twice. It is the bound that is shown, agreed to and kept, never the figure behind it.
  */
-export function renewalOf(run: Pick<RunRecord, 'strategy' | 'workflowHash'>, g: Pick<GroupRecord, 'prepared' | 'chain'>, terms: AuthorizationTerms): readonly TermChange[] | 'MISMATCH' {
-  const prepared = preparedTerms(run, g), changes = prepared ? changesOf(terms, prepared) : 'MISMATCH';
+export function renewalOf(requirement: { readonly steps: readonly StepRequirement[] }, g: Pick<GroupRecord, 'prepared' | 'chain'>, terms: AuthorizationTerms): readonly TermChange[] | 'MISMATCH' {
+  const prepared = preparedTerms(requirement, g), changes = prepared ? changesOf(terms, prepared) : 'MISMATCH';
   return changes === 'MISMATCH' ? changes : changes.map(change => { const now = BigInt(change.now); return { ...change, now: (change.kind === 'FEE' ? rounded(now * 5n / 4n + 1n, 2, true) : rounded(now - now / 400n, 4, false)).toString() }; });
 }
 /** To this many figures: down for what is received, up for what is paid. */

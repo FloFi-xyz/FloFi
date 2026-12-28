@@ -28,8 +28,8 @@ export type TermStep = { readonly action: TermAction; readonly network: string; 
   /** It takes exactly its amount, whatever the steps before it bring. */ readonly exact: boolean;
   /** `expected` and `least`: from the quote that was shown. Null: nobody quoted it. */ readonly brings: (TermAsset & { readonly expected: string | null; readonly least: string | null }) | null;
   /** Somebody else's address. Null: it stays with the owner. */ readonly recipient: string | null; /** The earlier steps that bring what this one spends. */ readonly uses: readonly number[] };
-/** How one step pays its network. `asset`: what pays it. `most`: what is set aside of a token for it, or the most of the coin it was estimated at. Null: not known, or out of the trade itself. `usd`: the estimate, in millionths of a dollar. */
-export type TermFee = { readonly way: FeeWay['kind']; readonly asset: string | null; readonly symbol: string | null; readonly most: string | null; readonly usd: string | null };
+/** How one step pays its network. `asset`: what pays it. `most`: what is set aside of a token for it, or the most of the coin it was estimated at. Null: not known, or out of the trade itself. `usd`: the estimate, in millionths of a dollar. `asks`: what the route charges of the coin beside its gas, already in the rest. */
+export type TermFee = { readonly way: FeeWay['kind']; readonly asset: string | null; readonly symbol: string | null; readonly most: string | null; readonly usd: string | null; readonly asks: string | null };
 export type AuthorizationTerms = { readonly format: 'flofi.authorization-terms.v1'; readonly wallets: { readonly eip155?: string; readonly solana?: string }; readonly steps: readonly TermStep[];
   /** The most that leaves each balance the wallets have, with the fees a token pays. */ readonly budget: readonly TermAmount[];
   /** One for each step. */ readonly fees: readonly TermFee[]; /** Everything it costs beside the amount, in millionths of a dollar. Null: a part of it is not known, and a part is never shown as the whole. */ readonly cost: string | null; /** What the routes keep, which is already out of what arrives. */ readonly routes: TermAmount | null;
@@ -93,7 +93,7 @@ export function authorizationTerms(workflow: Workflow, wallets: TermWallets, sho
       if (coming !== undefined) arrived.delete(amount.asset);
     }
     if (brought && ownerReceives) { const before = arrived.get(brought.asset), least = figures ? BigInt(figures.least) : null; arrived.set(brought.asset, before === null || least === null ? null : (before ?? 0n) + least); }
-    for (const chain of [network, ...brought ? [brought.network] : []]) used.add(chain.chain.startsWith('solana:') ? 'solana' : 'eip155');
+    for (const chain of [network, ...brought ? [brought.network] : []]) if (/^(?:solana|eip155):/.test(chain.chain)) used.add(chain.chain.startsWith('solana:') ? 'solana' : 'eip155');
     steps.push({ action, network: network.key, to: brought && brought.network.key !== network.key ? brought.network.key : null, spends: amounts, exact, uses,
       brings: brought ? { asset: brought.asset, symbol: brought.symbol, decimals: brought.decimals, expected: figures?.expected ?? null, least: figures?.least ?? null } : null, recipient: ownerReceives && action !== 'TRANSFER' ? null : recipient });
   }
@@ -107,13 +107,13 @@ export function authorizationTerms(workflow: Workflow, wallets: TermWallets, sho
     routes: quoted?.routes && spent ? { ...spent, units: quoted.routes } : null, limit: limit && spent ? { ...spent, units: limit.units, most: limit.most } : null,
     walletAsks: signaturesAtLeast(steps.map(step => ({ network: step.network, solana: networkIdentity(step.network)!.chain.startsWith('solana:') })), quoted?.more) };
 }
-const UNREAD: TermFee = Object.freeze({ way: 'UNKNOWN', asset: null, symbol: null, most: null, usd: null });
+const UNREAD: TermFee = Object.freeze({ way: 'UNKNOWN', asset: null, symbol: null, most: null, usd: null, asks: null });
 /** Figures a plan could have shown for this many steps. They reach the server from a page, so their form is checked there too. */
 function validShown(value: ShownPlan, steps: number): boolean {
   const units = (item: unknown): item is string => typeof item === 'string' && UNITS.test(item), perStep = (list: unknown): list is readonly unknown[] => Array.isArray(list) && list.length === steps;
   return perStep(value.brings) && value.brings.every(item => item === null || units(item?.expected) && units(item.least) && BigInt(item.least) > 0n && BigInt(item.least) <= BigInt(item.expected))
     && perStep(value.more) && value.more.every(item => Number.isInteger(item) && item >= 0 && item <= 2) && (value.routes === null || units(value.routes)) && (value.cost === null || units(value.cost))
-    && perStep(value.fees) && value.fees.every(fee => ['NATIVE', 'TOKEN', 'NONE', 'UNKNOWN'].includes(fee?.way) && (fee.most === null || units(fee.most)) && (fee.usd === null || units(fee.usd))
+    && perStep(value.fees) && value.fees.every(fee => ['NATIVE', 'TOKEN', 'NONE', 'UNKNOWN'].includes(fee?.way) && (fee.most === null || units(fee.most)) && (fee.usd === null || units(fee.usd)) && (fee.asks === null || units(fee.asks))
       && (fee.asset === null || typeof fee.asset === 'string' && /^[a-z0-9-]{2,32}:[0-9A-Za-z]{3,64}$/.test(fee.asset)) && (fee.symbol === null || typeof fee.symbol === 'string' && /^[A-Za-z0-9.]{1,12}$/.test(fee.symbol)));
 }
 /** What a page sent as what it had shown, or null when it has another form. */
@@ -184,5 +184,5 @@ export function feeAsset(asset: string): { readonly symbol: string; readonly dec
 export function withChanges(terms: AuthorizationTerms, changes: readonly TermChange[]): AuthorizationTerms {
   const least = new Map(changes.filter(change => change.kind === 'MINIMUM').map(change => [change.step, change.now])), fees = changes.filter(change => change.kind === 'FEE');
   return { ...terms, steps: terms.steps.map((step, index) => least.has(index) && step.brings ? { ...step, brings: { ...step.brings, least: least.get(index)! } } : step),
-    fees: terms.fees.map((fee, index) => { const change = fees.find(item => item.step <= index && index <= item.through); return change ? { way: change.asset.endsWith(':native') ? 'NATIVE' : 'TOKEN', asset: change.asset, symbol: change.symbol, most: index === change.step ? change.now : '0', usd: null } : fee; }) };
+    fees: terms.fees.map((fee, index) => { const change = fees.find(item => item.step <= index && index <= item.through); return change ? { way: change.asset.endsWith(':native') ? 'NATIVE' : 'TOKEN', asset: change.asset, symbol: change.symbol, most: index === change.step ? change.now : '0', usd: null, asks: fee.asks } : fee; }) };
 }

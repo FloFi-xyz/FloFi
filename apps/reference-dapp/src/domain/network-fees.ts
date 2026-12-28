@@ -36,7 +36,7 @@ export type FeeStep = { readonly action: FeeAction; readonly network: NetworkIde
 export type FeeWallet = { readonly native: bigint | null; readonly tokens: readonly { readonly address: string; readonly symbol: string; readonly decimals: number; readonly free: bigint }[] };
 export type FeeRefusal = 'NOT_COMPATIBLE' | 'NOT_CONFIGURED' | 'NEEDS_PLAN' | 'NO_BALANCE';
 type Cost = { /** In the network's coin. Null: unknown. */ readonly native: bigint | null; /** In millionths of a dollar. Null: unknown. */ readonly usd: bigint | null;
-  /** BUILD-FLOFI-UFA-006: the most of the coin a wallet is asked to allow for it: the gas of the batch around the step, its limit above that, and twice the gas price (`user-funded/groups.ts`). */ readonly most: bigint | null };
+  /** BUILD-FLOFI-UFA-006: the most of the coin a wallet is asked to allow for it: the gas of the batch around the step, its limit above that, and twice the gas price (`user-funded/groups.ts`). */ readonly most: bigint | null; /** What a route charges of the coin beside its gas, already in the two above. */ readonly asks: bigint };
 export type FeeWay = Cost & { readonly coin: 'ETH' | 'SOL'; readonly network: string } & (
   /** `sure`: more than an ordinary fee is there. Otherwise there is some, and it may fall short. */
   | { readonly kind: 'NATIVE'; readonly sure: boolean }
@@ -62,9 +62,9 @@ export const accountRent = (prices: FeePrices): bigint | null => usdOf(SOLANA_RE
 const KORA_ROOM = 3n, LEAST_KEPT = 500_000n;
 /**
  * BUILD-FLOFI-UFA-006: what a Circle permit is asked to cover (`user-funded/circle-gas.ts`): its fixed limits for the account, the paymaster and a first use, 1.8 times the gas of the calls, all at twice the gas
- * price, with Circle's surcharge and FloFi's margin over the price. Less than that is set aside for nothing: the preparation would refuse it.
+ * price, with Circle's surcharge, FloFi's margin over the price and 15% for the priority fee. Less than that is set aside for nothing: the preparation would refuse it.
  */
-const CIRCLE_GAS = Object.freeze({ fixed: 755_000n, calls: 18n, price: 264n });
+const CIRCLE_GAS = Object.freeze({ fixed: 755_000n, calls: 18n, price: 304n });
 /** The call and the allowance a batch adds around its steps, and how far its gas limit goes above the estimate. */
 const BATCH_GAS = 60_000n;
 const NATIVE_DECIMALS = { ETH: 18, SOL: 9 } as const;
@@ -80,24 +80,26 @@ export function usdOf(units: bigint, decimals: number, price: string | undefined
 export function networkFee(step: FeeStep, facts: NetworkFeeFacts | null, prices: FeePrices): Cost {
   const solana = step.network.chain.startsWith('solana:'), coin = solana ? 'SOL' as const : 'ETH' as const, price = facts?.gasPrice[step.network.chain];
   const at = price !== undefined && /^[1-9]\d{0,20}$/.test(price) ? BigInt(price) : null, own = solana ? SOLANA_FEE + (step.opensAccount ? SOLANA_RENT : 0n) : at === null ? null : gasOf(step) * at;
-  const native = own === null ? null : own + (step.asks ?? 0n), most = own === null ? null : (solana ? own + SOLANA_FEE : (gasOf(step) + BATCH_GAS) * 3n * at!) + (step.asks ?? 0n);
-  return { native, most, usd: native === null ? null : usdOf(native, NATIVE_DECIMALS[coin], prices[coin]) };
+  const native = own === null ? null : own + (step.asks ?? 0n), most = own === null ? null : (solana ? own + SOLANA_FEE + rentAllowed(step) : (gasOf(step) + BATCH_GAS) * 3n * at!) + (step.asks ?? 0n);
+  return { native, most, asks: step.asks ?? 0n, usd: native === null ? null : usdOf(native, NATIVE_DECIMALS[coin], prices[coin]) };
 }
 /** What that most is worth, in millionths of a dollar. */
-export const mostUsd = ({ native, usd, most }: Cost): bigint | null => native === null || usd === null || most === null || native === 0n ? null : (usd * most + native - 1n) / native;
+export const mostUsd = ({ native, usd, most }: Pick<Cost, 'native' | 'usd' | 'most'>): bigint | null => native === null || usd === null || most === null || native === 0n ? null : (usd * most + native - 1n) / native;
 /** Gas of an ordinary step on its network, with what posting it to Ethereum adds. */
 const gasOf = (step: FeeStep): bigint => (step.action === 'TRANSFER' && step.spends.address === null ? NATIVE_TRANSFER_GAS : GAS[step.action]) * (POSTS.has(step.network.chain) ? 3n : 2n) / 2n;
 /** The part of a token that must be there for this step's fee now. Null: no price. */
 function setAside(step: FeeStep, mechanism: 'CIRCLE_USDC_PAYMASTER' | 'PIMLICO_KORA_SPL_FEE', cost: Cost, price: string | undefined, prices: FeePrices): bigint | null {
   const needs = mechanism === 'PIMLICO_KORA_SPL_FEE' ? cost.usd === null ? null : cost.usd * KORA_ROOM : cost.native === null || price === undefined ? null : usdOf((CIRCLE_GAS.fixed + gasOf(step) * CIRCLE_GAS.calls / 10n) * CIRCLE_GAS.price / 100n * BigInt(price), 18, prices.ETH);
   const keep = needs === null ? null : needs > LEAST_KEPT ? needs : LEAST_KEPT;
-  // What was agreed to is set aside while it is at least half of that: gas moves between the review and the claim, and the preparation asks for the rest.
-  return keep !== null && step.agreed !== undefined && step.agreed * 2n >= keep ? step.agreed : keep;
+  // What was agreed to is set aside while it is at least four fifths of that: gas moves between the review and the claim, and there is room for that much in it.
+  return keep !== null && step.agreed !== undefined && step.agreed * 5n >= keep * 4n ? step.agreed : keep;
 }
 /** The part of the cost that is an exact figure: a route's own charge, and the rent of an account it opens. */
 const exact = (step: FeeStep): bigint => (step.asks ?? 0n) + (step.opensAccount && step.network.chain.startsWith('solana:') ? SOLANA_RENT : 0n);
 /** What must be in the wallet in full beside the fee: that, what a Solana account keeps, and the rent a payment of a token there must be able to pay even when the recipient has an account (`solana-transfer.ts`). */
-const whole = (step: FeeStep): bigint => !step.network.chain.startsWith('solana:') ? exact(step) : SOLANA_KEPT + (step.action === 'TRANSFER' && step.spends.address !== null && !step.opensAccount ? SOLANA_RENT : 0n) + exact(step);
+const whole = (step: FeeStep): bigint => !step.network.chain.startsWith('solana:') ? exact(step) : SOLANA_KEPT + rentAllowed(step) + exact(step);
+/** The rent a payment of a token on Solana is prepared with, whether or not the recipient has an account. */
+const rentAllowed = (step: FeeStep): bigint => step.network.chain.startsWith('solana:') && step.action === 'TRANSFER' && step.spends.address !== null && !step.opensAccount ? SOLANA_RENT : 0n;
 /** The least of the coin that surely pays this step: twice an ordinary fee, because a wallet asks for the most it could cost, and what must be there in full. Null: no gas price. */
 export const surely = (step: FeeStep, cost: Cost): bigint | null => cost.native === null ? null : (cost.native - exact(step)) * 2n + whole(step);
 const sameToken = (a: string, b: string | null) => b !== null && (a.startsWith('0x') ? a.toLowerCase() === b.toLowerCase() : a === b);

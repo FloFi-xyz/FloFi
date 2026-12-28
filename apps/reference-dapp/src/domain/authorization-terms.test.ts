@@ -19,8 +19,8 @@ function plan(recipient = PEDRO, amount = '500', bridged = '205') {
   const steps = [`bridge ${bridged} USDC from Arbitrum One to Base via auto slippage 100 bps`, `send ${amount} USDC on Base to ${recipient}`].map(text => parseLocalCommand(text, initialWorkflow(), context, OWNER));
   const made = editorReducer({ workflow: initialWorkflow(), error: null }, { type: 'ADD_SEQUENCE', steps, source: 'CHAT', baseRevision: 0, exactLast: true } as never, context); expect(made.error).toBeNull(); return made.workflow;
 }
-const coin = (network: string, most: string | null = '2000000000000000', usd: string | null = '4000000'): TermFee => ({ way: 'NATIVE', asset: `${network}:native`, symbol: 'ETH', most, usd });
-const token = (asset: string, most: string): TermFee => ({ way: 'TOKEN', asset, symbol: 'USDC', most, usd: '300000' });
+const coin = (network: string, most: string | null = '2000000000000000', usd: string | null = '4000000'): TermFee => ({ way: 'NATIVE', asset: `${network}:native`, symbol: 'ETH', most, usd, asks: null });
+const token = (asset: string, most: string): TermFee => ({ way: 'TOKEN', asset, symbol: 'USDC', most, usd: '300000', asks: null });
 const SHOWN: ShownPlan = { brings: [{ expected: '204500000', least: '202400000' }, null], fees: [coin('arbitrum-one'), coin('base')], more: [0, 0], routes: '500000', cost: '8500000' };
 const terms = (shown: ShownPlan | null = SHOWN, workflow = plan(), limit: { units: string; most: string } | null = null) => authorizationTerms(workflow, WHO, shown, limit)!;
 

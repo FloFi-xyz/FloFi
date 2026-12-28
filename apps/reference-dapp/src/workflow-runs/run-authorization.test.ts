@@ -7,7 +7,7 @@ import { agreedChanges, agreedTerms, agreedWallets, AUTHORIZATION_BOUND, AUTHORI
 const OWNER = '0x1111111111111111111111111111111111111111', SOLANA = '7YttLkHDoNj9wyDur5pM1ejNaAvT9X4eqaYcHQqtj2G5', USDC = 'base:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', big = '9'.repeat(27);
 const asset = (at: number) => `solana:${String(at).repeat(44)}`, step = (at: number, more: Partial<TermStep> = {}): TermStep => ({ action: 'BRIDGE', network: 'robinhood', to: 'arbitrum-one', spends: [{ asset: asset(at), symbol: 'USDC', decimals: 18, units: big }], exact: true, brings: { asset: asset(at), symbol: 'USDC', decimals: 18, expected: big, least: big }, recipient: SOLANA, uses: [0, 1, 2, 3], ...more });
 const terms = (steps: readonly TermStep[] = [step(1, { network: 'base', brings: { asset: USDC, symbol: 'USDC', decimals: 6, expected: '101', least: '100' } }), step(2, { network: 'base' })]): AuthorizationTerms => ({ format: 'flofi.authorization-terms.v1', wallets: { eip155: OWNER, solana: SOLANA }, steps, budget: steps.map(item => item.spends[0]!), cost: big,
-  fees: steps.map((_step, at) => ({ way: 'TOKEN', asset: asset(at + 1), symbol: 'USDC', most: big, usd: big })), routes: steps[0]!.spends[0]!, limit: { ...steps[0]!.spends[0]!, most: big }, walletAsks: 16 });
+  fees: steps.map((_step, at) => ({ way: 'TOKEN', asset: asset(at + 1), symbol: 'USDC', most: big, usd: big, asks: null })), routes: steps[0]!.spends[0]!, limit: { ...steps[0]!.spends[0]!, most: big }, walletAsks: 16 });
 
 describe('what was agreed, as it is kept', () => {
   it('is read back exactly, from the approval and from the run', () => {
@@ -19,7 +19,7 @@ describe('what was agreed, as it is kept', () => {
     expect(agreedTerms([{ kind: AUTHORIZATION_BOUND, detail: { ...boundDetail(null, []) } }])).toBeNull();
   });
   it('fits for the longest plan there is, each step with its own token of 18 decimals, and room for what the run writes beside it', () => {
-    const long = JSON.parse(JSON.stringify(terms([1, 2, 3, 4, 5, 6, 7, 8].map(at => step(at, { recipient: at === 8 ? SOLANA : null })))).replaceAll(big, '9'.repeat(21))) as AuthorizationTerms; expect(termsFit({ ...long, cost: '9999999', fees: long.fees.map((_fee, at) => ({ way: 'NATIVE', asset: asset(at + 1), symbol: 'ETH', most: '9'.repeat(16), usd: '9999999' })) })).toBe(true); expect(termsFit(terms(Array.from({ length: 30 }, () => step(1))))).toBe(false); });
+    const long = JSON.parse(JSON.stringify(terms([1, 2, 3, 4, 5, 6, 7, 8].map(at => step(at, { recipient: at === 8 ? SOLANA : null })))).replaceAll(big, '9'.repeat(20))) as AuthorizationTerms; expect(termsFit({ ...long, cost: '9999999', fees: long.fees.map((_fee, at) => ({ way: 'NATIVE', asset: asset(at + 1), symbol: 'ETH', most: '9'.repeat(16), usd: '9999999', asks: null })) })).toBe(true); expect(termsFit(terms(Array.from({ length: 30 }, () => step(1))))).toBe(false); });
   it('is of its wallets alone', () => {
     const all = terms(); expect(sameWallets(all, { eip155: OWNER.toUpperCase().replace('0X', '0x'), solana: SOLANA } as never)).toBe(true);
     for (const other of [{ eip155: OWNER }, { eip155: USDC.slice(5), solana: SOLANA }, { eip155: OWNER, solana: SOLANA.toLowerCase() }]) expect(sameWallets(all, other as never), JSON.stringify(other)).toBe(false); expect(sameWallets({ ...all, wallets: { eip155: OWNER } }, { eip155: OWNER, solana: SOLANA } as never)).toBe(false);

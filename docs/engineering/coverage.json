@@ -4843,6 +4843,10 @@
     "app.workflow-runs.authorization-run.pg": {
       "path": "apps/reference-dapp/src/workflow-runs/authorization-run.pg.test.ts",
       "stage": "postgres"
+    },
+    "app.components.authorization-changes": {
+      "path": "apps/reference-dapp/src/components/authorization-changes.test.tsx",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -5337,7 +5341,8 @@
     "app.state.plan-costs",
     "app.domain.authorization-terms",
     "app.workflow-runs.run-authorization",
-    "app.components.workflow-run-panel-authorization"
+    "app.components.workflow-run-panel-authorization",
+    "app.components.authorization-changes"
   ],
   "modules": [
     {
@@ -7936,7 +7941,8 @@
         "app.components.product-workspace",
         "app.components.wallet-selector",
         "app.components.workflow-progress-panel",
-        "app.components.workflow-run-panel-authorization"
+        "app.components.workflow-run-panel-authorization",
+        "app.components.authorization-changes"
       ],
       "gaps": [
         "Browser profiles cover selected journeys; full accessibility audit, device matrix and language completeness remain acceptance gaps."

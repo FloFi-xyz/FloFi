@@ -19,27 +19,31 @@ describe('what a fee is about', () => {
     for (const price of [undefined, '0', '', '-1', '1e3', 'NaN']) expect(usdOf(1n, 6, price)).toBeNull();
   });
   it('the gas of the step at the price of now; where posting costs gas, half as much again', () => {
-    expect(networkFee(step({ network: ethereum }), facts, prices)).toEqual({ native: 650_000_000_000n, usd: 2_600n, most: 3_750_000_000_000n });
+    expect(networkFee(step({ network: ethereum }), facts, prices)).toEqual({ native: 650_000_000_000n, usd: 2_600n, most: 3_750_000_000_000n, asks: 0n });
     for (const network of [base, arbitrum, robinhood]) expect(networkFee(step({ network }), facts, prices).native).toBe(975_000_000_000n);
     expect(networkFee(step({ network: ethereum, spends: asset(ethereum, null) as never }), facts, prices).native).toBe(210_000_000_000n);
     expect(networkFee(step({ asks: 5n }), facts, prices).native).toBe(975_000_000_005n);
-    expect(networkFee(swap(), null, prices)).toEqual({ native: 105_000n, usd: 15_750n, most: 210_000n }); expect(networkFee(swap({ opensAccount: true }), null, prices).native).toBe(2_144_280n);
+    expect(networkFee(swap(), null, prices)).toEqual({ native: 105_000n, usd: 15_750n, most: 210_000n, asks: 0n }); expect(networkFee(swap({ opensAccount: true }), null, prices).native).toBe(2_144_280n);
   });
   it('unknown without a gas price or with one that is not a number, never zero', () => {
-    expect(networkFee(step(), null, prices)).toEqual({ native: null, usd: null, most: null });
+    expect(networkFee(step(), null, prices)).toEqual({ native: null, usd: null, most: null, asks: 0n });
     for (const price of ['0', '-1', '0x10', '']) expect(networkFee(step(), { ...facts, gasPrice: { 'eip155:8453': price } }, prices).native).toBeNull();
-    expect(networkFee(step(), facts, {})).toEqual({ native: 975_000_000_000n, usd: null, most: 4_725_000_000_000n });
+    expect(networkFee(step(), facts, {})).toEqual({ native: 975_000_000_000n, usd: null, most: 4_725_000_000_000n, asks: 0n });
   });
 });
 describe('BUILD-FLOFI-UFA-006: how much of it has to be there', () => {
   const ETHEREUM_USDC = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', gwei = (price: string) => ({ ...facts, circle: ['eip155:1', 'eip155:8453'], gasPrice: { 'eip155:1': price, 'eip155:8453': price } });
   it('what Circle is asked to cover is set aside whole: its fixed limits, and the calls, at the price it signs', () => {
-    // 755,000 and 1.8 times 65,000, at 2.64 gwei and 4,000 dollars. The permit of a payment asks for no less than its fixed limits: 695,000 at the same price.
-    const way = feeWay(step({ network: ethereum, spends: asset(ethereum, ETHEREUM_USDC) as never }), wallet(0n, 900_000_000n, ETHEREUM_USDC), gwei('1000000000'), prices); expect(way).toMatchObject({ kind: 'TOKEN', mechanism: 'CIRCLE_USDC_PAYMASTER', keep: 9_208_320n }); expect(way.kind === 'TOKEN' && way.keep!).toBeGreaterThan(695_000n * 264n * 4_000n / 100_000n);
+    // 755,000 and 1.8 times 65,000, at 3.04 gwei and 4,000 dollars. The permit of a payment asks for no less than its fixed limits: 695,000 at the same price.
+    const way = feeWay(step({ network: ethereum, spends: asset(ethereum, ETHEREUM_USDC) as never }), wallet(0n, 900_000_000n, ETHEREUM_USDC), gwei('1000000000'), prices); expect(way).toMatchObject({ kind: 'TOKEN', mechanism: 'CIRCLE_USDC_PAYMASTER', keep: 10_603_520n }); expect(way.kind === 'TOKEN' && way.keep!).toBeGreaterThan(695_000n * 264n * 4_000n / 100_000n);
   });
-  it('what was agreed is kept while it is at least half of that, and no longer', () => {
+  it('what was agreed is kept while it is at least four fifths of that, and no longer', () => {
     const paid = (agreed: bigint, free = 100_000_000n + agreed) => feeWay(step({ network: ethereum, spends: asset(ethereum, ETHEREUM_USDC) as never, agreed }), wallet(0n, free, ETHEREUM_USDC), gwei('1000000000'), prices);
-    expect(paid(9_000_000n)).toMatchObject({ kind: 'TOKEN', keep: 9_000_000n }); expect(paid(4_604_160n)).toMatchObject({ kind: 'TOKEN', keep: 4_604_160n }); expect(paid(4_604_159n)).toMatchObject({ kind: 'NONE', reason: 'NO_BALANCE' });
+    expect(paid(9_000_000n)).toMatchObject({ kind: 'TOKEN', keep: 9_000_000n }); expect(paid(8_482_816n)).toMatchObject({ kind: 'TOKEN', keep: 8_482_816n }); expect(paid(8_482_815n)).toMatchObject({ kind: 'NONE', reason: 'NO_BALANCE' });
+  });
+  it('the most of the coin has what a route charges and the rent a payment of a token on Solana is prepared with', () => {
+    expect(networkFee(step({ asks: 5n }), facts, prices)).toMatchObject({ native: 975_000_000_005n, most: 4_725_000_000_005n, asks: 5n });
+    const pays = step({ network: solana, spends: asset(solana, USDC.solana) as never }); expect(networkFee(pays, facts, prices).most).toBe(210_000n + 2_039_280n); expect(networkFee({ ...pays, spends: asset(solana, null, 'SOL', 9) as never }, facts, prices).most).toBe(210_000n);
   });
 });
 describe('what pays it', () => {
