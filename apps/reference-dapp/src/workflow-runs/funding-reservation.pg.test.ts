@@ -11,7 +11,11 @@ import { commitmentsOf } from '../automations/commitments.ts';
 import { claimApproval } from '../platform/index.ts';
 import { workflowRunCancel, workflowRunContinue } from '../platform/approve.ts';
 import { ownedRun } from '../platform/workflow-run-approvals.ts';
-import type { FundingBalances } from './funding-reservation.ts';
+import type { AuthorizationTerms } from '../domain/authorization-terms.ts';
+import type { NetworkFeeFacts } from '../domain/network-fees.ts';
+import { composeWorkflowBound } from '../engine/strategy-engine';
+import { assertFunded, type FundingBalances, type FundingFees } from './funding-reservation.ts';
+import { keptTerms } from './run-authorization.ts';
 import { workflowRunHarness, type RunHarness } from './workflow-run.test-harness.ts';
 
 const BASE = 'eip155:8453', SOLANA = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', PEDRO = '0x6666666666666666666666666666666666666666', BASE_USDC = 'base:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', SOLANA_USDC = `solana:${SOLANA_MAINNET_TOKENS.USDC.mint}`;
@@ -22,8 +26,10 @@ let t: TestDatabase;
 beforeAll(async () => { t = await createTestDatabase(); });
 afterAll(async () => { await t?.drop(); });
 beforeEach(async () => { await t.db.query('TRUNCATE workflow_runs, mcp_handoffs CASCADE'); });
-const held = (base: bigint, solana: bigint, networks: readonly string[] = ['base', 'solana']) => async (): Promise<FundingBalances> => ({ units: new Map([[BASE_USDC, base], [SOLANA_USDC, solana]]), networks: new Map(networks.map(network => [network, new Date().toISOString()])) });
-const world = (funding: () => Promise<FundingBalances>) => workflowRunHarness(t.db, { flows: ['crosschain-universal', 'base-mainnet-transfer', 'base-swap'] as never, policyEnv: { FLOFI_MCP_HANDOFF_MAINNET_NETWORKS: 'base,solana' }, funding });
+/** BUILD-FLOFI-UFA-006: with the coins that pay the network fees, unless a test takes them away: a plan without them has no run. */
+const COINS = { eth: 10n ** 17n, sol: 1_000_000_000n };
+const held = (base: bigint, solana: bigint, networks: readonly string[] = ['base', 'solana'], coins = COINS) => async (): Promise<FundingBalances> => ({ units: new Map([[BASE_USDC, base], [SOLANA_USDC, solana], ['base:native', coins.eth], ['solana:native', coins.sol]]), networks: new Map(networks.map(network => [network, new Date().toISOString()])) });
+const world = (funding: () => Promise<FundingBalances>, more: Parameters<typeof workflowRunHarness>[1] = {}) => workflowRunHarness(t.db, { flows: ['crosschain-universal', 'base-mainnet-transfer', 'base-swap'] as never, policyEnv: { FLOFI_MCP_HANDOFF_MAINNET_NETWORKS: 'base,solana' }, funding, ...more });
 const claim = (h: RunHarness, secret: string) => claimApproval(h.surface, secret, [h.evm, h.sol], true, h.d.now());
 /** What the open work of the owner still holds. */
 const holds = async (h: RunHarness, namespace: 'eip155' | 'solana', key: string) => { const read = await commitmentsOf(t.db, h.d.tenantId, namespace === 'eip155' ? { ...h.evm, namespace } : { ...h.sol, namespace }, h.d.now()); return read.ok ? (read.byAsset.get(key)?.units ?? 0n).toString() : read.code; };
@@ -98,5 +104,61 @@ describe('a plan that several balances pay for', () => {
     await expect(claim(h, (await h.request(PLAN)).secret)).rejects.toThrow('FUNDING_BALANCE_RESERVED');
     // What is left covers a smaller one.
     await expect(claim(h, (await h.request({ version: 2, steps: [BRIDGE('206.68'), PAY('390')] })).secret)).resolves.toBeTruthy();
+  });
+});
+
+describe('BUILD-FLOFI-UFA-006 (P05): a plan is whole only with its network fees', () => {
+  /** A gwei on Base, Circle on there and Kora on Solana. A payment is about 65,000 gas and half as much for posting it. */
+  const facts = (more: Partial<NetworkFeeFacts> = {}) => async () => ({ facts: { gasPrice: { [BASE]: '1000000000' }, circle: [], kora: [], gasless: [], bridges: [], ...more }, prices: { ETH: '4000', SOL: '200' } }), none = { eth: 0n, sol: 0n };
+  const short = async (coins: typeof COINS, fees?: () => Promise<FundingFees>, base = 300_000_000n) => { const h = await world(held(base, 250_000_000n, undefined, coins), fees ? { fundingFees: fees } : {}); return claim(h, (await h.request(PLAN)).secret).then(() => h, (cause: Error) => cause.message); };
+  it('has no run when a step has nothing to pay its network with, or nobody can tell', async () => {
+    expect(await short({ ...COINS, sol: 0n }, facts())).toBe('FUNDING_FEE_UNPAID'); expect(await short({ ...COINS, eth: 0n }, facts())).toBe('FUNDING_FEE_UNPAID');
+    // What this deployment offers was not read, and there is no coin: nobody can say it is paid. The refused plan leaves no run and ends its approval.
+    expect(await short(none)).toBe('FUNDING_FEE_UNREAD'); expect((await t.db.query('SELECT 1 FROM workflow_runs')).rows).toHaveLength(0); expect((await t.db.query(`SELECT DISTINCT status FROM mcp_handoffs`)).rows).toEqual([{ status: 'REVOKED' }]);
+    // A little of the coin is not the fee: the payment is about 97,500 gwei here.
+    expect(await short({ ...COINS, eth: 60_000n * 10n ** 9n }, facts())).toBe('FUNDING_FEE_UNPAID'); expect(typeof await short({ ...COINS, eth: 120_000n * 10n ** 9n }, facts())).toBe('object');
+  });
+  it('holds what a token has to pay of them until its step ends, so another plan cannot spend it first', async () => {
+    // Circle pays the payment's fee in USDC: what its permit can ask for is set aside whole, here 11.31.
+    const circle = facts({ circle: [BASE] }), h = await world(held(320_000_000n, 250_000_000n, undefined, { ...COINS, eth: 0n }), { fundingFees: circle }), approval = await h.request(PLAN), first = await claim(h, approval.secret), run = await ownedRun(h.runs, approval.approvalId, [h.evm, h.sol]);
+    const bound = (await h.store.authorizationFacts(run.runId))[0]!; expect(bound).toMatchObject({ kind: 'AUTHORIZATION_BOUND', detail: { digest: null, terms: null, fees: [{ step: 1, asset: BASE_USDC, units: '11314880' }] } });
+    expect(await holds(h, 'eip155', BASE_USDC)).toBe('511314880'); expect(await holds(h, 'solana', SOLANA_USDC)).toBe('206680000');
+    const sent = h.flows.ownerExecutes('crosschain-universal', h.sol.address, first.workflow, 'RECONCILED'); void sent; await h.drain(run.runId); expect(await holds(h, 'eip155', BASE_USDC)).toBe('511314880');
+    const pay = await workflowRunContinue(h.surface, approval.approvalId, [h.evm, h.sol]); h.flows.ownerExecutes('base-mainnet-transfer', h.evm.address, pay.workflow, 'RECONCILED'); await h.drain(run.runId);
+    expect(await h.store.byId(run.runId)).toMatchObject({ state: 'COMPLETED' }); expect(await holds(h, 'eip155', BASE_USDC)).toBe('0');
+  });
+  it('is short when a balance covers the payment and not the fee it has to pay out of the same token', async () => {
+    // 295.40 and what the bridge is sure to bring are 500 and a cent. The fee takes 11.31 more of the same balance.
+    expect(await short({ ...COINS, eth: 0n }, facts({ circle: [BASE] }), 295_400_000n)).toBe('FUNDING_FEE_UNPAID'); expect(typeof await short({ ...COINS, eth: 0n }, facts({ circle: [BASE] }), 306_800_000n)).toBe('object');
+  });
+  it('keeps what was agreed for a fee when gas rose a little since, and asks for no more than was gathered', async () => {
+    // Agreed at one gwei: 11.31. At 1.05 it would be 11.88, and the balance has what was agreed and a cent.
+    const later = async () => ({ facts: { gasPrice: { [BASE]: '1050000000' }, circle: [BASE], kora: [], gasless: [], bridges: [] }, prices: { ETH: '4000', SOL: '200' } }), funds = held(306_800_000n, 250_000_000n, undefined, { ...COINS, eth: 0n });
+    const plain = await world(funds, { fundingFees: later }); await expect(claim(plain, (await plain.request(PLAN)).secret)).rejects.toThrow('FUNDING_FEE_UNPAID');
+    const h = await world(funds, { fundingFees: later }), fees = [{ way: 'NATIVE', asset: 'solana:native', symbol: 'SOL', most: '315000', usd: '21000', asks: null }, { way: 'TOKEN', asset: BASE_USDC, symbol: 'USDC', most: '11314880', usd: '390000', asks: null }];
+    Object.assign(h.requester, { context: { funding: true, authorization: keptTerms({ format: 'flofi.authorization-terms.v1', wallets: { eip155: h.evm.address.toLowerCase(), solana: h.sol.address }, steps: [], budget: [], fees, cost: null, routes: null, limit: null, walletAsks: 3 } as AuthorizationTerms) } });
+    const approval = await h.request(PLAN); await claim(h, approval.secret); const run = await ownedRun(h.runs, approval.approvalId, [h.evm, h.sol]); expect((await h.store.authorizationFacts(run.runId))[0]!.detail!.fees).toEqual([{ step: 1, asset: BASE_USDC, units: '11314880' }]);
+    // What its owner agrees to since takes the place of it, and nobody else can spend it.
+    await h.store.atomically(run.runId, scope => scope.appendEvent('AUTHORIZATION_RENEWED', null, { group: 1, changes: [{ step: 1, through: 1, kind: 'FEE', agreed: '11314880', now: '15000000', asset: BASE_USDC, symbol: 'USDC', decimals: 6 }] })); expect(await holds(h, 'eip155', BASE_USDC)).toBe('515000000');
+  });
+  it('counts what arrives once, for the step that takes it first, wherever that step is', async () => {
+    const SWAP = { action: 'swap', network: 'base', inputAsset: 'USDC', outputAsset: 'WETH', amount: '1', slippageBps: 50 }, longer = { version: 2, steps: [BRIDGE('206.68'), PAY('500'), SWAP] }, paid = facts({ circle: [BASE] });
+    const run = async (base: bigint) => { const h = await world(held(base, 250_000_000n, undefined, { ...COINS, eth: 0n }), { fundingFees: paid }); return claim(h, (await h.request(longer)).secret).then(() => 'RUN', (cause: Error) => cause.message); };
+    // 501 and the fees of both, 11.31 and 16.90, less the 204.61 the bridge is sure to bring.
+    expect(await run(324_700_000n)).toBe('RUN'); expect(await run(319_000_000n)).toBe('FUNDING_FEE_UNPAID');
+  });
+  it('counts the fee of a step that takes nothing from the wallet too', async () => {
+    const composed = composeWorkflowBound({ version: 2, steps: [BRIDGE('206.68'), PAY('500'), { action: 'withdraw', network: 'base', asset: 'USDC', amount: '10' }] }, undefined); if (!composed.ok) throw new Error(composed.code);
+    const h = await world(held(300_000_000n, 250_000_000n)), wallets = { eip155: h.evm.address, solana: h.sol.address }, now = h.d.now(), check = async (coins: typeof COINS) => assertFunded(t.db, h.d.tenantId, wallets, composed, await held(300_000_000n, 250_000_000n, undefined, coins)(), now, { fees: await facts()() });
+    expect(await check(COINS)).toEqual([]); // Enough for the payment and not for the withdrawal after it.
+    await expect(check({ ...COINS, eth: 300_000n * 10n ** 9n })).rejects.toThrow('FUNDING_FEE_UNPAID');
+  });
+  it('asks for what a route charges beside its gas, and never takes gas that fell for one', async () => {
+    // The payment was agreed at one gwei and gas is a fifth of it now. 40,000 gwei cover twice what it costs, and a route that charges 50,000 beside it is not covered.
+    const now = async () => ({ facts: { gasPrice: { [BASE]: '200000000' }, circle: [], kora: [], gasless: [], bridges: [] }, prices: { ETH: '4000', SOL: '200' } }), run = async (asks: string | null) => {
+      const h = await world(held(300_000_000n, 250_000_000n, undefined, { ...COINS, eth: 40_000n * 10n ** 9n }), { fundingFees: now }), fees = [{ way: 'NATIVE', asset: 'solana:native', symbol: 'SOL', most: '315000', usd: '21000', asks: null }, { way: 'NATIVE', asset: 'base:native', symbol: 'ETH', most: '472500000000000', usd: '390000', asks }];
+      Object.assign(h.requester, { context: { funding: true, authorization: keptTerms({ format: 'flofi.authorization-terms.v1', wallets: { eip155: h.evm.address.toLowerCase(), solana: h.sol.address }, steps: [], budget: [], fees, cost: null, routes: null, limit: null, walletAsks: 2 } as AuthorizationTerms) } });
+      return claim(h, (await h.request(PLAN)).secret).then(() => 'RUN', (cause: Error) => cause.message); };
+    expect(await run(null)).toBe('RUN'); expect(await run('50000000000000')).toBe('FUNDING_FEE_UNPAID');
   });
 });

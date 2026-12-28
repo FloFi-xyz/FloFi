@@ -18,6 +18,7 @@
  */
 import { lintWorkflow, type ReviewContext } from '@defi-workflow-engine/reference-linter';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { termKey, type ShownPlan, type TermFee } from './authorization-terms';
 import { bridgeOffers, copilotNetworksFor } from './authoring-capabilities';
 import type { BuildEstimate } from './build-estimate';
 import { parseLocalCommand, type Command } from './commands';
@@ -26,7 +27,7 @@ import { candidates, isDollar, needed, placesOf, type FinancialGoal, type Financ
 import { initialWorkflow, type Workflow } from './initial-workflow';
 import { lookupAsset } from './intelligence/asset-resolution';
 import { parseTokenAmount } from './jupiter-authoring';
-import { accountRent, feeWay, networkFee, networkLines, surely, usdOf, wayRank, type FeeLine, type FeePrices, type FeeStep, type FeeWallet, type FeeWay, type NetworkFeeFacts } from './network-fees';
+import { accountRent, feesInOrder, feeWay, keptOf, mostUsd, networkFee, networkLines, surely, totalOf, usdOf, wayRank, type FeeLine, type FeePrices, type FeeStep, type FeeWallet, type FeeWay, type NetworkFeeFacts } from './network-fees';
 import { networkIdentity, networkOfCopilot, type NetworkIdentity } from './network-registry';
 import type { PortfolioSnapshot } from './portfolio-snapshot';
 import { canonicalStablecoin } from './price-assets';
@@ -47,6 +48,14 @@ export type FundingPlan = { readonly goal: FinancialGoal; /** In the order they 
   /** What the first balance gives without moving. */ readonly direct: FundingAmount | null; readonly legs: readonly FundingLeg[];
   /** What the routes keep, in the token that is needed: null where the token changes, and the rate says it. */ readonly cost: FundingAmount | null;
   /** How each step pays its network, in the order they run. */ readonly ways: readonly FeeWay[]; /** Every cost beside the amount, each once: what the routes keep, when it can be said, and the network fees. */ readonly fees: readonly FeeLine[]; readonly expiresAt: number };
+/** BUILD-FLOFI-UFA-006: the figures of a plan as its review shows them, step by step. Where the coin pays a fee, the most a wallet is asked to allow for it, which is what `spendWithin` counts; where a token does, what is set aside of it. */
+export const shownOf = ({ legs, ways, cost, fees, gathered }: FundingPlan): ShownPlan => ({ brings: [...legs.map(leg => ({ expected: leg.expected.units.toString(), least: leg.minimum.toString() })), ...gathered ? [null] : []], fees: ways.map(feeTerm),
+  more: ways.map(way => way.kind === 'TOKEN' ? way.more : 0), routes: cost?.units.toString() ?? null, cost: totalOf(fees)?.toString() ?? null });
+function feeTerm(way: FeeWay): TermFee {
+  const network = networkIdentity(way.network)!.key, usd = way.kind === 'TOKEN' && way.keep === null ? null : way.usd?.toString() ?? null, asks = way.asks > 0n ? way.asks.toString() : null;
+  if (way.kind === 'NATIVE') return { way: 'NATIVE', asset: termKey(network, null), symbol: way.coin, most: way.most?.toString() ?? null, usd, asks };
+  return way.kind === 'TOKEN' && way.address ? { way: 'TOKEN', asset: termKey(network, way.address), symbol: way.symbol, most: way.keep?.toString() ?? null, usd, asks } : { way: way.kind, asset: null, symbol: null, most: null, usd, asks };
+}
 /** What a caller knows of network fees: null facts were not read. Prices of the coins that pay networks, for a wallet that holds none of them. */
 export type FeeContext = { readonly facts: NetworkFeeFacts | null; readonly prices: FeePrices };
 /** A network where a step cannot pay its fee. */
@@ -160,7 +169,7 @@ export async function fundSpend(command: Command, context: ReviewContext, snapsh
   if (!legs || converts && have > 0n && !own) return { kind: 'NO_ROUTE', from };
   // A swap goes first: the last step of a plan is the one whose amount is locked, and that is a payment, a deposit or a bridge.
   const list = (own ? [own, ...legs] : [...legs]).toSorted((a, b) => Number(b.at === spend.output?.network) - Number(a.at === spend.output?.network)), steps = converts ? list.map(leg => leg.command) : [...legs.map(leg => leg.command), command];
-  const paid = inOrder([...list.map(leg => leg.step), ...converts ? [] : [finalStep(spend)]], book, converts ? 0n : list.reduce((sum, leg) => sum + leg.minimum, 0n)), ways = paid.map(({ way }) => way);
+  const paid = feesInOrder([...list.map(leg => leg.step), ...converts ? [] : [finalStep(spend)]], book.wallet, book.fees.facts, book.fees.prices, converts ? 0n : list.reduce((sum, leg) => sum + leg.minimum, 0n)), ways = paid.map(({ way }) => way);
   // Where a token does not hold both what a step takes and the fees paid out of it, it is the coin that is missing.
   const short = new Set(paid.flatMap(({ way, short }) => short ? [way.network] : [])), unpaid = ways.filter(way => way.kind === 'NONE' || way.kind === 'TOKEN' && short.has(way.network));
   // Each could be paid alone and all of them cannot.
@@ -199,29 +208,13 @@ const groupable = (from: Purse, to: Destination) => certified(from, to.network) 
 /** A leg of this balance, before its amount is known. The coin itself pays out of the part left for fees. A trade that pays its fee out of what it brings promises no other step how much that is (`exact`). */
 function purseWay(from: Purse, to: Destination, book: Book, exact = false): FeeWay {
   const wallet = book.wallet(from.network), way = feeWay(legStep(from, 0n, to, book), from.asset.address === null ? { ...wallet, native: wallet.native === null ? null : from.source.held.networkFees } : wallet, book.fees.facts, book.fees.prices);
-  return exact && way.kind === 'TOKEN' && way.keep === null ? { native: way.native, usd: way.usd, coin: way.coin, network: way.network, kind: 'NONE', reason: 'NOT_COMPATIBLE' } : way;
+  return exact && way.kind === 'TOKEN' && way.keep === null ? { native: way.native, usd: way.usd, most: way.most, asks: way.asks, coin: way.coin, network: way.network, kind: 'NONE', reason: 'NOT_COMPATIBLE' } : way;
 }
 /** What must be left of the coin that is sent, for the step that sends it. */
 function headroom(spend: FundingSpend, book: Book): bigint { const step = finalStep(spend); return surely(step, networkFee(step, book.fees.facts, book.fees.prices)) ?? nativeReserveOf(spend.network.key) ?? 0n; }
-/** The way of each step after the ones before it took what they spend and what their fees cost: two steps on one network do not count on the same coin. `delivered`: what the legs bring the last one, at the least. `short`: the dollar token it spends does not hold that and the fees paid out of it so far. */
-function inOrder(steps: readonly FeeStep[], book: Book, delivered: bigint): readonly { readonly way: FeeWay; readonly short: boolean }[] {
-  const left = new Map<string, FeeWallet>();
-  return steps.map(step => {
-    const { key } = step.network, coin = step.spends.address === null, had = left.get(key) ?? book.wallet(step.network), brought = step.gathered ? delivered : 0n, takes = step.amount, spends = (contract: string) => address(contract, step.spends.address);
-    // By its turn, what was gathered for it is there: from here its fee is paid out of a balance like any other.
-    const there = coin || had.tokens.some(token => spends(token.address)) ? had.tokens : [...had.tokens, ...dollar(step.network, step.spends) ? [{ address: step.spends.address!, symbol: canonicalStablecoin(step.network.chain, step.spends.address!, step.spends.decimals)!, decimals: step.spends.decimals, free: 0n }] : []];
-    const wallet: FeeWallet = { native: had.native !== null && coin ? had.native + brought : had.native, tokens: there.map(token => spends(token.address) ? { ...token, free: token.free + brought } : token) };
-    const at: FeeWallet = coin && wallet.native !== null ? { ...wallet, native: positive(wallet.native - takes) } : wallet, way = feeWay({ ...step, gathered: false }, at, book.fees.facts, book.fees.prices), paid = way.kind === 'NATIVE' ? way.native ?? 0n : 0n;
-    const from = at.tokens.find(token => spends(token.address)), short = from !== undefined && from.free < takes + keptOf(way, step.spends);
-    left.set(key, { native: at.native === null ? null : positive(at.native - paid), tokens: at.tokens.map(token => ({ ...token, free: positive(token.free - (spends(token.address) ? takes : 0n) - keptOf(way, { chainId: step.network.chain, address: token.address, decimals: token.decimals })) })) });
-    return { way, short };
-  });
-}
 /** Units of the token of a step in millionths of a dollar, at the price of this reading. Null: no price. */
 const worthOf = (units: bigint, spend: FundingSpend, snapshot: PortfolioSnapshot): bigint | null => { const identity = assetIdentity({ network: spend.network.key, asset: { key: keyOf(spend.network.key, spend.asset), address: spend.asset.address } });
   return usdOf(units, spend.asset.decimals, snapshot.rows.find(row => row.price !== null && assetIdentity(row) === identity)?.price?.usd ?? (dollar(spend.network, spend.asset) ? '1' : undefined)); };
-/** What of this token is set aside for the fee. */
-const keptOf = (way: FeeWay, asset: SequenceAsset): bigint => way.kind === 'TOKEN' && way.keep !== null && address(way.address!, asset.address) ? way.keep : 0n;
 /** The network fee of a step that needs no plan, from what its wallet has on its network. `opensAccount`: it brings a token the wallet has no account for. */
 export const stepFee = (spend: FundingSpend, wallet: FeeWallet, fees: FeeContext, opensAccount = false): FeeWay => feeWay({ action: ACTIONS[spend.goal], network: spend.network, spends: spend.asset, amount: spend.total, inPlan: false,
   ...spend.output && spend.output.network !== spend.network ? { to: spend.output.network.chain } : { ...spend.output ? { brings: spend.output.asset } : {}, opensAccount: opensAccount && spend.network.chain.startsWith('solana:') && spend.output !== null && spend.output.asset.address !== null } },
@@ -237,8 +230,8 @@ export function stepFeeIn(command: Command, context: ReviewContext, snapshot: Po
 /** A request whose amount is the most to spend, fees included: the step for what is left of it, and what completes it when one balance does not. */
 export type InclusiveSpend = { readonly command: Command; /** Null: one balance covers it. */ readonly plan: FundingPlan | null; readonly way: FeeWay | null; /** What the person gave, and the most this can take from them. */ readonly limit: FundingAmount; readonly most: bigint; /** The amount of the step. */ readonly net: bigint };
 /**
- * The largest step that, with FloFi's fee where it is paid on top, what the routes may keep at the least they guarantee, and the network fees with room (what is set aside of a token that pays them, twice the
- * estimate where the coin does), stays inside the amount the person gave. An estimate: the Review has what it costs.
+ * The largest step that, with FloFi's fee where it is paid on top, what the routes may keep at the least they guarantee, and the network fees with room (what is set aside of a token that pays them, the most a
+ * wallet is asked to allow where the coin does), stays inside the amount the person gave. An estimate: the Review has what it costs.
  * Null: a cost is unknown, so nobody can say it fits. NO_FIT: every cost is known and nothing that fits is left.
  */
 export async function spendWithin(command: Command, context: ReviewContext, snapshot: PortfolioSnapshot, signers: Signers, read: FundingReader, fees: FeeContext): Promise<InclusiveSpend | FundingOutcome | null> {
@@ -246,12 +239,12 @@ export async function spendWithin(command: Command, context: ReviewContext, snap
   if (!asked || snapshot.mocked) return null;
   const limit = asked.amount, known: FeeContext = { facts: fees.facts, prices: feePrices(snapshot, fees.prices) }, one = worthOf(10n ** BigInt(asked.asset.decimals), asked, snapshot);
   const dollars = (usd: bigint | null): bigint | null => usd === null || !one ? null : (usd * 10n ** BigInt(asked.asset.decimals) + one - 1n) / one;
-  // A payment of a token on Solana opens the recipient's account when there is none, and nobody has looked.
+  // A payment of a token on Solana opens the recipient's account when there is none, and nobody has looked. Where the coin pays the fee, the most of it has that already.
   const opens = asked.goal === 'SEND' && asked.asset.address !== null && asked.network.chain.startsWith('solana:') ? dollars(accountRent(known.prices)) : 0n;
-  // What is set aside where a token pays the fee; twice the estimate where the coin does. A fee out of the trade is not known.
+  // What is set aside where a token pays the fee; the most a wallet is asked to allow where the coin does. A fee out of the trade is not known.
   const inToken = (list: readonly FeeWay[]): bigint | null => list.reduce<bigint | null>((sum, way) => { const cost = way.kind === 'TOKEN' ? dollars(way.keep)
-    : asked.asset.address === null && way.kind === 'NATIVE' && way.network === asked.network.name ? way.native === null ? null : way.native * 2n : dollars(way.usd === null ? null : way.usd * 2n);
-    return sum === null || cost === null ? null : sum + cost; }, opens);
+    : asked.asset.address === null && way.kind === 'NATIVE' && way.network === asked.network.name ? way.most : dollars(mostUsd(way));
+    return sum === null || cost === null ? null : sum + cost; }, list.at(-1)?.kind === 'NATIVE' ? 0n : opens);
   const first = stepFeeIn(command, context, snapshot, signers, fees), start = first && inToken([first]);
   if (start === null) return null;
   const net = (units: bigint) => tidy(asked.goal === 'SEND' ? feeOnTopCapacity(units) : units, asked);
@@ -294,7 +287,7 @@ async function quoted(command: Command, from: Purse, units: bigint, to: Destinat
     const quote = await read(step.workflow as SemanticWorkflow, owner, receives, signal);
     if (!quote?.minimum || step.node.actionType === 'asset.bridge' && quote.bridge?.execution !== 'SIMULATION_AND_REVIEW_REQUIRED') return null;
     const expected = BigInt(parseTokenAmount(quote.expected, to.asset.decimals)), minimum = BigInt(parseTokenAmount(quote.minimum, to.asset.decimals)), expiresAt = Date.parse(quote.expiresAt), pays = legStep(from, units, to, book, asksOf(quote, from.network));
-    if (minimum <= 0n || minimum > expected || !Number.isFinite(expiresAt) || inOrder([pays], book, 0n)[0]!.way.kind === 'NONE') return null;
+    if (minimum <= 0n || minimum > expected || !Number.isFinite(expiresAt) || feesInOrder([pays], book.wallet, book.fees.facts, book.fees.prices)[0]!.way.kind === 'NONE') return null;
     return { at: from.network, step: pays, from: amountOf(units, from), command, sentence: sentence ?? '', provider: quote.provider, expected: amountOf(expected, to), minimum, expiresAt };
   } catch { return null; }
 }

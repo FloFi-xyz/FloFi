@@ -114,7 +114,8 @@ export async function circlePaidGroup<T>(steps: CircleGroupSteps<T>, group: Prep
 /** A FloFi Wallet owner-step group the server may pay in USDC through Circle, asked about before its first step is loaded (see the header). */
 export async function askCircleFirst<T>(steps: OwnerStepCircleSteps<T>): Promise<Answer<T>> {
   const prepared = await steps.prepare();
-  if (!prepared.ok) return CIRCLE_ASK_AGAIN.has(prepared.code.split(':')[0]!) ? prepared : steps.loadStep();
+  // BUILD-FLOFI-UFA-006: what is not what was agreed, or was not agreed to now, is said. It is no reason to load the step into its own flow.
+  if (!prepared.ok) return CIRCLE_ASK_AGAIN.has(prepared.code.split(':')[0]!) || prepared.code.startsWith('AUTHORIZATION_') ? prepared : steps.loadStep();
   // The server prepares such a group only as a Circle-paid operation: anything else is never handed to the wallet from here.
   const p = prepared.value.prepared as Readonly<Record<string, unknown>> | null;
   if (p?.kind !== 'EVM_USER_OPERATION' || !circleFactsOf(p)) return { ok: false, code: 'USER_FUNDED_GROUP_NOT_PREPARABLE' };

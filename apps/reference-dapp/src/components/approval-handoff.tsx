@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
 import { savedWorkflowHash } from '../domain/saved-workflow';
-import { FUNDING_REFUSAL_TEXT } from '../domain/editor-run';
+import { AUTHORIZATION_REFUSAL_TEXT, FUNDING_REFUSAL_TEXT } from '../domain/editor-run';
 import { useLocale } from '../i18n/locale';
 
 /**
@@ -66,7 +66,7 @@ const STATUS_TEXT: Record<string, string> = {
 /** Refusals about the proposal or its rule: another wallet changes nothing of them. */
 const NOT_THE_WALLET: ReadonlySet<string> = new Set([...Object.keys(FUNDING_REFUSAL_TEXT), 'AUTOMATION_OCCURRENCE_NOT_OPEN', 'AUTOMATION_PAUSED', 'AUTOMATION_NOT_ACTIVE', 'AUTOMATION_OPEN_ELSEWHERE', 'AUTOMATION_APPROVAL_WITHDRAWN', 'AUTOMATION_APPROVAL_LAPSED']);
 const CLAIM_TEXT: Record<string, string> = {
-  ...FUNDING_REFUSAL_TEXT,
+  ...FUNDING_REFUSAL_TEXT, ...AUTHORIZATION_REFUSAL_TEXT,
   CHANNEL_INTENDED_WALLET_MISMATCH: 'This proposal was prepared for another wallet. Connect the wallet it names to load it.',
   HANDOFF_ALREADY_CLAIMED: 'Another wallet already opened this proposal. Ask for a new proposal.',
   // BUILD-FLOFI-UNIVERSAL-SINGLE-AUTH-MAINNET-001: a run authorization whose answer was lost, and two reviews of one run at once.

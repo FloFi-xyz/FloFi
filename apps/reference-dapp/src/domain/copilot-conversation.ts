@@ -95,9 +95,10 @@ import { networkCapabilityProfile, swapCatalogAnswer, swapCatalogQuestion } from
 import { fiatReference, lookupAsset } from './intelligence/asset-resolution';
 import { alternativeSource, amountSource, amountBalance, feeOnTopFor, relativeShortcut, shortcutAnswer, shortcutFigure, workflowTouches, NATIVE_FEE_RESERVE, type AwaitingAmount } from './amount-shortcuts';
 import { intelligenceCopy } from './intelligence/copy';
-import { fundingPlaces, type FundingAmount, type FundingOutcome, type FundingPlan, type InclusiveSpend } from './funding-plan';
+import { signaturesAtLeast, type ShownLimit, type ShownPlan } from './authorization-terms';
+import { fundingPlaces, shownOf, type FundingAmount, type FundingOutcome, type FundingPlan, type InclusiveSpend } from './funding-plan';
 import { networkLines, totalOf, type FeeLine, type FeeWay } from './network-fees';
-import { formatUsd } from './usd-estimate';
+import { formatUsdMillionths } from './usd-estimate';
 import { planGoal, type Goal, type GoalField, type GoalPlan, type GoalStep } from './intelligence/goal-planner';
 import { copilotNetworksFor, lendingOffers, solanaLendingOffers } from './authoring-capabilities';
 import { followOnSelection, type CryptoAction } from './crypto-action-picker';
@@ -518,6 +519,8 @@ export type CopilotReply = {
   readonly placement?: 'NEW' | 'CONTINUE';
   /** BUILD-FLOFI-UFA-005: what it is about, when every part of it is known, for the surface to answer with until there is a simulation (`state/plan-costs.ts`). */ readonly costs?: PlanCosts;
   /** BUILD-FLOFI-UFA-005: the amount of this proposal is a limit that holds the fees too. The notes say the fees are apart until the surface worked out what fits (`proposeWithin`). */ readonly feesIncluded?: true;
+  /** BUILD-FLOFI-UFA-006 (P04): that request with its fees on top, which only the person's own press takes (`limitAsked`). A surface that did not work out what fits asks, and never proposes it. */ readonly limitDraft?: Draft;
+  /** BUILD-FLOFI-UFA-006: the figures of the plan proposed and the limit it is held to, for the terms its person agrees to (`domain/authorization-terms.ts`). Of this surface alone: nothing of them is stored or told to a model. */ readonly shown?: ShownPlan; readonly limit?: ShownLimit;
   /** BUILD-FLOFI-AGENTIC-HARNESS-002 (P06): the model asked for one more of a step there is (REPEAT). Without it, the step just added said again is that step, never a second one. */ readonly again?: true;
   readonly code?: string; readonly kind: 'PROPOSAL' | 'AUTOMATION_PROPOSAL' | 'AUTOMATION_MANAGE' | 'ANSWER' | 'CLARIFICATION' | 'UNSUPPORTED' | 'FAILED' | 'MEMORY';
   readonly text: string; readonly notes: readonly string[];
@@ -1979,7 +1982,7 @@ export function proposeFunding(result: AgentTurnResult, env: CopilotEnvironment,
   const walletNote = new Set(Object.values(COPILOT_NETWORK_LABEL).map(name => copilotCopy(language).catalogFundsNote(name)));
   const text = [c.goalIntro(steps.length), ...steps.map((step, index) => c.goalStep(index + 1, stepSummary(step, language)))].join(' ');
   const selected = sealed(propose(state, env, command, steps.map(step => stepSummary(step, 'EN')).join(' then '), text, [...result.reply.notes.filter(note => !walletNote.has(note)), ...fundingNotes(plan, language, copy)], copilotCopy(language).subject.request), env);
-  return selected.reply.command === command ? { ...result, ...selected, reply: { ...selected.reply, ...keptForSurface(result.reply), ...costsOf(plan.ways, plan.fees, plan) } } : null;
+  return selected.reply.command === command ? { ...result, ...selected, reply: { ...selected.reply, ...keptForSurface(result.reply), ...costsOf(plan.ways, plan.fees, plan), shown: shownOf(plan) } } : null;
 }
 /** Whether a step of the plan would take the smaller of its amount and one delivery: none of a funding plan does. */
 const fundedPlan = (env: CopilotEnvironment, command: Command): boolean => { const { workflow } = previewOf(env, command); return command.type === 'ADD_SEQUENCE' && workflowSequence(workflow, candidate => lintWorkflow(candidate, env.context))?.steps.every(step => step.fundedBy === null) !== true; };
@@ -1998,26 +2001,25 @@ const costsOf = (ways: readonly FeeWay[], fees: readonly FeeLine[], plan: Pick<F
   : { costs: { EN: [...routeLine(plan, 'EN'), ...feeLines(ways, fees, 'EN')], PT: [...routeLine(plan, 'PT'), ...feeLines(ways, fees, 'PT')] } };
 /** What the surface still has to know of the proposal another one takes the place of. */
 const keptForSurface = ({ offer, placement, again }: CopilotReply): Partial<CopilotReply> => ({ ...offer ? { offer } : {}, ...placement ? { placement } : {}, ...again ? { again } : {} });
-/** The least times a wallet is asked: once for the steps in a row on one EVM network, which a wallet may sign together, once for each on Solana, and once more where a token pays the fee and has to be allowed. */
-const askedAtLeast = (ways: readonly FeeWay[]): number => ways.reduce((sum, way, at) => { const joins = way.coin === 'ETH' && ways[at - 1]?.network === way.network, more = (item: FeeWay | undefined) => item?.kind === 'TOKEN' ? item.more : 0;
-  return sum + (joins ? Math.max(0, more(way) - more(ways[at - 1])) : 1 + more(way)); }, 0);
-/** Millionths of a dollar as a person reads them, rounded up to a cent. */
-const costText = (usd: bigint, language: 'EN' | 'PT'): string => { const cents = (usd + 9_999n) / 10_000n; return usd < 10_000n ? formatUsd('0.00', language) : formatUsd(`${cents / 100n}.${(cents % 100n).toString().padStart(2, '0')}`, language); };
+/** The least times a wallet is asked, counted as the terms of the plan count it (`signaturesAtLeast`). */
+const askedAtLeast = (ways: readonly FeeWay[]): number => signaturesAtLeast(ways.map(({ network, coin }) => ({ network, solana: coin === 'SOL' })), ways.map(way => way.kind === 'TOKEN' ? way.more : 0));
 /**
  * BUILD-FLOFI-UFA-005: what the network fees are about, what pays them, the whole cost when every part of it is known, and what keeps a step from paying its own. An estimate is always marked as one, a
  * cost nobody knows is left to the simulation, and nothing is said to be free.
  */
-function feeNotes(ways: readonly FeeWay[], fees: readonly FeeLine[], language: 'EN' | 'PT', alone = false): readonly string[] {
+function feeNotes(ways: readonly FeeWay[], fees: readonly FeeLine[], language: 'EN' | 'PT', alone = false): readonly string[] { return [...feeLines(ways, fees, language, alone), ...feeWarnings(ways, language)]; }
+/** Of those, what may keep a step from running. */
+function feeWarnings(ways: readonly FeeWay[], language: 'EN' | 'PT'): readonly string[] {
   const copy = SOURCE_COPY[language], coins = (list: readonly FeeWay[]) => [...new Set(list.map(way => `${way.coin} · ${way.network}`))].join(', ');
   const lacks = ways.filter(way => way.kind === 'NONE'), unsure = ways.filter(way => way.kind === 'UNKNOWN' && way.empty), few = ways.filter(way => way.kind === 'NATIVE' && !way.sure), unread = ways.filter(way => way.kind === 'UNKNOWN' && !way.empty);
-  return [...feeLines(ways, fees, language, alone), ...new Set(ways.flatMap(way => way.kind === 'TOKEN' && way.keep !== null && way.depends ? [copy.depends(`${way.symbol} · ${way.network}`, way.coin)] : [])),
+  return [...new Set(ways.flatMap(way => way.kind === 'TOKEN' && way.keep !== null && way.depends ? [copy.depends(`${way.symbol} · ${way.network}`, way.coin)] : [])),
     ...lacks.length ? [copy.noGas(coins(lacks))] : [], ...unsure.length ? [copy.noCoin(coins(unsure))] : [], ...few.length ? [copy.mayLack(coins(few))] : [], ...unread.length ? [copy.unreadFee(coins(unread))] : []];
 }
 /** Of those, only what is about the cost. One step whose coin is there says nothing when its fee is not known: the simulation always has it. */
 function feeLines(ways: readonly FeeWay[], fees: readonly FeeLine[], language: 'EN' | 'PT', alone = false): readonly string[] {
   const copy = SOURCE_COPY[language], network = fees.filter(line => line.kind === 'NETWORK'), cost = totalOf(network), total = totalOf(fees), paid = [...new Set(network.flatMap(line => line.paid ? [`${line.paid.symbol} · ${line.paid.network}`] : []))].join(', ');
   const trades = ways.filter(way => way.kind === 'TOKEN' && way.keep === null), silent = trades.length === ways.length || alone && ways.every(way => way.kind === 'NATIVE' && way.sure);
-  return [...cost !== null && network.length ? [copy.networkCost(costText(cost, language), paid)] : silent ? [] : [copy.networkFees], ...new Set(trades.map(way => copy.inTrade(way.network, way.coin))), ...fees.length > network.length && total !== null ? [`${copy.total}: ${costText(total, language)}`] : []];
+  return [...cost !== null && network.length ? [copy.networkCost(formatUsdMillionths(cost, language), paid)] : silent ? [] : [copy.networkFees], ...new Set(trades.map(way => copy.inTrade(way.network, way.coin))), ...fees.length > network.length && total !== null ? [`${copy.total}: ${formatUsdMillionths(total, language)}`] : []];
 }
 /** A proposal of one step that its balance covers, with what its network fee is about and what pays it. */
 export const withStepFee = (result: AgentTurnResult, way: FeeWay | null): AgentTurnResult => { const notes = way && result.reply.kind === 'PROPOSAL' ? feeNotes([way], networkLines([way]), result.next.language, true) : [];
@@ -2032,7 +2034,7 @@ export function proposeWithin(result: AgentTurnResult, env: CopilotEnvironment, 
   const made = sealed(propose(state, env, command, stepSummary(step, 'EN'), copilotCopy(language).interpreted(stepSummary(step, language)), notes, subject.request), env);
   if (made.reply.command !== command) return null;
   const one: AgentTurnResult = { ...result, ...made, reply: { ...made.reply, ...keptForSurface(result.reply) } }, out = within.plan ? proposeFunding(one, env, within.plan) : withStepFee(one, within.way);
-  return out && { ...out, next: { ...out.next, referents: out.next.referents.map((item, at) => at === 0 ? { ...item, limit: true as const } : item) } };
+  return out && { ...out, reply: { ...out.reply, limit: { units: within.limit.units.toString(), most: within.most.toString() } }, next: { ...out.next, referents: out.next.referents.map((item, at) => at === 0 ? { ...item, limit: true as const } : item) } };
 }
 /** What the history has of it: that a wallet is short of a coin is a balance, and no model is told one. */
 const UNPAID_TOLD = 'This request was not proposed. FloFi showed the person why.';
@@ -2042,6 +2044,8 @@ export function refuseUnpaid(result: AgentTurnResult, env: CopilotEnvironment, {
 }
 /** The amount was a limit and the fees leave nothing that fits in it. The whole amount is not proposed in its place: it would take more than they allowed. */
 export const refuseLimit = (result: AgentTurnResult, env: CopilotEnvironment): AgentTurnResult => refuseFunding(result, env, [], { text: SOURCE_COPY[result.next.language].noFit, said: UNPAID_TOLD, notes: [] });
+/** The balances do not have what the limit allows to spend: said with what there is, and the proposal that could not run is not made. */
+export const refuseShort = (result: AgentTurnResult, env: CopilotEnvironment, from: readonly FundingAmount[]): AgentTurnResult => refuseFunding(result, env, from, { text: SOURCE_COPY[result.next.language].empty, said: UNPAID_TOLD, notes: [] });
 /** The proposal as it was asked, with what is known of the balance it leaves from when no plan completes it: how much there is, or that it was not read. */
 export function unfunded(result: AgentTurnResult, from: readonly FundingAmount[] | null): AgentTurnResult {
   const { language } = result.next, copy = SOURCE_COPY[language], note = from === null ? copy.unread : from.length ? `${copy.available}: ${from.map(item => `${shownAmount(item.units.toString(), item.decimals, language)} ${item.symbol} · ${item.network}`).join(' + ')}` : copy.empty;
@@ -5461,11 +5465,28 @@ const DRAFT_COPY = {
     notACard: (step: number) => `O FloFi ainda não consegue montar o passo ${step} como card de rascunho. Diga o valor dele e o FloFi adiciona como passo.`,
     coinNetwork: (step: number, coin: string, network: string) => `O passo ${step} é na ${network}: ${coin} é a moeda nativa dessa rede.` },
 } as const;
-function authorSequence(intent: CopilotIntentV2, plan: Extract<GoalPlan, { kind: 'PLAN' }> | null, sequenceActions: readonly CopilotAction[], state: CopilotConversation,
+/** BUILD-FLOFI-UFA-006 (P04): the open request with no limit left in it: its amounts as they were said, and the fees on top. */
+function limitDraft(intent: CopilotIntentV2, extras: Extras, state: CopilotConversation, env: CopilotEnvironment): Draft {
+  const apart = <T extends AgentStep>(step: T): T => { const { feesIncluded: _included, ...rest } = step; void _included; return rest as T; }, { typed } = extras, label = SOURCE_COPY[intent.language].feesOnTop;
+  const open: Extras = { ...extras, ...typed ? { typed: { ...typed, ...typed.steps ? { steps: typed.steps.map(apart) } : {}, ...typed.change ? { change: apart(typed.change) } : {}, ...typed.goal ? { goal: apart(typed.goal) } : {} } } : {} };
+  return { intent, expected: ['target'], validated: validatedDraftFields(intent, segmentText(state)), options: [{ label, fill: { kind: 'EXTRAS', extras: open } }], amountFill: false, snapshot: snapshotOf(env), extras };
+}
+/** Nobody could work out what fits in the limit the person gave, fees included. The whole amount with the fees on top would take more than they allowed, so it is theirs to choose, and nothing is proposed until then. */
+export function limitAsked(result: AgentTurnResult, env: CopilotEnvironment): AgentTurnResult {
+  const { next, reply: { limitDraft: draft, command } } = result, copy = SOURCE_COPY[next.language];
+  if (!draft) return result;
+  const state = { ...next, recipientOffer: null, referents: next.referents.filter(item => item.command !== command), transcript: next.transcript.slice(0, -1) };
+  return { ...result, ...sealed(question(state, copilotCopy(next.language), copy.limitUnknown, [copy.feesOnTop], draft), env) };
+}
+/** BUILD-FLOFI-UFA-005: a limit of one step of several is not worked out. BUILD-FLOFI-UFA-006: so it is asked about. */
+function authorSequence(...given: Parameters<typeof authoredSequence>): Result {
+  const made = authoredSequence(...given), [intent, , , state, env, , extras = {}] = given;
+  return made.reply.kind === 'PROPOSAL' && extras.typed?.steps?.some(step => step.feesIncluded) ? { ...made, reply: { ...made.reply, feesIncluded: true, limitDraft: limitDraft(intent, extras, state, env) } } : made;
+}
+function authoredSequence(intent: CopilotIntentV2, plan: Extract<GoalPlan, { kind: 'PLAN' }> | null, sequenceActions: readonly CopilotAction[], state: CopilotConversation,
   env: CopilotEnvironment, notesIn: readonly string[], extras: Extras = {}, named: readonly string[] | null = null, exactSplit = false,
   wholeRequest: readonly (CopilotNetwork | null)[] | null = null): Result {
   const language = intent.language, m = copilotCopy(language), c = intelligenceCopy(language);
-  // BUILD-FLOFI-UFA-005: a limit of one step of several is not worked out, and that is said.
   if (extras.typed?.steps?.some(step => step.feesIncluded) && !notesIn.includes(SOURCE_COPY[language].feesApart)) notesIn = [...notesIn, SOURCE_COPY[language].feesApart];
   // BUILD-FLOFI-UNIFIED-COPILOT-001: a saved recipient named for a plan fills its send or bridge destination exactly as for a single step (or asks,
   // or refuses a wrong ecosystem); it never silently falls back to the owner's wallet. Saved names never ground a network or token.
@@ -6534,7 +6555,7 @@ function author(intent: CopilotIntentV2, actions: readonly CopilotAction[], comp
   let proposed = propose(state, env, command, outcome.sentence, describe(outcome.sentence), [...notes, ...saved.notes, ...outcome.notes, ...used.map(entry => usedNote(entry, language))], label,
     readings.length ? { readings, request } : null);
   if (proposed.reply.kind !== 'PROPOSAL') return proposed;
-  if (limited && !composition && !editNodeId) proposed = { ...proposed, reply: { ...proposed.reply, feesIncluded: true } };
+  if (limited) proposed = { ...proposed, reply: { ...proposed.reply, feesIncluded: true, limitDraft: limitDraft(draftIntent, kept, state, env) } };
   // BUILD-FLOFI-UNIFIED-COPILOT-001: a new public address the user typed may be saved for later, only if they choose to (never required, never
   // asked again for an address already saved or declined here). Saving is independent of this proposal and authorizes nothing.
   const offered = recipientOfferFor(actions, saved.addresses, state, env, language);

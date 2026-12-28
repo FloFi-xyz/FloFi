@@ -53,7 +53,7 @@ import { afterCorrection, stepKey, type TurnPart } from '../../domain/agent-turn
 import { guidedRecall, type GuidedAsk } from '../../domain/guided-flows';
 import { grantedReport, portfolioAnswer, shareBalance, type TelegramPortfolio } from './portfolio.ts';
 import { yieldContextOf, YIELD_READS_PER_TURN, type YieldFacts, type YieldRead } from '../../domain/yield-chat';
-import { agentTurnSteps, answerAgentAsk, awaitingAmount, awaitingSwapNetwork, bareReply, bounded, resolveSourceAsked, resolveWalletShare, sourceAsked, PRIVACY_PT, privacyUnavailable, requestsPrivacy, closeSegment, emptyConversation, failureText, finishAgentTurn, finishTurn, localReadFallback, noteSurfaceReply, phraseAgentOutcome, recordProposal, saysNotDone, saysRequestDropped, shareAnswerIn, startTurn, type AgentTurnResult, type AgentTurnStep, type CopilotConversation, type CopilotEnvironment,
+import { agentTurnSteps, answerAgentAsk, limitAsked, awaitingAmount, awaitingSwapNetwork, bareReply, bounded, resolveSourceAsked, resolveWalletShare, sourceAsked, PRIVACY_PT, privacyUnavailable, requestsPrivacy, closeSegment, emptyConversation, failureText, finishAgentTurn, finishTurn, localReadFallback, noteSurfaceReply, phraseAgentOutcome, recordProposal, saysNotDone, saysRequestDropped, shareAnswerIn, startTurn, type AgentTurnResult, type AgentTurnStep, type CopilotConversation, type CopilotEnvironment,
   aboutCondition, yieldTurn, type CopilotLearning, type CopilotReply, type FoundSource, type CopilotRequestV2, type CopilotResultV2, type MemoryAction } from '../../domain/copilot-conversation';
 import { parseLexicon, type LexiconEntry } from '../../domain/copilot-lexicon';
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult, type SurfaceAsk } from '../../domain/copilot-agent';
@@ -890,6 +890,9 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
         reply = { ...filled.reply, notes: [...sourced, read.label, ...filled.reply.notes] };
       } else reply = { ...reply, text: (next.language === 'PT' ? 'Não consegui confirmar o saldo disponível. ' : 'I could not confirm the available balance. ') + amount.question };
     }
+    // BUILD-FLOFI-UFA-006 (P04): no fee is read for a proposal here, so what fits in a limit with the fees inside is not known. Whoever completed the request (the model, a button, a balance), it is asked, and
+    // never proposed with the fees on top.
+    if (reply.feesIncluded) ({ reply, next } = limitAsked({ reply, next }, env));
     // The swap is complete but for its network: Telegram restates it in one line above the network buttons.
     const swap = telegram && reply.kind === 'CLARIFICATION' && !looks?.holds ? awaitingSwapNetwork(next) : null;
     if (swap) reply = { ...reply, options: withoutSolana(reply.options, `${swap.input} ${swap.output}`), notes: looks ? reply.notes : [],

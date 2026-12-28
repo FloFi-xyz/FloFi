@@ -62,7 +62,8 @@ const counters = async () => await control('MOCK_counters') as { solanaSends: nu
 async function reset(): Promise<{ solana: ReturnType<typeof createMockedSolanaWallet>; evm: TestWallet }> {
   const journal = process.env.GRYLOO_UNIVERSAL_ROUTER_JOURNAL;
   if (process.env.GRYLOO_UNIVERSAL_E2E !== 'MOCKED_LOOPBACK_ONLY' || !journal?.startsWith(join(tmpdir(), 'gryloo-universal-'))) throw new Error('MOCK_RESET_DENIED');
-  await rm(journal, { recursive: true, force: true });
+  // The server may still be writing the last answer of the test before into it: a folder that fills while it is emptied is emptied again (ENOTEMPTY).
+  await rm(journal, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   const solana = createMockedSolanaWallet(), evm = createTestWallet();
   await control('MOCK_reset', [{ solana: solana.owner, evm: evm.address }]);
   return { solana, evm };

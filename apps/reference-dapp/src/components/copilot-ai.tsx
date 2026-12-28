@@ -29,7 +29,7 @@ import { bestHoldingSequence } from '../domain/intelligence/goal-routing';
 import { fundingSpend, fundSpend, spendWithin, stepFee, stepFeeIn, type FeeContext, type FundingSpend } from '../domain/funding-plan';
 import type { FeeWallet, FeeWay } from '../domain/network-fees';
 import type { WalletPortfolio } from '../domain/wallet-portfolio';
-import { rememberPlanCosts } from '../state/plan-costs';
+import { rememberPlan } from '../state/plan-costs';
 import { nativeReserveOf } from '../domain/native-reserve';
 import { editorNetworkFeeFacts, editorWorkflowRunAvailability } from '../app/editor-run-action';
 import { recalledText } from '../domain/portfolio-chat';
@@ -37,7 +37,7 @@ import { mentionsOwnFunds, portfolioSubjectOf } from '../domain/portfolio-intent
 import { applyMarketPatch, marketPatchOf } from '../domain/market-agent-context';
 import { backtestMemoryOf } from '../domain/backtest-scenario';
 import { openAutomationCard, openAutomationCards, type ChatMessage } from '../domain/chat-message';
-import { askedBeside, answerAgentAsk, automationReplaced, DRAFT_DISMISSED, askedLine, bounded, contactsNamed, failureText, keptFromModels, keptInstead, localReadFallback, noteSurfaceReply, optionChosen, requestsPrivacy, resolveSourceAsked, resolveWalletShare, sourceAsked, restNotDone, proposeFunding, proposeWithin, refuseLimit, refuseUnpaid, withStepFee, proposeHoldingSequence, refuseFunding, unfunded, automationCreated, automationDismissed, automationZoned, awaitingAmount as engineAwaitingAmount, awaitingNetwork as engineAwaitingNetwork, closeSegment, contextChange, emptyConversation, finishAgentTurn, finishTurn, observeWorkflow, phraseAgentOutcome, proposalApplied, recordProposal, startTurn, asksPortfolio, asksYields, asksGuardians, guardianCardsShown, guardianChosenTurn, guardiansSaved, needsWallets, portfolioKeyOf, portfolioOnlyTurn, withBalanceAmount, withContactsNamed, withRecall,
+import { refuseShort, askedBeside, answerAgentAsk, automationReplaced, DRAFT_DISMISSED, askedLine, bounded, contactsNamed, failureText, limitAsked, keptFromModels, keptInstead, localReadFallback, noteSurfaceReply, optionChosen, requestsPrivacy, resolveSourceAsked, resolveWalletShare, sourceAsked, restNotDone, proposeFunding, proposeWithin, refuseLimit, refuseUnpaid, withStepFee, proposeHoldingSequence, refuseFunding, unfunded, automationCreated, automationDismissed, automationZoned, awaitingAmount as engineAwaitingAmount, awaitingNetwork as engineAwaitingNetwork, closeSegment, contextChange, emptyConversation, finishAgentTurn, finishTurn, observeWorkflow, phraseAgentOutcome, proposalApplied, recordProposal, startTurn, asksPortfolio, asksYields, asksGuardians, guardianCardsShown, guardianChosenTurn, guardiansSaved, needsWallets, portfolioKeyOf, portfolioOnlyTurn, withBalanceAmount, withContactsNamed, withRecall,
   type NamedContact, type PendingTurn, type PortfolioReadResult, type TurnStart, type AgentTurnResult, type CopilotConversation, type CopilotEnvironment, type CopilotReply, type CopilotResultV2, type CopilotVerified, type ReplyLearning } from '../domain/copilot-conversation';
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult, type NotRunKind, type SurfaceAsk } from '../domain/copilot-agent';
 import type { AccountAskContext } from '../state/copilot-account';
@@ -655,7 +655,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       return found && 'kind' in found && found.kind === 'ENOUGH' ? { ...found, way: stepFeeIn(command, env.context, snapshot, who, context) } : found;
     });
     if (moved()) return ended() ? null : plain;
-    // A limit nobody could work out stays as it was said: the amount, and that the fees come on top.
+    // A limit nobody could work out is not proposed (`route`).
     if (outcome && !('kind' in outcome)) return proposeWithin(result, env, outcome) ?? plain;
     if (outcome?.kind === 'NO_FIT') return refuseLimit(result, env);
     if (!offered) return outcome?.kind === 'ENOUGH' ? withStepFee(result, 'way' in outcome ? outcome.way : null) : plain;
@@ -664,7 +664,9 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       case 'PLAN': return proposeFunding(result, env, outcome.plan) ?? plain;
       case 'NO_ROUTE': return refuseFunding(result, env, outcome.from);
       case 'NO_GAS': return refuseUnpaid(result, env, outcome);
-      default: return limited && !outcome ? plain : asked ?? unfunded(result, outcome?.kind === 'SHORT' ? outcome.from : null);
+      // A limit the balances do not reach is about the balances, whatever the fees are.
+      case 'SHORT': return limited ? refuseShort(result, env, outcome.from) : asked ?? unfunded(result, outcome.from);
+      default: return limited && !outcome ? plain : asked ?? unfunded(result, null);
     }
   }, [environmentNow, fundingOffered, networkFees, portfolioWallets, readPortfolio, reading]);
   /** How each of two steps in the place of one pays its network, from the balances kept for half a minute. Null: not known. */
@@ -680,10 +682,12 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     return ways.length === spends.length ? ways : null;
   }, [networkFees]);
   const route = useCallback(async (given: AgentTurnResult): Promise<AgentTurnResult | null> => {
-    const result = await fund(given);
-    if (!result) return null;
+    const funded = await fund(given);
+    if (!funded) return null;
+    // BUILD-FLOFI-UFA-006 (P04): what fits in the limit they gave was not worked out. The whole amount with the fees on top is theirs to choose.
+    const result = funded.reply.feesIncluded ? limitAsked(funded, environmentNow()) : funded;
     const command = result.reply.command;
-    const published = (shown: AgentTurnResult) => { const { workflow, context, wallet, verified } = environmentNow(); if (shown.reply.command && shown.reply.costs) rememberPlanCosts(workflow, shown.reply.command, context, { evm: wallet, solana: verified?.solanaOwner ?? null }, shown.reply.costs); return shown; };
+    const published = (shown: AgentTurnResult) => { const { workflow, context, wallet, verified } = environmentNow(); const { command: proposed, costs, shown: figures, limit } = shown.reply; if (proposed && (costs || figures)) rememberPlan(workflow, proposed, context, { evm: wallet, solana: verified?.solanaOwner ?? null }, { costs, shown: figures, limit: figures && limit }); return shown; };
     // A limit was worked out for this very step, or said not to be: two others in its place would cost something else.
     if (given.reply.feesIncluded || command?.type !== 'ADD_UNIVERSAL_BRIDGE' || command.input.routing !== 'BEST' || activeNetworkScope() !== 'PUBLIC_MAINNET') return published(result);
     const env = environmentNow(), ticket = generation.current;

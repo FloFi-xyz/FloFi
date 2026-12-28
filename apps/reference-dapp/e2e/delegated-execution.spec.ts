@@ -170,6 +170,16 @@ async function shot(page: Page, name: string, at: Locator) {
   }
   await page.setViewportSize({ width: 1440, height: 900 });
 }
+/**
+ * What the card says is left of a budget of 100 after the one run of 25. A card shows the month it is now, and a run is on the rule's next Monday, which from the last days of a month is in the next one: its
+ * spend is then in that month's budget, and this month's is whole. Where it was counted is read from the ledger in both cases.
+ */
+async function leftThisMonth(owner: string, run: Date): Promise<string> {
+  const month = (at: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Lisbon', year: 'numeric', month: '2-digit' }).format(at);
+  expect(await query(`SELECT to_char(e.month_start AT TIME ZONE 'Europe/Lisbon', 'YYYY-MM') AS month, e.state, e.spent_amount::text AS spent FROM delegated_budget_entries e JOIN delegated_authorizations a ON a.tenant_id = e.tenant_id AND a.authorization_id = e.authorization_id
+    WHERE a.owner_account = $1 AND e.asset ILIKE '%833589fcd6edb6e08f4c7c32d4f71b54bda02913'`, [owner.toLowerCase()])).toEqual([{ month: month(run), state: 'SPENT', spent: '25000000' }]);
+  return month(run) === month(new Date()) ? '75 of 100 USDC this month' : '100 of 100 USDC this month';
+}
 const privyDialog = (page: Page) => page.getByRole('dialog', { name: 'Privy confirmation (MOCKED)' });
 
 test.describe('BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-001 automatic within limits, from an automation wallet (MOCKED Privy and Base)', () => {
@@ -235,7 +245,7 @@ test.describe('BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-001 automatic within l
     const run = async (at: Date) => { expect((await dispatch(at)).status).toBe(200); for (let i = 0; i < 2; i++) expect((await delegationDispatch(at)).status).toBe(200); };
     const due = await hour(); await run(due);
     expect(await base()).toEqual({ usdc: '25000000', sends: 1 }); expect((await signing()).length).toBe(walletAsked);
-    await page.reload(); await expect(card).toContainText('75 of 100 USDC this month'); await expect(card).toContainText('75 USDC'); await expect(card).toContainText('Settled'); await expect(card).toContainText('3 runs');
+    await page.reload(); await expect(card).toContainText(await leftThisMonth(owner.address, due)); await expect(card).toContainText('75 USDC'); await expect(card).toContainText('Settled'); await expect(card).toContainText('3 runs');
     await shot(page, 'card', card);
 
     // Paused: the next hour starts nothing. Resumed, it would.
@@ -303,7 +313,7 @@ test.describe('BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-001 automatic within l
     await run(at);
     expect(await chainControl('MOCK_baseWeth', [into])).toBe('10000000000000000'); expect(await chainControl('MOCK_baseBalance', [grant!.wallet])).toMatchObject({ usdc: '75000000' }); expect(await chainControl('MOCK_baseWeth', [grant!.wallet])).toBe('0'); expect((await signing()).length).toBe(walletAsked);
     await page.reload(); const card = workspace.getByRole('article', { name: 'Automatic automation Weekly WETH', exact: true });
-    await expect(card).toContainText('Swap 25 USDC for WETH on Base'); await expect(card).toContainText('Settled'); await expect(card).toContainText('+0.01 WETH'); await expect(card).toContainText('75 of 100 USDC this month'); await shot(page, 'swap-card', card);
+    await expect(card).toContainText('Swap 25 USDC for WETH on Base'); await expect(card).toContainText('Settled'); await expect(card).toContainText('+0.01 WETH'); await expect(card).toContainText(await leftThisMonth(owner.address, at)); await shot(page, 'swap-card', card);
     await card.getByRole('button', { name: 'Revoke authorization', exact: true }).click(); await expect(card.locator('.automation-badge')).toHaveText('Revoked');
     await run(new Date(at.getTime() + WEEK_MS)); expect(await chainControl('MOCK_baseWeth', [into])).toBe('10000000000000000');
     expect(errors).toEqual([]);

@@ -4827,6 +4827,26 @@
     "app.backend.gasless-swap-cloud.pg": {
       "path": "apps/reference-dapp/backend/gasless-swap-cloud.pg.test.ts",
       "stage": "postgres"
+    },
+    "app.domain.authorization-terms": {
+      "path": "apps/reference-dapp/src/domain/authorization-terms.test.ts",
+      "stage": "unit"
+    },
+    "app.workflow-runs.run-authorization": {
+      "path": "apps/reference-dapp/src/workflow-runs/run-authorization.test.ts",
+      "stage": "unit"
+    },
+    "app.components.workflow-run-panel-authorization": {
+      "path": "apps/reference-dapp/src/components/workflow-run-panel.authorization.test.tsx",
+      "stage": "unit"
+    },
+    "app.workflow-runs.authorization-run.pg": {
+      "path": "apps/reference-dapp/src/workflow-runs/authorization-run.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.components.authorization-changes": {
+      "path": "apps/reference-dapp/src/components/authorization-changes.test.tsx",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -5318,7 +5338,11 @@
     "app.domain.funding-plan",
     "app.domain.network-fees",
     "app.server.network-fee-facts",
-    "app.state.plan-costs"
+    "app.state.plan-costs",
+    "app.domain.authorization-terms",
+    "app.workflow-runs.run-authorization",
+    "app.components.workflow-run-panel-authorization",
+    "app.components.authorization-changes"
   ],
   "modules": [
     {
@@ -7843,7 +7867,8 @@
         "apps/reference-dapp/src/state/settings-amount.ts",
         "apps/reference-dapp/src/domain/direct-edit.ts",
         "apps/reference-dapp/src/domain/typing-hold.ts",
-        "apps/reference-dapp/src/components/review-wallet-asks.tsx"
+        "apps/reference-dapp/src/components/review-wallet-asks.tsx",
+        "apps/reference-dapp/src/components/authorization-changes.tsx"
       ],
       "suites": [
         "app.components.funding-run-action",
@@ -7915,7 +7940,9 @@
         "app.components.header-settings",
         "app.components.product-workspace",
         "app.components.wallet-selector",
-        "app.components.workflow-progress-panel"
+        "app.components.workflow-progress-panel",
+        "app.components.workflow-run-panel-authorization",
+        "app.components.authorization-changes"
       ],
       "gaps": [
         "Browser profiles cover selected journeys; full accessibility audit, device matrix and language completeness remain acceptance gaps."
@@ -9229,7 +9256,8 @@
         "apps/reference-dapp/src/i18n/pt-dependency-modes.ts",
         "apps/reference-dapp/src/domain/step-content.ts",
         "apps/reference-dapp/src/domain/execution-explanation.ts",
-        "apps/reference-dapp/src/domain/last-workflow.ts"
+        "apps/reference-dapp/src/domain/last-workflow.ts",
+        "apps/reference-dapp/src/domain/authorization-terms.ts"
       ],
       "suites": [
         "action-registry.engineering-regression",
@@ -9273,7 +9301,8 @@
         "app.domain.execution-explanation",
         "app.domain.copilot-workflow-draft",
         "app.domain.last-workflow",
-        "app.state.swap-one-review"
+        "app.state.swap-one-review",
+        "app.domain.authorization-terms"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -13602,7 +13631,8 @@
         "apps/reference-dapp/src/workflow-runs/step-identity.ts",
         "apps/reference-dapp/src/workflow-runs/lost-batch-answer.ts",
         "apps/reference-dapp/src/workflow-runs/automation-gate.ts",
-        "apps/reference-dapp/src/workflow-runs/remote-facts.ts"
+        "apps/reference-dapp/src/workflow-runs/remote-facts.ts",
+        "apps/reference-dapp/src/workflow-runs/run-authorization.ts"
       ],
       "suites": [
         "action-registry.engineering-regression",
@@ -13641,11 +13671,14 @@
         "app.workflow-runs.lost-batch-answer.pg",
         "app.workflow-runs.worker-transient",
         "app.workflow-runs.remote-facts",
-        "app.automations.plan.pg"
+        "app.automations.plan.pg",
+        "app.workflow-runs.run-authorization",
+        "app.workflow-runs.authorization-run.pg"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
-        "Mapped fork suites include existing owner-gated cases that may skip; a successful stage is not proof those optional cases ran."
+        "Mapped fork suites include existing owner-gated cases that may skip; a successful stage is not proof those optional cases ran.",
+        "BUILD-FLOFI-UFA-006: a run is held to its terms only when it was started as a plan that several balances pay for. A workflow authorized in place in the Editor or the chat is bound by its hash and groups, and its minimums are compared in the page. A step its owner signs in its own flow has that flow's Review. No live wallet, provider or settlement was exercised."
       ]
     },
     {
@@ -15009,6 +15042,7 @@
     "app.delegation.automation-wallet.pg",
     "app.delegation.automation-wallet-solana.pg",
     "app.server.wallet-holds.pg",
-    "app.backend.gasless-swap-cloud.pg"
+    "app.backend.gasless-swap-cloud.pg",
+    "app.workflow-runs.authorization-run.pg"
   ]
 }
