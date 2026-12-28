@@ -170,6 +170,7 @@ import type { GuardianOpener } from '../appv2/guardian-prepare';
 import { openingRefusal } from '../domain/guardian-prepare-text';
 import { beginAnew } from '../appv2/visit-recovery';
 import { BUILD_ENTRY, buildEntryFresh, buildEntryLanding } from '../domain/build-entry';
+import { bridgeBalance } from '../domain/funding-plan';
 import { editorOverview, EMPTY_EDITOR_OVERVIEW, type EditorOverview } from '../domain/editor-overview';
 import { EditorOverviewPanel, focusCanvasStep } from './editor-overview-panel';
 import { EditorStepper } from './editor-stepper';
@@ -1476,8 +1477,15 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     Boolean(state.error || reviewError)) : EMPTY_EDITOR_OVERVIEW,
   [overviewShown, state.workflow, state.error, reviewError, context, workflowReview, actionSetup, amountInputs, cryptoSelections, bridgeNetworkInputs, recipientInputs, batchSetup, batchDrafts]);
   // P06 (BUILD-FLOFI-PRODUCT-FIX-002): the footers read this workflow's own execution too, so "No warnings" never sits beside a run that needs attention.
-  const footerOverview = useMemo(() => liveExecution && (liveExecution.state === 'attention' || liveExecution.state === 'uncertain')
-    ? { ...overview, execution: liveExecution.state } : overview, [overview, liveExecution]);
+  const footerOverview = useMemo((): EditorOverview => {
+    if (liveExecution && (liveExecution.state === 'attention' || liveExecution.state === 'uncertain')) return { ...overview, execution: liveExecution.state };
+    const node = state.workflow.nodes.length === 1 && state.workflow.nodes[0];
+    if (!overviewShown || !node || node.actionType !== 'asset.bridge' || liveExecution) return overview;
+    const bridge = universalBridgeDetails(node);
+    if (!bridge || bridge.source === 'bitcoin' || bridge.destination === 'bitcoin' || !bridge.fields.providers.includes('relay')) return overview;
+    const balance = bridgeBalance(node, conversation.copilot.balanceSnapshot, estimateOwners);
+    return balance?.enough ? overview : { ...overview, balanceWarning: balance ? 'Insufficient balance' : 'Source balance unavailable' };
+  }, [overview, liveExecution, state.workflow, overviewShown, conversation.copilot.balanceSnapshot, estimateOwners]);
   // UX-02: the Simulate and Execute headers name the same networks as the Create header (the configured steps' own networks; presentation only).
   const headNetworks = useMemo(() => overviewShown ? overview.networks : editorOverview(state.workflow, context, null).networks, [overviewShown, overview, state.workflow, context]);
   // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (E11, P2-04, A10): on a phone-width screen, one pane at a time (the stage's Plan or the

@@ -132,6 +132,24 @@ function purses(snapshot: PortfolioSnapshot, signers: Signers): readonly Purse[]
   });
 }
 
+/** A bridge can have a fixed provider or a third-party recipient even when it cannot be replanned. */
+export function bridgeSource(command: Command, context: ReviewContext) {
+  return command.type === 'ADD_UNIVERSAL_BRIDGE' ? authored(command, context)?.node ?? null : null;
+}
+
+/** Only an exact source can be displayed as available. Other purses remain eligible for a separately quoted plan. */
+export function bridgeBalance(node: Node, snapshot: PortfolioSnapshot | null, signers: Signers) {
+  const { input } = stepAssets(node), network = input && networkIdentity(input.chainId);
+  if (!input || !network || !snapshot || snapshot.mocked) return null;
+  const namespace = network.chain.startsWith('solana:') ? 'solana' : 'eip155';
+  const wallet = snapshot.wallets.findIndex(item => item.namespace === namespace && address(item.address, namespace === 'solana' ? signers.solana : signers.evm));
+  if (wallet < 0 || !complete(snapshot, wallet, network.key)) return null;
+  const here = purses(snapshot, signers).find(item => item.source.wallet === wallet && item.network.key === network.key &&
+    item.source.asset.key === keyOf(network.key, input) && sameSequenceAsset(item.asset, input) && item.asset.decimals === input.decimals);
+  if (!here || here.source.gap || here.source.most !== here.source.least) return null;
+  return { available: amountOf(here.source.least, here), enough: here.source.least >= BigInt(input.amount) };
+}
+
 /**
  * The plan that lets one step be paid from several balances, or why there is none. `omitted`: wallets of the person that are not in the snapshot do not matter here, because only the ones that can sign are used.
  */
@@ -156,13 +174,18 @@ export async function fundSpend(command: Command, context: ReviewContext, snapsh
   const coin = spend.asset.address === null, last = converts || coin ? null : feeWay(finalStep(spend), book.wallet(spend.network), book.fees.facts, book.fees.prices), room = last ? keptOf(last, spend.asset) : converts || !coin ? 0n : positive(headroom(spend, book) - (here?.source.held.networkFees ?? 0n));
   const missing = spend.total + room - have, value = (item: Purse, units: bigint) => scaled(units, item.asset.decimals, spend.asset.decimals);
   const from = [...here && here.source.least > 0n ? [amountOf(here.source.least, here)] : [], ...others.map(item => amountOf(item.source.least, item))];
-  if (others.reduce((sum, item) => sum + value(item, item.source.least), 0n) + (here?.source.least ?? 0n) < spend.total) return { kind: 'SHORT', from };
+  const shortfall = (): FundingOutcome => {
+    if (spend.goal !== 'MOVE') return { kind: 'SHORT', from };
+    const node = bridgeSource(command, context), balance = node && bridgeBalance(node, snapshot, signers);
+    return balance ? { kind: 'SHORT', from: [balance.available] } : { kind: 'UNKNOWN' };
+  };
+  if (others.reduce((sum, item) => sum + value(item, item.source.least), 0n) + (here?.source.least ?? 0n) < spend.total) return shortfall();
   // A balance is used only where its own step can pay its fee, and what pays it is set aside.
   const to: Destination = spend.output ?? spend, sources = others.map((item): Source => { const way = purseWay(item, to, book, !converts); return { ...item, way, most: positive(item.source.least - keptOf(way, item.asset)) }; });
   const open = sources.filter(item => item.way.kind !== 'NONE' && item.most > 0n), stuck = [...sources.filter(item => item.way.kind === 'NONE').map(item => item.way), ...ownWay?.kind === 'NONE' ? [ownWay] : [], ...last?.kind === 'NONE' ? [last] : []];
   const noGas = (list: readonly FeeWay[]): FundingOutcome => ({ kind: 'NO_GAS', from, blocked: [...new Map(list.map(way => [way.network, { network: way.network, symbol: way.coin }])).values()] });
   if (last?.kind === 'NONE') return noGas([last]);
-  if (missing > 0n && open.reduce((sum, item) => sum + positive(value(item, item.most) - toll(item, spend)), 0n) < missing) return stuck.length ? noGas(stuck) : { kind: 'SHORT', from };
+  if (missing > 0n && open.reduce((sum, item) => sum + positive(value(item, item.most) - toll(item, spend)), 0n) < missing) return stuck.length ? noGas(stuck) : shortfall();
   const signal = AbortSignal.timeout(QUOTES_MS), desk: Desk = { context, signers, read, signal, book }, legs = converts ? await budget(spend, open, missing, desk) : await gather(spend, open, missing, desk);
   // What the first balance gives by itself is a leg too where the token changes or moves: it is quoted with the others, or the plan would promise it unseen.
   const own = converts && have > 0n && legs ? await quoted(withAmount(command, decimalOf(have, spend.asset.decimals)), { ...place, source: here!.source }, have, spend.output!, desk) : null;
