@@ -72,7 +72,7 @@ describe('what is prepared, beside what was agreed', () => {
   const fee = (index: number, asset: string, most: string, paid = true): PreparedTerms => ({ steps: [step(index)], fee: { asset, most, token: paid } });
   it('is agreed already when it is as good, and asked about when it brings less or nobody had said how much', () => {
     expect(changesOf(terms(), bridge('202400000'))).toEqual([]); expect(changesOf(terms(), bridge('203000000'))).toEqual([]);
-    expect(changesOf(terms(), bridge('202399999'))).toEqual([{ step: 0, kind: 'MINIMUM', agreed: '202400000', now: '202399999', asset: BASE_USDC, decimals: 6, symbol: 'USDC' }]); expect(changesOf(terms(null), bridge('203000000'))).toMatchObject([{ kind: 'MINIMUM', agreed: null, now: '203000000' }]);
+    expect(changesOf(terms(), bridge('202399999'))).toEqual([{ step: 0, through: 0, kind: 'MINIMUM', agreed: '202400000', now: '202399999', asset: BASE_USDC, decimals: 6, symbol: 'USDC' }]); expect(changesOf(terms(null), bridge('203000000'))).toMatchObject([{ kind: 'MINIMUM', agreed: null, now: '203000000' }]);
   });
   it('is never agreed to when it is another asset, a larger amount, not the exact one, or somebody else', () => {
     const pays = (recipient: string, units = '500000000', asset = BASE_USDC): PreparedTerms => ({ steps: [step(1, { recipient, spend: { asset, units } })], fee: null }); expect(changesOf(terms(), pays(PEDRO))).toEqual([]);
@@ -85,7 +85,16 @@ describe('what is prepared, beside what was agreed', () => {
     const more = fee(1, 'base:native', '9000000000000000', false); expect(changesOf(terms(), more)).toEqual([]); expect(changesOf(terms(SHOWN, plan(), { units: '510000000', most: '509000000' }), more)).toMatchObject([{ kind: 'FEE', agreed: '2000000000000000', now: '9000000000000000', symbol: 'ETH', decimals: 18 }]);
   });
   it('is held to the new bound once it was agreed to, and to the others as before', () => {
-    const [change] = changesOf(terms(), bridge('201000000')) as Exclude<ReturnType<typeof changesOf>, 'MISMATCH'>, now = withChanges(terms(), [change!, { step: 1, kind: 'FEE', agreed: null, now: '500000', asset: BASE_USDC, decimals: 6, symbol: 'USDC' }]);
-    expect(changesOf(now, bridge('201000000'))).toEqual([]); expect(changesOf(now, bridge('200999999'))).toHaveLength(1); expect(changesOf(now, fee(1, BASE_USDC, '500000'))).toEqual([]); expect(now.fees[1]).toMatchObject({ way: 'TOKEN', asset: BASE_USDC, most: '500000' }); expect(now.fees[0]).toEqual(terms().fees[0]); expect(now.steps[1]).toEqual(terms().steps[1]);
+    const [change] = changesOf(terms(), bridge('201000000')) as Exclude<ReturnType<typeof changesOf>, 'MISMATCH'>, now = withChanges(terms(), [change!, { step: 1, through: 1, kind: 'FEE', agreed: null, now: '500000', asset: BASE_USDC, decimals: 6, symbol: 'USDC' }]);
+    expect(changesOf(now, bridge('201000000'))).toEqual([]); expect(changesOf(now, bridge('200999999'))).toHaveLength(1); expect(changesOf(now, { ...fee(1, BASE_USDC, '500000'), steps: [step(1)] })).toEqual([]); expect(now.fees[1]).toMatchObject({ way: 'TOKEN', asset: BASE_USDC, most: '500000' }); expect(now.fees[0]).toEqual(terms().fees[0]); expect(now.steps[1]).toEqual(terms().steps[1]);
+  });
+  it('is one fee for the whole group: what was agreed to replaces it, and is not added to what its other steps had', () => {
+    const both = (most: string): PreparedTerms => ({ steps: [step(0, { minimum: { asset: BASE_USDC, units: '202400000' } }), step(1)], fee: { asset: BASE_USDC, most, token: true } }), paid = terms({ ...SHOWN, fees: [token(BASE_USDC, '500000'), token(BASE_USDC, '500000')] });
+    expect(changesOf(paid, both('1000000'))).toEqual([]); const asked = changesOf(paid, both('1500000')); expect(asked).toMatchObject([{ step: 0, through: 1, kind: 'FEE', agreed: '1000000', now: '1500000' }]);
+    const now = withChanges(paid, asked as Exclude<typeof asked, 'MISMATCH'>); expect(changesOf(now, both('1500000'))).toEqual([]); expect(changesOf(now, both('1500001'))).toMatchObject([{ agreed: '1500000' }]); expect(now.fees.map(item => item.most)).toEqual(['1500000', '0']);
+  });
+  it('is not what was agreed when it says no minimum where there was one, or pays its fee with something unknown; and names the token it is', () => {
+    expect(changesOf(terms(), { steps: [step(0)], fee: null })).toBe('MISMATCH'); expect(changesOf(terms(null), { steps: [step(0)], fee: null })).toEqual([]); expect(changesOf(terms(), fee(1, 'base:0x9999999999999999999999999999999999999999', '1'))).toBe('MISMATCH');
+    expect(changesOf(terms(), fee(1, 'solana:Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB', '700000'))).toMatchObject([{ kind: 'FEE', symbol: 'USDT', decimals: 6 }]);
   });
 });

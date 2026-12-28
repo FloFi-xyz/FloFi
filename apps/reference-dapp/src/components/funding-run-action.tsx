@@ -41,6 +41,11 @@ function usePlanTerms(workflow: Workflow, { evm, solana }: TermWallets) {
   return plan;
 }
 
+/** Whether only a wallet is missing for these terms. Otherwise it is a step they cannot say, such as a Batch Payment added on the Canvas. */
+function named(workflow: Workflow, { evm, solana }: TermWallets, shown: Parameters<typeof authorizationTerms>[2], limit: Parameters<typeof authorizationTerms>[3]): boolean {
+  try { return authorizationTerms(workflow, { evm: evm ?? 'evm', solana: solana ?? 'solana' }, shown, limit) !== null; } catch { return false; }
+}
+
 export function FundingRunAction({ workflow, wallets, readiness, steps, pageWide }: { workflow: Workflow; wallets: TermWallets; readiness: EditorRunReadiness; steps: number; pageWide?: boolean | undefined }) {
   const { t } = useLocale(), { workflowId } = workflow, { terms, shown: figures, limit, wallets: who } = usePlanTerms(workflow, wallets);
   const [approvalId, setApprovalId] = useState<string | null>(null), [run, setRun] = useState<RunView | null>(null), [again, setAgain] = useState(false), shown = useRef(workflowId);
@@ -60,6 +65,6 @@ export function FundingRunAction({ workflow, wallets, readiness, steps, pageWide
     {run && <p role="status" data-funding-run={run.state}>{t(LABEL[run.state] ?? 'Running')} · {t('{0} of {1}', run.steps.filter(step => step.state === 'RECONCILED').length, run.stepCount)}</p>}
     <a className={run?.state === 'COMPLETED' ? 'secondary' : 'primary editor-run-action'} href={`/approve#${approvalId}`}>{t('Open workflow progress')}</a>
   </>;
-  const held = !terms ? 'Connect the wallets this plan uses.' : !limitHolds(terms) ? AUTHORIZATION_REFUSAL_TEXT.AUTHORIZATION_LIMIT_UNPROVEN! : null, ready = held ? { offered: true, ready: false, reason: held } : readiness;
+  const held = !terms ? named(workflow, who, figures, limit) ? 'Connect the wallets this plan uses.' : 'One of its steps cannot run in this plan.' : !limitHolds(terms) ? AUTHORIZATION_REFUSAL_TEXT.AUTHORIZATION_LIMIT_UNPROVEN! : null, ready = held ? { offered: true, ready: false, reason: held } : readiness;
   return <EditorRunAction compact workflow={workflow} readiness={ready} steps={steps} pageWide={pageWide} before={approvalId} onStarted={id => keep(workflowId, id)} review={terms && { terms: termsText(terms), wallets: who, shown: figures, limit }}/>;
 }

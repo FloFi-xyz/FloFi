@@ -13,6 +13,7 @@
  * A deployment's surface is assembled from per-surface CONTRIBUTIONS (each: an approval-link scheme and the profiles of the requester
  * kinds it serves); a requester kind without a profile, or a secret no registered scheme owns, is simply not found.
  */
+import { agreedWallets, AUTHORIZATION_CODES, termsOf } from '../workflow-runs/run-authorization.ts';
 import { provenWallet } from '../domain/wallet-context.ts';
 import { isReviewedGas } from '../workflow-runs/execution-groups.ts';
 import type { Database } from '@defi-workflow-engine/cloud-runtime';
@@ -214,8 +215,10 @@ export async function previewApproval(surface: ApprovalSurface, secret: unknown,
  * Claims the proposal for the wallet this browser proved (the namespace the workflow needs) and returns the re-composed authoring
  * command. `share` is the owner's choice to let the requester see the status of runs started from it.
  */
-export async function claimApproval(surface: ApprovalSurface, secret: unknown, wallets: readonly WalletRef[], share: boolean | null, now = new Date()): Promise<ClaimedProposal> {
+export async function claimApproval(surface: ApprovalSurface, secret: unknown, proven: readonly WalletRef[], share: boolean | null, now = new Date()): Promise<ClaimedProposal> {
   const { handoff: current, digest, kinds, profile } = await locate(surface, secret, now);
+  // BUILD-FLOFI-UFA-006: a plan that was agreed to for named wallets is claimed by those, and asked BEFORE the claim commits: another one of the account leaves it open for them.
+  const wallets = agreedWallets(termsOf(current), proven) ?? refuse(AUTHORIZATION_CODES.wallet);
   const namespace = approvalNamespace(current.plan, current.requesterKind), sequence = current.plan.kind === 'SEQUENTIAL';
   const wallet = provenWallet(wallets, namespace) ?? refuse(namespace === 'solana' ? 'SOLANA_WALLET_PROOF_REQUIRED' : 'EVM_WALLET_PROOF_REQUIRED');
   // BUILD-CHAT-E2E-001: a sequence needs this deployment's workflow runs and a proven wallet of EVERY namespace it uses, before it is claimed.

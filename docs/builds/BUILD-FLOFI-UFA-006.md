@@ -30,7 +30,10 @@ network fee is paid, the limit when there is one, and the least number of wallet
 | Less than the least agreed, or a least nobody had said | The new bound is shown on the approval page. Nothing is stored or handed out until it is accepted |
 | A fee that a token pays, beyond what was set aside, or where the coin was to pay it | The same |
 | The coin's own fee above its estimate | The wallet shows it. Inside a limit it is asked too |
-| Another asset, recipient, a larger amount, or not the exact one | Refused. No answer makes it valid |
+| Another asset, recipient, a larger amount, not the exact one, or something that cannot be read | Refused. No answer makes it valid |
+
+The bound that is asked for has room: a quarter of a percent of what arrives, and a quarter of a fee. A fee is one for its whole group. A run can agree to 24 new bounds, no more. The approval is claimed only
+by the wallets the terms name: another one of the account leaves it open.
 
 The figures come from the owner's own page. A page that changed them could only change what its own owner is asked again. Without figures (a reload, or 10 minutes later) they are unknown: they bind nothing, and
 the least of each step is asked for before it is signed.
@@ -38,13 +41,17 @@ the least of each step is asked for before it is signed.
 ## A limit
 
 "At most 100 dollars, fees included" that FloFi cannot work out is a question now, with one button: "Add the fees on top". Before, the whole amount was proposed with a note. This holds on the web and in the
-channels, for one step, several steps and a change of a step. The limit of a plan stays in the browser with that very plan: when its fees are not known any more, the plan does not run.
+channels, for one step, several steps and a change of a step. The limit of a plan stays in the browser with that very plan: when its fees are not known any more, the plan does not run. A limit the balances do not reach is answered about the balances. When a higher fee is
+accepted, the question says that the limit may be exceeded.
 
 ## Fees of a plan
 
 The limit left by UFA-005 is closed. When a run is created, every step must have a way to pay its own network from what the wallets hold then, in the order they run. Otherwise there is no run:
-`FUNDING_FEE_UNPAID` when it is missing, `FUNDING_FEE_UNREAD` when nobody can tell. What a token has to pay is held with the plan until its step ends, so a second plan cannot spend it first. The coin of a network
-is checked and not held.
+`FUNDING_FEE_UNPAID` when it is missing, `FUNDING_FEE_UNREAD` when nobody can tell. What a token has to pay is held with the plan until its step ends, with what its owner agrees to since, so a second plan cannot spend it first. The coin of a
+network is checked and not held.
+
+Two estimates of UFA-005 were too low for this and changed. What is set aside for Circle covers what its permit asks for: on Ethereum at 1 gwei and 4,000 dollars, a payment sets aside 9.21 USDC, not 2.08. Inside
+a limit, the coin counts as the most a wallet is asked to allow. The floor of half a dollar stays, so at the usual gas price of Base and Arbitrum nothing changes.
 
 ## Reused
 
@@ -59,10 +66,31 @@ UFA-005, the wallet locks and commitments.
 | The server refuses other terms, and writes its own copy | `editor/editor-run.pg.test.ts` |
 | Kept whole, for the longest plan, and for its wallets alone | `workflow-runs/run-authorization.test.ts` |
 | Withheld, accepted or refused at preparation. The run can still be ended | `workflow-runs/authorization-run.pg.test.ts` |
-| No wallet is asked before the answer | `components/workflow-run-panel.authorization.test.tsx` |
-| Fees checked and held, and two plans for one balance | `workflow-runs/funding-reservation.pg.test.ts` |
+| No wallet is asked before the answer | `components/workflow-run-panel.authorization.test.tsx`, `components/flofi-wallet-circle-flow.test.ts` |
+| Fees checked and held, and two plans for one balance | `workflow-runs/funding-reservation.pg.test.ts`, `domain/network-fees.test.ts` |
 | A limit is asked about | `domain/funding-plan.test.ts`, `channels/core/conversation-agent.test.ts` |
 | The page and the server agree on the terms of a real plan | `e2e/chat-agent.spec.ts`, desktop and mobile |
+
+## Review
+
+One round on `29a6d6de`: `flofi-workflow` (8 findings), `flofi-security` (8) and `flofi-wallet-execution` (8). None critical or high. Each was confirmed in the code first, and many were the same in two reports.
+
+| What was wrong | Now |
+| --- | --- |
+| Accepting a higher fee for a group of several steps kept more than was shown | One fee for the group, replaced and not added |
+| The channels still proposed a limit with the fees on top when a button or a balance completed the request | Asked wherever the request is completed |
+| What was set aside for Circle was less than its permit asks for | Worked out from the permit's own limits |
+| A plan was refused when gas rose 1% between the review and the claim | What was agreed is kept while it is at least half of what is needed now |
+| Another wallet of the account used the approval up | The wallets are compared before the claim |
+| "Not now", or a refused mismatch, went on to load the step in its own flow for a FloFi Wallet | Said, and nothing is loaded |
+| New bounds could be written without end | 24 for a run. One already agreed to in another tab writes nothing |
+| A step added on the Canvas to a plan could make it impossible to run | A withdrawal, a loan and a step after the exact one are counted. What arrives is counted once |
+| The limit was lost in a browser that keeps nothing, or when a server reordered the plan | Kept in the page, and compared by content |
+| Something that could not be read passed as agreed | Refused |
+| A renewed fee was not held, small moves asked again, and the wrong dollar token could be named | Fixed |
+
+`flofi-automations`, `flofi-channels`, `flofi-chat`, `flofi-frontend-ux`, `flofi-infrastructure-ci` and `flofi-data-privacy` were not run: three reviewers is the most for a scope. The two lines of channels and the limit
+question were read by `flofi-workflow`, and the isolation of the terms by `flofi-security`.
 
 ## Limits
 
@@ -72,6 +100,9 @@ UFA-005, the wallet locks and commitments.
 - The chat does not show the least that a bridge brings to a payment. It is agreed to all the same, and shown when it gets worse.
 - The coin that pays a network is not reserved. Every wallet keeps a reserve of it, and it is checked again at each preparation.
 - The fee of a step is an estimate until it is prepared.
+- On another browser the limit of a plan is not known. Its amounts are the reduced ones all the same, and what is not known is asked, except the coin's own fee.
+- A Batch Payment added on the Canvas to a plan that several balances pay for keeps that plan from running, and it says so.
+- That the coin covers a step is still told from twice an ordinary fee. The preparation checks the exact figure.
 - No live wallet, provider, model or settlement was exercised.
 - For the chat's catalogue: no new tool. Accepting a new bound is a press on the approval page, never a message.
 

@@ -135,4 +135,15 @@ describe('BUILD-FLOFI-UNIVERSAL-SINGLE-AUTH-MAINNET-001 Editor → shared workfl
       const claimed = await claimApproval(surface, secretOf(started.value.approvalUrl), [h.evm], true, h.d.now()), run = (await h.store.byHandoff(started.value.approvalId))!; expect(claimed.view.workflowRun!.terms).toEqual(terms); expect(agreedTerms(await h.store.authorizationFacts(run.runId))).toEqual(terms);
     } finally { await t.drop(); }
   });
+  it('BUILD-FLOFI-UFA-006: another wallet of the account leaves the approval open for the one that was agreed', async () => {
+    const { t, h, accounts, session, surface, start } = await editorHarness();
+    try {
+      const second: WalletRef = { namespace: 'eip155', address: '0x' + '8'.repeat(40) }, workflow = author(...TWO_STEPS), wallets = { evm: h.evm.address, solana: null };
+      await accounts.saveWallet(session.accountId, { ecosystem: 'evm', address: second.address, origin: 'external', provider: 'io.metamask', providerName: 'MetaMask', providerResource: null, label: 'Second' });
+      const started = await start(workflow, session.accountId, { terms: termsText(authorizationTerms(workflow, wallets)!), wallets, shown: null, limit: null }); if (!started.ok) throw new Error(started.code); const secret = secretOf(started.value.approvalUrl);
+      expect(await refusal(claimApproval(surface, secret, [second], true, h.d.now()))).toBe('AUTHORIZATION_WALLET_CHANGED'); expect((await h.handoffs.forRequester(started.value.approvalId, editorScope(session.accountId), h.d.now()))?.status).toBe('PENDING'); expect(await h.store.byHandoff(started.value.approvalId)).toBeNull();
+      // With both proven, it is the one that was agreed.
+      const claimed = await claimApproval(surface, secret, [second, h.evm], true, h.d.now()); expect(claimed.view.workflowRun!.run.state).toBe('RUNNING'); expect((await h.store.byHandoff(started.value.approvalId))!.owner).toEqual({ namespace: 'eip155', address: h.evm.address });
+    } finally { await t.drop(); }
+  });
 });

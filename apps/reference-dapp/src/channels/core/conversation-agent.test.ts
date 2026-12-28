@@ -71,6 +71,11 @@ describe('a channel conversation with the agent', () => {
     const asked = await c.say('swap at most 100 usdc into eth on base, fees included'); expect(asked).toMatchObject({ action: 'REPLY', command: null }); expect(asked.replies.at(-1)).toMatchObject({ text: 'FloFi could not work out the fees, so this limit cannot be guaranteed. Add the fees on top of the amount?', choices: [expect.objectContaining({ label: 'Add the fees on top' })] }); expect(c.state.pending).toBeNull();
     const taken = await c.say('Add the fees on top'); expect(taken.action).toBe('PROPOSE'); expect(taken.command).toMatchObject({ input: { amount: '100' } }); expect(c.requests).toHaveLength(1);
   });
+  it('BUILD-FLOFI-UFA-006: nor when the request was completed by an answer to FloFi and not by the model', async () => {
+    const open: CopilotAgentResult = { ok: true, text: '', lifecycle: null, intent: intent.action(act.swap({ network: 'BASE', inputAsset: 'USDC', outputAsset: 'ETH' })), typed: { steps: [{ feesIncluded: true }] } }, c = chat([open, said('How much, at most?')]);
+    expect((await c.say('swap usdc into eth on base, with the fees inside what I give')).outcome).toBe('COPILOT_CLARIFICATION'); const asked = await c.say('100'); expect(c.requests).toHaveLength(2);
+    expect(asked).toMatchObject({ action: 'REPLY', command: null }); expect(asked.replies.at(-1)).toMatchObject({ choices: [expect.objectContaining({ label: 'Add the fees on top' })] }); expect((await c.say('Add the fees on top')).action).toBe('PROPOSE');
+  });
   it('hands the engine\'s question back to the model once and keeps FloFi\'s answer buttons', async () => {
     const missing = intent.action(act.swap({ network: 'BASE', inputAsset: 'USDC', outputAsset: 'ETH' }));
     const c = chat([called(missing), said('Sure! How much USDC should I swap?')]);

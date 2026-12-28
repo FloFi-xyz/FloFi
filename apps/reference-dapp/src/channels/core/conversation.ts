@@ -890,6 +890,9 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
         reply = { ...filled.reply, notes: [...sourced, read.label, ...filled.reply.notes] };
       } else reply = { ...reply, text: (next.language === 'PT' ? 'Não consegui confirmar o saldo disponível. ' : 'I could not confirm the available balance. ') + amount.question };
     }
+    // BUILD-FLOFI-UFA-006 (P04): no fee is read for a proposal here, so what fits in a limit with the fees inside is not known. Whoever completed the request (the model, a button, a balance), it is asked, and
+    // never proposed with the fees on top.
+    if (reply.feesIncluded) ({ reply, next } = limitAsked({ reply, next }, env));
     // The swap is complete but for its network: Telegram restates it in one line above the network buttons.
     const swap = telegram && reply.kind === 'CLARIFICATION' && !looks?.holds ? awaitingSwapNetwork(next) : null;
     if (swap) reply = { ...reply, options: withoutSolana(reply.options, `${swap.input} ${swap.output}`), notes: looks ? reply.notes : [],
@@ -1068,8 +1071,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
       if (given.intent !== null) await input.catalogs?.([...conversation.segment, raw].join('\n'), given.intent);
       const checked = await corrected(await settled(() => finishAgentTurn(turn, given, env, at.first ? undefined : at.convo), MARKET_READS_PER_TURN));
       if ('again' in checked) return checked;
-      // BUILD-FLOFI-UFA-006 (P04): no balance or fee is read for a proposal here, so what fits in a limit with the fees inside is not known: it is asked, and never proposed with the fees on top.
-      const { reply, next, lifecycle } = checked.out.reply.feesIncluded ? limitAsked(checked.out, env) : checked.out;
+      const { reply, next, lifecycle } = checked.out;
       // No chat is offered the steps of the web's journey. One that comes anyway shows the approval as it is, or says where it is done.
       if (lifecycle === 'STATUS') return { convo: next, decision: decision('STATUS', 'STATUS', greet([], at.first), withCopilot(at.base, next, env)) };
       return conclude(lifecycle && !reply.text.trim() ? { ...reply, text: agentCopy(next.language).journey } : reply, next, kind, at);

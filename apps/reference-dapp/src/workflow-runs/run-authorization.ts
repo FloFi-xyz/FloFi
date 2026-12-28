@@ -13,9 +13,8 @@
  * This grants nothing: it can only withhold.
  */
 import { createHash } from 'node:crypto';
-import { changesOf, termKey, termNetwork, termsText, withChanges, type AuthorizationTerms, type PreparedTerms, type TermAmount, type TermChange, type TermFee, type TermStep } from '../domain/authorization-terms.ts';
+import { agreedFee, changesOf, feeAsset, termKey, termNetwork, termsText, withChanges, type AuthorizationTerms, type PreparedTerms, type TermAmount, type TermChange, type TermFee, type TermStep } from '../domain/authorization-terms.ts';
 import { networkIdentity } from '../domain/network-registry.ts';
-import { canonicalStablecoin } from '../domain/price-assets.ts';
 import { composeWorkflowBound } from '../engine/strategy-engine';
 import { requirementOf } from '../delegation/steps.ts';
 import type { HandoffRecord } from '../platform/handoff-store.ts';
@@ -42,24 +41,38 @@ export function keptTerms({ format, wallets, steps, budget, fees, cost, routes, 
     steps: steps.map(step => [step.action, step.network, step.to, step.spends.map(amount), step.exact, step.brings && [place(step.brings.asset), step.brings.symbol, step.brings.decimals, step.brings.expected, step.brings.least], step.recipient, step.uses]), budget: budget.map(amount),
     fees: fees.map(fee => [fee.way, fee.asset === null ? null : place(fee.asset), fee.symbol, fee.most, fee.usd]) };
 }
-/** The terms that were kept, or null for anything else. */
+/** The terms that were kept. Null: there were none. Something else in their place is refused: a run is never taken for one that has no terms because nobody could read them. */
 function readTerms(value: unknown): AuthorizationTerms | null {
-  const kept = value as KeptTerms | null | undefined;
-  if (kept?.format !== 'flofi.authorization-terms.v1' || !Array.isArray(kept.steps) || !Array.isArray(kept.assets)) return null;
+  if (value === null || value === undefined) return null;
+  const kept = value as KeptTerms;
+  if (kept.format !== 'flofi.authorization-terms.v1' || !Array.isArray(kept.steps) || !Array.isArray(kept.assets)) throw new Error(AUTHORIZATION_CODES.mismatch);
   const amount = ([asset, symbol, decimals, units]: readonly [number, string, number, string, ...string[]]): TermAmount => ({ asset: kept.assets[asset]!, symbol, decimals, units });
   return { format: kept.format, wallets: kept.wallets, walletAsks: kept.asks, cost: kept.cost, routes: kept.routes && amount(kept.routes), limit: kept.limit && { ...amount(kept.limit), most: kept.limit[4] }, budget: kept.budget.map(amount),
     steps: kept.steps.map(([action, network, to, spends, exact, brings, recipient, uses]) => ({ action, network, to, spends: spends.map(amount), exact, brings: brings && { asset: kept.assets[brings[0]]!, symbol: brings[1], decimals: brings[2], expected: brings[3], least: brings[4] }, recipient, uses })),
     fees: kept.fees.map(([way, asset, symbol, most, usd]) => ({ way, asset: asset === null ? null : kept.assets[asset]!, symbol, most, usd })) };
 }
 /** Whether these terms, with what a run writes beside them, fit where they are kept. */
-export const termsFit = (terms: AuthorizationTerms): boolean => Buffer.byteLength(JSON.stringify(keptTerms(terms)), 'utf8') <= MOST_BYTES - 1_024;
+export const termsFit = (terms: AuthorizationTerms): boolean => storedBytes(keptTerms(terms)) <= MOST_BYTES - 1_024;
+/** How long PostgreSQL writes this as text (`jsonb::text`), which is what its limit counts: a space after every comma and colon. */
+function storedBytes(value: unknown): number {
+  if (Array.isArray(value)) return 2 + value.reduce<number>((sum, item) => sum + storedBytes(item), 0) + 2 * Math.max(0, value.length - 1);
+  if (!value || typeof value !== 'object') return Buffer.byteLength(JSON.stringify(value), 'utf8');
+  const entries = Object.entries(value).filter(([, item]) => item !== undefined);
+  return 2 + entries.reduce((sum, [key, item]) => sum + Buffer.byteLength(JSON.stringify(key), 'utf8') + 2 + storedBytes(item), 0) + 2 * Math.max(0, entries.length - 1);
+}
 export const termsDigest = (terms: AuthorizationTerms): string => `0x${createHash('sha256').update(`flofi.authorization-terms.v1\n${termsText(terms)}`).digest('hex')}`;
 
 /** The terms the server wrote with this approval, or null when it was made without. */
-export const termsOf = (h: Pick<HandoffRecord, 'requesterContext'>): AuthorizationTerms | null => readTerms(h.requesterContext.authorization);
+export const termsOf = (h: Pick<HandoffRecord, 'requesterContext'>): AuthorizationTerms | null => readTerms(h.requesterContext?.authorization);
 /** Whether the wallets a run is bound to are the ones that were agreed: every one of the terms, and no other. */
 export function sameWallets(terms: AuthorizationTerms, wallets: WalletSet): boolean {
   return (['eip155', 'solana'] as const).every(namespace => (terms.wallets[namespace] ?? null) === (namespace === 'eip155' ? wallets.eip155?.toLowerCase() : wallets.solana) || terms.wallets[namespace] === undefined && wallets[namespace] === undefined);
+}
+/** Of the wallets a page proved, the ones the terms name and the others of a namespace they say nothing of. Null: one they name is not there, so no run of theirs starts, and the approval stays open for it. */
+export function agreedWallets<T extends { readonly namespace: string; readonly address: string }>(terms: AuthorizationTerms | null, wallets: readonly T[]): readonly T[] | null {
+  if (!terms) return wallets;
+  const named = (wallet: T) => { const own = terms.wallets[wallet.namespace as 'eip155' | 'solana']; return own === undefined || own === (wallet.namespace === 'eip155' ? wallet.address.toLowerCase() : wallet.address); }, kept = wallets.filter(named);
+  return Object.keys(terms.wallets).every(namespace => !wallets.some(wallet => wallet.namespace === namespace) || kept.some(wallet => wallet.namespace === namespace)) ? kept : null;
 }
 /** What a run writes when it is created. `terms` null: only what its fees hold. */
 export const boundDetail = (terms: AuthorizationTerms | null, fees: readonly FeeHold[]): Readonly<Record<string, unknown>> => ({ digest: terms && termsDigest(terms), terms: terms && keptTerms(terms), fees });
@@ -84,7 +97,7 @@ function feeOf(network: string, fee: PreparedFee | undefined): PreparedTerms['fe
   return { asset: typeof fee.token === 'string' ? termKey(network, fee.token) : mint ? termKey(network, mint) : `${network}:unknown`, most: fee.maxCost, token: true };
 }
 /**
- * What this group would do, in the words of the terms. Null: its artifact says nothing here to compare. A Solana group says it transaction by transaction: what each spends and the least a swap brings. Whom it
+ * What this group would do, in the words of the terms. Null: a part of it cannot be said in them, and what cannot be compared was not agreed. A Solana group says it transaction by transaction: what each spends and the least a swap brings. Whom it
  * pays is fixed by the run's strategy, and is verified on the exact bytes (`user-funded/groups.ts`).
  */
 export function preparedTerms(run: Pick<RunRecord, 'strategy' | 'workflowHash'>, g: Pick<GroupRecord, 'prepared' | 'chain'>): PreparedTerms | null {
@@ -92,41 +105,52 @@ export function preparedTerms(run: Pick<RunRecord, 'strategy' | 'workflowHash'>,
   if (!prepared || !network) return null;
   if (!prepared.group) {
     const transactions = (prepared as { readonly transactions?: readonly { readonly stepIndex?: unknown; readonly kind?: unknown; readonly spend?: AssetAmountFact; readonly minimumOut?: AssetAmountFact | null }[] }).transactions;
-    // One transaction can carry a whole Batch Payment, whose total is of no single step: its own Review compares it.
-    if (!Array.isArray(transactions) || transactions.some(item => !Number.isInteger(item?.stepIndex) || item.kind === 'BATCH_PAYMENT')) return null;
-    const fact = (value: AssetAmountFact | null | undefined) => { const asset = value ? keyOf(value.asset) : null; return value && asset ? { asset, units: value.amount } : null; };
+    // One transaction can carry a whole Batch Payment, whose total is of no single step: a plan with terms has none.
+    if (!Array.isArray(transactions) || !transactions.length || transactions.some(item => !Number.isInteger(item?.stepIndex) || item.kind === 'BATCH_PAYMENT' || [item.spend, item.minimumOut].some(value => value && !keyOf(value.asset)))) return null;
+    const fact = (value: AssetAmountFact | null | undefined) => value ? { asset: keyOf(value.asset)!, units: value.amount } : null;
     return { steps: transactions.map(item => ({ index: item.stepIndex as number, minimum: fact(item.minimumOut), recipient: null, spend: fact(item.spend) })), fee: feeOf(network, prepared.fee) };
   }
   const composed = composeWorkflowBound(run.strategy, run.workflowHash), requirement = composed.ok ? requirementOf(composed) : null;
   if (!requirement?.ok) return null;
-  const amount = (value: { readonly asset: string; readonly units: string } | null) => { const asset = value && keyOf(value.asset); return value && asset ? { asset, units: value.units } : null; };
-  return { steps: [...plannedSteps(requirement.value, prepared.group)].map(([index, step]) => ({ index, minimum: amount(step.minimum), recipient: step.recipient, spend: amount(step.spend) })), fee: feeOf(network, prepared.fee) };
+  const amount = (value: { readonly asset: string; readonly units: string } | null) => value ? { asset: keyOf(value.asset)!, units: value.units } : null, planned = [...plannedSteps(requirement.value, prepared.group)];
+  if (!planned.length || planned.some(([, step]) => [step.spend, step.minimum].some(value => value && !keyOf(value.asset)))) return null;
+  return { steps: planned.map(([index, step]) => ({ index, minimum: amount(step.minimum), recipient: step.recipient, spend: amount(step.spend) })), fee: feeOf(network, prepared.fee) };
 }
 /**
- * Where this group, as it was just prepared, is worse than what was agreed. Each change carries the bound that is asked for, a little beyond the figure itself, so that a quote that moves by a hair while the
- * owner reads does not ask them twice. It is the bound that is shown, agreed to and kept, never the figure behind it.
+ * Where this group, as it was just prepared, is worse than what was agreed. Each change carries the bound that is asked for, beyond the figure itself (a quarter of a percent of what arrives, a quarter of a
+ * fee), so that a quote or a gas price that moves while the owner reads does not ask them twice. It is the bound that is shown, agreed to and kept, never the figure behind it.
  */
 export function renewalOf(run: Pick<RunRecord, 'strategy' | 'workflowHash'>, g: Pick<GroupRecord, 'prepared' | 'chain'>, terms: AuthorizationTerms): readonly TermChange[] | 'MISMATCH' {
-  const prepared = preparedTerms(run, g), changes = prepared ? changesOf(terms, prepared) : [];
-  return changes === 'MISMATCH' ? changes : changes.map(change => ({ ...change, now: rounded(BigInt(change.now), change.kind === 'FEE' ? 2 : 4, change.kind === 'FEE').toString() }));
+  const prepared = preparedTerms(run, g), changes = prepared ? changesOf(terms, prepared) : 'MISMATCH';
+  return changes === 'MISMATCH' ? changes : changes.map(change => { const now = BigInt(change.now); return { ...change, now: (change.kind === 'FEE' ? rounded(now * 5n / 4n + 1n, 2, true) : rounded(now - now / 400n, 4, false)).toString() }; });
 }
 /** To this many figures: down for what is received, up for what is paid. */
 function rounded(units: bigint, figures: number, up: boolean): bigint {
   const step = 10n ** BigInt(Math.max(0, units.toString().length - figures)), down = units / step * step;
   return up && down < units ? down + step : down;
 }
-/** The bounds an owner's page sent as agreed, when they are ones these terms can take: the same asset of a step, and looser than what is there. Null: something else. */
-export function agreedChanges(value: unknown, terms: AuthorizationTerms): readonly TermChange[] | null {
-  if (!Array.isArray(value) || !value.length || value.length > 2 * terms.steps.length) return null;
-  const changes = value.map((item: Partial<TermChange> | null): TermChange | null => {
-    const step = Number.isInteger(item?.step) ? terms.steps[item!.step!] : undefined, now = typeof item?.now === 'string' && /^[1-9]\d{0,77}$/.test(item.now) ? BigInt(item.now) : null;
+/** How many times the owner of a run can agree to new bounds. Each is a record nobody can delete, and a run that asks more often than this is not the plan that was agreed. */
+export const MOST_RENEWALS = 24;
+/**
+ * The bounds an owner's page sent as agreed for one group, when they are ones these terms can take: of a step of that group, and of the asset it has. One that is not looser than what is there was agreed already
+ * (another tab), so it is left out. Null: something else.
+ */
+export function agreedChanges(value: unknown, terms: AuthorizationTerms, { stepFrom, stepTo }: Pick<GroupRecord, 'stepFrom' | 'stepTo'>): readonly TermChange[] | null {
+  if (!Array.isArray(value) || !value.length || value.length > stepTo - stepFrom + 2) return null;
+  const changes: TermChange[] = [];
+  for (const item of value as readonly (Partial<TermChange> | null)[]) {
+    const step = Number.isInteger(item?.step) && item!.step! >= stepFrom && item!.step! <= stepTo ? terms.steps[item!.step!] : undefined, now = typeof item?.now === 'string' && /^[1-9]\d{0,77}$/.test(item.now) ? BigInt(item.now) : null, asset = String(item?.asset);
     if (!step || now === null) return null;
-    if (item!.kind === 'MINIMUM') return step.brings && item!.asset === step.brings.asset && (step.brings.least === null || now < BigInt(step.brings.least))
-      ? { step: item!.step!, kind: 'MINIMUM', agreed: step.brings.least, now: now.toString(), asset: step.brings.asset, symbol: step.brings.symbol, decimals: step.brings.decimals } : null;
-    const network = termNetwork(String(item!.asset)), native = item!.asset === termKey(network, null), token = networkIdentity(network) && !native ? canonicalStablecoin(networkIdentity(network)!.chain, String(item!.asset).slice(network.length + 1), 6) : null;
-    const fee = terms.fees[item!.step!];
-    if (item!.kind !== 'FEE' || network !== step.network || !fee || !native && !token || fee.asset === item!.asset && fee.most !== null && now <= BigInt(fee.most)) return null;
-    return { step: item!.step!, kind: 'FEE', agreed: fee.most, now: now.toString(), asset: String(item!.asset), symbol: token ?? (network === 'solana' ? 'SOL' : 'ETH'), decimals: token ? 6 : network === 'solana' ? 9 : 18 };
-  });
-  return changes.every(change => change !== null) ? changes as readonly TermChange[] : null;
+    if (item!.kind === 'MINIMUM') {
+      if (!step.brings || asset !== step.brings.asset) return null;
+      const { least, symbol, decimals } = step.brings;
+      if (least === null || now < BigInt(least)) changes.push({ step: item!.step!, through: item!.step!, kind: 'MINIMUM', agreed: least, now: now.toString(), asset, symbol, decimals });
+      continue;
+    }
+    // A fee is one for the whole group, and the group is on one network.
+    const named = termNetwork(asset) === step.network ? feeAsset(asset) : null, agreed = named && agreedFee(terms, stepFrom, stepTo, asset);
+    if (item!.kind !== 'FEE' || item!.step !== stepFrom || !named) return null;
+    if (agreed === null || now > agreed) changes.push({ step: stepFrom, through: stepTo, kind: 'FEE', agreed: agreed?.toString() ?? null, now: now.toString(), asset, ...named });
+  }
+  return changes;
 }

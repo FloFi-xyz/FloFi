@@ -37,7 +37,7 @@ import { mentionsOwnFunds, portfolioSubjectOf } from '../domain/portfolio-intent
 import { applyMarketPatch, marketPatchOf } from '../domain/market-agent-context';
 import { backtestMemoryOf } from '../domain/backtest-scenario';
 import { openAutomationCard, openAutomationCards, type ChatMessage } from '../domain/chat-message';
-import { askedBeside, answerAgentAsk, automationReplaced, DRAFT_DISMISSED, askedLine, bounded, contactsNamed, failureText, limitAsked, keptFromModels, keptInstead, localReadFallback, noteSurfaceReply, optionChosen, requestsPrivacy, resolveSourceAsked, resolveWalletShare, sourceAsked, restNotDone, proposeFunding, proposeWithin, refuseLimit, refuseUnpaid, withStepFee, proposeHoldingSequence, refuseFunding, unfunded, automationCreated, automationDismissed, automationZoned, awaitingAmount as engineAwaitingAmount, awaitingNetwork as engineAwaitingNetwork, closeSegment, contextChange, emptyConversation, finishAgentTurn, finishTurn, observeWorkflow, phraseAgentOutcome, proposalApplied, recordProposal, startTurn, asksPortfolio, asksYields, asksGuardians, guardianCardsShown, guardianChosenTurn, guardiansSaved, needsWallets, portfolioKeyOf, portfolioOnlyTurn, withBalanceAmount, withContactsNamed, withRecall,
+import { refuseShort, askedBeside, answerAgentAsk, automationReplaced, DRAFT_DISMISSED, askedLine, bounded, contactsNamed, failureText, limitAsked, keptFromModels, keptInstead, localReadFallback, noteSurfaceReply, optionChosen, requestsPrivacy, resolveSourceAsked, resolveWalletShare, sourceAsked, restNotDone, proposeFunding, proposeWithin, refuseLimit, refuseUnpaid, withStepFee, proposeHoldingSequence, refuseFunding, unfunded, automationCreated, automationDismissed, automationZoned, awaitingAmount as engineAwaitingAmount, awaitingNetwork as engineAwaitingNetwork, closeSegment, contextChange, emptyConversation, finishAgentTurn, finishTurn, observeWorkflow, phraseAgentOutcome, proposalApplied, recordProposal, startTurn, asksPortfolio, asksYields, asksGuardians, guardianCardsShown, guardianChosenTurn, guardiansSaved, needsWallets, portfolioKeyOf, portfolioOnlyTurn, withBalanceAmount, withContactsNamed, withRecall,
   type NamedContact, type PendingTurn, type PortfolioReadResult, type TurnStart, type AgentTurnResult, type CopilotConversation, type CopilotEnvironment, type CopilotReply, type CopilotResultV2, type CopilotVerified, type ReplyLearning } from '../domain/copilot-conversation';
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult, type NotRunKind, type SurfaceAsk } from '../domain/copilot-agent';
 import type { AccountAskContext } from '../state/copilot-account';
@@ -664,7 +664,9 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       case 'PLAN': return proposeFunding(result, env, outcome.plan) ?? plain;
       case 'NO_ROUTE': return refuseFunding(result, env, outcome.from);
       case 'NO_GAS': return refuseUnpaid(result, env, outcome);
-      default: return limited && !outcome ? plain : asked ?? unfunded(result, outcome?.kind === 'SHORT' ? outcome.from : null);
+      // A limit the balances do not reach is about the balances, whatever the fees are.
+      case 'SHORT': return limited ? refuseShort(result, env, outcome.from) : asked ?? unfunded(result, outcome.from);
+      default: return limited && !outcome ? plain : asked ?? unfunded(result, null);
     }
   }, [environmentNow, fundingOffered, networkFees, portfolioWallets, readPortfolio, reading]);
   /** How each of two steps in the place of one pays its network, from the balances kept for half a minute. Null: not known. */

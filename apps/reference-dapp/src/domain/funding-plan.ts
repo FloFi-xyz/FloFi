@@ -27,7 +27,7 @@ import { candidates, isDollar, needed, placesOf, type FinancialGoal, type Financ
 import { initialWorkflow, type Workflow } from './initial-workflow';
 import { lookupAsset } from './intelligence/asset-resolution';
 import { parseTokenAmount } from './jupiter-authoring';
-import { accountRent, feesInOrder, feeWay, keptOf, networkFee, networkLines, surely, totalOf, usdOf, wayRank, type FeeLine, type FeePrices, type FeeStep, type FeeWallet, type FeeWay, type NetworkFeeFacts } from './network-fees';
+import { accountRent, feesInOrder, feeWay, keptOf, mostUsd, networkFee, networkLines, surely, totalOf, usdOf, wayRank, type FeeLine, type FeePrices, type FeeStep, type FeeWallet, type FeeWay, type NetworkFeeFacts } from './network-fees';
 import { networkIdentity, networkOfCopilot, type NetworkIdentity } from './network-registry';
 import type { PortfolioSnapshot } from './portfolio-snapshot';
 import { canonicalStablecoin } from './price-assets';
@@ -48,12 +48,12 @@ export type FundingPlan = { readonly goal: FinancialGoal; /** In the order they 
   /** What the first balance gives without moving. */ readonly direct: FundingAmount | null; readonly legs: readonly FundingLeg[];
   /** What the routes keep, in the token that is needed: null where the token changes, and the rate says it. */ readonly cost: FundingAmount | null;
   /** How each step pays its network, in the order they run. */ readonly ways: readonly FeeWay[]; /** Every cost beside the amount, each once: what the routes keep, when it can be said, and the network fees. */ readonly fees: readonly FeeLine[]; readonly expiresAt: number };
-/** BUILD-FLOFI-UFA-006: the figures of a plan as its review shows them, step by step. Where the coin pays a fee, twice the estimate is the most it was counted at (`spendWithin`); where a token does, what is set aside of it. */
+/** BUILD-FLOFI-UFA-006: the figures of a plan as its review shows them, step by step. Where the coin pays a fee, the most a wallet is asked to allow for it, which is what `spendWithin` counts; where a token does, what is set aside of it. */
 export const shownOf = ({ legs, ways, cost, fees, gathered }: FundingPlan): ShownPlan => ({ brings: [...legs.map(leg => ({ expected: leg.expected.units.toString(), least: leg.minimum.toString() })), ...gathered ? [null] : []], fees: ways.map(feeTerm),
   more: ways.map(way => way.kind === 'TOKEN' ? way.more : 0), routes: cost?.units.toString() ?? null, cost: totalOf(fees)?.toString() ?? null });
 function feeTerm(way: FeeWay): TermFee {
   const network = networkIdentity(way.network)!.key, usd = way.kind === 'TOKEN' && way.keep === null ? null : way.usd?.toString() ?? null;
-  if (way.kind === 'NATIVE') return { way: 'NATIVE', asset: termKey(network, null), symbol: way.coin, most: way.native === null ? null : (way.native * 2n).toString(), usd };
+  if (way.kind === 'NATIVE') return { way: 'NATIVE', asset: termKey(network, null), symbol: way.coin, most: way.most?.toString() ?? null, usd };
   return way.kind === 'TOKEN' && way.address ? { way: 'TOKEN', asset: termKey(network, way.address), symbol: way.symbol, most: way.keep?.toString() ?? null, usd } : { way: way.kind, asset: null, symbol: null, most: null, usd };
 }
 /** What a caller knows of network fees: null facts were not read. Prices of the coins that pay networks, for a wallet that holds none of them. */
@@ -208,7 +208,7 @@ const groupable = (from: Purse, to: Destination) => certified(from, to.network) 
 /** A leg of this balance, before its amount is known. The coin itself pays out of the part left for fees. A trade that pays its fee out of what it brings promises no other step how much that is (`exact`). */
 function purseWay(from: Purse, to: Destination, book: Book, exact = false): FeeWay {
   const wallet = book.wallet(from.network), way = feeWay(legStep(from, 0n, to, book), from.asset.address === null ? { ...wallet, native: wallet.native === null ? null : from.source.held.networkFees } : wallet, book.fees.facts, book.fees.prices);
-  return exact && way.kind === 'TOKEN' && way.keep === null ? { native: way.native, usd: way.usd, coin: way.coin, network: way.network, kind: 'NONE', reason: 'NOT_COMPATIBLE' } : way;
+  return exact && way.kind === 'TOKEN' && way.keep === null ? { native: way.native, usd: way.usd, most: way.most, coin: way.coin, network: way.network, kind: 'NONE', reason: 'NOT_COMPATIBLE' } : way;
 }
 /** What must be left of the coin that is sent, for the step that sends it. */
 function headroom(spend: FundingSpend, book: Book): bigint { const step = finalStep(spend); return surely(step, networkFee(step, book.fees.facts, book.fees.prices)) ?? nativeReserveOf(spend.network.key) ?? 0n; }
@@ -230,8 +230,8 @@ export function stepFeeIn(command: Command, context: ReviewContext, snapshot: Po
 /** A request whose amount is the most to spend, fees included: the step for what is left of it, and what completes it when one balance does not. */
 export type InclusiveSpend = { readonly command: Command; /** Null: one balance covers it. */ readonly plan: FundingPlan | null; readonly way: FeeWay | null; /** What the person gave, and the most this can take from them. */ readonly limit: FundingAmount; readonly most: bigint; /** The amount of the step. */ readonly net: bigint };
 /**
- * The largest step that, with FloFi's fee where it is paid on top, what the routes may keep at the least they guarantee, and the network fees with room (what is set aside of a token that pays them, twice the
- * estimate where the coin does), stays inside the amount the person gave. An estimate: the Review has what it costs.
+ * The largest step that, with FloFi's fee where it is paid on top, what the routes may keep at the least they guarantee, and the network fees with room (what is set aside of a token that pays them, the most a
+ * wallet is asked to allow where the coin does), stays inside the amount the person gave. An estimate: the Review has what it costs.
  * Null: a cost is unknown, so nobody can say it fits. NO_FIT: every cost is known and nothing that fits is left.
  */
 export async function spendWithin(command: Command, context: ReviewContext, snapshot: PortfolioSnapshot, signers: Signers, read: FundingReader, fees: FeeContext): Promise<InclusiveSpend | FundingOutcome | null> {
@@ -241,9 +241,9 @@ export async function spendWithin(command: Command, context: ReviewContext, snap
   const dollars = (usd: bigint | null): bigint | null => usd === null || !one ? null : (usd * 10n ** BigInt(asked.asset.decimals) + one - 1n) / one;
   // A payment of a token on Solana opens the recipient's account when there is none, and nobody has looked.
   const opens = asked.goal === 'SEND' && asked.asset.address !== null && asked.network.chain.startsWith('solana:') ? dollars(accountRent(known.prices)) : 0n;
-  // What is set aside where a token pays the fee; twice the estimate where the coin does. A fee out of the trade is not known.
+  // What is set aside where a token pays the fee; the most a wallet is asked to allow where the coin does. A fee out of the trade is not known.
   const inToken = (list: readonly FeeWay[]): bigint | null => list.reduce<bigint | null>((sum, way) => { const cost = way.kind === 'TOKEN' ? dollars(way.keep)
-    : asked.asset.address === null && way.kind === 'NATIVE' && way.network === asked.network.name ? way.native === null ? null : way.native * 2n : dollars(way.usd === null ? null : way.usd * 2n);
+    : asked.asset.address === null && way.kind === 'NATIVE' && way.network === asked.network.name ? way.most : dollars(mostUsd(way));
     return sum === null || cost === null ? null : sum + cost; }, opens);
   const first = stepFeeIn(command, context, snapshot, signers, fees), start = first && inToken([first]);
   if (start === null) return null;

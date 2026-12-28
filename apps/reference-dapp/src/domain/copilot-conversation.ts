@@ -2044,6 +2044,8 @@ export function refuseUnpaid(result: AgentTurnResult, env: CopilotEnvironment, {
 }
 /** The amount was a limit and the fees leave nothing that fits in it. The whole amount is not proposed in its place: it would take more than they allowed. */
 export const refuseLimit = (result: AgentTurnResult, env: CopilotEnvironment): AgentTurnResult => refuseFunding(result, env, [], { text: SOURCE_COPY[result.next.language].noFit, said: UNPAID_TOLD, notes: [] });
+/** The balances do not have what the limit allows to spend: said with what there is, and the proposal that could not run is not made. */
+export const refuseShort = (result: AgentTurnResult, env: CopilotEnvironment, from: readonly FundingAmount[]): AgentTurnResult => refuseFunding(result, env, from, { text: SOURCE_COPY[result.next.language].empty, said: UNPAID_TOLD, notes: [] });
 /** The proposal as it was asked, with what is known of the balance it leaves from when no plan completes it: how much there is, or that it was not read. */
 export function unfunded(result: AgentTurnResult, from: readonly FundingAmount[] | null): AgentTurnResult {
   const { language } = result.next, copy = SOURCE_COPY[language], note = from === null ? copy.unread : from.length ? `${copy.available}: ${from.map(item => `${shownAmount(item.units.toString(), item.decimals, language)} ${item.symbol} · ${item.network}`).join(' + ')}` : copy.empty;

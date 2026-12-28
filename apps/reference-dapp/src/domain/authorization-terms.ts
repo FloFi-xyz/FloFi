@@ -17,6 +17,7 @@ import { lookupAsset } from './intelligence/asset-resolution';
 import type { FeeWay } from './network-fees';
 import { networkIdentity, type NetworkIdentity } from './network-registry';
 import { exactAmount } from './node-declaration';
+import { canonicalStablecoin } from './price-assets';
 import { sequenceOrder, stepAssets, type SequenceAsset } from './workflow-sequence';
 
 /** An asset by its key in a portfolio snapshot (`base:0x…`, `solana:native`): a contract, never a name. The symbol is only for a person to read. */
@@ -131,13 +132,13 @@ export function termsText(terms: AuthorizationTerms): string {
     ? `{${Object.entries(value).filter(([key, item]) => !named.has(key) && item !== undefined).toSorted(([a], [b]) => a < b ? -1 : 1).map(([key, item]) => `${JSON.stringify(key)}:${write(item)}`).join(',')}}` : JSON.stringify(value);
   return write(terms);
 }
-/** Whether the amount the person gave as the most, fees included, holds what this can take. Unknown fees prove nothing. */
+/** Whether the amount the person gave as the most, fees included, holds what this was worked out to take when it was proposed. Unknown fees prove nothing. */
 export const limitHolds = (terms: AuthorizationTerms): boolean => terms.limit === null || terms.fees.every(fee => fee.most !== null) && BigInt(terms.limit.most) <= BigInt(terms.limit.units);
 
 /** What a group of steps would do, as it was prepared for the wallet. `fee`: the most its network can take, in base units of `asset`. */
 export type PreparedTerms = { readonly steps: readonly { readonly index: number; readonly minimum: { readonly asset: string; readonly units: string } | null; readonly recipient: string | null; readonly spend: { readonly asset: string; readonly units: string } | null }[];
   readonly fee: { readonly asset: string; readonly most: string; readonly token: boolean } | null };
-export type TermChange = { readonly step: number; readonly kind: 'MINIMUM' | 'FEE'; /** Null: it was never shown. */ readonly agreed: string | null; readonly now: string; readonly asset: string; readonly decimals: number; readonly symbol: string };
+export type TermChange = { readonly step: number; readonly kind: 'MINIMUM' | 'FEE'; /** The last step it is about: a fee is of the whole group. */ readonly through: number; /** Null: it was never shown. */ readonly agreed: string | null; readonly now: string; readonly asset: string; readonly decimals: number; readonly symbol: string };
 /**
  * Where a prepared group is worse than what was agreed. An empty list: nothing is. MISMATCH: it is not what was agreed at all (another asset, amount or recipient), and no approval makes it so.
  * A fee is one only when a token pays it, because that takes more of a balance than was said, or when the person gave a limit that holds the fees. The estimate of the network's own coin binds nothing else:
@@ -151,22 +152,37 @@ export function changesOf(terms: AuthorizationTerms, prepared: PreparedTerms): r
     const taken = spend && step.spends.find(item => item.asset === spend.asset);
     // A step that spends a delivery can take less than its amount, never more. An exact one takes exactly it.
     if (spend && step.spends.length && (!taken || BigInt(spend.units) > BigInt(taken.units) || step.exact && BigInt(spend.units) !== BigInt(taken.units))) return 'MISMATCH';
+    // What was agreed to bring at least something says how much, or it is not what was agreed.
+    if (!minimum && step.brings && step.brings.least !== null) return 'MISMATCH';
     if (!minimum || !step.brings) continue;
     if (minimum.asset !== step.brings.asset) return 'MISMATCH';
     // A minimum nobody had shown is agreed to before it is signed, as a lower one is.
-    if (step.brings.least === null || BigInt(minimum.units) < BigInt(step.brings.least)) changes.push({ step: index, kind: 'MINIMUM', agreed: step.brings.least, now: minimum.units, asset: step.brings.asset, decimals: step.brings.decimals, symbol: step.brings.symbol });
+    if (step.brings.least === null || BigInt(minimum.units) < BigInt(step.brings.least)) changes.push({ step: index, through: index, kind: 'MINIMUM', agreed: step.brings.least, now: minimum.units, asset: step.brings.asset, decimals: step.brings.decimals, symbol: step.brings.symbol });
   }
-  const { fee } = prepared, first = prepared.steps[0]?.index;
-  if (fee && first !== undefined) {
-    const own = prepared.steps.map(({ index }) => terms.fees[index]!), same = own.filter(item => item.asset === fee.asset && item.most !== null), agreed = same.length ? same.reduce((sum, item) => sum + BigInt(item.most!), 0n) : null;
-    if ((fee.token || terms.limit) && (agreed === null || BigInt(fee.most) > agreed)) { const coin = termNetwork(fee.asset) === 'solana' ? { decimals: 9, symbol: 'SOL' } : { decimals: 18, symbol: 'ETH' }, named = own.find(item => item.asset === fee.asset)?.symbol;
-      changes.push({ step: first, kind: 'FEE', agreed: agreed?.toString() ?? null, now: fee.most, asset: fee.asset, ...fee.token ? { decimals: 6, symbol: named ?? 'USDC' } : coin }); }
+  const { fee } = prepared, first = prepared.steps[0]?.index, through = prepared.steps.at(-1)?.index;
+  if (fee && first !== undefined && through !== undefined) {
+    const agreed = agreedFee(terms, first, through, fee.asset);
+    if ((fee.token || terms.limit) && (agreed === null || BigInt(fee.most) > agreed)) { const named = feeAsset(fee.asset); if (!named) return 'MISMATCH';
+      changes.push({ step: first, through, kind: 'FEE', agreed: agreed?.toString() ?? null, now: fee.most, asset: fee.asset, ...named }); }
   }
   return changes;
 }
-/** The terms with a change the person agreed to in the place of what was there. */
+/** What was agreed for the fees that these steps pay with one asset, together. Null: nothing was said of it. */
+export function agreedFee(terms: AuthorizationTerms, from: number, through: number, asset: string): bigint | null {
+  const same = terms.fees.slice(from, through + 1).filter(fee => fee.asset === asset && fee.most !== null);
+  return same.length ? same.reduce((sum, fee) => sum + BigInt(fee.most!), 0n) : null;
+}
+/** The coin of a network, or a dollar token FloFi knows there. Null: neither, so no fee is paid with it. */
+export function feeAsset(asset: string): { readonly symbol: string; readonly decimals: number } | null {
+  const network = termNetwork(asset), chain = networkIdentity(network)?.chain, solana = chain?.startsWith('solana:');
+  if (!chain) return null;
+  if (asset === termKey(network, null)) return solana ? { symbol: 'SOL', decimals: 9 } : { symbol: 'ETH', decimals: 18 };
+  const symbol = canonicalStablecoin(chain, asset.slice(network.length + 1), 6);
+  return symbol ? { symbol, decimals: 6 } : null;
+}
+/** The terms with a change the person agreed to in the place of what was there. A fee is the one of all the steps it is about: the first has it, and the others nothing more. */
 export function withChanges(terms: AuthorizationTerms, changes: readonly TermChange[]): AuthorizationTerms {
-  const least = new Map(changes.filter(change => change.kind === 'MINIMUM').map(change => [change.step, change.now])), fees = new Map(changes.filter(change => change.kind === 'FEE').map(change => [change.step, change]));
+  const least = new Map(changes.filter(change => change.kind === 'MINIMUM').map(change => [change.step, change.now])), fees = changes.filter(change => change.kind === 'FEE');
   return { ...terms, steps: terms.steps.map((step, index) => least.has(index) && step.brings ? { ...step, brings: { ...step.brings, least: least.get(index)! } } : step),
-    fees: terms.fees.map((fee, index) => { const change = fees.get(index); return change ? { ...fee, way: change.asset.endsWith(':native') ? 'NATIVE' : 'TOKEN', asset: change.asset, symbol: change.symbol, most: change.now } : fee; }) };
+    fees: terms.fees.map((fee, index) => { const change = fees.find(item => item.step <= index && index <= item.through); return change ? { way: change.asset.endsWith(':native') ? 'NATIVE' : 'TOKEN', asset: change.asset, symbol: change.symbol, most: index === change.step ? change.now : '0', usd: null } : fee; }) };
 }

@@ -14,7 +14,7 @@ export const portugueseEditorRuns: Readonly<Record<string, string>> = {
   'FloFi could not read your balances now. Ask for a new plan.': 'O FloFi não conseguiu ler seus saldos agora. Peça um novo plano.',
   // BUILD-FLOFI-UFA-006: a plan is held to what was agreed, and what became worse is asked about.
   'This changed since you authorized it': 'Isto mudou desde a sua autorização', 'Step {0}, network fee at most': 'Etapa {0}, taxa de rede de no máximo', 'Step {0}, you receive at least': 'Etapa {0}, você recebe no mínimo', 'was': 'era',
-  'Connect the wallets this plan uses.': 'Conecte as carteiras deste plano.', 'This plan changed. Review it again.': 'Este plano mudou. Revise de novo.',
+  'Connect the wallets this plan uses.': 'Conecte as carteiras deste plano.', 'One of its steps cannot run in this plan.': 'Uma das etapas não pode rodar neste plano.', 'Your limit, fees included': 'Seu limite, com as taxas', 'may be exceeded': 'pode ser ultrapassado', 'This plan changed. Review it again.': 'Este plano mudou. Revise de novo.',
   'The fees of this plan are out of date. Ask for it again.': 'As taxas deste plano estão desatualizadas. Peça o plano de novo.', 'This plan is too long to authorize at once. Split it.': 'Este plano é longo demais para uma só autorização. Divida-o.',
   'Connect the wallets this plan was authorized with.': 'Conecte as carteiras com que este plano foi autorizado.', 'Nothing was signed.': 'Nada foi assinado.',
   'This step no longer matches what you authorized, so your wallet was not asked. End this workflow and ask for a new plan.': 'Esta etapa não é mais o que você autorizou, então sua carteira não foi chamada. Encerre este fluxo e peça um novo plano.',

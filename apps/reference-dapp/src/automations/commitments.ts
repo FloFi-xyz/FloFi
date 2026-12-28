@@ -119,7 +119,8 @@ const RUNS = `WITH mine AS (
     SELECT run_id FROM workflow_runs WHERE tenant_id = $1 AND state IN ('PENDING', 'RUNNING', 'ATTENTION') AND wallets->>$2 = $3 AND (state <> 'PENDING' OR expires_at > $4))
   SELECT r.run_id, r.handoff_id, r.strategy, r.workflow_hash, (SELECT coalesce(jsonb_agg(jsonb_build_object('state', s.state, 'strategy', CASE WHEN s.bound IS NOT NULL THEN s.strategy END)
       ORDER BY s.step_index), '[]') FROM workflow_run_steps s WHERE s.tenant_id = r.tenant_id AND s.run_id = r.run_id) AS steps,
-    (SELECT e.detail->'fees' FROM workflow_run_events e WHERE e.tenant_id = r.tenant_id AND e.run_id = r.run_id AND e.kind = 'AUTHORIZATION_BOUND' ORDER BY e.event_id LIMIT 1) AS fees
+    (SELECT jsonb_agg(jsonb_build_object('fees', e.detail->'fees', 'changes', e.detail->'changes') ORDER BY e.event_id) FROM workflow_run_events e WHERE e.tenant_id = r.tenant_id AND e.run_id = r.run_id
+      AND e.kind IN ('AUTHORIZATION_BOUND', 'AUTHORIZATION_RENEWED')) AS authorized
     FROM mine JOIN workflow_runs r ON r.tenant_id = $1 AND r.run_id = mine.run_id LIMIT $5`;
 /** The same runs, as a condition on the row `r` of a query that binds the tenant, the namespace, the account and the time as $1 to $4. */
 export const countedRun = (r: string): string => `(${r}.owner_namespace = $2 AND ${r}.owner_account = $3 AND (${r}.state IN ('RUNNING', 'ATTENTION') OR ${r}.state IN ('PENDING', 'HALTED') AND ${r}.expires_at > $4)
@@ -136,7 +137,11 @@ const APPROVALS = `SELECT h.handoff_id, h.strategy, h.workflow_hash FROM mcp_han
 const RESERVED = `SELECT b.execution_id, b.asset, sum(b.reserved_amount)::text AS units, e.workflow_run_id FROM delegated_executions e JOIN delegated_budget_entries b ON b.tenant_id = e.tenant_id AND b.execution_id = e.execution_id
   WHERE e.tenant_id = $1 AND e.owner_namespace = $2 AND e.owner_account = $3 AND b.state = 'RESERVED'
     AND NOT EXISTS (SELECT 1 FROM delegated_execution_steps s WHERE s.tenant_id=b.tenant_id AND s.execution_id=b.execution_id AND s.step_index=b.step_index AND s.mechanism='EVM_PRIVY_AUTOMATION_WALLET_V1') GROUP BY b.execution_id, b.asset, e.workflow_run_id LIMIT $4`;
-type Row = { readonly handoff_id: string | null; readonly strategy: unknown; readonly workflow_hash: string; readonly run_id?: string; readonly steps?: Work['steps']; readonly fees?: Work['fees'] | null };
+type Row = { readonly handoff_id: string | null; readonly strategy: unknown; readonly workflow_hash: string; readonly run_id?: string; readonly steps?: Work['steps']; readonly authorized?: readonly Authorized[] | null };
+type Authorized = { readonly fees: Work['fees'] | null; readonly changes: readonly { readonly kind: string; readonly step: number; readonly through: number; readonly asset: string; readonly now: string }[] | null };
+/** What a token pays of a run's fees: what was set aside when it was created, and in its place what its owner agreed to since (`workflow-runs/run-authorization.ts`). The network's own coin is not held. */
+const feesHeld = (facts: readonly Authorized[]): NonNullable<Work['fees']> => facts.reduce<NonNullable<Work['fees']>>((held, { fees, changes }) => (changes ?? []).filter(change => change.kind === 'FEE').reduce((now, { step, through, asset, now: units }) =>
+  [...now.filter(item => item.step < step || item.step > through), ...asset.endsWith(':native') ? [] : [{ step: through, asset, units }]], [...held, ...fees ?? []]), []);
 
 /** What the open work of `owner` needs now, or why nobody can say. It never throws: a database that did not answer is unknown, never "nothing is needed". */
 export async function commitmentsOf(db: Queryable, tenantId: string, owner: Owner, now: Date, options: CommitmentOptions = {}): Promise<Commitments> {
@@ -150,7 +155,7 @@ export async function commitmentsOf(db: Queryable, tenantId: string, owner: Owne
     const proposed = new Set(proposals.map(row => row.handoff_id)), counted = new Set(runs.map(row => row.run_id));
     const { left } = options, stateOf = (run: string | undefined, index: number, state: string) => { const known = ENDED.has(state) ? undefined : left?.get(`${run}:${index}`); return known === 'DONE' ? 'RECONCILED' : known ?? state; };
     for (const row of [...runs, ...proposals.filter(item => item.handoff_id === null || !left?.has(item.handoff_id)), ...approvals.filter(item => !proposed.has(item.handoff_id))]) {
-      const work: Work = { strategy: row.strategy, hash: row.workflow_hash, ...row.steps ? { steps: row.steps.map((step, index) => ({ ...step, state: stateOf(row.run_id, index, step.state) })) } : {}, ...Array.isArray(row.fees) ? { fees: row.fees } : {} };
+      const work: Work = { strategy: row.strategy, hash: row.workflow_hash, ...row.steps ? { steps: row.steps.map((step, index) => ({ ...step, state: stateOf(row.run_id, index, step.state) })) } : {}, ...row.authorized?.length ? { fees: feesHeld(row.authorized) } : {} };
       add(needsOf(work, await recomposed(work, options.prepareCatalogs), owner.namespace, options.feeOnTop === true));
     }
     const executions = new Map<string, Map<string, bigint>>();

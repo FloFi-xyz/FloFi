@@ -7,7 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { authorizationTerms } from './authorization-terms';
 import { parseLocalCommand, type Command } from './commands';
-import { finishAgentTurn, limitAsked, proposeFunding, proposeWithin, recordProposal, refuseFunding, refuseLimit, refuseUnpaid, resolveSourceAsked, withStepFee, sourceAsked, startTurn, unfunded, type AgentTurnResult, type CopilotEnvironment } from './copilot-conversation';
+import { finishAgentTurn, limitAsked, refuseShort, proposeFunding, proposeWithin, recordProposal, refuseFunding, refuseLimit, refuseUnpaid, resolveSourceAsked, withStepFee, sourceAsked, startTurn, unfunded, type AgentTurnResult, type CopilotEnvironment } from './copilot-conversation';
 import { CopilotSession, act } from './copilot-session.test-harness';
 import { editorReducer } from './editor';
 import { fundingSpend, fundSpend, spendWithin, stepFeeIn, type FeeContext, type FundingReader } from './funding-plan';
@@ -152,7 +152,7 @@ class Chat {
     if (out.reply.kind === 'CLARIFICATION' && sourceAsked(out.next, this.env())) out = resolveSourceAsked(out.next, this.env(), { ok: true, report: { snapshot: this.snapshot, omittedWallets: 0, bitcoin: 'NONE' } }, who, { funding: true }) ?? out;
     if (out.reply.kind === 'PROPOSAL') { const command = out.reply.command!, limited = out.reply.feesIncluded === true, done = await (limited ? spendWithin : fundSpend)(command, context, this.snapshot, who, this.read, this.fees);
       out = done && !('kind' in done) ? proposeWithin(out, this.env(), done) ?? out : done?.kind === 'PLAN' ? proposeFunding(out, this.env(), done.plan) ?? out : done?.kind === 'NO_ROUTE' ? refuseFunding(out, this.env(), done.from) : done?.kind === 'NO_GAS' ? refuseUnpaid(out, this.env(), done) : done?.kind === 'NO_FIT' ? refuseLimit(out, this.env())
-        : done?.kind === 'SHORT' ? unfunded(out, done.from) : done?.kind === 'UNKNOWN' ? unfunded(out, null) : done?.kind === 'ENOUGH' ? withStepFee(out, stepFeeIn(command, context, this.snapshot, who, this.fees)) : out;
+        : done?.kind === 'SHORT' ? limited ? refuseShort(out, this.env(), done.from) : unfunded(out, done.from) : done?.kind === 'UNKNOWN' ? unfunded(out, null) : done?.kind === 'ENOUGH' ? withStepFee(out, stepFeeIn(command, context, this.snapshot, who, this.fees)) : out;
       if (out.reply.feesIncluded) out = limitAsked(out, this.env()); }
     this.s.state = out.next; return out.reply;
   }
@@ -316,6 +316,10 @@ describe('BUILD-FLOFI-UFA-006: a limit nobody works out', () => {
   it('of several steps is asked about, and the same steps are proposed once the person takes the fees on top', async () => {
     const chat = new Chat(world(funds), reader(), paying()), asked = await chat.say('Envie 100 USDC ao Pedro e troque 50 USDC por ETH na Base, no máximo isso com as taxas', first, { actions: [first, buy({ network: 'BASE', inputAsset: 'USDC', outputAsset: 'ETH', amount: '50' })], ...inside });
     expect(asked).toMatchObject({ kind: 'CLARIFICATION', options: ['Somar as taxas'] }); expect(asked.command).toBeUndefined(); const taken = await chat.pick('Somar as taxas'); expect(taken).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_SEQUENCE' } }); expect(taken.notes.join()).not.toContain('As taxas são somadas');
+  });
+  it('that the balances do not reach is about the balances, and not about the fees', async () => {
+    const chat = new Chat(world([usdc('60000000'), eth(ETHER), sol(SOLS)]), reader(), paying()), short = await chat.say('Envie no máximo 100 USDC na Base ao Pedro, incluindo as taxas', first, inside);
+    expect(short).toMatchObject({ kind: 'ANSWER', text: 'Saldo insuficiente.', notes: ['60 USDC · Base'] }); expect(short.command).toBeUndefined();
   });
   it('is no longer a question once the person gives another amount', async () => {
     const chat = new Chat(world(funds), reader(), { facts: null, prices: {} }); expect((await chat.say('Envie no máximo 100 USDC na Base ao Pedro, incluindo as taxas', first, inside)).kind).toBe('CLARIFICATION');

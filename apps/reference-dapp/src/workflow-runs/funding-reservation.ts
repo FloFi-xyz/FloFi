@@ -45,19 +45,21 @@ const slippageOf = (workflow: WorkflowComposition, at: number): bigint => { cons
  * What the earlier steps are sure to bring of the token a last step takes an exact amount of: what each sends, in its units, less the slippage it accepts. A step whose token is not of the same kind can bring
  * any amount, and says nothing here: the last step then rests on its own simulation, as it always did. Dollar tokens of two issuers are let differ by one percent.
  */
-function incoming(workflow: WorkflowComposition): ReadonlyMap<string, bigint | null> {
-  const brought = new Map<string, bigint | null>(), last = toppedUpSteps(workflow.steps, workflow.bindings);
+type Incoming = { /** By asset, in all. */ readonly brought: ReadonlyMap<string, bigint | null>; /** By the step that takes it first: money arrives once, however many steps after it spend the same token. */ readonly at: ReadonlyMap<number, bigint | null> };
+function incoming(workflow: WorkflowComposition): Incoming {
+  const brought = new Map<string, bigint | null>(), first = new Map<number, bigint | null>(), counted = new Set<string>(), last = toppedUpSteps(workflow.steps, workflow.bindings);
   for (const index of last) for (const input of stepInputs(workflow.steps[index]!)) {
     const key = keyOf(input); if (!key) continue;
     for (const [at, step] of workflow.steps.slice(0, index).entries()) {
       const output = stepOutput(step), sent = stepInputs(step)[0];
-      if (!output || keyOf(output) !== key || !sent) continue;
+      if (!output || keyOf(output) !== key || !sent || counted.has(`${at}|${key}`)) continue;
+      counted.add(`${at}|${key}`);
       const kind = kindOf(sent), units = sent.decimals <= output.decimals ? BigInt(sent.amount) * 10n ** BigInt(output.decimals - sent.decimals) : BigInt(sent.amount) / 10n ** BigInt(sent.decimals - output.decimals) + 1n;
-      const same = issuerOf(sent) !== null && issuerOf(sent) === issuerOf(output), sure = kind === null || kind !== kindOf(output) ? null : units * (10_000n - slippageOf(workflow, at)) / 10_000n * (same ? 100n : 101n) / 100n, before = brought.get(key);
-      brought.set(key, before === null || sure === null ? null : (before ?? 0n) + sure);
+      const same = issuerOf(sent) !== null && issuerOf(sent) === issuerOf(output), sure = kind === null || kind !== kindOf(output) ? null : units * (10_000n - slippageOf(workflow, at)) / 10_000n * (same ? 100n : 101n) / 100n, add = (before: bigint | null | undefined) => before === null || sure === null ? null : (before ?? 0n) + sure;
+      brought.set(key, add(brought.get(key))); first.set(index, add(first.get(index)));
     }
   }
-  return brought;
+  return { brought, at: first };
 }
 
 /** Refuses a run whose approval ended while it was being claimed (`revokeForRequester` with `unstarted`): its row stays locked until this transaction ends, so one of the two always sees the other. */
@@ -68,31 +70,36 @@ export async function assertClaimed(tx: Queryable, tenantId: string, handoffId: 
 
 const ACTIONS: Readonly<Record<string, FeeAction>> = { swap: 'SWAP', bridge: 'BRIDGE', transfer: 'TRANSFER' };
 const least = (a: bigint, b: bigint) => a < b ? a : b;
-/** The steps as `network-fees.ts` reads them. `asks`: what the route that was shown wants of the coin beyond an ordinary fee, which no balance or gas price says. */
-function feeSteps(workflow: WorkflowComposition, balances: FundingBalances, fees: FundingFees, terms: AuthorizationTerms | null, feeOnTop: boolean): readonly FeeStep[] {
-  const topped = new Set(toppedUpSteps(workflow.steps, workflow.bindings));
+/**
+ * The steps as `network-fees.ts` reads them, in the order they run. `asks`: what the route that was shown wants of the coin beyond an ordinary fee, which no balance or gas price says. It is told from gas that
+ * fell since by its size. `arriving`: what arrives of the token a step takes an exact amount of.
+ */
+function feeSteps(workflow: WorkflowComposition, balances: FundingBalances, arriving: Incoming['at'], fees: FundingFees, terms: AuthorizationTerms | null, feeOnTop: boolean): readonly FeeStep[] {
+  const topped = new Set(toppedUpSteps(workflow.steps, workflow.bindings)), assetOf = ({ address, decimals }: AssetIdentity, chainId: string) => ({ chainId, address: address === NATIVE || address === WRAPPED_SOL ? null : address, decimals });
   return workflow.steps.map((step, index) => {
-    const [input] = stepInputs(step), output = stepOutput(step), network = input && networkIdentity(input.chainId), ends = output && networkIdentity(output.chainId);
-    if (!input || !network) return refuse('FUNDING_FEE_UNREAD');
-    const spends = { chainId: network.chain, address: input.address === NATIVE || input.address === WRAPPED_SOL ? null : input.address, decimals: input.decimals }, units = BigInt(input.amount), action = ACTIONS[step.strategy.action] ?? 'SUPPLY', crosses = Boolean(ends && ends.key !== network.key);
-    const brings = output && !crosses ? { chainId: network.chain, address: output.address === NATIVE || output.address === WRAPPED_SOL ? null : output.address, decimals: output.decimals } : undefined, routing = (step.strategy as { readonly routing?: string }).routing;
-    const made: FeeStep = { action, network, spends, amount: feeOnTop && action === 'TRANSFER' ? units + platformFeeAmount(units) : units, inPlan: true, gathered: topped.has(index), ...crosses ? { to: ends!.chain, grouped: routing === undefined || routing === 'auto' || routing === 'across' } : {},
+    // A step that takes nothing from the wallet (a withdrawal, a loan) still pays its network.
+    const [input] = stepInputs(step), output = stepOutput(step), of = input ?? output, network = of && networkIdentity(of.chainId), ends = output && networkIdentity(output.chainId);
+    if (!of || !network) return refuse('FUNDING_FEE_UNREAD');
+    const spends = assetOf(of, network.chain), units = input ? BigInt(input.amount) : 0n, action = ACTIONS[step.strategy.action] ?? 'SUPPLY', crosses = Boolean(ends && ends.key !== network.key), gathered = topped.has(index);
+    const brings = output && !crosses ? assetOf(output, network.chain) : undefined, routing = (step.strategy as { readonly routing?: string }).routing, shown = terms?.fees[index], said = shown?.most != null ? BigInt(shown.most) : undefined;
+    const made: FeeStep = { action, network, spends, amount: feeOnTop && action === 'TRANSFER' ? units + platformFeeAmount(units) : units, inPlan: true, gathered, ...gathered ? { arrives: arriving.get(index) ?? 0n } : {},
+      ...crosses ? { to: ends!.chain, grouped: routing === undefined || routing === 'auto' || routing === 'across' } : {}, ...shown?.way === 'TOKEN' && said !== undefined ? { agreed: said } : {},
       ...brings && action === 'SWAP' ? { brings, opensAccount: network.chain.startsWith('solana:') && brings.address !== null && !balances.units.has(keyOf(output!)!) } : {} };
-    const shown = terms?.fees[index], estimate = networkFee(made, fees.facts, fees.prices).native, said = shown?.way === 'NATIVE' && shown.most !== null ? BigInt(shown.most) / 2n : null;
-    return said !== null && estimate !== null && said > estimate ? { ...made, asks: said - estimate } : made;
+    const most = networkFee(made, fees.facts, fees.prices).most;
+    return shown?.way === 'NATIVE' && said !== undefined && most !== null && said * 2n > most * 3n ? { ...made, asks: said - most } : made;
   });
 }
 /**
  * How each step pays its network from what is free now, and what has to be held of a token for it. Refuses a plan with a step that has no way, or one nobody can tell. The coin of a network must hold the
- * estimate of every step it pays, one after another. What was agreed to set aside of a token is kept while it covers half as much again as the estimate now: gas moves between the review and the claim.
+ * estimate of every step it pays, one after another.
  */
-function feeHolds(workflow: WorkflowComposition, balances: FundingBalances, others: ReadonlyMap<string, bigint>, brought: ReadonlyMap<string, bigint | null>, fees: FundingFees, terms: AuthorizationTerms | null, feeOnTop: boolean): readonly FeeHold[] {
+function feeHolds(workflow: WorkflowComposition, balances: FundingBalances, others: ReadonlyMap<string, bigint>, arriving: Incoming['at'], fees: FundingFees, terms: AuthorizationTerms | null, feeOnTop: boolean): readonly FeeHold[] {
   const free = (key: string) => { const units = balances.units.get(key) ?? 0n, held = others.get(key) ?? 0n; return units > held ? units - held : 0n; };
   const walletOn = (network: NetworkIdentity): FeeWallet => ({ native: balances.networks.has(network.key) ? free(`${network.key}:native`) : null,
     tokens: [...balances.units.keys()].flatMap(key => { const address = key.slice(key.indexOf(':') + 1), symbol = key.startsWith(`${network.key}:`) && address !== 'native' ? canonicalStablecoin(network.chain, address, 6) : null; return symbol ? [{ address, symbol, decimals: 6, free: free(key) }] : []; }) });
-  const steps = feeSteps(workflow, balances, fees, terms, feeOnTop), last = steps.at(-1)!, arrives = last.gathered ? brought.get(`${last.network.key}:${last.spends.address ?? 'native'}`) ?? 0n : 0n, left = new Map<string, bigint | null>();
-  return feesInOrder(steps, walletOn, fees.facts, fees.prices, arrives).flatMap(({ way }, step): readonly FeeHold[] => {
-    const { key } = steps[step]!.network, { spends, amount, gathered } = steps[step]!, coin = left.has(key) ? left.get(key)! : walletOn(steps[step]!.network).native, there = coin === null ? null : coin + (gathered && spends.address === null ? arrives : 0n), after = there === null ? null : spends.address === null ? there > amount ? there - amount : 0n : there;
+  const steps = feeSteps(workflow, balances, arriving, fees, terms, feeOnTop), left = new Map<string, bigint | null>();
+  return feesInOrder(steps, walletOn, fees.facts, fees.prices).flatMap(({ way }, step): readonly FeeHold[] => {
+    const { key } = steps[step]!.network, { spends, amount, arrives = 0n } = steps[step]!, coin = left.has(key) ? left.get(key)! : walletOn(steps[step]!.network).native, there = coin === null ? null : coin + (spends.address === null ? arrives : 0n), after = there === null ? null : spends.address === null ? there > amount ? there - amount : 0n : there;
     if (way.kind === 'NONE') return refuse('FUNDING_FEE_UNPAID');
     if (way.kind === 'UNKNOWN') return refuse('FUNDING_FEE_UNREAD');
     if (way.kind === 'NATIVE') {
@@ -104,8 +111,7 @@ function feeHolds(workflow: WorkflowComposition, balances: FundingBalances, othe
     left.set(key, after);
     // Out of the trade itself: the quote decides it, and no balance pays it.
     if (way.keep === null || way.address === null) return [];
-    const asset = `${key}:${way.address}`, agreed = terms?.fees[step], said = agreed?.way === 'TOKEN' && agreed.asset === asset && agreed.most !== null ? BigInt(agreed.most) : null;
-    return [{ step, asset, units: (said !== null && said * 2n >= way.keep ? said : way.keep).toString() }];
+    return [{ step, asset: `${key}:${way.address}`, units: way.keep.toString() }];
   });
 }
 
@@ -115,7 +121,7 @@ function feeHolds(workflow: WorkflowComposition, balances: FundingBalances, othe
  */
 export async function assertFunded(tx: Queryable, tenantId: string, wallets: WalletSet, workflow: WorkflowComposition, balances: FundingBalances, now: Date,
   options: Pick<CommitmentOptions, 'feeOnTop'> & { readonly fees?: FundingFees; readonly terms?: AuthorizationTerms | null } = {}): Promise<readonly FeeHold[]> {
-  const brought = incoming(workflow), feeOnTop = options.feeOnTop === true, needs = new Map<string, bigint>(), others = new Map<string, bigint>();
+  const { brought, at: arriving } = incoming(workflow), feeOnTop = options.feeOnTop === true, needs = new Map<string, bigint>(), others = new Map<string, bigint>();
   for (const [namespace, address] of Object.entries(wallets) as ['eip155' | 'solana', string][]) {
     const own = needsOf({ strategy: workflow.strategy, hash: workflow.workflowHash }, workflow, namespace, feeOnTop);
     const holds = await walletHoldsOf(tx, tenantId, { namespace, address }, now, { feeOnTop, prepareCatalogs: async () => false });
@@ -137,7 +143,7 @@ export async function assertFunded(tx: Queryable, tenantId: string, wallets: Wal
     if (have < wanted + (others.get(key) ?? 0n)) refuse('FUNDING_BALANCE_RESERVED');
   } };
   check();
-  const holds = feeHolds(workflow, balances, others, brought, options.fees ?? { facts: null, prices: {} }, options.terms ?? null, feeOnTop);
+  const holds = feeHolds(workflow, balances, others, arriving, options.fees ?? { facts: null, prices: {} }, options.terms ?? null, feeOnTop);
   for (const { asset, units } of holds) needs.set(asset, (needs.get(asset) ?? 0n) + BigInt(units));
   if (holds.length) check();
   return holds;

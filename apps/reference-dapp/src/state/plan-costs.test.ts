@@ -25,8 +25,11 @@ describe('the estimate of a plan', () => {
     const store = new Map<string, string>(); vi.stubGlobal('localStorage', { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => void store.set(key, value) }); vi.useFakeTimers();
     const made = applyCommand(empty, command(FIXTURE.baseSwap)), shown = { brings: [null], fees: [{ way: 'UNKNOWN', asset: null, symbol: null, most: null, usd: null }], more: [0], routes: null, cost: null } as const, limit = { units: '100', most: '99' };
     rememberPlan(empty, command(FIXTURE.baseSwap), context, WHO, { shown, limit }); expect(planReview(made, WHO)).toEqual({ shown, limit, until: Date.now() + 10 * 60_000 }); expect(planCosts(made, WHO)).toBeNull();
-    vi.advanceTimersByTime(10 * 60_000); expect(planReview(made, WHO)).toEqual({ shown: null, limit, until: null }); expect(planReview(applyCommand(made, command(FIXTURE.mainnetBridge, made)), WHO)).toEqual({ shown: null, limit: null, until: null });
-    store.set('flofi.plan-limits.v1', '{"x":'); expect(planReview(made, WHO).limit).toBeNull(); vi.unstubAllGlobals();
+    vi.advanceTimersByTime(10 * 60_000); expect(planReview(made, WHO)).toEqual({ shown: null, limit, until: null });
+    // The same steps as a server gives them back, with their fields in another order.
+    const turned = JSON.parse(JSON.stringify(made), (_key, value: unknown) => value && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).toReversed()) : value) as typeof made; expect(planReview(turned, WHO).limit).toEqual(limit); expect(planReview(applyCommand(made, command(FIXTURE.mainnetBridge, made)), WHO)).toEqual({ shown: null, limit: null, until: null });
+    // Nor does it depend on a store that keeps nothing.
+    store.set('flofi.plan-limits.v1', '{"x":'); expect(planReview(made, WHO).limit).toEqual(limit); expect(planReview({ ...made, workflowId: 'another' }, WHO).limit).toBeNull(); vi.unstubAllGlobals();
   });
   it('answers only while there is no simulation, in the language it is asked in', () => {
     const workflow = applyCommand(empty, command(FIXTURE.baseSwap)), steps = workflowSteps(workflow, context), facts = (status: AssistantSimulation['status']): AssistantSimulation => ({ workflowId: workflow.workflowId, revision: workflow.revision, status, expiresAt: null, steps: [], costs: [], additional: [], ceilings: [], missing: [],

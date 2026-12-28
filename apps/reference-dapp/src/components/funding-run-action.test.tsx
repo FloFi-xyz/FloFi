@@ -51,7 +51,7 @@ describe('the one action of a funding plan', () => {
     expect(await shown('plan-1', null)).toBe('OFFERED'); expect(f.review).toBeNull(); expect(f.readiness).toMatchObject({ ready: false, reason: 'Connect the wallets this plan uses.' });
   });
   it('does not run under a limit whose fees nobody knows any more', async () => {
-    const plan = JSON.stringify(swap.nodes.filter(node => !node.actionType.startsWith('mock-')).map(({ actionType, chainId, inputs, userConstraints }) => [actionType, chainId, inputs, userConstraints])), limits = (kept: string) => store.set('flofi.plan-limits.v1', JSON.stringify({ 'plan-1': { units: '100', most: '99', plan: kept } }));
+    const plan = JSON.stringify(swap.nodes.filter(node => !node.actionType.startsWith('mock-')).map(({ actionType, chainId, inputs, userConstraints }) => [actionType, chainId, inputs, userConstraints]), (_key, value: unknown) => value && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).toSorted(([a], [b]) => a < b ? -1 : 1)) : value), limits = (kept: string) => store.set('flofi.plan-limits.v1', JSON.stringify({ 'plan-1': { units: '100', most: '99', plan: kept } }));
     limits(plan); await shown(); expect(f.readiness).toMatchObject({ ready: false, reason: 'The fees of this plan are out of date. Ask for it again.' });
     // Another plan since has the amounts its person gave it.
     limits('[]'); await shown(); expect(f.readiness).toMatchObject({ ready: true });

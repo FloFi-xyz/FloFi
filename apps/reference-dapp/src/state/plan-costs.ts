@@ -19,9 +19,13 @@ type Wallets = { readonly evm: string | null; readonly solana: string | null };
 /** What the chat knew of the plan it proposed. */
 export type PlanKnown = { readonly costs?: PlanCosts | undefined; readonly shown?: ShownPlan | undefined; readonly limit?: ShownLimit | undefined };
 const whoOf = ({ evm, solana }: Wallets) => `${evm?.toLowerCase() ?? ''}|${solana ?? ''}`;
+/** The limits of this page, for a browser that keeps nothing. */
+const here = new Map<string, KeptLimit>();
 let last: PlanKnown & { readonly plan: string; readonly who: string; readonly at: number } | null = null;
 /** The steps of a workflow with all they hold, apart from its revision. */
-const planOf = (workflow: Workflow): string => JSON.stringify(workflow.nodes.filter(node => !node.actionType.startsWith('mock-')).map(({ actionType, chainId, inputs, userConstraints }) => [actionType, chainId, inputs, userConstraints]));
+const planOf = (workflow: Workflow): string => JSON.stringify(workflow.nodes.filter(node => !node.actionType.startsWith('mock-')).map(({ actionType, chainId, inputs, userConstraints }) => [actionType, chainId, inputs, userConstraints]), inOrder);
+/** The same content has one text, whatever order a store gave its fields back in. */
+const inOrder = (_key: string, value: unknown) => value && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).toSorted(([a], [b]) => a < b ? -1 : 1)) : value;
 
 export function rememberPlan(workflow: Workflow, command: Command, context: ReviewContext, wallets: Wallets, known: PlanKnown): void {
   try { const made = editorReducer({ workflow, error: null }, command, context); last = made.error ? null : { ...known, plan: planOf(made.workflow), who: whoOf(wallets), at: Date.now() };
@@ -42,8 +46,9 @@ function limits(): Readonly<Record<string, KeptLimit>> {
     return value && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, KeptLimit] => shownLimit(entry[1]) !== null && typeof (entry[1] as KeptLimit).plan === 'string')) : {}; } catch { return {}; }
 }
 function keepLimit(workflowId: string, plan: string, { units, most }: ShownLimit): void {
+  here.set(workflowId, { units, most, plan });
   const { [workflowId]: _before, ...rest } = limits(); void _before;
   try { localStorage.setItem(LIMITS, JSON.stringify(Object.fromEntries([...Object.entries(rest), [workflowId, { units, most, plan }] as const].slice(-MOST)))); } catch { /* kept in this page all the same */ }
 }
 /** A plan its person changed since has the amounts they gave it, and not the limit of the one before. */
-const limitOf = (workflow: Workflow): ShownLimit | null => { const kept = limits()[workflow.workflowId]; return kept && kept.plan === planOf(workflow) ? { units: kept.units, most: kept.most } : null; };
+const limitOf = (workflow: Workflow): ShownLimit | null => { const kept = here.get(workflow.workflowId) ?? limits()[workflow.workflowId]; return kept && kept.plan === planOf(workflow) ? { units: kept.units, most: kept.most } : null; };

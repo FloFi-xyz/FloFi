@@ -36,8 +36,8 @@ import { advanceRun, type RunnerDeps } from './runner.ts';
 import { amountsAvailable, boundDeliveryRefusal } from './received-amounts.ts';
 import { preparedGroupDeliveryRefusal, preparedSpendOf, recordLandedSolanaSteps, relayNeedsFunds, relayRefused, stopRunFromCurrent } from './user-funded-pass.ts';
 import type { FundingBalanceReader, FundingFees } from './funding-reservation.ts';
-import { agreedChanges, agreedTerms, AUTHORIZATION_BOUND, AUTHORIZATION_CODES, AUTHORIZATION_RENEWED, boundDetail, renewalOf, sameWallets, termsOf } from './run-authorization.ts';
-import type { AuthorizationTerms, TermChange } from '../domain/authorization-terms.ts';
+import { agreedChanges, agreedTerms, AUTHORIZATION_BOUND, AUTHORIZATION_CODES, AUTHORIZATION_RENEWED, boundDetail, MOST_RENEWALS, renewalOf, sameWallets, termsOf } from './run-authorization.ts';
+import type { TermChange } from '../domain/authorization-terms.ts';
 import { freezeStepIdentities } from './step-identity.ts';
 import { batchAnswerLost, LOST_ANSWER_PATIENCE_MS, lostBatchAnswer } from './lost-batch-answer.ts';
 import { CIRCLE_OPERATION_CANCELLED, CIRCLE_OPERATION_INCLUDED_LATE, CIRCLE_OPERATION_NOT_INCLUDED, CIRCLE_OPERATION_NUMBER_USED, CONFIRM_RUN_SECONDS, EARLIER_REQUEST_STOPS, isWalletBatchFallbackCode, MAYBE_SUBMITTED, WALLET_BATCH_FALLBACK_VERIFIED, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_BATCH_REFUSAL_RECORDED,
@@ -124,9 +124,9 @@ export async function ensureForClaim(deps: WorkflowRunDeps, h: HandoffRecord, wo
   for (const namespace of planNamespaces(h.plan)) bound[namespace] = (provenWallet(wallets, namespace) ?? refuse(proofCode(namespace))).address;
   const primary = planNamespace(h.plan), owner = { namespace: primary, address: bound[primary]! };
   if (h.claimed && (h.claimed.namespace !== owner.namespace || h.claimed.address !== owner.address)) refuse('WORKFLOW_RUN_OWNER_MISMATCH');
-  const now = deps.now(), feeOnTop = platformFeeActivation(process.env).collection.active, fresh = !await deps.store.byHandoff(h.handoffId), funding = h.requesterContext?.funding === true && fresh;
+  const now = deps.now(), feeOnTop = platformFeeActivation(process.env).collection.active, asked = h.requesterContext?.funding === true, named = termsOf(h), fresh = (asked || named !== null) && !await deps.store.byHandoff(h.handoffId), funding = asked && fresh;
   // BUILD-FLOFI-UFA-006: the run is started with exactly the wallets its owner agreed to, or not at all: another one of theirs is another authorization.
-  const terms = fresh ? termsOf(h) : null;
+  const terms = fresh ? named : null;
   if (terms && !sameWallets(terms, bound)) refuse(AUTHORIZATION_CODES.wallet);
   const fees = funding ? await (deps.fundingFees?.() ?? Promise.resolve(null)).catch(() => null) ?? { facts: null, prices: {} } : null;
   const balances = funding ? await (deps.fundingBalances ?? refuse('FUNDING_RESERVATION_UNAVAILABLE'))(bound).catch(() => refuse('FUNDING_BALANCE_UNREAD')) : null;
@@ -694,7 +694,8 @@ export async function prepareUserFundedGroup(deps: WorkflowRunDeps, run: RunReco
     // Final review (P3): the owner's browser asked about a FloFi Wallet Circle candidate and the answer is final and not a Circle preparation
     // (CIRCLE_NOT_NEEDED, or a refusal asking again cannot change): its first step may now load into its own flow, exactly as before.
     const code = cause instanceof Error ? cause.message.split(':')[0]! : '';
-    if (asked.circle && /^[A-Z][A-Z0-9_]{2,80}$/.test(code) && !CIRCLE_ASK_AGAIN.has(code)) await circleAnswered(deps.store, run, groupIndex).catch(() => undefined);
+    // BUILD-FLOFI-UFA-006: that it is not what was agreed is no answer about Circle, and never loads the step somewhere else.
+    if (asked.circle && /^[A-Z][A-Z0-9_]{2,80}$/.test(code) && !CIRCLE_ASK_AGAIN.has(code) && !code.startsWith('AUTHORIZATION_')) await circleAnswered(deps.store, run, groupIndex).catch(() => undefined);
     throw cause;
   }
 }
@@ -706,11 +707,12 @@ export async function renewUserFundedGroup(deps: WorkflowRunDeps, run: RunRecord
   assertRunWallets(run, wallets);
   if (run.mode !== 'USER_FUNDED' || !['RUNNING', 'ATTENTION'].includes(run.state)) refuse(`WORKFLOW_RUN_${run.mode !== 'USER_FUNDED' ? 'NOT_USER_FUNDED' : run.state}`);
   const recorded = await deps.store.atomically(run.runId, async scope => {
-    const g = (await scope.groups(run.runId))[groupIndex] ?? refuse('WORKFLOW_RUN_GROUP_NOT_FOUND'), terms = agreedTerms(await scope.authorizationFacts());
+    const g = (await scope.groups(run.runId))[groupIndex] ?? refuse('WORKFLOW_RUN_GROUP_NOT_FOUND'), facts = await scope.authorizationFacts(), terms = agreedTerms(facts);
     if (!['RUNNING', 'ATTENTION'].includes(scope.run.state) || !['PLANNED', 'PREPARED', 'EXPIRED'].includes(g.state)) return null;
-    const changes = terms && agreedChanges(agreed, terms);
-    if (!changes || changes.some(change => change.step < g.stepFrom || change.step > g.stepTo)) return refuse(AUTHORIZATION_CODES.mismatch);
-    await scope.appendEvent(AUTHORIZATION_RENEWED, null, { group: groupIndex, changes });
+    const changes = terms && agreedChanges(agreed, terms, g);
+    if (!changes) return refuse(AUTHORIZATION_CODES.mismatch);
+    if (changes.length && facts.length > MOST_RENEWALS) return refuse(AUTHORIZATION_CODES.mismatch);
+    if (changes.length) await scope.appendEvent(AUTHORIZATION_RENEWED, null, { group: groupIndex, changes });
     return changes;
   });
   if (!recorded) return refuse('WORKFLOW_RUN_CHANGED');

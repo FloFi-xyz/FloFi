@@ -10,7 +10,7 @@ import { approvalProgress } from '../platform/approvals.ts';
 import { claimApproval } from '../platform/index.ts';
 import { workflowRunCancel, workflowRunStatus, workflowRunUserFundedPrepare, workflowRunUserFundedRenew, workflowRunUserFundedStart } from '../platform/approve.ts';
 import { ownedRun } from '../platform/workflow-run-approvals.ts';
-import { agreedTerms, keptTerms, termsDigest } from './run-authorization.ts';
+import { agreedTerms, keptTerms, MOST_RENEWALS, termsDigest } from './run-authorization.ts';
 import { workflowRunHarness, type RunHarness } from './workflow-run.test-harness.ts';
 
 const CHAIN = 'eip155:84532', NETWORK = 'base-sepolia', SWAP = { action: 'swap', network: NETWORK, inputAsset: 'USDC', outputAsset: 'WETH', amount: '10', slippageBps: 50 };
@@ -40,7 +40,7 @@ async function started(terms: (owner: string) => Promise<AuthorizationTerms>) {
   Object.assign(h.requester, { context: { authorization: keptTerms(authorization) } }); h.d.evm.control.fundNative(h.d.evmOwner.address, 10n ** 18n);
   const approval = await h.request(PLAN), wallets = [h.evm, h.sol], claimed = await claimApproval(h.surface, approval.secret, wallets, true, h.d.now());
   return { h, approval, wallets, claimed, authorization, run: await ownedRun(h.runs, approval.approvalId, wallets), start: () => workflowRunUserFundedStart(h.surface, approval.approvalId, wallets, METAMASK),
-    prepare: () => workflowRunUserFundedPrepare(h.surface, approval.approvalId, wallets, 0), renew: (changes: unknown) => workflowRunUserFundedRenew(h.surface, approval.approvalId, wallets, 0, changes) };
+    prepare: () => workflowRunUserFundedPrepare(h.surface, approval.approvalId, wallets, 0), renew: (changes: unknown, handout?: string | null) => workflowRunUserFundedRenew(h.surface, approval.approvalId, wallets, 0, changes, handout ?? undefined) };
 }
 const group = async (h: RunHarness, runId: string) => (await h.store.groups(runId))[0]!;
 
@@ -67,11 +67,18 @@ describe('a run keeps what its owner agreed to', () => {
   it('goes on with the new bound its owner agreed to, and with no other', async () => {
     const { start, prepare, renew, h, run } = await started(owner => agreed(owner, (units, step) => step ? units * 2n : units)); await start();
     const [change] = (await prepare()).changes as readonly [TermChange]; expect(BigInt(change.now)).toBeLessThan(BigInt(change.agreed!));
-    for (const other of [null, [], [{ ...change, step: 7 }], [{ ...change, asset: `${NETWORK}:native` }], [{ ...change, now: (BigInt(change.agreed!) + 1n).toString() }], [{ ...change, now: '0' }], [{ ...change, kind: 'RECIPIENT' }]]) await expect(renew(other)).rejects.toThrow('AUTHORIZATION_PLAN_MISMATCH');
+    for (const other of [null, [], [{ ...change, step: 7 }], [{ ...change, asset: `${NETWORK}:native` }], [{ ...change, now: '0' }], [{ ...change, kind: 'RECIPIENT' }]]) await expect(renew(other)).rejects.toThrow('AUTHORIZATION_PLAN_MISMATCH');
     // Still short of what the quote brings now: it is asked again, and nothing left the server.
     expect((await renew([{ ...change, now: (BigInt(change.agreed!) - 1n).toString() }])).changes).toHaveLength(1);
     const ready = await renew([change]); expect(ready.changes).toBeUndefined(); expect(ready.prepared.kind).toBe('EVM_WALLET_BATCH');
     expect((await h.store.authorizationFacts(run.runId)).map(fact => fact.kind)).toEqual(['AUTHORIZATION_BOUND', 'AUTHORIZATION_RENEWED', 'AUTHORIZATION_RENEWED']);
+  });
+  it('takes an answer from another tab that is agreed to already as no news, and stops being asked for ever', async () => {
+    const { start, prepare, renew, h, run } = await started(owner => agreed(owner, (units, step) => step ? units * 2n : units)); await start();
+    const [change] = (await prepare()).changes as readonly [TermChange]; const taken = await renew([change]); expect(taken.changes).toBeUndefined(); expect((await renew([{ ...change, now: (BigInt(change.now) + 1n).toString() }], taken.handout)).prepared.kind).toBe('EVM_WALLET_BATCH');
+    expect(await h.store.authorizationFacts(run.runId)).toHaveLength(2);
+    for (let left = BigInt(change.now) - 1n, count = 2; count <= MOST_RENEWALS; left -= 1n, count += 1) await h.store.atomically(run.runId, scope => scope.appendEvent('AUTHORIZATION_RENEWED', null, { group: 0, changes: [{ ...change, now: left.toString() }] }));
+    await expect(renew([{ ...change, now: '1' }], taken.handout)).rejects.toThrow('AUTHORIZATION_PLAN_MISMATCH'); expect(await h.store.authorizationFacts(run.runId)).toHaveLength(MOST_RENEWALS + 1);
   });
   it('refuses a request that spends more than was agreed, whatever its owner would say', async () => {
     const { start, prepare } = await started(async owner => { const terms = await agreed(owner); return { ...terms, steps: terms.steps.map((step, index) => index ? step : { ...step, spends: [{ ...step.spends[0]!, units: '9000000' }] }) }; }); await start();

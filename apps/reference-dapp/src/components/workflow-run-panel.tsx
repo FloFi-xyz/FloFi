@@ -634,7 +634,7 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
     {oneByOne && <p className="muted">{tr('FloFi Wallet confirms each Solana transaction separately, one after another. Steps already confirmed stay done.')}</p>}
     {/* Owner requirement (FloFi Wallet + Circle): FloFi's own consent card, before FloFi Wallet is asked anything for a Circle-paid group. */}
     {consentOffer && <CircleConsentCard offer={consentOffer} network={NETWORK[`eip155:${consentOffer.chainId}`] ?? `eip155:${consentOffer.chainId}`} onAnswer={answerConsent}/>}
-    {changes && <AuthorizationChanges changes={changes} onAnswer={answerChanges}/>}
+    {changes && <AuthorizationChanges changes={changes} limit={claim.terms?.limit ?? null} onAnswer={answerChanges}/>}
     {declinedStep !== null && <p role="status">{declinedStep === 'payment' ? tr(CIRCLE_PAYMENT_CONSENT.DONE) : tr(CIRCLE_CONSENT_DECLINE.DONE, String(declinedStep))}</p>}
     {refusedEndsAt !== null && <p role="status" data-payment-refused="">{refusedEndsAt > Date.now()
       ? tr('Your wallet refused this Batch Payment. FloFi never splits it into separate transfers. Check your wallet activity. You can end this workflow after {0}.',
