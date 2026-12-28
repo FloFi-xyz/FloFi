@@ -311,6 +311,17 @@ describe('a limit with the fees inside', () => {
     const taken = await blind.pick('Somar as taxas'); expect(taken).toMatchObject({ kind: 'PROPOSAL', command: { input: { amount: '100' } } }); expect(taken).not.toHaveProperty('feesIncluded');
   });
 });
+describe('BUILD-FLOFI-UFA-006: a limit nobody works out', () => {
+  const inside = { feesIncluded: true }, first = pay({ network: 'BASE', asset: 'USDC', amount: '100' }), funds = [usdc('900000000'), eth(ETHER), sol(SOLS)];
+  it('of several steps is asked about, and the same steps are proposed once the person takes the fees on top', async () => {
+    const chat = new Chat(world(funds), reader(), paying()), asked = await chat.say('Envie 100 USDC ao Pedro e troque 50 USDC por ETH na Base, no máximo isso com as taxas', first, { actions: [first, buy({ network: 'BASE', inputAsset: 'USDC', outputAsset: 'ETH', amount: '50' })], ...inside });
+    expect(asked).toMatchObject({ kind: 'CLARIFICATION', options: ['Somar as taxas'] }); expect(asked.command).toBeUndefined(); const taken = await chat.pick('Somar as taxas'); expect(taken).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_SEQUENCE' } }); expect(taken.notes.join()).not.toContain('As taxas são somadas');
+  });
+  it('is no longer a question once the person gives another amount', async () => {
+    const chat = new Chat(world(funds), reader(), { facts: null, prices: {} }); expect((await chat.say('Envie no máximo 100 USDC na Base ao Pedro, incluindo as taxas', first, inside)).kind).toBe('CLARIFICATION');
+    expect(await chat.say('Envie 80 USDC na Base ao Pedro', pay({ network: 'BASE', asset: 'USDC', amount: '80' }))).toMatchObject({ kind: 'PROPOSAL', command: { input: { amount: '80' } } });
+  });
+});
 describe('what the chat says of it', () => {
   it('the cost of the plan, what pays it and the whole of it', async () => {
     const reply = await new Chat(world([usdc('300000000'), solana('250000000'), eth(ETHER), sol(SOLS)]), reader(), paying()).say('Envie 500 USDC ao Pedro', pay({ asset: 'USDC', amount: '500' }));

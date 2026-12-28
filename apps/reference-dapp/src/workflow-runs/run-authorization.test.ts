@@ -30,5 +30,6 @@ describe('a new bound', () => {
   });
   it('is nothing else: a higher minimum, no amount, another asset, step or kind, or a token FloFi does not know', () => {
     for (const bad of [null, [], 'x', [{ ...less, now: '100' }], [{ ...less, now: '0' }], [{ ...less, now: '9e1' }], [{ ...less, asset: 'base:native' }], [{ ...less, step: 1.5 }], [{ ...less, step: 9 }], [{ ...less, kind: 'RECIPIENT' }], [{ ...fee, asset: 'base:0x9999999999999999999999999999999999999999' }], [{ ...fee, asset: 'arbitrum-one:native' }], [less, { ...less, now: '100' }], Array.from({ length: 5 }, () => less)]) expect(agreedChanges(bad, terms()), JSON.stringify(bad)).toBeNull();
+    const paid = terms(), set = { ...paid, fees: paid.fees.map(item => ({ ...item, asset: USDC, most: '700000' })) }; expect(agreedChanges([fee], set)).toBeNull(); expect(agreedChanges([{ ...fee, now: '700001' }], set)).toMatchObject([{ agreed: '700000', now: '700001' }]);
   });
 });

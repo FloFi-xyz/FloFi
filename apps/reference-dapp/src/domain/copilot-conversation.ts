@@ -95,7 +95,7 @@ import { networkCapabilityProfile, swapCatalogAnswer, swapCatalogQuestion } from
 import { fiatReference, lookupAsset } from './intelligence/asset-resolution';
 import { alternativeSource, amountSource, amountBalance, feeOnTopFor, relativeShortcut, shortcutAnswer, shortcutFigure, workflowTouches, NATIVE_FEE_RESERVE, type AwaitingAmount } from './amount-shortcuts';
 import { intelligenceCopy } from './intelligence/copy';
-import type { ShownLimit, ShownPlan } from './authorization-terms';
+import { signaturesAtLeast, type ShownLimit, type ShownPlan } from './authorization-terms';
 import { fundingPlaces, shownOf, type FundingAmount, type FundingOutcome, type FundingPlan, type InclusiveSpend } from './funding-plan';
 import { networkLines, totalOf, type FeeLine, type FeeWay } from './network-fees';
 import { formatUsdMillionths } from './usd-estimate';
@@ -2001,9 +2001,8 @@ const costsOf = (ways: readonly FeeWay[], fees: readonly FeeLine[], plan: Pick<F
   : { costs: { EN: [...routeLine(plan, 'EN'), ...feeLines(ways, fees, 'EN')], PT: [...routeLine(plan, 'PT'), ...feeLines(ways, fees, 'PT')] } };
 /** What the surface still has to know of the proposal another one takes the place of. */
 const keptForSurface = ({ offer, placement, again }: CopilotReply): Partial<CopilotReply> => ({ ...offer ? { offer } : {}, ...placement ? { placement } : {}, ...again ? { again } : {} });
-/** The least times a wallet is asked: once for the steps in a row on one EVM network, which a wallet may sign together, once for each on Solana, and once more where a token pays the fee and has to be allowed. */
-const askedAtLeast = (ways: readonly FeeWay[]): number => ways.reduce((sum, way, at) => { const joins = way.coin === 'ETH' && ways[at - 1]?.network === way.network, more = (item: FeeWay | undefined) => item?.kind === 'TOKEN' ? item.more : 0;
-  return sum + (joins ? Math.max(0, more(way) - more(ways[at - 1])) : 1 + more(way)); }, 0);
+/** The least times a wallet is asked, counted as the terms of the plan count it (`signaturesAtLeast`). */
+const askedAtLeast = (ways: readonly FeeWay[]): number => signaturesAtLeast(ways.map(({ network, coin }) => ({ network, solana: coin === 'SOL' })), ways.map(way => way.kind === 'TOKEN' ? way.more : 0));
 /**
  * BUILD-FLOFI-UFA-005: what the network fees are about, what pays them, the whole cost when every part of it is known, and what keeps a step from paying its own. An estimate is always marked as one, a
  * cost nobody knows is left to the simulation, and nothing is said to be free.

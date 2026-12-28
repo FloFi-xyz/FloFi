@@ -124,8 +124,9 @@ export function agreedChanges(value: unknown, terms: AuthorizationTerms): readon
     if (item!.kind === 'MINIMUM') return step.brings && item!.asset === step.brings.asset && (step.brings.least === null || now < BigInt(step.brings.least))
       ? { step: item!.step!, kind: 'MINIMUM', agreed: step.brings.least, now: now.toString(), asset: step.brings.asset, symbol: step.brings.symbol, decimals: step.brings.decimals } : null;
     const network = termNetwork(String(item!.asset)), native = item!.asset === termKey(network, null), token = networkIdentity(network) && !native ? canonicalStablecoin(networkIdentity(network)!.chain, String(item!.asset).slice(network.length + 1), 6) : null;
-    if (item!.kind !== 'FEE' || network !== step.network || !terms.fees[item!.step!] || !native && !token) return null;
-    return { step: item!.step!, kind: 'FEE', agreed: terms.fees[item!.step!]!.most, now: now.toString(), asset: String(item!.asset), symbol: token ?? (network === 'solana' ? 'SOL' : 'ETH'), decimals: token ? 6 : network === 'solana' ? 9 : 18 };
+    const fee = terms.fees[item!.step!];
+    if (item!.kind !== 'FEE' || network !== step.network || !fee || !native && !token || fee.asset === item!.asset && fee.most !== null && now <= BigInt(fee.most)) return null;
+    return { step: item!.step!, kind: 'FEE', agreed: fee.most, now: now.toString(), asset: String(item!.asset), symbol: token ?? (network === 'solana' ? 'SOL' : 'ETH'), decimals: token ? 6 : network === 'solana' ? 9 : 18 };
   });
   return changes.every(change => change !== null) ? changes as readonly TermChange[] : null;
 }
