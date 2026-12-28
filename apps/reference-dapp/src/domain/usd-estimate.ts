@@ -48,6 +48,8 @@ export function formatUsd(value: string, language: Language = 'EN'): string {
   if (whole === '0' && cents === '00') return '< $0.01';
   return `≈ $${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${cents}`;
 }
+/** Millionths of a dollar as a person reads them, rounded up to a cent. */
+export const formatUsdMillionths = (usd: bigint, language: Language = 'EN'): string => { const cents = (usd + 9_999n) / 10_000n; return formatUsd(usd < 10_000n ? '0.00' : `${cents / 100n}.${(cents % 100n).toString().padStart(2, '0')}`, language); };
 
 /** What one value box shows under its amount. `value`: a USD figure; otherwise a short reason, never a placeholder number. */
 export type UsdLine = { readonly kind: 'value' | 'test-token' | 'pending' | 'unavailable'; readonly text: string; readonly title: string };

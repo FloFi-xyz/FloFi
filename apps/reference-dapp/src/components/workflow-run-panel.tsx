@@ -15,7 +15,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useVisiblePoll } from '../state/settlement-sync';
 import { authorizeUserFundedGroup, authorizeWorkflowRunHandoff, cancelWorkflowRunHandoff, consentUserFundedGroupUpgrade, continueWorkflowRunHandoff,
-  declineUserFundedGroupCircle, permitUserFundedGroup, prepareUserFundedGroup, upgradeUserFundedGroup,
+  declineUserFundedGroupCircle, permitUserFundedGroup, prepareUserFundedGroup, renewUserFundedGroup, upgradeUserFundedGroup,
   reportUserFundedBatch, reportUserFundedRefusal, reportUserFundedRejection, resumeWorkflowRunHandoff, reviewWorkflowRunAuthorization, startUserFundedWorkflowRun, startWorkflowRunHandoff,
   workflowRunStatusHandoff } from '../app/approve-action';
 import type { eip5792 } from '@defi-workflow-engine/reference-compiler';
@@ -23,7 +23,9 @@ import { batchHandout, batchSponsorshipOf, entryPointOfGroup, evmWalletKind, isC
   signSolanaGroup, signUserOperation, walletBatchHashes, walletProfile } from './user-funded-browser';
 import { CIRCLE_CONSENT_DECLINE, CIRCLE_LEFT_OUT, CIRCLE_NOT_INCLUDED_CANCEL, CIRCLE_NOTHING_SENT, CIRCLE_PAYMENT_CONSENT, CIRCLE_SIGNATURES, circleLeftOutReason, feeAmountText, FIRST_BATCH_SIGNATURES, FIRST_USE_CONSENT, FIRST_USE_HOW, FIRST_USE_SIGNATURES, FLOFI_PAYMENT_HOW, KORA_RECOVERY_INCOMPLETE, KORA_RECOVERY_INCOMPLETE_TEXT, nativeLaterMessage } from '../domain/token-fee';
 import { agreedOwnBatch, askCircleFirst, circleChain, circlePaidGroup, floFiWalletCircleGroup, type CircleConsentOffer, type OwnerStepCircleSteps, type PreparedCircleGroup } from './flofi-wallet-circle-flow';
+import { AuthorizationChanges } from './authorization-changes';
 import { CircleConsentCard } from './circle-consent-card';
+import type { TermChange } from '../domain/authorization-terms';
 import { chosenEvmProvider, injected } from '../wallet/evm-discovery';
 import { ownBatchOf } from '../user-funded/own-batch';
 import { firstUseFactsOf } from '../user-funded/first-use-facts';
@@ -191,6 +193,16 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
   // BUILD-FLOFI-UNIVERSAL-WORKFLOW-002: a batch the wallet is still reporting, and cancellations of signed operations sent from this page.
   const [waitingBatch, setWaitingBatch] = useState(false), [revocations, setRevocations] = useState<Readonly<Record<number, string>>>({});
   const { run, plan } = claim;
+  // BUILD-FLOFI-UFA-006: what a group would do worse than what the owner agreed to, while the action in flight waits for their answer.
+  const [changes, setChanges] = useState<readonly TermChange[] | null>(null), changesAnswer = useRef<((agreed: boolean) => void) | null>(null);
+  const askChanges = (list: readonly TermChange[]) => new Promise<boolean>(resolve => { changesAnswer.current = resolve; setChanges(list); });
+  const answerChanges = (agreed: boolean) => { const resolve = changesAnswer.current; changesAnswer.current = null; setChanges(null); resolve?.(agreed); };
+  /** One group as the server prepares it now, once the owner agreed to every bound of it that is worse than what they had agreed to. Nothing reaches a wallet before. */
+  const prepareAgreed = async (index: number, handout: string | undefined, kind: string | null): Promise<Awaited<ReturnType<typeof prepareUserFundedGroup>>> => {
+    let prepared = await prepareUserFundedGroup(approvalId, index, handout, kind);
+    while (prepared.ok && prepared.value.changes?.length) { const { changes: asked } = prepared.value; if (!await askChanges(asked)) return { ok: false, code: 'AUTHORIZATION_NOT_RENEWED' }; prepared = await renewUserFundedGroup(approvalId, index, asked, handout, kind); }
+    return prepared;
+  };
   // MASTER-002 (P04): the Solana step whose request got no signature in FloFi Wallet, and when it may be asked again: that request must expire unseen first.
   const [askAgain, setAskAgain] = useState<{ readonly group: number; readonly at: number } | null>(null);
   useEffect(() => {
@@ -314,7 +326,7 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
     };
   };
   const ownerStepCircle = (index: number, step: number): OwnerStepCircleSteps<ClaimedProposal> => ({ ...circleSteps(index, step),
-    prepare: () => prepareUserFundedGroup(approvalId, index, undefined, 'FLOFI_WALLET'), loadStep: () => continueWorkflowRunHandoff(approvalId) });
+    prepare: () => prepareAgreed(index, undefined, 'FLOFI_WALLET'), loadStep: () => continueWorkflowRunHandoff(approvalId) });
   /** Prepares one group on the server, asks the owner's wallet for exactly that, and relays the answer (verified by the server). */
   const authorizeGroup = (index: number) => act(async () => {
     const attemptKey = `${approvalId}:${index}`, view = run.groups?.find(g => g.index === index) ?? null;
@@ -336,7 +348,7 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
     // prepared id is then asked of the wallet below before anything is sent.
     // MASTER-002 (P04): a Solana group is prepared for the Solana wallet that signs it: a step FloFi Wallet signs carries what its confirmation states.
     const kind = view?.chain.startsWith('solana:') ? floFiSolana ? 'FLOFI_WALLET' : 'INJECTED' : evmWalletKind();
-    const prepared = await prepareUserFundedGroup(approvalId, index, batchHandout(approvalId, index), kind);
+    const prepared = await prepareAgreed(index, batchHandout(approvalId, index), kind);
     if (!prepared.ok) {
       // MASTER-003 (P03): so does a group another wallet signs: its earlier request must have expired unseen first.
       if (prepared.code === 'SOLANA_STEP_EARLIER_REQUEST_LIVE' || prepared.code === 'SOLANA_GROUP_EARLIER_REQUEST_LIVE') setAskAgain({ group: index, at: Date.now() + SOLANA_STEP_SETTLE_MS / 2 });
@@ -622,6 +634,7 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
     {oneByOne && <p className="muted">{tr('FloFi Wallet confirms each Solana transaction separately, one after another. Steps already confirmed stay done.')}</p>}
     {/* Owner requirement (FloFi Wallet + Circle): FloFi's own consent card, before FloFi Wallet is asked anything for a Circle-paid group. */}
     {consentOffer && <CircleConsentCard offer={consentOffer} network={NETWORK[`eip155:${consentOffer.chainId}`] ?? `eip155:${consentOffer.chainId}`} onAnswer={answerConsent}/>}
+    {changes && <AuthorizationChanges changes={changes} limit={claim.terms?.limit ?? null} onAnswer={answerChanges}/>}
     {declinedStep !== null && <p role="status">{declinedStep === 'payment' ? tr(CIRCLE_PAYMENT_CONSENT.DONE) : tr(CIRCLE_CONSENT_DECLINE.DONE, String(declinedStep))}</p>}
     {refusedEndsAt !== null && <p role="status" data-payment-refused="">{refusedEndsAt > Date.now()
       ? tr('Your wallet refused this Batch Payment. FloFi never splits it into separate transfers. Check your wallet activity. You can end this workflow after {0}.',

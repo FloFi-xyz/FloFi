@@ -12,12 +12,24 @@
 import type { CanvasAction } from './canvas-lifecycle';
 
 /** BUILD-FLOFI-UFA-004: why a plan that several balances pay for has no run (`workflow-runs/funding-reservation.ts`). Nothing of it was signed. */
-export type FundingRefusal = 'FUNDING_BALANCE_RESERVED' | 'FUNDING_BALANCE_SHORT' | 'FUNDING_BALANCE_UNREAD' | 'FUNDING_RESERVATION_UNAVAILABLE';
+export type FundingRefusal = 'FUNDING_BALANCE_RESERVED' | 'FUNDING_BALANCE_SHORT' | 'FUNDING_BALANCE_UNREAD' | 'FUNDING_RESERVATION_UNAVAILABLE'
+  /** BUILD-FLOFI-UFA-006: a step of it has nothing to pay its network with, or nobody can tell. */ | 'FUNDING_FEE_UNPAID' | 'FUNDING_FEE_UNREAD';
 export const FUNDING_REFUSAL_TEXT: Readonly<Record<FundingRefusal, string>> = Object.freeze({
   FUNDING_BALANCE_RESERVED: 'Another open plan already uses this balance. Finish or end it, or ask for a new plan.',
   FUNDING_BALANCE_SHORT: 'Your balances do not cover this plan. Ask for a new one.',
   FUNDING_BALANCE_UNREAD: 'FloFi could not read your balances now. Ask for a new plan.',
   FUNDING_RESERVATION_UNAVAILABLE: 'FloFi could not read your balances now. Ask for a new plan.',
+  FUNDING_FEE_UNPAID: 'Your balances do not cover the network fees of this plan.',
+  FUNDING_FEE_UNREAD: 'FloFi could not check the network fees of this plan now. Try again.',
+});
+/** BUILD-FLOFI-UFA-006: why a plan is not started, or a step of it not handed to a wallet, beside what its owner agreed to. */
+export const AUTHORIZATION_REFUSAL_TEXT: Readonly<Record<string, string>> = Object.freeze({
+  AUTHORIZATION_REVIEW_CHANGED: 'This plan changed. Review it again.',
+  AUTHORIZATION_LIMIT_UNPROVEN: 'The fees of this plan are out of date. Ask for it again.',
+  AUTHORIZATION_TOO_LARGE: 'This plan is too long to authorize at once. Split it.',
+  AUTHORIZATION_WALLET_CHANGED: 'Connect the wallets this plan was authorized with.',
+  AUTHORIZATION_PLAN_MISMATCH: 'This step no longer matches what you authorized, so your wallet was not asked. End this workflow and ask for a new plan.',
+  AUTHORIZATION_NOT_RENEWED: 'Nothing was signed.',
 });
 /** What the chat answers when such a plan is asked to be simulated here, step by step. */
 export const FUNDING_RUNS_WHOLE = 'Choose Run workflow: this plan is simulated and signed as a whole.';

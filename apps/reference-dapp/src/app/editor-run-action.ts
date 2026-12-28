@@ -13,7 +13,7 @@
  */
 import { headers } from 'next/headers';
 import { accountHost, currentAccountSession } from '../accounts/account-host';
-import { endedBefore, mayRunAgain, readEditorRunConfig, startEditorRun, type EditorRunStarted } from '../editor/approval';
+import { endedBefore, mayRunAgain, readEditorRunConfig, startEditorRun, type EditorReview, type EditorRunStarted } from '../editor/approval';
 import { createPgHandoffStore, createPgWorkflowRunStore, deploymentEngineRuntime, fixedWindow } from '../platform/index';
 import { EMBEDDED_APPROVAL_PATH } from '../server/embedded-approval';
 import type { NetworkFeeFacts } from '../domain/network-fees';
@@ -51,7 +51,8 @@ export async function editorWorkflowMayRunAgain(approvalId: string): Promise<boo
  * codes: EDITOR_RUNS_NOT_ENABLED, ACCOUNT_SESSION_REQUIRED, EDITOR_WORKFLOW_* (with the 0-based `step` that could not be represented exactly),
  * the composition's and gates' own codes, REVIEW_BLOCKED, HANDOFF_RATE_LIMITED, HANDOFF_PENDING_LIMIT.
  */
-export async function startEditorWorkflowRun(workflow: unknown, /** BUILD-FLOFI-UFA-004: the approval this plan was started with before. Refused with EDITOR_RUN_ALREADY_STARTED unless nothing of it was done. */ before: string | null = null): Promise<Result<EditorRunStarted>> {
+export async function startEditorWorkflowRun(workflow: unknown, /** BUILD-FLOFI-UFA-004: the approval this plan was started with before. Refused with EDITOR_RUN_ALREADY_STARTED unless nothing of it was done. */ before: string | null = null,
+  /** BUILD-FLOFI-UFA-006: what the page showed and its owner agreed to by starting it. The server builds it again and refuses anything else (AUTHORIZATION_REVIEW_CHANGED). */ review: EditorReview | null = null): Promise<Result<EditorRunStarted>> {
   try {
     const env = process.env, config = readEditorRunConfig(env);
     if (!config.enabled) return { ok: false, code: 'EDITOR_RUNS_NOT_ENABLED' };
@@ -63,6 +64,6 @@ export async function startEditorWorkflowRun(workflow: unknown, /** BUILD-FLOFI-
     const host = await platformStateHost(env), handoffs = createPgHandoffStore(host.db, host.tenantId);
     if (before !== null && !await endedBefore(createPgWorkflowRunStore(host.db, host.tenantId), handoffs, session.accountId, before, new Date())) return { ok: false, code: 'EDITOR_RUN_ALREADY_STARTED' };
     return await startEditorRun({ config, origin: config.origin, handoffs, allow: fixedWindow(host.db, host.tenantId).allow,
-      runtime: deploymentEngineRuntime(env), now: new Date() }, session.accountId, workflow);
+      runtime: deploymentEngineRuntime(env), now: new Date() }, session.accountId, workflow, review ? { review } : {});
   } catch (cause) { return failure(cause); }
 }

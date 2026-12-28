@@ -207,6 +207,8 @@ test('BUILD-FLOFI-UFA-004: a payment no single balance covers becomes one plan, 
   await button(page.locator('body'), 'New conversation').click(); await expect(log(page)).toHaveCount(0); const before = agent.bodies.length; await say(page, `send 100000 USDC on Base to ${BRUNO}`);
   await expect(log(page)).toContainText(/From: 60,?000 USDC · Base \+ 41[\d.,]+ USDC · Arbitrum One/); await expect(button(plan, 'Run workflow')).toBeEnabled(); expect(agent.bodies.length).toBe(before);
   agent.says('Sure.'); await say(page, 'thanks'); kept(agent, [/60[.,]?000/, /From: /, ...asked.map(units => formatAssetAmount(units, 6)), wallet.address], before);
+  // BUILD-FLOFI-UFA-006: the terms the page sends are the ones the server builds from the same workflow. Past that check, the plan waits only for the bridge, which this deployment does not run, and nothing was created.
+  await button(plan, 'Run workflow').click(); await expect(plan).toContainText('FLOW_NOT_ENABLED_IN_DEPLOYMENT'); expect(await query('SELECT handoff_id FROM mcp_handoffs WHERE requester_kind = $1', ['EDITOR_SESSION'])).toEqual([]);
   await unasked(page); networkGuard.assertClean();
 });
 

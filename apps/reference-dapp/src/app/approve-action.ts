@@ -21,7 +21,7 @@ import { applyApproval, claimApproval, openBrowserApproval, previewApproval, res
   workflowRunContinue, workflowRunResume, workflowRunReview, workflowRunStart, workflowRunStatus, type ApprovalPreview, type ApprovalView,
   type ApprovalSurface, type ClaimedProposal } from '../platform/index';
 import { shareAppliedMcpApproval, viewAppliedMcpApproval, workflowRunUserFundedAuthorize, workflowRunUserFundedConsent, workflowRunUserFundedDecline, workflowRunUserFundedPermit, workflowRunUserFundedUpgrade, workflowRunUserFundedPrepare,
-  workflowRunUserFundedReport, workflowRunUserFundedStart, workflowRunUserFundedWalletRefused, workflowRunUserFundedWalletRejected } from '../platform/approve';
+  workflowRunUserFundedRenew, workflowRunUserFundedReport, workflowRunUserFundedStart, workflowRunUserFundedWalletRefused, workflowRunUserFundedWalletRejected } from '../platform/approve';
 import type { PreparedGroupView } from '../workflow-runs/service';
 import { canvasWorkflowOfStrategy } from '../editor/workflow-strategy';
 import type { WalletWorkflowReviewView } from '../delegation/views';
@@ -168,6 +168,10 @@ export async function startUserFundedWorkflowRun(approvalId: string, profile: un
 /** What the owner's wallet signs for one execution group now (`wallet`: this browser's EVM wallet kind, as `evmWalletKind` reports it). */
 export async function prepareUserFundedGroup(approvalId: string, groupIndex: number, handout?: string, wallet?: string | null): Promise<Result<PreparedGroupView>> {
   return runAction((s, w) => workflowRunUserFundedPrepare(s, approvalId, w, groupIndex, handout, wallet ?? undefined));
+}
+/** BUILD-FLOFI-UFA-006: the owner agreed to what changed since they started the plan (`changes` of the group's preparation). The group is prepared again and compared with it; nothing is signed or sent. */
+export async function renewUserFundedGroup(approvalId: string, groupIndex: number, agreed: unknown, handout?: string, wallet?: string | null): Promise<Result<PreparedGroupView>> {
+  return runAction((s, w) => workflowRunUserFundedRenew(s, approvalId, w, groupIndex, agreed, handout, wallet ?? undefined));
 }
 /**
  * ADR-0010: the owner's USDC permit for a group whose network fee Circle fronts and the owner pays in USDC; returns the operation the owner's wallet

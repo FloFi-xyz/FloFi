@@ -8,11 +8,13 @@
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { editorWorkflowRunAvailability, startEditorWorkflowRun } from '../app/editor-run-action';
-import type { EditorRunReadiness } from '../domain/editor-run';
+import { AUTHORIZATION_REFUSAL_TEXT, type EditorRunReadiness } from '../domain/editor-run';
+import type { EditorReview } from '../editor/approval';
 import { useLocale } from '../i18n/locale';
 
 /** Refusals the owner can act on, in plain words; any other code is shown with the generic sentence. */
 const REFUSAL_TEXT: Readonly<Record<string, string>> = {
+  ...AUTHORIZATION_REFUSAL_TEXT,
   ACCOUNT_SESSION_REQUIRED: 'Sign in to FloFi to run this workflow from the Editor.',
   EDITOR_RUNS_NOT_ENABLED: 'Running a whole workflow is not enabled on this FloFi deployment.',
   WORKFLOW_RUNS_NOT_ENABLED: 'Running a whole workflow is not enabled on this FloFi deployment.',
@@ -42,8 +44,9 @@ export function releaseRunStart(): void { if (!starting) return; starting = fals
  * `pageWide` (V2 only): one start at a time across remounts. /app renders one control that never remounts mid-start, so it keeps its own.
  * `compact` (BUILD-FLOFI-UFA-004): a funding plan's only way to run, so it is the stage's one action: the button alone, and the reason when it cannot start.
  */
-export function EditorRunAction({ workflow, readiness, steps, pageWide = false, compact = false, before = null, onStarted }: { workflow: unknown; readiness: EditorRunReadiness; steps: number; pageWide?: boolean | undefined;
-  compact?: boolean; /** The approval this same workflow was started with before: the server starts it anew only when nothing of that was done. */ before?: string | null; /** The run's approval exists, just before its page opens. */ onStarted?: (approvalId: string) => void }) {
+export function EditorRunAction({ workflow, readiness, steps, pageWide = false, compact = false, before = null, review = null, onStarted }: { workflow: unknown; readiness: EditorRunReadiness; steps: number; pageWide?: boolean | undefined;
+  compact?: boolean; /** The approval this same workflow was started with before: the server starts it anew only when nothing of that was done. */ before?: string | null;
+  /** BUILD-FLOFI-UFA-006: the terms of the plan as the conversation gave them, which this press agrees to. */ review?: EditorReview | null; /** The run's approval exists, just before its page opens. */ onStarted?: (approvalId: string) => void }) {
   const { t } = useLocale();
   const [enabled, setEnabled] = useState<boolean | null>(null), [ownBusy, setBusy] = useState(false), [refusal, setRefusal] = useState<{ code: string; step?: number } | null>(null);
   const shared = useSyncExternalStore(subscribeStart, () => starting, () => false);
@@ -59,7 +62,7 @@ export function EditorRunAction({ workflow, readiness, steps, pageWide = false, 
     if (pageWide && !claimed) return;
     acting.current = true; setBusy(true); setRefusal(null);
     try {
-      const started = await (before === null ? startEditorWorkflowRun(workflow) : startEditorWorkflowRun(workflow, before));
+      const started = await (review ? startEditorWorkflowRun(workflow, before, review) : before === null ? startEditorWorkflowRun(workflow) : startEditorWorkflowRun(workflow, before));
       if (!started.ok) { setRefusal({ code: started.code, ...started.step === undefined ? {} : { step: started.step } }); return; }
       // Same-origin only: the approval page of this FloFi, with the link's secret in the fragment (never sent to a server in a URL).
       const target = new URL(started.value.approvalUrl);

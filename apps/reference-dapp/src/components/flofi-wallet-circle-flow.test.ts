@@ -82,7 +82,7 @@ describe('owner requirement: /approve asks before loading a FloFi Wallet owner-s
     }
   });
   it('a transient answer is shown and nothing is loaded, so asking again can still find Circle', async () => {
-    for (const code of ['USER_FUNDED_RPC_UNAVAILABLE', 'WORKFLOW_RUN_CHANGED', 'EXECUTION_PAUSED']) {
+    for (const code of [/* BUILD-FLOFI-UFA-006: not what was agreed, or not agreed to now */ 'AUTHORIZATION_PLAN_MISMATCH', 'AUTHORIZATION_NOT_RENEWED', 'USER_FUNDED_RPC_UNAVAILABLE', 'WORKFLOW_RUN_CHANGED', 'EXECUTION_PAUSED']) {
       wallet.log.length = 0;
       const { flow } = steps(async () => ({ ok: false, code }), true);
       expect(await askCircleFirst(flow), code).toEqual({ ok: false, code });
