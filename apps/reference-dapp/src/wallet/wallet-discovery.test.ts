@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { chooseEvmWallet, chosenEvmProvider, clearChosenEvmWallet, evmWalletEntries, evmWalletIdentity, incompatibleWalletMessage, injected } from './evm-discovery';
+import { chooseEvmWallet, chosenEvmProvider, clearChosenEvmWallet, evmWalletEntries, evmWalletIdentity, incompatibleWalletMessage, injected, standInEvmProvider } from './evm-discovery';
 import { orderWalletChoices, safeWalletIcon, undetectedWallets, updateWalletPreference, walletPreference, type WalletChoice } from './wallet-registry';
 
 const ICON = 'data:image/svg+xml;base64,PHN2Zy8+';
@@ -51,6 +51,14 @@ describe('canonical EVM discovery', () => {
     expect(injected()).toBe(rabby); expect(chosenEvmProvider()).toBeNull();
     expect(chooseEvmWallet('evm:unknown')).toBeNull();
     for (const wallet of [metaMask, rabby, phantomEvm, brave]) expect(wallet.request).not.toHaveBeenCalled();
+  });
+  it('says when the wallet read only stands in for the remembered one, until that one announces itself or the person chooses', () => {
+    const target = browser(); announce(target, metaMask, { rdns: 'io.metamask', uuid: 'a', name: 'MetaMask' });
+    injected(); announce(target, metaMask, { rdns: 'io.metamask', uuid: 'a', name: 'MetaMask' });
+    expect(injected()).toBe(metaMask); expect(standInEvmProvider()).toBe(false);
+    updateWalletPreference({ evm: 'io.rabby' }); expect(injected()).toBe(metaMask); expect(standInEvmProvider()).toBe(true);
+    announce(target, rabby, { rdns: 'io.rabby', uuid: 'b', name: 'Rabby Wallet' }); expect(injected()).toBe(rabby); expect(standInEvmProvider()).toBe(false);
+    chooseEvmWallet('evm:a'); expect(injected()).toBe(metaMask); expect(standInEvmProvider()).toBe(false);
   });
   it('offers a legacy window.ethereum as a generic browser wallet only when nothing announces, never as MetaMask', () => {
     browser(provider({ isMetaMask: true }));

@@ -25,14 +25,16 @@ const f = vi.hoisted(() => ({
   /** The page's opening read of that session, while it is still on its way. */
   opening: null as Promise<{ account: string; expiresAt: string } | null> | null,
   calls: { connect: 0, challenge: 0, signIn: 0, simulate: 0, personalSign: 0 }, signOuts: 0,
+  /** The wallet read now only stands in for the remembered one, which has not announced itself. */ standIn: false, provider: null as { name: string } | null,
 }));
+vi.mock('../wallet/evm-discovery', () => ({ standInEvmProvider: () => f.standIn }));
 vi.mock('../i18n/locale', () => ({ useLocale: () => ({ t: (text: string) => text }) }));
 vi.mock('./workflow-store', () => ({ useWorkflow: () => ({ runtimeWorkflow: { schemaVersion: '1.0.0', workflowId: 'wf-router', revision: 1, nodes: f.nodes, resourceEdges: [] } }) }));
 vi.mock('./settlement-sync', () => ({ useSettlementSync: () => undefined }));
 vi.mock('./wallet-request-lifecycle', () => ({ watchWalletResponse: vi.fn(), walletResultStorage: () => null, rememberWalletReport: vi.fn(), forgetWalletReport: vi.fn(),
   readWalletReports: () => [], walletReportRecorded: () => false }));
 vi.mock('./build009-wallet-store', () => ({
-  useBuild009Wallet: () => ({ account: f.connected?.account ?? null, chainId: f.connected?.chainId ?? null, session: async () => f.connected,
+  useBuild009Wallet: () => ({ account: f.connected?.account ?? null, chainId: f.connected?.chainId ?? null, provider: f.provider, session: async () => f.connected,
     connect: async () => { f.calls.connect++; return f.selected; }, switchTo: async () => undefined }),
   injected: () => ({ request: async ({ method }: { method: string }) => { if (method === 'personal_sign') { f.calls.personalSign++; return '0x' + '11'.repeat(65); } throw new Error('DENIED'); } }),
 }));
@@ -49,7 +51,7 @@ vi.mock('../app/router-action', () => {
     routerHandoff: refused, routerInvalidate: refused, routerObserve: refused, routerRefresh: refused, routerReport: refused, routerReview: refused, routerWalletFailure: refused,
     routerSimulate: async () => { f.calls.simulate++; return { ok: false, code: 'ROUTER_SIMULATION_DOUBLE' }; } };
 });
-const { RouterProvider, useRouter } = await import('./router-store');
+const { RouterProvider, useRouter } = await import('./router-store'), { resetSessionsForTests } = await import('./session-status');
 
 let host: HookHarness, store: ReturnType<typeof useRouter>;
 function Probe() { store = useRouter(); return null; }
@@ -62,7 +64,8 @@ beforeEach(() => {
   f.connected = null; f.selected = null; f.floFiSession = null; f.calls = { connect: 0, challenge: 0, signIn: 0, simulate: 0, personalSign: 0 };
   f.nodes = [createRouterNode('bridge', { source: 'Base', destination: 'Arbitrum', token: 'USDC', amount: '1', recipient: '', slippage: '100', routing: 'AUTO' })];
   f.status = null; f.opening = null; f.signOuts = 0;
-  vi.stubGlobal('window', { localStorage: { getItem: () => null, setItem: () => undefined } });
+  f.standIn = false; f.provider = null; resetSessionsForTests();
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { localStorage: { getItem: () => null, setItem: () => undefined } }));
 });
 afterEach(() => { host.unmount(); vi.unstubAllGlobals(); });
 
@@ -108,6 +111,47 @@ describe('MASTER-003 P13: the opening read of the session runs beside a sign-in,
     expect(store.session?.account).toBe(OWNER); expect(f.calls.signIn).toBe(1);
     answer(earlier); await settle();
     expect(store.session?.account).toBe(OWNER); expect(f.signOuts).toBe(0); expect(store.notice).toBeNull();
+  });
+});
+
+describe('FLOFI-PRODUCT-FIX-013 P01: a valid session outlives another extension that answers first', () => {
+  const OTHER = '0x' + 'cd'.repeat(20), signedIn = { account: OWNER, expiresAt: '2999-01-01T00:00:00.000Z' };
+  it('waits for the remembered wallet, unused, and is resumed when it answers, without a signature', async () => {
+    f.floFiSession = signedIn; f.connected = { account: OTHER, chainId: '0x1' }; f.standIn = true;
+    read(); await settle();
+    expect(store.session).toBeNull(); expect(f.signOuts).toBe(0); expect(store.notice).toBeNull();
+    f.connected = { account: OWNER, chainId: '0x2105' }; f.standIn = false; read(); await settle();
+    expect(store.session?.account).toBe(OWNER); expect(f.signOuts).toBe(0); expect(f.calls).toMatchObject({ challenge: 0, personalSign: 0, signIn: 0 });
+  });
+  it('stops being used when the other extension appears after it was restored, and is not ended', async () => {
+    f.floFiSession = signedIn; read(); await settle(); expect(store.session?.account).toBe(OWNER);
+    f.connected = { account: OTHER, chainId: '0x1' }; f.standIn = true; read(); await settle();
+    expect(store.session).toBeNull(); expect(f.signOuts).toBe(0);
+  });
+  it('ends as before when the person\'s own wallet shows another account: at once, after waiting, and after it was in use', async () => {
+    f.floFiSession = signedIn; f.connected = { account: OTHER, chainId: '0x1' }; read(); await settle();
+    expect(f.signOuts).toBe(1); expect(store.session).toBeNull(); expect(store.notice).toBe('ROUTER_WALLET_ACCOUNT_CHANGED');
+    host.unmount(); host = new HookHarness(); f.standIn = true; read(); await settle(); expect(f.signOuts).toBe(1);
+    f.standIn = false; f.connected = { account: '0x' + 'ef'.repeat(20), chainId: '0x1' }; read(); await settle(); expect(f.signOuts).toBe(2);
+    host.unmount(); host = new HookHarness(); f.connected = { account: OWNER, chainId: '0x1' }; read(); await settle(); expect(store.session?.account).toBe(OWNER);
+    f.standIn = true; f.connected = { account: OTHER, chainId: '0x1' }; read(); await settle(); expect(f.signOuts).toBe(3); expect(store.session).toBeNull();
+  });
+  const hold = async () => { f.floFiSession = signedIn; f.connected = { account: OTHER, chainId: '0x1' }; f.standIn = true; read(); await settle(); expect(store.session).toBeNull(); };
+  it.each([[OTHER, 'another wallet verified meanwhile'], [null, 'a session that ended meanwhile']])('is neither ended nor resumed once the server no longer has it (%s, %s)', async (account, _reason) => { void _reason;
+    for (const connected of [OTHER, OWNER]) {
+      await hold(); f.floFiSession = account ? { ...signedIn, account } : null; f.connected = null; read(); await settle();
+      f.standIn = false; f.connected = { account: connected, chainId: '0x1' }; read(); await settle();
+      expect(f.signOuts).toBe(0); expect(store.session).toBeNull(); expect(store.notice).toBeNull(); host.unmount(); host = new HookHarness();
+    }
+  });
+  it('is resumed when its own wallet arrives locked, as when the page opens with it locked', async () => {
+    await hold(); f.standIn = false; f.connected = null; read(); await settle(); expect(store.session?.account).toBe(OWNER); expect(f.signOuts).toBe(0);
+  });
+  it('ends when the person chooses the wallet that stood in, whose account does not change', async () => {
+    await hold(); f.standIn = false; f.provider = { name: 'chosen' }; read(); await settle(); expect(f.signOuts).toBe(1); expect(store.notice).toBe('ROUTER_WALLET_ACCOUNT_CHANGED');
+  });
+  it('ends when the person signs in with the other wallet', async () => {
+    await hold(); await act(() => store.signIn()); expect(f.signOuts).toBe(1); expect(f.calls.signIn).toBe(1); expect(store.session?.account).toBe(OTHER); expect(store.notice).toBeNull();
   });
 });
 

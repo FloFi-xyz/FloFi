@@ -874,9 +874,9 @@ export function AccountTelegram({ owner: ownerProp, proof, restoring = false, sc
   restoring?: boolean | undefined; /** The account the page was loaded for, when its caller knows it. */ scope?: string | undefined; /** Offers the read-only portfolio access of the chat: given on a page, never in FloFi's chat. */ grant?: boolean | undefined; render(view: AccountTelegramView): ReactNode }) {
   const { t, language } = useLocale(), text = useAutomationText();
   const owner = useStableOwner(ownerProp ?? null);
-  const proofKey = `${proof?.proven ?? ''}|${proof?.accountKey ?? ''}`;
-  const [read, setRead] = useState<{ key: string; available: boolean; overview: OverviewView | null; code: string | null } | null>(null);
-  const key = `${owner?.namespace ?? ''}:${owner?.address ?? ''}|${proofKey}`;
+  const reader = proof?.refresh, lost = useLostProofs(owner, proof);
+  const key = useMemo(() => ({ owner, reader, lost }), [owner, reader, lost]);
+  const [read, setRead] = useState<{ key: typeof key; available: boolean; overview: OverviewView | null; code: string | null } | null>(null);
   // Availability is read with the first overview only (as Automations does); later reads (a refresh, an open code's poll) read the overview alone.
   // Each read is this session's own (a signal: never joined to a request started under earlier credentials); a newer read or unmount aborts it.
   const generation = useRef(0), enabled = useRef<boolean | null>(null), reading = useRef<AbortController | null>(null);
@@ -958,7 +958,8 @@ const mayOwn = (r: Pick<RouteCapability, 'reason' | 'network'>, otherWallet: Rou
  * broadened). A refusal or a failed read is never shown as an empty list: it asks for that wallet's proof, or offers Retry, keeping what it showed.
  */
 type OtherWalletRead = { readonly key: string; readonly status: 'loading' | 'ok' | 'required' | 'error'; readonly value: OverviewView | null };
-function useOtherWalletOverview(other: WorkflowOwner | null, proven: string | null | undefined, enabled: boolean) {
+function useOtherWalletOverview(other: WorkflowOwner | null, proof: Partial<Pick<AutomationNavigation['proof'], 'proven' | 'accountKey' | 'refresh'>> | null | undefined, enabled: boolean) {
+  const reader = proof?.refresh, lost = useLostProofs(other, proof), proven = Boolean(other && proof?.proven === other.address);
   const key = other ? `${other.namespace}:${other.address}` : null;
   const [read, setRead] = useState<OtherWalletRead | null>(null);
   const [generation, setGeneration] = useState(0), reading = useRef<AbortController | null>(null);
@@ -978,9 +979,12 @@ function useOtherWalletOverview(other: WorkflowOwner | null, proven: string | nu
       setRead(current => ({ key, status: required ? 'required' : 'error', value: required || current?.key !== key ? null : current.value }));
     }).finally(() => { if (reading.current === controller) reading.current = null; });
     return () => controller.abort();
-  // `other` is stable per identity (`useStableOwner`); a new proof of that wallet or an explicit reload reads it again.
-  }, [enabled, key, proven, generation]);
+  // `other` is stable per identity (`useStableOwner`); another FloFi account, a proof that ended or an explicit reload reads it again.
+  }, [enabled, key, reader, lost, generation]);
   const reload = useCallback(() => setGeneration(value => value + 1), []);
+  // A proof that arrives changes only an answer the server had refused for want of it.
+  const refused = read?.key === key && read.status === 'required';
+  useEffect(() => { if (proven && refused) reload(); }, [proven, refused, reload]);
   /** P11: as the shown wallet's own section, an open code's repeated read joins the one in flight. */
   const poll = useCallback(() => { if (!reading.current) reload(); }, [reload]);
   return { read: enabled && read?.key === key ? read : null, reload, poll };
@@ -992,12 +996,25 @@ function useStableOwner(owner: WorkflowOwner | null | undefined): WorkflowOwner 
   return useMemo(() => owner ? { namespace: owner.namespace, address: owner.address } : null, [key]);
 }
 
+/**
+ * FLOFI-PRODUCT-FIX-013 (P01): how many times the proof of `owner` ended in this page (expired, revoked) or the FloFi account changed. What was read before is then
+ * read again. A proof that arrives, or the account becoming known, is not one: the server answered from the sessions it already held.
+ */
+function useLostProofs(owner: WorkflowOwner | null, proof: { readonly proven?: string | null; readonly accountKey?: string | null } | null | undefined): number {
+  const proven = Boolean(owner && proof?.proven === owner.address), [state, setState] = useState({ proven, account: proof?.accountKey ?? null, lost: 0 });
+  const account = proof?.accountKey ?? state.account;
+  const lost = state.lost + (state.proven && !proven || state.account !== null && account !== state.account ? 1 : 0);
+  if (state.proven !== proven || state.account !== account) setState({ proven, account, lost });
+  return lost;
+}
+
 /** The V2 sidebar and chat use one owner-verified overview. On Automations the workspace
  * supplies it directly, including its mutation refreshes. No count survives a scope change. */
 export function usePendingSignatures(ownerProp: WorkflowOwner | null, proof: Pick<AutomationNavigation['proof'], 'proven' | 'accountKey' | 'refresh'>,
   workspace: boolean, plans: boolean) {
   const owner = useStableOwner(ownerProp);
-  const scope = useMemo(() => ({ owner, workspace, plans }), [owner, proof.refresh, proof.proven, proof.accountKey, workspace, plans]);
+  const lost = useLostProofs(owner, proof), latestProof = useRef(proof); latestProof.current = proof;
+  const scope = useMemo(() => ({ owner, workspace, plans }), [owner, proof.refresh, lost, workspace, plans]);
   const [result, setResult] = useState<{ scope: typeof scope; count: number; proposals: number; rules?: OverviewView['rules'] } | null>(null);
   const expiry = useRef<ReturnType<typeof setTimeout> | null>(null);
   const publish = useCallback((view: OverviewView | null) => {
@@ -1027,7 +1044,7 @@ export function usePendingSignatures(ownerProp: WorkflowOwner | null, proof: Pic
         publish(view);
         // The page's own overview, read here every half minute: what it draws at once when it is opened, while it reads again (nothing of it is acted on before).
         // An answer asked before this tab was left, or before a wallet proof, is not kept: `forgetPages` ran meanwhile.
-        if (view && generation === portfolioGeneration()) keepPage('automations', automationsIdentity(selected, proof), view);
+        if (view && generation === portfolioGeneration()) keepPage('automations', automationsIdentity(selected, latestProof.current), view);
       }, () => { if (active && pending === controller) publish(null); }).finally(() => { if (pending === controller) pending = null; });
     };
     const wake = () => {
@@ -1068,13 +1085,11 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
   const owner = useStableOwner(ownerProp);
   const ownerKey = owner ? `${owner.namespace}:${owner.address}` : null;
   const proven = Boolean(owner && proof?.proven === owner.address);
-  const [proofState, setProofState] = useState({ proven, generation: 0 });
-  const proofGeneration = proofState.generation + (proofState.proven && !proven ? 1 : 0);
-  if (proofState.proven !== proven) setProofState({ proven, generation: proofGeneration });
+  const proofGeneration = useLostProofs(owner, proof);
   // The proof reader changes when the connected wallet or signed-in FloFi account changes.
   const proofReader = proof?.refresh;
   const [sessionRevision, setSessionRevision] = useState(0);
-  const scope = useMemo(() => ({ owner, proofReader, proofGeneration, sessionRevision }), [owner, proofReader, proofGeneration, sessionRevision, proof?.accountKey]);
+  const scope = useMemo(() => ({ owner, proofReader, proofGeneration, sessionRevision }), [owner, proofReader, proofGeneration, sessionRevision]);
   const currentScope = useRef(scope);
   currentScope.current = scope;
   const reader = useRef<{ scope: typeof scope; pending: { promise: Promise<void>; controller: AbortController } | null; queued: Promise<void> | null } | null>(null);
@@ -1101,7 +1116,7 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
   const [review, setReview] = useState<ReviewView | null>(null);
   const delegation = useDelegation(enabled ? owner : null, proven, scope);
   const other = useStableOwner(otherWallet?.owner && owner && otherWallet.owner.namespace !== owner.namespace ? otherWallet.owner : null);
-  const { read: otherRead, reload: reloadOther, poll: pollOther } = useOtherWalletOverview(other, otherWallet?.proof?.proven, enabled === true);
+  const { read: otherRead, reload: reloadOther, poll: pollOther } = useOtherWalletOverview(other, otherWallet?.proof, enabled === true);
   const refreshDelegation = delegation.refresh;
   const overview = snapshot?.scope === scope ? snapshot.value : null, last = Boolean(overview && snapshot?.last);
   useEffect(() => { onOverview?.(error ? null : overview); }, [onOverview, overview, error]);

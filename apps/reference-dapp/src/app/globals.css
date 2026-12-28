@@ -1601,7 +1601,7 @@
 @media(max-width:700px){.dashboard-run-detail>.technical-workspace>summary{padding-inline:18px}}
 /* BUILD-COPILOT-001: Copilot answers, clarification options and the AI-proposal notice. */
 /* BUILD-CHAT-LEARNING-002: Privacy & memory (Settings), outside the chat. */
-.privacy-controls{display:grid;gap:12px;font-size:14px;overflow-wrap:anywhere}.privacy-controls p,.privacy-controls h2,.privacy-controls h3{margin:0;line-height:1.5}.privacy-controls h3{font-size:14px}.privacy-toggle{display:flex;gap:10px;align-items:flex-start;font-weight:400;line-height:1.5}.privacy-toggle input{margin-top:4px}.privacy-field{display:flex;gap:6px;align-items:center}.privacy-list{list-style:none;margin:0;padding:0;display:grid;gap:6px}.privacy-list li{display:flex;justify-content:space-between;align-items:center;gap:8px}.privacy-list button{min-height:28px;border-radius:6px;padding:0 8px}
+.privacy-controls code{font-size:.95em}.privacy-list{list-style:none;flex:1 1 100%;margin:0;padding:0;display:grid;gap:8px;font-size:13px;overflow-wrap:anywhere}.privacy-list li{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .header-settings-menu a.header-settings-action{width:100%;min-height:36px;padding:8px 10px;border-radius:5px;text-align:left;color:var(--muted);font-size:12px;text-decoration:none}
 .copilot-notes{margin:6px 0 0;padding-left:16px;font-size:11px;line-height:1.5;color:var(--muted);overflow-wrap:anywhere}.copilot-options{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.copilot-options button{min-height:32px;border-radius:6px;padding:0 10px;font-weight:700}.copilot-notice{color:var(--blue)}
 /* BUILD-MCP-002: the external proposal on /approve */

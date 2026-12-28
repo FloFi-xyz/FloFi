@@ -56,7 +56,8 @@ Rotating `FLOFI_LEARNING_SECRET` detaches every stored meaning, choice and evide
 
 1. Web, any visitor: "Swap 0.1 SOL to devUSDC on sol dev" → FloFi asks → choose *Solana Devnet* → proposal. "Swap 0.2 SOL to devUSDC on sol dev" →
    proposal with the note "“sol dev” read as Solana Devnet — as you chose earlier in this conversation". No Memory panel, no Remember button.
-2. Settings → Privacy & memory: prove a test wallet (sign-in message only). With T2 under consent, turn on *Learn from how I use the Copilot*.
+2. Settings → Privacy & memory: prove a test wallet (sign-in message only). With T2 under consent, turn on *Learn from how I use the Copilot* (offered only
+   with `FLOFI_COPILOT_AGENT=off`: the agent infers no meanings, LEARNING-PRIVACY §5).
 3. Repeat step 1 in a new conversation and **Apply** the second proposal (do not simulate or execute) → Privacy & memory lists "sol dev → Solana
    Devnet (test network) · learned from your choices"; a later conversation shows "— learned from your earlier choices".
 4. Another wallet / browser: the same request is asked again (no inheritance).

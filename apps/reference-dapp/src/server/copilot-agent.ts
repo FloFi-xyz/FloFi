@@ -123,6 +123,8 @@ export function agentBudget(env: Env): CopilotAgentBudget {
  * switch is read without case, and the words sibling switches use (`disabled`, `false`, `0`) turn it off too: a break-glass must not fail on spelling.
  */
 export const copilotAgentEnabled = (env: Env): boolean => !['off', 'disabled', 'false', '0'].includes(env.FLOFI_COPILOT_AGENT?.trim().toLowerCase() ?? '');
+/** Whether the web chat of this deployment is answered by the agent (configuration only), which infers no meaning from the person's words. */
+export const webAgentAnswers = (env: Env): boolean => env.FLOFI_COPILOT === 'live' && copilotAgentEnabled(env);
 
 // ── Instructions ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 export type CopilotAgentSurface = 'WEB' | 'TELEGRAM' | 'WHATSAPP';

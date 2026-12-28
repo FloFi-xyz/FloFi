@@ -3,7 +3,7 @@
 import { reservedWallets } from '../domain/wallet-context';
 import { solanaSessionCanSign } from '../wallet/solana-wallet';
 import { useFloFiPrivy } from '../accounts/privy-context';
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocale } from '../i18n/locale';
 import type { ShellView } from '../components/app-shell';
@@ -19,6 +19,11 @@ import { useJupiter } from '../state/jupiter-store';
 import { useCredentials } from '../state/credentials-store';
 import { evmNetworkRef, type ConnectedWallet } from '../state/wallet-connection';
 import { isFloFiWalletChoice } from '../wallet/flofi-wallet-sync';
+import { pageRead } from '../app/page-reads';
+import { useProductBootstrap } from '../state/product-bootstrap';
+import { sessionIdentity } from '../state/early-reads';
+import { forgetPage, keepPage, recallPage } from '../state/page-memory';
+import { identityEpoch } from '../state/returned-identity';
 import { SITE_LINKS } from '../components/site/site-copy';
 import type { AccountSection } from './account-dialog';
 import { ExecutionHistory } from './history';
@@ -28,6 +33,7 @@ import { Icon, paths } from './icons';
 import { requestProductTour } from './tour-state';
 import { SIGN_IN } from './paths';
 import { Waiting } from './waiting';
+import { Row } from './settings-row';
 import styles from './settings.module.css';
 import shell from './shell.module.css';
 
@@ -65,8 +71,17 @@ export function SettingsDialog({ tab, setTab, close, settings, wallet, wallets, 
   const titleId = useId(), panelId = useId();
   const tabs = TABS, shown = tab;
   // The account as the server reports it (public data only), read when the dialog opens and again after a change made here.
-  const [account, setAccount] = useState<AccountState | null>(null), [accountRead, setAccountRead] = useState(false);
-  const loadAccount = useCallback(() => { setAccountRead(false); void accountState().then(setAccount, () => setAccount(null)).finally(() => setAccountRead(true)); }, []);
+  // What it last said for this same person is drawn at once while it is read again.
+  const { conversationScope = null } = useProductBootstrap(), identity = sessionIdentity(conversationScope, useFloFiPrivy());
+  const readFor = useRef(identity); readFor.current = identity;
+  const [remembered] = useState(() => recallPage<AccountState>('account', identity));
+  const [account, setAccount] = useState<AccountState | null>(remembered), [accountRead, setAccountRead] = useState(remembered !== null);
+  const loadAccount = useCallback(() => {
+    setAccountRead(shown => shown && remembered !== null);
+    const asked = readFor.current, epoch = identityEpoch();
+    // Remembered only for whoever was asked about: not across a return to the tab, a proof, or another Privy user.
+    void pageRead('account', accountState).then(value => { setAccount(value); if (epoch === identityEpoch() && (asked === null || asked === readFor.current)) keepPage('account', readFor.current, value); }, () => { setAccount(null); forgetPage('account'); }).finally(() => setAccountRead(true));
+  }, [remembered]);
   useEffect(() => { loadAccount(); }, [loadAccount]);
   // A modal dialog of the platform: focus is held inside it, Escape closes it, and the page behind is inert.
   useEffect(() => {
@@ -120,10 +135,6 @@ export function SettingsDialog({ tab, setTab, close, settings, wallet, wallets, 
   </dialog>, host);
 }
 
-/** `labelId` names the row's label, for the control it labels (FRONTEND-UX-1). */
-function Row({ label, labelId, hint, children }: { label: string; labelId?: string; hint?: string | undefined; children: ReactNode }) {
-  return <div className={styles.row}><span className={styles.rowText}><span className={styles.rowLabel} id={labelId}>{label}</span>{hint && <span className={styles.rowHint}>{hint}</span>}</span>{children}</div>;
-}
 /** APPV2 (FRONTEND-UX-7): the choice an arrow key moves a radio group to (the next or the previous one, wrapping); null for any other key. */
 export function arrowChoice<T>(values: readonly T[], current: T, key: string): T | null {
   const step = key === 'ArrowRight' || key === 'ArrowDown' ? 1 : key === 'ArrowLeft' || key === 'ArrowUp' ? -1 : 0;
@@ -375,7 +386,7 @@ export function ConversationHistory() {
         </>}
     </div>
     {note && <p className={styles.note} role="status">{tr(note)}</p>}
-    <p className={styles.note}>{tr('Separate from the Copilot’s memory below: kept conversations are not used for memory, personalization, profiling or training.')}{' '}
+    <p className={styles.note}>{tr('Kept conversations are not used for memory, personalization, profiling or training.')}{' '}
       <a href={language === 'PT' ? '/privacy#historico-conversas' : '/privacy#conversation-history'}>{tr('How FloFi keeps conversations')}</a></p>
   </section>;
 }

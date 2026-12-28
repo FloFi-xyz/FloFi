@@ -3773,6 +3773,22 @@
       "path": "apps/reference-dapp/src/app/page-reads.test.ts",
       "stage": "unit"
     },
+    "app.app.api.account.return.route": {
+      "path": "apps/reference-dapp/src/app/api/account/return/route.test.ts",
+      "stage": "unit"
+    },
+    "app.state.returned-identity": {
+      "path": "apps/reference-dapp/src/state/returned-identity.test.ts",
+      "stage": "unit"
+    },
+    "app.app.learning-action": {
+      "path": "apps/reference-dapp/src/app/learning-action.test.ts",
+      "stage": "unit"
+    },
+    "app.components.privacy-controls": {
+      "path": "apps/reference-dapp/src/components/privacy-controls.test.tsx",
+      "stage": "unit"
+    },
     "app.state.page-memory": {
       "path": "apps/reference-dapp/src/state/page-memory.test.ts",
       "stage": "unit"
@@ -5568,6 +5584,8 @@
         "apps/reference-dapp/src/app/(account)/account/sign-in-methods/page.tsx",
         "apps/reference-dapp/src/components/account/sign-in-methods.tsx",
         "apps/reference-dapp/src/app/api/account/presence/route.ts",
+        "apps/reference-dapp/src/app/api/account/return/route.ts",
+        "apps/reference-dapp/src/state/returned-identity.ts",
         "apps/reference-dapp/src/domain/flofi-wallet-bridge.ts",
         "apps/reference-dapp/src/accounts/conversation-store.ts",
         "apps/reference-dapp/src/accounts/transfer-message-store.ts",
@@ -5599,6 +5617,8 @@
         "apps/reference-dapp/src/server/bitcoin-wallet/sighash.ts"
       ],
       "suites": [
+        "app.app.api.account.return.route",
+        "app.state.returned-identity",
         "app.accounts.account-csp",
         "app.accounts.account-host",
         "app.accounts.account-model",
@@ -6383,7 +6403,8 @@
         "cloud-runtime.forward-compatibility.pg",
         "cloud-runtime.migration-manifest",
         "cloud-runtime.tenancy.pg",
-        "app.server.product-analytics"
+        "app.server.product-analytics",
+        "app.app.learning-action"
       ],
       "gaps": [
         "Disposable PostgreSQL does not establish hosted Neon operational compatibility, retention operations or legal LGPD compliance."
@@ -7742,7 +7763,8 @@
         "app.e2e.privacy-notice",
         "app.domain.cookie-choice",
         "app.e2e.cookie-notice",
-        "app.components.privacy-notice"
+        "app.components.privacy-notice",
+        "app.components.privacy-controls"
       ],
       "gaps": [
         "Disposable PostgreSQL does not establish hosted Neon operational compatibility, retention operations or legal LGPD compliance."
@@ -14099,7 +14121,8 @@
         "apps/reference-dapp/src/appv2/workspace.tsx",
         "apps/reference-dapp/src/components/compact-options.tsx",
         "apps/reference-dapp/src/state/early-reads.ts",
-        "apps/reference-dapp/src/state/page-memory.ts"
+        "apps/reference-dapp/src/state/page-memory.ts",
+        "apps/reference-dapp/src/appv2/settings-row.tsx"
       ],
       "suites": [
         "app.appv2.agents",
@@ -14141,7 +14164,8 @@
         "app.state.early-reads",
         "app.e2e.quiet-loading",
         "app.state.dashboard-overview",
-        "app.appv2.automation-reference"
+        "app.appv2.automation-reference",
+        "app.state.returned-identity"
       ],
       "gaps": [
         "V2 browser coverage at /app includes every customer journey: network selection, wallet isolation, Chat, Automation, Canvas authoring, swap, lending, liquidity positions, batch signing, execution history, portfolio and preferences. Tests tagged @rollback exercise only the previous shell's header, drawer, toolbar, Build 0 entry, Dashboard pages and pixel baselines; they are not V2 evidence, and neither are the /approve, /admin and /__engineering profiles. V2 has no pixel baselines, and its Portfolio page has unit suites and one browser journey, not the previous Dashboard's component harness.",

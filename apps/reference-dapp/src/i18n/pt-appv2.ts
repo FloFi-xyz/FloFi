@@ -43,7 +43,7 @@ export const portugueseAppV2: Readonly<Record<string, string>> = {
   'Delete all': 'Apagar tudo',
   'Every kept conversation was deleted.': 'Todas as conversas guardadas foram apagadas.',
   'They could not be deleted. Try again.': 'Não foi possível apagá-las. Tente novamente.',
-  'Separate from the Copilot’s memory below: kept conversations are not used for memory, personalization, profiling or training.': 'Separado da memória do Copilot abaixo: as conversas guardadas não são usadas para memória, personalização, criação de perfil ou treinamento.',
+  'Kept conversations are not used for memory, personalization, profiling or training.': 'As conversas guardadas não são usadas para memória, personalização, criação de perfil ou treinamento.',
   'Search conversations': 'Buscar conversas',
   'No conversation matches.': 'Nenhuma conversa encontrada.',
   'Show more': 'Mostrar mais',

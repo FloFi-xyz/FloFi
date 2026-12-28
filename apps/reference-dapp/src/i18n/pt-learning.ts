@@ -2,8 +2,6 @@
 /** BUILD-CHAT-LEARNING-001/002: the Copilot's Privacy & memory page (Settings), Portuguese (Brazil). */
 export const portugueseLearning: Readonly<Record<string, string>> = {
   'Privacy & memory': 'Privacidade e memória', 'Checking your FloFi session…': 'Verificando sua sessão FloFi…',
-  'What FloFi keeps about the words you use with the Copilot, and your choices. Nothing here changes a workflow, an approval or a signature.':
-    'O que o FloFi guarda sobre as palavras que você usa com o Copilot, e as suas escolhas. Nada aqui altera um fluxo, uma aprovação ou uma assinatura.',
   'FloFi keeps nothing about how you write: the Copilot adapts to your words within a conversation only.':
     'O FloFi não guarda nada sobre como você escreve: o Copilot se adapta às suas palavras só dentro de cada conversa.',
   'Copilot learning is not enabled on this FloFi deployment: nothing about how you write is kept.':
@@ -23,13 +21,21 @@ export const portugueseLearning: Readonly<Record<string, string>> = {
   'Use my saved meanings': 'Usar meus significados salvos',
   'Help improve FloFi’s shared glossary with generalized words (never your messages or wallet)':
     'Ajudar a melhorar o glossário compartilhado do FloFi com palavras generalizadas (nunca suas mensagens ou sua carteira)',
+  'Shared glossary': 'Glossário compartilhado',
+  'The Copilot does not learn this way now. Turning it off deletes what it learned.': 'O Copilot não aprende dessa forma agora. Desativar apaga o que foi aprendido.',
+  'The Copilot no longer adds words to it. Turning it off withdraws what you contributed.': 'O Copilot não acrescenta mais palavras a ele. Desativar retira as suas contribuições.',
+  'Memory is kept per wallet': 'A memória é salva por carteira',
+  'Sign in to FloFi, or verify a wallet here, to see what is kept for it. Verifying signs a sign-in message only; it never moves funds.':
+    'Entre na FloFi, ou verifique uma carteira aqui, para ver o que é salvo para ela. A verificação assina apenas uma mensagem de entrada; nunca movimenta fundos.',
+  'Sign in to FloFi to see what is kept for your wallets.': 'Entre na FloFi para ver o que é salvo para as suas carteiras.',
+  'Your memory data': 'Dados da sua memória', 'A JSON file with the meanings and choices kept for this wallet.': 'Um arquivo JSON com os significados e as escolhas salvos para esta carteira.',
+  'Delete memory': 'Apagar a memória',
+  'Removes everything the Copilot’s memory keeps for this wallet. Your conversations are not affected.':
+    'Remove tudo o que a memória do Copilot guarda para esta carteira. Suas conversas não são afetadas.',
   'Saved meanings': 'Significados salvos', 'Forget “{0}”': 'Esquecer “{0}”', 'Forget': 'Esquecer',
   'you told FloFi': 'você disse ao FloFi', 'learned from your choices': 'aprendido com suas escolhas', 'saved with Remember': 'salvo com Lembrar',
   'FloFi keeps no meanings for this wallet.': 'O FloFi não guarda significados para esta carteira.',
-  'Observed, not used': 'Observado, ainda não usado',
-  'FloFi uses an observed meaning only after repeated evidence; these expire after 90 days.':
-    'O FloFi só usa um significado observado depois de evidência repetida; estes expiram após 90 dias.',
-  'Reply language: {0}': 'Idioma das respostas: {0}', 'Conversations start in: {0}': 'As conversas começam em: {0}', 'Portuguese': 'Português', 'English': 'Inglês',
+ 'Portuguese': 'Português', 'English': 'Inglês',
   'Download my data': 'Baixar meus dados', 'Confirm: delete everything': 'Confirmar: apagar tudo', 'Keep': 'Manter', 'Delete everything': 'Apagar tudo',
   'Too many changes right now. Try again later.': 'Muitas alterações agora. Tente mais tarde.',
   'This could not be changed right now.': 'Não foi possível alterar isso agora.', 'How FloFi uses memory': 'Como o FloFi usa a memória',

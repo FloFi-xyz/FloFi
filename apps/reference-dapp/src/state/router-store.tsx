@@ -21,7 +21,8 @@ import { useSettlementSync } from './settlement-sync';
 import { OBSERVATION_TIMEOUT_MS, observationTransient, observeUntilSettled } from '../domain/observation-schedule';
 import { SETTLING_ATTEMPT_STATES } from '../domain/settlement-sync';
 import { okResult, probeOnce } from './capability-probe';
-import { sharedWalletSession } from './session-status';
+import { announceProof, sessionEnded, sharedWalletSession } from './session-status';
+import { standInEvmProvider } from '../wallet/evm-discovery';
 import { deploymentCapability } from './capability-snapshot';
 /** P06: the router networks' modes, asked once per page while they are all enabled (an `off` may be momentary and is asked again). */
 /** P02 (FIX-004): the router networks' modes come with the page's deployment capability answer (one server action for every store). */
@@ -160,9 +161,28 @@ export function RouterProvider({ children }: { children: ReactNode }) {
     const targetNetwork = target && networkOfRecord(target);
     if (target && targetNetwork && target.phase === 'AUTHORIZED' && !target.attempts.some(a => ACTIVE.includes(a.state)))
       await routerInvalidate(targetNetwork, target.id, 'WALLET_CHANGED').catch(() => undefined);
-    await walletSignOut().catch(() => undefined);
-    latestSession.current = null; setSession(null); setRecord(null); setRecovered(false); setRuns([]); setExecutionEnabled(false);
+    await walletSignOut().catch(() => undefined); sessionEnded('eip155');
+    waiting.current = null; latestSession.current = null; setSession(null); setRecord(null); setRecovered(false); setRuns([]); setExecutionEnabled(false);
     setNotice('ROUTER_WALLET_ACCOUNT_CHANGED');
+  }
+  /**
+   * FLOFI-PRODUCT-FIX-013 (P01): a valid session whose own wallet has not announced itself yet, while another extension is read in its place. It is neither used
+   * nor ended: it is resumed when its account is the connected one (or its own wallet arrives locked), and ended when the person's own wallet, or one they
+   * choose, shows another account. Another part of the page may have replaced it meanwhile, so the server is asked again first (`settleHeld`).
+   */
+  const waiting = useRef<WalletSession | null>(null), met = useRef<string | null>(null);
+  function holdSession(current: WalletSession) {
+    waiting.current = current; latestSession.current = null;
+    setSession(null); setRecord(null); setRecovered(false); setRuns([]); setExecutionEnabled(false);
+  }
+  async function settleHeld(held: WalletSession, account: string | null) {
+    const now = await walletSessionStatus().catch(() => undefined);
+    // Unread, or the wallet or the session changed meanwhile: whatever changed it decides.
+    if (now === undefined || waiting.current !== held || latestSession.current || latestWallet.current.account !== account) return;
+    if (now?.account !== held.account) { waiting.current = null; return; }
+    if (account !== null && account !== held.account) { await endStaleSession(held, null); return; }
+    if (account) met.current = held.account;
+    waiting.current = null; latestSession.current = now; setSession(now); await resume(now);
   }
   useEffect(() => {
     let mounted = true;
@@ -177,7 +197,12 @@ export function RouterProvider({ children }: { children: ReactNode }) {
       // Passive (no prompt): a wallet now on another account never resumes the stored session's runs.
       const connected = await wallet.session();
       if (!mounted || latestSession.current) return;
-      if (connected && connected.account !== current.account) { await endStaleSession(current, null); return; }
+      if (connected && connected.account !== current.account) {
+        if (!standInEvmProvider()) { await endStaleSession(current, null); return; }
+        // Its own wallet may have answered while the other one was read.
+        if (latestWallet.current.account !== current.account) { holdSession(current); return; }
+      }
+      if (connected) met.current = current.account;
       latestSession.current = current; setSession(current);
       await resume(current);
     }).catch(() => { if (mounted) setSessionReady(true); });
@@ -199,10 +224,15 @@ export function RouterProvider({ children }: { children: ReactNode }) {
   }, [record, recordNetwork, retired]);
   // A different connected account ends the previous account's session and clears its unused authorization (fail closed).
   useEffect(() => {
-    const current = latestSession.current;
-    if (!current || !wallet.account || wallet.account === current.account) return;
+    const current = latestSession.current, held = waiting.current;
+    if (!current) { if (held && (wallet.account === held.account || !standInEvmProvider())) void settleHeld(held, wallet.account); return; }
+    if (!wallet.account) return;
+    if (wallet.account === current.account) { met.current = current.account; return; }
+    // Never seen connected in this page: its own wallet may still announce itself.
+    if (met.current !== current.account && standInEvmProvider()) { holdSession(current); return; }
     void endStaleSession(current, record);
-  }, [wallet.account, session?.account]);
+    // `wallet.provider`: choosing the wallet read meanwhile changes who chose it, not its account.
+  }, [wallet.account, wallet.provider, session?.account]);
   async function operation(action: () => Promise<void>) {
     if (busyRef.current) return; const epoch = ++operationEpoch.current; busyRef.current = true; setBusy(true); setError(null);
     // BUILD-FLOFI-MAINNET-EXEC-002 (review P1): a refusal that was re-quoted in place is not an error of the run: its fresh Review is valid and
@@ -222,15 +252,17 @@ export function RouterProvider({ children }: { children: ReactNode }) {
     // BUILD-SOLANA-TRANSFER-UX-001: a sign-in this browser already completed for the same connected account (the approval proof just before
     // FloFi prepares the proposal's simulation) is adopted, as at mount, instead of asking the wallet to sign again. The server verified it.
     const existing = await walletSessionStatus().catch(() => null);
-    if (existing && existing.account === connected.account) { setSession(existing); latestSession.current = existing; setNotice(null); return existing; }
+    if (existing && existing.account === connected.account) { waiting.current = null; setSession(existing); latestSession.current = existing; setNotice(null); return existing; }
     // BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: a simulation FloFi starts by itself never asks for a sign-in (the inline error instead).
     if (!interactive) throw new Error('WALLET_SESSION_REQUIRED');
     const provider = injected(); if (!provider) throw new Error('ROUTER_WALLET_REQUIRED');
+    // The person signs in with another wallet than the one whose session waits: that session ends as on any change of account.
+    if (existing && waiting.current?.account === existing.account) await endStaleSession(existing, null);
     const { message } = unwrap(await walletSignInChallenge(connected.account, Number.parseInt(connected.chainId, 16)));
     const signature = await provider.request({ method: 'personal_sign', params: [utf8Hex(message), connected.account] });
     if (typeof signature !== 'string') throw new Error('WALLET_SIGNATURE_INVALID');
     const established = unwrap(await walletSignIn(connected.account, Number.parseInt(connected.chainId, 16), signature));
-    setSession(established); latestSession.current = established; setNotice(null);
+    waiting.current = null; setSession(established); latestSession.current = established; setNotice(null); announceProof('eip155', established.account);
     return established;
   }
   async function signIn() { await operation(async () => {
@@ -239,7 +271,7 @@ export function RouterProvider({ children }: { children: ReactNode }) {
     await refreshRuns();
   }); }
   async function signOut() { await operation(async () => {
-    await walletSignOut(); latestSession.current = null; setSession(null); setRecord(null); setRecovered(false); setRuns([]);
+    await walletSignOut(); sessionEnded('eip155'); waiting.current = null; latestSession.current = null; setSession(null); setRecord(null); setRecovered(false); setRuns([]);
   }); }
   async function open(runId: string) { await operation(async () => {
     if (!latestSession.current) throw new Error('WALLET_SESSION_REQUIRED');
