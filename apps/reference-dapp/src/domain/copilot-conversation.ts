@@ -2049,7 +2049,10 @@ export const refuseShort = (result: AgentTurnResult, env: CopilotEnvironment, fr
 /** The proposal as it was asked, with what is known of the balance it leaves from when no plan completes it: how much there is, or that it was not read. */
 export function unfunded(result: AgentTurnResult, from: readonly FundingAmount[] | null): AgentTurnResult {
   const { language } = result.next, copy = SOURCE_COPY[language], note = from === null ? copy.unread : from.length ? `${copy.available}: ${from.map(item => `${shownAmount(item.units.toString(), item.decimals, language)} ${item.symbol} · ${item.network}`).join(' + ')}` : copy.empty;
-  return { ...result, reply: { ...result.reply, notes: [...result.reply.notes, note] } };
+  const bridge = result.reply.command?.type === 'ADD_UNIVERSAL_BRIDGE';
+  const notes = bridge && from === null ? [language === 'PT' ? 'Saldo de origem indisponível.' : 'Source balance unavailable.']
+    : bridge && from?.length ? [note, copy.empty] : [note];
+  return { ...result, reply: { ...result.reply, notes: [...result.reply.notes, ...notes] } };
 }
 /** The balances have it together and nothing brings them there now: said, and the proposal that could not run is not made. */
 export function refuseFunding(result: AgentTurnResult, env: CopilotEnvironment, from: readonly FundingAmount[], why?: { readonly text: string; readonly said: string; readonly notes: readonly string[] }): AgentTurnResult {

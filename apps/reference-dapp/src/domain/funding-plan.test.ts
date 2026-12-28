@@ -10,7 +10,7 @@ import { parseLocalCommand, type Command } from './commands';
 import { finishAgentTurn, limitAsked, refuseShort, proposeFunding, proposeWithin, recordProposal, refuseFunding, refuseLimit, refuseUnpaid, resolveSourceAsked, withStepFee, sourceAsked, startTurn, unfunded, type AgentTurnResult, type CopilotEnvironment } from './copilot-conversation';
 import { CopilotSession, act } from './copilot-session.test-harness';
 import { editorReducer } from './editor';
-import { fundingSpend, fundSpend, spendWithin, stepFeeIn, type FeeContext, type FundingReader } from './funding-plan';
+import { bridgeSource, bridgeBalance, fundingSpend, fundSpend, spendWithin, stepFeeIn, type FeeContext, type FundingReader } from './funding-plan';
 import { initialWorkflow } from './initial-workflow';
 import { registerFixtureCatalogs } from './intelligence/intelligence.test-harness';
 import { resetNetworkCatalogs } from './asset-catalogs';
@@ -56,6 +56,20 @@ const fund = (text: string, snapshot: PortfolioSnapshot, read = reader(), fees?:
 const planOf = async (text: string, snapshot: PortfolioSnapshot, read = reader(), fees?: FeeContext) => { const outcome = await fund(text, snapshot, read, fees); if (outcome?.kind !== 'PLAN') throw new Error(JSON.stringify(outcome, (_key, value) => typeof value === 'bigint' ? value.toString() : value)); return outcome.plan; };
 const amounts = (steps: readonly unknown[]) => steps.map(step => (step as { readonly input: { readonly amount: string } }).input.amount);
 const send = `send 500 USDC on Base to ${PEDRO}`, onSolana = 'send 500 USDC to 7YttLkHDoNj9wyDur5pM1ejNaAvT9X4eqaYcHQqtj2G5 on Solana';
+
+it('KAN-156: available ETH belongs only to the signing wallet on the bridge source', async () => {
+  const request = 'bridge 0.005 ETH from Base to Solana receive SOL via best slippage 100 bps';
+  const other = eth('783897000000000', 'arbitrum-one'), snapshot = world([eth('1500000000000000'), other]);
+  const node = bridgeSource(say(request.replace('best', 'relay')), context)!;
+  const balance = (s: PortfolioSnapshot) => bridgeBalance(node, s, signers(s));
+  expect(balance(snapshot)).toMatchObject({ enough: false, available: { network: 'Base', units: 1_000_000_000_000_000n } });
+  expect(await fund(request, snapshot)).toEqual({ kind: 'SHORT', from: [balance(snapshot)!.available] });
+  expect(balance(world([eth('5500000000000000'), other]))?.enough).toBe(true);
+  expect(balance(world([other]))).toBeNull();
+  expect(await fund(request, world([other]))).toEqual({ kind: 'UNKNOWN' });
+  expect(bridgeBalance(node, snapshot, { evm: PEDRO, solana: FIXTURE_SOLANA })).toBeNull();
+  expect(bridgeBalance(node, null, signers(snapshot))).toBeNull();
+});
 
 describe('what a payment is made of', () => {
   it('a balance that covers it, with FloFi\'s fee on top, needs no plan and no quote', async () => {

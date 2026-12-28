@@ -13,8 +13,8 @@
  */
 import { createHash, generateKeyPairSync, randomBytes, sign as signBytes } from 'node:crypto';
 import type { UniversalEvmDeployment, UniversalSolanaDeployment } from '@defi-workflow-engine/action-registry';
-import { associatedTokenAddress, base58Decode, base58Encode, compileMessageV0, decompileMessageV0, encodeErc20ApproveExact, encodeRelayDepositErc20,
-  encodeRelayDepositNative, encodeRelayDepositLog, parseMessageV0, parseTransaction, relayOrderId, relaySolanaDepositInstruction, serializeMessageV0, serializeSignedTransaction,
+import { associatedTokenAddress, base58Decode, base58Encode, decompileMessageV0, encodeErc20ApproveExact, encodeRelayDepositErc20,
+  encodeRelayDepositNative, encodeRelayDepositLog, parseMessageV0, parseTransaction, relayOrderId, relaySolanaDepositInstruction, serializeSignedTransaction,
   toBase64, fromBase64, RELAY_EVM_DEPOSITORY, RELAY_SOLANA_DEPOSITORY_PROGRAM, RELAY_SOLANA_VAULT, RELAY_SOLANA_DISCRIMINATORS, SOLANA_ASSOCIATED_TOKEN_PROGRAM_ID,
   SOLANA_SYSTEM_PROGRAM_ID, SOLANA_TOKEN_PROGRAM_ID, RELAY_BITCOIN_NATIVE_CURRENCY, decodeOftSend, OFT_SEND_SELECTOR, OFT_SENT_TOPIC, type RelayOrderData } from '@defi-workflow-engine/reference-compiler';
 import { parseBitcoinAddress, sha256d, UNIVERSAL_NETWORKS, type UniversalNetwork, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
@@ -325,13 +325,12 @@ export function createSolanaMock(s: UniversalSolanaDeployment, options: { mints:
     if (input.mint) { const a = ata(input.recipient, input.mint), t = state.tokens.get(a) ?? { mint: input.mint, owner: input.recipient, amount: 0n }; state.tokens.set(a, { ...t, amount: t.amount + input.amount }); }
     else state.lamports.set(input.recipient, (state.lamports.get(input.recipient) ?? 0n) + input.amount);
     const keys = [solver, input.mint ? ata(input.recipient, input.mint) : input.recipient, RELAY_SOLANA_DEPOSITORY_PROGRAM];
-    const message = serializeMessageV0(compileMessageV0(solver, [{ programId: RELAY_SOLANA_DEPOSITORY_PROGRAM, accounts: [{ pubkey: keys[1]!, isSigner: false, isWritable: true }],
-      data: Uint8Array.from(Buffer.from(input.orderId.slice(2), 'hex')) }], base58Encode(Uint8Array.from(randomBytes(32))), {}));
-    const sig = Uint8Array.from(randomBytes(64)), signature = base58Encode(sig), bytes = serializeSignedTransaction([sig], message);
+    const signature = base58Encode(Uint8Array.from(randomBytes(64)));
     state.slot += 3;
-    const m = parseMessageV0(message);
-    state.transactions.set(signature, { slot: state.slot, blockTime: Math.floor(Date.now() / 1000), version: 0, transaction: [toBase64(bytes), 'base64'],
-      meta: { err: null, fee: 5000, ...balancesMeta(m.staticKeys, before, copy()), loadedAddresses: { writable: [], readonly: [] } } });
+    state.transactions.set(signature, { slot: state.slot, blockTime: Math.floor(Date.now() / 1000), version: 1,
+      transaction: { signatures: [signature], message: { accountKeys: keys.map(pubkey => ({ pubkey })),
+        instructions: [{ programId: RELAY_SOLANA_DEPOSITORY_PROGRAM, data: base58Encode(Buffer.from(input.orderId.slice(2), 'hex')) }] } },
+      meta: { err: null, fee: 5000, ...balancesMeta(keys, before, copy()) } });
     return signature;
   }
   /** Lands a sent transaction (finalized). */

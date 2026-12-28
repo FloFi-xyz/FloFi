@@ -264,7 +264,7 @@ const plainUnits = (units: bigint, decimals: number) => {
 const solanaClients = new Map<string, SolanaRpc>();
 const sharedSolanaRpc = (url: string) => { let rpc = solanaClients.get(url); if (!rpc) { rpc = createSolanaRpc(url, false); solanaClients.set(url, rpc); } return rpc; };
 type ParsedInstruction = { program?: unknown; parsed?: { type?: unknown; info?: Record<string, unknown> } };
-type SolanaTransaction = { slot?: unknown; blockTime?: unknown; meta?: { err?: unknown; fee?: unknown; preBalances?: unknown; postBalances?: unknown;
+type SolanaTransaction = { version?: unknown; slot?: unknown; blockTime?: unknown; meta?: { err?: unknown; fee?: unknown; preBalances?: unknown; postBalances?: unknown;
   preTokenBalances?: unknown; postTokenBalances?: unknown; innerInstructions?: unknown } | null; transaction?: { message?: { accountKeys?: unknown; instructions?: unknown } } };
 const integer = (value: unknown): bigint | null => typeof value === 'number' && Number.isSafeInteger(value) ? BigInt(value) : typeof value === 'string' && /^\d{1,30}$/.test(value) ? BigInt(value) : null;
 
@@ -330,7 +330,8 @@ async function readSolana(owner: string, rpc: SolanaRpc, catalog: Promise<Solana
   for (const item of page) {
     if (item.failed) continue;
     checkAborted(signal);
-    const tx = await rpc('getTransaction', [item.signature, { encoding: 'jsonParsed', maxSupportedTransactionVersion: 0, commitment: 'confirmed' }]) as SolanaTransaction | null;
+    const tx = await rpc('getTransaction', [item.signature, { encoding: 'jsonParsed', maxSupportedTransactionVersion: 1, commitment: 'confirmed' }]) as SolanaTransaction | null;
+    if (tx && tx.version !== undefined && tx.version !== 'legacy' && tx.version !== 0 && tx.version !== 1) { unreadable++; continue; }
     if (typeof tx?.blockTime === 'number') blockTimes.set(item.signature, tx.blockTime * 1000);
     // A transaction the node cannot return yet (or returns malformed) is reported (PARTIAL), never silently treated as no movement.
     if (!tx?.meta) { unreadable++; continue; }

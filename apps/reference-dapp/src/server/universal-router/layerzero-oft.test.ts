@@ -223,7 +223,7 @@ describe('BUILD-NORA-002 LayerZero source and delivery proofs', () => {
     // As the executor runs it: `lz_receive` an inner instruction of the executor's own, the OFT program loaded from a lookup table (v0 transaction).
     const keys = patch.inner ? ['ExecutorLzReceive1111111111111111111111111', ata] : ['ExecutorLzReceive1111111111111111111111111', ata, 'oftBRWDv3cK6DSei44HnwBABHYynNTTQSEkFqTjUh2e'];
     const ixs = [data, ...patch.also ? [patch.also] : []].map(d => ({ programIdIndex: 2, accounts: [1], data: base58Encode(d) }));
-    const tx = { slot: patch.slot ?? 500, blockTime: 1_766_000_000, transaction: { message: { accountKeys: keys,
+    const tx = { version: patch.inner ? 0 : 1, slot: patch.slot ?? 500, blockTime: 1_766_000_000, transaction: { signatures: [signature], message: { accountKeys: keys,
       instructions: patch.inner ? [{ programIdIndex: 0, accounts: [1], data: '1' }] : ixs } },
       meta: { err: null, innerInstructions: patch.inner ? [{ index: 0, instructions: ixs }] : [],
         loadedAddresses: { writable: [], readonly: patch.inner ? ['oftBRWDv3cK6DSei44HnwBABHYynNTTQSEkFqTjUh2e'] : [] }, preTokenBalances: [],
@@ -237,7 +237,8 @@ describe('BUILD-NORA-002 LayerZero source and delivery proofs', () => {
         const before = (params[1] as { before?: string }).before, start = before ? all.findIndex(x => x.signature === before) + 1 : 0;
         return all.slice(start, start + 25);
       }
-      if (method === 'getTransaction') return params[0] === signature ? tx : { ...tx, slot: tx.slot + 1, transaction: { message: { accountKeys: keys, instructions: [] } },
+      if (method === 'getTransaction') expect(params[1]).toMatchObject({ maxSupportedTransactionVersion: 1, commitment: 'finalized' });
+      if (method === 'getTransaction') return params[0] === signature ? tx : { ...tx, slot: tx.slot + 1, transaction: { signatures: [params[0]], message: { accountKeys: keys, instructions: [] } },
         meta: { ...tx.meta, innerInstructions: [] } };
       throw new Error(method);
     };

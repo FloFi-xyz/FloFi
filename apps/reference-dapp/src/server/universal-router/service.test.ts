@@ -23,6 +23,7 @@ import { applyMockedPhantomLighthouseGuards, compileMessageV0, parseMessageV0, d
   RELAY_SOLANA_VAULT, type SolanaRpc } from '@defi-workflow-engine/reference-compiler';
 import { createUniversalBridgeNode, UNIVERSAL_DIRECTED_PAIRS, UNIVERSAL_NETWORKS, UNIVERSAL_QUOTE_SUBJECTS, type SemanticWorkflow, type UniversalAssetRef, type UniversalBridgeFields, type UniversalNetworkKey, type UniversalSourceNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { createRelayProvider } from './relay-provider.ts';
+import { verifySolanaCredit } from './solana-chain.ts';
 import { pacedReadRpc } from '../public-testnet-rpc.ts';
 import { executionGasUsed } from './evm-chain.ts';
 import { prepareStandaloneBridge, type StandaloneCandidate, createUniversalRouterService, retainSettlementHint, universalNeedsObservation, validateUniversalLog, type UniversalRecord } from './service.ts';
@@ -66,7 +67,7 @@ async function setup(options: { executionEnabled?: boolean; extraTokens?: Record
     symbol: (chainId, c) => c === '11111111111111111111111111111111' ? 'SOL' : c === '0x0000000000000000000000000000000000000000' ? 'ETH' : isWeth(c) ? 'WETH' : c === USDC.robinhood ? 'USDG' : 'USDC',
     ...options.wethPaidInNative ? { paidInNative: (_chainId: number, currency: string) => isWeth(currency) } : {} });
   const dir = await mkdtemp(join(tmpdir(), 'flofi-universal-'));
-  const restart = () => createUniversalRouterService({ storage: createFileExecutionStorage(dir, 'UNIVERSAL_BUSY'),
+  const restart = (storage = createFileExecutionStorage(dir, 'UNIVERSAL_BUSY')) => createUniversalRouterService({ storage,
     evmRpcs: Object.fromEntries(Object.entries(evm).map(([c, m]) => [c, options.evmRpc?.(c, m.rpc) ?? m.rpc])),
     solanaRpc: options.solanaRpc?.(solana.rpc) ?? solana.rpc, providers: { relay: createRelayProvider({ http: options.relayHttp?.(relayMock.http) ?? relayMock.http }) },
     provenance: 'MOCKED', executionEnabled: options.executionEnabled ?? true,
@@ -455,6 +456,26 @@ describe('A–E: Solana ⇄ every EVM mainnet, verified source to verified deliv
     expect(confirmed.attempts.map(a => `${a.step}:${a.state}`)).toEqual(['APPROVAL:CONFIRMED', 'DEPOSIT:CONFIRMED']);
     const done = await settle(c, confirmed);
     expect(done).toMatchObject({ verdict: 'RECONCILED', destination: { recipient, final: true } });
+  });
+  it('rechecks a persisted Solana delivery that lacked a decoded order memo before issuing evidence', async () => {
+    const c = await setup(), recipient = c.wallet.publicKey;
+    const w = workflow({ sourceChain: UNIVERSAL_NETWORKS.base.chain, destinationChain: UNIVERSAL_NETWORKS.solana.chain,
+      inputAsset: native('base'), outputAsset: native('solana'), amount: '1000000000000000', recipient });
+    const run = await reviewed(c, w, EVM_OWNER), confirmed = await executeEvm(c, c.chainOf('base'), run.id, w);
+    const route = run.review.route;
+    const hash = c.solana.deliver({ recipient, mint: null, amount: BigInt(route.expectedOutput), orderId: route.order.orderId });
+    c.relayMock.setStatus(route.quote.id, { status: 'success', inTxHashes: [confirmed.source!.transactionHash], txHashes: [hash] });
+    const name = run.id + '.jsonl', before = await c.storage.log.read(name);
+    const early = await c.service.observe(run.id);
+    expect(early.phase).toBe('DESTINATION_OBSERVED');
+    // Replay the pre-upgrade journal in a fresh store, keeping the same chain facts.
+    const storage = createFileExecutionStorage(await mkdtemp(join(tmpdir(), 'flofi-legacy-')), 'UNIVERSAL_BUSY');
+    const legacy = { ...early, destination: { ...early.destination, orderBound: false } };
+    await storage.log.extend(name, new TextEncoder().encode(new TextDecoder().decode(before!) + JSON.stringify(legacy) + '\n'), validateUniversalLog);
+    c.chainOf('base').mine(); c.chainOf('base').mine(); c.chainOf('base').mine();
+    const restarted = c.restart(storage);
+    expect(await restarted.observe(run.id)).toMatchObject({ verdict: 'RECONCILED', destination: { transactionHash: hash, orderBound: true } });
+    expect((await restarted.load(run.id)).evidence).not.toBeNull();
   });
   it('C. Solana SOL → Arbitrum ETH and Arbitrum USDC → Solana USDC', async () => {
     const c = await setup();
@@ -1665,5 +1686,43 @@ describe('interactive provider preparation', () => {
     timeout = true;
     await expect(c.service.begin(run.id, EVM_OWNER, w)).rejects.toThrow('UNIVERSAL_ROUTE_REVALIDATION_UNAVAILABLE');
     expect(await c.service.load(run.id)).toMatchObject({ phase: 'AUTHORIZED', attempts: [], routeChanges: [] });
+  });
+});
+
+describe('KAN-156 finalized Relay credits', () => {
+  const signature = '2'.repeat(88), recipient = '11111111111111111111111111111111';
+  const programId = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr', orderId = '0x' + 'ab'.repeat(32);
+  const input = { signature, recipient, mint: null, minimum: 25_400_000n, orderId };
+  const transaction = { signatures: [signature], message: { accountKeys: [{ pubkey: recipient }, { pubkey: programId }],
+    instructions: [{ programId, parsed: orderId }, { programId, parsed: '0x' + 'cd'.repeat(32) }] } };
+  const meta = { err: null, preBalances: [41_777_840, 1], postBalances: [67_451_574, 1] };
+  const tx = { version: 1, slot: 487035849, transaction, meta };
+  it.each(['legacy', 0, 1])('uses resolved balances and the exact memo (%s)', async version => {
+    const rpc: SolanaRpc = async (method, params) => {
+      expect(method).toBe('getTransaction');
+      expect(params).toEqual([signature, { encoding: 'jsonParsed', commitment: 'finalized', maxSupportedTransactionVersion: 1 }]);
+      return { ...tx, version };
+    };
+    expect(await verifySolanaCredit(rpc, input)).toMatchObject({ ok: true, amount: 25_673_734n, orderBound: true });
+  });
+  it('rejects missing finality, failed execution, wrong credit, order, signature and unknown wire version', async () => {
+    const rpc = async () => tx;
+    expect(await verifySolanaCredit(async () => null, input)).toEqual({ ok: false, reason: 'NOT_FINALIZED' });
+    expect(await verifySolanaCredit(async () => ({ ...tx, meta: { ...meta, err: {} } }), input)).toMatchObject({ reason: 'REVERTED' });
+    expect(await verifySolanaCredit(rpc, { ...input, recipient: programId })).toMatchObject({ reason: 'NO_CREDIT' });
+    expect(await verifySolanaCredit(rpc, { ...input, minimum: 25_673_735n })).toMatchObject({ reason: 'BELOW_MINIMUM' });
+    expect(await verifySolanaCredit(rpc, { ...input, recipient: programId, orderId: '0x' + '01'.repeat(32) })).toMatchObject({ reason: 'UNBOUND_NATIVE' });
+    await expect(verifySolanaCredit(rpc, { ...input, signature: '3'.repeat(87) })).rejects.toThrow('UNIVERSAL_SIGNATURE_MISMATCH');
+    await expect(verifySolanaCredit(async () => ({ ...tx, version: 2 }), input)).rejects.toThrow('SOLANA_RPC_INVALID');
+  });
+  it('counts only the net change of the requested mint and owner once per token account', async () => {
+    const mint = 'So11111111111111111111111111111111111111112';
+    const row = (amount: string) => ({ accountIndex: 0, mint, owner: recipient, uiTokenAmount: { amount } });
+    const rpc = async () => ({ ...tx, meta: { ...meta, preTokenBalances: [row('10000000')], postTokenBalances: [row('35400000')] } });
+    expect(await verifySolanaCredit(rpc, { ...input, mint })).toMatchObject({ ok: true, amount: input.minimum });
+    expect(await verifySolanaCredit(rpc, { ...input, mint: programId })).toMatchObject({ reason: 'NO_CREDIT' });
+    expect(await verifySolanaCredit(rpc, { ...input, mint, recipient: programId })).toMatchObject({ reason: 'NO_CREDIT' });
+    await expect(verifySolanaCredit(async () => ({ ...tx, meta: { ...meta, preTokenBalances: [], postTokenBalances: [row('1'), row('35400000')] } }),
+      { ...input, mint })).rejects.toThrow('SOLANA_RPC_INVALID');
   });
 });
