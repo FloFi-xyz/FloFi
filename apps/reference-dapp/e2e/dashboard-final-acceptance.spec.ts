@@ -27,7 +27,7 @@ test.beforeAll(async () => {
       load(id) {
         if (id === '\0dashboard-acceptance-reads') return 'export const dashboardSnapshot = (account, cursor) => window.flofiWorkspaceAcceptance.read(account, null, cursor); export const dashboardRunDetail = (account, runId) => window.flofiWorkspaceAcceptance.read(account, runId); export const runHistoryDisposition = async () => ({ ok: true, disposition: "VISIBLE" }); export const changeRunHistory = () => { throw Error("Unexpected fixture history mutation"); };';
         if (id === '\0dashboard-acceptance-wallet') return 'export const useBuild009Wallet = () => ({}); export const injected = () => null;';
-        if (id === '\0dashboard-acceptance-signing') return 'export const walletSignInChallenge = () => { throw new Error("Unexpected fixture signing"); }; export const walletSignIn = walletSignInChallenge;';
+        if (id === '\0dashboard-acceptance-signing') return 'export const walletSignInChallenge = () => { throw new Error("Unexpected fixture signing"); }; export const walletSignIn = walletSignInChallenge; export const walletSessionStatus = () => { throw new Error("Unexpected fixture session read"); }; export const solanaSessionStatus = walletSessionStatus;';
       },
     }],
     define: { 'process.env.NODE_ENV': '"production"', __dirname: '"/"', global: 'globalThis' },

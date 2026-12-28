@@ -16,6 +16,7 @@ import type { DashboardDetailResponse, DashboardRun, DashboardSnapshot } from '.
 import { DashboardView, type DashboardPresentation, type OpenWorkflow } from './dashboard-view';
 import { WALLET_PROOF_CHANGED } from '../../domain/wallet-proof-events';
 import { RunDetailView } from './run-detail-view';
+import { announceProof } from '../../state/session-status';
 import { forgetOverview, peekOverview, rememberOverview } from '../../state/dashboard-overview';
 import { dropEarly, readEarly } from '../../state/early-reads';
 
@@ -237,7 +238,7 @@ export function DashboardWorkspace({ workflowName, progress, recovery, wallet, h
       const signed = await walletSignIn(session.account, chainId, signature);
       if (!signed.ok) throw new Error(signed.code);
       // Re-reads this history (the listener above) and every other proof of this wallet on the page.
-      window.dispatchEvent(new CustomEvent(WALLET_PROOF_CHANGED, { detail: { namespace: 'eip155' } }));
+      announceProof('eip155', signed.value.account);
     } catch (cause) {
       setVerificationIssue({ account, message: cause instanceof Error && cause.message === 'WALLET_CHANGED' ? 'The wallet changed. Verify the wallet currently connected in the header.'
         : 'Wallet verification was not completed. Your execution records have not changed.' });

@@ -113,6 +113,16 @@ export function chosenEvmProvider(): EvmProvider | null {
   const target = browser();
   return target ? discover(target).chosen : null;
 }
+/**
+ * FLOFI-PRODUCT-FIX-013 (P01): the wallet read now only stands in for the one the person last chose, which has not announced itself yet (extensions announce in any
+ * order). Its account is not a change of account made by the person, so it ends no session.
+ */
+export function standInEvmProvider(): boolean {
+  const target = browser(), preferred = walletPreference().evm;
+  if (!target || !preferred) return false;
+  const { chosen, selected } = discover(target);
+  return !chosen && selected !== null && evmWalletIdentity(selected)?.key !== preferred;
+}
 export function subscribeEvmSelection(listener: () => void): () => void {
   const target = browser();
   if (!target) return () => undefined;

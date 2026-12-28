@@ -20,7 +20,6 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFloFiPrivy } from '../accounts/privy-context';
-import { pageRead } from '../app/page-reads';
 import { solanaSessionStatus, solanaSignIn, solanaSignInChallenge, walletSessionStatus, walletSignIn, walletSignInChallenge } from '../app/wallet-session-action';
 import { chooseEvmWallet, injected, type EvmProvider } from '../wallet/evm-discovery';
 import { connectSolanaWallet, signSolanaMessage, type SolanaSession, type SolanaWalletChain } from '../wallet/solana-wallet';
@@ -37,6 +36,8 @@ export type Namespace = 'eip155' | 'solana';
 /** One proof attempt: the account the server verified (null when cancelled or failed), the error code, and the wallet chosen. */
 export type ProofOutcome = { readonly account: string | null; readonly error: string | null; readonly wallet: { readonly key: string; readonly name: string } | null };
 import { LEARNING_CHANGED, WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
+import { announceProof, outdateSessionReads, proofSession } from '../state/session-status';
+import { returnedSession } from '../state/returned-identity';
 export { LEARNING_CHANGED, WALLET_PROOF_CHANGED };
 /** The cluster a Solana proof reuses a session on: mainnet-beta in the public product (engineering certification keeps Devnet). */
 export const defaultProofChain = (): SolanaWalletChain => activeNetworkScope() === 'ENGINEERING' ? 'solana:devnet' : 'solana:mainnet';
@@ -108,11 +109,14 @@ export function useWalletProof(namespace: Namespace | null, chain: SolanaWalletC
   // A connected automation owner can change during the challenge or while a wallet prompt is open.
   const authority = namespace === 'eip155' ? evm?.revision : solana?.session;
   const authorityRef = useRef(authority); authorityRef.current = authority;
-  const refresh = useCallback(async () => {
+  const accountKeyRef = useRef(accountKey); accountKeyRef.current = accountKey;
+  /** `back`: the person came back to the tab, and its one question to the server (`returned-identity.ts`) answers this too. */
+  const readSession = useCallback(async (back: boolean) => {
     const current = ++epoch.current;
     const bound = setTimeout(() => { if (scopeRef.current === scope) { checkedRef.current = scope; setChecked(scope); } }, PROOF_CHECK_TIMEOUT_MS);
     try {
-      const session = namespace === 'solana' ? await pageRead('solana-session', solanaSessionStatus) : namespace === 'eip155' ? await pageRead('wallet-session', walletSessionStatus) : null;
+      const asked = back && namespace ? returnedSession(namespace) : null, answered = asked && await asked;
+      const session = answered ? answered.session : namespace ? await proofSession(namespace, scope, accountKeyRef.current) : null;
       if (scopeRef.current !== scope || epoch.current !== current) return;
       setProven(session?.account ?? null);
       setProvenNamespace(namespace);
@@ -123,13 +127,14 @@ export function useWalletProof(namespace: Namespace | null, chain: SolanaWalletC
       if (scopeRef.current === scope && epoch.current === current) { setProven(null); setExpiresAt(null); checkedRef.current = scope; setChecked(scope); }
     } finally { clearTimeout(bound); }
   }, [namespace, scope]);
+  const refresh = useCallback(() => readSession(false), [readSession]);
   const refreshRef = useRef(refresh); refreshRef.current = refresh;
   useEffect(() => { setProven(null); setExpiresAt(null); void refresh(); }, [refresh]);
   useEffect(() => {
-    const focused = () => { void refresh(); };
+    const focused = () => { void readSession(true); };
     window.addEventListener('focus', focused);
     return () => window.removeEventListener('focus', focused);
-  }, [refresh]);
+  }, [readSession]);
   useEffect(() => {
     if (expiresAt === null) return;
     const timeout = setTimeout(() => { setProven(null); void refresh(); }, Math.min(Math.max(0, expiresAt - Date.now()), 2_147_483_647));
@@ -159,13 +164,10 @@ export function useWalletProof(namespace: Namespace | null, chain: SolanaWalletC
       if (mine !== attempt.current) return { account: null, error: null, wallet: null };
       // A proof finished after the FloFi account changed in this page is not shown for the new account (the server still decides every action).
       const accepted = account && namespaceRef.current === requestedNamespace && accountRef.current === requestedAccount && matches(account, connectedRef.current) ? account : null;
-      // BUILD-CHAT-LEARNING-002: a newly proven wallet changes whose Copilot memory applies; the Copilot reloads its learning context.
       if (accepted) {
         ++epoch.current;
         setProofRevision(value => value + 1); setProven(accepted); setProvenNamespace(requestedNamespace); checkedRef.current = scopeRef.current; setChecked(scopeRef.current);
-        window.dispatchEvent(new Event(LEARNING_CHANGED));
-        // BUILD-CLOAK-AUTHORIZATION-HOTFIX-001 (P01): the proven public address, so a listener can tell a wallet proving itself again from another one.
-        window.dispatchEvent(new CustomEvent(WALLET_PROOF_CHANGED, { detail: { namespace: requestedNamespace, origin: origin.current, account: accepted } }));
+        announceProof(requestedNamespace!, accepted, origin.current);
       }
       return { account: accepted, error: null, wallet: accepted ? walletRef.current : null };
     } catch (cause) {
@@ -176,7 +178,7 @@ export function useWalletProof(namespace: Namespace | null, chain: SolanaWalletC
     } finally {
       if (mine === attempt.current) { requestLock.current = false; setBusy(false); }
       // This attempt superseded a first session read still in flight (or the scope moved meanwhile): read again, so no scope stays `checking`.
-      if (checkedRef.current !== scopeRef.current) void refreshRef.current();
+      if (checkedRef.current !== scopeRef.current) { outdateSessionReads(); void refreshRef.current(); }
     }
   }
   /** `another`: the owner asked to prove a different wallet, so the selector opens even when one is connected. */

@@ -428,14 +428,19 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     ? pageOwner : null, pageProof, secondaryRoute?.id === 'automations', secondaryRoute?.id === 'workflows');
   const library = useSavedWorkflows(owner);
   const refreshLibrary = library.refresh;
-  useEffect(() => { if (proof.proven === owner?.address) refreshLibrary(); }, [proof.proven, owner?.address, refreshLibrary]);
+  // FLOFI-PRODUCT-FIX-013 (P01): the server decides who owns the library, so a proof that arrives changes only a list it had refused, or one that failed before it.
+  const libraryRefused = library.error === 'WALLET_SESSION_REQUIRED', libraryFailed = useRef(false); libraryFailed.current = library.error !== null;
+  useEffect(() => { if ((libraryRefused || libraryFailed.current) && proof.proven === owner?.address) refreshLibrary(); }, [libraryRefused, proof.proven, owner?.address, refreshLibrary]);
   // History and Saved plans list the selector wallet's plans and records: the same library as the Canvas's when it is the same wallet (one read),
   // its own otherwise (a null owner reads nothing).
   const samePageOwner = pageOwner?.namespace === owner?.namespace && pageOwner?.address === owner?.address;
   const ownPageLibrary = useSavedWorkflows(samePageOwner ? null : pageOwner);
   const pageLibrary = samePageOwner ? library : ownPageLibrary;
   const refreshPageLibrary = pageLibrary.refresh;
-  useEffect(() => { if (pageProof.proven && pageProof.proven === pageOwner?.address) refreshPageLibrary(); }, [pageProof.proven, pageOwner?.address, refreshPageLibrary]);
+  const pageLibraryLoading = useRef(pageLibrary.loading); pageLibraryLoading.current = pageLibrary.loading;
+  const pageLibraryRefused = !samePageOwner && pageLibrary.error === 'WALLET_SESSION_REQUIRED', pageLibraryFailed = useRef(false); pageLibraryFailed.current = !samePageOwner && pageLibrary.error !== null;
+  useEffect(() => { if ((pageLibraryRefused || pageLibraryFailed.current) && pageProof.proven && pageProof.proven === pageOwner?.address) refreshPageLibrary(); },
+    [pageLibraryRefused, pageProof.proven, pageOwner?.address, refreshPageLibrary]);
   const [saveNotice, setSaveNotice] = useState<{ owner: string | null; message: string } | null>(null);
   const [showVerification, setShowVerification] = useState(false);
   const ownerKey = owner ? `${owner.namespace}:${owner.address}` : null;
@@ -468,7 +473,8 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // The pages' view of the library (the selector wallet's); reopening a plan from it puts that plan on the Canvas as before.
   const pageWorkflows = { list: pageLibrary.list, busy: pageLibrary.busy, error: pageLibrary.error, changeHistory: pageLibrary.changeHistory,
     open: (id: string) => { void reopenWorkflow(id, pageLibrary); }, refresh: () => { void pageProof.refresh(); pageLibrary.refresh(); } };
-  useEffect(() => { if (secondaryRoute?.id === 'workflows') refreshPageLibrary(); }, [secondaryRoute?.id, refreshPageLibrary]);
+  // A visit reads the list again, unless its first read is still on its way.
+  useEffect(() => { if (secondaryRoute?.id === 'workflows' && !pageLibraryLoading.current) refreshPageLibrary(); }, [secondaryRoute?.id, refreshPageLibrary]);
   const verification = owner && showVerification && proof.proven !== owner.address
     ? <WorkflowVerification namespace={owner.namespace} account={owner.address} proof={proof} onRefresh={workflows.refresh}/> : undefined;
 

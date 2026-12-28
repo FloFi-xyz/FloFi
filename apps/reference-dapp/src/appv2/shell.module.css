@@ -268,9 +268,10 @@
 @media (prefers-reduced-motion: no-preference) {
   .skip { transition: transform .15s ease; }
 }
-/* Privacy & memory reached by its address: Conversation history aligned with the existing page's own content below it. */
-.privacyHistory { max-width: 960px; padding: 40px 28px 0; }
-@media (max-width: 760px) { .privacyHistory { padding: 24px 16px 0; } }
+/* Privacy & memory reached by its address: one title over its two sections. */
+.page .privacyPage { max-width: 760px; }
+.privacyTitle { margin: 0 0 20px; font: 600 26px/1.3 var(--v2-font-sans); color: var(--v2-ink); }
+.privacyPage :global(.secondary-workspace-heading) { display: none; }
 
 .navItem { position: relative; }
 .signatureCount {
