@@ -99,12 +99,14 @@ question were read by `flofi-workflow`, and the isolation of the terms by `flofi
 
 ## CI
 
-Two things that were not of this build stopped its first certification, and are fixed here.
+Three things that were not of this build stopped its certification, and are fixed here.
 
 - The type check ran out of memory, in CircleCI and in Vercel's build. `main` already used nearly all of the 5 GB heap (1.69 million types), and this build adds 0.4%. The heap is 6 GB now. A whole `next build` with it was
   measured at 5.8 GB in all, on runners of 8 GB.
 - `e2e/delegated-execution.spec.ts` expected a run of the next Monday in the budget of this month, which is false from the last days of a month: today it is January 4. It now reads from the ledger which month the
   spend was counted in, and expects the card of this month to say so.
+- `e2e/universal-bridge.spec.ts` empties the server's folder before each test, and failed once because the server was still writing to it (`ENOTEMPTY`, before any page was opened). It tries again now. The race was
+  reproduced apart from the suite: 1 in 60 without the retry, none with it.
 
 ## Limits
 
