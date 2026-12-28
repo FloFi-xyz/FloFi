@@ -6,7 +6,10 @@
  */
 import type { Locator, Page } from '@playwright/test';
 import { createTestWallet, type TestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
-import { fixtureSnapshot } from '../src/test-utils/portfolio-snapshot-fixture';
+import { formatAssetAmount } from '@defi-workflow-engine/action-registry';
+import { hashArtifactBytes, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { stepAssets, type SequenceAsset } from '../src/domain/workflow-sequence';
+import { FIXTURE_USDC, fixtureInput, fixtureRow, fixtureSnapshot } from '../src/test-utils/portfolio-snapshot-fixture';
 import { chooseLanguage } from './app-origin';
 import { allowEdits, assertAutomationHarness, dispatch, query, setPrices } from './automation-fixtures';
 import { chooseTheme } from './build-entry-navigation';
@@ -169,6 +172,36 @@ test('BUILD-FLOFI-UFA-003: where the money comes from is found in the balances, 
   await expect(log(page)).toContainText('US$ 20 ≈ 20 USDC'); await expect(button(page.locator('.copilot-after'), 'Simulate workflow')).toBeEnabled();
   expect(await fits(page)).toEqual([]); await page.screenshot({ path: test.info().outputPath('dollars.png') });
   agent.says('Certo.'); await say(page, 'obrigado'); kept(agent, [/Saldo insuficiente/, /Disponível/, /Sai de/, wallet.address]);
+  await unasked(page); networkGuard.assertClean();
+});
+
+test('BUILD-FLOFI-UFA-004: a payment no single balance covers becomes one plan, run as a whole and never step by step here', async ({ page, agent, networkGuard }) => {
+  const { wallet } = await open(page), asked: string[] = [], base = fixtureInput(), at = base.observedAt, usdc = (network: string, address: string, units: string) => fixtureRow({ wallet: 0, network, symbol: 'USDC', address, decimals: 6, units, usd: '1', group: 'USDC' });
+  const snapshot = fixtureSnapshot({ wallets: [{ ...base.wallets[0]!, address: wallet.address.toLowerCase() }], rows: [usdc('base', FIXTURE_USDC, '60000000000'), usdc('arbitrum-one', '0xaf88d065e77c8cc2239327c5edb3a432268e5831', '50000000000')], protocols: [], risk: [], rewards: [], bitcoin: [],
+    networks: ['ethereum', 'base', 'arbitrum-one', 'robinhood'].map(network => ({ wallet: 0, network, status: 'COMPLETE', discovery: 'COMPLETE', observedAt: at, code: null })), holds: [{ wallet: 0, code: null, held: [], inTransit: [] }] });
+  await page.route('**/api/dashboard/snapshot', route => route.fulfill({ json: { ok: true, snapshot, omittedWallets: 0, bitcoin: 'NONE' } }));
+  // A provider that keeps a thousandth and guarantees one percent less, for the bridge the plan asks about.
+  await page.route('**/api/build-estimate', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: {} });
+    const { workflow, nodeId } = route.request().postDataJSON() as { workflow: SemanticWorkflow; nodeId: string }, node = workflow.nodes[0]!; if (node.actionType !== 'asset.bridge') return route.fulfill({ json: { ok: false, code: 'ESTIMATE_UNAVAILABLE' } });
+    const { input, output } = stepAssets(node), expected = BigInt(input!.amount) * 999n / 1_000n, minimum = expected * 99n / 100n, token = (asset: SequenceAsset | null) => ({ kind: 'TOKEN', chainId: asset!.chainId, address: asset!.address, decimals: 6, symbol: 'USDC' }); asked.push(input!.amount);
+    return route.fulfill({ json: { ok: true, estimate: { workflowHash: hashArtifactBytes('semantic-workflow', new TextEncoder().encode(JSON.stringify(workflow))), nodeId, chain: node.chainId, provider: 'across', expected: formatAssetAmount(expected.toString(), 6), minimum: formatAssetAmount(minimum.toString(), 6),
+      symbol: 'USDC', slippageBps: 100, expiresAt: new Date(Date.now() + 25_000).toISOString(), bridge: { selected: 0, execution: 'SIMULATION_AND_REVIEW_REQUIRED', discovery: { format: 'flofi.universal-discovery.v1', sourceChain: node.chainId, destinationChain: output!.chainId, amount: input!.amount, inputToken: token(input), outputToken: token(output!),
+        observedAt: new Date().toISOString(), status: 'EXECUTABLE', candidates: [{ provider: 'across', status: 'EXECUTABLE', expectedOutput: expected.toString(), minimumOutput: minimum.toString(), fees: [] }] } } } } });
+  });
+  agent.calls([call('propose_workflow_steps', { language: 'PT', actions: [{ type: 'TRANSFER', network: 'BASE', asset: 'USDC', amount: '100000', recipient: BRUNO }] })]); await say(page, `envie 100000 USDC na Base para ${BRUNO}`);
+  await expect(log(page)).toContainText(/Sai de: 60[.]?000 USDC · Base \+ 41[\d.,]+ USDC · Arbitrum One/); await expect(log(page)).toContainText(/Custo das rotas: ≈ 4[\d,]+ USDC/); await expect(log(page)).toContainText('Assinaturas: pelo menos 2'); expect(asked.length).toBeGreaterThan(0);
+  const ir = JSON.parse(await readWorkflowIr(page)) as { nodes: { actionType: string; lockedParameters: { value: { amount?: string } }[] }[] }; expect(ir.nodes.map(node => [node.actionType, node.lockedParameters[0]?.value.amount])).toEqual([['asset.bridge', undefined], ['asset.transfer', '100000000000']]);
+  // One action, for the whole plan: no step of it is simulated or signed by itself here, where nothing would hold the money.
+  const plan = page.locator('.copilot-after'); await expect(button(plan, 'Run workflow')).toBeEnabled(); await expect(button(plan, 'Simulate workflow')).toHaveCount(0);
+  expect(await fits(page)).toEqual([]); await page.screenshot({ path: test.info().outputPath('funding.png') }); await page.setViewportSize({ width: 390, height: 844 }); await expect(button(plan, 'Run workflow')).toBeVisible(); expect(await fits(page)).toEqual([]); await page.screenshot({ path: test.info().outputPath('funding-mobile.png') });
+  await page.setViewportSize({ width: 1440, height: 900 }); await expect(button(log(page), 'Adicionar outra ação')).toBeVisible(); await expect(button(log(page), 'Revisar fluxo')).toHaveCount(0);
+  // The amounts FloFi worked out from the balances are told to no model.
+  agent.says('Certo.'); await say(page, 'obrigado'); kept(agent, [/60[.,]?000/, /Sai de/, /Custo das rotas/, ...asked.map(units => formatAssetAmount(units, 6)), wallet.address], 1);
+  // An exact command, which no model reads, takes the same path, and what FloFi worked out for it is told to none either.
+  await button(page.locator('body'), 'New conversation').click(); await expect(log(page)).toHaveCount(0); const before = agent.bodies.length; await say(page, `send 100000 USDC on Base to ${BRUNO}`);
+  await expect(log(page)).toContainText(/From: 60,?000 USDC · Base \+ 41[\d.,]+ USDC · Arbitrum One/); await expect(button(plan, 'Run workflow')).toBeEnabled(); expect(agent.bodies.length).toBe(before);
+  agent.says('Sure.'); await say(page, 'thanks'); kept(agent, [/60[.,]?000/, /From: /, ...asked.map(units => formatAssetAmount(units, 6)), wallet.address], before);
   await unasked(page); networkGuard.assertClean();
 });
 

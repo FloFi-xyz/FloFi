@@ -25,8 +25,8 @@ function req(input: unknown): WorkflowRequirement {
   return r.value;
 }
 const buildable = (facts: UserFundedFacts) => (s: WorkflowRequirement['steps'][number]) => s.namespace === 'solana' || evmStepBuildable(s, facts.chains) === null;
-const plan = (input: unknown, wallets?: WalletProfile, facts = ALL) => {
-  const p = planExecutionGroups(req(input), facts, wallets, buildable(facts));
+const plan = (input: unknown, wallets?: WalletProfile, facts = ALL, options?: Parameters<typeof planExecutionGroups>[4]) => {
+  const p = planExecutionGroups(req(input), facts, wallets, buildable(facts), options);
   if (!p.ok) throw new Error(p.code);
   return p;
 };
@@ -202,6 +202,15 @@ describe('BUILD-FLOFI-UNIVERSAL-WORKFLOW-002 execution groups', () => {
       expect(g).toMatchObject({ strategy: 'EVM_WALLET_BATCH', signing: 'WHEN_DUE' });
       expect(g.downgrades).toContain('USER_OPERATION_AAVE_SIGNED_WHEN_DUE');
     }
+  });
+
+  it('BUILD-FLOFI-UFA-004: a step whose exact amount the earlier ones complete is signed once they settled, never upfront nor beside them', () => {
+    const toBase = { action: 'bridge', sourceNetwork: 'arbitrum-one', destinationNetwork: 'base', asset: 'USDC', amount: '5' }, paid = { version: 2, steps: [toBase, SEND_BASE] };
+    expect(plan(paid, METAMASK).groups[1]).toMatchObject({ strategy: 'EVM_USER_OPERATION', signing: 'UPFRONT' });
+    expect(plan(paid, METAMASK, ALL, { toppedUp: [1] }).groups[1]).toMatchObject({ strategy: 'EVM_WALLET_BATCH', signing: 'WHEN_DUE', downgrades: ['USER_OPERATION_BALANCE_SIGNED_WHEN_DUE'] });
+    // Solana: together in one request when nothing completes it, and in a request of its own after the swap when it does.
+    const both = { version: 2, steps: [{ ...SOL_SWAP, inputAsset: 'USDT', outputAsset: 'USDC' }, { ...SOL_SEND, asset: 'USDC', amount: '9' }] };
+    expect(plan(both, METAMASK).groups).toHaveLength(1); expect(plan(both, METAMASK, ALL, { toppedUp: [1] }).groups.map(group => group.signing)).toEqual(['UPFRONT', 'WHEN_DUE']);
   });
 
   it('a swap whose output a later step of its delayed group spends is never a user operation: a wallet batch simulated and signed when due', () => {

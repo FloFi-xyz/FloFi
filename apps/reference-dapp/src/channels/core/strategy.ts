@@ -209,6 +209,8 @@ function sequenceWorkflow(commands: readonly Command[]): ChannelWorkflow | { rea
   const flat: Command[] = [], group: number[] = [];
   for (const [index, command] of commands.entries()) {
     if (command.type !== 'ADD_SEQUENCE') { flat.push(command); group.push(-1); continue; }
+    // A funding plan's last amount is exact, which a list of steps does not say: it is not turned into one that pays what arrived.
+    if (command.exactLast) return { ok: false, code: 'CHANNEL_COMMAND_NOT_AUTHORING' };
     for (const step of command.steps) { flat.push({ ...step, source: command.source, baseRevision: 0 } as Command); group.push(index); }
   }
   const specs = flat.map(strategyOfCommand);

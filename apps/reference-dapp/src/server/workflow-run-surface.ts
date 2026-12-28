@@ -20,6 +20,7 @@ import type { RunDelegationOps, WorkflowRunSurface } from '../platform/workflow-
 import { sequenceFacts } from '../workflow-runs/facts.ts';
 import type { UserFundedFacts } from '../workflow-runs/execution-groups.ts';
 import { createPgWorkflowRunStore } from '../workflow-runs/pg-store.ts';
+import type { FundingBalanceReader } from '../workflow-runs/funding-reservation.ts';
 import { workflowRunsEnabled } from '../workflow-runs/service.ts';
 import { userFundedRuntime } from '../user-funded/runtime.ts';
 import { collectionBlocker } from '../platform-fee/activation.ts';
@@ -59,8 +60,20 @@ export async function workflowRunSurface(env: Env, host: ApprovalHost, runtime: 
     }),
     policyFor: kind => profiles[kind]?.policy ?? CLOSED, delegationFacts: delegation ? sequenceFacts(env).delegation : null,
     ...delegation ? { grantsOf: (owner: Parameters<typeof delegation.store.grants>[0]) => delegation.store.grants(owner) } : {}, newId: typedId,
-    delegationOps: delegation?.ops ?? null };
+    delegationOps: delegation?.ops ?? null, fundingBalances: fundingBalances(env, host) };
 }
+/**
+ * BUILD-FLOFI-UFA-004: what the wallets of a new run hold now. The balances alone, asked again whatever is kept, and FloFi's own records once before, which loads the token catalogs their check needs under the
+ * lock. A network that did not answer in full is left out, so nothing on it passes for zero.
+ */
+const fundingBalances = (env: Env, host: ApprovalHost): FundingBalanceReader => async wallets => {
+  const [{ readWalletPortfolio }, { walletHoldsOf }] = await Promise.all([import('./wallet-portfolio.ts'), import('./wallet-holds.ts')]), now = new Date();
+  const [read] = await Promise.all([readWalletPortfolio({ evm: wallets.eip155 ?? null, solana: wallets.solana ?? null }, env, { settled: true }),
+    ...(Object.entries(wallets) as ['eip155' | 'solana', string][]).map(([namespace, address]) => walletHoldsOf(host.db, host.tenantId, { namespace, address }, now))]);
+  const networks = read.networks.filter(network => network.status === 'READ' && network.tokens === 'ALL' && network.observedAt !== null), known = new Set<string>(networks.map(network => network.id));
+  const held = read.holdings.filter(item => known.has(item.networkId) && item.unavailableCode === null && /^\d{1,78}$/.test(item.units));
+  return { networks: new Map(networks.map(network => [network.id, network.observedAt!])), units: new Map(held.map(item => [`${item.networkId}:${item.native ? 'native' : item.address!.startsWith('0x') ? item.address!.toLowerCase() : item.address!}`, BigInt(item.units) - BigInt(item.frozenUnits ?? '0')])) };
+};
 
 /**
  * The owner's delegated run operations, or null where this surface cannot perform them. Embedded: in process. Remote (production):

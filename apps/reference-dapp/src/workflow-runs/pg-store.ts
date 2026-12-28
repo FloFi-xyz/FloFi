@@ -218,11 +218,14 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
      * The run of an approval handoff, created once with all its steps PENDING (the same transaction); a repeated claim returns the existing
      * run unchanged. The caller has already verified the claim (wallet proof, requester rule, re-composition to the same hash).
      */
-    create: async (input: NewRun, now: Date) => {
+    create: async (input: NewRun, now: Date, /** BUILD-FLOFI-UFA-004: what must hold for a new run to exist, checked once it is written and before anyone can see it. A refusal leaves nothing. */ holds?: (tx: Queryable, tenantId: string) => Promise<void>) => {
       // Decided before the transaction: a failed check inside it would abort the run's own transaction.
       const recordOrigin = input.origin !== undefined && await revenueOriginsActive(db);
       const recordFee = input.feeBasis !== undefined && await feeAuthorizationsActive(db);
       return db.transaction(async tx => {
+      // One creation at a time for each wallet, always in the same order: a run that checks what its wallets have free sees every run created before it, whatever the session default.
+      if (holds) await tx.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+      for (const [namespace, address] of Object.entries(input.wallets).toSorted(([a], [b]) => a < b ? -1 : 1)) await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`flofi.workflow-run-wallet/${tenantId}/${namespace}/${address}`]);
       const inserted = (await tx.query(`INSERT INTO workflow_runs (tenant_id, run_id, handoff_id, requester_kind, requester_ref, owner_namespace, owner_account, wallets, strategy,
           workflow_hash, engine_version, step_count, state, expires_at, created_at, updated_at)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, $11, $12, 'PENDING', $13, $14, $14)
@@ -252,6 +255,7 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
             await tx.query('RELEASE SAVEPOINT platform_fee_authorization');
           } catch { await tx.query('ROLLBACK TO SAVEPOINT platform_fee_authorization'); }
         }
+        await holds?.(tx, tenantId);
       }
       return runOf((await tx.query('SELECT * FROM workflow_runs WHERE tenant_id = $1 AND handoff_id = $2', [tenantId, input.handoffId])).rows[0]!);
       });

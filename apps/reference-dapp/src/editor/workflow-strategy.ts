@@ -23,6 +23,7 @@ import { nodeSemantics } from '../automations/binding.ts';
 import { strategyOfCommand } from '../channels/core/strategy.ts';
 import type { Command } from '../domain/commands';
 import type { Workflow } from '../domain/initial-workflow';
+import { exactAmount, withExactAmount } from '../domain/node-declaration';
 import { compositionWorkflow, sequenceOrder, stepProjection, workflowSequence } from '../domain/workflow-sequence';
 import { workflowSteps, type StepDetail } from '../domain/workflow-steps';
 import { composeWorkflow, dappReviewContext, operationSteps, reviewContextOf, type WorkflowComposition } from '../engine/strategy-engine';
@@ -36,7 +37,8 @@ export const EDITOR_RUN_MAX_STEPS = 8;
 const MAX_WORKFLOW_BYTES = 262_144;
 
 export type EditorWorkflowStrategy = { readonly ok: true; readonly strategy: StrategyInput; readonly workflowHash: string; readonly stepCount: number;
-  readonly composition: WorkflowComposition };
+  readonly composition: WorkflowComposition;
+  /** BUILD-FLOFI-UFA-004: several balances pay for it, so its run holds them from the moment it exists (`workflow-runs/funding-reservation.ts`). */ readonly funding?: true };
 /** A closed refusal; `step` (0-based) names the Canvas step that could not be represented or reproduced. */
 export type EditorWorkflowRefusal = { readonly ok: false; readonly code: string; readonly step?: number };
 
@@ -142,7 +144,7 @@ export function editorWorkflowStrategy(input: unknown, options: { readonly singl
     const reproduced = financialNodes(operations[index]!.workflow), node = ordered.find(candidate => candidate.nodeId === step.nodeId);
     if (!node || reproduced.length !== 1 || nodeSemantics(reproduced[0]!) !== nodeSemantics(node)) return { ok: false, code: 'EDITOR_WORKFLOW_PARITY_FAILED', step: index };
   }
-  return { ok: true, strategy: composed.strategy, workflowHash: composed.workflowHash, stepCount: composed.steps.length, composition: composed };
+  return { ok: true, strategy: composed.strategy, workflowHash: composed.workflowHash, stepCount: composed.steps.length, composition: composed, ...steps.length > 1 && ordered.some(exactAmount) ? { funding: true } : {} };
 }
 
 /**
@@ -153,7 +155,7 @@ export function editorWorkflowStrategy(input: unknown, options: { readonly singl
  * asset exactly when the strategy binds it, so a strategy whose bindings differ from the Canvas's funding is refused (CANVAS_PARITY_FAILED).
  */
 export type CanvasOfStrategy = { readonly ok: true; readonly workflow: Workflow; readonly workflowHash: string } | EditorWorkflowRefusal;
-export function canvasWorkflowOfStrategy(input: unknown): CanvasOfStrategy {
+export function canvasWorkflowOfStrategy(input: unknown, /** BUILD-FLOFI-UFA-004: its last step takes exactly its amount from the wallet, which a strategy says only by binding nothing. */ options: { readonly exactLast?: boolean } = {}): CanvasOfStrategy {
   const composed = composeWorkflow(input);
   if (!composed.ok) return { ok: false, code: composed.code };
   if (composed.steps.length < EDITOR_RUN_MIN_STEPS) return { ok: false, code: 'EDITOR_WORKFLOW_SINGLE_STEP' };
@@ -178,6 +180,7 @@ export function canvasWorkflowOfStrategy(input: unknown): CanvasOfStrategy {
       }
     }
   }
+  if (options.exactLast) { const last = financialNodes(state.workflow).at(-1)!.nodeId; state = { ...state, workflow: { ...state.workflow, nodes: state.workflow.nodes.map(node => node.nodeId === last ? withExactAmount(node, true) : node) } as Workflow }; }
   const back = editorWorkflowStrategy(state.workflow);
   if (!back.ok) return back;
   if (back.workflowHash !== composed.workflowHash) return { ok: false, code: 'CANVAS_PARITY_FAILED' };

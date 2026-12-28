@@ -74,7 +74,7 @@ function broughtBy(step: Composition): { readonly key: string; readonly units: b
   return key && limit && /^[0-9]{1,78}$/.test(limit.quantity.amount) ? { key, units: BigInt(limit.quantity.amount) } : null;
 }
 /** What one piece of work takes from this wallet's own balances, by snapshot key. */
-function needsOf(work: Work, workflow: WorkflowComposition, namespace: string, feeOnTop: boolean): ReadonlyMap<string, bigint> {
+export function needsOf(work: Work, workflow: WorkflowComposition, namespace: string, feeOnTop: boolean): ReadonlyMap<string, bigint> {
   /** `coming`: what earlier steps will bring and no step has used yet. */
   const needs = new Map<string, bigint>(), sent = new Map<string, bigint>(), coming = new Map<string, bigint>(), stateOf = (step: number) => work.steps?.[step]?.state ?? 'PENDING';
   if (work.steps && work.steps.length !== workflow.steps.length) unreadable('COMMITMENTS_UNREADABLE');
@@ -123,7 +123,9 @@ const PROPOSALS = `SELECT o.occurrence_id, o.handoff_id, o.strategy, o.workflow_
   AND o.state IN ('PENDING_OWNER', 'APPROVAL_CREATED') AND o.expires_at > $4 AND o.strategy IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM workflow_runs r WHERE r.tenant_id = o.tenant_id AND r.handoff_id = o.handoff_id)
   AND NOT EXISTS (SELECT 1 FROM mcp_handoffs h WHERE h.tenant_id = o.tenant_id AND h.handoff_id = o.handoff_id AND h.status = 'APPLIED' AND h.requester_context->>'tracksSettlement' IS DISTINCT FROM 'true') LIMIT $5`;
+/** Without the ones of a funding plan: it holds what it takes from the run its claim creates, or not at all (`workflow-runs/funding-reservation.ts`), so two claims at once never refuse each other. */
 const APPROVALS = `SELECT h.handoff_id, h.strategy, h.workflow_hash FROM mcp_handoffs h WHERE h.tenant_id = $1 AND h.claimed_namespace = $2 AND h.claimed_address = $3 AND h.status = 'CLAIMED' AND h.claim_expires_at > $4
+  AND h.requester_context->>'funding' IS DISTINCT FROM 'true'
   AND NOT EXISTS (SELECT 1 FROM workflow_runs r WHERE r.tenant_id = h.tenant_id AND r.handoff_id = h.handoff_id) LIMIT $5`;
 const RESERVED = `SELECT b.execution_id, b.asset, sum(b.reserved_amount)::text AS units, e.workflow_run_id FROM delegated_executions e JOIN delegated_budget_entries b ON b.tenant_id = e.tenant_id AND b.execution_id = e.execution_id
   WHERE e.tenant_id = $1 AND e.owner_namespace = $2 AND e.owner_account = $3 AND b.state = 'RESERVED'

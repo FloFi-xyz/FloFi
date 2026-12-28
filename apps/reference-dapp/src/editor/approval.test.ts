@@ -12,7 +12,7 @@ import { APPROVAL_REQUESTER_KINDS, approvalLinkScheme, assembleApprovalSurface, 
 import { composeWorkflowBound } from '../engine/strategy-engine';
 import { walletSessionKey } from '../server/wallet-session.ts';
 import { EDITOR_CLIENT_ID, EDITOR_DISPLAY_NAME, EDITOR_HANDOFF_RULES, EDITOR_LINK_PREFIX, editorApprovalContributor, editorApprovalKey, editorApprovalScheme, editorClaimPolicy,
-  editorRequester, editorScope, readEditorRunConfig } from './approval.ts';
+  editorRequester, editorScope, endedBefore, mayRunAgain, readEditorRunConfig } from './approval.ts';
 
 const SECRET = 'e'.repeat(64), ACCOUNT = 'acct_' + 'a'.repeat(32);
 const ENABLED = { FLOFI_WORKFLOW_RUNS: 'enabled', DATABASE_URL: 'postgres://flofi@127.0.0.1:5432/x', FLOFI_PUBLIC_ORIGIN: 'http://127.0.0.1:3108', FLOFI_SESSION_SECRET: SECRET };
@@ -128,5 +128,29 @@ describe('BUILD-FLOFI-UNIVERSAL-SINGLE-AUTH-MAINNET-001 Editor requester kind', 
     if (!composed.ok) throw new Error(composed.code);
     expect(await request(composed.workflowHash)).toEqual({ ok: false, code: 'HANDOFF_RATE_LIMITED' });
     expect(buckets).toEqual([`handoff:editor:${ACCOUNT}`]);
+  });
+});
+
+describe('BUILD-FLOFI-UFA-004: a plan is started anew only when nothing of its earlier start was done, nor may have been', () => {
+  const APPROVAL = 'apr_' + 'b'.repeat(26), now = new Date();
+  const runs = (state: string | null, steps: readonly (readonly [string, string | null])[] = [], groups: readonly Record<string, unknown>[] = [], ref = ACCOUNT) => ({ byHandoff: async () => state === null ? null : { runId: 'wfr_1', state, requester: { kind: 'EDITOR_SESSION', ref } } as never,
+    steps: async () => steps.map(([at, code]) => ({ state: at, code })) as never, groups: async () => groups as never });
+  const may = (...given: Parameters<typeof runs>) => mayRunAgain(runs(...given), ACCOUNT, APPROVAL);
+  it('decides from the run\'s own record, and any doubt is a no', async () => {
+    expect(await may(null)).toBe(true); expect(await may('FAILED', [['FAILED', 'REVERTED'], ['PENDING', null]])).toBe(true); expect(await may('EXPIRED', [['SKIPPED', 'WORKFLOW_RUN_EXPIRED']])).toBe(true);
+    for (const state of ['PENDING', 'RUNNING', 'ATTENTION', 'HALTED', 'COMPLETED']) expect(await may(state, [['PENDING', null]]), state).toBe(false);
+    expect(await may('CANCELLED', [['RECONCILED', null], ['SKIPPED', null]])).toBe(false); expect(await may('CANCELLED', [['UNCERTAIN', null]])).toBe(false);
+    // A batch the wallet took and never answered for may have run.
+    expect(await may('CANCELLED', [['SKIPPED', 'WALLET_BATCH_OUTCOME_UNKNOWN']])).toBe(false); expect(await may('CANCELLED', [['SKIPPED', null]], [{ state: 'SKIPPED', prepared: { request: {} }, code: 'WORKFLOW_RUN_CANCELLED' }])).toBe(false);
+    expect(await may('CANCELLED', [['SKIPPED', null]], [{ state: 'SKIPPED', prepared: { request: {} }, code: 'WALLET_REQUEST_REJECTED' }, { state: 'SKIPPED', prepared: null, code: null }])).toBe(true);
+    // Another account's run, and an id or an account that is none.
+    expect(await may('FAILED', [['FAILED', null]], [], 'acct_' + 'c'.repeat(32))).toBe(false); expect(await mayRunAgain(runs(null), 'nobody', APPROVAL)).toBe(false); expect(await mayRunAgain(runs(null), ACCOUNT, 'apr_x')).toBe(false);
+  });
+  it('ends the earlier approval first, unless a claim of it made a run meanwhile', async () => {
+    const asked: unknown[][] = [], handoffs = (status: string) => ({ revokeForRequester: async (...args: unknown[]) => { asked.push(args); return { status } as unknown as HandoffRecord; } });
+    expect(await endedBefore(runs(null), handoffs('REVOKED'), ACCOUNT, APPROVAL, now)).toBe(true); expect(asked).toEqual([[APPROVAL, editorScope(ACCOUNT), now, { unstarted: true }]]);
+    let looked = 0; const raced = { ...runs('RUNNING'), byHandoff: async () => looked++ === 0 ? null : { runId: 'wfr_1', state: 'RUNNING', requester: editorScope(ACCOUNT) } as never };
+    expect(await endedBefore(raced, handoffs('CLAIMED'), ACCOUNT, APPROVAL, now)).toBe(false);
+    expect(await endedBefore(runs('FAILED', [['FAILED', null]]), handoffs('CLAIMED'), ACCOUNT, APPROVAL, now)).toBe(true); expect(await endedBefore(runs('COMPLETED'), handoffs('APPLIED'), ACCOUNT, APPROVAL, now)).toBe(false);
   });
 });

@@ -81,7 +81,7 @@ export async function approvalHandoffPreview(secret: string): Promise<Result<App
     const preview = await previewApproval(await surface(), secret);
     // BUILD-FLOFI-UNIVERSAL-WORKFLOW-002 (Chat → Canvas): a multi-step proposal opens in the Canvas as ONE workflow when the Canvas reads it
     // back to exactly the proposal's canonical hash; otherwise the first step is shown, as before.
-    const canvas = preview.sequence ? canvasWorkflowOfStrategy(preview.sequence.strategy) : null;
+    const canvas = preview.sequence ? canvasWorkflowOfStrategy(preview.sequence.strategy, { exactLast: preview.sequence.funding === true }) : null;
     return { ok: true, value: canvas?.ok && canvas.workflowHash === preview.sequence?.workflowHash ? { ...preview, workflow: canvas.workflow } : preview };
   } catch (cause) { return failure(cause); }
 }

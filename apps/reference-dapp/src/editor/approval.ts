@@ -28,7 +28,9 @@ import { approvalLinkScheme, HANDOFF_SECONDS, requestApproval, type ApprovalCont
   type HandoffPolicy, type HandoffRules, type RequesterScope, type WalletRef } from '../platform/index.ts';
 import { publicOrigin } from '../server/deployment.ts';
 import { walletSessionKey } from '../server/wallet-session.ts';
+import type { GroupRecord, RunRecord, RunStepRecord } from '../workflow-runs/pg-store.ts';
 import { workflowRunsEnabled } from '../workflow-runs/service.ts';
+import { WALLET_BATCH_NOT_EXECUTED, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_REQUEST_REJECTED } from '../workflow-runs/state-machine.ts';
 import { EDITOR_LINK_PREFIX } from './link-format.ts';
 import { editorWorkflowStrategy } from './workflow-strategy.ts';
 
@@ -67,10 +69,12 @@ export function readEditorRunConfig(env: Env): EditorRunConfig {
 export const editorApprovalScheme = (key: Buffer): ApprovalLinkScheme => approvalLinkScheme(EDITOR_LINK_PREFIX, key, ['EDITOR_SESSION']);
 export const editorScope = (accountId: string): RequesterScope => ({ kind: 'EDITOR_SESSION', ref: accountId });
 /** The requester of a run the signed-in account starts from its own Editor. */
-export function editorRequester(accountId: string): ApprovalRequester {
+export function editorRequester(accountId: string, context: Readonly<Record<string, unknown>> = {}): ApprovalRequester {
   if (!ACCOUNT_ID.test(accountId)) throw new Error('ACCOUNT_SESSION_REQUIRED');
-  return { kind: 'EDITOR_SESSION', ref: accountId, clientId: EDITOR_CLIENT_ID, displayName: EDITOR_DISPLAY_NAME, context: {} };
+  return { kind: 'EDITOR_SESSION', ref: accountId, clientId: EDITOR_CLIENT_ID, displayName: EDITOR_DISPLAY_NAME, context };
 }
+/** BUILD-FLOFI-UFA-004: written by the server from the workflow itself, and immutable from then on: the claim reserves what the plan takes, or there is no run. */
+const FUNDING_CONTEXT = Object.freeze({ funding: true });
 const sameWallet = (a: WalletRef, b: WalletRef) => a.namespace === b.namespace
   && (a.namespace === 'eip155' ? a.address.toLowerCase() === b.address.toLowerCase() : a.address === b.address);
 /**
@@ -115,6 +119,31 @@ export async function withdrawUnstartedHandoff(deps: { readonly handoffs: Pick<A
   if (!ACCOUNT_ID.test(accountId) || await deps.runFor(approvalId) !== null) return false;
   return (await deps.handoffs.revokeForRequester(approvalId, editorScope(accountId), now))?.status === 'REVOKED';
 }
+/**
+ * BUILD-FLOFI-UFA-004: whether the plan of an earlier approval may run as if it had never been started. It may while no run of it exists, or when its run ended and nothing of it was done nor may have been.
+ * Any doubt is a no: a payment nobody can tell from an unpaid one is never offered a second time. An approval whose run belongs to somebody else answers no as well.
+ */
+export async function mayRunAgain(runs: { readonly byHandoff: (id: string) => Promise<RunRecord | null>; readonly steps: (runId: string) => Promise<readonly RunStepRecord[]>; readonly groups: (runId: string) => Promise<readonly GroupRecord[]> },
+  accountId: string, approvalId: string): Promise<boolean> {
+  if (!ACCOUNT_ID.test(accountId) || !/^apr_[a-z2-7]{26}$/.test(approvalId)) return false;
+  const run = await runs.byHandoff(approvalId), scope = editorScope(accountId);
+  if (!run) return true;
+  if (run.requester.kind !== scope.kind || run.requester.ref !== scope.ref || !['FAILED', 'CANCELLED', 'EXPIRED'].includes(run.state)) return false;
+  const [steps, groups] = await Promise.all([runs.steps(run.runId), runs.groups(run.runId)]);
+  return steps.every(step => ['PENDING', 'SKIPPED', 'BLOCKED', 'FAILED'].includes(step.state) && step.code !== WALLET_BATCH_OUTCOME_UNKNOWN)
+    // A request that reached the wallet counts unless its refusal or its failure is recorded.
+    && groups.every(group => !group.prepared || group.neverRan || group.state === 'FAILED' || group.code === WALLET_REQUEST_REJECTED || group.code === WALLET_BATCH_NOT_EXECUTED);
+}
+/**
+ * The same, at the moment the plan is started anew. An earlier approval without a run is ended first, so its link can never make one beside the new one. False: a run of it exists after all, and is not one
+ * that ended with nothing done.
+ */
+export async function endedBefore(runs: Parameters<typeof mayRunAgain>[0], handoffs: Pick<ApprovalDeps['handoffs'], 'revokeForRequester'>, accountId: string, approvalId: string, now: Date): Promise<boolean> {
+  if (!await mayRunAgain(runs, accountId, approvalId)) return false;
+  // The row's own lock decides between this and a claim of it: `unstarted` leaves an approval that has a run as it is.
+  const status = (await handoffs.revokeForRequester(approvalId, editorScope(accountId), now, { unstarted: true }))?.status;
+  return status !== 'PENDING' && status !== 'CLAIMED' || await runs.byHandoff(approvalId) !== null && mayRunAgain(runs, accountId, approvalId);
+}
 export type EditorRunStarted = { readonly approvalId: string; readonly approvalUrl: string; readonly expiresAt: string; readonly stepCount: number;
   readonly walletNamespaces: readonly string[]; readonly authority: 'NONE' };
 export type EditorRunResult = { readonly ok: true; readonly value: EditorRunStarted } | { readonly ok: false; readonly code: string; readonly step?: number };
@@ -141,7 +170,7 @@ export async function startEditorRun(deps: Omit<ApprovalDeps, 'policy' | 'rules'
   const composed = composeWorkflowBound(converted.strategy, converted.workflowHash);
   if (composed.ok && (single ? composed.steps.length !== 1 : composed.steps.length < 2)) return { ok: false, code: 'EDITOR_WORKFLOW_NOT_SEQUENCE' };
   const result = await requestApproval({ ...deps, origin: deps.config.origin, scheme: editorApprovalScheme(deps.config.key), policy: deps.config.policy,
-    rules: EDITOR_HANDOFF_RULES }, editorRequester(accountId), converted.strategy, converted.workflowHash, single ? { singleStepRun: true } : {});
+    rules: EDITOR_HANDOFF_RULES }, editorRequester(accountId, converted.funding ? FUNDING_CONTEXT : {}), converted.strategy, converted.workflowHash, single ? { singleStepRun: true } : {});
   if (!result.ok) return { ok: false, code: result.code };
   const value = result.value;
   // Only a run plan is handed to the run (2..8 steps, or the single-card run's one step); any other plan keeps its own per-flow path (not reached).

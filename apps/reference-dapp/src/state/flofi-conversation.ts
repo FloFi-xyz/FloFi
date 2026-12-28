@@ -124,6 +124,7 @@ import type { PreparedWorkflowView } from '../automations/views';
 import { shortAddress } from '../domain/wallet-portfolio';
 import { randomBase32, clarificationShape, perpsContextShape, type PerpsPositionReference, type SavedClarification, type SavedPerpsContext } from '../domain/conversation-history';
 import { AUTOMATION_DISMISSED, automationZoneNote, CHAT_CARDS_MAX, CHAT_NAMED_MAX, createdAgain, isZoneNote, openAccountRecords, openAutomationCalls, openAutomationCard, openAutomationCards, openGuardianCards, type AutomationCallRecord, type AutomationCardRecord, type ChatContent, type ChatMessage, type Rendering } from '../domain/chat-message';
+import { exactAmount } from '../domain/node-declaration';
 import { detectLanguage, languageRequest, replyLanguage, restoredConversationLanguage, type ConversationLanguageState } from '../domain/conversation-language';
 import { assistantSimulation } from '../domain/assistant-facts';
 import { answerReadOnly, readOnlyQuestion } from '../domain/assistant-answers';
@@ -965,7 +966,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
           options: [c.addRecipient, c.review, c.undo] }];
       }
       return [commit.prepared ? `${preparedTitle(commit.prepared.view, language)}.` : commit.summary ? `${commit.summary}. ${c.positionPrepared}` : describeChatChange(commit.before, stored, context, language, copilot.agentic?.() === true).join(' '),
-        { notes: [...commitNotes(commit, language), ...after], question: c.nextQuestion, options: commit.summary ? [c.addAnother, c.review] : [c.addAnother, c.review, c.undo] }];
+        // BUILD-FLOFI-UFA-004: a plan paid from several balances is reviewed in its run, which its card starts.
+        stored.nodes.some(exactAmount) ? { notes: [...commitNotes(commit, language), ...after], options: [c.addAnother, c.undo] }
+        : { notes: [...commitNotes(commit, language), ...after], question: c.nextQuestion, options: commit.summary ? [c.addAnother, c.review] : [c.addAnother, c.review, c.undo] }];
     }, commit.role, about);
     if (changed.length) highlightCanvasSteps(changed);
     setQuestion({ open: { kind: 'NEXT_STEP', workflowId: stored.workflowId, revision: stored.revision }, language: commit.language });
@@ -2554,7 +2557,6 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     setAutomation(null); setManage(null);
     // What is on screen of the person's Guardians stays while a model reads the message: "make it 1.8" is about it, and the answer says which cards are left (`guardianReply`).
     if (!agent) setGuardianCards([]);
-    const written = latest.current.state.workflow;
     const now = beside ? { ...latest.current, state: { ...latest.current.state, workflow: turnRef.current!.base, error: null } } : latest.current;
     if (reads && text.toLowerCase() === 'explain') {
       dismissProposal();
@@ -2642,11 +2644,12 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (chat review L1): a Batch Payment's confirmation lists every recipient and amount and its
       // all-or-nothing rule before Review.
       // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: an exact Kamino Lend / Jupiter Lend proposal carries the same real-funds notice as the Copilot's.
-      if (direct && command.type === 'ADD_UNIVERSAL_BRIDGE' && command.input.routing === 'BEST' && copilot.routeExact) {
-        const routed = await copilot.routeExact(command, language);
-        if (!routed?.command || scope !== session.current || written !== latest.current.state.workflow) return;
-        commit(scope, routed.command, { exact: true, role: 'flofi', language, notes: routed.notes });
-        return;
+      if (direct && copilot.routeExact && command.type.startsWith('ADD_') && command.type !== 'ADD_SEQUENCE' && command.type !== 'ADD_BATCH_PAYMENT') {
+        const drafted = latest.current.state.workflow, routed = await copilot.routeExact(command, language);
+        if (!routed || scope !== session.current) return;
+        // BUILD-FLOFI-UFA-004: the balances have it together and no route joins them now.
+        if (!routed.command) { say(scope, language, () => [routed.text, { notes: routed.notes }]); return; }
+        if (drafted === latest.current.state.workflow && (routed.command !== command || routed.notes.length)) { commit(scope, routed.command, { exact: true, role: 'flofi', language, notes: [...solanaLendingExactNotes(routed.command, language), ...routed.notes] }); return; }
       }
       if (direct) { commit(scope, command, { exact: true, role: 'flofi', language, notes: solanaLendingExactNotes(command, language), ...batchOf(command, 0) }); return; }
       propose(command);

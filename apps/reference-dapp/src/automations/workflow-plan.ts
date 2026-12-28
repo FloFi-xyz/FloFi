@@ -33,6 +33,8 @@ export async function planOfWorkflow(workflow: unknown): Promise<WorkflowPlan> {
   // A card may name an asset only its network's official catalog tells: read, and the workflow is asked once more.
   const prepared = whole.ok || await prepareEveryCatalog(workflow).catch(() => false);
   if (!whole.ok) whole = editorWorkflowStrategy(workflow, { singleStep: true, everyStep: true });
+  // BUILD-FLOFI-UFA-004: which balances complete a payment is worked out from what the wallets hold that day, so such a plan is made again and never repeated.
+  if (whole.ok && whole.funding) return { ok: false, code: 'EDITOR_WORKFLOW_FUNDING_PLAN', step: null };
   if (!whole.ok) return { ok: false, code: prepared ? whole.code : 'ASSET_CATALOG_UNAVAILABLE', step: whole.step ?? null };
   const plan = readPlan(whole.strategy), bound = plan.ok ? bindStrategy(plan.strategy) : null;
   if (bound && !bound.ok) return { ok: false, code: bound.code, step: null, strategy: whole.strategy };

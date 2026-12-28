@@ -11,6 +11,7 @@ import { platformFeeNotChargedReason } from './platform-fee-review';
 import { hashArtifactBytes } from '@defi-workflow-engine/workflow-contracts';
 import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import type { Workflow } from './initial-workflow';
+import { exactAmount } from './node-declaration';
 import { composerActions, composerSummary, namedRoute } from './composer-presentation';
 import { CHAT_STEP_MARKS, type ChatMessage } from './chat-message';
 import { projectReview, type ReviewAuthorization, type ReviewWallet } from './review-presentation';
@@ -611,8 +612,10 @@ export function chatChangeDependents(before: Workflow, after: Workflow, context:
   const c = conversationCopy(language), ordered = composerActions(after);
   const edited = new Set(ordered.filter(node => { const old = before.nodes.find(item => item.nodeId === node.nodeId); return old && JSON.stringify(old) !== JSON.stringify(node); })
     .map(node => node.nodeId));
-  if (!edited.size) return [];
-  const lines: string[] = [];
+  // BUILD-FLOFI-UFA-004: what completes a payment was worked out for the plan as it was. A change of one step leaves the others as they are, and the person is told so.
+  const kept = before.nodes.some(exactAmount) && ordered.length > 0 && (edited.size > 0 && ordered.length > 1 || ordered.length < composerActions(before).length) ? [c.othersKept] : [];
+  if (!edited.size) return kept;
+  const lines: string[] = [...kept];
   for (const [index, node] of ordered.entries()) {
     if (edited.has(node.nodeId)) continue;
     const spends = [...edited].some(id => node.inputs.some(input => input.kind === 'OUTPUT_REFERENCE' && input.value.nodeId === id)

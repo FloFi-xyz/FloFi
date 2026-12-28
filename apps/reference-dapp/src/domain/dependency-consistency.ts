@@ -21,6 +21,7 @@
 import { isBatchPaymentNode } from '@defi-workflow-engine/workflow-contracts';
 import type { Workflow } from './initial-workflow';
 import { canonicalContent } from './step-content';
+import { exactAmount } from './node-declaration';
 import { compositionWorkflow, sameSequenceAsset, sequenceOrder, stepAssets, type CompletedStep, type WorkflowSequence } from './workflow-sequence';
 
 type Node = Workflow['nodes'][number];
@@ -55,7 +56,7 @@ export function fundingProducers(workflow: Workflow): ReadonlyMap<string, string
   const ordered = sequenceOrder(workflow), assets = ordered.map(node => stepAssets(node));
   for (const [index, node] of ordered.entries()) {
     const inputs = assets[index]!.inputs.filter(input => input.amount !== '0');
-    if (inputs.length !== 1) continue;
+    if (inputs.length !== 1 || exactAmount(node)) continue;
     for (let earlier = index - 1; earlier >= 0; earlier -= 1) {
       const producer = assets[earlier]!;
       if (producer.output && producer.ownerReceives && sameSequenceAsset(producer.output, inputs[0]!)) { out.set(node.nodeId, ordered[earlier]!.nodeId); break; }

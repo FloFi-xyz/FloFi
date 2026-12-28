@@ -21,6 +21,7 @@ export const portugueseAutomationComplete: Readonly<Record<string, string>> = Ob
   'This batch payment cannot be sent as one transaction on this network, so FloFi cannot repeat it.': 'Este pagamento em lote não pode ser enviado como uma só transação nesta rede, então o FloFi não pode repeti-lo.',
   'An automation repeats at most 8 operations. Split this workflow into two.': 'Uma automação repete no máximo 8 operações. Divida este fluxo em dois.', 'Connect the operations in one sequence first.': 'Primeiro ligue as operações em uma única sequência.',
   'There is no operation here to repeat yet.': 'Ainda não há operação aqui para repetir.',
+  'A plan paid from several balances cannot be repeated.': 'Um plano pago com vários saldos não pode ser repetido.',
   'FloFi cannot review this operation. Check its values.': 'O FloFi não consegue revisar esta operação. Confira os valores.',
   'Executed and verified': 'Executada e verificada', 'Ended before its last step': 'Terminou antes da última etapa',
   'Ended by you before anything was sent': 'Encerrada por você antes de qualquer envio', 'Not started in time': 'Não começou a tempo',

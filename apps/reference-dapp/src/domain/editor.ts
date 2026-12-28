@@ -17,7 +17,7 @@ import { bindCompositionConsumer, compositionBindingFor, isBoundComposition, unb
 import { readConcentratedLiquiditySource, isLendingComposition, isSolanaLendingNode, workflowDependencyOrder, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 
 import { createAuthoredSupply, createAuthoredBorrow, createAuthoredRepay, createAuthoredWithdraw } from './supply-authoring';
-import { ownDeclaration } from './node-declaration';
+import { exactAmount, ownDeclaration, withExactAmount } from './node-declaration';
 import { createAuthoredTransfer } from './robinhood-transfer-authoring';
 import { createAuthoredBatchPayment } from './batch-payment-authoring';
 import { BATCH_PAYMENT_ACTION } from '@defi-workflow-engine/workflow-contracts';
@@ -61,7 +61,9 @@ export const templateEditor = (): EditorState => ({ workflow: templateWorkflow()
  * link, and is skipped for fixed compositions and whenever the linked draft would not validate (the step is then added unlinked, as before).
  */
 export function editorReducer(state: EditorState, command: Command, context?: ReviewContext): EditorState {
-  const next = autoConnect(state.workflow, reduceEditor(state, command, context), context);
+  // An exact amount is structure, like the links between steps: every edit is made and checked without it, and it is put back on what stays.
+  const bare = withoutExact(state.workflow), reduced = reduceEditor(bare === state.workflow ? state : { ...state, workflow: bare }, command, context);
+  const next = reduced.workflow === bare ? { ...reduced, workflow: state.workflow } : keepExact(state.workflow, autoConnect(bare, reduced, context), command);
   // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: a position operation is its workflow's only financial step (Create's toolbar, the chat and every proposal
   // reach this reducer). A change that would put another step beside it is refused with the existing "use a separate workflow" reason; a
   // workflow that already mixes them (restored from elsewhere) can still be edited, e.g. to remove a step.
@@ -79,6 +81,18 @@ export function editorReducer(state: EditorState, command: Command, context?: Re
   return withBases(next, command.type.startsWith('SET_') && command.type !== 'SET_SLIPPAGE' && typeof nodeId === 'string'
     ? acknowledgeDependency(state.workflow, nodeId, state.dependencyBases) : state.dependencyBases);
 }
+/**
+ * BUILD-FLOFI-UFA-004: the amount a funding plan ends in stays exact through every edit of its step (a new amount is exact too): losing the lock would turn a payment of 500 into one of whatever the step
+ * before it delivers. Alone in a workflow it follows nothing, and is an ordinary step again.
+ */
+function keepExact(before: Workflow, after: EditorState, command: Command): EditorState {
+  if (after.error) return after;
+  const { workflow } = after, financial = workflow.nodes.filter(node => !node.actionType.startsWith('mock-')), last = command.type === 'ADD_SEQUENCE' && command.exactLast ? workflow.nodes.at(-1)?.nodeId : undefined;
+  const wasExact = new Set(before.nodes.filter(exactAmount).map(node => node.nodeId));
+  const nodes = workflow.nodes.map(node => withExactAmount(node, financial.length > 1 && (node.nodeId === last || wasExact.has(node.nodeId))));
+  return nodes.every((node, at) => node === workflow.nodes[at]) ? after : { ...after, workflow: freeze({ ...workflow, nodes }) as Workflow };
+}
+const withoutExact = (workflow: Workflow): Workflow => workflow.nodes.some(exactAmount) ? freeze({ ...workflow, nodes: workflow.nodes.map(node => withExactAmount(node, false)) }) as Workflow : workflow;
 function workflowMixesPerps(workflow: Workflow): boolean {
   const financial = workflow.nodes.filter(node => !node.actionType.startsWith('mock-'));
   return financial.length > 1 && financial.some(node => isJupiterPerpsNode(node));

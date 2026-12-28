@@ -2,7 +2,7 @@
 import { AGENT_COPY, agentTypedOf, BALANCE_ANSWER, changedAmount, contactNumber, type AgentChange, type AgentStep, type AgentTyped } from './agent-typed';
 import { holdsRecoveryPhrase } from './bip39-english';
 import { typesExportedKey, withoutExportedKeys } from './exported-keys';
-import { looksForSource, mostOf, placeName, resolveSource, SOURCE_COPY, type FinancialAmount, type FinancialIntent, type FundingNeed, type FundingSource, type Signers } from './financial-intent';
+import { looksForSource, mostOf, needed, placeName, resolveSource, SOURCE_COPY, type FinancialAmount, type FinancialIntent, type FundingNeed, type FundingSource, type Signers } from './financial-intent';
 import { relativeAnswerIn, relativeAmountIn, walletShare, type RelativeAmount } from './relative-amount';
 import { figureOfAnother, spokenNumbers, type WrittenPart } from './written-number';
 import { parseCloakIntent } from './cloak-intent';
@@ -93,8 +93,9 @@ import { lintWorkflow } from '@defi-workflow-engine/reference-linter';
 import { workflowSequence } from './workflow-sequence';
 import { networkCapabilityProfile, swapCatalogAnswer, swapCatalogQuestion } from './intelligence/capability-api';
 import { fiatReference, lookupAsset } from './intelligence/asset-resolution';
-import { alternativeSource, amountSource, amountBalance, feeOnTopFor, relativeShortcut, shortcutFigure, workflowTouches, NATIVE_FEE_RESERVE, type AwaitingAmount } from './amount-shortcuts';
+import { alternativeSource, amountSource, amountBalance, feeOnTopFor, relativeShortcut, shortcutAnswer, shortcutFigure, workflowTouches, NATIVE_FEE_RESERVE, type AwaitingAmount } from './amount-shortcuts';
 import { intelligenceCopy } from './intelligence/copy';
+import { fundingPlaces, type FundingAmount, type FundingPlan } from './funding-plan';
 import { planGoal, type Goal, type GoalField, type GoalPlan, type GoalStep } from './intelligence/goal-planner';
 import { copilotNetworksFor, lendingOffers, solanaLendingOffers } from './authoring-capabilities';
 import { followOnSelection, type CryptoAction } from './crypto-action-picker';
@@ -116,6 +117,7 @@ import { assetNamed, closeNamed, describePosition, halfNamed, liquidityRemovalNa
 import { readStepEdit, STEP_EDIT_COPY, type StepEdit } from './step-reference';
 import { detectLanguage, inPortuguese, readReplyLanguage } from './conversation-language';
 import { termAnswer, termQuestion } from './operation-terms';
+import { exactAmount } from './node-declaration';
 import { answerReadOnly, readOnlyQuestion, type ReadOnlyQuestion } from './assistant-answers';
 import { actionDiff, ADAPTATION_LIMITS, clarifiedAdaptation, confirmedAdaptation, correctionAdaptation, correctionCue, fieldsOfAction, inferredUse, mergeAdaptations, messageLanguage,
   NO_ADAPTATION, proposalReadings, type Adaptation, type AdaptationEvent, type LearningObservation, type ProposalReading, type ReadingField,
@@ -1170,14 +1172,16 @@ function cardChanged(state: CopilotConversation, input: AutomationInput | undefi
 export function recordProposal(state: CopilotConversation, env: CopilotEnvironment, command: Command, sentence?: string,
   learned: { readonly readings: readonly ProposalReading[]; readonly request: string } | null = null): CopilotConversation {
   if (state.referents[0]?.command === command) return state;
-  const step = changedSteps(env, command)[0];
+  // BUILD-FLOFI-UFA-004: "it" is what the person asked for, the last step of a plan that completes it. Of several bridges that share one amount, none is, and FloFi asks which.
+  const steps = changedSteps(env, command), completes = command.type === 'ADD_SEQUENCE' && command.exactLast === true, step = completes ? steps.at(-1) : steps[0];
   if (!step) return state;
+  const shares = completes && ['ADD_UNIVERSAL_BRIDGE', 'ADD_ROUTER_BRIDGE'].includes(command.steps.at(-1)!.type);
   // BUILD-CHAT-LEARNING-002: a Copilot proposal keeps how FloFi read it, so applying it or correcting it later can be evidence about the user's words.
   const readings = learned?.readings.length ? { readings: learned.readings, request: learned.request.slice(0, ADAPTATION_LIMITS.maxRequestText), watched: true } : {};
   // A newer proposal ends FloFi's question about a token's alert or purchase: "make it 20 USDC" and "yes" are said of what is on screen now.
   // The same for a condition FloFi proposed or saved, for its question about one, and for a list of yields: its numbers still name markets, and "make it 50" is no longer about it.
   return { ...withoutLastYields(state), ...state.marketMonitor ? { marketMonitor: null } : {}, ...state.conditionAsk ? { conditionAsk: null } : {}, ...state.automation?.input?.kind === 'PRICE_TRIGGER' ? { automation: null } : {},
-    referents: [{ command, sentence: sentence ?? stepSummary(step, 'EN'), step, ...readings, ...holdsAmount(step.detail, privateAmounts(env)) ? { within: env.workflow.workflowId } : {} }, ...state.referents].slice(0, COPILOT_V2_LIMITS.maxReferents) };
+    referents: shares ? state.referents : [{ command, sentence: sentence ?? stepSummary(step, 'EN'), step, ...readings, ...holdsAmount(step.detail, privateAmounts(env)) ? { within: env.workflow.workflowId } : {} }, ...state.referents].slice(0, COPILOT_V2_LIMITS.maxReferents) };
 }
 /** BUILD-CHAT-LEARNING-002: the interpretable fields (networks, pinned tokens, operation) of a step FloFi can author again; none for compositions. */
 const stepFields = (step: WorkflowStep | undefined): ReadingFields => { const base = step ? stepAction(step) : null; return base && !base.composition ? fieldsOfAction(base.actions[0]!) : {}; };
@@ -1355,7 +1359,9 @@ const fundedSteps = (env: CopilotEnvironment, steps: readonly Command[]): readon
  */
 function proposedAgain(state: CopilotConversation, env: CopilotEnvironment, language: CopilotLanguage, steps: readonly Command[], notes: readonly string[], paidBefore: readonly boolean[]): Result {
   const m = copilotCopy(language), rebased = steps.map(step => ({ ...step, baseRevision: env.workflow.revision }) as Command);
-  const command = rebased.length === 1 ? rebased[0]! : { type: 'ADD_SEQUENCE', steps: rebased, source: 'CHAT', baseRevision: env.workflow.revision } as Command;
+  // What a funding plan pays stays exact while its last step is there (BUILD-FLOFI-UFA-004).
+  const open = env.pending?.command, exact = open?.type === 'ADD_SEQUENCE' && open.exactLast && open.steps.at(-1)!.type === rebased.at(-1)!.type;
+  const command = rebased.length === 1 ? rebased[0]! : { type: 'ADD_SEQUENCE', steps: rebased, source: 'CHAT', baseRevision: env.workflow.revision, ...exact ? { exactLast: true } : {} } as Command;
   const made = changedSteps(env, command), funded = fundedSteps(env, rebased), offset = workflowSteps(env.workflow, env.context).filter(step => step.kind !== 'TEMPLATE').length;
   if (made.length !== rebased.length) return refused(state, m, m.compositionUnsupported);
   const said = (spoken: CopilotLanguage) => made.map(step => stepSummary(step, spoken)), lost = funded.flatMap((paid, at) => !paid && paidBefore[at] ? [AGENT_COPY[language].ownBalance(offset + at + 1)] : []);
@@ -1902,16 +1908,19 @@ export type FoundSource = { readonly network: string; readonly asset: string; re
  * BUILD-FLOFI-UFA-003: the open request with the one balance that covers it, read by the surface for the person who asks. What it finds takes the engine's normal path: a proposal, or the next question.
  * Null: there was nothing to look for, or what was read is of another moment, and the question stands. The model never learns what was found: the history keeps that FloFi asked, and no balance.
  */
-export function resolveSourceAsked(state: CopilotConversation, env: CopilotEnvironment, report: PortfolioReadResult | null, signers: Signers): SourceAnswer | null {
+export function resolveSourceAsked(state: CopilotConversation, env: CopilotEnvironment, report: PortfolioReadResult | null, signers: Signers,
+  /** BUILD-FLOFI-UFA-004: this surface can pay one request from several balances (`funding-plan.ts`), so a request that needs them goes on to its proposal, which the surface then completes (`proposeFunding`). */
+  options: { readonly funding?: boolean } = {}): SourceAnswer | null {
   const draft = state.draft, intent = financialIntentOf(state, env);
   if (!draft || !intent || !sourceAsked(state, env) || contextChange(draft.snapshot, snapshotOf(env))) return null;
   const language = state.language === 'PT' ? 'PT' : 'EN', copy = SOURCE_COPY[language], m = copilotCopy(language), found = report?.ok && !report.report.snapshot.mocked ? resolveSource(intent, report.report.snapshot, signers, report.report.omittedWallets > 0) : { kind: 'UNKNOWN' as const };
   // The question was already asked once: this is its answer, not another one.
   const before: CopilotConversation = { ...state, clarifications: Math.max(0, state.clarifications - 1), transcript: state.transcript.at(-1)?.role === 'assistant' ? state.transcript.slice(0, -1) : state.transcript };
-  if (!found) return null;
+  const gather = options.funding && report?.ok && (!found || ['DISTRIBUTED', 'SHORT', 'ELSEWHERE'].includes(found.kind)) && !draft.snapshot.workflow.nodes.some(node => !node.actionType.startsWith('mock-')) ? fundingPlaces(intent, report.report.snapshot, signers) : [];
+  if (!found && !gather.length) return null;
   // A step already in the plan takes or gives that token there, or gives what this one is to use: today's balance does not say what will be left.
   const planned = draft.snapshot.workflow.nodes.some(node => !node.actionType.startsWith('mock-')), touches = (item: FundingSource) => { const source = amountSource({ asset: item.symbol, network: item.network }); return !source || workflowTouches(draft.snapshot.workflow, source); };
-  if (planned && (found.kind === 'RESOLVED' ? touches(found.from) : found.kind === 'CHOICES' ? found.from.some(touches) : true)) return null;
+  if (planned && found && (found.kind === 'RESOLVED' ? touches(found.from) : found.kind === 'CHOICES' ? found.from.some(touches) : true)) return null;
   const place = (item: FundingSource) => `${item.symbol} · ${placeName(item)}`, fields = draft.intent.kind === 'GOAL' ? { asset: 'sourceAsset', network: 'sourceNetwork' } : draft.intent.kind === 'ACTION' && draft.intent.action.type === 'SWAP' ? { asset: 'inputAsset', network: 'network' }
     : { asset: 'asset', network: draft.intent.kind === 'ACTION' && draft.intent.action.type === 'BRIDGE' ? 'sourceNetwork' : 'network' };
   // A deposit with no network named is made where the money is: nothing was said that moves it anywhere else.
@@ -1919,7 +1928,15 @@ export function resolveSourceAsked(state: CopilotConversation, env: CopilotEnvir
   const asked = intent.amount?.kind === 'TOKEN' ? intent.amount.value : null;
   const sourceOf = (item: FundingSource, only: boolean, amount: string | null): FoundSource => { const { namespace, address } = (report as Extract<PortfolioReadResult, { ok: true }>).report.snapshot.wallets[item.source.wallet]!;
     return { network: item.source.network, asset: item.symbol, amount, wallet: only && (namespace === 'eip155' || namespace === 'solana') ? { namespace, address } : null }; };
-  if (found.kind === 'RESOLVED') {
+  if (gather.length === 1 && intent.spends !== null) {
+    const from = gather[0]!, amount = usd === null ? null : shortcutAnswer(needed(intent, from)!.amount, from.source.asset.decimals), carried = [...new Set([...draft.extras?.carried ?? [], fields.asset, fields.network, ...amount !== null ? ['amount'] : []])] as CarriedField[];
+    if (usd === null || amount !== null) {
+      const result = sealed(tallied(resolveIntent(patchIntent(draft.intent, { ...patchOf(from), ...amount !== null ? { amount } : {} }), before, env, null, { ...amount !== null ? withoutWorth(draft.extras ?? {}) : draft.extras ?? {}, carried }), env), env);
+      const notes = usd !== null && amount !== null ? [`${copy.dollars(usd)} ≈ ${language === 'PT' ? amount.replace('.', ',') : amount} ${from.symbol}`] : [];
+      return { ...result, reply: { ...result.reply, notes: [...notes, ...result.reply.notes] }, holds: true, found: notes, sources: [sourceOf(from, false, amount ?? asked)] };
+    }
+  }
+  if (found?.kind === 'RESOLVED') {
     const carried = [...new Set([...draft.extras?.carried ?? [], fields.asset, fields.network, ...found.amount !== null ? ['amount'] : []])] as CarriedField[], extras = { ...found.amount !== null ? withoutWorth(draft.extras ?? {}) : draft.extras ?? {}, carried };
     const result = sealed(tallied(resolveIntent(patchIntent(draft.intent, { ...patchOf(found.from), ...found.amount !== null ? { amount: found.amount } : {} }), before, env, null, extras), env), env);
     const notes = [...intent.network === null || intent.spends === null ? [`${copy.from}: ${place(found.from)}`] : [], ...usd !== null && found.amount !== null ? [`${copy.dollars(usd)} ≈ ${language === 'PT' ? found.amount.replace('.', ',') : found.amount} ${found.from.symbol}`] : [], ...found.sure ? [] : [copy.partial]];
@@ -1932,6 +1949,8 @@ export function resolveSourceAsked(state: CopilotConversation, env: CopilotEnvir
     // What was found of their balances is said to the person alone.
     return { ...asked, holds: true, found: notes, sources: [], next: { ...asked.next, ...asked.next.draft ? { draft: { ...asked.next.draft, line: ASKED_SOURCE } } : {}, transcript: asked.next.transcript.map((entry, at, all) => at === all.length - 1 ? { ...entry, text: COPILOT_TRANSCRIPT.asked + ASKED_SOURCE } : entry) } };
   };
+  if (gather.length) return { ...say(intent.goal === 'CONVERT' ? copy.gatherTo : copy.gather, gather.slice(0, COPILOT_LIMITS.maxOptions).map(item => ({ label: place(item), fill: { kind: 'ACTION' as const, patch: patchOf(item) } })), []), sources: gather.map(item => sourceOf(item, false, asked)) };
+  if (!found) return null;
   const held = (item: FundingSource, units = item.source.least) => `${shownAmount(units.toString(), item.source.asset.decimals, language)} ${place(item)}`;
   switch (found.kind) {
     case 'CHOICES': return { ...say(copy.which, found.from.slice(0, COPILOT_LIMITS.maxOptions).map(item => ({ label: place(item), fill: { kind: 'ACTION' as const, patch: patchOf(item) } })), []), sources: found.from.map(item => sourceOf(item, false, asked)) };
@@ -1940,6 +1959,39 @@ export function resolveSourceAsked(state: CopilotConversation, env: CopilotEnvir
     case 'SHORT': return say(copy.short, [], found.best ? [`${copy.available}: ${held(found.best, mostOf(intent, found.best))}`] : []);
     case 'UNKNOWN': return { reply: { kind: 'CLARIFICATION', text: draft.question!, options: draft.shown ?? [], notes: [copy.unread] }, next: state, holds: false, found: [], sources: [] };
   }
+}
+/** A request that is one proposal of one step, with a plan that pays it from several balances in its place: published once, before anyone saw the first (`proposeHoldingSequence`). */
+export function proposeFunding(result: AgentTurnResult, env: CopilotEnvironment, plan: FundingPlan): AgentTurnResult | null {
+  const { next } = result, language = next.language, c = intelligenceCopy(language), copy = SOURCE_COPY[language], given = result.reply.command, base = env.workflow.revision;
+  const command = (plan.steps.length === 1 ? { ...plan.steps[0]!, baseRevision: base } : { type: 'ADD_SEQUENCE', steps: plan.steps, source: 'CHAT', baseRevision: base, exactLast: true }) as Command, steps = changedSteps(env, command);
+  if (!given || !commandIsValid(command) || steps.length !== plan.steps.length || fundedPlan(env, command)) return null;
+  // Each amount FloFi worked out says what a wallet holds, so no model is told one. What the person asked for is theirs.
+  const amountIn = (step: Command) => String((step as { input?: { amount?: unknown } }).input?.amount ?? (step as { amount?: unknown }).amount ?? ''), own = amountIn(given), figures = plan.legs.map(leg => amountIn(leg.command)).filter(amount => amount !== own);
+  const state = figures.reduce<CopilotConversation>((at, amount) => withDerived(at, env, amount), { ...next, referents: next.referents.filter(item => item.command !== given), transcript: next.transcript.slice(0, -1) });
+  // That the wallet of one network signs is said of one step alone: here the signatures are counted.
+  const walletNote = new Set(Object.values(COPILOT_NETWORK_LABEL).map(name => copilotCopy(language).catalogFundsNote(name)));
+  const text = [c.goalIntro(steps.length), ...steps.map((step, index) => c.goalStep(index + 1, stepSummary(step, language)))].join(' ');
+  const selected = sealed(propose(state, env, command, steps.map(step => stepSummary(step, 'EN')).join(' then '), text, [...result.reply.notes.filter(note => !walletNote.has(note)), ...fundingNotes(plan, language, copy)], copilotCopy(language).subject.request), env);
+  return selected.reply.command === command ? { ...result, ...selected } : null;
+}
+/** Whether a step of the plan would take the smaller of its amount and one delivery: none of a funding plan does. */
+const fundedPlan = (env: CopilotEnvironment, command: Command): boolean => { const { workflow } = previewOf(env, command); return command.type === 'ADD_SEQUENCE' && workflowSequence(workflow, candidate => lintWorkflow(candidate, env.context))?.steps.every(step => step.fundedBy === null) !== true; };
+/** Where the money comes from, what arrives, what the routes keep and how many times the wallet is asked. A label and its value each. */
+function fundingNotes(plan: FundingPlan, language: 'EN' | 'PT', copy: (typeof SOURCE_COPY)['EN' | 'PT']): readonly string[] {
+  const said = ({ units, symbol, decimals }: Pick<FundingAmount, 'units' | 'symbol' | 'decimals'>) => `${shownAmount(units.toString(), decimals, language)} ${symbol}`, from = [...plan.direct ? [plan.direct] : [], ...plan.legs.map(leg => leg.from)];
+  const brings = plan.gathered ? null : plan.legs.reduce((sum, leg) => ({ expected: sum.expected + leg.expected.units, minimum: sum.minimum + leg.minimum }), { expected: 0n, minimum: 0n }), to = plan.legs[0]!.expected;
+  return [`${copy.from}: ${from.map(item => `${said(item)} · ${item.network}`).join(' + ')}`, ...brings ? [`${copy.arrives}: ≈ ${said({ ...to, units: brings.expected })} · ${to.network} (${copy.least} ${shownAmount(brings.minimum.toString(), to.decimals, language)})`] : [],
+    ...plan.cost ? [`${copy.routes}: ≈ ${said(plan.cost)}`] : [], copy.networkFees, copy.signatures(plan.steps.length), ...plan.withoutGas.length ? [copy.noGas(plan.withoutGas.map(item => `${item.symbol} · ${item.network}`).join(', '))] : []];
+}
+/** The proposal as it was asked, with what is known of the balance it leaves from when no plan completes it: how much there is, or that it was not read. */
+export function unfunded(result: AgentTurnResult, from: readonly FundingAmount[] | null): AgentTurnResult {
+  const { language } = result.next, copy = SOURCE_COPY[language], note = from === null ? copy.unread : from.length ? `${copy.available}: ${from.map(item => `${shownAmount(item.units.toString(), item.decimals, language)} ${item.symbol} · ${item.network}`).join(' + ')}` : copy.empty;
+  return { ...result, reply: { ...result.reply, notes: [...result.reply.notes, note] } };
+}
+/** The balances have it together and nothing brings them there now: said, and the proposal that could not run is not made. */
+export function refuseFunding(result: AgentTurnResult, env: CopilotEnvironment, from: readonly FundingAmount[]): AgentTurnResult {
+  const { next } = result, language = next.language, copy = SOURCE_COPY[language], state = { ...next, referents: next.referents.filter(item => item.command !== result.reply.command), transcript: next.transcript.slice(0, -1) };
+  return { ...result, ...sealed(terminal(state, reply('ANSWER', copy.noRoute, { notes: from.map(item => `${shownAmount(item.units.toString(), item.decimals, language)} ${item.symbol} · ${item.network}`) }), SOURCE_COPY.EN.noRoute), env) };
 }
 /** What the history has of an answer that came from a balance. */
 const ASKED_SOURCE = 'which balance to use, or another amount';
@@ -4560,6 +4612,8 @@ function resolveIntentCore(intent: CopilotIntentV2, state: CopilotConversation, 
       // A proposal that takes steps out has none of its own to name: "cancel that" is about it, and no other step is proposed to leave in its place.
       if (extras.typed && !forced && removing(env) && intent.target.step === null && intent.target.ordinal === null && (extras.typed.scope === 'PROPOSED' || !extras.typed.scope && !extras.typed.all)) return dismissed(state, language);
       if (extras.typed?.all && !forced) return removeEvery(intent, state, env, extras);
+      // BUILD-FLOFI-UFA-004: "cancel that" of a payment takes the steps that complete it too: they were made for it.
+      if (extras.typed && !forced && !env.pending && intent.target.step === null && intent.target.ordinal === null && exactAmount(env.workflow.nodes.filter(node => !node.actionType.startsWith('mock-')).at(-1))) return removeEvery(intent, state, env, extras);
       const resolution = target(intent.target, 'REMOVE');
       if (!resolution.ok) return resolution.result;
       const resolved = resolution.resolved;
