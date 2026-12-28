@@ -80,6 +80,7 @@ export type EditorOverview = {
    * BUILD-FLOFI-PRODUCT-FIX-002 (P06): this workflow's execution needs attention or is unresolved. The footers then say so instead of "No warnings",
    * which describes only the authoring review.
    */
+  readonly balanceWarning?: 'Insufficient balance' | 'Source balance unavailable';
   readonly execution?: 'attention' | 'uncertain';
 };
 

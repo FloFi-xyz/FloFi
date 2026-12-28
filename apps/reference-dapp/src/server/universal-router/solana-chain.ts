@@ -9,7 +9,7 @@ import type { UniversalSolanaDeployment } from '@defi-workflow-engine/action-reg
 import { solanaRpcU64, assertSafeMintExtensions, base58Decode, base58Encode, compileMessageV0, decodeSplMint, decodeSplTokenAccount, decompileMessageV0, estimateFee, fromBase64,
   parseMessageV0, parseTransaction, readSolanaAccounts, serializeMessageV0, serializeTransaction, setComputeUnitLimit, setComputeUnitPrice, simulateSolanaMessage,
   solanaKeyOnCurve, solanaMessageHash, solanaRecord, toBase64, associatedTokenAddress, type RawSolanaAccount, type SolanaInstruction, type SolanaRpc,
-  SOLANA_ASSOCIATED_TOKEN_PROGRAM_ID, SOLANA_SYSTEM_PROGRAM_ID, SOLANA_TOKEN_2022_PROGRAM_ID, SOLANA_TOKEN_PROGRAM_ID, RELAY_SOLANA_VAULT } from '@defi-workflow-engine/reference-compiler';
+  SOLANA_ASSOCIATED_TOKEN_PROGRAM_ID, SOLANA_SYSTEM_PROGRAM_ID, SOLANA_TOKEN_2022_PROGRAM_ID, SOLANA_TOKEN_PROGRAM_ID, RELAY_SOLANA_DEPOSITORY_PROGRAM, RELAY_SOLANA_VAULT } from '@defi-workflow-engine/reference-compiler';
 import type { UniversalRoute } from '@defi-workflow-engine/workflow-contracts';
 import { sha256Hex } from './evm-chain.ts';
 
@@ -209,16 +209,52 @@ export function solanaCredit(t: SolanaTransactionFacts, owner: string, mint: str
   return sum(t.postTokens) - sum(t.preTokens);
 }
 export type SolanaCreditCheck = { ok: true; amount: bigint; slot: number; timestamp: number | null; orderBound: boolean; contentHash: string }
-  | { ok: false; reason: 'NOT_FINALIZED' | 'REVERTED' | 'NO_CREDIT' | 'BELOW_MINIMUM' };
+  | { ok: false; reason: 'NOT_FINALIZED' | 'REVERTED' | 'NO_CREDIT' | 'BELOW_MINIMUM' | 'UNBOUND_TOKEN' | 'UNBOUND_NATIVE' };
 export async function verifySolanaCredit(rpc: SolanaRpc, input: { signature: string; recipient: string; mint: string | null; minimum: bigint; orderId: string }): Promise<SolanaCreditCheck> {
-  const t = await solanaFinalizedTransaction(rpc, input.signature);
-  if (!t) return { ok: false, reason: 'NOT_FINALIZED' };
-  if (t.err !== null) return { ok: false, reason: 'REVERTED' };
-  const amount = solanaCredit(t, input.recipient, input.mint);
+  // Solver transactions can use v1 (signatures follow the message). Only observation
+  // uses the runtime's resolved keys. Owner deposits above still require exact bytes.
+  const value = await rpc('getTransaction', [input.signature, { encoding: 'jsonParsed', commitment: 'finalized', maxSupportedTransactionVersion: 1 }]);
+  if (value === null) return { ok: false, reason: 'NOT_FINALIZED' };
+  const read = (v: unknown) => solanaRecord(v, 'SOLANA_RPC_INVALID');
+  const tx = read(value), meta = read(tx.meta), body = read(tx.transaction), message = read(body.message);
+  if ((tx.version !== 'legacy' && tx.version !== 0 && tx.version !== 1) || !Number.isSafeInteger(tx.slot) || Number(tx.slot) <= 0 ||
+      !Array.isArray(message.accountKeys) || !Array.isArray(message.instructions) || meta.err === undefined) return fail('SOLANA_RPC_INVALID');
+  if (!Array.isArray(body.signatures) || body.signatures[0] !== input.signature || base58Decode(input.signature).length !== 64)
+    return fail('UNIVERSAL_SIGNATURE_MISMATCH');
+  if (meta.err !== null) return { ok: false, reason: 'REVERTED' };
+  const keys = message.accountKeys.map((key: unknown) => read(key).pubkey);
+  if (new Set(keys).size !== keys.length || keys.some(k => typeof k !== 'string' || base58Decode(k).length !== 32)) return fail('SOLANA_RPC_INVALID');
+  // Relay can attach both the deposit order and a separate request memo.
+  const id = input.orderId.toLowerCase();
+  const orderBound = /^0x[0-9a-f]{64}$/.test(id) && message.instructions.some((item: unknown) => {
+    const ix = read(item);
+    if (!keys.includes(ix.programId)) return false;
+    if (ix.programId === 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr') return typeof ix.parsed === 'string' && ix.parsed.toLowerCase() === id;
+    return ix.programId === RELAY_SOLANA_DEPOSITORY_PROGRAM && typeof ix.data === 'string' &&
+      '0x' + Buffer.from(base58Decode(ix.data)).toString('hex') === id;
+  });
+  if (!orderBound) return { ok: false, reason: input.mint ? 'UNBOUND_TOKEN' : 'UNBOUND_NATIVE' };
+  const balance = (list: unknown, index: number) => {
+    if (!Array.isArray(list) || list.length !== keys.length) return fail('SOLANA_RPC_INVALID');
+    return solanaRpcU64(list[index]);
+  };
+  const tokens = (list: unknown) => {
+    const seen = new Set<number>();
+    let total = 0n;
+    for (const b of tokenBalances(list)) {
+      if (b.index < 0 || b.index >= keys.length || seen.has(b.index) || b.amount >= 1n << 64n) return fail('SOLANA_RPC_INVALID');
+      seen.add(b.index);
+      if (b.mint === input.mint && b.owner === input.recipient) total += b.amount;
+    }
+    return total;
+  };
+  const i = keys.indexOf(input.recipient);
+  const amount = input.mint !== null ? tokens(meta.postTokenBalances) - tokens(meta.preTokenBalances)
+    : i < 0 ? 0n : balance(meta.postBalances, i) - balance(meta.preBalances, i);
   if (amount <= 0n) return { ok: false, reason: 'NO_CREDIT' };
   if (amount < input.minimum) return { ok: false, reason: 'BELOW_MINIMUM' };
-  const id = input.orderId.slice(2);
-  return { ok: true, amount, slot: t.slot, timestamp: t.blockTime, orderBound: t.instructions.some(i => Buffer.from(i.data).toString('hex').includes(id)), contentHash: t.contentHash };
+  return { ok: true, amount, slot: Number(tx.slot), timestamp: Number.isSafeInteger(tx.blockTime) ? Number(tx.blockTime) : null,
+    orderBound, contentHash: '0x' + sha256Hex(JSON.stringify(value)) };
 }
 /** The deposit as it landed: the exact owner-signed bytes, success, the vault credited exactly the amount and the order's instruction present. */
 export async function verifySolanaDeposit(rpc: SolanaRpc, route: UniversalRoute, signature: string, signedTransaction: string, programId: string | null):

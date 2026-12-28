@@ -167,10 +167,28 @@ describe('BUILD-CROSSCHAIN-UNIVERSAL-001 universal router on durable cloud state
     ok(await api.call('handoff', id));
     c.base.wallet.send(deposit.transaction);                           // never reported: the browser is gone
     const worker = await deployment(c, EVM_OWNER, { evidenceDir: api.evidenceDir });
-    const inFlight = await drain(c, worker, id, 'IN_FLIGHT');
-    expect(inFlight.phase).toBe('IN_FLIGHT');
-    fill(c, inFlight);
+    const confirmed = await drain(c, worker, id, 'SOURCE_CONFIRMED');
+    expect(confirmed.source?.final).toBe(false);
+    fill(c, confirmed);
+    const rpc = c.solana.rpc;
+    let failures = 0;
+    c.solana.rpc = async (method, params) => {
+      if (method === 'getTransaction') { failures++; throw new Error('SOLANA_RPC_ERROR', { cause: { code: -32015 } }); }
+      return rpc(method, params);
+    };
+    const interrupted = await deployment(c, EVM_OWNER, { evidenceDir: api.evidenceDir });
+    c.solana.rpc = rpc;
+    // The same FILLED hint survives both reads. Only source finality changes on the second.
+    await due(t.db); await interrupted.worker.drainOnce();
+    expect(ok<UniversalRecord>(await api.call('status', id))).toMatchObject({ lastHint: { status: 'FILLED' }, source: { final: false } });
+    c.mine();
+    await due(t.db); await interrupted.worker.drainOnce();
+    expect(failures).toBe(2);
+    expect(ok<UniversalRecord>(await api.call('status', id))).toMatchObject({ phase: 'IN_FLIGHT', source: { final: true }, destination: null });
+    expect(interrupted.methods.filter(m => SEND.includes(m))).toEqual([]);
     const final = await drain(c, worker, id, 'RECONCILED');
+    await due(t.db); await worker.worker.drainOnce();
+    expect(ok<UniversalRecord>(await api.call('status', id)).evidence).toEqual(final.evidence);
     expect(final).toMatchObject({ phase: 'RECONCILED', verdict: 'RECONCILED', destination: { recipient, final: true } });
     expect(worker.methods.filter(m => SEND.includes(m))).toEqual([]);
     const attempts = await t.db.query(`SELECT step, state, reconciled FROM execution_attempts WHERE run_id = $1 ORDER BY attempt_id`, [id]);

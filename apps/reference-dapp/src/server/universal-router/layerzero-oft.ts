@@ -387,10 +387,13 @@ function instructionData(text: unknown): Uint8Array {
 }
 type SolanaTx = { slot: number; blockTime: number | null; meta: Record<string, unknown>; keys: string[]; instructions: { program: string; data: Uint8Array }[] };
 async function solanaTransaction(solana: SolanaRpc, signature: string): Promise<SolanaTx | null> {
-  const raw = await solana('getTransaction', [signature, { encoding: 'json', commitment: 'finalized', maxSupportedTransactionVersion: 0 }]);
+  const raw = await solana('getTransaction', [signature, { encoding: 'json', commitment: 'finalized', maxSupportedTransactionVersion: 1 }]);
   if (raw === null) return null;
   if (!evm.isObject(raw) || !evm.isObject(raw.transaction) || !evm.isObject(raw.meta) || !evm.isObject((raw.transaction as Record<string, unknown>).message)) fail('UNIVERSAL_RPC_INVALID');
   const t = raw as Record<string, unknown>, message = (t.transaction as Record<string, unknown>).message as Record<string, unknown>, meta = t.meta as Record<string, unknown>;
+  const signatures = (t.transaction as Record<string, unknown>).signatures;
+  if ((t.version !== 'legacy' && t.version !== 0 && t.version !== 1) || !Array.isArray(signatures) || signatures[0] !== signature ||
+      !Number.isSafeInteger(t.slot) || meta.err === undefined) fail('UNIVERSAL_RPC_INVALID');
   const loaded = evm.isObject(meta.loadedAddresses) ? meta.loadedAddresses as Record<string, unknown> : {};
   const keys = [...(message.accountKeys as string[] ?? []), ...(loaded.writable as string[] ?? []), ...(loaded.readonly as string[] ?? [])];
   // Only the OFT program's instructions are decoded (the others are never read); their base58 data can exceed a public key's length.

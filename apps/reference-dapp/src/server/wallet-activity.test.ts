@@ -148,7 +148,7 @@ describe('Solana wallet activity (the deployment’s Solana RPC)', () => {
   const ata = 'Hz9ZwEmdLJ8DscKNTkTqPbNwLNNBjuSzaG9Vp2KGtKJr', senderAta = 'Jk9ZwEmdLJ8DscKNTkTqPbNwLNNBjuSzaG9Vp2KGtKJr', spamMint = 'Spam1111111111111111111111111111111111111111';
   const sig = (c: string) => c.repeat(88);
   const solCatalog: SolanaAssetCatalog = { assets: [{ symbol: 'USDC', name: 'USD Coin', mint: usdcMint, decimals: 6, native: false, logoUrl: null }], fetchedAt: '', source: 'test', contentSha256: '', excludedRecords: 0 };
-  const txs: Record<string, unknown> = {
+  const txs: Record<string, object> = {
     [sig('A')]: { slot: 30, blockTime: 1_763_000_000, meta: { err: null, fee: 5000, preBalances: [10_000_000, 0], postBalances: [5_000_000 - 5000, 5_000_000], preTokenBalances: [], postTokenBalances: [] },
       transaction: { message: { accountKeys: [{ pubkey: wallet }, { pubkey: sender }], instructions: [{ program: 'system', parsed: { type: 'transfer', info: { source: wallet, destination: sender, lamports: 5_000_000 } } }] } } },
     [sig('B')]: { slot: 40, blockTime: 1_763_000_100, meta: { err: null, fee: 5000, preBalances: [1, 1, 1, 1], postBalances: [1, 1, 1, 1],
@@ -166,7 +166,11 @@ describe('Solana wallet activity (the deployment’s Solana RPC)', () => {
       ? [{ pubkey: ata, account: { data: { parsed: { info: { mint: usdcMint, owner: wallet } } } } }, { pubkey: senderAta, account: { data: { parsed: { info: { mint: usdcMint, owner: sender } } } } }] : [] };
     if (method === 'getSignaturesForAddress') return params[0] === wallet ? [{ signature: sig('A'), slot: 30, err: null, confirmationStatus: 'finalized' }, { signature: sig('D'), slot: 60, err: {}, confirmationStatus: 'finalized' }]
       : [{ signature: sig('B'), slot: 40, err: null, confirmationStatus: 'confirmed' }, { signature: sig('C'), slot: 50, err: null, confirmationStatus: 'confirmed' }];
-    if (method === 'getTransaction') return txs[params[0] as string] ?? null;
+    if (method === 'getTransaction') {
+      expect(params[1]).toMatchObject({ maxSupportedTransactionVersion: 1, encoding: 'jsonParsed' });
+      const transaction = txs[params[0] as string];
+      return transaction ? { ...transaction, version: 1 } : null;
+    }
     throw new Error('UNEXPECTED_' + method);
   };
   it('reads native SOL (without the fee it paid) and SPL received into its token account, hides unverified mints, skips failed transactions', async () => {

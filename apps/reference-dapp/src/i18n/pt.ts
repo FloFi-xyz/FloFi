@@ -322,6 +322,7 @@ export const portuguese: Readonly<Record<string, string>> = {
   'Costs': 'Custos', 'Limits': 'Limites', 'Warnings': 'Avisos', 'Amount': 'Valor', 'Input': 'Entrada', 'Output': 'Saída',
   'Ready': 'Pronto', 'Needs attention': 'Requer atenção', 'Cannot proceed': 'Não é possível continuar', 'Check workflow': 'Verificar fluxo', 'Check amount': 'Verificar valor',
   'No workflow': 'Sem fluxo', 'No simulation yet': 'Ainda sem simulação', 'Simulation expired': 'Simulação expirada', 'Simulation unavailable': 'Simulação indisponível', 'Simulation failed': 'Falha na simulação',
+  'Source balance unavailable': 'Saldo de origem indisponível',
   'Review required again': 'É necessária uma nova revisão', 'Insufficient balance': 'Saldo insuficiente', 'Route unavailable': 'Rota indisponível',
   'Check the workflow configuration on the Canvas before continuing.': 'Verifique a configuração do fluxo no Canvas antes de continuar.',
   'Create a workflow in the Editor first.': 'Crie primeiro um fluxo no Editor.', 'Checking the current workflow before continuing.': 'Verificando o fluxo atual antes de continuar.',

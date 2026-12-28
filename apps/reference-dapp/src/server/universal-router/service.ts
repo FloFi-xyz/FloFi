@@ -161,7 +161,9 @@ export function validateUniversalLog(bytes: Uint8Array): void {
     if (prior) {
       const upgradedTokenProof = prior.verdict === 'PENDING' && run.verdict === 'RECONCILED' &&
         prior.destination?.orderProof === undefined && run.destination?.orderProof === 'RELAY_EVM_TOKEN_V1';
-      const acceptedDestination = upgradedTokenProof && prior.destination
+      const upgradedMemo = prior.verdict === 'PENDING' && run.verdict === 'RECONCILED' && r.route.provider === 'relay' &&
+        prior.destination?.position.kind === 'SLOT' && !prior.destination.orderBound && run.destination?.orderBound;
+      const acceptedDestination = upgradedMemo ? { ...prior.destination, orderBound: true } : upgradedTokenProof && prior.destination
         ? { ...prior.destination, orderBound: true, orderProof: 'RELAY_EVM_TOKEN_V1' } : prior.destination;
       if (run.id !== prior.id || run.owner !== prior.owner || run.provenance !== prior.provenance || !same(run.workflow, prior.workflow) ||
           run.attempts.length < prior.attempts.length || (prior.evidence && !same(run.evidence, prior.evidence)) || (prior.refund && !same(run.refund, prior.refund)) ||
@@ -1347,6 +1349,8 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     if (finality === 'REORGANIZED') return save(divergent(record, 'UNIVERSAL_SOURCE_REORGANIZED'));
     if (finality && !record.source!.final) record = { ...record, source: { ...record.source!, final: true } };
     if (record.phase === 'SOURCE_CONFIRMED' && record.source!.final) record = transition(record, 'IN_FLIGHT');
+    // A repeated hint produces no write. Persist finality before any fallible destination read.
+    if (record !== record0) record = await save(record);
     if (!record.destination && isMayan(record.review.route)) {
       const waiting = await observeMayanDelivery(record);
       if (waiting) return waiting;
@@ -1424,6 +1428,17 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     }
     if (record.source!.final && record.destination?.final) {
       const destination = record.destination;
+      if (destination.position.kind === 'SLOT' && !destination.orderBound) {
+        // Legacy byte observations could omit the memo. Upgrade only the binding of the same, independently re-read credit.
+        const route = record.review.route;
+        const again = await verifyCredit(route.destinationChain, destination.transactionHash, route.recipient, route.outputToken, BigInt(route.minimumOutput), route.order, true);
+        if (!again.ok || !again.final || !again.delivery.orderBound)
+          return save({ ...record, error: 'UNIVERSAL_DELIVERY_ORDER_NOT_BOUND' });
+        if (again.delivery.chainId !== destination.chainId || again.delivery.position.height !== destination.position.height ||
+            again.delivery.amount !== destination.amount || again.delivery.token !== destination.token || again.delivery.recipient !== destination.recipient)
+          return save(divergent(record, 'UNIVERSAL_DESTINATION_REORGANIZED'));
+        record = { ...record, destination: { ...destination, orderBound: true } };
+      }
       if (destination.position.kind === 'BLOCK' && destination.token !== 'native' && !destination.orderProof) {
         // A persisted observation from the old verifier may already be final. Prove the order before issuing evidence.
         const route = record.review.route;

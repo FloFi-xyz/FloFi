@@ -26,7 +26,7 @@ import { assistantSimulation } from '../domain/assistant-facts';
 import type { LifecycleView } from '../domain/conversation-lifecycle';
 import { estimateGoalStep, goalPrices } from '../state/build-estimate';
 import { bestHoldingSequence } from '../domain/intelligence/goal-routing';
-import { fundingSpend, fundSpend, spendWithin, stepFee, stepFeeIn, type FeeContext, type FundingSpend } from '../domain/funding-plan';
+import { bridgeSource, bridgeBalance, fundingSpend, fundSpend, spendWithin, stepFee, stepFeeIn, type FeeContext, type FundingSpend } from '../domain/funding-plan';
 import type { FeeWallet, FeeWay } from '../domain/network-fees';
 import type { WalletPortfolio } from '../domain/wallet-portfolio';
 import { rememberPlan } from '../state/plan-costs';
@@ -605,10 +605,20 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   }, [setStreamed]);
   /** The last read of it, with whose it was: a request that comes with it, or right after, is not read for again (`fund`). */
   const lastRead = useRef<{ readonly report: Extract<PortfolioReadResult, { ok: true }>; readonly scope: string; readonly at: number } | null>(null);
+  const [balanceRead, setBalanceRead] = useState<typeof lastRead.current>(null);
+  useEffect(() => {
+    if (!balanceRead) return;
+    const timer = setTimeout(() => setBalanceRead(null), Math.max(0, balanceRead.at + FUNDING_KEPT_MS - Date.now()));
+    return () => clearTimeout(timer);
+  }, [balanceRead]);
   /** One read of the person's portfolio for the message being answered (`state/copilot-market-reads.ts`): never made for a message that does not ask about their funds. */
   const readPortfolio = useCallback((settled: () => Promise<void>, named = true): Promise<PortfolioReadResult> => {
     const scope = accountRef.current?.scope ?? 'guest', read = () => portfolioReader({ wallets: portfolioWallets, load: request => loadPortfolioSnapshot(scope, request), bitcoin: accountRef.current?.scope ? accountRef.current.bitcoin : undefined,
-      settled, account: () => accountRef.current?.scope ?? null })().then(report => { if (report.ok) lastRead.current = { report, scope, at: Date.now() }; return report; });
+      settled, account: () => accountRef.current?.scope ?? null })().then(report => { if (accountRef.current?.scope === scope || !accountRef.current?.scope && scope === 'guest') {
+        lastRead.current = report.ok ? { report, scope, at: Date.now() } : null;
+        setBalanceRead(lastRead.current);
+      }
+      return report; });
     return named ? reading('show_portfolio_report', read) : read();
   }, [portfolioWallets, reading]);
   /**
@@ -631,7 +641,9 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     // A request that was only let through because several balances could pay it is answered as it always was when they do not.
     const asked = command ? unplanned.current.get(command) : undefined, plain = asked ?? result;
     const source = spend && amountSource({ asset: spend.symbol, network: spend.network.copilot! }), evm = env.wallet, solana = env.verified?.solanaOwner ?? null;
-    if (!command || !spend || !source || !(source.ecosystem === 'evm' ? evm : solana)) return plain;
+    const bridge = command && kind === 'PROPOSAL' && env.sourceReads && activeNetworkScope() === 'PUBLIC_MAINNET' && isEmptyDraft(env.workflow)
+      ? bridgeSource(command, env.context) : null;
+    if (!command || !bridge && (!spend || !source || !(source.ecosystem === 'evm' ? evm : solana))) return plain;
     // Another wallet, network or workflow since: the request is answered without a plan. Only an ended turn says nothing.
     const ticket = generation.current, ended = () => generation.current !== ticket, moved = () => ended() || contextChange(snapshotOf(env), snapshotOf(environmentNow())) !== null;
     const fees = networkFees(), offered = await fundingOffered(), limited = result.reply.feesIncluded === true;
@@ -639,7 +651,18 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     // What was read for this same message, or in the last half minute, with every wallet that can sign now in it, answers without another read.
     const read = lastRead.current, holdsWallet = (address: string | null) => address === null || read!.report.report.snapshot.wallets.some(item => item.address.toLowerCase() === address.toLowerCase());
     const recent = read && read.scope === accountRef.current?.scope && Date.now() - read.at < FUNDING_KEPT_MS && holdsWallet(evm) && holdsWallet(solana) ? read.report : null;
-    if (!recent && !limited) {
+    if (bridge && (!spend || !source || !offered && !limited)) {
+      const report = recent ?? await inTime(readPortfolio(walletsWait(portfolioWallets), false), 2 * FUNDING_READ_MS);
+      if (moved()) return ended() ? null : plain;
+      const balance = bridgeBalance(bridge, report?.ok ? report.report.snapshot : null, { evm, solana });
+      if (balance?.enough && report?.ok && spend) {
+        const way = stepFeeIn(command, env.context, report.report.snapshot, { evm, solana }, await fees);
+        return moved() ? ended() ? null : plain : withStepFee(result, way);
+      }
+      return balance?.enough || asked ? plain : unfunded(result, balance ? [balance.available] : null);
+    }
+    if (!spend || !source) return plain;
+    if (!bridge && !recent && !limited) {
       const { shortcutPortfolio } = await import('../appv2/portfolio-store'), kept = await inTime(shortcutPortfolio(evm, solana, source.ecosystem, FUNDING_KEPT_MS), FUNDING_READ_MS), balance = kept && amountBalance(kept, source);
       if (moved() || !balance) return ended() ? null : plain;
       const enough = balance.kind === 'READY' && balance.units - (source.native ? nativeReserveOf(source.networkId) ?? 0n : 0n) >= spend.total;
@@ -1251,6 +1274,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     /** The saved contacts a message names, as they are called now: what keeps their names from a model once the conversation is opened again. */
     contactsNamed: (text: string): readonly NamedContact[] => contactsNamed(text, contactsNow().recipients),
     /** The portfolio of the wallets on this page, for a card that needs it. */
+    balanceSnapshot: balanceRead?.scope === (account?.scope ?? 'guest') ? balanceRead.report.report.snapshot : null,
     portfolio: () => readPortfolio(walletsWait(portfolioWallets)),
     /** Its card is under the newest message from now on, so of the ones on screen it is the last: "drop the first one" means what is seen first. */
     automationReplaced: (before: AutomationInput, after: AutomationInput) => {
