@@ -19,7 +19,7 @@ import type { Projection, Projector, WorkRequest } from '@defi-workflow-engine/c
 import { createRobinhoodTransferService, type TransferRecord, type TransferWalletDiagnostic } from '../src/server/robinhood-transfer-service.ts';
 import { createSupplyService, type SupplyRecord, type SupplyWalletDiagnostic } from '../src/server/supply-service.ts';
 import { createDurablePublicTestnetService, createPublicSwapQuoteReader, type PublicRun } from '../src/server/public-testnet-service.ts';
-import { gaslessNeedsObservation } from '../src/server/zeroex-gasless/swap.ts';
+import { gaslessNeedsObservation, UNSUBMITTED_GASLESS, type GaslessAttempt } from '../src/server/zeroex-gasless/swap.ts';
 import { JUPITER_LEND_MAINNET, JUPITER_SOLANA_MAINNET, KAMINO_LEND_MAINNET, ORCA_WHIRLPOOLS_DEVNET, ORCA_WHIRLPOOLS_DEVNET_LIQUIDITY, ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY,
   SOLANA_DEVNET_TRANSFER, SOLANA_MAINNET_TRANSFER, type AssetCatalog, type OrcaLiquidityProfile, type SolanaLendingProfile,
   type SolanaTransferProfile } from '@defi-workflow-engine/action-registry';
@@ -364,8 +364,16 @@ const swapNeedsObservation = (value: unknown) => {
 };
 /** BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): a reverted swap is final for its run, so its row names the failure (Telegram and a workflow run end on it). A reverted approval can be asked for again. */
 const swapReverted = (last: PublicRun['attempts'][number] | undefined) => last?.step === 'swap' && last.state === 'REVERTED' ? 'SUBMISSION_REVERTED' : null;
-/** ADR-0010: a 0x Gasless run's projected rows — its gasless attempts after the wallet-sent ones; the settlement hash once proven on chain. */
-const gaslessRows = (run: PublicRun) => (run.gasless ?? []).map(a => ({ attemptId: a.attemptId, step: 'SWAP', state: a.state, nonce: null, transactionHash: a.txHash,
+/**
+ * BUILD-FLOFI-UFA-005 (P05): what a gasless attempt is in the words every attempt row shares (`execution_attempts_state_check`). The record keeps 0x's own state. PostgreSQL refuses
+ * SIGNING, ABANDONED, SUBMITTED, REFUSED and FAILED, and a refused row takes the whole write with it, so on the hosted runtime no gasless swap could be asked for. A failure is final
+ * only once its signature can no longer be used: until then its result is unknown, and a transaction that reverted is not yet the attempt's (a row never changes its hash).
+ */
+const GASLESS_ROW_STATE = { SIGNING: 'PREPARED', ABANDONED: 'CANCELLED', REJECTED: 'REJECTED', SUBMITTING: 'SUBMITTING', SUBMITTED: 'PENDING', UNKNOWN: 'UNKNOWN', REFUSED: 'REJECTED',
+  PENDING: 'PENDING', CONFIRMED: 'CONFIRMED' } as const satisfies Record<Exclude<GaslessAttempt['state'], 'FAILED'>, string>;
+const gaslessRowState = (a: GaslessAttempt) => a.state !== 'FAILED' ? GASLESS_ROW_STATE[a.state] : !a.final ? 'UNKNOWN' : a.txHash ? 'REVERTED' : 'EXPIRED';
+/** ADR-0010: a 0x Gasless run's projected rows; the settlement hash once proven on chain. */
+const gaslessRows = (run: PublicRun) => (run.gasless ?? []).map(a => ({ attemptId: a.attemptId, step: 'SWAP', state: gaslessRowState(a), nonce: null, transactionHash: a.final ? a.txHash : null,
   preparedAtBlock: a.preBlock, reconciled: !run.divergence && a.state === 'CONFIRMED' && run.outcome !== null }));
 const GASLESS_ATTEMPT = (prefix: string) => new RegExp(`^${prefix}-[0-9a-f]{24}\\.gasless\\.[1-8]$`);
 const SIGNATURE = /^0x[0-9a-fA-F]{130}$/;
@@ -488,16 +496,20 @@ function catalogSwapFlow(network: CatalogNetworkRuntime): FlowDefinition {
     if (!logName.endsWith('.jsonl')) return null;
     const run = lastRecord<PublicRun>(bytes), observe = swapNeedsObservation(run), evidence = swapEvidence(run), last = run.attempts.at(-1);
     // ADR-0010: the latest gasless attempt (when any) is the run's current state; a final 0x failure is the run's error (nothing moved).
-    const gaslessLast = run.gasless?.at(-1), gaslessFailure = gaslessLast?.state === 'FAILED' && gaslessLast.final ? gaslessLast.code : null;
+    // One that never reached 0x is no longer the current state once the wallet was asked to send the swap itself.
+    const asked = run.gasless?.at(-1), gaslessLast = asked && last && UNSUBMITTED_GASLESS.includes(asked.state) && Date.parse(last.createdAt) > Date.parse(asked.createdAt) ? undefined : asked, gaslessEnded = gaslessLast?.state === 'FAILED' && gaslessLast.final, gaslessFailure = gaslessEnded ? gaslessLast.code : null;
+    const askedAt = new Map([...run.attempts, ...run.gasless ?? []].map(a => [a.attemptId, Date.parse(a.createdAt)]));
     return { run: { runId: run.quote.executionId, workflowId: run.workflow.workflowId, flow: name,
-      status: run.divergence ? 'DIVERGENT' : run.outcome ? 'RECONCILED' : gaslessLast ? gaslessLast.state : last ? last.state : run.reviewedManifestHash ? 'AUTHORIZED' : 'SIMULATED',
+      status: run.divergence ? 'DIVERGENT' : run.outcome ? 'RECONCILED' : gaslessEnded ? 'FAILED' : gaslessLast ? gaslessRowState(gaslessLast) : last ? last.state : run.reviewedManifestHash ? 'AUTHORIZED' : 'SIMULATED',
       provenance: run.quote.provenance === 'MOCKED' ? 'MOCKED' : 'PUBLIC_MAINNET',
-      ownerAccount: last?.account ?? gaslessLast?.account ?? run.quote.ownerReview?.account ?? run.quote.gas?.owner ?? null, recoveryOf: null,
+      ownerAccount: last?.account ?? asked?.account ?? run.quote.ownerReview?.account ?? run.quote.gas?.owner ?? null, recoveryOf: null,
       errorCode: run.divergence ?? gaslessFailure ?? swapReverted(last),
       needsObservation: observe, hasEvidence: evidence !== null,
       attempts: [...run.attempts.map(a => ({ attemptId: a.attemptId, step: a.step.toUpperCase(), state: a.state, nonce: a.tx.nonce ? BigInt(a.tx.nonce).toString() : null, transactionHash: a.txHash,
         preparedAtBlock: a.preBlock, reconciled: !run.divergence && a.state === 'CONFIRMED' &&
-          (a.step === 'approval' ? !run.quote.ownerReview || a.nativeAfter !== null : run.outcome !== null) })), ...gaslessRows(run)],
+          (a.step === 'approval' ? !run.quote.ownerReview || a.nativeAfter !== null : run.outcome !== null) })), ...gaslessRows(run)]
+        // In the order they were asked for: a reader takes the last one as the current one.
+        .toSorted((a, b) => (askedAt.get(a.attemptId) ?? 0) - (askedAt.get(b.attemptId) ?? 0)),
       journal: [] },
     work: work(name, run.quote.executionId, observe, 5_000, evidence !== null) };
   },

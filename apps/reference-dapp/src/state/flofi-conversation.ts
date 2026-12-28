@@ -128,6 +128,7 @@ import { exactAmount } from '../domain/node-declaration';
 import { detectLanguage, languageRequest, replyLanguage, restoredConversationLanguage, type ConversationLanguageState } from '../domain/conversation-language';
 import { assistantSimulation } from '../domain/assistant-facts';
 import { answerReadOnly, readOnlyQuestion } from '../domain/assistant-answers';
+import { planCosts } from './plan-costs';
 import { termAnswer, termQuestion } from '../domain/operation-terms';
 import { answerConcept, conceptQuestion } from '../domain/intelligence/concepts';
 import { holdsAmount } from '../domain/intelligence/operational-state';
@@ -1866,7 +1867,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   function journey(scope: number, step: CopilotAgentLifecycle, language: ConversationLanguage) {
     // BUILD-FLOFI-AI-ORCHESTRATION-001: what it would cost and what keeps it from going on are read from FloFi's own facts, here. Nothing starts, and the turn already keeps its line of it.
     if (step === 'COSTS') {
-      const now = latest.current, facts = assistantSimulation(now.bridge, { workflow: now.state.workflow, context: now.context }), steps = workflowSteps(now.state.workflow, now.context);
+      const now = latest.current, estimate = planCosts(now.state.workflow, { evm: wallet.account ?? null, solana: copilot.solanaOwner?.() ?? null }), facts = { ...assistantSimulation(now.bridge, { workflow: now.state.workflow, context: now.context }), ...estimate ? { estimate } : {} }, steps = workflowSteps(now.state.workflow, now.context);
       keeping(OWN_LINE.COSTS, () => say(scope, language, (language, c) => { const answered = answerReadOnly({ kind: 'COSTS', target: null, amount: null }, facts, steps, language);
         return [answered.text, { ...answered.notes.length ? { notes: answered.notes } : {}, ...answered.offerSimulation ? { options: [c.review] } : {} }]; }));
       return;
@@ -2493,7 +2494,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       const read = copilot.drafting() || own || guarding || !reads ? null : readOnlyQuestion(text);
       if (read) {
         const kind = open && open.open.kind !== 'NEXT_STEP' ? open.open.kind : null, now = latest.current;
-        const facts = assistantSimulation(now.bridge, { workflow: now.state.workflow, context: now.context }), steps = workflowSteps(now.state.workflow, now.context);
+        const estimate = planCosts(now.state.workflow, { evm: wallet.account ?? null, solana: copilot.solanaOwner?.() ?? null }), facts = { ...assistantSimulation(now.bridge, { workflow: now.state.workflow, context: now.context }), ...estimate ? { estimate } : {} }, steps = workflowSteps(now.state.workflow, now.context);
         say(scope, language, (language, c) => { const answered = answerReadOnly(read, facts, steps, language);
           return [answered.text, { ...answered.notes.length ? { notes: answered.notes } : {}, ...kind ? { options: questionOptions(kind, c) } : answered.offerSimulation ? { options: [c.review] } : {} }]; });
         return;
