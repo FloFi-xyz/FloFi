@@ -16,6 +16,7 @@
 import { requirementOf } from '../delegation/steps.ts';
 import { composeWorkflowBound, NETWORKS } from '../engine/strategy-engine.ts';
 import type { NetworkId } from '../engine/strategy-spec';
+import { toppedUpSteps } from '../engine/workflow-bindings';
 import { userFundedPreferred } from '../workflow-runs/authorization-plan.ts';
 import { userFundedBuildable } from '../workflow-runs/service.ts';
 import { isSingleEvmTransfer, planExecutionGroups, summarize, type ExecutionGroup, type GroupStrategy, type UserFundedFacts, type WalletProfile } from '../workflow-runs/execution-groups.ts';
@@ -224,7 +225,7 @@ export async function reviewEditorExecution(input: { readonly workflow: unknown;
   // Wallet's batch replaces it only when the batch carries that fee, or none is owed.
   const cardFee = input.ownCardFlow ? 'OWN_FLOW' : solana ? null : await floFiCardFee(input.deps, composed, req.value, input.profile, { runId: 'editor-review', feePayer: owner });
   const planOf = (batchSingleTransfer: boolean) => planExecutionGroups(req.value, input.facts, input.profile,
-    st => closed.has(st.index) ? 'USER_FUNDED_BRIDGE_FLOW_CLOSED' : buildable(st), { batchSingleTransfer, ownCardFlow: cardFee === 'OWN_FLOW' });
+    st => closed.has(st.index) ? 'USER_FUNDED_BRIDGE_FLOW_CLOSED' : buildable(st), { batchSingleTransfer, ownCardFlow: cardFee === 'OWN_FLOW', toppedUp: toppedUpSteps(composed.steps, composed.bindings) });
   // P02: ONE transfer is one plain transaction through its own flow, unless its batch carries what that transaction cannot (`single-transfer.ts`).
   const batched = isSingleEvmTransfer(req.value) ? planOf(true) : null;
   const transferBatch = batched?.ok ? await singleTransferBatch(input.deps, composed, req.value, batched.groups[0] ?? null, { runId: 'editor-review', feePayer: owner,

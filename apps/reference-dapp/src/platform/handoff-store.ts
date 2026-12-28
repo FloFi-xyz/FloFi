@@ -96,7 +96,7 @@ export interface HandoffStore {
   /** The claimant applied the re-composed proposal into its FloFi workflow: CLAIMED → APPLIED. */
   readonly apply: (digest: Buffer, wallet: WalletRef, now: Date, kinds?: Kinds) => Promise<ClaimResult>;
   /** The requester withdraws a handoff that is not yet applied: PENDING/CLAIMED → REVOKED. */
-  readonly revokeForRequester: (handoffId: string, requester: RequesterScope, now: Date) => Promise<HandoffRecord | null>;
+  readonly revokeForRequester: (handoffId: string, requester: RequesterScope, now: Date, /** BUILD-FLOFI-UFA-004: only while no workflow run exists for it, decided with its row locked. One that has a run is returned as it is. */ options?: { readonly unstarted?: boolean }) => Promise<HandoffRecord | null>;
   /** A fresh approval-session secret digest for an open handoff of this requester (replaces the previous one). */
   readonly openSession: (handoffId: string, requester: RequesterScope, digest: Buffer, expiresAt: Date, now: Date) => Promise<HandoffRecord | null>;
   /**
@@ -157,10 +157,13 @@ export function createPgHandoffStore(db: Database, tenantId: string): HandoffSto
     return row ? expireIfLapsed(tx, tenantId, recordOf(row), now) : null;
   };
   const forRequester: HandoffStore['forRequester'] = (handoffId, requester, now) => db.transaction(tx => scoped(tx, handoffId, requester, now));
-  const revokeForRequester: HandoffStore['revokeForRequester'] = (handoffId, requester, now) => db.transaction(async tx => {
+  const revokeForRequester: HandoffStore['revokeForRequester'] = (handoffId, requester, now, options) => db.transaction(async tx => {
+    // The run is looked for after the row's lock was waited for: it must be seen even with another session default.
+    if (options?.unstarted) await tx.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
     const h = await scoped(tx, handoffId, requester, now);
     if (!h) return null;
     if (h.status !== 'PENDING' && h.status !== 'CLAIMED') return h;
+    if (options?.unstarted && (await tx.query('SELECT 1 FROM workflow_runs WHERE tenant_id = $1 AND handoff_id = $2', [tenantId, handoffId])).rows.length) return h;
     await tx.query(`UPDATE mcp_handoffs SET status = 'REVOKED', ended_at = $3 WHERE tenant_id = $1 AND handoff_id = $2`, [tenantId, handoffId, now]);
     return { ...h, status: 'REVOKED', endedAt: now };
   });

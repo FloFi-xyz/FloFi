@@ -13,8 +13,8 @@
  */
 import { headers } from 'next/headers';
 import { accountHost, currentAccountSession } from '../accounts/account-host';
-import { readEditorRunConfig, startEditorRun, type EditorRunStarted } from '../editor/approval';
-import { createPgHandoffStore, deploymentEngineRuntime, fixedWindow } from '../platform/index';
+import { endedBefore, mayRunAgain, readEditorRunConfig, startEditorRun, type EditorRunStarted } from '../editor/approval';
+import { createPgHandoffStore, createPgWorkflowRunStore, deploymentEngineRuntime, fixedWindow } from '../platform/index';
 import { EMBEDDED_APPROVAL_PATH } from '../server/embedded-approval';
 import { prepareCatalogs } from '../server/editor-catalogs';
 import { platformStateHost } from '../server/platform-state-host';
@@ -29,13 +29,22 @@ export async function editorWorkflowRunAvailability(): Promise<{ readonly enable
   return { enabled: readEditorRunConfig(process.env).enabled };
 }
 
+/** BUILD-FLOFI-UFA-004: whether the plan started with this approval may be offered again (`mayRunAgain`), for the account it belongs to. Null: nobody can tell now. It changes nothing. */
+export async function editorWorkflowMayRunAgain(approvalId: string): Promise<boolean | null> {
+  try {
+    const env = process.env, accounts = await accountHost(env).catch(() => null), session = await currentAccountSession(accounts, env);
+    if (!session || typeof approvalId !== 'string') return null;
+    const host = await platformStateHost(env);
+    return await mayRunAgain(createPgWorkflowRunStore(host.db, host.tenantId), session.accountId, approvalId);
+  } catch { return null; }
+}
 
 /**
  * Starts the workflow run of this account's own multi-step Canvas workflow and returns its approval link (authority NONE). Refusals are closed
  * codes: EDITOR_RUNS_NOT_ENABLED, ACCOUNT_SESSION_REQUIRED, EDITOR_WORKFLOW_* (with the 0-based `step` that could not be represented exactly),
  * the composition's and gates' own codes, REVIEW_BLOCKED, HANDOFF_RATE_LIMITED, HANDOFF_PENDING_LIMIT.
  */
-export async function startEditorWorkflowRun(workflow: unknown): Promise<Result<EditorRunStarted>> {
+export async function startEditorWorkflowRun(workflow: unknown, /** BUILD-FLOFI-UFA-004: the approval this plan was started with before. Refused with EDITOR_RUN_ALREADY_STARTED unless nothing of it was done. */ before: string | null = null): Promise<Result<EditorRunStarted>> {
   try {
     const env = process.env, config = readEditorRunConfig(env);
     if (!config.enabled) return { ok: false, code: 'EDITOR_RUNS_NOT_ENABLED' };
@@ -44,8 +53,9 @@ export async function startEditorWorkflowRun(workflow: unknown): Promise<Result<
     const accounts = await accountHost(env).catch(() => null), session = await currentAccountSession(accounts, env);
     if (!session) return { ok: false, code: 'ACCOUNT_SESSION_REQUIRED' };
     await prepareCatalogs(workflow);
-    const host = await platformStateHost(env);
-    return await startEditorRun({ config, origin: config.origin, handoffs: createPgHandoffStore(host.db, host.tenantId), allow: fixedWindow(host.db, host.tenantId).allow,
+    const host = await platformStateHost(env), handoffs = createPgHandoffStore(host.db, host.tenantId);
+    if (before !== null && !await endedBefore(createPgWorkflowRunStore(host.db, host.tenantId), handoffs, session.accountId, before, new Date())) return { ok: false, code: 'EDITOR_RUN_ALREADY_STARTED' };
+    return await startEditorRun({ config, origin: config.origin, handoffs, allow: fixedWindow(host.db, host.tenantId).allow,
       runtime: deploymentEngineRuntime(env), now: new Date() }, session.accountId, workflow);
   } catch (cause) { return failure(cause); }
 }

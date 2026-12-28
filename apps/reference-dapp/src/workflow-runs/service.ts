@@ -35,6 +35,7 @@ import { declineProofFacts, proveDeclinedBatchUnsent, sendsNativeValue } from '.
 import { advanceRun, type RunnerDeps } from './runner.ts';
 import { amountsAvailable, boundDeliveryRefusal } from './received-amounts.ts';
 import { preparedGroupDeliveryRefusal, preparedSpendOf, recordLandedSolanaSteps, stopRunFromCurrent } from './user-funded-pass.ts';
+import type { FundingBalanceReader } from './funding-reservation.ts';
 import { freezeStepIdentities } from './step-identity.ts';
 import { batchAnswerLost, LOST_ANSWER_PATIENCE_MS, lostBatchAnswer } from './lost-batch-answer.ts';
 import { CIRCLE_OPERATION_CANCELLED, CIRCLE_OPERATION_INCLUDED_LATE, CIRCLE_OPERATION_NOT_INCLUDED, CIRCLE_OPERATION_NUMBER_USED, CONFIRM_RUN_SECONDS, EARLIER_REQUEST_STOPS, isWalletBatchFallbackCode, MAYBE_SUBMITTED, WALLET_BATCH_FALLBACK_VERIFIED, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_BATCH_REFUSAL_RECORDED,
@@ -50,7 +51,7 @@ import { authorizeGroup, earlierSolanaBatchRequestOutcome, earlierSolanaRequestC
   type SolanaBatchGroupView, type UserFundedDeps, preparedPlatformFee } from '../user-funded/groups.ts';
 import { floFiCardFee } from '../user-funded/flofi-batch.ts';
 import { consentOwnBatchUpgrade, ownBatchOf } from '../user-funded/own-batch.ts';
-import { boundStrategy, consumption } from '../engine/workflow-bindings';
+import { boundStrategy, consumption, toppedUpSteps } from '../engine/workflow-bindings';
 import { circleFactsOf, circleUpgradeState, consentCircleUpgrade, finalizeCircleAuthorization, finalizeCirclePermit, nativeNowCovers, plannedStrategyOf } from '../user-funded/circle-gas.ts';
 import { finalizeFirstUseAuthorization } from '../user-funded/first-use.ts';
 import { firstUseFactsOf, isFirstUse, stagedFactsOf } from '../user-funded/first-use-facts.ts';
@@ -75,6 +76,8 @@ export type WorkflowRunDeps = Omit<RunnerDeps, 'policyFor'> & {
   /** The proven owner's delegated grants (for the owner's authorization plan), when delegation is enabled. */
   readonly grantsOf?: (owner: WalletRef) => Promise<readonly GrantView[]>;
   readonly newId: (prefix: 'wfr') => string;
+  /** BUILD-FLOFI-UFA-004: the balances of a run's wallets, from the chain now. Absent: a plan that several balances pay for is not created here. */
+  readonly fundingBalances?: FundingBalanceReader;
   /**
    * BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (KAN-25 §8.1): where the request creating an Editor handoff's run was initiated, verified by FloFi's
    * server for that request (`server/chat-initiation.ts`): `WEB_CHAT` records the run as Web Chat. Absent, `WEB_EDITOR` or any other requester kind:
@@ -117,12 +120,15 @@ export async function ensureForClaim(deps: WorkflowRunDeps, h: HandoffRecord, wo
   for (const namespace of planNamespaces(h.plan)) bound[namespace] = (provenWallet(wallets, namespace) ?? refuse(proofCode(namespace))).address;
   const primary = planNamespace(h.plan), owner = { namespace: primary, address: bound[primary]! };
   if (h.claimed && (h.claimed.namespace !== owner.namespace || h.claimed.address !== owner.address)) refuse('WORKFLOW_RUN_OWNER_MISMATCH');
-  const now = deps.now();
+  const now = deps.now(), feeOnTop = platformFeeActivation(process.env).collection.active, funding = h.requesterContext?.funding === true && !await deps.store.byHandoff(h.handoffId);
+  const balances = funding ? await (deps.fundingBalances ?? refuse('FUNDING_RESERVATION_UNAVAILABLE'))(bound).catch(() => refuse('FUNDING_BALANCE_UNREAD')) : null;
+  // Loaded for such a plan alone: what counts the open work of a wallet is built on this module.
+  const reservation = balances && await import('./funding-reservation.ts');
   const run = await deps.store.create({ runId: deps.newId('wfr'), handoffId: h.handoffId, requester: { kind: h.requesterKind, ref: h.requesterRef }, owner, wallets: bound,
     strategy: workflow.strategy, workflowHash: workflow.workflowHash, engineVersion: h.engineVersion, stepCount: workflow.steps.length,
     expiresAt: new Date(now.getTime() + CONFIRM_RUN_SECONDS * 1000), ...runOrigin(deps, h),
     // Recorded only while collection is active (the approval Review then showed the fee as charged): nothing authorized otherwise is collected.
-    ...platformFeeActivation(process.env).collection.active ? { feeBasis: workflowFeeBasis(workflow) } : {} }, now);
+    ...feeOnTop ? { feeBasis: workflowFeeBasis(workflow) } : {} }, now, balances && reservation ? async (tx, tenantId) => { await reservation.assertClaimed(tx, tenantId, h.handoffId); await reservation.assertFunded(tx, tenantId, bound, workflow, balances, now, { feeOnTop }); } : undefined);
   assertRunWallets(run, wallets);
   return run;
 }
@@ -147,7 +153,7 @@ export async function ownerAuthorizationPlan(deps: WorkflowRunDeps, run: RunReco
   const userFunded = liveDeveloper ? undefined : deps.userFundedFacts;
   const grants = delegation && deps.grantsOf ? await deps.grantsOf(run.owner) : null;
   return authorizationPlan(workflow, gates, delegation, grants ? { grants, now: deps.now().getTime() } : undefined,
-    userFunded ? { facts: userFunded, ...wallets ? { wallets } : {}, evmOwner: run.wallets.eip155 ?? null } : undefined);
+    userFunded ? { facts: userFunded, ...wallets ? { wallets } : {}, evmOwner: run.wallets.eip155 ?? null, ...run.requester.kind === 'EDITOR_SESSION' ? { toppedUp: toppedUpSteps(workflow.steps, workflow.bindings) } : {} } : undefined);
 }
 
 /** Confirm each step: the run starts (any unsigned delegated authorization of it is revoked) and its first step is resolved. */
@@ -520,7 +526,8 @@ export async function startUserFunded(deps: WorkflowRunDeps, run: RunRecord, wal
   // MASTER-002 (P01): ONE Editor card keeps its own flow where FloFi Wallet's batch would drop its fee: the same answer its Review gave.
   const ownCardFlow = run.requester.kind === 'EDITOR_SESSION' && run.wallets.eip155 !== undefined
     && await floFiCardFee(deps.userFunded, composed, req.value, profile, { runId: run.runId, feePayer: run.wallets.eip155 }) === 'OWN_FLOW';
-  const planOf = (batchSingleTransfer: boolean) => planExecutionGroups(req.value, facts, profile, userFundedBuildable(facts, run.wallets.eip155), { batchSingleTransfer, ownCardFlow });
+  const toppedUp = run.requester.kind === 'EDITOR_SESSION' ? toppedUpSteps(composed.steps, composed.bindings) : [];
+  const planOf = (batchSingleTransfer: boolean) => planExecutionGroups(req.value, facts, profile, userFundedBuildable(facts, run.wallets.eip155), { batchSingleTransfer, ownCardFlow, toppedUp });
   // P02: the same rule as the Editor's Review. Only the Editor's Authorize binds a reviewed platform fee, so no other requester's batch carries one.
   const batched = isSingleEvmTransfer(req.value) ? planOf(true) : null;
   const transferBatch = batched?.ok && deps.userFunded && run.wallets.eip155 ? await singleTransferBatch(deps.userFunded, composed, req.value, batched.groups[0] ?? null,

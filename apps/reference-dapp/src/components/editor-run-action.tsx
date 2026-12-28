@@ -21,6 +21,7 @@ const REFUSAL_TEXT: Readonly<Record<string, string>> = {
   HANDOFF_RATE_LIMITED: 'Too many workflow runs were started recently. Try again later.',
   HANDOFF_PENDING_LIMIT: 'Too many workflow runs are waiting for you. Open or finish one of them first.',
   REVIEW_BLOCKED: 'FloFi\'s review blocks this workflow. Fix it on the Canvas first.',
+  EDITOR_RUN_ALREADY_STARTED: 'This plan was already started.',
   TEST_NETWORK_NOT_AVAILABLE: 'This workflow uses a test network. FloFi runs on mainnets only.',
 };
 
@@ -37,33 +38,45 @@ const subscribeStart = (listener: () => void) => { startListeners.add(listener);
 export function claimRunStart(): boolean { if (starting) return false; starting = true; announceStart(); return true; }
 export function releaseRunStart(): void { if (!starting) return; starting = false; announceStart(); }
 
-/** `pageWide` (V2 only): one start at a time across remounts. /app renders one control that never remounts mid-start, so it keeps its own. */
-export function EditorRunAction({ workflow, readiness, steps, pageWide = false }: { workflow: unknown; readiness: EditorRunReadiness; steps: number; pageWide?: boolean }) {
+/**
+ * `pageWide` (V2 only): one start at a time across remounts. /app renders one control that never remounts mid-start, so it keeps its own.
+ * `compact` (BUILD-FLOFI-UFA-004): a funding plan's only way to run, so it is the stage's one action: the button alone, and the reason when it cannot start.
+ */
+export function EditorRunAction({ workflow, readiness, steps, pageWide = false, compact = false, before = null, onStarted }: { workflow: unknown; readiness: EditorRunReadiness; steps: number; pageWide?: boolean | undefined;
+  compact?: boolean; /** The approval this same workflow was started with before: the server starts it anew only when nothing of that was done. */ before?: string | null; /** The run's approval exists, just before its page opens. */ onStarted?: (approvalId: string) => void }) {
   const { t } = useLocale();
-  const [enabled, setEnabled] = useState(false), [ownBusy, setBusy] = useState(false), [refusal, setRefusal] = useState<{ code: string; step?: number } | null>(null);
+  const [enabled, setEnabled] = useState<boolean | null>(null), [ownBusy, setBusy] = useState(false), [refusal, setRefusal] = useState<{ code: string; step?: number } | null>(null);
   const shared = useSyncExternalStore(subscribeStart, () => starting, () => false);
   const busy = (pageWide && shared) || ownBusy;
   const acting = useRef(false);
   useEffect(() => { void editorWorkflowRunAvailability().then(r => setEnabled(r.enabled)).catch(() => setEnabled(false)); }, []);
   // A refusal describes the workflow it was given; an edit or a new simulation makes it stale.
   useEffect(() => { setRefusal(null); }, [workflow]);
-  if (!enabled || !readiness.offered) return null;
+  if (!readiness.offered || !enabled && !(compact && enabled === false)) return null;
   async function run() {
     if (acting.current || !readiness.ready) return;
     const claimed = pageWide && claimRunStart();
     if (pageWide && !claimed) return;
     acting.current = true; setBusy(true); setRefusal(null);
     try {
-      const started = await startEditorWorkflowRun(workflow);
+      const started = await (before === null ? startEditorWorkflowRun(workflow) : startEditorWorkflowRun(workflow, before));
       if (!started.ok) { setRefusal({ code: started.code, ...started.step === undefined ? {} : { step: started.step } }); return; }
       // Same-origin only: the approval page of this FloFi, with the link's secret in the fragment (never sent to a server in a URL).
       const target = new URL(started.value.approvalUrl);
+      onStarted?.(started.value.approvalId);
       window.location.assign(`${target.pathname}${target.hash}`);
     } catch { setRefusal({ code: 'EDITOR_RUN_FAILED' }); }
     finally { acting.current = false; if (claimed) releaseRunStart(); setBusy(false); }
   }
   const refusalText = refusal ? REFUSAL_TEXT[refusal.code] ? t(REFUSAL_TEXT[refusal.code]!, String((refusal.step ?? 0) + 1))
     : t('FloFi could not start this workflow run ({0}). Nothing was authorized.', refusal.code) : null;
+  if (compact) return <>
+    <button type="button" className="primary editor-run-action" data-editor-run={enabled && readiness.ready ? 'ready' : 'blocked'} disabled={!enabled || !readiness.ready || busy} aria-busy={busy || undefined}
+      onClick={() => void run()}>{t(busy ? 'Starting workflow run…' : 'Run workflow')}</button>
+    {!enabled ? <p role="status">{t(REFUSAL_TEXT.EDITOR_RUNS_NOT_ENABLED!)}</p> : !readiness.ready && readiness.reason ? <p role="status">{t(readiness.reason)}</p> : null}
+    {refusalText && <p role="alert">{refusalText}</p>}
+    {refusal?.code === 'ACCOUNT_SESSION_REQUIRED' && <a className="secondary" href="/login?returnTo=%2Fapp">{t('Sign in')}</a>}
+  </>;
   return <section className="execute-next editor-run" aria-label={t('Run the whole workflow')}>
     <h3>{t('Run the whole workflow')}</h3>
     <p>{t('Runs all {0} steps in order on FloFi\'s approval page: confirm each step in your wallet, or authorize them in groups with your own wallet where it can batch them. Nothing is signed here.', steps)}</p>

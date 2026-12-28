@@ -178,7 +178,7 @@ export const defaultBuildable = (s: StepRequirement): boolean => USER_FUNDED_BUI
  * exactly those legs. EVM steps never meet this cut, so every EVM plan is unchanged.
  */
 function partition(steps: readonly StepRequirement[], buildable: (s: StepRequirement) => boolean,
-  bindings: WorkflowRequirement['bindings'], atomic: NonNullable<WorkflowRequirement['atomic']> = [], solanaSteps = Number.POSITIVE_INFINITY): { readonly members: StepRequirement[]; readonly dependent: boolean }[] {
+  bindings: WorkflowRequirement['bindings'], atomic: NonNullable<WorkflowRequirement['atomic']> = [], solanaSteps = Number.POSITIVE_INFINITY, toppedUp: readonly number[] = []): { readonly members: StepRequirement[]; readonly dependent: boolean }[] {
   const out: { members: StepRequirement[]; dependent: boolean }[] = [];
   let current: StepRequirement[] = [], dependent = false;
   const close = () => { if (current.length) out.push({ members: current, dependent }); current = []; dependent = false; };
@@ -186,7 +186,8 @@ function partition(steps: readonly StepRequirement[], buildable: (s: StepRequire
     const last = current.at(-1);
     // Solana: every transaction of a sign-all group is simulated before the owner signs, so a step that spends the output of an earlier step
     // of the same group (not yet on chain) starts a group of its own. EVM groups keep it: the batch enforces the producer's signed minimum.
-    const dependsInside = step.namespace === 'solana' && bindings.some(b => b.step === step.index && current.some(c => c.index === b.amountFrom));
+    // BUILD-FLOFI-UFA-004: the same for a step whose exact amount the earlier ones complete.
+    const dependsInside = step.namespace === 'solana' && (bindings.some(b => b.step === step.index && current.some(c => c.index === b.amountFrom)) || current.length > 0 && toppedUp.includes(step.index));
     const batchStart = step.namespace === 'solana' && atomic.some(a => a.from === step.index);
     const batchEnd = step.namespace === 'solana' && atomic.some(a => a.to === step.index);
     // MASTER-002 (P04): a wallet that signs one Solana transaction per request gets one step per group; a Batch Payment's legs are one transaction already.
@@ -223,7 +224,8 @@ export const isSingleEvmTransfer = (requirement: WorkflowRequirement): boolean =
  * Editor card (`ownCardFlow`), whose own flow runs outside any run and collects (`user-funded/flofi-batch.ts`). A Batch Payment has no other way to run.
  */
 export function planExecutionGroups(requirement: WorkflowRequirement, facts: UserFundedFacts, wallets?: WalletProfile,
-  isBuildable: (s: StepRequirement) => boolean | string = defaultBuildable, options: { readonly batchSingleTransfer?: boolean; readonly ownCardFlow?: boolean } = {}): GroupPlan {
+  isBuildable: (s: StepRequirement) => boolean | string = defaultBuildable, options: { readonly batchSingleTransfer?: boolean; readonly ownCardFlow?: boolean;
+    /** BUILD-FLOFI-UFA-004: steps an earlier delivery only completes (`toppedUpSteps`): simulated on the balance they find, so never signed before it is there. */ readonly toppedUp?: readonly number[] } = {}): GroupPlan {
   /**
    * P0 universal execution: why a step cannot join a batch, as the builder's own closed code (slippage above the batch limit, an Aave beneficiary
    * that is not the owner, native ETH, ...) instead of one generic code on every surface. Null when it can.
@@ -250,7 +252,7 @@ export function planExecutionGroups(requirement: WorkflowRequirement, facts: Use
   // MASTER-002 (P04): FloFi Wallet's one-step Solana groups, only where this deployment groups Solana steps and grouping one costs FloFi no fee.
   const flofiSolana = profile.solana?.wallet === 'FLOFI_WALLET' && facts.stepFee !== true && facts.chains.some(c => c.startsWith('solana:'));
   for (const { members, dependent } of partition(requirement.steps, buildable, requirement.bindings, requirement.atomic ?? [],
-    flofiSolana ? FLOFI_SOLANA_GROUP_STEPS : undefined)) {
+    flofiSolana ? FLOFI_SOLANA_GROUP_STEPS : undefined, options.toppedUp)) {
     const first = members[0]!, chain = first.chain, namespace = namespaceOfChain(chain);
     if (first.index !== stepCursor) return { ok: false, code: 'WORKFLOW_GROUP_ORDER_INVALID' };
     stepCursor = members.at(-1)!.index + 1;
@@ -292,10 +294,11 @@ export function planExecutionGroups(requirement: WorkflowRequirement, facts: Use
       const payment = !canBatch && floFi && chainEnabled && allBuildable && holdsPayment && [...facts.tokenGasChains ?? [], ...facts.firstUseChains ?? []].includes(chain);
       if (payment) { strategy = 'EVM_USER_OPERATION'; signing = 'WHEN_DUE'; }
       else if (awaitsDelivery !== null) {
-        if (canUserOp && !aave && !spentSwap && !bridge) strategy = 'EVM_USER_OPERATION';
+        const completed = members.some(m => options.toppedUp?.includes(m.index));
+        if (canUserOp && !aave && !spentSwap && !bridge && !completed) strategy = 'EVM_USER_OPERATION';
         else {
           if (chainEnabled && allBuildable) downgrades.push(...canUserOp ? [...aave ? ['USER_OPERATION_AAVE_SIGNED_WHEN_DUE'] : [],
-            ...spentSwap ? ['USER_OPERATION_SWAP_OUTPUT_SIGNED_WHEN_DUE'] : [], ...bridge ? ['USER_OPERATION_BRIDGE_SIGNED_WHEN_DUE'] : []] : [!facts.bundlerChains.includes(chain) ? 'USER_OPERATION_BUNDLER_UNAVAILABLE'
+            ...spentSwap ? ['USER_OPERATION_SWAP_OUTPUT_SIGNED_WHEN_DUE'] : [], ...completed ? ['USER_OPERATION_BALANCE_SIGNED_WHEN_DUE'] : [], ...bridge ? ['USER_OPERATION_BRIDGE_SIGNED_WHEN_DUE'] : []] : [!facts.bundlerChains.includes(chain) ? 'USER_OPERATION_BUNDLER_UNAVAILABLE'
             : evm?.wallet !== 'INJECTED' || !evm.typedData ? 'WALLET_TYPED_DATA_USER_OPERATION_UNSUPPORTED' : 'EVM_SMART_ACCOUNT_REQUIRED']);
           strategy = canBatch ? 'EVM_WALLET_BATCH' : 'EVM_OWNER_STEP'; signing = 'WHEN_DUE';
         }

@@ -14,6 +14,8 @@
  *               has no address) to the owner's own wallet. A funded step is simulated only after its producer reconciled, and spends
  *               min(authored amount, amount the producer actually delivered) — FloFi's existing binding rule (`engine/workflow-bindings.ts`)
  *   independent a step that no earlier step funds spends its authored amount; it is still simulated and signed in order, after the step before it
+ *   exact       a transfer or a deposit whose amount is locked (`node-declaration.ts`, the last step of a funding plan) is independent whatever is
+ *               delivered before it: the wallet pays its exact amount, out of what it had and what arrived, or the step is refused
  *
  * Only a whole sequence of steps each runtime can serve on its own is a sequence. A workflow one of FloFi's composition runtimes serves as a
  * whole (Supply → Borrow → Swap, the Solana Swap → Orca position, the engineering graphs, anything with resource edges) keeps its existing path.
@@ -27,6 +29,7 @@ import type { Workflow } from './initial-workflow';
 import { editorReducer } from './editor';
 import { canvasAmountCommand } from './canvas-action-setup';
 import { canonicalContent } from './step-content';
+import { exactAmount, withExactAmount } from './node-declaration';
 
 type Node = Workflow['nodes'][number];
 export type SequenceAsset = { readonly chainId: string; readonly address: string | null; readonly decimals: number };
@@ -81,7 +84,7 @@ export function sequenceOrder(workflow: Workflow): readonly Node[] {
 }
 /** The step alone, as a one-action workflow of the same identity and revision. */
 export function stepProjection(workflow: Workflow, node: Node): Workflow {
-  return { ...workflow, nodes: [{ ...node, dependencies: [] }], resourceEdges: [] } as Workflow;
+  return { ...workflow, nodes: [{ ...withExactAmount(node, false), dependencies: [] }], resourceEdges: [] } as Workflow;
 }
 /** A workflow one of FloFi's existing composition runtimes executes as a whole (never split into steps). */
 export function compositionWorkflow(workflow: Workflow): boolean {
@@ -101,7 +104,7 @@ export function workflowSequence(workflow: Workflow, lint: (workflow: Workflow) 
     try { lint(projection); } catch { return null; }
     const assets = stepAssets(node);
     const funding: SequenceFunding[] = [];
-    for (const input of assets.inputs) {
+    for (const input of exactAmount(node) ? [] : assets.inputs) {
       if (input.amount === '0') continue;
       for (let earlier = index - 1; earlier >= 0; earlier -= 1) {
         const producer = steps[earlier]!;

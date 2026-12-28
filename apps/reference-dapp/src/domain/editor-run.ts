@@ -11,6 +11,17 @@
  */
 import type { CanvasAction } from './canvas-lifecycle';
 
+/** BUILD-FLOFI-UFA-004: why a plan that several balances pay for has no run (`workflow-runs/funding-reservation.ts`). Nothing of it was signed. */
+export type FundingRefusal = 'FUNDING_BALANCE_RESERVED' | 'FUNDING_BALANCE_SHORT' | 'FUNDING_BALANCE_UNREAD' | 'FUNDING_RESERVATION_UNAVAILABLE';
+export const FUNDING_REFUSAL_TEXT: Readonly<Record<FundingRefusal, string>> = Object.freeze({
+  FUNDING_BALANCE_RESERVED: 'Another open plan already uses this balance. Finish or end it, or ask for a new plan.',
+  FUNDING_BALANCE_SHORT: 'Your balances do not cover this plan. Ask for a new one.',
+  FUNDING_BALANCE_UNREAD: 'FloFi could not read your balances now. Ask for a new plan.',
+  FUNDING_RESERVATION_UNAVAILABLE: 'FloFi could not read your balances now. Ask for a new plan.',
+});
+/** What the chat answers when such a plan is asked to be simulated here, step by step. */
+export const FUNDING_RUNS_WHOLE = 'Choose Run workflow: this plan is simulated and signed as a whole.';
+export const isFundingRefusal = (code: string): code is FundingRefusal => Object.hasOwn(FUNDING_REFUSAL_TEXT, code);
 export const EDITOR_RUN_STEP_LIMITS = Object.freeze({ min: 2, max: 8 });
 export type EditorRunInputs = {
   readonly sequence: { readonly steps: number; readonly cursor: number; readonly completed: number; readonly finished: boolean } | null;

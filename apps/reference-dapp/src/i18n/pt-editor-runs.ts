@@ -4,6 +4,12 @@ export const portugueseEditorRuns: Readonly<Record<string, string>> = {
   'Run workflow': 'Executar fluxo', 'Run the whole workflow': 'Executar o fluxo inteiro', 'Starting workflow run…': 'Iniciando a execução do fluxo…',
   'Runs all {0} steps in order on FloFi\'s approval page: confirm each step in your wallet, or authorize them in groups with your own wallet where it can batch them. Nothing is signed here.':
     'Executa as {0} etapas em ordem na página de aprovação do FloFi: confirme cada etapa na sua carteira ou autorize-as em grupos com a sua própria carteira, quando ela puder agrupá-las. Nada é assinado aqui.',
+  'Signed once the balance that pays for it is complete.': 'Assinada quando o saldo que a paga estiver completo.',
+  'This plan was already started.': 'Este plano já foi iniciado.',
+  'Choose Run workflow: this plan is simulated and signed as a whole.': 'Escolha Executar fluxo: este plano é simulado e assinado por inteiro.',
+  'Another open plan already uses this balance. Finish or end it, or ask for a new plan.': 'Outro plano aberto já usa este saldo. Conclua ou encerre o outro, ou peça um novo plano.',
+  'Your balances do not cover this plan. Ask for a new one.': 'Seus saldos não cobrem este plano. Peça um novo.',
+  'FloFi could not read your balances now. Ask for a new plan.': 'O FloFi não conseguiu ler seus saldos agora. Peça um novo plano.',
   'Fix the workflow on the Canvas before running it.': 'Corrija o fluxo no Canvas antes de executá-lo.',
   'Simulate the workflow before running it.': 'Simule o fluxo antes de executá-lo.',
   'The workflow changed after it was simulated. Simulate it again to run it.': 'O fluxo mudou depois de ser simulado. Simule-o de novo para executá-lo.',

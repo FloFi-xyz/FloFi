@@ -27,6 +27,7 @@ import { approvalLinkScheme, assembleApprovalSurface, createPgHandoffStore, fixe
   type WalletRef } from '../platform/index.ts';
 import type { WorkflowRunSurface } from '../platform/workflow-run-approvals.ts';
 import type { DelegationFacts } from './authorization-plan.ts';
+import type { FundingBalanceReader } from './funding-reservation.ts';
 import { createPgWorkflowRunStore } from './pg-store.ts';
 import { advanceRun } from './runner.ts';
 import { WORKFLOW_RUN_ADVANCE_KIND } from './state-machine.ts';
@@ -112,6 +113,8 @@ export async function workflowRunHarness(db: Database, options: {
    * (`workflow-runs/facts.ts`), so an approval request sees them (default: not reported, as before).
    */
   readonly sequencesUserFunded?: boolean;
+  /** BUILD-FLOFI-UFA-004: a plan that several balances pay for, with what the wallets hold (default: an ordinary run, which reads no balance). */
+  readonly funding?: FundingBalanceReader;
 } = {}) {
   const d = await delegationHarness(db, options.start ? { start: options.start } : {});
   const facts: DelegationFacts = options.delegation === false ? null : { mode: 'MOCKED_HARNESS', unavailable: null };
@@ -136,7 +139,7 @@ export async function workflowRunHarness(db: Database, options: {
       return rpc ? guarded(chain, 'read', 'MOCKED', rpc) : null;
     } } : null;
   const runs: WorkflowRunSurface = { store, runtime: flows.runtime, delegation: d.store, now: d.now, log, policyFor: () => policy, delegationFacts: facts,
-    ...userFundedFacts ? { userFundedFacts } : {}, userFunded,
+    ...userFundedFacts ? { userFundedFacts } : {}, userFunded, ...options.funding ? { fundingBalances: options.funding } : {},
     grantsOf: owner => d.store.grants(owner as Owner), newId: typedId,
     delegationOps: facts ? {
       review: (owner, run) => d.service.workflowRunWalletReview(owner as Owner, run as never),
@@ -145,7 +148,7 @@ export async function workflowRunHarness(db: Database, options: {
       revoke: (owner, runId) => d.service.workflowRunAuthorizationRevoke(owner as Owner, runId),
     } : null };
   const surface = assembleApprovalSurface([{ scheme, profiles: { CHANNEL_CONVERSATION: { policy } } }], handoffs, flows.runtime, runs);
-  const requester: ApprovalRequester = { kind: 'CHANNEL_CONVERSATION', ref: 'cnv_workflowrunharness0001', clientId: 'telegram-test-bot', displayName: 'Telegram', context: {} };
+  const requester: ApprovalRequester = { kind: 'CHANNEL_CONVERSATION', ref: 'cnv_workflowrunharness0001', clientId: 'telegram-test-bot', displayName: 'Telegram', context: options.funding ? { funding: true } : {} };
   const deps = (): ApprovalDeps => ({ origin: 'http://localhost:3999', scheme, handoffs, allow: fixedWindow(db, d.tenantId).allow, runtime: flows.runtime, policy,
     rules: { handoffSeconds: 900, maxPending: 5, rate: [50, 3_600], supersedeSameWorkflow: false }, now: d.now() });
   const evm: WalletRef = { namespace: 'eip155', address: d.evmOwner.address }, sol: WalletRef = { namespace: 'solana', address: d.solOwner.address };

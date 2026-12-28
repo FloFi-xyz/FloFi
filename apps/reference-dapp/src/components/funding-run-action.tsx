@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+'use client';
+/**
+ * BUILD-FLOFI-UFA-004: the one action of a plan that several balances pay for. It starts the plan's workflow run, and from then on it follows that run here: how far it is, and the way back to it. The same plan
+ * is not offered again while its run is open, half done or completed, so nobody pays twice by pressing it again; only when the server finds that nothing of it was done is it offered anew.
+ *
+ * It signs, sends and decides nothing. This browser keeps the run's public id by workflow, never the link's secret, and the server answers a status only to the wallets the run belongs to.
+ */
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { workflowRunStatusHandoff } from '../app/approve-action';
+import { editorWorkflowMayRunAgain } from '../app/editor-run-action';
+import type { EditorRunReadiness } from '../domain/editor-run';
+import { useLocale } from '../i18n/locale';
+import { useVisiblePoll } from '../state/settlement-sync';
+import type { RunView } from '../workflow-runs/service';
+import { EditorRunAction } from './editor-run-action';
+
+const KEPT = 'flofi.funding-runs.v1', MOST = 20, APPROVAL = /^apr_[a-z2-7]{26}$/;
+type Kept = Readonly<Record<string, string>>;
+function kept(): Kept {
+  try { const value: unknown = JSON.parse(localStorage.getItem(KEPT) ?? '{}');
+    return value && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string' && APPROVAL.test(entry[1]))) : {}; } catch { return {}; }
+}
+function keep(workflowId: string, approvalId: string): void {
+  const { [workflowId]: _before, ...rest } = kept(); void _before;
+  try { localStorage.setItem(KEPT, JSON.stringify(Object.fromEntries([...Object.entries(rest), [workflowId, approvalId] as const].slice(-MOST)))); } catch { /* the run is in the history all the same */ }
+}
+const LABEL: Readonly<Record<string, string>> = { PENDING: 'Choose how to authorize', RUNNING: 'Running', ATTENTION: 'Needs attention', HALTED: 'Partially completed', COMPLETED: 'Completed', FAILED: 'Failed', CANCELLED: 'Ended', EXPIRED: 'Expired' };
+const OPEN: readonly string[] = ['PENDING', 'RUNNING', 'ATTENTION', 'HALTED'];
+
+export function FundingRunAction({ workflow, readiness, steps, pageWide }: { workflow: { readonly workflowId: string }; readiness: EditorRunReadiness; steps: number; pageWide?: boolean | undefined }) {
+  const { t } = useLocale(), { workflowId } = workflow;
+  const [approvalId, setApprovalId] = useState<string | null>(null), [run, setRun] = useState<RunView | null>(null), [again, setAgain] = useState(false), shown = useRef(workflowId);
+  shown.current = workflowId;
+  const read = useCallback(async (id: string, of: string) => {
+    const result = await workflowRunStatusHandoff(id).catch(() => null), current = result?.ok ? result.value.view.workflowRun?.run ?? null : null;
+    if (shown.current !== of) return;
+    if (current) setRun(current);
+    // No run answers for this wallet now, or it ended. A wallet whose sign-in ended reads as one that has no run, so the account's own records say whether the plan may run again, and any doubt is a no.
+    if (!result || current && (OPEN.includes(current.state) || current.state === 'COMPLETED')) return;
+    const may = await editorWorkflowMayRunAgain(id).catch(() => null);
+    if (shown.current === of) setAgain(may === true);
+  }, []);
+  useEffect(() => { const id = kept()[workflowId] ?? null; setApprovalId(id); setRun(null); setAgain(false); if (id) void read(id, workflowId); }, [workflowId, read]);
+  useVisiblePoll({ due: Boolean(run && OPEN.includes(run.state)), id: approvalId, everyMs: 5_000, read: async () => { if (approvalId) await read(approvalId, workflowId); } });
+  if (approvalId && !again) return <>
+    {run && <p role="status" data-funding-run={run.state}>{t(LABEL[run.state] ?? 'Running')} · {t('{0} of {1}', run.steps.filter(step => step.state === 'RECONCILED').length, run.stepCount)}</p>}
+    <a className={run?.state === 'COMPLETED' ? 'secondary' : 'primary editor-run-action'} href={`/approve#${approvalId}`}>{t('Open workflow progress')}</a>
+  </>;
+  return <EditorRunAction compact workflow={workflow} readiness={readiness} steps={steps} pageWide={pageWide} before={approvalId} onStarted={id => keep(workflowId, id)}/>;
+}

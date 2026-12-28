@@ -22,6 +22,7 @@ import { platformFeeDisclosure } from '../platform-fee/disclosure';
 import { TokenAmountText } from './token-amount-text';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useVisiblePoll } from '../state/settlement-sync';
+import { FUNDING_REFUSAL_TEXT } from '../domain/editor-run';
 import type { eip5792 } from '@defi-workflow-engine/reference-compiler';
 import { SOLANA_MAINNET_TRANSFER } from '@defi-workflow-engine/action-registry';
 import { BATCH_PAYMENT_ACTION } from '@defi-workflow-engine/workflow-contracts';
@@ -1034,6 +1035,7 @@ export const EXECUTION_REASON: Readonly<Record<string, string>> = {
   EVM_SMART_ACCOUNT_REQUIRED: 'A step after a bridge is authorized when the bridge delivery lands (your account is not a smart account).',
   WALLET_TYPED_DATA_USER_OPERATION_UNSUPPORTED: 'A step after a bridge is authorized when the bridge delivery lands (your wallet cannot sign it in advance).',
   USER_OPERATION_AAVE_SIGNED_WHEN_DUE: 'An Aave step after a bridge is authorized when the bridge delivery lands, after FloFi simulates it on that state (health factor and supply cap).',
+  USER_OPERATION_BALANCE_SIGNED_WHEN_DUE: 'Signed once the balance that pays for it is complete.',
   USER_OPERATION_SWAP_OUTPUT_SIGNED_WHEN_DUE: 'A swap after a bridge whose output a later step spends is authorized when the bridge delivery lands, after FloFi simulates the whole batch and proves you receive that output.',
   SOLANA_MULTI_SIGN_UNSUPPORTED: 'Your Solana wallet confirms each transaction separately.',
   SOLANA_DURABLE_NONCE_NOT_OFFERED: 'A Solana step after a bridge is signed when the delivery lands (a recent blockhash expires within about a minute).',
@@ -1103,6 +1105,7 @@ const SOLANA_BATCH_RUN_REFUSAL: Readonly<Record<string, string>> = {
  * Review's own refusal that names its step uses `STEP_REFUSAL` instead.
  */
 export const EXECUTION_REFUSAL: Readonly<Record<string, string>> = {
+  ...FUNDING_REFUSAL_TEXT,
   BORROW_UNSAFE_HEALTH_FACTOR: 'This Borrow would leave your Aave health factor below 2.0 after the batch. Lower the Borrow amount or supply more collateral.',
   // BUILD-FLOFI-PRODUCT-FIX-010 (P07)
   USER_FUNDED_TRANSFER_RECIPIENT_NOT_EOA: 'A payment of ETH in this workflow goes to a contract, not a wallet, so it cannot run in one confirmation. Nothing was sent. Use another address for it.',

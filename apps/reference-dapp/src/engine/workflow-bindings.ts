@@ -139,6 +139,15 @@ export function stepOutput(c: Composition): AssetIdentity | null {
   return identity(limit?.quantity.asset);
 }
 
+/**
+ * BUILD-FLOFI-UFA-004: the steps that take an exact amount of a token an earlier step delivers, with no binding between the two: the wallet pays it out of what it had and what arrived. This is what the
+ * last step of a funding plan is. Nothing bounds it by the delivery, so it is only ever simulated and signed once the steps before it settled.
+ */
+export function toppedUpSteps(steps: readonly Composition[], bindings: readonly Pick<WorkflowBinding, 'step' | 'asset'>[]): readonly number[] {
+  const outputs = steps.map(stepOutput);
+  return steps.flatMap((step, index) => stepInputs(step).some(input => !bindings.some(b => b.step === index && sameAsset(b.asset, input)) && outputs.slice(0, index).some(output => output && sameAsset(output, input))) ? [index] : []);
+}
+
 export type BindingCheck = { readonly ok: true; readonly bindings: readonly WorkflowBinding[] }
   | { readonly ok: false; readonly code: string; readonly issues: readonly SchemaIssue[] };
 /** Validates raw bindings against the composed steps (order, one binding per consumer, action shapes, exact token identity). */

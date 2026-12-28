@@ -13,7 +13,7 @@ export type ConversationCopy = {
    * affects: one that spends this step's output (an enforceable financial dependency, recalculated at the next review) or one that only runs after it
    * (a temporal connection: its own values do not change).
    */
-  readonly edited: (action: string, change: string) => string; readonly spendsOutput: (step: number, action: string) => string;
+  readonly othersKept: string; readonly edited: (action: string, change: string) => string; readonly spendsOutput: (step: number, action: string) => string;
   readonly runsAfter: (step: number, action: string) => string;
   /** R09–R12: the Batch Payment confirmation's answer that adds a recipient, and what FloFi asks then. */
   readonly addRecipient: string; readonly addRecipientPrompt: string;
@@ -106,6 +106,7 @@ const en: ConversationCopy = {
   addAnother: 'Add another action', review: 'Review workflow',
   addPrompt: 'Describe the next action, for example “bridge 5 USDC from Base to Arbitrum”.',
   edited: (action, change) => `${action}: ${change}.`,
+  othersKept: 'The other steps did not change.',
   spendsOutput: (step, action) => `Step ${step} (${action}) uses this step’s output, so its amount is recalculated at the next review.`,
   runsAfter: (step, action) => `Step ${step} (${action}) only runs after this step; its own values stay as they are.`,
   addRecipient: 'Add a recipient',
@@ -256,6 +257,7 @@ const pt: ConversationCopy = {
   addAnother: 'Adicionar outra ação', review: 'Revisar fluxo',
   addPrompt: 'Descreva a próxima ação, por exemplo “bridge 5 USDC from Base to Arbitrum”.',
   edited: (action, change) => `${action}: ${change}.`,
+  othersKept: 'As outras etapas não mudaram.',
   spendsOutput: (step, action) => `A etapa ${step} (${action}) usa o resultado desta etapa, então o valor dela é recalculado na próxima revisão.`,
   runsAfter: (step, action) => `A etapa ${step} (${action}) só é executada depois desta; os valores dela continuam os mesmos.`,
   addRecipient: 'Adicionar destinatário',
