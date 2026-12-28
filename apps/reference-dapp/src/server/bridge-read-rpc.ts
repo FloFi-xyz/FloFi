@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Bounded read failover. A provider's answer about execution is authoritative; unavailable reads can use another configured path. */
-import { chainBoundRpc, createBaseSepoliaReadRpc, pacedReadRpc, READ_ABANDONED, readPacingFor, RPC_METHOD_UNAVAILABLE } from './public-testnet-rpc.ts';
+import { chainBoundRpc, createBaseSepoliaReadRpc, createPooledReadRpc, pacedReadRpc, READ_ABANDONED, readPacingFor, RPC_METHOD_UNAVAILABLE } from './public-testnet-rpc.ts';
 import type { Rpc, RpcContext } from './public-testnet-service.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -148,8 +148,8 @@ export function bridgeReadRpc(chainId: number, primary: string, methods: readonl
   // At most four 3s paths. Queue backoff belongs to the durable worker, never a six-retry request behind the UI.
   // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: operator endpoints (a configured primary, the fallbacks and the keyed provider) may use the dedicated
   // read profile; a public default primary keeps the measured pacing.
-  const clients = bridgeRpcUrls(chainId, primary, env).map((url, index) => pacedReadRpc(createBaseSepoliaReadRpc(url, methods, 3_000),
-    { retries: 0, ...readPacingFor(env, index > 0 || primaryIsOperatorEndpoint) }));
+  // BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P02): the reads waiting for the same turn share it (`createPooledReadRpc`).
+  const clients = bridgeRpcUrls(chainId, primary, env).map((url, index) => createPooledReadRpc(url, chainId, readPacingFor(env, index > 0 || primaryIsOperatorEndpoint), methods, 3_000));
   return failoverReadRpc(clients, chainId);
 }
 

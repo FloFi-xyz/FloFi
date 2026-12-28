@@ -69,10 +69,10 @@ describe('per-step result presentation in the execution timeline', () => {
   });
 });
 
-// BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (R06/R07): the owner's Ethereum → Robinhood Chain bridge, as its "Execution details" read while the
+// BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (R06/R07): the owner's Ethereum → Robinhood Chain bridge, as its saved record reads while the
 // delivery awaits finality, once it is reconciled and once refunded. Every recorded amount reads at six significant digits; the exact value stays
 // one tap away and in the evidence itself.
-describe('six significant digits in the Execution details of a universal bridge', () => {
+describe('six significant digits in the record of a universal bridge', () => {
   const deposit = `0x${'d'.repeat(64)}`, fill = `0x${'e'.repeat(64)}`, owner = `0x${'1'.repeat(40)}`;
   const bridge = { ...initialEditor().workflow, revision: 1, resourceEdges: [], nodes: [createUniversalBridgeFromInput('bridge', { source: 'ethereum', destination: 'robinhood',
     inputAsset: 'ETH', outputAsset: 'ETH', amount: '0.057923834925903535', recipient: '', slippage: '50', routing: 'RELAY' })] };
@@ -94,13 +94,13 @@ describe('six significant digits in the Execution details of a universal bridge'
     return progress;
   }
   const html = (progress: ReturnType<typeof universal>, language: 'EN' | 'PT' = 'EN') => renderToStaticMarkup(createElement(LocaleProvider, { initialLanguage: language,
-    children: createElement(ExecutionTimeline, { progress, result: projectExecutionResult(progress), workflowName: 'Bridge', embedded: true }) }));
+    children: createElement(ExecutionTimeline, { progress, result: projectExecutionResult(progress), workflowName: 'Bridge' }) }));
   it('awaiting finality: the source debit, the observed delivery and the network fee read 0.0579238 / 0.0399617 ETH, never 18 recorded digits', () => {
     const progress = universal();
     // The evidence itself stays exact (Technical details, copy); only its presentation is shortened.
     expect(progress.evidence!.operations.DEPOSIT!.values).toContainEqual({ label: 'Source debit confirmed · awaiting finality', value: '0.057923834925903535 ETH' });
     const text = html(progress);
-    for (const label of ['Source debit confirmed · awaiting finality', 'Destination amount observed · awaiting reconciliation']) expect(text).toContain(label);
+    for (const label of ['Source debit confirmed · awaiting finality', 'Delivered (confirming)']) expect(text).toContain(label);
     expect(text).toContain('>≈ 0.0579238 ETH</button>'); expect(text).toContain('>≈ 0.0399617 ETH</button>');
     // The exact recorded value is one tap away (the disclosure's title), never the visible text.
     expect(text).toContain('title="0.057923834925903535 ETH"'); expect(text).toContain('title="0.039961699395000574 ETH"');

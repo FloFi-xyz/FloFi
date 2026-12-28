@@ -77,8 +77,8 @@ export const portugueseBuyBitcoin: Readonly<Record<string, string>> = {
     'O valor estimado em Bitcoin está abaixo dos {0} satoshis exigidos pela política padrão de propagação para este tipo de endereço.',
   'Relay checks whether it can fill the order after deposit and does not publish a separate fill minimum.':
     'A Relay verifica se pode cumprir a ordem após o depósito e não publica um valor mínimo separado para executar a ordem.',
-  'Relay checks whether it can fill the order after deposit and does not publish a separate fill minimum. The simulation checks the source transaction. FloFi verifies any Bitcoin delivery or refund on chain.':
-    'A Relay verifica se pode cumprir a ordem após o depósito e não publica um valor mínimo separado para executar a ordem. A simulação verifica a transação de origem. A FloFi verifica na blockchain a entrega de Bitcoin ou o reembolso.',
+  'The delivery is quoted, not simulated, and the provider sets no separate minimum for it.': 'A entrega é cotada, não simulada, e o provedor não define um mínimo separado para ela.',
+  'The provider\'s order sets the minimum you receive. The delivery is not simulated.': 'A ordem do provedor define o mínimo que você recebe. A entrega não é simulada.',
   'Bitcoin Network': 'Rede Bitcoin',
   'Awaiting Bitcoin network confirmations': 'Aguardando confirmações da rede Bitcoin',
   'The route provider does not offer this route for these networks and assets right now. Nothing was simulated or sent. Choose another asset or network, or try again later.':

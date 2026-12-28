@@ -168,9 +168,11 @@ export function DashboardWorkspace({ workflowName, progress, recovery, wallet, h
   useEffect(() => {
     if (!observing || !account || isCurrent) return;
     const abort = new AbortController();
-    let round = 0, timer: number | undefined;
+    let round = 0, timer: number | undefined, reading = false;
     async function poll() {
-      if (abort.signal.aborted) return;
+      if (abort.signal.aborted || reading) return;
+      reading = true;
+      window.clearTimeout(timer);
       try {
         if (document.visibilityState === 'hidden') return;
         if (runId) {
@@ -194,11 +196,15 @@ export function DashboardWorkspace({ workflowName, progress, recovery, wallet, h
       } catch {
         // The existing record stays visible until an authoritative read returns.
       } finally {
+        reading = false;
         if (!abort.signal.aborted) timer = window.setTimeout(() => void poll(), 15_000);
       }
     }
     timer = window.setTimeout(() => void poll(), 15_000);
-    return () => { abort.abort(); window.clearTimeout(timer); };
+    // BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P03): a page that comes back to the front reads at once, as the Chat and the Canvas do (`state/settlement-sync.ts`).
+    const shown = () => { if (document.visibilityState === 'visible') void poll(); };
+    document.addEventListener('visibilitychange', shown);
+    return () => { abort.abort(); window.clearTimeout(timer); document.removeEventListener('visibilitychange', shown); };
   }, [account, isCurrent, key, observing, runId]);
   // While the record is read, the summary this wallet's own listing already showed (never another wallet's, never once the read answered).
   const listed = !ownedDetail && runId && !visible && account && listedSummaries?.account === account ? listedSummaries.runs.get(runId) ?? null : null;

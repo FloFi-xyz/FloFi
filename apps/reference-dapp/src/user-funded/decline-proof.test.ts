@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { erc4337, erc7710 } from '@defi-workflow-engine/reference-compiler';
-import { APPROVAL_TOPIC, CHAIN_DEADLINE_MARGIN_S, declineProofFacts, MAX_SCAN_BLOCKS, proveDeclinedBatchUnsent, SCAN_CHUNK_BLOCKS } from './decline-proof.ts';
+import { APPROVAL_TOPIC, CHAIN_DEADLINE_MARGIN_S, declineProofFacts, MAX_SCAN_BLOCKS, proveDeclinedBatchUnsent, provenOncePerMinute, SCAN_CHUNK_BLOCKS, type DeclineProof } from './decline-proof.ts';
 import { TRANSFER_TOPIC } from './evm-reconcile.ts';
 
 const OWNER = '0x' + 'ab'.repeat(20), OWNER_TOPIC = '0x' + '0'.repeat(24) + 'ab'.repeat(20);
@@ -177,5 +177,30 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: proof that a rejected wa
     expect(await proveDeclinedBatchUnsent(chain({ logs: () => 'oops' as never }).t, prepared(), SETTLED, AFTER)).toEqual({ proven: false, reason: 'DECLINE_PROOF_RPC_UNAVAILABLE' });
     expect(await proveDeclinedBatchUnsent(null, prepared(), SETTLED, AFTER)).toEqual({ proven: false, reason: 'DECLINE_PROOF_RPC_UNAVAILABLE' });
     expect(await proveDeclinedBatchUnsent(chain({ head: 999n }).t, prepared(), SETTLED, AFTER)).toEqual({ proven: false, reason: 'DECLINE_PROOF_CHAIN_BEHIND' });
+  });
+});
+
+describe('BUILD-FLOFI-EXECUTION-RELIABILITY-004 (FA-25): one chain proof per preparation and minute, however many ask at once', () => {
+  const unproven: DeclineProof = { proven: false, reason: 'DECLINE_PROOF_RPC_UNAVAILABLE' }, proven: DeclineProof = { proven: true, ownerNonce: '1', fromBlock: '1', toBlock: '2' };
+  it('requests that arrive while the chain is read share that read; within the minute nobody reads it again', async () => {
+    let reads = 0, answer: (p: DeclineProof) => void = () => undefined;
+    const prove = () => { reads++; return new Promise<DeclineProof>(resolve => { answer = resolve; }); };
+    const asked = Array.from({ length: 40 }, () => provenOncePerMinute('shared', 1_000, prove));
+    answer(unproven);
+    expect(await Promise.all(asked)).toEqual(asked.map(() => unproven)); expect(reads).toBe(1);
+    expect(await provenOncePerMinute('shared', 60_999, prove)).toBeNull(); expect(reads).toBe(1);
+    const again = provenOncePerMinute('shared', 61_000, prove); answer(proven);
+    expect(await again).toEqual(proven); expect(reads).toBe(2);
+    // Proven: what follows from it is decided by the records, and another preparation is another question.
+    expect(await provenOncePerMinute('shared', 61_001, async () => proven)).toEqual(proven);
+    expect(await provenOncePerMinute('other', 61_001, async () => unproven)).toEqual(unproven);
+  });
+  it('a read that throws spends the minute too, and a full map forgets only its oldest entry', async () => {
+    await expect(provenOncePerMinute('thrown', 1_000, async () => { throw new Error('down'); })).rejects.toThrow('down');
+    expect(await provenOncePerMinute('thrown', 2_000, async () => proven)).toBeNull();
+    for (let i = 0; i < 1_000; i++) await provenOncePerMinute(`full:${i}`, 5_000, async () => unproven);
+    await provenOncePerMinute('one more', 5_000, async () => unproven);
+    expect(await provenOncePerMinute('full:0', 5_001, async () => proven)).toEqual(proven);
+    expect(await provenOncePerMinute('full:999', 5_001, async () => proven)).toBeNull();
   });
 });

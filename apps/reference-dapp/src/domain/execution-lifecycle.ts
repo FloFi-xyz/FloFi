@@ -77,8 +77,18 @@ const labels: Record<LifecycleState, string> = {
   confirmed: 'Confirmed', failed: 'Failed', uncertain: 'Execution status uncertain', signed: 'Order signed', posted: 'Order posted', settling: 'Settlement pending', partial: 'Partially settled', cancelled: 'Cancelled', expired: 'Transaction expired', refunded: 'Refunded',
 };
 /** BUILD-FLOFI-EXECUTION-UX-RELIABILITY-001 (EXEC-02): a bridge whose delivery is verified on the destination and not yet definitively reconciled. */
+/**
+ * BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P03): a delivery FloFi verified in a canonical destination block is said as delivered, apart from its final
+ * confirmation (still pending: never "completed"). A transfer only seen on the destination network (Bitcoin confirmations missing), or one whose latest
+ * verification did not tie it to this order (`universalDeliveryVerified`), keeps "observed".
+ */
+export const universalDeliveryVerified = (record: { readonly destination?: unknown; readonly error?: string | null } | null | undefined): boolean =>
+  Boolean(record?.destination) && !['UNIVERSAL_DELIVERY_ORDER_NOT_BOUND', 'UNIVERSAL_DELIVERY_NOT_INDEPENDENTLY_VERIFIABLE'].includes(record?.error ?? '');
+export const DELIVERED_LABEL = 'Delivered · awaiting final confirmation';
 export const DESTINATION_OBSERVED_LABEL = 'Transfer observed on destination chain';
-export const DESTINATION_OBSERVED_MESSAGE = 'The funds have been observed on the destination chain. FloFi is still verifying final settlement. No additional wallet signature is required.';
+export const DESTINATION_OBSERVED_MESSAGE = 'FloFi is checking the final result. The status updates on its own; nothing to sign.';
+/** Whether a live label says that the destination side was found and only its confirmation is missing. */
+export const awaitsFinalConfirmation = (label: string): boolean => label === DELIVERED_LABEL || label === DESTINATION_OBSERVED_LABEL;
 /** A network as the phase labels name it: its product name, never its chain id (board 16). */
 export const phaseNetwork = (chain: string) => shellChainLabel(chain).replace(/ \(\d+\)$/, '');
 /** Words an operation by its phase from the shared vocabulary (`{0}`: its network), keeping its lifecycle state. */
@@ -503,6 +513,7 @@ export function projectExecutionLifecycle(currentWorkflow: Workflow, context: Re
   // finality and the definitive reconciliation still pending: said as exactly that (never "completed", never "0 of N" alone, nothing to sign).
   const deliveryObserved = lifecycleState === 'active' && operations.some(op => !op.wallet && op.phase === 'DESTINATION_OBSERVED')
     && operations.filter(op => op.wallet).every(op => op.state === 'confirmed');
+  const delivered = source.kind === 'router' ? Boolean(source.state.record?.destination) : source.kind === 'universal' && universalDeliveryVerified(source.state.record);
   // BUILD-FLOFI-CHAT-E2E-FIX-002: a record with no wallet request (simulated or reviewed only) says that nothing was sent, never "0 of N completed"
   // with operations "Waiting" as if a wallet request were pending.
   if (!started) for (const step of steps) { step.label = superseded ? 'Awaiting authorization' : 'Not requested'; delete step.labelArgs; for (const op of step.operations) { op.label = 'Not requested'; delete op.labelArgs; delete op.phase; } }
@@ -527,5 +538,5 @@ export function projectExecutionLifecycle(currentWorkflow: Workflow, context: Re
   // The selected runtime restores into the visit's untouched draft. Terminal results must attach there too, just as pending results do.
   const detached = Boolean(options.freshWorkflow && runKey !== null && workflow.workflowId !== currentWorkflow.workflowId);
   const matchesWorkflow = !planUnavailable && !detached && (JSON.stringify(workflow) === JSON.stringify(currentWorkflow) || restored && isPristineDraft(currentWorkflow));
-  return { started, restored, local, matchesWorkflow, ...detached ? { detached } : {}, planUnavailable, steps, active, completed, label: deliveryObserved ? DESTINATION_OBSERVED_LABEL : label, message, state: lifecycleState, runKey, fingerprint: JSON.stringify(operations.map(op => [op.id, op.state, op.hash])), busy: Boolean(state.busy) };
+  return { started, restored, local, matchesWorkflow, ...detached ? { detached } : {}, planUnavailable, steps, active, completed, label: deliveryObserved ? delivered ? DELIVERED_LABEL : DESTINATION_OBSERVED_LABEL : label, message, state: lifecycleState, runKey, fingerprint: JSON.stringify(operations.map(op => [op.id, op.state, op.hash])), busy: Boolean(state.busy) };
 }

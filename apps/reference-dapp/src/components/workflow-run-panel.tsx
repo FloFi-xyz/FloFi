@@ -31,7 +31,7 @@ import { isFloFiSolanaWalletName } from '../wallet/flofi-solana-wallet';
 import { floFiSignerIssue } from '../accounts/privy-context';
 import { useOptionalJupiter } from '../state/jupiter-store';
 import type { WalletWorkflowReviewView } from '../delegation/views';
-import { CIRCLE_OPERATION_CANCELLED, CIRCLE_OPERATION_NOT_INCLUDED, CIRCLE_OPERATION_NUMBER_USED, WALLET_BATCH_OUTCOME_UNKNOWN, canEndWorkflow, haltedAs, refusedInWallet, refusedPaymentEndsAt, walletBatchRefusalCode } from '../workflow-runs/state-machine';
+import { CIRCLE_OPERATION_CANCELLED, CIRCLE_OPERATION_NOT_INCLUDED, CIRCLE_OPERATION_NUMBER_USED, USER_OPERATION_CANCELLED, WALLET_BATCH_OUTCOME_UNKNOWN, canEndWorkflow, haltedAs, refusedInWallet, refusedPaymentEndsAt, walletBatchRefusalCode } from '../workflow-runs/state-machine';
 import { OWN_BATCH_ENDED } from '../domain/approved-ux';
 import { EXECUTION_PHASE_LABEL } from '../domain/execution-phase';
 import { awaitedDelivery, runProgress, runStepPhase } from '../workflow-runs/run-step-phase';
@@ -650,11 +650,14 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
     {/* A user operation the owner signed that FloFi never relayed stays valid on chain (its delegator has no expiry) until the owner uses its nonce key. */}
     {/* Shown once the run can no longer relay it: ended, or halted AT that group (a halted run that may still resume would relay a later one when due). */}
     {/* One that reached the chain (its transaction is listed) spent its nonce there, whatever its result: there is nothing left to cancel. */}
-    {run.mode === 'USER_FUNDED' && !['RUNNING', 'ATTENTION'].includes(run.state) && (run.groups ?? []).filter(g => g.strategy === 'EVM_USER_OPERATION' && g.signed && !g.submissions?.length
-      && !['SUBMITTED', 'UNCERTAIN', 'RECONCILED'].includes(g.state) && g.code !== CIRCLE_OPERATION_CANCELLED && g.code !== CIRCLE_OPERATION_NUMBER_USED && (run.state !== 'HALTED' || g.index === currentGroup?.index)).map(g => {
+    {/* BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P05, FA-03): and while one the relay refused waits: nothing else ends it. */}
+    {run.mode === 'USER_FUNDED' && (run.groups ?? []).filter(g => g.relayRefused || !['RUNNING', 'ATTENTION'].includes(run.state) && g.strategy === 'EVM_USER_OPERATION' && g.signed && !g.submissions?.length
+      && !['SUBMITTED', 'UNCERTAIN', 'RECONCILED'].includes(g.state) && ![CIRCLE_OPERATION_CANCELLED, CIRCLE_OPERATION_NUMBER_USED, USER_OPERATION_CANCELLED].includes(g.code ?? '') && (run.state !== 'HALTED' || g.index === currentGroup?.index)).map(g => {
       const label = stepsOf(tr, g.steps[0], g.steps[1]), sent = revocations[g.index];
       return <div key={`revoke-${g.index}`} className="workflow-run-choice">
-        <p role="note" id={`revoke-note-${g.index}`}>{tr(g.code === CIRCLE_OPERATION_NOT_INCLUDED ? CIRCLE_NOT_INCLUDED_CANCEL[g.gasPayment?.upgrade ? 'UPGRADE' : 'FEE']
+        <p role="note" id={`revoke-note-${g.index}`}>{tr(g.relayRefused === 'NEEDS_FUNDS' ? 'FloFi could not send {0}: this wallet needs ETH for the network fee. It is sent once the ETH arrives, or you can cancel it from your wallet.'
+          : g.relayRefused ? 'FloFi could not send {0}, but your signature is still valid. Cancel it with one transaction from your own wallet to end it.'
+          : g.code === CIRCLE_OPERATION_NOT_INCLUDED ? CIRCLE_NOT_INCLUDED_CANCEL[g.gasPayment?.upgrade ? 'UPGRADE' : 'FEE']
           : g.code === 'FIRST_USE_NOT_INCLUDED' ? 'The network did not include {0}. Its payments can no longer run, but it could still cost its network fee until you cancel it with one transaction from your own wallet.'
           : 'You signed {0} as an operation FloFi did not relay. It stays valid until you cancel it with one transaction from your own wallet.', label)}</p>
         {/* ADR-0010 review UX8: Circle was chosen because this wallet's ETH could not pay the network fee, and the cancellation is an ordinary

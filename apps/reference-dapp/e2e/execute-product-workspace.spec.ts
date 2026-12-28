@@ -615,7 +615,7 @@ for (const width of [320, 375, 390, 430]) {
 }
 
 // BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001: with the shell's Canvas execution, Execute keeps the SAME Canvas during the run — the cards and their
-// links change color from the recorded state only, never move or resize — and the step timeline stays reachable under Execution details.
+// links change color from the recorded state only, never move or resize. BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P04): no technical disclosure follows it.
 test.describe('Live Canvas', () => {
   const cards = (page: Page) => page.locator('.simulate-flow-surface .composer-card');
   const states = (page: Page) => cards(page).evaluateAll(list => list.map(card => card.getAttribute('data-execution')));
@@ -629,8 +629,7 @@ test.describe('Live Canvas', () => {
     await page.evaluate(value => { document.documentElement.dataset.theme = value; window.flofiExecuteAcceptance.evidence('progress-0'); }, theme);
     const graph = page.getByRole('region', { name: 'Execution workflow graph', exact: true });
     await expect(graph).toBeVisible(); await expect(cards(page)).toHaveCount(3);
-    await expect(page.locator('.execution-timeline')).toBeHidden();
-    await expect(page.locator('.execution-details-disclosure')).not.toHaveAttribute('open', '');
+    await expect(page.locator('.execution-timeline, .execution-details-disclosure, .execute-product-workspace details')).toHaveCount(0);
     await expect.poll(() => states(page)).toEqual(['pending', 'waiting', 'waiting']);
     await expect(page.locator('.simulate-canvas')).toHaveAttribute('data-execution', 'live');
     expect(await frame()).toEqual(plan);
@@ -649,20 +648,17 @@ test.describe('Live Canvas', () => {
     await expect(page.locator('.react-flow__edge.canvas-execution-edge-done')).toHaveCount(2);
     const green = await cards(page).first().evaluate(card => getComputedStyle(card).borderTopColor);
     expect(green).not.toBe(await page.locator('.simulate-canvas').evaluate(frame => getComputedStyle(frame).borderTopColor));
-    // Execution UX regression fixes: a clean final result is read in the compact result of the status panel beside the Canvas; the long
-    // Execution details below it stay collapsed (no scrolling to understand the result). Every recorded transaction stays one click away.
-    const details = page.locator('.execution-details-disclosure');
-    await expect(details).not.toHaveAttribute('open', '');
-    await expect(page.locator('.execution-summary [data-execution-result="compact"]')).toBeVisible();
-    await details.locator('summary').click(); await expect(details).toHaveAttribute('open', '');
-    await expect(page.getByRole('region', { name: 'Execution details', exact: true })).toContainText('Supply');
+    // The final result is the compact one of the status panel beside the Canvas, with each step and its transaction; nothing technical follows it.
+    const outcome = page.locator('.execution-summary [data-execution-result="compact"]');
+    await expect(outcome).toBeVisible(); await expect(outcome).toContainText('Supply');
+    await expect(page.getByText('Execution details', { exact: true })).toHaveCount(0);
     expect((await page.evaluate(() => window.flofiExecuteAcceptance.counts())).executed).toBe(0);
   });
-  test('a failed step is red beside its completed dependency; nothing completed is reset; details open with the failure', async ({ page }) => {
+  test('a failed step is red beside its completed dependency; nothing completed is reset; the panel says which failed', async ({ page }) => {
     await page.evaluate(() => { window.flofiExecuteAcceptance.liveCanvas(true); window.flofiExecuteAcceptance.evidence('progress-failed'); });
     await expect.poll(() => states(page)).toEqual(['done', 'failed', 'waiting']);
     await expect(page.locator('.react-flow__edge.canvas-execution-edge-failed')).toHaveCount(1);
-    await expect(page.locator('.execution-details-disclosure')).toHaveAttribute('open', '');
+    await expect(page.locator('.execution-summary')).toContainText('Failed'); await expect(page.locator('.execution-details-disclosure')).toHaveCount(0);
     await expect(page.locator('.canvas-execution-badge[data-visual="failed"]')).toContainText('Failed');
     await page.screenshot({ path: '.tmp/live-canvas-failed.png' });
   });

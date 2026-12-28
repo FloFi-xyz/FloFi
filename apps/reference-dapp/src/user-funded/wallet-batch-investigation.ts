@@ -17,7 +17,7 @@ export type WalletBatchFinding = {
   readonly block?: string;
   readonly blockHash?: string;
   readonly candidate?: 'CONFIRMED_EXECUTION' | 'CONFIRMED_FAILURE';
-  /** The candidate FloFi found by itself, for the operator who asked. The audit keeps a fingerprint, never the hash. */ readonly transactionHash?: string;
+  /** The transaction FloFi found by itself (the candidate, or the account's own that made one of the batch's calls), for the operator who asked. The audit keeps a fingerprint, never the hash. */ readonly transactionHash?: string;
 };
 export type ReportedWalletStatus = { readonly batchId: string; readonly requestId?: string; readonly hash: string };
 export function validReportedBatchId(id: string): boolean {
@@ -105,7 +105,10 @@ export async function inspectWalletBatch(t: ChainTransport | null, input: {
       const seen = await observeBatchWindow({ ...t, rpc: bounded(t.rpc) }, p, { signal });
       if (seen.state === 'EXECUTED') return { ...receiptFinding(!seen.reverted, BigInt(seen.block), seen.blockHash), transactionHash: seen.transactionHash };
       if (seen.state === 'NOT_EXECUTED') return seen.elsewhere === null ? { outcome: 'PROVEN_NON_EXECUTION', code: 'WALLET_BATCH_WINDOW_PROVEN', block: seen.provenAtBlock, blockHash: seen.blockHash }
-        : { ...unresolved('WALLET_BATCH_EFFECT_OUTSIDE_REQUEST'), block: seen.provenAtBlock };
+        : { ...unresolved('WALLET_BATCH_EFFECT_OUTSIDE_REQUEST'), block: seen.provenAtBlock, transactionHash: seen.elsewhere };
+      // BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P01): why the window could not say is what the operator can act on. It was replaced by "the nonce advanced", which is
+      // true of every account that did anything since. An artifact this proof cannot read at all still falls to the account's own number below.
+      if (seen.reason.startsWith('BATCH_WINDOW_')) return unresolved(seen.reason);
     }
     const observe = async (rpc: ChainTransport['rpc']): Promise<WalletBatchFinding> => {
       readingTrace = false;

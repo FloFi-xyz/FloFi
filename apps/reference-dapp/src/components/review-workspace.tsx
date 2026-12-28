@@ -12,6 +12,7 @@ import { shellChainLabel } from '../domain/product-shell';
 import { walletEnvironmentLabel } from '../wallet/environment';
 import { realFundsTemplate } from '../domain/network-scope';
 import { NetworkBrandIcon, TokenBrandIcon } from './brand-icon';
+import { permissionText } from '../domain/token-amount-display';
 
 export type ReviewWorkspaceProps = {
   workflowName: string; workflow: Workflow; context: ReviewContext; source: SimulationSource;
@@ -29,16 +30,16 @@ export function ReviewTechnicalDetails({ authorization }: { authorization: Revie
 }
 /** Allowance amounts and spenders stay visible at the shared authorization point on every presentation. */
 export function ReviewTokenPermissions({ review }: { review: ReturnType<typeof projectReview> }) {
-  const { t } = useLocale();
+  const { t, language } = useLocale();
   if (!review.approvals.length) return null;
   return <section className="signing-permissions" aria-label={t('Token approvals')}><h2>{t('Token approvals')}</h2>
-    {review.approvals.map((approval, index) => <div key={index}><p>{t(approval.symbol)} · {t(approval.value)} · {t(approval.network)}</p><p>{t('Spender')}: {approval.address}</p>
+    {review.approvals.map((approval, index) => <div key={index}><p>{t(approval.symbol)} · {permissionText(approval.value, language, t)} · {t(approval.network)}</p><p>{t('Spender')}: {approval.address}</p>
       {approval.unlimited && <p>{t('This allowance has no spending cap. It remains available to the spender until changed or revoked.')}</p>}</div>)}
   </section>;
 }
 /** Normal product audit details: the same validated Review projection, without raw artifacts or another action workspace. */
 export function ReviewAuthorizationDetails(props: ReviewWorkspaceProps) {
-  const { t } = useLocale();
+  const { t, language } = useLocale();
   const review = projectReview(props.workflow, props.context, props.source, props.authorization, props.wallet, Date.now(), props.invalidWorkflow);
   return <><ReviewTokenPermissions review={review}/><details id="simulation-review" className="review-authorization-details" aria-label={t('Review & Authorization')}>
     <summary>{t('Review & Authorization')}</summary>
@@ -50,7 +51,7 @@ export function ReviewAuthorizationDetails(props: ReviewWorkspaceProps) {
       {review.expiresAt !== null && <div><dt>{t('Valid until')}</dt><dd><time dateTime={new Date(review.expiresAt).toISOString()}>{new Date(review.expiresAt).toLocaleString()}</time></dd></div>}
     </dl>
     {review.permissions.length > 0 && <div aria-label={t('Permissions')}><strong>{t('Permissions')}</strong><ul>{review.permissions.map(p => <li key={p}>{t(p)}</li>)}</ul></div>}
-    {review.approvals.map((approval, i) => <p key={i}>{t(approval.symbol)} · {t(approval.value)} · {t('Spender')}: {approval.address}
+    {review.approvals.map((approval, i) => <p key={i}>{t(approval.symbol)} · {permissionText(approval.value, language, t)} · {t('Spender')}: {approval.address}
       {approval.unlimited && <> · {t('This allowance has no spending cap. It remains available to the spender until changed or revoked.')}</>}</p>)}
     <p>{t('Changing the workflow, wallet, network or authorization limits requires a fresh Review. An expired simulation must be run again.')}</p>
     <p>{t('Confirms this Review. No transaction is submitted. Required wallet confirmations remain separate.')}</p>
@@ -63,7 +64,7 @@ function ReviewTokenAmount({ value }: { value: string }) {
   return <span className="simulation-token-amount">{symbol && <TokenBrandIcon symbol={symbol}/>}<span>{tr(value)}</span></span>;
 }
 export function ReviewWorkspace(props: ReviewWorkspaceProps) {
-  const { t: tr } = useLocale();
+  const { t: tr, language } = useLocale();
   const { workflowName, workflow, context, source, authorization, wallet, invalidWorkflow = false, backToBuild, simulateAgain } = props;
   const [clock, setClock] = useState(() => Date.now());
   const review = projectReview(workflow, context, source, authorization, wallet, Math.max(clock, Date.now()), invalidWorkflow);
@@ -89,7 +90,7 @@ export function ReviewWorkspace(props: ReviewWorkspaceProps) {
         </section>}
         {review.permissions.length > 0 && <section className="review-section" aria-label={tr("Permissions")}><h2>{tr("Permissions")}</h2><ul className="review-permissions">{review.permissions.map(permission => <li key={permission}><span aria-hidden="true">✓</span>{tr(permission)}</li>)}</ul></section>}
         {review.approvals.length > 0 && <section className="review-section" aria-label={tr("Token approvals")}><h2>{tr("Token approvals")}</h2><div className="review-approvals">{review.approvals.map((approval, index) => <article key={index}>
-          <h3><TokenBrandIcon symbol={approval.symbol}/>{tr(approval.symbol)}</h3><p className={approval.unlimited ? 'review-unlimited' : 'review-approval-amount'}>{tr(approval.value)}</p>
+          <h3><TokenBrandIcon symbol={approval.symbol}/>{tr(approval.symbol)}</h3><p className={approval.unlimited ? 'review-unlimited' : 'review-approval-amount'}>{permissionText(approval.value, language, tr)}</p>
           <dl className="simulation-summary-values"><div><dt>{tr("Spender")}</dt><dd title={approval.address}>{tr(approval.spender)}</dd></div><div><dt>{tr("Network")}</dt><dd>{tr(approval.network)}</dd></div></dl>
           {approval.unlimited && <p className="review-caption simulation-warning-attention"><span className="simulation-warning-label">{tr("Attention")}</span>{tr("This allowance has no spending cap. It remains available to the spender until changed or revoked.")}</p>}
         </article>)}</div><p className="review-caption">{tr("A token allowance can remain after a later action fails. Changing this Review does not revoke an on-chain allowance.")}</p></section>}

@@ -115,9 +115,10 @@ test('production regression: same MetaMask/account/Base Sepolia → approval CON
   expect(await owner.sends()).toBe(0);
   // Wallet extension sync during interaction, followed by owner confirmation of approval.
   await synchronizeWallet(page); await owner.confirm();
-  await expect(page.locator('.execution-timeline')).toContainText('Confirmed');
+  // BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P04): the card beside the Canvas states the run; no technical disclosure repeats it.
+  await expect(page.locator('.execution-details-disclosure')).toHaveCount(0);
+  await expect.poll(() => durable(id!), { timeout: 30_000 }).toMatchObject({ runs: [{ status: 'CONFIRMED', has_evidence: false }], attempts: [{ step: 'APPROVAL', state: 'CONFIRMED', reconciled: true }], evidence: [] });
   expect(await owner.sends()).toBe(1);
-  expect(await durable(id!)).toMatchObject({ runs: [{ status: 'CONFIRMED', has_evidence: false }], attempts: [{ step: 'APPROVAL', state: 'CONFIRMED', reconciled: true }], evidence: [] });
   await synchronizeWallet(page);
   await expect(summary(page)).not.toContainText(falseWalletChange);
   const next = page.locator('.canvas-primary-action').getByRole('button', { name: 'Continue to swap', exact: true });
@@ -136,7 +137,6 @@ test('production regression: same MetaMask/account/Base Sepolia → approval CON
   expect(await owner.sends()).toBe(1);
   await synchronizeWallet(page); await owner.confirm();
   await expect(summary(page)).toContainText('Execution completed');
-  await expect(page.locator('.execution-timeline')).toContainText('Reconciled');
   await expect(summary(page)).toContainText('1 of 1');
   expect(await owner.sends()).toBe(2);
   expect(await durable(id!)).toEqual({ runs: [{ status: 'RECONCILED', has_evidence: true }], attempts: [
@@ -145,15 +145,13 @@ test('production regression: same MetaMask/account/Base Sepolia → approval CON
   expect((await walletRequests(page)).filter(method => method === 'eth_sendTransaction')).toHaveLength(2);
   // BUILD0-UX-001: no technical disclosure on Execute: the timeline keeps both transactions (copy and explorer), the Dashboard keeps the record.
   await expect(page.getByText('View technical details', { exact: true })).toHaveCount(0);
-  // Execution UX regression fixes (PR #254): a clean result is read in the compact result beside the Canvas; the Execution details below it are
-  // collapsed (where the Canvas shows the run) and both transactions are still there, one click away.
-  const details = page.locator('.execution-details-disclosure');
-  if (await details.count()) { await expect(details).not.toHaveAttribute('open', ''); await details.locator('summary').click(); await expect(details).toHaveAttribute('open', ''); }
-  await expect(page.locator('.execution-plan').getByRole('button', { name: /Copy.*transaction/ })).toHaveCount(2);
+  // A clean result is read in the compact result beside the Canvas, with both transactions one press from their explorer.
+  await expect(summary(page).getByRole('link', { name: /View token approval/ })).toHaveCount(1);
+  await expect(summary(page).getByRole('link', { name: /View transaction/ })).toHaveCount(1);
   await expect(summary(page).getByRole('button', { name: 'View in Dashboard', exact: true })).toBeVisible();
   await reloadBuilder(page); await stage(page, 'Execute');
   await expect(summary(page)).toContainText('Execution completed');
-  await expect(page.locator('.execution-evidence-restored')).toHaveText('This step’s saved result was restored.');
+  await expect(page.getByRole('main', { name: 'Execution workspace', exact: true })).toContainText('No new request has been sent');
   expect(await pointer(page)).toBe(id); expect(await owner.sends()).toBe(2); expect(owner.requested()).toBe(2);
   // P0 hotfix (execution continuity, production 2026-11-12: "at the end the Editor showed an empty workflow"): a new visit (this tab's session
   // gone) keeps the Editor's Canvas this browser remembered — never an empty Editor after a run — and, the Canvas being exactly that run's

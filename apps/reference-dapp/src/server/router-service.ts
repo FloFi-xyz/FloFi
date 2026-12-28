@@ -13,6 +13,7 @@
  * validated when the log is extended, and terminal phases never change.
  */
 import { observeEvmAllowance, retainAllowanceObservation } from './allowance-observation.ts';
+import { ahead } from './read-ahead.ts';
 import type { AllowanceObservation, FinancialObservation } from '../domain/financial-observation';
 import { discoverEvmNonce, legacyUnprovenApproval, sameEvmIntent } from './evm-submission-discovery.ts';
 import { createHash, randomBytes } from 'node:crypto';
@@ -266,6 +267,7 @@ export function createRouterService(input: { readonly storage: ExecutionStorage;
     await log.extend(name, new TextEncoder().encode(utf8(prior) + JSON.stringify(record) + '\n'), bytes => validateRouterLog(bytes, profile));
     return record;
   }
+  type Save = typeof save;
   const locked = <T,>(id: string, action: () => Promise<T>): Promise<T> => leases.hold(runName(id).slice(0, -6), action);
   const replaceAttempt = (record: RouterRecord, attempt: RouterAttempt): RouterRecord => ({ ...record, attempts: record.attempts.map(a => a.attemptId === attempt.attemptId ? attempt : a) });
   const active = (record: RouterRecord) => record.attempts.find(a => (ACTIVE.includes(a.state) || legacyUnprovenApproval(a))) ?? null;
@@ -277,8 +279,9 @@ export function createRouterService(input: { readonly storage: ExecutionStorage;
 
   // --- chain reads ------------------------------------------------------------------------------------------------
   async function head(r: Rpc, chainId: number, code: string): Promise<Block> {
-    if (quantity(await r('eth_chainId', [])) !== BigInt(chainId)) fail(code);
-    const block = await r('eth_getBlockByNumber', ['latest', false]);
+    const latest = ahead(r('eth_getBlockByNumber', ['latest', false]));
+    if (quantity(await ahead(r('eth_chainId', []))) !== BigInt(chainId)) fail(code);
+    const block = await latest;
     if (!isObject(block)) fail('ROUTER_RPC_INVALID');
     const number = Number(quantity(block.number)), hash = hex(block.hash), timestamp = Number(quantity(block.timestamp));
     if (!Number.isSafeInteger(number) || !HASH.test(hash)) fail('ROUTER_RPC_INVALID');
@@ -298,35 +301,45 @@ export function createRouterService(input: { readonly storage: ExecutionStorage;
     const block = await head(rpc, SRC.chainId, 'ROUTER_WRONG_SOURCE_CHAIN'), at = tag(block.number);
     const age = now().getTime() - block.timestamp * 1000;
     if (age > 120_000 || age < -30_000) fail('ROUTER_STALE_SOURCE_HEAD');
-    const codeSha256: Record<string, string> = { baseSpokePool: await codeHash(rpc, SRC.spokePool, at), baseLifiDiamond: await codeHash(rpc, SRC.lifiDiamond, at),
-      baseLifiFeeForwarder: await codeHash(rpc, SRC.lifiFeeForwarder, at), baseUsdc: await codeHash(rpc, SRC.token, at) };
-    for (const key of Object.keys(codeSha256)) if (codeSha256[key] !== pins[key as keyof RouterCodePins]) fail('ROUTER_UNEXPECTED_CONTRACT');
-    const implementations = { baseSpokePool: await implementation(rpc, SRC.spokePool, at) };
-    if (wordAt(await call(rpc, SRC.spokePool, SEL.chainId, at), 0) !== BigInt(SRC.chainId)) fail('ROUTER_DEPLOYMENT_MISMATCH');
-    if (wordAt(await call(rpc, SRC.spokePool, SEL.pausedDeposits, at), 0) !== 0n) fail('ROUTER_DEPOSITS_PAUSED');
-    if (wordAt(await call(rpc, SRC.token, SEL.decimals, at), 0) !== BigInt(SRC.decimals)) fail('ROUTER_TOKEN_MISMATCH');
-    const depositQuoteTimeBuffer = Number(wordAt(await call(rpc, SRC.spokePool, SEL.depositQuoteTimeBuffer, at), 0));
-    const fillDeadlineBuffer = Number(wordAt(await call(rpc, SRC.spokePool, SEL.fillDeadlineBuffer, at), 0));
-    if (!Number.isSafeInteger(depositQuoteTimeBuffer) || depositQuoteTimeBuffer < 600 || !Number.isSafeInteger(fillDeadlineBuffer) || fillDeadlineBuffer < 600)
-      fail('ROUTER_DEPLOYMENT_MISMATCH');
-    const [usdc, allowance, native, nonce, pendingNonce] = await Promise.all([
+    // BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P02): every read of the pinned block leaves at once; each is checked in its own turn below, as before.
+    const codes = { baseSpokePool: ahead(codeHash(rpc, SRC.spokePool, at)), baseLifiDiamond: ahead(codeHash(rpc, SRC.lifiDiamond, at)),
+      baseLifiFeeForwarder: ahead(codeHash(rpc, SRC.lifiFeeForwarder, at)), baseUsdc: ahead(codeHash(rpc, SRC.token, at)) };
+    const proxy = ahead(implementation(rpc, SRC.spokePool, at)), poolChain = ahead(call(rpc, SRC.spokePool, SEL.chainId, at)), paused = ahead(call(rpc, SRC.spokePool, SEL.pausedDeposits, at));
+    const decimals = ahead(call(rpc, SRC.token, SEL.decimals, at)), quoteBuffer = ahead(call(rpc, SRC.spokePool, SEL.depositQuoteTimeBuffer, at)), fillBuffer = ahead(call(rpc, SRC.spokePool, SEL.fillDeadlineBuffer, at));
+    const funds = ahead(Promise.all([
       call(rpc, SRC.token, SEL.balanceOf + addrWord(owner), at).then(d => wordAt(d, 0)),
       spender ? call(rpc, SRC.token, SEL.allowance + addrWord(owner) + addrWord(spender), at).then(d => wordAt(d, 0)) : Promise.resolve(0n),
       rpc('eth_getBalance', [owner, at]).then(quantity), rpc('eth_getTransactionCount', [owner, at]).then(quantity),
-      rpc('eth_getTransactionCount', [owner, 'pending']).then(quantity)]);
+      rpc('eth_getTransactionCount', [owner, 'pending']).then(quantity)]));
+    const codeSha256: Record<string, string> = { baseSpokePool: await codes.baseSpokePool, baseLifiDiamond: await codes.baseLifiDiamond,
+      baseLifiFeeForwarder: await codes.baseLifiFeeForwarder, baseUsdc: await codes.baseUsdc };
+    for (const key of Object.keys(codeSha256)) if (codeSha256[key] !== pins[key as keyof RouterCodePins]) fail('ROUTER_UNEXPECTED_CONTRACT');
+    const implementations = { baseSpokePool: await proxy };
+    if (wordAt(await poolChain, 0) !== BigInt(SRC.chainId)) fail('ROUTER_DEPLOYMENT_MISMATCH');
+    if (wordAt(await paused, 0) !== 0n) fail('ROUTER_DEPOSITS_PAUSED');
+    if (wordAt(await decimals, 0) !== BigInt(SRC.decimals)) fail('ROUTER_TOKEN_MISMATCH');
+    const depositQuoteTimeBuffer = Number(wordAt(await quoteBuffer, 0));
+    const fillDeadlineBuffer = Number(wordAt(await fillBuffer, 0));
+    if (!Number.isSafeInteger(depositQuoteTimeBuffer) || depositQuoteTimeBuffer < 600 || !Number.isSafeInteger(fillDeadlineBuffer) || fillDeadlineBuffer < 600)
+      fail('ROUTER_DEPLOYMENT_MISMATCH');
+    const [usdc, allowance, native, nonce, pendingNonce] = await funds;
+    // Read after every answer above: the block they were pinned to is still the chain's.
     const again = await rpc('eth_getBlockByNumber', [at, false]);
     if (!isObject(again) || hex(again.hash) !== block.hash) fail('ROUTER_SOURCE_REORG');
     return { block, codeSha256, implementations, usdc, native, allowance, nonce, pendingNonce, depositQuoteTimeBuffer, fillDeadlineBuffer };
   }
   async function readDestination(recipient: string): Promise<DestinationState> {
     const block = await head(drpc, DST.chainId, 'ROUTER_WRONG_DESTINATION_CHAIN'), at = tag(block.number);
-    const codeSha256: Record<string, string> = { arbitrumSpokePool: await codeHash(drpc, DST.spokePool, at), arbitrumUsdc: await codeHash(drpc, DST.token, at) };
+    const codes = { pool: ahead(codeHash(drpc, DST.spokePool, at)), token: ahead(codeHash(drpc, DST.token, at)) };
+    const poolChain = ahead(call(drpc, DST.spokePool, SEL.chainId, at)), paused = ahead(call(drpc, DST.spokePool, SEL.pausedFills, at));
+    const balance = ahead(call(drpc, DST.token, SEL.balanceOf + addrWord(recipient), at)), code = ahead(drpc('eth_getCode', [recipient, at])), proxy = ahead(implementation(drpc, DST.spokePool, at));
+    const codeSha256: Record<string, string> = { arbitrumSpokePool: await codes.pool, arbitrumUsdc: await codes.token };
     for (const key of Object.keys(codeSha256)) if (codeSha256[key] !== pins[key as keyof RouterCodePins]) fail('ROUTER_UNEXPECTED_CONTRACT');
-    if (wordAt(await call(drpc, DST.spokePool, SEL.chainId, at), 0) !== BigInt(DST.chainId)) fail('ROUTER_DEPLOYMENT_MISMATCH');
-    if (wordAt(await call(drpc, DST.spokePool, SEL.pausedFills, at), 0) !== 0n) fail('ROUTER_FILLS_PAUSED');
-    const recipientUsdc = wordAt(await call(drpc, DST.token, SEL.balanceOf + addrWord(recipient), at), 0);
-    const recipientCode = hex(await drpc('eth_getCode', [recipient, at]));
-    return { block, codeSha256, implementations: { arbitrumSpokePool: await implementation(drpc, DST.spokePool, at) }, recipientUsdc, recipientHasCode: recipientCode.length > 2 };
+    if (wordAt(await poolChain, 0) !== BigInt(DST.chainId)) fail('ROUTER_DEPLOYMENT_MISMATCH');
+    if (wordAt(await paused, 0) !== 0n) fail('ROUTER_FILLS_PAUSED');
+    const recipientUsdc = wordAt(await balance, 0);
+    const recipientCode = hex(await code);
+    return { block, codeSha256, implementations: { arbitrumSpokePool: await proxy }, recipientUsdc, recipientHasCode: recipientCode.length > 2 };
   }
   /** Real public-network simulation of the exact call sequence, from the owner, at the observed block. */
   async function simulate(owner: string, calls: readonly { purpose: RouterCall['purpose']; to: string; data: string }[], at: number): Promise<Simulated[]> {
@@ -364,16 +377,20 @@ export function createRouterService(input: { readonly storage: ExecutionStorage;
     const priority = quantity(await rpc('eth_maxPriorityFeePerGas', []));
     return { priority, maximum: baseFee * 2n + priority };
   }
-  async function assertRequestFees(review: RouterReview, tx: RouterTx, at: string, invalid: (code: string) => Promise<never>): Promise<void> {
-    if (quantity(await rpc('eth_chainId', [])) !== BigInt(SRC.chainId)) fail('ROUTER_WRONG_SOURCE_CHAIN');
-    const block = await rpc('eth_getBlockByNumber', [at, false]);
+  /** What the network fee check of one wallet request reads, asked at once (`ahead`: each failure is thrown where `assertRequestFees` reaches it). */
+  const requestFeeReads = (tx: RouterTx, at: string) => ({ chain: ahead(rpc('eth_chainId', [])), block: ahead(rpc('eth_getBlockByNumber', [at, false])),
+    gasPrice: nitroSource ? ahead(rpc('eth_gasPrice', [])) : null, estimate: ahead(rpc('eth_estimateGas', [{ from: tx.from, to: tx.to, value: tx.value, data: tx.data }, at])),
+    l1: ahead(l1FeeUpperBound((tx.data.length - 2) / 2, at)), balance: ahead(rpc('eth_getBalance', [tx.from, at])) });
+  async function assertRequestFees(review: RouterReview, tx: RouterTx, reads: ReturnType<typeof requestFeeReads>, invalid: (code: string) => Promise<never>): Promise<void> {
+    if (quantity(await reads.chain) !== BigInt(SRC.chainId)) fail('ROUTER_WRONG_SOURCE_CHAIN');
+    const block = await reads.block;
     if (!isObject(block)) fail('ROUTER_RPC_INVALID');
-    const price = nitroSource ? quantity(await rpc('eth_gasPrice', [])) : quantity(block.baseFeePerGas) + BigInt(tx.maxPriorityFeePerGas);
+    const price = reads.gasPrice ? quantity(await reads.gasPrice) : quantity(block.baseFeePerGas) + BigInt(tx.maxPriorityFeePerGas);
     if (price <= 0n || price > BigInt(tx.maxFeePerGas) || BigInt(tx.maxFeePerGas) > BigInt(review.fees.maxFeePerGas))
       return invalid('ROUTER_FEES_CHANGED_REVIEW_REQUIRED');
-    const estimate = quantity(await rpc('eth_estimateGas', [{ from: tx.from, to: tx.to, value: tx.value, data: tx.data }, at]));
+    const estimate = quantity(await reads.estimate);
     if (estimate <= 0n || estimate > BigInt(tx.gas)) return invalid('ROUTER_GAS_CHANGED_REVIEW_REQUIRED');
-    const l1 = await l1FeeUpperBound((tx.data.length - 2) / 2, at);
+    const l1 = await reads.l1;
     const reviewedCall = review.calls.find(c => c.to === tx.to && c.data === tx.data);
     const l1Bound = reviewedCall?.l1FeeUpperBoundWei === undefined ? review.fees.l1FeeUpperBoundWei : reviewedCall.l1FeeUpperBoundWei;
     // BUILD-FLOFI-MAINNET-EXEC-002: the owner authorized this call's network fee as one maximum (gas × max fee + reviewed L1 bound). The request
@@ -381,7 +398,7 @@ export function createRouterService(input: { readonly storage: ExecutionStorage;
     if (!reviewedCall || l1 === null || l1Bound === null ||
         !networkFeeWithinAuthorization({ gasLimit: BigInt(tx.gas), maxFeePerGas: BigInt(tx.maxFeePerGas), l1FeeBound: BigInt(l1Bound) }, { gasPrice: price, l1Fee: l1 }))
       return invalid('ROUTER_L1_FEES_CHANGED_REVIEW_REQUIRED');
-    const balance = quantity(await rpc('eth_getBalance', [tx.from, at]));
+    const balance = quantity(await reads.balance);
     if (balance < BigInt(tx.gas) * BigInt(tx.maxFeePerGas) + l1) fail('ROUTER_INSUFFICIENT_GAS_ETH');
   }
   function intentOf(workflow: SemanticWorkflow) {
@@ -458,14 +475,16 @@ export function createRouterService(input: { readonly storage: ExecutionStorage;
     const approvals = [{ token: route.approval.token, spender: route.approval.spender, amount: route.approval.amount, currentAllowance: source.allowance.toString(),
       required: source.allowance < BigInt(route.approval.amount) }];
     const plan = acrossCallPlan(route, approvals[0]!.required);
+    // The fee reads need nothing from the simulation: they leave with it.
+    const price = ahead(feePrice(source.block.baseFee)), l1Bounds = plan.map(c => ahead(l1FeeUpperBound((c.data.length - 2) / 2, at)));
     const simulated = await simulate(owner, plan, source.block.number);
     const { deposit, ownerDebit } = depositMatches(route, simulated.at(-1)!.logs, owner);
-    const { priority, maximum: maxFeePerGas } = await feePrice(source.block.baseFee);
+    const { priority, maximum: maxFeePerGas } = await price;
     const calls: RouterCall[] = await Promise.all(plan.map(async (c, i) => {
       const gas = simulated[i]!.gasUsed;
       const gasLimit = nitroSource ? nitroGasLimit(gas + await postingGas(owner, c, at)) : gas * 13n / 10n + 25_000n;
       // BUILD-FLOFI-MAINNET-EXEC-002: the reviewed L1 bound carries the same 2× headroom as the execution part's max fee per gas.
-      const l1 = await l1FeeUpperBound((c.data.length - 2) / 2, at);
+      const l1 = await l1Bounds[i]!;
       return { ...c, gasUsed: gas.toString(), gasLimit: gasLimit.toString(), l1FeeUpperBoundWei: l1 === null ? null : l1FeeReviewBound(l1).toString() };
     }));
     const gasLimitTotal = calls.reduce((sum, c) => sum + BigInt(c.gasLimit), 0n), execution = gasLimitTotal * maxFeePerGas;
@@ -590,7 +609,7 @@ export function createRouterService(input: { readonly storage: ExecutionStorage;
     typeof tx.input === 'string' && tx.input.toLowerCase() === attempt.tx.data && quantity(tx.value) === 0n && quantity(tx.chainId) === BigInt(SRC.chainId);
   const transition = (record: RouterRecord, phase: RouterPhase): RouterRecord => { assertRouterTransition(record.phase, phase); return { ...record, phase }; };
 
-  async function settleSource(record: RouterRecord, attempt: RouterAttempt, hash: string, raw: Record<string, unknown>): Promise<RouterRecord> {
+  async function settleSource(record: RouterRecord, attempt: RouterAttempt, hash: string, raw: Record<string, unknown>, save: Save): Promise<RouterRecord> {
     const tx = await rpc('eth_getTransactionByHash', [hash]);
     let verified: Awaited<ReturnType<typeof verifyOwnerSubmission>>;
     try { verified = await verifyOwnerSubmission(rpc, { txHash: hash, account: record.owner, target: attempt.tx.to, data: attempt.tx.data, preBlock: attempt.preparedAtBlock },
@@ -656,7 +675,7 @@ export function createRouterService(input: { readonly storage: ExecutionStorage;
         { ...attempt, state: 'RECONCILIATION_REQUIRED', receipt, note: code }));
     }
   }
-  async function observeAttempt(recordInput: RouterRecord, attemptInput: RouterAttempt): Promise<RouterRecord> {
+  async function observeAttempt(recordInput: RouterRecord, attemptInput: RouterAttempt, save: Save): Promise<RouterRecord> {
     let record = recordInput, attempt = attemptInput;
     let depositScanComplete = true;
     if (attempt.state === 'PREPARED') {
@@ -692,7 +711,7 @@ export function createRouterService(input: { readonly storage: ExecutionStorage;
           replacementHash: attempt.transactionHash !== null && attempt.transactionHash !== logged ? logged : attempt.replacementHash };
         const saved = await save(replaceAttempt({ ...record, error: null }, current)), receipt = await rpc('eth_getTransactionReceipt', [logged]);
         if (!isObject(receipt)) return save({ ...saved, error: 'ROUTER_TRANSACTION_PENDING' });
-        return settleSource(saved, current, logged, receipt);
+        return settleSource(saved, current, logged, receipt, save);
       }
     }
     if (raw === null) {
@@ -727,10 +746,10 @@ export function createRouterService(input: { readonly storage: ExecutionStorage;
       raw = await rpc('eth_getTransactionReceipt', [hash]);
       if (raw === null) return save({ ...saved, error: 'ROUTER_TRANSACTION_PENDING' });
       if (!isObject(raw)) fail('ROUTER_RECEIPT_INVALID');
-      return settleSource(saved, current, hash, raw);
+      return settleSource(saved, current, hash, raw, save);
     }
     if (!isObject(raw)) fail('ROUTER_RECEIPT_INVALID');
-    return settleSource(record, attempt, hash!, raw);
+    return settleSource(record, attempt, hash!, raw, save);
   }
 
   // --- settlement observation ----------------------------------------------------------------------------------------
@@ -774,9 +793,11 @@ export function createRouterService(input: { readonly storage: ExecutionStorage;
     }
     return null;
   }
-  async function observeSettlement(record0: RouterRecord): Promise<RouterRecord> {
+  async function observeSettlement(record0: RouterRecord, save: Save): Promise<RouterRecord> {
     let record = record0;
     const route = record.review.route;
+    // A delivery already found waits for its own network's finality only: that read leaves beside the source's.
+    const destinationFinal = record.destination && !record.destination.safe ? ahead(safeHead(drpc)) : null;
     // 1. Source finality (`safe` head) and canonical hash at that height.
     if (!record.source!.safe) {
       const safe = await safeHead(rpc);
@@ -851,7 +872,7 @@ export function createRouterService(input: { readonly storage: ExecutionStorage;
     }
     // 4. Destination finality, then success.
     if (record.destination && !record.destination.safe) {
-      const safe = await safeHead(drpc);
+      const safe = await (destinationFinal ?? safeHead(drpc));
       if (record.destination.blockNumber <= safe) {
         const block = await drpc('eth_getBlockByNumber', [tag(record.destination.blockNumber), false]);
         if (!isObject(block)) fail('PUBLIC_RPC_HISTORY_UNAVAILABLE');
@@ -958,15 +979,19 @@ export function createRouterService(input: { readonly storage: ExecutionStorage;
       const invalidate = async (code: string, changes: readonly RouteChange[] = []): Promise<never> => { await save(deauthorized(record, code, changes, true)); return fail(code); };
       if (now().getTime() >= Date.parse(review.expiresAt)) return invalidate('ROUTER_REVIEW_EXPIRED');
       if (record.attempts.some(a => a.step === 'DEPOSIT' && !['CANCELLED', 'NOT_FOUND'].includes(a.state))) fail('ROUTER_DEPOSIT_MAY_EXIST_OBSERVE');
+      // BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P02): both chains and the provider are asked at once, each answer judged in the order below. The quote is asked with the
+      // reviewed quote-time buffer; a buffer that changed on chain refuses this request before the quote is looked at.
+      const destinationRead = ahead(readDestination(review.recipient));
+      const quoteRead = ahead((async () => providers[route.routingProvider].quote(routeRequest(owner, review.recipient, route.inputAmount, route.slippageBps, review.observation.source.depositQuoteTimeBuffer)))());
       const state = await readSource(owner, route.approval.spender);
-      const dest = await readDestination(review.recipient);
+      const dest = await destinationRead;
       if (canonical(state.codeSha256) !== canonical(review.observation.source.codeSha256) || canonical(state.implementations) !== canonical(review.observation.source.implementations) ||
           canonical(dest.codeSha256) !== canonical(review.observation.destination.codeSha256) ||
           canonical(dest.implementations) !== canonical(review.observation.destination.implementations) ||
           state.depositQuoteTimeBuffer !== review.observation.source.depositQuoteTimeBuffer) return invalidate('ROUTER_STATE_CHANGED_REVIEW_REQUIRED');
       // Route revalidation with the same provider: any material change is ROUTE_CHANGED, never a substitution.
       let fresh: CanonicalRoute;
-      try { fresh = await providers[route.routingProvider].quote(routeRequest(owner, review.recipient, route.inputAmount, route.slippageBps, state.depositQuoteTimeBuffer)); }
+      try { fresh = await quoteRead; }
       catch (cause) {
         const code = cause instanceof Error ? cause.message : '';
         if (AVAILABILITY.test(code) || !/^[A-Z][A-Z0-9_]{2,80}$/.test(code)) fail('ROUTER_ROUTE_REVALIDATION_UNAVAILABLE');
@@ -982,7 +1007,11 @@ export function createRouterService(input: { readonly storage: ExecutionStorage;
       const purpose = step === 'APPROVAL' ? 'APPROVAL' : 'BRIDGE_DEPOSIT';
       const index = review.calls.findIndex(c => c.purpose === purpose);
       if (index < 0) return invalidate('ROUTER_STATE_CHANGED_REVIEW_REQUIRED');
-      const remaining = review.calls.slice(index);
+      const remaining = review.calls.slice(index), reviewed = review.calls[index]!;
+      const priority = BigInt(review.fees.maxPriorityFeePerGas), maxFeePerGas = BigInt(review.fees.maxFeePerGas);
+      const tx: RouterTx = { nonce: tag(state.pendingNonce), chainId: SRC.chainHex, from: owner, to: reviewed.to, data: reviewed.data, value: '0x0', gas: tag(BigInt(reviewed.gasLimit)),
+        maxFeePerGas: tag(maxFeePerGas), maxPriorityFeePerGas: tag(priority) };
+      const feeReads = requestFeeReads(tx, tag(state.block.number));
       let simulated: Simulated[];
       try { simulated = await simulate(owner, remaining, state.block.number); }
       catch (cause) { if (cause instanceof Error && /^ROUTER_SIMULATION_(APPROVAL|DEPOSIT)_REVERTED$/.test(cause.message)) return invalidate('ROUTER_STATE_CHANGED_REVIEW_REQUIRED'); throw cause; }
@@ -991,14 +1020,10 @@ export function createRouterService(input: { readonly storage: ExecutionStorage;
       // HOTFIX-WORKFLOW-CONCURRENCY-001: the owner's pending transactions never block; this attempt takes the nonce the wallet assigns next.
       if (state.pendingNonce < state.nonce) fail('ROUTER_RPC_INVALID');
       if (step === 'DEPOSIT' && state.block.timestamp + 120 > review.deadlines.depositMustLandBy - profile.depositSafetyMarginSeconds) return invalidate('ROUTER_REVIEW_EXPIRED');
-      const reviewed = review.calls[index]!;
-      const priority = BigInt(review.fees.maxPriorityFeePerGas), maxFeePerGas = BigInt(review.fees.maxFeePerGas);
       if (simulated.some((c, i) => c.gasUsed > BigInt(remaining[i]!.gasLimit))) return invalidate('ROUTER_GAS_CHANGED_REVIEW_REQUIRED');
       if (state.native < BigInt(reviewed.gasLimit) * maxFeePerGas) fail('ROUTER_INSUFFICIENT_GAS_ETH');
       const attemptId = `${id}.${step.toLowerCase()}.${record.attempts.length + 1}`;
-      const tx: RouterTx = { nonce: tag(state.pendingNonce), chainId: SRC.chainHex, from: owner, to: reviewed.to, data: reviewed.data, value: '0x0', gas: tag(BigInt(reviewed.gasLimit)),
-        maxFeePerGas: tag(maxFeePerGas), maxPriorityFeePerGas: tag(priority) };
-      await assertRequestFees(review, tx, tag(state.block.number), invalidate);
+      await assertRequestFees(review, tx, feeReads, invalidate);
       const attempt: RouterAttempt = { attemptId, step, state: 'PREPARED', reviewCommitment: review.commitment, nonce: state.pendingNonce.toString(), preparedAtBlock: state.block.number,
         createdAt: now().toISOString(), tx, transactionHash: null, replacementHash: null, receipt: null, reconciled: false,
         note: revalidation.outcome === 'MARKET_DRIFT_TOLERATED' ? `ROUTER_PROVIDER_FEE_DRIFT_TOLERATED:${drift.feeIncrease}:${drift.minimumDecrease}:${drift.tolerance}` : null };
@@ -1015,11 +1040,12 @@ export function createRouterService(input: { readonly storage: ExecutionStorage;
         await save(replaceAttempt(deauthorized(record, 'ROUTER_REVIEW_EXPIRED', [], true), { ...attempt!, state: 'CANCELLED', note: 'ROUTER_REVIEW_EXPIRED' }));
         fail('ROUTER_REVIEW_EXPIRED');
       }
+      const feeReads = requestFeeReads(attempt.tx, 'latest');
       const [latest, pending] = await Promise.all([rpc('eth_getTransactionCount', [record.owner, 'latest']).then(quantity),
         rpc('eth_getTransactionCount', [record.owner, 'pending']).then(quantity)]);
       // The reserved nonce must still be the one the wallet assigns next (the owner's other pending transactions come before it).
       if (pending !== BigInt(attempt.nonce) || latest > pending) fail('ROUTER_NONCE_CHANGED');
-      await assertRequestFees(record.review, attempt.tx, 'latest', async code => {
+      await assertRequestFees(record.review, attempt.tx, feeReads, async code => {
         await save(replaceAttempt(deauthorized(record, code, [], true), { ...attempt, state: 'CANCELLED', note: code }));
         return fail(code);
       });
@@ -1071,8 +1097,19 @@ export function createRouterService(input: { readonly storage: ExecutionStorage;
     /** Read-only observation and reconciliation (API and worker). There is no send path here. */
     async observe(id: string): Promise<RouterRecord> { return locked(id, async () => {
       let record = await load(id);
+      const allowance = ahead(observeEvmAllowance(rpc, { chain: SRC.chain, owner: record.owner, token: record.review.route.approval.token, spender: record.review.route.approval.spender }, now().toISOString()));
+      const observed = (record: RouterRecord): RouterRecord => {
+        const last = record.attempts.at(-1);
+        const outcome = record.verdict === 'RECONCILED' ? 'RECONCILED' : record.refund ? 'REFUND_OBSERVED'
+          : record.destination ? 'DESTINATION_OBSERVED' : last?.state === 'REVERTED' ? 'REVERTED'
+          : record.source ? 'CONFIRMED' : last?.state === 'CONFIRMED' ? 'APPROVAL_CONFIRMED' : last?.state === 'PENDING' ? 'PENDING'
+          : !last || last.state === 'CANCELLED' ? 'NOT_SUBMITTED' : 'UNDETERMINED';
+        return { ...record, observation: { checkedAt: now().toISOString(), outcome, reason: record.error ?? last?.note ?? 'ROUTER_OBSERVED' } };
+      };
+      // BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P02): every step is still durable before the next network read; what it records already says what was observed, so
+      // the end of the observation writes again only if the allowance (read beside the rest) changed.
+      const saveObserved: Save = next => save(observed(next));
       const observe = async () => {
-      record = await save({ ...record, allowanceObservation: await observeEvmAllowance(rpc, { chain: SRC.chain, owner: record.owner, token: record.review.route.approval.token, spender: record.review.route.approval.spender }, now().toISOString()) });
       if (record.verdict !== 'PENDING') return record;
       let attempt = active(record);
       if (attempt && legacyUnprovenApproval(attempt)) {
@@ -1080,24 +1117,23 @@ export function createRouterService(input: { readonly storage: ExecutionStorage;
         record = await save(replaceAttempt({ ...record, error: 'ROUTER_LEGACY_TIMEOUT_UNPROVEN', authorization: null }, attempt));
       }
       if (attempt) {
-        record = await observeAttempt(record, attempt);
+        record = await observeAttempt(record, attempt, saveObserved);
         if (record.verdict !== 'PENDING' || active(record)) return record;
       }
-      return SETTLING.includes(record.phase) ? observeSettlement(record) : record;
+      return SETTLING.includes(record.phase) ? observeSettlement(record, saveObserved) : record;
       };
       try {
         record = await observe();
-        const last = record.attempts.at(-1);
-        const outcome = record.verdict === 'RECONCILED' ? 'RECONCILED' : record.refund ? 'REFUND_OBSERVED'
-          : record.destination ? 'DESTINATION_OBSERVED' : last?.state === 'REVERTED' ? 'REVERTED'
-          : record.source ? 'CONFIRMED' : last?.state === 'CONFIRMED' ? 'APPROVAL_CONFIRMED' : last?.state === 'PENDING' ? 'PENDING'
-          : !last || last.state === 'CANCELLED' ? 'NOT_SUBMITTED' : 'UNDETERMINED';
-        return save({ ...record, observation: { checkedAt: now().toISOString(), outcome, reason: record.error ?? last?.note ?? 'ROUTER_OBSERVED' } });
+        return save({ ...observed(record), allowanceObservation: await allowance });
       } catch (cause) {
         const code = cause instanceof Error ? cause.message : '';
-        if (!/^(PUBLIC_RPC_|EVM_OBSERVATION_)/.test(code)) throw cause;
+        if (!/^(PUBLIC_RPC_|EVM_OBSERVATION_)/.test(code)) {
+          // The allowance was read all the same: kept, as before, whatever stopped the rest.
+          await (async () => save({ ...await load(id), allowanceObservation: await allowance }))().catch(() => undefined);
+          throw cause;
+        }
         record = await load(id);
-        return save({ ...record, observation: { checkedAt: now().toISOString(), outcome: 'TEMPORARY_FAILURE', reason: code } });
+        return save({ ...record, allowanceObservation: await allowance, observation: { checkedAt: now().toISOString(), outcome: 'TEMPORARY_FAILURE', reason: code } });
       }
     }); },
     load,

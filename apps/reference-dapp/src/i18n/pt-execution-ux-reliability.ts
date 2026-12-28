@@ -8,8 +8,8 @@ export const portugueseExecutionUxReliability: Readonly<Record<string, string>> 
   // EXEC-02: destination observed, definitive reconciliation pending.
   'Transfer observed on {0}': 'Transferência observada em {0}',
   'Transfer observed on destination chain': 'Transferência observada no destino',
-  'The funds have been observed on the destination chain. FloFi is still verifying final settlement. No additional wallet signature is required.':
-    'Os fundos foram observados na rede de destino. A FloFi continua a verificar a finalização da operação. Não precisa assinar novamente.',
+  'Delivered · awaiting final confirmation': 'Entregue · aguardando confirmação final',
+  'FloFi is checking the final result. The status updates on its own; nothing to sign.': 'A FloFi está verificando o resultado final. O status se atualiza sozinho; nada a assinar.',
   // PERF-01: the listed summary is shown while the full record loads.
   'Loading execution details…': 'Carregando os detalhes da execução…',
 };

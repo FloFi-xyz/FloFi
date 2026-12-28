@@ -31,10 +31,10 @@ import { networkScope } from '../server/network-scope.ts';
 import type { GrantView } from '../delegation/authority.ts';
 import { authorizationPlan, type AuthorizationPlan, type DelegationFacts } from './authorization-plan.ts';
 import type { RunRecord, RunStepRecord, VerifiedDecline, WorkflowRunStore } from './pg-store.ts';
-import { declineProofFacts, proveDeclinedBatchUnsent, sendsNativeValue } from '../user-funded/decline-proof.ts';
+import { declineProofFacts, proveDeclinedBatchUnsent, provenOncePerMinute, sendsNativeValue } from '../user-funded/decline-proof.ts';
 import { advanceRun, type RunnerDeps } from './runner.ts';
 import { amountsAvailable, boundDeliveryRefusal } from './received-amounts.ts';
-import { preparedGroupDeliveryRefusal, preparedSpendOf, recordLandedSolanaSteps, stopRunFromCurrent } from './user-funded-pass.ts';
+import { preparedGroupDeliveryRefusal, preparedSpendOf, recordLandedSolanaSteps, relayNeedsFunds, relayRefused, stopRunFromCurrent } from './user-funded-pass.ts';
 import type { FundingBalanceReader } from './funding-reservation.ts';
 import { freezeStepIdentities } from './step-identity.ts';
 import { batchAnswerLost, LOST_ANSWER_PATIENCE_MS, lostBatchAnswer } from './lost-batch-answer.ts';
@@ -265,10 +265,8 @@ export async function recordWalletDecline(deps: WorkflowRunDeps, run: RunRecord,
  * the current, only preparation), each proven from the chain never sent (`proveDeclinedBatchUnsent`). Any doubt leaves a batch out: it is then
  * ended with its outcome unknown, exactly as before.
  */
-const DECLINE_PROOF_RETRY_MS = 60_000;
 /** Decline-proof failures that a later read can never turn into a proof for the same preparation (the owner moved, or the range only grows). */
 const PERMANENT_REWRITE_PROOF_FAILURES: ReadonlySet<string> = new Set(['DECLINE_PROOF_OWNER_TRANSACTED', 'DECLINE_PROOF_OWNER_ACTIVITY', 'DECLINE_PROOF_RANGE_TOO_WIDE']);
-const recentUnproven = new Map<string, number>();
 async function verifiedDeclinesOf(deps: WorkflowRunDeps, run: RunRecord, options: { readonly refusals?: boolean } = {}): Promise<{ readonly verified: ReadonlyMap<number, VerifiedDecline>; readonly unanswered: number }> {
   const verified = new Map<number, VerifiedDecline>();
   if (run.mode !== 'USER_FUNDED') return { verified, unanswered: 0 };
@@ -287,16 +285,12 @@ async function verifiedDeclinesOf(deps: WorkflowRunDeps, run: RunRecord, options
       || options.refusals === true && g.code === WALLET_BATCH_REFUSAL_RECORDED && holdsBatchPayment(run, g) && of('GROUP_WALLET_REFUSAL_REPORTED').some(answered))) continue;
     const settledAt = new Date(new Date(g.validUntil).getTime() + WALLET_BATCH_SETTLE_MS);
     // Security review: one chain proof per preparation per minute and process; a repeat within it is simply not proven (nothing changes).
-    const key = `${run.runId}:${g.groupIndex}:${preparedAt}`, last = recentUnproven.get(key), now = deps.now().getTime();
-    if (last !== undefined && now - last < DECLINE_PROOF_RETRY_MS) continue;
     // Native value leaves no log to scan: such a batch is proven only against a canonical preparation block and the safe head, as the fallback is.
-    const proof = await proveDeclinedBatchUnsent(deps.userFunded.evm(g.chain), g.prepared, settledAt, deps.now(), sendsNativeValue(g.prepared));
+    const evm = deps.userFunded.evm(g.chain), at = deps.now();
+    const proof = await provenOncePerMinute(`${run.runId}:${g.groupIndex}:${preparedAt}`, at.getTime(), () => proveDeclinedBatchUnsent(evm, g.prepared, settledAt, at, sendsNativeValue(g.prepared)));
+    if (!proof) continue;
     if (proof.proven) verified.set(g.groupIndex, { requestId, preparedAt, ownerNonce: proof.ownerNonce, fromBlock: proof.fromBlock, toBlock: proof.toBlock });
-    else {
-      if (recentUnproven.size >= 1_000) recentUnproven.clear();
-      recentUnproven.set(key, now);
-      deps.log('workflow_run.decline_unproven', { runId: run.runId, group: g.groupIndex, reason: proof.reason });
-    }
+    else deps.log('workflow_run.decline_unproven', { runId: run.runId, group: g.groupIndex, reason: proof.reason });
   }
   return { verified, unanswered: groups.length };
 }
@@ -637,12 +631,10 @@ async function resumeRefusedWalletBatch(deps: WorkflowRunDeps, run: RunRecord, g
   if (now < settledAt) return refuse('WORKFLOW_RUN_FALLBACK_NOT_READY');
   // Security review (recovery build): one chain proof per preparation per minute and process, as for History's decline proofs. A repeat inside
   // the window is answered "not ready yet" without reading the chain again.
-  const key = `fallback:${run.runId}:${g.groupIndex}:${preparation.preparedAt}`, last = recentUnproven.get(key);
-  if (last !== undefined && now.getTime() - last < DECLINE_PROOF_RETRY_MS) return refuse('WORKFLOW_RUN_FALLBACK_NOT_READY');
-  const proof = await proveDeclinedBatchUnsent(deps.userFunded?.evm(g.chain) ?? null, g.prepared, settledAt, now, true);
+  const proof = await provenOncePerMinute(`fallback:${run.runId}:${g.groupIndex}:${preparation.preparedAt}`, now.getTime(),
+    () => proveDeclinedBatchUnsent(deps.userFunded?.evm(g.chain) ?? null, g.prepared, settledAt, now, true));
+  if (!proof) return refuse('WORKFLOW_RUN_FALLBACK_NOT_READY');
   if (!proof.proven) {
-    if (recentUnproven.size >= 1_000) recentUnproven.clear();
-    recentUnproven.set(key, now.getTime());
     deps.log('workflow_run.batch_fallback_unproven', { runId: run.runId, group: g.groupIndex, reason: proof.reason });
     return refuse(proof.reason === 'DECLINE_PROOF_NOT_SETTLED' || proof.reason === 'DECLINE_PROOF_CHAIN_BEHIND'
       ? 'WORKFLOW_RUN_FALLBACK_NOT_READY' : 'WORKFLOW_RUN_FALLBACK_UNPROVEN');
@@ -785,12 +777,10 @@ async function prepareUserFundedGroupOnce(deps: WorkflowRunDeps, run: RunRecord,
       deps.log('workflow_run.batch_payment_rewrite_unprovable', { runId: run.runId, group: groupIndex, reason: unprovable });
       refuse('BATCH_PAYMENT_EARLIER_REQUEST_UNPROVABLE');
     }
-    const key = `rewrite:${run.runId}:${groupIndex}:${String((rewrite.prepared as { preparedAt?: unknown } | null)?.preparedAt)}`, last = recentUnproven.get(key);
-    if (last !== undefined && now.getTime() - last < DECLINE_PROOF_RETRY_MS) refuse('BATCH_PAYMENT_EARLIER_REQUEST_UNPROVEN');
-    const proof = await proveDeclinedBatchUnsent(deps.userFunded?.evm(g.chain) ?? null, rewrite.prepared, new Date(rewrite.validUntil.getTime() + WALLET_BATCH_SETTLE_MS), now, true);
+    const settledAt = new Date(rewrite.validUntil.getTime() + WALLET_BATCH_SETTLE_MS);
+    const proof = await provenOncePerMinute(`rewrite:${run.runId}:${groupIndex}:${String((rewrite.prepared as { preparedAt?: unknown } | null)?.preparedAt)}`, now.getTime(),
+      () => proveDeclinedBatchUnsent(deps.userFunded?.evm(g.chain) ?? null, rewrite.prepared, settledAt, now, true)) ?? refuse('BATCH_PAYMENT_EARLIER_REQUEST_UNPROVEN');
     if (!proof.proven) {
-      if (recentUnproven.size >= 1_000) recentUnproven.clear();
-      recentUnproven.set(key, now.getTime());
       deps.log('workflow_run.batch_payment_rewrite_unproven', { runId: run.runId, group: groupIndex, reason: proof.reason });
       // Final review: an owner transaction or token activity since the preparation, or a range too wide to scan, only ever gets worse: that request
       // can never be proven unsent, so it is refused for good (the owner ends the run and starts a new Review), never "try again".
@@ -1430,6 +1420,11 @@ export type RunGroupView = ReturnType<typeof paymentSummaries> & { readonly inde
   readonly notExecuted?: readonly { readonly chain: string; readonly hash: string; readonly explorerUrl: string | null }[];
   /** MASTER-002 (P01), owner only: a prepared FloFi Wallet batch, which only FloFi sends (`floFiSends`): nothing of it was sent yet. */
   readonly flofiSends?: true;
+  /**
+   * BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P05, FA-03), owner only: the relay refused this signed operation, no deadline ends it, and its nonce is unused: it can
+   * still execute until the owner cancels it from their own wallet. Only observed.
+   */
+  readonly relayRefused?: 'REFUSED' | /** Only for want of ETH for its network fee: FloFi offers it again. */ 'NEEDS_FUNDS';
   /** A wallet batch's id (the owner's own wallet's handle, to read its receipts back after a reload); the owner's own view only, else null. */
   readonly batchId: string | null;
   /** Whether the owner already signed/answered this group (a signed user operation stays valid on chain until its nonce key is used). */
@@ -1568,6 +1563,7 @@ export async function runView(deps: { readonly store: Pick<WorkflowRunStore, 'st
       signed: g.authorization !== null, planned: owner ? plannedOf(g) : null, delivery: deliveryOf(g), ...solanaBatchOf(g),
       ...g.strategy === 'SOLANA_SIGN_ALL' && hasEarlierSolanaBatchRequest(g.outcome) ? { mayHaveExecuted: true as const } : {},
       ...options.outcomes && g === leftOut && leftOutUpgrades ? { upgradesAddress: true as const } : {},
+      ...owner && g.strategy === 'EVM_USER_OPERATION' && ['SUBMITTED', 'UNCERTAIN'].includes(g.state) && relayRefused(g) && !stagedFactsOf(g.prepared) && g.code !== 'USER_OPERATION_NONCE_CONSUMED_UNRECONCILED' ? { relayRefused: relayNeedsFunds(g) ? 'NEEDS_FUNDS' as const : 'REFUSED' as const } : {},
       ...owner && g.strategy === 'EVM_WALLET_BATCH' && floFiSends(g) ? { flofiSends: true as const } : {} };
   });
   const views: RunStepView[] = steps.map(s => {

@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ExecuteWorkspace, ExecutionDetailsInCardContext, type ExecuteWorkspaceProps } from './execute-workspace';
+import { LocaleProvider } from '../i18n/locale';
+import { ExecuteWorkspace, type ExecuteWorkspaceProps } from './execute-workspace';
 import { reviewFixture, reviewNow, reviewSpender } from '../test-utils/review-fixture';
 import { projectExecutionLifecycle, type ExecutionLifecycleSource } from '../domain/execution-lifecycle';
 import { canvasAddCommand } from '../domain/canvas-authoring';
@@ -271,56 +272,32 @@ describe('BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001: a live run stays on the C
     const progress = projectExecutionLifecycle(data.workflow, data.context, source as unknown as ExecutionLifecycleSource);
     return { ...data, source, progress, execution: { ...data.execution, started: true, check: vi.fn() }, canvasExecution: lifecycleCanvasExecution(data.workflow, progress) };
   }
-  it('keeps the Canvas as the execution view with its actions; the step timeline is collapsed under Execution details', () => {
+  it('keeps the Canvas as the execution view with its actions', () => {
     const data = liveRun('PENDING'), html = render(data);
     expect(data.canvasExecution).not.toBeNull();
-    // The live Canvas is the grid's first child, as before the run (same sizing rules, nothing remounted); the details follow the summary.
+    // The live Canvas is the grid's first child, as before the run (same sizing rules, nothing remounted).
     expect(html).toMatch(/<div class="execute-workspace-grid"><section aria-label="Execution plan">Approved strategy/);
-    expect(html).toMatch(/<\/aside><details class="shell-details execution-details-disclosure"><summary>Execution details/);
-    // Everything the timeline recorded stays reachable (hashes, step progression) inside the disclosure.
-    expect(html).toContain('aria-label="Execution details"'); expect(html).toContain('Workflow step progression'); expect(html).toContain('0xaaaaaa…aaaaaa');
     // The recovery / confirmation control stays on the Canvas, once.
     expect(html.match(/>Check confirmation</g)).toHaveLength(1);
     expect(html).not.toContain('>Authorize in wallet<'); expect(data.execution.start).not.toHaveBeenCalled();
   });
-  it('opens the details at once when the outcome needs attention', () => {
-    for (const state of ['REVERTED', 'UNKNOWN']) expect(render(liveRun(state))).toMatch(/<details class="shell-details execution-details-disclosure" open="">/);
-  });
-  it('execution UX regression fixes: a clean result keeps the long details collapsed; the compact result is in the panel beside the Canvas', () => {
-    const data = liveRun('CONFIRMED');
-    expect(render(data)).toMatch(/<details class="shell-details execution-details-disclosure">/);
-    // The product workspace (status panel docked inside the Canvas frame): sent, received as observed, the transaction link and the step count
-    // are inside the panel, before the collapsed details; nothing about the result needs the disclosure below the Canvas.
-    const html = render({ ...data, detailsOnly: true });
-    const panel = html.slice(html.indexOf('class="execution-summary execution-status-panel'), html.indexOf('execution-details-disclosure'));
+  it('BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P04): no execution details, whatever the outcome and the surface; status, amounts, count and links stay (EN/PT)', () => {
+    for (const state of ['PENDING', 'CONFIRMED', 'REVERTED', 'UNKNOWN']) for (const detailsOnly of [false, true]) for (const language of ['EN', 'PT'] as const) {
+      const html = renderToStaticMarkup(createElement(LocaleProvider, { initialLanguage: language, children: createElement(ExecuteWorkspace, { ...liveRun(state), detailsOnly }) }));
+      expect(html).not.toContain('<details'); expect(html).not.toMatch(/Execution details|Detalhes da execução|Workflow step progression/);
+    }
+    const html = render({ ...liveRun('CONFIRMED'), detailsOnly: true });
+    const panel = html.slice(html.indexOf('class="execution-summary execution-status-panel'));
     expect(panel).toContain('data-execution-result="compact"');
     expect(panel).toMatch(/<dt>(You sent|Configured amount)<\/dt>/);
     expect(panel).toContain('class="execution-receipt-link"');
     expect(panel).toMatch(/1 of 1/);
-    expect(html).toMatch(/<details class="shell-details execution-details-disclosure">/);
-  });
-  it('V2-QA-010: in the V2 editor the Execution details are inside the execution card docked on the Canvas, not a panel below it', () => {
-    const data = { ...liveRun('CONFIRMED'), detailsOnly: true };
-    const inCard = renderToStaticMarkup(createElement(ExecutionDetailsInCardContext.Provider, { value: true }, createElement(ExecuteWorkspace, data)));
-    const start = inCard.indexOf('class="execution-summary execution-status-panel'), end = inCard.indexOf('</section>', inCard.indexOf('execution-details-disclosure'));
-    const card = inCard.slice(start, end);
-    // The same disclosure, everything it held (hashes, step progression), now inside the card after its result and actions.
-    expect(card).toMatch(/<details class="shell-details execution-details-disclosure"><summary>Execution details/);
-    expect(card).toContain('Workflow step progression'); expect(card).toContain('data-execution-result="compact"');
-    expect(inCard.match(/execution-details-disclosure/g)).toHaveLength(1);
-    // Attention still opens it; outside the V2 editor (or without the docked card) it stays where it was.
-    expect(renderToStaticMarkup(createElement(ExecutionDetailsInCardContext.Provider, { value: true }, createElement(ExecuteWorkspace, { ...liveRun('REVERTED'), detailsOnly: true }))))
-      .toMatch(/<details class="shell-details execution-details-disclosure" open="">/);
-    const elsewhere = render(data);
-    expect(elsewhere.slice(elsewhere.indexOf('class="execution-summary execution-status-panel'), elsewhere.indexOf('execution-details-disclosure'))).not.toContain('<details class="shell-details execution-details-disclosure"');
-    expect(renderToStaticMarkup(createElement(ExecutionDetailsInCardContext.Provider, { value: true }, createElement(ExecuteWorkspace, liveRun('CONFIRMED')))))
-      .toMatch(/<\/aside><details class="shell-details execution-details-disclosure">/);
   });
   it('keeps the timeline as the view when the Canvas execution does not include this live run (another run, or none)', () => {
     const data = liveRun('PENDING');
     for (const canvasExecution of [null, { ...data.canvasExecution!, runKeys: [] }, { ...data.canvasExecution!, runKeys: ['another-run'] }]) {
       const html = render({ ...data, canvasExecution });
-      expect(html).not.toContain('execution-details-disclosure'); expect(html).toContain('Workflow step progression'); expect(html).toContain('aria-label="Execution plan"');
+      expect(html).toContain('Workflow step progression'); expect(html).toContain('aria-label="Execution plan"');
     }
   });
 });

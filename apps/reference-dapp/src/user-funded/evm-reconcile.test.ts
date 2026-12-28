@@ -3,7 +3,7 @@
  * BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (review SEC-2): which wallet transactions carry a prepared batch. An EIP-7702 self-call
  * `execute(bytes32,bytes)` counts only in the default batch mode (all calls, or none): in ERC-7579 'try' mode a failed call does not undo the
  * others, and a native ETH payment leaves no log that could show it failed, so such a call is a calls mismatch, never "paid". A self-call that is
- * not an `execute` at all must also decode for a native Batch Payment. Other workflows retain their existing fallback.
+ * not an `execute` at all must also decode when the prepared calls carry native value (BUILD-FLOFI-EXECUTION-RELIABILITY-004, FA-17).
  *
  * Pure checks plus a loopback transport stub (MOCKED; nothing reaches a network and nothing is signed).
  */
@@ -24,15 +24,51 @@ const calls = evmCallsOf(group);
 const atomic = erc4337.batchCallData(calls);
 /** The same `execute` with another ERC-7579 mode word (call type 0x01 batch; `exec` 0x01 is 'try': a failed call does not revert the batch). */
 const withMode = (callData: string, mode: string) => callData.slice(0, 10) + mode + callData.slice(10 + 64);
+const METAMASK = '0xef0100' + erc4337.DELEGATOR_IMPLEMENTATION.slice(2), SIMPLE = '0xef0100' + erc4337.SIMPLE_7702_ACCOUNT_V0_8.slice(2);
 const TRY_MODE = '01' + '01' + '00'.repeat(30);
 
 describe('BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (security review): any batch that sends native value', () => {
   const hash = '0x' + '77'.repeat(32), receipt = { transactionHash: hash, status: '0x1', from: OWNER, to: OWNER, blockNumber: '0x10', logs: [], gasUsed: '0x5208', effectiveGasPrice: '0x1' };
   const read = (code: string | null) => guarded(CHAIN, 'read', 'MOCKED', async method => method === 'eth_getTransactionReceipt' ? receipt : method === 'eth_getCode' ? code
     : { hash, from: OWNER, to: OWNER, input: atomic, value: '0x0' });
-  it('is not paid by a successful self-call to an address without code, whatever the workflow; a code nobody could read decides nothing new', async () => {
+  it('is not paid by a successful self-call to an address without code, whatever the workflow; a code nobody could read decides nothing (FA-12)', async () => {
     expect(await reconcileWalletBatch(read('0x'), group, [hash], '1')).toMatchObject({ status: 'MISMATCH', code: 'RECONCILIATION_CALLS_MISMATCH' });
-    for (const code of ['0xef0100' + ROUTER.slice(2), null]) expect(await reconcileWalletBatch(read(code), group, [hash], '1')).toMatchObject({ status: 'RECONCILED' });
+    expect(await reconcileWalletBatch(read('0xef0100' + ROUTER.slice(2)), group, [hash], '1')).toMatchObject({ status: 'RECONCILED' });
+    const down = guarded(CHAIN, 'read', 'MOCKED', async (method, params) => { if (method === 'eth_getCode') throw new Error('PUBLIC_RPC_HISTORY_UNAVAILABLE'); return read(null).rpc(method, params); });
+    const unplaced = guarded(CHAIN, 'read', 'MOCKED', async (method, params) => method === 'eth_getTransactionReceipt' ? { ...receipt, blockNumber: undefined } : read('0xef0100' + ROUTER.slice(2)).rpc(method, params));
+    for (const t of [read(null), read('0xzz'), down, unplaced]) expect(await reconcileWalletBatch(t, group, [hash], null)).toMatchObject({ status: 'PENDING' });
+  });
+  it('with that block\'s state gone everywhere, the account\'s code now is its code then only while it used no number since', async () => {
+    const at = (next: string, now: string) => guarded(CHAIN, 'read', 'MOCKED', async (method, params) => {
+      if (method === 'eth_getTransactionReceipt') return receipt;
+      if (method === 'eth_getTransactionByHash') return { hash, from: OWNER, to: OWNER, input: atomic, value: '0x0', nonce: '0x7' };
+      if (method === 'eth_getTransactionCount') return next;
+      if (params[1] !== 'latest') throw new Error('PUBLIC_RPC_HISTORY_UNAVAILABLE');
+      return now;
+    });
+    expect(await reconcileWalletBatch(at('0x8', METAMASK), group, [hash], '1')).toMatchObject({ status: 'RECONCILED' });
+    expect(await reconcileWalletBatch(at('0x9', METAMASK), group, [hash], '1')).toEqual({ status: 'PENDING', waitingFor: 'RECONCILIATION_ACCOUNT_STATE_UNAVAILABLE' });
+    expect(await reconcileWalletBatch(at('0x8', '0x'), group, [hash], '1')).toMatchObject({ status: 'MISMATCH' });
+  });
+  it('a pinned delegate reads its own encoding only: the other one succeeds on Simple7702Account and pays nobody', async () => {
+    const sent = (input: string, code: string) => guarded(CHAIN, 'read', 'MOCKED', async method => method === 'eth_getTransactionReceipt' ? receipt : method === 'eth_getCode' ? code : { hash, from: OWNER, to: OWNER, input, value: '0x0' });
+    const simple = erc4337.simple7702CallData(calls);
+    for (const [input, code, status] of [[atomic, METAMASK, 'RECONCILED'], [simple, SIMPLE, 'RECONCILED'], [atomic, SIMPLE, 'MISMATCH'], [simple, METAMASK, 'MISMATCH']] as const)
+      expect(await reconcileWalletBatch(sent(input, code), group, [hash], '1')).toMatchObject({ status });
+    // FloFi's own batch comes with its delegation already proven (`own-batch-observe.ts`): the block's state is not asked for a second time.
+    const proven = { ...guarded(CHAIN, 'read', 'MOCKED', async method => { if (method === 'eth_getCode') throw new Error('PUBLIC_RPC_HISTORY_UNAVAILABLE'); return method === 'eth_getTransactionReceipt' ? receipt : { hash, from: OWNER, to: OWNER, input: simple, value: '0x0' }; }), delegationProven: true as const };
+    expect(await reconcileWalletBatch(proven, group, [hash], '1')).toMatchObject({ status: 'RECONCILED' });
+  });
+  it('a self-call FloFi cannot decode never counts, though its bytes hold every call: neither a transfer nor FloFi\'s own native fee (FA-17)', async () => {
+    const fee: EvmGroupCalls = { ...group, calls: [group.calls[0]!, { kind: 'ERC20_TRANSFER', token: ROUTER, to: A, amount: '5' } as never, { kind: 'PLATFORM_FEE', token: null, to: B, amount: '7' } as never], steps: [] };
+    // Any function of the account that ignores what is appended to it: it succeeds and moves nothing.
+    const opaque = (g: EvmGroupCalls) => '0x5c60da1b' + evmCallsOf(g).map(c => c.target.slice(2).padStart(64, '0') + c.value.toString(16).padStart(64, '0') + c.data.slice(2)).join('');
+    for (const g of [group, fee]) {
+      expect(batchCarriesCalls(OWNER, [{ to: OWNER, input: opaque(g) }], evmCallsOf(g))).toBe(true);
+      const t = guarded(CHAIN, 'read', 'MOCKED', async method => method === 'eth_getTransactionReceipt' ? receipt : method === 'eth_getCode' ? '0xef0100' + ROUTER.slice(2)
+        : { hash, from: OWNER, to: OWNER, input: opaque(g), value: '0x0' });
+      expect(await reconcileWalletBatch(t, g, [hash], '1')).toMatchObject({ status: 'MISMATCH', code: 'RECONCILIATION_CALLS_MISMATCH' });
+    }
   });
 });
 
@@ -124,6 +160,7 @@ describe('SEC-2: a wallet batch counts only as the prepared atomic batch', () =>
       if (method === 'eth_getTransactionReceipt') return { transactionHash: hash, status: '0x1', from: OWNER, to: OWNER, gasUsed: '0x5208', effectiveGasPrice: '0x1',
         blockNumber: '0x10', blockHash: '0x' + 'ab'.repeat(32), logs: [], l1Fee: '0x0' };
       if (method === 'eth_getTransactionByHash') return { hash, from: OWNER, to: OWNER, input, value: '0x0' };
+      if (method === 'eth_getCode') return '0xef0100' + ROUTER.slice(2);
       throw new Error(`UNEXPECTED_${method}`);
     });
     const hash = '0x' + '77'.repeat(32);

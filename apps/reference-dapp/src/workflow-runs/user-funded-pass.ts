@@ -27,16 +27,17 @@
  * the run HALTS after earlier reconciled steps (funds rest in the owner's wallet), else FAILS. A reverted group FAILS its steps.
  */
 import { assetKey } from '../delegation/steps.ts';
-import { advanceSolanaSubmission, checkUserOperation, circleAfterClose, earlierSolanaBatchRequestOutcome, earlierSolanaRequestCode, koraGroupProgress, koraGroupSubmission, reconcileEvmGroup,
+import { advanceSolanaSubmission, checkUserOperation, circleAfterClose, earlierSolanaBatchRequestOutcome, earlierSolanaRequestCode, koraGroupProgress, koraGroupSubmission, RELAY_NEEDS_FUNDS, reconcileEvmGroup,
   reconcileSolanaGroup, relayUserOperation, settleExpiredSolanaBatch, settlesEarlierSolanaRequest, solanaBatchAuthorizationRefusal, solanaSendBudget, solanaSubmission, type LandedSolanaStep,
-  type Prepared, type Reconciled, type SolanaBatchLeg, type SolanaBatchSettlement, type SolanaGroupTx, type UserFundedDeps, preparedPlatformFee } from '../user-funded/groups.ts';
+  type Prepared, type Reconciled, type RefusedOperation, type SolanaBatchLeg, type SolanaBatchSettlement, type SolanaGroupTx, type UserFundedDeps, preparedPlatformFee } from '../user-funded/groups.ts';
 import type { EvmGroupCalls } from '../user-funded/evm-calls.ts';
 import type { StepFacts } from '../user-funded/evm-reconcile.ts';
 import { bridgeOf, bridgeProgressOf, observeBridgeDelivery, type BridgeDelivery } from '../user-funded/bridge-delivery.ts';
 import { sponsoredBatch, type BoundResolution, type GroupRecord, type RunRecord, type RunStepRecord, type StepOutcome, type WorkflowRunStore } from './pg-store.ts';
-import { ADVANCE_RETRY_MS, ADVANCE_TRANSIENT_RETRY_MS, AFTER_CLOSE_RETRY_MS, AFTER_CLOSE_WATCH_MS, CIRCLE_OPERATION_NOT_INCLUDED, TERMINAL_RUN, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_BATCH_SETTLE_MS, groupInFlight, walletBatchUnanswered, type RunState } from './state-machine.ts';
+import { ADVANCE_RETRY_MS, ADVANCE_TRANSIENT_RETRY_MS, AFTER_CLOSE_RETRY_MS, AFTER_CLOSE_WATCH_MS, CIRCLE_OPERATION_NOT_INCLUDED, REFUSED_OPERATION_REFRESH_MS, REFUSED_OPERATION_RETRY_MS, TERMINAL_RUN, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_BATCH_SETTLE_MS, groupInFlight, walletBatchUnanswered, type RunState } from './state-machine.ts';
 import { executionRefusal } from '../server/execution-guard.ts';
 import { plannedStrategyOf } from '../user-funded/circle-gas.ts';
+import { stagedFactsOf } from '../user-funded/first-use-facts.ts';
 import { expireTokenGasPreparation } from './owner-step-circle.ts';
 import { missingDeliveryProof } from './received-amounts.ts';
 import { recomposeWithCatalogs } from '../platform/recompose.ts';
@@ -61,7 +62,14 @@ const settled = (run: RunRecord, retryMs: number | null = null, progressed = fal
 /** A code stored on a group, its steps and its run: the runs/steps/events grammar (a detail after `:` is dropped, never the whole code). */
 const stored = (code: string) => { const head = code.split(':')[0]!; return /^[A-Z][A-Z0-9_]{2,80}$/.test(head) ? head : 'USER_FUNDED_GROUP_REFUSED'; };
 /** MASTER-003 (P08): whether a bundler refused this group's signed operation for good after it was handed over (recorded while it is in flight). */
-const relayRefused = (g: GroupRecord) => typeof (g.outcome as { relayRefused?: unknown } | null)?.relayRefused === 'string';
+export const relayRefused = (g: Pick<GroupRecord, 'outcome'>) => typeof (g.outcome as { relayRefused?: unknown } | null)?.relayRefused === 'string';
+/** Refused only because the wallet could not pay its network fee, on an operation no deadline closes: offered again until it is paid or cancelled. */
+export const relayNeedsFunds = (g: Pick<GroupRecord, 'outcome' | 'prepared'>) => (g.outcome as { relayRefused?: unknown } | null)?.relayRefused === RELAY_NEEDS_FUNDS && !stagedFactsOf(g.prepared as Prepared | null);
+/** BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P05, FA-03): where that operation's nonce was last seen unused, and when it was looked at. */
+function refusedOperation(g: GroupRecord, now: Date): RefusedOperation {
+  const seen = (g.outcome as { unused?: { block?: unknown; at?: unknown } } | null)?.unused, at = typeof seen?.at === 'string' ? Date.parse(seen.at) : NaN;
+  return { unusedAt: typeof seen?.block === 'string' && /^[0-9]{1,20}$/.test(seen.block) ? BigInt(seen.block) : null, refresh: !(now.getTime() - at < REFUSED_OPERATION_REFRESH_MS) };
+}
 const ownerStep = (g: GroupRecord) => g.strategy === 'EVM_OWNER_STEP' || g.strategy === 'SOLANA_OWNER_STEP';
 
 /** Match the stored manifest's expanded legs, even when the workflow no longer composes to its original hash. */
@@ -353,13 +361,13 @@ async function submittedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Group
         g.chain, g.feePayer).then(x => x.status === 'RECONCILED' ? { status: 'FAILED' as const, code: step.code!, gasPaid: x.gasPaid, transactions: x.transactions, steps: x.steps } : x);
       else r = await reconcileSolanaGroup(deps.userFunded, prepared, latest, g.chain, g.feePayer);
     } else {
-      const observeOnly = g.strategy === 'EVM_USER_OPERATION' && (relayRefused(g) || await preparedGroupDeliveryRefusal(run, g, steps, deps.prepareCatalogs) !== null);
+      const observeOnly = g.strategy === 'EVM_USER_OPERATION' && (relayRefused(g) && !relayNeedsFunds(g) || await preparedGroupDeliveryRefusal(run, g, steps, deps.prepareCatalogs) !== null);
       const observedSource = bridgeProgressOf(g.outcome)?.sourceTransaction;
       const transport = payment ? deps.userFunded.evm(g.chain) : null;
       mocked = transport?.provenance === 'MOCKED';
       const reads = payment ? { ...deps.userFunded, evm: (chain: string) => transport && chain === g.chain ? { ...transport, batchPayment: true as const } : null } : deps.userFunded;
       r = await reconcileEvmGroup(reads, prepared, submission, g.authorization, run.owner,
-        { observeOnly, ...observedSource ? { observedSource } : {} });
+        { observeOnly, ...observedSource ? { observedSource } : {}, ...g.strategy === 'EVM_USER_OPERATION' && relayRefused(g) ? { refused: refusedOperation(g, deps.now()) } : {} });
     }
   } catch (cause) {
     const code = cause instanceof Error && /^[A-Z][A-Z0-9_]{2,80}$/.test(cause.message) ? cause.message : 'RECONCILIATION_FAILED';
@@ -369,9 +377,11 @@ async function submittedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Group
   }
   if (r.status === 'PENDING') {
     // MASTER-003 (P08): its bundler refused the same signed bytes for good. Recorded, so that no later pass sends them again: only observed until it lands or closes.
-    if (r.relayRefused && !relayRefused(g)) await deps.store.groupTransition(run.runId, g.groupIndex, [g.state], g.state, { outcome: { ...g.outcome, relayRefused: stored(r.relayRefused) } },
+    const unused = r.unusedAt ? { unused: { block: r.unusedAt, at: deps.now().toISOString() } } : null;
+    if (r.relayRefused && !relayRefused(g)) await deps.store.groupTransition(run.runId, g.groupIndex, [g.state], g.state, { outcome: { ...g.outcome, relayRefused: stored(r.relayRefused), ...unused } },
       'GROUP_RELAY_REFUSED', g.version);
-    return settled(run, SUBMIT_RETRY_MS);
+    else if (unused && relayRefused(g)) await deps.store.groupTransition(run.runId, g.groupIndex, [g.state], g.state, { outcome: { ...g.outcome, ...unused } }, 'GROUP_RELAY_REFUSED', g.version);
+    return settled(run, relayRefused(g) && !stagedFactsOf(prepared) ? REFUSED_OPERATION_RETRY_MS : SUBMIT_RETRY_MS, false, r.waitingFor ?? run.code);
   }
   // Final review (P1): the chain did not revert what was reported, yet it does not match what the owner signed — funds may have moved. Never
   // FAILED (nothing irreversible happened): the group and its steps are UNCERTAIN and the run needs ATTENTION, observed again, never resent.

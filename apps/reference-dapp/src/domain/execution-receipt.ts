@@ -9,7 +9,7 @@
 import { displayAmountText } from './token-amount-display';
 import type { DashboardRunView, DashboardStatus } from '../lib/dashboard/types';
 import type { ExecutionLifecycle, LifecycleOperation, LifecycleStep } from './execution-lifecycle';
-import type { EvidenceValue } from './execution-evidence';
+import { DELIVERED_AMOUNT, type EvidenceValue } from './execution-evidence';
 import { shellChainLabel } from './product-shell';
 import { stepReconciled } from './workflow-progress';
 import { BITCOIN_BRIDGE_STATUS_LABELS } from './bitcoin-bridge-status';
@@ -81,7 +81,8 @@ const RECEIPT_LABEL: Readonly<Record<string, string>> = {
 /** Values that are costs, not results (shown among the fees). */
 const FEE_LABELS = new Set(['Network fee paid from the swap', 'Account creation cost', 'Account rent paid']);
 /** Values that only restate a planned figure or are an interim observation, never a result of their own. */
-const SKIPPED = new Set(['Source debit confirmed · awaiting finality', 'Destination amount observed · awaiting reconciliation', 'Current allowance', 'Observed allowance']);
+const INTERIM_DELIVERY: readonly string[] = [DELIVERED_AMOUNT, 'Destination amount observed · awaiting reconciliation'];
+const SKIPPED = new Set(['Source debit confirmed · awaiting finality', ...INTERIM_DELIVERY, 'Current allowance', 'Observed allowance']);
 const SENT_FIRST = ['You sent', 'You supplied'];
 
 const networkName = (label: string) => label.split(' → ').map(part => part.replace(/\s*\(\d+\)$/, '')).join(' → ');
@@ -100,6 +101,10 @@ const settlementLink = (step: LifecycleStep): ReceiptLink | null => {
   return { ...related, label: operation.state === 'refunded' ? 'View refund transaction'
     : operation.chain.startsWith('bip122:') ? 'View Bitcoin delivery' : 'View destination transaction' };
 };
+
+/** The step's own token approvals: each is a transaction of its own to verify, beside the action it enabled. */
+const approvalLinks = (step: LifecycleStep): ReceiptLink[] => step.operations.filter(op => op.approval && op.hash && op.hash !== mainOperation(step.operations)?.hash)
+  .flatMap(op => { const found = link(op); return found ? [{ ...found, label: 'View token approval' }] : []; });
 
 function stepTone(step: LifecycleStep): { status: string; tone: ReceiptTone } {
   if (step.state === 'confirmed') return { status: 'Completed', tone: 'success' };
@@ -253,23 +258,27 @@ export function projectExecutionReceipt(view: DashboardRunView): ExecutionReceip
  * A delivery observed but not yet final keeps its own interim label (never the result). Presentation only: every value is the live record's own.
  */
 export type LiveExecutionResult = { readonly values: readonly ReceiptValue[]; readonly fees: readonly ReceiptValue[]; readonly transaction: ReceiptLink | null;
-  readonly settlementTransaction: ReceiptLink | null;
+  readonly settlementTransaction: ReceiptLink | null; /** Every token approval the run sent, in order. */ readonly approvals: readonly ReceiptLink[];
+  /** Why a step's request was not sent or did not complete, as its record says it: the owner has to read it to decide what to do next. */
+  readonly notes: readonly { readonly text: string; readonly args: readonly string[] }[];
   readonly steps: readonly ReceiptStep[] };
-const INTERIM_DELIVERY = 'Destination amount observed · awaiting reconciliation';
+const STOPPED: readonly string[] = ['failed', 'uncertain', 'cancelled', 'expired', 'not-submitted'];
 export function projectLiveExecutionResult(live: ExecutionLifecycle): LiveExecutionResult {
   const evidence = live.evidence;
   const values = (step: LifecycleStep): ReceiptValue[] => {
     const observed = observedOf(evidence, step);
     // 'In progress': a live view never says "Not recorded in this history" (that wording is the saved receipt's).
     const rows = stepValues(step, observed, 'In progress');
-    const interim = observed.find(value => value.label === INTERIM_DELIVERY);
-    if (interim && !rows.some(row => row.observed && /received|Delivered/i.test(row.label))) rows.push({ label: INTERIM_DELIVERY, value: interim.value, observed: true });
+    const interim = observed.find(value => INTERIM_DELIVERY.includes(value.label));
+    if (interim && !rows.some(row => row.observed && /received|Delivered/i.test(row.label))) rows.push({ label: interim.label, value: interim.value, observed: true });
     return rows;
   };
   const single = live.steps.length === 1 && !live.planUnavailable ? live.steps[0]! : null;
   return {
     values: single ? values(single) : [], fees: feesOf(evidence, live.steps), transaction: single ? link(mainOperation(single.operations)) : null,
-    settlementTransaction: single ? settlementLink(single) : null,
+    settlementTransaction: single ? settlementLink(single) : null, approvals: live.steps.flatMap(approvalLinks),
+    notes: live.steps.filter(step => STOPPED.includes(step.state)).flatMap(step => step.operations.flatMap(op => { const fact = evidence?.operations[op.id]; return fact?.note ? [{ text: fact.note, args: fact.noteArgs ?? [] }] : []; }))
+      .filter((note, i, all) => note.text !== live.message && all.findIndex(other => other.text === note.text) === i),
     // A step whose transactions are confirmed is "Completed" only once its record is reconciled (the Canvas's own rule, `stepReconciled`).
     steps: single ? [] : live.steps.map(step => {
       const tone = stepTone(step);

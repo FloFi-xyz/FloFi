@@ -66,7 +66,7 @@ async function expectRunCardInset(page: Page) {
     await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
     const insets = await panel(page).evaluate(card => {
       const box = card.getBoundingClientRect(), border = parseFloat(getComputedStyle(card).borderLeftWidth);
-      return [...card.querySelectorAll('h3, .editor-run-status, .editor-run-summary-head, .editor-run-summary-rows, .editor-run-explorer, .editor-run-details')]
+      return [...card.querySelectorAll('h3, .editor-run-status, .editor-run-summary-head, .editor-run-summary-rows, .editor-run-explorer')]
         .map(item => { const r = item.getBoundingClientRect(); return [item.className || item.tagName, Math.round(r.left - box.left - border), Math.round(box.right - r.right - border)] as const; });
     });
     expect(insets.length, `${width} ${theme}`).toBeGreaterThan(5);
@@ -119,7 +119,7 @@ test('Swap → Supply → Borrow on Base: the Editor asks the wallet for ONE wal
   // Authorize: the sign-in proof, then exactly ONE wallet_sendCalls carrying the prepared atomic batch.
   await expect(page.locator('main, .summary-bar').getByRole('button', { name: 'Execute workflow', exact: true })).toHaveCount(1);
   await footerAction(page).getByRole('button', { name: 'Execute workflow', exact: true }).click();
-  await expect(panel(page)).toContainText('Every step reconciled.', { timeout: 90_000 });
+  await expect(panel(page).locator('[role=status]', { hasText: 'Workflow completed' })).toBeVisible({ timeout: 90_000 });
   expect(log.sent).toHaveLength(1);
   const batch = log.sent[0]!;
   expect(batch).toMatchObject({ version: '2.0.0', chainId: BASE, from: owner, atomicRequired: true });
@@ -149,10 +149,12 @@ test('Swap → Supply → Borrow on Base: the Editor asks the wallet for ONE wal
   const load = panel(page).getByRole('button', { name: 'Load workflow progress', exact: true });
   await expect(load).toBeVisible({ timeout: 30_000 });
   await expect(panel(page).getByRole('button', { name: 'Show its progress', exact: true })).toHaveCount(0);
-  await expect(panel(page)).not.toContainText('Every step reconciled.');
+  await expect(panel(page)).not.toContainText('Workflow completed');
   await load.click();
   await expect(panel(page)).toHaveAttribute('data-run-state', 'COMPLETED', { timeout: 60_000 });
-  await expect(panel(page)).toContainText('Every step reconciled.');
+  await expect(panel(page).locator('[role=status]', { hasText: 'Workflow completed' })).toBeVisible();
+  // BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P04): what ran, its amounts, its fee and its explorer links are in view; no disclosure hides anything else.
+  await expect(panel(page).locator('details')).toHaveCount(0);
   await expect(panel(page).getByRole('button', { name: 'Execute workflow', exact: true })).toHaveCount(0);
   // Settled: a finished run, once shown, has nothing left to do (no automatic recovery or status poll applies to a COMPLETED run). For 5 more
   // seconds the wallet must never be asked to send again (even a duplicate the wallet refuses is logged), and the chain still holds exactly

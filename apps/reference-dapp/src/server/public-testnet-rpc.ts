@@ -173,6 +173,117 @@ export function createCatalogReviewReadRpc(url: string, chainId: number, pacing:
   return coalescingReadRpc(url, chainId, pacing, { methods, coalesced: REVIEW_COALESCED_METHODS.filter(method => methods.includes(method)),
     envelopeAttempts: REVIEW_ENVELOPE_ATTEMPTS });
 }
+/** The answers of an envelope of `count` reads by id (from 1), or null when it is incomplete, rejected or ambiguous: then no item of it is used. */
+function envelopeAnswers(result: unknown, count: number): ReadonlyMap<number, unknown> | null {
+  const byId = new Map<number, unknown>();
+  if (Array.isArray(result)) for (const item of result) {
+    if (!item || typeof item !== 'object' || item.jsonrpc !== '2.0' || !Number.isSafeInteger(item.id) || item.id < 1 || item.id > count || byId.has(item.id)
+      || ('result' in item) === ('error' in item) || ('error' in item && (!item.error || typeof item.error !== 'object'))) return null;
+    byId.set(item.id, item);
+  }
+  return byId.size === count ? byId : null;
+}
+/**
+ * BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P02): one endpoint of the bridges' read pool (`bridge-read-rpc.ts`). Measured in production on 2026-12-28: a bridge's
+ * begin made 33 reads that took 0.8 s on the wire and 9.3 s waiting for their turn, one read every 250 ms. The pace stays; what changes is what one turn
+ * carries: every small state read that is waiting when the turn comes travels in it, in one JSON-RPC envelope, and the same read asked twice is sent once.
+ *
+ *   validation   each item is bound to its read by id and judged by the rules of a single read; an incomplete or ambiguous envelope is never used
+ *   refusal      an endpoint that refuses envelopes (or rate-limits them) is asked read by read, and envelopes pause there for 30 s
+ *   pace         one queue per endpoint in the process: two flows that read the same endpoint at once never add up their paces
+ *   outage       one attempt, as every read of this pool: the pool asks its next endpoint, and envelopes pause here for 30 s. Read by read, the first unanswered read ends the rest at once, so a
+ *                dead endpoint never holds the queue for all of them
+ *
+ * Receipts, transactions, logs and simulations always travel alone. Reads only: no send method passes through here.
+ */
+const endpointTurns = new WeakMap<typeof fetch, Map<string, Rpc>>();
+function sharedTurns(url: string, pacing: ReturnType<typeof readPacingFor>): Rpc {
+  const turns = endpointTurns.get(fetch) ?? new Map<string, Rpc>(), key = JSON.stringify([url, pacing]);
+  endpointTurns.set(fetch, turns);
+  const turn = turns.get(key) ?? pacedReadRpc((_method, params) => (params[0] as () => Promise<unknown>)(), { retries: 0, ...pacing });
+  turns.delete(key);
+  if (turns.size >= 64) turns.delete(turns.keys().next().value!);
+  turns.set(key, turn);
+  return turn;
+}
+export function createPooledReadRpc(url: string, chainId: number, pacing: ReturnType<typeof readPacingFor>, methods: readonly string[], timeoutMs: number): Rpc {
+  const single = createBaseSepoliaReadRpc(url, methods, timeoutMs), allowed = new Set(methods), joins = new Set(REVIEW_COALESCED_METHODS);
+  const limit = chainId === 8453 && !pacing.maxInFlight ? 5 : BATCH_LIMIT;
+  type Envelope = { open: boolean; readonly entries: (PendingRead & { readonly key: string })[] };
+  const waiting = new Map<AbortSignal | undefined, Envelope>();
+  let pausedUntil = 0;
+  const travels: Rpc = async (method, params, context) => {
+    if (method !== BATCH_REQUEST) return single(method, params, context);
+    const envelope = params[0] as Envelope;
+    close(envelope, context);
+    if (envelope.entries.length === 1) return single(envelope.entries[0]!.method, envelope.entries[0]!.params, context);
+    const deadline = AbortSignal.timeout(timeoutMs), signal = context?.signal ? AbortSignal.any([context.signal, deadline]) : deadline;
+    const unanswered = () => new Error(abandoned(context) ? READ_ABANDONED : 'PUBLIC_RPC_UNAVAILABLE');
+    const response = await fetch(url, { method: 'POST', cache: 'no-store', signal, headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(envelope.entries.map((entry, index) => ({ jsonrpc: '2.0', id: index + 1, method: entry.method, params: entry.params }))) }).catch(() => { throw unanswered(); });
+    if ([400, 404, 405, 413, 415, 422, 429].includes(response.status)) return null;
+    if (!response.ok) throw unanswered();
+    const body = await response.text().catch(() => { throw unanswered(); });
+    if (body.length > 1_048_576) return null;
+    try { return JSON.parse(body) as unknown; } catch { return null; }
+  };
+  const turn = sharedTurns(url, pacing), paced: Rpc = (method, params, context) => turn(method, [() => travels(method, params, context)], context);
+  /** Read by read, in order; the first one nobody answered ends the rest. */
+  const alone = async (entries: readonly PendingRead[], context: RpcContext | undefined) => {
+    let unanswered: unknown = null;
+    for (const entry of entries) {
+      if (unanswered !== null) { entry.reject(unanswered); continue; }
+      try { entry.resolve(await paced(entry.method, entry.params, context)); }
+      catch (cause) { entry.reject(cause); if (cause instanceof Error && (cause.message === 'PUBLIC_RPC_UNAVAILABLE' || cause.message === READ_ABANDONED)) unanswered = cause; }
+    }
+  };
+  const close = (envelope: Envelope, context: RpcContext | undefined) => { envelope.open = false; if (waiting.get(context?.signal) === envelope) waiting.delete(context?.signal); };
+  const travel = async (envelope: Envelope, context: RpcContext | undefined) => {
+    const { entries } = envelope;
+    let result: unknown;
+    if (Date.now() < pausedUntil) { await Promise.resolve(); close(envelope, context); await alone(entries, context); return; }
+    try { result = await paced(BATCH_REQUEST, [envelope], context); }
+    catch (cause) {
+      // Abandoned before its turn: the envelope never closed on the wire.
+      close(envelope, context);
+      // It may only refuse envelopes, with a status or a silence of its own: what is asked of it next is asked read by read. A dead endpoint is left at once all the same.
+      if (entries.length > 1 && cause instanceof Error && cause.message === 'PUBLIC_RPC_UNAVAILABLE') pausedUntil = Date.now() + 30_000;
+      for (const entry of entries) entry.reject(cause);
+      return;
+    }
+    if (entries.length === 1) { entries[0]!.resolve(result); return; }
+    const byId = envelopeAnswers(result, entries.length);
+    if (!byId) { pausedUntil = Date.now() + 30_000; await alone(entries, context); return; }
+    const again: PendingRead[] = [];
+    for (const [index, entry] of entries.entries()) {
+      try { entry.resolve(rpcResult(byId.get(index + 1))); }
+      // Only an item the endpoint did not answer (a rate limit inside the envelope) is asked again, alone; missing history goes to the pool's next endpoint.
+      catch (cause) { if (cause instanceof Error && cause.message === 'PUBLIC_RPC_UNAVAILABLE') again.push(entry); else entry.reject(cause); }
+    }
+    if (again.length) await alone(again, context);
+  };
+  return async (method, params, context) => {
+    if (!allowed.has(method)) throw new Error('PUBLIC_RPC_METHOD_DENIED');
+    if (!joins.has(method) || method === 'eth_getBlockByNumber' && params[1] === true) return paced(method, params, context);
+    return new Promise<unknown>((resolve, reject) => {
+      const scope = context?.signal, key = JSON.stringify([method, params]);
+      const envelope = waiting.get(scope);
+      if (envelope?.open) {
+        const same = envelope.entries.find(entry => entry.key === key);
+        if (same) {
+          const first = { resolve: same.resolve, reject: same.reject };
+          same.resolve = value => { first.resolve(value); resolve(value); };
+          same.reject = reason => { first.reject(reason); reject(reason); };
+          return;
+        }
+        if (envelope.entries.length < limit) { envelope.entries.push({ method, params, resolve, reject, key }); return; }
+      }
+      const next: Envelope = { open: true, entries: [{ method, params, resolve, reject, key }] };
+      waiting.set(scope, next);
+      void travel(next, context);
+    });
+  };
+}
 /** An envelope given up after its attempts: never retried by the pacing queue; its reads are asked alone instead. */
 const ENVELOPE_GIVEN_UP = 'RPC_ENVELOPE_GIVEN_UP';
 function coalescingReadRpc(url: string, chainId: number, pacing: ReturnType<typeof readPacingFor>,
@@ -229,16 +340,9 @@ function coalescingReadRpc(url: string, chainId: number, pacing: ReturnType<type
     if (Date.now() < batchDisabledUntil || entries.length === 1) { await Promise.all(entries.map(solo)); return; }
     try {
       const result = await dispatch(BATCH_REQUEST, entries.map(({ method, params }, index) => ({ jsonrpc: '2.0', id: index + 1, method, params })), context);
-      const byId = new Map<number, unknown>();
-      if (Array.isArray(result)) for (const item of result) {
-        if (!item || typeof item !== 'object' || item.jsonrpc !== '2.0' || !Number.isSafeInteger(item.id) || item.id < 1 || item.id > entries.length || byId.has(item.id)
-          || ('result' in item) === ('error' in item) || ('error' in item && (!item.error || typeof item.error !== 'object'))) {
-          byId.clear(); break;
-        }
-        byId.set(item.id, item);
-      }
+      const byId = envelopeAnswers(result, entries.length);
       // Treat incomplete, rejected and ambiguous envelopes as provider incompatibility. No item from one is used.
-      if (byId.size !== entries.length) {
+      if (!byId) {
         batchDisabledUntil = Date.now() + 30_000;
         if (metrics) metrics.fallbacks += entries.length;
         await Promise.all(entries.map(solo));

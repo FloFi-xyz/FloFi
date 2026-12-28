@@ -13,7 +13,7 @@ import type { ChainTransport } from '../delegation/chains.ts';
 import { bundlerRefusal, type BundlerClient } from './bundler.ts';
 import { advanceSolanaSubmission, authorizeGroup, checkUserOperation, opOf, prepareGroup, reconcileEvmGroup, reconcileSolanaGroup, relayUserOperation, solanaOwnerDeltas,
   SOLANA_BLOCKS_PER_GROUP_TRANSACTION, SOLANA_GROUP_SEND_BUDGET_MAX_BLOCKS, solanaPreparedTtlMs, solanaSendBudget, solanaSendBudgetBlocks, type Prepared, type SerialOp,
-  type UserFundedDeps, USER_OPERATION_LOG_SCAN_BLOCKS, USER_OPERATION_LOG_SCAN_REQUESTS } from './groups.ts';
+  type UserFundedDeps, USER_OPERATION_LOG_SCAN_BLOCKS, USER_OPERATION_LOG_SCAN_REQUESTS, type RefusedOperation } from './groups.ts';
 import { assertUserFundedSubmission, GAS_PAYER_CODES } from './gas-payer.ts';
 import { TRANSFER_TOPIC } from './evm-reconcile.ts';
 import type { EvmGroupCalls } from './evm-calls.ts';
@@ -197,8 +197,9 @@ describe('BUILD-FLOFI-UNIVERSAL-WORKFLOW-002 owner user operation (ERC-4337 v0.7
 async function lostOperation(runId: string) {
   const owner = await evmWallet(), address = owner.address.toLowerCase(), receipts = new Map<string, unknown>(), sent: erc4337.PackedUserOperation[] = [];
   const state: { sequence: bigint | Error; head: bigint; logs: { blockNumber: bigint; log: Record<string, unknown> }[]; getLogs: Error | null; refusal: string | null;
-    nonceReads: number; ranges: [bigint, bigint][]; onSend: (() => void) | null; known: boolean; archiveReceiptOnly: boolean } = {
-    sequence: 0n, head: 1_000_000n, logs: [], getLogs: null, refusal: null, nonceReads: 0, ranges: [], onSend: null, known: false, archiveReceiptOnly: false };
+    nonceReads: number; ranges: [bigint, bigint][]; onSend: (() => void) | null; known: boolean; archiveReceiptOnly: boolean; finalLag: bigint;
+    /** The block the nonce key moved in, by how much, and whether the owner's own `incrementNonce` of that block did it. */ moved: { at: bigint; by: bigint; own: boolean; status: string } | null } = {
+    sequence: 0n, head: 1_000_000n, logs: [], getLogs: null, refusal: null, nonceReads: 0, ranges: [], onSend: null, known: false, archiveReceiptOnly: false, finalLag: 0n, moved: null };
   const plain = chain(address, 10n ** 18n, receipts);
   let key = 0n;
   const transport: ChainTransport = { chain: BASE, provenance: 'MOCKED', rpc: async (method, params, context) => {
@@ -207,9 +208,14 @@ async function lostOperation(runId: string) {
       state.nonceReads++;
       expect(call.data).toBe(erc4337.getNonceCall(address, key));
       if (state.sequence instanceof Error) throw state.sequence;
-      return word(key << 64n | state.sequence);
+      const tag = String(params[1]), moved = state.moved;
+      return word(key << 64n | (moved ? tag === 'latest' || BigInt(tag) >= moved.at ? moved.by : 0n : state.sequence));
     }
     if (method === 'eth_blockNumber') return '0x' + state.head.toString(16);
+    if (method === 'eth_getBlockByNumber') { const number = params[0] === 'finalized' ? '0x' + (state.head - state.finalLag).toString(16) : String(params[0]);
+      return { number, hash: '0x' + number.slice(2).padStart(64, '0'), timestamp: '0x65000000', ...params[1] === true ? { transactions: [{ hash: '0x' + 'c1'.repeat(32), from: state.moved?.own && BigInt(number) === state.moved.at ? address : '0x' + '9'.repeat(40),
+        to: erc4337.ENTRY_POINT_V0_7, input: erc4337.incrementNonceCall(key) }] } : {} }; }
+    if (method === 'eth_getTransactionReceipt' && params[0] === '0x' + 'c1'.repeat(32) && state.moved) return { status: state.moved.status, blockHash: '0x' + state.moved.at.toString(16).padStart(64, '0') };
     if (method === 'eth_getLogs') {
       if (state.getLogs) throw state.getLogs;
       expect([call.address, call.topics]).toEqual([erc4337.ENTRY_POINT_V0_7, [erc4337.USER_OPERATION_EVENT_TOPIC, p.userOpHash]]);
@@ -246,7 +252,7 @@ async function lostOperation(runId: string) {
     state.sequence = 1n;
     return txHash;
   };
-  const reconcile = (prep: Prepared = p, observeOnly = false) => reconcileEvmGroup(deps, prep, record.value, authorization.value, undefined, { observeOnly });
+  const reconcile = (prep: Prepared = p, observeOnly = false, refused?: RefusedOperation) => reconcileEvmGroup(deps, prep, record.value, authorization.value, undefined, { observeOnly, ...refused ? { refused } : {} });
   return { address, p, state, sent, mine, reconcile };
 }
 
@@ -300,16 +306,16 @@ describe('P1 review fix: a user operation the bundler forgot is decided by the c
     expect(o.sent).toHaveLength(0);
   });
 
-  it('nonce unconsumed: the same signed bytes are resent; a refusal FAILS only while the nonce is still unconsumed after it, AA25 stays pending', async () => {
+  it('nonce unconsumed: the same signed bytes are resent; a refusal ends the resends and never fails it (FA-03), AA25 stays pending', async () => {
     const o = await lostOperation('wfr_' + 'n'.repeat(26));
     // Accepted: pending (the existing "relayed again" behaviour, the same operation).
     expect(await o.reconcile()).toEqual({ status: 'PENDING' });
     expect(o.sent.map(op => erc4337.userOpHash(op, 8453))).toEqual([o.p.userOpHash]);
-    // AA21 and the nonce still unconsumed after it: provably never executed, FAILED.
+    // AA21 and the nonce still unconsumed after it: it did not execute, and whoever was handed the bytes can still include them. Refused, never FAILED.
     o.state.refusal = 'AA21 didn\'t pay prefund';
     const reads = o.state.nonceReads;
-    expect(await o.reconcile()).toEqual({ status: 'FAILED', code: 'USER_FUNDED_INSUFFICIENT_NATIVE_BALANCE', gasPaid: null, transactions: [] });
-    expect(o.state.nonceReads - reads).toBe(2);
+    expect(await o.reconcile()).toEqual({ status: 'PENDING', relayRefused: 'USER_FUNDED_INSUFFICIENT_NATIVE_BALANCE', unusedAt: o.state.head.toString() });
+    expect(o.state.nonceReads - reads).toBe(4);
     expect(o.sent).toHaveLength(2);
     // AA25 while the chain still reads the nonce unconsumed: pending (read again on the next pass).
     o.state.refusal = 'AA25 invalid account nonce';
@@ -339,9 +345,43 @@ describe('P1 review fix: a user operation the bundler forgot is decided by the c
     // While the bundler knows it, reconciliation waits for its receipt (no lost-operation path, no resend).
     expect(await o.reconcile()).toEqual({ status: 'PENDING' });
     expect(o.sent).toHaveLength(1);
-    // The same refusal when the bundler does NOT hold it, and the nonce still unconsumed after it: provably never executed, FAILED.
+    // The same refusal when the bundler does NOT hold it, and the nonce still unconsumed after it: refused, never FAILED.
     o.state.known = false; o.state.onSend = null;
-    expect(await o.reconcile()).toEqual({ status: 'FAILED', code: 'USER_OPERATION_REJECTED', gasPaid: null, transactions: [] });
+    expect(await o.reconcile()).toEqual({ status: 'PENDING', relayRefused: 'USER_OPERATION_REJECTED', unusedAt: o.state.head.toString() });
+  });
+
+  it('a refused operation is only observed: included later it reconciles; cancelled by its owner it closes once that is final, never before (FA-03)', async () => {
+    const o = await lostOperation('wfr_' + 'w'.repeat(26)), unusedAt = o.state.head, refused = { unusedAt, refresh: false };
+    expect(await o.reconcile(o.p, true, refused)).toEqual({ status: 'PENDING' });
+    o.state.head += 500n;
+    expect(await o.reconcile(o.p, true, { ...refused, refresh: true })).toEqual({ status: 'PENDING', unusedAt: o.state.head.toString() });
+    // Its nonce was used by something else. Not final yet, or logs nobody answers for: nothing is decided, and never FAILED.
+    o.state.sequence = 1n; o.state.getLogs = new Error('DELEGATION_RPC_UNAVAILABLE');
+    expect(await o.reconcile(o.p, true, refused)).toEqual({ status: 'PENDING' });
+    o.state.getLogs = new Error('DELEGATION_RPC_METHOD_FORBIDDEN');
+    expect(await o.reconcile(o.p, true, refused)).toMatchObject({ status: 'UNMATCHED', code: 'USER_OPERATION_NONCE_CONSUMED_UNRECONCILED' });
+    // Without the block it was last seen unused at, the search has no floor: as before.
+    o.state.getLogs = null;
+    expect(await o.reconcile(o.p, true, { unusedAt: null, refresh: false })).toMatchObject({ status: 'UNMATCHED' });
+    expect(await o.reconcile(o.p, true, refused)).toEqual({ status: 'FAILED', code: 'USER_OPERATION_CANCELLED', gasPaid: null, transactions: [], notExecuted: [o.p.userOpHash] });
+    expect(o.sent).toHaveLength(0);
+    // The public endpoints that refuse every log query: the owner's own cancellation, found by the block its nonce moved in, is proof enough. Anything else is not.
+    o.state.sequence = 0n; o.state.getLogs = new Error('PUBLIC_RPC_UNAVAILABLE');
+    const movedAt = unusedAt + 123n, cancelled = { status: 'FAILED', code: 'USER_OPERATION_CANCELLED', gasPaid: null, transactions: [], notExecuted: [o.p.userOpHash] };
+    o.state.moved = { at: movedAt, by: 1n, own: true, status: '0x1' };
+    expect(await o.reconcile(o.p, true, refused)).toEqual(cancelled);
+    for (const moved of [{ own: false }, { by: 2n }, { status: '0x0' }]) {
+      o.state.moved = { at: movedAt, by: 1n, own: true, status: '0x1', ...moved };
+      expect(await o.reconcile(o.p, true, refused)).toMatchObject({ status: 'UNMATCHED', code: 'USER_OPERATION_NONCE_CONSUMED_UNRECONCILED' });
+    }
+    // Not in a finalized block yet: it waits.
+    o.state.finalLag = o.state.head - movedAt + 5n; o.state.moved = { at: movedAt, by: 1n, own: true, status: '0x1' };
+    expect((await o.reconcile(o.p, true, refused)).status).not.toBe('FAILED');
+    // Included after its refusal by whoever held it: the payment is recorded, not lost.
+    const late = await lostOperation('wfr_' + 'x'.repeat(26)), from = late.state.head; late.state.head += 900n;
+    const txHash = late.mine(late.state.head - 4n);
+    expect(await late.reconcile(late.p, true, { unusedAt: from, refresh: false })).toMatchObject({ status: 'RECONCILED', transactions: [txHash] });
+    expect(late.sent).toHaveLength(0);
   });
 
   it('an unreadable EntryPoint nonce decides nothing: PENDING, nothing resent', async () => {

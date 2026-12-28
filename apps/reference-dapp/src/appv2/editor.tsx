@@ -2,6 +2,7 @@
 'use client';
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
+import { localAmount } from '../domain/token-amount-display';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { TextReplacements, useLocale } from '../i18n/locale';
 import { AutomationReference } from './automation-reference';
@@ -19,7 +20,6 @@ import { AmountAssist } from './amount-assist';
 import { SettingsSelects } from './settings-select';
 import { StageCardMotion } from './stage-card-motion';
 import { CompactOptionsContext } from '../components/compact-options';
-import { ExecutionDetailsInCardContext } from '../components/execute-workspace';
 import { assetPickerPresentation } from './asset-picker';
 import { PrivateChatHost, usePrivateMode, CHAT, closeCanvas, dragChatTo, openCanvas, repeatRequestedAt, setChatCollapsed, setChatWidth, settleRepeat, useCanvasState } from './canvas-state';
 import { ActionIcon } from '../components/action-icon';
@@ -277,7 +277,7 @@ const PHASE_PILL: Readonly<Record<string, readonly [tone: string, label: string]
  * Nothing here simulates, reviews, signs or executes: every control is the existing one, where it already was.
  */
 function PlanCard({ view, staged, closer }: { view: ShellView; staged: boolean; closer: RefObject<HTMLButtonElement | null> }) {
-  const { t: tr } = useLocale();
+  const { t: tr, language } = useLocale();
   const chrome = useEditorChrome();
   const titleId = useId();
   const { workflow, savedPlans } = view, drafts = view.drafts ?? [];
@@ -295,7 +295,7 @@ function PlanCard({ view, staged, closer }: { view: ShellView; staged: boolean; 
       // MASTER-003 P10: a bridge is named by the route it was given; until one is selected, by its router.
       const provider = step.route ?? step.provider;
       const where = [provider ? tr(provider.replace(/Cross-chain Router/g, 'Router')) : null, step.chain.split(' → ').map(side => tr(plainNetwork(side))).join(' → ')].filter(Boolean).join(' · ');
-      const what = planValue(tr(step.amount), step.pair);
+      const what = planValue(localAmount(tr(step.amount), language), step.pair);
       return <li key={step.nodeId} className={styles.planStep}>
         <span className={styles.planNumber} aria-hidden="true">{index + 1}</span>
         <span className={styles.planText}><span className={styles.planAction}><ProviderMark provider={provider} action={step.action}/><strong>{tr(step.action)}</strong></span>{where && <span className={styles.planWhere}>{where}</span>}</span>
@@ -307,7 +307,7 @@ function PlanCard({ view, staged, closer }: { view: ShellView; staged: boolean; 
       return <li key={step.id} className={styles.planStep} data-draft="">
         <span className={styles.planNumber} aria-hidden="true">{view.plan.length + index + 1}</span>
         <span className={styles.planText}><span className={styles.planAction}><ProviderMark provider={step.provider} action={step.action}/><strong>{tr(step.action)}</strong></span>{where && <span className={styles.planWhere}>{where}</span>}</span>
-        <span className={styles.planValue}>{step.amount ? planValue(tr(step.amount), step.pair) : [step.pair, tr('Amount to set')].filter(Boolean).join(' · ')}</span>
+        <span className={styles.planValue}>{step.amount ? planValue(localAmount(tr(step.amount), language), step.pair) : [step.pair, tr('Amount to set')].filter(Boolean).join(' · ')}</span>
       </li>;
     })}</ol>
     {/* The stage that is not the Canvas: the existing panel, with the Canvas it frames left to "Abrir canvas". */}
@@ -496,7 +496,7 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
         {/* The cards' token, bridge and Stocks panels open as the V2 token and network selector (`asset-picker.tsx`; the same choices); a
             card's settings name long choices briefly, with the selected one's explanation under the field (`compact-options.tsx`). */}
         {!stagedInChat && <PrivateChatHost.Provider value={{ host: privateHost, interpret: view.conversation?.interpretPrivate, setLanding: setPrivateLanding, dock: privateDock }}><CanvasHeadContext.Provider value={head}><EditorChromeProvider value={{ ...chrome, stepper: null }}>
-          <AssetPickerPresentationContext.Provider value={assetPickerPresentation}><CompactOptionsContext.Provider value={true}><CardAmountAssistContext.Provider value={AmountAssist}><ExecutionDetailsInCardContext.Provider value={true}>
+          <AssetPickerPresentationContext.Provider value={assetPickerPresentation}><CompactOptionsContext.Provider value={true}><CardAmountAssistContext.Provider value={AmountAssist}>
             {/* A mouse wheel zooms Simulate's and Execute's Canvas at the cursor too, as it does Create's (the existing wheel navigation); their
                 view is fitted once on entry and never written into Create's. */}
             <CanvasWheelZoomContext.Provider value={true}><StageViewportContext.Provider value={stageViewport}>
@@ -505,7 +505,7 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
                 {privateMode && <aside ref={setPrivateDock} className={`ph-no-capture ${styles.privateDock}`} data-private-dock="" aria-label={tr('Review')}/>}
               </div>
             </StageViewportContext.Provider></CanvasWheelZoomContext.Provider>
-          </ExecutionDetailsInCardContext.Provider></CardAmountAssistContext.Provider></CompactOptionsContext.Provider></AssetPickerPresentationContext.Provider>
+          </CardAmountAssistContext.Provider></CompactOptionsContext.Provider></AssetPickerPresentationContext.Provider>
         </EditorChromeProvider></CanvasHeadContext.Provider></PrivateChatHost.Provider>}
       </div>
     </section>

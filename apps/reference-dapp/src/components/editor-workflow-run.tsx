@@ -22,6 +22,7 @@ import { platformFeeDisclosure } from '../platform-fee/disclosure';
 import { TokenAmountText } from './token-amount-text';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useVisiblePoll } from '../state/settlement-sync';
+import { localAmount } from '../domain/token-amount-display';
 import { FUNDING_REFUSAL_TEXT } from '../domain/editor-run';
 import type { eip5792 } from '@defi-workflow-engine/reference-compiler';
 import { SOLANA_MAINNET_TRANSFER } from '@defi-workflow-engine/action-registry';
@@ -46,7 +47,7 @@ import { ReviewWalletAsks } from './review-wallet-asks';
 import { StepSummaryCard } from './operation-summary';
 import { TokenUnitsText } from './token-amount-text';
 import { CopyValue } from './copy-value';
-import { TechnicalBody, TechnicalGroup } from './technical-body';
+import { TechnicalGroup } from './technical-body';
 import { WALLET_BATCH_OUTCOME_UNKNOWN, canEndWorkflow, haltedAs, refusedInWallet, refusedPaymentEndsAt, walletBatchRefusalCode } from '../workflow-runs/state-machine';
 import { useLocale } from '../i18n/locale';
 import { translate } from '../i18n/translate';
@@ -1493,11 +1494,12 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
     : run?.groups[g.index]?.maxFee?.token ? tr(tokenFeeKey(run.groups[g.index]!.chain), groupFee(run.groups[g.index]!.maxFee!), run.groups[g.index]!.maxFee!.token!.symbol) : null;
   const circleWords = (g: EditorExecutionReview['groups'][number]) => circleDetails(g.gasPayment ?? run?.groups[g.index]?.gasPayment ?? null).replace(/^ · /, '');
   // Not FloFi Wallet's own batch (MASTER-002, P01): no wallet holds a request of it to reject.
-  const expiredQuote = (g: EditorExecutionReview['groups'][number]) => run?.groups[g.index]?.state === 'PREPARED' && !run.groups[g.index]!.flofiSends && run.groups[g.index]!.validUntil && Date.parse(run.groups[g.index]!.validUntil!) <= now
+  const expiredQuote = (g: { readonly index: number }) => run?.groups[g.index]?.state === 'PREPARED' && !run.groups[g.index]!.flofiSends && run.groups[g.index]!.validUntil && Date.parse(run.groups[g.index]!.validUntil!) <= now
     ? tr(freshRequest ? 'its quote expired at {0}: reject the request in your wallet; FloFi prepares a fresh one'
       : phase === 'wallet' ? 'its quote expired at {0}: reject the request in your wallet; FloFi does not prepare another one for this workflow'
       : 'its quote expired at {0}: FloFi does not ask your wallet for it again; check your wallet\'s activity, then you can end the workflow',
     fmtTime(run.groups[g.index]!.validUntil!, language)) : null;
+  const currentQuote = currentGroup && expiredQuote(currentGroup);
   const amountRows = review ? review.steps.flatMap(step => {
     const live = runStep(step.index), planned = plannedOf(step.index);
     const spend = amountText(planned?.spend) ?? amountText(step.spend), expected = amountText(planned?.expected) ?? amountText(step.expected), minimum = amountText(planned?.minimum) ?? amountText(step.minimum);
@@ -1668,8 +1670,9 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
   // BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004: Workflow progress, by default, says what the owner needs — the workflow's status; each step's operation,
   // network, amounts (as reconciled where the record has them, else what the prepared request signed), recipient and (several steps) state; the
   // network and FloFi fees; a link to each transaction. Every other fact it showed (mechanism, calls, signatures, reconciliation terms, full
-  // transaction hashes, limits, identifiers) is unchanged under "Details" — open while the owner is asked to authorize anything. Errors,
-  // warnings, recovery notes and controls stay where they were. Presentation only: the same run, handlers and gates.
+  // transaction hashes, limits, identifiers) stays in the run's record. BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P04): no "Details" disclosure; what a pending
+  // signature still guarantees (each step's minimum, the Aave health factor) is a row here until the step settles. Errors, warnings, recovery notes and
+  // controls stay where they were. Presentation only: the same run, handlers and gates.
   const runStatus: readonly [string, string] | null = !run ? null : run.state === 'COMPLETED' ? ['Workflow completed', 'ready']
     : run.state === 'HALTED' ? [halted === 'PARTIAL' ? 'Workflow partially completed' : 'Workflow stopped', 'attention']
     : run.state === 'ATTENTION' ? ['Workflow needs attention', 'attention'] : run.state === 'FAILED' ? ['Workflow failed', 'failed']
@@ -1708,12 +1711,14 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
         const spent = spentFact ? receivedText(spentFact, refs) : amountText(planned?.spend) ?? amountText(reviewed?.spend) ?? amountText(payment?.spend);
         const recipient = planned?.recipient ?? reviewed?.recipient ?? payment?.recipient ?? null, owner = review?.owner ?? group?.feePayer ?? null, explorer = explorerOf(step);
         const network = reviewed?.network ?? (group ? networkLabel(group.chain) : null);
+        const minimum = step.state === 'RECONCILED' || step.action === 'bridge' ? null : amountText(planned?.minimum) ?? amountText(reviewed?.minimum);
         return <li key={step.index} data-step-state={step.state}>
           <p className="editor-run-summary-head"><strong>{run.stepCount > 1 ? `${tr('Step {0}', String(step.index + 1))} · ` : ''}{tr(ACTION[step.action] ?? step.action)}</strong>
             {network && <span className="muted"> · {tr(network)}</span>}
-            {run.stepCount > 1 && <span className="editor-run-summary-state">{step.state === 'RECONCILED' ? tr('Completed') : stepWords(run, step)}</span>}</p>
-          {(spent || recipient || (step.outcome?.received.length ?? 0) > 0) && <dl className="editor-run-summary-rows">
+            {(run.stepCount > 1 || step.state !== 'RECONCILED') && <span className="editor-run-summary-state">{step.state === 'RECONCILED' ? tr('Completed') : stepWords(run, step)}</span>}</p>
+          {(spent || minimum || recipient || (step.outcome?.received.length ?? 0) > 0) && <dl className="editor-run-summary-rows">
             {spent && <div><dt>{tr(payment && (step.state !== 'RECONCILED' || !spentFact) ? 'Planned amount' : step.action === 'transfer' ? 'You sent' : 'Spends')}</dt><dd className="numeric"><TokenAmountText value={spent}/></dd></div>}
+            {minimum && <div><dt>{tr('Minimum (your slippage limit)')}</dt><dd className="numeric"><TokenAmountText value={minimum} rounding="down"/></dd></div>}
             {step.outcome?.received.map(r => <div key={r.asset}><dt>{tr('You received')}</dt>
               <dd className="numeric"><TokenAmountText value={receivedText(r, [planned?.expected, reviewed?.expected, planned?.spend, reviewed?.spend])}/></dd></div>)}
             {recipient && <div><dt>{tr('To')}</dt><dd><CopyValue value={recipient} label="Recipient" step={step.index + 1}
@@ -1729,7 +1734,8 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
         return [...principalRows(g), ...fee ? [<div key={`fee-${g.index}`}><dt>{tr('Network fee')}{where}</dt><dd>{fee}</dd></div>] : [],
           ...flofi ? [<div key={`flofi-${g.index}`} data-platform-fee={flofi.collected ? 'collected' : 'charged'}><dt>{flofi.label}{where}</dt><dd>{flofi.value}</dd></div>] : []];
       });
-      return rows.length ? <dl className="editor-run-summary-rows editor-run-summary-fees">{rows}</dl> : null;
+      const health = authorizingHere ? healthRows : [];
+      return rows.length + health.length ? <dl className="editor-run-summary-rows editor-run-summary-fees">{rows}{health}</dl> : null;
     })()}
   </div>;
   return <section className={`editor-workflow-run panel${fresh ? ' editor-review-block' : ''}`} aria-label={tr('Whole workflow')} data-run-phase={phase} data-run-state={run?.state ?? undefined}
@@ -1786,7 +1792,7 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
         <ReviewWalletAsks>
           {/* UX-03: each token approval as "Access to <token>": its limit and who may spend it, before anything is signed (same approvals as before). */}
           {(block.access ?? []).map(line => <div key={`${line.step}:${line.symbol}`} className="review-access-row" data-review-access={line.symbol}><dt>{tr('Access to {0}', line.symbol)}</dt>
-            <dd><span className="numeric" title={line.full ?? undefined}>{tr('Up to {0}', line.limit)}</span><small className="review-block-qualifier">{tr('{0} can use it', line.spender)}</small></dd></div>)}
+            <dd><span className="numeric" title={line.full ?? undefined}>{tr('Up to {0}', localAmount(line.limit, language === 'PT' ? 'PT' : 'EN'))}</span><small className="review-block-qualifier">{tr('{0} can use it', line.spender)}</small></dd></div>)}
           {(block.otherPermissions ?? block.permissions).length > 0 && <div><dt>{tr(block.access?.length ? 'Other permissions' : 'Token access')}</dt>
             <dd>{(block.otherPermissions ?? block.permissions).map((line, index) => <span key={index} className="review-block-permission" title={line.full ?? undefined}>{rich(tr, line)}</span>)}</dd></div>}
           <div><dt>{tr('Expected wallet confirmations')}</dt><dd><span>{rich(tr, block.walletRequests)}</span>{block.setup && <small className="review-block-qualifier">{rich(tr, block.setup)}</small>}
@@ -1843,31 +1849,8 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
     {!fresh && !review && !run && state.canReview && <p>{tr('FloFi checks every step together — amounts, minimums, fees and Aave risk — and asks your wallet only once where it can batch. Nothing is signed or sent by a review.')}</p>}
     {review && !fresh && !run && <>{nativeLater}{circleOnApproval}{technical}</>}
     {run && <>{nativeLater}{circleOnApproval}{runSummary}</>}
-    {run && <details className="review-panel-technical review-block-technical editor-run-details" open={authorizingHere}><summary>{tr('Details')}</summary><TechnicalBody label="Details">
-      {run.state === 'COMPLETED' && <p className="editor-run-reconciled">{tr('Every step reconciled.')}</p>}
-      {review ? technical : <>
-      {/* After a reload the Review is not in this tab any more: the run's own progress is shown from the server (amounts as reconciled). */}
-      <ol className="editor-run-steps" aria-label={tr('Steps')}>
-        {run.steps.map(step => {
-          const planned = run.groups.flatMap(g => g.planned?.steps ?? []).find(s => s.index === step.index) ?? null;
-          return <li key={step.index} data-step-state={step.state}>
-            <strong>{tr('Step {0}', String(step.index + 1))} · {tr(ACTION[step.action] ?? step.action)}</strong>
-            <dl className="editor-run-amounts">
-              {planned?.spend && <div><dt>{tr('Spends')}</dt><dd><TokenAmountText value={planned.spend.text} rounding="up" marker/></dd></div>}
-              {planned?.minimum && <div><dt>{tr('Minimum (your slippage limit)')}</dt><dd><TokenAmountText value={planned.minimum.text} rounding="down"/></dd></div>}
-              {planned?.recipient && <div><dt>{tr('To')}</dt><dd><code className="editor-run-recipient">{planned.recipient}</code></dd></div>}
-              {step.outcome?.received.map(r => <div key={r.asset}><dt>{tr('Received (reconciled)')}</dt><dd><TokenAmountText value={receivedText(r, [planned?.expected, planned?.spend])}/></dd></div>)}
-            </dl>
-            <span className="workflow-run-state">{stepWords(run, step)}</span>
-            {step.outcome?.submissions.map(tx => tx.explorerUrl ? <a key={tx.hash} href={tx.explorerUrl} target="_blank" rel="noreferrer"><code>{tx.hash.slice(0, 10)}…</code></a> : <code key={tx.hash}>{tx.hash.slice(0, 10)}…</code>)}
-          </li>;
-        })}
-      </ol>
-      <dl className="editor-run-facts">{run.groups.map(g => <div key={g.index}><dt>{run.groups.length > 1 ? tr('Group {0}', String(g.index + 1)) : tr('Wallet request')}</dt>
-        {/* Review round 2: a reconciled sponsored batch says FloFi paid its gas (as with a Review in this tab), never that the wallet did. */}
-        <dd>{tr(howOf(g, Boolean(g.solanaBatch)))} · {groupWords(g)}</dd></div>)}</dl>
-      {/* Its fee (at most, or as paid) is in the default view above (`runFee`), said once. */}
-    </>}</TechnicalBody></details>}
+    {/* An expired request says what the owner can still do with it, in view (P04: there is no "Details" disclosure to look for it in). */}
+    {review && currentQuote && <p role="status" data-emphasis="attention">{tr('Quote')}: {currentQuote}</p>}
     {refusal && !fresh && <p className="error-banner" role="alert">{refusal}</p>}
     {/* Board 07: a native-fee shortfall found while preparing this Review shows the server's own numbers (no run exists yet: nothing was sent). */}
     {feeBlocked && <BlockerPanel simulation={stage === 'simulate'} title={refusal ?? ''} message={refusal ?? ''} error={review!.refusal!.code} owner={review!.owner}
