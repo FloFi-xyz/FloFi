@@ -438,10 +438,13 @@ describe('the robinhood-swap cloud flow carries the gasless methods', () => {
     const s = service(), run = await reviewed(s), runId = run.quote.executionId;
     const project = (value: PublicRun) => flow.projector(runId + '.jsonl', new TextEncoder().encode(JSON.stringify(value) + '\n'))!;
     const begun = await s.beginGasless(runId, owner.address);
-    expect(project(s.load(runId)).run).toMatchObject({ status: 'SIGNING', ownerAccount: owner.address, needsObservation: false });
+    // The record keeps 0x's own state; its row has the one `execution_attempts` accepts, or PostgreSQL refuses the whole write (`gasless-swap-cloud.pg.test.ts`).
+    expect(s.load(runId).gasless).toMatchObject([{ state: 'SIGNING' }]);
+    expect(project(s.load(runId)).run).toMatchObject({ status: 'PREPARED', ownerAccount: owner.address, needsObservation: false, attempts: [{ state: 'PREPARED', transactionHash: null }] });
     zx.script.settle = false;
     const submitted = await s.submitGasless(runId, begun.attempt.attemptId, { approval: sign(begun.approval), trade: sign(begun.trade)! });
-    expect(project(submitted).run).toMatchObject({ status: 'SUBMITTED', needsObservation: true });
+    expect(submitted.gasless).toMatchObject([{ state: 'SUBMITTED' }]);
+    expect(project(submitted).run).toMatchObject({ status: 'PENDING', needsObservation: true, attempts: [{ state: 'PENDING', transactionHash: null }] });
     zx.settle(run.quote.gas!.zeroEx!.trade.hash);
     const done = await s.observe(runId), projected = project(done);
     expect(projected.run).toMatchObject({ status: 'RECONCILED', needsObservation: false, hasEvidence: true, errorCode: null });

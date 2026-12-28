@@ -59,6 +59,7 @@ stored, and a later settlement with another hash was refused. A third was found 
 
 Each state now maps to the one the table has, and a hash is copied only when it is final. An unknown result stays unknown and is reconciled. No migration: the table was right.
 `backend/gasless-swap-cloud.pg.test.ts` runs the whole life of a swap on PostgreSQL, in 9 tests. The first 8 were seen failing on the code before.
+`server/zeroex-gasless/robinhood-gasless.test.ts` asserted two of the refused states in the copy, without a database. It now asserts the accepted ones, beside the provider's in the record.
 
 ## Reused
 
