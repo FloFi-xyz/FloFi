@@ -9,7 +9,7 @@
 import type { ReactNode } from 'react';
 import { useLocale } from '../i18n/locale';
 import { EXECUTION_PHASE_TONE } from '../domain/execution-phase';
-import { RecipientFull } from './operation-summary';
+import { RecipientFull } from './copy-value';
 import { STEPS_COMPLETED, type WorkflowProgressView } from '../domain/workflow-progress';
 
 /** What the next step of a step-by-step workflow is, while the Execute view continues it in place (never back to Simulate). */
