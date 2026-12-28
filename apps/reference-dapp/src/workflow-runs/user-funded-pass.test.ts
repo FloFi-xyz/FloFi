@@ -5,13 +5,14 @@
  * while it is AUTHORIZED (provably nothing sent), and once anything may have been sent it is never recorded FAILED while its blockhash is valid.
  */
 import { describe, expect, it } from 'vitest';
-import { createMockedSolanaTransferChain, createMockedSolanaWallet } from '@defi-workflow-engine/reference-compiler';
+import { createMockedSolanaTransferChain, createMockedSolanaWallet, erc4337 } from '@defi-workflow-engine/reference-compiler';
 import { requirementOf } from '../delegation/steps.ts';
 import { guarded } from '../delegation/chains.ts';
 import { createEvmDouble } from '../delegation/harness/evm-double.ts';
 import { ARBITRUM_MAINNET_SWAP } from '../domain/public-testnet-swap.ts';
 import { evmCallsOf, type EvmGroupCalls } from '../user-funded/evm-calls.ts';
 import { composeWorkflow } from '../engine/strategy-engine';
+import { bundlerRefusal, type BundlerClient } from '../user-funded/bundler.ts';
 import { authorizeGroup, prepareGroup, type Prepared, type SolanaGroupTx, type UserFundedDeps } from '../user-funded/groups.ts';
 import type { GroupPatch, GroupRecord, GroupState, RunPatch, RunRecord, RunStepRecord, StepPatch, WorkflowRunStore } from './pg-store.ts';
 import { WALLET_BATCH_SETTLE_MS, type RunState, type StepState } from './state-machine.ts';
@@ -590,5 +591,48 @@ describe('KAN-20 C.4 (H1 + H3): an expired, unsigned Solana Batch Payment prepar
     expect(b.chain.state.sent).toHaveLength(1);
     expect(patches.map(p => (p.bound as { used?: string } | undefined)?.used)).toEqual(['10000000', '20000000', '30000000']);
     expect(patches.map(p => p.outcome?.spent)).toEqual([1, 2, 3].map(i => [{ asset: `${SOLANA}/token:So11111111111111111111111111111111111111112`, amount: String(i * 10_000_000) }]));
+  });
+});
+
+describe('BUILD-FLOFI-EXECUTION-RELIABILITY-004 (FA-03): an owner-paid operation the relay refuses after it was handed over', () => {
+  it('stays in flight, is sent no more, and closes only when its owner cancels it: the run is never told that it failed while it can still pay', async () => {
+    const { mem, deps } = await setup({ transactions: 1 });
+    const EVM = 'eip155:8453', OWNER_EVM = '0x' + '1a'.repeat(20), key = 77n, userOpHash = '0x' + 'ab'.repeat(32);
+    let sequence = 0n, head = 9_000, sends = 0, refusal = 'no';
+    const transport = guarded(EVM, 'read', 'MOCKED', async (method, params) => {
+      if (method === 'eth_blockNumber') return '0x' + head.toString(16);
+      if (method === 'eth_getLogs') return [];
+      if (method === 'eth_getBlockByNumber') { const number = params[0] === 'finalized' ? '0x' + head.toString(16) : String(params[0]); return { number, hash: '0x' + number.slice(2).padStart(64, '0'), timestamp: '0x65000000' }; }
+      if (method === 'eth_call') return '0x' + (key << 64n | sequence).toString(16).padStart(64, '0');
+      throw new Error(`UNEXPECTED_${method}`);
+    });
+    const bundler = { chainId: 8453, receipt: async () => null, known: async () => false, send: async () => { sends++; throw bundlerRefusal(refusal); } } as unknown as BundlerClient;
+    const userFunded: UserFundedDeps = { chains: [EVM], evm: () => transport, bundler: () => bundler, solana: null, jupiter: null, now: () => NOW };
+    const op = { sender: OWNER_EVM, nonce: erc4337.userOpNonce(key, 0n).toString(), callData: '0x', accountGasLimits: '0x' + '0'.repeat(64), preVerificationGas: '1', gasFees: '0x' + '0'.repeat(64) };
+    mem.setGroup({ namespace: 'eip155', chain: EVM, feePayer: OWNER_EVM, strategy: 'EVM_USER_OPERATION', state: 'SUBMITTED', validUntil: null, authorization: { kind: 'EVM_USER_OPERATION', signature: '0x' },
+      prepared: { kind: 'EVM_USER_OPERATION', chainId: 8453, group: { chain: EVM, chainId: 8453, owner: OWNER_EVM, calls: [], steps: [] }, op, userOpHash }, submission: { userOpHash } } as never);
+    const pass = (at = NOW) => userFundedPass({ ...deps(), userFunded: { ...userFunded, now: () => at }, now: () => at }, mem.run());
+    expect(await pass()).toMatchObject({ state: 'RUNNING' });
+    expect(mem.group()).toMatchObject({ state: 'SUBMITTED', code: null, outcome: { relayRefused: 'USER_OPERATION_REJECTED', unused: { block: '9000' } } });
+    // Looked at less often, never sent again, and the block it was last seen unused at follows the chain once a day.
+    const writes = mem.writes.length; head += 100;
+    expect(await pass()).toMatchObject({ state: 'RUNNING', retryMs: 60_000 }); expect(mem.writes).toHaveLength(writes);
+    head += 1_000; await pass(new Date(NOW.getTime() + 24 * 3_600_000 - 1)); expect(mem.writes).toHaveLength(writes);
+    const later = new Date(NOW.getTime() + 24 * 3_600_000); mem.setRun({ expiresAt: new Date(NOW.getTime() - 1) });
+    await pass(later); expect(mem.group()).toMatchObject({ state: 'SUBMITTED', outcome: { relayRefused: 'USER_OPERATION_REJECTED', unused: { block: '10100' } } });
+    expect(sends).toBe(1); expect(mem.steps().map(s => s.state)).toEqual(['DELEGATED']);
+    sequence = 1n; head += 50;
+    expect(await pass(later)).toMatchObject({ state: 'FAILED', code: 'USER_OPERATION_CANCELLED' });
+    expect(mem.group()).toMatchObject({ state: 'FAILED', code: 'USER_OPERATION_CANCELLED' }); expect(mem.steps().map(s => [s.state, s.code])).toEqual([['FAILED', 'USER_OPERATION_CANCELLED']]);
+    expect(sends).toBe(1);
+
+    // Refused only for want of ETH: the same bytes are offered again, so adding it is enough and nobody has to cancel.
+    refusal = 'AA21 didn\'t pay prefund'; sequence = 0n; sends = 0;
+    const poor = await setup({ transactions: 1 });
+    poor.mem.setGroup({ ...mem.group(), state: 'SUBMITTED', code: null, outcome: null } as never);
+    const again = () => userFundedPass({ ...poor.deps(), userFunded }, poor.mem.run());
+    await again(); await again(); await again();
+    expect(sends).toBe(3); expect(poor.mem.group()).toMatchObject({ state: 'SUBMITTED', outcome: { relayRefused: 'USER_FUNDED_INSUFFICIENT_NATIVE_BALANCE' } });
+    expect(poor.mem.writes.filter(write => write.startsWith('group:'))).toHaveLength(1);
   });
 });

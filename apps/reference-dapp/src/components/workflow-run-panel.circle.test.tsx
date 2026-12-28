@@ -67,6 +67,19 @@ describe('MASTER-003 P03: a Solana group stopped because an earlier request of i
   });
 });
 
+describe('BUILD-FLOFI-EXECUTION-RELIABILITY-004 (FA-03): a signed operation the relay refused, on /approve', () => {
+  const refused = (patch: Partial<Group> = { relayRefused: 'REFUSED' }): WorkflowRunClaim => { const c = claim(signedOperation({ state: 'SUBMITTED', code: null, ...patch })); return { ...c, run: { ...c.run, state: 'RUNNING', code: null } }; };
+  it('offers its cancellation while the run waits, and nothing once it is cancelled (EN/PT)', () => {
+    expect(render(refused())).toContain('FloFi could not send Steps 1–2, but your signature is still valid. Cancel it with one transaction from your own wallet to end it.');
+    expect(render(refused())).toContain('Cancel the signed operation for Steps 1–2 in my wallet');
+    expect(render(refused(), 'PT')).toContain('A FloFi não conseguiu enviar Etapas 1–2, mas a sua assinatura continua válida.');
+    expect(render(refused({ relayRefused: 'NEEDS_FUNDS' }))).toContain('FloFi could not send Steps 1–2: this wallet needs ETH for the network fee. It is sent once the ETH arrives, or you can cancel it from your wallet.');
+    expect(render(refused({}))).not.toContain('Cancel the signed operation');
+    const c = refused({ state: 'FAILED', code: 'USER_OPERATION_CANCELLED' }), over = { ...c, run: { ...c.run, state: 'FAILED' as const, code: 'USER_OPERATION_CANCELLED' } };
+    expect(render(over)).not.toContain('Cancel the signed operation');
+  });
+});
+
 describe('MASTER-003 P08: a Circle-paid operation the network never included, on /approve', () => {
   const ended = (patch: Partial<Group> = {}, run: Partial<WorkflowRunClaim['run']> = {}): WorkflowRunClaim => {
     const c = claim(signedOperation({ signing: 'WHEN_DUE', state: 'FAILED', code: 'CIRCLE_OPERATION_NOT_INCLUDED', gasPayment: circle, ...patch }));

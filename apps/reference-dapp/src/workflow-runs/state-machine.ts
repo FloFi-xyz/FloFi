@@ -140,6 +140,11 @@ export const EARLIER_REQUEST_STOPS: readonly string[] = Object.freeze(['BATCH_PA
  */
 export const WALLET_BATCH_NOT_EXECUTED = 'WALLET_BATCH_NOT_EXECUTED', WALLET_BATCH_ANSWER_RECOVERED = 'WALLET_BATCH_ANSWER_RECOVERED';
 /**
+ * BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P01): how often the worker asks the chain again about a stopped run's unknown batch while nobody could read it, and for how
+ * long after the run stopped. A conclusive look ends it at once.
+ */
+export const CLOSED_BATCH_RETRY_MS = 6 * 3_600_000, CLOSED_BATCH_WATCH_MS = 90 * 24 * 3_600_000;
+/**
  * BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001 (History deletion): the code an ended run's wallet batch group and its steps carry when the owner's
  * wallet rejected the batch AND the server proved from the chain that it was never sent (`user-funded/decline-proof.ts`): nothing was sent.
  */
@@ -156,6 +161,13 @@ export const CIRCLE_OPERATION_NOT_INCLUDED = 'CIRCLE_OPERATION_NOT_INCLUDED';
  */
 export const CIRCLE_OPERATION_INCLUDED_LATE = 'CIRCLE_OPERATION_INCLUDED_LATE', CIRCLE_OPERATION_CANCELLED = 'CIRCLE_OPERATION_CANCELLED',
   CIRCLE_OPERATION_NUMBER_USED = 'CIRCLE_OPERATION_NUMBER_USED';
+/**
+ * BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P05, FA-03): the code of a group whose owner-paid operation was refused by the relay and whose nonce its owner then used for
+ * something else (`user-funded/groups.ts`): its steps never ran and never can.
+ */
+export const USER_OPERATION_CANCELLED = 'USER_OPERATION_CANCELLED';
+/** How often a refused operation that no deadline ends is looked at while its owner has not cancelled it, and how old the block it was last seen unused at may get. */
+export const REFUSED_OPERATION_RETRY_MS = 60_000, REFUSED_OPERATION_REFRESH_MS = 24 * 3_600_000;
 /** How long the worker keeps reading such an operation after its group closed, and how often. Its owner opening the run reads it whenever that is. */
 export const AFTER_CLOSE_WATCH_MS = 24 * 3_600_000, AFTER_CLOSE_RETRY_MS = 10 * 60_000;
 /**

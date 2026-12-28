@@ -107,6 +107,10 @@ export const portugueseUserFunded: Readonly<Record<string, string>> = {
   'Waiting for your wallet to report the batch…': 'Aguardando a sua carteira informar o lote…',
   'The network did not include {0}. Its payments can no longer run, but it could still cost its network fee until you cancel it with one transaction from your own wallet.':
     'A rede não incluiu {0}. Os pagamentos não podem mais ser executados, mas a operação ainda pode custar a taxa de rede até você cancelá-la com uma transação da sua própria carteira.',
+  'FloFi could not send {0}: this wallet needs ETH for the network fee. It is sent once the ETH arrives, or you can cancel it from your wallet.':
+    'A FloFi não conseguiu enviar {0}: falta ETH nesta carteira para a taxa de rede. O envio acontece quando o ETH chegar, ou você pode cancelar pela sua carteira.',
+  'FloFi could not send {0}, but your signature is still valid. Cancel it with one transaction from your own wallet to end it.':
+    'A FloFi não conseguiu enviar {0}, mas a sua assinatura continua válida. Cancele com uma transação da sua própria carteira para encerrar.',
   'You signed {0} as an operation FloFi did not relay. It stays valid until you cancel it with one transaction from your own wallet.':
     'Você assinou {0} como uma operação que a FloFi não encaminhou. Ela continua válida até você cancelá-la com uma transação da sua própria carteira.',
   'Cancel the signed operation for {0} in my wallet': 'Cancelar na minha carteira a operação assinada de {0}',

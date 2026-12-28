@@ -18,7 +18,7 @@ import { discoverIncidents } from '../admin/support/incidents.ts';
 import { checkHistoricalWalletBatch } from '../admin/support/wallet-batch-investigation.ts';
 import { evmCallsOf, type EvmGroupCalls } from '../user-funded/evm-calls.ts';
 import type { WalletBatchSettlement } from '../admin/support/wallet-batch-recovery.ts';
-import { workflowRunHandlers } from './worker.ts';
+import { sweepWorkflowRuns, workflowRunHandlers } from './worker.ts';
 import { advanceRun } from './runner.ts';
 import { surfacesOf } from './surface-parity.test-harness.ts';
 import { workflowRunHarness } from './workflow-run.test-harness.ts';
@@ -239,17 +239,59 @@ async function closedAsUnknown(db: TestDatabase['db'], asset: 'USDC' | 'ETH', ex
   const check = () => checkHistoricalWalletBatch({ db, tenantId }, { runId: s.runId, index: 0, actor: 'cli', walletStatus: null, now: s.h.d.now() }, c => s.h.runs.userFunded!.evm(c));
   const items = async () => (await db.query(`SELECT id, payload FROM work_items WHERE tenant_id = $1 AND payload->>'closedBatches' = 'approved' ORDER BY id`, [tenantId])).rows;
   /** The worker takes the approved item. */
-  const work = async () => {
+  const work = async (closedBatches: 'approved' | 'automatic' = 'approved') => {
     const handlers = workflowRunHandlers({ store: s.h.store, runtime: s.h.flows.runtime, delegation: s.h.d.store, policyFor: () => null, now: s.h.d.now, log: () => undefined, userFunded: s.h.runs.userFunded ?? null });
     const settled: unknown[] = [];
-    await handlers['workflow-run.advance']({ payload: { runId: s.runId, closedBatches: 'approved' }, createdAt: s.h.d.now(), deliveries: 1 } as never, async outcome => { settled.push(outcome); return true; }, undefined as never);
+    await handlers['workflow-run.advance']({ payload: { runId: s.runId, closedBatches }, createdAt: s.h.d.now(), deliveries: 1 } as never, async outcome => { settled.push(outcome); return true; }, undefined as never);
     return settled;
   };
   const rows = async () => (await db.query(`SELECT to_jsonb(r) AS r, (SELECT jsonb_agg(to_jsonb(g) ORDER BY group_index) FROM workflow_run_groups g WHERE g.run_id = r.run_id) AS g,
     (SELECT jsonb_agg(to_jsonb(x) ORDER BY step_index) FROM workflow_run_steps x WHERE x.run_id = r.run_id) AS s FROM workflow_runs r WHERE r.run_id = $1`, [s.runId])).rows[0];
   const listed = async () => (await discoverIncidents(db, tenantId, s.h.d.now())).incidents.some(i => i.id === `wfr:${s.runId}`);
-  return { ...s, hash, settle, check, items, work, rows, listed };
+  /** What the sweep queued by itself for this run and has not been taken yet; `take` ends whatever is queued, as a worker that finished it does. */
+  const queued = async () => (await db.query(`SELECT payload->>'closedBatches' AS asked FROM work_items WHERE tenant_id = $1 AND dedupe_key = $2 AND state = 'READY'`, [tenantId, s.runId])).rows.map(r => r.asked);
+  const take = () => db.query(`UPDATE work_items SET state = 'DONE', completed_at = now(), created_at = $3 WHERE tenant_id = $1 AND dedupe_key = $2 AND state = 'READY'`, [tenantId, s.runId, s.h.d.now()]);
+  const sweep = () => sweepWorkflowRuns(s.h.store, db, tenantId, s.h.d.now());
+  return { ...s, hash, settle, check, items, work, rows, listed, queued, take, sweep };
 }
+
+describe('BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P01): the worker reads a closed unknown batch again by itself', () => {
+  it('settles one that never ran, once, with nobody asking: it leaves the incidents and no record is rewritten', withDatabase(async db => {
+    const s = await closedAsUnknown(db, 'ETH'), before = await s.rows();
+    // The run's own last observation is still queued: nothing is put in its place.
+    await s.sweep(); expect(await s.queued()).toEqual([null]);
+    await s.take(); s.h.d.advance(6 * 3_600_000 + 1_000);
+    await s.sweep(); await s.sweep(); expect(await s.queued()).toEqual(['automatic']);
+    expect(await s.work('automatic')).toEqual([{ outcome: 'DONE' }]);
+    expect((await s.h.store.events(s.runId, 1_000)).filter(e => e.kind === 'GROUP_AFTER_CLOSE')).toEqual([expect.objectContaining({ code: 'WALLET_BATCH_NOT_EXECUTED' })]);
+    expect(await s.listed()).toBe(false); expect(await s.rows()).toEqual(before); expect(s.base.control.sends()).toBe(0);
+    await s.take(); s.h.d.advance(7 * 3_600_000); await s.sweep(); expect(await s.queued()).toEqual([]);
+  }));
+  it('asks again after six hours while nobody can read the chain, and stops ninety days after the run did', withDatabase(async db => {
+    const s = await closedAsUnknown(db, 'ETH'); await s.take(); s.h.d.advance(6 * 3_600_000 + 1_000);
+    await s.sweep(); s.faults.down = true;
+    // Nobody waits for it: the next sweep that is due asks again, never this item within the hour.
+    expect(await s.work('automatic')).toEqual([{ outcome: 'DONE' }]);
+    await s.take(); await s.sweep(); expect(await s.queued()).toEqual([]);
+    s.h.d.advance(6 * 3_600_000 + 1_000); await s.sweep(); expect(await s.queued()).toEqual(['automatic']);
+    expect(await s.listed()).toBe(true); expect((await s.h.store.groups(s.runId))[0]!.code).toBe('WALLET_BATCH_OUTCOME_UNKNOWN');
+    await s.take();
+    // The row's own clock says when it stopped.
+    s.h.d.advance((await s.h.store.byId(s.runId))!.updatedAt.getTime() + 91 * 24 * 3_600_000 - s.h.d.now().getTime()); await s.sweep(); expect(await s.queued()).toEqual([]);
+  }));
+  it('a batch that did run names its transaction and stays an incident; a look that decides nothing is written down once and never repeated', withDatabase(async db => {
+    const s = await closedAsUnknown(db, 'USDC', true); await s.take(); s.h.d.advance(6 * 3_600_000 + 1_000);
+    await s.sweep(); await s.work('automatic'); await s.work('automatic');
+    expect((await s.h.store.events(s.runId, 1_000)).filter(e => e.kind === 'GROUP_AFTER_CLOSE')).toEqual([expect.objectContaining({ code: 'WALLET_BATCH_ANSWER_RECOVERED' })]);
+    expect((await s.h.store.groups(s.runId))[0]!.code).toBe('WALLET_BATCH_OUTCOME_UNKNOWN'); expect(await s.listed()).toBe(true);
+    await s.take(); s.h.d.advance(7 * 3_600_000); await s.sweep(); expect(await s.queued()).toEqual([]);
+
+    const other = await closedAsUnknown(db, 'ETH'), group = (await other.h.store.groups(other.runId))[0]!, preparedAt = String(group.prepared!.preparedAt);
+    await other.h.store.recordBatchWindow(other.runId, 0, preparedAt, 'BATCH_WINDOW_ACCOUNT_OPERATION_FOUND', { elsewhere: true });
+    await other.take(); other.h.d.advance(6 * 3_600_000 + 1_000); await other.sweep(); expect(await other.queued()).toEqual([]);
+    expect((await other.h.store.groups(other.runId))[0]!.code).toBe('WALLET_BATCH_OUTCOME_UNKNOWN'); expect(await other.listed()).toBe(true);
+  }));
+});
 
 describe('BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P07): the operator procedure for runs that closed as unknown', () => {
   it('lists by default and writes nothing; applies ONE approved run whose check proved it; the worker proves it again and every surface says so, no record rewritten', withDatabase(async db => {

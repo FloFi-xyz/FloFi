@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { AllowanceObservation } from '../domain/financial-observation.ts';
 import type { Rpc } from './public-testnet-service.ts';
+import { ahead } from './read-ahead.ts';
 
 /** Repeated polling must not fill an append-only run log with unchanged facts. Keep the timestamp of the last stored observation. */
 export function retainAllowanceObservation(before: AllowanceObservation | undefined, after: AllowanceObservation | undefined): AllowanceObservation | undefined {
@@ -11,8 +12,9 @@ export function retainAllowanceObservation(before: AllowanceObservation | undefi
 export async function observeEvmAllowance(rpc: Rpc, identity: Pick<AllowanceObservation, 'chain' | 'owner' | 'token' | 'spender'>, observedAt: string): Promise<AllowanceObservation> {
   const base = { ...identity, observedAt };
   try {
-    if (BigInt(String(await rpc('eth_chainId', []))) !== BigInt(identity.chain.split(':')[1]!)) throw Error('ALLOWANCE_WRONG_CHAIN');
-    const head = await rpc('eth_getBlockByNumber', ['latest', false]) as { number: string; hash: string } | null;
+    const latest = ahead(rpc('eth_getBlockByNumber', ['latest', false]));
+    if (BigInt(String(await ahead(rpc('eth_chainId', [])))) !== BigInt(identity.chain.split(':')[1]!)) throw Error('ALLOWANCE_WRONG_CHAIN');
+    const head = await latest as { number: string; hash: string } | null;
     if (!head || !/^0x[0-9a-f]{64}$/i.test(head.hash)) throw Error('ALLOWANCE_BLOCK_UNAVAILABLE');
     const word = (a: string) => a.slice(2).padStart(64, '0');
     const data = await rpc('eth_call', [{ to: identity.token, data: '0xdd62ed3e' + word(identity.owner) + word(identity.spender) }, head.number]);

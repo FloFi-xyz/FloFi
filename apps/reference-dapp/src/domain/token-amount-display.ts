@@ -206,3 +206,13 @@ export function signedAmountExpression(shown: DisplayTokenAmount, sign: '+' | 'â
   return { text: `${shown.approximate ? 'â‰ˆ ' : ''}${sign}${shown.text}`, exactText: `${sign}${shown.exactText}`, exact: `${shown.exact}${symbol ? ` ${symbol}` : ''}`,
     approximate: shown.approximate };
 }
+/**
+ * BUILD-FLOFI-EXECUTION-RELIABILITY-004: an amount shown exactly as recorded or configured (never rounded), with the separators of the page's language: a
+ * Portuguese card never mixes "0.492469 USDC" with "0,486825 USDC". English, and anything that is not an amount, stays as written.
+ */
+export const localAmount = (value: string, language: 'EN' | 'PT'): string => language === 'PT' ? displayAmountExpression(value, { language })?.exactText ?? value : value;
+/** A token permission's value ("Exactly 2 USDC", "Up to 5 USDC", "Unlimited approval") in the page's language, its amount exact. */
+export function permissionText(value: string, language: 'EN' | 'PT', t: (key: string, ...parameters: string[]) => string): string {
+  const bound = /^(Exactly|Up to) (.+)$/.exec(value);
+  return bound ? t(`${bound[1]} {0}`, localAmount(bound[2]!, language)) : t(value);
+}

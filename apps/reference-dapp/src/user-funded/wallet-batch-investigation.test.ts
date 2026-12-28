@@ -92,9 +92,15 @@ describe('unanswered native Wallet Batch investigation', () => {
   it('keeps an identical owner nonce on a different native payment from attributing its transaction to this batch', async () => {
     expect(await check(mock(fixture('1000000000000000')).transport)).toMatchObject({ outcome: 'UNRESOLVED', code: 'WALLET_BATCH_CALLS_UNBOUND' });
     expect(await check(mock().transport, { walletStatus: { batchId: hashOf('99'), hash } })).toMatchObject({ outcome: 'UNRESOLVED', code: 'WALLET_BATCH_STATUS_ID_MISMATCH' });
-    expect(await check(mock().transport, { walletStatus: null })).toMatchObject({ outcome: 'UNRESOLVED', code: 'WALLET_BATCH_ORIGINAL_STATUS_NEEDED' });
-    expect(await check(mock(fixture(), { nonce: '0x23' }).transport, { walletStatus: null })).toMatchObject({ outcome: 'UNRESOLVED', code: 'WALLET_BATCH_OWNER_NONCE_ADVANCED' });
-    expect(await check(mock(fixture(), { archiveError: true }).transport, { walletStatus: null })).toMatchObject({ outcome: 'UNRESOLVED', code: 'WALLET_BATCH_HISTORICAL_STATE_UNAVAILABLE' });
+  });
+
+  it('says why the batch\'s window decided nothing, never only that the owner\'s number advanced; an artifact it cannot prove still falls to that number', async () => {
+    // Production, 2026-12-27: both incidents answered "nonce advanced" while the reason was a provider that refused the reads.
+    for (const options of [{}, { nonce: '0x23' }, { archiveError: true }])
+      expect(await check(mock(fixture(), options).transport, { walletStatus: null })).toMatchObject({ outcome: 'UNRESOLVED', code: 'BATCH_WINDOW_RPC_UNAVAILABLE' });
+    const p = fixture(), group = { ...p.group, calls: p.group.calls.slice(1) }, undated = { ...p, group, request: eip5792.sendCallsRequest(8453, owner, evmCallsOf(group), batchId) };
+    expect(await check(mock(undated).transport, { prepared: undated, walletStatus: null })).toMatchObject({ outcome: 'UNRESOLVED', code: 'WALLET_BATCH_ORIGINAL_STATUS_NEEDED' });
+    expect(await check(mock(undated, { nonce: '0x23' }).transport, { prepared: undated, walletStatus: null })).toMatchObject({ outcome: 'UNRESOLVED', code: 'WALLET_BATCH_OWNER_NONCE_ADVANCED' });
   });
 
   it('distinguishes a finalized exact revert from missing evidence and leaves native decline-proof intact', async () => {

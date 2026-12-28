@@ -112,14 +112,14 @@ describe('a bridge whose delivery is observed on the destination', () => {
   const bridge = (over: Partial<DashboardRun> = {}): DashboardRun => ({ ...run('DESTINATION_OBSERVED'), flow: 'crosschain-router', provenance: 'PUBLIC_MAINNET',
     needsObservation: true, errorCode: 'ROUTER_AWAITING_FINALITY', ...over });
   it('is in progress with the destination-observed explanation, also with its confirmed source attempts', () => {
-    const message = 'The funds have been observed on the destination chain. FloFi is still verifying final settlement. No additional wallet signature is required.';
+    const message = 'Delivered on the destination network. Final confirmation is pending; the status updates on its own.';
     expect(projectDashboardRun(bridge())).toMatchObject({ status: 'In progress', message });
     const attempts = [{ attemptId: 'a', step: 'APPROVAL', state: 'CONFIRMED', transactionHash: hash, reconciled: true },
       { attemptId: 'd', step: 'DEPOSIT', state: 'CONFIRMED', transactionHash: hash.replace('a', 'b'), reconciled: true }] as unknown as NonNullable<DashboardRun['attempts']>;
     expect(projectDashboardRun(bridge({ attempts }))).toMatchObject({ status: 'In progress', message });
   });
   it('a flagged record keeps its attention wording', () => {
-    expect(projectDashboardRun(bridge({ attentionRequired: true })).message).not.toContain('observed on the destination chain');
+    expect(projectDashboardRun(bridge({ attentionRequired: true })).message).not.toContain('Delivered on the destination network');
   });
 });
 

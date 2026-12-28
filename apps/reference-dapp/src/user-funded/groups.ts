@@ -57,7 +57,7 @@ import type { BundlerClient } from './bundler.ts';
 import type { FeeLine } from '../platform-fee/principal.ts';
 import { buildEvmGroupCalls, deductPlatformFee, DEPENDENT_CALL_GAS, evmCallsOf, L1_FEE_UPPER_BOUND_SELECTOR, OP_GAS_PRICE_ORACLE, OP_STACK_CHAIN_IDS, withPlatformFeeCalls,
   type AssetAmountFact, type EvmGroupCalls, type PlatformFeeLeg } from './evm-calls.ts';
-import { reconcileUserOperation, reconcileWalletBatch, type CircleReconciliation, type OwnerPaidUpgrade, type PlatformFeeProof, type ReconciledReceipt, type SponsoredOperations,
+import { reconcileUserOperation, reconcileWalletBatch, type CircleReconciliation, type OwnerPaidUpgrade, type PlatformFeeProof, type ReconciledReceipt, type ReconciliationTransport, type SponsoredOperations,
   type StepFacts } from './evm-reconcile.ts';
 import type { OwnerNative } from './decline-proof.ts';
 import type { SponsorshipPort } from '../gas-sponsorship/runtime.ts';
@@ -74,7 +74,7 @@ import { assertSolanaStepArtifact, isSolanaStepPrepared, swapStepFacts, transfer
 import { delegatedCode, ownBatchOf, type OwnBatchFacts } from './own-batch.ts';
 import { callsDeadlineOf, observeOwnBatch } from './own-batch-observe.ts';
 import { newCirclePreparationId } from './circle-facts.ts';
-import { CIRCLE_OPERATION_CANCELLED, CIRCLE_OPERATION_INCLUDED_LATE, CIRCLE_OPERATION_NOT_INCLUDED, CIRCLE_OPERATION_NUMBER_USED } from '../workflow-runs/state-machine.ts';
+import { CIRCLE_OPERATION_CANCELLED, CIRCLE_OPERATION_INCLUDED_LATE, CIRCLE_OPERATION_NOT_INCLUDED, CIRCLE_OPERATION_NUMBER_USED, USER_OPERATION_CANCELLED } from '../workflow-runs/state-machine.ts';
 
 const WSOL = 'So11111111111111111111111111111111111111112';
 /** How long a prepared EVM group's quotes are honoured before it must be prepared again. */
@@ -1376,7 +1376,10 @@ async function advanceKoraGroup(deps: UserFundedDeps, rpc: SolanaRpc, txs: reado
 /** `group`: an EVM wallet batch reconciled against an EARLIER preparation of the group (the one the wallet sent): what its steps were signed to spend. */
 export type Reconciled = { readonly status: 'PENDING';
     /** MASTER-003 (P08): the bundler refused these signed bytes for good (its code): the caller records it, and they are only observed from then on. */
-    readonly relayRefused?: string }
+    readonly relayRefused?: string;
+    /** What it waits for, when that is a read no provider answers (`evm-reconcile.ts`). */ readonly waitingFor?: string;
+    /** BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P05, FA-03): the finalized block a refused owner-paid operation's nonce was still unused at: it was in none up to there. */
+    readonly unusedAt?: string }
   | { readonly status: 'RECONCILED'; readonly steps: readonly StepFacts[]; readonly gasPaid: GasPaidFact; readonly transactions: readonly string[]; readonly group?: EvmGroupCalls;
       /** EVM wallet batches: the receipts re-read from the chain (a bridge's deposit and its block are identified from them). */
       readonly receipts?: readonly ReconciledReceipt[];
@@ -1544,10 +1547,14 @@ export function supersede(previous: Prepared | null): readonly Superseded[] {
     ...sponsor ? { sponsor } : {} }] : [];
   return [...own, ...supersededWalletBatches(previous)].slice(0, SUPERSEDED_WALLET_BATCH_LIMIT);
 }
+/** The refusal the owner can end by adding ETH: the same signed bytes are offered again, so that nobody has to cancel what only lacked its network fee. */
+export const RELAY_NEEDS_FUNDS = 'USER_FUNDED_INSUFFICIENT_NATIVE_BALANCE';
+/** A user operation whose relay was refused for good: the finalized block its nonce was last seen unused at, and whether to look again. */
+export type RefusedOperation = { readonly unusedAt: bigint | null; readonly refresh: boolean };
 /** Reconciles an EVM group from the chain (wallet batch: the reported hashes; user operation: the bundler's bundle transaction, re-read). */
 export async function reconcileEvmGroup(deps: UserFundedDeps, prepared: Prepared, submission: Readonly<Record<string, unknown>>,
   authorization: Readonly<Record<string, unknown>> | null = null, runOwner?: WalletOwner,
-  options: { readonly observeOnly?: boolean; readonly observedSource?: string } = {}): Promise<Reconciled> {
+  options: { readonly observeOnly?: boolean; readonly observedSource?: string; readonly refused?: RefusedOperation } = {}): Promise<Reconciled> {
   const group = prepared.group as EvmGroupCalls, transport = deps.evm(group.chain);
   if (!transport) return { status: 'PENDING' };
   // A group whose bridge deposit was already observed on chain: its own transactions (the deposit and any other reported hash) are
@@ -1569,7 +1576,8 @@ export async function reconcileEvmGroup(deps: UserFundedDeps, prepared: Prepared
       if (seen.status === 'MISMATCH') return { status: 'UNMATCHED', code: seen.code, gasPaid: null, transactions: [...hashes] };
       if (seen.status === 'PENDING') return { status: 'PENDING' };
       // It landed, perhaps where only another provider still has it: every read of it below may move on from a node that does not.
-      t = observing(new Set(hashes.map(h => h.toLowerCase())));
+      const landed: ReconciliationTransport = { ...observing(new Set(hashes.map(h => h.toLowerCase()))), delegationProven: true };
+      t = landed;
     }
     // ADR-0009: the operations FloFi's paymaster sponsored under a preparation's grant (none: the batch can only reconcile as owner-paid).
     // A preparation with a grant whose operations cannot be read now (storage unavailable, or this process has no sponsorship port) decides
@@ -1621,7 +1629,7 @@ export async function reconcileEvmGroup(deps: UserFundedDeps, prepared: Prepared
   // Recorded, but the bundler neither has a receipt nor knows it: whether it executed is read from the chain, never taken from the bundler's
   // word (`reconcileLostUserOperation`): it is relayed again (the SAME signed bytes) only while its nonce is provably unconsumed.
   if (!receipt && authorization && (circle === 'SPENT' || bundler && await bundler.known(userOpHash).then(k => !k, () => false)))
-    return reconcileLostUserOperation(deps, t, group, prepared, authorization, userOpHash, runOwner, options.observeOnly === true);
+    return reconcileLostUserOperation(deps, t, group, prepared, authorization, userOpHash, runOwner, options.observeOnly === true, options.refused ?? null);
   return userOperationOutcome(await reconcileUserOperation(t, group, userOpHash, receipt?.transactionHash ?? null, stagedReconciliationOf(prepared)));
 }
 /**
@@ -1749,15 +1757,7 @@ export type AfterClose = { readonly code: string; readonly transactions: readonl
 export async function circleAfterClose(deps: UserFundedDeps, prepared: Prepared, submission: Readonly<Record<string, unknown>>, closedAt: bigint): Promise<AfterClose | null> {
   const group = prepared.group as EvmGroupCalls, t = deps.evm(group.chain), facts = circleFactsOf(prepared), deadline = callsDeadlineOf(group), userOpHash = String(submission.userOpHash);
   if (!t || !facts || deadline === null) return null;
-  // One provider answers all of it: the finalized block whose state says that the nonce is used is one whose logs it has too.
-  const observe = async (rpc: ChainTransport['rpc']): Promise<EventSearch | null> => {
-    const nonce = await settledNonce(rpc, opOf(prepared.op as SerialOp), facts.entryPoint, Number(deadline));
-    if (!nonce?.final) return null;
-    const seen = await findUserOperationEvent({ ...t, rpc }, userOpHash, closedAt, facts.entryPoint);
-    if (seen.state === 'UNREADABLE' || seen.state === 'REFUSED' || seen.state === 'NOT_FOUND' && seen.through < nonce.finalized) throw Error('PUBLIC_RPC_HISTORY_UNAVAILABLE');
-    return seen;
-  };
-  const seen = await (t.withReadProvider ? t.withReadProvider('circle-after-close', observe) : observe(t.rpc)).catch(() => null);
+  const seen = await finalEventSearch(t, opOf(prepared.op as SerialOp), facts.entryPoint, userOpHash, closedAt, Number(deadline));
   if (seen?.state === 'NOT_FOUND') return { code: CIRCLE_OPERATION_CANCELLED, transactions: [], gasPaid: null };
   if (seen?.state === 'BOUNDED') return { code: CIRCLE_OPERATION_NUMBER_USED, transactions: [], gasPaid: null };
   if (seen?.state !== 'FOUND') return null;
@@ -1766,6 +1766,52 @@ export async function circleAfterClose(deps: UserFundedDeps, prepared: Prepared,
   // Its calls carry a deadline that had passed, so they can only have reverted. Anything else contradicts the proof the group closed on: named by its own code.
   return { code: r.status === 'RECONCILED' ? 'USER_OPERATION_NONCE_CONSUMED_UNRECONCILED' : r.code === 'USER_OPERATION_REVERTED' ? CIRCLE_OPERATION_INCLUDED_LATE : r.code,
     transactions: r.transactions, gasPaid: r.gasPaid };
+}
+/**
+ * Where an operation whose nonce is used at a FINALIZED block went, given a block `unusedAt` where it was not: its own event, in no block since, or not decided in
+ * the blocks searched. One provider answers all of it: the finalized block whose state says that the nonce is used is one whose logs it has too. Null: not
+ * final yet, or unreadable.
+ */
+async function finalEventSearch(t: ChainTransport, op: erc4337.PackedUserOperation, entryPoint: string, userOpHash: string, unusedAt: bigint, deadline: number): Promise<EventSearch | null> {
+  const observe = async (rpc: ChainTransport['rpc']): Promise<EventSearch | null> => {
+    const nonce = await settledNonce(rpc, op, entryPoint, deadline);
+    if (!nonce?.final || !nonce.spent) return null;
+    const seen = await findUserOperationEvent({ ...t, rpc }, userOpHash, unusedAt, entryPoint);
+    if (seen.state === 'UNREADABLE' || seen.state === 'REFUSED' || seen.state === 'NOT_FOUND' && seen.through < nonce.finalized) throw Error('PUBLIC_RPC_HISTORY_UNAVAILABLE');
+    return seen;
+  };
+  return (t.withReadProvider ? t.withReadProvider('user-operation-final-event', observe) : observe(t.rpc)).catch(() => null);
+}
+/**
+ * Whether the owner's own cancellation (`EntryPoint.incrementNonce`, the transaction `/approve` offers) is what used this operation's nonce, asked without any log: many
+ * public endpoints refuse those. The nonce moves in one block only: it was unused at the block before it and moved by exactly one there, and the owner's successful
+ * transaction of that block is the one that moved it. False: anything else, not final, or unreadable.
+ */
+async function cancelledByOwner(t: ChainTransport, op: erc4337.PackedUserOperation, entryPoint: string, unusedAt: bigint): Promise<boolean> {
+  const { key, sequence } = erc4337.userOpNonceParts(op.nonce), owner = op.sender.toLowerCase();
+  const observe = async (rpc: ChainTransport['rpc']): Promise<boolean> => {
+    const nonce = await settledNonce(rpc, op, entryPoint, 0);
+    if (!nonce?.final || !nonce.spent) return false;
+    const at = async (block: bigint): Promise<bigint> => {
+      const value = entryPointNonceSequence(await rpc('eth_call', [{ to: entryPoint, data: erc4337.getNonceCall(op.sender, key) }, hex(block)]), key);
+      if (value === null) throw Error('PUBLIC_RPC_HISTORY_UNAVAILABLE');
+      return value;
+    };
+    let low = unusedAt, high = nonce.finalized;
+    if (low >= high || await at(low) !== sequence) return false;
+    while (high - low > 1n) { const middle = (low + high) / 2n; if (await at(middle) > sequence) high = middle; else low = middle; }
+    if (await at(high) !== sequence + 1n) return false;
+    const block = await rpc('eth_getBlockByNumber', [hex(high), true]) as { hash?: unknown; transactions?: unknown } | null;
+    if (!Array.isArray(block?.transactions) || typeof block.hash !== 'string') throw Error('PUBLIC_RPC_HISTORY_UNAVAILABLE');
+    const own = (block.transactions as { hash?: unknown; from?: unknown; to?: unknown; input?: unknown }[]).filter(tx => String(tx?.from).toLowerCase() === owner
+      && String(tx?.to).toLowerCase() === entryPoint.toLowerCase() && String(tx?.input).toLowerCase() === erc4337.incrementNonceCall(key).toLowerCase());
+    for (const tx of own) {
+      const receipt = await rpc('eth_getTransactionReceipt', [tx.hash]) as { status?: unknown; blockHash?: unknown } | null;
+      if (receipt?.status === '0x1' && String(receipt.blockHash).toLowerCase() === block.hash.toLowerCase()) return true;
+    }
+    return false;
+  };
+  return (t.withReadProvider ? t.withReadProvider('user-operation-cancellation', observe) : observe(t.rpc)).catch(() => false);
 }
 type EventSearch = { readonly state: 'FOUND'; readonly transactionHash: string } | { readonly state: 'NOT_FOUND'; readonly through: bigint }
   | { readonly state: 'BOUNDED' } | { readonly state: 'REFUSED' } | { readonly state: 'UNREADABLE' };
@@ -1803,19 +1849,22 @@ async function findUserOperationEvent(t: ChainTransport, userOpHash: string, fro
 /**
  * P1 review fix: a recorded operation the bundler neither has a receipt for nor knows — never relayed, dropped, or MINED and forgotten (its
  * receipt lookback, another instance). The bundler's word alone decides nothing; the chain does, read with FloFi's own transport:
- *   nonce unconsumed   the operation provably never executed: the SAME signed bytes are relayed again (its nonce admits it once). A refusal is
- *                      FAILED only when the nonce is STILL unconsumed after it: an operation mined meanwhile fails the bundler's validation on its
- *                      spent prefund (AA21) before its nonce (AA25). Retryable refusals (AA25 included) stay PENDING. A Circle-paid operation
- *                      (review C2) is resent only before its calls' deadline minus the margin; a refusal ends the resends and never fails it (MASTER-003 P08). After the
+ *   nonce unconsumed   the operation did not execute yet: the SAME signed bytes are relayed again (its nonce admits it once). A refusal ends the resends and
+ *                      never fails it: whoever was handed the bytes can still have them included (MASTER-003 P08 for a Circle-paid operation;
+ *                      BUILD-FLOFI-EXECUTION-RELIABILITY-004, P05 FA-03, for every other, which carries no deadline at all). An operation mined meanwhile fails
+ *                      the bundler's validation on its spent prefund (AA21) before its nonce (AA25), so the nonce is read again after a refusal.
+ *                      Retryable refusals (AA25 included) stay PENDING. A Circle-paid operation (review C2) is resent only before its calls' deadline minus the margin. After the
  *                      deadline, search for a consumed nonce observed in finalized state; an unconsumed one is decided before this
  *                      (`circlePastDeadline`), or stays pending.
  *   nonce consumed     never resent, never FAILED: the operation's own UserOperationEvent is searched on the chain and reconciled from its
  *                      transaction exactly as from a bundler receipt; not found (the owner's revocation consumed the key, or the range cannot be
- *                      searched): UNMATCHED (USER_OPERATION_NONCE_CONSUMED_UNRECONCILED) — funds may have moved, the run needs attention
+ *                      searched): UNMATCHED (USER_OPERATION_NONCE_CONSUMED_UNRECONCILED) — funds may have moved, the run needs attention. One whose relay
+ *                      was refused is FAILED (USER_OPERATION_CANCELLED) once that is final and every block since its nonce was last seen unused holds no
+ *                      event of it, or its owner's own cancellation is what used the nonce: it never ran and never can
  *   unreadable         nothing is decided (PENDING)
  */
 async function reconcileLostUserOperation(deps: UserFundedDeps, t: ChainTransport, group: EvmGroupCalls, prepared: Prepared,
-  authorization: Readonly<Record<string, unknown>>, userOpHash: string, runOwner: WalletOwner | undefined, observeOnly: boolean): Promise<Reconciled> {
+  authorization: Readonly<Record<string, unknown>>, userOpHash: string, runOwner: WalletOwner | undefined, observeOnly: boolean, refused: RefusedOperation | null): Promise<Reconciled> {
   let op: erc4337.PackedUserOperation;
   try { op = opOf(prepared.op as SerialOp); } catch { return { status: 'PENDING' }; }
   const entryPoint = entryPointOf(prepared);
@@ -1833,26 +1882,36 @@ async function reconcileLostUserOperation(deps: UserFundedDeps, t: ChainTranspor
     if (consumed !== true) return { status: 'PENDING' };
   }
   // SUBMITTED is persisted before the first relay. An old unproven binding can be observed, but its signed bytes cannot be sent again.
-  if (consumed === false && observeOnly) return { status: 'PENDING' };
+  // One signed in stages closes on its calls' own deadline; any other can be included until its nonce is used, so the block it is still unused at is kept.
+  const stillUnused = async () => { const n = stagedFactsOf(prepared) ? null : await circleDeadlineNonce(t, op, entryPoint, 0);
+    return n && !n.spent ? { unusedAt: n.finalized.toString() } : {}; };
+  const kept = async () => !refused || refused.refresh ? await stillUnused() : {};
+  if (consumed === false && observeOnly) return { status: 'PENDING', ...refused ? await kept() : {} };
   if (consumed === false) {
     const resent = await relayUserOperation(deps, prepared, authorization, runOwner);
     if (resent.ok || resent.code.startsWith('BETA_') || RESEND_RETRYABLE.has(resent.code)) return { status: 'PENDING' };
     // MASTER-003 (P08): a refusal today says nothing of a Circle-paid operation handed over before it: its calls can run until their deadline, and only a
     // finalized block past it says that they never did (`circlePastDeadline`). Until then it is only observed: refused for good, it is not sent again. A chain
     // read FloFi could not make before sending is no refusal.
-    if (circleFactsOf(prepared)) return /_UNAVAILABLE$/.test(resent.code) ? { status: 'PENDING' } : { status: 'PENDING', relayRefused: resent.code };
+    if (/_UNAVAILABLE$/.test(resent.code)) return { status: 'PENDING' };
+    if (circleFactsOf(prepared)) return { status: 'PENDING', relayRefused: resent.code };
     // A concurrent pass (the worker and an owner's status poll reconcile without a shared lock) may have handed the same signed bytes to the
     // bundler a moment earlier, and a bundler can refuse that duplicate in words FloFi does not recognise. While the bundler now holds the
     // operation it can still execute: nothing is decided (PENDING; the next pass reads its receipt), never FAILED.
     if (await deps.bundler(group.chain)?.known(userOpHash).catch(() => null) !== false) return { status: 'PENDING' };
     // Keep the post-refusal check on the primary; an archive fallback may not see a concurrent inclusion yet.
     consumed = await userOperationNonceConsumed(t, op, entryPoint, true);
-    if (consumed === false) return { status: 'FAILED', code: resent.code, gasPaid: null, transactions: [] };
+    // BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P05, FA-03): a refusal today does not take the signed bytes back from whoever was handed them. FAILED would tell the
+    // owner to run the steps again while the first request can still pay: it waits, observed, until its nonce is used.
+    if (consumed === false) return { status: 'PENDING', relayRefused: resent.code, ...await kept() };
   }
   if (consumed === null) return { status: 'PENDING' };
   const fromBlock = typeof prepared.fromBlock === 'string' && /^[0-9]{1,20}$/.test(prepared.fromBlock) ? BigInt(prepared.fromBlock) : null;
-  const found = await findUserOperationEvent(t, userOpHash, fromBlock, entryPoint);
-  if (found.state === 'UNREADABLE') return { status: 'PENDING' };
+  const since = refused?.unusedAt ?? null, final = since === null ? null : await finalEventSearch(t, op, entryPoint, userOpHash, since, 0);
+  if (final?.state === 'NOT_FOUND' || since !== null && final?.state !== 'FOUND' && await cancelledByOwner(t, op, entryPoint, since)) return { status: 'FAILED', code: USER_OPERATION_CANCELLED, gasPaid: null, transactions: [], notExecuted: [userOpHash] };
+  const found = final ?? await findUserOperationEvent(t, userOpHash, since ?? fromBlock, entryPoint);
+  // Not in any block yet read, but its nonce's use is not final: nothing is decided.
+  if (found.state === 'UNREADABLE' || since !== null && found.state === 'NOT_FOUND') return { status: 'PENDING' };
   if (found.state !== 'FOUND') return { status: 'UNMATCHED', code: 'USER_OPERATION_NONCE_CONSUMED_UNRECONCILED', gasPaid: null, transactions: [] };
   return userOperationOutcome(await reconcileUserOperation(t, group, userOpHash, found.transactionHash, stagedReconciliationOf(prepared), true));
 }

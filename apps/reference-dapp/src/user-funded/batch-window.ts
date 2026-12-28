@@ -10,8 +10,11 @@
  *   its own transactions   one per account nonce between the preparation's block and the first block past the deadline. A nonce moves only with a transaction
  *                          of the account or an EIP-7702 authorization it signed; every one of them is found and read, and one that is not explained
  *                          leaves the window unproven
- *   anything done for it   an account whose code is empty or one of the pinned delegates acts for somebody else only through the EntryPoint (its
- *                          UserOperationEvent names the account) or the Delegation Manager (its RedeemedDelegation does). Any such log leaves it unproven
+ *   anything done for it   an account that is one of the pinned delegates acts for somebody else only through the EntryPoint (its UserOperationEvent names the
+ *                          account) or the Delegation Manager (its RedeemedDelegation does). Any such log leaves it unproven. BUILD-FLOFI-EXECUTION-RELIABILITY-004
+ *                          (P01): an account WITHOUT code cannot act that way at all, and code only arrives with an EIP-7702 authorization, which uses one of the
+ *                          account's own numbers. When it had no code and every number of the window is one of its own transactions, it had none all along: no
+ *                          contract could run the batch for it, so no log is asked for (many providers answer an account's history and refuse logs)
  *
  *   EXECUTED        exactly this batch's calldata, sent by the account to itself while it was the delegate that reads it (a self-call to an address without
  *                   code succeeds and does nothing): the lost answer. The caller reconciles that transaction as if the wallet had
@@ -78,7 +81,7 @@ const ACTS_AS_ACCOUNT: ReadonlySet<string> = new Set([erc7710.DELEGATION_FRAMEWO
 const designator = (implementation: string) => '0xef0100' + implementation.slice(2).toLowerCase();
 const DELEGATOR = designator(erc4337.DELEGATOR_IMPLEMENTATION), SIMPLE_7702 = designator(erc4337.SIMPLE_7702_ACCOUNT_V0_8);
 /** Every transaction the account sent in (from, to], one per nonce it used there. */
-async function ownTransactions(rpc: Rpc, owner: string, from: bigint, to: bigint): Promise<readonly { readonly tx: Tx; readonly block: Block }[]> {
+async function ownTransactions(rpc: Rpc, owner: string, from: bigint, to: bigint): Promise<{ readonly sent: readonly { readonly tx: Tx; readonly block: Block }[]; /** Every number used is a transaction of its own: no authorization took effect. */ readonly onlyOwn: boolean }> {
   const count = async (block: bigint) => quantity(await rpc('eth_getTransactionCount', [owner, hex(block)]));
   const [first, last] = await Promise.all([count(from), count(to)]);
   if (last < first) throw new Error(UNREADABLE);
@@ -100,7 +103,7 @@ async function ownTransactions(rpc: Rpc, owner: string, from: bigint, to: bigint
     out.push(...mine.filter(tx => tx.nonce >= nonce).map(tx => ({ tx, block })));
     nonce = after; floor = block.number;
   }
-  return out;
+  return { sent: out, onlyOwn: BigInt(out.length) === last - first };
 }
 /** The only contracts the pinned delegates (`OBSERVABLE_CODE`) let act for an account, and the log each leaves naming it. */
 const ACTS_FOR: readonly { readonly address: string | readonly string[]; readonly topics: (account: string) => readonly (string | null)[] }[] = [
@@ -163,7 +166,7 @@ export async function observeBatchWindow(t: ChainTransport | null, prepared: unk
   const archive = (source: Rpc): Rpc => (method, params) => source(method, params, { ...context, historicalTransaction: true });
   const within = <T,>(key: string, observe: (rpc: Rpc) => Promise<T>) => t.withReadProvider ? t.withReadProvider(key, rpc => observe(archive(rpc)), context) : observe(archive(t.rpc));
   /** What the account itself did in the window, and the window's final block. */
-  const history = async (rpc: Rpc): Promise<{ readonly found: BatchWindow | null; readonly end: Block; readonly sent: number; readonly elsewhere: string | null } | BatchWindow> => {
+  const history = async (rpc: Rpc): Promise<{ readonly found: BatchWindow | null; readonly end: Block; readonly sent: number; readonly elsewhere: string | null; /** The account had no code at any moment of the window. */ readonly codeless: boolean } | BatchWindow> => {
     const [start, final] = await Promise.all([readBlock(rpc, hex(fromBlock)), readBlock(rpc, 'finalized')]);
     if (fromBlockHash !== null && start.hash !== fromBlockHash) throw new Undecidable('BATCH_WINDOW_ANCHOR_CHANGED');
     // Its deadline has to have passed in a block that can no longer be replaced: until then it may still execute.
@@ -173,7 +176,7 @@ export async function observeBatchWindow(t: ChainTransport | null, prepared: unk
     if (last - fromBlock > MAX_WINDOW_BLOCKS) throw new Undecidable('BATCH_WINDOW_TOO_LONG');
     const end = await readBlock(rpc, hex(last)), code = await Promise.all([fromBlock, last].map(at => codeAt(rpc, owner, at)));
     if (code.some(c => !OBSERVABLE_CODE.has(c))) throw new Undecidable('BATCH_WINDOW_ACCOUNT_CODE_UNKNOWN');
-    const sent = await ownTransactions(rpc, owner, fromBlock, last);
+    const { sent, onlyOwn } = await ownTransactions(rpc, owner, fromBlock, last);
     const succeeded = async (hash: string, block: Block) => {
       const receipt = await rpc('eth_getTransactionReceipt', [hash]) as { transactionHash?: unknown; blockHash?: unknown; status?: unknown } | null;
       if (lower(receipt?.transactionHash) !== hash || lower(receipt?.blockHash) !== block.hash || !['0x0', '0x1'].includes(String(receipt?.status))) throw new Error(UNREADABLE);
@@ -197,12 +200,12 @@ export async function observeBatchWindow(t: ChainTransport | null, prepared: unk
     }
     if (ran) return ran;
     if (unreadable) throw new Undecidable('BATCH_WINDOW_ACCOUNT_CALL_UNKNOWN');
-    return { found: reverted, end, sent: sent.length, elsewhere };
+    return { found: reverted, end, sent: sent.length, elsewhere, codeless: onlyOwn && code.every(c => c === '0x') };
   };
   try {
     const own = await within('wallet-batch-window', history);
     if ('state' in own) return own;
-    if (await within('wallet-batch-window-logs', rpc => actedForAccount(rpc, owner, fromBlock, own.end))) return unproven('BATCH_WINDOW_ACCOUNT_OPERATION_FOUND', true);
+    if (!own.codeless && await within('wallet-batch-window-logs', rpc => actedForAccount(rpc, owner, fromBlock, own.end))) return unproven('BATCH_WINDOW_ACCOUNT_OPERATION_FOUND', true);
     if (!complete) return unproven('BATCH_WINDOW_PREPARED_TOO_OFTEN', true);
     // A copy that reverted is the outcome only when nothing of the batch was done on its own as well: that is told, never hidden behind a failure.
     return own.elsewhere === null && own.found ? own.found : { state: 'NOT_EXECUTED', fromBlock: fromBlock.toString(), provenAtBlock: own.end.number.toString(), blockHash: own.end.hash, transactions: own.sent, elsewhere: own.elsewhere };

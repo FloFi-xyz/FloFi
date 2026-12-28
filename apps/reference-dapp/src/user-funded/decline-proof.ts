@@ -184,3 +184,24 @@ async function checkDecline(t: ChainTransport, facts: Exclude<ReturnType<typeof 
   if (scanned.hash !== head.hash || anchor && (anchor.number !== facts.fromBlock || anchor.hash !== facts.fromBlockHash)) return no('DECLINE_PROOF_CHAIN_REORG');
   return { proven: true, ownerNonce: facts.ownerNonce.toString(), fromBlock: facts.fromBlock.toString(), toBlock: toBlock.toString() };
 }
+
+/** How long a preparation that could not be proven is not asked about again, by this process. */
+const DECLINE_PROOF_RETRY_MS = 60_000;
+const recentUnproven = new Map<string, number>(), provingNow = new Map<string, Promise<DeclineProof>>();
+/**
+ * One chain proof per preparation (`key`) per minute and process, whoever asks. BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P05, FA-25): the minute is taken BEFORE the
+ * chain is read, and requests that arrive meanwhile share that one read, so asking many times at once costs no more than asking once. Null: read less than a
+ * minute ago without a proof, so nothing is asked again yet. When the map is full its oldest entry goes, never all of them.
+ */
+export async function provenOncePerMinute(key: string, now: number, prove: () => Promise<DeclineProof>): Promise<DeclineProof | null> {
+  const running = provingNow.get(key);
+  if (running) return running;
+  const last = recentUnproven.get(key);
+  if (last !== undefined && now - last < DECLINE_PROOF_RETRY_MS) return null;
+  recentUnproven.delete(key);
+  if (recentUnproven.size >= 1_000) recentUnproven.delete(recentUnproven.keys().next().value!);
+  recentUnproven.set(key, now);
+  const proof = prove().then(p => { if (p.proven) recentUnproven.delete(key); return p; }).finally(() => provingNow.delete(key));
+  provingNow.set(key, proof);
+  return proof;
+}

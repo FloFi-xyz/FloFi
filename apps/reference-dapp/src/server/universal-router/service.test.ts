@@ -714,7 +714,7 @@ describe('L: pending, delayed, reverted, expired and refunded bridges', () => {
     const observed = await c.service.observe(confirmed.id), view = financialView(observed);
     expect(observed).toMatchObject({ verdict: 'PENDING', destination: { final: false } });
     expect(view.progress.steps[0]?.operations.at(-1)?.label).toBe('Destination observed · awaiting finality');
-    expect(view.evidence.operations.destination?.values).toContainEqual(expect.objectContaining({ label: 'Destination amount observed · awaiting reconciliation' }));
+    expect(view.evidence.operations.destination?.values).toContainEqual(expect.objectContaining({ label: 'Delivered (confirming)' }));
     expect(view.evidence.operations.destination?.comparisons).toEqual([]);
     expect(view.progress.state).toBe('active');
   });
