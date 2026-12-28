@@ -471,7 +471,7 @@ describe('P0 review fixes: a batch refused for good at Review sends the owner st
 describe('P0 review fixes: every reason the group planner gives the Editor has words', () => {
   it('each downgrade the planner can report for a browser-read wallet has EXECUTION_REASON copy (never "Not available for this step")', () => {
     // workflow-runs/execution-groups.ts: the downgrades pushed for a wallet the browser read (WALLET_CAPABILITIES_ASSUMED is for requesters only).
-    for (const code of ['USER_FUNDED_CHAIN_DISABLED', 'USER_OPERATION_AAVE_SIGNED_WHEN_DUE', 'USER_OPERATION_SWAP_OUTPUT_SIGNED_WHEN_DUE', 'USER_OPERATION_BUNDLER_UNAVAILABLE',
+    for (const code of ['USER_FUNDED_CHAIN_DISABLED', 'USER_OPERATION_BALANCE_SIGNED_WHEN_DUE', 'USER_OPERATION_AAVE_SIGNED_WHEN_DUE', 'USER_OPERATION_SWAP_OUTPUT_SIGNED_WHEN_DUE', 'USER_OPERATION_BUNDLER_UNAVAILABLE',
       'WALLET_TYPED_DATA_USER_OPERATION_UNSUPPORTED', 'EVM_SMART_ACCOUNT_REQUIRED', 'WALLET_ATOMIC_BATCH_UNSUPPORTED', 'WALLET_ATOMIC_BATCH_UNKNOWN',
       'SOLANA_DURABLE_NONCE_NOT_OFFERED', 'SOLANA_MULTI_SIGN_UNSUPPORTED', 'WORKFLOW_BINDING_RESOLVED_WHEN_DUE', 'SOLANA_GROUP_STEP_DEPENDENT']) {
       expect(EXECUTION_REASON[code], code).toEqual(expect.any(String));

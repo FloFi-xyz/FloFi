@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/**
+ * BUILD-FLOFI-UFA-004 (P04, P05): the plan of the brief, 500 USDC on Base out of 300 there and what a bridge brings from Solana, through the real approval service, run store, runner and worker on a disposable
+ * PostgreSQL. The owner's own flow runs are the harness's double, so nothing is signed and nothing reaches a network. What is proven is what FloFi decides: when a step may start, with which amount, and which of
+ * two plans holds the money.
+ */
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
+import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
+import { commitmentsOf } from '../automations/commitments.ts';
+import { claimApproval } from '../platform/index.ts';
+import { workflowRunCancel, workflowRunContinue } from '../platform/approve.ts';
+import { ownedRun } from '../platform/workflow-run-approvals.ts';
+import type { FundingBalances } from './funding-reservation.ts';
+import { workflowRunHarness, type RunHarness } from './workflow-run.test-harness.ts';
+
+const BASE = 'eip155:8453', SOLANA = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', PEDRO = '0x6666666666666666666666666666666666666666', BASE_USDC = 'base:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', SOLANA_USDC = `solana:${SOLANA_MAINNET_TOKENS.USDC.mint}`;
+const BRIDGE = (amount: string) => ({ action: 'bridge', sourceNetwork: 'solana', destinationNetwork: 'base', asset: 'USDC', outputAsset: 'USDC', amount, routing: 'best', slippageBps: 100 }), PAY = (amount: string) => ({ action: 'transfer', network: 'base', asset: 'USDC', amount, recipient: PEDRO });
+const PLAN = { version: 2, steps: [BRIDGE('206.68'), PAY('500')] };
+
+let t: TestDatabase;
+beforeAll(async () => { t = await createTestDatabase(); });
+afterAll(async () => { await t?.drop(); });
+beforeEach(async () => { await t.db.query('TRUNCATE workflow_runs, mcp_handoffs CASCADE'); });
+const held = (base: bigint, solana: bigint, networks: readonly string[] = ['base', 'solana']) => async (): Promise<FundingBalances> => ({ units: new Map([[BASE_USDC, base], [SOLANA_USDC, solana]]), networks: new Map(networks.map(network => [network, new Date().toISOString()])) });
+const world = (funding: () => Promise<FundingBalances>) => workflowRunHarness(t.db, { flows: ['crosschain-universal', 'base-mainnet-transfer', 'base-swap'] as never, policyEnv: { FLOFI_MCP_HANDOFF_MAINNET_NETWORKS: 'base,solana' }, funding });
+const claim = (h: RunHarness, secret: string) => claimApproval(h.surface, secret, [h.evm, h.sol], true, h.d.now());
+/** What the open work of the owner still holds. */
+const holds = async (h: RunHarness, namespace: 'eip155' | 'solana', key: string) => { const read = await commitmentsOf(t.db, h.d.tenantId, namespace === 'eip155' ? { ...h.evm, namespace } : { ...h.sol, namespace }, h.d.now()); return read.ok ? (read.byAsset.get(key)?.units ?? 0n).toString() : read.code; };
+
+describe('a plan that several balances pay for', () => {
+  it('pays the exact amount, after the bridge settled and never before, and holds both balances meanwhile', async () => {
+    const h = await world(held(300_000_000n, 250_000_000n)), wallets = [h.evm, h.sol], approval = await h.request(PLAN);
+    const first = await claim(h, approval.secret), run = await ownedRun(h.runs, approval.approvalId, wallets);
+    expect(run).toMatchObject({ state: 'RUNNING', mode: 'CONFIRM_EACH_STEP', currentStep: 0 }); expect(first.view.workflowRun!.step).toEqual({ index: 0, count: 2 });
+    expect([await holds(h, 'eip155', BASE_USDC), await holds(h, 'solana', SOLANA_USDC)]).toEqual(['500000000', '206680000']);
+    // Sent, and nobody knows its result: the payment does not start, and nothing is sent again.
+    const sent = h.flows.ownerExecutes('crosschain-universal', h.sol.address, first.workflow, 'PENDING'); await h.drain(run.runId);
+    expect(await h.store.byId(run.runId)).toMatchObject({ state: 'ATTENTION', currentStep: 0 }); expect((await workflowRunContinue(h.surface, approval.approvalId, wallets)).view.workflowRun!.step).toBeNull();
+    expect((await h.store.steps(run.runId)).map(step => step.state)).toEqual(['UNCERTAIN', 'PENDING']);
+    // Delivered: now the payment, of exactly what was asked, whatever arrived.
+    sent.recordExtras = { receivedAmounts: [{ asset: `${BASE}/erc20:${BASE_USDC.slice(5)}`, amount: '204400000' }], spentAmounts: [{ asset: `${SOLANA}/token:${SOLANA_MAINNET_TOKENS.USDC.mint}`, amount: '206680000' }] };
+    h.flows.reconcile(sent); await h.drain(run.runId);
+    const pay = await workflowRunContinue(h.surface, approval.approvalId, wallets); expect(pay.view.workflowRun!.step).toEqual({ index: 1, count: 2 });
+    expect((await h.store.steps(run.runId))[1]).toMatchObject({ state: 'AWAITING_OWNER', bound: null, strategy: { action: 'transfer', amount: '500', recipient: PEDRO } });
+    expect(await holds(h, 'solana', SOLANA_USDC)).toBe('0');
+    h.flows.ownerExecutes('base-mainnet-transfer', h.evm.address, pay.workflow, 'RECONCILED'); await h.drain(run.runId);
+    expect(await h.store.byId(run.runId)).toMatchObject({ state: 'COMPLETED' }); expect(await holds(h, 'eip155', BASE_USDC)).toBe('0');
+  });
+  it('stops when the bridge fails: nobody is paid, and what it held is free again', async () => {
+    const h = await world(held(300_000_000n, 250_000_000n)), approval = await h.request(PLAN), first = await claim(h, approval.secret), run = await ownedRun(h.runs, approval.approvalId, [h.evm, h.sol]);
+    h.flows.ownerExecutes('crosschain-universal', h.sol.address, first.workflow, 'REVERTED'); await h.drain(run.runId);
+    expect(await h.store.byId(run.runId)).toMatchObject({ state: 'FAILED' }); expect((await h.store.steps(run.runId)).map(step => step.state)).toEqual(['FAILED', expect.stringMatching(/^(?:PENDING|SKIPPED|BLOCKED)$/)]);
+    expect([await holds(h, 'eip155', BASE_USDC), await holds(h, 'solana', SOLANA_USDC)]).toEqual(['0', '0']);
+  });
+  it('one of two plans asked at the same time holds the money; the other has no run, no approval and no hold', async () => {
+    const h = await world(held(300_000_000n, 250_000_000n)), asked = [await h.request(PLAN), await h.request({ version: 2, steps: [BRIDGE('120'), PAY('410')] })];
+    const done = await Promise.allSettled(asked.map(item => claim(h, item.secret)));
+    expect(done.map(item => item.status).toSorted()).toEqual(['fulfilled', 'rejected']); expect((done.find(item => item.status === 'rejected') as PromiseRejectedResult).reason.message).toBe('FUNDING_BALANCE_RESERVED');
+    const lost = asked[done.findIndex(item => item.status === 'rejected')]!, won = asked[done.findIndex(item => item.status === 'fulfilled')]!;
+    expect(await h.store.byHandoff(lost.approvalId)).toBeNull(); expect((await t.db.query('SELECT status FROM mcp_handoffs WHERE handoff_id = $1', [lost.approvalId])).rows[0]).toMatchObject({ status: 'REVOKED' });
+    // Asked again by its own owner it is the same run, not a second plan.
+    const before = await h.store.byHandoff(won.approvalId); await claim(h, won.secret); expect((await h.store.byHandoff(won.approvalId))!.runId).toBe(before!.runId);
+    // It holds the money while its step may still be answered in a wallet, which no request to end it changes, and lets it go once that step is known to have failed.
+    const again = async () => claim(h, (await h.request({ version: 2, steps: [BRIDGE('125'), PAY('415')] })).secret), wallets = [h.evm, h.sol], open = done.find(item => item.status === 'fulfilled') as PromiseFulfilledResult<Awaited<ReturnType<typeof claim>>>;
+    await expect(again()).rejects.toThrow('FUNDING_BALANCE_RESERVED'); await expect(workflowRunCancel(h.surface, won.approvalId, wallets)).rejects.toThrow('WORKFLOW_RUN_STEP_IN_FLIGHT');
+    h.flows.ownerExecutes('crosschain-universal', h.sol.address, open.value.workflow, 'REVERTED'); await h.drain(before!.runId); await expect(again()).resolves.toBeTruthy();
+  });
+  it('is one of them every time, never none and never both', async () => {
+    for (let round = 0; round < 6; round += 1) { await t.db.query('TRUNCATE workflow_runs, mcp_handoffs CASCADE'); const h = await world(held(300_000_000n, 250_000_000n)), asked = await Promise.all([PLAN, { version: 2, steps: [BRIDGE('130'), PAY('420')] }, { version: 2, steps: [BRIDGE('140'), PAY('430')] }].map(plan => h.request(plan)));
+      expect((await Promise.allSettled(asked.map(item => claim(h, item.secret)))).map(item => item.status).toSorted(), String(round)).toEqual(['fulfilled', 'rejected', 'rejected']); }
+  });
+  it('is refused when the balances are too small now, or were not read', async () => {
+    for (const [balances, code] of [[held(200_000_000n, 250_000_000n), 'FUNDING_BALANCE_SHORT'], [held(300_000_000n, 200_000_000n), 'FUNDING_BALANCE_SHORT'], [held(300_000_000n, 250_000_000n, ['base']), 'FUNDING_BALANCE_UNREAD'],
+      [async () => { throw new Error('RPC'); }, 'FUNDING_BALANCE_UNREAD']] as const) { const h = await world(balances); await expect(claim(h, (await h.request(PLAN)).secret)).rejects.toThrow(code); expect((await t.db.query('SELECT 1 FROM workflow_runs')).rows).toHaveLength(0); }
+  });
+  it('counts on what a bridge is sure to bring, not on what it sends', async () => {
+    // 206.68 sent brings 204.61 at least: with 295.38 there is a cent too little for 500, and with 295.40 there is not.
+    await expect(claim(...await asked(295_380_000n))).rejects.toThrow('FUNDING_BALANCE_SHORT'); await expect(claim(...await asked(295_400_000n))).resolves.toBeTruthy();
+    async function asked(base: bigint): Promise<[RunHarness, string]> { const h = await world(held(base, 250_000_000n)); return [h, (await h.request(PLAN)).secret]; }
+  });
+  it('a claim that is refused never ends the approval of a run another tab made, and an approval that ended makes no run', async () => {
+    // Two tabs open the same link: one makes the run, and only then the other learns that it could not read the balances.
+    let reads = 0; const once = held(300_000_000n, 250_000_000n), until = async (done: () => unknown) => { while (!await done()) await new Promise(resolve => setTimeout(resolve, 5)); };
+    const h = await world(async () => { reads += 1; if (reads === 1) { await until(() => reads === 2); return once(); } await until(() => h.store.byHandoff(approval.approvalId)); throw new Error('RPC'); }), approval = await h.request(PLAN);
+    const done = await Promise.allSettled([claim(h, approval.secret), claim(h, approval.secret)]); expect(done.map(item => item.status).toSorted()).toEqual(['fulfilled', 'rejected']); expect((done.find(item => item.status === 'rejected') as PromiseRejectedResult).reason.message).toBe('FUNDING_BALANCE_UNREAD');
+    const status = async (id: string) => (await t.db.query('SELECT status FROM mcp_handoffs WHERE handoff_id = $1', [id])).rows[0]!.status, scope = { kind: 'CHANNEL_CONVERSATION', ref: 'cnv_workflowrunharness0001' } as const;
+    expect(await h.store.byHandoff(approval.approvalId)).not.toBeNull(); expect(await status(approval.approvalId)).toBe('CLAIMED');
+    expect(await h.surface.handoffs.revokeForRequester(approval.approvalId, scope, h.d.now(), { unstarted: true })).toMatchObject({ status: 'CLAIMED' }); expect(await status(approval.approvalId)).toBe('CLAIMED');
+    await t.db.query('TRUNCATE workflow_runs, mcp_handoffs CASCADE');
+    // Ended while its balances were being read: the claim already took the approval, and the run is not made.
+    let ended: string | null = null; const late = await world(async () => { await late.surface.handoffs.revokeForRequester(ended!, scope, late.d.now(), { unstarted: true }); return once(); }), other = await late.request(PLAN); ended = other.approvalId;
+    await expect(claim(late, other.secret)).rejects.toThrow('APPROVAL_REVOKED'); expect((await t.db.query('SELECT 1 FROM workflow_runs')).rows).toHaveLength(0);
+  });
+  it('counts what every other open run of the wallets needs', async () => {
+    const h = await world(held(300_000_000n, 250_000_000n)), buy = { action: 'swap', network: 'base', inputAsset: 'USDC', outputAsset: 'WETH', amount: '100', slippageBps: 50 };
+    await claim(h, (await h.request({ version: 2, steps: [buy, PAY('5')] })).secret); expect(await holds(h, 'eip155', BASE_USDC)).toBe('105000000');
+    await expect(claim(h, (await h.request(PLAN)).secret)).rejects.toThrow('FUNDING_BALANCE_RESERVED');
+    // What is left covers a smaller one.
+    await expect(claim(h, (await h.request({ version: 2, steps: [BRIDGE('206.68'), PAY('390')] })).secret)).resolves.toBeTruthy();
+  });
+});

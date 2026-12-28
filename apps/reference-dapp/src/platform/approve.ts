@@ -22,6 +22,7 @@ import type { HandoffPolicy } from '../mcp/execution.ts';
 import type { McpRuntime as EngineRuntime } from '../mcp/runtime.ts';
 import { resolveApprovalSecret, type ApprovalLinkScheme } from './approval-links.ts';
 import { approvalView, CLAIM_SECONDS, openApprovalSession, approvalNamespace, planNamespaces, verifyHandoff, type ApprovalView, type ClaimedProposal } from './approvals.ts';
+import { isFundingRefusal } from '../domain/editor-run.ts';
 import { authorizationReviewSequential, authorizeSequential, cancelSequential, claimedSequential, claimSequential, continueSequential, ownedRun, resumeSequential, startSequential,
   statusSequential, type WorkflowRunClaim, type WorkflowRunSurface, userFundedAuthorizeSequential, userFundedConsentSequential, userFundedDeclineSequential,
   userFundedPermitSequential, userFundedPrepareSequential, userFundedUpgradeSequential,
@@ -191,7 +192,7 @@ export async function viewApproval(surface: ApprovalSurface, secret: unknown, wa
 /** BUILD-FLOFI-UX-UI-002: what FloFi needs to show an open proposal on its normal Canvas before the owner proves a wallet. */
 export type ApprovalPreview = { readonly approvalId: string; readonly workflow: Workflow; readonly workflowHash: string;
   /** BUILD-FLOFI-UNIVERSAL-WORKFLOW-002: a multi-step proposal's canonical strategy (what the requester composed), so the whole workflow can open in the Canvas. */
-  readonly sequence?: { readonly strategy: unknown; readonly workflowHash: string; readonly stepCount: number } };
+  readonly sequence?: { readonly strategy: unknown; readonly workflowHash: string; readonly stepCount: number; /** BUILD-FLOFI-UFA-004: a funding plan, whose last step takes exactly its amount. */ readonly funding?: true } };
 /**
  * The canonical workflow of an open (PENDING) proposal, for whoever holds its secret — the cards FloFi shows on the Canvas while the
  * owner connects a wallet. It is re-composed now and must reproduce the stored hash under the current deployment and policy (as `view`
@@ -206,7 +207,7 @@ export async function previewApproval(surface: ApprovalSurface, secret: unknown,
   const verified = await verifyHandoff(h, surface.runtime, profile.policy);
   if (!verified.ok) return refuse(verified.code);
   return { approvalId: h.handoffId, workflow: verified.composition.workflow, workflowHash: verified.composition.workflowHash,
-    ...verified.workflow.steps.length > 1 ? { sequence: { strategy: verified.workflow.strategy, workflowHash: verified.workflow.workflowHash, stepCount: verified.workflow.steps.length } } : {} };
+    ...verified.workflow.steps.length > 1 ? { sequence: { strategy: verified.workflow.strategy, workflowHash: verified.workflow.workflowHash, stepCount: verified.workflow.steps.length, ...h.requesterContext?.funding === true ? { funding: true as const } : {} } } : {} };
 }
 
 /**
@@ -237,7 +238,11 @@ export async function claimApproval(surface: ApprovalSurface, secret: unknown, w
   if (!verified.ok) return refuse(verified.code);
   const view = approvalView(claimed.handoff, verified, await viewerOf(profile, wallets));
   const origin = await originOf(profile, claimed.handoff);
-  if (sequence) return { ...await claimSequential(surface.workflowRuns!, claimed.handoff, verified.workflow, wallets, view), ...origin };
+  if (sequence) try { return { ...await claimSequential(surface.workflowRuns!, claimed.handoff, verified.workflow, wallets, view), ...origin }; } catch (cause) {
+    // BUILD-FLOFI-UFA-004: the balances of a funding plan do not cover it any more. Its approval ends too, unless another tab's claim of it made the run meanwhile.
+    if (cause instanceof Error && isFundingRefusal(cause.message)) await surface.handoffs.revokeForRequester(claimed.handoff.handoffId, { kind: claimed.handoff.requesterKind, ref: claimed.handoff.requesterRef }, now, { unstarted: true }).catch(() => null);
+    throw cause;
+  }
   return { view, command: verified.composition.command, workflow: verified.composition.workflow,
     workflowHash: verified.composition.workflowHash, workflowId: verified.composition.workflow.workflowId, ...origin };
 }

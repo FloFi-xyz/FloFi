@@ -88,11 +88,15 @@ function namedNetwork(text: string): NetworkIdentity | null {
  */
 export const SEQUENCE_STEP_COMMANDS: readonly string[] = Object.freeze(['ADD_CRYPTO_ACTION', 'ADD_SWAP', 'ADD_TESTNET_SWAP', 'ADD_ETHEREUM_SEPOLIA_SWAP', 'ADD_SOLANA_SWAP', 'ADD_ROUTER_BRIDGE', 'ADD_UNIVERSAL_BRIDGE', 'ADD_SUPPLY',
   'ADD_RH_TRANSFER', 'ADD_BORROW', 'ADD_REPAY', 'ADD_WITHDRAW', 'ADD_UNISWAP_LIQUIDITY', 'ADD_SOLANA_LIQUIDITY', 'ADD_LIQUIDITY']);
+/** The step a funding plan ends in: a payment, a deposit or a bridge, whose amount can be exact (`node-declaration.ts`). */
+const exactStep = (step: unknown): boolean => { const { type, input } = (step ?? {}) as { readonly type?: string; readonly input?: { readonly selection?: { readonly action?: string } } };
+  return type === 'ADD_RH_TRANSFER' || type === 'ADD_SUPPLY' || type === 'ADD_UNIVERSAL_BRIDGE' || type === 'ADD_ROUTER_BRIDGE' || type === 'ADD_CRYPTO_ACTION' && input?.selection?.action === 'supply'; };
 /** BUILD-FLOFI-RELIABILITY-FIX-001 (P05): a sequence may add a whole workflow (8 steps, `EDITOR_RUN_MAX_STEPS`); it was 4, so a fifth requested step failed. */
 export const MAX_SEQUENCE_STEPS = 8;
 export type Command = Base & (
   /** BUILD-FLOFI-INTELLIGENCE-001: several authoring steps applied in order as one change (one review of the proposal, one undo). */
-  | { readonly type: 'ADD_SEQUENCE'; readonly steps: readonly Command[] }
+  | { readonly type: 'ADD_SEQUENCE'; readonly steps: readonly Command[];
+    /** BUILD-FLOFI-UFA-004: a funding plan. The last step, a transfer or a deposit, takes exactly its amount from the wallet, never what an earlier step delivered of it. */ readonly exactLast?: true }
   | { readonly type: 'ADD_CRYPTO_ACTION'; readonly input: CryptoActionInput }
   /**
    * BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: one Jupiter Perps step (a market Long/Short, or the full close of one position the owner holds). It is
@@ -494,6 +498,7 @@ export function commandIsValid(input: unknown): input is Command {
     CONNECT: ['from', 'to'], DISCONNECT: ['from', 'to'], REMOVE: ['nodeId'], REMOVE_MANY: ['nodeIds'], ADD_SWAP: ['direction', 'amount', 'slippage'], ADD_TESTNET_SWAP: ['direction', 'amount', 'slippage'], ADD_ETHEREUM_SEPOLIA_SWAP: ['direction', 'amount', 'slippage'], ADD_COW_SWAP: ['direction', 'amount', 'slippage'],
     SET_SWAP_AMOUNT: ['nodeId', 'amount'], SET_SLIPPAGE: ['nodeId', 'slippage'],
   };
+  if (command.type === 'ADD_SEQUENCE' && Object.hasOwn(command, 'exactLast')) fields.ADD_SEQUENCE = ['steps', 'exactLast'];
   if (typeof command.type !== 'string' || !fields[command.type]
       || (keys as string[]).sort().join() !== ['type', 'source', 'baseRevision', ...fields[command.type]!].sort().join()) return false;
   const id = (value: unknown) => typeof value === 'string' && /^node-\d{3,16}$/.test(value);
@@ -503,7 +508,8 @@ export function commandIsValid(input: unknown): input is Command {
     case 'ADD_SEQUENCE': return Array.isArray(command.steps) && Object.getPrototypeOf(command.steps) === Array.prototype && command.steps.length >= 2 &&
       command.steps.length <= MAX_SEQUENCE_STEPS && Reflect.ownKeys(command.steps).length === command.steps.length + 1 &&
       command.steps.every(step => !!step && typeof step === 'object' && SEQUENCE_STEP_COMMANDS.includes((step as { type?: unknown }).type as string) &&
-        (step as { source?: unknown }).source === command.source && commandIsValid(step));
+        (step as { source?: unknown }).source === command.source && commandIsValid(step)) &&
+      (!Object.hasOwn(command, 'exactLast') || command.exactLast === true && exactStep(command.steps.at(-1)));
     case 'ADD_CRYPTO_ACTION':
     case 'SET_CRYPTO_ACTION': {
       if (command.type === 'SET_CRYPTO_ACTION' && !id(command.nodeId)) return false;

@@ -64,7 +64,7 @@ export function unitsWorth(usd: string, price: string, decimals: number): bigint
 }
 
 const sameAddress = (a: string, b: string | null) => b !== null && (a.startsWith('0x') ? a.toLowerCase() === b.toLowerCase() : a === b);
-const isDollar = ({ source }: FundingSource): boolean => { const chain = networkIdentity(source.network)?.chain;
+export const isDollar = ({ source }: FundingSource): boolean => { const chain = networkIdentity(source.network)?.chain;
   return Boolean(chain && source.asset.address && canonicalStablecoin(chain, source.asset.address, source.asset.decimals)); };
 /** Whether a name means exactly this token on its network: by the registry's own identity, never by the letters. */
 const names = (network: string, reference: string, address: string | null): boolean => { const found = lookupAsset(network, reference);
@@ -80,7 +80,7 @@ function reaches(intent: FinancialIntent, key: string): boolean {
     && !(intent.goal === 'SEND' && intent.pays && (intent.pays === 'SOLANA') !== identity!.chain.startsWith('solana:'));
 }
 /** Every balance the request could take from, of what it says: right token, right network, and an operation FloFi has there. In any wallet of the person. */
-function candidates(intent: FinancialIntent, snapshot: PortfolioSnapshot): readonly FundingSource[] {
+export function candidates(intent: FinancialIntent, snapshot: PortfolioSnapshot): readonly FundingSource[] {
   return balanceSources(snapshot).flatMap((source): FundingSource[] => {
     const identity = networkIdentity(source.network), network = identity?.copilot ?? null, { symbol, address, key } = source.asset;
     if (!identity || !network || !reaches(intent, source.network) || source.units === 0n || source.held.unusable > 0n) return [];
@@ -96,14 +96,14 @@ function candidates(intent: FinancialIntent, snapshot: PortfolioSnapshot): reado
   });
 }
 /** What the request takes from this source, in its base units, with FloFi's fee when it is paid on top. Null: it cannot be said of this one. */
-function needed(intent: FinancialIntent, { source, price }: FundingSource): { readonly amount: bigint; readonly total: bigint } | null {
+export function needed(intent: FinancialIntent, { source, price }: FundingSource): { readonly amount: bigint; readonly total: bigint } | null {
   const { amount: asked } = intent, { decimals } = source.asset;
   const amount = asked?.kind === 'TOKEN' ? amountUnits(asked.value, decimals) : asked?.kind === 'USD' && price ? unitsWorth(asked.value, price.usd, decimals) : null;
   return amount === null || amount <= 0n ? null : { amount, total: intent.goal === 'SEND' ? amount + platformFeeAmount(amount) : amount };
 }
 const byValue = (a: FundingSource, b: FundingSource) => { const [x, y] = [a.source.freeCents ?? -1n, b.source.freeCents ?? -1n]; return x === y ? 0 : x > y ? -1 : 1; };
 /** One entry for each token and network: two wallets with the same one are the same answer to "from where?". */
-const places = (list: readonly FundingSource[]): readonly FundingSource[] => [...new Map(list.map(item => [`${item.network}|${item.source.asset.key}`, item])).values()].toSorted(byValue);
+export const placesOf = (list: readonly FundingSource[]): readonly FundingSource[] => [...new Map(list.map(item => [`${item.network}|${item.source.asset.key}`, item])).values()].toSorted(byValue);
 
 /** Whether there is anything a balance can settle: without an amount or a token there is nothing to look for. */
 export const looksForSource = (intent: FinancialIntent | null): intent is FinancialIntent => intent !== null
@@ -123,26 +123,26 @@ export function resolveSource(intent: FinancialIntent, snapshot: PortfolioSnapsh
   const only = (list: readonly FundingSource[], from: FundingSource) => list.filter(item => signs(item) && item.network === from.network && item.source.asset.key === from.source.asset.key).length === 1;
   if (intent.amount === null || intent.amount.kind === 'SHARE') {
     // Only where: how much is another question, or a share of the one balance found.
-    const holding = places(all.filter(item => signs(item) && item.source.least > 0n)), elsewhere = places(all.filter(item => !signs(item) && item.source.least > 0n));
+    const holding = placesOf(all.filter(item => signs(item) && item.source.least > 0n)), elsewhere = placesOf(all.filter(item => !signs(item) && item.source.least > 0n));
     return unsure ? { kind: 'UNKNOWN' } : holding.length === 1 ? { kind: 'RESOLVED', from: holding[0]!, only: only(all.filter(item => item.source.least > 0n), holding[0]!), sure: true, amount: null } : holding.length ? { kind: 'CHOICES', from: holding } : elsewhere.length ? { kind: 'ELSEWHERE', from: elsewhere } : null;
   }
   const { amount } = intent, dollars = amount.kind === 'USD', fits = (item: FundingSource) => { const need = needed(intent, item); return need !== null && item.source.least >= need.total; };
   // A token nobody named for a value in dollars is offered and never taken, also when it is the only one: a dollar one first, and any other when there is none.
-  const unnamed = intent.spends === null, offered = unnamed ? all.filter(isDollar) : all, enough = places(offered.filter(item => signs(item) && fits(item)));
+  const unnamed = intent.spends === null, offered = unnamed ? all.filter(isDollar) : all, enough = placesOf(offered.filter(item => signs(item) && fits(item)));
   if (enough.length === 1 && !unnamed) {
     const from = enough[0]!, need = needed(intent, from)!, written = dollars ? shortcutAnswer(need.amount, from.source.asset.decimals) : null;
     return dollars && written === null ? { kind: 'UNKNOWN' } : { kind: 'RESOLVED', from, only: !unsure && only(offered.filter(fits), from), sure: !unsure, amount: written };
   }
   if (enough.length) return { kind: 'CHOICES', from: enough };
-  const others = unnamed ? places(all.filter(item => !isDollar(item) && signs(item) && fits(item))) : [];
+  const others = unnamed ? placesOf(all.filter(item => !isDollar(item) && signs(item) && fits(item))) : [];
   if (others.length) return { kind: 'CHOICES', from: others };
-  const elsewhere = places(offered.filter(item => !signs(item) && fits(item)));
+  const elsewhere = placesOf(offered.filter(item => !signs(item) && fits(item)));
   if (elsewhere.length) return { kind: 'ELSEWHERE', from: elsewhere };
   const together = togetherEnough(intent, offered);
   if (together) return { kind: 'DISTRIBUTED', from: together, need: fundingNeed(intent, amount, together, snapshot, signs) };
   if (unsure || offered.some(({ source }) => source.most === null || source.most > source.least) || dollars && offered.some(item => item.price === null)) return { kind: 'UNKNOWN' };
   if (!offered.some(item => signs(item) && needed(intent, item) !== null)) return null;
-  return { kind: 'SHORT', best: places(offered.filter(item => signs(item) && item.source.least > 0n))[0] ?? null };
+  return { kind: 'SHORT', best: placesOf(offered.filter(item => signs(item) && item.source.least > 0n))[0] ?? null };
 }
 /** The sources that have it only together, largest first, each counted for what is certain. An amount is added over one proven asset, a value over any of them at its own price. */
 function togetherEnough(intent: FinancialIntent, list: readonly FundingSource[]): readonly FundingSource[] | null {
@@ -163,7 +163,9 @@ export const placeName = ({ network }: Pick<FundingSource, 'network'>): string =
 /** Short on purpose: a label and its value, and a sentence only where the person has something to decide. */
 export const SOURCE_COPY = Object.freeze({
   EN: { from: 'From', available: 'Available', dollars: (value: string) => `US$ ${value}`, which: 'Which balance should it come from?', several: 'No single balance covers this, and each operation uses one. Another amount?',
-    elsewhere: 'The wallet that has it is not connected here.', short: 'Not enough balance. Another amount?', unread: 'Balance not checked.', partial: 'Other balances not checked.' },
+    elsewhere: 'The wallet that has it is not connected here.', short: 'Not enough balance. Another amount?', empty: 'Not enough balance.', unread: 'Balance not checked.', partial: 'Other balances not checked.',
+    gather: 'Which balance should the others join?', gatherTo: 'Which network should it arrive on?', noRoute: 'No route covers this amount now.', arrives: 'You receive', least: 'at least', routes: 'Route cost', networkFees: 'Network fees: in the simulation', signatures: (count: number) => `Signatures: at least ${count}`, noGas: (coins: string) => `Nothing to pay the network fee with: ${coins}` },
   PT: { from: 'Sai de', available: 'Disponível', dollars: (value: string) => `US$ ${value.replace('.', ',')}`, which: 'De qual saldo sai?', several: 'Nenhum saldo sozinho cobre isso, e cada operação usa um só. Outro valor?',
-    elsewhere: 'A carteira que tem esse saldo não está conectada aqui.', short: 'Saldo insuficiente. Outro valor?', unread: 'Saldo não conferido.', partial: 'Outros saldos não conferidos.' },
+    elsewhere: 'A carteira que tem esse saldo não está conectada aqui.', short: 'Saldo insuficiente. Outro valor?', empty: 'Saldo insuficiente.', unread: 'Saldo não conferido.', partial: 'Outros saldos não conferidos.',
+    gather: 'Em qual saldo juntar os outros?', gatherTo: 'Em qual rede você quer receber?', noRoute: 'Nenhuma rota cobre esse valor agora.', arrives: 'Você recebe', least: 'mínimo', routes: 'Custo das rotas', networkFees: 'Taxas de rede: na simulação', signatures: (count: number) => `Assinaturas: pelo menos ${count}`, noGas: (coins: string) => `Falta para a taxa de rede: ${coins}` },
 });

@@ -80,6 +80,7 @@ import { ExecutionPanel } from './execution-panel';
 import { ModeBPanel } from './mode-b-panel';
 import { ExecuteWorkspace, executeActionPlacement } from './execute-workspace';
 import { EditorRunAction } from './editor-run-action';
+import { FundingRunAction } from './funding-run-action';
 import { EditorWorkflowRunPanel, EditorWorkflowRunPrimaryAction, EditorWorkflowSimulateAction, batchPaymentRunBlocked, executedRunOwner, solanaBatchWorkflow, useEditorWorkflowRun, wholeReviewStatus } from './editor-workflow-run';
 // Client-safe (FE-BATCH-02/03): never `editor/workflow-strategy`, which reaches server-only modules (`app-shell-client-safety.test.tsx`).
 import { canvasRunOrder, loneCardRunVerdict } from '../domain/batch-run-record';
@@ -91,7 +92,8 @@ import type { FooterStatus } from '../domain/approved-ux';
 import type { CanvasAction } from '../domain/canvas-lifecycle';
 import { ownerBoundSwapReview, swapProfile } from '../domain/public-testnet-swap';
 import { projectCanvasAction, renewsAfterApproval } from '../domain/canvas-lifecycle';
-import { editorRunReadiness } from '../domain/editor-run';
+import { editorRunReadiness, FUNDING_RUNS_WHOLE } from '../domain/editor-run';
+import { exactAmount } from '../domain/node-declaration';
 import { revalidatePortfolio } from '../appv2/portfolio-store';
 import { useExecutionLifecycle } from '../state/execution-lifecycle';
 import { useExecutionStart } from '../state/execution-start';
@@ -903,6 +905,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const batchPaymentHere = batchPaymentRun && !approvalSlot && !autoPrepare && surface === 'workspace';
   const batchRunBlocked = batchPaymentHere ? batchPaymentRunBlocked(workflowRunHere) : null;
   const groupedPrimary = workflowRunHere.started || batchPaymentHere || workflowRunHere.available && !workflowRunHere.stepByStep && !singleCardFallback;
+  const fundingPlan = Boolean(sequence && !sequence.finished && !sequence.completed.length) && !approvalSlot && !autoPrepare && surface === 'workspace' && state.workflow.nodes.some(exactAmount);
   // Incident 9 (`domain/flofi-wallet-bridge.ts`): a bridge FloFi Wallet cannot bind to a reviewed run is named before Simulate, never at its request.
   const floFiBridgeIssue = floFiWalletBridgeIssue({ kind: simulationSource.kind, signerIsFloFiWallet: Boolean(signer && usesFloFiWallet(signer)),
     groupedRun: groupedPrimary, executing: Boolean(currentExecution(executionProgress)), ecosystem: networkTarget?.ecosystem,
@@ -1134,7 +1137,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const checkingSimulation = runtimeUndecided || workflowRunHere.availability?.known === false || 'availabilityKnown' in simulationSource.state && simulationSource.state.availabilityKnown === false;
   const startSimulation = authoringIncomplete || checkingSimulation ? null
     : groupedPrimary ? workflowRunHere.canReview && !groupedRunOpen && !batchRunBlocked ? () => workflowRunHere.startReview() : null
-    : sequenceRestore || walletIssue || networkAction || simulationDisabled || !actionable || sequenceDone || lifecycleState.invalidWorkflow || simulationSource.state.busy
+    : fundingPlan || sequenceRestore || walletIssue || networkAction || simulationDisabled || !actionable || sequenceDone || lifecycleState.invalidWorkflow || simulationSource.state.busy
       || canvasAction.kind !== 'simulate' || canvasAction.disabled ? null : () => simulateAgain();
   const simulationStart = useRef(startSimulation); simulationStart.current = startSimulation;
   const canStartSimulation = startSimulation !== null;
@@ -1191,7 +1194,11 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     if (soleBridge) await soleBridge.open(restore.runKey);
     restore.retry();
   };
-  const simulateActionFor = (note: string | null, options: { readonly stay?: boolean; readonly inExecute?: boolean; readonly labelFor?: (action: CanvasAction) => string } = {}) => groupedPrimary ? groupedAction : sequenceRestore ? <div className="canvas-lifecycle-control sequence-restore-control">
+  // BUILD-FLOFI-UFA-004: a plan that several balances pay for runs as one workflow run, which holds them from its start (`workflow-runs/funding-reservation.ts`). Its steps are never signed one by one here,
+  // where nothing would keep another plan from taking the same money. On the approval page each one still has its own simulation, Review and signature.
+  const fundingAction = <div className="canvas-lifecycle-control editor-run-control"><FundingRunAction workflow={state.workflow} steps={sequence?.steps.length ?? 0} pageWide={surface === 'workspace' && Boolean(presentation)}
+    readiness={{ offered: true, ready: !lifecycleState.invalidWorkflow && !state.error && !simulateHeld, reason: lifecycleState.invalidWorkflow || state.error ? 'Fix the workflow on the Canvas before running it.' : simulateHeld ? heldReason : null }}/></div>;
+  const simulateActionFor = (note: string | null, options: { readonly stay?: boolean; readonly inExecute?: boolean; readonly labelFor?: (action: CanvasAction) => string } = {}) => groupedPrimary ? groupedAction : fundingPlan ? fundingAction : sequenceRestore ? <div className="canvas-lifecycle-control sequence-restore-control">
       {/* The state and its answer, nothing else (owner, 2026-12-22). */}
       <p role="status">{sequenceRestore.status === 'CHECKING' ? tr('Checking status…') : sequenceRestore.status === 'COMPLETED' ? tr('Execution completed') : tr('Step {0} not confirmed', sequenceRestore.step)}</p>
       {sequenceRestore.status === 'UNVERIFIED' && <>
@@ -1215,7 +1222,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // offers only "Create new workflow" (never a simulation of its last step again).
   const inlineExecute = sequenceContinuing || Boolean(liveStep && (sequence || ownerBoundContinuation));
   const executeAction = sequenceFinishedIdle ? <button type="button" className="primary execute-new-workflow" onClick={startNewWorkflow}>{tr('Create new workflow')}</button>
-    : inlineExecute && !sequenceRestore && !walletIssue && !networkAction ? executeWalletAction ??
+    : inlineExecute && !fundingPlan && !sequenceRestore && !walletIssue && !networkAction ? executeWalletAction ??
       <CanvasLifecycleAction {...lifecycleState} controls={lifecycleControls} workflowName={workflowName}
         simulationDisabled={simulationDisabled || !actionable || sequenceDone} simulationReason={sequenceDoneReason ?? simulationReason} sequenceNote={sequenceContinuing ? null : sequenceNote}
         simulate={() => simulateAgain()} onExecute={() => setTab('Execute')}/>
@@ -1424,7 +1431,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     // THAT step's fee (charged or not, with its reason) — never the whole workflow's, as if the independent steps were one fee-bearing execution.
     bridge: { workflow: runtimeWorkflow, feeWorkflow: sequence || platformFeeCharged(simulationSource) ? runtimeWorkflow : state.workflow,
       feeCollection: platformFeeCharged(simulationSource), feeNotCollected: reviewedPlatformFee(simulationSource)?.notCollected ?? null, context, source: simulationSource, authorization, wallet: reviewBinding.wallet, progress: executionProgress,
-      invalidWorkflow: lifecycleState.invalidWorkflow, simulate: chatSimulate, controls: lifecycleControls, networkAction, sequence: sequencePresentation,
+      invalidWorkflow: lifecycleState.invalidWorkflow, simulate: chatSimulate, controls: lifecycleControls, networkAction: fundingPlan && !groupedPrimary ? undefined : networkAction, sequence: sequencePresentation,
       // FIX-07: the same invariant as the auto-continue effect — these runtimes' simulations may open a wallet request, so only the owner starts them.
       manualSimulation: simulationSource.kind === 'universal' || (simulationSource.kind === 'router' && !routerState.session),
       // BUILD-FLOFI-SECURITY-0016-WALLET-RECOVERY-001: the destination's wallets are still being read (the chat waits and resumes by itself).
@@ -1432,11 +1439,11 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
       destinationWalletAction: destinationActions ? { ...destinationActions.connect, retry: destinationActions.retry } : null,
       pendingEdits, resolveEdit, runtimeChecking, walletNetwork: reviewBinding.wallet.chain ? shellChainLabel(reviewBinding.wallet.chain) : null, networkError: walletConnection.error, networkErrorNotice: walletConnection.notice,
       wholeReview,
-      simulationBlocked: walletIssue ?? batchRunBlocked ?? (groupedPrimary ? workflowRunHere.started ? 'This workflow runs as one workflow run: follow it in Execute.' : wholeHeld
+      simulationBlocked: (fundingPlan && !groupedPrimary ? FUNDING_RUNS_WHOLE : null) ?? walletIssue ?? batchRunBlocked ?? (groupedPrimary ? workflowRunHere.started ? 'This workflow runs as one workflow run: follow it in Execute.' : wholeHeld
         : simulationDisabled || !actionable || lifecycleState.invalidWorkflow ? conversationDestinationIssue
           ?? simulationReason ?? 'Simulation is not available for this workflow.' : null),
       // P0 hotfix (locale contract): the same reason in either language, so the chat's message follows the interface language.
-      simulationBlockedIn: shown => walletIssueIn(shown) ?? (batchRunBlocked ? translate(shown, batchRunBlocked) : null) ?? (groupedPrimary
+      simulationBlockedIn: shown => (fundingPlan && !groupedPrimary ? translate(shown, FUNDING_RUNS_WHOLE) : null) ?? walletIssueIn(shown) ?? (batchRunBlocked ? translate(shown, batchRunBlocked) : null) ?? (groupedPrimary
         ? workflowRunHere.started ? translate(shown, 'This workflow runs as one workflow run: follow it in Execute.') : wholeHeld && translate(shown, wholeHeld)
         : simulationDisabled || !actionable || lifecycleState.invalidWorkflow ? destinationIssueIn(shown, 'approve-embedded')
           ?? simulationReasonIn(shown) ?? translate(shown, 'Simulation is not available for this workflow.') : null),
@@ -1718,7 +1725,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // execution followed on its timeline keep their own action beside what they describe (never two of them).
   const executeContinuationShown = groupedPrimary ? null : executeContinuation;
   const placement = executeActionPlacement({ live: lifecycleControls.live, canvasExecution, continuation: executeContinuationShown });
-  const executeFooterAction = groupedPrimary ? reviewBlock ? reviewFooterAction : null
+  const executeFooterAction = groupedPrimary ? reviewBlock ? reviewFooterAction : null : fundingPlan ? fundingAction
     : placement !== 'footer' ? null
     : reviewBlock ? reviewFooterAction
     : sequenceFinishedIdle ? <button type="button" className="primary execute-new-workflow" onClick={startNewWorkflow}>{tr('Create new workflow')}</button>
@@ -1756,7 +1763,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const automationAction = canvasAutomation.card ? <CanvasAutomationAction automation={canvasAutomation}
     verification={pageOwner ? <WalletProof namespace={pageOwner.namespace} proof={pageProof} automationOwner={pageOwner.address}/> : <span role="status">{tr('Connect a wallet in the wallet selector to use automations.')}</span>}/> : null;
   const actionsInFooter = Boolean(present) && chatFirst;
-  const simulateFooterAction = actionsInFooter && (simulatePanelAction || continueToAuthorization) ? <>{simulatePanelAction}{continueToAuthorization}</> : undefined;
+  const simulateFooterAction = fundingPlan && !groupedPrimary ? fundingAction : actionsInFooter && (simulatePanelAction || continueToAuthorization) ? <>{simulatePanelAction}{continueToAuthorization}</> : undefined;
   const footerAction = tab === 'Execute' ? chatFirst ? executeFooterAction : reviewBlock ? reviewFooterAction : undefined
     : tab === 'Build' ? automationAction ?? createAction : tab === 'Simulate' ? simulateFooterAction : undefined;
   const footerStatusSource = !chatFirst ? undefined : tab === 'Execute' ? executeSimulation : tab === 'Simulate' && groupedPrimary ? groupedSimulationFooter : footerSimulation;

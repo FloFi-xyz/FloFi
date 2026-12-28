@@ -4796,6 +4796,18 @@
       "path": "apps/reference-dapp/src/server/wallet-holds.pg.test.ts",
       "stage": "postgres"
     },
+    "app.domain.funding-plan": {
+      "path": "apps/reference-dapp/src/domain/funding-plan.test.ts",
+      "stage": "unit"
+    },
+    "app.components.funding-run-action": {
+      "path": "apps/reference-dapp/src/components/funding-run-action.test.tsx",
+      "stage": "unit"
+    },
+    "app.workflow-runs.funding-reservation.pg": {
+      "path": "apps/reference-dapp/src/workflow-runs/funding-reservation.pg.test.ts",
+      "stage": "postgres"
+    },
     "app.domain.financial-intent": {
       "path": "apps/reference-dapp/src/domain/financial-intent.test.ts",
       "stage": "unit"
@@ -5287,7 +5299,8 @@
     "reference-compiler.kamino-farms",
     "app.delegation.automation-wallet-solana-acceptance",
     "app.domain.spendable-balance",
-    "app.domain.financial-intent"
+    "app.domain.financial-intent",
+    "app.domain.funding-plan"
   ],
   "modules": [
     {
@@ -7730,6 +7743,7 @@
         "apps/reference-dapp/src/components/dashboard/execution-receipt.tsx",
         "apps/reference-dapp/src/components/editor-overview-panel.tsx",
         "apps/reference-dapp/src/components/editor-run-action.tsx",
+        "apps/reference-dapp/src/components/funding-run-action.tsx",
         "apps/reference-dapp/src/components/editor-stepper.tsx",
         "apps/reference-dapp/src/components/editor-workflow-run.tsx",
         "apps/reference-dapp/src/components/embedded-approval.tsx",
@@ -7813,6 +7827,7 @@
         "apps/reference-dapp/src/components/review-wallet-asks.tsx"
       ],
       "suites": [
+        "app.components.funding-run-action",
         "app.components.canvas-panel-reveal",
         "app.components.dashboard.landed",
         "app.e2e.build-entry",
@@ -8730,7 +8745,8 @@
         "apps/reference-dapp/src/domain/agent-claims.ts",
         "apps/reference-dapp/src/domain/percent-split.ts",
         "apps/reference-dapp/src/domain/automation-about.ts",
-        "apps/reference-dapp/src/domain/financial-intent.ts"
+        "apps/reference-dapp/src/domain/financial-intent.ts",
+        "apps/reference-dapp/src/domain/funding-plan.ts"
       ],
       "suites": [
         "app.domain.copilot-assist",
@@ -8814,7 +8830,8 @@
         "app.domain.exported-keys",
         "app.domain.agent-claims",
         "app.domain.percent-split",
-        "app.domain.financial-intent"
+        "app.domain.financial-intent",
+        "app.domain.funding-plan"
       ],
       "gaps": [
         "Goal plans compose certified sequence steps including funded liquidity after a conversion when the position and range are stated; Channel Core uses the public-quote discovery adapter.",
@@ -13544,6 +13561,7 @@
         "apps/reference-dapp/src/workflow-runs/received-amounts.ts",
         "apps/reference-dapp/src/workflow-runs/runner.ts",
         "apps/reference-dapp/src/workflow-runs/service.ts",
+        "apps/reference-dapp/src/workflow-runs/funding-reservation.ts",
         "apps/reference-dapp/src/workflow-runs/state-machine.ts",
         "apps/reference-dapp/src/workflow-runs/run-step-phase.ts",
         "apps/reference-dapp/src/workflow-runs/user-funded-pass.ts",
@@ -13565,6 +13583,7 @@
         "app.platform.parity",
         "app.workflow-runs.authorization-plan",
         "app.workflow-runs.cancel-run.pg",
+        "app.workflow-runs.funding-reservation.pg",
         "app.workflow-runs.confirm-run.pg",
         "reference-compiler.review",
         "reference-compiler.simulation",
@@ -14866,6 +14885,7 @@
     "app.mcp.oauth.linked-wallet.pg",
     "app.server.copilot-metrics.pg",
     "app.workflow-runs.cancel-run.pg",
+    "app.workflow-runs.funding-reservation.pg",
     "app.workflow-runs.confirm-run.pg",
     "app.workflow-runs.user-funded-run.pg",
     "cloud-runtime.certificate-0027.pg",

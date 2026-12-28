@@ -34,7 +34,7 @@ export function describeProposal(before: EditorState, after: EditorState, comman
       state = next;
     }
     lines.push('The steps run in order as a reviewed sequence: each one gets its own fresh simulation, Review and wallet signature after the previous step settled. ' +
-      'A step that spends an earlier step\'s output uses what that step actually delivered, up to its own amount.');
+      (command.exactLast ? 'The last step takes exactly its amount from the wallet, once every step before it settled.' : 'A step that spends an earlier step\'s output uses what that step actually delivered, up to its own amount.'));
     return Object.freeze(lines);
   }
   if (command.type === 'ADD_SOLANA_COMPOSITION') {

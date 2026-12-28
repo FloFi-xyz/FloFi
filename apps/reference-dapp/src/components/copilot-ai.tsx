@@ -17,8 +17,8 @@ import { learningCopy } from '../domain/copilot-learning-copy';
 import type { LearningStatusView } from '../learning/web-actions';
 import { LEARNING_CHANGED } from './wallet-proof';
 import type { Command } from '../domain/commands';
-import { amountSource, workflowTouches, type AwaitingAmount } from '../domain/amount-shortcuts';
-import { emptyWorkflow, isPreparedWorkflow, type Workflow } from '../domain/initial-workflow';
+import { amountBalance, amountSource, workflowTouches, type AwaitingAmount } from '../domain/amount-shortcuts';
+import { emptyWorkflow, isPreparedWorkflow, type Workflow, isEmptyDraft } from '../domain/initial-workflow';
 import { preparedAmounts, privateAmounts, type PreparedAmounts } from '../domain/intelligence/operational-state';
 import { chainStatus } from '../domain/artifact-chain';
 import { buildCopilotFacts, simulationFlowOf, type CopilotFacts, type SimulationFlow } from '../domain/copilot-answers';
@@ -26,12 +26,15 @@ import { assistantSimulation } from '../domain/assistant-facts';
 import type { LifecycleView } from '../domain/conversation-lifecycle';
 import { estimateGoalStep, goalPrices } from '../state/build-estimate';
 import { bestHoldingSequence } from '../domain/intelligence/goal-routing';
+import { fundingSpend, fundSpend } from '../domain/funding-plan';
+import { nativeReserveOf } from '../domain/native-reserve';
+import { editorWorkflowRunAvailability } from '../app/editor-run-action';
 import { recalledText } from '../domain/portfolio-chat';
 import { mentionsOwnFunds, portfolioSubjectOf } from '../domain/portfolio-intent';
 import { applyMarketPatch, marketPatchOf } from '../domain/market-agent-context';
 import { backtestMemoryOf } from '../domain/backtest-scenario';
 import { openAutomationCard, openAutomationCards, type ChatMessage } from '../domain/chat-message';
-import { askedBeside, answerAgentAsk, automationReplaced, DRAFT_DISMISSED, askedLine, bounded, contactsNamed, failureText, keptFromModels, keptInstead, localReadFallback, noteSurfaceReply, optionChosen, requestsPrivacy, resolveSourceAsked, resolveWalletShare, sourceAsked, restNotDone, proposeHoldingSequence, automationCreated, automationDismissed, automationZoned, awaitingAmount as engineAwaitingAmount, awaitingNetwork as engineAwaitingNetwork, closeSegment, contextChange, emptyConversation, finishAgentTurn, finishTurn, observeWorkflow, phraseAgentOutcome, proposalApplied, recordProposal, startTurn, asksPortfolio, asksYields, asksGuardians, guardianCardsShown, guardianChosenTurn, guardiansSaved, needsWallets, portfolioKeyOf, portfolioOnlyTurn, withBalanceAmount, withContactsNamed, withRecall,
+import { askedBeside, answerAgentAsk, automationReplaced, DRAFT_DISMISSED, askedLine, bounded, contactsNamed, failureText, keptFromModels, keptInstead, localReadFallback, noteSurfaceReply, optionChosen, requestsPrivacy, resolveSourceAsked, resolveWalletShare, sourceAsked, restNotDone, proposeFunding, proposeHoldingSequence, refuseFunding, unfunded, automationCreated, automationDismissed, automationZoned, awaitingAmount as engineAwaitingAmount, awaitingNetwork as engineAwaitingNetwork, closeSegment, contextChange, emptyConversation, finishAgentTurn, finishTurn, observeWorkflow, phraseAgentOutcome, proposalApplied, recordProposal, startTurn, asksPortfolio, asksYields, asksGuardians, guardianCardsShown, guardianChosenTurn, guardiansSaved, needsWallets, portfolioKeyOf, portfolioOnlyTurn, withBalanceAmount, withContactsNamed, withRecall,
   type NamedContact, type PendingTurn, type PortfolioReadResult, type TurnStart, type AgentTurnResult, type CopilotConversation, type CopilotEnvironment, type CopilotReply, type CopilotResultV2, type CopilotVerified, type ReplyLearning } from '../domain/copilot-conversation';
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult, type NotRunKind, type SurfaceAsk } from '../domain/copilot-agent';
 import type { AccountAskContext } from '../state/copilot-account';
@@ -167,6 +170,8 @@ const UNREAD_RECALL = 'Flofi could not read what it needed for that, and said so
 
 /** How long a message waits for the account's contacts: to be read again, and to be read at all when this page never had them, which is what keeps their names from a model. */
 const CONTACTS_AGAIN_MS = 2_500, CONTACTS_FIRST_MS = 6_000;
+/** How long a request that is complete waits for the balance it leaves from (BUILD-FLOFI-UFA-004). Later than this it is proposed without having been looked at. */
+const FUNDING_READ_MS = 5_000, FUNDING_KEPT_MS = 30_000;
 /** Whether the page knows who the contacts of `scope` are: a list, even one read a while ago, or the answer that there is none. A session that ended says nothing of the account the page was loaded for. */
 const contactsKnown = ({ status, recipients, none }: SavedRecipientsState, scope: string | null): boolean => status === 'READY' || status === 'UNAVAILABLE' || status === 'SIGNED_OUT' && !scope || recipients.length > 0 || none === true;
 /** The list as the page of `scope` may use it: one read for another account, or without saying for which, is nobody's here ("Ana" is not theirs), as one that was never read. */
@@ -375,14 +380,6 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     if (epoch !== positionEpoch.current || positionOwnersKey(positionOwners(latest.current)) !== key) return;
     positionFacts.current = { key, at: Date.now(), facts: mergeLiquidityFacts(parts) };
   }, []);
-  const route = useCallback(async (result: AgentTurnResult): Promise<AgentTurnResult | null> => {
-    const command = result.reply.command;
-    if (command?.type !== 'ADD_UNIVERSAL_BRIDGE' || command.input.routing !== 'BEST' || activeNetworkScope() !== 'PUBLIC_MAINNET') return result;
-    const env = environmentNow(), ticket = generation.current;
-    const selected = await bestHoldingSequence(command, env, estimateGoalStep, goalPrices).catch(() => null);
-    if (generation.current !== ticket || contextChange(snapshotOf(env), snapshotOf(environmentNow()))) return null;
-    return selected ? proposeHoldingSequence(result, env, selected.command, selected.sentence) : result;
-  }, [environmentNow]);
   /** Reads the Orca pool price and the connected wallet's FloFi positions when the interpreted request needs them (a percentage range, a position). */
   const loadVerified = useCallback(async (intent: unknown, request = '') => {
     const shape = JSON.stringify(intent) ?? '';
@@ -594,12 +591,63 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     inRead.current = true; setStreamed({ text: agent && before ? before.text : '', progress: 'TOOLS', tools: [tool] });
     return work().finally(() => { inRead.current = false; if (!agent) setStreamed(null); else if (generation.current === turn) setStreamed(before); });
   }, [setStreamed]);
+  /** The last read of it, with whose it was: a request that comes with it, or right after, is not read for again (`fund`). */
+  const lastRead = useRef<{ readonly report: Extract<PortfolioReadResult, { ok: true }>; readonly scope: string; readonly at: number } | null>(null);
   /** One read of the person's portfolio for the message being answered (`state/copilot-market-reads.ts`): never made for a message that does not ask about their funds. */
   const readPortfolio = useCallback((settled: () => Promise<void>, named = true): Promise<PortfolioReadResult> => {
     const scope = accountRef.current?.scope ?? 'guest', read = () => portfolioReader({ wallets: portfolioWallets, load: request => loadPortfolioSnapshot(scope, request), bitcoin: accountRef.current?.scope ? accountRef.current.bitcoin : undefined,
-      settled, account: () => accountRef.current?.scope ?? null })();
+      settled, account: () => accountRef.current?.scope ?? null })().then(report => { if (report.ok) lastRead.current = { report, scope, at: Date.now() }; return report; });
     return named ? reading('show_portfolio_report', read) : read();
   }, [portfolioWallets, reading]);
+  /**
+   * BUILD-FLOFI-UFA-004: whether a request may be paid from several balances here. Only a durable run reserves them, so without one, or without an account to own it, FloFi says that no single balance
+   * covers the request, as before. Asked once, when a request first needs it.
+   */
+  const fundingRuns = useRef<Promise<boolean> | null>(null);
+  /** A request several balances could pay, by its proposal, with the answer it has when no plan is found. */
+  const unplanned = useRef(new WeakMap<Command, AgentTurnResult>());
+  const fundingOffered = useCallback((): Promise<boolean> => !agentic.current || !accountRef.current?.scope ? Promise.resolve(false)
+    : fundingRuns.current ??= editorWorkflowRunAvailability().then(({ enabled }) => enabled, () => { fundingRuns.current = null; return false; }), []);
+  /** The proposal of one step with the plan that pays it from several balances in its place, when the one it leaves from is too small. A balance that covers it costs one read of the balances, kept for 30 seconds. */
+  const fund = useCallback(async (result: AgentTurnResult): Promise<AgentTurnResult | null> => {
+    const { command, kind } = result.reply, env = environmentNow(), spend = command && kind === 'PROPOSAL' && env.sourceReads && activeNetworkScope() === 'PUBLIC_MAINNET' && isEmptyDraft(env.workflow) ? fundingSpend(command, env.context) : null;
+    // A request that was only let through because several balances could pay it is answered as it always was when they do not.
+    const asked = command ? unplanned.current.get(command) : undefined, plain = asked ?? result;
+    const source = spend && amountSource({ asset: spend.symbol, network: spend.network.copilot! }), evm = env.wallet, solana = env.verified?.solanaOwner ?? null;
+    if (!command || !spend || !source || !(source.ecosystem === 'evm' ? evm : solana) || !await fundingOffered()) return plain;
+    // Another wallet, network or workflow since: the request is answered without a plan. Only an ended turn says nothing.
+    const ticket = generation.current, ended = () => generation.current !== ticket, moved = () => ended() || contextChange(snapshotOf(env), snapshotOf(environmentNow())) !== null;
+    // What was read for this same message, or in the last half minute, with every wallet that can sign now in it, answers without another read.
+    const read = lastRead.current, holdsWallet = (address: string | null) => address === null || read!.report.report.snapshot.wallets.some(item => item.address.toLowerCase() === address.toLowerCase());
+    const recent = read && read.scope === accountRef.current?.scope && Date.now() - read.at < FUNDING_KEPT_MS && holdsWallet(evm) && holdsWallet(solana) ? read.report : null;
+    const soon = <T,>(work: Promise<T>, ms: number) => Promise.race([work.catch(() => null), new Promise<null>(late => { setTimeout(() => late(null), ms); })]);
+    if (!recent) {
+      const { shortcutPortfolio } = await import('../appv2/portfolio-store'), kept = await soon(shortcutPortfolio(evm, solana, source.ecosystem, FUNDING_KEPT_MS), FUNDING_READ_MS), balance = kept && amountBalance(kept, source);
+      if (moved() || !balance) return ended() ? null : plain;
+      if (balance.kind === 'READY' && balance.units - (source.native ? nativeReserveOf(source.networkId) ?? 0n : 0n) >= spend.total) return result;
+    }
+    const outcome = await reading('find_routes', async () => {
+      const report = recent ?? await soon(readPortfolio(walletsWait(portfolioWallets), false), 2 * FUNDING_READ_MS);
+      return report?.ok && !moved() ? fundSpend(command, env.context, report.report.snapshot, { evm, solana }, (...request) => moved() ? Promise.resolve(null) : estimateGoalStep(...request)).catch(() => null) : null;
+    });
+    if (moved()) return ended() ? null : plain;
+    switch (outcome?.kind) {
+      case 'ENOUGH': return result;
+      case 'PLAN': return proposeFunding(result, env, outcome.plan) ?? plain;
+      case 'NO_ROUTE': return refuseFunding(result, env, outcome.from);
+      default: return asked ?? unfunded(result, outcome?.kind === 'SHORT' ? outcome.from : null);
+    }
+  }, [environmentNow, fundingOffered, portfolioWallets, readPortfolio, reading]);
+  const route = useCallback(async (given: AgentTurnResult): Promise<AgentTurnResult | null> => {
+    const result = await fund(given);
+    if (!result) return null;
+    const command = result.reply.command;
+    if (command?.type !== 'ADD_UNIVERSAL_BRIDGE' || command.input.routing !== 'BEST' || activeNetworkScope() !== 'PUBLIC_MAINNET') return result;
+    const env = environmentNow(), ticket = generation.current;
+    const selected = await bestHoldingSequence(command, env, estimateGoalStep, goalPrices).catch(() => null);
+    if (generation.current !== ticket || contextChange(snapshotOf(env), snapshotOf(environmentNow()))) return null;
+    return selected ? proposeHoldingSequence(result, env, selected.command, selected.sentence) : result;
+  }, [environmentNow, fund]);
   /**
    * BUILD-FLOFI-DEFI-INTELLIGENCE-001 (B03, B04): what FloFi asked for to answer about yields: the public markets, the person's portfolio, or both at once when their own assets are compared.
    * The two are read apart: the request for the markets is the same whatever they hold.
@@ -756,7 +804,11 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
         if (!evm && !solana || !unchanged()) return ended() ? null : result;
         const report = await readPortfolio(settled, false).catch(() => null);
         if (!unchanged()) return ended() ? null : result;
-        return resolveSourceAsked(result.next, environmentNow(), report, { evm, solana }) ?? result;
+        const funding = await fundingOffered();
+        if (!unchanged()) return ended() ? null : result;
+        const env = environmentNow(), found = resolveSourceAsked(result.next, env, report, { evm, solana }, { funding }) ?? result;
+        if (funding && found.reply.command) { const plain = resolveSourceAsked(result.next, env, report, { evm, solana }) ?? result; if (!plain.reply.command) unplanned.current.set(found.reply.command, plain); }
+        return found;
       };
       // Both a local answer and the agent's typed workflow call can leave a single amount open.
       // Resolve it once, before model feedback. A failed read leaves the existing balance controls available.
@@ -1112,6 +1164,8 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     routeExact: async (command: Command, language: 'EN' | 'PT') => {
       const result = await route({ reply: { kind: 'PROPOSAL', command, text: '', notes: [], options: [] },
         next: { ...emptyConversation(), language } });
+      // The amounts FloFi worked out from the balances stay the person's alone here too.
+      if (agentic.current && result?.reply.command) for (const amount of result.next.derived ?? []) conversation.current = withBalanceAmount(conversation.current, environmentNow(), amount);
       return result?.reply ?? null;
     },
     /** Whether this message asks about the person's own funds or about yield markets, which FloFi answers with or without an assistant. */
