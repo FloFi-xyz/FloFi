@@ -6,10 +6,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { parseLocalCommand, type Command } from './commands';
-import { finishAgentTurn, proposeFunding, recordProposal, refuseFunding, resolveSourceAsked, sourceAsked, startTurn, unfunded, type AgentTurnResult, type CopilotEnvironment } from './copilot-conversation';
+import { finishAgentTurn, proposeFunding, proposeWithin, recordProposal, refuseFunding, refuseLimit, refuseUnpaid, resolveSourceAsked, withStepFee, sourceAsked, startTurn, unfunded, type AgentTurnResult, type CopilotEnvironment } from './copilot-conversation';
 import { CopilotSession, act } from './copilot-session.test-harness';
 import { editorReducer } from './editor';
-import { fundingSpend, fundSpend, type FundingReader } from './funding-plan';
+import { fundingSpend, fundSpend, spendWithin, stepFeeIn, type FeeContext, type FundingReader } from './funding-plan';
 import { initialWorkflow } from './initial-workflow';
 import { registerFixtureCatalogs } from './intelligence/intelligence.test-harness';
 import { resetNetworkCatalogs } from './asset-catalogs';
@@ -51,8 +51,8 @@ const reader = ({ keep = 9_980n, refuse = /^$/, execution = 'SIMULATION_AND_REVI
     ...node.actionType === 'asset.bridge' ? { bridge: { discovery: {} as never, selected: 0, execution } } : {} };
 };
 const say = (text: string) => parseLocalCommand(text, initialWorkflow(), context, '0x1111111111111111111111111111111111111111');
-const fund = (text: string, snapshot: PortfolioSnapshot, read = reader()) => fundSpend(say(text), context, snapshot, signers(snapshot), read);
-const planOf = async (text: string, snapshot: PortfolioSnapshot, read = reader()) => { const outcome = await fund(text, snapshot, read); if (outcome?.kind !== 'PLAN') throw new Error(JSON.stringify(outcome, (_key, value) => typeof value === 'bigint' ? value.toString() : value)); return outcome.plan; };
+const fund = (text: string, snapshot: PortfolioSnapshot, read = reader(), fees?: FeeContext) => fundSpend(say(text), context, snapshot, signers(snapshot), read, fees);
+const planOf = async (text: string, snapshot: PortfolioSnapshot, read = reader(), fees?: FeeContext) => { const outcome = await fund(text, snapshot, read, fees); if (outcome?.kind !== 'PLAN') throw new Error(JSON.stringify(outcome, (_key, value) => typeof value === 'bigint' ? value.toString() : value)); return outcome.plan; };
 const amounts = (steps: readonly unknown[]) => steps.map(step => (step as { readonly input: { readonly amount: string } }).input.amount);
 const send = `send 500 USDC on Base to ${PEDRO}`, onSolana = 'send 500 USDC to 7YttLkHDoNj9wyDur5pM1ejNaAvT9X4eqaYcHQqtj2G5 on Solana';
 
@@ -67,7 +67,8 @@ describe('what a payment is made of', () => {
     expect(plan.direct).toMatchObject({ units: 300_000_000n, network: 'Base' }); expect(plan.legs).toHaveLength(1); expect(300_000_000n + leg!.minimum).toBeGreaterThanOrEqual(504_000_000n); expect(leg!.from.units).toBeLessThanOrEqual(250_000_000n);
     // Not a cent more than the quote asks for: one unit of the smallest it writes less would not cover it.
     expect((leg!.from.units - 10_000n) * 9_980n / 10_000n * 9_900n / 10_000n).toBeLessThan(207_000_000n); expect(plan.cost).toMatchObject({ units: 420_000n, symbol: 'USDC' });
-    expect(plan.withoutGas).toEqual([{ network: 'Solana', symbol: 'SOL' }, { network: 'Base', symbol: 'ETH' }]);
+    // Neither wallet has the coin, and what this deployment offers instead was not read: said, and never taken as paid.
+    expect(plan.ways).toMatchObject([{ kind: 'UNKNOWN', empty: true, network: 'Solana', coin: 'SOL' }, { kind: 'UNKNOWN', empty: true, network: 'Base', coin: 'ETH' }]);
   });
   it('several balances, and a swap with a bridge, when one alone is too small; the fewest and the largest first', async () => {
     const plan = await planOf(send, world([usdc('200000000'), arbitrum('150000000'), solana('200000000')]));
@@ -132,10 +133,10 @@ describe('the workflow it becomes', () => {
 
 /** What the web chat does with a message: the model's call, the balance it is paid from, and the plan when no single one covers it. */
 class Chat {
-  readonly s = new CopilotSession(); reads = 0; constructor(readonly snapshot: PortfolioSnapshot, readonly read = reader()) { this.s.walletChainId = 'eip155:8453';
+  readonly s = new CopilotSession(); reads = 0; constructor(readonly snapshot: PortfolioSnapshot, readonly read = reader(), readonly fees: FeeContext = { facts: null, prices: {} }) { this.s.walletChainId = 'eip155:8453';
     this.s.recipients = [{ id: 'p', label: 'Pedro', address: PEDRO, ecosystem: 'EVM', createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z' } satisfies SavedRecipient]; }
   env(): CopilotEnvironment { return { ...this.s.env(), agent: true, surface: 'WEB', now: Date.parse('2026-12-24T00:00:00.000Z'), sourceReads: true, balanceAnswer: false, interfaceLanguage: undefined as never }; }
-  say(text: string, action: Record<string, unknown>) { return this.call(text, 'propose_workflow_steps', { language: 'PT', actions: [action] }); }
+  say(text: string, action: Record<string, unknown>, more: Record<string, unknown> = {}) { return this.call(text, 'propose_workflow_steps', { language: 'PT', actions: [action], ...more }); }
   /** The page took the last proposal, as it does by itself, and the person goes on. */
   took(reply: { readonly command?: Command | undefined }) { this.s.state = recordProposal(this.s.state, this.env(), reply.command!); this.s.pending = { command: reply.command! } as never; this.s.apply(); return this; }
   after() { return this.s.workflow.nodes.map(node => { const input = node.inputs.find(item => item.name === 'amount' || item.name === 'amount-in'); return `${node.actionType} ${(input!.value as { amount: string }).amount}`; }); }
@@ -148,7 +149,9 @@ class Chat {
   async settle(given: AgentTurnResult) {
     const who = signers(this.snapshot); let out = given; this.s.state = out.next;
     if (out.reply.kind === 'CLARIFICATION' && sourceAsked(out.next, this.env())) out = resolveSourceAsked(out.next, this.env(), { ok: true, report: { snapshot: this.snapshot, omittedWallets: 0, bitcoin: 'NONE' } }, who, { funding: true }) ?? out;
-    if (out.reply.kind === 'PROPOSAL') { const done = await fundSpend(out.reply.command!, context, this.snapshot, who, this.read); out = done?.kind === 'PLAN' ? proposeFunding(out, this.env(), done.plan) ?? out : done?.kind === 'NO_ROUTE' ? refuseFunding(out, this.env(), done.from) : done?.kind === 'SHORT' ? unfunded(out, done.from) : done?.kind === 'UNKNOWN' ? unfunded(out, null) : out; }
+    if (out.reply.kind === 'PROPOSAL') { const command = out.reply.command!, limited = out.reply.feesIncluded === true, done = await (limited ? spendWithin : fundSpend)(command, context, this.snapshot, who, this.read, this.fees);
+      out = done && !('kind' in done) ? proposeWithin(out, this.env(), done) ?? out : done?.kind === 'PLAN' ? proposeFunding(out, this.env(), done.plan) ?? out : done?.kind === 'NO_ROUTE' ? refuseFunding(out, this.env(), done.from) : done?.kind === 'NO_GAS' ? refuseUnpaid(out, this.env(), done) : done?.kind === 'NO_FIT' ? refuseLimit(out, this.env())
+        : done?.kind === 'SHORT' ? unfunded(out, done.from) : done?.kind === 'UNKNOWN' ? unfunded(out, null) : done?.kind === 'ENOUGH' ? withStepFee(out, stepFeeIn(command, context, this.snapshot, who, this.fees)) : out; }
     this.s.state = out.next; return out.reply;
   }
 }
@@ -162,7 +165,7 @@ describe('in the chat', () => {
   it('"Envie 500 USDC ao Pedro": the plan, with where it comes from, what the routes keep and how many times the wallet is asked', async () => {
     const chat = new Chat(world([usdc('300000000'), solana('250000000')])), reply = await chat.say('Envie 500 USDC ao Pedro', pay({ asset: 'USDC', amount: '500' }));
     expect(reply).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_SEQUENCE', exactLast: true, steps: [{ type: 'ADD_UNIVERSAL_BRIDGE' }, { type: 'ADD_RH_TRANSFER', input: { amount: '500', recipient: PEDRO } }] } });
-    expect(reply.notes).toEqual(expect.arrayContaining([expect.stringMatching(/^Sai de: 300 USDC · Base \+ 20\d(?:,\d+)? USDC · Solana$/), expect.stringMatching(/^Custo das rotas: ≈ 0,4\d USDC$/), 'Taxas de rede: na simulação', 'Assinaturas: pelo menos 2', 'Falta para a taxa de rede: SOL · Solana, ETH · Base']));
+    expect(reply.notes).toEqual(expect.arrayContaining([expect.stringMatching(/^Sai de: 300 USDC · Base \+ 20\d(?:,\d+)? USDC · Solana$/), expect.stringMatching(/^Custo das rotas: ≈ 0,4\d USDC$/), 'Taxas de rede: na simulação', 'Assinaturas: pelo menos 2', 'Sem saldo para a taxa de rede: SOL · Solana, ETH · Base. Não conferido se outro token pode pagar.']));
     // No model is told an amount that says what a wallet holds.
     const bridged = (reply.command as unknown as { steps: { input: { amount: string } }[] }).steps[0]!.input.amount; expect(chat.s.state.derived).toContain(bridged); expect(JSON.stringify(chat.s.state.transcript)).not.toMatch(/300 USDC/);
   });
@@ -205,5 +208,113 @@ describe('in the chat', () => {
   it('a deposit on Solana, which no run can hold, is no plan', async () => {
     const snapshot = world([solana('300000000'), usdc('250000000')]); for (const sentence of ['supply 500 USDC to Kamino Lend on Solana', 'supply 500 USDC to Jupiter Lend on Solana']) { let command: Command | null = null; try { command = say(sentence); } catch { /* its market is asked for */ } if (command) expect(fundingSpend(command, context), sentence).toBeNull(); }
     expect(await new Chat(snapshot).say('Envie 900 USDC na Base ao Pedro', pay({ network: 'BASE', asset: 'USDC', amount: '900' }))).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_RH_TRANSFER' }, notes: expect.arrayContaining(['Disponível: 250 USDC · Base + 300 USDC · Solana']) });
+  });
+});
+
+
+/** One gwei on Ethereum, a hundredth of it elsewhere, and every token-paid way switched on unless a test says otherwise. */
+const GAS: NonNullable<FeeContext['facts']> = { gasPrice: { 'eip155:1': '1000000000', 'eip155:8453': '10000000', 'eip155:42161': '10000000', 'eip155:4663': '10000000' }, circle: [], kora: [], gasless: [], bridges: ['eip155:42161>eip155:8453', 'eip155:8453>eip155:42161'] };
+const paying = (more: Partial<typeof GAS> = {}): FeeContext => ({ facts: { ...GAS, ...more }, prices: { ETH: '4000', SOL: '150' } }), sol = (units: string) => fixtureRow({ wallet: 1, network: 'solana', symbol: 'SOL', address: null, decimals: 9, units, usd: '150', group: 'SOL' } as never);
+const ETHER = '10000000000000000', SOLS = '100000000';
+describe('what pays the network fee of each step', () => {
+  const kinds = (ways: readonly { readonly kind: string; readonly network: string }[]) => ways.map(way => `${way.kind} ${way.network}`);
+  it('the wallet has the coins: they pay, and the whole cost is the routes and the fees, each once', async () => {
+    const plan = await planOf(send, world([usdc('300000000'), solana('250000000'), eth(ETHER), sol(SOLS)]), reader(), paying({ kora: ['USDC'], circle: ['eip155:8453'] }));
+    expect(kinds(plan.ways)).toEqual(['NATIVE Solana', 'NATIVE Base']); expect(plan.ways.every(way => way.kind === 'NATIVE' && way.sure)).toBe(true);
+    const [route, ...network] = plan.fees; expect(route).toMatchObject({ kind: 'ROUTE', certainty: 'QUOTED', inside: true }); expect(network).toMatchObject([{ certainty: 'ESTIMATED', inside: false, paid: { symbol: 'SOL' } }, { certainty: 'ESTIMATED', inside: false, paid: { symbol: 'ETH' } }]);
+    // What the route keeps is in what arrives: the payment is exact, and nothing is added to it twice.
+    expect(plan.cost!.units - route!.usd!).toBeLessThan(10_000n); expect(plan.steps.at(-1)).toMatchObject({ input: { amount: '500' } });
+  });
+  it('a balance that cannot pay its own fee is not used, and another one is', async () => {
+    const both = [usdc('300000000'), solana('250000000'), arbitrum('250000000'), eth(ETHER)], plan = await planOf(send, world([...both, eth(ETHER, 'arbitrum-one')]), reader(), paying()); expect(plan.legs.map(leg => leg.from.network)).toEqual(['Arbitrum One']); expect(quotes.some(name => name.includes('solana:'))).toBe(false);
+    // Neither can: which coin is missing, and nothing is planned or quoted.
+    quotes = []; expect(await fund(send, world(both), reader(), paying())).toMatchObject({ kind: 'NO_GAS', blocked: [{ network: 'Solana', symbol: 'SOL' }, { network: 'Arbitrum One', symbol: 'ETH' }] }); expect(quotes).toEqual([]);
+    // Dust is no fee.
+    expect(await fund(send, world([...both, sol('1000')]), reader(), paying())).toMatchObject({ kind: 'NO_GAS' });
+  });
+  it('the last step is never left to a coin that another step is to bring', async () => {
+    expect(await fund(send, world([usdc('300000000'), solana('250000000'), sol(SOLS)]), reader(), paying())).toMatchObject({ kind: 'NO_GAS', blocked: [{ network: 'Base', symbol: 'ETH' }] }); expect(quotes).toEqual([]);
+    // The coin that is sent also pays for sending it, so more than the amount is gathered.
+    const plan = await planOf(`send 1 ETH on Base to ${PEDRO}`, world([eth('3000000000000000000', 'arbitrum-one')]), reader(), paying()); expect(plan.legs[0]!.minimum).toBeGreaterThan(1_008_000_000_000_000_000n); expect(plan.ways[1]).toMatchObject({ kind: 'NATIVE', sure: true });
+  });
+  it('Solana: a swap paid in USDC or USDT, set aside beside what the step spends; a bridge of it is not one Kora carries', async () => {
+    const plan = await planOf(onSolana, world([solana('300000000'), usdt('230000000')]), reader(), paying({ kora: ['USDC', 'USDT'] })); expect(plan.ways).toMatchObject([{ kind: 'TOKEN', mechanism: 'PIMLICO_KORA_SPL_FEE', more: 0 }, { kind: 'TOKEN', mechanism: 'PIMLICO_KORA_SPL_FEE' }]);
+    // The swap pays its own fee in what it brings, which the payment needs whole, so that comes too.
+    const kept = plan.ways.map(way => way.kind === 'TOKEN' ? way.keep! : 0n), own = plan.ways.map((way, at) => way.kind === 'TOKEN' && way.symbol === 'USDC' ? kept[at]! : 0n); expect(300_000_000n + plan.legs[0]!.minimum).toBeGreaterThanOrEqual(504_000_000n + own[0]! + own[1]!);
+    expect(await fund(send, world([usdc('300000000'), solana('250000000'), eth(ETHER)]), reader(), paying({ kora: ['USDC', 'USDT'] }))).toMatchObject({ kind: 'NO_GAS', blocked: [{ network: 'Solana' }] });
+    // To the cent: enough for the payment and both fees is a plan, and enough for the payment and one of them is not.
+    const tight = (units: string) => fund(onSolana, world([solana('300000000'), usdt(units)]), reader({ keep: 10_000n }), paying({ kora: ['USDC', 'USDT'] })), whole = await tight('207500000'); expect(whole?.kind === 'PLAN' && 300_000_000n + whole.plan.legs[0]!.minimum >= 505_000_000n).toBe(true); expect(await tight('206900000')).toMatchObject({ kind: 'NO_ROUTE' });
+  });
+  it('Base: Circle pays in USDC, only in a plan, only by the bridge a group carries, and only if the wallet can sign it', async () => {
+    const rows = [usdc('300000000'), arbitrum('250000000')], circle = paying({ circle: ['eip155:8453', 'eip155:42161'] }), plan = await planOf(send, world(rows), reader(), circle);
+    expect(plan.ways).toMatchObject([{ kind: 'TOKEN', symbol: 'USDC', depends: true, more: 1, network: 'Arbitrum One' }, { kind: 'TOKEN', symbol: 'USDC', depends: true, more: 1, network: 'Base' }]); expect(plan.steps[0]!.type).toBe('ADD_ROUTER_BRIDGE');
+    expect(300_000_000n + plan.legs[0]!.minimum).toBeGreaterThanOrEqual(504_500_000n);
+    const alone = world([usdc('900000000')]); expect(stepFeeIn(say(send), context, alone, signers(alone), circle)).toMatchObject({ kind: 'NONE', reason: 'NEEDS_PLAN' }); expect(stepFeeIn(say(send), context, alone, signers(alone), paying())).toMatchObject({ kind: 'NONE', reason: 'NOT_CONFIGURED' });
+  });
+  it('a payment of a token on Solana with SOL for the fee and not for the rent is not promised, and nothing is moved for it', async () => {
+    const rows = [solana('300000000'), usdc('250000000'), eth(ETHER)]; expect(await fund(onSolana, world([...rows, sol('1000000')]), reader(), paying())).toMatchObject({ kind: 'NO_GAS', blocked: [{ network: 'Solana', symbol: 'SOL' }] }); expect(quotes).toEqual([]);
+    // Where a token pays it, what it takes is brought with the rest.
+    const plan = await planOf(onSolana, world([...rows, sol('1000000')]), reader(), paying({ kora: ['USDC'] })); expect(plan.ways[1]).toMatchObject({ kind: 'TOKEN', symbol: 'USDC' }); expect(300_000_000n + plan.legs[0]!.minimum).toBeGreaterThanOrEqual(504_500_000n);
+  });
+  it('a price nobody read is not a missing balance', async () => {
+    const rows = world([usdc('300000000'), arbitrum('250000000'), eth(ETHER, 'arbitrum-one')]), late = { 'eip155:42161': '10000000' }; expect((await planOf(send, rows, reader(), paying({ circle: ['eip155:8453'], gasPrice: late }))).ways[1]).toMatchObject({ kind: 'UNKNOWN', empty: true });
+    expect(await fund(send, rows, reader(), paying({ gasPrice: late }))).toMatchObject({ kind: 'NO_GAS' });
+  });
+  it('a route that asks for more of the coin than there is is not taken', async () => {
+    const asks = (amount: string): FundingReader => async (...request) => { const quote = await reader()(...request); return quote && { ...quote, bridge: { ...quote.bridge!, discovery: { candidates: [{ fees: [{ label: 'LayerZero messaging fee', amount, symbol: 'ETH', decimals: 18, included: false, chainId: 'eip155:42161' }] }] } as never } }; };
+    const rows = world([usdc('300000000'), arbitrum('250000000'), eth(ETHER), eth('1000000000000000', 'arbitrum-one')]); expect(await fund(send, rows, asks('2000000000000000'), paying())).toMatchObject({ kind: 'NO_ROUTE' });
+    const taken = await planOf(send, rows, asks('500000000000000'), paying()), cheap = await planOf(send, rows, reader(), paying()); expect(taken.ways[0]!.native! - cheap.ways[0]!.native!).toBe(500_000_000_000_000n);
+  });
+  it('an unknown fee is never a zero, and a part is never the whole', async () => {
+    const plan = await planOf(send, world([usdc('300000000'), arbitrum('250000000'), eth(ETHER), eth(ETHER, 'arbitrum-one')]), reader(), paying({ gasPrice: {} })); expect(plan.fees.slice(1)).toMatchObject([{ certainty: 'UNKNOWN', usd: null }, { certainty: 'UNKNOWN', usd: null }]); expect(plan.ways.every(way => way.kind === 'NATIVE' && way.sure)).toBe(true);
+  });
+});
+describe('a limit with the fees inside', () => {
+  const funds = [eth(ETHER), sol(SOLS)], hundred = pay({ network: 'BASE', asset: 'USDC', amount: '100' }), inside = { feesIncluded: true };
+  it('a payment is what is left of it, and an amount with no limit stays whole', async () => {
+    const out = await spendWithin(say(`send 100 USDC on Base to ${PEDRO}`), context, world([usdc('100000000'), ...funds]), signers(world([])), reader(), paying()); if (!out || 'kind' in out) throw new Error('not worked out');
+    expect(out.most).toBeLessThanOrEqual(100_000_000n); expect(out).toMatchObject({ plan: null, command: { input: { amount: expect.stringMatching(/^99\.\d+$/) } } });
+    const whole = new Chat(world([usdc('900000000'), ...funds]), reader(), paying()); expect(await whole.say('Envie 100 USDC na Base ao Pedro', pay({ network: 'BASE', asset: 'USDC', amount: '100' }))).toMatchObject({ command: { input: { amount: '100' } } });
+  });
+  it('from several balances what the routes may keep is inside it too', async () => {
+    const out = await spendWithin(say(`send 500 USDC on Base to ${PEDRO}`), context, world([usdc('300000000'), solana('250000000'), ...funds]), signers(world([])), reader(), paying()); if (!out || 'kind' in out || !out.plan) throw new Error('not worked out');
+    const [leg] = out.plan.legs, amount = Number((out.command as unknown as { input: { amount: string } }).input.amount); expect(out.most).toBeLessThanOrEqual(500_000_000n); expect(amount * 1.008 + Number(leg!.from.units - leg!.minimum) / 1e6).toBeLessThanOrEqual(500); expect(amount).toBeGreaterThan(480);
+  });
+  it('where a token pays the fee, what is set aside of it is inside the limit, not the ordinary fee alone', async () => {
+    const rows = world([usdc('300000000'), arbitrum('250000000')]), out = await spendWithin(say(send), context, rows, signers(rows), reader(), paying({ circle: ['eip155:8453', 'eip155:42161'] })); if (!out || 'kind' in out || !out.plan) throw new Error('not worked out');
+    const [leg] = out.plan.legs, kept = out.plan.ways.reduce((sum, way) => sum + (way.kind === 'TOKEN' ? way.keep! : 0n), 0n); expect(kept).toBe(1_000_000n); expect(out.most).toBeLessThanOrEqual(500_000_000n); expect(out.net * 1_008n / 1_000n + (leg!.from.units - leg!.minimum) + kept).toBeLessThanOrEqual(500_000_000n);
+  });
+  it('a limit the fees do not fit in proposes nothing, and never the whole amount in its place', async () => {
+    const rows = world([usdc('900000000', { network: 'ethereum', address: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48' } as never), eth(ETHER, 'ethereum')]);
+    const reply = await new Chat(rows, reader(), paying()).say('Envie no máximo 0,10 USDC na Ethereum ao Pedro, com as taxas', pay({ network: 'ETHEREUM', asset: 'USDC', amount: '0.10' }), inside); expect(reply).toMatchObject({ kind: 'ANSWER', text: 'As taxas estimadas agora não cabem nesse limite.' }); expect(reply.command).toBeUndefined();
+  });
+  it('what is left of it is told to no model, and a change of that step says its fees are apart', async () => {
+    const chat = new Chat(world([usdc('900000000'), ...funds]), reader(), paying()), reply = await chat.say('Envie no máximo 100 USDC na Base ao Pedro, incluindo as taxas', hundred, inside), { amount } = (reply.command as unknown as { input: { amount: string } }).input;
+    expect(chat.s.state.derived).toContain(amount); expect(JSON.stringify(chat.s.state.transcript)).not.toContain(amount); expect(reply.recall).toBeTruthy(); expect(reply.recall).not.toContain(amount);
+    chat.took(reply); const less = await chat.call('faz 50', 'change_workflow_step', { language: 'PT', mode: 'EDIT', target: { step: null, ordinal: null }, changes: { amount: '50' } }); expect(less.notes).toContain('As taxas são somadas a esse valor. A simulação mostra quanto.');
+    // From several balances too: neither the payment nor what is brought to it.
+    const both = new Chat(world([usdc('300000000'), solana('250000000'), ...funds]), reader(), paying()), plan = await both.say('Envie no máximo 500 USDC na Base ao Pedro, incluindo as taxas', pay({ network: 'BASE', asset: 'USDC', amount: '500' }), inside), figures = amounts((plan.command as unknown as { steps: unknown[] }).steps);
+    expect(figures).toHaveLength(2); for (const figure of figures) { expect(both.s.state.derived).toContain(figure); expect(`${plan.recall} ${JSON.stringify(both.s.state.transcript)}`).not.toContain(figure); }
+  });
+  it('in the chat it is said beside the amount it was given as; with a cost nobody knows the amount stays, and that the fees are apart', async () => {
+    const chat = new Chat(world([usdc('900000000'), ...funds]), reader(), paying()), reply = await chat.say('Envie no máximo 100 USDC na Base ao Pedro, incluindo as taxas', hundred, inside);
+    expect(reply).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_RH_TRANSFER' } }); expect(reply.notes).toEqual(expect.arrayContaining([expect.stringMatching(/^Com as taxas estimadas: até (99,\d+|100) USDC dos seus 100 USDC$/)])); expect(reply.notes.join()).not.toContain('As taxas são somadas');
+    const blind = await new Chat(world([usdc('900000000'), ...funds]), reader(), { facts: null, prices: {} }).say('Envie no máximo 100 USDC na Base ao Pedro, incluindo as taxas', hundred, inside); expect(blind).toMatchObject({ command: { input: { amount: '100' } }, notes: expect.arrayContaining(['As taxas são somadas a esse valor. A simulação mostra quanto.']) });
+  });
+});
+describe('what the chat says of it', () => {
+  it('the cost of the plan, what pays it and the whole of it', async () => {
+    const reply = await new Chat(world([usdc('300000000'), solana('250000000'), eth(ETHER), sol(SOLS)]), reader(), paying()).say('Envie 500 USDC ao Pedro', pay({ asset: 'USDC', amount: '500' }));
+    expect(reply.notes).toEqual(expect.arrayContaining([expect.stringMatching(/^Taxas de rede: ≈ US\$ 0,\d\d · SOL · Solana, ETH · Base$/), expect.stringMatching(/^Custo total estimado: ≈ US\$ 0,\d\d$/)])); expect(reply.costs!.PT).toHaveLength(3); expect(reply.costs!.EN[1]).toMatch(/^Network fees: ≈ /); expect(reply.notes).toContain('Assinaturas: pelo menos 2'); expect(reply.notes.join()).not.toMatch(/Falta|Pode não/);
+  });
+  it('nothing pays the fee: a plan is not proposed, and one step is, with what is missing', async () => {
+    const rows = [usdc('300000000'), solana('250000000')], chat = new Chat(world(rows), reader(), paying()), none = await chat.say('Envie 500 USDC ao Pedro', pay({ network: 'BASE', asset: 'USDC', amount: '500' }));
+    expect(none).toMatchObject({ kind: 'ANSWER', text: 'Não dá para executar: falta saldo para a taxa de rede.', notes: ['Falta para a taxa de rede: ETH · Base', '300 USDC · Base', '250 USDC · Solana'] }); expect(none.command).toBeUndefined();
+    // What a wallet lacks is a balance: the history a model reads, now or after a reload, does not have it.
+    expect(`${none.recall} ${JSON.stringify(chat.s.state.transcript)}`).not.toMatch(/fee|taxa|ETH/); expect(none.recall).toBeTruthy();
+    const one = await new Chat(world(rows), reader(), paying()).say('Envie 100 USDC na Base ao Pedro', pay({ network: 'BASE', asset: 'USDC', amount: '100' })); expect(one).toMatchObject({ kind: 'PROPOSAL', notes: expect.arrayContaining(['Falta para a taxa de rede: ETH · Base']) });
+  });
+  it('a swap on Solana with no SOL is paid in the token, and one on Robinhood Chain out of the trade', async () => {
+    const swap = await new Chat(world([solana('250000000')]), reader(), paying({ kora: ['USDC'] })).say('Troque 100 USDC por SOL na Solana', buy({ network: 'SOLANA', inputAsset: 'USDC', outputAsset: 'SOL', amount: '100' })); expect(swap.notes).toEqual(expect.arrayContaining([expect.stringMatching(/^Taxas de rede: ≈ US\$ 0,\d\d · USDC · Solana$/)])); expect(swap.notes.join()).not.toContain('Falta');
   });
 });

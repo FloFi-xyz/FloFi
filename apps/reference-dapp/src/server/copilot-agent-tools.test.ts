@@ -72,9 +72,10 @@ describe.each(SURFACES)('the tools of %s', surface => {
  * starts lean, or with work in progress, does not carry them (440 and 1,170 characters more than before). WhatsApp, which shows no portfolio, is what it was to the byte.
  * BUILD-FLOFI-STRATEGY-RISK-INTELLIGENCE-001 added one line of instructions on the web and in Telegram (92 characters) and one of the opener, `check_risks` in a set of its own, and the rule of a recurring purchase in the schema of the
  * tool it already had (about 2,000 characters more with every capability open, some 500 tokens, and 150 on a lean start). WhatsApp is what it was.
+ * BUILD-FLOFI-UFA-005 added one field, `feesIncluded`, to a request of steps and to a goal: about 70 characters each on a lean start of the web and Telegram, and up to 200 in all with every capability open. Without it a limit "with the fees" would be taken as the amount, in silence.
  */
 const CEILING: Readonly<Record<CopilotAgentSurface, { readonly instructions: number; readonly lean: number; readonly opened: number }>> = {
-  WEB: { instructions: 23_950, lean: 54_250, opened: 88_600 }, TELEGRAM: { instructions: 22_700, lean: 46_050, opened: 80_400 }, WHATSAPP: { instructions: 19_000, lean: 20_300, opened: 45_500 } };
+  WEB: { instructions: 23_950, lean: 54_300, opened: 88_800 }, TELEGRAM: { instructions: 22_700, lean: 46_100, opened: 80_600 }, WHATSAPP: { instructions: 19_000, lean: 20_300, opened: 45_700 } };
 it('the public market reads of every surface: refused by the surface\'s own admission before any source is asked', async () => {
   const asked: number[] = [], tools = publicMarketTools({}, async cost => { asked.push(cost); return false; });
   expect(tools.definitions.map(tool => tool.name)).toEqual(['discover_tokens', 'research_token', 'compare_tokens', 'get_market_price']);

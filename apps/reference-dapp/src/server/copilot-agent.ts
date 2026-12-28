@@ -403,6 +403,8 @@ const SCOPE = { type: ['string', 'null'], enum: ['PROPOSED', 'WORKFLOW', null], 
 /** A new step can also take a value in dollars, which FloFi converts. */
 const TAKES: Schema = { ...SHARE_FIELD, anyOf: [object({ ...((SHARE_FIELD.anyOf as Schema[])[0]!.properties as Schema), kind: { type: 'string', enum: [...STEP_SHARE_KINDS] } }), { type: 'null' }],
   description: `${String(SHARE_FIELD.description)} USD: dollars, not tokens ("$20 of SOL").` };
+/** BUILD-FLOFI-UFA-005: a limit that holds the fees too. FloFi works out what is left of it. */
+const FEES_INCLUDED: Schema = { type: ['boolean', 'null'], description: 'True only when their amount is a limit with the fees inside.' };
 const PAYS: Schema = { share: SHARE_FIELD, amountSaid: AMOUNT_SAID }, SPENDS: Schema = { ...PAYS, share: TAKES }, TO: Schema = { recipientRef: RECIPIENT_REF, recipientName: RECIPIENT_NAME };
 /** Each kind of step with the agent's fields it can carry: its amount as a share or in words, and whose wallet it pays. */
 const AGENT_ACTION: Schema = { ...ACTION, anyOf: (ACTION.anyOf as Schema[]).map(item => { const kind = String((item.properties as Record<string, { enum?: string[] }>).type?.enum?.[0]);
@@ -416,7 +418,7 @@ export const WORKFLOW_SCHEMAS: Readonly<Record<string, Schema>> = Object.freeze(
     reuse: { ...property('ACTION', 'reuse'), description: 'For one step that takes values from an existing step you cannot see in full ("send it to the same address"): which step and which fields. Null otherwise.' },
     draft: { type: ['boolean', 'null'], description: 'True only when the user asks FloFi to build the workflow or Canvas now and set the missing values themselves ' +
       '("just build it, I will fill in the amounts", "monta o fluxo que eu coloco os valores"): send every step, unknown amounts null, instead of asking; not for Solana pools. Null otherwise.' },
-    placement: PLACEMENT,
+    placement: PLACEMENT, feesIncluded: FEES_INCLUDED,
     repeats: { type: ['boolean', 'null'], description: 'True only when a RECURRING_PLAN of propose_automations is to repeat these steps ("send Ana 10 USDC every Friday"): make both. A swap or an Aave deposit on a schedule, or a swap on a condition, is propose_automations alone, with no step here unless they also want it now. Null otherwise.' },
   })) as Schema,
   change_workflow_step: forAgent(object({
@@ -433,7 +435,7 @@ export const WORKFLOW_SCHEMAS: Readonly<Record<string, Schema>> = Object.freeze(
   remove_workflow_step: forAgent(object({ language: LANGUAGE, target: property('REMOVE', 'target'), scope: SCOPE,
     all: { type: ['boolean', 'null'], description: 'True only when they ask to remove every step the target names, or both or all of them. Null for one step.' } })) as Schema,
   plan_workflow_for_goal: forAgent(object({ language: LANGUAGE, goal: object({ ...GOAL_FIELDS, source: { ...GOAL_FIELDS.source as Schema, description: 'What the user holds or wants to spend, and where.' },
-    target: { ...GOAL_FIELDS.target as Schema, description: 'What they want to end up with, and where. Only what they named.' }, protocol: LENDING_PROTOCOL, ...SPENDS, ...TO }), placement: PLACEMENT })) as Schema,
+    target: { ...GOAL_FIELDS.target as Schema, description: 'What they want to end up with, and where. Only what they named.' }, protocol: LENDING_PROTOCOL, ...SPENDS, ...TO }), placement: PLACEMENT, feesIncluded: FEES_INCLUDED })) as Schema,
   manage_liquidity_position: forAgent(object(Object.fromEntries(['language', 'operation', 'protocol', 'network', 'percent', 'select'].map(name => [name, property('POSITION', name)])))) as Schema,
 });
 const WORKFLOW_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
@@ -719,7 +721,7 @@ export function workflowCall(name: string, raw: string, forced: 'EN' | 'PT' | nu
       // One step may take values from another; of several, FloFi does not know which. Saying so beats dropping what the person asked to reuse.
       if (args.reuse !== null && actions.length > 1) return invalid('arguments.reuse: only for a call of one step; write the value in each step the user means it for, or ask them for it');
       repeats = args.repeats === true;
-      stated = { steps: steps.map(step => step.typed), placement: args.placement };
+      stated = { steps: steps.map(step => ({ ...step.typed, feesIncluded: args.feesIncluded })), placement: args.placement };
       const draft = args.draft === true ? { draft: true } : {};
       for (const action of actions) settledDeposits(action, args.draft === true);
       intent = actions.length === 1 ? { ...head, kind: 'ACTION', action: actions[0], reuse: args.reuse, ...draft } : { ...head, kind: 'COMPOSITION', actions, ...draft };
@@ -737,7 +739,7 @@ export function workflowCall(name: string, raw: string, forced: 'EN' | 'PT' | nu
       const { plain, typed, whose } = withoutTyped(args.goal, ['protocol']), both = twice('arguments.goal', { 'source.amount': (plain.source as { amount?: unknown }).amount, share: typed.share }) ?? (whose && `arguments.goal: ${whose}`);
       if (both) return invalid(both);
       settledDeposits(plain.liquidity);
-      stated = { goal: typed, placement: args.placement };
+      stated = { goal: { ...typed, feesIncluded: args.feesIncluded }, placement: args.placement };
       intent = { ...head, kind: 'GOAL', goal: plain, answer: null }; break;
     }
     default: { // manage_liquidity_position. A choice that names nothing is none: the position already chosen stays.

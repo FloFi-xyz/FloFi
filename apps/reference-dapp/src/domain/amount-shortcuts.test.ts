@@ -181,13 +181,13 @@ describe('wallet-relative Copilot proposals on public mainnets', () => {
   const solana = '7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV';
   const recipient = '0x3333333333333333333333333333333333333333';
   // BUILD-FLOFI-AI-ORCHESTRATION-001: the agent types the share; FloFi reads the balance and computes it. The words around it choose no amount.
-  const agent = (words: string, action: Record<string, unknown>, share: AgentShare, units = '2000000003') => {
+  const agent = (words: string, action: Record<string, unknown>, share: AgentShare, units = '2000000003', feesIncluded = false) => {
     const s = new CopilotSession();
     s.verified = { orcaPrice: null, solanaOwner: solana, orcaPositions: null, remaining: [] };
     const env = { ...s.env(), agent: true, canvasDrafts: true, now: Date.parse(network().observedAt!) };
     const start = startTurn(s.state, words, env);
     if (start.kind !== 'REMOTE') throw Error(JSON.stringify(start.reply));
-    const { next, reply } = finishAgentTurn(start.turn, { ok: true, text: '', lifecycle: null, intent: intent.action(action), typed: { steps: [{ share }] } }, env);
+    const { next, reply } = finishAgentTurn(start.turn, { ok: true, text: '', lifecycle: null, intent: intent.action(action), typed: { steps: [{ share, ...feesIncluded ? { feesIncluded: true as const } : {} }] } }, env);
     expect(reply.kind, reply.text).toBe('CLARIFICATION');
     const request = awaitingAmount(next);
     expect(request?.relative, reply.text).toBeDefined();
@@ -210,6 +210,10 @@ describe('wallet-relative Copilot proposals on public mainnets', () => {
     expect(result?.reply.kind, JSON.stringify(result?.reply, (_, v) => typeof v === 'bigint' ? String(v) : v)).toBe('PROPOSAL');
     expect(result?.reply.sentence).toContain(expected);
     expect(result?.next.transcript.filter(t => t.role === 'user').map(t => t.text)).toEqual([words]);
+  });
+  it('a share that holds the fees is still a limit once its amount is known, and "all of it", which leaves room for them already, is not taken from twice', () => {
+    const send = (share: AgentShare) => { const { env, next, read } = agent(`Send my USDC on Base to ${recipient}, fees included`, act.transfer({ network: 'BASE', asset: 'USDC', recipient }), share, '100000000', true); return resolveWalletShare(next, env, read)!.reply; };
+    expect(send({ kind: 'PERCENT', value: '50' })).toMatchObject({ kind: 'PROPOSAL', feesIncluded: true }); const all = send({ kind: 'ALL' }); expect(all.kind).toBe('PROPOSAL'); expect(all).not.toHaveProperty('feesIncluded');
   });
   it('drops stale balances, other signers and superseded requests before preparing a command', () => {
     const { env, next, read } = agent('Swap half my USDC for ETH on Base', act.swap({ network: 'BASE', inputAsset: 'USDC', outputAsset: 'ETH' }), { kind: 'PERCENT', value: '50' });

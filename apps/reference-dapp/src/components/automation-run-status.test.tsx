@@ -133,7 +133,7 @@ it('requires matching durable authorization, unsigned contents and a non-observi
   expect((await facts('PREPARED', { ...solana, attempt: { ...solana.attempt, state: 'CANCELLED' } })).reviewExpiresAt).toBeUndefined();
   const trade = { executionId: id, account: owner, manifestHash: 'hash', state: 'SIGNING', txHash: null, submittedAt: null, signedAt: null };
   const evm = { quote: { executionId: id, manifestHash: 'hash', expiresAt }, reviewedManifestHash: 'hash', gasless: [trade] };
-  expect((await facts('SIGNING', evm)).reviewExpiresAt).toBe(expiresAt);
-  expect((await facts('SIGNING', { ...evm, gasless: [{ ...trade, signedAt: expiresAt }] })).reviewExpiresAt).toBeUndefined();
+  expect((await facts('PREPARED', evm)).reviewExpiresAt).toBe(expiresAt);
+  expect((await facts('PREPARED', { ...evm, gasless: [{ ...trade, signedAt: expiresAt }] })).reviewExpiresAt).toBeUndefined();
   expect((await facts('PREPARED', { ...evm, gasless: [], attempts: [{ ...trade, state: 'PREPARED' }] }, true)).reviewExpiresAt).toBeUndefined();
 });
