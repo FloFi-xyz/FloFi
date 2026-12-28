@@ -100,6 +100,8 @@ export type SimulationStep = {
   result: string | null; resultLabel: string; provider: string | null; minimum: string | null;
   /** The pool supplied indicative amounts, but the swap transaction itself has not been simulated. */
   poolQuoteOnly?: true;
+  /** The step's own transaction was not simulated: only its price, or the approval before it, was. */
+  unmeasured?: true;
   configuredSlippage: string | null; slippage: string | null; priceImpact: string | null; details: SimulationLine[];
   /**
    * BUILD-FLOFI-LIQUIDITY-RELIABILITY-GLOBAL-PRECISION-001 (B): a liquidity operation's short Review — only what the owner decides on (operation,
@@ -117,12 +119,17 @@ export type SimulationPresentation = {
   steps: SimulationStep[]; fees: SimulationLine[]; warnings: SimulationWarning[];
 };
 
+export const SIGN_IN_ENDED_MESSAGE = 'Your wallet sign-in expired. Simulate again and sign the sign-in message; it moves no funds and authorizes no transaction. Nothing was signed or sent.';
 /** Labels and visual emphasis only. The existing projection remains the readiness source. */
 export function simulationStatusPresentation(view: SimulationPresentation, invalidWorkflow = false, busy?: boolean | string | null) {
   if (invalidWorkflow) return { label: 'Check workflow', message: 'Check the workflow configuration on the Canvas before continuing.', tone: 'blocked' };
   if (!view.steps.length && view.status !== 'blocked') return { label: 'No workflow', message: 'Create a workflow in the Editor first.', tone: 'neutral' };
   if (view.message === 'Updating the simulation…') return { label: typeof busy === 'string' && /review/i.test(busy) ? 'Preparing authorization…' : 'Simulating workflow…', message: 'Checking the current workflow before continuing.', tone: 'neutral' };
   if (view.message === 'Run a simulation to see the expected result.') return { label: 'No simulation yet', message: 'Run a simulation to see expected execution.', tone: 'neutral' };
+  // P08: the refusal's own cause names it. A wallet sign-in that ended, a fee that is short or a network that did not answer is never an expired or a failed simulation.
+  if (view.message === SIGN_IN_ENDED_MESSAGE) return { label: 'Sign in again', message: view.message, tone: 'blocked' };
+  if (/^Add funds for the network fee/.test(view.message)) return { label: 'Not enough for the network fee', message: view.message, tone: 'blocked' };
+  if (/^The network did not answer/.test(view.message)) return { label: 'Network not answering', message: view.message, tone: 'blocked' };
   if (/expired/i.test(view.message)) return { label: 'Simulation expired', message: 'Simulate again to refresh the result before authorization.', tone: 'blocked' };
   if (/changed/i.test(view.message)) return { label: 'Review required again', message: view.message, tone: 'blocked' };
   if (/balance.*low|Add funds for the network fee|does not hold enough/i.test(view.message)) return { label: 'Insufficient balance', message: view.message, tone: 'blocked' };
@@ -385,6 +392,8 @@ export function simulationError(error: string, kind?: SimulationSource['kind']):
   if (error === 'APPROVAL_NOT_RECONCILED') return 'The approval is confirmed. FloFi is still reading its allowance on the network before preparing the swap. Nothing new was sent; try again in a moment.';
   // BUILD-FLOFI-BRIDGE-LIVE-FIX-003: a refusal at the execution boundary names what happened instead of the generic fallback below.
   if (/SUBMISSION_UNKNOWN|SUBMISSION_RESULT_UNKNOWN|OBSERVE_EXISTING|DEPOSIT_MAY_EXIST|RELAYED_EXECUTION_PENDING/i.test(error)) return 'Your wallet may already have sent this request. FloFi never sends it again; it keeps checking the network for its result.';
+  // P02: a request closed by its own record before anything was sent (its submit never arrived), never a failed simulation.
+  if (/_WALLET_NOT_SUBMITTED$/.test(error)) return 'This request was closed before it reached the network, so nothing was sent. Simulate again to continue.';
   if (/ROUTE_REVALIDATION_UNAVAILABLE/i.test(error)) return 'FloFi could not re-check the route with the provider just before your wallet request, so nothing was sent. Try again in a moment.';
   // BUILD-FLOFI-MAINNET-EXEC-002: the run was re-quoted in place after the quote or fee moved; the fresh Review waits for a new authorization.
   if (/_REQUOTED_REVIEW_REQUIRED$/.test(error)) return 'The quote moved after your Review, so nothing was sent. FloFi got a fresh quote for the same workflow: check what changed and authorize again.';
@@ -413,7 +422,7 @@ export function simulationError(error: string, kind?: SimulationSource['kind']):
   // A chain head that lagged or reorganised is the network's answer, not an expired result.
   // BUILD-FLOFI-UNIFIED-WALLET-RESOLUTION-P0-001: a wallet sign-in session that ended (before the broad "expired" rule below, which would call it
   // an expired result). Anchored: an account or Privy session is not a wallet sign-in.
-  if (/^(?:WALLET_SESSION_(?:REQUIRED|EXPIRED|INVALID)|SIWE_SESSION_EXPIRED)$/.test(error)) return 'Your wallet sign-in expired. Simulate again and sign the sign-in message; it moves no funds and authorizes no transaction. Nothing was signed or sent.';
+  if (/^(?:WALLET_SESSION_(?:REQUIRED|EXPIRED|INVALID)|SIWE_SESSION_EXPIRED)$/.test(error)) return SIGN_IN_ENDED_MESSAGE;
   if (/STALE_CHAIN_HEAD|QUOTE_BLOCK_REORG/i.test(error)) return 'The network did not answer FloFi\'s reads, so nothing was simulated or sent. This is not a liquidity problem; try again shortly.';
   if (/EXPIRED|STALE|quote.*expired/i.test(error)) return 'This result has expired. Refresh the simulation before continuing.';
   // Issue #149 (quoter): a read the network never answered is not a missing pool, and a missing pool is not an outage.
@@ -822,6 +831,8 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
       // P05: a quote that measured the exact swap (alone, or right after its approval) is more than the pool's price.
       const approvalOnly = feeCoversApprovalOnly(q), measured = !approvalOnly && Boolean(q.ownerReview || q.networkFee), owned = reviewedSwapRequest(r);
       if (s && q.native === 'OUTPUT' && q.inputSymbol === 'USDC' && !q.conversion && !measured) s.poolQuoteOnly = true;
+      // P04: the pool's price, or the approval alone, was measured: the swap itself was not simulated.
+      if (s && !q.conversion && !measured) s.unmeasured = true;
       // A conversion has its own terms; a swap that spends ETH pays its fee from the same balance (MASTER-003 P12: said alone, without explaining ETH).
       if (q.conversion) warn('info', q.conversion === 'WRAP' ? 'Wrap through WETH9: exactly 1:1, no pool, no price impact and no slippage. Your wallet sends the ETH with the request; the network fee is paid separately from the same ETH balance.'
         : 'Unwrap through WETH9: exactly 1:1, no pool, no price impact and no slippage. WETH9 pays you native ETH; the network fee is paid separately.');

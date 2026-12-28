@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { hashArtifactBytes } from '@defi-workflow-engine/workflow-contracts';
 import { actionReviewValue, canvasAmountCommand, canvasAmountMessage, cryptoSetupInput } from './canvas-action-setup';
 import { canvasAddCommand } from './canvas-authoring';
-import { checkConnection, connectionEnd, handleHitScale } from './canvas-connect';
+import { DRAFT_ADDED_AFTER, DRAFT_STEP_NOT_READY, settleDraftConnection, checkConnection, connectionEnd, handleHitScale } from './canvas-connect';
 import { cryptoInputOf, cryptoReviewContext, selectCryptoNetwork } from './crypto-action-picker';
 import { editorReducer } from './editor';
 import { editorHistoryReducer, initialEditorHistory, type EditorHistory } from './editor-history';
@@ -152,6 +152,17 @@ describe('BUILD-FIX-UX-001 Canvas connections', () => {
       expect(again.ok && editorReducer(linked, again.command, context).workflow).toBe(linked.workflow);
       expect(linked.workflow.nodes.find(node => node.nodeId === b)!.dependencies.filter(id => id === a)).toHaveLength(1);
     } else expect(result.message).not.toBe('');
+  });
+  it('KAN-18: two different cards are never told to be two different ones: a draft says what it needs, and once added it is linked as drawn, once', () => {
+    const { editor, a, b } = twoSwaps();
+    for (const [from, to] of [[a, 'draft-1'], ['draft-1', a]] as const) expect(checkConnection(editor, context, from, to)).toEqual({ ok: false, message: DRAFT_STEP_NOT_READY });
+    // `b` is the step the draft became. Drawn from the step before it: linked by the same CONNECT rules, and nothing is left to do when it already is.
+    const drawn = { draft: 'draft-1', from: a, to: 'draft-1' }, unlinked = { ...editor, workflow: { ...editor.workflow, nodes: editor.workflow.nodes.map(node => node.nodeId === b ? { ...node, dependencies: [] } : node) } } as typeof editor;
+    const linked = editorReducer(editor, { type: 'CONNECT', from: a, to: b, source: 'CANVAS', baseRevision: editor.workflow.revision }, context);
+    expect(settleDraftConnection(unlinked, context, drawn, b)).toMatchObject({ ok: true, command: { type: 'CONNECT', from: a, to: b } });
+    expect(settleDraftConnection(linked, context, drawn, b)).toBeNull();
+    // Drawn from the draft to a step it now follows: refused as a loop would be, in words that say where the new step went.
+    expect(settleDraftConnection(linked, context, { draft: 'draft-1', from: 'draft-1', to: a }, b)).toEqual({ ok: false, message: DRAFT_ADDED_AFTER });
   });
   it('a drag released on a card connects output → input; on the pane or the starting card it names nothing', () => {
     expect(connectionEnd({ nodeId: 'a', type: 'source' }, 'b')).toEqual({ from: 'a', to: 'b' });

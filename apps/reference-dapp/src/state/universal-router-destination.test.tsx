@@ -20,7 +20,7 @@ vi.mock('./build009-wallet-store', () => ({ injected: () => null, useBuild009Wal
   session: () => { fixture.calls.push('wallet.session'); return Promise.resolve({ account: '0x90f5aa2a1b2c3d4e5f60718293a4b5c6d7e8d303', chainId: '0xa4b1' }); },
   connect: () => { fixture.calls.push('wallet.connect'); return Promise.resolve(null); } }) }));
 vi.mock('./jupiter-store', () => ({ useJupiter: () => ({ session: null, connect: () => Promise.resolve() }) }));
-vi.mock('./settlement-sync', () => ({ useSettlementSync: () => undefined }));
+vi.mock('./settlement-sync', () => ({ useVisiblePoll: () => undefined, useSettlementSync: () => undefined }));
 vi.mock('./destination-wallets', () => ({ resolvedAddress: (r: DestinationResolution) => r.kind === 'RESOLVED' ? r.wallet.address : null,
   useDestinationWallets: () => ({ inventory: { session: [], account: [], saved: [] }, evm: fixture.evm, solana: fixture.solana }) }));
 vi.mock('../app/wallet-session-action', () => ({ walletSessionStatus: record('walletSessionStatus'), walletSignInChallenge: record('walletSignInChallenge'),

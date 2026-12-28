@@ -2043,6 +2043,15 @@ button.wallet-option .wallet-option-status{border-color:var(--accent-line);backg
 .execution-status-panel>.simulation-validity{margin:0}
 .execution-status-panel :is(p,ul,section){margin-block:0}
 .execution-status-progress{color:var(--muted);font-size:13px}
+/* P04: each step of a step-by-step plan and whether this result covers it; P08: the step a refusal belongs to. */
+.sequence-simulation{display:grid;gap:8px;min-width:0;margin:0 0 12px;padding:0}
+.sequence-simulation ol{display:grid;gap:6px;margin:0;padding:0;list-style:none}
+.sequence-simulation li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;min-width:0;font-size:13px}
+.sequence-simulation li>span{min-width:0;overflow-wrap:anywhere}
+.sequence-simulation li>strong{font-weight:500;color:var(--muted);overflow-wrap:anywhere}
+.sequence-simulation li:is([data-simulation-state="COMPLETED"],[data-simulation-state="SIMULATED"])>strong{color:var(--ink)}
+.sequence-simulation-note{margin:0;color:var(--muted);font-size:13px}
+.review-panel-step{margin:0;font-size:13px;font-weight:600}
 .execution-status-panel .execution-status-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px;margin:2px 0 0}
 .execution-status-panel .execution-status-actions button{width:auto;flex:0 1 auto}
 @media(max-width:480px){.execution-status-panel{padding:16px}.execution-status-panel .execution-status-actions button{flex:1 1 100%}}

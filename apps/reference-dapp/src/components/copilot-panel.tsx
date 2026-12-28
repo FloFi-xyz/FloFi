@@ -176,10 +176,12 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
       const networks = networkChoiceOptions(offered), options = networks ? undefined : offered;
       // BUILD-FLOFI-AI-ORCHESTRATION-001: with a model reading, what was said in another language than the page's stays whole in it: its text, its notes and its buttons.
       const own = conversation.anchored && message.fixedLanguage && message.language ? message.language : null, tl: typeof tr = own ? (value, ...parameters) => translate(own, value, ...parameters) : tr;
+      // P08: a message that only asks for the amount is FloFi's open question, shown in the question's own style (the structured request says so, never its wording).
+      const asks = message.role === 'ai' && !message.rich && !message.review && !message.question && message.awaitingAmount?.question === message.text;
       return [...index === planAt && planCard ? [planCard] : [], row(message.role === 'you', message.id, <div className={`message ${message.role === 'flofi' ? 'system flofi' : message.role}`}>
         {(message.role === 'you' || showLabels) && <small className="sr-only">{tr(message.role === 'you' ? 'YOU' : message.role === 'flofi' || message.role === 'system' && !copilot.enabled ? 'FLOFI' : copilotLabel(message.role, copilot.mode))}</small>}
         {message.role === 'ai' || message.role === 'flofi' ? <SpokenLanguage language={own}>
-          <CopilotMessage text={message.text} steps={message.steps} notes={message.role === 'ai' || !message.review ? message.notes : undefined} options={message.review || message.question ? undefined : options} link={message.link} explorer={message.explorer} verbatim={message.verbatim} rich={message.role === 'ai' && message.rich === true} actions={live} disabled={busy} onPick={pick} onAction={suggest}/>
+          <CopilotMessage question={asks} text={message.text} steps={message.steps} notes={message.role === 'ai' || !message.review ? message.notes : undefined} options={message.review || message.question ? undefined : options} link={message.link} explorer={message.explorer} verbatim={message.verbatim} rich={message.role === 'ai' && message.rich === true} actions={live} disabled={busy} onPick={pick} onAction={suggest}/>
           {/* P1-03: the card this change is about, brought into view and focused (presentation only). */}
           {/* BUILD-BITCOIN-WALLET-003: a live native BTC transfer card (every value from the server; nothing sent before Review and signature). */}
           {written.bitcoinSend && <BitcoinChatCard request={written.bitcoinSend}/>}

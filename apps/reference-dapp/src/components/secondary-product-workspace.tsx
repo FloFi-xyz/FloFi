@@ -32,6 +32,7 @@ import { exportActions, isLegacyWallet, WALLET_LABEL_MAX } from '../accounts/acc
 import { walletInventory, walletStatus, type WalletInventoryEntry } from '../domain/wallet-inventory';
 import { floFiWalletProviderKey, isFloFiWalletChoice } from '../wallet/flofi-wallet-sync';
 import { StatusTag } from './dashboard/dashboard-status';
+import { useWalletProof, WalletProof } from './wallet-proof';
 import { assistantConnections, type AssistantConnections } from '../app/connections-action';
 import { ASSISTANT_PROVIDERS, ASSISTANT_SETUP, FLOFI_MCP_ENDPOINT, type AssistantProvider } from '../domain/assistant-connections';
 import { usesFloFiWallet } from '../wallet/flofi-wallet-channel';
@@ -561,10 +562,12 @@ function CredentialsWorkspace() {
   function save(wallet: ConnectedWallet) {
     try { saveWalletReference(wallet); setStatus(`${wallet.providerName} saved to Credentials.`); } catch { setStatus('This wallet could not be saved.'); }
   }
+  // P05: the wallet just added is connected, which is not proof that it is the person's: verifying it is offered here, and only asked for by their press.
+  const [added, setAdded] = useState<ConnectedWallet | null>(null);
   async function addWallet() {
-    setStatus('');
+    setStatus(''); setAdded(null);
     const connected = await connection.connect({ title: 'Add a wallet' });
-    if (connected) save(connected);
+    if (connected) { save(connected); setAdded(connected); }
   }
   function disconnect(wallet: WalletInventoryEntry) {
     if (wallet.ecosystem === 'evm') evm.reset(); else void solana.disconnect();
@@ -600,6 +603,7 @@ function CredentialsWorkspace() {
           : <button type="button" className="ux-button" disabled={busy} onClick={() => void addWallet()}><WorkspaceIcon name="plus" size={18}/>{tr("Add wallet")}</button>}</div>
       {account?.availability.accounts && !account.account && <p className="ux-panel-text">{tr('Sign in to create or import FloFi wallets that stay with your account. Wallets added here are saved on this device only.')}{' '}
         <a href="/login?returnTo=%2Fapp%2Fcredentials">{tr('Sign in')}</a></p>}
+      {added && active.some(wallet => wallet.ecosystem === added.ecosystem && wallet.address === added.address) && <VerifyAddedWallet key={`${added.ecosystem}:${added.address}`} wallet={added}/>}
       {entries.length ? <ul className="ux-list">{entries.map(entry => <li key={entry.key}><WalletCredentialCard
         entry={entry} busy={busy} accountView={signedIn && confirmed ? account : null} onConnect={target => void activate(target)} onDisconnect={() => disconnect(entry)} onSave={save}
         onStatus={setStatus} onAccountChanged={loadAccount}/></li>)}</ul>
@@ -631,6 +635,20 @@ function CredentialsWorkspace() {
     {signedIn && confirmed && <DangerZone state={account!}/>}
     {cardEntry && <CardEntryDialog onClose={() => setCardEntry(false)} onAdded={label => { setCardEntry(false); setStatus(`${label} added to Credentials.`); }}/>}
   </div>;
+}
+
+/**
+ * P05: connected, linked to the account and verified are three things. The existing ownership proof, for exactly the wallet just added: one message, asked for by one
+ * press. Not verifying leaves the wallet connected and saved; verifying links it to no account and authorizes nothing.
+ */
+function VerifyAddedWallet({ wallet }: { wallet: ConnectedWallet }) {
+  const { t: tr } = useLocale(), namespace = wallet.ecosystem === 'solana' ? 'solana' as const : 'eip155' as const, proof = useWalletProof(namespace);
+  const verified = proof.proven !== null && (proof.proven === wallet.address || namespace === 'eip155' && proof.proven.toLowerCase() === wallet.address.toLowerCase());
+  const short = `${wallet.address.slice(0, 6)}…${wallet.address.slice(-4)}`;
+  if (proof.checking) return null;
+  return <div className="ux-panel-text" role="status" data-added-wallet={verified ? 'verified' : 'connected'}>{verified ? <p>{tr('Wallet {0} is verified in this browser. You can save plans and use automations with it.', short)}</p>
+    : <><p>{tr('Wallet {0} is connected, but not verified. To save plans and use automations with it, sign a message that proves it is yours. No funds move. This browser keeps one verified {1} wallet at a time.', short, tr(ECOSYSTEM_LABEL[wallet.ecosystem]))}</p>
+      <WalletProof namespace={namespace} proof={proof} automationOwner={wallet.address} verifyLabel onDemand/></>}</div>;
 }
 
 /** Board 13: deleting the FloFi account, last and collapsed. DeleteAccount keeps its own two-step confirmation and server checks unchanged. */

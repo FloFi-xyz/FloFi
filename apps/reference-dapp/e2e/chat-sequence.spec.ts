@@ -145,7 +145,8 @@ test('P0 hotfix: step 2 continues in Execute without the Simulate stage; N of N 
   // The owner follows the run in Execute while answering the chat (the chat stays beside the stage).
   await openEditorSection(page, 'Execute');
   const workspace = page.getByRole('main', { name: 'Execution workspace', exact: true });
-  const status = page.locator('.execution-status-panel');
+  // One panel follows the workflow: its count is said once, by the step continuing here or by the run in progress.
+  const count = workspace.locator('.execution-status-progress');
   await executeStep(page, owner, 1, 2);
   // Step 1 reconciled: the stage stays Execute and step 2 continues here — simulated by FloFi (read-only), presented inline, never "Review required".
   const next = page.locator('.sequence-continuation[data-sequence-step="2/2"]');
@@ -155,8 +156,8 @@ test('P0 hotfix: step 2 continues in Execute without the Simulate stage; N of N 
   await expect(next).toContainText('Step 1 is completed and reconciled: it delivered 0.0005 WETH.');
   await expect(next).toHaveAttribute('data-continuation-status', 'READY', { timeout: 45_000 });
   await expect(next).toContainText('0.0005 WETH');
-  await expect(next.locator('[data-workflow-progress="1/2"]')).toBeVisible();
-  await expect(status).toContainText('1 of 2 steps completed');
+  await expect(next.locator('[data-workflow-progress="1/2"]')).toHaveText('1 of 2 steps completed');
+  await expect(count).toHaveCount(1); await expect(workspace.locator('.execution-status-panel')).toHaveCount(0);
   await expect(workspace).not.toContainText(/Review required|Simulate again|Back to simulation|Workflow changed/);
   expect(owner.requested()).toBe(2); expect(await owner.sends()).toBe(2);
 
@@ -169,7 +170,7 @@ test('P0 hotfix: step 2 continues in Execute without the Simulate stage; N of N 
   const resumed = page.locator('.sequence-continuation[data-sequence-step="2/2"]');
   await expect(resumed).toBeVisible({ timeout: 45_000 });
   await expect(resumed.locator('[data-workflow-progress="1/2"]')).toBeVisible();
-  await expect(resumed.locator('[data-phase="RECONCILED"]')).toHaveCount(1);
+  await expect(workspace.locator('.canvas-execution-badge[data-visual="done"]')).toHaveCount(1);
   if (await resumed.getAttribute('data-continuation-status') !== 'READY') {
     const simulate = resumed.getByRole('button', { name: /^Simulate (workflow|again)$/ });
     await expect(simulate).toBeEnabled({ timeout: 30_000 }); await simulate.click();
@@ -182,18 +183,22 @@ test('P0 hotfix: step 2 continues in Execute without the Simulate stage; N of N 
   // One owner click accepts step 2's own fresh Review and opens its wallet request; the stage stays Execute.
   await resumed.getByRole('button', { name: AUTHORIZE_IN_WALLET, exact: true }).click();
   await expect.poll(owner.requested).toBe(3);
+  // The chat follows the same execution: a Review authorized here never reads there as one that lapsed.
+  await expect(chat(page)).not.toContainText('This review can no longer be authorized');
   await expectEditorSection(page, 'Execute');
   await owner.confirm();
   const go = page.locator('.canvas-primary-action').getByRole('button', { name: 'Continue to swap', exact: true });
   await expect(go).toBeEnabled({ timeout: 30_000 });
   // Step 2's approval is confirmed: the step is not reconciled, so the whole workflow still counts 1 of 2.
-  await expect(status).toContainText('1 of 2 steps completed');
+  await expect(count.first()).toContainText('1 of 2 steps completed');
   await go.click(); await expect.poll(owner.requested).toBe(4);
   await owner.confirm();
   // N of N only once the last step reconciled; the workflow is Completed with every step and nothing asks for a Review again.
-  await expect(status.locator('.execution-status-progress')).toHaveText('2 of 2 steps completed', { timeout: 45_000 });
-  await expect(status.locator('[data-workflow-progress="2/2"] [data-phase="RECONCILED"]')).toHaveCount(2);
+  await expect(count.first()).toHaveText('2 of 2 steps completed', { timeout: 45_000 });
+  await expect(workspace.locator('.canvas-execution-badge[data-visual="done"]')).toHaveCount(2);
   await expect(workspace).toContainText('Execution completed');
+  // A finished workflow leaves no question open about its last step.
+  await expect(page.getByRole('button', { name: 'Yes, I confirm', exact: true })).toHaveCount(0);
   await expect(workspace).not.toContainText(/Review required|Simulate again|Workflow changed/);
   await expect(page.locator('.canvas-primary-action [data-lifecycle-action="simulate"]')).toHaveCount(0);
   expect(await owner.sends()).toBe(4);
@@ -202,7 +207,7 @@ test('P0 hotfix: step 2 continues in Execute without the Simulate stage; N of N 
   await reloadBuilder(page);
   await expect(cards(page)).toHaveCount(2);
   await openEditorSection(page, 'Execute');
-  await expect(page.locator('.execution-status-panel .execution-status-progress')).toHaveText('2 of 2 steps completed', { timeout: 45_000 });
+  await expect(page.locator('.execute-workspace .execution-status-progress')).toHaveText('2 of 2 steps completed', { timeout: 45_000 });
   await expect(page.getByRole('main', { name: 'Execution workspace', exact: true })).not.toContainText(/Review required|Simulate again|Workflow changed/);
   await expect(page.locator('.canvas-primary-action [data-lifecycle-action="simulate"], .canvas-primary-action [data-lifecycle-action="approve"]')).toHaveCount(0);
   await page.waitForTimeout(1_000);

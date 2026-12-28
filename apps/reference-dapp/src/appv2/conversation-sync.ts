@@ -9,7 +9,7 @@ import { appendConversationMessages, conversationHistoryOpening, createConversat
   setConversationHistory } from '../app/conversation-action';
 import { pageRead } from '../app/page-reads';
 import { V2_VISIT_STORAGE_KEY } from '../domain/conversation-persistence';
-import { applyPinned, applyTitle, conversationsState, conversationTitle, hasPlan, markPersisted, offerRestoredThread, receiveServerList, removeConversation,
+import { dropKept, markAccountChanged, applyPinned, applyTitle, conversationsState, conversationTitle, hasPlan, markPersisted, offerRestoredThread, receiveServerList, removeConversation,
   setHistoryStatus, visitConversations, type RecentConversation } from './recents';
 
 /**
@@ -60,6 +60,8 @@ const spoken = new Set<string>();
  */
 let pageScope: string | null = null, sessionChanged = false;
 export function bindConversationScope(scope: string | null): void { pageScope = scope; }
+/** The account a read names. A page loaded signed out names none: whoever signs in gets a new document. */
+const scopeArgument = (): readonly [] | readonly [string] => pageScope === null ? [] : [pageScope];
 /** When this page module started: a choice made after it is a choice made in this visit. */
 const PAGE_START = Date.now(), CLOCK_MARGIN_MS = 5 * 60_000;
 /** What the chat shows now, for the conversation it shows. */
@@ -85,10 +87,14 @@ export function refreshHistory(fresh = false): Promise<void> {
   refreshing ??= (async () => {
     try {
       // V2-QA-008: the status and the first page in one round trip (the list is read only where history is available).
-      const { status, first } = await pageRead('conversations', conversationHistoryOpening), before = conversationsState().status;
+      // P10: the account this page was loaded for is named, so another one signed in from another tab is never listed here.
+      const { status, first } = await pageRead('conversations', () => conversationHistoryOpening(...scopeArgument()), pageScope ?? undefined), before = conversationsState().status;
+      if (status.accountChanged) { stopWriting('ACCOUNT_SESSION_CHANGED'); return; }
+      // P10: a choice that could not be read is not a choice to keep nothing: what this page knew stands (the server decides every write anyway), and it is asked again.
+      if (status.unread) { refreshedAt = 0; return; }
       answered = true;
       // A page loaded for an account that is told nobody is signed in (its session could not be read, or ended): asked again on the next move.
-      if (pageScope !== null && !status.signedIn) refreshedAt = 0;
+      if (pageScope !== null && !status.signedIn) { refreshedAt = 0; dropKept(); }
       const choseInThisVisit = status.changedAt !== null && Date.parse(status.changedAt) >= PAGE_START - CLOCK_MARGIN_MS;
       if (status.enabled && !before.enabled && (before.signedIn && before.erasable || choseInThisVisit)) markEarlier();
       setHistoryStatus({ available: status.available, erasable: status.erasable, signedIn: status.signedIn, enabled: status.enabled, kept: status.kept });
@@ -99,6 +105,8 @@ export function refreshHistory(fresh = false): Promise<void> {
   })();
   return refreshing;
 }
+/** Whether the server has said who is signed in and what they keep: before that, nothing here is known to be missing. */
+export const historyAnswered = (): boolean => answered;
 /** The same read, only when the last one failed or an account's list is older than `HISTORY_FRESH_MS` (a guest signs in with a new document, which reads it). */
 export function refreshStaleHistory(): Promise<void> {
   const account = pageScope !== null || conversationsState().status.signedIn;
@@ -113,21 +121,21 @@ function markEarlier(): void {
 export async function loadMoreConversations(): Promise<void> {
   const next = conversationsState().next;
   if (!next || sessionChanged) return;
-  const listed = await listConversations(next).catch(() => null);
-  if (listed?.ok) receiveServerList(listed.value.items, listed.value.next, true);
+  const listed = await listConversations(next, ...scopeArgument()).catch(() => null);
+  if (listed?.ok) receiveServerList(listed.value.items, listed.value.next, true); else if (listed) stopWriting(listed.code);
 }
 /** Kept conversations whose title matches (searched by the server, which opens only titles); empty when nothing is kept here. */
 export async function searchKept(query: string): Promise<readonly string[]> {
   if (sessionChanged || !conversationsState().status.available || !query.trim()) return [];
-  const found = await searchConversations(query.slice(0, CONVERSATION_LIMITS.searchChars)).catch(() => null);
-  if (!found?.ok) return [];
+  const found = await searchConversations(query.slice(0, CONVERSATION_LIMITS.searchChars), ...scopeArgument()).catch(() => null);
+  if (!found?.ok) { if (found) stopWriting(found.code); return []; }
   receiveServerList(found.value, conversationsState().next, true);
   return found.value.map(item => item.id);
 }
 
 const stopWriting = (code: string) => {
   // Another account signed in (another tab): this page, loaded for the previous one, writes and deletes nothing more and reads no other list.
-  if (code === 'ACCOUNT_SESSION_CHANGED') { sessionChanged = true; return; }
+  if (code === 'ACCOUNT_SESSION_CHANGED') { sessionChanged = true; markAccountChanged(); return; }
   if (code === 'CONVERSATION_HISTORY_DISABLED' || code === 'CONVERSATIONS_UNAVAILABLE' || code === 'ACCOUNT_SESSION_REQUIRED') void refreshHistory();
 };
 function stateOf(snapshot: ConversationSnapshot): ConversationState | null {
@@ -182,6 +190,8 @@ export async function syncConversation(snapshot: ConversationSnapshot): Promise<
   if (snapshot.messages.some(message => message.role === 'you')) spoken.add(snapshot.id);
   if (sessionChanged || erased.has(snapshot.id)) return;
   if (!conversationsState().status.enabled) {
+    // A page loaded for an account whose session cannot be read now: what is said waits for it. Only an account that says its history is off drops it.
+    if (pageScope !== null && !conversationsState().status.signedIn) return;
     // History off: nothing is written, and what is said now is never written later either (turning it on again keeps only what follows).
     const kept = uploads.get(snapshot.id);
     if (kept?.created) for (const message of snapshot.messages) if (message.id >= kept.base && !kept.sent.has(message.id)) { kept.sent.add(message.id); kept.quiet = true; }
@@ -340,8 +350,8 @@ export async function downloadKept(): Promise<boolean> {
   const conversations = new Map<string, ConversationExport>();
   let cursor: string | null = null, settings: unknown = null;
   for (let pages = 0; pages < 100_000; pages++) {
-    const page: Awaited<ReturnType<typeof exportConversations>> | null = await exportConversations(cursor).catch(() => null);
-    if (!page?.ok) return false;
+    const page: Awaited<ReturnType<typeof exportConversations>> | null = await exportConversations(cursor, ...scopeArgument()).catch(() => null);
+    if (!page?.ok) { if (page) stopWriting(page.code); return false; }
     settings = page.value.settings;
     for (const { continued, ...item } of page.value.items) {
       const known = conversations.get(item.id);

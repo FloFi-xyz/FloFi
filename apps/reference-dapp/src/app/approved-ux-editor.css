@@ -260,7 +260,7 @@
 .canvas-execution-badge{position:absolute;top:-11px;right:12px;z-index:2;display:inline-flex;align-items:center;gap:4px;height:22px;max-width:calc(100% - 24px);padding:0 8px;border-radius:999px;
   border:1px solid currentColor;background:var(--paper);font-size:11px;font-weight:600;line-height:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:default}
 /* A vertical (stacked) card takes its incoming link at the top centre: the badge stays on the right half so it never covers the arrow. */
-.canvas-execution-badge[data-vertical]{max-width:calc(50% - 22px)}
+.canvas-execution-badge[data-vertical]{right:-14px;max-width:calc(50% + 6px)}
 .canvas-execution-badge svg{flex:none}
 .canvas-execution-badge-label{overflow:hidden;text-overflow:ellipsis}
 .canvas-execution-badge[data-visual="active"],.canvas-execution-badge[data-visual="wallet"],.canvas-execution-badge[data-visual="authorize"],.canvas-execution-badge[data-visual="pending"]{color:var(--canvas-exec-active)}

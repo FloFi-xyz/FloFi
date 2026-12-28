@@ -219,10 +219,21 @@ describe('P0 hotfix (execution continuity): a step-by-step workflow continues in
     const data = fixture(); data.authorization.accepted = false; data.authorization.key = null;
     const html = render({ ...data, detailsOnly: true, continuation: continuation('READY'), workflowProgress: progress(1, ['RECONCILED', 'PREPARED']),
       primaryAction: createElement('button', { type: 'button', 'data-lifecycle-action': 'approve' }, 'Authorize in wallet') });
-    for (const text of ['Step 2 of 2', 'Bridge · Arbitrum → Base', 'Step 1 is completed and reconciled: it delivered 2.5 USDC.', '2 USDC', '1.99 USDC', 'Workflow in progress',
+    for (const text of ['Step 2 of 2', 'Bridge · Arbitrum → Base', 'Step 1 is completed and reconciled: it delivered 2.5 USDC.', '2 USDC', '1.99 USDC',
       '1 of 2 steps completed', 'data-workflow-progress="1/2"', 'data-continuation-status="READY"', 'Delivered 2.5 USDC', 'Return to the Canvas']) expect(html).toContain(text);
     expect(html.match(/>Authorize in wallet</g)).toHaveLength(1);
+    // P03: one panel. The count, the way back and the step list are said once, and there is no second "Workflow in progress" panel under it.
+    for (const once of ['1 of 2 steps completed', '>Return to the Canvas<', 'Delivered 2.5 USDC']) expect(html.split(once), once).toHaveLength(2);
+    expect(html).not.toMatch(/Workflow in progress|execution-status-panel/);
     expect(html).not.toMatch(/Review required|Back to simulation|Simulate again|execution-authorization-attention|Execution plan</);
+  });
+  it('P09: names the paying wallet and the whole address that receives, as the simulated order states them; nothing before it is simulated', () => {
+    const payer = 'So1anaPayer1111111111111111111111111111111', address = '0x' + 'a1'.repeat(20);
+    const shown = (recipient: { address: string; own: boolean } | null) => render({ ...fixture(), detailsOnly: true, continuation: { ...continuation('READY'), payer, recipient }, workflowProgress: progress(1, ['RECONCILED', 'PREPARED']) });
+    const html = shown({ address, own: true });
+    for (const text of ['From wallet', payer, address, 'Recipient (Your wallet)']) expect(html).toContain(text);
+    expect(shown({ address, own: false })).not.toContain('(Your wallet)');
+    expect(shown(null)).not.toMatch(/From wallet|Recipient/);
   });
   it('P0 FIX 2: step 2 whose simulation was refused shows the refusal with its retry action, never only "needs its own simulation"', () => {
     const refusal = 'FloFi cannot bridge WETH on this route: the bridge provider converts it to native ETH through contracts FloFi does not verify, so this step was not simulated or sent. Bridge ETH (unwrap the WETH first) or USDC instead.';

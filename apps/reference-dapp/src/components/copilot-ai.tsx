@@ -1400,7 +1400,8 @@ export const copilotLabel = (role: string, mode: CopilotMode | 'loading') => rol
  * A Copilot answer: its text, deterministic notes, and clarification options that are sent as the next message. BUILD-FLOFI-COPILOT-PRESENTATION-001:
  * an AI reply (`rich`) is rendered as rich text with FloFi's checked visual blocks; its quick actions are sent exactly like an option.
  */
-export function CopilotMessage({ text, steps, notes, options, link, explorer, verbatim, rich, actions, disabled, onPick, onAction = onPick }: { text: string;
+export function CopilotMessage({ text, question = false, steps, notes, options, link, explorer, verbatim, rich, actions, disabled, onPick, onAction = onPick }: { text: string;
+  /** The whole text is one open question to the person (an amount FloFi needs). */ question?: boolean;
   /** MASTER-003 P10: the steps this confirmation names, each with its protocol or router mark before the text. */ steps?: ChatMessage['steps']; notes?: readonly string[] | undefined; options?: readonly string[] | undefined;
   /** BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004: an execution confirmation's transaction pages (https only; written by FloFi from the run's record). */
   explorer?: readonly { readonly url: string; readonly label: string }[] | undefined;
@@ -1419,7 +1420,7 @@ export function CopilotMessage({ text, steps, notes, options, link, explorer, ve
   /** BUILD-FLOFI-AI-ORCHESTRATION-001: a quick action the model wrote is its suggestion and not FloFi's own button: pressed, it is sent as the person's words. Absent: `onPick`. */ onAction?: ((message: string) => void) | undefined }) {
   const { t: tr } = useLocale();
   return <>
-    {rich ? <RichReply text={text} busy={disabled} onAction={actions ? onAction : undefined}/> : <p>{steps?.map((step, index) => <ProviderMark key={index} provider={step.provider} action={step.action}/>)}{providerCredit(tr(text)) ?? tr(text)}</p>}
+    {rich ? <RichReply text={text} busy={disabled} onAction={actions ? onAction : undefined}/> : question ? <p className="conversation-question"><strong>{tr(text)}</strong></p> : <p>{steps?.map((step, index) => <ProviderMark key={index} provider={step.provider} action={step.action}/>)}{providerCredit(tr(text)) ?? tr(text)}</p>}
     {notes && notes.length > 0 && <ul className="copilot-notes">{notes.map((note, index) => <li key={index}>{tr(note)}</li>)}</ul>}
     {link && (/^\/(?:app|connections)(?:\/[a-z-]+)*$/.test(link.path) || isAutomationHandoff(link.path)) && <p className="copilot-link"><a href={link.path}>{tr(link.label)} →</a></p>}
     {explorer?.filter(item => /^https:\/\//.test(item.url)).map(item => <p key={item.url} className="copilot-link copilot-explorer-link">

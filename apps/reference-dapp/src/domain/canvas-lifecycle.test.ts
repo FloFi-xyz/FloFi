@@ -204,6 +204,13 @@ describe('shared Canvas lifecycle across runtime projections', () => {
       }
     }
   });
+  it('P02: "Check status" of a bridge that is settling by itself is optional, never the step\'s next action', () => {
+    const f = publicRun([{ step: 'approval', state: 'PENDING', txHash: hash('a') }]);
+    expect(projectCanvasAction(f, { ...controls, canCheck: true }, reviewNow)).not.toHaveProperty('optional');
+    const bridge = { ...f, source: { kind: 'universal', state: { record: { source: { final: true } } } }, progress: { ...f.progress, state: 'active' } } as unknown as typeof f;
+    expect(projectCanvasAction(bridge, { ...controls, canCheck: true }, reviewNow)).toMatchObject({ kind: 'recover', label: 'Check status', optional: true });
+    expect(projectCanvasAction({ ...bridge, progress: { ...bridge.progress, state: 'uncertain' } } as typeof f, { ...controls, canCheck: true }, reviewNow)).not.toHaveProperty('optional');
+  });
   it('allows a new edited workflow after completion, while preserving recovery for an unresolved old run', () => {
     const f = fixture('public');
     const state = { ...f.source.state, recoveryOnly: true, retired: true, run: {

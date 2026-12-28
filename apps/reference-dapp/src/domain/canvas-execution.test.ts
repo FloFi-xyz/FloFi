@@ -118,6 +118,9 @@ describe('Live Canvas: a step-by-step workflow (Swap → Bridge → Transfer)', 
     expect(visuals(sequenceCanvasExecution(workflow, seq(0), current('swap', 'pending')))).toEqual({ swap: 'pending', bridge: 'waiting', transfer: 'waiting' });
     expect(visuals(sequenceCanvasExecution(workflow, seq(1), current('bridge', 'wallet')))).toEqual({ swap: 'done', bridge: 'wallet', transfer: 'waiting' });
     expect(visuals(sequenceCanvasExecution(workflow, seq(2), current('transfer', 'submitted')))).toEqual({ swap: 'done', bridge: 'done', transfer: 'pending' });
+    // Finished: its last run stays on the workflow's Canvas; another step's run is not the workflow's result.
+    expect(sequenceCanvasExecution(workflow, seq(3, true), current('transfer', 'confirmed'))!.runKeys).toHaveLength(1);
+    expect(sequenceCanvasExecution(workflow, seq(3, true), current('swap', 'confirmed'))!.runKeys).toEqual([]);
     const finished = sequenceCanvasExecution(workflow, seq(3, true), null)!;
     expect(visuals(finished)).toEqual({ swap: 'done', bridge: 'done', transfer: 'done' });
     expect(finished.settled).toBe(true);

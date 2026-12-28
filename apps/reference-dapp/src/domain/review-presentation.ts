@@ -7,7 +7,7 @@ import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import { decodeApprove } from '@defi-workflow-engine/reference-compiler';
 import type { Workflow } from './initial-workflow';
 import { composerActions, composerSummary } from './composer-presentation';
-import { projectSimulation, simulationAmount, simulationProvider, type SimulationLine, type SimulationSource, SIMULATION_AVAILABILITY_CHECKING } from './simulation-presentation';
+import { SIGN_IN_ENDED_MESSAGE, projectSimulation, simulationAmount, simulationProvider, type SimulationLine, type SimulationSource, SIMULATION_AVAILABILITY_CHECKING } from './simulation-presentation';
 import { shellChainLabel } from './product-shell';
 
 export type ReviewToken = { address: string; chain: string; symbol: string; decimals: number };
@@ -155,7 +155,7 @@ export function projectReview(workflow: Workflow, context: ReviewContext, source
   if (wallet.changed || walletMismatch) { status = 'invalidated'; label = 'Review required again'; message = 'Wallet changed. Simulate and review this workflow again with the connected wallet.'; }
   if (!wallet.account) { status = 'blocked'; label = 'Connect your wallet'; message = 'Connect the wallet that will authorize this workflow.'; }
   if (networkMismatch && wallet.account) { status = 'invalidated'; label = 'Review required again'; message = 'Network changed. Connect on the reviewed network, then simulate again.'; }
-  if (expiresAt !== null && now >= expiresAt || /expired/i.test(simulation.message)) { status = 'expired'; label = 'Simulation expired'; message = 'Run Simulate again to refresh this review.'; }
+  if (expiresAt !== null && now >= expiresAt || /expired/i.test(simulation.message) && simulation.message !== SIGN_IN_ENDED_MESSAGE) { status = 'expired'; label = 'Simulation expired'; message = 'Run Simulate again to refresh this review.'; }
   const preview = steps.map(step => `${step.action} · ${step.input}${step.pair ? ` · ${step.pair}` : ''} · ${step.network}${step.provider ? ` · ${step.provider}` : ''}`);
   for (const line of limits.filter(l => ['Max spend', 'Max slippage', 'Recipient', 'Recipients', 'Minimum health factor'].includes(l.label))) preview.push(`${line.label} · ${line.value}`);
   // Accepted authority remains bound to the same wallet, workflow and unexpired policy.

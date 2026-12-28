@@ -12,7 +12,7 @@ import { isUniswapPositionRecord, liquidityPositionActionLabel, simulationAmount
 import { shellChainLabel } from './product-shell';
 import type { ExecutionStepEvidence } from './execution-step-evidence';
 import { EXECUTION_PHASE_LABEL, type ExecutionPhase } from './execution-phase';
-import { awaitsNetworkFinality, DESTINATION_FINALITY_MESSAGE, REFUND_CONFIRMED_MESSAGE, REFUND_RECORDED_MESSAGE, refundObservationMessage } from './financial-observation';
+import { awaitsNetworkFinality, DESTINATION_FINALITY_MESSAGE, REFUND_CONFIRMED_MESSAGE, REFUND_RECORDED_MESSAGE, refundObservationMessage, REPORTED_DELIVERY_FINALITY_LABEL, REPORTED_DELIVERY_FINALITY_MESSAGE, reportedDeliveryAwaitsFinality } from './financial-observation';
 import type { ExecutionEvidence } from './execution-evidence';
 import type { useSupply } from '../state/supply-store';
 import type { useLending } from '../state/lending-store';
@@ -338,6 +338,7 @@ export function projectExecutionLifecycle(currentWorkflow: Workflow, context: Re
       else if (r.verdict === 'PENDING' && r.lastHint?.status === 'FILLED') {
         op.label = r.phase === 'RECOVERY_REQUIRED' ? 'Delivery needs attention · provider report still unverified'
           : 'Provider reports delivery · awaiting independent verification';
+        if (reportedDeliveryAwaitsFinality(r)) { op.label = REPORTED_DELIVERY_FINALITY_LABEL; op.labelArgs = [phaseNetwork(op.chain)]; }
         const hash = r.lastHint.destinationTxHashes[0];
         const link = hash && executionExplorer(op.chain, hash, r.provenance === 'MOCKED');
         if (link) op.providerExplorer = link;
@@ -522,9 +523,9 @@ export function projectExecutionLifecycle(currentWorkflow: Workflow, context: Re
   const approvalLanded = Boolean(active?.operations.some(op => op.approval && /^Approve\b/.test(op.title) && op.state === 'confirmed') && active?.operations.some(op => !op.approval && op.wallet && op.state === 'waiting'));
   const universal = source.kind === 'universal' ? source.state.record : null;
   const refundMessage = refundObservationMessage(universal?.error, universal?.lastHint?.failReason);
-  const deliveryWait = universal?.source && (universal.source.final
-    ? 'FloFi is checking delivery on the destination network. Checking status requires no signature.'
-    : 'The deposit was observed. FloFi is waiting for source network finality. Checking status requires no signature.');
+  const deliveryWait = universal?.source && (reportedDeliveryAwaitsFinality(universal) ? REPORTED_DELIVERY_FINALITY_MESSAGE : universal.source.final
+    ? 'FloFi is checking delivery on the destination network. The status updates on its own; nothing to sign.'
+    : 'The deposit was observed. FloFi is waiting for source network finality. The status updates on its own; nothing to sign.');
   const message = refunded ? source.kind === 'universal' ? REFUND_CONFIRMED_MESSAGE : REFUND_RECORDED_MESSAGE : refundMessage ? refundMessage
     // P06 (BUILD-FLOFI-PRODUCT-FIX-002): an unresolved or failed run says what happened, whether funds moved and the safe next step.
     : lifecycleState === 'uncertain' ? EXECUTION_EXPLANATIONS.UNRESOLVED : lifecycleState === 'attention' ? EXECUTION_EXPLANATIONS[executionOutcome(operations) ?? 'INCOMPLETE'] : lifecycleState === 'complete' ? planUnavailable ? 'The saved requests are confirmed. Original workflow details remain unavailable.' : 'All workflow actions are confirmed in the current execution record.'

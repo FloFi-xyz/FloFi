@@ -28,7 +28,7 @@ import { uniswapLiquidityDetails } from '../domain/uniswap-liquidity-authoring';
 import { routerChainChoices, routerDetails, routerNetworkOfInput, routerTokensOf, ROUTER_NETWORK_OPTIONS, ROUTER_ROUTING_LABEL } from '../domain/router-authoring';
 import { useWorkflow } from '../state/workflow-store';
 import { editorReducer, resolveCanvasRemoval } from '../domain/editor';
-import { checkConnection, connectionEnd, handleHitScale } from '../domain/canvas-connect';
+import { DRAFT_STEP_NOT_READY, EARLIER_DRAFT_FIRST, settleDraftConnection, checkConnection, connectionEnd, handleHitScale } from '../domain/canvas-connect';
 import { AUTOMATION_CARD_ID, useCanvasAutomation } from '../state/canvas-automation';
 import { AutomationCardNode } from './canvas-automation-card';
 import { AutomationShortcut } from '../appv2/automation-shortcut';
@@ -651,6 +651,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
    */
   const typingOver = useRef<{ readonly from: string; readonly before: ReadonlySet<string>; readonly hold: TypingHold } | null>(null);
   useEffect(() => () => typingOver.current?.hold.drop(), []);
+  const drawnToDraft = useRef<{ readonly draft: string; readonly from: string; readonly to: string; readonly before: ReadonlySet<string> } | null>(null);
   function commitSetup(id: string, pause: boolean): string | null {
     const field = pause && typeof document !== 'undefined' ? document.activeElement : null;
     const typing = field instanceof HTMLInputElement && field.inputMode === 'decimal' && field.closest('.react-flow__node')?.getAttribute('data-id') === id;
@@ -1203,7 +1204,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
       position: canvasLayout[queued.id] ?? defaultCanvasPosition(projected.length), selected: selectedId === queued.id,
       data: { composer: true, connectable: false, step: projected.length + 1, selected: selectedId === queued.id, vertical: false, summary: setupSummary(queued, context),
         onOpenSettings: () => selectNodes([queued.id], queued.id), settingsOpen: false,
-        validation: { findings: [], status: 'Draft', tone: 'neutral', message: 'Set the amounts of the steps before this one first.', next: undefined },
+        validation: { findings: [], status: 'Draft', tone: 'neutral', message: EARLIER_DRAFT_FIRST, next: undefined },
         cardStatus: canvasCardStatus({ status: 'Draft', tone: 'neutral' }, true) } });
     // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (WS02): an authored Batch Payment card edits its recipients in place; a new one is a draft card.
     for (const [index, card] of projected.entries()) {
@@ -1415,11 +1416,32 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
     }
     if (localSlots.some(node => node.id === source || node.id === target)) return;
     if (!source || !target || sourceHandle !== 'output' || targetHandle !== 'input') { setFeedback('Connect an output handle to an input handle.'); return; }
+    const draft = [source, target].find(id => id === actionSetup?.id || id === batchSetup?.id || queuedSetups.some(queued => queued.id === id));
+    if (draft && source !== target) { connectDraft(draft, source, target); return; }
     const checked = checkConnection(state, context, source, target);
     if (!checked.ok) { setFeedback(checked.message); return; }
     dispatch(checked.command); setFeedback('');
     proposeInheritance(editorReducer(state, checked.command, context).workflow, source, target);
   }
+  /**
+   * P07 (KAN-18): a card still being set up is not a step of the workflow, so there is nothing to link yet. With its settings complete, connecting it applies them,
+   * exactly as leaving its field does, and the link follows once the step exists; with something missing nothing is applied and that card says what.
+   */
+  function connectDraft(draft: string, source: string, target: string) {
+    drawnToDraft.current = null; selectNodes([draft], draft);
+    if (queuedSetups.some(queued => queued.id === draft) || [source, target].every(id => !workflow.nodes.some(node => node.nodeId === id))) { setFeedback(EARLIER_DRAFT_FIRST); return; }
+    if (draft === actionSetup?.id && actionSetup.action === 'pool') { setFeedback(DRAFT_STEP_NOT_READY); return; }
+    drawnToDraft.current = { draft, from: source, to: target, before: new Set(workflow.nodes.map(node => node.nodeId)) };
+    const missing = draft === actionSetup?.id ? commitSetup(draft, false) : applyBatchDraft ? applyBatchDraft(draft, false) : DRAFT_STEP_NOT_READY;
+    if (missing) { drawnToDraft.current = null; setFeedback(missing); } else setFeedback('');
+  }
+  useEffect(() => {
+    const drawn = drawnToDraft.current, added = drawn && composerActions(workflow).find(node => !drawn.before.has(node.nodeId));
+    if (!drawn || !added) return;
+    drawnToDraft.current = null;
+    const settled = settleDraftConnection(state, context, drawn, added.nodeId);
+    if (settled && !settled.ok) setFeedback(settled.message); else if (settled) dispatch(settled.command);
+  }, [workflow]);
   /**
    * BUILD-FLOFI-BETA-UX-INTELLIGENCE-001 (WS04): connecting two existing cards proposes, on the consumer, what it can take from the producer — its
    * network, spending asset and (from the producer's live estimate) amount — as the card's ordinary editable draft, shown with "Apply". Nothing is

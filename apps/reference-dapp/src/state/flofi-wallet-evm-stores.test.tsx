@@ -46,12 +46,12 @@ vi.mock('../i18n/locale', () => ({ useLocale: () => ({ t: (text: string) => text
 // Stable callbacks, as the real store's are (useCallback with no dependencies).
 const canvas = vi.hoisted(() => ({ selectBridgeRuntime: () => undefined, restoreLiquidityCanvas: () => undefined, trackCanvasRestoration: (read: Promise<unknown>) => read }));
 vi.mock('./workflow-store', () => ({ useWorkflow: () => ({ state: { workflow: f.workflow }, runtimeWorkflow: f.workflow, ...canvas }) }));
-vi.mock('./settlement-sync', () => ({ useSettlementSync: () => undefined, useRunRecordSync: () => undefined }));
+vi.mock('./settlement-sync', () => ({ useVisiblePoll: () => undefined, useSettlementSync: () => undefined, useRunRecordSync: () => undefined }));
 vi.mock('./jupiter-store', () => ({ useJupiter: () => ({ session: null, connect: async () => undefined }) }));
 vi.mock('./destination-wallets', () => ({ resolvedAddress: () => null, useDestinationWallets: () => ({ inventory: { session: [], account: [], saved: [] }, evm: { kind: 'NONE' }, solana: { kind: 'NONE' } }) }));
 vi.mock('./build009-wallet-store', () => ({ injected: () => f.provider, useBuild009Wallet: () => ({ account: f.owner, chainId: f.chain, session: async () => ({ account: f.owner, chainId: f.chain }),
   connect: async () => null, switchTo: async () => undefined }) }));
-vi.mock('./session-status', () => ({ sharedWalletSession: async () => ({ account: f.owner, expiresAt: '2999-01-01T00:00:00.000Z' }), sharedSolanaSession: async () => null }));
+vi.mock('./session-status', async original => ({ ...await original<typeof import('./session-status')>(), sharedWalletSession: async () => ({ account: f.owner, expiresAt: '2999-01-01T00:00:00.000Z' }), sharedSolanaSession: async () => null }));
 vi.mock('./capability-snapshot', () => ({ deploymentCapability: async (key: string) => key === 'universalAvailability' || key === 'uniswapTestnetMode' ? 'harness' : key === 'routerModes' || key === 'catalogLiquidity' ? {}
   : { ok: true, value: { executionEnabled: true } } }));
 vi.mock('../domain/observation-schedule', async original => {

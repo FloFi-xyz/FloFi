@@ -32,7 +32,8 @@ function awaitsPosition(source: ExecutionControlsState['source']): boolean {
   return Boolean(v && v.record.binding && (v.phase === 'BOUND' || v.phase === 'CONSUMING' && !v.liquidity?.attempt));
 }
 /** `processing` (UX-003): simulating or waiting for the wallet; the CTA stays in place as a locked, active button. */
-export type CanvasAction = { kind: 'simulate' | 'approve' | 'execute' | 'continue' | 'recover' | 'status'; label: string; disabled: boolean; processing?: true };
+export type CanvasAction = { kind: 'simulate' | 'approve' | 'execute' | 'continue' | 'recover' | 'status'; label: string; disabled: boolean; processing?: true;
+  /** P02: the run is followed by itself; reading it now is available and is not the step's next action. */ optional?: true };
 /**
  * BUILD-SOLANA-TRANSFER-UX-001: the one owner action after a simulation, for every network and action. It accepts the current Review and makes
  * the first wallet request (`useExecutionControls().authorize`); with the Review already accepted it is that wallet request alone.
@@ -62,7 +63,7 @@ export function projectCanvasAction(props: ExecutionControlsState, controls: {
     if (controls.canCheck) {
       const submittedBridge = props.source.kind === 'universal' && Boolean(props.source.state.record?.source);
       return { kind: 'recover', label: submittedBridge ? 'Check status' : progress.restored || progress.state === 'uncertain' ? 'Recover execution'
-        : props.recovery?.recordOnly ? 'Refresh status' : props.recovery ? 'Check status' : 'Check confirmation', disabled: false };
+        : props.recovery?.recordOnly ? 'Refresh status' : props.recovery ? 'Check status' : 'Check confirmation', disabled: false, ...(submittedBridge && progress.state === 'active' ? { optional: true as const } : {}) };
     }
     // BUILD-FIX-UX-001: a public swap whose wallet request was declined before submission submitted nothing; starting over needs a fresh
     // quote, Review and wallet confirmation and cannot repeat anything (its record stays saved). The Solana runs record the same

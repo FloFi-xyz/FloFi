@@ -73,6 +73,8 @@ export type AutomationNavigation = { readonly onOverview?: (value: OverviewView 
   readonly otherWallet?: RouteWallet | null;
   /** BUILD-FLOFI-AUTOMATION-CANVAS-001: shows this automation (of the page's wallet) as the Canvas's Automation card. It changes nothing on the server. */
   readonly openInCanvas?: ((rule: RuleView) => void) | undefined;
+  /** P06: the sign-in wallet the header shows while this browser holds no connection to it. Connecting it is the person's own act; the address shown grants nothing. */
+  readonly reconnect?: { readonly wallet: string; readonly connect: () => void } | null;
   /** BUILD-FLOFI-POSITION-GUARDIAN-001: how the workflow a Guardian prepared is opened, and the wallets it can be opened for. */
   readonly guardianOpener?: GuardianOpener | undefined };
 /**
@@ -859,10 +861,21 @@ function Notifications({ overview, owner, busy, run, wallet, reload, poll }: { r
     </div>
   </section>;
 }
+/**
+ * BUILD-FLOFI-EXECUTION-CONTINUITY-FIX-001 (P06): signed in, Telegram is one connection of the account. When the server did not see that account (its session ended
+ * or could not be read), the wallet is not offered a connection of its own: that made a second one.
+ */
+const unseenAccount = (overview: OverviewView | null, signedIn: boolean): boolean => Boolean(signedIn && overview?.telegram.available && !overview.telegram.account && !overview.telegram.linked);
+function AccountUnseen({ busy, reload }: { readonly busy: boolean; reload(): void }) {
+  const { t } = useLocale();
+  return <p role="status"><strong>{t('Telegram')}:</strong> {t('FloFi could not confirm your account session, so your Telegram connection is not shown. Nothing changed.')}{' '}
+    <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={reload}>{t('Retry')}</button>{' '}<a className="ux-link" href="/login?reauth=1&returnTo=%2Fapp%2Fautomations">{t('Sign in again')}</a></p>;
+}
 /** BUILD-FLOFI-PRODUCT-FIX-005 (P04): what My account → Notifications draws for Telegram (its own row layout), from the shared connection above. */
 export type AccountTelegramView = {
-  /** `unavailable`: no Telegram on this deployment; `wallet`: no wallet to link; `verify`: the wallet's session must be verified first (`detail`). */
-  readonly state: 'loading' | 'unavailable' | 'wallet' | 'verify' | 'elsewhere' | 'linked' | 'unlinked';
+  /** `unavailable`: no Telegram on this deployment; `wallet`: no wallet to link; `verify`: the wallet's session must be verified first (`detail`); `account`: signed in, but the
+   * server did not see the account's session (`detail`: read it again, or sign in again). */
+  readonly state: 'loading' | 'unavailable' | 'wallet' | 'verify' | 'account' | 'elsewhere' | 'linked' | 'unlinked';
   readonly busy: boolean; connect(): void; disconnect(): void;
   /** The wallet verification, the bot's link after a refused tab, or a genuine error / the server's answer to the last action; null: nothing to show. */
   readonly detail: ReactNode | null };
@@ -929,11 +942,13 @@ export function AccountTelegram({ owner: ownerProp, proof, restoring = false, sc
   const link = useTelegramLink({ overview, owner, run, reload, poll, scope }), portfolio = grant ? link.portfolio : null;
   const state: AccountTelegramView['state'] = !current ? 'loading' : !current.available ? 'unavailable' : !owner ? restoring ? 'loading' : 'wallet'
     : current.code === 'WALLET_SESSION_REQUIRED' ? 'verify' : !overview ? 'loading' : !overview.telegram.available ? 'unavailable'
+    : unseenAccount(overview, scope !== undefined || Boolean(proof?.accountKey) || Boolean(accountHere())) ? 'account'
     : overview.telegram.linked ? 'linked' : overview.telegram.account?.linked && !overview.telegram.account.holdsWallet ? 'elsewhere' : 'unlinked';
   const failure = error ?? (state === 'loading' && current?.code && current.code !== 'WALLET_SESSION_REQUIRED' ? current.code : null);
-  const shown = portfolio || state === 'verify' && owner && proof || state === 'elsewhere' || state === 'unlinked' && link.tapToOpen || failure || notice;
+  const shown = portfolio || state === 'account' || state === 'verify' && owner && proof || state === 'elsewhere' || state === 'unlinked' && link.tapToOpen || failure || notice;
   const detail = !shown ? null : <>
     {state === 'verify' && owner && proof && <WalletProof namespace={owner.namespace} proof={{ ...proof, proven: null }}/>}
+    {state === 'account' && <AccountUnseen busy={busy} reload={reload}/>}
     {state === 'elsewhere' && <p>{t('your FloFi account has a linked chat, but this wallet is not linked to your account, so its automations do not notify there. Link this wallet to your FloFi account to include it.')}</p>}
     {portfolio?.(busy)}
     {state === 'unlinked' && telegramLink(link, t)}
@@ -1080,7 +1095,7 @@ export function usePendingSignatures(ownerProp: WorkflowOwner | null, proof: Pic
   return { count: current?.count ?? 0, proposals: current?.proposals ?? 0, publish, rules: current?.rules };
 }
 
-export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPropose, openChat, addAutomation, canvas = null, restoring = false, otherWallet = null, openInCanvas, guardianOpener }: Partial<AutomationNavigation>) {
+export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPropose, openChat, addAutomation, canvas = null, restoring = false, otherWallet = null, openInCanvas, guardianOpener, reconnect = null }: Partial<AutomationNavigation>) {
   const { t, language } = useLocale(), text = useAutomationText();
   const owner = useStableOwner(ownerProp);
   const ownerKey = owner ? `${owner.namespace}:${owner.address}` : null;
@@ -1373,7 +1388,13 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
   const otherPending = otherOverview?.pending ?? [];
   // P06: signed in, Telegram is linked once for the FloFi account (every wallet it holds): one Notifications section. Only without an account
   // (wallet-level links) does the other wallet show its own.
-  const perWalletLinks = Boolean(other && otherOverview && !overview?.telegram.account && !otherOverview.telegram.account);
+  // The page of a signed-in person whose account the server did not see (its session ended or could not be read) is not a page without an account: no wallet is offered
+  // a link of its own there. Without an account, one Connect: the other wallet's section is drawn only to end a link it already has.
+  const signedInHere = Boolean(proof?.accountKey), accountUnseen = unseenAccount(overview, signedInHere);
+  const perWalletLinks = Boolean(!signedInHere && other && otherOverview && !overview?.telegram.account && !otherOverview.telegram.account);
+  // A link the other wallet made on its own can be ended here in either case.
+  const otherLink = (perWalletLinks || accountUnseen) && other && otherOverview?.telegram.linked && !otherOverview.telegram.account && otherKind_
+    ? <Notifications key={`${other.namespace}:${other.address}`} reload={reloadOther} poll={pollOther} overview={otherOverview} owner={other} busy={busy} run={runOther} wallet={t('Notifications for your {0} wallet {1}', ...otherKind_)}/> : null;
   // The other wallet's state is never an empty list while it is unknown: loading, a proof to give, or a read to retry.
   const otherNotice = !other || !otherRead || otherRead.status === 'ok' ? null
     : otherRead.status === 'loading' ? <WaitingLine className="ux-panel-text">{t('Loading the automations of your {0} wallet {1}…', ...otherKind_!)}</WaitingLine>
@@ -1394,9 +1415,12 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
   return <section className="ux-page automations" aria-label={t('Automations')}>
     <header className="ux-page-head"><div><h1>{t('Automations')}</h1></div>
       {overview && owner && <span className="automation-session">{t('Wallet session verified')} · <code>{owner.address.slice(0, 6)}…{owner.address.slice(-4)}</code></span>}</header>
-    {enabled && owner && overview && !verificationRequired && <div className="ux-panel"><Notifications key={`${ownerKey}:${accountKey}`} overview={overview} owner={owner} busy={held} run={run} reload={reloadPrimary} poll={pollPrimary}
-                {...perWalletLinks && ownerWallet ? { wallet: t('Notifications for your {0} wallet {1}', ...ownerWallet) } : {}}/>{perWalletLinks && otherKind_ && <Notifications key={`${other!.namespace}:${other!.address}`} reload={reloadOther} poll={pollOther} overview={otherOverview!} owner={other!} busy={busy} run={runOther}
-                  wallet={t('Notifications for your {0} wallet {1}', ...otherKind_)}/>}</div>}
+    {enabled && owner && overview && !verificationRequired && accountUnseen && <section className="ux-panel automation-notifications" aria-labelledby="automation-notifications">
+      <div className="ux-panel-head"><div><h2 id="automation-notifications">{t('Notifications')}</h2></div></div>
+      <AccountUnseen busy={busy} reload={reloadPrimary}/>{otherLink}</section>}
+    {enabled && owner && overview && !verificationRequired && !accountUnseen && <div className="ux-panel"><Notifications key={`${ownerKey}:${accountKey}`} overview={overview} owner={owner} busy={held} run={run} reload={reloadPrimary} poll={pollPrimary}
+                {...perWalletLinks && ownerWallet ? { wallet: t('Notifications for your {0} wallet {1}', ...ownerWallet) } : {}}/>{perWalletLinks && <p className="muted">{t('Without a FloFi account, Telegram follows one wallet at a time. Sign in to get the alerts of every wallet linked to your account in one connection.')}</p>}
+                {otherLink}</div>}
     {PrivateAutomationPanel && enabled && <details className="ux-panel" onToggle={event => setPrivateOpen(event.currentTarget.open)}>
       <summary className="ux-link">{language === 'PT' ? 'Pagamentos privados' : 'Private payments'}</summary>
       {privateOpen && <Suspense fallback={<p role="status">{language === 'PT' ? 'Carregando…' : 'Loading…'}</p>}>
@@ -1413,7 +1437,9 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
       // P0 approved UX (board 12): a deployment without automations shows one "Coming soon" state, never a form or a disabled control.
       : !enabled ? <section className="ux-panel ux-empty automation-coming-soon" aria-label={t('Automations')}><StatusTag tone="soon">{t('Coming soon')}</StatusTag>
         <h2>{t('Recurring buys, price triggers and daily watches')}</h2><p>{t('Automations are not enabled on this deployment.')}</p></section>
-        : !owner ? restoring ? <WaitingLine className="ux-panel ux-list-empty">{t('Restoring wallet…')}</WaitingLine> : <div className="ux-panel ux-list-empty"><p>{t('Connect a wallet in the wallet selector to use automations.')}</p></div>
+        : !owner ? restoring ? <WaitingLine className="ux-panel ux-list-empty">{t('Restoring wallet…')}</WaitingLine> : <div className="ux-panel ux-list-empty">{reconnect
+          ? <p>{t('Your wallet {0} is shown here but is not connected in this browser. Connect it to use automations.', reconnect.wallet)}{' '}<button type="button" className="ux-button ux-button-small" onClick={reconnect.connect}>{t('Connect wallet')}</button></p>
+          : <p>{t('Connect a wallet in the wallet selector to use automations.')}</p>}</div>
           // V2-QA-020: the page opens for the connected wallet. Its automations, proposals and settings are private: until this wallet is proven
           // in this browser or held by the signed-in FloFi account, those sections ask for the existing wallet proof in place (one explicit
           // signature, only when the owner asks for it) and creating asks for it before the form. Nothing private is read or shown without it.

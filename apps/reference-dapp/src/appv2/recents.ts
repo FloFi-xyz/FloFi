@@ -40,6 +40,7 @@ type State = {
   /** The conversation the chat is now (minted before its first message). */
   readonly current: string;
   readonly status: HistoryStatus;
+  /** Another account signed in to this browser: this page, loaded for the previous one, keeps nothing more until it is loaded again. */ readonly accountChanged?: true;
   /** The account history's next page, when there is one. */
   readonly next: string | null;
 };
@@ -160,6 +161,11 @@ export function setHistoryStatus(status: HistoryStatus): void {
   if (status.available === was.available && status.erasable === was.erasable && status.signedIn === was.signedIn && status.enabled === was.enabled && status.kept === was.kept) return;
   set({ ...state, status });
 }
+/** Nobody is signed in any more (the server said so): the account's kept conversations are not listed. The one on screen stays, and so does what this visit never kept. */
+export function dropKept(): void {
+  if (state.entries.some(item => item.persisted && item.id !== state.current)) set({ ...state, entries: state.entries.filter(item => !item.persisted || item.id === state.current), next: null });
+}
+export function markAccountChanged(): void { if (!state.accountChanged) set({ ...state, accountChanged: true }); }
 /** A conversation is now kept in the account's history (its first write was accepted). */
 export function markPersisted(id: string): void {
   const entry = state.entries.find(item => item.id === id);

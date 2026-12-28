@@ -150,6 +150,7 @@ export function AgentsPage({ label, guardians }: { label: string; guardians?: Gu
             <p>{tr('MCP server address:')}</p>
             <div className={styles.endpoint}><span title={endpoint}>{endpoint}</span>
               <button type="button" aria-label={tr('Copy FloFi MCP server URL')} onClick={() => void copy()}><Icon size={15}>{paths.copy}</Icon></button></div>
+            <p>{tr('Add this address as a remote MCP server in any agent that supports OAuth, then allow the connection on FloFi’s page. It can prepare and preview plans; only your wallet signs.')}</p>
           </div>
         </div>
         {/* Mounted while closed (hidden), so each button's aria-controls always names it. */}

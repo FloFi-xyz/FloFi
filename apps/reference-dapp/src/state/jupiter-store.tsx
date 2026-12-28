@@ -26,6 +26,7 @@ import { bindFloFiSigning, usesFloFiWallet } from '../wallet/flofi-wallet-channe
 import { floFiWalletCodeOf, signingContextOf } from '../wallet/flofi-signing';
 import { OBSERVATION_TIMEOUT_MS, observationTransient, observeUntilSettled } from '../domain/observation-schedule';
 import { useRunRecordSync } from './settlement-sync';
+import { lostSubmission, submissionUnanswered } from '../domain/settlement-sync';
 import { createJourney, reportJourney, type Journey } from '../domain/journey-metrics';
 import { deploymentCapability } from './capability-snapshot';
 
@@ -336,7 +337,16 @@ export function JupiterProvider({ children, automationId }: { children: ReactNod
       throw new Error(floFiWalletCodeOf(cause) ?? failure, { cause });
     } finally { setSigning(false); }
     journey.mark('user_decision');
-    const submitted = await api.submit(record.id, signed); if (!submitted.ok) { finish('inconclusive'); throw new Error(submitted.code); }
+    let submitted = await api.submit(record.id, signed).catch(() => null);
+    if (!submitted?.ok) {
+      // P02: the transaction may have been sent although no answer came back. Its record says so: it is read and followed, never signed or sent again.
+      const refused = submitted && !submissionUnanswered(submitted.code) ? submitted.code : null;
+      const held = refused ? await api.status(record.id).then(value => value.ok ? value.value : null, () => null)
+        : await lostSubmission({ status: () => api.status(record.id), observe: () => api.observe(record.id), state: (value: JupiterRecord) => value.attempt?.state });
+      if (held) accept(held);
+      if (refused || !held?.attempt?.signature) { finish('inconclusive'); throw new Error(refused ?? `${api.prefix}_${held?.notSubmitted ? 'WALLET_NOT_SUBMITTED' : 'SUBMISSION_UNKNOWN_OBSERVE_EXISTING'}`); }
+      submitted = { ok: true, value: held };
+    }
     accept(submitted.value); journey.mark('submission');
     if (submitted.value.attempt?.signature) {
       journey.mark('hash');

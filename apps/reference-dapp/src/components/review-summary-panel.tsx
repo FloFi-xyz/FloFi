@@ -26,6 +26,7 @@ import { OperationSummary, StepSummaryCard } from './operation-summary';
 import { localAmount, permissionText } from '../domain/token-amount-display';
 import { ReviewWalletAsks } from './review-wallet-asks';
 import { liquidityPositionResultRows, positionWorkflowOf } from '../domain/liquidity-position-summary';
+import { sequenceSimulationSteps, type SequencePresentation } from '../domain/sequence-presentation';
 import { JUPITER_PERPS_MATERIAL_DETAILS } from '../domain/jupiter-perps-presentation';
 
 export type ReviewSummaryPanelProps = {
@@ -36,6 +37,8 @@ export type ReviewSummaryPanelProps = {
   /** The server's numbers for a native-fee shortfall (board 07), when it returned them. */
   feeShortfall?: NativeFeeShortfall | null;
   sequenceNote?: string | null;
+  /** P04: a step-by-step workflow, whose simulation covers its current step alone: every step's own simulation state is said beside the result. */
+  sequence?: SequencePresentation | null;
   /** The Canvas stays whole when the runtime simulates only its current step. */
   canvasWorkflow?: Workflow;
   /**
@@ -98,7 +101,7 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
   // A run already underway keeps its way to Execute beside the blocker's own action (secondary: the blocker's action stays the primary one).
   const next = stage === 'simulate' && props.next ? <div className="simulation-panel-action" data-secondary="">{props.next}</div> : null;
   if (blocked && !expired) return <BlockerPanel message={props.unavailableReason ?? status.message} title={status.label} error={source.state.error ?? null}
-    owner={wallet.account} feeShortfall={props.feeShortfall ?? null} simulation={stage === 'simulate'} action={<>{action}{next}</>} root={root}/>;
+    step={props.sequence && !props.sequence.finished && props.sequence.total > 1 ? props.sequence : null} owner={wallet.account} feeShortfall={props.feeShortfall ?? null} simulation={stage === 'simulate'} action={<>{action}{next}</>} root={root}/>;
   const ready = !busy && sim.status !== 'blocked' && (review.status === 'ready' || review.status === 'approved');
   const step = sim.steps[sim.steps.length - 1];
   const quote = source.kind === 'public' ? source.state.run?.quote : null;
@@ -128,9 +131,13 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
     recipient: s.destination ? { address: s.destination, own: Boolean(s.destinationOwned) } : null,
     // V2-UX-TRANSFERS-002: a single Send's private message (the sender's own draft; never part of the workflow or the transaction).
     message: sim.steps.length === 1 && s.destination && !s.destinationOwned ? transferMessageOf(messages.get(transferMessageKey(canvas.workflowId, s.id)) ?? '') || null : null }))}/>;
+  const stepStates = props.sequence && !props.sequence.finished && props.sequence.total > 1 ? <SequenceSimulationList sequence={props.sequence} result={ready ? step?.unmeasured ? 'QUOTED' : true : false}/> : null;
+  // P09: the wallet that pays, beside the exact recipient its step card shows: the account this simulation or Review was prepared for.
+  const payer = sim.steps.some(s => s.destination) ? wallet.account : null;
   // The rows every valid result states: each step's spend and expected result, the minimum, and the network fee; the Review adds the permissions.
   // A position-management workflow keeps its own rows; any other workflow states its steps in the step card above these rows (`stepCard`).
   const resultRows = <>
+    {payer && <div data-review-detail="From wallet"><dt>{t('From wallet')}</dt><dd className="numeric" title={payer}>{shortAccountText(payer)}<span className="sr-only">{payer}</span></dd></div>}
     {nativeSwap?.result && <>
       <div><dt>{t('You swap')}</dt><dd className="numeric">{localAmount(t(nativeSwap.input), language)}</dd></div>
       <div><dt>{t('Estimated receipt')}</dt><dd className="numeric"><TokenAmountText value={`≈ ${nativeSwap.result}`}/></dd></div>
@@ -215,6 +222,7 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
         {!position && typeof walletRequests === 'number' && <div><dt>{t('Expected wallet confirmations')}</dt><dd>{walletRequests}</dd></div>}
       </ReviewWalletAsks>}
       {!position && stepCard('numbered')}
+      {stepStates}
       <dl className="review-panel-rows review-decision-rows">
         {resultRows}
         {/* A position operation asks for no token permission (its rows already state its one wallet request). */}
@@ -241,6 +249,7 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
     {/* UX-01: the result in the same card language as before the simulation (icons, amounts on their own line, network pill), then its costs. */}
     {showResult ? <>{!position && stepCard('icons')}<dl className="review-panel-rows simulation-result-rows review-decision-rows">{resultRows}</dl></>
       : <OperationSummary workflow={canvas} context={context} heading={null} variant="icons"/>}
+    {showResult && stepStates}
     {showResult && nativeSwap && (approvalFeeOnly && !quote?.networkFee || !sim.fees.some(line => line.treatment === 'CEILING' || isIncludedNetworkFee(line))) &&
       <p className="review-panel-note">{t('The network fee is not yet available. Check it before authorizing.')}</p>}
     {showResult && warnings}
@@ -310,11 +319,24 @@ export function RefreshBadge({ text, hint = null }: { text: string; hint?: strin
     <span className="sr-only">. {t(hint)}</span></>}</span>;
 }
 
+const shortAccountText = (account: string) => `${account.slice(0, 6)}…${account.slice(-4)}`;
+/** P04: a multi-step workflow's simulation, step by step: what this result covers, and what waits for an earlier step. */
+function SequenceSimulationList({ sequence, result }: { sequence: SequencePresentation; result: boolean | 'QUOTED' }) {
+  const { t } = useLocale();
+  return <section className="sequence-simulation" aria-label={t('Simulation by step')}>
+    <p className="sequence-simulation-note">{t('This result covers step {0} of {1}. You review and authorize each step on its own.', sequence.current, sequence.total)}</p>
+    <ol>{sequenceSimulationSteps(sequence, result).map(step => <li key={step.number} data-simulation-state={step.state}>
+      <span>{t('Step {0}', step.number)} · {t(step.action)}</span><strong>{t(step.text.key, ...step.text.args)}</strong></li>)}</ol>
+  </section>;
+}
+
 /** Board 07: what blocks the simulation, the server's own numbers when it has them, and the one next action (the footer keeps "Simulate again"). */
-export function BlockerPanel({ title, message, owner, feeShortfall, simulation = false, action = null, root }: { title: string; message: string; error: string | null; owner: string | null;
+export function BlockerPanel({ title, message, owner, feeShortfall, simulation = false, action = null, step = null, root }: { title: string; message: string; error: string | null; owner: string | null;
   feeShortfall: NativeFeeShortfall | null; simulation?: boolean;
   /** BUILD-FLOFI-UX-EDITOR-FINOPS-001 (B2): on Simulate, the panel holds the one primary action (Simulate again) after the blocker's own actions. */
   action?: ReactNode;
+  /** P08: the step that was refused, when the workflow has several. */
+  step?: SequencePresentation | null;
   /** The owning panel's root props (focus kept across layouts), when the blocker is one of its layouts. */
   root?: PanelRoot }) {
   const { t } = useLocale();
@@ -329,6 +351,7 @@ export function BlockerPanel({ title, message, owner, feeShortfall, simulation =
   return <section {...root} className="review-panel-approved review-panel-blocked" aria-label={t(simulation ? 'Simulation' : 'Before authorizing')} data-review-state="blocked">
     {!simulation && <p className="eyebrow">{t('BEFORE AUTHORIZING')}</p>}
     {simulation ? <><h2>{t('Workflow simulation')}</h2><h3>{heading}</h3></> : <h2>{heading}</h2>}
+    {step && <p className="review-panel-step">{t('Step {0} of {1}: {2}', step.current, step.total, t(step.steps[step.current - 1]?.action ?? 'Action'))}</p>}
     {fee && <dl className="review-panel-rows">
       <div><dt>{t('You have')}</dt><dd className="numeric">{fee.balance} {fee.symbol}</dd></div>
       <div><dt>{t('The fee can reach')}</dt><dd className="numeric">{fee.fee} {fee.symbol}</dd></div>

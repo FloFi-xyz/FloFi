@@ -26,7 +26,7 @@ import type { Language } from '../i18n/language';
 import { isFloFiWalletChoice } from '../wallet/flofi-wallet-sync';
 import { beginWalletSelection } from '../wallet/wallet-hint';
 import { useBuild009Wallet } from './build009-wallet-store';
-import { canvasUnverified, runAccountWrite, SESSION_OVER, type AccountOutcome, type AccountPorts, type AccountShell, type AccountUnread, type PlanShell } from './copilot-account-actions';
+import { canvasUnverified, runAccountWrite, SESSION_OVER, type AccountOutcome, type AccountPorts, type AccountShell, type AccountUnread, type PlanShell, type PlanVerification } from './copilot-account-actions';
 import { loadCredentials, removeSavedCredential, renameSavedCredential, saveWalletReference, useCredentials } from './credentials-store';
 import { BROWSER_WALLET, invalidateAccountWallets } from './destination-wallets';
 import { useJupiter } from './jupiter-store';
@@ -45,6 +45,7 @@ export type AccountView = { readonly recipients: SavedRecipientsState; readonly 
 export type CopilotAccount = {
   answer(ask: AccountAsk, context: AccountAskContext, picked?: string): Promise<AccountAnswer>;
   /** The button of a card. */ press(record: AccountCardRecord, language: Language): Promise<AccountOutcome>;
+  /** Asks the wallet of the plan on the Canvas to prove it is the person's, for that plan only: false when it was refused or anything changed meanwhile. */ verify(asked: PlanVerification, mounted: () => boolean): Promise<boolean>;
   /** Reads what a list shown again after a reload draws from. */ read(area: 'RECIPIENTS' | 'WALLETS' | 'PLANS' | 'ACTIVITY'): void;
   navigate(path: string): void; readonly view: AccountView;
 };
@@ -197,6 +198,10 @@ export function useCopilotAccount({ scope: verified, conversation = '', shell }:
       return outcome;
     };
     return {
+      verify: async ({ owner, canvas }: PlanVerification, mounted: () => boolean) => {
+        const same = () => { const now = latest.current.shell.plans.canvas; return mounted() && now.id === canvas && now.owner !== null && planOwnerKey(now.owner) === planOwnerKey(owner); };
+        return same() && await latest.current.shell.verify?.(owner, same).catch(() => false) === true && same();
+      },
       press: async ({ proposalId, card }: AccountCardRecord, said: Language): Promise<AccountOutcome> => card.kind !== 'CONFIRM' ? { status: 'CANCELLED', text: '', recall: '', card: null } : act(proposalId, card.write, said, latest.current.scope, latest.current.here),
       answer: async (ask: AccountAsk, context: AccountAskContext, picked?: string): Promise<AccountAnswer> => {
         const { here: of, scope: mine } = latest.current, area = areaOf(ask.area);
