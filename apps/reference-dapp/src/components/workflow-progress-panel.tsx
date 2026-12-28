@@ -51,22 +51,21 @@ export function SequenceContinuationPanel({ continuation, progress, action, step
   const foot = back && <div className="execute-actions simulation-workspace-actions execution-status-actions">{back}</div>;
   const c = continuation;
   if (c.status === 'COMPLETED') return <section className="execution-plan panel sequence-continuation sequence-completed" aria-label={t('Workflow result')} data-sequence-step={`${c.total}/${c.total}`} data-continuation-status="COMPLETED">
-    <div className="execution-plan-heading"><div><p className="eyebrow">{t('Completed')}</p><h2>{t('All {0} steps of this workflow are completed and reconciled.', c.total)}</h2></div></div>
-    <p className="sequence-continuation-message">{t('Their records stay in your history. Nothing is left to simulate, review or sign for this workflow.')}</p>
+    <div className="execution-plan-heading"><div><p className="eyebrow">{t('Completed')}</p><h2>{t('All {0} steps completed.', c.total)}</h2></div></div>
     <div className="canvas-primary-action execution-lifecycle-actions">{action}</div>
     {count}
     {notices}
     {foot}
   </section>;
-  const message = c.status === 'SIMULATING' ? t('FloFi is simulating step {0} with current provider data. Nothing is signed or sent.', c.current)
-    : c.status === 'READY' ? t('Step {0} is ready. Check what it spends and receives, then authorize it in your wallet. Your wallet asks you to confirm; FloFi never signs for you.', c.current)
+  const message = c.status === 'SIMULATING' ? t('Simulating step {0}…', c.current)
+    : c.status === 'READY' ? t('Check the amounts, then authorize in your wallet.')
     // P0 hotfix (FIX 2): a next step whose simulation was refused says why (its own action stays to retry); it never reads as merely "not started".
-    : c.status === 'SIMULATE' ? c.reason ? t(c.reason) : t('Step {0} needs its own simulation before you authorize it. Nothing is signed or sent.', c.current)
-    : c.reason ? t(c.reason) : t('Step {0} cannot continue right now. Nothing was sent.', c.current);
+    : c.status === 'SIMULATE' ? c.reason ? t(c.reason) : t('Simulate step {0} to continue.', c.current)
+    : c.reason ? t(c.reason) : t('Step {0} cannot continue right now.', c.current);
   return <section className="execution-plan panel sequence-continuation" aria-label={t('Next step of this workflow')} data-sequence-step={`${c.current}/${c.total}`} data-continuation-status={c.status}>
     <div className="execution-plan-heading"><div><p className="eyebrow">{t('Step {0} of {1}', c.current, c.total)}</p><h2>{t(c.action)} · {c.network}</h2></div></div>
     {c.previous && <p className="execution-context sequence-continuation-previous" role="status">{c.previous.delivered
-      ? t('Step {0} is completed and reconciled: it delivered {1}.', c.previous.number, c.previous.delivered) : t('Step {0} is completed and reconciled.', c.previous.number)}</p>}
+      ? t('Step {0} completed: {1} received.', c.previous.number, c.previous.delivered) : t('Step {0} completed.', c.previous.number)}</p>}
     <dl className="simulation-summary-values sequence-continuation-values">
       <div><dt>{t('Spends')}</dt><dd>{c.spends ?? '—'}</dd></div>
       <div><dt>{t('Receives (estimate)')}</dt><dd>{c.receives ?? (c.status === 'SIMULATING' ? t('Simulating…') : '—')}</dd></div>

@@ -23,7 +23,6 @@ export const portugueseRound2Frontend: Readonly<Record<string, string>> = {
   'FloFi offers to pay the network fee of group {0}; your wallet pays it only if it does not support sponsored fees.':
     'A FloFi se oferece para pagar a taxa de rede do grupo {0}; sua carteira só a paga se não oferecer suporte a taxas patrocinadas.',
   'Your wallet pays every other network fee.': 'Sua carteira paga as demais taxas de rede.',
-  'FloFi never signs or sends for you.': 'A FloFi nunca assina nem envia por você.',
   'None from your wallet: FloFi offers to pay it': 'Nada da sua carteira: a FloFi se oferece para pagá-la',
   'Later requests, quoted when due': 'Pedidos seguintes, cotados quando chegar a vez deles',
   // Bridge destination wallet.

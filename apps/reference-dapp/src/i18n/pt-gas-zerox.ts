@@ -37,8 +37,7 @@ export const portugueseGasZeroEx: Readonly<Record<string, string>> = {
   // The wallet prompts the chat lists for a reviewed 0x Gasless swap (domain/gas-payment.ts gaslessWalletRequests, review CH3).
   'Token approval (signature)': 'Aprovação do token (assinatura)',
   'Swap (signature)': 'Swap (assinatura)',
-  'You sign; 0x sends the swap and takes the network fee out of it. FloFi never signs or pays for you.':
-    'Você assina; a 0x envia o swap e desconta dele a taxa de rede. A FloFi nunca assina nem paga por você.',
+  'You sign; 0x sends the swap and takes the network fee out of it.': 'Você assina; a 0x envia o swap e desconta dele a taxa de rede.',
   // Why paying the network fee in tokens is not available (domain/gas-payment.ts).
   'Paying the network fee in tokens is not enabled on this FloFi server.': 'Pagar a taxa de rede em tokens não está ativado neste servidor da FloFi.',
   'Paying the network fee in tokens is not available on this network right now.': 'Pagar a taxa de rede em tokens não está disponível nesta rede agora.',

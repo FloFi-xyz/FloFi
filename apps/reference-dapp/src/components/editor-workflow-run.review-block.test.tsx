@@ -155,7 +155,7 @@ describe('board 06: the Review before authorization', () => {
     const required = render(state({ review: sponsored('REQUIRED') }));
     // UX-03: no "Paid by your wallet" and no pricing hint for a fee FloFi must sponsor; its own sentence stays.
     expect(visible(required)).toContain('<div class="review-fee-row"><dt>Max network fee</dt><dd><span class="review-fee-value">None from your wallet: FloFi offers to pay it</span></dd></div>');
-    expect(visible(required)).toContain('<p class="review-panel-note">FloFi offers to pay the network fee; your wallet must support sponsored fees on Base. FloFi never signs or sends for you.</p>');
+    expect(visible(required)).toContain('<p class="review-panel-note">FloFi offers to pay the network fee; your wallet must support sponsored fees on Base.</p>');
     expect(visible(required)).not.toContain('Your wallet pays the network fees');
     // V2 UX cleanup 001: the group's mechanism lines were Technical details only; the public Review no longer shows them.
     expect(required).not.toContain('one atomic transaction from your own wallet');
@@ -163,16 +163,16 @@ describe('board 06: the Review before authorization', () => {
     const offered = render(state({ review: sponsored('OFFERED') }));
     expect(visible(offered)).toContain('<dt>Max network fee</dt><dd><span class="review-fee-value"><span class="numeric">0.000454 ETH</span></span><small class="review-block-qualifier review-fee-note"><span>At today&#x27;s prices</span><span class="info-hint">');
     expect(visible(offered)).not.toContain('Paid by your wallet');
-    expect(visible(offered)).toContain('FloFi offers to pay the network fee; your wallet pays it only if it does not support sponsored fees. FloFi never signs or sends for you.');
+    expect(visible(offered)).toContain('FloFi offers to pay the network fee; your wallet pays it only if it does not support sponsored fees.');
     expect(offered).not.toContain('one atomic transaction from your own wallet');
     // Two groups: the sponsored one is named; the wallet pays the other one's fee.
     const grouped = visible(render(state({ review: swapBridgeReview({ mode: 'GROUPED', groups: [{ ...g, steps: [0, 0], fee: { ...g.fee!, sponsorship: 'REQUIRED' } },
       { ...g, index: 1, steps: [1, 1], fee: { ...g.fee!, maxWei: '1000000000000000' } }] }) })));
     expect(grouped).toContain('<span class="numeric">0.001 ETH</span>');
-    expect(grouped).toContain('FloFi offers to pay the network fee of group 1; your wallet must support sponsored fees on Base. Your wallet pays every other network fee. FloFi never signs or sends for you.');
+    expect(grouped).toContain('FloFi offers to pay the network fee of group 1; your wallet must support sponsored fees on Base. Your wallet pays every other network fee.');
     const pt = visible(render(state({ review: sponsored('REQUIRED') }), 'PT'));
     expect(pt).toContain('Nada da sua carteira: a FloFi se oferece para pagá-la');
-    expect(pt).toContain('A FloFi se oferece para pagar a taxa de rede; sua carteira precisa oferecer suporte a taxas patrocinadas na Base. A FloFi nunca assina nem envia por você.');
+    expect(pt).toContain('A FloFi se oferece para pagar a taxa de rede; sua carteira precisa oferecer suporte a taxas patrocinadas na Base.');
     expect(render(state({ review: sponsored('OFFERED') }), 'PT')).not.toContain('Detalhes técnicos');
   });
   it('V2 UX cleanup 001: the FloFi fee a batch carries and the Aave health factor after it are visible rows before signing, only when they apply', () => {

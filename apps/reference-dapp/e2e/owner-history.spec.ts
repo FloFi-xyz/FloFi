@@ -289,6 +289,8 @@ const activityAnswers = (page: Page) => {
   return statuses;
 };
 const proveButton = (page: Page) => page.getByRole('button', { name: /^(Connect wallet and prove ownership|Verify wallet)$/ });
+/** The history opens on FloFi's own operations; the wallet's token movements are read once a view that lists them is chosen. */
+const showEveryMovement = (page: Page) => page.getByRole('group', { name: 'History view', exact: true }).getByRole('button', { name: /^All\b/ }).click();
 
 test('a signed-in email account sees its own wallet history without a wallet proof; another account and a signed-out browser do not', async ({ page, browser }) => {
   const owner = createTestWallet(), id = await seed(owner);
@@ -318,6 +320,7 @@ test('a signed-in email account sees its own wallet history without a wallet pro
     await expect(proveButton(second)).toBeVisible();
     await expect(card(second, id)).toHaveCount(0);
     // Nor does V2's history show that account the wallet's own token movements.
+    await showEveryMovement(second);
     await expect.poll(() => [...new Set(strangerReads)]).toEqual([403]);
     expect(other.unexpected).toEqual([]);
   } finally { await other.context.close(); }
@@ -328,6 +331,7 @@ test('a signed-in email account sees its own wallet history without a wallet pro
   await page.goto('/app'); await openExecutionHistory(page);
   await expect(proveButton(page)).toBeVisible();
   await expect(card(page, id)).toHaveCount(0);
+  await showEveryMovement(page);
   await expect.poll(() => [...new Set(signedOutReads)]).toEqual([403]);
 });
 

@@ -461,7 +461,7 @@ test('status checks are explicit, locked and can confirm the recorded run withou
   await expect(check).toBeEnabled();
   await page.evaluate(() => { const button = [...document.querySelectorAll('button')].find(b => b.textContent === 'Recover execution')!; button.click(); button.click(); });
   expect((await page.evaluate(() => window.flofiExecuteAcceptance.counts())).checked).toBe(1);
-  await expect(page.locator('.canvas-primary-action [data-lifecycle-action="status"]')).toHaveText('Reconciling…');
+  await expect(page.locator('.canvas-primary-action [data-lifecycle-action="status"]')).toHaveText('Checking…');
   await expect(page.locator('.execution-summary')).toContainText('Checking execution status');
   await expect(page.locator('.execution-timeline')).toContainText('Checking status');
   await expect(page.getByRole('button', { name: AUTHORIZE_IN_WALLET, exact: true })).toHaveCount(0);
@@ -533,7 +533,7 @@ test('safe status checks and continuation each have one primary Canvas action', 
   await expect(primary.locator('button.primary')).toHaveCount(1);
   await expect(summary).not.toContainText('Authorization');
   await primary.getByRole('button', { name: 'Recover execution', exact: true }).click();
-  await expect(primary.locator('[data-lifecycle-action="status"]')).toHaveText('Reconciling…');
+  await expect(primary.locator('[data-lifecycle-action="status"]')).toHaveText('Checking…');
   await expect(primary.locator('button.primary')).toHaveCount(0);
   await page.evaluate(() => window.flofiExecuteAcceptance.finishCheck());
   await expect(primary.locator('[data-lifecycle-action="status"]')).toHaveText('Execution completed');

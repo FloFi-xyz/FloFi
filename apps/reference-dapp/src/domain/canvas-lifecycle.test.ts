@@ -250,7 +250,7 @@ describe('shared Canvas lifecycle across runtime projections', () => {
     f.authorization.accepted = true;
     expect(projectCanvasAction(f, controls, reviewNow)).toEqual({ kind: 'execute', label: 'Authorize in wallet', disabled: false });
     expect(projectCanvasAction(f, { ...controls, requesting: true }, reviewNow)).toMatchObject({ kind: 'status', label: 'Waiting for wallet…' });
-    expect(projectCanvasAction(f, { ...controls, verifying: true }, reviewNow)).toMatchObject({ kind: 'status', label: 'Reconciling…' });
+    expect(projectCanvasAction(f, { ...controls, verifying: true }, reviewNow)).toMatchObject({ kind: 'status', label: 'Checking…' });
     expect(projectCanvasAction(f, controls, reviewNow + 120001)).toMatchObject({ kind: 'simulate', label: 'Simulate again' });
     expect(approve).not.toHaveBeenCalled(); expect(f.execution.start).not.toHaveBeenCalled();
   });

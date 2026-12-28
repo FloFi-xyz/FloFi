@@ -30,9 +30,9 @@ export function GroupedSimulationPanel({ state, canvasWorkflow, context, action,
   const view = started ? 'started' : state.phase === 'reviewing' ? 'busy' : !review ? 'pending' : expired ? 'expired' : review.refusal ? 'blocked' : 'ready';
   const until = view === 'ready' && review?.validUntil ? new Date(review.validUntil).toLocaleTimeString(language === 'PT' ? 'pt-BR' : 'en-US', { hour: '2-digit', minute: '2-digit' }) : null;
   const title = view === 'ready' ? 'Simulation result' : view === 'expired' ? 'Simulation expired' : view === 'blocked' ? 'Simulation blocked' : view === 'started' ? 'Workflow simulation' : 'Simulate workflow';
-  const subtitle = view === 'ready' ? until ? t('Valid until {0}. Nothing has been signed or sent.', until) : t('Nothing has been signed or sent.')
+  const subtitle = view === 'ready' ? until ? t('Valid until {0}.', until) : ''
     : view === 'expired' ? t('Simulate again to refresh the expected result and costs. The previous values are no longer current.')
-    : view === 'blocked' ? t('Fix what is described below, then simulate again. Nothing has been signed or sent.')
+    : view === 'blocked' ? t('Fix what is described below, then simulate again.')
     : view === 'started' ? t('This workflow already started. Follow its progress in Execute.')
     : t('Check the expected result, costs and possible risks.');
   return <section {...root} className="review-panel-approved simulation-context-panel" aria-label={t(view === 'ready' ? 'Simulation result' : 'Simulation')} data-review-state={view}>

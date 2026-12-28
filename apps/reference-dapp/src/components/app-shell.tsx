@@ -572,7 +572,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // Nothing about another wallet, a later step or this deployment hides a request of the current step that was already sent: it is followed to its end first.
   const currentRun = sequence && !sequence.finished ? runtimeRun(sequenceKinds[sequence.cursor]) : null, stepInFlight = Boolean(currentRun?.sent && isStepRun(currentRun));
   const restoreIssueIn = (shown: 'EN' | 'PT'): string | null => !storedRestore ? null : storedRestore.status === 'CHECKING' ? translate(shown, 'Checking status…')
-    : storedRestore.status === 'COMPLETED' ? translate(shown, 'Step {0} is completed and reconciled.', storedRestore.step)
+    : storedRestore.status === 'COMPLETED' ? translate(shown, 'Step {0} completed.', storedRestore.step)
       : translate(shown, 'Step {0} may already have run. Check its status first.', storedRestore.step);
   const sequenceIssueIn = (shown: 'EN' | 'PT'): string | null => !sequence ? null : storedRestore ? restoreIssueIn(shown) : stepInFlight ? null
     : fundingOwner && continuingWallet && continuingWallet !== fundingOwner
@@ -735,7 +735,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   }));
   // APPV2 (owner requests of 2026-12-06): with a presentation the step is named as data ("Step 1 of 2: Swap", the existing label) in the stage's
   // Technical details, with no explanation and no further paragraph. Without a presentation, exactly as before.
-  const sequenceNote = sequencePresentation ? sequencePresentation.finished ? tr('All {0} steps of this workflow are completed and reconciled.', sequencePresentation.total)
+  const sequenceNote = sequencePresentation ? sequencePresentation.finished ? tr('All {0} steps completed.', sequencePresentation.total)
     : presented ? tr('Step {0} of {1}: {2}', sequencePresentation.current, sequencePresentation.total, tr(sequencePresentation.steps[sequencePresentation.current - 1]?.action ?? 'Action'))
     : tr('Confirm each step · Step {0} of {1}: {2}. Each step is simulated, reviewed and confirmed in your wallet on its own, in order; this result covers this step only.', sequencePresentation.current, sequencePresentation.total,
       tr(sequencePresentation.steps[sequencePresentation.current - 1]?.action ?? 'Action'))
@@ -1006,7 +1006,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const sequenceFinishedIdle = Boolean(workflowSurface && sequence?.finished && !liveStep);
   // A finished sequence has nothing left to simulate: its simulate control is closed and says why (its last step is never offered again).
   const sequenceDone = Boolean(sequence?.finished);
-  const sequenceDoneReason = sequence?.finished ? tr('All {0} steps of this workflow are completed and reconciled.', sequence.steps.length) : null;
+  const sequenceDoneReason = sequence?.finished ? tr('All {0} steps completed.', sequence.steps.length) : null;
   const continueKey = sequenceContinuing && sequence ? `${state.workflow.workflowId}:${sequence.cursor}` : null;
   const asksForSignIn = simulationSource.kind === 'universal' ? !universal.signedIn
     : simulationSource.kind === 'router' && (!routerState.session || routerState.session.account.toLowerCase() !== connectedWallet.account?.toLowerCase());

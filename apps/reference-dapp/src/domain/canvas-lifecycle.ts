@@ -57,7 +57,7 @@ export function projectCanvasAction(props: ExecutionControlsState, controls: {
   const op = progress?.active?.operations.find(o => !['waiting', 'confirmed'].includes(o.state));
   if (controls.requesting || op?.state === 'wallet' && !controls.canCheck) return { kind: 'status', label: 'Waiting for wallet…', disabled: true, processing: true };
   if (controls.authorizing) return { kind: 'status', label: 'Preparing authorization…', disabled: true, processing: true };
-  if (controls.verifying) return { kind: 'status', label: 'Reconciling…', disabled: true };
+  if (controls.verifying) return { kind: 'status', label: 'Checking…', disabled: true };
   if (progress) {
     if (controls.canContinue) return { kind: 'continue', label: props.execution.nextLabel ?? 'Continue to wallet', disabled: false };
     if (controls.canCheck) {
@@ -83,7 +83,7 @@ export function projectCanvasAction(props: ExecutionControlsState, controls: {
       // P0: after a reconciled swap, the composition's next action prepares the position's own fresh Review (read-only); the swap is never offered again.
       if (review.status !== 'approved') return { kind: 'simulate', label: awaitsPosition(props.source) ? 'Continue to liquidity' : 'Simulate again', disabled: Boolean(props.invalidWorkflow) };
     }
-    return { kind: 'status', label: progress.state === 'complete' ? 'Execution completed' : progress.state === 'uncertain' || progress.restored && !isFinalExecutionResult(progress) ? 'Recover execution' : progress.busy ? 'Reconciling…' : progress.label, disabled: true };
+    return { kind: 'status', label: progress.state === 'complete' ? 'Execution completed' : progress.state === 'uncertain' || progress.restored && !isFinalExecutionResult(progress) ? 'Recover execution' : progress.busy ? 'Checking…' : progress.label, disabled: true };
   }
   if (props.source.state.busy) return { kind: 'status', label: 'Simulating workflow…', disabled: true, processing: true };
   const review = projectReview(props.workflow, props.context, props.source, props.authorization, props.wallet, now, props.invalidWorkflow);

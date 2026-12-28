@@ -235,7 +235,7 @@ describe('CHAT-01: status questions about the current execution', () => {
   });
   it('says the next request is being prepared, or reviewed and waiting for Continue, instead of "no"', () => {
     const approved = view(lifecycle({ phase: 'AUTHORIZED', destination: null, attempts: [{ step: 'APPROVAL', state: 'CONFIRMED', transactionHash: hash, reconciled: true, receipt: null }] }));
-    expect(executionStatusAnswer(approved, 'SIGNATURE', 'EN', false, null, true)!.text).toMatch(/^Probably: FloFi is preparing the next request.*If its checks still pass/);
+    expect(executionStatusAnswer(approved, 'SIGNATURE', 'EN', false, null, true)!.text).toMatch(/^Probably: FloFi is preparing the next request.*If its checks pass/);
     expect(executionStatusAnswer(approved, 'SIGNATURE', 'PT', false, 'CONFIRM_CONTINUE')!.text).toMatch(/^Só se você continuar/);
   });
   it('a request waiting in the wallet, an unknown outcome and a failed run are each said as such', () => {

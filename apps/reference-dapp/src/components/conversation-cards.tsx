@@ -107,8 +107,8 @@ const namesSymbol = (value: string, symbol: string) => ` ${value.replace(/\s+/g,
  * projection's own (no quote, price, fee or result is computed here); a value the simulation does not provide is labelled as not provided.
  * BUILD-FLOFI-MAINNET-EXEC-002 (owner request: "the Review in the chat is too long"): the visible part is one short block per step — network and
  * provider, Sends, Receives ≈, Minimum, Network fee, Destination (in full), material step details — plus the costs paid on top, FloFi's recorded
- * fee, token permissions and every warning that is not an evidence caveat. KAN-127c: non-material details, expiry and evidence caveats stay
- * under Technical details, collapsed by default. Nothing material is dropped: amounts are shortened in the safe direction, their full values in the title.
+ * fee, token permissions and every warning that is not an evidence caveat. KAN-127c: the owner had Technical details removed (2026-12-28): non-material
+ * details, expiry and evidence caveats are not on the card. Nothing material is dropped: amounts are shortened in the safe direction, their full values in the title.
  */
 export function ConversationReviewCard({ review, language }: { review: ConversationReview; language: ConversationLanguage }) {
   const t = (value: string, ...parameters: (string | number)[]) => translate(language, value, ...parameters);
@@ -158,20 +158,15 @@ export function ConversationReviewCard({ review, language }: { review: Conversat
       <strong>{step.number}. {[t(step.action), networks, provider && provider !== '—' ? t(provider) : null].filter(Boolean).join(' · ')}</strong></div>;
   // Review round 2: an evidence-limit caveat (`technical`) is not on the card; every other warning, of any severity, stays visible.
   const visibleWarnings = review.warnings.filter(warning => warning.technical !== true);
-  const technicalDetails = review.steps.flatMap(step => step.details.filter(line => !materialDetail(line)));
-  const technicalWarnings = review.warnings.filter(warning => warning.technical === true);
-  const includedFees = review.fees.filter(line => line.treatment === 'INCLUDED' || line.treatment === 'COMPONENT');
-  const expiry = review.expiresAt != null ? new Date(review.expiresAt).toISOString().replace('T', ' ').replace(/\.\d+Z$/, ' UTC') : null;
-  const hasTechnical = Boolean(technicalDetails.length || technicalWarnings.length || review.limits.length || includedFees.length || expiry);
   const feePercent = language === 'PT' ? PLATFORM_FEE_PERCENT_LABEL_PT : PLATFORM_FEE_PERCENT_LABEL;
   return <section className="conversation-review" aria-label={t('Workflow review')}>
     {/* BUILD-FLOFI-CHAT-E2E-FIX-002: a sequence lists every canonical action in order; only the current step is simulated now. */}
     {sequence ? <ol className="conversation-review-steps" aria-label={t('Workflow actions')}>{sequence.steps.map(step => <li key={step.number} data-sequence-state={step.state}>
       {heading(step, step.network, step.state === 'CURRENT' ? simulated?.provider : integrationOf(step.provider) ? step.provider : null)}
-      {step.state === 'COMPLETED' ? <span className="conversation-review-state">{step.delivered ? t('Completed and reconciled · delivered {0}', shortAmount(step.delivered, 'down')) : t('Completed and reconciled')}</span>
+      {step.state === 'COMPLETED' ? <span className="conversation-review-state">{step.delivered ? t('Completed · {0} received', shortAmount(step.delivered, 'down')) : t('Completed')}</span>
         : step.state === 'NEXT' ? <span className="conversation-review-state">{step.amount ? `${t(step.amount)} · ` : ''}{t('Reviewed after step {0}', step.number - 1)}</span> : null}
-      {step.funding && <span className="conversation-review-funding">{step.funding.bound ? t('Funded by step {0}: spends {1} (what step {0} delivered, at most {2})', step.funding.from, step.funding.bound, step.funding.cap)
-        : t('Funded by step {0}: spends the smaller of {1} and what step {0} actually delivers', step.funding.from, step.funding.cap)}</span>}
+      {step.funding && <span className="conversation-review-funding">{step.funding.bound ? t('Uses {1} from step {0}', step.funding.from, step.funding.bound)
+        : t('Uses up to {1} from step {0}', step.funding.from, step.funding.cap)}</span>}
       {step.state === 'CURRENT' && simulated && compact(simulated)}
     </li>)}</ol>
     : <ol className="conversation-review-steps">{review.steps.map(step => <li key={step.number}>
@@ -191,19 +186,7 @@ export function ConversationReviewCard({ review, language }: { review: Conversat
         <dd>{permissionText(approval.value, language, t)}{namesSymbol(approval.value, approval.symbol) ? '' : ` ${approval.symbol}`} → {t(approval.spender)}</dd></div>)}
     </dl>}
     {(visibleWarnings.length > 0 || sequence) && <ul className="conversation-review-warnings" aria-label={t('Risks and warnings')}>
-      {sequence && <li data-severity="attention">{t('This workflow runs as {0} separate wallet transactions, one step at a time. If a later step fails or you stop, the earlier steps stay executed and their assets stay in your wallet.', sequence.total)}</li>}
+      {sequence && <li data-severity="attention">{t('{0} separate wallet transactions. If a step fails or you stop, the steps already done are not undone.', sequence.total)}</li>}
       {visibleWarnings.map((warning, index) => <li key={index} data-severity={warning.severity}>{t(warning.message)}</li>)}</ul>}
-    {hasTechnical && <details className="conversation-review-technical">
-      <summary>{t('Technical details')}</summary>
-      <dl className="conversation-review-compact">
-        {expiry && <div><dt>{t('Quote expiry')}</dt><dd>{expiry}</dd></div>}
-        {review.limits.map(line => <div key={`${line.label}:${line.value}`}><dt>{t(line.label)}</dt><dd>{t(line.value)}</dd></div>)}
-        {includedFees.map(line => <div key={`${line.label}:${line.value}`}><dt>{t(line.label)}</dt>
-          <dd>{line.value}{line.note ? ` · ${t(line.note)}` : ''}</dd></div>)}
-        {technicalDetails.map(line => <div key={`${line.label}:${line.value}`}><dt>{t(line.label)}</dt>
-          <dd title={line.amount ? line.value : undefined}>{line.amount ? shortAmount(line.value, line.amount === 'down' ? 'down' : 'up') : t(line.value)}</dd></div>)}
-      </dl>
-      {technicalWarnings.length > 0 && <ul>{technicalWarnings.map((warning, index) => <li key={index}>{t(warning.message)}</li>)}</ul>}
-    </details>}
   </section>;
 }

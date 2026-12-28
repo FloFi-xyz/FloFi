@@ -200,7 +200,7 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
     if (!ready) return <section {...root} className="review-panel-approved review-panel-execute" aria-label={t('Simulation')} data-review-state={busy ? 'busy' : 'pending'} data-position-operation={position?.management.operation}>
       {props.sequenceNote && <p className="review-panel-sequence" role="note">{props.sequenceNote}</p>}
       <h2>{t('Workflow simulation')}</h2>
-      <p className="review-panel-status" role="status">{t(busy ? 'Simulating workflow…' : props.unavailableReason ?? 'Simulation checks expected outcomes and costs before anything is signed or sent.')}</p>
+      <p className="review-panel-status" role="status">{t(busy ? 'Simulating workflow…' : props.unavailableReason ?? 'Simulate to see the expected result and costs.')}</p>
       <OperationSummary workflow={canvas} context={context}/>
     </section>;
     const signatures = step?.details.filter(line => line.label === SIGNATURES_LABEL) ?? [];
@@ -229,9 +229,9 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
         {position && !review.approvals.length && <div data-position-row="Token permission"><dt>{t('Token permission')}</dt><dd>{t('None — this operation needs no token permission')}</dd></div>}
       </dl>
       {/* UX-03: "Paid by your wallet" sits beside the fee; only 0x's included fee keeps its own sentence (it changes who sends and pays). */}
-      {!walletPays && <p className="review-panel-note">{t('You sign; 0x sends the swap and takes the network fee out of it. FloFi never signs or pays for you.')}</p>}
+      {!walletPays && <p className="review-panel-note">{t('You sign; 0x sends the swap and takes the network fee out of it.')}</p>}
       {/* Without a fee ceiling row to carry "Paid by your wallet", who pays stays said in its own sentence (flofi-security review). */}
-      {walletPays && !walletFeeRow && <p className="review-panel-note">{t('Your wallet pays the network fee. FloFi never signs or sends for you.')}</p>}
+      {walletPays && !walletFeeRow && <p className="review-panel-note">{t('Your wallet pays the network fee.')}</p>}
       {warnings}
     </section>;
   }
@@ -242,7 +242,7 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
   const title = poolQuote ? 'Pool quote' : ready ? 'Simulation result' : expired ? 'Simulation expired' : 'Simulate workflow';
   return <section {...root} className="review-panel-approved simulation-context-panel" aria-label={t(poolQuote || ready ? title : 'Simulation')} data-review-state={busy ? 'busy' : expired ? 'expired' : ready ? 'ready' : 'pending'} data-position-operation={position?.management.operation}>
     <SimulationPanelHead title={title}
-      subtitle={poolQuote ? t('The swap transaction still needs to be simulated.') : ready ? until ? t('Valid until {0}. Nothing has been signed or sent.', until) : t('Nothing has been signed or sent.')
+      subtitle={poolQuote ? t('The swap transaction still needs to be simulated.') : ready ? until ? t('Valid until {0}.', until) : ''
         : expired ? t('Simulate again to refresh the expected result and costs. The previous values are no longer current.')
         : t('Check the expected result, costs and possible risks.')}/>
     {props.sequenceNote && <p className="review-panel-sequence" role="note">{props.sequenceNote}</p>}
@@ -267,7 +267,7 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
 export function SimulationPanelHead({ title, subtitle }: { title: string; subtitle: string }) {
   const { t } = useLocale();
   return <div className="simulation-panel-head"><span className="simulation-panel-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3"/><path d="M7.5 15h9"/></svg></span>
-    <div><h2>{t(title)}</h2><p>{subtitle}</p></div></div>;
+    <div><h2>{t(title)}</h2>{subtitle && <p>{subtitle}</p>}</div></div>;
 }
 /** B2: what a simulation does, before the owner runs it. */
 export function SimulationExplainer() {

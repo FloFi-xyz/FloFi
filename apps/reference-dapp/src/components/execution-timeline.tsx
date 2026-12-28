@@ -49,7 +49,7 @@ export function ExecutionTimeline({ progress, result, workflowName, backToBuild,
     <div className="execution-plan-heading"><div><p className="eyebrow">{tr(result ? runContext === 'saved' ? 'SAVED RUN RESULT' : 'CURRENT RUN RESULT' : runContext === 'saved' ? 'SAVED EXECUTION PLAN' : 'EXECUTION PLAN')}</p><h2 title={workflowName}>{workflowName}</h2></div>{backToBuild && <button type="button" className="simulation-back" onClick={backToBuild}>{tr("Back to the Canvas")}</button>}</div>
     {(result || runContext === 'saved') && <p className="execution-result-context">{tr("Step results ")}<span>{tr(runContext === 'saved' ? 'Saved run' : 'Current run')}{tr(" · Read-only")}</span></p>}
     {progress.local && <p className="execution-context">{tr("Local execution · no public-chain transactions")}</p>}
-    {progress.restored && <p className="execution-context" role="status">{tr("Resuming display of the recorded execution. No new request has been sent.")}</p>}
+    {progress.restored && <p className="execution-context" role="status">{tr("Showing the saved execution.")}</p>}
     {progress.planUnavailable && <p className="execution-context">{tr("The original workflow details are unavailable in this saved run. Recorded requests and their status are shown below.")}</p>}
     {primaryAction && <div className="canvas-primary-action execution-lifecycle-actions">{primaryAction}</div>}
     <ol className="execution-timeline" aria-label={tr("Workflow step progression")}>{progress.steps.map(step => {

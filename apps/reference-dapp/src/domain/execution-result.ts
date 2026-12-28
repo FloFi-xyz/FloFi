@@ -28,7 +28,7 @@ export function projectExecutionResult(progress: ExecutionLifecycle | null | und
   if (progress.state === 'refunded') return { label: 'Refunded', message: progress.message, tone: 'neutral', completed, total, countLabel, networks };
   if (progress.state === 'complete') return {
     label: progress.planUnavailable ? 'Recorded requests confirmed' : progress.evidence?.attention.length ? 'Execution completed with attention' : 'Execution completed',
-    message: progress.planUnavailable ? 'The saved requests are confirmed. Original workflow details remain unavailable.' : progress.evidence?.attention.length ? 'All workflow steps are confirmed. A recorded allowance still needs attention.' : 'All workflow steps are confirmed in the current execution record.',
+    message: progress.planUnavailable ? 'The saved requests are confirmed. Original workflow details remain unavailable.' : progress.evidence?.attention.length ? 'All workflow steps are confirmed. A recorded allowance still needs attention.' : 'All steps are confirmed.',
     tone: progress.evidence?.attention.length ? 'attention' : 'ready', completed, total, countLabel, networks,
   };
   // P06 (BUILD-FLOFI-PRODUCT-FIX-002): what happened, whether funds moved and what to do, from the recorded states.
