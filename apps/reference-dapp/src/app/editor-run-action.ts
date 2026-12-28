@@ -16,7 +16,9 @@ import { accountHost, currentAccountSession } from '../accounts/account-host';
 import { endedBefore, mayRunAgain, readEditorRunConfig, startEditorRun, type EditorRunStarted } from '../editor/approval';
 import { createPgHandoffStore, createPgWorkflowRunStore, deploymentEngineRuntime, fixedWindow } from '../platform/index';
 import { EMBEDDED_APPROVAL_PATH } from '../server/embedded-approval';
+import type { NetworkFeeFacts } from '../domain/network-fees';
 import { prepareCatalogs } from '../server/editor-catalogs';
+import { networkFeeFacts } from '../server/network-fee-facts';
 import { platformStateHost } from '../server/platform-state-host';
 
 type Result<T> = { ok: true; value: T } | { ok: false; code: string; step?: number };
@@ -27,6 +29,11 @@ const failure = (cause: unknown, fallback = 'EDITOR_RUN_FAILED'): { ok: false; c
 /** Whether this deployment lets the Editor start workflow runs (no account needed: it reveals nothing about anyone). */
 export async function editorWorkflowRunAvailability(): Promise<{ readonly enabled: boolean }> {
   return { enabled: readEditorRunConfig(process.env).enabled };
+}
+
+/** BUILD-FLOFI-UFA-005: how network fees can be paid in this deployment, and the gas prices now (no account needed: it reveals nothing about anyone). Null: not known now. */
+export async function editorNetworkFeeFacts(): Promise<NetworkFeeFacts | null> {
+  return networkFeeFacts().catch(() => null);
 }
 
 /** BUILD-FLOFI-UFA-004: whether the plan started with this approval may be offered again (`mayRunAgain`), for the account it belongs to. Null: nobody can tell now. It changes nothing. */

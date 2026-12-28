@@ -28,7 +28,7 @@ export type AgentAmountChange = { readonly op: (typeof AMOUNT_CHANGE_OPS)[number
  * An address the person typed goes in the intent itself.
  */
 export type AgentRecipientRef = 'SELF' | 'NAMED' | `#${number}`;
-export type AgentStep = { readonly share?: AgentShare; /** The amount as a value in dollars, never as an amount of a dollar token: FloFi converts it at an observed price. */ readonly worth?: string; readonly amountSaid?: string; readonly recipientRef?: AgentRecipientRef; readonly recipientName?: string;
+export type AgentStep = { readonly share?: AgentShare; /** The amount as a value in dollars, never as an amount of a dollar token: FloFi converts it at an observed price. */ readonly worth?: string; readonly amountSaid?: string; /** BUILD-FLOFI-UFA-005: the amount is the most to spend, with every fee inside it. */ readonly feesIncluded?: true; readonly recipientRef?: AgentRecipientRef; readonly recipientName?: string;
   /** Set by FloFi alone, from its own button: the saved recipient picked among several. Never read from a model's answer. */ readonly recipientId?: string };
 export const AGENT_PAYMENT_OPS = ['ADD', 'CHANGE', 'EACH', 'REMOVE'] as const;
 /** Which payment of a Batch Payment a change is about: one more, one of its recipients (by contact number, name or address), or every one. */
@@ -88,7 +88,7 @@ function stepOf(value: Fields, field: string): AgentStep {
   if (ref === 'NAMED' && !name) return wrong(`${field}.recipientName`, 'the contact\'s name is needed with recipientRef "NAMED"');
   // A name given without its reference is the same statement.
   const whose = ref ?? (name ? 'NAMED' as const : undefined);
-  return { ...share ? { share } : worth ? { worth } : {}, ...quote ? { amountSaid: quote } : {}, ...whose ? { recipientRef: whose } : {}, ...whose === 'NAMED' ? { recipientName: name! } : {} };
+  return { ...share ? { share } : worth ? { worth } : {}, ...quote ? { amountSaid: quote } : {}, ...value.feesIncluded === true ? { feesIncluded: true as const } : {}, ...whose ? { recipientRef: whose } : {}, ...whose === 'NAMED' ? { recipientName: name! } : {} };
 }
 function amountChangeOf(value: unknown, field: string): AgentAmountChange | undefined {
   if (absent(value)) return undefined;

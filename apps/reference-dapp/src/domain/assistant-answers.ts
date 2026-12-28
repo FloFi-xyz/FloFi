@@ -45,6 +45,7 @@ export type AssistantSimulation = {
   readonly platformFee: PlatformFeeFacts;
   /** BLOCKED: the simulation's own reason (an English catalog message). */ readonly problem: string | null;
   /** The workflow has at least one action (an empty draft has nothing to simulate). */ readonly actionable: boolean;
+  /** BUILD-FLOFI-UFA-005: what FloFi estimated of this very plan when it proposed it, while it has no simulation. */ readonly estimate?: Readonly<Record<'EN' | 'PT', readonly string[]>>;
 };
 
 // ── Exact decimal arithmetic on "<number> <symbol>" values ──────────────────────────────────────────────────────────────────────────────
@@ -104,7 +105,7 @@ type Copy = {
   readonly current: (minutes: number | null) => string; readonly expired: string; readonly changed: string; readonly running: string; readonly blocked: (reason: string) => string;
   readonly none: string; readonly empty: string;
   readonly stepFigure: (step: number, action: string, input: string, output: string | null, minimum: string | null) => string;
-  readonly costsIntro: string; readonly costLine: (label: string, value: string) => string; readonly noCosts: string; readonly missing: (what: string) => string;
+  readonly estimated: (lines: string) => string; readonly costsIntro: string; readonly costLine: (label: string, value: string) => string; readonly noCosts: string; readonly missing: (what: string) => string;
   readonly fee: (rate: string, amounts: string | null) => string; readonly feeCharged: (rate: string, amounts: string | null) => string; readonly feeRecorded: (value: string) => string; readonly feeUnknown: (rate: string) => string;
   readonly worthNeedsSimulation: string; readonly worthNoStep: (operation: string) => string; readonly worthOtherAmount: (simulated: string, asked: string) => string;
   readonly worth: (operation: string, input: string, output: string | null, cost: string, ratio: string) => string; readonly worthNoSameAsset: (operation: string, input: string) => string;
@@ -122,7 +123,7 @@ const EN: Copy = {
   none: 'There is no simulation of this workflow yet. Do you want to simulate it now?',
   empty: 'Your workflow has no actions yet. Add one, then simulate it.',
   stepFigure: (step, action, input, output, minimum) => `Step ${step} (${action} ${input}): ${output ? `about ${output}` : 'no estimated output'}${minimum ? `, at least ${minimum}` : ''}.`,
-  costsIntro: 'Estimated costs in the current simulation:', costLine: (label, value) => `${label}: ${value}`, noCosts: 'The current simulation lists no cost lines.',
+  estimated: lines => `Estimate before the simulation. ${lines}. Do you want to simulate it now?`, costsIntro: 'Estimated costs in the current simulation:', costLine: (label, value) => `${label}: ${value}`, noCosts: 'The current simulation lists no cost lines.',
   missing: what => `Not provided by the simulation: ${what}.`,
   fee: (rate, amounts) => `FloFi fee: ${rate}${amounts ? ` (${amounts})` : ''}, not charged at this time.`,
   feeCharged: (rate, amounts) => `FloFi fee: ${rate}${amounts ? ` (${amounts})` : ''}, charged inside this same transaction when you sign it (already in the Review).`,
@@ -149,7 +150,7 @@ const PT: Copy = {
   none: 'Ainda não há simulação deste fluxo. Quer simular agora?',
   empty: 'Seu fluxo ainda não tem ações. Adicione uma e depois simule.',
   stepFigure: (step, action, input, output, minimum) => `Etapa ${step} (${action} ${input}): ${output ? `cerca de ${output}` : 'sem resultado estimado'}${minimum ? `, no mínimo ${minimum}` : ''}.`,
-  costsIntro: 'Custos estimados na simulação atual:', costLine: (label, value) => `${label}: ${value}`, noCosts: 'A simulação atual não lista custos.',
+  estimated: lines => `Estimativa antes da simulação. ${lines}. Quer simular agora?`, costsIntro: 'Custos estimados na simulação atual:', costLine: (label, value) => `${label}: ${value}`, noCosts: 'A simulação atual não lista custos.',
   missing: what => `A simulação não informa: ${what}.`,
   fee: (rate, amounts) => `Taxa da FloFi: ${rate}${amounts ? ` (${amounts})` : ''}, não cobrada no momento.`,
   feeCharged: (rate, amounts) => `Taxa da FloFi: ${rate}${amounts ? ` (${amounts})` : ''}, cobrada nesta mesma transação quando você assinar (já incluída na revisão).`,
@@ -211,7 +212,7 @@ export function answerReadOnly(question: ReadOnlyQuestion, facts: AssistantSimul
       const lines = facts.costs.map(line => c.costLine(translate(language, line.label), shown(line.value, language, 'up')));
       const missing = facts.missing.length ? [c.missing(facts.missing.map(item => translate(language, item).toLowerCase()).join(', '))] : [];
       const blocked = unavailable();
-      if (blocked) return { ...blocked, text: `${blocked.text} ${feeLine()}` };
+      if (blocked) return { ...blocked, text: `${facts.estimate && blocked.offerSimulation && facts.status === 'NONE' ? c.estimated(facts.estimate[language].join('; ')) : blocked.text} ${feeLine()}` };
       return answer(lines.length ? `${c.costsIntro} ${lines.join('; ')}. ${feeLine()}` : `${c.noCosts} ${feeLine()}`, missing);
     }
     case 'WORTH': {

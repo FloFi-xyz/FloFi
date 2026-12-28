@@ -18,8 +18,6 @@ import type { RunView } from '../automations/views';
 const SIMULATED = new Set(['DRAFT', 'QUOTED', 'PREPARED', 'SIMULATED']);
 export function automationRunLabel(run: Pick<RunView, 'status' | 'reconciled' | 'errorCode' | 'evidenceBundleHash'> & Partial<Pick<RunView, 'needsObservation' | 'attempts'>>): string {
   // Reconciliation is claimed only with the evidence FloFi verified for this run (the shared approval model's check).
-  if (run.status === 'SIGNING' && run.attempts?.at(-1)?.state === 'SIGNING' && !run.needsObservation && !run.reconciled)
-    return 'Wallet request prepared — no submission recorded; open the run to check';
   if (run.reconciled) return 'Execution reconciled';
   const lifecycle = canonicalRunLifecycle({ status: run.status, errorCode: run.errorCode, needsObservation: run.needsObservation === true,
     hasEvidence: run.evidenceBundleHash !== null, ...run.attempts ? { attempts: run.attempts } : {} });
@@ -68,8 +66,7 @@ export function pendingSignatures(view: import('../automations/views').OverviewV
     const run = approval.runs.find(candidate => !runs.has(candidate.executionId)), attempt = run?.attempts?.at(-1);
     if (!run || run.terminal || run.reconciled || run.errorCode || run.needsObservation !== false ||
         !run.reviewExpiresAt || !attempt || attempt.transactionHash !== null || attempt.reconciled) return [];
-    const signing = attempt.state === 'SIGNING' && run.status === 'SIGNING';
-    if (!signing && canonicalRunLifecycle({ ...run, attempts: run.attempts ?? [] }).status !== 'AUTHORIZATION_PENDING') return [];
+    if (canonicalRunLifecycle({ ...run, attempts: run.attempts ?? [] }).status !== 'AUTHORIZATION_PENDING') return [];
     const expires = Math.min(Date.parse(run.reviewExpiresAt), Date.parse(occurrence.expiresAt));
     if (!(expires > now)) return [];
     seen.add(occurrence.occurrenceId);

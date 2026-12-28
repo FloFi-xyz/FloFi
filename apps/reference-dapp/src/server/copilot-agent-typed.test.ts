@@ -50,6 +50,12 @@ describe('what a call states beside the intent', () => {
     expect(read('remove_workflow_step', { target: { step: 'SWAP', ordinal: null }, all: true }).typed).toEqual({ all: true });
     expect(read('remove_workflow_step', { target: { step: 'SWAP', ordinal: null }, all: false }).typed).toBeUndefined();
   });
+  it('a limit that holds the fees is said of the whole request, only when it is one', () => {
+    expect(read('propose_workflow_steps', { actions: [send()], feesIncluded: true }).typed).toMatchObject({ steps: [{ feesIncluded: true }] });
+    const goal = { source: { network: 'BASE', asset: 'USDC', amount: '100' }, target: { network: 'BASE', asset: 'ETH', use: 'HOLD' } }; expect(read('plan_workflow_for_goal', { goal, feesIncluded: true }).typed).toEqual({ goal: { feesIncluded: true } });
+    for (const feesIncluded of [false, null]) expect(read('plan_workflow_for_goal', { goal, feesIncluded }).typed).toBeUndefined();
+    expect(refused('propose_workflow_steps', { actions: [send()], feesIncluded: 'yes' }).code).toBe('ARGUMENTS_INVALID');
+  });
   it('a goal states its protocol, and one that has none is not given Aave', () => {
     const goal = { source: { network: 'SOLANA', asset: 'USDC', amount: '100' }, target: { network: null, asset: null, use: 'SUPPLY' } };
     expect(read('plan_workflow_for_goal', { goal: { ...goal, protocol: 'JUPITER_LEND' } }).typed).toEqual({ goal: { protocol: 'JUPITER_LEND' } });

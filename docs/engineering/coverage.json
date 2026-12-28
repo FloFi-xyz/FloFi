@@ -4811,6 +4811,22 @@
     "app.domain.financial-intent": {
       "path": "apps/reference-dapp/src/domain/financial-intent.test.ts",
       "stage": "unit"
+    },
+    "app.domain.network-fees": {
+      "path": "apps/reference-dapp/src/domain/network-fees.test.ts",
+      "stage": "unit"
+    },
+    "app.server.network-fee-facts": {
+      "path": "apps/reference-dapp/src/server/network-fee-facts.test.ts",
+      "stage": "unit"
+    },
+    "app.state.plan-costs": {
+      "path": "apps/reference-dapp/src/state/plan-costs.test.ts",
+      "stage": "unit"
+    },
+    "app.backend.gasless-swap-cloud.pg": {
+      "path": "apps/reference-dapp/backend/gasless-swap-cloud.pg.test.ts",
+      "stage": "postgres"
     }
   },
   "requiredUnitSuites": [
@@ -5300,7 +5316,10 @@
     "app.delegation.automation-wallet-solana-acceptance",
     "app.domain.spendable-balance",
     "app.domain.financial-intent",
-    "app.domain.funding-plan"
+    "app.domain.funding-plan",
+    "app.domain.network-fees",
+    "app.server.network-fee-facts",
+    "app.state.plan-costs"
   ],
   "modules": [
     {
@@ -7061,7 +7080,8 @@
         "app.backend.bitcoin-origin-preview",
         "app.backend.reconcile-pacing",
         "app.backend.exhausted-transfer-recovery.pg",
-        "app.backend.worker-signals.pg"
+        "app.backend.worker-signals.pg",
+        "app.backend.gasless-swap-cloud.pg"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -8746,7 +8766,8 @@
         "apps/reference-dapp/src/domain/percent-split.ts",
         "apps/reference-dapp/src/domain/automation-about.ts",
         "apps/reference-dapp/src/domain/financial-intent.ts",
-        "apps/reference-dapp/src/domain/funding-plan.ts"
+        "apps/reference-dapp/src/domain/funding-plan.ts",
+        "apps/reference-dapp/src/domain/network-fees.ts"
       ],
       "suites": [
         "app.domain.copilot-assist",
@@ -8831,13 +8852,15 @@
         "app.domain.agent-claims",
         "app.domain.percent-split",
         "app.domain.financial-intent",
-        "app.domain.funding-plan"
+        "app.domain.funding-plan",
+        "app.domain.network-fees"
       ],
       "gaps": [
         "Goal plans compose certified sequence steps including funded liquidity after a conversion when the position and range are stated; Channel Core uses the public-quote discovery adapter.",
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity.",
         "Turn analytics are content-free log records; no durable Admin dashboard or cost estimate is derived from them.",
-        "The conversational agent turn (BUILD-FLOFI-AGENTIC-INTELLIGENCE-001) has scripted plumbing coverage only; what real models understand is measured by copilot-agent-eval.live.test.ts, which needs provider keys and had not been run when this entry was written."
+        "The conversational agent turn (BUILD-FLOFI-AGENTIC-INTELLIGENCE-001) has scripted plumbing coverage only; what real models understand is measured by copilot-agent-eval.live.test.ts, which needs provider keys and had not been run when this entry was written.",
+        "BUILD-FLOFI-UFA-005: the network fee said before a simulation is an estimate from typical gas, never measured against a settled transaction, and whether a real model marks a limit that holds the fees (feesIncluded) is unmeasured until the owner runs the live suite. Telegram, MCP and the Developer API do not say it."
       ]
     },
     {
@@ -11903,7 +11926,8 @@
         "apps/reference-dapp/src/evaluation/score.ts",
         "apps/reference-dapp/src/evaluation/world.ts",
         "apps/reference-dapp/src/evaluation/wrong-calls.ts",
-        "apps/reference-dapp/src/evaluation/areas.ts"
+        "apps/reference-dapp/src/evaluation/areas.ts",
+        "apps/reference-dapp/src/server/network-fee-facts.ts"
       ],
       "suites": [
         "app.domain.copilot-context",
@@ -11944,7 +11968,8 @@
         "app.platform.tool-outputs",
         "app.platform.tool-outputs-evaluation",
         "app.server.copilot-agent-harness",
-        "app.server.copilot-agent-research"
+        "app.server.copilot-agent-research",
+        "app.server.network-fee-facts"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity.",
@@ -12719,7 +12744,8 @@
         "apps/reference-dapp/src/state/derived-amounts.ts",
         "apps/reference-dapp/src/state/balance-picks.ts",
         "apps/reference-dapp/src/state/chat-language.ts",
-        "apps/reference-dapp/src/state/last-swap.ts"
+        "apps/reference-dapp/src/state/last-swap.ts",
+        "apps/reference-dapp/src/state/plan-costs.ts"
       ],
       "suites": [
         "app.domain.copilot-context",
@@ -12747,7 +12773,8 @@
         "app.state.chat-language",
         "app.state.saved-workflows",
         "app.state.flofi-conversation-contacts",
-        "app.state.last-swap"
+        "app.state.last-swap",
+        "app.state.plan-costs"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity.",
@@ -14981,6 +15008,7 @@
     "app.server.position-openings.pg",
     "app.delegation.automation-wallet.pg",
     "app.delegation.automation-wallet-solana.pg",
-    "app.server.wallet-holds.pg"
+    "app.server.wallet-holds.pg",
+    "app.backend.gasless-swap-cloud.pg"
   ]
 }

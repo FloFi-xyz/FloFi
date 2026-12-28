@@ -46,7 +46,8 @@ function unsignedDeadline(value: unknown, owner: string, id: string, state: stri
   if (run.quote?.executionId !== id || !run.reviewedManifestHash || run.reviewedManifestHash !== run.quote.manifestHash || run.divergence || run.outcome) return;
   const gasless = run.gasless?.at(-1);
   const attempt = gasless ?? run.attempts?.at(-1);
-  if (!attempt || attempt.state !== state || attempt.account !== owner || attempt.executionId !== id || attempt.manifestHash !== run.reviewedManifestHash ||
+  // BUILD-FLOFI-UFA-005 (P05): a gasless request is SIGNING in the record and PREPARED in its row, as any other request a wallet has not answered.
+  if (!attempt || (gasless?.state === 'SIGNING' ? 'PREPARED' : attempt.state) !== state || attempt.account !== owner || attempt.executionId !== id || attempt.manifestHash !== run.reviewedManifestHash ||
       attempt.txHash !== null || attempt.submittedAt !== null) return;
   if (gasless ? gasless.state === 'SIGNING' && gasless.signedAt === null : state === 'PREPARED') return run.quote.expiresAt;
 }
@@ -72,7 +73,7 @@ export async function recordedRunFacts(reads: Pick<EngineRuntime, 'run' | 'recor
   // The approval page can apply an intention before the wallet is asked. Only the current, durable
   // review can establish the lifetime of an unsigned request. Reuse sharedRunsRead's cached record.
   const state = attempts.at(-1)?.state;
-  if (reads.record && all.length === run.attempts.length && (state === 'PREPARED' || state === 'SIGNING') &&
+  if (reads.record && all.length === run.attempts.length && state === 'PREPARED' &&
       !run.attentionRequired && run.needsObservation === false && !run.hasEvidence && run.ownerAccount === owner) {
     const result = await reads.record(run.flow as Parameters<typeof reads.record>[0], executionId, owner);
     const deadline = result.ok ? unsignedDeadline(result.value, owner, executionId, state) : undefined;

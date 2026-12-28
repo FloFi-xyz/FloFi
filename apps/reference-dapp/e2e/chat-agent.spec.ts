@@ -52,6 +52,14 @@ function kept(agent: ScriptedAgent, secrets: readonly (string | RegExp)[], from 
   expect(agent.bodies.length).toBeGreaterThan(from);
   for (const [at, body] of agent.bodies.entries()) if (at >= from) for (const secret of secrets) expect(body, `request ${at + 1}`).not.toMatch(typeof secret === 'string' ? new RegExp(secret, 'i') : secret);
 }
+/** 60,000 USDC on Base and 50,000 on Arbitrum One, and ETH for the network fee where it is named. */
+async function balances(page: Page, wallet: TestWallet, ether: readonly string[]) {
+  const base = fixtureInput(), usdc = (network: string, address: string, units: string) => fixtureRow({ wallet: 0, network, symbol: 'USDC', address, decimals: 6, units, usd: '1', group: 'USDC' });
+  const snapshot = fixtureSnapshot({ wallets: [{ ...base.wallets[0]!, address: wallet.address.toLowerCase() }], rows: [usdc('base', FIXTURE_USDC, '60000000000'), usdc('arbitrum-one', '0xaf88d065e77c8cc2239327c5edb3a432268e5831', '50000000000'),
+    ...ether.map(network => fixtureRow({ wallet: 0, network, symbol: 'ETH', address: null, decimals: 18, units: '50000000000000000', usd: '4000', group: 'ETH' }))], protocols: [], risk: [], rewards: [], bitcoin: [],
+    networks: ['ethereum', 'base', 'arbitrum-one', 'robinhood'].map(network => ({ wallet: 0, network, status: 'COMPLETE', discovery: 'COMPLETE', observedAt: base.observedAt, code: null })), holds: [{ wallet: 0, code: null, held: [], inTransit: [] }] });
+  await page.route('**/api/dashboard/snapshot', route => route.fulfill({ json: { ok: true, snapshot, omittedWallets: 0, bitcoin: 'NONE' } }));
+}
 const button = (within: Locator, name: string) => within.getByRole('button', { name, exact: true });
 /** The proposals of the conversation: each is told apart by the name of its automation, which comes after. */
 const PROPOSAL = /^(Automation proposal|Proposta de automação): /;
@@ -176,10 +184,7 @@ test('BUILD-FLOFI-UFA-003: where the money comes from is found in the balances, 
 });
 
 test('BUILD-FLOFI-UFA-004: a payment no single balance covers becomes one plan, run as a whole and never step by step here', async ({ page, agent, networkGuard }) => {
-  const { wallet } = await open(page), asked: string[] = [], base = fixtureInput(), at = base.observedAt, usdc = (network: string, address: string, units: string) => fixtureRow({ wallet: 0, network, symbol: 'USDC', address, decimals: 6, units, usd: '1', group: 'USDC' });
-  const snapshot = fixtureSnapshot({ wallets: [{ ...base.wallets[0]!, address: wallet.address.toLowerCase() }], rows: [usdc('base', FIXTURE_USDC, '60000000000'), usdc('arbitrum-one', '0xaf88d065e77c8cc2239327c5edb3a432268e5831', '50000000000')], protocols: [], risk: [], rewards: [], bitcoin: [],
-    networks: ['ethereum', 'base', 'arbitrum-one', 'robinhood'].map(network => ({ wallet: 0, network, status: 'COMPLETE', discovery: 'COMPLETE', observedAt: at, code: null })), holds: [{ wallet: 0, code: null, held: [], inTransit: [] }] });
-  await page.route('**/api/dashboard/snapshot', route => route.fulfill({ json: { ok: true, snapshot, omittedWallets: 0, bitcoin: 'NONE' } }));
+  const { wallet } = await open(page), asked: string[] = []; await balances(page, wallet, ['base', 'arbitrum-one']);
   // A provider that keeps a thousandth and guarantees one percent less, for the bridge the plan asks about.
   await page.route('**/api/build-estimate', route => {
     if (route.request().method() !== 'POST') return route.fulfill({ json: {} });
@@ -190,7 +195,7 @@ test('BUILD-FLOFI-UFA-004: a payment no single balance covers becomes one plan, 
         observedAt: new Date().toISOString(), status: 'EXECUTABLE', candidates: [{ provider: 'across', status: 'EXECUTABLE', expectedOutput: expected.toString(), minimumOutput: minimum.toString(), fees: [] }] } } } } });
   });
   agent.calls([call('propose_workflow_steps', { language: 'PT', actions: [{ type: 'TRANSFER', network: 'BASE', asset: 'USDC', amount: '100000', recipient: BRUNO }] })]); await say(page, `envie 100000 USDC na Base para ${BRUNO}`);
-  await expect(log(page)).toContainText(/Sai de: 60[.]?000 USDC · Base \+ 41[\d.,]+ USDC · Arbitrum One/); await expect(log(page)).toContainText(/Custo das rotas: ≈ 4[\d,]+ USDC/); await expect(log(page)).toContainText('Assinaturas: pelo menos 2'); expect(asked.length).toBeGreaterThan(0);
+  await expect(log(page)).toContainText(/Sai de: 60[.]?000 USDC · Base \+ 41[\d.,]+ USDC · Arbitrum One/); await expect(log(page)).toContainText(/Custo das rotas: ≈ 4[\d,]+ USDC/); await expect(log(page)).toContainText('Assinaturas: pelo menos 2'); await expect(log(page)).toContainText(/Taxas de rede: /); await expect(log(page)).not.toContainText('Falta para a taxa de rede'); expect(asked.length).toBeGreaterThan(0);
   const ir = JSON.parse(await readWorkflowIr(page)) as { nodes: { actionType: string; lockedParameters: { value: { amount?: string } }[] }[] }; expect(ir.nodes.map(node => [node.actionType, node.lockedParameters[0]?.value.amount])).toEqual([['asset.bridge', undefined], ['asset.transfer', '100000000000']]);
   // One action, for the whole plan: no step of it is simulated or signed by itself here, where nothing would hold the money.
   const plan = page.locator('.copilot-after'); await expect(button(plan, 'Run workflow')).toBeEnabled(); await expect(button(plan, 'Simulate workflow')).toHaveCount(0);
@@ -202,6 +207,16 @@ test('BUILD-FLOFI-UFA-004: a payment no single balance covers becomes one plan, 
   await button(page.locator('body'), 'New conversation').click(); await expect(log(page)).toHaveCount(0); const before = agent.bodies.length; await say(page, `send 100000 USDC on Base to ${BRUNO}`);
   await expect(log(page)).toContainText(/From: 60,?000 USDC · Base \+ 41[\d.,]+ USDC · Arbitrum One/); await expect(button(plan, 'Run workflow')).toBeEnabled(); expect(agent.bodies.length).toBe(before);
   agent.says('Sure.'); await say(page, 'thanks'); kept(agent, [/60[.,]?000/, /From: /, ...asked.map(units => formatAssetAmount(units, 6)), wallet.address], before);
+  await unasked(page); networkGuard.assertClean();
+});
+
+test('BUILD-FLOFI-UFA-005: with nothing to pay the network fee, a plan that could not run is not proposed, and what is missing is said', async ({ page, agent, networkGuard }) => {
+  const { wallet } = await open(page), quoted: string[] = []; await balances(page, wallet, ['arbitrum-one']);
+  await page.route('**/api/build-estimate', route => { if (route.request().method() === 'POST') quoted.push(route.request().url()); return route.fulfill({ json: { ok: false, code: 'ESTIMATE_UNAVAILABLE' } }); });
+  agent.calls([call('propose_workflow_steps', { language: 'PT', actions: [{ type: 'TRANSFER', network: 'BASE', asset: 'USDC', amount: '100000', recipient: BRUNO }] })]); await say(page, `envie 100000 USDC na Base para ${BRUNO}`);
+  await expect(log(page)).toContainText('Não dá para executar: falta saldo para a taxa de rede.'); await expect(log(page)).toContainText('Falta para a taxa de rede: ETH · Base'); await expect(button(page.locator('.copilot-after'), 'Run workflow')).toHaveCount(0);
+  expect(await steps(page)).toEqual([]); expect(await fits(page)).toEqual([]); await page.screenshot({ path: test.info().outputPath('no-gas.png') }); await page.setViewportSize({ width: 390, height: 844 }); expect(await fits(page)).toEqual([]); await page.screenshot({ path: test.info().outputPath('no-gas-mobile.png') });
+  agent.says('Certo.'); await say(page, 'obrigado'); kept(agent, [/60[.,]?000/, /50[.,]?000/, wallet.address], 1); expect(quoted).toEqual([]);
   await unasked(page); networkGuard.assertClean();
 });
 
