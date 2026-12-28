@@ -17,12 +17,8 @@ export const portugueseChatDashboard: Readonly<Record<string, string>> = {
   'You can see, download or delete what is kept, or change this choice, at any time in Privacy & memory.':
     'Você pode ver, baixar ou apagar o que é salvo, ou mudar esta escolha, a qualquer momento em Privacidade e memória.',
   'I agree': 'Concordo', 'Not now': 'Agora não',
-  'Memory is kept per wallet. Sign in to FloFi to see and manage what is kept for your wallets.':
-    'A memória é salva por carteira. Entre na FloFi para ver e gerenciar o que é salvo para as suas carteiras.',
-  'Not signed in? You can verify a wallet in this browser instead. Verifying signs a sign-in message only; it never moves funds.':
-    'Não entrou na FloFi? Você pode verificar uma carteira neste navegador. A verificação assina apenas uma mensagem de entrada; nunca movimenta fundos.',
   'You agreed to Privacy & Memory in this browser.': 'Você concordou com Privacidade e memória neste navegador.',
-  'I agree to Privacy & Memory': 'Concordo com Privacidade e memória',
+  'Privacy & Memory notice': 'Aviso de Privacidade e memória',
   // Your workflows hub and the Dashboard records summary.
   'Your saved workflows, what you executed, and the records that need attention.': 'Seus fluxos salvos, o que você executou e os registros que precisam de atenção.',
   '{0} saved workflow': '{0} fluxo salvo', '{0} saved workflows': '{0} fluxos salvos',
@@ -51,8 +47,8 @@ export const portugueseChatDashboard: Readonly<Record<string, string>> = {
   'If you agree, it is turned on for the wallet you use now (verified in this browser, or held by the FloFi account you are signed in to), never for a wallet used later. With no such wallet now, nothing is stored; you can turn it on later in Privacy & memory.':
     'Se você concordar, isso é ativado para a carteira que usa agora (verificada neste navegador ou pertencente à conta FloFi em que você entrou), nunca para uma carteira usada depois. Sem essa carteira agora, nada é salvo; você pode ativar depois em Privacidade e memória.',
   '“Not now” is not an objection: to object, turn learning off in Privacy & memory.': '“Agora não” não é uma oposição: para se opor, desligue o aprendizado em Privacidade e memória.',
-  'On this FloFi deployment nothing is learned automatically: FloFi keeps only the meanings you save yourself with Remember, for that wallet.':
-    'Nesta implantação da FloFi nada é aprendido automaticamente: a FloFi guarda apenas os significados que você mesmo salva com Lembrar, para essa carteira.',
+  'On this FloFi deployment nothing is learned automatically: FloFi keeps only what was already saved for that wallet.':
+    'Nesta implantação da FloFi nada é aprendido automaticamente: a FloFi guarda apenas o que já estava salvo para essa carteira.',
   'No wallet proof is needed to answer.': 'Não é preciso comprovar nenhuma carteira para responder.',
   'Back to Your workflows': 'Voltar a Seus fluxos',
   'Executed workflows in your library': 'Fluxos executados na sua biblioteca',

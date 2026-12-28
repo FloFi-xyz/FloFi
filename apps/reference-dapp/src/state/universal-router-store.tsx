@@ -27,7 +27,7 @@ import type { DiscoveryResult } from '../server/universal-router/discovery';
 import type { UniversalRecord, UniversalWalletDiagnostic } from '../server/universal-router/types';
 import { bridgeEstimateRequest } from '../domain/bridge-estimate';
 import { deploymentCapability } from './capability-snapshot';
-import { sharedSolanaSession, sharedWalletSession } from './session-status';
+import { announceProof, sharedSolanaSession, sharedWalletSession } from './session-status';
 
 /**
  * BUILD-CROSSCHAIN-UNIVERSAL-001 browser state for the universal Cross-chain Router. The server-held run is authoritative; this store keeps a
@@ -229,7 +229,7 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
       const signature = await provider.request({ method: 'personal_sign', params: [utf8Hex(message), current.account] });
       if (typeof signature !== 'string') throw new Error('WALLET_SIGNATURE_INVALID');
       const established = unwrap(await walletSignIn(current.account, Number.parseInt(current.chainId, 16), signature));
-      setSessions(s => ({ ...s, EVM: established.account }));
+      setSessions(s => ({ ...s, EVM: established.account })); announceProof('eip155', established.account);
       return established.account;
     }
     const current = solana.session?.chain === 'solana:mainnet' ? solana.session : null;
@@ -240,7 +240,7 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
     const { message } = unwrap(await solanaSignInChallenge(current.account.address));
     const signature = await signSolanaMessage(current, message, 'WALLET');
     const established = unwrap(await solanaSignIn(current.account.address, signature));
-    setSessions(s => ({ ...s, SOLANA: established.account }));
+    setSessions(s => ({ ...s, SOLANA: established.account })); announceProof('solana', established.account);
     return established.account;
   }
   async function signIn() { await operation(async () => { await establishSession(); await refreshRuns(); }); }

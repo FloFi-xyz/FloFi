@@ -54,7 +54,7 @@ export function PrivacyNotice({ initial }: { initial: PrivacyNoticeChoice | 'UNA
         {tr(notice.automatic === 'CONSENT' ? 'Off unless you turn it on.' : 'On unless you turn it off. Turning it off deletes what it learned.')}</p>}
       {learning && notice.automatic === 'CONSENT' && <p>{tr('If you agree, it is turned on for the wallet you use now (verified in this browser, or held by the FloFi account you are signed in to), never for a wallet used later. With no such wallet now, nothing is stored; you can turn it on later in Privacy & memory.')}</p>}
       {learning && notice.automatic === 'LEGITIMATE_INTEREST' && <p>{tr('“Not now” is not an objection: to object, turn learning off in Privacy & memory.')}</p>}
-      {notice?.tier === 'ENABLED' && notice.automatic === 'OFF' && <p className={styles.muted}>{tr('On this FloFi deployment nothing is learned automatically: FloFi keeps only the meanings you save yourself with Remember, for that wallet.')}</p>}
+      {notice?.tier === 'ENABLED' && notice.automatic === 'OFF' && <p className={styles.muted}>{tr('On this FloFi deployment nothing is learned automatically: FloFi keeps only what was already saved for that wallet.')}</p>}
       {notice?.tier === 'OFF' && <p className={styles.muted}>{tr('Copilot learning is not enabled on this FloFi deployment: nothing about how you write is kept.')}</p>}
       {notice?.tier === 'SESSION' && <p className={styles.muted}>{tr('FloFi keeps nothing about how you write: the Copilot adapts to your words within a conversation only.')}</p>}
       <ul>

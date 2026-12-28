@@ -58,6 +58,7 @@ test('Privacy & memory: on a deployment without Copilot learning nothing is kept
   await page.goto('/app/privacy');
   await expect(notice(page)).toContainText('Copilot learning is not enabled on this FloFi deployment: nothing about how you write is kept.');
   await notice(page).getByRole('button', { name: 'Not now', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Privacy & memory', exact: true })).toHaveCount(1);
   await expect(page.getByRole('heading', { name: 'Privacy & memory', exact: true })).toBeVisible();
   await expect(page.locator('.privacy-controls')).toContainText('Copilot learning is not enabled on this FloFi deployment: nothing about how you write is kept.');
   await expect(page.getByRole('button', { name: /^Prove an? (EVM|Solana) wallet$/ })).toHaveCount(0);

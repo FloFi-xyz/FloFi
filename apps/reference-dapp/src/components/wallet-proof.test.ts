@@ -5,6 +5,7 @@ import { AutomationOwnership, PROOF_CHECK_TIMEOUT_MS, sameWallet, useWalletProof
 import type { SolanaSession } from '../wallet/solana-wallet';
 import { translate } from '../i18n/translate';
 import { FLOFI_WALLET_MESSAGES } from '../wallet/flofi-signing';
+import { resetSessionsForTests } from '../state/session-status';
 
 const f = vi.hoisted(() => ({ session: null as SolanaSession | null, connectWith: vi.fn(), choose: vi.fn(), signMessage: vi.fn(),
   challenge: vi.fn(), signIn: vi.fn(), status: vi.fn(), evmConnect: vi.fn(), evmStatus: vi.fn(), evmAccount: null as string | null,
@@ -33,7 +34,7 @@ const session = (chain: SolanaSession['chain']): SolanaSession => ({ chain,
   wallet: { name: 'Solflare', accounts: [], chains: [chain], features: {} } });
 const read = () => host.render(() => useWalletProof('solana', 'solana:mainnet'));
 beforeEach(() => {
-  host = new HookHarness(); vi.resetAllMocks(); vi.stubGlobal('window', new EventTarget()); f.session = null; f.evmAccount = null; f.shell = true; f.privy = null;
+  host = new HookHarness(); vi.resetAllMocks(); vi.stubGlobal('window', new EventTarget()); resetSessionsForTests(); f.session = null; f.evmAccount = null; f.shell = true; f.privy = null;
   f.status.mockResolvedValue(null); f.evmStatus.mockResolvedValue(null);
   f.challenge.mockResolvedValue({ ok: true, value: { message: 'One-time sign-in challenge' } }); f.signMessage.mockResolvedValue('owner-proof-signature');
   f.signIn.mockResolvedValue({ ok: true, value: { account: owner } });

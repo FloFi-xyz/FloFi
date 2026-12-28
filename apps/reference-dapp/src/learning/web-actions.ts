@@ -31,17 +31,19 @@ export type LearningStatusView = { readonly enabled: false } | {
   readonly automatic: { readonly mode: AutomaticMode; readonly setting: AutomaticSetting | null; readonly permitted: boolean };
   readonly pending: readonly { readonly term: string; readonly target: string; readonly weight: number; readonly lastSeenAt: string }[];
   readonly languageHint: string | null;
+  /** FLOFI-PRODUCT-FIX-013 (P03): whether the web chat of this deployment learns from how the person writes. With the agent it does not. */
+  readonly infers: boolean;
 };
 export type LearningActionResult = { readonly ok: true } | { readonly ok: false; readonly code: LearningCode | 'LEARNING_REQUEST_INVALID' | 'LEARNING_OFF' };
 const plain = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
 const UNAVAILABLE: CopilotLearning = Object.freeze({ memory: 'UNAVAILABLE', owner: null, private: [], global: [], globalVersion: null, language: null });
 
-export async function statusView(service: Service, principals: readonly WalletPrincipal[], preferred: LearningNamespace | null): Promise<LearningStatusView> {
+export async function statusView(service: Service, principals: readonly WalletPrincipal[], preferred: LearningNamespace | null, infers = true): Promise<LearningStatusView> {
   if (service === 'OFF') return { enabled: false };
   const identities = [...new Set(principals.map(p => p.namespace))], principal = pickPrincipal(principals, preferred);
   const identity = principal?.kind === 'WALLET' ? { namespace: principal.namespace, short: `${principal.account.slice(0, 6)}…${principal.account.slice(-4)}` } : null;
   const empty = { memoryEnabled: false, paused: false, contributeEnabled: false, entries: [], noticeVersion: LEARNING_NOTICE_VERSION, consented: false,
-    automatic: { mode: 'OFF' as const, setting: null, permitted: false }, pending: [], languageHint: null };
+    automatic: { mode: 'OFF' as const, setting: null, permitted: false }, pending: [], languageHint: null, infers };
   if (service === 'UNAVAILABLE') return { enabled: true, identities, identity, learning: UNAVAILABLE, ...empty };
   if (service === 'SESSION') return { enabled: true, identities: [], identity: null, learning: SESSION_LEARNING, ...empty };
   const session = await service.session(principal);
@@ -50,7 +52,7 @@ export async function statusView(service: Service, principals: readonly WalletPr
     const status = await service.status(principal);
     return { enabled: true, identities, identity, learning: session.learning, memoryEnabled: status.memoryEnabled, paused: status.paused,
       contributeEnabled: status.contributeEnabled, entries: status.entries.map(e => ({ term: e.term, target: e.target, createdAt: e.createdAt, origin: e.origin })),
-      noticeVersion: LEARNING_NOTICE_VERSION, consented: status.consented, automatic: status.automatic, pending: status.pending, languageHint: status.languageHint };
+      noticeVersion: LEARNING_NOTICE_VERSION, consented: status.consented, automatic: status.automatic, pending: status.pending, languageHint: status.languageHint, infers };
   } catch { return { enabled: true, identities, identity, learning: UNAVAILABLE, ...empty }; }
 }
 

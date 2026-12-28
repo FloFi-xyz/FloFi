@@ -75,7 +75,7 @@ test('invisible learning: adapted in the conversation, learned after consent and
   // Privacy & memory lives in Settings, outside the chat. Proving the wallet signs a sign-in message only; learning is off until the user turns it on.
   await openPrivacyMemory(page);
   await proveConnectedWallet(page);
-  const learn = page.getByRole('checkbox', { name: /Learn from how I use the Copilot/ });
+  const learn = page.getByRole('switch', { name: /Learn from how I use the Copilot/ });
   await expect(learn).not.toBeChecked();
   // The switch reflects the recorded choice: it turns on once the server has recorded the consent.
   await learn.click();
@@ -144,17 +144,18 @@ test('invisible learning: adapted in the conversation, learned after consent and
 
   // Privacy & memory shows what is kept and how; turning learning off erases what it learned; delete everything (two steps) erases the rest.
   await page.goto('/app/privacy');
-  // BUILD-FLOFI-CONVERSATIONAL-001: committed chat steps are applied steps, so other observations may also be listed ("Observed, not used").
+  // FLOFI-PRODUCT-FIX-013 (P03): one title for the page, whichever sections it holds.
+  await expect(page.getByRole('heading', { name: 'Privacy & memory', exact: true })).toHaveCount(1);
   const saved = page.getByRole('list', { name: 'Saved meanings', exact: true });
   await expect(saved).toContainText('sol dev → Solana Devnet (test network)');
   await expect(saved).toContainText('learned from your choices');
-  await page.getByRole('checkbox', { name: /Learn from how I use the Copilot/ }).click();
-  await expect(page.getByRole('checkbox', { name: /Learn from how I use the Copilot/ })).not.toBeChecked();
+  await page.getByRole('switch', { name: /Learn from how I use the Copilot/ }).click();
+  await expect(page.getByRole('switch', { name: /Learn from how I use the Copilot/ })).not.toBeChecked();
   await expect(page.getByText('FloFi keeps no meanings for this wallet.')).toBeVisible();
   expect(await meanings()).toEqual([]);
   expect(await query('SELECT * FROM learning_evidence')).toEqual([]);
   // Turning learning off keeps A's subject, its recorded choice and the memory consent (the "Use my saved meanings" switch); only deletion removes them.
-  const useSaved = page.getByRole('checkbox', { name: 'Use my saved meanings' });
+  const useSaved = page.getByRole('switch', { name: 'Use my saved meanings' });
   await expect(useSaved).toBeVisible();
   expect(await subjects()).toEqual(subjectA);
   expect(await query('SELECT enabled, basis, notice_version FROM learning_automatic_settings')).toEqual([{ enabled: false, basis: 'CONSENT', notice_version: 2 }]);
@@ -164,7 +165,7 @@ test('invisible learning: adapted in the conversation, learned after consent and
   // consent switch is gone and the two-step button is back). The erase deletes A's subject; its memories, evidence and settings cascade.
   await expect(useSaved).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Delete everything', exact: true })).toBeVisible();
-  await expect(page.getByRole('checkbox', { name: /Learn from how I use the Copilot/ })).not.toBeChecked();
+  await expect(page.getByRole('switch', { name: /Learn from how I use the Copilot/ })).not.toBeChecked();
   // Nothing personal remains for either wallet: A's records are erased and B never had any.
   expect(await personalRecords()).toEqual([{ subjects: 0, memories: 0, evidence: 0, settings: 0, support: 0 }]);
   // The reviewed global glossary is not personal data and stays published.

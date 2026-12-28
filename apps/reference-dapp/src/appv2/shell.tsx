@@ -15,6 +15,7 @@ import { ACTIVE_CONVERSATION_KEY, addressConversationTaken, chooseConversation, 
 import { bindConversationScope, chooseHistory, deleteRecent, dropStashedVisit, expireStashedVisit, flushConversationSync, keepVisit, loadMoreConversations, readKept,
   refreshHistory, refreshStaleHistory, scheduleConversationSync, searchKept, stashedVisit, stashVisitForSignIn, syncConversation, type VisitConversation } from './conversation-sync';
 import { useProductBootstrap } from '../state/product-bootstrap';
+import { pageAccount } from '../state/returned-identity';
 import { CONVERSATION_ID } from '../domain/conversation-history';
 import { BUILD_ENTRY } from '../domain/build-entry';
 import { SIDEBAR, dragSidebarTo, drawerLeavesEscape, setSidebarCollapsed, setSidebarWidth, useSidebarState } from './sidebar-state';
@@ -157,6 +158,9 @@ export function AppV2Shell({ view }: { view: ShellView }) {
    * chat opens another one, nothing is attributed to the wrong conversation. Written a moment after the render, never in it.
    */
   const bootstrap = useProductBootstrap(), pageScope = bootstrap.conversationScope ?? null;
+  // No scope is "signed out" only where the server said so; an account it could not read is unknown, and nothing is confirmed for it.
+  const returnScope = pageScope ?? (bootstrap.accountPresence && !bootstrap.accountPresence.signedIn ? null : undefined);
+  useEffect(() => pageAccount(returnScope), [returnScope]);
   const threadId = view.conversation.threadId, shown = conversations.current, clarification = view.conversation.clarification;
   const perps = view.conversation.perpsContext;
   // A chat without its messages must not resume a failed plan on reload.
@@ -499,8 +503,9 @@ export function AppV2Shell({ view }: { view: ShellView }) {
               {active === 'workflows' ? view.page('workflows', { workflows: nav => <SavedPlans nav={nav} plans={view.savedPlans} label={tr('Saved plans')}/> })
                 : active === 'agents' ? view.page('agents', { guardians: context => <AgentsPage label={tr('Agents')} guardians={context}/> })
                 : view.portfolio ? view.portfolio.render(overview => <PortfolioPage overview={overview} wallet={view.portfolio!} label={tr('Portfolio')}/>)
-                // Privacy & memory reached by its address: the same Conversation history section as the Settings tab, above the existing page.
-                : view.pathname === '/app/privacy' ? <><div className={styles.privacyHistory}><ConversationHistory/></div>{view.body}</>
+                // Privacy & memory reached by its address: one title, then the same two sections as the Settings tab.
+                : view.pathname === '/app/privacy' ? <main id="workspace" className={`main secondary-workspace ${styles.privacyPage}`} tabIndex={-1} aria-label={tr('{0} workspace', tr('Privacy & memory'))}>
+                  <h1 className={styles.privacyTitle}>{tr('Privacy & memory')}</h1><ConversationHistory/>{view.page('privacy')}</main>
                 : view.body}{view.footer}</div>
           </div>
         </>}

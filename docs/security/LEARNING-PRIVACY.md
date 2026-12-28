@@ -86,7 +86,10 @@ isolated in every query (proven by the PostgreSQL suites).
   signature. No execution authority, approval, network support, wallet authentication, workflow creation, automation or the 0.1% fee changed.
 * The conversational agent (BUILD-FLOFI-AI-ORCHESTRATION-001) reads the person's words itself, so its request carries only what they stated (this conversation's
   aliases and their saved meanings) and the operator's reviewed glossary. No inferred meaning (adapted or learned) is sent to it, used on its typed values or
-  created from its turns.
+  created from its turns. So where the agent answers the web chat (FLOFI-PRODUCT-FIX-013), the server stores no observation from it, the notice asks no consent for automatic learning,
+  and Privacy & memory offers neither it nor the glossary contribution: a choice still on stays there to be withdrawn, and what is kept to be downloaded and
+  deleted. Under legitimate interest the notice and the switch stay, so the objection can be made before learning starts. With `FLOFI_COPILOT_AGENT=off` both
+  are offered again. Telegram and WhatsApp keep their `MEMORY` commands.
 * The interpreter receives at most 8 matched entries as quoted data, labelled by source; instructions, schema, `store: false` unchanged. Model
   weights are never trained; prompts are never changed by user data; the global glossary changes only by operator approval and a passing evaluation.
 * Learning failures never block a turn: every learning path is fail-soft (no context, observations dropped).
@@ -139,11 +142,11 @@ Every erasure path deletes 0014 rows through `ON DELETE CASCADE`, including a pl
 
 | Right | Web (Settings → Privacy & memory) | Channels |
 | --- | --- | --- |
-| Confirmation and access | list of kept meanings with origin (you told FloFi / learned from your choices / saved with Remember), observed-not-used evidence, choices, languages | `MEMORY` |
+| Confirmation and access | list of kept meanings with origin (you told FloFi / learned from your choices / saved with Remember) and choices; observed-not-used evidence and languages in the download | `MEMORY` |
 | Portability | **Download my data** (JSON) | `MEMORY` (text) |
 | Correction | forget a word, or state the right meaning | `forget X`, a statement |
 | Deletion | Forget, Delete everything | `forget everything`, `STOP` |
-| Withdrawal of consent / objection | **Learn from how I use the Copilot** off (erases what it learned) | `memory off` |
+| Withdrawal of consent / objection | **Learn from how I use the Copilot** off (erases what it learned), shown while a consent is recorded, always under legitimate interest, and wherever the chat learns (§5) | `memory off` |
 | Information on sharing | the notice: no sharing except the interpreter request in §6.4 | the notice |
 
 An operator cannot look a person's **learning data** up in the console (aggregates only); a support request for a wallet's learning data requires
