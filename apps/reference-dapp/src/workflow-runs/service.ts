@@ -35,7 +35,9 @@ import { declineProofFacts, proveDeclinedBatchUnsent, provenOncePerMinute, sends
 import { advanceRun, type RunnerDeps } from './runner.ts';
 import { amountsAvailable, boundDeliveryRefusal } from './received-amounts.ts';
 import { preparedGroupDeliveryRefusal, preparedSpendOf, recordLandedSolanaSteps, relayNeedsFunds, relayRefused, stopRunFromCurrent } from './user-funded-pass.ts';
-import type { FundingBalanceReader } from './funding-reservation.ts';
+import type { FundingBalanceReader, FundingFees } from './funding-reservation.ts';
+import { agreedChanges, agreedTerms, AUTHORIZATION_BOUND, AUTHORIZATION_CODES, AUTHORIZATION_RENEWED, boundDetail, renewalOf, sameWallets, termsOf } from './run-authorization.ts';
+import type { AuthorizationTerms, TermChange } from '../domain/authorization-terms.ts';
 import { freezeStepIdentities } from './step-identity.ts';
 import { batchAnswerLost, LOST_ANSWER_PATIENCE_MS, lostBatchAnswer } from './lost-batch-answer.ts';
 import { CIRCLE_OPERATION_CANCELLED, CIRCLE_OPERATION_INCLUDED_LATE, CIRCLE_OPERATION_NOT_INCLUDED, CIRCLE_OPERATION_NUMBER_USED, CONFIRM_RUN_SECONDS, EARLIER_REQUEST_STOPS, isWalletBatchFallbackCode, MAYBE_SUBMITTED, WALLET_BATCH_FALLBACK_VERIFIED, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_BATCH_REFUSAL_RECORDED,
@@ -78,6 +80,8 @@ export type WorkflowRunDeps = Omit<RunnerDeps, 'policyFor'> & {
   readonly newId: (prefix: 'wfr') => string;
   /** BUILD-FLOFI-UFA-004: the balances of a run's wallets, from the chain now. Absent: a plan that several balances pay for is not created here. */
   readonly fundingBalances?: FundingBalanceReader;
+  /** BUILD-FLOFI-UFA-006: how network fees can be paid here now. Absent, or nothing read: only a wallet with the whole reserve of the coin can pay them. */
+  readonly fundingFees?: () => Promise<FundingFees>;
   /**
    * BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (KAN-25 §8.1): where the request creating an Editor handoff's run was initiated, verified by FloFi's
    * server for that request (`server/chat-initiation.ts`): `WEB_CHAT` records the run as Web Chat. Absent, `WEB_EDITOR` or any other requester kind:
@@ -120,7 +124,11 @@ export async function ensureForClaim(deps: WorkflowRunDeps, h: HandoffRecord, wo
   for (const namespace of planNamespaces(h.plan)) bound[namespace] = (provenWallet(wallets, namespace) ?? refuse(proofCode(namespace))).address;
   const primary = planNamespace(h.plan), owner = { namespace: primary, address: bound[primary]! };
   if (h.claimed && (h.claimed.namespace !== owner.namespace || h.claimed.address !== owner.address)) refuse('WORKFLOW_RUN_OWNER_MISMATCH');
-  const now = deps.now(), feeOnTop = platformFeeActivation(process.env).collection.active, funding = h.requesterContext?.funding === true && !await deps.store.byHandoff(h.handoffId);
+  const now = deps.now(), feeOnTop = platformFeeActivation(process.env).collection.active, fresh = !await deps.store.byHandoff(h.handoffId), funding = h.requesterContext?.funding === true && fresh;
+  // BUILD-FLOFI-UFA-006: the run is started with exactly the wallets its owner agreed to, or not at all: another one of theirs is another authorization.
+  const terms = fresh ? termsOf(h) : null;
+  if (terms && !sameWallets(terms, bound)) refuse(AUTHORIZATION_CODES.wallet);
+  const fees = funding ? await (deps.fundingFees?.() ?? Promise.resolve(null)).catch(() => null) ?? { facts: null, prices: {} } : null;
   const balances = funding ? await (deps.fundingBalances ?? refuse('FUNDING_RESERVATION_UNAVAILABLE'))(bound).catch(() => refuse('FUNDING_BALANCE_UNREAD')) : null;
   // Loaded for such a plan alone: what counts the open work of a wallet is built on this module.
   const reservation = balances && await import('./funding-reservation.ts');
@@ -128,7 +136,11 @@ export async function ensureForClaim(deps: WorkflowRunDeps, h: HandoffRecord, wo
     strategy: workflow.strategy, workflowHash: workflow.workflowHash, engineVersion: h.engineVersion, stepCount: workflow.steps.length,
     expiresAt: new Date(now.getTime() + CONFIRM_RUN_SECONDS * 1000), ...runOrigin(deps, h),
     // Recorded only while collection is active (the approval Review then showed the fee as charged): nothing authorized otherwise is collected.
-    ...feeOnTop ? { feeBasis: workflowFeeBasis(workflow) } : {} }, now, balances && reservation ? async (tx, tenantId) => { await reservation.assertClaimed(tx, tenantId, h.handoffId); await reservation.assertFunded(tx, tenantId, bound, workflow, balances, now, { feeOnTop }); } : undefined);
+    ...feeOnTop ? { feeBasis: workflowFeeBasis(workflow) } : {} }, now, balances && reservation || terms ? async (tx, tenantId, append) => {
+      let held: Awaited<ReturnType<NonNullable<typeof reservation>['assertFunded']>> = [];
+      if (balances && reservation) { await reservation.assertClaimed(tx, tenantId, h.handoffId); held = await reservation.assertFunded(tx, tenantId, bound, workflow, balances, now, { feeOnTop, fees: fees!, terms }); }
+      await append(AUTHORIZATION_BOUND, boundDetail(terms, held));
+    } : undefined);
   assertRunWallets(run, wallets);
   return run;
 }
@@ -558,7 +570,12 @@ export type PreparedGroupView = { readonly groupIndex: number; readonly strategy
    * Wallet batch only: the hand-out token of this group's batch. The browser that received the batch keeps it and presents it to be given the
    * same batch again, or to have it prepared again once it can no longer execute (`WALLET_BATCH_HANDED_OUT_ELSEWHERE` without it).
    */
-  readonly handout: string | null };
+  readonly handout: string | null;
+  /**
+   * BUILD-FLOFI-UFA-006 (P04): what this group would do now is worse than what its owner agreed to, and in what. Nothing was stored and there is no artifact: `prepared` is empty until they agree to these
+   * bounds (`renewUserFundedGroup`).
+   */
+  readonly changes?: readonly TermChange[] };
 /**
  * Final review (P1): one wallet batch is handed to ONE browser. Two devices or wallet instances of the same account share no EIP-5792 id
  * de-duplication, so the same batch (or a new preparation of it) handed to a second one could execute twice. The first preparation of a
@@ -680,6 +697,24 @@ export async function prepareUserFundedGroup(deps: WorkflowRunDeps, run: RunReco
     if (asked.circle && /^[A-Z][A-Z0-9_]{2,80}$/.test(code) && !CIRCLE_ASK_AGAIN.has(code)) await circleAnswered(deps.store, run, groupIndex).catch(() => undefined);
     throw cause;
   }
+}
+/**
+ * BUILD-FLOFI-UFA-006 (P04): the owner agreed to new bounds for a group that would do worse than what they had agreed to. They are kept as an append-only fact, under the run's lock and only while the group still
+ * waits to be signed, and the group is prepared again: fresh quotes, every check of any preparation, and the new bounds. It authorizes nothing by itself.
+ */
+export async function renewUserFundedGroup(deps: WorkflowRunDeps, run: RunRecord, wallets: readonly WalletRef[], groupIndex: number, agreed: unknown, handout?: string, wallet?: 'INJECTED' | 'FLOFI_WALLET'): Promise<PreparedGroupView> {
+  assertRunWallets(run, wallets);
+  if (run.mode !== 'USER_FUNDED' || !['RUNNING', 'ATTENTION'].includes(run.state)) refuse(`WORKFLOW_RUN_${run.mode !== 'USER_FUNDED' ? 'NOT_USER_FUNDED' : run.state}`);
+  const recorded = await deps.store.atomically(run.runId, async scope => {
+    const g = (await scope.groups(run.runId))[groupIndex] ?? refuse('WORKFLOW_RUN_GROUP_NOT_FOUND'), terms = agreedTerms(await scope.authorizationFacts());
+    if (!['RUNNING', 'ATTENTION'].includes(scope.run.state) || !['PLANNED', 'PREPARED', 'EXPIRED'].includes(g.state)) return null;
+    const changes = terms && agreedChanges(agreed, terms);
+    if (!changes || changes.some(change => change.step < g.stepFrom || change.step > g.stepTo)) return refuse(AUTHORIZATION_CODES.mismatch);
+    await scope.appendEvent(AUTHORIZATION_RENEWED, null, { group: groupIndex, changes });
+    return changes;
+  });
+  if (!recorded) return refuse('WORKFLOW_RUN_CHANGED');
+  return prepareUserFundedGroup(deps, run, wallets, groupIndex, handout, wallet);
 }
 /**
  * What became of transaction number `nonce` of the owner's address, by the primary's own mempool: FREE (nothing mined with it, nothing waiting), SPENT (a
@@ -918,6 +953,10 @@ async function prepareUserFundedGroupOnce(deps: WorkflowRunDeps, run: RunRecord,
   if (reviewedPlatformFee && ownBatchOf(r.value.prepared) && preparedPlatformFee(r.value.prepared) === null) return refuse('PLATFORM_FEE_CHANGED_PREPARE_AGAIN');
   // The exact validity, for the same reason (the preparation's own clock moved on while it read the chain). Nothing is stored or handed out.
   if ((r.value.prepared.kind !== 'EVM_USER_OPERATION' || stagedFactsOf(r.value.prepared)) && r.value.validUntil >= run.expiresAt) return refuse('WORKFLOW_RUN_EXPIRED');
+  // BUILD-FLOFI-UFA-006 (P04): what was prepared from fresh quotes, compared with what the owner agreed to when the plan was started. Something else is refused, and something worse is shown to them first.
+  const agreed = agreedTerms(await deps.store.authorizationFacts(run.runId)), changes = agreed ? renewalOf(run, { prepared: r.value.prepared, chain: g.chain }, agreed) : [];
+  if (changes === 'MISMATCH') return refuse(AUTHORIZATION_CODES.mismatch);
+  if (changes.length) return { groupIndex, strategy: g.strategy, chain: g.chain, feePayer: g.feePayer, validUntil: null, prepared: { kind: AUTHORIZATION_CODES.renewal } as unknown as Prepared, handout: null, changes };
   // The new preparation must exclude the earlier one: on the same free number, or on a later one when the earlier number is spent. A number that moved
   // between the two reads is read again.
   if (ownNumber) {

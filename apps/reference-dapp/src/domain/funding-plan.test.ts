@@ -5,8 +5,9 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { authorizationTerms } from './authorization-terms';
 import { parseLocalCommand, type Command } from './commands';
-import { finishAgentTurn, proposeFunding, proposeWithin, recordProposal, refuseFunding, refuseLimit, refuseUnpaid, resolveSourceAsked, withStepFee, sourceAsked, startTurn, unfunded, type AgentTurnResult, type CopilotEnvironment } from './copilot-conversation';
+import { finishAgentTurn, limitAsked, proposeFunding, proposeWithin, recordProposal, refuseFunding, refuseLimit, refuseUnpaid, resolveSourceAsked, withStepFee, sourceAsked, startTurn, unfunded, type AgentTurnResult, type CopilotEnvironment } from './copilot-conversation';
 import { CopilotSession, act } from './copilot-session.test-harness';
 import { editorReducer } from './editor';
 import { fundingSpend, fundSpend, spendWithin, stepFeeIn, type FeeContext, type FundingReader } from './funding-plan';
@@ -151,10 +152,13 @@ class Chat {
     if (out.reply.kind === 'CLARIFICATION' && sourceAsked(out.next, this.env())) out = resolveSourceAsked(out.next, this.env(), { ok: true, report: { snapshot: this.snapshot, omittedWallets: 0, bitcoin: 'NONE' } }, who, { funding: true }) ?? out;
     if (out.reply.kind === 'PROPOSAL') { const command = out.reply.command!, limited = out.reply.feesIncluded === true, done = await (limited ? spendWithin : fundSpend)(command, context, this.snapshot, who, this.read, this.fees);
       out = done && !('kind' in done) ? proposeWithin(out, this.env(), done) ?? out : done?.kind === 'PLAN' ? proposeFunding(out, this.env(), done.plan) ?? out : done?.kind === 'NO_ROUTE' ? refuseFunding(out, this.env(), done.from) : done?.kind === 'NO_GAS' ? refuseUnpaid(out, this.env(), done) : done?.kind === 'NO_FIT' ? refuseLimit(out, this.env())
-        : done?.kind === 'SHORT' ? unfunded(out, done.from) : done?.kind === 'UNKNOWN' ? unfunded(out, null) : done?.kind === 'ENOUGH' ? withStepFee(out, stepFeeIn(command, context, this.snapshot, who, this.fees)) : out; }
+        : done?.kind === 'SHORT' ? unfunded(out, done.from) : done?.kind === 'UNKNOWN' ? unfunded(out, null) : done?.kind === 'ENOUGH' ? withStepFee(out, stepFeeIn(command, context, this.snapshot, who, this.fees)) : out;
+      if (out.reply.feesIncluded) out = limitAsked(out, this.env()); }
     this.s.state = out.next; return out.reply;
   }
 }
+/** The terms of a proposed plan, as the page builds them: the workflow with the plan on it, and the figures the reply carries for it. */
+function termsOf({ command, shown, limit }: AgentTurnResult['reply']) { const { workflow, error } = editorReducer({ workflow: initialWorkflow(), error: null }, command!, context); expect(error).toBeNull(); return authorizationTerms(workflow, signers(world([])), shown, limit)!; }
 const pay = (more: Record<string, unknown>) => ({ ...act.transfer({ network: null, asset: null, amount: null } as never), recipientRef: 'NAMED', recipientName: 'Pedro', ...more }), buy = (more: Record<string, unknown>) => ({ ...act.swap({ network: null, inputAsset: null, outputAsset: null, amount: null } as never), ...more });
 it('opens as one workflow from its approval too, and an automation does not repeat it', async () => {
   const plan = await planOf(send, world([usdc('300000000'), solana('250000000')])), made = editorReducer({ workflow: initialWorkflow(), error: null }, { type: 'ADD_SEQUENCE', steps: plan.steps, source: 'CHAT', baseRevision: 0, exactLast: true }, context), whole = editorWorkflowStrategy(made.workflow); if (!whole.ok) throw new Error(whole.code);
@@ -165,6 +169,9 @@ describe('in the chat', () => {
   it('"Envie 500 USDC ao Pedro": the plan, with where it comes from, what the routes keep and how many times the wallet is asked', async () => {
     const chat = new Chat(world([usdc('300000000'), solana('250000000')])), reply = await chat.say('Envie 500 USDC ao Pedro', pay({ asset: 'USDC', amount: '500' }));
     expect(reply).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_SEQUENCE', exactLast: true, steps: [{ type: 'ADD_UNIVERSAL_BRIDGE' }, { type: 'ADD_RH_TRANSFER', input: { amount: '500', recipient: PEDRO } }] } });
+    // BUILD-FLOFI-UFA-006: the same figures are what the press agrees to.
+    const terms = termsOf(reply); expect(terms.budget).toMatchObject([{ asset: `solana:${SOLANA_USDC}`, symbol: 'USDC', units: expect.stringMatching(/^20\d{7}$/) }, { asset: `base:${FIXTURE_USDC}`, units: expect.stringMatching(/^29\d{7}$/) }]); expect(terms).toMatchObject({ walletAsks: 2, routes: { symbol: 'USDC', units: expect.stringMatching(/^4\d{5}$/) }, cost: null });
+    expect(terms.steps).toMatchObject([{ action: 'BRIDGE', network: 'solana', to: 'base', recipient: null, brings: { expected: expect.stringMatching(/^20\d{7}$/), least: expect.stringMatching(/^20\d{7}$/) } }, { action: 'TRANSFER', exact: true, recipient: PEDRO, uses: [0], spends: [{ units: '500000000' }], brings: null }]); expect(terms.fees.map(fee => [fee.way, fee.most])).toEqual([['UNKNOWN', null], ['UNKNOWN', null]]);
     expect(reply.notes).toEqual(expect.arrayContaining([expect.stringMatching(/^Sai de: 300 USDC · Base \+ 20\d(?:,\d+)? USDC · Solana$/), expect.stringMatching(/^Custo das rotas: ≈ 0,4\d USDC$/), 'Taxas de rede: na simulação', 'Assinaturas: pelo menos 2', 'Sem saldo para a taxa de rede: SOL · Solana, ETH · Base. Não conferido se outro token pode pagar.']));
     // No model is told an amount that says what a wallet holds.
     const bridged = (reply.command as unknown as { steps: { input: { amount: string } }[] }).steps[0]!.input.amount; expect(chat.s.state.derived).toContain(bridged); expect(JSON.stringify(chat.s.state.transcript)).not.toMatch(/300 USDC/);
@@ -176,7 +183,7 @@ describe('in the chat', () => {
   });
   it('"Compre 200 dólares de SOL com USDC": both balances buy it, and what arrives is said with its minimum', async () => {
     const chat = new Chat(world([usdc('150000000'), solana('120000000')])), reply = await chat.say('Compre 200 dólares de SOL com USDC', buy({ inputAsset: 'USDC', outputAsset: 'SOL', share: { kind: 'USD', value: '200' } }));
-    expect(reply).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_SEQUENCE', steps: [{ type: 'ADD_SOLANA_SWAP', input: { amount: '120' } }, { type: 'ADD_UNIVERSAL_BRIDGE', input: { amount: '80' } }] } }); expect(reply.notes).toEqual(expect.arrayContaining([expect.stringMatching(/^Você recebe: ≈ [\d,]+ SOL · Solana \(mínimo [\d,]+\)$/)]));
+    expect(reply).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_SEQUENCE', steps: [{ type: 'ADD_SOLANA_SWAP', input: { amount: '120' } }, { type: 'ADD_UNIVERSAL_BRIDGE', input: { amount: '80' } }] } }); expect(reply.notes).toEqual(expect.arrayContaining([expect.stringMatching(/^Você recebe: ≈ [\d,]+ SOL · Solana \(mínimo [\d,]+\)$/)])); const { steps } = termsOf(reply); expect(steps.map(step => step.brings)).toMatchObject([1, 2].map(() => ({ asset: 'solana:native', symbol: 'SOL', decimals: 9 }))); for (const { brings } of steps) expect(BigInt(brings!.least!)).toBeLessThan(BigInt(brings!.expected!));
   });
   it('everything said and too little there is completed too; enough stays one step', async () => {
     const full = pay({ network: 'BASE', asset: 'USDC', amount: '500' }); expect(await new Chat(world([usdc('300000000'), solana('250000000')])).say('Envie 500 USDC na Base ao Pedro', full)).toMatchObject({ command: { type: 'ADD_SEQUENCE', exactLast: true } });
@@ -296,16 +303,19 @@ describe('a limit with the fees inside', () => {
     const both = new Chat(world([usdc('300000000'), solana('250000000'), ...funds]), reader(), paying()), plan = await both.say('Envie no máximo 500 USDC na Base ao Pedro, incluindo as taxas', pay({ network: 'BASE', asset: 'USDC', amount: '500' }), inside), figures = amounts((plan.command as unknown as { steps: unknown[] }).steps);
     expect(figures).toHaveLength(2); for (const figure of figures) { expect(both.s.state.derived).toContain(figure); expect(`${plan.recall} ${JSON.stringify(both.s.state.transcript)}`).not.toContain(figure); }
   });
-  it('in the chat it is said beside the amount it was given as; with a cost nobody knows the amount stays, and that the fees are apart', async () => {
+  it('in the chat it is said beside the amount it was given as; with a cost nobody knows it is asked, and the fees go on top only when the person says so', async () => {
     const chat = new Chat(world([usdc('900000000'), ...funds]), reader(), paying()), reply = await chat.say('Envie no máximo 100 USDC na Base ao Pedro, incluindo as taxas', hundred, inside);
     expect(reply).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_RH_TRANSFER' } }); expect(reply.notes).toEqual(expect.arrayContaining([expect.stringMatching(/^Com as taxas estimadas: até (99,\d+|100) USDC dos seus 100 USDC$/)])); expect(reply.notes.join()).not.toContain('As taxas são somadas');
-    const blind = await new Chat(world([usdc('900000000'), ...funds]), reader(), { facts: null, prices: {} }).say('Envie no máximo 100 USDC na Base ao Pedro, incluindo as taxas', hundred, inside); expect(blind).toMatchObject({ command: { input: { amount: '100' } }, notes: expect.arrayContaining(['As taxas são somadas a esse valor. A simulação mostra quanto.']) });
+    const blind = new Chat(world([usdc('900000000'), ...funds]), reader(), { facts: null, prices: {} }), asked = await blind.say('Envie no máximo 100 USDC na Base ao Pedro, incluindo as taxas', hundred, inside);
+    expect(asked).toMatchObject({ kind: 'CLARIFICATION', text: 'O FloFi não conseguiu calcular as taxas, então esse limite não está garantido. Somar as taxas ao valor?', options: ['Somar as taxas'] }); expect(asked.command).toBeUndefined(); expect(blind.s.state.referents).toEqual([]);
+    const taken = await blind.pick('Somar as taxas'); expect(taken).toMatchObject({ kind: 'PROPOSAL', command: { input: { amount: '100' } } }); expect(taken).not.toHaveProperty('feesIncluded');
   });
 });
 describe('what the chat says of it', () => {
   it('the cost of the plan, what pays it and the whole of it', async () => {
     const reply = await new Chat(world([usdc('300000000'), solana('250000000'), eth(ETHER), sol(SOLS)]), reader(), paying()).say('Envie 500 USDC ao Pedro', pay({ asset: 'USDC', amount: '500' }));
-    expect(reply.notes).toEqual(expect.arrayContaining([expect.stringMatching(/^Taxas de rede: ≈ US\$ 0,\d\d · SOL · Solana, ETH · Base$/), expect.stringMatching(/^Custo total estimado: ≈ US\$ 0,\d\d$/)])); expect(reply.costs!.PT).toHaveLength(3); expect(reply.costs!.EN[1]).toMatch(/^Network fees: ≈ /); expect(reply.notes).toContain('Assinaturas: pelo menos 2'); expect(reply.notes.join()).not.toMatch(/Falta|Pode não/);
+    expect(reply.notes).toEqual(expect.arrayContaining([expect.stringMatching(/^Taxas de rede: ≈ US\$ 0,\d\d · SOL · Solana, ETH · Base$/), expect.stringMatching(/^Custo total estimado: ≈ US\$ 0,\d\d$/), 'Assinaturas: pelo menos 2']));
+    const terms = termsOf(reply); expect(terms.fees).toMatchObject([{ way: 'NATIVE', asset: 'solana:native', symbol: 'SOL' }, { way: 'NATIVE', asset: 'base:native', symbol: 'ETH' }]); expect(terms.fees.every(fee => BigInt(fee.most!) > 0n && BigInt(fee.usd!) > 0n)).toBe(true); expect(BigInt(terms.cost!)).toBeGreaterThan(terms.fees.reduce((sum, fee) => sum + BigInt(fee.usd!), 0n)); expect(reply.costs!.PT).toHaveLength(3); expect(reply.costs!.EN[1]).toMatch(/^Network fees: ≈ /); expect(terms.walletAsks).toBe(2); expect(reply.notes.join()).not.toMatch(/Falta|Pode não/);
   });
   it('nothing pays the fee: a plan is not proposed, and one step is, with what is missing', async () => {
     const rows = [usdc('300000000'), solana('250000000')], chat = new Chat(world(rows), reader(), paying()), none = await chat.say('Envie 500 USDC ao Pedro', pay({ network: 'BASE', asset: 'USDC', amount: '500' }));

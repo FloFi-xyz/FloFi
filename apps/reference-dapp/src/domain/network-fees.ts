@@ -120,6 +120,23 @@ export function feeWay(step: FeeStep, wallet: FeeWallet, facts: NetworkFeeFacts 
   if (wallet.native > whole(step) + (cost.native === null ? 0n : (cost.native - exact(step)) / 4n)) return { ...base, kind: 'NATIVE', sure };
   return !facts && Object.hasOwn(TOKEN_GAS_BY_CHAIN, chain) || token?.refused === 'NO_PRICE' ? { ...base, kind: 'UNKNOWN', empty: true } : { ...base, kind: 'NONE', reason: token?.refused ?? 'NOT_COMPATIBLE' };
 }
+/** What of this token is set aside for the fee. */
+export const keptOf = (way: FeeWay, asset: Pick<SequenceAsset, 'address'>): bigint => way.kind === 'TOKEN' && way.keep !== null && sameToken(way.address!, asset.address) ? way.keep : 0n;
+const positive = (units: bigint) => units > 0n ? units : 0n;
+/** The way of each step after the ones before it took what they spend and what their fees cost: two steps on one network do not count on the same coin. `delivered`: what the legs bring the last one, at the least. `short`: the dollar token it spends does not hold that and the fees paid out of it so far. */
+export function feesInOrder(steps: readonly FeeStep[], walletOn: (network: NetworkIdentity) => FeeWallet, facts: NetworkFeeFacts | null, prices: FeePrices, delivered = 0n): readonly { readonly way: FeeWay; readonly short: boolean }[] {
+  const left = new Map<string, FeeWallet>(), dollar = ({ chain }: NetworkIdentity, { address, decimals }: SequenceAsset) => address === null ? null : canonicalStablecoin(chain, address, decimals);
+  return steps.map(step => {
+    const { key } = step.network, coin = step.spends.address === null, had = left.get(key) ?? walletOn(step.network), brought = step.gathered ? delivered : 0n, takes = step.amount, spends = (contract: string) => sameToken(contract, step.spends.address), known = dollar(step.network, step.spends);
+    // By its turn, what was gathered for it is there: from here its fee is paid out of a balance like any other.
+    const there = coin || had.tokens.some(token => spends(token.address)) ? had.tokens : [...had.tokens, ...known ? [{ address: step.spends.address!, symbol: known, decimals: step.spends.decimals, free: 0n }] : []];
+    const wallet: FeeWallet = { native: had.native !== null && coin ? had.native + brought : had.native, tokens: there.map(token => spends(token.address) ? { ...token, free: token.free + brought } : token) };
+    const at: FeeWallet = coin && wallet.native !== null ? { ...wallet, native: positive(wallet.native - takes) } : wallet, way = feeWay({ ...step, gathered: false }, at, facts, prices), paid = way.kind === 'NATIVE' ? way.native ?? 0n : 0n;
+    const from = at.tokens.find(token => spends(token.address)), short = from !== undefined && from.free < takes + keptOf(way, step.spends);
+    left.set(key, { native: at.native === null ? null : positive(at.native - paid), tokens: at.tokens.map(token => ({ ...token, free: positive(token.free - (spends(token.address) ? takes : 0n) - keptOf(way, token)) })) });
+    return { way, short };
+  });
+}
 /** Whether the step has a way that can be counted on, from the surest: a plan takes the first of these it can. */
 export const wayRank = (way: FeeWay): number => way.kind === 'NATIVE' ? way.sure ? 0 : 3 : way.kind === 'TOKEN' ? way.depends ? 2 : 1 : way.kind === 'UNKNOWN' ? 4 : 5;
 

@@ -21,8 +21,10 @@ import type { WalletWorkflowReviewView } from '../delegation/views.ts';
 import type { AuthorizationPlan } from '../workflow-runs/authorization-plan.ts';
 import type { RunRecord } from '../workflow-runs/pg-store.ts';
 import { assertRunWallets, authorizeUserFundedGroup, authorizeUserFundedGroupUpgrade, consentUserFundedGroupUpgrade, cancelRun, currentStep, declineUserFundedGroupCircle, ensureForClaim,
-  observeRun, ownerAuthorizationPlan, permitUserFundedGroup, prepareUserFundedGroup,
+  observeRun, ownerAuthorizationPlan, permitUserFundedGroup, prepareUserFundedGroup, renewUserFundedGroup,
   reportUserFundedBatch, resumeRun, runView, startConfirm, startUserFunded, type PreparedGroupView, type RunView, type StepProposal, type WorkflowRunDeps } from '../workflow-runs/service.ts';
+import type { AuthorizationTerms } from '../domain/authorization-terms.ts';
+import { agreedTerms } from '../workflow-runs/run-authorization.ts';
 import { ownerStepCircleFirst } from '../workflow-runs/owner-step-circle.ts';
 import type { OwnerAnswer, WalletProfile } from '../workflow-runs/execution-groups.ts';
 import { DELEGATED_AUTHORIZATION_SECONDS } from '../workflow-runs/state-machine.ts';
@@ -51,7 +53,8 @@ export type WorkflowRunSurface = WorkflowRunDeps & { readonly delegationOps?: Ru
  * that must sign it (a sequence may span EVM and Solana: each step is signed by the run's wallet of its own namespace).
  */
 export type WorkflowRunClaim = { readonly run: RunView; readonly plan: AuthorizationPlan; readonly step: { readonly index: number; readonly count: number } | null;
-  readonly stepWallet: string | null; readonly stepDestinationWallet?: string };
+  readonly stepWallet: string | null; readonly stepDestinationWallet?: string;
+  /** BUILD-FLOFI-UFA-006: what the owner agreed to when they started it, with what they agreed to since. Theirs alone. Absent: the run was started without. */ readonly terms?: AuthorizationTerms };
 /** What the signing surface loads for a sequence: the current step's proposal (null when no step waits for the owner) and the run. */
 export type SequentialProposal = { readonly view: ApprovalView & { readonly workflowRun: WorkflowRunClaim }; readonly command: Command | null;
   readonly workflow: Workflow | null; readonly workflowHash: string; readonly workflowId: string | null };
@@ -62,10 +65,11 @@ async function proposalOf(deps: WorkflowRunSurface, run: RunRecord, step: StepPr
   const bridge = step?.strategy.action === 'bridge' ? step.strategy : null;
   const destination = bridge && bridge.recipient === undefined && bridge.sourceNetwork.startsWith('solana') !== bridge.destinationNetwork.startsWith('solana')
     ? fresh.wallets[bridge.destinationNetwork.startsWith('solana') ? 'solana' : 'eip155'] : null;
+  const terms = agreedTerms(await deps.store.authorizationFacts(fresh.runId));
   const workflowRun: WorkflowRunClaim = { run: await runView(deps, fresh, { outcomes: true, owner: true }), plan: await ownerAuthorizationPlan(deps, fresh),
     step: step ? { index: step.stepIndex, count: step.stepCount } : null,
     stepWallet: network ? fresh.wallets[network.startsWith('solana') ? 'solana' : 'eip155'] ?? null : null,
-    ...(destination ? { stepDestinationWallet: destination } : {}) };
+    ...(destination ? { stepDestinationWallet: destination } : {}), ...terms ? { terms } : {} };
   return { view: { ...base, workflowRun }, command: step?.composition.command ?? null, workflow: step?.composition.workflow ?? null,
     workflowHash: step?.workflowHash ?? fresh.workflowHash, workflowId: step?.composition.workflow.workflowId ?? null };
 }
@@ -161,6 +165,10 @@ export async function userFundedStartSequential(deps: WorkflowRunSurface, run: R
 export async function userFundedPrepareSequential(deps: WorkflowRunSurface, run: RunRecord, wallets: readonly WalletRef[], groupIndex: number,
   handout?: string, wallet?: 'INJECTED' | 'FLOFI_WALLET', reviewedGas?: ReviewedGas, reviewedPlatformFee = false): Promise<PreparedGroupView> {
   return prepareUserFundedGroup(deps, run, wallets, groupIndex, handout, wallet, reviewedGas, reviewedPlatformFee);
+}
+/** BUILD-FLOFI-UFA-006: the owner agreed to new bounds for a group that would do worse than what they had agreed to; it is prepared again and compared with them. */
+export async function userFundedRenewSequential(deps: WorkflowRunSurface, run: RunRecord, wallets: readonly WalletRef[], groupIndex: number, agreed: unknown, handout?: string, wallet?: 'INJECTED' | 'FLOFI_WALLET'): Promise<PreparedGroupView> {
+  return renewUserFundedGroup(deps, run, wallets, groupIndex, agreed, handout, wallet);
 }
 /** ADR-0010: the owner's USDC permit for a Circle-paid group; returns the operation's typed data the owner's wallet signs next. */
 export async function userFundedPermitSequential(deps: WorkflowRunSurface, run: RunRecord, wallets: readonly WalletRef[], groupIndex: number,

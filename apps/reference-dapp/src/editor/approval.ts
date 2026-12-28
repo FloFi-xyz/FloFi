@@ -22,6 +22,8 @@
 import { hkdfSync } from 'node:crypto';
 import { ACCOUNT_ID } from '../accounts/account-model.ts';
 import { createAccountStore } from '../accounts/account-store.ts';
+import { authorizationTerms, limitHolds, shownLimit, shownPlan, termsText, type AuthorizationTerms, type TermWallets } from '../domain/authorization-terms.ts';
+import type { Workflow } from '../domain/initial-workflow.ts';
 import { composeWorkflowBound } from '../engine/strategy-engine.ts';
 import { readHandoffPolicy } from '../mcp/execution.ts';
 import { approvalLinkScheme, HANDOFF_SECONDS, requestApproval, type ApprovalContributor, type ApprovalDeps, type ApprovalLinkScheme, type ApprovalRequester, type ClaimPolicy,
@@ -29,6 +31,7 @@ import { approvalLinkScheme, HANDOFF_SECONDS, requestApproval, type ApprovalCont
 import { publicOrigin } from '../server/deployment.ts';
 import { walletSessionKey } from '../server/wallet-session.ts';
 import type { GroupRecord, RunRecord, RunStepRecord } from '../workflow-runs/pg-store.ts';
+import { AUTHORIZATION_CODES, keptTerms, termsFit } from '../workflow-runs/run-authorization.ts';
 import { workflowRunsEnabled } from '../workflow-runs/service.ts';
 import { WALLET_BATCH_NOT_EXECUTED, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_REQUEST_REJECTED } from '../workflow-runs/state-machine.ts';
 import { EDITOR_LINK_PREFIX } from './link-format.ts';
@@ -73,8 +76,22 @@ export function editorRequester(accountId: string, context: Readonly<Record<stri
   if (!ACCOUNT_ID.test(accountId)) throw new Error('ACCOUNT_SESSION_REQUIRED');
   return { kind: 'EDITOR_SESSION', ref: accountId, clientId: EDITOR_CLIENT_ID, displayName: EDITOR_DISPLAY_NAME, context };
 }
-/** BUILD-FLOFI-UFA-004: written by the server from the workflow itself, and immutable from then on: the claim reserves what the plan takes, or there is no run. */
-const FUNDING_CONTEXT = Object.freeze({ funding: true });
+/** BUILD-FLOFI-UFA-006: what the page showed its owner before they started the plan. Everything of it is checked (`agreedTerms`): `terms` is the exact text of the document (`domain/authorization-terms.ts`). */
+export type EditorReview = { readonly terms: string; readonly wallets: TermWallets; readonly shown: unknown; readonly limit: unknown };
+/**
+ * The terms of this workflow, built again here and found to be exactly the ones that were shown. The figures of the plan (quotes, fees) are the ones the page had: they can only bind its own owner's plan, and
+ * every one of them is compared with what is prepared later. Refused: a review of something else, and a limit that what it takes does not provably fit.
+ */
+function reviewedTerms(workflow: unknown, steps: number, review: EditorReview): AuthorizationTerms | { readonly code: string } {
+  const { wallets } = review, changed = { code: AUTHORIZATION_CODES.changed }, text = (value: unknown) => value === null || typeof value === 'string' && value.length <= 64;
+  if (typeof review.terms !== 'string' || !wallets || !text(wallets.evm) || !text(wallets.solana)) return changed;
+  const limit = shownLimit(review.limit), shown = shownPlan(review.shown, steps);
+  if (review.limit != null && !limit || review.shown != null && !shown) return changed;
+  let terms: AuthorizationTerms | null = null;
+  try { terms = authorizationTerms(workflow as Workflow, wallets, shown, limit); } catch { /* not a workflow these terms can say */ }
+  if (!terms || termsText(terms) !== review.terms) return changed;
+  return !limitHolds(terms) ? { code: 'AUTHORIZATION_LIMIT_UNPROVEN' } : !termsFit(terms) ? { code: 'AUTHORIZATION_TOO_LARGE' } : terms;
+}
 const sameWallet = (a: WalletRef, b: WalletRef) => a.namespace === b.namespace
   && (a.namespace === 'eip155' ? a.address.toLowerCase() === b.address.toLowerCase() : a.address === b.address);
 /**
@@ -160,7 +177,8 @@ export async function startEditorRun(deps: Omit<ApprovalDeps, 'policy' | 'rules'
      * one step (a SEQUENTIAL plan of one step), so it executes as a user-funded execution group. Only the in-place Authorize sets it, and only
      * once the deployment's database accepts one-step runs (migration 0032; checked by the caller). Never the "Run workflow" hand-off.
      */
-    readonly singleStepRun?: boolean } = {}): Promise<EditorRunResult> {
+    readonly singleStepRun?: boolean;
+    /** BUILD-FLOFI-UFA-006: what its owner was shown and agreed to. The approval carries the server's own copy of it, and the run is held to it. */ readonly review?: EditorReview | undefined } = {}): Promise<EditorRunResult> {
   if (!ACCOUNT_ID.test(accountId)) return { ok: false, code: 'ACCOUNT_SESSION_REQUIRED' };
   const single = options.singleStepRun === true;
   const converted = editorWorkflowStrategy(workflow, { singleStep: single });
@@ -169,8 +187,14 @@ export async function startEditorRun(deps: Omit<ApprovalDeps, 'policy' | 'rules'
   // before anything is stored, so a refusal never leaves a PENDING approval counting against the account's pending and hourly limits.
   const composed = composeWorkflowBound(converted.strategy, converted.workflowHash);
   if (composed.ok && (single ? composed.steps.length !== 1 : composed.steps.length < 2)) return { ok: false, code: 'EDITOR_WORKFLOW_NOT_SEQUENCE' };
+  const terms = options.review && !single ? reviewedTerms(workflow, converted.stepCount, options.review) : null;
+  if (terms && 'code' in terms) return { ok: false, code: terms.code };
+  // A plan that several balances pay for never starts unseen: a page from before this has no review to send, and is asked to show it.
+  if (converted.funding && !terms) return { ok: false, code: AUTHORIZATION_CODES.changed };
+  // Written by the server, and immutable from then on: the claim reserves what the plan takes (UFA-004) and holds the run to what was agreed, or there is no run.
+  const context = { ...converted.funding ? { funding: true } : {}, ...terms ? { authorization: keptTerms(terms) } : {} };
   const result = await requestApproval({ ...deps, origin: deps.config.origin, scheme: editorApprovalScheme(deps.config.key), policy: deps.config.policy,
-    rules: EDITOR_HANDOFF_RULES }, editorRequester(accountId, converted.funding ? FUNDING_CONTEXT : {}), converted.strategy, converted.workflowHash, single ? { singleStepRun: true } : {});
+    rules: EDITOR_HANDOFF_RULES }, editorRequester(accountId, context), converted.strategy, converted.workflowHash, single ? { singleStepRun: true } : {});
   if (!result.ok) return { ok: false, code: result.code };
   const value = result.value;
   // Only a run plan is handed to the run (2..8 steps, or the single-card run's one step); any other plan keeps its own per-flow path (not reached).

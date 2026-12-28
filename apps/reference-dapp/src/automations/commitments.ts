@@ -54,7 +54,8 @@ const keyOf = (asset: Pick<AssetIdentity, 'chainId' | 'address'>): string | null
 /** What open work needs of one asset of a snapshot. Native SOL and its wrapped token both answer with what SOL needs: the engine spends either under one identity. */
 export const committedTo = (byAsset: ReadonlyMap<string, Commitment>, key: string): Commitment => byAsset.get(key === `solana:${WRAPPED_SOL}` ? 'solana:native' : key) ?? { units: 0n, workflows: 0 };
 
-type Work = { readonly strategy: unknown; readonly hash: string; /** One entry per step; absent: none of it started. */ readonly steps?: readonly { readonly state: string; readonly strategy: unknown }[] };
+type Work = { readonly strategy: unknown; readonly hash: string; /** One entry per step; absent: none of it started. */ readonly steps?: readonly { readonly state: string; readonly strategy: unknown }[];
+  /** BUILD-FLOFI-UFA-006: what a token was set aside for, to pay a step's network fee (`workflow-runs/run-authorization.ts`): held until that step ends. */ readonly fees?: readonly { readonly step: number; readonly asset: string; readonly units: string }[] };
 const ENDED: ReadonlySet<string> = new Set(['RECONCILED', 'FAILED', 'SKIPPED', 'ON_ITS_WAY']);
 /** The actions that only bring something in. Every other one takes something out of the wallet and states the most it takes (`MAXIMUM_INPUT`). */
 const BRINGS: ReadonlySet<string> = new Set(['borrow', 'withdraw']);
@@ -98,6 +99,10 @@ export function needsOf(work: Work, workflow: WorkflowComposition, namespace: st
     if (brought) coming.set(brought.key, (coming.get(brought.key) ?? 0n) + brought.units);
   }
   if (feeOnTop) for (const [key, units] of sent) needs.set(key, needs.get(key)! + platformFeeAmount(units));
+  for (const { step, asset, units } of work.fees ?? []) {
+    if (!Number.isInteger(step) || typeof asset !== 'string' || typeof units !== 'string' || !/^[0-9]{1,78}$/.test(units)) unreadable('COMMITMENTS_UNREADABLE');
+    if ((asset.startsWith('solana:') ? 'solana' : 'eip155') === namespace && !ENDED.has(stateOf(step))) needs.set(asset, (needs.get(asset) ?? 0n) + BigInt(units));
+  }
   return needs;
 }
 /** The stored strategy as this engine reads it. A strategy whose hash an engine update changed still says its amounts; one that cannot be composed says nothing. */
@@ -113,7 +118,8 @@ const RUNS = `WITH mine AS (
     UNION
     SELECT run_id FROM workflow_runs WHERE tenant_id = $1 AND state IN ('PENDING', 'RUNNING', 'ATTENTION') AND wallets->>$2 = $3 AND (state <> 'PENDING' OR expires_at > $4))
   SELECT r.run_id, r.handoff_id, r.strategy, r.workflow_hash, (SELECT coalesce(jsonb_agg(jsonb_build_object('state', s.state, 'strategy', CASE WHEN s.bound IS NOT NULL THEN s.strategy END)
-      ORDER BY s.step_index), '[]') FROM workflow_run_steps s WHERE s.tenant_id = r.tenant_id AND s.run_id = r.run_id) AS steps
+      ORDER BY s.step_index), '[]') FROM workflow_run_steps s WHERE s.tenant_id = r.tenant_id AND s.run_id = r.run_id) AS steps,
+    (SELECT e.detail->'fees' FROM workflow_run_events e WHERE e.tenant_id = r.tenant_id AND e.run_id = r.run_id AND e.kind = 'AUTHORIZATION_BOUND' ORDER BY e.event_id LIMIT 1) AS fees
     FROM mine JOIN workflow_runs r ON r.tenant_id = $1 AND r.run_id = mine.run_id LIMIT $5`;
 /** The same runs, as a condition on the row `r` of a query that binds the tenant, the namespace, the account and the time as $1 to $4. */
 export const countedRun = (r: string): string => `(${r}.owner_namespace = $2 AND ${r}.owner_account = $3 AND (${r}.state IN ('RUNNING', 'ATTENTION') OR ${r}.state IN ('PENDING', 'HALTED') AND ${r}.expires_at > $4)
@@ -130,7 +136,7 @@ const APPROVALS = `SELECT h.handoff_id, h.strategy, h.workflow_hash FROM mcp_han
 const RESERVED = `SELECT b.execution_id, b.asset, sum(b.reserved_amount)::text AS units, e.workflow_run_id FROM delegated_executions e JOIN delegated_budget_entries b ON b.tenant_id = e.tenant_id AND b.execution_id = e.execution_id
   WHERE e.tenant_id = $1 AND e.owner_namespace = $2 AND e.owner_account = $3 AND b.state = 'RESERVED'
     AND NOT EXISTS (SELECT 1 FROM delegated_execution_steps s WHERE s.tenant_id=b.tenant_id AND s.execution_id=b.execution_id AND s.step_index=b.step_index AND s.mechanism='EVM_PRIVY_AUTOMATION_WALLET_V1') GROUP BY b.execution_id, b.asset, e.workflow_run_id LIMIT $4`;
-type Row = { readonly handoff_id: string | null; readonly strategy: unknown; readonly workflow_hash: string; readonly run_id?: string; readonly steps?: Work['steps'] };
+type Row = { readonly handoff_id: string | null; readonly strategy: unknown; readonly workflow_hash: string; readonly run_id?: string; readonly steps?: Work['steps']; readonly fees?: Work['fees'] | null };
 
 /** What the open work of `owner` needs now, or why nobody can say. It never throws: a database that did not answer is unknown, never "nothing is needed". */
 export async function commitmentsOf(db: Queryable, tenantId: string, owner: Owner, now: Date, options: CommitmentOptions = {}): Promise<Commitments> {
@@ -144,7 +150,7 @@ export async function commitmentsOf(db: Queryable, tenantId: string, owner: Owne
     const proposed = new Set(proposals.map(row => row.handoff_id)), counted = new Set(runs.map(row => row.run_id));
     const { left } = options, stateOf = (run: string | undefined, index: number, state: string) => { const known = ENDED.has(state) ? undefined : left?.get(`${run}:${index}`); return known === 'DONE' ? 'RECONCILED' : known ?? state; };
     for (const row of [...runs, ...proposals.filter(item => item.handoff_id === null || !left?.has(item.handoff_id)), ...approvals.filter(item => !proposed.has(item.handoff_id))]) {
-      const work: Work = { strategy: row.strategy, hash: row.workflow_hash, ...row.steps ? { steps: row.steps.map((step, index) => ({ ...step, state: stateOf(row.run_id, index, step.state) })) } : {} };
+      const work: Work = { strategy: row.strategy, hash: row.workflow_hash, ...row.steps ? { steps: row.steps.map((step, index) => ({ ...step, state: stateOf(row.run_id, index, step.state) })) } : {}, ...Array.isArray(row.fees) ? { fees: row.fees } : {} };
       add(needsOf(work, await recomposed(work, options.prepareCatalogs), owner.namespace, options.feeOnTop === true));
     }
     const executions = new Map<string, Map<string, bigint>>();

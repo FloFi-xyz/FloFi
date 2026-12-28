@@ -25,7 +25,7 @@ import { approvalView, CLAIM_SECONDS, openApprovalSession, approvalNamespace, pl
 import { isFundingRefusal } from '../domain/editor-run.ts';
 import { authorizationReviewSequential, authorizeSequential, cancelSequential, claimedSequential, claimSequential, continueSequential, ownedRun, resumeSequential, startSequential,
   statusSequential, type WorkflowRunClaim, type WorkflowRunSurface, userFundedAuthorizeSequential, userFundedConsentSequential, userFundedDeclineSequential,
-  userFundedPermitSequential, userFundedPrepareSequential, userFundedUpgradeSequential,
+  userFundedPermitSequential, userFundedPrepareSequential, userFundedRenewSequential, userFundedUpgradeSequential,
   userFundedReportSequential, userFundedStartSequential } from './workflow-run-approvals.ts';
 import type { OwnerAnswer, WalletProfile } from '../workflow-runs/execution-groups.ts';
 import type { ApprovalRequesterKind, HandoffRecord, HandoffStore, RequesterScope, WalletRef } from './handoff-store.ts';
@@ -403,6 +403,11 @@ export async function workflowRunUserFundedPrepare(surface: ApprovalSurface, app
   // Final review (P3): the fee mechanism a Review showed for this group (the Editor's Authorize), when one was reviewed.
   return userFundedPrepareSequential(c.runs, c.run, wallets, groupIndexOf(groupIndex), typeof handout === 'string' && handout.length <= 64 ? handout : undefined,
     wallet === 'INJECTED' || wallet === 'FLOFI_WALLET' ? wallet : undefined, isReviewedGas(reviewedGas) ? reviewedGas : undefined, reviewedPlatformFee === true);
+}
+/** BUILD-FLOFI-UFA-006 (P04): the owner agreed to the new bounds of a group (`changes` of its preparation). Gated as a preparation, which it makes again. */
+export async function workflowRunUserFundedRenew(surface: ApprovalSurface, approvalId: unknown, wallets: readonly WalletRef[], groupIndex: unknown, agreed: unknown, handout: unknown = undefined, wallet: unknown = undefined) {
+  const c = await runContext(surface, approvalId, wallets);
+  return userFundedRenewSequential(c.runs, c.run, wallets, groupIndexOf(groupIndex), agreed, typeof handout === 'string' && handout.length <= 64 ? handout : undefined, wallet === 'INJECTED' || wallet === 'FLOFI_WALLET' ? wallet : undefined);
 }
 /**
  * ADR-0010: the owner's USDC permit signature for a Circle-paid group (the first of its two typed-data signatures), verified against what FloFi

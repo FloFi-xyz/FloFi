@@ -12,13 +12,15 @@ import { baseAssetRegistry, referenceRegistry } from '@defi-workflow-engine/acti
 import { createBaseSepoliaReviewContext, createReviewContext } from '@defi-workflow-engine/reference-linter';
 import { createTestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
 import { createAccountStore } from '../accounts/account-store.ts';
+import { authorizationTerms, termsText, type ShownLimit, type ShownPlan } from '../domain/authorization-terms';
 import { parseLocalCommand } from '../domain/commands';
 import { editorReducer, initialEditor, type EditorState } from '../domain/editor';
 import type { Workflow } from '../domain/initial-workflow';
 import { semanticWorkflowHash } from '../engine/strategy-engine';
 import { applyApproval, assembleApprovalSurface, claimApproval, fixedWindow, viewApproval, workflowRunContinue, type HandoffPolicy, type WalletRef } from '../platform/index.ts';
+import { agreedTerms, termsOf } from '../workflow-runs/run-authorization.ts';
 import { workflowRunHarness } from '../workflow-runs/workflow-run.test-harness.ts';
-import { editorApprovalScheme, editorClaimPolicy, editorScope, startEditorRun, type EditorRunConfig } from './approval.ts';
+import { editorApprovalScheme, editorClaimPolicy, editorScope, startEditorRun, type EditorReview, type EditorRunConfig } from './approval.ts';
 
 const OWNER = '0x1111111111111111111111111111111111111111', WETH = 'eip155:84532/erc20:0x4200000000000000000000000000000000000006';
 const context = createReviewContext({ registryId: referenceRegistry.registryId, capabilityId: referenceRegistry.capabilities[0]!.id, actionId: referenceRegistry.actions[0]!.id,
@@ -50,8 +52,8 @@ async function editorHarness() {
   const runs = { ...h.runs, policyFor: (kind: string) => kind === 'EDITOR_SESSION' ? config.policy : CLOSED };
   const surface = assembleApprovalSurface([{ scheme: editorApprovalScheme(config.key), profiles: { EDITOR_SESSION: { policy: config.policy,
     claimPolicy: editorClaimPolicy(accountId => accounts.walletAddresses(accountId)) } } }], h.handoffs, h.flows.runtime, runs);
-  const start = (workflow: unknown, accountId = session.accountId) => startEditorRun({ config, origin: config.origin, handoffs: h.handoffs,
-    allow: fixedWindow(t.db, h.d.tenantId).allow, runtime: h.flows.runtime, now: h.d.now() }, accountId, workflow);
+  const start = (workflow: unknown, accountId = session.accountId, review?: EditorReview) => startEditorRun({ config, origin: config.origin, handoffs: h.handoffs,
+    allow: fixedWindow(t.db, h.d.tenantId).allow, runtime: h.flows.runtime, now: h.d.now() }, accountId, workflow, review ? { review } : {});
   return { t, h, accounts, session, surface, start };
 }
 const secretOf = (url: string) => decodeURIComponent(new URL(url).hash.slice(1));
@@ -115,6 +117,22 @@ describe('BUILD-FLOFI-UNIVERSAL-SINGLE-AUTH-MAINNET-001 Editor → shared workfl
       if (!first.ok || !again.ok) throw new Error('start');
       expect((await h.handoffs.forRequester(first.value.approvalId, editorScope(session.accountId), h.d.now()))?.status).toBe('SUPERSEDED');
       expect((await h.handoffs.forRequester(again.value.approvalId, editorScope(session.accountId), h.d.now()))?.status).toBe('PENDING');
+    } finally { await t.drop(); }
+  });
+
+  it('BUILD-FLOFI-UFA-006: starts with exactly the terms that were shown, written by the server, and with nothing else', async () => {
+    const { t, h, session, surface, start } = await editorHarness();
+    try {
+      const workflow = author(...TWO_STEPS), wallets = { evm: h.evm.address, solana: null }, shown: ShownPlan = { brings: [{ expected: '510000000000000', least: '500000000000000' }, null], fees: [0, 1].map(() => ({ way: 'NATIVE' as const, asset: 'base-sepolia:native', symbol: 'ETH', most: '20000000000000', usd: '40000' })), more: [0, 0], routes: null, cost: '80000' };
+      const terms = authorizationTerms(workflow, wallets, shown)!, review: EditorReview = { terms: termsText(terms), wallets, shown, limit: null }, limited = (limit: ShownLimit): EditorReview => ({ ...review, limit, terms: termsText(authorizationTerms(workflow, wallets, shown, limit)!) }), before = (await t.db.query('SELECT count(*)::int AS n FROM mcp_handoffs')).rows[0];
+      const other = authorizationTerms(author(TWO_STEPS[0]!, 'swap 0.002 WETH to USDC on Base Sepolia slippage 50 bps'), wallets, shown)!;
+      for (const [bad, code] of [[{ ...review, terms: termsText(other) }, 'AUTHORIZATION_REVIEW_CHANGED'], [{ ...review, wallets: { evm: OWNER, solana: null } }, 'AUTHORIZATION_REVIEW_CHANGED'], [{ ...review, shown: null }, 'AUTHORIZATION_REVIEW_CHANGED'], [{ ...review, shown: { ...shown, routes: '1.5' } }, 'AUTHORIZATION_REVIEW_CHANGED'], [{ ...review, limit: { units: '1' } }, 'AUTHORIZATION_REVIEW_CHANGED'], [{ ...review, wallets: null }, 'AUTHORIZATION_REVIEW_CHANGED'],
+        [limited({ units: '1000000', most: '1000001' }), 'AUTHORIZATION_LIMIT_UNPROVEN']] as const) expect(await start(workflow, session.accountId, bad as never), JSON.stringify(bad)).toEqual({ ok: false, code });
+      expect((await t.db.query('SELECT count(*)::int AS n FROM mcp_handoffs')).rows[0]).toEqual(before);
+      const started = await start(workflow, session.accountId, review); if (!started.ok) throw new Error(started.code);
+      const h1 = (await h.handoffs.forRequester(started.value.approvalId, editorScope(session.accountId), h.d.now()))!; expect(termsOf(h1)).toEqual(terms); expect(h1.requesterContext).not.toHaveProperty('funding');
+      // The run has them from its first moment, and its owner reads them on the approval page.
+      const claimed = await claimApproval(surface, secretOf(started.value.approvalUrl), [h.evm], true, h.d.now()), run = (await h.store.byHandoff(started.value.approvalId))!; expect(claimed.view.workflowRun!.terms).toEqual(terms); expect(agreedTerms(await h.store.authorizationFacts(run.runId))).toEqual(terms);
     } finally { await t.drop(); }
   });
 });

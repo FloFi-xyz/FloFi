@@ -1196,7 +1196,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   };
   // BUILD-FLOFI-UFA-004: a plan that several balances pay for runs as one workflow run, which holds them from its start (`workflow-runs/funding-reservation.ts`). Its steps are never signed one by one here,
   // where nothing would keep another plan from taking the same money. On the approval page each one still has its own simulation, Review and signature.
-  const fundingAction = <div className="canvas-lifecycle-control editor-run-control"><FundingRunAction workflow={state.workflow} steps={sequence?.steps.length ?? 0} pageWide={surface === 'workspace' && Boolean(presentation)}
+  const fundingAction = <div className="canvas-lifecycle-control editor-run-control"><FundingRunAction workflow={state.workflow} wallets={{ evm: connectedWallet.account, solana: solanaSession?.account.address ?? null }} steps={sequence?.steps.length ?? 0} pageWide={surface === 'workspace' && Boolean(presentation)}
     readiness={{ offered: true, ready: !lifecycleState.invalidWorkflow && !state.error && !simulateHeld, reason: lifecycleState.invalidWorkflow || state.error ? 'Fix the workflow on the Canvas before running it.' : simulateHeld ? heldReason : null }}/></div>;
   const simulateActionFor = (note: string | null, options: { readonly stay?: boolean; readonly inExecute?: boolean; readonly labelFor?: (action: CanvasAction) => string } = {}) => groupedPrimary ? groupedAction : fundingPlan ? fundingAction : sequenceRestore ? <div className="canvas-lifecycle-control sequence-restore-control">
       {/* The state and its answer, nothing else (owner, 2026-12-22). */}

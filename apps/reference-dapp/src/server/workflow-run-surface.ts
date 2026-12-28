@@ -20,7 +20,7 @@ import type { RunDelegationOps, WorkflowRunSurface } from '../platform/workflow-
 import { sequenceFacts } from '../workflow-runs/facts.ts';
 import type { UserFundedFacts } from '../workflow-runs/execution-groups.ts';
 import { createPgWorkflowRunStore } from '../workflow-runs/pg-store.ts';
-import type { FundingBalanceReader } from '../workflow-runs/funding-reservation.ts';
+import type { FundingBalanceReader, FundingFees } from '../workflow-runs/funding-reservation.ts';
 import { workflowRunsEnabled } from '../workflow-runs/service.ts';
 import { userFundedRuntime } from '../user-funded/runtime.ts';
 import { collectionBlocker } from '../platform-fee/activation.ts';
@@ -60,7 +60,7 @@ export async function workflowRunSurface(env: Env, host: ApprovalHost, runtime: 
     }),
     policyFor: kind => profiles[kind]?.policy ?? CLOSED, delegationFacts: delegation ? sequenceFacts(env).delegation : null,
     ...delegation ? { grantsOf: (owner: Parameters<typeof delegation.store.grants>[0]) => delegation.store.grants(owner) } : {}, newId: typedId,
-    delegationOps: delegation?.ops ?? null, fundingBalances: fundingBalances(env, host) };
+    delegationOps: delegation?.ops ?? null, fundingBalances: fundingBalances(env, host), fundingFees };
 }
 /**
  * BUILD-FLOFI-UFA-004: what the wallets of a new run hold now. The balances alone, asked again whatever is kept, and FloFi's own records once before, which loads the token catalogs their check needs under the
@@ -73,6 +73,11 @@ const fundingBalances = (env: Env, host: ApprovalHost): FundingBalanceReader => 
   const networks = read.networks.filter(network => network.status === 'READ' && network.tokens === 'ALL' && network.observedAt !== null), known = new Set<string>(networks.map(network => network.id));
   const held = read.holdings.filter(item => known.has(item.networkId) && item.unavailableCode === null && /^\d{1,78}$/.test(item.units));
   return { networks: new Map(networks.map(network => [network.id, network.observedAt!])), units: new Map(held.map(item => [`${item.networkId}:${item.native ? 'native' : item.address!.startsWith('0x') ? item.address!.toLowerCase() : item.address!}`, BigInt(item.units) - BigInt(item.frozenUnits ?? '0')])) };
+};
+/** BUILD-FLOFI-UFA-006: how network fees can be paid here now, from what the chat already reads for its estimate. What did not answer is unknown, and a plan that depends on it has no run. */
+const fundingFees = async (): Promise<FundingFees> => {
+  const [{ networkFeeFacts }, { readDisplayPrices }] = await Promise.all([import('./network-fee-facts.ts'), import('./build-estimate.ts')]), [facts, prices] = await Promise.all([networkFeeFacts().catch(() => null), readDisplayPrices().catch(() => null)]);
+  return { facts, prices: { ETH: prices?.ETH?.priceUsd, SOL: prices?.SOL?.priceUsd } };
 };
 
 /**

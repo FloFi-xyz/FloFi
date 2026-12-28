@@ -18,6 +18,7 @@ import { CLOSED_BATCH_RETRY_MS, CLOSED_BATCH_WATCH_MS, ADVANCE_REARM_COOLDOWN_MS
   type RunState, type StepState } from './state-machine.ts';
 import type { ExecutionGroup, GroupStrategy, SigningTime } from './execution-groups.ts';
 import { plannedGroupCode } from './owner-step-circle.ts';
+import { AUTHORIZATION_BOUND, AUTHORIZATION_RENEWED } from './run-authorization.ts';
 import { automationFirstStepClosed, automationRequestRefusal, takeUpAutomation } from './automation-gate.ts';
 import type { AfterClose } from '../user-funded/groups.ts';
 import type { TokenFeePaid } from '../user-funded/gas-payer.ts';
@@ -212,13 +213,18 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
   const settledBatch = (code: string | null, found: { readonly code: string; readonly closedAs?: string } | false | undefined) => code === WALLET_BATCH_OUTCOME_UNKNOWN && found
     && found.code === WALLET_BATCH_NOT_EXECUTED && typeof found.closedAs === 'string' ? found.closedAs : null;
 
+  const authorizationFacts = async (tx: Queryable, runId: string): Promise<readonly Pick<RunEvent, 'kind' | 'detail'>[]> =>
+    (await tx.query(`SELECT kind, detail FROM workflow_run_events WHERE tenant_id = $1 AND run_id = $2 AND kind = ANY($3::text[]) ORDER BY event_id`,
+      [tenantId, runId, [AUTHORIZATION_BOUND, AUTHORIZATION_RENEWED]])).rows.map(r => ({ kind: String(r.kind), detail: (r.detail ?? null) as Record<string, unknown> | null }));
+
   return {
     tenantId,
     /**
      * The run of an approval handoff, created once with all its steps PENDING (the same transaction); a repeated claim returns the existing
      * run unchanged. The caller has already verified the claim (wallet proof, requester rule, re-composition to the same hash).
      */
-    create: async (input: NewRun, now: Date, /** BUILD-FLOFI-UFA-004: what must hold for a new run to exist, checked once it is written and before anyone can see it. A refusal leaves nothing. */ holds?: (tx: Queryable, tenantId: string) => Promise<void>) => {
+    create: async (input: NewRun, now: Date, /** BUILD-FLOFI-UFA-004: what must hold for a new run to exist, checked once it is written and before anyone can see it. A refusal leaves nothing. */ holds?: (tx: Queryable, tenantId: string,
+      /** BUILD-FLOFI-UFA-006: writes a fact of the new run in the same transaction (what its owner agreed to, `run-authorization.ts`). */ append: (kind: string, detail: Readonly<Record<string, unknown>>) => Promise<void>) => Promise<void>) => {
       // Decided before the transaction: a failed check inside it would abort the run's own transaction.
       const recordOrigin = input.origin !== undefined && await revenueOriginsActive(db);
       const recordFee = input.feeBasis !== undefined && await feeAuthorizationsActive(db);
@@ -255,7 +261,7 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
             await tx.query('RELEASE SAVEPOINT platform_fee_authorization');
           } catch { await tx.query('ROLLBACK TO SAVEPOINT platform_fee_authorization'); }
         }
-        await holds?.(tx, tenantId);
+        await holds?.(tx, tenantId, async (kind, detail) => { await event(tx, input.runId, null, kind, null, detail); });
       }
       return runOf((await tx.query('SELECT * FROM workflow_runs WHERE tenant_id = $1 AND handoff_id = $2', [tenantId, input.handoffId])).rows[0]!);
       });
@@ -299,6 +305,8 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
         [tenantId, runId, Math.min(Math.max(1, limit), 500)])).rows.reverse().map(r => ({ stepIndex: r.step_index === null ? null : Number(r.step_index),
         kind: String(r.kind), code: str(r.code), detail: (r.detail ?? null) as Record<string, unknown> | null, at: date(r.at) }));
     },
+    /** BUILD-FLOFI-UFA-006: what its owner agreed to, and what they agreed to since (`run-authorization.ts`), oldest first. */
+    authorizationFacts: (runId: string) => authorizationFacts(db, runId),
     /** Compare-and-set on the run: from one of `from` at exactly `version`. Null when the run moved on (re-read it). */
     async transition(runId: string, expected: { readonly version: number; readonly from: readonly RunState[] }, to: RunState, patch: RunPatch,
       kind = 'RUN_STATE'): Promise<RunRecord | null> {
@@ -637,6 +645,7 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
             run,
             transition: (expected, to, patch, kind = 'RUN_STATE') => runUpdate(tx, runId, expected, to, patch, kind),
             appendEvent: (kind, code, detail) => event(tx, runId, null, kind, code, detail).then(() => undefined),
+            authorizationFacts: () => authorizationFacts(tx, runId),
             steps: async id => (await tx.query('SELECT * FROM workflow_run_steps WHERE tenant_id = $1 AND run_id = $2 ORDER BY step_index', [tenantId, id])).rows.map(stepOf),
             groups: async id => (await tx.query('SELECT * FROM workflow_run_groups WHERE tenant_id = $1 AND run_id = $2 ORDER BY group_index', [tenantId, id])).rows.map(groupOf),
             stepTransition: (id, stepIndex, from, to, patch, kind = 'STEP_STATE') => id === runId ? stepUpdate(tx, id, stepIndex, from, to, patch, kind) : Promise.resolve(null),
@@ -761,7 +770,8 @@ export async function singleStepRunsSupported(db: Queryable): Promise<boolean> {
 export type RunScope = {
   readonly run: RunRecord;
   readonly transition: (expected: { readonly version: number; readonly from: readonly RunState[] }, to: RunState, patch: RunPatch, kind?: string) => Promise<RunRecord | null>;
-  readonly appendEvent: (kind: string, code: string, detail: Readonly<Record<string, unknown>>) => Promise<void>;
+  readonly appendEvent: (kind: string, code: string | null, detail: Readonly<Record<string, unknown>>) => Promise<void>;
+  readonly authorizationFacts: () => Promise<readonly Pick<RunEvent, 'kind' | 'detail'>[]>;
   readonly steps: (runId: string) => Promise<readonly RunStepRecord[]>;
   readonly groups: (runId: string) => Promise<readonly GroupRecord[]>;
   readonly stepTransition: (runId: string, stepIndex: number, from: readonly StepState[], to: StepState, patch: StepPatch, kind?: string) => Promise<RunStepRecord | null>;

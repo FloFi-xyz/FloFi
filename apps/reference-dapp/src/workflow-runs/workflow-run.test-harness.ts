@@ -27,7 +27,7 @@ import { approvalLinkScheme, assembleApprovalSurface, createPgHandoffStore, fixe
   type WalletRef } from '../platform/index.ts';
 import type { WorkflowRunSurface } from '../platform/workflow-run-approvals.ts';
 import type { DelegationFacts } from './authorization-plan.ts';
-import type { FundingBalanceReader } from './funding-reservation.ts';
+import type { FundingBalanceReader, FundingFees } from './funding-reservation.ts';
 import { createPgWorkflowRunStore } from './pg-store.ts';
 import { advanceRun } from './runner.ts';
 import { WORKFLOW_RUN_ADVANCE_KIND } from './state-machine.ts';
@@ -115,6 +115,8 @@ export async function workflowRunHarness(db: Database, options: {
   readonly sequencesUserFunded?: boolean;
   /** BUILD-FLOFI-UFA-004: a plan that several balances pay for, with what the wallets hold (default: an ordinary run, which reads no balance). */
   readonly funding?: FundingBalanceReader;
+  /** BUILD-FLOFI-UFA-006: how network fees can be paid (default: nothing read, so only a whole reserve of the coin pays them). */
+  readonly fundingFees?: () => Promise<FundingFees>;
 } = {}) {
   const d = await delegationHarness(db, options.start ? { start: options.start } : {});
   const facts: DelegationFacts = options.delegation === false ? null : { mode: 'MOCKED_HARNESS', unavailable: null };
@@ -139,7 +141,7 @@ export async function workflowRunHarness(db: Database, options: {
       return rpc ? guarded(chain, 'read', 'MOCKED', rpc) : null;
     } } : null;
   const runs: WorkflowRunSurface = { store, runtime: flows.runtime, delegation: d.store, now: d.now, log, policyFor: () => policy, delegationFacts: facts,
-    ...userFundedFacts ? { userFundedFacts } : {}, userFunded, ...options.funding ? { fundingBalances: options.funding } : {},
+    ...userFundedFacts ? { userFundedFacts } : {}, userFunded, ...options.funding ? { fundingBalances: options.funding } : {}, ...options.fundingFees ? { fundingFees: options.fundingFees } : {},
     grantsOf: owner => d.store.grants(owner as Owner), newId: typedId,
     delegationOps: facts ? {
       review: (owner, run) => d.service.workflowRunWalletReview(owner as Owner, run as never),
