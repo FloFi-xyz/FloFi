@@ -1642,6 +1642,10 @@
       "path": "apps/reference-dapp/backend/nonce-conflict-cloud.pg.test.ts",
       "stage": "postgres"
     },
+    "app.backend.read-recovery": {
+      "path": "apps/reference-dapp/backend/read-recovery.test.ts",
+      "stage": "unit"
+    },
     "app.backend.load-failure": {
       "path": "apps/reference-dapp/backend/load-failure.test.ts",
       "stage": "unit"
@@ -1756,6 +1760,10 @@
     },
     "app.domain.canvas-execution": {
       "path": "apps/reference-dapp/src/domain/canvas-execution.test.ts",
+      "stage": "unit"
+    },
+    "app.components.canvas-step-action": {
+      "path": "apps/reference-dapp/src/components/canvas-step-action.test.tsx",
       "stage": "unit"
     },
     "app.components.live-canvas": {
@@ -7107,6 +7115,7 @@
         "apps/reference-dapp/backend/main.ts",
         "apps/reference-dapp/backend/preview-migration.ts",
         "apps/reference-dapp/backend/preview.ts",
+        "apps/reference-dapp/backend/read-recovery.ts",
         "apps/reference-dapp/backend/reconcile-pacing.ts",
         "apps/reference-dapp/backend/source-resolution.ts",
         "apps/reference-dapp/backend/workflow-run-worker.ts"
@@ -7115,6 +7124,7 @@
         "action-registry.engineering-regression",
         "app.backend.api-failover.pg",
         "app.backend.load-failure",
+        "app.backend.read-recovery",
         "app.backend.plain-node-closure",
         "app.backend.workflow-run-worker-startup.pg",
         "app.server.evm-transfer-reconciliation",
@@ -7801,6 +7811,7 @@
         "apps/reference-dapp/src/components/canvas-lifecycle-action.tsx",
         "apps/reference-dapp/src/components/canvas-navigator.tsx",
         "apps/reference-dapp/src/components/canvas-panel-reveal.tsx",
+        "apps/reference-dapp/src/components/canvas-step-action.tsx",
         "apps/reference-dapp/src/components/composer-card.tsx",
         "apps/reference-dapp/src/components/composition-panel.tsx",
         "apps/reference-dapp/src/components/connections-panel.tsx",
@@ -7901,6 +7912,7 @@
         "apps/reference-dapp/src/components/authorization-changes.tsx"
       ],
       "suites": [
+        "app.components.canvas-step-action",
         "app.components.funding-run-action",
         "app.components.canvas-panel-reveal",
         "app.components.dashboard.landed",

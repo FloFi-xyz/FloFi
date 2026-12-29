@@ -29,7 +29,9 @@ vi.mock('../app/approve-action', () => ({ workflowRunStatusHandoff: server.statu
 const browser = vi.hoisted(() => ({ send: vi.fn(), hashes: vi.fn(), handout: vi.fn() }));
 vi.mock('./user-funded-browser', () => ({ evmWalletKind: () => 'INJECTED', batchHandout: browser.handout, batchSponsorshipOf: () => null, keepBatchHandout: () => undefined, sendWalletBatch: browser.send, walletBatchHashes: browser.hashes, walletProfile: async () => ({}),
   signSolanaGroup: vi.fn(), signUserOperation: vi.fn() }));
-vi.mock('./wallet-proof', () => ({ useWalletProof: () => ({ proveEvm: vi.fn() }) }));
+const signIn = vi.hoisted(() => ({ prove: vi.fn(), session: vi.fn() }));
+vi.mock('./wallet-proof', () => ({ useWalletProof: () => ({ proveEvm: signIn.prove }) }));
+vi.mock('../app/wallet-session-action', () => ({ walletSessionStatus: signIn.session, solanaSessionStatus: vi.fn() }));
 const { useEditorWorkflowRun, EXECUTION_REFUSAL, EXECUTION_REASON, STEP_REFUSAL, reviewOffersStepByStep, BATCH_PREPARATION_VALIDITY_MS } = await import('./editor-workflow-run');
 const { translate } = await import('../i18n/locale');
 
@@ -639,5 +641,37 @@ describe('execution UX regression fixes: a previous workflow never surfaces in t
     render(); await poll();
     expect(server.status).toHaveBeenCalledWith(APPROVAL);
     expect(render().started).toBe(true);
+  });
+});
+
+describe('BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P06): a run read again after a reload asks for a sign-in only when there is no session', () => {
+  const missing = { ok: false, code: 'WORKFLOW_RUN_NOT_FOUND' };
+  async function load() {
+    storage.set(STORAGE_KEY, JSON.stringify([{ workflowId: workflow.workflowId, approvalId: APPROVAL, workflowHash: '0x' + '2'.repeat(64), owner: OWNER, revision: workflow.revision, at: '2026-11-25T15:00:00.000Z' }]));
+    server.status.mockResolvedValue(missing); render(); await poll(); await render().checkWallet(); return render();
+  }
+  beforeEach(() => { signIn.prove.mockReset(); signIn.session.mockReset(); });
+  it('a valid session of this wallet: another wallet\'s run, said without a signature; the run is kept', async () => {
+    signIn.session.mockResolvedValue({ account: OWNER });
+    expect((await load()).error).toBe('EDITOR_RUN_OTHER_WALLET');
+    expect(signIn.prove).not.toHaveBeenCalled(); expect(stored()?.approvalId).toBe(APPROVAL); expect(browser.send).not.toHaveBeenCalled();
+  });
+  it('signed in elsewhere between the two reads: its own run is read, never called another wallet\'s', async () => {
+    signIn.session.mockImplementation(async () => { server.status.mockResolvedValue({ ok: true, value: proposal }); return { account: OWNER }; });
+    const state = await load();
+    expect(state.run?.approvalId).toBe(APPROVAL); expect(state.error).toBeNull(); expect(signIn.prove).not.toHaveBeenCalled();
+  });
+  it('what is said of an unreadable session claims nothing about what was sent', () => {
+    expect(EXECUTION_REFUSAL.WALLET_SESSION_UNREADABLE).toBeDefined(); expect(EXECUTION_REFUSAL.WALLET_SESSION_UNREADABLE).not.toMatch(/sent/i);
+    expect(translate('PT', EXECUTION_REFUSAL.WALLET_SESSION_UNREADABLE!)).not.toBe(EXECUTION_REFUSAL.WALLET_SESSION_UNREADABLE);
+  });
+  it('a session that cannot be read: said, without a signature', async () => {
+    signIn.session.mockRejectedValue(new Error('offline'));
+    expect((await load()).error).toBe('WALLET_SESSION_UNREADABLE'); expect(signIn.prove).not.toHaveBeenCalled(); expect(signIn.session).toHaveBeenCalledTimes(2);
+  });
+  it.each([['none', null], ['another wallet\'s', { account: '0x' + 'cd'.repeat(20) }]])('%s: the legitimate sign-in is still asked, once, and the run is read again', async (_name, session) => {
+    signIn.session.mockResolvedValue(session); signIn.prove.mockImplementation(async () => { server.status.mockResolvedValue({ ok: true, value: proposal }); return { account: OWNER }; });
+    const state = await load();
+    expect(signIn.prove).toHaveBeenCalledOnce(); expect(state.run?.approvalId).toBe(APPROVAL); expect(browser.send).not.toHaveBeenCalled();
   });
 });

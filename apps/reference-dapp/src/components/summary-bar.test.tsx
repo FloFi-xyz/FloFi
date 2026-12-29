@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { CanvasHostsActionContext } from './canvas-step-action';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createElement, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -175,5 +176,22 @@ describe('Simulate footer status', () => {
   it('on Create, a pending network question is the one notice', () => {
     const html = renderToStaticMarkup(createElement(SummaryBar, { tab: 'Build', setTab: vi.fn(), overview: overview(), networkQuestion: true }));
     expect(html).toContain('Choose the network in the chat to simulate'); expect(html).not.toContain('No warnings');
+  });
+});
+
+describe('BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P02): a plan is never read as the request still open in the chat', () => {
+  const shown = (tab: 'Build' | 'Simulate' | 'Execute', requestOpen: boolean) => renderToStaticMarkup(createElement(SummaryBar, { tab, setTab: vi.fn(), requestOpen }));
+  it.each(['Build', 'Simulate', 'Execute'] as const)('says so on %s, and nothing when no request is open', tab => {
+    expect(shown(tab, true)).toContain('data-request-open'); expect(shown(tab, false)).not.toContain('data-request-open');
+  });
+  it.each(['Simulate', 'Execute'] as const)('also while the question is which network, on %s: the plan\'s own action is on screen there', tab => {
+    expect(renderToStaticMarkup(createElement(SummaryBar, { tab, setTab: vi.fn(), requestOpen: true, networkQuestion: true }))).toContain('data-request-open');
+  });
+  it('starting over is the footer\'s only while the Canvas is on screen; otherwise the footer is as it was', () => {
+    const bar = (canvas: boolean) => renderToStaticMarkup(createElement(CanvasHostsActionContext.Provider, { value: canvas }, createElement(SummaryBar, { tab: 'Execute', setTab: vi.fn(), canvasOwnsAction: true, canvasPrimaryAction: 'START OVER' })));
+    expect(bar(true)).toContain('START OVER');
+    // Also beside a card that still has its own action (simulating again after a declined request).
+    expect(renderToStaticMarkup(createElement(CanvasHostsActionContext.Provider, { value: true }, createElement(SummaryBar, { tab: 'Execute', setTab: vi.fn(), canvasOwnsAction: true, actionOnCanvas: true, primaryAction: 'SIGN', canvasPrimaryAction: 'START OVER' })))).toMatch(/START OVER/);
+    expect(bar(false)).not.toMatch(/START OVER|summary-primary-action|editor-bar/);
   });
 });

@@ -37,7 +37,7 @@ import { mentionsOwnFunds, portfolioSubjectOf } from '../domain/portfolio-intent
 import { applyMarketPatch, marketPatchOf } from '../domain/market-agent-context';
 import { backtestMemoryOf } from '../domain/backtest-scenario';
 import { openAutomationCard, openAutomationCards, type ChatMessage } from '../domain/chat-message';
-import { financialIntentOf, refuseShort, askedBeside, answerAgentAsk, automationReplaced, DRAFT_DISMISSED, askedLine, bounded, contactsNamed, failureText, limitAsked, keptFromModels, keptInstead, localReadFallback, noteSurfaceReply, optionChosen, requestsPrivacy, resolveSourceAsked, resolveWalletShare, sourceAsked, restNotDone, proposeFunding, proposeWithin, refuseLimit, refuseUnpaid, withStepFee, proposeHoldingSequence, refuseFunding, unfunded, automationCreated, automationDismissed, automationZoned, awaitingAmount as engineAwaitingAmount, awaitingNetwork as engineAwaitingNetwork, closeSegment, contextChange, emptyConversation, finishAgentTurn, finishTurn, observeWorkflow, phraseAgentOutcome, proposalApplied, recordProposal, startTurn, asksPortfolio, asksYields, asksGuardians, guardianCardsShown, guardianChosenTurn, guardiansSaved, needsWallets, portfolioKeyOf, portfolioOnlyTurn, withBalanceAmount, withContactsNamed, withRecall,
+import { financialIntentOf, refuseShort, askedBeside, answerAgentAsk, automationReplaced, DRAFT_DISMISSED, askedLine, bounded, contactsNamed, failureText, limitAsked, keptFromModels, keptInstead, localReadFallback, noteSurfaceReply, optionChosen, requestsPrivacy, resolveSourceAsked, resolveStepCap, resolveWalletShare, sourceAsked, stepQuoteAsked, draftAsStands, restNotDone, proposeFunding, proposeWithin, refuseLimit, refuseUnpaid, withStepFee, proposeHoldingSequence, refuseFunding, unfunded, automationCreated, automationDismissed, automationZoned, awaitingAmount as engineAwaitingAmount, awaitingNetwork as engineAwaitingNetwork, closeSegment, contextChange, emptyConversation, finishAgentTurn, finishTurn, observeWorkflow, phraseAgentOutcome, proposalApplied, recordProposal, startTurn, asksPortfolio, asksYields, asksGuardians, guardianCardsShown, guardianChosenTurn, guardiansSaved, needsWallets, portfolioKeyOf, portfolioOnlyTurn, withBalanceAmount, withContactsNamed, withRecall,
   type NamedContact, type PendingTurn, type PortfolioReadResult, type TurnStart, type AgentTurnResult, type CopilotConversation, type CopilotEnvironment, type CopilotReply, type CopilotResultV2, type CopilotVerified, type ReplyLearning } from '../domain/copilot-conversation';
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult, type NotRunKind, type SurfaceAsk } from '../domain/copilot-agent';
 import type { AccountAskContext } from '../state/copilot-account';
@@ -175,6 +175,8 @@ const UNREAD_RECALL = 'Flofi could not read what it needed for that, and said so
 const CONTACTS_AGAIN_MS = 2_500, CONTACTS_FIRST_MS = 6_000;
 /** How long a request that is complete waits for the balance it leaves from (BUILD-FLOFI-UFA-004). Later than this it is proposed without having been looked at. */
 const FUNDING_READ_MS = 5_000, FUNDING_KEPT_MS = 30_000;
+/** The amounts of one request FloFi reads by itself in a message (a request has eight steps at most), and how long it waits for the quote of one step. */
+const OPEN_AMOUNTS_PER_TURN = 8, STEP_QUOTE_MS = 6_000;
 /** What network fees are worked out with may take this long. */
 const FEE_READ_MS = 2_500;
 /** What a read answered, or null when it failed or took longer than this. */
@@ -530,8 +532,6 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     conversation.current = read.state; restored.current = { saved: read.saved, bound: read.bound, recipientIds: read.recipientIds }; reopened.current = true;
     return true;
   }, []);
-  /** Whether FloFi's own clarification question is open (the request still misses a required field). */
-  const drafting = useCallback(() => Boolean(conversation.current.draft), []);
   /** P08 (BUILD-FLOFI-PRODUCT-FIX-002): whether the agent holds a payment request while its own free-text question is open (no engine draft). */
   const holdsRequest = useCallback(() => !conversation.current.draft && Boolean(conversation.current.batchQuestion), []);
   /**
@@ -539,16 +539,27 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
    * would sign and the workflow it was asked against — null as soon as the workflow, the pending proposal or a wallet changed (the engine
    * would refuse that answer as stale), so a shortcut is never computed for another wallet or workflow.
    */
-  const awaitingAmountNow = useCallback((): { readonly request: AwaitingAmount; readonly evm: string | null; readonly solana: string | null; readonly workflow: Workflow } | null => {
+  const snapshotNow = useCallback(() => {
     const now = latest.current, store = now.workflow;
     const drafted = conversation.current.draft?.snapshot.workflow, workflow = aside.current && drafted === aside.current ? aside.current : store.state.workflow;
     const snapshot = { workflow, pending: store.pending, wallet: now.wallet.account, walletChainId: now.wallet.chainId,
       solanaOwner: activeNetworkScope() === 'ENGINEERING' ? now.orca.owner : positionOwners(now).solana };
+    return { snapshot, workflow, account: now.wallet.account };
+  }, []);
+  const awaitingAmountNow = useCallback((): { readonly request: AwaitingAmount; readonly evm: string | null; readonly solana: string | null; readonly workflow: Workflow } | null => {
+    const { snapshot, workflow, account } = snapshotNow();
     rebind(snapshot);
     const state = conversation.current, request = engineAwaitingAmount(state);
     if (!request || !state.draft) return null;
-    return contextChange(state.draft.snapshot, snapshot) ? null : { request, evm: now.wallet.account, solana: snapshot.solanaOwner, workflow };
-  }, []);
+    return contextChange(state.draft.snapshot, snapshot) ? null : { request, evm: account, solana: snapshot.solanaOwner, workflow };
+  }, [snapshotNow]);
+  /** Whether FloFi's own clarification question is open (the request still misses a required field). */
+  const drafting = useCallback(() => Boolean(conversation.current.draft), []);
+  /** BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P02): the same, for the plan on screen: once that plan changed, the engine takes the question as over. A reopened one is not bound by asking. */
+  const requestOpen = useCallback(() => {
+    const { draft } = conversation.current;
+    return Boolean(draft) && (restored.current !== null || contextChange(draft!.snapshot, snapshotNow().snapshot) !== 'WORKFLOW');
+  }, [snapshotNow]);
   /** P11 (BUILD-FLOFI-PRODUCT-FIX-010): the token the open question is about to spend, while FloFi only asks on which network. */
   const awaitingNetworkNow = useCallback(() => engineAwaitingNetwork(conversation.current), []);
   /** BUILD-FLOFI-UNIFIED-COPILOT-001: FloFi just explained a DeFi concept, so "não entendi" refers to it (not to an execution blocker). */
@@ -905,6 +916,27 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
         if (!unchanged()) return ended() ? null : fallback;
         return portfolio && resolveWalletShare(result.next, environmentNow(), portfolio) || fallback;
       };
+      // BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P01): every amount of a request of several that FloFi can read by itself, one after the other: the share of a balance a step leaves with, then the indicative
+      // delivery of an earlier step as the most the next one may use. What could not be read stays FloFi's question, or, in a draft, a card with its amount left to set.
+      const fillOpen = async (given: AgentTurnResult): Promise<AgentTurnResult | null> => {
+        let result: AgentTurnResult | null = given;
+        for (let filled = 0; filled < OPEN_AMOUNTS_PER_TURN; filled++) {
+          const open: AgentTurnResult = result;
+          result = await fillShare(open);
+          if (!result || ended()) return null;
+          const asked = result.reply.kind === 'CLARIFICATION' ? stepQuoteAsked(result.next, environmentNow()) : null;
+          if (asked) {
+            const { reply, next }: AgentTurnResult = result, original = next.draft!.snapshot;
+            const quote = await reading('find_routes', () => estimateGoalStep(asked.workflow as Parameters<typeof estimateGoalStep>[0], asked.owner, asked.destination, AbortSignal.timeout(STEP_QUOTE_MS)).catch(() => null));
+            if (ended()) return null;
+            if (contextChange(original, snapshotOf(environmentNow()))) return { reply, next };
+            result = quote && resolveStepCap(next, environmentNow(), quote.expected) || { reply, next };
+          }
+          // Nothing else was filled, or nothing is open any more.
+          if (result.reply.kind !== 'CLARIFICATION' || result.next.draft?.question === open.next.draft?.question && result.next.draft?.intent === open.next.draft?.intent) break;
+        }
+        return result.reply.kind === 'CLARIFICATION' && (stepQuoteAsked(result.next, environmentNow()) || engineAwaitingAmount(result.next)?.relative) && draftAsStands(result.next, environmentNow()) || result;
+      };
       const start = await locally(env => startTurn(before, text, env), { ...(devnetPercent ? contextNow() : sent), ...recipientsNow() });
       if (start === 'ENDED' || !start) return dropped;
       /** A local answer, with nothing of it a model's. */
@@ -916,7 +948,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       };
       if (start.kind === 'LOCAL') {
         if (ended()) return dropped;
-        const resolved = await fillShare(start);
+        const resolved = await fillOpen(start);
         const local = resolved && await route(resolved);
         return !local || ended() ? dropped : await own(local);
       }
@@ -1110,7 +1142,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
           if (base) { turnBase.current = base; aside.current = base; }
           const read: PendingTurn = base ? { ...asking, snapshot: snapshotOf(environmentNow()) } : asking, theirs = step.kind === 'WORDS' ? step.result : said;
           out = await answered(env => finishAgentTurn(read, theirs, { ...env, beside }, first ? undefined : state));
-          if (out) out = await fillShare(out);
+          if (out) out = await fillOpen(out);
         }
         if (!out || ended()) return dropped;
         // FloFi's engine stopped the capability the agent called (something is missing, or FloFi cannot do it): the model hears it once or twice, so it
@@ -1228,7 +1260,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   }, [interpret, portfolioAlone]);
   const proposalSentence = useCallback((command: Command | undefined) => command ? proposals.current.get(command) ?? null : null, []);
   return { mode, agent, enabled: mode === 'live' || mode === 'replay', mayInterpret: mode === 'loading' || mode === 'live' || mode === 'replay', busy, respond, streamed, stop, stoppable,
-    reset, proposalSentence, learning, refreshLearning, committed, clear, language, drafting, explaining, automationCreated: automationCreatedNow, automationDismissed: automationDismissedNow, automationZoned: automationZonedNow,
+    reset, proposalSentence, learning, refreshLearning, committed, clear, language, drafting, requestOpen, explaining, automationCreated: automationCreatedNow, automationDismissed: automationDismissedNow, automationZoned: automationZonedNow,
     pendingAside: () => {
       const current = conversation.current;
       return Boolean(current.draft?.question && current.transcript.at(-1)?.text !== askedLine(current.draft));

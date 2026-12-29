@@ -11,6 +11,7 @@ import { useLocale } from '../i18n/locale';
 import { EXECUTION_PHASE_TONE } from '../domain/execution-phase';
 import { RecipientFull } from './copy-value';
 import { STEPS_COMPLETED, type WorkflowProgressView } from '../domain/workflow-progress';
+import { useCanvasHostsAction } from './canvas-step-action';
 
 /** What the next step of a step-by-step workflow is, while the Execute view continues it in place (never back to Simulate). */
 export type SequenceContinuation = {
@@ -42,14 +43,35 @@ export function WorkflowProgressList({ progress, heading = true }: { progress: W
 }
 
 /** The next step's inline confirmation: "Step 2 of 2", what it spends and receives, and the one action (passed in by the shell). */
-export function SequenceContinuationPanel({ continuation, progress, action, steps = true, notices = null, back = null }: { continuation: SequenceContinuation; progress?: WorkflowProgressView | null; action: ReactNode;
+export function SequenceContinuationPanel({ continuation, progress, action, steps = true, notices = null, back = null, actionOnCanvas = false }: { continuation: SequenceContinuation; progress?: WorkflowProgressView | null; action: ReactNode;
   /** The per-step list; false where the Canvas cards beside the panel already state every step (the count stays). */ steps?: boolean;
+  /** BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P04/P05): the action is under the step's card, and the Canvas states what each step did. */ actionOnCanvas?: boolean;
   /** What needs attention, and the way back: this is the only panel of a continuing workflow. */ notices?: ReactNode; back?: ReactNode }) {
-  const { t } = useLocale();
+  const { t } = useLocale(), onCanvas = useCanvasHostsAction() && !steps;
   const count = progress && (steps ? <WorkflowProgressList progress={progress}/>
     : <p className="execution-status-progress" data-workflow-progress={`${progress.completed}/${progress.total}`}>{t(STEPS_COMPLETED, progress.completed, progress.total)}</p>);
-  const foot = back && <div className="execute-actions simulation-workspace-actions execution-status-actions">{back}</div>;
+  const foot = back && <div className={`execute-actions simulation-workspace-actions execution-status-actions${onCanvas ? ' execution-panel-actions' : ''}`}>{back}</div>;
   const c = continuation;
+  // P05: beside the Canvas only what the cards do not say stays: before the wallet, what this step's own Review states; when it cannot go on, why.
+  if (onCanvas) return <section className="execution-plan panel sequence-continuation" aria-label={t(c.status === 'COMPLETED' ? 'Workflow result' : 'Next step of this workflow')} data-sequence-step={`${c.current}/${c.total}`} data-continuation-status={c.status}
+    data-execution-actions={c.status === 'READY' && (c.recipient || c.priceImpact || c.cautions?.length) ? undefined : ''}>
+    <p className="sr-only" role="status">{progress ? t(STEPS_COMPLETED, progress.completed, progress.total) : null}</p>
+    {c.status === 'READY' && <>
+      <h2>{t(c.action)} · {c.network}</h2>
+      <dl className="simulation-summary-values sequence-continuation-values">
+        <div><dt>{t('Spends')}</dt><dd>{c.spends ?? '—'}</dd></div>
+        <div><dt>{t('Receives (estimate)')}</dt><dd>{c.receives ?? '—'}</dd></div>
+        {c.priceImpact && <div><dt>{t('Price impact')}</dt><dd>{c.priceImpact}</dd></div>}
+        {c.recipient && c.payer && <div><dt>{t('From wallet')}</dt><dd title={c.payer}>{`${c.payer.slice(0, 6)}…${c.payer.slice(-4)}`}<span className="sr-only">{c.payer}</span></dd></div>}
+      </dl>
+      {c.recipient && <RecipientFull address={c.recipient.address} own={c.recipient.own}/>}
+      {c.cautions?.map(caution => <p key={caution} className="review-panel-note review-panel-warning">{t(caution)}</p>)}
+    </>}
+    {(c.status === 'BLOCKED' || c.status === 'SIMULATE' && c.reason) && <p className="sequence-continuation-message" role="status">{c.reason ? t(c.reason) : t('Step {0} cannot continue right now.', c.current)}</p>}
+    {!actionOnCanvas && c.status !== 'COMPLETED' && <div className="canvas-primary-action execution-lifecycle-actions">{action}</div>}
+    {notices}
+    {foot}
+  </section>;
   if (c.status === 'COMPLETED') return <section className="execution-plan panel sequence-continuation sequence-completed" aria-label={t('Workflow result')} data-sequence-step={`${c.total}/${c.total}`} data-continuation-status="COMPLETED">
     <div className="execution-plan-heading"><div><p className="eyebrow">{t('Completed')}</p><h2>{t('All {0} steps completed.', c.total)}</h2></div></div>
     <div className="canvas-primary-action execution-lifecycle-actions">{action}</div>

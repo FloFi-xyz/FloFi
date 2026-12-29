@@ -8,6 +8,8 @@ import { WalletPendingNotice } from './wallet-pending-notice';
 import { usesFloFiWallet } from '../wallet/flofi-wallet-channel';
 import { floFiPrivyWalletIssue, useFloFiPrivy } from '../accounts/privy-context';
 import { FloFiWalletLockHint } from './flofi-wallet-continue';
+import { floFiWalletMessage } from '../wallet/flofi-signing';
+import { CanvasStepButton, stepButtonLook } from './canvas-step-action';
 
 /**
  * P03: pressing Simulate leaves the typed field alone. Leaving it applies the card by itself, which would redraw this control between the press and the
@@ -38,6 +40,8 @@ export function CanvasLifecycleAction(props: ExecutionControlsState & {
   draft?: (() => void) | undefined;
   /** P03: Simulate was pressed on a typed draft and its simulation starts as soon as it can (the network is still being checked): the press shows. */
   starting?: boolean | undefined;
+  /** BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P04): drawn as the round button under the step's card. The same action, checks and handlers. */
+  card?: boolean;
 }) {
   const { t, language } = useLocale();
   const c = props.controls, action = projectCanvasAction(c.current, c);
@@ -70,6 +74,19 @@ export function CanvasLifecycleAction(props: ExecutionControlsState & {
     if (next.kind === 'approve' || next.kind === 'execute') c.authorize(props.onExecute);
     if (next.kind === 'continue') { c.request(true); props.onExecute?.(); }
     if (next.kind === 'recover') c.checkStatus();
+  }
+  if (props.card) {
+    const look = props.starting && kind === 'simulate' ? 'busy' as const : draft ? 'act' as const : disabled && !processing && action.kind !== 'status' ? null : stepButtonLook(action, props.progress);
+    if (!look) return null;
+    const signs = kind === 'approve' || kind === 'execute' || kind === 'continue';
+    // The request the press opens first: a token approval the Review bound comes before the operation itself, and is named as what it is.
+    const next = props.progress?.steps.flatMap(step => step.operations).find(operation => operation.wallet && operation.state !== 'confirmed');
+    const name = (kind === 'approve' || kind === 'execute') && look === 'act' ? next?.approval ? 'Approve token use' : 'Sign and execute' : label;
+    return <>
+      <CanvasStepButton name={name} look={look} signs={signs} kind={kind} onClick={act}/>
+      {floFiIssue && signs && <div className="canvas-step-issue">{floFiIssue === 'FLOFI_WALLET_SIGN_IN_REQUIRED' ? <FloFiWalletLockHint account={props.wallet.account} issue={floFiIssue}/>
+        : <p role="status">{t(floFiWalletMessage(floFiIssue) ?? '')}</p>}</div>}
+    </>;
   }
   return <div className="canvas-lifecycle-control">
     {props.sequenceNote && <p className="canvas-sequence-note" role="note">{props.sequenceNote}</p>}

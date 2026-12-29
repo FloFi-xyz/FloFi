@@ -74,5 +74,15 @@ export function sessionEnded(namespace: SessionNamespace): void {
   generation += 1; known[namespace] = null;
   for (const listener of changed) listener();
 }
+/**
+ * BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P06): the session a sign-in would replace, read before the wallet is asked to sign. A read that failed says nothing about the session, so it is
+ * made once more and then refused: only the server's own "none", or another wallet's, may open a signature.
+ */
+export async function sessionBeforeSignIn<T>(read: () => Promise<T | null>): Promise<T | null> {
+  try { return await read(); } catch { /* asked once more */ }
+  await new Promise(resolve => setTimeout(resolve, SESSION_REREAD_MS));
+  try { return await read(); } catch { throw new Error('WALLET_SESSION_UNREADABLE'); }
+}
+const SESSION_REREAD_MS = 400;
 /** Only for tests: a new page. */
 export function resetSessionsForTests(): void { generation += 1; observedAccount = null; delete held.eip155; delete held.solana; delete known.eip155; delete known.solana; }

@@ -101,6 +101,30 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: the Router store simulat
   });
 });
 
+describe('BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P06): a session is signed again only when there is none', () => {
+  const unreadable = () => { const failed = Promise.reject(new Error('offline')); failed.catch(() => undefined); return failed; };
+  const longer = () => new Promise(resolve => setTimeout(resolve, 450));
+  it('a session that cannot be read right now is no reason to ask for a signature', async () => {
+    f.connected = { account: OWNER, chainId: '0x2105' }; read(); await settle();
+    f.opening = unreadable();
+    await act(() => store.simulate());
+    expect(f.calls).toEqual({ connect: 0, challenge: 0, signIn: 0, simulate: 0, personalSign: 0 }); expect(store.error).toBe('WALLET_SESSION_UNREADABLE');
+  });
+  it('one failed read is made again, and the session it finds is used', async () => {
+    f.connected = { account: OWNER, chainId: '0x2105' }; read(); await settle();
+    f.floFiSession = { account: OWNER, expiresAt: '2999-01-01T00:00:00.000Z' }; f.opening = unreadable();
+    const simulated = store.simulate(); setTimeout(() => { f.opening = null; }, 100);
+    await longer(); await act(() => simulated);
+    expect(f.calls).toMatchObject({ personalSign: 0, simulate: 1 });
+  });
+  it('a session past its end is asked for again, once', async () => {
+    f.connected = { account: OWNER, chainId: '0x2105' }; f.floFiSession = { account: OWNER, expiresAt: '2020-01-01T00:00:00.000Z' }; read(); await settle();
+    f.floFiSession = null;
+    await act(() => store.simulate());
+    expect(f.calls).toMatchObject({ personalSign: 1, signIn: 1, simulate: 1 });
+  });
+});
+
 describe('MASTER-003 P13: the opening read of the session runs beside a sign-in, no longer before it', () => {
   it('an answer from before the sign-in, late, neither ends the session it opened nor replaces it', async () => {
     const earlier = { account: '0x' + 'cd'.repeat(20), expiresAt: '2999-01-01T00:00:00.000Z' };

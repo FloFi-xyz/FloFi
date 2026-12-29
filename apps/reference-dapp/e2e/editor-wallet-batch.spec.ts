@@ -52,9 +52,11 @@ async function say(page: Page, text: string, label: string) {
   await expect(cards).toHaveCount(before + 1, { timeout: 20_000 });
   await expect(cards.nth(before)).toContainText(label);
 }
+const AUTHORIZE = 'Sign and execute';
 const panel = (page: Page) => page.getByRole('region', { name: 'Whole workflow', exact: true });
 /** Board 06: before anything is authorized, the Review's ONE primary action is the Editor footer's (the panel has no button of its own). */
-const footerAction = (page: Page) => page.locator('.summary-bar .summary-primary-action');
+/** BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P04): with the Canvas open the Review's ONE action is the round button under the card to sign. */
+const cardAction = (page: Page) => page.locator('.canvas-step-action');
 /**
  * BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: the run card (progress, and the receipt restored after a reload) keeps its heading, status, steps, rows and
  * links inside its border with the Review card's inset, at desktop and mobile widths, in the light and dark themes (the inset is the layout's, not
@@ -66,10 +68,11 @@ async function expectRunCardInset(page: Page) {
     await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
     const insets = await panel(page).evaluate(card => {
       const box = card.getBoundingClientRect(), border = parseFloat(getComputedStyle(card).borderLeftWidth);
-      return [...card.querySelectorAll('h3, .editor-run-status, .editor-run-summary-head, .editor-run-summary-rows, .editor-run-explorer')]
+      return [...card.querySelectorAll('.editor-run-links, .editor-run-links a')]
         .map(item => { const r = item.getBoundingClientRect(); return [item.className || item.tagName, Math.round(r.left - box.left - border), Math.round(box.right - r.right - border)] as const; });
     });
-    expect(insets.length, `${width} ${theme}`).toBeGreaterThan(5);
+    // BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P05): beside the Canvas a completed run keeps one link per step; its amounts are on the card.
+    expect(insets.length, `${width} ${theme}`).toBe(3);
     // Nothing (a full recipient, a long fee) overflows the card sideways.
     expect(await panel(page).evaluate(card => card.scrollWidth <= card.clientWidth), `${width} ${theme} overflow`).toBe(true);
     for (const [name, left, right] of insets) expect([name, left >= minimum, right >= minimum], `${width} ${theme} ${name}: ${left} / ${right}`).toEqual([name, true, true]);
@@ -117,8 +120,8 @@ test('Swap → Supply → Borrow on Base: the Editor asks the wallet for ONE wal
   expect(log.sent).toEqual([]);
 
   // Authorize: the sign-in proof, then exactly ONE wallet_sendCalls carrying the prepared atomic batch.
-  await expect(page.locator('main, .summary-bar').getByRole('button', { name: 'Execute workflow', exact: true })).toHaveCount(1);
-  await footerAction(page).getByRole('button', { name: 'Execute workflow', exact: true }).click();
+  await expect(page.locator('main, .summary-bar').getByRole('button', { name: AUTHORIZE, exact: true })).toHaveCount(1);
+  await cardAction(page).getByRole('button', { name: AUTHORIZE, exact: true }).click();
   await expect(panel(page).locator('[role=status]', { hasText: 'Workflow completed' })).toBeVisible({ timeout: 90_000 });
   expect(log.sent).toHaveLength(1);
   const batch = log.sent[0]!;
@@ -155,7 +158,7 @@ test('Swap → Supply → Borrow on Base: the Editor asks the wallet for ONE wal
   await expect(panel(page).locator('[role=status]', { hasText: 'Workflow completed' })).toBeVisible();
   // BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P04): what ran, its amounts, its fee and its explorer links are in view; no disclosure hides anything else.
   await expect(panel(page).locator('details')).toHaveCount(0);
-  await expect(panel(page).getByRole('button', { name: 'Execute workflow', exact: true })).toHaveCount(0);
+  await expect(panel(page).getByRole('button', { name: AUTHORIZE, exact: true })).toHaveCount(0);
   // Settled: a finished run, once shown, has nothing left to do (no automatic recovery or status poll applies to a COMPLETED run). For 5 more
   // seconds the wallet must never be asked to send again (even a duplicate the wallet refuses is logged), and the chain still holds exactly
   // the one batch. (Reading back a batch the wallet holds after a reload is covered by the unit tests of the Editor's recovery.)
@@ -184,7 +187,7 @@ test('Batch Payment reviews two 0.1 USDC legs, sends one atomic batch and restor
   await continueToAuthorization(page).click();
   await expect(panel(page)).toContainText(/Planned total\s*0\.2 USDC/);
   expect(log.sent).toHaveLength(0);
-  await footerAction(page).getByRole('button', { name: 'Execute workflow', exact: true }).click();
+  await cardAction(page).getByRole('button', { name: AUTHORIZE, exact: true }).click();
   await expect(panel(page)).toHaveAttribute('data-run-state', 'COMPLETED', { timeout: 90_000 });
   expect(log.sent).toHaveLength(1);
   expect(log.sent[0]).toMatchObject({ chainId: BASE, from: owner, atomicRequired: true });
@@ -196,8 +199,12 @@ test('Batch Payment reviews two 0.1 USDC legs, sends one atomic batch and restor
   await openEditorSection(page, 'Execute');
   await panel(page).getByRole('button', { name: 'Load workflow progress', exact: true }).click();
   await expect(panel(page)).toHaveAttribute('data-run-state', 'COMPLETED', { timeout: 60_000 });
-  await expect(panel(page)).toContainText(/Planned total\s*0\.2 USDC/);
-  await expect(panel(page).getByText('You sent', { exact: true })).toHaveCount(2);
+  // The card states what was sent; the panel keeps each payment's transaction and none of the step-by-step path's advice.
+  const paid = page.locator('.composer-card').filter({ hasText: 'Batch Payment' }).first();
+  for (const text of ['Completed', '0.2', 'USDC', '2 recipients']) await expect(paid).toContainText(text);
+  await expect(panel(page).getByRole('link', { name: /View transaction/ })).toHaveCount(2);
+  await expect(page.locator('.canvas-review-dock')).not.toContainText('Simulate again');
+  await expect(page.getByRole('button', { name: /^Back to (the )?Canvas$/ })).toHaveCount(1);
   await expectRunCardInset(page);
   expect(log.sent).toHaveLength(1);
   expect(await control<number>('MOCK_batches')).toBe(1);

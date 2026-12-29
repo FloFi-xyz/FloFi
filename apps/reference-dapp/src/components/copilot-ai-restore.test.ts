@@ -23,8 +23,9 @@ import type { SavedRecipient } from '../domain/saved-recipients';
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 const f = vi.hoisted(() => ({ store: null as unknown as Record<string, unknown>, wallet: { account: null as string | null, chainId: null as string | null },
   status: null as unknown as Promise<{ mode: string }>, configured: undefined as string | undefined, catalogs: null as Promise<void> | null,
-  recipients: [] as unknown[], recipientStatus: 'READY' as string, interpret: vi.fn(), readBalance: vi.fn(), agent: vi.fn(), learning: vi.fn() }));
+  recipients: [] as unknown[], recipientStatus: 'READY' as string, interpret: vi.fn(), readBalance: vi.fn(), agent: vi.fn(), quote: vi.fn(), learning: vi.fn() }));
 vi.mock('../appv2/portfolio-store', () => ({ shortcutPortfolio: f.readBalance }));
+vi.mock('../state/build-estimate', async original => ({ ...await original<typeof import('../state/build-estimate')>(), estimateGoalStep: (...args: unknown[]) => f.quote(...args) }));
 vi.mock('../state/copilot-agent-stream', () => ({ streamCopilotAgent: f.agent }));
 vi.mock('../app/copilot-action', () => ({ copilotStatus: () => f.status, copilotInterpret: (...args: unknown[]) => f.interpret(...args), copilotTurnReport: async () => undefined }));
 vi.mock('../app/learning-action', () => ({ learningStatus: async () => f.learning(), learningFeedback: async () => undefined, learningObserve: async () => undefined,
@@ -132,7 +133,7 @@ describe('useCopilotInterpreter: a kept question reopened (review CHAT-12)', () 
     const copilot = await opened();
     copilot.clear();
     expect(copilot.restore(saved)).toBe(true);
-    expect(copilot.drafting()).toBe(true);
+    expect(copilot.drafting()).toBe(true); expect(copilot.requestOpen()).toBe(true);
     expect(copilot.restorable()).toEqual(saved);
     // A question about something else, answered by FloFi itself while the question stays open (still unbound here: another network).
     expect(await copilot.respond('What does supply mean?')).toMatchObject({ kind: 'ANSWER' });
@@ -148,6 +149,10 @@ describe('useCopilotInterpreter: a kept question reopened (review CHAT-12)', () 
     let copilot = await opened();
     copilot.clear(); expect(copilot.restore(saved)).toBe(true);
     expect(copilot.awaitingAmount()?.request).toEqual(request);
+    // Bound now: the plan does not hold the request. Once the plan itself changed, the engine takes the question as over, and nothing is said of it.
+    expect(copilot.requestOpen()).toBe(true);
+    const plan = (f.store as { state: { workflow: Workflow } }).state, asked = plan.workflow; plan.workflow = { ...plan.workflow, revision: plan.workflow.revision + 1 }; expect(copilot.requestOpen()).toBe(false);
+    plan.workflow = asked; expect(copilot.requestOpen()).toBe(true);
     const expected = asking.say('5')!;
     expect(expected.kind).toBe('PROPOSAL');
     expect(await copilot.respond('5')).toMatchObject({ kind: 'PROPOSAL', sentence: expected.sentence, command: expected.command });
@@ -334,6 +339,29 @@ describe('wallet-relative Copilot in Chat and Canvas', () => {
     expect(f.readBalance).toHaveBeenCalledWith(f.wallet.account, null, 'evm', 0);
     expect(f.agent).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(f.agent.mock.calls[0]![0])).not.toContain('123456789');
+  });
+  // BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P01): the reported conversation, from the message to the proposal, with one read of the balance and one quote.
+  const two = async (draft = false) => {
+    const { copilot, balance } = await setup();
+    f.agent.mockReset(); f.quote.mockReset();
+    f.agent.mockResolvedValue({ ok: true, text: '', lifecycle: null, intent: { ...intent.composition([act.swap({ network: 'ARBITRUM', inputAsset: 'USDC', outputAsset: 'WETH', amount: null }), act.bridge({ sourceNetwork: 'ARBITRUM', destinationNetwork: 'BASE', asset: 'WETH', amount: null })]), ...draft ? { draft: true } : {} },
+      typed: { steps: [{ share: { kind: 'PERCENT', value: '50' } }, {}] } });
+    return { copilot, balance };
+  };
+  it('composes a share of the balance and what it delivers without asking for either amount', async () => {
+    const { copilot, balance } = await two();
+    f.readBalance.mockResolvedValue(balance); f.quote.mockResolvedValue({ expected: '0.0321' });
+    const reply = await copilot.respond('Trocar metade do meu USDC por WETH na Arbitrum e passar pra Base');
+    expect(reply).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_SEQUENCE', steps: [{ input: { amount: '61.728394' } }, { input: { amount: '0.0321', destination: 'base' } }] } });
+    expect(f.agent).toHaveBeenCalledTimes(1); expect(f.quote).toHaveBeenCalledTimes(1);
+  });
+  it('keeps the request when the quote does not answer, and finishes it when it is asked to continue', async () => {
+    const { copilot, balance } = await two();
+    f.readBalance.mockResolvedValue(balance); f.quote.mockResolvedValue(null);
+    expect(await copilot.respond('Trocar metade do meu USDC por WETH na Arbitrum e passar pra Base')).toMatchObject({ kind: 'CLARIFICATION' });
+    f.quote.mockResolvedValue({ expected: '0.0321' });
+    expect(await copilot.respond('Continuar meu pedido')).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_SEQUENCE' } });
+    expect(f.agent).toHaveBeenCalledTimes(1);
   });
   it('never applies a late result after the conversation ends', async () => {
     const { copilot, balance } = await setup();

@@ -56,6 +56,13 @@ it('a simulation FloFi starts by itself asks the wallet for nothing without a se
   expect(f.signIns).toBe(0); expect(store.error).toBe('WALLET_SESSION_REQUIRED');
   await store.simulate(); await settle(); expect(f.signIns).toBe(1);
 });
+// BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P06): after a swap, the bridge needs the session the page already has. A read that failed never costs a signature.
+it('a session that cannot be read right now asks the wallet for nothing, and says so', async () => {
+  read(); await settle();
+  const failed = Promise.reject(new Error('offline')); failed.catch(() => undefined); f.opening = failed;
+  await store.simulate().catch(() => undefined); await settle();
+  expect(f.signIns).toBe(0); expect(store.error).toBe('WALLET_SESSION_UNREADABLE');
+});
 it('a session that ended is not kept as signed in, so the owner can sign in again without a reload', async () => {
   f.opening = Promise.resolve({ account: OWNER }); read(); await settle(); expect(store.signedIn).toBe(true);
   f.opening = null; sessionEnded('eip155'); await settle(); expect(store.signedIn).toBe(false);

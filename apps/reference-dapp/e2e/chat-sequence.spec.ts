@@ -10,7 +10,7 @@
  * scripted owner confirmations): MOCKED, no public provider, RPC or broadcast; a chat message is never a signature.
  */
 import type { APIRequestContext, Page } from '@playwright/test';
-import { test, expect, readWorkflowIr, AUTHORIZE_IN_WALLET } from './fixtures';
+import { test, expect, readWorkflowIr, AUTHORIZE_REVIEW, runAction } from './fixtures';
 import { installJourneyWallet, walletRequests } from './journey-fixtures';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
 import { expectEditorSection, openBuilder, openEditorSection, openSimulationReviewPanel, reloadBuilder, showMobilePane, expectWalletProvider, ROLLBACK_SHELL, expectNoSidewaysScroll } from './build-entry-navigation';
@@ -144,19 +144,22 @@ test('P0 hotfix: step 2 continues in Execute without the Simulate stage; N of N 
   // The owner follows the run in Execute while answering the chat (the chat stays beside the stage).
   await openEditorSection(page, 'Execute');
   const workspace = page.getByRole('main', { name: 'Execution workspace', exact: true });
-  // One panel follows the workflow: its count is said once, by the step continuing here or by the run in progress.
+  // P05: the cards count the workflow; no panel repeats it in writing.
   const count = workspace.locator('.execution-status-progress');
   await executeStep(page, owner, 1, 2);
   // Step 1 reconciled: the stage stays Execute and step 2 continues here — simulated by FloFi (read-only), presented inline, never "Review required".
   const next = page.locator('.sequence-continuation[data-sequence-step="2/2"]');
   await expect(next).toBeVisible({ timeout: 45_000 });
   await expectEditorSection(page, 'Execute');
-  await expect(next).toContainText('Step 2 of 2');
-  await expect(next).toContainText('Step 1 completed: 0.0005 WETH received.');
+  // P07: what step 1 delivered is on its own card, proven by its record; the panel says only what step 2 will do.
+  const stepCards = workspace.locator('.simulation-workflow-canvas .composer-card');
+  await expect(stepCards.first()).toContainText('You received'); await expect(stepCards.first()).toContainText('0.0005');
   await expect(next).toHaveAttribute('data-continuation-status', 'READY', { timeout: 45_000 });
   await expect(next).toContainText('0.0005 WETH');
-  await expect(next.locator('[data-workflow-progress="1/2"]')).toHaveText('1 of 2 steps completed');
-  await expect(count).toHaveCount(1); await expect(workspace.locator('.execution-status-panel')).toHaveCount(0);
+  await expect(next).toContainText('1 of 2 steps completed'); await expect(count).toHaveCount(0);
+  // The card of step 2 reads the step that will be signed: what was delivered, not the 0.001 WETH written before anything ran.
+  await expect(stepCards.nth(1)).toContainText('0.0005'); await expect(stepCards.nth(1)).not.toContainText('0.001');
+  await expect(workspace.locator('.execution-status-panel')).toHaveCount(0);
   await expect(workspace).not.toContainText(/Review required|Simulate again|Back to simulation|Workflow changed/);
   expect(owner.requested()).toBe(2); expect(await owner.sends()).toBe(2);
 
@@ -168,10 +171,10 @@ test('P0 hotfix: step 2 continues in Execute without the Simulate stage; N of N 
   await openEditorSection(page, 'Execute');
   const resumed = page.locator('.sequence-continuation[data-sequence-step="2/2"]');
   await expect(resumed).toBeVisible({ timeout: 45_000 });
-  await expect(resumed.locator('[data-workflow-progress="1/2"]')).toBeVisible();
+  await expect(resumed).toContainText('1 of 2 steps completed');
   await expect(workspace.locator('.canvas-execution-badge[data-visual="done"]')).toHaveCount(1);
   if (await resumed.getAttribute('data-continuation-status') !== 'READY') {
-    const simulate = resumed.getByRole('button', { name: /^Simulate (workflow|again)$/ });
+    const simulate = runAction(page).getByRole('button', { name: /^Simulate (workflow|again)$/ });
     await expect(simulate).toBeEnabled({ timeout: 30_000 }); await simulate.click();
   }
   await expect(resumed).toHaveAttribute('data-continuation-status', 'READY', { timeout: 45_000 });
@@ -180,35 +183,36 @@ test('P0 hotfix: step 2 continues in Execute without the Simulate stage; N of N 
   expect(owner.requested()).toBe(2);
 
   // One owner click accepts step 2's own fresh Review and opens its wallet request; the stage stays Execute.
-  await resumed.getByRole('button', { name: AUTHORIZE_IN_WALLET, exact: true }).click();
+  await runAction(page).getByRole('button', { name: AUTHORIZE_REVIEW }).click();
   await expect.poll(owner.requested).toBe(3);
   // The chat follows the same execution: a Review authorized here never reads there as one that lapsed.
   await expect(chat(page)).not.toContainText('This review can no longer be authorized');
   await expectEditorSection(page, 'Execute');
   await owner.confirm();
-  const go = page.locator('.canvas-primary-action').getByRole('button', { name: 'Continue to swap', exact: true });
+  const go = runAction(page).getByRole('button', { name: 'Continue to swap', exact: true });
   await expect(go).toBeEnabled({ timeout: 30_000 });
   // Step 2's approval is confirmed: the step is not reconciled, so the whole workflow still counts 1 of 2.
-  await expect(count.first()).toContainText('1 of 2 steps completed');
+  await expect(workspace.locator('.canvas-execution-badge[data-visual="done"]')).toHaveCount(1);
   await go.click(); await expect.poll(owner.requested).toBe(4);
   await owner.confirm();
   // N of N only once the last step reconciled; the workflow is Completed with every step and nothing asks for a Review again.
-  await expect(count.first()).toHaveText('2 of 2 steps completed', { timeout: 45_000 });
-  await expect(workspace.locator('.canvas-execution-badge[data-visual="done"]')).toHaveCount(2);
+  await expect(workspace.locator('.canvas-execution-badge[data-visual="done"]')).toHaveCount(2, { timeout: 45_000 });
   await expect(workspace).toContainText('Execution completed');
+  // BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P07): step 2 spent the 0.0005 WETH step 1 delivered, not the 0.001 written before; so says its card.
+  await expect(workspace.locator('.composer-card').nth(1)).toContainText('0.0005'); await expect(workspace.locator('.composer-card').nth(1)).not.toContainText('0.001');
   // A finished workflow leaves no question open about its last step.
   await expect(page.getByRole('button', { name: 'Yes, I confirm', exact: true })).toHaveCount(0);
   await expect(workspace).not.toContainText(/Review required|Simulate again|Workflow changed/);
-  await expect(page.locator('.canvas-primary-action [data-lifecycle-action="simulate"]')).toHaveCount(0);
+  await expect(runAction(page).locator('[data-lifecycle-action="simulate"]')).toHaveCount(0);
   expect(await owner.sends()).toBe(4);
 
   // Reload after completion: the Canvas and the completed progress stay; nothing is simulated, offered or sent again.
   await reloadBuilder(page);
   await expect(cards(page)).toHaveCount(2);
   await openEditorSection(page, 'Execute');
-  await expect(page.locator('.execute-workspace .execution-status-progress')).toHaveText('2 of 2 steps completed', { timeout: 45_000 });
+  await expect(workspace.locator('.canvas-execution-badge[data-visual="done"]')).toHaveCount(2, { timeout: 45_000 });
   await expect(page.getByRole('main', { name: 'Execution workspace', exact: true })).not.toContainText(/Review required|Simulate again|Workflow changed/);
-  await expect(page.locator('.canvas-primary-action [data-lifecycle-action="simulate"], .canvas-primary-action [data-lifecycle-action="approve"]')).toHaveCount(0);
+  await expect(runAction(page).locator('[data-lifecycle-action="simulate"], [data-lifecycle-action="approve"]')).toHaveCount(0);
   await page.waitForTimeout(1_000);
   expect(owner.requested()).toBe(4); expect(await owner.sends()).toBe(4);
   expect(errors).toEqual([]); networkGuard.assertClean();

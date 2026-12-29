@@ -13,6 +13,7 @@ export const portugueseWalletResolution: Readonly<Record<string, string>> = {
     'A FloFi ainda está verificando as suas carteiras para a rede de destino. Tente de novo em instantes. Nada foi assinado ou enviado.',
   'The destination wallet is not a valid address on the destination network. Check it on the Bridge card, then simulate again. Nothing was signed or sent.':
     'A carteira de destino não é um endereço válido na rede de destino. Confira no card de Bridge e simule de novo. Nada foi assinado ou enviado.',
+  'FloFi could not check your wallet sign-in. Nothing was signed or sent. Try again.': 'A FloFi não conseguiu verificar o login da sua carteira. Nada foi assinado nem enviado. Tente de novo.',
   'Your wallet sign-in expired. Simulate again and sign the sign-in message; it moves no funds and authorizes no transaction. Nothing was signed or sent.':
     'O acesso com a sua carteira expirou. Simule de novo e assine a mensagem de acesso; ela não move fundos nem autoriza transações. Nada foi assinado ou enviado.',
   'Your wallet is on another network than this step\'s source network. Switch your wallet to the source network, then try again. Nothing was signed or sent.':
@@ -67,6 +68,7 @@ export const portugueseWalletResolution: Readonly<Record<string, string>> = {
     'Você tem mais de uma carteira {1} que pode receber em {0}. Conecte aqui a que recebe os tokens. Nada foi assinado ou enviado.',
   'FloFi could not read which {1} wallets your account has for {0}. Try again, or connect the one that receives the tokens here. Nothing was signed or sent.':
     'A FloFi não conseguiu ler quais carteiras {1} a sua conta tem para {0}. Tente novamente ou conecte aqui a que recebe os tokens. Nada foi assinado ou enviado.',
+  'FloFi could not check your wallet sign-in. Try again.': 'A FloFi não conseguiu verificar o login da sua carteira. Tente novamente.',
   'No wallet was connected.': 'Nenhuma carteira foi conectada.',
   'Checking your wallets': 'Verificando suas carteiras',
   'No wallet was connected. You can still open the Canvas to enter its public address.':

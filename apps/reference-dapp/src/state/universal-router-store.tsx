@@ -29,7 +29,7 @@ import type { DiscoveryResult } from '../server/universal-router/discovery';
 import type { UniversalRecord, UniversalWalletDiagnostic } from '../server/universal-router/types';
 import { bridgeEstimateRequest } from '../domain/bridge-estimate';
 import { deploymentCapability } from './capability-snapshot';
-import { announceProof, knownSession, sharedSolanaSession, sharedWalletSession, whenSessionChanges } from './session-status';
+import { announceProof, knownSession, sharedSolanaSession, sharedWalletSession, whenSessionChanges, sessionBeforeSignIn } from './session-status';
 
 /**
  * BUILD-CROSSCHAIN-UNIVERSAL-001 browser state for the universal Cross-chain Router. The server-held run is authoritative; this store keeps a
@@ -262,7 +262,7 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
       let current = await wallet.session(); if (!current && interactive) current = await wallet.connect();
       if (!current) throw new Error('UNIVERSAL_WALLET_REQUIRED');
       if (sessions.EVM === current.account) return current.account;
-      const existing = await walletSessionStatus().catch(() => null);
+      const existing = await sessionBeforeSignIn(walletSessionStatus);
       if (existing?.account === current.account) { setSessions(s => ({ ...s, EVM: existing.account })); return existing.account; }
       if (!interactive) throw new Error('WALLET_SESSION_REQUIRED');
       const provider = injected(); if (!provider) throw new Error('UNIVERSAL_WALLET_REQUIRED');
@@ -276,7 +276,7 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
     const current = solana.session?.chain === 'solana:mainnet' ? solana.session : null;
     if (!current) throw new Error('UNIVERSAL_SOLANA_WALLET_REQUIRED');
     if (sessions.SOLANA === current.account.address) return current.account.address;
-    const existing = await solanaSessionStatus().catch(() => null);
+    const existing = await sessionBeforeSignIn(solanaSessionStatus);
     if (existing?.account === current.account.address) { setSessions(s => ({ ...s, SOLANA: existing.account })); return existing.account; }
     if (!interactive) throw new Error('WALLET_SESSION_REQUIRED');
     const { message } = unwrap(await solanaSignInChallenge(current.account.address));
