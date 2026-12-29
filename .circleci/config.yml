@@ -77,7 +77,7 @@ executors:
 commands:
   # CircleCI's checkout clones without file contents and downloads them (150 MB) in a second request, which had no limit: six took 9 to
   # 31 minutes, against a median of 11 seconds. Git itself bounds it here: below 1 MiB/s for 30 seconds it drops the connection and asks
-  # the next promisor remote, which is the same repository on a new connection. Three attempts in all, then the checkout fails.
+  # the next promisor remote. The two added here come first and `origin` last, all the same repository. After three the checkout fails.
   # The `checkout` step, its access and the revision it selects are CircleCI's own. Rollback: use `checkout` in place of this command.
   checkout-revision:
     description: "CircleCI's checkout with a minimum speed and two more attempts, then the revision's identity"
@@ -99,19 +99,28 @@ commands:
           name: "Verify the checked out revision"
           command: |
             set -euo pipefail
+            # One line per file download, from the record of the downloads themselves. The record holds command lines, so it is never printed.
+            trace=/tmp/flofi-checkout-trace
+            mv "$trace" "$trace.checkout" || touch "$trace.checkout"
             for key in http.lowSpeedLimit http.lowSpeedTime trace2.eventTarget trace2.configParams; do
               git config --global --unset "$key" || echo "WARNING: $key was not set after the checkout"
             done
             for retry in flofi-retry-1 flofi-retry-2; do git config --global --remove-section "remote.$retry" || true; done
-            # Counts only: the trace holds command lines, so it is never printed or kept.
-            trace=/tmp/flofi-checkout-trace
-            bounded="$(grep -c '"param":"http.lowspeedlimit"' "$trace" || true)"
-            attempts="$(grep '"event":"start"' "$trace" | grep -c '"--filter=blob:none","--stdin"' || true)"
-            rm -f "$trace"
-            echo "File downloads by the checkout: ${attempts:-0}"
-            if [ "${bounded:-0}" = 0 ]; then echo "WARNING: the checkout did not read the download limit"; fi
+            awk '
+              function field(name) { return match($0, "\"" name "\":\"?[^\",}]*") ? substr($0, RSTART + length(name) + 3, RLENGTH - length(name) - 3) : "" }
+              { sid = field("sid"); sub(/^"/, "", sid) }
+              /"event":"start"/ && /"--filter=blob:none","--stdin"/ { match($0, /"fetch","[^"]*"/); remote[sid] = substr($0, RSTART + 9, RLENGTH - 10) }
+              /"param":"http.lowspeedlimit"/ { limit[sid] = 1 }
+              /"event":"exit"/ && sid in remote {
+                printf "File download %d from %s: exit %s after %.1f s\n", ++count, remote[sid], field("code"), field("t_abs")
+                if (limit[sid]) bounded++
+              }
+              END { if (!count || bounded < count) print "WARNING: a file download did not read the limit, or none was recorded" }
+            ' "$trace.checkout"
+            rm -f "$trace" "$trace.checkout"
             test "$(git rev-parse HEAD)" = "$CIRCLE_SHA1"
-            test -z "$(git status --porcelain)"
+            changes="$(git status --porcelain)"
+            test -z "$changes"
   prepare-certification:
     description: "Disposable workspace, the exact approved Node and pnpm, and the frozen install"
     steps:

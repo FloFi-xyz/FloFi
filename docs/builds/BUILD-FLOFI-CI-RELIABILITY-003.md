@@ -30,9 +30,9 @@ Pipeline 1055 (`0e896932`, #400) took 39m33. `certification-unit` ended it, and 
 
 1. Before: Git's minimum speed (`http.lowSpeedLimit` 1 MiB/s for 30 seconds) and two more promisor remotes with the same repository's address.
 2. CircleCI's own `checkout`, unchanged. It still chooses the revision and uses its own access.
-3. After: remove those settings, print how many downloads were made, and require `HEAD` to be `CIRCLE_SHA1` with a clean tree.
+3. After: print each download with its remote, result and seconds, remove those settings, and require `HEAD` to be `CIRCLE_SHA1` with a clean tree.
 
-When a download is too slow Git closes it and asks the next remote, on a new connection. After three the checkout fails, and so does the job. Git checks every
+Git asks the two added remotes first and `origin` last. They read the public repository without a credential, as anyone can. When a download is too slow Git closes it and asks the next remote, on a new connection. After three the checkout fails, and so does the job. Git checks every
 object against its own id, so another attempt cannot bring other content. No checkout of our own was needed, which 001 had left as the owner's decision.
 
 **Why 1 MiB/s.** It is about 30 times below the normal speed and 3.5 times above the fastest of the six. A limit only for a stopped connection could have missed all six.
@@ -48,6 +48,7 @@ HTTP server on loopback. Only the address and the seconds are replaced.
 | Two slow downloads | Dropped, the third completes, same revision |
 | Always slow | Three downloads, the checkout fails |
 | Another revision | Refused |
+| The checkout does not read the limit | Reported as a warning |
 
 Twelve browser jobs, every gate, assertion, profile and requirement are unchanged.
 
@@ -55,5 +56,6 @@ Twelve browser jobs, every gate, assertion, profile and requirement are unchange
 
 - The slow download is rare and was not provoked on CircleCI. One green pipeline shows that the limit is read and costs nothing, not that it acted.
 - The worst case of a checkout is about 7.5 minutes: three downloads just above the limit, each cut near its end. One slow download adds about 30 seconds.
-- A first request below the limit for 30 seconds fails the job: it has no other attempt. It is 5 MB, so that means under 150 KB/s.
+- A first request below the limit for 30 seconds fails the job: it has no other attempt. It is 5 MB, so that means
+  under 150 KB/s. 001 saw it once at 200 KiB/s, which passes with 6 seconds to spare.
 - `governance` clones the full history in one request, without a limit. None of the six was there.

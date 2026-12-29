@@ -71,9 +71,9 @@ minutes: the build, then the longest browser job, then `certification`. What mad
 - **The checkout's download is bounded.** CircleCI clones without file contents and downloads them (150 MB) in a second request while it checks
   out. That request had no limit and took 9 to 31 minutes in six checkouts (median 11 seconds; a pipeline makes 23). `checkout-revision` in
   `.circleci/config.yml` sets Git's own minimum speed around the unchanged `checkout` step: below 1 MiB/s for 30 seconds Git drops the connection and
-  downloads again from the same repository, three attempts in all. The step after it prints the number of downloads, removes the settings and refuses a
-  revision other than `CIRCLE_SHA1`. More than one download means the limit acted. "WARNING: the checkout did not read the download limit" means
-  CircleCI changed its checkout and nothing bounds it. The first request (5 MB) has the limit without another attempt, and `governance`'s full clone has neither
+  downloads again from the same repository, three attempts in all. The step after it prints each download with its remote, exit code and seconds, removes the settings and refuses a
+  revision other than `CIRCLE_SHA1`. A download with another exit code than 0 was dropped and made again. "WARNING: a file download did not read the limit"
+  means CircleCI changed its checkout and nothing may bound it. The first request (5 MB) has the limit without another attempt, and `governance`'s full clone has neither
   ([record](../builds/BUILD-FLOFI-CI-RELIABILITY-003.md)). A checkout that fails is infrastructure: the one "Rerun failed jobs" applies.
 - **The ledger step** resolved every reported file again for every required suite, most of its 45 seconds. It reads each report once now.
 

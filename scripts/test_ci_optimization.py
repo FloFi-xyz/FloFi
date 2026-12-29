@@ -703,7 +703,7 @@ class CheckoutDownload(unittest.TestCase):
         cls.before, cls.after = (next('\n'.join(lines) for name, _, lines in cls.jobs['certification-unit'] if name == label)
                                  for label in ("Bound the checkout's download", 'Verify the checked out revision'))
 
-    def checkout(self, slow, revision=None):
+    def checkout(self, slow, revision=None, before=None):
         """(exit code of the checkout, result of the verification or None, downloads, the job's Git configuration afterwards)"""
         home = Path(tempfile.mkdtemp(dir=self.root))
         server = SlowGitServer(self.root, slow)
@@ -713,9 +713,9 @@ class CheckoutDownload(unittest.TestCase):
         env = {'PATH': os.environ['PATH'], 'HOME': str(home), 'GIT_CONFIG_NOSYSTEM': '1', 'CIRCLE_SHA1': revision or self.revision}
         def shell(text, cwd):
             text = text.replace('https://github.com/FloFi-xyz/FloFi.git', server.url).replace('/tmp/flofi-checkout-trace', str(home / 'trace'))
-            return subprocess.run(['bash', '-c', text.replace('http.lowSpeedTime 30', 'http.lowSpeedTime 1')], cwd=cwd, env=env,
+            return subprocess.run(['bash', '-c', text.replace('http.lowSpeedTime 30', 'http.lowSpeedTime 3')], cwd=cwd, env=env,
                                   capture_output=True, text=True, timeout=60)
-        self.assertEqual(shell(self.before, home).returncode, 0)
+        self.assertEqual(shell(before or self.before, home).returncode, 0)
         result = shell(f'git clone -q --filter=blob:none --no-checkout {server.url} work && cd work && git checkout -q -B main {self.revision}', home)
         verified = shell(self.after, home / 'work') if result.returncode == 0 else None
         config = home / '.gitconfig'
@@ -724,19 +724,27 @@ class CheckoutDownload(unittest.TestCase):
     def test_an_ordinary_download_is_made_once_and_leaves_no_setting(self):
         code, verified, downloads, config = self.checkout(slow=0)
         self.assertEqual((code, downloads, verified.returncode), (0, 1, 0), verified.stderr)
-        self.assertIn('File downloads by the checkout: 1\n', verified.stdout)
-        self.assertNotIn('WARNING', verified.stdout)
+        self.assertRegex(verified.stdout, r'\AFile download 1 from flofi-retry-1: exit 0 after \d+\.\d s\n\Z')
         self.assertNotRegex(config, r'retry|lowSpeed|eventTarget|configParams')
 
     def test_a_slow_download_is_dropped_and_made_again(self):
         code, verified, downloads, _ = self.checkout(slow=2)
         self.assertEqual((code, downloads, verified.returncode), (0, 3, 0), verified.stderr)
-        self.assertIn('File downloads by the checkout: 3\n', verified.stdout)
+        self.assertEqual(re.findall(r'File download \d from (\S+): exit (\d+) ', verified.stdout), [('flofi-retry-1', '128'), ('flofi-retry-2', '128'), ('origin', '0')])
 
     def test_a_download_that_stays_slow_fails_the_checkout(self):
         code, verified, downloads, _ = self.checkout(slow=99)
         self.assertNotEqual(code, 0)
         self.assertEqual((verified, downloads), (None, 3))
+
+    def test_a_checkout_that_does_not_read_the_limit_is_reported(self):
+        for label, line in (('no limit', 'git config --global http.lowSpeedLimit 1048576'),
+                            ('no record', 'git config --global trace2.eventTarget /tmp/flofi-checkout-trace')):
+            with self.subTest(case=label):
+                self.assertIn(line, self.before)
+                code, verified, _, _ = self.checkout(slow=0, before=self.before.replace(line, 'true'))
+                self.assertEqual((code, verified.returncode), (0, 0), verified.stderr)
+                self.assertIn('WARNING: a file download did not read the limit, or none was recorded\n', verified.stdout)
 
     def test_another_revision_is_refused(self):
         code, verified, _, _ = self.checkout(slow=0, revision=OTHER_REVISION)
