@@ -14,6 +14,8 @@ vi.mock('../accounts/privy-context', () => ({ useFloFiPrivy: () => null, floFiPr
 const projected = vi.hoisted(() => ({ action: { kind: 'simulate', label: 'Simulate again', disabled: true } as { kind: string; label: string; disabled: boolean } }));
 vi.mock('../domain/canvas-lifecycle', async original => ({ ...await original<typeof import('../domain/canvas-lifecycle')>(), projectCanvasAction: () => projected.action }));
 const { CanvasLifecycleAction } = await import('./canvas-lifecycle-action');
+// The Canvas and the footer draw this same control; what it is given decides both.
+const { WorkflowButton } = await import('./canvas-step-action');
 
 type Props = ComponentProps<typeof CanvasLifecycleAction>;
 type Button = { disabled: boolean; children: string; onClick(): void; onMouseDown?: (event: { preventDefault(): void }) => void };
@@ -24,7 +26,7 @@ function button(props: object): Button {
     if (!node || typeof node !== 'object') return undefined;
     if (Array.isArray(node)) { for (const child of node) { const found = find(child); if (found) return found; } return undefined; }
     const { type, props: own } = node as { type?: unknown; props?: Record<string, unknown> };
-    return type === 'button' ? own as Button : find(own?.children);
+    return type === 'button' || type === WorkflowButton ? own as Button : find(own?.children);
   };
   return find(element)!;
 }

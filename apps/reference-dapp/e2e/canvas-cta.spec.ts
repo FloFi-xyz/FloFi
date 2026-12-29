@@ -62,7 +62,7 @@ test('the Build CTA lives once in the Editor footer, beside the real notices, an
   await page.setViewportSize({ width: 1440, height: 900 });
   await configureCanvasAction(page, '1');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await expect.poll(() => cta.evaluate(element => getComputedStyle(element).animationName)).toBe('canvas-step-halo');
+  await expect.poll(() => cta.evaluate(element => getComputedStyle(element).animationName)).toBe('build-cta-pulse');
   const pulse = await cta.evaluate(element => {
     const style = getComputedStyle(element);
     return { duration: parseFloat(style.animationDuration), timing: style.animationTimingFunction,
