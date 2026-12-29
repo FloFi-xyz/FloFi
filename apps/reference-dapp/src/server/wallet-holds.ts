@@ -27,7 +27,7 @@ import { platformFeeAmount } from '../platform-fee/policy.ts';
 export type HoldsOwner = { readonly namespace: 'eip155' | 'solana'; readonly address: string };
 /** Money that left a wallet at `at`. `to`: still on its way, to a wallet of the same person on that network (null: one FloFi has no name for). */
 export type LandedMove = { readonly asset: string; readonly network: string; readonly units: string; readonly at: string; readonly to?: string | null };
-export type WalletHolds = Pick<SnapshotHolds, 'code' | 'held'> & { readonly landed: readonly LandedMove[] };
+export type WalletHolds = Pick<SnapshotHolds, 'code' | 'held'> & { readonly landed: readonly LandedMove[]; /** BUILD-FLOFI-HARDENING-002: the fees open work still pays in a network's own coin (`commitments.ts`). */ readonly gas?: ReadonlyMap<string, bigint> };
 /** The holds of one wallet its caller proved. Never throws: records that did not answer are unknown, never "nothing is held". */
 export type HoldReader = (owner: HoldsOwner, now: Date) => Promise<WalletHolds>;
 
@@ -149,13 +149,13 @@ export async function operationsOf(db: Queryable, tenantId: string, owner: Holds
 }
 
 /** Both of them, asset by asset. What was asked for is also marked, because it may have left the balance already. */
-export async function walletHoldsOf(db: Queryable, tenantId: string, owner: HoldsOwner, now: Date, options: Pick<CommitmentOptions, 'feeOnTop' | 'prepareCatalogs'> = {}): Promise<WalletHolds> {
+export async function walletHoldsOf(db: Queryable, tenantId: string, owner: HoldsOwner, now: Date, options: Pick<CommitmentOptions, 'feeOnTop' | 'prepareCatalogs' | 'gasApart'> = {}): Promise<WalletHolds> {
   const own = await operationsOf(db, tenantId, owner, now, options);
   if (!own.ok) return unknown(own.code);
   const open = await commitmentsOf(db, tenantId, owner, now, { ...options, left: own.left });
   if (!open.ok) return unknown(open.code);
   const keys = [...new Set([...open.byAsset.keys(), ...own.held.keys()])].toSorted(), least = (a: bigint, b: bigint) => a < b ? a : b;
-  return { code: null, landed: own.landed, held: keys.map(asset => { const needed = open.byAsset.get(asset), more = own.held.get(asset), units = (needed?.units ?? 0n) + (more?.units ?? 0n);
+  return { code: null, landed: own.landed, ...open.gas ? { gas: open.gas } : {}, held: keys.map(asset => { const needed = open.byAsset.get(asset), more = own.held.get(asset), units = (needed?.units ?? 0n) + (more?.units ?? 0n);
     return { asset, units: units.toString(), sent: least(units, own.sent.get(asset) ?? 0n).toString(), operations: (needed?.workflows ?? 0) + (more?.operations ?? 0) }; }) };
 }
 /** This deployment's records, by the database every surface shares. Loaded on first use, as the portfolio readers are. */

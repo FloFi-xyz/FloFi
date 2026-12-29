@@ -100,7 +100,7 @@ function feeOf(network: string, fee: PreparedFee | undefined): PreparedTerms['fe
  * pays is fixed by the run's strategy, and is verified on the exact bytes (`user-funded/groups.ts`).
  */
 export function preparedTerms(requirement: { readonly steps: readonly StepRequirement[] }, g: Pick<GroupRecord, 'prepared' | 'chain'>): PreparedTerms | null {
-  const prepared = g.prepared as { readonly group?: EvmGroupCalls; readonly fee?: PreparedFee } | null, network = networkIdentity(g.chain)?.key;
+  const prepared = g.prepared as { readonly group?: EvmGroupCalls; readonly fee?: PreparedFee; readonly platformFee?: { readonly legs?: readonly { readonly token?: unknown; readonly amount?: unknown }[] } } | null, network = networkIdentity(g.chain)?.key;
   if (!prepared || !network) return null;
   if (!prepared.group) {
     const transactions = (prepared as { readonly transactions?: readonly { readonly stepIndex?: unknown; readonly kind?: unknown; readonly spend?: AssetAmountFact; readonly minimumOut?: AssetAmountFact | null }[] }).transactions;
@@ -111,7 +111,10 @@ export function preparedTerms(requirement: { readonly steps: readonly StepRequir
   }
   const amount = (value: { readonly asset: string; readonly units: string } | null) => value ? { asset: keyOf(value.asset)!, units: value.units } : null, planned = [...plannedSteps(requirement, prepared.group)];
   if (!planned.length || planned.some(([, step]) => [step.spend, step.minimum].some(value => value && !keyOf(value.asset)))) return null;
-  return { steps: planned.map(([index, step]) => ({ index, minimum: amount(step.minimum), recipient: step.recipient, spend: amount(step.spend) })), fee: feeOf(network, prepared.fee) };
+  const legs = prepared.platformFee?.legs ?? [];
+  if (!Array.isArray(legs) || legs.some(leg => typeof leg?.amount !== 'string' || !/^\d{1,78}$/.test(leg.amount) || leg.token != null && typeof leg.token !== 'string')) return null;
+  const platform = [...legs.reduce<Map<string, bigint>>((sum, leg) => { const asset = termKey(network, leg.token ?? null); return sum.set(asset, (sum.get(asset) ?? 0n) + BigInt(leg.amount)); }, new Map())].map(([asset, units]) => ({ asset, units: units.toString() }));
+  return { ...platform.length ? { platform } : {}, steps: planned.map(([index, step]) => ({ index, minimum: amount(step.minimum), recipient: step.recipient, spend: amount(step.spend) })), fee: feeOf(network, prepared.fee) };
 }
 /**
  * Where this group, as it was just prepared, is worse than what was agreed. Each change carries the bound that is asked for, beyond the figure itself (a quarter of a percent of what arrives, a quarter of a

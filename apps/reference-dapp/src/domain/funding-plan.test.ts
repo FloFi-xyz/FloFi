@@ -11,6 +11,7 @@ import { parseLocalCommand, type Command } from './commands';
 import { finishAgentTurn, limitAsked, refuseShort, proposeFunding, proposeWithin, recordProposal, refuseFunding, refuseLimit, refuseUnpaid, resolveSourceAsked, withStepFee, sourceAsked, startTurn, unfunded, type AgentTurnResult, type CopilotEnvironment } from './copilot-conversation';
 import { CopilotSession, act } from './copilot-session.test-harness';
 import { editorReducer } from './editor';
+import { platformFeeAmount } from '../platform-fee/policy';
 import { bridgeSource, bridgeBalance, fundingSpend, fundSpend, spendWithin, stepFeeIn, type FeeContext, type FundingReader } from './funding-plan';
 import { initialWorkflow } from './initial-workflow';
 import { registerFixtureCatalogs } from './intelligence/intelligence.test-harness';
@@ -305,6 +306,14 @@ describe('a limit with the fees inside', () => {
   it('where a token pays the fee, what is set aside of it is inside the limit, not the ordinary fee alone', async () => {
     const rows = world([usdc('300000000'), arbitrum('250000000')]), out = await spendWithin(say(send), context, rows, signers(rows), reader(), paying({ circle: ['eip155:8453', 'eip155:42161'] })); if (!out || 'kind' in out || !out.plan) throw new Error('not worked out');
     const [leg] = out.plan.legs, kept = out.plan.ways.reduce((sum, way) => sum + (way.kind === 'TOKEN' ? way.keep! : 0n), 0n); expect(kept).toBe(1_000_000n); expect(out.most).toBeLessThanOrEqual(500_000_000n); expect(out.net * 1_008n / 1_000n + (leg!.from.units - leg!.minimum) + kept).toBeLessThanOrEqual(500_000_000n);
+  });
+  it('BUILD-FLOFI-HARDENING-002 (P01): a fee paid in the very token of the limit is its own units in it, whatever the price is that day', async () => {
+    for (const [usd, millionths] of [['1.0004', 1_000_400n], ['0.9996', 999_600n]] as const) {
+      const rows = world([usdc('300000000', { usd } as never), { ...arbitrum('250000000'), usd } as never]), out = await spendWithin(say(send), context, rows, signers(rows), reader(), paying({ circle: ['eip155:8453', 'eip155:42161'] })); if (!out || 'kind' in out || !out.plan) throw new Error('not worked out');
+      const [leg] = out.plan.legs, [from, last] = out.plan.ways.map(way => way.kind === 'TOKEN' ? way.keep! : 0n), priced = (from! * 1_000_000n + millionths - 1n) / millionths; expect(last).toBeGreaterThan(0n);
+      // The fee of the other network is in another token, and is worth what the price says.
+      expect(out.most, usd).toBe(out.net + platformFeeAmount(out.net) + last! + priced + (leg!.from.units - leg!.minimum));
+    }
   });
   it('a limit the fees do not fit in proposes nothing, and never the whole amount in its place', async () => {
     const rows = world([usdc('900000000', { network: 'ethereum', address: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48' } as never), eth(ETHER, 'ethereum')]);

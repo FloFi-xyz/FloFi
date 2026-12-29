@@ -166,6 +166,13 @@ export const CIRCLE_OPERATION_INCLUDED_LATE = 'CIRCLE_OPERATION_INCLUDED_LATE', 
  * something else (`user-funded/groups.ts`): its steps never ran and never can.
  */
 export const USER_OPERATION_CANCELLED = 'USER_OPERATION_CANCELLED';
+/**
+ * BUILD-FLOFI-HARDENING-002 (P05): the relay refusal of a signed operation whose time to be sent is over (`user-funded-pass.ts`) while its nonce is still unused. FloFi offers its bytes to nobody any more; whoever
+ * had them can still use them, so it is observed until its owner cancels it, as any other refused one.
+ */
+export const USER_OPERATION_RESEND_CLOSED = 'USER_OPERATION_RESEND_CLOSED';
+/** How long the bytes of an operation can be offered from when it was sent, where its preparation kept no time of its own or it was first sent after it. */
+export const RESEND_WINDOW_MS = 24 * 3_600_000;
 /** How often a refused operation that no deadline ends is looked at while its owner has not cancelled it, and how old the block it was last seen unused at may get. */
 export const REFUSED_OPERATION_RETRY_MS = 60_000, REFUSED_OPERATION_REFRESH_MS = 24 * 3_600_000;
 /** How long the worker keeps reading such an operation after its group closed, and how often. Its owner opening the run reads it whenever that is. */

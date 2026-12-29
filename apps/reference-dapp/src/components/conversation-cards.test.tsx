@@ -47,7 +47,7 @@ describe('BUILD-FLOFI-MAINNET-EXEC-002 compact chat Review', () => {
     expect(shortAmount('Send 1 USDC to your wallet', 'down')).toBe('Send 1 USDC to your wallet');
     expect(compactNetworkFee(review().fees)).toEqual({ estimate: '0.00000123457 ETH', maximum: '0.00000400001 ETH', unreadable: false });
   });
-  it('a swap: one heading line and five short figures visible; exact values, fee breakdown, expiry and caveats are not on the card', () => {
+  it('a swap: one heading line and short figures visible, its limits among them; long notes and caveats are not on the card', () => {
     const html = renderToStaticMarkup(createElement(ConversationReviewCard, { review: review(), language: 'EN' }));
     const top = visible(html);
     expect(top).toContain('<strong>1. Swap · Arbitrum One · Uniswap</strong>');
@@ -58,10 +58,18 @@ describe('BUILD-FLOFI-MAINNET-EXEC-002 compact chat Review', () => {
     // Material: the permission and a recipient warning stay visible; the evidence caveat and the long notes do not.
     expect(top).toContain('<dt>Permission</dt><dd>Exactly 2 USDC → Uniswap</dd>');
     expect(top).toContain('Funds go to an address other than the signing wallet');
-    for (const moved of ['Destination delivery is quoted', 'FloFi fee', 'Quote expiry', 'Route fee total', 'Max slippage', 'Estimates from this simulation', 'Fee ceiling'])
+    for (const moved of ['Destination delivery is quoted', 'FloFi fee', 'Quote expiry', 'Estimates from this simulation', 'Fee ceiling'])
       expect(top, moved).not.toContain(moved);
+    // BUILD-FLOFI-HARDENING-002 (P04): what bounds the operation, one short row each and once.
+    expect(top.match(/<dt>Max slippage<\/dt><dd>0\.50%<\/dd>/g)).toHaveLength(1); expect(top).toContain('<dt>Route fee total</dt><dd title="0.002 USDC">0.002 USDC, included</dd>'); expect(top).toMatch(/<dt>Valid until<\/dt><dd><time dateTime="2026-11-13T04:00:00\.000Z">\d{2}:\d{2} [AP]M<\/time><\/dd>/);
     // The owner had Technical details removed from this card: nothing is folded away in it.
     for (const gone of ['<details', 'Technical details', 'Quote expiry', 'Expected receipt', 'Total additional payable costs', 'Estimates from this simulation']) expect(html, gone).not.toContain(gone);
+  });
+  it('says no limit the simulation did not give, never twice, and in Portuguese too', () => {
+    const none = renderToStaticMarkup(createElement(ConversationReviewCard, { review: review({ steps: [step({ action: 'Send', slippage: null, minimum: null })], fees: [], approvals: [], expiresAt: null }), language: 'EN' }));
+    for (const row of ['Max slippage', 'Valid until', 'included']) expect(none, row).not.toContain(row);
+    const own = renderToStaticMarkup(createElement(ConversationReviewCard, { review: review({ steps: [step({ details: [{ label: JUPITER_PERPS_MATERIAL_DETAILS.find(label => /slippage/i.test(label))!, value: '0.50%' }] })] }), language: 'EN' })); expect(own.match(/slippage/gi)).toHaveLength(own.match(/data-detail="[^"]*slippage[^"]*"/gi)!.length * 2);
+    const pt = renderToStaticMarkup(createElement(ConversationReviewCard, { review: review(), language: 'PT' })); for (const row of ['Desvio máximo', 'Válido até', 'Total das taxas da rota', 'incluída']) expect(pt, row).toContain(row);
   });
   it('labels the simulated contribution separately from both maxima', () => {
     const input = '0.001 SOL + 1 USDC';
