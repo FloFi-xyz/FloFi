@@ -92,7 +92,10 @@ export function SolanaLiquidityProvider({ children }: { children: ReactNode }) {
   const mintSigner = useRef<PositionMintSigner | null>(null), busyRef = useRef(false), operationEpoch = useRef(0), following = useRef(0);
   /** The run shown (a follow applies only to its own run) and whether the provider is mounted. */
   const shownRun = useRef<string | null>(null), mountedRef = useRef(true);
+  /** A newer simulation is on its way: what the wallet signs meanwhile for the run it replaces is not submitted. */
+  const replacing = useRef(false);
   useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
+  const latestSession = useRef(jupiter.session); latestSession.current = jupiter.session;
   // Post-#254 hotfix (the Uniswap pool's PR #254 fix, applied to Orca): an Orca pool step of a step-by-step sequence (Swap → Bridge → Orca Pool,
   // Bridge to Solana → Orca Pool) is simulated, reviewed and executed ALONE, like every other sequence runtime (`SEQUENCE_RUNTIMES`): the store's
   // `runtimeWorkflow` is that step (its amount bound to what the earlier step delivered) and, outside a sequence, the canonical workflow itself.
@@ -110,11 +113,11 @@ export function SolanaLiquidityProvider({ children }: { children: ReactNode }) {
   const runtime = runtimes[network];
   // Only a session on this position's cluster is its owner; a session on the other cluster signs nothing here.
   const session = jupiter.session && jupiter.session.chain === runtime.walletChain ? jupiter.session : null;
-  const owner = session?.account.address ?? null;
+  const owner = session?.account.address ?? null, latestOwner = useRef(owner); latestOwner.current = owner;
   const pristineRecovery = recovered && workflow.revision === 0;
   const retired = Boolean(record && (JSON.stringify(record.review.workflow) !== JSON.stringify(workflow) && !pristineRecovery
     || bound && !orcaRunMatchesChoice(record, bound)));
-  function accept(value: OrcaLiquidityRecord) { shownRun.current = value.id; setRecord(value); try { window.localStorage.setItem(key, JSON.stringify({ id: value.id, network: networkOfRecord(value) })); } catch { /* the server journal is authoritative */ } }
+  function accept(value: OrcaLiquidityRecord) { if (shownRun.current !== value.id) setError(null); shownRun.current = value.id; setRecord(value); try { window.localStorage.setItem(key, JSON.stringify({ id: value.id, network: networkOfRecord(value) })); } catch { /* the server journal is authoritative */ } }
   useEffect(() => {
     let mounted = true;
     for (const name of ['Solana Devnet', 'Solana'] as const)
@@ -124,22 +127,26 @@ export function SolanaLiquidityProvider({ children }: { children: ReactNode }) {
       // A pointer written before BUILD-SOLANA-MAINNET-001 has no network: it is a Devnet run.
       const pointed: SolanaLiquidityNetwork = pointer?.network === 'Solana' ? 'Solana' : 'Solana Devnet';
       if (pointer && typeof pointer.id === 'string' && /^orcalp-[a-f0-9]{32}$/.test(pointer.id))
-        runtimes[pointed].status(pointer.id).then(result => { if (mounted && result.ok) { shownRun.current = result.value.id; setRecord(result.value); setRecovered(true); } }).catch(() => undefined);
+        // BUILD-FLOFI-EXECUTION-CONSISTENCY-001: a run accepted since the page opened is the current one; the saved run stays in the Dashboard.
+        runtimes[pointed].status(pointer.id).then(result => { if (mounted && result.ok && !shownRun.current) { shownRun.current = result.value.id; setRecord(result.value); setRecovered(true); } }).catch(() => undefined);
     } catch { setError('ORCA_LIQUIDITY_RECOVERY_POINTER_INVALID'); }
     return () => { mounted = false; };
   }, []);
   // A semantic edit after Review invalidates the authorization; any existing transaction stays observable.
   // While a sequence's completed steps are being re-proven after a reload the runtime step is not settled yet: nothing is invalidated then.
   // A settled run (a completed step once the sequence moved on) keeps its result as reconciled; only a pending run's authorization is ended.
-  useEffect(() => { if (record && retired && record.authorization && !sequenceRestore && record.verdict === 'PENDING') runtimes[networkOfRecord(record)].invalidate(record.id).then(result => { if (result.ok) setRecord(result.value); })
-    .catch(() => setError('ORCA_LIQUIDITY_AUTHORIZATION_INVALIDATION_FAILED')); }, [record, retired, sequenceRestore]);
+  useEffect(() => { if (record && retired && record.authorization && !sequenceRestore && record.verdict === 'PENDING') runtimes[networkOfRecord(record)].invalidate(record.id).then(result => { if (result.ok) setRecord(current => current === record ? result.value : current); })
+    .catch(() => { if (shownRun.current === record.id) setError('ORCA_LIQUIDITY_AUTHORIZATION_INVALIDATION_FAILED'); }); }, [record, retired, sequenceRestore]);
   async function operation(action: () => Promise<void>) {
-    if (busyRef.current) return; const epoch = ++operationEpoch.current; busyRef.current = true; setBusy(true); setError(null);
-    try { await action(); } catch (cause) { setError(cause instanceof Error ? cause.message : 'ORCA_LIQUIDITY_OPERATION_FAILED'); } finally { if (operationEpoch.current === epoch) { busyRef.current = false; setBusy(false); } }
+    if (busyRef.current) return; const epoch = ++operationEpoch.current, run = shownRun.current; busyRef.current = true; setBusy(true); setError(null);
+    // The wallet prompt releases the page: an earlier run's late refusal never lands on the operation that took its place.
+    try { await action(); } catch (cause) { if (operationEpoch.current === epoch || shownRun.current === run) setError(cause instanceof Error ? cause.message : 'ORCA_LIQUIDITY_OPERATION_FAILED'); }
+    finally { if (operationEpoch.current === epoch) { busyRef.current = false; setBusy(false); } }
   }
   const refresh = useCallback(async (address: string) => {
     const result = await runtimes[network].positions(address); if (!result.ok) throw new Error(result.code);
-    setPositions(result.value);
+    // Another wallet may have connected while they were read: its positions are read on their own.
+    if (latestOwner.current === address) setPositions(result.value);
   }, [network]);
   // The owner's positions are read for an authored position, and for a staged mainnet choice (its position must be found for this wallet).
   useEffect(() => { if (owner && (authored || stagedChoice)) refresh(owner).catch(() => undefined); }, [owner, authored, Boolean(stagedChoice), refresh]);
@@ -182,7 +189,8 @@ export function SolanaLiquidityProvider({ children }: { children: ReactNode }) {
     }
     if (!mint) throw new Error('ORCA_POSITION_UNKNOWN');
     const request = { operation: op as Parameters<typeof runtime.simulate>[2]['operation'], positionMint: mint, ...partBps === undefined ? {} : { partBps } };
-    const result = await runtime.simulate(snapshot, owner, request);
+    replacing.current = true;
+    let result: Awaited<ReturnType<typeof runtime.simulate>>; try { result = await runtime.simulate(snapshot, owner, request); } finally { replacing.current = false; }
     if (!result.ok) throw new Error(result.code);
     if (latest.current !== snapshot) throw new Error('ORCA_LIQUIDITY_SEMANTIC_REVISION_CHANGED');
     accept(result.value); setRecovered(false);
@@ -193,35 +201,40 @@ export function SolanaLiquidityProvider({ children }: { children: ReactNode }) {
     accept(result.value);
   }); }
   async function execute() { await operation(async () => {
-    if (!record || retired || record.authorization !== record.review.commitment) throw new Error('ORCA_LIQUIDITY_REVIEW_REQUIRED');
+    if (!record || retired || shownRun.current !== record.id || record.authorization !== record.review.commitment) throw new Error('ORCA_LIQUIDITY_REVIEW_REQUIRED');
     if (!session) throw new Error('ORCA_LIQUIDITY_SOLANA_WALLET_SELECTION_REQUIRED');
     if (session.account.address !== record.review.owner) throw new Error('ORCA_LIQUIDITY_WRONG_OWNER');
-    const needsKey = record.review.signers.length === 2;
+    const needsKey = record.review.signers.length === 2, positionKey = needsKey ? mintSigner.current : null;
     // Refuse before any durable attempt: an OPEN reviewed in another tab or before a reload cannot be completed here.
-    if (needsKey && mintSigner.current?.address !== record.review.accounts.positionMint) throw new Error('ORCA_LIQUIDITY_POSITION_KEY_UNAVAILABLE');
+    if (needsKey && positionKey?.address !== record.review.accounts.positionMint) throw new Error('ORCA_LIQUIDITY_POSITION_KEY_UNAVAILABLE');
     const snapshot = latest.current, api = runtimes[networkOfRecord(record)];
     // The session must be on the reviewed cluster before any durable attempt exists.
     if (session.chain !== api.walletChain) throw new Error('ORCA_LIQUIDITY_WRONG_CLUSTER');
+    /** While the wallet is open the page may move to a newer run: what this one answers then stays with the server, never shown in its place. */
+    const acceptOwn = (value: OrcaLiquidityRecord) => { if (shownRun.current === record.id) accept(value); };
     const begin = await api.begin(record.id, session.account.address, snapshot); if (!begin.ok) throw new Error(begin.code);
-    accept(begin.value.record);
+    acceptOwn(begin.value.record);
     let signed: string;
     setSigning(true); busyRef.current = false; setBusy(false);
     try {
       if (begin.value.walletChain !== session.chain) throw new Error('ORCA_LIQUIDITY_WRONG_CLUSTER');
-      if (JSON.stringify(latest.current) !== JSON.stringify(snapshot)) throw new Error('ORCA_LIQUIDITY_SEMANTIC_REVISION_CHANGED');
       // The sole owner-signature request, reachable only from the owner's Execute click; the mint key signs only afterwards.
       // P05: FloFi Wallet signs only for the reviewed run it is told about (no effect on any other wallet); a Devnet run has no binding.
       bindFloFiSigning(session.wallet, networkOfRecord(record) === 'Solana' ? explicitSigningContext('orca-liquidity-mainnet', record.id) : null);
-      signed = await signOrcaLiquidityTransaction(session, begin.value.unsignedTransaction, record.review.message, begin.value.signers, needsKey ? mintSigner.current : null);
+      signed = await signOrcaLiquidityTransaction(session, begin.value.unsignedTransaction, record.review.message, begin.value.signers, positionKey, () => {
+        // Checked before the wallet is asked and again before anything it signed is submitted, as the Solana swap and transfer do.
+        if (latestSession.current !== session) throw new Error('ORCA_LIQUIDITY_WALLET_CHANGED');
+        if (replacing.current || shownRun.current !== record.id || JSON.stringify(latest.current) !== JSON.stringify(snapshot)) throw new Error('ORCA_LIQUIDITY_SEMANTIC_REVISION_CHANGED');
+      });
     } catch (cause) {
       const failure = cause instanceof Error && /^ORCA_LIQUIDITY_[A-Z_]+$/.test(cause.message) ? cause.message : walletCode(cause);
       const recorded = await api.walletFailure(record.id, { stage: 'SIGN', code: failure, error: bounded(cause), ...walletChange(cause) });
-      if (recorded.ok) accept(recorded.value);
+      if (recorded.ok) acceptOwn(recorded.value);
       // A FloFi Wallet refusal keeps its own code (its own sentence) for the owner; the run records this flow's closed wallet code.
       throw new Error(floFiCode(cause) ?? failure, { cause });
-    } finally { setSigning(false); if (needsKey) mintSigner.current = null; }
+    } finally { setSigning(false); if (positionKey && mintSigner.current === positionKey) mintSigner.current = null; }
     const submitted = await api.submit(record.id, signed); if (!submitted.ok) throw new Error(submitted.code);
-    accept(submitted.value);
+    acceptOwn(submitted.value);
     if (submitted.value.attempt?.signature) await poll(record.id, api);
     await refresh(session.account.address).catch(() => undefined);
   }); }

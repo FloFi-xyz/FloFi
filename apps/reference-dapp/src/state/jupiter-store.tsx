@@ -106,7 +106,9 @@ export function JupiterProvider({ children, automationId }: { children: ReactNod
   const journeyRef = useRef<Journey | null>(null);
   // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: the run the page follows by itself (after a refresh or an Execute). A newer simulation or record replaces
   // it, so an older run's observation never overwrites the newer one on the page or in the recovery pointer.
-  const followed = useRef<string | null>(null), mountedRef = useRef(true), followToken = useRef(0), acceptedSinceMount = useRef(false), following = useRef(0);
+  const followed = useRef<string | null>(null), mountedRef = useRef(true), followToken = useRef(0), shownRun = useRef<string | null>(null), following = useRef(0);
+  /** A newer simulation is on its way: what the wallet signs meanwhile for the run it replaces is not submitted. */
+  const replacing = useRef(false);
   useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; followed.current = null; }; }, []);
   const authored = workflow.nodes.map(node => solanaSwapDetails(node)).find(Boolean) ?? null;
   // A Solana liquidity position uses the same wallet session as the swap on its own cluster (Devnet or, BUILD-SOLANA-MAINNET-001, mainnet-beta).
@@ -117,7 +119,8 @@ export function JupiterProvider({ children, automationId }: { children: ReactNod
   const pristineRecovery = recovered && isPristineDraft(workflow);
   const retired = Boolean(record && JSON.stringify(record.review.workflow) !== JSON.stringify(workflow) && !pristineRecovery);
   function accept(value: JupiterRecord) {
-    acceptedSinceMount.current = true;
+    if (shownRun.current !== value.id) setError(null);
+    shownRun.current = value.id;
     if (followed.current !== null && followed.current !== value.id) followed.current = null;
     setRecord(value); try { window.localStorage.setItem(key, JSON.stringify({ id: value.id })); } catch { /* server journal remains authoritative */ }
   }
@@ -133,8 +136,8 @@ export function JupiterProvider({ children, automationId }: { children: ReactNod
       if (recoveredNetwork && typeof pointer?.id === 'string')
         runtimes[recoveredNetwork].status(pointer.id).then(result => {
           // A record this page already accepted (a new simulation while the status read was in flight) is never replaced by the recovered one.
-          if (!mounted || !result.ok || acceptedSinceMount.current) return;
-          setRecord(result.value); setRecovered(true);
+          if (!mounted || !result.ok || shownRun.current) return;
+          shownRun.current = result.value.id; setRecord(result.value); setRecovered(true);
           // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: a run that came back with a transaction in flight keeps being followed (read-only), without a click.
           if (unresolved(result.value)) { followed.current = result.value.id; void poll(result.value.id).catch(() => undefined); }
         }).catch(() => undefined);
@@ -190,10 +193,12 @@ export function JupiterProvider({ children, automationId }: { children: ReactNod
   }, [neededChain, session, runtime.prefix]);
   // A semantic edit after Review invalidates the authorization; any existing transaction stays observable.
   useEffect(() => { if (record && retired && record.authorization) runtimes[networkOfRecord(record)].invalidate(record.id).then(result => { if (result.ok) setRecord(current => current?.id === record.id ? result.value : current); })
-    .catch(() => setError(`${runtimes[networkOfRecord(record)].prefix}_AUTHORIZATION_INVALIDATION_FAILED`)); }, [record, retired]);
+    .catch(() => { if (shownRun.current === record.id) setError(`${runtimes[networkOfRecord(record)].prefix}_AUTHORIZATION_INVALIDATION_FAILED`); }); }, [record, retired]);
   async function operation(action: () => Promise<void>) {
-    if (busyRef.current) return; const epoch = ++operationEpoch.current; busyRef.current = true; setBusy(true); setError(null);
-    try { await action(); } catch (cause) { setError(cause instanceof Error ? cause.message : `${runtime.prefix}_OPERATION_FAILED`); } finally { if (operationEpoch.current === epoch) { busyRef.current = false; setBusy(false); } }
+    if (busyRef.current) return; const epoch = ++operationEpoch.current, run = shownRun.current; busyRef.current = true; setBusy(true); setError(null);
+    // The wallet prompt releases the page: an earlier run's late refusal never lands on the operation that took its place.
+    try { await action(); } catch (cause) { if (operationEpoch.current === epoch || shownRun.current === run) setError(cause instanceof Error ? cause.message : `${runtime.prefix}_OPERATION_FAILED`); }
+    finally { if (operationEpoch.current === epoch) { busyRef.current = false; setBusy(false); } }
   }
   // Only an owner-chosen wallet session on the current cluster is used; nothing connects implicitly.
   async function ensureSession(): Promise<SolanaSession> {
@@ -287,7 +292,8 @@ export function JupiterProvider({ children, automationId }: { children: ReactNod
     journey.mark('review_requested');
     const snapshot = latest.current, owner = (await ensureSession()).account.address;
     if (latest.current !== snapshot) return;
-    const result = await runtime.simulate(snapshot, owner);
+    replacing.current = true;
+    let result: Awaited<ReturnType<typeof runtime.simulate>>; try { result = await runtime.simulate(snapshot, owner); } finally { replacing.current = false; }
     if (latest.current !== snapshot || latestSession.current?.account.address !== owner) return;
     if (!result.ok) throw new Error(result.code);
     accept(result.value); setRecovered(false);
@@ -300,7 +306,7 @@ export function JupiterProvider({ children, automationId }: { children: ReactNod
   }); }
   async function execute() { await operation(async () => {
     const startedAt = performance.now();
-    if (!record || retired || record.authorization !== record.review.commitment) throw new Error(`${runtime.prefix}_REVIEW_REQUIRED`);
+    if (!record || retired || shownRun.current !== record.id || record.authorization !== record.review.commitment) throw new Error(`${runtime.prefix}_REVIEW_REQUIRED`);
     const api = runtimes[networkOfRecord(record)];
     // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: the content-free journey timing (no address, amount, signature or transaction leaves the page).
     const journey = journeyRef.current ?? createJourney({ operation: 'swap', network: JOURNEY_CHAIN[networkOfRecord(record)], provider: 'Jupiter' });
@@ -311,28 +317,30 @@ export function JupiterProvider({ children, automationId }: { children: ReactNod
     if (current.account.address !== record.review.owner) throw new Error(`${api.prefix}_WRONG_OWNER`);
     // The wallet session must be on the reviewed cluster before any durable attempt exists.
     if (current.chain !== api.walletChain) throw new Error(`${api.prefix}_WRONG_CLUSTER`);
+    /** While the wallet is open the page may move to a newer run: what this one answers then stays with the server, never shown in its place. */
+    const acceptOwn = (value: JupiterRecord) => { if (shownRun.current === record.id) accept(value); };
     const snapshot = latest.current;
     const begin = automationId && api === runtimes.Solana ? await jupiterBegin(record.id, current.account.address, snapshot, automationId)
       : await api.begin(record.id, current.account.address, snapshot); if (!begin.ok) throw new Error(begin.code);
-    accept(begin.value.record);
+    acceptOwn(begin.value.record);
     let signed: string;
     setSigning(true); busyRef.current = false; setBusy(false);
     try {
       if (begin.value.walletChain !== current.chain) throw new Error(`${api.prefix}_WRONG_CLUSTER`);
-      if (JSON.stringify(latest.current) !== JSON.stringify(snapshot)) throw new Error(`${api.prefix}_SEMANTIC_REVISION_CHANGED`);
+      if (shownRun.current !== record.id || JSON.stringify(latest.current) !== JSON.stringify(snapshot)) throw new Error(`${api.prefix}_SEMANTIC_REVISION_CHANGED`);
       // The sole owner-signature request, reachable only from the owner's Execute click.
       // BUILD-FLOFI-AUTH-WALLETS-001: FloFi Wallet signs only for the reviewed run it is told about (no effect on any other wallet).
       bindFloFiSigning(current.wallet, signingContextOf(record.id, 'jupiter-swap'));
       journey.mark('wallet_open');
       signed = await signWithSolanaWallet(current, begin.value.unsignedTransaction, api.prefix, () => {
         if (latestSession.current !== current) throw new Error(`${api.prefix}_WALLET_CHANGED`);
-        if (JSON.stringify(latest.current) !== JSON.stringify(snapshot)) throw new Error(`${api.prefix}_SEMANTIC_REVISION_CHANGED`);
+        if (replacing.current || shownRun.current !== record.id || JSON.stringify(latest.current) !== JSON.stringify(snapshot)) throw new Error(`${api.prefix}_SEMANTIC_REVISION_CHANGED`);
       });
     } catch (cause) {
       const failure = cause instanceof Error && new RegExp(`^${api.prefix}_[A-Z_]+$`).test(cause.message) ? cause.message : walletCode(cause, api.prefix);
       if (journey.has('wallet_open')) { journey.mark('user_decision'); finish(/_WALLET_REJECTED$/.test(failure) ? 'rejected' : 'inconclusive'); }
       const recorded = await api.walletFailure(record.id, { stage: 'SIGN', code: failure, error: bounded(cause) });
-      if (recorded.ok) accept(recorded.value);
+      if (recorded.ok) acceptOwn(recorded.value);
       // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P10): FloFi Wallet's own reason is shown as it is; the run records this flow's closed wallet code.
       throw new Error(floFiWalletCodeOf(cause) ?? failure, { cause });
     } finally { setSigning(false); }
@@ -343,16 +351,18 @@ export function JupiterProvider({ children, automationId }: { children: ReactNod
       const refused = submitted && !submissionUnanswered(submitted.code) ? submitted.code : null;
       const held = refused ? await api.status(record.id).then(value => value.ok ? value.value : null, () => null)
         : await lostSubmission({ status: () => api.status(record.id), observe: () => api.observe(record.id), state: (value: JupiterRecord) => value.attempt?.state });
-      if (held) accept(held);
+      if (held) acceptOwn(held);
       if (refused || !held?.attempt?.signature) { finish('inconclusive'); throw new Error(refused ?? `${api.prefix}_${held?.notSubmitted ? 'WALLET_NOT_SUBMITTED' : 'SUBMISSION_UNKNOWN_OBSERVE_EXISTING'}`); }
       submitted = { ok: true, value: held };
     }
-    accept(submitted.value); journey.mark('submission');
+    acceptOwn(submitted.value); journey.mark('submission');
     if (submitted.value.attempt?.signature) {
       journey.mark('hash');
       // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: followed in the background (read-only), so the page stays usable — a new, separate simulation is
       // allowed while this one settles — instead of holding the operation lock for the whole observation schedule.
-      void poll(record.id, value => {
+      // A newer run on the page keeps its own follow; the server settles this one.
+      if (shownRun.current !== record.id) finish('in_progress');
+      else void poll(record.id, value => {
         if (value.attempt && ['CONFIRMED', 'REVERTED'].includes(value.attempt.state)) journey.mark('confirmation');
         if (value.verdict !== 'PENDING') journey.mark('reconciliation');
         if (value.verdict !== 'PENDING') finish(value.verdict === 'RECONCILED' ? 'reconciled' : value.attempt?.state === 'REVERTED' ? 'failed' : 'inconclusive');

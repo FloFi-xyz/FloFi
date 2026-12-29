@@ -136,7 +136,7 @@ describe('review CH2: a 0x "failed" before the signed deadline is not a final fa
     expect(publicRunInProgress({ outcome: null, attempts: [], gasless: [attempt('FAILED', true)] } as never)).toBe(false);
     // The page's own guards use the shared rule (a source check: the store is a React provider).
     const store = readFileSync(new URL('../state/public-testnet-store.tsx', import.meta.url), 'utf8');
-    expect(store).toMatch(/\(run\?\.gasless \?\? \[\]\)\.some\(gaslessUnsettled\)\)\s*throw new Error\('ATTEMPT_ALREADY_ACTIVE'\)/);
+    expect(store).toMatch(/\(known\?\.gasless \?\? \[\]\)\.some\(gaslessUnsettled\)\)\s*throw new Error\('ATTEMPT_ALREADY_ACTIVE'\)/);
     expect(store).toMatch(/const gaslessSettled = \(run: PublicRun\) => Boolean\(run\.divergence \|\| run\.outcome\) \|\| !gaslessUnsettled\(run\.gasless\?\.at\(-1\)\);/);
   });
 });

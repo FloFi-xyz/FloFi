@@ -50,6 +50,8 @@ function afterHash(cause: unknown): string {
   const code = cause instanceof Error ? cause.message : '';
   return /^TRANSFER_[A-Z0-9_]+$/.test(code) && !/_UNAVAILABLE$|TIMEOUT/.test(code) ? code : 'TRANSFER_SUBMISSION_UNKNOWN_OBSERVE_EXISTING';
 }
+/** A transfer its wallet declined while the page already showed a newer simulation of the same one. */
+type Declined = { readonly id: string; readonly plan: string; readonly account: string };
 type Store = { record: TransferRecord | null; busy: boolean; error: string | null; retired: boolean; signing: boolean;
   /** BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: the submitted request is being followed by itself (read-only); no manual check is offered meanwhile. */
   following: boolean;
@@ -75,15 +77,17 @@ export function RobinhoodTransferProvider({ children }: { children: ReactNode })
   const busyRef = useRef(false), operationEpoch = useRef(0);
   // The run currently shown (set with every record the store shows) and whether the provider is mounted: a follow applies only to its own run.
   const shownRun = useRef<string | null>(null), mountedRef = useRef(true);
+  /** The transfer a wallet declined while the page already showed a newer simulation of the same one (never shown over it). */
+  const declined = useRef<Declined | null>(null), shownPlan = useRef('');
   useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
   const retired = Boolean(record && JSON.stringify(record.review.workflow) !== JSON.stringify(workflow) &&
     !(workflow.revision === 0 && workflow.nodes.every(n => n.actionType.startsWith('mock-'))));
   /** `reread`: the durable record read again (P11). Without a hash of its own it never erases the one only this browser holds. */
   function accept(value: TransferRecord, reread = false) {
-    shownRun.current = value.id; setRecord(value);
+    if (shownRun.current !== value.id) setError(null); shownRun.current = value.id; shownPlan.current = JSON.stringify(value.review.workflow); setRecord(value);
     const hash = value.attempt?.transactionHash;
     if (reread && !hash) return;
-    try { window.localStorage.setItem(key, JSON.stringify({ id: value.id, ...hash ? { hash } : {} })); } catch { /* The server journal remains authoritative. */ }
+    try { window.localStorage.setItem(key, JSON.stringify({ id: value.id, ...hash ? { hash } : {}, ...declined.current?.plan === shownPlan.current ? { declined: declined.current.id } : {} })); } catch { /* The server journal remains authoritative. */ }
   }
   /**
    * BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: follows a submitted transfer by itself until its outcome is final (`transferFollowSettled`) on
@@ -103,13 +107,15 @@ export function RobinhoodTransferProvider({ children }: { children: ReactNode })
   useEffect(() => {
     let mounted = true;
     try {
-      const pointer = JSON.parse(window.localStorage.getItem(key) ?? 'null') as { id?: unknown; hash?: unknown } | null;
+      const pointer = JSON.parse(window.localStorage.getItem(key) ?? 'null') as { id?: unknown; hash?: unknown; declined?: unknown } | null;
       if (pointer && typeof pointer.id === 'string' && /^(rhx|rht|bat|art|ett)-[a-f0-9]{32}$/.test(pointer.id)) (async () => {
         if (typeof pointer.hash === 'string' && /^0x[0-9a-f]{64}$/.test(pointer.hash)) await transferReport(pointer.id as string, { kind: 'HASH', hash: pointer.hash }).catch(() => undefined);
         return transferStatus(pointer.id as string);
       })().then(result => {
-        if (!mounted || !result.ok) return;
-        shownRun.current = result.value.id; setRecord(result.value);
+        // BUILD-FLOFI-EXECUTION-CONSISTENCY-001: a run accepted since the page opened is the current one; the saved run stays in the Dashboard.
+        if (!mounted || !result.ok || shownRun.current) return;
+        shownRun.current = result.value.id; shownPlan.current = JSON.stringify(result.value.review.workflow); setRecord(result.value);
+        if (typeof pointer!.declined === 'string') declined.current = { id: pointer!.declined, plan: shownPlan.current, account: result.value.review.account };
         // A run that came back with a submitted transfer and no final outcome keeps being followed (read-only), as right after the wallet.
         // A failed follow keeps the recovered pending record; the manual check and the durable worker remain.
         if (transferFollowable(result.value)) void follow(result.value.id).catch(() => undefined);
@@ -117,10 +123,13 @@ export function RobinhoodTransferProvider({ children }: { children: ReactNode })
     } catch { setError('TRANSFER_RECOVERY_POINTER_INVALID'); }
     return () => { mounted = false; };
   }, []);
-  useEffect(() => { if (record && retired && record.authorization) transferInvalidate(record.id).then(r => { if (r.ok) setRecord(r.value); }).catch(() => setError('TRANSFER_AUTHORIZATION_INVALIDATION_FAILED')); }, [record, retired]);
+  useEffect(() => { if (record && retired && record.authorization) transferInvalidate(record.id).then(r => { if (r.ok) setRecord(current => current === record ? r.value : current); })
+    .catch(() => { if (shownRun.current === record.id) setError('TRANSFER_AUTHORIZATION_INVALIDATION_FAILED'); }); }, [record, retired]);
   async function operation(action: () => Promise<void>) {
-    if (busyRef.current) return; const epoch = ++operationEpoch.current; busyRef.current = true; setBusy(true); setError(null);
-    try { await action(); } catch (cause) { setError(cause instanceof Error ? cause.message : 'TRANSFER_OPERATION_FAILED'); } finally { if (operationEpoch.current === epoch) { busyRef.current = false; setBusy(false); } }
+    if (busyRef.current) return; const epoch = ++operationEpoch.current, run = shownRun.current; busyRef.current = true; setBusy(true); setError(null);
+    // The wallet prompt releases the page: an earlier run's late refusal never lands on the operation that took its place.
+    try { await action(); } catch (cause) { if (operationEpoch.current === epoch || shownRun.current === run) setError(cause instanceof Error ? cause.message : 'TRANSFER_OPERATION_FAILED'); }
+    finally { if (operationEpoch.current === epoch) { busyRef.current = false; setBusy(false); } }
   }
   const unwrap = <T,>(result: { ok: true; value: T } | { ok: false; code: string }): T => { if (!result.ok) throw new Error(result.code); return result.value; };
   async function simulate(options: SimulateOptions = {}) { await operation(async () => {
@@ -129,7 +138,11 @@ export function RobinhoodTransferProvider({ children }: { children: ReactNode })
     // BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: a simulation FloFi starts by itself never opens the wallet selector (no session → the inline error).
     let session = await wallet.session(); if (!session && options.interactive !== false) session = await wallet.connect();
     if (!session) throw new Error('TRANSFER_WALLET_REQUIRED');
-    const snapshot = latest.current, value = unwrap(await transferSimulate(snapshot, session.account));
+    const snapshot = latest.current, held = declined.current?.account === session.account && declined.current.plan === JSON.stringify(snapshot) ? declined.current.id : null;
+    // Declined after the same transfer was simulated again: it still holds the nonce, so this transfer continues it, unless the chain moved on.
+    const continued = held ? await transferRecoverReview(held) : null;
+    if (continued && !continued.ok && /^TRANSFER_(?:RECOVERY_|REJECTED_ATTEMPT_EXECUTED)/.test(continued.code)) declined.current = null;
+    const value = unwrap(continued && (continued.ok || continued.code !== 'TRANSFER_RECOVERY_STATE_CHANGED_OBSERVE_EXISTING') ? continued : await transferSimulate(snapshot, session.account));
     if (latest.current !== snapshot) throw new Error('TRANSFER_SEMANTIC_REVISION_CHANGED');
     accept(value);
   }); }
@@ -137,7 +150,7 @@ export function RobinhoodTransferProvider({ children }: { children: ReactNode })
     if (!record || retired) throw new Error('TRANSFER_SIMULATION_REQUIRED');
     accept(unwrap(await transferReview(record.id, record.review.commitment, latest.current)));
   }); }
-  async function observe() { await operation(async () => { if (!record) throw new Error('TRANSFER_RUN_MISSING'); accept(unwrap(await transferObserve(record.id))); }); }
+  async function observe() { await operation(async () => { if (!record) throw new Error('TRANSFER_RUN_MISSING'); accept(unwrap(await transferObserve(record.id)), true); }); }
   async function recoverReview() { await operation(async () => { if (!record) throw new Error('TRANSFER_RUN_MISSING'); accept(unwrap(await transferRecoverReview(record.id))); }); }
   /** The reviewed transaction's chain (else the authored node's) is the only network the wallet is asked to switch to. */
   const chainHexOf = (chain: string | undefined) => Object.values(TRANSFER_NETWORKS).find(profile => profile.chain === chain)?.chainHex as '0xb626' | '0xaa36a7' | '0x1237' | '0x2105' | undefined;
@@ -148,7 +161,7 @@ export function RobinhoodTransferProvider({ children }: { children: ReactNode })
   }); }
   async function execute() { await operation(async () => {
     const epoch = operationEpoch.current;
-    if (!record || retired || record.authorization !== record.review.commitment) throw new Error('TRANSFER_REVIEW_REQUIRED');
+    if (!record || retired || shownRun.current !== record.id || record.authorization !== record.review.commitment) throw new Error('TRANSFER_REVIEW_REQUIRED');
     let session = await wallet.session(); if (!session) session = await wallet.connect();
     if (!session) throw new Error('TRANSFER_WALLET_REQUIRED');
     const reviewedChain = record.review.transaction.chainId.toLowerCase();
@@ -182,6 +195,8 @@ export function RobinhoodTransferProvider({ children }: { children: ReactNode })
       // Compared with the Review's nonce: a higher wallet count is worded neutrally (the Review may simply be stale); unreadable keeps its code.
       const refusal = reviewNonceRefusal('TRANSFER', evidence, 'RESPONSE_INVALID'); if (refusal) throw new Error(refusal);
     };
+    /** While the wallet is open the page may move to a newer run: what this one answers then stays with the server, never shown in its place. */
+    const acceptOwn = (value: TransferRecord, reread = false) => { if (shownRun.current === record.id) accept(value, reread); };
     let prepared = false;
     // V2-UX-TRANSFERS-002: the step's private message, if the sender wrote one (never part of the workflow or the transaction).
     const transferNode = snapshot.nodes.find(n => n.actionType === 'asset.transfer');
@@ -192,11 +207,11 @@ export function RobinhoodTransferProvider({ children }: { children: ReactNode })
       // Kept with this run before anything is prepared or the wallet opens: a refusal (not available here, invalid, …) stops this transfer with
       // nothing sent. A transfer without a message never reaches this.
       if (message) unwrap(await attachTransferMessage({ runId: record.id, sender: session.account, recipient: record.review.recipient, chain: record.review.chain, text: message }));
-      const begin = unwrap(await transferBegin(record.id, session.account, snapshot)); accept(begin.record); prepared = true;
+      const begin = unwrap(await transferBegin(record.id, session.account, snapshot)); acceptOwn(begin.record); prepared = true; declined.current = null;
       await validateSession();
-      accept(unwrap(await transferHandoff(record.id)));
+      acceptOwn(unwrap(await transferHandoff(record.id)));
       if (latestWallet.current.account !== session.account || latestWallet.current.chainId !== session.chainId) throw new Error('TRANSFER_WRONG_ACCOUNT');
-      if (JSON.stringify(latest.current) !== JSON.stringify(snapshot) || injected() !== provider) throw new Error('TRANSFER_SEMANTIC_REVISION_CHANGED');
+      if (shownRun.current !== record.id || JSON.stringify(latest.current) !== JSON.stringify(snapshot) || injected() !== provider) throw new Error('TRANSFER_SEMANTIC_REVISION_CHANGED');
       // The sole submission point, reachable only from the owner's Execute click. The wallet assigns the reviewed nonce.
       setSigning(true); diagnostic.invoked = true; busyRef.current = false; setBusy(false);
       const { from, to, value, data, chainId, gas, maxFeePerGas, maxPriorityFeePerGas } = begin.transaction;
@@ -206,20 +221,24 @@ export function RobinhoodTransferProvider({ children }: { children: ReactNode })
       try { hash = await request('eth_sendTransaction', [{ from, to, value, data, chainId, gas, maxFeePerGas, maxPriorityFeePerGas }]); } finally { setSigning(false); }
       if (typeof hash !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(hash)) throw new Error('TRANSFER_SUBMISSION_UNKNOWN');
       try { window.localStorage.setItem(key, JSON.stringify({ id: record.id, hash: hash.toLowerCase() })); } catch { /* Reported to the server next. */ }
-      accept(unwrap(await transferReport(record.id, { kind: 'HASH', hash: hash.toLowerCase() })));
+      acceptOwn(unwrap(await transferReport(record.id, { kind: 'HASH', hash: hash.toLowerCase() })));
     } catch (cause) {
       const send = diagnostic.calls.find(c => c.submission), sendError = send?.error as { code?: unknown } | undefined;
       const refused = Boolean(send) && send!.result === undefined && typeof sendError?.code === 'number' && REFUSALS.includes(sendError.code);
       if (refused) diagnostic.rejectionCode = sendError!.code as number;
       diagnostic.code = refused ? 'TRANSFER_REJECTED' : !diagnostic.invoked ? (cause instanceof Error && /^TRANSFER_[A-Z0-9_]+$/.test(cause.message) ? cause.message : 'TRANSFER_RPC_ERROR_BEFORE_WALLET_SUBMISSION') : 'TRANSFER_SUBMISSION_UNKNOWN';
       if (prepared && (!diagnostic.invoked || refused)) {
-        const failure = await transferWalletFailure(record.id, diagnostic); if (failure.ok) accept(failure.value);
+        const failure = await transferWalletFailure(record.id, diagnostic); if (failure.ok) acceptOwn(failure.value);
+        if (failure.ok && failure.value.notSubmitted && shownRun.current !== record.id) {
+          declined.current = { id: record.id, plan: JSON.stringify(record.review.workflow), account: record.review.account };
+          if (declined.current.plan === shownPlan.current) try { window.localStorage.setItem(key, JSON.stringify({ ...JSON.parse(window.localStorage.getItem(key) ?? '{}') as object, declined: record.id })); } catch { /* Remembered by this page only. */ }
+        }
         // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P10): FloFi Wallet's own reason (an expired Review, a sign-in that ended) is not the person declining.
         throw new Error(floFiRefusalCode(cause) ?? diagnostic.code, { cause });
       }
       if (diagnostic.invoked) {
         // The request may have reached the network: never resend, only observe.
-        const report = await transferReport(record.id, { kind: 'UNKNOWN', code: diagnostic.code }); if (report.ok) accept(report.value);
+        const report = await transferReport(record.id, { kind: 'UNKNOWN', code: diagnostic.code }); if (report.ok) acceptOwn(report.value, true);
         throw new Error('TRANSFER_SUBMISSION_UNKNOWN_OBSERVE_EXISTING', { cause });
       }
       throw cause;
@@ -228,9 +247,14 @@ export function RobinhoodTransferProvider({ children }: { children: ReactNode })
     // see `follow`), not observed once and left to a manual check. Busy was cleared before the wallet, so the follow blocks no other action.
     // A failure keeps the honest pending record; its message is shown only while this run and this operation are still the current ones.
     const id = record.id;
-    await follow(id).catch(cause => { if (operationEpoch.current === epoch && mountedRef.current && shownRun.current === id) setError(afterHash(cause)); });
+    if (shownRun.current === id) await follow(id).catch(cause => { if (operationEpoch.current === epoch && mountedRef.current && shownRun.current === id) setError(afterHash(cause)); });
     // The message becomes readable by the recipient once FloFi's own record of this run shows it reconciled (read server-side; idempotent).
-    if (message) await confirmTransferMessage({ runId: id, sender: session.account }).catch(() => undefined);
+    if (message) {
+      // The page moved on to another run: this one is followed to its outcome without being shown, or its message would stay unread.
+      if (shownRun.current !== id) await observeUntilSettled(async () => unwrap(await transferObserve(id)), transferFollowSettled,
+        { active: () => mountedRef.current, timeoutMs: OBSERVATION_TIMEOUT_MS, transient: transferObservationTransient }).catch(() => undefined);
+      await confirmTransferMessage({ runId: id, sender: session.account }).catch(() => undefined);
+    }
   }); }
   // BUILD-V2-002: once the page's own follow has ended without a final outcome (its schedule ran out, or it ended on a failure), the durable
   // worker keeps reconciling the submitted transfer. The page re-reads the run's DURABLE record (`status`: no chain read, no observation) while it

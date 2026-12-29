@@ -57,7 +57,9 @@ function walletValue(value:unknown,depth=0,seen=new Set<object>()):unknown{
   return result;
 }
 const key='gryloo:build012a:supply';
-type RecoveryPointer={id?:string;step?:'APPROVAL'|'SUPPLY'|'BORROW'|'REPAY'|'WITHDRAW';hash?:string;/** KAN-114: the approval of a recurring deposit this run was made for. */approval?:string};
+type RecoveryPointer={id?:string;step?:'APPROVAL'|'SUPPLY'|'BORROW'|'REPAY'|'WITHDRAW';hash?:string;/** KAN-114: the approval of a recurring deposit this run was made for. */approval?:string;/** The declined request of the same plan as `id` (see `Declined`). */declined?:string};
+/** A request its wallet declined while the page already showed a newer simulation of the same plan. */
+type Declined={readonly id:string;readonly plan:string;readonly account:string};
 type Store={record:SupplyRecord|null;busy:boolean;signing:boolean;error:string|null;retired:boolean;recovered:boolean;
   /** BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: the submitted request is being followed by itself (read-only); no manual check is offered meanwhile. */
   following:boolean;simulate():Promise<void>;review():Promise<void>;execute():Promise<void>;observe():Promise<void>;recoverReview():Promise<void>;switchNetwork():Promise<void>};
@@ -71,6 +73,8 @@ export function SupplyProvider({children,automationId}:{children:ReactNode;/** T
   const busyRef=useRef(false),operationEpoch=useRef(0);
   // The run currently shown (set with every record the store shows) and whether the provider is mounted: a follow applies only to its own run.
   const shownRun=useRef<string|null>(null),mountedRef=useRef(true);
+  /** The request a wallet declined while the page already showed a newer simulation of the same plan (never shown over it). */
+  const declined=useRef<Declined|null>(null);
   const [following,setFollowing]=useState<string|null>(null);
   // Every week's deposit is the same workflow, so the run this browser remembers can be another week's: on an approval's page only its own run is shown.
   const approval=useRef(automationId??null);approval.current=automationId??null;
@@ -88,15 +92,16 @@ export function SupplyProvider({children,automationId}:{children:ReactNode;/** T
   const pristineRecovery=recovered&&isPristineDraft(workflow);
   const retired=Boolean(record&&!equal&&!pristineRecovery);
   function accept(value:SupplyRecord){
-    shownRun.current=value.id;setRecord(value);
+    if(shownRun.current!==value.id)setError(null);shownRun.current=value.id;setRecord(value);
     let prior:RecoveryPointer|null=null;
     try{prior=JSON.parse(window.localStorage.getItem(key)??'null') as RecoveryPointer|null;}catch{ /* The server's durable attempt remains authoritative. */ }
     const attempt=value.attempts.at(-1);
-    const hash=attempt?.transactionHash??(prior?.id===value.id?prior.hash:undefined);
+    // Only the hash of that very request: a run's confirmed approval is not the hash of the Supply or Repay that follows it.
+    const hash=attempt?.transactionHash??(prior?.id===value.id&&(!attempt||prior.step===attempt.step)?prior.hash:undefined);
     // A Review lasts two minutes: the run that takes its place, on whatever page, is still of the same approval.
     const same=shownWorkflow.current!==null&&shownWorkflow.current===JSON.stringify(value.review.workflow);
     const made=prior?.id===value.id?prior.approval:approval.current??(same?madeFor.current:null)??undefined;madeFor.current=made??null;shownWorkflow.current=JSON.stringify(value.review.workflow);
-    window.localStorage.setItem(key,JSON.stringify({id:value.id,...hash?{step:attempt?.step??prior?.step,hash}:{},...made?{approval:made}:{}}));
+    window.localStorage.setItem(key,JSON.stringify({id:value.id,...hash?{step:attempt?.step??prior?.step,hash}:{},...made?{approval:made}:{},...declined.current?.plan===shownWorkflow.current?{declined:declined.current.id}:{}}));
   }
   /**
    * BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: follows a submitted request by itself until its outcome is final (`supplyFollowSettled`) on the
@@ -118,25 +123,33 @@ export function SupplyProvider({children,automationId}:{children:ReactNode;/** T
     read:shown=>supplyStatus(shown.id),accept:value=>{accept(value);if(supplyFollowSettled(value))setError(null);}});
   useEffect(()=>{
     let mounted=true;
-    try{const pointer=JSON.parse(window.localStorage.getItem(key)??'null') as {id?:unknown;step?:unknown;hash?:unknown;approval?:string}|null;
+    try{const pointer=JSON.parse(window.localStorage.getItem(key)??'null') as {id?:unknown;step?:unknown;hash?:unknown;approval?:string;declined?:unknown}|null;
       if(pointer&&typeof pointer.id==='string'&&/^(?:supply|baave|araave|etaave)-[a-f0-9]{32}$/.test(pointer.id))(async()=>{
         if(typeof pointer.hash==='string'&&/^0x[0-9a-f]{64}$/.test(pointer.hash)&&(pointer.step==='APPROVAL'||pointer.step==='SUPPLY'||pointer.step==='BORROW'||pointer.step==='REPAY'||pointer.step==='WITHDRAW'))
           await supplyReport(pointer.id as string,pointer.step,{kind:'HASH',hash:pointer.hash}).catch(()=>undefined);
         return supplyStatus(pointer.id as string);
-      })().then(result=>{if(mounted&&result.ok&&!elsewhere(pointer as RecoveryPointer)){madeFor.current=pointer.approval??null;shownWorkflow.current=JSON.stringify(result.value.review.workflow);shownRun.current=result.value.id;setRecord(result.value);setRecovered(true);
+      })().then(result=>{/* BUILD-FLOFI-EXECUTION-CONSISTENCY-001: a run accepted since the page opened is the current one; the saved run stays in the Dashboard. */
+        if(mounted&&result.ok&&!shownRun.current&&!elsewhere(pointer as RecoveryPointer)){madeFor.current=pointer.approval??null;shownWorkflow.current=JSON.stringify(result.value.review.workflow);shownRun.current=result.value.id;setRecord(result.value);setRecovered(true);
+        if(typeof pointer.declined==='string')declined.current={id:pointer.declined,plan:JSON.stringify(result.value.review.workflow),account:result.value.review.account};
         // A run that came back with a submitted request and no final outcome keeps being followed (read-only), as right after the wallet.
         // A failed follow keeps the recovered pending record; the manual check and the durable worker remain.
         if(supplyFollowable(result.value))void follow(result.value.id).catch(()=>undefined);}}).catch(()=>undefined);
     }catch{setError('SUPPLY_RECOVERY_POINTER_INVALID');}
     return()=>{mounted=false;};
   },[]);
-  useEffect(()=>{if(record&&retired&&record.authorization)supplyInvalidate(record.id).then(result=>{if(result.ok)setRecord(result.value);}).catch(()=>setError('SUPPLY_AUTHORIZATION_INVALIDATION_FAILED'));},[record,retired]);
-  async function operation(action:()=>Promise<void>){if(busyRef.current)return;const epoch=++operationEpoch.current;busyRef.current=true;setBusy(true);setError(null);try{await action();}catch(cause){setError(cause instanceof Error?cause.message:'SUPPLY_OPERATION_FAILED');}finally{if(operationEpoch.current===epoch){busyRef.current=false;setBusy(false);}}}
+  useEffect(()=>{if(record&&retired&&record.authorization)supplyInvalidate(record.id).then(result=>{if(result.ok)setRecord(current=>current===record?result.value:current);})
+    .catch(()=>{if(shownRun.current===record.id)setError('SUPPLY_AUTHORIZATION_INVALIDATION_FAILED');});},[record,retired]);
+  async function operation(action:()=>Promise<void>){if(busyRef.current)return;const epoch=++operationEpoch.current,run=shownRun.current;busyRef.current=true;setBusy(true);setError(null);
+    // The wallet prompt releases the page: an earlier run's late refusal never lands on the operation that took its place.
+    try{await action();}catch(cause){if(operationEpoch.current===epoch||shownRun.current===run)setError(cause instanceof Error?cause.message:'SUPPLY_OPERATION_FAILED');}
+    finally{if(operationEpoch.current===epoch){busyRef.current=false;setBusy(false);}}}
   async function observe(){await operation(async()=>{if(!record)throw new Error('SUPPLY_RUN_MISSING');const result=await supplyObserve(record.id);if(!result.ok)throw new Error(result.code);accept(result.value);});}
   async function recoverReview(){await operation(async()=>{
     if(!record)throw new Error('SUPPLY_RUN_MISSING');
     const result=await supplyRecoverReview(!record.attempts.length&&record.recoveryOf?record.recoveryOf:record.id);if(!result.ok)throw new Error(result.code);accept(result.value);setRecovered(true);
   });}
+  /** A request its wallet declined after the same plan was simulated again: it still holds the nonce, so that plan can only continue it. */
+  const declinedFor=(shown:SupplyRecord)=>declined.current?.account===shown.review.account&&declined.current.plan===JSON.stringify(shown.review.workflow)?declined.current.id:undefined;
   async function simulate(){await operation(async()=>{
     // HOTFIX-WORKFLOW-CONCURRENCY-001: a pending transaction never blocks a new, separate simulation; the earlier run keeps being observed
     // server-side and stays listed in Dashboard.
@@ -148,8 +161,8 @@ export function SupplyProvider({children,automationId}:{children:ReactNode;/** T
     // P05: after a request the wallet provably never sent (declined or refused), Simulate continues that same request at its reserved nonce, as
     // "Prepare fresh review" does; a separate run could never begin there. When the chain has moved on, it is an ordinary new simulation.
     const account=wallet.account??(beneficiary?.kind==='ACCOUNT'?beneficiary.value.address:'');
-    const unsent=record&&!retired&&record.verdict==='PENDING'&&(!wallet.account||wallet.account===record.review.account)?record.notSubmitted?record.id:!record.attempts.length?record.recoveryOf:undefined:undefined;
-    const continued=unsent?await supplyRecoverReview(unsent):null;
+    const unsent=record&&!retired&&record.verdict==='PENDING'&&(!wallet.account||wallet.account===record.review.account)?record.notSubmitted?record.id:!record.attempts.length?record.recoveryOf??declinedFor(record):undefined:undefined;
+    const continued=unsent?await supplyRecoverReview(unsent):null;if(continued&&!continued.ok&&/_RECOVERY_/.test(continued.code))declined.current=null;
     const result=continued&&(continued.ok||!RECOVERY_MOVED_ON.test(continued.code))?continued:await supplySimulate(authored,account);if(!result.ok)throw new Error(result.code);
     if(latest.current!==snapshot)throw new Error('SUPPLY_SEMANTIC_REVISION_CHANGED');accept(result.value);setRecovered(pristineRecovery);
   });}
@@ -164,7 +177,7 @@ export function SupplyProvider({children,automationId}:{children:ReactNode;/** T
   });}
   async function execute(){await operation(async()=>{
     const epoch=operationEpoch.current;
-    if(!record||retired||record.authorization!==record.review.commitment)throw new Error('SUPPLY_REVIEW_REQUIRED');
+    if(!record||retired||shownRun.current!==record.id||record.authorization!==record.review.commitment)throw new Error('SUPPLY_REVIEW_REQUIRED');
     // The reviewed chain fixes the only chain the wallet may be on; it is checked again before the single send.
     const reviewedChain=lendingProfileOfChain(record.review.chain)?.chainHex;if(!reviewedChain)throw new Error('SUPPLY_WRONG_CHAIN');
     let session=await wallet.session();if(!session)session=await wallet.connect();
@@ -197,13 +210,15 @@ export function SupplyProvider({children,automationId}:{children:ReactNode;/** T
       // Compared with the Review's nonce: a higher wallet count is worded neutrally (the Review may simply be stale).
       const refusal=reviewNonceRefusal('SUPPLY',evidence);if(refusal)throw new Error(refusal);
     };
+    /** While the wallet is open the page may move to a newer run: what this one answers then stays with the server, never shown in its place. */
+    const acceptOwn=(value:SupplyRecord)=>{if(shownRun.current===record.id)accept(value);};
     try{
       const expectedNonce=(BigInt(record.review.state.nonce)+(record.attempts.some(a=>a.step==='APPROVAL'&&a.reconciled)?1n:0n)).toString();
       await validateSession(expectedNonce); // Read-only provider failures never create an economic attempt.
       // P05: too little of the Review left to confirm in FloFi Wallet. Said here, before the nonce is reserved, instead of after the hand-off.
       if(isFloFiSigningTarget(provider)&&Date.parse(record.review.expiresAt)-Date.now()<FLOFI_REVIEW_LEFT_MS)throw Object.assign(new Error('FLOFI_WALLET_REVIEW_EXPIRING'),{code:4100});
-      const begin=await supplyBegin(record.id,session.account,executionWorkflow,...madeFor.current?[madeFor.current] as const:[]);if(!begin.ok)throw new Error(begin.code);
-      accept(begin.value.record);step=begin.value.step;
+      const begin=await supplyBegin(record.id,session.account,executionWorkflow,...madeFor.current?[madeFor.current] as const:[]);if(!begin.ok)throw new Error(begin.code);declined.current=null;
+      acceptOwn(begin.value.record);step=begin.value.step;
       if(begin.value.record.review.commitment!==record.review.commitment)throw new Error('SUPPLY_AUTHORIZATION_REPLACED');
       assertSupplyWalletTransaction(begin.value.transaction,record.review,step);
       // P05: FloFi Wallet signs EIP-1559 only: the same reviewed request, capped at the reviewed gas price. MASTER-003 P04: every other wallet is asked for that
@@ -213,8 +228,9 @@ export function SupplyProvider({children,automationId}:{children:ReactNode;/** T
       const handoff=await supplyHandoff(record.id,step,true);if(!handoff.ok)throw new Error(handoff.code);
       if(latestWallet.current.account!==session.account)throw new Error('SUPPLY_WRONG_ACCOUNT');
       if(latestWallet.current.chainId!==session.chainId)throw new Error('SUPPLY_WRONG_CHAIN');
-      if(JSON.stringify(latest.current)!==JSON.stringify(snapshot))throw new Error('SUPPLY_SEMANTIC_REVISION_CHANGED');
+      if(shownRun.current!==record.id||JSON.stringify(latest.current)!==JSON.stringify(snapshot))throw new Error('SUPPLY_SEMANTIC_REVISION_CHANGED');
       if(injected()!==provider)throw new Error('SUPPLY_WALLET_PROVIDER_CHANGED');
+      const made=madeFor.current;
       // This is the sole submission point, reachable only from the owner's Execute click.
       setSigning(true);busyRef.current=false;setBusy(false);
       diagnostic.invoked=true;
@@ -222,8 +238,8 @@ export function SupplyProvider({children,automationId}:{children:ReactNode;/** T
       bindFloFiSigning(provider,signingContextOf(record.id,'aave-supply'));
       let hash:unknown;try{hash=await request('eth_sendTransaction',[transaction]);}finally{setSigning(false);}
       if(typeof hash!=='string'||!/^0x[0-9a-fA-F]{64}$/.test(hash))throw new Error('SUPPLY_SUBMISSION_UNKNOWN');
-      window.localStorage.setItem(key,JSON.stringify({id:record.id,step,hash:hash.toLowerCase(),...madeFor.current?{approval:madeFor.current}:{}}));
-      const report=await supplyReport(record.id,step,{kind:'HASH',hash:hash.toLowerCase()});if(!report.ok)throw new Error(report.code);accept(report.value);
+      window.localStorage.setItem(key,JSON.stringify({id:record.id,step,hash:hash.toLowerCase(),...made?{approval:made}:{}}));
+      const report=await supplyReport(record.id,step,{kind:'HASH',hash:hash.toLowerCase()});if(!report.ok)throw new Error(report.code);acceptOwn(report.value);
       await supplyWalletTrace(record.id,diagnostic);
     }catch(cause){
       const rejected=!!cause&&typeof cause==='object'&&'code'in cause&&cause.code===4001;
@@ -237,22 +253,24 @@ export function SupplyProvider({children,automationId}:{children:ReactNode;/** T
       const held=step?null:await supplyStatus(record.id);
       if(held?.ok&&held.value.attempts.length>record.attempts.length){
         // Prepared and never handed over (this page lost the answer, or the other one closed): observing cancels it, and a hand-off after that is refused.
-        const seen=held.value.attempts.at(-1)?.state==='PREPARED'?await supplyObserve(record.id):held;accept(seen.ok?seen.value:held.value);throw new Error('SUPPLY_EXISTING_ATTEMPT_OBSERVE_ONLY',{cause});}
+        const seen=held.value.attempts.at(-1)?.state==='PREPARED'?await supplyObserve(record.id):held;acceptOwn(seen.ok?seen.value:held.value);throw new Error('SUPPLY_EXISTING_ATTEMPT_OBSERVE_ONLY',{cause});}
       if(!diagnostic.invoked||refused){
         if(refused)diagnostic.code=rejected?(step==='APPROVAL'?'SUPPLY_APPROVAL_REJECTED':'SUPPLY_REJECTED'):'SUPPLY_WALLET_REQUEST_REFUSED';
-        const failure=await supplyWalletFailure(record.id,diagnostic);if(failure.ok)accept(failure.value);
+        const failure=await supplyWalletFailure(record.id,diagnostic);if(failure.ok)acceptOwn(failure.value);
+        if(failure.ok&&failure.value.notSubmitted&&shownRun.current!==record.id){declined.current={id:record.id,plan:JSON.stringify(record.review.workflow),account:record.review.account};
+          if(declined.current.plan===shownWorkflow.current)try{window.localStorage.setItem(key,JSON.stringify({...JSON.parse(window.localStorage.getItem(key)??'{}') as object,declined:record.id}));}catch{ /* Remembered by this page only. */ }}
         // What FloFi itself refused before the wallet is said in its own words, not as a failed read.
         throw new Error(floFiRefusalCode(cause)??(!step&&cause instanceof Error&&/^(?:AUTOMATION|ECONOMIC)_[A-Z_]+$/.test(cause.message)?cause.message:diagnostic.code),{cause});
       }
       await supplyWalletTrace(record.id,diagnostic);
-      if(step){const report=await supplyReport(record.id,step,{kind:rejected?'REJECTED':'UNKNOWN',code:diagnostic.code});if(report.ok)accept(report.value);}
+      if(step){const report=await supplyReport(record.id,step,{kind:rejected?'REJECTED':'UNKNOWN',code:diagnostic.code});if(report.ok)acceptOwn(report.value);}
       throw new Error(rejected?(step==='APPROVAL'?'SUPPLY_APPROVAL_REJECTED':'SUPPLY_REJECTED'):'SUPPLY_SUBMISSION_UNKNOWN_OBSERVE_EXISTING',{cause});
     }
     // BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: the owner's one wallet confirmation is followed to its final outcome by itself (read-only;
     // see `follow`), not observed once and left to a manual check. Busy was cleared before the wallet, so the follow blocks no other action.
     // A failure keeps the honest pending record; its message is shown only while this run and this operation are still the current ones.
     const id=record.id;
-    await follow(id,step??undefined).catch(cause=>{if(operationEpoch.current===epoch&&mountedRef.current&&shownRun.current===id)setError(afterHash(cause));});
+    if(shownRun.current===id)await follow(id,step??undefined).catch(cause=>{if(operationEpoch.current===epoch&&mountedRef.current&&shownRun.current===id)setError(afterHash(cause));});
   });}
   return <Context.Provider value={{record,busy,signing,error,retired,recovered,following:following!==null&&following===record?.id,simulate,review,execute,observe,recoverReview,switchNetwork}}>{signing&&<WalletPendingNotice/>}<div data-supply-wallet-pending={signing?'true':undefined}>{children}</div></Context.Provider>;
 }

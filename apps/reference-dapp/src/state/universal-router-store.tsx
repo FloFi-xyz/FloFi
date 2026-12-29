@@ -227,8 +227,10 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
   useEffect(() => { if (!busyRef.current) { setError(null); setCorrelationId(null); } }, [workflow, owner]);
   // A semantic edit after Review clears the unused authorization (fail closed).
   useEffect(() => {
-    if (record && semanticRetired && record.phase === 'AUTHORIZED')
-      universalInvalidate(ecosystemOfRecord(record), record.id).then(r => { if (r.ok) setRecord(r.value); }).catch(() => setError('UNIVERSAL_AUTHORIZATION_INVALIDATION_FAILED'));
+    // With a request in flight the server keeps the authorization as it is: asking again on each answer would never end.
+    if (record && semanticRetired && record.phase === 'AUTHORIZED' && !record.attempts.some(a => OBSERVABLE.includes(a.state) || a.state === 'PREPARED'))
+      universalInvalidate(ecosystemOfRecord(record), record.id).then(r => { if (r.ok) setRecord(current => current === record ? r.value : current); })
+        .catch(() => { if (visibleRun.current === record.id) setError('UNIVERSAL_AUTHORIZATION_INVALIDATION_FAILED'); });
   }, [record, semanticRetired]);
   // A changed source or implicit recipient retires unused authority and leaves any handed-out attempt observable.
   useEffect(() => {
@@ -308,7 +310,7 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
       const prepared = await bounded(prepareEvmBridge(snapshot, account), SIMULATION_TIMEOUT_MS, 'UNIVERSAL_SIMULATION_TIMEOUT');
       if (!current()) return;
       const winner = unwrap(prepared);
-      if (winner.record.format === 'flofi.router-run.v1') return adopt(snapshot, winner.record, winner.session);
+      if (winner.record.format === 'flofi.router-run.v1') return bounded(adopt(snapshot, winner.record, winner.session), SIMULATION_TIMEOUT_MS, 'UNIVERSAL_SIMULATION_TIMEOUT');
       setRecovered(false); accept(winner.record); void refreshRuns();
       return;
     }
@@ -509,29 +511,31 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
     await poll('SOLANA', current.id);
   }
   async function execute() { await operation(async () => {
-    if (!record || retired || destinationChanged(record) || record.phase !== 'AUTHORIZED' || record.authorization !== record.review.commitment) throw new Error('UNIVERSAL_REVIEW_REQUIRED');
+    if (!record || retired || visibleRun.current !== record.id || destinationChanged(record) || record.phase !== 'AUTHORIZED' || record.authorization !== record.review.commitment) throw new Error('UNIVERSAL_REVIEW_REQUIRED');
     const eco = ecosystemOfRecord(record), reviewed = record;
+    /** The wallet may answer after another run took the page: an older run is then neither re-quoted nor shown in its place. */
+    const own = () => visibleRun.current === reviewed.id, acceptOwn = (value: UniversalRecord) => { if (own()) accept(value); };
     try { await (eco === 'EVM' ? executeEvm(record) : executeSolana(record)); }
     catch (cause) {
       if (cause instanceof Error && isBitcoinQuotePolicyRefusal(cause.message)) {
         const status = await universalStatus(eco, reviewed.id).catch(() => null);
-        if (status?.ok && visibleRun.current === reviewed.id) accept(status.value);
+        if (status?.ok) acceptOwn(status.value);
         throw cause;
       }
       // BUILD-FLOFI-MAINNET-EXEC-002: a refusal before any wallet request (route or fee moved, Review expired) leaves the run re-quotable in place:
       // fresh quote, simulation and Review on the same run and workflow; only the material values that moved are shown, then a new authorization.
-      if (cause instanceof Error && REQUOTE_IN_PLACE.test(cause.message)) {
+      if (cause instanceof Error && REQUOTE_IN_PLACE.test(cause.message) && own()) {
         const interim = (cause as { interim?: UniversalRecord }).interim ?? null;
         // A status or refresh call that throws (transport) still shows the latest record read, never the attempt as still being prepared.
-        const current = await universalStatus(eco, reviewed.id).catch(failure => { if (interim) accept(interim); throw failure; });
-        const fallback = () => { const value = current.ok ? current.value : interim; if (value) accept(value); };
+        const current = await universalStatus(eco, reviewed.id).catch(failure => { if (interim) acceptOwn(interim); throw failure; });
+        const fallback = () => { const value = current.ok ? current.value : interim; if (value) acceptOwn(value); };
         if (!current.ok || !requotableInPlace(current.value)) fallback();
         else {
           // Review P2: an automatic re-quote keeps the REVIEWED recipient (the server reuses it); only the owner's own Refresh may pick another.
           const refreshed = await universalRefresh(eco, reviewed.id, undefined).catch(failure => { fallback(); throw failure; });
           if (refreshed.ok) {
-            accept(refreshed.value);
-            setRequoted({ code: cause.message, runId: reviewed.id, changes: bridgeReviewChanges(reviewed.review, refreshed.value.review) });
+            acceptOwn(refreshed.value);
+            if (own()) setRequoted({ code: cause.message, runId: reviewed.id, changes: bridgeReviewChanges(reviewed.review, refreshed.value.review) });
             throw new Error('UNIVERSAL_REQUOTED_REVIEW_REQUIRED', { cause });
           }
           fallback();
