@@ -65,6 +65,17 @@ two Cloak builds and their journeys, one after the other. The jobs above remove 
 - Browser job 1 carries the critical tier (398 seconds measured), so no shard count makes the browser jobs shorter than that plus setup.
   Twelve shards bring the average job to the same length. More shards would only add setup time.
 
+BUILD-FLOFI-CI-RELIABILITY-001 ([record](../builds/BUILD-FLOFI-CI-RELIABILITY-001.md)) measured 34 pipelines. A normal one takes about 15.3
+minutes: the build, then the longest browser job, then `certification`. What made some take 19 to 37 was mostly one job's checkout:
+
+- **The checkout's download has no time limit.** CircleCI clones without file contents and downloads them in a second request while it checks
+  out. That request took 9 to 31 minutes in 4 of 775 checkouts (median 11 seconds), and a pipeline makes 21 of them. `prefetch-revision` downloads
+  the same files first, in one request limited to 45 seconds and then once more to 90. The checkout finds them through
+  `GIT_ALTERNATE_OBJECT_DIRECTORIES` and needs no second request. It still decides the revision with its own access, and Git accepts from the store
+  only content that matches its id. The prefetch never fails a job: without it the checkout works as before. `governance` needs the whole history and keeps its
+  own checkout. This repeats a download, never a test.
+- **The ledger step** compared every reported file with every required suite and took 40 of its 45 seconds on that. It reads each report once now.
+
 After the governance gate, the engineering knowledge report uses the existing
 `origin/main` fetch on PR branches and the first parent on `main`. The report
 uses local Git data and adds no ledger stage. Review its recommendations with
@@ -177,9 +188,33 @@ in 60 consecutive pipelines). Every `main` revision is certified; nothing cancel
    committed baselines are neither read nor written; the profile stays failed). Review those renders, copy only the intended changes into
    `apps/reference-dapp/e2e/*-snapshots/`, and push them together.
 
+### Reading a failure
+
+A failed job ends with "What failed" in its "CI timing summary after failure" step (`scripts/ci-observe.py`): each failed stage with its class, then
+the failed tests with the first line of each error. The class only describes. The ledger never reads it, and it allows no rerun by itself.
+
+| Class | Meaning | Next step |
+| --- | --- | --- |
+| `CHECK` | A gate or test failed (exit 1). For a browser profile the line says if the diagnostic rerun failed again (deterministic) or passed (intermittent, still a failure). | Fix the code or its test, then one push. An intermittent test is a defect of the test or a race of the product: find which. |
+| `RESOURCES` | Out of memory: exit 134 is a Node heap limit, 137 or a kernel kill is the runner's memory. | Usually repeats on the same revision. Lower the memory of the step, or raise that one limit with a measurement. |
+| `INFRASTRUCTURE` | A download, install or lost runner. A checkout that fails or hangs shows as the "Checkout code" step itself, before any stage. | One "Rerun failed jobs", unless the log names a digest, version or lockfile mismatch. |
+| `SUPERSEDED` | A newer push replaced the revision (exit 75). | Nothing. Read the newer pipeline. |
+| `CANCELED` | Stopped from outside (exit 130 or 143). | Nothing about the code. |
+
+### Tests that stay deterministic
+
+Each of these failed a certification or was going to:
+
+- **Dates.** Give the code under test the test's own clock (`now`, or `vi.useFakeTimers({ toFake: ['Date'], now })`). A fixed date in the future is a failure on that date.
+- **Log privacy.** A pattern of digits must not meet the logger's own output: give the logger the test's clock and leave out its random ids and duration, only where they have exactly that shape.
+- **Removing a folder a server may still write to:** `rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })`.
+- **Component bundles.** Stub a module of `src/app` with `appModuleStub` (`e2e/app-module-stub.ts`), so an export added later does not break a bundle that never calls it.
+- **A store mounted again** reads its last run from storage. Wait for that read before the next Review.
+
 ## Maintenance
 
-- **Rebalance** when profile times drift: download the `playwright-results/guarded-*.json` artifacts of a few green certifications and run
+- **Rebalance** when profile times drift, and after adding a profile that runs for minutes (without a measurement it counts as a median one:
+  `chat-agent` took 158 seconds in a place for 57 and made its job the longest): download the `playwright-results/guarded-*.json` artifacts of a few green certifications and run
   `python3 scripts/ci_timings.py update <directory>`; review `node scripts/guarded-release-browser.mjs list` (`shardSeconds`).
 - **Change the number of browser jobs:** `BROWSER_SHARDS` in `scripts/guarded-release-browser.mjs` and the `certification-browser-<n>`
   jobs, their `requires` and the fan-in in `.circleci/config.yml` (the CI tests require them to match).
@@ -194,6 +229,7 @@ in 60 consecutive pipelines). Every `main` revision is certified; nothing cancel
 | Supersede guard | `FLOFI_CI_SUPERSEDE_CHECK: "0"` in the shared executor environment (one line). |
 | Shared build | In `prepare-browser`, replace the attach/unpack steps with `production-build` and drop `certification-build` from the browser jobs' `requires` (the CI tests document the expected shape). |
 | Shard count | Change `BROWSER_SHARDS` and the browser jobs together (ten until BUILD-FLOFI-ENGINEERING-EFFICIENCY-002). |
+| Prefetch before the checkout | Remove `prefetch-revision` and its two uses, and `GIT_ALTERNATE_OBJECT_DIRECTORIES` from both environments. The checkout then downloads the files itself. |
 | Vitest shards | Remove `parallelism: 2`, restore the unsharded commands of `.github/workflows/contracts.yml` in the two jobs and drop the shard reports from the fan-in. |
 | Build type check | Remove `FLOFI_CI_TYPECHECK` from the shared executor environment (one line): every build checks types again. |
 | Cloak jobs | Run `ci-cloak-bundle.sh production` and `staging` one after the other in one job with PostgreSQL and `bootstrap-browser`. |

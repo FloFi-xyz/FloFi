@@ -436,6 +436,39 @@ class StageReporting(unittest.TestCase):
                 self.assertEqual(summary.returncode, 0, summary.stderr)
                 self.assertIn(outcome, (Path(scratch) / 'summary').read_text())
 
+    def test_a_failed_job_says_what_kind_of_failure_it_is_and_the_ledger_ignores_that(self):
+        observe = load_script('ci-observe')
+        stage = {'name': 'PostgreSQL', 'outcome': 'failure', 'exit_code': 1, 'before': {'oom_kills': '0'}, 'after': {'oom_kills': '0'}}
+        for change, kind in [({}, 'CHECK'), ({'exit_code': 134}, 'RESOURCES'), ({'exit_code': 137}, 'RESOURCES'), ({'after': {'oom_kills': '1'}}, 'RESOURCES'),
+                             ({'name': 'Frozen dependency install'}, 'INFRASTRUCTURE'), ({'outcome': 'superseded', 'exit_code': 75}, 'SUPERSEDED'),
+                             ({'outcome': 'cancelled/interrupted', 'exit_code': 143}, 'CANCELED')]:
+            self.assertEqual(observe.failure_class({**stage, **change}).split(':')[0], kind)
+        self.assertEqual(observe.failure_class({'name': 'Lint', 'outcome': 'incomplete', 'before': {}}).split(':')[0], 'INFRASTRUCTURE')
+        with tempfile.TemporaryDirectory() as scratch:
+            base = Path(scratch)
+            (base / 'postgres').mkdir()
+            (base / 'browser').mkdir()
+            (base / 'postgres/shard-1-of-2.json').write_text(json.dumps({'testResults': [
+                {'name': '/w/apps/reference-dapp/src/a.pg.test.ts', 'status': 'failed', 'assertionResults': [
+                    {'status': 'failed', 'fullName': 'keeps one', 'failureMessages': ['\x1b[31mAssertionError: expected 1 to be 2\x1b[39m\n    at a.pg.test.ts:3']},
+                    {'status': 'passed', 'fullName': 'keeps two'}]},
+                {'name': '/w/packages/b/test/b.test.ts', 'status': 'failed', 'message': 'Cannot find module', 'assertionResults': []}]}))
+            (base / 'browser/guarded.json').write_text(json.dumps({'label': 'x', 'profiles': [
+                {'name': 'one', 'status': 'FAIL', 'diagnostic': {'rerunExitCode': 0}}, {'name': 'two', 'status': 'FAIL', 'diagnostic': {'rerunExitCode': 1}},
+                {'name': 'three', 'status': 'FAIL'}, {'name': 'four', 'status': 'PASS'}]}))
+            self.assertEqual(observe.failure_lines([{**stage, 'outcome': 'success', 'exit_code': 0}], base), [])
+            said = '\n'.join(observe.failure_lines([stage], base))
+            self.assertIn('- PostgreSQL: CHECK', said)
+            self.assertIn('reference-dapp/src/a.pg.test.ts: keeps one: AssertionError: expected 1 to be 2\n', said)
+            self.assertIn('b/test/b.test.ts: failed outside a test: Cannot find module', said)
+            self.assertRegex(said, r'browser profile one: .*intermittent, and still a failure')
+            self.assertRegex(said, r'browser profile two: .*deterministic')
+            self.assertRegex(said, r'browser profile three: outside a test')
+            for passed in ('keeps two', 'profile four'):
+                self.assertNotIn(passed, said)
+        verify = (ROOT / 'scripts/ci-observe.py').read_text().split('\ndef verify(', 1)[1]
+        self.assertNotRegex(verify, r'failure_class|failed_tests|oom_kills')
+
     def test_cleanup_only_runs_the_owned_hook_and_preserves_failure(self):
         with tempfile.TemporaryDirectory() as scratch:
             env = {**os.environ, 'RUNNER_TEMP': scratch}
@@ -580,7 +613,7 @@ def circleci():
     def steps(text, indent):
         result = []
         for step in re.split(r'(?m)^(?=' + ' ' * indent + '- )', text.split('steps:\n', 1)[1])[1:]:
-            name = step.strip()[2:].split(':', 1)[0].strip()
+            name = re.split(r'[:\n]', step.strip()[2:], maxsplit=1)[0].strip()  # a comment may follow a step's line
             if name in commands:
                 result += steps(commands[name], 6)
             else:
@@ -793,6 +826,35 @@ class CiParity(unittest.TestCase):
                 self.assertIn(f'python3 scripts/agent_guard.py verify-results {stage}' + ' '.join(
                     f'--shard-report "$RUNNER_TEMP/flofi-ci-metrics/{name}/shard-{index}-of-2.json"' for index in (1, 2)), fan_in)
         self.assertEqual(self.circle.count('parallelism:'), len(self.SHARDED))
+
+    def test_the_files_of_a_revision_are_prefetched_within_a_limit_and_the_checkout_still_decides(self):
+        # BUILD-FLOFI-CI-RELIABILITY-001: the checkout's own download has no time limit (9 to 31 minutes, four times in 775).
+        name = "Prefetch this revision's files (time limit; optional)"
+        for job, steps in self.jobs.items():
+            with self.subTest(job=job):
+                names = [step for step, _, _ in steps]
+                self.assertEqual(names.count('checkout'), 1)
+                if job != 'governance':  # it needs the whole history, which its own checkout method brings
+                    self.assertEqual(names[:2], [name, 'checkout'])
+        # Every executor that prefetches also reads the store: the shared environment, and the fan-in's own.
+        self.assertEqual(self.circle.count('GIT_ALTERNATE_OBJECT_DIRECTORIES: /tmp/flofi-revision.git/objects\n'), 2)
+        lines = next(lines for step, _, lines in self.jobs['certification'] if step == name)
+        self.assertEqual(lines[0], 'set -euo pipefail')
+        script = '\n'.join(lines)
+        self.assertIn('for limit in 45 90; do', script)
+        fake = 'case "$*" in *fetch*) echo "$*" >> "$CALLS"; eval "$FETCH";; esac\n'
+        for fetch, calls, said in [('true', 1, 'Prefetched ' + REVISION), ('exit 128', 2, 'Not prefetched'), ('exec sleep 30', 2, 'Not prefetched')]:
+            with self.subTest(fetch=fetch), tempfile.TemporaryDirectory() as scratch:
+                git = Path(scratch) / 'git'
+                git.write_text('#!/usr/bin/env bash\n' + fake)
+                git.chmod(0o755)
+                env = {**os.environ, 'PATH': scratch + ':' + os.environ['PATH'], 'CIRCLE_SHA1': REVISION, 'CALLS': scratch + '/calls', 'FETCH': fetch}
+                result = subprocess.run(['bash', '-c', script.replace('45 90', '0.3 0.3' if 'sleep' in fetch else '45 90')], env=env, capture_output=True, text=True, timeout=20)
+                self.assertEqual(result.returncode, 0, result.stderr)  # it never decides a job
+                self.assertIn(said, result.stdout + result.stderr)
+                asked = (Path(scratch) / 'calls').read_text().splitlines()
+                self.assertEqual(len(asked), calls)
+                self.assertTrue(all(line.endswith('https://github.com/FloFi-xyz/FloFi.git ' + REVISION) for line in asked))
 
     def test_only_circleci_builds_leave_the_type_check_to_the_static_job(self):
         # `next build` repeats `pnpm typecheck`. CircleCI skips the copy; the job that runs the check is one the fan-in requires.

@@ -320,6 +320,8 @@ describe('P05: FloFi Wallet signs a position operation for its reviewed run', ()
     for (const floFi of [true, false]) {
       host.unmount(); host = new HookHarness();
       if (floFi) registerFloFiSigningTarget(f.provider as object); else f.provider = { ...f.provider as object };
+      // The first pass left a run to recover. Its read lands before the next Review here: a later one takes the place of what was just reviewed.
+      if (!floFi) await vi.waitFor(() => { read(); expect(store.recovered).toBe(true); });
       await reviewed({ operation: 'COLLECT' });
       vi.spyOn(Date, 'now').mockReturnValue(Date.parse(store.record!.review.expiresAt) - 25_000);
       try { await act(() => store.execute()); } finally { vi.mocked(Date.now).mockRestore(); }

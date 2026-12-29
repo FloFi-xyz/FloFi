@@ -28,7 +28,11 @@ vi.mock('../server/guardian-prepare.ts', () => ({ prepareGuardianWorkflow: doubl
 
 const ACCOUNT = `acct_${'1'.repeat(32)}`, TOKEN = 'guardian-api-token-'.padEnd(48, 'x'), API_ENV = { FLOFI_AUTOMATIONS: 'enabled', FLOFI_AUTOMATION_SECRET: 'guardian-automation-secret-'.padEnd(64, 's'), FLOFI_PUBLIC_ORIGIN: 'http://127.0.0.1:3999', GRYLOO_PUBLIC_TESTNET: 'record' };
 let t: TestDatabase, server: ReturnType<typeof createHttpServer>, base = '', clock = new Date('2026-10-08T10:00:00Z');
-const now = () => new Date(clock.getTime()), logs: string[] = [], logger = createLogger({ service: 'test', sink: line => { logs.push(typeof line === 'string' ? line : JSON.stringify(line)); } });
+const now = () => new Date(clock.getTime()), logs: string[] = [],
+  logger = createLogger({ service: 'test', now, sink: line => { logs.push(typeof line === 'string' ? line : JSON.stringify(line)); } });
+/** What the lines say, without what the logger makes up itself: its random ids and a duration can hold any digits, also the ones a line must not ("120" in a
+ *  trace id). Only a value of exactly that shape is left out. The timestamps are the test's own clock, for the same reason ("…:11.215Z" holds "1.21"). */
+const written = () => logs.join('\n').replace(/"(?:request_id|trace_id|span_id|parent_span_id)":"[0-9a-f-]{16,36}"|"duration_ms":\d+/g, '');
 beforeAll(async () => {
   t = await createTestDatabase({ migrated: false });
   const certificate = CERTIFIED_FORWARD_MIGRATIONS.find(c => c.base.version === 28)!, forward: Migration[] = await Promise.all(certificate.migrations.map(async m => ({ ...m, sql: await readFile(forwardMigrationSqlUrl(m), 'utf8') })));
@@ -88,7 +92,7 @@ describe('a Guardian in production', () => {
     expect([after.rules[0]!.state, after.rules[0]!.guardian!.attention, after.pending]).toEqual(['PAUSED', 'REVOKED', []]);
     expect(await op(OWNER_A, 'setState', [rule!.ruleId, rule!.version, 'RESUME'])).toEqual({ ok: false, code: 'GUARDIAN_WALLET_REVOKED' });
     expect(logs.filter(line => line.includes('automation.evaluated') || line.includes('automation.guardian_revoked')).length).toBeGreaterThan(1);
-    for (const line of logs) expect(line).not.toMatch(/0x[0-9a-f]{6}|acct_|grd_|1\.21|Aave|HEALTH|My loan/);
+    expect(written()).not.toMatch(/0x[0-9a-f]{6}|acct_|grd_|1\.21|Aave|HEALTH|My loan/);
   });
 
   it('is prepared on the API with the API\'s own engine and records, and a refusal says what can be picked to nobody but its owner', async () => {
@@ -110,7 +114,7 @@ describe('a Guardian in production', () => {
     const post = (owner: WorkflowOwner) => fetch(`${base}/v1/automations/guardianPrepare`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}`, 'x-flofi-workflow-owner': `${owner.namespace}:${owner.address}` }, body: JSON.stringify({ args: [request] }) }).then(response => response.json() as Promise<unknown>);
     expect(await post(OWNER_A)).toEqual({ ok: false, code: 'GUARDIAN_PREPARE_CHOOSE_ASSET', detail: { choices } });
     expect(await post(OWNER_B)).toEqual({ ok: false, code: 'AUTOMATION_OCCURRENCE_NOT_FOUND' });
-    expect(logs.join('\n')).not.toMatch(/120|USDC|0x833589/);
+    expect(logs).toHaveLength(2); expect(written()).not.toMatch(/120|USDC|0x833589/);
     doubles.prepare.mockResolvedValue({ ok: true, value: prepared });
     expect(await op(OWNER_A, 'guardianPrepare', [{ ...request, choice: { asset: choices[0]!.asset, market: null } }])).toMatchObject({ ok: true });
     expect(doubles.prepare.mock.lastCall![0]).toMatchObject({ target: { asset: choices[0]!.asset } });

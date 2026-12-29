@@ -52,6 +52,8 @@ executors:
       FLOFI_CI_SUPERSEDE_CHECK: "1"
       # `next build` skips its own copy of the type check here (next.config.ts); certification-static runs it on every revision.
       FLOFI_CI_TYPECHECK: certification-static
+      # Where `prefetch-revision` puts this revision's files. Git reads objects here too, in the checkout and in every later step.
+      GIT_ALTERNATE_OBJECT_DIRECTORIES: /tmp/flofi-revision.git/objects
   # The production build and the unit suites need no database.
   certification-no-database:
     docker:
@@ -80,9 +82,30 @@ commands:
     steps:
       - prepare-workspace
       - install-toolchain
+  # CircleCI's checkout downloads the files in a second request that has no time limit: 4 of 775 checkouts took 9 to 31 minutes on it, against a
+  # median of 11 seconds. Here the same files arrive first, in one request with a limit and one more try. Git takes from this store only
+  # objects whose content matches their own id. The checkout below still decides the revision, with its own access, and downloads whatever
+  # is missing, so a failure here costs time and nothing else. Rollback: remove this command and GIT_ALTERNATE_OBJECT_DIRECTORIES.
+  prefetch-revision:
+    description: "This revision's files, downloaded within a time limit (the checkout that follows uses them)"
+    steps:
+      - run:
+          name: "Prefetch this revision's files (time limit; optional)"
+          command: |
+            set -euo pipefail
+            git init --quiet --bare /tmp/flofi-revision.git
+            for limit in 45 90; do
+              if GIT_TERMINAL_PROMPT=0 timeout "$limit" git -C /tmp/flofi-revision.git fetch --quiet --depth=1 --no-tags https://github.com/FloFi-xyz/FloFi.git "$CIRCLE_SHA1"; then
+                echo "Prefetched $CIRCLE_SHA1"
+                exit 0
+              fi
+              echo "INFRASTRUCTURE: the prefetch did not finish within $limit s" >&2
+            done
+            echo "Not prefetched: the checkout downloads the files itself, without a time limit" >&2
   prepare-workspace:
     description: "This revision's checkout and the disposable workspace"
     steps:
+      - prefetch-revision
       - checkout
       - run:
           name: "Prepare disposable workspace"
@@ -712,7 +735,9 @@ jobs:
     environment:
       RUNNER_TEMP: /tmp/flofi-ci
       PYTHONDONTWRITEBYTECODE: "1"
+      GIT_ALTERNATE_OBJECT_DIRECTORIES: /tmp/flofi-revision.git/objects
     steps:
+      - prefetch-revision
       - checkout
       - attach_workspace:
           at: /tmp/flofi-ci

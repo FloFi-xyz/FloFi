@@ -6,6 +6,7 @@ import type { Page } from '@playwright/test';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
 import { fixtureInput, fixtureSnapshot, partialFixture } from '../src/test-utils/portfolio-snapshot-fixture';
 import type { PortfolioSnapshot } from '../src/domain/portfolio-snapshot';
+import { appModuleStub } from './app-module-stub';
 import { chooseTheme } from './build-entry-navigation';
 import { installJourneyWallet, switchAccount, walletRequests } from './journey-fixtures';
 
@@ -19,7 +20,7 @@ test.beforeAll(async () => {
   }
   const result = await build({ root: fileURLToPath(new URL('../../../', import.meta.url)), configFile: false, logLevel: 'error', resolve: { alias: aliases },
     plugins: [{ name: 'isolated-portfolio-provider', enforce: 'pre', resolveId(id) { if (id.endsWith('/app/portfolio-action')) return '\0portfolio-provider'; },
-      load(id) { if (id === '\0portfolio-provider') return 'export const walletPortfolio = () => { throw Error("Unexpected production portfolio read"); };'; } }],
+      load(id) { if (id === '\0portfolio-provider') return appModuleStub(['portfolio-action'], 'export const walletPortfolio = () => { throw Error("Unexpected production portfolio read"); };'); } }],
     define: { 'process.env.NODE_ENV': '"production"', __dirname: '"/"', global: 'globalThis' },
     build: { write: false, minify: false, rolldownOptions: { transform: { inject: { Buffer: ['buffer', 'Buffer'], process: 'process' } } },
       lib: { entry: fileURLToPath(new URL('../src/test-utils/portfolio-acceptance-harness.tsx', import.meta.url)), name: 'FloFiPortfolioAcceptance', formats: ['iife'] } } });

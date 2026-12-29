@@ -23,7 +23,7 @@ export async function routerControl(method: string, params: unknown[] = []): Pro
 export async function resetRouterHarness(options: Record<string, unknown> = {}): Promise<string> {
   const journal = process.env.GRYLOO_ROUTER_JOURNAL;
   if (process.env.GRYLOO_ROUTER_E2E !== 'MOCKED_LOOPBACK_ONLY' || !journal?.startsWith(join(tmpdir(), 'gryloo-router-'))) throw new Error('MOCK_RESET_DENIED');
-  await rm(journal, { recursive: true, force: true });
+  await rm(journal, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   wallet = createTestWallet();
   await routerControl('MOCK_reset', [{ owner: wallet.address, ...options }]);
   return wallet.address;
