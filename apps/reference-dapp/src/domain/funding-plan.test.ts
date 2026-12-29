@@ -6,6 +6,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { authorizationTerms } from './authorization-terms';
+import { bestRoute, routeProfiles, untilAbort, type RouteMetrics } from './intelligence/route-policy';
 import { parseLocalCommand, type Command } from './commands';
 import { finishAgentTurn, limitAsked, refuseShort, proposeFunding, proposeWithin, recordProposal, refuseFunding, refuseLimit, refuseUnpaid, resolveSourceAsked, withStepFee, sourceAsked, startTurn, unfunded, type AgentTurnResult, type CopilotEnvironment } from './copilot-conversation';
 import { CopilotSession, act } from './copilot-session.test-harness';
@@ -164,7 +165,7 @@ class Chat {
   async settle(given: AgentTurnResult) {
     const who = signers(this.snapshot); let out = given; this.s.state = out.next;
     if (out.reply.kind === 'CLARIFICATION' && sourceAsked(out.next, this.env())) out = resolveSourceAsked(out.next, this.env(), { ok: true, report: { snapshot: this.snapshot, omittedWallets: 0, bitcoin: 'NONE' } }, who, { funding: true }) ?? out;
-    if (out.reply.kind === 'PROPOSAL') { const command = out.reply.command!, limited = out.reply.feesIncluded === true, done = await (limited ? spendWithin : fundSpend)(command, context, this.snapshot, who, this.read, this.fees);
+    if (out.reply.kind === 'PROPOSAL') { const command = out.reply.command!, limited = out.reply.feesIncluded === true, done = await (limited ? spendWithin : fundSpend)(command, context, this.snapshot, who, this.read, this.fees, out.reply.routeProfile);
       out = done && !('kind' in done) ? proposeWithin(out, this.env(), done) ?? out : done?.kind === 'PLAN' ? proposeFunding(out, this.env(), done.plan) ?? out : done?.kind === 'NO_ROUTE' ? refuseFunding(out, this.env(), done.from) : done?.kind === 'NO_GAS' ? refuseUnpaid(out, this.env(), done) : done?.kind === 'NO_FIT' ? refuseLimit(out, this.env())
         : done?.kind === 'SHORT' ? limited ? refuseShort(out, this.env(), done.from) : unfunded(out, done.from) : done?.kind === 'UNKNOWN' ? unfunded(out, null) : done?.kind === 'ENOUGH' ? withStepFee(out, stepFeeIn(command, context, this.snapshot, who, this.fees)) : out;
       if (out.reply.feesIncluded) out = limitAsked(out, this.env()); }
@@ -355,5 +356,86 @@ describe('what the chat says of it', () => {
   });
   it('a swap on Solana with no SOL is paid in the token, and one on Robinhood Chain out of the trade', async () => {
     const swap = await new Chat(world([solana('250000000')]), reader(), paying({ kora: ['USDC'] })).say('Troque 100 USDC por SOL na Solana', buy({ network: 'SOLANA', inputAsset: 'USDC', outputAsset: 'SOL', amount: '100' })); expect(swap.notes).toEqual(expect.arrayContaining([expect.stringMatching(/^Taxas de rede: ≈ US\$ 0,\d\d · USDC · Solana$/)])); expect(swap.notes.join()).not.toContain('Falta');
+  });
+});
+
+describe('UFA-007 • complete routes', () => {
+  const cheap: RouteMetrics = { key: 'a', loss: 100n, conservative: 110n, received: 100n, priced: true, seconds: 900, signatures: 3, complexity: 4, reliabilityLoss: 1 };
+  const fast = { ...cheap, key: 'b', loss: 101n, conservative: 111n, seconds: 15, signatures: 1, complexity: 1, reliabilityLoss: 0 };
+  it('uses proportional economics, explicit priorities and deterministic ties, including beyond safe integers', () => {
+    const unit = 10n ** 25n;
+    for (const profile of routeProfiles) {
+      const expected = profile === 'LOWEST_COST' ? cheap : fast;
+      expect(bestRoute([cheap, fast], unit, profile)).toBe(expected);
+      expect(bestRoute([fast, cheap], unit, profile)).toBe(expected);
+    }
+    expect(bestRoute([cheap, { ...fast, received: 99n }], unit, 'MAXIMUM_RECEIVED')).toBe(cheap);
+    expect(bestRoute([{ ...cheap, key: 'z' }, cheap], unit)).toBe(cheap);
+    expect(bestRoute([{ ...fast, priced: false }, cheap], unit)).toBe(cheap);
+    expect(bestRoute([{ ...fast, seconds: null }, cheap], unit, 'FASTEST')).toBe(cheap);
+    expect(bestRoute([{ ...fast, reliabilityLoss: null }, cheap], unit, 'RELIABILITY_FIRST')).toBe(cheap);
+  });
+  const funds = () => world([usdc('300000000'), arbitrum('280000000'), solana('270000000'), eth(ETHER), eth(ETHER, 'arbitrum-one'), sol(SOLS)]);
+  it('a split beats either whole quote when liquidity for the whole amount costs more', async () => {
+    let active = 0, peak = 0;
+    const seen = new Set<string>();
+    const quote: FundingReader = async (workflow, ...args) => {
+      active++; peak = Math.max(active, peak);
+      seen.add(JSON.stringify(workflow));
+      await Promise.resolve();
+      active--;
+      return reader({ keep: BigInt(stepAssets(workflow.nodes[0]! as never).input!.amount) > 160_000_000n ? 9_400n : 9_990n })(workflow, ...args);
+    };
+    const plan = await planOf(send, funds(), quote, paying());
+    expect(plan.legs).toHaveLength(2);
+    expect(plan.legs.reduce((n, leg) => n + leg.minimum, 300_000_000n)).toBeGreaterThanOrEqual(504_000_000n);
+    expect(plan.steps.at(-1)).toMatchObject({ input: { amount: '500' } });
+    expect(peak).toBeLessThanOrEqual(3);
+    expect(quotes).toHaveLength(seen.size);
+    expect(seen.size).toBeLessThanOrEqual(24);
+  });
+  it('the agent conveys urgency without choosing a provider, a price, or an allocation', async () => {
+    const quote: FundingReader = async (workflow, ...args) => {
+      const fast = workflow.nodes[0]!.chainId.startsWith('solana:');
+      const value = await reader({ keep: fast ? 9_950n : 9_990n })(workflow, ...args);
+      return value && { ...value, bridge: { ...value.bridge!, discovery: { candidates: [{ estimatedDurationSeconds: fast ? 10 : 800, fees: [] }] } as never } };
+    };
+    const say = (routeProfile: string) => new Chat(funds(), quote, paying()).say('Envie 500 USDC na Base ao Pedro', pay({ network: 'BASE', asset: 'USDC', amount: '500' }), { routeProfile });
+    expect(await say('FASTEST')).toMatchObject({ command: { steps: [{ input: { source: 'solana' } }, { input: { amount: '500' } }] } });
+    expect((await say('LOWEST_COST')).command).toMatchObject({ steps: [{ type: 'ADD_ROUTER_BRIDGE' }, { input: { amount: '500' } }] });
+  });
+  it('rejects expired liquidity, and does not wait on a provider ignoring cancellation', async () => {
+    const quote: FundingReader = async (...args) => {
+      const value = await reader()(...args);
+      return value && { ...value, expiresAt: '2020-01-01T00:00:00Z' };
+    };
+    expect(await fund(send, funds(), quote, paying())).toMatchObject({ kind: 'NO_ROUTE' });
+    const abort = new AbortController(), late = untilAbort(abort.signal, new Promise(() => {}));
+    abort.abort();
+    expect(await late).toBeNull();
+  });
+});
+
+describe('UFA-007 • Web eligibility', () => {
+  const web = { ...paying(), requireCoverage: true };
+  it('does not silently sell a different dollar token or replace a named bridge origin', async () => {
+    expect(await fund(onSolana, world([solana('300000000'), usdt('500000000'), sol(SOLS)]), reader(), web)).toMatchObject({ kind: 'SHORT' });
+    const move = 'bridge 400 USDC from Solana to Base receive USDC via best slippage 100 bps';
+    const snapshot = world([solana('100000000'), arbitrum('500000000'), eth(ETHER, 'arbitrum-one'), sol(SOLS)]);
+    expect(await fund(move, snapshot, reader(), web)).toMatchObject({ kind: 'SHORT' });
+    expect(quotes).toHaveLength(0);
+    const plan = await planOf(move, snapshot, reader({ refuse: /solana:/ }), { ...web, flexibleSource: true });
+    expect(plan.legs.map(leg => leg.from.network)).toEqual(['Arbitrum One']);
+    expect(plan.legs[0]!.from.units).toBe(400_000_000n);
+  });
+  it('an uncovered plan with unknown fees cannot enter the Web ranking', async () => {
+    expect(await fund(send, world([usdc('300000000'), solana('250000000')]), reader(), { ...web, facts: null })).toMatchObject({ kind: 'NO_ROUTE' });
+  });
+  it('a delayed source cannot erase a complete independent quote', async () => {
+    const snapshot = world([usdc('300000000'), arbitrum('280000000'), solana('270000000'), eth(ETHER), eth(ETHER, 'arbitrum-one'), sol(SOLS)]);
+    const signal = AbortSignal.timeout(200);
+    const read: FundingReader = async (...args) => args[0].nodes[0]!.chainId.startsWith('solana:') ? untilAbort(signal, new Promise<null>(() => {})) : reader()(...args);
+    const result = await fundSpend(say(send), context, snapshot, signers(snapshot), read, web, 'FASTEST', { signal, read });
+    expect(result).toMatchObject({ kind: 'PLAN', plan: { legs: [{ from: { network: 'Arbitrum One' } }] } });
   });
 });

@@ -125,7 +125,7 @@ const HOLDING_PARTS = [['spendableSats', 'Spendable now'], ['reservedSats', 'Res
  * BUILD-BITCOIN-WALLET-005 (P07): the account's native bitcoin, wallet by wallet: the confirmed balance the figures above count, what the mempool would change, and what of
  * it can be used. A part that was not read is left out, never drawn as zero. Nothing says what the bitcoin cost, so no profit or loss is drawn either.
  */
-export function BitcoinFacts({ snapshot, language }: { snapshot: PortfolioSnapshot; language: Language }) {
+export function BitcoinFacts({ snapshot, language, activity }: { snapshot: PortfolioSnapshot; language: Language; activity?: ReactNode }) {
   const { t: tr } = useLocale(), list = snapshot.bitcoin ?? [];
   if (!list.length) return null;
   const amount = (sats: bigint | string) => { const value = BigInt(sats); return `${value < 0n ? '−' : ''}${formatTokenAmount((value < 0n ? -value : value).toString(), 8, language)} BTC`; };
@@ -137,6 +137,7 @@ export function BitcoinFacts({ snapshot, language }: { snapshot: PortfolioSnapsh
         {HOLDING_PARTS.map(([part, label]) => item[part] !== null && (part === 'spendableSats' || item[part] !== '0') && <small key={part}>{tr(label)}: {amount(item[part])}</small>)}
         {item.code === 'BITCOIN_WALLET_SIGNING_UNAVAILABLE' && <small>{tr('This wallet only receives for now')}</small>}</div>
       <div>{amount(item.confirmedSats)}{valueOf(item) !== null && <small>{formatUsd(valueOf(item)!, language)}</small>}</div></li>)}</ul>
+    {activity && <div className={`${styles.panelBody} ${styles.legacy}`}>{activity}</div>}
     <div className={styles.panelFoot}><p className={styles.note}>{tr('No profit or loss is shown: FloFi does not know what this bitcoin cost.')}</p></div>
   </Panel>;
 }

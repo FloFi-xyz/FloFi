@@ -19,6 +19,7 @@
  * Provider-independent: one Responses-shaped request, sent as it is to OpenAI and translated to the Messages API for Anthropic
  * (`copilot-providers.ts`), with prompt caching on the fixed prefix and on the conversation so far.
  */
+import { routeProfiles } from '../domain/intelligence/route-policy';
 import { NORA_BRS, NORA_BRS_OFT_ROUTES } from '@defi-workflow-engine/action-registry';
 import { UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
 import { AGENT_MAX_ASKS, COPILOT_AGENT_LIFECYCLE, COPILOT_AGENT_LIMITS, addressValuesIn, agentFeedbackOf, agentMessagesOf, agentReplyText, joinedWords, withoutInventedAddresses, withoutLinks, type CopilotAgentFeedback, type CopilotAgentLifecycle,
@@ -406,6 +407,7 @@ const SCOPE = { type: ['string', 'null'], enum: ['PROPOSED', 'WORKFLOW', null], 
 const TAKES: Schema = { ...SHARE_FIELD, anyOf: [object({ ...((SHARE_FIELD.anyOf as Schema[])[0]!.properties as Schema), kind: { type: 'string', enum: [...STEP_SHARE_KINDS] } }), { type: 'null' }],
   description: `${String(SHARE_FIELD.description)} USD: dollars, not tokens ("$20 of SOL").` };
 /** BUILD-FLOFI-UFA-005: a limit that holds the fees too. FloFi works out what is left of it. */
+const ROUTE_PROFILE: Schema = { type: ['string', 'null'], enum: [...routeProfiles, null], description: 'Only their stated priority.' };
 const FEES_INCLUDED: Schema = { type: ['boolean', 'null'], description: 'True only when their amount is a limit with the fees inside.' };
 const PAYS: Schema = { share: SHARE_FIELD, amountSaid: AMOUNT_SAID }, SPENDS: Schema = { ...PAYS, share: TAKES }, TO: Schema = { recipientRef: RECIPIENT_REF, recipientName: RECIPIENT_NAME };
 /** Each kind of step with the agent's fields it can carry: its amount as a share or in words, and whose wallet it pays. */
@@ -420,7 +422,7 @@ export const WORKFLOW_SCHEMAS: Readonly<Record<string, Schema>> = Object.freeze(
     reuse: { ...property('ACTION', 'reuse'), description: 'For one step that takes values from an existing step you cannot see in full ("send it to the same address"): which step and which fields. Null otherwise.' },
     draft: { type: ['boolean', 'null'], description: 'True only when the user asks FloFi to build the workflow or Canvas now and set the missing values themselves ' +
       '("just build it, I will fill in the amounts", "monta o fluxo que eu coloco os valores"): send every step, unknown amounts null, instead of asking; not for Solana pools. Null otherwise.' },
-    placement: PLACEMENT, feesIncluded: FEES_INCLUDED,
+    placement: PLACEMENT, feesIncluded: FEES_INCLUDED, routeProfile: ROUTE_PROFILE,
     repeats: { type: ['boolean', 'null'], description: 'True only when a RECURRING_PLAN of propose_automations is to repeat these steps ("send Ana 10 USDC every Friday"): make both. A swap or an Aave deposit on a schedule, or a swap on a condition, is propose_automations alone, with no step here unless they also want it now. Null otherwise.' },
   })) as Schema,
   change_workflow_step: forAgent(object({
@@ -437,7 +439,7 @@ export const WORKFLOW_SCHEMAS: Readonly<Record<string, Schema>> = Object.freeze(
   remove_workflow_step: forAgent(object({ language: LANGUAGE, target: property('REMOVE', 'target'), scope: SCOPE,
     all: { type: ['boolean', 'null'], description: 'True only when they ask to remove every step the target names, or both or all of them. Null for one step.' } })) as Schema,
   plan_workflow_for_goal: forAgent(object({ language: LANGUAGE, goal: object({ ...GOAL_FIELDS, source: { ...GOAL_FIELDS.source as Schema, description: 'What the user holds or wants to spend, and where.' },
-    target: { ...GOAL_FIELDS.target as Schema, description: 'What they want to end up with, and where. Only what they named.' }, protocol: LENDING_PROTOCOL, ...SPENDS, ...TO }), placement: PLACEMENT, feesIncluded: FEES_INCLUDED })) as Schema,
+    target: { ...GOAL_FIELDS.target as Schema, description: 'What they want to end up with, and where. Only what they named.' }, protocol: LENDING_PROTOCOL, ...SPENDS, ...TO }), placement: PLACEMENT, feesIncluded: FEES_INCLUDED, routeProfile: ROUTE_PROFILE })) as Schema,
   manage_liquidity_position: forAgent(object(Object.fromEntries(['language', 'operation', 'protocol', 'network', 'percent', 'select'].map(name => [name, property('POSITION', name)])))) as Schema,
 });
 const WORKFLOW_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
@@ -451,10 +453,8 @@ const WORKFLOW_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
   manage_liquidity_position: 'The user\'s EXISTING liquidity positions, which FloFi reads from the connected wallets itself: it answers, or prepares the operation for review.',
 });
 const LIFECYCLE_TOOL = { type: 'function', name: 'workflow_lifecycle', strict: false,
-  description: 'A step of the journey of the workflow the user already built, when they ask for it in conversation. REVIEW: simulate the workflow and open its review ' +
-    '(this is also how execution starts: after the review FloFi asks the user to confirm, then their wallet asks for the signature). REFRESH: get a fresh quote and simulate again. ' +
-    'ROUTE: look for another route and simulate again. STATUS: where something they already sent stands, now or from another day ("is my bridge stuck?", "did it arrive?"): FloFi reads its record and never sends it again. UNDO: take back the last change this chat made. COSTS: what running it would cost, from its current ' +
-    'simulation. BLOCKER: what is missing or keeps it from going on. FloFi runs the step and reports to the user itself. You never confirm, sign or submit.',
+  description: 'For an existing workflow. REVIEW simulates and opens Review to start execution (the user confirms and signs). REFRESH requotes and simulates. ROUTE tries another route and simulates. ' +
+    'STATUS checks a past submission or delivery without resending. UNDO reverses the last chat edit. COSTS uses the current simulation. BLOCKER reports what prevents progress. FloFi answers. You never confirm, sign or submit.',
   parameters: object({ step: { type: 'string', enum: [...COPILOT_AGENT_LIFECYCLE] } }) };
 const REFERENCE_TOOL = { type: 'function', name: 'flofi_reference', strict: false,
   description: 'FloFi\'s own reviewed explanations. CONCEPT: a DeFi concept as FloFi explains it, with how FloFi uses it. PLATFORM: how to use or configure FloFi itself (wallets, saved ' +
@@ -566,7 +566,15 @@ const SURFACE_TOOLS: Readonly<Record<CopilotAgentSurface, readonly Schema[]>> = 
 export function agentToolDefinitions(options: { readonly surface: CopilotAgentSurface; readonly workflow: boolean; readonly open?: readonly ToolSet[] }): readonly Schema[] {
   if (!options.workflow) return [REFERENCE_TOOL];
   const sets = setsOn(options.surface), open = sets.filter(set => options.open?.includes(set) ?? true);
-  return [REFERENCE_TOOL, ...STARTS_WITH, ...options.surface === 'WEB' ? [LIFECYCLE_TOOL] : [], ...open.length < sets.length ? [openWorkflowTool(options.surface)] : [], ...open.flatMap(set => SET_TOOLS[set])];
+  const tools: Schema[] = [REFERENCE_TOOL, ...STARTS_WITH, ...options.surface === 'WEB' ? [LIFECYCLE_TOOL] : [], ...open.length < sets.length ? [openWorkflowTool(options.surface)] : [], ...open.flatMap(set => SET_TOOLS[set])];
+  if (options.surface === 'WEB') return tools;
+  return tools.map(tool => {
+    if (tool.name !== 'propose_workflow_steps' && tool.name !== 'plan_workflow_for_goal') return tool;
+    const parameters = tool.parameters as Schema;
+    const { routeProfile: _webOnly, ...properties } = parameters.properties as Schema;
+    void _webOnly;
+    return { ...tool, parameters: { ...parameters, properties } };
+  });
 }
 /**
  * FloFi's own state shows workflow work in progress: steps on the canvas or an open proposal (the card), or a request FloFi was still completing
@@ -723,7 +731,7 @@ export function workflowCall(name: string, raw: string, forced: 'EN' | 'PT' | nu
       // One step may take values from another; of several, FloFi does not know which. Saying so beats dropping what the person asked to reuse.
       if (args.reuse !== null && actions.length > 1) return invalid('arguments.reuse: only for a call of one step; write the value in each step the user means it for, or ask them for it');
       repeats = args.repeats === true;
-      stated = { steps: steps.map(step => ({ ...step.typed, feesIncluded: args.feesIncluded })), placement: args.placement };
+      stated = { steps: steps.map(step => ({ ...step.typed, routeProfile: args.routeProfile, feesIncluded: args.feesIncluded })), placement: args.placement };
       const draft = args.draft === true ? { draft: true } : {};
       for (const action of actions) settledDeposits(action, args.draft === true);
       intent = actions.length === 1 ? { ...head, kind: 'ACTION', action: actions[0], reuse: args.reuse, ...draft } : { ...head, kind: 'COMPOSITION', actions, ...draft };
@@ -741,7 +749,7 @@ export function workflowCall(name: string, raw: string, forced: 'EN' | 'PT' | nu
       const { plain, typed, whose } = withoutTyped(args.goal, ['protocol']), both = twice('arguments.goal', { 'source.amount': (plain.source as { amount?: unknown }).amount, share: typed.share }) ?? (whose && `arguments.goal: ${whose}`);
       if (both) return invalid(both);
       settledDeposits(plain.liquidity);
-      stated = { goal: { ...typed, feesIncluded: args.feesIncluded }, placement: args.placement };
+      stated = { goal: { ...typed, routeProfile: args.routeProfile ?? (plain.preference === 'FASTEST' || plain.preference === 'LOWEST_COST' ? plain.preference : null), feesIncluded: args.feesIncluded }, placement: args.placement };
       intent = { ...head, kind: 'GOAL', goal: plain, answer: null }; break;
     }
     default: { // manage_liquidity_position. A choice that names nothing is none: the position already chosen stays.
