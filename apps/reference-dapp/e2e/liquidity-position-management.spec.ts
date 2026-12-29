@@ -73,6 +73,9 @@ const WORDS = {
 type Language = keyof typeof WORDS;
 
 const footer = (page: Page) => page.locator('footer.summary-bar');
+/** BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P04/P05): on Execute the ONE lifecycle action is under the running card, which also names the operation and its position. */
+const cardAction = (page: Page) => page.locator('.canvas-step-action').getByRole('button');
+async function cardStates(page: Page, share: string) { const card = page.locator('.simulation-workflow-canvas .composer-card'); await expect(card).toHaveCount(1); await expect(card).toContainText(share); await expect(card).toContainText('#9001'); }
 const positionRun = (page: Page) => page.evaluate(key => (JSON.parse(window.localStorage.getItem(key) ?? 'null') as { id?: string } | null)?.id ?? null, POSITION_RUN_KEY);
 /** The page itself never asked the wallet for a transaction, a network or a permission. */
 async function expectNothingAsked(page: Page) {
@@ -212,7 +215,7 @@ test('Dashboard → 50% withdrawal: discovered facts and capability-driven actio
     const workspace = await recoveredExecute(page);
     await expect(workspace).toContainText(W.completed, { timeout: 30_000 });
     await expect(workspace).toContainText('1. Remove 50% of liquidity');
-    await expect(workspace).toContainText('50% · #9001');
+    await cardStates(page, '50%');
     await expect(workspace).toContainText(W.reconciled);
     await expect(workspace).toContainText(W.stays);
     await expect(workspace).toContainText(W.local);
@@ -322,9 +325,9 @@ test('PT-BR: a declined wallet request is recorded as not sent; an expired Revie
     await expect(workspace).toContainText(W.declined);
     await expect(workspace).toContainText(W.local);
     // Nothing was sent, so the one lifecycle action refreshes this run's Review in place ("Atualizar e revisar"), never a dead end.
-    // The footer still states the run's status (it needs attention); its ONE action is now that refresh, never a status with no action.
-    await expect(footer(page).locator('.canvas-primary-action button')).toHaveText(['Atualizar e revisar']);
-    await expect(footer(page).getByRole('button', { name: 'Atualizar e revisar', exact: true })).toBeEnabled();
+    // The footer still states the run's status (it needs attention); the ONE action of the run is now that refresh, on its card, never a status with no action. The footer offers to start over.
+    await expect(cardAction(page)).toHaveCount(1); await expect(cardAction(page)).toHaveAccessibleName('Atualizar e revisar'); await expect(cardAction(page)).toBeEnabled();
+    await expect(footer(page).locator('.canvas-primary-action button')).toHaveText(['Criar novo fluxo']);
     expect(await harnessPosition('9001')).toMatchObject({ liquidity: '1000000000000000' });
 
     // A fresh preparation of the same position (50%; the declined run stays recorded), then a Review the owner lets expire: its authorization is
@@ -350,7 +353,7 @@ test('PT-BR: a declined wallet request is recorded as not sent; an expired Revie
     const done = await recoveredExecute(page);
     await expect(done).toContainText(W.completed, { timeout: 30_000 });
     await expect(done).toContainText(W.reconciled);
-    await expect(done).toContainText('75% · #9001');
+    await cardStates(page, '75%');
     await expectNothingAsked(page);
     networkGuard.assertClean();
   });
@@ -421,10 +424,10 @@ test('a declined request: Create and Execute offer Refresh & review, which refre
     const workspace = await recoveredExecute(page);
     await expect(workspace).toContainText(W.notSent, { timeout: 30_000 });
     await expect(workspace).toContainText('Wallet request declined');
-    const refresh = footer(page).getByRole('button', { name: 'Refresh & review', exact: true });
-    await expect(refresh).toBeEnabled();
+    const refresh = cardAction(page);
+    await expect(refresh).toHaveCount(1); await expect(refresh).toHaveAccessibleName('Refresh & review'); await expect(refresh).toBeEnabled();
     // The status line still says the run needs attention; the ONE lifecycle action is the refresh (before the fix: a status with no action).
-    await expect(footer(page).locator('.canvas-primary-action button')).toHaveText(['Refresh & review']);
+    await expect(footer(page).locator('.canvas-primary-action button')).toHaveText(['Create new workflow']);
     await openEditorSection(page, 'Build');
     await expect(footer(page).getByRole('button', { name: 'Refresh & review', exact: true })).toBeEnabled();
     await expect(footer(page).locator('.canvas-primary-action button')).toHaveText(['Refresh & review']);
@@ -436,7 +439,7 @@ test('a declined request: Create and Execute offer Refresh & review, which refre
     expect(refreshed).toMatchObject({ verdict: 'PENDING', authorization: null, error: null });
     expect(refreshed.attempts.map(a => [a.state, a.transactionHash ?? null])).toEqual([['CANCELLED', null]]);
     expect(await positionRun(page)).toBe(id);
-    await expect(footer(page).getByRole('button', { name: 'Refresh & review', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Refresh & review', exact: true })).toHaveCount(0);
     await expect(footer(page).getByRole('button', { name: W.authorize, exact: true })).toBeDisabled();
     expect(await harnessSends()).toBe(0);
     await expectNothingAsked(page);
