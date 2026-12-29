@@ -4,6 +4,7 @@ from contextlib import redirect_stdout
 import gzip
 import hashlib
 import http.client
+import http.server
 import importlib.util
 import io
 import json
@@ -16,6 +17,8 @@ import subprocess
 import sys
 import tempfile
 import tarfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -629,6 +632,133 @@ def circleci():
                 result.append((label.group(1) if label else name, step, run_body(step, indent + 6)))
         return result
     return {name: steps(text, 6) for name, text in blocks('jobs').items()}, body
+
+
+class SlowGitServer(http.server.ThreadingHTTPServer):
+    """Git's own HTTP backend on loopback. The first `slow` downloads of file contents trickle below the checkout's minimum speed."""
+    daemon_threads = True
+
+    def __init__(self, root, slow):
+        super().__init__(('127.0.0.1', 0), SlowGitHandler)
+        self.root, self.slow, self.downloads, self.lock = root, slow, 0, threading.Lock()
+        self.url = f'http://127.0.0.1:{self.server_port}/origin.git'
+
+
+class SlowGitHandler(http.server.BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+
+    def log_message(self, *_):
+        pass
+
+    def answer(self):
+        body = self.rfile.read(int(self.headers.get('Content-Length') or 0))
+        if self.headers.get('Content-Encoding') == 'gzip':
+            body = gzip.decompress(body)
+        path, _, query = self.path.partition('?')
+        output = subprocess.run(['git', 'http-backend'], input=body, capture_output=True, check=True, env={
+            **os.environ, 'GIT_PROJECT_ROOT': str(self.server.root), 'GIT_HTTP_EXPORT_ALL': '1', 'PATH_INFO': path, 'QUERY_STRING': query,
+            'REQUEST_METHOD': self.command, 'CONTENT_TYPE': self.headers.get('Content-Type', ''), 'CONTENT_LENGTH': str(len(body)),
+            'GIT_PROTOCOL': self.headers.get('Git-Protocol', ''), 'REMOTE_ADDR': '127.0.0.1'}).stdout
+        head, _, content = output.partition(b'\r\n\r\n')
+        slow = False
+        if body.count(b'want ') > 5:  # the clone asks for one commit, the checkout for every file
+            with self.server.lock:
+                self.server.downloads += 1
+                slow = self.server.downloads <= self.server.slow
+        self.send_response(200)
+        for line in head.decode().split('\r\n'):
+            self.send_header(*line.split(': ', 1))
+        self.send_header('Content-Length', str(len(content)))
+        self.end_headers()
+        try:
+            for start in range(0, len(content), 200 if slow else len(content)):
+                self.wfile.write(content[start:start + (200 if slow else len(content))])
+                if slow:
+                    time.sleep(0.1)
+        except OSError:
+            self.close_connection = True
+
+    do_GET = do_POST = answer
+
+
+class CheckoutDownload(unittest.TestCase):
+    """The commands around CircleCI's checkout, run as written around the same Git operations, with only the repository and the seconds replaced."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.jobs, cls.body = circleci()
+        cls.scratch = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.scratch.cleanup)
+        cls.root = Path(cls.scratch.name)
+        source = cls.root / 'source'
+        source.mkdir()
+        for index in range(20):
+            (source / f'file-{index}').write_bytes(os.urandom(20000))
+        git = ['git', '-C', str(source), '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false']
+        for command in (['init', '-q', '-b', 'main'], ['add', '.'], ['commit', '-qm', 'test'], ['clone', '-q', '--bare', '.', str(cls.root / 'origin.git')]):
+            subprocess.run([*git, *command], check=True)
+        cls.revision = subprocess.run([*git, 'rev-parse', 'HEAD'], check=True, capture_output=True, text=True).stdout.strip()
+        for key in ('uploadpack.allowFilter', 'uploadpack.allowAnySHA1InWant'):
+            subprocess.run(['git', '-C', str(cls.root / 'origin.git'), 'config', key, 'true'], check=True)
+        cls.before, cls.after = (next('\n'.join(lines) for name, _, lines in cls.jobs['certification-unit'] if name == label)
+                                 for label in ("Bound the checkout's download", 'Verify the checked out revision'))
+
+    def checkout(self, slow, revision=None, before=None):
+        """(exit code of the checkout, result of the verification or None, downloads, the job's Git configuration afterwards)"""
+        home = Path(tempfile.mkdtemp(dir=self.root))
+        server = SlowGitServer(self.root, slow)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        env = {'PATH': os.environ['PATH'], 'HOME': str(home), 'GIT_CONFIG_NOSYSTEM': '1', 'CIRCLE_SHA1': revision or self.revision}
+        def shell(text, cwd):
+            text = text.replace('https://github.com/FloFi-xyz/FloFi.git', server.url).replace('/tmp/flofi-checkout-trace', str(home / 'trace'))
+            return subprocess.run(['bash', '-c', text.replace('http.lowSpeedTime 30', 'http.lowSpeedTime 3')], cwd=cwd, env=env,
+                                  capture_output=True, text=True, timeout=60)
+        self.assertEqual(shell(before or self.before, home).returncode, 0)
+        result = shell(f'git clone -q --filter=blob:none --no-checkout {server.url} work && cd work && git checkout -q -B main {self.revision}', home)
+        verified = shell(self.after, home / 'work') if result.returncode == 0 else None
+        config = home / '.gitconfig'
+        return result.returncode, verified, server.downloads, config.read_text() if config.exists() else ''
+
+    def test_an_ordinary_download_is_made_once_and_leaves_no_setting(self):
+        code, verified, downloads, config = self.checkout(slow=0)
+        self.assertEqual((code, downloads, verified.returncode), (0, 1, 0), verified.stderr)
+        self.assertRegex(verified.stdout, r'\AFile download 1 from flofi-retry-1: exit 0 after \d+\.\d s\n\Z')
+        self.assertNotRegex(config, r'retry|lowSpeed|eventTarget|configParams')
+
+    def test_a_slow_download_is_dropped_and_made_again(self):
+        code, verified, downloads, _ = self.checkout(slow=2)
+        self.assertEqual((code, downloads, verified.returncode), (0, 3, 0), verified.stderr)
+        self.assertEqual(re.findall(r'File download \d from (\S+): exit (\d+) ', verified.stdout), [('flofi-retry-1', '128'), ('flofi-retry-2', '128'), ('origin', '0')])
+
+    def test_a_download_that_stays_slow_fails_the_checkout(self):
+        code, verified, downloads, _ = self.checkout(slow=99)
+        self.assertNotEqual(code, 0)
+        self.assertEqual((verified, downloads), (None, 3))
+
+    def test_a_checkout_that_does_not_read_the_limit_is_reported(self):
+        for label, line in (('no limit', 'git config --global http.lowSpeedLimit 1048576'),
+                            ('no record', 'git config --global trace2.eventTarget /tmp/flofi-checkout-trace')):
+            with self.subTest(case=label):
+                self.assertIn(line, self.before)
+                code, verified, _, _ = self.checkout(slow=0, before=self.before.replace(line, 'true'))
+                self.assertEqual((code, verified.returncode), (0, 0), verified.stderr)
+                self.assertIn('WARNING: a file download did not read the limit, or none was recorded\n', verified.stdout)
+
+    def test_another_revision_is_refused(self):
+        code, verified, _, _ = self.checkout(slow=0, revision=OTHER_REVISION)
+        self.assertEqual(code, 0)
+        self.assertNotEqual(verified.returncode, 0)
+
+    def test_every_partial_checkout_is_bounded_and_verified(self):
+        # governance clones the full history in one request, which has no second download.
+        for job, steps in self.jobs.items():
+            if job != 'governance':
+                with self.subTest(job=job):
+                    self.assertEqual([name for name, _, _ in steps[:3]], ["Bound the checkout's download", 'checkout', 'Verify the checked out revision'])
+        self.assertIn('git config --global http.lowSpeedLimit 1048576\n', self.body)
+        self.assertIn('git config --global http.lowSpeedTime 30\n', self.body)
 
 
 class BrowserPlan(unittest.TestCase):

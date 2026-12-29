@@ -68,11 +68,13 @@ two Cloak builds and their journeys, one after the other. The jobs above remove 
 BUILD-FLOFI-CI-RELIABILITY-001 ([record](../builds/BUILD-FLOFI-CI-RELIABILITY-001.md)) measured 34 pipelines. A normal one takes about 15.3
 minutes: the build, then the longest browser job, then `certification`. What made some take 19 to 37 was mostly one job's checkout:
 
-- **The checkout's download has no time limit.** CircleCI clones without file contents and downloads them in a second request while it checks
-  out. That request took 9 to 31 minutes in 4 of 775 checkouts (median 11 seconds), and a pipeline makes 23 of them. **This is still open.** A
-  prefetch with a time limit (`GIT_ALTERNATE_OBJECT_DIRECTORIES`) was measured on CircleCI and removed: it did not shorten the checkout
-  ([record](../builds/BUILD-FLOFI-CI-RELIABILITY-001.md#6-tried-and-removed)). `max_auto_reruns` applies to `run` steps only. A checkout that
-  hangs until its job fails is infrastructure: the one "Rerun failed jobs" applies.
+- **The checkout's download is bounded.** CircleCI clones without file contents and downloads them (150 MB) in a second request while it checks
+  out. That request had no limit and took 9 to 31 minutes in six checkouts (median 11 seconds; a pipeline makes 23). `checkout-revision` in
+  `.circleci/config.yml` sets Git's own minimum speed around the unchanged `checkout` step: below 1 MiB/s for 30 seconds Git drops the connection and
+  downloads again from the same repository, three attempts in all. The step after it prints each download with its remote, exit code and seconds, removes the settings and refuses a
+  revision other than `CIRCLE_SHA1`. A download with another exit code than 0 was dropped and made again. "WARNING: a file download did not read the limit"
+  means CircleCI changed its checkout and nothing may bound it. The first request (5 MB) has the limit without another attempt, and `governance`'s full clone has neither
+  ([record](../builds/BUILD-FLOFI-CI-RELIABILITY-003.md)). A checkout that fails is infrastructure: the one "Rerun failed jobs" applies.
 - **The ledger step** resolved every reported file again for every required suite, most of its 45 seconds. It reads each report once now.
 
 After the governance gate, the engineering knowledge report uses the existing
@@ -230,6 +232,7 @@ Each of these failed a certification or was going to:
 | Shared build | In `prepare-browser`, replace the attach/unpack steps with `production-build` and drop `certification-build` from the browser jobs' `requires` (the CI tests document the expected shape). |
 | Shard count | Change `BROWSER_SHARDS` and the browser jobs together (ten until BUILD-FLOFI-ENGINEERING-EFFICIENCY-002). |
 | Vitest shards | Remove `parallelism: 2`, restore the unsharded commands of `.github/workflows/contracts.yml` in the two jobs and drop the shard reports from the fan-in. |
+| Checkout limit | Use `checkout` in place of `checkout-revision` in `prepare-workspace` and `certification`, and drop `CheckoutDownload` from `scripts/test_ci_optimization.py`. |
 | Build type check | Remove `FLOFI_CI_TYPECHECK` from the shared executor environment (one line): every build checks types again. |
 | Cloak jobs | Run `ci-cloak-bundle.sh production` and `staging` one after the other in one job with PostgreSQL and `bootstrap-browser`. |
 | Advisory containment (DEC-0058) | Revert its commit (the whole-graph audit step and BLOCK-only advisories return); removing one `contained_advisories` record makes that advisory BLOCK again. |
