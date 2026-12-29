@@ -18,7 +18,7 @@ export async function transferHarnessRpc(method: string, params: unknown[] = [],
 export async function resetTransferHarness(options: Record<string, unknown> = {}, route: TransferRoute = '') {
   const journal = process.env.GRYLOO_ROBINHOOD_JOURNAL;
   if (process.env.GRYLOO_ROBINHOOD_E2E !== 'MOCKED_LOOPBACK_ONLY' || !journal?.startsWith(join(tmpdir(), 'gryloo-rh-demo-001-'))) throw new Error('MOCK_RESET_DENIED');
-  await rm(journal, { recursive: true, force: true });
+  await rm(journal, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   await transferHarnessRpc('MOCK_reset', [options], route);
 }
 export type TransferWalletOptions = { chain?: string; account?: string; reject?: boolean; uncertain?: boolean; notBroadcast?: boolean; route?: TransferRoute };

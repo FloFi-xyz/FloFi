@@ -352,7 +352,7 @@ describe('Solana lending store (MOCKED closed replay)', () => {
     await act(() => store.simulate());
     const id = store.record!.id;
     host.unmount(); host = new HookHarness(); f.calls = [];
-    read(); await settle();
+    read(); await until(() => store.recovered);
     expect(store.record?.id).toBe(id); expect(store.recovered).toBe(true);
     expect(f.calls.filter(([, method]) => method !== 'info')).toEqual([['kamino-lend', 'status']]);
   });

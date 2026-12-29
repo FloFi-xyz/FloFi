@@ -6,6 +6,7 @@
  * an unknown balance or a missing wallet disables every shortcut with its reason; a stale balance is read again and never sent unchecked.
  */
 import { test, expect } from './fixtures';
+import { appModuleStub } from './app-module-stub';
 import { openHarnessHost } from './build-entry-navigation';
 import { build } from 'vite';
 import { fileURLToPath } from 'node:url';
@@ -27,8 +28,8 @@ test.beforeAll(async () => {
         if (id.endsWith('/app/asset-catalog-action')) return '\0catalog-fixture';
       },
       load(id) {
-        if (id === '\0portfolio-fixture') return 'export const walletPortfolio = input => window.__flofiAmountShortcutsPortfolio(input);';
-        if (id === '\0catalog-fixture') return 'export const loadNetworkAssetCatalog = async () => ({ ok: false, code: "ASSET_CATALOG_UNAVAILABLE" });';
+        if (id === '\0portfolio-fixture') return appModuleStub(['portfolio-action'], 'export const walletPortfolio = input => window.__flofiAmountShortcutsPortfolio(input);');
+        if (id === '\0catalog-fixture') return appModuleStub(['asset-catalog-action'], 'export const loadNetworkAssetCatalog = async () => ({ ok: false, code: "ASSET_CATALOG_UNAVAILABLE" });');
       } }],
     define: { 'process.env.NODE_ENV': '"production"', __dirname: '"/"', global: 'globalThis' },
     build: { write: false, minify: false, rolldownOptions: { transform: { inject: { Buffer: ['buffer', 'Buffer'], process: 'process' } } },

@@ -9,7 +9,7 @@ import { appendMockedWalletGuards, applyMockedPhantomLighthouseGuards, applyMock
 /** MOCKED Wallet Standard wallet. Its disposable key lives only in this test process's memory. */
 export async function resetJupiterHarness(options: Record<string, unknown> = {}, funding: { lamports?: string; usdc?: string; tokens?: Record<string, string> } = {}) {
   if (process.env.GRYLOO_JUPITER_E2E !== 'MOCKED_LOOPBACK_ONLY' || !process.env.GRYLOO_JUPITER_JOURNAL?.startsWith(join(tmpdir(), 'gryloo-build014-'))) throw new Error('MOCK_RESET_DENIED');
-  await rm(process.env.GRYLOO_JUPITER_JOURNAL, { recursive: true, force: true });
+  await rm(process.env.GRYLOO_JUPITER_JOURNAL, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   const wallet = createMockedSolanaWallet();
   await jupiterControl({ action: 'reset', owner: wallet.owner, options, ...funding });
   return wallet;

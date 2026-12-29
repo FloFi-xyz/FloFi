@@ -62,8 +62,18 @@ two Cloak builds and their journeys, one after the other. The jobs above remove 
 - The unit and PostgreSQL suites run as two Vitest shards each (`parallelism: 2`). `vitest.config.ts` starts the one unit file that runs for
   minutes first; Vitest's size order started it last, with three workers idle.
 - `governance_lite.py` skips a secret pattern on a file that lacks a text every match needs (23 to 5 seconds, in governance and in the build).
-- Browser job 1 carries the critical tier (398 seconds measured), so no shard count makes the browser jobs shorter than that plus setup.
+- Browser job 1 carries the critical tier (428 seconds measured), so no shard count makes the browser jobs shorter than that plus setup.
   Twelve shards bring the average job to the same length. More shards would only add setup time.
+
+BUILD-FLOFI-CI-RELIABILITY-001 ([record](../builds/BUILD-FLOFI-CI-RELIABILITY-001.md)) measured 34 pipelines. A normal one takes about 15.3
+minutes: the build, then the longest browser job, then `certification`. What made some take 19 to 37 was mostly one job's checkout:
+
+- **The checkout's download has no time limit.** CircleCI clones without file contents and downloads them in a second request while it checks
+  out. That request took 9 to 31 minutes in 4 of 775 checkouts (median 11 seconds), and a pipeline makes 23 of them. **This is still open.** A
+  prefetch with a time limit (`GIT_ALTERNATE_OBJECT_DIRECTORIES`) was measured on CircleCI and removed: it did not shorten the checkout
+  ([record](../builds/BUILD-FLOFI-CI-RELIABILITY-001.md#6-tried-and-removed)). `max_auto_reruns` applies to `run` steps only. A checkout that
+  hangs until its job fails is infrastructure: the one "Rerun failed jobs" applies.
+- **The ledger step** resolved every reported file again for every required suite, most of its 45 seconds. It reads each report once now.
 
 After the governance gate, the engineering knowledge report uses the existing
 `origin/main` fetch on PR branches and the first parent on `main`. The report
@@ -177,9 +187,34 @@ in 60 consecutive pipelines). Every `main` revision is certified; nothing cancel
    committed baselines are neither read nor written; the profile stays failed). Review those renders, copy only the intended changes into
    `apps/reference-dapp/e2e/*-snapshots/`, and push them together.
 
+### Reading a failure
+
+When one of its stages failed, a build, static, unit, checks, browser or Cloak job ends with "What failed" in its "CI timing summary after failure" step (`scripts/ci-observe.py`): each failed stage with its class, then
+the failed tests with the first line of each error. The class only describes. The ledger never reads it, and it allows no rerun by itself.
+
+| Class | Meaning | Next step |
+| --- | --- | --- |
+| `CHECK` | A gate or test failed (exit 1). For a browser profile the line says if the diagnostic rerun failed again, or passed (intermittent, still a failure). | Fix the code or its test, then one push. An intermittent test is a defect of the test or a race of the product: find which. |
+| `RESOURCES` | Out of memory: exit 134 is a Node heap limit, 137 or a kernel kill is the runner's memory. | Usually repeats on the same revision. Lower the memory of the step, or raise that one limit with a measurement. |
+| `INFRASTRUCTURE` | A download or install. A checkout that fails or hangs shows as the "Checkout code" step itself, before any stage. | One "Rerun failed jobs", unless the log names a digest, version or lockfile mismatch. |
+| `SUPERSEDED` | A newer push replaced the revision (exit 75). | Nothing. Read the newer pipeline. |
+| `STOPPED` | A cancel, a lost runner or the step's limit (exit 130, 143 or none). | "Too long with no output" is a hang: find what hung, do not rerun. A cancel says nothing about the code. A lost runner is infrastructure. |
+
+### Tests that stay deterministic
+
+Each of these failed a certification or was going to:
+
+- **Dates.** Give the code under test the test's own clock (`now`, or `vi.useFakeTimers({ toFake: ['Date'], now })`). A fixed date in the future is a failure on that date.
+- **Log privacy.** A pattern of digits must not meet the logger's own output: give the logger the test's clock and leave out its random ids and duration, only where they have exactly that shape.
+- **Removing a folder a server may still write to:** `rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })`.
+- **Component bundles.** Stub a module of `src/app` with `appModuleStub` (`e2e/app-module-stub.ts`), so an export added later does not break a bundle that never calls it.
+- **A store mounted again** in one test still answers for the run before. Give each case its own test and storage.
+- **Waiting for a store that works on real files.** Wait until its answer is there (`until`, bounded by time), never a fixed number of turns.
+
 ## Maintenance
 
-- **Rebalance** when profile times drift: download the `playwright-results/guarded-*.json` artifacts of a few green certifications and run
+- **Rebalance** when profile times drift, and after adding a profile that runs for minutes (without a measurement it counts as a median one:
+  `chat-agent` took 158 seconds in a place for 57 and made its job the longest): download the `playwright-results/guarded-*.json` artifacts of a few green certifications and run
   `python3 scripts/ci_timings.py update <directory>`; review `node scripts/guarded-release-browser.mjs list` (`shardSeconds`).
 - **Change the number of browser jobs:** `BROWSER_SHARDS` in `scripts/guarded-release-browser.mjs` and the `certification-browser-<n>`
   jobs, their `requires` and the fan-in in `.circleci/config.yml` (the CI tests require them to match).

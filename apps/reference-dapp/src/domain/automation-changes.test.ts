@@ -135,7 +135,7 @@ describe('schedules, trades and what cannot change', () => {
   });
   it('an automation said again whole: the same condition keeps its ids, another one never takes an old id, and the end and a given name stay', () => {
     const again = { ...ALERT, name: 'Alert: ETH, BTC', expression: { version: 1, checkEveryMinutes: 15, root: { op: 'AND', id: 'g1', nodes: [{ op: 'SUSTAINED', id: 's1', minutes: 60, node: is('c1', 'ETH', 'LT', '3000') }, is('c2', 'BTC', 'LT', '90000'), { op: 'NOT', id: 'n1', node: { op: 'DURING', id: 'w1', weekdays: [6, 7], from: '00:00', to: '24:00' } }] } } } as AutomationInput;
-    expect(replaceRule(ALERT, again, 'EN')).toEqual({ kind: 'REFUSED', text: 'It is already like that.' }); const other = trigger({ op: 'SUSTAINED', id: 's9', minutes: 60, node: is('c5', 'SOL', 'LT', '100') }), next = replaceRule({ ...ALERT, expiresAt: '2027-01-31T00:00:00Z' } as AutomationInput, other, 'EN');
+    expect(replaceRule(ALERT, again, 'EN')).toEqual({ kind: 'REFUSED', text: 'It is already like that.' }); const other = trigger({ op: 'SUSTAINED', id: 's9', minutes: 60, node: is('c5', 'SOL', 'LT', '100') }), next = replaceRule({ ...ALERT, expiresAt: '2027-01-31T00:00:00Z' } as AutomationInput, other, 'EN', { now: NOW });
     expect(after(next)).toMatchObject({ name: 'My alert', expiresAt: '2027-01-31T00:00:00Z', expression: { root: { id: 's1', node: { id: 'c1' } } } }); expect(after(replaceRule(TRADE, { ...TRADE, condition: { ...(TRADE as { condition: object }).condition, threshold: '2800' } } as AutomationInput, 'EN'))).toMatchObject({ condition: { threshold: '2800' } }); expect(replaceRule(DCA, ALERT, 'EN').kind).toBe('REFUSED');
   });
   it('shows only what is different, and a number that is not in the words', () => {

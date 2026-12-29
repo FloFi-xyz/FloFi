@@ -4,7 +4,7 @@
  * FloFi's own open question, a secret, a private operation and a code. One turn may ask FloFi for several things: they are done in order, one of them at most is a proposal, and everything of the account is a
  * link. The model is scripted (its calls are read by the readers the server uses, so nothing here says what a live model understands); balances, Guardians and tokens are invented.
  */
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { readAutomationHandoff } from '../../domain/automation-link';
 import { readAccountCall, type AccountToolName } from '../../domain/account-actions';
 import { readAutomationCall } from '../../domain/automation-rules';
@@ -29,6 +29,7 @@ import type { InboundContent } from './types.ts';
 
 beforeAll(() => { registerFixtureCatalogs(); setActiveNetworkScope('PUBLIC_MAINNET'); });
 afterAll(() => { resetNetworkCatalogs(); setActiveNetworkScope(null); });
+afterEach(() => { vi.useRealTimers(); });
 
 type Raw = Record<string, unknown>;
 type Answer = Extract<CopilotAgentResult, { ok: true }>;
@@ -162,6 +163,8 @@ describe('several things in one message', () => {
 
 describe('automations', () => {
   it('a new one is FloFi\'s sentence and its own link; what a link cannot carry is said, to be set in the form', async () => {
+    // The end they name is read against today, so today is the day of this chat.
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse(AT) });
     const c = chat({ language: 'PT' }), out = await c.say('me avisa se o ETH cair de 3000, no máximo 3 vezes por semana, até 31 de março', asks(propose(alert('ETH', 'LT', '3000', { limits: { times: '3', timesPer: 'WEEK', until: '2027-03-31' } }))));
     expect(out).toMatchObject({ outcome: 'COPILOT_AUTOMATION_PROPOSAL', command: null }); expect(out.texts).toHaveLength(1);
     expect(out.text).toMatch(/^Se o preço de ETH está abaixo de \$3\.000\.\n[\s\S]*\nDefina no formulário: no máximo 3 vezes por semana, até qua\., 31 de mar\., 23:59 \(seu fuso\)\.\nRevise e crie no FloFi\.$/);

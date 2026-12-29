@@ -43,7 +43,7 @@ export type SeededPositions = { readonly tokenIds: string[]; readonly pool: stri
 /** A fresh journal and a fresh MOCKED Base chain whose positions belong to `owner` (opened outside FloFi). */
 export async function resetBasePositions(owner: string, positions: readonly SeededPosition[]): Promise<SeededPositions> {
   const dir = journal();
-  await rm(dir, { recursive: true, force: true });
+  await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   await rm(`${dir}.clock`, { force: true });
   return positionsControl<SeededPositions>({ action: 'reset', owner: owner.toLowerCase(), positions });
 }

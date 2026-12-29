@@ -37,7 +37,7 @@ export const test = forkTest.extend<{ liquidity: LiquidityFixture }>({
     const tick = Number(signed >= (1n << 23n) ? signed - (1n << 24n) : signed);
     const center = Math.floor(tick / 10) * 10;
     const lower = center - 100, upper = center + 100;
-    rmSync(journalDir, { recursive: true, force: true }); mkdirSync(journalDir, { recursive: true, mode: 0o700 });
+    rmSync(journalDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); mkdirSync(journalDir, { recursive: true, mode: 0o700 });
     writeFileSync(profilePath, `${JSON.stringify({ ...base, liquidity: { pool, fee: 500, ...pins } })}\n`, { mode: 0o600 });
     await use({ owner: fork.fixture.owner, pool, tick, lower, upper, journalDir });
   },

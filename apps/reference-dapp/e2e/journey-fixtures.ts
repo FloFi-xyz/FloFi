@@ -20,7 +20,7 @@ const TESTNET = { network: 'testnet' } as const;
 export async function resetJourneyHarness(wallets: readonly TestWallet[], options: Record<string, unknown> = {}) {
   const journal = process.env.GRYLOO_ROUTER_TESTNET_JOURNAL;
   if (process.env.GRYLOO_ROUTER_TESTNET_E2E !== 'MOCKED_LOOPBACK_ONLY' || !journal?.startsWith(join(tmpdir(), 'gryloo-router-testnet-'))) throw new Error('MOCK_RESET_DENIED');
-  await rm(journal, { recursive: true, force: true });
+  await rm(journal, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   await routerControl('MOCK_reset', [{ network: 'testnet', owner: wallets[0]!.address, wallets: wallets.slice(1).map(w => w.address), ...options }]);
 }
 export const journeySends = async () => Number(await routerControl('MOCK_sends', [TESTNET]));

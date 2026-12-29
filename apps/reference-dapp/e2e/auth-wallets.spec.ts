@@ -1165,7 +1165,7 @@ async function signedInWithWallets(page: Page, google: string) {
 test('a reviewed Solana mainnet swap (Jupiter) is signed by the person’s Privy wallet after FloFi’s gate; FloFi submits and reconciles it', async ({ page }) => {
   const { solana: owner } = await signedInWithWallets(page, 'e2e-dora');
   expect(owner).toMatch(SOLANA_ADDRESS);
-  await rm(mockedJournal('jupiter'), { recursive: true, force: true });
+  await rm(mockedJournal('jupiter'), { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   await page.goto('/app');
   await authorSolanaSwap(page);
   await page.getByRole('button', { name: 'Simulate workflow' }).click();
@@ -1231,7 +1231,7 @@ test('a reviewed Solana mainnet swap (Jupiter) is signed by the person’s Privy
 test('a reviewed Base mainnet transfer: a test network or other bytes are refused before Privy; Cancel signs nothing; FloFi broadcasts and reconciles', async ({ page }) => {
   const { evm: owner } = await signedInWithWallets(page, 'e2e-dora');
   await page.goto('/app');
-  await rm(join(mockedJournal('base'), 'mainnet-transfer'), { recursive: true, force: true });
+  await rm(join(mockedJournal('base'), 'mainnet-transfer'), { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   await baseChain({ action: 'reset', owner, wei: (10n ** 16n).toString() });
   const service = baseTransferService();
   const workflow: SemanticWorkflow = { schemaVersion: '1.0.0', workflowId: 'workflow-local', revision: 1, resourceEdges: [],
@@ -1265,7 +1265,7 @@ test('a reviewed Base mainnet transfer: a test network or other bytes are refuse
 
   // A fresh reviewed attempt is signed after Approve, then broadcast once by FloFi and reconciled. (The cancelled attempt keeps its nonce
   // reserved, as FloFi's transfer service does until it is proven unsubmitted; the MOCKED journal is reset to start that fresh attempt.)
-  await rm(join(mockedJournal('base'), 'mainnet-transfer'), { recursive: true, force: true });
+  await rm(join(mockedJournal('base'), 'mainnet-transfer'), { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   const again = await service.simulate(workflow, owner), next = again.id;
   await service.review(next, again.review.commitment, workflow);
   const { record: attempt, transaction: second } = await service.begin(next, owner, workflow);
