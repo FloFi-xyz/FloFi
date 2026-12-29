@@ -331,7 +331,9 @@ export async function spendWithin(command: Command, context: ReviewContext, snap
   // A payment of a token on Solana opens the recipient's account when there is none, and nobody has looked. Where the coin pays the fee, the most of it has that already.
   const opens = asked.goal === 'SEND' && asked.asset.address !== null && asked.network.chain.startsWith('solana:') ? dollars(accountRent(known.prices)) : 0n;
   // What is set aside where a token pays the fee; the most a wallet is asked to allow where the coin does. A fee out of the trade is not known.
-  const inToken = (list: readonly FeeWay[]): bigint | null => list.reduce<bigint | null>((sum, way) => { const cost = way.kind === 'TOKEN' ? dollars(way.keep)
+  // BUILD-FLOFI-HARDENING-002 (P01): a fee paid in the very asset of the limit is its own units, never a price there and back: the server counts them so (`provenSpend`).
+  const inToken = (list: readonly FeeWay[]): bigint | null => list.reduce<bigint | null>((sum, way) => { const own = way.network === asked.network.name && asked.asset.address !== null && way.kind === 'TOKEN' && way.address !== null && termKey(asked.network.key, way.address) === termKey(asked.network.key, asked.asset.address);
+    const cost = way.kind === 'TOKEN' ? own ? way.keep : dollars(way.keep)
     : asked.asset.address === null && way.kind === 'NATIVE' && way.network === asked.network.name ? way.most : dollars(mostUsd(way));
     return sum === null || cost === null ? null : sum + cost; }, list.at(-1)?.kind === 'NATIVE' ? 0n : opens);
   const first = stepFeeIn(command, context, snapshot, signers, fees), start = first && inToken([first]);

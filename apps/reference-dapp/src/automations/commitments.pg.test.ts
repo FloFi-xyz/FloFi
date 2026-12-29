@@ -11,7 +11,7 @@ import { composeStrategy, composeWorkflow, type WorkflowComposition } from '../e
 import { platformFeeAmount } from '../platform-fee/policy.ts';
 import { createPgHandoffStore, typedId } from '../platform/index.ts';
 import { createPgWorkflowRunStore, type OwnerStepOutcome } from '../workflow-runs/pg-store.ts';
-import { commitmentsOf, committedTo, type CommitmentOptions } from './commitments.ts';
+import { commitmentsOf, gasOf, committedTo, type CommitmentOptions } from './commitments.ts';
 import type { Owner } from './store.ts';
 
 const NOW = new Date('2026-12-23T12:00:00.000Z'), later = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000);
@@ -75,6 +75,21 @@ async function run(strategy: unknown, { owner = EVM, wallets, expiresAt = later(
   };
   return { runId, handoffId, ready, signing, end, skip: (index: number) => store.stepTransition(runId, index, ['PENDING'], 'SKIPPED', { code: 'TEST_STEP' }), done: async (index: number) => { await ready(index); await signing(index); await end(index); } };
 }
+
+describe('BUILD-FLOFI-HARDENING-002 (P02): the coin that open work still pays its networks with', () => {
+  const fees = [{ step: 0, asset: 'base:native', units: '100' }, { step: 1, asset: 'base:native', units: '200' }, { step: 1, asset: 'base:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', units: '7' }, { step: 2, asset: 'solana:native', units: '5' }];
+  const states = (...list: string[]) => list.map(state => ({ state })) as never, open = states('PENDING', 'PENDING', 'PENDING'), group = (fee: object | null) => [{ from: 0, to: 1, chain: 'eip155:8453', fee }] as never, of = (steps: never, groups?: never) => Object.fromEntries(gasOf({ steps, fees, ...groups ? { groups } : {} }, 'eip155'));
+  it('is the estimate of each open step until a wallet was given it, and what it was prepared with from then on', () => {
+    expect(of(open)).toEqual({ 'base:native': 300n }); expect(Object.fromEntries(gasOf({ steps: open, fees }, 'solana'))).toEqual({ 'solana:native': 5n }); expect(of(open, group({ unit: 'wei', maxCost: '450' }))).toEqual({ 'base:native': 450n });
+    // Who pays it decides: a token, or FloFi, takes none of the coin.
+    expect(of(open, group({ unit: 'token', maxCost: '450' }))).toEqual({}); expect(of(open, group({ unit: 'wei', maxCost: '450', sponsorship: 'REQUIRED' }))).toEqual({});
+  });
+  it('is let go with the step that ended, never with one whose result nobody knows, and never read in part', () => {
+    expect(of(states('RECONCILED', 'PENDING', 'PENDING'))).toEqual({ 'base:native': 200n }); expect(of(states('RECONCILED', 'FAILED', 'SKIPPED'))).toEqual({});
+    expect(of(states('RECONCILED', 'UNCERTAIN', 'PENDING'))).toEqual({ 'base:native': 200n }); expect(of(states('RECONCILED', 'UNCERTAIN', 'PENDING'), group({ unit: 'wei', maxCost: '450' }))).toEqual({ 'base:native': 450n });
+    expect(() => of(open, group({ unit: 'wei' }))).toThrow('COMMITMENTS_UNREADABLE');
+  });
+});
 
 describe('what a wallet\'s open work still needs', () => {
   it('is nothing for a wallet with no open work, and that is an answer', async () => {

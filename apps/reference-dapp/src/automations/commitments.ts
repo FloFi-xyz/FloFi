@@ -19,6 +19,7 @@
  */
 import type { Queryable } from '@defi-workflow-engine/cloud-runtime';
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
+import { nativeReserveOf } from '../domain/native-reserve.ts';
 import { networkIdentity } from '../domain/network-registry.ts';
 import { composeStrategy, composeWorkflow, type Composition, type WorkflowComposition } from '../engine/strategy-engine.ts';
 import { sameAsset, stepInputs, stepOutput, type AssetIdentity } from '../engine/workflow-bindings.ts';
@@ -30,7 +31,7 @@ import type { Owner } from './store.ts';
 /** `workflows`: how many separate pieces of open work need the asset. */
 export type Commitment = { readonly units: bigint; readonly workflows: number };
 /** `byAsset`: by the asset's key in a portfolio snapshot (`<network>:<address | native>`), in base units. An asset that is not there is needed by nothing FloFi can see. */
-export type Commitments = { readonly ok: true; readonly byAsset: ReadonlyMap<string, Commitment> } | { readonly ok: false; readonly code: string };
+export type Commitments = { readonly ok: true; readonly byAsset: ReadonlyMap<string, Commitment>; /** BUILD-FLOFI-HARDENING-002: the network fees open work still has to pay in a network's own coin, by the coin's key. Only when asked for apart (`gasApart`). */ readonly gas?: ReadonlyMap<string, bigint> } | { readonly ok: false; readonly code: string };
 /** What an observer is given: the reads of one wallet, already bound to this deployment's database and tenant. Never throws. */
 export type CommitmentReader = (owner: { readonly namespace: string; readonly address: string }, now: Date) => Promise<Commitments>;
 /**
@@ -41,6 +42,7 @@ export type LeftWork = ReadonlyMap<string, 'DONE' | 'ON_ITS_WAY'>;
 export type CommitmentOptions = {
   /** Absent: a step that may have been sent still counts. */ readonly left?: LeftWork;
   /** FloFi's fee is added on top of an exact transfer while this deployment collects it (`platformFeeActivation(env).collection.active`): the wallet then needs both. */ readonly feeOnTop?: boolean;
+  /** The coin's fees are not in `byAsset`, only in `gas`. Otherwise `byAsset` has the part of them that the reserve every wallet keeps for fees (`native-reserve.ts`) does not cover, so nobody leaves both. */ readonly gasApart?: boolean;
   /** Tests only: how the official catalogs a stored strategy names are loaded. */ readonly prepareCatalogs?: (strategy: unknown) => Promise<boolean | void> };
 
 /** More open work than this in one wallet is not summed in part. */
@@ -55,7 +57,9 @@ const keyOf = (asset: Pick<AssetIdentity, 'chainId' | 'address'>): string | null
 export const committedTo = (byAsset: ReadonlyMap<string, Commitment>, key: string): Commitment => byAsset.get(key === `solana:${WRAPPED_SOL}` ? 'solana:native' : key) ?? { units: 0n, workflows: 0 };
 
 type Work = { readonly strategy: unknown; readonly hash: string; /** One entry per step; absent: none of it started. */ readonly steps?: readonly { readonly state: string; readonly strategy: unknown }[];
-  /** BUILD-FLOFI-UFA-006: what a token was set aside for, to pay a step's network fee (`workflow-runs/run-authorization.ts`): held until that step ends. */ readonly fees?: readonly { readonly step: number; readonly asset: string; readonly units: string }[] };
+  /** BUILD-FLOFI-UFA-006: what was set aside to pay a step's network fee (`workflow-runs/run-authorization.ts`): held until that step ends. */ readonly fees?: readonly { readonly step: number; readonly asset: string; readonly units: string }[];
+  /** BUILD-FLOFI-HARDENING-002: the groups of steps a wallet was given to sign, with the fee each was prepared with. */ readonly groups?: readonly PreparedGroup[] };
+type PreparedGroup = { readonly from: number; readonly to: number; readonly chain: string; readonly fee: { readonly unit?: unknown; readonly maxCost?: unknown; readonly sponsorship?: unknown } | null };
 const ENDED: ReadonlySet<string> = new Set(['RECONCILED', 'FAILED', 'SKIPPED', 'ON_ITS_WAY']);
 /** The actions that only bring something in. Every other one takes something out of the wallet and states the most it takes (`MAXIMUM_INPUT`). */
 const BRINGS: ReadonlySet<string> = new Set(['borrow', 'withdraw']);
@@ -101,9 +105,24 @@ export function needsOf(work: Work, workflow: WorkflowComposition, namespace: st
   if (feeOnTop) for (const [key, units] of sent) needs.set(key, needs.get(key)! + platformFeeAmount(units));
   for (const { step, asset, units } of work.fees ?? []) {
     if (!Number.isInteger(step) || typeof asset !== 'string' || typeof units !== 'string' || !/^[0-9]{1,78}$/.test(units)) unreadable('COMMITMENTS_UNREADABLE');
-    if ((asset.startsWith('solana:') ? 'solana' : 'eip155') === namespace && !ENDED.has(stateOf(step))) needs.set(asset, (needs.get(asset) ?? 0n) + BigInt(units));
+    if (!asset.endsWith(':native') && (asset.startsWith('solana:') ? 'solana' : 'eip155') === namespace && !ENDED.has(stateOf(step))) needs.set(asset, (needs.get(asset) ?? 0n) + BigInt(units));
   }
   return needs;
+}
+/**
+ * BUILD-FLOFI-HARDENING-002 (P02): what the open steps of one piece of work still have to pay their network in its own coin, by the coin's key. A group a wallet was given to sign says it itself: the most it was
+ * prepared with, or nothing where a token or FloFi pays it. Before that it is the estimate the run was started with. A step whose result nobody knows still counts: it can be paid yet.
+ */
+export function gasOf(work: Pick<Work, 'steps' | 'fees' | 'groups'>, namespace: string): ReadonlyMap<string, bigint> {
+  const gas = new Map<string, bigint>(), open = (step: number) => !ENDED.has(work.steps?.[step]?.state ?? 'PENDING'), groups = work.groups ?? [];
+  const add = (key: string, units: unknown) => { if (typeof units !== 'string' || !/^[0-9]{1,78}$/.test(units)) return unreadable('COMMITMENTS_UNREADABLE'); gas.set(key, (gas.get(key) ?? 0n) + BigInt(units)); };
+  for (const { step, asset, units } of work.fees ?? []) if (asset.endsWith(':native') && (asset.startsWith('solana:') ? 'solana' : 'eip155') === namespace && open(step) && !groups.some(group => group.from <= step && step <= group.to)) add(asset, units);
+  for (const { from, to, chain, fee } of groups) {
+    const network = networkIdentity(chain)?.key;
+    if (!network || !chain.startsWith(`${namespace}:`) || !fee || fee.unit === 'token' || fee.sponsorship === 'REQUIRED' || !Array.from({ length: to - from + 1 }, (_, at) => from + at).some(open)) continue;
+    add(`${network}:native`, fee.maxCost);
+  }
+  return gas;
 }
 /** The stored strategy as this engine reads it. A strategy whose hash an engine update changed still says its amounts; one that cannot be composed says nothing. */
 async function recomposed(work: Work, prepareCatalogs: CommitmentOptions['prepareCatalogs']): Promise<WorkflowComposition> {
@@ -120,7 +139,9 @@ const RUNS = `WITH mine AS (
   SELECT r.run_id, r.handoff_id, r.strategy, r.workflow_hash, (SELECT coalesce(jsonb_agg(jsonb_build_object('state', s.state, 'strategy', CASE WHEN s.bound IS NOT NULL THEN s.strategy END)
       ORDER BY s.step_index), '[]') FROM workflow_run_steps s WHERE s.tenant_id = r.tenant_id AND s.run_id = r.run_id) AS steps,
     (SELECT jsonb_agg(jsonb_build_object('fees', e.detail->'fees', 'changes', e.detail->'changes') ORDER BY e.event_id) FROM workflow_run_events e WHERE e.tenant_id = r.tenant_id AND e.run_id = r.run_id
-      AND e.kind IN ('AUTHORIZATION_BOUND', 'AUTHORIZATION_RENEWED')) AS authorized
+      AND e.kind IN ('AUTHORIZATION_BOUND', 'AUTHORIZATION_RENEWED')) AS authorized,
+    (SELECT jsonb_agg(jsonb_build_object('from', g.step_from, 'to', g.step_to, 'chain', g.chain, 'fee', g.prepared->'fee')) FROM workflow_run_groups g WHERE g.tenant_id = r.tenant_id AND g.run_id = r.run_id
+      AND (g.state IN ('AUTHORIZED', 'SUBMITTED', 'UNCERTAIN') OR g.state = 'PREPARED' AND g.valid_until > $4)) AS groups
     FROM mine JOIN workflow_runs r ON r.tenant_id = $1 AND r.run_id = mine.run_id LIMIT $5`;
 /** The same runs, as a condition on the row `r` of a query that binds the tenant, the namespace, the account and the time as $1 to $4. */
 export const countedRun = (r: string): string => `(${r}.owner_namespace = $2 AND ${r}.owner_account = $3 AND (${r}.state IN ('RUNNING', 'ATTENTION') OR ${r}.state IN ('PENDING', 'HALTED') AND ${r}.expires_at > $4)
@@ -137,11 +158,11 @@ const APPROVALS = `SELECT h.handoff_id, h.strategy, h.workflow_hash FROM mcp_han
 const RESERVED = `SELECT b.execution_id, b.asset, sum(b.reserved_amount)::text AS units, e.workflow_run_id FROM delegated_executions e JOIN delegated_budget_entries b ON b.tenant_id = e.tenant_id AND b.execution_id = e.execution_id
   WHERE e.tenant_id = $1 AND e.owner_namespace = $2 AND e.owner_account = $3 AND b.state = 'RESERVED'
     AND NOT EXISTS (SELECT 1 FROM delegated_execution_steps s WHERE s.tenant_id=b.tenant_id AND s.execution_id=b.execution_id AND s.step_index=b.step_index AND s.mechanism='EVM_PRIVY_AUTOMATION_WALLET_V1') GROUP BY b.execution_id, b.asset, e.workflow_run_id LIMIT $4`;
-type Row = { readonly handoff_id: string | null; readonly strategy: unknown; readonly workflow_hash: string; readonly run_id?: string; readonly steps?: Work['steps']; readonly authorized?: readonly Authorized[] | null };
+type Row = { readonly handoff_id: string | null; readonly strategy: unknown; readonly workflow_hash: string; readonly run_id?: string; readonly steps?: Work['steps']; readonly authorized?: readonly Authorized[] | null; readonly groups?: readonly PreparedGroup[] | null };
 type Authorized = { readonly fees: Work['fees'] | null; readonly changes: readonly { readonly kind: string; readonly step: number; readonly through: number; readonly asset: string; readonly now: string }[] | null };
-/** What a token pays of a run's fees: what was set aside when it was created, and in its place what its owner agreed to since (`workflow-runs/run-authorization.ts`). The network's own coin is not held. */
+/** What a run's fees hold: what was set aside when it was created, and in its place what its owner agreed to since (`workflow-runs/run-authorization.ts`). */
 const feesHeld = (facts: readonly Authorized[]): NonNullable<Work['fees']> => facts.reduce<NonNullable<Work['fees']>>((held, { fees, changes }) => (changes ?? []).filter(change => change.kind === 'FEE').reduce((now, { step, through, asset, now: units }) =>
-  [...now.filter(item => item.step < step || item.step > through), ...asset.endsWith(':native') ? [] : [{ step: through, asset, units }]], [...held, ...fees ?? []]), []);
+  [...now.filter(item => item.step < step || item.step > through), { step: through, asset, units }], [...held, ...fees ?? []]), []);
 
 /** What the open work of `owner` needs now, or why nobody can say. It never throws: a database that did not answer is unknown, never "nothing is needed". */
 export async function commitmentsOf(db: Queryable, tenantId: string, owner: Owner, now: Date, options: CommitmentOptions = {}): Promise<Commitments> {
@@ -150,12 +171,13 @@ export async function commitmentsOf(db: Queryable, tenantId: string, owner: Owne
     const runs = (await db.query<Row>(RUNS, bind)).rows, proposals = (await db.query<Row>(PROPOSALS, bind)).rows, approvals = (await db.query<Row>(APPROVALS, bind)).rows;
     const reserved = (await db.query<{ execution_id: string; asset: string; units: string; workflow_run_id: string | null }>(RESERVED, [tenantId, owner.namespace, address, MAX_ITEMS + 1])).rows;
     if ([runs, proposals, approvals, reserved].some(rows => rows.length > MAX_ITEMS)) return { ok: false, code: 'COMMITMENTS_TOO_MANY' };
-    const byAsset = new Map<string, Commitment>(), add = (needs: ReadonlyMap<string, bigint>) => { for (const [key, units] of needs) { const held = byAsset.get(key) ?? { units: 0n, workflows: 0 };
+    const gas = new Map<string, bigint>(), byAsset = new Map<string, Commitment>(), add = (needs: ReadonlyMap<string, bigint>) => { for (const [key, units] of needs) { const held = byAsset.get(key) ?? { units: 0n, workflows: 0 };
       byAsset.set(key, { units: held.units + units, workflows: held.workflows + 1 }); } };
     const proposed = new Set(proposals.map(row => row.handoff_id)), counted = new Set(runs.map(row => row.run_id));
     const { left } = options, stateOf = (run: string | undefined, index: number, state: string) => { const known = ENDED.has(state) ? undefined : left?.get(`${run}:${index}`); return known === 'DONE' ? 'RECONCILED' : known ?? state; };
     for (const row of [...runs, ...proposals.filter(item => item.handoff_id === null || !left?.has(item.handoff_id)), ...approvals.filter(item => !proposed.has(item.handoff_id))]) {
-      const work: Work = { strategy: row.strategy, hash: row.workflow_hash, ...row.steps ? { steps: row.steps.map((step, index) => ({ ...step, state: stateOf(row.run_id, index, step.state) })) } : {}, ...row.authorized?.length ? { fees: feesHeld(row.authorized) } : {} };
+      const work: Work = { strategy: row.strategy, hash: row.workflow_hash, ...row.steps ? { steps: row.steps.map((step, index) => ({ ...step, state: stateOf(row.run_id, index, step.state) })) } : {}, ...row.authorized?.length ? { fees: feesHeld(row.authorized) } : {}, ...row.groups?.length ? { groups: row.groups } : {} };
+      for (const [key, units] of gasOf(work, owner.namespace)) gas.set(key, (gas.get(key) ?? 0n) + units);
       add(needsOf(work, await recomposed(work, options.prepareCatalogs), owner.namespace, options.feeOnTop === true));
     }
     const executions = new Map<string, Map<string, bigint>>();
@@ -168,6 +190,10 @@ export async function commitmentsOf(db: Queryable, tenantId: string, owner: Owne
       executions.set(row.execution_id, needs);
     }
     for (const needs of executions.values()) add(needs);
-    return { ok: true, byAsset };
+    if (!options.gasApart) for (const [key, units] of gas) {
+      const over = units - (nativeReserveOf(key.slice(0, key.indexOf(':'))) ?? 0n), held = byAsset.get(key) ?? { units: 0n, workflows: 0 };
+      if (over > 0n) byAsset.set(key, { units: held.units + over, workflows: Math.max(held.workflows, 1) });
+    }
+    return { ok: true, byAsset, ...options.gasApart ? { gas } : {} };
   } catch (cause) { return { ok: false, code: cause instanceof Error && /^(?:COMMITMENTS_|ASSET_CATALOG_)[A-Z_]{2,40}$/.test(cause.message) ? cause.message : 'COMMITMENTS_UNAVAILABLE' }; }
 }

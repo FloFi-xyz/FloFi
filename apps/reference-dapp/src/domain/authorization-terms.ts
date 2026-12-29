@@ -14,6 +14,7 @@
  */
 import type { Workflow } from './initial-workflow';
 import { lookupAsset } from './intelligence/asset-resolution';
+import { platformFeeAmount } from '../platform-fee/policy';
 import type { FeeWay } from './network-fees';
 import { networkIdentity, type NetworkIdentity } from './network-registry';
 import { exactAmount } from './node-declaration';
@@ -31,7 +32,7 @@ export type TermStep = { readonly action: TermAction; readonly network: string; 
 /** How one step pays its network. `asset`: what pays it. `most`: what is set aside of a token for it, or the most of the coin it was estimated at. Null: not known, or out of the trade itself. `usd`: the estimate, in millionths of a dollar. `asks`: what the route charges of the coin beside its gas, already in the rest. */
 export type TermFee = { readonly way: FeeWay['kind']; readonly asset: string | null; readonly symbol: string | null; readonly most: string | null; readonly usd: string | null; readonly asks: string | null };
 export type AuthorizationTerms = { readonly format: 'flofi.authorization-terms.v1'; readonly wallets: { readonly eip155?: string; readonly solana?: string }; readonly steps: readonly TermStep[];
-  /** The most that leaves each balance the wallets have, with the fees a token pays. */ readonly budget: readonly TermAmount[];
+  /** The most that leaves each balance the wallets have, with FloFi's fee on top of a payment and the fees a token pays. */ readonly budget: readonly TermAmount[];
   /** One for each step. */ readonly fees: readonly TermFee[]; /** Everything it costs beside the amount, in millionths of a dollar. Null: a part of it is not known, and a part is never shown as the whole. */ readonly cost: string | null; /** What the routes keep, which is already out of what arrives. */ readonly routes: TermAmount | null;
   /** The most the person said to spend, fees included, and the most this can take of it. */ readonly limit: (TermAmount & { readonly most: string }) | null; /** The least times a wallet asks. */ readonly walletAsks: number };
 
@@ -61,6 +62,8 @@ function recipientOf(node: Node): string | null | undefined {
   const address = typeof value === 'string' ? value : value && typeof value === 'object' ? (value as { readonly address?: unknown }).address : undefined;
   return typeof address === 'string' && address ? canonical(address) : undefined;
 }
+/** FloFi's fee where it is added on top of what the step sends. Counted whether or not this deployment collects it now: it is a most. */
+const onTop = (action: TermAction, units: bigint): bigint => action === 'TRANSFER' ? platformFeeAmount(units) : 0n;
 const positive = (units: bigint) => units > 0n ? units : 0n;
 
 /**
@@ -91,6 +94,8 @@ export function authorizationTerms(workflow: Workflow, wallets: TermWallets, sho
       const coming = arrived.has(amount.asset) ? arrived.get(amount.asset)! : undefined, units = BigInt(amount.units);
       take(amount, coming === undefined ? units : exact ? positive(units - (coming ?? 0n)) : 0n);
       if (coming !== undefined) arrived.delete(amount.asset);
+      // BUILD-FLOFI-HARDENING-002: FloFi's fee is added on top of a payment, which reaches whom it pays whole, and leaves the same balance. In every other step it is inside the amount.
+      take(amount, onTop(action, units));
     }
     if (brought && ownerReceives) { const before = arrived.get(brought.asset), least = figures ? BigInt(figures.least) : null; arrived.set(brought.asset, before === null || least === null ? null : (before ?? 0n) + least); }
     for (const chain of [network, ...brought ? [brought.network] : []]) if (/^(?:solana|eip155):/.test(chain.chain)) used.add(chain.chain.startsWith('solana:') ? 'solana' : 'eip155');
@@ -132,12 +137,27 @@ export function termsText(terms: AuthorizationTerms): string {
     ? `{${Object.entries(value).filter(([key, item]) => !named.has(key) && item !== undefined).toSorted(([a], [b]) => a < b ? -1 : 1).map(([key, item]) => `${JSON.stringify(key)}:${write(item)}`).join(',')}}` : JSON.stringify(value);
   return write(terms);
 }
-/** Whether the amount the person gave as the most, fees included, holds what this was worked out to take when it was proposed. Unknown fees prove nothing. */
-export const limitHolds = (terms: AuthorizationTerms): boolean => terms.limit === null || terms.fees.every(fee => fee.most !== null) && BigInt(terms.limit.most) <= BigInt(terms.limit.units);
+/**
+ * BUILD-FLOFI-HARDENING-002 (P01): what these terms take in the very asset of the limit, whoever worked out the rest: the last step's amount, FloFi's fee on top of it, and every network fee that asset pays, the
+ * coin's own at the most a wallet is asked to allow. The same contract on the same network, never a symbol or a price: what is paid in another asset has to be converted to be in the limit, nothing here proves
+ * that figure, and it is left to the one that was shown (`limit.most`), which can only be more than this.
+ */
+export function provenSpend(terms: AuthorizationTerms): bigint {
+  const { limit } = terms, last = terms.steps.at(-1);
+  if (!limit || !last) return 0n;
+  return last.spends.filter(item => item.asset === limit.asset).reduce((sum, item) => sum + BigInt(item.units) + onTop(last.action, BigInt(item.units)), 0n)
+    + terms.fees.filter(fee => fee.asset === limit.asset && fee.most !== null).reduce((sum, fee) => sum + BigInt(fee.most!), 0n);
+}
+/**
+ * Whether the amount the person gave as the most, fees included, holds what this was worked out to take when it was proposed. Unknown fees prove nothing, and neither does a figure below what the terms
+ * themselves take in that asset: a page that left a fee out is refused by the server, which asks this too (`editor/approval.ts`).
+ */
+export const limitHolds = (terms: AuthorizationTerms): boolean => terms.limit === null || terms.fees.every(fee => fee.most !== null) && BigInt(terms.limit.most) >= provenSpend(terms) && BigInt(terms.limit.most) <= BigInt(terms.limit.units);
 
 /** What a group of steps would do, as it was prepared for the wallet. `fee`: the most its network can take, in base units of `asset`. */
 export type PreparedTerms = { readonly steps: readonly { readonly index: number; readonly minimum: { readonly asset: string; readonly units: string } | null; readonly recipient: string | null; readonly spend: { readonly asset: string; readonly units: string } | null }[];
-  readonly fee: { readonly asset: string; readonly most: string; readonly token: boolean } | null };
+  readonly fee: { readonly asset: string; readonly most: string; readonly token: boolean } | null;
+  /** BUILD-FLOFI-HARDENING-002: FloFi's fee in the calls of the group, by asset. */ readonly platform?: readonly { readonly asset: string; readonly units: string }[] };
 export type TermChange = { readonly step: number; readonly kind: 'MINIMUM' | 'FEE'; /** The last step it is about: a fee is of the whole group. */ readonly through: number; /** Null: it was never shown. */ readonly agreed: string | null; readonly now: string; readonly asset: string; readonly decimals: number; readonly symbol: string };
 /**
  * Where a prepared group is worse than what was agreed. An empty list: nothing is. MISMATCH: it is not what was agreed at all (another asset, amount or recipient), and no approval makes it so.
@@ -158,6 +178,11 @@ export function changesOf(terms: AuthorizationTerms, prepared: PreparedTerms): r
     if (minimum.asset !== step.brings.asset) return 'MISMATCH';
     // A minimum nobody had shown is agreed to before it is signed, as a lower one is.
     if (step.brings.least === null || BigInt(minimum.units) < BigInt(step.brings.least)) changes.push({ step: index, through: index, kind: 'MINIMUM', agreed: step.brings.least, now: minimum.units, asset: step.brings.asset, decimals: step.brings.decimals, symbol: step.brings.symbol });
+  }
+  // FloFi's fee is of what the steps spend of an asset together, at the rate that was shown, and in no other asset: more than that was never agreed to.
+  for (const { asset, units } of prepared.platform ?? []) {
+    const spent = prepared.steps.reduce((sum, { index }) => sum + terms.steps[index]!.spends.filter(item => item.asset === asset).reduce((part, item) => part + BigInt(item.units), 0n), 0n);
+    if (BigInt(units) > platformFeeAmount(spent)) return 'MISMATCH';
   }
   const { fee } = prepared, first = prepared.steps[0]?.index, through = prepared.steps.at(-1)?.index;
   if (fee && first !== undefined && through !== undefined) {

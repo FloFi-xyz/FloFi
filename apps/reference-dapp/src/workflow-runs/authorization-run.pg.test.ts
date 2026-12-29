@@ -6,6 +6,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
 import type { AuthorizationTerms, TermChange } from '../domain/authorization-terms.ts';
+import { commitmentsOf } from '../automations/commitments.ts';
+import { networkIdentity } from '../domain/network-registry.ts';
 import { approvalProgress } from '../platform/approvals.ts';
 import { claimApproval } from '../platform/index.ts';
 import { workflowRunCancel, workflowRunStatus, workflowRunUserFundedPrepare, workflowRunUserFundedRenew, workflowRunUserFundedStart } from '../platform/approve.ts';
@@ -58,6 +60,9 @@ describe('a run keeps what its owner agreed to', () => {
   it('hands the wallet a request as good as what was agreed without asking anything', async () => {
     const { start, prepare, h, run } = await started(owner => agreed(owner, units => units * 99n / 100n)); await start();
     const ready = await prepare(); expect(ready.changes).toBeUndefined(); expect(ready.prepared.kind).toBe('EVM_WALLET_BATCH'); expect(await group(h, run.runId)).toMatchObject({ state: 'PREPARED' });
+    // BUILD-FLOFI-HARDENING-002 (P02): from here the coin it was prepared with is what this wallet's open work holds for gas.
+    const g = await group(h, run.runId), fee = g.prepared!.fee as { maxCost: string }, read = async (at: Date) => { const open = await commitmentsOf(t.db, h.d.tenantId, { ...h.evm, namespace: 'eip155' }, at, { gasApart: true }); return open.ok ? [...open.gas!] : open.code; };
+    expect(BigInt(fee.maxCost)).toBeGreaterThan(0n); expect(await read(h.d.now())).toEqual([[`${networkIdentity(g.chain)!.key}:native`, BigInt(fee.maxCost)]]); expect(await read(g.validUntil!)).toEqual([]);
   });
   it('withholds one that brings less: nothing is stored or handed out, and the run can still be ended at once', async () => {
     const { start, prepare, h, run, approval, wallets } = await started(owner => agreed(owner, (units, step) => step ? units * 2n : units)); await start();
