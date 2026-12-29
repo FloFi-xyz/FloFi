@@ -29,7 +29,7 @@ import type { UniswapPositionRecord, UniswapPositionRequest } from '../server/un
 import { observeWalletNonce, refusalNote, walletNonceRefusal } from '../domain/wallet-nonce';
 import { assertFloFiReviewTime, bindFloFiSigning } from '../wallet/flofi-wallet-channel';
 import { floFiRefusalCode, liquiditySigningContext } from '../wallet/flofi-signing';
-import { UNISWAP_POSITION_REFRESH_IN_PLACE, uniswapPositionRunResumable } from '../domain/uniswap-liquidity-continuation';
+import { UNISWAP_POSITION_REFRESH_IN_PLACE, uniswapPositionRunResumable, whileLeaseBusy } from '../domain/uniswap-liquidity-continuation';
 import { uniswapPositionRequestOf, uniswapPositionRequestOfMarker, workflowPositionManagement } from '../domain/liquidity-positions';
 import { projectExecutionLifecycle, type ExecutionLifecycleSource } from '../domain/execution-lifecycle';
 import { projectExecutionRecovery, type ExecutionRecovery } from '../domain/execution-recovery';
@@ -90,7 +90,7 @@ export function UniswapPositionProvider({ children }: { children: ReactNode }) {
   const { available, executionEnabled } = (chain ? networks[chain] : undefined) ?? { available: false, executionEnabled: false };
   /** `reread`: the durable record read again (P11). Without a hash of its own it never erases the one only this browser holds. */
   function accept(value: UniswapPositionRecord, reread = false) {
-    shownRun.current = value.id; setRecord(value);
+    if (shownRun.current !== value.id) setError(null); shownRun.current = value.id; setRecord(value);
     const hash = value.attempts.at(-1)?.transactionHash;
     if (reread && !hash) return;
     try { window.localStorage.setItem(UNISWAP_POSITION_RUN_KEY, JSON.stringify({ id: value.id, ...hash ? { hash } : {} })); } catch { /* The server run remains authoritative. */ }
@@ -115,8 +115,9 @@ export function UniswapPositionProvider({ children }: { children: ReactNode }) {
           await uniswapPositionReport(pointer.id as string, { kind: 'HASH', hash: pointer.hash }).catch(() => undefined);
         return trackCanvasRestoration(uniswapPositionStatus(pointer.id as string));
       })().then(result => {
-        if (!mounted || !result.ok) return;
-        shownRun.current = result.value.id; setRecord(result.value); setRecovered(true);
+        // BUILD-FLOFI-EXECUTION-CONSISTENCY-001: a run accepted since the page opened is the current one; the saved run stays in the Dashboard.
+        if (!mounted || !result.ok || shownRun.current && shownRun.current !== result.value.id) return;
+        if (!shownRun.current) { shownRun.current = result.value.id; setRecord(result.value); setRecovered(true); }
         // An unresolved run shows its own workflow on the untouched Canvas again, so its request keeps being observed after a reload.
         if (result.value.verdict === 'PENDING' && result.value.attempts.length > 0) restoreLiquidityCanvas(result.value.workflow);
       }).catch(() => undefined);
@@ -125,12 +126,17 @@ export function UniswapPositionProvider({ children }: { children: ReactNode }) {
   }, [restoreLiquidityCanvas, trackCanvasRestoration]);
   // A semantic edit (or another staged operation) after Review invalidates the authorization; any existing transaction stays observable.
   useEffect(() => {
-    if (record && retired && record.authorization) uniswapPositionInvalidate(record.id).then(r => { if (r.ok) setRecord(r.value); }).catch(() => setError('UNISWAP_AUTHORIZATION_INVALIDATION_FAILED'));
+    if (record && retired && record.authorization) uniswapPositionInvalidate(record.id)
+      .then(r => { if (r.ok) setRecord(current => current === record ? r.value : current); }).catch(() => { if (shownRun.current === record.id) setError('UNISWAP_AUTHORIZATION_INVALIDATION_FAILED'); });
   }, [record, retired]);
   async function operation(action: () => Promise<void>) {
-    if (busyRef.current) return; const epoch = ++operationEpoch.current; busyRef.current = true; setBusy(true); setError(null);
+    if (busyRef.current) return; const epoch = ++operationEpoch.current, run = shownRun.current; busyRef.current = true; setBusy(true); setError(null);
     // A refusal refreshed in place leaves no error (its updated Review is valid; `requoted` explains it).
-    try { await action(); } catch (cause) { const code = cause instanceof Error ? cause.message : 'UNISWAP_OPERATION_FAILED'; setError(code === 'UNISWAP_REFRESHED_REVIEW_REQUIRED' ? null : code); }
+    try { await action(); } catch (cause) {
+      // The wallet prompt releases the page: an earlier run's late refusal never lands on the operation that took its place.
+      if (operationEpoch.current !== epoch && shownRun.current !== run) return;
+      const code = cause instanceof Error ? cause.message : 'UNISWAP_OPERATION_FAILED'; setError(code === 'UNISWAP_REFRESHED_REVIEW_REQUIRED' ? null : code);
+    }
     finally { if (operationEpoch.current === epoch) { busyRef.current = false; setBusy(false); } }
   }
   async function ownerSession() {
@@ -163,7 +169,7 @@ export function UniswapPositionProvider({ children }: { children: ReactNode }) {
     accept(unwrap(result));
     setRequoted(null);
   }); }
-  async function observe() { await operation(async () => { if (!record) throw new Error('UNISWAP_RUN_MISSING'); accept(unwrap(await uniswapPositionObserve(record.id))); }); }
+  async function observe() { await operation(async () => { if (!record) throw new Error('UNISWAP_RUN_MISSING'); accept(unwrap(await uniswapPositionObserve(record.id)), true); }); }
   async function switchNetwork() { await operation(async () => {
     const target = uniswapLiquidityChainHex(record?.review.chainId ?? staged?.position.chain);
     if (!target) throw new Error('UNISWAP_REVIEW_REQUIRED');
@@ -194,7 +200,7 @@ export function UniswapPositionProvider({ children }: { children: ReactNode }) {
     }
   }); }
   async function request() {
-    if (!record || retired || record.authorization !== record.review.commitment) throw new Error('UNISWAP_REVIEW_REQUIRED');
+    if (!record || retired || shownRun.current !== record.id || record.authorization !== record.review.commitment) throw new Error('UNISWAP_REVIEW_REQUIRED');
     // Expiry is the server's to decide (its clock, before any nonce reservation or hand-off); an expired Review is refreshed in place by
     // execute(), never stretched here.
     const reviewedChain = uniswapLiquidityChainHex(record.review.chainId);
@@ -225,18 +231,22 @@ export function UniswapPositionProvider({ children }: { children: ReactNode }) {
         const refusal = walletNonceRefusal('UNISWAP', evidence, 'RESPONSE_INVALID'); if (refusal) throw new Error(refusal);
       }
     };
+    /** While the wallet is open the page may move to a newer run: what this one answers then stays with the server, never shown in its place. */
+    const acceptOwn = (value: UniswapPositionRecord, reread = false) => { if (shownRun.current === id) accept(value, reread); };
     let prepared = false;
     try {
       await validateSession(null);
       assertFloFiReviewTime(provider, reviewedRecord.review.expiresAt);
-      const begun = unwrap(await uniswapPositionBegin(id, session.account, snapshot)); accept(begun.record); prepared = true;
+      const begun = unwrap(await uniswapPositionBegin(id, session.account, snapshot)); acceptOwn(begun.record); prepared = true;
       const tx = begun.transaction;
       // The exact reviewed envelope: network, owner, no value, the reviewed Position Manager and call data, the reviewed gas and fee caps.
       if (begun.record.review.commitment !== reviewedRecord.review.commitment || begun.attempt.reviewCommitment !== reviewedRecord.review.commitment ||
           !uniswapPositionWalletTransactionMatches(reviewedRecord.review, tx, begun.attempt.nonce)) throw new Error('UNISWAP_TRANSACTION_ARTIFACT_CHANGED');
       await validateSession(begun.attempt.nonce);
-      accept(unwrap(await uniswapPositionHandoff(id)));
+      acceptOwn(unwrap(await uniswapPositionHandoff(id)));
       if (latestWallet.current.account?.toLowerCase() !== session.account.toLowerCase() || latestWallet.current.chainId !== session.chainId) throw new Error('UNISWAP_WRONG_OWNER');
+      // The last check before the wallet, as in the liquidity store: an edit or another run during the hand-off stops the request here.
+      if (latest.current !== editing || shownRun.current !== id) throw new Error('UNISWAP_SEMANTIC_REVISION_CHANGED');
       // The sole submission point, reachable only from the owner's Execute click. The wallet assigns the reviewed nonce.
       setSigning(true); diagnostic.invoked = true; busyRef.current = false; setBusy(false);
       let hash: unknown;
@@ -245,7 +255,7 @@ export function UniswapPositionProvider({ children }: { children: ReactNode }) {
       try { hash = await call('eth_sendTransaction', [tx]); } finally { setSigning(false); }
       if (typeof hash !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(hash)) throw new Error('UNISWAP_SUBMISSION_UNKNOWN');
       try { window.localStorage.setItem(UNISWAP_POSITION_RUN_KEY, JSON.stringify({ id, hash: hash.toLowerCase() })); } catch { /* Reported to the server next. */ }
-      accept(unwrap(await uniswapPositionReport(id, { kind: 'HASH', hash: hash.toLowerCase() })));
+      acceptOwn(unwrap(await uniswapPositionReport(id, { kind: 'HASH', hash: hash.toLowerCase() })));
     } catch (cause) {
       const send = diagnostic.calls.find(c => c.submission), sendError = send?.error as { code?: unknown } | undefined;
       const refused = Boolean(send) && send!.result === undefined && typeof sendError?.code === 'number' && REFUSALS.includes(sendError.code);
@@ -255,21 +265,21 @@ export function UniswapPositionProvider({ children }: { children: ReactNode }) {
       if (prepared && (!diagnostic.invoked || refused)) {
         // BUILD-FLOFI-LIQUIDITY-RELIABILITY-GLOBAL-PRECISION-001: a hand-off refusal is concluded by the server itself (its attempt is provably
         // unsent), so the report is then refused; the run's current record (CANCELLED, authorization cleared) replaces the stale PREPARED one.
-        const reported = await uniswapPositionWalletFailure(id, diagnostic);
+        const reported = await whileLeaseBusy(() => uniswapPositionWalletFailure(id, diagnostic));
         const failure = reported.ok ? reported : await uniswapPositionStatus(id).catch(() => reported);
         // A refusal that execute() refreshes in place hands its record over instead of showing it.
         if (!diagnostic.invoked && UNISWAP_POSITION_REFRESH_IN_PLACE.test(diagnostic.code)) throw Object.assign(new Error(diagnostic.code, { cause }), { interim: failure.ok ? failure.value : null });
-        if (failure.ok) accept(failure.value);
+        if (failure.ok) acceptOwn(failure.value);
         throw new Error(floFiRefusalCode(cause) ?? diagnostic.code, { cause });
       }
       if (diagnostic.invoked) {
         // The request may have reached the network: never resend, only observe (read-only).
-        const report = await uniswapPositionReport(id, { kind: 'UNKNOWN', code: diagnostic.code }); if (report.ok) accept(report.value);
-        const observed = await uniswapPositionObserve(id).catch(() => null); if (observed?.ok) accept(observed.value);
+        const report = await uniswapPositionReport(id, { kind: 'UNKNOWN', code: diagnostic.code }); if (report.ok) acceptOwn(report.value, true);
+        const observed = await uniswapPositionObserve(id).catch(() => null); if (observed?.ok) acceptOwn(observed.value, true);
         throw new Error('UNISWAP_SUBMISSION_UNKNOWN_OBSERVE_EXISTING', { cause });
       }
       if (cause instanceof Error && /STATE_CHANGED|REVIEW_EXPIRED|OWNER_MISMATCH/.test(cause.message) && !UNISWAP_POSITION_REFRESH_IN_PLACE.test(cause.message)) {
-        const current = await uniswapPositionStatus(id); if (current.ok) accept(current.value);
+        const current = await uniswapPositionStatus(id); if (current.ok) acceptOwn(current.value);
       }
       throw cause;
     }

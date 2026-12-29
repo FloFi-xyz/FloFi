@@ -11,10 +11,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createNativeTransferNode, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
-import { HookHarness } from '../test-utils/hook-harness';
+import { deferred, HookHarness } from '../test-utils/hook-harness';
 import { createRobinhoodTransferChain, TRANSFER_OWNER, type TransferChain } from '../../e2e/robinhood-transfer-harness.mjs';
 import { createRobinhoodTransferService, type RobinhoodTransferService, type TransferRecord } from '../server/robinhood-transfer-service';
 import { OBSERVATION_DELAYS_MS } from '../domain/observation-schedule';
+import { transferMessageKey } from '../domain/transfer-message';
 import { registerFloFiSigningTarget } from '../wallet/flofi-wallet-channel';
 
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
@@ -29,7 +30,7 @@ const f = vi.hoisted(() => ({
   /** A scripted answer for the next observation instead of the service's. */
   nextObserve: [] as Observed[],
   /** No connected wallet session (`wallet.session()` answers null), and how often the wallet selector was opened (`wallet.connect()`). */
-  noSession: false, connects: 0,
+  noSession: false, connects: 0, messages: [] as string[][],
 }));
 vi.mock('./workflow-store', () => ({ useWorkflow: () => ({ runtimeWorkflow: f.workflow }) }));
 vi.mock('./build009-wallet-store', () => ({
@@ -64,7 +65,13 @@ vi.mock('../app/robinhood-transfer-action', () => {
     transferStatus: (id: string) => wrap(() => svc().load(id)),
   };
 });
+vi.mock('../app/transfer-message-action', () => {
+  /** What was asked for a transfer's message, with that transfer's own verdict at that moment. */
+  const note = (kind: string) => async ({ runId }: { runId: string }) => { f.messages.push([kind, runId, (await (f.service as RobinhoodTransferService).load(runId)).verdict]); return { ok: true, value: null }; };
+  return { attachTransferMessage: note('attached'), confirmTransferMessage: note('confirmed') };
+});
 // Imported after the mocks.
+const { setTransferMessage } = await import('./transfer-message-draft');
 const { RobinhoodTransferProvider, useRobinhoodTransfer, transferFollowSettled, transferFollowable, transferObservationTransient, adoptTransferRead } = await import('./robinhood-transfer-store');
 
 const POINTER = 'gryloo:rh-demo-001:transfer';
@@ -74,7 +81,7 @@ let host: HookHarness, store: ReturnType<typeof useRobinhoodTransfer>, chain: Tr
 /** Every wallet request method, in order: the proof that `eth_sendTransaction` happens exactly once. */
 const requests: string[] = [];
 /** `awaiting`: the submitted transfer still needs its confirmations when the wallet returns the hash (the chain then mines one block per observation). */
-const wallet = { awaiting: false };
+const wallet = { awaiting: false, /** The prompt, left open until the test answers it. */ prompt: null as null | Promise<void>, declines: false };
 /** Each distinct (run, attempt state, error) the store presented, in order. */
 const shown: string[] = [];
 function Probe() {
@@ -97,7 +104,7 @@ const sends = () => requests.filter(method => method === 'eth_sendTransaction').
 const mineOnObserve = () => { f.afterObserve = () => chain.rpc('MOCK_mine', [1]); };
 
 beforeEach(async () => {
-  host = new HookHarness(); requests.length = 0; shown.length = 0; wallet.awaiting = false;
+  host = new HookHarness(); requests.length = 0; shown.length = 0; wallet.awaiting = false; wallet.prompt = null; wallet.declines = false;
   f.sleeps = []; f.calls = { begin: 0, handoff: 0, report: [], observe: 0, failure: 0 }; f.afterObserve = null; f.nextObserve = []; f.noSession = false; f.connects = 0;
   f.owner = TRANSFER_OWNER;
   chain = createRobinhoodTransferChain();
@@ -109,6 +116,7 @@ beforeEach(async () => {
     if (method === 'eth_chainId') return '0xb626';
     if (method === 'eth_getTransactionCount') return chain.rpc('eth_getTransactionCount', params);
     if (method === 'eth_sendTransaction') {
+      await wallet.prompt; if (wallet.declines) throw Object.assign(new Error('User rejected the request.'), { code: 4001 });
       const hash = await chain.rpc('MOCK_submit', [params[0]]);
       // The model mines the transfer with its confirmations at once; `awaiting` leaves it in its block, still awaiting two confirmations.
       if (wallet.awaiting) chain.state.block -= 3;
@@ -480,5 +488,39 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: the follow stops on ever
     expect(transferFollowSettled(record({ notSubmitted: true, attempt: { state: 'SUBMISSION_RESULT_UNKNOWN', transactionHash: null } }))).toBe(true);
     expect(transferFollowSettled(record({ attempt: null }))).toBe(true);
     expect(transferFollowable(record({ verdict: 'RECONCILED', attempt: { state: 'CONFIRMED', reconciled: true } }))).toBe(false);
+  });
+});
+
+describe('BUILD-FLOFI-EXECUTION-CONSISTENCY-001: a transfer left open in the wallet while another one is accepted', () => {
+  it.each([['sent', false], ['declined', true]] as const)('%s late: its own record keeps the outcome; the accepted one stays as reviewed, with no error and nothing asked again', async (_name, declines) => {
+    const open = deferred<void>(); wallet.prompt = open.promise; wallet.declines = declines;
+    await authorized(); const first = store.record!.id;
+    let done = false; const signing = store.execute().finally(() => { done = true; }); await until(() => sends() === 1);
+    f.workflow = { ...workflow(), revision: 2 }; read(); await settle();
+    await act(() => store.simulate()); await act(() => store.review());
+    const second = structuredClone(store.record!); expect(second.id).not.toBe(first); expect(second.authorization).toBe(second.review.commitment);
+    open.resolve(); await until(() => done); await signing; await settle();
+    expect(store.record).toEqual(second); expect([store.error, store.following, sends()]).toEqual([null, false, 1]);
+    expect((await (f.service as RobinhoodTransferService).load(first)).attempt).toMatchObject(declines ? { state: 'NOT_FOUND', transactionHash: null } : { transactionHash: expect.stringMatching(/^0x[0-9a-f]{64}$/) });
+  });
+  it('sent late with a private message: the message is released once that transfer is reconciled, although the page shows another one', async () => {
+    const open = deferred<void>(); wallet.prompt = open.promise; mineOnObserve(); setTransferMessage(transferMessageKey('rh-follow', 'node-002'), 'For the rent');
+    await authorized(); const first = store.record!.id; f.messages = [];
+    let done = false; const signing = store.execute().finally(() => { done = true; }); await until(() => sends() === 1);
+    f.workflow = { ...workflow(), revision: 2 }; read(); await settle(); await act(() => store.simulate()); await act(() => store.review()); const second = structuredClone(store.record!);
+    open.resolve(); await until(() => done); await signing; await settle(); setTransferMessage(transferMessageKey('rh-follow', 'node-002'), null);
+    expect(f.messages).toEqual([['attached', first, 'PENDING'], ['confirmed', first, 'RECONCILED']]); expect(store.record).toEqual(second);
+  });
+  it.each([['', false], [', also after a reload', true]] as const)('declined after the same transfer was simulated again: the next simulation continues it at the nonce it holds, and one transfer is sent%s', async (_name, reload) => {
+    const open = deferred<void>(); wallet.prompt = open.promise; wallet.declines = true; mineOnObserve();
+    await authorized(); const first = store.record!.id;
+    let done = false; const signing = store.execute().finally(() => { done = true; }); await until(() => sends() === 1);
+    await act(() => store.simulate()); await act(() => store.review()); const second = structuredClone(store.record!); expect(second.id).not.toBe(first);
+    open.resolve(); await until(() => done); await signing; await settle(); expect(store.record).toEqual(second);
+    wallet.prompt = null; wallet.declines = false;
+    if (reload) { host.unmount(); host = new HookHarness(); read(); await until(() => store.record?.id === second.id); await settle(); }
+    await act(() => store.simulate()); expect(store.error).toBeNull(); expect(store.record).toMatchObject({ recoveryOf: first, attempt: null, authorization: null });
+    await act(() => store.review()); await act(() => store.execute()); await until(() => store.record?.verdict === 'RECONCILED');
+    expect([store.error, store.record?.verdict, sends()]).toEqual([null, 'RECONCILED', 2]);
   });
 });

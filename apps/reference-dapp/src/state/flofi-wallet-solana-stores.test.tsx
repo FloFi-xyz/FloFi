@@ -9,13 +9,13 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SOLANA_MAINNET_TRANSFER, SOLANA_DEVNET_TRANSFER } from '@defi-workflow-engine/action-registry';
 import { FLOFI_WALLET_MESSAGES } from '../wallet/flofi-signing';
-import { HookHarness } from '../test-utils/hook-harness';
+import { deferred, HookHarness } from '../test-utils/hook-harness';
 import { solanaWire } from '../test-utils/solana-wire';
 import { createUniversalBridgeFromInput } from '../domain/universal-bridge-authoring';
 import { simulationError } from '../domain/simulation-presentation';
 
 const OWNER = '2CERLkG39Jq8zc8FaVkmHjkpsptwQVFMwzvWQgdtmCzb', RUN = 'a'.repeat(32), CHAIN = 'solana:mainnet';
-const f = vi.hoisted(() => ({ workflow: {} as Record<string, unknown>, record: null as null | Record<string, unknown>, failures: [] as { code: string }[], submits: 0, begun: 0, lost: null as null | 'recorded' | 'unknown' | 'unreachable' | 'never' }));
+const f = vi.hoisted(() => ({ workflow: {} as Record<string, unknown>, record: null as null | Record<string, unknown>, failures: [] as { code: string }[], submits: 0, begun: 0, /** A simulation kept on its way. */ slow: null as Promise<void> | null, lost: null as null | 'recorded' | 'unknown' | 'unreachable' | 'never' }));
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 vi.mock('../components/wallet-selector', () => ({ useWalletSelector: () => ({ open: false, choose: async () => null }) }));
 vi.mock('./capability-snapshot', () => ({ deploymentCapability: async (key: string) => key === 'universalAvailability' ? 'mainnet' : { ok: true, value: { executionEnabled: true } } }));
@@ -31,6 +31,7 @@ const { actions } = vi.hoisted(() => ({ actions: (names: readonly string[]) => O
   if (/Observe$/.test(name) && f.lost === 'never') { const attempt = { ...(f.record as { attempt: object }).attempt, state: 'CANCELLED' }; f.record = { ...f.record, notSubmitted: true, attempt, attempts: [attempt] }; return answer(f.record); }
   if (/Submit$/.test(name) && f.lost === 'never') { f.submits++; const attempt = { ...(f.record as { attempt: object }).attempt, state: 'PREPARED' }; f.record = { ...f.record, attempt, attempts: [attempt] }; return { ok: false, code: 'CLOUD_API_UNAVAILABLE' }; }
   if (/Observe$/.test(name) && (f.lost === 'recorded' || f.lost === 'unreachable')) { const attempt = { ...(f.record as { attempt: object }).attempt, state: 'CONFIRMED' }; f.record = { ...f.record, attempt, attempts: [attempt] }; return answer(f.record); }
+  if (/Simulate$/.test(name) && f.slow) { const prepared = f.record; await f.slow; return answer(prepared); }
   if (/Simulate$|Status$|Observe$|Invalidate$/.test(name)) return answer(f.record);
   if (/Review$/.test(name)) { f.record = { ...f.record, authorization: 'c', phase: 'AUTHORIZED' }; return answer(f.record); }
   if (/Begin$/.test(name)) { f.begun++; const attempt = { attemptId: 'at1', state: 'SUBMITTING', ecosystem: 'SOLANA' };
@@ -59,7 +60,7 @@ const CASES: readonly Case[] = [
   { name: 'bridge from Solana', id: `xuni-${RUN}`, prefix: 'UNIVERSAL', flow: 'universal-solana-bridge', Provider: universal.UniversalRouterProvider as never, use: universal.useUniversalRouter },
 ];
 const base64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
-let host: HookHarness, store: Store, shared: ReturnType<typeof jupiter.useJupiter>, asked: unknown[], refusal: Error | null, unregister = () => {};
+let host: HookHarness, store: Store, shared: ReturnType<typeof jupiter.useJupiter>, asked: unknown[], refusal: Error | null, prompt: Promise<void> | null, unregister = () => {};
 /** Connects FloFi Wallet, prepares and accepts the Review, then asks for the one signature, which the scripted wallet refuses. */
 async function execute(c: Case) {
   function Probe() { shared = jupiter.useJupiter(); store = c.use() as Store; return null; }
@@ -69,16 +70,18 @@ async function execute(c: Case) {
   await shared.connectWithResult('FloFi Wallet', CHAIN, false); await settle();
   for (const step of ['simulate', 'review', 'execute'] as const) {
     if (step !== 'simulate') expect(store.error, step).toBeNull();
+    if (step === 'execute' && prompt) { const signing = store.execute(); await settle(); return { signing, settle }; }
     await store[step](); await settle();
   }
+  return null;
 }
 beforeEach(() => {
-  host = new HookHarness(); f.failures = []; f.submits = 0; f.begun = 0; f.lost = null; asked = [];
+  host = new HookHarness(); f.failures = []; f.submits = 0; f.begun = 0; f.lost = null; f.slow = null; asked = []; prompt = null;
   f.workflow = { schemaVersion: '1.0.0', workflowId: 'workflow-refusal', revision: 1, resourceEdges: [],
     nodes: [createUniversalBridgeFromInput('bridge', { source: 'solana', destination: 'base', inputAsset: 'USDC', outputAsset: 'USDC', amount: '5', recipient: '0x' + '2'.repeat(40), slippage: '100', routing: 'BEST' })] };
   const values = new Map<string, string>(), localStorage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => void values.set(key, value), removeItem: (key: string) => void values.delete(key) };
   vi.stubGlobal('window', Object.assign(new EventTarget(), { localStorage, setTimeout, clearTimeout, setInterval, clearInterval }));
-  const wallet = floFi.createFloFiSolanaWallet(OWNER, 'FloFi Wallet', { connected: channel.markFloFiAccount, request: async request => { asked.push(request); if (refusal) throw refusal; const signed = Buffer.from((request as { transaction: string }).transaction, 'base64'); signed[1] = 1; return { signedTransaction: signed.toString('base64') }; } });
+  const wallet = floFi.createFloFiSolanaWallet(OWNER, 'FloFi Wallet', { connected: channel.markFloFiAccount, request: async request => { asked.push(request); if (prompt) await prompt; if (refusal) throw refusal; const signed = Buffer.from((request as { transaction: string }).transaction, 'base64'); signed[1] = 1; return { signedTransaction: signed.toString('base64') }; } });
   unregister = solana.registerSolanaWallet(wallet);
 });
 afterEach(() => { unregister(); host.unmount(); vi.unstubAllGlobals(); });
@@ -122,5 +125,29 @@ describe.each(CASES)('P10 $name with FloFi Wallet', c => {
   it('any other failure keeps this flow’s own words', async () => {
     refusal = new Error('boom'); run(c); await execute(c);
     expect(store.error).toMatch(new RegExp(`^(?:${c.prefix}_WALLET_SIGN_FAILED|FLOFI_WALLET_SIGNATURE_UNKNOWN)$`)); expect(f.submits).toBe(0);
+  });
+});
+
+// BUILD-FLOFI-EXECUTION-CONSISTENCY-001: these two release the page while the wallet is open; the bridge from Solana keeps it until the wallet answers.
+describe.each(CASES.filter(c => c.prefix !== 'UNIVERSAL'))('$name, answered after another one was accepted', c => {
+  it.each([['declined', new Error('FLOFI_WALLET_REJECTED'), 2], ['signed', null, 2], ['signed, with the same plan simulated again,', null, 1]] as const)('%s late: nothing is submitted, and the accepted operation keeps its Review and no error', async (_name, late, revision) => {
+    const open = deferred<void>(); refusal = late; prompt = open.promise; run(c);
+    const { signing, settle } = (await execute(c))!; expect(asked).toHaveLength(1);
+    // Another operation, simulated and accepted while the first one waits in the wallet.
+    f.workflow = { ...f.workflow, revision }; run(c); f.record = { ...f.record, id: c.id.replace(RUN, 'b'.repeat(32)) }; await settle();
+    await store.simulate(); await settle(); await store.review(); await settle();
+    const second = store.record; expect(second).toMatchObject({ id: c.id.replace(RUN, 'b'.repeat(32)), authorization: 'c' });
+    open.resolve(); await signing; await settle();
+    expect(store.record).toBe(second); expect(store.error).toBeNull();
+    expect(f.failures).toEqual([expect.objectContaining({ code: `${c.prefix}_${late ? 'WALLET_REJECTED' : 'SEMANTIC_REVISION_CHANGED'}` })]);
+    expect([asked.length, f.begun, f.submits]).toEqual([1, 1, 0]);
+  });
+  it('signed while a newer simulation of the same plan is on its way: nothing is submitted, and the newer one is shown', async () => {
+    const open = deferred<void>(), prepared = deferred<void>(), id = c.id.replace(RUN, 'b'.repeat(32)); refusal = null; prompt = open.promise; run(c);
+    const { signing, settle } = (await execute(c))!, first = f.record;
+    f.slow = prepared.promise; run(c); f.record = { ...f.record, id }; const newer = store.simulate(); await settle(); f.record = first;
+    open.resolve(); await signing; await settle(); prepared.resolve(); await newer; await settle();
+    expect(f.submits).toBe(0); expect(f.failures).toEqual([expect.objectContaining({ code: `${c.prefix}_SEMANTIC_REVISION_CHANGED` })]);
+    expect(store.record).toMatchObject({ id, authorization: null }); expect(store.error).toBeNull();
   });
 });

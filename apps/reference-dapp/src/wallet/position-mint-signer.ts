@@ -36,11 +36,12 @@ function reviewedOrGuarded(returned: Uint8Array, reviewed: Uint8Array): boolean 
 /**
  * Wallet first: the owner's wallet signs the reviewed message (or the reviewed message plus verified Lighthouse assertions). If it
  * returns anything else, nothing else is signed and nothing is sent. Only then does the position-mint key add its signature in its
- * own slot, over exactly the message the owner signed; the server verifies every signature and the guard again.
+ * own slot, over exactly the message the owner signed; the server verifies every signature and the guard again. `assertCurrent` runs
+ * right before the wallet is asked and right after it answers (`signWithSolanaWallet`), before the position key signs.
  */
 export async function signOrcaLiquidityTransaction(session: SolanaSession, unsignedTransaction: string, reviewedMessage: string,
-  signers: readonly string[], mintSigner: PositionMintSigner | null): Promise<string> {
-  const walletSigned = await signWithSolanaWallet(session, unsignedTransaction, 'ORCA_LIQUIDITY');
+  signers: readonly string[], mintSigner: PositionMintSigner | null, assertCurrent?: () => void): Promise<string> {
+  const walletSigned = await signWithSolanaWallet(session, unsignedTransaction, 'ORCA_LIQUIDITY', assertCurrent);
   const parsed = parseTransaction(base64ToBytes(walletSigned));
   if (parsed.signatures.length !== signers.length || !reviewedOrGuarded(parsed.message, base64ToBytes(reviewedMessage))) {
     // Refused before the position key signs. The diagnostic says what the wallet changed (keys, counts, hashes; never the bytes).

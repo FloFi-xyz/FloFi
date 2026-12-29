@@ -193,6 +193,8 @@ async function calldataDigest(data: string): Promise<string> {
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
   return '0x' + Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('');
 }
+/** Holds a flag up for as long as `work` takes. */
+async function whileHeld(flag: { current: boolean }, work: () => Promise<void>): Promise<void> { flag.current = true; try { await work(); } finally { flag.current = false; } }
 export function PublicTestnetProvider({ children }: { children: ReactNode }) {
   const conversationBound = Boolean(useContext(ConversationBindingContext));
   const { state, runtimeWorkflow, restoreWorkflow } = useWorkflow();
@@ -220,6 +222,12 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
   const workflowRef = useRef(runtimeWorkflow);
   workflowRef.current = runtimeWorkflow;
   const initialWorkflow = useRef(runtimeWorkflow);
+  /** The swap shown now, read by an operation that started from an earlier render. */
+  const shownRun = useRef<string | null>(null); shownRun.current = run?.quote.executionId ?? null;
+  /** A newer simulation is on its way: what the wallet signs meanwhile for the run it replaces is not submitted. */
+  const replacing = useRef(false);
+  /** The saved swap this page is reading back: the run it brought to the page, or null. */
+  const saved = useRef<Promise<PublicRun | null>>(Promise.resolve(null));
   const restoreRef = useRef(restoreWorkflow); restoreRef.current = restoreWorkflow;
   const retired = Boolean(run && (recoveryOnly || source !== runtimeWorkflow));
   // Compared whole: every workflow composed for a link or an automation has the same local id and revision, so the id never says which one it is.
@@ -245,17 +253,17 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
       if (!cancelled) setAvailability({ ...result, known: true });
     }).catch(() => { if (!cancelled) setAvailability(value => ({ ...value, known: true })); });
     const id = localStorage.getItem(KEY);
-    if (id) recordedRun(id).then(result => {
-      if (cancelled || !result.ok) return;
+    if (id) saved.current = recordedRun(id).then(result => {
+      if (cancelled || !result.ok) return null;
       const recovered = result.value;
       if (!cancelled) {
         // A finished or never-executed run stays in the Dashboard; a new visit does not put it back on the Canvas. P0 hotfix (execution
         // continuity): when the Canvas this browser remembered is exactly that run's workflow, its final result is shown again (observation only).
-        if (!publicRunInProgress(recovered) && tabRun() !== id && !sameWorkflow(workflowRef.current, recovered.workflow)) return;
+        if (!publicRunInProgress(recovered) && tabRun() !== id && !sameWorkflow(workflowRef.current, recovered.workflow)) return null;
         // The owner's explicit "Create new workflow" after this finished run is remembered (another, empty Editor workflow): the finished run is
         // not put back on that Canvas. A run that still needs the owner (in progress or uncertain) is always brought back.
         const remembered = conversationBound ? null : readPersistedEditor(editorStorage());
-        if (!publicRunInProgress(recovered) && remembered && remembered.workflow === null && remembered.workflowId !== recovered.workflow.workflowId) return;
+        if (!publicRunInProgress(recovered) && remembered && remembered.workflow === null && remembered.workflowId !== recovered.workflow.workflowId) return null;
         // Recover the canonical workflow only over the untouched initial template.
         // Recovery remains observation-only until fresh simulation and owner Review.
         if (!conversationBound && workflowRef.current === initialWorkflow.current && initialWorkflow.current.revision === 0 &&
@@ -274,26 +282,31 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
           }, publicFollowSettled, { active: () => !cancelled && following, timeoutMs: OBSERVATION_TIMEOUT_MS, transient: observationTransient })).catch(() => undefined);
         }
       }
-    }).catch(() => undefined);
+      return recovered;
+    }).catch(() => null);
     return () => { cancelled = true; };
   }, []);
-  const simulate = useCallback(() => guarded(`Reading ${swapProfile(authoredChain)?.network ?? 'Base Sepolia'}`, async () => {
+  const simulate = useCallback(() => guarded(`Reading ${swapProfile(authoredChain)?.network ?? 'Base Sepolia'}`, () => whileHeld(replacing, async () => {
     const profile = swapProfile(authoredChain);
     if (!available) throw new Error(profile?.kind === 'CATALOG' ? 'PUBLIC_NETWORK_UNAVAILABLE' : 'PUBLIC_RECORDING_OFF');
+    // BUILD-FLOFI-EXECUTION-CONSISTENCY-001: a saved swap still being read back decides first, like one already shown: it may be in flight, and arriving
+    // after the new Review it would take that Review off the page. Nothing is asked again; the read made at opening is awaited.
+    const workflow = workflowRef.current;
+    const held = run ? null : await saved.current, known = run ?? held, observing = recoveryOnly || held !== null;
     // Review CH2: a 0x Gasless trade that may still settle (relayed, or "failed" before its signed deadline) blocks a new swap exactly like a
     // native transaction in flight: the owner could otherwise swap twice while the first trade still lands.
-    if (run?.attempts.some(a => ['PREPARED', 'HASH', 'PENDING', 'UNKNOWN'].includes(a.state)) || (run?.gasless ?? []).some(gaslessUnsettled))
+    if (known?.attempts.some(a => ['PREPARED', 'HASH', 'PENDING', 'UNKNOWN'].includes(a.state)) || (known?.gasless ?? []).some(gaslessUnsettled))
       throw new Error('ATTEMPT_ALREADY_ACTIVE');
-    const workflow = workflowRef.current;
+    if (workflowRef.current !== workflow) return;
     const journey = createJourney({ operation: 'swap', network: profile ? `eip155:${profile.chainId}` : 'eip155:8453', provider: 'Uniswap V3' });
     journey.mark('review_requested');
-    const approval = run?.attempts.at(-1);
-    const resumeApproval = Boolean(run && !run.outcome && approval?.step === 'approval' &&
-      approval.state === 'CONFIRMED' && (recoveryOnly && sameWorkflow(run.workflow, workflow) || source === workflow));
+    const approval = known?.attempts.at(-1);
+    const resumeApproval = Boolean(known && !known.outcome && approval?.step === 'approval' &&
+      approval.state === 'CONFIRMED' && (observing && sameWorkflow(known.workflow, workflow) || source === workflow));
     // The same purchase, reopened from a saved plan with its fields in another order: a Review binds the exact bytes, so it gets a run of its own. The record is
     // read again first, because its swap may have been requested in another tab since.
-    if (run && !resumeApproval && publicRunApprovedOnly(run) && canonicalContent(run.workflow) === canonicalContent(workflow)) {
-      const latest = unwrap(await publicStatus(run.quote.executionId));
+    if (known && !resumeApproval && publicRunApprovedOnly(known) && canonicalContent(known.workflow) === canonicalContent(workflow)) {
+      const latest = unwrap(await publicStatus(known.quote.executionId));
       if (!publicRunApprovedOnly(latest) && publicRunInProgress(latest)) { setRun(current => current?.quote.executionId === latest.quote.executionId ? latest : current); throw new Error('ATTEMPT_ALREADY_ACTIVE'); }
     }
     const owner = profile && ownerBoundSwapReview(profile) ? await wallet.session() : null;
@@ -303,26 +316,26 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
     // MASTER-003 P05: on Base it lets the quote bind what its wallet requests cost in network fee.
     const gasOwner = profile?.kind === 'CATALOG' && [4663, 8453].includes(profile.chainId) && !ownerBoundSwapReview(profile) ? await wallet.session() : null;
     if (owner && profile?.kind !== 'CATALOG' && owner.chainId !== profile?.chainHex) throw new Error('WRONG_WALLET_CHAIN');
-    if (resumeApproval && run?.quote.ownerReview && owner?.account !== run.quote.ownerReview.account) throw new Error('OWNER_REVIEW_MISMATCH');
+    if (resumeApproval && known?.quote.ownerReview && owner?.account !== known.quote.ownerReview.account) throw new Error('OWNER_REVIEW_MISMATCH');
     // P0 hotfix (execution continuity): a confirmed approval is shown as confirmed as soon as its receipt is; on an owner-bound network the swap's
     // fresh Review still needs the approval's allowance read-back, so it is observed first (read-only; nothing is signed or sent).
-    if (resumeApproval && run?.quote.ownerReview && approval?.nativeAfter === null) {
-      const observed = unwrap(await publicObserve(run.quote.executionId));
+    if (resumeApproval && known?.quote.ownerReview && approval?.nativeAfter === null) {
+      const observed = unwrap(await publicObserve(known.quote.executionId));
       setRun(current => current?.quote.executionId === observed.quote.executionId ? observed : current);
       if (observed.attempts.at(-1)?.nativeAfter === null) throw new Error('APPROVAL_NOT_RECONCILED');
     }
     if (workflowRef.current !== workflow) return;
     // MASTER-003 P06: the Review accepted for the approval was the swap's too and ran out (or left FloFi Wallet too little time to confirm): the new one says so.
-    const lapsed = resumeApproval && reviewContinuesToSwap(run) && (Date.now() >= Date.parse(run!.quote.expiresAt) || error === 'FLOFI_WALLET_REVIEW_EXPIRING');
-    const result = resumeApproval ? await publicRefresh(run!.quote.executionId) :
+    const lapsed = resumeApproval && reviewContinuesToSwap(known) && (Date.now() >= Date.parse(known!.quote.expiresAt) || error === 'FLOFI_WALLET_REVIEW_EXPIRING');
+    const result = resumeApproval ? await publicRefresh(known!.quote.executionId) :
       await publicPrepare(workflow as unknown as SemanticWorkflow, owner?.account ?? gasOwner?.account);
     if (workflowRef.current !== workflow) return;
     const prepared = unwrap(result);
     localStorage.setItem(KEY, prepared.quote.executionId); markTab(prepared.quote.executionId);
     journey.mark('review_ready'); journeyRef.current = journey;
-    setSource(workflow as unknown as SemanticWorkflow); setRecoveryOnly(false); setRun(prepared);
+    setSource(workflow as unknown as SemanticWorkflow); setRecoveryOnly(false); setRun(prepared); shownRun.current = prepared.quote.executionId;
     setRequoted(lapsed ? { code: 'QUOTE_EXPIRED_REVIEW_REQUIRED', runId: prepared.quote.executionId } : null);
-  }), [guarded, available, run, recoveryOnly, source, authoredChain, wallet, error]);
+  })), [guarded, available, run, recoveryOnly, source, authoredChain, wallet, error]);
   const review = useCallback(() => guarded('Reviewing swap', async () => {
     if (!run || retired) throw new Error('REVIEW_REQUIRED');
     setRun(unwrap(await publicReview(run.quote.executionId, run.quote.manifestHash)));
@@ -345,7 +358,7 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
    * the typed data is exactly the reviewed one, asks the wallet for the approval (when needed) and the trade, and hands both signatures to the
    * server, which verifies them and relays them to 0x once. A declined or unclear prompt submits nothing; an unclear relay is only observed.
    */
-  const executeGasless = useCallback(async (current: PublicRun, provider: EvmProvider, account: string, startedAt: number) => {
+  const executeGasless = useCallback(async (current: PublicRun, provider: EvmProvider, account: string, startedAt: number, superseded: () => boolean) => {
     const id = current.quote.executionId;
     const begun = await publicBeginGasless(id, account);
     if (!begun.ok) {
@@ -369,6 +382,7 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
     const actualChain = await provider.request({ method: 'eth_chainId' }), accounts = await provider.request({ method: 'eth_accounts' });
     if (!profile || typeof actualChain !== 'string' || actualChain.toLowerCase() !== profile.chainHex || !Array.isArray(accounts) || typeof accounts[0] !== 'string' ||
         accounts[0].toLowerCase() !== account) { await report('ABANDONED'); throw new Error('WRONG_WALLET_CHAIN'); }
+    if (superseded()) { await report('ABANDONED'); throw new Error('REVIEW_REQUIRED'); }
     busyRef.current = false; setBusy(null);
     setSigningAttempt(attempt.attemptId);
     journey.mark('wallet_open');
@@ -376,6 +390,8 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
     try {
       // FloFi Wallet signs only for the reviewed run it is told about, once per prompt (no effect on any other wallet).
       if (begun.value.approval) { bindFloFiSigning(provider, signingContextOf(id, 'robinhood-swap')); approval = await signGaslessTypedData(provider, account, begun.value.approval); }
+      // The second prompt is a request of its own: it is not opened for a swap edited or replaced during the first.
+      if (superseded()) throw new Error('REVIEW_REQUIRED');
       bindFloFiSigning(provider, signingContextOf(id, 'robinhood-swap'));
       trade = await signGaslessTypedData(provider, account, begun.value.trade);
     } catch (cause) {
@@ -385,9 +401,13 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
       const refusal = floFiRefusal(cause);
       if (refusal) throw new Error(refusal, { cause });
       if (rejected(cause)) throw new Error('WALLET_AUTHORIZATION_REJECTED', { cause });
-      throw new Error(cause instanceof Error && /^ZEROX_SIGN/.test(cause.message) ? cause.message : 'GASLESS_SIGNATURE_NOT_RECEIVED', { cause });
+      throw new Error(cause instanceof Error && /^(?:ZEROX_SIGN|REVIEW_REQUIRED$)/.test(cause.message) ? cause.message : 'GASLESS_SIGNATURE_NOT_RECEIVED', { cause });
     } finally { setSigningAttempt(shown => shown === attempt.attemptId ? null : shown); }
     journey.mark('user_decision');
+    // Signed, and nothing sent yet: a swap edited or replaced while the prompts were open is not submitted.
+    if (superseded()) { finish('inconclusive'); await report('ABANDONED'); throw new Error('REVIEW_REQUIRED'); }
+    // From here it may be relayed: shown as submitting, so that no other swap is prepared beside it (`gaslessUnsettled`).
+    setRun(shown => shown?.quote.executionId === id ? { ...shown, gasless: (shown.gasless ?? []).map(a => a.attemptId === attempt.attemptId ? { ...a, state: 'SUBMITTING' as const } : a) } : shown);
     const submitted = await publicSubmitGasless(id, attempt.attemptId, { trade, approval }).catch(() => null);
     if (!submitted?.ok) {
       const status = await publicStatus(id).catch(() => null);
@@ -408,8 +428,9 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
     } catch (cause) { finish('in_progress'); throw new Error('SUBMISSION_RESULT_UNKNOWN', { cause }); }
   }, []);
   const execute = useCallback(() => guarded('Preparing transaction', async () => {
-    const startedAt = performance.now();
-    if (!run || retired) throw new Error('REVIEW_REQUIRED');
+    const startedAt = performance.now(), editing = workflowRef.current;
+    if (!run || retired || shownRun.current !== run.quote.executionId) throw new Error('REVIEW_REQUIRED');
+    const superseded = () => replacing.current || workflowRef.current !== editing || shownRun.current !== run.quote.executionId;
     if (run.reviewedManifestHash !== run.quote.manifestHash) throw new Error('REVIEW_REQUIRED');
     const provider = injected();
     if (!provider) throw new Error('WALLET_NOT_FOUND');
@@ -421,7 +442,9 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
     if (!session) throw new Error('WALLET_CONNECTION_REJECTED');
     if (session.chainId !== profile.chainHex) throw new Error('WRONG_WALLET_CHAIN');
     assertFloFiReviewTime(provider, run.quote.expiresAt);
-    if (run.quote.gas?.mechanism === 'ZEROX_GASLESS_SWAP') return executeGasless(run, provider, session.account, startedAt);
+    // Before anything is prepared: on an owner-bound network the attempt reserves the wallet's nonce, also when it is then stopped.
+    if (superseded()) throw new Error('REVIEW_REQUIRED');
+    if (run.quote.gas?.mechanism === 'ZEROX_GASLESS_SWAP') return executeGasless(run, provider, session.account, startedAt, superseded);
     const begun = await publicBegin(run.quote.executionId, session.account);
     if (!begun.ok) {
       const current = await publicStatus(run.quote.executionId);
@@ -465,6 +488,11 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
         !Array.isArray(accounts) || typeof accounts[0] !== 'string' || accounts[0].toLowerCase() !== session.account) {
       unwrap(await publicReport(run.quote.executionId, attempt.attemptId, { kind: 'UNKNOWN' }));
       throw new Error('WRONG_WALLET_CHAIN');
+    }
+    // The last check before the wallet: an edit since Execute stops the request here. The wallet was never asked, so the attempt ends as not sent.
+    if (superseded()) {
+      await publicReport(run.quote.executionId, attempt.attemptId, { kind: 'REJECTED' }).then(result => { if (result.ok) acceptCurrent(result.value); }).catch(() => undefined);
+      throw new Error('REVIEW_REQUIRED');
     }
     let hash: unknown;
     busyRef.current = false; setBusy(null);

@@ -13,7 +13,7 @@ import { ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY as mainnet, createMockedSolanaDevnetO
 import { baseAssetRegistry, referenceRegistry } from '@defi-workflow-engine/action-registry';
 import { createReviewContext, lintWorkflow, reviewContextForChain } from '@defi-workflow-engine/reference-linter';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
-import { HookHarness } from '../test-utils/hook-harness';
+import { deferred, HookHarness } from '../test-utils/hook-harness';
 import { parseLocalCommand } from '../domain/commands';
 import { editorReducer, initialEditor, type EditorState } from '../domain/editor';
 import type { Workflow } from '../domain/initial-workflow';
@@ -26,13 +26,14 @@ const f = vi.hoisted(() => ({
   canonical: null as unknown, runtime: null as unknown, sequenceRestore: null as unknown, service: null as unknown, owner: '', statusRecord: null as unknown,
   simulated: [] as unknown[], invalidated: [] as string[],
   // P05: the connected wallet (its Wallet Standard features sign), and the signing context bound to it at each request.
-  wallet: null as unknown, bound: [] as unknown[],
+  wallet: null as unknown, bound: [] as unknown[], session: null as unknown, submits: 0,
 }));
 vi.mock('./workflow-store', () => ({ useWorkflow: () => ({ state: { workflow: f.canonical }, runtimeWorkflow: f.runtime, sequenceRestore: f.sequenceRestore, stagedPosition: null }) }));
-vi.mock('./jupiter-store', () => ({ useJupiter: () => ({ session: { chain: 'solana:mainnet', account: { address: f.owner }, wallet: f.wallet } }) }));
-// The owner's wallet: signs the exact reviewed bytes; it takes the context bound to it, as FloFi Wallet does.
+vi.mock('./jupiter-store', () => ({ useJupiter: () => ({ session: f.session }) }));
+// The owner's wallet: signs the exact reviewed bytes; it takes the context bound to it, as FloFi Wallet does, between the caller's two checks.
 vi.mock('../wallet/solana-wallet', async original => ({ ...await original<typeof import('../wallet/solana-wallet')>(),
-  signWithSolanaWallet: async (session: { wallet: { sign(unsigned: string): string } }, unsigned: string) => { f.bound.push(takeFloFiSigning(session.wallet)); return session.wallet.sign(unsigned); } }));
+  signWithSolanaWallet: async (session: { wallet: { sign(unsigned: string): string | Promise<string> } }, unsigned: string, _prefix: string, assertCurrent?: () => void) => {
+    assertCurrent?.(); f.bound.push(takeFloFiSigning(session.wallet)); const signed = await session.wallet.sign(unsigned); assertCurrent?.(); return signed; } }));
 vi.mock('../app/solana-liquidity-action', () => {
   const off = async () => ({ ok: false as const, code: 'ORCA_LIQUIDITY_DEVNET_UNUSED' });
   return { solanaLiquidityInfo: async () => ({ ok: true, value: { executionEnabled: false } }), solanaLiquidityPrice: off, solanaLiquidityPositions: off, solanaLiquiditySimulate: off,
@@ -51,7 +52,7 @@ vi.mock('../app/solana-mainnet-liquidity-action', () => {
     solanaMainnetLiquidityInvalidate: (id: string) => { f.invalidated.push(id); return wrap(() => svc().invalidate(id)); },
     solanaMainnetLiquidityBegin: (id: string, owner: string, workflow: SemanticWorkflow) => wrap(() => svc().begin(id, owner, workflow)),
     solanaMainnetLiquidityWalletFailure: (id: string, diagnostic: Parameters<OrcaLiquidityService['walletFailure']>[1]) => wrap(() => svc().walletFailure(id, diagnostic)),
-    solanaMainnetLiquiditySubmit: (id: string, signed: string) => wrap(() => svc().submit(id, signed)),
+    solanaMainnetLiquiditySubmit: (id: string, signed: string) => { f.submits++; return wrap(() => svc().submit(id, signed)); },
     solanaMainnetLiquidityObserve: (id: string) => wrap(() => svc().observe(id)),
     solanaMainnetLiquidityStatus: (id: string) => f.statusRecord ? Promise.resolve({ ok: true as const, value: f.statusRecord }) : wrap(() => svc().load(id)),
   };
@@ -86,11 +87,13 @@ const read = () => host.render(() => renderToStaticMarkup(<SolanaLiquidityProvid
 async function settle() { for (let i = 0; i < 20; i++) { await new Promise(resolve => setTimeout(resolve, 0)); read(); } }
 async function act(action: () => Promise<void>) { const done = action(); await settle(); await done; await settle(); }
 
+/** The session the page holds: one object for as long as the same wallet stays connected. */
+function connect(wallet: unknown, address = f.owner) { f.wallet = wallet; f.session = { chain: 'solana:mainnet', account: { address }, wallet }; }
 beforeEach(async () => {
   host = new HookHarness(); f.simulated = []; f.invalidated = []; f.sequenceRestore = null; f.statusRecord = null; f.bound = [];
   const env = createMockedSolanaDevnetOrca({ liquidityProfile: mainnet }), wallet = createMockedSolanaWallet();
   env.fund(wallet.owner, 3_000_000_000n, 50_000_000n);
-  f.owner = wallet.owner; f.wallet = { sign: (unsigned: string) => wallet.sign(unsigned) };
+  f.owner = wallet.owner; connect({ sign: (unsigned: string) => wallet.sign(unsigned) }); f.submits = 0;
   dir = await mkdtemp(join(tmpdir(), 'flofi-orca-store-'));
   f.service = createOrcaLiquidityService({ rpc: env.rpc, journalDir: dir, profile: mainnet, provenance: 'MOCKED', executionEnabled: true, now: () => Date.parse('2026-10-13T12:00:00.000Z') });
   const canonical = bridgeThenPool();
@@ -167,9 +170,45 @@ describe('P05: FloFi Wallet signs a mainnet Orca run it is told about', () => {
   });
   it('a FloFi Wallet refusal keeps its own code; the run records its own wallet code and nothing is submitted', async () => {
     const refusing = { sign: () => { throw new Error('FLOFI_WALLET_NO_MATCHING_REVIEW'); } };
-    registerFloFiSigningTarget(refusing); f.wallet = refusing;
+    registerFloFiSigningTarget(refusing); connect(refusing);
     await open();
     expect(store.error).toBe('FLOFI_WALLET_NO_MATCHING_REVIEW');
     expect(store.record).toMatchObject({ notSubmitted: true, attempt: { state: 'CANCELLED', signature: null } });
+  });
+});
+
+describe('BUILD-FLOFI-EXECUTION-CONSISTENCY-001: what an Orca wallet signs late', () => {
+  /** An OPEN accepted and at the wallet, whose answer the test gives. */
+  async function atTheWallet() {
+    const sign = (f.wallet as { sign(unsigned: string): string }).sign, answer = deferred<void>();
+    connect({ sign: async (unsigned: string) => { await answer.promise; return sign(unsigned); } });
+    read(); await settle(); await act(() => store.simulate('OPEN')); await act(() => store.review());
+    const id = store.record!.id, signing = store.execute(); await vi.waitFor(() => { read(); expect(f.bound).toHaveLength(1); }, { timeout: 10_000 });
+    return { id, answer: async () => { answer.resolve(); await signing; await settle(); }, outcome: () => (f.service as OrcaLiquidityService).load(id) };
+  }
+  it('another wallet connected while it was open: nothing it signed is submitted', async () => {
+    const wallet = await atTheWallet();
+    connect(f.wallet, 'Other1111111111111111111111111111111111111'); read(); await settle();
+    await wallet.answer();
+    expect(f.submits).toBe(0); expect(store.error).toBe('ORCA_LIQUIDITY_WALLET_CHANGED');
+    expect(await wallet.outcome()).toMatchObject({ notSubmitted: true, authorization: null, attempt: { state: 'CANCELLED', signature: null } });
+  });
+  it('a newer simulation still on its way when the wallet signs: the first is not submitted, and the newer one is shown', async () => {
+    const wallet = await atTheWallet(), service = f.service as OrcaLiquidityService, prepared = deferred<void>();
+    f.service = { ...service, simulate: async (...args: Parameters<OrcaLiquidityService['simulate']>) => { const value = await service.simulate(...args); await prepared.promise; return value; } };
+    const newer = store.simulate('OPEN'); await settle(); await wallet.answer(); prepared.resolve(); await newer; await settle();
+    expect(f.submits).toBe(0); expect(store.record!.id).not.toBe(wallet.id); expect(store.error).toBeNull();
+    expect(await wallet.outcome()).toMatchObject({ notSubmitted: true, attempt: { state: 'CANCELLED' } });
+  });
+  it.each([['of another plan', '150000'], ['of the same plan', '200000']])('another position %s accepted meanwhile: the first is not submitted, and the second keeps its Review, its position key and its own signature', async (_name, delivered) => {
+    const wallet = await atTheWallet();
+    f.runtime = poolStep(f.canonical as Workflow, delivered); read(); await settle();
+    await act(() => store.simulate('OPEN')); await act(() => store.review());
+    const second = structuredClone(store.record!); expect(second.id).not.toBe(wallet.id); expect(second.authorization).toBe(second.review.commitment);
+    await wallet.answer();
+    expect(f.submits).toBe(0); expect(store.record).toEqual(second); expect(store.error).toBeNull();
+    expect(await wallet.outcome()).toMatchObject({ notSubmitted: true, attempt: { state: 'CANCELLED' } });
+    await act(() => store.execute()); await vi.waitFor(() => { read(); expect(store.record?.verdict).toBe('RECONCILED'); }, { timeout: 10_000 });
+    expect(store.error).toBeNull(); expect(store.record?.id).toBe(second.id); expect(f.submits).toBe(1); expect(f.bound).toHaveLength(2);
   });
 });

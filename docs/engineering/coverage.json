@@ -4863,6 +4863,14 @@
     "app.components.authorization-changes": {
       "path": "apps/reference-dapp/src/components/authorization-changes.test.tsx",
       "stage": "unit"
+    },
+    "app.state.execution-revision": {
+      "path": "apps/reference-dapp/src/state/execution-revision.test.tsx",
+      "stage": "unit"
+    },
+    "app.state.solana-liquidity-store": {
+      "path": "apps/reference-dapp/src/state/solana-liquidity-store.test.tsx",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -12762,7 +12770,8 @@
         "app.state.destination-wallets",
         "app.state.capability-probe",
         "app.state.capability-snapshot",
-        "app.state.run-record-follow"
+        "app.state.run-record-follow",
+        "app.state.execution-revision"
       ],
       "gaps": [
         "Provider settlement and arbitrary public cross-domain compositions are not certified by offline route fixtures."
@@ -12861,7 +12870,8 @@
         "app.state.solana-lending-store",
         "app.state.solana-lending-reads",
         "app.e2e.solana-lending-cards",
-        "app.platform.copilot-lending-tool"
+        "app.platform.copilot-lending-tool",
+        "app.state.execution-revision"
       ],
       "gaps": [
         "Live Aave positions and real-wallet state transitions require separate acceptance on supported networks.",
@@ -12901,7 +12911,9 @@
         "app.e2e.liquidity-position-management",
         "app.domain.liquidity-position-declined",
         "app.e2e.chat-liquidity-positions",
-        "app.e2e.orca-position-management"
+        "app.e2e.orca-position-management",
+        "app.state.execution-revision",
+        "app.state.solana-liquidity-store"
       ],
       "gaps": [
         "Liquidity conversion sequences now have canonical token-specific bindings and owner-wallet runtime support; current-state per-step previews do not establish a full post-prefix mainnet simulation.",
@@ -12986,7 +12998,8 @@
         "reference-compiler.solana-transfer",
         "workflow-contracts.native-transfer",
         "app.state.robinhood-transfer-store",
-        "app.state.flofi-wallet-solana-stores"
+        "app.state.flofi-wallet-solana-stores",
+        "app.state.execution-revision"
       ],
       "gaps": [
         "Real recipient settlement and provider availability require separate acceptance; draft contracts do not establish executable destinations."
@@ -13088,7 +13101,8 @@
         "app.state.public-swap-follow",
         "app.state.run-record-follow",
         "app.state.swap-one-review",
-        "app.state.local-rehearsals"
+        "app.state.local-rehearsals",
+        "app.state.execution-revision"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
