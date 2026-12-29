@@ -1665,7 +1665,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
       build={() => setTab('Build')} execute={() => setTab('Execute')} navigate={navigate ?? (() => undefined)} create={entry ? startNewChatWorkflow : undefined} present={overview}/>;
     const body = <main id="workspace" className="main" tabIndex={-1} aria-label={tr("Dashboard")}>{dashboardWorkspace()}</main>;
   return present ? framed(present(shellView('dashboard', body, dashboardRoute?.runId ? {} : { portfolio: { evm: connectedWallet.account, solana: solanaSession?.account.address ?? null,
-      prepare: prepareLiquidityPosition, prepareLending: prepareLendingPosition, guardians: guardianOpener, bitcoin: !engineering && accountPresence?.signedIn ? <BitcoinWallet key={conversationScope}/> : null,
+      prepare: prepareLiquidityPosition, prepareLending: prepareLendingPosition, guardians: guardianOpener, bitcoin: !engineering && accountPresence?.signedIn ? <BitcoinWallet activityOnly key={conversationScope}/> : null,
       render: dashboardWorkspace } }))) : <div className="app-shell" inert={!interactive}><a className="skip-link" href="#workspace">{tr("Skip to workspace")}</a><TopBar tab={tab} setTab={setTab} pathname={pathname ?? null} engineering={engineering} entry={entry} newWorkflow={startNewChatWorkflow}/>{betaNotice}
     {body}
   </div>; }

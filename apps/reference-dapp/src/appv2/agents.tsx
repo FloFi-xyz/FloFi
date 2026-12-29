@@ -132,7 +132,6 @@ export function AgentsPage({ label, guardians }: { label: string; guardians?: Gu
         {/* What it found last is on screen while it is read again: said beside the page's one short title, where it moves nothing on a phone either. */}
         <div className={page.sectionHead}><h1 className={page.title}>{tr('Agents')}</h1>
           {(requests.length > 0 && !read.connections || connected.length > 0 && !read.assistants) && <span className={page.note}><Waiting>{tr('Refreshing…')}</Waiting></span>}</div>
-        <p className={page.lede}>{tr('The same FloFi in the app, in the chat and in your AI. The AI suggests. You sign here.')}</p>
       </div>
 
       <WithGuardians context={guardians}>
@@ -150,7 +149,6 @@ export function AgentsPage({ label, guardians }: { label: string; guardians?: Gu
             <p>{tr('MCP server address:')}</p>
             <div className={styles.endpoint}><span title={endpoint}>{endpoint}</span>
               <button type="button" aria-label={tr('Copy FloFi MCP server URL')} onClick={() => void copy()}><Icon size={15}>{paths.copy}</Icon></button></div>
-            <p>{tr('Add this address as a remote MCP server in any agent that supports OAuth, then allow the connection on FloFi’s page. It can prepare and preview plans; only your wallet signs.')}</p>
           </div>
         </div>
         {/* Mounted while closed (hidden), so each button's aria-controls always names it. */}

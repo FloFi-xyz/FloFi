@@ -417,6 +417,21 @@ describe('BEST cross-network holding proposals', () => {
     expect(boundAmount(sequence.steps[1]!, [])).toBeNull();
     expect(boundAmount(sequence.steps[1]!, [{ nodeId: sequence.steps[0]!.nodeId, node: '', runKey: 'settled', received: '37' }])).toBe('37');
   });
+  it('uses the owner discovery for same-token BEST, pins the faster valid option and fails closed on a missed quote', async () => {
+    const move = { ...request(), input: { ...request().input, outputAsset: 'USDC' } };
+    const read: Parameters<typeof bestHoldingSequence>[2] = async workflow => {
+      const node = workflow.nodes[0]!, { input, output } = stepAssets(node), expiresAt = new Date(Date.now() + 60_000).toISOString();
+      const route = (provider: string, seconds: number, amount: string) => ({ status: 'EXECUTABLE', executableBy: 'UNIVERSAL_ROUTER', provider,
+        estimatedDurationSeconds: seconds, expectedOutput: amount, minimumOutput: amount, expiresAt, fees: [] });
+      return { chain: node.chainId, provider: 'relay', slippageBps: 100, expected: '99', minimum: '99', expiresAt,
+        bridge: { discovery: { quoteSubjects: 'OWNER', sourceChain: node.chainId, destinationChain: output!.chainId, amount: input!.amount, outputToken: output,
+          candidates: [route('relay', 120, '99000000'), route('mayan', 15, '98000000')] }, selected: 0, execution: 'SIMULATION_AND_REVIEW_REQUIRED' } } as unknown as BuildEstimate;
+    };
+    const fees = () => [{ kind: 'NATIVE', network: 'Solana', coin: 'SOL', sure: true, native: 10000n, usd: 1000n, most: 20000n, asks: 0n } as const];
+    expect((await bestHoldingSequence(move, env(), read, async () => ({}), 'FASTEST', fees))?.command).toMatchObject({ input: { routing: 'MAYAN', amount: '100' } });
+    expect(await bestHoldingSequence(move, env(), read, async () => ({}), 'LOWEST_COST', fees)).toBeNull();
+    await expect(bestHoldingSequence(move, env(), async () => null, async () => ({}), 'FASTEST', fees)).rejects.toThrow('GOAL_UNAVAILABLE');
+  });
   it('keeps the direct route on a tie, ignores failed legs and never searches for a provider pin', async () => {
     const calls: string[] = [], read = reader({ direct: '0.04', bridgeFirst: '98', swapLast: '0.04' }, calls);
     expect(await bestHoldingSequence({ ...request(), input: { ...request().input, routing: 'MAYAN' } }, env(), read, async () => ({}))).toBeNull();

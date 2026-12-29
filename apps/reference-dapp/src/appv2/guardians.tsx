@@ -194,7 +194,7 @@ export function GuardiansSection({ context, guardians }: { context: GuardiansCon
   return <section className={page.section} aria-labelledby={id} data-guardians="">
     <div className={`${page.sectionHead} ${styles.sectionHead}`}><h2 ref={heading} id={id} className={page.panelTitle} tabIndex={-1}>{tr('Guardians')}</h2>
       <span className={styles.headActions}>{gap && <span className={page.pill} title={gap}>{tr('Partial')}</span>}
-        {read && wallets.length > 0 && view!.metrics.length > 0 && <button ref={add} type="button" className={page.outline} disabled={guardians.busy} aria-expanded={form === 'new'} onClick={() => setForm(value => value === 'new' ? null : 'new')}><Icon size={15}>{paths.plus}</Icon>{tr('New Guardian')}</button>}</span></div>
+        {read && wallets.length > 0 && view!.metrics.length > 0 && <button ref={add} type="button" className={page.primary} disabled={guardians.busy} aria-expanded={form === 'new'} onClick={() => setForm(value => value === 'new' ? null : 'new')}><Icon size={15}>{paths.plus}</Icon>{tr('New Guardian')}</button>}</span></div>
     {unopened && <p className={styles.stale} role="status">{unopened}</p>}
     {form === 'new' && <div className={`${page.panel} ${styles.panel} ${styles.new}`}>{editor()}</div>}
     {(form !== 'new' || entries.length > 0 || !read) && <div className={`${page.panel} ${styles.panel}`}>

@@ -28,7 +28,7 @@ export const FINANCIAL_GOALS = ['SEND', 'CONVERT', 'MOVE', 'EARN'] as const;
 export type FinancialGoal = (typeof FINANCIAL_GOALS)[number];
 /** An amount of the token, a value in dollars, or a share of a balance. The three are never one another: a value becomes an amount only at an observed price. */
 export type FinancialAmount = { readonly kind: 'TOKEN'; readonly value: string } | { readonly kind: 'USD'; readonly value: string } | { readonly kind: 'SHARE' };
-export type FinancialIntent = { readonly goal: FinancialGoal;
+export type FinancialIntent = { readonly routeProfile?: import('./intelligence/route-policy').RouteProfile; readonly goal: FinancialGoal;
   /** The token it takes and the one it ends in, as the request names them. Null: not said. */ readonly spends: string | null; readonly receives: string | null;
   readonly amount: FinancialAmount | null; /** Where it is taken from, and where it goes when that is another network. Null: not said. */ readonly network: CopilotNetworkId | null; readonly destination: CopilotNetworkId | null; /** A bridge, asked for as one: it never ends where it starts. */ readonly crosses?: true;
   /** The kind of address it pays, when it is known: an address of one never receives on the other. */ readonly pays: 'EVM' | 'SOLANA' | null; readonly protocol: string | null;
