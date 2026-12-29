@@ -29,6 +29,8 @@ const f = vi.hoisted(() => ({
   afterObserve: null as (() => void) | null,
   /** A scripted answer for the next observation instead of the service's. */
   nextObserve: [] as Observed[],
+  /** The reads of a remembered run (its hash reported first) still without an answer: they work on real files. */
+  reading: 0,
 }));
 vi.mock('./workflow-store', () => ({ useWorkflow: () => ({ runtimeWorkflow: f.workflow }) }));
 vi.mock('./build009-wallet-store', () => ({
@@ -44,6 +46,7 @@ vi.mock('../domain/observation-schedule', async original => {
 vi.mock('../app/supply-action', () => {
   const svc = () => f.service as SupplyService;
   const wrap = async <T,>(work: () => Promise<T>) => { try { return { ok: true as const, value: await work() }; } catch (cause) { return { ok: false as const, code: (cause as Error).message }; } };
+  const remembered = async <T,>(work: () => Promise<T>) => { f.reading++; try { return await wrap(work); } finally { f.reading--; } };
   type Step = Parameters<SupplyService['report']>[1];
   return {
     supplySimulate: (workflow: SemanticWorkflow, account: string) => wrap(() => svc().simulate(workflow, account)),
@@ -52,7 +55,7 @@ vi.mock('../app/supply-action', () => {
     supplyRecoverReview: (id: string) => wrap(() => svc().recoverReview(id)),
     supplyBegin: (id: string, account: string, workflow: SemanticWorkflow, approval?: string) => { f.calls.begin++; f.approvals.push(approval ?? null); return wrap(() => svc().begin(id, account, workflow)); },
     supplyHandoff: (id: string, step: Step, walletManagedNonce?: boolean) => { f.calls.handoff++; return wrap(() => svc().handoff(id, step, walletManagedNonce)); },
-    supplyReport: (id: string, step: Step, result: Parameters<SupplyService['report']>[2]) => { f.calls.report.push(result.kind); return wrap(() => svc().report(id, step, result)); },
+    supplyReport: (id: string, step: Step, result: Parameters<SupplyService['report']>[2]) => { f.calls.report.push(result.kind); return remembered(() => svc().report(id, step, result)); },
     supplyWalletFailure: (id: string, diagnostic: Parameters<SupplyService['walletFailure']>[1]) => { f.calls.failure++; return wrap(() => svc().walletFailure(id, diagnostic)); },
     supplyWalletTrace: (id: string, diagnostic: Parameters<SupplyService['walletTrace']>[1]) => wrap(() => svc().walletTrace(id, diagnostic)),
     supplyObserve: async (id: string) => {
@@ -60,7 +63,7 @@ vi.mock('../app/supply-action', () => {
       const scripted = f.nextObserve.shift(); if (scripted) return scripted;
       const observed = await wrap(() => svc().observe(id)); f.afterObserve?.(); return observed;
     },
-    supplyStatus: (id: string) => wrap(() => svc().load(id)),
+    supplyStatus: (id: string) => remembered(() => svc().load(id)),
   };
 });
 // Imported after the mocks.
@@ -94,12 +97,14 @@ async function act(action: () => Promise<void>) {
 }
 /** Renders until `check` holds (bounded by time, not turns, so a loaded CI machine does not cut a slow but correct follow short). */
 async function until(check: () => boolean) { const deadline = Date.now() + 15_000; while (!check() && Date.now() < deadline) { await new Promise(resolve => setTimeout(resolve, 2)); read(); } read(); }
+/** The page has opened: what this browser remembers was read (a number of turns can end before the answer on a loaded machine), then it settles. */
+async function opened() { read(); await until(() => f.reading === 0); expect(f.reading).toBe(0); await settle(); }
 const sends = () => requests.filter(method => method === 'eth_sendTransaction').length;
 const mineOnObserve = () => { f.afterObserve = () => { model.state.block += 1; }; };
 
 beforeEach(async () => {
   host = new HookHarness(); approval = null; f.approvals = []; requests.length = 0; shown.length = 0; wallet.awaiting = false;
-  f.sleeps = []; f.calls = { begin: 0, handoff: 0, report: [], observe: 0, failure: 0 }; f.afterObserve = null; f.nextObserve = [];
+  f.sleeps = []; f.calls = { begin: 0, handoff: 0, report: [], observe: 0, failure: 0 }; f.afterObserve = null; f.nextObserve = []; f.reading = 0;
   f.owner = SUPPLY_OWNER; f.chain = p.chainHex;
   model = supplyModel();
   f.service = createSupplyService({ rpc: model.rpc, journalDir: await mkdtemp(join(tmpdir(), 'flofi-supply-store-')), provenance: 'MOCKED' });
@@ -261,7 +266,7 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: a reload with a submitte
     const begun = await service.begin(record.id, SUPPLY_OWNER, w); await service.handoff(record.id, begun.step);
     await service.report(record.id, begun.step, { kind: 'UNKNOWN' });
     values.set(POINTER, JSON.stringify({ id: record.id }));
-    read(); await settle();
+    await opened();
     expect(store.record).toMatchObject({ id: record.id, attempts: [{ state: 'SUBMISSION_RESULT_UNKNOWN', transactionHash: null }] });
     expect(f.calls.observe).toBe(0);
   });
@@ -322,7 +327,7 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: the follow stops on ever
   });
 
   describe('KAN-114: the page of a recurring deposit, whose workflow is the same every week', () => {
-    const reopen = async (id: string | null) => { host.unmount(); host = new HookHarness(); approval = id; await settle(); };
+    const reopen = async (id: string | null) => { host.unmount(); host = new HookHarness(); approval = id; await opened(); };
     const deposited = async () => { model.state.allowance = 10_000_000n; mineOnObserve(); await authorized(); await act(() => store.execute()); await until(() => store.record?.verdict === 'RECONCILED'); expect(store.record?.verdict).toBe('RECONCILED'); return store.record!.id; };
     it('never shows another week\'s deposit as its own, and shows its own again when it is reopened', async () => {
       approval = 'apr_first'; const first = await deposited(); expect(f.approvals).toEqual(['apr_first']);

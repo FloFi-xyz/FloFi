@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Plugin } from 'vite';
+import { appModuleStub } from './app-module-stub';
 
 /**
  * V2-UX-TRANSFERS-002: a run's details show its private transfer message through the `'use server'` actions of `src/app/transfer-message-action.ts`.
@@ -13,8 +14,8 @@ export const transferMessagesUnavailable: Plugin = {
   resolveId(id) { return id.endsWith('/app/transfer-message-action') ? '\0transfer-messages-unavailable' : undefined; },
   load(id) {
     if (id !== '\0transfer-messages-unavailable') return undefined;
-    return 'const unavailable = { ok: false, code: "TRANSFER_MESSAGES_UNAVAILABLE" }; export const transferMessagesAvailable = async () => false;'
+    return appModuleStub(['transfer-message-action'], 'const unavailable = { ok: false, code: "TRANSFER_MESSAGES_UNAVAILABLE" }; export const transferMessagesAvailable = async () => false;'
       + ' export const attachTransferMessage = async () => unavailable; export const confirmTransferMessage = async () => unavailable;'
-      + ' export const sentTransferMessage = async () => ({ ok: true, value: null });';
+      + ' export const sentTransferMessage = async () => ({ ok: true, value: null });');
   },
 };

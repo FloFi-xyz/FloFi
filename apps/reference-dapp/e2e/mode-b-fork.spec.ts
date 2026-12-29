@@ -38,7 +38,7 @@ test('review, install, restart worker, reconcile, and revoke through a guarded b
   expect(() => sign({ to: owner, data: '0x00000000', nonce: 0n, gasLimit: 21_000n, maxFeePerGas: 1_000_000n })).not.toThrow();
   const snapshot = await rpc('evm_snapshot');
   try {
-    for (const entry of readdirSync(profile.journalDir)) rmSync(join(profile.journalDir, entry), { recursive: true, force: true });
+    for (const entry of readdirSync(profile.journalDir)) rmSync(join(profile.journalDir, entry), { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     await rpc('anvil_setBalance', [owner, '0x56bc75e2d63100000']);
     const requested: Record<string, string>[] = [];
     let walletFailure: string | null = null;

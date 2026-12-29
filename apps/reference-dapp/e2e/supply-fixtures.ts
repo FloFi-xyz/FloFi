@@ -71,7 +71,7 @@ export async function setSupplyWalletChain(page: Page, chain: string) {
 
 export async function resetSupplyHarness(options:Record<string,unknown>={},route:SupplyRoute=''){
   if(process.env.GRYLOO_SUPPLY_E2E!=='MOCKED_LOOPBACK_ONLY'||!process.env.GRYLOO_SUPPLY_JOURNAL?.startsWith(join(tmpdir(),'gryloo-build012a-')))throw new Error('MOCK_RESET_DENIED');
-  await rm(process.env.GRYLOO_SUPPLY_JOURNAL,{recursive:true,force:true});await supplyHarnessRpc('MOCK_reset',[options],route);
+  await rm(process.env.GRYLOO_SUPPLY_JOURNAL,{recursive:true,force:true,maxRetries:10,retryDelay:50});await supplyHarnessRpc('MOCK_reset',[options],route);
 }
 export async function authorSupply(page:Page,amount='10',beneficiary=SUPPLY_OWNER,open:(page:Page)=>Promise<void>=openBuilder){
   await open(page);await addCanvasStep(page, 'supply');

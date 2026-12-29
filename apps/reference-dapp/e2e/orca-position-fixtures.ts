@@ -44,7 +44,7 @@ export type SeededOrcaPosition = { liquidity: string; tickLower: number; tickUpp
  * FloFi). `accrueFees`: fees earned since each position's last checkpoint, credited at its next one (decrease, collect).
  */
 export async function resetOrcaPositions(positions: readonly SeededOrcaPosition[], accrueFees?: { a: string; b: string }): Promise<{ wallet: OrcaOwnerWallet; mints: string[] }> {
-  await rm(journal(), { recursive: true, force: true });
+  await rm(journal(), { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   const wallet = createMockedSolanaWallet();
   await orcaControl({ action: 'reset', owner: wallet.owner, options: accrueFees ? { accrueFees } : {} });
   return { wallet, mints: await orcaControl<string[]>({ action: 'seed', owner: wallet.owner, positions }) };

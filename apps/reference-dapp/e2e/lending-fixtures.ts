@@ -11,7 +11,7 @@ export async function lendingRpc(method:string,params:unknown[]=[]):Promise<unkn
 export async function resetLending(options:Record<string,unknown>={}){
   const directory=process.env.GRYLOO_LENDING_JOURNAL;
   if(process.env.GRYLOO_LENDING_E2E!=='MOCKED_LOOPBACK_ONLY'||!directory?.startsWith(join(tmpdir(),'gryloo-build013-')))throw Error('MOCK_LENDING_RESET_DENIED');
-  await rm(directory,{recursive:true,force:true});await lendingRpc('MOCK_reset',[options]);
+  await rm(directory,{recursive:true,force:true,maxRetries:10,retryDelay:50});await lendingRpc('MOCK_reset',[options]);
 }
 export async function installLendingWallet(page:Page,options:{chain?:string;uncertainAt?:number;disconnectedAt?:number;revertAt?:number;nonceMismatchOnce?:boolean;
   signer?:{address:string;signMessage(message:string):string}}={}){

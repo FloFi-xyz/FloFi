@@ -37,6 +37,16 @@ def revision():
     return value if re.fullmatch(r'[0-9a-f]{40}', value) else 'UNKNOWN'
 
 
+def oom_kills():
+    """Processes of this container the kernel killed for memory so far (cgroup v2, then v1), or None where it does not say."""
+    for path in ('/sys/fs/cgroup/memory.events', '/sys/fs/cgroup/memory/memory.oom_control'):
+        try:
+            return dict(line.split() for line in Path(path).read_text().splitlines())['oom_kill']
+        except (OSError, ValueError, KeyError):
+            continue
+    return None
+
+
 def resources():
     memory = {line.split(':')[0]: int(line.split()[1]) for line in Path('/proc/meminfo').read_text().splitlines()}
     cpu = [int(value) for value in Path('/proc/stat').read_text().splitlines()[0].split()[1:9]]
@@ -45,7 +55,7 @@ def resources():
             'swap_used_kib': memory['SwapTotal'] - memory['SwapFree'],
             'cpu_total': sum(cpu), 'cpu_idle': cpu[3], 'cpu_iowait': cpu[4],
             'swap_in': vm['pswpin'], 'swap_out': vm['pswpout'],
-            'io_in_kib': vm['pgpgin'], 'io_out_kib': vm['pgpgout']}
+            'io_in_kib': vm['pgpgin'], 'io_out_kib': vm['pgpgout'], 'oom_kills': oom_kills()}
 
 
 def root():
@@ -61,6 +71,67 @@ def outcome(status):
     if status in {130, 143}:
         return 'cancelled/interrupted'
     return 'superseded' if status == SUPERSEDED else 'failure'
+
+
+# These stages only download and install: their failure is the network's unless the log names a digest, version or lockfile mismatch.
+DOWNLOAD_STAGES = {'Toolchain bootstrap', 'Frozen dependency install', 'Anvil bootstrap', 'Browser bootstrap'}
+
+
+def failure_class(row):
+    """What the end of a stage says about its cause (docs/engineering/CI.md, "Reading a failure"). It only words the job's summary: the ledger
+    reads outcomes, and no class makes a failure a pass or allows a second rerun."""
+    if row['outcome'] == 'superseded':
+        return 'SUPERSEDED: a newer push of the branch replaced this revision; nothing to fix here'
+    if row['outcome'] == 'cancelled/interrupted':
+        return 'STOPPED: by a cancel or by the step\'s limit; if the step says "Too long with no output", find what hung before any rerun'
+    if 'exit_code' not in row:
+        return 'STOPPED: no exit code: a lost runner, or the step\'s limit; if the step says "Too long with no output", find what hung before any rerun'
+    if row['exit_code'] in {134, 137} or row['before'].get('oom_kills') != row['after'].get('oom_kills'):
+        return 'RESOURCES: out of memory (exit 134: a Node heap limit; 137 or a kernel kill: the runner\'s memory); the same revision will likely fail again'
+    if row['name'] in DOWNLOAD_STAGES:
+        return 'INFRASTRUCTURE: a download or install failed; transient unless the log names a digest, version or lockfile mismatch'
+    return 'CHECK: a gate or test failed; fix it before the next push unless it is shown to be transient'
+
+
+def failed_tests(base):
+    """The failed tests of this job's Vitest reports and browser profiles, as one line each."""
+    lines = []
+    # CircleCI's shards, then the one report per stage of the backup runners.
+    reports = [*(path for name in ('unit', 'postgres') for path in sorted((base / name).glob('*.json'))),
+               *(base.parent / f'flofi-agent-{name}.json' for name in ('unit', 'postgres'))]
+    for path in reports:
+        try:
+            files = json.loads(path.read_text())['testResults']
+        except (OSError, ValueError, KeyError):
+            continue
+        for file in files:
+            tests = [test for test in file.get('assertionResults', []) if test.get('status') == 'failed']
+            name = file.get('name', '').split('/apps/')[-1].split('/packages/')[-1]
+            lines += [f"{name}: {test.get('fullName', '')}: {first_line((test.get('failureMessages') or [''])[0])}" for test in tests]
+            if file.get('status') == 'failed' and not tests:
+                lines.append(f"{name}: failed outside a test: {first_line(file.get('message'))}")
+    for report in browser_reports(base):
+        for row in report['profiles']:
+            if row['status'] == 'FAIL':
+                rerun = (row.get('diagnostic') or {}).get('rerunExitCode', 'none')
+                lines.append(f"browser profile {row['name']}: " + (
+                    'no diagnostic rerun: it failed outside a test (configuration, global setup, a server start) or reruns are off here' if rerun == 'none' else
+                    'the diagnostic rerun did not finish' if rerun is None else
+                    'the diagnostic rerun passed: intermittent, and still a failure' if rerun == 0 else 'failed again in the diagnostic rerun'))
+    return lines
+
+
+def first_line(message):
+    return re.sub(r'\x1b\[[0-9;]*m', '', str(message or '')).strip().split('\n')[0][:200]
+
+
+def failure_lines(records, base):
+    failed = [row for row in records if row['outcome'] != 'success']
+    if not failed:
+        return []
+    tests = failed_tests(base)
+    return ['', '### What failed', '', *(f"- {row['name']}: {failure_class(row)}" for row in failed), *(f'  - {line}' for line in tests[:20]),
+            *([f'  - and {len(tests) - 20} more'] if len(tests) > 20 else [])]
 
 
 def begin(name):
@@ -119,6 +190,8 @@ def summary():
                       f"System disk input/output during stages: {sum(row['after']['io_in_kib'] - row['before']['io_in_kib'] for row in completed) / 1024:.1f}/{sum(row['after']['io_out_kib'] - row['before']['io_out_kib'] for row in completed) / 1024:.1f} MiB.",
                       'Counters include other activity on this shared machine. Endpoint snapshots do not measure peak process RAM. Incomplete/cancelled stages are never successes.']
     lines += browser_lines()
+    # Last, where the job's log ends.
+    lines += failure_lines(records, root())
     content = '\n'.join(lines) + '\n'
     print(content)
     if os.environ.get('GITHUB_STEP_SUMMARY'):

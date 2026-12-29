@@ -15,7 +15,7 @@ export async function uniswapHarnessRpc(method: string, params: unknown[] = []):
 export async function resetUniswapHarness(options: { delegatedOwner?: boolean } = {}) {
   const journal = process.env.GRYLOO_UNISWAP_LIQUIDITY_JOURNAL;
   if (process.env.GRYLOO_UNISWAP_LIQUIDITY_E2E !== 'MOCKED_LOOPBACK_ONLY' || !journal?.startsWith(join(tmpdir(), 'gryloo-unilp-'))) throw new Error('MOCK_RESET_DENIED');
-  await rm(journal, { recursive: true, force: true });
+  await rm(journal, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   await rm(`${journal}.clock`, { force: true });
   await uniswapHarnessRpc('MOCK_reset', [options]);
 }

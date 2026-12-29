@@ -2,6 +2,7 @@
 import { test, expect } from './fixtures';
 import { chooseTheme as theme, openHarnessHost, expectNoSidewaysScroll } from './build-entry-navigation';
 import { build } from 'vite';
+import { appModuleStub } from './app-module-stub';
 import { transferMessagesUnavailable } from './transfer-messages-unavailable';
 import { fileURLToPath } from 'node:url';
 import type { Page } from '@playwright/test';
@@ -25,9 +26,9 @@ test.beforeAll(async () => {
         if (id.endsWith('/app/wallet-session-action')) return '\0dashboard-acceptance-signing';
       },
       load(id) {
-        if (id === '\0dashboard-acceptance-reads') return 'export const dashboardSnapshot = (account, cursor) => window.flofiWorkspaceAcceptance.read(account, null, cursor); export const dashboardRunDetail = (account, runId) => window.flofiWorkspaceAcceptance.read(account, runId); export const runHistoryDisposition = async () => ({ ok: true, disposition: "VISIBLE" }); export const changeRunHistory = () => { throw Error("Unexpected fixture history mutation"); };';
+        if (id === '\0dashboard-acceptance-reads') return appModuleStub(['dashboard-action', 'dashboard-reads'], 'export const dashboardSnapshot = (account, cursor) => window.flofiWorkspaceAcceptance.read(account, null, cursor); export const dashboardRunDetail = (account, runId) => window.flofiWorkspaceAcceptance.read(account, runId); export const runHistoryDisposition = async () => ({ ok: true, disposition: "VISIBLE" }); export const changeRunHistory = () => { throw Error("Unexpected fixture history mutation"); };');
         if (id === '\0dashboard-acceptance-wallet') return 'export const useBuild009Wallet = () => ({}); export const injected = () => null;';
-        if (id === '\0dashboard-acceptance-signing') return 'export const walletSignInChallenge = () => { throw new Error("Unexpected fixture signing"); }; export const walletSignIn = walletSignInChallenge; export const walletSessionStatus = () => { throw new Error("Unexpected fixture session read"); }; export const solanaSessionStatus = walletSessionStatus;';
+        if (id === '\0dashboard-acceptance-signing') return appModuleStub(['wallet-session-action'], 'export const walletSignInChallenge = () => { throw new Error("Unexpected fixture signing"); }; export const walletSignIn = walletSignInChallenge; export const walletSessionStatus = () => { throw new Error("Unexpected fixture session read"); }; export const solanaSessionStatus = walletSessionStatus;');
       },
     }],
     define: { 'process.env.NODE_ENV': '"production"', __dirname: '"/"', global: 'globalThis' },
