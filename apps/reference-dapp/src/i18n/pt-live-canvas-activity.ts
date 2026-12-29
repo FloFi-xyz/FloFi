@@ -5,6 +5,8 @@
  */
 export const portugueseLiveCanvasActivity: Readonly<Record<string, string>> = {
   // Live Canvas
+  // BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P04/P05): the running card's round button and the compact panel beside it.
+  'Sign and execute': 'Assinar e executar', 'Processing transaction…': 'Processando a transação…', 'Approve token use': 'Autorizar uso do token', 'Back to Canvas': 'Voltar ao Canvas', 'Your open request in the chat is not in this plan': 'Seu pedido em aberto no chat não está neste plano', 'View in dashboard': 'Ver no painel',
   'Execution status: {0}': 'Estado da execução: {0}', 'Live execution': 'Execução em andamento',
   'Your authorization': 'Sua autorização', 'Estimate from before execution': 'Estimativa anterior à execução',
   // History: wallet activity

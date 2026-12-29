@@ -14,7 +14,7 @@ test.skip(process.env.FLOFI_SWAP_EXECUTION_E2E !== 'MOCKED_LOOPBACK_ONLY', 'Requ
 test.setTimeout(90_000);
 const summary = (page: Page) => page.locator('.execution-summary');
 /** BUILD0-UX-001: the chat-first Execute status panel (always visible) offers Create new workflow beside Return to Build. */
-const createNew = (page: Page) => page.locator('.execution-status-panel').getByRole('button', { name: 'Create new workflow', exact: true });
+const createNew = (page: Page) => page.locator('.execution-status-panel, [data-v2-foot]').getByRole('button', { name: 'Create new workflow', exact: true });
 // BUILD-FLOFI-UX-EDITOR-FINOPS-001: the stage's one lifecycle action (the footer, an execution's timeline, or the Simulate panel before a result).
 const cta = (page: Page) => lifecycleAction(page);
 const processing = (page: Page) => cta(page).locator('[data-lifecycle-action="processing"]');
@@ -117,7 +117,7 @@ async function confirmApprovalAndSwap(page: Page, owner: Awaited<ReturnType<type
 async function expectWaitingForWallet(page: Page, owner: Awaited<ReturnType<typeof setup>>, count: number) {
   await expect.poll(owner.requested).toBe(count);
   await expect(summary(page)).toContainText('Waiting for wallet…');
-  await expect(processing(page)).toHaveText('Waiting for wallet…'); await expect(processing(page)).toBeDisabled();
+  await expect(processing(page)).toHaveAccessibleName('Waiting for wallet…'); await expect(processing(page)).toBeDisabled();
   await expect(processing(page)).toHaveAttribute('aria-busy', 'true');
   await processing(page).click({ force: true }); await processing(page).evaluate(button => (button as HTMLButtonElement).click());
   await openEditorSection(page, 'Build'); await openEditorSection(page, 'Execute');
@@ -159,7 +159,7 @@ async function expectCleanNewWorkflow(page: Page, owner: Awaited<ReturnType<type
   // on the Canvas, Simulate and Execute are not yet eligible, so neither can show an earlier workflow's simulation, Review or result.
   await expect(editorSectionAction(page, 'Simulate')).toHaveAccessibleName(/^Simulate ?: Add an action to your workflow first$/);
   await expect(editorSectionAction(page, 'Execute')).toHaveAccessibleName(/^Execute ?: Simulate the workflow first$/);
-  await expect(page.getByRole('button', { name: /Approve|Execute workflow|Authorize in wallet|Authorize workflow/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Approve|Sign and execute|Execute workflow|Authorize in wallet|Authorize workflow/ })).toHaveCount(0);
   await expect(summary(page)).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Create new workflow', exact: true })).toHaveCount(0);
 }
@@ -175,10 +175,10 @@ test('UX-003/UX-004: completed run — locked CTAs, Return to the Canvas keeps t
   await owner.confirm();
   await expect(summary(page)).toContainText('Execution completed'); await expect(processing(page)).toHaveCount(0);
   const create = createNew(page);
-  await expect(create).toBeVisible(); await expect(summary(page).getByRole('button', { name: 'Return to the Canvas', exact: true })).toBeVisible();
+  await expect(create).toBeVisible(); await expect(summary(page).getByRole('button', { name: 'Back to Canvas', exact: true })).toBeVisible();
   // Return to Build keeps editing the same workflow; the result stays available.
   const authored = await readWorkflowIr(page);
-  await summary(page).getByRole('button', { name: 'Return to the Canvas', exact: true }).click();
+  await summary(page).getByRole('button', { name: 'Back to Canvas', exact: true }).click();
   await expectEditorSection(page, 'Build');
   expect(await readWorkflowIr(page)).toBe(authored); await expect(workflowStepCount(page)).toHaveText('1 step');
   // The old workflow's conversation must not survive a new workflow (BUILD-FLOFI-CONVERSATIONAL-001: the chat reports the recorded result and
@@ -307,7 +307,7 @@ test('BUILD-FIX-UX-001: declined request → Create new workflow → same swap �
   const declined = await pointer(page), first = JSON.parse(await readWorkflowIr(page)) as { workflowId: string };
   expect(declined).toMatch(/^pub-[0-9a-f]{24}$/);
   // A definitively declined request is a concluded attempt, never a recovery: no "Recover execution", and starting over is offered.
-  await expect(cta(page)).not.toContainText(/Recover execution|Execution needs attention/);
+  await expect(cta(page).filter({ hasText: /Recover execution|Execution needs attention/ })).toHaveCount(0);
   await expect(cta(page).getByRole('button', { name: SIMULATE_AGAIN })).toBeEnabled();
   await createNew(page).click();
   await expectCleanNewWorkflow(page, owner, { workflowId: first.workflowId, requested: 1, sends: 0 });

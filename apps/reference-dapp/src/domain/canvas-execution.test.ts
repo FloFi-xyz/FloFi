@@ -125,6 +125,15 @@ describe('Live Canvas: a step-by-step workflow (Swap → Bridge → Transfer)', 
     expect(visuals(finished)).toEqual({ swap: 'done', bridge: 'done', transfer: 'done' });
     expect(finished.settled).toBe(true);
   });
+  it('BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P07): a completed step keeps the amount its record proved, in its own decimals; none when it proved none', () => {
+    const usdc = { chainId: 'eip155:1', address: '0xa0b8', decimals: 6, symbol: 'USDC' } as never;
+    const steps = [{ nodeId: 'swap', output: usdc, ownerReceives: true }, { nodeId: 'bridge', output: usdc, ownerReceives: false }, { nodeId: 'transfer', output: null }];
+    const shown = sequenceCanvasExecution(workflow, { steps, cursor: 2, completed: [{ received: '4012345' }, { received: '4000000' }, { received: null }], finished: true }, null)!;
+    expect(shown.nodes.swap!.received).toEqual({ amount: '4.012345', unit: null, label: 'You received' });
+    expect(shown.nodes.bridge!.received).toEqual({ amount: '4', unit: null, label: 'Delivered' });
+    expect(shown.nodes.transfer).not.toHaveProperty('received');
+    expect(sequenceCanvasExecution(workflow, { steps, cursor: 1, completed: [{ received: null }], finished: false }, null)!.nodes.swap).not.toHaveProperty('received');
+  });
   it('the previous step’s run never colors the next card (a lifecycle of another node is ignored)', () => {
     expect(visuals(sequenceCanvasExecution(workflow, seq(1), current('swap', 'confirmed')))).toEqual({ swap: 'done', bridge: 'waiting', transfer: 'waiting' });
   });
@@ -136,6 +145,13 @@ describe('Live Canvas: a whole-workflow run', () => {
   const run = (states: string[], groups: RunLike['groups'] = [group('PLANNED')], extra: Partial<RunLike> = {}): RunLike => ({ workflowRunId: 'wfr_1', state: 'RUNNING', mode: 'USER_FUNDED',
     stepCount: states.length, steps: states.map((state, index) => ({ index, state, code: null })), groups, ...extra });
   const authorized = { workflowId: 'wf-1', revision: 3 };
+  it('BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P07): a reconciled step shows what its own outcome received of its own asset; a step only sent shows nothing', () => {
+    const address = '0x' + 'a'.repeat(40), output = { chainId: 'eip155:8453', address, decimals: 6, symbol: 'USDC' } as never, received = [{ asset: `eip155:8453/erc20:${address}`, amount: '2500000' }];
+    const base = run(['RECONCILED', 'DELEGATED', 'PENDING'], [group('SUBMITTED', true)]), steps = base.steps.map((step, index) => index < 2 ? { ...step, outcome: { received } } : step);
+    const shown = runCanvasExecution(workflow, order.map(node => ({ ...node, output, ownerReceives: true })), { ...base, steps }, authorized)!;
+    expect(shown.nodes.swap!.received).toEqual({ amount: '2.5', unit: null, label: 'You received' });
+    expect(shown.nodes.bridge).not.toHaveProperty('received');
+  });
   it('maps step i to the i-th node of the sequence order and follows the run state', () => {
     const r = runCanvasExecution(workflow, order, run(['RECONCILED', 'DELEGATED', 'PENDING'], [group('SUBMITTED', true)]), authorized)!;
     // A step still PENDING in the run's own record has not been sent: it stays neutral whatever its group shows.

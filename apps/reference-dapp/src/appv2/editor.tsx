@@ -8,6 +8,7 @@ import { TextReplacements, useLocale } from '../i18n/locale';
 import { AutomationReference } from './automation-reference';
 import { CONCISE_TEXT } from './concise-text';
 import { CanvasWheelZoomContext } from '../components/canvas-navigator';
+import { CanvasHostsActionContext } from '../components/canvas-step-action';
 import { StageViewportContext, type StageViewport } from '../components/simulate-workflow-canvas';
 import type { ShellView } from '../components/app-shell';
 import { CopilotPresentationContext, type CopilotPresentation } from '../components/copilot-panel';
@@ -501,7 +502,8 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
                 view is fitted once on entry and never written into Create's. */}
             <CanvasWheelZoomContext.Provider value={true}><StageViewportContext.Provider value={stageViewport}>
               <div className={privateMode ? styles.privateStage : styles.publicStage}>
-                <div className={`app-shell ${styles.stage}`}>{view.body}</div>
+                {/* P04: on Execute the running card holds its action while this Canvas is on screen (private mode keeps its own). */}
+                <CanvasHostsActionContext.Provider value={open && !privateMode}><div className={`app-shell ${styles.stage}`}>{view.body}</div></CanvasHostsActionContext.Provider>
                 {privateMode && <aside ref={setPrivateDock} className={`ph-no-capture ${styles.privateDock}`} data-private-dock="" aria-label={tr('Review')}/>}
               </div>
             </StageViewportContext.Provider></CanvasWheelZoomContext.Provider>
@@ -517,7 +519,7 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
       onPointerDown={onResizeStart} onDoubleClick={() => setChatCollapsed(!chatCollapsed)} onKeyDown={onResizeKey}/>}
 
     {/* Beside the Canvas, the stage's existing footer (its summary, status and one action) closes the Canvas column. */}
-    {open && !privateMode && <div className={`app-shell ${styles.foot}`} data-v2-foot="">{view.footer}</div>}
+    {open && !privateMode && <div className={`app-shell ${styles.foot}`} data-v2-foot=""><CanvasHostsActionContext.Provider value={true}>{view.footer}</CanvasHostsActionContext.Provider></div>}
     {/* P03: the private Canvas's footer (its count, status and the current step's Review), drawn by the private workflow into this slot. */}
     {open && privateMode && <div ref={setPrivateFoot} className={`app-shell ${styles.foot}`} data-v2-foot=""/>}
   </div></div></TextReplacements>;

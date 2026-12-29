@@ -35,6 +35,7 @@ import { investigateNonceConflict, NONCE_CONFLICT_CODE, nonceConflictPacing, non
   type NonceConflictPacing } from '../src/server/nonce-conflict.ts';
 import { loadNonceConflict, markNonceConflictEscalated, peerAttempts, peersByTransaction, previousScan, recordNonceConflict } from '../src/server/nonce-conflict-store.ts';
 import { mapBounded, READ_FAN_OUT } from '../src/platform/bounded-reads.ts';
+import { withReadRecovery } from './read-recovery.ts';
 import { reconcileDelayMs } from './reconcile-pacing.ts';
 import { createPlatformFeeApi, executionRefOf } from './platform-fee-api.ts';
 
@@ -308,7 +309,7 @@ export function createBackend(options: BackendOptions) {
           const walletRefusal = await walletRequestRefusal(flow, method, args, tenantId, principal, developerLive, snapshot);
           if (walletRefusal) return { ok: false, code: walletRefusal } as const;
           const boundArgs = snapshot && args.length === 3 ? [...args, snapshot.review.commitment] : args;
-          const value = await service(flow, tenantId).call(method, boundArgs);
+          const value = await withReadRecovery(flow, method, () => service(flow, tenantId).call(method, boundArgs), { onRetry: code => logger.info('flow.read_retried', { flow, action: method, code }) });
           await recordCreatedOrigin(flow, method, value, tenantId, surface);
           await platformFees.recordReviewedFee(flow, method, args, value, tenantId);
           return { ok: true, value } as const;

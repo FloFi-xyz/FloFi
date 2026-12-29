@@ -279,7 +279,26 @@
   .canvas-execution-edge-active .react-flow__edge-path{stroke-dasharray:6 6;animation:canvas-exec-flow 1.2s linear infinite}
 }
 @keyframes canvas-exec-pulse{0%,100%{box-shadow:0 0 0 1px var(--canvas-exec-active),0 0 0 0 rgba(35,67,217,.18)}50%{box-shadow:0 0 0 1px var(--canvas-exec-active),0 0 0 5px rgba(35,67,217,.08)}}
+/* BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P04): the running step's round action, centred under its card and part of its node (it moves and scales with it).
+   React Flow turns pointer events off on read-only nodes, so only the button takes them back; its ring of paper keeps a stacked connection behind it. */
+.canvas-step-action{position:absolute;top:calc(100% + 10px);left:50%;z-index:3;display:grid;justify-items:center;transform:translateX(-50%);pointer-events:none}
+.canvas-step-button{box-sizing:border-box;display:grid;place-items:center;width:40px;height:40px;min-width:0;min-height:0;padding:0;border:0;border-radius:50%;background:var(--v2-blue,#2343D9);color:var(--v2-on-blue,#fff);
+  box-shadow:0 0 0 3px var(--paper),0 6px 16px rgba(35,67,217,.28);cursor:pointer;pointer-events:auto;transition:filter 160ms ease}
+.canvas-step-button:hover:not(:disabled){filter:brightness(1.1)}
+.canvas-step-button:focus-visible{outline:2px solid var(--v2-blue,#2343D9);outline-offset:4px}
+.canvas-step-button:disabled{opacity:1;cursor:progress}
+.canvas-step-button .canvas-cta-spinner{margin:0;border-color:rgba(255,255,255,.4);border-top-color:#fff}
+.canvas-step-issue{position:absolute;top:calc(100% + 8px);width:max-content;max-width:240px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);font-size:12px;line-height:1.4;text-align:center;pointer-events:auto}
+.canvas-step-issue p{margin:0}
+@media(prefers-reduced-motion:no-preference){.canvas-step-button[data-look="act"]{animation:canvas-step-halo 2s ease-in-out infinite}}
+@keyframes canvas-step-halo{0%,100%{box-shadow:0 0 0 3px var(--paper),0 0 0 3px rgba(35,67,217,.45),0 6px 16px rgba(35,67,217,.28)}55%{box-shadow:0 0 0 3px var(--paper),0 0 0 12px rgba(35,67,217,0),0 6px 16px rgba(35,67,217,.28)}}
 @keyframes canvas-exec-spin{to{transform:rotate(360deg)}}
 @keyframes canvas-exec-flow{to{stroke-dashoffset:-12}}
 @media(prefers-reduced-motion:reduce){.composer-card[data-execution],.canvas-execution-badge svg,.canvas-execution-spin,.canvas-execution-edge-active .react-flow__edge-path{animation:none;transition:none}}
 /* Execution details sit under the Canvas in the Execute grid's first column; the side summary spans both rows beside them. */
+/* P05: the panel beside the running Canvas: its transactions and its two ways out, as one short list of links. */
+:is(.execution-status-panel .execution-panel-actions,.sequence-continuation[aria-label] .execution-panel-actions),.editor-run-links{display:flex;flex-flow:column nowrap;align-items:flex-start;justify-content:flex-start;gap:2px;margin:0}
+:is(.execution-status-panel,.sequence-continuation) .execution-panel-actions :is(button,a){flex:none}
+.execution-panel-actions :is(button,a),.editor-run-links .execution-receipt-link{width:auto;min-width:0;min-height:36px;padding:0 4px;border:0;background:transparent;box-shadow:none;font-size:13px}
+.execution-panel-actions :is(button,a):hover,.editor-run-links .execution-receipt-link:hover{background:transparent;text-decoration:underline}
+.editor-run-links .editor-run-status{margin:0}

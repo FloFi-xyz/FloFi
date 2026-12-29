@@ -23,6 +23,8 @@ import { lifecycleStepPhase, phaseText, stepReconciled, type PhaseText } from '.
 import { runStepPhase } from '../workflow-runs/run-step-phase';
 import { WALLET_BATCH_OUTCOME_UNKNOWN } from '../workflow-runs/state-machine';
 import { isFinalExecutionResult } from './execution-result';
+import { simulationAmount } from './simulation-presentation';
+import { deliveredByRun, type SequenceAsset } from './workflow-sequence';
 
 /** The visual state of one card. Presentation only: it is never written back to any execution record. */
 export const CANVAS_EXECUTION_VISUALS = ['waiting', 'active', 'wallet', 'authorize', 'pending', 'done', 'attention', 'failed', 'refunded'] as const;
@@ -120,7 +122,14 @@ export function lifecycleCanvasExecution(workflow: CanvasWorkflow, live: Executi
     settled: isFinalExecutionResult(live) && !open(nodes), runKeys: [live.runKey] };
 }
 
-type SequenceLike = { readonly steps: readonly { readonly nodeId: string }[]; readonly cursor: number; readonly completed: readonly unknown[]; readonly finished: boolean };
+/** What a card delivers and to whom, to read the amount its record proved (`SequenceStep`). */
+type Delivers = { readonly output?: SequenceAsset | null; readonly ownerReceives?: boolean };
+/** The delivery a reconciled record proved, on the card; nothing when it proved none (a transfer, a pool, an amount nobody observed). */
+const provenDelivery = (units: string | null | undefined, { output, ownerReceives }: Delivers): { readonly received?: CanvasReceived } => {
+  const amount = output && units ? simulationAmount(units, output.decimals) : null;
+  return amount ? { received: { amount, unit: null, label: ownerReceives === false ? 'Delivered' : 'You received' } } : {};
+};
+type SequenceLike = { readonly steps: readonly ({ readonly nodeId: string } & Delivers)[]; readonly cursor: number; readonly completed: readonly { readonly received?: string | null }[]; readonly finished: boolean };
 /**
  * A step-by-step workflow: its completed steps (reconciled records) are done; its current step is its runtime's lifecycle when that lifecycle is
  * the current step's own (its single step is the current node); every other step waits. Null until a step was requested or completed.
@@ -136,7 +145,7 @@ export function sequenceCanvasExecution(workflow: CanvasWorkflow, sequence: Sequ
   if (!sequence.completed.length && !ownLive) return null;
   const nodes: Record<string, CanvasNodeExecution> = {};
   sequence.steps.forEach((step, index) => {
-    nodes[step.nodeId] = index < sequence.completed.length ? { visual: 'done', phase: 'RECONCILED', text: text('Reconciled') }
+    nodes[step.nodeId] = index < sequence.completed.length ? { visual: 'done', phase: 'RECONCILED', text: text('Reconciled'), ...provenDelivery(sequence.completed[index]!.received, step) }
       : ownLive && step.nodeId === current?.nodeId ? lifecycleNodeExecution(ownLive, ownLive.steps[0]!) : WAITING;
   });
   // A step-by-step workflow between steps is not a result: it is final once every step completed, or its current run ended needing attention.
@@ -150,7 +159,7 @@ export type RunLike = {
   readonly workflowRunId: string; readonly state: string; readonly mode: string | null; readonly stepCount: number;
   /** The run's own next owner action and current step (RunView), so a card asks for the owner only when the run does. */
   readonly currentStep?: number; readonly nextAction?: string;
-  readonly steps: readonly { readonly index: number; readonly state: string; readonly code: string | null }[];
+  readonly steps: readonly { readonly index: number; readonly state: string; readonly code: string | null; readonly outcome?: { readonly received?: readonly { readonly asset: string; readonly amount: string }[] } | null }[];
   readonly groups: readonly { readonly index: number; readonly steps: readonly [number, number]; readonly chain: string; readonly state: string; readonly signed: boolean;
     readonly code: string | null; readonly delivery?: { readonly step: number; readonly chain: string; readonly state: string } | null }[];
 };
@@ -216,7 +225,7 @@ export function runNodeExecution(run: RunLike, step: RunLike['steps'][number], u
 }
 
 /** One card of the whole-workflow run, in run order: `legs` is how many run steps it is (a Batch Payment card is its payments; absent: one step). */
-export type RunOrderCard = { readonly nodeId: string; readonly legs?: number };
+export type RunOrderCard = { readonly nodeId: string; readonly legs?: number } & Delivers;
 /** In-flight visuals by how much they need the owner now: their authorization or wallet first, then a request being handed over, then the network. */
 const IN_FLIGHT_FIRST: readonly CanvasExecutionVisual[] = ['authorize', 'wallet', 'active', 'pending'];
 /**
@@ -246,12 +255,12 @@ export function aggregateNodeExecution(legs: readonly CanvasNodeExecution[]): Ca
 export function runCanvasExecution(workflow: CanvasWorkflow, order: readonly RunOrderCard[], run: RunLike | null | undefined,
   authorizedFor: { readonly workflowId: string; readonly revision: number } | null | undefined, unrecorded = false): CanvasExecution | null {
   if (!run || !authorizedFor || authorizedFor.workflowId !== workflow.workflowId || authorizedFor.revision !== workflow.revision) return null;
-  const ranges: { readonly nodeId: string; readonly from: number; readonly to: number }[] = [];
+  const ranges: { readonly nodeId: string; readonly from: number; readonly to: number; readonly card: RunOrderCard }[] = [];
   let next = 0;
   for (const card of order) {
     const legs = card.legs ?? 1;
     if (!Number.isSafeInteger(legs) || legs < 1) return null;
-    ranges.push({ nodeId: card.nodeId, from: next, to: next + legs - 1 });
+    ranges.push({ nodeId: card.nodeId, from: next, to: next + legs - 1, card });
     next += legs;
   }
   if (run.stepCount !== next || run.steps.length !== next) return null;
@@ -264,7 +273,8 @@ export function runCanvasExecution(workflow: CanvasWorkflow, order: readonly Run
       if (!step) return null;
       legs.push(runNodeExecution(run, step, unrecorded));
     }
-    nodes[range.nodeId] = aggregateNodeExecution(legs);
+    const shown = aggregateNodeExecution(legs);
+    nodes[range.nodeId] = legs.length === 1 && shown.visual === 'done' ? { ...shown, ...provenDelivery(deliveredByRun(byIndex.get(range.from)?.outcome?.received ?? [], range.card.output ?? null), range.card) } : shown;
   }
   const started = Object.values(nodes).some(node => node.visual !== 'waiting') || run.state !== 'PENDING';
   // A terminal run is FloFi's final word on it: nothing more is observed, so it is a result even where a step's outcome stays unknown (an

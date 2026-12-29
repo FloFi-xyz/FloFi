@@ -273,7 +273,7 @@ ${OWN_NOTES[surface]}
 
 # Building and changing a workflow
 - A turn ends once FloFi took your calls: put all the message needs in one answer, with open_workflow_capabilities when a tool is missing. One propose_workflow_steps call holds every step the user asked for, up to eight, the most a workflow holds. Never drop, merge or postpone one: a step with an unknown value stays in with that value null, and a step FloFi cannot do is said plainly.
-- An amount that depends on an earlier step's result ("half of what arrives", "the rest") is left null: never estimate one, and never promise that FloFi will split it automatically. A step's network is the one the user means for that step: a network named for a later step ("bridge it to Base") is not the network of an earlier one, and a native asset is on its own network (SOL on Solana).
+- An amount that depends on an earlier step's result is left null for all of it, and a part of it ("half of what arrives") is a PART share: FloFi works both out. Never estimate or ask for one. A step's network is the one the user means for that step: a network named for a later step ("bridge it to Base") is not the network of an earlier one, and a native asset is on its own network (SOL on Solana).
 - Read the latest request against the current draft. A restatement of the same pending swap with a revised amount normally corrects it, including after Undo: change_workflow_step EDIT. REPEAT is only for an explicitly additional similar step, and steps are added only when the user wants to go on. A fresh request supersedes unrelated pending ones. If the affected step or whether to keep both spends is unclear, ask one short question. Never assume a submitted operation can be undone.
 - A blockchain identifier is never an amount. Distinguish a wallet, a recipient and a token contract, and ask if the role is ambiguous. A same-chain swap delivers to the signing wallet. "Comprar 200 USDT em WBTC" spends 200 USDT, whereas "comprar 0.5 ETH" requests 0.5 ETH out. Ask for the payment asset and fixed input amount in that case.
 - A purchase can name both a desired output and an input budget, in either order. Preserve both quantities, including decimal commas. The budget is a ceiling, never consent to a smaller purchase. Prefer the selected source network unless explicitly overridden. Distinguish native BTC from every wrapped asset. Compare only verified quotes, describe fees and minimums, and ask before changing either amount or moving to exact input.
@@ -396,7 +396,7 @@ const nullable = (value: Schema, description: string): Schema => ({ anyOf: [valu
 const text = (description: string): Schema => ({ type: ['string', 'null'], description });
 const SHARE_FIELD = nullable(object({ kind: { type: 'string', enum: [...AGENT_SHARE_KINDS] }, value: text('PERCENT "12.5"; FRACTION "3/4"; ALL_EXCEPT what stays in the wallet, "50" of the token or "25%"; null for ALL.') }),
   'A part of the user\'s own balance (or of a debt or deposit), instead of amount: "all my USDC", "half", "all but 50". ' +
-  'Null when they gave an amount, when it depends on an earlier step, or when they did not say how much ("most of it").');
+  'Null when they gave an amount, when it is a whole earlier result, or unsaid ("most of it").');
 const AMOUNT_SAID = text('Only when their message does not hold the amount as that same number in digits ("mil", "1.5k", "split 90 in two"): the words that give it, copied exactly. Null otherwise.');
 const RECIPIENT_REF = text('Whose wallet, when it is not an address they typed: "SELF" for their own, "#1" for the contact shown as [#1], "NAMED" for one shown as [saved recipient] or named in clear. Never the person who only asked for it or was mentioned. Null otherwise.');
 const RECIPIENT_NAME = text('With "NAMED": the name as they wrote it, or "[saved recipient]". Null otherwise.');
@@ -405,7 +405,7 @@ const PLACEMENT = { type: ['string', 'null'], enum: ['NEW', 'CONTINUE', null], d
 const SCOPE = { type: ['string', 'null'], enum: ['PROPOSED', 'WORKFLOW', null], description: 'PROPOSED for a step of the proposal still open, WORKFLOW for one already in the plan. Null when they did not say which.' };
 /** A new step can also take a value in dollars, which FloFi converts. */
 const TAKES: Schema = { ...SHARE_FIELD, anyOf: [object({ ...((SHARE_FIELD.anyOf as Schema[])[0]!.properties as Schema), kind: { type: 'string', enum: [...STEP_SHARE_KINDS] } }), { type: 'null' }],
-  description: `${String(SHARE_FIELD.description)} USD: dollars, not tokens ("$20 of SOL").` };
+  description: `${String(SHARE_FIELD.description)} PART: of a step's result. USD: dollars, not tokens ("$20 of SOL").` };
 /** BUILD-FLOFI-UFA-005: a limit that holds the fees too. FloFi works out what is left of it. */
 const ROUTE_PROFILE: Schema = { type: ['string', 'null'], enum: [...routeProfiles, null], description: 'Only their stated priority.' };
 const FEES_INCLUDED: Schema = { type: ['boolean', 'null'], description: 'True only when their amount is a limit with the fees inside.' };
@@ -421,7 +421,7 @@ export const WORKFLOW_SCHEMAS: Readonly<Record<string, Schema>> = Object.freeze(
     actions: { type: 'array', description: 'Every step the user asked for, in their order, one to eight. Payments to different recipients, each a TRANSFER with its own recipient and amount, become one Batch Payment.', items: AGENT_ACTION },
     reuse: { ...property('ACTION', 'reuse'), description: 'For one step that takes values from an existing step you cannot see in full ("send it to the same address"): which step and which fields. Null otherwise.' },
     draft: { type: ['boolean', 'null'], description: 'True only when the user asks FloFi to build the workflow or Canvas now and set the missing values themselves ' +
-      '("just build it, I will fill in the amounts", "monta o fluxo que eu coloco os valores"): send every step, unknown amounts null, instead of asking; not for Solana pools. Null otherwise.' },
+      '("just build it, I will fill in the amounts", "monta o fluxo que eu coloco os valores"): send every step, unknown amounts null, instead of asking (shares stay); not for Solana pools. Null otherwise.' },
     placement: PLACEMENT, feesIncluded: FEES_INCLUDED, routeProfile: ROUTE_PROFILE,
     repeats: { type: ['boolean', 'null'], description: 'True only when a RECURRING_PLAN of propose_automations is to repeat these steps ("send Ana 10 USDC every Friday"): make both. A swap or an Aave deposit on a schedule, or a swap on a condition, is propose_automations alone, with no step here unless they also want it now. Null otherwise.' },
   })) as Schema,

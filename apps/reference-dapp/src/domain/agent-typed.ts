@@ -19,8 +19,8 @@ import { amountReadings, canonicalDecimal } from './written-number';
 
 export type AgentShare = TypedShare;
 export const AGENT_SHARE_KINDS = ['ALL', 'PERCENT', 'FRACTION', 'ALL_EXCEPT'] as const;
-/** BUILD-FLOFI-UFA-003: how much a new step takes, when it is no amount of the token: a share of a balance, or a value in dollars. */
-export const STEP_SHARE_KINDS = [...AGENT_SHARE_KINDS, 'USD'] as const;
+/** BUILD-FLOFI-UFA-003: how much a new step takes, when it is no amount of the token: a share of a balance, a part of what an earlier step delivers, or a value in dollars. */
+export const STEP_SHARE_KINDS = [...AGENT_SHARE_KINDS, 'PART', 'USD'] as const;
 export const AMOUNT_CHANGE_OPS = ['INCREASE', 'DECREASE', 'MULTIPLY'] as const;
 /** A change of an amount the request already has: FloFi computes the result, in the asset's own units. */
 export type AgentAmountChange = { readonly op: (typeof AMOUNT_CHANGE_OPS)[number]; readonly value: string; readonly unit: 'TOKEN' | 'PERCENT' };
@@ -29,7 +29,7 @@ export type AgentAmountChange = { readonly op: (typeof AMOUNT_CHANGE_OPS)[number
  * An address the person typed goes in the intent itself.
  */
 export type AgentRecipientRef = 'SELF' | 'NAMED' | `#${number}`;
-export type AgentStep = { readonly routeProfile?: RouteProfile; readonly share?: AgentShare; /** The amount as a value in dollars, never as an amount of a dollar token: FloFi converts it at an observed price. */ readonly worth?: string; readonly amountSaid?: string; /** BUILD-FLOFI-UFA-005: the amount is the most to spend, with every fee inside it. */ readonly feesIncluded?: true; readonly recipientRef?: AgentRecipientRef; readonly recipientName?: string;
+export type AgentStep = { readonly routeProfile?: RouteProfile; readonly share?: AgentShare; /** BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P01): the share is of what an earlier step delivers (`PART`). Any other is of the wallet's own balance. */ readonly ofStep?: true; /** The amount as a value in dollars, never as an amount of a dollar token: FloFi converts it at an observed price. */ readonly worth?: string; readonly amountSaid?: string; /** BUILD-FLOFI-UFA-005: the amount is the most to spend, with every fee inside it. */ readonly feesIncluded?: true; readonly recipientRef?: AgentRecipientRef; readonly recipientName?: string;
   /** Set by FloFi alone, from its own button: the saved recipient picked among several. Never read from a model's answer. */ readonly recipientId?: string };
 export const AGENT_PAYMENT_OPS = ['ADD', 'CHANGE', 'EACH', 'REMOVE'] as const;
 /** Which payment of a Batch Payment a change is about: one more, one of its recipients (by contact number, name or address), or every one. */
@@ -81,7 +81,8 @@ function worthOf(value: Fields, field: string): string | undefined {
   return DECIMAL.test(number) && /[1-9]/.test(number) ? number : wrong(`${field}.share.value`, 'expected a value in dollars like "20" or "19.90"');
 }
 function stepOf(value: Fields, field: string): AgentStep {
-  const worth = worthOf(value, field), share = isFields(value.share) && value.share.kind === 'USD' ? undefined : shareOf(value.share, `${field}.share`), said = value.amountSaid;
+  const part = isFields(value.share) && value.share.kind === 'PART' ? { ...value.share, kind: typeof value.share.value === 'string' && value.share.value.includes('/') ? 'FRACTION' : 'PERCENT' } : null;
+  const worth = worthOf(value, field), share = isFields(value.share) && value.share.kind === 'USD' ? undefined : shareOf(part ?? value.share, `${field}.share`), said = value.amountSaid;
   const quote = absent(said) || said === '' ? undefined : words(said, AGENT_TYPED_LIMITS.maxQuote) ?? wrong(`${field}.amountSaid`, 'expected the short piece of the user\'s own message that states the amount');
   const ref = absent(value.recipientRef) ? undefined : contactNumber(value.recipientRef) ?? one(['SELF', 'NAMED'] as const, value.recipientRef)
     ?? wrong(`${field}.recipientRef`, 'expected "SELF", "NAMED" or a contact number like "#1"');
@@ -90,7 +91,7 @@ function stepOf(value: Fields, field: string): AgentStep {
   // A name given without its reference is the same statement.
   const whose = ref ?? (name ? 'NAMED' as const : undefined);
   const routeProfile = absent(value.routeProfile) ? null : one(routeProfiles, value.routeProfile) ?? wrong(field, 'unknown route profile');
-  return { ...routeProfile ? { routeProfile } : {}, ...share ? { share } : worth ? { worth } : {}, ...quote ? { amountSaid: quote } : {}, ...value.feesIncluded === true ? { feesIncluded: true as const } : {}, ...whose ? { recipientRef: whose } : {}, ...whose === 'NAMED' ? { recipientName: name! } : {} };
+  return { ...routeProfile ? { routeProfile } : {}, ...share ? { share, ...part || value.ofStep === true ? { ofStep: true as const } : {} } : worth ? { worth } : {}, ...quote ? { amountSaid: quote } : {}, ...value.feesIncluded === true ? { feesIncluded: true as const } : {}, ...whose ? { recipientRef: whose } : {}, ...whose === 'NAMED' ? { recipientName: name! } : {} };
 }
 function amountChangeOf(value: unknown, field: string): AgentAmountChange | undefined {
   if (absent(value)) return undefined;
@@ -117,6 +118,7 @@ export function readAgentTyped(value: unknown): AgentTyped {
   const steps = Array.isArray(value.steps) ? value.steps.slice(0, AGENT_TYPED_LIMITS.maxSteps).map((step, index) => stepOf(isFields(step) ? step : {}, `actions[${index}]`)) : [];
   const change = isFields(value.change) ? { ...stepOf(value.change, 'changes'), ...optional('amountChange', amountChangeOf(value.change.amountChange, 'changes.amountChange')),
     ...optional('protocol', protocolOf(value.change.protocol, 'changes.protocol')), ...optional('payment', paymentOf(value.change.payment, 'payment')) } : null;
+  if (isFields(value.goal) && isFields(value.goal.share) && value.goal.share.kind === 'PART') return wrong('goal.share', 'a goal has no earlier step: expected a share of the balance');
   const goal = isFields(value.goal) ? { ...stepOf(value.goal, 'goal'), ...optional('protocol', protocolOf(value.goal.protocol, 'goal.protocol')) } : null;
   const filled = (fields: object | null): boolean => Boolean(fields && Object.keys(fields).length);
   return { ...steps.some(filled) ? { steps } : {}, ...filled(change) ? { change: change! } : {}, ...filled(goal) ? { goal: goal! } : {},

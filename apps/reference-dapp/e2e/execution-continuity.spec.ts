@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Real public-swap UI/API/durable runtime, synthetic loopback RPC and explicit scripted owner confirmations. No public broadcast. */
 import type { APIRequestContext, Page } from '@playwright/test';
-import { test, expect, AUTHORIZE_REVIEW, openReview, simulateStageAction } from './fixtures';
+import { test, expect, AUTHORIZE_REVIEW, openReview, runAction, simulateStageAction } from './fixtures';
 import { installJourneyWallet, synchronizeWallet, walletRequests } from './journey-fixtures';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
 import { createDatabase } from '@defi-workflow-engine/cloud-runtime';
@@ -32,7 +32,7 @@ async function expectNewVisitHistory(page: Page, view: 'Executed' | 'Needs atten
 }
 /** BUILD-SOLANA-TRANSFER-UX-001: the one owner action after a simulation (Review acceptance, then the wallet request). */
 // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (C1): "Execute workflow" where the Review covers the whole workflow, "Authorize in wallet" during a run.
-const authorize = (page: Page) => page.locator('.canvas-primary-action').getByRole('button', { name: AUTHORIZE_REVIEW });
+const authorize = (page: Page) => runAction(page).getByRole('button', { name: AUTHORIZE_REVIEW });
 async function durable(id: string) {
   const url = process.env.FLOFI_E2E_DATABASE_URL!;
   if (!['127.0.0.1', 'localhost', '[::1]'].includes(new URL(url).hostname)) throw Error('LOOPBACK_DATABASE_REQUIRED');
@@ -121,11 +121,11 @@ test('production regression: same MetaMask/account/Base Sepolia → approval CON
   expect(await owner.sends()).toBe(1);
   await synchronizeWallet(page);
   await expect(summary(page)).not.toContainText(falseWalletChange);
-  const next = page.locator('.canvas-primary-action').getByRole('button', { name: 'Continue to swap', exact: true });
+  const next = runAction(page).getByRole('button', { name: 'Continue to swap', exact: true });
   await expect(next).toBeEnabled();
   // A settled approval has no unresolved status check. Navigation/rerenders
   // must never repeat it or submit the still-unattempted swap.
-  await expect(page.locator('.canvas-primary-action').getByRole('button', { name: 'Check status', exact: true })).toHaveCount(0);
+  await expect(runAction(page).getByRole('button', { name: 'Check status', exact: true })).toHaveCount(0);
   // V2 UX cleanup 001: the public Simulate panel has no Review & Authorization summary; no false wallet change is said anywhere on the page.
   await stage(page, 'Simulate'); await expect(page.locator('main')).not.toContainText(falseWalletChange);
   await stage(page, 'Execute'); await expect(next).toBeEnabled();
@@ -137,7 +137,9 @@ test('production regression: same MetaMask/account/Base Sepolia → approval CON
   expect(await owner.sends()).toBe(1);
   await synchronizeWallet(page); await owner.confirm();
   await expect(summary(page)).toContainText('Execution completed');
-  await expect(summary(page)).toContainText('1 of 1');
+  // P07: the card itself says it completed, with the amount the record proved.
+  await expect(page.locator('.canvas-execution-badge[data-visual="done"]')).toHaveCount(1);
+  await expect(page.locator('.simulation-workflow-canvas .composer-card').first()).toContainText('0.0005');
   expect(await owner.sends()).toBe(2);
   expect(await durable(id!)).toEqual({ runs: [{ status: 'RECONCILED', has_evidence: true }], attempts: [
     { step: 'APPROVAL', state: 'CONFIRMED', reconciled: true }, { step: 'SWAP', state: 'CONFIRMED', reconciled: true },
@@ -148,7 +150,7 @@ test('production regression: same MetaMask/account/Base Sepolia → approval CON
   // A clean result is read in the compact result beside the Canvas, with both transactions one press from their explorer.
   await expect(summary(page).getByRole('link', { name: /View token approval/ })).toHaveCount(1);
   await expect(summary(page).getByRole('link', { name: /View transaction/ })).toHaveCount(1);
-  await expect(summary(page).getByRole('button', { name: 'View in Dashboard', exact: true })).toBeVisible();
+  await expect(summary(page).getByRole('button', { name: 'View in dashboard', exact: true })).toBeVisible();
   await reloadBuilder(page); await stage(page, 'Execute');
   await expect(summary(page)).toContainText('Execution completed');
   await expect(page.getByRole('main', { name: 'Execution workspace', exact: true })).toContainText('Showing the saved execution.');
@@ -211,11 +213,11 @@ test('production regression: same MetaMask/account/Base Sepolia → approval CON
 test('reload after confirmed approval recovers the same run and refreshes its quote without resending approval', async ({ page, request }) => {
   const owner = await setup(page, request), id = await pointer(page);
   await authorize(page).click(); await owner.confirm();
-  await expect(page.locator('.canvas-primary-action').getByRole('button', { name: 'Continue to swap', exact: true })).toBeEnabled();
+  await expect(runAction(page).getByRole('button', { name: 'Continue to swap', exact: true })).toBeEnabled();
   await reloadBuilder(page); await stage(page, 'Execute');
   await expect(summary(page)).toContainText('Current execution restored');
   expect(await pointer(page)).toBe(id); expect(await owner.sends()).toBe(1);
-  await expect(page.locator('.canvas-primary-action').getByRole('button', { name: 'Continue to swap', exact: true })).toHaveCount(0);
+  await expect(runAction(page).getByRole('button', { name: 'Continue to swap', exact: true })).toHaveCount(0);
   await stage(page, 'Simulate');
   // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (B2): Simulate's one action, before a valid result, is in its contextual panel (the simulated canvas
   // carries no action; the footer only leads to Execute).
@@ -227,7 +229,7 @@ test('reload after confirmed approval recovers the same run and refreshes its qu
   await authorize(page).click();
   await expect.poll(owner.requested).toBe(2);
   expect(await pointer(page)).toBe(id); expect(await owner.sends()).toBe(1);
-  await expect(page.locator('.canvas-primary-action').getByRole('button', { name: 'Continue to swap', exact: true })).toHaveCount(0);
+  await expect(runAction(page).getByRole('button', { name: 'Continue to swap', exact: true })).toHaveCount(0);
   await owner.confirm();
   await expect(summary(page)).toContainText('Execution completed');
   expect(await owner.sends()).toBe(2); expect(owner.requested()).toBe(2);
@@ -236,11 +238,11 @@ test('reload after confirmed approval recovers the same run and refreshes its qu
 test('lost second wallet response stays uncertain across sync and reload and never blindly retries', async ({ page, request }) => {
   const owner = await setup(page, request, 2), id = await pointer(page);
   await authorize(page).click(); await owner.confirm();
-  const next = page.locator('.canvas-primary-action').getByRole('button', { name: 'Continue to swap', exact: true });
+  const next = runAction(page).getByRole('button', { name: 'Continue to swap', exact: true });
   await expect(next).toBeEnabled(); await next.click(); await owner.confirm();
   await expect(summary(page)).toContainText('Execution status unresolved');
   await synchronizeWallet(page);
-  await expect(page.locator('.canvas-primary-action').getByRole('button', { name: /Continue to|Authorize in wallet|Authorize workflow|Execute workflow|Retry|Try again/ })).toHaveCount(0);
+  await expect(runAction(page).getByRole('button', { name: /Continue to|Authorize in wallet|Authorize workflow|Execute workflow|Sign and execute|Approve token use|Retry|Try again/ })).toHaveCount(0);
   expect((await durable(id!)).attempts).toMatchObject([{ step: 'APPROVAL', state: 'CONFIRMED' }, { step: 'SWAP', state: 'UNKNOWN' }]);
   expect(await owner.sends()).toBe(2); expect(owner.requested()).toBe(2);
   // BUILD-SOLANA-MAINNET-001 (requirement E): even on a new visit (no tab session), an execution that still needs the owner is brought back to observe.
@@ -249,8 +251,8 @@ test('lost second wallet response stays uncertain across sync and reload and nev
   await expect(page.locator('[data-appv2]')).toHaveAttribute('data-area', 'editor', { timeout: 30_000 });
   await continueToBuilder(page); await stage(page, 'Execute');
   await expect(summary(page)).toContainText('Execution status unresolved');
-  await expect(page.locator('.canvas-primary-action').getByRole('button', { name: /Continue to|Authorize in wallet|Authorize workflow|Execute workflow|Retry|Try again/ })).toHaveCount(0);
+  await expect(runAction(page).getByRole('button', { name: /Continue to|Authorize in wallet|Authorize workflow|Execute workflow|Sign and execute|Approve token use|Retry|Try again/ })).toHaveCount(0);
   await expectNewVisitHistory(page, 'Needs attention', 'Unresolved');
   expect(await pointer(page)).toBe(id); expect(await owner.sends()).toBe(2); expect(owner.requested()).toBe(2);
-  await expect(page.locator('.canvas-primary-action').getByRole('button', { name: /Continue to|Authorize in wallet|Authorize workflow|Execute workflow|Retry|Try again/ })).toHaveCount(0);
+  await expect(runAction(page).getByRole('button', { name: /Continue to|Authorize in wallet|Authorize workflow|Execute workflow|Sign and execute|Approve token use|Retry|Try again/ })).toHaveCount(0);
 });

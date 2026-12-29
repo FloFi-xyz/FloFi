@@ -25,7 +25,7 @@ vi.mock('@xyflow/react', async () => {
   return {
     ReactFlow: (props: Graph & { nodeTypes: { workflow: React.ComponentType } }) => {
       fixture.graph = props;
-      return React.createElement('div', { 'data-projected-graph': '' }, props.nodes.map(node => React.createElement(props.nodeTypes.workflow, { key: node.id, data: node.data } as React.Attributes)));
+      return React.createElement('div', { 'data-projected-graph': '' }, props.nodes.map(node => React.createElement(props.nodeTypes.workflow, { key: node.id, id: node.id, data: node.data } as React.Attributes)));
     },
     Background: () => null, Controls: () => null, Handle: () => null, Panel: ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children),
     Position: { Top: 'top', Bottom: 'bottom', Left: 'left', Right: 'right' }, MarkerType: { ArrowClosed: 'arrowclosed' },
@@ -55,6 +55,34 @@ const render = (props: Partial<Parameters<typeof SimulateWorkflowCanvas>[0]> = {
 beforeEach(() => { fixture.quotes = 0; authorComposition(); });
 
 describe('Live Canvas on the existing read-only Canvas', () => {
+  it('BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P04): one action, under the running card only, whatever the number of steps; none is reserved under a later one', () => {
+    const ids = composerActions(fixture.store.state.workflow).map(n => n.nodeId);
+    expect(ids.length).toBeGreaterThan(2);
+    expect(render({ execution: execution(['authorize']) }).html).not.toContain('data-step-action');
+    ids.forEach((nodeId, index) => {
+      const html = render({ execution: execution([...ids.slice(0, index).map(() => 'done' as const), 'authorize']), stepAction: { nodeId, control: createElement('button', { type: 'button' }, 'ROUND') } }).html;
+      expect(html.match(/data-step-action/g)).toHaveLength(1);
+      expect(html.slice(0, html.indexOf('data-step-action')).match(/class="composer-card-head"/g)).toHaveLength(index + 1);
+    });
+  });
+  it('BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P07): a step that spends what was delivered shows that amount, never the one written before; the others are untouched', () => {
+    const { context } = fixture.store; let state = editorReducer(initialEditor(), canvasAddCommand('swap', 0, null, '1'), context);
+    state = editorReducer(state, canvasAddCommand('swap', 1, null, '2'), context); expect(state.error).toBeNull();
+    Object.assign(fixture.store, { state });
+    const ids = composerActions(state.workflow).map(n => n.nodeId), step = composerActions(state.workflow)[1]!;
+    const amounts = () => render({ execution: execution(['done']) }).graph.nodes.map(n => (n.data.summary as { amount: string }).amount), written = amounts();
+    const units = /"amount":"(\d+)"/.exec(JSON.stringify(step.inputs))![1]!;
+    // The runtime's own one-step workflow, as the sequence projects it.
+    const bound = { ...state.workflow, resourceEdges: [], nodes: [JSON.parse(JSON.stringify(step).replaceAll(`"${units}"`, `"${BigInt(units) * 3n}"`)) as typeof step] };
+    const at = (cursor: number, funding: object[]) => Object.assign(fixture.store, { runtimeWorkflow: bound, sequence: { finished: false, cursor, current: { funding }, completed: [{}], steps: ids.map((nodeId, i) => ({ nodeId, funding: i === cursor ? funding : [] })) } });
+    at(1, [{ fundedBy: 0 }]);
+    const shown = amounts();
+    expect(ids).toHaveLength(2); expect(shown[0]).toBe(written[0]); expect(parseFloat(shown[1]!)).toBeCloseTo(parseFloat(written[1]!) * 3); expect(shown[1]).not.toBe(written[1]);
+    at(1, []); expect(amounts()).toEqual(written);
+    // A delivery that cannot be proven binds nothing: no amount is passed off as what arrived.
+    at(1, [{ fundedBy: 0 }]); (fixture.store as unknown as { sequence: object }).sequence = { ...(fixture.store as unknown as { sequence: object }).sequence, fundingIssue: 'DELIVERY_NOT_PROVEN' };
+    expect(amounts()).toEqual(written);
+  });
   it('keeps the same cards, positions, connections and card content while it colors them from the record', () => {
     const before = render();
     const nodesBefore = before.graph.nodes.map(n => ({ id: n.id, position: n.position })), edgesBefore = before.graph.edges.map(e => [e.id, e.source, e.target]);

@@ -60,8 +60,10 @@ async function say(page: Page, text: string, label: string) {
   await expect(cards).toHaveCount(before + 1, { timeout: 20_000 });
   await expect(cards.nth(before)).toContainText(label);
 }
+const AUTHORIZE = 'Sign and execute';
 const panel = (page: Page) => page.getByRole('region', { name: 'Whole workflow', exact: true });
-const footerAction = (page: Page) => page.locator('.summary-bar .summary-primary-action');
+/** BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P04): with the Canvas open the Review's ONE action is the round button under the card to sign. */
+const cardAction = (page: Page) => page.locator('.canvas-step-action');
 /**
  * Every visible text of a button or link the page ever rendered that matches `MANUAL` (a second step or a manual status check), recorded in the
  * test process as it appears — so a control shown for a moment, or before a reload, is still seen.
@@ -134,7 +136,7 @@ async function simulateAndReview(page: Page, log: WalletRecorder) {
   await expect(panel(page).getByRole('heading', { name: 'Check your operation', exact: true })).toBeVisible({ timeout: 60_000 });
   await expect(panel(page).getByRole('list', { name: 'Steps', exact: true }).first()).toContainText(/Swap\s*0\.0006 WETH → (≈ )?[\d.,]+ USDC/, { timeout: 60_000 });
   await expect(panel(page).locator('.review-wallet-asks')).toContainText('Expected wallet confirmations1');
-  await expect(page.locator('main, .summary-bar').getByRole('button', { name: 'Execute workflow', exact: true })).toHaveCount(1);
+  await expect(page.locator('main, .summary-bar').getByRole('button', { name: AUTHORIZE, exact: true })).toHaveCount(1);
   expect(log.methods).toContain('wallet_getCapabilities');
   expect(log.asking()).toEqual([]);
   expect(log.sent).toEqual([]);
@@ -161,7 +163,7 @@ test('insufficient allowance: one Authorize asks the wallet for ONE wallet_sendC
 
   // The Authorize window: ONE click, then nothing but the wallet's batch and its status reads until the run completed.
   const authorizeFrom = log.mark();
-  await footerAction(page).getByRole('button', { name: 'Execute workflow', exact: true }).click();
+  await cardAction(page).getByRole('button', { name: AUTHORIZE, exact: true }).click();
   await expect(panel(page)).toHaveAttribute('data-run-state', 'COMPLETED', { timeout: 90_000 });
   await expect(panel(page).locator('[role=status]', { hasText: 'Workflow completed' })).toBeVisible();
   const inWindow = log.counts(authorizeFrom);
@@ -195,8 +197,8 @@ test('insufficient allowance: one Authorize asks the wallet for ONE wallet_sendC
   // The completed result is the existing one (the card marked Completed, the run's reconciled step); no second step, no manual status check
   // was ever offered.
   await expect(page.locator('.composer-card').filter({ hasText: 'Swap' }).first()).toContainText('Completed');
-  await expect(panel(page)).toContainText('You received');
-  await expect(panel(page).getByRole('button', { name: 'Execute workflow', exact: true })).toHaveCount(0);
+  await expect(page.locator('.composer-card').filter({ hasText: 'Swap' }).first()).toContainText('You received');
+  await expect(panel(page).getByRole('button', { name: AUTHORIZE, exact: true })).toHaveCount(0);
   expect(manual).toEqual([]);
 
   // Reload: the Canvas keeps its workflow id, so the run is THIS workflow's own; it is followed from FloFi (loaded by the owner's click where the
@@ -219,7 +221,7 @@ test('insufficient allowance: one Authorize asks the wallet for ONE wallet_sendC
   }
   await expect(panel(page)).toHaveAttribute('data-run-state', 'COMPLETED', { timeout: 60_000 });
   await expect(panel(page).locator('[role=status]', { hasText: 'Workflow completed' })).toBeVisible();
-  await expect(panel(page).getByRole('button', { name: 'Execute workflow', exact: true })).toHaveCount(0);
+  await expect(panel(page).getByRole('button', { name: AUTHORIZE, exact: true })).toHaveCount(0);
   const settledFrom = Date.now();
   await expect.poll(() => log.sent.length !== 1 ? `SENT ${log.sent.length}` : log.asking(reloaded).length ? `ASKED ${log.asking(reloaded).join(',')}`
     : Date.now() - settledFrom < 5_000 ? 'SETTLING' : 'SETTLED', { timeout: 15_000, intervals: [250] }).toBe('SETTLED');
@@ -237,7 +239,7 @@ test('BUILD-FLOFI-PRODUCT-FIX-008 (P06): after a completed run the next operatio
   const { owner, log } = await begin(page), chat = page.getByRole('log', { name: 'Conversation' });
   const shown = async () => JSON.parse(await readWorkflowIr(page)) as { workflowId: string; revision: number; nodes: unknown[] };
   await simulateAndReview(page, log);
-  await footerAction(page).getByRole('button', { name: 'Execute workflow', exact: true }).click();
+  await cardAction(page).getByRole('button', { name: AUTHORIZE, exact: true }).click();
   await expect(panel(page)).toHaveAttribute('data-run-state', 'COMPLETED', { timeout: 90_000 });
   const first = await shown(), asked = log.asking().length;
 
@@ -273,7 +275,7 @@ test('existing sufficient allowance: ONE wallet_sendCalls with the swap only (no
   const { owner, log, manual } = await begin(page, { allowance: AMOUNT_IN });
   await simulateAndReview(page, log);
   const authorizeFrom = log.mark();
-  await footerAction(page).getByRole('button', { name: 'Execute workflow', exact: true }).click();
+  await cardAction(page).getByRole('button', { name: AUTHORIZE, exact: true }).click();
   await expect(panel(page)).toHaveAttribute('data-run-state', 'COMPLETED', { timeout: 90_000 });
   await expect(panel(page).locator('[role=status]', { hasText: 'Workflow completed' })).toBeVisible();
   console.log(`[single-card] sufficient allowance: wallet requests in the Authorize window ${JSON.stringify(log.counts(authorizeFrom))}; whole test ${JSON.stringify(log.counts())}`);
@@ -299,7 +301,7 @@ test('declined in the wallet (EIP-1193 4001): nothing executes, the one request 
   const { owner, log, manual } = await begin(page, { sendCalls: 'reject' });
   await simulateAndReview(page, log);
   const authorizeFrom = log.mark();
-  await footerAction(page).getByRole('button', { name: 'Execute workflow', exact: true }).click();
+  await cardAction(page).getByRole('button', { name: AUTHORIZE, exact: true }).click();
   // The existing inline error of a declined wallet request.
   await expect(panel(page).getByRole('alert')).toContainText('You declined the request in your wallet. Nothing was sent.', { timeout: 90_000 });
   // No automatic retry: for 5 more seconds the wallet is asked nothing else that prompts.
@@ -326,7 +328,7 @@ test('declined in the wallet (EIP-1193 4001): nothing executes, the one request 
 test('an atomicity refusal stays on the same run after a reload and requires a chain check before separate confirmations', async ({ page, networkGuard }) => {
   const { owner, log } = await begin(page, { sendCalls: 'unsupported' });
   await simulateAndReview(page, log);
-  await footerAction(page).getByRole('button', { name: 'Execute workflow', exact: true }).click();
+  await cardAction(page).getByRole('button', { name: AUTHORIZE, exact: true }).click();
   const refusal = () => panel(page).getByRole('status').filter({ hasText: 'Your wallet refused the batch.' });
   await expect(refusal()).toContainText('FloFi can check the network for separate confirmations after', { timeout: 90_000 });
   const before = await stored(owner);
@@ -348,7 +350,7 @@ test('an atomicity refusal stays on the same run after a reload and requires a c
   }
   await expect(refusal()).toBeVisible();
   await expect(page.getByRole('button', { name: 'Confirm the batch steps separately' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Execute workflow', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: AUTHORIZE, exact: true })).toHaveCount(0);
   expect((await stored(owner)).runs.map(run => run.run_id)).toEqual(before.runs.map(run => run.run_id));
   expect(log.asking()).toEqual(['wallet_sendCalls']);
   expect(await control<number>('MOCK_batches')).toBe(0);
@@ -373,7 +375,7 @@ test('a wallet without atomic batching on Base: no wallet_sendCalls; the card ke
   await page.waitForTimeout(5_000);
   console.log(`[single-card] no atomic batching: wallet requests ${JSON.stringify(log.counts())}`);
   await expect(page.getByText(/^(Review before authorizing|Check your operation)$/)).toHaveCount(0);
-  await expect(page.locator('main, .summary-bar').getByRole('button', { name: 'Execute workflow', exact: true })).toHaveCount(0);
+  await expect(page.locator('main, .summary-bar').getByRole('button', { name: AUTHORIZE, exact: true })).toHaveCount(0);
   // Execute after the fallback shows only the card's own flow: never the whole-workflow Review, its mechanism sentence or a second primary action
   // ("Review whole workflow" / "Review again") beside the card's own (final frontend-ux review).
   await openEditorSection(page, 'Execute');

@@ -3,7 +3,7 @@ import { AGENT_COPY, agentTypedOf, BALANCE_ANSWER, changedAmount, contactNumber,
 import { holdsRecoveryPhrase } from './bip39-english';
 import { typesExportedKey, withoutExportedKeys } from './exported-keys';
 import { looksForSource, mostOf, needed, placeName, resolveSource, SOURCE_COPY, type FinancialAmount, type FinancialIntent, type FundingNeed, type FundingSource, type Signers } from './financial-intent';
-import { relativeAnswerIn, relativeAmountIn, walletShare, type RelativeAmount } from './relative-amount';
+import { relativeAnswerIn, relativeAmountIn, relativeUnits, walletShare, type RelativeAmount } from './relative-amount';
 import { figureOfAnother, spokenNumbers, type WrittenPart } from './written-number';
 import { parseCloakIntent } from './cloak-intent';
 import { visualPlaceholders } from './copilot-visuals';
@@ -90,7 +90,7 @@ import { lexiconAssets, lexiconNetworks, lexiconSuggestions, LEXICON_LIMITS, mer
   type LexiconTarget, type MemoryStatement } from './copilot-lexicon';
 import { learningCopy, MEMORY_NO, MEMORY_YES, refusalFor, suggestionNote, targetLabel, usedNote } from './copilot-learning-copy';
 import { lintWorkflow } from '@defi-workflow-engine/reference-linter';
-import { workflowSequence } from './workflow-sequence';
+import { stepAssets, stepProjection, workflowSequence } from './workflow-sequence';
 import { networkCapabilityProfile, swapCatalogAnswer, swapCatalogQuestion } from './intelligence/capability-api';
 import { fiatReference, lookupAsset } from './intelligence/asset-resolution';
 import { alternativeSource, amountSource, amountBalance, feeOnTopFor, relativeShortcut, shortcutAnswer, shortcutFigure, workflowTouches, NATIVE_FEE_RESERVE, type AwaitingAmount } from './amount-shortcuts';
@@ -169,6 +169,7 @@ type Draft = { readonly expected?: readonly DraftField[]; readonly validated?: r
    * balance shortcut answers FloFi's amount question with it from a fresh read (never a guessed number).
    */
   readonly relative?: RelativeAmount;
+  /** The (0-based) step of a request of several whose own amount is what FloFi asks: an answer, a share or a balance button fills that step alone. */ readonly amountStep?: number;
   /** BUILD-FLOFI-AI-ORCHESTRATION-001: the turn FloFi asked in (`ledger.turns`): a value on its own typed after something else was said is no longer only its answer. */ readonly at?: number;
   /** The question and the buttons shown, so "yes" never guesses among several. */ readonly question?: string; readonly shown?: readonly string[];
   /** The question as the history has it, when that is not its text (`sealed`). */ readonly line?: string;
@@ -219,7 +220,9 @@ type Extras = { readonly carried?: readonly CarriedField[]; readonly swap?: Swap
   /** What FloFi computed for the change being applied ("100 → 600 USDC"), said with the proposal. */ readonly noted?: string;
   /** The request restates a proposal still open: "to 4 USDC" is its new amount, never an amount to receive. */ readonly revised?: true;
   /** The steps of a request of several whose amount is FloFi's own arithmetic on a change the person asked for ("10% more"): no number to look for in the words. */
-  readonly computed?: readonly number[] };
+  readonly computed?: readonly number[];
+  /** A draft whose open amounts the surface could not read: it is laid out with them left to set. */ readonly draftNow?: true;
+  /** `stepQuoteAsked` only: FloFi's cap question names the earlier step to quote. */ readonly quoting?: true };
 /** What the agent typed for one action of the request: its own entry, or the change or goal the request is. */
 const stepTyped = ({ typed }: Extras, index: number): AgentStep => typed?.steps?.[index] ?? (index === 0 ? typed?.change ?? typed?.goal : undefined) ?? {};
 const withStepTyped = (extras: Extras, index: number, step: AgentStep): Extras => {
@@ -556,6 +559,7 @@ export type CopilotReply = {
   /** The person asked for the language of FloFi's own messages in this conversation; null: whichever they write in. The engine keeps it (`CopilotConversation.languageSet`); a surface with words of its own takes it here. */ readonly languageSet?: CopilotLanguage | null;
   /** The proposals this answer dropped, as the surface was given them: it closes their cards. Nobody had created them. */ readonly automationsDismissed?: readonly AutomationInput[];
   readonly options: readonly string[]; readonly automation?: AutomationInput; readonly command?: Command; readonly sentence?: string; readonly topic?: CopilotQuestionTopic;
+  /** `stepQuoteAsked` only: the earlier step whose indicative delivery caps the step asked about. Never shown and never stored. */ readonly stepQuote?: StepQuote;
   /** BUILD-P1: the pool whose current price FloFi needs before it can continue (read-only; see `CopilotEnvironment.poolReads`). */
   readonly pool?: PoolRef;
   /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the lending read FloFi needs before it can answer (read-only; see `CopilotEnvironment.lendingReads`). */
@@ -575,6 +579,8 @@ export type CopilotReply = {
    *  observations about the user's words (stored by the caller only when persistent automatic learning is permitted) and content-free events. */
   readonly learning?: ReplyLearning;
 };
+/** One step of a request on its own, as the quote service takes it, and whose wallets it leaves from and arrives in. */
+export type StepQuote = { readonly step: number; readonly workflow: Workflow; readonly owner: string; readonly destination: string; readonly decimals: number };
 export type ReplyLearning = { readonly used: readonly LexiconEntry[]; readonly signals: readonly LearningSignal[]; readonly observations?: readonly LearningObservation[];
   readonly events?: readonly AdaptationEvent[] };
 /**
@@ -949,6 +955,8 @@ const withUser = (state: CopilotConversation, text: string, agent: boolean = sta
   segment: state.draft?.grounding ? [state.draft.grounding.slice(-(COPILOT_V2_LIMITS.maxRequestCharacters - text.length - 1)), text]
     : [...state.segment, text].slice(-COPILOT_V2_LIMITS.maxSegmentUserTurns),
   transcript: bounded(agent ? [...state.transcript, { ...said, agent: true }] : [...plainEntries(state.transcript), said]) }; };
+/** FloFi's open question asked again as this turn's answer: the next short answer is still to it. */
+const askedNow = (state: CopilotConversation): CopilotConversation => state.draft && state.ledger ? { ...state, draft: { ...state.draft, at: state.ledger.turns } } : state;
 export const closeSegment = (state: CopilotConversation): CopilotConversation => {
   const { askedAt: _asked, ledger: _ledger, slots: _slots, ...rest } = state;
   void _asked; void _ledger; void _slots;
@@ -1835,7 +1843,8 @@ export function awaitingSwapNetwork(state: CopilotConversation): { readonly amou
 /**
  * BUILD-FLOFI-IDENTITY-RECOVERY-UX-001 (UX-02): FloFi's own open question when, and only when, it waits for the AMOUNT of one single action
  * that spends a wallet balance (swap input, bridge, transfer, Aave supply) on a named network and asset, and nothing else is missing. Read from
- * the structured draft (never from the question's wording). Null for a goal plan's amount or cap (a future output), a composition or sequence,
+ * the structured draft (never from the question's wording). In a request of several steps it is the amount of the one step FloFi asks about
+ * (`Draft.amountStep`), which spends the wallet and not an earlier step's delivery. Null for a goal plan's amount or cap (a future output),
  * a liquidity deposit and Borrow/Repay/Withdraw (not a wallet balance; Repay and Withdraw are partial-only). A model-phrased clarification
  * qualifies only when it waits for exactly the amount of one open action whose asset and network the person stated (FIX-01: both
  * clarification paths carry the same structured metadata; the model's wording never widens what a shortcut may do).
@@ -1844,11 +1853,12 @@ export function awaitingSwapNetwork(state: CopilotConversation): { readonly amou
 const dollarsAsked = (draft: Draft): boolean => draft.line === ASKED_SOURCE && stepTyped(draft.extras ?? {}, 0).worth !== undefined;
 export function awaitingAmount(state: CopilotConversation): AwaitingAmount | null {
   const draft = state.draft;
-  if (!draft || !draft.amountFill || draft.depositFill || draft.rangeHold || !draft.question || draft.intent.kind !== 'ACTION') return null;
+  if (!draft || !draft.amountFill || draft.depositFill || draft.rangeHold || !draft.question) return null;
+  const at = draft.amountStep ?? 0, action = draft.intent.kind === 'ACTION' ? draft.intent.action : draft.intent.kind === 'COMPOSITION' && draft.amountStep !== undefined ? draft.intent.actions[at] : undefined;
+  if (!action) return null;
   // Another value in dollars is what is asked there: a figure of the token would be read as one.
   if (dollarsAsked(draft)) return null;
   if ((draft.expected ?? []).length !== 1 || draft.expected![0] !== 'amount' || draft.extras?.planned || draft.extras?.target) return null;
-  const action = draft.intent.action;
   const spent = action.type === 'SWAP' ? { kind: 'SWAP' as const, asset: action.inputAsset, network: action.network }
     : action.type === 'BRIDGE' ? { kind: 'BRIDGE' as const, asset: action.asset, network: action.sourceNetwork }
       : action.type === 'TRANSFER' ? { kind: 'TRANSFER' as const, asset: action.asset, network: action.network }
@@ -1862,12 +1872,12 @@ export function awaitingAmount(state: CopilotConversation): AwaitingAmount | nul
     : { asset: 'asset', network: 'network' };
   const carried = new Set<string>(draft.extras?.carried ?? []), validated = draft.validated ?? [];
   // BUILD-FLOFI-AI-ORCHESTRATION-001: in an agent's request the network and the token are its reading of the whole conversation, checked and named on the proposal.
-  const settled = (field: string, value: string) => draft.extras?.typed !== undefined || carried.has(field) || validated.some(entry => entry.step === 0 && entry.field === field && entry.value === value);
+  const settled = (field: string, value: string) => draft.extras?.typed !== undefined || carried.has(field) || validated.some(entry => entry.step === at && entry.field === field && entry.value === value);
   if (!settled(fields.network, spent.network) || !settled(fields.asset, spent.asset)) return null;
   // Only admitted supply assets. Debt and withdrawal shares are always position-specific.
   if (spent.kind === 'SUPPLY' && !(spent.network === 'SOLANA' ? solanaLendingOffers('supply') : lendingOffers('supply')).some(offer => offer.network.copilot === spent.network && offer.asset.toLowerCase() === spent.asset!.toLowerCase())) return null;
   return { field: 'amount', action: spent.kind, asset: spent.asset, network: spent.network as CopilotNetworkId, question: draft.question,
-    ...action.type === 'SWAP' && action.outputAsset && action.outputAsset !== 'OTHER' && settled('outputAsset', action.outputAsset) ? { canBridge: true as const } : {},
+    ...draft.intent.kind === 'ACTION' && action.type === 'SWAP' && action.outputAsset && action.outputAsset !== 'OTHER' && settled('outputAsset', action.outputAsset) ? { canBridge: true as const } : {},
     ...draft.relative ? { relative: draft.relative } : {} };
 }
 /** The request without its value in dollars, once that is an amount. */
@@ -2095,13 +2105,16 @@ export function resolveWalletShare(state: CopilotConversation, env: CopilotEnvir
   // A first Solana lending deposit may create accounts whose rent the 0.01 SOL reserve was not sized for: native "all" stays the person's choice.
   if (request.action === 'SUPPLY' && source.native && source.ecosystem === 'solana' && request.relative.kind === 'ALL') return null;
   const feeOnTop = feeOnTopFor(request);
-  const share = relativeShortcut(read.units, source, request.relative, { feeOnTop });
+  // What the other steps of the same request already take from this balance is not there for this one: "the rest" is what they leave.
+  const step = draft.amountStep, committed = step === undefined || draft.intent.kind !== 'COMPOSITION' ? 0n : spentElsewhere(draft.intent.actions, step, draft.extras?.capFunded ?? [], source);
+  const rest = request.relative.kind === 'ALL' || request.relative.kind === 'PERCENT' && request.relative.keep !== undefined, held = rest ? read.units > committed ? read.units - committed : 0n : read.units;
+  const share = relativeShortcut(held, source, request.relative, { feeOnTop });
+  const over = committed > 0n && (!share.amount || !rest && !relativeShortcut(read.units - committed > 0n ? read.units - committed : 0n, source, { kind: 'ALL' }, { feeOnTop }).amount
+    || !rest && share.units > relativeShortcut(read.units > committed ? read.units - committed : 0n, source, { kind: 'ALL' }, { feeOnTop }).units);
+  if (over) { const { relative: _over, ...open } = draft; void _over;
+    return { reply: reply('CLARIFICATION', `${STEP_COPY[state.language].over(source.symbol)} ${request.question}`, { options: [] }), next: { ...state, draft: open } }; }
   if (!share.amount) return null;
-  const intent = patchIntent(draft.intent, { amount: share.amount });
-  const result = sealed(tallied(resolveIntent(intent, { ...env.agent ? withDerived(state, env, share.amount) : state, clarifications: 0,
-    transcript: state.transcript.at(-1)?.role === 'assistant' ? state.transcript.slice(0, -1) : state.transcript }, env, null,
-    { ...draft.extras, carried: [...draft.extras?.carried ?? [], 'amount'] }), env), env);
-  if (!result.reply.command) return result;
+  const intent = step === undefined ? patchIntent(draft.intent, { amount: share.amount }) : withStepAmount(draft.intent, step, share.amount);
   const pt = state.language === 'PT', relative = request.relative;
   const portion = relative.kind === 'ALL' ? (pt ? 'Saldo disponível' : 'Available balance') : relative.kind === 'FRACTION'
     ? `${relative.numerator}/${relative.denominator}` : relative.keep !== undefined
@@ -2111,7 +2124,63 @@ export function resolveWalletShare(state: CopilotConversation, env: CopilotEnvir
   const note = [portion, format(share.units), COPILOT_NETWORK_LABEL[request.network], ...reserve
     ? [pt ? `Reserva para taxas de rede de ${format(reserve)}` : `${format(reserve)} reserved for network costs`] : [],
     ...feeOnTop && relative.kind === 'ALL' ? [pt ? 'Espaço para a taxa da FloFi' : 'Room left for the FloFi fee'] : []].join(' · ');
-  return { ...result, reply: { ...result.reply, notes: [note, ...result.reply.notes] } };
+  const extras: Extras = step === undefined ? { ...draft.extras, carried: [...draft.extras?.carried ?? [], 'amount'] }
+    : { ...draft.extras, computed: [...draft.extras?.computed ?? [], step], noted: [draft.extras?.noted, note].filter(Boolean).join(' · ') };
+  const result = sealed(tallied(resolveIntent(intent, { ...env.agent ? withDerived(state, env, share.amount) : state, clarifications: 0, transcript: withoutQuestion(state) }, env, null, extras), env), env);
+  // A request of several says it with its proposal, after whatever is still open of the other steps.
+  return result.reply.command && step === undefined ? { ...result, reply: { ...result.reply, notes: [note, ...result.reply.notes] } } : result;
+}
+const withoutQuestion = (state: CopilotConversation) => state.transcript.at(-1)?.role === 'assistant' ? state.transcript.slice(0, -1) : state.transcript;
+const STEP_COPY = {
+  EN: { over: (asset: string) => `The other steps of this request leave less ${asset} than that share.`, part: (step: number, share: string, earlier: number) => `Step ${step} uses ${share} of what step ${earlier} delivers.`,
+    indicative: 'Quoted amounts are indicative. Each later step uses what actually arrives, up to the limit shown.' },
+  PT: { over: (asset: string) => `Os outros passos deste pedido deixam menos ${asset} do que essa parte.`, part: (step: number, share: string, earlier: number) => `O passo ${step} usa ${share} do que o passo ${earlier} entrega.`,
+    indicative: 'Os valores cotados são indicativos. Cada passo seguinte usa o que realmente chegar, até o limite mostrado.' },
+} as const;
+/** The request with the amount of one of its steps. */
+const withStepAmount = (intent: CopilotIntentV2, at: number, amount: string): CopilotIntentV2 => intent.kind !== 'COMPOSITION' ? intent
+  : { ...intent, actions: intent.actions.map((action, index) => index === at && action.type !== 'LIQUIDITY' ? { ...action, amount } as CopilotAction : action) };
+/** What the other steps of a request take from the same balance of the wallet. A step an earlier one pays for takes nothing from it. */
+function spentElsewhere(actions: readonly CopilotAction[], at: number, funded: readonly number[], source: NonNullable<ReturnType<typeof amountSource>>): bigint {
+  return actions.reduce((total, action, index) => {
+    if (index === at || funded.includes(index) || action.type === 'LIQUIDITY' || action.type === 'BORROW' || action.type === 'WITHDRAW' || action.amount === null) return total;
+    const asset = inputAssetOf(action), network = inputNetworkOf(action), spent = asset && network && network !== 'OTHER' ? amountSource({ asset, network: network as CopilotNetworkId }) : null;
+    if (!spent || spent.chain !== source.chain || spent.native !== source.native || spent.address?.toLowerCase() !== source.address?.toLowerCase()) return total;
+    try { return total + BigInt(parseTokenAmount(action.amount, source.decimals)); } catch { return total; }
+  }, 0n);
+}
+/** The part of an amount a step typed as a share of what it is given, in the token's own units. The whole of it when none was typed; null when it is no such part. */
+function partOfDelivery(amount: string, share: AgentStep['share'], decimals: number): string | null {
+  if (!share) return amount;
+  const relative = walletShare(share, decimals);
+  if (!relative) return null;
+  try { const units = BigInt(parseTokenAmount(amount, decimals)), part = relative.kind === 'ALL' ? units : relativeUnits(units, relative); return part > 0n && part <= units ? formatTokenAmount(part.toString(), decimals) : null; } catch { return null; }
+}
+/**
+ * FloFi's open question for the most a step may use of what an earlier step delivers in another token, as the quote that answers it: the earlier step alone, for the
+ * wallets that would sign it. A real quote is read by the surface (`resolveStepCap`); nobody has to work that amount out. Null for any other question.
+ */
+export function stepQuoteAsked(state: CopilotConversation, env: CopilotEnvironment): StepQuote | null {
+  const { draft } = state;
+  if (!draft?.question || draft.intent.kind !== 'COMPOSITION' || draft.extras?.capStep === undefined || !draft.extras.typed || activeNetworkScope() !== 'PUBLIC_MAINNET' || contextChange(draft.snapshot, snapshotOf(env))) return null;
+  return resolveIntent(draft.intent, { ...state, clarifications: 0 }, env, null, { ...draft.extras, quoting: true }).reply.stepQuote ?? null;
+}
+/** The same request with that step capped by the indicative delivery (or the part of it they asked for). The run still spends only what a reconciled delivery brought, up to it. */
+export function resolveStepCap(state: CopilotConversation, env: CopilotEnvironment, expected: string): Result | null {
+  const asked = stepQuoteAsked(state, env), draft = state.draft;
+  if (!asked || !draft?.extras) return null;
+  const amount = partOfDelivery(expected, stepTyped(draft.extras, asked.step).share, asked.decimals);
+  if (!amount || !(Number(amount) > 0)) return null;
+  const { capStep: _asked, ...rest } = draft.extras; void _asked;
+  return sealed(tallied(resolveIntent(withStepAmount(draft.intent, asked.step, amount), { ...env.agent ? withDerived(state, env, amount) : state, clarifications: 0, transcript: withoutQuestion(state) }, env, null,
+    { ...rest, capFunded: [...rest.capFunded ?? [], asked.step], computed: [...rest.computed ?? [], asked.step] }), env), env);
+}
+/** A draft the person asked for, whose amounts could not be read now: laid out with those left to set, never a question. Null when no draft is open. */
+export function draftAsStands(state: CopilotConversation, env: CopilotEnvironment): Result | null {
+  const { draft } = state, { intent } = draft ?? {};
+  if (!draft?.question || !draft.extras?.typed || draft.extras.draftNow || intent?.kind !== 'ACTION' && intent?.kind !== 'COMPOSITION' || !intent.draft || contextChange(draft.snapshot, snapshotOf(env))) return null;
+  const { capStep: _asked, ...rest } = draft.extras; void _asked;
+  return sealed(tallied(resolveIntent(intent, { ...state, clarifications: 0, transcript: withoutQuestion(state) }, env, null, { ...rest, draftNow: true }), env), env);
 }
 
 /** A reply that is only a number answers Flofi's amount question, when it has exactly one reading. */
@@ -3350,7 +3419,7 @@ function readTurn(current: CopilotConversation, raw: string, env: CopilotEnviron
       // "Half a USDC" is half of one, which the model reads; only a share of what they hold is FloFi's to fill.
       const relative = !readers && amountInWords(text, waiting.asset) ? null : shareAnswerIn(text, waiting.asset);
       if (relative) return { kind: 'LOCAL', reply: reply('CLARIFICATION', draft.question, { options: [] }),
-        next: { ...withUser(state, text), draft: { ...draft, relative, ...draft.extras ? { extras: withoutWorth(draft.extras) } : {} } } };
+        next: askedNow({ ...withUser(state, text), draft: { ...draft, relative, ...draft.extras ? { extras: withoutWorth(draft.extras) } : {} } }) };
       // An explicit choice changes only the funding side. Keep the requested output on the original chain and
       // let the existing universal bridge planner ask for a fresh source amount and validate the route.
       const funding = env.surface === 'TELEGRAM' ? null : /^(?:use (\w+) from|usar (\w+) (?:da|de)) (.+)$/i.exec(text);
@@ -3422,8 +3491,8 @@ function readTurn(current: CopilotConversation, raw: string, env: CopilotEnviron
       if (option?.fill.kind === 'EXTRAS') return local(resolveIntent(draft.intent, next, env, null, { ...extras, ...option.fill.extras }));
       // A deposit FloFi asked for fills a slot of the request: progress, like any other answer to its own question.
       // BUILD-FLOFI-BETA-CRITICAL-RECOVERY-001: the cap FloFi asked for a dependent step of a sequence request fills exactly that step's amount.
-      if (!option && amount && draft.intent.kind === 'COMPOSITION' && extras.capStep !== undefined && draft.intent.actions[extras.capStep]) {
-        const index = extras.capStep, capped = draft.intent.actions[index]!;
+      if (!option && amount && draft.intent.kind === 'COMPOSITION' && draft.intent.actions[extras.capStep ?? draft.amountStep ?? -1]) {
+        const index = extras.capStep ?? draft.amountStep!, capped = draft.intent.actions[index]!;
         // "0.0004 USDC" never answers "the most ETH step 2 may use" (chat review M4): an amount in another token is asked again.
         const written = amountUnit(text), spent = inputAssetOf(capped);
         if (written && spent && !sameWrittenAsset(written, spent))
@@ -3432,6 +3501,9 @@ function readTurn(current: CopilotConversation, raw: string, env: CopilotEnviron
           ? { ...action, amount } as CopilotAction : action) };
         const { capStep: _asked, ...rest } = extras;
         void _asked;
+        // The amount of a step of its own, typed or pressed under a balance: a balance's figure is no model's to read.
+        if (extras.capStep === undefined) { const fromBalance = env.agent === true && waiting !== null && env.balanceAnswer !== false;
+          return local(resolveIntent(patched, answeredDraft(fromBalance ? withDerived(state, env, amount) : state, patched, picked, fromBalance ? BALANCE_ANSWER : undefined), env, null, rest)); }
         return local(resolveIntent(patched, answeredDraft(state, patched, picked), env, null, { ...rest, capFunded: [...rest.capFunded ?? [], index] }));
       }
       if (!option && draft.depositFill) {
@@ -4301,8 +4373,8 @@ const soleAction = (intent: CopilotIntentV2): CopilotAction | null => intent.kin
  * one typed now. What the earlier call typed is never inherited: the new one restates the request.
  */
 function agentCarriedOver(draft: Draft | null, intent: CopilotIntentV2): Extras {
-  const { typed: _typed, computed: _computed, target, carried, market, lending, position, portion, ...rest } = draft ? carriedOver(draft, intent) : {} as Extras;
-  void _typed; void _computed;
+  const { typed: _typed, computed: _computed, noted: _noted, target, carried, market, lending, position, portion, ...rest } = draft ? carriedOver(draft, intent) : {} as Extras;
+  void _typed; void _computed; void _noted;
   if (!draft || operationsOf(draft.intent) !== operationsOf(intent)) return target ? { target } : {};
   const before = soleAction(draft.intent) as Record<string, unknown> | null, after = soleAction(intent) as Record<string, unknown> | null;
   const key = (field: CarriedField) => field === 'slippage' ? 'slippageBps' : field;
@@ -4392,16 +4464,21 @@ function revisedDraft(draft: Draft, intent: Extract<CopilotIntentV2, { kind: 'ED
   if (!applied.ok) return notInRequest(applied.field);
   const { worth } = stepTyped(before, index), { changes: { inputAsset: otherAsset, amount: figure } } = intent, revised = changed.released(applied.base.actions[0]!);
   const dollars = worthAfter(worth, 'amount' in revised && 'amount' in action && action.amount !== revised.amount || typed.change?.share !== undefined, otherAsset ? null : figure, inputAssetOf(revised), state);
-  const now = dollars && 'amount' in revised ? { ...revised, amount: null } as CopilotAction : revised, next: CopilotIntentV2 = draft.intent.kind === 'COMPOSITION' ? { ...draft.intent, language, actions: actions.map((item, place) => place === index ? now : item) }
+  const now = dollars && 'amount' in revised ? { ...revised, amount: null } as CopilotAction : revised, altered = JSON.stringify(now) !== JSON.stringify(action) || typed.change?.share !== undefined;
+  // What FloFi quoted for a later step came from this one as it was: it is quoted again. A figure the person gave stays theirs.
+  const requoted = altered ? (before.capFunded ?? []).filter(place => place > index && before.computed?.includes(place)) : [];
+  const next: CopilotIntentV2 = draft.intent.kind === 'COMPOSITION' ? { ...draft.intent, language, actions: actions.map((item, place) => place === index ? now : requoted.includes(place) ? { ...item, amount: null } as CopilotAction : item) }
     : { ...draft.intent, language, action: now } as CopilotIntentV2;
   // What the earlier call said of a field stands until this one says something else of it.
-  const { share, worth: _worth, amountSaid, recipientRef, recipientName, recipientId, ...others } = stepTyped(before, index), moved = dollars !== worth || !('amount' in action) || !('amount' in now) || action.amount !== now.amount || typed.change?.share !== undefined, paid = changed.changes.recipient !== null || typed.change?.recipientRef !== undefined;
+  const { share, ofStep, worth: _worth, amountSaid, recipientRef, recipientName, recipientId, ...others } = stepTyped(before, index), moved = dollars !== worth || !('amount' in action) || !('amount' in now) || action.amount !== now.amount || typed.change?.share !== undefined, paid = changed.changes.recipient !== null || typed.change?.recipientRef !== undefined;
   void _worth;
-  const step: AgentStep = { ...others, ...dollars ? { worth: dollars } : {}, ...!moved && share ? { share } : {}, ...!moved && amountSaid ? { amountSaid } : {},
+  const step: AgentStep = { ...others, ...dollars ? { worth: dollars } : {}, ...!moved && share ? { share, ...ofStep ? { ofStep } : {} } : {}, ...!moved && amountSaid ? { amountSaid } : {},
     ...!paid && recipientRef ? { recipientRef, ...recipientName ? { recipientName } : {}, ...recipientId ? { recipientId } : {} } : {}, ...changed.step };
   const kept = agentCarriedOver(draft, next), steps = actions.map((_, place) => place === index ? step : stepTyped(before, place)), several = draft.intent.kind === 'COMPOSITION';
-  const computed = [...(before.computed ?? []).filter(place => place !== index || !moved), ...several && changed.settled ? [index] : []];
-  return { intent: next, extras: { ...kept, ...changed.note ? { noted: changed.note } : {}, ...changed.settled && !several ? { carried: [...kept.carried ?? [], 'amount'] } : {}, ...computed.length ? { computed } : {},
+  const computed = [...(before.computed ?? []).filter(place => (place !== index || !moved) && !requoted.includes(place)), ...several && changed.settled ? [index] : []];
+  // What FloFi said of a share it worked out ("50% · 0.5 ETH") stands while that amount does.
+  const noted = changed.note ?? (moved && before.computed?.includes(index) || requoted.length ? undefined : before.noted), { capFunded, ...held } = kept, funded = capFunded?.filter(place => !requoted.includes(place)) ?? [];
+  return { intent: next, extras: { ...held, ...funded.length ? { capFunded: funded } : {}, ...noted ? { noted } : {}, ...changed.settled && !several ? { carried: [...kept.carried ?? [], 'amount'] } : {}, ...computed.length ? { computed } : {},
     typed: { steps, ...typed.placement ? { placement: typed.placement } : {} } }, ...changed.derived ? { derived: changed.derived } : {} };
 }
 /**
@@ -5274,7 +5351,8 @@ function deliveryFor(action: CopilotAction, producer: CopilotAction | undefined,
     : solanaLendingDelivery(previous) ?? bridgeDelivery(previous);
   return delivered && sameWrittenAsset(inputAssetOf(action), delivered.asset) ? delivered : null;
 }
-function bindDependentStep(action: CopilotAction, producer: CopilotAction | undefined, previous: Command | undefined, answeredCap: boolean) {
+function bindDependentStep(action: CopilotAction, producer: CopilotAction | undefined, previous: Command | undefined, answeredCap: boolean,
+  /** The part of the delivery this step was typed to take. */ share?: AgentStep['share'], /** A share of the wallet, which the run would not spend here: the amount is asked. */ ofWallet = false) {
   if (!producer || action.type === 'LIQUIDITY' || action.amount !== null && !answeredCap) return null;
   const delivered = deliveryFor(action, producer, previous);
   if (!delivered) return null;
@@ -5285,7 +5363,8 @@ function bindDependentStep(action: CopilotAction, producer: CopilotAction | unde
   const lendingFunded = producer.type === 'BORROW' && delivered.network === 'SOLANA' && solanaLendingDelivery(previous) !== null;
   const inherited = network === null || lendingFunded ? delivered.network : null;
   const next = inherited ? action.type === 'BRIDGE' ? { ...action, sourceNetwork: inherited } : { ...action, network: inherited } : action;
-  const cap = action.amount === null && delivered.same ? delivered.amount : null;
+  const spends = network ?? delivered.network, asset = inputAssetOf(action), token = share && asset && spends && spends !== 'OTHER' ? amountSource({ asset, network: spends as CopilotNetworkId }) : null;
+  const cap = action.amount === null && !ofWallet && delivered.same && delivered.amount !== null ? share ? token && partOfDelivery(delivered.amount, share, token.decimals) : delivered.amount : null;
   return { action: cap !== null ? { ...next, amount: cap } : next, inherited, copiedCap: cap !== null, lendingFunded };
 }
 /**
@@ -5499,7 +5578,7 @@ const DRAFT_COPY = {
   EN: { intro: (n: number) => `Draft on the Canvas, ${n} ${n === 1 ? 'step' : 'steps'}:`,
     line: (step: number, card: CanvasSetupDraft, amount: string | null, earlier: number | null) => `${step}. ${draftCard(card, 'EN')}: ${amount !== null ? `${amount}, to confirm on its card`
       : earlier !== null ? `amount to set (it spends what step ${earlier} delivers)` : 'amount to set'}.`,
-    fill: (open: number) => `Set the ${open === 1 ? 'missing amount' : `${open} missing amounts`} on the Canvas, in order, or tell me here. FloFi cannot calculate a share of an earlier step's result (half, the rest) before that step settles, so those amounts are yours to set.`,
+    fill: (open: number) => `Set the ${open === 1 ? 'missing amount' : `${open} missing amounts`} on the Canvas, in order, or tell me here.`,
     blocked: 'Simulation stays unavailable until every step has its amount.',
     offer: 'Or ask me to build the draft and set the amounts yourself on the Canvas.',
     notACard: (step: number) => `FloFi cannot lay out step ${step} as a draft card yet. Tell me its amount and FloFi adds it as a step.`,
@@ -5507,7 +5586,7 @@ const DRAFT_COPY = {
   PT: { intro: (n: number) => `Rascunho no Canvas, ${n} ${n === 1 ? 'passo' : 'passos'}:`,
     line: (step: number, card: CanvasSetupDraft, amount: string | null, earlier: number | null) => `${step}. ${draftCard(card, 'PT')}: ${amount !== null ? `${amount}, a confirmar no card`
       : earlier !== null ? `valor a definir (usa o que o passo ${earlier} entrega)` : 'valor a definir'}.`,
-    fill: (open: number) => `Defina ${open === 1 ? 'o valor que falta' : `os ${open} valores que faltam`} no Canvas, em ordem, ou me diga aqui. O FloFi não calcula uma parte do resultado de um passo anterior (metade, o restante) antes de ele ser concluído, então esses valores ficam para você definir.`,
+    fill: (open: number) => `Defina ${open === 1 ? 'o valor que falta' : `os ${open} valores que faltam`} no Canvas, em ordem, ou me diga aqui.`,
     blocked: 'A simulação fica indisponível até que todos os passos tenham valor.',
     offer: 'Ou peça para eu montar o rascunho e defina os valores você mesmo no Canvas.',
     notACard: (step: number) => `O FloFi ainda não consegue montar o passo ${step} como card de rascunho. Diga o valor dele e o FloFi adiciona como passo.`,
@@ -5583,6 +5662,8 @@ function authoredSequence(intent: CopilotIntentV2, plan: Extract<GoalPlan, { kin
   if (parts && actions.every(action => 'amount' in action && action.amount !== null)) extras = { ...extras, computed: actions.map((_, at) => at) };
   /** The command each step became, by its place: a step laid out as a card has none. */
   const made: (Command | undefined)[] = [];
+  /** Each of them alone, as its runtime and the quote service take it. */
+  const placed: (Workflow | undefined)[] = [];
   /** The earlier step of this request whose delivery this one spends: the nearest one, unless a step between them spends the same token, which leaves less than what arrived. */
   const producerOf = (action: CopilotAction, index: number): number | null => {
     const spends = (step: CopilotAction) => (step.type === 'LIQUIDITY' ? step.deposits.map(deposit => deposit.asset) : [inputAssetOf(step)]).some(asset => sameWrittenAsset(asset, inputAssetOf(action)));
@@ -5594,7 +5675,13 @@ function authoredSequence(intent: CopilotIntentV2, plan: Extract<GoalPlan, { kin
   for (const [index, requested] of actions.entries()) {
     const answeredCap = !plan && (extras.capFunded?.includes(index) ?? false);
     if (index > 0) made[index - 1] = previous;
-    const source = producerOf(requested, index) ?? index - 1, binding = plan ? null : bindDependentStep(requested, actions[source], made[source], answeredCap);
+    const typedHere = agent && !plan ? stepTyped(extras, index) : {}, ofWallet = typedHere.share !== undefined && typedHere.ofStep !== true;
+    // "The rest" of a delivery another step already spent from is no share of the wallet, and what is left of it is not known: the amount is asked.
+    if (typedHere.share && 'amount' in requested && requested.amount === null && producerOf(requested, index) === null && actions.slice(0, index).some((step, at) => deliveryFor(requested, step, made[at]))) {
+      const { share: _share, ofStep: _of, ...others } = typedHere; void _share; void _of;
+      extras = { ...extras, typed: { ...extras.typed, steps: actions.map((_, at) => at === index ? others : stepTyped(extras, at)) } };
+    }
+    const source = producerOf(requested, index) ?? index - 1, binding = plan ? null : bindDependentStep(requested, actions[source], made[source], answeredCap, agent ? stepTyped(extras, index).share : undefined, ofWallet);
     if (answeredCap && !binding) return refused(state, m, c.dependentUnfunded(index + 1, index));
     const action = binding?.action ?? requested;
     if (binding) { bound.set(index, binding.copiedCap); from.set(index, source); }
@@ -5620,11 +5707,15 @@ function authoredSequence(intent: CopilotIntentV2, plan: Extract<GoalPlan, { kin
     const home = !requestNetworks || plan ? null : nativeAssetNetwork(coin) ?? deliveryFor(action, actions[source], made[source])?.network ?? null;
     // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the lending choices the person already made stay with the request; a new lending question names its step.
     const kept = (outcome: { readonly kind: string; readonly lendingChoices?: unknown }): Extras => ({ ...extras.typed ? { typed: extras.typed } : {}, ...extras.computed ? { computed: extras.computed } : {}, ...extras.lending ? { lending: extras.lending } : {},
+      ...extras.capFunded ? { capFunded: extras.capFunded } : {}, ...extras.noted ? { noted: extras.noted } : {}, ...extras.draftNow ? { draftNow: extras.draftNow } : {},
       ...outcome.kind === 'CLARIFICATION' && outcome.lendingChoices ? { lendingStep: index } : {}, ...extras.market ? { market: extras.market } : {} });
     const stepGrounding: Grounding = { ...grounding, carried: agent ? new TrustedFields(carried) : new Set(carried), ...agent ? { settled: new Set(carried), typed: stepTyped(extras, index) } : {}, ...requestNetworks ? { requestNetworks } : {}, ...home ? { assetNetwork: home } : {}, ...choice ? { lendingChoice: choice } : {}, ...lendingSteps.length ? { lendingSteps } : {} };
     // P04: a cap copied from a step whose own amount is not known is not an amount.
     const own: string | null = requested.type === 'LIQUIDITY' ? amountOpen(requested) ? null : '' : binding?.copiedCap && !probed.has(source) ? (action as { amount: string | null }).amount : requested.amount;
-    if (drafting && (drafts.length > 0 || own === null)) {
+    // A share of a balance, or what an earlier step delivers, is a figure the surface can read: it is asked for before a card is left without one.
+    const open = own === null && action.type !== 'LIQUIDITY' && stepTyped(extras, index).worth === undefined, readable = drafting && env.sourceReads === true && !extras.draftNow && drafts.length === 0 && open
+      && (binding ? !ofWallet && !binding.copiedCap && placed[source] !== undefined : shareAsked(action, state, extras, index) !== null);
+    if (drafting && !readable && (drafts.length > 0 || own === null)) {
       // The step's asset, network and protocol are resolved by the same planner as any step. An amount stays on the card only when it passes the
       // planner's own grounding (the person wrote it); a number the model typed without their words is dropped and the card's amount is left to set.
       // `DRAFT_PROBE_AMOUNT` only lets the planner resolve the rest and never leaves this block: the card's amount is theirs or "none yet".
@@ -5670,11 +5761,15 @@ function authoredSequence(intent: CopilotIntentV2, plan: Extract<GoalPlan, { kin
       const asset = inputAssetOf(action) ?? '';
       // P04: on an agent turn the person may also have the steps laid out now and set this amount on the Canvas.
       const offer = env.agent && env.canvasDrafts && activeNetworkScope() === 'PUBLIC_MAINNET' && actions.every(draftableAction) ? ` ${DRAFT_COPY[language].offer}` : '';
+      const produced = extras.quoting && !ofWallet && stepTyped(extras, index).worth === undefined ? placed[source] : undefined, delivered = produced && stepAssets(produced.nodes[0]! as Parameters<typeof stepAssets>[0]);
+      const holder = (chain: string) => chain.startsWith('solana:') ? env.verified?.solanaOwner ?? null : env.wallet?.toLowerCase() ?? null;
+      const owner = produced ? holder(produced.nodes[0]!.chainId) : null, destination = delivered?.output ? holder(delivered.output.chainId) : null;
+      const stepQuote: StepQuote | null = produced && delivered?.output && owner && destination ? { step: index, workflow: produced, owner, destination, decimals: delivered.output.decimals } : null;
       return question(state, m, `${c.dependentCap(index + 1, source + 1, displayAsset(asset))}${offer}`, [], { intent, expected: ['amount'], validated: validatedDraftFields(intent, segmentText(state)),
-        options: [], amountFill: true, snapshot: snapshotOf(env), extras: { ...extras, capStep: index } });
+        options: [], amountFill: true, snapshot: snapshotOf(env), extras: { ...extras, capStep: index } }, [], stepQuote ? { stepQuote } : {});
     }
-    const keptHere = kept(planned), shared = agent && action.type !== 'LIQUIDITY' && action.amount === null && stepTyped(extras, index).share ? [AGENT_COPY[language].share] : [];
-    if (planned.kind !== 'PLAN') return stopped(planned, intent, state, env, m, keptHere, shared);
+    const keptHere = kept(planned);
+    if (planned.kind !== 'PLAN') return stopped(planned, intent, state, env, m, keptHere, [], index);
     const outcome = proposalFromPlan(planned.plan, { workflow, context: env.context, wallet: env.wallet }, language);
     if (outcome.kind !== 'PROPOSAL') return stopped(outcome, intent, state, env, m, keptHere);
     if (!SEQUENCE_STEP_COMMANDS.includes(outcome.command.type)) return refused(state, m, m.compositionUnsupported);
@@ -5686,7 +5781,10 @@ function authoredSequence(intent: CopilotIntentV2, plan: Extract<GoalPlan, { kin
       stepNotes.push(DRAFT_COPY[language].coinNetwork(index + 1, coin.trim().toUpperCase(), COPILOT_NETWORK_LABEL[coinHome as keyof typeof COPILOT_NETWORK_LABEL]));
     if (agent && !plan) stepNotes.push(...readingNotes(action, stepGrounding, saved.addresses, language));
     steps.push(outcome.command); sentences.push(outcome.sentence); stepNotes.push(...outcome.notes); workflow = next.workflow; previous = outcome.command;
+    const node = workflow.nodes.at(-1); if (node) placed[index] = stepProjection(workflow, node);
+    if (binding && stepTyped(extras, index).share && stepTyped(extras, index).share!.kind !== 'ALL') stepNotes.push(STEP_COPY[language].part(index + 1, shareText(stepTyped(extras, index).share!, language), source + 1));
   }
+  if (extras.capFunded?.some(index => extras.computed?.includes(index))) stepNotes.push(STEP_COPY[language].indicative);
   if (drafts.length) {
     // The steps that are complete go through the ordinary proposal (every check of a sequence applies to them); the rest are the Canvas cards.
     const head = steps.length === 1 ? propose(state, env, steps[0]!, sentences[0]!, '', [...notes, ...stepNotes], m.subject.request)
@@ -6618,7 +6716,7 @@ function author(intent: CopilotIntentV2, actions: readonly CopilotAction[], comp
   return withAdaptation(withLearning(proposed, env, [], used), env, mergeAdaptations(clarifiedAdaptation(readings, request), inferredUse(readings)));
 }
 function stopped(outcome: Exclude<CopilotOutcome, { kind: 'PROPOSAL' }>, intent: CopilotIntentV2, state: CopilotConversation, env: CopilotEnvironment, m: CopilotCopy,
-  extras: Extras = {}, readNotes: readonly string[] = []): Result {
+  extras: Extras = {}, readNotes: readonly string[] = [], /** The step of a request of several this is about. */ at?: number): Result {
   if (outcome.kind === 'UNSUPPORTED' || outcome.kind === 'REJECTED') {
     if (outcome.missing?.length) {
       const draft: Draft = { intent, grounding: segmentText(state), expected: outcome.missing, validated: validatedDraftFields(intent, segmentText(state)), options: [], amountFill: false, snapshot: snapshotOf(env), extras };
@@ -6644,9 +6742,12 @@ function stopped(outcome: Exclude<CopilotOutcome, { kind: 'PROPOSAL' }>, intent:
   const step = extras.lendingStep ?? 0;
   const lendingFills: Draft['options'] = (outcome.lendingChoices ?? []).map(item => ({ label: item.label,
     fill: { kind: 'EXTRAS', extras: { ...kept, lending: { ...kept.lending, [step]: { ...kept.lending?.[step], ...item.choice } } } } }));
+  // One step of several waits for its own amount only: the same question as a request of one step.
+  const several = intent.kind === 'COMPOSITION' && at !== undefined && extras.typed && outcome.missing.length === 1 && outcome.missing[0] === 'amount' ? intent.actions[at] : undefined, amountOf = several && several.type !== 'LIQUIDITY' ? several : null;
   const draft: Draft = { intent, expected: outcome.missing, validated: validatedDraftFields(intent, segmentText(state)),
     options: [...lendingFills, ...actionFills(intent, outcome.missing, suggested.options).filter(fill => !lendingFills.some(item => item.label === fill.label)), ...retry], snapshot: snapshotOf(env), extras: kept,
-    amountFill: intent.kind === 'ACTION' && outcome.missing.includes('amount') && intent.action.type !== 'LIQUIDITY',
+    amountFill: intent.kind === 'ACTION' && outcome.missing.includes('amount') && intent.action.type !== 'LIQUIDITY' || amountOf !== null,
+    ...amountOf ? { amountStep: at!, ...shareAsked(amountOf, state, extras, at) ? { relative: shareAsked(amountOf, state, extras, at)! } : {} } : {},
     // The relative amount must be about the very token FloFi asks the amount of ("todo o USDC" for a USDC question; never "toda a Base").
     // The newest user turn that states one wins ("metade do meu USDC", then "não, todo o USDC": all of it).
     ...intent.kind === 'ACTION' && outcome.missing.length === 1 && outcome.missing[0] === 'amount' && shareAsked(intent.action, state, extras)
@@ -6657,8 +6758,8 @@ function stopped(outcome: Exclude<CopilotOutcome, { kind: 'PROPOSAL' }>, intent:
 }
 
 /** The share of the balance the open amount is: what the agent typed, computed when the token is known, or without one the newest the person's words state. */
-function shareAsked(action: CopilotAction, state: CopilotConversation, extras: Extras): RelativeAmount | null {
-  const asset = inputAssetOf(action), network = inputNetworkOf(action), share = stepTyped(extras, 0).share;
+function shareAsked(action: CopilotAction, state: CopilotConversation, extras: Extras, at = 0): RelativeAmount | null {
+  const asset = inputAssetOf(action), network = inputNetworkOf(action), typed = stepTyped(extras, at), share = typed.ofStep ? undefined : typed.share;
   if (!extras.typed) return newestRelative(state, asset);
   const source = share && asset && network && network !== 'OTHER' ? amountSource({ asset, network: network as CopilotNetworkId }) : null;
   return share && source ? walletShare(share, source.decimals) : null;
