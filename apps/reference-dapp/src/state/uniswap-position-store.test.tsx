@@ -17,7 +17,7 @@ import { createBaseSepoliaReviewContext } from '@defi-workflow-engine/reference-
 import { createFileExecutionStorage } from '@defi-workflow-engine/reference-executor';
 import { catalogPoolOn, type CanonicalAsset } from '@defi-workflow-engine/action-registry';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
-import { HookHarness } from '../test-utils/hook-harness';
+import { deferred, HookHarness } from '../test-utils/hook-harness';
 import { editorReducer, initialEditor } from '../domain/editor';
 import { registerNetworkCatalog, resetNetworkCatalogs } from '../domain/asset-catalogs';
 import { uniswapPositionRequestOf, type LiquidityPositionChoice } from '../domain/liquidity-positions';
@@ -32,7 +32,7 @@ import type { SigningContext } from '../wallet/flofi-signing';
 
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 const f = vi.hoisted(() => ({ workflow: null as unknown, staged: null as unknown, service: null as unknown, provider: null as unknown, restore: vi.fn(),
-  track: (read: Promise<unknown>) => read, refreshes: 0, failures: [] as string[], begin: null as null | ((value: unknown) => unknown),
+  track: (read: Promise<unknown>) => read, refreshes: 0, failures: [] as string[], begin: null as null | ((value: unknown) => unknown), handedOff: null as null | (() => void),
   // BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: observations made, observations that still find no receipt (scripted), and the follow's delays.
   observes: 0, pendingObservations: 0, sleeps: [] as number[] }));
 // The real observation loop runs; only its waiting is skipped (the delays it asked for are recorded).
@@ -62,7 +62,7 @@ vi.mock('../app/uniswap-liquidity-action', () => {
       const begun = await svc().positionBegin(id, owner, workflow);
       return f.begin ? f.begin(begun) as typeof begun : begun;
     }),
-    uniswapPositionHandoff: (id: string) => wrap(() => svc().positionHandoff(id)),
+    uniswapPositionHandoff: (id: string) => wrap(async () => { const value = await svc().positionHandoff(id); f.handedOff?.(); return value; }),
     uniswapPositionReport: (id: string, result: Parameters<UniswapLiquidityService['positionReport']>[1]) => wrap(() => svc().positionReport(id, result)),
     uniswapPositionWalletFailure: (id: string, diagnostic: Parameters<UniswapLiquidityService['positionWalletFailure']>[1]) => { f.failures.push(diagnostic.code); return wrap(() => svc().positionWalletFailure(id, diagnostic)); },
     uniswapPositionObserve: (id: string) => {
@@ -102,7 +102,8 @@ function stage(choice: LiquidityPositionChoice) {
 
 let host: HookHarness, store: ReturnType<typeof useUniswapPosition>, chain: UniswapLiquidityChain;
 const sent: { to: string; data: string; gas: string }[] = [];
-const wallet = { mode: 'SEND' as 'SEND' | 'SEND_THEN_UNKNOWN' | 'REJECT', refusal: null as null | { code: number; message: string } };
+let asked = 0;
+const wallet = { mode: 'SEND' as 'SEND' | 'SEND_THEN_UNKNOWN' | 'REJECT', refusal: null as null | { code: number; message: string }, /** Left open until the test answers it. */ prompt: null as null | Promise<void> };
 /** P05: the signing context bound to the provider at each wallet request (consumed there), for a FloFi Wallet provider. */
 const bound: { method: string; context: SigningContext | null }[] = [];
 function Probe() { store = useUniswapPosition(); return null; }
@@ -113,7 +114,7 @@ async function act(action: () => Promise<void>) { const done = action(); await s
 beforeAll(() => registerNetworkCatalog(catalog));
 afterAll(() => resetNetworkCatalogs());
 beforeEach(async () => {
-  host = new HookHarness(); sent.length = 0; bound.length = 0; f.refreshes = 0; f.failures = []; f.begin = null; wallet.mode = 'SEND'; wallet.refusal = null;
+  host = new HookHarness(); sent.length = 0; asked = 0; bound.length = 0; f.refreshes = 0; f.failures = []; f.begin = null; f.handedOff = null; wallet.prompt = null; wallet.mode = 'SEND'; wallet.refusal = null;
   f.observes = 0; f.pendingObservations = 0; f.sleeps = [];
   chain = createUniswapLiquidityChain({ profile: PROFILE, tick: TICK, usdc: USDC_IS_0 ? 1_000_000_000n : 10_000_000n, weth: USDC_IS_0 ? 10_000_000n : 1_000_000_000n });
   const dir = await mkdtemp(join(tmpdir(), 'flofi-unipm-store-'));
@@ -127,6 +128,7 @@ beforeEach(async () => {
     if (method === 'eth_chainId') return '0x2105';
     if (method === 'eth_getTransactionCount') return chain.rpc('eth_getTransactionCount', params);
     if (method === 'eth_sendTransaction') {
+      if (wallet.prompt) { asked++; await wallet.prompt; }
       if (wallet.refusal) throw Object.assign(new Error(wallet.refusal.message), { code: wallet.refusal.code });
       if (wallet.mode === 'REJECT') throw Object.assign(new Error('User rejected the request.'), { code: 4001 });
       const tx = params[0] as { to: string; data: string; gas: string }; sent.push(tx);
@@ -347,5 +349,39 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: the follow after the wal
     expect(store.error).toBeNull();
     expect(store.record).toMatchObject({ verdict: 'RECONCILED', result: { operation: 'COLLECT', collected0: '1234', collected1: '5678' } });
     expect(sent).toHaveLength(1);
+  });
+});
+
+describe('BUILD-FLOFI-EXECUTION-CONSISTENCY-001: the wallet is only asked for the operation the page shows', () => {
+  /** Two positions with fees: `choose` stages the collection of one, simulates it and accepts its Review. */
+  const positions = () => [1, 2].map(() => { const id = chain.seedPosition({ tickLower: LOWER, tickUpper: UPPER, liquidity: 5_000_000_000n }); chain.accrueFees(id, 1_234n, 5_678n); return id; });
+  async function choose(tokenId: string) {
+    stage(choiceOf(tokenId)); read(); await settle(); await act(() => store.simulate()); await act(() => store.review());
+    expect(store.error).toBeNull(); expect(store.record?.authorization).toBe(store.record?.review.commitment);
+    return structuredClone(store.record!);
+  }
+  it('an edit made during the hand-off stops the request; the attempt is concluded as not sent', async () => {
+    const [first] = positions(); await choose(first!);
+    f.handedOff = () => { f.handedOff = null; f.workflow = { ...f.workflow as object, revision: 9 }; read(); };
+    await act(() => store.execute());
+    expect(sent).toEqual([]); expect(store.error).toBe('UNISWAP_SEMANTIC_REVISION_CHANGED');
+    expect(store.record).toMatchObject({ authorization: null, attempts: [{ state: 'CANCELLED' }] });
+  });
+  it('an Execute left over from the previous Review of the same operation is refused before anything is prepared, though the server still holds it authorized', async () => {
+    const [tokenId] = positions(), earlier = await choose(tokenId!), stale = store;
+    const current = await choose(tokenId!); expect(current.id).not.toBe(earlier.id);
+    expect((await (f.service as UniswapLiquidityService).positionStatus(earlier.id)).authorization).toBe(earlier.review.commitment);
+    let begun = 0; f.begin = value => { begun++; return value; };
+    await act(() => stale.execute());
+    expect([begun, sent.length]).toEqual([0, 0]); expect(store.error).toBe('UNISWAP_REVIEW_REQUIRED'); expect(store.record).toEqual(current);
+  });
+  it.each(['SEND', 'REJECT'] as const)('a wallet left open answers late (%s): its own run keeps the outcome, the operation accepted meanwhile stays as reviewed', async mode => {
+    const [first, second] = positions(), earlier = await choose(first!), open = deferred<void>();
+    wallet.prompt = open.promise; wallet.mode = mode;
+    let done = false; const signing = store.execute().finally(() => { done = true; }); await vi.waitFor(() => { read(); expect(asked).toBe(1); }, { timeout: 10_000 });
+    const current = await choose(second!);
+    open.resolve(); await vi.waitFor(() => { read(); expect(done).toBe(true); }, { timeout: 10_000 }); await signing; await settle();
+    expect(store.record).toEqual(current); expect(store.error).toBeNull(); expect(asked).toBe(1); expect(sent).toHaveLength(mode === 'SEND' ? 1 : 0);
+    expect((await (f.service as UniswapLiquidityService).positionStatus(earlier.id)).attempts).toMatchObject([mode === 'SEND' ? { transactionHash: expect.stringMatching(/^0x[0-9a-f]{64}$/) } : { state: 'CANCELLED', transactionHash: null }]);
   });
 });

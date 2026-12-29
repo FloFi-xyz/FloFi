@@ -256,6 +256,19 @@ describe('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P10): a swap FloFi Wallet cannot
     try { store.execute(); for (let i = 0; i < 40 && !store.error; i++) { await new Promise(resolve => setTimeout(resolve, 2)); read(); } } finally { now.mockRestore(); }
     expect(store.error).toBe('FLOFI_WALLET_REVIEW_EXPIRING'); expect(f.calls.begin).toBe(0); expect(durable(id).attempts).toEqual([]); expect(sent).toEqual([]);
   });
+  it('BUILD-FLOFI-EXECUTION-CONSISTENCY-001: an edit made while the request is prepared never reaches the wallet; the attempt ends as not sent, and a new simulation works', async () => {
+    const id = await reviewed(), service = f.service as PublicTestnetService;
+    f.service = { ...service, begin: async (...args: Parameters<PublicTestnetService['begin']>) => { const begun = await service.begin(...args); f.workflow = { ...f.workflow as object, revision: 2 }; read(); return begun; } };
+    store.execute(); await until(() => store.error !== null);
+    expect(store.error).toBe('REVIEW_REQUIRED'); expect(sent).toEqual([]); expect(f.calls.report).toEqual(['REJECTED']);
+    expect(durable(id).attempts).toEqual([expect.objectContaining({ state: 'REJECTED', txHash: null })]);
+    f.service = service; store.simulate(); await until(() => store.busy === null && store.run!.quote.executionId !== id); expect(store.error).toBeNull();
+  });
+  it('BUILD-FLOFI-EXECUTION-CONSISTENCY-001: the same, when that report is lost: the page still says that a new Review is needed, and nothing is sent', async () => {
+    await reviewed(); const service = f.service as PublicTestnetService;
+    f.service = { ...service, report: async () => { throw new Error('EXECUTION_BUSY'); }, begin: async (...args: Parameters<PublicTestnetService['begin']>) => { const begun = await service.begin(...args); f.workflow = { ...f.workflow as object, revision: 2 }; read(); return begun; } };
+    store.execute(); await until(() => store.error !== null); expect(store.error).toBe('REVIEW_REQUIRED'); expect(sent).toEqual([]);
+  });
   it('confirmed after the Review’s time: FloFi sent nothing, the run records the refusal, and a new simulation works', async () => {
     const id = await reviewed(), { request } = f.provider as { request: (input: { method: string }) => Promise<unknown> };
     f.provider = { ...f.provider as object, request: async (input: { method: string }) => { if (input.method === 'eth_sendTransaction') throw new FloFiProviderError(4100, 'FLOFI_WALLET_REVIEW_EXPIRED'); return request(input); } };

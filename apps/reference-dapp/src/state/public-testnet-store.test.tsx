@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { parseRobinhoodStockTokenRegistry, robinhoodNetworkCatalog } from '@defi-workflow-engine/action-registry';
 import { PublicTestnetProvider, usePublicTestnet } from './public-testnet-store';
-import { publicSwapAvailability, publicBegin, publicPrepare, publicRefresh, publicReport, publicReview, publicStatus } from '../app/public-testnet-action';
+import { publicSwapAvailability, publicBegin, publicBeginGasless, publicPrepare, publicRefresh, publicReport, publicReportGasless, publicReview, publicStatus, publicSubmitGasless } from '../app/public-testnet-action';
 import type { PublicRun } from '../server/public-testnet-service';
 import type { Workflow } from '../domain/initial-workflow';
 import { initialEditor } from '../domain/editor';
@@ -19,17 +19,18 @@ import { FloFiProviderError } from '../wallet/flofi-evm-provider';
 // BUILD-FLOFI-PRODUCT-FIX-004 (P02): the page's capability snapshot asks the (mocked) action itself, on every call, as the store's own probe did.
 vi.mock('./capability-snapshot', () => ({ deploymentCapability: (key: string) => key === 'publicSwapAvailability' ? probePublicSwapAvailability() : Promise.reject(new Error('CAPABILITY_UNAVAILABLE')) }));
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
-const f = vi.hoisted(() => ({ workflow: null as Workflow | null, restore: vi.fn(), session: vi.fn() }));
+const f = vi.hoisted(() => ({ workflow: null as Workflow | null, restore: vi.fn(), session: vi.fn(), provider: null as unknown, signature: null as Promise<string> | null, prompts: 0 }));
 vi.mock('./workflow-store', () => ({ useWorkflow: () => ({ state: { workflow: f.workflow }, runtimeWorkflow: f.workflow, restoreWorkflow: f.restore }) }));
-vi.mock('./build009-wallet-store', () => ({ useBuild009Wallet: () => ({ session: f.session }), injected: () => null }));
+vi.mock('./build009-wallet-store', () => ({ useBuild009Wallet: () => ({ session: f.session }), injected: () => f.provider }));
+vi.mock('../wallet/zeroex-gasless-signing', () => ({ gaslessRequestMatches: () => true, signGaslessTypedData: () => { f.prompts++; return f.signature; } }));
 vi.mock('../app/public-testnet-action', () => ({ publicSwapAvailability: vi.fn(), publicStatus: vi.fn(), publicPrepare: vi.fn(), publicRefresh: vi.fn(),
-  publicReview: vi.fn(), publicBegin: vi.fn(), publicObserve: vi.fn(), publicReport: vi.fn() }));
+  publicReview: vi.fn(), publicBegin: vi.fn(), publicObserve: vi.fn(), publicReport: vi.fn(), publicBeginGasless: vi.fn(), publicSubmitGasless: vi.fn(), publicReportGasless: vi.fn() }));
 let host: HookHarness, store: ReturnType<typeof usePublicTestnet>, run: PublicRun;
 function Probe() { store = usePublicTestnet(); return null; }
 const read = () => host.render(() => renderToStaticMarkup(<PublicTestnetProvider><Probe/></PublicTestnetProvider>));
 async function settle() { for (let i = 0; i < 6; i++) await Promise.resolve(); read(); }
 beforeEach(() => {
-  vi.clearAllMocks(); host = new HookHarness(); f.workflow = initialEditor().workflow;
+  vi.clearAllMocks(); f.provider = null; f.signature = null; f.prompts = 0; host = new HookHarness(); f.workflow = initialEditor().workflow;
   f.restore.mockImplementation(workflow => { f.workflow = workflow as Workflow; });
   const fixture = reviewFixture();
   if (fixture.source.kind !== 'public') throw Error('fixture');
@@ -218,6 +219,69 @@ describe('public swap durable recovery and explicit fresh Review', () => {
     const response = deferred<Awaited<ReturnType<typeof publicStatus>>>(); vi.mocked(publicStatus).mockReturnValue(response.promise);
     read(); f.workflow = reviewFixture().workflow; read(); response.resolve({ ok: true, value: run }); await settle();
     expect(f.restore).not.toHaveBeenCalled(); expect(store.recoveryOnly).toBe(true); expect(publicBegin).not.toHaveBeenCalled();
+  });
+  it.each([['may still settle', [{ step: 'swap', state: 'UNKNOWN' }]], ['is finished with', []]] as const)('BUILD-FLOFI-EXECUTION-CONSISTENCY-001: a saved swap that %s, still being read, decides before a new one is prepared and never takes its place', async (_name, attempts) => {
+    const composed = composeStrategy({ action: 'swap', network: 'base-sepolia', inputAsset: 'USDC', outputAsset: 'WETH', amount: '7' }); if (!composed.ok) throw Error(composed.code);
+    run = { ...run, attempts } as unknown as PublicRun; f.workflow = composed.workflow as Workflow;
+    const response = deferred<Awaited<ReturnType<typeof publicStatus>>>(); vi.mocked(publicStatus).mockReturnValue(response.promise);
+    const fresh = { ...run, attempts: [], workflow: composed.workflow as PublicRun['workflow'], quote: { ...run.quote, executionId: 'fresh-run' } }; vi.mocked(publicPrepare).mockResolvedValue({ ok: true, value: fresh });
+    read(); await settle(); store.simulate(); await settle();
+    expect(store.busy).not.toBeNull(); expect(publicPrepare).not.toHaveBeenCalled();
+    response.resolve({ ok: true, value: run }); await vi.waitFor(() => { read(); expect(store.busy).toBeNull(); });
+    expect(publicStatus).toHaveBeenCalledTimes(1);
+    if (attempts.length) { expect(publicPrepare).not.toHaveBeenCalled(); expect(store).toMatchObject({ error: 'ATTEMPT_ALREADY_ACTIVE', run: { quote: { executionId: run.quote.executionId } } }); }
+    else { expect(publicPrepare).toHaveBeenCalledTimes(1); expect(store).toMatchObject({ error: null, retired: false, recoveryOnly: false, run: { quote: { executionId: 'fresh-run' } } }); }
+  });
+  it('BUILD-FLOFI-EXECUTION-CONSISTENCY-001: an edit made while the saved swap is still being read ends that simulation; the plan it started with is never mixed with the new one', async () => {
+    const plan = (amount: string) => { const composed = composeStrategy({ action: 'swap', network: 'base-sepolia', inputAsset: 'USDC', outputAsset: 'WETH', amount }); if (!composed.ok) throw Error(composed.code); return composed.workflow as Workflow; };
+    run = { ...run, attempts: [] } as unknown as PublicRun; f.workflow = plan('7');
+    const response = deferred<Awaited<ReturnType<typeof publicStatus>>>(); vi.mocked(publicStatus).mockReturnValue(response.promise);
+    read(); await settle(); store.simulate(); await settle(); f.workflow = plan('8'); read(); await settle();
+    response.resolve({ ok: true, value: run }); await vi.waitFor(() => { read(); expect(store.busy).toBeNull(); });
+    expect(publicPrepare).not.toHaveBeenCalled(); expect(store.error).toBeNull();
+  });
+  describe('BUILD-FLOFI-EXECUTION-CONSISTENCY-001: a swap edited or replaced after Execute', () => {
+    const owner = '0x1111111111111111111111111111111111111111', signed = '0x' + '1'.repeat(130);
+    const edit = async () => { f.workflow = { ...f.workflow!, revision: 2 }; read(); await settle(); };
+    const reported = () => vi.mocked(publicReportGasless).mock.calls.length, submits = () => vi.mocked(publicSubmitGasless).mock.calls.length;
+    /** A swap simulated and accepted; for a gasless one, its wallet prompt open (`approval`: the first of two). */
+    async function accepted(gasless: { readonly approval: object | null } | null) {
+      f.session.mockResolvedValue({ account: owner, chainId: '0x14a34' }); f.provider = { request: async ({ method }: { method: string }) => method === 'eth_chainId' ? '0x14a34' : [owner] };
+      vi.mocked(publicStatus).mockResolvedValue({ ok: false, code: 'EXECUTION_NOT_FOUND' });
+      const prepared = { ...run, attempts: [], workflow: f.workflow, reviewedManifestHash: null, quote: { ...run.quote, executionId: 'reviewed-run', manifestHash: 'manifest', expiresAt: '2999-01-01T00:00:00.000Z',
+        ...gasless ? { gas: { mechanism: 'ZEROX_GASLESS_SWAP' } } : {} } } as unknown as PublicRun;
+      vi.mocked(publicPrepare).mockResolvedValue({ ok: true, value: prepared }); vi.mocked(publicReview).mockResolvedValue({ ok: true, value: { ...prepared, reviewedManifestHash: 'manifest' } });
+      vi.mocked(publicBeginGasless).mockResolvedValue({ ok: true, value: { attempt: { attemptId: 'g1', state: 'SIGNING' }, approval: gasless?.approval ?? null, trade: {} } } as never);
+      vi.mocked(publicReportGasless).mockResolvedValue({ ok: false, code: 'DOUBLE' }); vi.mocked(publicSubmitGasless).mockResolvedValue({ ok: false, code: 'ZEROX_DOUBLE' });
+      read(); await settle(); store.simulate(); await settle(); store.review(); await settle(); expect(store).toMatchObject({ error: null, run: { reviewedManifestHash: 'manifest' } });
+      const signature = deferred<string>(); f.signature = signature.promise;
+      if (gasless) { store.execute(); await vi.waitFor(() => { read(); expect(store.signing).toBe(true); }); }
+      return signature;
+    }
+    it.each([['edited', 0], ['simulated again', 0], ['untouched', 1]] as const)('0x Gasless, %s while the wallet was open: submitted only if it is still the one shown', async (meanwhile, expected) => {
+      const signature = await accepted({ approval: null });
+      if (meanwhile === 'edited') await edit();
+      if (meanwhile === 'simulated again') { vi.mocked(publicPrepare).mockReturnValue(new Promise(() => undefined)); store.simulate(); await settle(); expect(publicPrepare).toHaveBeenCalledTimes(2); }
+      signature.resolve(signed); await vi.waitFor(() => { read(); expect(submits() + reported()).toBe(1); }); await settle();
+      expect(submits()).toBe(expected); if (meanwhile !== 'simulated again') expect(store.error).toBe(expected ? 'ZEROX_DOUBLE' : 'REVIEW_REQUIRED');
+      if (!expected) expect(publicReportGasless).toHaveBeenCalledExactlyOnceWith('reviewed-run', 'g1', { kind: 'ABANDONED' });
+    });
+    it('0x Gasless, edited during the first of two prompts: the second is never opened', async () => {
+      const signature = await accepted({ approval: {} }); expect(f.prompts).toBe(1);
+      await edit(); signature.resolve(signed); await vi.waitFor(() => { read(); expect(store.error).toBe('REVIEW_REQUIRED'); });
+      expect([f.prompts, submits()]).toEqual([1, 0]); expect(publicReportGasless).toHaveBeenCalledExactlyOnceWith('reviewed-run', 'g1', { kind: 'ABANDONED' });
+    });
+    it('0x Gasless, being submitted: no other swap is prepared beside it', async () => {
+      const signature = await accepted({ approval: null }); vi.mocked(publicSubmitGasless).mockReturnValue(new Promise(() => undefined));
+      signature.resolve(signed); await vi.waitFor(() => { read(); expect(submits()).toBe(1); }); await settle(); store.simulate(); await settle();
+      expect(store.error).toBe('ATTEMPT_ALREADY_ACTIVE'); expect(publicPrepare).toHaveBeenCalledTimes(1); expect(store.run!.gasless!.at(-1)!.state).toBe('SUBMITTING');
+    });
+    it('edited while the wallet session is read: nothing is prepared, so no nonce is reserved', async () => {
+      await accepted(null);
+      const session = deferred<{ account: string; chainId: string }>(); f.session.mockReturnValue(session.promise);
+      store.execute(); await settle(); await edit(); session.resolve({ account: owner, chainId: '0x14a34' }); await vi.waitFor(() => { read(); expect(store.error).toBe('REVIEW_REQUIRED'); });
+      expect(publicBegin).not.toHaveBeenCalled();
+    });
   });
   it('does not replace a non-template workflow that was already open on mount', async () => {
     f.workflow = reviewFixture().workflow; read(); await settle(); expect(f.restore).not.toHaveBeenCalled();

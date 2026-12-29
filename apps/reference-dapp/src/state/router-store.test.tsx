@@ -7,7 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { HookHarness } from '../test-utils/hook-harness';
+import { deferred, HookHarness } from '../test-utils/hook-harness';
 import { createRouterNode } from '../domain/router-authoring';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 
@@ -21,6 +21,7 @@ const f = vi.hoisted(() => ({
   /** FloFi's HttpOnly wallet session (`walletSessionStatus`), or none. */
   floFiSession: null as { account: string; expiresAt: string } | null,
   nodes: [] as SemanticWorkflow['nodes'],
+  /** What a simulation answers, and the saved run's read while it is still on its way. */ simulated: null as object | null, reading: null as Promise<void> | null, saved: null as string | null,
   status: null as { owner: string; review: { intent: { sourceChain: string; destinationChain: string } } } | null,
   /** The page's opening read of that session, while it is still on its way. */
   opening: null as Promise<{ account: string; expiresAt: string } | null> | null,
@@ -47,9 +48,9 @@ vi.mock('../app/wallet-session-action', () => ({
 vi.mock('../app/router-action', () => {
   const refused = async () => ({ ok: false, code: 'ROUTER_TEST_DOUBLE' });
   return { crossChainRouterMode: async () => 'off', crossChainRouterModes: async (networks: readonly string[]) => Object.fromEntries(networks.map(network => [network, 'off'])), routerInfo: refused, routerRuns: async () => ({ ok: true, value: [] }),
-    routerStatus: async () => f.status ? { ok: true, value: f.status } : refused(), routerBegin: refused,
+    routerStatus: async () => { await f.reading; return f.status ? { ok: true, value: f.status } : refused(); }, routerBegin: refused,
     routerHandoff: refused, routerInvalidate: refused, routerObserve: refused, routerRefresh: refused, routerReport: refused, routerReview: refused, routerWalletFailure: refused,
-    routerSimulate: async () => { f.calls.simulate++; return { ok: false, code: 'ROUTER_SIMULATION_DOUBLE' }; } };
+    routerSimulate: async () => { f.calls.simulate++; return f.simulated ? { ok: true, value: f.simulated } : { ok: false, code: 'ROUTER_SIMULATION_DOUBLE' }; } };
 });
 const { RouterProvider, useRouter } = await import('./router-store'), { resetSessionsForTests } = await import('./session-status');
 
@@ -63,9 +64,9 @@ beforeEach(() => {
   host = new HookHarness();
   f.connected = null; f.selected = null; f.floFiSession = null; f.calls = { connect: 0, challenge: 0, signIn: 0, simulate: 0, personalSign: 0 };
   f.nodes = [createRouterNode('bridge', { source: 'Base', destination: 'Arbitrum', token: 'USDC', amount: '1', recipient: '', slippage: '100', routing: 'AUTO' })];
-  f.status = null; f.opening = null; f.signOuts = 0;
+  f.status = null; f.simulated = null; f.reading = null; f.saved = null; f.opening = null; f.signOuts = 0;
   f.standIn = false; f.provider = null; resetSessionsForTests();
-  vi.stubGlobal('window', Object.assign(new EventTarget(), { localStorage: { getItem: () => null, setItem: () => undefined } }));
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { localStorage: { getItem: () => f.saved, setItem: () => undefined } }));
 });
 afterEach(() => { host.unmount(); vi.unstubAllGlobals(); });
 
@@ -175,5 +176,19 @@ describe('Router network selection', () => {
     await act(() => store.open('xroute-' + '11'.repeat(16)));
     expect(store.record).toBeNull();
     expect(store.recovered).toBe(false);
+  });
+});
+
+describe('BUILD-FLOFI-EXECUTION-CONSISTENCY-001: the saved bridge, read when the page opens', () => {
+  const route = { sourceChain: 'eip155:8453', destinationChain: 'eip155:42161' };
+  const bridge = (id: string) => ({ id, owner: OWNER, workflow: { schemaVersion: '1.0.0', workflowId: 'wf-router', revision: 1, nodes: f.nodes, resourceEdges: [] }, phase: 'PREPARED', authorization: null, attempts: [], review: { commitment: id, intent: route } });
+  it.each([true, false])('never replaces a bridge simulated before it arrived, and is recovered when there is none (simulated: %s)', async simulated => {
+    const old = `xroute-${'a'.repeat(32)}`, fresh = `xroute-${'b'.repeat(32)}`, reading = deferred<void>();
+    f.floFiSession = { account: OWNER, expiresAt: '2999-01-01T00:00:00.000Z' }; f.connected = { account: OWNER, chainId: '0x2105' };
+    f.saved = JSON.stringify({ id: old, owner: OWNER }); f.status = bridge(old); f.reading = reading.promise; f.simulated = bridge(fresh);
+    read(); await settle(); expect(store.record).toBeNull();
+    if (simulated) { await act(() => store.simulate()); expect(store.record?.id).toBe(fresh); }
+    reading.resolve(); await settle();
+    expect([store.record?.id, store.recovered]).toEqual(simulated ? [fresh, false] : [old, true]);
   });
 });

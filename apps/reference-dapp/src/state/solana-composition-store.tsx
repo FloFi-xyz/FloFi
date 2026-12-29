@@ -55,6 +55,10 @@ export function SolanaCompositionProvider({ children }: { children: ReactNode })
   const [record, setRecord] = useState<SolanaCompositionView | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
   const [recovered, setRecovered] = useState(false), [enabled, setEnabled] = useState(false), [signing, setSigning] = useState(false);
   const mintSigner = useRef<PositionMintSigner | null>(null), busyRef = useRef(false), operationEpoch = useRef(0);
+  /** The run shown (an answer about another one is never put in its place) and whether the provider is mounted. */
+  const shownRun = useRef<string | null>(null), mountedRef = useRef(true);
+  useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
+  const latestSession = useRef(session); latestSession.current = session;
   const workflow = state.workflow as unknown as SemanticWorkflow;
   const latest = useRef(workflow); latest.current = workflow;
   const composed = isBoundComposition(workflow);
@@ -63,7 +67,7 @@ export function SolanaCompositionProvider({ children }: { children: ReactNode })
   // A run recovered into the visit's untouched draft continues with its own authorized workflow (the server checks it byte for byte);
   // an edited Canvas never does: it retires the run's plan instead.
   const authorizedWorkflow = (): SemanticWorkflow => record && pristineRecovery ? record.record.review.workflow : latest.current;
-  function accept(value: SolanaCompositionView) { setRecord(value); try { window.localStorage.setItem(key, JSON.stringify({ id: value.record.id })); } catch { /* the server journal is authoritative */ } }
+  function accept(value: SolanaCompositionView) { if (shownRun.current !== value.record.id) setError(null); shownRun.current = value.record.id; setRecord(value); try { window.localStorage.setItem(key, JSON.stringify({ id: value.record.id })); } catch { /* the server journal is authoritative */ } }
   useEffect(() => {
     let mounted = true;
     deploymentCapability('solanaCompositionInfo').then(result => { if (mounted && result.ok) setEnabled(result.value.executionEnabled); }).catch(() => undefined);
@@ -71,8 +75,9 @@ export function SolanaCompositionProvider({ children }: { children: ReactNode })
       const pointer = JSON.parse(window.localStorage.getItem(key) ?? 'null') as { id?: unknown } | null;
       if (pointer && typeof pointer.id === 'string' && /^solcomp-[a-f0-9]{32}$/.test(pointer.id))
         trackCanvasRestoration(solanaCompositionStatus(pointer.id)).then(result => {
-          if (!mounted || !result.ok) return;
-          setRecord(result.value); setRecovered(true);
+          // BUILD-FLOFI-EXECUTION-CONSISTENCY-001: a run accepted since the page opened is the current one; the saved run stays in the Dashboard.
+          if (!mounted || !result.ok || shownRun.current && shownRun.current !== result.value.record.id) return;
+          if (!shownRun.current) { shownRun.current = result.value.record.id; setRecord(result.value); setRecovered(true); }
           // P0: a run that still needs the owner (a step in flight, or the swap reconciled and its position owed) shows its authorized
           // workflow on the untouched Canvas again, so its next step can be reviewed and approved there. Finished runs stay in the Dashboard.
           if (['PRODUCING', 'BOUND', 'CONSUMING', 'ATTENTION'].includes(result.value.phase)) restoreSolanaCompositionCanvas(result.value.record.review.workflow);
@@ -83,16 +88,20 @@ export function SolanaCompositionProvider({ children }: { children: ReactNode })
   // An edit before the swap starts retires the composed Review; after it starts, the run is only followed (never re-planned).
   useEffect(() => {
     if (record && retired && ['SIMULATED', 'AUTHORIZED'].includes(record.phase))
-      solanaCompositionInvalidate(record.record.id).then(result => { if (result.ok) setRecord(result.value); }).catch(() => setError(`${X}_AUTHORIZATION_INVALIDATION_FAILED`));
+      solanaCompositionInvalidate(record.record.id).then(result => { if (result.ok) setRecord(current => current === record ? result.value : current); })
+        .catch(() => { if (shownRun.current === record.record.id) setError(`${X}_AUTHORIZATION_INVALIDATION_FAILED`); });
   }, [record, retired]);
   async function operation(action: () => Promise<void>) {
-    if (busyRef.current) return; const epoch = ++operationEpoch.current; busyRef.current = true; setBusy(true); setError(null);
-    try { await action(); } catch (cause) { setError(cause instanceof Error ? cause.message : `${X}_OPERATION_FAILED`); } finally { if (operationEpoch.current === epoch) { busyRef.current = false; setBusy(false); } }
+    if (busyRef.current) return; const epoch = ++operationEpoch.current, run = shownRun.current; busyRef.current = true; setBusy(true); setError(null);
+    // The wallet prompt releases the page: an earlier run's late refusal never lands on the operation that took its place.
+    try { await action(); } catch (cause) { if (operationEpoch.current === epoch || shownRun.current === run) setError(cause instanceof Error ? cause.message : `${X}_OPERATION_FAILED`); }
+    finally { if (operationEpoch.current === epoch) { busyRef.current = false; setBusy(false); } }
   }
   async function poll(id: string) {
-    for (let i = 0; i < 30; i++) {
+    const shown = () => mountedRef.current && shownRun.current === id;
+    for (let i = 0; i < 30 && shown(); i++) {
       const observed = await solanaCompositionObserve(id); if (!observed.ok) throw new Error(observed.code);
-      accept(observed.value);
+      if (shown()) accept(observed.value);
       if (!pendingStep(observed.value)) return;
       await new Promise(resolve => setTimeout(resolve, 2000));
     }
@@ -122,39 +131,49 @@ export function SolanaCompositionProvider({ children }: { children: ReactNode })
     accept(result.value);
   }); }
   async function execute() { await operation(async () => {
-    if (!record || retired || !compositionAuthorized(record)) throw new Error(`${X}_REVIEW_REQUIRED`);
+    if (!record || retired || shownRun.current !== record.record.id || !compositionAuthorized(record)) throw new Error(`${X}_REVIEW_REQUIRED`);
     if (!session) throw new Error(`${X}_SOLANA_WALLET_SELECTION_REQUIRED`);
     if (session.account.address !== record.record.review.owner) throw new Error(`${X}_WRONG_OWNER`);
-    const id = record.record.id, snapshot = authorizedWorkflow(), swap = record.phase === 'AUTHORIZED';
+    const id = record.record.id, snapshot = authorizedWorkflow(), editing = JSON.stringify(latest.current), swap = record.phase === 'AUTHORIZED', positionKey = swap ? null : mintSigner.current;
+    /** While the wallet is open the page may move to a newer run: what this one answers then stays with the server, never shown in its place. */
+    const acceptOwn = (value: SolanaCompositionView) => { if (shownRun.current === id) accept(value); };
+    /** The Review of the step about to run: another tab may have prepared this run's step again since it was accepted here. */
+    const reviewOf = (value: SolanaCompositionView) => swap ? value.swap.review.commitment : value.liquidity?.review.commitment;
     // Refuse before any durable attempt: a position reviewed in another tab or before a reload cannot be completed here.
-    if (!swap && mintSigner.current?.address !== record.liquidity?.review.accounts.positionMint) throw new Error('ORCA_LIQUIDITY_POSITION_KEY_UNAVAILABLE');
-    let unsigned: string, walletChain: string, signers: string[] = [], message = '';
+    if (!swap && positionKey?.address !== record.liquidity?.review.accounts.positionMint) throw new Error('ORCA_LIQUIDITY_POSITION_KEY_UNAVAILABLE');
+    let begun: SolanaCompositionView, unsigned: string, walletChain: string, signers: string[] = [], message = '';
     if (swap) {
       const begin = await solanaCompositionBeginSwap(id, session.account.address, snapshot); if (!begin.ok) throw new Error(begin.code);
-      accept(begin.value.view); unsigned = begin.value.unsignedTransaction; walletChain = begin.value.walletChain;
+      begun = begin.value.view; unsigned = begin.value.unsignedTransaction; walletChain = begin.value.walletChain;
     } else {
       const begin = await solanaCompositionBeginLiquidity(id, session.account.address, snapshot); if (!begin.ok) throw new Error(begin.code);
-      accept(begin.value.view); unsigned = begin.value.unsignedTransaction; walletChain = begin.value.walletChain; signers = begin.value.signers;
+      begun = begin.value.view; unsigned = begin.value.unsignedTransaction; walletChain = begin.value.walletChain; signers = begin.value.signers;
       message = begin.value.view.liquidity?.review.message ?? '';
     }
+    acceptOwn(begun);
     const prefix = swap ? 'DEVNET_SWAP' : 'ORCA_LIQUIDITY';
+    const assertCurrent = () => {
+      if (latestSession.current !== session) throw new Error(`${prefix}_WALLET_CHANGED`);
+      // The Canvas itself, not the plan of a recovered run (which it continues on an untouched draft): an edit since Execute stops here.
+      if (shownRun.current !== id || JSON.stringify(latest.current) !== editing) throw new Error(`${prefix}_SEMANTIC_REVISION_CHANGED`);
+    };
     let signed: string;
     setSigning(true); busyRef.current = false; setBusy(false);
     try {
       if (walletChain !== session.chain) throw new Error(`${prefix}_WRONG_CLUSTER`);
-      if (JSON.stringify(authorizedWorkflow()) !== JSON.stringify(snapshot)) throw new Error(`${prefix}_SEMANTIC_REVISION_CHANGED`);
+      if (reviewOf(begun) !== reviewOf(record)) throw new Error(`${prefix}_REVIEW_REQUIRED`);
       // The one owner-signature request of this step, reachable only from the owner's click.
-      signed = swap ? await signWithSolanaWallet(session, unsigned, prefix) : await signOrcaLiquidityTransaction(session, unsigned, message, signers, mintSigner.current);
+      signed = swap ? await signWithSolanaWallet(session, unsigned, prefix, assertCurrent) : await signOrcaLiquidityTransaction(session, unsigned, message, signers, positionKey, assertCurrent);
     } catch (cause) {
       const failure = cause instanceof Error && new RegExp(`^${prefix}_[A-Z_]+$`).test(cause.message) ? cause.message : walletCode(cause, prefix);
       const diagnostic = { stage: 'SIGN' as const, code: failure, error: bounded(cause), ...walletChange(cause) };
       const recorded = await solanaCompositionWalletFailure(id, swap ? { step: 'SWAP', diagnostic } : { step: 'LIQUIDITY', diagnostic });
-      if (recorded.ok) accept(recorded.value);
+      if (recorded.ok) acceptOwn(recorded.value);
       throw new Error(failure, { cause });
-    } finally { setSigning(false); if (!swap) mintSigner.current = null; }
+    } finally { setSigning(false); if (positionKey && mintSigner.current === positionKey) mintSigner.current = null; }
     const submitted = swap ? await solanaCompositionSubmitSwap(id, signed) : await solanaCompositionSubmitLiquidity(id, signed);
     if (!submitted.ok) throw new Error(submitted.code);
-    accept(submitted.value);
+    acceptOwn(submitted.value);
     await poll(id);
   }); }
   async function observe() { await operation(async () => { if (!record) throw new Error(`${X}_RUN_MISSING`); await poll(record.record.id); }); }

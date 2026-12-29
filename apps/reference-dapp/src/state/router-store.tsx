@@ -59,7 +59,7 @@ type Store = { network: RouterNetwork; available: boolean; availability: Readonl
   runs: readonly RouterRunSummary[]; notice: string | null;
   /** BUILD-FLOFI-MAINNET-EXEC-002: the last automatic in-place re-quote (the refusal code and the material values it changed), or null. */
   requoted: { readonly code: string; readonly runId: string; readonly changes: readonly BridgeReviewChange[] } | null;
-  adoptBridge(snapshot: SemanticWorkflow, prepared: RouterRecord, session: WalletSession): void;
+  adoptBridge(snapshot: SemanticWorkflow, prepared: RouterRecord, session: WalletSession): Promise<void>;
   simulate(options?: SimulateOptions): Promise<void>; refresh(): Promise<void>; review(): Promise<void>; execute(): Promise<void>; observe(): Promise<void>; switchNetwork(): Promise<void>;
   signIn(): Promise<void>; signOut(): Promise<void>; open(runId: string): Promise<void>; loadRuns(): Promise<void> };
 const Context = createContext<Store | null>(null);
@@ -103,6 +103,9 @@ export function RouterProvider({ children }: { children: ReactNode }) {
   const busyRef = useRef(false), operationEpoch = useRef(0), following = useRef(0), mountedRef = useRef(true);
   useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
   const visibleRun = useRef(record?.id); visibleRun.current = record?.id;
+  const visibleRecord = useRef(record); visibleRecord.current = record;
+  /** The saved run being read back, so that a bridge prepared meanwhile is compared with it before it takes its place. */
+  const resuming = useRef<Promise<unknown>>(Promise.resolve());
   // A recovered run stays visible on the untouched template; any other workflow change retires its Review.
   const retired = Boolean(record && JSON.stringify(record.workflow) !== JSON.stringify(workflow) &&
     !(recovered && workflow.revision === 0 && workflow.nodes.every(n => n.actionType.startsWith('mock-'))));
@@ -110,7 +113,7 @@ export function RouterProvider({ children }: { children: ReactNode }) {
     // Only the signed-in wallet's run is shown; a late answer for a previous session never repaints the view.
     const route = networkOfRecord(value);
     if (!route || expected && expected !== route || value.owner !== latestSession.current?.account) return false;
-    visibleRun.current = value.id; setRecord(value);
+    visibleRun.current = value.id; visibleRecord.current = value; setRecord(value);
     const hash = value.attempts.at(-1)?.transactionHash;
     try { window.localStorage.setItem(KEY[route], JSON.stringify({ id: value.id, owner: value.owner, ...hash ? { hash, attemptId: value.attempts.at(-1)?.attemptId } : {} })); }
     catch { /* The server run remains authoritative. */ }
@@ -133,15 +136,18 @@ export function RouterProvider({ children }: { children: ReactNode }) {
     }
   }
   /** Resumes a stored pointer of the signed-in wallet: a hash saved before the browser closed reaches the server first (never a wallet). */
-  async function resume(current: WalletSession) {
+  function resume(current: WalletSession) { const work = resumeSaved(current); resuming.current = work.catch(() => undefined); return work; }
+  async function resumeSaved(current: WalletSession) {
     await deliverWalletResults(current.account);
     for (const net of RESUME) {
       const pointer = readPointer(net);
       if (!pointer || pointer.owner !== current.account) continue;
       if (typeof pointer.attemptId === 'string' && typeof pointer.hash === 'string' && /^0x[0-9a-f]{64}$/.test(pointer.hash)) await routerReport(net, pointer.id, { kind: 'HASH', hash: pointer.hash, attemptId: pointer.attemptId }).catch(() => undefined);
       const result = await routerStatus(net, pointer.id).catch(() => null);
+      // BUILD-FLOFI-EXECUTION-CONSISTENCY-001: a run accepted since the page opened is the current one; the saved run stays in the Dashboard.
+      if (visibleRun.current) return;
       if (result?.ok && networkOfRecord(result.value) === net && result.value.owner === current.account && latestSession.current?.account === current.account) {
-        setRecord(result.value); setRecovered(true); return;
+        visibleRecord.current = result.value; setRecord(result.value); setRecovered(true); return;
       }
     }
   }
@@ -221,10 +227,11 @@ export function RouterProvider({ children }: { children: ReactNode }) {
     return () => { mounted = false; };
   }, [available, network, session?.account]);
   useEffect(() => {
-    if (record && recordNetwork && retired && record.phase === 'AUTHORIZED')
+    // With a request in flight the server keeps the authorization as it is: asking again on each answer would never end.
+    if (record && recordNetwork && retired && record.phase === 'AUTHORIZED' && !record.attempts.some(a => ACTIVE.includes(a.state)))
       routerInvalidate(recordNetwork, record.id).then(r => {
         if (r.ok && visibleRun.current === record.id) accept(r.value, recordNetwork);
-      }).catch(() => setError('ROUTER_AUTHORIZATION_INVALIDATION_FAILED'));
+      }).catch(() => { if (visibleRun.current === record.id) setError('ROUTER_AUTHORIZATION_INVALIDATION_FAILED'); });
   }, [record, recordNetwork, retired]);
   // A different connected account ends the previous account's session and clears its unused authorization (fail closed).
   useEffect(() => {
@@ -289,8 +296,10 @@ export function RouterProvider({ children }: { children: ReactNode }) {
         !matchesCertifiedBridge(workflow, record.workflow)) return;
     selectBridgeRuntime(workflow, record.workflow);
   }, [recovered, record, retired, session?.account, wallet.account, workflow, selectBridgeRuntime]);
-  function adoptBridge(snapshot: SemanticWorkflow, prepared: RouterRecord, signedIn: WalletSession) {
-    const route = routerNetworkOf(prepared.workflow);
+  async function adoptBridge(snapshot: SemanticWorkflow, prepared: RouterRecord, signedIn: WalletSession) {
+    // BUILD-FLOFI-EXECUTION-CONSISTENCY-001: a saved bridge still being read back decides first: the same bridge may be in flight.
+    await resuming.current;
+    const route = routerNetworkOf(prepared.workflow), record = visibleRecord.current;
     if (record && record.owner === signedIn.account && (record.authorization || record.attempts.length) &&
         matchesCertifiedBridge(snapshot, record.workflow)) throw new Error('UNIVERSAL_SUBMISSION_UNKNOWN_OBSERVE_EXISTING');
     if (!route || !matchesCertifiedBridge(snapshot, prepared.workflow) || busyRef.current || latest.current !== snapshot || prepared.phase !== 'PREPARED' || prepared.attempts.length ||
@@ -300,6 +309,8 @@ export function RouterProvider({ children }: { children: ReactNode }) {
     setSession(signedIn);
     setError(null);
     setRecovered(false);
+    // The earlier bridge may still be open in the wallet: its late refusal is no longer this page's.
+    operationEpoch.current++;
     accept(prepared, route);
     selectBridgeRuntime(snapshot, prepared.workflow);
   }
@@ -337,7 +348,7 @@ export function RouterProvider({ children }: { children: ReactNode }) {
   }); }
   /** One Execute click = one exact wallet request (the exact approval, or the bridge deposit). */
   async function execute() { await operation(async () => {
-    if (!record || !recordNetwork || retired || record.phase !== 'AUTHORIZED' || record.authorization !== record.review.commitment) throw new Error('ROUTER_REVIEW_REQUIRED');
+    if (!record || !recordNetwork || retired || visibleRun.current !== record.id || record.phase !== 'AUTHORIZED' || record.authorization !== record.review.commitment) throw new Error('ROUTER_REVIEW_REQUIRED');
     const net = recordNetwork, source = ROUTER_NETWORK_OPTIONS[net].profile.source.chainHex;
     const current = await ownerSession();
     if (current.chainId !== source) throw new Error('ROUTER_WRONG_CHAIN');
@@ -377,11 +388,13 @@ export function RouterProvider({ children }: { children: ReactNode }) {
       assertFloFiReviewTime(provider, record.review.expiresAt, record.review.deadlines.quoteExpiresAt);
       const begun = unwrap(await routerBegin(net, id, current.account, snapshot)); acceptCurrent(begun.record); prepared = true; attemptId = begun.attempt.attemptId; diagnostic.attemptId = attemptId;
       const tx = { ...begun.transaction, nonce: '0x' + BigInt(begun.attempt.nonce).toString(16) };
-      if (tx.from !== record.owner || tx.chainId !== source || tx.value !== '0x0' ||
+      if (begun.attempt.reviewCommitment !== record.review.commitment || tx.from !== record.owner || tx.chainId !== source || tx.value !== '0x0' ||
           !record.review.calls.some(c => c.to === tx.to && c.data === tx.data)) throw new Error('ROUTER_TRANSACTION_ARTIFACT_CHANGED');
       await validateSession(begun.attempt.nonce);
       acceptCurrent(unwrap(await routerHandoff(net, id)));
       if (latestWallet.current.account !== current.account || latestWallet.current.chainId !== current.chainId) throw new Error('ROUTER_WRONG_OWNER');
+      // The last check before the wallet: an edit during the hand-off stops the request here, and the attempt is concluded unsent below.
+      if (latest.current !== editing || visibleRun.current !== id) throw new Error('ROUTER_SEMANTIC_REVISION_CHANGED');
       // The sole submission point, reachable only from the owner's Execute click. The wallet assigns the reviewed nonce.
       setSigning(true); diagnostic.invoked = true;
       let hash: unknown;

@@ -20,6 +20,7 @@ import { createUniswapLiquidityChain, UNI_MOCK_CODE_PINS, UNI_OWNER } from '../.
 import { createSupplyHarness, mockAllowanceSlot, REPAY_OWNER } from '../../e2e/supply-harness.mjs';
 import { registerNetworkCatalog, resetNetworkCatalogs } from '../domain/asset-catalogs';
 import { editorReducer, initialEditor } from '../domain/editor';
+import { certifiedBridgeCandidates } from '../domain/bridge-selection';
 import { ROUTER_NETWORK_OPTIONS, type RouterNetwork } from '../domain/router-authoring';
 import { baseAsset, baseCatalog } from '../server/base-mainnet.test-harness';
 import { parseSigningRequest, resolveManagedSigning } from '../server/managed-signing';
@@ -29,7 +30,7 @@ import { createUniswapLiquidityService } from '../server/uniswap-liquidity-servi
 import { createRelayProvider } from '../server/universal-router/relay-provider.ts';
 import { createUniversalRouterService } from '../server/universal-router/service.ts';
 import { createEvmMockChain, createRelayMock, createSolanaMock, mockedUniversalDeployment, type EvmMock } from '../server/universal-router/universal.test-harness.ts';
-import { HookHarness } from '../test-utils/hook-harness';
+import { deferred, HookHarness } from '../test-utils/hook-harness';
 import { registerFloFiSigningTarget, takeFloFiSigning } from '../wallet/flofi-wallet-channel';
 import type { SigningContext } from '../wallet/flofi-signing';
 
@@ -168,6 +169,8 @@ const CASES: readonly Case[] = [routerCase('mainnet'), routerCase('base-to-robin
 /** What each request to the wallet looked like, and the context bound to it when it arrived. */
 const seen: { method: string; bound: SigningContext | null; tx: Tx }[] = [];
 let answer: null | { code: number; message: string };
+/** The wallet's prompt, left open until the test answers it. */
+let prompt: Promise<void> | null = null;
 async function start(c: Case, floFi: boolean) {
   const env = await c.setup();
   const provider = { request: async ({ method, params = [] }: { method: string; params?: unknown[] }) => {
@@ -182,6 +185,7 @@ async function start(c: Case, floFi: boolean) {
     }
     const bound = takeFloFiSigning(provider);
     seen.push({ method, bound, tx });
+    if (prompt) await prompt;
     if (answer) throw Object.assign(new Error(answer.message), { code: answer.code });
     if (!floFi) return env.send({ ...tx, nonce: tx.nonce ?? String(await env.rpc('eth_getTransactionCount', [f.owner, 'pending'])) });
     // FloFi Wallet completes the request's nonce as its provider does, and the server resolves it against the run it is bound to.
@@ -207,7 +211,7 @@ function unsent(c: Case) {
 }
 
 beforeEach(() => {
-  host = new HookHarness(); seen.length = 0; answer = null; f.failures = []; f.actions = {};
+  host = new HookHarness(); seen.length = 0; answer = null; prompt = null; f.failures = []; f.actions = {};
   const values = new Map<string, string>();
   vi.stubGlobal('window', { localStorage: { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => void values.set(key, value), removeItem: (key: string) => void values.delete(key) } });
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -347,5 +351,141 @@ describe('P05: an Aave request FloFi Wallet refused is not the end of that walle
       else expect(begin).toHaveBeenCalledOnce();
       vi.mocked(Date.now).mockRestore();
     }
+  }, 30_000);
+});
+
+describe('BUILD-FLOFI-EXECUTION-CONSISTENCY-001: concurrent operations of one page stay isolated', () => {
+  /** The owner moves on to another operation: an edited workflow, simulated and accepted. */
+  async function another() {
+    f.workflow = { ...f.workflow as object, revision: (f.workflow as { revision: number }).revision + 1 }; read(); await settle();
+    await act(() => store.simulate()); await act(() => store.review()); expect(store.error).toBeNull();
+    return structuredClone(run());
+  }
+  // The page is free while a prompt is open (HOTFIX-WORKFLOW-CONCURRENCY-001).
+  it.each(CASES.flatMap(c => [[c.name, 'a hash', c], [c.name, 'a refusal', c]] as const))('%s: %s given late by the wallet belongs to its own run, never to the one accepted meanwhile', async (_name, late, c) => {
+    const env = await start(c, false), first = run().id, open = deferred<void>();
+    prompt = open.promise; if (late === 'a refusal') answer = { code: 4001, message: 'User rejected the request.' };
+    let done = false; const signing = store.execute().finally(() => { done = true; });
+    await vi.waitFor(() => { read(); expect(sends()).toHaveLength(1); }, { timeout: 10_000 });
+    const second = await another(); expect(second.id).not.toBe(first); expect(second.attempts).toEqual([]);
+    open.resolve(); while (!done) { await new Promise(resolve => setTimeout(resolve, 0)); read(); } await signing; await settle();
+    // The accepted operation is untouched, with no other run's outcome over it; the first run's record holds what the wallet answered.
+    expect(run()).toEqual(second); expect(store.error).toBeNull(); expect(sends()).toHaveLength(1);
+    const [attempt] = (await env.load(first) as ReturnType<typeof run>).attempts;
+    if (late === 'a hash') expect(attempt!.transactionHash).toMatch(/^0x[0-9a-f]{64}$/); else expect(attempt).toMatchObject({ transactionHash: null, state: c.flow.endsWith('-aave') ? 'NOT_FOUND' : 'CANCELLED' });
+  }, 30_000);
+  const action = (suffix: string) => Object.keys(f.actions).find(key => key.endsWith(suffix))!;
+  it.each(CASES)('$name: an edit made during the hand-off never reaches the wallet', async c => {
+    await start(c, false);
+    const name = action('Handoff'), handoff = f.actions[name]!;
+    f.actions[name] = (async (...args: never[]) => { const value = await handoff(...args); f.workflow = { ...f.workflow as object, revision: 9 }; read(); return value; }) as never;
+    await act(() => store.execute());
+    expect(sends()).toEqual([]); expect(store.error).toMatch(/_SEMANTIC_REVISION_CHANGED$/);
+  }, 30_000);
+  it.each(CASES)('$name: an Execute left over from the previous Review of the same plan is refused before anything is prepared', async c => {
+    await start(c, false); const stale = store, first = run().id, name = action('Begin'), begin = vi.fn(f.actions[name]!);
+    await act(() => store.simulate()); await act(() => store.review());
+    const second = structuredClone(run()); expect(second.id).not.toBe(first); f.actions[name] = begin as never;
+    await act(() => stale.execute());
+    expect([begin.mock.calls.length, sends().length]).toEqual([0, 0]); expect(store.error).toMatch(/_REVIEW_REQUIRED$/); expect(run()).toEqual(second);
+  }, 30_000);
+  const aave = aaveCase('base-aave', 'baave', AAVE_V3_BASE);
+  it.each([['', false], [', also after a reload', true]] as const)('Aave: a request declined after the same plan was simulated again is continued by the next simulation, at the nonce it holds%s', async (_name, reload) => {
+    await start(aave, false); const first = run().id, open = deferred<void>(); prompt = open.promise; answer = { code: 4001, message: 'User rejected the request.' };
+    let done = false; const signing = store.execute().finally(() => { done = true; });
+    await vi.waitFor(() => { read(); expect(sends()).toHaveLength(1); }, { timeout: 10_000 });
+    await act(() => store.simulate()); await act(() => store.review()); const second = structuredClone(run()); expect(second.id).not.toBe(first);
+    open.resolve(); await vi.waitFor(() => { read(); expect(done).toBe(true); }, { timeout: 10_000 }); await signing; await settle();
+    expect([run(), store.error]).toEqual([second, null]); prompt = null; answer = null;
+    if (reload) { host.unmount(); host = new HookHarness(); read(); await vi.waitFor(() => { read(); expect(run()?.id).toBe(second.id); }, { timeout: 10_000 }); await settle(); }
+    await act(() => store.simulate()); expect([store.error, store.record]).toEqual([null, expect.objectContaining({ recoveryOf: first, attempts: [], authorization: null })]);
+    await act(() => store.review()); await act(() => store.execute());
+    expect(store.error).toBeNull(); expect(sends()).toHaveLength(2); expect(run().attempts[0]!.transactionHash).toMatch(/^0x[0-9a-f]{64}$/);
+  }, 30_000);
+  it('Aave: a reload while the Supply waits in the wallet never reports the confirmed approval as that Supply', async () => {
+    await start(aave, false); await act(() => store.execute());
+    const id = run().id; expect(run().attempts).toEqual([expect.objectContaining({ step: 'APPROVAL', reconciled: true, transactionHash: expect.stringMatching(/^0x/) })]);
+    prompt = new Promise(() => undefined); void store.execute(); await vi.waitFor(() => { read(); expect(sends()).toHaveLength(2); }, { timeout: 10_000 });
+    const report = vi.fn(f.actions.supplyReport!); f.actions.supplyReport = report as never;
+    host.unmount(); host = new HookHarness(); read(); await vi.waitFor(() => { read(); expect(run()?.id).toBe(id); }, { timeout: 10_000 }); await settle();
+    expect(report).not.toHaveBeenCalled(); expect(run().attempts.at(-1)).toMatchObject({ step: 'SUPPLY', transactionHash: null });
+  }, 30_000);
+  it.each([routerCase('mainnet'), universalCase])('$name: an edit while a request is open asks once at most to withdraw the Review, not on every answer', async c => {
+    await start(c, false); prompt = new Promise(() => undefined); void store.execute();
+    await vi.waitFor(() => { read(); expect(sends()).toHaveLength(1); }, { timeout: 10_000 });
+    const name = action('Invalidate'), invalidate = vi.fn(f.actions[name]!); f.actions[name] = invalidate as never;
+    f.workflow = { ...f.workflow as object, revision: 9 }; read(); await settle(40);
+    expect(invalidate.mock.calls.length).toBeLessThanOrEqual(1); expect(run().attempts).toHaveLength(1);
+  }, 30_000);
+  it('certified Router: a request prepared under a Review this page did not show never reaches the wallet', async () => {
+    await start(routerCase('mainnet'), false); const begin = f.actions.routerBegin!;
+    f.actions.routerBegin = (async (...args: never[]) => { const begun = await begin(...args) as { attempt: object }; return { ...begun, attempt: { ...begun.attempt, reviewCommitment: '0x' + '0'.repeat(64) } }; }) as never;
+    await act(() => store.execute());
+    expect(sends()).toEqual([]); expect(store.error).toBe('ROUTER_TRANSACTION_ARTIFACT_CHANGED');
+  }, 30_000);
+  describe('a bridge FloFi prepared with the certified Router, taken over from the bridge card', () => {
+    /** What the bridge card authored, and its certified projection, which is what the Router simulates. */
+    const authored = (amount: string) => createBridge(amount), projected = (amount: string) => certifiedBridgeCandidates(authored(amount) as never)[0]!.workflow;
+    const createBridge = (amount: string) => ({ schemaVersion: '1.0.0', workflowId: 'wf-router', revision: 1, resourceEdges: [], nodes: [createUniversalBridgeNode('bridge', { sourceChain: 'eip155:8453', destinationChain: 'eip155:42161',
+      inputAsset: { kind: 'TOKEN', address: USDC['eip155:8453'], decimals: 6 }, outputAsset: { kind: 'TOKEN', address: USDC['eip155:42161'], decimals: 6 }, amount, recipient: OWNER, slippageBps: 50, providers: ['across'],
+      selection: 'BEST_MINIMUM_OUTPUT' })] });
+    const c: Case = { ...routerCase('mainnet'), setup: async () => { const env = await routerCase('mainnet').setup(); f.workflow = projected('10000000'); return env; } };
+    const adopt = (workflow: unknown, prepared: unknown) => (store as unknown as { adoptBridge(...args: unknown[]): Promise<void> }).adoptBridge(workflow, prepared, { account: f.owner, expiresAt: '2999-01-01T00:00:00.000Z' });
+    it('the earlier bridge declined afterwards leaves no error on it', async () => {
+      await start(c, false); const open = deferred<void>(); prompt = open.promise; answer = { code: 4001, message: 'User rejected the request.' };
+      let done = false; const signing = store.execute().finally(() => { done = true; });
+      await vi.waitFor(() => { read(); expect(sends()).toHaveLength(1); }, { timeout: 10_000 });
+      const next = authored('11000000'), prepared = await f.actions.routerSimulate!('mainnet' as never, projected('11000000') as never, OWNER as never) as { id: string };
+      f.workflow = next; read(); await settle(); await adopt(next, prepared); await settle(); expect(run().id).toBe(prepared.id);
+      open.resolve(); await vi.waitFor(() => { read(); expect(done).toBe(true); }, { timeout: 10_000 }); await signing; await settle();
+      expect([run().id, store.error, store.busy]).toEqual([prepared.id, null, false]);
+    }, 30_000);
+    it('the same bridge saved from before, still being read back and already requested, is not prepared a second time', async () => {
+      await start(c, false); await act(() => store.execute()); const first = run().id, next = authored('10000000');
+      const prepared = await f.actions.routerSimulate!('mainnet' as never, projected('10000000') as never, OWNER as never), status = f.actions.routerStatus!, answered = deferred<void>();
+      f.actions.routerStatus = (async (...args: never[]) => { await answered.promise; return status(...args); }) as never;
+      host.unmount(); host = new HookHarness(); f.workflow = next; read(); await settle(); expect(store.record).toBeNull();
+      const taken = adopt(next, prepared).then(() => null, (cause: Error) => cause.message); await settle(); answered.resolve();
+      expect(await taken).toBe('UNIVERSAL_SUBMISSION_UNKNOWN_OBSERVE_EXISTING'); await settle(); expect(run().id).toBe(first);
+    }, 30_000);
+  });
+  it('universal bridge: FloFi Wallet answers late that the first Review expired; it is not re-quoted over the one accepted meanwhile', async () => {
+    await start(universalCase, false); const open = deferred<void>(), refresh = vi.fn();
+    prompt = open.promise; answer = { code: 4100, message: 'FLOFI_WALLET_REVIEW_EXPIRED' }; f.actions.universalRefresh = refresh as never;
+    let done = false; const signing = store.execute().finally(() => { done = true; });
+    await vi.waitFor(() => { read(); expect(sends()).toHaveLength(1); }, { timeout: 10_000 });
+    const second = await another();
+    open.resolve(); await vi.waitFor(() => { read(); expect(done).toBe(true); }, { timeout: 10_000 }); await signing; await settle();
+    expect(run()).toEqual(second); expect(store.error).toBeNull(); expect(refresh).not.toHaveBeenCalled();
+  }, 30_000);
+  it('a refusal of the operation still shown is said, also while its status is being read', async () => {
+    await start(uniswapCase, false); const open = deferred<void>(), reading = deferred<void>(), observe = f.actions.uniswapLiquidityObserve!;
+    prompt = open.promise; answer = { code: 4001, message: 'User rejected the request.' };
+    f.actions.uniswapLiquidityObserve = (async (...args: never[]) => { await reading.promise; return observe(...args); }) as never;
+    let done = false; const signing = store.execute().finally(() => { done = true; });
+    await vi.waitFor(() => { read(); expect(sends()).toHaveLength(1); }, { timeout: 10_000 });
+    const status = (store as unknown as { observe(): Promise<void> }).observe(); await settle();
+    open.resolve(); await vi.waitFor(() => { read(); expect(done).toBe(true); }, { timeout: 10_000 }); await signing; await settle();
+    expect(store.error).toBe('UNISWAP_REJECTED'); unsent(uniswapCase);
+    reading.resolve(); await status;
+  }, 30_000);
+  it('a hash FloFi did not receive stays in this browser after the unknown result is recorded, and a reload delivers it', async () => {
+    await start(uniswapCase, false); const report = f.actions.uniswapLiquidityReport!; let lost = 0;
+    f.actions.uniswapLiquidityReport = (async (...args: never[]) => { if ((args[1] as unknown as { kind: string }).kind === 'HASH') { lost++; throw new Error('NETWORK_LOST'); } return report(...args); }) as never;
+    await act(() => store.execute());
+    expect([lost, sends().length, store.error]).toEqual([1, 1, 'UNISWAP_SUBMISSION_UNKNOWN_OBSERVE_EXISTING']); expect(run().attempts[0]!.transactionHash).toBeNull();
+    // The manual check reads a record without that hash (its request was not found by nonce yet): it is not a reason to forget it.
+    f.actions.uniswapLiquidityObserve = f.actions.uniswapLiquidityStatus!; await act(() => (store as unknown as { observe(): Promise<void> }).observe());
+    f.actions.uniswapLiquidityReport = report; host.unmount(); host = new HookHarness(); read();
+    await vi.waitFor(() => { read(); expect(run()?.attempts[0]?.transactionHash).toMatch(/^0x[0-9a-f]{64}$/); }, { timeout: 10_000 });
+    expect(sends()).toHaveLength(1);
+  }, 30_000);
+  it('universal bridge: the late answer that withdrew an edited Review never withdraws the one accepted after it', async () => {
+    await start(universalCase, false);
+    const invalidate = f.actions.universalInvalidate!, held = deferred<void>(); let asked = 0;
+    f.actions.universalInvalidate = (async (...args: never[]) => { asked++; const value = await invalidate(...args); await held.promise; return value; }) as never;
+    const second = await another(); expect(asked).toBe(1);
+    held.resolve(); await settle();
+    expect(run()).toEqual(second); expect(store.error).toBeNull();
   }, 30_000);
 });

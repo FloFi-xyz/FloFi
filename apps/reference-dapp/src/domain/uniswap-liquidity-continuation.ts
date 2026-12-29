@@ -83,3 +83,16 @@ export function uniswapPositionReviewAuthorizable(record: (PositionRun & { reado
 export function uniswapPositionRefreshInPlace(record: (PositionRun & { readonly owner: string }) | null | undefined, retired: boolean, account: string | null | undefined): boolean {
   return Boolean(record && !retired && account && account.toLowerCase() === record.owner.toLowerCase() && uniswapPositionRunResumable(record));
 }
+
+/**
+ * Post-#254 hotfix (flofi-wallet-execution review): a call refused only because another operation held the run's lease (fail-fast) wrote nothing,
+ * so it is retried briefly. Used where giving up would leave the run wrongly classified: concluding an unsent attempt, ending an authorization.
+ */
+export async function whileLeaseBusy<T>(call: () => Promise<{ ok: true; value: T } | { ok: false; code: string }>): Promise<{ ok: true; value: T } | { ok: false; code: string }> {
+  let result = await call();
+  for (let attempt = 1; attempt < 6 && !result.ok && result.code === 'UNISWAP_LIQUIDITY_BUSY'; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 100 * attempt));
+    result = await call();
+  }
+  return result;
+}

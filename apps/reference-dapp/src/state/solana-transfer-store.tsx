@@ -57,13 +57,15 @@ export function SolanaTransferProvider({ children }: { children: ReactNode }) {
   const busyRef = useRef(false), operationEpoch = useRef(0), following = useRef(0);
   /** The run shown (a follow applies only to its own run) and whether the provider is mounted. */
   const shownRun = useRef<string | null>(null), mountedRef = useRef(true);
+  /** A newer simulation is on its way: what the wallet signs meanwhile for the run it replaces is not submitted. */
+  const replacing = useRef(false);
   useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
   const authored = workflow.nodes.map(node => solanaTransferDetails(node)).find(Boolean) ?? null;
   const recordCluster = record ? clusterOfId(record.id) : null;
   const network: SolanaNetwork = authored?.network ?? (recordCluster ? networkOfCluster(recordCluster) : 'Solana');
   const cluster = clusterOfNetwork(network), walletChain = walletChainOf(network);
   const retired = Boolean(record && JSON.stringify(record.review.workflow) !== JSON.stringify(workflow) && !(recovered && workflow.revision === 0 && workflow.nodes.every(n => n.actionType.startsWith('mock-'))));
-  function accept(value: SolanaTransferRecord) { shownRun.current = value.id; setRecord(value); try { window.localStorage.setItem(key, JSON.stringify({ id: value.id })); } catch { /* the server journal remains authoritative */ } }
+  function accept(value: SolanaTransferRecord) { if (shownRun.current !== value.id) setError(null); shownRun.current = value.id; setRecord(value); try { window.localStorage.setItem(key, JSON.stringify({ id: value.id })); } catch { /* the server journal remains authoritative */ } }
   useEffect(() => {
     let mounted = true;
     let recovery: Promise<void> = Promise.resolve();
@@ -82,11 +84,12 @@ export function SolanaTransferProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!record || !retired || !record.authorization) return;
     const own = clusterOfId(record.id); if (!own) return;
-    solanaTransferInvalidate(own, record.id).then(result => { if (result.ok) setRecord(current => current?.id === record.id ? result.value : current); }).catch(() => setError(`${X}_AUTHORIZATION_INVALIDATION_FAILED`));
+    solanaTransferInvalidate(own, record.id).then(result => { if (result.ok) setRecord(current => current?.id === record.id ? result.value : current); }).catch(() => { if (shownRun.current === record.id) setError(`${X}_AUTHORIZATION_INVALIDATION_FAILED`); });
   }, [record, retired]);
   async function operation(action: () => Promise<void>) {
-    if (busyRef.current || recovering) return; const epoch = ++operationEpoch.current; busyRef.current = true; setBusy(true); setError(null);
-    try { await action(); } catch (cause) { setError(cause instanceof Error && /^[A-Z][A-Z0-9_]{2,80}$/.test(cause.message) ? cause.message : `${X}_OPERATION_FAILED`); }
+    if (busyRef.current || recovering) return; const epoch = ++operationEpoch.current, run = shownRun.current; busyRef.current = true; setBusy(true); setError(null);
+    // The wallet prompt releases the page: an earlier run's late refusal never lands on the operation that took its place.
+    try { await action(); } catch (cause) { if (operationEpoch.current === epoch || shownRun.current === run) setError(cause instanceof Error && /^[A-Z][A-Z0-9_]{2,80}$/.test(cause.message) ? cause.message : `${X}_OPERATION_FAILED`); }
     finally { if (operationEpoch.current === epoch) { busyRef.current = false; setBusy(false); } }
   }
   // Only the owner's session on this cluster is used; it is the same session every Solana flow shares.
@@ -112,7 +115,9 @@ export function SolanaTransferProvider({ children }: { children: ReactNode }) {
     // server-side and stays listed in Dashboard.
     if (!session) throw new Error(`${X}_SOLANA_WALLET_SELECTION_REQUIRED`);
     const snapshot = latest.current;
-    const result = await solanaTransferSimulate(cluster, snapshot, session.account.address); if (!result.ok) throw new Error(result.code);
+    replacing.current = true;
+    let result: Awaited<ReturnType<typeof solanaTransferSimulate>>; try { result = await solanaTransferSimulate(cluster, snapshot, session.account.address); } finally { replacing.current = false; }
+    if (!result.ok) throw new Error(result.code);
     if (latest.current !== snapshot) throw new Error(`${X}_SEMANTIC_REVISION_CHANGED`);
     accept(result.value); setRecovered(false);
   }); }
@@ -123,7 +128,7 @@ export function SolanaTransferProvider({ children }: { children: ReactNode }) {
     accept(result.value);
   }); }
   async function execute() { await operation(async () => {
-    if (!record || retired || record.authorization !== record.review.commitment) throw new Error(`${X}_REVIEW_REQUIRED`);
+    if (!record || retired || shownRun.current !== record.id || record.authorization !== record.review.commitment) throw new Error(`${X}_REVIEW_REQUIRED`);
     const own = clusterOfId(record.id) ?? cluster, current = solana.session;
     if (!current || current.chain !== walletChainOf(networkOfCluster(own))) throw new Error(`${X}_WRONG_CLUSTER`);
     // A different connected account is never substituted for the reviewed owner: its own fresh simulation and Review are required.
@@ -149,24 +154,26 @@ export function SolanaTransferProvider({ children }: { children: ReactNode }) {
       const kept = await attachTransferMessage({ runId: record.id, sender: current.account.address, recipient: record.review.recipient, chain: record.review.chain, text: message });
       if (!kept.ok) throw new Error(kept.code);
     }
+    /** While the wallet is open the page may move to a newer run: what this one answers then stays with the server, never shown in its place. */
+    const acceptOwn = (value: SolanaTransferRecord) => { if (shownRun.current === record.id) accept(value); };
     const begin = await solanaTransferBegin(own, record.id, current.account.address, snapshot); if (!begin.ok) throw new Error(begin.code);
-    accept(begin.value.record);
+    acceptOwn(begin.value.record);
     let signed: string;
     setSigning(true); busyRef.current = false; setBusy(false);
     try {
       if (begin.value.walletChain !== current.chain) throw new Error(`${X}_WRONG_CLUSTER`);
-      if (JSON.stringify(latest.current) !== JSON.stringify(snapshot)) throw new Error(`${X}_SEMANTIC_REVISION_CHANGED`);
+      if (shownRun.current !== record.id || JSON.stringify(latest.current) !== JSON.stringify(snapshot)) throw new Error(`${X}_SEMANTIC_REVISION_CHANGED`);
       // The sole owner-signature request, reachable only from the owner's Authorize action.
       // BUILD-FLOFI-AUTH-WALLETS-001: FloFi Wallet signs only for the reviewed run it is told about (no effect on any other wallet).
       bindFloFiSigning(current.wallet, signingContextOf(record.id, 'solana-transfer'));
       signed = await signWithSolanaWallet(current, begin.value.unsignedTransaction, X, () => {
         assertSigner();
-        if (JSON.stringify(latest.current) !== JSON.stringify(snapshot)) throw new Error(`${X}_SEMANTIC_REVISION_CHANGED`);
+        if (replacing.current || shownRun.current !== record.id || JSON.stringify(latest.current) !== JSON.stringify(snapshot)) throw new Error(`${X}_SEMANTIC_REVISION_CHANGED`);
       });
     } catch (cause) {
       const failure = cause instanceof Error && new RegExp(`^${X}_[A-Z_]+$`).test(cause.message) ? cause.message : walletCode(cause);
       const recorded = await solanaTransferWalletFailure(own, record.id, { stage: 'SIGN', code: failure, error: bounded(cause) });
-      if (recorded.ok) accept(recorded.value);
+      if (recorded.ok) acceptOwn(recorded.value);
       // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P10): FloFi Wallet's own reason is shown as it is; the run records this flow's closed wallet code.
       throw new Error(floFiWalletCodeOf(cause) ?? failure, { cause });
     } finally { setSigning(false); }
@@ -176,11 +183,11 @@ export function SolanaTransferProvider({ children }: { children: ReactNode }) {
       const refused = submitted && !submissionUnanswered(submitted.code) ? submitted.code : null;
       const held = refused ? await solanaTransferStatus(own, record.id).then(value => value.ok ? value.value : null, () => null)
         : await lostSubmission({ status: () => solanaTransferStatus(own, record.id), observe: () => solanaTransferObserve(own, record.id), state: (value: SolanaTransferRecord) => value.attempt?.state });
-      if (held) accept(held);
+      if (held) acceptOwn(held);
       if (refused || !held?.attempt?.signature) throw new Error(refused ?? `${X}_${held?.notSubmitted ? 'WALLET_NOT_SUBMITTED' : 'SUBMISSION_UNKNOWN_OBSERVE_EXISTING'}`);
       submitted = { ok: true, value: held };
     }
-    accept(submitted.value);
+    acceptOwn(submitted.value);
     if (submitted.value.attempt?.signature) await poll(record.id);
     // Readable by the recipient once FloFi's own record of this run shows it reconciled (read server-side; idempotent).
     if (message) await confirmTransferMessage({ runId: record.id, sender: current.account.address }).catch(() => undefined);

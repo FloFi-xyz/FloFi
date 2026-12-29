@@ -28,6 +28,8 @@ export function AcrossProvider({ children }: { children: ReactNode }) {
   const [uncertain, setUncertain] = useState(false); const lock = useRef(false);
   const sourceRevision = useRef<number | null>(null);
   const walletRevision = useRef<number | null>(null);
+  /** The bridge shown: the saved one, read when the page opened, never replaces one quoted meanwhile. */
+  const shownRun = useRef<string | null>(null);
   const retired = Boolean(run && ((sourceRevision.current !== null && sourceRevision.current !== state.workflow.revision)
     || (walletRevision.current !== null && walletRevision.current !== wallet.revision)));
   useEffect(() => { let stopped = false;
@@ -37,7 +39,7 @@ export function AcrossProvider({ children }: { children: ReactNode }) {
       const executionId = localStorage.getItem(STORAGE_KEY);
       if (!executionId || !/^across-[0-9a-f]{24}$/.test(executionId)) return;
       const found = await acrossLoad(executionId);
-      if (found.ok && !stopped) { setRun(found.value); setRecovered(true); }
+      if (found.ok && !stopped && !shownRun.current) { shownRun.current = found.value.executionId; setRun(found.value); setRecovered(true); }
     }).catch(() => { if (!stopped) setError('Could not load the bridge history'); });
     return () => { stopped = true; };
   }, []);
@@ -54,7 +56,7 @@ export function AcrossProvider({ children }: { children: ReactNode }) {
   const current = () => { if (!run) throw new Error('ACROSS_RUN_MISSING'); return run; };
   const quote = () => work(async () => { const owner = requireWallet();
     const next = unwrap(await acrossQuote(JSON.parse(JSON.stringify(state.workflow)) as SemanticWorkflow, owner));
-    sourceRevision.current = state.workflow.revision; walletRevision.current = wallet.revision; setRecovered(false); return next;
+    shownRun.current = next.executionId; sourceRevision.current = state.workflow.revision; walletRevision.current = wallet.revision; setRecovered(false); return next;
   });
   const mutate = (action: (id: string) => Promise<Result>, financial = false) => work(async () => {
     const item = current(); if (financial && (retired || recovered)) throw new Error('Review this bridge again before a new simulated submission');
