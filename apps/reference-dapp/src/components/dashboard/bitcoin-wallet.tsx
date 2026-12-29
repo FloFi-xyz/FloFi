@@ -52,7 +52,7 @@ export function BitcoinWallet({ activityOnly = false }: { activityOnly?: boolean
   const privy = useFloFiPrivy(), title = useId();
   const [open, setOpen] = useState(false);
   if (activityOnly) return <details onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>{t('Details and actions')}</summary>
+    <summary>{t('Details')}</summary>
     <BitcoinWalletControls key={privy?.ready && privy.authenticated ? privy.userId : null} privy={privy} open={open} activityOnly/>
   </details>;
   return <section className={`ux-panel ${styles.root}`} aria-labelledby={title}>

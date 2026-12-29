@@ -659,7 +659,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       const balance = bridgeBalance(bridge, report?.ok ? report.report.snapshot : null, { evm, solana });
       if (balance?.enough && report?.ok && spend) {
         const context = await fees;
-        covered(report.report.snapshot, context);
+        // Standalone authoring keeps its draft until simulation. Only an offered run can enter plan selection.
         const way = stepFeeIn(command, env.context, report.report.snapshot, { evm, solana }, context);
         return moved() ? ended() ? null : plain : withStepFee(result, way);
       }
@@ -679,7 +679,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       const report = recent ?? await inTime(readPortfolio(walletsWait(portfolioWallets), false), 2 * FUNDING_READ_MS);
       if (!report?.ok || moved()) return null;
       const { snapshot } = report.report, found = await (limited ? spendWithin : fundSpend)(command, env.context, snapshot, who, quote, context, result.reply.routeProfile).catch(() => null);
-      if (found && 'kind' in found && found.kind === 'ENOUGH' && !context.flexibleSource) covered(snapshot, context);
+      if (offered && found && 'kind' in found && found.kind === 'ENOUGH' && !context.flexibleSource) covered(snapshot, context);
       return found && 'kind' in found && found.kind === 'ENOUGH' ? { ...found, way: stepFeeIn(command, env.context, snapshot, who, context) } : found;
     });
     if (moved()) return ended() ? null : plain;

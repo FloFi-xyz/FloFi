@@ -13,7 +13,7 @@ Base `8f23c72c`, after CI maintenance and the run consistency fix. The changes a
 | P05 | One 12 s budget across funding retries, request-local deduplication, bounded concurrency and partial results. |
 | P06 | Existing PT/EN proposals, cost lines, minimum signatures and bridge times where known. A cost tradeoff can explain a faster or lower-signature payment. No new screen. |
 | P07 | Focused unit, disposable PostgreSQL and closed browser replay below. Live model acceptance remains unmeasured. |
-| P08 | Agents uses the primary Guardian button, shorter aligned cards and existing status, guide and MCP copy controls. Portfolio keeps Bitcoin actions and history in Details and actions inside Native bitcoin. Wallet creation, linking, unlinking and export stay in Credentials. |
+| P08 | Agents uses the primary Guardian button, shorter aligned cards and existing status, guide and MCP copy controls. Portfolio keeps Bitcoin actions and history in Details inside Native bitcoin. Wallet creation, linking, unlinking and export stay in Credentials. |
 
 ## Eligibility and authority
 
@@ -59,6 +59,8 @@ For example, the regression suite compares a 900 s route requiring three confirm
 - The wallet can require more signatures. The decision is limited to network and provider combinations the current router and run can express. The Web agent changes do not expand Telegram, MCP or Developer API routing.
 
 ## Verification and handoff
+
+The first certification found seven goal-authoring regressions and a missing shared catalog entry. Standalone drafts now stay on their simulation path when runs are unavailable. The Bitcoin disclosure uses the shared Details label. All 173 cases across questions, catalog, Bitcoin wallet and BEST passed locally after the fixes.
 
 Focused Vitest coverage includes funding, source intent, authorization terms, network fees, BEST, agent schema parity and provider contracts, presentation, Agents, Guardians, Portfolio, Bitcoin activity and run authorization. Disposable PostgreSQL covered funding reservations and authorization changes. The Web tool size ceiling initially failed and passed after shortening lifecycle instructions without increasing the ceiling. The full local TypeScript process was stopped under memory pressure. Next compiled in separate compile and generate phases. CircleCI performs full type checking and all release suites.
 
