@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
 import { useEffect, useRef } from 'react';
+import { OBSERVATION_TIMEOUT_MS } from '../domain/observation-schedule';
 import { adoptRunRead, adoptSettlementRead, runSyncDue, SETTLEMENT_SYNC_MS, settlementSyncDue, type RunRecord, type SettlementRecord } from '../domain/settlement-sync';
 
 /**
@@ -59,7 +60,10 @@ export function useVisiblePoll(input: { readonly due: boolean; readonly id: stri
     const tick = async () => {
       if (stopped || reading || document.visibilityState !== 'visible') return;
       reading = true;
-      try { await latest.current(() => stopped); } catch { /* the next read decides */ } finally { reading = false; }
+      // A read that never answers would otherwise be the last one: the next tick, and coming back to the page, both wait for it.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const bounded = new Promise<void>(resolve => { timer = setTimeout(resolve, OBSERVATION_TIMEOUT_MS); });
+      try { await Promise.race([latest.current(() => stopped), bounded]); } catch { /* the next read decides */ } finally { clearTimeout(timer); reading = false; }
     };
     const timer = setInterval(() => { void tick(); }, everyMs);
     const visible = () => { if (document.visibilityState === 'visible') void tick(); };

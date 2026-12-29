@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Presentation only: a check can observe a recorded request, never replay it. */
-import { financialObservationMessage, refundObservationMessage } from './financial-observation';
+import { financialObservationMessage, refundObservationMessage, reportedDeliveryAwaitsFinality } from './financial-observation';
 import type { ExecutionLifecycle, ExecutionLifecycleSource } from './execution-lifecycle';
 import type { ReviewWallet } from './review-presentation';
 import { shellChainLabel } from './product-shell';
@@ -81,9 +81,9 @@ export function projectExecutionRecovery(source: ExecutionLifecycleSource, progr
   const busy = source.state.busy;
   const checking = progress.started && typeof busy === 'string' && /^(Reading|Checking|Reconciling|Scanning|Recovering known receipt)/i.test(busy);
   const label = checking ? recordOnly ? 'Updating recorded status…' : 'Checking execution status…' : progress.state === 'refunded' ? progress.label : progress.state === 'uncertain' ? 'Unable to confirm execution' : progress.state === 'attention' ? 'Needs attention' : progress.restored && progress.state === 'complete' ? 'Execution recovered' : progress.restored ? 'Current execution restored' : progress.label;
-  let message = checking ? recordOnly ? 'Refreshing the saved execution record. No transaction is resent.' : 'Verifying the recorded request against the available execution state. No transaction is resent.' : progress.state === 'uncertain' ? 'FloFi has not confirmed whether this step completed. No transaction is repeated.' : progress.restored ? `${progress.completed} of ${progress.steps.length} actions completed. The recorded run is preserved; no request is repeated.` : progress.message;
+  let message = checking ? recordOnly ? 'Refreshing the saved execution.' : 'Checking the execution.' : progress.state === 'uncertain' ? 'FloFi has not confirmed whether this step completed. No transaction is repeated.' : progress.restored ? `${progress.completed} of ${progress.steps.length} actions completed. The recorded run is preserved; no request is repeated.` : progress.message;
   if (!checking && (source.kind === 'universal' || source.kind === 'router') && source.state.record?.observation
-    && !refundObservationMessage(source.state.record.error)) message = financialObservationMessage(source.state.record.observation);
+    && !refundObservationMessage(source.state.record.error) && !(source.kind === 'universal' && reportedDeliveryAwaitsFinality(source.state.record))) message = financialObservationMessage(source.state.record.observation);
   if (!operationId && action === 'reconcile') operationId = progress.steps.flatMap(step => step.operations).at(-1)?.id ?? null;
   return { action, label, message, contextIssue, operationId, checking, recordOnly };
 }

@@ -18,7 +18,7 @@ describe('UX-003 processing states keep the CTA locked in place', () => {
     expect(projectCanvasAction({ ...f, source: { ...f.source, state: { ...f.source.state, busy: 'simulation-request' } } }, controls, reviewNow))
       .toEqual({ kind: 'status', label: 'Simulating workflow…', disabled: true, processing: true });
     expect(projectCanvasAction(f, { ...controls, requesting: true }, reviewNow)).toEqual({ kind: 'status', label: 'Waiting for wallet…', disabled: true, processing: true });
-    expect(projectCanvasAction(f, { ...controls, verifying: true }, reviewNow)).toEqual({ kind: 'status', label: 'Reconciling…', disabled: true });
+    expect(projectCanvasAction(f, { ...controls, verifying: true }, reviewNow)).toEqual({ kind: 'status', label: 'Checking…', disabled: true });
     expect(projectCanvasAction(f, controls, reviewNow).processing).toBeUndefined();
   });
 });

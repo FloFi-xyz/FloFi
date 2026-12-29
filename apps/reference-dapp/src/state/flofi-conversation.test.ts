@@ -240,12 +240,12 @@ describe('BUILD-FLOFI-CONVERSATIONAL-001 conversational workflow', () => {
     expect(last(chat).question).toBe('Do you confirm this workflow?');
     expect(chat.phase).toBe('AWAITING_WORKFLOW_CONFIRMATION');
     chat = await say('Yes, I confirm');
-    expect(last(chat).text).toMatch(/^Workflow confirmed \(revision 2, wallet 0x1111…1111\)\. Nothing has been signed or sent\./);
+    expect(last(chat).text).toMatch(/^Workflow confirmed with wallet 0x1111…1111\./);
     expect(last(chat).question).toBe('Would you like to execute this workflow now?');
     expect(controls.authorize).not.toHaveBeenCalled();
     chat = await say('Yes, execute');
     expect(controls.authorize).toHaveBeenCalledTimes(1);
-    expect(last(chat).text).toMatch(/^Preparing your reviewed wallet request: FloFi re-checks the quote, your wallet and its network first. Then confirm or reject it in your wallet; FloFi never signs for you/);
+    expect(last(chat).text).toMatch(/^Preparing the request\. Confirm or reject it in your wallet\./);
     expect(controls.request).not.toHaveBeenCalled();
   });
   // P0 hotfix (locale contract): every deterministic FloFi message of the lifecycle is written from its copy key and values in both languages,
@@ -582,7 +582,7 @@ describe('BUILD-FLOFI-CHAT-E2E-FIX-002 chat-first review and sequences', () => {
     const sequence = { total: 2, current: 1, finished: false, steps: SEQUENCE_STEPS, issue: null, awaitingDelivery: false };
     reviewedPatch = { sequence }; lifecycle(reviewedPatch);
     let chat = await say('Review workflow');
-    expect(last(chat).text).toBe('Simulating step 1 with current provider data. Nothing is signed or sent.');
+    expect(last(chat).text).toBe('Simulating step 1…');
     reviewedPatch = { ...reviewed(), sequence }; lifecycle(reviewedPatch); chat = render();
     expect(last(chat).text).toMatch(/^Here is the review of step 1 of 2\./);
     expect(last(chat).review?.sequence?.steps.map(step => step.state)).toEqual(['CURRENT', 'NEXT']);
@@ -600,8 +600,8 @@ describe('BUILD-FLOFI-CHAT-E2E-FIX-002 chat-first review and sequences', () => {
     const next = { ...sequence, current: 2, steps: [{ ...SEQUENCE_STEPS[0]!, state: 'COMPLETED' as const, delivered: '0.0042 WETH' },
       { ...SEQUENCE_STEPS[1]!, state: 'CURRENT' as const, funding: { from: 1, cap: '0.001 WETH', bound: '0.001 WETH' } }] };
     reviewedPatch = { sequence: next }; lifecycle(reviewedPatch); render(); await flush(); chat = render();
-    expect(chat.messages.some(message => message.text === 'Step 1 of 2 is completed and reconciled: it delivered 0.0042 WETH.')).toBe(true);
-    expect(last(chat).text).toBe('Simulating step 2 with current provider data. Nothing is signed or sent.');
+    expect(chat.messages.some(message => message.text === 'Step 1 of 2 completed: 0.0042 WETH received.')).toBe(true);
+    expect(last(chat).text).toBe('Simulating step 2…');
     expect(simulate).toHaveBeenCalledTimes(2);
     reviewedPatch = { ...reviewed(), sequence: next }; lifecycle(reviewedPatch); chat = render();
     expect(last(chat).question).toBe('Do you confirm step 2 of 2?');
@@ -623,7 +623,7 @@ describe('BUILD-FLOFI-CHAT-E2E-FIX-002 chat-first review and sequences', () => {
     reviewedPatch = { sequence: next, manualSimulation: true }; lifecycle(reviewedPatch); render(); await flush();
     const chat = render();
     // The completed step stays completed and is never repeated; nothing was auto-simulated.
-    expect(chat.messages.some(message => message.text === 'Step 1 of 2 is completed and reconciled: it delivered 0.0042 WETH.')).toBe(true);
+    expect(chat.messages.some(message => message.text === 'Step 1 of 2 completed: 0.0042 WETH received.')).toBe(true);
     expect(last(chat).text).toBe('Step 2 is ready to simulate. Its simulation may ask your wallet to sign in (no funds move), so it starts only when you choose Review.');
     expect(last(chat).options).toEqual(['Review workflow']);
     expect(simulate.mock.calls.length).toBe(simulated);
@@ -695,11 +695,11 @@ describe('BUILD-FLOFI-CHAT-E2E-FIX-002 chat-first review and sequences', () => {
   it('a completed step whose delivery is not reconciled yet waits (nothing resent); a finished sequence says every step completed', async () => {
     await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps');
     let chat = (reviewedPatch = { sequence: { total: 2, current: 1, finished: false, steps: SEQUENCE_STEPS, issue: null, awaitingDelivery: true } }, lifecycle(reviewedPatch), await say('Review workflow'));
-    expect(last(chat).text).toBe('Step 1 is confirmed. FloFi is waiting for its reconciled delivery before the next step can be simulated. Nothing is resent.');
+    expect(last(chat).text).toBe('Step 1 is confirmed. Waiting for the delivery before the next step.');
     expect(simulate).not.toHaveBeenCalled();
     reviewedPatch = { sequence: { total: 2, current: 2, finished: true, steps: SEQUENCE_STEPS, issue: null, awaitingDelivery: false } }; lifecycle(reviewedPatch);
     chat = await say('Review workflow');
-    expect(last(chat).text).toBe('All 2 steps of this workflow are completed and reconciled. Their records stay in your history.');
+    expect(last(chat).text).toBe('All 2 steps completed.');
     expect(last(chat).options).toEqual(['Add another action', 'Modify this workflow']);
     // A sequence's steps stay completed: the owner is told they are not sent again (never "runs as a whole").
     expect(last(chat).question).toMatch(/what already executed is not sent again/);
@@ -724,7 +724,7 @@ describe('BUILD-FLOFI-CHAT-E2E-FIX-002 a wallet request that cannot start', () =
     await say('Yes, I confirm');
     let chat = await say('Yes, execute');
     expect(controls.authorize).toHaveBeenCalledTimes(1);
-    expect(last(chat).text).toMatch(/confirm or reject it in your wallet/);
+    expect(last(chat).text).toMatch(/Confirm or reject it in your wallet/);
     // The runtime refuses the request (its own error) and the controls settle: no run exists, so nothing was sent.
     controls.authorizing = false;
     reviewedPatch = { ...reviewedPatch, source: { ...reviewedPatch.source!, state: { ...reviewedPatch.source!.state, error: 'INSUFFICIENT_INPUT' } } as SimulationSource };
@@ -914,7 +914,7 @@ describe('BUILD-FLOFI-BRIDGE-LIVE-FIX-003 the live Bridge start failure and its 
     controls.authorize = vi.fn(() => ({ started: false, issue: 'Execution is unavailable for this route.' }));
     const chat = await confirmedAndExecuting();
     expect(last(chat).text).toBe('Nothing was sent and no wallet request was opened. Execution is unavailable for this route.');
-    expect(JSON.stringify(chat.messages)).not.toMatch(/Preparing your reviewed wallet request/);
+    expect(JSON.stringify(chat.messages)).not.toMatch(/Preparing the request/);
     expect(last(chat).options).toEqual(['Review workflow']);
   });
   it('an accepted Review that cannot start reports the projected reason instead of a bare failure', async () => {
@@ -930,7 +930,7 @@ describe('BUILD-FLOFI-BRIDGE-LIVE-FIX-003 the live Bridge start failure and its 
     simulate.mockClear();
     let chat = await say('Refresh quote');
     expect(simulate).toHaveBeenCalledTimes(1);
-    expect(last(chat).text).toBe('Getting a fresh quote and simulation. Nothing is signed or sent.');
+    expect(last(chat).text).toBe('Getting a fresh quote and simulation…');
     reviewedPatch = requoted('25000000000000000', '24875000000000000'); lifecycle(reviewedPatch); render(); await flush(); chat = render();
     expect(last(chat).notes).toEqual(['The fresh quote has the same amounts as your last Review.']);
     simulate.mockClear();
@@ -994,7 +994,7 @@ describe('BUILD-FLOFI-E2E-RELIABILITY-001 continuation after a landed approval',
     expect(chat.question).toBe('CONFIRM_CONTINUE_REVIEW');
     chat = await say('Accept and continue');
     expect(controls.authorize).toHaveBeenCalledTimes(2);
-    expect(last(chat).text).toMatch(/^Preparing your reviewed wallet request/);
+    expect(last(chat).text).toMatch(/^Preparing the request/);
   });
   it('an approval that lands after the reviewed quote expired: the swap is re-quoted once by itself, asked once, and never re-offered after "Not now"', async () => {
     await executedWithLandedApproval(false);
@@ -1226,12 +1226,12 @@ describe('P0 hotfix (execution continuity): the Assistant while the workflow exe
     await say('swap 2 USDC to WETH on Base Sepolia slippage 100 bps');
     reviewedPatch = { ...between(), editingPaused: true }; controls = { ...controls, requesting: true } as typeof controls; lifecycle(reviewedPatch);
     render().send('continue'); await flush();
-    expect(last(render()).text).toBe('This workflow is executing: 1 of 2 steps completed · Step 2 (Swap): Not started. Confirm or decline the request in your wallet. FloFi never signs for you.');
+    expect(last(render()).text).toBe('This workflow is executing: 1 of 2 steps completed · Step 2 (Swap): Not started. Confirm or decline the request in your wallet.');
     expect(simulate).not.toHaveBeenCalled();
     harness.unmount(); harness.slots = [];
     const portuguese = () => harness.render(() => useFlofiConversation({ owner: { namespace: 'eip155', address: reviewOwner }, epoch: 0, bridge, direct, interfaceLanguage: 'PT' }));
     portuguese().send('continuar'); await flush();
-    expect(portuguese().messages.at(-1)!.text).toBe('Este fluxo está em execução: 1 de 2 etapas concluídas · Etapa 2 (Trocar): Não iniciado. Confirme ou recuse o pedido na sua carteira. A FloFi nunca assina por você.');
+    expect(portuguese().messages.at(-1)!.text).toBe('Este fluxo está em execução: 1 de 2 etapas concluídas · Etapa 2 (Trocar): Não iniciado. Confirme ou recuse o pedido na sua carteira.');
   });
 });
 

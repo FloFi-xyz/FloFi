@@ -47,8 +47,11 @@ export async function walletSignIn(address: string, chainId: number, signature: 
 export async function walletSessionStatus(): Promise<WalletSession | null> {
   try { return await currentWalletSession(); } catch { return null; }
 }
-export async function walletSignOut(): Promise<void> {
-  await clearProofCookies([WALLET_SESSION_COOKIE, WALLET_CHALLENGE_COOKIE]);
+/** `only`: ends that account's session alone. Another wallet that proved itself meanwhile keeps its own, and a sign-in being answered keeps its challenge (which proves nothing). */
+export async function walletSignOut(only?: string): Promise<void> {
+  if (only === undefined) return clearProofCookies([WALLET_SESSION_COOKIE, WALLET_CHALLENGE_COOKIE]);
+  const held = await currentWalletSession().catch(() => null);
+  if (!held || held.account === only) await clearProofCookies([WALLET_SESSION_COOKIE]);
 }
 /** Clear current host-prefixed proofs and the retired names; retired cookies are never an authentication fallback. */
 async function clearProofCookies(names: readonly string[]): Promise<void> {

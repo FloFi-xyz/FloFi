@@ -5,7 +5,7 @@ import { createReviewContext, lintWorkflow } from '@defi-workflow-engine/referen
 import { parseLocalCommand } from './commands';
 import { editorReducer, initialEditor, type EditorState } from './editor';
 import type { Workflow } from './initial-workflow';
-import { sequenceFundingMessage } from './sequence-presentation';
+import { presentSequence, sequenceSimulationSteps, sequenceFundingMessage } from './sequence-presentation';
 import { workflowSequence } from './workflow-sequence';
 import type { SequenceView } from '../state/workflow-store';
 
@@ -22,7 +22,8 @@ function author(...sentences: string[]): Workflow {
 }
 // The dependent step is built by the production sequence constructor: step 0 delivers WETH to the owner's own wallet (ownerReceives) and
 // step 1 spends that delivery, so `fundedBy`, `funding[].input` and `ownerReceives` carry their real semantics rather than a cast fixture.
-const sequence = workflowSequence(author('swap 10 USDC to WETH on Base slippage 100 bps', 'swap 0.004 WETH to USDC on Base slippage 100 bps'),
+const WORKFLOW = author('swap 10 USDC to WETH on Base slippage 100 bps', 'swap 0.004 WETH to USDC on Base slippage 100 bps');
+const sequence = workflowSequence(WORKFLOW,
   workflow => lintWorkflow(workflow, context))!;
 const [producer, funded] = sequence.steps;
 
@@ -49,5 +50,18 @@ describe('BUILD-FLOFI-MAINNET-BRIDGE-RECONCILIATION-003 sequence funding gates',
 
   it('never blocks an independent step', () => {
     expect(sequenceFundingMessage({ ...view('DELIVERY_NOT_PROVEN'), cursor: 0, current: producer! })).toBeNull();
+  });
+});
+
+describe('BUILD-FLOFI-EXECUTION-CONTINUITY-FIX-001 (P04): what a step-by-step simulation covers', () => {
+  const states = (cursor: number, simulated: boolean | 'QUOTED') => {
+    const at: SequenceView = { ...view(null), cursor, current: sequence.steps[cursor]!, completed: cursor ? [{ runKey: 'run-0001', received: null } as unknown as SequenceView['completed'][number]] : [] };
+    return sequenceSimulationSteps(presentSequence(WORKFLOW, context, at), simulated).map(step => [step.state, step.text.key, ...step.text.args]);
+  };
+  it('only the current step is simulated; a step that spends an earlier delivery says which one it waits for', () => {
+    expect(states(0, true)).toEqual([['SIMULATED', 'Simulated'], ['WAITS', 'Simulated after step {0}', '1']]);
+    expect(states(0, false)[0]).toEqual(['PENDING', 'Not simulated yet']);
+    expect(states(0, 'QUOTED')[0]).toEqual(['PENDING', 'Price quoted']);
+    expect(states(1, true)).toEqual([['COMPLETED', 'Completed'], ['SIMULATED', 'Simulated']]);
   });
 });

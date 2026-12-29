@@ -53,6 +53,8 @@ describe('BUILD-FLOFI-MAINNET-EXEC-002 in-place re-quote', () => {
     // A deposit that may have reached the chain is never refreshed over.
     expect(refreshBridgeAfterApproval(run([{ step: 'UNWRAP', state: 'CONFIRMED', reconciled: true }, { step: 'DEPOSIT', state: 'SUBMISSION_RESULT_UNKNOWN' }]), workflow, false)).toBe(false);
     expect(refreshBridgeAfterApproval(run([{ step: 'DEPOSIT', state: 'CONFIRMED' }], true), workflow, false)).toBe(false);
+    // BUILD-FLOFI-EXECUTION-CONTINUITY-FIX-001: after a reload the run can be back before its Canvas; an empty one is refused, never thrown on (it took the page down).
+    expect(refreshBridgeAfterApproval(run([{ step: 'DEPOSIT', state: 'CANCELLED' }], true), { ...workflow, nodes: [] }, false)).toBe(false);
   });
   it('covers every refusal that leaves the reviewed request unsent and re-quotable (including the fee codes production hit)', () => {
     for (const code of ['ROUTE_CHANGED', 'ROUTER_L1_FEES_CHANGED_REVIEW_REQUIRED', 'ROUTER_FEES_CHANGED_REVIEW_REQUIRED', 'UNIVERSAL_L1_FEES_CHANGED_REVIEW_REQUIRED',

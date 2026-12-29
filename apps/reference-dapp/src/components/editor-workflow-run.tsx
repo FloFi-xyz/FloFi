@@ -1653,14 +1653,14 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
   const circlePaid = Boolean(review?.groups.some(g => g.gasPayment));
   // UX-03: every network fee of this Review is the owner's wallet's own (no sponsorship, no Circle): said beside the fee instead of a paragraph.
   const walletPays = sponsoredGroups.length === 0 && !circlePaid;
-  const feeNote = !review || sponsoredGroups.length === 0 ? circlePaid ? tr('The network fee is paid from your USDC through Circle. FloFi never signs or sends for you.')
-    : tr('Your wallet pays the network fees. FloFi never signs or sends for you.') : [
+  const feeNote = !review || sponsoredGroups.length === 0 ? circlePaid ? tr('The network fee is paid from your USDC through Circle.')
+    : tr('Your wallet pays the network fees.') : [
     ...sponsoredGroups.map(g => g.fee!.sponsorship === 'REQUIRED'
       ? grouped ? tr('FloFi offers to pay the network fee of group {0}; your wallet must support sponsored fees on {1}.', String(g.index + 1), tr(g.network))
         : tr('FloFi offers to pay the network fee; your wallet must support sponsored fees on {0}.', tr(g.network))
       : grouped ? tr('FloFi offers to pay the network fee of group {0}; your wallet pays it only if it does not support sponsored fees.', String(g.index + 1))
         : tr('FloFi offers to pay the network fee; your wallet pays it only if it does not support sponsored fees.')),
-    ...sponsoredGroups.length < review.groups.length ? [tr('Your wallet pays every other network fee.')] : [], tr('FloFi never signs or sends for you.')].join(' ');
+    ...sponsoredGroups.length < review.groups.length ? [tr('Your wallet pays every other network fee.')] : []].join(' ');
   // "Review again" stays reachable before a run, never as a second primary: the footer's when it offers it (expired, or not groupable), else a quiet
   // control beside the amber line (a refusal may ask for a fresh quote) or, where the panel keeps its own actions, below the Review.
   const footerReviews = footerActions && (!state.grouped || expired);
@@ -1787,7 +1787,7 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
       {circleOnApproval}
       {expired ? <p className="review-panel-status" role="status">{tr('Simulate again to refresh network fees and token permissions before review.')}</p>
         : !block ? <p className="review-panel-status" role="status">{tr(phase === 'reviewing' ? 'Reviewing the whole workflow…'
-        : 'FloFi checks every step together — amounts, minimums, fees and Aave risk — and asks your wallet only once where it can batch. Nothing is signed or sent by a review.')}</p> : <>
+        : 'FloFi checks the amounts, minimums, fees and Aave risk of every step.')}</p> : <>
         {/* P02: what the wallet will be asked for is read first, whatever the number of steps. */}
         <ReviewWalletAsks>
           {/* UX-03: each token approval as "Access to <token>": its limit and who may spend it, before anything is signed (same approvals as before). */}
@@ -1846,7 +1846,7 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
         <p className="muted">{tr('Editing paused during execution')}</p>
       </div>;
     })()}
-    {!fresh && !review && !run && state.canReview && <p>{tr('FloFi checks every step together — amounts, minimums, fees and Aave risk — and asks your wallet only once where it can batch. Nothing is signed or sent by a review.')}</p>}
+    {!fresh && !review && !run && state.canReview && <p>{tr('FloFi checks the amounts, minimums, fees and Aave risk of every step.')}</p>}
     {review && !fresh && !run && <>{nativeLater}{circleOnApproval}{technical}</>}
     {run && <>{nativeLater}{circleOnApproval}{runSummary}</>}
     {/* An expired request says what the owner can still do with it, in view (P04: there is no "Details" disclosure to look for it in). */}

@@ -54,6 +54,17 @@ export type AllowanceObservation = {
 const FINALITY_WAIT = /^(UNIVERSAL|ROUTER)_AWAITING_FINALITY$/;
 /** The finality wait in plain words (§9.2): delivery found, network finality pending, nothing for the owner to do. */
 export const DESTINATION_FINALITY_MESSAGE = 'The network is still confirming the delivery. The status updates on its own; nothing to sign.';
+/**
+ * BUILD-FLOFI-EXECUTION-CONTINUITY-FIX-001 (P01): the provider reported the delivery and the only thing missing is the destination network's own finality
+ * (about ten minutes on Arbitrum). `UNIVERSAL_AWAITING_FINALITY` on a record that holds no destination yet means exactly that: the reported
+ * transaction is not in a finalized block, so FloFi has proven nothing about it — it is worded as reported, never as delivered.
+ */
+export const REPORTED_DELIVERY_FINALITY_LABEL = 'Delivery reported · waiting for {0} to finalize it';
+export const REPORTED_DELIVERY_FINALITY_MESSAGE = 'The provider reports the delivery. FloFi confirms it once the destination network finalizes it, which can take several minutes. The status updates on its own; nothing to sign.';
+export const reportedDeliveryAwaitsFinality = (record: { readonly verdict: string; readonly phase: string; readonly error?: string | null; readonly destination?: unknown;
+  readonly source?: { readonly final?: boolean } | null; readonly lastHint?: { readonly status: string } | null }): boolean =>
+  record.verdict === 'PENDING' && record.phase !== 'RECOVERY_REQUIRED' && !record.destination && record.source?.final === true && record.lastHint?.status === 'FILLED'
+    && record.error === 'UNIVERSAL_AWAITING_FINALITY';
 export const REFUND_CONFIRMED_MESSAGE = 'FloFi verified the refund on chain. The intended purchase or transfer did not complete.';
 /** A refund recorded from its on-chain receipt where FloFi did not establish finality (cross-chain router), or a workflow step's refund. */
 export const REFUND_RECORDED_MESSAGE = 'The provider refunded this operation on chain. The intended purchase or transfer did not complete.';

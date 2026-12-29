@@ -17,8 +17,7 @@ export const portugueseGasCircle: Readonly<Record<string, string>> = {
   '{0} + {1} — paid from your USDC through Circle': '{0} + {1} — paga com seu USDC pela Circle',
   '{0} + {1} — paid from your USDC through Circle + later requests, quoted when due':
     '{0} + {1} — paga com seu USDC pela Circle + os pedidos seguintes, cotados quando chegar a vez deles',
-  'The network fee is paid from your USDC through Circle. FloFi never signs or sends for you.':
-    'A taxa de rede é paga com seu USDC pela Circle. A FloFi nunca assina nem envia por você.',
+  'The network fee is paid from your USDC through Circle.': 'A taxa de rede é paga com os seus USDC pela Circle.',
   // Review UX3: the visible "Token permission" line of a Circle-paid request (its USDC permit).
   'Circle\'s paymaster may take up to {0} for the network fee; what is left stays approved until your next USDC permit':
     'O paymaster da Circle pode cobrar até {0} pela taxa de rede; o que sobrar continua aprovado até a sua próxima permissão de USDC',

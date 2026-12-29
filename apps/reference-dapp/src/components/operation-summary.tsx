@@ -5,7 +5,7 @@ import { transferMessageKey, transferMessageOf } from '../domain/transfer-messag
 import { useState, type ReactNode } from 'react';
 import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import { useLocale } from '../i18n/locale';
-import { CopyValue } from './copy-value';
+import { CopyValue, RecipientFull } from './copy-value';
 import type { Workflow } from '../domain/initial-workflow';
 import { composerActions, composerSummary } from '../domain/composer-presentation';
 import { transferDetails } from '../domain/robinhood-transfer-authoring';
@@ -126,16 +126,6 @@ export function RecipientShort({ address, own = false }: { address: string; own?
         onClick={() => setOpen(value => !value)}><code>{short}</code></button>
       {open && <span className="step-recipient-full" role="group" aria-label={t('Full address')}><CopyValue value={address} shown={address} label="Recipient"/></span>}
     </>}</small>;
-}
-/**
- * UX-03 (Execute, flofi-security review): the Review the owner authorizes shows a transfer's recipient IN FULL as visible text, with its copy
- * control — a shortened address on the decision surface invites look-alike (address-poisoning) mistakes. The owner's own wallet is named as such
- * and still shown in full.
- */
-export function RecipientFull({ address, own = false }: { address: string; own?: boolean }) {
-  const { t } = useLocale();
-  return <small className="operation-summary-recipient step-recipient step-recipient-visible">{t('Recipient')}{own ? ` (${t('Your wallet')})` : ''}:{' '}
-    <CopyValue value={address} shown={address} label="Recipient"/></small>;
 }
 
 export type StepSummaryItem = { readonly key: string; readonly action: string; readonly title: string;

@@ -21,13 +21,13 @@ const text = (node: ReactNode): string => Array.isArray(node) ? node.map(text).j
 const at = '2026-12-01T12:00:00.000Z', EVM = '0x52908400098527886e0f7030069857d2e4169ee7', SOL = 'GsWtMd3S5133XPhnfeR1CvPLcLxBSknhVhmaW7fHevBq', owner = { namespace: 'eip155' as const, address: EVM };
 const person = (id: string, label: string, address: string, status: SavedRecipientView['status'] = 'EXTERNAL'): SavedRecipientView => ({ id: `rcp_${id.repeat(26)}`, label, address, ecosystem: address === SOL ? 'SOLANA' : 'EVM', createdAt: at, updatedAt: at, status });
 const wallet = (key: string, over: Partial<OwnWallet> = {}): OwnWallet => ({ key, ecosystem: 'EVM', address: EVM, label: key, provider: 'MetaMask', connected: true, shown: false, accountId: null, managed: false, savedId: null, ...over });
-let host: HookHarness, records: readonly AccountCardRecord[], said: unknown[], chosen: [AccountAsk, string][], press: ReturnType<typeof vi.fn<CopilotAccount['press']>>, read: ReturnType<typeof vi.fn>, navigate: ReturnType<typeof vi.fn>, view: CopilotAccount['view'];
-const show = () => host.render(() => drawn(<AccountCards records={records} account={{ press, read, navigate, view, answer: vi.fn() } as unknown as CopilotAccount} scope="page" disabled={false} onChoose={(ask, id) => chosen.push([ask, id])}
+let host: HookHarness, records: readonly AccountCardRecord[], said: unknown[], chosen: [AccountAsk, string][], press: ReturnType<typeof vi.fn<CopilotAccount['press']>>, verify: ReturnType<typeof vi.fn<CopilotAccount['verify']>>, read: ReturnType<typeof vi.fn>, navigate: ReturnType<typeof vi.fn>, view: CopilotAccount['view'];
+const show = () => host.render(() => drawn(<AccountCards records={records} account={{ press, verify, read, navigate, view, answer: vi.fn() } as unknown as CopilotAccount} scope="page" disabled={false} onChoose={(ask, id) => chosen.push([ask, id])}
   onChange={(id, card, outcome) => { records = records.flatMap(record => record.proposalId !== id ? [record] : card ? [{ ...record, card }] : []); if (outcome) said.push(outcome); }}/>));
 const button = (label: string) => all(show()).find(node => node.type === 'button' && text(node).trim() === label)!, click = async (label: string) => { (button(label).props.onClick as () => unknown)(); for (let i = 0; i < 8; i++) await Promise.resolve(); };
 const put = (card: AccountCard) => { records = [{ proposalId: 'b'.repeat(26), key: 'k', card }]; }, done = (over: Partial<AccountOutcome> = {}): AccountOutcome => ({ status: 'DONE', text: 'Done.', recall: 'Flofi did it.', card: null, ...over });
 beforeEach(() => {
-  host = new HookHarness(); vi.resetAllMocks(); f.language = 'EN'; said = []; chosen = []; press = vi.fn<CopilotAccount['press']>(); read = vi.fn(); navigate = vi.fn();
+  host = new HookHarness(); vi.resetAllMocks(); f.language = 'EN'; said = []; chosen = []; press = vi.fn<CopilotAccount['press']>(); verify = vi.fn<CopilotAccount['verify']>(); read = vi.fn(); navigate = vi.fn();
   view = { recipients: { status: 'READY', recipients: [person('b', 'Ana', EVM), person('c', 'Bob', SOL, 'ACCOUNT_WALLET')], code: null }, wallets: [wallet('Main', { shown: true }), wallet('Phantom', { ecosystem: 'SOLANA', address: SOL }), wallet('Bitcoin', { ecosystem: 'BITCOIN' })],
     plans: { owner, items: [{ workflowId: 'w1', name: 'DCA', saved: true, updatedAt: at }, { workflowId: 'w2', name: null, saved: false, updatedAt: at }] } as never, several: false, notifications: { owner, proof: {} as never, restoring: false } };
 });
@@ -53,6 +53,12 @@ describe('a change', () => {
     put({ kind: 'CONFIRM', write: kept }); press.mockResolvedValueOnce(done({ status: 'FAILED', text: 'The plan on the Canvas could not be saved, so it stays open.', card: { kind: 'CONFIRM', write: lost } })); await click('Save and open'); expect(said).toEqual([]);
     const buttons = all(show()).filter(node => node.type === 'button').map(node => [text(node).trim(), node.props['data-variant']]); expect(buttons).toEqual([['Try again', 'primary'], ['Discard and open', 'destructive'], ['Close', 'secondary']]);
     press.mockResolvedValueOnce(done()); await click('Discard and open'); expect(press.mock.calls.map(([record]) => record.card)).toEqual([{ kind: 'CONFIRM', write: kept }, { kind: 'CONFIRM', write: lost }]); expect(said).toHaveLength(1); expect(records).toEqual([]);
+  });
+  it('that waits for the wallet of the plan asks for its proof from the card, then does the same change once, and a refusal saves nothing (P05)', async () => {
+    const save: AccountWrite = { op: 'PLAN_SAVE', id: 'w1', name: 'Rent', bound: [] }, asked = { owner, canvas: 'w1' };
+    put({ kind: 'CONFIRM', write: save }); press.mockResolvedValueOnce(done({ status: 'FAILED', text: 'To save it, verify the wallet.', verify: asked })); await click('Save'); expect(verify).not.toHaveBeenCalled(); expect(button('Try again')).toBeUndefined();
+    verify.mockResolvedValueOnce(false); await click('Verify wallet'); expect(verify).toHaveBeenCalledWith(asked, expect.any(Function)); expect(press).toHaveBeenCalledOnce(); expect(text(show())).toContain('nothing was saved'); expect(records).toHaveLength(1);
+    verify.mockResolvedValueOnce(true); press.mockResolvedValueOnce(done()); await click('Verify wallet'); expect(press.mock.calls.map(([record]) => record)).toEqual([records[0] ?? expect.anything(), expect.objectContaining({ proposalId: 'b'.repeat(26), card: { kind: 'CONFIRM', write: save } })]); expect(said).toHaveLength(1); expect(records).toEqual([]);
   });
   it('that takes something away has the button of one, in both languages', () => {
     put({ kind: 'CONFIRM', write: { op: 'PLAN_DELETE', owner, id: 'w1', name: 'DCA' } }); expect(button('Delete').props['data-variant']).toBe('destructive'); f.language = 'PT'; expect(button('Excluir')).toBeTruthy(); expect(button('Fechar')).toBeTruthy();

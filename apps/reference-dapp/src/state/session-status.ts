@@ -24,8 +24,8 @@ let generation = 0, observedAccount: string | null = null;
 
 /** The account the last answer named for this ecosystem; null: no session; undefined: never answered in this page. */
 export const knownSession = (namespace: SessionNamespace): string | null | undefined => known[namespace];
-/** Told when a session answer names another account than the one before it, or a session of this page ended. */
-export function whenSessionChanges(listener: () => void): void { changed.add(listener); }
+/** Told when a session answer names another account than the one before it, or a session of this page ended. Answers how to stop being told. */
+export function whenSessionChanges(listener: () => void): () => void { changed.add(listener); return () => { changed.delete(listener); }; }
 /** Which answers are still about now: one asked under another generation came before a sign-in, a sign-out or another FloFi account. */
 export const sessionGeneration = (): number => generation;
 export function noteSession(namespace: SessionNamespace, account: string | null, asked: number): void {

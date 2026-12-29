@@ -8,10 +8,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const fake = vi.hoisted(() => ({
-  path: '/app', allow: vi.fn(async (key: string) => key.length > 0), calls: [] as string[],
+  path: '/app', session: 'read' as 'read' | 'none' | 'fails', allow: vi.fn(async (key: string) => key.length > 0), calls: [] as string[],
 }));
 vi.mock('next/headers', () => ({ headers: async () => new Headers({ 'x-flofi-pathname': fake.path }) }));
-vi.mock('../accounts/account-host', () => ({ accountHost: async () => ({}), currentAccountSession: async () => ({ accountId: 'acct_fixture' }) }));
+vi.mock('../accounts/account-host', () => ({ accountHost: async () => ({}), currentAccountSession: async (_host: unknown, _env: unknown, unread: string) => {
+  if (fake.session === 'fails') { if (unread === 'throw') throw new Error('connection terminated'); return null; }
+  return fake.session === 'none' ? null : { accountId: 'acct_fixture' }; } }));
 vi.mock('../server/platform-state-host', () => ({ platformStateHost: async () => ({ db: {}, tenantId: 'default' }) }));
 vi.mock('../server/conversation-scope', () => ({ conversationScopeKey: () => Buffer.alloc(32), conversationScopeOf: (_key: unknown, tenant: string, account: string) => `scope-${tenant}-${account}` }));
 vi.mock('../platform/fixed-window', () => ({ fixedWindow: () => ({ allow: fake.allow }) }));
@@ -35,7 +37,7 @@ const { EMBEDDED_APPROVAL_PATH } = await import('../server/embedded-approval');
 const MINE = 'scope-default-acct_fixture', OTHER = 'scope-default-acct_other', ID = `cnv_${'a'.repeat(26)}`;
 const message = { ref: `${'b'.repeat(26)}:1`, message: { id: 1, role: 'you' as const, text: 'swap 1 USDC' } };
 
-beforeEach(() => { fake.path = '/app'; fake.calls = []; fake.allow.mockClear(); });
+beforeEach(() => { fake.path = '/app'; fake.session = 'read'; fake.calls = []; fake.allow.mockClear(); });
 
 describe('conversation history actions: the session, the page\'s account and the buckets', () => {
   it('lets the signed-in account add, read, turn off and delete what is kept, with no beta gate', async () => {
@@ -65,6 +67,18 @@ describe('conversation history actions: the session, the page\'s account and the
     expect(fake.calls).toEqual(['create', 'remove']);
   });
 
+  it('P10: the list, a search and the download of another account than the page names are not answered, and the opening read says so', async () => {
+    for (const refused of [await actions.listConversations(null, OTHER), await actions.searchConversations('swap', OTHER), await actions.exportConversations(null, OTHER)])
+      expect(refused).toEqual({ ok: false, code: 'ACCOUNT_SESSION_CHANGED' });
+    expect(await actions.conversationHistoryOpening(OTHER)).toMatchObject({ status: { accountChanged: true, available: false, kept: null }, first: null });
+    expect(fake.calls).toEqual([]);
+    expect(await actions.conversationHistoryOpening(MINE)).toMatchObject({ status: { available: true, signedIn: true }, first: { ok: true } });
+  });
+  it('P10: a session that could not be read is not "nobody is signed in"', async () => {
+    fake.session = 'fails'; expect((await actions.conversationHistoryOpening(MINE)).status).toMatchObject({ unread: true }); expect(await actions.conversationHistoryStatus()).toMatchObject({ unread: true });
+    fake.session = 'none'; const gone = (await actions.conversationHistoryOpening(MINE)).status; expect(gone).toMatchObject({ signedIn: false }); expect(gone.unread).toBeUndefined();
+    expect(fake.calls).toEqual([]);
+  });
   it('counts the list as a read; writes and erasure keep their own buckets; the embedded approval route reaches no account', async () => {
     await actions.listConversations();
     await actions.appendConversationMessages(ID, [message], MINE);

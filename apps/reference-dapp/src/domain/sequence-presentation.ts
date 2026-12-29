@@ -58,6 +58,24 @@ export function presentSequence(workflow: Workflow, context: ReviewContext, sequ
   return { total: steps.length, current: sequence.cursor + 1, finished: sequence.finished, steps };
 }
 
+/** One step of the workflow beside a simulation, which covers the current step alone. */
+export type SequenceSimulationStep = { readonly number: number; readonly action: string; readonly network: string; readonly state: 'COMPLETED' | 'SIMULATED' | 'PENDING' | 'WAITS';
+  readonly text: { readonly key: string; readonly args: readonly string[] } };
+/**
+ * BUILD-FLOFI-EXECUTION-CONTINUITY-FIX-001 (P04): what is simulated and what is not, step by step. A later step is simulated on its own turn; one that spends what
+ * an earlier step delivers says which, because its amount and its quote exist only then. `result` is the current step's own valid result, never the workflow's:
+ * `QUOTED` when only its price (or the approval before it) was measured.
+ */
+export function sequenceSimulationSteps(sequence: SequencePresentation, result: boolean | 'QUOTED'): SequenceSimulationStep[] {
+  return sequence.steps.map(step => {
+    const base = { number: step.number, action: step.action, network: step.network };
+    if (step.state === 'COMPLETED') return { ...base, state: 'COMPLETED' as const, text: { key: 'Completed', args: [] } };
+    if (step.state === 'CURRENT' && result === 'QUOTED') return { ...base, state: 'PENDING' as const, text: { key: 'Price quoted', args: [] } };
+    if (step.state === 'CURRENT') return result ? { ...base, state: 'SIMULATED' as const, text: { key: 'Simulated', args: [] } } : { ...base, state: 'PENDING' as const, text: { key: 'Not simulated yet', args: [] } };
+    return { ...base, state: 'WAITS' as const, text: { key: 'Simulated after step {0}', args: [String(step.funding?.from ?? step.number - 1)] } };
+  });
+}
+
 /** The exact missing capability when one step of a sequence has no owner-wallet runtime FloFi can run on its own. */
 export function sequenceUnsupportedMessage(workflow: Workflow, context: ReviewContext, step: SequenceStep, language: Language = 'EN'): string {
   const summary = card(workflow, context, step.nodeId);

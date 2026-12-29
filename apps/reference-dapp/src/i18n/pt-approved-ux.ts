@@ -72,7 +72,7 @@ export const portugueseApprovedUx: Readonly<Record<string, string>> = {
   "Token permission": "Permissão de token",
   "{0} uses up to {1}": "{0} usa até {1}",
   "Wallet requests": "Pedidos à carteira",
-  "Your wallet pays the network fee. FloFi never signs or sends for you.": "Sua carteira paga a taxa de rede. A FloFi nunca assina nem envia por você.",
+  "Your wallet pays the network fee.": "Sua carteira paga a taxa de rede.",
   "Technical details": "Detalhes técnicos",
   "Technical details, for support": "Detalhes técnicos, para o suporte",
   "Before authorizing": "Antes de autorizar",

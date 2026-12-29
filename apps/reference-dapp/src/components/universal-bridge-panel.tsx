@@ -14,7 +14,7 @@ import type { DestinationInventory } from '../domain/destination-wallet';
 import { useOptionalBuild009Wallet } from '../state/build009-wallet-store';
 import { isUniversalAccountSource, ROUTER_PHASES, UNIVERSAL_NETWORKS, UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS, type RouteChange, type RouterPhase, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { bridgeFailureMessage } from '../domain/bridge-failure';
-import { mayanAuctionLines, universalRefundAsset, refundObservationMessage, relayRejectionMessage } from '../domain/financial-observation';
+import { mayanAuctionLines, universalRefundAsset, refundObservationMessage, relayRejectionMessage, REPORTED_DELIVERY_FINALITY_LABEL, REPORTED_DELIVERY_FINALITY_MESSAGE, reportedDeliveryAwaitsFinality } from '../domain/financial-observation';
 import { bridgeEstimateRequest } from '../domain/bridge-estimate';
 import { universalDiscover } from '../app/universal-router-action';
 import { slippageRangeMessage } from '../domain/slippage-policy';
@@ -529,7 +529,8 @@ export function UniversalBridgePanel({ view, prepare }: { view: 'simulate' | 'ex
         {a.note ? ` · ${tr(message(a.note) ?? a.note)}` : ''}</li>)}</ol>}
       {record.source && <p>{tr('Deposit confirmed on')} {net(record.source.chainId)}{tr(record.source.final ? ' (final)' : '')}: {inp(record.source.ownerDebit)}.</p>}
       {record.verdict === 'PENDING' && !record.destination && record.lastHint?.status === 'FILLED' && record.error !== 'UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS' &&
-        <p role="status">{tr('Provider reports delivery · awaiting independent verification')}</p>}
+        <p role="status">{reportedDeliveryAwaitsFinality(record) ? tr(REPORTED_DELIVERY_FINALITY_LABEL, net(record.review.route.destinationChain))
+          : tr('Provider reports delivery · awaiting independent verification')}</p>}
       {/* BTC-NATIVE-001: a verified, order-bound Bitcoin payment that is not final yet (never success before six confirmations). */}
       {record.verdict === 'PENDING' && !record.destination && record.error === 'UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS' && record.bitcoinDelivery && <p role="status">{tr('BTC sent to the Bitcoin address: {0} of {1} network confirmations.',
         String(record.bitcoinDelivery.confirmations), String(record.bitcoinDelivery.required))} {outp(record.bitcoinDelivery.amount)} ·
@@ -550,7 +551,7 @@ export function UniversalBridgePanel({ view, prepare }: { view: 'simulate' | 'ex
     {view === 'execute' && router.runs.length > 0 && <section aria-label={tr('Your runs')}><h3>{tr('Your universal bridge runs')}</h3><ul>{router.runs.map(run => <li key={run.runId}>
       <button type="button" className="quiet" disabled={router.busy} onClick={() => void router.open(run.runId)}>{run.runId}</button> · {tr(run.status.toLowerCase().replaceAll('_', ' '))}</li>)}</ul></section>}
     {router.correlationId && <p>{tr('Support reference')}: <code>{router.correlationId}</code></p>}
-    {info && <p role="status">{tr(message(info) ?? 'Execution needs attention. Inspect technical details and observe any existing transaction.')}</p>}
+    {info && <p role="status">{tr((!router.error && record && reportedDeliveryAwaitsFinality(record) ? REPORTED_DELIVERY_FINALITY_MESSAGE : null) ?? message(info) ?? 'Execution needs attention. Inspect technical details and observe any existing transaction.')}</p>}
     {router.busy && <p role="status">{tr('Working…')}</p>}
     <details><summary>{tr('Show technical details')}</summary><pre>{JSON.stringify({ error: info, run: record?.id, owner: record?.owner, phase: record?.phase, commitment: r?.commitment,
       routeCommitment: r?.routeCommitment, order: route?.order.orderId, attempts: record?.attempts, source: record?.source, destination: record?.destination, verdict: record?.verdict }, null, 2)}</pre></details>

@@ -209,7 +209,6 @@ export const portuguese: Readonly<Record<string, string>> = {
   'Automation provenance': 'Origem da automação',
   'Retry loading proposal': 'Tentar carregar a proposta novamente',
   'Recover execution': 'Recuperar execução',
-  'Reconciling…': 'Reconciliando…',
   'Native transfer': 'Transferência nativa',
   'Add transfer': 'Adicionar transferência',
   'Transfer settings': 'Configurações da transferência',

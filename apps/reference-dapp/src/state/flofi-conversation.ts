@@ -1933,12 +1933,15 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       setTick(n => n + 1);
       return;
     }
-    const issue = bindingIssue(open.open.binding, bridge);
-    if (!issue) return;
-    setQuestion(null);
     // P0 hotfix (execution continuity): the owner already authorized this Review in Execute and its run started, or the whole workflow completed:
     // the question was answered by that action. It closes quietly — never a "no longer valid / review again" message about a step that ran.
-    if (bridge.sequence?.finished || bridge.authorization.accepted && currentExecution(bridge.progress)?.started) return;
+    // P02: also while its binding still holds, or a finished workflow kept asking for its last step.
+    if (bridge.sequence?.finished || bridge.authorization.accepted && currentExecution(bridge.progress)?.started) { setQuestion(null); return; }
+    const issue = bindingIssue(open.open.binding, bridge);
+    if (!issue) return;
+    // P02: authorized in Execute, and its run is not on record yet: not a Review that lapsed. What follows decides (an answer here is still checked first).
+    if (issue === 'REVIEW_UNAVAILABLE' && (bridge.controls.authorizing || bridge.controls.requesting)) return;
+    setQuestion(null);
     say(session.current, open.language, (_, c) => [c.invalidated[issue], { options: [c.review] }]);
   });
   // Execution follow-up: each phase of the durable record once, and the next wallet request only as its own explicit question.

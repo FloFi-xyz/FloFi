@@ -108,5 +108,5 @@ it('keeps proven non-submission separate from unresolved absence and does not of
 it('distinguishes refreshing a composition record from verifying external state', () => {
   const { recovery } = project(source('composition', { busy: 'Reading fork status', reviewed: false, recoveryOnly: true, status: { prepared: { executionId: 'composition', compiled: { permission: { owner: reviewOwner }, installation: [] }, installation: [] }, events: [{ level: 'ATTEMPT', step: 'SWAP', state: 'INCONCLUSIVE', transactionHash: null }] } }));
   expect(recovery).toMatchObject({ checking: true, recordOnly: true, label: 'Updating recorded status…', action: null });
-  expect(recovery.message).toContain('saved execution record');
+  expect(recovery.message).toContain('saved execution');
 });

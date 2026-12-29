@@ -5,7 +5,7 @@ import { watchWalletResponse, walletResultStorage, rememberWalletReport, forgetW
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { UNIVERSAL_NETWORKS, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { useWorkflow } from './workflow-store';
-import { injected, useBuild009Wallet } from './build009-wallet-store';
+import { injected, useBuild009Wallet, type SimulateOptions } from './build009-wallet-store';
 import { useJupiter } from './jupiter-store';
 import { signSolanaMessage, signWithSolanaWallet } from '../wallet/solana-wallet';
 import { assertFloFiReviewTime, bindFloFiSigning } from '../wallet/flofi-wallet-channel';
@@ -20,14 +20,16 @@ import { DESTINATION_ISSUE, destinationIssue, destinationRequirement, type Desti
 import { bridgeReviewChanges, REQUOTE_IN_PLACE, requotableInPlace, type BridgeReviewChange } from '../domain/bridge-review-recovery';
 import { isBitcoinQuotePolicyRefusal, isProviderRouteRefusal } from '../domain/bridge-failure';
 import { observeWalletNonce, walletNonceRefusal } from '../domain/wallet-nonce';
-import { useSettlementSync } from './settlement-sync';
+import { useSettlementSync, useVisiblePoll } from './settlement-sync';
+import { lostSubmission, SETTLEMENT_SYNC_MS, submissionUnanswered } from '../domain/settlement-sync';
+import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
 import { HELD_FOLLOW_MS, OBSERVATION_TIMEOUT_MS, observationTransient, observeUntilSettled } from '../domain/observation-schedule';
 import type { useRouter } from './router-store';
 import type { DiscoveryResult } from '../server/universal-router/discovery';
 import type { UniversalRecord, UniversalWalletDiagnostic } from '../server/universal-router/types';
 import { bridgeEstimateRequest } from '../domain/bridge-estimate';
 import { deploymentCapability } from './capability-snapshot';
-import { announceProof, sharedSolanaSession, sharedWalletSession } from './session-status';
+import { announceProof, knownSession, sharedSolanaSession, sharedWalletSession, whenSessionChanges } from './session-status';
 
 /**
  * BUILD-CROSSCHAIN-UNIVERSAL-001 browser state for the universal Cross-chain Router. The server-held run is authoritative; this store keeps a
@@ -43,7 +45,7 @@ type Pointer = { id: string; attemptId?: string; ecosystem: UniversalEcosystem; 
 type Store = { available: boolean; /** BUILD-FLOFI-CHAT-E2E-FIX-002: false until availability answered. */ availabilityKnown: boolean; executionEnabled: boolean; details: UniversalBridgeDetails | null; ecosystem: UniversalEcosystem | null;
   owner: string | null; destinationWallet: string | null; record: UniversalRecord | null; discovery: DiscoveryResult | null; busy: boolean; signing: boolean;
   error: string | null; correlationId: string | null; retired: boolean; destinationRetired?: boolean; recovered: boolean; runs: readonly UniversalRunSummary[]; signedIn: boolean;
-  connect(): Promise<void>; signIn(): Promise<void>; discover(): Promise<void>; simulate(adopt?: ReturnType<typeof useRouter>['adoptBridge']): Promise<void>; refresh(): Promise<void>; review(): Promise<void>;
+  connect(): Promise<void>; signIn(): Promise<void>; discover(): Promise<void>; simulate(adopt?: ReturnType<typeof useRouter>['adoptBridge'], options?: SimulateOptions): Promise<void>; refresh(): Promise<void>; review(): Promise<void>;
   execute(): Promise<void>; observe(): Promise<void>; open(runId: string): Promise<void>; loadRuns(): Promise<void>; switchNetwork(): Promise<void>;
   /** BUILD-FLOFI-MAINNET-EXEC-002: the last automatic in-place re-quote (the refusal code and the material values it changed), or null. */
   requoted: { readonly code: string; readonly runId: string; readonly changes: readonly BridgeReviewChange[] } | null;
@@ -137,6 +139,8 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
   const semanticRetired = Boolean(record && JSON.stringify(record.workflow) !== JSON.stringify(workflow) &&
     !(recovered && workflow.revision === 0 && workflow.nodes.every(n => n.actionType.startsWith('mock-'))));
   const changedRecipient = useRef<string | null>(null);
+  /** The remembered run whose record could not be read yet. */
+  const [unread, setUnread] = useState<Pointer | null>(null);
   const recipientKey = record ? `${record.id}:${record.review.commitment}` : null;
   function destinationChanged(current: UniversalRecord) {
     const selected = latestSimulationWallets.current.destination;
@@ -177,17 +181,50 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
       if (!mounted) return;
       // MASTER-003 (P13): these reads run beside a sign-in made meanwhile, no longer before it: the session that one opened is the newer answer.
       setSessions(now => ({ EVM: now.EVM ?? evm?.account ?? null, SOLANA: now.SOLANA ?? sol?.account ?? null }));
-      // Resume the stored pointer of a signed-in wallet: a hash saved before the browser closed reaches the server first (never a wallet).
       if (evm?.account) await deliverWalletResults(evm.account);
       const pointer = readPointer();
       if (!pointer || (pointer.ecosystem === 'EVM' ? evm?.account : sol?.account) !== pointer.owner) return;
-      if (pointer.ecosystem === 'EVM' && typeof pointer.attemptId === 'string' && typeof pointer.hash === 'string' && /^0x[0-9a-f]{64}$/.test(pointer.hash))
-        await universalReport(pointer.id, { kind: 'HASH', hash: pointer.hash, attemptId: pointer.attemptId }).catch(() => undefined);
-      const result = await universalStatus(pointer.ecosystem, pointer.id).catch(() => null);
-      if (mounted && result?.ok) { setRecord(result.value); setRecovered(true); }
+      await deliverAndResume(pointer);
     }).catch(() => undefined);
     return () => { mounted = false; };
   }, []);
+  /**
+   * BUILD-FLOFI-EXECUTION-CONTINUITY-FIX-001 (P02): shows the remembered run again from its durable record (a read; nothing is observed, signed or sent). It was
+   * read once, when the page opened: a session that came later, or one failed read, left a settling bridge out of the page for the whole visit.
+   */
+  async function resume(pointer: Pointer) {
+    const epoch = operationEpoch.current, result = await universalStatus(pointer.ecosystem, pointer.id).catch(() => null);
+    if (!mountedRef.current || operationEpoch.current !== epoch || visibleRun.current) return;
+    if (!result?.ok) { setUnread(pointer); return; }
+    setUnread(null); setRecord(result.value); setRecovered(true);
+  }
+  const resumeOnce = useRef(resume); resumeOnce.current = resume;
+  /** Resume the stored pointer of a signed-in wallet: a hash saved before the browser closed reaches the server first (never a wallet). */
+  async function deliverAndResume(pointer: Pointer) {
+    if (pointer.ecosystem === 'EVM' && typeof pointer.attemptId === 'string' && typeof pointer.hash === 'string' && /^0x[0-9a-f]{64}$/.test(pointer.hash))
+      await universalReport(pointer.id, { kind: 'HASH', hash: pointer.hash, attemptId: pointer.attemptId }).catch(() => undefined);
+    await resumeOnce.current(pointer);
+  }
+  useVisiblePoll({ due: unread !== null && record === null, id: unread?.id ?? null, everyMs: SETTLEMENT_SYNC_MS, read: async () => { if (unread && !busyRef.current) await resumeOnce.current(unread); } });
+  useEffect(() => {
+    const proven = (event: Event) => {
+      const { namespace, account } = (event as CustomEvent<{ namespace?: string; account?: string }>).detail ?? {}, pointer = readPointer();
+      if (account && namespace === 'eip155') setSessions(now => ({ ...now, EVM: account }));
+      if (account && namespace === 'solana') setSessions(now => ({ ...now, SOLANA: account }));
+      if (visibleRun.current || busyRef.current || !pointer || pointer.owner !== account || namespace !== (pointer.ecosystem === 'EVM' ? 'eip155' : 'solana')) return;
+      void (pointer.ecosystem === 'EVM' ? deliverWalletResults(pointer.owner) : Promise.resolve()).catch(() => undefined).then(() => deliverAndResume(pointer));
+    };
+    // A session that ended, here or as the server's answer, is no longer this store's: the owner's next press asks for the sign-in again.
+    const forget = whenSessionChanges(() => setSessions(now => {
+      const evm = knownSession('eip155'), sol = knownSession('solana');
+      const next = { EVM: evm === undefined || evm === now.EVM ? now.EVM : null, SOLANA: sol === undefined || sol === now.SOLANA ? now.SOLANA : null };
+      return next.EVM === now.EVM && next.SOLANA === now.SOLANA ? now : next;
+    }));
+    window.addEventListener?.(WALLET_PROOF_CHANGED, proven);
+    return () => { forget(); window.removeEventListener?.(WALLET_PROOF_CHANGED, proven); };
+  }, []);
+  // P08: a refusal belongs to the bridge and the wallet it was given for; with another amount, route or wallet it is no longer this bridge's state.
+  useEffect(() => { if (!busyRef.current) { setError(null); setCorrelationId(null); } }, [workflow, owner]);
   // A semantic edit after Review clears the unused authorization (fail closed).
   useEffect(() => {
     if (record && semanticRetired && record.phase === 'AUTHORIZED')
@@ -203,6 +240,7 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
     if (busyRef.current) return; const epoch = ++operationEpoch.current; busyRef.current = true; setBusy(true); setError(null); setCorrelationId(null);
     // BUILD-FLOFI-MAINNET-EXEC-002 (review P1): a refusal re-quoted in place leaves no error (its fresh Review is valid; `requoted` explains it).
     try { await action(); } catch (cause) { if (operationEpoch.current !== epoch) return; const code = cause instanceof Error && /^[A-Z][A-Z0-9_]{2,80}$/.test(cause.message) ? cause.message : 'UNIVERSAL_OPERATION_FAILED';
+      if (/^WALLET_SESSION_(?:REQUIRED|EXPIRED|INVALID)$/.test(code) && ecosystem) setSessions(now => ({ ...now, [ecosystem]: null }));
       setError(/_REQUOTED_REVIEW_REQUIRED$/.test(code) ? null : code); setCorrelationId(cause instanceof Error && 'correlationId' in cause && typeof cause.correlationId === 'string' && /^[a-f0-9-]{36}$/.test(cause.correlationId) ? cause.correlationId : null); }
     finally { if (operationEpoch.current === epoch) { busyRef.current = false; setBusy(false); } }
   }
@@ -216,14 +254,15 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
     }
   }); }
   /** One sign-in message for the source wallet (no transaction, no funds): the run belongs to this proven account. */
-  async function establishSession(): Promise<string> {
+  async function establishSession(interactive = true): Promise<string> {
     if (!ecosystem) throw new Error('UNIVERSAL_BRIDGE_REQUIRED');
     if (ecosystem === 'EVM') {
-      let current = await wallet.session(); if (!current) current = await wallet.connect();
+      let current = await wallet.session(); if (!current && interactive) current = await wallet.connect();
       if (!current) throw new Error('UNIVERSAL_WALLET_REQUIRED');
       if (sessions.EVM === current.account) return current.account;
       const existing = await walletSessionStatus().catch(() => null);
       if (existing?.account === current.account) { setSessions(s => ({ ...s, EVM: existing.account })); return existing.account; }
+      if (!interactive) throw new Error('WALLET_SESSION_REQUIRED');
       const provider = injected(); if (!provider) throw new Error('UNIVERSAL_WALLET_REQUIRED');
       const { message } = unwrap(await walletSignInChallenge(current.account, Number.parseInt(current.chainId, 16)));
       const signature = await provider.request({ method: 'personal_sign', params: [utf8Hex(message), current.account] });
@@ -237,6 +276,7 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
     if (sessions.SOLANA === current.account.address) return current.account.address;
     const existing = await solanaSessionStatus().catch(() => null);
     if (existing?.account === current.account.address) { setSessions(s => ({ ...s, SOLANA: existing.account })); return existing.account; }
+    if (!interactive) throw new Error('WALLET_SESSION_REQUIRED');
     const { message } = unwrap(await solanaSignInChallenge(current.account.address));
     const signature = await signSolanaMessage(current, message, 'WALLET');
     const established = unwrap(await solanaSignIn(current.account.address, signature));
@@ -251,14 +291,15 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
     const result = unwrap(await universalDiscover(bridgeEstimateRequest(node, owner, destinationWallet)));
     if (latest.current === snapshot && latestDiscoveryScope.current === scope) setDiscovery(result);
   }); }
-  async function simulate(adopt?: ReturnType<typeof useRouter>['adoptBridge']) { await operation(async () => {
+  /** `interactive: false`: the simulation FloFi starts by itself, which opens no wallet selector and asks for no sign-in. */
+  async function simulate(adopt?: ReturnType<typeof useRouter>['adoptBridge'], options: SimulateOptions = {}) { await operation(async () => {
     // HOTFIX-WORKFLOW-CONCURRENCY-001: a pending bridge never blocks a new, separate one; earlier runs keep being observed server-side.
     // BUILD-FLOFI-BETA-REGRESSION-FIX-001 (FIX-09): every simulation resolves into a defined outcome. A wallet sign-in the wallet never answers
     // (production 2026-11-18: "Simulando o fluxo…" forever) or a network call that never settles becomes a coded refusal; busy clears and the
     // owner can retry. A late answer is dropped here (nothing after the timed-out await consumes it), never adopted into a newer state.
     const snapshot = latest.current, wallets = latestSimulationWallets.current;
     if (latestDestinationBlock.current) throw new Error(latestDestinationBlock.current);
-    const account = await bounded(establishSession(), SIGNIN_TIMEOUT_MS, 'UNIVERSAL_WALLET_SIGNIN_TIMEOUT');
+    const account = await bounded(establishSession(options.interactive !== false), SIGNIN_TIMEOUT_MS, 'UNIVERSAL_WALLET_SIGNIN_TIMEOUT');
     const current = () => latest.current === snapshot && universalSimulationWalletsCurrent(wallets, latestSimulationWallets.current, account);
     if (!current()) return;
     if (adopt && executionEnabled && ecosystem === 'EVM' && destinationEcosystem === 'EVM' &&
@@ -452,7 +493,19 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
       // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P10): FloFi Wallet's own reason is shown as it is; the run records this flow's closed wallet code.
       throw new Error(floFiWalletCodeOf(cause) ?? code, { cause });
     } finally { setSigning(false); }
-    accept(unwrap(await universalSubmit(current.id, signed)));
+    const submitted = await universalSubmit(current.id, signed).catch(() => null);
+    if (submitted?.ok) accept(submitted.value);
+    else {
+      // P02: the transaction may have been sent although no answer came back. Its record says so: it is read and followed, never signed or sent again.
+      const refused = submitted && !submissionUnanswered(submitted.code) ? submitted : null;
+      const held = refused ? await universalStatus('SOLANA', current.id).then(value => value.ok ? value.value : null, () => null)
+        : await lostSubmission({ status: () => universalStatus('SOLANA', current.id), observe: () => universalObserve('SOLANA', current.id), state: (value: UniversalRecord) => value.attempts.at(-1)?.state });
+      if (held && visibleRun.current === current.id) accept(held);
+      if (refused) unwrap(refused);
+      const last = held?.attempts.at(-1);
+      if (last?.state === 'CANCELLED') throw new Error('UNIVERSAL_WALLET_NOT_SUBMITTED');
+      if (!last?.transactionHash) throw new Error('UNIVERSAL_SUBMISSION_UNKNOWN_OBSERVE_EXISTING');
+    }
     await poll('SOLANA', current.id);
   }
   async function execute() { await operation(async () => {
@@ -491,7 +544,7 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
   }); }
   // BUILD-FLOFI-EXECUTION-UX-RELIABILITY-001 (EXEC-02): a settling run follows the worker's reconciliation from its durable record (no chain read).
   useSettlementSync({ record, busy: () => busyRef.current || following.current > 0, epoch: () => operationEpoch.current, visible: () => visibleRun.current,
-    read: shown => universalStatus(ecosystemOfRecord(shown), shown.id), accept });
+    read: shown => universalStatus(ecosystemOfRecord(shown), shown.id), accept: value => { accept(value); if (value.verdict !== 'PENDING') setError(null); } });
   return <Context.Provider value={{ available, availabilityKnown, executionEnabled, details, ecosystem, owner, destinationWallet, record, discovery, busy, signing, error, correlationId, retired, destinationRetired, recovered, runs,
     signedIn, connect, signIn, discover, simulate, refresh, review, execute, observe, open, loadRuns, switchNetwork,
     requoted: requoted && requoted.runId === record?.id ? requoted : null, ownDestinations, destination, destinationIssue: destinationBlock }}>

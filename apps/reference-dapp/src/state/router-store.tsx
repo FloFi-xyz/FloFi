@@ -161,7 +161,11 @@ export function RouterProvider({ children }: { children: ReactNode }) {
     const targetNetwork = target && networkOfRecord(target);
     if (target && targetNetwork && target.phase === 'AUTHORIZED' && !target.attempts.some(a => ACTIVE.includes(a.state)))
       await routerInvalidate(targetNetwork, target.id, 'WALLET_CHANGED').catch(() => undefined);
-    await walletSignOut().catch(() => undefined); sessionEnded('eip155');
+    // The browser holds one session per ecosystem: the wallet now connected may have proven itself meanwhile. Only the previous account's session is ended, which
+    // the server compares again in the same request; the sign-in another wallet is in the middle of is left alone.
+    const held = await walletSessionStatus().then(value => ({ value }), () => null);
+    if (!held?.value || held.value.account === stale.account) { await walletSignOut(stale.account).catch(() => undefined); sessionEnded('eip155'); }
+    if (latestSession.current && latestSession.current.account !== stale.account) return;
     waiting.current = null; latestSession.current = null; setSession(null); setRecord(null); setRecovered(false); setRuns([]); setExecutionEnabled(false);
     setNotice('ROUTER_WALLET_ACCOUNT_CHANGED');
   }

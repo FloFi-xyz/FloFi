@@ -74,9 +74,9 @@ describe('simulation financial presentation', () => {
     expect(result.fees).toMatchObject([{ value: '0.000012 ETH', treatment: 'CEILING' }]);
     expect(result.warnings.map(warning => warning.message).join(' ')).not.toMatch(/WETH9|unwrap/);
     const approval = projectQuote({ ownerReview: { step: 'approval', feeBudgetWei: '10000000000000' } });
-    expect(approval.steps[0]?.poolQuoteOnly).toBe(true);
+    expect(approval.steps[0]?.poolQuoteOnly).toBe(true); expect(approval.steps[0]?.unmeasured).toBe(true);
     const exact = projectQuote({ ownerReview: { step: 'swap', feeBudgetWei: '10000000000000' } });
-    expect(exact.steps[0]?.poolQuoteOnly).toBeUndefined();
+    expect(exact.steps[0]?.poolQuoteOnly).toBeUndefined(); expect(exact.steps[0]?.unmeasured).toBeUndefined();
     expect(exact.fees).toMatchObject([{ value: '0.00001 ETH', treatment: 'CEILING' }]);
     // MASTER-003 P06: a Review that also bound the swap ran that exact swap, and its one maximum is both requests' together.
     const both = projectQuote({ ownerReview: { step: 'approval', feeBudgetWei: '10000000000000', next: { feeBudgetWei: '15000000000000', transaction: { nonce: '0x1' } } } });

@@ -71,6 +71,10 @@ describe('wallet proof inside MCP Apps', () => {
     state.values.set(current, token); state.values.set(WALLET_SESSION_COOKIE, 'attacker-cookie');
     expect(await currentWalletSession()).toMatchObject({ account: owner.address });
     await walletSignOut(); expect(state.values.has(current)).toBe(false); expect(state.values.has(WALLET_SESSION_COOKIE)).toBe(false);
+    // Ending one account's session leaves another wallet's, and a sign-in being answered, alone.
+    state.values.set(current, token); state.values.set(state.writes[0]!.name, 'being-answered');
+    await walletSignOut('0x' + 'cd'.repeat(20)); expect(state.values.has(current)).toBe(true);
+    await walletSignOut(owner.address); expect(state.values.has(current)).toBe(false); expect(state.values.get(state.writes[0]!.name)).toBe('being-answered');
     state.host = '127.0.0.1:3148';
     const local = await walletSignInChallenge(owner.address, 8453); if (!local.ok) throw Error(local.code);
     expect(await walletSignIn(owner.address, 8453, owner.signMessage(local.value.message))).toMatchObject({ ok: true });

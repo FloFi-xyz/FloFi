@@ -974,6 +974,24 @@ describe('P06: account-level Telegram in the Notifications section', () => {
   const telegram = (account: OverviewView['telegram']['account']) => ({ available: true, linked: { expiresAt: '2027-03-13T23:01:17.219Z', scope: account ? 'ACCOUNT' as const : 'WALLET' as const }, account });
   const page = () => host.render(() => AutomationsWorkspace({ owner, otherWallet }));
 
+  // The tester's two "Connect Telegram" buttons: a signed-in page whose account the server did not see was drawn as a page without an account.
+  it('a signed-in person whose account could not be read is offered no wallet-level Connect: one section says so', async () => {
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: { available: true, linked: null, account: null } } });
+    const draw = () => host.render(() => AutomationsWorkspace({ owner, otherWallet, proof: { proven: owner.address, accountKey: 'did:privy:one' } as never }));
+    draw(); await flush(); draw(); await flush();
+    const tree = draw(); expect(notificationSections(tree)).toHaveLength(0);
+    const sections = nodes(tree).filter(e => e.type === 'section' && e.props['aria-labelledby'] === 'automation-notifications');
+    expect(sections).toHaveLength(1); expect(textOf(sections[0]!.props.children as ReactNode)).not.toContain('Connect Telegram');
+  });
+  it('without an account there is one Connect for two wallets; the other wallet is shown only to end a link it already has', async () => {
+    const none = { ...overview, telegram: { available: true, linked: null, account: null } };
+    f.overview.mockResolvedValue({ ok: true, value: none }); page(); await flush(); page(); await flush();
+    expect(notificationSections(page())).toHaveLength(1);
+    host.unmount(); host = new HookHarness();
+    f.overview.mockImplementation(async (o: { namespace: string }) => ({ ok: true, value: o.namespace === 'solana' ? { ...overview, telegram: telegram(null) } : none }));
+    page(); await flush(); page(); await flush(); expect(notificationSections(page())).toHaveLength(2);
+  });
+
   it.each(['open', 'blocked', 'closed', 'throws'])('Connect goes straight to the bot during the click and says nothing; only a refused tab leaves its link; it refreshes on return (popup %s)', async allowed => {
     const assign = vi.fn(), replace = vi.fn(() => { if (allowed === 'throws') throw new Error(); });
     const open = vi.fn(() => allowed !== 'blocked' ? { closed: allowed === 'closed', location: { replace }, close: vi.fn() } : null);
@@ -1155,8 +1173,18 @@ describe('P06: account-level Telegram in the Notifications section', () => {
       // Someone else signed in while the server answered: that code is neither shown nor opened.
       vi.mocked(createTelegramLinkCode).mockImplementationOnce(async () => { f.privy = { ready: true, userId: 'person-3' }; return link('DDDD-DDDD-DDDD'); });
       surface(wallet, other).connect(); await flush();
-      expect(surface(wallet, other).detail).toBeNull();
+      expect(offered(surface(wallet, other))).toBeNull(); expect(textOf(surface(wallet, other).detail)).not.toContain('DDDD');
       mine.unmount(); wallet.unmount();
+    });
+    // BUILD-FLOFI-EXECUTION-CONTINUITY-FIX-001 (P06): My account, the chat and the Canvas card offered a signed-in person a connection of the wallet's own.
+    it('signed in, with the account not seen by the server, no connection is offered: it is read again, or the person signs in again', async () => {
+      f.overview.mockResolvedValue(unlinked(null as never));
+      const page = new HookHarness(), view = await settled(page);
+      const notice = nodes(view.detail).find(e => typeof (e.props as { reload?: unknown }).reload === 'function')!, drawn = (notice.type as (props: unknown) => ReactNode)(notice.props);
+      expect(view.state).toBe('account'); expect(textOf(drawn)).toContain('could not confirm your account session'); expect(textOf(drawn)).not.toContain('Connect Telegram');
+      f.overview.mockResolvedValue(unlinked()); (notice.props as { reload: () => void }).reload();
+      expect((await settled(page)).state).toBe('unlinked');
+      page.unmount();
     });
 
     it('an overview slower than the repeated read still arrives: the read on its way is joined, never aborted', async () => {
@@ -1213,7 +1241,7 @@ describe('P06: account-level Telegram in the Notifications section', () => {
     expect(textOf(rendered)).not.toMatch(/linked to your chat|not linked\.|A notification never authorizes anything/);
   });
 
-  it('a wallet the account does not hold is told so, with no second connection; a guest keeps one section per wallet', async () => {
+  it('a wallet the account does not hold is told so, with no second connection; a guest with two wallets has one', async () => {
     f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: { available: true, linked: null, account: { linked: true, holdsWallet: false } } } });
     page(); await flush(); page(); await flush();
     const [section] = notificationSections(page());
@@ -1229,7 +1257,7 @@ describe('P06: account-level Telegram in the Notifications section', () => {
     f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: { available: true, linked: null, account: null } } });
     host.unmount(); host = new HookHarness();
     page(); await flush(); page(); await flush();
-    expect(notificationSections(page())).toHaveLength(2);
+    expect(notificationSections(page())).toHaveLength(1);
   });
 });
 

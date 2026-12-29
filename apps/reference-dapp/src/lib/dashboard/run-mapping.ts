@@ -3,7 +3,7 @@
 import type { ExecutionLifecycle } from '../../domain/execution-lifecycle';
 import type { ExecutionRecovery } from '../../domain/execution-recovery';
 import { projectExecutionResult } from '../../domain/execution-result';
-import { REFUND_CONFIRMED_MESSAGE, REFUND_RECORDED_MESSAGE, refundObservationMessage } from '../../domain/financial-observation';
+import { REFUND_CONFIRMED_MESSAGE, REFUND_RECORDED_MESSAGE, refundObservationMessage, REPORTED_DELIVERY_FINALITY_MESSAGE } from '../../domain/financial-observation';
 import { shellChainLabel } from '../../domain/product-shell';
 import { canonicalRunLifecycle, recordedResultUnknown, settledIssueCode, settledWithEvidence, type CanonicalLifecycle } from '../../domain/canonical-execution-status';
 import { landedAttempts, type LandedEvidence } from '../../domain/landed-attempts';
@@ -270,6 +270,11 @@ export function projectDashboardRun(run: DashboardRun, progress: ExecutionLifecy
     }
     else if (run.needsObservation && ['UNIVERSAL_DELIVERY_NOT_INDEPENDENTLY_VERIFIABLE', 'UNIVERSAL_DELIVERY_ORDER_NOT_BOUND'].includes(run.errorCode ?? ''))
       message = 'Provider reports delivery · awaiting independent verification';
+    // P01: before a destination is on record this code is the reported delivery waiting for its network's finality (the record's phase says which).
+    else if (run.needsObservation && run.errorCode === 'UNIVERSAL_AWAITING_FINALITY' && ['SOURCE_CONFIRMED', 'IN_FLIGHT'].includes(run.status)) {
+      status = 'In progress';
+      message = REPORTED_DELIVERY_FINALITY_MESSAGE;
+    }
     // BTC-NATIVE-001: a verified Bitcoin payment that is not final yet is "awaiting network confirmations", never completed.
     else if (run.needsObservation && run.errorCode === 'UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS') {
       status = 'In progress';
@@ -290,13 +295,16 @@ export function projectDashboardRun(run: DashboardRun, progress: ExecutionLifecy
   else if (status === 'Transaction not submitted') attention.push(progress?.steps.some(step => step.operations.some(op => op.state === 'not-submitted' && !op.hash
     && /_REVIEW_EXPIRED$/.test(op.reason ?? ''))) ? 'The Review expired before the wallet request' : progress ? 'Wallet confirmation was declined' : notSubmittedChip);
   else if (status === 'Needs attention') attention.push(message);
-  if (run.needsObservation) attention.push('Awaiting an execution status check');
+  // P01: the network's own finality is waited for and read by itself: nothing is asked of the person, so nothing is marked for them.
+  // A check the worker gave up on is flagged on the run (`attentionRequired`), and that is never hidden.
+  const settling = status === 'In progress' && run.errorCode === 'UNIVERSAL_AWAITING_FINALITY' && !run.attentionRequired;
+  if (run.needsObservation && !settling) attention.push('Awaiting an execution status check');
   // BUILD-FLOFI-CHAT-E2E-FIX-002: a run that never made a wallet request has nothing to attend to on chain: its recorded issue (an expired quote,
   // a refused simulation) explains why it did not start, and is never presented as a pending execution that needs attention.
   if (status === 'Not started') { if (run.errorCode || run.attentionRequired) message = 'The simulation or Review recorded an issue before any wallet request, so nothing was sent.'; }
   // KAN-31 (FIX-02): a cancelled or expired request's code is why it ended (a stale quote, an expired transaction), not an issue to review: it is
   // never filed under "Needs attention" behind a neutral badge. Both are set above only when nothing needs observation and nothing landed.
-  else if (status === 'Canceled' || status === 'Expired' || terminalFailure) { /* its own status says it all */ }
+  else if (status === 'Canceled' || status === 'Expired' || terminalFailure || settling) { /* its own status says it all */ }
   else {
     if (run.attentionRequired && !attention.length) attention.push('This execution record needs attention');
     if (run.errorCode && !attention.length && (status !== 'Completed' || settledIssueCode(run.errorCode))) attention.push('A recorded issue needs review');

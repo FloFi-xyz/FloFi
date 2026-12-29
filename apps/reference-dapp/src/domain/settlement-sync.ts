@@ -79,6 +79,19 @@ const attemptsOf = (record: RunRecord) => record.attempts ?? (record.attempt ? [
 export function runSyncDue(record: RunRecord | null | undefined): boolean {
   return Boolean(record && record.verdict === 'PENDING' && !record.notSubmitted && attemptsOf(record).some(attempt => SETTLING_ATTEMPT_STATES.includes(attempt.state)));
 }
+/** The answer to a submit that says nothing about it: FloFi's own server could not be reached, or did not answer in time. Any other code is the run's own refusal. */
+export const submissionUnanswered = (code: string): boolean => /^(?:CLOUD_(?:API|RUNTIME)_|IDEMPOTENCY_)/.test(code);
+/**
+ * BUILD-FLOFI-EXECUTION-CONTINUITY-FIX-001 (P02): the durable record of a run whose submit never answered; null when it cannot be read. A request still
+ * PREPARED is observed once, as the lending runs do: the run's own lock puts that after any submit still arriving, so it either follows what that submit
+ * recorded or closes the request as never submitted (a later submit is then refused). Reads and closes only: nothing is signed or sent again.
+ */
+export async function lostSubmission<T>(input: { readonly status: () => Promise<{ readonly ok: true; readonly value: T } | { readonly ok: false }>;
+  readonly observe: () => Promise<{ readonly ok: true; readonly value: T } | { readonly ok: false }>; readonly state: (record: T) => string | null | undefined }): Promise<T | null> {
+  const read = async (call: typeof input.status) => { const answer = await call().catch(() => null); return answer?.ok ? answer.value : null; };
+  const current = await read(input.status);
+  return current && input.state(current) !== 'PREPARED' ? current : await read(input.observe) ?? current;
+}
 /** Whether a durable read (possibly answered late) may replace the run shown: the same run, still unsettled, and never an older record of it. */
 export function adoptRunRead(shown: RunRecord | null | undefined, incoming: RunRecord): boolean {
   if (!shown || shown.id !== incoming.id || !runSyncDue(shown)) return false;
