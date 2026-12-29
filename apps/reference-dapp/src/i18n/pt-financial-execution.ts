@@ -82,9 +82,7 @@ export const portugueseFinancialExecution: Readonly<Record<string, string>> = {
     'Sua carteira não tem WETH suficiente na rede desta etapa para este depósito de liquidez, então nada foi simulado nem enviado. WETH é ETH embrulhado e a FloFi não faz essa conversão por você: adicione WETH a esta carteira nessa rede, ou reduza o valor de WETH no Canvas, e simule de novo.',
   // BUILD-FLOFI-EXECUTION-CONTINUITY-FIX-001
   'From wallet': 'Carteira de origem', 'Not simulated yet': 'Ainda não simulada', 'Simulation by step': 'Simulação por etapa',
-  'This result covers step {0} of {1}. You review and authorize each step on its own.': 'Este resultado cobre a etapa {0} de {1}. Você revisa e autoriza cada etapa separadamente.',
-  'Simulated after step {0} delivers: it spends what that step delivers': 'Simulada após a entrega da etapa {0}: ela usa o que essa etapa entregar',
-  'Simulated after step {0} completes': 'Simulada após a conclusão da etapa {0}',
+  'Simulated after step {0}': 'Simulada após a etapa {0}',
   'Not enough for the network fee': 'Saldo insuficiente para a taxa de rede', 'Network not answering': 'A rede não respondeu',
   'This step is still a draft. Finish its settings on the card, then connect it.': 'Esta etapa ainda é um rascunho. Conclua as configurações no card e depois conecte.',
   'The new step was added after the last step, so it cannot come before a step that already exists.': 'A nova etapa foi adicionada depois da última, então ela não pode vir antes de uma etapa que já existe.',
@@ -102,5 +100,5 @@ export const portugueseFinancialExecution: Readonly<Record<string, string>> = {
     'Adicione este endereço como servidor MCP remoto em qualquer agente que aceite OAuth e autorize a conexão na página da FloFi. Ele pode preparar e pré-visualizar planos; só a sua carteira assina.',
   'This request was closed before it reached the network, so nothing was sent. Simulate again to continue.':
     'Este pedido foi encerrado antes de chegar à rede, então nada foi enviado. Simule novamente para continuar.',
-  'Price quoted; transaction not simulated yet': 'Preço cotado; transação ainda não simulada',
+  'Price quoted': 'Preço cotado',
 };

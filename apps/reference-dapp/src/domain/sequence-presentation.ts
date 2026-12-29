@@ -70,10 +70,9 @@ export function sequenceSimulationSteps(sequence: SequencePresentation, result: 
   return sequence.steps.map(step => {
     const base = { number: step.number, action: step.action, network: step.network };
     if (step.state === 'COMPLETED') return { ...base, state: 'COMPLETED' as const, text: { key: 'Completed', args: [] } };
-    if (step.state === 'CURRENT' && result === 'QUOTED') return { ...base, state: 'PENDING' as const, text: { key: 'Price quoted; transaction not simulated yet', args: [] } };
+    if (step.state === 'CURRENT' && result === 'QUOTED') return { ...base, state: 'PENDING' as const, text: { key: 'Price quoted', args: [] } };
     if (step.state === 'CURRENT') return result ? { ...base, state: 'SIMULATED' as const, text: { key: 'Simulated', args: [] } } : { ...base, state: 'PENDING' as const, text: { key: 'Not simulated yet', args: [] } };
-    return { ...base, state: 'WAITS' as const, text: step.funding ? { key: 'Simulated after step {0} delivers: it spends what that step delivers', args: [String(step.funding.from)] }
-      : { key: 'Simulated after step {0} completes', args: [String(step.number - 1)] } };
+    return { ...base, state: 'WAITS' as const, text: { key: 'Simulated after step {0}', args: [String(step.funding?.from ?? step.number - 1)] } };
   });
 }
 

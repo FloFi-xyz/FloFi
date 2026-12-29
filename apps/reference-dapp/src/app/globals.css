@@ -2050,7 +2050,6 @@ button.wallet-option .wallet-option-status{border-color:var(--accent-line);backg
 .sequence-simulation li>span{min-width:0;overflow-wrap:anywhere}
 .sequence-simulation li>strong{font-weight:500;color:var(--muted);overflow-wrap:anywhere}
 .sequence-simulation li:is([data-simulation-state="COMPLETED"],[data-simulation-state="SIMULATED"])>strong{color:var(--ink)}
-.sequence-simulation-note{margin:0;color:var(--muted);font-size:13px}
 .review-panel-step{margin:0;font-size:13px;font-weight:600}
 .execution-status-panel .execution-status-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px;margin:2px 0 0}
 .execution-status-panel .execution-status-actions button{width:auto;flex:0 1 auto}

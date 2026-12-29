@@ -222,7 +222,6 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
         {!position && typeof walletRequests === 'number' && <div><dt>{t('Expected wallet confirmations')}</dt><dd>{walletRequests}</dd></div>}
       </ReviewWalletAsks>}
       {!position && stepCard('numbered')}
-      {stepStates}
       <dl className="review-panel-rows review-decision-rows">
         {resultRows}
         {/* A position operation asks for no token permission (its rows already state its one wallet request). */}
@@ -324,7 +323,6 @@ const shortAccountText = (account: string) => `${account.slice(0, 6)}…${accoun
 function SequenceSimulationList({ sequence, result }: { sequence: SequencePresentation; result: boolean | 'QUOTED' }) {
   const { t } = useLocale();
   return <section className="sequence-simulation" aria-label={t('Simulation by step')}>
-    <p className="sequence-simulation-note">{t('This result covers step {0} of {1}. You review and authorize each step on its own.', sequence.current, sequence.total)}</p>
     <ol>{sequenceSimulationSteps(sequence, result).map(step => <li key={step.number} data-simulation-state={step.state}>
       <span>{t('Step {0}', step.number)} · {t(step.action)}</span><strong>{t(step.text.key, ...step.text.args)}</strong></li>)}</ol>
   </section>;

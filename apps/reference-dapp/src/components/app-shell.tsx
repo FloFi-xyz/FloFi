@@ -835,7 +835,8 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // read-only already. Only an explicit `{ quiet: true }` selects it (an event object passed by a click never does).
   const simulateQuietly = simulationSource.kind === 'transfer' ? () => transfer.simulate({ interactive: false })
     : simulationSource.kind === 'router' ? () => refreshBridgeAfterApproval(routerState.record, runtimeWorkflow, routerState.retired) ? routerState.refresh() : routerState.simulate({ interactive: false })
-    : simulationSource.kind === 'universal' && !reuseUniversalRun() ? () => universal.simulate(bridgeAdoption, { interactive: false })
+    // Decided when it runs, never while drawing: after a reload the run can be back before the Canvas it belongs to.
+    : simulationSource.kind === 'universal' ? () => reuseUniversalRun() ? universal.refresh() : universal.simulate(bridgeAdoption, { interactive: false })
     : simulateRuntime;
   const simulateAgain = async (options?: { readonly quiet?: true }): Promise<void> => {
     if (automationMismatch) return;

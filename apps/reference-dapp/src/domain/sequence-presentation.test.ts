@@ -59,9 +59,9 @@ describe('BUILD-FLOFI-EXECUTION-CONTINUITY-FIX-001 (P04): what a step-by-step si
     return sequenceSimulationSteps(presentSequence(WORKFLOW, context, at), simulated).map(step => [step.state, step.text.key, ...step.text.args]);
   };
   it('only the current step is simulated; a step that spends an earlier delivery says which one it waits for', () => {
-    expect(states(0, true)).toEqual([['SIMULATED', 'Simulated'], ['WAITS', 'Simulated after step {0} delivers: it spends what that step delivers', '1']]);
+    expect(states(0, true)).toEqual([['SIMULATED', 'Simulated'], ['WAITS', 'Simulated after step {0}', '1']]);
     expect(states(0, false)[0]).toEqual(['PENDING', 'Not simulated yet']);
-    expect(states(0, 'QUOTED')[0]).toEqual(['PENDING', 'Price quoted; transaction not simulated yet']);
+    expect(states(0, 'QUOTED')[0]).toEqual(['PENDING', 'Price quoted']);
     expect(states(1, true)).toEqual([['COMPLETED', 'Completed'], ['SIMULATED', 'Simulated']]);
   });
 });

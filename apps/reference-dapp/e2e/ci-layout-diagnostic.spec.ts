@@ -299,7 +299,7 @@ test('failure, uncertainty and restored execution never regain the initial Execu
     await expect(page.getByRole('button', { name: 'Execute workflow', exact: true })).toHaveCount(0);
     if (state === 'failed') await expect(page.locator('.execution-summary')).toContainText('Execution failed');
     if (state === 'uncertain') { await expect(page.locator('.execution-summary')).toContainText('Execution status unresolved'); await expect(page.getByRole('button', { name: /Retry|Check confirmation|Continue to/ })).toHaveCount(0); }
-    if (state === 'restored') await expect(page.getByRole('region', { name: 'Execution plan', exact: true })).toContainText('No new request has been sent');
+    if (state === 'restored') await expect(page.getByRole('region', { name: 'Execution plan', exact: true })).toContainText('Showing the saved execution.');
   }
   expect((await page.evaluate(() => window.flofiExecuteAcceptance.counts())).executed).toBe(0);
 });

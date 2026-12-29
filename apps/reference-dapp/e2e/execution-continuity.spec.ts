@@ -151,7 +151,7 @@ test('production regression: same MetaMask/account/Base Sepolia → approval CON
   await expect(summary(page).getByRole('button', { name: 'View in Dashboard', exact: true })).toBeVisible();
   await reloadBuilder(page); await stage(page, 'Execute');
   await expect(summary(page)).toContainText('Execution completed');
-  await expect(page.getByRole('main', { name: 'Execution workspace', exact: true })).toContainText('No new request has been sent');
+  await expect(page.getByRole('main', { name: 'Execution workspace', exact: true })).toContainText('Showing the saved execution.');
   expect(await pointer(page)).toBe(id); expect(await owner.sends()).toBe(2); expect(owner.requested()).toBe(2);
   // P0 hotfix (execution continuity, production 2026-11-12: "at the end the Editor showed an empty workflow"): a new visit (this tab's session
   // gone) keeps the Editor's Canvas this browser remembered — never an empty Editor after a run — and, the Canvas being exactly that run's
