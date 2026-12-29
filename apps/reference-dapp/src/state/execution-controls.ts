@@ -14,10 +14,14 @@ export function useExecutionControls(props: ExecutionControlsState) {
   const requestLock = useRef<{ fingerprint: string; error: string | null; sawBusy: boolean } | null>(null);
   const checkLock = useRef<{ sawBusy: boolean } | null>(null);
   const [checking, setChecking] = useState(false), [checkFailed, setCheckFailed] = useState(false);
-  const [requesting, setRequesting] = useState(false), [requestFailed, setRequestFailed] = useState(false);
+  const [requesting, setRequesting] = useState(false), [failedKey, setFailedKey] = useState<string | null>(null);
+  // A refusal belongs to the reviewed authority that made the request, even if its promise rejects late.
+  const reviewKey = props.authorization.key;
+  const requestFailed = failedKey !== null && failedKey === reviewKey;
+  const setRequestFailed = (failed: boolean) => setFailedKey(failed ? reviewKey : null);
   // UX-004: a new workflow identity does not inherit the previous workflow's failed-request or failed-check notice (presentation only).
   const workflowId = props.workflow.workflowId;
-  useEffect(() => { setRequestFailed(false); setCheckFailed(false); }, [workflowId]);
+  useEffect(() => { setFailedKey(null); setCheckFailed(false); }, [workflowId]);
   // BUILD-FIX-UX-001: a final run of another (new or edited) workflow is not this workflow's execution state.
   const progress = props.progress, live = currentExecution(progress);
   const [lastCheck, setLastCheck] = useState<{ runKey: string | null; checkedAt: string } | null>(null);

@@ -87,6 +87,8 @@ export function SolanaLiquidityProvider({ children }: { children: ReactNode }) {
   const staged = orcaStaged(stagedPosition), stagedChoice = staged?.choice ? staged : null;
   const [record, setRecord] = useState<OrcaLiquidityRecord | null>(null), [positions, setPositions] = useState<OrcaPositionEntry[] | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null), [recovered, setRecovered] = useState(false);
+  // Manual status checks can overlap the post-signature follow. A failed read belongs only to that unresolved run.
+  const [readFailure, setReadFailure] = useState<{ id: string; code: string } | null>(null);
   const [enabled, setEnabled] = useState<Record<SolanaLiquidityNetwork, boolean>>({ 'Solana Devnet': false, Solana: false });
   const [signing, setSigning] = useState(false), [price, setPrice] = useState<PoolPrice | null>(null);
   const mintSigner = useRef<PositionMintSigner | null>(null), busyRef = useRef(false), operationEpoch = useRef(0), following = useRef(0);
@@ -154,12 +156,15 @@ export function SolanaLiquidityProvider({ children }: { children: ReactNode }) {
     // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): the shared schedule. It outlasts a read that did not answer and stops when another run is shown or the page unmounts.
     const shown = () => mountedRef.current && shownRun.current === id, until = Date.now() + HELD_FOLLOW_MS;
     following.current++;
+    setReadFailure(null);
     try {
       await observeUntilSettled(async () => {
         const observed = await api.observe(id); if (!observed.ok) throw new Error(observed.code);
         if (shown()) accept(observed.value);
         return observed.value;
       }, value => !unresolved(value), { active: () => shown() && Date.now() < until, timeoutMs: OBSERVATION_TIMEOUT_MS, transient: observationTransient });
+    } catch (cause) {
+      if (shown()) setReadFailure({ id, code: cause instanceof Error ? cause.message : 'ORCA_LIQUIDITY_OPERATION_FAILED' });
     } finally { following.current--; }
   }
   // Once the page's own follow ended (or after a reload), the durable record the worker keeps settling is re-read until it is final.
@@ -243,7 +248,8 @@ export function SolanaLiquidityProvider({ children }: { children: ReactNode }) {
     await poll(record.id, runtimes[networkOfRecord(record)]);
     if (owner) await refresh(owner).catch(() => undefined);
   }); }
-  return <Context.Provider value={{ record, positions, busy, error, retired, recovered, executionEnabled: enabled[network], signing, owner, price, network,
+  return <Context.Provider value={{ record, positions, busy,
+    error: error ?? (readFailure && readFailure.id === record?.id && unresolved(record) ? readFailure.code : null), retired, recovered, executionEnabled: enabled[network], signing, owner, price, network,
     walletChain: runtime.walletChain, refreshPositions, fetchPrice, simulate, review, execute, observe }}>
     {signing && <WalletPendingNotice/>}
     <div data-orca-liquidity-wallet-pending={signing ? 'true' : undefined}>{children}</div></Context.Provider>;

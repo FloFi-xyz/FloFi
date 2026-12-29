@@ -92,7 +92,9 @@ export function holdConversation(scope: string | null, conversation: string): ()
   return () => { window.removeEventListener('pagehide', leave); window.removeEventListener('pageshow', back); leave(); };
 }
 
-/** A kept conversation this visit continues: the shell reads it back from the account's history. */
+/** Only a new visit that recovered the browser Canvas, never an explicit reopen or refresh. */
+let restoredCanvas = false;
+export const automaticCanvasVisit = () => restoredCanvas;
 let arriving: LastWorkflow | null = null;
 let begun: Promise<void> | null = null;
 /** Begins this tab's visit for `scope`, continuing `returning` when no other tab shows it. Once per document. */
@@ -116,6 +118,7 @@ export function beginVisit(scope: string | null, returning: LastWorkflow | null)
       tab.setItem(BROUGHT_KEY, mark(returning.editor!));
       tab.setItem(ACTIVE_CONVERSATION_KEY, returning.conversation);
       showConversation(returning.conversation);
+      restoredCanvas = true;
     } catch { /* storage is optional: the visit starts empty */ }
   })();
 }
@@ -137,7 +140,7 @@ let shown: string | null = null;
  * Remembers the workflow this tab shows as the account's last one, when it changed or began to run since this tab last did (its reloads included): a
  * workflow only looked at again never takes the place of a newer one of another tab.
  */
-export function rememberWorkflow(scope: string | null, now: { readonly conversation: string; readonly workflowId: string; readonly revision: number; readonly kept: boolean; readonly resumable: boolean; readonly started: boolean }): void {
+export function rememberWorkflow(scope: string | null, now: { readonly conversation: string; readonly workflowId: string; readonly revision: number; readonly kept: boolean; readonly resumable: boolean; readonly completed?: boolean; readonly started: boolean }): void {
   const tab = tabStorage(), browser = visitStorage();
   if (!scope || !tab || !browser || pageExitInProgress()) return;
   try {
@@ -148,7 +151,8 @@ export function rememberWorkflow(scope: string | null, now: { readonly conversat
     const left = shown !== null && shown !== conversation;
     if (left) forgetLastWorkflow(browser, scope, shown!);
     shown = conversation;
-    if (!now.resumable) {
+    // Retire only the cross-visit pointer. Recents, the tab's conversation and explicit links have their own storage.
+    if (!now.resumable || now.kept && now.completed) {
       // While a reload still reads its kept conversation back, the page shows an empty one: what this tab had written is still its own.
       if (left || last.conversation === conversation) tab.removeItem(WRITTEN_KEY);
       forgetLastWorkflow(browser, scope, conversation);
@@ -162,4 +166,4 @@ export function rememberWorkflow(scope: string | null, now: { readonly conversat
   } catch { /* storage is optional */ }
 }
 /** For tests: a new document. */
-export function resetVisit(): void { held?.release(); held = null; arriving = null; begun = null; active = false; anew = false; shown = null; }
+export function resetVisit(): void { held?.release(); held = null; restoredCanvas = false; arriving = null; begun = null; active = false; anew = false; shown = null; }

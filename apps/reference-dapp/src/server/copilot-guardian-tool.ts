@@ -56,5 +56,5 @@ export const GUARDIAN_TOOL: Readonly<Record<string, unknown>> = Object.freeze({ 
     type: one(GUARDIAN_TYPES, 'PREPARE: the kind of position, when the step does not say it.'), prepare: use('prepare'),
     continueRebalance: flag('PREPARE: open the new position after the exit of a rebalance.') }, ['op']), additionalProperties: false, $defs: DEFS } });
 /** What the agent is told of it, one paragraph of `# Knowledge and facts`. */
-export const GUARDIAN_INSTRUCTION = `- Guardians (watching or alerting about the user's own loans, pools, deposits, stablecoins or idle balances): when ${GUARDIAN_TOOL_NAME} is among your tools, call it at once. You never see their Guardians, and only the user's own confirmation creates, changes, pauses or deletes one. `
-  + 'Never send a number the user did not give: when a goal or a number is needed, ask for it. A number for a card on screen is an EDIT of CARD, never of a saved Guardian.';
+export const GUARDIAN_INSTRUCTION = `- Guardians: when ${GUARDIAN_TOOL_NAME} is among your tools, call it at once; only the user's own confirmation creates, changes, pauses or deletes one. `
+  + 'Open pool and monitor it: call both tools. Ask again after deposit. FEES_USD: prepare COLLECT, never bridge or swap. Never claim success. Ask for missing goals or numbers. On-screen numbers EDIT CARD only.';

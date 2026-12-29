@@ -127,6 +127,22 @@ const lines = (chat: Chat) => chat.s.state.transcript.filter(entry => entry.role
 describe('the steps of a turn', () => {
   const kinds = (result: CopilotAgentResult) => agentTurnSteps(result).map(item => item.kind === 'ASK' ? item.ask.kind : item.kind);
   const LIST = guardians({ op: 'LIST' }), CREATE = guardians({ op: 'CREATE', guardians: [{ type: 'LENDING' }] });
+  it('keeps the immediate Orca plan without looking up an unopened pool or relaying a promise', () => {
+    const open = steps(act.liquidity({ protocol: 'ORCA', deposits: [{ asset: 'SOL', maxAmount: null }, { asset: 'USDC', maxAmount: '1' }] }));
+    const watch = guardians({ op: 'CREATE', guardians: [{ type: 'REWARDS', assets: ['SOL', 'USDC'], conditions: [{ metric: 'FEES_USD', comparison: 'GTE', threshold: '2' }], prepare: { step: 'COLLECT' } }] });
+    for (const [message, calls] of [
+      ['Add liquidity to the SOL/USDC pool on Orca with 1 USDC. Check my fees every day. When they reach $2, prepare a plan to claim them, bridge to Arbitrum and swap to ETH. I approve each time.', [open, watch]],
+      ['Adicione liquidez na Orca com 1 USDC no par SOL/USDC. Confira as taxas todo dia e prepare a coleta aos $2.', [watch, open]],
+    ] as const) {
+      const chat = new Chat(), promise = 'Unsupported model promise';
+      expect(kinds(answer(calls, promise))).not.toContain('WORDS');
+      const replies = chat.turn(message, calls, promise);
+      expect(chat.reads).toEqual([]); expect(chat.feedback).toBeNull();
+      expect(replies.map(r => r.kind).sort()).toEqual(['ANSWER', 'CLARIFICATION']);
+      expect(chat.s.state.guardianCards).toBeFalsy();
+      expect(chat.s.state.draft).toBeTruthy();
+    }
+  });
   it('follow the order the model asked in, with the change of the plan where it was', () => {
     expect(kinds(answer([portfolio(), steps(swap()), propose([alert('ETH', 'LT', '3000')])]))).toEqual(['PORTFOLIO', 'PLAN', 'AUTOMATIONS']);
     expect(kinds(answer([steps(swap()), portfolio()]))).toEqual(['PLAN', 'PORTFOLIO']); expect(kinds(answer([portfolio(), step('REVIEW')]))).toEqual(['PORTFOLIO', 'PLAN']);

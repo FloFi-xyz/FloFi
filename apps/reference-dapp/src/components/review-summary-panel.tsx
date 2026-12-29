@@ -137,6 +137,9 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
   // The rows every valid result states: each step's spend and expected result, the minimum, and the network fee; the Review adds the permissions.
   // A position-management workflow keeps its own rows; any other workflow states its steps in the step card above these rows (`stepCard`).
   const resultRows = <>
+    {step?.resultLabel === 'Expected pool contribution' && step.result && step.details.filter(line => line.label === 'Maximum inputs').map(line =>
+      <div key={line.label}><dt>{t(line.label)}</dt><dd className="numeric"><TokenAmountText value={line.value} rounding="up"/></dd>
+        <dt>{t(step.resultLabel)}</dt><dd className="numeric"><TokenAmountText value={step.result!}/></dd></div>)}
     {payer && <div data-review-detail="From wallet"><dt>{t('From wallet')}</dt><dd className="numeric" title={payer}>{shortAccountText(payer)}<span className="sr-only">{payer}</span></dd></div>}
     {nativeSwap?.result && <>
       <div><dt>{t('You swap')}</dt><dd className="numeric">{localAmount(t(nativeSwap.input), language)}</dd></div>

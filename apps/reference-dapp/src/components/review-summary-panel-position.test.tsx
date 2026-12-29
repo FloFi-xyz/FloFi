@@ -36,6 +36,15 @@ const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '
 const rows = (html: string) => Object.fromEntries([...html.matchAll(/<dt>(.*?)<\/dt><dd[^>]*>(.*?)<\/dd>/g)].map(match => [text(match[1]!).trim(),
   // A shortened amount's disclosure control names itself to assistive technology ("— Show exact value"); the row's value is the amount.
   text(match[2]!).replace(/ — (?:Show|Hide) exact value| — (?:Mostrar|Ocultar) valor exato/g, '').trim()]));
+it('shows both Orca limits, simulated deposits and a balance shortfall before signing', async () => {
+  const { record, workflow } = await orcaPositionRun('EXIT'), q = record.review;
+  const source = orcaSource({ ...record, review: { ...q, operation: 'OPEN', intent: { ...q.intent, amount0Max: '1000000', amount1Max: '1000000' },
+    ownerBalances: { ...q.ownerBalances, tokenB: '210000' }, simulationResult: { ...q.simulationResult, depositedA: '1000000', depositedB: '95500' } } });
+  const html = render({ workflow, source, key: `${record.id}:${q.commitment}`, owner: ORCA_OWNER_WALLET.owner, chain: ORCA.chain }, 'execute', 'EN', ORCA_CLOCK);
+  expect(rows(html)['Maximum inputs']).toContain('1 USDC');
+  expect(rows(html)['Expected pool contribution']).toContain('0.0955 USDC');
+  expect(text(html)).toContain('below a requested maximum');
+});
 /** BUILD-FLOFI-LIQUIDITY-RELIABILITY-GLOBAL-PRECISION-001 (B): engineering figures live under Technical details, never in the short Review's rows. */
 const TECHNICAL_ROWS = ['Liquidity removed', 'Liquidity remaining', 'Liquidity', 'Price range', 'Range state', 'Current price', 'Position Manager', 'Deadline',
   'Owed tokens and fees', 'Collected (expected)', 'Expected principal returned', 'Minimum principal (enforced)', 'Tokens returned'];

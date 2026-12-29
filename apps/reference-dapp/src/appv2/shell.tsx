@@ -237,7 +237,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
   useEffect(() => {
     if (threadId !== shown) return;
     const { workflowId, revision } = view.workflow;
-    const note = () => rememberWorkflow(accountScope, { conversation: shown, workflowId, revision, kept: keeping, resumable, started });
+    const note = () => rememberWorkflow(accountScope, { conversation: shown, workflowId, revision, kept: keeping, resumable, started, completed: Boolean(view.workflowCompleted) });
     const timer = window.setTimeout(note, 0);
     window.addEventListener('pagehide', note);
     return () => { window.clearTimeout(timer); window.removeEventListener('pagehide', note); };
