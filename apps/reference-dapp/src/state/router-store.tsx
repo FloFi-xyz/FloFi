@@ -21,7 +21,7 @@ import { useSettlementSync } from './settlement-sync';
 import { OBSERVATION_TIMEOUT_MS, observationTransient, observeUntilSettled } from '../domain/observation-schedule';
 import { SETTLING_ATTEMPT_STATES } from '../domain/settlement-sync';
 import { okResult, probeOnce } from './capability-probe';
-import { announceProof, sessionEnded, sharedWalletSession } from './session-status';
+import { announceProof, sessionEnded, sharedWalletSession, sessionBeforeSignIn } from './session-status';
 import { standInEvmProvider } from '../wallet/evm-discovery';
 import { deploymentCapability } from './capability-snapshot';
 /** P06: the router networks' modes, asked once per page while they are all enabled (an `off` may be momentary and is asked again). */
@@ -259,10 +259,11 @@ export function RouterProvider({ children }: { children: ReactNode }) {
   /** One EIP-4361 `personal_sign` request; the server verifies the signer and sets the HttpOnly session. No transaction. */
   async function establishSession(interactive = true): Promise<WalletSession> {
     const connected = await ownerSession(interactive);
-    if (latestSession.current?.account === connected.account) return latestSession.current;
+    // A session past its end is no session: the server would refuse it, and this page would never ask for another.
+    if (latestSession.current?.account === connected.account && !(Date.parse(latestSession.current.expiresAt) <= Date.now())) return latestSession.current;
     // BUILD-SOLANA-TRANSFER-UX-001: a sign-in this browser already completed for the same connected account (the approval proof just before
     // FloFi prepares the proposal's simulation) is adopted, as at mount, instead of asking the wallet to sign again. The server verified it.
-    const existing = await walletSessionStatus().catch(() => null);
+    const existing = await sessionBeforeSignIn(walletSessionStatus);
     if (existing && existing.account === connected.account) { waiting.current = null; setSession(existing); latestSession.current = existing; setNotice(null); return existing; }
     // BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: a simulation FloFi starts by itself never asks for a sign-in (the inline error instead).
     if (!interactive) throw new Error('WALLET_SESSION_REQUIRED');

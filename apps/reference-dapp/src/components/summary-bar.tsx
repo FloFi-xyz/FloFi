@@ -12,6 +12,7 @@ import { useModeB } from '../state/mode-b-store';
 import { usePublicTestnet } from '../state/public-testnet-store';
 import { useWorkflow } from '../state/workflow-store';
 import type { Tab } from './top-bar';
+import { useCanvasHostsAction } from './canvas-step-action';
 import { workflowShellContext } from '../domain/product-shell';
 
 import {isLendingComposition, isSolanaTransferNode} from '@defi-workflow-engine/workflow-contracts';
@@ -36,7 +37,13 @@ import { lendingProtocolOf } from '../domain/solana-lending-authoring';
 /** P0 approved UX (board 06/07): what the Simulate footer states, from the shell's existing projections (see `simulateFooterStatus`). */
 export type FooterSimulation = { readonly busy: boolean; readonly status: 'ready' | 'attention' | 'blocked'; readonly label: string; readonly expiresAt: number | null;
   readonly executionStarted: boolean; readonly networkQuestion?: boolean; readonly subject?: 'simulation' | 'review' | 'quote' };
-export function SummaryBar({ tab, setTab, simulationActionHost, reviewAvailable, focusReview, canvasOwnsAction, primaryAction, overview, showStep, simulationBlocked = false, simulation, networkQuestion = false, statusOverride = null, stageNote = null, stageBar = false }: { canvasOwnsAction?: boolean; tab: Tab; setTab: (value: Tab) => void; simulationActionHost?: HTMLDivElement | null; reviewAvailable?: boolean; focusReview?: () => void;
+/** Brings the running card's round button (P04) on screen and to the keyboard. */
+function showRunningCard() {
+  const action = document.querySelector<HTMLElement>('.canvas-step-action');
+  action?.scrollIntoView({ block: 'center' });
+  action?.querySelector('button')?.focus({ preventScroll: true });
+}
+export function SummaryBar({ tab, setTab, simulationActionHost, reviewAvailable, focusReview, canvasOwnsAction, primaryAction: footerAction, canvasPrimaryAction, overview, showStep, simulationBlocked = false, simulation, networkQuestion = false, statusOverride = null, stageNote = null, stageBar = false, actionOnCanvas = false, requestOpen = false }: { canvasOwnsAction?: boolean; tab: Tab; setTab: (value: Tab) => void; simulationActionHost?: HTMLDivElement | null; reviewAvailable?: boolean; focusReview?: () => void;
   /**
    * UX-05: the public Editor's footer keeps its Editor bar look and place on a stage whose one action lives in its panel (Simulate), so the footer
    * never jumps between stages; it then states the status only and duplicates no action.
@@ -46,6 +53,9 @@ export function SummaryBar({ tab, setTab, simulationActionHost, reviewAvailable,
   statusOverride?: FooterStatus | null;
   /** B2: one quiet line on Simulate before the simulation is valid ("After simulating, you can review the details and then execute."). */
   stageNote?: string | null;
+  /** BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P02): the chat still asks something of a request that is not in this plan, so the plan is never read as that request. */ requestOpen?: boolean;
+  /** BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P04): the action is under its card while the Canvas is on screen, so the footer does not repeat it. */ actionOnCanvas?: boolean;
+  /** P05: the footer's action instead of `primaryAction` while the Canvas is on screen (starting over, which the panel beside it no longer holds). */ canvasPrimaryAction?: ReactNode;
   primaryAction?: ReactNode; overview?: EditorOverview; showStep?: (nodeId: string) => void;
   /** Simulate is closed for a reason its control states; the footer then claims nothing about warnings. */
   simulationBlocked?: boolean;
@@ -114,7 +124,9 @@ export function SummaryBar({ tab, setTab, simulationActionHost, reviewAvailable,
   // BUILD-FLOFI-BUILDER-UX-002: the footer is the Editor's one live region for these notices (attention and a refused edit are announced; an
   // unapplied change and "no step warnings" are read on demand).
   const first = overview?.attention[0];
-  const notice = tab !== 'Build' || !overview ? null
+  // On Create a network question already says why Simulate is closed; the other stages show the plan's own action, so they say it is another request.
+  const notice = requestOpen && !(networkQuestion && tab === 'Build') ? <p className="summary-notice" data-notice="attention" data-request-open="" role="status"><span className="summary-notice-icon" aria-hidden="true">!</span><span>{tr('Your open request in the chat is not in this plan')}</span></p>
+    : tab !== 'Build' || !overview ? null
     : networkQuestion ? <p className="summary-notice" data-notice="attention" role="status"><span className="summary-status-dot" data-tone="attention" aria-hidden="true"/>{tr('Choose the network in the chat to simulate')}</p>
     : first ? <p className="summary-notice" data-notice="attention" role="status">
         <span className="summary-notice-icon" aria-hidden="true">!</span>
@@ -130,7 +142,8 @@ export function SummaryBar({ tab, setTab, simulationActionHost, reviewAvailable,
     : overview.state === 'configured' && !simulationBlocked ? <p className="summary-notice" data-notice="none">{tr('No warnings')}</p>
     : null;
   // Board 06: Execute shows the footer only while the whole-workflow Review waits for its authorization (the shell passes its action then).
-  const lifecycle = (tab === 'Build' || tab === 'Simulate' || tab === 'Execute') && primaryAction;
+  const hosting = useCanvasHostsAction(), canvasHosts = hosting && actionOnCanvas, own = hosting && canvasPrimaryAction, primaryAction = own || footerAction;
+  const lifecycle = (tab === 'Build' || tab === 'Simulate' || tab === 'Execute') && (own || !canvasHosts) && primaryAction;
   // P0 hotfix (readable cards): the Editor bar is sticky at the bottom of the page, so anything scrolled into view (a focused control, the
   // Canvas navigator under a tall stacked graph) stops above it rather than behind it — the page's scroll padding is the bar's own height.
   const bar = useRef<HTMLElement>(null);
@@ -155,5 +168,7 @@ export function SummaryBar({ tab, setTab, simulationActionHost, reviewAvailable,
     {/* Relocate the existing action without duplicating its review gates or handler. */}
     {tr(tab === 'Simulate' && simulationActionHost ? createPortal(action, simulationActionHost) : action)}
     {lifecycle && <div className="canvas-primary-action summary-primary-action">{primaryAction}</div>}
+    {/* On a phone the Review is read before the graph, so the round button under the card is further down: this leads to it and never signs. */}
+    {canvasHosts && <button type="button" className="quiet summary-notice-show summary-show-action" onClick={showRunningCard}>{tr('Show step')}</button>}
   </footer>;
 }

@@ -36,11 +36,11 @@ const BASE = '0x2105', BASE_HARNESS = 'http://127.0.0.1:8562', CHAIN_HARNESS = '
 const PT = process.env.FLOFI_UX_EVIDENCE_LANG === 'PT';
 const EVIDENCE = process.env.FLOFI_UX_EVIDENCE_DIR ?? null;
 /** The few visible words this proof reads, in the interface language it runs in. */
-const W = PT ? { simulate: 'Simular fluxo', review: 'Continuar para autorização', authorizing: 'Confira sua operação', authorize: 'Executar fluxo', validFor: /Revisão válida por \d+:\d\d/,
+const W = PT ? { simulate: 'Simular fluxo', review: 'Continuar para autorização', authorizing: 'Confira sua operação', authorize: 'Assinar e executar', validFor: /Revisão válida por \d+:\d\d/,
   expired: 'Sua revisão expirou', refreshFee: 'Precisa ser atualizada', refreshPermission: 'Depende da revisão atualizada', reviewExpired: 'Revisão expirada',
   refresh: 'Atualizar revisão', executeClosed: /Simule o fluxo primeiro/, simulateClosed: /Adicione uma ação ao seu fluxo primeiro/,
   assistant: 'Sua revisão expirou. Atualize os valores', result: 'Resultado da simulação', swap: /Trocar\s*3 USDC → (≈ )?[\d.,]+ WETH/, card: ['Trocar', 'Depositar', 'Pedir emprestado'] }
-  : { simulate: 'Simulate workflow', review: 'Continue to authorization', authorizing: 'Check your operation', authorize: 'Execute workflow', validFor: /Review valid for \d+:\d\d/,
+  : { simulate: 'Simulate workflow', review: 'Continue to authorization', authorizing: 'Check your operation', authorize: 'Sign and execute', validFor: /Review valid for \d+:\d\d/,
   expired: 'Your review expired', refreshFee: 'Needs to be refreshed', refreshPermission: 'Depends on the updated review', reviewExpired: 'Review expired',
   refresh: 'Refresh review', executeClosed: /Simulate the workflow first/, simulateClosed: /Add an action to your workflow first/,
   assistant: 'Your review expired. Refresh the values', result: 'Simulation result', swap: /Swap\s*3 USDC → (≈ )?[\d.,]+ WETH/, card: ['Swap', 'Supply', 'Borrow'] };
@@ -101,6 +101,8 @@ async function evidence(page: Page, name: string) {
 }
 /** The stage's status and its ONE action: V2 draws them in the footer that closes the Canvas column. */
 const footer = (page: Page) => page.locator('[data-v2-foot]');
+/** BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P04): Execute's one action is the round button under the card to sign. */
+const cardAction = (page: Page) => page.locator('.canvas-step-action');
 /** On a desktop viewport V2's Editor fits it: the Canvas ends above its footer, and the footer is whole on screen. */
 async function fitsViewport(page: Page) {
   await expect.poll(() => canvasColumn(page).evaluate(() => {
@@ -215,7 +217,7 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   await expectEditorSection(page, 'Execute');
   await expect(runPanel(page).getByRole('heading', { name: W.authorizing, exact: true })).toBeVisible({ timeout: 60_000 });
   await expect(page.locator('main, .summary-bar').getByRole('button', { name: W.authorize, exact: true })).toHaveCount(1);
-  await expect(footer(page).getByRole('button', { name: W.authorize, exact: true })).toBeEnabled();
+  await expect(cardAction(page).getByRole('button', { name: W.authorize, exact: true })).toBeEnabled();
   await expect(footer(page)).toContainText(W.validFor);
   await evidence(page, 'execute-valid');
 
@@ -245,11 +247,14 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   await page.setViewportSize({ width: 390, height: 844 });
   await expect.poll(() => card.evaluate(element => element.parentElement!.scrollTop)).toBe(0);
   for (const row of [...await access.all(), confirmations]) await expect(row).toBeInViewport({ ratio: 0.99 });
-  await expect(footer(page).getByRole('button', { name: W.authorize, exact: true })).toBeInViewport();
+  // BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P04): the action is under its card, after the Review; the footer leads to it in one press, which signs nothing.
   await evidence(page, 'execute-valid-mobile');
+  await page.locator('[data-v2-foot]').getByRole('button', { name: PT ? 'Mostrar passo' : 'Show step', exact: true }).click();
+  await expect(cardAction(page).getByRole('button', { name: W.authorize, exact: true })).toBeInViewport();
+  await expect(cardAction(page).getByRole('button', { name: W.authorize, exact: true })).toBeFocused();
   await page.setViewportSize({ width: 1440, height: 900 });
   // The one primary action stays on screen, and it is the only one.
-  await expect(footer(page).getByRole('button', { name: W.authorize, exact: true })).toBeInViewport();
+  await expect(cardAction(page).getByRole('button', { name: W.authorize, exact: true })).toBeInViewport();
   await expect(page.locator('main, .summary-bar').getByRole('button', { name: W.authorize, exact: true })).toHaveCount(1);
 
   // C2: the Review's validity passes (client clock only). The client clock is never rewound (the footer never reads an expired Review as valid
@@ -277,7 +282,8 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   await expect(expiredCard.locator('details.review-panel-technical')).toHaveCount(0);
   await expect(expiredCard).not.toContainText('eip155:8453');
   // "Refresh review" is the one primary action on screen.
-  await expect(page.locator('main, .summary-bar').locator('button.primary:visible')).toHaveCount(1);
+  await expect(page.locator('main, .summary-bar').locator('button.primary:visible')).toHaveCount(0); await expect(cardAction(page).getByRole('button')).toHaveCount(1);
+  await expect(cardAction(page).getByRole('button', { name: W.refresh, exact: true })).toBeEnabled();
   await evidence(page, 'execute-expired');
   if (EVIDENCE) {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -288,11 +294,11 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   expect(methods.filter(method => ASKING.test(method))).toEqual([]);
 
   // "Refresh review": a fresh read-only Review of the same workflow, in place (no stage change, nothing sent).
-  const refresh = footer(page).getByRole('button', { name: W.refresh, exact: true });
+  const refresh = cardAction(page).getByRole('button', { name: W.refresh, exact: true });
   await expect(refresh).toBeEnabled();
   await refresh.click();
   await expect(runPanel(page).getByRole('heading', { name: W.authorizing, exact: true })).toBeVisible({ timeout: 60_000 });
-  await expect(footer(page).getByRole('button', { name: W.authorize, exact: true })).toBeEnabled();
+  await expect(cardAction(page).getByRole('button', { name: W.authorize, exact: true })).toBeEnabled();
   await expectEditorSection(page, 'Execute');
   expect(methods.filter(method => ASKING.test(method))).toEqual([]);
 

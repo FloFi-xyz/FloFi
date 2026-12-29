@@ -10,7 +10,7 @@ import { AGENT_COPY } from './agent-typed';
 import type { CopilotAgentResult, SurfaceAsk } from './copilot-agent';
 import { readAutomationCall } from './automation-rules';
 import { readGuidedCall } from './guided-flows';
-import { askedLine, awaitingAmount, awaitingNetwork, BALANCE_ANSWER, DRAFT_DISMISSED, emptyConversation, finishAgentTurn, keptInstead, localReadFallback, looksSecret, noteSurfaceReply, phraseAgentOutcome, rebindCopilot, resolveWalletShare, restorableCopilot, restoredCopilot, saysRequestDropped, snapshotOf, startTurn, withRecall,
+import { askedLine, awaitingAmount, awaitingNetwork, BALANCE_ANSWER, DRAFT_DISMISSED, draftAsStands, emptyConversation, finishAgentTurn, keptInstead, localReadFallback, looksSecret, noteSurfaceReply, phraseAgentOutcome, rebindCopilot, resolveStepCap, resolveWalletShare, restorableCopilot, restoredCopilot, saysRequestDropped, snapshotOf, startTurn, stepQuoteAsked, withRecall,
   type CopilotEnvironment } from './copilot-conversation';
 import { CopilotSession, act, intent } from './copilot-session.test-harness';
 import { OTHER_ADDRESS, TEST_WALLET } from './copilot-test-fixtures';
@@ -125,6 +125,115 @@ describe('a share of the balance is typed, never read from the words', () => {
   it('the amount the person then types is theirs and ends the share', () => {
     const { s } = share('swap all my USDC to ETH on Base', { kind: 'ALL', value: null });
     expect(local(s, '20', { balanceAnswer: false }).command).toMatchObject({ input: { amount: '20' } });
+  });
+});
+
+/**
+ * BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P01): a share of the wallet in a request of several steps. The surface reads the balance, then a quote of the earlier step
+ * (doubled here by its figure); the person is asked neither amount.
+ */
+describe('a request of several steps with a share of the balance', () => {
+  const HALF = { kind: 'PERCENT', value: '50' }, ETH = '1000000000000000000';
+  const mainnet = () => { const s = session(); s.walletChainId = 'eip155:1'; return s; };
+  const plan = (network: string | null, share: unknown = HALF, part: unknown = null) => [{ ...act.swap({ network, inputAsset: 'ETH', outputAsset: 'USDC', amount: null }), share },
+    { ...act.bridge({ sourceNetwork: network, destinationNetwork: 'BASE', asset: 'USDC', amount: null }), ...part ? { share: part } : {} }];
+  /** The indicative delivery of the earlier step, as the page's quote gives it. */
+  const quoted = (s: CopilotSession, expected: string) => { const asked = stepQuoteAsked(s.state, envOf(s)), result = resolveStepCap(s.state, envOf(s), expected); if (result) { s.state = result.next; if (result.reply.command) s.propose(result.reply.command); } return { asked, reply: result?.reply ?? null }; };
+  const inputs = (reply: ReturnType<typeof quoted>['reply']) => { const command = reply?.command; if (command?.type !== 'ADD_SEQUENCE') throw new Error(JSON.stringify(reply)); return command.steps.map(item => (item as unknown as { input: Record<string, unknown> }).input); };
+  it.each([['PT', 'Quero trocar metade do meu ETH pra USDC e passar ele depois pra Base.', 'Ethereum.'], ['EN', 'Swap half of my ETH to USDC and then move it to Base.', 'Ethereum.']])('%s: asks the network only, and composes both steps', (_language, text, answer) => {
+    const s = mainnet();
+    expect(steps(s, text, plan(null)).reply).toMatchObject({ kind: 'CLARIFICATION', notes: [] });
+    steps(s, answer, plan('ETHEREUM'));
+    expect(awaitingAmount(s.state)).toMatchObject({ action: 'SWAP', asset: 'ETH', network: 'ETHEREUM', relative: { kind: 'PERCENT', percent: '50' } });
+    filled(s, ETH);
+    const { asked, reply } = quoted(s, '1700.5');
+    // The earlier step alone is what is quoted, for the wallet that signs it.
+    expect(asked).toMatchObject({ step: 1, owner: TEST_WALLET.toLowerCase(), decimals: 6 });
+    expect(asked!.workflow.nodes).toHaveLength(1);
+    const [swapped, bridged] = inputs(reply);
+    expect(swapped).toMatchObject({ amount: '0.5', selection: { network: 'Ethereum', from: 'ETH', to: 'USDC' } });
+    expect(bridged).toMatchObject({ source: 'Ethereum', destination: 'Base', amount: '1700.5' });
+    // It goes to nobody else: no recipient, or the wallet's own.
+    expect([undefined, '', TEST_WALLET.toLowerCase()]).toContain((bridged!.recipient as string | undefined)?.toLowerCase());
+    expect(sent(s)).not.toMatch(/1700\.5|"0\.5"/);
+  });
+  it('"metade", "50%" and the request said again keep the same request open, whatever could not be read', () => {
+    const s = mainnet();
+    steps(s, 'Trocar metade do meu ETH por USDC na Ethereum e passar pra Base', plan('ETHEREUM'));
+    for (const text of ['metade', '50%']) { expect(local(s, text).kind).toBe('CLARIFICATION'); expect(awaitingAmount(s.state)).toMatchObject({ asset: 'ETH', relative: { kind: 'PERCENT', percent: '50' } }); }
+    expect(local(s, 'Continuar meu pedido').kind).toBe('CLARIFICATION');
+    filled(s, ETH);
+    expect(inputs(quoted(s, '1700').reply)).toHaveLength(2);
+  });
+  it('an amount typed instead of the share fills that step, and the next one is still worked out', () => {
+    const s = mainnet();
+    steps(s, 'swap half of my ETH to USDC on Ethereum, then bridge it to Base', plan('ETHEREUM'));
+    local(s, '0.2', { balanceAnswer: false });
+    expect(inputs(quoted(s, '700').reply).map(input => input.amount)).toEqual(['0.2', '700']);
+  });
+  it('half of what arrives is half of the delivery, never of the wallet', () => {
+    const s = mainnet();
+    steps(s, 'swap all my ETH to USDC on Ethereum, then bridge half of what arrives to Base', plan('ETHEREUM', { kind: 'ALL', value: null }, { kind: 'PART', value: '1/2' }));
+    filled(s, ETH);
+    // 0.01 ETH stays for the network's fees.
+    expect(inputs(quoted(s, '1000').reply).map(input => input.amount)).toEqual(['0.99', '500']);
+  });
+  it('half of what they hold, in a step an earlier one pays for, is asked and never taken from the delivery', () => {
+    const s = mainnet(), PART = { kind: 'PART', value: '50%' };
+    steps(s, 'swap 100 USDC to ETH on Base, then send half of my ETH to ' + ANA, [act.swap({ network: 'BASE', inputAsset: 'USDC', outputAsset: 'ETH', amount: '100' }), { ...send({ network: 'BASE', asset: 'ETH', amount: null, recipient: ANA }), share: HALF }]);
+    expect(s.state.draft).toMatchObject({ expected: ['amount'], intent: { kind: 'COMPOSITION', actions: [{ amount: '100' }, { amount: null }] } });
+    expect(stepQuoteAsked(s.state, envOf(s))).toBeNull();
+    // The same words about what arrives are worked out.
+    const other = mainnet();
+    steps(other, 'swap 100 USDC to ETH on Base, then send half of what arrives to ' + ANA, [act.swap({ network: 'BASE', inputAsset: 'USDC', outputAsset: 'ETH', amount: '100' }), { ...send({ network: 'BASE', asset: 'ETH', amount: null, recipient: ANA }), share: PART }]);
+    expect(inputs(quoted(other, '0.03').reply).map(input => input.amount)).toEqual(['100', '0.015']);
+  });
+  it('a part of what an earlier step delivers is never taken from the wallet when no step delivers it', () => {
+    const s = session();
+    step(s, 'send half of what arrives to ' + ANA, { ...send({ amount: null, recipient: ANA }), share: { kind: 'PART', value: '50%' } });
+    expect(s.state.draft).toMatchObject({ expected: ['amount'] }); expect(awaitingAmount(s.state)?.relative).toBeUndefined();
+  });
+  it('the rest of a delivery another step spent from is asked, never read as the rest of the wallet', () => {
+    const s = mainnet();
+    steps(s, `swap 100 USDC to ETH on Arbitrum, send 0.01 ETH to ${ANA}, bridge the rest to Base`, [act.swap({ network: 'ARBITRUM', inputAsset: 'USDC', outputAsset: 'ETH', amount: '100' }), send({ network: 'ARBITRUM', asset: 'ETH', amount: '0.01', recipient: ANA }),
+      { ...act.bridge({ sourceNetwork: 'ARBITRUM', destinationNetwork: 'BASE', asset: 'ETH', amount: null }), share: { kind: 'ALL', value: null } }]);
+    expect(s.state.draft?.intent).toMatchObject({ kind: 'COMPOSITION' }); expect(s.state.draft?.expected).toEqual(['amount']);
+    expect(awaitingAmount(s.state)?.relative).toBeUndefined();
+    expect(filled(s, '2000000000000000000').reply).toBeNull();
+  });
+  it('a change of the first step quotes the next one again, with nothing left of the earlier figures', () => {
+    const s = mainnet(), open = [...plan('ETHEREUM'), { ...send({ network: 'BASE', asset: 'USDC', amount: null, recipient: null }), recipientRef: 'NAMED', recipientName: 'Bia' }];
+    steps(s, 'swap half of my ETH to USDC on Ethereum, bridge it to Base and send it to Bia', open);
+    filled(s, ETH); quoted(s, '1700');
+    const before = s.state.draft;
+    expect(before?.extras).toMatchObject({ capFunded: expect.arrayContaining([1]), noted: expect.stringContaining('50%') });
+    call(s, 'actually swap 0.1 ETH', 'change_workflow_step', { mode: 'EDIT', target: { step: 'SWAP', ordinal: null }, changes: { amount: '0.1' } });
+    expect(s.state.draft?.intent).toMatchObject({ actions: [{ amount: '0.1' }, { amount: null }, {}] });
+    expect(s.state.draft?.extras?.noted ?? '').not.toContain('50%'); expect(s.state.draft?.extras?.capFunded ?? []).not.toContain(1);
+  });
+  it('a share the fee reserve does not leave is not filled, and the request stays open', () => {
+    const s = mainnet();
+    steps(s, 'swap half of my ETH to USDC on Ethereum, then bridge it to Base', plan('ETHEREUM'));
+    expect(filled(s, '12000000000000000').reply).toBeNull();
+    expect(awaitingAmount(s.state)).toMatchObject({ asset: 'ETH', relative: { percent: '50' } });
+  });
+  it('two steps that spend the same balance never take more of it than there is', () => {
+    const s = session(), usdc = { network: 'BASE', inputAsset: 'USDC', outputAsset: 'ETH' };
+    steps(s, `on Base swap 800 USDC to ETH and send half of my USDC to ${ANA}`, [{ ...act.swap({ ...usdc, amount: '800' }) }, { ...send({ amount: null, recipient: ANA }), share: HALF }]);
+    const { reply } = filled(s, '1000000000');
+    expect(reply).toMatchObject({ kind: 'CLARIFICATION', text: expect.stringContaining('leave less USDC') });
+  });
+  it('a draft reads the same figures before it leaves an amount to set, and leaves it to set when they cannot be read', () => {
+    const drafted = () => { const s = mainnet(); return { s, out: call(s, 'Só prepara em rascunho pra mim', 'propose_workflow_steps', { actions: plan('ETHEREUM'), draft: true }, { canvasDrafts: true, sourceReads: true }) }; };
+    const read = drafted();
+    expect(read.out.reply.drafts).toBeUndefined();
+    filled(read.s, ETH, { canvasDrafts: true, sourceReads: true });
+    const more = { canvasDrafts: true, sourceReads: true };
+    const whole = resolveStepCap(read.s.state, envOf(read.s, more), '1700')!;
+    expect(inputs(whole.reply).map(input => input.amount)).toEqual(['0.5', '1700']);
+    const { s } = drafted(), cards = draftAsStands(s.state, envOf(s, more))!;
+    expect(cards.reply.drafts?.map(card => card.amount)).toEqual(['0', '0']);
+    expect(cards.reply.command).toBeUndefined();
   });
 });
 

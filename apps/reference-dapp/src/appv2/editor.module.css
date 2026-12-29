@@ -477,8 +477,11 @@
    was on screen and none of what it authorizes was, nor then the wallet's own request and its answer. The graph follows it. With nothing to authorize yet
    (no simulation), the graph stays first. */
 @container editor-frame (max-width: 760px) {
-  .editor .stage :global(.workflow-workspace .execute-workspace .simulation-workflow-canvas .simulate-canvas-body):has(> :global(.canvas-review-dock)):not(:has(> :global(.canvas-review-dock [data-review-state="pending"]))) { reading-flow: flex-visual; }
-  .editor .stage :global(.workflow-workspace .execute-workspace .simulation-workflow-canvas .simulate-canvas-body > .canvas-review-dock):not(:has(:global([data-review-state="pending"]))) { order: -1; }
+  .editor .stage :global(.workflow-workspace .execute-workspace .simulation-workflow-canvas .simulate-canvas-body):has(> :global(.canvas-review-dock)):not(:has(> :global(.canvas-review-dock :is([data-review-state="pending"], [data-execution-actions])))) { reading-flow: flex-visual; }
+  /* BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P05): with nothing left to read before signing (its three actions only), the graph and the running card come first. */
+  .editor .stage :global(.workflow-workspace .execute-workspace .simulation-workflow-canvas .simulate-canvas-body > .canvas-review-dock):not(:has(:global(:is([data-review-state="pending"], [data-execution-actions])))) { order: -1; }
+  /* P04: while the Review comes first, the footer leads to the running card's button, which is below it. */
+  .editor:has(:global(.execute-workspace .canvas-review-dock)):not(:has(:global(.canvas-review-dock :is([data-review-state="pending"], [data-execution-actions])))) .foot :global(.summary-show-action) { display: inline-flex; margin-left: auto; }
 }
 /* Execute's panel where no Canvas is drawn (an execution's own timeline, a step continuing in place): the same card surface, in the column. */
 .editor .stage :global(.workflow-workspace .execute-workspace) > :global(.execution-status-panel) {
@@ -842,6 +845,7 @@
 .editor :is(.foot, .planActions) :global(.summary-status-line[data-tone="blocked"]), .editor :is(.foot, .planActions) :global(.summary-notice[data-notice="attention"]) { color: var(--v2-red); }
 .editor :is(.foot, .planActions) :global(.summary-status-line[data-tone="attention"]) { color: var(--v2-amber); }
 .editor :is(.foot, .planActions) :global(.summary-status-line[data-tone="ready"]) { color: var(--v2-green); }
+.foot :global(.summary-show-action) { display: none; }
 .editor :is(.foot, .planActions) :global(.summary-notice-show) { font: 500 12px/1.5 var(--v2-font-sans); }
 :is(.foot, .planActions) :global(.summary-primary-action) { margin-left: auto; display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; font: var(--v2-text-body); color: var(--v2-ink); }
 :is(.foot, .planActions) :global(.summary-primary-action) { min-width: 0; max-width: 100%; }

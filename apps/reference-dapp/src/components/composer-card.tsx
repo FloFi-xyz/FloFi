@@ -825,9 +825,11 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
   const quoteFrozen = Boolean(card.quoteFrozen || card.execution && card.execution.visual !== 'waiting');
   const quote = useLiveQuote(['Swap', 'Stocks', 'Bridge'].includes(card.summary.action) ? card.estimateWorkflow : undefined,
     card.estimateNodeId ?? '', quoteOwner, card.summary.action === 'Bridge' ? quoteDestination : undefined, quoteFrozen);
-  const estimate = quote.status === 'ready' ? quote.estimate : null;
+  // BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P07): a step that completed has a result, never an estimate: the amount its record proved, or none.
+  const completed = card.execution?.visual === 'done';
+  const estimate = quote.status === 'ready' && !completed ? quote.estimate : null;
   // P0 workflow execution: an expired quote stays on the card, marked as expired, until its fresh answer replaces it (never a silent '—').
-  const expiredEstimate = quote.status === 'expired' && (!card.inspection || quoteFrozen) ? quote.estimate : null;
+  const expiredEstimate = quote.status === 'expired' && !completed && (!card.inspection || quoteFrozen) ? quote.estimate : null;
   // Execution UX regression fixes: once the step is reconciled, the amount its record observed replaces the estimate from before execution.
   // Only for the card's own output token (a recorded unit of another asset never replaces it); "Delivered" for a delivery to the reviewed recipient.
   const reconciled = card.execution?.visual === 'done' ? card.execution.received ?? null : null;
@@ -1000,14 +1002,14 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
           {pairDestination && <><span className="composer-value-arrow" aria-hidden="true">↓</span>{received ? <ValueBox readOnly round token={pairDestination} network={destinationNetwork}
             amount={received.amount} hint={received.label} fiatFirst={false} onFiatFirstChange={setFiatFirst}/>
             : <ValueBox readOnly round token={pairDestination} network={destinationNetwork}
-            {...estimate ?? expiredEstimate ? { amount: (estimate ?? expiredEstimate)!.expected } : {}} loading={quote.status === 'calculating'} hint={estimate ? 'Estimated output; simulate before review' : expiredEstimate ? 'Quote expired: updating' : 'Output estimate unavailable'} fiatFirst={false} onFiatFirstChange={setFiatFirst}/>}</>}
+            {...estimate ?? expiredEstimate ? { amount: (estimate ?? expiredEstimate)!.expected } : {}} loading={quote.status === 'calculating' && !completed} hint={estimate ? 'Estimated output; simulate before review' : expiredEstimate ? 'Quote expired: updating' : 'Output estimate unavailable'} fiatFirst={false} onFiatFirstChange={setFiatFirst}/>}</>}
         </div>}
         {pairDestination && received && <span className="composer-quote-note composer-received-note" role="status" data-received="true">{tr(received.label)}</span>}
         {pairDestination && expiredEstimate && !received && <span className="composer-quote-note composer-quote-expired" role="status" data-quote-expired="true">{tr(quoteFrozen ? 'Estimate from before execution' : 'Quote expired: updating')}</span>}
         {/* BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001 (P0-07): the Simulate plan shows the same shared live quote as Build, or why there is none. */}
         {/* BUILD-FLOFI-UX-FIX-003: only a quote that could not be produced is explained, in plain words; provider names, quality labels and "calculating"
             text stay off the card (the destination box shows the estimate or a quiet placeholder). Fees, the chosen route and risks are shown at Review. */}
-        {pairDestination && quote.status === 'unavailable' && <span className="composer-quote-note" role="status" title={quote.code ? [quote.code, quote.correlationId].filter(Boolean).join(' · ') : undefined}>
+        {pairDestination && !completed && quote.status === 'unavailable' && <span className="composer-quote-note" role="status" title={quote.code ? [quote.code, quote.correlationId].filter(Boolean).join(' · ') : undefined}>
           {tr(buildEstimateFailureMessage(quote.code ?? 'ESTIMATE_UNAVAILABLE'))}
           {buildEstimateFailureReference(quote.code) && <> <small className="composer-quote-reference">{tr('Reference {0}', buildEstimateFailureReference(quote.code)!)}</small></>}</span>}
         {/* A route FloFi can only quote (not execute) is never shown as if it could run: one plain sentence, no provider jargon. */}
@@ -1025,8 +1027,8 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
           {...stocksCard ? (card.stocks?.side === 'source' && stockEquity ? { equity: stockEquity } : {}) : { picker: picker('source') }}
           hint={editor ? 'Enter the source amount' : card.summary.amount} fiatFirst={fiatFirst} onFiatFirstChange={setFiatFirst}
           usd={usdLine(sourceNetwork, estimate?.usd?.input, usdState, language)}/>
-        <ValueBox round caption={networkPending ? 'You receive' : received ? received.label : 'You receive, approximately'} {...networkPending ? { placeholder: 'calculated after the network' } : {}}
-          amount={networkPending ? undefined : received?.amount ?? estimate?.expected ?? expiredEstimate?.expected ?? (quote.status === 'calculating' ? undefined : '—')} loading={!networkPending && !received && quote.status === 'calculating' && !estimate} token={pairDestination ?? '—'} network={destinationNetwork}
+        <ValueBox round caption={networkPending ? 'You receive' : received ? received.label : completed ? 'You receive' : 'You receive, approximately'} {...networkPending ? { placeholder: 'calculated after the network' } : {}}
+          amount={networkPending ? undefined : received?.amount ?? estimate?.expected ?? expiredEstimate?.expected ?? (quote.status === 'calculating' && !completed ? undefined : '—')} loading={!networkPending && !received && !completed && quote.status === 'calculating' && !estimate} token={pairDestination ?? '—'} network={destinationNetwork}
           {...stocksCard ? (card.stocks?.side === 'destination' && stockEquity ? { equity: stockEquity } : {}) : { picker: picker('destination') }}
           hint={received ? received.label : 'Estimated output; simulate before review'} fiatFirst={fiatFirst} onFiatFirstChange={setFiatFirst}
           {...received ? {} : { usd: usdLine(destinationNetwork, estimate?.usd?.output, usdState, language) }}/>
@@ -1034,7 +1036,7 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
         {networkPending && <span className="composer-quote-note composer-network-pending-note" role="status"><span className="composer-network-pending-dot" aria-hidden="true"/>{tr('Choose the network in the chat')}</span>}
         {/* BUILD-FLOFI-UX-FIX-003: the card says only what the owner must act on — mismatched networks, or why no estimate could be produced — in plain
             words. Provider names, "approximate", builder/quote-only labels and the provider candidate list stay internal; Review shows the route and fees. */}
-        {!networkPending && (card.networkSelection?.valid === false || quote.status === 'unavailable') && <span className="composer-quote-note" role="status"
+        {!networkPending && (card.networkSelection?.valid === false || !completed && quote.status === 'unavailable') && <span className="composer-quote-note" role="status"
           title={quote.status === 'unavailable' && quote.code ? [quote.code, quote.correlationId].filter(Boolean).join(' · ') : undefined}>
           {card.networkSelection?.valid === false ? tr('Choose matching networks') : tr(buildEstimateFailureMessage(quote.status === 'unavailable' ? quote.code ?? 'ESTIMATE_UNAVAILABLE' : 'ESTIMATE_UNAVAILABLE'))}
           {card.networkSelection?.valid !== false && quote.status === 'unavailable' && buildEstimateFailureReference(quote.code) && <> <small className="composer-quote-reference">{tr('Reference {0}', buildEstimateFailureReference(quote.code)!)}</small></>}</span>}

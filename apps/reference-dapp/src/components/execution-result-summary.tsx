@@ -14,6 +14,33 @@ import { PlatformFeeLine } from './platform-fee-line';
 
 const SENT = ['You sent', 'You supplied', 'Configured amount'];
 
+/** BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P05): beside the Canvas, only the run's transactions to verify, each real one once and named by its step when there are several. */
+export function ExecutionTransactionLinks({ live }: { live: ExecutionLifecycle }) {
+  const { t } = useLocale();
+  const result = projectLiveExecutionResult(live), seen = new Set<string>();
+  const links = [...result.approvals.map(link => ({ link, step: null as number | null })), ...result.steps.flatMap(step => [step.transaction, step.settlementTransaction].map(link => ({ link, step: step.number }))),
+    { link: result.transaction, step: null }, { link: result.settlementTransaction, step: null }]
+    .flatMap(({ link, step }) => link?.explorer && !seen.has(link.explorer) && seen.add(link.explorer) ? [{ link, step }] : []);
+  return <>{links.map(({ link, step }) => step === null ? <TransactionLink key={link.hash} link={link}/>
+    : <TransactionLink key={link.hash} link={{ ...link, label: `${t('Step {0}', step)} · ${t(link.label ?? 'View transaction')}` }}/>)}</>;
+}
+
+/** What a card states of its reconciled step: what it delivered, beside what it spent. */
+const ON_CARD = ['You sent', 'You received', 'Delivered'];
+/** BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P05/P07): beside the Canvas, the amounts the record observed that no card states (what a position gave back, its fees, what was supplied or refunded). */
+export function ExecutionObservedAmounts({ live }: { live: ExecutionLifecycle }) {
+  const { t } = useLocale(), result = projectLiveExecutionResult(live);
+  const rows = [result.values, ...result.steps.map(step => step.values)].flatMap(values => { const observed = values.filter(row => row.observed);
+    return observed.some(row => row.label === 'You received' || row.label === 'Delivered') ? observed.filter(row => !ON_CARD.includes(row.label)) : observed; });
+  return rows.length > 0 && <dl className="execution-receipt-amounts execution-observed-amounts">{rows.map((row, index) => <div key={`${index}:${row.label}`} data-observed="true"><dt>{t(row.label, ...row.args ?? [])}</dt><dd><Amount row={row}/></dd></div>)}</dl>;
+}
+
+/** Why a request was not sent or did not complete, as its record says it: read before deciding what to do next, so it is never left out. */
+export function ExecutionResultNotes({ live }: { live: ExecutionLifecycle }) {
+  const { t } = useLocale();
+  return <>{projectLiveExecutionResult(live).notes.map(note => <p key={note.text} className="execution-context" role="note">{t(note.text, ...note.args)}</p>)}</>;
+}
+
 /** `fees: false` where the surrounding summary already lists the run's known network costs (never shown twice). */
 export function ExecutionResultSummary({ live, fees = true }: { live: ExecutionLifecycle; fees?: boolean }) {
   const { t } = useLocale();
@@ -22,7 +49,7 @@ export function ExecutionResultSummary({ live, fees = true }: { live: ExecutionL
   if (!result.values.length && !costs.length && !result.transaction && !result.approvals.length && !result.steps.length && !result.notes.length) return null;
   const sent = result.values.filter(row => SENT.includes(row.label)), results = result.values.filter(row => !SENT.includes(row.label));
   return <div className="execution-result-compact" data-execution-result="compact">
-    {result.notes.map(note => <p key={note.text} className="execution-context" role="note">{t(note.text, ...note.args)}</p>)}
+    <ExecutionResultNotes live={live}/>
     {result.values.length > 0 && <dl className="execution-receipt-amounts">
       {[...sent, ...results].map(row => <div key={`${row.label}:${row.value}`} data-observed={row.observed || undefined}>
         <dt>{t(row.label, ...row.args ?? [])}</dt><dd><Amount row={row}/></dd></div>)}

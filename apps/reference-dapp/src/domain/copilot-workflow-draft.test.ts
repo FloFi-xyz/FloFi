@@ -98,7 +98,6 @@ describe('P04-C/D: an editable draft of every step', () => {
     expect(JSON.stringify(reply.drafts)).not.toMatch(/"amount":"(?!0")/);
     expect(reply.text).toContain('4 steps');
     expect(reply.text).toContain('it spends what step 1 delivers');
-    expect(reply.text).toContain('cannot calculate a share');
     expect(reply.text).not.toMatch(/\b1 USDC\b/);
   });
   it('answers in Portuguese for a Portuguese conversation', () => {

@@ -13,6 +13,8 @@ import { useWorkflowNetworkCatalogs } from '../state/asset-catalog-store';
 import { ComposerCard, type ComposerCardData } from './composer-card';
 import { DarkSpotlight } from './dark-spotlight';
 import { EditorHeadRow, useEditorStepper } from './editor-chrome';
+import { stepRuntimeWorkflow } from '../domain/workflow-sequence';
+import { CanvasStepActionContext, type CanvasStepAction } from './canvas-step-action';
 import { CANVAS_BACKGROUND, CANVAS_GESTURES, CANVAS_PRO_OPTIONS, CanvasNavigator, CanvasWheelNavigation, CanvasWheelZoomContext } from './canvas-navigator';
 import { CANVAS_EDGE_LABEL, edgeAccessibleLabel, edgeLabel } from './canvas-edge-style';
 import { CANVAS_VISUAL_LABEL, canvasExecutionFor, edgeExecution, type CanvasEdgeVisual, type CanvasExecution } from '../domain/canvas-execution';
@@ -25,7 +27,12 @@ const FIT_PADDING = { top: '32px', bottom: '136px', left: '32px', right: '32px' 
 /** BUILD-FLOFI-SINGLE-AUTH-WORKFLOW-UX-001: the fitted workflow always ends above the bottom controls, whatever their measured height (a step
  * note can add lines), so no control or note ever sits over a card at fit. */
 const fitPadding = (controlsHeight: number) => ({ ...FIT_PADDING, bottom: `${Math.max(136, Math.ceil(controlsHeight) + 16)}px` as `${number}px` });
-function InspectionCard({ data }: NodeProps) { return <ComposerCard data={data as ComposerCardData}/>; }
+function InspectionCard({ id, data }: NodeProps) {
+  // P04: under the card and part of its node, so it moves and scales with it and never covers its content or a connection's handle.
+  const action = useContext(CanvasStepActionContext);
+  return <><ComposerCard data={data as ComposerCardData}/>
+    {action && action.nodeId === id && <div className="canvas-step-action nodrag nopan" data-step-action="">{action.control}</div>}</>;
+}
 const nodeTypes = { workflow: InspectionCard };
 /**
  * P0 hotfix (readable cards on narrow screens): below this frame width the read-only graph reads top to bottom, one card per row, and the graph
@@ -117,13 +124,14 @@ function InspectionViewport({ onState, padding, stacked, entry }: { onState: (va
  * frame is wide enough for both at a readable card size, under it otherwise (a CSS container query on the frame, so the first paint is final and
  * no script measures the window). One frame, one page scroll: never a third column between the Canvas and the FloFi Assistant, never over a card.
  */
-export function SimulateWorkflowCanvas({ workflowName, primaryAction, stage = 'simulate', dock, dockLabel = 'Review', foot = true, execution: executionInput = null, footNote = null }: { workflowName: string; primaryAction?: ReactNode;
+export function SimulateWorkflowCanvas({ workflowName, primaryAction, stage = 'simulate', dock, dockLabel = 'Review', foot = true, execution: executionInput = null, footNote = null, stepAction = null }: { workflowName: string; primaryAction?: ReactNode;
   stage?: 'simulate' | 'execute'; dock?: ReactNode;
   /**
    * BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001: the execution of THIS workflow (its exact id and revision; anything else is ignored). The same
    * cards and connections then show each step's state; their content, positions and sizes are unchanged and no live quote is requested.
    */
   execution?: CanvasExecution | null;
+  /** BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P04): the step being executed and its one action, drawn under its card. */ stepAction?: CanvasStepAction | null;
   /** A short line the frame's caption shows while the execution is live (e.g. a restored run that sends nothing). */ footNote?: ReactNode;
   /** The frame's caption line ("Execution plan · Configured on the Canvas"); off where the docked Review already says what runs (board 06). */ foot?: boolean;
   /** The docked panel's landmark name; null when the docked content already names itself (e.g. Execute's status panel). */ dockLabel?: string | null }) {
@@ -133,8 +141,14 @@ export function SimulateWorkflowCanvas({ workflowName, primaryAction, stage = 's
   const wheelZoom = useContext(CanvasWheelZoomContext);
   // APPV2: this stage's view is its own (fitted on entry; Create's remembered view is read, never written or cleared, here).
   const entry = useContext(StageViewportContext);
-  const { state, context, canvasLayout, reviewError, actionSetup, rememberCanvasViewport, forgetCanvasViewport } = useWorkflow();
+  const { state, context, canvasLayout, reviewError, actionSetup, rememberCanvasViewport, forgetCanvasViewport, runtimeWorkflow, sequence } = useWorkflow();
   const workflow = state.workflow;
+  // BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P07): a step that spends an earlier one's delivery is simulated and signed bound to what was really
+  // delivered. Its card reads that step, while it runs and once it is done, never the amount written before anything ran.
+  const boundSteps = useMemo(() => new Map(stage === 'execute' && sequence ? sequence.steps.slice(0, sequence.cursor + 1).flatMap((step, index) => {
+    const bound = !step.funding.length ? null : index === sequence.cursor ? sequence.fundingIssue ? null : runtimeWorkflow : stepRuntimeWorkflow(step, sequence.completed.slice(0, index), context).workflow;
+    return bound ? [[step.nodeId, bound] as const] : [];
+  }) : []), [stage, sequence?.steps, sequence?.cursor, sequence?.completed, sequence?.fundingIssue, runtimeWorkflow, context]);
   const actions = composerActions(workflow);
   const execution = canvasExecutionFor(executionInput, workflow);
   // BUILD-FLOFI-EDITOR-VISUAL-FIDELITY-002: the same official token catalogs as the Create Canvas (a listed token never reads "Token" here).
@@ -161,18 +175,19 @@ export function SimulateWorkflowCanvas({ workflowName, primaryAction, stage = 's
   const nodes = useMemo<Node[]>(() => { void catalogs; return incomplete ? [] : composerActions(workflow).map((node, index) => {
     const step = execution?.nodes[node.nodeId];
     const name = tr('Step {0}: {1}', index + 1, tr(composerSummary(workflow, node, context).action));
+    const own = boundSteps.get(node.nodeId), bound = own?.nodes.find(entry => entry.nodeId === node.nodeId), source = own && bound ? own : workflow;
     return { id: node.nodeId, type: 'workflow', ariaLabel: step && step.visual !== 'waiting' ? `${name} · ${tr(CANVAS_VISUAL_LABEL[step.visual])}` : name,
     position: positions[node.nodeId]!,
     data: { composer: true, inspection: true, step: index + 1, selected: false, vertical: lending || narrow,
-      summary: composerSummary(workflow, node, context),
-      ...execution ? { execution: step ?? { visual: 'waiting', phase: null, text: { key: 'Waiting', args: [] } }, quoteFrozen: true } : {},
+      summary: composerSummary(source, bound ?? node, context),
+      ...execution ? { execution: step ?? { visual: 'waiting', phase: null, text: { key: 'Waiting', args: [] } }, quoteFrozen: !bound } : {},
       // P0 workflow execution: Execute shows the same per-step quote as Create and Simulate (keyed by the step alone, so it is the cached answer,
       // not a new one), marked as an estimate or as expired — never a blank '—' for a value FloFi already knows. Signing never uses it.
       // BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001: while the workflow executes here, every card keeps the estimate it shows and asks for no new
       // one (`quoteFrozen`): the execution view adds no quote traffic. The Build Canvas keeps live estimates on steps still waiting.
-      ...['asset.swap.exact-input', 'asset.bridge'].includes(node.actionType) ? { estimateWorkflow: workflow, estimateNodeId: node.nodeId,
+      ...['asset.swap.exact-input', 'asset.bridge'].includes(node.actionType) ? { estimateWorkflow: source, estimateNodeId: node.nodeId,
         estimateOwner: node.chainId.startsWith('solana:') ? solanaAccount : evmAccount, estimateEvmOwner: evmAccount, estimateSolanaOwner: solanaAccount } : {} } };
-  }); }, [workflow, context, positions, incomplete, lending, narrow, evmAccount, solanaAccount, tr, execution,
+  }); }, [workflow, boundSteps, context, positions, incomplete, lending, narrow, evmAccount, solanaAccount, tr, execution,
     // `catalogs` (read above): a token catalog registered since the last render renames its token on the cards.
     catalogs]);
   // BUILD-FLOFI-BUILDER-UX-002: the same link labels as the Build Canvas, so a link reads the same between Create and Simulate.
@@ -202,7 +217,7 @@ export function SimulateWorkflowCanvas({ workflowName, primaryAction, stage = 's
   const rows = narrow ? Math.max(1, nodes.length) : 1;
   const surfaceStyle = useMemo<CSSProperties | undefined>(() => docked || narrow
     ? { minHeight: `${parseInt(padding.bottom, 10) + parseInt(padding.top, 10) + (rows - 1) * CANVAS_ROW + READABLE_CARD_HEIGHT_PX}px` } : undefined, [docked, narrow, padding, rows]);
-  return <section ref={frame} className={`canvas simulate-canvas simulation-workflow-canvas panel ${lending ? 'simulation-lending-canvas' : ''}`} aria-label={tr(stage === 'execute' ? 'Execution plan' : 'Workflow simulation')}
+  return <CanvasStepActionContext.Provider value={stepAction}><section ref={frame} className={`canvas simulate-canvas simulation-workflow-canvas panel ${lending ? 'simulation-lending-canvas' : ''}`} aria-label={tr(stage === 'execute' ? 'Execution plan' : 'Workflow simulation')}
     data-docked={dock ? '' : undefined} data-steps={nodes.length} data-narrow={narrow ? '' : undefined} data-execution={execution ? execution.settled ? 'settled' : 'live' : undefined}
     style={{ '--canvas-steps': nodes.length } as CSSProperties}>
     {/* BUILD-FLOFI-UX-EDITOR-FINOPS-001 (B2/C2): the same Editor header as Create — name, step count and the stage indicator — on every stage. */}
@@ -233,5 +248,5 @@ export function SimulateWorkflowCanvas({ workflowName, primaryAction, stage = 's
     </div>
     {foot && <div className="canvas-foot"><span>{tr(execution ? execution.settled ? 'Execution result' : 'Live execution' : stage === 'execute' ? 'Execution plan' : 'Workflow preview')}</span>
       {execution && footNote ? <span className="canvas-execution-note">{footNote}</span> : <span>{tr("Configured on the Canvas")}</span>}</div>}
-  </section>;
+  </section></CanvasStepActionContext.Provider>;
 }

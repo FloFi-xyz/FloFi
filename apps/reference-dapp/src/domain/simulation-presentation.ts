@@ -119,6 +119,7 @@ export type SimulationPresentation = {
   steps: SimulationStep[]; fees: SimulationLine[]; warnings: SimulationWarning[];
 };
 
+export const SIGN_IN_UNREAD_MESSAGE = 'FloFi could not check your wallet sign-in. Nothing was signed or sent. Try again.';
 export const SIGN_IN_ENDED_MESSAGE = 'Your wallet sign-in expired. Simulate again and sign the sign-in message; it moves no funds and authorizes no transaction. Nothing was signed or sent.';
 /** Labels and visual emphasis only. The existing projection remains the readiness source. */
 export function simulationStatusPresentation(view: SimulationPresentation, invalidWorkflow = false, busy?: boolean | string | null) {
@@ -423,7 +424,8 @@ export function simulationError(error: string, kind?: SimulationSource['kind']):
   // BUILD-FLOFI-UNIFIED-WALLET-RESOLUTION-P0-001: a wallet sign-in session that ended (before the broad "expired" rule below, which would call it
   // an expired result). Anchored: an account or Privy session is not a wallet sign-in.
   if (/^(?:WALLET_SESSION_(?:REQUIRED|EXPIRED|INVALID)|SIWE_SESSION_EXPIRED)$/.test(error)) return SIGN_IN_ENDED_MESSAGE;
-  if (/STALE_CHAIN_HEAD|QUOTE_BLOCK_REORG/i.test(error)) return 'The network did not answer FloFi\'s reads, so nothing was simulated or sent. This is not a liquidity problem; try again shortly.';
+  if (error === 'WALLET_SESSION_UNREADABLE') return SIGN_IN_UNREAD_MESSAGE;
+  if (/STALE_(?:CHAIN|SOURCE)_HEAD|QUOTE_BLOCK_REORG/i.test(error)) return 'The network did not answer FloFi\'s reads, so nothing was simulated or sent. This is not a liquidity problem; try again shortly.';
   if (/EXPIRED|STALE|quote.*expired/i.test(error)) return 'This result has expired. Refresh the simulation before continuing.';
   // Issue #149 (quoter): a read the network never answered is not a missing pool, and a missing pool is not an outage.
   if (/PUBLIC_RPC_UNAVAILABLE|RPC_HISTORY_UNAVAILABLE/i.test(error)) return 'The network did not answer FloFi\'s reads, so nothing was simulated or sent. This is not a liquidity problem; try again shortly.';
