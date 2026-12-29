@@ -33,7 +33,7 @@ export const portugueseGasZeroEx: Readonly<Record<string, string>> = {
   'Paid in ETH by your wallet, separate from the swap output.': 'Paga em ETH pela sua carteira, à parte do valor recebido no swap.',
   'This wallet does not have enough ETH for the network fee of this swap. Add ETH on this network before you authorize.':
     'Esta carteira não tem ETH suficiente para a taxa de rede deste swap. Adicione ETH nesta rede antes de autorizar.',
-  '{0}, included in the swap': '{0}, incluída no swap',
+  '{0}, included in the swap': '{0}, incluída no swap', '{0}, included': '{0}, incluída',
   // The wallet prompts the chat lists for a reviewed 0x Gasless swap (domain/gas-payment.ts gaslessWalletRequests, review CH3).
   'Token approval (signature)': 'Aprovação do token (assinatura)',
   'Swap (signature)': 'Swap (assinatura)',

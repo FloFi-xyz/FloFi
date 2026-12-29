@@ -108,7 +108,8 @@ const namesSymbol = (value: string, symbol: string) => ` ${value.replace(/\s+/g,
  * BUILD-FLOFI-MAINNET-EXEC-002 (owner request: "the Review in the chat is too long"): the visible part is one short block per step — network and
  * provider, Sends, Receives ≈, Minimum, Network fee, Destination (in full), material step details — plus the costs paid on top, FloFi's recorded
  * fee, token permissions and every warning that is not an evidence caveat. KAN-127c: the owner had Technical details removed (2026-12-28): non-material
- * details, expiry and evidence caveats are not on the card. Nothing material is dropped: amounts are shortened in the safe direction, their full values in the title.
+ * details and evidence caveats are not on the card. BUILD-FLOFI-HARDENING-002 (P04): the max slippage, the fee a route takes out of the quote and how long the quote holds are limits
+ * of what is authorized, so each has one short row, from the same projection. Nothing material is dropped: amounts are shortened in the safe direction, their full values in the title.
  */
 export function ConversationReviewCard({ review, language }: { review: ConversationReview; language: ConversationLanguage }) {
   const t = (value: string, ...parameters: (string | number)[]) => translate(language, value, ...parameters);
@@ -138,11 +139,17 @@ export function ConversationReviewCard({ review, language }: { review: Conversat
   const saved = useSavedRecipients(), idle = saved.status === 'IDLE', destinations = review.steps.some(step => step.destination);
   useEffect(() => { if (destinations) void loadSavedRecipients({ ifStale: true }); }, [destinations, idle]);
   const savedName = (step: CompactReviewStep) => savedRecipientForAddress(step.destination, saved.recipients)?.label ?? null;
+  /** Once: a perps position already says its own among its terms. */
+  const slippageOf = (step: CompactReviewStep) => step.details.some(line => materialDetail(line) && /slippage/i.test(line.label)) ? null : step.slippage;
+  // A fee inside the quoted output is never added to what is paid; a bitcoin payment has its own lines for it above.
+  const inQuote = review.steps.some(step => step.resultLabel === 'Estimated BTC') ? [] : review.fees.filter(line => line.treatment === 'INCLUDED' && !isIncludedNetworkFee(line));
+  const until = review.expiresAt === null ? null : new Date(review.expiresAt);
   const compact = (step: CompactReviewStep) => <dl className="conversation-review-compact">
     {/* A perps close sends nothing from the wallet: its input is the position it closes in full. */}
     {step.input !== '—' && !step.details.some(line => line.label === 'Maximum inputs') && <div><dt>{t(/^Close (?:Long|Short)$/.test(step.action) ? 'Closes' : 'Sends')}</dt><dd title={step.input}>{shortAmount(t(step.input), 'up')}</dd></div>}
     {step.result && <div><dt>{t(step.resultLabel === 'Expected pool contribution' || step.resultLabel === 'Estimated BTC' ? step.resultLabel : 'Receives')}</dt><dd title={step.result}>{/^\d/.test(step.result) ? t('≈ {0}', shortAmount(step.result, 'down')) : t(step.result)}</dd></div>}
     {step.minimum && <div><dt>{t('Minimum')}</dt><dd title={step.minimum}>{shortAmount(step.minimum, 'down')}</dd></div>}
+    {slippageOf(step) && <div><dt>{t('Max slippage')}</dt><dd>{slippageOf(step)}</dd></div>}
     {stepFee && <div><dt>{t('Network fee')}</dt><dd>{stepFee}</dd></div>}
     {step.resultLabel === 'Estimated BTC' && review.fees.filter(line => line.treatment && ['COMPONENT', 'INCLUDED', 'OBLIGATION'].includes(line.treatment)).map(line =>
       <div key={`${line.label}:${line.value}`} data-wrap="true"><dt>{t(line.label)}</dt><dd>{shortAmount(line.value, 'up')} · {t(line.treatment === 'OBLIGATION'
@@ -173,9 +180,10 @@ export function ConversationReviewCard({ review, language }: { review: Conversat
       {heading(step, step.networks, step.provider)}
       {compact(step)}
     </li>)}</ol>}
-    {(sharedFee || (review.flofiFee.recorded && review.flofiFee.charged) || onTop.length > 0 || review.approvals.length > 0) && <dl className="conversation-review-compact conversation-review-extra">
+    {(sharedFee || (review.flofiFee.recorded && review.flofiFee.charged) || onTop.length > 0 || inQuote.length > 0 || until || review.approvals.length > 0) && <dl className="conversation-review-compact conversation-review-extra">
       {sharedFee && <div data-shared-fee="true"><dt>{t('Network fee')}</dt><dd>{sharedFee}</dd></div>}
       {onTop.map(line => <div key={`${line.label}:${line.value}`}><dt>{t(line.label)}</dt><dd title={line.value}>{line.treatment === 'CEILING' ? t('at most {0}', shortAmount(line.value, 'up')) : t('≈ {0}', shortAmount(line.value, 'up'))}</dd></div>)}
+      {inQuote.map(line => <div key={`${line.label}:${line.value}`} data-fee="included"><dt>{t(line.label)}</dt><dd title={line.value}>{/included/i.test(line.label) ? shortAmount(line.value, 'up') : t('{0}, included', shortAmount(line.value, 'up'))}</dd></div>)}
       {/* Review round 2: FloFi's own fee, when this route records it, is a visible line. */}
       {/* The FloFi fee is a visible cost line when it is charged; while collection is off nothing is charged and the card shows no fee line. */}
       {review.flofiFee.recorded && review.flofiFee.charged && <div data-flofi-fee="charged"><dt>{t('FloFi fee ({0})', feePercent)}</dt>
@@ -184,6 +192,7 @@ export function ConversationReviewCard({ review, language }: { review: Conversat
           is added only to a value that does not ("Unlimited approval"). */}
       {review.approvals.map(approval => <div key={`${approval.symbol}:${approval.spender}`} data-permission="true"><dt>{t('Permission')}</dt>
         <dd>{permissionText(approval.value, language, t)}{namesSymbol(approval.value, approval.symbol) ? '' : ` ${approval.symbol}`} → {t(approval.spender)}</dd></div>)}
+      {until && <div data-valid-until="true"><dt>{t('Valid until')}</dt><dd><time dateTime={until.toISOString()}>{until.toLocaleTimeString(language === 'PT' ? 'pt-BR' : 'en-US', { hour: '2-digit', minute: '2-digit' })}</time></dd></div>}
     </dl>}
     {(visibleWarnings.length > 0 || sequence) && <ul className="conversation-review-warnings" aria-label={t('Risks and warnings')}>
       {sequence && <li data-severity="attention">{t('{0} separate wallet transactions. If a step fails or you stop, the steps already done are not undone.', sequence.total)}</li>}

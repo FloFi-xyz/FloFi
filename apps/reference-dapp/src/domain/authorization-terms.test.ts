@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { dappReviewContext } from '../engine/strategy-engine';
 import { resetNetworkCatalogs } from './asset-catalogs';
-import { authorizationTerms, changesOf, limitHolds, shownLimit, shownPlan, signaturesAtLeast, termsText, withChanges, type AuthorizationTerms, type PreparedTerms, type ShownPlan, type TermFee } from './authorization-terms';
+import { authorizationTerms, changesOf, limitHolds, provenSpend, shownLimit, shownPlan, signaturesAtLeast, termsText, withChanges, type AuthorizationTerms, type PreparedTerms, type ShownPlan, type TermFee } from './authorization-terms';
 import { parseLocalCommand } from './commands';
 import { editorReducer } from './editor';
 import { initialWorkflow } from './initial-workflow';
@@ -28,19 +28,19 @@ describe('the terms of a plan', () => {
   it('say what leaves each balance at most, whom it reaches, what waits for what and how many times a wallet asks', () => {
     expect(terms()).toMatchObject({ wallets: { eip155: OWNER }, steps: [{ action: 'BRIDGE', network: 'arbitrum-one', to: 'base', spends: [{ asset: ARBITRUM_USDC, units: '205000000' }], brings: { asset: BASE_USDC, expected: '204500000', least: '202400000' }, recipient: null, uses: [] },
       { action: 'TRANSFER', network: 'base', to: null, spends: [{ asset: BASE_USDC, units: '500000000' }], exact: true, brings: null, recipient: PEDRO, uses: [0] }],
-    // What the bridge is sure to bring does not leave the balance there: 500 less 202.4.
-    budget: [{ asset: ARBITRUM_USDC, units: '205000000' }, { asset: BASE_USDC, units: '297600000' }], routes: { asset: BASE_USDC, units: '500000' }, cost: '8500000', walletAsks: 2 });
+    // What the bridge is sure to bring does not leave the balance there: 500 less 202.4, and FloFi's 4 on top of the payment.
+    budget: [{ asset: ARBITRUM_USDC, units: '205000000' }, { asset: BASE_USDC, units: '301600000' }], routes: { asset: BASE_USDC, units: '500000' }, cost: '8500000', walletAsks: 2 });
     expect(terms().wallets).not.toHaveProperty('solana');
   });
   it('count a fee a token pays as money that leaves that balance', () => {
-    expect(terms({ ...SHOWN, fees: [coin('arbitrum-one'), token(BASE_USDC, '3120000')], more: [0, 1] })).toMatchObject({ budget: [{ units: '205000000' }, { asset: BASE_USDC, units: '300720000' }], walletAsks: 3 });
+    expect(terms({ ...SHOWN, fees: [coin('arbitrum-one'), token(BASE_USDC, '3120000')], more: [0, 1] })).toMatchObject({ budget: [{ units: '205000000' }, { asset: BASE_USDC, units: '304720000' }], walletAsks: 3 });
     // Of a balance that no step spends too.
     expect(terms({ ...SHOWN, fees: [token('arbitrum-one:0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9', '500000'), coin('base')] }).budget.map(item => item.asset)).toContain('arbitrum-one:0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9');
   });
   it('leave what nobody quoted unknown, and count on nothing of it', () => {
     const blind = terms(null); expect(blind.steps[0]!.brings).toMatchObject({ expected: null, least: null }); expect(blind.fees.map(fee => [fee.way, fee.most, fee.usd])).toEqual([['UNKNOWN', null, null], ['UNKNOWN', null, null]]); expect(blind).toMatchObject({ cost: null, routes: null });
     // With no minimum, all of the payment may have to come from the balance that is there.
-    expect(blind.budget).toMatchObject([{ units: '205000000' }, { asset: BASE_USDC, units: '500000000' }]);
+    expect(blind.budget).toMatchObject([{ units: '205000000' }, { asset: BASE_USDC, units: '504000000' }]);
     // Figures of another plan are not this one's.
     expect(termsText(authorizationTerms(plan(), WHO, { ...SHOWN, brings: [null], fees: [coin('base')], more: [0] })!)).toBe(termsText(blind));
   });
@@ -62,6 +62,13 @@ describe('the terms of a plan', () => {
     const limit = { units: '510000000', most: '509000000' }; expect(limitHolds(terms())).toBe(true); expect(limitHolds(terms(SHOWN, plan(), limit))).toBe(true); expect(limitHolds(terms(SHOWN, plan(), { ...limit, most: '510000001' }))).toBe(false);
     expect(limitHolds(terms(null, plan(), limit))).toBe(false); expect(limitHolds(terms({ ...SHOWN, fees: [coin('arbitrum-one'), coin('base', null)] }, plan(), limit))).toBe(false);
   });
+  it('BUILD-FLOFI-HARDENING-002 (P01): prove no limit with a figure below what they take of that very asset themselves', () => {
+    const at = (most: string, shown = SHOWN) => limitHolds(terms(shown, plan(), { units: '510000000', most })), circle = { ...SHOWN, fees: [coin('arbitrum-one'), token(BASE_USDC, '3120000')] };
+    // 500, and FloFi's 4 on top of them. A page that left either out is not believed.
+    expect(provenSpend(terms(SHOWN, plan(), { units: '510000000', most: '1' }))).toBe(504_000_000n); expect([at('504000000'), at('503999999'), at('0')]).toEqual([true, false, false]);
+    // So is a fee that the same token pays. One in the same token of another network, and gas, are not in it: nothing here says what they are worth.
+    expect([at('507120000', circle), at('507119999', circle)]).toEqual([true, false]); expect(at('504000000', { ...SHOWN, fees: [token(ARBITRUM_USDC, '3120000'), coin('base')] })).toBe(true);
+  });
   it('count a wallet once for steps in a row on one EVM network, and once for each on Solana', () => {
     const on = (...networks: string[]) => networks.map(network => ({ network, solana: network === 'solana' })); expect(signaturesAtLeast(on('base', 'base', 'arbitrum-one'))).toBe(2); expect(signaturesAtLeast(on('solana', 'solana', 'base'))).toBe(3); expect(signaturesAtLeast(on('base', 'base'), [1, 1])).toBe(2); expect(signaturesAtLeast(on('base', 'solana'), [1, 0])).toBe(3);
   });
@@ -70,6 +77,12 @@ describe('the terms of a plan', () => {
 describe('what is prepared, beside what was agreed', () => {
   const step = (index: number, more: Partial<PreparedTerms['steps'][number]> = {}) => ({ index, minimum: null, recipient: null, spend: null, ...more }), bridge = (least: string, asset = BASE_USDC) => ({ steps: [step(0, { minimum: { asset, units: least }, spend: { asset: ARBITRUM_USDC, units: '205000000' } })], fee: null });
   const fee = (index: number, asset: string, most: string, paid = true): PreparedTerms => ({ steps: [step(index)], fee: { asset, most, token: paid } });
+  it('BUILD-FLOFI-HARDENING-002 (P01): is not what was agreed when FloFi takes more than its rate, or takes it from another asset', () => {
+    const pay = (asset: string, units: string) => ({ steps: [step(1, { spend: { asset: BASE_USDC, units: '500000000' }, recipient: PEDRO })], fee: null, platform: [{ asset, units }] });
+    expect(changesOf(terms(), pay(BASE_USDC, '4000000'))).toEqual([]); expect(changesOf(terms(), pay(BASE_USDC, '4000001'))).toBe('MISMATCH'); expect(changesOf(terms(), pay('base:native', '1'))).toBe('MISMATCH');
+    // It is taken of both payments together: of 150 units it is 1, where each 75 alone rounds down to nothing.
+    const two = { ...terms(), steps: [0, 1].map(() => ({ ...terms().steps[1]!, uses: [], spends: [{ ...terms().steps[1]!.spends[0]!, units: '75' }] })) }, both = (units: string): PreparedTerms => ({ steps: [step(0), step(1)], fee: null, platform: [{ asset: BASE_USDC, units }] }); expect(changesOf(two, both('1'))).toEqual([]); expect(changesOf(two, both('2'))).toBe('MISMATCH');
+  });
   it('is agreed already when it is as good, and asked about when it brings less or nobody had said how much', () => {
     expect(changesOf(terms(), bridge('202400000'))).toEqual([]); expect(changesOf(terms(), bridge('203000000'))).toEqual([]);
     expect(changesOf(terms(), bridge('202399999'))).toEqual([{ step: 0, through: 0, kind: 'MINIMUM', agreed: '202400000', now: '202399999', asset: BASE_USDC, decimals: 6, symbol: 'USDC' }]); expect(changesOf(terms(null), bridge('203000000'))).toMatchObject([{ kind: 'MINIMUM', agreed: null, now: '203000000' }]);

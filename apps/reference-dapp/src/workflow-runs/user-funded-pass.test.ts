@@ -16,7 +16,7 @@ import { bundlerRefusal, type BundlerClient } from '../user-funded/bundler.ts';
 import { authorizeGroup, prepareGroup, type Prepared, type SolanaGroupTx, type UserFundedDeps } from '../user-funded/groups.ts';
 import type { GroupPatch, GroupRecord, GroupState, RunPatch, RunRecord, RunStepRecord, StepPatch, WorkflowRunStore } from './pg-store.ts';
 import { WALLET_BATCH_SETTLE_MS, type RunState, type StepState } from './state-machine.ts';
-import { userFundedPass, type UserFundedPassDeps } from './user-funded-pass.ts';
+import { relayNeedsFunds, relayRefused, resendClosed, userFundedPass, type UserFundedPassDeps } from './user-funded-pass.ts';
 
 const SOLANA = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', OWNER = '9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin', NOW = new Date('2026-11-07T10:00:00Z');
 
@@ -609,7 +609,7 @@ describe('BUILD-FLOFI-EXECUTION-RELIABILITY-004 (FA-03): an owner-paid operation
     const bundler = { chainId: 8453, receipt: async () => null, known: async () => false, send: async () => { sends++; throw bundlerRefusal(refusal); } } as unknown as BundlerClient;
     const userFunded: UserFundedDeps = { chains: [EVM], evm: () => transport, bundler: () => bundler, solana: null, jupiter: null, now: () => NOW };
     const op = { sender: OWNER_EVM, nonce: erc4337.userOpNonce(key, 0n).toString(), callData: '0x', accountGasLimits: '0x' + '0'.repeat(64), preVerificationGas: '1', gasFees: '0x' + '0'.repeat(64) };
-    mem.setGroup({ namespace: 'eip155', chain: EVM, feePayer: OWNER_EVM, strategy: 'EVM_USER_OPERATION', state: 'SUBMITTED', validUntil: null, authorization: { kind: 'EVM_USER_OPERATION', signature: '0x' },
+    mem.setGroup({ namespace: 'eip155', chain: EVM, feePayer: OWNER_EVM, strategy: 'EVM_USER_OPERATION', state: 'SUBMITTED', validUntil: new Date(NOW.getTime() + 24 * 3_600_000), authorization: { kind: 'EVM_USER_OPERATION', signature: '0x' },
       prepared: { kind: 'EVM_USER_OPERATION', chainId: 8453, group: { chain: EVM, chainId: 8453, owner: OWNER_EVM, calls: [], steps: [] }, op, userOpHash }, submission: { userOpHash } } as never);
     const pass = (at = NOW) => userFundedPass({ ...deps(), userFunded: { ...userFunded, now: () => at }, now: () => at }, mem.run());
     expect(await pass()).toMatchObject({ state: 'RUNNING' });
@@ -629,10 +629,38 @@ describe('BUILD-FLOFI-EXECUTION-RELIABILITY-004 (FA-03): an owner-paid operation
     // Refused only for want of ETH: the same bytes are offered again, so adding it is enough and nobody has to cancel.
     refusal = 'AA21 didn\'t pay prefund'; sequence = 0n; sends = 0;
     const poor = await setup({ transactions: 1 });
-    poor.mem.setGroup({ ...mem.group(), state: 'SUBMITTED', code: null, outcome: null } as never);
-    const again = () => userFundedPass({ ...poor.deps(), userFunded }, poor.mem.run());
+    poor.mem.setGroup({ ...mem.group(), state: 'SUBMITTED', code: null, outcome: null } as never); poor.mem.setRun({ expiresAt: new Date(NOW.getTime() + 7 * 24 * 3_600_000) });
+    const again = (at = NOW) => userFundedPass({ ...poor.deps(), userFunded: { ...userFunded, now: () => at }, now: () => at }, poor.mem.run());
     await again(); await again(); await again();
     expect(sends).toBe(3); expect(poor.mem.group()).toMatchObject({ state: 'SUBMITTED', outcome: { relayRefused: 'USER_FUNDED_INSUFFICIENT_NATIVE_BALANCE' } });
     expect(poor.mem.writes.filter(write => write.startsWith('group:'))).toHaveLength(1);
+    // BUILD-FLOFI-HARDENING-002 (P05): only for as long as its owner was given. After that ETH that arrives pays for nothing: it is not sent, it is not failed either, and it says it can be cancelled.
+    const over = new Date(NOW.getTime() + 24 * 3_600_000); await again(new Date(over.getTime() - 1)); expect(sends).toBe(4);
+    expect(await again(over)).toMatchObject({ state: 'RUNNING', retryMs: 60_000 }); await again(over); await again(new Date(over.getTime() + 5 * 24 * 3_600_000)); expect(sends).toBe(4);
+    expect(poor.mem.group()).toMatchObject({ state: 'SUBMITTED', code: null, outcome: { relayRefused: 'USER_OPERATION_RESEND_CLOSED' } }); expect(relayNeedsFunds(poor.mem.group())).toBe(false); expect(relayRefused(poor.mem.group())).toBe(true);
+    // Its number used for something else ends it, as before.
+    sequence = 1n; head += 50; expect(await again(over)).toMatchObject({ state: 'FAILED', code: 'USER_OPERATION_CANCELLED' }); expect(sends).toBe(4);
+    // Its owner is told the moment that time is over, however recent the last look at the chain is: by the preparation's time, or by the end of the run.
+    const hour = new Date(NOW.getTime() + 3_600_000), day = new Date(NOW.getTime() + 24 * 3_600_000);
+    for (const [validUntil, expiresAt] of [[hour, day], [day, hour]] as const) {
+      sequence = 0n; sends = 0;
+      const soon = await setup({ transactions: 1 }); soon.mem.setGroup({ ...mem.group(), state: 'SUBMITTED', code: null, outcome: null, validUntil } as never); soon.mem.setRun({ expiresAt });
+      const look = (at: Date) => userFundedPass({ ...soon.deps(), userFunded: { ...userFunded, now: () => at }, now: () => at }, soon.mem.run());
+      await look(NOW); expect(relayNeedsFunds(soon.mem.group())).toBe(true);
+      await look(hour); expect(soon.mem.group()).toMatchObject({ state: 'SUBMITTED', outcome: { relayRefused: 'USER_OPERATION_RESEND_CLOSED' } }); expect(sends).toBe(1);
+    }
+    // Signed and never sent before its run ended: it is not sent for the first time then, and nothing of it ran.
+    sends = 0; const held = await setup({ transactions: 1 }); held.mem.setGroup({ ...mem.group(), state: 'AUTHORIZED', code: null, outcome: null, submission: null, validUntil: hour } as never); held.mem.setRun({ expiresAt: day });
+    expect(await userFundedPass({ ...held.deps(), userFunded: { ...userFunded, now: () => day }, now: () => day }, held.mem.run())).toMatchObject({ code: 'WORKFLOW_RUN_EXPIRED' });
+    expect(held.mem.group()).toMatchObject({ state: 'BLOCKED', code: 'WORKFLOW_RUN_EXPIRED', submission: null }); expect(sends).toBe(0);
+  });
+  it('BUILD-FLOFI-HARDENING-002 (P05): the time to send again ends with the preparation or the run, whichever is first, and no time at all is no permission', () => {
+    const at = (ms: number) => new Date(NOW.getTime() + ms), run = { expiresAt: at(1_000) }, group = (validUntil: Date | null, submittedAt?: string, strategy = 'EVM_USER_OPERATION') => ({ strategy, prepared: {}, submission: submittedAt ? { submittedAt } : {}, validUntil }) as never;
+    expect([resendClosed(run, group(at(500)), at(499)), resendClosed(run, group(at(500)), at(500)), resendClosed(run, group(at(5_000)), at(999)), resendClosed(run, group(at(5_000)), at(1_000))]).toEqual([false, true, false, true]);
+    const week = { expiresAt: at(7 * 24 * 3_600_000) }; expect([resendClosed(week, group(null, NOW.toISOString()), at(24 * 3_600_000 - 1)), resendClosed(week, group(null, NOW.toISOString()), at(24 * 3_600_000)), resendClosed(week, group(null), NOW), resendClosed(run, group(null, undefined, 'SOLANA_SIGN_ALL'), at(9_000))]).toEqual([false, true, true, false]);
+    // One that waited for a bridge past its preparation's time is first sent then: a relay that did not answer is asked again, and the run still ends it.
+    const hour = 3_600_000, late = group(at(24 * hour), at(26 * hour).toISOString()), last = group(at(24 * hour), at(7 * 24 * hour - hour).toISOString());
+    expect([resendClosed(week, late, at(27 * hour)), resendClosed(week, late, at(50 * hour)), resendClosed(week, last, at(7 * 24 * hour - 1)), resendClosed(week, last, at(7 * 24 * hour))]).toEqual([false, true, false, true]);
+    expect(resendClosed(week, group(at(24 * hour), at(23 * hour).toISOString()), at(24 * hour))).toBe(true);
   });
 });

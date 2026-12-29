@@ -34,7 +34,7 @@ import type { EvmGroupCalls } from '../user-funded/evm-calls.ts';
 import type { StepFacts } from '../user-funded/evm-reconcile.ts';
 import { bridgeOf, bridgeProgressOf, observeBridgeDelivery, type BridgeDelivery } from '../user-funded/bridge-delivery.ts';
 import { sponsoredBatch, type BoundResolution, type GroupRecord, type RunRecord, type RunStepRecord, type StepOutcome, type WorkflowRunStore } from './pg-store.ts';
-import { ADVANCE_RETRY_MS, ADVANCE_TRANSIENT_RETRY_MS, AFTER_CLOSE_RETRY_MS, AFTER_CLOSE_WATCH_MS, CIRCLE_OPERATION_NOT_INCLUDED, REFUSED_OPERATION_REFRESH_MS, REFUSED_OPERATION_RETRY_MS, TERMINAL_RUN, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_BATCH_SETTLE_MS, groupInFlight, walletBatchUnanswered, type RunState } from './state-machine.ts';
+import { ADVANCE_RETRY_MS, ADVANCE_TRANSIENT_RETRY_MS, AFTER_CLOSE_RETRY_MS, AFTER_CLOSE_WATCH_MS, CIRCLE_OPERATION_NOT_INCLUDED, REFUSED_OPERATION_REFRESH_MS, REFUSED_OPERATION_RETRY_MS, RESEND_WINDOW_MS, TERMINAL_RUN, USER_OPERATION_RESEND_CLOSED, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_BATCH_SETTLE_MS, groupInFlight, walletBatchUnanswered, type RunState } from './state-machine.ts';
 import { executionRefusal } from '../server/execution-guard.ts';
 import { plannedStrategyOf } from '../user-funded/circle-gas.ts';
 import { stagedFactsOf } from '../user-funded/first-use-facts.ts';
@@ -63,8 +63,18 @@ const settled = (run: RunRecord, retryMs: number | null = null, progressed = fal
 const stored = (code: string) => { const head = code.split(':')[0]!; return /^[A-Z][A-Z0-9_]{2,80}$/.test(head) ? head : 'USER_FUNDED_GROUP_REFUSED'; };
 /** MASTER-003 (P08): whether a bundler refused this group's signed operation for good after it was handed over (recorded while it is in flight). */
 export const relayRefused = (g: Pick<GroupRecord, 'outcome'>) => typeof (g.outcome as { relayRefused?: unknown } | null)?.relayRefused === 'string';
-/** Refused only because the wallet could not pay its network fee, on an operation no deadline closes: offered again until it is paid or cancelled. */
+/** Refused only because the wallet could not pay its network fee, on an operation no deadline closes: offered again until it is paid or cancelled, or its time to be sent is over (`resendClosed`). */
 export const relayNeedsFunds = (g: Pick<GroupRecord, 'outcome' | 'prepared'>) => (g.outcome as { relayRefused?: unknown } | null)?.relayRefused === RELAY_NEEDS_FUNDS && !stagedFactsOf(g.prepared as Prepared | null);
+/**
+ * BUILD-FLOFI-HARDENING-002 (P05): whether the signed bytes of this operation may be offered no more. Its calls carry no deadline of their own, so the time its owner was given with the preparation they signed is the
+ * one that counts, and never past the end of the run: ETH that arrives days later pays for nothing they are not looking at. One that waited for a bridge longer than that is first sent when the delivery is proven, so
+ * its time to be sent again counts from there. An operation signed in stages has its deadline on chain, and keeps to it. No time at all is no permission.
+ */
+export function resendClosed(run: Pick<RunRecord, 'expiresAt'>, g: Pick<GroupRecord, 'strategy' | 'prepared' | 'submission' | 'validUntil'>, now: Date): boolean {
+  if (g.strategy !== 'EVM_USER_OPERATION' || stagedFactsOf(g.prepared as Prepared | null)) return false;
+  const at = (g.submission as { submittedAt?: unknown } | null)?.submittedAt, sent = typeof at === 'string' ? Date.parse(at) : NaN, own = g.validUntil?.getTime() ?? NaN;
+  return !(now.getTime() < Math.min(sent < own || Number.isNaN(sent) ? own : sent + RESEND_WINDOW_MS, run.expiresAt.getTime()));
+}
 /** BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P05, FA-03): where that operation's nonce was last seen unused, and when it was looked at. */
 function refusedOperation(g: GroupRecord, now: Date): RefusedOperation {
   const seen = (g.outcome as { unused?: { block?: unknown; at?: unknown } } | null)?.unused, at = typeof seen?.at === 'string' ? Date.parse(seen.at) : NaN;
@@ -231,7 +241,8 @@ export async function userFundedPass(deps: UserFundedPassDeps, run: RunRecord): 
   }
   // At the run's expiry a group nobody signed yet is blocked — never one the owner's wallet may still be confirming: a wallet batch inside its
   // validity (`groupInFlight`) executes if the owner confirms before its on-chain deadline, and that answer must still be taken. It is blocked
-  // only once its validity passed (the deadline then reverts any late confirmation). Nothing AUTHORIZED is blocked for expiry (already signed).
+  // only once its validity passed (the deadline then reverts any late confirmation). Nothing AUTHORIZED is blocked here (already signed);
+  // an operation of the owner's own that was never sent by then is not sent any more (`authorizedGroup`).
   if ((g.state === 'PLANNED' || g.state === 'PREPARED') && over && !groupInFlight(g, now)) return block('WORKFLOW_RUN_EXPIRED');
   switch (g.state) {
     case 'PLANNED': return settled(run, OWNER_WAIT_MS, false, 'OWNER_SIGNS_GROUP');
@@ -313,6 +324,8 @@ async function authorizedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Grou
   // relays it — a status poll and the worker can never both send, and a lost relay is resent by reconciliation (same signed bytes).
   // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: a frozen platform fee leg is relayed only while FloFi would still collect exactly it (kill switch,
   // policy, treasury); otherwise the group is BLOCKED with nothing sent.
+  // BUILD-FLOFI-HARDENING-002 (P05): held by a pause, an outage or a slow bridge until its run ended, it is not sent for the first time then. Nobody was handed its bytes, so nothing of it can run.
+  if (!stagedFactsOf(prepared) && run.expiresAt <= deps.now()) return block('WORKFLOW_RUN_EXPIRED');
   const frozenFee = preparedPlatformFee(prepared);
   if (frozenFee && !await (deps.userFunded.platformFeeStillCollectable?.(frozenFee) ?? false)) return block('PLATFORM_FEE_CHANGED_PREPARE_AGAIN');
   const r = await checkUserOperation(deps.userFunded, prepared, authorization, g.feePayer);
@@ -330,7 +343,9 @@ async function authorizedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Grou
 async function submittedGroup(deps: UserFundedPassDeps, run: RunRecord, g: GroupRecord, steps: readonly RunStepRecord[]): Promise<Pass> {
   if (!deps.userFunded) return settled(run, ADVANCE_RETRY_MS, false, 'USER_FUNDED_NOT_ENABLED');
   const prepared = g.prepared as Prepared, submission = g.submission!;
-  const payment = evmBatchPayment(run, g);
+  const payment = evmBatchPayment(run, g), closed = resendClosed(run, g, deps.now()), refused = relayRefused(g);
+  // Its time is over and its owner was not told yet: the chain is asked now, not when the last look at it gets old.
+  const ending = closed && (!refused || relayNeedsFunds(g));
   let mocked = false;
   let r: Reconciled;
   try {
@@ -361,13 +376,13 @@ async function submittedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Group
         g.chain, g.feePayer).then(x => x.status === 'RECONCILED' ? { status: 'FAILED' as const, code: step.code!, gasPaid: x.gasPaid, transactions: x.transactions, steps: x.steps } : x);
       else r = await reconcileSolanaGroup(deps.userFunded, prepared, latest, g.chain, g.feePayer);
     } else {
-      const observeOnly = g.strategy === 'EVM_USER_OPERATION' && (relayRefused(g) && !relayNeedsFunds(g) || await preparedGroupDeliveryRefusal(run, g, steps, deps.prepareCatalogs) !== null);
+      const observeOnly = g.strategy === 'EVM_USER_OPERATION' && (closed || refused && !relayNeedsFunds(g) || await preparedGroupDeliveryRefusal(run, g, steps, deps.prepareCatalogs) !== null);
       const observedSource = bridgeProgressOf(g.outcome)?.sourceTransaction;
       const transport = payment ? deps.userFunded.evm(g.chain) : null;
       mocked = transport?.provenance === 'MOCKED';
       const reads = payment ? { ...deps.userFunded, evm: (chain: string) => transport && chain === g.chain ? { ...transport, batchPayment: true as const } : null } : deps.userFunded;
       r = await reconcileEvmGroup(reads, prepared, submission, g.authorization, run.owner,
-        { observeOnly, ...observedSource ? { observedSource } : {}, ...g.strategy === 'EVM_USER_OPERATION' && relayRefused(g) ? { refused: refusedOperation(g, deps.now()) } : {} });
+        { observeOnly, ...observedSource ? { observedSource } : {}, ...g.strategy === 'EVM_USER_OPERATION' && (refused || closed) ? { refused: { ...refusedOperation(g, deps.now()), ...ending ? { refresh: true } : {} } } : {} });
     }
   } catch (cause) {
     const code = cause instanceof Error && /^[A-Z][A-Z0-9_]{2,80}$/.test(cause.message) ? cause.message : 'RECONCILIATION_FAILED';
@@ -378,9 +393,11 @@ async function submittedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Group
   if (r.status === 'PENDING') {
     // MASTER-003 (P08): its bundler refused the same signed bytes for good. Recorded, so that no later pass sends them again: only observed until it lands or closes.
     const unused = r.unusedAt ? { unused: { block: r.unusedAt, at: deps.now().toISOString() } } : null;
-    if (r.relayRefused && !relayRefused(g)) await deps.store.groupTransition(run.runId, g.groupIndex, [g.state], g.state, { outcome: { ...g.outcome, relayRefused: stored(r.relayRefused), ...unused } },
+    // Its time is over and the chain shows it unused: it is said to its owner, who can cancel it, and it is only observed from here.
+    const ends = ending && unused ? USER_OPERATION_RESEND_CLOSED : null;
+    if (ends || r.relayRefused && !refused) await deps.store.groupTransition(run.runId, g.groupIndex, [g.state], g.state, { outcome: { ...g.outcome, relayRefused: ends ?? stored(r.relayRefused!), ...unused } },
       'GROUP_RELAY_REFUSED', g.version);
-    else if (unused && relayRefused(g)) await deps.store.groupTransition(run.runId, g.groupIndex, [g.state], g.state, { outcome: { ...g.outcome, ...unused } }, 'GROUP_RELAY_REFUSED', g.version);
+    else if (unused && refused) await deps.store.groupTransition(run.runId, g.groupIndex, [g.state], g.state, { outcome: { ...g.outcome, ...unused } }, 'GROUP_RELAY_REFUSED', g.version);
     return settled(run, relayRefused(g) && !stagedFactsOf(prepared) ? REFUSED_OPERATION_RETRY_MS : SUBMIT_RETRY_MS, false, r.waitingFor ?? run.code);
   }
   // Final review (P1): the chain did not revert what was reported, yet it does not match what the owner signed — funds may have moved. Never
