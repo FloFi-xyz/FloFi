@@ -32,7 +32,7 @@ for (const action of ['swap', 'bridge', 'supply', 'borrow', 'repay', 'withdraw',
   if (action === 'pool') expect(types.some((type: string) => type.startsWith('asset.liquidity.'))).toBe(true);
   else if (action === 'lending') expect(types).toEqual(['supply', 'borrow', 'asset.swap.exact-input']);
   else expect(types).toContain(expected);
-  const primary = page.locator('.canvas-primary-action');
+  const primary = page.locator('.canvas-primary-action, .workflow-control');
   // BUILD-SOLANA-TRANSFER-UX-001: a connected wallet on another network (this wallet is on Base Sepolia; Send defaults to Robinhood Chain
   // Testnet) is first asked to switch, through an explicit, non-financial owner action; then the workflow can be simulated.
   if (action === 'transfer') await primary.getByRole('button', { name: 'Switch to Robinhood Chain Testnet', exact: true }).click();
@@ -61,12 +61,12 @@ test('normal Simulate has concise safety details and no engineering or duplicate
   await expect(panel.getByRole('button', { name: /^Authorize/ })).toHaveCount(0);
   for (const width of [1440, 768, 390]) {
     await page.setViewportSize({ width, height: 900 });
-    // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (Caio, B2) / UX-05: Simulate's ONE primary action (Simulate workflow) is the footer's under the V2 Canvas;
-    // neither the simulated canvas nor the result panel carries one.
-    const graph = page.locator('.simulate-flow-surface'), footer = page.locator('[data-v2-foot]'), action = footer.locator('button[data-lifecycle-action]');
+    // The single workflow action follows the graph, clear of the result panel and footer.
+    const graph = page.locator('.simulate-flow-surface'), footer = page.locator('[data-v2-foot]'), action = graph.locator('.workflow-control button[data-lifecycle-action]');
+    await expect(footer.locator('button[data-lifecycle-action]')).toHaveCount(0);
     await expect(graph.locator('.canvas-primary-action')).toHaveCount(0);
     await expect(simulationReviewPanel(page).locator('button[data-lifecycle-action]')).toHaveCount(0);
-    await expect(footer.getByRole('button', { name: 'Simulate workflow', exact: true })).toBeVisible();
+    await expect(graph.getByRole('button', { name: 'Simulate workflow', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Simulate workflow', exact: true })).toHaveCount(1);
     await expect(action).toHaveCount(1);
     await expect(page.getByRole('button', { name: /^(Review operation|Continue to authorization)$/ })).toHaveCount(0);
@@ -75,7 +75,7 @@ test('normal Simulate has concise safety details and no engineering or duplicate
     // bound must hold on one and the same reading (a box read mid-remount is null, never a pass).
     await expect(action).toBeVisible();
     await expect(async () => {
-      const surface = await footer.boundingBox(), button = await action.boundingBox();
+      const surface = await graph.boundingBox(), button = await action.boundingBox();
       expect(surface).not.toBeNull(); expect(button).not.toBeNull();
       expect(button!.x).toBeGreaterThanOrEqual(surface!.x - 1); expect(button!.x + button!.width).toBeLessThanOrEqual(surface!.x + surface!.width + 1);
       expect(button!.y + button!.height).toBeLessThanOrEqual(surface!.y + surface!.height + 1);
@@ -140,7 +140,7 @@ for (const action of ['swap', 'pool']) test(`Solana Devnet ${action} remains aut
   const node = workflow.nodes.find((node: { actionType: string }) => node.actionType === (action === 'swap' ? 'asset.swap.exact-input' : 'asset.liquidity.concentrated'));
   expect(node.chainId).toMatch(/^solana:/);
   expect(node.actionType).toBe(action === 'swap' ? 'asset.swap.exact-input' : 'asset.liquidity.concentrated');
-  await expect(page.locator('.canvas-primary-action').getByRole('button', { name: 'Simulate workflow', exact: true })).toBeVisible();
+  await expect(page.locator('.workflow-control').getByRole('button', { name: 'Simulate workflow', exact: true })).toBeVisible();
 });
 
 test('new Send authoring controls and lifecycle copy use Portuguese', async ({ page }) => {
@@ -158,7 +158,7 @@ test('new Send authoring controls and lifecycle copy use Portuguese', async ({ p
   // The explicit network switch (the wallet is on Base Sepolia), then the lifecycle CTA, both in Portuguese.
   await expect(page.locator('.canvas-primary-action button')).toHaveText('Trocar para Robinhood Chain Testnet');
   await page.locator('.canvas-primary-action button').click();
-  await expect(page.locator('.canvas-primary-action button')).toHaveText('Simular fluxo');
+  await expect(page.locator('.workflow-control button')).toHaveAccessibleName('Simular fluxo');
   expect(await supplySendCount(page)).toBe(0);
   await expect(page.getByText('Review Send change', { exact: true })).toHaveCount(0);
 });

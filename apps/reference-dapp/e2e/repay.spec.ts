@@ -56,7 +56,7 @@ test('insufficient debt blocks read-only simulation',async({page})=>{
   await details.locator('summary').click();
   await expect(page.getByRole('region',{name:'Risk and attention',exact:true})).toContainText('Your current debt is lower than this repayment. Reduce the amount and simulate again.');
   await expect(details).toContainText('requires a fresh Review');
-  await expect(page.locator('.canvas-primary-action').getByRole('button',{name:'Simulate workflow',exact:true})).toBeVisible();
+  await expect(page.locator('.canvas-primary-action, .workflow-control').getByRole('button',{name:'Simulate workflow',exact:true})).toBeVisible();
   await expect(page.getByRole('button', { name: 'Authorize in wallet', exact: true })).toHaveCount(0);
   expect(await supplySendCount(page)).toBe(0);
 });

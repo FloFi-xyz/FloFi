@@ -10,7 +10,7 @@ import type { APIRequestContext, Page } from '@playwright/test';
 import { test, expect, readWorkflowIr } from './fixtures';
 import { installJourneyWallet, walletRequests } from './journey-fixtures';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
-import { expectEditorSection, openBuilder, openEditorSection, showMobilePane, expectWalletProvider, walletInfo, submitEntryRequest, onV2, expectNoSidewaysScroll } from './build-entry-navigation';
+import { ROLLBACK_SHELL, expectEditorSection, openBuilder, openEditorSection, showMobilePane, expectWalletProvider, walletInfo, submitEntryRequest, onV2, expectNoSidewaysScroll } from './build-entry-navigation';
 import { chooseLanguage, revealCanvas } from './app-origin';
 
 test.skip(process.env.FLOFI_SWAP_EXECUTION_E2E !== 'MOCKED_LOOPBACK_ONLY', 'Requires the opt-in loopback swap execution harness');
@@ -78,7 +78,7 @@ async function chatSwap(page: Page, amount = '1') {
 }
 /** The runtime's availability read has answered (a cold server answers it late; asked earlier, the chat says it is unavailable). */
 async function runtimeReady(page: Page) {
-  await expect(page.locator('.canvas-primary-action [data-lifecycle-action="simulate"]')).toBeEnabled({ timeout: 30_000 });
+  await expect(page.locator(':is(.canvas-primary-action, .workflow-control) [data-lifecycle-action="simulate"]')).toBeEnabled({ timeout: 30_000 });
 }
 /** "Review workflow": the real simulation runs without leaving Build, and the chat presents the Review with its confirmation question. */
 async function chatReview(page: Page, option = 'Review workflow') {
@@ -151,11 +151,11 @@ test('Build 0 request → card at once → Review in chat → workflow confirmat
   await expect(chat(page)).not.toContainText(/steps confirmed|Current step|Action transaction|Approval transaction/);
   await page.screenshot({ path: '.tmp/build0-chat-after-execution.png' });
   await openEditorSection(page, 'Execute');
-  await expect(page.locator('.execution-status-panel')).toContainText('Execution completed');
+  await expect(page.locator(ROLLBACK_SHELL ? '.execution-status-panel' : '.execution-navigation')).toContainText('Execution completed');
   await page.screenshot({ path: '.tmp/build0-execute-result.png', fullPage: true });
   await expect(page.locator('.canvas-execution-badge[data-visual="done"]')).toHaveCount(1);
   // BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P04): the transactions are the card's own explorer links, not a technical list beside it.
-  await expect(page.locator('.execution-status-panel').getByRole('link', { name: /View transaction/ })).toHaveCount(1);
+  await expect(page.locator(ROLLBACK_SHELL ? '.execution-status-panel' : '.execution-navigation').getByRole('link', { name: /View transaction/ })).toHaveCount(1);
   await expect(page.getByText(/^(Result details|View technical details)$/)).toHaveCount(0);
   await page.getByRole('button', { name: 'View in dashboard', exact: true }).click();
   await expect(page).toHaveURL(/\/app\/dashboard$/);

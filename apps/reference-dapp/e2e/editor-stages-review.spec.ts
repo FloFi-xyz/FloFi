@@ -165,7 +165,7 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   await expect(editorSectionAction(page, 'Execute')).toHaveAccessibleName(W.executeClosed);
   // No authorization copy on Create; its one primary action is the footer's Simulate.
   await expect(page.locator('main')).not.toContainText(W.authorizing);
-  await expect(footer(page).locator('.canvas-primary-action').getByRole('button', { name: W.simulate, exact: true })).toBeEnabled();
+  await expect(page.locator('.workflow-control').getByRole('button', { name: W.simulate, exact: true })).toBeEnabled();
   await fitsViewport(page);
   await evidence(page, 'create-populated');
 
@@ -176,10 +176,10 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   await expectEditorSection(page, 'Simulate');
   const simulation = page.locator('.simulation-context-panel');
   await expect(simulation).toHaveAttribute('data-review-state', 'pending');
-  await expect(footer(page).getByRole('button', { name: W.simulate, exact: true })).toBeEnabled();
+  await expect(page.locator('.workflow-control').getByRole('button', { name: W.simulate, exact: true })).toBeEnabled();
   await expect(page.locator('main, .summary-bar').getByRole('button', { name: W.simulate, exact: true })).toHaveCount(1);
   await expect(page.getByRole('button', { name: W.review, exact: true })).toHaveCount(0);
-  await expect(footer(page).locator('button[data-lifecycle-action]')).toHaveCount(1);
+  await expect(footer(page).locator('button[data-lifecycle-action]')).toHaveCount(0);
   await expect(page.locator('main')).not.toContainText(W.authorizing);
   // BUILD-FLOFI-UX-REFINEMENT-HISTORY-001 (approved reference "Simular"): networks read as names (no chain number), and Simulate has no creation
   // tools. V2 UX cleanup 001 (owner-authorized): no Technical details section, so no chain identifier is shown at all.
@@ -192,7 +192,7 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   await expectEditorSection(page, 'Build');
 
   // Simulate (B2): the whole-workflow Review is the simulation; it runs here, and its result has no authorization copy and no Authorize control.
-  await footer(page).locator('.canvas-primary-action').getByRole('button', { name: W.simulate, exact: true }).click();
+  await page.locator('.workflow-control').getByRole('button', { name: W.simulate, exact: true }).click();
   await expectEditorSection(page, 'Simulate');
   await expect(simulation).toHaveAttribute('data-review-state', 'ready', { timeout: 60_000 });
   const reviewSeenAt = Date.now();
@@ -203,11 +203,11 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   // Simulate offers no creation; the stage indicator marks Simulate.
   await expect(addStepMenu).toHaveCount(0);
   // UX-05: the ONE next action of the valid result (navigation only) is the footer's, beside the result's validity.
-  const reviewOperation = footer(page).getByRole('button', { name: W.review, exact: true });
+  const reviewOperation = page.locator('.workflow-control').getByRole('button', { name: W.review, exact: true });
   await expect(reviewOperation).toBeEnabled();
   await expect(page.getByRole('button', { name: W.review, exact: true })).toHaveCount(1);
   // V2 keeps "Simulate workflow" beside it as a second primary button (a product finding against UX-05); neither one authorizes anything.
-  await expect(footer(page).locator('button[data-lifecycle-action="review-operation"]')).toHaveCount(1);
+  await expect(page.locator('.workflow-control button[data-lifecycle-action="review-operation"]')).toHaveCount(1);
   await expect(footer(page).locator('button[data-lifecycle-action]:not([data-lifecycle-action="review-operation"]):not([data-lifecycle-action="workflow-simulate"])')).toHaveCount(0);
   await evidence(page, 'simulate-result');
   expect(methods.filter(method => ASKING.test(method))).toEqual([]);
@@ -215,11 +215,16 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   // Execute (C1): the valid Review the owner would authorize; ONE Authorize, in the footer, with the Review's validity beside it.
   await reviewOperation.click();
   await expectEditorSection(page, 'Execute');
-  await expect(runPanel(page).getByRole('heading', { name: W.authorizing, exact: true })).toBeVisible({ timeout: 60_000 });
-  await expect(page.locator('main, .summary-bar').getByRole('button', { name: W.authorize, exact: true })).toHaveCount(1);
-  await expect(cardAction(page).getByRole('button', { name: W.authorize, exact: true })).toBeEnabled();
-  await expect(footer(page)).toContainText(W.validFor);
+  await expect(cardAction(page).getByRole('button', { name: W.authorize, exact: true })).toBeVisible();
   await evidence(page, 'execute-valid');
+  await expect(page.locator('.execute-workspace .canvas-review-dock, .execution-summary')).toHaveCount(0);
+  await cardAction(page).getByRole('button', { name: W.authorize, exact: true }).click();
+  await expect(runPanel(page).getByRole('heading', { name: W.authorizing, exact: true })).toBeVisible({ timeout: 60_000 });
+  // The open review holds the ONE confirmation; the card button behind it is inert.
+  await expect(page.locator('.step-review[open]').getByRole('button', { name: W.authorize, exact: true })).toHaveCount(1);
+  await expect(page.locator('.step-review[open] [data-confirm-step]')).toBeEnabled();
+  await expect(footer(page)).toContainText(W.validFor);
+  await evidence(page, 'review-before-signature');
 
   // V2 UX cleanup 001 (owner-authorized): the Review has no "Technical details" section (it replaced TEC-01/TEC-02's collapsed groups).
   await expect(runPanel(page).locator('details.review-panel-technical')).toHaveCount(0);
@@ -231,13 +236,13 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   const asks = runPanel(page).getByRole('group', { name: PT ? 'O que sua carteira vai pedir' : 'What your wallet will ask', exact: true });
   const access = asks.locator('.review-access-row'), confirmations = asks.locator('dl > div').filter({ has: page.getByText(PT ? 'Confirmações previstas na carteira' : 'Expected wallet confirmations', { exact: true }) });
   expect(await access.count()).toBeGreaterThan(0);
-  const card = page.locator('.canvas-review-dock');
+  const card = page.locator('.step-review[open]');
   expect(await card.evaluate(element => element.scrollTop)).toBe(0);
   for (const row of [...await access.all(), confirmations]) {
     await expect(row).toBeInViewport({ ratio: 0.99 });
     // Inside the card's own fold too (a scrolled-away row still counts as in the viewport of the page), its label and value side by side or stacked, never over each other.
     expect(await row.evaluate(element => {
-      const fold = element.closest('.canvas-review-dock')!.getBoundingClientRect(), box = element.getBoundingClientRect(), [label, value] = [...element.children].map(child => child.getBoundingClientRect());
+      const fold = element.closest('.step-review')!.getBoundingClientRect(), box = element.getBoundingClientRect(), [label, value] = [...element.children].map(child => child.getBoundingClientRect());
       return box.top >= fold.top && box.bottom <= fold.bottom && (label!.right <= value!.left + 0.5 || label!.bottom <= value!.top + 0.5);
     })).toBe(true);
   }
@@ -248,6 +253,7 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   await expect.poll(() => card.evaluate(element => element.parentElement!.scrollTop)).toBe(0);
   for (const row of [...await access.all(), confirmations]) await expect(row).toBeInViewport({ ratio: 0.99 });
   // BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P04): the action is under its card, after the Review; the footer leads to it in one press, which signs nothing.
+  await page.keyboard.press('Escape');
   await evidence(page, 'execute-valid-mobile');
   await page.locator('[data-v2-foot]').getByRole('button', { name: PT ? 'Mostrar passo' : 'Show step', exact: true }).click();
   await expect(cardAction(page).getByRole('button', { name: W.authorize, exact: true })).toBeInViewport();
@@ -264,23 +270,15 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   const left = /(\d+):(\d\d)/.exec(W.validFor.exec(await footer(page).innerText())?.[0] ?? '');
   expect(left, 'the footer counts the Review validity down').not.toBeNull();
   await page.clock.fastForward((Number(left![1]) * 60 + Number(left![2])) * 1000 + 2_000);
-  await expect(runPanel(page).getByRole('alert').filter({ hasText: W.expired })).toBeVisible();
-  await expect(runPanel(page)).toContainText(W.refreshFee);
-  await expect(runPanel(page)).toContainText(W.refreshPermission);
-  await expect(runPanel(page).getByRole('heading', { name: W.authorizing, exact: true })).toHaveCount(0);
+  await expect(page.locator('.execution-navigation [role="alert"]')).toBeVisible();
+  await expect(page.locator('.step-review, .execution-summary, .execute-workspace .canvas-review-dock')).toHaveCount(0);
   await expect(page.getByRole('button', { name: W.authorize, exact: true })).toHaveCount(0);
   await expect(footer(page)).toContainText(W.reviewExpired);
   await expect(page.locator('.copilot-stage-note')).toContainText(W.assistant);
   await expect(page.locator('.simulation-workflow-canvas .composer-card')).toHaveCount(3);
-  // BUILD-FLOFI-UX-REFINEMENT-HISTORY-001 (approved reference "Executar — revisão expirada"): the notice, then ONE card with the numbered summary as
-  // configured and the fee and permission marked for the refreshed Review (each with why). V2 UX cleanup 001: no Technical details; no stale figure.
-  const expiredCard = runPanel(page).locator('.review-expired-card');
-  await expect(expiredCard.locator('.operation-summary[data-variant="numbered"] li')).toHaveCount(3);
-  await expect(expiredCard.locator('.operation-summary-sentence').first()).toContainText(PT ? 'na rede Base' : 'on Base');
-  await expect(expiredCard.locator('.review-refresh-badge')).toHaveCount(2);
-  for (const badge of await expiredCard.locator('.review-refresh-badge').all()) await expect(badge).toHaveAttribute('title', /./);
-  await expect(expiredCard.locator('details.review-panel-technical')).toHaveCount(0);
-  await expect(expiredCard).not.toContainText('eip155:8453');
+  // The expired financial figures and permissions leave the screen until refreshed.
+  await expect(page.locator('.review-block-rows, .review-wallet-asks, .review-expired-card')).toHaveCount(0);
+  await expect(page.locator('[data-confirm-step]')).toHaveCount(0);
   // "Refresh review" is the one primary action on screen.
   await expect(page.locator('main, .summary-bar').locator('button.primary:visible')).toHaveCount(0); await expect(cardAction(page).getByRole('button')).toHaveCount(1);
   await expect(cardAction(page).getByRole('button', { name: W.refresh, exact: true })).toBeEnabled();
@@ -297,11 +295,14 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   const refresh = cardAction(page).getByRole('button', { name: W.refresh, exact: true });
   await expect(refresh).toBeEnabled();
   await refresh.click();
+  await expect(page.locator('.execute-workspace .canvas-review-dock, .execution-summary')).toHaveCount(0);
+  await cardAction(page).getByRole('button', { name: W.authorize, exact: true }).click();
   await expect(runPanel(page).getByRole('heading', { name: W.authorizing, exact: true })).toBeVisible({ timeout: 60_000 });
-  await expect(cardAction(page).getByRole('button', { name: W.authorize, exact: true })).toBeEnabled();
+  await expect(page.locator('.step-review[open] [data-confirm-step]')).toBeEnabled();
   await expectEditorSection(page, 'Execute');
   expect(methods.filter(method => ASKING.test(method))).toEqual([]);
 
+  await page.keyboard.press('Escape');
   // Back to Create: the same workflow, editable again.
   await editorStep(page, 'Build').click();
   await expectEditorSection(page, 'Build');

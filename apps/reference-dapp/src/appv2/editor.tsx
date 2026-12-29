@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
-import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
+import { lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { localAmount } from '../domain/token-amount-display';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
@@ -8,7 +8,7 @@ import { TextReplacements, useLocale } from '../i18n/locale';
 import { AutomationReference } from './automation-reference';
 import { CONCISE_TEXT } from './concise-text';
 import { CanvasWheelZoomContext } from '../components/canvas-navigator';
-import { CanvasHostsActionContext } from '../components/canvas-step-action';
+import { ConversationWalletContext, CanvasStepButton, ChatExecutionContext, type CanvasStepAction, WorkflowControlContext, CanvasHostsActionContext } from '../components/canvas-step-action';
 import { StageViewportContext, type StageViewport } from '../components/simulate-workflow-canvas';
 import type { ShellView } from '../components/app-shell';
 import { CopilotPresentationContext, type CopilotPresentation } from '../components/copilot-panel';
@@ -286,39 +286,63 @@ function PlanCard({ view, staged, closer }: { view: ShellView; staged: boolean; 
   const overview = useMemo(() => savedPlans.overview(workflow as SemanticWorkflow), [workflow]);
   const pill = PHASE_PILL[view.conversation.phase ?? ''];
   const networks = overview.networks;
-  return <section className={styles.plan} aria-labelledby={titleId}>
-    <div className={styles.planHead}>
-      <h2 id={titleId} className={styles.planLabel}>{tr('PLAN')} · {tr(overview.count + drafts.length === 1 ? '1 step' : '{0} steps', overview.count + drafts.length)}
-        {networks.length === 1 ? <> · {tr(networks[0]!)}</> : networks.length > 1 ? <> · {tr('{0} networks', networks.length)}</> : null}</h2>
-      {pill && <span className={styles.planPill} data-tone={pill[0]}>{tr(pill[1])}</span>}
-    </div>
-    <ol className={styles.planSteps}>{view.plan.map((step, index) => {
-      // MASTER-003 P10: a bridge is named by the route it was given; until one is selected, by its router.
+  const execution = view.chatExecution;
+  const answer = useContext(ConversationWalletContext);
+  const pending = execution?.active ? execution.nodes[execution.active] : null;
+  const waiting = pending && ['wallet', 'pending'].includes(pending.visual);
+  const chatAction = execution?.active && (answer || waiting) ? { nodeId: execution.active, control: answer ??
+    <CanvasStepButton name="Processing transaction…" look="busy" kind="processing" signs={false} onClick={() => {}}/> } : null;
+  const rows = (action: CanvasStepAction | null) => <ol className={styles.planSteps}>{view.plan.map((step, index) => {
+      const current = execution?.nodes[step.nodeId];
+      const received = current?.visual === 'done' ? current.received : null;
+      const operations = execution?.steps.find(item => item.id === step.nodeId)?.operations ?? [];
+      const control = action && action.nodeId === step.nodeId ? <span className="chat-step-action">{action.control}</span> : null;
+      const request = operations.find(op => op.wallet && op.state !== 'confirmed');
       const provider = step.route ?? step.provider;
       const where = [provider ? tr(provider.replace(/Cross-chain Router/g, 'Router')) : null, step.chain.split(' → ').map(side => tr(plainNetwork(side))).join(' → ')].filter(Boolean).join(' · ');
+      const output = received && (received.unit || step.pair?.split(' → ')[1]);
       const what = planValue(localAmount(tr(step.amount), language), step.pair);
-      return <li key={step.nodeId} className={styles.planStep}>
-        <span className={styles.planNumber} aria-hidden="true">{index + 1}</span>
+      return <li key={step.nodeId} className={styles.planStep} data-step-state={current?.visual}>
+        <span className={styles.planNumber} aria-hidden="true">{current?.visual === 'done' ? <Icon>{paths.check}</Icon> : index + 1}</span>
         <span className={styles.planText}><span className={styles.planAction}><ProviderMark provider={provider} action={step.action}/><strong>{tr(step.action)}</strong></span>{where && <span className={styles.planWhere}>{where}</span>}</span>
         {what && <span className={styles.planValue}>{what}</span>}
+        {!request && control}
+        {current && <span role="status" className={styles.transaction}>{tr(current.text.key, ...current.text.args)}
+          {received && output && <strong>{tr(received.label)} · {localAmount(received.amount, language)} {output}</strong>}</span>}
+        {operations.map(op => <span className={styles.transaction} key={op.id}>
+          <span>{tr(op.approval ? 'Approve token use' : op.title)} · {tr(op.label, ...op.labelArgs ?? [])}</span>
+          {op.hash && op.explorer?.startsWith('https://') && <a href={op.explorer} target="_blank" rel="noopener noreferrer">{tr('View transaction')} ↗</a>}
+          {op === request && control}
+        </span>)}
+        {execution?.links.get(step.nodeId)?.map(url => <a key={url} href={url} target="_blank" rel="noreferrer noopener">{tr('View transaction')} ↗</a>)}
       </li>;
-    })}{/* P04: the steps the chat drafted, in order; each becomes a step when its amount is set on the Canvas or in the chat. */}
-    {drafts.map((step, index) => {
+    })}{draftRows}</ol>;
+  const draftRows = drafts.map((step, index) => {
       const where = [step.provider ? tr(step.provider.replace(/Cross-chain Router/g, 'Router')) : null, step.chain.split(' → ').map(side => tr(plainNetwork(side))).join(' → ')].filter(Boolean).join(' · ');
       return <li key={step.id} className={styles.planStep} data-draft="">
         <span className={styles.planNumber} aria-hidden="true">{view.plan.length + index + 1}</span>
         <span className={styles.planText}><span className={styles.planAction}><ProviderMark provider={step.provider} action={step.action}/><strong>{tr(step.action)}</strong></span>{where && <span className={styles.planWhere}>{where}</span>}</span>
         <span className={styles.planValue}>{step.amount ? planValue(localAmount(tr(step.amount), language), step.pair) : [step.pair, tr('Amount to set')].filter(Boolean).join(' · ')}</span>
       </li>;
-    })}</ol>
+    });
+  return <section className={styles.plan} aria-labelledby={titleId}>
+    <div className={styles.planHead}>
+      <h2 id={titleId} className={styles.planLabel}>{tr('PLAN')} · {tr(overview.count + drafts.length === 1 ? '1 step' : '{0} steps', overview.count + drafts.length)}
+        {networks.length === 1 ? <> · {tr(networks[0]!)}</> : networks.length > 1 ? <> · {tr('{0} networks', networks.length)}</> : null}</h2>
+      {pill && <span className={styles.planPill} data-tone={pill[0]}>{tr(pill[1])}</span>}
+    </div>
+    {(!execution || !staged) && rows(chatAction)}
+    {execution && !staged && <button className={styles.planLink} type="button" onClick={() => view.setTab('Dashboard')}>{tr('View in dashboard')}</button>}
+
     {/* The stage that is not the Canvas: the existing panel, with the Canvas it frames left to "Abrir canvas". */}
-    {staged && <EditorChromeProvider value={{ ...chrome, stepper: null }}><div className={`app-shell ${styles.planStage}`}>{view.body}</div></EditorChromeProvider>}
+    {staged && <EditorChromeProvider value={{ ...chrome, stepper: null }}><div className={`app-shell ${styles.planStage}`}><CanvasHostsActionContext.Provider value={Boolean(execution)}><ChatExecutionContext.Provider value={execution ? rows : null}>{view.body}</ChatExecutionContext.Provider></CanvasHostsActionContext.Provider></div></EditorChromeProvider>}
     <div className={styles.planFoot}>
       {/* APPV2 (FRONTEND-UX-6g): the Canvas opens without this card; chosen from the keyboard, focus goes to "Close canvas", as "Open canvas" does. */}
       <button type="button" className={styles.planLink} onClick={event => {
         openCanvas(); if (byKey(event)) requestAnimationFrame(() => closer.current?.focus({ preventScroll: true }));
       }}>{tr('Edit on the canvas')}</button>
-      <div className={`app-shell ${styles.planActions}`} data-v2-foot="">{view.footer}</div>
+      <div className={`app-shell ${styles.planActions}`} data-v2-foot="">{/* Only an action a row really shows leaves the footer: with none there, the footer keeps the way on. */}
+        <CanvasHostsActionContext.Provider value={Boolean(execution && (view.tab === 'Execute' || chatAction))}>{view.footer}</CanvasHostsActionContext.Provider></div>
     </div>
   </section>;
 }
@@ -391,7 +415,7 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
     if (!repeat) return;
     if (view.workflow.workflowId !== repeat || view.tab !== 'Build' || !repeatMayPress(view, repeatRequestedAt(), Date.now())) { settleRepeat(); return; }
     const timer = window.setInterval(() => {
-      if (repeatTick(view, repeatRequestedAt(), Date.now(), () => pressSimulate(root.current?.querySelector('[data-v2-foot]') ?? null)) !== 'wait') settleRepeat();
+      if (repeatTick(view, repeatRequestedAt(), Date.now(), () => pressSimulate(root.current)) !== 'wait') settleRepeat();
     }, 200);
     const cancel = (event: Event) => { if (event.isTrusted) settleRepeat(); };
     window.addEventListener('pointerdown', cancel, true); window.addEventListener('keydown', cancel, true);
@@ -431,7 +455,9 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
   const stagedInChat = !privateMode && !open && (view.tab !== 'Build' || view.area === 'incomplete');
   // BUILD-FLOFI-UX-AUTOMATION-001: an empty plan has nothing to simulate: no card, unless an execution of it is followed (Execute keeps its records).
   const planned = !open && (view.steps > 0 || Boolean(view.drafts?.length) || stagedInChat && view.tab === 'Execute');
-  const conversation = useMemo<CopilotPresentation>(() => ({ after: planned ? <PlanCard view={view} staged={stagedInChat} closer={closer}/> : undefined, reviews: !open }), [planned, stagedInChat, open, view]);
+  const conversation = useMemo<CopilotPresentation>(() => ({ after: planned ? <PlanCard view={view} staged={stagedInChat} closer={closer}/> : undefined, reviews: !open, executing: planned && Boolean(view.chatExecution),
+    transactionUrls: planned && view.chatExecution ? new Set(view.chatExecution.steps.flatMap(step => step.operations.flatMap(op => op.hash && op.explorer?.startsWith('https://') ? [op.explorer] : []))) : new Set<string>(),
+    hostsWallet: Boolean(view.hostsWallet), walletRow: planned && !stagedInChat && Boolean(view.chatExecution?.active && view.plan.some(step => step.nodeId === view.chatExecution?.active)) }), [planned, stagedInChat, open, view]);
   const canvasSection = useRef<HTMLElement>(null);
   // Simulate and Execute fit the workflow once on entry, animating from the view just left (`StageViewportContext`): another stage's last view,
   // kept here, or Create's own remembered view once Create has been shown (so it is forgotten there).
@@ -503,7 +529,7 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
             <CanvasWheelZoomContext.Provider value={true}><StageViewportContext.Provider value={stageViewport}>
               <div className={privateMode ? styles.privateStage : styles.publicStage}>
                 {/* P04: on Execute the running card holds its action while this Canvas is on screen (private mode keeps its own). */}
-                <CanvasHostsActionContext.Provider value={open && !privateMode}><div className={`app-shell ${styles.stage}`}>{view.body}</div></CanvasHostsActionContext.Provider>
+                <CanvasHostsActionContext.Provider value={open && !privateMode}><WorkflowControlContext.Provider value={open && !privateMode ? view.workflowControl ?? null : null}><div className={`app-shell ${styles.stage}`}>{view.body}</div></WorkflowControlContext.Provider></CanvasHostsActionContext.Provider>
                 {privateMode && <aside ref={setPrivateDock} className={`ph-no-capture ${styles.privateDock}`} data-private-dock="" aria-label={tr('Review')}/>}
               </div>
             </StageViewportContext.Provider></CanvasWheelZoomContext.Provider>

@@ -10,6 +10,7 @@ import type { CanvasHeadAction } from '../components/workflow-canvas';
 import { EditorChromeProvider } from '../components/editor-chrome';
 import { CHAT, canvasState, closeCanvas, dragChatTo, editPlan, openCanvas, repeatPlan, repeatRequestedAt, resetCanvasState, setChatCollapsed, setChatWidth } from './canvas-state';
 import { CopilotPresentationContext } from '../components/copilot-panel';
+import { UnlessCanvasHosts } from '../components/canvas-step-action';
 import { EditorArea, menuRows, planValue, pressSimulate, repeatMayPress, repeatTick } from './editor';
 
 // A server render reads the store's first state (closed); these tests draw the state the store holds.
@@ -167,6 +168,15 @@ describe('APPV2 conversation and Canvas', () => {
       expect(plan).toContain('stage-node'); expect(plan).toContain('footer-node');
       once(html, 'stage-node', 'footer-node');
     }
+  });
+  it('without the Canvas, the footer keeps its action until a row of the plan really shows one', () => {
+    closeCanvas();
+    const footer = <UnlessCanvasHosts hosted><button type="button">way-on</button></UnlessCanvasHosts>;
+    const run = (visual: string) => ({ footer, chatExecution: { active: 'n1', links: new Map(), steps: [], nodes: { n1: { visual, text: { key: 'Waiting', args: [] } } } } });
+    // The next request needs a new simulation: no row holds a button, so the footer does.
+    expect(render(run('active'))).toContain('way-on');
+    const waiting = render(run('wallet'));
+    expect(waiting).toContain('chat-step-action'); expect(waiting).not.toContain('way-on');
   });
   it('states an execution status on the plan only from the execution\'s own state', () => {
     closeCanvas();

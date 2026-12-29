@@ -156,7 +156,7 @@ async function expectOperationPresented(page: Page, panel: string, operation: Op
  */
 async function simulate(page: Page, operation: Operation, subject: string, language: Language = 'EN', previous: string | null = null): Promise<string> {
   const W = WORDS[language], sent = await orcaSent();
-  await footer(page).locator('.canvas-primary-action').getByRole('button', { name: W.simulate, exact: true }).click();
+  await page.locator('.workflow-control').getByRole('button', { name: W.simulate, exact: true }).click();
   await expectEditorSection(page, 'Simulate', { timeout: 30_000 });
   // The run pointer still names the previous run until the new simulation answers.
   await expect.poll(async () => { const id = await orcaRun(page); return id !== previous && /^orcalp-[a-f0-9]{32}$/.test(id ?? ''); }, { timeout: 60_000 }).toBe(true);
@@ -167,15 +167,16 @@ async function simulate(page: Page, operation: Operation, subject: string, langu
   return (await orcaRun(page))!;
 }
 /**
- * Execute presents the operation it would authorize (its summary, not a MOCKED figure: no position rows); a MOCKED result never offers an enabled
+ * Execute shows the operation on its card (not a MOCKED figure: no position rows); a MOCKED result never offers an enabled
  * Authorize, and nothing is requested from the wallet.
  */
-async function mockedBoundary(page: Page, operation: Operation, subject: string, language: Language = 'EN') {
+async function mockedBoundary(page: Page, subject: string, language: Language = 'EN') {
   const W = WORDS[language], sent = await orcaSent();
   await continueToAuthorization(page).click();
   await expectEditorSection(page, 'Execute');
-  await expectOperationPresented(page, '.review-panel-execute', operation, subject);
-  await expect(page.locator('section.review-panel-execute')).toHaveAttribute('data-review-state', 'pending');
+  // Simulate presented this operation and position; Execute shows its card, with no side panel and no signature to give.
+  await expect(page.locator('.execute-workspace .composer-card')).toContainText(subject);
+  await expect(page.locator('.review-panel-execute, .execute-workspace .canvas-review-dock, .step-review, .canvas-step-action')).toHaveCount(0);
   await expect(page.locator('[data-position-row]')).toHaveCount(0);
   await expect(footer(page).getByRole('button', { name: W.authorize, exact: true })).toBeDisabled();
   await assertNoFinancialCanvasAction(page);
@@ -241,7 +242,7 @@ test('Dashboard → 50% withdrawal, then Close position: verified Orca facts, a 
       review: { owner, operation: 'DECREASE_PARTIAL', partBps: 5_000, operationPlan: { liquidityDelta: '5000000000', decrease: true, close: false },
         expected: { positionLiquidityAfter: '5000000000' } } });
     expect(run.review.instructionSummary.map(i => i.name)).not.toContain('open_position_with_token_extensions');
-    await mockedBoundary(page, 'DECREASE', subject);
+    await mockedBoundary(page, subject);
     // The Review is of the existing position (its mint, asserted above): Execute shows no contribution of a new one.
     await expect(page.locator('#workspace')).not.toContainText(/Expected (pool )?contribution/);
 
@@ -285,7 +286,7 @@ test('Dashboard → 50% withdrawal, then Close position: verified Orca facts, a 
     const exit = await simulate(page, 'EXIT', subject, 'EN', id);
     const closing = await runtime.load(exit);
     expect(closing.review).toMatchObject({ operation: 'EXIT', partBps: null, operationPlan: { liquidityDelta: '5000000000', close: true }, expected: { positionLiquidityAfter: '0' } });
-    await mockedBoundary(page, 'EXIT', subject);
+    await mockedBoundary(page, subject);
     // The exit's checkpoint credits the fees earned since, and its one transaction collects them with the remaining principal.
     expect(closing.review.simulationResult).toMatchObject({ collectedFeesA: '500000', collectedFeesB: '120000' });
     const closed = await ownerManagesOrca(runtime, exit, wallet);
@@ -342,7 +343,7 @@ test('PT-BR: Coletar taxas — Simulate runs the fees-only collection; the owner
     expect(run.review).toMatchObject({ operation: 'COLLECT', partBps: null, operationPlan: { liquidityDelta: '0', decrease: false, close: false, refreshFees: true },
       expected: { positionLiquidityAfter: '10000000000' } });
     expect(run.review.simulationResult).toMatchObject({ collectedFeesA: '3334000', collectedFeesB: '1210000' });
-    await mockedBoundary(page, 'COLLECT', subject, 'PT');
+    await mockedBoundary(page, subject, 'PT');
 
     const before = await orcaBalances(owner);
     const { record } = await ownerManagesOrca(runtime, id, wallet);

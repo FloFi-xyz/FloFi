@@ -66,7 +66,7 @@ async function expectRunCardInset(page: Page) {
   for (const [width, height, minimum] of [[1440, 1000, 20], [390, 844, 20]] as const) for (const theme of ['light', 'dark']) {
     await page.setViewportSize({ width, height });
     await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
-    const insets = await panel(page).evaluate(card => {
+    const insets = await page.locator('.execution-navigation').evaluate(card => {
       const box = card.getBoundingClientRect(), border = parseFloat(getComputedStyle(card).borderLeftWidth);
       return [...card.querySelectorAll('.editor-run-links, .editor-run-links a')]
         .map(item => { const r = item.getBoundingClientRect(); return [item.className || item.tagName, Math.round(r.left - box.left - border), Math.round(box.right - r.right - border)] as const; });
@@ -74,7 +74,7 @@ async function expectRunCardInset(page: Page) {
     // BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P05): beside the Canvas a completed run keeps one link per step; its amounts are on the card.
     expect(insets.length, `${width} ${theme}`).toBe(3);
     // Nothing (a full recipient, a long fee) overflows the card sideways.
-    expect(await panel(page).evaluate(card => card.scrollWidth <= card.clientWidth), `${width} ${theme} overflow`).toBe(true);
+    expect(await page.locator('.execution-navigation').evaluate(card => card.scrollWidth <= card.clientWidth), `${width} ${theme} overflow`).toBe(true);
     for (const [name, left, right] of insets) expect([name, left >= minimum, right >= minimum], `${width} ${theme} ${name}: ${left} / ${right}`).toEqual([name, true, true]);
   }
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -106,6 +106,8 @@ test('Swap → Supply → Borrow on Base: the Editor asks the wallet for ONE wal
   await expect(page.locator('.simulation-context-panel')).toHaveAttribute('data-review-state', 'ready', { timeout: 60_000 });
   // UX-05: Simulate's "Continue to authorization", in V2's footer (navigation to Execute only).
   await continueToAuthorization(page).click();
+  await expect(page.locator('.execute-workspace .canvas-review-dock, .execution-summary')).toHaveCount(0);
+  await cardAction(page).getByRole('button', { name: AUTHORIZE, exact: true }).click();
   // No action in the Review panel (the footer hosts Authorize); only disclosures (an exact value, a hint, a recipient) may be buttons here.
   await expect(panel(page).locator('button:not([aria-expanded]):visible')).toHaveCount(0);
   // Board 06: what is being authorized in plain words. V2 UX cleanup 001 (owner-authorized): no Technical details; the Aave health factor after the
@@ -120,8 +122,9 @@ test('Swap → Supply → Borrow on Base: the Editor asks the wallet for ONE wal
   expect(log.sent).toEqual([]);
 
   // Authorize: the sign-in proof, then exactly ONE wallet_sendCalls carrying the prepared atomic batch.
-  await expect(page.locator('main, .summary-bar').getByRole('button', { name: AUTHORIZE, exact: true })).toHaveCount(1);
-  await cardAction(page).getByRole('button', { name: AUTHORIZE, exact: true }).click();
+  // The open review holds the ONE confirmation; the card button behind it is inert.
+  await expect(page.locator('.step-review[open]').getByRole('button', { name: AUTHORIZE, exact: true })).toHaveCount(1);
+  await page.locator('.step-review[open] [data-confirm-step]').click();
   await expect(panel(page).locator('[role=status]', { hasText: 'Workflow completed' })).toBeVisible({ timeout: 90_000 });
   expect(log.sent).toHaveLength(1);
   const batch = log.sent[0]!;
@@ -185,9 +188,11 @@ test('Batch Payment reviews two 0.1 USDC legs, sends one atomic batch and restor
   await simulateStageAction(page).getByRole('button', { name: 'Simulate workflow', exact: true }).click();
   await expect(page.locator('.simulation-context-panel')).toHaveAttribute('data-review-state', 'ready', { timeout: 60_000 });
   await continueToAuthorization(page).click();
+  await expect(page.locator('.execute-workspace .canvas-review-dock, .execution-summary')).toHaveCount(0);
+  await cardAction(page).getByRole('button', { name: AUTHORIZE, exact: true }).click();
   await expect(panel(page)).toContainText(/Planned total\s*0\.2 USDC/);
   expect(log.sent).toHaveLength(0);
-  await cardAction(page).getByRole('button', { name: AUTHORIZE, exact: true }).click();
+  await page.locator('.step-review[open] [data-confirm-step]').click();
   await expect(panel(page)).toHaveAttribute('data-run-state', 'COMPLETED', { timeout: 90_000 });
   expect(log.sent).toHaveLength(1);
   expect(log.sent[0]).toMatchObject({ chainId: BASE, from: owner, atomicRequired: true });
@@ -203,7 +208,8 @@ test('Batch Payment reviews two 0.1 USDC legs, sends one atomic batch and restor
   const paid = page.locator('.composer-card').filter({ hasText: 'Batch Payment' }).first();
   for (const text of ['Completed', '0.2', 'USDC', '2 recipients']) await expect(paid).toContainText(text);
   await expect(panel(page).getByRole('link', { name: /View transaction/ })).toHaveCount(2);
-  await expect(page.locator('.canvas-review-dock')).not.toContainText('Simulate again');
+  await expect(page.locator('.canvas-review-dock')).toHaveCount(0);
+  await expect(page.locator('.execution-navigation')).not.toContainText('Simulate again');
   await expect(page.getByRole('button', { name: /^Back to (the )?Canvas$/ })).toHaveCount(1);
   await expectRunCardInset(page);
   expect(log.sent).toHaveLength(1);

@@ -132,7 +132,7 @@ async function prepareShare(page: Page, share: '2500' | '5000' | '7500', languag
 /** Create's ONE action simulates the staged operation (read-only): Simulate opens with a fresh `balp-` run of the in-process MOCKED runtime. */
 async function simulate(page: Page, language: Language = 'EN', previous: string | null = null): Promise<string> {
   const W = WORDS[language];
-  await footer(page).locator('.canvas-primary-action').getByRole('button', { name: W.simulate, exact: true }).click();
+  await page.locator('.workflow-control').getByRole('button', { name: W.simulate, exact: true }).click();
   await expectEditorSection(page, 'Simulate', { timeout: 30_000 });
   // The run pointer still names the previous run until the new simulation answers.
   await expect.poll(async () => { const id = await positionRun(page); return id !== previous && /^balp-[a-f0-9]{32}$/.test(id ?? ''); }, { timeout: 60_000 }).toBe(true);
@@ -388,16 +388,12 @@ test('Create, Simulate and Execute name the position operation from its marker, 
   await expect(panel).toContainText('Uniswap v3 position #9001');
   await expect(panel).not.toContainText(DEPOSIT);
   await mockedBoundary(page);
-  const review = page.locator('.review-panel-execute');
-  await expect(review).toHaveAttribute('data-position-operation', 'DECREASE');
-  const summary = review.getByRole('region', { name: 'Operation summary', exact: true });
-  await expect(summary.locator('li[data-position-operation="DECREASE"]')).toHaveCount(1);
-  await expect(summary).toContainText('Remove 50% of liquidity');
-  await expect(summary).toContainText('Uniswap v3 position #9001');
-  await expect(summary).toContainText('Base');
-  await expect(review).not.toContainText(DEPOSIT);
-  // MOCKED: no Review is presented, so neither its C1 rows nor an expired C2 Review (both are live-only); the footer's Authorize stays disabled.
-  await expect(review).toHaveAttribute('data-review-state', 'pending');
+  // Execute states the operation on its card: no side panel, and nothing to sign for a MOCKED result.
+  const shown = page.locator('.execute-workspace .composer-card');
+  await expect(shown).toContainText('Remove 50% of liquidity');
+  await expect(shown).toContainText('Uniswap v3 position #9001');
+  await expect(shown).not.toContainText(DEPOSIT);
+  await expect(page.locator('.review-panel-execute, .execute-workspace .canvas-review-dock, .step-review, .canvas-step-action')).toHaveCount(0);
   await expect(page.locator('[data-position-row]')).toHaveCount(0);
   await expect(page.locator('#workspace')).not.toContainText(/You are authorizing|Review before authorizing|Check your operation|Your review expired/);
   await expectNothingAsked(page);
@@ -429,8 +425,8 @@ test('a declined request: Create and Execute offer Refresh & review, which refre
     // The status line still says the run needs attention; the ONE lifecycle action is the refresh (before the fix: a status with no action).
     await expect(footer(page).locator('.canvas-primary-action button')).toHaveText(['Create new workflow']);
     await openEditorSection(page, 'Build');
-    await expect(footer(page).getByRole('button', { name: 'Refresh & review', exact: true })).toBeEnabled();
-    await expect(footer(page).locator('.canvas-primary-action button')).toHaveText(['Refresh & review']);
+    await expect(page.locator('.workflow-control').getByRole('button', { name: 'Refresh & review', exact: true })).toBeEnabled();
+    await expect(footer(page).locator('button[data-lifecycle-action]')).toHaveCount(0);
     await openEditorSection(page, 'Execute');
     await refresh.click();
     // The SAME run gets a fresh read-only Review; the declined attempt stays recorded unsent; nothing is sent or asked of the browser wallet.
