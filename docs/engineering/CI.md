@@ -209,6 +209,7 @@ Each of these failed a certification or was going to:
 - **Removing a folder a server may still write to:** `rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })`.
 - **Component bundles.** Stub a module of `src/app` with `appModuleStub` (`e2e/app-module-stub.ts`), so an export added later does not break a bundle that never calls it.
 - **A store mounted again** in one test still answers for the run before. Give each case its own test and storage.
+- **Waiting for a store that works on real files.** Wait until its answer is there (`until`, bounded by time), never a fixed number of turns.
 
 ## Maintenance
 

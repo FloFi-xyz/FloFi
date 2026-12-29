@@ -32,6 +32,7 @@ The other browser jobs take 8.1 to 10.1, the unit shards 9.7, Cloak 8.8, the Pos
 | `c48033db` | `guardian-api.pg.test.ts` read `1.21` in a timestamp (`…:11.215Z`) | Test | Fixed here |
 | `93be98e8`, `c48033db` | Specs that still expected the previous wording | Test not updated with the change | Already fixed |
 | `95ced3ff`, `3affbb52`, `45da7a7f`, `81650fba`, `371e730c`, `c48033db` | Lint, prompt size, wallet inventory, refusals, gasless status, a timer, a page that went down | Real defects the suites caught | Already fixed |
+| `1b638d74` (this build) | `supply-store.test.tsx`, unchanged since `main`, read the reopened page before its answer | Test | Fixed here |
 | `796c63ef` | Checkout, 31 minutes, then stopped | Infrastructure | Open (section 6) |
 
 ## 2. Changes
@@ -64,6 +65,9 @@ The longest job is now a unit shard (10.2 minutes), so more balance between brow
 - **Guardian log privacy.** Two assertions searched raw log lines for digits. Besides the timestamp, `/120/` met a random trace, span or request id in 3.1%
   of simulated runs. The logger now has the test's clock, and only values shaped exactly like an id or a measured time are left out.
 - **The position store test** reviewed two wallets in one test, and a late answer about the first run could replace the second. Each wallet has its own test now.
+- **Reopened pages.** `supply-store.test.tsx` and `solana-lending-store.test.tsx` waited a fixed number of turns for a read that works on real files. Delaying every
+  answer by 40 ms in the eight store tests that wait a fixed time for such a service failed four tests in those two.
+  They wait for the answer now and pass with the same delay.
 - **Folder removal** in 17 browser fixtures and specs retries while a server still writes, as the first fix did.
 - **Component bundles** use `e2e/app-module-stub.ts`: exports the harness does not answer are there and refuse when called,
   also where the component catches the refusal.
