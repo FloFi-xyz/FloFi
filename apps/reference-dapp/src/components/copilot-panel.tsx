@@ -2,6 +2,8 @@
 'use client';
 import { SpokenLanguage, translate, useLocale } from '../i18n/locale';
 
+import { conversationCopy } from '../domain/conversation-copy';
+import { CanvasStepButton, ConversationWalletContext } from './canvas-step-action';
 import { AccountCards } from './copilot-account-card';
 import { CopilotAutomationCalls, type AutomationPrincipal } from './copilot-automation-calls';
 import { CopilotAutomationProposal, CopilotAutomationProposals } from './copilot-automation-proposal';
@@ -35,7 +37,7 @@ const CloakChatCard = process.env.FLOFI_CLOAK_REVISION ? lazy(() => import('./cl
  * (`after`: the plan and its existing actions, for a conversation shown without the Canvas), and with `reviews` it always shows a Review the
  * conversation holds (there is then no stage panel beside it to show that Review instead). It changes no message, answer or action.
  */
-export type CopilotPresentation = { readonly after?: ReactNode; readonly reviews?: boolean };
+export type CopilotPresentation = { readonly after?: ReactNode; readonly executing?: boolean; readonly walletRow?: boolean; readonly hostsWallet?: boolean; readonly transactionUrls?: ReadonlySet<string>; readonly reviews?: boolean };
 export const CopilotPresentationContext = createContext<CopilotPresentation | null>(null);
 
 /**
@@ -98,8 +100,15 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
   // Leave it above the first request instead of attaching it to each new answer.
   const unmarked = Boolean(presentation?.after) && !messages.some(message => message.plan);
   const firstRequest = unmarked ? messages.findIndex(message => message.role === 'you') : -1;
-  const planAt = firstRequest >= 0 ? firstRequest : presentation?.after ? planCardPlace(messages) : null;
-  const planCard = presentation?.after ? <div key="plan-card" className="copilot-after" aria-live="off">{presentation.after}</div> : null;
+  const planAt = presentation?.walletRow ? null : firstRequest >= 0 ? firstRequest : presentation?.after ? planCardPlace(messages) : null;
+  // Move only the current structured confirmation. Keep its message id, original
+  // option, busy lock and conversation binding checks, including after a locale switch.
+  const offered = last && shownMessage(last, language === 'PT' ? 'PT' : 'EN');
+  const copy = conversationCopy(offered?.language ?? (language === 'PT' ? 'PT' : 'EN'));
+  const confirm = conversation.question === 'CONFIRM_EXECUTION' ? copy.executeYes : conversation.question === 'CONFIRM_CONTINUE' ? copy.continueYes : conversation.question === 'CONFIRM_CONTINUE_REVIEW' ? copy.continueAccept : null;
+  const wallet = presentation?.walletRow && offered && confirm && offered.options?.includes(confirm) ?
+    <CanvasStepButton look={busy ? 'busy' : 'act'} signs name={confirm} kind="conversation-wallet" onClick={() => send(confirm, { pressed: true, from: offered.id })}/> : null;
+  const planCard = presentation?.after ? <div key="plan-card" className="copilot-after" aria-live="off"><ConversationWalletContext.Provider value={wallet}>{presentation.after}</ConversationWalletContext.Provider></div> : null;
   // UX-02: balance shortcuts only under FloFi's latest message when it is the structured amount question the engine still waits for, unchanged.
   const sameRequest = (request: AwaitingAmount | null | undefined, asked: AwaitingAmount | undefined) => !!request && !!asked && request.question === asked.question
     && request.action === asked.action && request.asset === asked.asset && request.network === asked.network;
@@ -171,17 +180,18 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
       // The buttons of FloFi's latest message, and of the others that answered the same message of the person: none of them is older than another.
       const live = written === last || conversation.pressable?.(written.id) === true, pick = press(written.id);
       const offered = live && message.role !== 'you' ? message.options?.filter(option =>
-        option !== ASSIST_COPY.EN.resumeOption && option !== ASSIST_COPY.PT.resumeOption) : undefined;
+        !((wallet || presentation?.hostsWallet) && written === last && option === confirm) && option !== ASSIST_COPY.EN.resumeOption && option !== ASSIST_COPY.PT.resumeOption) : undefined;
       // P0 approved UX (board 05): answers that are all networks become a list of network buttons; any other answers stay suggestion chips.
       const networks = networkChoiceOptions(offered), options = networks ? undefined : offered;
       // BUILD-FLOFI-AI-ORCHESTRATION-001: with a model reading, what was said in another language than the page's stays whole in it: its text, its notes and its buttons.
       const own = conversation.anchored && message.fixedLanguage && message.language ? message.language : null, tl: typeof tr = own ? (value, ...parameters) => translate(own, value, ...parameters) : tr;
       // P08: a message that only asks for the amount is FloFi's open question, shown in the question's own style (the structured request says so, never its wording).
       const asks = message.role === 'ai' && !message.rich && !message.review && !message.question && message.awaitingAmount?.question === message.text;
+      if (presentation?.executing && written.executionNotice) return index === planAt && planCard ? [planCard] : [];
       return [...index === planAt && planCard ? [planCard] : [], row(message.role === 'you', message.id, <div className={`message ${message.role === 'flofi' ? 'system flofi' : message.role}`}>
         {(message.role === 'you' || showLabels) && <small className="sr-only">{tr(message.role === 'you' ? 'YOU' : message.role === 'flofi' || message.role === 'system' && !copilot.enabled ? 'FLOFI' : copilotLabel(message.role, copilot.mode))}</small>}
         {message.role === 'ai' || message.role === 'flofi' ? <SpokenLanguage language={own}>
-          <CopilotMessage question={asks} text={message.text} steps={message.steps} notes={message.role === 'ai' || !message.review ? message.notes : undefined} options={message.review || message.question ? undefined : options} link={message.link} explorer={message.explorer} verbatim={message.verbatim} rich={message.role === 'ai' && message.rich === true} actions={live} disabled={busy} onPick={pick} onAction={suggest}/>
+          <CopilotMessage question={asks} text={message.text} steps={message.steps} notes={message.role === 'ai' || !message.review ? message.notes : undefined} options={message.review || message.question ? undefined : options} link={message.link} explorer={message.explorer?.filter(link => !presentation?.transactionUrls?.has(link.url))} verbatim={message.verbatim} rich={message.role === 'ai' && message.rich === true} actions={live} disabled={busy} onPick={pick} onAction={suggest}/>
           {/* P1-03: the card this change is about, brought into view and focused (presentation only). */}
           {/* BUILD-BITCOIN-WALLET-003: a live native BTC transfer card (every value from the server; nothing sent before Review and signature). */}
           {written.bitcoinSend && <BitcoinChatCard request={written.bitcoinSend}/>}

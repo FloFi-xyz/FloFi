@@ -292,7 +292,7 @@ test.describe('UX-007 fast live quote feedback', () => {
       const card = cards(page).first(); await chooseNetwork(page, card, 'Arbitrum One');
       // The selector moves the Canvas on a phone and leaves it there, so the owner brings the card back with the Canvas's own Fit.
       await page.getByRole('button', { name: 'Fit workflow', exact: true }).click();
-      await expect(card).toBeInViewport({ ratio: 1 });
+      await expect(card).toBeInViewport({ ratio: 0.999999 }); // A zoomed card can have an intersection ratio of 0.99999994.
       await card.getByRole('textbox', { name: 'Source amount (USDC)', exact: true }).fill('250');
       const destination = card.getByRole('group', { name: 'Destination amount (unquoted placeholder)', exact: true });
       // P0 approved UX (board 04): shown with six significant digits on one line, so it is a disclosure; the whole, unrounded value is its title

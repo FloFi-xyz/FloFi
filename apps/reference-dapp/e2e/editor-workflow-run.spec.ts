@@ -61,7 +61,7 @@ async function signedInAccount(page: Page, wallet: string): Promise<AccountSessi
 /** Simulates the Canvas workflow (its current step) from the Canvas lifecycle action; read-only, nothing is signed. */
 async function simulate(page: Page) {
   await openEditorSection(page, 'Build');
-  const action = page.locator('.canvas-primary-action [data-lifecycle-action="simulate"]');
+  const action = page.locator(':is(.canvas-primary-action, .workflow-control) [data-lifecycle-action="simulate"]');
   await expect(action).toBeEnabled({ timeout: 30_000 });
   await action.click();
   // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (B2): a valid simulation offers "Continue to authorization" (UX-05) (to Execute); nothing is accepted from Simulate.

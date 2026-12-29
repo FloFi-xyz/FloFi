@@ -11,7 +11,7 @@ import { projectCanvasAction, type CanvasAction } from '../domain/canvas-lifecyc
 import { lifecycleCanvasExecution } from '../domain/canvas-execution';
 import { projectExecutionLifecycle, type ExecutionLifecycleSource } from '../domain/execution-lifecycle';
 import { reviewFixture, reviewNow } from '../test-utils/review-fixture';
-import { CanvasHostsActionContext, stepButtonLook } from './canvas-step-action';
+import { CanvasHostsActionContext, ChatExecutionContext, WorkflowControl, WorkflowControlContext, WorkflowButton, stepButtonLook } from './canvas-step-action';
 import type { EditorWorkflowRunState } from './editor-workflow-run';
 import type { RunView } from '../workflow-runs/service';
 vi.mock('./simulate-workflow-canvas', () => ({ SimulateWorkflowCanvas: ({ dock, stepAction }: { dock?: ReactNode; stepAction?: { nodeId: string; control: ReactNode } | null }) =>
@@ -85,6 +85,32 @@ describe('the round button under the card', () => {
 });
 
 describe('Execute with the V2 Canvas on screen', () => {
+  it('places one workflow flask on the anchor, with the localized tooltip and a locked loading state', () => {
+    for (const language of ['EN', 'PT'] as const) for (const busy of [false, true]) {
+      const control = <WorkflowButton type="button" disabled={busy} aria-busy={busy}>{language === 'PT' ? 'Simular fluxo' : 'Simulate workflow'}</WorkflowButton>;
+      const html = show(<WorkflowControlContext.Provider value={{ nodeId: 'two', control }}>
+        <WorkflowControl id="one"/><WorkflowControl id="two"/>
+      </WorkflowControlContext.Provider>, { language });
+      expect(html.match(/<button/g)).toHaveLength(1);
+      expect(html).toContain(busy ? 'aria-busy="true"' : 'data-look="act"');
+      if (!busy) expect(html).toContain(language === 'PT' ? 'title="Simular fluxo"' : 'title="Simulate workflow"');
+      else expect(html).toContain('canvas-cta-spinner');
+    }
+  });
+  it('names the action it holds, so a refresh is never announced as a simulation', () => {
+    const control = <WorkflowButton type="button">Refresh &amp; review</WorkflowButton>;
+    const html = show(<WorkflowControlContext.Provider value={{ nodeId: 'one', control }}><WorkflowControl id="one"/></WorkflowControlContext.Provider>);
+    expect(html).toContain('aria-label="Refresh &amp; review"'); expect(html).not.toContain('Simulate workflow');
+  });
+  it('uses the same single step control in chat without mounting a second graph or execution summary', () => {
+    const props = data([{ step: 'approval', state: 'CONFIRMED' }], { stepAction });
+    const html = show(<ChatExecutionContext.Provider value={action => <li>{action?.control}</li>}>
+      <ExecuteWorkspace {...props}/>
+    </ChatExecutionContext.Provider>);
+    expect(html.match(/ROUND/g)).toHaveLength(1);
+    expect(html).not.toMatch(/execution-summary|data-card|canvas-review-dock/);
+    expect(html).toContain('View in dashboard');
+  });
   const stepAction = { nodeId: 'swap-1', control: createElement('button', { type: 'button' }, 'ROUND') };
   it('draws the action under the card there, and nowhere on the Canvas when the Canvas does not host it', () => {
     const live = data([{ step: 'swap', state: 'PENDING' }], { stepAction, actionInFooter: true });

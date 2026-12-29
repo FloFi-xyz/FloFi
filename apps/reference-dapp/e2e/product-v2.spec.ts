@@ -266,7 +266,7 @@ for (const touchPhone of [false, true]) test.describe(`P03 on ${touchPhone ? 'a 
     await simulate.click();
     await expect(app.locator('.editor-stepper [aria-current="step"]')).toContainText('Simulate');
     await expect.poll(() => quantity(page)).toEqual([['1500000']]);
-    await expect(app.locator('[data-lifecycle-action="processing"]')).toHaveText('Simulating workflow…');
+    await expect(app.locator('[data-lifecycle-action="processing"]')).toHaveAccessibleName('Simulating workflow…');
     release();
     await expect(app.locator('[data-lifecycle-action="processing"]')).toHaveCount(0);
     // The saved step: typing alone changes it, and Simulate stays available. How the first simulation ended words the action (a result that expired on a
@@ -301,14 +301,14 @@ for (const touchPhone of [false, true]) test.describe(`P03 on ${touchPhone ? 'a 
     await amount.fill('');
     await amount.pressSequentially('1.50');
     await app.getByRole('button', { name: 'Simulate workflow', exact: true }).click();
-    await expect(processing).toHaveText('Simulating workflow…');
+    await expect(processing).toHaveAccessibleName('Simulating workflow…');
     // Longer than any other wait of that press: it is still this simulation's turn.
     await page.waitForTimeout(6_000);
-    await expect(processing).toHaveText('Simulating workflow…');
+    await expect(processing).toHaveAccessibleName('Simulating workflow…');
     const simulated = page.waitForRequest(request => request.method() === 'POST' && Boolean(request.postData()?.includes('1500000')) && new URL(request.url()).pathname === '/app');
     known();
     await simulated;
-    await expect(processing).toHaveText('Simulating workflow…');
+    await expect(processing).toHaveAccessibleName('Simulating workflow…');
     release();
     await expect(processing).toHaveCount(0);
     expect((await walletRequests(page)).filter(method => /send|sign/i.test(method))).toEqual([]);

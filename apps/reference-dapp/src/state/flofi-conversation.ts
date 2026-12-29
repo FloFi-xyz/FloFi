@@ -617,7 +617,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
    * (model notes the message carries).
    */
   const say = (scope: number, language: ConversationLanguage, build: (language: ConversationLanguage, c: Copy) => Rendering,
-    role: ChatMessage['role'] = 'flofi', fixed: Partial<ChatContent> & Pick<ChatMessage, 'focus' | 'steps' | 'awaitingAmount' | 'bitcoinSend' | 'bitcoinBridge' | 'guardians' | 'recall'> = {}) => {
+    role: ChatMessage['role'] = 'flofi', fixed: Partial<ChatContent> & Pick<ChatMessage, 'executionNotice' | 'focus' | 'steps' | 'awaitingAmount' | 'bitcoinSend' | 'bitcoinBridge' | 'guardians' | 'recall'> = {}) => {
     const render = (l: ConversationLanguage): ChatContent => { const out = build(l, conversationCopy(l)); return typeof out === 'string' ? { text: out } : { text: out[0], ...out[1] ?? {} }; };
     const variants = { EN: render('EN'), PT: render('PT') };
     // BUILD-FLOFI-AI-ORCHESTRATION-001: with a model reading the conversation, what FloFi says by itself is part of it: "did it work?" has something to be about. It keeps a line of its own and never the figures.
@@ -1925,6 +1925,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       // BUILD-FLOFI-E2E-RELIABILITY-001: a Continue whose binding no longer holds (quote expired, wallet or network changed) is retired too.
       // An expired quote of a continuation the owner started here is re-quoted once by the follow-up (which says so); otherwise FloFi says why.
       if (bridge.controls.requesting || watch.current?.continuing) return;
+      // Continued from its card or chat row: that action answered the question. The run stays followed; nothing reads as lapsed.
+      const run = currentExecution(bridge.progress);
+      if (!bridge.controls.canContinue && run?.runKey === open.open.runKey && run.fingerprint !== open.open.fingerprint) { setQuestion(null); setTick(n => n + 1); return; }
       const lapsed = bindingIssue(open.open.binding, bridge);
       if (!lapsed) return;
       setQuestion(null);
@@ -1936,7 +1939,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     // P0 hotfix (execution continuity): the owner already authorized this Review in Execute and its run started, or the whole workflow completed:
     // the question was answered by that action. It closes quietly — never a "no longer valid / review again" message about a step that ran.
     // P02: also while its binding still holds, or a finished workflow kept asking for its last step.
-    if (bridge.sequence?.finished || bridge.authorization.accepted && currentExecution(bridge.progress)?.started) { setQuestion(null); return; }
+    if (bridge.sequence?.finished) { setQuestion(null); return; }
+    // The conversation follows the run it asked about, wherever it was authorized, so the chat and the Canvas state the same progress.
+    if (bridge.authorization.accepted && currentExecution(bridge.progress)?.started) { setQuestion(null); follow(session.current, open.language, true); return; }
     const issue = bindingIssue(open.open.binding, bridge);
     if (!issue) return;
     // P02: authorized in Execute, and its run is not on record yet: not a Review that lapsed. What follows decides (an answer here is still checked first).
@@ -2090,7 +2095,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
             ...pages.length ? { explorer: pages.map(operation => ({ url: operation.explorer!, label: translate(language, 'View transaction') })) } : {} }]; });
         return;
       }
-      if (phase === 'AWAITING_WALLET') say(followed.scope, language, language => translate(language, 'Confirm or decline the reviewed request in your wallet.'));
+      if (phase === 'AWAITING_WALLET') say(followed.scope, language, language => translate(language, 'Confirm or decline the reviewed request in your wallet.'), 'flofi', { executionNotice: true });
       else if (phase === 'UNCERTAIN') say(followed.scope, language, (language, c) => [status(language), check ? { options: [c.checkStatus] } : {}]);
       else if (phase === 'COMPLETED' || phase === 'PARTIAL' || phase === 'FAILED' || phase === 'REFUNDED') {
         watch.current = null;
@@ -2110,8 +2115,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
           ...startNew ? { options: [c.startNew] } : {}, ...pages.length ? { explorer: explorer(language) } : {} }]);
         return;
       } else if (phase === 'RECONCILING') {
-        if (whole) say(followed.scope, language, language => status(language));
-        else { const message = live.message; say(followed.scope, language, language => translate(language, message)); }
+        if (whole) say(followed.scope, language, language => status(language), 'flofi', { executionNotice: true });
+        else { const message = live.message; say(followed.scope, language, language => translate(language, message), 'flofi', { executionNotice: true }); }
       }
     }
     const continuation = `${live.runKey}:${live.fingerprint}`, next = executionContinuation(bridge);
@@ -2123,7 +2128,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       followed.requoted = next!.key; requoteNext(followed.scope, language, next!, true);
       return;
     }
-    if (!ownerBoundNext && bridge.controls.canContinue && followed.continued !== continuation && !questionRef.current && !(next && declined.current.has(next.key))) {
+    if (!ownerBoundNext && bridge.controls.canContinue && !bridge.controls.authorizing && followed.continued !== continuation && !questionRef.current && !(next && declined.current.has(next.key))) {
       const binding = reviewBinding(bridge);
       if (!binding) return;
       followed.continued = continuation;

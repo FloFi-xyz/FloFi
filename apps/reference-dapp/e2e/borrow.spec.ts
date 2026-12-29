@@ -67,7 +67,7 @@ test('read-only simulation blocks unsafe Borrow before Review',async({page})=>{
   await details.locator('summary').click();
   await expect(page.getByRole('region',{name:'Risk and attention',exact:true})).toContainText('This action would leave the lending position below its required safety limit.');
   await expect(details).toContainText('requires a fresh Review');
-  await expect(page.locator('.canvas-primary-action').getByRole('button',{name:'Simulate workflow',exact:true})).toBeVisible();
+  await expect(page.locator('.canvas-primary-action, .workflow-control').getByRole('button',{name:'Simulate workflow',exact:true})).toBeVisible();
   await expect(page.getByRole('button', { name: 'Authorize in wallet', exact: true })).toHaveCount(0);
   expect(await supplySendCount(page)).toBe(0);
 });

@@ -12,7 +12,7 @@ import { editorSectionAction, editorSectionWorkspace, expectEditorSection, openB
 
 test.skip(process.env.FLOFI_SWAP_EXECUTION_E2E !== 'MOCKED_LOOPBACK_ONLY', 'Requires the opt-in loopback swap execution harness');
 test.setTimeout(90_000);
-const summary = (page: Page) => page.locator('.execution-summary');
+const summary = (page: Page) => page.locator('.execution-summary, .execution-navigation');
 /** BUILD0-UX-001: the chat-first Execute status panel (always visible) offers Create new workflow beside Return to Build. */
 const createNew = (page: Page) => page.locator('.execution-status-panel, [data-v2-foot]').getByRole('button', { name: 'Create new workflow', exact: true });
 // BUILD-FLOFI-UX-EDITOR-FINOPS-001: the stage's one lifecycle action (the footer, an execution's timeline, or the Simulate panel before a result).
@@ -29,6 +29,7 @@ async function authorizeInWallet(page: Page, owner: Awaited<ReturnType<typeof se
   await expect(authorize(page)).toHaveAttribute('data-lifecycle-action', 'approve');
   expect(owner.requested()).toBe(count - 1);
   await authorize(page).click();
+  if (await page.locator('.step-review[open]').count()) await page.locator('.step-review[open] [data-confirm-step]').click();
   await expectWaitingForWallet(page, owner, count);
 }
 async function control(request: APIRequestContext, method: string, params: unknown[] = []) {
@@ -130,7 +131,7 @@ async function simulateAndExecute(page: Page, owner: Awaited<ReturnType<typeof s
   const simulate = cta(page).getByRole('button', { name: 'Simulate workflow', exact: true });
   await expect(simulate).toBeEnabled({ timeout: 30_000 });
   owner.hold(); await simulate.click();
-  await expect(processing(page)).toHaveText('Simulating workflow…'); await expect(processing(page)).toBeDisabled();
+  await expect(processing(page)).toHaveAccessibleName('Simulating workflow…'); await expect(processing(page)).toBeDisabled();
   await expect(processing(page)).toHaveAttribute('aria-busy', 'true');
   await expect(cta(page).locator('[data-lifecycle-action="status"]')).toHaveCount(0);
   await expect.poll(owner.held).toBeGreaterThan(0); const held = owner.held();
@@ -385,10 +386,13 @@ async function simulateAndReadLimits(page: Page) {
   const text = await (await openPublicReviewPanel(page)).innerText();
   // The Review the owner authorizes (Execute, C1) states the same minimum for the same limit; nothing is accepted or requested by opening it.
   await openReview(page, { timeout: 30_000 });
+  if (await authorize(page).getAttribute('aria-haspopup') === 'dialog') await authorize(page).click();
   const review = editorSectionWorkspace(page, 'Execute').locator('.review-panel-execute, .editor-review-block').first();
   await expect(review).toBeVisible();
   await expect(review).not.toContainText('Technical details');
-  return { slippage: appliedLimit(text), maximum: appliedLimit(await review.innerText()), text };
+  const maximum = appliedLimit(await review.innerText());
+  if (await page.locator('.step-review[open]').count()) await page.keyboard.press('Escape');
+  return { slippage: appliedLimit(text), maximum, text };
 }
 
 test('BUILD-FIX-UX-001: a new swap starts at 100 bps; slippage and amount apply directly and each fresh simulation and Review uses them', async ({ page, request, networkGuard }) => {

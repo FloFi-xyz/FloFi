@@ -60,7 +60,8 @@ import { knownLiveEstimate } from '../state/build-estimate';
 import { counterpartSelection, invertCryptoSelection, cryptoInputOf, followOnSelectionFrom, cryptoNetworks, newCardProfile, solanaOnlyLendingStart, cryptoSelectionOf, cryptoProfile, cryptoTokenOptions, selectCryptoNetwork, selectCryptoToken, canSelectCryptoAssets, lendingAction, lendingMarketChoices, lendingProtocols, selectCryptoMarket, selectCryptoProtocol, type CryptoSelection, type CryptoAction } from '../domain/crypto-action-picker';
 import { solanaLendingDetails, solanaLendingMarketOption } from '../domain/solana-lending-authoring';
 import { actionReviewValue, amountEditNeedsReview, FOLLOW_ON_SELECTION_MESSAGES, keptBridgeRecipient, type CanvasActionSetup } from '../domain/canvas-action-setup';
-import { EDGE_STROKE, SimulateWorkflowCanvas } from './simulate-workflow-canvas';
+import { WorkflowControl } from './canvas-step-action';
+import { EDGE_STROKE, NodeActions, SimulateWorkflowCanvas } from './simulate-workflow-canvas';
 import { CANVAS_VISUAL_LABEL, canvasExecutionFor, edgeExecution, type CanvasExecution } from '../domain/canvas-execution';
 import { composerActions, composerSummary, composerNodeState, composerConnections, singleAmountProposalTarget, solanaLendingAmountKind, solanaLendingDetailLine } from '../domain/composer-presentation';
 import { canDeleteCanvasEdge, canDeleteCanvasNode, isTextEntry } from '../domain/canvas-keyboard';
@@ -88,9 +89,9 @@ export type SimulationOverlay = { readonly symbol: Symbol; readonly expected: st
 /** `solana`/`solanaKind`/`solanaProvider` mark a live-provider runtime card (Solana runtimes and the Base Sepolia Uniswap position). */
 type CardData = { overview?: boolean; lending?: boolean; title: string; amount: string; runtime?: CrossChainRuntimeStatus; locked: boolean; selected: boolean; supply: boolean; chain?: string; risk?: string; swap: boolean; solana?: boolean; solanaKind?: string; solanaProvider?: string; bridge: boolean; liquidity: boolean; composition: boolean; bridgeSwap: boolean; across: boolean; crossChain: boolean; preparation: boolean;
   simulate?: { expected: string; minimum: string } | null };
-function WorkflowCard({ data }: NodeProps) {
+function WorkflowCard({ id, data }: NodeProps) {
   const { t: tr } = useLocale();
-  if (data.composer) return <ComposerCard data={data as ComposerCardData}/>;
+  if (data.composer) return <><ComposerCard data={data as ComposerCardData}/><NodeActions><WorkflowControl id={id}/></NodeActions></>;
   const card = data as CardData;
   if (card.overview) return <div className="flow-card">
     <Handle type="target" position={card.lending ? Position.Top : Position.Left} isConnectable={false}/>

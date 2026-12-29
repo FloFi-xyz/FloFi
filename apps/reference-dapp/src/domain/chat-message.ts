@@ -10,6 +10,8 @@ import { inTimeZone } from './automation-zone';
  * is never authority for any workflow, Review, wallet or execution fact.
  */
 export type ChatMessage = {
+  /** A transient wallet/settlement announcement already shown by the live plan. */
+  readonly executionNotice?: boolean;
   readonly id: number; readonly role: 'you' | 'system' | 'ai' | 'flofi'; readonly text: string;
   readonly notes?: readonly string[]; readonly options?: readonly string[];
   /** BUILD-FLOFI-UNIFIED-COPILOT-001: a FloFi page that answers a "where/how" question (a relative path from the platform guide). */

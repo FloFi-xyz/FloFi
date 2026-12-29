@@ -2,7 +2,7 @@
 'use client';
 import { useLocale } from '../i18n/locale';
 
-import type { ReactNode } from 'react';
+import { useContext, type ReactNode } from 'react';
 import type { CanvasExecution } from '../domain/canvas-execution';
 import { useExecutionControls, type ExecutionControls } from '../state/execution-controls';
 import { CanvasLifecycleAction } from './canvas-lifecycle-action';
@@ -23,7 +23,7 @@ import { STEPS_COMPLETED, type WorkflowProgressView } from '../domain/workflow-p
 import { SequenceContinuationPanel, WorkflowProgressList, type SequenceContinuation } from './workflow-progress-panel';
 import { ExecutionObservedAmounts, ExecutionResultNotes, ExecutionResultSummary, ExecutionTransactionLinks } from './execution-result-summary';
 import { projectLiveExecutionResult } from '../domain/execution-receipt';
-import { useCanvasHostsAction, type CanvasStepAction } from './canvas-step-action';
+import { CompactRunContext, ChatExecutionContext, StepReviewContext, useCanvasHostsAction, type CanvasStepAction } from './canvas-step-action';
 import { TokenAmountText } from './token-amount-text';
 
 export type ExecuteWorkspaceProps = ExecutionWorkspaceState & {
@@ -120,7 +120,9 @@ export function ExecuteWorkspace(props: ExecuteWorkspaceProps) {
   const statusLabel = live ? verifying ? verificationLabel : canContinue ? continuationLabel : result?.label ?? interactionLabel ?? recovery?.label ?? live.label : requesting && !execution.started ? 'Preparing execution…' : view.label;
   const statusMessage = live ? verifying ? verificationMessage : canContinue ? continuationMessage : result?.message ?? interactionMessage ?? recovery?.message ?? live.message : view.message;
   const detailsOnly = Boolean(props.detailsOnly);
-  const canvasHosts = useCanvasHostsAction() && detailsOnly, stepAction = canvasHosts ? props.stepAction ?? null : null;
+  const chat = useContext(ChatExecutionContext);
+  const canvasHosts = useCanvasHostsAction() && detailsOnly;
+  let stepAction = canvasHosts ? props.stepAction ?? null : null;
   // The shell computes the Canvas execution for the Canvas workflow itself and the Canvas checks that identity again against the workflow it draws
   // (exact id and revision). Execute keeps the Canvas for a live run only when that execution includes this very run; otherwise the timeline stays.
   const canvasRun = props.canvasExecution?.started ? props.canvasExecution : null;
@@ -216,29 +218,45 @@ export function ExecuteWorkspace(props: ExecuteWorkspaceProps) {
   </div>;
   // C1/C2: with the Review shown (before anything is authorized), it states the status itself (valid until / expired), so the generic status line
   // and the authorization line would only repeat it.
-  // BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P05): while an execution runs on the Canvas, its cards state every step, amount and result. The panel keeps the
-  // transactions, the way back and the Dashboard, plus what the owner must read: a Review offered for the next request, a problem, or a refusal.
-  const refusalNotes = live ? projectLiveExecutionResult(live).notes.length > 0 : false;
-  // On a phone the graph comes before this panel only when there is nothing to read in it first (a whole-workflow run says so of itself).
-  const actionsOnly = Boolean(live && !props.review && !refusalNotes && !['attention', 'blocked'].includes(tone) && !recovery?.contextIssue);
-  const actionsPanel = <section className="execution-summary execution-status-panel panel" data-execution-actions={actionsOnly ? '' : undefined} aria-label={tr(result ? 'Execution result' : 'Execution status')}>
-    {props.review}
-    {/* A whole-workflow run states its own problems: the step-by-step path's status ("Simulate again") says nothing about it. */}
-    {!grouped && (['attention', 'blocked'].includes(tone) || live && recovery?.contextIssue ? status : <p className="sr-only" role="status">{tr(statusLabel)}</p>)}
-    {live && <><ExecutionResultNotes live={live}/><ExecutionObservedAmounts live={live}/></>}
-    {!grouped && notices}
-    {!live && props.workflowRun}
-    <div className="execute-actions simulation-workspace-actions execution-status-actions execution-panel-actions">
-      {live && <ExecutionTransactionLinks live={live}/>}
-      {connectWallet && stageActions}
-      <button type="button" className="simulation-back" onClick={backToBuild}>{tr('Back to Canvas')}</button>
-      {props.openDashboard && <button type="button" className="simulation-back execution-dashboard-link" onClick={props.openDashboard}>{tr('View in dashboard')}</button>}
-    </div>
-  </section>;
+  // V2 keeps the active request on the node or chat row. Review stays attached to that
+  // request, including updated limits, recipients and the existing consent handlers.
+  if (canvasHosts) {
+    const next = continuation && continuation.status !== 'COMPLETED' ? <SequenceContinuationPanel continuation={continuation} progress={progress}
+      steps={false} actionOnCanvas={Boolean(stepAction)} action={props.primaryAction ?? <CanvasLifecycleAction {...props} controls={controls}/>}/> : null;
+    const review = next ?? (grouped ? props.workflowRun : props.review);
+    const needsReview = stepAction?.reviewFirst && Boolean(review);
+    // A first signature is never offered without the review that precedes it.
+    if (stepAction?.reviewFirst && !review) stepAction = null;
+    const attention = !grouped && !continuation && (['attention', 'blocked'].includes(tone) || recovery?.contextIssue);
+    const actionsOnly = live && !attention && !props.review && !projectLiveExecutionResult(live).notes.length;
+    return <section className="execute-workspace compact-execution" aria-label={tr('Workflow execution workspace')}>
+      <StepReviewContext.Provider value={needsReview ? review : null}>
+        {live && !canvasLive && !needsReview && props.review}
+        {live && !canvasLive ? <ExecutionTimeline progress={live} result={result} workflowName={workflowName} backToBuild={backToBuild}
+          checkingOperation={verifying && !recovery?.recordOnly ? recovery?.operationId ?? null : null}
+          primaryAction={props.primaryAction ?? <CanvasLifecycleAction {...props} controls={controls}/>}/> : chat ? chat(stepAction) : <div className="execute-workspace-grid stage-grid-single">
+          <SimulateWorkflowCanvas workflowName={workflowName} stage="execute" execution={canvasLive ?? canvasRun} stepAction={stepAction} foot={false} dockLabel={null}/>
+        </div>}
+      </StepReviewContext.Provider>
+      <div className="execution-navigation" data-execution-actions={actionsOnly ? '' : undefined}>
+        {attention ? status : live && <span className="sr-only" role="status">{tr(statusLabel)}</span>}
+        {live && <><ExecutionResultNotes live={live}/><ExecutionObservedAmounts live={live}/></>}
+        {!grouped && notices}
+        <CompactRunContext.Provider value={true}>
+          {!needsReview && next}
+          {!live && !continuation && props.workflowRun}
+        </CompactRunContext.Provider>
+        {connectWallet && stageActions}
+        {!chat && live && <ExecutionTransactionLinks live={live}/>}
+        <button type="button" className="simulation-back" onClick={backToBuild}>{tr('Back to Canvas')}</button>
+        {props.openDashboard && <button type="button" className="simulation-back execution-dashboard-link" onClick={props.openDashboard}>{tr('View in dashboard')}</button>}
+      </div>
+    </section>;
+  }
   const reviewShown = Boolean(props.review && !continuation);
   // …except a blocker the Review does not state: execution unavailable (with its reason) or already started is always said beside it.
   const blockerBesideReview = !live && ['Execution unavailable', 'Execution already started'].includes(statusLabel);
-  const statusPanel = reviewBlock ? reviewPanel : canvasHosts && (live && canvasLive || !live && !continuation && props.runStarted) ? actionsPanel : <section className={`execution-summary execution-status-panel panel${result ? ' execution-result-summary' : ''}`} aria-label={tr(result ? 'Execution result' : 'Execution status')}>
+  const statusPanel = reviewBlock ? reviewPanel : <section className={`execution-summary execution-status-panel panel${result ? ' execution-result-summary' : ''}`} aria-label={tr(result ? 'Execution result' : 'Execution status')}>
     {reviewShown && props.review}
     {/* A live run keeps its own status beside a Review offered for its next request; before a run, the Review states the status itself. */}
     {!grouped && (live || !reviewShown || blockerBesideReview) && status}

@@ -57,7 +57,7 @@ async function setup(page: Page, request: APIRequestContext, options: { chain?: 
 }
 /** The runtime's availability read has answered (a cold server answers it late). */
 async function runtimeReady(page: Page) {
-  await expect(page.locator('.canvas-primary-action [data-lifecycle-action="simulate"]')).toBeEnabled({ timeout: 30_000 });
+  await expect(page.locator(':is(.canvas-primary-action, .workflow-control) [data-lifecycle-action="simulate"]')).toBeEnabled({ timeout: 30_000 });
 }
 async function added(page: Page, sentence: string, text: RegExp | string) {
   await say(page, sentence);
@@ -69,16 +69,61 @@ async function executeStep(page: Page, owner: Awaited<ReturnType<typeof setup>>,
   await pick(page, 'Yes, I confirm');
   await expect(flofi(page)).toContainText(`Would you like to execute step ${step} of ${total} now?`);
   const before = owner.requested();
-  await pick(page, 'Yes, execute');
+  const inExecute = await page.locator('.compact-execution').count() > 0;
+  if (inExecute) {
+    await expect(flofi(page).getByRole('button', { name: 'Yes, execute', exact: true })).toHaveCount(0);
+    await page.locator('[data-canvas-close]').click();
+    await page.locator('.chat-step-action button[aria-haspopup="dialog"]').click();
+    await page.locator('.step-review[open] [data-confirm-step]').click();
+    await page.locator('[data-open-canvas]').click();
+  } else await pick(page, 'Yes, execute');
   await expect.poll(owner.requested).toBe(before + 1);
   await owner.confirm();
   // BUILD-FLOFI-E2E-RELIABILITY-001: FloFi names what landed (an approval is never the swap) and what has not been sent yet.
   await expect(flofi(page)).toContainText(/Approve \w+ is confirmed on-chain\. An approval only allows the spend; it is not the action itself\./, { timeout: 30_000 });
   await expect(flofi(page)).toContainText('Swap has not been sent yet and needs its own confirmation in your wallet. Continue to your wallet?');
-  await pick(page, 'Continue');
+  if (inExecute) await page.locator('.canvas-step-action').getByRole('button', { name: 'Continue to swap' }).click();
+  else await pick(page, 'Continue');
   await expect.poll(owner.requested).toBe(before + 2);
   await owner.confirm();
 }
+
+test('V2 chat signs each swap in its row and preserves the pending request across Canvas navigation', async ({ page, request, networkGuard }, testInfo) => {
+  const owner = await setup(page, request);
+  await added(page, 'swap 1 USDC to WETH on Base Sepolia slippage 50 bps', 'Swap added to your workflow: 1 USDC');
+  await added(page, 'swap 0.001 WETH to USDC on Base Sepolia slippage 50 bps', 'Swap added to your workflow: 0.001 WETH');
+  await runtimeReady(page);
+  await page.locator('[data-canvas-close]').click({ timeout: 10_000 });
+  await pick(page, 'Review workflow');
+  const plan = chat(page).locator('.copilot-after');
+  const button = plan.locator('.chat-step-action button[data-lifecycle-action="conversation-wallet"]');
+  for (const step of [0, 1]) {
+    await expect(flofi(page)).toContainText(`Here is the review of step ${step + 1} of 2.`, { timeout: 45_000 });
+    await pick(page, 'Yes, I confirm');
+    for (const requestIndex of [1, 2]) {
+      await expect(button).toHaveCount(1, { timeout: 45_000 });
+      await expect(plan.locator('ol > li').nth(step).locator('.chat-step-action button[data-lifecycle-action="conversation-wallet"]')).toBeEnabled();
+      if (requestIndex === 1) await page.screenshot({ path: testInfo.outputPath(`chat-step-${step + 1}.png`) });
+      await button.click();
+      const requests = 2 * step + requestIndex;
+      await expect.poll(owner.requested).toBe(requests);
+      if (requests === 1) {
+        await page.locator('[data-open-canvas]').click({ timeout: 10_000 });
+        await page.locator('[data-canvas-close]').click({ timeout: 10_000 });
+        await expect(plan).toHaveCount(1);
+        expect(owner.requested()).toBe(requests);
+      }
+      await owner.confirm();
+    }
+    await expect(plan.locator('[data-step-state="done"]')).toHaveCount(step + 1, { timeout: 45_000 });
+    await expect(plan).toContainText('0.0005');
+  }
+  await expect(button).toHaveCount(0);
+  await expect(plan.getByRole('button', { name: 'View in dashboard' })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('chat-complete.png') });
+  expect(await owner.sends()).toBe(4);
+  networkGuard.assertClean();
+});
 
 test('Swap → Swap funded by the first: each step simulated, confirmed, signed and reconciled in order; the second spends what the first delivered', async ({ page, request, networkGuard }) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
@@ -149,7 +194,9 @@ test('P0 hotfix: step 2 continues in Execute without the Simulate stage; N of N 
   await executeStep(page, owner, 1, 2);
   // Step 1 reconciled: the stage stays Execute and step 2 continues here — simulated by FloFi (read-only), presented inline, never "Review required".
   const next = page.locator('.sequence-continuation[data-sequence-step="2/2"]');
-  await expect(next).toBeVisible({ timeout: 45_000 });
+  await expect(workspace.locator('.canvas-step-action button[aria-haspopup="dialog"]')).toBeEnabled({ timeout: 45_000 });
+  await workspace.locator('.canvas-step-action button[aria-haspopup="dialog"]').click();
+  await expect(next).toBeVisible();
   await expectEditorSection(page, 'Execute');
   // P07: what step 1 delivered is on its own card, proven by its record; the panel says only what step 2 will do.
   const stepCards = workspace.locator('.simulation-workflow-canvas .composer-card');
@@ -163,6 +210,7 @@ test('P0 hotfix: step 2 continues in Execute without the Simulate stage; N of N 
   await expect(workspace).not.toContainText(/Review required|Simulate again|Back to simulation|Workflow changed/);
   expect(owner.requested()).toBe(2); expect(await owner.sends()).toBe(2);
 
+  await page.keyboard.press('Escape');
   // Reload mid-sequence: the Canvas (both cards, same identity) and the progress come back; step 1 is never offered again. After a reload FloFi
   // does not simulate by itself: the owner's click simulates step 2 here, still in Execute.
   await reloadBuilder(page);
@@ -170,7 +218,7 @@ test('P0 hotfix: step 2 continues in Execute without the Simulate stage; N of N 
   expect((JSON.parse(await readWorkflowIr(page)) as { workflowId: string }).workflowId).toBe(authored.workflowId);
   await openEditorSection(page, 'Execute');
   const resumed = page.locator('.sequence-continuation[data-sequence-step="2/2"]');
-  await expect(resumed).toBeVisible({ timeout: 45_000 });
+  await expect(resumed).toBeAttached({ timeout: 45_000 });
   await expect(resumed).toContainText('1 of 2 steps completed');
   await expect(workspace.locator('.canvas-execution-badge[data-visual="done"]')).toHaveCount(1);
   if (await resumed.getAttribute('data-continuation-status') !== 'READY') {
@@ -184,6 +232,7 @@ test('P0 hotfix: step 2 continues in Execute without the Simulate stage; N of N 
 
   // One owner click accepts step 2's own fresh Review and opens its wallet request; the stage stays Execute.
   await runAction(page).getByRole('button', { name: AUTHORIZE_REVIEW }).click();
+  await page.locator('.step-review[open] [data-confirm-step]').click();
   await expect.poll(owner.requested).toBe(3);
   // The chat follows the same execution: a Review authorized here never reads there as one that lapsed.
   await expect(chat(page)).not.toContainText('This review can no longer be authorized');
@@ -315,7 +364,7 @@ for (const width of [1920, 1440, 1280, 1024, 390, 375]) test(`chat-first layout 
   expect(await overflow()).toBeLessThanOrEqual(0);
   await page.screenshot({ path: testInfo.outputPath(`build-${width}.png`) });
   for (const [name, grid, summary, details] of [['Simulate', '.simulate-workspace-grid', '.simulation-summary', '.review-panel-technical'],
-    ['Execute', '.execute-workspace-grid', '.execution-summary', null]] as const) {
+    ['Execute', '.execute-workspace-grid', ROLLBACK_SHELL ? '.execution-summary' : '.execution-navigation', null]] as const) {
     await openEditorSection(page, name);
     await expect(page.locator(grid)).toBeVisible();
     if (name === 'Simulate') {

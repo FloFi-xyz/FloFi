@@ -155,7 +155,7 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     await expect(plan).toContainText('0.025 WETH', { timeout: 30_000 });
     // The existing navigation opens Review without accepting it. Stop before the wallet action.
     await plan.locator('[data-lifecycle-action="review-operation"]').click();
-    const authorize = plan.locator('[data-v2-foot] [data-lifecycle-action="approve"]');
+    const authorize = plan.locator('.chat-step-action [data-lifecycle-action="approve"]');
     await expect(authorize).toBeEnabled();
     await expect(authorize).toHaveAttribute('data-lifecycle-action', 'approve');
     await expect(page.locator('[data-lifecycle-action="approve"]')).toHaveCount(1);

@@ -18,7 +18,7 @@ import { lendingPositionPreparationRefusal } from '../domain/solana-lending-posi
 import { solanaLendingProtocolOfWorkflow, type SolanaLendingInput } from '../domain/solana-lending-authoring';
 import { selectOwnerRuntime, type OwnerRuntimeSignals } from '../domain/runtime-selection';
 import { compositionWorkflow, deliveredByRun, DELIVERY_READABLE, deliveredByRecord, localExecutionHolds, SEQUENCE_RUNTIMES, SINGLE_CARD_RUNTIMES, singleCardFallsBack, sequenceOrder, stepAssets,
-  type SequenceStep } from '../domain/workflow-sequence';
+  stepRuntimeWorkflow, type SequenceStep } from '../domain/workflow-sequence';
 import { universalBridgeDetails } from '../domain/universal-bridge-authoring';
 import { routerDetails } from '../domain/router-authoring';
 import { openRecord, ownerByRecord, payerByRecord } from '../domain/sequence-restore';
@@ -83,7 +83,7 @@ import { EditorRunAction } from './editor-run-action';
 import { FundingRunAction } from './funding-run-action';
 import { EditorWorkflowRunCardAction, EditorWorkflowRunPanel, EditorWorkflowRunPrimaryAction, runCardAction, EditorWorkflowSimulateAction, batchPaymentRunBlocked, executedRunOwner, solanaBatchWorkflow, useEditorWorkflowRun, wholeReviewStatus } from './editor-workflow-run';
 // Client-safe (FE-BATCH-02/03): never `editor/workflow-strategy`, which reaches server-only modules (`app-shell-client-safety.test.tsx`).
-import { stepButtonLook, UnlessCanvasHosts, type CanvasStepAction } from './canvas-step-action';
+import { WorkflowButton, stepButtonLook, UnlessCanvasHosts, type CanvasStepAction } from './canvas-step-action';
 import { canvasRunOrder, loneCardRunVerdict } from '../domain/batch-run-record';
 import { batchPaymentDraftTotal } from '../domain/batch-payment-authoring';
 import { EditorChromeProvider, EditorStageHead, type EditorChrome } from './editor-chrome';
@@ -270,6 +270,14 @@ export type ShellView = {
    */
   forgetConversation(subject: string): void;
   /** Editor only: the footer of the stage shown, and which pane a phone-width screen shows. */
+  readonly hostsWallet?: boolean;
+  readonly chatExecution?: {
+    active: string | null;
+    nodes: NonNullable<ReturnType<typeof shellCanvasExecution>>['nodes'];
+    steps: NonNullable<ReturnType<typeof currentExecution>>['steps'];
+    links: Map<string, string[]>;
+  };
+  readonly workflowControl?: CanvasStepAction | null;
   readonly footer?: ReactNode; readonly mobilePane?: string | undefined;
   /**
    * What "Repetir" must respect before it presses the footer's own Simulate: whether this plan's simulation is one only the owner starts (FIX-07,
@@ -1208,7 +1216,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const groupedAction = <div className="canvas-lifecycle-control editor-run-control">
     {/* A single card shows no workflow-run note (final frontend-ux review): its one action is followed like the card's own flow. */}
     {groupedRunFollowed && !singleCardRun && <p className="canvas-sequence-note" role="note">{tr('This workflow runs as one workflow run: follow it in Execute.')}</p>}
-    <button type="button" className="primary" data-lifecycle-action="workflow-run"
+    <WorkflowButton type="button" className="primary" forward={groupedRunFollowed} aria-busy={workflowRunHere.phase === 'reviewing' || simulateAfterDraft || undefined} data-lifecycle-action="workflow-run"
       onMouseDown={draftToSimulate ? keepField : undefined}
       disabled={(!groupedRunFollowed && Boolean(simulateHeld || batchRunBlocked || simulateAfterDraft)) || ['reviewing', 'authorizing', 'proving', 'wallet', 'confirming'].includes(workflowRunHere.phase)}
       onClick={() => {
@@ -1217,7 +1225,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
         setTab('Simulate');
         if (workflowRunHere.canReview && (!workflowRunHere.review || groupedReviewExpired)) void workflowRunHere.startReview();
       }}>
-      {tr(groupedRunFollowed ? 'Open workflow progress' : workflowRunHere.phase === 'reviewing' || simulateAfterDraft ? 'Simulating workflow…' : 'Simulate workflow')}</button>
+      {tr(groupedRunFollowed ? 'Open workflow progress' : workflowRunHere.phase === 'reviewing' || simulateAfterDraft ? 'Simulating workflow…' : 'Simulate workflow')}</WorkflowButton>
     {!groupedRunFollowed && simulateHeld && <p role="status">{tr(heldReason)}</p>}
     {!groupedRunFollowed && !simulateHeld && batchRunBlocked && <p role="status">{tr(batchRunBlocked)}</p>}
   </div>;
@@ -1348,6 +1356,18 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const canvasExecutionNow = canvasExecutionShown && singleNode && singleShown && singleReceived && singleShown.visual === 'done' && canvasExecutionShown.key.startsWith('run:')
     ? { ...canvasExecutionShown, nodes: { ...canvasExecutionShown.nodes, [singleNode.nodeId]: { ...singleShown,
       received: { amount: singleReceived, unit: null, label: stepAssets(singleNode).ownerReceives ? 'You received' as const : 'Delivered' as const } } } } : canvasExecutionShown;
+  // Once a sequence advances, the active runtime no longer supplies the previous
+  // transactions. Retain the rows in this mounted editor only. A matching completed
+  // record (workflow, revision, owner, node and run) is required to show them.
+  const [receipts, setReceipts] = useState<Map<string, typeof executionProgress.steps>>(new Map());
+  const receiptScope = JSON.stringify([state.workflow.workflowId, state.workflow.revision]);
+  useEffect(() => { setReceipts(new Map()); }, [receiptScope]);
+  useEffect(() => {
+    if (!stepDone || !liveStep || !stepRunKey || !stepOwner || !sequence || awaitingDelivery) return;
+    const key = JSON.stringify([receiptScope, stepOwner, sequence.current.nodeId, stepRunKey]);
+    const steps = liveStep.steps;
+    setReceipts(previous => previous.has(key) ? previous : new Map(previous).set(key, steps));
+  }, [receiptScope, stepDone, stepOwner, stepRunKey, awaitingDelivery, sequence?.cursor]);
   const canvasExecutionKey = canvasExecutionNow ? JSON.stringify(canvasExecutionNow) : null;
   const canvasExecution = useMemo(() => canvasExecutionNow, [canvasExecutionKey]);
   // Locked while the wallet is being asked (every prompting phase, the first Authorize included) or while this workflow's own run is open and
@@ -1610,11 +1630,17 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
         openInCanvas: pageOwner ? rule => { openRuleInCanvas(state.workflow, rule, pageOwner); openCanvas(); setTab('Build'); navigate?.('/app'); } : undefined,
         canvas: automateCanvas ? { workflow: state.workflow, name: workflowName, dismiss: () => setAutomateCanvas(false) } : null }}/>;
   // APPV2: what an optional presentation receives (see `ShellView`). Built only when one is given; nothing below changes without it.
-  const shellView = (area: ShellArea, body: ReactNode, parts: Pick<ShellView, 'footer' | 'mobilePane' | 'portfolio' | 'chat' | 'saveStatus'> = {}): ShellView => ({ area, addAutomation, interactive: interactive && conversationBinding?.id !== HYDRATING_CONVERSATION, pathname: pathname ?? null, tab,
+  const shellView = (area: ShellArea, body: ReactNode, parts: Pick<ShellView, 'hostsWallet' | 'chatExecution' | 'workflowControl' | 'footer' | 'mobilePane' | 'portfolio' | 'chat' | 'saveStatus'> = {}): ShellView => ({ area, addAutomation, interactive: interactive && conversationBinding?.id !== HYDRATING_CONVERSATION, pathname: pathname ?? null, tab,
     manualSimulation: asksForSignIn, workflowStarted: repeatStarted,
     workflowCompleted,
     workflowName, steps: orderedActions.length,
-    plan: orderedActions.map(node => { const card = composerSummary(state.workflow, node, context);
+    plan: orderedActions.map(node => {
+      const index = sequence?.steps.findIndex(step => step.nodeId === node.nodeId) ?? -1;
+      const step = sequence?.steps[index];
+      const bound = !canvasExecution?.started || !sequence || !step?.funding.length || index > sequence.cursor ? null
+        : index === sequence.cursor ? sequence.fundingIssue ? null : runtimeWorkflow : stepRuntimeWorkflow(step, sequence.completed.slice(0, index), context).workflow;
+      const actual = bound?.nodes.find(item => item.nodeId === node.nodeId);
+      const card = composerSummary(bound && actual ? bound : state.workflow, actual ?? node, context);
       return { nodeId: node.nodeId, action: card.action, provider: card.provider, route: stepRoute(routes, node), chain: card.chain, amount: card.amount, pair: card.detail ?? card.bridgePair }; }),
     drafts: [...actionSetup?.chat ? [actionSetup] : [], ...queuedSetups].map(setup => { const card = setupSummary(setup, context);
       return { id: setup.id, action: card.action, provider: card.provider, chain: card.chain, amount: setup.amount === '0' || setup.amount === '' ? null : card.amount, pair: card.detail ?? card.bridgePair }; }),
@@ -1775,8 +1801,8 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // UX-05 (owner guidelines of 21-11-2026): ONE primary action per moment, in the panel the owner reads — "Simulate workflow" before a result,
   // then "Continue to authorization" once it is valid (or "Open workflow progress" for a run already started). It only opens Execute, where the
   // mandatory Review is shown and "Authorize" asks the wallet after an explicit click; the Simulate footer then states the status only.
-  const continueToAuthorization = simulationReady || executionUnderway ? <button type="button" className="primary editor-review-operation editor-continue-authorization" data-lifecycle-action="review-operation"
-    onClick={() => setTab('Execute')}>{tr(executionUnderway && (groupedPrimary || !simulationReady) ? 'Open workflow progress' : 'Continue to authorization')}<span aria-hidden="true">{' →'}</span></button> : null;
+  const continueToAuthorization = simulationReady || executionUnderway ? <WorkflowButton forward type="button" className="primary editor-review-operation editor-continue-authorization" data-lifecycle-action="review-operation"
+    onClick={() => setTab('Execute')}>{tr(executionUnderway && (groupedPrimary || !simulationReady) ? 'Open workflow progress' : 'Continue to authorization')}</WorkflowButton> : null;
   // C1/C2 (Execute): the one primary action sits in the Editor footer whenever Execute shows the Canvas; a step continuing in place and an
   // execution followed on its timeline keep their own action beside what they describe (never two of them).
   const executeContinuationShown = groupedPrimary ? null : executeContinuation;
@@ -1796,11 +1822,12 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const continuesOnCanvas = Boolean(executeContinuationShown && !liveExecution && canvasExecution?.started);
   // The cards state this run only when it was authorized for this very revision (`runCanvasExecution`); otherwise its action and progress stay in the panel.
   const runOnCards = Boolean(ownWorkflowRun && canvasExecution?.key.startsWith('run:'));
+  const runAction = groupedPrimary ? runCardAction(workflowRunHere) : null;
   const simulationClosed = canvasAction.kind === 'simulate' && (simulationDisabled || !actionable || sequenceDone);
   const runningCardAction: CanvasStepAction | null = tab !== 'Execute' || !chatFirst || !stepCardId || bitcoin || bitcoinOrigin ? null
-    : groupedPrimary ? (!ownWorkflowRun || runOnCards) && runCardAction(workflowRunHere) ? { nodeId: stepCardId, control: <EditorWorkflowRunCardAction state={workflowRunHere}/> } : null
+    : groupedPrimary ? (!ownWorkflowRun || runOnCards) && runAction ? { nodeId: stepCardId, reviewFirst: runAction.signs && runAction.look === 'act', control: <EditorWorkflowRunCardAction state={workflowRunHere}/> } : null
     : fundingPlan || sequenceRestore || walletIssue || networkAction || executeWalletAction || sequenceFinishedIdle || simulationClosed || placement !== 'footer' && !continuesOnCanvas || !stepButtonLook(canvasAction, liveExecution) ? null
-    : { nodeId: stepCardId, control: <CanvasLifecycleAction card {...lifecycleState} controls={lifecycleControls} workflowName={workflowName} simulate={() => simulateAgain()} onExecute={() => setTab('Execute')}
+    : { nodeId: stepCardId, reviewFirst: ['approve', 'execute'].includes(canvasAction.kind), control: <CanvasLifecycleAction card {...lifecycleState} controls={lifecycleControls} workflowName={workflowName} simulate={() => simulateAgain()} onExecute={() => setTab('Execute')}
       labelFor={executeLabel} draft={!inlineExecute && draftToSimulate ? simulateDraft : undefined} starting={!inlineExecute && simulateAfterDraft}/> };
   // P05: after a result the panel beside the Canvas keeps its three actions, so starting over is the footer's.
   const startOver = tab === 'Execute' && chatFirst && !groupedPrimary && (executeContinuationShown?.status === 'COMPLETED' || Boolean(lifecycleControls.result) && isFinalExecutionResult(liveExecution))
@@ -1826,8 +1853,8 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // A step of a confirm-each-step workflow keeps its note beside the action (as on main): a step's result never reads as the whole workflow's.
   const createAction = createNavigation ? <div className="canvas-lifecycle-control">
       {sequenceNote && <p className="canvas-sequence-note" role="note">{sequenceNote}</p>}
-      <button type="button" className="primary editor-review-operation" data-lifecycle-action="review-operation" onClick={() => setTab('Execute')}>
-        {tr(canvasAction.kind === 'approve' || canvasAction.kind === 'execute' ? 'Review operation' : 'Open workflow progress')}<span aria-hidden="true">{' →'}</span></button></div>
+      <WorkflowButton forward type="button" className="primary editor-review-operation" data-lifecycle-action="review-operation" onClick={() => setTab('Execute')}>
+        {tr(canvasAction.kind === 'approve' || canvasAction.kind === 'execute' ? 'Review operation' : 'Open workflow progress')}</WorkflowButton></div>
     : simulateActionFor(sequenceNote);
   // APPV2 (owner decision 1, Option A): with a presentation, the Simulate stage's one action (and, once the result is valid, its way on to Execute)
   // is drawn in the footer, where Create's is, and its panel holds none. The same elements, handlers and states: only where they are drawn.
@@ -1839,6 +1866,35 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const simulateFooterAction = fundingPlan && !groupedPrimary ? fundingAction : actionsInFooter && (simulatePanelAction || continueToAuthorization) ? <>{simulatePanelAction}{continueToAuthorization}</> : undefined;
   const footerAction = tab === 'Execute' ? chatFirst ? executeFooterAction : reviewBlock ? reviewFooterAction : undefined
     : tab === 'Build' ? automationAction ?? createAction : tab === 'Simulate' ? simulateFooterAction : undefined;
+  // One workflow action anchored to the last card, including a draft still being edited.
+  const anchor = (tab === 'Build' && (batchSetup?.id ?? queuedSetups.at(-1)?.id ?? actionSetup?.id)) || orderedActions.at(-1)?.nodeId;
+  const bitcoinAction = tab === 'Build' && <div className="canvas-lifecycle-control"><WorkflowButton type="button" className="primary" disabled={simulateHeld} onClick={() => setTab('Simulate')}>{tr('Simulate workflow')}</WorkflowButton></div>;
+  const workflowControl = (bitcoin || bitcoinOrigin) && anchor && bitcoinAction ? { nodeId: anchor, control: bitcoinAction } : anchor && actionsInFooter && !automationAction && !fundingPlan && !networkAction && !walletIssue && !sequenceRestore
+    && tab !== 'Execute' && footerAction ? { nodeId: anchor, control: footerAction } : null;
+  // Only this plan's own run: the current one, or the record of a step this sequence already completed. A run of an earlier edit states nothing here.
+  const chatRun = liveExecution ?? (sequence?.completed.some(step => step.runKey && step.runKey === executionProgress.runKey) ? executionProgress : null);
+  const chatSteps = groupedPrimary || !chatRun ? [] : [...chatRun.steps];
+  for (const step of sequence?.completed ?? []) {
+    if (!step.runKey || !step.owner || chatSteps.some(row => row.id === step.nodeId)) continue;
+    const rows = receipts.get(JSON.stringify([receiptScope, step.owner, step.nodeId, step.runKey]));
+    if (rows) chatSteps.push(...rows.filter(row => row.id === step.nodeId));
+  }
+  const chatLinks = new Map<string, string[]>();
+  if (tab === 'Execute' && runOnCards && ownWorkflowRun) {
+    let offset = 0;
+    for (const card of runOrder) {
+      // One batch transaction can carry several cards: each of them links it, once.
+      const links: string[] = [];
+      for (const step of ownWorkflowRun.steps.slice(offset, offset + card.legs)) {
+        const group = ownWorkflowRun.groups.find(g => g.steps[0] <= step.index && step.index <= g.steps[1]);
+        for (const tx of [...step.outcome?.submissions ?? [], ...group?.submissions ?? []]) {
+          if (tx.explorerUrl?.startsWith('https://') && !links.includes(tx.explorerUrl)) links.push(tx.explorerUrl);
+        }
+      }
+      chatLinks.set(card.nodeId, links);
+      offset += card.legs;
+    }
+  }
   const footerStatusSource = !chatFirst ? undefined : tab === 'Execute' ? executeSimulation : tab === 'Simulate' && groupedPrimary ? groupedSimulationFooter : footerSimulation;
   // APPV2: the stage and its footer are named so an optional presentation receives the same two elements the Editor shows below.
   const stage = wrapStage(<main id="workspace" className={`main workflow-workspace${tab === 'Build' ? ' build-workspace' : ''}`} data-workspace-toolbox={tab === 'Build' ? workspaceToolboxMode : undefined} tabIndex={-1} aria-label={tr(tab === 'Build' ? 'Workflow workspace' : tab === 'Simulate' ? 'Simulation workspace' : 'Execution workspace')}>
@@ -1876,14 +1932,14 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
       <MobileBuildNavigation stage={tab === 'Build' ? 'Build' : tab === 'Simulate' ? 'Simulate' : 'Execute'} pane={mobile.pane} onPane={mobile.show} unread={mobile.unread}/>
       {state.error && <div className="error-banner" role="alert"><strong>{tr("Edit not applied")}</strong><span>{tr(tab !== 'Build' ? 'Review the workflow configuration on the Canvas before simulating again.' : state.error)}</span></div>}
     </main>);
-  const stageFooter = bitcoin || bitcoinOrigin ? tab === 'Build' && <div className="canvas-lifecycle-control">
-    <button type="button" className="primary" disabled={simulateHeld} onClick={() => setTab('Simulate')}>{tr('Simulate workflow')}</button>
-  </div> : (chatFirst || tab !== 'Execute' || reviewBlock) && <SummaryBar tab={tab} setTab={setTab} canvasOwnsAction actionOnCanvas={Boolean(runningCardAction)} canvasPrimaryAction={startOver && canvasAction.kind !== 'status' && !runningCardAction ? <>{startOver}{footerAction}</> : startOver} requestOpen={chatFirst && actionable && !workflowStarted && conversation.copilot.requestOpen()} primaryAction={footerAction ?? undefined} overview={footerOverview} showStep={showStep}
+  const stageFooter = bitcoin || bitcoinOrigin ? <UnlessCanvasHosts hosted={Boolean(workflowControl)}>{bitcoinAction}</UnlessCanvasHosts> : (chatFirst || tab !== 'Execute' || reviewBlock) && <SummaryBar tab={tab} setTab={setTab} canvasOwnsAction actionOnCanvas={Boolean(runningCardAction || workflowControl)} canvasPrimaryAction={startOver && canvasAction.kind !== 'status' && !runningCardAction ? <>{startOver}{footerAction}</> : startOver} requestOpen={chatFirst && actionable && !workflowStarted && conversation.copilot.requestOpen()} primaryAction={footerAction ?? undefined} overview={footerOverview} showStep={showStep}
       simulationBlocked={Boolean(walletIssue || simulationDisabled || !actionable || lifecycleState.invalidWorkflow)} simulation={footerStatusSource} networkQuestion={networkQuestion}
       statusOverride={tab === 'Execute' && chatFirst ? executeStatus : null} stageBar={chatFirst && tab === 'Simulate'}
       stageNote={tab === 'Simulate' && chatFirst && !simulationReady && !executionUnderway && (groupedPrimary ? !runReviewed && !workflowRunHere.error
         : footerSimulation.status !== 'blocked' && footerSimulation.expiresAt === null) ? 'After simulating, you can review the details and then execute.' : null}/>;
-  return framed(present ? present(shellView('editor', stage, { footer: stageFooter, mobilePane: mobile.pane, chat, saveStatus: tab === 'Build' ? saveStatus : null })) : <div className="app-shell" inert={!interactive} data-mobile-pane={mobile.pane}><a className="skip-link" href="#workspace">{tr("Skip to workspace")}</a><TopBar tab={tab} setTab={setTab} pathname={pathname ?? null} engineering={engineering} entry={entry} newWorkflow={startNewChatWorkflow}/>{betaNotice}
+  return framed(present ? present(shellView('editor', stage, { footer: stageFooter, workflowControl, hostsWallet: Boolean(runningCardAction && !groupedPrimary && (canvasAction.processing || ['approve', 'execute', 'continue'].includes(canvasAction.kind))),
+    ...(tab === 'Execute' || tab === 'Build' && !groupedPrimary && (canvasExecution?.started || stepCardId && ['CONFIRM_EXECUTION', 'CONFIRM_CONTINUE', 'CONFIRM_CONTINUE_REVIEW'].includes(conversation.question ?? ''))) && !bitcoin && !bitcoinOrigin && chatFirst && (!liveExecution || liveExecution.runKey && canvasExecution?.runKeys.includes(liveExecution.runKey))
+      ? { chatExecution: { active: stepCardId, nodes: canvasExecution?.nodes ?? {}, steps: chatSteps, links: chatLinks } } : {}, mobilePane: mobile.pane, chat, saveStatus: tab === 'Build' ? saveStatus : null })) : <div className="app-shell" inert={!interactive} data-mobile-pane={mobile.pane}><a className="skip-link" href="#workspace">{tr("Skip to workspace")}</a><TopBar tab={tab} setTab={setTab} pathname={pathname ?? null} engineering={engineering} entry={entry} newWorkflow={startNewChatWorkflow}/>{betaNotice}
     {approvalSlot && <div className="approval-notice-slot" ref={approvalSlot}/>}
     {/* Execution UX regression fixes: no previous-workflow banner here. Previous and ongoing executions are in My Workflows (and the Dashboard);
         their records keep being reconciled server-side, and a run of the shown workflow is followed in place. */}
