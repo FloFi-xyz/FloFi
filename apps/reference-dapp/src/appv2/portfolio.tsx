@@ -539,10 +539,8 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
         {overall && <>
           <PositionFacts snapshot={overall.snapshot} language={language}/>
           <Allocation snapshot={overall.snapshot} language={language}/>
-          <BitcoinFacts snapshot={overall.snapshot} language={language}/>
+          <BitcoinFacts snapshot={overall.snapshot} language={language} activity={wallet.bitcoin}/>
         </>}
-
-        {wallet.bitcoin && <div className={styles.legacy}>{wallet.bitcoin}</div>}
 
         {/* The execution history is a section of Minha conta in V2. */}
         <p className={styles.note}>

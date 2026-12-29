@@ -47,10 +47,14 @@ function bitcoinAmount(sats: string): string {
   return `${amount < 0n ? '−' : ''}${digits.slice(0, -8)}${fraction ? `.${fraction}` : ''} BTC`;
 }
 
-export function BitcoinWallet() {
+export function BitcoinWallet({ activityOnly = false }: { activityOnly?: boolean } = {}) {
   const { t } = useLocale();
   const privy = useFloFiPrivy(), title = useId();
   const [open, setOpen] = useState(false);
+  if (activityOnly) return <details onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>{t('Details')}</summary>
+    <BitcoinWalletControls key={privy?.ready && privy.authenticated ? privy.userId : null} privy={privy} open={open} activityOnly/>
+  </details>;
   return <section className={`ux-panel ${styles.root}`} aria-labelledby={title}>
     <div className={styles.head}><div className={styles.title}>
       <span className={styles.networkIcon}><NetworkBrandIcon network="Bitcoin"/></span>
@@ -62,7 +66,7 @@ export function BitcoinWallet() {
   </section>;
 }
 
-function BitcoinWalletControls({ privy, open }: { privy: FloFiPrivy | null; open: boolean }) {
+function BitcoinWalletControls({ privy, open, activityOnly = false }: { privy: FloFiPrivy | null; open: boolean; activityOnly?: boolean }) {
   const { t } = useLocale();
   const [wallets, setWallets] = useState<Wallets | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -128,6 +132,7 @@ function BitcoinWalletControls({ privy, open }: { privy: FloFiPrivy | null; open
   // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P03): the same sentence before the wallet is created and before its address is shown for funding.
   const receiveOnly = t('This wallet receives bitcoin. FloFi cannot send or bridge from it yet: to spend, export its key, or connect UniSat, Xverse or Leather.');
   return open && <>
+      {!activityOnly && <>
       {offered && <p id={receiveOnlyId} className={styles.note}>{receiveOnly}</p>}
       <div className={styles.controls}>
         {offered && <button type="button" className="ux-button ux-button-small" disabled={busy} aria-describedby={receiveOnlyId}
@@ -155,6 +160,7 @@ function BitcoinWalletControls({ privy, open }: { privy: FloFiPrivy | null; open
           setRefresh(current => current + 1);
         })}>{t('Refresh')}</button>
       </div>
+      </>}
       {notice && <p className={styles.note} role="alert">{t(notice, bitcoinConnector(asked ?? wallet.id).name)}</p>}
       {busy && <p className={styles.note} role="status">{t('Waiting for your Bitcoin wallet…')}</p>}
       {addresses.length > 1 && <label>{t('Bitcoin address')} <select value={address} onChange={event => setSelected(event.currentTarget.value)}>
@@ -165,7 +171,7 @@ function BitcoinWalletControls({ privy, open }: { privy: FloFiPrivy | null; open
         checkConnection={!wallets?.embedded.includes(address) ? async () => {
           if (!await holdsAddress(wallet.id, address)) return code('BITCOIN_CONNECTOR_CHANGED');
         } : undefined}
-        exportWallet={wallets?.embedded.includes(address) && privy?.exportBitcoinWallet ? async () => {
+        exportWallet={!activityOnly && wallets?.embedded.includes(address) && privy?.exportBitcoinWallet ? async () => {
           const token = await currentPrivyToken();
           if (!token || !valueOf(await bitcoinWalletList(token)).embedded.includes(address)) return code('BITCOIN_WALLET_PROOF_REQUIRED');
           await privy.exportBitcoinWallet!(address);

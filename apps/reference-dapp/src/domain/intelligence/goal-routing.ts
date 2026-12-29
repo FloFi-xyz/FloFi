@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { canonicalUniversalAddress, isUniversalQuoteSubject, UNIVERSAL_NETWORKS, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { lintWorkflow } from '@defi-workflow-engine/reference-linter';
+import { bestRoute, untilAbort, type RouteProfile } from './route-policy';
+import { networkLines, totalOf, wayRank, type FeeWay } from '../network-fees';
+import { fundingSignatures } from '../funding-plan';
+import { decimalOf } from '../../engine/workflow-bindings';
 import { conversionPaths } from './goal-planner';
 import { commandIsValid, parseLocalCommand, type Command } from '../commands';
 import { editorReducer } from '../editor';
@@ -11,11 +15,11 @@ import { resolveUniversalAsset, universalChatSentence } from '../universal-bridg
 import { displayPriceAsset } from '../price-assets';
 import type { DisplayPrices } from '../usd-estimate';
 import type { CopilotEnvironment } from '../copilot-conversation';
-import type { BuildEstimate } from '../build-estimate';
+import { estimateMatchesNode, type BuildEstimate } from '../build-estimate';
 
 type Reader = (workflow: SemanticWorkflow, owner: string, destinationWallet: string, signal: AbortSignal) => Promise<BuildEstimate | null>;
 type Leg = { quote: BuildEstimate; interactions: number; expected: bigint; minimum: bigint; expires: number; asset: SequenceAsset };
-type Candidate = { first: Leg; second?: Leg; command: Command; sentence: string };
+type Candidate = { ways?: readonly FeeWay[]; first: Leg; second?: Leg; command: Command; sentence: string };
 const scale = (decimals: number) => 10n ** BigInt(decimals);
 
 /** Only separately payable native gas. The provider has already deducted relayer, destination and conversion costs.
@@ -33,49 +37,49 @@ function gasInOutput(leg: Leg, output: SequenceAsset, prices: DisplayPrices, now
   if (!target || native.symbol !== 'SOL' && native.symbol !== 'ETH') return null;
   const from = prices[native.symbol], to = prices[target];
   if (!from || !to || from.validUntil <= now || to.validUntil <= now || from.evidence !== 'PUBLIC_READ_ONLY' || to.evidence !== 'PUBLIC_READ_ONLY') return null;
-  if (Number(from.priceUsd) <= 0 || Number(to.priceUsd) <= 0) return null;
   const denominator = scale(native.decimals) * BigInt(parseTokenAmount(to.priceUsd, 8));
   return (amount * scale(output.decimals) * BigInt(parseTokenAmount(from.priceUsd, 8)) + denominator - 1n) / denominator;
 }
 
-/** A downstream minimum applies only at the quoted input. Its scaled downside is a planning estimate.
- * Prefer the independent path only when its downside beats the direct expected amount after comparable costs. */
-function choose(candidates: Candidate[], prices: DisplayPrices, now: number) {
-  const live = candidates.filter(({ first, second }) => first.expires > now && (!second || second.expires > now));
-  const outcomes = live.map(candidate => {
-    const { first, second } = candidate, last = second ?? first;
-    const cost = gasInOutput(first.quote.bridge ? first : last, last.asset, prices, now);
-    const interactions = first.interactions + (second?.interactions ?? 0);
-    const downside = second ? second.minimum * first.minimum / first.expected : first.minimum;
-    return { candidate, cost, expected: last.expected, downside, interactions };
-  }).filter(item => item.downside > (item.cost ?? 0n));
-  const direct = outcomes.find(item => !item.candidate.second);
-  // Compare only like-for-like fee observations. A third provider missing a fee should never erase
-  // a valid cost comparison between two others. An equal result stays on the single settlement.
-  const independent = outcomes.filter(item => {
-    if (!item.candidate.second) return false;
-    const comparable = item.cost != null && direct?.cost != null;
-    return !direct || item.downside - (comparable ? item.cost! : 0n) > direct.expected - (comparable ? direct.cost! : 0n);
+function networkCost(ways: readonly FeeWay[], output: SequenceAsset, prices: DisplayPrices, now: number) {
+  const usd = totalOf(networkLines(ways)), asset = displayPriceAsset({ chainId: output.chainId, decimals: output.decimals,
+    ...output.address ? { address: output.address } : { nativeId: output.chainId.startsWith('eip155:') ? 'ETH' : 'SOL' } });
+  const price = asset && prices[asset];
+  if (usd === null || !price || price.validUntil <= now || price.evidence !== 'PUBLIC_READ_ONLY') return null;
+  const denominator = BigInt(parseTokenAmount(price.priceUsd, 8));
+  return (usd * scale(output.decimals) * 100n + denominator - 1n) / denominator;
+}
+
+/** The second quote is for the indicative delivery. Scaling its downside gives a planning estimate only. */
+function choose(candidates: Candidate[], prices: DisplayPrices, now: number, profile: RouteProfile) {
+  const options = candidates.flatMap(candidate => {
+    const { first, second, ways } = candidate, last = second ?? first;
+    if (!(first.expires > now && last.expires > now)) return [];
+    const leg = first.quote.bridge ? first : last, bridge = leg.quote.bridge;
+    const cost = ways ? networkCost(ways, last.asset, prices, now) : gasInOutput(leg, last.asset, prices, now);
+    const minimum = second ? second.minimum * first.minimum / first.expected : first.minimum;
+    if (minimum <= 0n || cost !== null && minimum <= cost) return [];
+    const seconds = bridge?.discovery.candidates[bridge.selected]?.estimatedDurationSeconds;
+    return [{ candidate, key: JSON.stringify(candidate.command), priced: cost !== null,
+      received: cost === null ? last.expected : last.expected - cost, loss: cost === null ? -last.expected : cost - last.expected,
+      conservative: cost === null ? -minimum : cost - minimum,
+      reliabilityLoss: ways ? Math.max(...ways.map(wayRank)) : null,
+      seconds: seconds && Number.isSafeInteger(seconds) && seconds > 0 ? seconds : null,
+      signatures: ways ? fundingSignatures(ways) : first.interactions + (second?.interactions ?? 0), complexity: second ? 3 : 1 }];
   });
-  const comparable = independent.every(item => item.cost !== null);
-  return independent.map(item => {
-    const cost = comparable ? item.cost! : 0n;
-    return { ...item, expected: item.expected - cost, downside: item.downside - cost };
-  }).sort((a, b) => {
-    if (a.downside !== b.downside) return a.downside > b.downside ? -1 : 1;
-    if (a.expected !== b.expected) return a.expected > b.expected ? -1 : 1;
-    return a.interactions - b.interactions;
-  })[0]?.candidate;
+  const reference = options.reduce((best, item) => item.received > best ? item.received : best, 0n);
+  return bestRoute(options, reference, profile)?.candidate;
 }
 
 /** Compare a new standalone holding goal before it becomes a draft. Never reinterpret an explicit sequence, an edit,
  * an authorized run or a provider pin. All candidates use the same exact-input budget and the same recipient. */
-export async function bestHoldingSequence(command: Command, env: CopilotEnvironment, read: Reader, prices: () => Promise<DisplayPrices>) {
+export async function bestHoldingSequence(command: Command, env: CopilotEnvironment, read: Reader, prices: () => Promise<DisplayPrices>,
+  profile: RouteProfile = 'BALANCED', fees?: (command: Command, quotes: readonly BuildEstimate[]) => readonly FeeWay[] | null) {
   if (command.type !== 'ADD_UNIVERSAL_BRIDGE' || !isEmptyDraft(env.workflow) || command.baseRevision !== env.workflow.revision) return null;
   const universal: Extract<Command, { type: 'ADD_UNIVERSAL_BRIDGE' }> = command, input = universal.input, paths = conversionPaths(input);
   const wallet = (key: string) => key === 'solana' ? env.verified?.solanaOwner : env.wallet?.toLowerCase();
   const owner = wallet(input.source), recipient = input.recipient || wallet(input.destination);
-  if (!paths.length || !owner || !recipient || isUniversalQuoteSubject(owner) || isUniversalQuoteSubject(recipient)) return null;
+  if (input.routing !== 'BEST' || !paths.length && !fees || !owner || !recipient || isUniversalQuoteSubject(owner) || isUniversalQuoteSubject(recipient)) return null;
   try {
     canonicalUniversalAddress(UNIVERSAL_NETWORKS[input.source], owner);
     canonicalUniversalAddress(UNIVERSAL_NETWORKS[input.destination], recipient);
@@ -92,7 +96,8 @@ export async function bestHoldingSequence(command: Command, env: CopilotEnvironm
     lintWorkflow(projected, env.context);
     const { input: spent, output: asset } = stepAssets(node), bridge = node.actionType === 'asset.bridge';
     const signal = AbortSignal.any([deadline, AbortSignal.timeout(bridge ? 5_000 : 3_000)]);
-    const q = await read(projected as SemanticWorkflow, owner!, recipient!, signal);
+    if (signal.aborted) throw Error('GOAL_QUOTE_TIMEOUT');
+    const q = await untilAbort(signal, read(projected as SemanticWorkflow, owner!, recipient!, signal));
     const route = q?.bridge?.discovery.candidates[q.bridge.selected];
     if (!asset || !q?.minimum || signal.aborted || bridge && (q.bridge?.execution !== 'SIMULATION_AND_REVIEW_REQUIRED' ||
         q.bridge.discovery.quoteSubjects !== 'OWNER' || route?.status !== 'EXECUTABLE' || route.executableBy !== 'UNIVERSAL_ROUTER')) throw Error('GOAL_QUOTE_UNAVAILABLE');
@@ -132,7 +137,36 @@ export async function bestHoldingSequence(command: Command, env: CopilotEnvironm
       ? universalChatSentence(step.input) : sentence(swapFirst ? input.amount : cap)).join(' then ') };
   }
   const direct = quote(draft).then(first => ({ first, command, sentence: universalChatSentence(input) }));
-  const [results, values] = await Promise.all([Promise.allSettled([direct, ...paths.map(plan)]), prices().catch(() => ({}))]);
-  const winner = choose(results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []), values, Date.now());
-  return winner?.second ? winner : null;
+  const [results, values] = await Promise.all([Promise.allSettled([direct, ...paths.map(plan)]), untilAbort(deadline, prices())]);
+  const choices: Candidate[] = [];
+  for (const result of results) {
+    if (result.status !== 'fulfilled') continue;
+    const candidate: Candidate = result.value;
+    if (!fees) { choices.push(candidate); continue; }
+    const admit = (option: Candidate) => {
+      const ways = fees(candidate.command, option.second ? [option.first.quote, option.second.quote] : [option.first.quote]);
+      if (ways && ways.every(way => wayRank(way) < 3)) choices.push({ ...option, ways });
+    };
+    admit(candidate);
+    // Reuse the owner's executable discovery. A different direct provider must be pinned in the actual proposal.
+    const { first } = candidate, { bridge } = first.quote;
+    if (candidate.second || !bridge) continue;
+    for (const [selected, route] of bridge.discovery.candidates.entries()) {
+      if (selected === bridge.selected || route.executableBy !== 'UNIVERSAL_ROUTER' || route.status !== 'EXECUTABLE' ||
+          !route.minimumOutput || !route.expectedOutput || !route.expiresAt || route.provider === 'layerzero') continue;
+      const routing = ({ relay: 'RELAY', mayan: 'MAYAN', lifi: 'LIFI', across: 'ACROSS' } as const)[route.provider];
+      if (!routing) continue;
+      try {
+        const pinned = { ...universal, input: { ...input, routing } }, workflow = apply(env.workflow, pinned), node = workflow.nodes.at(-1)!;
+        const expected = BigInt(route.expectedOutput), minimum = BigInt(route.minimumOutput);
+        const estimate = { ...first.quote, provider: route.provider, expected: decimalOf(expected, first.asset.decimals), minimum: decimalOf(minimum, first.asset.decimals),
+          expiresAt: route.expiresAt, bridge: { ...bridge, selected } };
+        if (!estimateMatchesNode(estimate, workflow as SemanticWorkflow, node.nodeId)) continue;
+        admit({ first: { ...first, quote: estimate, expected, minimum, expires: Date.parse(route.expiresAt) }, command: pinned, sentence: universalChatSentence(pinned.input) });
+      } catch { continue; }
+    }
+  }
+  const winner = choose(choices, values ?? {}, Date.now(), profile);
+  if (!winner && fees) throw Error('GOAL_UNAVAILABLE');
+  return winner && (winner.second || winner.command !== command) ? winner : null;
 }

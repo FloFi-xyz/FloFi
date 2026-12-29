@@ -6,7 +6,7 @@
  * Every server action and wallet is a double (no network, nothing signed).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cloneElement, createElement, isValidElement, type ReactElement, type ReactNode } from 'react';
+import { cloneElement, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { deferred, HookHarness } from '../../test-utils/hook-harness';
 import type { FloFiPrivy } from '../../accounts/privy-context';
@@ -54,9 +54,9 @@ function expand(node: ReactNode, at: string, seen: Set<string>): ReactNode {
   hosts.set(id, host); seen.add(id);
   return expand(host.render(() => (type as (given: unknown) => ReactNode)(props)), id, seen);
 }
-function draw(): Element {
+function draw(activityOnly = false): Element {
   for (;;) {
-    const seen = new Set<string>(), tree = expand(createElement(BitcoinWallet), 'panel', seen) as Element;
+    const seen = new Set<string>(), tree = expand(<BitcoinWallet activityOnly={activityOnly}/>, 'panel', seen) as Element;
     for (const [id, host] of hosts) if (!seen.has(id)) { host.unmount(); hosts.delete(id); }
     if (![...hosts.values()].some(host => host.dirty)) return tree;
   }
@@ -241,4 +241,16 @@ describe('closing Privy’s window', () => {
       leave();
     }
   });
+});
+
+it('Portfolio keeps Bitcoin activity and signed operations without wallet management', async () => {
+  f.wallets = { embedded: [A], external: A, externalLinked: true };
+  uniSatOn(A);
+  const details = draw(true);
+  expect(details.type).toBe('details');
+  (details.props as { onToggle(event: { currentTarget: { open: boolean } }): void }).onToggle({ currentTarget: { open: true } });
+  for (let round = 0; round < 4; round++) { draw(true); for (let i = 0; i < 20; i++) await Promise.resolve(); }
+  const html = renderToStaticMarkup(draw(true));
+  for (const label of ['Bitcoin balance and history', '[Send from', '[Bridge from', 'Receive Bitcoin']) expect(html).toContain(label);
+  expect(html).not.toMatch(/Open Bitcoin wallet|Create Bitcoin wallet|Disconnect |Export wallet/);
 });
