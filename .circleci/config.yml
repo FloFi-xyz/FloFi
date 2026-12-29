@@ -75,6 +75,43 @@ executors:
     resource_class: medium
     environment: *certification-environment
 commands:
+  # CircleCI's checkout clones without file contents and downloads them (150 MB) in a second request, which had no limit: six took 9 to
+  # 31 minutes, against a median of 11 seconds. Git itself bounds it here: below 1 MiB/s for 30 seconds it drops the connection and asks
+  # the next promisor remote, which is the same repository on a new connection. Three attempts in all, then the checkout fails.
+  # The `checkout` step, its access and the revision it selects are CircleCI's own. Rollback: use `checkout` in place of this command.
+  checkout-revision:
+    description: "CircleCI's checkout with a minimum speed and two more attempts, then the revision's identity"
+    steps:
+      - run:
+          name: "Bound the checkout's download"
+          command: |
+            set -euo pipefail
+            git config --global http.lowSpeedLimit 1048576
+            git config --global http.lowSpeedTime 30
+            for retry in flofi-retry-1 flofi-retry-2; do
+              git config --global "remote.$retry.url" https://github.com/FloFi-xyz/FloFi.git
+              git config --global "remote.$retry.promisor" true
+            done
+            git config --global trace2.eventTarget /tmp/flofi-checkout-trace
+            git config --global trace2.configParams http.lowSpeedLimit
+      - checkout
+      - run:
+          name: "Verify the checked out revision"
+          command: |
+            set -euo pipefail
+            for key in http.lowSpeedLimit http.lowSpeedTime trace2.eventTarget trace2.configParams; do
+              git config --global --unset "$key" || echo "WARNING: $key was not set after the checkout"
+            done
+            for retry in flofi-retry-1 flofi-retry-2; do git config --global --remove-section "remote.$retry" || true; done
+            # Counts only: the trace holds command lines, so it is never printed or kept.
+            trace=/tmp/flofi-checkout-trace
+            bounded="$(grep -c '"param":"http.lowspeedlimit"' "$trace" || true)"
+            attempts="$(grep '"event":"start"' "$trace" | grep -c '"--filter=blob:none","--stdin"' || true)"
+            rm -f "$trace"
+            echo "File downloads by the checkout: ${attempts:-0}"
+            if [ "${bounded:-0}" = 0 ]; then echo "WARNING: the checkout did not read the download limit"; fi
+            test "$(git rev-parse HEAD)" = "$CIRCLE_SHA1"
+            test -z "$(git status --porcelain)"
   prepare-certification:
     description: "Disposable workspace, the exact approved Node and pnpm, and the frozen install"
     steps:
@@ -83,7 +120,7 @@ commands:
   prepare-workspace:
     description: "This revision's checkout and the disposable workspace"
     steps:
-      - checkout
+      - checkout-revision
       - run:
           name: "Prepare disposable workspace"
           command: |
@@ -713,7 +750,7 @@ jobs:
       RUNNER_TEMP: /tmp/flofi-ci
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
-      - checkout
+      - checkout-revision
       - attach_workspace:
           at: /tmp/flofi-ci
       - run:
