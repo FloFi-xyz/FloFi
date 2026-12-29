@@ -3847,6 +3847,26 @@ function readAsk(value: unknown): SurfaceAsk | null {
     default: return null;
   }
 }
+/** Compare closed calls only. A deposit cannot supply a position for discovery in its own turn. */
+function pendingPool(intent: unknown, g: Extract<GuardianCall, { op: 'CREATE' }>['guardians'][number]): boolean {
+  if (!isRecord(intent)) return false;
+  const actions = intent.kind === 'ACTION' ? [intent.action] : intent.kind === 'COMPOSITION' && Array.isArray(intent.actions) ? intent.actions : [];
+  return actions.some(action => {
+    if (!isRecord(action) || action.type !== 'LIQUIDITY' || !Array.isArray(action.deposits)) return false;
+    // The workflow tool omits a side whose amount the person has not supplied yet.
+    const assets = action.protocol === 'ORCA' ? ['SOL', 'USDC'] : action.deposits.map(d => isRecord(d) ? d.asset : null);
+    const protocol = action.protocol === 'ORCA' ? 'Orca Whirlpools' : action.protocol === 'UNISWAP_V3' ? 'Uniswap V3' : null;
+    return (g.type === 'LIQUIDITY' || g.type === 'REWARDS') && !g.wallets
+      && (!g.protocols?.length || g.protocols.every(p => p === protocol))
+      && (!g.networks?.length || g.networks.every(n => !action.network || n.toUpperCase() === action.network))
+      && (!g.assets?.length || g.assets.every(asset => assets.includes(asset)));
+  });
+}
+
+const dependsOnPool = (steps: readonly AgentTurnStep[], intent: unknown) => steps.some(step =>
+  step.kind === 'ASK' && step.ask.kind === 'GUARDIANS' && [step.ask.asked, ...step.ask.more ?? []]
+    .some(call => call.op === 'CREATE' && call.guardians.some(g => pendingPool(intent, g))));
+
 /** The steps of a turn, and how many things the message asked for that none of them does, with what each was where it is known. */
 function turnSteps(result: CopilotAgentResult): { readonly steps: readonly AgentTurnStep[]; readonly lost: number; readonly kinds: readonly NotRunKind[] } {
   if (!result.ok) return { steps: [{ kind: 'PLAN' }], lost: 0, kinds: [] };
@@ -3871,13 +3891,14 @@ function turnSteps(result: CopilotAgentResult): { readonly steps: readonly Agent
   const spoken = steps.filter(step => step.kind === 'ASK' && step.ask.kind === 'LANGUAGE');
   if (spoken.length) steps.splice(0, steps.length, ...spoken, ...steps.filter(step => !spoken.includes(step)));
   // The words of a journey step alone go with it. What FloFi says of the things it did not do comes last. With nothing done at all there is no rest: the answer could not be read.
-  const said = Boolean(result.text.trim() || result.yields || result.backtest), apart = said && (result.intent !== null || steps.some(step => step.kind === 'ASK')), nothing = !steps.length && !plans && !said;
+  const dependent = dependsOnPool(steps, result.intent);
+  const said = Boolean(!dependent && result.text.trim() || result.yields || result.backtest), apart = said && (result.intent !== null || steps.some(step => step.kind === 'ASK')), nothing = !steps.length && !plans && !said;
   if (at === given.length || !plans && (lost || said && !apart || nothing)) steps.push({ kind: 'PLAN' });
   // What the server names came after what is counted here: it stopped before it.
   const names = [...kinds, ...(result.notRunKinds ?? []).filter(kind => NOT_RUN_KINDS.has(kind))].slice(0, lost);
   if (!apart) return { steps, lost: nothing ? 0 : lost, kinds: names };
   const { text, truncated, market, tools, yields, backtest } = result;
-  return { steps: [{ kind: 'WORDS', result: { ok: true, text, intent: null, lifecycle: null, ...truncated ? { truncated } : {}, ...market ? { market } : {}, ...tools ? { tools } : {}, ...yields ? { yields } : {}, ...backtest ? { backtest } : {}, apart: { guardians: guardians >= 0, plans } } }, ...steps], lost, kinds: names };
+  return { steps: [{ kind: 'WORDS', result: { ok: true, text: dependent ? '' : text, intent: null, lifecycle: null, ...truncated ? { truncated } : {}, ...market ? { market } : {}, ...tools ? { tools } : {}, ...yields ? { yields } : {}, ...backtest ? { backtest } : {}, apart: { guardians: guardians >= 0, plans } } }, ...steps], lost, kinds: names };
 }
 /**
  * What an agent turn does, in the order the model asked: each ask read again here (one that does not read is dropped, and counted as not done), and `PLAN` where `finishAgentTurn` runs. All the
@@ -3934,7 +3955,26 @@ export function answerAgentAsk(pending: PendingTurn, state: CopilotConversation,
       start = answeredTurn(asked, text, language, reply('ANSWER', languageSet ? copy.language(languageSet) : copy.languageFollows, { recall: ASKS_RECALL.LANGUAGE[ask.asked.language], languageSet }), ASKS_RECALL.LANGUAGE[ask.asked.language], undefined, { languageSet, language });
       break;
     }
-    case 'GUARDIANS': start = guardianCallTurn(asked, text, agentEnv, spoken, [ask.asked, ...ask.more ?? []], words); break;
+    case 'GUARDIANS': {
+      const calls = [ask.asked, ...ask.more ?? []], independent: GuardianCall[] = [];
+      let deferred = false;
+      for (const call of calls) {
+        if (call.op !== 'CREATE') { independent.push(call); continue; }
+        const guardians = call.guardians.filter(g => !pendingPool(result?.ok ? result.intent : null, g));
+        if (guardians.length !== call.guardians.length) deferred = true;
+        if (guardians.length || !call.guardians.length) independent.push({ ...call, guardians });
+      }
+      if (!deferred) { start = guardianCallTurn(asked, text, agentEnv, spoken, calls, words); break; }
+      const notice = chosen === 'PT'
+        ? 'O monitoramento não foi criado. A posição ainda não existe. Depois que o depósito for concluído, peça o Guardian e confirme no cartão. Ele pode acompanhar as taxas e preparar a coleta para sua aprovação. Peça a ponte e a troca separadamente.'
+        : 'Monitoring has not been created. The position does not exist yet. After the deposit completes, ask for a Guardian and confirm on the card. It can monitor fees and prepare collection for your approval. Request the bridge and swap separately.';
+      if (!independent.length) start = answeredTurn(asked, text, chosen, reply('ANSWER', notice, { topic: 'AUTOMATIONS' }), notice, undefined);
+      else {
+        start = guardianCallTurn(asked, text, agentEnv, spoken, independent, words);
+        if (start.kind === 'LOCAL' && !start.reply.guardianRead) start = { ...start, reply: { ...start.reply, notes: [...start.reply.notes, notice] } };
+      }
+      break;
+    }
     case 'AUTOMATIONS': {
       if (ask.asked.op === 'DISMISS') {
         const { said, state: left, invalid } = rulesDismissed(asked, ask.asked.places, waitingRules(pending.before, agentEnv), spoken);
@@ -4135,7 +4175,7 @@ function agentFinished(pending: PendingTurn, result: CopilotAgentResult, env: Co
     const stale = contextChange(turn.snapshot, snapshotOf(agentEnv)) !== null || (Boolean(turn.contextKey) && result.contextKey !== undefined && result.contextKey !== turn.contextKey);
     if (stale) return untold(resolved);
     const [previous, last] = resolved.next.transcript.slice(-2), written = last?.role === 'assistant' && (after ? previous?.text === after.transcript.at(-1)?.text : previous?.role === 'user');
-    const feedback = written ? agentFeedbackFor(resolved.reply, result.intent, typed, agentEnv, resolved.next) : null;
+    const feedback = written && !dependsOnPool(steps, result.intent) ? agentFeedbackFor(resolved.reply, result.intent, typed, agentEnv, resolved.next) : null;
     return { ...withRest(resolved), ...feedback ? { feedback } : {} };
   }
   // Words, and a step that only says something of the plan as it is, hold for the plan an ask of the same message opened.

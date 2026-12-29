@@ -978,7 +978,16 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
         warn('info', 'Tokens are returned to your wallet as the pool\'s own tokens; wrapped SOL is closed back to SOL in the same transaction.', true);
         if (q.cluster !== 'devnet') warn('attention', 'This uses real funds. One wallet request; FloFi never signs or sends.');
       }
-      if (opening) range(s, q.range, `${sym1} per SOL`);
+      if (opening) {
+        range(s, q.range, `${sym1} per SOL`);
+        const { amount0Max, amount1Max } = q.intent;
+        const maxima = [simulationAmount(amount0Max, q.token0.decimals, sym0), simulationAmount(amount1Max, q.token1.decimals, sym1)];
+        if (maxima.every(Boolean)) s?.details.push({ label: 'Maximum inputs', value: maxima.join(' + ') });
+        if (BigInt(q.ownerBalances.lamports) < BigInt(amount0Max) || BigInt(q.ownerBalances.tokenB ?? '0') < BigInt(amount1Max))
+          warn('attention', 'Your wallet balance is below a requested maximum. Check the estimated contribution before signing.');
+        if (BigInt(sim.depositedA) * 10n < BigInt(amount0Max) * 9n || BigInt(sim.depositedB) * 10n < BigInt(amount1Max) * 9n)
+          warn('info', 'The pool ratio and your limits reduce the deposit. Unused amounts stay in your wallet.');
+      }
       else if (s && /^\d+(\.\d+)?$/.test(q.range.lowerPrice) && /^\d+(\.\d+)?$/.test(q.range.upperPrice)) s.details.push({ label: 'Price range', value: `${q.range.lowerPrice}–${q.range.upperPrice} ${sym1} per SOL` });
       fee('Estimated network fee', q.estimatedFeeLamports, 9, 'SOL', undefined, 'ADDITIONAL');
       if (BigInt(sim.rentPaidLamports) > 0n) fee('Account deposits', sim.rentPaidLamports, 9, 'SOL', 'Account rent, separate from network fees.', 'ADDITIONAL');

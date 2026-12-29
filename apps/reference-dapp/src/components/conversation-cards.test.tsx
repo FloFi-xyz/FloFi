@@ -63,6 +63,14 @@ describe('BUILD-FLOFI-MAINNET-EXEC-002 compact chat Review', () => {
     // The owner had Technical details removed from this card: nothing is folded away in it.
     for (const gone of ['<details', 'Technical details', 'Quote expiry', 'Expected receipt', 'Total additional payable costs', 'Estimates from this simulation']) expect(html, gone).not.toContain(gone);
   });
+  it('labels the simulated contribution separately from both maxima', () => {
+    const input = '0.001 SOL + 1 USDC';
+    const pool = step({ action: 'Add liquidity', input, result: '0.001 SOL + 0.0955 USDC', resultLabel: 'Expected pool contribution',
+      minimum: null, details: [{ label: 'Maximum inputs', value: input }] });
+    const html = renderToStaticMarkup(createElement(ConversationReviewCard, { review: review({ steps: [pool] }), language: 'EN' }));
+    expect(html).toContain('Maximum inputs'); expect(html).toContain('Expected pool contribution');
+    expect(html).toContain('0.0955 USDC'); expect(html).not.toContain('<dt>Sends</dt>');
+  });
   it('a bridge shows its destination in full (review round 2: a shortened address invites look-alike mistakes)', () => {
     const solana = '8xYk2PvDDaGkR9ZnAwzXeVGkXzW1sTdQfWw3mVdKk2P1';
     const html = renderToStaticMarkup(createElement(ConversationReviewCard, { review: review({ steps: [step({ action: 'Bridge', networks: 'Arbitrum One → Solana',
@@ -164,7 +172,7 @@ describe('BUILD-FLOFI-MAINNET-EXEC-002 compact chat Review', () => {
     expect(MATERIAL_STEP_DETAILS.slice(6, 6 + JUPITER_PERPS_MATERIAL_DETAILS.length)).toEqual(JUPITER_PERPS_MATERIAL_DETAILS);
     // V2 UX cleanup 001 (owner decision): what leaves the wallet, a spend ceiling and the risk after the step stay visible too.
     expect(MATERIAL_STEP_DETAILS.slice(6 + JUPITER_PERPS_MATERIAL_DETAILS.length)).toEqual(['Budget', 'Total from your wallet', 'Spends at most', 'LTV after',
-      'Liquidation LTV', 'Debt ratio after', 'Liquidation threshold', 'FloFi limit (half of the liquidation limit)', 'Jupiter minimum before network fee', 'Transfer and FloFi fee', 'Price impact']);
+      'Liquidation LTV', 'Debt ratio after', 'Liquidation threshold', 'FloFi limit (half of the liquidation limit)', 'Jupiter minimum before network fee', 'Transfer and FloFi fee', 'Price impact', 'Maximum inputs']);
     const budget = visible(renderToStaticMarkup(createElement(ConversationReviewCard, { review: review({ steps: [step({ details: [
       { label: 'Budget', value: '2.016000000000000001 USDC', amount: 'up' as const }, { label: 'Operation amount', value: '2 USDC', amount: 'down' as const }] })] }), language: 'EN' })));
     expect(budget).toContain('<div data-wrap="true" data-detail="Budget"><dt>Budget</dt><dd title="2.016000000000000001 USDC">2.01601 USDC</dd></div>');

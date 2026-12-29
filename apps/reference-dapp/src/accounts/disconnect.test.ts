@@ -21,11 +21,14 @@ afterEach(() => { vi.unstubAllGlobals(); });
 describe('Disconnect and the Flight hand-off', () => {
   it('marks the page as leaving before the session ends, then replaces it with sign-in', async () => {
     const replace = vi.fn(), logout = vi.fn(async () => { h.order.push('Privy logout'); });
-    vi.stubGlobal('window', { location: { replace } });
+    const { LAST_WORKFLOW_PREFIX } = await import('../domain/last-workflow');
+    const key = LAST_WORKFLOW_PREFIX + 'A'.repeat(32), removeItem = vi.fn();
+    vi.stubGlobal('window', { location: { replace }, localStorage: { length: 1, key: () => key, removeItem, setItem: vi.fn() } });
     expect(pageExitInProgress()).toBe(false);
     await disconnectToLogin({ logout });
     expect(h.order).toEqual(['signOut (page leaving: true)', 'Privy logout']);
     expect(replace).toHaveBeenCalledWith('/login');
+    expect(removeItem).toHaveBeenCalledWith(key);
     expect(pageExitInProgress()).toBe(true);
   });
   it('HOTFIX-P1: removes this tab\'s kept FloFi conversations, writes none while signing out, and removes any left just before leaving', async () => {

@@ -160,6 +160,11 @@ test('production regression: same MetaMask/account/Base Sepolia → approval CON
   // BUILD-FLOFI-PRODUCT-FIX-009 (P01): V2 does the same, in the workflow's own conversation: its plan says it completed, and its Canvas is one press away.
   const canvas = await page.evaluate(() => sessionStorage.getItem('flofi:editor-workflow:v1'));
   await newVisit(page);
+  // A fresh automatic visit starts at Home. Explicitly opening the Canvas still shows the completed plan and evidence.
+  await expect(page.getByRole('heading', { name: 'What do you want to do?' })).toBeVisible();
+  await expect(page.getByText('Your last workflow has ended and is still on the canvas. A new request starts its own.', { exact: true })).toBeVisible({ timeout: 30_000 });
+  await continueToBuilder(page);
+  await page.getByRole('button', { name: 'Close canvas', exact: true }).click();
   await expect(page.getByRole('region', { name: 'PLAN · 1 step · Base Sepolia', exact: true })).toContainText('Completed', { timeout: 30_000 });
   await continueToBuilder(page);
   await stage(page, 'Build');
@@ -177,7 +182,11 @@ test('production regression: same MetaMask/account/Base Sepolia → approval CON
   // A later visit whose runtime follows another run by then (it keeps one pointer: a swap made on an approval page moves it). The workflow's own record of
   // its run still says it completed: it is not offered again.
   const app = page.locator('[data-appv2]'), simulate = app.getByRole('button', { name: /^Simulate (workflow|again)$/ });
+  // Disconnect in the external provider without logging out of FloFi. The next visit still starts at Home.
+  await page.evaluate(() => (window as unknown as { flofiJourneyWallet: { disconnect(): void } }).flofiJourneyWallet.disconnect());
+  await expect(walletInfo(page)).toHaveCount(0);
   await newVisit(page, () => localStorage.removeItem('gryloo:public-testnet-execution-id'));
+  await expect(page.getByRole('heading', { name: 'What do you want to do?' })).toBeVisible();
   await expect(page.getByText('Your last workflow has ended and is still on the canvas. A new request starts its own.', { exact: true })).toBeVisible({ timeout: 30_000 });
   await continueToBuilder(page); await stage(page, 'Build');
   await expect(page.locator('.build-flow-surface .composer-card')).toHaveCount(1);

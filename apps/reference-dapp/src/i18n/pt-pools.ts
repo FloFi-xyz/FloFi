@@ -52,6 +52,8 @@ export const portuguesePools: Readonly<Record<string, string>> = {
   "· tick spacing": "· espaçamento de ticks",
   "· fee": "· comissão",
   "devUSDC per SOL · aligned ticks": "devUSDC por SOL · ticks alinhados",
+  "Your wallet balance is below a requested maximum. Check the estimated contribution before signing.": "Seu saldo é menor que um dos máximos solicitados. Confira a contribuição estimada antes de assinar.",
+  "The pool ratio and your limits reduce the deposit. Unused amounts stay in your wallet.": "A proporção da pool e seus limites reduzem o depósito. O valor não utilizado fica na carteira.",
   "Maximum inputs": "Entradas máximas",
   "Expected contribution": "Contribuição esperada",
   "(simulated, not executed)": "(simulado, não executado)",

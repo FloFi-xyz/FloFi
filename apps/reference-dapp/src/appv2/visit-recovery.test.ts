@@ -74,11 +74,14 @@ describe('a new visit continues the account’s last workflow', () => {
     const { tab } = await lastVisit({ workflowId: 'workflow-ran' });
     const next = new Memory(), page = await document(next);
     expect(await page.start()).toMatchObject({ conversation: CONVERSATION, kept: false });
+    expect(page.automaticCanvasVisit()).toBe(true);
     expect(page.current()).toBe(CONVERSATION);
     expect(next.getItem(EDITOR_WORKFLOW_STORAGE_KEY)).toBe(tab.getItem(EDITOR_WORKFLOW_STORAGE_KEY));
     // A reload of this tab now continues it by the tab's own rule; the visit is not begun twice.
     expect(next.getItem('flofi:active-conversation')).toBe(CONVERSATION);
-    expect((await document(next)).returningWorkflow(SCOPE)).toBeNull();
+    const reload = await document(next, '', 'reload');
+    expect(reload.returningWorkflow(SCOPE)).toBeNull();
+    expect(reload.automaticCanvasVisit()).toBe(false);
   });
   it('the later workflow of a conversation with several is the one that comes back', async () => {
     const { tab, page } = await lastVisit({ workflowId: 'workflow-first' });
@@ -89,6 +92,18 @@ describe('a new visit continues the account’s last workflow', () => {
     expect(next.getItem(EDITOR_WORKFLOW_STORAGE_KEY)).toContain('workflow-second');
     expect(next.getItem(EDITOR_WORKFLOW_STORAGE_KEY)).not.toContain('workflow-first');
   });
+  it('retires automatic history return after reconciliation without deleting the tab record', async () => {
+    const kept = true;
+    const { page, tab } = await lastVisit({ kept });
+    page.rememberWorkflow(SCOPE, note(CONVERSATION, { kept, started: true }));
+    expect(browser.getItem(LAST)).not.toBeNull();
+    page.rememberWorkflow(SCOPE, note(CONVERSATION, { kept, started: true, completed: true }));
+    page.leave();
+    expect(await (await document(new Memory())).start()).toBeNull();
+    expect(await (await document(tab, '?c=' + CONVERSATION)).start()).toBeNull();
+    expect(tab.getItem(EDITOR_WORKFLOW_STORAGE_KEY)).not.toBeNull();
+  });
+
   it('a conversation the history keeps is handed to the shell once, and the Canvas stays empty meanwhile', async () => {
     await lastVisit({ kept: true });
     const next = new Memory(), page = await document(next);

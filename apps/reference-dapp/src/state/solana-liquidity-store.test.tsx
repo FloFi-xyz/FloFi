@@ -163,6 +163,22 @@ describe('P05: FloFi Wallet signs a mainnet Orca run it is told about', () => {
     expect(f.bound).toEqual([{ flow: 'orca-liquidity-mainnet', runId: store.record!.id }]);
     expect(store.record).toMatchObject({ verdict: 'RECONCILED', attempt: { state: 'CONFIRMED' } });
   });
+  it('an overlapping observation failure lasts only until that same run reconciles', async () => {
+    const service = f.service as OrcaLiquidityService, waiting = deferred<void>(), entered = deferred<void>();
+    let reads = 0;
+    f.service = { ...service, observe: async (id: string) => {
+      if (++reads === 1) { entered.resolve(); await waiting.promise; return service.observe(id); }
+      throw new Error('ORCA_OBSERVE_FAILED');
+    } };
+    read(); await settle(); await act(() => store.simulate('OPEN')); await act(() => store.review());
+    const signing = store.execute(); await entered.promise; read();
+    await act(() => store.observe());
+    expect(store.error).toBe('ORCA_OBSERVE_FAILED');
+    waiting.resolve(); await signing; await settle();
+    expect(store.record?.verdict).toBe('RECONCILED');
+    expect(store.error).toBeNull();
+    expect(f.submits).toBe(1);
+  });
   it('another wallet is told nothing about the run', async () => {
     await open();
     expect(f.bound).toEqual([null]);

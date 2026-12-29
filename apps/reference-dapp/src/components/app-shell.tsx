@@ -168,7 +168,7 @@ import { BuildEntry } from './build-entry';
 import { openCanvas, requestRepeat, settleRepeat, usePrivateMode } from '../appv2/canvas-state';
 import type { GuardianOpener } from '../appv2/guardian-prepare';
 import { openingRefusal } from '../domain/guardian-prepare-text';
-import { beginAnew } from '../appv2/visit-recovery';
+import { automaticCanvasVisit, beginAnew } from '../appv2/visit-recovery';
 import { BUILD_ENTRY, buildEntryFresh, buildEntryLanding } from '../domain/build-entry';
 import { bridgeBalance } from '../domain/funding-plan';
 import { editorOverview, EMPTY_EDITOR_OVERVIEW, type EditorOverview } from '../domain/editor-overview';
@@ -275,7 +275,7 @@ export type ShellView = {
    * the same rule as the auto-continue and the chat: it may open a wallet request, which a press outside the person's own gesture can lose), and
    * whether any part of this workflow ran or may have run (`workflowStarted`: its next step would be a continuation, never a repeat).
    */
-  readonly manualSimulation: boolean; readonly workflowStarted: boolean;
+  readonly manualSimulation: boolean; readonly workflowStarted: boolean; readonly workflowCompleted?: boolean;
   /**
    * Editor only: the one conversation panel (the same element the Editor places beside its stages; with a presentation it is not inside `body`),
    * and the Canvas's save and restore notices (Create only).
@@ -1579,9 +1579,13 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // BUILD0-UX-001: a workflow restored or reopened, a run recovered from this browser, a live execution, a proposal or an unfinished Canvas card
   // is never held behind the entry the visit landed on: once the persisted-run read settles, the shell opens Build 1 (the stages keep their own
   // records and gates). A request the owner is typing in Build 0 is never discarded: the entry stays, naming the workflow it would add to.
-  const entryFresh = buildEntryFresh({ workflow: state.workflow, restorationEpoch, authoringIncomplete, executionSurface: Boolean(executionSurface),
+  const workflowCompleted = standing === 'ENDED' && Boolean(sequence?.finished || actionDone || groupedSingleDone || soleRestore?.status === 'COMPLETED' || workflowRunHere.run?.state === 'COMPLETED'
+      || !sequence && liveExecution && (soleAction.length === 1 || isPristineDraft(state.workflow)) && runReconciled(liveExecution))
+    && !authoringIncomplete && !proposal && !recoveryPath;
+  const completedVisit = workflowCompleted && (automaticCanvasVisit() || isPristineDraft(state.workflow) && liveExecution?.restored);
+  const entryFresh = buildEntryFresh({ workflow: state.workflow, restorationEpoch, authoringIncomplete, executionSurface: !completedVisit && Boolean(executionSurface),
     // BUILD-FLOFI-PRODUCT-FIX-009 (P01): in V2 also this workflow's own run or step that still waits for its owner, whichever path executes it.
-    execution: Boolean(currentExecution(executionProgress)) || executionProgress.started || executionStart.started || Boolean(conversationBinding && standing && standing !== 'ENDED'), proposal: Boolean(proposal),
+    execution: !completedVisit && (Boolean(liveExecution) || executionProgress.started || executionStart.started || Boolean(conversationBinding && standing && standing !== 'ENDED')), proposal: Boolean(proposal),
     browserCanvas: browserCanvasId !== null && browserCanvasId === state.workflow.workflowId, recovery: recoveryPath });
   // A stored run being checked decides too: a finished workflow never replaces the home, one that may still need its owner does.
   const canvasReady = (!isPristineDraft(state.workflow) || !canvasRestoring) && sequenceRestore?.status !== 'CHECKING' && !(conversationBinding && runUnloaded && !workflowRunHere.error);
@@ -1603,6 +1607,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // APPV2: what an optional presentation receives (see `ShellView`). Built only when one is given; nothing below changes without it.
   const shellView = (area: ShellArea, body: ReactNode, parts: Pick<ShellView, 'footer' | 'mobilePane' | 'portfolio' | 'chat' | 'saveStatus'> = {}): ShellView => ({ area, addAutomation, interactive: interactive && conversationBinding?.id !== HYDRATING_CONVERSATION, pathname: pathname ?? null, tab,
     manualSimulation: asksForSignIn, workflowStarted: repeatStarted,
+    workflowCompleted,
     workflowName, steps: orderedActions.length,
     plan: orderedActions.map(node => { const card = composerSummary(state.workflow, node, context);
       return { nodeId: node.nodeId, action: card.action, provider: card.provider, route: stepRoute(routes, node), chain: card.chain, amount: card.amount, pair: card.detail ?? card.bridgePair }; }),
