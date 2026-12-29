@@ -73,7 +73,7 @@ export const test = guarded.extend<{ cowWallet: CowWallet }>({
   cowWallet: async ({ page }, use) => {
     if (!runtime?.startsWith('/tmp/') && !runtime?.startsWith('/home/runner/work/_temp/') && !runtime?.startsWith(join(tmpdir(), '/')))
       throw new Error('GRYLOO_COW_RUNTIME must be a disposable test directory');
-    rmSync(join(runtime, 'cow'), { recursive: true, force: true });
+    rmSync(join(runtime, 'cow'), { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     const wallet = await installCowWallet(page);
     await use(wallet);
   },

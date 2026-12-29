@@ -441,9 +441,9 @@ class StageReporting(unittest.TestCase):
         stage = {'name': 'PostgreSQL', 'outcome': 'failure', 'exit_code': 1, 'before': {'oom_kills': '0'}, 'after': {'oom_kills': '0'}}
         for change, kind in [({}, 'CHECK'), ({'exit_code': 134}, 'RESOURCES'), ({'exit_code': 137}, 'RESOURCES'), ({'after': {'oom_kills': '1'}}, 'RESOURCES'),
                              ({'name': 'Frozen dependency install'}, 'INFRASTRUCTURE'), ({'outcome': 'superseded', 'exit_code': 75}, 'SUPERSEDED'),
-                             ({'outcome': 'cancelled/interrupted', 'exit_code': 143}, 'CANCELED')]:
+                             ({'outcome': 'cancelled/interrupted', 'exit_code': 143}, 'STOPPED')]:
             self.assertEqual(observe.failure_class({**stage, **change}).split(':')[0], kind)
-        self.assertEqual(observe.failure_class({'name': 'Lint', 'outcome': 'incomplete', 'before': {}}).split(':')[0], 'INFRASTRUCTURE')
+        self.assertEqual(observe.failure_class({'name': 'Lint', 'outcome': 'incomplete', 'before': {}}).split(':')[0], 'STOPPED')
         with tempfile.TemporaryDirectory() as scratch:
             base = Path(scratch)
             (base / 'postgres').mkdir()
@@ -451,21 +451,29 @@ class StageReporting(unittest.TestCase):
             (base / 'postgres/shard-1-of-2.json').write_text(json.dumps({'testResults': [
                 {'name': '/w/apps/reference-dapp/src/a.pg.test.ts', 'status': 'failed', 'assertionResults': [
                     {'status': 'failed', 'fullName': 'keeps one', 'failureMessages': ['\x1b[31mAssertionError: expected 1 to be 2\x1b[39m\n    at a.pg.test.ts:3']},
+                    {'status': 'failed', 'fullName': 'throws no error', 'failureMessages': [None]},
                     {'status': 'passed', 'fullName': 'keeps two'}]},
                 {'name': '/w/packages/b/test/b.test.ts', 'status': 'failed', 'message': 'Cannot find module', 'assertionResults': []}]}))
             (base / 'browser/guarded.json').write_text(json.dumps({'label': 'x', 'profiles': [
                 {'name': 'one', 'status': 'FAIL', 'diagnostic': {'rerunExitCode': 0}}, {'name': 'two', 'status': 'FAIL', 'diagnostic': {'rerunExitCode': 1}},
-                {'name': 'three', 'status': 'FAIL'}, {'name': 'four', 'status': 'PASS'}]}))
+                {'name': 'three', 'status': 'FAIL'}, {'name': 'four', 'status': 'PASS'}, {'name': 'five', 'status': 'FAIL', 'diagnostic': {'rerunExitCode': None}}]}))
             self.assertEqual(observe.failure_lines([{**stage, 'outcome': 'success', 'exit_code': 0}], base), [])
             said = '\n'.join(observe.failure_lines([stage], base))
             self.assertIn('- PostgreSQL: CHECK', said)
             self.assertIn('reference-dapp/src/a.pg.test.ts: keeps one: AssertionError: expected 1 to be 2\n', said)
             self.assertIn('b/test/b.test.ts: failed outside a test: Cannot find module', said)
             self.assertRegex(said, r'browser profile one: .*intermittent, and still a failure')
-            self.assertRegex(said, r'browser profile two: .*deterministic')
-            self.assertRegex(said, r'browser profile three: outside a test')
+            self.assertRegex(said, r'browser profile two: failed again in the diagnostic rerun')
+            self.assertRegex(said, r'browser profile three: no diagnostic rerun: it failed outside a test .* or reruns are off here')
+            self.assertIn('browser profile five: the diagnostic rerun did not finish', said)
+            self.assertIn('reference-dapp/src/a.pg.test.ts: throws no error: ', said)
             for passed in ('keeps two', 'profile four'):
                 self.assertNotIn(passed, said)
+            # The backup runners write one report per stage, beside the metrics.
+            metrics = base / 'flofi-ci-metrics'
+            metrics.mkdir()
+            (base / 'postgres/shard-1-of-2.json').rename(base / 'flofi-agent-postgres.json')
+            self.assertIn('reference-dapp/src/a.pg.test.ts: keeps one', '\n'.join(observe.failure_lines([stage], metrics)))
         verify = (ROOT / 'scripts/ci-observe.py').read_text().split('\ndef verify(', 1)[1]
         self.assertNotRegex(verify, r'failure_class|failed_tests|oom_kills')
 

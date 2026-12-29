@@ -20,7 +20,7 @@ async function prepare(page: import('@playwright/test').Page) {
   return page.getByRole('region', { name: 'Finite Mode B authority' });
 }
 test.beforeEach(() => {
-  for (const entry of readdirSync(profile().journalDir)) rmSync(join(profile().journalDir, entry), { recursive: true, force: true });
+  for (const entry of readdirSync(profile().journalDir)) rmSync(join(profile().journalDir, entry), { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 test('wrong chain refuses owner connection before any transaction request', async ({ page, context }) => {
   let sends = 0;

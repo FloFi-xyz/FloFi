@@ -75,7 +75,7 @@ async function resetFork(): Promise<ModeAFixture> {
   fixture.baseline = await forkRpc('evm_snapshot') as string;
   writeFileSync(join(runtimePath(), 'fixture.json'), `${JSON.stringify(fixture)}\n`, { mode: 0o600 });
   // Each test starts from the same fork state with an empty local journal.
-  for (const entry of readdirSync(fixture.journal)) rmSync(join(fixture.journal, entry), { recursive: true, force: true });
+  for (const entry of readdirSync(fixture.journal)) rmSync(join(fixture.journal, entry), { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   return fixture;
 }
 

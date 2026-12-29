@@ -2,7 +2,7 @@
 /**
  * BUILD-FLOFI-CI-RELIABILITY-001: the source of a stub that stands for modules of `src/app` in a browser-only component bundle. `given` answers what
  * the harness uses. Every other value the real modules export is there too and refuses when it is called: a new export no longer breaks the bundle
- * of a spec that never calls it, and a call nobody expected still fails its test.
+ * of a spec that never calls it. The refusal is also thrown on its own, so the spec's `pageerror` check sees a call the component catches.
  */
 import { readFileSync } from 'node:fs';
 
@@ -13,5 +13,5 @@ export function appModuleStub(modules: readonly string[], given: string): string
     return found;
   });
   return [given, ...exported.filter(name => !given.includes(`export const ${name} =`))
-    .map(name => `export const ${name} = () => { throw new Error('Unexpected call in a component fixture: ${name}'); };`)].join('\n');
+    .map(name => `export const ${name} = () => { const error = new Error('Unexpected call in a component fixture: ${name}'); queueMicrotask(() => { throw error; }); throw error; };`)].join('\n');
 }

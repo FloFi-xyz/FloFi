@@ -30,9 +30,9 @@ const ACCOUNT = `acct_${'1'.repeat(32)}`, TOKEN = 'guardian-api-token-'.padEnd(4
 let t: TestDatabase, server: ReturnType<typeof createHttpServer>, base = '', clock = new Date('2026-10-08T10:00:00Z');
 const now = () => new Date(clock.getTime()), logs: string[] = [],
   logger = createLogger({ service: 'test', now, sink: line => { logs.push(typeof line === 'string' ? line : JSON.stringify(line)); } });
-/** What the lines say, without what the logger makes up itself: its random ids and a duration can hold any digits, also the ones a line must not ("120" in a
+/** What the lines say, without what the logger makes up itself: its random ids and measured times can hold any digits, also the ones a line must not ("120" in a
  *  trace id). Only a value of exactly that shape is left out. The timestamps are the test's own clock, for the same reason ("…:11.215Z" holds "1.21"). */
-const written = () => logs.join('\n').replace(/"(?:request_id|trace_id|span_id|parent_span_id)":"[0-9a-f-]{16,36}"|"duration_ms":\d+/g, '');
+const written = () => logs.join('\n').replace(/"(?:request_id|trace_id|span_id|parent_span_id)":"[0-9a-f-]{16,36}"|"(?:duration|db|db_slowest|rpc|rpc_wait|provider)_ms":\d+/g, '');
 beforeAll(async () => {
   t = await createTestDatabase({ migrated: false });
   const certificate = CERTIFIED_FORWARD_MIGRATIONS.find(c => c.base.version === 28)!, forward: Migration[] = await Promise.all(certificate.migrations.map(async m => ({ ...m, sql: await readFile(forwardMigrationSqlUrl(m), 'utf8') })));

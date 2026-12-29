@@ -28,9 +28,9 @@ export async function fork(method: string, params: unknown[] = []): Promise<unkn
 export async function snapshot() {
   const base = await fork('evm_snapshot');
   const p = profile();
-  for (const name of readdirSync(p.journalDir)) rmSync(join(p.journalDir, name), { recursive: true, force: true });
+  for (const name of readdirSync(p.journalDir)) rmSync(join(p.journalDir, name), { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   return async () => { await fork('evm_revert', [base]);
-    for (const name of readdirSync(p.journalDir)) rmSync(join(p.journalDir, name), { recursive: true, force: true }); };
+    for (const name of readdirSync(p.journalDir)) rmSync(join(p.journalDir, name), { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); };
 }
 export async function injectWallet(page: Page) {
   if (!keysPath) throw new Error('COMPOSITION_TEST_KEYS_REQUIRED');

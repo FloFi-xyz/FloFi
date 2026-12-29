@@ -27,7 +27,7 @@ The other browser jobs take 8.1 to 10.1, the unit shards 9.7, Cloak 8.8, the Pos
 | --- | --- | --- | --- |
 | `52cbf111` | `uniswap-position-store.test.tsx` | Race in the test, from a race in the product (section 5) | Test fixed here |
 | `b92a1fa4` | Type check out of memory; a test tied to the month | Resources; test | Already fixed in `33336e94` |
-| `33336e94` | `ENOTEMPTY` while a spec removed a folder its server wrote to | Test | Fixed in `9bd35fb4` for one file; the other ten here |
+| `33336e94` | `ENOTEMPTY` while a spec removed a folder its server wrote to | Test | Fixed in `9bd35fb4` for one file; the others CI runs here |
 | `4fc4a87b` | A hand-written stub missed an export | Test harness | Fixed in `f164b554` for that export; the pattern here |
 | `c48033db` | `guardian-api.pg.test.ts` read `1.21` in a timestamp (`…:11.215Z`) | Test | Fixed here |
 | `93be98e8`, `c48033db` | Specs that still expected the previous wording | Test not updated with the change | Already fixed |
@@ -41,9 +41,9 @@ The other browser jobs take 8.1 to 10.1, the unit shards 9.7, Cloak 8.8, the Pos
   prefetch cut off the checkout behaves as before.
 - **Ledger step.** `verify_results` resolved every reported path again for every required suite. It indexes them once: 39.7 to 0.2 seconds on
   1,649 rows on a workstation, same result.
-- **Browser shards.** The timings came from `ddc23b86` and summed 5,045 seconds; the same profiles now measure 5,840. `chat-agent` had none and was placed as 57
+- **Browser shards.** The timings came from `ddc23b86` and summed 5,045 seconds; the same profiles now measure 5,682. `chat-agent` had none and was placed as 57
   seconds when it takes 158, in job 4. Refreshed from the 336 reports: every shard is planned at 488 or 489 seconds. Still twelve.
-- **Failure summary.** A failed job ends with the class of each failure, the failed tests and the first line of each error
+- **Failure summary.** A job whose stage failed ends with the class of each failure, the failed tests and the first line of each error
   ([Reading a failure](../engineering/CI.md#reading-a-failure)).
 - **CI contract tests.** Their parser skipped a reusable command followed by a comment, so the build job's checkout was never read. It is now.
 
@@ -51,11 +51,14 @@ The other browser jobs take 8.1 to 10.1, the unit shards 9.7, Cloak 8.8, the Pos
 
 - **Dates.** 165 unit files that mention a clock or a near date ran at 2027-01-31 23:40 UTC and on 2028-02-29, and 85 PostgreSQL files a month ahead with the
   database's clock moved too. Two tests had an end date: `automation-changes.test.ts` (from 2027-01-31) and `conversation-asks.test.ts` (from 2027-03-31).
-  Both now use their own clock. The delegation and automation suites with dates of 2026-12-31 use theirs already.
+  Both now use their own clock. One PostgreSQL suite (`security-0016-runtime-privileges`) timed out in the probe's slower database and passes on an ordinary
+  one. The delegation and automation suites with dates of 2026-12-31 use theirs already.
 - **Guardian log privacy.** Two assertions searched raw log lines for digits. Besides the timestamp, `/120/` met a random trace, span or request id in 3.1%
-  of simulated runs. The logger now has the test's clock, and only values shaped exactly like an id or a duration are left out.
-- **Folder removal** in ten browser fixtures retries while a server still writes, as the first fix did.
-- **Component bundles** use `e2e/app-module-stub.ts`: exports the harness does not answer are there and refuse when called.
+  of simulated runs. The logger now has the test's clock, and only values shaped exactly like an id or a measured time are left out.
+- **The position store test** reviewed two wallets in one test, and a late answer about the first run could replace the second. Each wallet has its own test now.
+- **Folder removal** in 17 browser fixtures and specs retries while a server still writes, as the first fix did.
+- **Component bundles** use `e2e/app-module-stub.ts`: exports the harness does not answer are there and refuse when called,
+  also where the component catches the refusal.
 - **Fixed waits.** 48 in the specs CI runs. 37 come before a check that nothing changed; the rest hold a state on purpose. None appears in a failure. Left as they are.
 
 ## 4. Regression coverage
@@ -66,10 +69,15 @@ in scope are owner-run or live checks, except one: no browser journey follows a 
 ## 5. For the owner
 
 - **A product race, not changed here.** After a reload, `uniswap-position-store.tsx` reads the last run. If that answer arrives after the person has reviewed
-  a new operation, the old run takes its place and Execute says `UNISWAP_REVIEW_REQUIRED`. Nothing is sent. Reproduced by delaying the read 60 to 120 ms.
-  `jupiter-store.tsx` already ignores that answer once a newer run was accepted (`acceptedSinceMount`); the same guard fixes it here.
-  `uniswap-liquidity-store.tsx`, `solana-liquidity-store.tsx`, `solana-transfer-store.tsx`, `solana-composition-store.tsx` and
-  `solana-lending-store.tsx` have no such guard either, and `jupiter-perps-store.tsx` only skips runs without an attempt. Those were read, not reproduced.
+  again, the old run takes the new one's place. Reproduced by delaying the read 60 to 120 ms.
+  - The old run is of another operation (the reproduced case): Execute says `UNISWAP_REVIEW_REQUIRED` and nothing is sent.
+  - The old run is of the same operation and its Review is still valid (read in the code, not reproduced): Execute would ask the wallet for the old run's
+    transaction. The person had authorized that Review, the server checks it again and the wallet still asks.
+  - **Fix:** ignore the answer once a newer run was accepted, as `jupiter-store.tsx` does (`acceptedSinceMount`), and apply the answer of an invalidation only
+    to its own run.
+  - **Other stores**, read and not reproduced: `uniswap-liquidity`, `solana-liquidity`, `solana-composition`, `supply` and `router` have no such guard.
+    `lending` lacks it for a run in progress. `across` lacks it but refuses the financial steps of a recovered run. `solana-transfer`, `solana-lending` and
+    `jupiter-perps` are safe: they refuse every operation until the read ends.
 - **62 browser specs are in no CI profile** (among them `supply`, `withdraw`, `jupiter`, `router`, `lending-composition` and `robinhood-transfer`). Provenance or V2 profiles
   cover part of the same flows. Each should enter a profile or be removed.
 

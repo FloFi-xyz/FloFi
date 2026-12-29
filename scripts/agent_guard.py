@@ -1162,7 +1162,7 @@ def verify_results(data, report, root=ROOT, stage="unit"):
     required = data[{"unit": "requiredUnitSuites", "postgres": "requiredPostgresSuites"}[stage]]
     if not required:
         errors.append(f"Required {stage} suite list is empty")
-    # Each reported path is resolved once. Resolving every row again for every required suite took 40 of the final job's 45 seconds.
+    # Each reported path is resolved once. Resolving every row again for every required suite took 40 seconds on a workstation; this takes 0.2.
     reported = defaultdict(list)
     for row in rows:
         reported[Path(row.get("name", "")).resolve()].append(row)

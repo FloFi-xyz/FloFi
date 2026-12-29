@@ -83,9 +83,9 @@ def failure_class(row):
     if row['outcome'] == 'superseded':
         return 'SUPERSEDED: a newer push of the branch replaced this revision; nothing to fix here'
     if row['outcome'] == 'cancelled/interrupted':
-        return 'CANCELED: stopped from outside; it says nothing about the code'
+        return 'STOPPED: by a cancel or by the step\'s limit; if the step says "Too long with no output", find what hung before any rerun'
     if 'exit_code' not in row:
-        return 'INFRASTRUCTURE: ended without an exit code (the step or its runner was stopped)'
+        return 'STOPPED: no exit code: a lost runner, or the step\'s limit; if the step says "Too long with no output", find what hung before any rerun'
     if row['exit_code'] in {134, 137} or row['before'].get('oom_kills') != row['after'].get('oom_kills'):
         return 'RESOURCES: out of memory (exit 134: a Node heap limit; 137 or a kernel kill: the runner\'s memory); the same revision will likely fail again'
     if row['name'] in DOWNLOAD_STAGES:
@@ -96,7 +96,10 @@ def failure_class(row):
 def failed_tests(base):
     """The failed tests of this job's Vitest reports and browser profiles, as one line each."""
     lines = []
-    for path in sorted(path for name in ('unit', 'postgres') for path in (base / name).glob('*.json')):
+    # CircleCI's shards, then the one report per stage of the backup runners.
+    reports = [*(path for name in ('unit', 'postgres') for path in sorted((base / name).glob('*.json'))),
+               *(base.parent / f'flofi-agent-{name}.json' for name in ('unit', 'postgres'))]
+    for path in reports:
         try:
             files = json.loads(path.read_text())['testResults']
         except (OSError, ValueError, KeyError):
@@ -106,19 +109,20 @@ def failed_tests(base):
             name = file.get('name', '').split('/apps/')[-1].split('/packages/')[-1]
             lines += [f"{name}: {test.get('fullName', '')}: {first_line((test.get('failureMessages') or [''])[0])}" for test in tests]
             if file.get('status') == 'failed' and not tests:
-                lines.append(f"{name}: failed outside a test: {first_line(file.get('message') or '')}")
+                lines.append(f"{name}: failed outside a test: {first_line(file.get('message'))}")
     for report in browser_reports(base):
         for row in report['profiles']:
             if row['status'] == 'FAIL':
                 rerun = (row.get('diagnostic') or {}).get('rerunExitCode', 'none')
                 lines.append(f"browser profile {row['name']}: " + (
-                    'outside a test (configuration, global setup or a server start)' if rerun == 'none' else
-                    'the diagnostic rerun passed: intermittent, and still a failure' if rerun == 0 else 'failed again in the diagnostic rerun: deterministic'))
+                    'no diagnostic rerun: it failed outside a test (configuration, global setup, a server start) or reruns are off here' if rerun == 'none' else
+                    'the diagnostic rerun did not finish' if rerun is None else
+                    'the diagnostic rerun passed: intermittent, and still a failure' if rerun == 0 else 'failed again in the diagnostic rerun'))
     return lines
 
 
 def first_line(message):
-    return re.sub(r'\x1b\[[0-9;]*m', '', message).strip().split('\n')[0][:200]
+    return re.sub(r'\x1b\[[0-9;]*m', '', str(message or '')).strip().split('\n')[0][:200]
 
 
 def failure_lines(records, base):
