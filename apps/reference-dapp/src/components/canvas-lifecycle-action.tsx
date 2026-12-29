@@ -9,7 +9,7 @@ import { usesFloFiWallet } from '../wallet/flofi-wallet-channel';
 import { floFiPrivyWalletIssue, useFloFiPrivy } from '../accounts/privy-context';
 import { FloFiWalletLockHint } from './flofi-wallet-continue';
 import { floFiWalletMessage } from '../wallet/flofi-signing';
-import { CanvasStepButton, stepButtonLook } from './canvas-step-action';
+import { WorkflowButton, CanvasStepButton, stepButtonLook } from './canvas-step-action';
 
 /**
  * P03: pressing Simulate leaves the typed field alone. Leaving it applies the card by itself, which would redraw this control between the press and the
@@ -91,10 +91,10 @@ export function CanvasLifecycleAction(props: ExecutionControlsState & {
   return <div className="canvas-lifecycle-control">
     {props.sequenceNote && <p className="canvas-sequence-note" role="note">{props.sequenceNote}</p>}
     {/* UX-003: simulating / waiting for the wallet keep the CTA position as a locked, active button; a duplicate request cannot start. */}
-    {processing ? <button data-lifecycle-action="processing" type="button" className="primary canvas-cta-processing" disabled aria-busy="true"><span className="canvas-cta-spinner" aria-hidden="true"/>{t(label)}</button>
-      : kind === 'status' ? <span role="status" data-lifecycle-action="status">{t(label)}</span> : <button data-lifecycle-action={kind} type="button" className={action.optional ? 'secondary' : 'primary'} disabled={disabled}
+    {processing ? <WorkflowButton data-lifecycle-action="processing" type="button" className="primary canvas-cta-processing" disabled aria-busy="true">{t(label)}</WorkflowButton>
+      : kind === 'status' ? <span role="status" data-lifecycle-action="status">{t(label)}</span> : <WorkflowButton data-lifecycle-action={kind} forward={kind !== 'simulate'} type="button" className={action.optional ? 'secondary' : 'primary'} disabled={disabled}
         title={kind === 'simulate' && disabled && props.simulationReason && !props.reasonShown ? t(props.simulationReason) : undefined}
-        aria-description={kind === 'simulate' ? t(disabled && props.simulationReason ? props.simulationReason : 'Check amounts, fees and conditions before continuing.') : undefined} onMouseDown={draft ? keepField : undefined} onClick={act}>{t(label)}</button>}
+        aria-description={kind === 'simulate' ? t(disabled && props.simulationReason ? props.simulationReason : 'Check amounts, fees and conditions before continuing.') : undefined} onMouseDown={draft ? keepField : undefined} onClick={act}>{t(label)}</WorkflowButton>}
     {c.live?.steps.some(step => step.operations.some(operation => operation.state === 'wallet')) && <WalletPendingNotice/>}
     {(action.kind === 'approve' || action.kind === 'execute' || action.kind === 'continue') && <FloFiWalletLockHint account={props.wallet.account} issue={floFiIssue}/>}
     {action.kind === 'recover' && c.lastCheckedAt && <p className="muted"><time dateTime={c.lastCheckedAt}>{t('Last checked at {0}',new Date(c.lastCheckedAt).toLocaleTimeString(language === 'PT' ? 'pt-BR' : 'en-US'))}</time></p>}

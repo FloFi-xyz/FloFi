@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { ConversationWalletContext } from './canvas-step-action';
 import { CopilotPanel, CopilotPresentationContext, planCardPlace } from './copilot-panel';
 import { EditorOverviewPanel } from './editor-overview-panel';
 import { NetworkChoices, networkChoiceOptions, orderNetworkChoices } from './conversation-cards';
@@ -23,6 +24,21 @@ function conversation(direct: boolean, messages: ChatMessage[] = []): FlofiConve
     question: null, execution: null, direct } as unknown as FlofiConversation;
 }
 describe('Copilot product presentation', () => {
+  it('moves only a bound wallet confirmation into the plan and keeps the decline option', () => {
+    const copy = conversationCopy('EN');
+    const view = conversation(true, [{ id: 1, role: 'flofi', text: 'Pending', executionNotice: true },
+      { id: 2, role: 'flofi', text: 'Request', options: [copy.executeYes, copy.executeNo] }]);
+    const render = (question: FlofiConversation['question']) => renderToStaticMarkup(
+      <LocaleProvider initialLanguage="EN"><CopilotPresentationContext.Provider value={{ executing: true, walletRow: true,
+        after: <ConversationWalletContext.Consumer>{control => <section>{control}</section>}</ConversationWalletContext.Consumer> }}>
+        <CopilotPanel conversation={{ ...view, question }}/>
+      </CopilotPresentationContext.Provider></LocaleProvider>);
+    const html = render('CONFIRM_EXECUTION');
+    expect(html.match(/data-lifecycle-action="conversation-wallet"/g)).toHaveLength(1);
+    expect(html).not.toContain('>Pending<');
+    expect(html).toContain(copy.executeNo);
+    expect(render(null)).not.toContain('conversation-wallet');
+  });
   it('BUILD-FLOFI-BRIDGE-LIVE-FIX-003: is the FloFi Assistant (official symbol + title), with a product prompt and no internal guidance', () => {
     const html = renderToStaticMarkup(createElement(CopilotPanel, { conversation: conversation(false) }));
     expect(html).toMatch(/<h2 class="assistant-title"><span class="flofi-avatar flofi-avatar-title" aria-hidden="true">.*\/brand\/flofi-symbol-light\.svg.*<\/span><span>FloFi Assistant<\/span><\/h2>/);

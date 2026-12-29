@@ -14,7 +14,7 @@ import { ComposerCard, type ComposerCardData } from './composer-card';
 import { DarkSpotlight } from './dark-spotlight';
 import { EditorHeadRow, useEditorStepper } from './editor-chrome';
 import { stepRuntimeWorkflow } from '../domain/workflow-sequence';
-import { CanvasStepActionContext, type CanvasStepAction } from './canvas-step-action';
+import { WorkflowControl, CanvasStepActionContext, type CanvasStepAction } from './canvas-step-action';
 import { CANVAS_BACKGROUND, CANVAS_GESTURES, CANVAS_PRO_OPTIONS, CanvasNavigator, CanvasWheelNavigation, CanvasWheelZoomContext } from './canvas-navigator';
 import { CANVAS_EDGE_LABEL, edgeAccessibleLabel, edgeLabel } from './canvas-edge-style';
 import { CANVAS_VISUAL_LABEL, canvasExecutionFor, edgeExecution, type CanvasEdgeVisual, type CanvasExecution } from '../domain/canvas-execution';
@@ -27,11 +27,17 @@ const FIT_PADDING = { top: '32px', bottom: '136px', left: '32px', right: '32px' 
 /** BUILD-FLOFI-SINGLE-AUTH-WORKFLOW-UX-001: the fitted workflow always ends above the bottom controls, whatever their measured height (a step
  * note can add lines), so no control or note ever sits over a card at fit. */
 const fitPadding = (controlsHeight: number) => ({ ...FIT_PADDING, bottom: `${Math.max(136, Math.ceil(controlsHeight) + 16)}px` as `${number}px` });
+/** Keeps the round controls near their 40 px size when the graph is zoomed out, without reaching the row of cards below. */
+export function NodeActions({ children }: { children: ReactNode }) {
+  const scale = useStore((state: ReactFlowState) => Math.min(1.8, Math.max(1, 1 / state.transform[2])));
+  return <div style={{ display: 'contents', '--action-scale': scale } as CSSProperties}>{children}</div>;
+}
 function InspectionCard({ id, data }: NodeProps) {
   // P04: under the card and part of its node, so it moves and scales with it and never covers its content or a connection's handle.
   const action = useContext(CanvasStepActionContext);
   return <><ComposerCard data={data as ComposerCardData}/>
-    {action && action.nodeId === id && <div className="canvas-step-action nodrag nopan" data-step-action="">{action.control}</div>}</>;
+    <NodeActions><WorkflowControl id={id}/>
+    {action && action.nodeId === id && <div className="canvas-step-action nodrag nopan" data-step-action="">{action.control}</div>}</NodeActions></>;
 }
 const nodeTypes = { workflow: InspectionCard };
 /**

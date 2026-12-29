@@ -214,7 +214,7 @@ test('a reconciled swap continues to its Orca position through the Canvas after 
   expect(await signRequests(page)).toBe(0);
   await phase(page, 'BOUND');
   await expect(page.locator('.build-flow-surface .react-flow__node, .react-flow__node')).toHaveCount(2); // the authorized composition is back on the Canvas
-  const primary = page.locator('.canvas-primary-action');
+  const primary = page.locator(':is(.canvas-primary-action, .workflow-control)');
   await expect(primary.getByRole('button', { name: 'Simulate again', exact: true })).toHaveCount(0);
   await primary.getByRole('button', { name: 'Continue to liquidity', exact: true }).click();
   await phase(page, 'CONSUMING');

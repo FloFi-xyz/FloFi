@@ -281,7 +281,7 @@
 @keyframes canvas-exec-pulse{0%,100%{box-shadow:0 0 0 1px var(--canvas-exec-active),0 0 0 0 rgba(35,67,217,.18)}50%{box-shadow:0 0 0 1px var(--canvas-exec-active),0 0 0 5px rgba(35,67,217,.08)}}
 /* BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P04): the running step's round action, centred under its card and part of its node (it moves and scales with it).
    React Flow turns pointer events off on read-only nodes, so only the button takes them back; its ring of paper keeps a stacked connection behind it. */
-.canvas-step-action{position:absolute;top:calc(100% + 10px);left:50%;z-index:3;display:grid;justify-items:center;transform:translateX(-50%);pointer-events:none}
+.canvas-step-action{position:absolute;top:calc(100% + 10px);left:50%;z-index:3;display:grid;justify-items:center;transform:translateX(-50%) scale(var(--action-scale,1));transform-origin:top center;pointer-events:none}
 .canvas-step-button{box-sizing:border-box;display:grid;place-items:center;width:40px;height:40px;min-width:0;min-height:0;padding:0;border:0;border-radius:50%;background:var(--v2-blue,#2343D9);color:var(--v2-on-blue,#fff);
   box-shadow:0 0 0 3px var(--paper),0 6px 16px rgba(35,67,217,.28);cursor:pointer;pointer-events:auto;transition:filter 160ms ease}
 .canvas-step-button:hover:not(:disabled){filter:brightness(1.1)}

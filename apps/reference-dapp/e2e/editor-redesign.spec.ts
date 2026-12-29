@@ -81,9 +81,14 @@ for (const [theme, language] of [['light', 'EN'], ['dark', 'PT']] as const)
     for (const width of [1440, 1024, 768, 390]) {
       await page.setViewportSize({ width, height: 900 });
       const panel = canvasColumn(page).getByRole('complementary').first(), navigator = canvasColumn(page).locator('.canvas-navigator').filter({ visible: true });
-      const action = page.locator('[data-v2-foot]').getByRole('button', { name: language === 'PT' ? 'Simular fluxo' : 'Simulate workflow', exact: true });
+      const action = page.locator('.workflow-control').getByRole('button', { name: language === 'PT' ? 'Simular fluxo' : 'Simulate workflow', exact: true });
       await expect(panel).toBeVisible();
-      await expect(action).toBeInViewport({ ratio: 1 });
+      // A zoomed node can have a Chromium intersection ratio of 0.99999982.
+      await expect(action).toBeInViewport({ ratio: 0.999999 });
+      await expect.poll(() => action.evaluate(button => {
+        const rect = button.getBoundingClientRect();
+        return rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight;
+      })).toBe(true);
       await expectNoSidewaysScroll(page, panel);
       const boxes = async () => ({ panel: (await panel.boundingBox())!, action: (await action.boundingBox())!, navigator: await navigator.count() ? (await navigator.first().boundingBox())! : null });
       const apart = (a: { x: number; y: number; width: number; height: number }, b: typeof a) => a.x + a.width <= b.x + 1 || b.x + b.width <= a.x + 1 || a.y + a.height <= b.y + 1 || b.y + b.height <= a.y + 1;

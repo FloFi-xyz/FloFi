@@ -153,8 +153,8 @@ for (const language of ['EN', 'PT'] as const) {
       expect(await revision(page)).toBeGreaterThan(before);
       const collected = await revision(page);
 
-      // The hand-off FloFi named: Simulate (the footer's one action) runs exactly this collection, read-only; Review is on Execute, never in chat.
-      await footer(page).locator('.canvas-primary-action').getByRole('button', { name: W.simulate, exact: true }).click();
+      // The hand-off FloFi named: Simulate (the one control under the card) runs exactly this collection, read-only; Review is on Execute, never in chat.
+      await page.locator('.workflow-control').getByRole('button', { name: W.simulate, exact: true }).click();
       await expectEditorSection(page, 'Simulate', { timeout: 30_000 });
       await expect.poll(async () => /^balp-[a-f0-9]{32}$/.test(await positionRun(page) ?? ''), { timeout: 60_000 }).toBe(true);
       const first = (await positionRun(page))!;
@@ -176,7 +176,7 @@ for (const language of ['EN', 'PT'] as const) {
       await expect(panel).toContainText(W.stale);
       await expect(panel).not.toContainText(W.collect);
       await expect(continueToAuthorization(page)).toHaveCount(0);
-      await footer(page).getByRole('button', { name: W.simulate, exact: true }).click();
+      await page.locator('.workflow-control').getByRole('button', { name: W.simulate, exact: true }).click();
       await expect.poll(async () => { const id = await positionRun(page); return id !== first && /^balp-[a-f0-9]{32}$/.test(id ?? ''); }, { timeout: 60_000 }).toBe(true);
       const second = await runtime.positionStatus((await positionRun(page))!);
       expect(second).toMatchObject({ authorization: null, attempts: [], request: { operation: 'DECREASE', tokenId: '9001', partBps: 5_000, close: false } });

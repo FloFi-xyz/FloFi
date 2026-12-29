@@ -74,7 +74,7 @@ test('the chosen language holds across Editor, Assistant, Simulate, Execute, Das
   // The FloFi Assistant answers in Portuguese, its Review included.
   await say(page, 'swap 1 USDC to WETH on Base Sepolia slippage 50 bps');
   await expect(flofi(page)).toContainText(PT.nextQuestion);
-  await expect(page.locator('.canvas-primary-action [data-lifecycle-action="simulate"]')).toBeEnabled({ timeout: 30_000 });
+  await expect(page.locator(':is(.canvas-primary-action, .workflow-control) [data-lifecycle-action="simulate"]')).toBeEnabled({ timeout: 30_000 });
   await pick(page, PT.review);
   await expect(flofi(page)).toContainText(PT.confirmWorkflow, { timeout: 30_000 });
   await expectNone(page, ENGLISH, 'Assistant Review');

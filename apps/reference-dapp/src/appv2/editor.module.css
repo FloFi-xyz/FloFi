@@ -398,6 +398,7 @@
 .editor .stage :global(.workflow-workspace) > :is(:global(.simulate-workspace), :global(.execute-workspace)) { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 0; margin: 0; padding: 0; }
 .editor .stage :global(.workflow-workspace) :is(:global(.simulate-workspace-grid), :global(.execute-workspace-grid)) { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 0; width: 100%; max-width: none; margin: 0; padding: 0; }
 .editor .stage :global(.workflow-workspace .simulation-workflow-canvas.simulate-canvas) {
+  container: workflow-stage / inline-size;
   flex: 1; min-height: 0; height: auto; display: flex; flex-direction: column; margin: 0; padding: 0; overflow: hidden;
   border: 0; border-radius: 0; box-shadow: none; background: transparent;
 }
@@ -463,7 +464,8 @@
 }
 @keyframes stage-card-in { from { opacity: 0; transform: translateY(8px) scale(.985); } to { opacity: 1; transform: none; } }
 /* A narrow column: the graph first, then the card under it (the same card, full width), and the column scrolls once. */
-@container editor-frame (max-width: 760px) {
+@container workflow-stage (max-width: 720px) {
+  .editor .stage :global(.workflow-workspace .compact-execution .simulate-canvas-body),
   .editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body):has(> :global(.canvas-review-dock)) { overflow: hidden auto; }
   .editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body):has(> :global(.canvas-review-dock)) :global(.react-flow__panel.simulation-canvas-controls) { right: var(--navigator-right); }
   .editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body):has(> :global(.canvas-review-dock)) > :global(.flow-surface) { flex: none; width: auto; height: 52%; min-height: 300px; overflow: hidden; }
@@ -481,6 +483,7 @@
   /* BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P05): with nothing left to read before signing (its three actions only), the graph and the running card come first. */
   .editor .stage :global(.workflow-workspace .execute-workspace .simulation-workflow-canvas .simulate-canvas-body > .canvas-review-dock):not(:has(:global(:is([data-review-state="pending"], [data-execution-actions])))) { order: -1; }
   /* P04: while the Review comes first, the footer leads to the running card's button, which is below it. */
+  .editor:has(:global(.compact-execution .canvas-step-action)) .foot :global(.summary-show-action),
   .editor:has(:global(.execute-workspace .canvas-review-dock)):not(:has(:global(.canvas-review-dock :is([data-review-state="pending"], [data-execution-actions])))) .foot :global(.summary-show-action) { display: inline-flex; margin-left: auto; }
 }
 /* Execute's panel where no Canvas is drawn (an execution's own timeline, a step continuing in place): the same card surface, in the column. */
@@ -845,7 +848,7 @@
 .editor :is(.foot, .planActions) :global(.summary-status-line[data-tone="blocked"]), .editor :is(.foot, .planActions) :global(.summary-notice[data-notice="attention"]) { color: var(--v2-red); }
 .editor :is(.foot, .planActions) :global(.summary-status-line[data-tone="attention"]) { color: var(--v2-amber); }
 .editor :is(.foot, .planActions) :global(.summary-status-line[data-tone="ready"]) { color: var(--v2-green); }
-.foot :global(.summary-show-action) { display: none; }
+.foot :global(.summary-show-action), .planActions :global(.summary-show-action) { display: none; }
 .editor :is(.foot, .planActions) :global(.summary-notice-show) { font: 500 12px/1.5 var(--v2-font-sans); }
 :is(.foot, .planActions) :global(.summary-primary-action) { margin-left: auto; display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; font: var(--v2-text-body); color: var(--v2-ink); }
 :is(.foot, .planActions) :global(.summary-primary-action) { min-width: 0; max-width: 100%; }
@@ -957,3 +960,45 @@
 .pill[data-open-canvas]:hover:not(:disabled) { background: var(--v2-blue-ink); border-color: var(--v2-blue-ink); color: var(--v2-on-blue); }
 /* On a dark page `blue-ink` is a light blue: the shortcuts' own lighter brand blue keeps the white text readable on hover. */
 :global(:root[data-theme="dark"]) .pill[data-open-canvas]:hover:not(:disabled), :global([data-private-mode]) .pill[data-open-canvas]:hover:not(:disabled) { background: #3553E6; border-color: #3553E6; }
+
+/* The one workflow control follows the last node through pan and zoom. */
+.editor :global(.workflow-control), .editor :global(.workflow-control .canvas-lifecycle-control) {
+  display: flex; align-items: center; justify-content: center; gap: 10px; width: max-content; max-width: 290px;
+}
+.editor :global(.canvas-step-button:focus) { animation: none; }
+.editor :global(.workflow-control button) { pointer-events: auto; flex: none; }
+.editor :global(.workflow-control .canvas-step-button:disabled:not([aria-busy])) { opacity: .6; cursor: not-allowed; }
+.editor :global(.workflow-control p) { font: 400 12px/1.35 var(--v2-font-sans); color: var(--v2-muted); margin: 0; }
+.editor :global(.execution-navigation) {
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px 16px; padding: 6px;
+  max-height: 36dvh; overflow: auto; font: 400 13px/1.4 var(--v2-font-sans); overflow-wrap: anywhere;
+}
+.editor :global(.execution-navigation .simulation-back) { border: 0; background: transparent; color: var(--v2-blue); cursor: pointer; font: inherit; }
+.editor :global(.execution-navigation .execution-receipt-link) { min-height: 0; padding: 0; border: 0; background: transparent; color: var(--v2-blue); font: inherit; }
+.editor :global(.execution-navigation > .editor-workflow-run) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0; margin: 0; min-width: 0; }
+.editor :global(.execution-navigation .editor-run-links) { display: flex; flex-wrap: wrap; gap: 8px 14px; padding-inline: 20px; }
+.editor :global(.step-review) {
+  pointer-events: auto; box-sizing: border-box; width: min(460px, 94vw); max-height: 90dvh; margin: auto;
+  padding: 18px 18px 0; border: 1px solid var(--v2-line); border-radius: var(--v2-radius-lg); background: var(--v2-paper);
+  color: var(--v2-ink); font: 400 14px/1.5 var(--v2-font-sans); text-align: left; overflow-wrap: anywhere; overscroll-behavior: contain;
+}
+.editor :global(.step-review::backdrop) { background: rgb(10 20 40 / 40%); }
+.editor :global(.step-review > .panel) { margin: 8px 0; padding: 0; border: 0; box-shadow: none; background: transparent; }
+.editor :global(.step-review > button) { cursor: pointer; }
+.editor :global(.step-review-close) { position: absolute; top: 12px; right: 12px; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--v2-muted); }
+.editor :global(.step-review-close:hover) { background: var(--v2-blue-soft); color: var(--v2-blue); }
+/* The confirmation stays in reach while a long review scrolls above it. */
+.editor :global(.step-review > button.primary) {
+  position: sticky; bottom: 16px; width: 100%; min-height: 44px; margin: 8px 0 16px; padding: 12px; border: 0; border-radius: 24px;
+  background: var(--v2-blue); color: var(--v2-on-blue); font: 600 15px/1.3 var(--v2-font-sans); box-shadow: 0 10px 0 10px var(--v2-paper);
+}
+/* Simulating again after a valid result is the secondary control beside the way on. */
+.editor :global(.workflow-control .canvas-step-button[data-look="idle"]:not(:disabled)) { border: 1px solid var(--v2-line); background: var(--v2-paper); color: var(--v2-blue); }
+.planStep[data-step-state="done"] .planNumber { color: var(--v2-green); background: var(--v2-green-soft); }
+.transaction { display: flex; flex: 1 0 100%; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; color: var(--v2-muted); font: 400 13px/1.45 var(--v2-font-sans); overflow-wrap: anywhere; }
+.transaction a, .planStep > a { color: var(--v2-blue); }
+.transaction strong { color: var(--v2-green); }
+.editor :global(.chat-step-action) { position: relative; flex: none; }
+@media (prefers-reduced-motion: reduce) {
+  .editor :global(.canvas-step-button .canvas-cta-spinner) { animation: none; }
+}

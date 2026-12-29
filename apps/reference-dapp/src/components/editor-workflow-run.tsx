@@ -17,11 +17,11 @@
  *
  * Nothing here signs or sends: the wallet does, after the owner confirms it there. Every artifact is verified on the server.
  */
-import { CanvasStepButton, useCanvasHostsAction, type StepButtonLook } from './canvas-step-action';
+import { ChatExecutionContext, CompactRunContext, WorkflowButton, CanvasStepButton, useCanvasHostsAction, type StepButtonLook } from './canvas-step-action';
 import { displaySymbolFor } from '../domain/token-display';
 import { platformFeeDisclosure } from '../platform-fee/disclosure';
 import { TokenAmountText } from './token-amount-text';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useContext, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useVisiblePoll } from '../state/settlement-sync';
 import { localAmount } from '../domain/token-amount-display';
 import { FUNDING_REFUSAL_TEXT } from '../domain/editor-run';
@@ -1409,10 +1409,9 @@ export function EditorWorkflowSimulateAction({ state, disabled = false, reason =
   const busy = ['reviewing', 'authorizing', 'proving', 'wallet', 'confirming'].includes(phase);
   const closed = disabled || !state.canReview;
   return <div className="canvas-lifecycle-control">
-    <button type="button" className="primary" data-lifecycle-action="workflow-simulate" disabled={closed || busy} aria-busy={phase === 'reviewing' || undefined}
+    <WorkflowButton quiet={Boolean(review && !expired && !review.refusal)} type="button" className="primary" data-lifecycle-action="workflow-simulate" disabled={closed || busy} aria-busy={phase === 'reviewing' || undefined}
       onClick={() => void state.startReview()}>
-      {phase === 'reviewing' && <span className="canvas-cta-spinner" aria-hidden="true"/>}
-      {tr(phase === 'reviewing' ? 'Simulating workflow…' : review && (expired || review.refusal) ? 'Simulate again' : 'Simulate workflow')}</button>
+      {tr(phase === 'reviewing' ? 'Simulating workflow…' : review && (expired || review.refusal) ? 'Simulate again' : 'Simulate workflow')}</WorkflowButton>
     {closed && reason && <p role="status">{tr(reason)}</p>}
   </div>;
 }
@@ -1439,6 +1438,8 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, cardsSho
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1_000); return () => clearInterval(timer); }, []);
   // BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P04/P05): the running card holds the action and states its own progress, so the panel keeps the transactions,
   // what the owner must read before authorizing the next group, and every problem with its way out.
+  const compact = useContext(CompactRunContext);
+  const chat = useContext(ChatExecutionContext);
   const onCanvas = useCanvasHostsAction() && cardsShowRun && stage === 'execute' && Boolean(run);
   if (!state.visible) return null;
   const expired = Boolean(review?.validUntil && Date.parse(review.validUntil) <= now);
@@ -1765,7 +1766,7 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, cardsSho
   const linksOnly = Boolean(onCanvas && run && !readsNext && !error && !state.consent && !state.unrecorded && (run.state === 'COMPLETED' || run.state === 'RUNNING' && run.nextAction === 'WAITING_FOR_RECONCILIATION'));
   const runLinks = run && runStatus && <div className="editor-run-links" data-run-status={runStatus[1]}>
     <p className={['attention', 'blocked', 'failed'].includes(runStatus[1]) ? 'review-panel-validity editor-run-status' : 'sr-only'} data-tone={runStatus[1]} role="status">{tr(runStatus[0])}</p>
-    {run.steps.map(step => { const explorer = explorerOf(step); return explorer && <a key={step.index} className="execution-receipt-link" href={explorer} target="_blank" rel="noreferrer noopener">
+    {!chat && run.steps.map(step => { const explorer = explorerOf(step); return explorer && <a key={step.index} className="execution-receipt-link" href={explorer} target="_blank" rel="noreferrer noopener">
       {run.stepCount > 1 ? `${tr('Step {0}', String(step.index + 1))} · ` : ''}{tr('View transaction')} ↗</a>; })}
   </div>;
   const runSummary = run && runStatus && <div className="editor-run-summary" data-run-status={runStatus[1]}>
@@ -1806,9 +1807,14 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, cardsSho
       return rows.length + health.length ? <dl className="editor-run-summary-rows editor-run-summary-fees">{rows}{health}</dl> : null;
     })()}
   </div>;
-  return <section className={`editor-workflow-run panel${fresh ? ' editor-review-block' : ''}`} aria-label={tr('Whole workflow')} data-run-phase={phase} data-run-state={run?.state ?? undefined} data-execution-actions={linksOnly ? '' : undefined}
+  // Keep refusals, consent and recovery reachable outside the pre-signature dialog.
+  // The dialog owns the financial details, the graph and chat own progress.
+  if (compact && fresh && !feeBlocked && !state.consent && !state.declined && !state.signing && !state.updated.length && phase !== 'proving') {
+    return alert ? <p className="review-block-alert" role="alert">{alert}</p> : null;
+  }
+  return <section className={`editor-workflow-run${compact ? '' : ' panel'}${fresh ? ' editor-review-block' : ''}`} aria-label={tr('Whole workflow')} data-run-phase={phase} data-run-state={run?.state ?? undefined} data-execution-actions={linksOnly ? '' : undefined}
     data-review-state={fresh ? feeBlocked ? 'blocked' : busy ? 'busy' : review ? alert ? 'attention' : 'ready' : 'pending' : undefined}>
-    {fresh && !feeBlocked && stage === 'execute' && expired && review && state.grouped && <>
+    {!compact && fresh && !feeBlocked && stage === 'execute' && expired && review && state.grouped && <>
       {/* C2: the Review expired. Its own surface first, then the operations as configured (never the expired figures), the fee and permissions
           marked as needing a refreshed Review; the footer's one action refreshes it ("Refresh review"), and nothing can be authorized meanwhile. */}
       <ExpiredReviewAlert/>
@@ -1840,7 +1846,7 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, cardsSho
       {/* UX-05: the ONE next action of a valid result, in the panel where the owner reads it (navigation to Execute; nothing is signed here). */}
       {next && <div className="simulation-panel-action">{next}</div>}
     </>}
-    {fresh && !feeBlocked && stage === 'execute' && !(expired && review && state.grouped) && <>
+    {!compact && fresh && !feeBlocked && stage === 'execute' && !(expired && review && state.grouped) && <>
       {alert && <p className="review-block-alert" role="alert">{alert}{quietReview === 'alert' && <> {reviewAgain}</>}</p>}
       {/* An expired Review never states a validity as current (BUILD-FLOFI-EDITOR-VISUAL-FIDELITY-002, EXE-02). */}
       {/* UX-03: the status first ("Review ready", until when), then the decision title. Never "authorized" before the wallet signs. */}
@@ -1886,7 +1892,7 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, cardsSho
         {quietReview === 'below' && !footerActions && <p className="review-block-again-row">{reviewAgain}</p>}
       </>}
     </>}
-    {!fresh && <h3 className={onCanvas && !readsNext ? 'sr-only' : undefined}>{tr(run ? 'Workflow progress' : 'Review the whole workflow')}</h3>}
+    {!compact && !fresh && <h3 className={onCanvas && !readsNext ? 'sr-only' : undefined}>{tr(run ? 'Workflow progress' : 'Review the whole workflow')}</h3>}
     {/* P0 approved UX (board 08): while the wallet holds the request, say which request it is and what the wallet shows, in plain words. */}
     {/* Review UX4 (ADR-0010 §3): a Circle-paid request is two typed-data signatures, never a batch: which one the wallet shows now, and its cap. */}
     {/* P05: FloFi's own consent card for a FloFi Wallet Batch Payment, before that wallet is asked anything ("Not now" sends nothing). */}
@@ -1901,7 +1907,7 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, cardsSho
         <p className="muted">{tr('Editing paused during execution')}</p>
       </div>;
     })()}
-    {review && !state.signing && (phase === 'wallet' || phase === 'confirming') && (() => {
+    {!compact && review && !state.signing && (phase === 'wallet' || phase === 'confirming') && (() => {
       // Only for the run this Review describes (a run of another revision or wallet profile shows its own progress below, never this plan).
       const view = run && run.workflowHash !== review.workflowHash ? null : walletRequestView(review, run);
       return view && <div className="execution-wallet-request" data-phase={phase}>
@@ -1916,7 +1922,7 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, cardsSho
     })()}
     {!fresh && !review && !run && state.canReview && <p>{tr('FloFi checks the amounts, minimums, fees and Aave risk of every step.')}</p>}
     {review && !fresh && !run && <>{nativeLater}{circleOnApproval}{technical}</>}
-    {run && (onCanvas && !readsNext ? runLinks : <>{nativeLater}{circleOnApproval}{runSummary}</>)}
+    {run && (onCanvas && (compact ? !state.updated.length : !readsNext) ? runLinks : <>{nativeLater}{circleOnApproval}{runSummary}</>)}
     {/* An expired request says what the owner can still do with it, in view (P04: there is no "Details" disclosure to look for it in). */}
     {review && currentQuote && <p role="status" data-emphasis="attention">{tr('Quote')}: {currentQuote}</p>}
     {refusal && !fresh && <p className="error-banner" role="alert">{refusal}</p>}
@@ -1938,7 +1944,7 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, cardsSho
     {refusedEndsAt !== null && <p role="status" data-payment-refused="">{refusedEndsAt > now
       ? tr('Your wallet refused this Batch Payment. FloFi never splits it into separate transfers. Check your wallet activity. You can end this workflow after {0}.', fmtTime(new Date(refusedEndsAt).toISOString(), language))
       : tr('Your wallet refused this Batch Payment. FloFi never splits it into separate transfers. Check your wallet activity, then end this workflow and review it again.')}</p>}
-    {run && run.stepCount > 1 && <p className={onCanvas ? 'editor-run-progress sr-only' : 'editor-run-progress'} role="status" data-completed={progress!.completed}>{tr('{0} of {1} steps completed', String(progress!.completed), String(progress!.total))}</p>}
+    {!compact && run && run.stepCount > 1 && <p className={onCanvas ? 'editor-run-progress sr-only' : 'editor-run-progress'} role="status" data-completed={progress!.completed}>{tr('{0} of {1} steps completed', String(progress!.completed), String(progress!.total))}</p>}
     {awaited && <p className="editor-run-delivery" role="status">{tr('Your batch is confirmed on {0}. FloFi is waiting for the delivery on {1} and keeps checking even if you leave this page; nothing is sent again.',
       tr(awaited.source), tr(awaited.destination))}</p>}
     {run?.state === 'ATTENTION' && (run.groups.some(g => g.code === KORA_RECOVERY_INCOMPLETE)

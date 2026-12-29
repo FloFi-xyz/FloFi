@@ -148,6 +148,8 @@ export async function acceptProductReview(page: Page): Promise<void> {
   await expect(authorize).toBeEnabled();
   await expect(authorize).toHaveAttribute('data-lifecycle-action', 'approve');
   await authorize.click();
+  const confirm = page.locator('.step-review[open] [data-confirm-step]');
+  if (await confirm.count()) await confirm.click();
   await expect(runAction(page).locator('button[data-lifecycle-action="approve"]')).toHaveCount(0);
   // BUILD-FLOFI-CHAT-EDITOR-UX-001: Execute is the Editor's execution section (a no-op when the authorization already opened it).
   await openEditorSection(page, 'Execute');
@@ -159,9 +161,9 @@ export async function acceptProductReview(page: Page): Promise<void> {
  * workflow…" state, a wallet or network prerequisite), and, UX-05 (owner guidelines of 21-11-2026), after it "Continue to authorization", which
  * opens Execute. The Simulate footer then states the status only.
  */
-export const lifecycleAction = (page: Page) => page.locator('.canvas-primary-action, .canvas-step-action, .simulation-panel-action');
+export const lifecycleAction = (page: Page) => page.locator('.canvas-primary-action, .canvas-step-action, .chat-step-action, .simulation-panel-action');
 /** BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P04): where a run's one action is drawn: under the running card while V2's Canvas is open, in the footer or the panel elsewhere. */
-export const runAction = (page: Page) => page.locator('.canvas-primary-action, .canvas-step-action');
+export const runAction = (page: Page) => page.locator('.canvas-primary-action, .canvas-step-action, .chat-step-action');
 /** The Review acceptance: "Execute workflow" where the Review covers the whole workflow (C1), "Authorize in wallet" otherwise. */
 export const AUTHORIZE_REVIEW = /^(Authorize in wallet|Execute workflow|Sign and execute|Approve token use)$/;
 /** The simulation's own lifecycle action, by stage: Create/Simulate say "Simulate…"; Execute words the same action "Refresh review" (C2). */
@@ -170,7 +172,7 @@ export const SIMULATE_AGAIN = /^(Simulate (workflow|again)|Refresh review)$/;
  * Where the Simulate stage states its one action: the previous shell's contextual panel; V2 draws the same control in the stage's footer
  * (the Canvas column's, or the plan card's while the Canvas is closed).
  */
-export const simulateStageAction = (page: Page) => page.locator(':is(.simulation-panel-action, [data-v2-foot])');
+export const simulateStageAction = (page: Page) => page.locator(':is(.simulation-panel-action, .workflow-control, [data-v2-foot])');
 const enabledReviewOperation = (page: Page) => simulateStageAction(page).locator('button[data-lifecycle-action="review-operation"]:enabled');
 /** UX-05: the Simulate panel's "Continue to authorization" (navigation to Execute only), once the simulation is valid. */
 export const continueToAuthorization = (page: Page) => simulateStageAction(page).getByRole('button', { name: /^(Continue to authorization|Continuar para autorização)$/ });
@@ -227,13 +229,13 @@ export async function openProposalSimulationDetails(page: Page): Promise<void> {
 /** A blocked workflow may offer simulation, but never an enabled financial CTA (including an "Authorize in wallet" Review acceptance). */
 export async function assertNoFinancialCanvasAction(page: Page): Promise<void> {
   // UX-05: the stage's lifecycle control is the footer's (Create, Execute) or the Simulate panel's; at least one is on screen, none financial.
-  const primary = page.locator('.canvas-primary-action, .simulation-panel-action');
+  const primary = page.locator('.canvas-primary-action, .workflow-control, .simulation-panel-action');
   await expect(primary.first()).toBeAttached();
   await expect(primary.locator(FINANCIAL_CANVAS_ACTIONS)).toHaveCount(0);
   // BUILD-FLOFI-UX-EDITOR-FINOPS-001: the public Editor's Execute names the same Review acceptance "Execute workflow" (C1; formerly "Authorize
   // workflow", which must not come back either); none is enabled.
   await expect(page.getByRole('button', { name: new RegExp(`^(${AUTHORIZE_IN_WALLET}|Authorize workflow|Execute workflow)$`) }).and(page.locator(':enabled'))).toHaveCount(0);
-  await expect(page.locator('.execution-summary button.primary')).toHaveCount(0);
+  await expect(page.locator('.execution-summary button.primary, [data-confirm-step]')).toHaveCount(0);
 }
 
 /** Apply a reviewed authoring proposal through the visible contextual popover. This grants no financial authority. */

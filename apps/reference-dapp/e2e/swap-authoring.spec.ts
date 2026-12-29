@@ -187,7 +187,7 @@ test('Base authoring and review fit mobile, tablet and desktop widths', async ({
     await page.setViewportSize({ width, height: 900 });
     await expect(page.getByRole('region', { name: 'Deterministic review findings' })).toHaveCount(0);
     await expect(page.locator('.build-flow-surface .composer-card')).toBeVisible();
-    await expect(page.locator('.canvas-primary-action').getByRole('button', { name: 'Simulate workflow', exact: true })).toBeVisible();
+    await expect(page.locator('.canvas-primary-action, .workflow-control').getByRole('button', { name: 'Simulate workflow', exact: true })).toBeVisible();
     await expectNoSidewaysScroll(page, canvasColumn(page));
   }
 });

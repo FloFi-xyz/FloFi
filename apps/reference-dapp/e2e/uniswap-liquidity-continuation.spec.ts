@@ -61,7 +61,7 @@ test('a Review that expires between the two approvals: the browser recovers the 
   await page.locator('#mock-prompt').fill('add liquidity 10 USDC and 0.005 WETH from 140 to 180 USDC per WETH on Base Sepolia slippage 100 bps');
   await page.locator('.chat-form button[type=submit]').click();
   await expect(flofi(page)).toContainText('Would you like to add another action or review your workflow?', { timeout: 30_000 });
-  const simulate = page.locator('.canvas-primary-action [data-lifecycle-action="simulate"]');
+  const simulate = page.locator(':is(.canvas-primary-action, .workflow-control) [data-lifecycle-action="simulate"]');
   await expect(simulate).toBeEnabled({ timeout: 30_000 });
   await simulate.click();
   await openSimulationDetails(page);
@@ -90,7 +90,7 @@ test('a Review that expires between the two approvals: the browser recovers the 
   // and only the WETH approval and the mint remain in the updated Review, which waits for the owner's new authorization.
   await reloadBuilder(page);
   expect(await runId(page)).toBe(id);
-  const again = page.locator('.canvas-primary-action [data-lifecycle-action="simulate"]');
+  const again = page.locator(':is(.canvas-primary-action, .workflow-control) [data-lifecycle-action="simulate"]');
   await expect(again).toBeEnabled({ timeout: 30_000 });
   await again.click();
   await expect.poll(async () => (await service.load(id!)).review.calls.map(c => c.step), { timeout: 60_000 }).toEqual(['APPROVE_TOKEN1', 'MINT']);
