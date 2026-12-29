@@ -62,6 +62,17 @@ const HF = (threshold: string, said?: string) => ({ metric: 'HEALTH_FACTOR', com
 const PRIVATE = /1[.,]4242|secret|hidden|quiet yield|Aave V3|WETH|4021|5005|777|0xa1a1/;
 
 describe('a new one keeps every number, time and place of the call', () => {
+  it('only a new request after discovery offers fee collection for confirmation', () => {
+    const chat = new Chat(), ask = { op: 'CREATE', guardians: [{ type: 'REWARDS', assets: ['WETH', 'USDC'], mode: 'PREPARE',
+      conditions: [{ metric: 'FEES_USD', comparison: 'GTE', threshold: '2' }], prepare: { step: 'COLLECT' } }] };
+    const message = 'Monitor WETH/USDC fees and prepare collection at $2';
+    chat.positions = snapshot([]);
+    chat.say(message, ask);
+    expect(chat.cards).toHaveLength(0);
+    chat.positions = snapshot(poolRows(4021));
+    expect(chat.cards).toHaveLength(0);
+    expect(card(chat.say(message, ask), 'DRAFT').settings).toMatchObject({ mode: 'PREPARE', recipe: { kind: 'COLLECT' } });
+  });
   // The sentences and arguments that lost something on their way through FloFi's own words (audit, section 5.3), and others like them.
   it.each<readonly [string, Language, readonly string[], object, string, 'ALL' | readonly string[], object]>([
     ['LTV in Spanish words', 'EN', ['quiero que me avises si mi LTV sube de setenta por ciento'], { type: 'LENDING', conditions: [{ metric: 'LTV', comparison: 'GT', threshold: '70', said: 'setenta por ciento' }] }, 'loan-to-value is above 70%', ['every', 'cooldown'], {}],

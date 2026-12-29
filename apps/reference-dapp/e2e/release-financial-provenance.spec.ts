@@ -37,6 +37,10 @@ if (profile === 'lending') test('MOCKED Supply → Borrow → Swap retains its e
   await page.getByRole('button', { name: 'Simulate lending composition', exact: true }).click();
   await expect(panel).toContainText('Borrow / exact Swap input: 0.01 USDC');
   await expect(panel).toContainText('Maximum total network fee:');
+  const review = await panel.locator('details pre').evaluate(pre => JSON.parse(pre.textContent!).record.reviews[0]);
+  expect(review.workflow.nodes[2].inputs[0]).toEqual({ name: 'amount-in', kind: 'OUTPUT_REFERENCE', value: { nodeId: 'lending-borrow', outputId: 'borrowed-amount' } });
+  expect(review.fields).toMatchObject({ supplyAmount: '100000', borrowAmount: '10000', slippageBps: 50 });
+  expect(review.calls.map((call: { id: string }) => call.id)).toEqual(['POOL_APPROVAL', 'SUPPLY', 'BORROW', 'ROUTER_APPROVAL', 'SWAP']);
   await assertSimulationReviewBlocked(page, () => lendingSends(page));
 });
 
@@ -51,6 +55,9 @@ if (profile === 'jupiter' || profile === 'solana-devnet') test(`${profile} MOCKE
   await panel.getByRole('button', { name: 'Simulate swap', exact: true }).click();
   await expect(panel.getByRole('term').filter({ hasText: /^Minimum received$/ })).toBeVisible();
   await expect(panel).toContainText(devnet ? 'Solana Devnet' : 'Solana');
+  for (const label of ['Network', 'Provider', devnet ? 'Expected output' : 'Quoted output', 'Slippage', 'Quote freshness'])
+    await expect(panel.getByRole('term').filter({ hasText: new RegExp(`^${label}$`) })).toBeVisible();
+  await expect(panel).toContainText('Slippage1.00%');
   await assertSimulationReviewBlocked(page, () => signRequests(page));
   expect(await (devnet ? devnetControl({ action: 'sent' }) : jupiterControl({ action: 'sent' }))).toBe(0);
 });
@@ -83,6 +90,13 @@ if (profile === 'solana-liquidity') test('MOCKED Orca liquidity retains exact ti
   await chooseSolanaWallet(panel);
   await panel.getByRole('button', { name: 'Simulate position', exact: true }).click();
   await expect(panel).toContainText('aligned ticks -39104 to -36992');
+  for (const label of ['Maximum inputs', 'Slippage bounds', 'Expected residual', 'Owner balances', 'Account deposits'])
+    await expect(panel.getByRole('term').filter({ hasText: new RegExp(`^${label}$`) })).toBeVisible();
+  const simulation = await panel.locator('details pre').evaluate(pre => JSON.parse(pre.textContent!).simulation);
+  expect(BigInt(simulation.depositedA)).toBeGreaterThan(0n);
+  expect(BigInt(simulation.depositedA)).toBeLessThanOrEqual(10_000_000n);
+  expect(BigInt(simulation.depositedB)).toBeGreaterThan(0n);
+  expect(BigInt(simulation.depositedB)).toBeLessThanOrEqual(300_000n);
   await expect(panel.getByRole('term').filter({ hasText: /^Expected contribution$/ })).toBeVisible();
   await assertSimulationReviewBlocked(page, () => signRequests(page));
   expect(await devnetControl({ action: 'sent' })).toBe(0);
@@ -194,5 +208,9 @@ if (profile === 'router' || profile === 'journey') test(`${profile} preserves re
   await panel.getByRole('button', { name: 'Get route and simulate', exact: true }).click();
   await expect(panel.getByRole('list', { name: 'Route steps' })).toBeVisible();
   await expect(panel).toContainText('Minimum received');
+  if (profile === 'router') {
+    for (const detail of ['Across bridge Base → Arbitrum One', 'Exactly 10 USDC to', '(never unlimited)', 'Quote expiry', 'Estimated duration'])
+      await expect(panel).toContainText(detail);
+  }
   await assertSimulationReviewBlocked(page, profile === 'journey' ? journeySends : routerWalletSends);
 });

@@ -70,6 +70,15 @@ describe('shared Canvas execution controls', () => {
     expect(read().requestFailed).toBe(true); expect(read().requesting).toBe(false);
     expect(props.execution.start).toHaveBeenCalledTimes(1);
   });
+  it('keeps a late rejection with its own Review when the same workflow is reviewed again', async () => {
+    const response = deferred<void>();
+    props.execution.start = () => response.promise;
+    read().request(false);
+    props.authorization.key = 'next-review';
+    response.reject(new Error('WALLET_REFUSED'));
+    await Promise.resolve(); await Promise.resolve();
+    expect(read().requestFailed).toBe(false);
+  });
   it('finishes a synchronous observation check and never submits a financial request', async () => {
     props.progress = { started: true, restored: true, local: false, steps: [], active: null, completed: 0,
       label: 'Recovered', message: '', state: 'uncertain', runKey: 'recorded', fingerprint: 'recorded', busy: false };

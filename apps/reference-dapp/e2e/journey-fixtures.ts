@@ -57,6 +57,7 @@ export async function installJourneyWallet(page: Page, accounts: readonly TestWa
       flofiJourneyControl: (method: string, params: unknown[]) => Promise<unknown> };
     w.flofiJourneyWallet = {
       state,
+      disconnect() { state.account = ''; emit('accountsChanged', []); },
       switchAccount(address: string) { state.account = address; emit('accountsChanged', [address]); },
       setChain(next: string) { state.chain = next; emit('chainChanged', next); },
       synchronize() { emit('connect'); emit('accountsChanged', [state.account]); emit('chainChanged', state.chain); },
@@ -67,7 +68,7 @@ export async function installJourneyWallet(page: Page, accounts: readonly TestWa
       request: async (input: { method: string; params?: unknown[] }) => {
         state.requests.push(input);
         const params = input.params ?? [];
-        if (input.method === 'eth_accounts' || input.method === 'eth_requestAccounts') return [state.account];
+        if (input.method === 'eth_accounts' || input.method === 'eth_requestAccounts') return state.account ? [state.account] : [];
         if (input.method === 'eth_chainId') return state.chain;
         if (input.method === 'wallet_switchEthereumChain') { state.chain = (params[0] as { chainId: string }).chainId; emit('chainChanged', state.chain); return null; }
         if (input.method === 'personal_sign') {

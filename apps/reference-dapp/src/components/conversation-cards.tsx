@@ -92,7 +92,7 @@ export const MATERIAL_STEP_DETAILS: readonly string[] = ['Health factor after', 
   // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: a perpetual position's terms and protocol fees (the owner authorizes exactly these bounds).
   ...JUPITER_PERPS_MATERIAL_DETAILS,
   // V2 UX cleanup 001: what leaves the wallet, a spend ceiling and the risk after the step ('Health factor after' is already listed above).
-  ...REVIEW_COST_AND_RISK_DETAILS.filter(label => label !== 'Health factor after')];
+  ...REVIEW_COST_AND_RISK_DETAILS.filter(label => label !== 'Health factor after'), 'Maximum inputs'];
 const materialDetail = (line: { readonly label: string }) => MATERIAL_STEP_DETAILS.includes(line.label);
 /**
  * A step of the compact Review. `destinationOwned` (optional, review round 2): the step's producer says whether the destination is one of the
@@ -140,8 +140,8 @@ export function ConversationReviewCard({ review, language }: { review: Conversat
   const savedName = (step: CompactReviewStep) => savedRecipientForAddress(step.destination, saved.recipients)?.label ?? null;
   const compact = (step: CompactReviewStep) => <dl className="conversation-review-compact">
     {/* A perps close sends nothing from the wallet: its input is the position it closes in full. */}
-    {step.input !== '—' && <div><dt>{t(/^Close (?:Long|Short)$/.test(step.action) ? 'Closes' : 'Sends')}</dt><dd title={step.input}>{shortAmount(t(step.input), 'up')}</dd></div>}
-    {step.result && <div><dt>{t(step.resultLabel === 'Estimated BTC' ? 'Estimated BTC' : 'Receives')}</dt><dd title={step.result}>{/^\d/.test(step.result) ? t('≈ {0}', shortAmount(step.result, 'down')) : t(step.result)}</dd></div>}
+    {step.input !== '—' && !step.details.some(line => line.label === 'Maximum inputs') && <div><dt>{t(/^Close (?:Long|Short)$/.test(step.action) ? 'Closes' : 'Sends')}</dt><dd title={step.input}>{shortAmount(t(step.input), 'up')}</dd></div>}
+    {step.result && <div><dt>{t(step.resultLabel === 'Expected pool contribution' || step.resultLabel === 'Estimated BTC' ? step.resultLabel : 'Receives')}</dt><dd title={step.result}>{/^\d/.test(step.result) ? t('≈ {0}', shortAmount(step.result, 'down')) : t(step.result)}</dd></div>}
     {step.minimum && <div><dt>{t('Minimum')}</dt><dd title={step.minimum}>{shortAmount(step.minimum, 'down')}</dd></div>}
     {stepFee && <div><dt>{t('Network fee')}</dt><dd>{stepFee}</dd></div>}
     {step.resultLabel === 'Estimated BTC' && review.fees.filter(line => line.treatment && ['COMPONENT', 'INCLUDED', 'OBLIGATION'].includes(line.treatment)).map(line =>
