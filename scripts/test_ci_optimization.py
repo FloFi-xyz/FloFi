@@ -835,34 +835,10 @@ class CiParity(unittest.TestCase):
                     f'--shard-report "$RUNNER_TEMP/flofi-ci-metrics/{name}/shard-{index}-of-2.json"' for index in (1, 2)), fan_in)
         self.assertEqual(self.circle.count('parallelism:'), len(self.SHARDED))
 
-    def test_the_files_of_a_revision_are_prefetched_within_a_limit_and_the_checkout_still_decides(self):
-        # BUILD-FLOFI-CI-RELIABILITY-001: the checkout's own download has no time limit (9 to 31 minutes, four times in 775).
-        name = "Prefetch this revision's files (time limit; optional)"
+    def test_every_job_checks_the_revision_out_once(self):
         for job, steps in self.jobs.items():
             with self.subTest(job=job):
-                names = [step for step, _, _ in steps]
-                self.assertEqual(names.count('checkout'), 1)
-                if job != 'governance':  # it needs the whole history, which its own checkout method brings
-                    self.assertEqual(names[:2], [name, 'checkout'])
-        # Every executor that prefetches also reads the store: the shared environment, and the fan-in's own.
-        self.assertEqual(self.circle.count('GIT_ALTERNATE_OBJECT_DIRECTORIES: /tmp/flofi-revision.git/objects\n'), 2)
-        lines = next(lines for step, _, lines in self.jobs['certification'] if step == name)
-        self.assertEqual(lines[0], 'set -euo pipefail')
-        script = '\n'.join(lines)
-        self.assertIn('for limit in 45 90; do', script)
-        fake = 'case "$*" in *fetch*) echo "$*" >> "$CALLS"; eval "$FETCH";; esac\n'
-        for fetch, calls, said in [('true', 1, 'Prefetched ' + REVISION), ('exit 128', 2, 'Not prefetched'), ('exec sleep 30', 2, 'Not prefetched')]:
-            with self.subTest(fetch=fetch), tempfile.TemporaryDirectory() as scratch:
-                git = Path(scratch) / 'git'
-                git.write_text('#!/usr/bin/env bash\n' + fake)
-                git.chmod(0o755)
-                env = {**os.environ, 'PATH': scratch + ':' + os.environ['PATH'], 'CIRCLE_SHA1': REVISION, 'CALLS': scratch + '/calls', 'FETCH': fetch}
-                result = subprocess.run(['bash', '-c', script.replace('45 90', '0.3 0.3' if 'sleep' in fetch else '45 90')], env=env, capture_output=True, text=True, timeout=20)
-                self.assertEqual(result.returncode, 0, result.stderr)  # it never decides a job
-                self.assertIn(said, result.stdout + result.stderr)
-                asked = (Path(scratch) / 'calls').read_text().splitlines()
-                self.assertEqual(len(asked), calls)
-                self.assertTrue(all(line.endswith('https://github.com/FloFi-xyz/FloFi.git ' + REVISION) for line in asked))
+                self.assertEqual([step for step, _, _ in steps].count('checkout'), 1)
 
     def test_only_circleci_builds_leave_the_type_check_to_the_static_job(self):
         # `next build` repeats `pnpm typecheck`. CircleCI skips the copy; the job that runs the check is one the fan-in requires.

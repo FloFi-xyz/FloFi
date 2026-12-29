@@ -69,11 +69,10 @@ BUILD-FLOFI-CI-RELIABILITY-001 ([record](../builds/BUILD-FLOFI-CI-RELIABILITY-00
 minutes: the build, then the longest browser job, then `certification`. What made some take 19 to 37 was mostly one job's checkout:
 
 - **The checkout's download has no time limit.** CircleCI clones without file contents and downloads them in a second request while it checks
-  out. That request took 9 to 31 minutes in 4 of 775 checkouts (median 11 seconds), and a pipeline makes 23 of them. `prefetch-revision` downloads
-  the same files first, in one request limited to 45 seconds and then once more to 90. The checkout finds them through
-  `GIT_ALTERNATE_OBJECT_DIRECTORIES` and needs no second request. It still decides the revision with its own access, and Git accepts from the store
-  only content that matches its id. The prefetch never fails a job: without it the checkout works as before. `governance` needs the whole history and keeps its
-  own checkout. This repeats a download, never a test.
+  out. That request took 9 to 31 minutes in 4 of 775 checkouts (median 11 seconds), and a pipeline makes 23 of them. **This is still open.** A
+  prefetch with a time limit (`GIT_ALTERNATE_OBJECT_DIRECTORIES`) was measured on CircleCI and removed: it did not shorten the checkout
+  ([record](../builds/BUILD-FLOFI-CI-RELIABILITY-001.md#6-tried-and-removed)). `max_auto_reruns` applies to `run` steps only. A checkout that
+  hangs until its job fails is infrastructure: the one "Rerun failed jobs" applies.
 - **The ledger step** resolved every reported file again for every required suite, most of its 45 seconds. It reads each report once now.
 
 After the governance gate, the engineering knowledge report uses the existing
@@ -229,7 +228,6 @@ Each of these failed a certification or was going to:
 | Supersede guard | `FLOFI_CI_SUPERSEDE_CHECK: "0"` in the shared executor environment (one line). |
 | Shared build | In `prepare-browser`, replace the attach/unpack steps with `production-build` and drop `certification-build` from the browser jobs' `requires` (the CI tests document the expected shape). |
 | Shard count | Change `BROWSER_SHARDS` and the browser jobs together (ten until BUILD-FLOFI-ENGINEERING-EFFICIENCY-002). |
-| Prefetch before the checkout | Remove `prefetch-revision` and its two uses, and `GIT_ALTERNATE_OBJECT_DIRECTORIES` from both environments. The checkout then downloads the files itself. |
 | Vitest shards | Remove `parallelism: 2`, restore the unsharded commands of `.github/workflows/contracts.yml` in the two jobs and drop the shard reports from the fan-in. |
 | Build type check | Remove `FLOFI_CI_TYPECHECK` from the shared executor environment (one line): every build checks types again. |
 | Cloak jobs | Run `ci-cloak-bundle.sh production` and `staging` one after the other in one job with PostgreSQL and `bootstrap-browser`. |

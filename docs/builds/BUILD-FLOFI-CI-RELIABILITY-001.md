@@ -17,7 +17,7 @@ The other browser jobs take 8.1 to 10.1, the unit shards 9.7, Cloak 8.8, the Pos
 
 | Cause | Seen | Status |
 | --- | --- | --- |
-| "Checkout code" waits on its second download, which has no limit | 538, 574, 1,123 and 1,860 s (median 11): `ce05a19c`, `00a9e2bb`, `02802d0a`, `796c63ef` | Bounded here |
+| "Checkout code" waits on its second download, which has no limit | 538, 574, 1,123 and 1,860 s (median 11): `ce05a19c`, `00a9e2bb`, `02802d0a`, `796c63ef` | Open (section 6) |
 | Two pipelines at once wait for runners | `f164b554` waited up to 7.5 min for browser runners while `main` ran | Plan limit, not configuration |
 | A flaky unit test, then a rerun | `52cbf111` | Fixed here |
 
@@ -32,13 +32,10 @@ The other browser jobs take 8.1 to 10.1, the unit shards 9.7, Cloak 8.8, the Pos
 | `c48033db` | `guardian-api.pg.test.ts` read `1.21` in a timestamp (`…:11.215Z`) | Test | Fixed here |
 | `93be98e8`, `c48033db` | Specs that still expected the previous wording | Test not updated with the change | Already fixed |
 | `95ced3ff`, `3affbb52`, `45da7a7f`, `81650fba`, `371e730c`, `c48033db` | Lint, prompt size, wallet inventory, refusals, gasless status, a timer, a page that went down | Real defects the suites caught | Already fixed |
-| `796c63ef` | Checkout, 31 minutes, then stopped | Infrastructure | Bounded here |
+| `796c63ef` | Checkout, 31 minutes, then stopped | Infrastructure | Open (section 6) |
 
 ## 2. Changes
 
-- **Checkout.** `prefetch-revision` downloads the revision's files first, limited to 45 and then 90 seconds. CircleCI's checkout stays, decides the
-  revision, and finds the files in place. On a workstation the second request disappears (one small pack instead of two), and with the
-  prefetch cut off the checkout behaves as before.
 - **Ledger step.** `verify_results` resolved every reported path again for every required suite. It indexes them once: 39.7 to 0.2 seconds on
   1,649 rows on a workstation, same result.
 - **Browser shards.** The timings came from `ddc23b86` and summed 5,045 seconds; the same profiles now measure 5,682. `chat-agent` had none and was placed as 57
@@ -46,6 +43,17 @@ The other browser jobs take 8.1 to 10.1, the unit shards 9.7, Cloak 8.8, the Pos
 - **Failure summary.** A job whose stage failed ends with the class of each failure, the failed tests and the first line of each error
   ([Reading a failure](../engineering/CI.md#reading-a-failure)).
 - **CI contract tests.** Their parser skipped a reusable command followed by a comment, so the build job's checkout was never read. It is now.
+
+**Measured on the first pipeline** (`d2d77a41`, one green run, still with the prefetch of section 6; the medians before are of the runs in section 1):
+
+| | Before | `d2d77a41` |
+| --- | --- | --- |
+| Whole pipeline | 15.3 min | 14.3 min |
+| Longest browser job | 11.0 min (job 4) | 10.1 min (job 6) |
+| Shortest browser job | 8.1 min | 8.5 min |
+| `certification` | 1.1 min | 0.5 min |
+
+The longest job is now a unit shard (10.2 minutes), so more balance between browser jobs would not shorten the pipeline.
 
 ## 3. Tests made deterministic
 
@@ -81,8 +89,18 @@ in scope are owner-run or live checks, except one: no browser journey follows a 
 - **62 browser specs are in no CI profile** (among them `supply`, `withdraw`, `jupiter`, `router`, `lending-composition` and `robinhood-transfer`). Provenance or V2 profiles
   cover part of the same flows. Each should enter a profile or be removed.
 
-## 6. Not improved
+## 6. Tried and removed
+
+**A prefetch before the checkout.** It downloaded the revision's files first, with a time limit, and offered them to the checkout through
+`GIT_ALTERNATE_OBJECT_DIRECTORIES`. On a workstation the checkout then needed no second download. On this pull request's first pipeline (`d2d77a41`) it did not help: the
+checkout's median stayed at 10.4 seconds (10.3 before) and the prefetch added 3.3 to every job. Whether CircleCI's checkout reads the variable is not documented. It is
+removed, and `.circleci/config.yml` is the one of `main`.
+
+So the main cause of the slow pipelines is still there. The way left is a checkout of our own as a `run` step, which can have a time limit and a retry. It would replace
+the step that decides the certified revision, so it needs the owner's decision.
+
+## 7. Not improved
 
 - Runner sizes stay: the type check peaks at 6.6 of 8 GB, browser job 4 at 3.2 of 4, and the unit shards use all their CPU.
 - Governance (tests 70 s, credential scan 42 s) stays: it is not on the critical path.
-- A stall of the checkout's first, small request, or of `governance`'s full clone, still has no limit. Neither was seen to stop a job.
+- The checkout's first, small request and `governance`'s full clone have no limit either. On `d2d77a41` the first one ran at 200 KiB/s in the build job (33 seconds in all).
