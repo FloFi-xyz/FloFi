@@ -162,6 +162,8 @@
 .workflow-phase-neutral .workflow-progress-step-phase{color:var(--muted)}
 .sequence-continuation .sequence-continuation-values{margin:12px 0}
 .sequence-continuation .sequence-continuation-message{margin:8px 0 12px}
+.sequence-continuation .execution-status-actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0}
+.sequence-continuation .execution-status-actions button{width:auto;max-width:100%;white-space:nowrap}
 /* BUILD-FLOFI-MAINNET-EXEC-002: an in-place re-quote lists only the material values that moved. */
 .bridge-requote{margin:12px 0;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
 .bridge-requote dl{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr);gap:4px 12px;margin:8px 0 0}
@@ -181,12 +183,6 @@
 .conversation-review .conversation-review-compact [data-wrap] dd{white-space:normal;overflow-wrap:anywhere}
 .conversation-review .conversation-review-owned,.conversation-review .conversation-review-saved{color:var(--muted)}
 .conversation-review .conversation-review-warnings{margin-top:6px;font-size:12.5px}
-.conversation-review .conversation-review-technical{margin-top:8px;padding-top:6px;border-top:1px solid var(--line)}
-.conversation-review .conversation-review-technical>summary{cursor:pointer;color:var(--muted);font-size:12.5px}
-.conversation-review .conversation-review-technical>summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
-.conversation-review .conversation-review-technical[open]>summary{margin-bottom:6px}
-.conversation-review .conversation-review-technical code{font-size:11.5px;overflow-wrap:anywhere}
-.conversation-review .conversation-review-technical .conversation-review-lines:first-of-type{margin-top:6px!important}
 /* HOTFIX-P1-UI-OVERFLOW-AND-ATTRIBUTION-001: the Review stays inside the Assistant's message at every width. Its lists are grids and its rows
    flex rows, whose items would otherwise keep their min-content width (a long address, route or amount) and push the card past the panel:
    every track may shrink to the panel and every row item may wrap. Layout only: no value, label or control changes. */

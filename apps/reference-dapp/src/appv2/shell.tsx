@@ -12,8 +12,9 @@ import { routePath, signInPath } from './paths';
 import { RecentRow } from './recent-row';
 import { ACTIVE_CONVERSATION_KEY, addressConversationTaken, chooseConversation, hasPlan, conversationsState as conversationsStateNow, latestConversationChoice, localMatches, rememberConversation, showConversation,
   takeAddressConversation, useConversations, type RecentConversation } from './recents';
-import { bindConversationScope, chooseHistory, deleteRecent, dropStashedVisit, expireStashedVisit, flushConversationSync, keepVisit, loadMoreConversations, readKept,
+import { historyAnswered, bindConversationScope, chooseHistory, deleteRecent, dropStashedVisit, expireStashedVisit, flushConversationSync, keepVisit, loadMoreConversations, readKept,
   refreshHistory, refreshStaleHistory, scheduleConversationSync, searchKept, stashedVisit, stashVisitForSignIn, syncConversation, type VisitConversation } from './conversation-sync';
+import { signInHref } from '../components/flofi-wallet-continue';
 import { useProductBootstrap } from '../state/product-bootstrap';
 import { pageAccount } from '../state/returned-identity';
 import { CONVERSATION_ID } from '../domain/conversation-history';
@@ -202,23 +203,26 @@ export function AppV2Shell({ view }: { view: ShellView }) {
    * The account's history: read when the shell starts. A reload on a kept conversation (`?c=` in the address) reopens it; once the conversation
    * shown is kept, the address names it, so a reload returns to it. A guest who just signed in is offered this visit's conversations.
    */
+  // P10: with nobody signed in, the kept conversations are not listed: the sidebar says where they are, never that they are gone or that there are any.
+  const [signInForHistory, setSignInForHistory] = useState(false);
+  const settleSignIn = () => setSignInForHistory(bootstrap.accountPresence?.accounts === true && historyAnswered() && !conversationsStateNow().status.signedIn);
   // The FloFi account this page was loaded for: every history write and deletion names it (`bindConversationScope`).
   useEffect(() => {
     bindConversationScope(pageScope);
     void refreshHistory().then(async () => {
       const status = conversationsStateNow().status;
-      offerVisit();
+      offerVisit(); settleSignIn();
       // Once per document (`takeAddressConversation`): the address may still name a conversation the person has left since.
       if (view.pathname === '/approve') return;
       const wanted = new URLSearchParams(window.location.search).get('c');
       if (!takeAddressConversation()) return;
       if (!wanted) { const arriving = await takeArriving(); if (arriving && status.available && status.signedIn) await comeBack(arriving); return; }
-      if (status.available && CONVERSATION_ID.test(wanted)) await reopen(wanted, null); else stripAddress();
+      if (status.available && CONVERSATION_ID.test(wanted)) await reopen(wanted, null); else if (!CONVERSATION_ID.test(wanted) || status.signedIn) stripAddress();
     });
   }, [pageScope]);
   // MASTER-003 P13: this shell now stays mounted while the person moves between the conversation, the Canvas and the pages, so Recents is read again on those
   // moves only when its last read failed or is old (another device may have added to it), no longer on every one of them.
-  useEffect(() => { void refreshStaleHistory().then(offerVisit); }, [view.area]);
+  useEffect(() => { void refreshStaleHistory().then(() => { offerVisit(); settleSignIn(); }); }, [view.area]);
   const kept = conversations.entries.find(item => item.id === shown)?.persisted ?? false;
   /**
    * BUILD-FLOFI-PRODUCT-FIX-009 (P01): the workflow a new visit continues (`visit-recovery.ts`), under the rule a reload has above: a conversation with
@@ -245,7 +249,8 @@ export function AppV2Shell({ view }: { view: ShellView }) {
     if (view.pathname !== '/app' || typeof window === 'undefined') return;
     const url = new URL(window.location.href), named = url.searchParams.get('c');
     if (kept && named !== shown) { url.searchParams.set('c', shown); window.history.replaceState(window.history.state, '', url); }
-    else if (!kept && named && addressConversationTaken()) stripAddress();
+    // Nobody is known to be signed in: the address keeps the conversation it names until something is said here, so a reload after signing in opens it.
+    else if (!kept && named && addressConversationTaken() && (conversations.status.signedIn || hasMessages)) stripAddress();
   }, [kept, shown, view.pathname]);
   useEffect(() => {
     const wanted = query.trim();
@@ -450,6 +455,8 @@ export function AppV2Shell({ view }: { view: ShellView }) {
           {searching && recents.length === 0 && <p className={styles.recentsEmpty} role="status">{tr('No conversation matches.')}</p>}
           {!searching && conversations.next && <button type="button" className={styles.recentsMore} onClick={() => void loadMoreConversations()}>{tr('Show more')}</button>}
         </>}
+        {conversations.accountChanged ? <p className={styles.recentsEmpty} role="status">{tr('Another account signed in on this browser. Reload this page to keep saving conversations.')} <button type="button" className={styles.recentsMore} onClick={() => window.location.reload()}>{tr('Reload')}</button></p>
+          : signInForHistory && <p className={styles.recentsEmpty}><a href={signInHref('/app')}>{tr('Sign in to see your saved conversations.')}</a></p>}
       </div>
       {/* A guest who signed in: keep this visit's conversations in the account? Their explicit choice; keeping turns their history on. */}
       {visit.length > 0 && <div className={styles.visitOffer} role="region" aria-label={tr('Conversations of this visit')}>

@@ -44,6 +44,32 @@ export function storedCompletions(value: unknown, workflowId: string): readonly 
   }
   return out;
 }
+/**
+ * BUILD-FLOFI-EXECUTION-CONTINUITY-FIX-001 (P02): the pointers to keep for a sequence whose step `index` has a run of its own (`run`), or whose completed
+ * steps are `completed`. Only completed steps used to be stored, so a bridge still settling when the page was left had no pointer here: when its runtime
+ * could not show it again (its wallet's session had ended, its record could not be read, another bridge was opened since) the step was offered as new.
+ * A pointer already stored after the completed ones belongs to a run that may exist: it stays until its run ends without completing.
+ */
+export function keptPointers(stored: readonly StoredCompletion[], completed: readonly StoredCompletion[]): readonly StoredCompletion[] {
+  const sameHistory = completed.every((done, index) => stored[index] === undefined || stored[index]!.runKey === done.runKey);
+  return sameHistory ? [...completed, ...stored.slice(completed.length)] : completed;
+}
+/** The pointers once step `index`'s own run is open (it may complete) or ended without completing; null when nothing changes. */
+export function followedPointers(stored: readonly StoredCompletion[], completed: readonly StoredCompletion[], run: StoredCompletion, open: boolean): readonly StoredCompletion[] | null {
+  const index = completed.length, known = stored[index]?.runKey === run.runKey && stored[index]?.nodeId === run.nodeId;
+  if (open) return known || !RESTORABLE_RUNTIMES.includes(run.kind) ? null : [...completed, run];
+  return known ? stored.slice(0, index) : null;
+}
+/** A record that was read and whose run is still open: it ran, whatever a wallet's history says about it. A public swap has no verdict: it is open until its outcome. */
+export function openRecord(record: unknown): boolean {
+  if (!isObject(record) || !(record.verdict === 'PENDING' || record.verdict === undefined && 'outcome' in record && !record.outcome && !record.divergence)) return false;
+  const attempt: unknown = Array.isArray(record.attempts) ? record.attempts.at(-1) : record.attempt;
+  if (!isObject(attempt)) return false;
+  // An approval alone moved nothing: the step's own request was never made.
+  if (attempt.state === 'CONFIRMED' && /^approv/i.test(String(attempt.step ?? ''))) return false;
+  // A request that provably never left, or was only being prepared, ran nothing.
+  return !['PREPARED', 'RESERVED', 'CANCELLED', 'NOT_SUBMITTED', 'EXPIRED', 'REJECTED', 'REVERTED'].includes(String(attempt.state));
+}
 /** A runtime's durable record is final, reconciled and is the run of this workflow's node. */
 const sequenceRecordFormat: Readonly<Record<string, string>> = {
   transfer: 'gryloo.native-transfer-run.v1',
@@ -79,13 +105,18 @@ export function ownerByRecord(kind: string, record: unknown): string | null {
       ? sameEcosystem(record.review.route.sourceChain, record.review.route.destinationChain) ? record.owner : record.review.recipient : null;
   return typeof value === 'string' && value ? /^0x[0-9a-fA-F]{40}$/.test(value) ? value.toLowerCase() : value : null;
 }
+/** The wallet an order was prepared for: the one that signs and pays it. Not `ownerByRecord`, which names who holds a cross-chain delivery. */
+export function payerByRecord(kind: string, record: unknown): string | null {
+  return kind === 'universal' ? isObject(record) && typeof record.owner === 'string' ? record.owner : null : ownerByRecord(kind, record);
+}
 /**
  * The longest prefix of `stored` that the runtimes' durable records prove for this exact workflow and sequence. Allocations, owners and delivered
  * amounts are recomputed; a delivered amount that differs from the pointer's, or that a later step needs but the record does not prove, stops
  * the restoration there. `unreadable` is true when it stopped because a record could not be read (retry; never treat the step as new).
  */
 export async function proveCompletions(stored: readonly StoredCompletion[], workflow: Workflow, sequence: WorkflowSequence | null,
-  read: RecordReader): Promise<{ readonly proven: CompletedStep[]; readonly unreadable: boolean }> {
+  read: RecordReader): Promise<{ readonly proven: CompletedStep[]; readonly unreadable: boolean;
+  /** Whether the run of the record it stopped at is still open; absent when that record could not be read, which says nothing about it. */ readonly open?: boolean }> {
   const proven: CompletedStep[] = [];
   if (!sequence) return { proven, unreadable: false };
   for (const [index, item] of stored.entries()) {
@@ -95,7 +126,7 @@ export async function proveCompletions(stored: readonly StoredCompletion[], work
     let record: unknown;
     try { record = await read(item.kind, item.runKey, step.chainId, step.projection); } catch { return { proven, unreadable: true }; }
     if (record === null || record === undefined) return { proven, unreadable: true };
-    if (!completedByRecord(item.kind, record, workflow.workflowId, item.nodeId)) return { proven, unreadable: true };
+    if (!completedByRecord(item.kind, record, workflow.workflowId, item.nodeId)) return { proven, unreadable: true, open: openRecord(record) };
     const received = deliveredByRecord(item.kind, record, step.output), owner = ownerByRecord(item.kind, record);
     const funds = sequence.steps.some(later => later.funding.some(funding => funding.fundedBy === index));
     const mismatch = item.received !== null && received !== item.received;

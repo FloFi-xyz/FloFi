@@ -60,6 +60,9 @@ describe('V2 Execution History: wallet activity beside the records', () => {
   it('ONE row — All · Workflows · Needs attention · Executed · Received · Sent: All lists records and activity; Received and Sent the activity only; Workflows the records only', () => {
     const { render } = mount({ activityAccount: wallet });
     let tree = render();
+    // P10: it opens on FloFi's own operations; what the wallet did elsewhere is one press away and is not read before.
+    expect(activity(tree)).toBeUndefined(); expect(recordsWrapper(tree).props.hidden).toBe(false);
+    press(tree, 'All'); tree = render();
     // V2 UX cleanup 001 (intentional change): the records' own filters sit in this one row; the records list draws no second row.
     expect(nodes(tree).find(e => e.props['aria-label'] === 'History view')!.props.children).toHaveLength(6);
     expect(nodes(tree).filter(e => e.props.role === 'group')).toHaveLength(1);
@@ -78,7 +81,7 @@ describe('V2 Execution History: wallet activity beside the records', () => {
 
   it('the records\' filters in the one row: Needs attention and Executed choose the records list\'s filter and show its counts', () => {
     const { render } = mount({ activityAccount: wallet });
-    let tree = render();
+    let tree = render(); press(tree, 'All'); tree = render();
     const hosted = () => (nodes(tree).find(e => e.type === WorkflowLibraryContext.Provider)!.props.value as { filter: { value: string; report: (c: Record<string, string | null>) => void } }).filter;
     expect(hosted().value).toBe('ALL');
     press(tree, 'Needs attention'); tree = render();
@@ -97,7 +100,7 @@ describe('V2 Execution History: wallet activity beside the records', () => {
 
   it('a transfer a FloFi record carries is handed to the activity and listed once, as that record', () => {
     const { render } = mount({ activityAccount: wallet });
-    let tree = render();
+    let tree = render(); press(tree, 'All'); tree = render();
     const library = nodes(tree).find(e => e.type === WorkflowLibraryContext.Provider)!.props.value as { reportTransactions(transactions: readonly string[]): void };
     const evm = '0x' + 'AB'.repeat(32), solana = '5'.repeat(40) + 'Ab'.repeat(22);
     library.reportTransactions([evm, solana]); tree = render();
@@ -118,12 +121,12 @@ describe('V2 Execution History: wallet activity beside the records', () => {
   it('Refresh re-reads the records and the activity; a wallet that still needs its proof reads the activity again once verified', () => {
     const refresh = vi.fn(), activityRefresh = vi.fn();
     const { render } = mount({ activityAccount: wallet, refresh, error: 'WALLET_SESSION_REQUIRED', verification: <p>verify</p> });
-    let tree = render();
+    let tree = render(); press(tree, 'All'); tree = render();
     expect(activity(tree)!.props.epoch).toBe('unverified');
     (activity(tree)!.props.refreshRef as { current: (() => void) | null }).current = activityRefresh;
     press(tree, 'Refresh');
     expect(refresh).toHaveBeenCalledTimes(1); expect(activityRefresh).toHaveBeenCalledTimes(1);
-    tree = mount({ activityAccount: wallet }).render();
+    const verified = mount({ activityAccount: wallet }); press(verified.render(), 'All'); tree = verified.render();
     expect(activity(tree)!.props.epoch).toBe('verified');
   });
 });

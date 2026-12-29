@@ -12,6 +12,8 @@ import { shortDecimal } from './review-block';
  */
 export function refreshBridgeAfterApproval(record: RouterRecord | UniversalRecord | null, workflow: EditorState['workflow'], retired: boolean): boolean {
   if (!record || retired || record.verdict !== 'PENDING' || !['PREPARED', 'AUTHORIZED'].includes(record.phase)) return false;
+  // A Canvas not restored yet (after a reload) has no steps and no identity to compare: it is not this run's workflow.
+  if (!workflow.nodes.length) return false;
   if (hashArtifactBytes('semantic-workflow', new TextEncoder().encode(JSON.stringify(record.workflow))) !==
     hashArtifactBytes('semantic-workflow', new TextEncoder().encode(JSON.stringify(workflow)))) return false;
   if (record.requote && record.attempts.length === 0) return true;

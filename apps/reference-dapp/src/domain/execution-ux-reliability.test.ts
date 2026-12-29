@@ -14,7 +14,7 @@ import { adoptRunRead, adoptSettlementRead, runSyncDue, settlementSyncDue, type 
 import { executionQuestion, executionStatusAnswer, lifecycleRequest, type LifecycleView } from './conversation-lifecycle';
 import { translate } from '../i18n/translate';
 import { bounded, universalSimulationWalletsCurrent } from '../state/universal-router-store';
-import { DESTINATION_FINALITY_MESSAGE } from './financial-observation';
+import { DESTINATION_FINALITY_MESSAGE, REPORTED_DELIVERY_FINALITY_LABEL, REPORTED_DELIVERY_FINALITY_MESSAGE } from './financial-observation';
 import { DELIVERED_AMOUNT, projectExecutionEvidence } from './execution-evidence';
 import { projectLiveExecutionResult } from './execution-receipt';
 import { createUniversalBridgeFromInput } from './universal-bridge-authoring';
@@ -235,7 +235,7 @@ describe('CHAT-01: status questions about the current execution', () => {
   });
   it('says the next request is being prepared, or reviewed and waiting for Continue, instead of "no"', () => {
     const approved = view(lifecycle({ phase: 'AUTHORIZED', destination: null, attempts: [{ step: 'APPROVAL', state: 'CONFIRMED', transactionHash: hash, reconciled: true, receipt: null }] }));
-    expect(executionStatusAnswer(approved, 'SIGNATURE', 'EN', false, null, true)!.text).toMatch(/^Probably: FloFi is preparing the next request.*If its checks still pass/);
+    expect(executionStatusAnswer(approved, 'SIGNATURE', 'EN', false, null, true)!.text).toMatch(/^Probably: FloFi is preparing the next request.*If its checks pass/);
     expect(executionStatusAnswer(approved, 'SIGNATURE', 'PT', false, 'CONFIRM_CONTINUE')!.text).toMatch(/^Só se você continuar/);
   });
   it('a request waiting in the wallet, an unknown outcome and a failed run are each said as such', () => {
@@ -288,6 +288,23 @@ describe('§9.2: a universal bridge delivery observed, awaiting network finality
     expect(progress).toMatchObject({ completed: 0, finished: false });
     expect(progress.steps[0]).toMatchObject({ phase: 'DESTINATION_OBSERVED', text: { key: EXECUTION_PHASE_LABEL.DESTINATION_OBSERVED, args: ['Robinhood Chain'] } });
     expect(translate('PT', live.message)).not.toBe(live.message);
+  });
+  // BUILD-FLOFI-EXECUTION-CONTINUITY-FIX-001 (P01): the 2026-12-28 Solana → Arbitrum run stood 9.5 minutes here, worded as an unverified claim.
+  it('provider-reported delivery before the network finalized it: names the finality wait, never delivered, never completed', () => {
+    const reported = { phase: 'IN_FLIGHT', destination: null, error: 'UNIVERSAL_AWAITING_FINALITY', lastHint: { status: 'FILLED', destinationTxHashes: [fill], refundTxHashes: [] },
+      observation: { checkedAt: '2026-12-28T17:44:00Z', outcome: 'PENDING', reason: 'UNIVERSAL_AWAITING_FINALITY' } };
+    const live = universal(reported), destination = live.steps[0]!.operations.at(-1)!;
+    expect(destination).toMatchObject({ state: 'pending', label: REPORTED_DELIVERY_FINALITY_LABEL, labelArgs: ['Robinhood Chain'], hash: null });
+    expect(destination.phase).not.toBe('DESTINATION_OBSERVED');
+    expect(live).toMatchObject({ state: 'active', completed: 0, message: REPORTED_DELIVERY_FINALITY_MESSAGE });
+    expect([DELIVERED_LABEL, DESTINATION_OBSERVED_LABEL]).not.toContain(live.label);
+    const step = workflowProgressView({ sequence: null, live })!.steps[0]!;
+    expect(step).toMatchObject({ phase: 'AWAITING_DESTINATION', text: { key: REPORTED_DELIVERY_FINALITY_LABEL, args: ['Robinhood Chain'] } });
+    expect(translate('PT', step.text.key, ...step.text.args)).toBe('Entrega informada · aguardando a finalização em Robinhood Chain');
+    expect(translate('PT', live.message)).not.toBe(live.message);
+    // Any other reason keeps the unverified claim; the source's own finality comes first; a recovery keeps asking for attention.
+    for (const over of [{ error: 'UNIVERSAL_DELIVERY_NOT_INDEPENDENTLY_VERIFIABLE' }, { source: { ownerDebit: '50000000000000000', final: false } }, { phase: 'RECOVERY_REQUIRED' }])
+      expect(universal({ ...reported, ...over }).steps[0]!.operations.at(-1)!.label).not.toBe(REPORTED_DELIVERY_FINALITY_LABEL);
   });
   it('final on both networks but not reconciled yet: observed, worded as awaiting reconciliation, still not completed', () => {
     const live = universal({ destination: { transactionHash: fill, amount: '49900000000000000', final: true }, observation: null });

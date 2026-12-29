@@ -98,7 +98,7 @@ describe('live execution workspace', () => {
     const data = live('PENDING'), html = render(data);
     expect(html).toContain('class="primary">Check confirmation</button>');
     expect(html).not.toContain('>Execution in progress</button>');
-    expect(html).toContain('Leaving this view does not cancel submitted requests.');
+    expect(html).not.toContain('Leaving this view');
     expect(data.execution.check).not.toHaveBeenCalled(); expect(data.execution.start).not.toHaveBeenCalled();
   });
   it('retains explicit local controls with recorded progress when the shared wallet start is unavailable', () => {
@@ -118,7 +118,7 @@ describe('live execution workspace', () => {
     const html = render(data);
     expect(html).toContain('Checking execution status…');
     expect(html).not.toContain('<dt>Authorization</dt>'); expect(html).not.toContain('Run a valid simulation before approving');
-    expect(html).toContain('data-lifecycle-action="status">Reconciling…</span>');
+    expect(html).toContain('data-lifecycle-action="status">Checking…</span>');
     expect(html).not.toMatch(/>Authorize in wallet<|>Continue to|>Retry<|Ready to execute/);
     expect(data.recovery.check).not.toHaveBeenCalled();
   });
@@ -164,7 +164,7 @@ it('shows restored recovery in-place, with an explicit read-only check and no in
   data.progress.planUnavailable = true;
   expect(render(data)).toContain('The original workflow details are unavailable in this saved run.');
   data.recovery.checking = true;
-  expect(render(data)).toContain('data-lifecycle-action="status">Reconciling…'); expect(render(data)).toContain('Checking execution status…');
+  expect(render(data)).toContain('data-lifecycle-action="status">Checking…'); expect(render(data)).toContain('Checking execution status…');
 });
 
 describe('UX-003 / UX-004 processing CTA and Create new workflow (presentation only)', () => {
@@ -219,27 +219,38 @@ describe('P0 hotfix (execution continuity): a step-by-step workflow continues in
     const data = fixture(); data.authorization.accepted = false; data.authorization.key = null;
     const html = render({ ...data, detailsOnly: true, continuation: continuation('READY'), workflowProgress: progress(1, ['RECONCILED', 'PREPARED']),
       primaryAction: createElement('button', { type: 'button', 'data-lifecycle-action': 'approve' }, 'Authorize in wallet') });
-    for (const text of ['Step 2 of 2', 'Bridge · Arbitrum → Base', 'Step 1 is completed and reconciled: it delivered 2.5 USDC.', '2 USDC', '1.99 USDC', 'Workflow in progress',
+    for (const text of ['Step 2 of 2', 'Bridge · Arbitrum → Base', 'Step 1 completed: 2.5 USDC received.', '2 USDC', '1.99 USDC',
       '1 of 2 steps completed', 'data-workflow-progress="1/2"', 'data-continuation-status="READY"', 'Delivered 2.5 USDC', 'Return to the Canvas']) expect(html).toContain(text);
     expect(html.match(/>Authorize in wallet</g)).toHaveLength(1);
+    // P03: one panel. The count, the way back and the step list are said once, and there is no second "Workflow in progress" panel under it.
+    for (const once of ['1 of 2 steps completed', '>Return to the Canvas<', 'Delivered 2.5 USDC']) expect(html.split(once), once).toHaveLength(2);
+    expect(html).not.toMatch(/Workflow in progress|execution-status-panel/);
     expect(html).not.toMatch(/Review required|Back to simulation|Simulate again|execution-authorization-attention|Execution plan</);
   });
-  it('P0 FIX 2: step 2 whose simulation was refused shows the refusal with its retry action, never only "needs its own simulation"', () => {
+  it('P09: names the paying wallet and the whole address that receives, as the simulated order states them; nothing before it is simulated', () => {
+    const payer = 'So1anaPayer1111111111111111111111111111111', address = '0x' + 'a1'.repeat(20);
+    const shown = (recipient: { address: string; own: boolean } | null) => render({ ...fixture(), detailsOnly: true, continuation: { ...continuation('READY'), payer, recipient }, workflowProgress: progress(1, ['RECONCILED', 'PREPARED']) });
+    const html = shown({ address, own: true });
+    for (const text of ['From wallet', payer, address, 'Recipient (Your wallet)']) expect(html).toContain(text);
+    expect(shown({ address, own: false })).not.toContain('(Your wallet)');
+    expect(shown(null)).not.toMatch(/From wallet|Recipient/);
+  });
+  it('P0 FIX 2: step 2 whose simulation was refused shows the refusal with its retry action, never only "simulate to continue"', () => {
     const refusal = 'FloFi cannot bridge WETH on this route: the bridge provider converts it to native ETH through contracts FloFi does not verify, so this step was not simulated or sent. Bridge ETH (unwrap the WETH first) or USDC instead.';
     const html = render({ ...fixture(), detailsOnly: true, continuation: continuation('SIMULATE', refusal), workflowProgress: progress(1, ['RECONCILED', null]),
       primaryAction: createElement('button', { type: 'button', 'data-lifecycle-action': 'simulate' }, 'Simulate workflow') });
-    for (const text of [refusal, 'data-continuation-status="SIMULATE"', 'Simulate workflow', 'Step 1 is completed and reconciled: it delivered 2.5 USDC.']) expect(html).toContain(text);
-    expect(html).not.toContain('Step 2 needs its own simulation before you authorize it.');
+    for (const text of [refusal, 'data-continuation-status="SIMULATE"', 'Simulate workflow', 'Step 1 completed: 2.5 USDC received.']) expect(html).toContain(text);
+    expect(html).not.toContain('Simulate step 2 to continue.');
     expect(render({ ...fixture(), detailsOnly: true, continuation: continuation('SIMULATE'), workflowProgress: progress(1, ['RECONCILED', null]) }))
-      .toContain('Step 2 needs its own simulation before you authorize it. Nothing is signed or sent.');
+      .toContain('Simulate step 2 to continue.');
   });
-  it('while step 2 simulates it says so (nothing is signed or sent); a finished workflow is Completed with every step', () => {
+  it('while step 2 simulates it says so; a finished workflow is Completed with every step', () => {
     const simulating = render({ ...fixture(), detailsOnly: true, continuation: continuation('SIMULATING'), workflowProgress: progress(1, ['RECONCILED', null]) });
-    expect(simulating).toContain('FloFi is simulating step 2 with current provider data. Nothing is signed or sent.');
+    expect(simulating).toContain('Simulating step 2…');
     expect(simulating).toContain('Simulating…');
     const done = render({ ...fixture(), detailsOnly: true, continuation: continuation('COMPLETED'), workflowProgress: progress(2, ['RECONCILED', 'RECONCILED']),
       primaryAction: createElement('button', { type: 'button' }, 'Create new workflow') });
-    for (const text of ['All 2 steps of this workflow are completed and reconciled.', '2 of 2 steps completed', 'data-continuation-status="COMPLETED"', 'Create new workflow']) expect(done).toContain(text);
+    for (const text of ['All 2 steps completed.', '2 of 2 steps completed', 'data-continuation-status="COMPLETED"', 'Create new workflow']) expect(done).toContain(text);
     expect(done).not.toMatch(/Review required|Simulate again|Back to simulation/);
   });
   it('a live step of the sequence counts the WHOLE workflow (never the step run\'s own "1 of 1")', () => {

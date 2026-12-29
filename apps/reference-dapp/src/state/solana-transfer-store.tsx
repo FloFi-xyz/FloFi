@@ -15,6 +15,7 @@ import { solanaTransferBegin, solanaTransferInvalidate, solanaTransferObserve, s
   solanaTransferSubmit, solanaTransferWalletFailure, type SolanaTransferCluster } from '../app/solana-transfer-action';
 import { solanaTransferDetails } from '../domain/solana-transfer-authoring';
 import type { SolanaNetwork } from '../domain/jupiter-authoring';
+import { lostSubmission, submissionUnanswered } from '../domain/settlement-sync';
 import type { SolanaTransferRecord } from '../server/solana-transfer-service';
 import { bindFloFiSigning } from '../wallet/flofi-wallet-channel';
 import { floFiWalletCodeOf, signingContextOf } from '../wallet/flofi-signing';
@@ -169,7 +170,16 @@ export function SolanaTransferProvider({ children }: { children: ReactNode }) {
       // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P10): FloFi Wallet's own reason is shown as it is; the run records this flow's closed wallet code.
       throw new Error(floFiWalletCodeOf(cause) ?? failure, { cause });
     } finally { setSigning(false); }
-    const submitted = await solanaTransferSubmit(own, record.id, signed); if (!submitted.ok) throw new Error(submitted.code);
+    let submitted = await solanaTransferSubmit(own, record.id, signed).catch(() => null);
+    if (!submitted?.ok) {
+      // P02: the transaction may have been sent although no answer came back. Its record says so: it is read and followed, never signed or sent again.
+      const refused = submitted && !submissionUnanswered(submitted.code) ? submitted.code : null;
+      const held = refused ? await solanaTransferStatus(own, record.id).then(value => value.ok ? value.value : null, () => null)
+        : await lostSubmission({ status: () => solanaTransferStatus(own, record.id), observe: () => solanaTransferObserve(own, record.id), state: (value: SolanaTransferRecord) => value.attempt?.state });
+      if (held) accept(held);
+      if (refused || !held?.attempt?.signature) throw new Error(refused ?? `${X}_${held?.notSubmitted ? 'WALLET_NOT_SUBMITTED' : 'SUBMISSION_UNKNOWN_OBSERVE_EXISTING'}`);
+      submitted = { ok: true, value: held };
+    }
     accept(submitted.value);
     if (submitted.value.attempt?.signature) await poll(record.id);
     // Readable by the recipient once FloFi's own record of this run shows it reconciled (read server-side; idempotent).

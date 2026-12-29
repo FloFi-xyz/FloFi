@@ -22,7 +22,7 @@ export const portugueseWorkflowExecution: Readonly<Record<string, string>> = {
   'A token approval is in this request': 'Este pedido inclui uma aprovação de token',
   '{0} + {1} network switch(es)': '{0} + {1} troca(s) de rede', 'at least {0} + {1} network switch(es)': 'pelo menos {0} + {1} troca(s) de rede',
   'at today\'s prices; your wallet sets the final fee': 'nos preços de agora; sua carteira define a taxa final',
-  'Your wallet pays the network fees. FloFi never signs or sends for you.': 'Sua carteira paga as taxas de rede. A FloFi nunca assina nem envia por você.',
+  'Your wallet pays the network fees.': 'Sua carteira paga as taxas de rede.',
   'This workflow cannot be authorized yet': 'Este fluxo ainda não pode ser autorizado',
   'This workflow runs as one workflow run: follow it in Execute.': 'Este fluxo roda como uma única execução: acompanhe em Executar.',
   'All {0} steps are reviewed together and authorized at once where your wallet can batch them.':
@@ -38,8 +38,7 @@ export const portugueseWorkflowExecution: Readonly<Record<string, string>> = {
   'Whole workflow': 'Fluxo inteiro',
   'Workflow progress': 'Progresso do fluxo',
   'Review the whole workflow': 'Revise o fluxo inteiro',
-  'FloFi checks every step together — amounts, minimums, fees and Aave risk — and asks your wallet only once where it can batch. Nothing is signed or sent by a review.':
-    'A FloFi verifica todas as etapas juntas — valores, mínimos, taxas e risco no Aave — e pede à sua carteira uma única vez quando ela consegue agrupar. Uma revisão não assina nem envia nada.',
+  'FloFi checks the amounts, minimums, fees and Aave risk of every step.': 'A FloFi verifica os valores, os mínimos, as taxas e o risco no Aave de cada etapa.',
   'All {0} steps run as ONE wallet confirmation on {1}: one atomic transaction from your own wallet, which pays the network fee.':
     'As {0} etapas rodam com UMA confirmação na carteira em {1}: uma transação atômica da sua própria carteira, que paga a taxa de rede.',
   'All {0} steps run in {2} wallet confirmations, one per group; a later group is asked when it becomes due.':

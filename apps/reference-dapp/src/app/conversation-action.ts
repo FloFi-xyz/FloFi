@@ -32,7 +32,9 @@ type Result<T> = { ok: true; value: T } | { ok: false; code: string };
  * `available`: the whole feature (0042, its grants and the sealing key); `erasable`: turning it off and deleting (0042 and their grants, no key);
  * `kept`: how many conversations the account keeps, counted without opening any (null when unknown).
  */
-export type ConversationHistoryStatus = { readonly available: boolean; readonly erasable: boolean; readonly signedIn: boolean; readonly kept: number | null } & ConversationSettings;
+export type ConversationHistoryStatus = { readonly available: boolean; readonly erasable: boolean; readonly signedIn: boolean; readonly kept: number | null;
+  /** The account's choice could not be read now: nothing here says that history is off. */ readonly unread?: true;
+  /** Another account is signed in than the one the page was loaded for: nothing of it is answered. */ readonly accountChanged?: true } & ConversationSettings;
 
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
 const failure = (cause: unknown, fallback = 'CONVERSATIONS_REQUEST_FAILED'): { ok: false; code: string } =>
@@ -58,7 +60,8 @@ async function signedIn(): Promise<Context> {
   let host: AccountHost | null;
   try { host = await accountHost(); } catch (error) { throw new Error(failure(error, 'ACCOUNTS_UNAVAILABLE').code, { cause: error }); }
   if (!host) return fail('ACCOUNTS_NOT_CONFIGURED');
-  const session = await currentAccountSession(host) ?? fail('ACCOUNT_SESSION_REQUIRED');
+  // P10: a session that could not be read is not "nobody is signed in" (`statusOf`).
+  const session = await currentAccountSession(host, process.env, 'throw') ?? fail('ACCOUNT_SESSION_REQUIRED');
   const { db, tenantId } = await platformStateHost();
   let scope: string | null;
   try { scope = conversationScopeOf(conversationScopeKey(process.env), tenantId, session.accountId); } catch { scope = null; }
@@ -89,18 +92,20 @@ async function run<T>(work: (context: Context) => Promise<T>, bucket: Bucket | n
  * many conversations it keeps. Never fails: a missing piece reads as off.
  */
 export async function conversationHistoryStatus(): Promise<ConversationHistoryStatus> {
-  return statusOf(await signedIn().catch(() => null));
+  return signedIn().then(statusOf, unidentified);
 }
-async function statusOf(context: Context | null): Promise<ConversationHistoryStatus> {
-  const off = { enabled: false, noticeVersion: null, changedAt: null, kept: null };
-  if (!context) return { available: false, erasable: false, signedIn: false, ...off };
+const OFF = { available: false, erasable: false, enabled: false, noticeVersion: null, changedAt: null, kept: null } as const;
+/** Nobody is signed in, or this deployment has no accounts; anything else is a session that could not be read, which says neither. */
+const unidentified = (cause: unknown): ConversationHistoryStatus =>
+  ['ACCOUNT_SESSION_REQUIRED', 'ACCOUNTS_NOT_CONFIGURED'].includes(failure(cause).code) ? { ...OFF, signedIn: false } : { ...OFF, signedIn: false, unread: true };
+async function statusOf(context: Context): Promise<ConversationHistoryStatus> {
   try {
     const [available, erasable] = await Promise.all([context.conversations.available(), context.conversations.erasable()]);
-    if (!erasable) return { available: false, erasable: false, signedIn: true, ...off };
+    if (!erasable) return { ...OFF, signedIn: true };
     const [settings, kept] = await Promise.all([context.conversations.settings(context.accountId), context.conversations.count(context.accountId)]);
     return { available, erasable, signedIn: true, ...settings, kept };
   } catch {
-    return { available: false, erasable: false, signedIn: true, ...off };
+    return { ...OFF, signedIn: true, unread: true };
   }
 }
 /** The person's own choice (Privacy & memory). Turning it on needs the whole feature; turning it off never does, stops new writes and deletes nothing. */
@@ -108,18 +113,20 @@ export async function setConversationHistory(enabled: boolean, scope: string | n
   const on = enabled === true;
   return run(context => context.conversations.setEnabled(context.accountId, on), on ? 'write' : 'erase', scope);
 }
-export async function listConversations(cursor?: string | null): Promise<Result<{ readonly items: readonly ConversationHeader[]; readonly next: string | null }>> {
-  return run(context => context.conversations.list(context.accountId, cursor ?? null), 'read');
+export async function listConversations(cursor?: string | null, scope?: string): Promise<Result<{ readonly items: readonly ConversationHeader[]; readonly next: string | null }>> {
+  return run(context => context.conversations.list(context.accountId, cursor ?? null), 'read', scope);
 }
 /**
  * V2-QA-008: what a page reads when it opens — the status above and, only when history is available, the first page of conversations — in one
  * round trip instead of two in sequence (Recents stayed empty for both). BUILD-FLOFI-PERFORMANCE-CORE-001: both parts belong to one request, so its
  * session is verified once, and the list, with its read allowance, is read beside the status. An unavailable history counts and reads no list.
  */
-export async function conversationHistoryOpening(): Promise<{ readonly status: ConversationHistoryStatus;
+export async function conversationHistoryOpening(scope?: string): Promise<{ readonly status: ConversationHistoryStatus;
   readonly first: Result<{ readonly items: readonly ConversationHeader[]; readonly next: string | null }> | null }> {
-  const context = await signedIn().catch(() => null);
-  if (!context) return { status: await statusOf(null), first: null };
+  let context: Context;
+  try { context = await signedIn(); } catch (cause) { return { status: unidentified(cause), first: null }; }
+  // The page names the account it was loaded for: with another one signed in (another tab), nothing of it is read or said here.
+  if (scope !== undefined && scope !== context.scope) return { status: { ...OFF, signedIn: true, accountChanged: true }, first: null };
   const list = async (): Promise<Result<{ readonly items: readonly ConversationHeader[]; readonly next: string | null }> | null> => {
     try {
       if (!await context.conversations.available()) return null;
@@ -130,8 +137,8 @@ export async function conversationHistoryOpening(): Promise<{ readonly status: C
   const [status, first] = await Promise.all([statusOf(context), list()]);
   return { status, first: status.available ? first : null };
 }
-export async function searchConversations(query: string): Promise<Result<readonly ConversationHeader[]>> {
-  return run(context => context.conversations.search(context.accountId, query), 'read');
+export async function searchConversations(query: string, scope?: string): Promise<Result<readonly ConversationHeader[]>> {
+  return run(context => context.conversations.search(context.accountId, query), 'read', scope);
 }
 /** One page of a conversation (its messages after place `after`; the restorable state with the first page). */
 export async function readConversationRecord(id: string, after = 0, scope?: string | null): Promise<Result<ConversationRecord>> {
@@ -165,6 +172,6 @@ export async function deleteAllConversations(scope: string | null = null): Promi
   return run(context => context.conversations.removeAll(context.accountId), 'erase', scope);
 }
 /** The person's own download, one page at a time (`cursor`: the previous page's `next`): their choice and every conversation, opened. */
-export async function exportConversations(cursor: string | null = null): Promise<Result<ConversationExportPage>> {
-  return run(context => context.conversations.exportPage(context.accountId, cursor), 'read');
+export async function exportConversations(cursor: string | null = null, scope?: string): Promise<Result<ConversationExportPage>> {
+  return run(context => context.conversations.exportPage(context.accountId, cursor), 'read', scope);
 }

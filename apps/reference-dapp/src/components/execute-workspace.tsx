@@ -103,9 +103,9 @@ export function ExecuteWorkspace(props: ExecuteWorkspaceProps) {
   const { live, view, providers, recovery, verifying, result, reconciledCount, recoveredCount, resultUnit,
     canContinue, requesting, requestFailed, checkFailed } = controls;
   const verificationLabel = recovery?.recordOnly ? 'Updating recorded status…' : 'Checking execution status…';
-  const verificationMessage = recovery?.recordOnly ? 'Refreshing the saved execution record. No transaction is resent.' : 'Checking the recorded execution. No transaction is resent.';
+  const verificationMessage = recovery?.recordOnly ? 'Refreshing the saved execution.' : 'Checking the execution.';
   const continuationLabel = execution.nextLabel === 'Verify and continue' ? 'Ready to verify execution' : 'Ready to continue';
-  const continuationMessage = execution.nextLabel === 'Verify and continue' ? 'FloFi checks the recorded transaction before the next authorized step can start.' : 'The previous request is confirmed. Only the next authorized request can start.';
+  const continuationMessage = execution.nextLabel === 'Verify and continue' ? 'FloFi checks the recorded transaction before the next authorized step can start.' : 'The previous request is confirmed.';
   const currentOperation = live?.active?.operations.find(operation => !['waiting', 'confirmed'].includes(operation.state));
   const interactionLabel = currentOperation?.state === 'wallet' ? 'Waiting for wallet…' : currentOperation?.state === 'submitting' ? currentOperation.intent ? 'Posting order…' : 'Submitting transaction…' : null;
   const interactionMessage = currentOperation?.state === 'wallet' ? 'Confirm or decline the reviewed request in your wallet.' : currentOperation?.state === 'submitting' ? currentOperation.intent ? 'The signed order is being sent to the provider. Settlement is not yet confirmed.' : 'The reviewed transaction is being submitted. Confirmation is not yet known.' : null;
@@ -119,7 +119,8 @@ export function ExecuteWorkspace(props: ExecuteWorkspaceProps) {
   const progress = props.workflowProgress ?? null, continuation = !live && props.continuation ? props.continuation : null;
   // N is the WHOLE workflow's number of steps (a sequence step's own run has one); without a workflow view the run's own count stays.
   const reviewBlock = Boolean(props.reviewBlock && !live && !continuation);
-  const progressList = progress && progress.total > 1 && !continuation && !reviewBlock ? <WorkflowProgressList progress={progress} heading={false}/> : null;
+  // BUILD-FLOFI-EXECUTION-CONTINUITY-FIX-001 (P03): the cards state every step beside this panel, so the list repeats them only where no Canvas is drawn.
+  const progressList = progress && progress.total > 1 && !continuation && !reviewBlock && !(detailsOnly && canvasLive) ? <WorkflowProgressList progress={progress} heading={false}/> : null;
   // The actions only this summary offers: connect the execution wallet, start a new workflow (and navigation back to Build/Simulate).
   const connectWallet = execution.connect && authorization.accepted && !wallet.changed && !execution.started;
   // BUILD-P0-MAINNET-EXECUTION-RELIABILITY: a bridge request refused before the wallet continues with the timeline's own Refresh & review (the Canvas
@@ -136,15 +137,14 @@ export function ExecuteWorkspace(props: ExecuteWorkspaceProps) {
     : view.canExecute ? 'ready' : view.status === 'loading' || view.status === 'empty' ? 'neutral' : 'blocked';
   // BUILD-FLOFI-PRODUCT-FIX-005 (P01): the dot pulses only while the run is genuinely processing (never when the owner must continue or act).
   const processing = Boolean(live && !canContinue && executionProcessing(live));
-  const status = continuation ? <div className="simulation-validity simulation-tone-neutral" role="status" aria-live="polite"><strong><span className="simulation-status-dot" aria-hidden="true"/>{tr('Workflow in progress')}</strong>
-    <p>{tr('Step {0} of {1} continues here. Completed steps stay completed; nothing is sent again.', continuation.current, continuation.total)}</p></div>
+  const status = continuation ? null
     : <div className={`simulation-validity simulation-tone-${tone}`} role="status" aria-live="polite"><strong><span className="simulation-status-dot" data-processing={processing ? 'true' : undefined} aria-hidden="true"/>{tr(statusLabel)}</strong><p>{tr(statusMessage)}</p></div>;
   // What needs the owner's attention or action: the same lines in the side summary and in the chat-first status panel.
   const notices = <>
         {(requestFailed || live && props.source.state.error) && <p className="simulation-warning-blocking execution-request-error" role="status">{tr("The last request could not complete. Check the recorded status before taking another action.")}</p>}
         {live && recovery?.contextIssue && <p className="execution-context execution-recovery-attention" role="status">{tr(recovery.contextIssue)}</p>}
         {/* BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001: with the Canvas as the view, the run's provenance stays visible here: a restored record sends nothing, a local run touches no public chain. */}
-        {live && canvasLive && live.restored && <p className="execution-context" role="status">{tr('Resuming display of the recorded execution. No new request has been sent.')}</p>}
+        {live && canvasLive && live.restored && <p className="execution-context" role="status">{tr('Showing the saved execution.')}</p>}
         {live && canvasLive && live.local && <p className="execution-context">{tr('Local execution · no public-chain transactions')}</p>}
         {result && live?.evidence?.attention.map(item => <p className="execution-context execution-recovery-attention" key={item}>{tr(item)}</p>)}
         {live?.local && live.steps.some(step => step.operations.some(operation => operation.intent)) && <p className="execution-context">{tr("Local signed-order execution · scripted settlement. No public settlement or funds are observed.")}</p>}
@@ -152,14 +152,13 @@ export function ExecuteWorkspace(props: ExecuteWorkspaceProps) {
         {live && live.state === 'active' && live.active?.operations.some(operation => operation.state === 'waiting') && !verifying && !requesting && !recovery?.contextIssue && !view.bindingValid && <p className="execution-context" role="status">{tr(view.authorizationMessage)}</p>}
         {!live && !continuation && view.warnings.length > 0 && <ul className="simulation-warnings" aria-label={tr("Execution blockers")}>{view.warnings.map((warning, index) => <li key={index} className="simulation-warning-blocking"><span className="simulation-warning-label">{tr("Blocking")}</span>{tr(warning.message)}</li>)}</ul>}
         {/* V2-QA-006: the wallet instruction is shown only while execution can actually start: never beside "Execution unavailable". */}
-        {authorization.accepted && view.canExecute && view.prompt && !execution.started && !requesting && <section className="execute-next" aria-label={tr("Next confirmation")}><h3>{tr("What happens next")}</h3><p>{tr(view.prompt)}</p><p>{tr("Only the next authorized request starts. Further wallet confirmations remain separate.")}</p></section>}
+        {authorization.accepted && view.canExecute && view.prompt && !execution.started && !requesting && <section className="execute-next" aria-label={tr("Next confirmation")}><h3>{tr("What happens next")}</h3><p>{tr(view.prompt)}</p></section>}
   </>;
   const grouped = Boolean(props.groupedRun && !live);
   const back = grouped || continuation ? <button type="button" className="simulation-back" onClick={backToBuild}>{tr('Return to the Canvas')}</button>
-    : <button type="button" className="simulation-back" onClick={result || view.status === 'empty' ? backToBuild : backToSimulate}>{tr(result ? 'Return to the Canvas' : view.status === 'empty' ? 'Create a workflow in the Editor'
+    : <button type="button" className="simulation-back" onClick={result || canvasLive || view.status === 'empty' ? backToBuild : backToSimulate}>{tr(result || canvasLive ? 'Return to the Canvas' : view.status === 'empty' ? 'Create a workflow in the Editor'
       // C2: with the expired Review on screen its one action is the footer's "Refresh review"; this control only goes back.
       : view.label === 'Simulation expired' && !props.review ? 'Simulate again' : 'Back to simulation')}</button>;
-  const navigationNote = live && live.state !== 'complete' && live.steps.some(step => step.operations.some(operation => operation.hash || operation.intent && ['posted', 'settling', 'partial'].includes(operation.state))) && <p className="execution-context execution-navigation-note">{tr("Leaving this view does not cancel submitted requests.")}</p>;
   const executionSummary = <>
       <aside className={`execution-summary panel${result ? ' execution-result-summary' : ''}`} aria-label={tr(result ? 'Execution result summary' : 'Execution Summary')}>
         <h2>{tr(result ? 'Result Summary' : 'Execution Summary')}</h2>
@@ -193,7 +192,6 @@ export function ExecuteWorkspace(props: ExecuteWorkspaceProps) {
           {stageActions}
           {back}
         </div>
-        {navigationNote}
       </aside>
   </>;
   // BUILD0-UX-001: the chat-first status panel — the run's state and progress, what needs the owner's action, and where to go next. The wallet,
@@ -217,12 +215,11 @@ export function ExecuteWorkspace(props: ExecuteWorkspaceProps) {
     {/* A live run keeps its own status beside a Review offered for its next request; before a run, the Review states the status itself. */}
     {!grouped && (live || !reviewShown || blockerBesideReview) && status}
     {!live && !grouped && !continuation && !reviewShown && ['Review required again', 'Approval required', 'Expired'].includes(view.authorizationLabel) && <p className="execution-context execution-authorization-attention" role="status">{tr('Authorization')}: {tr(view.authorizationLabel)}</p>}
-    {live && <p className="execution-status-progress">{progress ? tr(STEPS_COMPLETED, progress.completed, progress.total)
+    {live && <p className="execution-status-progress" data-workflow-progress={progress ? `${progress.completed}/${progress.total}` : undefined}>{progress ? tr(STEPS_COMPLETED, progress.completed, progress.total)
       : result ? <>{tr(result.countLabel)} · <span className="numeric">{tr(result.completed)}{tr(" of ")}{tr(result.total)}</span></>
       : tr('{0} of {1} steps confirmed', live.completed, live.steps.length)}</p>}
     {/* Execution UX regression fixes: sent, received (the reconciled amount once observed), verified fees and the transaction link, in the panel. */}
     {live && <ExecutionResultSummary live={live}/>}
-    {continuation && progress && <p className="execution-status-progress">{tr(STEPS_COMPLETED, progress.completed, progress.total)}</p>}
     {progressList}
     {!grouped && notices}
     {!live && !continuation && props.workflowRun}
@@ -231,16 +228,18 @@ export function ExecuteWorkspace(props: ExecuteWorkspaceProps) {
       {back}
       {live && props.openDashboard && <button type="button" className="simulation-back execution-dashboard-link" onClick={props.openDashboard}>{tr('View in Dashboard')}</button>}
     </div>
-    {navigationNote}
   </section>;
   // BUILD-FLOFI-UX-EDITOR-FINOPS-001: a view without the Canvas frame (a timeline, a step continuing in place) keeps the same Editor header.
   const framed = Boolean(!live && continuation && canvasRun || live && canvasLive || !live && !continuation);
+  // One panel continues a step-by-step workflow: its notices and the way back belong to it, never to a second "in progress" panel under it.
+  const continuationPanel = continuation && <SequenceContinuationPanel continuation={continuation} progress={progress} steps={!(detailsOnly && canvasRun)}
+    action={props.primaryAction ?? <CanvasLifecycleAction {...props} controls={controls}/>} notices={detailsOnly ? notices : null} back={detailsOnly ? <>{stageActions}{back}</> : null}/>;
   return <section className="execute-workspace" aria-label={tr("Workflow execution workspace")}>
     {!framed && <EditorStageHead workflowName={workflowName} steps={progress?.total ?? props.workflow.nodes.filter(node => !node.actionType.startsWith('mock-')).length}/>}
     <div className={`execute-workspace-grid${detailsOnly ? ' stage-grid-single' : ''}`}>
-      {!live && continuation && canvasRun ? <SimulateWorkflowCanvas workflowName={workflowName} stage="execute" execution={canvasRun} dockLabel={null}
-          dock={<SequenceContinuationPanel continuation={continuation} progress={progress} action={props.primaryAction ?? <CanvasLifecycleAction {...props} controls={controls}/>}/>}/>
-        : !live && continuation ? <SequenceContinuationPanel continuation={continuation} progress={progress} action={props.primaryAction ?? <CanvasLifecycleAction {...props} controls={controls}/>}/>
+      {continuation && canvasRun ? <SimulateWorkflowCanvas workflowName={workflowName} stage="execute" execution={canvasRun} dockLabel={null}
+          dock={continuationPanel}/>
+        : continuation ? continuationPanel
         // The live Canvas is the same grid child as the plan before the run (same element, sizing rules and card state: nothing is remounted).
         : live && canvasLive ? <SimulateWorkflowCanvas workflowName={workflowName} stage="execute" execution={canvasLive} dock={detailsOnly ? statusPanel : undefined} dockLabel={null}
             primaryAction={props.actionInFooter ? undefined : props.primaryAction ?? <><button type="button" className="simulation-back" onClick={backToBuild}>{tr("Back to the Canvas")}</button><CanvasLifecycleAction {...props} controls={controls}/></>}/>
@@ -249,7 +248,7 @@ export function ExecuteWorkspace(props: ExecuteWorkspaceProps) {
     </div>
     {/* P0 hotfix (layout): before execution starts, the status, the whole-workflow Review and Authorize are docked inside the Canvas frame (as on
         Simulate); once an execution is live (its timeline is the frame) or a step-by-step workflow continues in place, the status follows it. */}
-    {detailsOnly && (live && !canvasLive || continuation) && statusPanel}
+    {detailsOnly && live && !canvasLive && statusPanel}
     {props.technicalDetails && <details className="shell-details technical-workspace execute-technical"><summary>{tr("View technical details")}</summary>{live ? <><ExecutionEvidenceDetails progress={live}/>{tr(props.source.kind === 'unavailable' && props.technicalDetails)}</> : props.technicalDetails}</details>}
   </section>;
 }

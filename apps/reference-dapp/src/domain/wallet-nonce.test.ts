@@ -81,12 +81,12 @@ describe('wallet nonce classification (Incident A)', () => {
     expect(reviewNonceRefusal('SUPPLY', { relation: 'ALIGNED' })).toBeNull();
     expect([refusalNote('ROUTER', 4001), refusalNote('UNIVERSAL', 4100), refusalNote('UNIVERSAL', 4200)]).toEqual(['ROUTER_REJECTED', 'UNIVERSAL_WALLET_UNAUTHORIZED', 'UNIVERSAL_WALLET_METHOD_UNSUPPORTED']);
   });
-  it('Incident B: a single swap short of ETH says the real limitation (no USDC fee for a single swap yet) and keeps the Insufficient balance title', async () => {
+  it('Incident B: a single swap short of ETH says the real limitation (no USDC fee for a single swap yet) and names the network fee in its title', async () => {
     const { simulationStatusPresentation } = await import('./simulation-presentation');
     const text = simulationError('INSUFFICIENT_GAS_FUNDS');
     expect(text).toMatch(/^Add funds for the network fee, then simulate again\. This swap pays its network fee in ETH/);
     expect(text).toMatch(/not available for a single swap yet, so nothing was signed/);
-    expect(simulationStatusPresentation({ status: 'blocked', message: text, expiresAt: null, steps: [], fees: [], warnings: [] }).label).toBe('Insufficient balance');
+    expect(simulationStatusPresentation({ status: 'blocked', message: text, expiresAt: null, steps: [], fees: [], warnings: [] }).label).toBe('Not enough for the network fee');
     expect(translate('PT', text)).toMatch(/^Adicione fundos/);
     // Other native shortfalls keep their existing sentence.
     expect(simulationError('USER_FUNDED_INSUFFICIENT_NATIVE_BALANCE')).toBe('Add funds for the network fee, then simulate again.');

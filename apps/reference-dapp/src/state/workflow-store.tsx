@@ -27,7 +27,7 @@ import { singleAmountProposalTarget } from '../domain/composer-presentation';
 import { createCryptoActionNode, type CryptoActionInput, type CryptoSelection, type CryptoSelections } from '../domain/crypto-action-picker';
 import { isPristineDraft } from '../domain/initial-workflow';
 import { compositionWorkflow, fundingAllocations, sameStepKeys, sameStepNode, sequenceCursor, sequenceOrder, stepAssets, stepNodeKey, stepRuntimeWorkflow, validCompletions, workflowSequence, type CompletedStep, type SequenceStep, type WorkflowSequence } from '../domain/workflow-sequence';
-import { proveCompletions, SEQUENCE_RUN_STORAGE_KEY, storedCompletions, type StoredCompletion } from '../domain/sequence-restore';
+import { followedPointers, keptPointers, proveCompletions, SEQUENCE_RUN_STORAGE_KEY, storedCompletions, type StoredCompletion } from '../domain/sequence-restore';
 import { SETTLEMENT_SYNC_MS } from '../domain/settlement-sync';
 import { useVisiblePoll } from './settlement-sync';
 import { editorStorage, persistEditor, readPersistedEditor } from '../domain/editor-persistence';
@@ -190,6 +190,11 @@ type Store = { restorationEpoch: number;
    */
   followSoleRun(kind: string, runKey: string, open: boolean): void;
   /**
+   * BUILD-FLOFI-EXECUTION-CONTINUITY-FIX-001 (P02): the same for the current step of a sequence: its own run is remembered from the moment it exists until it ends
+   * without completing, so a later visit follows it instead of offering the step again. A pointer only; the runtime's record decides everything.
+   */
+  followSequenceStep(index: number, kind: string, runKey: string, open: boolean): void;
+  /**
    * BUILD-FLOFI-CHAT-E2E-DASHBOARD-UX-001: records that a one-action workflow's own run is final and every action of it reconciled (its durable
    * record). An action the owner adds afterwards makes the workflow a sequence whose first step is this executed action: only the new step is
    * simulated, reviewed and signed. Changing the executed action itself, or anything before it, starts over (`validCompletions`).
@@ -221,8 +226,16 @@ export function batchDraftHolds(id: string, entry: BatchDraftEntry, setup: Batch
 const sameBatchInput = (a: BatchPaymentInput, b: BatchPaymentInput) => JSON.stringify(normalizeBatchPaymentDraft(a)) === JSON.stringify(normalizeBatchPaymentDraft(b));
 /** A step's own reconciled run: delivered amount, durable run id, runtime and the wallet that executed it (from its record). */
 export type StepCompletion = { readonly received: string | null; readonly runKey: string | null; readonly kind?: string; readonly owner?: string | null };
-export type SequenceRestore = { readonly status: 'CHECKING' | 'UNVERIFIED' | 'COMPLETED'; readonly step: number; readonly kind: string; readonly runKey: string; retry(): void; discard(): void };
-type RestoreState = { readonly workflowId: string; readonly status: SequenceRestore['status']; readonly pointers: readonly StoredCompletion[]; readonly proven: number };
+export type SequenceRestore = { readonly status: 'CHECKING' | 'UNVERIFIED' | 'COMPLETED'; readonly step: number; readonly kind: string; readonly runKey: string;
+  /** Its record was read and its run is still open: it ran, so it can never be declared as not run. */ readonly open: boolean; retry(): void; discard(): void };
+type RestoreState = { readonly workflowId: string; readonly status: SequenceRestore['status']; readonly pointers: readonly StoredCompletion[]; readonly proven: number; readonly open?: boolean };
+const completionPointers = (completed: readonly CompletedStep[]): readonly StoredCompletion[] => completed.flatMap(done => done.kind && done.runKey
+  ? [{ nodeId: done.nodeId, node: done.node, kind: done.kind, runKey: done.runKey, received: done.received }] : []);
+/** The stored run pointers of a workflow. Both throw where storage is refused: every caller treats storage as optional. */
+function readPointers(workflowId: string): readonly StoredCompletion[] {
+  try { return storedCompletions(JSON.parse(localStorage.getItem(SEQUENCE_RUN_STORAGE_KEY + workflowId) ?? 'null'), workflowId); } catch { return []; }
+}
+const storePointers = (workflowId: string, completed: readonly StoredCompletion[]) => localStorage.setItem(SEQUENCE_RUN_STORAGE_KEY + workflowId, JSON.stringify({ workflowId, completed }));
 /** The action of a one-action workflow as the single step its own run is proven for. Only to read that run back: it is never a sequence to execute. */
 function soleStep(workflow: Workflow): WorkflowSequence | null {
   const actions = sequenceOrder(workflow), node = actions[0];
@@ -611,9 +624,7 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     if (!sequenceRun.workflowId || !sequenceRun.completed.some(done => done.kind && done.runKey)) return;
     // Pointers still being re-proven are kept as they are: a partial proof never shortens what storage remembers.
     if (restoreRef.current?.workflowId === sequenceRun.workflowId && restoreRef.current.status !== 'COMPLETED') return;
-    const stored = { workflowId: sequenceRun.workflowId, completed: sequenceRun.completed.filter(done => done.kind && done.runKey)
-      .map(done => ({ nodeId: done.nodeId, node: done.node, kind: done.kind, runKey: done.runKey, received: done.received })) };
-    try { localStorage.setItem(SEQUENCE_RUN_STORAGE_KEY + sequenceRun.workflowId, JSON.stringify(stored)); } catch { /* storage is optional; the step stays done this visit */ }
+    try { storePointers(sequenceRun.workflowId, keptPointers(readPointers(sequenceRun.workflowId), completionPointers(sequenceRun.completed))); } catch { /* storage is optional; the step stays done this visit */ }
   }, [sequenceRun]);
   /** The one-action workflow whose own run this visit has shown: while it stays on the Canvas its runtime presents it, never a check of the stored pointer. */
   const soleRunShown = useRef<string | null>(null);
@@ -628,17 +639,20 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
   const proveStored = useCallback((workflowId: string, pointers: readonly StoredCompletion[], isCancelled: () => boolean) => {
     const { sequence, workflow } = sequenceRef.current, current = sequence ?? soleStep(workflow);
     if (!current || workflow.workflowId !== workflowId) return;
-    setRestore({ workflowId, status: 'CHECKING', pointers, proven: 0 });
-    const settle = (proven: readonly CompletedStep[], unreadable: boolean) => { if (!isCancelled()) settleStored(workflowId, pointers, !sequence, proven, unreadable); };
-    void proveCompletions(pointers, workflow, current, readSequenceRecord).then(({ proven, unreadable }) => settle(proven, unreadable), () => settle([], true));
+    const before = restoreRef.current?.workflowId === workflowId ? restoreRef.current : null;
+    setRestore({ workflowId, status: 'CHECKING', pointers, proven: before?.proven ?? 0, ...before?.open ? { open: true } : {} });
+    const settle = (proven: readonly CompletedStep[], unreadable: boolean, open?: boolean) => { if (!isCancelled()) settleStored(workflowId, pointers, !sequence, proven, unreadable, open); };
+    void proveCompletions(pointers, workflow, current, readSequenceRecord).then(({ proven, unreadable, open }) => settle(proven, unreadable, open), () => settle([], true));
   }, []);
-  const settleStored = useCallback((workflowId: string, pointers: readonly StoredCompletion[], alone: boolean, proven: readonly CompletedStep[], unreadable: boolean) => {
+  const settleStored = useCallback((workflowId: string, pointers: readonly StoredCompletion[], alone: boolean, proven: readonly CompletedStep[], unreadable: boolean, open?: boolean) => {
     // A check that outlived its workflow (another one is open now) changes nothing.
     if (sequenceRef.current.workflow.workflowId !== workflowId || alone && soleRunShown.current === workflowId) return;
     // Completed, and its owner asked for it again (a saved plan, a position operation): nothing to withhold.
     if (alone && !unreadable && askedAgain.current === workflowId) { setRestore(null); return; }
     if (proven.length) setSequenceRun(run => run.workflowId === workflowId && run.completed.length > proven.length ? run : { workflowId, completed: proven });
-    setRestore(unreadable || alone && proven.length ? { workflowId, status: unreadable ? 'UNVERIFIED' : 'COMPLETED', pointers, proven: proven.length } : null);
+    // A read that failed says nothing about the run: one already known to be open stays so, and can never be declared as not run.
+    setRestore(before => unreadable || alone && proven.length ? { workflowId, status: unreadable ? 'UNVERIFIED' : 'COMPLETED', pointers, proven: proven.length,
+      open: open ?? Boolean(before?.workflowId === workflowId && before.open && proven.length <= before.proven) } : null);
   }, []);
   // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): a stored step whose run was still settling when it was read ("Step N not confirmed": a conversation opened again
   // after another swap) was read once, and only "Check status" read it again. The same records are read again while the page is visible, without showing a
@@ -647,18 +661,23 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
   useVisiblePoll({ due: restore?.status === 'UNVERIFIED' && restore.workflowId === state.workflow.workflowId, id: restore?.workflowId ?? null, everyMs: SETTLEMENT_SYNC_MS, read: async stopped => {
     const shown = restoreRef.current, { sequence, workflow } = sequenceRef.current, current = sequence ?? soleStep(workflow);
     if (!current || shown?.status !== 'UNVERIFIED' || workflow.workflowId !== shown.workflowId) return;
-    const { proven, unreadable } = await proveCompletions(shown.pointers, workflow, current, readSequenceRecord);
-    if (stopped() || restoreRef.current !== shown || proven.length <= shown.proven) return;
-    settleStored(shown.workflowId, shown.pointers, !sequence, proven, unreadable || Boolean(sequence) && proven.length < shown.pointers.length);
+    const { proven, unreadable, open } = await proveCompletions(shown.pointers, workflow, current, readSequenceRecord);
+    if (stopped() || restoreRef.current !== shown) return;
+    if (proven.length <= shown.proven) { if (open !== undefined && open !== Boolean(shown.open)) setRestore({ ...shown, open }); return; }
+    settleStored(shown.workflowId, shown.pointers, !sequence, proven, unreadable || Boolean(sequence) && proven.length < shown.pointers.length, open);
   } });
   useEffect(() => {
     const workflowId = state.workflow.workflowId, alone = !sequenceRef.current.sequence;
     if (soleRunShown.current !== workflowId) soleRunShown.current = null;
-    if (alone && (!persistCanvas || soleRunShown.current === workflowId) || sequenceRef.current.completed.length) return;
+    const done = sequenceRef.current.completed;
+    if (alone && (!persistCanvas || soleRunShown.current === workflowId || done.length)) return;
     let pointers: ReturnType<typeof storedCompletions>;
     try { pointers = storedCompletions(JSON.parse(localStorage.getItem(SEQUENCE_RUN_STORAGE_KEY + workflowId) ?? 'null'), workflowId); } catch { return; }
     // A single card run as a workflow run is followed from that run's own record, whatever can be read here.
     if (!pointers.length || alone && pointers[0]!.kind === 'workflow-run') return;
+    // P02: a workflow opened again in the same visit still knows its completed steps. A pointer stored after them is a step that was sent and may be settling, while
+    // its runtime shows another workflow's run by now: it is read again, never offered as new.
+    if (done.length && (pointers.length <= done.length || done.some((step, index) => pointers[index]!.runKey !== step.runKey))) return;
     let cancelled = false;
     proveStored(workflowId, pointers, () => cancelled);
     return () => { cancelled = true; setRestore(current => current?.workflowId === workflowId && current.status === 'CHECKING' ? null : current); };
@@ -669,12 +688,12 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     // The step the unproven pointer covers is withheld only while it still describes that step (an edited step is a new action).
     const index = completed.length, pointer = restore.pointers[index], step = steps[index], node = step && state.workflow.nodes.find(item => item.nodeId === step.nodeId);
     if (!pointer || !step || !node || pointer.nodeId !== step.nodeId || !sameStepNode(pointer.node, node)) return null;
-    return { status: restore.status, step: index + 1, kind: pointer.kind, runKey: pointer.runKey,
+    return { status: restore.status, step: index + 1, kind: pointer.kind, runKey: pointer.runKey, open: Boolean(restore.open),
       retry: () => { if (restoreRef.current?.status === 'UNVERIFIED') proveStored(restore.workflowId, restore.pointers, () => false); },
       discard: () => {
         const current = restoreRef.current;
         if (!current || current.status !== 'UNVERIFIED') return;
-        try { localStorage.setItem(SEQUENCE_RUN_STORAGE_KEY + current.workflowId, JSON.stringify({ workflowId: current.workflowId, completed: current.pointers.slice(0, current.proven) })); } catch { /* storage is optional */ }
+        try { localStorage.setItem(SEQUENCE_RUN_STORAGE_KEY + current.workflowId, JSON.stringify({ workflowId: current.workflowId, completed: current.pointers.slice(0, Math.max(current.proven, sequenceRef.current.completed.length)) })); } catch { /* storage is optional */ }
         setRestore(null);
       } };
   }, [restore, state.workflow, sequence, completed, proveStored]);
@@ -712,6 +731,16 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
       if (open && !same) localStorage.setItem(key, JSON.stringify({ workflowId, completed: [{ nodeId: node.nodeId, node: stepNodeKey(node), kind, runKey, received: null }] }));
       else if (!open && same) localStorage.removeItem(key);
     } catch { /* storage is optional: the runtime's own pointer still names the run */ }
+  }, []);
+  const followSequenceStep = useCallback((index: number, kind: string, runKey: string, open: boolean) => {
+    const { sequence, completed, workflow } = sequenceRef.current, step = sequence?.steps[index], node = step && workflow.nodes.find(item => item.nodeId === step.nodeId);
+    if (!node || index !== completed.length) return;
+    try {
+      const next = followedPointers(readPointers(workflow.workflowId), completionPointers(completed), { nodeId: node.nodeId, node: stepNodeKey(node), kind, runKey, received: null }, open);
+      if (next) storePointers(workflow.workflowId, next);
+    } catch { /* storage is optional: the runtime's own pointer still names the run */ }
+    // The runtime shows this very run now, so nothing is withheld for it any more.
+    setRestore(current => current?.workflowId === workflow.workflowId && current.status === 'UNVERIFIED' && current.pointers[index]?.runKey === runKey ? null : current);
   }, []);
   const executedNodeIds = useMemo(() => sequenceRun.workflowId !== state.workflow.workflowId ? []
     : sequenceRun.completed.filter(done => state.workflow.nodes.some(node => node.nodeId === done.nodeId && sameStepNode(done.node, node))).map(done => done.nodeId),
@@ -1070,7 +1099,7 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     batchSetup, batchDrafts, startBatchSetup, editBatchDraft, discardBatchDraft, applyBatchDraft,
     recipientInputs: history.recipientInputs, editCanvasRecipient,
     canRedo: history.future.length > 0, undo, redo, moveCanvasNodes, addCanvasCommand, duplicateCanvasNodes, readCanvasViewport, rememberCanvasViewport, forgetCanvasViewport,
-    pending, propose, applyProposal, dismissProposal: () => setPending(null), commitChatCommand, draftChatSteps, startChatWorkflow, queuedSetups: history.queuedSetups ?? NO_QUEUED_SETUPS, undoChatCommit, stagedPosition, clearStagedPosition, stageLiquidityPosition, stageLendingPosition, ...reviewState, runtimeWorkflow, selectBridgeRuntime, sequence: sequenceView, sequenceRestore, completeSequenceStep, recordExecutedAction, followSoleRun, executedActions, executedNodeIds,
+    pending, propose, applyProposal, dismissProposal: () => setPending(null), commitChatCommand, draftChatSteps, startChatWorkflow, queuedSetups: history.queuedSetups ?? NO_QUEUED_SETUPS, undoChatCommit, stagedPosition, clearStagedPosition, stageLiquidityPosition, stageLendingPosition, ...reviewState, runtimeWorkflow, selectBridgeRuntime, sequence: sequenceView, sequenceRestore, completeSequenceStep, recordExecutedAction, followSoleRun, followSequenceStep, executedActions, executedNodeIds,
     chain, eligibility, generateArtifacts, refreshArtifacts, accessCheck }}>
     <LiveFieldsContext.Provider value={liveFields}><BaseObservationProvider>{children}</BaseObservationProvider></LiveFieldsContext.Provider>
   </Context.Provider>;

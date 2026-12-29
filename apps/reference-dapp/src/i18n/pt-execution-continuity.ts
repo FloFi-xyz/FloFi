@@ -68,20 +68,13 @@ export const portugueseExecutionContinuity: Readonly<Record<string, string>> = {
   'Next step of this workflow': 'Próxima etapa deste fluxo',
   'Workflow result': 'Resultado do fluxo',
   'Workflow in progress': 'Fluxo em andamento',
-  'Step {0} of {1} continues here. Completed steps stay completed; nothing is sent again.':
-    'A etapa {0} de {1} continua aqui. As etapas concluídas continuam concluídas; nada é reenviado.',
-  'FloFi is simulating step {0} with current provider data. Nothing is signed or sent.':
-    'A FloFi está simulando a etapa {0} com dados atuais dos provedores. Nada é assinado nem enviado.',
-  'Step {0} is ready. Check what it spends and receives, then authorize it in your wallet. Your wallet asks you to confirm; FloFi never signs for you.':
-    'A etapa {0} está pronta. Confira o que ela gasta e recebe e autorize na sua carteira. Sua carteira pede a sua confirmação; a FloFi nunca assina por você.',
-  'Step {0} needs its own simulation before you authorize it. Nothing is signed or sent.':
-    'A etapa {0} precisa da própria simulação antes de você autorizá-la. Nada é assinado nem enviado.',
-  'Step {0} cannot continue right now. Nothing was sent.': 'A etapa {0} não pode continuar agora. Nada foi enviado.',
-  'Step {0} is completed and reconciled: it delivered {1}.': 'A etapa {0} foi concluída e reconciliada: entregou {1}.',
-  'Step {0} is completed and reconciled.': 'A etapa {0} foi concluída e reconciliada.',
+  'Simulating step {0}…': 'Simulando a etapa {0}…',
+  'Check the amounts, then authorize in your wallet.': 'Confira os valores e autorize na sua carteira.',
+  'Simulate step {0} to continue.': 'Simule a etapa {0} para continuar.',
+  'Step {0} cannot continue right now.': 'A etapa {0} não pode continuar agora.',
+  'Step {0} completed: {1} received.': 'Etapa {0} concluída: {1} recebido.',
+  'Step {0} completed.': 'Etapa {0} concluída.',
   'Switch your wallet to {0} to continue with this step.': 'Mude sua carteira para a {0} para continuar com esta etapa.',
-  'Their records stay in your history. Nothing is left to simulate, review or sign for this workflow.':
-    'Os registros ficam no seu histórico. Não resta nada a simular, revisar ou assinar neste fluxo.',
   // A confirmed approval whose allowance read-back is not in yet (owner-bound swaps).
   'The approval is confirmed. FloFi is still reading its allowance on the network before preparing the swap. Nothing new was sent; try again in a moment.':
     'A aprovação está confirmada. A FloFi ainda está lendo a permissão na rede antes de preparar o swap. Nada novo foi enviado; tente novamente em instantes.',

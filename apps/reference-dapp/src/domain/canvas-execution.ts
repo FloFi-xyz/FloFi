@@ -131,6 +131,8 @@ export function sequenceCanvasExecution(workflow: CanvasWorkflow, sequence: Sequ
   if (!sequence.steps.every(step => known.has(step.nodeId))) return null;
   const current = !sequence.finished ? sequence.steps[sequence.cursor] : undefined;
   const ownLive = live?.started && live.matchesWorkflow !== false && !live.detached && !live.planUnavailable && current && live.steps.length === 1 && live.steps[0]!.id === current.nodeId ? live : null;
+  // The run that completed the workflow is its last step's: the finished workflow stays on its Canvas, never on that one run's own timeline.
+  const lastRun = sequence.finished && live?.started && live.matchesWorkflow !== false && !live.detached && live.steps.length === 1 && live.steps[0]!.id === sequence.steps.at(-1)!.nodeId ? live : null;
   if (!sequence.completed.length && !ownLive) return null;
   const nodes: Record<string, CanvasNodeExecution> = {};
   sequence.steps.forEach((step, index) => {
@@ -140,7 +142,7 @@ export function sequenceCanvasExecution(workflow: CanvasWorkflow, sequence: Sequ
   // A step-by-step workflow between steps is not a result: it is final once every step completed, or its current run ended needing attention.
   return { key: `sequence:${workflow.workflowId}`, workflowId: workflow.workflowId, revision: workflow.revision, nodes, started: true,
     settled: sequence.finished || Boolean(ownLive && isFinalExecutionResult(ownLive) && ['attention', 'refunded'].includes(ownLive.state) && !open(nodes)),
-    runKeys: ownLive?.runKey ? [ownLive.runKey] : [] };
+    runKeys: ownLive?.runKey ? [ownLive.runKey] : lastRun?.runKey ? [lastRun.runKey] : [] };
 }
 
 /** The run view fields this projection reads (client-safe; `workflow-runs/service.ts` `RunView`). */

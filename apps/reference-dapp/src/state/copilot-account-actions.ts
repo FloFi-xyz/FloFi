@@ -39,6 +39,7 @@ export type PlanShell = {
 /** What the shell gives for the person's account beside its plans (`useCopilotAccount`). */
 export type AccountShell = {
   readonly plans: PlanShell; connect(ecosystems?: readonly WalletEcosystem[]): Promise<ConnectedWallet | null>; navigate(path: string): void;
+  /** Proves the wallet of the plan on the Canvas, with the page's own mechanism, while `current` holds. */ readonly verify?: (owner: PlanOwner, current: () => boolean) => Promise<boolean>;
   /** The wallet the page's Telegram connection acts for, as My account reads it. */ readonly notifications: { readonly owner: WorkflowOwner | null; readonly proof: ReturnType<typeof useWalletProof>; readonly restoring: boolean };
 };
 type Failed = { readonly ok: false; readonly code: string };
@@ -56,11 +57,13 @@ export type AccountPorts = {
   language(value: Language): void; theme(value: 'light' | 'dark'): void;
 };
 /** `CANCELLED`: the person closed what the button opened, so there is nothing to say. `card`: what to show under the message. `left`: this conversation is not the one on screen any more. */
-export type AccountOutcome = { readonly status: 'DONE' | 'FAILED' | 'UNKNOWN' | 'CANCELLED'; readonly text: string; readonly recall: string; readonly card: AccountCard | null; readonly last?: NonNullable<AccountFacts['last']>; readonly left?: true };
+export type AccountOutcome = { readonly status: 'DONE' | 'FAILED' | 'UNKNOWN' | 'CANCELLED'; readonly text: string; readonly recall: string; readonly card: AccountCard | null; readonly last?: NonNullable<AccountFacts['last']>; readonly left?: true;
+  /** The plan on the Canvas waits only for its wallet to be verified: what is verified, for which plan. The person asks for it; nothing here signs. */ readonly verify?: PlanVerification };
+export type PlanVerification = { readonly owner: PlanOwner; readonly canvas: string };
 
 // ── One change ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 type About = { readonly wallet?: string | null; readonly already?: boolean; readonly connected?: string; readonly provider?: string; readonly address?: string; readonly existing?: string };
-type Result = ({ readonly status: 'DONE' } | { readonly status: 'FAILED'; readonly code: string } | { readonly status: 'UNKNOWN' } | { readonly status: 'CANCELLED' }) & { readonly about?: About; readonly card?: AccountCard; readonly last?: NonNullable<AccountFacts['last']>; readonly left?: true };
+type Result = ({ readonly status: 'DONE' } | { readonly status: 'FAILED'; readonly code: string } | { readonly status: 'UNKNOWN' } | { readonly status: 'CANCELLED' }) & { readonly about?: About; readonly card?: AccountCard; readonly last?: NonNullable<AccountFacts['last']>; readonly left?: true; readonly verify?: PlanVerification };
 const DONE: Result = { status: 'DONE' }, failed = (code: string, about?: About, card?: AccountCard): Result => ({ status: 'FAILED', code, ...about ? { about } : {}, ...card ? { card } : {} });
 /** Codes after which the service may have done it all the same: the request ended without its answer. */
 const UNANSWERED: ReadonlySet<string> = new Set(['RECIPIENTS_REQUEST_FAILED', 'ACCOUNTS_UNAVAILABLE', 'ACCOUNT_REQUEST_FAILED', 'WORKFLOW_UNAVAILABLE']);
@@ -167,6 +170,8 @@ async function wallet(write: Extract<AccountWrite, { readonly op: `WALLET_${stri
   return DONE;
 }
 
+/** P05: the wallet of the plan on the Canvas is not verified here. It is verified from the same card, and the same change is then asked again. */
+const unverified = (owner: PlanOwner, canvas: string): Result => ({ ...failed('CANVAS_WALLET_UNVERIFIED', { address: owner.address }), verify: { owner, canvas } });
 /** Saves what is on the Canvas before another plan takes its place, or says why nothing was opened. What the button said is what is done: a plan that became unfinished since is not lost to it. */
 async function clearCanvas(leaves: PlanLeft, plans: PlanShell, verified: AccountPorts['verified']): Promise<Result | null> {
   if (plans.opening === 'POSITION_WORKFLOW_EXECUTING') return failed(plans.opening);
@@ -177,18 +182,21 @@ async function clearCanvas(leaves: PlanLeft, plans: PlanShell, verified: Account
   if (kept || leaves.as !== 'KEPT') return null;
   // Pressing again would never save it while its wallet is not verified here: where that is done is said, and the page that does it for the wallet it lists is one press away.
   const { owner, id } = plans.canvas;
-  return owner && await verified(owner, id).catch(() => null) === false
-    ? failed('CANVAS_WALLET_UNVERIFIED', { address: owner.address }, plans.owner && planOwnerKey(plans.owner) === planOwnerKey(owner) ? { kind: 'PAGE', page: 'SAVED_PLANS' } : undefined) : failed('WORKFLOW_NOT_KEPT');
+  return owner && await verified(owner, id).catch(() => null) === false ? unverified(owner, id) : failed('WORKFLOW_NOT_KEPT');
 }
 /** Why the plan on the Canvas cannot be kept, and where its wallet is verified. */
 export const canvasUnverified = (address: string, language: Language): string => say(language, `The plan on the Canvas stays open. It cannot be saved until wallet ${short(address)} is verified: press “Save plan” on the Canvas.`,
   `O plano no Canvas continua aberto. Ele só pode ser salvo depois que a carteira ${short(address)} for verificada: toque em “Salvar plano” no Canvas.`);
+/** The same, where the wallet can be verified from the card that says it. */
+export const canvasVerifiable = (address: string, language: Language): string => say(language, `The plan stays on the Canvas. To save it, verify wallet ${short(address)}: you sign a message, and no funds move.`,
+  `O plano continua no Canvas. Para salvar, verifique a carteira ${short(address)}: você assina uma mensagem e nenhum valor é movido.`);
 async function plan(write: Extract<AccountWrite, { readonly op: `PLAN_${string}` }>, id: string, ports: AccountPorts, again: boolean): Promise<Result> {
   const plans = ports.plans();
   /** The wallet it went to, when that is not the one whose plans the page lists. */
   const elsewhere = (owner: PlanOwner | null) => ({ wallet: owner && plans.owner && planOwnerKey(plans.owner) !== planOwnerKey(owner) ? short(owner.address) : null });
   const outcome = (result: PlanOutcome, owner: PlanOwner | null): Result => result.ok ? { status: 'DONE', last: { plan: result.id }, about: elsewhere(owner) } : result.code === 'WORKFLOW_UNAVAILABLE' ? { status: 'UNKNOWN' }
-    // Saved plans verifies the wallet it lists. Another one is the Canvas's own, and its Save is where that one is verified.
+    // The Canvas's own wallet is verified from the card. Saved plans verifies the wallet it lists.
+    : result.code === 'WALLET_SESSION_REQUIRED' && owner && plans.canvas.owner && planOwnerKey(owner) === planOwnerKey(plans.canvas.owner) ? unverified(owner, plans.canvas.id)
     : result.code === 'WALLET_SESSION_REQUIRED' && owner && elsewhere(owner).wallet ? failed('CANVAS_WALLET_UNVERIFIED', { address: owner.address }) : failed(result.code, undefined, result.code === 'WALLET_SESSION_REQUIRED' ? { kind: 'PAGE', page: 'SAVED_PLANS' } : undefined);
   switch (write.op) {
     // Each of these reads the stored plan before it writes (`state/saved-workflows.ts`), so pressing again writes only what is missing.
@@ -244,10 +252,10 @@ export function runAccountWrite(id: string, write: AccountWrite, ports: AccountP
   const act = actOf(id, write), before = finished.get(act) ?? running.get(act);
   if (before) return Promise.resolve(before);
   const work = perform(write, id, ports, unsure.has(act)).catch((): Result => ({ status: 'UNKNOWN' })).then((result): AccountOutcome => {
-    const { about = {}, status } = result, extra = { card: result.card ?? null, ...result.last ? { last: result.last } : {}, ...result.left ? { left: true as const } : {} };
+    const { about = {}, status } = result, extra = { card: result.card ?? null, ...result.last ? { last: result.last } : {}, ...result.left ? { left: true as const } : {}, ...result.verify ? { verify: result.verify } : {} };
     if (status === 'DONE') { const outcome = { status, text: accountDone(write, language, about), recall: accountRecall(write), ...extra }; unsure.delete(act); finished.set(act, outcome); bound(finished); return outcome; }
     if (status === 'UNKNOWN') { unsure.add(act); bound(unsure); return { status, text: accountProblem('CHANGE_UNCONFIRMED', language)!, recall: ACCOUNT_RECALL.UNKNOWN, ...extra }; }
-    return status === 'CANCELLED' ? { status, text: '', recall: '', ...extra } : { status, text: result.code === 'CANVAS_WALLET_UNVERIFIED' ? canvasUnverified(about.address ?? '', language) : accountProblem(result.code, language, about) ?? translate(language, accountMessage(result.code)), recall: ACCOUNT_RECALL.FAILED, ...extra };
+    return status === 'CANCELLED' ? { status, text: '', recall: '', ...extra } : { status, text: result.code === 'CANVAS_WALLET_UNVERIFIED' ? result.verify ? canvasVerifiable(about.address ?? '', language) : canvasUnverified(about.address ?? '', language) : accountProblem(result.code, language, about) ?? translate(language, accountMessage(result.code)), recall: ACCOUNT_RECALL.FAILED, ...extra };
   }).finally(() => { running.delete(act); });
   running.set(act, work);
   return work;

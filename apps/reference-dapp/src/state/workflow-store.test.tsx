@@ -301,6 +301,73 @@ describe('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): the automatic re-read of a
   });
 });
 
+describe('BUILD-FLOFI-EXECUTION-CONTINUITY-FIX-001 (P02): the step of a sequence that is still running when the page is left', () => {
+  const settle = async () => { for (let turn = 0; turn < 8; turn++) { await Promise.resolve(); render(true); } };
+  const reread = async () => { Object.assign(document, { visibilityState: 'visible' }); document.dispatchEvent(new Event('visibilitychange')); await settle(); };
+  const reload = async () => { host.unmount(); host = new HookHarness(); render(true); await settle(); };
+  const stepTwo = 'xuni-' + 'e'.repeat(32);
+  const running = async (id: string) => {
+    const workflow = author(id, 'swap 0.001 ETH to USDC on Base slippage 100 bps', 'bridge 2 USDC from Base to Arbitrum', 'bridge 1 USDC from Arbitrum to Base');
+    persistEditor({ setItem: (key, value) => storage.set(key, value) }, workflow);
+    render(true); await settle();
+    store.completeSequenceStep(0, { received: null, runKey: bridgeRun, kind: 'universal', owner: OWNER }); await settle();
+    store.followSequenceStep(1, 'universal', stepTwo, true); await settle();
+    return workflow;
+  };
+  const answer = (workflow: Workflow, second: unknown) => { universalRecord.read = async run => run === bridgeRun ? { ok: true, value: { verdict: 'RECONCILED', owner: OWNER, workflow } } : second; };
+
+  it('is never offered as new after a reload whose wallet session ended, and continues by itself once its record proves it', async () => {
+    const workflow = await running('workflow-running-1');
+    answer(workflow, { ok: false, code: 'WALLET_SESSION_REQUIRED' });
+    await reload();
+    expect(store.sequence).toMatchObject({ cursor: 1 });
+    expect(store.sequenceRestore).toMatchObject({ status: 'UNVERIFIED', step: 2, runKey: stepTwo, open: false });
+    // Read, and still settling: it ran, so "It did not run" is no longer an answer.
+    answer(workflow, { ok: true, value: { verdict: 'PENDING', workflow, attempts: [{ state: 'CONFIRMED' }] } });
+    await reread();
+    expect(store.sequenceRestore).toMatchObject({ status: 'UNVERIFIED', step: 2, open: true });
+    answer(workflow, { ok: true, value: { verdict: 'RECONCILED', owner: OWNER, workflow } });
+    await reread();
+    expect(store.sequenceRestore).toBeNull();
+    expect(store.sequence).toMatchObject({ cursor: 2, completed: [{ runKey: bridgeRun }, { runKey: stepTwo }] });
+  });
+  it('is followed by its runtime once that shows it, and is offered again only when its run ended without completing', async () => {
+    const workflow = await running('workflow-running-2');
+    answer(workflow, { ok: true, value: { verdict: 'PENDING', workflow, attempts: [{ state: 'PENDING' }] } });
+    await reload();
+    store.followSequenceStep(1, 'universal', stepTwo, true); await settle();
+    expect(store.sequenceRestore).toBeNull();
+    store.followSequenceStep(1, 'universal', stepTwo, false); await settle();
+    await reload();
+    expect(store.sequence).toMatchObject({ cursor: 1 }); expect(store.sequenceRestore).toBeNull();
+  });
+  it('is never offered as new after another workflow was opened meanwhile, without a reload', async () => {
+    const workflow = await running('workflow-running-3');
+    answer(workflow, { ok: true, value: { verdict: 'PENDING', workflow, attempts: [{ state: 'PENDING' }] } });
+    store.restoreWorkflow(author('workflow-elsewhere', 'swap 0.002 ETH to USDC on Base slippage 100 bps') as never); await settle();
+    expect(store.sequenceRestore).toBeNull();
+    store.restoreWorkflow(workflow as never); await settle();
+    expect(store.sequence).toMatchObject({ cursor: 1, completed: [{ runKey: bridgeRun }] });
+    expect(store.sequenceRestore).toMatchObject({ status: 'UNVERIFIED', step: 2, runKey: stepTwo, open: true });
+    answer(workflow, { ok: true, value: { verdict: 'RECONCILED', owner: OWNER, workflow } });
+    await reread();
+    expect(store.sequenceRestore).toBeNull(); expect(store.sequence).toMatchObject({ cursor: 2 });
+  });
+  it('known to be open, stays so when a later read fails; "it did not run" never forgets the steps that completed', async () => {
+    const workflow = await running('workflow-running-4');
+    answer(workflow, { ok: true, value: { verdict: 'PENDING', workflow, attempts: [{ state: 'PENDING' }] } });
+    await reload();
+    expect(store.sequenceRestore).toMatchObject({ step: 2, open: true });
+    answer(workflow, { ok: false, code: 'WALLET_SESSION_REQUIRED' }); await reread();
+    expect(store.sequenceRestore).toMatchObject({ status: 'UNVERIFIED', step: 2, open: true });
+    universalRecord.read = async () => ({ ok: false, code: 'WALLET_SESSION_REQUIRED' });
+    store.sequenceRestore!.retry(); await settle();
+    expect(store.sequenceRestore).toMatchObject({ status: 'UNVERIFIED', step: 2, open: true });
+    store.sequenceRestore!.discard(); await settle();
+    expect(JSON.parse(storage.get(SEQUENCE_RUN_STORAGE_KEY + 'workflow-running-4')!).completed.map((item: { runKey: string }) => item.runKey)).toEqual([bridgeRun]);
+  });
+});
+
 /** BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: the staged choice of MANAGE_LIQUIDITY_POSITION (chat or Dashboard), and what clears it. */
 describe('BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: staged position choice', () => {
   const OWNER_SOLANA = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU', MINT = 'Fm7mfcbKeHsUo2u8nDWjpcAfNudKk7XqzGu1QW8k6PJx';

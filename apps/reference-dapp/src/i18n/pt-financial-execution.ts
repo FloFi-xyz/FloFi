@@ -53,6 +53,9 @@ export const portugueseFinancialExecution: Readonly<Record<string, string>> = {
   'Observation reason': 'Motivo da verificação',
   'Only receipt-backed network costs are included. Unobserved transaction costs remain unknown.': 'Somente custos de rede comprovados por recibos são incluídos. Custos de transações não observadas permanecem desconhecidos.',
   'Destination observed · awaiting reconciliation': 'Recebimento observado · aguardando verificação final',
+  'Delivery reported · waiting for {0} to finalize it': 'Entrega informada · aguardando a finalização em {0}',
+  'The provider reports the delivery. FloFi confirms it once the destination network finalizes it, which can take several minutes. The status updates on its own; nothing to sign.':
+    'O provedor informa a entrega. O FloFi a confirma assim que a rede de destino a finalizar, o que pode levar alguns minutos. O status se atualiza sozinho; nada a assinar.',
   'Destination observed · awaiting finality': 'Recebimento observado · aguardando confirmação definitiva',
   'A recorded request still needs verification. No transaction is repeated.': 'Uma solicitação registrada ainda precisa ser verificada. Nenhuma transação é repetida.',
   // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: the Dashboard says why a request was not submitted.
@@ -77,4 +80,25 @@ export const portugueseFinancialExecution: Readonly<Record<string, string>> = {
   'The previous quote expired. Simulate again to check a fresh quote before Review.': 'A cotação anterior expirou. Simule novamente para conferir uma nova cotação antes de autorizar.',
   'Your wallet does not hold enough WETH on this step’s network for this liquidity deposit, so nothing was simulated or sent. WETH is wrapped ETH and FloFi does not wrap it for you: add WETH to this wallet on that network, or lower the WETH amount on the Canvas, then simulate again.':
     'Sua carteira não tem WETH suficiente na rede desta etapa para este depósito de liquidez, então nada foi simulado nem enviado. WETH é ETH embrulhado e a FloFi não faz essa conversão por você: adicione WETH a esta carteira nessa rede, ou reduza o valor de WETH no Canvas, e simule de novo.',
+  // BUILD-FLOFI-EXECUTION-CONTINUITY-FIX-001
+  'From wallet': 'Carteira de origem', 'Not simulated yet': 'Ainda não simulada', 'Simulation by step': 'Simulação por etapa',
+  'Simulated after step {0}': 'Simulada após a etapa {0}',
+  'Not enough for the network fee': 'Saldo insuficiente para a taxa de rede', 'Network not answering': 'A rede não respondeu',
+  'This step is still a draft. Finish its settings on the card, then connect it.': 'Esta etapa ainda é um rascunho. Conclua as configurações no card e depois conecte.',
+  'The new step was added after the last step, so it cannot come before a step that already exists.': 'A nova etapa foi adicionada depois da última, então ela não pode vir antes de uma etapa que já existe.',
+  'FloFi could not confirm your account session, so your Telegram connection is not shown. Nothing changed.': 'A FloFi não conseguiu confirmar a sessão da sua conta, então a conexão do Telegram não aparece. Nada mudou.',
+  'Without a FloFi account, Telegram follows one wallet at a time. Sign in to get the alerts of every wallet linked to your account in one connection.':
+    'Sem uma conta FloFi, o Telegram acompanha uma carteira por vez. Entre para receber os alertas de todas as carteiras vinculadas à sua conta em uma única conexão.',
+  'Your wallet {0} is shown here but is not connected in this browser. Connect it to use automations.': 'Sua carteira {0} aparece aqui, mas não está conectada neste navegador. Conecte-a para usar automações.',
+  'Sign in to see your saved conversations.': 'Entre para ver suas conversas salvas.', 'Connect your AI': 'Conectar sua IA',
+  'Another account signed in on this browser. Reload this page to keep saving conversations.': 'Outra conta entrou neste navegador. Recarregue esta página para continuar salvando conversas.',
+  'Reload': 'Recarregar',
+  'Wallet {0} is verified in this browser. You can save plans and use automations with it.': 'A carteira {0} está verificada neste navegador. Você pode salvar planos e usar automações com ela.',
+  'Wallet {0} is connected, but not verified. To save plans and use automations with it, sign a message that proves it is yours. No funds move. This browser keeps one verified {1} wallet at a time.':
+    'A carteira {0} está conectada, mas não verificada. Para salvar planos e usar automações com ela, assine uma mensagem que comprova que ela é sua. Nenhum valor é movido. Este navegador mantém uma carteira {1} verificada por vez.',
+  'Add this address as a remote MCP server in any agent that supports OAuth, then allow the connection on FloFi’s page. It can prepare and preview plans; only your wallet signs.':
+    'Adicione este endereço como servidor MCP remoto em qualquer agente que aceite OAuth e autorize a conexão na página da FloFi. Ele pode preparar e pré-visualizar planos; só a sua carteira assina.',
+  'This request was closed before it reached the network, so nothing was sent. Simulate again to continue.':
+    'Este pedido foi encerrado antes de chegar à rede, então nada foi enviado. Simule novamente para continuar.',
+  'Price quoted': 'Preço cotado',
 };

@@ -32,7 +32,8 @@ function awaitsPosition(source: ExecutionControlsState['source']): boolean {
   return Boolean(v && v.record.binding && (v.phase === 'BOUND' || v.phase === 'CONSUMING' && !v.liquidity?.attempt));
 }
 /** `processing` (UX-003): simulating or waiting for the wallet; the CTA stays in place as a locked, active button. */
-export type CanvasAction = { kind: 'simulate' | 'approve' | 'execute' | 'continue' | 'recover' | 'status'; label: string; disabled: boolean; processing?: true };
+export type CanvasAction = { kind: 'simulate' | 'approve' | 'execute' | 'continue' | 'recover' | 'status'; label: string; disabled: boolean; processing?: true;
+  /** P02: the run is followed by itself; reading it now is available and is not the step's next action. */ optional?: true };
 /**
  * BUILD-SOLANA-TRANSFER-UX-001: the one owner action after a simulation, for every network and action. It accepts the current Review and makes
  * the first wallet request (`useExecutionControls().authorize`); with the Review already accepted it is that wallet request alone.
@@ -56,13 +57,13 @@ export function projectCanvasAction(props: ExecutionControlsState, controls: {
   const op = progress?.active?.operations.find(o => !['waiting', 'confirmed'].includes(o.state));
   if (controls.requesting || op?.state === 'wallet' && !controls.canCheck) return { kind: 'status', label: 'Waiting for wallet…', disabled: true, processing: true };
   if (controls.authorizing) return { kind: 'status', label: 'Preparing authorization…', disabled: true, processing: true };
-  if (controls.verifying) return { kind: 'status', label: 'Reconciling…', disabled: true };
+  if (controls.verifying) return { kind: 'status', label: 'Checking…', disabled: true };
   if (progress) {
     if (controls.canContinue) return { kind: 'continue', label: props.execution.nextLabel ?? 'Continue to wallet', disabled: false };
     if (controls.canCheck) {
       const submittedBridge = props.source.kind === 'universal' && Boolean(props.source.state.record?.source);
       return { kind: 'recover', label: submittedBridge ? 'Check status' : progress.restored || progress.state === 'uncertain' ? 'Recover execution'
-        : props.recovery?.recordOnly ? 'Refresh status' : props.recovery ? 'Check status' : 'Check confirmation', disabled: false };
+        : props.recovery?.recordOnly ? 'Refresh status' : props.recovery ? 'Check status' : 'Check confirmation', disabled: false, ...(submittedBridge && progress.state === 'active' ? { optional: true as const } : {}) };
     }
     // BUILD-FIX-UX-001: a public swap whose wallet request was declined before submission submitted nothing; starting over needs a fresh
     // quote, Review and wallet confirmation and cannot repeat anything (its record stays saved). The Solana runs record the same
@@ -82,7 +83,7 @@ export function projectCanvasAction(props: ExecutionControlsState, controls: {
       // P0: after a reconciled swap, the composition's next action prepares the position's own fresh Review (read-only); the swap is never offered again.
       if (review.status !== 'approved') return { kind: 'simulate', label: awaitsPosition(props.source) ? 'Continue to liquidity' : 'Simulate again', disabled: Boolean(props.invalidWorkflow) };
     }
-    return { kind: 'status', label: progress.state === 'complete' ? 'Execution completed' : progress.state === 'uncertain' || progress.restored && !isFinalExecutionResult(progress) ? 'Recover execution' : progress.busy ? 'Reconciling…' : progress.label, disabled: true };
+    return { kind: 'status', label: progress.state === 'complete' ? 'Execution completed' : progress.state === 'uncertain' || progress.restored && !isFinalExecutionResult(progress) ? 'Recover execution' : progress.busy ? 'Checking…' : progress.label, disabled: true };
   }
   if (props.source.state.busy) return { kind: 'status', label: 'Simulating workflow…', disabled: true, processing: true };
   const review = projectReview(props.workflow, props.context, props.source, props.authorization, props.wallet, now, props.invalidWorkflow);

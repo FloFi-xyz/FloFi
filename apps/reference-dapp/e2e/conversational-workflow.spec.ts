@@ -106,11 +106,10 @@ test('Build 0 request → card at once → Review in chat → workflow confirmat
   await chatReview(page);
   // The chat's Review shows the simulation's own values, the same the Simulate stage presents; nothing is invented.
   const review = flofi(page).getByRole('region', { name: 'Workflow review', exact: true });
-  // KAN-127c: compact figures stay visible; Technical details stay collapsed until opened.
+  // The compact figures are visible; the owner had Technical details removed from this card.
   await expect(review).toContainText('1 USDC'); await expect(review).toContainText('Minimum');
   await expect(review.locator('dt', { hasText: /^Network fee$/ }).first().locator('xpath=following-sibling::dd')).toHaveText('Not provided by this simulation');
-  await expect(review.locator('details.conversation-review-technical')).toHaveCount(1);
-  await expect(review.locator('details.conversation-review-technical')).not.toHaveAttribute('open');
+  await expect(review).not.toContainText('Technical details');
   const received = (await review.locator('dt', { hasText: /^Receives$/ }).first().locator('xpath=following-sibling::dd').innerText()).replace(/^≈\s*/, '').trim();
   expect(received).toMatch(/^\d+(\.\d+)? WETH$/);
   await openEditorSection(page, 'Simulate');
@@ -124,13 +123,13 @@ test('Build 0 request → card at once → Review in chat → workflow confirmat
   await say(page, 'yes but make it 2 USDC');
   await expect(flofi(page)).toContainText('Please answer yes or no.');
   await pick(page, 'Yes, I confirm');
-  await expect(flofi(page)).toContainText('Nothing has been signed or sent.');
+  await expect(flofi(page)).toContainText('Workflow confirmed with wallet');
   await expect(flofi(page)).toContainText('Would you like to execute this workflow now?');
   await page.waitForTimeout(300); expect(owner.requested()).toBe(0);
   await pick(page, 'Yes, execute');
   // The existing Authorize-in-wallet control: Review acceptance and exactly the first wallet request.
   await expect.poll(owner.requested).toBe(1);
-  await expect(chat(page)).toContainText('Preparing your reviewed wallet request: FloFi re-checks the quote, your wallet and its network first. Then confirm or reject it in your wallet; FloFi never signs for you.');
+  await expect(chat(page)).toContainText('Preparing the request. Confirm or reject it in your wallet.');
   await expect(page.locator('.copilot')).toHaveAttribute('data-conversation-phase', 'AWAITING_WALLET');
   await owner.confirm();
   // The approval is confirmed; the swap is a separate wallet request, asked for separately.
@@ -230,7 +229,7 @@ test('another wallet never inherits a confirmation: the open question is retired
   await expect(chat(page).locator('.message:not(.conversation-execution-message)')).toHaveCount(before + 3);
   await page.waitForTimeout(500);
   await expect(page.locator('.copilot')).not.toHaveAttribute('data-conversation-phase', 'AWAITING_WALLET');
-  await expect(chat(page)).not.toContainText('Preparing your reviewed wallet request');
+  await expect(chat(page)).not.toContainText('Preparing the request');
   expect(owner.requested()).toBe(0); expect(await owner.sends()).toBe(0);
   networkGuard.assertClean();
 });
@@ -249,7 +248,7 @@ test('an unresolved wallet response restored after reload is followed read-only:
   // plan's conversation (its Editor area, never the blank start); its Canvas then opens on Create.
   if (await onV2(page)) { await expect(page.locator('[data-appv2]')).toHaveAttribute('data-area', 'editor', { timeout: 30_000 }); await revealCanvas(page); }
   await expectEditorSection(page, 'Build', { timeout: 30_000 });
-  await expect(chat(page)).toContainText('FloFi restored this workflow’s execution from its saved record.', { timeout: 30_000 });
+  await expect(chat(page)).toContainText('FloFi restored this workflow’s execution.', { timeout: 30_000 });
   await expect(flofi(page)).toContainText(/unresolved|uncertain/i);
   await expect(executionCard(page)).toHaveCount(0);
   // Only observation is offered; asking for the status or a new review never resends anything.
@@ -270,8 +269,7 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844
   await expect(flofi(page)).toContainText('Você confirma este fluxo?', { timeout: 30_000 });
   await expect(flofi(page).locator('.conversation-review')).toHaveAttribute('aria-label', 'Revisão do fluxo');
   await expect(flofi(page).locator('.conversation-review')).toContainText('Mínimo');
-  await expect(flofi(page).locator('.conversation-review details.conversation-review-technical summary')).toHaveText('Detalhes técnicos');
-  await expect(flofi(page).locator('.conversation-review details.conversation-review-technical')).not.toHaveAttribute('open');
+  await expect(flofi(page).locator('.conversation-review')).not.toContainText('Detalhes técnicos');
   await pick(page, 'Sim, confirmo');
   await expect(flofi(page)).toContainText('Quer executar este fluxo agora?');
   await pick(page, 'Agora não');

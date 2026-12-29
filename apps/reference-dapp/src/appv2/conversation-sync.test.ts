@@ -234,6 +234,27 @@ describe('APPV2 conversation history writer', () => {
     f.status = listed; await sync.refreshStaleHistory(); expect(reads()).toBe(3); expect(recents.conversationsState().status.signedIn).toBe(true);
     await sync.refreshStaleHistory(); expect(reads()).toBe(3);
   });
+  it('P10: a page loaded for one account never lists another one signed in elsewhere, and lists nothing kept once nobody is signed in', async () => {
+    const mine = newConversationId(), theirs = newConversationId(), known = f.status;
+    const header = (id: string, title: string) => ({ id, title, titleCustom: true, pinned: false, messageCount: 1, lastActivityAt: '2026-12-01T10:00:00.000Z' });
+    const titles = () => recents.conversationsState().entries.map(entry => entry.title);
+    f.listed = [header(mine, 'Mine')]; await sync.refreshHistory();
+    expect(named('conversationHistoryOpening').at(-1)!.args).toEqual(['scope-account-a']); expect(titles()).toContain('Mine');
+    f.status = { ...known, available: false, signedIn: false, enabled: false }; await sync.refreshHistory(true); expect(titles()).not.toContain('Mine');
+    f.status = known; await sync.refreshHistory(true); expect(titles()).toContain('Mine');
+    // Another account answers (another tab signed in to it): nothing of it is listed, and this page says so instead of writing on.
+    f.listed = [header(theirs, 'Theirs')]; f.status = { ...known, accountChanged: true } as typeof known; await sync.refreshHistory(true);
+    expect(titles()).not.toContain('Theirs'); expect(recents.conversationsState().accountChanged).toBe(true);
+    const before = f.calls.length; await sync.refreshHistory(true); expect(await sync.downloadKept()).toBe(false); expect(f.calls.length).toBe(before);
+  });
+  it('P10: a status the server could not read is not "nobody is signed in": what the page knew stays, and it is asked again', async () => {
+    const id = newConversationId();
+    f.listed = [{ id, title: 'Kept', titleCustom: true, pinned: false, messageCount: 1, lastActivityAt: '2026-12-01T10:00:00.000Z' }];
+    const known = f.status; await sync.refreshHistory(); expect(recents.conversationsState().status.signedIn).toBe(true); expect(sync.historyAnswered()).toBe(true);
+    f.status = { ...known, available: false, signedIn: false, enabled: false, unread: true } as typeof known; await sync.refreshHistory(true);
+    expect(recents.conversationsState().status.signedIn).toBe(true); expect(recents.conversationsState().entries.map(entry => entry.id)).toContain(id);
+    f.status = known; const before = named('conversationHistoryOpening').length; await sync.refreshStaleHistory(); expect(named('conversationHistoryOpening').length).toBe(before + 1);
+  });
   it('MASTER-003 P13: a list still being read when a rename lands is read once more, so the old title never stays', async () => {
     const id = newConversationId(), header = (title: string) => ({ id, title, titleCustom: true, pinned: false, messageCount: 1, lastActivityAt: '2026-12-01T10:00:00.000Z' });
     f.listed = [header('Old title')]; await sync.refreshHistory();

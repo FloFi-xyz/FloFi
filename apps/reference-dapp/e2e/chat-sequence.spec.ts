@@ -94,12 +94,11 @@ test('Swap → Swap funded by the first: each step simulated, confirmed, signed 
   const review = flofi(page).getByRole('region', { name: 'Workflow review', exact: true });
   await expect(review.locator('[data-sequence-state]')).toHaveCount(2);
   await expect(review.locator('[data-sequence-state="CURRENT"]')).toContainText('1. Swap');
-  await expect(review.locator('[data-sequence-state="NEXT"]')).toContainText('Funded by step 1: spends the smaller of 0.001 WETH and what step 1 actually delivers');
-  // KAN-127c: compact figures stay visible; Technical details stay collapsed until opened.
+  await expect(review.locator('[data-sequence-state="NEXT"]')).toContainText('Uses up to 0.001 WETH from step 1');
+  // The compact figures are visible; the owner had Technical details removed from this card.
   await expect(review.locator('[data-sequence-state="CURRENT"]')).toContainText('Minimum'); await expect(review).toContainText('Network fee');
-  await expect(review.locator('details.conversation-review-technical')).toHaveCount(1);
-  await expect(review.locator('details.conversation-review-technical')).not.toHaveAttribute('open');
-  await expect(review).toContainText('This workflow runs as 2 separate wallet transactions');
+  await expect(review).not.toContainText('Technical details');
+  await expect(review).toContainText('2 separate wallet transactions');
   await expectEditorSection(page, 'Build');
   // The Canvas action names the step it serves: a step's result never reads as the whole workflow's.
   // V2 states it in its short form (appv2/concise-text.ts); the chat's Review above already says each step is confirmed on its own.
@@ -109,18 +108,18 @@ test('Swap → Swap funded by the first: each step simulated, confirmed, signed 
   expect(owner.requested()).toBe(0);
   await executeStep(page, owner, 1, 2);
   // Step 1 reconciled: FloFi says what it delivered and simulates step 2 by itself (read-only), bound to that delivery.
-  await expect(chat(page)).toContainText('Step 1 of 2 is completed and reconciled: it delivered 0.0005 WETH.', { timeout: 45_000 });
+  await expect(chat(page)).toContainText('Step 1 of 2 completed: 0.0005 WETH received.', { timeout: 45_000 });
   await expect(flofi(page)).toContainText('Here is the review of step 2 of 2.', { timeout: 45_000 });
   const second = flofi(page).getByRole('region', { name: 'Workflow review', exact: true });
-  await expect(second.locator('[data-sequence-state="COMPLETED"]')).toContainText('Completed and reconciled · delivered 0.0005 WETH');
+  await expect(second.locator('[data-sequence-state="COMPLETED"]')).toContainText('Completed · 0.0005 WETH received');
   await expect(second.locator('[data-sequence-state="CURRENT"]')).toContainText('0.0005 WETH');
   await expect(page.locator('.canvas-sequence-note')).toContainText(ROLLBACK_SHELL ? 'Step 2 of 2: Swap.' : 'Step 2 of 2: Swap');
-  await expect(second.locator('[data-sequence-state="CURRENT"]')).toContainText('Funded by step 1: spends 0.0005 WETH (what step 1 delivered, at most 0.001 WETH)');
+  await expect(second.locator('[data-sequence-state="CURRENT"]')).toContainText('Uses 0.0005 WETH from step 1');
   // The canonical workflow is unchanged: the bound amount is the step's runtime input, never an edit of the owner's workflow.
   expect(JSON.stringify(JSON.parse(await readWorkflowIr(page)))).toBe(authored);
   await executeStep(page, owner, 2, 2);
-  await expect(chat(page)).toContainText('All 2 steps of this workflow are completed and reconciled.', { timeout: 45_000 });
-  await expect(page.locator('.canvas-sequence-note')).toHaveText('All 2 steps of this workflow are completed and reconciled.');
+  await expect(chat(page)).toContainText('All 2 steps completed.', { timeout: 45_000 });
+  await expect(page.locator('.canvas-sequence-note')).toHaveText('All 2 steps completed.');
   expect(await owner.sends()).toBe(4);
   expect((await walletRequests(page)).filter(method => method === 'eth_sendTransaction')).toHaveLength(4);
   expect(errors).toEqual([]); networkGuard.assertClean();
@@ -145,18 +144,19 @@ test('P0 hotfix: step 2 continues in Execute without the Simulate stage; N of N 
   // The owner follows the run in Execute while answering the chat (the chat stays beside the stage).
   await openEditorSection(page, 'Execute');
   const workspace = page.getByRole('main', { name: 'Execution workspace', exact: true });
-  const status = page.locator('.execution-status-panel');
+  // One panel follows the workflow: its count is said once, by the step continuing here or by the run in progress.
+  const count = workspace.locator('.execution-status-progress');
   await executeStep(page, owner, 1, 2);
   // Step 1 reconciled: the stage stays Execute and step 2 continues here — simulated by FloFi (read-only), presented inline, never "Review required".
   const next = page.locator('.sequence-continuation[data-sequence-step="2/2"]');
   await expect(next).toBeVisible({ timeout: 45_000 });
   await expectEditorSection(page, 'Execute');
   await expect(next).toContainText('Step 2 of 2');
-  await expect(next).toContainText('Step 1 is completed and reconciled: it delivered 0.0005 WETH.');
+  await expect(next).toContainText('Step 1 completed: 0.0005 WETH received.');
   await expect(next).toHaveAttribute('data-continuation-status', 'READY', { timeout: 45_000 });
   await expect(next).toContainText('0.0005 WETH');
-  await expect(next.locator('[data-workflow-progress="1/2"]')).toBeVisible();
-  await expect(status).toContainText('1 of 2 steps completed');
+  await expect(next.locator('[data-workflow-progress="1/2"]')).toHaveText('1 of 2 steps completed');
+  await expect(count).toHaveCount(1); await expect(workspace.locator('.execution-status-panel')).toHaveCount(0);
   await expect(workspace).not.toContainText(/Review required|Simulate again|Back to simulation|Workflow changed/);
   expect(owner.requested()).toBe(2); expect(await owner.sends()).toBe(2);
 
@@ -169,7 +169,7 @@ test('P0 hotfix: step 2 continues in Execute without the Simulate stage; N of N 
   const resumed = page.locator('.sequence-continuation[data-sequence-step="2/2"]');
   await expect(resumed).toBeVisible({ timeout: 45_000 });
   await expect(resumed.locator('[data-workflow-progress="1/2"]')).toBeVisible();
-  await expect(resumed.locator('[data-phase="RECONCILED"]')).toHaveCount(1);
+  await expect(workspace.locator('.canvas-execution-badge[data-visual="done"]')).toHaveCount(1);
   if (await resumed.getAttribute('data-continuation-status') !== 'READY') {
     const simulate = resumed.getByRole('button', { name: /^Simulate (workflow|again)$/ });
     await expect(simulate).toBeEnabled({ timeout: 30_000 }); await simulate.click();
@@ -182,18 +182,22 @@ test('P0 hotfix: step 2 continues in Execute without the Simulate stage; N of N 
   // One owner click accepts step 2's own fresh Review and opens its wallet request; the stage stays Execute.
   await resumed.getByRole('button', { name: AUTHORIZE_IN_WALLET, exact: true }).click();
   await expect.poll(owner.requested).toBe(3);
+  // The chat follows the same execution: a Review authorized here never reads there as one that lapsed.
+  await expect(chat(page)).not.toContainText('This review can no longer be authorized');
   await expectEditorSection(page, 'Execute');
   await owner.confirm();
   const go = page.locator('.canvas-primary-action').getByRole('button', { name: 'Continue to swap', exact: true });
   await expect(go).toBeEnabled({ timeout: 30_000 });
   // Step 2's approval is confirmed: the step is not reconciled, so the whole workflow still counts 1 of 2.
-  await expect(status).toContainText('1 of 2 steps completed');
+  await expect(count.first()).toContainText('1 of 2 steps completed');
   await go.click(); await expect.poll(owner.requested).toBe(4);
   await owner.confirm();
   // N of N only once the last step reconciled; the workflow is Completed with every step and nothing asks for a Review again.
-  await expect(status.locator('.execution-status-progress')).toHaveText('2 of 2 steps completed', { timeout: 45_000 });
-  await expect(status.locator('[data-workflow-progress="2/2"] [data-phase="RECONCILED"]')).toHaveCount(2);
+  await expect(count.first()).toHaveText('2 of 2 steps completed', { timeout: 45_000 });
+  await expect(workspace.locator('.canvas-execution-badge[data-visual="done"]')).toHaveCount(2);
   await expect(workspace).toContainText('Execution completed');
+  // A finished workflow leaves no question open about its last step.
+  await expect(page.getByRole('button', { name: 'Yes, I confirm', exact: true })).toHaveCount(0);
   await expect(workspace).not.toContainText(/Review required|Simulate again|Workflow changed/);
   await expect(page.locator('.canvas-primary-action [data-lifecycle-action="simulate"]')).toHaveCount(0);
   expect(await owner.sends()).toBe(4);
@@ -202,7 +206,7 @@ test('P0 hotfix: step 2 continues in Execute without the Simulate stage; N of N 
   await reloadBuilder(page);
   await expect(cards(page)).toHaveCount(2);
   await openEditorSection(page, 'Execute');
-  await expect(page.locator('.execution-status-panel .execution-status-progress')).toHaveText('2 of 2 steps completed', { timeout: 45_000 });
+  await expect(page.locator('.execute-workspace .execution-status-progress')).toHaveText('2 of 2 steps completed', { timeout: 45_000 });
   await expect(page.getByRole('main', { name: 'Execution workspace', exact: true })).not.toContainText(/Review required|Simulate again|Workflow changed/);
   await expect(page.locator('.canvas-primary-action [data-lifecycle-action="simulate"], .canvas-primary-action [data-lifecycle-action="approve"]')).toHaveCount(0);
   await page.waitForTimeout(1_000);
@@ -252,7 +256,7 @@ test('independent steps: an unapplied Canvas amount is resolved in the chat, the
   await expect(chat(page)).toContainText('Descartado. A etapa mantém o montante anterior.');
   await expect(flofi(page)).toContainText('Esta é a revisão da etapa 1 de 2.', { timeout: 30_000 });
   // Independent steps: step 2 is not funded by step 1, and both keep exactly their authored amounts.
-  await expect(flofi(page).locator('[data-sequence-state="NEXT"]')).not.toContainText('Funded by step');
+  await expect(flofi(page).locator('[data-sequence-state="NEXT"]')).not.toContainText('from step');
   const workflow = JSON.parse(await readWorkflowIr(page)) as { nodes: { userConstraints: { kind: string; quantity?: { amount: string } }[] }[] };
   expect(workflow.nodes.map(node => node.userConstraints.find(c => c.kind === 'MAXIMUM_INPUT')?.quantity?.amount)).toEqual(['1000000', '2000000']);
   expect(owner.requested()).toBe(0); networkGuard.assertClean();
@@ -289,7 +293,7 @@ test('too little balance and a missing provider quote are explained exactly; not
   await expect(chat(page)).toContainText('The wallet request could not start, and nothing was sent. Your available balance is too low for this workflow.', { timeout: 30_000 });
   await page.waitForTimeout(500);
   expect(owner.requested()).toBe(0); expect(await owner.sends()).toBe(0);
-  await expect(chat(page)).not.toContainText('completed and reconciled');
+  await expect(chat(page)).not.toContainText('Step 1 of 2 completed');
   networkGuard.assertClean();
 });
 

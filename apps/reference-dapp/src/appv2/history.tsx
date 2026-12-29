@@ -41,7 +41,7 @@ export function ExecutionHistory({ nav }: { nav: Partial<WorkflowNavigation> }) 
   const refreshRecords = useRef<(() => void) | null>(null);
   const refreshActivity = useRef<(() => void) | null>(null);
   // The records stay mounted (and loaded) behind Received and Sent; the activity loads once a view that shows it is opened, and is kept.
-  const [view, setView] = useState<View>('ALL');
+  const [view, setView] = useState<View>('WORKFLOWS');
   const [activityOpened, setActivityOpened] = useState(false);
   const activityShown = view === 'ALL' || view === 'IN' || view === 'OUT';
   if (activityShown && activityAccount && !activityOpened) setActivityOpened(true);

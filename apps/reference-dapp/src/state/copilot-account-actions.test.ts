@@ -175,10 +175,10 @@ describe('a saved plan', () => {
     vi.mocked(plans.rename).mockResolvedValueOnce({ ok: false, code: 'WALLET_CHANGED' }).mockResolvedValueOnce({ ok: false, code: 'WORKFLOW_UNAVAILABLE' }); const rename: AccountWrite = { op: 'PLAN_RENAME', owner, id: 'workflow-1', from: 'DCA', name: 'DCA 2', stored: true, bound: [] };
     expect((await run(rename)).text).toMatch(/Another wallet is connected now/); expect((await run(rename)).status).toBe('UNKNOWN'); expect((await run(rename)).status).toBe('DONE');
   });
-  it('of a wallet that is not verified here leads to the page where it is', async () => {
-    vi.mocked(plans.save).mockResolvedValue({ ok: false, code: 'WALLET_SESSION_REQUIRED' }); expect(await run({ op: 'PLAN_SAVE', id: 'workflow-9', name: 'DCA', bound: [] })).toMatchObject({ status: 'FAILED', text: expect.stringContaining('Verify this wallet'), card: { kind: 'PAGE', page: 'SAVED_PLANS' } });
-    // That page lists, and verifies, another wallet than the Canvas's.
-    plans = { ...plans, owner: { namespace: 'solana', address: SOL } }; expect(await run({ op: 'PLAN_SAVE', id: 'workflow-9', name: 'DCA', bound: [] })).toMatchObject({ status: 'FAILED', text: expect.stringContaining('0xa1a1…a1a1 is verified: press “Save plan” on the Canvas'), card: null });
+  it('of a wallet that is not verified here says what is verified, for which plan, so the card can ask for it', async () => {
+    vi.mocked(plans.save).mockResolvedValue({ ok: false, code: 'WALLET_SESSION_REQUIRED' }); expect(await run({ op: 'PLAN_SAVE', id: 'workflow-9', name: 'DCA', bound: [] })).toMatchObject({ status: 'FAILED', text: expect.stringContaining('verify wallet 0xa1a1…a1a1'), card: null, verify: { owner, canvas: 'workflow-9' } });
+    // The same whichever wallet the Saved plans page lists.
+    plans = { ...plans, owner: { namespace: 'solana', address: SOL } }; expect(await run({ op: 'PLAN_SAVE', id: 'workflow-9', name: 'DCA', bound: [] })).toMatchObject({ status: 'FAILED', text: expect.stringContaining('verify wallet 0xa1a1…a1a1'), card: null, verify: { owner, canvas: 'workflow-9' } });
   });
   it('takes the place of unfinished work only after that was saved', async () => {
     plans = { ...plans, opening: 'GUARDIAN_PREPARE_WORKFLOW_UNFINISHED' }; const kept = { as: 'KEPT', name: null, settingUp: false, bound: [] } as const;
@@ -192,8 +192,8 @@ describe('a saved plan', () => {
   it('whose wallet is not verified here says so, and never only that it could not be saved', async () => {
     plans = { ...plans, opening: 'GUARDIAN_PREPARE_WORKFLOW_UNFINISHED' }; vi.mocked(plans.keep).mockResolvedValue(false); vi.mocked(ports.verified).mockResolvedValue(false); const kept = { as: 'KEPT', name: null, settingUp: false, bound: null } as const;
     // The Saved plans page verifies the wallet it lists, which may be another one than that of the Canvas.
-    expect(await run(open(kept))).toEqual({ status: 'FAILED', text: 'The plan on the Canvas stays open. It cannot be saved until wallet 0xa1a1…a1a1 is verified: press “Save plan” on the Canvas.', recall: 'Flofi could not do what the user asked in their account, and said why.', card: { kind: 'PAGE', page: 'SAVED_PLANS' } });
-    expect(ports.verified).toHaveBeenCalledWith(owner, 'workflow-9'); plans = { ...plans, owner: { namespace: 'solana', address: SOL } }; expect(await runAccountWrite(ID, { op: 'PLAN_NEW', leaves: kept }, ports, 'PT')).toMatchObject({ text: expect.stringMatching(/^O plano no Canvas continua aberto.*0xa1a1…a1a1/), card: null });
+    expect(await run(open(kept))).toEqual({ status: 'FAILED', text: 'The plan stays on the Canvas. To save it, verify wallet 0xa1a1…a1a1: you sign a message, and no funds move.', recall: 'Flofi could not do what the user asked in their account, and said why.', card: null, verify: { owner, canvas: 'workflow-9' } });
+    expect(ports.verified).toHaveBeenCalledWith(owner, 'workflow-9'); plans = { ...plans, owner: { namespace: 'solana', address: SOL } }; expect(await runAccountWrite(ID, { op: 'PLAN_NEW', leaves: kept }, ports, 'PT')).toMatchObject({ text: expect.stringMatching(/^O plano continua no Canvas.*0xa1a1…a1a1/), card: null });
     expect(plans.open).not.toHaveBeenCalled(); expect(plans.startNew).not.toHaveBeenCalled();
     // Any other reason, or none that could be read, is not taken for that one.
     for (const other of [true, null]) { vi.mocked(ports.verified).mockResolvedValueOnce(other); expect((await run(open(kept))).text).toBe('The plan on the Canvas could not be saved, so it stays open.'); } vi.mocked(ports.verified).mockRejectedValueOnce(Error('network')); expect((await run(open(kept))).text).toBe('The plan on the Canvas could not be saved, so it stays open.');

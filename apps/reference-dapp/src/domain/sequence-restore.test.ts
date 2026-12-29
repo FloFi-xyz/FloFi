@@ -5,7 +5,7 @@ import { lintWorkflow } from '@defi-workflow-engine/reference-linter';
 import { CopilotSession, act, intent } from './copilot-session.test-harness';
 import { setActiveNetworkScope } from './network-scope';
 import { sameStepKeys, sameStepNode, sequenceCursor, stepNodeKey, stepRuntimeWorkflow, validCompletions, workflowSequence } from './workflow-sequence';
-import { completedByRecord, ownerByRecord, proveCompletions, storedCompletions, type RecordReader, type StoredCompletion } from './sequence-restore';
+import { completedByRecord, followedPointers, keptPointers, openRecord, ownerByRecord, payerByRecord, proveCompletions, storedCompletions, type RecordReader, type StoredCompletion } from './sequence-restore';
 import { registerFixtureCatalogs, resetNetworkCatalogs } from './intelligence/intelligence.test-harness';
 
 beforeAll(registerFixtureCatalogs);
@@ -167,7 +167,7 @@ describe('BUILD AAVE-V3-EXPANSION-001 sequence restoration after a refresh', () 
     // Two proven amounts that disagree stay unverified (retry), never a new step and never a funded one.
     expect(await proveCompletions(pointer('5'), s.workflow, sequence, read(record(proof)))).toEqual({ unreadable: true, proven: [] });
     // A bridge that is not reconciled is withheld for another status check.
-    expect(await proveCompletions(pointer(null), s.workflow, sequence, read({ ...record(proof), verdict: 'PENDING' }))).toEqual({ unreadable: true, proven: [] });
+    expect(await proveCompletions(pointer(null), s.workflow, sequence, read({ ...record(proof), verdict: 'PENDING' }))).toEqual({ unreadable: true, proven: [], open: false });
     // The proven delivery binds the Aave Supply: a below-cap delivery re-authors the Supply at exactly what arrived (same USDC, 6 decimals);
     // a zero delivery binds nothing; an unproven delivery binds nothing and the Supply keeps no runtime amount of its own.
     const supplyStep = sequence.steps[1]!, below = await proveCompletions(pointer(null), s.workflow, sequence, read(record({ ...proof, amount: '9500000' }, '9500000')));
@@ -232,5 +232,41 @@ describe('V2-QA-019 a restored workflow keeps its completed steps', () => {
     expect(sameStepKeys('{"a":1,"b":[1,2]}', '{"b":[1,2],"a":1}')).toBe(true);
     expect(sameStepKeys('{"a":[1,2]}', '{"a":[2,1]}')).toBe(false);
     expect(sameStepKeys('not json', '{}')).toBe(false);
+  });
+});
+
+describe('BUILD-FLOFI-EXECUTION-CONTINUITY-FIX-001 (P02): the pointers of a sequence whose current step is running', () => {
+  const pointer = (index: number, runKey: string, kind = 'universal'): StoredCompletion => ({ nodeId: `node-00${index}`, node: `{"n":${index}}`, kind, runKey, received: null });
+  const one = pointer(1, 'run-0001'), two = pointer(2, 'run-0002'), three = pointer(3, 'run-0003');
+  it('keeps the running step after the completed ones, and never one that follows another history', () => {
+    expect(followedPointers([one], [one], two, true)).toEqual([one, two]);
+    expect(followedPointers([one, two], [one], two, true)).toBeNull();
+    expect(keptPointers([one, two], [one])).toEqual([one, two]);
+    expect(keptPointers([one, two, three], [one, two])).toEqual([one, two, three]);
+    expect(keptPointers([three, two], [one])).toEqual([one]);
+  });
+  it('drops it only when that very run ended without completing', () => {
+    expect(followedPointers([one, two], [one], two, false)).toEqual([one]);
+    expect(followedPointers([one, two], [one], pointer(2, 'run-0009'), false)).toBeNull();
+    expect(followedPointers([one], [one], pointer(2, 'run-0002', 'fork-swap'), true)).toBeNull();
+  });
+  it('a record is open only when a request of it may have reached the network', () => {
+    for (const state of ['SUBMITTING', 'PENDING', 'CONFIRMED', 'SUBMISSION_RESULT_UNKNOWN']) expect(openRecord({ verdict: 'PENDING', attempts: [{ state }] }), state).toBe(true);
+    for (const state of ['PREPARED', 'CANCELLED', 'NOT_SUBMITTED']) expect(openRecord({ verdict: 'PENDING', attempt: { state } }), state).toBe(false);
+    expect(openRecord({ verdict: 'RECONCILED', attempts: [{ state: 'CONFIRMED' }] })).toBe(false); expect(openRecord({ verdict: 'PENDING', attempts: [] })).toBe(false);
+  });
+});
+describe('BUILD-FLOFI-EXECUTION-CONTINUITY-FIX-001: what ran, and who pays', () => {
+  it('an approval alone, a declined request or one that was only prepared is not a step that ran; a swap waiting for its outcome is', () => {
+    const swap = (state: string, step = 'swap', more = {}) => ({ outcome: null, divergence: null, attempts: [{ step: 'approval', state: 'CONFIRMED' }, { step, state }], ...more });
+    expect(['PENDING', 'HASH', 'UNKNOWN', 'CONFIRMED'].map(state => openRecord(swap(state)))).toEqual([true, true, true, true]);
+    expect([swap('CONFIRMED', 'approval'), swap('REJECTED'), swap('PREPARED'), swap('PENDING', 'swap', { outcome: {} }), { outcome: null, attempts: [] }].map(openRecord)).toEqual([false, false, false, false, false]);
+    expect(['APPROVAL', 'APPROVE_TOKEN0'].map(step => openRecord({ verdict: 'PENDING', attempts: [{ step, state: 'CONFIRMED' }] }))).toEqual([false, false]);
+    expect(openRecord({ verdict: 'PENDING', attempts: [{ step: 'DEPOSIT', state: 'CONFIRMED' }] })).toBe(true);
+  });
+  it('a cross-chain order is paid by the wallet it was prepared for, not by who receives it', () => {
+    const order = { owner: 'payer-wallet', review: { recipient: '0x' + 'ab'.repeat(20), route: { sourceChain: 'solana:mainnet', destinationChain: 'eip155:42161' } } };
+    expect(payerByRecord('universal', order)).toBe('payer-wallet'); expect(ownerByRecord('universal', order)).toBe('0x' + 'ab'.repeat(20)); expect(payerByRecord('universal', null)).toBeNull();
+    expect(payerByRecord('solana-transfer', { review: { owner: 'sender' } })).toBe('sender');
   });
 });

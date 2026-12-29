@@ -29,6 +29,13 @@ describe('Dashboard consumes existing execution truth', () => {
     expect(projectDashboardRun(run('FAILED')).status).toBe('Needs attention');
     expect(projectDashboardRun(run('PARTIALLY_COMPLETED')).status).toBe('Partially completed');
   });
+  it('P01: a delivery waiting for its network to finalize it is in progress and asks nothing of the person; an unverified claim still does', () => {
+    const settling = (errorCode: string) => projectDashboardRun({ ...run('IN_FLIGHT'), flow: 'crosschain-universal', needsObservation: true, errorCode });
+    expect(settling('UNIVERSAL_AWAITING_FINALITY')).toMatchObject({ status: 'In progress', attention: [] });
+    // The worker gave up checking it: that flag is never hidden.
+    expect(projectDashboardRun({ ...run('IN_FLIGHT'), flow: 'crosschain-universal', needsObservation: true, attentionRequired: true, errorCode: 'UNIVERSAL_AWAITING_FINALITY' }).attention).not.toEqual([]);
+    expect(settling('UNIVERSAL_DELIVERY_NOT_INDEPENDENTLY_VERIFIABLE').attention).toEqual(['Awaiting an execution status check']);
+  });
   it('keeps simulated/authorized records distinct from execution history completion', () => {
     expect(projectDashboardRun(run('AUTHORIZED')).status).toBe('Not started');
     expect(currentDashboardRun('Workflow', { started: false } as ExecutionLifecycle)).toBeNull();
