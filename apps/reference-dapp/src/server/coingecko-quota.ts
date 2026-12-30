@@ -79,7 +79,7 @@ const demo = (env: Env) => (env.COINGECKO_API_PLAN ?? 'demo') === 'demo' && env.
 // On `globalThis`: the web server's start and its routes can be separate bundles of one process.
 const holder = globalThis as unknown as Record<symbol, { store: QuotaStore | null; quota: CoinGeckoQuota | null } | undefined>;
 const shared = holder[Symbol.for('flofi.coingecko-quota')] ??= { store: null, quota: null };
-/** Said once by a process that has its database: the API and the worker (`backend/main.ts`), the web server (`instrumentation.ts`). */
+/** Said once by a process that has its database: the API and the worker (`backend/main.ts`), the web server (`platform-state-host.ts`, `web-quota-store.ts`). */
 export function useCoinGeckoQuotaStore(store: QuotaStore): void { shared.store = store; }
 /** This process's one count. */
 export function deploymentCoinGeckoQuota(env: Env = process.env): CoinGeckoQuota {

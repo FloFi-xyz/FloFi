@@ -14373,7 +14373,7 @@
         "apps/reference-dapp/src/server/solana-holders.ts",
         "apps/reference-dapp/src/server/coingecko-quota.ts",
         "apps/reference-dapp/src/server/market-data.ts",
-        "apps/reference-dapp/src/instrumentation.ts"
+        "apps/reference-dapp/src/server/web-quota-store.ts"
       ],
       "suites": [
         "app.server.market-overview",
