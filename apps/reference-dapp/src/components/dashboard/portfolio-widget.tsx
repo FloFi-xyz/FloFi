@@ -4,6 +4,7 @@ import { TokenUnitsText } from '../token-amount-text';
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { useLocale } from '../../i18n/locale';
 import { COINGECKO_API_URL } from '../../domain/market-overview';
+import { DEXSCREENER_URL, PRICE_SOURCE_NAMES } from '../../domain/market-provider';
 import { walletPortfolio } from '../../app/portfolio-action';
 import { formatObservedAt, formatAllocationShare, portfolioAllocation, portfolioOnNetwork, exactTokenAmount, formatTokenAmount, formatUsdPrice, formatUsdValue, holdingKey, partialValuation, portfolioSummary, priceObservedAt, shortAddress,
   type PortfolioHolding, type PortfolioNetwork, type PortfolioNetworkId, type WalletPortfolio, type WalletPortfolioResult } from '../../domain/wallet-portfolio';
@@ -158,16 +159,17 @@ function PortfolioBody({ portfolio, expanded, copied, summaryButton, toggle, col
   const top = summary.pricedCount ? summary.holdings.filter(holding => holding.valueUsd !== null).slice(0, 3) : summary.top;
   const pricesAt = formatObservedAt(priceObservedAt(portfolio), language), updated = formatObservedAt(portfolio.observedAt, language);
   const coinGecko = portfolio.holdings.some(h => h.price?.source === 'COINGECKO');
+  const dexScreener = portfolio.holdings.some(h => h.price?.source === 'DEXSCREENER');
   const chainlink = portfolio.holdings.some(h => h.price?.source === 'CHAINLINK');
   const fixture = portfolio.holdings.some(holding => holding.price?.source === 'FIXTURE');
   const unpricedNote = portfolio.unpricedCount === 1 ? tr('1 holding has no available valuation.') : tr('{0} holdings have no available valuation.', portfolio.unpricedCount);
   const empty = tr(summary.read.length ? 'No balances found on the networks read.' : 'Wallet balances are unavailable right now.');
-  const priceNote = !count || coinGecko ? null : !portfolio.priceSource ? tr('USD values are unavailable on this deployment.')
+  const priceNote = !count || coinGecko || dexScreener ? null : !portfolio.priceSource ? tr('USD values are unavailable on this deployment.')
     : portfolio.unpricedCount > 0 ? tr('Only assets with a verified Chainlink USD feed on this deployment are priced. Other assets show no value.') : null;
   return <>
     <div className={styles.totalLine}>
       <strong className={styles.total}>{portfolio.pricedTotalUsd !== null ? `≈ ${formatUsdValue(portfolio.pricedTotalUsd, language)}` : '—'}</strong>
-      {portfolio.pricedTotalUsd !== null ? <span className={styles.caption}>{partialValuation(portfolio) && <>{tr('Partial balance')} · </>}{tr('Verified prices only')}{coinGecko && <> · <a href={COINGECKO_API_URL} target="_blank" rel="noopener noreferrer">CoinGecko</a></>}{updated && <> · {tr('updated {0}', updated)}</>}</span>
+      {portfolio.pricedTotalUsd !== null ? <span className={styles.caption}>{partialValuation(portfolio) && <>{tr('Partial balance')} · </>}{tr('Verified prices only')}{coinGecko && <> · <a href={COINGECKO_API_URL} target="_blank" rel="noopener noreferrer">CoinGecko</a></>}{dexScreener && <> · <a href={DEXSCREENER_URL} target="_blank" rel="noopener noreferrer">DEX Screener</a></>}{updated && <> · {tr('updated {0}', updated)}</>}</span>
         : <span className={styles.caption}>{count ? <>{tr('Holdings: {0}', count)} · {tr(portfolio.priceSource ? 'No verified USD price for these assets.' : 'USD values are unavailable on this deployment.')}</> : empty}</span>}
     </div>
     {(summary.unavailable.length > 0 || summary.partial.length > 0) && <div className={styles.coverage}>
@@ -193,7 +195,7 @@ function PortfolioBody({ portfolio, expanded, copied, summaryButton, toggle, col
         <p className={styles.note}>{tr('Allocation includes priced holdings only.')}</p>
         {summary.pricedCount > 0 && pricesAt && <p className={styles.note}>{fixture
           ? tr('Prices: test fixture (MOCKED), observed {0}. Not market data.', pricesAt)
-          : coinGecko ? <>{tr('Prices observed {0}.', pricesAt)} {chainlink && 'Chainlink · '}CoinGecko</>
+          : coinGecko || dexScreener ? <>{tr('Prices observed {0}.', pricesAt)} {[chainlink && 'Chainlink', coinGecko && 'CoinGecko', dexScreener && 'DEX Screener'].filter(Boolean).join(' · ')}</>
           : tr('Prices: Chainlink USD feeds on Base, observed {0}. Values are estimates, not quotes.', pricesAt)}</p>}
         {priceNote && <p className={styles.note}>{priceNote}</p>}
       </div>
@@ -238,7 +240,7 @@ function PortfolioDetails({ portfolio, copied, copy, collapse }: { portfolio: Wa
             <span><strong>{holding.symbol}</strong><small title={holding.address ?? undefined}>{holding.name}</small></span></span></th>
           <td>{holding.network}</td>
           <BalanceCell holding={holding}/>
-          <td className={`${styles.end} numeric`} title={holding.price?.source === 'COINGECKO' ? 'CoinGecko' : holding.price?.source === 'CHAINLINK' ? 'Chainlink' : undefined}>{holding.price ? formatUsdPrice(holding.price.usd, language) : tr('Unavailable')}</td>
+          <td className={`${styles.end} numeric`} title={PRICE_SOURCE_NAMES[holding.price?.source ?? '']}>{holding.price ? formatUsdPrice(holding.price.usd, language) : tr('Unavailable')}</td>
           <td className={`${styles.end} numeric`}>{holding.valueUsd !== null ? formatUsdValue(holding.valueUsd, language) : tr('Valuation unavailable')}</td>
         </tr>)}</tbody>
         {portfolio.pricedTotalUsd && <tfoot><tr><th scope="row" colSpan={4}>{tr('Priced holdings')}</th>

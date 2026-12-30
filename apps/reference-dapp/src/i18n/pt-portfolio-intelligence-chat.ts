@@ -117,6 +117,8 @@ export const portuguesePortfolioIntelligenceChat: Readonly<Record<string, string
   'Value covered': 'Valor coberto',
   'An estimate from price moves only, as if your current balances had been held the whole period: not profit, and not your actual return (deposits, withdrawals, transfers and trades are not counted).': 'Uma estimativa só pela variação de preço, como se os saldos atuais tivessem sido mantidos o período todo: não é lucro nem o seu retorno real (depósitos, saques, transferências e negociações não são contados).',
   'Price change': 'Variação de preço',
+  'CoinGecko did not answer for some assets: DEX Screener\'s price of each one\'s most liquid pair is used, retrieved {0}; not executable quotes.':
+    'A CoinGecko não respondeu para alguns ativos: vale o preço da DEX Screener no par mais líquido de cada um, lido em {0}; não são cotações executáveis.',
   'On the current balance': 'No saldo atual',
   'Balances read on chain: {0}.': 'Saldos lidos onchain: {0}.',
   'Prices: CoinGecko onchain reference, {0} (cached after a failed refresh); not executable quotes.': 'Preços: referência onchain da CoinGecko, {0} (do cache após uma atualização com falha); não são cotações executáveis.',

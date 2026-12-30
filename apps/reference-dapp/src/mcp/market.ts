@@ -8,6 +8,7 @@
  * CoinGecko's names, symbols, labels and pool names are untrusted data: control, bidirectional and invisible characters are removed and lengths bounded, and descriptions, links and
  * social handles are not returned. CoinGecko's key, request headers and error texts never appear: failures are closed codes.
  */
+import { DEXSCREENER_URL, marketProviderNames, marketProviders, type MarketProvider } from '../domain/market-provider.ts';
 import { COINGECKO_API_URL } from '../domain/market-overview.ts';
 import { Type } from '@sinclair/typebox';
 import { SOLANA_MAINNET_CHAIN, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
@@ -125,6 +126,12 @@ export function tokenIdentity(token: { readonly chain: string; readonly address:
     ...strategyFields({ chain, address, decimals }) };
 }
 export const MARKET_SOURCE = { provider: 'coingecko', api: 'onchain', dataset: 'GeckoTerminal', url: COINGECKO_API_URL } as const;
+/** Who the figures of an answer came from: CoinGecko's own entry, or every provider used when it was not CoinGecko alone. */
+export const marketSourceOf = (providers?: readonly MarketProvider[]) => !providers || providers.every(provider => provider === 'coingecko') ? MARKET_SOURCE
+  : { provider: providers[0]!, providers, name: marketProviderNames(providers), ...providers[0] === 'solana-rpc' ? {} : { url: providers[0] === 'coingecko' ? COINGECKO_API_URL : DEXSCREENER_URL } };
+/** The notes naming the providers an answer really used. */
+export const notesFrom = (notes: readonly string[], providers?: readonly MarketProvider[]) => !providers || providers.every(provider => provider === 'coingecko') ? notes
+  : notes.map(note => note.replace(/CoinGecko \(GeckoTerminal\)|CoinGecko(?! filtered| lists)/g, marketProviderNames(providers)));
 export const MARKET_NOTES = Object.freeze([
   'Reference market data from CoinGecko: not a recommendation, not an executable quote and not a safety assessment. Executable amounts come only from FloFi\'s ' +
     'simulation and the owner\'s Review.',
@@ -155,10 +162,10 @@ export function discoveryOutput(mode: DiscoveryMode, read: Extract<DiscoveryRead
   const result = read.result;
   return { ok: true, readOnly: true, mode, outcome: read.kind, network: networkIdentity(result.chain)?.key, chain: result.chain, request: asked,
     pools: result.pools.map(poolView), tokens: result.tokens.map(token => ({ ...tokenIdentity(token.token), pools: token.pools })),
-    coverage: { ...result.coverage, meaning: COVERAGE_MEANING[result.coverage.kind] }, counts: result.counts,
-    sources: result.sources, retrievedAt: result.retrievedAt, stale: result.stale, degraded: result.degraded, source: MARKET_SOURCE,
-    notes: [...MARKET_NOTES, 'Pool figures (price, liquidity, volume, price change, FDV) are the listed pool\'s own, not the token\'s across all its pools.',
-      ...result.degraded ? ['Some CoinGecko lists could not be read: the result is partial.'] : [],
+    coverage: { ...result.coverage, meaning: notesFrom([COVERAGE_MEANING[result.coverage.kind]], result.providers)[0]! }, counts: result.counts,
+    sources: result.sources, retrievedAt: result.retrievedAt, stale: result.stale, degraded: result.degraded, source: marketSourceOf(result.providers),
+    notes: [...notesFrom(MARKET_NOTES, result.providers), 'Pool figures (price, liquidity, volume, price change, FDV) are the listed pool\'s own, not the token\'s across all its pools.',
+      ...result.degraded ? ['Some market lists could not be read: the result is partial.'] : [],
       ...result.stale ? ['Some CoinGecko answers were served from FloFi\'s cache after a failed refresh.'] : []] };
 }
 
@@ -189,10 +196,12 @@ export function researchOutput(outcome: Extract<TokenResearchOutcome, { kind: 'O
     // An observation may quote CoinGecko's own text (a holder label, a DEX name): sanitized like every other CoinGecko text.
     observations: r.observations.map(item => ({ code: item.code, text: untrustedText(item.text, 300),
       values: Object.fromEntries(Object.entries(item.values).map(([key, value]) => [key, typeof value === 'string' ? untrustedText(value, 60) : value])) })),
-    limitations: r.limitations, sections: r.sections, retrievedAt: r.retrievedAt, stale: r.stale, source: MARKET_SOURCE,
-    notes: [...MARKET_NOTES, ...r.notices.map(notice => notice.text),
+    limitations: r.limitations, sections: r.sections, retrievedAt: r.retrievedAt, stale: r.stale, source: marketSourceOf(r.source.providers),
+    notes: [...notesFrom(MARKET_NOTES, r.source.providers), ...notesFrom(r.notices.map(notice => notice.text), r.source.providers),
       ...outcome.kind === 'PARTIAL' ? ['Some sections could not be read (each section says why, PLAN_REQUIRED for a paid CoinGecko capability); nothing was estimated in their place.'] : []] };
 }
+/** Every provider the compared tokens' figures came from. */
+export const comparedProviders = (entries: readonly object[]): readonly MarketProvider[] => marketProviders(entries.flatMap(entry => 'providers' in entry ? entry.providers as readonly MarketProvider[] : 'figures' in entry ? ['coingecko' as const] : []));
 /** The research's own figures, side by side (selected, never recomputed). */
 export function comparisonEntry(outcome: Extract<TokenResearchOutcome, { kind: 'OK' | 'PARTIAL' }>) {
   const r = outcome.research, top10 = r.holders?.top?.concentration.top10Percentage ?? r.holders?.distribution?.find(bucket => bucket.bucket === 'top_10')?.percentage ?? null;
@@ -201,7 +210,7 @@ export function comparisonEntry(outcome: Extract<TokenResearchOutcome, { kind: '
       totalReserveUsd: r.market?.totalReserveUsd ?? null, volume24hUsd: r.market?.volume24hUsd ?? null, holdersCount: r.holders?.count ?? null, top10HolderPercentage: top10,
       priceChangePercentage: r.history?.summary.changePercentage ?? null, priceHistory: r.history ? { source: r.history.source, from: r.history.summary.from, to: r.history.summary.to } : null,
       transactions24h: r.pools?.transactions24h ?? null, poolsRead: r.pools?.pools.length ?? 0 },
-    security: securityOf(r), retrievedAt: r.retrievedAt, stale: r.stale,
+    security: securityOf(r), retrievedAt: r.retrievedAt, stale: r.stale, ...r.source.providers ? { providers: r.source.providers } : {},
     unavailableSections: r.sections.filter(section => section.outcome !== 'OK').map(section => ({ section: section.section, reason: section.reason })) };
 }
 
@@ -219,7 +228,7 @@ function assetView(asset: PortfolioAsset) {
 }
 export const PORTFOLIO_DEFINITIONS = Object.freeze({
   valuation: 'Balances are read on chain by FloFi (native coins and verified tokens); values use FloFi\'s verified price feed first, and CoinGecko\'s onchain ' +
-    'reference price of each exact asset where no feed serves it (valueSource says which). An unvalued holding is listed with its reason and the total is then partial. ' +
+    'reference price of each exact asset where no feed serves it, or DEX Screener\'s where CoinGecko does not answer (valueSource says which). An unvalued holding is listed with its reason and the total is then partial. ' +
     'Wallet balances only: DeFi positions and debts are not included (get_portfolio reads them and gives the total over all of it).',
   units: 'amount is the display balance in base units. With STOCK_MULTIPLIER it represents shares. tokenUnits is the on-chain balance priced in token units.',
   priceMoves: 'change24hPercentage and period.changePercentage are price moves of the tokens (CoinGecko), not the wallet\'s profit or loss.',
@@ -232,8 +241,8 @@ export const PORTFOLIO_DEFINITIONS = Object.freeze({
 });
 export function portfolioWalletOutput(analysis: PortfolioAnalysis, kind: 'OK' | 'PARTIAL') {
   const onchain = analysis.assets.some(a => a.valueSource === 'COINGECKO');
-  const native = analysis.assets.some(a => a.valueSource === 'COINGECKO_NATIVE');
-  const source = onchain && !native ? MARKET_SOURCE : native ? { provider: 'coingecko', url: COINGECKO_API_URL } : null;
+  const native = analysis.assets.some(a => a.valueSource === 'COINGECKO_NATIVE'), dex = analysis.assets.some(a => a.valueSource === 'DEXSCREENER');
+  const source = dex ? marketSourceOf(onchain || native ? ['coingecko', 'dexscreener'] : ['dexscreener']) : onchain && !native ? MARKET_SOURCE : native ? { provider: 'coingecko', url: COINGECKO_API_URL } : null;
   return { read: true, outcome: kind, wallet: { namespace: analysis.chain === SOLANA_MAINNET_CHAIN ? 'solana' : 'eip155', address: analysis.owner },
     network: networkIdentity(analysis.chain)?.key ?? analysis.chain, chain: analysis.chain, observedAt: analysis.observedAt,
     ...analysis.networks ? { networks: analysis.networks } : {},

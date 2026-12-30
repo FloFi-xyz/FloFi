@@ -54,6 +54,8 @@ export const relayCurrency = (network: UniversalNetwork, token: UniversalToken) 
 const sameCurrency = (network: UniversalNetwork, a: unknown, b: string) => typeof a === 'string' && (network.ecosystem === 'EVM' ? a.toLowerCase() === b.toLowerCase() : a === b);
 const vmOf = (slug: string) => slug === 'solana' ? 'solana-vm' as const : slug === 'bitcoin' ? 'bitcoin-vm' as const : 'ethereum-vm' as const;
 /** Each EVM mainnet's pinned wrapped-native token (WETH9), as `chain:address`. */
+/** Whether this is the chain's own wrapped-native token, by the exact address of FloFi's catalog. */
+export const isPinnedWrappedNative = (chain: string, address: string): boolean => WRAPPED_NATIVE.has(`${chain}:${address.toLowerCase()}`);
 const WRAPPED_NATIVE: ReadonlyMap<string, string> = new Map([BASE_BASE_ASSETS, ARBITRUM_BASE_ASSETS, ETHEREUM_BASE_ASSETS, ROBINHOOD_BASE_ASSETS]
   .flatMap(catalog => catalog.assets.filter(asset => asset.assetClass === 'WRAPPED_NATIVE' && asset.address).map(asset => [`${asset.chain}:${asset.address!.toLowerCase()}`, asset.symbol] as const)));
 /**
@@ -121,6 +123,8 @@ export function normalizeRelayQuote(raw: unknown, r: UniversalQuoteRequest): Uni
   if (!pays(inputCurrency) && !unwrapping) fail('RELAY_PAYMENT_MISMATCH');
   const paidCurrency = unwrapping ? EVM_ZERO_ADDRESS : inputCurrency;
   const order = verifyRelayOrder(orderData, { orderId, sourceSlug: S.providers.relay.slug, destinationSlug: D.providers.relay.slug, inputCurrency: paidCurrency, outputCurrency,
+    // KAN-161: only the destination's own pinned WETH may have its refund alternative in that network's native ETH.
+    ...D.ecosystem === 'EVM' && r.outputToken.kind === 'TOKEN' && WRAPPED_NATIVE.has(`${D.chain}:${outputCurrency.toLowerCase()}`) ? { wrappedOutputNative: EVM_ZERO_ADDRESS } : {},
     amount: r.amount, owner: r.owner, recipient: r.recipient, slippageBps: r.slippageBps, nowSeconds: Math.floor(r.nowMs / 1000), vmOf });
 
   // The summary must agree with the order and with FloFi's token facts.

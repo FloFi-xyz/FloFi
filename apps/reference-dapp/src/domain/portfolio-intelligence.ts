@@ -37,7 +37,7 @@ export const PORTFOLIO_MAX_DAYS = 30;
 /** Holdings (largest value first) whose price history is read for a period longer than a day: each costs one or two CoinGecko requests. */
 export const PORTFOLIO_HISTORY_ASSETS = 5;
 
-export type PortfolioValueSource = 'COINGECKO' | 'COINGECKO_NATIVE' | 'CHAINLINK' | 'FIXTURE';
+export type PortfolioValueSource = 'COINGECKO' | 'COINGECKO_NATIVE' | 'DEXSCREENER' | 'CHAINLINK' | 'FIXTURE';
 /** Why a holding has no value: no shown balance, a balance basis a reference price does not describe, no price, or prices that could not be read. */
 export type PortfolioUnvaluedReason = 'BALANCE_UNAVAILABLE' | 'DISPLAY_BASIS_UNSUPPORTED' | 'NO_PRICE' | 'PRICES_UNAVAILABLE';
 export type PortfolioPeriodMove = {

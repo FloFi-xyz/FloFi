@@ -87,7 +87,7 @@ import { centsText, signedCents } from '../domain/portfolio-intelligence.ts';
 import { SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
 import type { PortfolioSnapshot } from '../domain/portfolio-snapshot.ts';
 import type { YieldReadPort } from '../domain/yield-market.ts';
-import { comparisonEntry, discoveryOutput, MARKET_SOURCE, MARKET_NETWORKS, MARKET_NOTES, marketChain, marketTokenInput, MarketSchemas, MultichainMarketSchemas, PORTFOLIO_DEFINITIONS, portfolioWalletOutput, researchOutput, type MarketReadPort,
+import { comparedProviders, comparisonEntry, discoveryOutput, marketSourceOf, notesFrom, MARKET_NETWORKS, MARKET_NOTES, marketChain, marketTokenInput, MarketSchemas, MultichainMarketSchemas, PORTFOLIO_DEFINITIONS, portfolioWalletOutput, researchOutput, type MarketReadPort,
   type MarketWalletReader } from './market.ts';
 import { compareView, discoverView, HISTORY_CODES, historyView as yieldHistoryView, noSource, nothingRead, partly, portfolioYieldView, registeredLendingIds, sourcesView, yieldQuery, YieldSchemas } from './yield.ts';
 
@@ -1342,8 +1342,8 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
       return first.kind === 'UNAVAILABLE' ? marketUnavailable(sectionReason(first.sections), { tokens }) : failWith(first.kind === 'NOT_FOUND' ? 'MARKET_TOKEN_NOT_FOUND'
         : 'MARKET_REQUEST_INVALID', { tokens });
     }
-    return { ok: true, readOnly: true, complete: tokens.every(token => token.outcome === 'OK'), tokens, source: MARKET_SOURCE,
-      notes: [...MARKET_NOTES, 'Each figure is the token\'s own research as CoinGecko states it; FloFi compares nothing beyond placing them side by side.'], authority: AUTHORITY };
+    return { ok: true, readOnly: true, complete: tokens.every(token => token.outcome === 'OK'), tokens, source: marketSourceOf(comparedProviders(tokens)),
+      notes: [...notesFrom(MARKET_NOTES, comparedProviders(tokens)), 'Each figure is the token\'s own research as its source states it; FloFi compares nothing beyond placing them side by side.'], authority: AUTHORITY };
   };
   register('compare_solana_tokens', 'Compare Solana tokens', 'The same CoinGecko research for 2 to 4 Solana tokens by exact mint, side by side: price, market cap, FDV, ' +
     'reserve, volume, holders, top-10 holder share, price change over the history read, 24h buys and sells, and CoinGecko\'s factual indicators. A token that could ' +

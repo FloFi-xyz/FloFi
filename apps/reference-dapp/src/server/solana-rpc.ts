@@ -11,7 +11,7 @@ import { metered } from '../platform/operation-meter.ts';
  * recorded signature, within the window its blockhash allowed.
  */
 const methods = new Set(['getGenesisHash', 'getSlot', 'getMultipleAccounts', 'getTokenAccountsByOwner', 'getLatestBlockhash', 'getBlockHeight', 'getFeeForMessage', 'simulateTransaction', 'getMinimumBalanceForRentExemption',
-  'getSignatureStatuses', 'getTransaction', 'getSignaturesForAddress', 'getBlock', 'sendTransaction']);
+  'getSignatureStatuses', 'getTransaction', 'getSignaturesForAddress', 'getBlock', 'getTokenLargestAccounts', 'sendTransaction']);
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const exactKeys = (value: unknown, keys: readonly string[]): value is Record<string, unknown> =>

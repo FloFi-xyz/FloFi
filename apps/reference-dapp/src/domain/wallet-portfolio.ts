@@ -25,7 +25,7 @@ export type PortfolioProvenance = 'PUBLIC_MAINNET' | 'MOCKED';
 export type PortfolioNetworkStatus = 'READ' | 'UNAVAILABLE' | 'NOT_ENABLED';
 /** Of a READ network: every listed token was checked (`ALL`), some were not (`PARTIAL`), or only the native balance was read. */
 export type PortfolioTokenCoverage = 'ALL' | 'PARTIAL' | 'NATIVE_ONLY';
-export type PortfolioPriceSource = 'CHAINLINK' | 'FIXTURE' | 'COINGECKO';
+export type PortfolioPriceSource = 'CHAINLINK' | 'FIXTURE' | 'COINGECKO' | 'DEXSCREENER';
 export type PortfolioAccount = { readonly ecosystem: PortfolioEcosystem; readonly address: string };
 export type PortfolioNetwork = {
   readonly id: PortfolioNetworkId; readonly name: string; readonly chain: string; readonly chainId: number | null;

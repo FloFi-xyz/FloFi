@@ -15,6 +15,7 @@
  */
 import { marketAssetFromCoin, marketAssetKey, MARKET_ASSET_PLATFORMS, priceHistoryFrom, type MarketAsset, type MarketAssetIdentity }
   from '../domain/market-asset';
+import { quotaFetch } from './coingecko-quota';
 import { coinGeckoConfig, MARKET_RETRY_MS, MARKET_SHARED_REVALIDATE_S, MARKET_WINDOW_MS, refusalPause, type CoinGeckoConfig } from './market-overview';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -89,4 +90,5 @@ export function createMarketAssetReader({ env, fetcher = fetch, now = Date.now }
   };
 }
 
-export const readMarketAsset = createMarketAssetReader({ env: process.env });
+/** A native coin's own price values balances; a contract's preview and every chart are browsing. */
+export const readMarketAsset = createMarketAssetReader({ env: process.env, fetcher: quotaFetch(url => /\/coins\/[a-z0-9-]+\?/.test(url) ? 'ESSENTIAL' : 'OPEN') });

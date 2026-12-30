@@ -11,7 +11,7 @@ export type PoolVolumeReader = (chain: string, pool: string) => Promise<PoolVolu
 type Provider = Pick<ReturnType<typeof createCoinGeckoOnchainProvider>, 'searchPools'> & { readonly mocked?: () => boolean };
 const same = (a: string, b: string) => a.startsWith('0x') ? a.toLowerCase() === b.toLowerCase() : a === b;
 export const poolVolumeReader = (provider: Provider): PoolVolumeReader => async (chain, pool) => {
-  const read = await provider.searchPools({ chain, query: pool }).catch(() => null);
+  const read = await provider.searchPools({ chain, query: pool, essential: true }).catch(() => null);
   if (!read || read.kind === 'UNAVAILABLE') return { ok: false, code: 'POOL_VOLUME_UNAVAILABLE' };
   if (read.kind !== 'OK') return { ok: false, code: 'POOL_VOLUME_NOT_STATED' };
   if (read.stale) return { ok: false, code: 'POOL_VOLUME_STALE' };

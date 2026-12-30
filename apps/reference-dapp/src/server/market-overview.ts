@@ -19,6 +19,7 @@
  */
 import { MARKET_ASSETS, fearGreedFromGlobal, marketCapHistoryFrom, marketFromGlobal, pricesFromSimplePrice, type MarketOverview }
   from '../domain/market-overview';
+import { QUOTA_HEADER, quotaFetch } from './coingecko-quota';
 import { isHostedDeployment } from './deployment';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -30,6 +31,8 @@ const PLANS = {
 } as const;
 /** CoinGecko's answers are shared for 15 minutes and held by an instance 5 minutes; a failed read is held per its kind. */
 export const MARKET_SHARED_REVALIDATE_S = 15 * 60;
+/** On the Demo plan the cards' shared answers last twice as long: its month has 10,000 calls (`coingecko-quota.ts`). */
+export const DEMO_SHARED_REVALIDATE_S = 30 * 60;
 export const MARKET_WINDOW_MS = 5 * 60_000;
 export const MARKET_RETRY_MS = 2 * 60_000;
 export const MARKET_LIMITED_MS = 15 * 60_000;
@@ -68,7 +71,7 @@ class SourceRefused extends Error {
   constructor(pause: number) { super('MARKET_SOURCE_FAILED'); this.pause = pause; }
 }
 export function refusalPause(response: Pick<Response, 'status' | 'headers'>): number {
-  if (![400, 401, 403, 429].includes(response.status)) return MARKET_RETRY_MS;
+  if (![400, 401, 403, 429].includes(response.status) || response.headers.has(QUOTA_HEADER)) return MARKET_RETRY_MS;
   const after = Number(response.headers.get('retry-after'));
   return Math.min(Math.max(MARKET_LIMITED_MS, Number.isFinite(after) ? after * 1000 : 0), MARKET_LIMITED_MAX_MS);
 }
@@ -92,7 +95,7 @@ export function createMarketOverviewReader({ env, fetcher = fetch, now = Date.no
 
   async function read(source: Source, config: CoinGeckoConfig): Promise<unknown> {
     const response = await fetcher(source.url(config), {
-      headers: { accept: 'application/json', ...source.headers(config) }, cache: 'force-cache', next: { revalidate: source.revalidate },
+      headers: { accept: 'application/json', ...source.headers(config) }, cache: 'force-cache', next: { revalidate: demo() ? DEMO_SHARED_REVALIDATE_S : source.revalidate },
       redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     if (!response.ok) throw new SourceRefused(refusalPause(response));
@@ -104,7 +107,9 @@ export function createMarketOverviewReader({ env, fetcher = fetch, now = Date.no
     return { marketCap: global?.marketCap ?? null, marketCapHistory: value('history') as MarketOverview['marketCapHistory'],
       prices: value('prices') as MarketOverview['prices'], fearGreed: global?.fearGreed ?? null };
   };
-  const due = () => SOURCES.filter(source => !(now() < (held.get(source.key)?.until ?? 0)));
+  // The market-cap chart is a paid endpoint: on the Demo plan it is never asked (a refusal costs a call), and the card shows BTC dominance.
+  const demo = () => (env.COINGECKO_API_PLAN ?? 'demo') === 'demo' && !coinGeckoHarness(env);
+  const due = () => SOURCES.filter(source => !(demo() && source.key === 'history') && !(now() < (held.get(source.key)?.until ?? 0)));
 
   async function refresh(config: CoinGeckoConfig): Promise<MarketOverview> {
     await Promise.all(due().map(async source => {
@@ -128,4 +133,4 @@ export function createMarketOverviewReader({ env, fetcher = fetch, now = Date.no
   };
 }
 
-export const readMarketOverview = createMarketOverviewReader({ env: process.env });
+export const readMarketOverview = createMarketOverviewReader({ env: process.env, fetcher: quotaFetch(url => url.includes('/simple/price?') ? 'ESSENTIAL' : 'OPEN') });

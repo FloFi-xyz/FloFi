@@ -256,6 +256,8 @@ function footer(analysis: PortfolioAnalysis, language: Language): string[] {
   if (analysis.prices.retrievedAt && analysis.assets.some(a => a.valueSource === 'COINGECKO')) lines.push(analysis.prices.stale
     ? translate(language, 'Prices: CoinGecko onchain reference prices (GeckoTerminal), retrieved {0} and served from FloFi\'s cache after a failed refresh; not executable quotes.', when(analysis.prices.retrievedAt, language))
     : translate(language, 'Prices: CoinGecko onchain reference prices (GeckoTerminal), retrieved {0}; not executable quotes.', when(analysis.prices.retrievedAt, language)));
+  if (analysis.prices.retrievedAt && analysis.assets.some(a => a.valueSource === 'DEXSCREENER'))
+    lines.push(translate(language, 'CoinGecko did not answer for some assets: DEX Screener\'s price of each one\'s most liquid pair is used, retrieved {0}; not executable quotes.', when(analysis.prices.retrievedAt, language)));
   if (analysis.assets.some(asset => asset.valueSource === 'COINGECKO_NATIVE'))
     lines.push(translate(language, 'Native ETH uses the CoinGecko Ether reference price.'));
   if (analysis.assets.some(asset => asset.tokenUnits))
@@ -425,6 +427,8 @@ function sourcesLine(analysis: PortfolioAnalysis, language: Language): string {
   if (analysis.prices.retrievedAt && analysis.assets.some(a => a.valueSource === 'COINGECKO')) parts.push(analysis.prices.stale
     ? translate(language, 'Prices: CoinGecko onchain reference, {0} (cached after a failed refresh); not executable quotes.', when(analysis.prices.retrievedAt, language))
     : translate(language, 'Prices: CoinGecko onchain reference, {0}; not executable quotes.', when(analysis.prices.retrievedAt, language)));
+  if (analysis.prices.retrievedAt && analysis.assets.some(a => a.valueSource === 'DEXSCREENER'))
+    parts.push(translate(language, 'CoinGecko did not answer for some assets: DEX Screener\'s price of each one\'s most liquid pair is used, retrieved {0}; not executable quotes.', when(analysis.prices.retrievedAt, language)));
   if (analysis.assets.some(asset => asset.valueSource === 'COINGECKO_NATIVE')) parts.push(translate(language, 'Native ETH uses the CoinGecko Ether reference price.'));
   if (analysis.assets.some(asset => asset.tokenUnits)) parts.push(translate(language, 'Stock token values use the on-chain token price and token count. Share amounts reflect the Robinhood multiplier.'));
   return parts.join(' ');

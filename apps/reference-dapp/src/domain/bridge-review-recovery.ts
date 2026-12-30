@@ -3,6 +3,7 @@ import { BITCOIN_MAINNET, hashArtifactBytes } from '@defi-workflow-engine/workfl
 import type { RouterRecord } from '../server/router-service';
 import type { UniversalRecord } from '../server/universal-router/service';
 import type { EditorState } from './editor';
+import { nativeDestinationRefund } from './financial-observation';
 import { shortDecimal } from './review-block';
 
 /**
@@ -68,6 +69,8 @@ export function bridgeReviewChanges(previous: RouterReviewShape | UniversalRevie
   compare('Network fee, at most', token(a.feePolicy.networkFeeUpperBound, a.feePolicy.networkFeeDecimals, a.feePolicy.networkFeeSymbol, 'up'),
     token(b.feePolicy.networkFeeUpperBound, b.feePolicy.networkFeeDecimals, b.feePolicy.networkFeeSymbol, 'up'));
   compare('Destination', a.recipient, b.recipient);
+  const refund = (r: UniversalReviewShape) => nativeDestinationRefund(r.route) ? 'ETH' : r.route.outputToken.symbol;
+  if (a.route.provider === 'relay' && b.route.provider === 'relay') compare('Refund on the destination network', refund(a), refund(b));
   compare('Provider', a.route.provider, b.route.provider);
   return changes;
 }

@@ -2,7 +2,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { encodeRelayDepositNative, relayOrderId, RELAY_EVM_DEPOSITORY, type RelayOrderData } from '@defi-workflow-engine/reference-compiler';
-import { UNIVERSAL_NETWORKS, universalRouteCommitment, type UniversalNetworkKey, type UniversalToken } from '@defi-workflow-engine/workflow-contracts';
+import { compareUniversalRoutes, UNIVERSAL_NETWORKS, universalRouteCommitment, type UniversalNetworkKey, type UniversalToken } from '@defi-workflow-engine/workflow-contracts';
+import { nativeDestinationRefund } from '../../domain/financial-observation.ts';
 import { createUniversalDiscovery } from './discovery.ts';
 import { normalizeRelayQuote, normalizeRelayStatus, relayQuoteBody, relayRefusal, type UniversalQuoteRequest } from './relay-provider.ts';
 
@@ -38,18 +39,43 @@ function requestOf(name: string, patch: Partial<UniversalQuoteRequest> = {}): { 
 const NAMES = ['sol-base', 'base-sol', 'rh-sol', 'arb-rh-eth', 'eth-sol-native', 'arb-sol', 'sol-arb-native'];
 const vmOf = (slug: string) => slug === 'solana' ? 'solana-vm' as const : 'ethereum-vm' as const;
 const clone = <T,>(value: T): T => structuredClone(value);
+const rehash = (raw: Raw, change: (o: RelayOrderData) => void) => {
+  change(raw.protocol.v2.orderData); raw.protocol.v2.orderId = relayOrderId(raw.protocol.v2.orderData, vmOf);
+};
 
 describe('BUILD-CROSSCHAIN-UNIVERSAL-001 Relay adapter (recorded live quotes)', () => {
-  // KAN-161. Public quote/v2, synthetic owner, 2026-12-30. Retain the protocol and the economic fields used by discovery.
-  it.each(['eth', 'weth'])('rejects a native destination refund on a %s → WETH order even for the correct owner', async input => {
-    const { raw, request } = requestOf(`base-arb-${input}-weth-20261230`, { slippageBps: 50 });
-    const data = raw.protocol.v2.orderData;
-    expect(data.output.payments[0].currency).toBe(request.outputToken.address);
-    expect(data.inputs[0].refunds[1]).toMatchObject({ chainId: 'arbitrum', recipient: request.owner, currency: '0x' + '0'.repeat(40) });
-    expect(() => normalizeRelayQuote(raw, request)).toThrow('RELAY_ORDER_REFUND_RECIPIENT_UNEXPECTED');
-    const discovery = createUniversalDiscovery({ now: () => new Date(request.nowMs), http: { post: async () => raw, get: async () => { throw new Error(); } } });
-    const result = await discovery.discover(request, ['relay']);
-    expect(result.candidates).toMatchObject([{ provider: 'relay', status: 'NO_ROUTE', reason: 'RELAY_ORDER_REFUND_RECIPIENT_UNEXPECTED', expectedOutput: null, minimumOutput: null }]);
+  // KAN-161. Complete public quote/v2 answers for the ticket's amount (0.00004), synthetic owner, 2026-12-30.
+  const NATIVE = '0x' + '0'.repeat(40), AT_50 = { slippageBps: 50 };
+  it.each([['eth', null], ['weth', { token: '0x4200000000000000000000000000000000000006', amount: '40000000000000' }]] as const)(
+    'KAN-161: the live %s → Arbitrum WETH order is executable; its destination refund alternative is that network\'s native ETH, to the same owner', async (input, unwrap) => {
+      const { raw, request } = requestOf(`base-arb-${input}-weth-20261230`, AT_50), refunds = raw.protocol.v2.orderData.inputs[0].refunds;
+      expect(refunds.map((r: Raw) => [r.chainId, r.recipient, r.currency])).toEqual([['base', request.owner, NATIVE], ['arbitrum', request.owner, NATIVE]]);
+      const route = normalizeRelayQuote(clone(raw), request);
+      expect(route).toMatchObject({ outputToken: { kind: 'TOKEN', address: request.outputToken.address }, recipient: request.owner, refundAddress: request.owner, inputAmount: '40000000000000',
+        order: { refunds: [{ chainId: 'base', recipient: request.owner, currency: NATIVE }, { chainId: 'arbitrum', recipient: request.owner, currency: NATIVE }] } });
+      expect(BigInt(route.minimumOutput)).toBeGreaterThan(15_000_000_000_000n); // covers the ticket's Aave deposit
+      expect(route.source).toEqual({ ecosystem: 'EVM', chainId: 'eip155:8453', approval: null, ...unwrap ? { unwrap } : {},
+        deposit: { to: RELAY_EVM_DEPOSITORY, data: encodeRelayDepositNative(request.owner, route.order.orderId), value: '40000000000000' } });
+      expect(nativeDestinationRefund(route)).toBe(true);
+      const discovery = createUniversalDiscovery({ now: () => new Date(request.nowMs), http: { post: async () => clone(raw), get: async () => { throw new Error(); } } });
+      const result = await discovery.discover(request, ['relay']);
+      expect(result).toMatchObject({ recommended: 0, candidates: [{ provider: 'relay', status: 'EXECUTABLE', executableBy: 'UNIVERSAL_ROUTER', minimumOutput: route.minimumOutput }] });
+    });
+  it('KAN-161: nothing else about the refund is relaxed — owner, network, any other currency, or a native refund of an output that is not the pinned WETH', () => {
+    const name = 'base-arb-eth-weth-20261230', stranger = '0x' + '7'.repeat(40);
+    const refund = (index: number, patch: Record<string, string>) => (raw: Raw) => rehash(raw, o => { Object.assign((o.inputs[0]!.refunds as Raw)[index], patch); });
+    const refused = (change: (raw: Raw) => void) => { const { raw, request } = requestOf(name, AT_50); change(raw); return () => normalizeRelayQuote(raw, request); };
+    for (const change of [refund(1, { recipient: stranger }), refund(0, { recipient: stranger }), refund(1, { chainId: 'ethereum' }), refund(1, { currency: '0xaf88d065e77c8cc2239327c5edb3a432268e5831' }),
+      refund(0, { currency: '0x4200000000000000000000000000000000000006' })]) expect(refused(change)).toThrow('RELAY_ORDER_REFUND_RECIPIENT_UNEXPECTED');
+    // An order delivering USDC never refunds in native ETH on the destination (its own currency is still required there).
+    const usdc = requestOf('base-arb-weth');
+    refund(1, { currency: NATIVE })(usdc.raw);
+    expect(() => normalizeRelayQuote(usdc.raw, usdc.request)).toThrow('RELAY_ORDER_REFUND_RECIPIENT_UNEXPECTED');
+    // Between Review and signing, a fresh quote refunding in another currency is a material change.
+    const { raw, request } = requestOf(name, AT_50), reviewed = normalizeRelayQuote(clone(raw), request);
+    refund(1, { currency: request.outputToken.address! })(raw);
+    raw.steps[0].items[0].data.data = encodeRelayDepositNative(request.owner, raw.protocol.v2.orderId);
+    expect(compareUniversalRoutes(reviewed, normalizeRelayQuote(raw, request), 'REQUOTE')).toContain('REFUND_ADDRESS_CHANGED');
   });
   it.each(NAMES)('normalizes the live %s quote into a verified universal route', name => {
     const { raw, request } = requestOf(name), route = normalizeRelayQuote(raw, request);
@@ -84,9 +110,6 @@ describe('N — tampered or mismatched quotes are refused before Review', () => 
   const refuse = (name: string, mutate: (raw: Raw, request: UniversalQuoteRequest) => [Raw, UniversalQuoteRequest] | void, code: string, patch: Partial<UniversalQuoteRequest> = {}) => {
     const { raw, request } = requestOf(name, patch), r = clone(raw), out = mutate(r, request) ?? [r, request];
     expect(() => normalizeRelayQuote(out[0], out[1])).toThrow(code);
-  };
-  const rehash = (raw: Raw, change: (o: RelayOrderData) => void) => {
-    change(raw.protocol.v2.orderData); raw.protocol.v2.orderId = relayOrderId(raw.protocol.v2.orderData, vmOf);
   };
   it('wrong chain or wrong recipient', () => {
     refuse('base-sol', () => undefined, 'RELAY_PAYMENT_MISMATCH', { source: UNIVERSAL_NETWORKS['arbitrum-one'] });

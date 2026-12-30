@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { siteLanguage } from '../../components/site/site-language';
 import PrivacyPage, { generateMetadata as privacyMetadata } from './page';
+import { KEPT_DAYS } from '../../scheduled-payments/pg-store';
 import TermsPage, { generateMetadata as termsMetadata } from '../terms/page';
 
 vi.mock('../../components/site/site-language', () => ({ siteLanguage: vi.fn() }));
@@ -53,6 +54,14 @@ describe('Flight legal pages use the saved language and factual approved content
     expect(html).not.toContain('opened emails');
     expect(html).not.toContain('Invite codes and access links are stored only as hashes');
     expect(html).not.toContain('your session (30 days)');
+  });
+  it('BUILD-FLOFI-MARKET-DATA-CONTINUITY-001 (P05): says that payments signed in advance are kept encrypted, and the plan until its deposits are back and for the period the code keeps', async () => {
+    for (const [language, texts] of [['EN', ['Scheduled payments on Solana', 'keeps those signed payments encrypted until each one is due', `until its deposits are recovered and for ${KEPT_DAYS} days after that`]],
+      ['PT', ['Pagamentos agendados na Solana', 'guarda esses pagamentos assinados criptografados', `enquanto os depósitos dele não forem recuperados e por mais ${KEPT_DAYS} dias`]]] as const) {
+      vi.mocked(siteLanguage).mockResolvedValue(language);
+      const html = renderToStaticMarkup(await PrivacyPage());
+      for (const text of texts) expect(html).toContain(text);
+    }
   });
   it('BUILD-FLOFI-RECONCILIATION-PRIVACY-UX-001: explains operator support access and its audit, as proposals under legal review, without a certification claim', async () => {
     for (const [language, texts] of [['EN', ['Support, operator access and audit', 'keyed fingerprint (never the address)', 'under legal review',

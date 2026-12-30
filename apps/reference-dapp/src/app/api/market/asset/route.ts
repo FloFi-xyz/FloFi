@@ -2,6 +2,9 @@
 
 import { marketAssetIdentity } from '../../../../domain/market-asset';
 import { readMarketAsset } from '../../../../server/market-asset';
+import { shareCoinGeckoQuota } from '../../../../server/web-quota-store';
+
+shareCoinGeckoQuota();
 
 // Build 14: no `dynamic = 'force-dynamic'`, which would make every fetch `no-store`: CoinGecko is read through the shared Data Cache.
 export const maxDuration = 15;

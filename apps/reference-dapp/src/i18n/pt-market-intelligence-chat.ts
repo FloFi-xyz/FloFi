@@ -1,6 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** CG-004: Portuguese for Market Intelligence in the chat (domain/market-intelligence-chat.ts), new keys only. */
 export const portugueseMarketIntelligenceChat: Readonly<Record<string, string>> = Object.freeze({
+  // BUILD-FLOFI-MARKET-DATA-CONTINUITY-001: answers not from CoinGecko alone.
+  'Each figure is the listed pool\'s own (pool-level), not the token\'s across all its pools. Names and symbols are as the source reports them.': 'Cada número é do pool listado (nível de pool), não do token em todos os seus pools. Nomes e símbolos são os informados pela fonte.',
+  'Source: {0} market data, retrieved {1}.': 'Fonte: dados de mercado: {0}, lidos em {1}.',
+  'Source: {0} market data, retrieved {1}; served from FloFi\'s cache after a failed refresh.': 'Fonte: dados de mercado: {0}, lidos em {1}; servidos do cache da FloFi após uma atualização que falhou.',
+  'FloFi applied the filters to the {0} pools read from {1} only: a sample, not the whole Solana market.': 'A FloFi aplicou os filtros apenas aos {0} pools lidos de {1}: uma amostra, não todo o mercado da Solana.',
+  'The first {0} pools read from {1}, not every Solana pool.': 'Os primeiros {0} pools lidos de {1}, não todos os pools da Solana.',
+  'Some market lists could not be read: the results are partial.': 'Algumas listas de mercado não puderam ser lidas: os resultados são parciais.',
+  'Solana pools {0} matches for "{1}":': 'Pools da Solana que {0} encontra para "{1}":',
+  'Holders: the owners of the token\'s 20 largest accounts, read from Solana; exchanges and pools among them are not labelled.':
+    'Detentores: os donos das 20 maiores contas do token, lidos na Solana; corretoras e pools entre eles não são identificados.',
+  'Of the {0} largest holders read from Solana: the largest holds {1}{2}; the 10 largest {3}.': 'Dos {0} maiores detentores lidos na Solana: o maior tem {1}{2}; os 10 maiores, {3}.',
+  'Partial research: some market data is not available (see below).': 'Pesquisa parcial: alguns dados de mercado não estão disponíveis (veja abaixo).',
+  'Token-level (DEX Screener)': 'Do token (DEX Screener)',
+  'Market cap: not stated (DEX Screener does not verify the supply)': 'Capitalização de mercado: não informada (a DEX Screener não verifica a oferta)',
+  'not stated (DEX Screener does not verify the supply)': 'não informada (a DEX Screener não verifica a oferta)',
+  'Side by side, from {0} (FloFi does not rank or recommend):': 'Lado a lado, com dados de {0} (a FloFi não classifica nem recomenda):',
+  'Each token\'s figures are its own source\'s; history is each token\'s own chart window.': 'Os números de cada token são da fonte dele; o histórico é a janela do gráfico de cada token.',
+  'Market cap not stated or not verified for: {0}.': 'Capitalização de mercado não informada ou não verificada para: {0}.',
+  'This month\'s CoinGecko calls left are kept for prices that value balances and automations; this read was not made.':
+    'As chamadas da CoinGecko que restam neste mês estão reservadas para os preços que avaliam saldos e automações; esta leitura não foi feita.',
   'Robinhood Chain\'s official Stock Token registry cannot be read right now, so FloFi cannot tell stock tokens apart; nothing is shown in their place.':
     'O registro oficial de Stock Tokens da Robinhood Chain não pode ser lido agora, então a FloFi não consegue distinguir os tokens de ações; nada é mostrado no lugar.',
   'Source: CoinGecko coin price (Ether), updated {0}.': 'Fonte: preço da moeda na CoinGecko (Ether), atualizado {0}.',

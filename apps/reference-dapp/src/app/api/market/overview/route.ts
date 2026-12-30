@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { completeOverview, readMarketOverview } from '../../../../server/market-overview';
+import { shareCoinGeckoQuota } from '../../../../server/web-quota-store';
+
+shareCoinGeckoQuota();
 
 // Build 11: no `dynamic = 'force-dynamic'`, which would make every fetch `no-store`: CoinGecko is read through the shared Data Cache
 // (server/market-overview.ts). The handler reads the request, so it still runs per request.

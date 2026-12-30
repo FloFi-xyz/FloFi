@@ -442,7 +442,9 @@ export function compareUniversalRoutes(reviewedInput: UniversalRoute, candidateI
   if (a.inputAmount !== b.inputAmount) changes.add('AMOUNT_CHANGED');
   if (a.recipient !== b.recipient) changes.add('RECIPIENT_CHANGED');
   if (a.depositor !== b.depositor) changes.add('DEPOSITOR_CHANGED');
-  if (a.refundAddress !== b.refundAddress || !same(a.order.refunds.map(r => [r.chainId, r.recipient]), b.order.refunds.map(r => [r.chainId, r.recipient])))
+  if (a.refundAddress !== b.refundAddress || !same(a.order.refunds.map(r => [r.chainId, r.recipient]), b.order.refunds.map(r => [r.chainId, r.recipient])) ||
+      // KAN-161: a Relay order's refund currency is part of what the owner reviewed (WETH or the native coin it wraps).
+      a.provider === 'relay' && b.provider === 'relay' && !same(a.order.refunds.map(r => r.currency.toLowerCase()), b.order.refunds.map(r => r.currency.toLowerCase())))
     changes.add('REFUND_ADDRESS_CHANGED');
   if (a.provider !== b.provider) changes.add('PROVIDER_CHANGED');
   if (a.protocol !== b.protocol) changes.add('PROTOCOL_CHANGED');

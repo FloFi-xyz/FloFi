@@ -13,6 +13,7 @@ import { priceSubjectKey } from '../automations/expression.ts';
 import { networkIdentity } from '../domain/network-registry.ts';
 import { DAY_MS, SERIES_DAYS, type DailyClose } from '../domain/price-series.ts';
 import { MARKET_ASSET_PLATFORMS } from '../domain/market-asset.ts';
+import { deploymentCoinGeckoQuota, quotaFetch } from './coingecko-quota.ts';
 import { coinGeckoConfig, coinGeckoHarness, MARKET_RETRY_MS, refusalPause } from './market-overview.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -41,7 +42,7 @@ export function dailyCloses(body: unknown): readonly DailyClose[] | null {
 /** The one history of a process and environment, so conditions and backtests share its answers, its requests under way and its pauses. Null when this deployment has no provider of prices. */
 const histories = new WeakMap<Env, { readonly port: PriceHistoryPort | null }>();
 export function deploymentPriceHistory(env: Env): PriceHistoryPort | null {
-  const held = histories.get(env) ?? { port: createPriceHistory({ env }) };
+  const held = histories.get(env) ?? { port: createPriceHistory({ env, fetcher: quotaFetch(() => 'ESSENTIAL', () => deploymentCoinGeckoQuota(env)) }) };
   histories.set(env, held);
   return held.port;
 }

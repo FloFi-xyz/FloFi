@@ -87,7 +87,7 @@ const approvedSections = {
     },
     {
       "title": "14. Contact",
-      "body": "flofi.xyz@gmail.com · Version of December 18, 2026."
+      "body": "flofi.xyz@gmail.com · Version of December 30, 2026."
     }
   ],
   "PT": [
@@ -145,7 +145,7 @@ const approvedSections = {
     },
     {
       "title": "14. Contato",
-      "body": "flofi.xyz@gmail.com · Versão de 18 de dezembro de 2026."
+      "body": "flofi.xyz@gmail.com · Versão de 30 de dezembro de 2026."
     }
   ]
 } as const;
@@ -215,11 +215,15 @@ const sectionsPT: readonly Paragraphs[] = [
     'Excluir no Histórico remove por completo uma tentativa de um único cartão só quando a FloFi consegue provar que nada foi enviado: a tentativa terminou antes de qualquer pedido à carteira, ou a sua carteira recusou o pedido e a FloFi comprovou na blockchain, depois do prazo em que o pedido expira, que ele nunca foi enviado. Qualquer tentativa assinada, enviada, pendente, incerta, parcial ou concluída é mantida como evidência financeira e pode apenas ser arquivada.',
     'Depois de uma exclusão, a FloFi mantém um registro mínimo e permanente dela (os identificadores da tentativa e da aprovação, o endereço público da carteira, o tipo de exclusão, o estado final e as datas), sem estratégia, valores, destinatários ou hashes, para que a exclusão seja definitiva e para responder a pedidos de titulares. Esse registro está incluído na revisão jurídica acima. As cópias de segurança da base de dados mantêm os dados excluídos até o fim da sua própria janela.'
   ] },
+  { title: 'Pagamentos agendados na Solana', id: 'pagamentos-agendados-solana', paragraphs: [
+    'Quando você agenda pagamentos na Solana, a sua carteira assina cada um deles com antecedência. A FloFi guarda esses pagamentos assinados criptografados até a data de cada um, para enviá-los no dia marcado. Uma assinatura guardada só serve para o pagamento que você assinou: não permite mudar o valor, o ativo, o destinatário nem a rede. Cancelar o plano apaga os pagamentos assinados que ainda não foram enviados, e excluir a sua conta FloFi apaga os da conta e das carteiras vinculadas a ela.',
+    'Os dados do plano (endereços da carteira e do destinatário, ativo, valor, datas e estado) são guardados enquanto os depósitos dele não forem recuperados e por mais 90 dias depois disso. Um plano feito sem conta pertence apenas à carteira que o assinou. Pagamentos já enviados ficam na blockchain, que é pública e não pode ser apagada por ninguém.'
+  ] },
   { title: 'Segurança e autorização financeira', paragraphs: [
     'O bot apenas prepara propostas. Uma operação exige que o utilizador aceda à FloFi, comprove o controlo da carteira, obtenha uma simulação atualizada, reveja o Strategy Manifest e assine explicitamente na própria carteira. Nenhuma mensagem de Telegram autoriza movimentação de fundos. A partilha do estado de execução de volta ao chat é opcional.'
   ] },
   { title: 'Atualizações', paragraphs: [
-    'Esta informação poderá ser atualizada quando mudarem de forma relevante as funcionalidades ou os tratamentos. Revisão: 21 de novembro de 2026.'
+    'Esta informação poderá ser atualizada quando mudarem de forma relevante as funcionalidades ou os tratamentos. Revisão: 30 de dezembro de 2026.'
   ] },
 ];
 const sectionsEN: readonly Paragraphs[] = [
@@ -282,11 +286,15 @@ const sectionsEN: readonly Paragraphs[] = [
     'Delete in History removes a single-card attempt entirely only when FloFi can prove nothing was sent: the attempt ended before any wallet request existed, or your wallet rejected the request and FloFi verified on the blockchain, after the request’s expiry, that it was never sent. Any attempt that was signed, sent, pending, uncertain, partial or completed is kept as financial evidence and can only be archived.',
     'After a deletion, FloFi keeps a minimal, permanent record of it (the attempt and approval identifiers, the public wallet address, the kind of deletion, the final state and the dates), with no strategy, amounts, recipients or hashes, so that the deletion is final and data-subject requests can be answered. That record is part of the legal review above. Database backups keep deleted data until their own window passes.'
   ] },
+  { title: 'Scheduled payments on Solana', id: 'scheduled-solana-payments', paragraphs: [
+    'When you schedule payments on Solana, your wallet signs each of them in advance. FloFi keeps those signed payments encrypted until each one is due, so it can send them on the day you chose. A stored signature is good only for the payment you signed: it cannot change the amount, the asset, the recipient or the network. Cancelling the plan erases the signed payments not sent yet, and deleting your FloFi account erases those of the account and of the wallets linked to it.',
+    'The plan data (your wallet and recipient addresses, asset, amount, dates and state) is kept until its deposits are recovered and for 90 days after that. A plan made without an account belongs only to the wallet that signed it. Payments already sent are on the blockchain, which is public and cannot be erased by anyone.'
+  ] },
   { title: 'Wallet security and financial authorization', paragraphs: [
     'The bot only prepares proposals. Any operation requires the user to open FloFi, prove wallet control, obtain a fresh simulation, review the Strategy Manifest and explicitly sign using their own wallet. No Telegram message can authorize a transfer. Sharing execution status with the chat is optional.'
   ] },
   { title: 'Updates', paragraphs: [
-    'This notice may be updated when features or processing change materially. Reviewed 21 November 2026.'
+    'This notice may be updated when features or processing change materially. Reviewed 30 December 2026.'
   ] },
 ];
 function Policy({ lang, heading, sections }: { lang: 'pt' | 'en'; heading: string; sections: readonly Paragraphs[] }) {
@@ -316,7 +324,7 @@ export default async function PrivacyPage() {
       <div className={styles.hero}>
         <span className={styles.kicker}>{PT ? 'FLOFI / PRIVACIDADE' : 'FLOFI / PRIVACY'}</span>
         <h1>{PT ? 'Política de Privacidade' : 'Privacy Policy'}</h1>
-        <p>{PT ? 'Beta da FloFi · Versão de 18 de dezembro de 2026' : 'FloFi beta · Version of December 18, 2026'}</p>
+        <p>{PT ? 'Beta da FloFi · Versão de 30 de dezembro de 2026' : 'FloFi beta · Version of December 30, 2026'}</p>
       </div>
       <div className={styles.language}>
         {process.env.FLOFI_CLOAK_REVISION && <section id="cloak">

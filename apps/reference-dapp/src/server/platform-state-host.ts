@@ -5,6 +5,7 @@
  * Only the pool/startup promise is cached; every durable fact lives in PostgreSQL. No filesystem or in-memory state fallback.
  */
 import type { Database } from '@defi-workflow-engine/cloud-runtime';
+import { pgQuotaStore, useCoinGeckoQuotaStore } from './coingecko-quota.ts';
 import { embeddedRuntime, flowRuntimeKind } from './flow-runtime.ts';
 import { serverlessPostgresConfig } from './postgres-config.ts';
 
@@ -45,6 +46,8 @@ async function openHost(config: ReturnType<typeof serverlessPostgresConfig>, app
 const HOSTS = Symbol.for('flofi.platform-state');
 /** One pool per process/configuration. Failed initialization is closed and evicted so a later request can recover. */
 export async function platformStateHost(env: Env = process.env): Promise<PlatformStateHost> {
+  // The CoinGecko month is counted in this database with the API and the worker.
+  if (env.VERCEL === '1' && env.DATABASE_URL) useCoinGeckoQuotaStore(pgQuotaStore(() => platformStateHost(env)));
   if (flowRuntimeKind(env) === 'embedded') {
     const runtime = await embeddedRuntime(env);
     return { db: runtime.db, tenantId: runtime.tenantId };

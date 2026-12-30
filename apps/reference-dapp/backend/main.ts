@@ -108,6 +108,9 @@ async function main(): Promise<void> {
   stage = 'evidence_store';
   const evidenceStore = readEvidenceStore(process.env);
   stage = 'backend';
+  // The Demo key's month is counted with the web server and the other processes of this deployment (`coingecko-quota.ts`).
+  const { pgQuotaStore, useCoinGeckoQuotaStore } = await import('../src/server/coingecko-quota.ts');
+  useCoinGeckoQuotaStore(pgQuotaStore(async () => ({ db, tenantId: config.tenantId })));
   const backend = createBackend({ db, env: process.env, logger, tenantId: config.tenantId, holderId: config.workerId, evidenceStore });
   stage = 'flow_modes';
   const modes = Object.fromEntries((Object.keys(FLOWS) as FlowName[]).map(flow => [flow, flowMode(flow, process.env)]));
