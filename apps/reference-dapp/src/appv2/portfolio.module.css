@@ -35,3 +35,4 @@
 }
 /* A label and its figure stay on one line. */
 .whole { white-space: nowrap; }
+@media (max-width: 560px) { .whole { white-space: normal; } }

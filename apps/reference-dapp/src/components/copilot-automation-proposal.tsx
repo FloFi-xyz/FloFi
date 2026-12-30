@@ -212,7 +212,7 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
     {(route?.fundsClass === 'REAL_FUNDS' || deposit || (action?.kind === 'ROUTE' && action.asset === 'TOKEN')) && <p role="alert">{t('REAL FUNDS')}</p>}
     {canDelegate && !created && !activated && <div className="delegation-mode" role="radiogroup" aria-label={t('Execution')}>
       <label><input type="radio" name={modeGroup} disabled={locked} checked={!automaticChosen} onChange={() => setMode('CONFIRM')}/> {t('Ask every time')}</label>
-      <label><input type="radio" name={modeGroup} aria-describedby={automaticWhy ? `${modeGroup}-why` : undefined} checked={automaticChosen} disabled={locked || automaticWhy !== null} onChange={() => setMode('DELEGATED')}/> {t('Automatic within limits')}</label>
+      {automaticWhy === null && <label><input type="radio" name={modeGroup} checked={automaticChosen} disabled={locked} onChange={() => setMode('DELEGATED')}/> {t('Automatic within limits')}</label>}
       {automaticWhy && <p className="muted" id={`${modeGroup}-why`} aria-live="polite">{automaticText(automaticWhy, words)}
         {owner && automaticWhy === 'AUTOMATION_WALLET_SWAPS_OFF' &&
           <AutomaticSwapEstimate key={JSON.stringify([owner, input])} owner={owner} automation={input}/>}</p>}

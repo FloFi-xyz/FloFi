@@ -95,3 +95,9 @@
   .credentials > :global(.main) { padding: 24px 16px 32px; }
   .credentials :global(.ux-page) :global(.ux-panel) { padding: 18px 16px; border-radius: 24px; }
 }
+/* BUILD-FLOFI-UX-POLISH-001 (P04): what a panel says before its list is apart from the list's first line; on a phone a row's state, button and menu keep one line. */
+.credentials :global(.ux-page) :global(.ux-panel-text):has(+ :global(.ux-list)) { margin-bottom: 14px; }
+@media (max-width: 560px) {
+  .credentials :global(.ux-page) :global(.ux-row-actions) { flex: 1 0 100%; gap: 6px; padding-left: 0; }
+  .credentials :global(.ux-page) :global(.ux-row-actions) > :last-child { margin-left: auto; }
+}

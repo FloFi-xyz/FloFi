@@ -1,6 +1,6 @@
 # ADR-0013 — Holding a Solana automation to one run: one reserved account per run
 
-Date: 2026-12-27. **Status: proposed. Not approved, not implemented, nothing here can be turned on.** Written by BUILD-FLOFI-AUTOMATION-SOLANA-DEFI-002, whose request was to document the smallest
+Date: 2026-12-27, extended 2026-12-30 (option A2). **Status: proposed. Not approved, not implemented, nothing here can be turned on.** Written by BUILD-FLOFI-AUTOMATION-SOLANA-DEFI-002, whose request was to document the smallest
 alternative if the approved authority cannot hold the total, and not to build it without the owner's approval. [ADR-0012](./ADR-0012-automation-wallets.md) stands as it is, and Solana stays blocked in code.
 
 ## The problem
@@ -28,7 +28,7 @@ Privy's pages were read through a search service, because this environment canno
 | D. A FloFi program | Yes | Yes | Yes | Yes | A program to write, audit, own and upgrade |
 | E. Wait for Privy | - | No | - | - | Solana stays blocked |
 
-**Recommendation: A for payments, after the owner approves it. E for swaps.**
+**Recommendation: A for payments, after the owner approves it, in the form of [A2](#option-a2-the-owner-keeps-the-accounts-2026-12-30-build-flofi-ux-polish-001). E for swaps.**
 
 ## Option A
 
@@ -80,10 +80,52 @@ The time window and the conditions on the source account are Privy's, and **no r
 - Each account sets aside 0.00203928 SOL. For a token the owner gets it back when closing. For SOL it is part of what is paid.
 - How many rules Privy takes in one policy is not documented. It limits how many runs one authorization can have.
 
+## Option A2: the owner keeps the accounts (2026-12-30, BUILD-FLOFI-UX-POLISH-001)
+
+Option A was tried again against the owner's list of what has to be refused. It fails three of them, and one change of who holds the accounts fixes all three. **A2 is now the recommendation. It is still a proposal: not approved, not built, and Solana stays blocked in code.**
+
+What changes from A: each run's account belongs to the owner's **main wallet**, which gives the automation wallet an SPL delegation of **exactly one run** of it (`ApproveChecked`). The token program counts that delegation down and never up.
+
+| Has to be refused | A: account of the automation wallet | A2: account of the main wallet, delegated |
+|---|---|---|
+| two payments, or two parts, above one run | the token program | the token program |
+| the same run again | the token program | the token program |
+| the same run after the account was refilled | **paid again** | the token program: the delegation is spent |
+| more SOL than a run (rent, or SOL somebody added) | **paid**: closing the account sends everything in it | the token program: only the exact wrapped amount moves, and the rent goes back to the owner |
+| a payment after the owner revokes | only when the signer is removed at Privy | the token program, once the owner's `Revoke` lands, whatever Privy does |
+| `Approve`, `SetAuthority`, `CloseAccount` with a stolen key | Privy alone | the token program, and Privy |
+| burning a run, or a plain `Transfer` of it to somebody else | Privy alone | Privy alone: the token program allows a delegate both |
+| paying a token account that the recipient has handed to somebody else | the ownership proof in the run | the ownership proof in the run |
+| accounts of different runs together | Privy's windows | Privy's windows |
+| before or after its time; another recipient, token or program | Privy | Privy |
+
+The owner takes unsent money back with the main wallet alone, also if FloFi is gone. If that main wallet is itself a FloFi Wallet, it signs through Privy, so this and the revocation need Privy or a key exported before.
+
+**Evidence.** The first eight rows (the eighth for A2 only) and the recovery were run against the real token program in a local virtual machine, without network or funds: [script and result](../builds/evidence/ux-polish-001/solana-reserved-runs). Two accounts of different runs in one transaction
+**are paid by the token program in both options**, so that row depends on Privy. The last two rows are proved only against a double of Privy's documented rule. **No real Privy answer exists for any of it.**
+
+**What the owner would be approving**, beyond ADR-0012:
+
+1. The main wallet signs a new kind of setup: it opens one account per run, funds it and delegates one run of it to the automation wallet. ADR-0012 refused SPL delegation because it does not limit the recipient. Here Privy's policy does, and the delegation limits the amount.
+2. Pausing or cancelling has to be a transaction of the main wallet (`Revoke`, or closing the accounts) to be effective on chain. Until it lands, a stolen key can still send the run whose window is open. FloFi's pause alone stops only FloFi.
+3. The recipient of a SOL payment gets **wrapped SOL**, not SOL. Sending SOL itself would need `CloseAccount`, which has no amount.
+4. Each run repeats the ownership proof of ADR-0012 (`CreateIdempotent` for the recipient's one token account): without it, a run would pay whoever holds that account now, which was seen on the real program. FloFi puts it in; the policy can allow it, not demand it, so a stolen key could leave it out.
+
+**What it costs**, shown before signing: 0.00203928 SOL set aside per run, returned to the owner when the account is closed; one more deposit if the recipient has no token account; the network fee of the setup, of each run and of the revocation; and all the money of the plan reserved from the first day.
+
+**What it still does not hold**
+
+- The SOL the automation wallet keeps for network fees. The policy caps what one transaction bids, not how many there are, and a recipient who closes the paid account has it opened again from that SOL. It has to be kept small.
+- With a stolen key and Privy enforcing its policy, the run whose window is open can still be sent early in its window, to its own recipient.
+- The run whose window is open, when the owner paused it only in FloFi, or FloFi held it back for its budget or a failed simulation.
+- Price triggers that repeat, swaps, lending and bridges: not in A2, and not proposed here.
+- A wallet may show an unfamiliar delegation as a risk, or let its owner remove it. The run then fails closed.
+
 ## Before building it
 
-1. The owner's approval of this ADR, or of another option. It includes two changes to ADR-0012: pausing would remove the signer at Privy instead of only stopping FloFi, and the main wallet would sign a new kind of setup, which opens and funds one account per run.
-2. In a test app, with empty wallets: Privy accepts a policy with one rule per run, signs a run inside its window, and refuses it before, after, from another account and beside another run.
+1. The owner's explicit approval of A2 (the four changes of authority above), or of another option.
+2. In a test app, with empty wallets: Privy accepts a policy with one rule per run, signs a run inside its window, and refuses it before, after, from another account and beside another run. The questions are a command, `automation-wallet-solana-reserved-acceptance.ts`
+   ([runbook](../deploy/AUTOMATION-WALLETS.md)). It needs a Privy test app of the owner's. One wrong answer keeps Solana blocked.
 3. The privacy notice, which already names Privy and the Solana RPC.
 4. The number of runs one authorization may have, and what the owner sees of money that is set aside.
 

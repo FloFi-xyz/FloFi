@@ -1381,8 +1381,9 @@ export function runCardAction(state: EditorWorkflowRunState, now = Date.now()): 
   if (state.consent) return null;
   // The card beside the Canvas (or the plan's own row) says what changed since the Review; the press that accepts it opens the wallet for exactly that.
   if (phase === 'confirm-update' && state.updated.length) return { look: 'act', name: 'Confirm and continue in my wallet', signs: true, act: () => void state.confirmUpdate() };
-  if (phase === 'wallet' || phase === 'confirming') return busy('Waiting for wallet…');
-  if (phase === 'authorizing' || phase === 'proving') return busy('Preparing your wallet request…');
+  // `proving`: the wallet is showing FloFi's sign-in message, which authorizes nothing.
+  if (phase === 'wallet' || phase === 'confirming' || phase === 'proving') return busy('Waiting for wallet…');
+  if (phase === 'authorizing') return busy('Preparing your wallet request…');
   if (phase === 'confirm-update' || state.unloaded || state.unrecorded) return null;
   if (run) {
     const { due, mechanismChanged } = dueNow(state, now);
@@ -2016,7 +2017,8 @@ export function EditorWorkflowRunPanel({ state, view = 'panel', nodes = [], acti
     {phase === 'wallet' && !(onCanvas && review) && <p role="status">{state.signing ? tr(circleSignatureView(state.signing.stage, '', state.signing.of, state.signing.eth).status)
       : tr('Confirm the request in your wallet. It shows every call of the batch and the network fee.')}</p>}
     {phase === 'confirming' && !(onCanvas && review) && <p role="status">{tr('Waiting for your wallet to report the batch…')}</p>}
-    {phase === 'proving' && <p role="status">{tr('Sign the FloFi sign-in message in your wallet (once per session). It authorizes no transaction.')}</p>}
+    {/* BUILD-FLOFI-UX-POLISH-001 (P01): beside the Canvas and in the conversation the wallet's own window says it; here it is only announced. */}
+    {phase === 'proving' && <p role="status" className={compact ? 'sr-only' : undefined}>{tr('Sign the FloFi sign-in message in your wallet (once per session). It authorizes no transaction.')}</p>}
     <div className="approval-actions">
       {state.canReview && !footerActions && !(fresh && review) && <button type="button" className={review ? 'secondary' : 'primary'} disabled={busy} aria-busy={phase === 'reviewing' || undefined} onClick={() => void state.startReview()}>
         {tr(phase === 'reviewing' ? 'Reviewing the whole workflow…' : review ? 'Review again' : 'Review whole workflow')}</button>}

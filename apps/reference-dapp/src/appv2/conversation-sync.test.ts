@@ -253,7 +253,14 @@ describe('APPV2 conversation history writer', () => {
     const known = f.status; await sync.refreshHistory(); expect(recents.conversationsState().status.signedIn).toBe(true); expect(sync.historyAnswered()).toBe(true);
     f.status = { ...known, available: false, signedIn: false, enabled: false, unread: true } as typeof known; await sync.refreshHistory(true);
     expect(recents.conversationsState().status.signedIn).toBe(true); expect(recents.conversationsState().entries.map(entry => entry.id)).toContain(id);
+    // KAN-154: it is said as a read that failed, and no longer once one answers.
+    expect(sync.historyUnread()).toBe(true);
     f.status = known; const before = named('conversationHistoryOpening').length; await sync.refreshStaleHistory(); expect(named('conversationHistoryOpening').length).toBe(before + 1);
+  });
+  it('KAN-154: a session that ended is an answer; a request or a list that failed is not, and the next read that works says so', async () => {
+    const known = f.status; f.openingFails = true; await sync.refreshHistory(); expect([sync.historyUnread(), sync.historyAnswered()]).toEqual([true, false]);
+    f.openingFails = false; f.status = { ...known, available: false, signedIn: false, enabled: false }; await sync.refreshHistory(true); expect([sync.historyUnread(), sync.historyAnswered()]).toEqual([false, true]);
+    f.status = known; await sync.refreshHistory(true); expect([sync.historyUnread(), recents.conversationsState().status.signedIn]).toEqual([false, true]);
   });
   it('MASTER-003 P13: a list still being read when a rename lands is read once more, so the old title never stays', async () => {
     const id = newConversationId(), header = (title: string) => ({ id, title, titleCustom: true, pinned: false, messageCount: 1, lastActivityAt: '2026-12-01T10:00:00.000Z' });

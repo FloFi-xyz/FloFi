@@ -10,7 +10,7 @@
  * deterministic test clock), that the retired path cannot be entered from any authoring surface and that nothing is signed or sent:
  *
  *   Credentials  the enrollment form is gone and the retirement reason is shown; no wallet signature is requested.
- *   Automations  "Automatic within limits" is disabled with the reason; "Ask every time" stays the choice.
+ *   Automations  "Automatic within limits" is not offered and the reason is said; "Ask every time" stays the choice.
  *   Chat         the same for a typed price-trigger draft (the committed replay; the AI only interprets).
  *   Canvas       the same for "Automate this workflow"; a multi-step workflow is pointed to the Canvas run, where the owner's wallet pays.
  *
@@ -76,13 +76,13 @@ test.describe('BUILD-FLOFI-UNIVERSAL-WORKFLOW-002 retired executor-funded automa
     await expect(page.getByRole('button', { name: 'Enroll with my wallet', exact: true })).toHaveCount(0);
     expect(await signing()).toEqual([]);
 
-    // Automations: "Automatic within limits" is visible, disabled, and one short sentence says why; "Ask every time" is the choice. The page has no subtitle.
+    // Automations: "Automatic within limits" is not offered (KAN-110), and one short sentence says why; "Ask every time" is the choice. The page has no subtitle.
     await page.goto('/app/automations');
     const workspace = page.getByRole('region', { name: 'Automations', exact: true });
     await workspace.getByRole('button', { name: /Recurring buy/ }).click();
     const mode = workspace.getByRole('radiogroup', { name: 'Execution', exact: true });
     await expect(mode.getByRole('radio', { name: 'Ask every time', exact: true })).toBeChecked();
-    await expect(mode.getByRole('radio', { name: 'Automatic within limits', exact: true })).toBeDisabled();
+    await expect(mode.getByRole('radio')).toHaveCount(1);
     await expect(mode.getByRole('paragraph')).toHaveCount(1); await expect(workspace).not.toContainText(LONG); await expect(workspace.locator('.ux-page-head p')).toHaveCount(0);
     await expect(workspace).not.toContainText(RETIRED);
     await expect(workspace.getByRole('form', { name: 'Create an automatic workflow', exact: true })).toHaveCount(0);
@@ -93,7 +93,7 @@ test.describe('BUILD-FLOFI-UNIVERSAL-WORKFLOW-002 retired executor-funded automa
     expect(errors).toEqual([]);
   });
 
-  test('Chat: a draft that says "automatically" still offers only "Ask every time"; automatic execution is disabled with the reason', async ({ page }) => {
+  test('Chat: a draft that says "automatically" still offers only "Ask every time"; automatic execution is not offered, with the reason', async ({ page }) => {
     if (process.env.FLOFI_COPILOT !== 'replay') throw new Error('REPLAY_REQUIRED');
     test.setTimeout(120_000);
     const errors: string[] = [];
@@ -108,7 +108,7 @@ test.describe('BUILD-FLOFI-UNIVERSAL-WORKFLOW-002 retired executor-funded automa
     await expect(proposal).toContainText('Price falls 5% from $3000');
     const mode = proposal.getByRole('radiogroup', { name: 'Execution', exact: true });
     await expect(mode.getByRole('radio', { name: 'Ask every time', exact: true })).toBeChecked();
-    await expect(mode.getByRole('radio', { name: 'Automatic within limits', exact: true })).toBeDisabled();
+    await expect(mode.getByRole('radio')).toHaveCount(1);
     await expect(mode).toContainText(NETWORK_OFF);
     await expect(proposal.getByRole('button', { name: 'Check credentials and limits', exact: true })).toHaveCount(0);
 
@@ -137,7 +137,7 @@ test.describe('BUILD-FLOFI-UNIVERSAL-WORKFLOW-002 retired executor-funded automa
     await expect(panel.locator('.delegation-steps > li')).toHaveText(['Step 1 · 50 USDC → WETH · Base Sepolia', 'Step 2 · 40 USDC → WETH · Base Sepolia']);
     const mode = panel.getByRole('radiogroup', { name: 'Execution', exact: true });
     await expect(mode.getByRole('radio', { name: 'Ask every time', exact: true })).toBeChecked();
-    await expect(mode.getByRole('radio', { name: 'Automatic within limits', exact: true })).toBeDisabled();
+    await expect(mode.getByRole('radio')).toHaveCount(1);
     await expect(mode).toContainText('Only a single step can be automatic.'); await expect(mode).not.toContainText(LONG);
     await expect(mode).not.toContainText(RETIRED);
     await expect(panel).toContainText('Ask every time runs one-step workflows. This workflow has 2 steps: run it from the Canvas, where your own wallet confirms and pays for each step.');
@@ -204,7 +204,7 @@ test.describe('BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-001 automatic within l
     const workspace = page.getByRole('region', { name: 'Automations', exact: true }), create = workspace.getByRole('form', { name: 'Create an automation', exact: true });
     await workspace.getByRole('button', { name: /Recurring buy/ }).click();
     const automatic = workspace.getByRole('radio', { name: 'Automatic within limits', exact: true });
-    await expect(automatic).toBeDisabled();
+    await expect(automatic).toHaveCount(0);
     await create.getByLabel('Name', { exact: true }).fill('Rent');
     await create.getByLabel('Prepare', { exact: true }).selectOption('PLAN');
     await create.getByLabel('Saved workflow', { exact: true }).selectOption({ index: 1 });
@@ -286,7 +286,7 @@ test.describe('BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-001 automatic within l
     const automatic = workspace.getByRole('radio', { name: 'Automatic within limits', exact: true }), mode = workspace.getByRole('radiogroup', { name: 'Execution', exact: true });
     await create.getByLabel('Name', { exact: true }).fill('Weekly WETH');
     await create.getByLabel('Asset', { exact: true }).selectOption('ETH'); await create.getByLabel('Network', { exact: true }).selectOption('base');
-    await expect(automatic).toBeDisabled(); await expect(mode).toContainText('Buying ETH cannot be automatic. Choose WETH.'); await shot(page, 'refused', create.locator('..'));
+    await expect(automatic).toHaveCount(0); await expect(mode).toContainText('Buying ETH cannot be automatic. Choose WETH.'); await shot(page, 'refused', create.locator('..'));
     await create.getByLabel('Prepare', { exact: true }).selectOption('PLAN'); await create.getByLabel('Saved workflow', { exact: true }).selectOption({ index: 1 });
     await expect(automatic).toBeEnabled(); await automatic.check(); await expect(mode.getByRole('paragraph')).toHaveCount(0);
     await create.getByRole('button', { name: 'Continue', exact: true }).click();

@@ -2,7 +2,7 @@
 'use client';
 /**
  * P01 (BUILD-FLOFI-COINGECKO-NOTIFICATIONS-PORTFOLIO-001): the first page of one wallet's execution history this tab last read — what the
- * Portfolio's "Needs you" and Your workflows draw. A later visit draws it at once while the page reads again (every visit still reads once:
+ * Portfolio's last line and Your workflows draw. A later visit draws it at once while the page reads again (every visit still reads once:
  * the history's single-read contract is unchanged). Memory only (never Web Storage), for exactly the wallet that read it (`sameOwner`), only a
  * CONNECTED answer, dropped on any wallet proof or history change (`forgetOverview`), and held back on a return to the tab until confirmed (`returned-identity.ts`). Nothing here grants access: the server checks the
  * wallet session on every read.

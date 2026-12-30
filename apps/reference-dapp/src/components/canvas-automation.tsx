@@ -6,7 +6,7 @@
  *
  *   Ask every time          AUTOMATION-001 unchanged: its own create form, prefilled with the Canvas's one step (one-step workflows only,
  *                           as AUTOMATION-001's owner execution is one step).
- *   Automatic within limits made on the Automations page, where its limits are written and signed (ADR-0012). The choice here says so, or why this workflow cannot be automatic at all.
+ *   Automatic within limits made on the Automations page, where its limits are written and signed (ADR-0012). It is not offered here (KAN-110): the note says where it is made, or why this workflow cannot be automatic at all.
  */
 import { useEffect, useState, type ReactNode } from 'react';
 import { canvasAutomationSteps } from '../app/automation-action';
@@ -61,7 +61,6 @@ export function CanvasAutomation({ canvas, confirm }: { canvas: CanvasAutomation
     {steps?.ok && <>
       <div className="delegation-mode" role="radiogroup" aria-label={t('Execution')}>
         <label><input type="radio" name="canvas-automation-mode" checked readOnly/> {t('Ask every time')}</label>
-        <label><input type="radio" name="canvas-automation-mode" checked={false} disabled readOnly/> {t('Automatic within limits')}</label>
         <p className="muted">{automaticText(steps.steps.length > 1 ? 'AUTOMATION_WALLET_ONE_STEP_ONLY' : 'AUTOMATION_WALLET_IN_AUTOMATIONS', language === 'PT' ? 'PT' : 'EN')}</p>
       </div>
       {steps.steps.length === 1 ? confirm(steps.steps[0]!.route)

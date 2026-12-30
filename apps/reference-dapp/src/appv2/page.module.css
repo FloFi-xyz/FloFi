@@ -245,10 +245,24 @@
 @media (max-width: 900px) {
   .main { padding: 24px 16px 32px; }
   .grid, .positions { grid-template-columns: minmax(0, 1fr); }
-  .stats { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .stats { gap: 12px; }
   .search { flex: 1; }
   .search input { width: 100%; }
   .card, .stat { border-radius: 24px; }
+}
+/* BUILD-FLOFI-UX-POLISH-001 (P04): on a phone the parts of the total stay two by two, so the assets are near; and an asset is two lines, never a table cut at its quantity and value. */
+@media (max-width: 560px) {
+  .stat { padding: 14px 16px; border-radius: 20px; }
+  .statValue { font-size: clamp(15px, 4.6vw, 22px); }
+  .assets, .assets :is(tbody, tr, td) { display: block; }
+  .assets thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .assets tbody tr { display: grid; grid-template-columns: minmax(96px, 1fr) fit-content(62%); gap: 2px 12px; padding: 12px 20px; }
+  .assets td { min-width: 0; padding: 0; white-space: normal; overflow-wrap: anywhere; }
+  .assets td:nth-child(1) { grid-area: 1 / 1; font-weight: 600; }
+  .assets td:nth-child(5) { grid-area: 1 / 2; }
+  .assets td:nth-child(4) { grid-area: 2 / 2; font-size: 12px; color: var(--v2-muted); }
+  .assets td:nth-child(2) { grid-area: 2 / 1; font-size: 12px; color: var(--v2-muted); }
+  .assets td:nth-child(3) { grid-area: 3 / 1; font-size: 12px; color: var(--v2-muted); }
 }
 
 .privateFields { min-width: 0; overflow-wrap: anywhere; margin-block: 12px; }

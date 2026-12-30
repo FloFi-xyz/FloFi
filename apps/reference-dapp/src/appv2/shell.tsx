@@ -12,7 +12,7 @@ import { routePath, signInPath } from './paths';
 import { RecentRow } from './recent-row';
 import { ACTIVE_CONVERSATION_KEY, addressConversationTaken, chooseConversation, hasPlan, conversationsState as conversationsStateNow, latestConversationChoice, localMatches, rememberConversation, renewConversation, showConversation,
   takeAddressConversation, useConversations, type RecentConversation } from './recents';
-import { historyAnswered, bindConversationScope, chooseHistory, deleteRecent, dropStashedVisit, expireStashedVisit, flushConversationSync, keepVisit, loadMoreConversations, readKept,
+import { historyAnswered, historyUnread, bindConversationScope, chooseHistory, deleteRecent, dropStashedVisit, expireStashedVisit, flushConversationSync, keepVisit, loadMoreConversations, readKept,
   refreshHistory, refreshStaleHistory, scheduleConversationSync, searchKept, stashedVisit, stashVisitForSignIn, syncConversation, type VisitConversation } from './conversation-sync';
 import { signInHref } from '../components/flofi-wallet-continue';
 import { useProductBootstrap } from '../state/product-bootstrap';
@@ -204,8 +204,10 @@ export function AppV2Shell({ view }: { view: ShellView }) {
    * shown is kept, the address names it, so a reload returns to it. A guest who just signed in is offered this visit's conversations.
    */
   // P10: with nobody signed in, the kept conversations are not listed: the sidebar says where they are, never that they are gone or that there are any.
-  const [signInForHistory, setSignInForHistory] = useState(false);
-  const settleSignIn = () => setSignInForHistory(bootstrap.accountPresence?.accounts === true && historyAnswered() && !conversationsStateNow().status.signedIn);
+  // KAN-154: a read that failed is another thing, said as such with its own way on: it is never a session that ended, nor a list that is empty.
+  const [historyNote, setHistoryNote] = useState<'SIGN_IN' | 'UNREAD' | null>(null), [readingAgain, setReadingAgain] = useState(false);
+  const settleSignIn = () => setHistoryNote(bootstrap.accountPresence?.accounts !== true ? null : historyUnread() ? bootstrap.accountPresence.signedIn || conversationsStateNow().status.signedIn ? 'UNREAD' : 'SIGN_IN' : historyAnswered() && !conversationsStateNow().status.signedIn ? 'SIGN_IN' : null);
+  const readAgain = () => { setReadingAgain(true); void refreshHistory(true).then(() => { offerVisit(); settleSignIn(); }).finally(() => setReadingAgain(false)); };
   // The FloFi account this page was loaded for: every history write and deletion names it (`bindConversationScope`).
   useEffect(() => {
     bindConversationScope(pageScope);
@@ -460,7 +462,8 @@ export function AppV2Shell({ view }: { view: ShellView }) {
           {!searching && conversations.next && <button type="button" className={styles.recentsMore} onClick={() => void loadMoreConversations()}>{tr('Show more')}</button>}
         </>}
         {conversations.accountChanged ? <p className={styles.recentsEmpty} role="status">{tr('Another account signed in on this browser. Reload this page to keep saving conversations.')} <button type="button" className={styles.recentsMore} onClick={() => window.location.reload()}>{tr('Reload')}</button></p>
-          : signInForHistory && <p className={styles.recentsEmpty}><a href={signInHref('/app')}>{tr('Sign in to see your saved conversations.')}</a></p>}
+          : historyNote === 'SIGN_IN' ? <p className={styles.recentsEmpty}><a href={signInHref('/app')}>{tr('Sign in to see your saved conversations.')}</a></p>
+          : historyNote === 'UNREAD' && <p className={styles.recentsEmpty} role="status">{tr('Your saved conversations could not be read now. Nothing was deleted.')} <button type="button" className={styles.recentsMore} disabled={readingAgain} onClick={readAgain}>{tr('Try again')}</button></p>}
       </div>
       {/* A guest who signed in: keep this visit's conversations in the account? Their explicit choice; keeping turns their history on. */}
       {visit.length > 0 && <div className={styles.visitOffer} role="region" aria-label={tr('Conversations of this visit')}>
