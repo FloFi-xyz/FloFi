@@ -56,6 +56,8 @@ One round: flofi-workflow, flofi-security and flofi-frontend-ux. They read the s
 
 ## Limits
 
+- The logo used to go back to the open workflow, by design and with a test of its own. It now leaves a conversation in Recents and starts an empty Home; the test proves both halves.
+  Back and the other pages still keep the open workflow.
 - A plan drawn only on the Canvas, in a tab that was closed, is not put back in a new tab.
 - An execution still unresolved is found in Execution history from a new visit, not on Home.
 - An address with `?c=` opens the conversation it names: the browser's address completion can suggest one.
