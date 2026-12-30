@@ -994,9 +994,11 @@
 .editor .stage :global(.compact-execution > .execution-navigation) {
   position: absolute; z-index: 5; top: 12px; right: 12px; box-sizing: border-box;
   width: fit-content; max-width: calc(100% - 24px); max-height: min(72dvh, 95%);
-  display: grid; justify-items: start; gap: 6px; padding: 10px 14px;
+  display: grid; justify-items: start; gap: 6px; padding: 10px 20px;
   background: var(--v2-paper); border: 1px solid var(--v2-line); border-radius: var(--v2-radius-lg);
 }
+/* The dock owns the receipt inset, including the link group itself. */
+.editor .stage :global(.execution-navigation .editor-run-links) { padding-inline: 0; min-width: 0; max-width: 100%; }
 .editor .stage :global(.execution-navigation:has(.execution-terms[open])) { width: min(420px, 100% - 24px); }
 .editor :global(.execution-terms) { min-width: 0; max-width: 100%; }
 .editor :global(.execution-terms > summary) { cursor: pointer; color: var(--v2-blue); }
@@ -1008,7 +1010,7 @@
 @media (max-width: 640px) {
   .editor .stage :global(.compact-execution > .execution-navigation) {
     position: relative; order: -1; align-self: flex-end; top: auto; right: auto; margin: 6px 8px;
-    display: flex; padding: 6px 10px; max-height: 66dvh; flex-shrink: 0;
+    display: flex; padding: 6px 20px; max-height: 66dvh; flex-shrink: 0;
   }
 }
 /* Simulating again after a valid result is the secondary control beside the way on. */
