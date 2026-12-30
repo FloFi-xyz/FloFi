@@ -240,7 +240,7 @@ export function ExecuteWorkspace(props: ExecuteWorkspaceProps) {
     // A Review that can be signed now needs no words about authorizing it: the button is that.
     const signable = Boolean(stepAction?.reviewFirst) && !live && !requestFailed;
     const attention = !grouped && !continuation && (!signable && ['attention', 'blocked'].includes(tone) || recovery?.contextIssue);
-    const actionsOnly = live && !attention && !props.review && !projectLiveExecutionResult(live).notes.length;
+    const actionsOnly = live && live.state !== 'refunded' && !attention && !props.review && !projectLiveExecutionResult(live).notes.length;
     return <section className="execute-workspace compact-execution" aria-label={tr('Workflow execution workspace')}>
 
         {live && !canvasLive ? <ExecutionTimeline progress={live} result={result} workflowName={workflowName} backToBuild={backToBuild}
@@ -251,6 +251,7 @@ export function ExecuteWorkspace(props: ExecuteWorkspaceProps) {
 
       <div className="execution-navigation" data-execution-actions={actionsOnly ? '' : undefined}>
         {expired ? <SimulationExpired/> : attention ? status : live && <span className="sr-only" role="status">{tr(statusLabel)}</span>}
+        {live?.state === 'refunded' && canvasLive && <p role="status">{tr(live.message)}</p>}
         {rowsRead && props.facts}
         {live && <><ExecutionResultNotes live={live}/><ExecutionObservedAmounts live={live}/></>}
         {!grouped && !expired && notices}

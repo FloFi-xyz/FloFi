@@ -6,7 +6,7 @@
  *   FLOFI_SCHEDULED_PAYMENTS_KEY   32 random bytes, base64: what signed payments are stored under
  *   GRYLOO_SOLANA_RPC_URL          the deployment's own Solana RPC (https). There is no public one to fall back to: a payment that is due should not depend on it
  *
- * Migration 0052 is applied by its own command first. Without any of these nothing is offered and nothing is sent.
+ * Migration 0052 is applied by its own command first. New scheduling requires all of these and a healthy worker. Owner recovery remains separate.
  * FLOFI_SCHEDULED_PAYMENTS_TEST_RPC: a loopback RPC double for the closed browser suites, refused on every hosted deployment.
  */
 import { isHostedDeployment } from '../server/deployment.ts';
@@ -21,11 +21,17 @@ export function readScheduledPaymentsConfig(env: Env): ScheduledPaymentsConfig {
   if (flag !== 'enabled') return off('FLOFI_SCHEDULED_PAYMENTS');
   const encoded = env.FLOFI_SCHEDULED_PAYMENTS_KEY?.trim() ?? '', key = Buffer.from(encoded, 'base64');
   if (!/^[A-Za-z0-9+/]{43}=$/.test(encoded) || key.length !== 32 || new Set(key).size < 8) return off('FLOFI_SCHEDULED_PAYMENTS_KEY');
+  const network = recoveryNetwork(env);
+  return network ? { enabled: true, key, ...network } : off(env.FLOFI_SCHEDULED_PAYMENTS_TEST_RPC ? 'FLOFI_SCHEDULED_PAYMENTS_TEST_RPC' : 'GRYLOO_SOLANA_RPC_URL');
+}
+
+/** A withdrawal needs a Solana connection, never the vault or the scheduling flag. */
+export function recoveryNetwork(env: Env) {
   const url = (value: string | undefined) => { try { return new URL(value ?? ''); } catch { return null; } }, test = env.FLOFI_SCHEDULED_PAYMENTS_TEST_RPC;
   if (test) {
     const at = url(test);
-    return !isHostedDeployment(env) && at?.protocol === 'http:' && at.hostname === '127.0.0.1' ? { enabled: true, key, rpc: at.toString(), mocked: true } : off('FLOFI_SCHEDULED_PAYMENTS_TEST_RPC');
+    return !isHostedDeployment(env) && at?.protocol === 'http:' && at.hostname === '127.0.0.1' ? { rpc: at.toString(), mocked: true } : null;
   }
   const at = url(env.GRYLOO_SOLANA_RPC_URL);
-  return at?.protocol === 'https:' && !at.username && !at.password ? { enabled: true, key, rpc: at.toString(), mocked: false } : off('GRYLOO_SOLANA_RPC_URL');
+  return at?.protocol === 'https:' && !at.username && !at.password ? { rpc: at.toString(), mocked: false } : null;
 }

@@ -29,6 +29,7 @@ export function bridgeFailureMessage(code: string): string | null {
   if (/_(REQUIRES_CERTIFIED_ROUTER_VALIDATION)$/.test(code)) return 'This quote needs transaction validation through the certified Router before execution.';
   if (code === 'ROUTER_SIMULATION_APPROVAL_REVERTED' || code === 'UNIVERSAL_SIMULATION_APPROVAL_REVERTED') return 'The source token approval reverted during simulation. Nothing was signed.';
   if (code === 'UNIVERSAL_SIMULATION_INVALID') return 'The network returned an invalid simulation response. Nothing was signed. Try another network service.';
+  if (code === 'RELAY_ORDER_REFUND_RECIPIENT_UNEXPECTED') return 'Relay returned incompatible refund terms. No bridge was signed. Keep completed steps and review only the remaining steps.';
   if (/^RELAY_.*(MISMATCH|INVALID|UNEXPECTED)$/.test(code)) return 'The provider quote does not match the requested bridge or its verified transaction. Nothing was signed.';
   if (/^(RELAY_.*UNSUPPORTED|LIFI_.*NOT_IMPLEMENTED|MAYAN_.*NOT_VERIFIED|ACROSS_.*ONLY)$/.test(code)) return 'A quote may be available, but FloFi cannot yet verify this provider transaction for execution.';
   return null;

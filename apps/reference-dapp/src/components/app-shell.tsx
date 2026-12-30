@@ -21,7 +21,7 @@ import { compositionWorkflow, deliveredByRun, DELIVERY_READABLE, deliveredByReco
   stepRuntimeWorkflow, type SequenceStep } from '../domain/workflow-sequence';
 import { universalBridgeDetails } from '../domain/universal-bridge-authoring';
 import { routerDetails } from '../domain/router-authoring';
-import { openRecord, ownerByRecord, payerByRecord } from '../domain/sequence-restore';
+import { openRecord, ownerByRecord, payerByRecord, REFUND_NOTICE } from '../domain/sequence-restore';
 import { shortAddress } from '../accounts/account-model';
 import { presentSequence, sequenceFundingMessage, sequenceUnservedMessage, sequenceUnsupportedMessage } from '../domain/sequence-presentation';
 import { composerActions, composerSummary, nextStepRoutes, stepRoute, type StepRoutes } from '../domain/composer-presentation';
@@ -582,6 +582,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // Nothing about another wallet, a later step or this deployment hides a request of the current step that was already sent: it is followed to its end first.
   const currentRun = sequence && !sequence.finished ? runtimeRun(sequenceKinds[sequence.cursor]) : null, stepInFlight = Boolean(currentRun?.sent && isStepRun(currentRun));
   const restoreIssueIn = (shown: 'EN' | 'PT'): string | null => !storedRestore ? null : storedRestore.status === 'CHECKING' ? translate(shown, 'Checking status…')
+    : storedRestore.refund ? translate(shown, REFUND_NOTICE[storedRestore.refund])
     : storedRestore.status === 'COMPLETED' ? translate(shown, 'Step {0} completed.', storedRestore.step)
       : translate(shown, 'Step {0} may already have run. Check its status first.', storedRestore.step);
   const sequenceIssueIn = (shown: 'EN' | 'PT'): string | null => !sequence ? null : storedRestore ? restoreIssueIn(shown) : stepInFlight ? null
@@ -718,14 +719,14 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const actionDelivered = actionDone ? deliveredByRecord(simulationSource.kind, stepRecord, stepAssets(soleAction[0]!).output) : null;
   // BUILD-FLOFI-PRODUCT-FIX-009 (P01): the run it shows is remembered until it ends without completing, so a later visit can tell it already ran.
   const soleRun = !sequence && soleAction.length === 1 && SEQUENCE_RUNTIMES.includes(simulationSource.kind) && liveStep && liveStep.matchesWorkflow !== false ? stepRunKey : null;
-  const soleRunOpen = !isFinalExecutionResult(liveStep) || liveStep?.state === 'complete';
+  const soleRunOpen = !isFinalExecutionResult(liveStep) || liveStep?.state === 'complete' || liveStep?.state === 'refunded';
   useEffect(() => { if (soleRun) followSoleRun(simulationSource.kind, soleRun, soleRunOpen); }, [soleRun, soleRunOpen, simulationSource.kind, followSoleRun]);
   useEffect(() => {
     if (actionDone) recordExecutedAction({ received: actionDelivered, runKey: stepRunKey, kind: simulationSource.kind, owner: stepOwner });
   }, [actionDone, actionDelivered, stepRunKey, recordExecutedAction, simulationSource.kind, stepOwner]);
   // P02: the current step's own run is remembered while it may still complete, so leaving or reloading the page never offers that step again.
   const stepRun = sequence && !sequence.finished && !sequenceIssue && SEQUENCE_RUNTIMES.includes(simulationSource.kind) && liveStep && liveStep.matchesWorkflow !== false ? stepRunKey : null;
-  const stepRunOpen = !isFinalExecutionResult(liveStep) || liveStep?.state === 'complete', stepCursor = sequence?.cursor ?? 0;
+  const stepRunOpen = !isFinalExecutionResult(liveStep) || liveStep?.state === 'complete' || liveStep?.state === 'refunded', stepCursor = sequence?.cursor ?? 0;
   useEffect(() => { if (stepRun) followSequenceStep(stepCursor, simulationSource.kind, stepRun, stepRunOpen); },
     [stepRun, stepRunOpen, stepCursor, simulationSource.kind, heldRestore?.status, followSequenceStep]);
   // MASTER-003 P10: the route each bridge step was given, read from the Reviews themselves and kept while the step is unchanged (the next step's Review replaces the record).
@@ -1271,7 +1272,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     readiness={{ offered: true, ready: !lifecycleState.invalidWorkflow && !state.error && !simulateHeld, reason: lifecycleState.invalidWorkflow || state.error ? 'Fix the workflow on the Canvas before running it.' : simulateHeld ? heldReason : null }}/></div>;
   const simulateActionFor = (note: string | null, options: { readonly stay?: boolean; readonly inExecute?: boolean; readonly labelFor?: (action: CanvasAction) => string } = {}) => groupedPrimary ? groupedAction : fundingPlan ? fundingAction : sequenceRestore ? <div className="canvas-lifecycle-control sequence-restore-control">
       {/* The state and its answer, nothing else (owner, 2026-12-22). */}
-      <p role="status">{sequenceRestore.status === 'CHECKING' ? tr('Checking status…') : sequenceRestore.status === 'COMPLETED' ? tr('Execution completed') : tr('Step {0} not confirmed', sequenceRestore.step)}</p>
+      <p role="status">{sequenceRestore.status === 'CHECKING' ? tr('Checking status…') : sequenceRestore.status === 'COMPLETED' ? tr('Execution completed') : sequenceRestore.refund ? tr(REFUND_NOTICE[sequenceRestore.refund]) : tr('Step {0} not confirmed', sequenceRestore.step)}</p>
       {/* KAN-126: only its record releases a step (`releasedByRecord`): the page never asks a person to say that something was not sent. */}
       {sequenceRestore.status === 'UNVERIFIED' && <button type="button" onClick={() => void recheckRun(sequenceRestore)}>{tr('Check status')}</button>}
     </div>

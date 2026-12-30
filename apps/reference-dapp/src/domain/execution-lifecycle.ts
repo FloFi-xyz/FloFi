@@ -12,6 +12,7 @@ import { isUniswapPositionRecord, liquidityPositionActionLabel, simulationAmount
 import { shellChainLabel } from './product-shell';
 import type { ExecutionStepEvidence } from './execution-step-evidence';
 import { EXECUTION_PHASE_LABEL, type ExecutionPhase } from './execution-phase';
+import { bridgeRefundState, REFUND_NOTICE } from './sequence-restore';
 import { awaitsNetworkFinality, DESTINATION_FINALITY_MESSAGE, REFUND_CONFIRMED_MESSAGE, REFUND_RECORDED_MESSAGE, refundObservationMessage, REPORTED_DELIVERY_FINALITY_LABEL, REPORTED_DELIVERY_FINALITY_MESSAGE, reportedDeliveryAwaitsFinality } from './financial-observation';
 import type { ExecutionEvidence } from './execution-evidence';
 import type { useSupply } from '../state/supply-store';
@@ -526,7 +527,8 @@ export function projectExecutionLifecycle(currentWorkflow: Workflow, context: Re
   const deliveryWait = universal?.source && (reportedDeliveryAwaitsFinality(universal) ? REPORTED_DELIVERY_FINALITY_MESSAGE : universal.source.final
     ? 'FloFi is checking delivery on the destination network. The status updates on its own; nothing to sign.'
     : 'The deposit was observed. FloFi is waiting for source network finality. The status updates on its own; nothing to sign.');
-  const message = refunded ? source.kind === 'universal' ? REFUND_CONFIRMED_MESSAGE : REFUND_RECORDED_MESSAGE : refundMessage ? refundMessage
+  const refund = refunded && (source.kind === 'router' || source.kind === 'universal') ? bridgeRefundState(source.kind, source.state.record) : null;
+  const message = refund ? REFUND_NOTICE[refund] : refunded ? source.kind === 'universal' ? REFUND_CONFIRMED_MESSAGE : REFUND_RECORDED_MESSAGE : refundMessage ? refundMessage
     // P06 (BUILD-FLOFI-PRODUCT-FIX-002): an unresolved or failed run says what happened, whether funds moved and the safe next step.
     : lifecycleState === 'uncertain' ? EXECUTION_EXPLANATIONS.UNRESOLVED : lifecycleState === 'attention' ? EXECUTION_EXPLANATIONS[executionOutcome(operations) ?? 'INCOMPLETE'] : lifecycleState === 'complete' ? planUnavailable ? 'The saved requests are confirmed. Original workflow details remain unavailable.' : 'All steps are confirmed.'
     : lifecycleState === 'idle' ? superseded ? source.kind === 'uniswap-pool' ? 'An earlier wallet request was not sent and the Review was refreshed. Check the updated Review and authorize it again.'

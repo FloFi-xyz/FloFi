@@ -94,7 +94,7 @@ async function discoverRelay(http: UniversalHttp, api: string, r: UniversalQuote
       sameAddress(r.source, it.address, relayCurrency(r.source, r.inputToken)) && sameAddress(r.destination, ot.address, relayCurrency(r.destination, r.outputToken)) &&
       it.decimals === r.inputToken.decimals && ot.decimals === r.outputToken.decimals &&
       (details.sender === undefined || sameAddress(r.source, details.sender, r.owner)) && (details.recipient === undefined || sameAddress(r.destination, details.recipient, r.recipient));
-    const valid = matches && positiveQuote(out.amount, out.minimumAmount) && !/MISMATCH|INVALID|EXPIRED/.test(code);
+    const valid = matches && positiveQuote(out.amount, out.minimumAmount) && code !== 'RELAY_ORDER_REFUND_RECIPIENT_UNEXPECTED' && !/MISMATCH|INVALID|EXPIRED/.test(code);
     return candidate('relay', 'relay-depository', valid ? 'LIVE_QUOTE' : 'NO_ROUTE', { reason: code, expectedOutput: valid ? units(out.amount) : null, minimumOutput: valid ? units(out.minimumAmount) : null,
       estimatedDurationSeconds: seconds(details.timeEstimate) });
   }

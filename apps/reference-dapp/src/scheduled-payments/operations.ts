@@ -3,10 +3,12 @@
  * BUILD-FLOFI-AUTOMATION-SOLANA-003 (ADR-0014): the owner's operations as one closed contract, run where the deployment's runtime is (the pattern of `delegation/operations.ts`). The owner is the Solana wallet this
  * request proved, never an argument; arguments are checked here, before the service sees them.
  */
+import { createHmac } from 'node:crypto';
+import { executionRefusal } from '../server/execution-guard.ts';
 import type { Database } from '@defi-workflow-engine/cloud-runtime';
 import type { WorkflowOwner } from '../domain/saved-workflow.ts';
 import { REPEATS, type PaymentDates, type Repeat } from './calendar.ts';
-import type { ScheduledPaymentsConfig } from './config.ts';
+import { type recoveryNetwork, type ScheduledPaymentsConfig } from './config.ts';
 import { scheduledPaymentRpc, type SolanaRpc } from './network.ts';
 import { createScheduledPaymentStore } from './pg-store.ts';
 import { createScheduledPaymentService, type ScheduledPaymentService } from './service.ts';
@@ -18,6 +20,11 @@ export type ScheduledPaymentOperation = (typeof SCHEDULED_PAYMENT_OPERATIONS)[nu
 export const isScheduledPaymentOperation = (value: unknown): value is ScheduledPaymentOperation => typeof value === 'string' && (SCHEDULED_PAYMENT_OPERATIONS as readonly string[]).includes(value);
 type On = Extract<ScheduledPaymentsConfig, { enabled: true }>;
 export type ScheduledPaymentSeams = { readonly rpc?: SolanaRpc; readonly now?: () => Date };
+export const workerKey = (config: On, tenantId: string) => createHmac('sha256', config.key).update('scheduled-payment-worker/' + tenantId).digest('hex');
+export async function paymentAvailability(config: ScheduledPaymentsConfig, db: Database, tenantId: string) {
+  const store = createScheduledPaymentStore(db, tenantId), installed = await store.installed();
+  return { recovery: installed, enabled: installed && config.enabled && !executionRefusal() && await store.workerAvailable(workerKey(config, tenantId)) };
+}
 export const scheduledPaymentParts = (config: On, db: Database, tenantId: string, seams: ScheduledPaymentSeams = {}) => ({ store: createScheduledPaymentStore(db, tenantId), vault: paymentVault(config.key, tenantId),
   rpc: seams.rpc ?? scheduledPaymentRpc(config.rpc, config.mocked), now: seams.now ?? (() => new Date()) });
 
@@ -49,11 +56,15 @@ export async function runScheduledPaymentOperation(service: ScheduledPaymentServ
 }
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
 /** One operation, answered with its value or a closed code: the same for the API and for a web server that is its own runtime. */
-export async function scheduledPaymentAnswer(config: ScheduledPaymentsConfig, db: Database, tenantId: string, owner: WorkflowOwner, method: ScheduledPaymentOperation, args: readonly unknown[], account: string | null, seams: ScheduledPaymentSeams = {}): Promise<{ readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly code: string }> {
-  if (!config.enabled) return { ok: false, code: config.code };
+export async function scheduledPaymentAnswer(config: ScheduledPaymentsConfig, db: Database, tenantId: string, owner: WorkflowOwner, method: ScheduledPaymentOperation, args: readonly unknown[], account: string | null, seams: ScheduledPaymentSeams = {}, network?: ReturnType<typeof recoveryNetwork>): Promise<{ readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly code: string }> {
   try {
-    const parts = scheduledPaymentParts(config, db, tenantId, seams);
-    if (!await parts.store.installed()) return { ok: false, code: 'SCHEDULED_PAYMENTS_SCHEMA_REQUIRED' };
-    return { ok: true, value: await runScheduledPaymentOperation(createScheduledPaymentService(parts), owner, method, args, account) };
+    const store = createScheduledPaymentStore(db, tenantId);
+    if (!await store.installed()) return { ok: false, code: config.enabled ? 'SCHEDULED_PAYMENTS_SCHEMA_REQUIRED' : config.code };
+    const parts = config.enabled ? scheduledPaymentParts(config, db, tenantId, seams) : {
+      store, vault: null, now: seams.now ?? (() => new Date()),
+      rpc: seams.rpc ?? (network ? scheduledPaymentRpc(network.rpc, network.mocked) : async () => { throw new Error('SCHEDULED_PAYMENTS_CONFIGURATION_INVALID'); }),
+    };
+    const available = async () => config.enabled && !executionRefusal() && store.workerAvailable(workerKey(config, tenantId));
+    return { ok: true, value: await runScheduledPaymentOperation(createScheduledPaymentService({ ...parts, available }), owner, method, args, account) };
   } catch (cause) { return { ok: false, code: cause instanceof Error && CODE.test(cause.message) ? cause.message : 'SCHEDULED_PAYMENTS_UNAVAILABLE' }; }
 }

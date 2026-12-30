@@ -12,7 +12,7 @@ export type PreviewView = { readonly payments: readonly { readonly at: string; r
   /** In SOL: set aside until the plan ends; to open and close the plan; and for each payment. */ readonly deposit: string; readonly setupFee: string; readonly paymentFee: string;
   /** In SOL, for a token: what a payment also costs when the recipient has no account of it that day. It can happen more than once. */ readonly accountRent: string | null;
   /** The balance, of the token or of the SOL for its fees, does not cover all the payments today. It is not reserved: each one is made if the money is there on its day. */ readonly short: boolean };
-export type OverviewView = { readonly assets: readonly AssetView[]; readonly mostPayments: number; readonly plans: readonly PlanView[] };
+export type OverviewView = { readonly canSchedule: boolean; readonly assets: readonly AssetView[]; readonly mostPayments: number; readonly plans: readonly PlanView[] };
 /** What the wallet is asked for next. `PAY`: every payment of the plan, together. `NONE`: nothing is left to sign. */
 export type WalletStepView = { readonly kind: 'OPEN' | 'PAY' | 'RETURN' | 'NONE'; readonly transactions: readonly string[]; readonly plan: PlanView };
 /** `ready`: what was last sent is on the network and the next step can be asked for. */
