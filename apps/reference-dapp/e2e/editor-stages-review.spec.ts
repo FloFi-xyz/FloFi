@@ -4,9 +4,9 @@
  *
  *   Create (stage indicator in the Editor header, Execute closed until a simulation exists, no authorization copy) → "Simulate workflow" runs the
  *   read-only whole-workflow Review IN Simulate, whose panel states the result with no authorization copy and no Authorize control → the footer's
- *   "Continue to authorization" (UX-05) opens Execute → the valid Review (C1: "Check your operation", "Execute workflow" in the footer, once) → its validity passes
- *   (client clock only) → C2: "Your review expired", the fee and permission marked as needing a refreshed Review, no Authorize, "Refresh review"
- *   as the one action, the Assistant's local note → "Refresh review" prepares a fresh Review in place → Authorize is offered again.
+ *   "Continue to authorization" (UX-05) opens Execute → the valid Review (C1: its round button opens the wallet, its details one press away) → its validity passes
+ *   (client clock only) → C2: the expiry said once beside the Canvas, no Authorize, "Refresh review"
+ *   as the one action → "Refresh review" prepares a fresh Review in place → Authorize is offered again.
  *
  * Nothing is authorized: the wallet double answers `wallet_getCapabilities` only and any request that would ask the owner for anything fails the
  * test. MOCKED loopback only (the Base authoring harness, disposable PostgreSQL); nothing reaches a public network or is signed.
@@ -20,8 +20,8 @@ import { createTestWallet } from '../../../packages/reference-reconciler/test/te
 import { createAccountStore } from '../src/accounts/account-store';
 import { ACCOUNT_SESSION_COOKIE, sealAccountSession } from '../src/accounts/account-session';
 import { APP_ORIGIN, chooseLanguage } from './app-origin';
-import { editorSectionAction, editorStep, editorSteps, expectEditorSection, openBuilder, canvasColumn } from './build-entry-navigation';
-import { expect, test } from './fixtures';
+import { editorSectionAction, editorStep, editorSteps, chooseTheme, expectEditorSection, openBuilder, canvasColumn } from './build-entry-navigation';
+import { expect, readable, runAction, signingDetails, simulationFacts, test } from './fixtures';
 import { installJourneyWallet } from './journey-fixtures';
 
 const SELECTED = process.env.FLOFI_USER_FUNDED_E2E === 'MOCKED_LOOPBACK_ONLY';
@@ -37,13 +37,13 @@ const PT = process.env.FLOFI_UX_EVIDENCE_LANG === 'PT';
 const EVIDENCE = process.env.FLOFI_UX_EVIDENCE_DIR ?? null;
 /** The few visible words this proof reads, in the interface language it runs in. */
 const W = PT ? { simulate: 'Simular fluxo', review: 'Continuar para autorização', authorizing: 'Confira sua operação', authorize: 'Assinar e executar', validFor: /Revisão válida por \d+:\d\d/,
-  expired: 'Sua revisão expirou', refreshFee: 'Precisa ser atualizada', refreshPermission: 'Depende da revisão atualizada', reviewExpired: 'Revisão expirada',
-  refresh: 'Atualizar revisão', executeClosed: /Simule o fluxo primeiro/, simulateClosed: /Adicione uma ação ao seu fluxo primeiro/,
-  assistant: 'Sua revisão expirou. Atualize os valores', result: 'Resultado da simulação', swap: /Trocar\s*3 USDC → (≈ )?[\d.,]+ WETH/, card: ['Trocar', 'Depositar', 'Pedir emprestado'] }
+  expired: 'A simulação expirou. Atualize para continuar.', refresh: 'Atualizar revisão', executeClosed: /Simule o fluxo primeiro/, simulateClosed: /Adicione uma ação ao seu fluxo primeiro/,
+  facts: [/^Você troca3 USDC$/, /^Você recebe0,8 USDC$/, /^Taxa de rede≈ [\d,]+ ETH$/], fee: /^Taxa estimada da rede≈ [\d,]+ ETH$/, redundant: /Resultado da simulação|Válida até|Mínimo que você recebe|Orçamento|Taxa de rede máxima|Paga pela sua carteira/,
+  details: ['Confirmações previstas na carteira', 'Taxa de rede máxima', 'Mínimo'], card: ['Trocar', 'Depositar', 'Pedir emprestado'] }
   : { simulate: 'Simulate workflow', review: 'Continue to authorization', authorizing: 'Check your operation', authorize: 'Sign and execute', validFor: /Review valid for \d+:\d\d/,
-  expired: 'Your review expired', refreshFee: 'Needs to be refreshed', refreshPermission: 'Depends on the updated review', reviewExpired: 'Review expired',
-  refresh: 'Refresh review', executeClosed: /Simulate the workflow first/, simulateClosed: /Add an action to your workflow first/,
-  assistant: 'Your review expired. Refresh the values', result: 'Simulation result', swap: /Swap\s*3 USDC → (≈ )?[\d.,]+ WETH/, card: ['Swap', 'Supply', 'Borrow'] };
+  expired: 'Simulation expired. Refresh it to continue.', refresh: 'Refresh review', executeClosed: /Simulate the workflow first/, simulateClosed: /Add an action to your workflow first/,
+  facts: [/^You swap3 USDC$/, /^You receive0\.8 USDC$/, /^Network fee≈ [\d.]+ ETH$/], fee: /^Estimated network fee≈ [\d.]+ ETH$/, redundant: /Simulation result|Valid until|Minimum you receive|Budget|Max network fee|Paid by your wallet/,
+  details: ['Expected wallet confirmations', 'Max network fee', 'Minimum'], card: ['Swap', 'Supply', 'Borrow'] };
 /** Wallet methods that would ask the owner for anything (a signature, a transaction, a network or permission change). */
 const ASKING = /^(personal_sign|eth_sign|eth_signTypedData.*|eth_sendTransaction|eth_sendRawTransaction|wallet_sendCalls|wallet_switchEthereumChain|wallet_addEthereumChain|wallet_requestPermissions)$/;
 
@@ -110,12 +110,8 @@ async function fitsViewport(page: Page) {
     return graph.height > 0 && graph.bottom <= foot.top + 1 && foot.bottom <= innerHeight + 1;
   })).toBe(true);
 }
-/** A row a person reads by scrolling the card it is in: then whole on screen, not under the footer. */
-async function reachable(row: Locator) {
-  await row.scrollIntoViewIfNeeded();
-  await expect(row).toBeInViewport({ ratio: 0.99 });
-}
-const runPanel = (page: Page) => page.locator('.editor-workflow-run.editor-review-block');
+/** Everywhere on the page: said once, whatever the surface. */
+const once = async (page: Page, text: string) => expect(page.getByText(text, { exact: true }).filter({ visible: true })).toHaveCount(1);
 
 test('Create → Simulate → Execute: simulated in Simulate, authorized only from Execute, an expired Review must be refreshed; the wallet is never asked', async ({ page, networkGuard }) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
@@ -154,7 +150,7 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   // The approved references' size (two steps): Simulate before a result fits the desktop viewport too. Opening it simulates and requests nothing.
   await editorStep(page, 'Simulate').click();
   await expectEditorSection(page, 'Simulate');
-  await expect(page.locator('.simulation-context-panel')).toHaveAttribute('data-review-state', 'pending');
+  await expect(page.locator('.canvas-review-dock')).toHaveCount(0);
   await fitsViewport(page);
   await editorStep(page, 'Build').click();
   await expectEditorSection(page, 'Build');
@@ -174,8 +170,9 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   // opening it.
   await editorStep(page, 'Simulate').click();
   await expectEditorSection(page, 'Simulate');
-  const simulation = page.locator('.simulation-context-panel');
-  await expect(simulation).toHaveAttribute('data-review-state', 'pending');
+  // BUILD-FLOFI-WORKFLOW-STATE-ISOLATION-001: before a result there is nothing to say beside the Canvas, so there is no card.
+  const simulation = simulationFacts(page);
+  await expect(page.locator('.canvas-review-dock')).toHaveCount(0);
   await expect(page.locator('.workflow-control').getByRole('button', { name: W.simulate, exact: true })).toBeEnabled();
   await expect(page.locator('main, .summary-bar').getByRole('button', { name: W.simulate, exact: true })).toHaveCount(1);
   await expect(page.getByRole('button', { name: W.review, exact: true })).toHaveCount(0);
@@ -183,10 +180,7 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   await expect(page.locator('main')).not.toContainText(W.authorizing);
   // BUILD-FLOFI-UX-REFINEMENT-HISTORY-001 (approved reference "Simular"): networks read as names (no chain number), and Simulate has no creation
   // tools. V2 UX cleanup 001 (owner-authorized): no Technical details section, so no chain identifier is shown at all.
-  // P08: before a result the panel does not repeat the steps, which are on their cards.
-  await expect(simulation.locator('.operation-summary')).toHaveCount(0); await expect(simulation).not.toContainText('(8453)');
-  await expect(simulation.locator('details.review-panel-technical')).toHaveCount(0);
-  await expect(simulation).not.toContainText('eip155:8453');
+  await expect(page.locator('main')).not.toContainText('8453');
   await expect(addStepMenu).toHaveCount(0);
   await evidence(page, 'simulate-awaiting');
   await editorStep(page, 'Build').click();
@@ -197,8 +191,12 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   await expectEditorSection(page, 'Simulate');
   await expect(simulation).toHaveAttribute('data-review-state', 'ready', { timeout: 60_000 });
   const reviewSeenAt = Date.now();
-  await expect(simulation.getByRole('heading', { name: W.result, exact: true })).toBeVisible();
-  await expect(simulation.getByRole('list').first()).toContainText(W.swap);
+  // The card at the Canvas's top right: what leaves the wallet, what is expected back at the end, the network fee.
+  await expect(simulation.locator('[data-simulation-fact]')).toHaveText(W.facts);
+  await expect(page.locator('main')).not.toContainText(W.redundant);
+  await expect(page.locator('.step-summary-card, .operation-summary, .simulation-panel-head')).toHaveCount(0);
+  const beside = (card: Locator) => card.evaluate(element => { const box = element.getBoundingClientRect(), stage = document.querySelector('.simulation-workflow-canvas')!.getBoundingClientRect(); return { right: Math.round(stage.right - box.right), top: Math.round(box.top - stage.top), narrow: box.width < stage.width / 2 }; });
+  expect(await beside(page.locator('.canvas-review-dock'))).toMatchObject({ right: 12, narrow: true });
   await expect(page.locator('main')).not.toContainText(W.authorizing);
   await expect(page.getByRole('button', { name: W.authorize, exact: true })).toHaveCount(0);
   // Simulate offers no creation; the stage indicator marks Simulate.
@@ -213,56 +211,66 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   await evidence(page, 'simulate-result');
   expect(methods.filter(method => ASKING.test(method))).toEqual([]);
 
-  // Execute (C1): the valid Review the owner would authorize; ONE Authorize, in the footer, with the Review's validity beside it.
-  await reviewOperation.click();
-  await expectEditorSection(page, 'Execute');
-  await expect(cardAction(page).getByRole('button', { name: W.authorize, exact: true })).toBeVisible();
-  await evidence(page, 'execute-valid');
-  await expect(page.locator('.execute-workspace .canvas-review-dock, .execution-summary')).toHaveCount(0);
-  await page.locator('.execution-terms > summary').click();
-  await expect(runPanel(page).getByRole('heading', { name: W.authorizing, exact: true })).toBeVisible({ timeout: 60_000 });
-  // Reading terms never opens a wallet. Only the round button signs.
-  await expect(cardAction(page).getByRole('button', { name: W.authorize, exact: true })).toHaveCount(1);
-  await expect(page.locator('dialog.step-review, [data-confirm-step]')).toHaveCount(0);
-  await expect(footer(page)).toContainText(W.validFor);
-  await evidence(page, 'review-before-signature');
+  // The same result in the conversation: each step has its own row and no other card, its estimate is on that row, and only the network fee is under them.
+  await page.locator('[data-canvas-close]').click();
+  const plan = page.getByRole('region', { name: /^(PLAN|PLANO) · 3/ });
+  await expect(plan.getByRole('listitem')).toHaveCount(3);
+  await expect(plan.getByRole('listitem').first()).toContainText(/3 USDC → ≈ [\d.,]+ WETH/);
+  await expect(plan.locator('[data-simulation-fact]')).toHaveText([W.fee]);
+  await expect(plan).not.toContainText(W.redundant);
+  await expect(plan.locator('button.primary:visible')).toHaveText([W.review]);
+  await plan.getByRole('listitem').first().getByRole('button', { name: /^(Amount details · Step 1|Detalhes do valor · Etapa 1|Detalhes do valor · Passo 1)$/ }).click();
+  await expect(page.locator('.value-details-panel:popover-open')).toContainText(W.details[2]!);
+  await evidence(page, 'chat-simulated-details');
+  await page.keyboard.press('Escape');
+  await evidence(page, 'chat-simulated');
 
-  // V2 UX cleanup 001 (owner-authorized): the Review has no "Technical details" section (it replaced TEC-01/TEC-02's collapsed groups).
-  await expect(runPanel(page).locator('details.review-panel-technical')).toHaveCount(0);
-  await expect(runPanel(page)).not.toContainText(PT ? 'Detalhes técnicos' : 'Technical details');
-  // Before signing, the owner can read the material rows (flofi-security / flofi-frontend-ux review): UX-03's fee ceiling, every token access
-  // (limit and spender) and the expected wallet confirmations.
-  // BUILD-FLOFI-PRODUCT-FIX-009 (P02): what the wallet will ask is whole on screen as Execute opens, at 1440 × 900 with three steps and on a phone, with
-  // nothing scrolled and Execute enabled beside it. The costs may follow below the card's fold: each stays reachable in the card.
-  const asks = runPanel(page).getByRole('group', { name: PT ? 'O que sua carteira vai pedir' : 'What your wallet will ask', exact: true });
-  const access = asks.locator('.review-access-row'), confirmations = asks.locator('dl > div').filter({ has: page.getByText(PT ? 'Confirmações previstas na carteira' : 'Expected wallet confirmations', { exact: true }) });
-  expect(await access.count()).toBeGreaterThan(0);
-  const card = page.locator('.execution-terms-body');
-  expect(await card.evaluate(element => element.scrollTop)).toBe(0);
-  for (const row of [...await access.all(), confirmations]) {
-    await expect(row).toBeInViewport({ ratio: 0.99 });
-    // Inside the card's own fold too (a scrolled-away row still counts as in the viewport of the page), its label and value side by side or stacked, never over each other.
-    expect(await row.evaluate(element => {
-      const fold = element.closest('.execution-terms-body')!.getBoundingClientRect(), box = element.getBoundingClientRect(), [label, value] = [...element.children].map(child => child.getBoundingClientRect());
-      return box.top >= fold.top && box.bottom <= fold.bottom && (label!.right <= value!.left + 0.5 || label!.bottom <= value!.top + 0.5);
-    })).toBe(true);
-  }
-  await reachable(runPanel(page).locator('.review-block-rows > div').filter({ has: page.getByText(PT ? 'Taxa de rede máxima' : 'Max network fee', { exact: true }) }));
-  // On a phone the Review comes before the graph, in the column that scrolls: what the wallet will ask is on screen beside the same action, unscrolled.
-  await card.evaluate(element => { element.scrollTop = 0; element.parentElement!.scrollTop = 0; });
+  // Execute (C1): the round button on the step to sign opens the wallet, and nothing of FloFi's stands before it: no dialog, no review to open, no second button.
+  await plan.getByRole('button', { name: W.review, exact: true }).click();
+  const direct = async () => {
+    await expect(runAction(page).getByRole('button', { name: W.authorize, exact: true }).filter({ visible: true })).toHaveCount(1);
+    await expect(page.locator('dialog.step-review, dialog[open], [data-confirm-step], .execution-terms, .execution-summary, .execute-workspace .canvas-review-dock')).toHaveCount(0);
+    await expect(page.locator('body')).not.toContainText(W.authorizing);
+  };
+  await direct();
+  await expect(plan.locator('[data-simulation-fact]')).toHaveText([W.fee]);
+  await evidence(page, 'chat-execute');
+  await page.locator('[data-open-canvas]').click();
+  await expectEditorSection(page, 'Execute');
+  await direct();
+  // The card beside the Canvas has its links and nothing the steps or the details already say.
+  const card = page.locator('.execution-navigation');
+  await expect(card.getByRole('button')).toHaveText(PT ? ['Voltar ao Canvas', 'Ver no painel'] : ['Back to Canvas', 'View in dashboard']);
+  await expect(card).toHaveText(PT ? 'Voltar ao CanvasVer no painel' : 'Back to CanvasView in dashboard');
+  expect(await beside(card)).toEqual({ right: 12, top: 12, narrow: true });
+  await expect(footer(page)).toContainText(W.validFor);
+  await expect(footer(page).getByRole('button').filter({ visible: true })).toHaveCount(0);
+  await evidence(page, 'execute-valid');
+  // Everything a person may read before signing is beside the button, whole, and reading it signs nothing.
+  const { details, close } = await signingDetails(page);
+  for (const text of W.details) await expect(details).toContainText(text);
+  expect(await details.locator('[data-review-access]').count()).toBeGreaterThan(0);
+  await expect(details).toBeInViewport({ ratio: 0.99 });
+  await evidence(page, 'execute-details');
+  await readable(details.locator('dt, dd, p'));
+  await close();
+  await readable(card.getByRole('button'));
+  await chooseTheme(page, 'dark');
+  await direct();
+  await readable(card.getByRole('button')); await readable(footer(page).getByText(W.validFor));
+  const dark = await signingDetails(page);
+  await readable(dark.details.locator('dt, dd, p'));
+  await evidence(page, 'execute-details-dark');
+  await dark.close();
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect.poll(() => card.evaluate(element => element.parentElement!.scrollTop)).toBe(0);
-  for (const row of [...await access.all(), confirmations]) await expect(row).toBeInViewport({ ratio: 0.99 });
-  // BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P04): the action is under its card, after the Review; the footer leads to it in one press, which signs nothing.
-  await page.locator('.execution-terms > summary').click();
   await evidence(page, 'execute-valid-mobile');
-  await page.locator('[data-v2-foot]').getByRole('button', { name: PT ? 'Mostrar passo' : 'Show step', exact: true }).click();
+  await cardAction(page).getByRole('button', { name: W.authorize, exact: true }).scrollIntoViewIfNeeded();
   await expect(cardAction(page).getByRole('button', { name: W.authorize, exact: true })).toBeInViewport();
-  await expect(cardAction(page).getByRole('button', { name: W.authorize, exact: true })).toBeFocused();
+  const phone = await signingDetails(page);
+  await expect(phone.details).toBeInViewport({ ratio: 0.99 });
+  await phone.close();
   await page.setViewportSize({ width: 1440, height: 900 });
-  // The one primary action stays on screen, and it is the only one.
   await expect(cardAction(page).getByRole('button', { name: W.authorize, exact: true })).toBeInViewport();
-  await expect(page.locator('main, .summary-bar').getByRole('button', { name: W.authorize, exact: true })).toHaveCount(1);
 
   // C2: the Review's validity passes (client clock only). The client clock is never rewound (the footer never reads an expired Review as valid
   // again), so real time first passes since the server dated this Review; the clock then moves just past its validity (the footer's countdown).
@@ -271,19 +279,28 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   const left = /(\d+):(\d\d)/.exec(W.validFor.exec(await footer(page).innerText())?.[0] ?? '');
   expect(left, 'the footer counts the Review validity down').not.toBeNull();
   await page.clock.fastForward((Number(left![1]) * 60 + Number(left![2])) * 1000 + 2_000);
-  await expect(page.locator('.execution-navigation [role="alert"]')).toBeVisible();
+  // Said once, in the card beside the Canvas; the footer, the conversation and its composer do not repeat it.
+  await once(page, W.expired);
+  await expect(card.getByRole('alert')).toHaveText(W.expired);
   await expect(page.locator('.step-review, .execution-summary, .execute-workspace .canvas-review-dock')).toHaveCount(0);
   await expect(page.getByRole('button', { name: W.authorize, exact: true })).toHaveCount(0);
-  await expect(footer(page)).toContainText(W.reviewExpired);
-  await expect(page.locator('.copilot-stage-note')).toContainText(W.assistant);
+  await expect(page.locator('.copilot-stage-note')).toHaveCount(0);
+  await expect(footer(page)).not.toContainText(/expir/i);
   await expect(page.locator('.simulation-workflow-canvas .composer-card')).toHaveCount(3);
   // The expired financial figures and permissions leave the screen until refreshed.
-  await expect(page.locator('.review-block-rows, .review-wallet-asks, .review-expired-card')).toHaveCount(0);
+  await expect(page.locator('[data-simulation-fact], .review-details, .review-panel-rows')).toHaveCount(0);
   await expect(page.locator('[data-confirm-step]')).toHaveCount(0);
   // "Refresh review" is the one primary action on screen.
   await expect(page.locator('main, .summary-bar').locator('button.primary:visible')).toHaveCount(0); await expect(cardAction(page).getByRole('button')).toHaveCount(1);
   await expect(cardAction(page).getByRole('button', { name: W.refresh, exact: true })).toBeEnabled();
+  await readable(card.getByRole('alert'));
   await evidence(page, 'execute-expired');
+  await page.locator('[data-canvas-close]').click();
+  await once(page, W.expired);
+  await expect(plan.getByRole('alert')).toHaveText(W.expired); await expect(plan.getByRole('listitem')).toHaveCount(3);
+  await expect(runAction(page).getByRole('button', { name: W.refresh, exact: true }).filter({ visible: true })).toHaveCount(1);
+  await evidence(page, 'chat-expired');
+  await page.locator('[data-open-canvas]').click();
   if (EVIDENCE) {
     await page.setViewportSize({ width: 390, height: 844 });
     await evidence(page, 'execute-expired-mobile');
@@ -297,13 +314,12 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   await expect(refresh).toBeEnabled();
   await refresh.click();
   await expect(page.locator('.execute-workspace .canvas-review-dock, .execution-summary')).toHaveCount(0);
-  await page.locator('.execution-terms > summary').click();
-  await expect(runPanel(page).getByRole('heading', { name: W.authorizing, exact: true })).toBeVisible({ timeout: 60_000 });
-  await expect(page.locator('dialog.step-review, [data-confirm-step]')).toHaveCount(0);
+  await expect(cardAction(page).getByRole('button', { name: W.authorize, exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(W.expired, { exact: true })).toHaveCount(0);
+  await direct();
   await expectEditorSection(page, 'Execute');
   expect(methods.filter(method => ASKING.test(method))).toEqual([]);
 
-  await page.locator('.execution-terms > summary').click();
   // Back to Create: the same workflow, editable again.
   await editorStep(page, 'Build').click();
   await expectEditorSection(page, 'Build');

@@ -9,9 +9,9 @@
  */
 import { useTransferMessages } from '../state/transfer-message-draft';
 import { transferMessageKey, transferMessageOf } from '../domain/transfer-message';
-import { createPortal } from 'react-dom';
-import { ChatEstimateContext } from './canvas-step-action';
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode, type RefObject } from 'react';
+import { SimulationExpired, SimulationFacts } from './simulation-facts';
+import { CONTRIBUTION, DELIVERS, RECEIPT, simulationNetworkFee, SPEND_LABEL } from '../domain/simulation-facts';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode, type RefObject } from 'react';
 import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import { useLocale } from '../i18n/locale';
 import { TokenAmountText } from './token-amount-text';
@@ -43,12 +43,16 @@ export type ReviewSummaryPanelProps = {
   sequence?: SequencePresentation | null;
   /** The Canvas stays whole when the runtime simulates only its current step. */
   canvasWorkflow?: Workflow;
-  /** P08: as `GroupedSimulationPanel`'s: the steps are already on screen, so Simulate lists none of them again before it has a result. */ planShown?: boolean;
   /**
    * BUILD-FLOFI-UX-EDITOR-FINOPS-001: `simulate` (default) is the B2 Simulate panel — no authorization language, its one primary action inside
    * (`action`); `execute` is the Review the owner authorizes from the Execute stage (C1 valid, C2 expired), whose one action is the footer's.
    */
   stage?: 'simulate' | 'execute';
+  /**
+   * BUILD-FLOFI-WORKFLOW-STATE-ISOLATION-001: V2 shows a valid result as `facts` (`simulation-facts.tsx`) and, as `details`, everything the owner may read before
+   * signing (accesses, minimum, limits, fees, confirmations), one press away beside the button that signs. `panel`: the other surfaces, as before.
+   */
+  view?: 'panel' | 'facts' | 'details';
   action?: ReactNode;
   /** UX-05 (Simulate): the panel's next action once the result is valid — "Continue to authorization" (navigation to Execute only). */
   next?: ReactNode;
@@ -85,12 +89,18 @@ export function usePanelFocus(): PanelRoot {
     onBlur: event => { if (event.currentTarget.isConnected && !event.currentTarget.contains(event.relatedTarget as Node | null)) held.current = false; } };
 }
 
+/** What a lending step leaves of the position's safety: said with the result, never only in its details. */
+const ACTION_RISK_DETAILS: readonly string[] = Object.freeze(['Health factor after', 'LTV after', 'Debt ratio after']);
+/** Whether the Review can be read now, accepted or still to accept: it simulated, it is of this workflow and wallet, and it has not expired. */
+export const reviewReadable = (workflow: ReviewSummaryPanelProps['workflow'], context: ReviewSummaryPanelProps['context'], source: ReviewSummaryPanelProps['source'], authorization: ReviewSummaryPanelProps['authorization'],
+  wallet: ReviewSummaryPanelProps['wallet'], invalid: boolean, now = Date.now()): boolean => !source.state.busy && projectSimulation(workflow, context, source, now).status !== 'blocked'
+  && ['ready', 'approved'].includes(projectReview(workflow, context, source, authorization, wallet, now, invalid).status);
 export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
   // V2-UX-TRANSFERS-002: the Send cards' private message drafts (read before any early return: hook order).
   const messages = useTransferMessages();
   const { t, language } = useLocale();
   const { workflow, context, source, authorization, wallet, invalidWorkflow = false } = props;
-  const stage = props.stage ?? 'simulate';
+  const stage = props.stage ?? 'simulate', view = props.view ?? 'panel';
   const root = usePanelFocus();
   const now = Date.now();
   const sim = projectSimulation(workflow, context, source, now);
@@ -111,8 +121,6 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
   const nativeSwap = stage === 'simulate' && quote?.native === 'OUTPUT' && !quote.conversion && quote.inputSymbol === 'USDC' && step?.result ? step : null;
   const poolQuote = !busy && !expired && !invalidWorkflow && review.status !== 'invalidated' && nativeSwap?.poolQuoteOnly && (!quote?.ownerReview || ready);
   const showResult = ready || poolQuote;
-  const host = useContext(ChatEstimateContext);
-  const compactSwap = stage === 'simulate' && ready && !poolQuote && sim.steps.length === 1 && step?.result && host;
   // MASTER-003 P05: a fee that covers the approval alone is named as such on every swap, never as the swap's.
   const approvalFeeOnly = feeCoversApprovalOnly(quote);
   // MASTER-003 P06/P07: a swap's Review counts the wallet requests it bound; any other count is the run review's own.
@@ -146,19 +154,19 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
       <div key={line.label}><dt>{t(line.label)}</dt><dd className="numeric"><TokenAmountText value={line.value} rounding="up"/></dd>
         <dt>{t(step.resultLabel)}</dt><dd className="numeric"><TokenAmountText value={step.result!}/></dd></div>)}
     {payer && <div data-review-detail="From wallet"><dt>{t('From wallet')}</dt><dd className="numeric" title={payer}>{shortAccountText(payer)}<span className="sr-only">{payer}</span></dd></div>}
-    {!compactSwap && nativeSwap?.result && <>
+    {nativeSwap?.result && <>
       <div><dt>{t('You swap')}</dt><dd className="numeric">{localAmount(t(nativeSwap.input), language)}</dd></div>
       <div><dt>{t('Estimated receipt')}</dt><dd className="numeric"><TokenAmountText value={`≈ ${nativeSwap.result}`}/></dd></div>
     </>}
     {position ? positionRows(stage) : <>
-      {!compactSwap && step?.minimum && <div><dt>{t(poolQuote ? 'Estimated minimum' : 'Minimum you receive')}</dt><dd className="numeric"><TokenAmountText value={step.minimum} rounding="down"/></dd></div>}
+      {step?.minimum && <div><dt>{t(poolQuote ? 'Estimated minimum' : 'Minimum you receive')}</dt><dd className="numeric"><TokenAmountText value={step.minimum} rounding="down"/></dd></div>}
     </>}
     {/* Jupiter Perps: the position terms the owner authorizes (market and side, size, leverage, entry and liquidation price, slippage, the
         protocol's fees) are the Review's own rows; the labels exist only on a perps step. */}
     {step?.details.filter(line => JUPITER_PERPS_MATERIAL_DETAILS.includes(line.label)).map(line =>
       <div key={line.label} data-perps-row={line.label}><dt>{t(line.label)}</dt><dd className="numeric">{t(line.value)}</dd></div>)}
     {/* V2 UX cleanup 001: what leaves the wallet (amount and FloFi fee), a spend ceiling and the risk after the step, when the simulation states them. */}
-    {step?.details.filter(line => REVIEW_COST_AND_RISK_DETAILS.includes(line.label) && !(compactSwap && line.label === 'Budget')).map(line =>
+    {step?.details.filter(line => REVIEW_COST_AND_RISK_DETAILS.includes(line.label)).map(line =>
       <div key={line.label} data-review-detail={line.label}><dt>{t(line.label)}</dt><dd className="numeric">{line.amount ? <TokenAmountText value={line.value} rounding={line.amount}/> : t(line.value)}</dd></div>)}
     {/* V2 UX cleanup 001 (review: wallet-execution): the step's own material facts the chat Review keeps visible too, when the simulation states them —
         the token's mint in full (a token FloFi does not list is otherwise only a shortened symbol), a step already completed, how a step is funded. */}
@@ -183,8 +191,66 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
         <small className="review-block-qualifier">{t(line.treatment === 'OBLIGATION' ? 'Recorded on completion. No charge in this route.'
           : line.treatment === 'COMPONENT' ? 'Part of the fees included in the quote.' : line.note || 'Included in the quoted output.')}</small></dd></div>)}
   </>;
-  const warnings = sim.warnings.filter(warning => !warning.technical && !(poolQuote && warning.message === 'This is a pool quote. Network fees and exact transaction simulation are not available yet.'))
-    .map((warning, index) => <p className="review-panel-note review-panel-warning" key={index}>{t(warning.message)}</p>);
+  const notes = (shown: readonly string[]) => sim.warnings.filter(warning => shown.includes(warning.severity) && !warning.technical && !(poolQuote && warning.message === 'This is a pool quote. Network fees and exact transaction simulation are not available yet.'))
+    .map((warning, index) => <p className={`review-panel-note${warning.severity === 'info' && view !== 'panel' ? '' : ' review-panel-warning'}`} key={index}>{t(warning.message)}</p>);
+  const warnings = notes(['info', 'attention', 'blocking']);
+  const signatures = step?.details.filter(line => line.label === SIGNATURES_LABEL) ?? [];
+  /** What the wallet will be asked for: each token access with its limit and who may use it, the signatures and how many confirmations to expect. */
+  const walletAsks = <>
+    {/* UX-03: each token approval as "Access to <token>" — its limit and who may spend it — visible before anything is signed. */}
+    {review.approvals.map((approval, index) => <div key={`${index}:${approval.symbol}:${approval.address}`} className="review-access-row" data-review-access={approval.symbol}><dt>{t('Access to {0}', approval.symbol)}</dt>
+      <dd>{approval.unlimited ? t('This allowance has no spending cap. It remains available to the spender until changed or revoked.')
+        : <span className="numeric">{permissionText(approval.value, language, t)}</span>}<small className="review-block-qualifier">{t('{0} can use it', t(approval.spender))}</small></dd></div>)}
+    {signatures.map(line => <div key={line.label}><dt>{t(line.label)}</dt><dd>{t(line.value)}</dd></div>)}
+    {!position && typeof walletRequests === 'number' && <div><dt>{t('Expected wallet confirmations')}</dt><dd>{walletRequests}</dd></div>}
+  </>;
+  if (view !== 'panel') {
+    if (expired) return view === 'facts' ? <SimulationExpired/> : null;
+    if (!showResult) return null;
+    const rows = (children: ReactNode) => <dl className="review-panel-rows review-decision-rows">{children}</dl>;
+    const detail = (line: { label: string; value: string; amount?: 'up' | 'down' | 'nearest' }, key: string) => <div key={key} data-review-detail={line.label}><dt>{t(line.label)}</dt><dd>{line.label === 'Token mint'
+      ? <CopyValue value={line.value} shown={line.value} label="Token mint"/> : <span className="numeric">{line.amount ? <TokenAmountText value={line.value} rounding={line.amount}/> : t(line.value)}</span>}</dd></div>;
+    // What only a leveraged position has: all its terms are details, and what can cost the collateral is also said beside the amounts. And what a lending step does to the risk.
+    const own = (item: typeof sim.steps[number]) => item.details.filter(line => JUPITER_PERPS_MATERIAL_DETAILS.includes(line.label)), leverage = (item: typeof sim.steps[number]) => own(item).filter(line => ['Leverage', 'Liquidation price (estimated)'].includes(line.label)), risk = (item: typeof sim.steps[number]) => item.details.filter(line => ACTION_RISK_DETAILS.includes(line.label));
+    const stepRows = (item: typeof sim.steps[number]) => <>
+      <div><dt>{t(DELIVERS(item.action) ? 'You receive' : SPEND_LABEL[item.action.toLowerCase()] ?? 'Spends')}</dt><dd className="numeric">{localAmount(t(item.input), language)}</dd></div>
+      {item.result && (RECEIPT(item.resultLabel) || CONTRIBUTION(item.resultLabel)) && <div><dt>{t(item.resultLabel)}</dt><dd className="numeric"><TokenAmountText value={item.result}/></dd></div>}
+      {item.minimum && <div><dt>{t(poolQuote ? 'Estimated minimum' : 'Minimum you receive')}</dt><dd className="numeric"><TokenAmountText value={item.minimum} rounding="down"/></dd></div>}
+      {(item.slippage ?? item.configuredSlippage) && <div><dt>{t('Slippage')}</dt><dd className="numeric">{item.slippage ?? item.configuredSlippage}</dd></div>}
+      {item.details.filter(line => (REVIEW_COST_AND_RISK_DETAILS.includes(line.label) || ACTION_RISK_DETAILS.includes(line.label) || REVIEW_STEP_FACTS.includes(line.label) || REVIEW_NEW_POSITION_FACTS.includes(line.label) || line.label === 'Maximum inputs') && !own(item).includes(line))
+        .map((line, index) => detail(line, `${index}:${line.label}`))}
+      {item.destination && <div><dt>{t('Recipient')}</dt><dd><CopyValue value={item.destination} shown={item.destination} label="Recipient"/></dd></div>}
+    </>;
+    const feeLabel = (label: string, ceiling: boolean) => approvalFeeOnly ? ceiling ? 'Max network fee for token approval' : 'Estimated network fee for token approval' : label;
+    const feeRows = <>{sim.fees.map(line => <div key={`${line.label}:${line.value}`}><dt>{t(feeLabel(line.label, line.treatment === 'CEILING'))}</dt>
+      <dd><TokenAmountText className="numeric" value={line.value} rounding={line.treatment === 'ADDITIONAL' ? 'nearest' : 'up'}/>{line.note && <small className="review-block-qualifier">{t(line.note)}</small>}</dd></div>)}
+      {payer && <div data-review-detail="From wallet"><dt>{t('From wallet')}</dt><dd className="numeric"><CopyValue value={payer} shown={payer} label="From wallet"/></dd></div>}</>;
+    const pays = <p className="review-panel-note">{t(walletPays ? 'Your wallet pays the network fee.' : 'You sign; 0x sends the swap and takes the network fee out of it.')}</p>;
+    // A position's operation has rows of its own, once: it spends nothing that a swap's words would describe.
+    const allRows = position ? positionRows('execute') : sim.steps.map(item => <Fragment key={item.id}>{stepRows(item)}{own(item).map((line, index) => detail(line, `own-${index}`))}</Fragment>);
+    // One step of a workflow confirmed step by step is not the whole of it: its fee says whose it is.
+    const sequence = props.sequence && !props.sequence.finished && props.sequence.total > 1 ? props.sequence : null;
+    if (view === 'details') return <section className="review-details" aria-label={t('What you will sign')}>
+      {rows(allRows)}{rows(<>{walletAsks}{feeRows}</>)}{pays}{warnings}
+    </section>;
+    const fee = simulationNetworkFee(sim.fees);
+    return <section {...root} className="simulation-facts" aria-label={t(poolQuote ? 'Pool quote' : 'Simulation')} data-review-state={ready ? 'ready' : 'pending'} data-position-operation={position?.management.operation}>
+      {poolQuote && <p className="review-panel-note">{t('The swap transaction still needs to be simulated.')}</p>}
+      <SimulationFacts fee={fee} feeLabel={fee && approvalFeeOnly ? feeLabel('', fee.kind === 'CEILING') : null} feeStep={sequence} feeDetails={<>{rows(<>{feeRows}{walletAsks}</>)}{pays}</>}
+        steps={sim.steps.map((item, index) => {
+          // "At least" is a floor, said as one; every other result is an estimate.
+          const receipt = item.result && RECEIPT(item.resultLabel) ? <>{/at least/.test(item.resultLabel) ? '≥ ' : '≈ '}<TokenAmountText className="numeric" value={item.result}/></> : null;
+          const input = item.input && item.input !== '—' ? <span className="numeric">{localAmount(t(item.input), language)}</span> : null;
+          const contributed = item.result && CONTRIBUTION(item.resultLabel) ? <>≈ <TokenAmountText className="numeric" value={item.result}/></> : null;
+          return { node: item.id, fromWallet: index === 0, stays: index === sim.steps.length - 1, alone: Boolean(position), details: rows(position ? allRows : <>{stepRows(item)}{own(item).map((line, at) => detail(line, `own-${at}`))}</>),
+            spendLabel: contributed ? 'You supply' : SPEND_LABEL[item.action.toLowerCase()] ?? 'Spends',
+            // What a position gives back, or a leveraged one closed in full, is not paid for with an amount.
+            ...position || receipt && own(item).length ? { spend: position ? contributed : null, receive: receipt } : DELIVERS(item.action) ? { spend: null, receive: input } : { spend: contributed ?? input, receive: receipt } };
+        })}
+        chatOnly={sim.steps.some(item => risk(item).length) ? <dl className="simulation-facts-rows">{sim.steps.flatMap((item, at) => risk(item).map((line, index) => detail(line, `${at}:${index}`)))}</dl> : null}>
+        {sim.steps.some(item => leverage(item).length) && <dl className="simulation-facts-rows">{sim.steps.flatMap((item, at) => leverage(item).map((line, index) => detail(line, `${at}:${index}`)))}</dl>}{notes(['attention', 'blocking'])}</SimulationFacts>
+    </section>;
+  }
   if (stage === 'execute') {
     // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (C2): an expired Review keeps the workflow's summary (only what the owner configured) and marks the fee and
     // the permissions as needing a refreshed Review; no stale figure is shown as current and nothing can be authorized from it.
@@ -211,7 +277,6 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
       <p className="review-panel-status" role="status">{t(busy ? 'Simulating workflow…' : props.unavailableReason ?? 'Simulate to see the expected result and costs.')}</p>
       <OperationSummary workflow={canvas} context={context}/>
     </section>;
-    const signatures = step?.details.filter(line => line.label === SIGNATURES_LABEL) ?? [];
     const asks = review.approvals.length > 0 || signatures.length > 0 || !position && typeof walletRequests === 'number';
     // C1: the valid Review — what the owner authorizes, its costs and permissions, before any wallet request. The ONE action is the footer's.
     return <section {...root} className="review-panel-approved review-panel-execute" aria-label={t('Review')} data-review-state="ready" data-position-operation={position?.management.operation}>
@@ -221,14 +286,7 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
       {/* BUILD-FLOFI-EDITOR-VISUAL-FIDELITY-002 (EXE-01): a valid Review before any wallet request is reviewed, not yet being authorized. */}
       <h2>{t('Check your operation')}</h2>
       {/* P02: what the wallet will be asked for is read first. A position operation asks for no token access and states its one request in its rows. */}
-      {asks && <ReviewWalletAsks>
-        {/* UX-03: each token approval as "Access to <token>" — its limit and who may spend it — visible before anything is signed. */}
-        {review.approvals.map((approval, index) => <div key={`${index}:${approval.symbol}:${approval.address}`} className="review-access-row" data-review-access={approval.symbol}><dt>{t('Access to {0}', approval.symbol)}</dt>
-          <dd>{approval.unlimited ? t('This allowance has no spending cap. It remains available to the spender until changed or revoked.')
-            : <span className="numeric">{permissionText(approval.value, language, t)}</span>}<small className="review-block-qualifier">{t('{0} can use it', t(approval.spender))}</small></dd></div>)}
-        {signatures.map(line => <div key={line.label}><dt>{t(line.label)}</dt><dd>{t(line.value)}</dd></div>)}
-        {!position && typeof walletRequests === 'number' && <div><dt>{t('Expected wallet confirmations')}</dt><dd>{walletRequests}</dd></div>}
-      </ReviewWalletAsks>}
+      {asks && <ReviewWalletAsks>{walletAsks}</ReviewWalletAsks>}
       {!position && stepCard('numbered')}
       <dl className="review-panel-rows review-decision-rows">
         {resultRows}
@@ -254,8 +312,8 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
         : t('Check the expected result, costs and possible risks.')}/>
     {props.sequenceNote && <p className="review-panel-sequence" role="note">{props.sequenceNote}</p>}
     {/* UX-01: the result in the same card language as before the simulation (icons, amounts on their own line, network pill), then its costs. */}
-    {showResult ? <>{compactSwap && step?.result ? createPortal(<TokenAmountText value={`≈ ${step.result}`}/>, compactSwap) : !position && stepCard('icons')}<dl className="review-panel-rows simulation-result-rows review-decision-rows">{resultRows}</dl></>
-      : !props.planShown && <OperationSummary workflow={canvas} context={context} heading={null} variant="icons"/>}
+    {showResult ? <>{!position && stepCard('icons')}<dl className="review-panel-rows simulation-result-rows review-decision-rows">{resultRows}</dl></>
+      : <OperationSummary workflow={canvas} context={context} heading={null} variant="icons"/>}
     {showResult && stepStates}
     {showResult && nativeSwap && (approvalFeeOnly && !quote?.networkFee || !sim.fees.some(line => line.treatment === 'CEILING' || isIncludedNetworkFee(line))) &&
       <p className="review-panel-note">{t('The network fee is not yet available. Check it before authorizing.')}</p>}

@@ -17,12 +17,13 @@
  *
  * Nothing here signs or sends: the wallet does, after the owner confirms it there. Every artifact is verified on the server.
  */
-import { createPortal } from 'react-dom';
+import { SimulationFacts } from './simulation-facts';
+import { cardSpends, netSteps, reviewNetworkFee, SPEND_LABEL } from '../domain/simulation-facts';
 import { ChatEstimateContext, ChatExecutionContext, CompactRunContext, WorkflowButton, CanvasStepButton, useCanvasHostsAction, type StepButtonLook } from './canvas-step-action';
 import { displaySymbolFor } from '../domain/token-display';
 import { platformFeeDisclosure } from '../platform-fee/disclosure';
 import { TokenAmountText } from './token-amount-text';
-import { useContext, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useContext, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useVisiblePoll } from '../state/settlement-sync';
 import { localAmount } from '../domain/token-amount-display';
 import { FUNDING_REFUSAL_TEXT } from '../domain/editor-run';
@@ -472,6 +473,7 @@ export function useEditorWorkflowRun(input: { readonly conversationId?: string |
   //   a run of THIS workflow started earlier (this tab, a reload of a saved workflow, another tab) is followed, read from the server. A run of
   //   ANOTHER workflow is not offered here: previous executions are in My Workflows, never mixed into the current workflow.
   const shownConversation = useRef(input.conversationId);
+  const plan = `${input.conversationId ?? ''}:${workflow.workflowId}`, shownPlan = useRef(plan); shownPlan.current = plan;
   const shownWorkflow = useRef(workflow.workflowId);
   useEffect(() => {
     if (shownWorkflow.current !== workflow.workflowId || shownConversation.current !== input.conversationId) {
@@ -491,7 +493,8 @@ export function useEditorWorkflowRun(input: { readonly conversationId?: string |
     // Setting approvalId rerenders immediately. The stored pointer, not the
     // effect lifetime, identifies this outstanding read across that rerender.
     void workflowRunStatusHandoff(mine.approvalId).then(result => {
-      if (record.current !== mine || currentKey.current !== reviewKey || runRef.current) return;
+      // The run is this workflow's own whichever wallet the page has by then (after a reload it comes back meanwhile): only another workflow or conversation, or a run already read, drops the answer.
+      if (record.current !== mine || shownPlan.current !== plan || runRef.current) return;
       if (result.ok) adopt(result.value);
       else setError(FORGOTTEN.test(result.code) || result.code === PROOF_REQUIRED ? 'EDITOR_RUN_SIGN_IN_REQUIRED' : result.code);
     }).catch(() => undefined);
@@ -1320,9 +1323,9 @@ function ReviewStepsCard({ review, variant }: { review: EditorExecutionReview; v
   return <StepSummaryCard items={items} variant={variant}/>;
 }
 
-function rich(tr: (key: string, ...parameters: string[]) => string, line: ReviewBlockText) {
+function rich(tr: (key: string, ...parameters: string[]) => string, line: ReviewBlockText, language: 'EN' | 'PT' = 'EN') {
   const parts = tr(line.key).split(/\{(\d)\}/);
-  return parts.map((part, index) => index % 2 ? <span key={index} className="numeric">{tr(line.parameters[Number(part)] ?? '')}</span> : part);
+  return parts.map((part, index) => index % 2 ? <span key={index} className="numeric">{localAmount(tr(line.parameters[Number(part)] ?? ''), language)}</span> : part);
 }
 
 /**
@@ -1376,6 +1379,8 @@ export function runCardAction(state: EditorWorkflowRunState, now = Date.now()): 
   const { run, review, phase } = state, busy = (name: string) => ({ look: 'busy' as const, name, signs: true, act: () => {} });
   // FloFi's own consent card is waiting for an answer in the panel: nothing is being processed.
   if (state.consent) return null;
+  // The card beside the Canvas (or the plan's own row) says what changed since the Review; the press that accepts it opens the wallet for exactly that.
+  if (phase === 'confirm-update' && state.updated.length) return { look: 'act', name: 'Confirm and continue in my wallet', signs: true, act: () => void state.confirmUpdate() };
   if (phase === 'wallet' || phase === 'confirming') return busy('Waiting for wallet…');
   if (phase === 'authorizing' || phase === 'proving') return busy('Preparing your wallet request…');
   if (phase === 'confirm-update' || state.unloaded || state.unrecorded) return null;
@@ -1403,21 +1408,22 @@ export function EditorWorkflowRunCardAction({ state }: { state: EditorWorkflowRu
  * whole-workflow Review IS this workflow's simulation (read-only: every step together, nothing signed or sent), so it runs the same `startReview`
  * the Execute footer ran, and the owner stays on Simulate to read the result; "Review operation" then opens Execute.
  */
-export function EditorWorkflowSimulateAction({ state, start = state.startReview, disabled = false, reason = null }: { state: EditorWorkflowRunState; /** What the press starts (default: the Review alone). */ start?: () => unknown; disabled?: boolean; reason?: string | null }) {
+export function EditorWorkflowSimulateAction({ state, start = state.startReview, waiting = false, disabled = false, reason = null }: { state: EditorWorkflowRunState; /** What the press starts (default: the Review alone). */ start?: () => unknown;
+  /** Pressed, and waiting for the wallet this browser is still bringing back. */ waiting?: boolean; disabled?: boolean; reason?: string | null }) {
   const { t: tr } = useLocale();
   const { review, phase } = state;
   const expired = Boolean(review?.validUntil && Date.parse(review.validUntil) <= Date.now());
   const busy = ['reviewing', 'authorizing', 'proving', 'wallet', 'confirming'].includes(phase);
   const closed = disabled || !state.canReview;
   return <div className="canvas-lifecycle-control">
-    <WorkflowButton quiet={Boolean(review && !expired && !review.refusal)} type="button" className="primary" data-lifecycle-action="workflow-simulate" disabled={closed || busy} aria-busy={phase === 'reviewing' || undefined}
+    <WorkflowButton quiet={Boolean(review && !expired && !review.refusal)} again={Boolean(review && (expired || review.refusal))} type="button" className="primary" data-lifecycle-action="workflow-simulate" disabled={closed || busy || waiting} aria-busy={phase === 'reviewing' || waiting || undefined}
       onClick={() => void start()}>
-      {tr(phase === 'reviewing' ? 'Simulating workflow…' : review && (expired || review.refusal) ? 'Simulate again' : 'Simulate workflow')}</WorkflowButton>
+      {tr(phase === 'reviewing' || waiting ? 'Simulating workflow…' : review && (expired || review.refusal) ? 'Simulate again' : 'Simulate workflow')}</WorkflowButton>
     {closed && reason && <p role="status">{tr(reason)}</p>}
   </div>;
 }
 
-export function EditorWorkflowRunPanel({ state, actionsOutside = false, cardsShowRun = true, stage = 'execute', summary = null, next = null, caution = null }: { state: EditorWorkflowRunState;
+export function EditorWorkflowRunPanel({ state, view = 'panel', nodes = [], actionsOutside = false, cardsShowRun = true, stage = 'execute', summary = null, next = null, caution = null }: { state: EditorWorkflowRunState;
   /** BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P05): the Canvas's cards state this very run (its revision); otherwise the panel keeps its action and its progress. */ cardsShowRun?: boolean;
   /** BUILD-FLOFI-STRATEGY-RISK-INTELLIGENCE-001: a risk of the workflow as it was set, said before the button that goes on from the result and in the Review the owner authorizes (`SLIPPAGE_WARNING`). A catalog key. */ caution?: string | null;
   /** UX-05: on Simulate, the panel's one next action once the result is valid (Continue to authorization: navigation to Execute only). */
@@ -1431,6 +1437,12 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, cardsSho
    * as needing a refreshed Review, the authorization unavailable). Presentation only: the same Review, handlers and gates.
    */
   stage?: 'simulate' | 'execute';
+  /**
+   * BUILD-FLOFI-WORKFLOW-STATE-ISOLATION-001: V2 shows a valid Review as `facts` (`simulation-facts.tsx`), and as `details` everything the owner may read before
+   * signing: accesses, minimums, limits, fees and confirmations, one press away beside the button that signs. `panel`: the other surfaces, as before.
+   */
+  view?: 'panel' | 'facts' | 'details';
+  /** The plan's step of each step of the Review, in its order. */ nodes?: readonly string[];
   /** C2: the workflow's operations as configured on the Canvas (`OperationSummary`), shown in place of the expired Review's figures. */
   summary?: ReactNode }) {
   const { t: tr, language } = useLocale();
@@ -1440,8 +1452,7 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, cardsSho
   // BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P04/P05): the running card holds the action and states its own progress, so the panel keeps the transactions,
   // what the owner must read before authorizing the next group, and every problem with its way out.
   const compact = useContext(CompactRunContext);
-  const estimateHost = useContext(ChatEstimateContext);
-  const chat = useContext(ChatExecutionContext);
+  const chat = useContext(ChatExecutionContext), rowsShown = useContext(ChatEstimateContext) !== null;
   const onCanvas = useCanvasHostsAction() && cardsShowRun && stage === 'execute' && Boolean(run);
   if (!state.visible) return null;
   const expired = Boolean(review?.validUntil && Date.parse(review.validUntil) <= now);
@@ -1563,7 +1574,9 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, cardsSho
       : 'its quote expired at {0}: FloFi does not ask your wallet for it again; check your wallet\'s activity, then you can end the workflow',
     fmtTime(run.groups[g.index]!.validUntil!, language)) : null;
   const currentQuote = currentGroup && expiredQuote(currentGroup);
-  const amountRows = review ? review.steps.flatMap(step => {
+  const shown = language === 'PT' ? 'PT' as const : 'EN' as const;
+  const amountRowsOf = (step: EditorExecutionReview['steps'][number]) => {
+    if (!review) return [];
     const live = runStep(step.index), planned = plannedOf(step.index);
     const spend = amountText(planned?.spend) ?? amountText(step.spend), expected = amountText(planned?.expected) ?? amountText(step.expected), minimum = amountText(planned?.minimum) ?? amountText(step.minimum);
     const rows: { key: string; label: string; value: ReactNode }[] = [];
@@ -1575,15 +1588,17 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, cardsSho
     if (!expected && step.action === 'swap' && !review.refusal && review.groups.find(g => g.steps[0] <= step.index && step.index <= g.steps[1])?.signing === 'WHEN_DUE')
       rows.push({ key: 'due', label: tr('Expected'), value: tr('Quoted when this step becomes due') });
     for (const r of live?.outcome?.received ?? []) rows.push({ key: `received:${r.asset}`, label: tr('Received (reconciled)'), value: <TokenAmountText value={receivedText(r, [planned?.expected, step.expected, planned?.spend, step.spend])}/> });
-    return rows.map(row => <div key={`${step.index}:${row.key}`}><dt>{stepLabel(step.index, row.label)}</dt><dd className="numeric">{row.value}</dd></div>);
-  }) : [];
+    return rows.map(row => <div key={`${step.index}:${row.key}`}><dt>{review.stepCount > 1 ? stepLabel(step.index, row.label) : row.label}</dt><dd className="numeric">{typeof row.value === 'string' ? localAmount(row.value, shown) : row.value}</dd></div>);
+  };
+  const amountRows = review ? review.steps.flatMap(amountRowsOf) : [];
+  const factor = (wad: string) => shown === 'PT' ? healthFactor(wad).replace('.', ',') : healthFactor(wad);
   const healthRows = review ? review.groups.map(g => {
     // Each group's own health factor: the run's preparation of it when there is one (a later group is prepared when due), else the Review's.
     const hf = run?.groups[g.index]?.planned?.healthFactorAfter ?? g.healthFactorAfter;
     if (!hf) return null;
     const floor = review.steps.some(s => s.index >= g.steps[0] && s.index <= g.steps[1] && (s.action === 'borrow' || s.action === 'withdraw'));
     return <div key={`hf-${g.index}`}><dt>{review.groups.length > 1 ? tr('Aave health factor after group {0}', String(g.index + 1)) : tr('Aave health factor after the batch')}</dt>
-      <dd className="numeric">{floor ? tr('{0} (FloFi requires at least 2.00)', healthFactor(hf)) : healthFactor(hf)}</dd></div>;
+      <dd className="numeric">{floor ? tr('{0} (FloFi requires at least 2.00)', factor(hf)) : factor(hf)}</dd></div>;
   }).filter(Boolean) : [];
   const batchDeadline = review?.groups.some(g => g.strategy === 'EVM_WALLET_BATCH');
   // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the FloFi fee a group's batch carries (one line). Before Authorize: the legs this Review prepared
@@ -1689,7 +1704,7 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, cardsSho
   const block = review ? reviewBlockView(review) : null;
   // KAN-20: a Solana Batch Payment's fee ceiling says, beside it, the token-account deposits it includes at most (absent for every other Review).
   const feeValue = (view: NonNullable<typeof block>) => view.feeNote
-    ? <>{rich(tr, view.fee!)} <small className="review-block-qualifier" data-fee-note="">{rich(tr, view.feeNote)}</small></> : rich(tr, view.fee!);
+    ? <>{rich(tr, view.fee!, shown)} <small className="review-block-qualifier" data-fee-note="">{rich(tr, view.feeNote, shown)}</small></> : rich(tr, view.fee!, shown);
   // Review B1/LQ1: a later step on a network that needs its native coin for its fee after an earlier token-paid one there — said visibly before
   // the first signature (the Review, or a run nothing of which was signed or reconciled yet), never as a refusal: the design stays as it is.
   const beforeFirstSignature = !run || !run.groups.some(g => g.signed || ANSWERED_STATES.includes(g.state)) && !run.steps.some(s => s.state === 'RECONCILED');
@@ -1809,13 +1824,44 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, cardsSho
       return rows.length + health.length ? <dl className="editor-run-summary-rows editor-run-summary-fees">{rows}{health}</dl> : null;
     })()}
   </div>;
-  const swap = estimateHost && stage === 'simulate' && review && !review.refusal && !expired && review.steps.length === 1
-    ? reviewStepItems(review)[0] : null;
-  const estimate = swap?.action === 'swap' && swap.receive && estimateHost
-    ? createPortal(<TokenUnitsText units={swap.receive.units} decimals={swap.receive.decimals} symbol={swap.receive.symbol}
-        estimate={swap.receiveKind === 'expected'} rounding={swap.receiveKind === 'exact' ? 'down' : 'nearest'}/>, estimateHost) : null;
+  if (view !== 'panel' && !feeBlocked && (review || run)) {
+    const rows = (children: ReactNode) => <dl className="review-panel-rows review-decision-rows">{children}</dl>;
+    const access = (index: number | null) => (block?.access ?? []).filter(line => index === null || line.step === index).map(line => <div key={`${line.step}:${line.symbol}`} data-review-access={line.symbol}><dt>{tr('Access to {0}', line.symbol)}</dt>
+      <dd><span className="numeric" title={line.full ?? undefined}>{tr('Up to {0}', localAmount(line.limit, language === 'PT' ? 'PT' : 'EN'))}</span><small className="review-block-qualifier">{tr('{0} can use it', line.spender)}</small></dd></div>);
+    const recipientOf = (index: number, recipient: string | null) => recipient && <div key={`to-${index}`}><dt>{tr('To')}</dt><dd><CopyValue value={recipient} label="Recipient" step={index + 1}
+      shown={`${recipient}${ownWallet(recipient, review?.owner ?? '') ? ` ${tr('(your wallet)')}` : ''}`}/></dd></div>;
+    const stepRows = (index: number) => { const step = review?.steps.find(item => item.index === index); return step ? <>{amountRowsOf(step)}{recipientOf(index, plannedOf(index)?.recipient ?? step.recipient)}{access(index)}</> : null; };
+    const others = block ? block.otherPermissions ?? block.permissions : [];
+    const asks = block && <>{others.length > 0 && <div><dt>{tr(block.access?.length ? 'Other permissions' : 'Token access')}</dt>
+        <dd>{others.map((line, index) => <span key={index} className="review-block-permission" title={line.full ?? undefined}>{rich(tr, line)}</span>)}</dd></div>}
+      <div><dt>{tr('Expected wallet confirmations')}</dt><dd><span>{rich(tr, block.walletRequests)}</span>{block.setup && <small className="review-block-qualifier">{rich(tr, block.setup)}</small>}
+        {block.signatures && <small className="review-block-qualifier">{rich(tr, block.signatures)}</small>}</dd></div></>;
+    const feeRows = block && <>{block.fee && <MaximumFeeRow value={feeValue(block)} walletPays={walletPays} priced={priced} walletSets={walletSetsFee} valueTitle={block.fee.full ?? undefined}/>}
+      {review!.groups.map(g => platformFeeRow(g, run?.groups[g.index]))}</>;
+    const notes = <>{!walletPays && review && <p className="review-panel-note">{feeNote}</p>}{deadlineNote}</>;
+    if (view === 'details') return <section className="review-details" aria-label={tr('What you will sign')}>
+      {/* A run under way asks for its own next request: what it prepared, not the whole plan again. */}
+      {run ? <>{nativeLater}{circleOnApproval}{runSummary}{block && rows(<>{access(null)}{asks}</>)}</>
+        : <>{nativeLater}{circleOnApproval}{caution && <p className="review-panel-note review-panel-warning">{tr(caution)}</p>}{rows(<>{review!.steps.map(step => <Fragment key={step.index}>{stepRows(step.index)}</Fragment>)}{review!.groups.flatMap(principalRows)}{healthRows}</>)}{rows(<>{asks}{feeRows}</>)}</>}
+      {notes}
+    </section>;
+    if (review && block && !expired && !run) return <section className="simulation-facts" aria-label={tr('Simulation')} data-review-state={alert ? 'attention' : 'ready'}>
+      {alert && <p className="review-block-alert" role="alert">{alert}</p>}
+      {!refusal && <SimulationFacts fee={reviewNetworkFee(review)} feeDetails={<>{rows(<>{feeRows}{asks}</>)}{notes}</>}
+        steps={cardSpends(netSteps(review), index => nodes[index] ?? null).map(step => ({ node: nodes[step.index] ?? null, spendLabel: SPEND_LABEL[step.action] ?? 'Spends', fromWallet: step.fromWallet, stays: step.stays,
+          spend: step.spend && <TokenUnitsText units={step.spend.units} decimals={step.spend.decimals} symbol={step.spend.symbol} rounding="up"/>,
+          receive: step.receive && <TokenUnitsText units={step.receive.units} decimals={step.receive.decimals} symbol={step.receive.symbol} rounding={step.receiveKind === 'exact' ? 'down' : 'nearest'} estimate={step.receiveKind === 'expected'}/>,
+          details: rows(<>{stepRows(step.index)}{step.index === review.steps.at(-1)!.index && healthRows}</>) }))}
+        chatOnly={review.groups.some(g => g.healthFactorAfter && healthFactor(g.healthFactorAfter) !== '∞') ? <dl className="simulation-facts-rows">{healthRows}</dl> : null}>
+        {nativeLater}{circleOnApproval}
+        {caution && <p className="review-panel-note review-panel-warning">{tr(caution)}</p>}
+      </SimulationFacts>}
+    </section>;
+    return null;
+  }
   if (compact && fresh && !feeBlocked && !state.consent && !state.declined && !state.signing && !state.updated.length && phase !== 'proving') {
-    return alert ? <p className="review-block-alert" role="alert">{alert}</p> : null;
+    // In the conversation the plan's rows (`facts`) already say it.
+    return alert && !(rowsShown && review && block && !expired && !run) ? <p className="review-block-alert" role="alert">{alert}</p> : null;
   }
   return <section className={`editor-workflow-run${compact ? '' : ' panel'}${fresh ? ' editor-review-block' : ''}`} aria-label={tr('Whole workflow')} data-run-phase={phase} data-run-state={run?.state ?? undefined} data-execution-actions={linksOnly ? '' : undefined}
     data-review-state={fresh ? feeBlocked ? 'blocked' : busy ? 'busy' : review ? alert ? 'attention' : 'ready' : 'pending' : undefined}>
@@ -1838,10 +1884,10 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, cardsSho
       {/* B2: the simulated result of the whole workflow — what each step spends and is expected to deliver, the minimum and the network fee. */}
       {alert && <p className="review-block-alert" role="alert">{alert}</p>}
       {/* UX-01: the result in the same card language as before the simulation (icons, amounts on their own line, network pill). */}
-      {estimate ?? <ReviewStepsCard review={review} variant="icons"/>}
+      <ReviewStepsCard review={review} variant="icons"/>
       <dl className="review-panel-rows review-block-rows review-decision-rows">
         {review.groups.flatMap(principalRows)}
-        {!estimate && block.minimum && <div><dt>{tr('Minimum you receive')}</dt><dd title={block.minimum.full ?? undefined}><span>{rich(tr, block.minimum)}</span></dd></div>}
+        {block.minimum && <div><dt>{tr('Minimum you receive')}</dt><dd title={block.minimum.full ?? undefined}><span>{rich(tr, block.minimum)}</span></dd></div>}
         {block.fee && <MaximumFeeRow value={feeValue(block)} walletPays={walletPays} priced={priced} walletSets={walletSetsFee} valueTitle={block.fee.full ?? undefined}/>}
         {/* V2 UX cleanup 001: the FloFi fee each batch carries and the Aave health factor after it, when they apply. */}
         {review.groups.map(g => platformFeeRow(g, undefined))}{healthRows}
@@ -1927,7 +1973,7 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, cardsSho
     })()}
     {!fresh && !review && !run && state.canReview && <p>{tr('FloFi checks the amounts, minimums, fees and Aave risk of every step.')}</p>}
     {review && !fresh && !run && <>{nativeLater}{circleOnApproval}{technical}</>}
-    {run && (onCanvas && (compact ? !state.updated.length : !readsNext) ? runLinks : <>{nativeLater}{circleOnApproval}{runSummary}</>)}
+    {run && (onCanvas && (compact || !readsNext) ? runLinks : <>{nativeLater}{circleOnApproval}{runSummary}</>)}
     {/* An expired request says what the owner can still do with it, in view (P04: there is no "Details" disclosure to look for it in). */}
     {review && currentQuote && <p role="status" data-emphasis="attention">{tr('Quote')}: {currentQuote}</p>}
     {refusal && !fresh && <p className="error-banner" role="alert">{refusal}</p>}
@@ -1977,7 +2023,7 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, cardsSho
       {state.unloaded && <button type="button" className="primary" disabled={busy} onClick={() => void state.checkWallet()}>{tr('Load workflow progress')}</button>}
       {review && state.canReview && state.grouped && !footerActions && <button type="button" className="primary editor-run-authorize" disabled={busy || expired} aria-busy={busy || undefined} onClick={() => void state.authorize()}>
         {tr(phase === 'authorizing' ? 'Preparing your wallet request…' : 'Execute workflow')}</button>}
-      {phase === 'confirm-update' && <button type="button" className="primary" onClick={() => void state.confirmUpdate()}>{tr(state.updated.every(u => u.reviewed && u.kind !== 'fee') ? 'Confirm the updated minimums' : 'Confirm and continue in my wallet')}</button>}
+      {phase === 'confirm-update' && !(onCanvas && compact) && <button type="button" className="primary" onClick={() => void state.confirmUpdate()}>{tr(state.updated.every(u => u.reviewed && u.kind !== 'fee') ? 'Confirm the updated minimums' : 'Confirm and continue in my wallet')}</button>}
       {resumable && !busy && <button type="button" className="primary" onClick={() => void state.resume()}>{tr('Resume the workflow')}</button>}
       {fallbackAt && Date.parse(fallbackAt) <= now && <button type="button" className="primary" disabled={busy}
         onClick={() => void state.resume()}>{tr('Confirm the batch steps separately')}</button>}

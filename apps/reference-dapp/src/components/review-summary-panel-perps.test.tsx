@@ -14,7 +14,7 @@ import type { ReviewAuthorization, ReviewWallet } from '../domain/review-present
 import { ReviewSummaryPanel } from './review-summary-panel';
 
 const context = cryptoReviewContext('Solana');
-const panel = async (id: string, stage: 'simulate' | 'execute') => {
+const panel = async (id: string, stage: 'simulate' | 'execute', view: 'panel' | 'facts' | 'details' = 'panel') => {
   const s = perpsScenario(id), r = perpsReplay(s.simulate);
   const q = await simulateJupiterPerps({ workflow: perpsWorkflow(s.fields), owner: s.owner, rpc: r.rpc, http: r.http, now: s.now });
   vi.useFakeTimers(); vi.setSystemTime(s.now + 1_000);
@@ -22,7 +22,7 @@ const panel = async (id: string, stage: 'simulate' | 'execute') => {
     record: { provenance: 'PUBLIC_MAINNET', error: null, verdict: 'PENDING', review: q } } } as unknown as SimulationSource;
   const authorization: ReviewAuthorization = { key: 'k', manifest: null, owner: s.owner, chain: q.chain, ready: true, accepted: false, approve: () => undefined, approvals: [], tokens: [], limits: [], technical: null };
   const wallet: ReviewWallet = { account: s.owner, chain: q.chain, environment: 'mainnet', changed: false };
-  return renderToStaticMarkup(createElement(ReviewSummaryPanel, { workflow: q.workflow as never, context, source, authorization, wallet, stage }));
+  return renderToStaticMarkup(createElement(ReviewSummaryPanel, { workflow: q.workflow as never, context, source, authorization, wallet, stage, view }));
 };
 const rows = (html: string) => [...html.matchAll(/data-perps-row="([^"]+)"/g)].map(match => match[1]);
 
@@ -43,5 +43,14 @@ describe('Jupiter Perps in the Review panel', () => {
     const html = await panel('close-short-sol', 'execute');
     expect(rows(html)).toEqual(expect.arrayContaining(['Perp market', 'Size closed (full position)', 'PnL after fees (estimated)', 'Protocol fees (close · price impact · borrow)']));
     expect(rows(html)).not.toContain('Leverage');
+  });
+  it('BUILD-FLOFI-WORKFLOW-STATE-ISOLATION-001: V2 says beside the amounts only what can cost the collateral; every term is in the details, once', async () => {
+    const terms = (html: string) => [...html.matchAll(/data-review-detail="([^"]+)"/g)].map(match => match[1]);
+    const facts = await panel('open-long-sol', 'simulate', 'facts'); vi.useRealTimers();
+    expect(terms(facts)).toEqual(['Leverage', 'Liquidation price (estimated)']); expect(facts).toContain('if the mark price reaches the liquidation price'); expect(facts).not.toContain('You receive');
+    const details = await panel('open-long-sol', 'execute', 'details'); vi.useRealTimers();
+    for (const label of ['Perp market', 'Position size (estimated)', 'Leverage', 'Entry price (estimated)', 'Liquidation price (estimated)', 'Max slippage', 'Protocol fees (open · price impact)']) expect(terms(details).filter(shown => shown === label), label).toHaveLength(1);
+    const close = await panel('close-short-sol', 'simulate', 'facts');
+    expect(close).toContain('You receive'); expect(close).not.toMatch(/Full position|data-simulation-fact="spend"/);
   });
 });

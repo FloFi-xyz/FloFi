@@ -53,7 +53,7 @@ export function SimulateWorkspace({ workflowName, returnToBuild, reviewActionHos
     <div className="simulate-workspace-grid stage-grid-single">
       <SimulateWorkflowCanvas workflowName={workflowName} primaryAction={canvasAction} dock={dock} dockLabel={panel ? panelLabel : 'Simulation Summary'}/>
     </div>
-    {detailsOnly && !panel && <details className="shell-details stage-details simulation-details" open={blocked || undefined}><summary>{tr('Simulation details')}</summary>{summary}</details>}
+    {detailsOnly && !renderPanel && <details className="shell-details stage-details simulation-details" open={blocked || undefined}><summary>{tr('Simulation details')}</summary>{summary}</details>}
     {children}
   </section>;
 }

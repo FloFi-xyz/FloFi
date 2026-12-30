@@ -362,7 +362,10 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
   const historyRef = useRef(history); historyRef.current = history;
   const [restorationEpoch, setRestorationEpoch] = useState(0);
   const [browserCanvasId, setBrowserCanvasId] = useState<string | null>(null);
-  const [newWorkflow, setNewWorkflow] = useState(false);
+  const [startedNew, setNewWorkflow] = useState(false);
+  // BUILD-FLOFI-WORKFLOW-STATE-ISOLATION-001 (P0): a conversation's Canvas is its own from the first render, before its record is read and when an older
+  // record does not say so: a run another workflow left in this browser is observed by its runtime, and never attaches to this one.
+  const newWorkflow = startedNew || Boolean(binding) && persistCanvas;
   const [pendingRestorations, setPendingRestorations] = useState(0);
   const trackCanvasRestoration = useCallback(<T,>(read: Promise<T>): Promise<T> => {
     setPendingRestorations(count => count + 1);

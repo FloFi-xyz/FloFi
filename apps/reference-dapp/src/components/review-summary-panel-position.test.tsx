@@ -25,9 +25,9 @@ afterAll(() => resetNetworkCatalogs());
 afterEach(() => { vi.useRealTimers(); });
 
 type Bound = { workflow: Workflow; source: SimulationSource; key: string; owner: string; chain: string };
-function render(bound: Bound, stage: 'simulate' | 'execute', language: 'EN' | 'PT' = 'EN', at?: number) {
+function render(bound: Bound, stage: 'simulate' | 'execute', language: 'EN' | 'PT' = 'EN', at?: number, view: 'panel' | 'facts' | 'details' = 'panel') {
   if (at !== undefined) { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(at); }
-  const panel: ReactElement = createElement(ReviewSummaryPanel, { stage, workflow: bound.workflow, canvasWorkflow: bound.workflow, context, source: bound.source,
+  const panel: ReactElement = createElement(ReviewSummaryPanel, { stage, view, workflow: bound.workflow, canvasWorkflow: bound.workflow, context, source: bound.source,
     authorization: positionAuthorization(bound.key, bound.owner, bound.chain), wallet: positionWallet(bound.owner, bound.chain) });
   return renderToStaticMarkup(createElement(LocaleProvider, { initialLanguage: language, children: panel }));
 }
@@ -58,6 +58,25 @@ async function uniswap(operation: 'COLLECT' | 'DECREASE' | 'EXIT', partBps: numb
   return { bound: { workflow, source: uniswapSource(live), key: `${live.id}:${live.review.commitment}`, owner: UNI_OWNER, chain: 'eip155:8453' },
     observedAt: Date.parse(record.review.observedAt), expiresAt: Date.parse(record.review.expiresAt), record: live };
 }
+
+describe('BUILD-FLOFI-WORKFLOW-STATE-ISOLATION-001: the V2 card of a position operation', () => {
+  it('says what comes back and the network fee; its terms are in the details, once, and nothing is called a spend', async () => {
+    for (const [operation, sign] of [['DECREASE', '≈'], ['COLLECT', '≥']] as const) {
+      const { bound, observedAt } = await uniswap(operation, operation === 'DECREASE' ? 5_000 : null), facts = render(bound, 'simulate', 'EN', observedAt + 1_000, 'facts');
+      expect([...facts.matchAll(/data-simulation-fact="(\w+)"/g)].map(match => match[1]), operation).toEqual(['receive', 'fee']);
+      expect(text(facts)).toContain(`You receive ${sign} `); expect(facts).not.toMatch(/data-position-row|Minimum/);
+      const details = render(bound, 'execute', 'EN', observedAt + 1_000, 'details');
+      expect(details).not.toMatch(/Spends|You swap/);
+      const labels = [...details.matchAll(/<dt>(.*?)<\/dt>/g)].map(match => match[1]); expect(new Set(labels).size).toBe(labels.length); expect(labels).toEqual(expect.arrayContaining(['Position NFT']));
+    }
+  });
+  it('an opening deposit leaves the wallet: it is never said to be received', async () => {
+    const { record, workflow } = await orcaPositionRun('EXIT'), q = record.review;
+    const source = orcaSource({ ...record, review: { ...q, operation: 'OPEN', intent: { ...q.intent, amount0Max: '1000000', amount1Max: '1000000' }, simulationResult: { ...q.simulationResult, depositedA: '1000000', depositedB: '95500' } } });
+    const html = render({ workflow, source, key: `${record.id}:${q.commitment}`, owner: ORCA_OWNER_WALLET.owner, chain: ORCA.chain }, 'simulate', 'EN', ORCA_CLOCK, 'facts');
+    expect(text(html)).toContain('You supply ≈ '); expect(html).not.toContain('data-simulation-fact="receive"');
+  });
+});
 
 describe('Uniswap v3 position operations in the Editor', () => {
   it('Simulate before a simulation: the operation as configured, what the simulation does, no deposit amounts and no authorization', async () => {

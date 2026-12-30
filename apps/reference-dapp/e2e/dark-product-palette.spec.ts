@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { test, expect } from './fixtures';
+import { test, expect, readable } from './fixtures';
 import { selectSettingsTheme } from './settings-fixtures';
-import type { Page, Locator } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { installSupplyWallet } from './supply-fixtures';
 import { configureCanvasAction } from './composer-authoring-fixtures';
 import { closeNavigation, editorSteps, navigationDrawer, navigationLink, openBuilder, openEditorSection, openNavigation, openProductSection, addCanvasStep, walletInfo } from './build-entry-navigation';
@@ -12,30 +12,6 @@ async function dark(page: Page) {
   await settings.click(); await selectSettingsTheme(page, 'Dark');
   await settings.press('Escape');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-}
-
-// Measure the actual rendered foreground and nearest opaque surface, including color-mix.
-async function readable(values: Locator) {
-  const checks = await values.evaluateAll(elements => {
-    const canvas = document.createElement('canvas'), context = canvas.getContext('2d')!;
-    function luminance(color: string) {
-      context.clearRect(0, 0, 1, 1); context.fillStyle = color; context.fillRect(0, 0, 1, 1);
-      const channels = Array.from(context.getImageData(0, 0, 1, 1).data).slice(0, 3).map(channel => {
-        const value = channel / 255; return value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4;
-      });
-      return channels[0]! * .2126 + channels[1]! * .7152 + channels[2]! * .0722;
-    }
-    return elements.filter(element => element.getClientRects().length).map(element => {
-      let parent: Element | null = element, background = 'transparent';
-      while (parent && /^(transparent|rgba\(0, 0, 0, 0\))$/.test(background)) {
-        background = getComputedStyle(parent).backgroundColor; parent = parent.parentElement;
-      }
-      const foreground = luminance(getComputedStyle(element).color), surface = luminance(background);
-      return { label: element.textContent, ratio: (Math.max(foreground, surface) + .05) / (Math.min(foreground, surface) + .05) };
-    });
-  });
-  expect(checks.length).toBeGreaterThan(0);
-  for (const check of checks) expect(check.ratio, check.label ?? '').toBeGreaterThanOrEqual(4.5);
 }
 
 test('graphite palette follows the real lifecycle shell, settings and workspace at every product width', async ({ page }) => {

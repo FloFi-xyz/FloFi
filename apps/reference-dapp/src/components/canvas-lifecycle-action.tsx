@@ -92,7 +92,7 @@ export function CanvasLifecycleAction(props: ExecutionControlsState & {
     {props.sequenceNote && <p className="canvas-sequence-note" role="note">{props.sequenceNote}</p>}
     {/* UX-003: simulating / waiting for the wallet keep the CTA position as a locked, active button; a duplicate request cannot start. */}
     {processing ? <WorkflowButton data-lifecycle-action="processing" type="button" className="primary canvas-cta-processing" disabled aria-busy="true">{t(label)}</WorkflowButton>
-      : kind === 'status' ? <span role="status" data-lifecycle-action="status">{t(label)}</span> : <WorkflowButton data-lifecycle-action={kind} forward={kind !== 'simulate'} type="button" className={action.optional ? 'secondary' : 'primary'} disabled={disabled}
+      : kind === 'status' ? <span role="status" data-lifecycle-action="status">{t(label)}</span> : <WorkflowButton data-lifecycle-action={kind} forward={kind !== 'simulate'} again={kind === 'simulate' && label === 'Simulate again'} type="button" className={action.optional ? 'secondary' : 'primary'} disabled={disabled}
         title={kind === 'simulate' && disabled && props.simulationReason && !props.reasonShown ? t(props.simulationReason) : undefined}
         aria-description={kind === 'simulate' ? t(disabled && props.simulationReason ? props.simulationReason : 'Check amounts, fees and conditions before continuing.') : undefined} onMouseDown={draft ? keepField : undefined} onClick={act}>{t(label)}</WorkflowButton>}
     {c.live?.steps.some(step => step.operations.some(operation => operation.state === 'wallet')) && <WalletPendingNotice/>}
