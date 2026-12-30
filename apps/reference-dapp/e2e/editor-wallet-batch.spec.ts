@@ -107,7 +107,7 @@ test('Swap → Supply → Borrow on Base: the Editor asks the wallet for ONE wal
   // UX-05: Simulate's "Continue to authorization", in V2's footer (navigation to Execute only).
   await continueToAuthorization(page).click();
   await expect(page.locator('.execute-workspace .canvas-review-dock, .execution-summary')).toHaveCount(0);
-  await cardAction(page).getByRole('button', { name: AUTHORIZE, exact: true }).click();
+  await page.locator('.execution-terms > summary').click();
   // No action in the Review panel (the footer hosts Authorize); only disclosures (an exact value, a hint, a recipient) may be buttons here.
   await expect(panel(page).locator('button:not([aria-expanded]):visible')).toHaveCount(0);
   // Board 06: what is being authorized in plain words. V2 UX cleanup 001 (owner-authorized): no Technical details; the Aave health factor after the
@@ -122,9 +122,10 @@ test('Swap → Supply → Borrow on Base: the Editor asks the wallet for ONE wal
   expect(log.sent).toEqual([]);
 
   // Authorize: the sign-in proof, then exactly ONE wallet_sendCalls carrying the prepared atomic batch.
-  // The open review holds the ONE confirmation; the card button behind it is inert.
-  await expect(page.locator('.step-review[open]').getByRole('button', { name: AUTHORIZE, exact: true })).toHaveCount(1);
-  await page.locator('.step-review[open] [data-confirm-step]').click();
+  // Reading terms never opens a wallet. Only the round button signs.
+  await expect(cardAction(page).getByRole('button', { name: AUTHORIZE, exact: true })).toHaveCount(1);
+  await page.locator('.execution-terms > summary').click();
+  await cardAction(page).getByRole('button', { name: AUTHORIZE, exact: true }).click();
   await expect(panel(page).locator('[role=status]', { hasText: 'Workflow completed' })).toBeVisible({ timeout: 90_000 });
   expect(log.sent).toHaveLength(1);
   const batch = log.sent[0]!;
@@ -189,10 +190,11 @@ test('Batch Payment reviews two 0.1 USDC legs, sends one atomic batch and restor
   await expect(page.locator('.simulation-context-panel')).toHaveAttribute('data-review-state', 'ready', { timeout: 60_000 });
   await continueToAuthorization(page).click();
   await expect(page.locator('.execute-workspace .canvas-review-dock, .execution-summary')).toHaveCount(0);
-  await cardAction(page).getByRole('button', { name: AUTHORIZE, exact: true }).click();
+  await page.locator('.execution-terms > summary').click();
   await expect(panel(page)).toContainText(/Planned total\s*0\.2 USDC/);
   expect(log.sent).toHaveLength(0);
-  await page.locator('.step-review[open] [data-confirm-step]').click();
+  await page.locator('.execution-terms > summary').click();
+  await cardAction(page).getByRole('button', { name: AUTHORIZE, exact: true }).click();
   await expect(panel(page)).toHaveAttribute('data-run-state', 'COMPLETED', { timeout: 90_000 });
   expect(log.sent).toHaveLength(1);
   expect(log.sent[0]).toMatchObject({ chainId: BASE, from: owner, atomicRequired: true });

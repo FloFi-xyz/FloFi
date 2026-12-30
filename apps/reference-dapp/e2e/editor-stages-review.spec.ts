@@ -219,11 +219,11 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   await expect(cardAction(page).getByRole('button', { name: W.authorize, exact: true })).toBeVisible();
   await evidence(page, 'execute-valid');
   await expect(page.locator('.execute-workspace .canvas-review-dock, .execution-summary')).toHaveCount(0);
-  await cardAction(page).getByRole('button', { name: W.authorize, exact: true }).click();
+  await page.locator('.execution-terms > summary').click();
   await expect(runPanel(page).getByRole('heading', { name: W.authorizing, exact: true })).toBeVisible({ timeout: 60_000 });
-  // The open review holds the ONE confirmation; the card button behind it is inert.
-  await expect(page.locator('.step-review[open]').getByRole('button', { name: W.authorize, exact: true })).toHaveCount(1);
-  await expect(page.locator('.step-review[open] [data-confirm-step]')).toBeEnabled();
+  // Reading terms never opens a wallet. Only the round button signs.
+  await expect(cardAction(page).getByRole('button', { name: W.authorize, exact: true })).toHaveCount(1);
+  await expect(page.locator('dialog.step-review, [data-confirm-step]')).toHaveCount(0);
   await expect(footer(page)).toContainText(W.validFor);
   await evidence(page, 'review-before-signature');
 
@@ -237,13 +237,13 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   const asks = runPanel(page).getByRole('group', { name: PT ? 'O que sua carteira vai pedir' : 'What your wallet will ask', exact: true });
   const access = asks.locator('.review-access-row'), confirmations = asks.locator('dl > div').filter({ has: page.getByText(PT ? 'Confirmações previstas na carteira' : 'Expected wallet confirmations', { exact: true }) });
   expect(await access.count()).toBeGreaterThan(0);
-  const card = page.locator('.step-review[open]');
+  const card = page.locator('.execution-terms-body');
   expect(await card.evaluate(element => element.scrollTop)).toBe(0);
   for (const row of [...await access.all(), confirmations]) {
     await expect(row).toBeInViewport({ ratio: 0.99 });
     // Inside the card's own fold too (a scrolled-away row still counts as in the viewport of the page), its label and value side by side or stacked, never over each other.
     expect(await row.evaluate(element => {
-      const fold = element.closest('.step-review')!.getBoundingClientRect(), box = element.getBoundingClientRect(), [label, value] = [...element.children].map(child => child.getBoundingClientRect());
+      const fold = element.closest('.execution-terms-body')!.getBoundingClientRect(), box = element.getBoundingClientRect(), [label, value] = [...element.children].map(child => child.getBoundingClientRect());
       return box.top >= fold.top && box.bottom <= fold.bottom && (label!.right <= value!.left + 0.5 || label!.bottom <= value!.top + 0.5);
     })).toBe(true);
   }
@@ -254,7 +254,7 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   await expect.poll(() => card.evaluate(element => element.parentElement!.scrollTop)).toBe(0);
   for (const row of [...await access.all(), confirmations]) await expect(row).toBeInViewport({ ratio: 0.99 });
   // BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P04): the action is under its card, after the Review; the footer leads to it in one press, which signs nothing.
-  await page.keyboard.press('Escape');
+  await page.locator('.execution-terms > summary').click();
   await evidence(page, 'execute-valid-mobile');
   await page.locator('[data-v2-foot]').getByRole('button', { name: PT ? 'Mostrar passo' : 'Show step', exact: true }).click();
   await expect(cardAction(page).getByRole('button', { name: W.authorize, exact: true })).toBeInViewport();
@@ -297,13 +297,13 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   await expect(refresh).toBeEnabled();
   await refresh.click();
   await expect(page.locator('.execute-workspace .canvas-review-dock, .execution-summary')).toHaveCount(0);
-  await cardAction(page).getByRole('button', { name: W.authorize, exact: true }).click();
+  await page.locator('.execution-terms > summary').click();
   await expect(runPanel(page).getByRole('heading', { name: W.authorizing, exact: true })).toBeVisible({ timeout: 60_000 });
-  await expect(page.locator('.step-review[open] [data-confirm-step]')).toBeEnabled();
+  await expect(page.locator('dialog.step-review, [data-confirm-step]')).toHaveCount(0);
   await expectEditorSection(page, 'Execute');
   expect(methods.filter(method => ASKING.test(method))).toEqual([]);
 
-  await page.keyboard.press('Escape');
+  await page.locator('.execution-terms > summary').click();
   // Back to Create: the same workflow, editable again.
   await editorStep(page, 'Build').click();
   await expectEditorSection(page, 'Build');

@@ -74,7 +74,8 @@ export const StageViewportContext = createContext<StageViewport | null>(null);
 /** The entry fit's animation: short, and from the previous view, so it reads as the same Canvas settling into its stage. */
 const ENTRY_FIT_MS = 320;
 /** Viewport state is presentation only. Nodes, order, links and parameters come from the shared draft. */
-function InspectionViewport({ onState, padding, stacked, entry }: { onState: (value: 'pending' | 'fitted') => void; padding: ReturnType<typeof fitPadding>; stacked: boolean;
+function InspectionViewport({ onState, padding, stacked, entry, positions }: { onState: (value: 'pending' | 'fitted') => void; padding: ReturnType<typeof fitPadding>; stacked: boolean;
+  positions: Record<string, { x: number; y: number }>;
   /** APPV2: fit once on entry (see `StageViewportContext`); null keeps the existing behaviour. */ entry: StageViewport | null }) {
   const store = useStoreApi();
   const { readCanvasViewport } = useWorkflow();
@@ -105,6 +106,14 @@ function InspectionViewport({ onState, padding, stacked, entry }: { onState: (va
     if (nodes.length && entry) {
       // APPV2: once per stage (and again only if its layout changes between side by side and stacked): the whole workflow, fitted.
       if (entered.current !== stacked) {
+        // On a breakpoint change React Flow can still report the old rows and the height left under an open Review.
+        // Wait for its measured layout before consuming the one fit for this layout. The signature tracks both updates.
+        const pane = state.domNode;
+        if (!pane || state.width !== pane.offsetWidth || state.height !== pane.offsetHeight ||
+          nodes.some(node => node.position.x !== positions[node.id]?.x || node.position.y !== positions[node.id]?.y)) {
+          onState('pending');
+          return;
+        }
         const first = entered.current === null;
         entered.current = stacked;
         const fitted = getViewportForBounds(getNodesBounds(nodes), state.width, state.height, 0.35, 1.1, padding);
@@ -121,7 +130,7 @@ function InspectionViewport({ onState, padding, stacked, entry }: { onState: (va
       void setViewport(viewport, { duration: 0 });
     }
     onState('fitted');
-  }, [ready, signature, setViewport, onState, store, updateNodeInternals, padding, readCanvasViewport, stacked, entry]);
+  }, [ready, signature, setViewport, onState, store, updateNodeInternals, padding, readCanvasViewport, stacked, entry, positions]);
   return null;
 }
 
@@ -236,7 +245,7 @@ export function SimulateWorkflowCanvas({ workflowName, primaryAction, stage = 's
       <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} minZoom={0.35} maxZoom={1.4}
         nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} nodesFocusable={false} edgesFocusable={false}
         deleteKeyCode={null} fitViewOptions={{ padding }} {...CANVAS_GESTURES} proOptions={CANVAS_PRO_OPTIONS} onMoveEnd={(event, view) => { if (event) rememberView(view); }}>
-        <InspectionViewport onState={setViewport} padding={padding} stacked={narrow} entry={entry}/>
+        <InspectionViewport onState={setViewport} padding={padding} stacked={narrow} entry={entry} positions={positions}/>
         {wheelZoom && <CanvasWheelNavigation onViewportChange={rememberView}/>}
         <Background {...CANVAS_BACKGROUND}/>
         <DarkSpotlight/>

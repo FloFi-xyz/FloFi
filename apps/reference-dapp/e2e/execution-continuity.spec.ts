@@ -108,9 +108,7 @@ test('production regression: same MetaMask/account/Base Sepolia → approval CON
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   const owner = await setup(page, request), id = await pointer(page);
   // Two clicks in one browser turn: Review acceptance and the first wallet request happen once.
-  if (await authorize(page).getAttribute('aria-haspopup') === 'dialog') await authorize(page).click();
-  const confirm = page.locator('.step-review[open] [data-confirm-step]');
-  await (await confirm.count() ? confirm : authorize(page)).evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
+  await authorize(page).evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
   await expect.poll(owner.requested).toBe(1);
   await expect(summary(page)).toContainText('Waiting for wallet…');
   await page.waitForTimeout(300); expect(owner.requested()).toBe(1);
@@ -215,7 +213,7 @@ test('production regression: same MetaMask/account/Base Sepolia → approval CON
 test('reload after confirmed approval recovers the same run and refreshes its quote without resending approval', async ({ page, request }) => {
   const owner = await setup(page, request), id = await pointer(page);
   await authorize(page).click();
-  if (await page.locator('.step-review[open]').count()) await page.locator('.step-review[open] [data-confirm-step]').click(); await owner.confirm();
+  await expect(page.locator('dialog.step-review')).toHaveCount(0); await owner.confirm();
   await expect(runAction(page).getByRole('button', { name: 'Continue to swap', exact: true })).toBeEnabled();
   await reloadBuilder(page); await stage(page, 'Execute');
   await expect(summary(page)).toContainText('Current execution restored');
@@ -230,7 +228,7 @@ test('reload after confirmed approval recovers the same run and refreshes its qu
   await openReview(page);
   await expect(authorize(page)).toBeEnabled(); expect(owner.requested()).toBe(1);
   await authorize(page).click();
-  if (await page.locator('.step-review[open]').count()) await page.locator('.step-review[open] [data-confirm-step]').click();
+  await expect(page.locator('dialog.step-review')).toHaveCount(0);
   await expect.poll(owner.requested).toBe(2);
   expect(await pointer(page)).toBe(id); expect(await owner.sends()).toBe(1);
   await expect(runAction(page).getByRole('button', { name: 'Continue to swap', exact: true })).toHaveCount(0);
@@ -242,7 +240,7 @@ test('reload after confirmed approval recovers the same run and refreshes its qu
 test('lost second wallet response stays uncertain across sync and reload and never blindly retries', async ({ page, request }) => {
   const owner = await setup(page, request, 2), id = await pointer(page);
   await authorize(page).click();
-  if (await page.locator('.step-review[open]').count()) await page.locator('.step-review[open] [data-confirm-step]').click(); await owner.confirm();
+  await expect(page.locator('dialog.step-review')).toHaveCount(0); await owner.confirm();
   const next = runAction(page).getByRole('button', { name: 'Continue to swap', exact: true });
   await expect(next).toBeEnabled(); await next.click(); await owner.confirm();
   await expect(summary(page)).toContainText('Execution status unresolved');

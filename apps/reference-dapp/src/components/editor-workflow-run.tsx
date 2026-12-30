@@ -17,7 +17,8 @@
  *
  * Nothing here signs or sends: the wallet does, after the owner confirms it there. Every artifact is verified on the server.
  */
-import { ChatExecutionContext, CompactRunContext, WorkflowButton, CanvasStepButton, useCanvasHostsAction, type StepButtonLook } from './canvas-step-action';
+import { createPortal } from 'react-dom';
+import { ChatEstimateContext, ChatExecutionContext, CompactRunContext, WorkflowButton, CanvasStepButton, useCanvasHostsAction, type StepButtonLook } from './canvas-step-action';
 import { displaySymbolFor } from '../domain/token-display';
 import { platformFeeDisclosure } from '../platform-fee/disclosure';
 import { TokenAmountText } from './token-amount-text';
@@ -1439,6 +1440,7 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, cardsSho
   // BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P04/P05): the running card holds the action and states its own progress, so the panel keeps the transactions,
   // what the owner must read before authorizing the next group, and every problem with its way out.
   const compact = useContext(CompactRunContext);
+  const estimateHost = useContext(ChatEstimateContext);
   const chat = useContext(ChatExecutionContext);
   const onCanvas = useCanvasHostsAction() && cardsShowRun && stage === 'execute' && Boolean(run);
   if (!state.visible) return null;
@@ -1807,8 +1809,11 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, cardsSho
       return rows.length + health.length ? <dl className="editor-run-summary-rows editor-run-summary-fees">{rows}{health}</dl> : null;
     })()}
   </div>;
-  // Keep refusals, consent and recovery reachable outside the pre-signature dialog.
-  // The dialog owns the financial details, the graph and chat own progress.
+  const swap = estimateHost && stage === 'simulate' && review && !review.refusal && !expired && review.steps.length === 1
+    ? reviewStepItems(review)[0] : null;
+  const estimate = swap?.action === 'swap' && swap.receive && estimateHost
+    ? createPortal(<TokenUnitsText units={swap.receive.units} decimals={swap.receive.decimals} symbol={swap.receive.symbol}
+        estimate={swap.receiveKind === 'expected'} rounding={swap.receiveKind === 'exact' ? 'down' : 'nearest'}/>, estimateHost) : null;
   if (compact && fresh && !feeBlocked && !state.consent && !state.declined && !state.signing && !state.updated.length && phase !== 'proving') {
     return alert ? <p className="review-block-alert" role="alert">{alert}</p> : null;
   }
@@ -1833,10 +1838,10 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, cardsSho
       {/* B2: the simulated result of the whole workflow — what each step spends and is expected to deliver, the minimum and the network fee. */}
       {alert && <p className="review-block-alert" role="alert">{alert}</p>}
       {/* UX-01: the result in the same card language as before the simulation (icons, amounts on their own line, network pill). */}
-      <ReviewStepsCard review={review} variant="icons"/>
+      {estimate ?? <ReviewStepsCard review={review} variant="icons"/>}
       <dl className="review-panel-rows review-block-rows review-decision-rows">
         {review.groups.flatMap(principalRows)}
-        {block.minimum && <div><dt>{tr('Minimum you receive')}</dt><dd title={block.minimum.full ?? undefined}><span>{rich(tr, block.minimum)}</span></dd></div>}
+        {!estimate && block.minimum && <div><dt>{tr('Minimum you receive')}</dt><dd title={block.minimum.full ?? undefined}><span>{rich(tr, block.minimum)}</span></dd></div>}
         {block.fee && <MaximumFeeRow value={feeValue(block)} walletPays={walletPays} priced={priced} walletSets={walletSetsFee} valueTitle={block.fee.full ?? undefined}/>}
         {/* V2 UX cleanup 001: the FloFi fee each batch carries and the Aave health factor after it, when they apply. */}
         {review.groups.map(g => platformFeeRow(g, undefined))}{healthRows}
