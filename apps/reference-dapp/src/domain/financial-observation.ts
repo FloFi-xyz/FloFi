@@ -16,6 +16,17 @@ export function universalRefundAsset(route: UniversalRoute, refund: { chainId: s
     : refund.chainId === route.sourceChain ? route.inputToken : route.outputToken;
 }
 
+/**
+ * KAN-161: whether a verified Relay order that delivers a token commits its destination refund alternative in the network's native coin
+ * (an order delivering WETH: `verifyRelayOrder` accepts it only for the pinned wrapped-native output, to the reviewed recipient).
+ */
+export function nativeDestinationRefund(route: Pick<UniversalRoute, 'provider' | 'destinationChain' | 'outputToken' | 'order'>): boolean {
+  const destination = universalNetworkOfChain(route.destinationChain);
+  return route.provider === 'relay' && route.outputToken.kind === 'TOKEN' && destination?.ecosystem === 'EVM' &&
+    (route.order?.refunds ?? []).some(r => r.chainId === destination.providers.relay.slug && /^0x0{40}$/.test(r.currency));
+}
+export const NATIVE_DESTINATION_REFUND_NOTE = 'If Relay cannot deliver the WETH, it may refund ETH to the destination address on the destination network, instead of refunding the source network. That refund does not fund the next step.';
+
 export function mayanAuctionLines(route: UniversalRoute) {
   if (route.provider === 'mayan' && route.order?.kind === 'MAYAN_SWIFT_V2') {
     const d = route.order.orderData as { deadline: string; cancelFee: string; refundFee: string };

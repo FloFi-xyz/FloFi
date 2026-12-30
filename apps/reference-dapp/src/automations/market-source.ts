@@ -20,6 +20,7 @@ import { networkIdentity } from '../domain/network-registry.ts';
 import { onchainNetwork } from '../domain/onchain-market.ts';
 import { mapBounded, SOURCE_FAN_OUT } from '../platform/bounded-reads.ts';
 import { createCoinGeckoOnchainProvider, TOKEN_PRICE_BATCH, type CoinGeckoOnchainProvider, type OnchainRead } from '../server/coingecko-onchain.ts';
+import { deploymentCoinGeckoQuota } from '../server/coingecko-quota.ts';
 import type { OnchainTokenPrices } from '../domain/onchain-portfolio.ts';
 import { parseScaled, priceFromNumber, TOKEN_PRICE_SCALE, truncateDecimal } from './decimal.ts';
 import { observationFresh, type PriceFeedAsset, type PriceObservation, type PriceResult, type PriceSource } from './price-source.ts';
@@ -136,7 +137,7 @@ export function creationPriceCheck(env: Env): TokenPriceSource | null {
 export function marketSourcesOf<Base extends PriceSource | null>(env: Env, base: Base, fetchImpl?: typeof fetch): { readonly price: Base; readonly tokens: TokenPriceSource | null } {
   // CG-009: a check needs the price as of now, so it does not read through Next's shared Data Cache (which answers with the previous check's
   // response while it refreshes); the provider's own one-minute cache still shares a request among the rules of one sweep.
-  const provider = createCoinGeckoOnchainProvider({ env, sharedCache: false, ...fetchImpl ? { fetcher: fetchImpl } : {} });
+  const provider = createCoinGeckoOnchainProvider({ env, sharedCache: false, ...fetchImpl ? { fetcher: fetchImpl } : { quota: () => deploymentCoinGeckoQuota(env) } });
   // CG-009: an observation read from the browser tests' loopback fixture server is MOCKED evidence, never a public read.
   return { price: (base && completedPriceSource(base, provider)) as Base,
     tokens: provider.plan() ? coinGeckoTokenSource(provider, provider.mocked() ? 'MOCKED' : 'PUBLIC_READ_ONLY') : null };

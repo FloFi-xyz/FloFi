@@ -208,7 +208,7 @@ describe('market discovery service', () => {
       : json(page(pool(P1, WOJAK, WSOL, { reserve: null, volume24: null, change24: null, fdv: null, created: null }))));
     const read = await service.screen({ chain, criteria: { liquidityUsd: { min: 1 } } });
     expect(read).toMatchObject({ kind: 'EMPTY', result: { degraded: true, counts: { excludedForUnstated: 1 } } });
-    expect(ok(read).sources.map(source => [source.source, source.outcome, source.reason])).toEqual([['trending', 'OK', null], ['new', 'UNAVAILABLE', 'UPSTREAM_ERROR']]);
+    expect(ok(read).sources.map(source => [source.source, source.outcome, source.reason])).toEqual([['trending', 'OK', null], ['new', 'UNAVAILABLE', 'UPSTREAM_ERROR'], ['top', 'OK', null]]);
     const kept = ok(await service.screen({ chain, criteria: { liquidityUsd: { min: 1 }, keepUnstated: true } })).pools[0] as DiscoveredPool;
     expect(kept).toMatchObject({ liquidityUsd: null, fdvUsd: null, marketCapUsd: null, createdAt: null, ageHours: null, uncheckedCriteria: ['liquidityUsd'],
       volumeUsd: { h24: null }, priceChangePercentage: { h24: null } });

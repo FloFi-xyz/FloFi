@@ -24,6 +24,7 @@ import { readMarketAsset } from './market-asset.ts';
 import { centsText, decimalText, perMilleShares, PORTFOLIO_HISTORY_ASSETS, PORTFOLIO_MAX_DAYS, priceEffectCents, signedCents, valueCents, type PortfolioAnalysis,
   validPortfolioScope, type PortfolioScope, type PortfolioAsset, type PortfolioPeriodMove, type PortfolioPnl, type PortfolioUnvaluedReason, type PortfolioValueSource } from '../domain/portfolio-intelligence.ts';
 import { sumUsd, type PortfolioHolding, type WalletPortfolio } from '../domain/wallet-portfolio.ts';
+import { marketData } from './market-data.ts';
 import { coinGeckoOnchain, ONCHAIN_CACHE_POLICIES, TOKEN_PRICE_BATCH, type CoinGeckoOnchainProvider, type OnchainRead } from './coingecko-onchain.ts';
 import { readWalletPortfolio } from './wallet-portfolio.ts';
 
@@ -51,6 +52,7 @@ const reasonOf = (read: Exclude<OnchainRead<unknown>, { kind: 'OK' }>): string =
 export type ReferenceQuote = { readonly priceUsd: string; readonly change24h: number | null; readonly freshAt: string | null;
   /** The token's reserves over all its pools, in USD, as CoinGecko states them (null: not stated, or the native coin). */ readonly reserveUsd: number | null;
   /** The token's market cap, which CoinGecko states only for a token it verified (null: not verified, or the native coin). */ readonly marketCapUsd: number | null;
+  /** Who stated the price (absent: CoinGecko). */ readonly source?: 'DEXSCREENER';
   /** The answer stated no market cap at all, for any token: whether this one is verified was not read. */ readonly capUnread?: true };
 type Held = { readonly quote: ReferenceQuote | null; readonly retrievedAt: string; readonly until: number };
 type Market = { readonly found: Map<string, ReferenceQuote>; readonly failed: Map<string, string>; retrievedAt: string | null; stale: boolean; unavailable: string | null };
@@ -61,7 +63,7 @@ type Market = { readonly found: Map<string, ReferenceQuote>; readonly failed: Ma
 const QUOTE_HOLD_MS = 60_000, QUOTE_ENTRIES = 4_000;
 const quoteBooks = new WeakMap<object, Map<string, Held>>();
 
-export function createPortfolioIntelligence({ wallet = input => readWalletPortfolio(input), native = readMarketAsset, provider = coinGeckoOnchain, now = Date.now }:
+export function createPortfolioIntelligence({ wallet = input => readWalletPortfolio(input), native = readMarketAsset, provider = marketData, now = Date.now }:
   { wallet?: WalletReader; native?: typeof readMarketAsset; provider?: Provider; now?: () => number } = {}) {
   const book = quoteBooks.get(provider) ?? new Map<string, Held>();
   quoteBooks.set(provider, book);
@@ -98,8 +100,13 @@ export function createPortfolioIntelligence({ wallet = input => readWalletPortfo
       if (read.kind === 'OK') {
         const age = now() - Date.parse(read.retrievedAt), maxAge = ONCHAIN_CACHE_POLICIES.token_price.maxStaleMs;
         const freshAt = !read.stale && age >= 0 && age <= maxAge ? read.retrievedAt : null;
-        for (const { address, priceUsd, change24h, totalReserveUsd, marketCapUsd } of read.data.prices) market.found.set(address, { priceUsd, change24h, freshAt, reserveUsd: totalReserveUsd, marketCapUsd, ...read.data.capsUnread ? { capUnread: true as const } : {} });
-        if (freshAt) for (const mint of batches[i]!) hold(chain, mint, market.found.get(mint) ?? null, freshAt, maxAge);
+        const by = read.source.provider === 'dexscreener' ? { source: 'DEXSCREENER' as const } : {};
+        for (const { address, priceUsd, change24h, totalReserveUsd, marketCapUsd } of read.data.prices) market.found.set(address, { ...by, priceUsd, change24h: by.source ? null : change24h, freshAt, reserveUsd: totalReserveUsd, marketCapUsd, ...read.data.capsUnread ? { capUnread: true as const } : {} });
+        // A token the second source does not price is one CoinGecko was not heard about: unread, never "no price".
+        const unread = by.source ? batches[i]!.filter(mint => !market.found.has(mint)) : [];
+        for (const mint of unread) market.failed.set(mint, 'UPSTREAM_ERROR');
+        if (unread.length) market.unavailable ??= 'UPSTREAM_ERROR';
+        if (freshAt) for (const mint of batches[i]!) if (!unread.includes(mint)) hold(chain, mint, market.found.get(mint) ?? null, freshAt, maxAge);
         dated(read.retrievedAt);
         market.stale ||= read.stale || !freshAt;
       } else if (read.kind !== 'NOT_FOUND') {
@@ -225,11 +232,12 @@ export function createPortfolioIntelligence({ wallet = input => readWalletPortfo
         if (!quote) return holding;
         const cents = valueCents(holding.units, holding.decimals, quote.priceUsd);
         return cents === null ? holding : { ...holding, valueUsd: centsText(cents),
-          price: { usd: quote.priceUsd, source: 'COINGECKO', observedAt: quote.freshAt! } };
+          price: { usd: quote.priceUsd, source: quote.source ?? 'COINGECKO', observedAt: quote.freshAt! } };
       });
-      if (!holdings.some(h => h.price?.source === 'COINGECKO')) return read;
+      const sources = new Set(holdings.flatMap(h => h.price ? [h.price.source] : []));
+      if (!sources.has('COINGECKO') && !sources.has('DEXSCREENER')) return read;
       return { ...read, holdings, pricedTotalUsd: sumUsd(holdings.map(h => h.valueUsd)),
-        priceSource: holdings.some(h => h.price?.source === 'CHAINLINK') ? 'MIXED' : 'COINGECKO',
+        priceSource: sources.size > 1 ? 'MIXED' : [...sources][0]!,
         unpricedCount: holdings.filter(h => h.valueUsd === null).length };
     },
 
@@ -281,7 +289,7 @@ export function createPortfolioIntelligence({ wallet = input => readWalletPortfo
         else if (holding.price && holding.valueUsd && (cents = signedCents(holding.valueUsd)) !== null) {
           priceUsd = holding.price.usd; valueSource = holding.price.source === 'COINGECKO' && mint === 'native' ? 'COINGECKO_NATIVE' : holding.price.source;
         } else if (quote && !problem && (cents = valueCents(holding.units, holding.decimals, quote.priceUsd)) !== null) {
-          priceUsd = quote.priceUsd; valueSource = mint === 'native' ? 'COINGECKO_NATIVE' : 'COINGECKO';
+          priceUsd = quote.priceUsd; valueSource = mint === 'native' ? 'COINGECKO_NATIVE' : quote.source ?? 'COINGECKO';
         } else { unvalued = problem?.unvalued ?? 'NO_PRICE'; unvaluedCode = problem?.code ?? null; }
         return { holding, order, mint, key, quote, priceUsd, cents, valueSource, unvalued, unvaluedCode };
       });
@@ -295,7 +303,7 @@ export function createPortfolioIntelligence({ wallet = input => readWalletPortfo
       // CoinGecko prices of the asset, whichever source its value comes from.
       const starts = new Map<string, Awaited<ReturnType<typeof startPrice>>>();
       if (days > 1) {
-        const largest = new Map(valued.filter(d => d.quote && d.mint !== 'native').map(d => [d.key, d]));
+        const largest = new Map(valued.filter(d => d.quote && !d.quote.source && d.mint !== 'native').map(d => [d.key, d]));
         const selected = [...largest.values()].slice(0, PORTFOLIO_HISTORY_ASSETS);
         // At most three requests each (the token's chart, else its pools and its top pool's chart); refused: the moves say so, nothing is read.
         if (admit && selected.length && !await admit(selected.length * 3))
@@ -307,7 +315,7 @@ export function createPortfolioIntelligence({ wallet = input => readWalletPortfo
       const periodOf = (draft: (typeof drafts)[number]): PortfolioPeriodMove | null => {
         if (draft.cents === null) return null;
         const blank = { days, startPriceUsd: null, startAt: null, changePercentage: null, estimatedChangeUsd: null, source: null, pool: null };
-        if (!draft.quote) return { ...blank, unavailable: refused ? 'MARKET_REQUEST_LIMITED' : 'NO_REFERENCE_PRICE' };
+        if (!draft.quote || draft.quote.source) return { ...blank, unavailable: refused ? 'MARKET_REQUEST_LIMITED' : 'NO_REFERENCE_PRICE' };
         let start: Pick<PortfolioPeriodMove, 'startPriceUsd' | 'startAt' | 'source' | 'pool' | 'unavailable'>;
         if (draft.mint === 'native' && days > 1) return { ...blank, unavailable: 'NATIVE_HISTORY_UNAVAILABLE' };
         if (days === 1) {
@@ -378,3 +386,5 @@ export function createPortfolioIntelligence({ wallet = input => readWalletPortfo
 
 export type PortfolioIntelligence = ReturnType<typeof createPortfolioIntelligence>;
 export const portfolioIntelligence = createPortfolioIntelligence();
+/** The same policy over the verified feeds and CoinGecko alone, for every price that sizes an amount or that an automation compares: DEX Screener only shows a value. */
+export const planningPrices = createPortfolioIntelligence({ provider: coinGeckoOnchain });

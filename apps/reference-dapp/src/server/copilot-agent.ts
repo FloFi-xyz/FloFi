@@ -70,6 +70,7 @@ import { COPILOT_SERVER_LIMITS, CopilotServiceError, PUBLIC_CODES, addUsage, bil
 import { agentMarketNote, agentMarketOf, agentMarketView, applyMarketPatch, marketContextFromTools, type AgentMarketView, type MarketToolCall } from '../domain/market-agent-context';
 import { COINGECKO_CREDIT } from '../domain/market-overview';
 import { sourceLine } from '../domain/market-intelligence-chat';
+import { marketProviders, type MarketProvider } from '../domain/market-provider';
 import { priceSourceLines } from './copilot-price-tool.ts';
 import { compactSchema } from './schema-compact.ts';
 import { telegramCapabilityNote } from './copilot-notification-tool.ts';
@@ -991,8 +992,11 @@ function withoutTestedZone(feedback: CopilotAgentFeedback | null, memory: Backte
 /** FloFi's own source line under an answer of its market tools: the oldest time of the turn's reads, and that one was stale. The model's own credit takes its place only with that time, and never for a stale one. */
 function marketSourceLines(calls: readonly MarketToolCall[], text: string, language: 'EN' | 'PT'): readonly string[] {
   const reads = calls.flatMap(({ output }) => [output, ...record(output) && Array.isArray(output.tokens) ? output.tokens as unknown[] : []]).filter(record), [oldest] = reads.flatMap(({ retrievedAt }) => typeof retrievedAt === 'string' ? [retrievedAt] : []).sort(), stale = reads.some(read => read.stale === true);
-  if (!stale && COINGECKO_CREDIT.test(text) && (!oldest || text.includes(oldest.slice(11, 16)))) return [];
-  return [oldest ? sourceLine(oldest, stale, language) : language === 'PT' ? 'Fonte: dados de mercado da CoinGecko.' : 'Source: CoinGecko market data.'];
+  // Every provider the turn's answers name. The model's own CoinGecko credit stands only for an answer that is CoinGecko's alone.
+  const providers = marketProviders(reads.flatMap(({ source }) => record(source) ? Array.isArray(source.providers) ? source.providers as MarketProvider[] : [source.provider as MarketProvider] : []));
+  const alone = providers.length === 1 && providers[0] === 'coingecko';
+  if (alone && !stale && COINGECKO_CREDIT.test(text) && (!oldest || text.includes(oldest.slice(11, 16)))) return [];
+  return [oldest ? sourceLine(oldest, stale, language, providers) : language === 'PT' ? 'Fonte: dados de mercado da CoinGecko.' : 'Source: CoinGecko market data.'];
 }
 /** A call of an account tool that shows the person something of theirs and changes nothing. */
 function onlyShows({ name, arguments: raw }: ToolCall): boolean {

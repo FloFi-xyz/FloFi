@@ -15,7 +15,9 @@ import { onchainNetwork, onchainTokenIdentity, POOLS_PER_PAGE, type OnchainPoolP
   type OnchainTokenMetadata } from '../domain/onchain-market';
 import { dexDistribution, historySummary, holderConcentration, RESEARCH_NOTICES, researchLimitations, researchObservations, researchPools,
   tradeSummary, type ResearchSection, type SectionReport, type TokenResearch } from '../domain/token-intelligence';
-import { coinGeckoOnchain, TOP_HOLDERS_MAX, type CoinGeckoOnchainProvider, type OnchainEndpoint, type OnchainRead } from './coingecko-onchain';
+import { marketProviders } from '../domain/market-provider';
+import { marketData } from './market-data';
+import { TOP_HOLDERS_MAX, type CoinGeckoOnchainProvider, type OnchainEndpoint, type OnchainRead } from './coingecko-onchain';
 
 export const RESEARCH_MAX_POOL_PAGES = 3;
 export type TokenResearchRequest = {
@@ -39,16 +41,17 @@ export type TokenResearchOutcome =
 type Provider = Pick<CoinGeckoOnchainProvider, 'tokenMarket' | 'tokenMetadata' | 'tokenPools' | 'ohlcv' | 'trades' | 'topHolders' | 'plan'>;
 
 function report(section: ResearchSection, endpoint: OnchainEndpoint, read: OnchainRead<unknown>): SectionReport {
+  const by = read.kind !== 'UNSUPPORTED' && read.source && read.source.provider !== 'coingecko' ? { provider: read.source.provider } : {};
   switch (read.kind) {
-    case 'OK': return { section, endpoint, outcome: 'OK', reason: read.staleReason, status: null, retrievedAt: read.retrievedAt, stale: read.stale };
-    case 'NOT_FOUND': return { section, endpoint, outcome: 'NOT_FOUND', reason: null, status: null, retrievedAt: null, stale: false };
+    case 'OK': return { section, endpoint, ...by, outcome: 'OK', reason: read.staleReason, status: null, retrievedAt: read.retrievedAt, stale: read.stale };
+    case 'NOT_FOUND': return { section, endpoint, ...by, outcome: 'NOT_FOUND', reason: null, status: null, retrievedAt: null, stale: false };
     case 'UNSUPPORTED': return { section, endpoint, outcome: 'UNAVAILABLE', reason: read.reason, status: null, retrievedAt: null, stale: false };
-    default: return { section, endpoint, outcome: 'UNAVAILABLE', reason: read.reason, status: read.status, retrievedAt: null, stale: false };
+    default: return { section, endpoint, ...by, outcome: 'UNAVAILABLE', reason: read.reason, status: read.status, retrievedAt: null, stale: false };
   }
 }
 const ok = <T>(read: OnchainRead<T>): T | null => read.kind === 'OK' ? read.data : null;
 
-export function createTokenIntelligence({ provider = coinGeckoOnchain }: { provider?: Provider } = {}) {
+export function createTokenIntelligence({ provider = marketData }: { provider?: Provider } = {}) {
   /** The token's top pools, page by page; a page that is not full, or fails, ends the reading. */
   async function poolPages(identity: OnchainTokenIdentity, pages: number) {
     const reads: OnchainRead<OnchainPoolPage>[] = [];
@@ -100,11 +103,13 @@ export function createTokenIntelligence({ provider = coinGeckoOnchain }: { provi
       const answered = sections.filter(section => section.outcome === 'OK');
       if (!answered.length) return { kind: 'UNAVAILABLE', identity, sections, plan };
 
+      const providers = marketProviders(answered.map(section => section.provider ?? 'coingecko'));
       const series = ok(historyRead), tradeList = ok(tradesRead), top: TopHolders | null = ok(holdersRead);
       const lastPage = poolReads.at(-1)!;
       const base: Omit<TokenResearch, 'observations' | 'limitations' | 'notices'> = {
         identity,
-        token: market?.token ?? metadata?.token ?? null,
+        // DEX Screener states no decimals: CoinGecko's, read for the same address, complete the identity.
+        token: market?.token ? { ...market.token, decimals: market.token.decimals ?? metadata?.token?.decimals ?? null } : metadata?.token ?? null,
         market: market && { priceUsd: market.priceUsd, marketCapUsd: market.marketCapUsd, fdvUsd: market.fdvUsd, totalReserveUsd: market.totalReserveUsd,
           volume24hUsd: market.volume24hUsd },
         metadata,
@@ -129,7 +134,8 @@ export function createTokenIntelligence({ provider = coinGeckoOnchain }: { provi
         sections,
         retrievedAt: answered.map(section => section.retrievedAt!).sort()[0]!,
         stale: answered.some(section => section.stale),
-        source: { provider: 'coingecko', api: 'onchain' },
+        source: providers.length === 1 && providers[0] === 'coingecko' ? { provider: 'coingecko', api: 'onchain' }
+          : { provider: providers[0]!, api: providers[0] === 'coingecko' ? 'onchain' : providers[0] === 'dexscreener' ? 'dex' : 'rpc', providers },
       };
       const research: TokenResearch = { ...base, observations: researchObservations(base), limitations: researchLimitations(base), notices: RESEARCH_NOTICES };
       const covered = new Set(answered.map(section => section.section));

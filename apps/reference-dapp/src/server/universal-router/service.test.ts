@@ -4,10 +4,21 @@
  * Solana) and a MOCKED Relay API whose orders are hashed for real. No network, no real key, no public send path.
  * Scenarios follow the build directive (A–N).
  */
+import { aaveReserveProfile, RELAY_ROUTER_V3_2 } from '@defi-workflow-engine/action-registry';
+import { lintWorkflow } from '@defi-workflow-engine/reference-linter';
+import { NATIVE_ETH as PUBLIC_NATIVE_ETH } from '../../domain/public-testnet-swap';
+import { CopilotSession, act, intent } from '../../domain/copilot-session.test-harness';
+import { setActiveNetworkScope } from '../../domain/network-scope';
+import { sequenceCursor, stepNodeKey, stepRuntimeWorkflow, validCompletions, workflowSequence } from '../../domain/workflow-sequence';
+import { proveCompletions } from '../../domain/sequence-restore';
+import { registerFixtureCatalogs, resetNetworkCatalogs } from '../../domain/intelligence/intelligence.test-harness';
+import { createSupplyService } from '../supply-service';
+// @ts-expect-error The MOCKED loopback harness is plain JavaScript shared with the browser suite.
+import { createSupplyHarness, mockAllowanceSlot } from '../../../e2e/supply-harness.mjs';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createBaseSepoliaReviewContext } from '@defi-workflow-engine/reference-linter';
 import { projectExecutionLifecycle, type ExecutionLifecycleSource } from '../../domain/execution-lifecycle';
 import { projectExecutionEvidence } from '../../domain/execution-evidence';
@@ -46,7 +57,7 @@ function workflow(fields: Partial<UniversalBridgeFields> & Pick<UniversalBridgeF
 }
 /** BUILD-FLOFI-MAINNET-EXEC-002: each network's pinned wrapped-native token (Base: WETH9; Arbitrum One: aeWETH) and how it logs a burn. */
 const WETH = { base: '0x4200000000000000000000000000000000000006', 'arbitrum-one': '0x82af49447d8a07e3bd95bd0d56f35241523fbab1' } as const;
-async function setup(options: { executionEnabled?: boolean; extraTokens?: Record<string, Record<string, number>>; wethPaidInNative?: boolean;
+async function setup(options: { executionEnabled?: boolean; extraTokens?: Record<string, Record<string, number>>; wethPaidInNative?: boolean; /** KAN-161: a WETH output's order also refunds in native ETH there, at the live price of so small a bridge. */ liveArbitrumWeth?: boolean;
   evmRpc?: (chain: string, rpc: EvmMock['rpc']) => EvmMock['rpc']; solanaRpc?: (rpc: SolanaRpc) => SolanaRpc;
   relayHttp?: (http: ReturnType<typeof createRelayMock>['http']) => ReturnType<typeof createRelayMock>['http'] } = {}) {
   let clock = T0;
@@ -63,8 +74,9 @@ async function setup(options: { executionEnabled?: boolean; extraTokens?: Record
     : currency === '11111111111111111111111111111111' ? 9 : 6);
   // 1 SOL = 150 USDC; 1 ETH (and WETH) = 4,000 USDC; 1 SOL = 0.0375 ETH. Stablecoins 1:1.
   const price = (c: string) => c === '11111111111111111111111111111111' ? 150n : c === '0x0000000000000000000000000000000000000000' || isWeth(c) ? 4000n : 1n;
-  const relayMock = createRelayMock({ now, decimals, rate: (i, o) => 10n ** 18n * price(i) / price(o),
+  const relayMock = createRelayMock({ now, decimals, rate: (i, o) => options.liveArbitrumWeth ? 574_100_000_000_000_000n : 10n ** 18n * price(i) / price(o),
     symbol: (chainId, c) => c === '11111111111111111111111111111111' ? 'SOL' : c === '0x0000000000000000000000000000000000000000' ? 'ETH' : isWeth(c) ? 'WETH' : c === USDC.robinhood ? 'USDG' : 'USDC',
+    ...options.liveArbitrumWeth ? { nativeDestinationRefund: (_chainId: number, currency: string) => isWeth(currency) } : {},
     ...options.wethPaidInNative ? { paidInNative: (_chainId: number, currency: string) => isWeth(currency) } : {} });
   const dir = await mkdtemp(join(tmpdir(), 'flofi-universal-'));
   const restart = (storage = createFileExecutionStorage(dir, 'UNIVERSAL_BUSY')) => createUniversalRouterService({ storage,
@@ -111,11 +123,11 @@ async function executeSolana(c: Ctx, id: string, w: SemanticWorkflow, mutate?: (
   return c.service.observe(id);
 }
 /** The solver delivers what the reviewed order guarantees (or `amount`) and Relay reports it; then both chains reach finality. */
-async function settle(c: Ctx, record: UniversalRecord, amount?: bigint): Promise<UniversalRecord> {
+async function settle(c: Ctx, record: UniversalRecord, amount?: bigint, via?: string): Promise<UniversalRecord> {
   const route = record.review.route, minimum = amount ?? BigInt(route.expectedOutput);
   const dst = UNIVERSAL_NETWORKS[(Object.keys(UNIVERSAL_NETWORKS) as UniversalNetworkKey[]).find(k => UNIVERSAL_NETWORKS[k].chain === route.destinationChain)!];
   const hash = dst.ecosystem === 'SOLANA' ? c.solana.deliver({ recipient: route.recipient, mint: route.outputToken.address, amount: minimum, orderId: route.order.orderId })
-    : c.evm[dst.chain]!.deliver({ recipient: route.recipient, token: route.outputToken.address, amount: minimum, orderId: route.order.orderId });
+    : c.evm[dst.chain]!.deliver({ recipient: route.recipient, token: route.outputToken.address, amount: minimum, orderId: route.order.orderId, ...via ? { via } : {} });
   c.relayMock.setStatus(route.quote.id, { status: 'success', inTxHashes: [record.source?.transactionHash], txHashes: [hash] });
   await c.service.observe(record.id);
   for (const m of Object.values(c.evm)) { m.mine(); m.mine(); m.mine(); }
@@ -1724,5 +1736,64 @@ describe('KAN-156 finalized Relay credits', () => {
     expect(await verifySolanaCredit(rpc, { ...input, mint, recipient: programId })).toMatchObject({ reason: 'NO_CREDIT' });
     await expect(verifySolanaCredit(async () => ({ ...tx, meta: { ...meta, preTokenBalances: [], postTokenBalances: [row('1'), row('35400000')] } }),
       { ...input, mint })).rejects.toThrow('SOLANA_RPC_INVALID');
+  });
+});
+
+/** KAN-161, the ticket's two flows at its own amounts: 0.1 USDC → ETH or WETH on Base, 0.00004 of it to WETH on Arbitrum One, 0.000015 WETH supplied on Aave. */
+describe.each([['ETH', '63071252685862'], ['WETH', '63018344049439']] as const)('KAN-161: Base USDC → %s → Arbitrum WETH → Aave', (asset, received) => {
+  beforeAll(registerFixtureCatalogs);
+  beforeEach(() => setActiveNetworkScope('PUBLIC_MAINNET'));
+  afterAll(() => { resetNetworkCatalogs(); setActiveNetworkScope(null); });
+  const ARBITRUM_WETH = WETH['arbitrum-one'], NATIVE_ETH = '0x' + '0'.repeat(40);
+  async function journey() {
+    const s = new CopilotSession(); s.walletChainId = 'eip155:8453';
+    s.say(`Swap 0.1 USDC to ${asset} on Base then bridge 0.00004 ${asset} to WETH on Arbitrum and supply 0.000015 WETH on Aave`, intent.composition([
+      act.swap({ network: 'BASE', inputAsset: 'USDC', outputAsset: asset, amount: '0.1' }),
+      act.bridge({ sourceNetwork: 'BASE', destinationNetwork: 'ARBITRUM', asset, outputAsset: 'WETH', amount: '0.00004', routing: 'BEST' }),
+      act.lending('SUPPLY', { network: 'ARBITRUM', asset: 'WETH', amount: '0.000015' })]));
+    s.apply();
+    const sequence = workflowSequence(s.workflow, candidate => lintWorkflow(candidate, s.context))!, node = (index: number) => s.workflow.nodes.find(n => n.nodeId === sequence.steps[index]!.nodeId)!;
+    const swap = { quote: { executionId: 'exec-0001', chainId: 8453, inputToken: USDC.base, outputToken: asset === 'ETH' ? PUBLIC_NATIVE_ETH : WETH.base },
+      workflow: { workflowId: s.workflow.workflowId, nodes: [{ nodeId: node(0).nodeId }] }, outcome: { inputSpent: '100000', outputReceived: received }, attempts: [{ account: EVM_OWNER }] };
+    const c = await setup({ wethPaidInNative: true, liveArbitrumWeth: true });
+    // What a reload proves from the durable records of the steps already done.
+    const reload = (bridge?: UniversalRecord) => proveCompletions([{ nodeId: node(0).nodeId, node: stepNodeKey(node(0)), kind: 'public' as const, runKey: 'exec-0001', received },
+      ...bridge ? [{ nodeId: node(1).nodeId, node: stepNodeKey(node(1)), kind: 'universal' as const, runKey: bridge.id, received: null }] : []], s.workflow, sequence, async kind => kind === 'public' ? swap : bridge);
+    const done = validCompletions(sequence, s.workflow, (await reload()).proven);
+    expect(sequenceCursor(sequence, done)).toMatchObject({ cursor: 1, finished: false });
+    const bridge = stepRuntimeWorkflow(sequence.steps[1]!, done, s.context).workflow as unknown as SemanticWorkflow;
+    const run = await reviewed(c, bridge, EVM_OWNER);
+    expect(run.review.route.order).toMatchObject({ refunds: [{ chainId: 'base', recipient: EVM_OWNER, currency: NATIVE_ETH }, { chainId: 'arbitrum', recipient: EVM_OWNER, currency: NATIVE_ETH }] });
+    expect(run.review.source.ecosystem === 'EVM' && run.review.source.calls.map(call => call.purpose)).toEqual(asset === 'ETH' ? ['BRIDGE_DEPOSIT'] : ['UNWRAP', 'BRIDGE_DEPOSIT']);
+    return { s, sequence, c, reload, deposited: await executeEvm(c, c.chainOf('base'), run.id, bridge) };
+  }
+  it.each([['paid directly', undefined], ['wrapped by Relay\'s router, as seen live', RELAY_ROUTER_V3_2]])('bridges only what is pending and reaches the Aave Review with the WETH that arrived (%s)', async (_how, via) => {
+    const { s, sequence, c, reload, deposited } = await journey(), bridged = await settle(c, deposited, undefined, via);
+    expect(bridged).toMatchObject({ phase: 'RECONCILED', verdict: 'RECONCILED' });
+    // After a reload both steps are proven from their records: neither is offered, or sent, again.
+    const done = validCompletions(sequence, s.workflow, (await reload(bridged)).proven);
+    expect(sequenceCursor(sequence, done)).toMatchObject({ cursor: 2, finished: false });
+    expect(BigInt(done[1]!.received!)).toBeGreaterThanOrEqual(15_000_000_000_000n);
+    const supply = stepRuntimeWorkflow(sequence.steps[2]!, done, s.context).workflow as unknown as SemanticWorkflow;
+    const profile = aaveReserveProfile('eip155:42161', ARBITRUM_WETH), model = createSupplyHarness(profile), dir = await mkdtemp(join(tmpdir(), 'kan161-aave-'));
+    Object.assign(model.state, { owner: EVM_OWNER, allowanceSlot: mockAllowanceSlot(EVM_OWNER, profile), balance: BigInt(done[1]!.received!), scaled: 0n, userConfig: 0n, liquidity: 10n ** 24n,
+      reserveConfig: (1n << 56n) | (1n << 58n) | (18n << 48n) | 8250n | (8600n << 16n) | (10n ** 9n << 80n) | (10n ** 9n << 116n) });
+    model.history.set(model.state.block, { ...model.state });
+    const aave = createSupplyService({ rpc: async () => { throw new Error('SUPPLY_NETWORK_UNAVAILABLE'); }, rpcs: { [profile.chain]: model.rpc }, journalDir: dir, provenance: 'MOCKED', idPrefix: 'araave', executionEnabled: true });
+    const simulated = await aave.simulate(supply, EVM_OWNER), review = await aave.review(simulated.id, simulated.review.commitment, supply);
+    expect(review).toMatchObject({ verdict: 'PENDING', review: { amount: '15000000000000' } });
+  });
+  it('follows a refund paid in native ETH on Arbitrum to its proof, keeps the swap, and never counts it as the WETH of the next step', async () => {
+    const { s, sequence, c, reload, deposited } = await journey(), arbitrum = c.chainOf('arbitrum-one'), route = deposited.review.route;
+    const refund = arbitrum.deliver({ recipient: EVM_OWNER, token: null, amount: 39_000_000_000_000n, orderId: route.order.orderId });
+    c.relayMock.setStatus(route.quote.id, { status: 'refund', txHashes: [refund], failReason: 'EXECUTION_REVERTED' });
+    await c.service.observe(deposited.id);
+    for (const m of Object.values(c.evm)) { m.mine(); m.mine(); m.mine(); }
+    const refunded = await c.service.observe(deposited.id);
+    expect(refunded).toMatchObject({ phase: 'REFUNDED', verdict: 'REFUNDED', refund: { chainId: 'eip155:42161', recipient: EVM_OWNER, token: 'native', amount: '39000000000000' }, destination: null });
+    const read = await reload(refunded);
+    expect(read.refund).not.toBe('FULL');
+    expect(read.proven.map(step => step.kind)).toEqual(['public']); expect(read.released).toBeUndefined();
+    expect(sequenceCursor(sequence, validCompletions(sequence, s.workflow, read.proven))).toMatchObject({ cursor: 1, finished: false });
   });
 });

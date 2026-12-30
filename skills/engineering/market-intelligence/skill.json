@@ -23,6 +23,9 @@
     "paths": [
       "apps/reference-dapp/src/server/*market*",
       "apps/reference-dapp/src/server/coingecko-*",
+      "apps/reference-dapp/src/server/dexscreener*",
+      "apps/reference-dapp/src/server/solana-holders*",
+      "apps/reference-dapp/src/server/web-quota-store*",
       "apps/reference-dapp/src/domain/*market*",
       "apps/reference-dapp/src/*/token-intelligence*",
       "apps/reference-dapp/src/*/portfolio-intelligence*",

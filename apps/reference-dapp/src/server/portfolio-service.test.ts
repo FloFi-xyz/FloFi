@@ -64,6 +64,12 @@ const brief = (value: Awaited<ReturnType<typeof snapshot>>) => value.rows.map(ro
 const evmWallets = (count: number, from: number) => Array.from({ length: count }, (_, i) => evm(tokenAt(from + i)));
 
 describe('one pricing pass over wallets, discovered tokens and positions', () => {
+  it('BUILD-FLOFI-MARKET-DATA-CONTINUITY-001: takes no price from DEX Screener, since a rebalance or an amount in dollars is sized with it', async () => {
+    const world: FakeWorld = { prices: feeds({ ETH: '3000' }), catalogs: { base: [catalogAssetOf('base', 'DAI', DAI, 18)] }, evm: { base: { balances: { [DAI]: 10n ** 18n } } } };
+    const prices = { references: async () => () => ({ quote: { priceUsd: '1.25', change24h: null, freshAt: CHAIN_NOW.toISOString(), reserveUsd: 1e6, marketCapUsd: null, source: 'DEXSCREENER' as const } }) };
+    const row = (await snapshot([evm()], world, { prices })).rows.find(item => item.asset.symbol === 'DAI');
+    expect(row).toMatchObject({ units: '1000000000000000000', price: null, valueUsd: null, unpriced: 'PRICES_UNAVAILABLE' });
+  });
   it('prices by the one policy: verified feed first, CoinGecko by exact address, the protocol oracle only where neither can', async () => {
     const cg = market({ [DAI]: '1.01', [CBBTC]: '90000', [BASE_USDC]: '0.90' });
     const world: FakeWorld = { prices: feeds({ ETH: '3000', USDC: '1' }), catalogs: { base: [catalogAssetOf('base', 'USDC', BASE_USDC, 6, 'STABLECOIN'), catalogAssetOf('base', 'DAI', DAI, 18), catalogAssetOf('base', 'cbBTC', CBBTC, 8)] },

@@ -24,12 +24,12 @@ export const webMarketDeploymentLimit = (env: Env): PublicLimit =>
 /**
  * The most CoinGecko requests one market read can make (its `cost` against both limits above). A paid plan: token research reads six things at once
  * (data, metadata, pools, holders, chart, trades) and, when the last two fail, the top pool's chart and trades; a screen reads the filter across all
- * pools and then both lists. The Demo plan never asks for the paid reads (holders, a token's own chart and trades, the filter), so research is five
- * requests and a screen two lists. Shared by the chat's market reads (CG-009) and the web agent's market tools (BUILD-FLOFI-COPILOT-PRESENTATION-001).
+ * pools and then the three lists. The Demo plan never asks for the paid reads (holders, a token's own chart and trades, the filter), so research is five
+ * requests and a screen three lists. Shared by the chat's market reads (CG-009) and the web agent's market tools (BUILD-FLOFI-COPILOT-PRESENTATION-001).
  */
 export const marketResearchCost = (env: Env): number => env.COINGECKO_API_PLAN === 'pro' ? 8 : 5;
 export const marketDiscoveryCost = (env: Env, mode: 'trending' | 'new' | 'search' | 'screen', pages: number): number =>
-  mode === 'screen' ? pages * (env.COINGECKO_API_PLAN === 'pro' ? 3 : 2) : pages;
+  mode === 'screen' ? pages * (env.COINGECKO_API_PLAN === 'pro' ? 4 : 3) : pages;
 /**
  * How long a request waits for its count. An instance nobody used for half a minute has closed its connection and has to open another one. Production's own log lines put
  * a connection with the schema check of a new instance at 110 to 160 ms (`platform_state.ready`), and one without it above 75 ms: when that was the whole wait, the

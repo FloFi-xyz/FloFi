@@ -12,12 +12,14 @@
  * - Trade figures count each trade id once, over the trades read only. Buy and sell counts of different pools add up (a trade happens in one
  *   pool); unique buyers and sellers of different pools do not (one wallet trades in many), so they are never summed.
  */
+import type { MarketProvider } from './market-provider';
 import type { Candle, OhlcvTimeframe, OnchainTrade, TopHolder } from './onchain-activity';
 import type { OnchainPool, OnchainToken, OnchainTokenIdentity, OnchainTokenMetadata } from './onchain-market';
 
 export type ResearchSection = 'market' | 'metadata' | 'pools' | 'topHolders' | 'history' | 'trades';
 export type SectionReport = {
   readonly section: ResearchSection; readonly endpoint: string | null;
+  /** Who answered (absent: CoinGecko). */ readonly provider?: MarketProvider;
   readonly outcome: 'OK' | 'NOT_FOUND' | 'UNAVAILABLE' | 'NOT_APPLICABLE';
   /** Why not OK (CoinGecko's outcome reason, `PLAN_REQUIRED` included), or the stale reason of an OK answer. */
   readonly reason: string | null; readonly status: number | null;
@@ -93,8 +95,11 @@ export type TokenResearch = {
   readonly sections: readonly SectionReport[];
   /** The earliest time CoinGecko produced one of the answers used, and whether one was served stale. */
   readonly retrievedAt: string; readonly stale: boolean;
-  readonly source: { readonly provider: 'coingecko'; readonly api: 'onchain' };
+  readonly source: { readonly provider: MarketProvider; readonly api: 'onchain' | 'dex' | 'rpc'; /** Every provider used, when it was not CoinGecko alone. */ readonly providers?: readonly MarketProvider[] };
 };
+/** Who answered a section: CoinGecko unless its report says otherwise. */
+export const sectionProvider = (research: Pick<TokenResearch, 'sections'>, section: ResearchSection): MarketProvider =>
+  research.sections.find(report => report.section === section && report.outcome === 'OK')?.provider ?? 'coingecko';
 
 /** Always part of a research answer. */
 export const RESEARCH_NOTICES: readonly ResearchNotice[] = Object.freeze([
@@ -178,7 +183,7 @@ export function researchObservations(research: Omit<TokenResearch, 'observations
   const note = (code: string, text: string, values: ResearchObservation['values']) => facts.push({ code, text, values });
   const { market, metadata, holders, pools, history, trades } = research;
   if (market?.marketCapUsd === null && market.fdvUsd !== null)
-    note('MARKET_CAP_NOT_VERIFIED', `CoinGecko states no verified market cap for this token; its FDV is ${usdText(market.fdvUsd)}.`, { fdvUsd: market.fdvUsd });
+    note('MARKET_CAP_NOT_VERIFIED', `${sectionProvider(research, 'market') === 'dexscreener' ? 'DEX Screener does not verify the supply, so no market cap is stated' : 'CoinGecko states no verified market cap'} for this token; its FDV is ${usdText(market.fdvUsd)}.`, { fdvUsd: market.fdvUsd });
   if (market?.totalReserveUsd != null && market.fdvUsd)
     note('RESERVE_TO_FDV', `The token's reserve across its pools is ${round(market.totalReserveUsd / market.fdvUsd * 100)}% of its FDV.`,
       { totalReserveUsd: market.totalReserveUsd, fdvUsd: market.fdvUsd, percentage: round(market.totalReserveUsd / market.fdvUsd * 100) });
@@ -243,7 +248,9 @@ export function researchLimitations(research: Omit<TokenResearch, 'observations'
   if (research.history) limit('HISTORY_SINGLE_POOL', research.history.source === 'pool_ohlcv'
     ? 'Price history is the chart of one pool (the most liquid read), not an aggregate of every pool.'
     : 'Price history is CoinGecko\'s token chart, taken from its most liquid pool.');
-  if (research.holders?.distribution || research.holders?.top) limit('HOLDERS_BETA', 'CoinGecko\'s holder data is in beta; coverage and update frequency vary.');
-  if (research.holders?.top) limit('TOP_HOLDERS_LISTED_ONLY', `Holder concentration covers the ${research.holders.top.holders.length} holders CoinGecko listed only.`);
+  const chainHolders = research.holders?.top && sectionProvider(research, 'topHolders') === 'solana-rpc';
+  if (chainHolders) limit('TOP_HOLDERS_LARGEST_ACCOUNTS', `Holder concentration covers the ${research.holders!.top!.holders.length} owners of the token's 20 largest accounts, read from Solana. Exchanges and pools among them are not labelled.`);
+  if (research.holders?.distribution || research.holders?.top && !chainHolders) limit('HOLDERS_BETA', 'CoinGecko\'s holder data is in beta; coverage and update frequency vary.');
+  if (research.holders?.top && !chainHolders) limit('TOP_HOLDERS_LISTED_ONLY', `Holder concentration covers the ${research.holders.top.holders.length} holders CoinGecko listed only.`);
   return limits;
 }

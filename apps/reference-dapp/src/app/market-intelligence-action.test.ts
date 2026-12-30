@@ -72,14 +72,14 @@ describe('CG-009 admission: neither one caller nor many together spend the share
     await discoverMarketAction({ mode: 'trending', sort: { by: 'volumeUsd' } });
     await discoverMarketAction({ mode: 'screen', criteria: { liquidityUsd: { min: 1000 } } });
     await researchTokenAction(MINT);
-    expect(admissions()).toEqual([['market', 2], ['market-all', 2], ['market', 4], ['market-all', 4], ['market', 5], ['market-all', 5]]);
+    expect(admissions()).toEqual([['market', 2], ['market-all', 2], ['market', 6], ['market-all', 6], ['market', 5], ['market-all', 5]]);
     // A paid plan also reads holders, the token's own chart and trades, and the filter across all pools.
     admission.mockClear();
     vi.stubEnv('COINGECKO_API_PLAN', 'pro');
     try {
       await discoverMarketAction({ mode: 'screen', criteria: { liquidityUsd: { min: 1000 } } });
       await researchTokenAction(MINT);
-      expect(admissions()).toEqual([['market', 6], ['market-all', 6], ['market', 8], ['market-all', 8]]);
+      expect(admissions()).toEqual([['market', 8], ['market-all', 8], ['market', 8], ['market-all', 8]]);
     } finally { vi.unstubAllEnvs(); }
   });
   it('a caller over their own budget takes nothing from the deployment budget', async () => {
