@@ -8351,6 +8351,7 @@
       ],
       "sharedFinancialCore": false,
       "sources": [
+        "apps/reference-dapp/scripts/solana-reserved-acceptance.mts",
         "apps/reference-dapp/src/delegation/anchor-idl.ts",
         "apps/reference-dapp/src/delegation/automation-wallet-acceptance.ts",
         "apps/reference-dapp/src/delegation/automation-wallet-adapter.ts",
