@@ -1732,6 +1732,9 @@ for (const [walletName, asset, fault] of [
     await page.setViewportSize(desktop);
     await mode.getByRole('button', { name: 'Close canvas' }).click();
     await prompt.fill('private balance'); await prompt.press('Enter');
-    await expect(mode.getByRole('row', { name: new RegExp('^' + asset) }).first()).toContainText(amount);
+    // BUILD-FLOFI-UX-POLISH-001 (P02): six significant digits, never more than is held, and the exact amount one press away.
+    const held = mode.getByRole('row', { name: new RegExp('^' + asset) }).first();
+    if (asset === 'SOL') { await expect(held).toContainText('0.0137067'); await expect(held).not.toContainText(amount); await held.getByRole('button', { name: /Show exact value$/ }).click(); }
+    await expect(held).toContainText(amount);
   }
 });
