@@ -23,7 +23,7 @@ import { STEPS_COMPLETED, type WorkflowProgressView } from '../domain/workflow-p
 import { SequenceContinuationPanel, WorkflowProgressList, type SequenceContinuation } from './workflow-progress-panel';
 import { ExecutionObservedAmounts, ExecutionResultNotes, ExecutionResultSummary, ExecutionTransactionLinks } from './execution-result-summary';
 import { projectLiveExecutionResult } from '../domain/execution-receipt';
-import { CompactRunContext, ChatExecutionContext, StepReviewContext, useCanvasHostsAction, type CanvasStepAction } from './canvas-step-action';
+import { CompactRunContext, ChatExecutionContext, useCanvasHostsAction, type CanvasStepAction } from './canvas-step-action';
 import { TokenAmountText } from './token-amount-text';
 
 export type ExecuteWorkspaceProps = ExecutionWorkspaceState & {
@@ -87,6 +87,7 @@ export type ExecuteWorkspaceProps = ExecutionWorkspaceState & {
    * BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P04): the step being executed and its one action, drawn under its card while the V2 Canvas is on screen
    * (`CanvasHostsActionContext`); elsewhere it stays in the footer or beside the step, as before.
    */
+  reviewExpired?: boolean;
   stepAction?: CanvasStepAction | null;
   /** C1/C2: the Review the owner authorizes (valid) or must refresh (expired), at the top of the status panel, before anything is authorized. */
   review?: ReactNode;
@@ -227,24 +228,29 @@ export function ExecuteWorkspace(props: ExecuteWorkspaceProps) {
     const needsReview = stepAction?.reviewFirst && Boolean(review);
     // A first signature is never offered without the review that precedes it.
     if (stepAction?.reviewFirst && !review) stepAction = null;
+    const expiredInChat = chat && props.reviewExpired && !requestFailed && !live && !continuation;
     const attention = !grouped && !continuation && (['attention', 'blocked'].includes(tone) || recovery?.contextIssue);
     const actionsOnly = live && !attention && !props.review && !projectLiveExecutionResult(live).notes.length;
     return <section className="execute-workspace compact-execution" aria-label={tr('Workflow execution workspace')}>
-      <StepReviewContext.Provider value={needsReview ? review : null}>
+
         {live && !canvasLive && !needsReview && props.review}
         {live && !canvasLive ? <ExecutionTimeline progress={live} result={result} workflowName={workflowName} backToBuild={backToBuild}
           checkingOperation={verifying && !recovery?.recordOnly ? recovery?.operationId ?? null : null}
           primaryAction={props.primaryAction ?? <CanvasLifecycleAction {...props} controls={controls}/>}/> : chat ? chat(stepAction) : <div className="execute-workspace-grid stage-grid-single">
           <SimulateWorkflowCanvas workflowName={workflowName} stage="execute" execution={canvasLive ?? canvasRun} stepAction={stepAction} foot={false} dockLabel={null}/>
         </div>}
-      </StepReviewContext.Provider>
+
       <div className="execution-navigation" data-execution-actions={actionsOnly ? '' : undefined}>
-        {attention ? status : live && <span className="sr-only" role="status">{tr(statusLabel)}</span>}
+        {needsReview && <details className="execution-terms">
+          <summary>{tr('Review')}</summary>
+          <div className="execution-terms-body">{review}</div>
+        </details>}
+        {expiredInChat ? <span className="chat-expired" role="alert">{tr('Simulation expired')}. {tr('Simulate again')}</span> : attention ? status : live && <span className="sr-only" role="status">{tr(statusLabel)}</span>}
         {live && <><ExecutionResultNotes live={live}/><ExecutionObservedAmounts live={live}/></>}
-        {!grouped && notices}
+        {!grouped && !expiredInChat && notices}
         <CompactRunContext.Provider value={true}>
           {!needsReview && next}
-          {!live && !continuation && props.workflowRun}
+          {!live && !continuation && !expiredInChat && props.workflowRun}
         </CompactRunContext.Provider>
         {connectWallet && stageActions}
         {!chat && live && <ExecutionTransactionLinks live={live}/>}

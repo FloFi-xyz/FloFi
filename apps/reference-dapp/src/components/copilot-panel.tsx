@@ -223,7 +223,7 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
     </div>
     {/* MASTER-003 P11: between the messages and the composer, on the composer's own measure (`.copilot-pending`). */}
     {!busy && copilot.pendingAside?.() && <div className="copilot-pending"><ChatActions options={[ASSIST_COPY[pendingIn].resumeOption, pendingIn === 'PT' ? 'Descartar pedido' : 'Discard request']} busy={!interactive} onPick={press()}/></div>}
-    {stageNote && <div className="chat-row chat-row-flofi copilot-stage-note" role="note"><FloFiAvatar/><div className="message system flofi"><p>{tr(stageNote)}</p></div></div>}
+    {stageNote && !presentation?.executing && <div className="chat-row chat-row-flofi copilot-stage-note" role="note"><FloFiAvatar/><div className="message system flofi"><p>{tr(stageNote)}</p></div></div>}
     {/* P0 approved UX (board 04): the label stays for assistive technology (visually hidden); Send is an icon inside the field, neutral until
         there is text, and shows a spinner while FloFi is answering. Submitting is unchanged. */}
     <form className="chat-form" onSubmit={submit}><label htmlFor="mock-prompt" className="sr-only">{tr("Describe your flow")}</label><div className="chat-input"><input id="mock-prompt" disabled={!interactive} value={input} onChange={event => setInput(event.target.value)} placeholder={tr(placeholder)} maxLength={1024} autoComplete="off" enterKeyHint="send"/>

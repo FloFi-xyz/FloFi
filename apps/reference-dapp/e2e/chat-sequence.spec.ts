@@ -73,8 +73,8 @@ async function executeStep(page: Page, owner: Awaited<ReturnType<typeof setup>>,
   if (inExecute) {
     await expect(flofi(page).getByRole('button', { name: 'Yes, execute', exact: true })).toHaveCount(0);
     await page.locator('[data-canvas-close]').click();
-    await page.locator('.chat-step-action button[aria-haspopup="dialog"]').click();
-    await page.locator('.step-review[open] [data-confirm-step]').click();
+    await page.locator('.chat-step-action button[data-wallet-action]').click();
+    await expect(page.locator('dialog.step-review')).toHaveCount(0);
     await page.locator('[data-open-canvas]').click();
   } else await pick(page, 'Yes, execute');
   await expect.poll(owner.requested).toBe(before + 1);
@@ -194,8 +194,8 @@ test('P0 hotfix: step 2 continues in Execute without the Simulate stage; N of N 
   await executeStep(page, owner, 1, 2);
   // Step 1 reconciled: the stage stays Execute and step 2 continues here — simulated by FloFi (read-only), presented inline, never "Review required".
   const next = page.locator('.sequence-continuation[data-sequence-step="2/2"]');
-  await expect(workspace.locator('.canvas-step-action button[aria-haspopup="dialog"]')).toBeEnabled({ timeout: 45_000 });
-  await workspace.locator('.canvas-step-action button[aria-haspopup="dialog"]').click();
+  await expect(workspace.locator('.canvas-step-action button[data-wallet-action]')).toBeEnabled({ timeout: 45_000 });
+  await page.locator('.execution-terms > summary').click();
   await expect(next).toBeVisible();
   await expectEditorSection(page, 'Execute');
   // P07: what step 1 delivered is on its own card, proven by its record; the panel says only what step 2 will do.
@@ -232,7 +232,7 @@ test('P0 hotfix: step 2 continues in Execute without the Simulate stage; N of N 
 
   // One owner click accepts step 2's own fresh Review and opens its wallet request; the stage stays Execute.
   await runAction(page).getByRole('button', { name: AUTHORIZE_REVIEW }).click();
-  await page.locator('.step-review[open] [data-confirm-step]').click();
+  await expect(page.locator('dialog.step-review')).toHaveCount(0);
   await expect.poll(owner.requested).toBe(3);
   // The chat follows the same execution: a Review authorized here never reads there as one that lapsed.
   await expect(chat(page)).not.toContainText('This review can no longer be authorized');
