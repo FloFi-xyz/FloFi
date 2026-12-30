@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// BUILD-FLOFI-PRODUCT-FIX-009 (P01): when a new browser visit continues the last workflow, and when it must not. The browser is doubled (storage per
+// BUILD-FLOFI-WORKFLOW-STATE-ISOLATION-001 (P0): a new browser visit continues nothing; only a tab the browser itself brings back continues its own workflow. The browser is doubled (storage per
 // tab and per browser, Web Locks held by "tabs"); each `document()` is a new page of a tab, with fresh modules, as a real load is.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { newConversationId } from '../domain/conversation-history';
@@ -51,8 +51,7 @@ function author(tab: Memory, workflowId: string, conversation = CONVERSATION, sc
     [{ action: 'transfer', amount: '1' } as never]);
 }
 const LAST = LAST_WORKFLOW_PREFIX + SCOPE;
-const note = (conversation = CONVERSATION, now: Partial<Parameters<typeof import('./visit-recovery')['rememberWorkflow']>[1]> = {}) =>
-  ({ conversation, workflowId: 'workflow-1', revision: 1, kept: false, resumable: true, started: false, ...now });
+const note = (conversation = CONVERSATION, now: Partial<Parameters<typeof import('./visit-recovery')['rememberWorkflow']>[1]> = {}) => ({ conversation, kept: false, resumable: true, ...now });
 // The Canvas record's own validation is `domain/last-workflow.test.ts`'s; here any record this file writes is continuable.
 vi.mock('../domain/editor-persistence', async original => ({ ...await original<typeof import('../domain/editor-persistence')>(),
   readPersistedEditor: (storage: { getItem(key: string): string | null }, thread: string) => { const value = JSON.parse(storage.getItem('flofi:editor-workflow:v1') ?? 'null') as { thread?: string; workflowId: string; drafts?: unknown[] } | null;
@@ -60,223 +59,116 @@ vi.mock('../domain/editor-persistence', async original => ({ ...await original<t
 
 beforeEach(() => { browser = new Memory(); locks = lockManager(); });
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
-/** A first visit that authored a workflow and was closed. */
-async function lastVisit(options: { kept?: boolean; workflowId?: string } = {}) {
+/** A visit that authored a workflow and was closed. */
+async function lastVisit(now: Partial<ReturnType<typeof note>> = {}) {
   const tab = new Memory(), page = await document(tab);
   await page.start();
-  author(tab, options.workflowId ?? 'workflow-1');
-  page.rememberWorkflow(SCOPE, note(CONVERSATION, { kept: options.kept ?? false }));
+  author(tab, 'workflow-1');
+  tab.setItem('flofi:active-conversation', CONVERSATION);
+  page.rememberWorkflow(SCOPE, note(CONVERSATION, now));
+  page.leave();
   return { tab, page };
 }
 
-describe('a new visit continues the account’s last workflow', () => {
-  it('restores the tab’s own Canvas record under its own conversation, before the workspace reads it', async () => {
-    const { tab } = await lastVisit({ workflowId: 'workflow-ran' });
+describe('a new visit starts with nothing of an earlier one', () => {
+  it.each([['a plan', {}], ['a plan its history keeps', { kept: true }], ['a completed workflow', { completed: true }]])('%s left in another visit stays where it is listed', async (_name, now) => {
+    await lastVisit(now);
     const next = new Memory(), page = await document(next);
-    expect(await page.start()).toMatchObject({ conversation: CONVERSATION, kept: false });
-    expect(page.automaticCanvasVisit()).toBe(true);
-    expect(page.current()).toBe(CONVERSATION);
-    expect(next.getItem(EDITOR_WORKFLOW_STORAGE_KEY)).toBe(tab.getItem(EDITOR_WORKFLOW_STORAGE_KEY));
-    // A reload of this tab now continues it by the tab's own rule; the visit is not begun twice.
-    expect(next.getItem('flofi:active-conversation')).toBe(CONVERSATION);
-    const reload = await document(next, '', 'reload');
-    expect(reload.returningWorkflow(SCOPE)).toBeNull();
-    expect(reload.automaticCanvasVisit()).toBe(false);
-  });
-  it('the later workflow of a conversation with several is the one that comes back', async () => {
-    const { tab, page } = await lastVisit({ workflowId: 'workflow-first' });
-    author(tab, 'workflow-second');
-    page.rememberWorkflow(SCOPE, note(CONVERSATION, { workflowId: 'workflow-second' }));
-    const next = new Memory();
-    await (await document(next)).start();
-    expect(next.getItem(EDITOR_WORKFLOW_STORAGE_KEY)).toContain('workflow-second');
-    expect(next.getItem(EDITOR_WORKFLOW_STORAGE_KEY)).not.toContain('workflow-first');
-  });
-  it('retires automatic history return after reconciliation without deleting the tab record', async () => {
-    const kept = true;
-    const { page, tab } = await lastVisit({ kept });
-    page.rememberWorkflow(SCOPE, note(CONVERSATION, { kept, started: true }));
-    expect(browser.getItem(LAST)).not.toBeNull();
-    page.rememberWorkflow(SCOPE, note(CONVERSATION, { kept, started: true, completed: true }));
-    page.leave();
-    expect(await (await document(new Memory())).start()).toBeNull();
-    expect(await (await document(tab, '?c=' + CONVERSATION)).start()).toBeNull();
-    expect(tab.getItem(EDITOR_WORKFLOW_STORAGE_KEY)).not.toBeNull();
-  });
-
-  it('a conversation the history keeps is handed to the shell once, and the Canvas stays empty meanwhile', async () => {
-    await lastVisit({ kept: true });
-    const next = new Memory(), page = await document(next);
-    await page.start();
+    expect(await page.start()).toBeNull();
     expect(page.current()).not.toBe(CONVERSATION);
     expect(next.getItem(EDITOR_WORKFLOW_STORAGE_KEY)).toBeNull();
+    expect(await page.takeArriving()).toBeNull();
+    // Nothing of a workflow is kept across visits: no later page has one to put back.
+    expect([...browser.data.keys()]).toEqual([]);
+  });
+  it('the address opened again in the same tab, however long after, starts a new conversation', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { tab } = await lastVisit();
+    for (const later of [60_000, 24 * 60 * 60_000]) {
+      vi.setSystemTime(Date.now() + later);
+      const page = await document(tab);
+      expect(await page.start()).toBeNull();
+      expect(page.current()).not.toBe(CONVERSATION);
+    }
+  });
+  it('a record an earlier version of FloFi kept is removed unread, whoever it belongs to', async () => {
+    const editor = (() => { const tab = new Memory(); author(tab, 'workflow-old'); return tab.getItem(EDITOR_WORKFLOW_STORAGE_KEY); })();
+    for (const scope of [SCOPE, OTHER, 'guest']) browser.setItem(LAST_WORKFLOW_PREFIX + scope, JSON.stringify({ format: 'flofi.v2-last-workflow.v1', savedAt: Date.now(), conversation: CONVERSATION, kept: false, editor }));
+    browser.setItem('flofi:lang', 'PT');
+    const tab = new Memory(), page = await document(tab);
+    expect(await page.start()).toBeNull();
+    expect(page.current()).not.toBe(CONVERSATION);
+    expect(browser.getItem(LAST)).toBeNull();
+    expect([...browser.data.keys()]).toEqual(['flofi:lang']);
+    expect(tab.getItem(EDITOR_WORKFLOW_STORAGE_KEY)).toBeNull();
+  });
+});
+describe('a tab the browser itself brings back continues its own conversation', () => {
+  it('with its own Canvas record, before the workspace reads it', async () => {
+    const { tab } = await lastVisit(), page = await document(tab, '', 'back_forward');
+    expect(await page.start()).toMatchObject({ conversation: CONVERSATION, kept: false });
+    expect(page.current()).toBe(CONVERSATION);
+    expect(tab.getItem(EDITOR_WORKFLOW_STORAGE_KEY)).toContain('workflow-1');
+  });
+  it('one the history keeps is handed to the shell once, and the Canvas waits for it', async () => {
+    const { tab } = await lastVisit({ kept: true }), page = await document(tab, '', 'back_forward');
+    await page.start();
+    expect(page.current()).not.toBe(CONVERSATION);
     expect(await page.takeArriving()).toMatchObject({ conversation: CONVERSATION, kept: true });
     expect(await page.takeArriving()).toBeNull();
   });
-});
-describe('it never takes the place of something newer, nor crosses an account', () => {
-  it('another account, a guest or an unknown account starts empty', async () => {
-    await lastVisit();
-    for (const scope of [OTHER, 'guest', null]) expect(await (await document(new Memory())).start(scope)).toBeNull();
+  it('never a completed workflow, one that was not to be kept, another account’s, or a conversation left for a new one', async () => {
+    for (const now of [{ completed: true }, { kept: true, completed: true }, { resumable: false }]) expect((await document((await lastVisit(now)).tab, '', 'back_forward')).returningWorkflow(SCOPE)).toBeNull();
+    const { tab } = await lastVisit();
+    for (const scope of [OTHER, 'guest', null]) expect((await document(tab, '', 'back_forward')).returningWorkflow(scope)).toBeNull();
+    const { tab: left, page } = await lastVisit();
+    page.rememberWorkflow(SCOPE, note(newConversationId(), { resumable: false }));
+    expect((await document(left, '', 'back_forward')).returningWorkflow(SCOPE)).toBeNull();
   });
-  it('a conversation another tab shows is left to that tab, and comes back once that tab is gone', async () => {
-    const { page: open } = await lastVisit();
-    open.holdConversation(SCOPE, CONVERSATION);
+  it('a reload still reading its kept conversation back does not forget it', async () => {
+    const { tab } = await lastVisit({ kept: true }), reloaded = await document(tab, '?c=' + CONVERSATION, 'reload');
+    reloaded.rememberWorkflow(SCOPE, note(newConversationId(), { resumable: false }));
+    expect((await document(tab, '', 'back_forward')).returningWorkflow(SCOPE)).toMatchObject({ conversation: CONVERSATION });
+  });
+  it('not over an address that names a conversation, a visit carried through sign-in, or a new workflow asked for on the way here', async () => {
+    const { tab } = await lastVisit(), back = (search = '') => document(tab, search, 'back_forward');
+    expect((await back('?c=' + newConversationId())).returningWorkflow(SCOPE)).toBeNull();
+    const approval = await back(); approval.beginAnew();
+    expect(approval.returningWorkflow(SCOPE)).toBeNull();
+    for (const key of ['flofi:v2-visit-conversations:v1', 'flofi.flight.draft']) {
+      tab.setItem(key, '{}'); expect((await back()).returningWorkflow(SCOPE)).toBeNull(); tab.removeItem(key);
+    }
+    expect((await back()).returningWorkflow(SCOPE)).not.toBeNull();
+  });
+  it('a conversation another tab shows is left to that tab; without Web Locks, or when the lock is never answered, it starts empty', async () => {
+    const { tab, page: open } = await lastVisit();
+    const release = open.holdConversation(SCOPE, CONVERSATION);
     await Promise.resolve();
-    const second = await document(new Memory());
+    const second = await document(tab, '', 'back_forward');
     expect(await second.start()).not.toBeNull();
     expect(second.current()).not.toBe(CONVERSATION);
-    expect(browser.getItem(LAST)).not.toBeNull();
-    open.leave();
-    const third = await document(new Memory());
-    await third.start();
-    expect(third.current()).toBe(CONVERSATION);
-  });
-  it('without Web Locks, or when the lock is never answered, the visit starts empty', async () => {
-    await lastVisit();
-    const page = await document(new Memory());
+    release();
+    const third = await document(tab, '', 'back_forward');
     vi.stubGlobal('navigator', {});
-    expect(page.returningWorkflow(SCOPE)).toBeNull();
+    expect(third.returningWorkflow(SCOPE)).toBeNull();
     vi.useFakeTimers();
-    const silent = await document(new Memory());
+    const silent = await document(tab, '', 'back_forward');
     vi.stubGlobal('navigator', { locks: { request: () => new Promise(() => undefined) } });
     const started = silent.start();
     await vi.advanceTimersByTimeAsync(1_500);
     await started;
     expect(silent.current()).not.toBe(CONVERSATION);
   });
-  it('a tab with work of its own, a visit carried through sign-in or an address that names a conversation keeps it', async () => {
-    await lastVisit();
-    const authored = new Memory(); author(authored, 'workflow-guest', newConversationId(), 'guest');
-    expect((await document(authored)).returningWorkflow(SCOPE)).toBeNull();
-    const carried = new Memory(); carried.setItem('flofi:v2-visit-conversations:v1', '{}');
-    expect((await document(carried)).returningWorkflow(SCOPE)).toBeNull();
-    expect((await document(new Memory(), '?c=' + newConversationId())).returningWorkflow(SCOPE)).toBeNull();
-    // A session that expired: the same tab opened as a guest, did nothing, and signed in.
-    const expired = new Memory();
-    await (await document(expired)).start('guest');
-    expect((await document(expired)).returningWorkflow(SCOPE)).not.toBeNull();
-  });
-  it('a new conversation is the newer choice; an older tab that did not change never writes over a newer one', async () => {
-    const { tab, page } = await lastVisit(), fresh = newConversationId(), newer = newConversationId();
-    // Another tab's newer workflow.
-    const later = new Memory(), second = await document(later);
-    author(later, 'workflow-newer', newer);
-    second.rememberWorkflow(SCOPE, note(newer));
-    page.focus();
-    page.rememberWorkflow(SCOPE, note(CONVERSATION));
-    expect(browser.getItem(LAST)).toContain(newer);
-    // Nor after a plain reload; once its own workflow begins to run, that is the newest activity, and its reloads do not repeat it.
-    page.leave();
-    const reloaded = await document(tab, '', 'reload');
-    reloaded.rememberWorkflow(SCOPE, note());
-    expect(browser.getItem(LAST)).toContain(newer);
-    reloaded.rememberWorkflow(SCOPE, note(CONVERSATION, { started: true }));
-    expect(browser.getItem(LAST)).toContain(CONVERSATION);
-    second.focus();
-    author(later, 'workflow-newer-2', newer);
-    second.rememberWorkflow(SCOPE, note(newer));
-    const again = await document(tab, '', 'reload');
-    again.rememberWorkflow(SCOPE, note());
-    again.rememberWorkflow(SCOPE, note(CONVERSATION, { started: true }));
-    expect(browser.getItem(LAST)).toContain(newer);
-    page.focus();
-    // The older tab starts a new conversation: only its own earlier one would be forgotten.
-    page.rememberWorkflow(SCOPE, note(fresh, { resumable: false }));
-    expect(browser.getItem(LAST)).toContain(newer);
-    second.focus();
-    second.rememberWorkflow(SCOPE, note(newConversationId(), { resumable: false }));
-    expect(browser.getItem(LAST)).toBeNull();
-    // Something new in the older tab's workflow is the newest activity again.
-    page.focus();
-    author(tab, 'workflow-again');
-    page.rememberWorkflow(SCOPE, note(CONVERSATION));
-    expect(browser.getItem(LAST)).toContain('workflow-again');
-  });
-  it('a reload that is still reading its kept conversation back does not make it the newest again', async () => {
-    const { tab, page } = await lastVisit({ kept: true }), newer = newConversationId();
-    const later = new Memory(), second = await document(later);
-    author(later, 'workflow-newer', newer);
-    second.rememberWorkflow(SCOPE, note(newer));
-    page.leave();
-    const reloaded = await document(tab, '?c=' + CONVERSATION, 'reload');
-    reloaded.rememberWorkflow(SCOPE, note(newConversationId(), { resumable: false }));
-    reloaded.rememberWorkflow(SCOPE, note(CONVERSATION, { kept: true }));
-    expect(browser.getItem(LAST)).toContain(newer);
-    // Its plan changed: now it is.
-    reloaded.rememberWorkflow(SCOPE, note(CONVERSATION, { kept: true, revision: 2 }));
-    expect(browser.getItem(LAST)).toContain(CONVERSATION);
-  });
-  it('a tab the browser brings back continues its own workflow, whatever another tab did since; one that had nothing to continue does not', async () => {
-    const { tab, page } = await lastVisit(), newer = newConversationId();
-    page.leave();
-    const later = new Memory(), second = await document(later);
-    author(later, 'workflow-newer', newer);
-    second.rememberWorkflow(SCOPE, note(newer));
-    const restored = await document(tab, '', 'back_forward');
-    expect(await restored.start()).toMatchObject({ conversation: CONVERSATION });
-    expect(restored.current()).toBe(CONVERSATION);
-    expect(tab.getItem(EDITOR_WORKFLOW_STORAGE_KEY)).toContain('workflow-1');
-    // A chat plan that never ran was not to be kept: neither does this bring it back.
-    restored.rememberWorkflow(SCOPE, note(CONVERSATION, { resumable: false }));
-    restored.leave();
-    expect((await document(tab, '', 'back_forward')).returningWorkflow(SCOPE)).toBeNull();
-  });
-  it('the same tab is a new visit only after half an hour away', async () => {
+  it('after signing out in another tab, a page still open notes nothing of that account again', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const { tab, page } = await lastVisit();
-    vi.setSystemTime(Date.now() + 5 * 60 * 60_000);
-    page.leave();
-    vi.setSystemTime(Date.now() + 29 * 60_000);
-    expect((await document(tab)).returningWorkflow(SCOPE)).toBeNull();
-    vi.setSystemTime(Date.now() + 2 * 60_000);
-    const back = await document(tab);
-    expect(await back.start()).toMatchObject({ conversation: CONVERSATION });
-    expect(back.current()).toBe(CONVERSATION);
-  });
-  it('a new workflow asked for on the way here starts empty: from an approval, or typed on /board', async () => {
-    await lastVisit();
-    const board = new Memory(); board.setItem('flofi.flight.draft', 'swap 10 USDC to ETH');
-    expect((await document(board)).returningWorkflow(SCOPE)).toBeNull();
-    const approval = await document(new Memory());
-    approval.beginAnew();
-    expect(approval.returningWorkflow(SCOPE)).toBeNull();
-  });
-  it('after signing out in another tab, a page still open writes nothing of that account again', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    const { tab, page } = await lastVisit();
+    tab.removeItem('flofi:v2-remembered:v1');
     vi.setSystemTime(Date.now() + 1_000);
-    forgetLastWorkflows(browser);
-    author(tab, 'workflow-after');
+    forgetLastWorkflows(browser as unknown as Storage);
     page.rememberWorkflow(SCOPE, note());
-    expect(browser.getItem(LAST)).toBeNull();
-    // The next page, signed in again, does.
+    expect(tab.getItem('flofi:v2-remembered:v1')).toBeNull();
     vi.setSystemTime(Date.now() + 1_000);
-    const next = await document(tab);
-    next.rememberWorkflow(SCOPE, note());
-    expect(browser.getItem(LAST)).toContain('workflow-after');
-  });
-  it('a guest’s workflow this visit brought back by itself does not stand in the account’s way after signing in; one the person touched does', async () => {
-    await lastVisit();
-    const guest = new Memory(), first = await document(guest);
-    author(guest, 'workflow-guest', CONVERSATION, 'guest');
-    first.rememberWorkflow('guest', note());
-    const tab = new Memory(), visit = await document(tab);
-    expect(await visit.start('guest')).not.toBeNull();
-    expect(tab.getItem(EDITOR_WORKFLOW_STORAGE_KEY)).toContain('workflow-guest');
-    expect((await document(tab)).returningWorkflow(SCOPE)).not.toBeNull();
-    author(tab, 'workflow-guest-edited', CONVERSATION, 'guest');
-    expect((await document(tab)).returningWorkflow(SCOPE)).toBeNull();
-  });
-  it('the last tab to close is remembered when the newer one was left empty', async () => {
-    const { page } = await lastVisit(), newer = newConversationId();
-    const later = new Memory(), second = await document(later);
-    author(later, 'workflow-newer', newer);
-    second.rememberWorkflow(SCOPE, note(newer));
-    second.rememberWorkflow(SCOPE, note(newConversationId(), { resumable: false }));
-    expect(browser.getItem(LAST)).toBeNull();
-    page.focus();
-    page.rememberWorkflow(SCOPE, note());
-    expect(browser.getItem(LAST)).toContain(CONVERSATION);
+    (await document(tab)).rememberWorkflow(SCOPE, note());
+    expect(tab.getItem('flofi:v2-remembered:v1')).toContain(CONVERSATION);
   });
 });

@@ -20,8 +20,7 @@ import { replayProviderLogos } from './asset-logo-replay';
 import { openDiagnosticBuilder, openEditorSection, reloadBuilder, addCanvasStep } from './build-entry-navigation';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { newConversationId } from '../src/domain/conversation-history';
-import { EDITOR_WORKFLOW_STORAGE_KEY, persistEditor } from '../src/domain/editor-persistence';
-import { writeLastWorkflow } from '../src/domain/last-workflow';
+import { persistEditor } from '../src/domain/editor-persistence';
 import { SEQUENCE_RUN_STORAGE_KEY } from '../src/domain/sequence-restore';
 
 const copilotSays = (page: Page) => page.getByRole('log', { name: 'Conversation' }).locator('.message.ai').last();
@@ -522,11 +521,11 @@ test('Incident A/D: a wallet reporting another transaction number sends nothing,
 });
 
 /**
- * BUILD-FLOFI-PRODUCT-FIX-009 (P01): V2 continues the last workflow in a later visit, and a bridge's record answers only to its wallet's session, which ends in
- * hours. The bridge is sent on the diagnostic page (this harness executes one only there); then the browser holds what the product Canvas remembers of
- * that workflow and of its run, written by the product's own functions, and no wallet session.
+ * BUILD-FLOFI-PRODUCT-FIX-009 (P01): V2 continues a tab's own workflow when the browser brings the tab back, and a bridge's record answers only to its wallet's session, which ends in
+ * hours. The bridge is sent on the diagnostic page (this harness executes one only there); then the tab holds what the product Canvas remembers of
+ * that workflow, and the browser of its run, written by the product's own functions, and no wallet session.
  */
-test('a bridge already sent is never offered as a plan to run in a later visit: its wallet signs in, and its own run is shown', async ({ page, networkGuard }) => {
+test('a bridge already sent is never offered as a plan to run when its tab comes back: its wallet signs in, and its own run is shown', async ({ page, networkGuard }) => {
   await installEvmWallet(page, wallets.evm);
   await authorByChat(page, 'bridge 1 USDC from Base to Arbitrum receive WETH');
   const workflow = JSON.parse(await readWorkflowIr(page)) as SemanticWorkflow;
@@ -543,12 +542,13 @@ test('a bridge already sent is never offered as a plan to run in a later visit: 
 
   const conversation = newConversationId(), node = workflow.nodes[0]!, tab = memory(), browser = memory();
   persistEditor(tab, workflow as never, true, undefined, `guest|${conversation}`);
-  expect(writeLastWorkflow(browser, 'guest', { conversation, kept: false, editor: tab.getItem(EDITOR_WORKFLOW_STORAGE_KEY) }, Date.now())).toBe(true);
+  tab.setItem('flofi:v2-remembered:v1', JSON.stringify({ scope: 'guest', conversation, kept: false }));
   browser.setItem(SEQUENCE_RUN_STORAGE_KEY + workflow.workflowId, JSON.stringify({ workflowId: workflow.workflowId, completed: [{ nodeId: node.nodeId, node: JSON.stringify(node), kind: 'universal', runKey, received: null }] }));
-  await page.goto('/flofi-logo.png');
-  await page.evaluate(entries => { sessionStorage.clear(); for (const [key, value] of entries) localStorage.setItem(key, value); }, [...browser.data]);
-  await page.context().clearCookies({ name: /session/ });
   await page.goto('/app');
+  await page.goto('/flofi-logo.png');
+  await page.evaluate(([own, shared]) => { sessionStorage.clear(); for (const [key, value] of own!) sessionStorage.setItem(key, value); for (const [key, value] of shared!) localStorage.setItem(key, value); }, [[...tab.data], [...browser.data]]);
+  await page.context().clearCookies({ name: /session/ });
+  await page.goBack();
 
   const app = page.locator('[data-appv2]'), unread = app.getByText('Step 1 not confirmed', { exact: true });
   await expect(unread.first()).toBeVisible({ timeout: 30_000 });

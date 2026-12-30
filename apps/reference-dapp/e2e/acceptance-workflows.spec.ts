@@ -10,7 +10,7 @@ import { createBackend, type FlowResult } from '../backend/app';
 import type { RouterBegin, RouterRecord } from '../src/server/router-service';
 import { createTestWallet, type TestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
 import { installJourneyWallet, resetJourneyHarness, journeySends, switchAccount, walletRequests, setWalletChain } from './journey-fixtures';
-import { chooseWorkflowMenuItem, continueToBuilder, type EditorSection, expectDashboardPage, openBuilder, openDashboard, openDiagnosticBuilder, openEditorSection, openExecutionHistory, openPublicReviewPanel, reloadBuilder, switchLanguage, walletInfo, workflowNameHeading } from './build-entry-navigation';
+import { chooseWorkflowMenuItem, continueToBuilder, type EditorSection, expectDashboardPage, openBuilder, openDashboard, openDiagnosticBuilder, openEditorSection, openExecutionHistory, expectNoReviewPanelYet, reloadBuilder, switchLanguage, walletInfo, workflowNameHeading } from './build-entry-navigation';
 
 const stage = (page: Page, name: EditorSection) => openEditorSection(page, name);
 async function author(page: Page) {
@@ -186,11 +186,11 @@ test('Save → Saved plans → Execution history → exact Canvas restoration; g
   await expect(workflowNameHeading(page)).toHaveText(name);
   await stage(page, 'Simulate');
   // V2 UX cleanup 001 (owner-authorized): the public Review panel has no Technical details (nor the Review & Authorization summary it held).
-  const panel = await openPublicReviewPanel(page);
+  await expectNoReviewPanelYet(page);
   // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (B2): Simulate has one action, in V2's footer; nothing is authorized from Simulate.
   await expect(simulateStageAction(page).getByRole('button', { name: 'Simulate workflow', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /^Authorize (in wallet|workflow)$/ })).toHaveCount(0);
-  await expect(panel).not.toContainText('Review approved');
+  await expect(page.locator('main')).not.toContainText('Review approved');
   // Changing locale is presentation only; wallet identity and canonical IR remain unchanged.
   await stage(page, 'Build');
   // The Canvas moves on from the saved workflow, so reopening it below has to restore it.

@@ -18,7 +18,7 @@ import { createDatabase } from '@defi-workflow-engine/cloud-runtime';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
 import { BASE, chainControl as control, disposeChainControl, installBatchWallet, signedIn, type SentBatch } from './batch-wallet-fixtures';
 import { openBuilder, openEditorSection } from './build-entry-navigation';
-import { continueToAuthorization, expect, simulateStageAction, test } from './fixtures';
+import { continueToAuthorization, expect, simulateStageAction, test, signingDetails, simulationFacts } from './fixtures';
 import { installJourneyWallet } from './journey-fixtures';
 
 /**
@@ -103,28 +103,21 @@ test('Swap → Supply → Borrow on Base: the Editor asks the wallet for ONE wal
   // Execute, where it is authorized. Execute stays closed until then.
   await openEditorSection(page, 'Simulate');
   await simulateStageAction(page).getByRole('button', { name: 'Simulate workflow', exact: true }).click();
-  await expect(page.locator('.simulation-context-panel')).toHaveAttribute('data-review-state', 'ready', { timeout: 60_000 });
+  await expect(simulationFacts(page)).toHaveAttribute('data-review-state', 'ready', { timeout: 60_000 });
   // UX-05: Simulate's "Continue to authorization", in V2's footer (navigation to Execute only).
   await continueToAuthorization(page).click();
   await expect(page.locator('.execute-workspace .canvas-review-dock, .execution-summary')).toHaveCount(0);
-  await page.locator('.execution-terms > summary').click();
-  // No action in the Review panel (the footer hosts Authorize); only disclosures (an exact value, a hint, a recipient) may be buttons here.
-  await expect(panel(page).locator('button:not([aria-expanded]):visible')).toHaveCount(0);
-  // Board 06: what is being authorized in plain words. V2 UX cleanup 001 (owner-authorized): no Technical details; the Aave health factor after the
-  // batch and its floor are a visible row before signing, and the batch's calls are checked exactly on the wallet request below.
-  await expect(panel(page).getByRole('heading', { name: 'Check your operation', exact: true })).toBeVisible({ timeout: 60_000 });
-  await expect(panel(page).getByRole('list', { name: 'Steps', exact: true }).first()).toContainText(/Swap\s*3 USDC → (≈ )?[\d.,]+ WETH/, { timeout: 60_000 });
-  await expect(panel(page).locator('.review-wallet-asks')).toContainText('Expected wallet confirmations1');
-  await expect(panel(page).locator('.editor-run-mechanism')).toHaveCount(0);
-  await expect(panel(page)).not.toContainText('Technical details');
-  await expect(panel(page).locator('.review-block-rows')).toContainText('(FloFi requires at least 2.00)');
+  // What is being authorized, read beside the button: every step, the Aave health factor after the batch and its floor, the confirmations. No action in it but copying.
+  const { details, close } = await signingDetails(page);
+  for (const text of [/Step 1 · Spends\s*3 USDC/, /Step 1 · Expected\s*[\d.,]+ WETH/, /Step 1 · Minimum/, /Step 3 · You receive\s*0\.8 USDC/, /Access to USDC/, /Expected wallet confirmations\s*1/, '(FloFi requires at least 2.00)']) await expect(details).toContainText(text);
+  await expect(details).not.toContainText('Technical details');
+  await close();
   expect(log.methods).toContain('wallet_getCapabilities');
   expect(log.sent).toEqual([]);
 
   // Authorize: the sign-in proof, then exactly ONE wallet_sendCalls carrying the prepared atomic batch.
   // Reading terms never opens a wallet. Only the round button signs.
   await expect(cardAction(page).getByRole('button', { name: AUTHORIZE, exact: true })).toHaveCount(1);
-  await page.locator('.execution-terms > summary').click();
   await cardAction(page).getByRole('button', { name: AUTHORIZE, exact: true }).click();
   await expect(panel(page).locator('[role=status]', { hasText: 'Workflow completed' })).toBeVisible({ timeout: 90_000 });
   expect(log.sent).toHaveLength(1);
@@ -148,16 +141,12 @@ test('Swap → Supply → Borrow on Base: the Editor asks the wallet for ONE wal
   expect(run).toEqual({ state: 'COMPLETED', mode: 'USER_FUNDED' });
 
   // Reload: P0 hotfix (execution continuity) — the Canvas keeps its workflow id across the reload (`domain/editor-persistence.ts`), so the run
-  // is THIS workflow's own (never offered as an earlier visit's run). Its progress is loaded only by the owner's click (the read may need the
-  // session's wallet sign-in; never a send). It must be loaded, and show its result read from FloFi, before anything below is asserted: a
+  // is THIS workflow's own (never offered as an earlier visit's run). BUILD-FLOFI-WORKFLOW-STATE-ISOLATION-001: FloFi reads its progress as the
+  // page opens, also when the wallet comes back during that read (the answer was dropped then, and "Load workflow progress" was the only way on). It must be loaded, and show its result read from FloFi, before anything below is asserted: a
   // check made before the run loads would pass even if the recovered run sent the batch again.
   await page.reload();
   await openEditorSection(page, 'Execute');
-  const load = panel(page).getByRole('button', { name: 'Load workflow progress', exact: true });
-  await expect(load).toBeVisible({ timeout: 30_000 });
   await expect(panel(page).getByRole('button', { name: 'Show its progress', exact: true })).toHaveCount(0);
-  await expect(panel(page)).not.toContainText('Workflow completed');
-  await load.click();
   await expect(panel(page)).toHaveAttribute('data-run-state', 'COMPLETED', { timeout: 60_000 });
   await expect(panel(page).locator('[role=status]', { hasText: 'Workflow completed' })).toBeVisible();
   // BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P04): what ran, its amounts, its fee and its explorer links are in view; no disclosure hides anything else.
@@ -187,13 +176,14 @@ test('Batch Payment reviews two 0.1 USDC legs, sends one atomic batch and restor
   await say(page, `pay 0.1 USDC to ${recipients[0]} and 0.1 USDC to ${recipients[1]} on Base`, 'Batch Payment');
   await openEditorSection(page, 'Simulate');
   await simulateStageAction(page).getByRole('button', { name: 'Simulate workflow', exact: true }).click();
-  await expect(page.locator('.simulation-context-panel')).toHaveAttribute('data-review-state', 'ready', { timeout: 60_000 });
+  await expect(simulationFacts(page)).toHaveAttribute('data-review-state', 'ready', { timeout: 60_000 });
   await continueToAuthorization(page).click();
   await expect(page.locator('.execute-workspace .canvas-review-dock, .execution-summary')).toHaveCount(0);
-  await page.locator('.execution-terms > summary').click();
-  await expect(panel(page)).toContainText(/Planned total\s*0\.2 USDC/);
+  const { details, close } = await signingDetails(page);
+  await expect(details).toContainText(/Planned total\s*0\.2 USDC/);
+  for (const to of recipients) await expect(details).toContainText(to);
   expect(log.sent).toHaveLength(0);
-  await page.locator('.execution-terms > summary').click();
+  await close();
   await cardAction(page).getByRole('button', { name: AUTHORIZE, exact: true }).click();
   await expect(panel(page)).toHaveAttribute('data-run-state', 'COMPLETED', { timeout: 90_000 });
   expect(log.sent).toHaveLength(1);
@@ -204,7 +194,6 @@ test('Batch Payment reviews two 0.1 USDC legs, sends one atomic batch and restor
   await expectRunCardInset(page);
   await page.reload();
   await openEditorSection(page, 'Execute');
-  await panel(page).getByRole('button', { name: 'Load workflow progress', exact: true }).click();
   await expect(panel(page)).toHaveAttribute('data-run-state', 'COMPLETED', { timeout: 60_000 });
   // The card states what was sent; the panel keeps each payment's transaction and none of the step-by-step path's advice.
   const paid = page.locator('.composer-card').filter({ hasText: 'Batch Payment' }).first();

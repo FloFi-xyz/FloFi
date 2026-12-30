@@ -492,7 +492,6 @@
   /* BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P05): with nothing left to read before signing (its three actions only), the graph and the running card come first. */
   .editor .stage :global(.workflow-workspace .execute-workspace .simulation-workflow-canvas .simulate-canvas-body > .canvas-review-dock):not(:has(:global(:is([data-review-state="pending"], [data-execution-actions])))) { order: -1; }
   /* P04: while the Review comes first, the footer leads to the running card's button, which is below it. */
-  .editor:has(:global(.compact-execution .canvas-step-action)) .foot :global(.summary-show-action),
   .editor:has(:global(.execute-workspace .canvas-review-dock)):not(:has(:global(.canvas-review-dock :is([data-review-state="pending"], [data-execution-actions])))) .foot :global(.summary-show-action) { display: inline-flex; margin-left: auto; }
 }
 /* Execute's panel where no Canvas is drawn (an execution's own timeline, a step continuing in place): the same card surface, in the column. */
@@ -986,8 +985,8 @@
   display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px 16px; padding: 6px;
   max-height: 36dvh; overflow: auto; font: 400 13px/1.4 var(--v2-font-sans); overflow-wrap: anywhere;
 }
-.editor :global(.execution-navigation .simulation-back) { border: 0; background: transparent; color: var(--v2-blue); cursor: pointer; font: inherit; }
-.editor :global(.execution-navigation .execution-receipt-link) { min-height: 0; padding: 0; border: 0; background: transparent; color: var(--v2-blue); font: inherit; }
+.editor :global(.execution-navigation .simulation-back) { border: 0; background: transparent; color: var(--v2-link); cursor: pointer; font: inherit; }
+.editor :global(.execution-navigation .execution-receipt-link) { min-height: 0; padding: 0; border: 0; background: transparent; color: var(--v2-link); font: inherit; }
 .editor :global(.execution-navigation > .editor-workflow-run) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0; margin: 0; min-width: 0; }
 .editor :global(.execution-navigation .editor-run-links) { display: flex; flex-wrap: wrap; gap: 8px 14px; padding-inline: 20px; }
 .editor .stage :global(.compact-execution) { position: relative; }
@@ -999,14 +998,8 @@
 }
 /* The dock owns the receipt inset, including the link group itself. */
 .editor .stage :global(.execution-navigation .editor-run-links) { padding-inline: 0; min-width: 0; max-width: 100%; }
-.editor .stage :global(.execution-navigation:has(.execution-terms[open])) { width: min(420px, 100% - 24px); }
-.editor :global(.execution-terms) { min-width: 0; max-width: 100%; }
-.editor :global(.execution-terms > summary) { cursor: pointer; color: var(--v2-blue); }
-.editor :global(.execution-terms-body) { max-height: 52dvh; overflow: auto; overscroll-behavior: contain; }
-.editor :global(.execution-terms-body > .panel) { margin: 8px 0; padding: 0; border: 0; box-shadow: none; background: transparent; }
-.planValue :global(.chat-estimate:not(:empty)) + span { display: none; }
-.plan :global(.chat-expired) { color: var(--v2-red); }
-.editor .plan:has(:global(.chat-expired)) .planActions > :global(.summary-bar) > :is(:global(.summary-status-line), :global(.sr-only[role="status"])) { display: none; }
+/* The estimate says the token bought; without one (a swap quoted when due) the plan's own token stays. */
+.planValue :global(.chat-estimate:has(.chat-estimate-value)) + span { display: none; }
 @media (max-width: 640px) {
   .editor .stage :global(.compact-execution > .execution-navigation) {
     position: relative; order: -1; align-self: flex-end; top: auto; right: auto; margin: 6px 8px;
@@ -1023,3 +1016,53 @@
 @media (prefers-reduced-motion: reduce) {
   .editor :global(.canvas-step-button .canvas-cta-spinner) { animation: none; }
 }
+
+/*
+ * BUILD-FLOFI-WORKFLOW-STATE-ISOLATION-001: a valid simulation. Under the plan's rows: one line, the network fee. Beside the Canvas: a small card at its top
+ * right corner — what leaves the wallet, what is expected back, the network fee — in the place Execute's card has, also in a narrow stage.
+ */
+.editor :global(.simulation-facts) { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; }
+.editor :global(.simulation-facts-rows) { display: grid; gap: 8px; margin: 0; }
+.editor :global(.simulation-facts-rows) > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 16px; min-width: 0; font: 400 13px/1.5 var(--v2-font-sans); }
+.editor :global(.simulation-facts-rows) dt { color: var(--v2-muted); }
+.editor :global(.simulation-facts-rows) dd { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0 4px; margin: 0 0 0 auto; text-align: right; font-family: var(--v2-font-mono); color: var(--v2-ink); overflow-wrap: anywhere; }
+.editor .planStage :global(.simulation-facts) { flex: 1 0 100%; box-sizing: border-box; padding: 0 14px; }
+.editor .planStage :global(.execution-dashboard-link) { margin-left: 14px; }
+.editor :global(.simulation-expired) { margin: 0; font: 400 13px/1.5 var(--v2-font-sans); color: var(--v2-red); }
+/* Nothing to say, no card. */
+.editor .stage :global(.canvas-review-dock:empty) { display: none; }
+.editor .stage :global(.canvas-review-dock p.simulation-expired) { color: var(--v2-red); }
+.editor .planStage :global(.simulation-expired) { padding: 0 14px; }
+.planValue :global(.chat-estimate) { white-space: normal; }
+.editor :global(.value-details) { display: inline-flex; vertical-align: middle; }
+.editor :global(.value-details .info-hint-button) { width: 24px; height: 24px; min-width: 24px; min-height: 24px; color: var(--v2-muted); }
+.editor :global(.value-details .info-hint-button:hover), .editor :global(.value-details .info-hint-button[aria-expanded="true"]) { background: var(--v2-line); color: var(--v2-ink); }
+.editor :global(.value-details-panel) {
+  position: fixed; inset: auto; box-sizing: border-box; width: min(360px, calc(100vw - 16px)); max-height: min(60dvh, 460px); margin: 0; padding: 8px 16px 12px; overflow: hidden auto; overscroll-behavior: contain;
+  border: 1px solid var(--v2-line); border-radius: var(--v2-radius-lg); background: var(--v2-paper); color: var(--v2-ink); box-shadow: 0 12px 32px -12px rgb(16 24 40 / .28); font: 400 13px/1.5 var(--v2-font-sans); text-align: left; cursor: auto;
+}
+:global(:root[data-theme="dark"]) .editor :global(.value-details-panel) { box-shadow: 0 16px 40px -16px rgb(0 0 0 / .7); }
+.editor :global(.value-details-panel .review-panel-rows) > div, .editor :global(.value-details-panel .editor-run-summary-rows) > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; padding: 7px 0; font-size: 13px; }
+.editor :global(.value-details-panel .review-panel-rows) dt { flex: 0 1 auto; color: var(--v2-muted); }
+.editor :global(.value-details-panel .review-panel-rows) dd { display: block; max-width: 100%; margin-left: auto; text-align: right; }
+.editor :global(.value-details-panel) > div + div, .editor :global(.value-details-panel .review-panel-rows + .review-panel-rows) { border-top: 1px solid var(--v2-line); }
+.editor :global(.value-details-panel small) { display: block; font: 400 12px/1.5 var(--v2-font-sans); color: var(--v2-muted); }
+.editor :global(.value-details-panel) p { margin: 6px 0 0; font: 400 12px/1.5 var(--v2-font-sans); color: var(--v2-muted); }
+/* The signing details stay beside the round button, smaller than it: the button is the action. */
+.editor :global(.chat-step-action:has(> .value-details)) { display: inline-flex; align-items: center; gap: 6px; }
+.editor :global([data-step-action] > .value-details) { position: absolute; top: 50%; left: calc(100% + 8px); transform: translateY(-50%); pointer-events: auto; border-radius: 50%; background: var(--v2-paper); border: 1px solid var(--v2-line); }
+.editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body):has(> :global(.canvas-review-dock) > :is(:global(.simulation-facts), :global(.simulation-expired))) { --stage-card: clamp(248px, 40cqw, 300px); }
+.editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body > .canvas-review-dock):has(> :is(:global(.simulation-facts), :global(.simulation-expired))) { border-radius: var(--v2-radius-lg); scrollbar-gutter: auto; }
+.editor .stage :global(.canvas-review-dock) > :is(:global(.simulation-facts), :global(.simulation-expired)) { padding: 12px 16px; }
+@container workflow-stage (min-width: 541px) and (max-width: 720px) {
+  .editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body):has(> :global(.canvas-review-dock) > :is(:global(.simulation-facts), :global(.simulation-expired))) { overflow: hidden; }
+  .editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body):has(> :global(.canvas-review-dock) > :is(:global(.simulation-facts), :global(.simulation-expired))) > :global(.flow-surface) { flex: 1; width: calc(100% - var(--stage-card) - 2 * var(--stage-card-gap)); height: auto; min-height: 0; overflow: visible; }
+  .editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body):has(> :global(.canvas-review-dock) > :is(:global(.simulation-facts), :global(.simulation-expired))) > :global(.flow-surface) > :global(.react-flow) { overflow: visible !important; }
+  .editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body):has(> :global(.canvas-review-dock) > :is(:global(.simulation-facts), :global(.simulation-expired))) > :global(.flow-surface) > :global(.react-flow) > :global(.react-flow__background) { width: calc(100% + var(--stage-card) + 2 * var(--stage-card-gap)) !important; }
+  .editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body):has(> :global(.canvas-review-dock) > :is(:global(.simulation-facts), :global(.simulation-expired))) :global(.react-flow__panel.simulation-canvas-controls) { right: calc(var(--navigator-right) - var(--stage-card) - 2 * var(--stage-card-gap)); }
+  .editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body > .canvas-review-dock):has(> :is(:global(.simulation-facts), :global(.simulation-expired))) { position: absolute; top: var(--stage-card-gap); right: var(--stage-card-gap); width: var(--stage-card); margin: 0; overflow: hidden auto; }
+}
+@container workflow-stage (max-width: 540px) {
+  .editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body > .canvas-review-dock):has(> :is(:global(.simulation-facts), :global(.simulation-expired))) { order: -1; align-self: flex-end; width: min(264px, calc(100% - 16px)); margin: 6px 8px; }
+}
+@media (pointer: coarse) { .editor :global(.value-details .info-hint-button) { width: 36px; height: 36px; } }

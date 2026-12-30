@@ -1762,6 +1762,14 @@
       "path": "apps/reference-dapp/src/domain/canvas-execution.test.ts",
       "stage": "unit"
     },
+    "app.domain.simulation-facts": {
+      "path": "apps/reference-dapp/src/domain/simulation-facts.test.ts",
+      "stage": "unit"
+    },
+    "app.components.simulation-facts": {
+      "path": "apps/reference-dapp/src/components/simulation-facts.test.tsx",
+      "stage": "unit"
+    },
     "app.components.canvas-step-action": {
       "path": "apps/reference-dapp/src/components/canvas-step-action.test.tsx",
       "stage": "unit"
@@ -7821,6 +7829,7 @@
         "apps/reference-dapp/src/components/canvas-lifecycle-action.tsx",
         "apps/reference-dapp/src/components/canvas-navigator.tsx",
         "apps/reference-dapp/src/components/canvas-panel-reveal.tsx",
+        "apps/reference-dapp/src/components/simulation-facts.tsx",
         "apps/reference-dapp/src/components/canvas-step-action.tsx",
         "apps/reference-dapp/src/components/composer-card.tsx",
         "apps/reference-dapp/src/components/composition-panel.tsx",
@@ -7922,6 +7931,7 @@
         "apps/reference-dapp/src/components/authorization-changes.tsx"
       ],
       "suites": [
+        "app.components.simulation-facts",
         "app.components.canvas-step-action",
         "app.components.funding-run-action",
         "app.components.canvas-panel-reveal",
@@ -9311,6 +9321,7 @@
         "apps/reference-dapp/src/i18n/pt-dependency-modes.ts",
         "apps/reference-dapp/src/domain/step-content.ts",
         "apps/reference-dapp/src/domain/execution-explanation.ts",
+        "apps/reference-dapp/src/domain/simulation-facts.ts",
         "apps/reference-dapp/src/domain/last-workflow.ts",
         "apps/reference-dapp/src/domain/authorization-terms.ts"
       ],
@@ -9336,6 +9347,7 @@
         "app.domain.new-workflow-isolation",
         "app.state.settlement-sync",
         "app.domain.execution-ux-reliability",
+        "app.domain.simulation-facts",
         "app.domain.canvas-execution",
         "app.server.wallet-activity",
         "app.domain.editor-stages",

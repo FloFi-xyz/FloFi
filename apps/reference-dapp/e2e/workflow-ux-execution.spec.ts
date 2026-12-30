@@ -4,11 +4,11 @@
  * with the synthetic loopback RPC and explicit scripted owner confirmations of the execution-continuity harness. MOCKED; no public broadcast.
  */
 import type { APIRequestContext, Page } from '@playwright/test';
-import { test, expect, AUTHORIZE_REVIEW, SIMULATE_AGAIN, expectSimulationValid, lifecycleAction, openReview, readWorkflowIr, openFirstActionSettings } from './fixtures';
+import { test, expect, AUTHORIZE_REVIEW, SIMULATE_AGAIN, expectSimulationValid, lifecycleAction, openReview, readWorkflowIr, openFirstActionSettings, signingDetails } from './fixtures';
 import { installJourneyWallet, walletRequests } from './journey-fixtures';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
 import { createDatabase } from '@defi-workflow-engine/cloud-runtime';
-import { editorSectionAction, editorSectionWorkspace, expectEditorSection, openBuilder, openEditorSection, openPublicReviewPanel, reloadBuilder, addCanvasStep, chooseActionNetwork, walletSlot, walletInfo, expectWalletProvider, workflowStepCount, workflowNameHeading, ROLLBACK_SHELL } from './build-entry-navigation';
+import { editorSectionAction, expectEditorSection, openBuilder, openEditorSection, openPublicReviewPanel, reloadBuilder, addCanvasStep, chooseActionNetwork, walletSlot, walletInfo, expectWalletProvider, workflowStepCount, workflowNameHeading, ROLLBACK_SHELL } from './build-entry-navigation';
 
 test.skip(process.env.FLOFI_SWAP_EXECUTION_E2E !== 'MOCKED_LOOPBACK_ONLY', 'Requires the opt-in loopback swap execution harness');
 test.setTimeout(90_000);
@@ -373,7 +373,7 @@ const slippageOf = async (page: Page) => (await swapIr(page)).userConstraints.fi
  * expected receipt and the minimum the slippage limit guarantees (minimum = expected × (1 − limit), each shown at six significant digits).
  */
 function appliedLimit(text: string): string | null {
-  const expected = /(?:→|Estimated receipt)\s*≈?\s*([0-9][0-9.]*)/.exec(text)?.[1], minimum = /(?:Minimum you receive|Estimated minimum)\s*([0-9][0-9.]*)/.exec(text)?.[1];
+  const expected = /(?:→|Estimated receipt|Quoted output)\s*≈?\s*([0-9][0-9.]*)/.exec(text)?.[1], minimum = /(?:Minimum you receive|Estimated minimum)\s*([0-9][0-9.]*)/.exec(text)?.[1];
   return expected && minimum ? `${((1 - Number(minimum) / Number(expected)) * 100).toFixed(2)}%` : null;
 }
 /** The applied limit everywhere the owner reads it: the card's action settings, the simulation, and the Review that authorizes it. */
@@ -383,15 +383,18 @@ async function simulateAndReadLimits(page: Page) {
   await expect(simulate).toBeEnabled({ timeout: 30_000 }); await simulate.click();
   // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (B2): the valid result is read on Simulate; "Continue to authorization" (UX-05) (to Execute) is offered, nothing is accepted.
   await expectSimulationValid(page, { timeout: 30_000 });
-  const text = await (await openPublicReviewPanel(page)).innerText();
+  // BUILD-FLOFI-WORKFLOW-STATE-ISOLATION-001: the card states what is expected; the minimum the limit guarantees is in the details of that amount.
+  const dock = await openPublicReviewPanel(page), details = page.locator('.value-details-panel:popover-open');
+  await dock.getByRole('button', { name: 'Amount details', exact: true }).click();
+  await expect(details.locator('dt').first()).toBeVisible();
+  const text = `${await dock.locator('.simulation-facts-rows').first().innerText()}\n${await details.innerText()}`;
+  await page.keyboard.press('Escape');
   // The Review the owner authorizes (Execute, C1) states the same minimum for the same limit; nothing is accepted or requested by opening it.
   await openReview(page, { timeout: 30_000 });
-  await page.locator('.execution-terms > summary').click();
-  const review = editorSectionWorkspace(page, 'Execute').locator('.review-panel-execute, .editor-review-block').first();
-  await expect(review).toBeVisible();
-  await expect(review).not.toContainText('Technical details');
-  const maximum = appliedLimit(await review.innerText());
-  await page.locator('.execution-terms > summary').click();
+  const review = await signingDetails(page);
+  await expect(review.details).not.toContainText('Technical details');
+  const maximum = appliedLimit(await review.details.innerText());
+  await review.close();
   return { slippage: appliedLimit(text), maximum, text };
 }
 

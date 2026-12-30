@@ -23,6 +23,7 @@ import { STEPS_COMPLETED, type WorkflowProgressView } from '../domain/workflow-p
 import { SequenceContinuationPanel, WorkflowProgressList, type SequenceContinuation } from './workflow-progress-panel';
 import { ExecutionObservedAmounts, ExecutionResultNotes, ExecutionResultSummary, ExecutionTransactionLinks } from './execution-result-summary';
 import { projectLiveExecutionResult } from '../domain/execution-receipt';
+import { SimulationExpired, ValueDetails } from './simulation-facts';
 import { CompactRunContext, ChatExecutionContext, useCanvasHostsAction, type CanvasStepAction } from './canvas-step-action';
 import { TokenAmountText } from './token-amount-text';
 
@@ -91,6 +92,11 @@ export type ExecuteWorkspaceProps = ExecutionWorkspaceState & {
   stepAction?: CanvasStepAction | null;
   /** C1/C2: the Review the owner authorizes (valid) or must refresh (expired), at the top of the status panel, before anything is authorized. */
   review?: ReactNode;
+  /**
+   * BUILD-FLOFI-WORKFLOW-STATE-ISOLATION-001 (V2): the Review of what the round button signs, as the conversation shows it on the plan's rows (`facts`) and as the
+   * details one press away beside the button (`details`). Never a step before signing: the button opens the wallet.
+   */
+  facts?: ReactNode; details?: ReactNode;
 };
 /**
  * BUILD-FLOFI-UX-EDITOR-FINOPS-001: where Execute's one lifecycle action belongs. `footer` whenever the Canvas frame is the view (before an execution,
@@ -224,16 +230,19 @@ export function ExecuteWorkspace(props: ExecuteWorkspaceProps) {
   if (canvasHosts) {
     const next = continuation && continuation.status !== 'COMPLETED' ? <SequenceContinuationPanel continuation={continuation} progress={progress}
       steps={false} actionOnCanvas={Boolean(stepAction)} action={props.primaryAction ?? <CanvasLifecycleAction {...props} controls={controls}/>}/> : null;
-    const review = next ?? (grouped ? props.workflowRun : props.review);
-    const needsReview = stepAction?.reviewFirst && Boolean(review);
-    // A first signature is never offered without the review that precedes it.
-    if (stepAction?.reviewFirst && !review) stepAction = null;
-    const expiredInChat = chat && props.reviewExpired && !requestFailed && !live && !continuation;
-    const attention = !grouped && !continuation && (['attention', 'blocked'].includes(tone) || recovery?.contextIssue);
+    // A first signature is never offered without the Review it is of, there to be read.
+    const ready = continuation?.status === 'READY', readable = props.details ?? (ready ? next : null);
+    const expired = props.reviewExpired && !requestFailed && !live && !continuation;
+    // The plan's rows in the conversation carry their own details; where they are not drawn (a run or an execution under way), the button does.
+    const rowsRead = Boolean(chat && !live && (!continuation || ready) && !expired && props.facts);
+    if (stepAction?.reviewFirst && !readable) stepAction = null;
+    else if (readable && !rowsRead && (stepAction?.reviewFirst || stepAction?.followsReview)) stepAction = { ...stepAction, control: <>{stepAction.control}<ValueDetails label="What you will sign">{readable}</ValueDetails></> };
+    // A Review that can be signed now needs no words about authorizing it: the button is that.
+    const signable = Boolean(stepAction?.reviewFirst) && !live && !requestFailed;
+    const attention = !grouped && !continuation && (!signable && ['attention', 'blocked'].includes(tone) || recovery?.contextIssue);
     const actionsOnly = live && !attention && !props.review && !projectLiveExecutionResult(live).notes.length;
     return <section className="execute-workspace compact-execution" aria-label={tr('Workflow execution workspace')}>
 
-        {live && !canvasLive && !needsReview && props.review}
         {live && !canvasLive ? <ExecutionTimeline progress={live} result={result} workflowName={workflowName} backToBuild={backToBuild}
           checkingOperation={verifying && !recovery?.recordOnly ? recovery?.operationId ?? null : null}
           primaryAction={props.primaryAction ?? <CanvasLifecycleAction {...props} controls={controls}/>}/> : chat ? chat(stepAction) : <div className="execute-workspace-grid stage-grid-single">
@@ -241,20 +250,19 @@ export function ExecuteWorkspace(props: ExecuteWorkspaceProps) {
         </div>}
 
       <div className="execution-navigation" data-execution-actions={actionsOnly ? '' : undefined}>
-        {needsReview && <details className="execution-terms">
-          <summary>{tr('Review')}</summary>
-          <div className="execution-terms-body">{review}</div>
-        </details>}
-        {expiredInChat ? <span className="chat-expired" role="alert">{tr('Simulation expired')}. {tr('Simulate again')}</span> : attention ? status : live && <span className="sr-only" role="status">{tr(statusLabel)}</span>}
+        {expired ? <SimulationExpired/> : attention ? status : live && <span className="sr-only" role="status">{tr(statusLabel)}</span>}
+        {rowsRead && props.facts}
         {live && <><ExecutionResultNotes live={live}/><ExecutionObservedAmounts live={live}/></>}
-        {!grouped && !expiredInChat && notices}
+        {!grouped && !expired && notices}
         <CompactRunContext.Provider value={true}>
-          {!needsReview && next}
-          {!live && !continuation && !expiredInChat && props.workflowRun}
+          {/* What a step ready to sign says is on its card and in its details: here only how far the workflow is, for who cannot see the cards. */}
+          {ready ? <p className="sr-only" role="status" data-sequence-step={`${continuation!.current}/${continuation!.total}`} data-continuation-status="READY">{progress && tr(STEPS_COMPLETED, progress.completed, progress.total)}</p> : next}
+          {!live && !continuation && !expired && props.workflowRun}
         </CompactRunContext.Provider>
         {connectWallet && stageActions}
         {!chat && live && <ExecutionTransactionLinks live={live}/>}
-        <button type="button" className="simulation-back" onClick={backToBuild}>{tr('Back to Canvas')}</button>
+        {/* The plan in the conversation has its own way to the Canvas under it. */}
+        {!chat && <button type="button" className="simulation-back" onClick={backToBuild}>{tr('Back to Canvas')}</button>}
         {props.openDashboard && <button type="button" className="simulation-back execution-dashboard-link" onClick={props.openDashboard}>{tr('View in dashboard')}</button>}
       </div>
     </section>;

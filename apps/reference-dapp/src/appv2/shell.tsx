@@ -10,7 +10,7 @@ import { FloFiLogo } from '../components/flofi-logo';
 import { Icon, paths } from './icons';
 import { routePath, signInPath } from './paths';
 import { RecentRow } from './recent-row';
-import { ACTIVE_CONVERSATION_KEY, addressConversationTaken, chooseConversation, hasPlan, conversationsState as conversationsStateNow, latestConversationChoice, localMatches, rememberConversation, showConversation,
+import { ACTIVE_CONVERSATION_KEY, addressConversationTaken, chooseConversation, hasPlan, conversationsState as conversationsStateNow, latestConversationChoice, localMatches, rememberConversation, renewConversation, showConversation,
   takeAddressConversation, useConversations, type RecentConversation } from './recents';
 import { historyAnswered, bindConversationScope, chooseHistory, deleteRecent, dropStashedVisit, expireStashedVisit, flushConversationSync, keepVisit, loadMoreConversations, readKept,
   refreshHistory, refreshStaleHistory, scheduleConversationSync, searchKept, stashedVisit, stashVisitForSignIn, syncConversation, type VisitConversation } from './conversation-sync';
@@ -225,7 +225,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
   useEffect(() => { void refreshStaleHistory().then(() => { offerVisit(); settleSignIn(); }); }, [view.area]);
   const kept = conversations.entries.find(item => item.id === shown)?.persisted ?? false;
   /**
-   * BUILD-FLOFI-PRODUCT-FIX-009 (P01): the workflow a new visit continues (`visit-recovery.ts`), under the rule a reload has above: a conversation with
+   * The conversation this tab shows, for a tab the browser brings back (`visit-recovery.ts`), under the rule a reload has above: a conversation with
    * messages that nothing keeps is forgotten when the person leaves, unless one of its executions is followed; one the history keeps is read back
    * from it. Written after the workspace stored this tab's Canvas in the same commit.
    */
@@ -236,8 +236,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
   const resumable = planned && !view.bitcoinStep && (keeping || !hasMessages || started);
   useEffect(() => {
     if (threadId !== shown) return;
-    const { workflowId, revision } = view.workflow;
-    const note = () => rememberWorkflow(accountScope, { conversation: shown, workflowId, revision, kept: keeping, resumable, started, completed: Boolean(view.workflowCompleted) });
+    const note = () => rememberWorkflow(accountScope, { conversation: shown, kept: keeping, resumable, completed: Boolean(view.workflowCompleted) });
     const timer = window.setTimeout(note, 0);
     window.addEventListener('pagehide', note);
     return () => { window.clearTimeout(timer); window.removeEventListener('pagehide', note); };
@@ -345,10 +344,15 @@ export function AppV2Shell({ view }: { view: ShellView }) {
    */
   // Re-review F3: a new conversation is the person's later choice too: a reopen still reading (from a pristine conversation, whose identity a new
   // conversation keeps) then shows nothing when its read lands, and the address no longer names the conversation left (a reload starts here).
-  const newConversation = () => { if (view.pathname === '/approve') { beginAnew(); router.push('/app'); return; } flushConversationSync(); chooseConversation(); settleRepeat(); closeCanvas(); stripAddress(); view.newConversation(); };
-  // BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P03): the logo is the way home — the start of the conversation (Build 0), never the Editor the
-  // workspace last showed. Nothing is reset, deleted or ended: the conversation, its plan and its Canvas stay (Recents, "Build on the canvas").
-  const goHome = () => { if (view.tab !== BUILD_ENTRY) view.setTab(BUILD_ENTRY); };
+  const newConversation = () => { if (view.pathname === '/approve') { beginAnew(); renewConversation(); router.push('/app'); return; } flushConversationSync(); chooseConversation(); settleRepeat(); closeCanvas(); stripAddress(); view.newConversation(); };
+  // BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P03): the logo is the way home — the start of a conversation (Build 0), never the Editor last shown.
+  // BUILD-FLOFI-WORKFLOW-STATE-ISOLATION-001 (P0): Home never stands over an earlier transaction, which a request typed there would be added to. A
+  // conversation with something said in it, or whose workflow ended, stays in Recents (its run in Execution history) and Home starts a new one. A plan only
+  // drawn on the Canvas is in no list yet: it stays, and Home says so.
+  const goHome = () => {
+    if (view.tab === BUILD_ENTRY) return;
+    if (!privateMode && (hasMessages || view.standing === 'ENDED')) newConversation(); else view.setTab(BUILD_ENTRY);
+  };
   async function reopen(id: string, item: RecentConversation | null) {
     if (view.pathname === '/approve') { router.push(`/app?c=${encodeURIComponent(id)}`); return; }
     // Only the latest request is applied: two quick clicks never show the earlier one once the later was chosen.

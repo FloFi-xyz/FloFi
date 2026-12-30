@@ -22,8 +22,8 @@ import { createTestWallet, type TestWallet } from '../../../packages/reference-r
 import { BASE_MAINNET_SWAP } from '../src/domain/public-testnet-swap';
 import { BASE, chainControl as control, disposeChainControl, installBatchWallet, signedIn, walletSignedIn, type BatchWalletOptions, type SentBatch,
   type WalletRecorder } from './batch-wallet-fixtures';
-import { openBuilder, openEditorSection, openExecutionHistory } from './build-entry-navigation';
-import { continueToAuthorization, expect, readWorkflowIr, simulateStageAction, test } from './fixtures';
+import { reloadBuilder, openBuilder, openEditorSection, openExecutionHistory } from './build-entry-navigation';
+import { continueToAuthorization, expect, readWorkflowIr, simulateStageAction, test, signingDetails, simulationFacts } from './fixtures';
 import { installJourneyWallet } from './journey-fixtures';
 
 /**
@@ -130,14 +130,19 @@ async function begin(page: Page, options: BatchWalletOptions & { readonly allowa
 async function simulateAndReview(page: Page, log: WalletRecorder) {
   await openEditorSection(page, 'Simulate');
   await simulateStageAction(page).getByRole('button', { name: 'Simulate workflow', exact: true }).click();
-  await expect(page.locator('.simulation-context-panel')).toHaveAttribute('data-review-state', 'ready', { timeout: 60_000 });
+  await expect(simulationFacts(page)).toHaveAttribute('data-review-state', 'ready', { timeout: 60_000 });
+  // The card beside the Canvas: what leaves, what is expected back, the network fee. Nothing else, and no second card of the step.
+  await expect(simulationFacts(page).locator('[data-simulation-fact]')).toHaveText([/^You swap0\.0006 WETH$/, /^You receive≈ [\d.,]+ USDC$/, /^Network fee≈ [\d.]+ ETH$/]);
+  await expect(page.locator('.step-summary-card, .simulation-panel-head, .review-panel-rows')).toHaveCount(0);
   // UX-05: Simulate's "Continue to authorization", in V2's footer (navigation to Execute only).
   await continueToAuthorization(page).click();
   await expect(page.locator('.execute-workspace .canvas-review-dock, .execution-summary')).toHaveCount(0);
-  await page.locator('.execution-terms > summary').click();
-  await expect(panel(page).getByRole('heading', { name: 'Check your operation', exact: true })).toBeVisible({ timeout: 60_000 });
-  await expect(panel(page).getByRole('list', { name: 'Steps', exact: true }).first()).toContainText(/Swap\s*0\.0006 WETH → (≈ )?[\d.,]+ USDC/, { timeout: 60_000 });
-  await expect(panel(page).locator('.review-wallet-asks')).toContainText('Expected wallet confirmations1');
+  // No confirmation of FloFi's own stands before the wallet: the Review is read beside the button, and only when asked for.
+  await expect(page.locator('dialog[open], .execution-terms, .value-details-panel:popover-open')).toHaveCount(0);
+  const { details, close } = await signingDetails(page);
+  for (const text of [/Spends\s*0\.0006 WETH/, /Expected\s*[\d.,]+ USDC/, /Minimum \(your slippage limit\)\s*[\d.,]+ USDC/, /Expected wallet confirmations\s*1/, /Max network fee\s*[\d.]+ ETH/]) await expect(details).toContainText(text);
+  await expect(details).not.toContainText('Technical details');
+  await close();
   // Reading terms never opens a wallet. Only the round button signs.
   await expect(cardAction(page).getByRole('button', { name: AUTHORIZE, exact: true })).toHaveCount(1);
   expect(log.methods).toContain('wallet_getCapabilities');
@@ -160,13 +165,9 @@ test('insufficient allowance: one Authorize asks the wallet for ONE wallet_sendC
   const { owner, log, manual } = await begin(page);
   expect(await control<string>('MOCK_allowance', [WETH, owner, ROUTER])).toBe('0');
   await simulateAndReview(page, log);
-  // V2 UX cleanup 001 (owner-authorized): the Review has no Technical details; the batch's calls are checked exactly on the wallet request below.
-  await expect(panel(page)).not.toContainText('Technical details');
-  await expect(panel(page).locator('.review-wallet-asks')).toContainText('Expected wallet confirmations1');
 
   // The Authorize window: ONE click, then nothing but the wallet's batch and its status reads until the run completed.
   const authorizeFrom = log.mark();
-  await page.locator('.execution-terms > summary').click();
   await cardAction(page).getByRole('button', { name: AUTHORIZE, exact: true }).click();
   await expect(panel(page)).toHaveAttribute('data-run-state', 'COMPLETED', { timeout: 90_000 });
   await expect(panel(page).locator('[role=status]', { hasText: 'Workflow completed' })).toBeVisible();
@@ -243,7 +244,6 @@ test('BUILD-FLOFI-PRODUCT-FIX-008 (P06): after a completed run the next operatio
   const { owner, log } = await begin(page), chat = page.getByRole('log', { name: 'Conversation' });
   const shown = async () => JSON.parse(await readWorkflowIr(page)) as { workflowId: string; revision: number; nodes: unknown[] };
   await simulateAndReview(page, log);
-  await page.locator('.execution-terms > summary').click();
   await cardAction(page).getByRole('button', { name: AUTHORIZE, exact: true }).click();
   await expect(panel(page)).toHaveAttribute('data-run-state', 'COMPLETED', { timeout: 90_000 });
   const first = await shown(), asked = log.asking().length;
@@ -280,7 +280,6 @@ test('existing sufficient allowance: ONE wallet_sendCalls with the swap only (no
   const { owner, log, manual } = await begin(page, { allowance: AMOUNT_IN });
   await simulateAndReview(page, log);
   const authorizeFrom = log.mark();
-  await page.locator('.execution-terms > summary').click();
   await cardAction(page).getByRole('button', { name: AUTHORIZE, exact: true }).click();
   await expect(panel(page)).toHaveAttribute('data-run-state', 'COMPLETED', { timeout: 90_000 });
   await expect(panel(page).locator('[role=status]', { hasText: 'Workflow completed' })).toBeVisible();
@@ -307,7 +306,6 @@ test('declined in the wallet (EIP-1193 4001): nothing executes, the one request 
   const { owner, log, manual } = await begin(page, { sendCalls: 'reject' });
   await simulateAndReview(page, log);
   const authorizeFrom = log.mark();
-  await page.locator('.execution-terms > summary').click();
   await cardAction(page).getByRole('button', { name: AUTHORIZE, exact: true }).click();
   // The existing inline error of a declined wallet request.
   await expect(page.locator('.execution-navigation').getByRole('alert')).toContainText('You declined the request in your wallet. Nothing was sent.', { timeout: 90_000 });
@@ -335,7 +333,6 @@ test('declined in the wallet (EIP-1193 4001): nothing executes, the one request 
 test('an atomicity refusal stays on the same run after a reload and requires a chain check before separate confirmations', async ({ page, networkGuard }) => {
   const { owner, log } = await begin(page, { sendCalls: 'unsupported' });
   await simulateAndReview(page, log);
-  await page.locator('.execution-terms > summary').click();
   await cardAction(page).getByRole('button', { name: AUTHORIZE, exact: true }).click();
   const refusal = () => panel(page).getByRole('status').filter({ hasText: 'Your wallet refused the batch.' });
   await expect(refusal()).toContainText('FloFi can check the network for separate confirmations after', { timeout: 90_000 });
@@ -424,9 +421,34 @@ test('BUILD-FLOFI-PRODUCT-RELIABILITY-001 (P06): the first press simulates a wor
   await chat.getByRole('button', { name: 'Simulate workflow', exact: true }).click();
   await expect.poll(() => log.count('wallet_getCapabilities'), { timeout: 60_000 }).toBeGreaterThan(0);
   // Its own simulation ran without a second press (this harness refuses its quote, so the refusal is what it says).
-  await expect(page.locator('.simulation-summary, .review-panel-approved').filter({ hasText: /Simulation (failed|unavailable)|could not|Simulation result/ }).first()).toBeVisible({ timeout: 30_000 })
+  await expect(page.locator('.simulation-summary, .review-panel-approved').filter({ hasText: /Simulation (failed|unavailable)|could not/ }).first()).toBeVisible({ timeout: 30_000 })
     .finally(() => page.screenshot({ path: testInfo.outputPath('first-press.png') }));
   expect(changed).toEqual([]);
+  expect(log.asking()).toEqual([]);
+  networkGuard.assertClean();
+});
+
+test('BUILD-FLOFI-WORKFLOW-STATE-ISOLATION-001: the first press waits for the wallet this browser is still bringing back, then simulates once', async ({ page, networkGuard }) => {
+  const { log } = await begin(page);
+  // The wallet answers the page's silent reconnect after a moment, as an extension that is still starting does.
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('slow-wallet') !== '1') return;
+    const wallet = (window as unknown as { ethereum: { request(input: { method: string }): Promise<unknown> } }).ethereum, request = wallet.request, ready = Date.now() + 2_000;
+    wallet.request = async input => { if (input.method === 'eth_accounts' && Date.now() < ready) await new Promise(resolve => setTimeout(resolve, ready - Date.now())); return request(input); };
+  });
+  // This harness keeps no history, so the tab keeps the conversation by its own pointer, as it does while a run is followed.
+  await page.evaluate(() => {
+    sessionStorage.setItem('slow-wallet', '1');
+    const editor = JSON.parse(sessionStorage.getItem('flofi:editor-workflow:v1')!) as { thread: string };
+    sessionStorage.setItem('flofi:active-conversation', editor.thread.split('|').at(-1)!);
+  });
+  await reloadBuilder(page);
+  const press = simulateStageAction(page).getByRole('button', { name: 'Simulate workflow', exact: true });
+  await expect(press).toBeEnabled();
+  await press.click();
+  await expect(page.getByText(/^Connect (your|an EVM) wallet/)).toHaveCount(0);
+  await expect(simulationFacts(page)).toHaveAttribute('data-review-state', 'ready', { timeout: 20_000 });
+  await expect(page.locator('[data-appv2]').getByRole('alert').filter({ visible: true })).toHaveCount(0);
   expect(log.asking()).toEqual([]);
   networkGuard.assertClean();
 });

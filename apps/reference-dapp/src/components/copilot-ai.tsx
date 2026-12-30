@@ -37,7 +37,7 @@ import { mentionsOwnFunds, portfolioSubjectOf } from '../domain/portfolio-intent
 import { applyMarketPatch, marketPatchOf } from '../domain/market-agent-context';
 import { backtestMemoryOf } from '../domain/backtest-scenario';
 import { openAutomationCard, openAutomationCards, type ChatMessage } from '../domain/chat-message';
-import { financialIntentOf, refuseShort, askedBeside, answerAgentAsk, automationReplaced, DRAFT_DISMISSED, askedLine, bounded, contactsNamed, failureText, limitAsked, keptFromModels, keptInstead, localReadFallback, noteSurfaceReply, optionChosen, requestsPrivacy, resolveSourceAsked, resolveStepCap, resolveWalletShare, sourceAsked, stepQuoteAsked, draftAsStands, restNotDone, proposeFunding, proposeWithin, refuseLimit, refuseUnpaid, withStepFee, proposeHoldingSequence, refuseFunding, unfunded, automationCreated, automationDismissed, automationZoned, awaitingAmount as engineAwaitingAmount, awaitingNetwork as engineAwaitingNetwork, closeSegment, contextChange, emptyConversation, finishAgentTurn, finishTurn, observeWorkflow, phraseAgentOutcome, proposalApplied, recordProposal, startTurn, asksPortfolio, asksYields, asksGuardians, guardianCardsShown, guardianChosenTurn, guardiansSaved, needsWallets, portfolioKeyOf, portfolioOnlyTurn, withBalanceAmount, withContactsNamed, withRecall,
+import { financialIntentOf, refuseShort, shareUnread, askedBeside, answerAgentAsk, automationReplaced, DRAFT_DISMISSED, askedLine, bounded, contactsNamed, failureText, limitAsked, keptFromModels, keptInstead, localReadFallback, noteSurfaceReply, optionChosen, requestsPrivacy, resolveSourceAsked, resolveStepCap, resolveWalletShare, sourceAsked, stepQuoteAsked, draftAsStands, restNotDone, proposeFunding, proposeWithin, refuseLimit, refuseUnpaid, withStepFee, proposeHoldingSequence, refuseFunding, unfunded, automationCreated, automationDismissed, automationZoned, awaitingAmount as engineAwaitingAmount, awaitingNetwork as engineAwaitingNetwork, closeSegment, contextChange, emptyConversation, finishAgentTurn, finishTurn, observeWorkflow, phraseAgentOutcome, proposalApplied, recordProposal, startTurn, asksPortfolio, asksYields, asksGuardians, guardianCardsShown, guardianChosenTurn, guardiansSaved, needsWallets, portfolioKeyOf, portfolioOnlyTurn, withBalanceAmount, withContactsNamed, withRecall,
   type NamedContact, type PendingTurn, type PortfolioReadResult, type TurnStart, type AgentTurnResult, type CopilotConversation, type CopilotEnvironment, type CopilotReply, type CopilotResultV2, type CopilotVerified, type ReplyLearning } from '../domain/copilot-conversation';
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult, type NotRunKind, type SurfaceAsk } from '../domain/copilot-agent';
 import type { AccountAskContext } from '../state/copilot-account';
@@ -909,12 +909,14 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
         // A context that changed (another wallet, network or workflow) answers with the engine's own reply; only an ended turn says nothing.
         if (!unchanged()) return ended() ? null : result;
         const solana = original.solanaOwner ?? null;
-        if (!source || workflowTouches(original.workflow, source) || !(source.ecosystem === 'evm' ? original.wallet : solana)) return fallback;
+        if (!source) return fallback;
+        if (workflowTouches(original.workflow, source)) return shareUnread(fallback, 'PLAN');
+        if (!(source.ecosystem === 'evm' ? original.wallet : solana)) return shareUnread(fallback, 'WALLET');
         const { shortcutPortfolio } = await import('../appv2/portfolio-store');
         if (!unchanged()) return ended() ? null : fallback;
         const portfolio = await shortcutPortfolio(original.wallet, solana, source.ecosystem, 0).catch(() => null);
         if (!unchanged()) return ended() ? null : fallback;
-        return portfolio && resolveWalletShare(result.next, environmentNow(), portfolio) || fallback;
+        return portfolio && resolveWalletShare(result.next, environmentNow(), portfolio) || shareUnread(fallback, 'UNREAD');
       };
       // BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P01): every amount of a request of several that FloFi can read by itself, one after the other: the share of a balance a step leaves with, then the indicative
       // delivery of an earlier step as the most the next one may use. What could not be read stays FloFi's question, or, in a draft, a card with its amount left to set.

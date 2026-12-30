@@ -440,6 +440,16 @@ export async function openPublicReviewPanel(page: Page): Promise<Locator> {
 }
 
 /**
+ * BUILD-FLOFI-WORKFLOW-STATE-ISOLATION-001: before a result V2 has nothing to say beside the Canvas, so there is no panel; and none of the engineering surfaces, as with one.
+ */
+export async function expectNoReviewPanelYet(page: Page): Promise<void> {
+  await expect(page.locator('section.simulate-workspace .simulation-workflow-canvas')).toBeVisible();
+  await expect(simulationReviewPanel(page)).toHaveCount(0);
+  await expect(page.locator('main')).not.toContainText('Technical details');
+  await expect(page.locator('main .review-authorization-details, main .simulation-technical, main .review-workspace')).toHaveCount(0);
+}
+
+/**
  * P0 approved UX (board 04): the Canvas header's ··· (More options) menu holds Save workflow, Automate this workflow (where automations run) and
  * the toolbar layout; each item calls the same handler the former header buttons did. Nothing is saved or scheduled by opening it.
  */

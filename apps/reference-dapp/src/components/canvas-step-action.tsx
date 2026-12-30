@@ -21,7 +21,8 @@ export function UnlessCanvasHosts({ hosted, onCanvas = null, children }: { hoste
 }
 
 /** The card that holds the action, and the action. The Canvas passes it to its cards without touching their data. */
-export type CanvasStepAction = { readonly nodeId: string; readonly reviewFirst?: boolean; readonly control: ReactNode };
+export type CanvasStepAction = { readonly nodeId: string; /** Its Review must be there to be read, or it is not offered. */ readonly reviewFirst?: boolean;
+  /** The next request of a Review already accepted: offered as before, with that Review beside it while it can be read. */ readonly followsReview?: boolean; readonly control: ReactNode };
 export const ConversationWalletContext = createContext<ReactNode>(null);
 export const ChatExecutionContext = createContext<((action: CanvasStepAction | null) => ReactNode) | null>(null);
 export const WorkflowControlContext = createContext<CanvasStepAction | null>(null);
@@ -31,7 +32,7 @@ export function WorkflowControl({ id }: { id: string }) {
 }
 
 /** Preserve native disabled, draft mousedown and click handling on both surfaces. */
-export function WorkflowButton({ children, forward, quiet, ...props }: ComponentProps<'button'> & { forward?: boolean; quiet?: boolean }) {
+export function WorkflowButton({ children, forward, quiet, again, ...props }: ComponentProps<'button'> & { forward?: boolean; quiet?: boolean; /** It simulates what expired or was refused: a refresh. */ again?: boolean }) {
   const action = useContext(WorkflowControlContext);
   if (!action) return <button {...props}>{props['aria-busy'] && <span className="canvas-cta-spinner" aria-hidden="true"/>}{children}</button>;
   const busy = props['aria-busy'];
@@ -39,11 +40,13 @@ export function WorkflowButton({ children, forward, quiet, ...props }: Component
   const name = String(children);
   return <button {...props} className="canvas-step-button" data-look={busy ? 'busy' : props.disabled || quiet ? 'idle' : 'act'}
     title={name} aria-label={name}>{busy ? <span className="canvas-cta-spinner" aria-hidden="true"/> :
-      <Icon>{forward ? <path d="M4 12h16m-7-7 7 7-7 7"/> : paths.flask}</Icon>}</button>;
+      <Icon>{forward ? <path d="M4 12h16m-7-7 7 7-7 7"/> : again ? paths.refresh : paths.flask}</Icon>}</button>;
 }
 
 export const CompactRunContext = createContext(false);
-export const ChatEstimateContext = createContext<HTMLSpanElement | null>(null);
+/** BUILD-FLOFI-WORKFLOW-STATE-ISOLATION-001: where the conversation's plan shows what the simulation expects of each step: on that step's own row (`simulation-facts.tsx`). */
+export type ChatEstimates = { readonly hosts: ReadonlyMap<string, HTMLElement> };
+export const ChatEstimateContext = createContext<ChatEstimates | null>(null);
 export const CanvasStepActionContext = createContext<CanvasStepAction | null>(null);
 
 /** `act`: the owner can act now (the only one that pulses); `busy`: a request is open or being checked; `follow`: a sent request is followed, and can be read again. */

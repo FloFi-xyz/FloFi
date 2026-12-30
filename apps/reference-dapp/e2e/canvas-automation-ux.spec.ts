@@ -2,7 +2,7 @@
 import { test, expect, readWorkflowIr, applyPendingProposal } from './fixtures';
 import { installSupplyWallet, supplySendCount, SUPPLY_OWNER } from './supply-fixtures';
 import { configureCanvasAction, configureCanvasPool } from './composer-authoring-fixtures';
-import { openBuilder, openEditorSection, openPublicReviewPanel, simulationReviewPanel, addCanvasStep, walletInfo, chooseActionNetwork, expectNoSidewaysScroll, tokenPicker } from './build-entry-navigation';
+import { openBuilder, openEditorSection, expectNoReviewPanelYet, simulationReviewPanel, addCanvasStep, walletInfo, chooseActionNetwork, expectNoSidewaysScroll, tokenPicker } from './build-entry-navigation';
 import { chooseLanguage, addStep } from './app-origin';
 
 for (const action of ['swap', 'bridge', 'supply', 'borrow', 'repay', 'withdraw', 'pool', 'lending', 'transfer']) test(`Canvas parity without Advanced action setup: ${action}`, async ({ page }) => {
@@ -53,12 +53,12 @@ test('normal Simulate has concise safety details and no engineering or duplicate
   await addCanvasStep(page, 'supply'); await configureCanvasAction(page, '1');
   await openEditorSection(page, 'Simulate');
   // V2 UX cleanup 001 (owner-authorized): the public Review panel has no Technical details. P08: before a result it does not repeat the steps, which are on their cards.
-  const panel = await openPublicReviewPanel(page);
-  await expect(page.locator('.simulate-canvas-body .composer-card')).toHaveCount(2); await expect(panel.locator('.operation-summary')).toHaveCount(0);
+  await expectNoReviewPanelYet(page);
+  await expect(page.locator('.simulate-canvas-body .composer-card')).toHaveCount(2); await expect(page.locator('main .operation-summary')).toHaveCount(0);
   for (const selector of ['.review-workspace', '.simulation-technical', '.review-technical', '[data-workflow-ir]', '.observation-panel']) await expect(page.locator(selector)).toHaveCount(0);
   for (const text of ['Advanced action setup', 'Generate mocked artifacts', 'ARTIFACTS: EMPTY', 'ARTIFACTS: CURRENT', 'Base read-only observation', 'NOT EVIDENCE · NOT AN AUTHORIZATION INPUT']) await expect(page.getByText(text, { exact: true })).toHaveCount(0);
   await expect(page.locator('main pre')).toHaveCount(0);
-  await expect(panel.getByRole('button', { name: /^Authorize/ })).toHaveCount(0);
+  await expect(page.locator('main').getByRole('button', { name: /^Authorize/ })).toHaveCount(0);
   for (const width of [1440, 768, 390]) {
     await page.setViewportSize({ width, height: 900 });
     // The single workflow action follows the graph, clear of the result panel and footer.

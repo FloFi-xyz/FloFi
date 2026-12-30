@@ -7,6 +7,7 @@ import type { Workflow } from '../domain/initial-workflow';
 import { EditorWorkflowRunPanel, workflowRunErrorText, type EditorWorkflowRunState } from './editor-workflow-run';
 import { OperationSummary } from './operation-summary';
 import { elevatedSlippage, SLIPPAGE_WARNING } from '../domain/simulation-presentation';
+import { SimulationExpired } from './simulation-facts';
 import { SimulationExplainer, SimulationPanelHead, usePanelFocus } from './review-summary-panel';
 
 /**
@@ -16,11 +17,12 @@ import { SimulationExplainer, SimulationPanelHead, usePanelFocus } from './revie
  * network fee with no authorization language and, UX-05, the panel's own "Continue to authorization" (it opens Execute, where the owner authorizes); an expired or refused
  * result shows no stale figure as current and offers Simulate again. Presentation only — the Review, its expiry and its gates are unchanged.
  */
-export function GroupedSimulationPanel({ state, canvasWorkflow, context, action, next = null, planShown = false }: { state: EditorWorkflowRunState; canvasWorkflow: Workflow; context: ReviewContext;
+export function GroupedSimulationPanel({ state, canvasWorkflow, context, action, next = null, planShown = false, nodes = [] }: { state: EditorWorkflowRunState; canvasWorkflow: Workflow; context: ReviewContext;
   action: ReactNode;
   /** UX-05: the panel's next action once the result is valid, or once the workflow started (navigation to Execute only; never an authorization). */
   next?: ReactNode;
-  /** P08: the plan's steps are on screen above this panel (or on the Canvas beside it), so it does not list them again before it has a result. */ planShown?: boolean }) {
+  /** P08: the plan's steps are on screen above this panel (or on the Canvas beside it), so it does not list them again before it has a result. */ planShown?: boolean;
+  /** The plan's step of each step of the Review (V2). */ nodes?: readonly string[] }) {
   const { t, language } = useLocale();
   // Focus the owner gave the panel (its Simulate button) returns to the panel when the result replaces that button (UX-05, keyboard users).
   const root = usePanelFocus();
@@ -30,6 +32,11 @@ export function GroupedSimulationPanel({ state, canvasWorkflow, context, action,
   const started = Boolean(state.started || state.run || state.unloaded);
   const view = started ? 'started' : state.phase === 'reviewing' ? 'busy' : !review ? 'pending' : expired ? 'expired' : review.refusal ? 'blocked' : 'ready';
   const until = view === 'ready' && review?.validUntil ? new Date(review.validUntil).toLocaleTimeString(language === 'PT' ? 'pt-BR' : 'en-US', { hour: '2-digit', minute: '2-digit' }) : null;
+  // BUILD-FLOFI-WORKFLOW-STATE-ISOLATION-001: V2 already shows the plan, so a result only completes it: no title, no second card, no figure said twice.
+  if (planShown && view !== 'started') return view === 'ready' ? <EditorWorkflowRunPanel state={state} view="facts" stage="simulate" nodes={nodes} caution={elevatedSlippage(canvasWorkflow) ? SLIPPAGE_WARNING : null}/>
+    : view === 'blocked' ? review?.refusal?.evidence ? <EditorWorkflowRunPanel state={state} stage="simulate" actionsOutside/> : <EditorWorkflowRunPanel state={state} view="facts" stage="simulate" nodes={nodes}/>
+    : view === 'expired' && !state.error ? <SimulationExpired/>
+    : state.error && view !== 'busy' ? <p className="review-block-alert" role="alert">{t(workflowRunErrorText(state.error), state.error)}</p> : null;
   const title = view === 'ready' ? 'Simulation result' : view === 'expired' ? 'Simulation expired' : view === 'blocked' ? 'Simulation blocked' : view === 'started' ? 'Workflow simulation' : 'Simulate workflow';
   const subtitle = view === 'ready' ? until ? t('Valid until {0}.', until) : ''
     : view === 'expired' ? t('Simulate again to refresh the expected result and costs. The previous values are no longer current.')
