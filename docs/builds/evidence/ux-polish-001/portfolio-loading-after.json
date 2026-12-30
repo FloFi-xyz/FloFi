@@ -1,0 +1,58 @@
+{
+ "waits": {
+  "balances": 400,
+  "snapshot": 6000,
+  "positions": 1500,
+  "history": 2500
+ },
+ "median": {
+  "structure": 1524,
+  "balances": 2050,
+  "whole": 7637
+ },
+ "samples": [
+  {
+   "structure": 2758,
+   "balances": 3232,
+   "whole": 8831
+  },
+  {
+   "structure": 1524,
+   "balances": 2050,
+   "whole": 7637
+  },
+  {
+   "structure": 1150,
+   "balances": 1590,
+   "whole": 7193
+  },
+  {
+   "structure": 1263,
+   "balances": 1701,
+   "whole": 7302
+  },
+  {
+   "structure": 2634,
+   "balances": 3100,
+   "whole": 8914
+  }
+ ],
+ "requests": {
+  "/api/app/reads:conversations": 1,
+  "/api/app/reads:capabilities": 1,
+  "/api/app/reads:wallet-session": 2,
+  "/api/app/reads:editor-execution": 2,
+  "/api/app/reads:learning": 1,
+  "/api/app/reads:copilot": 1,
+  "/api/app/reads:account": 1,
+  "/api/app/reads:solana-session": 1,
+  "/api/app/reads:flofi-wallet": 1,
+  "/api/dashboard/positions": 2,
+  "/api/guardians": 1,
+  "/api/dashboard/snapshot": 1,
+  "/api/dashboard/history": 1,
+  "/api/dashboard/portfolio": 1,
+  "/api/app/reads:assistants": 1,
+  "/api/app/reads:connections": 1
+ }
+}

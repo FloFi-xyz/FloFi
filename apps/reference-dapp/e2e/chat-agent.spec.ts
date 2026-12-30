@@ -564,3 +564,41 @@ for (const language of ['EN', 'PT'] as const) test(`every card of the chat fits 
   }
   networkGuard.assertClean();
 });
+
+test('KAN-109: two Aave deposits on two networks stay both, and "keep both and simulate" starts the simulation from the chat, with no Canvas and nothing signed', async ({ page, agent, networkGuard }) => {
+  const { wallet } = await open(page); await balances(page, wallet, ['base', 'ethereum', 'arbitrum-one']);
+  const deposit = (network: string) => ({ type: 'SUPPLY', protocol: 'AAVE_V3', network, asset: 'USDC', amount: '1' });
+  agent.calls([call('propose_workflow_steps', { language: 'PT', actions: [deposit('BASE')] })]); await say(page, 'deposita 1 USDC na Aave V3 na Base');
+  agent.calls([call('propose_workflow_steps', { language: 'PT', actions: [deposit('ETHEREUM')] })]); await say(page, 'e deposita 1 USDC na Aave V3 na Ethereum');
+  const plan = page.locator('.copilot-after'); await expect(plan.locator('ol > li')).toHaveCount(2);
+  const both = async () => { const ir = JSON.parse(await readWorkflowIr(page)) as SemanticWorkflow; expect(ir.nodes.map(node => [node.actionType, node.chainId])).toEqual([['supply', 'eip155:8453'], ['supply', 'eip155:1']]); };
+  await both();
+  agent.calls([call('workflow_lifecycle', { step: 'REVIEW' })]); await say(page, 'mantém os dois e simula');
+  // The answer is about this plan's own simulation: started here, or why it cannot start. Never an instruction to open the Canvas, and never without one of the two deposits.
+  await expect(log(page)).toContainText('Simulando a etapa 1…');
+  // This harness has no simulation provider for the pair, so the chat says so and offers it again. What a finished simulation says is `chat-sequence.spec.ts`.
+  await expect(log(page)).toContainText('A simulação está indisponível.'); await expect(button(log(page), 'Revisar fluxo').last()).toBeEnabled();
+  await expect(log(page)).not.toContainText(/abra o canvas|no canvas/i); await both(); await expect(plan.locator('ol > li')).toHaveCount(2);
+  await expect(page.locator('[data-canvas="open"]')).toHaveCount(0); await expect(button(plan, 'Simulate workflow')).toBeEnabled();
+  await page.screenshot({ path: test.info().outputPath('kan-109.png') }); await unasked(page); networkGuard.assertClean();
+});
+
+test('KAN-110: a new conversation carries no card of an automation made before it, and the automation stays as it was', async ({ page, agent, networkGuard }) => {
+  const { wallet } = await open(page), proposals = card(page, PROPOSAL);
+  agent.calls([propose([price('ETH', 'LT', '3000')])]); await say(page, 'warn me when ETH is under 3000');
+  await button(proposals, 'Create automation').click(); await expect(proposals).toContainText('Automation created');
+  const before = await rules(wallet); expect(before.map(rule => rule.state)).toEqual(['ACTIVE']);
+  const main = page.getByRole('navigation', { name: 'Main', exact: true });
+  const empty = async () => {
+    await expect(page.getByRole('heading', { level: 1 })).toContainText('want to'); // Home is drawn, so what is missing is missing.
+    await expect(log(page)).toHaveCount(0); await expect(page.locator('.copilot-after')).toHaveCount(0); await expect(page.getByRole('region', { name: PROPOSAL })).toHaveCount(0); expect(await steps(page)).toEqual([]);
+  };
+  // From the conversation that made it, then from the page where it is kept.
+  await button(page.locator('body'), 'New conversation').click(); await empty();
+  await main.getByRole('link', { name: /^Automations/ }).click(); await expect(page.locator('main#workspace')).toContainText('ETH');
+  await button(page.locator('body'), 'New conversation').click(); await empty();
+  await page.reload(); await empty();
+  expect(await rules(wallet)).toEqual(before);
+  await main.getByRole('link', { name: /^Automations/ }).click(); await expect(page.locator('main#workspace')).toContainText('ETH');
+  await unasked(page); networkGuard.assertClean();
+});

@@ -256,6 +256,11 @@ describe('APPV2 conversation and Canvas', () => {
     expect(planValue('2 USDC', undefined)).toBe('2 USDC');
     expect(planValue('—', 'SOL/USDC')).toBe('SOL/USDC');
     expect(planValue('100 USDC', 'Base → Solana')).toBe('100 USDC · Base → Solana');
+    // BUILD-FLOFI-UX-POLISH-001 (P02): the amount as it is shown, with the same pair, also where its short form has a unit of its own.
+    expect(planValue('0.123456789 ETH', 'ETH → USDC', '0,123457 ETH')).toBe('0,123457 ETH → USDC');
+    // A ceiling is never written as less than it is.
+    expect(render({ steps: 1, plan: [{ nodeId: 'n1', action: 'Repay', provider: 'Aave', chain: 'Base (8453)', amount: '50.12344 USDC', ceiling: true, pair: undefined }] })).toContain('50.1235 USDC');
+    expect(planValue('1234567.89 USDC', 'USDC → ETH', '1,23457 mi USDC')).toBe('1,23457 mi USDC → ETH');
   });
 });
 

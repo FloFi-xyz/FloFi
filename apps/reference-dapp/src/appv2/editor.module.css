@@ -308,7 +308,7 @@
 .editor .planStage :global(.execution-navigation) { justify-content: flex-start; gap: 4px 16px; max-height: none; padding: 0; overflow: visible; }
 .editor .planStage :global(.execution-navigation > .simulation-validity) { flex: 1 1 280px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; margin: 0; padding: 0; border: 0; background: transparent; }
 .editor .planStage :global(.execution-navigation > .simulation-validity) :is(strong, p) { margin: 0; font-size: 13px; line-height: 1.5; }
-.editor .planStage :global(.execution-navigation .simulation-back) { flex: none; min-height: 32px; padding: 0; }
+.editor .planStage :global(.execution-navigation .simulation-back) { flex: none; min-height: 32px; }
 .editor .planStage :global(.canvas-review-dock) > :global(.simulation-context-panel) { gap: 10px; padding: 0; }
 .editor .planStage :global(.simulation-panel-mark) { width: 36px; height: 36px; }
 .editor .planStage :global(.simulation-panel-head) { gap: 10px; }
@@ -849,7 +849,8 @@
   border: 0; background: transparent; font: inherit; color: inherit; text-align: left;
 }
 .editor :is(.foot, .planActions) :global(.summary-bar) > :is(:global(.summary-notice), :global(.summary-status-line), :global(.summary-stage-note)) :is(span, strong) { font: inherit; color: inherit; }
-.foot :global(.summary-notice)::before, .foot :global(.summary-status-line)::before, .foot :global(.summary-stage-note)::before { content: "·"; margin-right: 8px; }
+/* The separator joins a notice to the count beside it; a status has its own dot, and is on the other side when nothing is between them. */
+.foot :global(.summary-notice)::before, .foot :global(.summary-stage-note)::before { content: "·"; margin-right: 8px; }
 /* The footer's "After simulating, you can review the details and then execute." is not drawn (the rule above lays out the footer's lines and
    would otherwise draw it again). */
 .editor :is(.foot, .planActions) :global(.summary-bar) > :global(.summary-stage-note) { display: none; }
@@ -985,32 +986,36 @@
   display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px 16px; padding: 6px;
   max-height: 36dvh; overflow: auto; font: 400 13px/1.4 var(--v2-font-sans); overflow-wrap: anywhere;
 }
-.editor :global(.execution-navigation .simulation-back) { border: 0; background: transparent; color: var(--v2-link); cursor: pointer; font: inherit; }
-.editor :global(.execution-navigation .execution-receipt-link) { min-height: 0; padding: 0; border: 0; background: transparent; color: var(--v2-link); font: inherit; }
+/* BUILD-FLOFI-UX-POLISH-001 (P01, P03): the links of an execution share one left edge, one size and one height, whether they open a transaction, the Canvas or the dashboard. */
+.editor :global(.execution-navigation .simulation-back) { width: auto; min-width: 0; min-height: 28px; margin: 0; padding: 0; border: 0; background: transparent; color: var(--v2-link); cursor: pointer; font: inherit; text-align: left; }
+.editor :global(.execution-navigation .execution-receipt-link) { min-height: 28px; padding: 0; border: 0; background: transparent; color: var(--v2-link); font: inherit; }
 .editor :global(.execution-navigation > .editor-workflow-run) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0; margin: 0; min-width: 0; }
-.editor :global(.execution-navigation .editor-run-links) { display: flex; flex-wrap: wrap; gap: 8px 14px; padding-inline: 20px; }
+.editor :global(.execution-navigation .editor-run-links) { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 0; }
 .editor .stage :global(.compact-execution) { position: relative; }
 .editor .stage :global(.compact-execution > .execution-navigation) {
   position: absolute; z-index: 5; top: 12px; right: 12px; box-sizing: border-box;
-  width: fit-content; max-width: calc(100% - 24px); max-height: min(72dvh, 95%);
-  display: grid; justify-items: start; gap: 6px; padding: 10px 20px;
+  width: fit-content; max-width: min(300px, calc(100% - 24px)); max-height: min(72dvh, 95%);
+  display: grid; justify-items: start; gap: 4px; padding: 10px 20px;
   background: var(--v2-paper); border: 1px solid var(--v2-line); border-radius: var(--v2-radius-lg);
 }
-/* The dock owns the receipt inset, including the link group itself. */
-.editor .stage :global(.execution-navigation .editor-run-links) { padding-inline: 0; min-width: 0; max-width: 100%; }
+.editor .stage :global(.execution-navigation .editor-run-links) { flex-direction: column; align-items: flex-start; min-width: 0; max-width: 100%; }
+.editor .stage :global(.execution-navigation) > * { min-width: 0; max-width: 100%; }
 /* The estimate says the token bought; without one (a swap quoted when due) the plan's own token stays. */
 .planValue :global(.chat-estimate:has(.chat-estimate-value)) + span { display: none; }
 @media (max-width: 640px) {
   .editor .stage :global(.compact-execution > .execution-navigation) {
     position: relative; order: -1; align-self: flex-end; top: auto; right: auto; margin: 6px 8px;
-    display: flex; padding: 6px 20px; max-height: 66dvh; flex-shrink: 0;
+    padding: 8px 20px; max-height: 66dvh; flex-shrink: 0;
   }
 }
 /* Simulating again after a valid result is the secondary control beside the way on. */
-.editor :global(.workflow-control .canvas-step-button[data-look="idle"]:not(:disabled)) { border: 1px solid var(--v2-line); background: var(--v2-paper); color: var(--v2-blue); }
+.editor :global(.workflow-control .canvas-step-button[data-look="idle"]:not(:disabled)) { border: 1px solid var(--v2-line); background: var(--v2-paper); color: var(--v2-link); }
 .planStep[data-step-state="done"] .planNumber { color: var(--v2-green); background: var(--v2-green-soft); }
 .transaction { display: flex; flex: 1 0 100%; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; color: var(--v2-muted); font: 400 13px/1.45 var(--v2-font-sans); overflow-wrap: anywhere; }
-.transaction a, .planStep > a { color: var(--v2-blue); }
+.transaction { padding-left: 44px; }
+/* Every "View transaction" of the plan ends on the same edge, whether its row says the operation or is the link alone. */
+.planStep > a { flex: 1 0 100%; padding-left: 44px; text-align: right; font: 400 13px/1.45 var(--v2-font-sans); }
+.transaction a, .planStep > a { color: var(--v2-link); }
 .transaction strong { color: var(--v2-green); }
 .editor :global(.chat-step-action) { position: relative; flex: none; }
 @media (prefers-reduced-motion: reduce) {
@@ -1026,14 +1031,13 @@
 .editor :global(.simulation-facts-rows) > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 16px; min-width: 0; font: 400 13px/1.5 var(--v2-font-sans); }
 .editor :global(.simulation-facts-rows) dt { color: var(--v2-muted); }
 .editor :global(.simulation-facts-rows) dd { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0 4px; margin: 0 0 0 auto; text-align: right; font-family: var(--v2-font-mono); color: var(--v2-ink); overflow-wrap: anywhere; }
-.editor .planStage :global(.simulation-facts) { flex: 1 0 100%; box-sizing: border-box; padding: 0 14px; }
-.editor .planStage :global(.execution-dashboard-link) { margin-left: 14px; }
+.editor .planStage :global(.simulation-facts) { flex: 1 0 100%; box-sizing: border-box; padding: 0; }
 .editor :global(.simulation-expired) { margin: 0; font: 400 13px/1.5 var(--v2-font-sans); color: var(--v2-red); }
 /* Nothing to say, no card. */
 .editor .stage :global(.canvas-review-dock:empty) { display: none; }
 .editor .stage :global(.canvas-review-dock p.simulation-expired) { color: var(--v2-red); }
-.editor .planStage :global(.simulation-expired) { padding: 0 14px; }
 .planValue :global(.chat-estimate) { white-space: normal; }
+.planValue :global(.value-details) { margin-left: 6px; }
 .editor :global(.value-details) { display: inline-flex; vertical-align: middle; }
 .editor :global(.value-details .info-hint-button) { width: 24px; height: 24px; min-width: 24px; min-height: 24px; color: var(--v2-muted); }
 .editor :global(.value-details .info-hint-button:hover), .editor :global(.value-details .info-hint-button[aria-expanded="true"]) { background: var(--v2-line); color: var(--v2-ink); }

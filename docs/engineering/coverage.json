@@ -4895,6 +4895,14 @@
     "app.app.run-record-action": {
       "path": "apps/reference-dapp/src/app/run-record-action.test.ts",
       "stage": "unit"
+    },
+    "app.delegation.automation-wallet-solana-reserved-acceptance": {
+      "path": "apps/reference-dapp/src/delegation/automation-wallet-solana-reserved-acceptance.test.ts",
+      "stage": "unit"
+    },
+    "app.e2e.responsive-sections": {
+      "path": "apps/reference-dapp/e2e/responsive-sections.spec.ts",
+      "stage": "browser"
     }
   },
   "requiredUnitSuites": [
@@ -5381,6 +5389,7 @@
     "app.server.raydium-owed",
     "reference-compiler.kamino-farms",
     "app.delegation.automation-wallet-solana-acceptance",
+    "app.delegation.automation-wallet-solana-reserved-acceptance",
     "app.domain.spendable-balance",
     "app.domain.financial-intent",
     "app.domain.funding-plan",
@@ -8004,7 +8013,8 @@
         "app.components.wallet-selector",
         "app.components.workflow-progress-panel",
         "app.components.workflow-run-panel-authorization",
-        "app.components.authorization-changes"
+        "app.components.authorization-changes",
+        "app.e2e.responsive-sections"
       ],
       "gaps": [
         "Browser profiles cover selected journeys; full accessibility audit, device matrix and language completeness remain acceptance gaps."
@@ -8351,6 +8361,7 @@
         "apps/reference-dapp/src/delegation/automation-wallet-solana-acceptance.ts",
         "apps/reference-dapp/src/delegation/automation-wallet-solana-driver.ts",
         "apps/reference-dapp/src/delegation/automation-wallet-solana-funds.ts",
+        "apps/reference-dapp/src/delegation/automation-wallet-solana-reserved-acceptance.ts",
         "apps/reference-dapp/src/delegation/automation-wallet-solana.ts",
         "apps/reference-dapp/src/delegation/automation-wallet-swap.ts",
         "apps/reference-dapp/src/delegation/automation-wallet.ts",
@@ -8367,7 +8378,8 @@
         "app.delegation.boundaries",
         "app.domain.automatic-mode",
         "cloud-runtime.certificate-0051.pg",
-        "app.delegation.automation-wallet-solana-acceptance"
+        "app.delegation.automation-wallet-solana-acceptance",
+        "app.delegation.automation-wallet-solana-reserved-acceptance"
       ],
       "gaps": [
         "Privy is a double that evaluates the policy FloFi writes, swaps and Solana instructions included. That Privy itself reads a swap's calldata and an instruction the same way is checked on a real app before each part is activated (docs/deploy/AUTOMATION-WALLETS.md section 4); no live authorization or execution is certified.",
@@ -14805,7 +14817,8 @@
         "app.domain.pegged-assets",
         "app.domain.spendable-balance",
         "app.server.wallet-holds.pg",
-        "app.automations.commitments.pg"
+        "app.automations.commitments.pg",
+        "app.e2e.responsive-sections"
       ],
       "gaps": [
         "BUILD-FLOFI-DEFI-INTELLIGENCE-001 (A): one portfolio snapshot for the chat, Telegram, MCP, the Portfolio page and conditions. Unit suites use scripted chains, prices and index answers and closed replay in the browser; no live RPC, Alchemy index or price read is verified from this build.",

@@ -15,12 +15,14 @@ import { PositionResults, read as readPositions } from '../components/dashboard/
 import { openAccount } from './account-dialog';
 import { Dropdown } from './settings-select';
 import { formatUsd, useSharedPortfolio, watchPortfolio } from './portfolio-store';
-import { formatObservedAt, formatTokenAmount, holdingKey, partialValuation, portfolioSummary, priceObservedAt, shortAddress, sumUsd, type PortfolioHolding } from '../domain/wallet-portfolio';
+import { formatObservedAt, holdingKey, partialValuation, portfolioSummary, priceObservedAt, shortAddress, sumUsd, type PortfolioHolding } from '../domain/wallet-portfolio';
 import { bitcoinToRead, portfolioRequest } from '../domain/portfolio-request';
 import type { SnapshotPriceSource, SnapshotRow } from '../domain/portfolio-snapshot';
 import { networkName, snapshotGroups, UNPRICED_TEXT } from '../domain/portfolio-snapshot-text';
 import { balanceSources } from '../domain/spendable-balance';
 import { formatScaled } from '../automations/decimal';
+import { displayTokenAmount, type DisplayTokenAmount } from '../domain/token-amount-display';
+import { ShortAmount } from '../components/token-amount-text';
 import { positionsWalletKey, type DefiPosition, type PositionScan, type PositionWallet } from '../domain/defi-positions';
 import { lendingPositionKey } from '../domain/solana-lending-positions';
 import { positionValuation } from '../domain/liquidity-position-display';
@@ -48,8 +50,8 @@ import own from './portfolio.module.css';
  * the one a read returned, and a total is an exact sum, said to be partial beside the figure whenever a part of it is missing. A position's own controls are
  * the existing ones, shown in place when the card is opened; they only prepare a step in the Editor, as before.
  *
- * Kept from the existing page although the board does not draw them, because they are how the owner reaches a record that needs them: the
- * records that need the owner and the current execution (only when there is one), and the way to the execution history.
+ * BUILD-FLOFI-UX-POLISH-001 (P05): each part is drawn when its own read answers, and none waits for one it does not draw. The records that need the owner and the
+ * execution in progress are in their own workflow and in the execution history (its "Needs attention"), whose link is at the end of the page.
  *
  * Design gaps kept honest (owner decision 4):
  * - "Pedir para reposicionar / sacar" would send the position to the chat; what exists is the position's own actions, which prepare the step
@@ -71,9 +73,6 @@ function recallPart<K extends keyof KeptPage>(identity: string | null, part: K):
 }
 const portfolioIdentity = (conversationScope: string | null | undefined, user: string | null, evm: string | null, solana: string | null) =>
   evm || solana ? JSON.stringify([conversationScope, user, evm?.toLowerCase(), solana]) : null;
-const historyWait = (evm: string | null, solana: string | null) => JSON.stringify([evm?.toLowerCase() ?? null, solana]);
-/** The history answered before the page was opened (`readHistoryEarly`): as after a visit, the balances already known do not wait for it (`historyPending`). */
-export const historyAnswered = (evm: string | null, solana: string | null) => keepPage('history-wait', historyWait(evm, solana), true);
 /** Visits of this page in this tab: a question asked before Privy says who is here is this visit's alone. */
 let visits = 0;
 type Scans = { readonly wallets: readonly PositionWallet[] | null; readonly selected: PositionWallet | null; readonly scans: readonly PositionScan[] | null; readonly loading: boolean };
@@ -345,20 +344,20 @@ const PrivateBalancePanel = process.env.FLOFI_CLOAK_REVISION
   ? lazy(() => import('./private-balance').then(module => ({ default: module.PrivateBalancePanel }))) : null;
 
 /** One line of the assets table: a balance of the snapshot, or of the connected wallets' read until there is one. */
-type AssetLine = { readonly key: string; readonly symbol: string; readonly name: string | null; readonly network: string; readonly address: string | null; readonly amount: string | null; /** What can be used of it, when open work or its issuer holds a part back. */ readonly available?: string; readonly code: string | null;
+type AssetLine = { readonly key: string; readonly symbol: string; readonly name: string | null; readonly network: string; readonly address: string | null; /** At six significant digits, with the exact one beside it. */ readonly amount: DisplayTokenAmount | null; /** What can be used of it, when open work or its issuer holds a part back. */ readonly available?: DisplayTokenAmount | undefined; readonly code: string | null;
   readonly valueUsd: string | null; readonly why: string | null; readonly price: { readonly source: SnapshotPriceSource; readonly observedAt: string } | null };
+/** What is held is never overstated: rounded down, and exact a press away. */
+const quantity = (units: string, decimals: number, language: Language) => displayTokenAmount({ units, decimals }, { rounding: 'down', language });
 const snapshotLines = ({ snapshot }: PortfolioOverview, language: Language): AssetLine[] => { const sources = balanceSources(snapshot); return snapshotGroups(snapshot).assets.map((row: SnapshotRow, i, all) => {
   const units = row.displayUnits === undefined ? row.units : row.displayUnits, source = sources.find(item => item.wallet === row.wallet && item.asset.key === row.asset.key && item.units?.toString() === row.units);
   // Two tokens of one network can share a symbol: the one outside FloFi's list then says which contract it is.
   const twin = !row.catalog && row.asset.address !== null && all.some(({ network, asset }) => network === row.network && asset.symbol === row.asset.symbol && asset.key !== row.asset.key);
   return { key: `${row.wallet}:${row.asset.key}:${i}`, symbol: twin ? `${row.asset.symbol} (${shortAddress(row.asset.address!)})` : row.asset.symbol, name: row.catalog ? row.asset.name : [row.asset.name, row.asset.address].filter(Boolean).join(' · '), network: networkName(row.network), address: snapshot.wallets[row.wallet]!.address,
-    amount: units === null ? null : formatTokenAmount(units, row.asset.decimals, language), ...source && source.free !== null && source.free === source.least && (source.held.reserved > 0n || source.held.frozen > 0n) ? { available: formatTokenAmount(source.free.toString(), row.asset.decimals, language) } : {},
+    amount: units === null ? null : quantity(units, row.asset.decimals, language), ...source && source.free !== null && source.free === source.least && (source.held.reserved > 0n || source.held.frozen > 0n) ? { available: quantity(source.free.toString(), row.asset.decimals, language) ?? undefined } : {},
     code: units === null ? row.unpriced : null, valueUsd: row.valueUsd, why: row.valueUsd === null ? UNPRICED_TEXT[row.unpriced ?? 'NO_PRICE'] : null,
     price: row.price };
 }); };
 const NO_OPENER: GuardianOpener = { wallets: { evm: null, solana: null }, open: () => 'GUARDIAN_PREPARE_UNAVAILABLE' };
-/** P01: the longest the balances wait for the first history answer of a visit before they are drawn anyway. */
-const HISTORY_WAIT_MS = 3_000;
 export function PortfolioPage({ overview, wallet, label }: { overview: DashboardOverview; wallet: Wallets; label: string }) {
   const { t: tr, language: locale } = useLocale();
   const language: Language = locale === 'PT' ? 'PT' : 'EN';
@@ -373,29 +372,14 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
     if (revision && (location.hash.startsWith('#cloak=') || reloaded)) setPrivateView(true);
   }, [revision]);
   const connected = Boolean(evm || solana);
-  const assetsId = useId(), positionsId = useId(), needsId = useId(), currentId = useId();
+  const assetsId = useId(), positionsId = useId();
   // The same answer the sidebar's wallet card shows; asked again here when it is older than a minute.
-  const read = useSharedPortfolio(evm, solana, 60_000);
-  // P01 (BUILD-FLOFI-COINGECKO-NOTIFICATIONS-PORTFOLIO-001): until this visit's history read answers, the balances keep their existing reading
-  // state, so "Needs you" (above them) arrives with them instead of pushing balances already drawn down. A revisit draws the remembered
-  // history at once (no wait); a read that has not answered within HISTORY_WAIT_MS stops holding them back (it never delays them further).
-  const [historyWaited, setHistoryWaited] = useState(false);
-  // MASTER-003 P13: a wallet whose history already answered in this visit has nothing new to push the balances down with (a listed history is drawn at once, any other
-  // answer draws nothing), so coming back draws the balances already known at once. A wallet proof forgets it: the next answer may list records.
-  const identity = connected ? historyWait(evm, solana) : null;
-  const historyPending = connected && overview.loading && !historyWaited && recallPage<true>('history-wait', identity, Infinity) !== true;
-  useEffect(() => { if (identity && !overview.loading) keepPage('history-wait', identity, true); }, [identity, overview.loading]);
-  useEffect(() => {
-    if (!historyPending) return;
-    const timer = setTimeout(() => setHistoryWaited(true), HISTORY_WAIT_MS);
-    return () => clearTimeout(timer);
-  }, [historyPending]);
-  const balances = historyPending ? { ...read, portfolio: null, loading: true, failed: false } : read;
+  const balances = useSharedPortfolio(evm, solana, 60_000);
   const [chosen, setChosen] = useState<string | null>(null);
   const positions = usePositions(evm, solana, chosen);
   // The Guardians of the wallet whose positions are on screen: never of another one. A shell that opens no prepared workflow asks for none.
   const guardians = useGuardians({ enabled: connected && Boolean(wallet.guardians), wallet: positions.selected }), watchedAt = useNowTime(), opener = wallet.guardians ?? NO_OPENER;
-  const whole = usePortfolioSnapshot(evm, solana, Boolean(wallet.bitcoin)), overall = historyPending ? null : whole.value;
+  const whole = usePortfolioSnapshot(evm, solana, Boolean(wallet.bitcoin)), overall = whole.value;
   // Valuations expire: the page re-reads the clock when the earliest one does, so an expired value is never shown as current.
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -420,16 +404,17 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
   // incomplete (so "nothing found" is never read as "nothing held"), and a protocol that is not scanned for this wallet is not mentioned.
   const scanState = positionScanState(positions.scans ?? []), unread = positions.loading ? [] : unreadScans(positions.scans);
   const lines = useMemo((): AssetLine[] => overall ? snapshotLines(overall, language) : holdings.map(holding => ({ key: holdingKey(holding), symbol: holding.symbol, name: holding.name, network: holding.network,
-    address: addressOf(holding), amount: holding.displayUnits === null ? null : formatTokenAmount(holding.displayUnits, holding.decimals, language), code: holding.unavailableCode, valueUsd: holding.valueUsd, why: null, price: holding.price })),
+    address: addressOf(holding), amount: holding.displayUnits === null ? null : quantity(holding.displayUnits, holding.decimals, language), code: holding.unavailableCode, valueUsd: holding.valueUsd, why: null, price: holding.price })),
   [overall, summary, language]);
   const coinGecko = lines.some(line => line.price?.source === 'COINGECKO'), chainlink = lines.some(line => line.price?.source === 'CHAINLINK'), fixture = lines.some(line => line.price?.source === 'FIXTURE');
   const priceTimes = lines.flatMap(line => line.valueUsd !== null && line.price ? [line.price.observedAt] : []).sort();
   const pricesAt = overall ? formatObservedAt(priceTimes[0] ?? null, language) : portfolio ? formatObservedAt(priceObservedAt(portfolio), language) : null;
   const updated = formatObservedAt(overall?.snapshot.observedAt ?? portfolio?.observedAt ?? null, language);
   const refreshing = balances.loading || whole.loading, refreshAll = () => { balances.refresh(); whole.refresh(); };
-  // The figures come in once. Only when the whole portfolio takes long do the connected wallets' balances lead meanwhile, and the state beside the figure says that they are not everything.
-  const reading = !overall && !whole.failed && (whole.loading || balances.loading), slow = useSlow(reading), waiting = reading && !slow;
-  const leading: Leading = waiting ? { label: tr('Net worth'), usd: null, state: 'waiting', notes: [] } : overall ? { ...withScanGaps(leadingOf(overall, tr), unread, tr), ...whole.failed ? { failed: tr('Refresh failed. Try again.') } : {} }
+  // Until something is read the page keeps the room of its figures. The connected wallets' balances are drawn as soon as they are known, and the state beside the figure says
+  // that they are not everything; the whole portfolio takes their place when it answers.
+  const reading = !overall && !whole.failed && (whole.loading || balances.loading), slow = useSlow(reading), waiting = reading && !portfolio && !slow;
+  const leading: Leading = waiting ? { label: tr('Net worth'), usd: null, state: 'waiting', notes: [] } : overall ? { ...withScanGaps(leadingOf(overall, tr), unread, tr), ...whole.failed ? { failed: [tr('Refresh failed. Try again.'), ...updated ? [tr('Updated {0}', updated)] : []].join(' ') } : {} }
     : { label: tr(portfolio && partialValuation(portfolio) ? 'Partial balance' : 'Total balance'), usd: portfolio?.pricedTotalUsd ?? null, state: whole.loading || !portfolio && balances.loading ? 'reading' : portfolio ? 'partial' : 'unavailable',
       notes: !portfolio ? [] : [...whole.failed ? [tr('The whole portfolio could not be read now. These are the balances of the connected wallets.')] : [tr('Connected wallets only. Positions and your other wallets are still being read.')],
         ...portfolio.pricedTotalUsd === null && holdings.length ? [tr(portfolio.priceSource ? 'No verified USD price for these assets.' : 'USD values are unavailable on this deployment.')] : []] };
@@ -444,17 +429,6 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
       <h1 className={styles.title}>{tr('Portfolio')}</h1>
 
       {!connected ? overview.restoring ? <WaitingLine className={styles.state}>{tr('Restoring wallet…')}</WaitingLine> : <p className={styles.state} role="status">{tr('Connect a wallet to see its balances.')}</p> : <>
-        {overview.needs && <section className={styles.panel} aria-labelledby={needsId}>
-          <div className={styles.panelHead}><h2 id={needsId} className={styles.panelTitle}>{tr('Needs you')}</h2>
-            <span className={styles.pill} data-tone="attention" aria-label={tr(overview.needsCount === 1 ? '{0} record needs you' : '{0} records need you', overview.needsCount)}>{overview.needsCount}</span></div>
-          <div className={`${styles.panelBody} ${styles.legacy}`}>{overview.needs}
-            {overview.moreNeeds && <button type="button" className={styles.link} onClick={() => openAccount('history')}>{tr('View execution history')}</button>}</div>
-        </section>}
-        {overview.current && <section className={`${styles.panel} ${styles.menuPanel}`} aria-labelledby={currentId}>
-          <div className={styles.panelHead}><h2 id={currentId} className={styles.panelTitle}>{tr('Current execution')}</h2></div>
-          <div className={`${styles.panelBody} ${styles.legacy}`}>{overview.current}</div>
-        </section>}
-
         <Headline leading={leading} language={language}/>
         <div className={styles.stats}>
           {overall ? <Parts {...overall} language={language} scanned={!unread.length}/> : <>
@@ -486,15 +460,16 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
           </div>
           {waiting || !portfolio && !overall ? <p className={styles.panelBody} role={balances.failed ? 'alert' : 'status'}>{balances.failed && !waiting ? tr('Wallet balances are unavailable right now.') : <Waiting>{tr('Reading wallet balances…')}</Waiting>}</p>
             : lines.length === 0 ? <p className={styles.panelBody}>{tr(empty)}</p>
-            : <div className={styles.tableWrap} tabIndex={0} role="region" aria-labelledby={assetsId}><table className={styles.table}>
-              <thead><tr><th scope="col">{tr('Asset')}</th><th scope="col">{tr('Network')}</th><th scope="col">{tr('Wallet')}</th>
-                <th scope="col" className={styles.end}>{tr('Quantity')}</th><th scope="col" className={styles.end}>{tr('Value')}</th></tr></thead>
-              <tbody>{lines.map(line => <tr key={line.key}>
-                <td title={line.name ?? undefined}>{line.symbol}</td>
-                <td>{line.network}</td>
-                <td title={line.address ?? undefined}>{line.address ? shortAddress(line.address) : '—'}</td>
-                <td className={styles.end} data-code={line.code ?? undefined}>{line.amount ?? tr('Unavailable')}{line.available !== undefined && <small>{tr('Available: {0}', line.available)}</small>}</td>
-                <td className={styles.end} title={line.price?.source === 'COINGECKO' ? 'CoinGecko' : line.price?.source === 'CHAINLINK' ? 'Chainlink' : undefined}>{line.valueUsd !== null ? formatUsd(line.valueUsd, language) : '—'}
+            : <div className={styles.tableWrap} tabIndex={0} role="region" aria-labelledby={assetsId}><table role="table" className={`${styles.table} ${styles.assets}`}>
+              {/* The roles are said because a phone lays the rows out as a grid, which would otherwise take the table from a screen reader. */}
+              <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">{tr('Asset')}</th><th role="columnheader" scope="col">{tr('Network')}</th><th role="columnheader" scope="col">{tr('Wallet')}</th>
+                <th role="columnheader" scope="col" className={styles.end}>{tr('Quantity')}</th><th role="columnheader" scope="col" className={styles.end}>{tr('Value')}</th></tr></thead>
+              <tbody role="rowgroup">{lines.map(line => <tr role="row" key={line.key}>
+                <td role="cell" title={line.name ?? undefined}>{line.symbol}</td>
+                <td role="cell">{line.network}</td>
+                <td role="cell" title={line.address ?? undefined}>{line.address ? shortAddress(line.address) : '—'}</td>
+                <td role="cell" className={styles.end} data-code={line.code ?? undefined}>{line.amount ? <ShortAmount shown={line.amount}/> : tr('Unavailable')}{line.available && <small>{tr('Available: {0}', '')}<ShortAmount shown={line.available}/></small>}</td>
+                <td role="cell" className={styles.end} title={line.price?.source === 'COINGECKO' ? 'CoinGecko' : line.price?.source === 'CHAINLINK' ? 'Chainlink' : undefined}>{line.valueUsd !== null ? formatUsd(line.valueUsd, language) : '—'}
                   {line.why && <small>{tr(line.why)}</small>}</td>
               </tr>)}</tbody>
             </table></div>}

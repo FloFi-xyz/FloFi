@@ -71,6 +71,8 @@ export type ConversationSnapshot = { readonly id: string; readonly messages: rea
 let refreshing: Promise<void> | null = null;
 /** When the last read began, and whether one ever answered (until then this page does not know who is signed in). */
 let refreshedAt = 0, answered = false;
+/** The last read could not be made or finished: what is kept is not known to be missing, and nobody is known to be signed out. */
+let unread = false;
 /** How old the account's list may be before a move inside the page reads it again (MASTER-003 P13). */
 export const HISTORY_FRESH_MS = 60_000;
 /**
@@ -91,8 +93,8 @@ export function refreshHistory(fresh = false): Promise<void> {
       const { status, first } = await pageRead('conversations', () => conversationHistoryOpening(...scopeArgument()), pageScope ?? undefined), before = conversationsState().status;
       if (status.accountChanged) { stopWriting('ACCOUNT_SESSION_CHANGED'); return; }
       // P10: a choice that could not be read is not a choice to keep nothing: what this page knew stands (the server decides every write anyway), and it is asked again.
-      if (status.unread) { refreshedAt = 0; return; }
-      answered = true;
+      if (status.unread) { refreshedAt = 0; unread = true; return; }
+      answered = true; unread = Boolean(status.available && first && !first.ok);
       // A page loaded for an account that is told nobody is signed in (its session could not be read, or ended): asked again on the next move.
       if (pageScope !== null && !status.signedIn) { refreshedAt = 0; dropKept(); }
       const choseInThisVisit = status.changedAt !== null && Date.parse(status.changedAt) >= PAGE_START - CLOCK_MARGIN_MS;
@@ -101,12 +103,14 @@ export function refreshHistory(fresh = false): Promise<void> {
       if (!status.available || !first) return;
       if (first.ok) receiveServerList(first.value.items, first.value.next); else refreshedAt = 0;
     // The sidebar keeps this visit's list; the next move inside the page asks again.
-    } catch { refreshedAt = 0; } finally { refreshing = null; }
+    } catch { refreshedAt = 0; unread = true; } finally { refreshing = null; }
   })();
   return refreshing;
 }
 /** Whether the server has said who is signed in and what they keep: before that, nothing here is known to be missing. */
 export const historyAnswered = (): boolean => answered;
+/** KAN-154: whether the last read failed, which is never the same as a session that ended (that one is answered). */
+export const historyUnread = (): boolean => unread;
 /** The same read, only when the last one failed or an account's list is older than `HISTORY_FRESH_MS` (a guest signs in with a new document, which reads it). */
 export function refreshStaleHistory(): Promise<void> {
   const account = pageScope !== null || conversationsState().status.signedIn;
@@ -445,7 +449,7 @@ export function expireStashedVisit(): void {
 }
 /** Only for tests: forgets this page's writing state. */
 export function forgetConversationSync(): void {
-  uploads.clear(); erased.clear(); unconsented.clear(); spoken.clear(); visitMemory = null; refreshing = null; refreshedAt = 0; answered = false; pageScope = null; sessionChanged = false;
+  uploads.clear(); erased.clear(); unconsented.clear(); spoken.clear(); visitMemory = null; refreshing = null; refreshedAt = 0; answered = false; unread = false; pageScope = null; sessionChanged = false;
   if (scheduled) clearTimeout(scheduled.timer);
   scheduled = null;
 }

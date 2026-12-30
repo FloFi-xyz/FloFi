@@ -4,7 +4,7 @@ import { useContext, useEffect, useId, useRef, useState, type ReactNode } from '
 import { createPortal } from 'react-dom';
 import { useLocale } from '../i18n/locale';
 import type { NetworkFeeFact } from '../domain/simulation-facts';
-import { localAmount } from '../domain/token-amount-display';
+import { TokenAmountText } from './token-amount-text';
 import { ChatEstimateContext } from './canvas-step-action';
 
 /**
@@ -41,8 +41,9 @@ export function ValueDetails({ label, step = null, children }: { label: string; 
 export type StepFacts = { /** The plan's own step, whose row the chat completes. */ readonly node: string | null; readonly spendLabel: string;
   readonly spend: ReactNode | null; readonly receive: ReactNode | null; /** Its row in the plan does not say it is a receipt (a position's operation). */ readonly alone?: boolean; /** Leaves the wallet; stays in it. */ readonly fromWallet: boolean; readonly stays: boolean;
   readonly details: ReactNode | null };
-const words = (t: (key: string, ...parameters: string[]) => string, language: 'EN' | 'PT', text: NetworkFeeFact['text']) => t(text.key).split(/\{(\d)\}/)
-  .map((part, index) => index % 2 ? <span key={index} className="numeric">{localAmount(text.parameters[Number(part)] ?? '', language)}</span> : part);
+/** A fee's words, its amounts at six significant digits with the exact one a press away; the line itself says "≈" or "at most". */
+const words = (t: (key: string, ...parameters: string[]) => string, text: NetworkFeeFact['text']) => t(text.key).split(/\{(\d)\}/)
+  .map((part, index) => index % 2 ? <TokenAmountText key={index} className="numeric" value={text.parameters[Number(part)] ?? ''} rounding="up"/> : part);
 /**
  * The one presentation of a valid simulation, for the whole workflow and for a single step. In the conversation the plan's own rows are completed with what
  * each step is expected to deliver, and only the network fee is under them. On the Canvas a small card says what leaves the wallet, what is expected back and
@@ -50,9 +51,9 @@ const words = (t: (key: string, ...parameters: string[]) => string, language: 'E
  */
 export function SimulationFacts({ steps, fee, feeLabel = null, feeStep = null, feeDetails = null, chatOnly = null, children = null }: { steps: readonly StepFacts[]; fee: NetworkFeeFact | null; /** What the fee covers, when not the whole request. */ feeLabel?: string | null; /** The only step it covers, of a workflow confirmed step by step. */ feeStep?: { readonly current: number; readonly total: number } | null;
   feeDetails?: ReactNode; /** Said under the plan's rows; beside the Canvas it is in the details of the amounts. */ chatOnly?: ReactNode; children?: ReactNode }) {
-  const { t, language } = useLocale(), chat = useContext(ChatEstimateContext);
+  const { t } = useLocale(), chat = useContext(ChatEstimateContext);
   const feeRow = <div data-simulation-fact="fee"><dt>{(label => feeStep ? t('{0} · step {1} of {2}', label, String(feeStep.current), String(feeStep.total)) : label)(t(feeLabel ?? (fee?.kind === 'CEILING' ? 'Network fee, at most' : chat && fee?.kind === 'ESTIMATED' ? 'Estimated network fee' : 'Network fee')))}</dt>
-    <dd>{fee ? <>{fee.kind === 'ESTIMATED' && '≈ '}{words(t, language === 'PT' ? 'PT' : 'EN', fee.text)}</> : t('Not available yet')}{feeDetails && <ValueDetails label="Fee details">{feeDetails}</ValueDetails>}</dd></div>;
+    <dd>{fee ? <>{fee.kind === 'ESTIMATED' && '≈ '}{words(t, fee.text)}</> : t('Not available yet')}{feeDetails && <ValueDetails label="Fee details">{feeDetails}</ValueDetails>}</dd></div>;
   if (chat) {
     // Several requests of one card (a Batch Payment's payments) complete its one row once.
     const cards = [...new Set(steps.map(step => step.node))], rows = cards.flatMap((node, at) => {

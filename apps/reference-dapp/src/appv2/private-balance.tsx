@@ -19,6 +19,8 @@ import type { OperationRecord, OperationState } from '../privacy/journal';
 import { formatTokenAmount, parseTokenAmount } from '../domain/jupiter-authoring';
 import { readCloakHandoff, withAsset, type CloakHandoff, type CloakSeed } from '../domain/cloak-intent';
 import { exactTokenAmount, shortAddress } from '../domain/wallet-portfolio';
+import { displayTokenAmount } from '../domain/token-amount-display';
+import { ShortAmount } from '../components/token-amount-text';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
 import styles from './page.module.css';
 import { AssetPicker } from './asset-picker';
@@ -40,6 +42,11 @@ const ASSETS = ['SOL', 'USDC', 'USDT', 'BRS'] as const;
 const SWAP_OUTPUTS = ['USDC', 'USDT'] as const;
 const decimalsOf = (asset: PrivacyAsset) => SOLANA_MAINNET_TOKENS[asset].decimals;
 const show = (units: bigint | string, asset: PrivacyAsset, language: Language) => exactTokenAmount(String(units), decimalsOf(asset), language);
+/** BUILD-FLOFI-UX-POLISH-001 (P02): a balance or a past amount as the rest of Portfolio writes it; what is about to be authorized keeps every digit (`show`). */
+const Brief = ({ units, asset, language }: { units: bigint | string; asset: PrivacyAsset; language: Language }) => {
+  const shown = displayTokenAmount({ units: String(units), decimals: decimalsOf(asset) }, { rounding: 'down', language });
+  return shown ? <ShortAmount shown={shown}/> : <>{show(units, asset, language)}</>;
+};
 const cents = (value: bigint) => `$${value / 100n}.${String(value % 100n).padStart(2, '0')}`;
 
 /** USD value of base units at a verified price, in cents; null when the price is missing. Never a zero for "unknown". */
@@ -92,8 +99,8 @@ export function PrivateHoldings({ balance, language, prices = {} }: { balance: B
           const value = privateValueUsd(balance.amounts[asset] + balance.reserved[asset], asset, prices);
           return <tr key={asset}><th scope="row"><span className={styles.privateAsset}><span aria-hidden="true" className={styles.privateAssetIcon}>
             <TokenBrandIcon symbol={asset} network={SOLANA_MAINNET_CHAIN} address={asset === 'SOL' ? undefined : SOLANA_MAINNET_TOKENS[asset].mint}/></span>{asset}</span></th>
-            <td className={styles.end}>{show(balance.amounts[asset], asset, language)}</td>
-            <td className={styles.end}>{show(balance.reserved[asset], asset, language)}</td>
+            <td className={styles.end}><Brief units={balance.amounts[asset]} asset={asset} language={language}/></td>
+            <td className={styles.end}><Brief units={balance.reserved[asset]} asset={asset} language={language}/></td>
             <td className={styles.end} data-valuation={value === null ? 'unavailable' : undefined}>{value === null ? pt ? 'Valor indisponível' : 'Valuation unavailable' : cents(value)}</td></tr>;
         })}</tbody>
       </table>
@@ -1043,7 +1050,7 @@ export function OperationHistory({ records, language }: { records: readonly Oper
       }}/>}
     <ul className={styles.privateList}>{records.map((record,index) => <li key={record.id} className={styles.privateRow}>
       <span><span className={styles.pill} data-tone={tone(record.state)}>{stateLabel(record.state, pt)}</span>{' '}
-        {KIND_LABEL[record.kind][pt ? 1 : 0]} · {show(record.amount, record.asset, language)} {record.asset}{record.outputAsset ? ` → ${record.outputAsset}` : ''}
+        {KIND_LABEL[record.kind][pt ? 1 : 0]} · <Brief units={record.amount} asset={record.asset} language={language}/> {record.asset}{record.outputAsset ? ` → ${record.outputAsset}` : ''}
         {record.counterparty ? ` · ${record.counterparty.length > 24 ? shortAddress(record.counterparty) : record.counterparty}` : ''}</span>
       <span className={styles.note}>{new Date(record.createdAt).toLocaleString(pt ? 'pt-BR' : 'en-US', { dateStyle: 'medium', timeStyle: 'short' })}
         {record.signature && !unconfirmedLink(record) && <> · <a className={styles.link} href={`https://solscan.io/tx/${record.signature}`} target="_blank" rel="noopener noreferrer"

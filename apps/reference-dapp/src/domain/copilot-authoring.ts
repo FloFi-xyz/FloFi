@@ -8,7 +8,7 @@ import { parseLocalCommand, type Command } from './commands';
 import type { Workflow } from './initial-workflow';
 import { ROUTER_DEFAULT_SLIPPAGE, ROUTER_NETWORK_OPTIONS } from './router-authoring';
 import { formatTokenAmount, isSolanaTokenReference } from './jupiter-authoring';
-import { displayTokenAmount } from './token-amount-display';
+import { displayTokenAmount, type DisplayRounding } from './token-amount-display';
 import { DEFAULT_SLIPPAGE, bpsToPercent } from './slippage-policy';
 import { UNISWAP_LIQUIDITY_DEFAULT_SLIPPAGE } from './uniswap-liquidity-authoring';
 import { ROBINHOOD_LIQUIDITY_DEFAULT_SLIPPAGE } from './robinhood-liquidity-authoring';
@@ -644,8 +644,8 @@ const refuse = (message: string, code?: string, missing?: CopilotAuthoringMissin
 const reject = (code: string, message: string, missing?: CopilotAuthoringMissing[]): never => { throw new Stop({ kind: 'REJECTED', code, message, ...missing ? { missing } : {} }); };
 const labels = (networks: readonly Network[]) => networks.map(n => COPILOT_NETWORK_LABEL[n]);
 const copyOf = (g: Grounding): CopilotCopy => copilotCopy(g.policy.language);
-/** A decimal lending amount as the reader writes numbers (PT 1.234,567891), exact and never rounded; the authored value stays canonical. */
-const readerAmount = (g: Grounding, decimal: string): string => displayTokenAmount(decimal, { language: g.policy.language === 'PT' ? 'PT' : 'EN' })?.exactText ?? decimal;
+/** A decimal lending amount as the reader writes numbers (PT 1.234,56), at six significant digits: `up` for the most that is authorized, down for what is held. The authored value stays canonical and exact. */
+const readerAmount = (g: Grounding, decimal: string, rounding: DisplayRounding = 'down'): string => displayTokenAmount(decimal, { rounding, marker: false, language: g.policy.language === 'PT' ? 'PT' : 'EN' })?.text ?? decimal;
 const stillNeeds = (m: CopilotCopy, missing: readonly CopilotAuthoringMissing[], subject: Subject) => m.stillNeeds(m.subject[subject], missing.map(field => m.field[field]));
 
 /** A network can only default when it is the action's single, test-token deployment and the user named no other network of that family. */
@@ -1506,13 +1506,15 @@ ${latest}`);
   notes.push(m.catalogFundsNote('Solana'), lendingText(g, '{0} on Solana: {1}.', label, option.label));
   if (holding && form === 'FULL') notes.push(action === 'repay'
     ? lendingText(g, 'Repay all: FloFi read a debt of {0} {1}; you authorize at most {2} {1} (room for interest until it lands). Whether any debt is left is reported after it lands.',
-      readerAmount(g, formatTokenAmount(holding.amount, holding.decimals)), holding.symbol, readerAmount(g, amount))
+      readerAmount(g, formatTokenAmount(holding.amount, holding.decimals)), holding.symbol, readerAmount(g, amount, 'up'))
     : lendingText(g, 'Withdraw all: expected {0} {1}, your whole deposit as read; it runs only when the position has no debt.', readerAmount(g, amount), holding.symbol));
   if (keptFull) notes.push(action === 'repay'
-    ? lendingText(g, 'Still repay all: you authorize at most {0} {1}. Whether any debt is left is reported after it lands. Say "exactly" for an exact amount instead.', readerAmount(g, amount), asset!)
+    ? lendingText(g, 'Still repay all: you authorize at most {0} {1}. Whether any debt is left is reported after it lands. Say "exactly" for an exact amount instead.', readerAmount(g, amount, 'up'), asset!)
     : lendingText(g, 'Still withdraw all: expected {0} {1}; it runs only when the position has no debt. Say "exactly" for an exact amount instead.', readerAmount(g, amount), asset!));
   if (keptFull && action === 'repay') notes.push(...ceilingWarning(g, protocol, option.marketId, position, amount));
-  if (holding && form === 'HALF') notes.push(lendingText(g, 'Half of the {0} {1} FloFi read, rounded down: {2} {1}.', readerAmount(g, formatTokenAmount(holding.amount, holding.decimals)), holding.symbol, readerAmount(g, amount)));
+  if (holding && form === 'HALF') notes.push(lendingText(g, 'Half of the {0} {1} FloFi read, rounded down: {2} {1}.', readerAmount(g, formatTokenAmount(holding.amount, holding.decimals)), holding.symbol,
+    // What will be repaid is never said to be less than it is.
+    displayTokenAmount(amount, { rounding: action === 'repay' ? 'up' : 'down', language: g.policy.language === 'PT' ? 'PT' : 'EN' })?.text ?? amount));
   if (option.product === 'JUPITER_EARN' && action === 'supply') notes.push(lendingText(g, 'A Jupiter Lend Earn deposit earns yield and is never collateral for a loan.'));
   if (option.product !== 'JUPITER_EARN' && !position)
     notes.push(lendingText(g, 'Position: your connected Solana wallet\'s single position in this market, bound at Review.'));
@@ -1542,7 +1544,7 @@ function ceilingWarning(g: Grounding, protocol: SolanaLendingProtocolId, marketI
   const raw = rawUnits(amount, debt.decimals), minimum = lendingFullRepayMinimum(protocol, BigInt(debt.amount));
   if (raw === null || raw >= minimum) return [];
   return [lendingText(g, 'This ceiling is below what a repay all needs: FloFi read a debt of {0} {1}, which needs at least {2} {1} (the debt plus room for interest). Review refuses a lower ceiling; FloFi proposes {3} {1}.',
-    readerAmount(g, formatTokenAmount(debt.amount, debt.decimals)), debt.symbol, readerAmount(g, formatTokenAmount(minimum.toString(), debt.decimals)), readerAmount(g, holdingAmount(debt, 'repay', 'FULL')))];
+    readerAmount(g, formatTokenAmount(debt.amount, debt.decimals)), debt.symbol, readerAmount(g, formatTokenAmount(minimum.toString(), debt.decimals), 'up'), readerAmount(g, holdingAmount(debt, 'repay', 'FULL'), 'up'))];
 }
 /** A canonical decimal amount in raw units of `decimals`, or null when it has more decimals or is not a decimal. */
 function rawUnits(amount: string, decimals: number): bigint | null {

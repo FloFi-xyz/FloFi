@@ -293,3 +293,9 @@
   .root[data-typing] .bar { display: none; }
   .root[data-typing] .editorNotices :global(.beta-notice) { padding: 3px 12px; font-size: 11px; line-height: 1.3; }
 }
+
+/* BUILD-FLOFI-UX-POLISH-001 (P04): Automations starts where every other section starts, at the same width and with the same title. */
+.root .page > :global(.main):has(> :global(.automations)) { max-width: none; margin: 0; padding: 40px 32px 48px; }
+.root .page :global(.ux-page.automations) { max-width: 960px; }
+.root .page :global(.ux-page.automations > .ux-page-head) h1 { font: 600 28px/1.2 var(--v2-font-sans); letter-spacing: -0.02em; }
+@media (max-width: 900px) { .root .page > :global(.main):has(> :global(.automations)) { padding: 24px 16px 32px; } }
