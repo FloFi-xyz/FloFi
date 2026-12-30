@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { createTestDatabase, type TestDatabase } from '../../../../../packages/cloud-runtime/test/pg-harness.ts';
-import { excludedFromAcquisition, loadUserMetrics } from './users.ts';
+import { loadUserMetrics, teamAccounts, teamMembership } from './users.ts';
 
 let test: TestDatabase;
 const from = new Date('2026-09-10T00:00:00Z'), to = new Date('2026-09-11T00:00:00Z');
@@ -56,10 +56,13 @@ afterAll(async () => { await test?.drop(); });
 
 it('deduplicates across wallets, excludes the team and uses only verified links at completion', async () => {
   const host = { db: test.db, tenantId: 'default' };
-  expect(await excludedFromAcquisition(host, account(3), team)).toBe(true);
-  expect(await excludedFromAcquisition(host, account(4), team)).toBe(true);
-  expect(await excludedFromAcquisition(host, account(1), team)).toBe(false);
-  expect(await excludedFromAcquisition(host, account(1), {})).toBe(true);
+  expect(await teamMembership(host, account(3), team)).toBe('TEAM');
+  expect(await teamMembership(host, account(4), team)).toBe('TEAM');
+  expect(await teamMembership(host, account(1), team)).toBe('OUTSIDE');
+  expect(await teamMembership(host, account(1), {})).toBe('UNKNOWN');
+  // The listed account, and the one that holds a listed wallet.
+  expect([...(await teamAccounts(host, team))!].sort()).toEqual([account(3), account(4)]);
+  expect(await teamAccounts(host, {})).toBeNull();
   const metrics = await loadUserMetrics(host, { from, to }, team);
   expect(metrics).toMatchObject({ accounts: 5, wallets: 7, multiWalletAccounts: 2, evm: 5, solana: 2, privy: 2, external: 5,
     activeAccounts: 2, activeWallets: 4, newAccounts: 1, returningAccounts: 1, unlinked: 1, unattributed: 1 });

@@ -471,7 +471,7 @@ export function createChannelService(ctx: ChannelContext) {
           await commit('STEP_AFTER_APPLIED', [...decision.replies, text(lm.stepAfterApplied)], { ...state, steps: [], pending: null, approvalId: null });
           return { address: null, language: state.language };
         }
-        const kept = state.steps?.length ?? 0;
+        const kept = agentic ? stepCommands(state.steps ?? []).length : state.steps?.length ?? 0;
         await commit(decision.outcome, [...decision.replies, text(lm.stepsList(stepLines(state, agentic))), text(lm.stepKept(kept))], { ...state, approvalId: null });
         return { address: null, language: state.language };
       }

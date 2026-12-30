@@ -206,12 +206,12 @@ export function canonicalWorkflow(commands: readonly Command[]): ChannelWorkflow
  * delivered, up to its own amount. The same parity guard applies to every step.
  */
 function sequenceWorkflow(commands: readonly Command[]): ChannelWorkflow | { readonly ok: false; readonly code: string } {
-  const flat: Command[] = [], group: number[] = [];
+  const flat: Command[] = [], group: number[] = [], shares: (number | null)[] = [];
   for (const [index, command] of commands.entries()) {
-    if (command.type !== 'ADD_SEQUENCE') { flat.push(command); group.push(-1); continue; }
+    if (command.type !== 'ADD_SEQUENCE') { flat.push(command); group.push(-1); shares.push(null); continue; }
     // A funding plan's last amount is exact, which a list of steps does not say: it is not turned into one that pays what arrived.
     if (command.exactLast) return { ok: false, code: 'CHANNEL_COMMAND_NOT_AUTHORING' };
-    for (const step of command.steps) { flat.push({ ...step, source: command.source, baseRevision: 0 } as Command); group.push(index); }
+    for (const [at, step] of command.steps.entries()) { flat.push({ ...step, source: command.source, baseRevision: 0 } as Command); group.push(index); shares.push(command.shares?.[at] ?? null); }
   }
   const specs = flat.map(strategyOfCommand);
   if (specs.some(spec => !spec)) return { ok: false, code: 'CHANNEL_COMMAND_NOT_AUTHORING' };
@@ -225,7 +225,7 @@ function sequenceWorkflow(commands: readonly Command[]): ChannelWorkflow | { rea
         for (let producer = consumer - 1; producer >= 0; producer -= 1) {
           if (group[producer] !== group[consumer]) break;
           const output = stepOutput(ops[producer]!);
-          if (output && sameAsset(output, input)) return [{ step: consumer, amountFrom: producer }];
+          if (output && sameAsset(output, input)) return [{ step: consumer, amountFrom: producer, ...shares[consumer] ? { consume: 'PERCENT' as const, bps: shares[consumer]! } : {} }];
         }
         return [];
       });
@@ -242,14 +242,20 @@ function sequenceWorkflow(commands: readonly Command[]): ChannelWorkflow | { rea
 /** The steps of a chat's proposal as the person counts them: a sequence is its own steps, never one thing. */
 export const stepCommands = (commands: readonly Command[]): readonly Command[] =>
   commands.flatMap(command => command.type === 'ADD_SEQUENCE' ? command.steps.map(step => ({ ...step, source: command.source, baseRevision: 0 }) as Command) : [command]);
+/** P03: the part of an earlier step's delivery each of those steps was asked to take, in the same order. */
+export const stepShares = (commands: readonly Command[]): readonly (number | null)[] =>
+  commands.flatMap(command => command.type === 'ADD_SEQUENCE' ? command.steps.map((_, at) => command.shares?.[at] ?? null) : [null]);
+/** Those parts once steps were removed or moved: `order` holds each remaining step's old place. A part stays only while the same steps come before its own: it is a part of what they deliver. */
+export const movedShares = (shares: readonly (number | null)[], order: readonly number[]): readonly (number | null)[] =>
+  order.map((old, at) => old === at && order.slice(0, at).every((before, index) => before === index) ? shares[old] ?? null : null);
 /**
  * BUILD-FLOFI-AI-ORCHESTRATION-001: the steps a chat kept and the ones that go on from them as ONE proposal, the shape of a plan asked for in one message, so FloFi's engine sees every step of it: "cancel
  * the first" and "make the swap 20" are about that step and no other. Null when they cannot be one sequence (a Batch Payment is a step of none): they stay a list of steps, as without the agent.
  */
-export function oneProposal(commands: readonly Command[]): Command | null {
+export function oneProposal(commands: readonly Command[], shares = stepShares(commands)): Command | null {
   const steps = stepCommands(commands);
   if (steps.length < 2) return steps[0] ?? null;
-  const whole = { type: 'ADD_SEQUENCE', steps, source: 'CHAT', baseRevision: 0 } as Command;
+  const whole = { type: 'ADD_SEQUENCE', steps, source: 'CHAT', baseRevision: 0, ...shares.some(share => share !== null) ? { shares } : {} } as Command;
   return commandIsValid(whole) && canonicalWorkflow([whole]).ok ? whole : null;
 }
 function channelWorkflowOf(workflow: ReturnType<typeof composeWorkflowOrRefuse>, commands: readonly Command[], named: WalletRef | null): ChannelWorkflow {

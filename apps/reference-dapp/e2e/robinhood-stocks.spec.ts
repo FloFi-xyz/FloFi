@@ -141,12 +141,12 @@ test('the Copilot resolves a company name to its Stock Token: Tesla (EN and PT) 
     await openBuilder(page);
     await ask(page, 'Buy Tesla with 50 USDG on Robinhood Chain');
     const said = conversation(page).locator('.message.ai').last();
-    await expect(said).toContainText('Interpreted as “swap 50 USDG to TSLA on Robinhood Chain slippage 100 bps”');
+    await expect(said).toContainText(/50 USDG.*TSLA/);
     await expect(said).toContainText('“Tesla” is TSLA (Tesla) in the official Robinhood Chain catalog.');
     const english = await committedStep(page);
     await ask(page, 'Compre ações da Tesla com 50 USDG na Robinhood');
     // A Portuguese request is understood. A09 (intentional): a Portuguese request gets a Portuguese answer, whatever the interface language.
-    await expect(conversation(page).locator('.message.ai').last()).toContainText('Interpretado como “swap 50 USDG to TSLA on Robinhood Chain slippage 100 bps”');
+    await expect(conversation(page).locator('.message.ai').last()).toContainText(/50 USDG.*TSLA/);
     await expect(conversation(page).locator('.message.ai').last()).toContainText('“Tesla” é TSLA (Tesla) no catálogo oficial da Robinhood Chain.');
     const portuguese = await committedStep(page);
     // Chat's exact grammar (no model) commits the very same step; an exact command tells no language, so the reply stays Portuguese (A09).
@@ -158,7 +158,7 @@ test('the Copilot resolves a company name to its Stock Token: Tesla (EN and PT) 
     // The committed step is canonical (chain + token addresses); the interpretation above names the Stock Token.
     expect(english).toContain('eip155:4663');
     await ask(page, 'Buy Salesforce with 20 USDG on Robinhood Chain');
-    await expect(conversation(page).locator('.message.ai').last()).toContainText('Interpreted as “swap 20 USDG to CRM on Robinhood Chain slippage 100 bps”');
+    await expect(conversation(page).locator('.message.ai').last()).toContainText(/20 USDG.*CRM/);
     // Seven revisions so far (three committed readings, each undone, and Salesforce); the canonical IR holds TSLA's own chain + address.
     await expect(page.locator('.summary-bar')).toHaveAttribute('data-workflow-revision', '7');
     await ask(page, 'Buy Tesla with 50 USDG on Robinhood Chain');

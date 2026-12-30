@@ -33,6 +33,7 @@ export function describeProposal(before: EditorState, after: EditorState, comman
       lines.push(...describeProposal(state, next, sub, context).filter(line => !line.startsWith('Revision ')).map(line => `Step ${index + 1}: ${line}`));
       state = next;
     }
+    for (const [index, bps] of command.shares?.entries() ?? []) if (bps) lines.push(`Step ${index + 1}: uses ${bps / 100}% of what an earlier step actually delivers. The amount shown is that part of its quote.`);
     lines.push('The steps run in order as a reviewed sequence: each one gets its own fresh simulation, Review and wallet signature after the previous step settled. ' +
       (command.exactLast ? 'The last step takes exactly its amount from the wallet, once every step before it settled.' : 'A step that spends an earlier step\'s output uses what that step actually delivered, up to its own amount.'));
     return Object.freeze(lines);

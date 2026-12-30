@@ -30,6 +30,8 @@ export type RecordReader = (kind: string, runKey: string, sourceChain?: string |
   /** The step alone, as its runtime received it (a `workflow-run` record is proven against exactly this card). */ card?: Workflow) => Promise<unknown>;
 
 const isObject = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+/** What a reader throws for a record that only its own wallet's sign-in opens. */
+export const RECORD_NEEDS_SIGN_IN = 'WALLET_SESSION_REQUIRED';
 const RUN_KEY = /^[A-Za-z0-9._:-]{8,160}$/;
 const sameEcosystem = (a: unknown, b: unknown) => typeof a === 'string' && typeof b === 'string' && a.split(':')[0] === b.split(':')[0];
 /** A well-formed pointer is retained for verification against its runtime. */
@@ -70,6 +72,49 @@ export function openRecord(record: unknown): boolean {
   // A request that provably never left, or was only being prepared, ran nothing.
   return !['PREPARED', 'RESERVED', 'CANCELLED', 'NOT_SUBMITTED', 'EXPIRED', 'REJECTED', 'REVERTED'].includes(String(attempt.state));
 }
+/**
+ * States of a request that never reached a chain, or was undone by it whole. A prepared one is not here: its answer may have been lost. Nor is one the wallet said
+ * it refused (`REJECTED`, or a bridge's `CANCELLED` with the note of `refusalNote`): that is the page's word, and a wallet can relay a transaction it reported as refused.
+ * Nor a relayed one that reverted: what its owner signed can be sent again. A Solana wallet only signs, so without its bytes there is nothing to send.
+ */
+const NEVER_RAN: readonly string[] = ['CANCELLED', 'NOT_SUBMITTED', 'EXPIRED', 'REVERTED'];
+const REFUSED = /_(?:REJECTED|WALLET_UNAUTHORIZED|WALLET_METHOD_UNSUPPORTED)$/;
+/** Notes of a request its service proved, on chain, that can never land any more. */
+const PROVEN_EXPIRED: readonly unknown[] = ['UNIVERSAL_TRANSACTION_EXPIRED_NOT_EXECUTED', 'ROUTER_SUBMISSION_EXPIRED_NOT_EXECUTED'];
+const endedUnrun = (attempt: Record<string, unknown>) => attempt.state === 'NOT_FOUND' ? PROVEN_EXPIRED.includes(attempt.note)
+  : NEVER_RAN.includes(String(attempt.state)) && !(attempt.state === 'CANCELLED' && attempt.ecosystem !== 'SOLANA' && REFUSED.test(String(attempt.note ?? '')))
+    && !(attempt.state === 'REVERTED' && isObject(attempt.receipt) && attempt.receipt.submissionKind === 'DELEGATED_SINGLE');
+/** A Router refund is always paid on the source chain; a universal one says where. Only one paid back where it was spent leaves the step as it was before. */
+const refundedAtSource = (kind: string, record: Record<string, unknown>): boolean => record.verdict === 'REFUNDED' && (kind === 'router' || kind === 'universal' && isObject(record.refund)
+  && isObject(record.review) && isObject(record.review.route) && typeof record.refund.chainId === 'string' && record.refund.chainId === record.review.route.sourceChain);
+/** A bridge's record that will not end by itself: no transaction of it is known to be on its way. Its own wallet may hold what is missing (a hash this browser never reported). */
+function stalledBridge(kind: string, record: unknown): boolean {
+  if (kind !== 'router' && kind !== 'universal' || !isObject(record)) return false;
+  const last: unknown = Array.isArray(record.attempts) ? record.attempts.at(-1) : null;
+  return record.verdict !== 'PENDING' || !isObject(last) || !['PENDING', 'CONFIRMED'].includes(String(last.state));
+}
+/** Runtimes of one Solana transaction. Theirs says `NOT_EXECUTED` once the chain proved that it expired, or its relay that it was refused, and `DIVERGENT` for one that failed whole. */
+const SOLANA_ONE: readonly string[] = ['solana-swap', 'solana-transfer'];
+const recordWorkflow = (record: Record<string, unknown>) => isObject(record.workflow) ? record.workflow : isObject(record.review) && isObject(record.review.workflow) ? record.review.workflow : null;
+/**
+ * KAN-126: whether the durable record of this very step proves that its run is over and moved nothing: every request it holds ended without running (a confirmed
+ * approval moves nothing), it holds none, or its bridge is over and proven refunded where it was spent. Only this releases a step whose run was remembered, for its own new simulation,
+ * Review and signature. A record that was not read, one of another workflow, a divergence and a request that was only prepared prove nothing.
+ */
+export function releasedByRecord(kind: string, record: unknown, workflowId: string, nodeId: string): boolean {
+  // A grouped run and a pool have no request list of this form: their own runtime says how they ended.
+  if (!['public', 'router', 'universal', 'supply', 'solana-swap', 'solana-transfer'].includes(kind) || !isObject(record) || record.divergence || record.outcome) return false;
+  const refunded = refundedAtSource(kind, record), solana = SOLANA_ONE.includes(kind) && (record.verdict === 'NOT_EXECUTED' || record.verdict === 'DIVERGENT');
+  if (refunded || solana) { /* Read below: it must still be this step's record. */ }
+  else if (kind === 'public' ? !('outcome' in record) || Array.isArray(record.gasless) && record.gasless.length > 0 : record.verdict !== 'PENDING' && record.verdict !== 'FAILED') return false;
+  const workflow = recordWorkflow(record);
+  if (!workflow || workflow.workflowId !== workflowId || !Array.isArray(workflow.nodes) || !workflow.nodes.some(node => isObject(node) && node.nodeId === nodeId)) return false;
+  const attempts: unknown = Array.isArray(record.attempts) ? record.attempts : 'attempt' in record ? record.attempt ? [record.attempt] : [] : null;
+  if (refunded) return true;
+  const last: unknown = Array.isArray(attempts) ? attempts.at(-1) : null;
+  if (solana) return isObject(last) && (record.verdict === 'DIVERGENT' ? last.state === 'REVERTED' : last.state === 'EXPIRED' || last.state === 'NOT_FOUND');
+  return Array.isArray(attempts) && attempts.every(attempt => isObject(attempt) && (endedUnrun(attempt) || attempt.state === 'CONFIRMED' && /^approv/i.test(String(attempt.step ?? ''))));
+}
 /** A runtime's durable record is final, reconciled and is the run of this workflow's node. */
 const sequenceRecordFormat: Readonly<Record<string, string>> = {
   transfer: 'gryloo.native-transfer-run.v1',
@@ -84,7 +129,7 @@ export function completedByRecord(kind: string, record: unknown, workflowId: str
   const format = sequenceRecordFormat[kind];
   if (format && record.format !== format) return false;
   const final = kind === 'public' ? isObject(record.outcome) && !record.divergence : RESTORABLE_RUNTIMES.includes(kind) && record.verdict === 'RECONCILED';
-  const workflow = isObject(record.workflow) ? record.workflow : isObject(record.review) && isObject(record.review.workflow) ? record.review.workflow : null;
+  const workflow = recordWorkflow(record);
   return final && Boolean(workflow) && workflow!.workflowId === workflowId && Array.isArray(workflow!.nodes) &&
     workflow!.nodes.some(node => isObject(node) && node.nodeId === nodeId);
 }
@@ -116,7 +161,9 @@ export function payerByRecord(kind: string, record: unknown): string | null {
  */
 export async function proveCompletions(stored: readonly StoredCompletion[], workflow: Workflow, sequence: WorkflowSequence | null,
   read: RecordReader): Promise<{ readonly proven: CompletedStep[]; readonly unreadable: boolean;
-  /** Whether the run of the record it stopped at is still open; absent when that record could not be read, which says nothing about it. */ readonly open?: boolean }> {
+  /** Whether the run of the record it stopped at is still open; absent when that record could not be read, which says nothing about it. */ readonly open?: boolean;
+  /** KAN-126: the record it stopped at proves that its run is over and moved nothing (`releasedByRecord`). */ readonly released?: true;
+  /** The record it stopped at opens only with its own wallet's sign-in, or will not end by itself without it; absent when the read itself failed. */ readonly signIn?: true }> {
   const proven: CompletedStep[] = [];
   if (!sequence) return { proven, unreadable: false };
   for (const [index, item] of stored.entries()) {
@@ -124,9 +171,11 @@ export async function proveCompletions(stored: readonly StoredCompletion[], work
     if (!step || !node || step.nodeId !== item.nodeId || !sameStepNode(item.node, node)) break;
     if (!RESTORABLE_RUNTIMES.includes(item.kind)) return { proven, unreadable: true };
     let record: unknown;
-    try { record = await read(item.kind, item.runKey, step.chainId, step.projection); } catch { return { proven, unreadable: true }; }
+    try { record = await read(item.kind, item.runKey, step.chainId, step.projection); }
+    catch (cause) { return { proven, unreadable: true, ...cause instanceof Error && cause.message === RECORD_NEEDS_SIGN_IN ? { signIn: true as const } : {} }; }
     if (record === null || record === undefined) return { proven, unreadable: true };
-    if (!completedByRecord(item.kind, record, workflow.workflowId, item.nodeId)) return { proven, unreadable: true, open: openRecord(record) };
+    if (!completedByRecord(item.kind, record, workflow.workflowId, item.nodeId)) return { proven, unreadable: true, open: openRecord(record),
+      ...releasedByRecord(item.kind, record, workflow.workflowId, item.nodeId) ? { released: true as const } : stalledBridge(item.kind, record) ? { signIn: true as const } : {} };
     const received = deliveredByRecord(item.kind, record, step.output), owner = ownerByRecord(item.kind, record);
     const funds = sequence.steps.some(later => later.funding.some(funding => funding.fundedBy === index));
     const mismatch = item.received !== null && received !== item.received;

@@ -122,6 +122,7 @@ import { readAllocationLink } from '../domain/allocation-link';
 import { keptCards, type GuardianCard, type GuardianCardRecord, type GuardianThen } from '../domain/guardian-card';
 import type { PreparedWorkflowView } from '../automations/views';
 import { shortAddress } from '../domain/wallet-portfolio';
+import { chatContext, chatPayees, isRoutineNote, type SendingWallets } from '../domain/chat-context';
 import { randomBase32, clarificationShape, perpsContextShape, type PerpsPositionReference, type SavedClarification, type SavedPerpsContext } from '../domain/conversation-history';
 import { AUTOMATION_DISMISSED, automationZoneNote, CHAT_CARDS_MAX, CHAT_NAMED_MAX, createdAgain, isZoneNote, openAccountRecords, openAutomationCalls, openAutomationCard, openAutomationCards, openGuardianCards, type AutomationCallRecord, type AutomationCardRecord, type ChatContent, type ChatMessage, type Rendering } from '../domain/chat-message';
 import { exactAmount } from '../domain/node-declaration';
@@ -169,6 +170,7 @@ export type { ChatContent, ChatMessage } from '../domain/chat-message';
 export { shownMessage } from '../domain/chat-message';
 type Copy = ReturnType<typeof conversationCopy>;
 export type ConversationBridge = LifecycleView & {
+  /** P05: the connected wallet of each ecosystem, for the one line that says which one sends. */ readonly sending?: SendingWallets;
   /**
    * P0 approved UX (board 07): the blocker the Simulate panel shows now (its title, sentence and the server's numbers when it has them). While it is
    * set, a vague request ("explain", "why?", "não entendi", "me explique melhor") is answered with it — never "there is no pending proposal".
@@ -277,7 +279,8 @@ const ownLine = ({ text, question }: ChatContent): string => [FIXED.has(text) ? 
 const STEP_LABELS: ReadonlySet<string> = new Set((['EN', 'PT'] as const).flatMap(language => { const c = conversationCopy(language); return [c.review, c.addAnother, c.addRecipient, c.modify, c.undo, c.checkStatus].map(label => label.toLowerCase()); }));
 /** A guided flow asked for by the model: its turn in closed values, in place of the reading of a sentence (`domain/guided-flows.ts`), and the numbers that were read from words. */
 type Typed<Decide> = { readonly decide: Decide; readonly readings: () => readonly string[]; /** Told the turn as it ends, before anything is said of it. */ readonly ends: (turn: { readonly kind: string; readonly open?: unknown }) => void };
-export type PendingEdit = { readonly nodeId: string; readonly step: number; readonly action: string; readonly value: string; readonly draft?: string | undefined };
+export type PendingEdit = { readonly nodeId: string; readonly step: number; readonly action: string; readonly value: string; readonly draft?: string | undefined;
+  /** KAN-130: a card that is not a step yet, not an edit of one: it can be completed, never discarded as if it were an edit. `empty`: it has no amount. */ readonly setup?: true; readonly empty?: boolean };
 /** P06: the standing of the workflow a new independent one replaced (said once, with where to find it). */
 type Apart = 'ENDED' | 'SETTLING' | 'OPEN';
 type Question = { readonly open: PendingQuestion; readonly language: ConversationLanguage };
@@ -531,7 +534,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   // applied or discarded), and the sequence step whose completion hands over to the next step's own Review.
   // BUILD-FLOFI-SECURITY-0016-WALLET-RECOVERY-001: `WALLETS` waits for the destination's wallets to be read, for exactly the workflow revision,
   // wallet and network it was asked about (`context`); any change, a new message or another conversation drops it.
-  const resume = useRef<{ scope: number; language: ConversationLanguage; until: 'NETWORK' | 'EDIT' | 'READY' | 'WALLETS'; error: string | null;
+  const resume = useRef<{ scope: number; language: ConversationLanguage; until: 'NETWORK' | 'EDIT' | 'READY' | 'WALLETS'; error: string | null; /** EDIT: the card whose answer is being applied. */ readonly nodeId?: string;
     context?: { readonly workflowId: string; readonly revision: number; readonly account: string | null; readonly chain: string | null; readonly network: string } } | null>(null);
   const handover = useRef<{ scope: number; language: ConversationLanguage; from: number; waiting: boolean } | null>(null);
   /**
@@ -617,7 +620,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
    * (model notes the message carries).
    */
   const say = (scope: number, language: ConversationLanguage, build: (language: ConversationLanguage, c: Copy) => Rendering,
-    role: ChatMessage['role'] = 'flofi', fixed: Partial<ChatContent> & Pick<ChatMessage, 'executionNotice' | 'focus' | 'steps' | 'awaitingAmount' | 'bitcoinSend' | 'bitcoinBridge' | 'guardians' | 'recall'> = {}) => {
+    role: ChatMessage['role'] = 'flofi', fixed: Partial<ChatContent> & Pick<ChatMessage, 'executionNotice' | 'steps' | 'awaitingAmount' | 'bitcoinSend' | 'bitcoinBridge' | 'guardians' | 'recall'> = {}) => {
     const render = (l: ConversationLanguage): ChatContent => { const out = build(l, conversationCopy(l)); return typeof out === 'string' ? { text: out } : { text: out[0], ...out[1] ?? {} }; };
     const variants = { EN: render('EN'), PT: render('PT') };
     // BUILD-FLOFI-AI-ORCHESTRATION-001: with a model reading the conversation, what FloFi says by itself is part of it: "did it work?" has something to be about. It keeps a line of its own and never the figures.
@@ -930,17 +933,17 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   /** FloFi's confirmation of a landed commit, read from the stored workflow, then its next question. */
   function confirm(scope: number, commit: Commit, stored: Workflow) {
     undoLeaves();
-    const context = latest.current.context;
+    const context = latest.current.context, draft = latest.current.bridge.pendingEdits?.find(edit => edit.setup && edit.empty);
     // BUILD-FLOFI-CHAT-E2E-DASHBOARD-UX-001: after an execution, say whether what already executed stays completed or would be reviewed again.
     const executed = commit.apart ? undefined : latest.current.bridge.executedActions, whole = finished.current?.workflowId === stored.workflowId && !finished.current.continuable;
     const apart = (c: Copy) => commit.apart ? [c.apart[commit.apart]] : [];
     // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (R09–R12): a created or edited Batch Payment is said as what changed on its card (each recipient by
     // saved name: display only, read from this page's own list), with the count, exact total, token and network, then every payment.
     const batch = commit.summary ? null : batchChatChange(commit.before, stored), names = copilot.savedRecipients?.() ?? [];
-    // P1-03: the cards this change added or edited (highlighted on the Canvas, and "View in plan" brings the first into view), and the steps it affects.
+    // P1-03: the cards this change added or edited (highlighted on the Canvas), and the steps it affects.
     const changed = commit.summary ? [] : chatChangedSteps(commit.before, stored), funding = sequenceFunding(stored, context);
     // MASTER-003 P10: each step it names, for its protocol or router mark (a prepared position change included).
-    const marks = chatChangeMarks(commit.before, stored, context), about = { ...changed[0] ? { focus: changed[0] } : {}, ...marks.length ? { steps: marks } : {}, ...commit.prepared?.memory ? { guardians: commit.prepared.memory } : {},
+    const marks = chatChangeMarks(commit.before, stored, context), about = { ...marks.length ? { steps: marks } : {}, ...commit.prepared?.memory ? { guardians: commit.prepared.memory } : {},
       // What an answer in the assistant's place says of a prepared workflow names its amounts: read back, it is only that it was changed.
       ...commit.role === 'ai' && isPreparedWorkflow(stored) ? { recall: GUARDIAN_RECALL.CHANGED } : copilot.agentic?.() === true ? { recall: OWN_LINE.CHANGED } : {} };
     if (commit.confirmation) {
@@ -960,16 +963,23 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     }
     say(scope, commit.language, (language, c) => {
       const history = executed?.executed ? executed.executed > executed.carried ? [c.executedAgain] : [c.executedKept(executed.carried)] : whole ? [c.executedAgain] : [];
-      const after = [...apart(c), ...chatChangeDependents(commit.before, stored, context, language, funding), ...commit.reviewed ? [c.changed] : [], ...history];
+      const after = [...chatChangeDependents(commit.before, stored, context, language, funding), ...commit.reviewed ? [c.changed] : [], ...history];
+      // P05: three short facts of the plan. A prepared workflow already says its own figures and wallet.
+      const plan = commit.prepared ? [] : chatContext(stored, context, latest.current.bridge.sending ?? { evm: null, solana: null }, language);
+      const warnings = commitNotes(commit, language).filter(note => !isRoutineNote(note));
+      const payees = commit.prepared ? [] : chatPayees(stored, changed, latest.current.bridge.sending ?? { evm: null, solana: null }, language, warnings);
+      const facts = [...apart(c), ...payees, ...warnings, ...plan, ...after];
       if (batch) {
         const view = batchChangeView(batch.before, batch.after, names, language);
-        return [view.text, { notes: [view.summary, ...view.lines, view.atomic, ...commit.notes.slice(commit.batch?.at ?? 0), ...after], question: view.question,
+        return [view.text, { notes: [view.summary, ...view.lines, view.atomic, ...apart(c), ...plan, ...commit.notes.slice(commit.batch?.at ?? 0).filter(note => !isRoutineNote(note)), ...after], question: view.question,
           options: [c.addRecipient, c.review, c.undo] }];
       }
       return [commit.prepared ? `${preparedTitle(commit.prepared.view, language)}.` : commit.summary ? `${commit.summary}. ${c.positionPrepared}` : describeChatChange(commit.before, stored, context, language, copilot.agentic?.() === true).join(' '),
         // BUILD-FLOFI-UFA-004: a plan paid from several balances is reviewed in its run, which its card starts.
-        stored.nodes.some(exactAmount) ? { notes: [...commitNotes(commit, language), ...after], options: [c.addAnother, c.undo] }
-        : { notes: [...commitNotes(commit, language), ...after], question: c.nextQuestion, options: commit.summary ? [c.addAnother, c.review] : [c.addAnother, c.review, c.undo] }];
+        stored.nodes.some(exactAmount) ? { notes: facts, options: [c.addAnother, c.undo] }
+        // KAN-130: a step is still a draft, so there is no whole plan to review.
+        : draft ? { notes: facts, question: c.draftIncomplete(draft.step, translate(language, draft.action)), options: [c.undo] }
+        : { notes: facts, question: c.nextQuestion, options: commit.summary ? [c.addAnother, c.review] : [c.addAnother, c.review, c.undo] }];
     }, commit.role, about);
     if (changed.length) highlightCanvasSteps(changed);
     setQuestion({ open: { kind: 'NEXT_STEP', workflowId: stored.workflowId, revision: stored.revision }, language: commit.language });
@@ -1446,7 +1456,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (command) copilot.committed(command, drafted.expected, false, turnRef.current?.text);
     if (apart) leave(); else setQuestion(null);
     undoLeaves();
-    append(scope, { role: 'ai', text: given.text, notes: [...apart ? [conversationCopy(language).apart[apart]] : [], ...given.notes], ...given.recall ? { recall: given.recall } : {} });
+    append(scope, { role: 'ai', text: given.text, notes: [...apart ? [conversationCopy(language).apart[apart]] : [], ...given.notes.filter(note => !isRoutineNote(note))], ...given.recall ? { recall: given.recall } : {} });
     return true;
   }
 
@@ -1553,11 +1563,13 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if ((action.processing || view.source.state.busy) && workflowExecuting(view)) { reportProgress(scope, language, action); return; }
     if (action.processing || view.source.state.busy) { say(scope, language, (_, c) => c.busy); return; }
     // BUILD-FLOFI-CHAT-E2E-FIX-002: an amount typed on a card and never applied blocks every simulation; FloFi names it and asks, never guesses.
-    const edit = view.pendingEdits?.[0];
+    // KAN-130: an edit of a saved step comes first. A step that is still a draft is no edit: without its amount the plan is incomplete, and nothing is offered to discard.
+    const edit = view.pendingEdits?.find(item => !item.setup) ?? view.pendingEdits?.[0];
+    if (edit?.setup && edit.empty) { say(scope, language, (language, c) => c.draftIncomplete(edit.step, translate(language, edit.action))); return; }
     if (edit && view.resolveEdit) {
       const workflow = latest.current.state.workflow;
       setQuestion({ open: { kind: 'RESOLVE_EDIT', nodeId: edit.nodeId, workflowId: workflow.workflowId, revision: workflow.revision, draft: edit.draft }, language });
-      say(scope, language, (language, c) => [c.editPending(edit.step, translate(language, edit.action), edit.value), { question: c.editQuestion, options: [c.applyEdit, c.discardEdit] }]);
+      say(scope, language, (language, c) => [c.editPending(edit.step, translate(language, edit.action), edit.value), { question: c.editQuestion, options: edit.setup ? [c.applyEdit] : [c.applyEdit, c.discardEdit] }]);
       return;
     }
     // A runtime's availability that has not answered yet is unknown: FloFi waits and continues by itself instead of calling it unavailable.
@@ -1740,12 +1752,13 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         return true;
       }
       if (workflow.revision !== revision || current.draft !== draft) { startReview(scope, language); return true; }
-      if (verdict === 'UNCLEAR') { say(scope, language, (_, c) => [c.unclear, { options: [c.applyEdit, c.discardEdit] }]); return true; }
+      if (verdict === 'UNCLEAR') { say(scope, language, (_, c) => [c.unclear, { options: current.setup ? [c.applyEdit] : [c.applyEdit, c.discardEdit] }]); return true; }
       setQuestion(null);
+      if (current.setup && verdict === 'NO') { say(scope, language, (language, c) => c.draftKept(current.step, translate(language, current.action))); return true; }
       const refused = view.resolveEdit ? view.resolveEdit(nodeId, verdict === 'YES') : 'This edit is no longer pending.';
       if (refused) { say(scope, language, (language, c) => [c.editRefused(translate(language, refused)), { options: [c.review] }]); return true; }
       say(scope, language, (_, c) => verdict === 'YES' ? c.editApplied : c.editDiscarded);
-      resume.current = { scope, language, until: 'EDIT', error: null };
+      resume.current = { scope, language, until: 'EDIT', error: null, nodeId };
       setTick(n => n + 1);
       return true;
     }
@@ -2232,7 +2245,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       startReview(waiting.scope, waiting.language, false, false, { network: context.network });
       return;
     }
-    if (waiting.until === 'READY' ? bridge.runtimeChecking : bridge.pendingEdits?.length) return;
+    if (waiting.until === 'READY' ? bridge.runtimeChecking : bridge.pendingEdits?.some(edit => edit.nodeId === waiting.nodeId)) return;
     resume.current = null;
     startReview(waiting.scope, waiting.language, false, false, {});
   });
@@ -2741,7 +2754,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       // A position operation (BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: a verified mainnet position too) is said as what it prepares, not as a step diff.
       const position = reply.command.type === 'MANAGE_SOLANA_POSITION' || reply.command.type === 'MANAGE_LIQUIDITY_POSITION';
       const done = commit(scope, reply.command, { exact: false, role: 'ai', language: spoken, ...position && read
-        ? { summary: read.replace(/\.$/, ''), notes: reply.notes } : { notes: [...read ? [read] : [], ...reply.notes], ...batchOf(reply.command, read ? 1 : 0) } });
+        ? { summary: read.replace(/\.$/, ''), notes: reply.notes } : { notes: reply.notes, ...batchOf(reply.command, 0) } });
       // BUILD-FLOFI-UNIFIED-COPILOT-001: the optional offer to save the typed address, after the proposal and independent of it.
       if (reply.offer) append(scope, { role: 'ai', text: reply.offer.text, options: reply.offer.options, ...agent ? { recall: OWN_LINE.OFFER } : {} });
       return done;

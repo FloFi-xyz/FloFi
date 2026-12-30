@@ -13,10 +13,13 @@ import { TYPING_PAUSE_MS, useLiveField } from './live-field';
 import { poolEditCommand } from '../domain/canvas-action-setup';
 import type { Command } from '../domain/commands';
 import { normalizeAmountEntry } from '../components/token-amount-input';
+import { parseLocalCommand } from '../domain/commands';
+import { createReviewContext } from '@defi-workflow-engine/reference-linter';
 
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 const initialContext = { registryId: referenceRegistry.registryId, capabilityId: referenceRegistry.capabilities[0]!.id, actionId: referenceRegistry.actions[0]!.id,
   assets: baseAssetRegistry };
+const context = createReviewContext(initialContext);
 let host: HookHarness, store: ReturnType<typeof useWorkflow>;
 /** A card's settings field that keeps its own text, as the slippage, range and transfer forms do (P03). */
 let field: Parameters<typeof useLiveField>[0] | null = null;
@@ -69,6 +72,21 @@ describe('P03: a valid Canvas amount enables Simulate without Enter', () => {
     expect(store.draftReady).toBe(false);
   });
 
+  it('KAN-130: a change of the first step taken back restores the whole plan, with the bridge that has no amount yet', () => {
+    const swap = parseLocalCommand('swap 1 USDC to WETH on Base slippage 50 bps', store.state.workflow, context, null);
+    expect(store.draftChatSteps({ ...swap, source: 'CHAT' } as never, [{ action: 'bridge', amount: '0', networks: { source: 'Base', destination: 'Arbitrum One' } } as never]).ok).toBe(true); render();
+    const before = store.state.workflow, draft = store.actionSetup!;
+    expect(draft).toMatchObject({ action: 'bridge', amount: '0' });
+    const changed = store.commitChatCommand({ ...parseLocalCommand(`set ${before.nodes[0]!.nodeId} amount 2`, before, context, null), source: 'CHAT' } as never); render();
+    expect(changed.ok).toBe(true); expect(amountIn()).toBe('2000000'); expect(store.actionSetup).toEqual(draft);
+    expect(store.undoChatCommit({ before, expected: store.state.workflow })).toBe(true); render();
+    expect(amountIn()).toBe('1000000'); expect(store.actionSetup).toEqual(draft);
+    // An edit typed on the first card and discarded there leaves both steps as they were too.
+    type(store.state.workflow.nodes[0]!.nodeId, '5'); store.cancelCanvasAmount(store.state.workflow.nodes[0]!.nodeId); render();
+    expect(amountIn()).toBe('1000000'); expect(store.actionSetup).toEqual(draft);
+    // It is still a draft: nothing can be simulated.
+    expect(store.authoringIncomplete).toBe(true);
+  });
   it('BUILD-FLOFI-PRODUCT-FIX-004 (P04): while a chat-drafted card still waits, a valid amount on the first card does not make the plan ready', () => {
     const drafted = store.draftChatSteps(null, [{ action: 'swap', amount: '0' }, { action: 'swap', amount: '0' }]); render();
     expect(drafted.ok).toBe(true);

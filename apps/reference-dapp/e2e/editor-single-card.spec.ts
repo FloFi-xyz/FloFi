@@ -392,3 +392,36 @@ test('a wallet without atomic batching on Base: no wallet_sendCalls; the card ke
   expect(errors).toEqual([]);
   networkGuard.assertClean();
 });
+
+/** Whether the page ever said that the workflow or the wallet changed, however short. */
+async function watchChanged(page: Page): Promise<string[]> {
+  const seen: string[] = [], phrase = 'The workflow or wallet has changed';
+  await page.exposeFunction('flofiChanged', (text: string) => { if (!seen.includes(text)) seen.push(text); });
+  await page.addInitScript(phrase => {
+    const report = (window as unknown as { flofiChanged(text: string): void }).flofiChanged;
+    new MutationObserver(() => { const text = document.body?.innerText ?? '', at = text.indexOf(phrase); if (at >= 0) report(text.slice(Math.max(0, at - 40), at + phrase.length)); })
+      .observe(document, { subtree: true, childList: true, characterData: true });
+  }, phrase);
+  return seen;
+}
+test('BUILD-FLOFI-PRODUCT-RELIABILITY-001 (P06): the first press simulates a workflow that turns out to run step by step, and nothing is said to have changed', async ({ page, networkGuard }, testInfo) => {
+  const changed = await watchChanged(page);
+  const { log } = await begin(page, { capabilities: { [BASE]: { atomic: { status: 'unsupported' } } } });
+  // As in a second conversation: its plan never had a Review.
+  await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+  await page.locator('#mock-prompt, textarea').first().fill('swap 0.0007 WETH to USDC on Base slippage 50 bps');
+  await page.keyboard.press('Enter');
+  const chat = page.getByRole('log', { name: 'Conversation' });
+  await expect(chat).toContainText('Swap added to your workflow: 0.0007 WETH');
+  await page.locator('#mock-prompt').fill('swap 1 USDC to WETH on Base slippage 50 bps');
+  await page.keyboard.press('Enter');
+  await expect(chat).toContainText('Swap added to your workflow: 1 USDC');
+  await chat.getByRole('button', { name: 'Simulate workflow', exact: true }).click();
+  await expect.poll(() => log.count('wallet_getCapabilities'), { timeout: 60_000 }).toBeGreaterThan(0);
+  // Its own simulation ran without a second press (this harness refuses its quote, so the refusal is what it says).
+  await expect(page.locator('.simulation-summary, .review-panel-approved').filter({ hasText: /Simulation (failed|unavailable)|could not|Simulation result/ }).first()).toBeVisible({ timeout: 30_000 })
+    .finally(() => page.screenshot({ path: testInfo.outputPath('first-press.png') }));
+  expect(changed).toEqual([]);
+  expect(log.asking()).toEqual([]);
+  networkGuard.assertClean();
+});

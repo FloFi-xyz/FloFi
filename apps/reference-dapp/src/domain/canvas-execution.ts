@@ -134,7 +134,8 @@ type SequenceLike = { readonly steps: readonly ({ readonly nodeId: string } & De
  * A step-by-step workflow: its completed steps (reconciled records) are done; its current step is its runtime's lifecycle when that lifecycle is
  * the current step's own (its single step is the current node); every other step waits. Null until a step was requested or completed.
  */
-export function sequenceCanvasExecution(workflow: CanvasWorkflow, sequence: SequenceLike | null | undefined, live: ExecutionLifecycle | null | undefined): CanvasExecution | null {
+export function sequenceCanvasExecution(workflow: CanvasWorkflow, sequence: SequenceLike | null | undefined, live: ExecutionLifecycle | null | undefined,
+  /** KAN-126: the step whose run was remembered and whose record does not say yet how it ended. */ held: HeldStep | null = null): CanvasExecution | null {
   if (!sequence?.steps.length) return null;
   const known = ids(workflow);
   if (!sequence.steps.every(step => known.has(step.nodeId))) return null;
@@ -142,11 +143,11 @@ export function sequenceCanvasExecution(workflow: CanvasWorkflow, sequence: Sequ
   const ownLive = live?.started && live.matchesWorkflow !== false && !live.detached && !live.planUnavailable && current && live.steps.length === 1 && live.steps[0]!.id === current.nodeId ? live : null;
   // The run that completed the workflow is its last step's: the finished workflow stays on its Canvas, never on that one run's own timeline.
   const lastRun = sequence.finished && live?.started && live.matchesWorkflow !== false && !live.detached && live.steps.length === 1 && live.steps[0]!.id === sequence.steps.at(-1)!.nodeId ? live : null;
-  if (!sequence.completed.length && !ownLive) return null;
+  if (!sequence.completed.length && !ownLive && !held) return null;
   const nodes: Record<string, CanvasNodeExecution> = {};
   sequence.steps.forEach((step, index) => {
     nodes[step.nodeId] = index < sequence.completed.length ? { visual: 'done', phase: 'RECONCILED', text: text('Reconciled'), ...provenDelivery(sequence.completed[index]!.received, step) }
-      : ownLive && step.nodeId === current?.nodeId ? lifecycleNodeExecution(ownLive, ownLive.steps[0]!) : WAITING;
+      : ownLive && step.nodeId === current?.nodeId ? lifecycleNodeExecution(ownLive, ownLive.steps[0]!) : held?.step === index ? heldNode(held) : WAITING;
   });
   // A step-by-step workflow between steps is not a result: it is final once every step completed, or its current run ended needing attention.
   return { key: `sequence:${workflow.workflowId}`, workflowId: workflow.workflowId, revision: workflow.revision, nodes, started: true,
@@ -154,6 +155,9 @@ export function sequenceCanvasExecution(workflow: CanvasWorkflow, sequence: Sequ
     runKeys: ownLive?.runKey ? [ownLive.runKey] : lastRun?.runKey ? [lastRun.runKey] : [] };
 }
 
+type HeldStep = { readonly step: number; readonly open: boolean };
+/** Never "waiting", as a step nobody started: it may have run, or its record says that it is still settling. */
+const heldNode = ({ open }: HeldStep): CanvasNodeExecution => open ? { visual: 'pending', phase: 'SUBMITTED', text: text(EXECUTION_PHASE_LABEL.SUBMITTED) } : { visual: 'attention', phase: 'OUTCOME_UNKNOWN', text: text('Checking status…') };
 /** The run view fields this projection reads (client-safe; `workflow-runs/service.ts` `RunView`). */
 export type RunLike = {
   readonly workflowRunId: string; readonly state: string; readonly mode: string | null; readonly stepCount: number;
@@ -291,9 +295,9 @@ export function runCanvasExecution(workflow: CanvasWorkflow, order: readonly Run
  */
 export function shellCanvasExecution(workflow: CanvasWorkflow, records: { readonly run: RunLike | null; readonly order: readonly RunOrderCard[];
   readonly authorizedFor: { readonly workflowId: string; readonly revision: number } | null | undefined; readonly unrecorded: boolean;
-  readonly sequence: SequenceLike | null | undefined; readonly live: ExecutionLifecycle | null | undefined }): CanvasExecution | null {
+  readonly sequence: SequenceLike | null | undefined; readonly live: ExecutionLifecycle | null | undefined; readonly held?: HeldStep | null }): CanvasExecution | null {
   return (records.run ? runCanvasExecution(workflow, records.order, records.run, records.authorizedFor, records.unrecorded) : null)
-    ?? (records.sequence ? sequenceCanvasExecution(workflow, records.sequence, records.live) : lifecycleCanvasExecution(workflow, records.live));
+    ?? (records.sequence ? sequenceCanvasExecution(workflow, records.sequence, records.live, records.held) : lifecycleCanvasExecution(workflow, records.live));
 }
 
 /**

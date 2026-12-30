@@ -23,6 +23,8 @@ import { STAGED_POSITION_KEY } from './workflow-store';
 import { solanaLendingDetails } from '../domain/solana-lending-authoring';
 
 const universalRecord = vi.hoisted((): { read: (run: string) => Promise<unknown> } => ({ read: async () => ({ ok: false, code: 'WALLET_SESSION_REQUIRED' }) }));
+const accountRecord = vi.hoisted((): { read: (run: string) => Promise<unknown> } => ({ read: async () => ({ ok: false, code: 'NOT_HELD' }) }));
+vi.mock('../app/run-record-action', () => ({ accountRunRecord: (run: string) => accountRecord.read(run) }));
 vi.mock('../app/universal-router-action', () => ({ universalStatus: (_ecosystem: string, run: string) => universalRecord.read(run) }));
 const orcaRecord = vi.hoisted(() => ({ read: async (): Promise<unknown> => ({ ok: false, code: 'SOLANA_LIQUIDITY_RUN_NOT_FOUND' }) }));
 vi.mock('../app/solana-mainnet-liquidity-action', async original => ({ ...await original<object>(), solanaMainnetLiquidityStatus: () => orcaRecord.read() }));
@@ -43,6 +45,7 @@ let host: HookHarness, store: ReturnType<typeof useWorkflow>, storage: Map<strin
 function Probe() { store = useWorkflow(); return <span>{store.state.workflow.nodes.length}</span>; }
 const render = (persistCanvas = true) => host.render(() => renderToStaticMarkup(<WorkflowProvider initialContext={initialContext} initialWorkflowId="workflow-server-random-1" persistCanvas={persistCanvas}><Probe/></WorkflowProvider>));
 beforeEach(() => {
+  accountRecord.read = async () => ({ ok: false, code: 'NOT_HELD' });
   host = new HookHarness(); storage = new Map(); resetAutomationCards();
   const localStorage = { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => { storage.set(key, value); }, removeItem: (key: string) => { storage.delete(key); } };
   vi.stubGlobal('localStorage', localStorage);
@@ -156,7 +159,7 @@ describe('P0 hotfix (execution continuity): WorkflowProvider', () => {
  * wallet's 8 h session). It already ran, or may have: it is withheld as a sequence's step is, never offered as new.
  */
 describe('BUILD-FLOFI-PRODUCT-FIX-009 (P01): one action that already ran', () => {
-  const settle = async () => { for (let turn = 0; turn < 6; turn++) { await Promise.resolve(); render(true); } };
+  const settle = async () => { for (let turn = 0; turn < 16; turn++) { await Promise.resolve(); render(true); } };
   /** An earlier visit started this workflow's one run; this is the next one. */
   const nextVisit = async (workflow: Workflow, record: unknown, before?: () => void) => {
     host.unmount(); host = new HookHarness();
@@ -173,7 +176,7 @@ describe('BUILD-FLOFI-PRODUCT-FIX-009 (P01): one action that already ran', () =>
   const swap = (id: string) => author(id, 'swap 0.001 ETH to USDC on Base slippage 100 bps');
   const reconciled = (workflow: Workflow) => ({ ok: true, value: { verdict: 'RECONCILED', owner: OWNER, workflow } });
 
-  it('is withheld while its record cannot be read, until this visit shows its run or the owner discards the record', async () => {
+  it('is withheld while its record cannot be read, until this visit shows its run or its record proves that nothing was sent', async () => {
     const workflow = swap('workflow-alone-1');
     await nextVisit(workflow, { ok: false, code: 'WALLET_SESSION_REQUIRED' });
     expect(store.sequence).toBeNull();
@@ -190,7 +193,9 @@ describe('BUILD-FLOFI-PRODUCT-FIX-009 (P01): one action that already ran', () =>
     expect(storage.has(SEQUENCE_RUN_STORAGE_KEY + 'workflow-alone-1')).toBe(false);
 
     await nextVisit(swap('workflow-alone-2'), { ok: false, code: 'WALLET_SESSION_REQUIRED' });
-    store.sequenceRestore!.discard(); await settle();
+    const unsent = store.state.workflow;
+    universalRecord.read = async () => ({ ok: true, value: { verdict: 'PENDING', workflow: unsent, attempts: [{ step: 'DEPOSIT', state: 'CANCELLED' }] } });
+    void store.sequenceRestore!.retry(); await settle();
     expect(store.sequenceRestore).toBeNull();
     host.unmount(); host = new HookHarness(); render(true); await settle();
     expect(store.sequenceRestore).toBeNull();
@@ -260,7 +265,7 @@ describe('BUILD-FLOFI-PRODUCT-FIX-009 (P01): one action that already ran', () =>
 });
 
 describe('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): the automatic re-read of a step that may already have run', () => {
-  const settle = async () => { for (let turn = 0; turn < 8; turn++) { await Promise.resolve(); render(true); } };
+  const settle = async () => { for (let turn = 0; turn < 16; turn++) { await Promise.resolve(); render(true); } };
   /** The page comes back to the front: the withheld step's record is read once more, without a click. */
   const reread = async () => { Object.assign(document, { visibilityState: 'visible' }); document.dispatchEvent(new Event('visibilitychange')); await settle(); };
   const pointer = (workflow: Workflow, index: number, runKey: string) => ({ nodeId: workflow.nodes[index]!.nodeId, node: stepNodeKey(workflow.nodes[index]!), kind: 'universal', runKey, received: null });
@@ -302,7 +307,7 @@ describe('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): the automatic re-read of a
 });
 
 describe('BUILD-FLOFI-EXECUTION-CONTINUITY-FIX-001 (P02): the step of a sequence that is still running when the page is left', () => {
-  const settle = async () => { for (let turn = 0; turn < 8; turn++) { await Promise.resolve(); render(true); } };
+  const settle = async () => { for (let turn = 0; turn < 16; turn++) { await Promise.resolve(); render(true); } };
   const reread = async () => { Object.assign(document, { visibilityState: 'visible' }); document.dispatchEvent(new Event('visibilitychange')); await settle(); };
   const reload = async () => { host.unmount(); host = new HookHarness(); render(true); await settle(); };
   const stepTwo = 'xuni-' + 'e'.repeat(32);
@@ -322,7 +327,7 @@ describe('BUILD-FLOFI-EXECUTION-CONTINUITY-FIX-001 (P02): the step of a sequence
     await reload();
     expect(store.sequence).toMatchObject({ cursor: 1 });
     expect(store.sequenceRestore).toMatchObject({ status: 'UNVERIFIED', step: 2, runKey: stepTwo, open: false });
-    // Read, and still settling: it ran, so "It did not run" is no longer an answer.
+    // Read, and still settling: it ran.
     answer(workflow, { ok: true, value: { verdict: 'PENDING', workflow, attempts: [{ state: 'CONFIRMED' }] } });
     await reread();
     expect(store.sequenceRestore).toMatchObject({ status: 'UNVERIFIED', step: 2, open: true });
@@ -353,7 +358,7 @@ describe('BUILD-FLOFI-EXECUTION-CONTINUITY-FIX-001 (P02): the step of a sequence
     await reread();
     expect(store.sequenceRestore).toBeNull(); expect(store.sequence).toMatchObject({ cursor: 2 });
   });
-  it('known to be open, stays so when a later read fails; "it did not run" never forgets the steps that completed', async () => {
+  it('known to be open, stays so when a later read fails, and nothing releases it without its record', async () => {
     const workflow = await running('workflow-running-4');
     answer(workflow, { ok: true, value: { verdict: 'PENDING', workflow, attempts: [{ state: 'PENDING' }] } });
     await reload();
@@ -361,10 +366,52 @@ describe('BUILD-FLOFI-EXECUTION-CONTINUITY-FIX-001 (P02): the step of a sequence
     answer(workflow, { ok: false, code: 'WALLET_SESSION_REQUIRED' }); await reread();
     expect(store.sequenceRestore).toMatchObject({ status: 'UNVERIFIED', step: 2, open: true });
     universalRecord.read = async () => ({ ok: false, code: 'WALLET_SESSION_REQUIRED' });
-    store.sequenceRestore!.retry(); await settle();
+    const asked = store.sequenceRestore!.retry(); await settle();
+    // Nobody holds the record here: only its own wallet's sign-in opens it.
+    expect(await asked).toEqual({ settled: false, signIn: true });
     expect(store.sequenceRestore).toMatchObject({ status: 'UNVERIFIED', step: 2, open: true });
-    store.sequenceRestore!.discard(); await settle();
-    expect(JSON.parse(storage.get(SEQUENCE_RUN_STORAGE_KEY + 'workflow-running-4')!).completed.map((item: { runKey: string }) => item.runKey)).toEqual([bridgeRun]);
+    expect(store.sequenceRestore).not.toHaveProperty('discard');
+  });
+  it('KAN-126: the account reads the record of a bridge whose wallet session ended, so the completed workflow comes back completed and nobody signs', async () => {
+    const workflow = await running('workflow-running-5');
+    const own = { ok: false, code: 'WALLET_SESSION_REQUIRED' };
+    universalRecord.read = async () => own;
+    accountRecord.read = async () => ({ ok: true, value: { verdict: 'RECONCILED', owner: OWNER, workflow } });
+    await reload();
+    expect(store.sequenceRestore).toBeNull();
+    expect(store.sequence?.completed.map(step => step.runKey)).toEqual([bridgeRun, stepTwo]);
+  });
+  it('KAN-126: a read that failed is not a missing session: the step stays withheld and no sign-in is asked for', async () => {
+    const workflow = await running('workflow-running-6');
+    answer(workflow, { ok: false, code: 'WALLET_SESSION_REQUIRED' });
+    accountRecord.read = async () => ({ ok: false, code: 'UNREAD' });
+    await reload();
+    const asked = store.sequenceRestore!.retry(); await settle();
+    expect(await asked).toEqual({ settled: false, signIn: false });
+    expect(store.sequenceRestore).toMatchObject({ status: 'UNVERIFIED', step: 2 });
+  });
+  it('KAN-126: a step edited, reloaded and edited back is still the one that may have run', async () => {
+    const workflow = await running('workflow-running-8'), unread = { ok: false, code: 'WALLET_SESSION_REQUIRED' };
+    answer(workflow, unread); await reload();
+    expect(store.sequenceRestore).toMatchObject({ status: 'UNVERIFIED', step: 2 });
+    const saved = store.state.workflow, second = saved.nodes.at(-1)!;
+    const edited = { ...saved, nodes: saved.nodes.map(node => node === second ? { ...node, userConstraints: JSON.parse(JSON.stringify(node.userConstraints).replace('"1000000"', '"900000"')) } : node) } as Workflow;
+    expect(JSON.stringify(edited)).not.toBe(JSON.stringify(saved));
+    persistEditor({ setItem: (key, value) => storage.set(key, value) }, edited); await reload();
+    // What it was edited into is a new action.
+    expect(store.sequenceRestore).toBeNull();
+    store.restoreWorkflow(saved as SemanticWorkflow); await settle();
+    expect(store.sequenceRestore).toMatchObject({ status: 'UNVERIFIED', step: 2 });
+  });
+  it('KAN-126: a record that proves nothing was sent releases the step; one only prepared does not', async () => {
+    const workflow = await running('workflow-running-7'), attempts = (state: string) => ({ ok: true, value: { verdict: 'PENDING', workflow, attempts: [{ step: 'APPROVE', state: 'CONFIRMED' }, { step: 'DEPOSIT', state }] } });
+    answer(workflow, attempts('PREPARED'));
+    await reload();
+    expect(store.sequenceRestore).toMatchObject({ status: 'UNVERIFIED', step: 2 });
+    answer(workflow, attempts('CANCELLED'));
+    await reread();
+    expect(store.sequenceRestore).toBeNull(); expect(store.sequence).toMatchObject({ cursor: 1 });
+    expect(JSON.parse(storage.get(SEQUENCE_RUN_STORAGE_KEY + 'workflow-running-7')!).completed.map((item: { runKey: string }) => item.runKey)).toEqual([bridgeRun]);
   });
 });
 
@@ -379,7 +426,7 @@ describe('BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: staged position choice', () => {
   const manage = (c: LiquidityPositionChoice) => ({ type: 'MANAGE_LIQUIDITY_POSITION' as const, choice: c, pool, source: 'CHAT' as const, baseRevision: store.state.workflow.revision });
 
   it('BUILD-FLOFI-PRODUCT-FIX-009 (P01): a completed operation reads as completed in a later visit, and is offered again only when its owner prepares it again', async () => {
-    const settle = async () => { for (let turn = 0; turn < 6; turn++) { await Promise.resolve(); render(true); } };
+    const settle = async () => { for (let turn = 0; turn < 16; turn++) { await Promise.resolve(); render(true); } };
     const visit = async () => { host.unmount(); host = new HookHarness(); render(true); await settle(); };
     render(true);
     expect(store.commitChatCommand(manage(choice('DECREASE', 2_500)))).toMatchObject({ ok: true }); render(true);

@@ -5,6 +5,9 @@ import { createBaseSepoliaReviewContext, createReviewContext, lintWorkflow, type
 import { parseLocalCommand } from './commands';
 import { editorReducer, initialEditor, type EditorState } from './editor';
 import type { Workflow } from './initial-workflow';
+import { commandIsValid, type Command } from './commands';
+import { deliveryShare, exactAmount } from './node-declaration';
+import { canvasWorkflowOfStrategy, editorWorkflowStrategy } from '../editor/workflow-strategy';
 import { boundAmount, boundProjection, deliveredByRecord, fundingAllocations, sequenceCursor, stepNodeKey, stepRuntimeWorkflow, validCompletions, workflowSequence, type CompletedStep } from './workflow-sequence';
 import { readConcentratedLiquidity, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { amountsFromOwnerRecord } from '../workflow-runs/received-amounts';
@@ -333,4 +336,61 @@ it('binds a Solana bridge to a fresh native ETH swap only for the proven Base US
   expect(next.bound).toBe('478942');
   expect(amountOf(next.workflow!)).toBe('478942');
   expect(swap.output).toEqual({ chainId: 'eip155:8453', address: null, decimals: 18 });
+});
+
+describe('BUILD-FLOFI-PRODUCT-RELIABILITY-001 (P03): "50% of what I received"', () => {
+  const SWAP = 'swap 10 USDC to WETH on Base slippage 100 bps', HALF = 'swap 0.002 WETH to USDC on Base slippage 100 bps';
+  const sequenceOf = (shares?: readonly (number | null)[]): Command => {
+    const first = parseLocalCommand(SWAP, initialEditor().workflow, context, OWNER), one = editorReducer(initialEditor(), first, context).workflow;
+    return { type: 'ADD_SEQUENCE', steps: [first, parseLocalCommand(HALF, one, context, OWNER)], source: 'CHAT', baseRevision: 0, ...shares ? { shares } : {} } as Command;
+  };
+  const authored = (shares?: readonly (number | null)[]) => { const next = editorReducer(initialEditor(), sequenceOf(shares), context); expect(next.error).toBeNull(); return next; };
+  const financial = (workflow: Workflow) => workflow.nodes.filter(node => !node.actionType.startsWith('mock-'));
+  const received = (amount: string): CompletedStep[] => [{ nodeId: 'node-002', node: '', received: amount, runKey: 'first' }];
+  it('takes that part of the amount delivered, whatever was quoted; an amount of its own stays a limit', () => {
+    const share = workflowSequence(authored([null, 5_000]).workflow, lint)!.steps[1]!, limit = workflowSequence(authored().workflow, lint)!.steps[1]!;
+    // Quoted 0.004 WETH, so half was 0.002. Less, more and exactly that arrived.
+    for (const [arrived, half, capped] of [['3000000000000000', '1500000000000000', '2000000000000000'], ['5000000000000000', '2500000000000000', '2000000000000000'],
+      ['4000000000000000', '2000000000000000', '2000000000000000'], ['1000000000000000', '500000000000000', '1000000000000000']] as const) {
+      expect(boundAmount(share, received(arrived))).toBe(half);
+      expect(fundingAllocations(share, received(arrived))).toMatchObject([{ used: half }]);
+      expect(boundAmount(limit, received(arrived))).toBe(capped);
+      const runs = stepRuntimeWorkflow(share, received(arrived), context).workflow!;
+      expect(amountOf(runs)).toBe(half); expect(deliveryShare(runs.nodes[0])).toBeNull(); expect(() => lint(runs)).not.toThrow();
+    }
+    // Nothing proven, nothing bound; and it never takes what an earlier step already used.
+    expect(boundAmount(share, [])).toBeNull();
+    const used = [{ ...received('4000000000000000')[0]!, allocations: [{ fundedBy: 0, input: share.input!, used: '3000000000000000' }] }];
+    expect(boundAmount(share, used)).toBe('1000000000000000');
+  });
+  it('is kept by other edits and by its own amount set again, and ends when the person sets another amount or its delivery is gone', () => {
+    const state = authored([null, 5_000]), [first, second] = financial(state.workflow).map(node => node.nodeId);
+    const edit = (command: Record<string, unknown>) => { const next = editorReducer(state, { source: 'CHAT', baseRevision: state.workflow.revision, ...command } as Command, context); expect(next.error).toBeNull(); return financial(next.workflow); };
+    expect(deliveryShare(financial(state.workflow)[1])).toBe(5_000);
+    expect(deliveryShare(edit({ type: 'SET_SWAP_AMOUNT', nodeId: first, amount: '20' })[1])).toBe(5_000);
+    expect(deliveryShare(edit({ type: 'SET_SWAP_AMOUNT', nodeId: second, amount: '0.001' })[1])).toBeNull();
+    const alone = edit({ type: 'REMOVE', nodeId: first });
+    expect(alone).toHaveLength(1); expect(deliveryShare(alone[0])).toBeNull(); expect(exactAmount(alone[0])).toBe(false);
+  });
+  it('is the engine\'s own share binding in a run signed at once, which never passes the amount shown, and reads back to the same card', () => {
+    const run = editorWorkflowStrategy(authored([null, 5_000]).workflow);
+    if (!run.ok) throw new Error(run.code);
+    expect(run.strategy).toMatchObject({ bindings: [{ step: 1, amountFrom: 0, consume: 'PERCENT', bps: 5_000 }] });
+    const plain = editorWorkflowStrategy(authored().workflow);
+    expect(plain.ok && plain.strategy).toHaveProperty('bindings', [{ step: 1, amountFrom: 0 }]);
+    expect(plain.ok && plain.workflowHash).not.toBe(run.workflowHash);
+    const back = canvasWorkflowOfStrategy(run.strategy);
+    expect(back.ok && back.workflowHash).toBe(run.workflowHash);
+    expect(back.ok && deliveryShare(financial(back.workflow)[1])).toBe(5_000);
+  });
+  it('survives a plan read back from PostgreSQL, whose keys come in another order, and an edit of the step\'s slippage', () => {
+    const reorder = (value: unknown): unknown => Array.isArray(value) ? value.map(reorder) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).reverse().map(([key, item]) => [key, reorder(item)])) : value;
+    const workflow = reorder(authored([null, 5_000]).workflow) as Workflow, step = financial(workflow)[1]!;
+    const next = editorReducer({ workflow, error: null }, { type: 'SET_SLIPPAGE', nodeId: step.nodeId, slippage: '50', source: 'CANVAS', baseRevision: workflow.revision } as Command, context);
+    expect(next.error).toBeNull(); expect(deliveryShare(financial(next.workflow)[1])).toBe(5_000);
+  });
+  it('accepts only whole parts of a delivery, one entry per step', () => {
+    expect(commandIsValid(sequenceOf([null, 5_000]))).toBe(true);
+    for (const shares of [[null, 0], [null, 10_000], [null, 12.5], [5_000, null], [null, null], [null], [null, '5000']]) expect(commandIsValid({ ...sequenceOf(), shares })).toBe(false);
+  });
 });

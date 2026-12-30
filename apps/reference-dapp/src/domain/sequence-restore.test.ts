@@ -5,7 +5,7 @@ import { lintWorkflow } from '@defi-workflow-engine/reference-linter';
 import { CopilotSession, act, intent } from './copilot-session.test-harness';
 import { setActiveNetworkScope } from './network-scope';
 import { sameStepKeys, sameStepNode, sequenceCursor, stepNodeKey, stepRuntimeWorkflow, validCompletions, workflowSequence } from './workflow-sequence';
-import { completedByRecord, followedPointers, keptPointers, openRecord, ownerByRecord, payerByRecord, proveCompletions, storedCompletions, type RecordReader, type StoredCompletion } from './sequence-restore';
+import { completedByRecord, followedPointers, keptPointers, releasedByRecord, openRecord, ownerByRecord, payerByRecord, proveCompletions, storedCompletions, type RecordReader, type StoredCompletion } from './sequence-restore';
 import { registerFixtureCatalogs, resetNetworkCatalogs } from './intelligence/intelligence.test-harness';
 
 beforeAll(registerFixtureCatalogs);
@@ -167,7 +167,11 @@ describe('BUILD AAVE-V3-EXPANSION-001 sequence restoration after a refresh', () 
     // Two proven amounts that disagree stay unverified (retry), never a new step and never a funded one.
     expect(await proveCompletions(pointer('5'), s.workflow, sequence, read(record(proof)))).toEqual({ unreadable: true, proven: [] });
     // A bridge that is not reconciled is withheld for another status check.
-    expect(await proveCompletions(pointer(null), s.workflow, sequence, read({ ...record(proof), verdict: 'PENDING' }))).toEqual({ unreadable: true, proven: [], open: false });
+    expect(await proveCompletions(pointer(null), s.workflow, sequence, read({ ...record(proof), verdict: 'PENDING' }))).toEqual({ unreadable: true, proven: [], open: false, signIn: true });
+    // KAN-126: one on its way needs nothing of its wallet. One whose answer was lost does: this browser may hold what its record never got.
+    const sent = (state: string) => read({ ...record(proof), verdict: 'PENDING', attempts: [{ step: 'DEPOSIT', state }] });
+    expect(await proveCompletions(pointer(null), s.workflow, sequence, sent('PENDING'))).toEqual({ unreadable: true, proven: [], open: true });
+    expect(await proveCompletions(pointer(null), s.workflow, sequence, sent('SUBMISSION_RESULT_UNKNOWN'))).toEqual({ unreadable: true, proven: [], open: true, signIn: true });
     // The proven delivery binds the Aave Supply: a below-cap delivery re-authors the Supply at exactly what arrived (same USDC, 6 decimals);
     // a zero delivery binds nothing; an unproven delivery binds nothing and the Supply keeps no runtime amount of its own.
     const supplyStep = sequence.steps[1]!, below = await proveCompletions(pointer(null), s.workflow, sequence, read(record({ ...proof, amount: '9500000' }, '9500000')));
@@ -268,5 +272,46 @@ describe('BUILD-FLOFI-EXECUTION-CONTINUITY-FIX-001: what ran, and who pays', () 
     const order = { owner: 'payer-wallet', review: { recipient: '0x' + 'ab'.repeat(20), route: { sourceChain: 'solana:mainnet', destinationChain: 'eip155:42161' } } };
     expect(payerByRecord('universal', order)).toBe('payer-wallet'); expect(ownerByRecord('universal', order)).toBe('0x' + 'ab'.repeat(20)); expect(payerByRecord('universal', null)).toBeNull();
     expect(payerByRecord('solana-transfer', { review: { owner: 'sender' } })).toBe('sender');
+  });
+});
+
+describe('KAN-126: what proves that nothing of a step was sent', () => {
+  const workflow = { workflowId: 'w', nodes: [{ nodeId: 'n' }] }, run = (attempts: unknown, extra: object = {}) => ({ verdict: 'PENDING', review: { workflow }, attempts, ...extra });
+  const says = (record: unknown, kind = 'universal') => releasedByRecord(kind, record, 'w', 'n');
+  it('is its own record, with every request ended before a chain or undone by one; a confirmed approval moves nothing', () => {
+    expect(says(run([]))).toBe(true);
+    for (const state of ['CANCELLED', 'NOT_SUBMITTED', 'EXPIRED', 'REVERTED']) expect([state, says(run([{ step: 'APPROVE', state: 'CONFIRMED' }, { step: 'DEPOSIT', state }]))]).toEqual([state, true]);
+  });
+  it('is a bridge proven refunded, and a Solana transaction the chain proved expired or failed whole, as their services record them', () => {
+    const refunded = (chainId: string) => run([{ step: 'DEPOSIT', state: 'CONFIRMED' }], { verdict: 'REFUNDED', review: { workflow, route: { sourceChain: 'eip155:8453' } }, refund: { chainId } });
+    expect(says(refunded('eip155:8453'))).toBe(true); expect(says(refunded('eip155:8453'), 'supply')).toBe(false);
+    // Paid back on the other network: the step's own funds are not where it spends them from.
+    expect(says(refunded('eip155:42161'))).toBe(false); expect(says({ ...refunded(''), refund: { amount: '1' } })).toBe(false); expect(says({ ...refunded(''), refund: { amount: '1' } }, 'router')).toBe(true);
+    expect(says(run([{ step: 'DEPOSIT', state: 'NOT_FOUND', note: 'ROUTER_SUBMISSION_EXPIRED_NOT_EXECUTED' }], { verdict: 'FAILED' }), 'router')).toBe(true);
+    expect(says(run([{ step: 'DEPOSIT', state: 'NOT_FOUND', note: 'UNIVERSAL_TRANSACTION_EXPIRED_NOT_EXECUTED' }]))).toBe(true);
+    const one = (state: string, verdict: string) => ({ verdict, review: { workflow }, attempt: { state } });
+    for (const kind of ['solana-swap', 'solana-transfer']) {
+      for (const state of ['EXPIRED', 'NOT_FOUND']) expect(says(one(state, 'NOT_EXECUTED'), kind)).toBe(true);
+      expect(says(one('REVERTED', 'DIVERGENT'), kind)).toBe(true);
+      expect(says(one('RECONCILIATION_REQUIRED', 'DIVERGENT'), kind)).toBe(false); expect(says(one('NOT_FOUND', 'PENDING'), kind)).toBe(false);
+    }
+    expect(says(one('NOT_FOUND', 'NOT_EXECUTED'))).toBe(false);
+  });
+  it('is not a refusal the wallet reported, nor a relayed transaction that reverted', () => {
+    for (const note of ['UNIVERSAL_REJECTED', 'ROUTER_WALLET_UNAUTHORIZED', 'ROUTER_WALLET_METHOD_UNSUPPORTED']) expect(says(run([{ step: 'DEPOSIT', state: 'CANCELLED', note }]))).toBe(false);
+    for (const note of ['UNIVERSAL_WALLET_NOT_SUBMITTED', 'ROUTER_REVIEW_EXPIRED']) expect(says(run([{ step: 'DEPOSIT', state: 'CANCELLED', note }]))).toBe(true);
+    // A Solana wallet that gave no signed bytes left nothing that could be sent.
+    expect(says(run([{ step: 'DEPOSIT', state: 'CANCELLED', note: 'UNIVERSAL_REJECTED', ecosystem: 'SOLANA' }]))).toBe(true);
+    expect(says(run([{ step: 'DEPOSIT', state: 'REVERTED', receipt: { submissionKind: 'DELEGATED_SINGLE' } }]))).toBe(false); expect(says(run([{ step: 'DEPOSIT', state: 'REVERTED', receipt: { submissionKind: 'DIRECT' } }]))).toBe(true);
+  });
+  it('is never a request that may have left, an unknown result, a divergence, a finished run, another step, or a record nobody read', () => {
+    for (const state of ['PREPARED', 'SUBMITTING', 'PENDING', 'SUBMISSION_RESULT_UNKNOWN', 'NOT_FOUND', 'REJECTED', 'CONFIRMED', undefined]) expect([state, says(run([{ step: 'DEPOSIT', state }]))]).toEqual([state, false]);
+    for (const verdict of ['RECONCILED', 'DIVERGENT', undefined]) expect(says(run([], { verdict }))).toBe(false);
+    expect(says(run([], { divergence: { code: 'X' } }))).toBe(false);
+    expect(says(run(undefined))).toBe(false); expect(says(run([null]))).toBe(false);
+    for (const record of [null, undefined, {}, { verdict: 'PENDING', attempts: [] }]) expect(says(record)).toBe(false);
+    expect(releasedByRecord('universal', run([]), 'other', 'n')).toBe(false); expect(releasedByRecord('universal', run([]), 'w', 'other')).toBe(false);
+    // A grouped run and a pool say how they ended by their own runtime.
+    expect(says(run([]), 'workflow-run')).toBe(false); expect(says(run([]), 'uniswap-pool')).toBe(false);
   });
 });

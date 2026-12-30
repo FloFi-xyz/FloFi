@@ -41,6 +41,7 @@ export type ReviewSummaryPanelProps = {
   sequence?: SequencePresentation | null;
   /** The Canvas stays whole when the runtime simulates only its current step. */
   canvasWorkflow?: Workflow;
+  /** P08: as `GroupedSimulationPanel`'s: the steps are already on screen, so Simulate lists none of them again before it has a result. */ planShown?: boolean;
   /**
    * BUILD-FLOFI-UX-EDITOR-FINOPS-001: `simulate` (default) is the B2 Simulate panel — no authorization language, its one primary action inside
    * (`action`); `execute` is the Review the owner authorizes from the Execute stage (C1 valid, C2 expired), whose one action is the footer's.
@@ -250,7 +251,7 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
     {props.sequenceNote && <p className="review-panel-sequence" role="note">{props.sequenceNote}</p>}
     {/* UX-01: the result in the same card language as before the simulation (icons, amounts on their own line, network pill), then its costs. */}
     {showResult ? <>{!position && stepCard('icons')}<dl className="review-panel-rows simulation-result-rows review-decision-rows">{resultRows}</dl></>
-      : <OperationSummary workflow={canvas} context={context} heading={null} variant="icons"/>}
+      : !props.planShown && <OperationSummary workflow={canvas} context={context} heading={null} variant="icons"/>}
     {showResult && stepStates}
     {showResult && nativeSwap && (approvalFeeOnly && !quote?.networkFee || !sim.fees.some(line => line.treatment === 'CEILING' || isIncludedNetworkFee(line))) &&
       <p className="review-panel-note">{t('The network fee is not yet available. Check it before authorizing.')}</p>}

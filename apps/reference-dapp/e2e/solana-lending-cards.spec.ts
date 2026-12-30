@@ -137,9 +137,10 @@ async function simulateInProduct(page: Page, protocol: Protocol, summary: RegExp
   await page.getByRole('button', { name: 'Simulate workflow', exact: true }).click();
   await walletSlot(page).getByRole('button', { name: 'Connect Wallet', exact: true }).click();
   await chooseWallet(page, MOCKED_SOLANA_WALLET, 'Solana');
-  const simulation = page.getByRole('region', { name: 'Simulation', exact: true });
   await simulateStageAction(page).getByRole('button', { name: 'Simulate workflow', exact: true }).click();
-  await expect(simulation.getByRole('region', { name: 'Workflow actions', exact: true })).toContainText(summary, { timeout: 60_000 });
+  // P08: the step is on its card; the panel does not repeat it before a result it can present.
+  const step = page.locator('.simulate-workspace .composer-card');
+  await expect(step).toHaveCount(1); await expect(step).toContainText(summary);
   // Protocol-native words on Simulate too: a Solana run is never described with Aave's health factor.
   await expect(page.locator('body')).not.toContainText(/health factor/i);
   const pattern = protocol === 'kamino-lend' ? /^kamino-[a-f0-9]{32}$/ : /^jlend-[a-f0-9]{32}$/;
@@ -220,7 +221,7 @@ test('Kamino Lend: a USDC supply on the Supply card — Solana, protocol, market
   await expect(card.locator('.composer-chain')).toHaveText('Solana');
   await enterAmount(page, card, 'USDC', '10');
   expect(await lendingNode(page)).toMatchObject({ actionType: 'supply', protocol: 'kamino-lend', amount: { amount: '10000000', asset: { decimals: 6 } } });
-  const id = await simulateInProduct(page, 'kamino-lend', /Supply\s*10 USDC · Kamino Main Market · USDC/);
+  const id = await simulateInProduct(page, 'kamino-lend', /Supply[\s\S]*Kamino Lend[\s\S]*10[\s\S]*USDC/);
   await mockedBoundary(page, 'kamino-lend');
   const review = await lendingReview(page, 'kamino-lend', id);
   // Authorization never exceeds the owner's amount.
@@ -245,7 +246,7 @@ test('Jupiter Lend: a USDC borrow from the SOL/USDC Borrow vault against SOL col
   await chooseLendingMarket(page, card, 'Jupiter Lend', 'USDC · Borrow vault SOL/USDC');
   await enterAmount(page, card, 'USDC', '5');
   expect(await lendingNode(page)).toMatchObject({ actionType: 'borrow', protocol: 'jupiter-lend', amount: { amount: '5000000', asset: { decimals: 6 } } });
-  const id = await simulateInProduct(page, 'jupiter-lend', /Borrow\s*5 USDC · Jupiter Lend/);
+  const id = await simulateInProduct(page, 'jupiter-lend', /Borrow[\s\S]*Jupiter Lend[\s\S]*5[\s\S]*USDC/);
   await mockedBoundary(page, 'jupiter-lend');
   const review = await lendingReview(page, 'jupiter-lend', id);
   expect(review.summary).toMatchObject({ Operation: 'Borrow', Protocol: 'Jupiter Lend', 'Receives at least': '5 USDC', Position: 'Jupiter Lend vault position',

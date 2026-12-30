@@ -143,16 +143,17 @@ async function prepared(page: Page, operation: Operation, run: string | null = n
   expect(await orcaRun(page)).toBe(run);
   await expectNothingAsked(page);
 }
-/** The stage panel of a position workflow: it names the operation (its canonical marker) and the position, and never a deposit's amounts. */
+/** The Simulate stage of a position workflow: the panel carries the operation (its canonical marker), the step's card names the position (P08: the panel does not repeat it before a result), and neither shows a deposit's amounts. */
 async function expectOperationPresented(page: Page, panel: string, operation: Operation, subject: string) {
   const section = page.locator(`section${panel}[data-position-operation="${operation}"]`);
   await expect(section).toBeVisible();
-  await expect(section).toContainText(subject);
-  await expect(section).not.toContainText(/Expected pool contribution|Contribuição esperada|Deposit at most|Depositar no máximo/);
+  const step = page.locator('.simulate-workspace .composer-card');
+  await expect(step).toHaveCount(1); await expect(step).toHaveAttribute('data-position-operation', operation); await expect(step).toContainText(subject);
+  for (const shown of [section, step]) await expect(shown).not.toContainText(/Expected pool contribution|Contribuição esperada|Deposit at most|Depositar no máximo/);
 }
 /**
  * Create's ONE action simulates the staged operation (read-only): Simulate opens with a fresh `orcalp-` run of the in-process MOCKED runtime. The
- * Simulate panel names that operation and position; a MOCKED result's figures are never presented as the product's own (no result rows).
+ * Simulate stage names that operation and position; a MOCKED result's figures are never presented as the product's own (no result rows).
  */
 async function simulate(page: Page, operation: Operation, subject: string, language: Language = 'EN', previous: string | null = null): Promise<string> {
   const W = WORDS[language], sent = await orcaSent();

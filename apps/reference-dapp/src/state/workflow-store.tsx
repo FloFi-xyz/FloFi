@@ -27,7 +27,7 @@ import { singleAmountProposalTarget } from '../domain/composer-presentation';
 import { createCryptoActionNode, type CryptoActionInput, type CryptoSelection, type CryptoSelections } from '../domain/crypto-action-picker';
 import { isPristineDraft } from '../domain/initial-workflow';
 import { compositionWorkflow, fundingAllocations, sameStepKeys, sameStepNode, sequenceCursor, sequenceOrder, stepAssets, stepNodeKey, stepRuntimeWorkflow, validCompletions, workflowSequence, type CompletedStep, type SequenceStep, type WorkflowSequence } from '../domain/workflow-sequence';
-import { followedPointers, keptPointers, proveCompletions, SEQUENCE_RUN_STORAGE_KEY, storedCompletions, type StoredCompletion } from '../domain/sequence-restore';
+import { followedPointers, keptPointers, proveCompletions, RECORD_NEEDS_SIGN_IN, SEQUENCE_RUN_STORAGE_KEY, storedCompletions, type StoredCompletion } from '../domain/sequence-restore';
 import { SETTLEMENT_SYNC_MS } from '../domain/settlement-sync';
 import { useVisiblePoll } from './settlement-sync';
 import { editorStorage, persistEditor, readPersistedEditor } from '../domain/editor-persistence';
@@ -47,6 +47,7 @@ import { uniswapLiquidityStatus } from '../app/uniswap-liquidity-action';
 import { SOLANA_DEVNET_TRANSFER } from '@defi-workflow-engine/action-registry';
 import { routerStatus } from '../app/router-action';
 import { universalStatus } from '../app/universal-router-action';
+import { accountRunRecord } from '../app/run-record-action';
 import { ROUTER_NETWORK_OPTIONS, type RouterNetwork } from '../domain/router-authoring';
 import { batchDraftWithSavedAsset, checkBatchPaymentDraft, defaultBatchPaymentDraft, normalizeBatchPaymentDraft, savedBatchPayment, type BatchPaymentInput } from '../domain/batch-payment-authoring';
 import type { WalletEnvironment } from '../wallet/environment';
@@ -227,7 +228,8 @@ const sameBatchInput = (a: BatchPaymentInput, b: BatchPaymentInput) => JSON.stri
 /** A step's own reconciled run: delivered amount, durable run id, runtime and the wallet that executed it (from its record). */
 export type StepCompletion = { readonly received: string | null; readonly runKey: string | null; readonly kind?: string; readonly owner?: string | null };
 export type SequenceRestore = { readonly status: 'CHECKING' | 'UNVERIFIED' | 'COMPLETED'; readonly step: number; readonly kind: string; readonly runKey: string;
-  /** Its record was read and its run is still open: it ran, so it can never be declared as not run. */ readonly open: boolean; retry(): void; discard(): void };
+  /** Its record was read and its run is still open: it ran, so it can never be declared as not run. */ readonly open: boolean;
+  /** KAN-126: reads the record again; true once it no longer withholds the step. `signIn`: only its own wallet's sign-in opens the record. */ retry(): Promise<{ readonly settled: boolean; readonly signIn: boolean }> };
 type RestoreState = { readonly workflowId: string; readonly status: SequenceRestore['status']; readonly pointers: readonly StoredCompletion[]; readonly proven: number; readonly open?: boolean };
 const completionPointers = (completed: readonly CompletedStep[]): readonly StoredCompletion[] => completed.flatMap(done => done.kind && done.runKey
   ? [{ nodeId: done.nodeId, node: done.node, kind: done.kind, runKey: done.runKey, received: done.received }] : []);
@@ -299,18 +301,33 @@ async function readSequenceRecord(kind: string, runKey: string, sourceChain?: st
     const result = await editorSingleRunRecord(runKey, card).catch(() => null);
     return result?.ok ? result.value : null;
   }
+  // KAN-126: a bridge's own status answers to its wallet's session. The account that holds the wallet reads the same record without one, so a session that ended
+  // never makes a recorded bridge unknown. A failed read is not a missing session: only the latter may lead to a sign-in.
+  const ofAccount = async () => {
+    const result = await accountRunRecord(runKey).catch(() => ({ ok: false as const, code: 'UNREAD' as const }));
+    return result.ok ? { record: result.value } : { held: result.code !== 'NOT_HELD' };
+  };
+  const SESSION = /^(?:WALLET_SESSION_(?:REQUIRED|EXPIRED|INVALID)|RUN_OWNER_MISMATCH)$/;
   if (kind === 'router') {
+    const account = await ofAccount();
+    if ('record' in account) return account.record;
     // The Router keeps one store per network; the run id names no network, so each is asked (read-only) until one holds it.
     for (const network of Object.keys(ROUTER_NETWORK_OPTIONS) as RouterNetwork[]) {
       const result = await routerStatus(network, runKey).catch(() => null);
       if (result?.ok) return result.value;
+      // Without a session every network gives the same answer.
+      if (result?.code === RECORD_NEEDS_SIGN_IN) { if (account.held) return null; throw new Error(RECORD_NEEDS_SIGN_IN); }
     }
     return null;
   }
   if (kind === 'universal') {
     // P0 hotfix (FIX 2): read as the wallet of the step's source ecosystem (that session is the run's owner; the server enforces it). Read-only.
     const result = await universalStatus(sourceChain?.startsWith('solana:') ? 'SOLANA' : 'EVM', runKey).catch(() => null);
-    return result?.ok ? result.value : null;
+    if (result?.ok) return result.value;
+    const account = await ofAccount();
+    if ('record' in account) return account.record;
+    if (!account.held && result && SESSION.test(result.code)) throw new Error(RECORD_NEEDS_SIGN_IN);
+    return null;
   }
   if (kind === 'solana-lending') {
     // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the run id names its protocol (`kamino-…` Kamino Lend, `jlend-…` Jupiter Lend). Read-only.
@@ -636,20 +653,26 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     // Offered as not yet run. A step added to it instead continues after the stored run, proven again then.
     if (!sequenceRef.current.sequence) setSequenceRun(run => run.workflowId === workflowId && run.completed.length ? { workflowId, completed: [] } : run);
   }, []);
-  const proveStored = useCallback((workflowId: string, pointers: readonly StoredCompletion[], isCancelled: () => boolean) => {
+  const proveStored = useCallback((workflowId: string, pointers: readonly StoredCompletion[], isCancelled: () => boolean): Promise<{ readonly settled: boolean; readonly signIn: boolean }> => {
     const { sequence, workflow } = sequenceRef.current, current = sequence ?? soleStep(workflow);
-    if (!current || workflow.workflowId !== workflowId) return;
+    if (!current || workflow.workflowId !== workflowId) return Promise.resolve({ settled: false, signIn: false });
     const before = restoreRef.current?.workflowId === workflowId ? restoreRef.current : null;
     setRestore({ workflowId, status: 'CHECKING', pointers, proven: before?.proven ?? 0, ...before?.open ? { open: true } : {} });
-    const settle = (proven: readonly CompletedStep[], unreadable: boolean, open?: boolean) => { if (!isCancelled()) settleStored(workflowId, pointers, !sequence, proven, unreadable, open); };
-    void proveCompletions(pointers, workflow, current, readSequenceRecord).then(({ proven, unreadable, open }) => settle(proven, unreadable, open), () => settle([], true));
+    const settle = (proven: readonly CompletedStep[], unreadable: boolean, open?: boolean, released?: true) => { if (!isCancelled()) settleStored(workflowId, pointers, !sequence, proven, unreadable, open, released); };
+    return proveCompletions(pointers, workflow, current, readSequenceRecord).then(({ proven, unreadable, open, released, signIn }) => {
+      // A pointer whose step was edited since is kept: undoing that edit, also after a reload, brings back the step that may have run.
+      const left = proven.length < pointers.length && !(!sequence && proven.length > 0);
+      settle(proven, unreadable || left, open, released); return { settled: !unreadable || released === true, signIn: signIn === true };
+    }, () => { settle([], true); return { settled: false, signIn: false }; });
   }, []);
-  const settleStored = useCallback((workflowId: string, pointers: readonly StoredCompletion[], alone: boolean, proven: readonly CompletedStep[], unreadable: boolean, open?: boolean) => {
+  const settleStored = useCallback((workflowId: string, pointers: readonly StoredCompletion[], alone: boolean, proven: readonly CompletedStep[], unreadable: boolean, open?: boolean, released?: true) => {
     // A check that outlived its workflow (another one is open now) changes nothing.
     if (sequenceRef.current.workflow.workflowId !== workflowId || alone && soleRunShown.current === workflowId) return;
     // Completed, and its owner asked for it again (a saved plan, a position operation): nothing to withhold.
     if (alone && !unreadable && askedAgain.current === workflowId) { setRestore(null); return; }
     if (proven.length) setSequenceRun(run => run.workflowId === workflowId && run.completed.length > proven.length ? run : { workflowId, completed: proven });
+    // KAN-126: the step's own record proves that its run is over and moved nothing. It is an ordinary step again, with its own simulation, Review and signature. Nothing else releases it.
+    if (released) { try { storePointers(workflowId, pointers.slice(0, proven.length)); } catch { /* storage is optional */ } setRestore(null); return; }
     // A read that failed says nothing about the run: one already known to be open stays so, and can never be declared as not run.
     setRestore(before => unreadable || alone && proven.length ? { workflowId, status: unreadable ? 'UNVERIFIED' : 'COMPLETED', pointers, proven: proven.length,
       open: open ?? Boolean(before?.workflowId === workflowId && before.open && proven.length <= before.proven) } : null);
@@ -661,8 +684,9 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
   useVisiblePoll({ due: restore?.status === 'UNVERIFIED' && restore.workflowId === state.workflow.workflowId, id: restore?.workflowId ?? null, everyMs: SETTLEMENT_SYNC_MS, read: async stopped => {
     const shown = restoreRef.current, { sequence, workflow } = sequenceRef.current, current = sequence ?? soleStep(workflow);
     if (!current || shown?.status !== 'UNVERIFIED' || workflow.workflowId !== shown.workflowId) return;
-    const { proven, unreadable, open } = await proveCompletions(shown.pointers, workflow, current, readSequenceRecord);
+    const { proven, unreadable, open, released } = await proveCompletions(shown.pointers, workflow, current, readSequenceRecord);
     if (stopped() || restoreRef.current !== shown) return;
+    if (released) { settleStored(shown.workflowId, shown.pointers, !sequence, proven, unreadable, open, released); return; }
     if (proven.length <= shown.proven) { if (open !== undefined && open !== Boolean(shown.open)) setRestore({ ...shown, open }); return; }
     settleStored(shown.workflowId, shown.pointers, !sequence, proven, unreadable || Boolean(sequence) && proven.length < shown.pointers.length, open);
   } });
@@ -679,7 +703,7 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     // its runtime shows another workflow's run by now: it is read again, never offered as new.
     if (done.length && (pointers.length <= done.length || done.some((step, index) => pointers[index]!.runKey !== step.runKey))) return;
     let cancelled = false;
-    proveStored(workflowId, pointers, () => cancelled);
+    void proveStored(workflowId, pointers, () => cancelled);
     return () => { cancelled = true; setRestore(current => current?.workflowId === workflowId && current.status === 'CHECKING' ? null : current); };
   }, [state.workflow.workflowId, sequence === null, proveStored, persistCanvas]);
   const sequenceRestore = useMemo((): SequenceRestore | null => {
@@ -689,13 +713,7 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     const index = completed.length, pointer = restore.pointers[index], step = steps[index], node = step && state.workflow.nodes.find(item => item.nodeId === step.nodeId);
     if (!pointer || !step || !node || pointer.nodeId !== step.nodeId || !sameStepNode(pointer.node, node)) return null;
     return { status: restore.status, step: index + 1, kind: pointer.kind, runKey: pointer.runKey, open: Boolean(restore.open),
-      retry: () => { if (restoreRef.current?.status === 'UNVERIFIED') proveStored(restore.workflowId, restore.pointers, () => false); },
-      discard: () => {
-        const current = restoreRef.current;
-        if (!current || current.status !== 'UNVERIFIED') return;
-        try { localStorage.setItem(SEQUENCE_RUN_STORAGE_KEY + current.workflowId, JSON.stringify({ workflowId: current.workflowId, completed: current.pointers.slice(0, Math.max(current.proven, sequenceRef.current.completed.length)) })); } catch { /* storage is optional */ }
-        setRestore(null);
-      } };
+      retry: () => restoreRef.current?.status === 'UNVERIFIED' ? proveStored(restore.workflowId, restore.pointers, () => false) : Promise.resolve({ settled: false, signIn: false }) };
   }, [restore, state.workflow, sequence, completed, proveStored]);
   const completeSequenceStep = useCallback((index: number, completion: StepCompletion) => {
     const { sequence, completed, workflow } = sequenceRef.current, step = sequence?.steps[index], node = step && workflow.nodes.find(item => item.nodeId === step.nodeId);
@@ -740,7 +758,9 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
       if (next) storePointers(workflow.workflowId, next);
     } catch { /* storage is optional: the runtime's own pointer still names the run */ }
     // The runtime shows this very run now, so nothing is withheld for it any more.
-    setRestore(current => current?.workflowId === workflow.workflowId && current.status === 'UNVERIFIED' && current.pointers[index]?.runKey === runKey ? null : current);
+    setRestore(current => current?.workflowId === workflow.workflowId && current.status === 'UNVERIFIED' && (current.pointers[index]?.runKey === runKey
+      // Or it shows the run of what the step was edited into, which is the one remembered from here.
+      || open && current.pointers[index] !== undefined && !sameStepNode(current.pointers[index]!.node, node)) ? null : current);
   }, []);
   const executedNodeIds = useMemo(() => sequenceRun.workflowId !== state.workflow.workflowId ? []
     : sequenceRun.completed.filter(done => state.workflow.nodes.some(node => node.nodeId === done.nodeId && sameStepNode(done.node, node))).map(done => done.nodeId),

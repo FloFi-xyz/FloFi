@@ -114,20 +114,35 @@ export async function loadUserMetrics(host: AdminHost, range: { from: Date; to: 
   }).catch(() => null);
 }
 
+const bitcoinReadable = async (host: AdminHost) => (await host.db.query<{ ok: boolean | null }>(
+  "SELECT has_table_privilege(to_regclass('public.flofi_bitcoin_wallet_links')::oid, 'SELECT') AS ok", [], 1200)).rows[0]?.ok === true;
+
 // Use the same team identity rules for consented server analytics. Unknown
 // exclusion configuration or an unreadable link source disables collection.
-export async function excludedFromAcquisition(host: AdminHost, accountId: string | null, env: Env) {
+export async function teamMembership(host: AdminHost, accountId: string | null, env: Env): Promise<'TEAM' | 'OUTSIDE' | 'UNKNOWN'> {
   const team = teamExclusions(env);
-  if (!team) return true;
-  if (!accountId) return false;
-  if (team.accounts.includes(accountId)) return true;
-  if (!team.addresses.length) return false;
+  if (!team) return 'UNKNOWN';
+  if (!accountId) return 'OUTSIDE';
+  if (team.accounts.includes(accountId)) return 'TEAM';
+  if (!team.addresses.length) return 'OUTSIDE';
   // Check Bitcoin links whenever readable (a legacy base58 address can look like Solana). If a
   // configured bc1q team wallet cannot be checked, treat the request as excluded.
-  const bitcoin = (await host.db.query<{ ok: boolean | null }>(
-    "SELECT has_table_privilege(to_regclass('public.flofi_bitcoin_wallet_links')::oid, 'SELECT') AS ok", [], 1200)).rows[0]?.ok === true;
-  if (!bitcoin && team.addresses.some(address => address.startsWith('bc1q'))) return true;
+  const bitcoin = await bitcoinReadable(host);
+  if (!bitcoin && team.addresses.some(address => address.startsWith('bc1q'))) return 'UNKNOWN';
   const result = await host.db.query(`SELECT 1 FROM (${links(bitcoin)}) w
     WHERE account_id = $2 AND address = ANY($3::text[]) LIMIT 1`, [host.tenantId, accountId, team.addresses], 1200);
-  return result.rowCount !== 0;
+  return result.rowCount !== 0 ? 'TEAM' : 'OUTSIDE';
+}
+
+/** Every team account: the listed ones and those that hold a listed wallet. Null when the lists or the links cannot be read: no report counts the team as visitors. */
+export async function teamAccounts(host: AdminHost, env: Env): Promise<readonly string[] | null> {
+  const team = teamExclusions(env);
+  if (!team) return null;
+  if (!team.addresses.length) return team.accounts;
+  try {
+    const bitcoin = await bitcoinReadable(host);
+    if (!bitcoin && team.addresses.some(address => address.startsWith('bc1q'))) return null;
+    const held = await host.db.query<{ account_id: string }>(`SELECT DISTINCT account_id FROM (${links(bitcoin)}) w WHERE address = ANY($2::text[])`, [host.tenantId, team.addresses], 1200);
+    return [...new Set([...team.accounts, ...held.rows.map(row => row.account_id)])];
+  } catch { return null; }
 }

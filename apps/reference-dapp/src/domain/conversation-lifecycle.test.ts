@@ -201,23 +201,21 @@ describe('BUILD-FLOFI-MAINNET-EXEC-002 (review round 2) re-quote changes', () =>
 });
 
 /**
- * BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (P1-03, §5.6): after a chat edit FloFi names the cards it changed (highlighted, "View in plan") and the
- * other steps the edit affects, telling an enforceable financial dependency (the step spends this step's output: recalculated at the next review)
- * from a temporal connection (it only runs after it: its own values stay).
+ * BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (P1-03, §5.6): after a chat edit FloFi names the cards it changed (highlighted) and the
+ * other steps whose amount the edit affects (the step spends this step's output: recalculated at the next review).
  */
 describe('P1-03: Chat → Canvas synchronization of an applied chat edit', () => {
   const context = reviewFixture().context;
   const swap = (amount: string, editor = initialEditor()) => editorReducer(editor, { type: 'ADD_SWAP', direction: 'USDC_TO_WETH', amount, slippage: '100', source: 'CHAT',
     baseRevision: editor.workflow.revision }, context);
-  it('names the changed cards in plan order, and each affected step as a financial dependency or a temporal connection, in both languages', () => {
+  it('names the changed cards in plan order, and each step whose amount depends on them', () => {
     const one = swap('10'), two = swap('3', one);
     const [first, second] = two.workflow.nodes.filter(node => !node.actionType.startsWith('mock-'));
     const edited = editorReducer(two, { type: 'SET_SWAP_AMOUNT', nodeId: first!.nodeId, amount: '5', source: 'CHAT', baseRevision: two.workflow.revision }, context).workflow;
     expect(chatChangedSteps(two.workflow, edited)).toEqual([first!.nodeId]);
     expect(chatChangedSteps(one.workflow, two.workflow)).toEqual([second!.nodeId]);
-    // The editor orders the second swap after the first: a temporal connection only (its own values stay).
-    expect(chatChangeDependents(two.workflow, edited, context, 'EN')).toEqual(['Step 2 (Swap) only runs after this step; its own values stay as they are.']);
-    expect(chatChangeDependents(two.workflow, edited, context, 'PT')[0]).toMatch(/^A etapa 2 \(.+\) só é executada depois desta; os valores dela continuam os mesmos\.$/);
+    // The editor orders the second swap after the first. It keeps its own values, so nothing is said of it (P05).
+    expect(chatChangeDependents(two.workflow, edited, context, 'EN')).toEqual([]);
     const relinked = (workflow: typeof edited, link: 'NONE' | 'OUTPUT') => ({ ...workflow, nodes: workflow.nodes.map(node => node.nodeId !== second!.nodeId ? node
       : link === 'NONE' ? { ...node, dependencies: [] } : { ...node, inputs: [...node.inputs, { name: 'source', kind: 'OUTPUT_REFERENCE' as const, value: { nodeId: first!.nodeId, outputId: 'amount-out' } }] }) }) as typeof edited;
     // Independent steps: nothing else is affected.

@@ -73,7 +73,7 @@ export async function Business({ section, searchParams }: { section: 'overview'|
       </div>
       {environment === 'MAINNET' && <>
         {wallets == null && <p className="admin-alert" data-tone="warn">{copy('Activity unavailable. Check team exclusions and attribution coverage.')}</p>}
-        <Suspense fallback={<p role="status">{copy('Loading PostHog…')}</p>}><Acquisition range={range} users={users} language={language} tenant={host.tenantId}/></Suspense>
+        <Suspense fallback={<p role="status">{copy('Loading PostHog…')}</p>}><Acquisition range={range} users={users} language={language} host={host}/></Suspense>
       </>}
       {users && <>
         <section className="admin-card"><h2>{copy('Current account inventory · all dates')}</h2>

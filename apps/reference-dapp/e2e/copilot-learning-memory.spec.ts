@@ -31,7 +31,7 @@ const personalRecords = () => query(`SELECT (SELECT count(*) FROM learning_subje
 async function answerSolDev(page: Page, amount: string) {
   await send(page, `Swap ${amount} SOL to devUSDC on sol dev`);
   await lastAi(page).getByRole('button', { name: 'Solana Devnet', exact: true }).click();
-  await expect(lastAi(page)).toContainText(`swap ${amount} SOL to devUSDC on Solana Devnet`);
+  await expect(lastAi(page)).toContainText(`${amount} SOL · SOL → devUSDC · Solana Devnet`);
 }
 /**
  * BUILD-SOLANA-TRANSFER-UX-001: proving reuses the already connected operational wallet (no second connection, no wallet selector); the
@@ -63,7 +63,7 @@ test('invisible learning: adapted in the conversation, learned after consent and
   // In-session adaptation needs nothing stored: FloFi asks about "sol dev" once, then reads it for the rest of the conversation, visibly.
   await answerSolDev(page, '0.1');
   await send(page, 'Swap 0.2 SOL to devUSDC on sol dev');
-  await expect(lastAi(page)).toContainText('swap 0.2 SOL to devUSDC on Solana Devnet');
+  await expect(lastAi(page)).toContainText('0.2 SOL · SOL → devUSDC · Solana Devnet');
   await expect(lastAi(page).locator('.copilot-notes')).toContainText('“sol dev” read as Solana Devnet — as you chose earlier in this conversation.');
   await expect(page.locator('.chat-messages')).not.toContainText(/Remember|Not now|teach|Prove your wallet/);
   expect(await query('SELECT * FROM learning_subjects')).toEqual([]);
@@ -101,7 +101,7 @@ test('invisible learning: adapted in the conversation, learned after consent and
   // A later session: the learned meaning is used, and labelled as learned.
   await reloadBuilder(page);
   await send(page, 'Swap 0.3 SOL to devUSDC on sol dev');
-  await expect(lastAi(page)).toContainText('swap 0.3 SOL to devUSDC on Solana Devnet');
+  await expect(lastAi(page)).toContainText('0.3 SOL · SOL → devUSDC · Solana Devnet');
   await expect(lastAi(page).locator('.copilot-notes')).toContainText('“sol dev” read as Solana Devnet — learned from your earlier choices.');
 
   // B, another wallet in another browser: asked, never given A's meaning.
@@ -131,7 +131,7 @@ test('invisible learning: adapted in the conversation, learned after consent and
   for (const p of [page, pageB]) {
     await reloadBuilder(p);
     await send(p, 'Swap 0.001 WETH to USDC on eth sepolia');
-    await expect(lastAi(p)).toContainText('swap 0.001 WETH to USDC on Ethereum Sepolia');
+    await expect(lastAi(p)).toContainText('0.001 WETH · WETH → USDC · Ethereum Sepolia');
     await expect(lastAi(p).locator('.copilot-notes')).toContainText('“eth sepolia” read as Ethereum Sepolia — FloFi glossary v1.');
   }
   await other.close();

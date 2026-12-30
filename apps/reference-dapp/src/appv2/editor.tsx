@@ -2,6 +2,7 @@
 'use client';
 import { lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
+import { shortRecipient } from '../components/operation-summary';
 import { localAmount } from '../domain/token-amount-display';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { TextReplacements, useLocale } from '../i18n/locale';
@@ -263,6 +264,9 @@ export function planValue(amount: string, pair: string | undefined): string {
   const symbol = stated.split(' ').slice(1).join(' ');
   return symbol && pair.startsWith(`${symbol} → `) ? `${stated.slice(0, stated.length - symbol.length)}${pair}` : `${stated} · ${pair}`;
 }
+/** P03: a part of what an earlier step delivers, as that part and about how much it is now: "50% ≈ 0.0005 WETH → USDC". */
+export const shareValue = (share: number, stated: string | null, pair: string, language: 'EN' | 'PT'): string =>
+  `${language === 'PT' ? String(share / 100).replace('.', ',') : share / 100}%${stated ? ` ≈ ${stated}` : pair ? ` · ${pair}` : ''}`;
 /** A network as the cards name it: without its chain number. */
 const plainNetwork = (network: string) => network.replace(/ \(\d+\)$/, '').trim();
 /** The live execution's own state, as the conversation reads it from the execution records (never a guess): shown on the plan as a pill. */
@@ -301,10 +305,12 @@ function PlanCard({ view, staged, closer }: { view: ShellView; staged: boolean; 
       const provider = step.route ?? step.provider;
       const where = [provider ? tr(provider.replace(/Cross-chain Router/g, 'Router')) : null, step.chain.split(' → ').map(side => tr(plainNetwork(side))).join(' → ')].filter(Boolean).join(' · ');
       const output = received && (received.unit || step.pair?.split(' → ')[1]);
-      const what = planValue(localAmount(tr(step.amount), language), step.pair);
+      const value = planValue(localAmount(tr(step.amount), language), step.pair);
+      const what = step.share ? shareValue(step.share, step.amount === '—' ? null : value, value, language) : value;
       return <li key={step.nodeId} className={styles.planStep} data-step-state={current?.visual}>
         <span className={styles.planNumber} aria-hidden="true">{current?.visual === 'done' ? <Icon>{paths.check}</Icon> : index + 1}</span>
-        <span className={styles.planText}><span className={styles.planAction}><ProviderMark provider={provider} action={step.action}/><strong>{tr(step.action)}</strong></span>{where && <span className={styles.planWhere}>{where}</span>}</span>
+        <span className={styles.planText}><span className={styles.planAction}><ProviderMark provider={provider} action={step.action}/><strong>{tr(step.action)}</strong></span>{where && <span className={styles.planWhere}>{where}</span>}
+          {step.recipient && <span className={styles.planWhere} title={step.recipient}>{tr('Recipient')}: <span aria-hidden="true">{shortRecipient(step.recipient)}</span><span className="sr-only">{step.recipient}</span></span>}</span>
         {what && <span className={styles.planValue}>{what}</span>}
         {!request && control}
         {current && <span role="status" className={styles.transaction}>{tr(current.text.key, ...current.text.args)}
@@ -398,7 +404,7 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
     {privateMode && privateFoot && createPortal(<PrivateFoot head={canvas}/>, privateFoot)}
   </> : null, [slot, save, privateMode, privateFoot]);
 
-  // "Show step" / "View in plan" (the conversation's own links to a card) bring the Canvas into view first: its focus event then finds it shown.
+  // "Show step" (the overview's own link to a card) brings the Canvas into view first: its focus event then finds it shown.
   useEffect(() => {
     const show = () => openCanvas();
     window.addEventListener(CANVAS_FOCUS_EVENT, show);

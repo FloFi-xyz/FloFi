@@ -26,7 +26,6 @@ import { BitcoinChatCard } from './dashboard/bitcoin-chat-card';
 import { BitcoinBridgeChatCard } from './dashboard/bitcoin-bridge-chat-card';
 import type { AwaitingAmount } from '../domain/amount-shortcuts';
 import { FloFiAvatar, UserAvatar } from './flofi-avatar';
-import { focusCanvasStep } from './editor-overview-panel';
 // BUILD-PRIVACY-004: compiled in only where next.config.ts inlines a Cloak revision; elsewhere this is null and the
 // card module, with the Cloak SDK behind it, is never referenced.
 const CloakChatCard = process.env.FLOFI_CLOAK_REVISION ? lazy(() => import('./cloak-chat-card').then(module => ({ default: module.CloakChatCard }))) : null;
@@ -65,7 +64,7 @@ export function focusAfterCard(held: HTMLElement | null, log: HTMLElement | null
  * this panel can render beside any stage without losing it. Suggested answers appear only on FloFi's latest message: an older button can never
  * answer a newer question.
  */
-export function CopilotPanel({ conversation, interactive = true, owner = null, proof, automation, overview, reviewInPanel = false, placeholder = 'Ask or request a change', stageNote = null, showStep }: { conversation: FlofiConversation; interactive?: boolean; owner?: WorkflowOwner | null;
+export function CopilotPanel({ conversation, interactive = true, owner = null, proof, automation, overview, reviewInPanel = false, placeholder = 'Ask or request a change', stageNote = null }: { conversation: FlofiConversation; interactive?: boolean; owner?: WorkflowOwner | null;
   /**
    * BUILD-FLOFI-UX-AUTOMATION-001: who owns the chat's automation proposal — the wallet of its route's kind (`kind`), with that wallet's own proof;
    * null owner: that kind of wallet is not connected. Absent: the panel's owner and proof, as before.
@@ -88,9 +87,7 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
    */
   reviewInPanel?: boolean;
   /** BUILD-FLOFI-BUILDER-UX-002: the Editor's live workflow summary (Canvas only), above the unchanged conversation and composer. */
-  overview?: ReactNode;
-  /** P1-03: selects a Canvas step and brings its card into view (the plan's "Show step"); default: the Canvas focus event alone. */
-  showStep?: ((nodeId: string) => void) | undefined }) {
+  overview?: ReactNode }) {
   const { t: tr, language } = useLocale();
   const { copilot, busy, input, setInput, send } = conversation, messages = conversation.messages.filter(message => !isZoneNote(message));
   const presentation = useContext(CopilotPresentationContext);
@@ -192,13 +189,10 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
         {(message.role === 'you' || showLabels) && <small className="sr-only">{tr(message.role === 'you' ? 'YOU' : message.role === 'flofi' || message.role === 'system' && !copilot.enabled ? 'FLOFI' : copilotLabel(message.role, copilot.mode))}</small>}
         {message.role === 'ai' || message.role === 'flofi' ? <SpokenLanguage language={own}>
           <CopilotMessage question={asks} text={message.text} steps={message.steps} notes={message.role === 'ai' || !message.review ? message.notes : undefined} options={message.review || message.question ? undefined : options} link={message.link} explorer={message.explorer?.filter(link => !presentation?.transactionUrls?.has(link.url))} verbatim={message.verbatim} rich={message.role === 'ai' && message.rich === true} actions={live} disabled={busy} onPick={pick} onAction={suggest}/>
-          {/* P1-03: the card this change is about, brought into view and focused (presentation only). */}
           {/* BUILD-BITCOIN-WALLET-003: a live native BTC transfer card (every value from the server; nothing sent before Review and signature). */}
           {written.bitcoinSend && <BitcoinChatCard request={written.bitcoinSend}/>}
           {/* BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P01): a Bitcoin-origin conversion completed in the chat (Relay's quote, Review, UniSat signature, status). */}
           {written.bitcoinBridge && <BitcoinBridgeChatCard {...written.bitcoinBridge.intent === 'BRIDGE' ? { request: written.bitcoinBridge.request } : { trackLatest: true }}/>}
-          {/* MASTER-003 P12: only where the conversation holds no plan card (beside the Canvas, or without a presentation): that card has its own way to the Canvas. */}
-          {message.focus && !presentation?.after && <button type="button" className="quiet chat-view-in-plan" onClick={() => (showStep ?? focusCanvasStep)(message.focus!)}>{message.fixedLanguage && message.language ? translate(message.language, 'View in plan') : tr('View in plan')}</button>}
           {message.cloakCard && CloakChatCard && <Suspense fallback={null}><CloakChatCard seed={message.cloakCard} edit={conversation.editPrivate} language={(message.language ?? language) === 'PT' ? 'PT' : 'EN'}/></Suspense>}
           {message.review && (!reviewInPanel || presentation?.reviews) && <ConversationReviewCard review={message.review} language={message.language ?? language}/>}
           {message.review && message.notes && message.notes.length > 0 && <ul className="copilot-notes">{message.notes.map((note, at) => <li key={at}>{tl(note)}</li>)}</ul>}
