@@ -9,7 +9,9 @@
  */
 import { useTransferMessages } from '../state/transfer-message-draft';
 import { transferMessageKey, transferMessageOf } from '../domain/transfer-message';
-import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
+import { ChatEstimateContext } from './canvas-step-action';
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode, type RefObject } from 'react';
 import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import { useLocale } from '../i18n/locale';
 import { TokenAmountText } from './token-amount-text';
@@ -109,6 +111,8 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
   const nativeSwap = stage === 'simulate' && quote?.native === 'OUTPUT' && !quote.conversion && quote.inputSymbol === 'USDC' && step?.result ? step : null;
   const poolQuote = !busy && !expired && !invalidWorkflow && review.status !== 'invalidated' && nativeSwap?.poolQuoteOnly && (!quote?.ownerReview || ready);
   const showResult = ready || poolQuote;
+  const host = useContext(ChatEstimateContext);
+  const compactSwap = stage === 'simulate' && ready && !poolQuote && sim.steps.length === 1 && step?.result && host;
   // MASTER-003 P05: a fee that covers the approval alone is named as such on every swap, never as the swap's.
   const approvalFeeOnly = feeCoversApprovalOnly(quote);
   // MASTER-003 P06/P07: a swap's Review counts the wallet requests it bound; any other count is the run review's own.
@@ -142,19 +146,19 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
       <div key={line.label}><dt>{t(line.label)}</dt><dd className="numeric"><TokenAmountText value={line.value} rounding="up"/></dd>
         <dt>{t(step.resultLabel)}</dt><dd className="numeric"><TokenAmountText value={step.result!}/></dd></div>)}
     {payer && <div data-review-detail="From wallet"><dt>{t('From wallet')}</dt><dd className="numeric" title={payer}>{shortAccountText(payer)}<span className="sr-only">{payer}</span></dd></div>}
-    {nativeSwap?.result && <>
+    {!compactSwap && nativeSwap?.result && <>
       <div><dt>{t('You swap')}</dt><dd className="numeric">{localAmount(t(nativeSwap.input), language)}</dd></div>
       <div><dt>{t('Estimated receipt')}</dt><dd className="numeric"><TokenAmountText value={`≈ ${nativeSwap.result}`}/></dd></div>
     </>}
     {position ? positionRows(stage) : <>
-      {step?.minimum && <div><dt>{t(poolQuote ? 'Estimated minimum' : 'Minimum you receive')}</dt><dd className="numeric"><TokenAmountText value={step.minimum} rounding="down"/></dd></div>}
+      {!compactSwap && step?.minimum && <div><dt>{t(poolQuote ? 'Estimated minimum' : 'Minimum you receive')}</dt><dd className="numeric"><TokenAmountText value={step.minimum} rounding="down"/></dd></div>}
     </>}
     {/* Jupiter Perps: the position terms the owner authorizes (market and side, size, leverage, entry and liquidation price, slippage, the
         protocol's fees) are the Review's own rows; the labels exist only on a perps step. */}
     {step?.details.filter(line => JUPITER_PERPS_MATERIAL_DETAILS.includes(line.label)).map(line =>
       <div key={line.label} data-perps-row={line.label}><dt>{t(line.label)}</dt><dd className="numeric">{t(line.value)}</dd></div>)}
     {/* V2 UX cleanup 001: what leaves the wallet (amount and FloFi fee), a spend ceiling and the risk after the step, when the simulation states them. */}
-    {step?.details.filter(line => REVIEW_COST_AND_RISK_DETAILS.includes(line.label)).map(line =>
+    {step?.details.filter(line => REVIEW_COST_AND_RISK_DETAILS.includes(line.label) && !(compactSwap && line.label === 'Budget')).map(line =>
       <div key={line.label} data-review-detail={line.label}><dt>{t(line.label)}</dt><dd className="numeric">{line.amount ? <TokenAmountText value={line.value} rounding={line.amount}/> : t(line.value)}</dd></div>)}
     {/* V2 UX cleanup 001 (review: wallet-execution): the step's own material facts the chat Review keeps visible too, when the simulation states them —
         the token's mint in full (a token FloFi does not list is otherwise only a shortened symbol), a step already completed, how a step is funded. */}
@@ -250,7 +254,7 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
         : t('Check the expected result, costs and possible risks.')}/>
     {props.sequenceNote && <p className="review-panel-sequence" role="note">{props.sequenceNote}</p>}
     {/* UX-01: the result in the same card language as before the simulation (icons, amounts on their own line, network pill), then its costs. */}
-    {showResult ? <>{!position && stepCard('icons')}<dl className="review-panel-rows simulation-result-rows review-decision-rows">{resultRows}</dl></>
+    {showResult ? <>{compactSwap && step?.result ? createPortal(<TokenAmountText value={`≈ ${step.result}`}/>, compactSwap) : !position && stepCard('icons')}<dl className="review-panel-rows simulation-result-rows review-decision-rows">{resultRows}</dl></>
       : !props.planShown && <OperationSummary workflow={canvas} context={context} heading={null} variant="icons"/>}
     {showResult && stepStates}
     {showResult && nativeSwap && (approvalFeeOnly && !quote?.networkFee || !sim.fees.some(line => line.treatment === 'CEILING' || isIncludedNetworkFee(line))) &&

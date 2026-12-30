@@ -29,7 +29,7 @@ async function authorizeInWallet(page: Page, owner: Awaited<ReturnType<typeof se
   await expect(authorize(page)).toHaveAttribute('data-lifecycle-action', 'approve');
   expect(owner.requested()).toBe(count - 1);
   await authorize(page).click();
-  if (await page.locator('.step-review[open]').count()) await page.locator('.step-review[open] [data-confirm-step]').click();
+  await expect(page.locator('dialog.step-review')).toHaveCount(0);
   await expectWaitingForWallet(page, owner, count);
 }
 async function control(request: APIRequestContext, method: string, params: unknown[] = []) {
@@ -386,12 +386,12 @@ async function simulateAndReadLimits(page: Page) {
   const text = await (await openPublicReviewPanel(page)).innerText();
   // The Review the owner authorizes (Execute, C1) states the same minimum for the same limit; nothing is accepted or requested by opening it.
   await openReview(page, { timeout: 30_000 });
-  if (await authorize(page).getAttribute('aria-haspopup') === 'dialog') await authorize(page).click();
+  await page.locator('.execution-terms > summary').click();
   const review = editorSectionWorkspace(page, 'Execute').locator('.review-panel-execute, .editor-review-block').first();
   await expect(review).toBeVisible();
   await expect(review).not.toContainText('Technical details');
   const maximum = appliedLimit(await review.innerText());
-  if (await page.locator('.step-review[open]').count()) await page.keyboard.press('Escape');
+  await page.locator('.execution-terms > summary').click();
   return { slippage: appliedLimit(text), maximum, text };
 }
 

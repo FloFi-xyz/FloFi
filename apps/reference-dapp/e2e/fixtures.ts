@@ -148,8 +148,7 @@ export async function acceptProductReview(page: Page): Promise<void> {
   await expect(authorize).toBeEnabled();
   await expect(authorize).toHaveAttribute('data-lifecycle-action', 'approve');
   await authorize.click();
-  const confirm = page.locator('.step-review[open] [data-confirm-step]');
-  if (await confirm.count()) await confirm.click();
+  await expect(page.locator('dialog.step-review, [data-confirm-step]')).toHaveCount(0);
   await expect(runAction(page).locator('button[data-lifecycle-action="approve"]')).toHaveCount(0);
   // BUILD-FLOFI-CHAT-EDITOR-UX-001: Execute is the Editor's execution section (a no-op when the authorization already opened it).
   await openEditorSection(page, 'Execute');
