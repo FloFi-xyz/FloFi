@@ -114,13 +114,14 @@ async function main(): Promise<void> {
   // The worker handles SIGTERM/SIGINT from before it reports `worker.starting`: a stop that arrives while it is still assembling its
   // queue is the same clean shutdown (exit 0), never a kill by the default signal action (seen on a loaded CI runner, where the stop
   // landed between this log line and the handler that used to be registered after the queue was built).
+  let scheduledPayments: { readonly sweep: () => Promise<unknown>; readonly stop: () => Promise<void> } | null = null;
   let workerLoop: { stop(): Promise<void> } | null = null, financialSync: { stop(): Promise<void> } | null = null, workerStopRequested = false;
   if (command === 'worker') {
     const shutdown = () => {
       if (workerStopRequested) return;
       workerStopRequested = true;
       logger.info('worker.stopping');
-      Promise.allSettled([workerLoop?.stop(), financialSync?.stop()]).finally(() => db.close().finally(() => process.exit(0)));
+      Promise.allSettled([workerLoop?.stop(), financialSync?.stop(), scheduledPayments?.stop()]).finally(() => db.close().finally(() => process.exit(0)));
       setTimeout(() => process.exit(1), 120_000).unref();
     };
     // Kept, not `once`: a repeated signal is one drain (`workerStopRequested`), never Node's default kill in the middle of it.
@@ -155,8 +156,8 @@ async function main(): Promise<void> {
         } else logger.error('delegation.api_disabled', disabledFields(delegation));
       }
     }
-    // BUILD-FLOFI-AUTOMATION-SOLANA-003 (ADR-0014): scheduled Solana payments, opt-in (FLOFI_SCHEDULED_PAYMENTS=enabled) with optional migration 0052. Off: nothing changes.
-    if (process.env.FLOFI_SCHEDULED_PAYMENTS?.trim() === 'enabled') {
+    // Recovery is independent of new scheduling. The protected routes check optional migration 0052.
+    {
       const scheduled = await import('./scheduled-payments.ts').then(m => m.loadScheduledPaymentsApi(process.env, { db, tenantId: config.tenantId })).catch(loadFailed('SCHEDULED_PAYMENTS_API_LOAD_FAILED'));
       if (Array.isArray(scheduled)) { routes = [...routes, ...backend.protectRoutes(scheduled)]; logger.info('scheduled_payment.api_loaded', {}); } else logger.error('scheduled_payment.api_disabled', disabledFields(scheduled));
     }
@@ -245,7 +246,6 @@ async function main(): Promise<void> {
     else if (!workerStopRequested) { parts.start(); process.once('SIGTERM', () => { void parts.stop(); }); process.once('SIGINT', () => { void parts.stop(); }); logger.info('knowledge.worker_enabled', {}); }
   }
   // BUILD-FLOFI-AUTOMATION-SOLANA-003 (ADR-0014): sends the Solana payments their owners signed in advance, opt-in (FLOFI_SCHEDULED_PAYMENTS=enabled) with optional migration 0052. Off: nothing changes.
-  let scheduledPayments: { readonly sweep: () => Promise<unknown> } | null = null;
   if (process.env.FLOFI_SCHEDULED_PAYMENTS?.trim() === 'enabled') {
     const parts = await import('./scheduled-payments.ts').then(m => m.loadScheduledPaymentsWorker(process.env, db, config.tenantId, logger)).catch(loadFailed('SCHEDULED_PAYMENTS_WORKER_LOAD_FAILED'));
     if ('disabled' in parts) logger.error('scheduled_payment.worker_disabled', disabledFields(parts)); else { scheduledPayments = parts; logger.info('scheduled_payment.worker_enabled', {}); }
@@ -274,6 +274,8 @@ async function main(): Promise<void> {
           if (resumed) logger.info('reconcile.resumed', { resumed });
         })),
         settled(automations?.sweep()),
+        prune && !scheduledPayments && import('./scheduled-payments.ts').then(m => m.pruneStoppedPayments(db, config.tenantId, startedAt))
+          .catch((error: unknown) => logger.warn('scheduled_payment.prune_failed', loadFailureFields(error))),
         delegation?.sweep().catch((error: unknown) => logger.warn('delegation.sweep_failed', loadFailureFields(error))),
         // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (completion): fee accrual (only while collection is active) and collection reconciliation.
         // Its own once-a-minute gate counts from the start of the sweep: counted from after its first query, an exact minute could read as a little less.

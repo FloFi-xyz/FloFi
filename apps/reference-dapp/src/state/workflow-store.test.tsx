@@ -337,6 +337,21 @@ describe('BUILD-FLOFI-EXECUTION-CONTINUITY-FIX-001 (P02): the step of a sequence
   };
   const answer = (workflow: Workflow, second: unknown) => { universalRecord.read = async run => run === bridgeRun ? { ok: true, value: { verdict: 'RECONCILED', owner: OWNER, workflow } } : second; };
 
+  it('KAN-126 keeps the refund receipt and completed prefix across reloads, including a one-unit shortfall', async () => {
+    const workflow = await running('workflow-running-refund'), key = SEQUENCE_RUN_STORAGE_KEY + workflow.workflowId;
+    const nodeId = store.sequence!.steps[1]!.nodeId, chainId = 'eip155:8453', token = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
+    const receipt = (amount: string) => ({ ok: true, value: { id: stepTwo, workflow, owner: OWNER, verdict: 'REFUNDED', phase: 'REFUNDED', destination: null,
+      review: { nodeId, route: { sourceChain: chainId, inputToken: { kind: 'TOKEN', chainId, address: token }, inputAmount: '2000000', depositor: OWNER, refundAddress: OWNER } },
+      source: { chainId, ownerDebit: '2000000', final: true, transactionHash: 'deposit' },
+      refund: { transactionHash: 'refund', amount, chainId, token, recipient: OWNER } } });
+    answer(workflow, receipt('1999999')); await reload(); await reread();
+    expect(store.sequenceRestore).toMatchObject({ status: 'UNVERIFIED', step: 2, runKey: stepTwo, refund: 'PARTIAL' });
+    expect(store.sequence).toMatchObject({ cursor: 1, completed: [{ runKey: bridgeRun }] });
+    answer(workflow, receipt('2000000')); await reload();
+    expect(store.sequenceRestore).toBeNull();
+    expect(store.sequence).toMatchObject({ cursor: 1, completed: [{ runKey: bridgeRun }] });
+    expect(JSON.parse(storage.get(key)!).completed.map((r: { runKey: string }) => r.runKey)).toEqual([bridgeRun, stepTwo]);
+  });
   it('is never offered as new after a reload whose wallet session ended, and continues by itself once its record proves it', async () => {
     const workflow = await running('workflow-running-1');
     answer(workflow, { ok: false, code: 'WALLET_SESSION_REQUIRED' });

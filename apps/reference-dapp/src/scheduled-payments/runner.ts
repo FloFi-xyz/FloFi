@@ -11,7 +11,7 @@
 import { executionRefusal } from '../server/execution-guard.ts';
 import { landed, noncesNow, onMainnet, send, wouldFail, type SolanaRpc } from './network.ts';
 import { ownerSigned, paymentMessage } from './payment.ts';
-import type { DuePayment, PaymentState, ScheduledPaymentStore } from './pg-store.ts';
+import { KEPT_DAYS, type DuePayment, type PaymentState, type ScheduledPaymentStore } from './pg-store.ts';
 import type { PaymentVault } from './vault.ts';
 
 export type RunnerDeps = { readonly store: ScheduledPaymentStore; readonly vault: PaymentVault; readonly rpc: SolanaRpc; readonly now: () => Date; readonly paused?: () => string | null;
@@ -19,7 +19,7 @@ export type RunnerDeps = { readonly store: ScheduledPaymentStore; readonly vault
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/, codeOf = (cause: unknown) => cause instanceof Error && CODE.test(cause.message) ? cause.message : 'NETWORK_UNAVAILABLE';
 const LEASE_MS = 120_000, AT_ONCE = 10, SWEEP_MS = 40_000;
 /** The network's clock can be behind this one, and a last block takes a while to be final. */
-const KEPT_DAYS = 90, SETTLED_SECONDS = 15 * 60, /** After this long without an answer, a person has to look. */ UNANSWERED_SECONDS = 24 * 3_600;
+const SETTLED_SECONDS = 15 * 60, /** After this long without an answer, a person has to look. */ UNANSWERED_SECONDS = 24 * 3_600;
 
 /** What the network said, in FloFi's words. `last`: the place of the payment itself, after which there is nothing. */
 export function whyItFails(err: unknown, last: number): string {

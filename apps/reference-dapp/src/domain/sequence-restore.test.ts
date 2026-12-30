@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** BUILD AAVE-V3-EXPANSION-001: completed sequence steps are restored after a refresh only when their own durable records prove them. */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { NATIVE_ETH } from './public-testnet-swap';
+import { checkFundedBridge } from './bridge-estimate';
+import type { DiscoveryResult } from '../server/universal-router/discovery';
 import { lintWorkflow } from '@defi-workflow-engine/reference-linter';
 import { CopilotSession, act, intent } from './copilot-session.test-harness';
 import { setActiveNetworkScope } from './network-scope';
 import { sameStepKeys, sameStepNode, sequenceCursor, stepNodeKey, stepRuntimeWorkflow, validCompletions, workflowSequence } from './workflow-sequence';
-import { completedByRecord, followedPointers, keptPointers, releasedByRecord, openRecord, ownerByRecord, payerByRecord, proveCompletions, storedCompletions, type RecordReader, type StoredCompletion } from './sequence-restore';
+import { bridgeRefundState, completedByRecord, followedPointers, keptPointers, releasedByRecord, openRecord, ownerByRecord, payerByRecord, proveCompletions, storedCompletions, type RecordReader, type StoredCompletion } from './sequence-restore';
 import { registerFixtureCatalogs, resetNetworkCatalogs } from './intelligence/intelligence.test-harness';
 
 beforeAll(registerFixtureCatalogs);
@@ -92,6 +95,50 @@ describe('BUILD AAVE-V3-EXPANSION-001 sequence restoration after a refresh', () 
     expect(completedByRecord('router', bridge('RECONCILED', 'other'), 'w', 'node-003')).toBe(false);
     expect(completedByRecord('router', bridge('RECONCILED'), 'w', 'node-009')).toBe(false);
     expect(ownerByRecord('router', bridge('RECONCILED'))).toBe(OWNER);
+  });
+  it.each([['ETH', '142000000000000'], ['WETH', '141000000000000']] as const)('KAN-161: USDC → %s → Arbitrum WETH → Aave retains the swap after a refused quote', async (asset, received) => {
+    const s = new CopilotSession(); s.walletChainId = 'eip155:8453';
+    s.say(`Swap 0.25 USDC to ${asset} on Base then bridge 0.00004 ${asset} to WETH on Arbitrum and supply 0.00001 WETH on Aave`, intent.composition([
+      act.swap({ network: 'BASE', inputAsset: 'USDC', outputAsset: asset, amount: '0.25' }),
+      act.bridge({ sourceNetwork: 'BASE', destinationNetwork: 'ARBITRUM', asset, outputAsset: 'WETH', amount: '0.00004', routing: 'BEST' }),
+      act.lending('SUPPLY', { network: 'ARBITRUM', asset: 'WETH', amount: '0.00001' })]));
+    s.apply();
+    const sequence = workflowSequence(s.workflow, candidate => lintWorkflow(candidate, s.context))!;
+    expect(sequence.steps.map(step => step.fundedBy)).toEqual([null, 0, 1]);
+    const probe = (executable: boolean) => checkFundedBridge(sequence.steps, 0, received, OWNER, async request => {
+      expect(request).toMatchObject({ amount: '40000000000000', source: 'base', destination: 'arbitrum-one', owner: OWNER,
+        inputToken: asset === 'ETH' ? { kind: 'NATIVE' } : { address: WETH }, outputToken: { address: '0x82af49447d8a07e3bd95bd0d56f35241523fbab1' } });
+      return { ok: true, value: { candidates: [executable ? { status: 'EXECUTABLE', executableBy: 'UNIVERSAL_ROUTER' }
+        : { status: 'NO_ROUTE', reason: 'RELAY_ORDER_REFUND_RECIPIENT_UNEXPECTED' }] } as unknown as DiscoveryResult };
+    });
+    await expect(probe(false)).rejects.toThrow('SEQUENCE_BRIDGE_REFUND_UNVERIFIED');
+    await expect(probe(true)).resolves.toBeUndefined();
+    const first = sequence.steps[0]!, node = s.workflow.nodes.find(n => n.nodeId === first.nodeId)!;
+    const record = swapRecord(s.workflow.workflowId, first.nodeId, received, {
+      quote: { executionId: 'exec-0001', chainId: 8453, inputToken: USDC, outputToken: asset === 'ETH' ? NATIVE_ETH : WETH },
+      outcome: { inputSpent: '250000', outputReceived: received } });
+    const restored = await proveCompletions([{ nodeId: first.nodeId, node: stepNodeKey(node), kind: 'public', runKey: 'exec-0001', received }], s.workflow, sequence, async () => record);
+    expect(sequenceCursor(sequence, validCompletions(sequence, s.workflow, restored.proven))).toMatchObject({ cursor: 1, finished: false });
+    expect(restored.proven[0]?.received).toBe(received);
+    const second = sequence.steps[1]!, bridge = s.workflow.nodes.find(n => n.nodeId === second.nodeId)!;
+    const runKey = 'bridge-0002', chainId = second.chainId, debit = second.input!.amount;
+    const inputToken = { chainId, kind: asset === 'ETH' ? 'NATIVE' : 'TOKEN', address: second.input!.address };
+    const refunded = { id: runKey, workflow: second.projection, owner: OWNER, phase: 'REFUNDED', verdict: 'REFUNDED', destination: null,
+      review: { nodeId: second.nodeId, route: { sourceChain: chainId, inputToken, inputAmount: debit, depositor: OWNER, refundAddress: OWNER } },
+      source: { chainId, ownerDebit: debit, transactionHash: 'deposit', final: true },
+      refund: { chainId, recipient: OWNER, transactionHash: 'refund', amount: debit, token: inputToken.address ?? 'native' } };
+    const reload = (value: unknown) => proveCompletions([
+      { nodeId: first.nodeId, node: stepNodeKey(node), kind: 'public', runKey: 'exec-0001', received },
+      { nodeId: second.nodeId, node: stepNodeKey(bridge), kind: 'universal', runKey, received: null }], s.workflow, sequence,
+      async kind => kind === 'public' ? record : value);
+    expect(await reload(refunded)).toMatchObject({ released: true, refund: 'FULL', proven: [{ kind: 'public' }] });
+    const partial = await reload({ ...refunded, refund: { ...refunded.refund, amount: '39999999999999' } });
+    expect(partial).toMatchObject({ refund: 'PARTIAL', unreadable: true, proven: [{ kind: 'public' }] });
+    expect(partial.released).toBeUndefined();
+    for (const patch of [{ id: 'foreign' }, { workflow: first.projection }, { workflow: { ...second.projection, workflowId: 'other' } }]) {
+      const wrong = await reload({ ...refunded, ...patch });
+      expect(wrong.refund).toBeUndefined(); expect(wrong.released).toBeUndefined();
+    }
   });
   it('P0 FIX 2: a universal bridge (Swap USDC → WETH, then Bridge WETH Base → Arbitrum One) is re-proven after a reload, never offered again', async () => {
     const s = new CopilotSession(); s.walletChainId = 'eip155:8453';
@@ -282,11 +329,31 @@ describe('KAN-126: what proves that nothing of a step was sent', () => {
     expect(says(run([]))).toBe(true);
     for (const state of ['CANCELLED', 'NOT_SUBMITTED', 'EXPIRED', 'REVERTED']) expect([state, says(run([{ step: 'APPROVE', state: 'CONFIRMED' }, { step: 'DEPOSIT', state }]))]).toEqual([state, true]);
   });
+  it.each(['universal', 'router'])('only a verified full return of the actual debit can release a %s bridge', kind => {
+    const chainId = 'eip155:8453', debit = '900719925474099312345', inputToken = { chainId, address: USDC, kind: 'TOKEN' };
+    const source = { transactionHash: 'deposit', chainId, ownerDebit: debit, inputAmount: debit, depositor: OWNER, safe: true, final: true };
+    const route = { sourceChain: chainId, inputToken, inputAmount: debit, depositor: OWNER, refundAddress: OWNER };
+    const refund = { amount: debit, recipient: OWNER, transactionHash: 'refund', ...kind === 'universal' ? { chainId, token: USDC } : {} };
+    const record = { verdict: 'REFUNDED', phase: 'REFUNDED', source, destination: null, owner: OWNER, review: { workflow, route }, refund };
+    expect(bridgeRefundState(kind, record)).toBe(kind === 'router' ? 'UNKNOWN' : 'FULL');
+    expect(says(record, kind)).toBe(kind === 'universal');
+    expect(bridgeRefundState('router', run([], { error: 'ROUTER_FILL_DEADLINE_PASSED_REFUND_EXPECTED' }))).toBe('PENDING');
+    expect(bridgeRefundState(kind, { ...record, refund: { ...refund, amount: String(BigInt(debit) - 1n) } })).toBe('PARTIAL');
+    for (const patch of [{ amount: '1' }, { amount: '0' }, { amount: '1e5' }, { amount: String(BigInt(debit) + 1n) },
+      { recipient: 'other' }, { token: 'native' }, { transactionHash: '' }, { chainId: 'eip155:42161' }])
+      expect(says({ ...record, refund: { ...refund, ...patch } }, kind)).toBe(false);
+    expect(bridgeRefundState(kind, { ...record, source: null })).toBe('UNKNOWN');
+    expect(says({ ...record, source: { ...source, safe: false, final: false } }, kind)).toBe(false);
+    expect(says({ ...record, source: { ...source, ownerDebit: '1' } }, kind)).toBe(false);
+    const pending = run([], { lastHint: { status: 'REFUNDED' } });
+    expect(bridgeRefundState(kind, pending)).toBe('PENDING');
+    expect(says(pending, kind)).toBe(false);
+  });
   it('is a bridge proven refunded, and a Solana transaction the chain proved expired or failed whole, as their services record them', () => {
     const refunded = (chainId: string) => run([{ step: 'DEPOSIT', state: 'CONFIRMED' }], { verdict: 'REFUNDED', review: { workflow, route: { sourceChain: 'eip155:8453' } }, refund: { chainId } });
-    expect(says(refunded('eip155:8453'))).toBe(true); expect(says(refunded('eip155:8453'), 'supply')).toBe(false);
+    expect(says(refunded('eip155:8453'))).toBe(false); expect(says(refunded('eip155:8453'), 'supply')).toBe(false);
     // Paid back on the other network: the step's own funds are not where it spends them from.
-    expect(says(refunded('eip155:42161'))).toBe(false); expect(says({ ...refunded(''), refund: { amount: '1' } })).toBe(false); expect(says({ ...refunded(''), refund: { amount: '1' } }, 'router')).toBe(true);
+    expect(says(refunded('eip155:42161'))).toBe(false); expect(says({ ...refunded(''), refund: { amount: '1' } })).toBe(false); expect(says({ ...refunded(''), refund: { amount: '1' } }, 'router')).toBe(false);
     expect(says(run([{ step: 'DEPOSIT', state: 'NOT_FOUND', note: 'ROUTER_SUBMISSION_EXPIRED_NOT_EXECUTED' }], { verdict: 'FAILED' }), 'router')).toBe(true);
     expect(says(run([{ step: 'DEPOSIT', state: 'NOT_FOUND', note: 'UNIVERSAL_TRANSACTION_EXPIRED_NOT_EXECUTED' }]))).toBe(true);
     const one = (state: string, verdict: string) => ({ verdict, review: { workflow }, attempt: { state } });

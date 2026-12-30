@@ -41,6 +41,10 @@ export const portugueseAaveExpansion: Readonly<Record<string, string>> = Object.
   'inactive': 'inativa', 'paused': 'pausada', 'frozen': 'congelada', 'supply cap reached': 'limite de depósito atingido', 'borrowing disabled': 'empréstimo desativado',
   'borrow cap reached': 'limite de empréstimo atingido', 'no liquidity': 'sem liquidez', 'no oracle price': 'sem preço do oráculo', 'isolated': 'isolada',
   'unverified': 'não verificada', 'not listed': 'não listada', 'E-Mode account': 'conta em E-Mode',
+  'The full input was returned. Check your current balance and review the bridge again before signing.': 'O valor de entrada foi devolvido integralmente. Confira o saldo atual e revise a bridge de novo antes de assinar.',
+  'Only part of the payment was refunded. Check the receipt and current balance before making another plan.': 'O reembolso foi parcial. Confira o recibo e o saldo atual antes de criar outro plano.',
+  'The full refund in the original asset is unverified. Check the receipt and your balance before trying again.': 'O reembolso integral no ativo original não foi comprovado. Confira o recibo e o saldo antes de tentar de novo.',
+  'Refund verification is pending. Check the status before trying again.': 'A verificação do reembolso está pendente. Confira o estado antes de tentar de novo.',
   'Step {0} not confirmed': 'Etapa {0} não confirmada',
   'Step {0} may already have run. Check its status first.': 'A etapa {0} pode já ter sido executada. Atualize o status primeiro.',
   'Step {0} spends what an earlier step delivered to wallet {1}. Connect that wallet to continue; nothing was simulated or sent.':
