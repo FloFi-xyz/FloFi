@@ -9,6 +9,7 @@
  * - `token`: `/onchain/networks/{network}/tokens/{address}?include=top_pools` (token market data and its most liquid pools).
  * - `token_info`: `/onchain/networks/{network}/tokens/{address}/info` (token metadata).
  * - CG-002 `new_pools`: `/onchain/networks/{network}/new_pools` (pools created in the past 48 hours; pages 1 to 10).
+ * - `top_pools`: `/onchain/networks/{network}/pools?sort=h24_volume_usd_desc` (the network's most traded pools; pages 1 to 10).
  * - CG-002 `search_pools`: `/onchain/search/pools?query=…&network=…` (by pool address, token name, symbol or address; pages 1 to 10).
  * - CG-003 `token_pools`: `/onchain/networks/{network}/tokens/{address}/pools` (a token's top pools by liquidity and 24h volume).
  * - CG-003 `pool_ohlcv`: `/onchain/networks/{network}/pools/{pool}/ohlcv/{timeframe}` (one pool's chart, for the token asked).
@@ -40,13 +41,15 @@ import { ohlcvFrom, ohlcvRequest, topHoldersFrom, tradesFrom, type OhlcvRequest,
 import { metered } from '../platform/operation-meter';
 import { tokenPricesFrom, walletPnlFrom, type OnchainTokenPrices, type OnchainWalletPnl } from '../domain/onchain-portfolio';
 import { MARKET_ASSETS, pricesFromSimplePrice, type MarketOverview } from '../domain/market-overview';
-import { coinGeckoConfig, coinGeckoHarness, MARKET_RETRY_MS, refusalPause, type CoinGeckoConfig } from './market-overview';
+import type { MarketProvider } from '../domain/market-provider';
+import { countsAgainstQuota, deploymentCoinGeckoQuota, type CoinGeckoQuota } from './coingecko-quota';
+import { coinGeckoConfig, coinGeckoHarness, MARKET_LIMITED_MS, MARKET_RETRY_MS, refusalPause, type CoinGeckoConfig } from './market-overview';
 
 type Env = Readonly<Record<string, string | undefined>>;
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
 export type OnchainEndpoint = 'trending_pools' | 'token' | 'token_info' | 'new_pools' | 'search_pools' | 'megafilter'
-  | 'token_pools' | 'pool_ohlcv' | 'token_ohlcv' | 'pool_trades' | 'token_trades' | 'top_holders' | 'token_price' | 'coin_price' | 'wallet_pnl';
+  | 'top_pools' | 'token_pools' | 'pool_ohlcv' | 'token_ohlcv' | 'pool_trades' | 'token_trades' | 'top_holders' | 'token_price' | 'coin_price' | 'wallet_pnl';
 /** Endpoints CoinGecko serves only to its Analyst plan and above: never requested on the Demo plan. */
 export const ANALYST_ENDPOINTS: readonly OnchainEndpoint[] = ['megafilter', 'token_ohlcv', 'token_trades', 'top_holders', 'wallet_pnl'];
 export type OnchainCachePolicy = {
@@ -65,6 +68,7 @@ export const ONCHAIN_CACHE_POLICIES: Readonly<Record<OnchainEndpoint, OnchainCac
   // CG-002: new pools and search refresh every 60 s on Demo (30 s paid); megafilter every 30 s.
   new_pools: { freshMs: 60_000, sharedRevalidateS: 60, maxStaleMs: 10 * 60_000, notFoundMs: 10 * 60_000 },
   search_pools: { freshMs: 60_000, sharedRevalidateS: 60, maxStaleMs: 10 * 60_000, notFoundMs: 10 * 60_000 },
+  top_pools: { freshMs: 60_000, sharedRevalidateS: 60, maxStaleMs: 10 * 60_000, notFoundMs: 10 * 60_000 },
   megafilter: { freshMs: 30_000, sharedRevalidateS: 30, maxStaleMs: 5 * 60_000, notFoundMs: 10 * 60_000 },
   // CG-003: charts and top pools a minute, trades 30 s, top holders (beta, slow-moving) 10 minutes.
   token_pools: { freshMs: 60_000, sharedRevalidateS: 60, maxStaleMs: 10 * 60_000, notFoundMs: 10 * 60_000 },
@@ -79,6 +83,8 @@ export const ONCHAIN_CACHE_POLICIES: Readonly<Record<OnchainEndpoint, OnchainCac
   coin_price: { freshMs: 60_000, sharedRevalidateS: 60, maxStaleMs: 5 * 60_000, notFoundMs: 10 * 60_000 },
   wallet_pnl: { freshMs: 60_000, sharedRevalidateS: 60, maxStaleMs: 10 * 60_000, notFoundMs: 10 * 60_000 },
 });
+/** Reads a balance's value or an automation's comparison needs: they keep the Demo month's reserve. */
+const ESSENTIAL: ReadonlySet<OnchainEndpoint> = new Set(['token_price', 'coin_price']);
 const PRICES: ReadonlySet<OnchainEndpoint> = new Set(['token_price', 'coin_price']);
 /** CoinGecko returns at most 40 top holders on Solana (50 elsewhere). */
 export const TOP_HOLDERS_MAX = 40;
@@ -111,10 +117,11 @@ export const ONCHAIN_RETRY_BACKOFF_MS = 300;
 const ONCHAIN_ENTRIES = 500;
 
 export type OnchainUnavailableReason =
+  /** The Demo plan's month: this read is past its share of it (`coingecko-quota.ts`); nothing was asked. */ | 'QUOTA_RESERVED'
   | 'NOT_CONFIGURED' | 'UNSUPPORTED_PLAN' | 'PLAN_MISMATCH' | 'PLAN_REQUIRED' | 'UNAUTHORIZED' | 'FORBIDDEN' | 'RATE_LIMITED'
   | 'UPSTREAM_ERROR' | 'REJECTED' | 'TIMEOUT' | 'NETWORK_ERROR' | 'INVALID_RESPONSE';
 export type OnchainUnsupportedReason = 'UNSUPPORTED_NETWORK' | 'INVALID_ADDRESS' | 'INVALID_PARAMETER';
-export type OnchainSource = { readonly provider: 'coingecko'; readonly api: 'onchain' | 'coins'; readonly endpoint: OnchainEndpoint; readonly network: string };
+export type OnchainSource = { readonly provider: MarketProvider; readonly api: 'onchain' | 'coins' | 'dex' | 'rpc'; readonly endpoint: OnchainEndpoint; readonly network: string };
 export type OnchainRead<T> =
   | {
     readonly kind: 'OK'; readonly data: T; readonly source: OnchainSource;
@@ -178,7 +185,7 @@ function configurationProblem(env: Env): OnchainUnavailableReason {
 }
 
 export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Date.now, sleep = (ms: number) => new Promise<void>(done => setTimeout(done, ms)),
-  timeoutMs = ONCHAIN_TIMEOUT_MS, report = () => {}, sharedCache = true }: {
+  timeoutMs = ONCHAIN_TIMEOUT_MS, report = () => {}, sharedCache = true, quota = null }: {
   env: Env; fetcher?: Fetch; now?: () => number; sleep?: (ms: number) => Promise<void>; timeoutMs?: number; report?: (event: OnchainFailureEvent) => void;
   /**
    * False for a reader that needs the price as of now (an automation's check): Next's shared Data Cache answers with the stored response while it
@@ -186,6 +193,8 @@ export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Dat
    * requests and pauses still apply.
    */
   sharedCache?: boolean;
+  /** The Demo month's count of this process's deployment. Absent (tests): no read is held back. */
+  quota?: (() => CoinGeckoQuota) | null;
 }) {
   const entries = new Map<string, Entry>();
   const pending = new Map<string, Promise<OnchainRead<unknown>>>();
@@ -206,6 +215,7 @@ export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Dat
   const personal = (path: string) => path.startsWith('/onchain/wallets/') || path.startsWith('/onchain/search/');
   async function fetchOnce(config: CoinGeckoConfig, path: string, policy: OnchainCachePolicy, shared = sharedCache): Promise<Fetched> {
     let response: Response;
+    const askedAt = Date.now();
     try {
       response = await metered('provider', () => fetcher(`${config.base}${path}`, {
         headers: { accept: 'application/json', [config.header]: config.key },
@@ -213,8 +223,10 @@ export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Dat
         redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
       }));
     } catch (error) {
+      quota?.().spent();
       return { ok: false, reason: timedOut(error) ? 'TIMEOUT' : 'NETWORK_ERROR', status: null, pause: MARKET_RETRY_MS, keyWide: false };
     }
+    if (countsAgainstQuota(response, askedAt, shared && !personal(path) ? policy.sharedRevalidateS : undefined)) quota?.().spent();
     if (response.status === 404) return { ok: false, notFound: true };
     if (!response.ok) {
       const reason = refusalReason(response.status, await errorCode(response));
@@ -283,8 +295,8 @@ export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Dat
   }
 
   /** The held answer while fresh, else one shared request (unless paused or recently failed: then the stale answer or the failure). */
-  async function read<T>(endpoint: OnchainEndpoint, network: string, path: string, parse: (body: unknown) => T | null | typeof NOT_FOUND):
-    Promise<OnchainRead<T>> {
+  async function read<T>(endpoint: OnchainEndpoint, network: string, path: string, parse: (body: unknown) => T | null | typeof NOT_FOUND,
+    essential = ESSENTIAL.has(endpoint)): Promise<OnchainRead<T>> {
     const source: OnchainSource = { provider: 'coingecko', api: endpoint === 'coin_price' ? 'coins' : 'onchain', endpoint, network };
     const config = coinGeckoConfig(env);
     if (!config) return { kind: 'UNAVAILABLE', reason: configurationProblem(env), status: null, retryAfterMs: null, source };
@@ -296,6 +308,8 @@ export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Dat
     const blocked = paused && at < paused.until ? paused : planRefused && at < planRefused.until ? planRefused
       : kept?.failure && at < kept.failure.until ? kept.failure : null;
     if (blocked) return fallback(kept ?? {}, blocked, source);
+    if (quota && !pending.has(key) && !quota().allows(essential ? 'ESSENTIAL' : 'OPEN'))
+      return fallback(kept ?? {}, { reason: 'QUOTA_RESERVED', status: null, until: at + MARKET_LIMITED_MS }, source);
     let request = pending.get(key) as Promise<OnchainRead<T>> | undefined;
     if (!request) {
       request = refresh(config, key, path, source, parse).finally(() => pending.delete(key));
@@ -348,7 +362,8 @@ export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Dat
         body => poolPageFrom(body, network, page));
     },
     /** CG-002: pools on a network matching a pool address, token name, symbol or address (20 per page). A symbol can match several tokens. */
-    searchPools({ chain, query, page = 1 }: { chain: string; query: string; page?: number }): Promise<OnchainRead<OnchainPoolPage>> {
+    /** `essential`: an automation's own read of one pool, which browsing must not hold back. */
+    searchPools({ chain, query, page = 1, essential = false }: { chain: string; query: string; page?: number; essential?: boolean }): Promise<OnchainRead<OnchainPoolPage>> {
       const network = onchainNetwork(chain);
       if (!network) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'UNSUPPORTED_NETWORK' });
       const text = typeof query === 'string' ? query.trim() : '';
@@ -356,6 +371,14 @@ export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Dat
         return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'INVALID_PARAMETER' });
       return read('search_pools', network.network,
         `/onchain/search/pools?query=${encodeURIComponent(text)}&network=${network.network}&include=base_token,quote_token,dex&page=${page}`,
+        body => poolPageFrom(body, network, page), essential);
+    },
+    /** The network's pools by 24h volume (20 per page), every plan: part of a screen's sample where the paid filter is not available. */
+    topPools({ chain, page = 1 }: { chain: string; page?: number }): Promise<OnchainRead<OnchainPoolPage>> {
+      const network = onchainNetwork(chain);
+      if (!network) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'UNSUPPORTED_NETWORK' });
+      if (!validPage(page)) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'INVALID_PARAMETER' });
+      return read('top_pools', network.network, `/onchain/networks/${network.network}/pools?include=base_token,quote_token,dex&sort=h24_volume_usd_desc&page=${page}`,
         body => poolPageFrom(body, network, page));
     },
     /**
@@ -466,4 +489,4 @@ export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Dat
 }
 
 export type CoinGeckoOnchainProvider = ReturnType<typeof createCoinGeckoOnchainProvider>;
-export const coinGeckoOnchain = createCoinGeckoOnchainProvider({ env: process.env });
+export const coinGeckoOnchain = createCoinGeckoOnchainProvider({ env: process.env, quota: () => deploymentCoinGeckoQuota(process.env) });

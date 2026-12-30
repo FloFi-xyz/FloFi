@@ -22,7 +22,8 @@
  */
 import { Value } from '@sinclair/typebox/value';
 import { SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
-import { comparisonEntry, discoveryOutput, MARKET_SOURCE, MARKET_NOTES, MultichainMarketSchemas, marketChain, marketTokenInput, researchOutput, type MarketReadPort } from '../mcp/market.ts';
+import type { MarketProvider } from '../domain/market-provider.ts';
+import { comparedProviders, comparisonEntry, discoveryOutput, marketSourceOf, notesFrom, MARKET_NOTES, MultichainMarketSchemas, marketChain, marketTokenInput, researchOutput, type MarketReadPort } from '../mcp/market.ts';
 import { discoveryCriteria, discoverySort, type DiscoveryMode } from '../domain/market-discovery.ts';
 import type { CopilotExtraTools, CopilotToolResult } from '../platform/copilot-tools.ts';
 import type { TokenResearchOutcome } from './token-intelligence.ts';
@@ -124,7 +125,8 @@ function coverageNotes(mode: DiscoveryMode, coverage: { readonly kind: string; r
   if (coverage.kind === 'PROVIDER_FILTERED' && !coverage.comprehensive) return [PARTIAL_PROVIDER_NOTE];
   return [];
 }
-const withNotes = (notes: readonly string[], extra: readonly string[] = []) => [...COPILOT_MARKET_NOTES, ...notes.filter(note => !MARKET_NOTES.includes(note)), ...extra];
+const withNotes = (notes: readonly string[], extra: readonly string[] = [], providers?: readonly MarketProvider[]) => { const named = notesFrom(MARKET_NOTES, providers);
+  return [...notesFrom(COPILOT_MARKET_NOTES, providers), ...notes.filter(note => !MARKET_NOTES.includes(note) && !named.includes(note)), ...extra]; };
 const REGISTRY_NOTE = '`official` says whether Robinhood Chain\'s official registry has that exact contract. A token whose `official` is false is not a Robinhood Stock Token, whatever its symbol or name says: never list it as one.';
 const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value), 'utf8');
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
@@ -233,7 +235,7 @@ export function copilotMarketTools(deps: CopilotMarketDeps): CopilotExtraTools {
         if (read.kind === 'UNAVAILABLE') return { ok: false, code: unavailable(read.reason), provider: 'coingecko', retryAfterMs: read.retryAfterMs };
         const read0 = discoveryOutput(args.mode, read, asked as Parameters<typeof discoveryOutput>[2]);
         const out = await programsFor(read0.tokens, known => ({ ...read0, tokens: read0.tokens.map(token => annotate(token, known)) }), read0);
-        return fittedDiscovery({ ...out, pools: out.pools.map(pool => ({ ...pool, baseToken: marked(pool.baseToken), quoteToken: marked(pool.quoteToken) })), tokens: out.tokens.map(marked), notes: withNotes(out.notes, [...coverageNotes(args.mode, out.coverage, args.sort), ...listed ? [REGISTRY_NOTE] : []]) });
+        return fittedDiscovery({ ...out, pools: out.pools.map(pool => ({ ...pool, baseToken: marked(pool.baseToken), quoteToken: marked(pool.quoteToken) })), tokens: out.tokens.map(marked), notes: withNotes(out.notes, [...coverageNotes(args.mode, out.coverage, args.sort), ...listed ? [REGISTRY_NOTE] : []], read.result.providers) });
       }
       case 'research_token': {
         const args = argumentsOf<Ref & { historyDays?: number }>(raw, MultichainMarketSchemas.research), token = identity(args), asked = { network: args.network, address: token.address };
@@ -245,7 +247,7 @@ export function copilotMarketTools(deps: CopilotMarketDeps): CopilotExtraTools {
         if (outcome.kind === 'UNAVAILABLE') return { ok: false, code: unavailable(sectionReason(outcome.sections)), provider: 'coingecko', ...asked };
         const read0 = researchOutput(outcome);
         const out = await programsFor([read0.token], known => ({ ...read0, token: annotate(read0.token, known) }), read0);
-        return fittedResearch({ ...out, notes: withNotes(out.notes) }) ?? { ok: false, code: 'TOOL_OUTPUT_TOO_LARGE' };
+        return fittedResearch({ ...out, notes: withNotes(out.notes, [], outcome.research.source.providers) }) ?? { ok: false, code: 'TOOL_OUTPUT_TOO_LARGE' };
       }
       case 'compare_tokens': {
         const refs = argumentsOf<{ tokens: Ref[] }>(raw, MultichainMarketSchemas.compare).tokens, ids = refs.map(identity);
@@ -262,8 +264,8 @@ export function copilotMarketTools(deps: CopilotMarketDeps): CopilotExtraTools {
         tokens.splice(0, tokens.length, ...annotated as typeof tokens);
         const read = tokens.filter(token => token.outcome === 'OK' || token.outcome === 'PARTIAL');
         if (!read.length) return { ok: false, code: (tokens[0] as { code?: string }).code ?? 'MARKET_DATA_UNAVAILABLE', tokens };
-        const out = { ok: true, readOnly: true, complete: tokens.every(token => token.outcome === 'OK'), tokens, source: MARKET_SOURCE,
-          notes: withNotes([], ['Each figure is the token\'s own research as CoinGecko states it; FloFi compares nothing beyond placing them side by side.']) };
+        const out = { ok: true, readOnly: true, complete: tokens.every(token => token.outcome === 'OK'), tokens, source: marketSourceOf(comparedProviders(tokens)),
+          notes: withNotes([], ['Each figure is the token\'s own research as its source states it; FloFi compares nothing beyond placing them side by side.'], comparedProviders(tokens)) };
         return size(out) <= COPILOT_MARKET_LIMITS.maxOutputBytes ? out : { ok: false, code: 'TOOL_OUTPUT_TOO_LARGE' };
       }
     }

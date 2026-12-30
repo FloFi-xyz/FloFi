@@ -14,7 +14,7 @@ import type { DestinationInventory } from '../domain/destination-wallet';
 import { useOptionalBuild009Wallet } from '../state/build009-wallet-store';
 import { isUniversalAccountSource, ROUTER_PHASES, UNIVERSAL_NETWORKS, UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS, type RouteChange, type RouterPhase, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { bridgeFailureMessage } from '../domain/bridge-failure';
-import { mayanAuctionLines, universalRefundAsset, refundObservationMessage, relayRejectionMessage, REPORTED_DELIVERY_FINALITY_LABEL, REPORTED_DELIVERY_FINALITY_MESSAGE, reportedDeliveryAwaitsFinality } from '../domain/financial-observation';
+import { mayanAuctionLines, nativeDestinationRefund, NATIVE_DESTINATION_REFUND_NOTE, universalRefundAsset, refundObservationMessage, relayRejectionMessage, REPORTED_DELIVERY_FINALITY_LABEL, REPORTED_DELIVERY_FINALITY_MESSAGE, reportedDeliveryAwaitsFinality } from '../domain/financial-observation';
 import { bridgeEstimateRequest } from '../domain/bridge-estimate';
 import { universalDiscover } from '../app/universal-router-action';
 import { slippageRangeMessage } from '../domain/slippage-policy';
@@ -506,7 +506,7 @@ export function UniversalBridgePanel({ view, prepare }: { view: 'simulate' | 'ex
       {route.provider === 'mayan' ? route.order.refunds.length
         ? mayanAuctionLines(route).map(line => <div key={line.label}><dt>{tr(line.label)}</dt><dd>{line.value}</dd></div>)
         : <><dt>{tr('Refunds')}</dt><dd>{tr('Direct Mayan bridges have no refund after the burn.')}</dd></>
-        : <><dt>{tr('Refunds')}</dt><dd>{tr('If the order is not filled, the provider refunds to')} <code>{short(route.refundAddress)}</code> {tr('on')} {net(route.sourceChain)}.</dd></>}
+        : <><dt>{tr('Refunds')}</dt><dd>{tr('If the order is not filled, the provider refunds to')} <code>{short(route.refundAddress)}</code> {tr('on')} {net(route.sourceChain)}.{nativeDestinationRefund(route) && <> {tr(NATIVE_DESTINATION_REFUND_NOTE)}</>}</dd></>}
       <dt>{tr('Simulation')}</dt><dd>{src.ecosystem === 'EVM' ? `eth_simulateV1 · block ${src.simulation.block}` : `simulateTransaction · slot ${src.simulation.slot}`} · {tr('debit')} {inp(src.simulation.ownerDebit)}{tr('. Not simulated: the destination delivery and refunds.')}</dd>
       <dt>{tr('Review valid')}</dt><dd>{fresh > 0 ? `${fresh}s` : tr('no longer — get a fresh route')}</dd>
       <dt>{tr('Strategy Manifest')}</dt><dd><code>{r.artifacts.hashes.manifest}</code></dd>

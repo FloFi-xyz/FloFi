@@ -178,13 +178,15 @@ export function createEvmMockChain(d: UniversalEvmDeployment, options: { now: ()
   function deliver(input: { recipient: string; token: string | null; amount: bigint; orderId: string; via?: string; sender?: string }): string {
     const h = '0x' + sha(`${d.chain}-fill-${++txCounter}`), solver = input.sender ?? '0xf70da97812cb96acdf810712aa562db8dfa3dbef';
     mine();
-    const logs = input.token ? [{ address: input.token, topics: [TRANSFER, '0x' + addrWord(solver), '0x' + addrWord(input.recipient)], data: '0x' + word(input.amount) }] : [];
+    // KAN-161: with `via`, WETH as Relay's router delivers it: the fill's ETH wrapped there, then transferred to the recipient.
+    const logs = input.token && input.via ? [['0x' + '0'.repeat(40), input.via], [input.via, input.recipient]].map(([from, to]) => ({ address: input.token!, topics: [TRANSFER, '0x' + addrWord(from!), '0x' + addrWord(to!)], data: '0x' + word(input.amount) }))
+      : input.token ? [{ address: input.token, topics: [TRANSFER, '0x' + addrWord(solver), '0x' + addrWord(input.recipient)], data: '0x' + word(input.amount) }] : [];
     if (input.token) state.balances.set(key(input.token, input.recipient), (state.balances.get(key(input.token, input.recipient)) ?? 0n) + input.amount);
     else state.native.set(input.recipient.toLowerCase(), (state.native.get(input.recipient.toLowerCase()) ?? 0n) + input.amount);
     const to = input.via ?? input.token ?? input.recipient;
     const data = input.via ? '0xcd6e13f7' + input.orderId.slice(2) : input.token
       ? '0x23b872dd' + addrWord(solver) + addrWord(input.recipient) + word(input.amount) + input.orderId.slice(2) : input.orderId;
-    const value = '0x' + (input.token ? 0n : input.amount).toString(16);
+    const value = '0x' + (input.token && !input.via ? 0n : input.amount).toString(16);
     record({ hash: h, from: solver, to, input: data, type: '0x2',
       value, nonce: '0x1', chainId: tagN(d.chainId), blockHash: hash(state.head), blockNumber: tagN(state.head), transactionIndex: '0x0' },
       { transactionHash: h, status: '0x1', blockNumber: tagN(state.head), blockHash: hash(state.head), transactionIndex: '0x0', from: solver, to, gasUsed: input.via ? '0xfb99' : '0x5208', effectiveGasPrice: '0x1',
@@ -409,7 +411,9 @@ export function createRelayMock(options: { now: () => number; feeUnits?: bigint;
   decimals: (chainId: number, currency: string) => number; symbol?: (chainId: number, currency: string) => string;
   /** BUILD-FLOFI-MAINNET-EXEC-002: currencies Relay answers with a NATIVE-paid order (live 2026-11-13 for each network's WETH): the order's input and the
    * payment are the native coin, and Relay's own steps go through its approval proxy and router (never used by FloFi). */
-  paidInNative?: (chainId: number, currency: string) => boolean }) {
+  paidInNative?: (chainId: number, currency: string) => boolean;
+  /** KAN-161: outputs whose order also commits a refund on the destination in that network's native coin (live 2026-12-30 for Arbitrum WETH). */
+  nativeDestinationRefund?: (chainId: number, currency: string) => boolean }) {
   const status = new Map<string, Record<string, unknown>>(), quotes: Record<string, unknown>[] = [];
   let tamper: ((raw: Record<string, any>) => void) | null = null, refuse: string | null = null, expectedFactor = 10_000n; // eslint-disable-line @typescript-eslint/no-explicit-any
   let paidInNative = options.paidInNative;
@@ -426,7 +430,8 @@ export function createRelayMock(options: { now: () => number; feeUnits?: bigint;
     const paidNative = paidInNative?.(body.originChainId, body.originCurrency) ?? false, payCurrency = paidNative ? NATIVE(S) : body.originCurrency;
     const orderData: RelayOrderData = { version: 'v1', solverChainId: 'base', solver: '0xf70da97812cb96acdf810712aa562db8dfa3dbef', salt: '0x' + randomBytes(32).toString('hex'),
       inputs: [{ payment: { chainId: SLUG(S), currency: payCurrency, amount: body.amount, weight: '1' },
-        refunds: [{ chainId: SLUG(S), recipient: body.user, currency: payCurrency, minimumAmount: '0', deadline, extraData: '0x' }] }],
+        refunds: [{ chainId: SLUG(S), recipient: body.user, currency: payCurrency, minimumAmount: '0', deadline, extraData: '0x' },
+          ...options.nativeDestinationRefund?.(body.destinationChainId, body.destinationCurrency) ? [{ chainId: SLUG(Dn), recipient: body.recipient, currency: NATIVE(Dn), minimumAmount: '0', deadline, extraData: '0x' }] : []] }],
       output: { chainId: SLUG(Dn), payments: [{ recipient: body.recipient, currency: body.destinationCurrency, minimumAmount: minimum.toString(), expectedAmount: expected.toString() }],
         calls: [], deadline, extraData: '0x' }, fees: [] };
     const orderId = relayOrderId(orderData, slug => slug === 'solana' ? 'solana-vm' : slug === 'bitcoin' ? 'bitcoin-vm' : 'ethereum-vm');

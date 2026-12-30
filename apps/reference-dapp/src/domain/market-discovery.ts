@@ -10,10 +10,12 @@
  *   then the pool says which criteria it could not be checked against. A stated zero is a value like any other.
  * - Unset figures sort last whichever the direction.
  */
+import type { MarketProvider } from './market-provider';
 import { ONCHAIN_WINDOWS, type OnchainPool, type OnchainToken, type OnchainWindow } from './onchain-market';
 
 export type DiscoveryMode = 'trending' | 'new' | 'search' | 'screen';
-export type DiscoverySourceKind = 'trending' | 'new' | 'search' | 'megafilter';
+/** `top`: the most traded pools (CoinGecko's list, or the pairs of the network's own coin and dollar on DEX Screener). */
+export type DiscoverySourceKind = 'trending' | 'new' | 'search' | 'top' | 'megafilter';
 export type DiscoveryRange = { readonly min?: number; readonly max?: number };
 export type DiscoveryCriteria = {
   readonly liquidityUsd?: DiscoveryRange; readonly fdvUsd?: DiscoveryRange; readonly marketCapUsd?: DiscoveryRange;
@@ -46,6 +48,7 @@ export type DiscoveredToken = {
 };
 export type DiscoverySourceReport = {
   readonly source: DiscoverySourceKind; readonly page: number;
+  /** Who produced this page (absent: CoinGecko). */ readonly provider?: MarketProvider;
   readonly outcome: 'OK' | 'NOT_FOUND' | 'UNAVAILABLE';
   readonly reason: string | null; readonly status: number | null;
   readonly retrievedAt: string | null; readonly stale: boolean;
@@ -77,6 +80,7 @@ export type DiscoveryResult = {
   readonly mode: DiscoveryMode; readonly chain: string; readonly network: string;
   readonly pools: readonly DiscoveredPool[]; readonly tokens: readonly DiscoveredToken[];
   readonly coverage: DiscoveryCoverage; readonly counts: DiscoveryCounts; readonly sources: readonly DiscoverySourceReport[];
+  /** Who produced the pages used, when it was not CoinGecko alone. */ readonly providers?: readonly MarketProvider[];
   /** The earliest time CoinGecko produced one of the answers used. */
   readonly retrievedAt: string;
   /** Whether an answer used was served stale, and whether a source failed while others answered. */

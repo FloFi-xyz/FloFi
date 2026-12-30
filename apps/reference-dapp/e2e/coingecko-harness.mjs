@@ -43,7 +43,7 @@ const DAY = 86_400;
 /** The harness answer for one CoinGecko path (under /api/v3), or null (unknown: 404). */
 function answer(url, state) {
   const path = url.pathname.replace(/^\/api\/v3/, ''), query = url.searchParams;
-  if (path === '/onchain/networks/solana/trending_pools' || path === '/onchain/networks/solana/new_pools') return poolList(query.get('page') === '1' ? TOKENS : [], state);
+  if (path === '/onchain/networks/solana/trending_pools' || path === '/onchain/networks/solana/new_pools' || path === '/onchain/networks/solana/pools') return poolList(query.get('page') === '1' ? TOKENS : [], state);
   if (path === '/onchain/search/pools') {
     const text = (query.get('query') ?? '').toLowerCase(), network = query.get('network');
     // The harness knows Solana tokens only: a search of another network finds nothing there, never a Solana mint.

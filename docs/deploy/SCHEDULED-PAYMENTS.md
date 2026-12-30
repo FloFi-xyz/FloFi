@@ -13,7 +13,7 @@
 6. **Then the API.** Set `FLOFI_SCHEDULED_PAYMENTS=enabled`. Hosted web uses the existing remote API connection (`API_BASE_URL` and `API_AUTH_TOKEN`). Keep the scheduling key off the web server. The section "Scheduled payments on Solana" appears on Automations for a Solana wallet. Check that scheduling is available after a healthy worker pass. Keep `FLOFI_EXECUTION_PAUSED` unset or `false` on both for normal operation. Existing plans can still appear during an outage.
 7. **One real plan, by the owner**, with a small amount: two payments a day apart, from Phantom, then Solflare, then FloFi Wallet. Check the deposit, the first payment, pause, resume, and cancel with the deposit back.
 
-**Your decision, before step 5: privacy.** The notice has to say that FloFi keeps payments the person signed, encrypted, until they are due, and the plan itself (addresses, amount, dates) while its deposits are out and for
+**Privacy notice, needed before step 5: published.** `/privacy` (PT and EN, "Scheduled payments on Solana") says, as you decided, that FloFi keeps payments the person signed, encrypted, until they are due, and the plan itself (addresses, amount, dates) while its deposits are out and for
 90 days after it is over. The 90 days are `KEPT_DAYS` in `src/scheduled-payments/pg-store.ts`: change them if your policy says another period. Deleting a FloFi account erases the signed payments of that account and of the
 wallets linked to it. A plan made without an account belongs to its wallet alone.
 

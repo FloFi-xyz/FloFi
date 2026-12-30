@@ -39,10 +39,11 @@ import * as evm from './evm-chain.ts';
 import { inOrder, started, withReadScope, type Started } from '../ordered-reads.ts';
 import { discoverEvmNonce, legacyUnprovenApproval, sameEvmIntent } from '../evm-submission-discovery.ts';
 import * as sol from './solana-chain.ts';
-import { relayBitcoinOutputRefusal, type ProviderStatusHint, type UniversalProviderAdapter, type UniversalQuoteRequest } from './relay-provider.ts';
+import { isPinnedWrappedNative, relayBitcoinOutputRefusal, type ProviderStatusHint, type UniversalProviderAdapter, type UniversalQuoteRequest } from './relay-provider.ts';
 import { feeObligationFor, flofiFeePolicy, reviewedFeeRate } from './fee-obligation.ts';
 import { refusalNote, WALLET_NONCE_REFUSAL } from '../../domain/wallet-nonce.ts';
 import { isBitcoinQuotePolicyRefusal } from '../../domain/bridge-failure.ts';
+import { nativeDestinationRefund } from '../../domain/financial-observation.ts';
 import { chainRelationOf, type WalletNonceCheck } from './nonce-check.ts';
 import { assertUnwrapEffects, unwrapCall, wrappedNativeOf } from './wrapped-native.ts';
 import { bitcoinTip, verifyBitcoinCredit, type BitcoinReader } from './bitcoin-chain.ts';
@@ -464,7 +465,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     if (costs.some(c => c === null)) fail('UNIVERSAL_ROUTES_NOT_COMPARABLE');
     const known = costs as RouteCost[], dominance = rankByDominance(known);
     if (dominance.length === known.length) return dominance;
-    const first = routes[0]!, at = now(), native = sourceNative(first.sourceChain);
+    const first = routes[0]!, at = now(), native = nativeToken(first.sourceChain);
     const [nativePrice, outputPrice] = input.prices ? await Promise.all([input.prices(native, at), input.prices(first.outputToken, at)]).catch(() => [null, null]) : [null, null];
     if (nativePrice !== null && outputPrice !== null)
       return rankByNetValue(known, { native: nativePrice, nativeDecimals: native.decimals, output: outputPrice, outputDecimals: first.outputToken.decimals });
@@ -1202,7 +1203,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     if (network.ecosystem === 'EVM') {
       if (!/^0x[0-9a-f]{64}$/.test(hash)) return { ok: false, reason: 'INVALID_HASH' };
       const { d, rpc } = evmOf(chain), check = await evm.verifyEvmCredit(rpc, { hash, chainId: d.chainId, recipient, token: token.address, minimum, orderId: order.orderId,
-        requireTokenBinding: allowSettlementExecutor,
+        requireTokenBinding: allowSettlementExecutor, wrappedNative: allowSettlementExecutor && token.address !== null && isPinnedWrappedNative(chain, token.address),
         nativeAuthority: { solver: order.solver, ...allowSettlementExecutor && d.relaySettlement ? { settlement: d.relaySettlement } : {} } });
       if (!check.ok) return { ok: false, reason: check.reason };
       const safe = await evm.evmSafeHead(rpc);
@@ -1220,7 +1221,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       recipient, token: token.address ?? 'native', amount: check.amount.toString(), orderBound: check.orderBound, contentHash: check.contentHash } };
   }
   /** The native coin of a chain as a route token (what an unwrapping order is paid, and refunded, in). */
-  const sourceNative = (chain: string): UniversalToken => {
+  const nativeToken = (chain: string): UniversalToken => {
     const n = universalNetworkOfChain(chain)!.native;
     return { chainId: chain, kind: 'NATIVE', address: null, decimals: n.decimals, symbol: n.symbol };
   };
@@ -1302,9 +1303,10 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
   async function findRefund(record: UniversalRecord, h: ProviderStatusHint): Promise<UniversalRecord['refund']> {
     const route = record.review.route;
     // Review P1: an order paid in native ETH after the owner's own unwrap is refunded in what was paid (native), never in the wrapped token.
-    const paidIn = route.source.ecosystem === 'EVM' && route.source.unwrap ? sourceNative(route.sourceChain) : route.inputToken;
+    const paidIn = route.source.ecosystem === 'EVM' && route.source.unwrap ? nativeToken(route.sourceChain) : route.inputToken;
+    // KAN-161: an order that delivers WETH may commit its destination refund in native ETH; the reviewed order says which.
     const candidates: (readonly [string, string, UniversalToken])[] = [[route.sourceChain, route.depositor, paidIn],
-      [route.destinationChain, route.recipient, route.outputToken]];
+      [route.destinationChain, route.recipient, nativeDestinationRefund(route) ? nativeToken(route.destinationChain) : route.outputToken]];
     const orderInputs = route.order.orderData.inputs, orderInput = Array.isArray(orderInputs) ? orderInputs[0] : null;
     const refunds: unknown[] = isObject(orderInput) && Array.isArray(orderInput.refunds) ? orderInput.refunds : [];
     for (const hash of h.refundTxHashes) {
@@ -1313,8 +1315,9 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
         // A native transfer to the reviewed destination can look identical
         // to a fill. Until the trace or a contract event asserts refund
         // intent, a mutable provider label cannot distinguish them.
+        // KAN-161: an order that delivers a token (WETH) is never filled by an order-bound native payment, so that one is not ambiguous.
         // BTC-NATIVE-001: the same holds on Bitcoin, where a refund to the recipient would carry the same order marker as a fill.
-        if (chain === route.destinationChain && token.kind === 'NATIVE' && (network.ecosystem === 'EVM' || network.ecosystem === 'BITCOIN')) continue;
+        if (chain === route.destinationChain && route.outputToken.kind === 'NATIVE' && token.kind === 'NATIVE' && (network.ecosystem === 'EVM' || network.ecosystem === 'BITCOIN')) continue;
         if (network.ecosystem === 'EVM' ? !/^0x[0-9a-f]{64}$/.test(hash) : !/^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(hash)) continue;
         const committed = refunds.filter(r => isObject(r) && r.chainId === network.providers.relay.slug);
         if (!committed.length) continue;
@@ -1552,7 +1555,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       : { chainId: t.chainId, address: t.address!, decimals: t.decimals };
     const networkFee = record.attempts.reduce((sum, x) => sum + (x.ecosystem === 'EVM' ? BigInt(x.receipt?.gasCostWei ?? '0') : BigInt(x.feeLamports ?? '0')), 0n);
     // An unwrapping order was paid in native ETH: its included fees are native (review nit), never reported in the wrapped token.
-    const paidIn = route.source.ecosystem === 'EVM' && route.source.unwrap ? sourceNative(route.sourceChain) : route.inputToken;
+    const paidIn = route.source.ecosystem === 'EVM' && route.source.unwrap ? nativeToken(route.sourceChain) : route.inputToken;
     const included = route.fees.filter(f => f.included && f.chainId === route.sourceChain && f.token === (paidIn.address ?? 'native')).reduce((s, f) => s + BigInt(f.amount), 0n);
     const transactions = [...record.attempts.filter(x => x.state === 'CONFIRMED' && x.transactionHash).map(x => ({ chain: route.sourceChain, step: x.step,
       transactionHash: x.transactionHash!, explorer: universalExplorerTx(route.sourceChain, x.transactionHash!, D) })),

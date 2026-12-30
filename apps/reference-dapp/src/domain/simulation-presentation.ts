@@ -40,6 +40,7 @@ import { gaslessUnavailableReason, INCLUDED_NETWORK_FEE_LABEL, SIGNATURES_LABEL,
 import { walletNonceMessage } from './wallet-nonce';
 import { basisPointsLabel, bridgeIncludedCost, HIGH_BRIDGE_COST_BASIS_POINTS } from './bridge-costs';
 import { shellChainLabel } from './product-shell';
+import { nativeDestinationRefund, NATIVE_DESTINATION_REFUND_NOTE } from './financial-observation';
 import { networkIdentity } from './network-registry';
 import { stockTradingRefusal } from './catalog-swap-authoring';
 import { lendingView } from './supply-authoring';
@@ -779,6 +780,7 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
       if (unwrapping) warn('attention', 'The provider is paid in ETH: your {0} is first unwrapped 1:1 into ETH in your wallet (its own wallet request), then deposited. A refund, if any, arrives as ETH.'
         .replace('{0}', route.inputToken.symbol));
       else if (q.authorizations.sourceSignatures > 1) warn('info', 'This bridge needs two wallet signatures on the source network: an exact approval, then the deposit.');
+      if (nativeDestinationRefund(route)) warn('info', NATIVE_DESTINATION_REFUND_NOTE);
       // Review round 2: the Review bound the recipient as the owner's own wallet (connected owner, or their destination wallet) or as an explicit address.
       // Review round 3: a destination wallet counts as the owner's only when it is connected in this session or on the FloFi account; one resolved
       // from the device's saved Credentials addresses is shown in full without that claim (the bridge panel asks the owner to check it).

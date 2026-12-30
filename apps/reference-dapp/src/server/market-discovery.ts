@@ -11,7 +11,7 @@
  * - `screen`: on a paid plan, CoinGecko's own megafilter applies the criteria and order it supports across the network's pools; whatever it
  *   does not support (market cap, volume or price change over other windows, keeping unstated figures, some orders) is applied here and
  *   named in `coverage.appliedLocally`. Every criterion is checked again here on what CoinGecko returned. On the Demo plan, or when
- *   CoinGecko refuses or fails the megafilter, trending and new pools are read and filtered here instead (`LOCAL_SAMPLE`), and the result
+ *   CoinGecko refuses or fails the megafilter, trending, new and most traded pools are read and filtered here instead (`LOCAL_SAMPLE`), and the result
  *   says why (`providerFiltering`).
  *
  * Outcomes are distinct: `OK` (pools found), `EMPTY` (sources answered, nothing met the criteria), `UNSUPPORTED` (the request itself: network,
@@ -22,9 +22,11 @@ import {
   activeCriteria, applyCriteria, discoveryCriteria, discoverySort, mergePools, sortPools, tokensOf, type DiscoveryCriteria, type DiscoveryCriterion,
   type DiscoveryCoverage, type DiscoveryMode, type DiscoveryResult, type DiscoverySort, type DiscoverySourceKind, type DiscoverySourceReport,
 } from '../domain/market-discovery';
+import { marketProviders } from '../domain/market-provider';
+import { marketData } from './market-data';
 import { POOLS_PER_PAGE, onchainNetwork, type OnchainNetwork, type OnchainPoolPage, type TrendingDuration } from '../domain/onchain-market';
 import {
-  SEARCH_QUERY_MAX, coinGeckoOnchain, type CoinGeckoOnchainProvider, type MegafilterQuery, type MegafilterRange, type MegafilterSort,
+  SEARCH_QUERY_MAX, type CoinGeckoOnchainProvider, type MegafilterQuery, type MegafilterRange, type MegafilterSort,
   type OnchainRead, type OnchainUnavailableReason,
 } from './coingecko-onchain';
 
@@ -77,9 +79,10 @@ async function collect(reads: readonly Read[]): Promise<Collected> {
   const collected: Collected = { reports: [], lists: [], failures: [], unsupported: false };
   answers.forEach((answer, index) => {
     const { source, page } = reads[index]!;
-    const empty = { source, page, retrievedAt: null, stale: false, pools: 0, omitted: 0 };
+    const by = answer.kind !== 'UNSUPPORTED' && answer.source && answer.source.provider !== 'coingecko' ? { provider: answer.source.provider } : {};
+    const empty = { source, page, ...by, retrievedAt: null, stale: false, pools: 0, omitted: 0 };
     if (answer.kind === 'OK') {
-      collected.reports.push({ source, page, outcome: 'OK', reason: answer.staleReason, status: null, retrievedAt: answer.retrievedAt, stale: answer.stale,
+      collected.reports.push({ source, page, ...by, outcome: 'OK', reason: answer.staleReason, status: null, retrievedAt: answer.retrievedAt, stale: answer.stale,
         pools: answer.data.pools.length, omitted: answer.data.omitted });
       collected.lists.push({ source, page, retrievedAt: Date.parse(answer.retrievedAt), stale: answer.stale, pools: answer.data.pools,
         full: answer.data.pools.length + answer.data.omitted >= POOLS_PER_PAGE });
@@ -115,14 +118,14 @@ function finish(mode: DiscoveryMode, valid: Validated, collected: Collected, cov
   const ordered = coverage.sortHere && valid.sort ? sortPools(filtered.pools, valid.sort) : filtered.pools;
   const pools = ordered.slice(0, valid.limit);
   // A refused or failed megafilter that was replaced by a local sample is explained by `providerFiltering`, not counted as degraded.
-  const degraded = collected.failures.length > 0;
+  const degraded = collected.failures.length > 0, providers = marketProviders(collected.reports.filter(report => report.outcome === 'OK').map(report => report.provider ?? 'coingecko'));
   const result: DiscoveryResult = {
     mode, chain: valid.network.chain, network: valid.network.network, pools, tokens: tokensOf(pools),
     coverage: { kind: coverage.kind, comprehensive: coverage.comprehensive && !degraded, appliedLocally: coverage.appliedLocally,
       providerFiltering: coverage.providerFiltering, morePages: morePages(collected) },
     counts: { scanned: merged.length, matched: filtered.pools.length, returned: pools.length, excludedByCriteria: filtered.excludedByCriteria,
       excludedForUnstated: filtered.excludedForUnstated },
-    sources: reports, retrievedAt: new Date(Math.min(...collected.lists.map(list => list.retrievedAt))).toISOString(),
+    sources: reports, ...providers.length > 1 || providers[0] !== 'coingecko' ? { providers } : {}, retrievedAt: new Date(Math.min(...collected.lists.map(list => list.retrievedAt))).toISOString(),
     stale: collected.lists.some(list => list.stale), degraded,
   };
   return { kind: pools.length ? 'OK' : 'EMPTY', result };
@@ -170,9 +173,11 @@ export function megafilterPlan(criteria: DiscoveryCriteria, sort: DiscoverySort 
     appliedLocally };
 }
 
-export function createMarketDiscovery({ provider = coinGeckoOnchain }: { provider?: CoinGeckoOnchainProvider } = {}) {
+export function createMarketDiscovery({ provider = marketData }: { provider?: CoinGeckoOnchainProvider } = {}) {
   const trendingReads = (valid: Validated, duration: TrendingDuration) => pageNumbers(valid.pages).map(page =>
     ({ source: 'trending' as const, page, read: () => provider.trendingPools({ chain: valid.network.chain, duration, page }) }));
+  const topReads = (valid: Validated) => pageNumbers(valid.pages).map(page =>
+    ({ source: 'top' as const, page, read: () => provider.topPools({ chain: valid.network.chain, page }) }));
   const newReads = (valid: Validated) => pageNumbers(valid.pages).map(page =>
     ({ source: 'new' as const, page, read: () => provider.newPools({ chain: valid.network.chain, page }) }));
 
@@ -214,7 +219,7 @@ export function createMarketDiscovery({ provider = coinGeckoOnchain }: { provide
         providerFiltering = collected.failures.some(failure => failure.reason === 'PLAN_REQUIRED') ? 'PLAN_REQUIRED' : 'UNAVAILABLE';
         extraReports = collected.reports;
       }
-      const collected = await collect([...trendingReads(valid, '24h'), ...newReads(valid)]);
+      const collected = await collect([...trendingReads(valid, '24h'), ...newReads(valid), ...topReads(valid)]);
       const appliedLocally: (DiscoveryCriterion | 'sort')[] = [...activeCriteria(valid.criteria), ...valid.sort ? ['sort' as const] : []];
       return finish('screen', valid, collected, { kind: appliedLocally.length ? 'LOCAL_SAMPLE' : 'UNFILTERED_LIST', comprehensive: false,
         appliedLocally, providerFiltering, sortHere: true, extraReports });

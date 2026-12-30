@@ -276,8 +276,10 @@ async function tracedMovements(rpc: Rpc, hash: string, tx: Record<string, unknow
   return nativeMovements(parity, tx, receipt);
 }
 
+const WETH9_WITHDRAWAL = '0x7fcf532c15f0a6db0bd6d0e038bea71d30d808c7d98cb3bf7268a95bf5081b65';
 type EvmCreditInput = { hash: string; chainId: number; recipient: string; token: string | null; minimum: bigint; orderId: string;
-  nativeAuthority: { solver: string; settlement?: UniversalEvmDeployment['relaySettlement'] }; requireTokenBinding?: boolean };
+  nativeAuthority: { solver: string; settlement?: UniversalEvmDeployment['relaySettlement'] }; requireTokenBinding?: boolean;
+  /** `token` is this chain's pinned wrapped-native token: Relay also delivers it through its router, which wraps the ETH of the fill itself. */ wrappedNative?: boolean };
 
 /** Relay's direct ERC-20 payout appends the order word to standard token calldata. */
 function directTokenPayout(data: string, sender: string, recipient: string, order: string): { from: string; amount: bigint } | null {
@@ -336,7 +338,11 @@ export async function verifyEvmCredit(rpc: Rpc, input: EvmCreditInput): Promise<
   let movements: NativeMovement[] | undefined;
   if (input.token) {
     const payout = signed && to === input.token && (solver || registeredExecutor) ? directTokenPayout(data, from, input.recipient, id) : null;
-    orderBound = input.requireTokenBinding ? payout !== null
+    // KAN-161 (seen on Arbitrum One, 2026-12-30): the solver calls the pinned RelayRouter with ETH, the order word last; the router wraps it and transfers the WETH.
+    // Every unit credited must come from the router and be covered by the ETH of this very transaction, so WETH from anywhere else is never this order's.
+    // A router fill that is not this shape is not proven: it waits (`UNBOUND_TOKEN`, as before), and never ends the run as a divergence.
+    const wrappedPayout = !payout && input.wrappedNative === true && signed && routerOrder;
+    orderBound = input.requireTokenBinding ? payout !== null || wrappedPayout
       : data.includes(id) || logs.some(l => String(l.data).toLowerCase().includes(id) || l.topics?.some(x => String(x).toLowerCase() === input.orderId));
     if (input.requireTokenBinding && !orderBound) return { ok: false, reason: 'UNBOUND_TOKEN' };
     let matchingCredit = false;
@@ -346,12 +352,16 @@ export async function verifyEvmCredit(rpc: Rpc, input: EvmCreditInput): Promise<
         return { ok: false, reason: 'NO_CREDIT' };
       const debit = '0x' + String(l.topics[1]).slice(26).toLowerCase(), credit = '0x' + String(l.topics[2]).slice(26).toLowerCase(), value = BigInt(String(l.data));
       if (credit === input.recipient) {
+        if (wrappedPayout && debit !== to) return { ok: false, reason: 'UNBOUND_TOKEN' };
         amount += value;
         if (payout && debit === payout.from && value === payout.amount) matchingCredit = true;
       }
       if (debit === input.recipient) amount -= value;
     }
     if (input.requireTokenBinding && payout && (!matchingCredit || amount !== payout.amount)) return { ok: false, reason: 'NO_CREDIT' };
+    // WETH9 logs an unwrap as `Withdrawal`, not as a transfer: WETH the recipient unwrapped here is not theirs to use next.
+    const unwrapped = wrappedPayout && logs.some(l => String(l.address).toLowerCase() === input.token && String(l.topics?.[0]).toLowerCase() === WETH9_WITHDRAWAL && String(l.topics?.[1]).toLowerCase().endsWith(input.recipient.slice(2)));
+    if (wrappedPayout && (unwrapped || amount <= 0n || amount > quantity(t.value))) return { ok: false, reason: 'UNBOUND_TOKEN' };
   } else {
     // Relay can pay directly from a registered destination solver distinct from the order's origin solver.
     // Its signed transaction must name the reviewed recipient and carry exactly the order word.

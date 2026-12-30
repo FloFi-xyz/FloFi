@@ -213,6 +213,12 @@ export type RelayOrderExpectation = {
   readonly orderId: string; readonly sourceSlug: string; readonly destinationSlug: string;
   /** Relay currency encodings: EVM lowercase hex (native = zero address), Solana base58 (native = System Program id). */
   readonly inputCurrency: string; readonly outputCurrency: string; readonly amount: string;
+  /**
+   * KAN-161: the destination's native currency, set by the caller only when `outputCurrency` is that EVM network's pinned wrapped-native token (WETH9).
+   * Relay refunds in the currency its solver holds ("usually one of the `solverCurrencies` … native or stable coins", docs.relay.link refunds, read
+   * 2026-12-30), so an order delivering WETH commits its destination refund alternative in native ETH. Nothing else about a refund is relaxed.
+   */
+  readonly wrappedOutputNative?: string;
   readonly owner: string; readonly recipient: string; readonly slippageBps: number; readonly nowSeconds: number;
   readonly vmOf: (chainSlug: string) => RelayVm;
 };
@@ -223,7 +229,7 @@ const same = (a: string, b: string, vm: RelayVm) => vm === 'ethereum-vm' ? a.toL
 /**
  * The order is exactly what the owner intends: hash matches, one input of the exact amount and currency on the source chain, one
  * output payment to the recipient in the destination currency on the destination chain, no destination calls, no order fees,
- * refunds only to the owner (source) or the recipient (destination), a guaranteed minimum within the owner's slippage, a future deadline.
+ * refunds only to the owner (source, in what was paid) or the recipient (destination, in the output or the native coin it wraps), a guaranteed minimum within the owner's slippage, a future deadline.
  */
 export function verifyRelayOrder(order: RelayOrderData, x: RelayOrderExpectation): VerifiedRelayOrder {
   if (!order || typeof order !== 'object' || order.version !== 'v1') fail('RELAY_ORDER_VERSION_UNSUPPORTED');
@@ -249,7 +255,8 @@ export function verifyRelayOrder(order: RelayOrderData, x: RelayOrderExpectation
   if (!extraDataShape(out.extraData, dstVm) || input.refunds.some(r => !extraDataShape(r.extraData, x.vmOf(r.chainId)))) fail('RELAY_ORDER_EXTRA_DATA_UNEXPECTED');
   for (const r of input.refunds) {
     const ok = r.chainId === x.sourceSlug ? same(r.recipient, x.owner, srcVm) && same(r.currency, x.inputCurrency, srcVm)
-      : r.chainId === x.destinationSlug ? same(r.recipient, x.recipient, dstVm) && same(r.currency, x.outputCurrency, dstVm) : false;
+      : r.chainId === x.destinationSlug ? same(r.recipient, x.recipient, dstVm) && (same(r.currency, x.outputCurrency, dstVm) ||
+        x.wrappedOutputNative !== undefined && dstVm === 'ethereum-vm' && same(r.currency, x.wrappedOutputNative, dstVm)) : false;
     if (!ok || r.minimumAmount !== '0' && !/^[1-9][0-9]{0,77}$/.test(r.minimumAmount)) fail('RELAY_ORDER_REFUND_RECIPIENT_UNEXPECTED');
   }
   if (!input.refunds.some(r => r.chainId === x.sourceSlug)) fail('RELAY_ORDER_REFUND_INVALID');

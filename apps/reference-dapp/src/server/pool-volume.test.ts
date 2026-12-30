@@ -10,7 +10,7 @@ const page = (...pools: readonly object[]) => ({ kind: 'OK', stale: false, retri
 describe('what was traded in one pool', () => {
   it('is the figure of that exact address, whatever else the search found', async () => {
     const { volume, asked } = read(page(pool('0x' + '1'.repeat(40), 9), pool(POOL.toLowerCase(), 1_234.5)));
-    expect(await volume('eip155:8453', POOL)).toEqual({ ok: true, volumeUsd: 1_234.5, observedAt: '2026-12-25T11:59:00.000Z', source: 'COINGECKO', mocked: false }); expect(asked).toEqual([{ chain: 'eip155:8453', query: POOL }]);
+    expect(await volume('eip155:8453', POOL)).toEqual({ ok: true, volumeUsd: 1_234.5, observedAt: '2026-12-25T11:59:00.000Z', source: 'COINGECKO', mocked: false }); expect(asked).toEqual([{ chain: 'eip155:8453', query: POOL, essential: true }]);
     // Solana addresses are exact, letter by letter.
     expect(await read(page(pool('AbC', 5))).volume('solana:x', 'abc')).toEqual({ ok: false, code: 'POOL_VOLUME_NOT_STATED' });
   });

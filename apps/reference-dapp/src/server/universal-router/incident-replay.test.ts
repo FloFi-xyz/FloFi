@@ -10,6 +10,7 @@ import { UNIVERSAL_ROUTER_DEPLOYMENT } from '@defi-workflow-engine/action-regist
 import { failoverReadRpc } from '../bridge-read-rpc.ts';
 import type { Rpc } from '../public-testnet-service.ts';
 import { verifyEvmCredit } from './evm-chain.ts';
+import wethFill from '../testdata/universal/relay-weth-fill-arbitrum-20261230.json' with { type: 'json' };
 import incident from '../testdata/universal/relay-native-fill-base-2026-11-18.json' with { type: 'json' };
 
 const DELIVERED = 487_592_054_186_956n;
@@ -113,5 +114,34 @@ describe('2026-11-18 incident replay: contract-mediated native delivery on Base'
     const rpc = failoverReadRpc([primary, fallback], 8453);
     expect(await check(rpc)).toMatchObject({ ok: true, amount: DELIVERED });
     expect(fallback.calls.filter(method => !['eth_chainId', 'trace_transaction'].includes(method))).toEqual([]);
+  });
+});
+
+describe('KAN-161: a live WETH fill through Relay\'s router on Arbitrum One', () => {
+  const read = () => clone(wethFill) as unknown as { transaction: Record<string, string>; receipt: { logs: { address: string; topics: string[]; data: string }[] } & Record<string, unknown> };
+  const WETH = '0x82af49447d8a07e3bd95bd0d56f35241523fbab1', recipient = '0x' + '2'.repeat(40), AMOUNT = 0x1cc76c4a87e5ffn;
+  const verify = (change: (fill: ReturnType<typeof read>) => void = () => {}, input: { recipient?: string; orderId?: string; wrappedNative?: boolean; token?: string } = {}) => {
+    const fill = read(), orderId = '0x' + fill.transaction.input!.slice(-64), hash = fill.transaction.hash!; change(fill);
+    const rpc = (async (method: string) => { switch (method) { case 'eth_chainId': return '0xa4b1'; case 'eth_getTransactionReceipt': return clone(fill.receipt); case 'eth_getTransactionByHash': return clone(fill.transaction);
+      case 'eth_getBlockByNumber': return { hash: fill.transaction.blockHash, number: fill.transaction.blockNumber, timestamp: '0x6b354a41', transactions: [...Array(6).fill('0x' + '0'.repeat(63) + '1'), hash] }; default: throw Error('UNEXPECTED_METHOD ' + method); } }) as Rpc;
+    return verifyEvmCredit(rpc, { hash, chainId: 42161, recipient: input.recipient ?? recipient, token: input.token ?? WETH, minimum: 1n, orderId: input.orderId ?? orderId, requireTokenBinding: true, wrappedNative: input.wrappedNative ?? true,
+      nativeAuthority: { solver: '0xf70da97812cb96acdf810712aa562db8dfa3dbef', settlement: UNIVERSAL_ROUTER_DEPLOYMENT.evm['eip155:42161']!.relaySettlement } });
+  };
+  it('proves the WETH the router delivered to the recipient', async () => {
+    expect(await verify()).toMatchObject({ ok: true, amount: AMOUNT, orderBound: true });
+  });
+  it('proves nothing for another order, sender, contract, token or recipient', async () => {
+    expect(await verify(undefined, { orderId: '0x' + '9'.repeat(64) })).toEqual({ ok: false, reason: 'UNBOUND_TOKEN' });
+    expect(await verify(undefined, { wrappedNative: false })).toEqual({ ok: false, reason: 'UNBOUND_TOKEN' });
+    const stranger = '0x' + '7'.repeat(40);
+    expect(await verify(f => { f.transaction.from = stranger; f.receipt.from = stranger; })).toEqual({ ok: false, reason: 'UNBOUND_TOKEN' });
+    expect(await verify(f => { f.transaction.to = stranger; f.receipt.to = stranger; })).toEqual({ ok: false, reason: 'UNBOUND_TOKEN' });
+    expect(await verify(undefined, { recipient: stranger })).toEqual({ ok: false, reason: 'UNBOUND_TOKEN' });
+  });
+  it('waits, and never calls it a divergence, for WETH that did not come from the router, more than the ETH of the transaction, or unwrapped again in it', async () => {
+    const paid = (f: ReturnType<typeof read>) => f.receipt.logs.find(log => log.address === WETH && log.topics[2]?.endsWith(recipient.slice(2)))!;
+    expect(await verify(f => { paid(f).topics[1] = '0x' + '7'.repeat(40).padStart(64, '0'); })).toEqual({ ok: false, reason: 'UNBOUND_TOKEN' });
+    expect(await verify(f => { f.receipt.logs.push({ address: WETH, topics: ['0x7fcf532c15f0a6db0bd6d0e038bea71d30d808c7d98cb3bf7268a95bf5081b65', '0x' + recipient.slice(2).padStart(64, '0')], data: paid(f).data }); })).toEqual({ ok: false, reason: 'UNBOUND_TOKEN' });
+    expect(await verify(f => { paid(f).data = '0x' + (AMOUNT + 1n).toString(16).padStart(64, '0'); })).toEqual({ ok: false, reason: 'UNBOUND_TOKEN' });
   });
 });

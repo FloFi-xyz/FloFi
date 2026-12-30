@@ -127,7 +127,7 @@ describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: CoinGecko Market Intelligence as
     expect(output.coverage.kind).toBe('LOCAL_SAMPLE');
     expect(output.pools.map(item => item.volumeUsd.h24)).toEqual([...output.pools.map(item => item.volumeUsd.h24)].sort((a, b) => b - a));
     // Two pages per list for an order, at the screen's cost (the chat's own market budget).
-    expect(costs).toEqual([4]);
+    expect(costs).toEqual([6]);
   });
 
   it('says a trending list re-ordered by a figure is that order among the pages read, not CoinGecko\'s trending rank', async () => {

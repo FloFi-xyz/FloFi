@@ -2,6 +2,7 @@
 'use client';
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { COINGECKO_API_URL } from '../domain/market-overview';
+import { DEXSCREENER_URL, PRICE_SOURCE_NAMES } from '../domain/market-provider';
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import { keepPage, PAGE_KEPT_MS, recallPage } from '../state/page-memory';
 import { loadPortfolioSnapshot } from '../state/portfolio-snapshot';
@@ -15,7 +16,7 @@ import { PositionResults, read as readPositions } from '../components/dashboard/
 import { openAccount } from './account-dialog';
 import { Dropdown } from './settings-select';
 import { formatUsd, useSharedPortfolio, watchPortfolio } from './portfolio-store';
-import { formatObservedAt, holdingKey, partialValuation, portfolioSummary, priceObservedAt, shortAddress, sumUsd, type PortfolioHolding } from '../domain/wallet-portfolio';
+import { type PortfolioPriceSource, formatObservedAt, holdingKey, partialValuation, portfolioSummary, priceObservedAt, shortAddress, sumUsd, type PortfolioHolding } from '../domain/wallet-portfolio';
 import { bitcoinToRead, portfolioRequest } from '../domain/portfolio-request';
 import type { SnapshotPriceSource, SnapshotRow } from '../domain/portfolio-snapshot';
 import { networkName, snapshotGroups, UNPRICED_TEXT } from '../domain/portfolio-snapshot-text';
@@ -332,7 +333,7 @@ export function cloakSourceRevision(): string | null {
 function privatePrices(holdings: readonly PortfolioHolding[]) {
   const prices: Partial<Record<'SOL' | 'USDC' | 'USDT', { usd: string; observedAt: string }>> = {};
   for (const holding of holdings) {
-    if (holding.networkId !== 'solana' || holding.provenance !== 'PUBLIC_MAINNET' || !holding.price) continue;
+    if (holding.networkId !== 'solana' || holding.provenance !== 'PUBLIC_MAINNET' || !holding.price || holding.price.source === 'DEXSCREENER') continue;
     const symbol = holding.native && holding.symbol === 'SOL' ? 'SOL' : (['USDC', 'USDT'] as const).find(s => SOLANA_MAINNET_TOKENS[s].mint === holding.address);
     if (symbol) prices[symbol] = { usd: holding.price.usd, observedAt: holding.price.observedAt };
   }
@@ -345,7 +346,7 @@ const PrivateBalancePanel = process.env.FLOFI_CLOAK_REVISION
 
 /** One line of the assets table: a balance of the snapshot, or of the connected wallets' read until there is one. */
 type AssetLine = { readonly key: string; readonly symbol: string; readonly name: string | null; readonly network: string; readonly address: string | null; /** At six significant digits, with the exact one beside it. */ readonly amount: DisplayTokenAmount | null; /** What can be used of it, when open work or its issuer holds a part back. */ readonly available?: DisplayTokenAmount | undefined; readonly code: string | null;
-  readonly valueUsd: string | null; readonly why: string | null; readonly price: { readonly source: SnapshotPriceSource; readonly observedAt: string } | null };
+  readonly valueUsd: string | null; readonly why: string | null; readonly price: { readonly source: SnapshotPriceSource | PortfolioPriceSource; readonly observedAt: string } | null };
 /** What is held is never overstated: rounded down, and exact a press away. */
 const quantity = (units: string, decimals: number, language: Language) => displayTokenAmount({ units, decimals }, { rounding: 'down', language });
 const snapshotLines = ({ snapshot }: PortfolioOverview, language: Language): AssetLine[] => { const sources = balanceSources(snapshot); return snapshotGroups(snapshot).assets.map((row: SnapshotRow, i, all) => {
@@ -406,7 +407,7 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
   const lines = useMemo((): AssetLine[] => overall ? snapshotLines(overall, language) : holdings.map(holding => ({ key: holdingKey(holding), symbol: holding.symbol, name: holding.name, network: holding.network,
     address: addressOf(holding), amount: holding.displayUnits === null ? null : quantity(holding.displayUnits, holding.decimals, language), code: holding.unavailableCode, valueUsd: holding.valueUsd, why: null, price: holding.price })),
   [overall, summary, language]);
-  const coinGecko = lines.some(line => line.price?.source === 'COINGECKO'), chainlink = lines.some(line => line.price?.source === 'CHAINLINK'), fixture = lines.some(line => line.price?.source === 'FIXTURE');
+  const coinGecko = lines.some(line => line.price?.source === 'COINGECKO'), chainlink = lines.some(line => line.price?.source === 'CHAINLINK'), dexScreener = lines.some(line => line.price?.source === 'DEXSCREENER'), fixture = lines.some(line => line.price?.source === 'FIXTURE');
   const priceTimes = lines.flatMap(line => line.valueUsd !== null && line.price ? [line.price.observedAt] : []).sort();
   const pricesAt = overall ? formatObservedAt(priceTimes[0] ?? null, language) : portfolio ? formatObservedAt(priceObservedAt(portfolio), language) : null;
   const updated = formatObservedAt(overall?.snapshot.observedAt ?? portfolio?.observedAt ?? null, language);
@@ -469,15 +470,15 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
                 <td role="cell">{line.network}</td>
                 <td role="cell" title={line.address ?? undefined}>{line.address ? shortAddress(line.address) : '—'}</td>
                 <td role="cell" className={styles.end} data-code={line.code ?? undefined}>{line.amount ? <ShortAmount shown={line.amount}/> : tr('Unavailable')}{line.available && <small>{tr('Available: {0}', '')}<ShortAmount shown={line.available}/></small>}</td>
-                <td role="cell" className={styles.end} title={line.price?.source === 'COINGECKO' ? 'CoinGecko' : line.price?.source === 'CHAINLINK' ? 'Chainlink' : undefined}>{line.valueUsd !== null ? formatUsd(line.valueUsd, language) : '—'}
+                <td role="cell" className={styles.end} title={PRICE_SOURCE_NAMES[line.price?.source ?? '']}>{line.valueUsd !== null ? formatUsd(line.valueUsd, language) : '—'}
                   {line.why && <small>{tr(line.why)}</small>}</td>
               </tr>)}</tbody>
             </table></div>}
           {!waiting && (priceTimes.length > 0 && pricesAt || !overall && portfolio && balances.failed) && <div className={styles.panelFoot}>
             {!overall && portfolio && balances.failed && <p className={styles.note} role="alert">{tr('Refresh failed. Try again.')}</p>}
             {priceTimes.length > 0 && pricesAt && <p className={styles.note}>{fixture
-              ? tr('Prices: test fixture (MOCKED), observed {0}. Not market data.', pricesAt) : coinGecko
-                ? <>{tr('Prices observed {0}.', pricesAt)} {chainlink && 'Chainlink · '}<a className={styles.link} href={COINGECKO_API_URL} target="_blank" rel="noopener noreferrer">CoinGecko</a></>
+              ? tr('Prices: test fixture (MOCKED), observed {0}. Not market data.', pricesAt) : coinGecko || dexScreener
+                ? <>{tr('Prices observed {0}.', pricesAt)} {chainlink && 'Chainlink · '}{coinGecko && <a className={styles.link} href={COINGECKO_API_URL} target="_blank" rel="noopener noreferrer">CoinGecko</a>}{coinGecko && dexScreener && ' · '}{dexScreener && <a className={styles.link} href={DEXSCREENER_URL} target="_blank" rel="noopener noreferrer">DEX Screener</a>}</>
                 : tr('Prices: Chainlink USD feeds on Base, observed {0}. Values are estimates, not quotes.', pricesAt)}
               {updated && <> {tr('Updated {0}', updated)}</>}</p>}
           </div>}

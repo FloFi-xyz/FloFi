@@ -34,7 +34,7 @@ import { normalizeEvmAddress, shortAddress, type PortfolioNetworkId, type Wallet
 import type { AaveRewardReader } from './aave-rewards.ts';
 import type { AdmissionLimiter } from './admission-limiter.ts';
 import { acquireSlot, portfolioLimiter, type MarketAdmission } from './portfolio-admission.ts';
-import { portfolioIntelligence, type PortfolioIntelligence } from './portfolio-intelligence.ts';
+import { planningPrices, portfolioIntelligence, type PortfolioIntelligence } from './portfolio-intelligence.ts';
 import { discoverWalletTokens, type NetworkDiscovery, type TokenDiscoverySeams } from './token-discovery.ts';
 import type { BitcoinReader } from './universal-router/bitcoin-chain.ts';
 import type { HoldReader, WalletHolds } from './wallet-holds.ts';
@@ -253,7 +253,7 @@ const positive = (units: string | null | undefined): units is string => typeof u
 function balanceDrafts(wallet: number, read: WalletPortfolio): Draft[] {
   return read.holdings.map(holding => {
     const shown = holding.displayUnits !== null, basis = holding.displayBasis === 'RAW' || holding.displayBasis === 'STOCK_MULTIPLIER';
-    return { chain: holding.chain, trusted: true, suspicious: false, mocked: holding.provenance === 'MOCKED', oracle: null, price: holding.price,
+    return { chain: holding.chain, trusted: true, suspicious: false, mocked: holding.provenance === 'MOCKED', oracle: null, price: holding.price && holding.price.source !== 'DEXSCREENER' ? { ...holding.price, source: holding.price.source } : null,
       unpriced: !shown ? 'BALANCE_UNAVAILABLE' : !basis ? 'DISPLAY_BASIS_UNSUPPORTED' : null,
       row: { wallet, network: holding.networkId, kind: 'LIQUID', protocol: null, positionId: null, asset: assetOf(holding.networkId, holding.chain, holding), units: holding.units,
         ...holding.displayUnits !== holding.units ? { displayUnits: holding.displayUnits } : {}, ...holding.frozenUnits !== undefined ? { frozenUnits: holding.frozenUnits } : {},
@@ -422,7 +422,8 @@ async function price(drafts: readonly Draft[], env: Env, seams: PortfolioSnapsho
   // Two charges of one pass: assets FloFi knows first, so a wallet full of airdrops can never spend the budget its real balances need.
   // Rewards are in the second one: they are in no total, so they never take the place of what is.
   const first = (draft: Draft) => draft.trusted && draft.row.kind !== 'REWARD';
-  const { references } = seams.prices ?? portfolioIntelligence, unanswered = () => ({ unvalued: 'PRICES_UNAVAILABLE' as const });
+  // The snapshot sizes money: a rebalance, an amount written in dollars, a funding plan, an automation's condition. DEX Screener prices none of its rows.
+  const { references } = seams.prices ?? planningPrices, unanswered = () => ({ unvalued: 'PRICES_UNAVAILABLE' as const });
   const ask = (list: readonly Draft[]) => withBudget(() => references(list.map(draft => ({ chain: draft.chain, address: priceAddress(draft) })), admit), step(), 'PRICE_TIMEOUT').catch(() => unanswered);
   const known = await ask(open.filter(first)), others = await ask(open.filter(draft => !first(draft)));
   return drafts.map((draft): SnapshotRowInput => {
@@ -433,7 +434,7 @@ async function price(drafts: readonly Draft[], env: Env, seams: PortfolioSnapsho
     const answer = draft.mocked || draft.chain === BITCOIN_MAINNET ? { unvalued: 'NO_PRICE' as const } : (first(draft) ? known : others)({ chain: draft.chain, address: priceAddress(draft) });
     // An answer that states no market cap for any token did not say that this one is not verified: for a token nobody else vouches for, that price was not read whole.
     const registered = peggedAsset(draft.row.network, draft.row.asset.address) !== null, quoted = 'quote' in answer ? answer.quote : null, unread = quoted?.capUnread === true && !draft.trusted && !registered && !receipt(draft);
-    const quote = unread ? null : quoted, unknown = unread || 'unvalued' in answer && answer.unvalued === 'PRICES_UNAVAILABLE';
+    const foreign = quoted?.source === 'DEXSCREENER', quote = unread || foreign ? null : quoted, unknown = unread || foreign || 'unvalued' in answer && answer.unvalued === 'PRICES_UNAVAILABLE';
     // A price that could not be asked says nothing about the token: it is then unpriced for that reason, never called spam for it.
     if (!draft.trusted && !unknown) {
       const mark = discoveredTokenMark({ suspicious: draft.suspicious, priced: quote !== null, units: draft.row.units, decimals: draft.row.asset.decimals,

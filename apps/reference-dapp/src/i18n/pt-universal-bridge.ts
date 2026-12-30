@@ -104,6 +104,9 @@ export const portugueseUniversalBridge: Readonly<Record<string, string>> = {
   '; nothing to sign on the destination network.': '; nada a assinar na rede de destino.',
   'Approval: exactly the amount, never unlimited, to the Relay Depository': 'Aprovação: exatamente o valor, nunca ilimitada, para o Relay Depository',
   'Existing allowance is sufficient; no approval': 'A autorização existente é suficiente; sem aprovação', '(your connected wallet)': '(a sua carteira conectada)',
+  'Refund on the destination network': 'Reembolso na rede de destino',
+  'If Relay cannot deliver the WETH, it may refund ETH to the destination address on the destination network, instead of refunding the source network. That refund does not fund the next step.':
+    'Se a Relay não conseguir entregar o WETH, o reembolso pode ir em ETH para o endereço de destino, na rede de destino, em vez de voltar na rede de origem. Esse reembolso não financia a próxima etapa.',
   'Refunds': 'Reembolsos', 'If the order is not filled, the provider refunds to': 'Se a ordem não for executada, o provedor reembolsa para', 'debit': 'débito',
   '. Not simulated: the destination delivery and refunds.': '. Não simulado: a entrega no destino e os reembolsos.',
   'Review valid': 'Revisão válida',
