@@ -24,7 +24,7 @@ import type { PaymentVault } from './vault.ts';
 import type { AssetView, OverviewView, PaymentInput, PlanView, PreviewView, SigningView, StatusView, WalletStepView } from './views.ts';
 
 /** `chain` is not here: there is one, Solana mainnet. */
-export type ScheduledPaymentDeps = { readonly store: ScheduledPaymentStore; readonly vault: PaymentVault; readonly rpc: SolanaRpc; readonly now: () => Date };
+export type ScheduledPaymentDeps = { readonly store: ScheduledPaymentStore; readonly vault: PaymentVault | null; readonly available: () => Promise<boolean>; readonly rpc: SolanaRpc; readonly now: () => Date };
 const MOST_PLANS = 10, WALLET_RENT = 890_880n;
 /** How long a request to the wallet is good for. Opening and returning end sooner by themselves, with the network's recent block. */
 const REQUEST_SECONDS = 10 * 60;
@@ -54,7 +54,12 @@ function sealed(build: (seal: string) => readonly Uint8Array[]): { readonly seal
 const planView = (plan: Plan): PlanView => ({ planId: plan.planId, version: plan.version, state: plan.state, recipient: plan.recipient, asset: assetOf(plan.mint), amount: decimal(BigInt(plan.amount), plan.decimals), dates: plan.dates,
   payments: plan.payments.map(p => ({ at: iso(p.window.from), until: iso(p.window.until), state: p.state, code: p.code, signature: ['SENT', 'PAID', 'UNCERTAIN'].includes(p.state) ? p.signature : null })), deposit: sol(NONCE_DEPOSIT * BigInt(plan.payments.length)) });
 
-export function createScheduledPaymentService({ store, vault, rpc, now }: ScheduledPaymentDeps) {
+export function createScheduledPaymentService({ store, vault, rpc, now, available }: ScheduledPaymentDeps) {
+  async function requireWorker() {
+    assertExecutionEnabled();
+    if (!vault) fail('SCHEDULED_PAYMENTS_NOT_ENABLED');
+    if (!await available()) fail('SCHEDULED_PAYMENT_WORKER_UNAVAILABLE');
+  }
   const seconds = () => Math.floor(now().getTime() / 1000);
   const view = async (owner: string, planId: string) => planView(await store.plan(owner, planId));
   function input(owner: string, raw: PaymentInput) {
@@ -78,7 +83,17 @@ export function createScheduledPaymentService({ store, vault, rpc, now }: Schedu
     return { payments: windows.map(w => ({ at: iso(w.from), until: iso(w.until) })), asset, amount: decimal(amount, asset.decimals), total: decimal(total, asset.decimals), recipient: terms.recipient, deposit: sol(deposit), setupFee: sol(setup),
       paymentFee: sol(PAYMENT_FEE), accountRent: asset.mint ? sol(TOKEN_ACCOUNT_RENT) : null, short: asset.mint ? heldIn(from ?? null, owner, asset.mint) < total || left < fees : left < total + fees };
   }
-  const noncesOf = (plan: Plan) => noncesNow(rpc, plan.payments.map(p => p.nonceAccount));
+  const noncesOf = async (plan: Plan) => {
+    await onMainnet(rpc);
+    return noncesNow(rpc, plan.payments.map(p => p.nonceAccount));
+  };
+  function currentRequest(plan: Plan) {
+    const request = plan.request ?? fail('SCHEDULED_PAYMENT_REQUEST_OVER');
+    const valid = request.kind === 'OPEN' ? plan.state === 'DRAFT' || plan.state === 'SIGNING'
+      : request.kind === 'PAY' ? plan.state === 'SIGNING' : request.kind === 'RETURN' && (plan.state === 'CANCELLING' || plan.state === 'FINISHED');
+    if (!valid || request.sentAt !== null || request.expiresAt <= seconds()) fail('SCHEDULED_PAYMENT_REQUEST_OVER');
+    return request;
+  }
   /** Something that opens accounts was sent and may still arrive. Until it cannot, what is missing is not known to be missing. */
   const opening = (plan: Plan, { slot, nonces }: NoncesNow) => plan.request?.kind === 'OPEN' && plan.request.sentAt !== null && slot < plan.request.slot! + GONE_SLOTS && plan.payments.some((p, i) => !nonces[i] && plan.request!.accounts!.includes(p.nonceAccount));
   /** The slot to remember when deposits are there, and whether this read can say that none is: only one later than the last that showed them. */
@@ -87,12 +102,13 @@ export function createScheduledPaymentService({ store, vault, rpc, now }: Schedu
   const mineOnly = (plan: Plan, { nonces }: NoncesNow) => { if (nonces.some(n => n && n.authority !== plan.owner)) fail('SCHEDULED_PAYMENT_NONCE_CHANGED'); };
 
   return {
-    async overview(owner: string): Promise<OverviewView> { return { assets: ASSETS, mostPayments: MOST_PAYMENTS, plans: (await store.plans(owner)).map(planView) }; },
-    preview: (owner: string, raw: PaymentInput) => look(owner, raw),
+    async overview(owner: string): Promise<OverviewView> { return { canSchedule: await available(), assets: ASSETS, mostPayments: MOST_PAYMENTS, plans: (await store.plans(owner)).map(planView) }; },
+    async preview(owner: string, raw: PaymentInput) { await requireWorker(); return look(owner, raw); },
     /** `account`: the FloFi account of this request, if any. Deleting it stops the plan. */
     async create(owner: string, raw: PaymentInput, account: string | null = null): Promise<PlanView> {
-      assertExecutionEnabled();
+      await requireWorker();
       await look(owner, raw);
+      await requireWorker();
       const { terms, windows } = input(owner, raw), planId = newPlanId();
       await store.create({ planId, owner, recipient: terms.recipient, mint: terms.mint, decimals: terms.decimals, amount: terms.amount, dates: raw.dates as PaymentDates }, windows.map((window, i) => ({ window, nonceAccount: nonceAccount(owner, planId, i) })), MOST_PLANS, account);
       return view(owner, planId);
@@ -102,17 +118,17 @@ export function createScheduledPaymentService({ store, vault, rpc, now }: Schedu
     async prepare(owner: string, planId: string, one = false): Promise<WalletStepView> {
       const plan = await store.plan(owner, planId), seen = await noncesOf(plan), { nonces } = seen, at = seconds();
       const ask = async (kind: WalletRequest['kind'], built: ReturnType<typeof sealed>, more: Pick<WalletRequest, 'nonces' | 'accounts' | 'slot'> = {}): Promise<WalletStepView> => {
+        if (kind !== 'RETURN') await requireWorker();
         await store.move(plan, { ...kind === 'PAY' ? { state: 'SIGNING' as const } : {}, request: { kind, seal: built.seal, messages: built.messages.map(toBase64), expiresAt: at + REQUEST_SECONDS, sentAt: null, ...more }, seenSlot: seenIn(seen) });
         return { kind, transactions: built.transactions, plan: await view(owner, planId) };
       };
       mineOnly(plan, seen);
       if (plan.state === 'DRAFT' || plan.state === 'SIGNING') {
-        assertExecutionEnabled();
+        await requireWorker();
         if (plan.payments[0]!.window.until <= at + REQUEST_SECONDS) fail('SCHEDULED_PAYMENT_DATES_PASSED');
         const missing = plan.payments.filter((_, i) => !nonces[i]).map(p => p.position);
         if (opening(plan, seen)) fail('SCHEDULED_PAYMENT_CONFIRMING');
         if (missing.length) {
-          await onMainnet(rpc);
           const blockhash = await latestBlockhash(rpc), groups = chunks(missing, OPENED_AT_ONCE).slice(0, one ? 1 : undefined);
           return ask('OPEN', sealed(seal => groups.map(indexes => setupMessage(owner, openNonces(owner, planId, indexes), blockhash, seal, at + REQUEST_SECONDS))), { accounts: groups.flat().map(i => nonceAccount(owner, planId, i)), slot: seen.slot });
         }
@@ -125,7 +141,6 @@ export function createScheduledPaymentService({ store, vault, rpc, now }: Schedu
         if (!there.length) { await store.move(plan, { state: plan.state === 'FINISHED' ? 'CLOSED' : 'CANCELLED', request: null }); return { kind: 'NONE', transactions: [], plan: await view(owner, planId) }; }
         // The operator's pause holds every transaction, this one too. It is said before the wallet is asked, not after.
         assertExecutionEnabled();
-        await onMainnet(rpc);
         const blockhash = await latestBlockhash(rpc);
         return ask('RETURN', sealed(seal => chunks(there, TAKEN_BACK_AT_ONCE).map(part => setupMessage(owner, takeBackNonces(owner, part), blockhash, seal, at + REQUEST_SECONDS))));
       }
@@ -133,8 +148,9 @@ export function createScheduledPaymentService({ store, vault, rpc, now }: Schedu
     },
     /** What FloFi Wallet's own screen says, only for a transaction this plan is waiting for. */
     async signing(owner: string, planId: string, wire: unknown): Promise<SigningView> {
-      const plan = await store.plan(owner, planId), request = plan.request ?? fail('SCHEDULED_PAYMENT_REQUEST_OVER'), asset = assetOf(plan.mint);
-      if (request.expiresAt <= seconds()) fail('SCHEDULED_PAYMENT_REQUEST_OVER');
+      const plan = await store.plan(owner, planId), request = currentRequest(plan), asset = assetOf(plan.mint);
+      assertExecutionEnabled();
+      if (request.kind !== 'RETURN') await requireWorker();
       const message = (() => { try { return toBase64(parseTransaction(fromBase64(wire, WIRE_CHARACTERS)).message); } catch { return fail('SCHEDULED_PAYMENT_CHANGED_BY_WALLET'); } })(), index = request.messages.indexOf(message), of = request.messages.length;
       if (index < 0) fail('SCHEDULED_PAYMENT_CHANGED_BY_WALLET');
       const base = 'Solana Mainnet (real funds)';
@@ -147,18 +163,20 @@ export function createScheduledPaymentService({ store, vault, rpc, now }: Schedu
     async submit(owner: string, planId: string, version: number, signed: readonly unknown[]): Promise<PlanView> {
       const plan = await store.plan(owner, planId);
       if (plan.version !== version) fail('SCHEDULED_PAYMENT_CHANGED');
-      const request = plan.request ?? fail('SCHEDULED_PAYMENT_REQUEST_OVER');
+      const request = currentRequest(plan);
       assertExecutionEnabled();
-      if (request.sentAt !== null || request.expiresAt <= seconds()) fail('SCHEDULED_PAYMENT_REQUEST_OVER');
+      if (request.kind !== 'RETURN') await requireWorker();
+      if (request.kind !== 'PAY') await onMainnet(rpc);
       if (signed.length !== request.messages.length) fail('SCHEDULED_PAYMENT_SIGNATURE_INVALID');
       const checked = request.messages.map((message, i) => ownerSigned(signed[i], fromBase64(message), owner, request.seal));
       if (request.kind === 'PAY') {
         if (plan.state !== 'SIGNING' || checked.length !== plan.payments.length) fail('SCHEDULED_PAYMENT_CHANGED');
-        await store.signed(plan, request.seal, checked.map((c, i) => ({ position: plan.payments[i]!.position, nonceValue: request.nonces![i]!, signed: vault.seal({ owner, planId, index: plan.payments[i]!.position }, c.raw) })));
+        await store.signed(plan, request.seal, checked.map((c, i) => ({ position: plan.payments[i]!.position, nonceValue: request.nonces![i]!, signed: (vault ?? fail('SCHEDULED_PAYMENTS_NOT_ENABLED')).seal({ owner, planId, index: plan.payments[i]!.position }, c.raw) })));
         return view(owner, planId);
       }
       // Before anything is sent every one of them passes, so that a plan is not left half open for a reason that was already there.
       for (const c of checked) if (await wouldFail(rpc, c.raw)) fail('SCHEDULED_PAYMENT_SETUP_REFUSED');
+      if (request.kind === 'OPEN') await requireWorker();
       await store.move(plan, { request: { ...request, sentAt: seconds() } });
       // From here an answer that does not come says nothing about whether it arrived: `status` reads the network for that.
       for (const c of checked) await send(rpc, c.raw).catch(() => undefined);
@@ -177,6 +195,7 @@ export function createScheduledPaymentService({ store, vault, rpc, now }: Schedu
     },
     async setPaused(owner: string, planId: string, paused: boolean): Promise<PlanView> {
       const plan = await store.plan(owner, planId);
+      if (!paused) await requireWorker();
       if (plan.state !== (paused ? 'ACTIVE' : 'PAUSED')) fail('SCHEDULED_PAYMENT_CHANGED');
       await store.move(plan, { state: paused ? 'PAUSED' : 'ACTIVE' });
       return view(owner, planId);
@@ -186,7 +205,7 @@ export function createScheduledPaymentService({ store, vault, rpc, now }: Schedu
       if (!['DRAFT', 'SIGNING', 'ACTIVE', 'PAUSED'].includes(plan.state)) fail('SCHEDULED_PAYMENT_CHANGED');
       // Stopping does not wait for the network: if it does not answer, what may still arrive is assumed to.
       const seen = await noncesOf(plan).catch(() => null);
-      await store.stop(plan, plan.request?.kind === 'OPEN' && (!seen || opening(plan, seen)) ? plan.request : null, seen && seenIn(seen));
+      await store.stop(plan, plan.request?.kind === 'OPEN' && plan.request.sentAt !== null && (!seen || opening(plan, seen)) ? plan.request : null, seen && seenIn(seen));
       return view(owner, planId);
     },
   };

@@ -295,6 +295,8 @@ export function solanaLendingRefusal(error: string): string | null {
 /** V2-QA-005: execution paused on this server (the authoritative refusal of a new wallet request); labelled "Execution unavailable". */
 export const EXECUTION_PAUSED_MESSAGE = 'Execution is paused on this FloFi server right now, so nothing was signed or sent. Try again later.';
 export function simulationError(error: string, kind?: SimulationSource['kind']): string {
+  if (error === 'SEQUENCE_BRIDGE_REFUND_UNVERIFIED') return 'The next bridge has incompatible refund terms. The swap is blocked. Check the route and simulate again.';
+  if (error === 'SEQUENCE_BRIDGE_UNAVAILABLE') return 'The next bridge has no verified route for this amount. The swap is blocked. Check the route and simulate again.';
   if (error.startsWith('RELAY_BITCOIN_DUST_')) {
     const message = bridgeFailureMessage(error);
     if (message) return message;

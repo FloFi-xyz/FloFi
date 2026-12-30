@@ -84,9 +84,45 @@ const PROVEN_EXPIRED: readonly unknown[] = ['UNIVERSAL_TRANSACTION_EXPIRED_NOT_E
 const endedUnrun = (attempt: Record<string, unknown>) => attempt.state === 'NOT_FOUND' ? PROVEN_EXPIRED.includes(attempt.note)
   : NEVER_RAN.includes(String(attempt.state)) && !(attempt.state === 'CANCELLED' && attempt.ecosystem !== 'SOLANA' && REFUSED.test(String(attempt.note ?? '')))
     && !(attempt.state === 'REVERTED' && isObject(attempt.receipt) && attempt.receipt.submissionKind === 'DELEGATED_SINGLE');
-/** A Router refund is always paid on the source chain; a universal one says where. Only one paid back where it was spent leaves the step as it was before. */
-const refundedAtSource = (kind: string, record: Record<string, unknown>): boolean => record.verdict === 'REFUNDED' && (kind === 'router' || kind === 'universal' && isObject(record.refund)
-  && isObject(record.review) && isObject(record.review.route) && typeof record.refund.chainId === 'string' && record.refund.chainId === record.review.route.sourceChain);
+export type RefundState = 'FULL' | 'PARTIAL' | 'UNKNOWN' | 'PENDING';
+export const REFUND_NOTICE = {
+  FULL: 'The full input was returned. Check your current balance and review the bridge again before signing.',
+  PARTIAL: 'Only part of the payment was refunded. Check the receipt and current balance before making another plan.',
+  UNKNOWN: 'The full refund in the original asset is unverified. Check the receipt and your balance before trying again.',
+  PENDING: 'Refund verification is pending. Check the status before trying again.',
+} as const;
+const positiveUnits = (value: unknown): value is string => typeof value === 'string' && /^[1-9][0-9]{0,77}$/.test(value);
+/** Compare atomic units of the actual debit and verified credit. Network fees stay in the receipt.
+ * A wrapped input returned as native, or a destination refund, cannot fund the same step. */
+export function bridgeRefundState(kind: string, record: unknown): RefundState | null {
+  if ((kind !== 'router' && kind !== 'universal') || !isObject(record)) return null;
+  if (record.verdict !== 'REFUNDED') {
+    if (record.verdict === 'PENDING' && (isObject(record.lastHint) && (record.lastHint.status === 'REFUNDED' || record.lastHint.refundTxHash)
+      || record.error === 'UNIVERSAL_REFUND_NOT_OBSERVED' || record.error === 'ROUTER_REFUND_NOT_OBSERVED' || record.error === 'ROUTER_FILL_DEADLINE_PASSED_REFUND_EXPECTED'
+      || record.error === 'UNIVERSAL_PROVIDER_REPORTED_FAILURE_REFUND_EXPECTED')) return 'PENDING';
+    return record.refund || record.phase === 'REFUNDED' ? 'UNKNOWN' : null;
+  }
+  const { source, refund, review, owner } = record;
+  if (record.phase !== 'REFUNDED' || record.destination !== null || !isObject(source) || !isObject(refund) ||
+      !isObject(review) || !isObject(review.route) || typeof owner !== 'string' || !owner || refund.recipient !== owner ||
+      typeof refund.transactionHash !== 'string' || !refund.transactionHash || typeof source.transactionHash !== 'string' || !source.transactionHash ||
+      source.transactionHash === refund.transactionHash || !positiveUnits(source.ownerDebit) || !positiveUnits(refund.amount)) return 'UNKNOWN';
+  const route = review.route, token = route.inputToken;
+  if (route.depositor !== owner || route.refundAddress !== owner || typeof route.sourceChain !== 'string' || !route.sourceChain ||
+      !isObject(token) || token.chainId !== route.sourceChain || route.inputAmount !== source.ownerDebit) return 'UNKNOWN';
+  if (kind === 'router') {
+    // The certified adapter verifies only the source token, on its own network.
+    if (source.safe !== true || source.depositor !== owner || source.inputAmount !== source.ownerDebit ||
+        typeof token.address !== 'string' || !token.address || refund.chainId !== undefined && refund.chainId !== route.sourceChain ||
+        refund.token !== undefined && refund.token !== token.address) return 'UNKNOWN';
+  } else {
+    const asset = token.kind === 'NATIVE' && token.address === null ? 'native' : token.kind === 'TOKEN' && typeof token.address === 'string' ? token.address : null;
+    if (source.final !== true || source.chainId !== route.sourceChain || refund.chainId !== route.sourceChain || !asset || refund.token !== asset) return 'UNKNOWN';
+  }
+  if (refund.amount !== source.ownerDebit) return BigInt(refund.amount) < BigInt(source.ownerDebit) ? 'PARTIAL' : 'UNKNOWN';
+  // Router proves inclusion of the refund, but its safe flag covers only the earlier deposit.
+  return kind === 'router' ? 'UNKNOWN' : 'FULL';
+}
 /** A bridge's record that will not end by itself: no transaction of it is known to be on its way. Its own wallet may hold what is missing (a hash this browser never reported). */
 function stalledBridge(kind: string, record: unknown): boolean {
   if (kind !== 'router' && kind !== 'universal' || !isObject(record)) return false;
@@ -97,14 +133,16 @@ function stalledBridge(kind: string, record: unknown): boolean {
 const SOLANA_ONE: readonly string[] = ['solana-swap', 'solana-transfer'];
 const recordWorkflow = (record: Record<string, unknown>) => isObject(record.workflow) ? record.workflow : isObject(record.review) && isObject(record.review.workflow) ? record.review.workflow : null;
 /**
- * KAN-126: whether the durable record of this very step proves that its run is over and moved nothing: every request it holds ended without running (a confirmed
- * approval moves nothing), it holds none, or its bridge is over and proven refunded where it was spent. Only this releases a step whose run was remembered, for its own new simulation,
+ * KAN-126: whether the durable record of this very step proves that its run is eligible for a new simulation: every request it holds ended without running (a confirmed
+ * approval moves nothing), it holds none, or its bridge is over and proven refunded in full where it was spent. Only this releases a step whose run was remembered, for its own new simulation,
  * Review and signature. A record that was not read, one of another workflow, a divergence and a request that was only prepared prove nothing.
  */
 export function releasedByRecord(kind: string, record: unknown, workflowId: string, nodeId: string): boolean {
   // A grouped run and a pool have no request list of this form: their own runtime says how they ended.
   if (!['public', 'router', 'universal', 'supply', 'solana-swap', 'solana-transfer'].includes(kind) || !isObject(record) || record.divergence || record.outcome) return false;
-  const refunded = refundedAtSource(kind, record), solana = SOLANA_ONE.includes(kind) && (record.verdict === 'NOT_EXECUTED' || record.verdict === 'DIVERGENT');
+  const refund = bridgeRefundState(kind, record);
+  if (refund && refund !== 'FULL' || !refund && (kind === 'router' || kind === 'universal') && record.source) return false;
+  const refunded = refund === 'FULL', solana = SOLANA_ONE.includes(kind) && (record.verdict === 'NOT_EXECUTED' || record.verdict === 'DIVERGENT');
   if (refunded || solana) { /* Read below: it must still be this step's record. */ }
   else if (kind === 'public' ? !('outcome' in record) || Array.isArray(record.gasless) && record.gasless.length > 0 : record.verdict !== 'PENDING' && record.verdict !== 'FAILED') return false;
   const workflow = recordWorkflow(record);
@@ -162,7 +200,7 @@ export function payerByRecord(kind: string, record: unknown): string | null {
 export async function proveCompletions(stored: readonly StoredCompletion[], workflow: Workflow, sequence: WorkflowSequence | null,
   read: RecordReader): Promise<{ readonly proven: CompletedStep[]; readonly unreadable: boolean;
   /** Whether the run of the record it stopped at is still open; absent when that record could not be read, which says nothing about it. */ readonly open?: boolean;
-  /** KAN-126: the record it stopped at proves that its run is over and moved nothing (`releasedByRecord`). */ readonly released?: true;
+  /** KAN-126: the record permits fresh simulation after non-execution or a proven full refund. */ readonly released?: true; readonly refund?: RefundState;
   /** The record it stopped at opens only with its own wallet's sign-in, or will not end by itself without it; absent when the read itself failed. */ readonly signIn?: true }> {
   const proven: CompletedStep[] = [];
   if (!sequence) return { proven, unreadable: false };
@@ -174,8 +212,18 @@ export async function proveCompletions(stored: readonly StoredCompletion[], work
     try { record = await read(item.kind, item.runKey, step.chainId, step.projection); }
     catch (cause) { return { proven, unreadable: true, ...cause instanceof Error && cause.message === RECORD_NEEDS_SIGN_IN ? { signIn: true as const } : {} }; }
     if (record === null || record === undefined) return { proven, unreadable: true };
-    if (!completedByRecord(item.kind, record, workflow.workflowId, item.nodeId)) return { proven, unreadable: true, open: openRecord(record),
-      ...releasedByRecord(item.kind, record, workflow.workflowId, item.nodeId) ? { released: true as const } : stalledBridge(item.kind, record) ? { signIn: true as const } : {} };
+    if (!completedByRecord(item.kind, record, workflow.workflowId, item.nodeId)) {
+      const refund = bridgeRefundState(item.kind, record);
+      if (refund) {
+        const original = isObject(record) && recordWorkflow(record);
+        if (!original || original.workflowId !== workflow.workflowId || !Array.isArray(original.nodes) ||
+            !original.nodes.some(n => isObject(n) && n.nodeId === item.nodeId) || !isObject(record) || record.id !== item.runKey ||
+            !isObject(record.review) || record.review.nodeId !== item.nodeId) return { proven, unreadable: true };
+      }
+      const released = releasedByRecord(item.kind, record, workflow.workflowId, item.nodeId);
+      return { proven, unreadable: true, open: openRecord(record), ...refund ? { refund } : {},
+        ...released ? { released: true as const } : stalledBridge(item.kind, record) ? { signIn: true as const } : {} };
+    }
     const received = deliveredByRecord(item.kind, record, step.output), owner = ownerByRecord(item.kind, record);
     const funds = sequence.steps.some(later => later.funding.some(funding => funding.fundedBy === index));
     const mismatch = item.received !== null && received !== item.received;

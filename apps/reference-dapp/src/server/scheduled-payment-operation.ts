@@ -10,8 +10,8 @@ import { workflowOwner, WORKFLOW_OWNER_HEADER, type WorkflowOwner } from '../dom
 import { NOTIFICATION_ACCOUNT_HEADER } from '../automations/api-headers.ts';
 import { readAutomationConfig } from '../automations/config.ts';
 import { automationHost } from '../automations/runtime.ts';
-import { readScheduledPaymentsConfig } from '../scheduled-payments/config.ts';
-import { isScheduledPaymentOperation, scheduledPaymentAnswer, scheduledPaymentParts, type ScheduledPaymentOperation } from '../scheduled-payments/operations.ts';
+import { readScheduledPaymentsConfig, recoveryNetwork } from '../scheduled-payments/config.ts';
+import { isScheduledPaymentOperation, scheduledPaymentAnswer, paymentAvailability, type ScheduledPaymentOperation } from '../scheduled-payments/operations.ts';
 import { notificationAccount } from './automation-operation.ts';
 import { cloudApiBaseUrl, type FlowResult } from './cloud-api-client.ts';
 import { isHostedDeployment } from './deployment.ts';
@@ -33,7 +33,7 @@ async function remote(env: Env, transport: typeof fetch, method: string, args: r
 }
 async function embedded(env: Env) {
   const config = readScheduledPaymentsConfig(env), automations = readAutomationConfig(env);
-  if (!config.enabled || !automations.enabled || isHostedDeployment(env)) return null;
+  if (!automations.enabled || isHostedDeployment(env)) return null;
   const host = await automationHost(env, automations);
   return 'code' in host ? null : { config, host };
 }
@@ -48,7 +48,7 @@ export async function scheduledPaymentOperation<T>(method: ScheduledPaymentOpera
     const account = method === 'create' ? await (seams.account ?? notificationAccount)() : null;
     if (flowRuntimeKind(env) !== 'remote') {
       const here = await embedded(env);
-      return here ? await scheduledPaymentAnswer(here.config, here.host.db, here.host.tenantId, owner, method, args, account) as FlowResult<T> : off;
+      return here ? await scheduledPaymentAnswer(here.config, here.host.db, here.host.tenantId, owner, method, args, account, {}, recoveryNetwork(env)) as FlowResult<T> : off;
     }
     const body = await remote(env, seams.transport ?? fetch, method, args, owner, account).catch(() => null);
     if (body?.ok === true && 'value' in body) return { ok: true, value: body.value as T };
@@ -56,12 +56,12 @@ export async function scheduledPaymentOperation<T>(method: ScheduledPaymentOpera
     return { ok: false, code: CHANGES.has(method) ? 'SCHEDULED_PAYMENTS_OUTCOME_UNKNOWN' : 'SCHEDULED_PAYMENTS_UNAVAILABLE' };
   } catch (cause) { return { ok: false, code: cause instanceof Error && CODE.test(cause.message) ? cause.message : 'SCHEDULED_PAYMENTS_UNAVAILABLE' }; }
 }
-/** Whether this deployment offers scheduled Solana payments (names nobody). */
+/** Whether this deployment can show the plans and recovery section (names nobody). */
 export async function scheduledPaymentsAvailable(seams: Pick<Seams, 'transport' | 'env'> = {}): Promise<boolean> {
   const env = seams.env ?? process.env;
   try {
-    if (flowRuntimeKind(env) === 'remote') { const body = await remote(env, seams.transport ?? fetch, 'availability', [], null); return body?.ok === true && 'value' in body && (body.value as { enabled?: unknown } | null)?.enabled === true; }
+    if (flowRuntimeKind(env) === 'remote') { const body = await remote(env, seams.transport ?? fetch, 'availability', [], null); return body?.ok === true && 'value' in body && (body.value as { recovery?: unknown } | null)?.recovery === true; }
     const here = await embedded(env);
-    return here !== null && await scheduledPaymentParts(here.config, here.host.db, here.host.tenantId).store.installed();
+    return here !== null && (await paymentAvailability(here.config, here.host.db, here.host.tenantId)).recovery;
   } catch { return false; }
 }

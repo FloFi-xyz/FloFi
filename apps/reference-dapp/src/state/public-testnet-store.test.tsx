@@ -19,8 +19,9 @@ import { FloFiProviderError } from '../wallet/flofi-evm-provider';
 // BUILD-FLOFI-PRODUCT-FIX-004 (P02): the page's capability snapshot asks the (mocked) action itself, on every call, as the store's own probe did.
 vi.mock('./capability-snapshot', () => ({ deploymentCapability: (key: string) => key === 'publicSwapAvailability' ? probePublicSwapAvailability() : Promise.reject(new Error('CAPABILITY_UNAVAILABLE')) }));
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
-const f = vi.hoisted(() => ({ workflow: null as Workflow | null, restore: vi.fn(), session: vi.fn(), provider: null as unknown, signature: null as Promise<string> | null, prompts: 0 }));
-vi.mock('./workflow-store', () => ({ useWorkflow: () => ({ state: { workflow: f.workflow }, runtimeWorkflow: f.workflow, restoreWorkflow: f.restore }) }));
+const f = vi.hoisted(() => ({ sequence: false, probe: vi.fn(), workflow: null as Workflow | null, restore: vi.fn(), session: vi.fn(), provider: null as unknown, signature: null as Promise<string> | null, prompts: 0 }));
+vi.mock('../domain/bridge-estimate', () => ({ checkFundedBridge: f.probe }));
+vi.mock('./workflow-store', () => ({ useWorkflow: () => ({ sequence: f.sequence ? { steps: [], cursor: 0, finished: false } : null, state: { workflow: f.workflow }, runtimeWorkflow: f.workflow, restoreWorkflow: f.restore }) }));
 vi.mock('./build009-wallet-store', () => ({ useBuild009Wallet: () => ({ session: f.session }), injected: () => f.provider }));
 vi.mock('../wallet/zeroex-gasless-signing', () => ({ gaslessRequestMatches: () => true, signGaslessTypedData: () => { f.prompts++; return f.signature; } }));
 vi.mock('../app/public-testnet-action', () => ({ publicSwapAvailability: vi.fn(), publicStatus: vi.fn(), publicPrepare: vi.fn(), publicRefresh: vi.fn(),
@@ -30,7 +31,7 @@ function Probe() { store = usePublicTestnet(); return null; }
 const read = () => host.render(() => renderToStaticMarkup(<PublicTestnetProvider><Probe/></PublicTestnetProvider>));
 async function settle() { for (let i = 0; i < 6; i++) await Promise.resolve(); read(); }
 beforeEach(() => {
-  vi.clearAllMocks(); f.provider = null; f.signature = null; f.prompts = 0; host = new HookHarness(); f.workflow = initialEditor().workflow;
+  vi.clearAllMocks(); f.sequence = false; f.provider = null; f.signature = null; f.prompts = 0; host = new HookHarness(); f.workflow = initialEditor().workflow;
   f.restore.mockImplementation(workflow => { f.workflow = workflow as Workflow; });
   const fixture = reviewFixture();
   if (fixture.source.kind !== 'public') throw Error('fixture');
@@ -87,6 +88,23 @@ describe('public swap durable recovery and explicit fresh Review', () => {
     read(); await settle(); store.simulate(); await settle();
     expect(publicPrepare).toHaveBeenCalledExactlyOnceWith(composed.workflow, session?.account);
     expect(store.error).toBeNull(); expect(publicBegin).not.toHaveBeenCalled();
+  });
+  it('KAN-161 retires the earlier Base swap Review if the funded bridge becomes unavailable', async () => {
+    const composed = composeStrategy({ action: 'swap', network: 'base', inputAsset: 'USDC', outputAsset: 'WETH', amount: '10' });
+    if (!composed.ok) throw Error(composed.code);
+    const workflow = composed.workflow as PublicRun['workflow'];
+    f.workflow = workflow as Workflow; f.sequence = true;
+    vi.mocked(publicStatus).mockResolvedValue({ ok: false, code: 'EXECUTION_NOT_FOUND' });
+    vi.mocked(publicSwapAvailability).mockResolvedValue({ testnet: true, catalogs: { 'eip155:8453': true } });
+    f.session.mockResolvedValue({ account: '0x1111111111111111111111111111111111111111', chainId: '0x2105' });
+    vi.mocked(publicPrepare).mockResolvedValue({ ok: true, value: { ...run, workflow, attempts: [], quote: { ...run.quote, chainId: 8453 } } });
+    f.probe.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('SEQUENCE_BRIDGE_REFUND_UNVERIFIED'));
+    read(); await settle(); store.simulate(); await settle(); await settle();
+    expect(store).toMatchObject({ retired: false, run: { workflow } });
+    store.simulate(); await settle(); await settle();
+    expect(store).toMatchObject({ retired: true, error: 'SEQUENCE_BRIDGE_REFUND_UNVERIFIED' });
+    store.review(); await settle(); store.execute(); await settle();
+    expect(publicReview).not.toHaveBeenCalled(); expect(publicBegin).not.toHaveBeenCalled();
   });
   it('deduplicates concurrent simulation clicks and does not adopt a superseded response', async () => {
     const composed = composeStrategy({ action: 'swap', network: 'arbitrum-one', inputAsset: 'USDC', outputAsset: 'WETH', amount: '10' });

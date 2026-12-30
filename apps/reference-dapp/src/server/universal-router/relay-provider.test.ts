@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { encodeRelayDepositNative, relayOrderId, RELAY_EVM_DEPOSITORY, type RelayOrderData } from '@defi-workflow-engine/reference-compiler';
 import { UNIVERSAL_NETWORKS, universalRouteCommitment, type UniversalNetworkKey, type UniversalToken } from '@defi-workflow-engine/workflow-contracts';
+import { createUniversalDiscovery } from './discovery.ts';
 import { normalizeRelayQuote, normalizeRelayStatus, relayQuoteBody, relayRefusal, type UniversalQuoteRequest } from './relay-provider.ts';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -11,6 +12,7 @@ type Raw = any;
 const fixture = (name: string): { request: Record<string, string | number>; response: Raw } =>
   JSON.parse(readFileSync(new URL(`../testdata/universal/relay-${name}.json`, import.meta.url), 'utf8'));
 const TOKENS: Record<string, Omit<UniversalToken, 'chainId'>> = {
+  '0x82af49447d8a07e3bd95bd0d56f35241523fbab1': { kind: 'TOKEN', address: '0x82af49447d8a07e3bd95bd0d56f35241523fbab1', decimals: 18, symbol: 'WETH' },
   EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: { kind: 'TOKEN', address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', decimals: 6, symbol: 'USDC' },
   '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913': { kind: 'TOKEN', address: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', decimals: 6, symbol: 'USDC' },
   '0xaf88d065e77c8cc2239327c5edb3a432268e5831': { kind: 'TOKEN', address: '0xaf88d065e77c8cc2239327c5edb3a432268e5831', decimals: 6, symbol: 'USDC' },
@@ -38,6 +40,17 @@ const vmOf = (slug: string) => slug === 'solana' ? 'solana-vm' as const : 'ether
 const clone = <T,>(value: T): T => structuredClone(value);
 
 describe('BUILD-CROSSCHAIN-UNIVERSAL-001 Relay adapter (recorded live quotes)', () => {
+  // KAN-161. Public quote/v2, synthetic owner, 2026-12-30. Retain the protocol and the economic fields used by discovery.
+  it.each(['eth', 'weth'])('rejects a native destination refund on a %s → WETH order even for the correct owner', async input => {
+    const { raw, request } = requestOf(`base-arb-${input}-weth-20261230`, { slippageBps: 50 });
+    const data = raw.protocol.v2.orderData;
+    expect(data.output.payments[0].currency).toBe(request.outputToken.address);
+    expect(data.inputs[0].refunds[1]).toMatchObject({ chainId: 'arbitrum', recipient: request.owner, currency: '0x' + '0'.repeat(40) });
+    expect(() => normalizeRelayQuote(raw, request)).toThrow('RELAY_ORDER_REFUND_RECIPIENT_UNEXPECTED');
+    const discovery = createUniversalDiscovery({ now: () => new Date(request.nowMs), http: { post: async () => raw, get: async () => { throw new Error(); } } });
+    const result = await discovery.discover(request, ['relay']);
+    expect(result.candidates).toMatchObject([{ provider: 'relay', status: 'NO_ROUTE', reason: 'RELAY_ORDER_REFUND_RECIPIENT_UNEXPECTED', expectedOutput: null, minimumOutput: null }]);
+  });
   it.each(NAMES)('normalizes the live %s quote into a verified universal route', name => {
     const { raw, request } = requestOf(name), route = normalizeRelayQuote(raw, request);
     const order = raw.protocol.v2.orderData.output.payments[0];

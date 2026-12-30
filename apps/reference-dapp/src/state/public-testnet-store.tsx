@@ -10,6 +10,7 @@ import type { EvmProvider } from '../wallet/evm-discovery';
 import type { PublicRun } from '../server/public-testnet-service';
 import { swapWalletRequestMatches, ownerBoundSwapReview, reviewContinuesToSwap, swapProfile } from '../domain/public-testnet-swap';
 import { injected, useBuild009Wallet } from './build009-wallet-store';
+import { checkFundedBridge } from '../domain/bridge-estimate';
 import { useWorkflow } from './workflow-store';
 import { watchWalletResponse } from './wallet-request-lifecycle';
 import { assertFloFiReviewTime, bindFloFiSigning, usesFloFiWallet } from '../wallet/flofi-wallet-channel';
@@ -197,7 +198,7 @@ async function calldataDigest(data: string): Promise<string> {
 async function whileHeld(flag: { current: boolean }, work: () => Promise<void>): Promise<void> { flag.current = true; try { await work(); } finally { flag.current = false; } }
 export function PublicTestnetProvider({ children }: { children: ReactNode }) {
   const conversationBound = Boolean(useContext(ConversationBindingContext));
-  const { state, runtimeWorkflow, restoreWorkflow } = useWorkflow();
+  const { state, runtimeWorkflow, restoreWorkflow, sequence } = useWorkflow();
   const wallet = useBuild009Wallet();
   const [availability, setAvailability] = useState<{ testnet: boolean; catalogs: Readonly<Record<string, boolean>>; known: boolean }>({ testnet: false, catalogs: {}, known: false });
   const [run, setRun] = useState<PublicRun | null>(null);
@@ -331,11 +332,22 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
       await publicPrepare(workflow as unknown as SemanticWorkflow, owner?.account ?? gasOwner?.account);
     if (workflowRef.current !== workflow) return;
     const prepared = unwrap(result);
+    if (sequence && !sequence.finished && prepared.quote.chainId === 8453) {
+      try {
+        await checkFundedBridge(sequence.steps, sequence.cursor, prepared.quote.minimumOut, owner?.account ?? gasOwner?.account,
+          async request => (await import('../app/universal-router-action')).universalDiscover(request));
+      } catch (cause) {
+        if (workflowRef.current !== workflow) return;
+        setSource(null); // Preserve the record, retire any earlier Review of this same swap.
+        throw cause;
+      }
+      if (workflowRef.current !== workflow) return;
+    }
     localStorage.setItem(KEY, prepared.quote.executionId); markTab(prepared.quote.executionId);
     journey.mark('review_ready'); journeyRef.current = journey;
     setSource(workflow as unknown as SemanticWorkflow); setRecoveryOnly(false); setRun(prepared); shownRun.current = prepared.quote.executionId;
     setRequoted(lapsed ? { code: 'QUOTE_EXPIRED_REVIEW_REQUIRED', runId: prepared.quote.executionId } : null);
-  })), [guarded, available, run, recoveryOnly, source, authoredChain, wallet, error]);
+  })), [guarded, available, run, recoveryOnly, source, authoredChain, wallet, error, sequence]);
   const review = useCallback(() => guarded('Reviewing swap', async () => {
     if (!run || retired) throw new Error('REVIEW_REQUIRED');
     setRun(unwrap(await publicReview(run.quote.executionId, run.quote.manifestHash)));

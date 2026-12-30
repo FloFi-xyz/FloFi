@@ -1,0 +1,99 @@
+{
+  "request": {
+    "user": "0x1111111111111111111111111111111111111111",
+    "recipient": "0x1111111111111111111111111111111111111111",
+    "originChainId": 8453,
+    "destinationChainId": 42161,
+    "originCurrency": "0x4200000000000000000000000000000000000006",
+    "destinationCurrency": "0x82af49447d8a07e3bd95bd0d56f35241523fbab1",
+    "amount": "40000000000000",
+    "tradeType": "EXACT_INPUT",
+    "refundTo": "0x1111111111111111111111111111111111111111",
+    "slippageTolerance": "50",
+    "useDepositAddress": false
+  },
+  "response": {
+    "requestId": "0x17986500732340fe20eff8f6a32a8eaa34462ba8878b7047c161e9ca00890413",
+    "protocol": {
+      "v2": {
+        "orderId": "0x5ec129a53ced0b20d4d44ab7604f87caa7e843220f5e46624284b3330f58706a",
+        "hubType": "onchain",
+        "orderData": {
+          "version": "v1",
+          "solverChainId": "base",
+          "solver": "0xf70da97812cb96acdf810712aa562db8dfa3dbef",
+          "salt": "0xf72ffbf529ade35761c047895b8a3b43ba39f07030500b23b8054be0e26354c8",
+          "inputs": [
+            {
+              "payment": {
+                "chainId": "base",
+                "currency": "0x0000000000000000000000000000000000000000",
+                "amount": "40000000000000",
+                "weight": "1"
+              },
+              "refunds": [
+                {
+                  "chainId": "base",
+                  "recipient": "0x1111111111111111111111111111111111111111",
+                  "currency": "0x0000000000000000000000000000000000000000",
+                  "minimumAmount": "0",
+                  "deadline": 1799254873,
+                  "extraData": "0x0000000000000000000000000729e2a4716d9f7dd17858d5d504426d228697f7"
+                },
+                {
+                  "chainId": "arbitrum",
+                  "recipient": "0x1111111111111111111111111111111111111111",
+                  "currency": "0x0000000000000000000000000000000000000000",
+                  "minimumAmount": "0",
+                  "deadline": 1799254873,
+                  "extraData": "0x0000000000000000000000000729e2a4716d9f7dd17858d5d504426d228697f7"
+                }
+              ]
+            }
+          ],
+          "output": {
+            "chainId": "arbitrum",
+            "payments": [
+              {
+                "recipient": "0x1111111111111111111111111111111111111111",
+                "currency": "0x82af49447d8a07e3bd95bd0d56f35241523fbab1",
+                "minimumAmount": "22833473907830",
+                "expectedAmount": "22948214982743"
+              }
+            ],
+            "calls": [],
+            "deadline": 1799254873,
+            "extraData": "0x0000000000000000000000000729e2a4716d9f7dd17858d5d504426d228697f7"
+          },
+          "fees": []
+        },
+        "paymentDetails": {
+          "chainId": "base",
+          "depository": "0x4cd00e387622c35bddb9b4c962c136462338bc31",
+          "currency": "0x0000000000000000000000000000000000000000",
+          "amount": "40000000000000"
+        }
+      }
+    },
+    "details": {
+      "currencyIn": {
+        "amount": "40000000000000",
+        "minimumAmount": "40000000000000",
+        "currency": {
+          "address": "0x4200000000000000000000000000000000000006",
+          "chainId": 8453,
+          "decimals": 18
+        }
+      },
+      "currencyOut": {
+        "amount": "22948214982743",
+        "minimumAmount": "22833473907830",
+        "currency": {
+          "address": "0x82af49447d8a07e3bd95bd0d56f35241523fbab1",
+          "chainId": 42161,
+          "decimals": 18
+        }
+      }
+    }
+  }
+}

@@ -199,7 +199,14 @@ export function projectExecutionEvidence(source: ExecutionLifecycleSource, progr
         detail('Last execution check', record.observation.checkedAt); detail('Observation reason', record.observation.reason);
         op(record.source ? 'destination' : record.attempts.filter(a => !supersededUnsent(a, review.commitment)).at(-1)?.step ?? 'DEPOSIT').note ??= financialObservationMessage(record.observation);
       }
-      if (record.refund) amount('destination', 'Verified refund', record.refund.amount, review.route.inputToken.decimals, review.route.inputToken.symbol);
+      if (record.refund) {
+        const { decimals, symbol } = review.route.inputToken;
+        amount('destination', 'Verified refund', record.refund.amount, decimals, symbol);
+        if (validUnits(record.source?.ownerDebit) && validUnits(record.refund.amount)) {
+          const difference = BigInt(record.source.ownerDebit) - BigInt(record.refund.amount);
+          if (difference >= 0n) amount('destination', 'Difference between sent and refunded', String(difference), decimals, symbol);
+        }
+      }
       detail('Source network', shellChainLabel(review.intent.sourceChain)); detail('Destination network', shellChainLabel(review.intent.destinationChain));
       // Route/provider quoted fees are deliberately not reported as actual costs.
       break;

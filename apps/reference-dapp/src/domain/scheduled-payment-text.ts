@@ -2,6 +2,7 @@
 /** BUILD-FLOFI-AUTOMATION-SOLANA-003 (ADR-0014): every refusal of scheduled Solana payments, in words. A code that is not here is said as one, never guessed. */
 type Words = { readonly EN: string; readonly PT: string };
 const TEXT: Readonly<Record<string, Words>> = {
+  SCHEDULED_PAYMENT_WORKER_UNAVAILABLE: { EN: 'Scheduling is unavailable. You can still cancel a plan and check its deposits.', PT: 'Agendamentos indisponíveis. Você ainda pode cancelar um plano e consultar os depósitos.' },
   // Writing it
   SCHEDULED_PAYMENT_RECIPIENT_INVALID: { EN: 'Enter another person’s Solana wallet address.', PT: 'Escreva o endereço de outra carteira Solana.' },
   SCHEDULED_PAYMENT_RECIPIENT_NOT_WALLET: { EN: 'That address is not a wallet. Money sent there could be lost.', PT: 'Esse endereço não é uma carteira. O dinheiro enviado para lá poderia se perder.' },

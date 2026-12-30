@@ -481,6 +481,10 @@
       "path": "apps/reference-dapp/src/domain/solana-refusal.test.ts",
       "stage": "unit"
     },
+    "app.domain.sequence-restore": {
+      "path": "apps/reference-dapp/src/domain/sequence-restore.test.ts",
+      "stage": "unit"
+    },
     "app.domain.sequence-presentation": {
       "path": "apps/reference-dapp/src/domain/sequence-presentation.test.ts",
       "stage": "unit"
@@ -940,6 +944,10 @@
     },
     "app.server.solana-transfer-service": {
       "path": "apps/reference-dapp/src/server/solana-transfer-service.test.ts",
+      "stage": "unit"
+    },
+    "app.server.universal-router.relay-provider": {
+      "path": "apps/reference-dapp/src/server/universal-router/relay-provider.test.ts",
       "stage": "unit"
     },
     "app.server.universal-router.discovery": {
@@ -2370,6 +2378,10 @@
         "flofi-developers",
         "flofi-mcp"
       ]
+    },
+    "app.state.workflow-store": {
+      "path": "apps/reference-dapp/src/state/workflow-store.test.tsx",
+      "stage": "unit"
     },
     "app.state.workflow-store-batch-payment": {
       "path": "apps/reference-dapp/src/state/workflow-store-batch-payment.test.tsx",
@@ -9377,6 +9389,7 @@
         "app.domain.editor-overview",
         "app.domain.editor-run",
         "app.domain.solana-refusal",
+        "app.domain.sequence-restore",
         "app.domain.sequence-presentation",
         "app.domain.p0-swap-bridge-connections",
         "app.domain.gas-payment",
@@ -11938,6 +11951,8 @@
         "apps/reference-dapp/src/server/universal-router/failure.ts",
         "apps/reference-dapp/src/server/universal-router/http.ts",
         "apps/reference-dapp/src/server/universal-router/mock-deployment.ts",
+        "apps/reference-dapp/src/server/testdata/universal/relay-base-arb-eth-weth-20261230.json",
+        "apps/reference-dapp/src/server/testdata/universal/relay-base-arb-weth-weth-20261230.json",
         "apps/reference-dapp/src/server/universal-router/relay-provider.ts",
         "apps/reference-dapp/src/server/universal-router/requests.ts",
         "apps/reference-dapp/src/server/universal-router/runtime.ts",
@@ -11974,6 +11989,7 @@
         "reference-compiler.bridge",
         "reference-executor.bridge",
         "reference-reconciler.bridge",
+        "app.server.universal-router.relay-provider",
         "app.server.universal-router.discovery",
         "app.server.bridge-build-estimate",
         "app.server.router-capability",
@@ -13169,6 +13185,7 @@
         "reference-reconciler.evidence",
         "workflow-contracts.revision-state",
         "app.state.build-estimate",
+        "app.state.workflow-store",
         "app.state.workflow-store-batch-payment",
         "app.state.workflow-store-amount-ready",
         "app.state.public-swap-follow",

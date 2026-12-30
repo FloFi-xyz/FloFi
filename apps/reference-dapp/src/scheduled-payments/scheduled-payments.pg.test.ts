@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { base58Encode, fromBase64, parseTransaction } from '@defi-workflow-engine/reference-compiler';
 import { certifiedForwardHistory, forwardMigrationSqlUrl, loadMigrations, migrate } from '@defi-workflow-engine/cloud-runtime';
 import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
+import { pruneStoppedPayments } from '../../backend/scheduled-payments.ts';
 import { createAccountStore } from '../accounts/account-store.ts';
 import { scheduledPaymentRoutes, scheduledPaymentSweep } from './host.ts';
 import { solanaNetwork, solanaTestKey, USDC, walletSigns, type TestKey } from './network.test-harness.ts';
@@ -31,7 +32,7 @@ afterEach(async () => { vi.unstubAllEnvs(); await t.drop(); });
 function setup() {
   let at = Date.parse('2027-01-10T08:00:00Z') / 1000; const chain = solanaNetwork(() => at), owner = solanaTestKey(), payee = solanaTestKey(), key = randomBytes(32), logs: string[] = [], held: { code: string | null } = { code: null };
   chain.fund(owner.address, SOL, 100_000_000n); chain.fund(payee.address, SOL);
-  const parts = { store: createScheduledPaymentStore(t.db, tenantId), vault: paymentVault(key, tenantId), rpc: chain.rpc, now: () => new Date(at * 1000) }, service = createScheduledPaymentService(parts);
+  const parts = { available: async () => true, store: createScheduledPaymentStore(t.db, tenantId), vault: paymentVault(key, tenantId), rpc: chain.rpc, now: () => new Date(at * 1000) }, service = createScheduledPaymentService(parts);
   const newRunner = () => createScheduledPaymentRunner({ ...parts, paused: () => held.code, log: (event, fields) => { logs.push(JSON.stringify([event, fields])); } }), runner = newRunner();
   const input = (over: Partial<PaymentInput> = {}, dates: Partial<PaymentInput['dates']> = {}): PaymentInput => ({ recipient: payee.address, mint: USDC, amount: '25', ...over, dates: { first: '2027-01-11', time: '09:00', timezone: 'UTC', repeat: 'DAILY', count: 3, ...dates } });
   const step = async (planId: string, wallet: TestKey = owner) => { const asked = await service.prepare(owner.address, planId); return { asked, signed: asked.transactions.map(wire => walletSigns(wallet, wire)) }; };
@@ -59,7 +60,7 @@ describe('scheduled Solana payments', { timeout: 60_000 }, () => {
     expect(await s.service.status(s.owner.address, planId)).toMatchObject({ ready: true, plan: { state: 'CLOSED' } }); expect(s.chain.nonces()).toBe(0);
     // Fees and the recipient's token account, and nothing else, are gone.
     expect(before - s.chain.lamports(s.owner.address)).toBe(PAYMENT_FEE * 5n + 2_039_280n);
-    expect(s.logs.join()).not.toMatch(new RegExp([s.owner.address, s.payee.address, ...signed].join('|')));
+    for (const privateValue of [s.owner.address, s.payee.address, ...signed]) expect(s.logs.join().includes(privateValue)).toBe(false);
   });
   it('pays once: for two workers, for an answer that was lost, and for bytes sent again by anyone', async () => {
     const s = setup(), { planId, signed } = await s.active(); s.until(5); s.chain.state.mute = true;
@@ -166,7 +167,10 @@ describe('scheduled Solana payments', { timeout: 60_000 }, () => {
     await t.db.query(`INSERT INTO scheduled_payment_plans (tenant_id,plan_id,owner_account,recipient,mint,decimals,amount,dates,state,created_at,updated_at) SELECT tenant_id,'sp_' || translate(lpad(n::text,16,'a'),'0189','bcde'),owner_account,recipient,mint,decimals,amount,dates,'CANCELLED',$1::timestamptz + n * interval '1 minute',$1 FROM scheduled_payment_plans, generate_series(1,60) n WHERE plan_id=$2`, [s.parts.now(), planId]);
     await t.db.query("INSERT INTO scheduled_payments (tenant_id,plan_id,position,not_before,not_after,nonce_account,state,over_at) SELECT tenant_id,plan_id,0,created_at,created_at + interval '1 hour',plan_id,'REVOKED',now() FROM scheduled_payment_plans WHERE state='CANCELLED'");
     const { plans } = await s.service.overview(s.owner.address); expect(plans).toHaveLength(21); expect(plans.map(p => p.planId)).toContain(planId);
-    await s.runner.run(); expect((await s.service.overview(s.owner.address)).plans).toHaveLength(21); s.pass(91 * DAY); await s.runner.run(); expect((await s.service.overview(s.owner.address)).plans.map(p => p.planId)).toEqual([planId]);
+    await s.runner.run(); expect((await s.service.overview(s.owner.address)).plans).toHaveLength(21); s.pass(91 * DAY);
+    expect(await pruneStoppedPayments(t.db, 'other', s.parts.now().getTime())).toBe(0);
+    expect(await pruneStoppedPayments(t.db, tenantId, s.parts.now().getTime())).toBe(60);
+    await s.runner.run(); expect((await s.service.overview(s.owner.address)).plans.map(p => p.planId)).toEqual([planId]);
   });
   it('does not send again what was cancelled while the worker had it in its hands', async () => {
     const s = setup(), { planId } = await s.active(); s.until(5); s.chain.state.lose = true; await s.runner.run(); expect((await s.plan(planId)).states[0]).toBe('SENT'); s.chain.state.lose = false;
@@ -197,14 +201,122 @@ describe('scheduled Solana payments', { timeout: 60_000 }, () => {
     const s = setup(), { planId } = await s.active(); vi.stubEnv('FLOFI_EXECUTION_PAUSED', 'true'); await s.service.stop(s.owner.address, planId); expect(await s.cipher()).toEqual([false, false, false]);
     await expect(s.service.prepare(s.owner.address, planId)).rejects.toThrow('EXECUTION_PAUSED'); vi.unstubAllEnvs(); expect((await s.service.prepare(s.owner.address, planId)).kind).toBe('RETURN');
   });
-  it('is served by the API and the worker only where it is turned on', async () => {
+  it('cannot replay an old deposit request after cancellation offline or close deposits on a wrong cluster', async () => {
+    const s = setup(), owner = s.owner.address, draft = await s.service.create(owner, s.input()), open = await s.step(draft.planId);
+    s.chain.state.down = true;
+    const stopped = await s.service.stop(owner, draft.planId);
+    s.chain.state.down = false;
+    await expect(s.service.submit(owner, draft.planId, stopped.version, open.signed)).rejects.toThrow('REQUEST_OVER');
+    await expect(s.service.signing(owner, draft.planId, open.asked.transactions[0])).rejects.toThrow('REQUEST_OVER');
+    expect(s.chain.nonces()).toBe(0);
+    const { planId } = await s.active(), wrong = createScheduledPaymentService({ ...s.parts, rpc: async () => 'other' });
+    await wrong.stop(owner, planId);
+    await expect(wrong.status(owner, planId)).rejects.toThrow('WRONG_CLUSTER');
+    await expect(wrong.prepare(owner, planId)).rejects.toThrow('WRONG_CLUSTER');
+    expect((await s.service.prepare(owner, planId)).kind).toBe('RETURN');
+  });
+  it('a stale SENT retry waiting behind cancellation cannot send', async () => {
+    const s = setup(), { planId } = await s.active();
+    s.until(5); s.chain.state.lose = true; await s.runner.run(); s.pass(60);
+    const [due] = await s.parts.store.due(s.parts.now(), 1, 60_000);
+    expect(due!.payment.state).toBe('SENT');
+    let retry!: Promise<boolean>;
+    await t.db.transaction(async tx => {
+      await tx.query("UPDATE scheduled_payment_plans SET state='CANCELLING' WHERE plan_id=$1", [planId]);
+      await tx.query("UPDATE scheduled_payments SET signed=NULL WHERE plan_id=$1 AND state='SENT'", [planId]);
+      retry = s.parts.store.sending(due!, due!.payment.signature!, s.parts.now());
+      for (const until = Date.now() + 5000; Date.now() < until;) {
+        await tx.query('SELECT pg_stat_clear_snapshot()');
+        const waiting = await tx.query('SELECT 1 FROM pg_stat_activity WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid))');
+        if (waiting.rowCount) return;
+      }
+      throw new Error('RETRY_DID_NOT_WAIT');
+    });
+    expect(await retry).toBe(false);
+  });
+  it('withdraws availability when only simulation is down and recovers with a single payment', async () => {
+    const s = setup(), env = { FLOFI_SCHEDULED_PAYMENTS: 'enabled', FLOFI_SCHEDULED_PAYMENTS_KEY: s.key.toString('base64'), GRYLOO_SOLANA_RPC_URL: 'https://rpc.invalid' };
+    let outage = true;
+    const worker = await scheduledPaymentSweep(env, t.db, tenantId, { info: () => undefined }, {
+      now: s.parts.now, rpc: async (method, params) => {
+        if (outage && method === 'simulateTransaction') throw new Error('NETWORK_UNAVAILABLE');
+        return s.chain.rpc(method, params);
+      },
+    });
+    if (!('sweep' in worker)) throw new Error(worker.disabled);
+    const [route] = scheduledPaymentRoutes(env, { db: t.db, tenantId });
+    const check = () => route!.handler({ body: { args: [] } } as never, ['', 'availability'] as never);
+    await s.active(); await worker.sweep();
+    expect(await check()).toMatchObject({ body: { value: { enabled: true } } });
+    s.until(5); await worker.sweep();
+    expect(await check()).toMatchObject({ body: { value: { enabled: false } } });
+    expect(s.chain.usdc(s.payee.address)).toBe(0n);
+    outage = false; s.pass(61); await worker.sweep(); await worker.sweep();
+    expect(await check()).toMatchObject({ body: { value: { enabled: true } } });
+    expect(s.chain.usdc(s.payee.address)).toBe(25_000_000n);
+    await worker.stop();
+  });
+  it('requires a healthy matching worker for scheduling and keeps recovery available while disabled', async () => {
     const s = setup(), env = { FLOFI_SCHEDULED_PAYMENTS: 'enabled', FLOFI_SCHEDULED_PAYMENTS_KEY: s.key.toString('base64'), GRYLOO_SOLANA_RPC_URL: 'https://rpc.invalid' }, seams = { rpc: s.chain.rpc, now: s.parts.now }, logger = { info: () => undefined };
     const call = async (on: Record<string, string>, method: string, args: readonly unknown[], owner?: string) => { const [route] = scheduledPaymentRoutes(on, { db: t.db, tenantId }, seams); return route!.handler({ body: { args }, headers: owner ? { 'x-flofi-workflow-owner': owner } : {} } as never, [`/v1/scheduled-payments/${method}`, method] as never); };
-    expect(await call({}, 'availability', [])).toMatchObject({ body: { value: { enabled: false } } }); expect(await call({}, 'overview', [], `solana:${s.owner.address}`)).toMatchObject({ body: { ok: false, code: 'SCHEDULED_PAYMENTS_NOT_ENABLED' } });
+    const me = `solana:${s.owner.address}`, off = { GRYLOO_SOLANA_RPC_URL: env.GRYLOO_SOLANA_RPC_URL };
+    expect(await call({}, 'availability', [])).toMatchObject({ body: { value: { enabled: false, recovery: true } } });
+    expect(await call({}, 'overview', [], me)).toMatchObject({ body: { ok: true, value: { canSchedule: false, plans: [] } } });
+    expect(await call({}, 'create', [s.input()], me)).toMatchObject({ body: { ok: false, code: 'SCHEDULED_PAYMENTS_NOT_ENABLED' } });
+    const blocked = { body: { ok: false, code: 'SCHEDULED_PAYMENT_WORKER_UNAVAILABLE' } };
+    expect(await call(env, 'availability', [])).toMatchObject({ body: { value: { enabled: false } } });
+    expect(await call(env, 'create', [s.input()], me)).toMatchObject(blocked);
+    const worker = await scheduledPaymentSweep(env, t.db, tenantId, logger, seams);
+    if (!('sweep' in worker)) throw new Error(worker.disabled);
+    await worker.sweep();
+    s.chain.state.down = true;
+    await expect(worker.sweep()).rejects.toThrow();
+    expect(await call(env, 'availability', [])).toMatchObject({ body: { value: { enabled: false } } });
+    s.chain.state.down = false;
+    await worker.sweep();
+    expect(await call({ ...env, FLOFI_SCHEDULED_PAYMENTS_KEY: randomBytes(32).toString('base64') }, 'availability', [])).toMatchObject({ body: { value: { enabled: false } } });
     expect(await call(env, 'availability', [])).toMatchObject({ body: { value: { enabled: true } } }); await expect(call(env, 'overview', [])).rejects.toMatchObject({ status: 401 }); await expect(call(env, 'send', [], `solana:${s.owner.address}`)).rejects.toMatchObject({ status: 404 });
     expect(await call(env, 'create', [{ ...s.input(), owner: 'x' }], `solana:${s.owner.address}`)).toMatchObject({ body: { ok: false, code: 'SCHEDULED_PAYMENT_INPUT_INVALID' } }); expect(await call(env, 'create', [s.input()], `solana:${s.owner.address}`)).toMatchObject({ body: { ok: true, value: { state: 'DRAFT' } } });
     expect(await call(env, 'overview', [], 'eip155:0x' + '1'.repeat(40))).toMatchObject({ body: { ok: false, code: 'SCHEDULED_PAYMENT_SOLANA_WALLET_REQUIRED' } });
     expect(await scheduledPaymentSweep({}, t.db, tenantId, logger, seams)).toMatchObject({ disabled: 'SCHEDULED_PAYMENTS_NOT_ENABLED' });
-    const { planId } = await s.active(); s.until(5); const worker = await scheduledPaymentSweep(env, t.db, tenantId, logger, seams); if (!('sweep' in worker)) throw new Error(worker.disabled); await worker.sweep(); expect((await s.plan(planId)).states[0]).toBe('SENT');
+    const draft = await s.service.create(s.owner.address, s.input()), open = await s.step(draft.planId);
+    await t.db.query("UPDATE execution_leases SET expires_at=now() WHERE namespace='scheduled-payment-worker'");
+    expect(await call(env, 'prepare', [draft.planId, false], me)).toMatchObject(blocked);
+    expect(await call(env, 'signing', [draft.planId, open.asked.transactions[0]], me)).toMatchObject(blocked);
+    expect(await call(env, 'submit', [draft.planId, open.asked.plan.version, open.signed], me)).toMatchObject(blocked);
+    expect(s.chain.nonces()).toBe(0);
+    await worker.sweep();
+    expect(await call(env, 'prepare', [draft.planId, false], me)).toMatchObject({ body: { value: { kind: 'OPEN' } } });
+    const { planId } = await s.active();
+    await worker.stop();
+    expect(await call(env, 'availability', [])).toMatchObject({ body: { value: { enabled: false } } });
+    const stranger = `solana:${s.payee.address}`;
+    expect(await call(off, 'overview', [], stranger)).toMatchObject({ body: { value: { plans: [] } } });
+    expect(await call(off, 'stop', [planId], stranger)).toMatchObject({ body: { ok: false, code: 'SCHEDULED_PAYMENT_NOT_FOUND' } });
+    expect(await call(off, 'pause', [planId], me)).toMatchObject({ body: { ok: true } });
+    expect(await call(off, 'resume', [planId], me)).toMatchObject({ body: { ok: false } });
+    expect(await call(off, 'stop', [planId], me)).toMatchObject({ body: { value: { state: 'CANCELLING' } } });
+    expect(await s.cipher()).not.toContain(true);
+    expect(await call(off, 'prepare', [planId, false], stranger)).toMatchObject({ body: { ok: false } });
+    const back = (await call(off, 'prepare', [planId, false], me)).body as { value: { kind: string; transactions: string[]; plan: { version: number } } };
+    expect(back.value.kind).toBe('RETURN');
+    const [wire] = back.value.transactions;
+    expect(await call(off, 'signing', [planId, wire], me)).toMatchObject({ body: { ok: true } });
+    const submit = (wallet: TestKey, as: string) => call(off, 'submit', [planId, back.value.plan.version, [walletSigns(wallet, wire!)]], as);
+    expect(await submit(s.owner, stranger)).toMatchObject({ body: { ok: false } });
+    expect(await submit(s.payee, me)).toMatchObject({ body: { ok: false } });
+    expect(s.chain.nonces()).toBe(3);
+    vi.stubEnv('FLOFI_EXECUTION_PAUSED', 'true');
+    expect(await submit(s.owner, me)).toMatchObject({ body: { code: 'EXECUTION_PAUSED' } });
+    vi.unstubAllEnvs();
+    expect(await submit(s.owner, me)).toMatchObject({ body: { ok: true } });
+    expect(await call(off, 'status', [planId], me)).toMatchObject({ body: { value: { plan: { state: 'CANCELLED' } } } });
+    expect(s.chain.nonces()).toBe(0);
+    const next = await s.active(), restarted = await scheduledPaymentSweep(env, t.db, tenantId, logger, seams);
+    if (!('sweep' in restarted)) throw new Error(restarted.disabled);
+    s.until(5); await Promise.all([restarted.sweep(), restarted.sweep()]);
+    expect((await s.plan(next.planId)).states[0]).toBe('SENT');
+    expect(s.chain.usdc(s.payee.address)).toBe(25_000_000n);
+    expect((await s.plan(planId)).states).toEqual(['REVOKED', 'REVOKED', 'REVOKED']);
   });
 });

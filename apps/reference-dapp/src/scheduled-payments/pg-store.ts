@@ -7,6 +7,7 @@ import type { Database, Queryable } from '@defi-workflow-engine/cloud-runtime';
 import type { PaymentDates } from './calendar.ts';
 import type { PaymentWindow } from './payment.ts';
 
+export const KEPT_DAYS = 90;
 export type PlanState = 'DRAFT' | 'SIGNING' | 'ACTIVE' | 'PAUSED' | 'CANCELLING' | 'CANCELLED' | 'FINISHED' | 'CLOSED';
 export type PaymentState = 'UNSIGNED' | 'WAITING' | 'SENT' | 'PAID' | 'FAILED' | 'MISSED' | 'REVOKED' | 'UNCERTAIN';
 /** What the owner's wallet was last asked for: public messages, and until when they are good. */
@@ -44,6 +45,20 @@ export function createScheduledPaymentStore(db: Database, tenantId: string) {
     if (changed.rowCount !== 1) throw new Error('SCHEDULED_PAYMENT_CHANGED');
   };
   return {
+    // A separate lease for this sweep. Generic queue traffic says nothing about scheduled Solana payments.
+    // The database clock bounds a dead process to two missed minute sweeps plus 30 seconds of jitter.
+    async advertiseWorker(keyId: string, instance: string) {
+      await db.query(`INSERT INTO execution_leases (tenant_id,namespace,lease_key,owner_id,fence,acquired_at,expires_at)
+        VALUES ($1,'scheduled-payment-worker',$2,$3,1,now(),now()+interval '150 seconds')
+        ON CONFLICT (tenant_id,namespace,lease_key) DO UPDATE SET owner_id=EXCLUDED.owner_id,
+          fence=execution_leases.fence+1, acquired_at=now(), expires_at=EXCLUDED.expires_at`, [tenantId, keyId, instance]);
+    },
+    async withdrawWorker(keyId: string, instance: string) {
+      await db.query("UPDATE execution_leases SET expires_at=now() WHERE tenant_id=$1 AND namespace='scheduled-payment-worker' AND lease_key=$2 AND owner_id=$3", [tenantId, keyId, instance]);
+    },
+    async workerAvailable(keyId: string) {
+      return (await db.query("SELECT 1 FROM execution_leases WHERE tenant_id=$1 AND namespace='scheduled-payment-worker' AND lease_key=$2 AND expires_at>now()", [tenantId, keyId])).rows.length === 1;
+    },
     async installed(): Promise<boolean> { return (await db.query<{ there: boolean }>("SELECT to_regclass('scheduled_payments') IS NOT NULL AS there")).rows[0]?.there === true; },
     /** Every plan that is not over, whatever its age: what is not listed cannot be paused or cancelled. And the last ones that are. */
     plans: (owner: string): Promise<Plan[]> => read(db, `p.owner_account=$2 AND (p.state NOT IN ('CANCELLED','CLOSED') OR p.plan_id IN (SELECT plan_id FROM scheduled_payment_plans WHERE tenant_id=$1 AND owner_account=$2 AND state IN ('CANCELLED','CLOSED') ORDER BY created_at DESC LIMIT 20))`, [owner]),
@@ -91,8 +106,13 @@ export function createScheduledPaymentStore(db: Database, tenantId: string) {
     /** Records that this payment is about to be sent, before it is, the first time and every other: only while its plan is active NOW, whatever it was when it was read. False: it was paused, stopped or taken
      * meanwhile, and nothing is sent. */
     async sending({ plan, payment }: DuePayment, signature: string, next: Date): Promise<boolean> {
-      return (await db.query(`UPDATE scheduled_payments s SET state='SENT',signature=$6,code=NULL,sent_at=COALESCE(sent_at,now()),next_at=$4,lease_until=NULL FROM scheduled_payment_plans p
-        WHERE s.tenant_id=$1 AND s.plan_id=$2 AND s.position=$3 AND s.state=$5 AND p.tenant_id=s.tenant_id AND p.plan_id=s.plan_id AND p.state='ACTIVE'`, [tenantId, plan.planId, payment.position, next, payment.state, signature])).rowCount === 1;
+      return db.transaction(async tx => {
+        // Serialize with stop even on a retry: cancellation keeps SENT for observation but erases its bytes.
+        const active = await tx.query("SELECT 1 FROM scheduled_payment_plans WHERE tenant_id=$1 AND plan_id=$2 AND state='ACTIVE' FOR UPDATE", [tenantId, plan.planId]);
+        if (!active.rowCount) return false;
+        return (await tx.query(`UPDATE scheduled_payments SET state='SENT',signature=$6,code=NULL,sent_at=COALESCE(sent_at,now()),next_at=$4,lease_until=NULL
+          WHERE tenant_id=$1 AND plan_id=$2 AND position=$3 AND state=$5 AND signed IS NOT NULL`, [tenantId, plan.planId, payment.position, next, payment.state, signature])).rowCount === 1;
+      });
     },
     /** `signature`: of a payment the network has, that was not recorded as sent from here. */
     async step({ plan, payment }: DuePayment, from: PaymentState, step: PaymentStep, signature: string | null = null): Promise<boolean> {

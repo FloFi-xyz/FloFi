@@ -24,7 +24,7 @@ test.beforeAll(async () => {
   await new Promise<void>(resolve => { server.listen(8591, '127.0.0.1', resolve); });
 });
 test.afterAll(async () => { await new Promise(resolve => { server.close(resolve); }); });
-test.beforeEach(() => { skew = 0; net = solanaNetwork(seconds); });
+test.beforeEach(async () => { skew = 0; net = solanaNetwork(seconds); await worker(); });
 
 /** A Wallet Standard wallet as Phantom and Solflare are: one request, every transaction, nothing changed. Its key stays in this process. `refuse`: the next request. */
 async function installWallet(page: Page, wallet: TestKey) {

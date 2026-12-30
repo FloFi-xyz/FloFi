@@ -36,20 +36,28 @@ export function ScheduledPayments({ owner, proof }: { owner: WorkflowOwner; proo
   const [offered, setOffered] = useState(false), [overview, setOverview] = useState<OverviewView | null>(null), [locked, setLocked] = useState(false), [issue, setIssue] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null), [review, setReview] = useState<PreviewView | null>(null), [busy, setBusy] = useState<string | null>(null), [said, setSaid] = useState<string | null>(null), [leaving, setLeaving] = useState<string | null>(null);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  useEffect(() => { let live = true; void scheduledPaymentsEnabled().then(on => { if (live) setOffered(on); }, () => undefined); return () => { live = false; }; }, []);
+  useEffect(() => {
+    if (offered) return;
+    let live = true;
+    const probe = () => { void scheduledPaymentsEnabled().then(on => { if (live && on) setOffered(true); }, () => undefined); };
+    probe();
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') probe(); }, 60_000);
+    return () => { live = false; clearInterval(timer); };
+  }, [offered]);
   const refresh = useCallback(async () => {
     const read = await scheduledPaymentOverview(owner).catch(UNREAD);
     if (!alive.current) return;
     if (read.ok) {
       setOverview(read.value); setLocked(false);
+      if (read.value.canSchedule) setIssue(code => code === 'SCHEDULED_PAYMENT_WORKER_UNAVAILABLE' || code === 'SCHEDULED_PAYMENTS_UNAVAILABLE' ? null : code);
       // A page that was closed meanwhile, or an answer that was lost, does not know what became of the deposits: it is read again here.
       for (const plan of read.value.plans.filter(unsettled)) void scheduledPaymentStatus(owner, plan.planId).then(now => { if (alive.current && now.ok) setOverview(o => o && { ...o, plans: o.plans.map(p => p.planId === now.value.plan.planId && p.version <= now.value.plan.version ? now.value.plan : p) }); }, () => undefined);
     } else if (read.code === 'WALLET_SESSION_REQUIRED') { setOverview(null); setLocked(true); } else setIssue(read.code);
   }, [owner]);
-  const running = overview?.plans.some(plan => ['ACTIVE', 'PAUSED'].includes(plan.state) || plan.payments.some(p => p.state === 'SENT')) ?? false;
+  const ready = overview?.canSchedule === true;
   useEffect(() => { if (offered) void refresh(); }, [offered, refresh, proof?.proven]);
-  useEffect(() => { if (!running) return; const timer = setInterval(() => { if (document.visibilityState === 'visible') void refresh(); }, 60_000); return () => clearInterval(timer); }, [running, refresh]);
-  if (!offered) return null;
+  useEffect(() => { if (!offered) return; const timer = setInterval(() => { if (document.visibilityState === 'visible') void refresh(); }, 60_000); return () => clearInterval(timer); }, [offered, refresh]);
+  if (!offered || overview && !ready && !overview.plans.length && !draft) return null;
 
   const when = (iso: string, timezone: string) => new Date(iso).toLocaleString(language === 'PT' ? 'pt-BR' : 'en-US', { timeZone: timezone, dateStyle: 'medium', timeStyle: 'short' });
   const set = (patch: Partial<Draft>) => { setDraft(current => current && { ...current, ...patch }); setReview(null); setIssue(null); };
@@ -92,16 +100,16 @@ export function ScheduledPayments({ owner, proof }: { owner: WorkflowOwner; proo
       {due && plan.state === 'ACTIVE' && <p role="status">{next.code && next.code !== 'NOT_YET' ? `${words(next.code)}. ` : ''}{t('Not sent yet. It can still go out until {0}.', when(next.until, plan.dates.timezone))}</p>}
       {plan.state === 'PAUSED' && <p>{t('Paused in FloFi: nothing is sent. What you signed stays valid until you cancel.')}</p>}
       {openPlan && <p>{t('To')}: {plan.recipient}</p>}
-      {openPlan && <Steps step={plan.state === 'DRAFT' ? 1 : 2} count={plan.payments.length} deposit={plan.deposit}/>}
+      {ready && openPlan && <Steps step={plan.state === 'DRAFT' ? 1 : 2} count={plan.payments.length} deposit={plan.deposit}/>}
       {plan.state === 'CANCELLING' && <p>{t('FloFi erased the signed payments. Confirm in your wallet to void them on Solana and get {0} SOL back.', plan.deposit)}</p>}
       <details className="ux-details" open={plan.state === 'SIGNING' || undefined}><summary>{t('Payments')}</summary><ul className={styles.list}>{plan.payments.map(p => <li key={p.at}><span>{when(p.at, plan.dates.timezone)}</span><span>{t(over(p) ? 'Not made' : PAYMENT_LABEL[p.state])}{p.code && ['MISSED', 'FAILED'].includes(p.state) ? ` · ${words(p.code)}` : ''}{p.signature && <> · <a href={`https://solscan.io/tx/${p.signature}`} target="_blank" rel="noopener noreferrer">{t('View')}</a></>}</span></li>)}</ul></details>
       {leaving === plan.planId ? <div className={styles.stack}><p>{t('FloFi erases the payments you signed and stops now. Then your wallet voids them on Solana and gets {0} SOL back. A payment already sent is not undone.', plan.deposit)}</p>
         <div className={styles.actions}><button type="button" className="ux-button ux-button-primary" disabled={!!busy} onClick={() => void cancel(plan)}>{t('Cancel this plan')}</button><button type="button" className="ux-button" disabled={!!busy} onClick={() => setLeaving(null)}>{t('Keep it')}</button></div></div>
         : <div className={styles.actions}>
-          {plan.state === 'DRAFT' && <button type="button" className="ux-button ux-button-primary" disabled={!!busy} onClick={() => void open(plan.planId)}>{t('Set the deposits aside')}</button>}
-          {plan.state === 'SIGNING' && <button type="button" className="ux-button ux-button-primary" disabled={!!busy} onClick={() => void pay(plan.planId)}>{t(plan.payments.length === 1 ? 'Sign the payment' : 'Sign the {0} payments', String(plan.payments.length))}</button>}
+          {ready && plan.state === 'DRAFT' && <button type="button" className="ux-button ux-button-primary" disabled={!!busy} onClick={() => void open(plan.planId)}>{t('Set the deposits aside')}</button>}
+          {ready && plan.state === 'SIGNING' && <button type="button" className="ux-button ux-button-primary" disabled={!!busy} onClick={() => void pay(plan.planId)}>{t(plan.payments.length === 1 ? 'Sign the payment' : 'Sign the {0} payments', String(plan.payments.length))}</button>}
           {plan.state === 'ACTIVE' && <button type="button" className="ux-button" disabled={!!busy} onClick={() => void act('Pausing', async () => { take(await scheduledPaymentPause(owner, plan.planId).catch(UNKNOWN)); })}>{t('Pause')}</button>}
-          {plan.state === 'PAUSED' && <button type="button" className="ux-button ux-button-primary" disabled={!!busy} onClick={() => void act('Resuming', async () => { take(await scheduledPaymentResume(owner, plan.planId).catch(UNKNOWN)); })}>{t('Resume')}</button>}
+          {ready && plan.state === 'PAUSED' && <button type="button" className="ux-button ux-button-primary" disabled={!!busy} onClick={() => void act('Resuming', async () => { take(await scheduledPaymentResume(owner, plan.planId).catch(UNKNOWN)); })}>{t('Resume')}</button>}
           {(plan.state === 'CANCELLING' || plan.state === 'FINISHED') && <button type="button" className="ux-button ux-button-primary" disabled={!!busy} onClick={() => void act('Preparing', () => giveBack(plan.planId))}>{t('Take back {0} SOL', plan.deposit)}</button>}
           {(openPlan || plan.state === 'ACTIVE' || plan.state === 'PAUSED') && <button type="button" className="ux-button" disabled={!!busy} onClick={() => setLeaving(plan.planId)}>{t('Cancel')}</button>}
         </div>}
@@ -109,11 +117,12 @@ export function ScheduledPayments({ owner, proof }: { owner: WorkflowOwner; proo
   };
   return <section className="ux-panel" aria-labelledby="scheduled-payments">
     <div className="ux-panel-head"><div><h2 id="scheduled-payments">{t('Scheduled payments on Solana')}</h2></div>
-      {overview && !draft && <button type="button" className="ux-button ux-button-small" disabled={!!busy} onClick={() => { setSaid(null); setIssue(null); setDraft(blank()); }}>{t('Schedule a payment')}</button>}{draft && <button type="button" className="ux-button ux-button-small" disabled={!!busy} onClick={() => { setDraft(null); setReview(null); setIssue(null); }}>{t('Close')}</button>}</div>
+      {ready && overview && !draft && <button type="button" className="ux-button ux-button-small" disabled={!!busy} onClick={() => { setSaid(null); setIssue(null); setDraft(blank()); }}>{t('Schedule a payment')}</button>}{draft && <button type="button" className="ux-button ux-button-small" disabled={!!busy} onClick={() => { setDraft(null); setReview(null); setIssue(null); }}>{t('Close')}</button>}</div>
     <div className={styles.stack}>
-      {locked && <div className="ux-list-empty"><p>{t('Verify this Solana wallet to schedule payments.')}</p>{proof && <WalletProof namespace="solana" proof={proof} automationOwner={owner.address} verifyLabel onDemand/>}</div>}
-      {overview && !draft && !overview.plans.length && <p className="ux-panel-text">{t('Sign payments now and FloFi sends each one on its day. Your money stays in your wallet until then.')}</p>}
-      {draft && overview && !review && <form className={styles.form} aria-label={t('Schedule a payment')} onSubmit={event => { event.preventDefault(); void act('Checking', async () => { setReview(take(await scheduledPaymentPreview(owner, inputOf(draft)).catch(UNREAD))); }); }}>
+      {overview && !ready && <p role="status">{words('SCHEDULED_PAYMENT_WORKER_UNAVAILABLE')}</p>}
+      {locked && <div className="ux-list-empty"><p>{t('Verify this Solana wallet to manage scheduled payments.')}</p>{proof && <WalletProof namespace="solana" proof={proof} automationOwner={owner.address} verifyLabel onDemand/>}</div>}
+      {ready && overview && !draft && !overview.plans.length && <p className="ux-panel-text">{t('Sign payments now and FloFi sends each one on its day. Your money stays in your wallet until then.')}</p>}
+      {ready && draft && overview && !review && <form className={styles.form} aria-label={t('Schedule a payment')} onSubmit={event => { event.preventDefault(); void act('Checking', async () => { setReview(take(await scheduledPaymentPreview(owner, inputOf(draft)).catch(UNREAD))); }); }}>
         <label className={styles.wide}>{t('To')}<input required autoComplete="off" spellCheck={false} maxLength={44} placeholder={t('Solana wallet address')} value={draft.recipient} onChange={e => set({ recipient: e.currentTarget.value })}/></label>
         <label>{t('Amount')}<input required inputMode="decimal" autoComplete="off" value={draft.amount} onChange={e => set({ amount: e.currentTarget.value })}/></label>
         <label>{t('Token')}<select aria-label={t('Token')} value={draft.mint} onChange={e => set({ mint: e.currentTarget.value })}>{overview.assets.map(a => <option key={a.symbol} value={a.mint ?? ''}>{a.symbol}</option>)}</select></label>
@@ -123,7 +132,7 @@ export function ScheduledPayments({ owner, proof }: { owner: WorkflowOwner; proo
         {draft.repeat !== 'ONCE' && <label>{t('Number of payments')}<input required type="number" min={2} max={overview.mostPayments} step={1} value={draft.count} onChange={e => set({ count: e.currentTarget.value })}/></label>}
         <div className={`${styles.actions} ${styles.wide}`}><button type="submit" className="ux-button ux-button-primary" disabled={!!busy}>{t('Review')}</button></div>
       </form>}
-      {draft && review && <div className={styles.stack}>
+      {ready && draft && review && <div className={styles.stack}>
         <dl className={styles.facts}>
           <div><dt>{t('Each payment')}</dt><dd>{review.amount} {review.asset.symbol}</dd></div><div><dt>{t('To')}</dt><dd>{review.recipient}</dd></div>
           {review.payments.length > 1 && <div><dt>{t('Number of payments')}</dt><dd>{review.payments.length}</dd></div>}

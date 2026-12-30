@@ -3,7 +3,7 @@
  * A sentence with parameters is also a pattern for every other message, so each one here starts with its own words.
  * BUILD-FLOFI-AUTOMATION-SOLANA-003 (ADR-0014): scheduled Solana payments. Its refusals are in `domain/scheduled-payment-text.ts`, in both languages. */
 export const portugueseScheduledPayments: Readonly<Record<string, string>> = {
-  'Scheduled payments on Solana': 'Pagamentos agendados na Solana', 'Schedule a payment': 'Agendar um pagamento', 'Verify this Solana wallet to schedule payments.': 'Verifique esta carteira Solana para agendar pagamentos.',
+  'Scheduled payments on Solana': 'Pagamentos agendados na Solana', 'Schedule a payment': 'Agendar um pagamento', 'Verify this Solana wallet to manage scheduled payments.': 'Verifique esta carteira Solana para gerenciar pagamentos agendados.',
   'Sign payments now and FloFi sends each one on its day. Your money stays in your wallet until then.': 'Assine os pagamentos agora e o FloFi envia cada um no seu dia. O dinheiro fica na sua carteira até lá.',
   'Solana wallet address': 'Endereço da carteira Solana', 'First payment': 'Primeiro pagamento', 'Repeat': 'Repetir', 'Number of payments': 'Número de pagamentos',
   'Once': 'Uma vez', 'Every day': 'Todos os dias', 'Every week': 'Toda semana', 'Every two weeks': 'A cada duas semanas', 'Every month': 'Todo mês',

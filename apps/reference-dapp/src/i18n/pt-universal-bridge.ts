@@ -4,6 +4,9 @@
  * evidence. Provider, protocol, network and asset names stay as they are.
  */
 export const portugueseUniversalBridge: Readonly<Record<string, string>> = {
+  'Relay returned incompatible refund terms. No bridge was signed. Keep completed steps and review only the remaining steps.': 'A Relay retornou condições de reembolso incompatíveis. A bridge não foi assinada. Mantenha as etapas concluídas e revise apenas as pendentes.',
+  'The next bridge has incompatible refund terms. The swap is blocked. Check the route and simulate again.': 'A próxima bridge tem condições de reembolso incompatíveis. A troca está bloqueada. Confira a rota e simule de novo.',
+  'The next bridge has no verified route for this amount. The swap is blocked. Check the route and simulate again.': 'A próxima bridge não tem rota verificada para esse valor. A troca está bloqueada. Confira a rota e simule de novo.',
   'Provider estimates': 'Estimativas dos provedores',
   'Live quote only · execution is not validated': 'Somente cotação real · execução não validada',
   'Builder verified · simulation and Review still required': 'Builder verificado · simulação e Revisão ainda necessárias',
