@@ -19,11 +19,14 @@ export type RunnerDeps = { readonly store: ScheduledPaymentStore; readonly vault
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/, codeOf = (cause: unknown) => cause instanceof Error && CODE.test(cause.message) ? cause.message : 'NETWORK_UNAVAILABLE';
 const LEASE_MS = 120_000, AT_ONCE = 10, SWEEP_MS = 40_000;
 /** The network's clock can be behind this one, and a last block takes a while to be final. */
-const SETTLED_SECONDS = 15 * 60, /** After this long without an answer, a person has to look. */ UNANSWERED_SECONDS = 24 * 3_600;
+const KEPT_DAYS = 90, SETTLED_SECONDS = 15 * 60, /** After this long without an answer, a person has to look. */ UNANSWERED_SECONDS = 24 * 3_600;
 
 /** What the network said, in FloFi's words. `last`: the place of the payment itself, after which there is nothing. */
 export function whyItFails(err: unknown, last: number): string {
   const said = JSON.stringify(err) ?? '', [at, why] = (err as { InstructionError?: [number, unknown] } | null)?.InstructionError ?? [], custom = (why as { Custom?: number } | undefined)?.Custom;
+  // The payer is the first account. Any other one left with too little is the recipient's.
+  const rent = (err as { InsufficientFundsForRent?: { account_index?: number } } | null)?.InsufficientFundsForRent;
+  if (rent?.account_index) return 'RECIPIENT_BELOW_RENT';
   if (/InsufficientFundsFor(Fee|Rent)/.test(said)) return 'SOL_LOW';
   if (/BlockhashNotFound/.test(said) || at === 0) return 'NONCE_CHANGED';
   if (at === 3) return 'NOT_YET';
@@ -35,59 +38,71 @@ export function whyItFails(err: unknown, last: number): string {
 }
 
 export function createScheduledPaymentRunner({ store, vault, rpc, now, log, paused = () => executionRefusal(process.env) }: RunnerDeps) {
-  const step = async (due: DuePayment, from: PaymentState, state: PaymentState, code: string | null, wait: number | null) => {
-    if (await store.step(due, from, { state, code, next: wait === null ? null : new Date(now().getTime() + wait * 1000) }) && (state !== from || code)) log('scheduled_payment.step', { plan: due.plan.planId, position: due.payment.position, state, ...code ? { code } : {} });
+  const step = async (due: DuePayment, from: PaymentState, state: PaymentState, code: string | null, wait: number | null, signature: string | null = null) => {
+    if (await store.step(due, from, { state, code, next: wait === null ? null : new Date(now().getTime() + wait * 1000) }, signature) && (state !== from || code)) log('scheduled_payment.step', { plan: due.plan.planId, position: due.payment.position, state, ...code ? { code } : {} });
   };
   /** The owner's own bytes: opened, and exactly the payment its row describes. */
-  function bytesOf({ plan, payment }: DuePayment): string {
+  function bytesOf({ plan, payment }: DuePayment): { readonly raw: string; readonly signature: string } {
     if (!payment.signed || !payment.nonceValue || !plan.seal) throw new Error('SCHEDULED_PAYMENT_NOT_SIGNED');
     const raw = vault.open({ owner: plan.owner, planId: plan.planId, index: payment.position }, payment.signed);
     const checked = ownerSigned(raw, paymentMessage(plan, payment.window, { account: payment.nonceAccount, value: payment.nonceValue }, plan.seal), plan.owner, plan.seal);
-    if (checked.signature !== payment.signature) throw new Error('SCHEDULED_PAYMENT_SIGNATURE_INVALID');
-    return checked.raw;
+    if (payment.signature && checked.signature !== payment.signature) throw new Error('SCHEDULED_PAYMENT_SIGNATURE_INVALID');
+    return checked;
   }
   /** What the network knows of it. True: it is there, and what follows from that is recorded. */
-  async function found(due: DuePayment, from: PaymentState): Promise<boolean> {
-    const at = await landed(rpc, due.payment.signature!);
+  async function found(due: DuePayment, from: PaymentState, signature: string): Promise<boolean> {
+    const at = await landed(rpc, signature);
     if (!at) return false;
-    await (at.final ? step(due, from, at.failed ? 'FAILED' : 'PAID', at.failed ? 'FAILED_ON_NETWORK' : null, null) : step(due, from, 'SENT', null, 30));
+    await (at.final ? step(due, from, at.failed ? 'FAILED' : 'PAID', at.failed ? 'FAILED_ON_NETWORK' : null, null, signature) : step(due, from, 'SENT', null, 30, signature));
     return true;
   }
   /** Null: it can be sent now. Otherwise why not. */
   async function refusal(due: DuePayment, raw: string): Promise<string | null> {
-    const { plan, payment } = due, [nonce] = await noncesNow(rpc, [payment.nonceAccount]);
+    const { plan, payment } = due, { nonces: [nonce] } = await noncesNow(rpc, [payment.nonceAccount]);
     if (!nonce) return 'NONCE_TAKEN_BACK';
     if (nonce.value !== payment.nonceValue || nonce.authority !== plan.owner) return 'NONCE_CHANGED';
     const failing = await wouldFail(rpc, raw);
     return failing && whyItFails(failing.err, plan.mint ? 6 : 5);
   }
+  /** Not knowing whether it left is what `SENT` is for: the next look asks the network. */
+  async function deliver({ plan, payment }: DuePayment, raw: string): Promise<void> {
+    log('scheduled_payment.sending', { plan: plan.planId, position: payment.position });
+    await send(rpc, raw).catch((cause: unknown) => log('scheduled_payment.send_unanswered', { plan: plan.planId, position: payment.position, code: codeOf(cause) }));
+  }
   async function look(due: DuePayment): Promise<void> {
     const { plan, payment } = due, at = Math.floor(now().getTime() / 1000), { from, until } = payment.window, again = at > from + 3_600 ? 300 : 60;
     if (payment.state === 'SENT') {
-      if (await found(due, 'SENT')) return;
-      if (at < until && plan.state === 'ACTIVE' && !paused()) { const raw = bytesOf(due), why = await refusal(due, raw); if (!why) await send(rpc, raw); return step(due, 'SENT', 'SENT', why, 60); }
+      if (await found(due, 'SENT', payment.signature!)) return;
+      if (at < until && plan.state === 'ACTIVE' && !paused()) {
+        const { raw, signature } = bytesOf(due), why = await refusal(due, raw);
+        if (why) return step(due, 'SENT', 'SENT', why, 60);
+        if (await store.sending(due, signature, new Date(now().getTime() + 60_000))) await deliver(due, raw);
+        return;
+      }
       if (at < until + SETTLED_SECONDS) return step(due, 'SENT', 'SENT', null, 60);
-      const [nonce] = await noncesNow(rpc, [payment.nonceAccount]);
-      // Its nonce was never used and its window is over: it was not made and it cannot be made any more.
-      if (nonce?.value === payment.nonceValue) return step(due, 'SENT', 'MISSED', 'NOT_ACCEPTED', null);
+      const { clock, nonces: [nonce] } = await noncesNow(rpc, [payment.nonceAccount]);
+      // Its nonce was never used and, by the clock of the very node that says so, its window is over: it was not made and it cannot be made any more. A node that is behind says neither.
+      if (nonce?.value === payment.nonceValue && clock >= until) return step(due, 'SENT', 'MISSED', 'NOT_ACCEPTED', null);
       return at < until + UNANSWERED_SECONDS ? step(due, 'SENT', 'SENT', 'NO_ANSWER', 600) : step(due, 'SENT', 'UNCERTAIN', 'NO_ANSWER', null);
     }
     // Never sent from here, and nobody else has it: one look at the network, and it is over.
-    if (at >= until) { if (!await found(due, 'WAITING')) await step(due, 'WAITING', 'MISSED', plan.state === 'PAUSED' ? 'PLAN_PAUSED' : payment.code ?? 'NOT_SENT_IN_TIME', null); return; }
+    if (at >= until) {
+      const known = (() => { try { return bytesOf(due).signature; } catch { return null; } })();
+      if (!known || !await found(due, 'WAITING', known)) await step(due, 'WAITING', 'MISSED', plan.state === 'PAUSED' ? 'PLAN_PAUSED' : payment.code ?? 'NOT_SENT_IN_TIME', null);
+      return;
+    }
     const held = paused();
     if (held) return step(due, 'WAITING', 'WAITING', held, again);
-    const raw = bytesOf(due), why = await refusal(due, raw);
-    if (why) { if ((why === 'NONCE_CHANGED' || why === 'NONCE_TAKEN_BACK') && await found(due, 'WAITING')) return; return step(due, 'WAITING', 'WAITING', why, again); }
-    if (!await store.sending(due, new Date(now().getTime() + 30_000))) return;
-    log('scheduled_payment.sending', { plan: plan.planId, position: payment.position });
-    // Not knowing whether it left is what `SENT` is for: the next look asks the network.
-    await send(rpc, raw).catch((cause: unknown) => log('scheduled_payment.send_unanswered', { plan: plan.planId, position: payment.position, code: codeOf(cause) }));
+    const { raw, signature } = bytesOf(due), why = await refusal(due, raw);
+    if (why) { if ((why === 'NONCE_CHANGED' || why === 'NONCE_TAKEN_BACK') && await found(due, 'WAITING', signature)) return; return step(due, 'WAITING', 'WAITING', why, again); }
+    if (await store.sending(due, signature, new Date(now().getTime() + 30_000))) await deliver(due, raw);
   }
   return {
     /** One pass over what is due. A payment that could not be looked at keeps its state and is looked at again. */
     async run(): Promise<{ readonly looked: number }> {
       const started = now().getTime();
       let looked = 0, checked = false;
+      await store.prune(new Date(started - KEPT_DAYS * 86_400_000));
       while (now().getTime() - started < SWEEP_MS) {
         const due = await store.due(now(), AT_ONCE, LEASE_MS);
         if (!due.length) break;

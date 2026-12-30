@@ -13,8 +13,8 @@ export async function scheduledPaymentsEnabled(): Promise<boolean> { return sche
 export async function scheduledPaymentOverview(owner: WorkflowOwner): Promise<Result<OverviewView>> { return scheduledPaymentOperation('overview', [], owner); }
 export async function scheduledPaymentPreview(owner: WorkflowOwner, input: PaymentInput): Promise<Result<PreviewView>> { return scheduledPaymentOperation('preview', [input], owner); }
 export async function scheduledPaymentCreate(owner: WorkflowOwner, input: PaymentInput): Promise<Result<PlanView>> { return scheduledPaymentOperation('create', [input], owner); }
-export async function scheduledPaymentPrepare(owner: WorkflowOwner, planId: string): Promise<Result<WalletStepView>> { return scheduledPaymentOperation('prepare', [planId], owner); }
-export async function scheduledPaymentSubmit(owner: WorkflowOwner, planId: string, signed: readonly string[]): Promise<Result<PlanView>> { return scheduledPaymentOperation('submit', [planId, signed], owner); }
+export async function scheduledPaymentPrepare(owner: WorkflowOwner, planId: string, one: boolean): Promise<Result<WalletStepView>> { return scheduledPaymentOperation('prepare', [planId, one], owner); }
+export async function scheduledPaymentSubmit(owner: WorkflowOwner, planId: string, version: number, signed: readonly string[]): Promise<Result<PlanView>> { return scheduledPaymentOperation('submit', [planId, version, signed], owner); }
 export async function scheduledPaymentStatus(owner: WorkflowOwner, planId: string): Promise<Result<StatusView>> { return scheduledPaymentOperation('status', [planId], owner); }
 export async function scheduledPaymentPause(owner: WorkflowOwner, planId: string): Promise<Result<PlanView>> { return scheduledPaymentOperation('pause', [planId], owner); }
 export async function scheduledPaymentResume(owner: WorkflowOwner, planId: string): Promise<Result<PlanView>> { return scheduledPaymentOperation('resume', [planId], owner); }

@@ -95,6 +95,8 @@ const uiOptions = (review?: PrivyReview) => ({ showWalletUIs: true, buttonText: 
  * until the transaction expires (25 seconds for Jupiter Perps), so the screen says what is left to do. FloFi sends a transaction only after Privy answers.
  */
 const SOLANA_SIGNED = Object.freeze({ successHeader: 'Signed. Close this window to send it', successDescription: 'FloFi sends nothing until you close this window.' });
+/** ADR-0014: a scheduled payment is not sent when that screen closes. */
+const SOLANA_SIGNED_FOR_LATER = Object.freeze({ successHeader: 'Signed. Close this window to continue', successDescription: 'FloFi sends this payment on its date.' });
 
 /** ADR-0012: a wallet Privy generated after the person's first one. FloFi makes one only as an automation wallet; a wallet with an imported key has no place in that order. */
 const isAutomationWallet = (wallet: { readonly chainType?: string; readonly walletIndex?: number | null; readonly imported?: boolean }) => (wallet.chainType === 'ethereum' || wallet.chainType === 'solana') && wallet.imported !== true && (wallet.walletIndex ?? 0) > 0;
@@ -394,7 +396,7 @@ function PrivyBridge({ children, page }: { children: ReactNode; page: string }) 
       }, 'FLOFI_WALLET_SIGNATURE_UNKNOWN'),
       signSolanaTransaction: (address, transaction, review) => wrap(async () => {
         own('solana', address);
-        return (await signSolana({ transaction, wallet: solanaWallet(address), chain: 'solana:mainnet', options: { uiOptions: { ...uiOptions(review), ...SOLANA_SIGNED } } })).signedTransaction;
+        return (await signSolana({ transaction, wallet: solanaWallet(address), chain: 'solana:mainnet', options: { uiOptions: { ...uiOptions(review), ...review?.later ? SOLANA_SIGNED_FOR_LATER : SOLANA_SIGNED } } })).signedTransaction;
       }, 'FLOFI_WALLET_SIGNATURE_UNKNOWN'),
       signSolanaMessage: (address, message) => wrap(async () => { own('solana', address); return (await signSolanaText({ message, wallet: solanaWallet(address) })).signature; },
         'FLOFI_WALLET_SIGNATURE_UNKNOWN'),

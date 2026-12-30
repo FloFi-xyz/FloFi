@@ -20,7 +20,8 @@
 -- admin operations read them and bind only email_id to the outbox. No role deletes one: rows leave only through their foreign-key cascades.)
 -- BUILD-FLOFI-AGENTIC-RAG-001 adds 0050, four tables of published documentation: the runtime reads them and, on the worker, adds documents, versions and
 -- passages, updates only a document's row, the end of a version's use and the worker's claim, and deletes the oldest versions. No other role has access.
--- BUILD-FLOFI-AUTOMATION-SOLANA-003 adds 0052, two tables of scheduled Solana payments: the runtime creates, reads and updates a plan and its signed payments, and deletes none. No other role has access.
+-- BUILD-FLOFI-AUTOMATION-SOLANA-003 adds 0052, two tables of scheduled Solana payments: the runtime creates, reads and updates a plan and its signed payments, and deletes plans that are over (their
+-- payments go by the foreign key). Admin operations read and delete plans for a privacy request, and never see a payment. No other role has access.
 -- Table flags are SELECT (S), INSERT (I), UPDATE (U), DELETE (D). Column grants follow separately.
 SET LOCAL search_path = pg_catalog, pg_temp;
 SELECT pg_catalog.set_config('flofi_acl.policy', (
@@ -155,7 +156,7 @@ SELECT pg_catalog.set_config('flofi_acl.policy', (
       ('privacy_requests',                              '',     '',     'SI',   ''),
       ('privacy_retention_activations',                 '',     '',     'SI',   ''),
       ('saved_workflows',                               'SIUD', 'S',    '',     ''),
-      ('scheduled_payment_plans',                       'SIU',  '',     '',     ''),
+      ('scheduled_payment_plans',                       'SIUD', '',     'SD',   ''),
       ('scheduled_payments',                            'SIU',  '',     '',     ''),
       ('schema_migrations',                             'S',    'S',    'S',    'S'),
       ('studio_certifications',                         'S',    'SI',   'S',    ''),
@@ -231,7 +232,7 @@ SELECT pg_catalog.set_config('flofi_acl.policy', (
       ('runtime', 'platform_fee_ledger', 'UPDATE', 'state collection version'),
       ('runtime', 'workflows', 'UPDATE', 'last_seen_at')
     ) AS acl(role_key, table_name, privilege, columns)),
-    'ledger_sha256', jsonb_build_array('013d0bbda9924c61ca34d9ef0d6cafc5bb5d7505bdaac907f8b1b9f66a3187d2', 'a8da23f4fe80388605b555aa32f84811b0712fd7bd567ed816502cd7777b0715'),
+    'ledger_sha256', jsonb_build_array('bb795b7af9d83d8513425a777a3a2adaa34d77500265c3c02539d5518f851b08', '030e656cc819f273a8b332847574109af9e5fb370249ebc7c1809d05893f069b'),
     'purges', jsonb_build_array('purge_unstarted_execution(text,text,text)', 'purge_unsubmitted_workflow_run(text,text,text)'),
     -- PostgreSQL 18 catalog fingerprints. Role names are normalized to their keys before hashing.
     'history_guard_sha256', 'ad86c7e2322fc22248d4a79acbd52f9c3064fc88e2962552eb313e699a7be552',

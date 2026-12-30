@@ -164,7 +164,7 @@ describe('BUILD-DB-COMPAT-001 schema decision rule', () => {
       // BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-001: the automation wallet mechanism (certificate-0051.pg.test.ts).
       { version: 51, name: 'automation_wallets', sha256: 'fc0e0c1c638dedae3eb99afde39d42bef9b449a5007e9b67158598f61aba9faf' },
       // BUILD-FLOFI-AUTOMATION-SOLANA-003: scheduled Solana payments (certificate-0052.pg.test.ts).
-      { version: 52, name: 'scheduled_payments', sha256: 'cf994c3050bd05c4aea7bd9927909bda6c02a268a3ff4fee84ff802213054048' }]);
+      { version: 52, name: 'scheduled_payments', sha256: '8cc2091e7b141255401bffb03fbdd0fe727deceeaf69a69ff91cec5bad51dd2c' }]);
   });
   it('classifies each FinOps-era certificate prefix and keeps the legacy refusal messages', async () => {
     const shipped = SHIPPED_MIGRATIONS.slice(0, 28);

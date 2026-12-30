@@ -96,7 +96,7 @@ describe('amounts and reasons', () => {
     for (const bad of ['', '1,5', '01', '1.0000001', '-1', '1e3', 5]) expect(() => native(bad, 6)).toThrow('AMOUNT_INVALID');
   });
   it('says why the network would refuse a payment', () => {
-    expect([[{ InstructionError: [6, { Custom: 1 }] }, 6], [{ InstructionError: [5, { Custom: 1 }] }, 5], [{ InstructionError: [5, { Custom: 1 }] }, 6], [{ InstructionError: [5, 'IllegalOwner'] }, 6], [{ InstructionError: [3, { Custom: 6001 }] }, 6], [{ InstructionError: [4, { Custom: 6001 }] }, 5], ['BlockhashNotFound', 5], ['InsufficientFundsForFee', 5], [{ InstructionError: [6, { Custom: 17 }] }, 6], ['AccountInUse', 5]]
-      .map(([err, last]) => whyItFails(err, last as number))).toEqual(['BALANCE_LOW', 'BALANCE_LOW', 'SOL_LOW', 'RECIPIENT_ACCOUNT_CHANGED', 'NOT_YET', 'WINDOW_OVER', 'NONCE_CHANGED', 'SOL_LOW', 'ACCOUNT_FROZEN', 'SIMULATION_FAILED']);
+    expect([[{ InstructionError: [6, { Custom: 1 }] }, 6], [{ InstructionError: [5, { Custom: 1 }] }, 5], [{ InstructionError: [5, { Custom: 1 }] }, 6], [{ InstructionError: [5, 'IllegalOwner'] }, 6], [{ InstructionError: [3, { Custom: 6001 }] }, 6], [{ InstructionError: [4, { Custom: 6001 }] }, 5], ['BlockhashNotFound', 5], ['InsufficientFundsForFee', 5], [{ InstructionError: [6, { Custom: 17 }] }, 6], ['AccountInUse', 5], [{ InsufficientFundsForRent: { account_index: 0 } }, 5], [{ InsufficientFundsForRent: { account_index: 4 } }, 5]]
+      .map(([err, last]) => whyItFails(err, last as number))).toEqual(['BALANCE_LOW', 'BALANCE_LOW', 'SOL_LOW', 'RECIPIENT_ACCOUNT_CHANGED', 'NOT_YET', 'WINDOW_OVER', 'NONCE_CHANGED', 'SOL_LOW', 'ACCOUNT_FROZEN', 'SIMULATION_FAILED', 'SOL_LOW', 'RECIPIENT_BELOW_RENT']);
   });
 });

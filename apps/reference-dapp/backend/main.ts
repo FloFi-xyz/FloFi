@@ -264,6 +264,8 @@ async function main(): Promise<void> {
       const startedAt = Date.now(), prune = prunedAt === null || startedAt - prunedAt >= RETENTION_EVERY_MS;
       // Every subsystem sweeps even when another fails, and none waits for another one's (a fee reconciliation reads chains). A failure of the
       // reconciliation sweep or the automation sweep still fails `work.sweep`; the delegation and workflow-run sweeps log their own closed cause.
+      // On its own: a slow Solana node must not hold the other sweeps, and one pass at a time is its own rule. Stopping in the middle loses nothing (`scheduled-payments/runner.ts`).
+      void scheduledPayments?.sweep().catch((error: unknown) => logger.warn('scheduled_payment.sweep_failed', loadFailureFields(error)));
       const settled = (pass: Promise<unknown> | undefined) => pass?.then(() => null, (error: unknown) => ({ error })) ?? null;
       const [reconciliation, automation] = await Promise.all([
         // A pass that failed deleted nothing for certain: the next sweep prunes again.
@@ -273,7 +275,6 @@ async function main(): Promise<void> {
         })),
         settled(automations?.sweep()),
         delegation?.sweep().catch((error: unknown) => logger.warn('delegation.sweep_failed', loadFailureFields(error))),
-        scheduledPayments?.sweep().catch((error: unknown) => logger.warn('scheduled_payment.sweep_failed', loadFailureFields(error))),
         // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (completion): fee accrual (only while collection is active) and collection reconciliation.
         // Its own once-a-minute gate counts from the start of the sweep: counted from after its first query, an exact minute could read as a little less.
         backend.platformFees.sweep(startedAt).catch((error: unknown) => logger.warn('platform_fee.sweep_failed', loadFailureFields(error))),

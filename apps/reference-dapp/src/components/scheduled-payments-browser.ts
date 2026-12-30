@@ -8,17 +8,26 @@ import { connectSolanaWallet, signAllWithSolanaWallet, type SolanaSession } from
 import { walletPreference } from '../wallet/wallet-registry';
 
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
-export const failureOf = (cause: unknown): string => {
-  const { code, message } = (cause ?? {}) as { code?: unknown; message?: unknown };
-  if (code === 4001 || typeof message === 'string' && /reject|denied|cancel/i.test(message)) return 'WALLET_REQUEST_REJECTED';
-  return typeof message === 'string' && CODE.test(message) ? message : 'SCHEDULED_PAYMENT_WALLET_FAILED';
+/** What a wallet that did not sign said, as a code. Only for errors of the wallet itself: one of FloFi's server is not the wallet's. */
+export const walletFailure = (cause: unknown): string => {
+  const { code, message, name } = (cause ?? {}) as { code?: unknown; message?: unknown; name?: unknown };
+  if (typeof message === 'string' && CODE.test(message)) return message;
+  return code === 4001 || /reject|declin|denied|cancel/i.test(`${String(name ?? '')} ${String(message ?? '')}`) ? 'WALLET_REQUEST_REJECTED' : 'SCHEDULED_PAYMENT_WALLET_FAILED';
 };
-export async function signPlanStep(owner: WorkflowOwner, planId: string, transactions: readonly string[], shared: SolanaSession | null, progress: (done: number) => void): Promise<string[]> {
-  let session = shared?.account.address === owner.address && shared.chain === 'solana:mainnet' ? shared : null;
-  if (!session) { const chosen = walletPreference().solana; if (chosen) session = await connectSolanaWallet(chosen, 'solana:mainnet', 'SCHEDULED_PAYMENT'); }
-  if (!session || session.account.address !== owner.address) throw new Error('SOLANA_WALLET_SESSION_REQUIRED');
-  if (!('isFloFiWallet' in session.wallet)) return signAllWithSolanaWallet(session, transactions, 'SCHEDULED_PAYMENT', undefined, 12);
-  const { signScheduledTransaction } = await import('../wallet/flofi-privy-signer'), signed: string[] = [];
-  for (const transaction of transactions) { signed.push(await signScheduledTransaction(owner.address, planId, transaction)); progress(signed.length); }
-  return signed;
+/** The owner's wallet on mainnet: the connected one, or the wallet they chose, for the owner's own account of it. */
+export async function planWallet(owner: WorkflowOwner, shared: SolanaSession | null): Promise<SolanaSession> {
+  if (shared?.account.address === owner.address && shared.chain === 'solana:mainnet') return shared;
+  const chosen = walletPreference().solana;
+  try { if (chosen) return await connectSolanaWallet(chosen, 'solana:mainnet', 'SCHEDULED_PAYMENT', { account: owner.address }); } catch (cause) { if (walletFailure(cause) === 'WALLET_REQUEST_REJECTED') throw new Error('WALLET_REQUEST_REJECTED', { cause }); }
+  throw new Error('SOLANA_WALLET_SESSION_REQUIRED');
+}
+/** FloFi Wallet signs one transaction at a time, each on its own screen. */
+export const oneAtATime = (session: SolanaSession): boolean => 'isFloFiWallet' in session.wallet;
+export async function signPlanStep(session: SolanaSession, planId: string, transactions: readonly string[], progress: (done: number) => void): Promise<string[]> {
+  try {
+    if (!oneAtATime(session)) return await signAllWithSolanaWallet(session, transactions, 'SCHEDULED_PAYMENT', undefined, 12);
+    const { signScheduledTransaction } = await import('../wallet/flofi-privy-signer'), signed: string[] = [];
+    for (const transaction of transactions) { signed.push(await signScheduledTransaction(session.account.address, planId, transaction)); progress(signed.length); }
+    return signed;
+  } catch (cause) { throw new Error(walletFailure(cause), { cause }); }
 }

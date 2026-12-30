@@ -24,6 +24,19 @@ Pause, resume, cancel, and take the deposits back. FloFi has no key that can sig
 
 Automatic swaps, lending and price triggers on Solana stay blocked: a quote signed days before is not the one of the day. The EVM automation, the main wallet's other flows and the Solana block of automation wallets are unchanged.
 
+## Review
+
+One round, three read-only reviewers (security with privacy, workflow, wallets). None found a way to pay twice, redirect or raise a payment, or act for another owner. Their confirmed findings are fixed, each with a test where the code changed:
+
+- A plan older than 50 newer ones left the list and could not be cancelled. Every plan that is not over is listed now.
+- A re-send could follow a cancellation the worker had not seen. It is checked in the database before every send.
+- A node that is behind could close a plan with its deposits still out, or say that a payment was not made. An absence counts only from a later slot, and "not made" only by that node's own clock.
+- Two last payments ending together left the plan active. A plan made in an account, with a wallet never linked to it, survived the account's deletion. The owner's signature was stored in clear before it was sent.
+- Ended plans were kept for ever: they are deleted after 90 days, with the account, or by a privacy request.
+- The page: SOL needed for fees and for a recipient's token account, what is not known said as a failure, two tabs, reloads, and plans hidden when Automations are off.
+
+Kept on purpose: FloFi's global pause also holds the return of deposits, as it holds every transaction. The page says so before asking the wallet, and the runbook says when not to use it.
+
 ## Gaps
 
 - Nothing was sent on the public network. The first real plan is the owner's, with a small amount.
@@ -32,4 +45,5 @@ Automatic swaps, lending and price triggers on Solana stay blocked: a quote sign
 - A payment that is missed or fails is shown on Automations only. Nobody is notified.
 - The assistant cannot schedule a Solana payment or read these plans: there is no row in the tool catalogue. A gap, recorded here as the engineering rules ask.
 - The network fee is fixed when it is signed. On a very busy day a payment may not land in its 12 hours.
-- With the API on and the worker off, payments are signed and not sent. The runbook turns the worker on first; no code checks it.
+- With the API on and the worker off, payments are signed and not sent. The page says that one is late and until when it can still go out, and the runbook orders the switches; no code refuses new plans then.
+- 90 days for ended plans is a proposal. The owner decides it with the privacy notice, before turning this on.

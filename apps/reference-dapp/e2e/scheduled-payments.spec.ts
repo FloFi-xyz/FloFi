@@ -64,7 +64,7 @@ test('schedules payments with two confirmations, pays on the day, pauses, cancel
   await section.screenshot({ path: '/tmp/flofi-scheduled-review.png' }); expect(wallet.asked).toEqual([]);
 
   // Refused in the wallet: nothing signed, and the plan waits where it was.
-  wallet.next.refuse = true; await section.getByRole('button', { name: 'Continue', exact: true }).click(); await expect(section.getByRole('alert')).toHaveText('You refused it in your wallet. Nothing was signed.'); expect(net.nonces()).toBe(0);
+  wallet.next.refuse = true; await section.getByRole('button', { name: 'Continue', exact: true }).click(); await expect(section.getByRole('alert')).toHaveText('You refused it in your wallet. Nothing was used.'); expect(net.nonces()).toBe(0);
   const plan = section.getByRole('article'); await plan.getByRole('button', { name: 'Set the deposits aside', exact: true }).click(); await expect(plan.getByRole('button', { name: 'Sign the 3 payments', exact: true })).toBeEnabled({ timeout: 20_000 }); expect(net.nonces()).toBe(3);
   await section.screenshot({ path: '/tmp/flofi-scheduled-sign.png' });
   await plan.getByRole('button', { name: 'Sign the 3 payments', exact: true }).click(); await expect(plan).toContainText('Active'); await expect(plan).toContainText('0 of 3 paid'); expect(wallet.asked).toEqual([1, 1, 3]);

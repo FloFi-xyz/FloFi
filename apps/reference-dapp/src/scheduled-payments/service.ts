@@ -17,7 +17,7 @@ import { generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { accountOf, heldIn, isOpen, TOKEN_ACCOUNT_RENT } from '../delegation/automation-wallet-solana.ts';
 import { assertExecutionEnabled } from '../server/execution-guard.ts';
 import { paymentWindows, type PaymentDates } from './calendar.ts';
-import { latestBlockhash, noncesNow, onMainnet, send, wouldFail, type NonceNow, type SolanaRpc } from './network.ts';
+import { latestBlockhash, noncesNow, onMainnet, send, wouldFail, type NoncesNow, type SolanaRpc } from './network.ts';
 import { checkedTerms, LIGHTHOUSE, MOST_PAYMENTS, NONCE_DEPOSIT, nonceAccount, OPENED_AT_ONCE, openNonces, ownerSigned, PAYMENT_FEE, paymentMessage, sealedForWallet, setupMessage, SETUP_FEE, TAKEN_BACK_AT_ONCE, takeBackNonces, WIRE_CHARACTERS, type PaymentTerms } from './payment.ts';
 import type { Plan, ScheduledPaymentStore, WalletRequest } from './pg-store.ts';
 import type { PaymentVault } from './vault.ts';
@@ -28,8 +28,8 @@ export type ScheduledPaymentDeps = { readonly store: ScheduledPaymentStore; read
 const MOST_PLANS = 10, WALLET_RENT = 890_880n;
 /** How long a request to the wallet is good for. Opening and returning end sooner by themselves, with the network's recent block. */
 const REQUEST_SECONDS = 10 * 60;
-/** After this long a transaction with a recent block can no longer arrive. */
-const GONE_SECONDS = 180;
+/** This many slots after it was made, a transaction with a recent block (good for 150 blocks) can no longer arrive. */
+const GONE_SLOTS = 400;
 const SOL: AssetView = Object.freeze({ symbol: 'SOL', mint: null, decimals: 9 });
 const ASSETS: readonly AssetView[] = Object.freeze([SOL, ...Object.values(SOLANA_MAINNET_TOKENS).filter(t => !t.native).map(t => ({ symbol: t.symbol, mint: t.mint, decimals: t.decimals }))]);
 const fail = (code: string): never => { throw new Error(code); };
@@ -74,50 +74,57 @@ export function createScheduledPaymentService({ store, vault, rpc, now }: Schedu
     if (!asset.mint && !theirs && amount < WALLET_RENT) fail('SCHEDULED_PAYMENT_AMOUNT_BELOW_NEW_WALLET');
     const deposit = NONCE_DEPOSIT * count, setup = SETUP_FEE * BigInt(Math.ceil(windows.length / OPENED_AT_ONCE) + 1), lamports = mine?.lamports ?? 0n;
     if (lamports < deposit + setup + WALLET_RENT) fail('SCHEDULED_PAYMENT_SOL_LOW');
-    const rent = asset.mint && !isOpen(to ?? null) ? TOKEN_ACCOUNT_RENT : 0n, held = asset.mint ? heldIn(from ?? null, owner, asset.mint) : lamports - deposit - setup - WALLET_RENT;
+    const rent = asset.mint && !isOpen(to ?? null) ? TOKEN_ACCOUNT_RENT : 0n, left = lamports - deposit - setup - WALLET_RENT, fees = PAYMENT_FEE * count + rent;
     return { payments: windows.map(w => ({ at: iso(w.from), until: iso(w.until) })), asset, amount: decimal(amount, asset.decimals), total: decimal(total, asset.decimals), recipient: terms.recipient, deposit: sol(deposit), setupFee: sol(setup),
-      paymentFee: sol(PAYMENT_FEE), accountRent: rent ? sol(rent) : null, short: held < total + (asset.mint ? 0n : PAYMENT_FEE * count) };
+      paymentFee: sol(PAYMENT_FEE), accountRent: asset.mint ? sol(TOKEN_ACCOUNT_RENT) : null, short: asset.mint ? heldIn(from ?? null, owner, asset.mint) < total || left < fees : left < total + fees };
   }
   const noncesOf = (plan: Plan) => noncesNow(rpc, plan.payments.map(p => p.nonceAccount));
   /** Something that opens accounts was sent and may still arrive. Until it cannot, what is missing is not known to be missing. */
-  const opening = (plan: Plan) => plan.request?.kind === 'OPEN' && plan.request.sentAt !== null && seconds() < plan.request.sentAt + GONE_SECONDS;
-  const mineOnly = (plan: Plan, nonces: readonly (NonceNow | null)[]) => { if (nonces.some(n => n && n.authority !== plan.owner)) fail('SCHEDULED_PAYMENT_NONCE_CHANGED'); };
+  const opening = (plan: Plan, { slot, nonces }: NoncesNow) => plan.request?.kind === 'OPEN' && plan.request.sentAt !== null && slot < plan.request.slot! + GONE_SLOTS && plan.payments.some((p, i) => !nonces[i] && plan.request!.accounts!.includes(p.nonceAccount));
+  /** The slot to remember when deposits are there, and whether this read can say that none is: only one later than the last that showed them. */
+  const seenIn = ({ slot, nonces }: NoncesNow) => nonces.some(Boolean) ? slot : null;
+  const gone = (plan: Plan, now: NoncesNow) => !now.nonces.some(Boolean) && !opening(plan, now) && (plan.seenSlot === null || now.slot > plan.seenSlot);
+  const mineOnly = (plan: Plan, { nonces }: NoncesNow) => { if (nonces.some(n => n && n.authority !== plan.owner)) fail('SCHEDULED_PAYMENT_NONCE_CHANGED'); };
 
   return {
     async overview(owner: string): Promise<OverviewView> { return { assets: ASSETS, mostPayments: MOST_PAYMENTS, plans: (await store.plans(owner)).map(planView) }; },
     preview: (owner: string, raw: PaymentInput) => look(owner, raw),
-    async create(owner: string, raw: PaymentInput): Promise<PlanView> {
+    /** `account`: the FloFi account of this request, if any. Deleting it stops the plan. */
+    async create(owner: string, raw: PaymentInput, account: string | null = null): Promise<PlanView> {
       assertExecutionEnabled();
       await look(owner, raw);
       const { terms, windows } = input(owner, raw), planId = newPlanId();
-      await store.create({ planId, owner, recipient: terms.recipient, mint: terms.mint, decimals: terms.decimals, amount: terms.amount, dates: raw.dates as PaymentDates }, windows.map((window, i) => ({ window, nonceAccount: nonceAccount(owner, planId, i) })), MOST_PLANS);
+      await store.create({ planId, owner, recipient: terms.recipient, mint: terms.mint, decimals: terms.decimals, amount: terms.amount, dates: raw.dates as PaymentDates }, windows.map((window, i) => ({ window, nonceAccount: nonceAccount(owner, planId, i) })), MOST_PLANS, account);
       return view(owner, planId);
     },
-    /** What the wallet signs next for this plan. Asking again makes a new request; the one before it is not accepted any more. */
-    async prepare(owner: string, planId: string): Promise<WalletStepView> {
-      const plan = await store.plan(owner, planId), nonces = await noncesOf(plan), at = seconds();
-      const ask = async (kind: WalletRequest['kind'], built: ReturnType<typeof sealed>, more: Pick<WalletRequest, 'nonces'> = {}): Promise<WalletStepView> => {
-        await store.move(plan, { ...kind === 'PAY' ? { state: 'SIGNING' as const } : {}, request: { kind, seal: built.seal, messages: built.messages.map(toBase64), expiresAt: at + REQUEST_SECONDS, sentAt: null, ...more } });
+    /** What the wallet signs next for this plan. Asking again makes a new request; the one before it is not accepted any more. `one`: a wallet that signs one transaction at a time opens the plan one at a time too,
+     * because each of these is good for about a minute. */
+    async prepare(owner: string, planId: string, one = false): Promise<WalletStepView> {
+      const plan = await store.plan(owner, planId), seen = await noncesOf(plan), { nonces } = seen, at = seconds();
+      const ask = async (kind: WalletRequest['kind'], built: ReturnType<typeof sealed>, more: Pick<WalletRequest, 'nonces' | 'accounts' | 'slot'> = {}): Promise<WalletStepView> => {
+        await store.move(plan, { ...kind === 'PAY' ? { state: 'SIGNING' as const } : {}, request: { kind, seal: built.seal, messages: built.messages.map(toBase64), expiresAt: at + REQUEST_SECONDS, sentAt: null, ...more }, seenSlot: seenIn(seen) });
         return { kind, transactions: built.transactions, plan: await view(owner, planId) };
       };
-      mineOnly(plan, nonces);
+      mineOnly(plan, seen);
       if (plan.state === 'DRAFT' || plan.state === 'SIGNING') {
         assertExecutionEnabled();
         if (plan.payments[0]!.window.until <= at + REQUEST_SECONDS) fail('SCHEDULED_PAYMENT_DATES_PASSED');
         const missing = plan.payments.filter((_, i) => !nonces[i]).map(p => p.position);
-        if (missing.length && opening(plan)) fail('SCHEDULED_PAYMENT_CONFIRMING');
+        if (opening(plan, seen)) fail('SCHEDULED_PAYMENT_CONFIRMING');
         if (missing.length) {
           await onMainnet(rpc);
-          const blockhash = await latestBlockhash(rpc);
-          return ask('OPEN', sealed(seal => chunks(missing, OPENED_AT_ONCE).map(indexes => setupMessage(owner, openNonces(owner, planId, indexes), blockhash, seal, at + REQUEST_SECONDS))));
+          const blockhash = await latestBlockhash(rpc), groups = chunks(missing, OPENED_AT_ONCE).slice(0, one ? 1 : undefined);
+          return ask('OPEN', sealed(seal => groups.map(indexes => setupMessage(owner, openNonces(owner, planId, indexes), blockhash, seal, at + REQUEST_SECONDS))), { accounts: groups.flat().map(i => nonceAccount(owner, planId, i)), slot: seen.slot });
         }
         const values = nonces.map(n => n!.value);
         return ask('PAY', sealed(seal => plan.payments.map((p, i) => paymentMessage(termsOf(plan), p.window, { account: p.nonceAccount, value: values[i]! }, seal))), { nonces: values });
       }
       if (plan.state === 'CANCELLING' || plan.state === 'FINISHED') {
         const there = plan.payments.flatMap((p, i) => nonces[i] ? [{ account: p.nonceAccount, lamports: nonces[i]!.lamports }] : []);
-        if (there.length < plan.payments.length && opening(plan)) fail('SCHEDULED_PAYMENT_CONFIRMING');
+        if (opening(plan, seen) || !there.length && !gone(plan, seen)) fail('SCHEDULED_PAYMENT_CONFIRMING');
         if (!there.length) { await store.move(plan, { state: plan.state === 'FINISHED' ? 'CLOSED' : 'CANCELLED', request: null }); return { kind: 'NONE', transactions: [], plan: await view(owner, planId) }; }
+        // The operator's pause holds every transaction, this one too. It is said before the wallet is asked, not after.
+        assertExecutionEnabled();
         await onMainnet(rpc);
         const blockhash = await latestBlockhash(rpc);
         return ask('RETURN', sealed(seal => chunks(there, TAKEN_BACK_AT_ONCE).map(part => setupMessage(owner, takeBackNonces(owner, part), blockhash, seal, at + REQUEST_SECONDS))));
@@ -132,36 +139,39 @@ export function createScheduledPaymentService({ store, vault, rpc, now }: Schedu
       if (index < 0) fail('SCHEDULED_PAYMENT_CHANGED_BY_WALLET');
       const base = 'Solana Mainnet (real funds)';
       if (request.kind === 'PAY') { const { from, until } = plan.payments[index]!.window; return { title: `Scheduled payment ${index + 1} of ${of}`, action: `Pay ${decimal(BigInt(plan.amount), plan.decimals)} ${asset.symbol}`,
-        description: `${base} · To ${plan.recipient} · Only between ${iso(from)} and ${iso(until)} · Network fee ${sol(PAYMENT_FEE)} SOL · FloFi sends it on its day` }; }
+        description: `${base} · To ${plan.recipient} · Only between ${iso(from)} and ${iso(until)} · Network fee ${sol(PAYMENT_FEE)} SOL${plan.mint ? `, and up to ${sol(TOKEN_ACCOUNT_RENT)} SOL if the recipient has no ${asset.symbol} account that day` : ''} · FloFi sends it on its day`, later: true }; }
       return request.kind === 'OPEN' ? { title: `Prepare scheduled payments (${index + 1} of ${of})`, action: 'Set deposits aside', description: `${base} · ${sol(NONCE_DEPOSIT)} SOL for each payment, returned when the plan ends · Fee up to ${sol(SETUP_FEE)} SOL` }
         : { title: 'End scheduled payments', action: 'Take the deposits back', description: `${base} · Voids what is left of the plan and returns its deposits · Fee up to ${sol(SETUP_FEE)} SOL` };
     },
-    /** What the wallet signed. Every transaction is exactly what was asked, or none is used. */
-    async submit(owner: string, planId: string, signed: readonly unknown[]): Promise<PlanView> {
-      const plan = await store.plan(owner, planId), request = plan.request ?? fail('SCHEDULED_PAYMENT_REQUEST_OVER');
+    /** What the wallet signed. Every transaction is exactly what was asked, or none is used. `version`: of the plan when it was asked. Another page may have asked again since, which is not the wallet's doing. */
+    async submit(owner: string, planId: string, version: number, signed: readonly unknown[]): Promise<PlanView> {
+      const plan = await store.plan(owner, planId);
+      if (plan.version !== version) fail('SCHEDULED_PAYMENT_CHANGED');
+      const request = plan.request ?? fail('SCHEDULED_PAYMENT_REQUEST_OVER');
       assertExecutionEnabled();
       if (request.sentAt !== null || request.expiresAt <= seconds()) fail('SCHEDULED_PAYMENT_REQUEST_OVER');
       if (signed.length !== request.messages.length) fail('SCHEDULED_PAYMENT_SIGNATURE_INVALID');
       const checked = request.messages.map((message, i) => ownerSigned(signed[i], fromBase64(message), owner, request.seal));
       if (request.kind === 'PAY') {
         if (plan.state !== 'SIGNING' || checked.length !== plan.payments.length) fail('SCHEDULED_PAYMENT_CHANGED');
-        await store.signed(plan, request.seal, checked.map((c, i) => ({ position: plan.payments[i]!.position, nonceValue: request.nonces![i]!, signature: c.signature, signed: vault.seal({ owner, planId, index: plan.payments[i]!.position }, c.raw) })));
+        await store.signed(plan, request.seal, checked.map((c, i) => ({ position: plan.payments[i]!.position, nonceValue: request.nonces![i]!, signed: vault.seal({ owner, planId, index: plan.payments[i]!.position }, c.raw) })));
         return view(owner, planId);
       }
       // Before anything is sent every one of them passes, so that a plan is not left half open for a reason that was already there.
       for (const c of checked) if (await wouldFail(rpc, c.raw)) fail('SCHEDULED_PAYMENT_SETUP_REFUSED');
       await store.move(plan, { request: { ...request, sentAt: seconds() } });
-      for (const c of checked) await send(rpc, c.raw);
+      // From here an answer that does not come says nothing about whether it arrived: `status` reads the network for that.
+      for (const c of checked) await send(rpc, c.raw).catch(() => undefined);
       return view(owner, planId);
     },
     /** Whether what was last sent has arrived. Closes a plan whose nonce accounts are all gone. */
     async status(owner: string, planId: string): Promise<StatusView> {
       const plan = await store.plan(owner, planId);
       if (!['DRAFT', 'SIGNING', 'CANCELLING', 'FINISHED'].includes(plan.state)) return { ready: true, plan: planView(plan) };
-      const there = (await noncesOf(plan)).filter(Boolean).length;
-      if (plan.state === 'DRAFT' && there === plan.payments.length) { await store.move(plan, { state: 'SIGNING', request: null }); return { ready: true, plan: await view(owner, planId) }; }
-      if (plan.state === 'DRAFT' || plan.state === 'SIGNING') return { ready: there === plan.payments.length, plan: planView(plan) };
-      if (there || opening(plan)) return { ready: false, plan: planView(plan) };
+      const seen = await noncesOf(plan), there = seen.nonces.filter(Boolean).length;
+      if (plan.state === 'DRAFT' && there === plan.payments.length) { await store.move(plan, { state: 'SIGNING', request: null, seenSlot: seenIn(seen) }); return { ready: true, plan: await view(owner, planId) }; }
+      if (plan.state === 'DRAFT' || plan.state === 'SIGNING') return { ready: !opening(plan, seen), plan: planView(plan) };
+      if (!gone(plan, seen)) return { ready: false, plan: planView(plan) };
       await store.move(plan, { state: plan.state === 'FINISHED' ? 'CLOSED' : 'CANCELLED', request: null });
       return { ready: true, plan: await view(owner, planId) };
     },
@@ -174,7 +184,9 @@ export function createScheduledPaymentService({ store, vault, rpc, now }: Schedu
     async stop(owner: string, planId: string): Promise<PlanView> {
       const plan = await store.plan(owner, planId);
       if (!['DRAFT', 'SIGNING', 'ACTIVE', 'PAUSED'].includes(plan.state)) fail('SCHEDULED_PAYMENT_CHANGED');
-      await store.stop(plan, opening(plan) ? plan.request : null);
+      // Stopping does not wait for the network: if it does not answer, what may still arrive is assumed to.
+      const seen = await noncesOf(plan).catch(() => null);
+      await store.stop(plan, plan.request?.kind === 'OPEN' && (!seen || opening(plan, seen)) ? plan.request : null, seen && seenIn(seen));
       return view(owner, planId);
     },
   };

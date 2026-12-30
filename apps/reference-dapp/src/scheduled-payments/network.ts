@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** BUILD-FLOFI-AUTOMATION-SOLANA-003 (ADR-0014): what scheduled payments read from Solana mainnet, and the one way they send: bytes the owner's wallet signed, never changed. */
 import { JUPITER_SOLANA_MAINNET } from '@defi-workflow-engine/action-registry';
-import { readSolanaAccounts, rpcContextValue, solanaNonce, verifySolanaCluster, type SolanaRpc } from '@defi-workflow-engine/reference-compiler';
+import { readSolanaAccounts, readU64, rpcContextValue, solanaNonce, verifySolanaCluster, type SolanaRpc } from '@defi-workflow-engine/reference-compiler';
 import { guarded, httpRpc } from '../delegation/chains.ts';
 
 export type { SolanaRpc } from '@defi-workflow-engine/reference-compiler';
@@ -10,10 +10,13 @@ export const scheduledPaymentRpc = (url: string, mocked: boolean, fetchImpl?: ty
 export const onMainnet = (rpc: SolanaRpc) => verifySolanaCluster(rpc, JUPITER_SOLANA_MAINNET.genesisHash);
 
 export type NonceNow = { readonly value: string; readonly authority: string; readonly lamports: bigint };
-/** Each nonce account as it is now; null: not there, or not one. */
-export async function noncesNow(rpc: SolanaRpc, accounts: readonly string[]): Promise<readonly (NonceNow | null)[]> {
-  if (!accounts.length) return [];
-  return (await readSolanaAccounts(rpc, [...accounts])).accounts.map(a => { if (!a) return null; try { const state = solanaNonce.decodeNonceAccount(a.data, a.owner); return { value: state.nonce, authority: state.authority, lamports: a.lamports }; } catch { return null; } });
+const CLOCK = 'SysvarC1ock11111111111111111111111111111111';
+/** Each nonce account as one node has it; null: not there, or not one. `slot` and `clock`: how far that node is. One that is behind does not know what is newer, so an absence counts only with them. */
+export type NoncesNow = { readonly slot: number; readonly clock: number; readonly nonces: readonly (NonceNow | null)[] };
+export async function noncesNow(rpc: SolanaRpc, accounts: readonly string[]): Promise<NoncesNow> {
+  const { slot, accounts: [sysvar, ...read] } = await readSolanaAccounts(rpc, [CLOCK, ...accounts]);
+  if (!sysvar || sysvar.data.length < 40) throw new Error('SOLANA_RPC_INVALID');
+  return { slot, clock: Number(readU64(sysvar.data, 32)), nonces: read.map(a => { if (!a) return null; try { const state = solanaNonce.decodeNonceAccount(a.data, a.owner); return { value: state.nonce, authority: state.authority, lamports: a.lamports }; } catch { return null; } }) };
 }
 export async function latestBlockhash(rpc: SolanaRpc): Promise<string> {
   const { blockhash } = rpcContextValue(await rpc('getLatestBlockhash', [{ commitment: 'confirmed' }]));

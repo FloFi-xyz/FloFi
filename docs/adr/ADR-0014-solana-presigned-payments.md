@@ -35,7 +35,7 @@ A SOL payment arrives as SOL, not as wrapped SOL.
 
 ## What the owner approved
 
-1. The main wallet signs future payments, up to 12 in a plan and 400 days ahead. FloFi keeps them encrypted (AES-256-GCM, bound to the owner, the plan and the place) until they are due, and erases each one as soon as it is over or cancelled.
+1. The main wallet signs future payments, up to 12 in a plan and 400 days ahead. FloFi keeps them encrypted (AES-256-GCM, bound to the owner, the plan and the place) until they are due, and erases each one as soon as it is over or cancelled. The plan itself (addresses, amount, dates) stays while its deposits are out, and 90 days after it is over.
 2. One nonce account for each payment, opened by the owner's wallet, with a deposit of 0.00144768 SOL that it gets back. Its address comes from the owner's own, so no other key exists for it.
 3. **Pause** stops FloFi only. **Cancel** erases what FloFi has not sent, at once, and then one transaction of the owner's wallet closes every nonce account: what was signed can never be used, by anybody, and the deposits return.
 
@@ -52,6 +52,7 @@ A SOL payment arrives as SOL, not as wrapped SOL.
 - **Money is not set aside.** The wallet must hold the amount and the fee on the day.
 - **Swaps, lending and price triggers do not fit.** A quote and a route signed days before are not the ones of the day. They stay blocked, and this decision does not solve them.
 - The network fee is fixed at signing (0.000022 SOL at most, two signatures and a bid). If the network asks for more that day, the payment may not land in its window.
+- A payment to somebody without an account of that token opens it, for 0.00203928 SOL of the owner's. A recipient who closes it between payments makes that happen again. FloFi says so before signing.
 - Whoever takes the signed bytes and FloFi's key can send a payment early in its window, or waste it by sending it when it would fail. They cannot redirect, raise or repeat it.
 - Lighthouse, Solana's durable nonces and the wallets are other people's. If Solana retires durable nonces, open plans stop paying and their deposits are taken back.
 

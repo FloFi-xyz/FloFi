@@ -1782,7 +1782,8 @@ and run `scheduled-payments-migrate` with the migration role on schema
 `scheduled_payments`, with their own indexes. No existing table, column,
 row or trigger changes. Then run the updated privilege policy, which
 requires schema 52: the runtime reads, inserts and updates both tables
-and deletes from neither. Nothing is written until
+and deletes plans that are over; Admin operations read and delete plans
+for privacy requests, never payments. Nothing is written until
 `FLOFI_SCHEDULED_PAYMENTS=enabled`; without 0052 the feature is not
 offered. To stop, unset the variable
 ([SCHEDULED-PAYMENTS.md](SCHEDULED-PAYMENTS.md)). Keep the ledger intact

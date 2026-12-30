@@ -23,8 +23,10 @@ const TEXT: Readonly<Record<string, Words>> = {
   SCHEDULED_PAYMENT_SETUP_REFUSED: { EN: 'Solana would refuse this now, so it was not sent. Try again in a moment.', PT: 'A Solana recusaria isto agora, então não foi enviado. Tente de novo em instantes.' },
   SCHEDULED_PAYMENT_NONCE_CHANGED: { EN: 'The deposits of this plan are not under your wallet any more.', PT: 'Os depósitos deste plano já não estão sob a sua carteira.' },
   SCHEDULED_PAYMENT_WALLET_FAILED: { EN: 'Your wallet did not answer. Try again.', PT: 'A sua carteira não respondeu. Tente de novo.' },
-  WALLET_REQUEST_REJECTED: { EN: 'You refused it in your wallet. Nothing was signed.', PT: 'Você recusou na carteira. Nada foi assinado.' },
-  FLOFI_WALLET_REJECTED: { EN: 'You refused it in your wallet. Nothing was signed.', PT: 'Você recusou na carteira. Nada foi assinado.' },
+  WALLET_REQUEST_REJECTED: { EN: 'You refused it in your wallet. Nothing was used.', PT: 'Você recusou na carteira. Nada foi usado.' },
+  FLOFI_WALLET_REJECTED: { EN: 'You refused it in your wallet. Nothing was used.', PT: 'Você recusou na carteira. Nada foi usado.' },
+  FLOFI_WALLET_SIGN_IN_REQUIRED: { EN: 'Sign in to FloFi again to use your FloFi Wallet.', PT: 'Entre no FloFi de novo para usar a sua FloFi Wallet.' },
+  FLOFI_WALLET_SIGNATURE_UNKNOWN: { EN: 'FloFi Wallet’s answer could not be used, so nothing was. Try again.', PT: 'A resposta da FloFi Wallet não pôde ser usada, então nada foi. Tente de novo.' },
   SOLANA_WALLET_SESSION_REQUIRED: { EN: 'Connect this Solana wallet and try again.', PT: 'Conecte esta carteira Solana e tente de novo.' },
   WALLET_SESSION_REQUIRED: { EN: 'Verify this Solana wallet and try again.', PT: 'Verifique esta carteira Solana e tente de novo.' },
   // On its day
@@ -32,6 +34,7 @@ const TEXT: Readonly<Record<string, Words>> = {
   BALANCE_LOW: { EN: 'There is not enough balance', PT: 'Não há saldo suficiente' },
   ACCOUNT_FROZEN: { EN: 'The token account is frozen', PT: 'A conta do token está congelada' },
   RECIPIENT_ACCOUNT_CHANGED: { EN: 'The recipient’s token account belongs to someone else now', PT: 'A conta do destinatário para este token agora pertence a outra pessoa' },
+  RECIPIENT_BELOW_RENT: { EN: 'The recipient’s wallet is empty and this amount is too small to open it', PT: 'A carteira do destinatário está vazia e este valor é pequeno demais para abri-la' },
   NONCE_CHANGED: { EN: 'Your wallet voided this payment', PT: 'A sua carteira anulou este pagamento' },
   NONCE_TAKEN_BACK: { EN: 'Your wallet took the deposit back', PT: 'A sua carteira recuperou o depósito' },
   PLAN_PAUSED: { EN: 'The plan was paused', PT: 'O plano estava em pausa' },
@@ -40,7 +43,9 @@ const TEXT: Readonly<Record<string, Words>> = {
   FAILED_ON_NETWORK: { EN: 'Solana refused it', PT: 'A Solana recusou' },
   SIMULATION_FAILED: { EN: 'Solana would refuse it now', PT: 'A Solana recusaria agora' },
   // The service
-  EXECUTION_PAUSED: { EN: 'FloFi paused all transactions. Your plan continues when it resumes', PT: 'O FloFi pausou todas as transações. O seu plano continua quando elas voltarem' },
+  EXECUTION_PAUSED: { EN: 'FloFi paused all transactions for now. Try again later', PT: 'O FloFi pausou todas as transações por agora. Tente mais tarde' },
+  DELEGATION_RPC_UNAVAILABLE: { EN: 'Solana did not answer. Try again in a moment', PT: 'A Solana não respondeu. Tente de novo em instantes' },
+  NETWORK_UNAVAILABLE: { EN: 'Solana did not answer. FloFi keeps trying', PT: 'A Solana não respondeu. O FloFi continua tentando' },
   SCHEDULED_PAYMENTS_OUTCOME_UNKNOWN: { EN: 'FloFi did not answer in time. Check the plan below before trying again.', PT: 'O FloFi não respondeu a tempo. Confira o plano abaixo antes de tentar de novo.' },
   SCHEDULED_PAYMENTS_UNAVAILABLE: { EN: 'Scheduled payments could not be read. Try again.', PT: 'Não foi possível ler os pagamentos agendados. Tente de novo.' },
 };

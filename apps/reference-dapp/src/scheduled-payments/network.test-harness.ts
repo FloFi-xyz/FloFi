@@ -22,7 +22,7 @@ export function walletSigns(wallet: TestKey, wire: string): string {
 type Account = { lamports: bigint; token?: { mint: string; owner: string; amount: bigint }; nonce?: { authority: string; value: string } };
 export function solanaNetwork(clock: () => number) {
   let accounts = new Map<string, Account>(), slot = 1_000;
-  const landed = new Map<string, { err: unknown; slot: number }>(), state = { sends: 0, down: false, /** Sent and never seen again. */ lose: false, /** Slots behind the tip that are not final yet. */ lag: 0, /** Taken, but the answer is lost. */ mute: false };
+  const landed = new Map<string, { err: unknown; slot: number }>(), state = { sends: 0, down: false, /** Sent and never seen again. */ lose: false, /** Slots behind the tip that are not final yet. */ lag: 0, /** Taken, but the answer is lost. */ mute: false, /** Seconds this node is behind. */ behind: 0 };
   const block = () => base58Encode(createHash('sha256').update(`block ${slot}`).digest()), copy = (from = accounts) => new Map([...from].map(([k, v]) => [k, structuredClone(v)]));
   const need = (ok: unknown, custom: number | string) => { if (!ok) throw { why: typeof custom === 'number' ? { Custom: custom } : custom }; };
   function run(wire: Uint8Array): { err: unknown; next: Map<string, Account> } {
@@ -54,6 +54,7 @@ export function solanaNetwork(clock: () => number) {
     return { err: null, next: now };
   }
   const shown = (key: string) => {
+    if (key === 'SysvarC1ock11111111111111111111111111111111') { const data = Buffer.alloc(40); data.writeBigInt64LE(BigInt(clock() - state.behind), 32); return { lamports: 1, owner: 'Sysvar1111111111111111111111111111111111111', data: [data.toString('base64'), 'base64'] }; }
     if (key === LIGHTHOUSE) return { lamports: 1, owner: 'BPFLoaderUpgradeab1e11111111111111111111111', data: ['', 'base64'] };
     if (key === USDC) { const data = Buffer.alloc(82); data[44] = 6; data[45] = 1; return { lamports: 1, owner: TOKEN, data: [data.toString('base64'), 'base64'] }; }
     const a = accounts.get(key); if (!a) return null;
@@ -82,7 +83,7 @@ export function solanaNetwork(clock: () => number) {
       default: throw new Error(`METHOD_NOT_MODELED ${method}`);
     }
   };
-  return { rpc, state, landed, /** Anyone who holds the bytes can send them, past every check of FloFi's. */ send,
+  return { rpc, state, landed, slot: () => slot, /** A node that answers from an earlier moment. */ stale() { const then = copy(), at = slot; return async (method: string, params: readonly unknown[]) => { const [real, realSlot] = [accounts, slot]; accounts = then; slot = at; try { return await rpc(method, params); } finally { accounts = real; slot = realSlot; } }; }, /** Anyone who holds the bytes can send them, past every check of FloFi's. */ send,
     fund(wallet: string, lamports: bigint, usdc?: bigint) { accounts.set(wallet, { lamports }); if (usdc !== undefined) accounts.set(accountOf(wallet, USDC), { lamports: TOKEN_ACCOUNT_RENT, token: { mint: USDC, owner: wallet, amount: usdc } }); },
     handOver(wallet: string, to: string) { accounts.get(accountOf(wallet, USDC))!.token!.owner = to; }, blocks(n: number) { slot += n; },
     lamports: (key: string) => accounts.get(key)?.lamports ?? 0n, usdc: (wallet: string) => accounts.get(accountOf(wallet, USDC))?.token?.amount ?? 0n, nonces: () => [...accounts.values()].filter(a => a.nonce).length };

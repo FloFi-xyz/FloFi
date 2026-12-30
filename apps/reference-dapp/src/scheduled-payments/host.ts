@@ -4,6 +4,8 @@
  * server sets from the verified wallet session. The worker's sweep sends what is due. Both are off without FLOFI_SCHEDULED_PAYMENTS=enabled (`config.ts`).
  */
 import { HttpError, type Database, type Logger, type Route } from '@defi-workflow-engine/cloud-runtime';
+import { NOTIFICATION_ACCOUNT_HEADER } from '../automations/api-headers.ts';
+import { ACCOUNT_ID } from '../automations/subscriptions.ts';
 import { workflowOwner, WORKFLOW_OWNER_HEADER } from '../domain/saved-workflow.ts';
 import { readScheduledPaymentsConfig } from './config.ts';
 import { isScheduledPaymentOperation, scheduledPaymentAnswer, scheduledPaymentParts, type ScheduledPaymentSeams } from './operations.ts';
@@ -19,7 +21,10 @@ export function scheduledPaymentRoutes(env: Env, { db, tenantId }: { readonly db
     if (!isScheduledPaymentOperation(method)) throw new HttpError(404, 'SCHEDULED_PAYMENT_OPERATION_UNKNOWN');
     const owner = workflowOwner(request.headers[WORKFLOW_OWNER_HEADER]);
     if (!owner) throw new HttpError(401, 'WALLET_SESSION_REQUIRED');
-    return { status: 200, body: await scheduledPaymentAnswer(config, db, tenantId, owner, method, body.args, seams) };
+    // The FloFi account of the same request, verified by the web server like the owner. Absent: none.
+    const account = request.headers[NOTIFICATION_ACCOUNT_HEADER];
+    if (account !== undefined && (typeof account !== 'string' || !ACCOUNT_ID.test(account))) throw new HttpError(400, 'SCHEDULED_PAYMENT_INPUT_INVALID');
+    return { status: 200, body: await scheduledPaymentAnswer(config, db, tenantId, owner, method, body.args, account ?? null, seams) };
   } }];
 }
 /** The worker's part, or why it is off. */

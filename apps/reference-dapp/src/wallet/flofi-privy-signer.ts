@@ -137,7 +137,7 @@ export async function requestThroughPrivy(request: FloFiWalletRequest): Promise<
  */
 export async function signScheduledTransaction(address: string, planId: string, transaction: string): Promise<string> {
   const privy = currentFloFiPrivy(), unsigned = wireBytes(transaction), slot = unsigned && ownerSignerSlot(unsigned, address);
-  if (!privy?.ready || !privy.authenticated || !privy.canSign('solana', address)) throw new Error('FLOFI_WALLET_NOT_CONNECTED');
+  if (!privy?.ready || !privy.authenticated || !privy.canSign('solana', address)) throw new Error('FLOFI_WALLET_SIGN_IN_REQUIRED');
   if (!unsigned || slot === null) throw new Error('FLOFI_WALLET_REQUEST_INVALID');
   const gate = await floFiScheduledPaymentGate(address, planId, transaction).catch(() => ({ ok: false as const, code: 'FLOFI_WALLET_REVIEW_UNAVAILABLE' }));
   if (!gate.ok) throw new Error(gate.code);

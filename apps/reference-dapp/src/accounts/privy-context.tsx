@@ -51,7 +51,7 @@ export type PrivyAutomationWallets = {
     /** A whole transaction in base64, signed. */ readonly signTransaction: (address: string, transaction: string, review?: PrivyReview) => Promise<string> } | undefined;
 };
 /** What Privy's confirmation screen states about a transaction: FloFi's server-built summary of the reviewed attempt. */
-export type PrivyReview = { readonly title: string; readonly action: string; readonly description: string };
+export type PrivyReview = { readonly title: string; readonly action: string; readonly description: string; /** Signed now and sent on a later date (ADR-0014). */ readonly later?: boolean };
 export type FloFiPrivy = {
   readonly ready: boolean;
   readonly authenticated: boolean;

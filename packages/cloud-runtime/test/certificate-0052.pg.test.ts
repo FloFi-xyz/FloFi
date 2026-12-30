@@ -29,7 +29,7 @@ describe('BUILD-FLOFI-AUTOMATION-SOLANA-003: certificate for 0052 scheduled_paym
     const { t, chain, next } = await schema51(flightFirst), before = await catalog(t.db);
     expect(next).toMatchObject({ version: 52, name: 'scheduled_payments' }); expect(before.filter(own)).toEqual([]);
     expect(await migrate(t.db, [...chain, next])).toEqual([52]); expect(await migrate(t.db, [...chain, next])).toEqual([]);
-    const after = await catalog(t.db); expect(after.filter(item => !own(item))).toEqual(before); expect(after.filter(item => own(item) && item.startsWith('index:'))).toHaveLength(6);
+    const after = await catalog(t.db); expect(after.filter(item => !own(item))).toEqual(before); expect(after.filter(item => own(item) && item.startsWith('index:'))).toHaveLength(7);
     expect(await assertSchemaCompatible(t.db)).toMatchObject({ version: 52 });
     if (!flightFirst) await expect(assertSchemaCompatible(t.db, undefined, [{ ...CERTIFICATE, migrations: CERTIFICATE.migrations.slice(0, 23) }])).rejects.toThrow();
   });
@@ -43,10 +43,10 @@ describe('BUILD-FLOFI-AUTOMATION-SOLANA-003: certificate for 0052 scheduled_paym
     const A = 'A'.repeat(43), B = 'B'.repeat(43), plan = (id: string, state = 'DRAFT', to = B) => t.db.query("INSERT INTO scheduled_payment_plans (tenant_id,plan_id,owner_account,recipient,decimals,amount,dates,state) VALUES ('default',$1,$2,$3,9,1,'{}',$4)", [id, A, to, state]);
     const id = `sp_${'a'.repeat(16)}`; await plan(id); await expect(plan(`sp_${'b'.repeat(16)}`, 'ACTIVE')).rejects.toThrow(); await expect(plan(`sp_${'c'.repeat(16)}`, 'DRAFT', A)).rejects.toThrow(); await expect(plan('other')).rejects.toThrow();
     const pay = (position: number, account: string, columns: Record<string, unknown> = {}) => { const names = Object.keys(columns); return t.db.query(`INSERT INTO scheduled_payments (tenant_id,plan_id,position,not_before,not_after,nonce_account${names.map(n => `,${n}`).join('')}) VALUES ('default',$1,$2,now(),now()+interval '1 hour',$3${names.map((_, i) => `,$${i + 4}`).join('')})`, [id, position, account, ...Object.values(columns)]); };
-    const signed = { state: 'WAITING', nonce_value: 'n', signature: 's', signed: 'v1' };
+    const signed = { state: 'WAITING', nonce_value: 'n', signed: 'v1' };
     await pay(0, 'n0', signed); await pay(1, 'n1');
-    for (const bad of [{ ...signed, signature: 't', signed: null }, { ...signed, signature: null }, { state: 'PAID', nonce_value: 'n', signature: 't', signed: 'v1', over_at: new Date() }, { state: 'MISSED' }, signed]) await expect(pay(2, 'n2', bad)).rejects.toThrow();
-    await expect(pay(2, 'n0')).rejects.toThrow(); await expect(pay(12, 'n12')).rejects.toThrow();
+    for (const bad of [{ ...signed, signed: null }, { ...signed, nonce_value: null }, { ...signed, signature: 't' }, { ...signed, state: 'SENT' }, { state: 'PAID', nonce_value: 'n', signature: 't', signed: 'v1', over_at: new Date() }, { state: 'MISSED' }]) await expect(pay(2, 'n2', bad)).rejects.toThrow();
+    await pay(3, 'n3', { ...signed, state: 'SENT', signature: 's' }); await expect(pay(2, 'n2', { ...signed, state: 'SENT', signature: 's' })).rejects.toThrow(); await expect(pay(2, 'n0')).rejects.toThrow(); await expect(pay(12, 'n12')).rejects.toThrow();
     await expect(t.db.query("UPDATE scheduled_payments SET state='REVOKED',over_at=now() WHERE position=0")).rejects.toThrow(); await t.db.query("UPDATE scheduled_payments SET state='REVOKED',over_at=now(),signed=NULL WHERE position=0");
   });
 });

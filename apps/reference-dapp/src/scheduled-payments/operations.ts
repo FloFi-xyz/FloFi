@@ -31,16 +31,16 @@ export function paymentInput(value: unknown): PaymentInput {
   return { recipient: word(recipient, 44), mint: mint === null ? null : word(mint, 44), amount: word(amount, 40),
     dates: { first: word(d.first, 10), time: word(d.time, 5), timezone: word(d.timezone, 64), repeat: REPEATS.includes(d.repeat as Repeat) ? d.repeat as Repeat : invalid(), count: Number.isInteger(d.count) ? d.count as number : invalid() } satisfies PaymentDates };
 }
-export async function runScheduledPaymentOperation(service: ScheduledPaymentService, owner: WorkflowOwner, method: ScheduledPaymentOperation, args: readonly unknown[]): Promise<unknown> {
+export async function runScheduledPaymentOperation(service: ScheduledPaymentService, owner: WorkflowOwner, method: ScheduledPaymentOperation, args: readonly unknown[], account: string | null = null): Promise<unknown> {
   if (owner.namespace !== 'solana') throw new Error('SCHEDULED_PAYMENT_SOLANA_WALLET_REQUIRED');
   const me = owner.address, arity = (n: number) => { if (args.length !== n) invalid(); }, plan = (): string => typeof args[0] === 'string' && /^sp_[a-z2-7]{16}$/.test(args[0]) ? args[0] : invalid();
   switch (method) {
     case 'overview': arity(0); return service.overview(me);
     case 'preview': arity(1); return service.preview(me, paymentInput(args[0]));
-    case 'create': arity(1); return service.create(me, paymentInput(args[0]));
-    case 'prepare': arity(1); return service.prepare(me, plan());
+    case 'create': arity(1); return service.create(me, paymentInput(args[0]), account);
+    case 'prepare': arity(2); return service.prepare(me, plan(), typeof args[1] === 'boolean' ? args[1] : invalid());
     case 'signing': arity(2); return service.signing(me, plan(), word(args[1], 2_000));
-    case 'submit': arity(2); return service.submit(me, plan(), Array.isArray(args[1]) && args[1].length <= 12 ? args[1].map(raw => word(raw, 2_000)) : invalid());
+    case 'submit': arity(3); return service.submit(me, plan(), Number.isSafeInteger(args[1]) ? args[1] as number : invalid(), Array.isArray(args[2]) && args[2].length <= 12 ? args[2].map(raw => word(raw, 2_000)) : invalid());
     case 'status': arity(1); return service.status(me, plan());
     case 'pause': arity(1); return service.setPaused(me, plan(), true);
     case 'resume': arity(1); return service.setPaused(me, plan(), false);
@@ -49,11 +49,11 @@ export async function runScheduledPaymentOperation(service: ScheduledPaymentServ
 }
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
 /** One operation, answered with its value or a closed code: the same for the API and for a web server that is its own runtime. */
-export async function scheduledPaymentAnswer(config: ScheduledPaymentsConfig, db: Database, tenantId: string, owner: WorkflowOwner, method: ScheduledPaymentOperation, args: readonly unknown[], seams: ScheduledPaymentSeams = {}): Promise<{ readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly code: string }> {
+export async function scheduledPaymentAnswer(config: ScheduledPaymentsConfig, db: Database, tenantId: string, owner: WorkflowOwner, method: ScheduledPaymentOperation, args: readonly unknown[], account: string | null, seams: ScheduledPaymentSeams = {}): Promise<{ readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly code: string }> {
   if (!config.enabled) return { ok: false, code: config.code };
   try {
     const parts = scheduledPaymentParts(config, db, tenantId, seams);
     if (!await parts.store.installed()) return { ok: false, code: 'SCHEDULED_PAYMENTS_SCHEMA_REQUIRED' };
-    return { ok: true, value: await runScheduledPaymentOperation(createScheduledPaymentService(parts), owner, method, args) };
+    return { ok: true, value: await runScheduledPaymentOperation(createScheduledPaymentService(parts), owner, method, args, account) };
   } catch (cause) { return { ok: false, code: cause instanceof Error && CODE.test(cause.message) ? cause.message : 'SCHEDULED_PAYMENTS_UNAVAILABLE' }; }
 }

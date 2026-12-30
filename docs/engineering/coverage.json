@@ -4919,6 +4919,10 @@
     "cloud-runtime.certificate-0052.pg": {
       "path": "packages/cloud-runtime/test/certificate-0052.pg.test.ts",
       "stage": "postgres"
+    },
+    "app.components.scheduled-payments-browser": {
+      "path": "apps/reference-dapp/src/components/scheduled-payments-browser.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -15045,6 +15049,7 @@
         "apps/reference-dapp/src/server/scheduled-payment-operation.ts"
       ],
       "suites": [
+        "app.components.scheduled-payments-browser",
         "app.scheduled-payments.payment",
         "app.scheduled-payments.scheduled-payments.pg",
         "app.e2e.scheduled-payments",

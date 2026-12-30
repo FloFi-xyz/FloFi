@@ -1,6 +1,9 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- BUILD-FLOFI-AUTOMATION-SOLANA-003 (ADR-0014): scheduled Solana payments that the owner's wallet signed in advance. Two new tables; nothing that exists changes.
--- `signed` is the signed payment, sealed by the application (AES-256-GCM). It exists only while the payment can still be made: the CHECK holds that, whatever the code does.
+-- `signed` is the signed payment, sealed by the application (AES-256-GCM). It exists only while the payment can still be made: the CHECKs hold that, whatever the code does. The owner's signature is part of it, so
+-- `signature` is written only when the payment is sent and public.
+-- `account_id`: the FloFi account the plan was made in, if any, so that deleting the account stops it. Not a reference: the plan outlives the account, because it is what finds the owner's deposits.
+-- `seen_slot`: the last slot in which its deposits were seen on the network. Only a later one can say that they are gone.
 SET LOCAL lock_timeout = '5s';
 
 CREATE TABLE scheduled_payment_plans (
@@ -16,12 +19,15 @@ CREATE TABLE scheduled_payment_plans (
   version        integer     NOT NULL DEFAULT 1 CHECK (version > 0),
   seal           text        CHECK (seal ~ '^[1-9A-HJ-NP-Za-km-z]{32,44}$'),
   request        jsonb,
+  account_id     text,
+  seen_slot      bigint      CHECK (seen_slot > 0),
   created_at     timestamptz NOT NULL DEFAULT now(),
   updated_at     timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (tenant_id, plan_id),
   CHECK (state NOT IN ('ACTIVE', 'PAUSED') OR seal IS NOT NULL)
 );
 CREATE INDEX scheduled_payment_plans_owner ON scheduled_payment_plans (tenant_id, owner_account, created_at DESC);
+CREATE INDEX scheduled_payment_plans_ended ON scheduled_payment_plans (tenant_id, updated_at) WHERE state IN ('CANCELLED', 'CLOSED');
 
 CREATE TABLE scheduled_payments (
   tenant_id      text        NOT NULL,
@@ -42,8 +48,9 @@ CREATE TABLE scheduled_payments (
   PRIMARY KEY (tenant_id, plan_id, position),
   FOREIGN KEY (tenant_id, plan_id) REFERENCES scheduled_payment_plans (tenant_id, plan_id) ON DELETE CASCADE,
   CHECK (not_after > not_before),
-  CHECK ((state IN ('WAITING', 'SENT')) = (signed IS NOT NULL)),
-  CHECK (state NOT IN ('WAITING', 'SENT', 'PAID', 'UNCERTAIN') OR (nonce_value IS NOT NULL AND signature IS NOT NULL)),
+  CHECK (state <> 'WAITING' OR (signed IS NOT NULL AND nonce_value IS NOT NULL AND signature IS NULL)),
+  CHECK (signed IS NULL OR state IN ('WAITING', 'SENT')),
+  CHECK (state NOT IN ('SENT', 'PAID', 'UNCERTAIN') OR (nonce_value IS NOT NULL AND signature IS NOT NULL)),
   CHECK ((state IN ('PAID', 'FAILED', 'MISSED', 'REVOKED', 'UNCERTAIN')) = (over_at IS NOT NULL))
 );
 -- One payment, one signature, one nonce account: the same signed payment cannot be stored twice.

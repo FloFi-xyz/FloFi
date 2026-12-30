@@ -142,7 +142,7 @@ export const CERTIFIED_FORWARD_MIGRATIONS: readonly ForwardCompatibilityCertific
       { version: 49, name: 'bitcoin_wallet_link_types', sha256: 'bf9a6d6c4d7caf1b16e7a62292e99dba22398cb4c64391c5f521c4bb1d96e25b' },
       { version: 50, name: 'knowledge', sha256: 'aa943d984117a32f300f80086455644b089c55231d3261679368b0bae904c4d3' },
       { version: 51, name: 'automation_wallets', sha256: 'fc0e0c1c638dedae3eb99afde39d42bef9b449a5007e9b67158598f61aba9faf' },
-      { version: 52, name: 'scheduled_payments', sha256: 'cf994c3050bd05c4aea7bd9927909bda6c02a268a3ff4fee84ff802213054048' }],
+      { version: 52, name: 'scheduled_payments', sha256: '8cc2091e7b141255401bffb03fbdd0fe727deceeaf69a69ff91cec5bad51dd2c' }],
     assessment: 'docs/deploy/SCHEMA-COMPATIBILITY.md#39-certificate-0046-convergence',
   },
   {

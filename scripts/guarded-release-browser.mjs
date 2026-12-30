@@ -70,7 +70,8 @@ const definitions = [
     FLOFI_AUTOMATION_HANDOFF_MAINNET_NETWORKS: 'base', FLOFI_SWAP_READ_E2E: 'MOCKED_LOOPBACK_ONLY',
     TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
   // BUILD-FLOFI-UX-POLISH-001 (P04): and every section of V2 at a phone's, a tablet's and a desktop's width, light and dark, on that same harness.
-  ['automations', ['e2e/automations.spec.ts', 'e2e/responsive-sections.spec.ts'], { GRYLOO_CLOUD_RUNTIME_E2E: 'EMBEDDED_LOOPBACK_ONLY', FLOFI_SWAP_READ_E2E: 'MOCKED_LOOPBACK_ONLY', GRYLOO_AUTOMATION_E2E: 'FIXTURE_LOOPBACK_ONLY', TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
+  // BUILD-FLOFI-AUTOMATION-SOLANA-003 (ADR-0014): and scheduled Solana payments, on the spec's own Solana double.
+  ['automations', ['e2e/automations.spec.ts', 'e2e/responsive-sections.spec.ts', 'e2e/scheduled-payments.spec.ts'], { GRYLOO_CLOUD_RUNTIME_E2E: 'EMBEDDED_LOOPBACK_ONLY', FLOFI_SWAP_READ_E2E: 'MOCKED_LOOPBACK_ONLY', GRYLOO_AUTOMATION_E2E: 'FIXTURE_LOOPBACK_ONLY', TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
   ['canvas-automation-ux', ['canvas-automation-ux.spec.ts', 'canvas-cta.spec.ts', ...v2Only], { GRYLOO_SUPPLY_E2E: 'MOCKED_LOOPBACK_ONLY' }],
   ['chat-automations', ['copilot-automations.spec.ts'], { FLOFI_COPILOT: 'replay', GRYLOO_CLOUD_RUNTIME_E2E: 'EMBEDDED_LOOPBACK_ONLY', FLOFI_SWAP_READ_E2E: 'MOCKED_LOOPBACK_ONLY', GRYLOO_AUTOMATION_E2E: 'FIXTURE_LOOPBACK_ONLY', TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
   // BUILD-FLOFI-AI-ORCHESTRATION-001: the chat with a model reading it. The server has no Copilot of its own here (no FLOFI_COPILOT, no key): the spec says a model answers and runs

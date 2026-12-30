@@ -13,12 +13,16 @@ nothing is sent.
 6. **Then the API**: `FLOFI_SCHEDULED_PAYMENTS=enabled`. The web server needs no variable. The section "Scheduled payments on Solana" appears on Automations for a Solana wallet. Never the API without the worker: plans would be signed and nobody would send them.
 7. **One real plan, by the owner**, with a small amount: two payments a day apart, from Phantom, then Solflare, then FloFi Wallet. Check the deposit, the first payment, pause, resume, and cancel with the deposit back.
 
-The privacy notice has to say that FloFi keeps payments the person signed, encrypted, until they are due.
+**Your decision, before step 5: privacy.** The notice has to say that FloFi keeps payments the person signed, encrypted, until they are due, and the plan itself (addresses, amount, dates) while its deposits are out and for
+90 days after it is over. The 90 days are `KEPT_DAYS` in `src/scheduled-payments/runner.ts`: change them if your policy says another period. Deleting a FloFi account erases the signed payments of that account and of the
+wallets linked to it. A plan made without an account belongs to its wallet alone.
 
 ## Stopping
 
-- Everything FloFi sends, at once: `FLOFI_EXECUTION_PAUSED` on the worker and the API. Payments wait inside their windows and are missed after them.
-- Only this: unset `FLOFI_SCHEDULED_PAYMENTS` on the API to hide it, or on the worker to stop sending. Plans that are open cannot be cancelled in FloFi while the API has it off, so tell their owners first. Their deposits are theirs: any tool
+- Everything FloFi sends, at once: `FLOFI_EXECUTION_PAUSED` on the worker and the API. Payments wait inside their windows and are missed after them. It also holds the
+  transaction with which owners void their payments and take deposits back: cancelling still erases FloFi's copy at once. If signed payments may have leaked together with the key, do not leave this pause on.
+- Only this: unset `FLOFI_SCHEDULED_PAYMENTS` on the API first, then on the worker. Never the worker alone: people would go on signing payments nobody sends. Plans that are open cannot be cancelled in FloFi while the API has it off, so tell
+  their owners first. Their deposits are theirs: any tool
   that withdraws from a nonce account under the owner's authority returns them.
 - Do not change or lose the key while plans are open. Payments sealed with another key are not made (`SCHEDULED_PAYMENT_KEY_CHANGED`); no money is lost, and their owners cancel and sign again.
 
