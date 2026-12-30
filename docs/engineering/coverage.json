@@ -4879,6 +4879,14 @@
     "app.state.solana-liquidity-store": {
       "path": "apps/reference-dapp/src/state/solana-liquidity-store.test.tsx",
       "stage": "unit"
+    },
+    "app.domain.chat-context": {
+      "path": "apps/reference-dapp/src/domain/chat-context.test.ts",
+      "stage": "unit"
+    },
+    "app.app.run-record-action": {
+      "path": "apps/reference-dapp/src/app/run-record-action.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -6841,7 +6849,8 @@
         "apps/reference-dapp/src/app/api/dashboard/activity/route.ts",
         "apps/reference-dapp/src/app/wallet-activity-reads.ts",
         "apps/reference-dapp/src/app/api/dashboard/positions/route.ts",
-        "apps/reference-dapp/src/app/page-reads.ts"
+        "apps/reference-dapp/src/app/page-reads.ts",
+        "apps/reference-dapp/src/app/run-record-action.ts"
       ],
       "suites": [
         "action-registry.engineering-regression",
@@ -6858,7 +6867,8 @@
         "app.api.dashboard-positions",
         "app.app.api.build-estimate.route",
         "app.api.flofi-readiness",
-        "app.app.page-reads"
+        "app.app.page-reads",
+        "app.app.run-record-action"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -8835,7 +8845,8 @@
         "apps/reference-dapp/src/domain/automation-about.ts",
         "apps/reference-dapp/src/domain/financial-intent.ts",
         "apps/reference-dapp/src/domain/funding-plan.ts",
-        "apps/reference-dapp/src/domain/network-fees.ts"
+        "apps/reference-dapp/src/domain/network-fees.ts",
+        "apps/reference-dapp/src/domain/chat-context.ts"
       ],
       "suites": [
         "app.domain.copilot-assist",
@@ -8921,7 +8932,8 @@
         "app.domain.percent-split",
         "app.domain.financial-intent",
         "app.domain.funding-plan",
-        "app.domain.network-fees"
+        "app.domain.network-fees",
+        "app.domain.chat-context"
       ],
       "gaps": [
         "Goal plans compose certified sequence steps including funded liquidity after a conversion when the position and range are stated; Channel Core uses the public-quote discovery adapter.",

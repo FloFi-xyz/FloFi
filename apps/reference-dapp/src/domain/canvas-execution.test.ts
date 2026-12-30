@@ -260,3 +260,16 @@ describe('execution UX regression fixes: a reconciled card shows the actual rece
     expect(lifecycleNodeExecution(unobserved, unobserved.steps[0]!)).not.toHaveProperty('received');
   });
 });
+
+describe('KAN-126: a step whose run was remembered and whose record does not say yet how it ended', () => {
+  const workflow = { workflowId: 'wf-1', revision: 1, nodes: [{ nodeId: 'swap' }, { nodeId: 'bridge' }] };
+  const sequence = { steps: [{ nodeId: 'swap' }, { nodeId: 'bridge' }], cursor: 1, completed: [{ received: null }], finished: false };
+  it('is never shown as one that did not start, and the completed step stays completed', () => {
+    const shown = (open: boolean) => sequenceCanvasExecution(workflow, sequence, null, { step: 1, open })!.nodes;
+    expect(shown(false)).toMatchObject({ swap: { visual: 'done' }, bridge: { visual: 'attention', phase: 'OUTCOME_UNKNOWN' } });
+    expect(shown(true)).toMatchObject({ swap: { visual: 'done' }, bridge: { visual: 'pending', phase: 'SUBMITTED' } });
+    expect(sequenceCanvasExecution(workflow, sequence, null)!.nodes).toMatchObject({ bridge: { visual: 'waiting' } });
+    // Its first step alone, before anything completed.
+    expect(sequenceCanvasExecution(workflow, { ...sequence, cursor: 0, completed: [] }, null, { step: 0, open: false })!.nodes).toMatchObject({ swap: { visual: 'attention' }, bridge: { visual: 'waiting' } });
+  });
+});

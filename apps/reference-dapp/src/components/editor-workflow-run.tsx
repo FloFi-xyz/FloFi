@@ -1402,7 +1402,7 @@ export function EditorWorkflowRunCardAction({ state }: { state: EditorWorkflowRu
  * whole-workflow Review IS this workflow's simulation (read-only: every step together, nothing signed or sent), so it runs the same `startReview`
  * the Execute footer ran, and the owner stays on Simulate to read the result; "Review operation" then opens Execute.
  */
-export function EditorWorkflowSimulateAction({ state, disabled = false, reason = null }: { state: EditorWorkflowRunState; disabled?: boolean; reason?: string | null }) {
+export function EditorWorkflowSimulateAction({ state, start = state.startReview, disabled = false, reason = null }: { state: EditorWorkflowRunState; /** What the press starts (default: the Review alone). */ start?: () => unknown; disabled?: boolean; reason?: string | null }) {
   const { t: tr } = useLocale();
   const { review, phase } = state;
   const expired = Boolean(review?.validUntil && Date.parse(review.validUntil) <= Date.now());
@@ -1410,7 +1410,7 @@ export function EditorWorkflowSimulateAction({ state, disabled = false, reason =
   const closed = disabled || !state.canReview;
   return <div className="canvas-lifecycle-control">
     <WorkflowButton quiet={Boolean(review && !expired && !review.refusal)} type="button" className="primary" data-lifecycle-action="workflow-simulate" disabled={closed || busy} aria-busy={phase === 'reviewing' || undefined}
-      onClick={() => void state.startReview()}>
+      onClick={() => void start()}>
       {tr(phase === 'reviewing' ? 'Simulating workflow…' : review && (expired || review.refusal) ? 'Simulate again' : 'Simulate workflow')}</WorkflowButton>
     {closed && reason && <p role="status">{tr(reason)}</p>}
   </div>;

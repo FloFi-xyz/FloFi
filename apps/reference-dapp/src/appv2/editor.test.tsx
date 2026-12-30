@@ -11,7 +11,7 @@ import { EditorChromeProvider } from '../components/editor-chrome';
 import { CHAT, canvasState, closeCanvas, dragChatTo, editPlan, openCanvas, repeatPlan, repeatRequestedAt, resetCanvasState, setChatCollapsed, setChatWidth } from './canvas-state';
 import { CopilotPresentationContext } from '../components/copilot-panel';
 import { UnlessCanvasHosts } from '../components/canvas-step-action';
-import { EditorArea, menuRows, planValue, pressSimulate, repeatMayPress, repeatTick } from './editor';
+import { EditorArea, menuRows, planValue, pressSimulate, repeatMayPress, repeatTick, shareValue } from './editor';
 
 // A server render reads the store's first state (closed); these tests draw the state the store holds.
 vi.mock('./canvas-state', async original => { const actual = await original<typeof import('./canvas-state')>(); return { ...actual, useCanvasState: () => actual.canvasState() }; });
@@ -291,5 +291,13 @@ describe('BUILD-FLOFI-RELIABILITY-FIX-001 (P06): Execute\'s result panel stays i
     // The rules come after the grid's shrinking rule they correct (same specificity: order decides).
     expect(css.indexOf('> :global(.execute-workspace-grid) { flex: none; min-height: auto; }'))
       .toBeGreaterThan(css.indexOf(':is(:global(.simulate-workspace-grid), :global(.execute-workspace-grid)) { flex: 1; min-height: 0;'));
+  });
+});
+
+describe('BUILD-FLOFI-PRODUCT-RELIABILITY-001', () => {
+  it('writes a part of a delivery once, with its pair, in the page\'s language', () => {
+    expect(shareValue(5_000, '0.0005 WETH → USDC', 'WETH → USDC', 'EN')).toBe('50% ≈ 0.0005 WETH → USDC');
+    expect(shareValue(1_250, '0,0005 WETH → USDC', 'WETH → USDC', 'PT')).toBe('12,5% ≈ 0,0005 WETH → USDC');
+    expect(shareValue(5_000, null, 'WETH → USDC', 'EN')).toBe('50% · WETH → USDC'); expect(shareValue(5_000, null, '', 'EN')).toBe('50%');
   });
 });

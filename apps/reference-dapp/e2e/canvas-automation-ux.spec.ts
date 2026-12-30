@@ -52,9 +52,9 @@ test('normal Simulate has concise safety details and no engineering or duplicate
   await addCanvasStep(page, 'supply'); await configureCanvasAction(page, '1');
   await addCanvasStep(page, 'supply'); await configureCanvasAction(page, '1');
   await openEditorSection(page, 'Simulate');
-  // V2 UX cleanup 001 (owner-authorized): the public Review panel has no Technical details; it lists the operations as configured.
+  // V2 UX cleanup 001 (owner-authorized): the public Review panel has no Technical details. P08: before a result it does not repeat the steps, which are on their cards.
   const panel = await openPublicReviewPanel(page);
-  await expect(panel.locator('.operation-summary').first()).toBeVisible();
+  await expect(page.locator('.simulate-canvas-body .composer-card')).toHaveCount(2); await expect(panel.locator('.operation-summary')).toHaveCount(0);
   for (const selector of ['.review-workspace', '.simulation-technical', '.review-technical', '[data-workflow-ir]', '.observation-panel']) await expect(page.locator(selector)).toHaveCount(0);
   for (const text of ['Advanced action setup', 'Generate mocked artifacts', 'ARTIFACTS: EMPTY', 'ARTIFACTS: CURRENT', 'Base read-only observation', 'NOT EVIDENCE · NOT AN AUTHORIZATION INPUT']) await expect(page.getByText(text, { exact: true })).toHaveCount(0);
   await expect(page.locator('main pre')).toHaveCount(0);

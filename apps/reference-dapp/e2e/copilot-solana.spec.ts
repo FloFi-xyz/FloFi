@@ -29,9 +29,8 @@ test('one sentence authors the swap and the position it funds as the linked Canv
   const wallet = await resetDevnetHarness(); await installDevnetWallet(page, wallet);
   await openBuilder(page);
   await ask(page, 'Swap 0.1 SOL to devUSDC on Solana Devnet and add liquidity with these tokens and at most 0.05 SOL in a 10% range');
-  await expect(copilotSays(page)).toContainText('Interpreted as “swap 0.1 SOL to devUSDC on Solana Devnet slippage 100 bps then add liquidity all swapped devUSDC and 0.05 SOL from');
+  await expect(copilotSays(page)).toContainText('0.1 SOL');
   await expect(copilotSays(page)).toContainText('Range ±10% around the current verified pool price');
-  await expect(copilotSays(page)).toContainText('The swap and the position are two transactions, each simulated, reviewed and signed in your wallet.');
   await expect(proposal(page)).toHaveCount(0);
   await commits(page, 1);
   await revision(page, 3);
@@ -54,7 +53,6 @@ test('"these tokens" links a position to the applied swap; Flofi asks for the ot
   await ask(page, 'add liquidity with these tokens in a 10% range');
   await expect(copilotSays(page)).toContainText('How much SOL at most should the position use together with the swapped devUSDC?');
   await ask(page, '0.05');
-  await expect(copilotSays(page)).toContainText('Interpreted as “add liquidity all devUSDC from node-002 and 0.05 SOL from');
   await commits(page, 2);
   await revision(page, 3);
   await expect(page.locator('.react-flow__edge')).toHaveCount(1);

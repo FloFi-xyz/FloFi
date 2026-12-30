@@ -280,21 +280,10 @@ describe('chat answers carry a presentational variant', () => {
   });
 });
 
-/** BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (P1-03): a chat change's confirmation offers "View in plan" for its card, in the interface language. */
-describe('P1-03: "View in plan" on a chat change', () => {
+/** BUILD-FLOFI-PRODUCT-RELIABILITY-001 (P05): the plan's card is the one way to the Canvas; a confirmation has no second link to it. */
+describe('a chat change\'s confirmation', () => {
   const page = (language: 'EN' | 'PT', messages: ChatMessage[]) => renderToStaticMarkup(createElement(LocaleProvider, { initialLanguage: language,
-    children: createElement(CopilotPanel, { conversation: conversation(true, messages), showStep: vi.fn() }) }));
-  it('is shown only on a message that names its step', () => {
-    const change: ChatMessage = { id: 1, role: 'flofi', language: 'EN', text: 'Swap: 10 → 5 USDC.', focus: 'node-002' };
-    expect(page('EN', [change])).toContain('>View in plan</button>');
-    expect(page('PT', [change])).toContain('>Ver no plano</button>');
-    const { focus: _focus, ...plain } = change; void _focus;
-    expect(page('EN', [plain])).not.toContain('View in plan');
-  });
-  it('BUILD-FLOFI-PRODUCT-FIX-010: is in the language of its message when the person writes in another one than the page\'s', () => {
-    const change: ChatMessage = { id: 1, role: 'flofi', language: 'PT', fixedLanguage: true, text: 'Swap: 10 → 5 USDC.', focus: 'node-002' };
-    expect(page('EN', [change])).toContain('>Ver no plano</button>');
-  });
+    children: createElement(CopilotPanel, { conversation: conversation(true, messages) }) }));
   it('MASTER-003 P10: a confirmation shows the mark of each step it names before its words, which stay readable as they are; any other message has none', () => {
     const change: ChatMessage = { id: 1, role: 'flofi', language: 'EN', text: 'Swap: 10 → 5 USDC.' }, steps = [{ action: 'Swap', provider: 'Uniswap V3' }, { action: 'Bridge', provider: 'Universal Router' }];
     const html = page('EN', [{ ...change, steps }]);
@@ -302,17 +291,12 @@ describe('P1-03: "View in plan" on a chat change', () => {
     expect(html.replace(/<span class="provider-mark".*?<\/span>/g, '')).toContain('<p>Swap: 10 → 5 USDC.</p>');
     expect(page('EN', [change])).not.toContain('provider-mark');
   });
-  it('MASTER-003 P12: is not offered while the plan card, with its own way to the Canvas, is in the conversation; beside the Canvas (no plan card) it stays', () => {
-    const change: ChatMessage = { id: 1, role: 'flofi', language: 'EN', text: 'Swap: 10 → 5 USDC.', focus: 'node-002', plan: true, question: 'Would you like to add another action or review your workflow?', options: ['Add another action', 'Review workflow', 'Undo this change'] };
-    const shown = (language: 'EN' | 'PT', after: ReturnType<typeof createElement> | undefined) => renderToStaticMarkup(createElement(LocaleProvider, { initialLanguage: language,
-      children: createElement(CopilotPresentationContext.Provider, { value: { after, reviews: Boolean(after) } }, createElement(CopilotPanel, { conversation: conversation(true, [change]), showStep: vi.fn() })) }));
-    const card = createElement('button', { type: 'button' }, 'Edit on the canvas');
-    for (const [language, link] of [['EN', 'View in plan'], ['PT', 'Ver no plano']] as const) {
-      const html = shown(language, card);
-      expect(html).toContain('Edit on the canvas'); expect(html).not.toContain(link); expect(html).not.toContain('chat-view-in-plan');
-      // Only that link leaves: the question and every answer (review, undo) stay.
-      expect(html).toContain('conversation-question'); expect(html.match(/class="chat-action"/g)).toHaveLength(3);
-      expect(shown(language, undefined)).toContain(`>${link}</button>`);
+  it('keeps its question and every answer, beside the plan card and beside the Canvas, with no link of its own to the plan', () => {
+    const change: ChatMessage = { id: 1, role: 'flofi', language: 'EN', text: 'Swap: 10 → 5 USDC.', plan: true, question: 'Would you like to add another action or review your workflow?', options: ['Add another action', 'Review workflow', 'Undo this change'] };
+    const shown = (after: ReturnType<typeof createElement> | undefined) => renderToStaticMarkup(createElement(LocaleProvider, { initialLanguage: 'EN',
+      children: createElement(CopilotPresentationContext.Provider, { value: { after, reviews: Boolean(after) } }, createElement(CopilotPanel, { conversation: conversation(true, [change]) })) }));
+    for (const html of [shown(createElement('button', { type: 'button' }, 'Edit on the canvas')), shown(undefined)]) {
+      expect(html).toContain('conversation-question'); expect(html.match(/class="chat-action"/g)).toHaveLength(3); expect(html).not.toContain('View in plan');
     }
   });
 });

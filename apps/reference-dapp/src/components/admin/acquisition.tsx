@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import type { AdminHost } from '../../admin/host';
 import { acquisitionReport } from '../../admin/analytics/posthog';
+import { teamAccounts } from '../../admin/analytics/users';
 import type { AnalyticsRange } from '../../admin/analytics/workflows';
 import type { Language } from '../../i18n/language';
 import { finopsCopy } from './finops-copy';
 import { pct } from './charts';
 
-export async function Acquisition({ tenant, range, users, language }: {
-  tenant: string; range: AnalyticsRange; users: boolean; language: Language
+export async function Acquisition({ host, range, users, language }: {
+  host: AdminHost; range: AnalyticsRange; users: boolean; language: Language
 }) {
-  const report = await acquisitionReport(tenant,range);
   const { copy, count } = finopsCopy(language);
   const title = copy('First-touch acquisition');
+  const team = await teamAccounts(host,process.env);
+  if (!team) return <section className="admin-card" role="status"><h2>{title}</h2><p>{copy('Hidden until the team exclusions can be read.')}</p></section>;
+  const report = await acquisitionReport(host.tenantId,range,team);
   if (!report) return <section className="admin-card" role="status"><h2>{title}</h2>
     <p>{copy('PostHog unavailable. Wallets, workflows and revenue use the FloFi database independently.')}</p>
   </section>;
@@ -38,6 +42,7 @@ export async function Acquisition({ tenant, range, users, language }: {
                 {users && <td className="num">{count(counts[1]!)}</td>}<td className="num">{count(counts[5]!)}</td>
                 {users && <td className="num">{pct(counts[0] ? counts[5]!/counts[0] : null)}</td>}</tr>)}</tbody>
           </table></div>
+          <p>{copy('Other also holds older visits whose source was not recorded.')}</p>
           <a href={report.link} rel="noreferrer">{copy('Investigate in PostHog')} ↗</a>
         </section>
       </div>}

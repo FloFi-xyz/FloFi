@@ -18,6 +18,8 @@ const portuguese: Readonly<Record<string, string>> = {
   "Attribution details": "Detalhes de atribuição",
   "Investigate in PostHog": "Investigar no PostHog",
   "Partners": "Parceiros",
+  "Other also holds older visits whose source was not recorded.": "Outros também inclui visitas antigas cuja origem não foi registrada.",
+  "Hidden until the team exclusions can be read.": "Oculto até que as exclusões da equipe possam ser lidas.",
   "Unknown": "Desconhecida",
   "Other": "Outros",
   "Direct": "Acesso direto",

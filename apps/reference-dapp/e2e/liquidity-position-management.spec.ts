@@ -236,7 +236,9 @@ test('Collect fees only: Simulate states the fees-only collection; the owner\'s 
     // Simulate names the fees-only collection of this position, never a withdrawal.
     const panel = page.locator('.simulation-context-panel');
     await expect(panel).toHaveAttribute('data-position-operation', 'COLLECT');
-    await expect(panel).toContainText('Uniswap v3 position #9001');
+    // P08: the step is on its card, once; the panel repeats it only with a result.
+    await expect(page.locator('.simulate-workspace .composer-card')).toContainText('Uniswap v3 position #9001');
+    await expect(panel.locator('.operation-summary')).toHaveCount(0);
     await mockedBoundary(page);
     const before = await harnessBalances(), runtime = ownerRuntime(), run = await runtime.positionStatus(id);
     expect(run.request).toEqual({ operation: 'COLLECT', tokenId: '9001', partBps: null, close: false });
@@ -383,9 +385,13 @@ test('Create, Simulate and Execute name the position operation from its marker, 
   await simulate(page);
   const panel = page.locator('.simulation-context-panel');
   await expect(panel).toHaveAttribute('data-position-operation', 'DECREASE');
-  await expect(panel.locator('.operation-summary li[data-position-operation="DECREASE"]')).toHaveCount(1);
-  await expect(panel).toContainText('Remove 50% of liquidity');
-  await expect(panel).toContainText('Uniswap v3 position #9001');
+  // P08: the step is on its card, once; the panel repeats it only with a result.
+  const simulated = page.locator('.simulate-workspace .composer-card');
+  await expect(simulated).toHaveCount(1); await expect(simulated).toHaveAttribute('data-position-operation', 'DECREASE');
+  await expect(simulated).toContainText('Remove 50% of liquidity');
+  await expect(simulated).toContainText('Uniswap v3 position #9001');
+  await expect(simulated).not.toContainText(DEPOSIT);
+  await expect(panel.locator('.operation-summary')).toHaveCount(0);
   await expect(panel).not.toContainText(DEPOSIT);
   await mockedBoundary(page);
   // Execute states the operation on its card: no side panel, and nothing to sign for a MOCKED result.

@@ -11,7 +11,7 @@ import { editorReducer, initialEditor } from '../../domain/editor';
 import { composeWorkflow, operationSteps, dappReviewContext, semanticWorkflowHash } from '../../engine/strategy-engine';
 import { STRATEGY_EXAMPLES } from '../../engine/strategy-examples';
 import { composeWorkflowOrRefuse } from '../../platform/index.ts';
-import { canonicalStrategy, intendedWalletOf, sameCommand, strategyOfCommand } from './strategy.ts';
+import { canonicalStrategy, canonicalWorkflow, intendedWalletOf, movedShares, oneProposal, stepCommands, stepShares, sameCommand, strategyOfCommand } from './strategy.ts';
 
 const OWNER = '0x0000000000000000000000000000000000000001';
 /** The DApp chat sentence of every capability example (the engine's own parity table). */
@@ -188,4 +188,20 @@ describe('BUILD-CHANNELS-001 canonical strategy parity', () => {
     // proof at claim, never named as an eip155 wallet.
     for (const id of ['supply-solana-kamino', 'borrow-solana-jupiter-lend', 'repay-solana-kamino', 'withdraw-solana-jupiter-lend']) expect(intended(id)).toBeNull();
   });
+});
+
+it('BUILD-FLOFI-PRODUCT-RELIABILITY-001 (P03): a part of a delivery is the binding of its step, also once another step joins the proposal', () => {
+  const swap = (from: string, to: string, amount: string): Command => {
+    return { ...parseLocalCommand(`swap ${amount} ${from} to ${to} on Base slippage 100 bps`, base, context), baseRevision: 0 } as Command;
+  };
+  const asked = { type: 'ADD_SEQUENCE', source: 'CHAT', baseRevision: 0, steps: [swap('USDC', 'WETH', '10'), swap('WETH', 'USDC', '0.002')], shares: [null, 5_000] } as Command;
+  const bindings = (command: Command) => { const made = canonicalWorkflow([command]); if (!made.ok) throw new Error(made.code); return (made.spec as { bindings?: unknown }).bindings; };
+  expect(bindings(asked)).toEqual([{ step: 1, amountFrom: 0, consume: 'PERCENT', bps: 5_000 }]);
+  const whole = oneProposal([asked, swap('USDC', 'WETH', '1')])!;
+  expect(whole).toMatchObject({ shares: [null, 5_000, null] });
+  expect(bindings(whole)).toEqual([{ step: 1, amountFrom: 0, consume: 'PERCENT', bps: 5_000 }, { step: 2, amountFrom: 1 }]);
+  // Taking the third step out leaves the second as it was asked; without the first, or after another one, there is nothing it is a part of.
+  const shares = stepShares([whole]), all = stepCommands([whole]);
+  expect(oneProposal(all.slice(0, 2), movedShares(shares, [0, 1]))).toMatchObject({ shares: [null, 5_000] });
+  expect(movedShares(shares, [1, 2])).toEqual([null, null]); expect(movedShares(shares, [0, 2, 1])).toEqual([null, null, null]); expect(movedShares(shares, [1, 0, 2])).toEqual([null, null, null]);
 });

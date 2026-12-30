@@ -23,13 +23,14 @@ import { nodeSemantics } from '../automations/binding.ts';
 import { strategyOfCommand } from '../channels/core/strategy.ts';
 import type { Command } from '../domain/commands';
 import type { Workflow } from '../domain/initial-workflow';
-import { exactAmount, withExactAmount } from '../domain/node-declaration';
+import { exactAmount, withDeliveryShare, withExactAmount } from '../domain/node-declaration';
 import { compositionWorkflow, sequenceOrder, stepProjection, workflowSequence } from '../domain/workflow-sequence';
 import { workflowSteps, type StepDetail } from '../domain/workflow-steps';
 import { composeWorkflow, dappReviewContext, operationSteps, reviewContextOf, type WorkflowComposition } from '../engine/strategy-engine';
 import { editorReducer, initialEditor } from '../domain/editor';
 import { loneCardRunVerdict } from '../domain/batch-run-record';
 import type { StrategyInput, StrategySpec } from '../engine/strategy-spec';
+import type { WorkflowBindingInput } from '../engine/workflow-bindings';
 
 /** The Editor's workflow-run limits: 2..8 steps for a sequence (0015), and one step only on the single-card opt-in (`workflow_runs.step_count BETWEEN 1 AND 8` from migration 0032). */
 export const EDITOR_RUN_MIN_STEPS = 2;
@@ -113,7 +114,7 @@ export function editorWorkflowStrategy(input: unknown, options: { readonly singl
   // Exactly the Canvas's own sequence: every step must lint alone with its own network's trusted context, as its runtime receives it. One card
   // is its own one-step sequence (it funds nothing and nothing funds it).
   const lintAlone = (step: Workflow) => lintWorkflow(step, reviewContextOf(step));
-  let steps: readonly { readonly index: number; readonly nodeId: string; readonly funding: readonly { readonly fundedBy: number }[] }[];
+  let steps: readonly { readonly index: number; readonly nodeId: string; readonly share?: number | null; readonly funding: readonly { readonly fundedBy: number }[] }[];
   if (single) {
     try { lintAlone(stepProjection(workflow, ordered[0]!)); } catch { return { ok: false, code: 'EDITOR_WORKFLOW_NOT_SEQUENCE' }; }
     steps = [{ index: 0, nodeId: ordered[0]!.nodeId, funding: [] }];
@@ -131,7 +132,7 @@ export function editorWorkflowStrategy(input: unknown, options: { readonly singl
     specs.push(spec);
   }
   // The Canvas's own funding (what an earlier step delivers to the owner, spent by a later one) as the engine's typed bindings.
-  const bindings = steps.flatMap(step => step.funding.map(funding => ({ step: step.index, amountFrom: funding.fundedBy })));
+  const bindings = steps.flatMap(step => step.funding.map(funding => ({ step: step.index, amountFrom: funding.fundedBy, ...step.share ? { consume: 'PERCENT' as const, bps: step.share } : {} })));
   const unique = [...new Map(bindings.map(binding => [`${binding.step}:${binding.amountFrom}`, binding])).values()];
   const strategy = { version: 2, steps: specs, ...unique.length ? { bindings: unique } : {} } as StrategyInput;
   const composed = composeWorkflow(strategy);
@@ -142,7 +143,7 @@ export function editorWorkflowStrategy(input: unknown, options: { readonly singl
   // Every composed step must be exactly its Canvas node: the run executes the engine's composition, so anything else is not this workflow.
   for (const [index, step] of steps.entries()) {
     const reproduced = financialNodes(operations[index]!.workflow), node = ordered.find(candidate => candidate.nodeId === step.nodeId);
-    if (!node || reproduced.length !== 1 || nodeSemantics(reproduced[0]!) !== nodeSemantics(node)) return { ok: false, code: 'EDITOR_WORKFLOW_PARITY_FAILED', step: index };
+    if (!node || reproduced.length !== 1 || nodeSemantics(reproduced[0]!) !== nodeSemantics(withDeliveryShare(node, null))) return { ok: false, code: 'EDITOR_WORKFLOW_PARITY_FAILED', step: index };
   }
   return { ok: true, strategy: composed.strategy, workflowHash: composed.workflowHash, stepCount: composed.steps.length, composition: composed, ...steps.length > 1 && ordered.some(exactAmount) ? { funding: true } : {} };
 }
@@ -181,6 +182,10 @@ export function canvasWorkflowOfStrategy(input: unknown, /** BUILD-FLOFI-UFA-004
     }
   }
   if (options.exactLast) { const last = financialNodes(state.workflow).at(-1)!.nodeId; state = { ...state, workflow: { ...state.workflow, nodes: state.workflow.nodes.map(node => node.nodeId === last ? withExactAmount(node, true) : node) } as Workflow }; }
+  // P03: a binding of a part of a delivery is that part on its card.
+  const shares = new Map(((composed.strategy as { readonly bindings?: readonly WorkflowBindingInput[] }).bindings ?? []).flatMap(binding => binding.consume === 'PERCENT' && binding.bps! < 10_000 ? [[binding.step, binding.bps!] as const] : []));
+  if (shares.size) { const cards = financialNodes(state.workflow).map(node => node.nodeId);
+    state = { ...state, workflow: { ...state.workflow, nodes: state.workflow.nodes.map(node => withDeliveryShare(node, shares.get(cards.indexOf(node.nodeId)) ?? null)) } as Workflow }; }
   const back = editorWorkflowStrategy(state.workflow);
   if (!back.ok) return back;
   if (back.workflowHash !== composed.workflowHash) return { ok: false, code: 'CANVAS_PARITY_FAILED' };

@@ -21,7 +21,7 @@ function assetsAfter(step: OperationStep, t: (text: string) => string): string {
   const [from, ...rest] = (step.detail ?? '').split(' → ');
   return from && rest.length && step.amount.endsWith(` ${from}`) ? ` → ${rest.join(' → ')}` : ` · ${t(step.detail ?? '')}`;
 }
-const shortRecipient = (address: string) => address.length > 14 ? `${address.slice(0, 6)}…${address.slice(-6)}` : address;
+export const shortRecipient = (address: string) => address.length > 14 ? `${address.slice(0, 6)}…${address.slice(-6)}` : address;
 /**
  * BUILD-FLOFI-UX-REFINEMENT-HISTORY-001 (A5/A7): a network as the owner reads it — "Base", "Arbitrum One" — without the chain number some catalog
  * labels carry ("Base (8453)"). Display only.
@@ -31,6 +31,11 @@ export const networkName = (label: string) => label.split(' → ').map(part => p
 const pairTarget = (detail: string | null) => { const parts = (detail ?? '').split(' → '); return parts.length === 2 && parts[1] && !/\s/.test(parts[1]) ? parts[1] : null; };
 /** A send to the connected owner's own wallet (`transferDetails` keeps it symbolic until the wallet is known). */
 const OWN_WALLET = 'CONNECTED_OWNER';
+function recipientOf(node: Workflow['nodes'][number]): string | null {
+  try { return transferDetails(node as Parameters<typeof transferDetails>[0])?.recipient ?? null; } catch { return null; }
+}
+/** Whom a Send pays, for the plan's card; null for any other step and for the person's own wallet. */
+export function stepRecipient(node: Workflow['nodes'][number]): string | null { const to = recipientOf(node); return to === OWN_WALLET ? null : to; }
 const usable = (amount: string) => Boolean(amount) && amount !== '—' && amount !== 'Amount not available';
 
 export type OperationStep = { readonly id: string; readonly action: string; readonly amount: string; readonly detail: string | null; readonly network: string;
@@ -47,8 +52,7 @@ export type OperationStep = { readonly id: string; readonly action: string; read
 export function operationSteps(workflow: Workflow, context: ReviewContext): OperationStep[] {
   return composerActions(workflow).map(node => {
     const summary = composerSummary(workflow, node, context);
-    let recipient: string | null;
-    try { recipient = transferDetails(node as Parameters<typeof transferDetails>[0])?.recipient ?? null; } catch { recipient = null; }
+    const recipient = recipientOf(node);
     // A position-management step reads as its operation and position (never the pool node's descriptive maxima as a deposit).
     return { id: node.nodeId, action: summary.action, amount: summary.amount, detail: summary.bridgePair ?? summary.detail ?? null, network: summary.chain, recipient,
       positionOperation: summary.position?.management.operation ?? null, provider: summary.provider, chainId: node.chainId };

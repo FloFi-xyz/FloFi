@@ -16,10 +16,11 @@ import { SimulationExplainer, SimulationPanelHead, usePanelFocus } from './revie
  * network fee with no authorization language and, UX-05, the panel's own "Continue to authorization" (it opens Execute, where the owner authorizes); an expired or refused
  * result shows no stale figure as current and offers Simulate again. Presentation only — the Review, its expiry and its gates are unchanged.
  */
-export function GroupedSimulationPanel({ state, canvasWorkflow, context, action, next = null }: { state: EditorWorkflowRunState; canvasWorkflow: Workflow; context: ReviewContext;
+export function GroupedSimulationPanel({ state, canvasWorkflow, context, action, next = null, planShown = false }: { state: EditorWorkflowRunState; canvasWorkflow: Workflow; context: ReviewContext;
   action: ReactNode;
   /** UX-05: the panel's next action once the result is valid, or once the workflow started (navigation to Execute only; never an authorization). */
-  next?: ReactNode }) {
+  next?: ReactNode;
+  /** P08: the plan's steps are on screen above this panel (or on the Canvas beside it), so it does not list them again before it has a result. */ planShown?: boolean }) {
   const { t, language } = useLocale();
   // Focus the owner gave the panel (its Simulate button) returns to the panel when the result replaces that button (UX-05, keyboard users).
   const root = usePanelFocus();
@@ -38,7 +39,7 @@ export function GroupedSimulationPanel({ state, canvasWorkflow, context, action,
   return <section {...root} className="review-panel-approved simulation-context-panel" aria-label={t(view === 'ready' ? 'Simulation result' : 'Simulation')} data-review-state={view}>
     <SimulationPanelHead title={title} subtitle={subtitle}/>
     {view === 'ready' || view === 'blocked' ? <EditorWorkflowRunPanel state={state} stage="simulate" actionsOutside next={view === 'ready' ? next : null} caution={view === 'ready' && elevatedSlippage(canvasWorkflow) ? SLIPPAGE_WARNING : null}/>
-      : <OperationSummary workflow={canvasWorkflow} context={context} heading={null} variant="icons"/>}
+      : !planShown && <OperationSummary workflow={canvasWorkflow} context={context} heading={null} variant="icons"/>}
     {view === 'busy' && <p className="review-panel-status" role="status">{t('Simulating workflow…')}</p>}
     {/* A request that failed before any result (wallet not connected, rate limit, RPC) is said here, never a silent return to "Simulate workflow". */}
     {(view === 'pending' || view === 'expired') && state.error && <p className="review-block-alert" role="alert">{t(workflowRunErrorText(state.error), state.error)}</p>}

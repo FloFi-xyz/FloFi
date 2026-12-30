@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** BUILD-FLOFI-COPILOT-PRESENTATION-001: the cookie notice's answer, kept in a first-party cookie (versioned, a year, whole site, Lax). */
 import { describe, expect, it } from 'vitest';
-import { COOKIE_CHOICE_COOKIE, cookieChoiceCookie, cookieChoiceFromCookies, cookieNoticeShownOn, parseCookieChoice } from './cookie-choice';
+import { acquisition, COOKIE_CHOICE_COOKIE, cookieChoiceCookie, cookieChoiceFromCookies, cookieNoticeShownOn, parseCookieChoice } from './cookie-choice';
 
 describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: cookie notice answer', () => {
   it('writes either answer for a year on the whole site, Secure over HTTPS', () => {
@@ -28,4 +28,16 @@ describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: cookie notice answer', () => {
     expect(cookieNoticeShownOn('/approved')).toBe(true);
     expect(cookieNoticeShownOn('/wallets')).toBe(true);
   });
+});
+
+it('KAN-155: names Instagram, LCC, WhatsApp and LinkedIn from their links and referrers, and never guesses', () => {
+  const link = (query: string, referrer = '') => acquisition(new URLSearchParams(query), referrer).source;
+  expect(['instagram', 'ig', 'lcc', 'whatsapp', 'linkedin'].map(source => link('utm_source=' + source))).toEqual(['Instagram', 'Instagram', 'LCC', 'WhatsApp', 'LinkedIn']);
+  expect(['https://l.instagram.com/', 'https://www.instagram.com/', 'https://lnkd.in/x', 'https://www.linkedin.com/feed', 'https://web.whatsapp.com/', 'https://wa.me/1'].map(from => link('', from)))
+    .toEqual(['Instagram', 'Instagram', 'LinkedIn', 'LinkedIn', 'WhatsApp', 'WhatsApp']);
+  expect(['com.linkedin.android', 'com.instagram.android', 'com.whatsapp'].map(app => link('', `android-app://${app}/`))).toEqual(['LinkedIn', 'Instagram', 'WhatsApp']);
+  // The temporary links say "other": what they were for is not in them.
+  expect(link('utm_source=other&utm_medium=social', 'https://l.instagram.com/')).toBe('Other');
+  expect(link('utm_source=lcc.example')).toBe('Unknown');
+  expect(link('', 'https://notinstagram.com/')).toBe('Other');
 });

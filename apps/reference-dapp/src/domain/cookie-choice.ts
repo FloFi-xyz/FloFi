@@ -34,8 +34,16 @@ export const grantName = (secure: boolean) => secure ? '__Host-flofi_measure' : 
 export const grantCookie = (secure: boolean, value: string | null) =>
   `${grantName(secure)}=${value ?? ''}; Path=/; Max-Age=${value ? MAX_AGE_SECONDS : 0}; SameSite=Strict${secure ? '; Secure' : ''}`;
 
+/** The sources a visit is counted under. LCC is a campaign partner: only its own links say so. */
+export const ACQUISITION_SOURCES = ['X', 'LinkedIn', 'Instagram', 'WhatsApp', 'LCC', 'Partners', 'Direct', 'Other', 'Unknown'] as const;
+type Source = typeof ACQUISITION_SOURCES[number];
+/** What a link's `utm_source` names; any other word of the vocabulary is Other. `ig` is what Instagram itself adds to a profile's link. */
+const NAMED: Readonly<Record<string, Source>> = { x: 'X', twitter: 'X', linkedin: 'LinkedIn', instagram: 'Instagram', ig: 'Instagram', whatsapp: 'WhatsApp', lcc: 'LCC',
+  partner: 'Partners', partners: 'Partners', direct: 'Direct' };
+const REFERRERS: readonly (readonly [RegExp, Source])[] = [[/(^|\.)(x\.com|twitter\.com|t\.co)$/, 'X'], [/(^|\.)(linkedin\.com|lnkd\.in)$|^com\.linkedin\.android$/, 'LinkedIn'],
+  [/(^|\.)instagram\.com$|^com\.instagram\.android$/, 'Instagram'], [/(^|\.)(whatsapp\.com|wa\.me)$|^com\.whatsapp$/, 'WhatsApp']];
 const vocabulary = {
-  utm_source: ['x', 'twitter', 'linkedin', 'partner', 'partners', 'direct', 'google', 'telegram', 'discord', 'other'],
+  utm_source: [...Object.keys(NAMED), 'google', 'telegram', 'discord', 'other'],
   utm_medium: ['social', 'organic', 'referral', 'email', 'paid', 'cpc', 'partner'],
   utm_campaign: ['launch', 'flight', 'community', 'education', 'partners'],
   utm_content: ['post', 'video', 'profile', 'bio', 'article', 'newsletter'],
@@ -50,10 +58,7 @@ export function acquisition(query: URLSearchParams, referrer: string) {
   let host = '';
   try { if (referrer) host = new URL(referrer).hostname; } catch { host = 'unknown'; }
   const origin = utm.utm_source;
-  const source = origin === 'x' || origin === 'twitter' ? 'X' : origin === 'linkedin' ? 'LinkedIn' :
-    origin === 'partners' || origin === 'partner' ? 'Partners' : origin === 'direct' ? 'Direct' : origin ? 'Other' :
-    query.has('utm_source') ? 'Unknown' : /(^|\.)(x\.com|twitter\.com|t\.co)$/.test(host) ? 'X' :
-    /(^|\.)linkedin\.com$/.test(host) ? 'LinkedIn' : host === 'unknown' ? 'Unknown' : host ? 'Other' :
-    Object.keys(utm).length ? 'Unknown' : 'Direct';
+  const source: Source = origin ? NAMED[origin] ?? 'Other' : query.has('utm_source') || host === 'unknown' ? 'Unknown' :
+    host ? REFERRERS.find(([pattern]) => pattern.test(host))?.[1] ?? 'Other' : Object.keys(utm).length ? 'Unknown' : 'Direct';
   return { source, ...utm };
 }

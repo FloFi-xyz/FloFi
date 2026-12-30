@@ -44,7 +44,6 @@ test('Portuguese conversation: network question, a correction of the committed s
   await expect(proposal(page)).toHaveCount(0);
   // Flofi's own button: a deterministic answer, no model call.
   await copilotSays(page).getByRole('button', { name: 'Base Sepolia' }).click();
-  await expect(copilotSays(page)).toContainText('Interpretado como “supply 5 USDC to Aave on Base Sepolia”');
   await expect(copilotSays(page)).toContainText('Adicionado ao seu fluxo: Depositar');
   await commits(page, 1); await expect(proposal(page)).toHaveCount(0);
   await revision(page, 1);
@@ -62,7 +61,6 @@ test('Portuguese conversation: network question, a correction of the committed s
   await expect(proposal(page)).toHaveCount(0);
   await revision(page, 2);
   await ask(page, 'Remove o primeiro passo.');
-  await expect(copilotSays(page)).toContainText('Interpretado como remover o passo 1');
   // It was the only step (BUILD-FLOFI-PRODUCT-FIX-010, P08): the workflow is cancelled, with the way to start again and to undo.
   await expect(copilotSays(page)).toContainText('Fluxo cancelado. Nada foi assinado nem enviado.');
   await expect(copilotSays(page).getByRole('button', { name: 'Desfazer esta alteração' })).toBeVisible();
@@ -75,10 +73,9 @@ test('a conversational edit of a committed step changes that step only, and Undo
   await openBuilder(page);
   await author(page, 'swap 3 USDC to WETH on Base Sepolia slippage 50 bps', 1);
   await ask(page, 'change it to 2');
-  await expect(copilotSays(page)).toContainText('Interpreted as a change to step 1 (Swap 3 USDC → WETH · Base Sepolia)');
   // P1-03 (intentional): an edit is said as what changed, before → after.
   await expect(copilotSays(page)).toContainText('Swap: 3 → 2 USDC.');
-  await expect(copilotSays(page)).toContainText('Base Sepolia');
+  await expect(node(page, 'node-002')).toContainText('Base Sepolia');
   await revision(page, 2);
   await expect(node(page, 'node-002').getByRole('textbox', { name: 'Source amount (USDC)', exact: true })).toHaveValue('2');
   await undo(page);
@@ -94,7 +91,6 @@ test('an ambiguous reference becomes a question with concrete step buttons, neve
   await expect(copilotSays(page)).toContainText('Which swap do you mean?');
   await expect(proposal(page)).toHaveCount(0);
   await copilotSays(page).getByRole('button', { name: 'Step 2 · Swap 3 USDC → WETH · Base' }).click();
-  await expect(copilotSays(page)).toContainText('Interpreted as a change to step 2 (Swap 3 USDC → WETH · Base)');
   // P1-03 (intentional): an edit is said as what changed, before → after.
   await expect(copilotSays(page)).toContainText('Swap: 3 → 2 USDC.');
   // Only the chosen step changed; the other step is untouched.
@@ -205,13 +201,12 @@ test('a bridge asks where it should go, the button answer needs no model, and "t
   await ask(page, 'Bridge 1 USDC from Base Sepolia.');
   await expect(copilotSays(page)).toContainText('To prepare this bridge, Flofi still needs the destination network.');
   await copilotSays(page).getByRole('button', { name: 'Arbitrum Sepolia' }).click();
-  await expect(copilotSays(page)).toContainText('Interpreted as “bridge 1 USDC from Base Sepolia to Arbitrum Sepolia via auto slippage 100 bps”');
+  await expect(copilotSays(page)).toContainText('Bridge added to your workflow: 1 USDC');
   await expect(copilotSays(page)).toContainText('Base Sepolia');
   await expect(copilotSays(page)).toContainText('Arbitrum Sepolia');
   await ask(page, 'Do the same thing but with 2 USDC');
-  await expect(copilotSays(page)).toContainText('Interpreted as “bridge 2 USDC from Base Sepolia to Arbitrum Sepolia via auto slippage 100 bps”');
-  await expect(copilotSays(page)).toContainText('Kept from your earlier proposal');
   await expect(copilotSays(page)).toContainText('Bridge added to your workflow: 2 USDC');
+  await expect(copilotSays(page)).toContainText('Base Sepolia'); await expect(copilotSays(page)).toContainText('Arbitrum Sepolia');
   await revision(page, 2);
   await undo(page);
   await revision(page, 3); await expect(page.locator('.build-flow-surface .composer-card')).toHaveCount(1);

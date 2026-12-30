@@ -37,8 +37,8 @@ test('Copilot keeps a destination question without buttons and resolves one toke
   // A Portuguese request is understood. A09 (intentional): a Portuguese request gets a Portuguese answer, whatever the interface language.
   await expect(copilotSays(page)).toContainText('Qual ativo você quer receber na Robinhood Chain?');
   await ask(page, 'USDG');
-  await expect(copilotSays(page)).toContainText('receive USDG');
-  await expect(copilotSays(page)).toContainText('bridge 1 USDT from Solana to Robinhood Chain receive USDG via best slippage 100 bps');
+  await expect(copilotSays(page)).toContainText('1 USDT · USDT → USDG · Solana → Robinhood Chain');
+  await expect(copilotSays(page)).toContainText('Slippage: 1%');
   // BUILD-FLOFI-CONVERSATIONAL-001: once every required field is valid the step is committed at once; nothing is quoted, signed or sent by the chat.
   // The conversation is in Portuguese (a bare token reply keeps it): FloFi confirms in Portuguese (A09).
   await expect(copilotSays(page)).toContainText('Adicionado ao seu fluxo: Transferir entre redes · 1 USDT');
