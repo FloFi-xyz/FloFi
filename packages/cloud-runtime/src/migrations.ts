@@ -116,6 +116,8 @@ export const CERTIFIED_FORWARD_MIGRATIONS: readonly ForwardCompatibilityCertific
     // Applied by an operator command on exact schema 49; never by default.
     // BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-001: 0051 widens only 0011's two mechanism CHECKs (credential_grants, delegated_execution_steps) for automation wallets and
     // adds one partial unique index over rows no earlier build can write. Applied by an operator command on exact schema 50; never by default.
+    // BUILD-FLOFI-AUTOMATION-SOLANA-003 (ADR-0014): 0052 adds two new tables (scheduled Solana payment plans and their payments, signed in advance by their owner and sealed by the application); nothing pre-existing
+    // changes. Applied by an operator command on exact schema 51; never by default.
     base: { version: 28, name: 'saved_recipients', sha256: 'ee73e909b6747c47c0bca877c8621d55229348177f0e7c6d68e47000a8fca64f' },
     migrations: [{ version: 29, name: 'finops_ledger', sha256: '9c04f837b7409622b6b485a21facafb25ce1d579ea2bd492ae859e71795c8de7' },
       { version: 30, name: 'finops_sync', sha256: '63b3c6ca82f69787fcb1d5527b7e3fe28b93b01cc8f5af0df85cc8efd597508b' },
@@ -139,7 +141,8 @@ export const CERTIFIED_FORWARD_MIGRATIONS: readonly ForwardCompatibilityCertific
       { version: 48, name: 'automation_edits', sha256: '623424b2ffd49a3b04010c9ed9fda64f771b2d10309dab73fcd93a5c318dd877' },
       { version: 49, name: 'bitcoin_wallet_link_types', sha256: 'bf9a6d6c4d7caf1b16e7a62292e99dba22398cb4c64391c5f521c4bb1d96e25b' },
       { version: 50, name: 'knowledge', sha256: 'aa943d984117a32f300f80086455644b089c55231d3261679368b0bae904c4d3' },
-      { version: 51, name: 'automation_wallets', sha256: 'fc0e0c1c638dedae3eb99afde39d42bef9b449a5007e9b67158598f61aba9faf' }],
+      { version: 51, name: 'automation_wallets', sha256: 'fc0e0c1c638dedae3eb99afde39d42bef9b449a5007e9b67158598f61aba9faf' },
+      { version: 52, name: 'scheduled_payments', sha256: 'cf994c3050bd05c4aea7bd9927909bda6c02a268a3ff4fee84ff802213054048' }],
     assessment: 'docs/deploy/SCHEMA-COMPATIBILITY.md#39-certificate-0046-convergence',
   },
   {

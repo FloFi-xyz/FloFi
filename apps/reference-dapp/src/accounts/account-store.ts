@@ -509,6 +509,14 @@ export function createAccountStore(db: Database, tenantId: string) {
           await tx.query(`INSERT INTO delegated_events (tenant_id,owner_namespace,owner_account,kind,authorization_id,code)
             SELECT tenant_id,owner_namespace,owner_account,'AUTHORIZATION_REVOKED',authorization_id,'ACCOUNT_DELETED' FROM delegated_authorizations WHERE tenant_id=$1 AND authorization_id=ANY($2)`, [tenantId, auth]);
         }
+        // ADR-0014: the Solana payments this person's wallets signed in advance are erased and never sent. The plan stays, stopped: it is what finds the deposits again for the wallet that owns them.
+        if ((await tx.query<{ there: boolean }>("SELECT to_regclass('scheduled_payments') IS NOT NULL AS there")).rows[0]?.there) {
+          const stopped = await tx.query<{ plan_id: string }>(`UPDATE scheduled_payment_plans SET state='CANCELLING', request=CASE WHEN request->>'kind'='OPEN' THEN request END, version=version+1, updated_at=now()
+            WHERE tenant_id=$1 AND state IN ('DRAFT','SIGNING','ACTIVE','PAUSED') AND owner_account IN (SELECT address FROM flofi_account_wallets WHERE tenant_id=$1 AND account_id=$2 AND ecosystem='SOLANA'
+              UNION SELECT subject FROM flofi_account_identities WHERE tenant_id=$1 AND account_id=$2 AND kind='SOLANA') RETURNING plan_id`, scope);
+          if (stopped.rowCount) await tx.query(`UPDATE scheduled_payments SET state='REVOKED',signed=NULL,code='ACCOUNT_DELETED',next_at=NULL,over_at=now() WHERE tenant_id=$1 AND plan_id=ANY($2) AND state IN ('UNSIGNED','WAITING')`,
+            [tenantId, stopped.rows.map(row => row.plan_id)]);
+        }
         await tx.query('DELETE FROM flofi_accounts WHERE tenant_id=$1 AND account_id=$2', scope);
       });
     },

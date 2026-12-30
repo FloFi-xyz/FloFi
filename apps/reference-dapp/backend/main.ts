@@ -155,6 +155,11 @@ async function main(): Promise<void> {
         } else logger.error('delegation.api_disabled', disabledFields(delegation));
       }
     }
+    // BUILD-FLOFI-AUTOMATION-SOLANA-003 (ADR-0014): scheduled Solana payments, opt-in (FLOFI_SCHEDULED_PAYMENTS=enabled) with optional migration 0052. Off: nothing changes.
+    if (process.env.FLOFI_SCHEDULED_PAYMENTS?.trim() === 'enabled') {
+      const scheduled = await import('./scheduled-payments.ts').then(m => m.loadScheduledPaymentsApi(process.env, { db, tenantId: config.tenantId })).catch(loadFailed('SCHEDULED_PAYMENTS_API_LOAD_FAILED'));
+      if (Array.isArray(scheduled)) { routes = [...routes, ...backend.protectRoutes(scheduled)]; logger.info('scheduled_payment.api_loaded', {}); } else logger.error('scheduled_payment.api_disabled', disabledFields(scheduled));
+    }
     const server = createHttpServer({ routes, logger, authToken: config.apiAuthToken,
       ready: async () => { await db.query('SELECT 1'); return true; } });
     server.keepAliveTimeout = 65_000;
@@ -239,6 +244,12 @@ async function main(): Promise<void> {
     if ('disabled' in parts) logger.error('knowledge.worker_disabled', disabledFields(parts));
     else if (!workerStopRequested) { parts.start(); process.once('SIGTERM', () => { void parts.stop(); }); process.once('SIGINT', () => { void parts.stop(); }); logger.info('knowledge.worker_enabled', {}); }
   }
+  // BUILD-FLOFI-AUTOMATION-SOLANA-003 (ADR-0014): sends the Solana payments their owners signed in advance, opt-in (FLOFI_SCHEDULED_PAYMENTS=enabled) with optional migration 0052. Off: nothing changes.
+  let scheduledPayments: { readonly sweep: () => Promise<unknown> } | null = null;
+  if (process.env.FLOFI_SCHEDULED_PAYMENTS?.trim() === 'enabled') {
+    const parts = await import('./scheduled-payments.ts').then(m => m.loadScheduledPaymentsWorker(process.env, db, config.tenantId, logger)).catch(loadFailed('SCHEDULED_PAYMENTS_WORKER_LOAD_FAILED'));
+    if ('disabled' in parts) logger.error('scheduled_payment.worker_disabled', disabledFields(parts)); else { scheduledPayments = parts; logger.info('scheduled_payment.worker_enabled', {}); }
+  }
   const handlers = { ...automations?.handlers, ...delegation?.handlers, ...workflowRuns?.handlers, ...backend.handlers };
   // BUILD-CLOUD-PARITY-001: a worker serves only its deployment's tenant, so a shared database never mixes deployments' runs.
   // BUILD-AUTOMATION-001: and it claims only the work kinds it has handlers for: another service's items are left to that service
@@ -262,6 +273,7 @@ async function main(): Promise<void> {
         })),
         settled(automations?.sweep()),
         delegation?.sweep().catch((error: unknown) => logger.warn('delegation.sweep_failed', loadFailureFields(error))),
+        scheduledPayments?.sweep().catch((error: unknown) => logger.warn('scheduled_payment.sweep_failed', loadFailureFields(error))),
         // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (completion): fee accrual (only while collection is active) and collection reconciliation.
         // Its own once-a-minute gate counts from the start of the sweep: counted from after its first query, an exact minute could read as a little less.
         backend.platformFees.sweep(startedAt).catch((error: unknown) => logger.warn('platform_fee.sweep_failed', loadFailureFields(error))),

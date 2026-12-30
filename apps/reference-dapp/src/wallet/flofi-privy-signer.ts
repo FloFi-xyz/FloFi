@@ -11,7 +11,7 @@
  * before Privy was asked is that refusal's code (4100); anything after Privy was asked is unknown and is reconciled, never retried blindly.
  */
 import { eip712, erc4337, verifyEd25519 } from '@defi-workflow-engine/reference-compiler';
-import { floFiMessageGate, floFiSigningGate } from '../app/flofi-wallet-action';
+import { floFiMessageGate, floFiScheduledPaymentGate, floFiSigningGate } from '../app/flofi-wallet-action';
 import { currentFloFiPrivy, floFiPrivyWalletIssue, privyErrorCode, type PrivyReview } from '../accounts/privy-context';
 import type { SigningSummary } from './flofi-signing';
 import { verifySignedEip1559 } from './evm-signed-transaction';
@@ -129,6 +129,23 @@ export async function requestThroughPrivy(request: FloFiWalletRequest): Promise<
     }
     default: throw new Error('FLOFI_WALLET_METHOD_UNSUPPORTED');
   }
+}
+
+/**
+ * BUILD-FLOFI-AUTOMATION-SOLANA-003 (ADR-0014): one transaction of a scheduled payment plan. FloFi's server says it is one that plan waits for, Privy shows it and the person confirms; only those same bytes with this
+ * wallet's signature leave this function. Privy asks for one transaction at a time, so a plan is one confirmation for each payment.
+ */
+export async function signScheduledTransaction(address: string, planId: string, transaction: string): Promise<string> {
+  const privy = currentFloFiPrivy(), unsigned = wireBytes(transaction), slot = unsigned && ownerSignerSlot(unsigned, address);
+  if (!privy?.ready || !privy.authenticated || !privy.canSign('solana', address)) throw new Error('FLOFI_WALLET_NOT_CONNECTED');
+  if (!unsigned || slot === null) throw new Error('FLOFI_WALLET_REQUEST_INVALID');
+  const gate = await floFiScheduledPaymentGate(address, planId, transaction).catch(() => ({ ok: false as const, code: 'FLOFI_WALLET_REVIEW_UNAVAILABLE' }));
+  if (!gate.ok) throw new Error(gate.code);
+  let signed: Uint8Array;
+  try { signed = Uint8Array.from(await privy.signSolanaTransaction(address, unsigned.slice(), gate.value)); } catch (cause) { throw afterPrivy(cause, 'FLOFI_WALLET_SIGNATURE_UNKNOWN'); }
+  const at = 1 + 64 * slot;
+  if (!signedSameTransaction(unsigned, signed, slot) || !verifyEd25519(signed.slice(at, at + 64), unsigned.slice(1 + 64 * unsigned[0]!), address)) throw new Error('FLOFI_WALLET_SIGNATURE_UNKNOWN');
+  return toBase64(signed);
 }
 
 /**

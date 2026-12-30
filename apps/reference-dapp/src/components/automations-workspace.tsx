@@ -26,6 +26,7 @@ import type { Command } from '../domain/commands';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import { useLocale } from '../i18n/locale';
 import { automationRunLabel, pendingSignatures } from './automation-run-status';
+import { ScheduledPayments } from './scheduled-payments';
 import { WalletProof, type useWalletProof } from './wallet-proof';
 import { ZoneChoice } from './zone-choice';
 import { ChosenDays, FirstDateInput, MonthDaySelect, ScheduleOutlook } from './schedule-fields';
@@ -1369,6 +1370,7 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
                   {o.approval?.runs.map(r => <span key={r.executionId}> · {t(automationRunLabel(r))} · <a href={`/app/dashboard/runs/${encodeURIComponent(r.executionId)}`}>{t('Open run')}</a></span>)}</li>)}</ul>
               </section>;
   const [automaticLocked, lockAutomatic] = useState(false);
+  const solanaOwner = owner?.namespace === 'solana' ? owner : other?.namespace === 'solana' ? other : null;
   const delegationReady = delegation.overview?.availability.enabled === true;
   // ADR-0012: whether what is in the form now can be automatic. Without it the choice stays "Ask every time", with the reason beside it.
   const automaticKnown = proven && heldDraft !== null && Boolean(delegation.overview || delegation.code), automaticWhy = !automaticKnown ? null : automaticIssue({ kind: creating ?? 'SCHEDULED_DCA', several: heldDraft.kind === 'PRICE_TRIGGER' && heldDraft.several === true, action: heldDraft.source === 'SUPPLY' ? { kind: 'SUPPLY', network: heldDraft.network ?? '' }
@@ -1501,6 +1503,8 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
                       onHistory={() => void loadHistory(rule.ruleId, other)}/>)}</div></details>}
               </section>
               {history && <HistoryPanel history={history} onClose={() => setHistory(null)}/>}
+              {/* ADR-0014: signed in advance by the main Solana wallet, so it is not one of the routines above. Draws nothing where the deployment does not offer it. */}
+              {solanaOwner && <ScheduledPayments key={solanaOwner.address} owner={solanaOwner} proof={solanaOwner === owner ? proof : otherWallet?.proof}/>}
               {!proven && proof && live.some(r => r.executionMode === 'DELEGATED_WITH_LIMITS') && <section className="ux-panel" aria-label={t('Automatic within limits')}><div className="ux-panel-head"><div><h2>{t('Automatic within limits')}</h2></div></div>
                 <div className="ux-list-empty"><p>{t('Verify this wallet to see and manage what runs by itself.')}</p><WalletProof namespace={owner.namespace} proof={proof} automationOwner={owner.address} verifyLabel onDemand/></div></section>}
               {proven && delegation.code && delegation.code !== 'DELEGATION_NOT_ENABLED' && <p role="alert">{t('Unable to load automation wallets.')} <button type="button" className="ux-link" onClick={() => void refreshDelegation()}>{t('Try again')}</button></p>}

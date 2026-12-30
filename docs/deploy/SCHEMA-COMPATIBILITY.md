@@ -1772,3 +1772,18 @@ schema 51 and grants nothing new. Nothing writes the new value until
 `AUTOMATION_WALLET_SCHEMA_REQUIRED` and stays unavailable. To stop, unset
 the variable. Keep the ledger intact and roll back only to builds
 accepting 51.
+
+### Scheduled payments (0052)
+
+Both histories accept optional 0052 after 0051. Upgrade all readers,
+including web, API and workers, to builds accepting 52 first. Back up
+and run `scheduled-payments-migrate` with the migration role on schema
+51. It adds two tables, `scheduled_payment_plans` and
+`scheduled_payments`, with their own indexes. No existing table, column,
+row or trigger changes. Then run the updated privilege policy, which
+requires schema 52: the runtime reads, inserts and updates both tables
+and deletes from neither. Nothing is written until
+`FLOFI_SCHEDULED_PAYMENTS=enabled`; without 0052 the feature is not
+offered. To stop, unset the variable
+([SCHEDULED-PAYMENTS.md](SCHEDULED-PAYMENTS.md)). Keep the ledger intact
+and roll back only to builds accepting 52.
