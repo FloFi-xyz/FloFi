@@ -1,0 +1,110 @@
+{
+ "everyRowAsWanted": true,
+ "noncesLeft": 0,
+ "bytes": {
+  "usdc": 672,
+  "sol": 502,
+  "takeBack12": 1052
+ },
+ "spentByTheOwnerBesidesThePayments": "2119280 lamports (fees, and 2039280 for the recipient's token account)",
+ "rows": [
+  {
+   "id": "open the nonce accounts 1 to 4",
+   "wanted": "done",
+   "result": "done",
+   "paid": "0 USDC units, 0 lamports",
+   "computeUnits": 2312
+  },
+  {
+   "id": "open the nonce accounts 5 to 8",
+   "wanted": "done",
+   "result": "done",
+   "paid": "0 USDC units, 0 lamports",
+   "computeUnits": 2312
+  },
+  {
+   "id": "open the nonce accounts 9 to 12",
+   "wanted": "done",
+   "result": "done",
+   "paid": "0 USDC units, 0 lamports",
+   "computeUnits": 2312
+  },
+  {
+   "id": "the first payment before its day",
+   "wanted": "refused",
+   "result": "refused",
+   "paid": "0 USDC units, 0 lamports",
+   "computeUnits": 1298,
+   "why": "FailedTransactionMetadata(FailedTransactionMetadata { err: InstructionError(3, Custom(6001)), meta: TransactionMetadata { signature: 28Z7nK383hj9cYhrBLSU9JSVcHq"
+  },
+  {
+   "id": "the first payment on its day",
+   "wanted": "done",
+   "result": "done",
+   "paid": "5000000 USDC units, 0 lamports",
+   "computeUnits": 28365
+  },
+  {
+   "id": "the same bytes again",
+   "wanted": "refused",
+   "result": "refused",
+   "paid": "0 USDC units, 0 lamports",
+   "computeUnits": 0,
+   "why": "FailedTransactionMetadata(FailedTransactionMetadata { err: BlockhashNotFound, meta: TransactionMetadata { signature: 1111111111111111111111111111111111111111111"
+  },
+  {
+   "id": "the second payment when its window is over",
+   "wanted": "refused",
+   "result": "refused",
+   "paid": "0 USDC units, 0 lamports",
+   "computeUnits": 1809,
+   "why": "FailedTransactionMetadata(FailedTransactionMetadata { err: InstructionError(4, Custom(6001)), meta: TransactionMetadata { signature: 4Ar7AQwWrTuZ19w61N76NLy541J"
+  },
+  {
+   "id": "a SOL payment on its day",
+   "wanted": "done",
+   "result": "done",
+   "paid": "0 USDC units, 5000000 lamports",
+   "computeUnits": 1923
+  },
+  {
+   "id": "the same SOL bytes again",
+   "wanted": "refused",
+   "result": "refused",
+   "paid": "0 USDC units, 0 lamports",
+   "computeUnits": 0,
+   "why": "FailedTransactionMetadata(FailedTransactionMetadata { err: BlockhashNotFound, meta: TransactionMetadata { signature: 1111111111111111111111111111111111111111111"
+  },
+  {
+   "id": "a payment without the seal’s signature",
+   "wanted": "refused",
+   "result": "refused",
+   "paid": "0 USDC units, 0 lamports",
+   "computeUnits": 0,
+   "why": "FailedTransactionMetadata(FailedTransactionMetadata { err: SignatureFailure, meta: TransactionMetadata { signature: 11111111111111111111111111111111111111111111"
+  },
+  {
+   "id": "take every nonce account back, in one transaction",
+   "wanted": "done",
+   "result": "done",
+   "paid": "0 USDC units, 0 lamports",
+   "computeUnits": 2912
+  },
+  {
+   "id": "a payment signed before that, on its day",
+   "wanted": "refused",
+   "result": "refused",
+   "paid": "0 USDC units, 0 lamports",
+   "computeUnits": 0,
+   "why": "FailedTransactionMetadata(FailedTransactionMetadata { err: BlockhashNotFound, meta: TransactionMetadata { signature: 1111111111111111111111111111111111111111111"
+  },
+  {
+   "id": "a SOL payment signed before that, on its day",
+   "wanted": "refused",
+   "result": "refused",
+   "paid": "0 USDC units, 0 lamports",
+   "computeUnits": 0,
+   "why": "FailedTransactionMetadata(FailedTransactionMetadata { err: BlockhashNotFound, meta: TransactionMetadata { signature: 1111111111111111111111111111111111111111111"
+  }
+ ]
+}

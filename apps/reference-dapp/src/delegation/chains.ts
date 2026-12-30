@@ -11,10 +11,11 @@
  *   automation-wallet         read + broadcasting a transaction an automation wallet signed under its policy (ADR-0012: that wallet, the owner's, pays the fee).
  *                             The executor asks for it by the grant's mechanism, never by the chain
  *   automation-wallet-return  read + broadcasting what the OWNER signed with that wallet to take their funds back (held by the same pause as every other transaction)
+ *   scheduled-payment         Solana only: read + broadcasting what the OWNER's main wallet signed in advance (ADR-0014). FloFi has no key for it
  */
 import { assertExecutionEnabled } from '../server/execution-guard.ts';
 import type { Rpc, RpcContext } from '../server/public-testnet-service.ts';
-export type TransportPurpose = 'read' | 'owner' | 'executor' | 'user-funded-read' | 'automation-wallet' | 'automation-wallet-return';
+export type TransportPurpose = 'read' | 'owner' | 'executor' | 'user-funded-read' | 'automation-wallet' | 'automation-wallet-return' | 'scheduled-payment';
 export type ChainTransport = {
   readonly chain: string; readonly provenance: 'MOCKED' | 'PUBLIC'; readonly rpc: Rpc;
   readonly withReadProvider?: <T>(key: string, observe: (rpc: Rpc) => Promise<T>, context?: RpcContext) => Promise<T>;
@@ -35,6 +36,7 @@ export function allowedMethods(chain: string, purpose: TransportPurpose): Readon
   if (purpose === 'user-funded-read') return evm ? USER_FUNDED_EVM_READ : read;
   if (purpose === 'read') return read;
   if (purpose === 'automation-wallet' || purpose === 'automation-wallet-return') return evm ? new Set([...read, 'eth_sendRawTransaction']) : new Set([...AUTOMATION_SOL_READ, 'sendTransaction']);
+  if (purpose === 'scheduled-payment') return evm ? new Set() : new Set([...AUTOMATION_SOL_READ, 'sendTransaction']);
   if (purpose === 'owner') return evm ? read : new Set([...read, 'sendTransaction']);
   // `executor`: S1 — no send method at all (a session-signed transaction would be FloFi-funded).
   return read;

@@ -4903,6 +4903,26 @@
     "app.e2e.responsive-sections": {
       "path": "apps/reference-dapp/e2e/responsive-sections.spec.ts",
       "stage": "browser"
+    },
+    "app.scheduled-payments.payment": {
+      "path": "apps/reference-dapp/src/scheduled-payments/payment.test.ts",
+      "stage": "unit"
+    },
+    "app.scheduled-payments.scheduled-payments.pg": {
+      "path": "apps/reference-dapp/src/scheduled-payments/scheduled-payments.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.e2e.scheduled-payments": {
+      "path": "apps/reference-dapp/e2e/scheduled-payments.spec.ts",
+      "stage": "browser"
+    },
+    "cloud-runtime.certificate-0052.pg": {
+      "path": "packages/cloud-runtime/test/certificate-0052.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.components.scheduled-payments-browser": {
+      "path": "apps/reference-dapp/src/components/scheduled-payments-browser.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -5399,7 +5419,8 @@
     "app.domain.authorization-terms",
     "app.workflow-runs.run-authorization",
     "app.components.workflow-run-panel-authorization",
-    "app.components.authorization-changes"
+    "app.components.authorization-changes",
+    "app.scheduled-payments.payment"
   ],
   "modules": [
     {
@@ -7391,7 +7412,8 @@
         "packages/cloud-runtime/optional-migrations/0048_automation_edits.sql",
         "packages/cloud-runtime/optional-migrations/0049_bitcoin_wallet_link_types.sql",
         "packages/cloud-runtime/optional-migrations/0050_knowledge.sql",
-        "packages/cloud-runtime/optional-migrations/0051_automation_wallets.sql"
+        "packages/cloud-runtime/optional-migrations/0051_automation_wallets.sql",
+        "packages/cloud-runtime/optional-migrations/0052_scheduled_payments.sql"
       ],
       "suites": [
         "app.learning.automatic",
@@ -7438,7 +7460,8 @@
         "cloud-runtime.certificate-0049.pg",
         "cloud-runtime.certificate-0050.pg",
         "app.backend.knowledge-migrate.pg",
-        "cloud-runtime.certificate-0051.pg"
+        "cloud-runtime.certificate-0051.pg",
+        "cloud-runtime.certificate-0052.pg"
       ],
       "gaps": [
         "Disposable PostgreSQL does not establish hosted Neon operational compatibility, retention operations or legal LGPD compliance."
@@ -8351,6 +8374,7 @@
       ],
       "sharedFinancialCore": false,
       "sources": [
+        "apps/reference-dapp/scripts/solana-reserved-acceptance.mts",
         "apps/reference-dapp/src/delegation/anchor-idl.ts",
         "apps/reference-dapp/src/delegation/automation-wallet-acceptance.ts",
         "apps/reference-dapp/src/delegation/automation-wallet-adapter.ts",
@@ -14989,6 +15013,53 @@
         "BUILD-FLOFI-POSITION-GUARDIAN-001: workflows prepared from a position read now. Every recipe composes through the real engine on scripted chains; none was simulated or executed on a live network.",
         "A rebalance is two workflows. The second one is proved from scripted run records; no browser journey goes through a reconciled exit."
       ]
+    },
+    {
+      "id": "scheduled-payments--solana",
+      "primary": "flofi-security",
+      "dependencies": [
+        "flofi-automations",
+        "flofi-data-privacy",
+        "flofi-frontend-ux",
+        "flofi-infrastructure-ci",
+        "flofi-transfer-payments",
+        "flofi-wallet-execution",
+        "flofi-workflow"
+      ],
+      "sharedFinancialCore": false,
+      "sources": [
+        "apps/reference-dapp/backend/scheduled-payments.ts",
+        "apps/reference-dapp/src/app/scheduled-payment-action.ts",
+        "apps/reference-dapp/src/components/scheduled-payments-browser.ts",
+        "apps/reference-dapp/src/components/scheduled-payments.module.css",
+        "apps/reference-dapp/src/components/scheduled-payments.tsx",
+        "apps/reference-dapp/src/domain/scheduled-payment-text.ts",
+        "apps/reference-dapp/src/i18n/pt-scheduled-payments.ts",
+        "apps/reference-dapp/src/scheduled-payments/calendar.ts",
+        "apps/reference-dapp/src/scheduled-payments/config.ts",
+        "apps/reference-dapp/src/scheduled-payments/host.ts",
+        "apps/reference-dapp/src/scheduled-payments/network.ts",
+        "apps/reference-dapp/src/scheduled-payments/operations.ts",
+        "apps/reference-dapp/src/scheduled-payments/payment.ts",
+        "apps/reference-dapp/src/scheduled-payments/pg-store.ts",
+        "apps/reference-dapp/src/scheduled-payments/runner.ts",
+        "apps/reference-dapp/src/scheduled-payments/service.ts",
+        "apps/reference-dapp/src/scheduled-payments/vault.ts",
+        "apps/reference-dapp/src/scheduled-payments/views.ts",
+        "apps/reference-dapp/src/server/scheduled-payment-operation.ts"
+      ],
+      "suites": [
+        "app.components.scheduled-payments-browser",
+        "app.scheduled-payments.payment",
+        "app.scheduled-payments.scheduled-payments.pg",
+        "app.e2e.scheduled-payments",
+        "cloud-runtime.certificate-0052.pg"
+      ],
+      "gaps": [
+        "Solana is a double in the suites. The transactions FloFi builds were run by the real programs in a local virtual machine (docs/builds/evidence/automation-solana-003/product.json), not by CI and never on the public network.",
+        "Real Phantom and Solflare extensions signed the payments once, by hand, with an empty wallet (docs/builds/evidence/automation-solana-003/WALLETS.md). FloFi Wallet with a real Privy app, mobile and hardware wallets are not certified.",
+        "The assistant has no tool to schedule a Solana payment, and a missed or failed payment is shown on the Automations page only: nothing notifies the person."
+      ]
     }
   ],
   "requiredPostgresSuites": [
@@ -15131,6 +15202,7 @@
     "app.delegation.automation-wallet-solana.pg",
     "app.server.wallet-holds.pg",
     "app.backend.gasless-swap-cloud.pg",
-    "app.workflow-runs.authorization-run.pg"
+    "app.workflow-runs.authorization-run.pg",
+    "app.scheduled-payments.scheduled-payments.pg"
   ]
 }
