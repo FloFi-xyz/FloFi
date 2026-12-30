@@ -160,12 +160,9 @@
 .editor .conversation :global(.copilot-automation-proposal .simulation-summary-values) dd { font: 400 13px/1.5 var(--v2-font-mono); color: var(--v2-ink); }
 .editor .conversation :global(.copilot-automation-proposal) > p { font: inherit; }
 .editor .conversation :global(.copilot-notes) { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font: 400 13px/1.5 var(--v2-font-sans); color: var(--v2-muted); }
-.editor .conversation :global(.copilot-link) a, .editor .conversation :global(.chat-view-in-plan) {
+.editor .conversation :global(.copilot-link) a {
   all: unset; box-sizing: border-box; align-self: flex-start; color: var(--v2-link); font: 400 14px/1.5 var(--v2-font-sans); text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
 }
-/* The existing "quiet" button look is forced by its own stylesheet; the conversation's link look has to be stated as firmly. */
-.editor .conversation :global(.chat-view-in-plan) { min-height: 0; margin: 0; padding: 0; border: 0 !important; background: transparent !important; color: var(--v2-link) !important; font-weight: 400; }
-.editor .conversation :global(.chat-view-in-plan):focus-visible { outline: 3px solid var(--v2-link); outline-offset: 2px; border-radius: 4px; }
 .editor .conversation :global(.conversation-question) { margin: 0; }
 .editor .conversation :global(.conversation-question) strong { font: 600 15px/1.4 var(--v2-font-sans); }
 
@@ -291,6 +288,7 @@
 /* The existing elements sit under the class their stylesheets expect; that class's own page layout (a window-tall column) is not theirs here. */
 .editor .planActions { flex: 1 1 320px; display: block; min-width: 0; min-height: 0; height: auto; }
 .planActions:empty { display: none; }
+.editor .planActions > :global(.summary-bar) { min-height: 0; }
 
 /*
  * A stage that is not the Canvas (Simulate, Execute), inside the plan card: the existing panels — result, costs, warnings, the Review to
@@ -303,6 +301,17 @@
 .editor .planStage :global(.canvas.panel) { display: flex; flex-direction: column; width: auto; height: auto; min-height: 0; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent; overflow: visible; }
 .editor .planStage :global(.canvas-review-dock) { position: static; width: auto; max-width: none; height: auto; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent; overflow: visible; }
 .editor .planStage :global(.panel) { box-shadow: none; }
+/*
+ * BUILD-FLOFI-PRODUCT-RELIABILITY-001 (P07, P08): inside the plan card a stage takes only the room its words need. The status before a signature is a line of
+ * the card, not a box in the middle of it, with the ways on beside it; the simulation's panel starts at the card's own edge.
+ */
+.editor .planStage :global(.execution-navigation) { justify-content: flex-start; gap: 4px 16px; max-height: none; padding: 0; overflow: visible; }
+.editor .planStage :global(.execution-navigation > .simulation-validity) { flex: 1 1 280px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; margin: 0; padding: 0; border: 0; background: transparent; }
+.editor .planStage :global(.execution-navigation > .simulation-validity) :is(strong, p) { margin: 0; font-size: 13px; line-height: 1.5; }
+.editor .planStage :global(.execution-navigation .simulation-back) { flex: none; min-height: 32px; padding: 0; }
+.editor .planStage :global(.canvas-review-dock) > :global(.simulation-context-panel) { gap: 10px; padding: 0; }
+.editor .planStage :global(.simulation-panel-mark) { width: 36px; height: 36px; }
+.editor .planStage :global(.simulation-panel-head) { gap: 10px; }
 
 /* ── Canvas column ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── */
 .canvas { grid-column: 2; grid-row: 1; min-width: 0; min-height: 0; overflow: hidden; background: var(--v2-paper); visibility: hidden; transition: visibility 0s linear var(--v2-slide); }
@@ -932,6 +941,10 @@
   .canvasHead .moreMenu { left: auto; width: min(240px, calc(100% - 32px)); }
   .editor[data-canvas="closed"] .chat .head { flex-wrap: wrap; }
   .editor[data-canvas="closed"] .chat .title { flex: 1 1 100%; }
+  /* P07: the button that signs stays on its step's first line; what the step moves goes under it. */
+  .planStep > :global(.chat-step-action) { order: 1; }
+  .planStep:has(> :global(.chat-step-action)) > .planValue { order: 2; flex: 1 0 100%; margin-left: 0; padding-left: 44px; text-align: left; }
+  .planStep:has(> :global(.chat-step-action)) > :is(.transaction, a) { order: 3; }
 }
 
 /* BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P02): a phone held sideways (a short window) keeps room for the Canvas itself — the header and the

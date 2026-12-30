@@ -26,7 +26,7 @@ async function ask(page: Page, text: string) {
 test.beforeEach(async () => { await resetSupplyHarness(); });
 
 // BUILD-FLOFI-CONVERSATIONAL-001: an explicit, valid request is committed to the canonical workflow at once (no proposal/Apply step); FloFi says
-// how it read the words and what the workflow now holds. Authoring is never authorization: Simulate and Review gates are unchanged.
+// what the workflow now holds. Authoring is never authorization: Simulate and Review gates are unchanged.
 test('natural language → validated command committed at once → canonical workflow → Simulate and Review, with no wallet send', async ({ page }) => {
   await installSupplyWallet(page);
   // The protocol diagnostics (Simulate Supply and approval details) only exist on the engineering route.
@@ -35,8 +35,8 @@ test('natural language → validated command committed at once → canonical wor
   await expect(page.getByLabel('Describe your flow')).toBeVisible();
   await ask(page, 'Put 1 USDC into Aave on Base Sepolia');
   await expect(copilotSays(page)).toContainText('Supply added to your workflow: 1 USDC · Base Sepolia · Aave V3.');
-  await expect(copilotSays(page)).toContainText('Interpreted as “supply 1 USDC to Aave on Base Sepolia”');
-  await expect(copilotSays(page)).toContainText(`Beneficiary: your connected wallet ${SUPPLY_OWNER}`);
+  // The sending wallet is said once, and no other recipient: it supplies for itself.
+  await expect(copilotSays(page)).toContainText('Sending wallet: '); await expect(copilotSays(page)).not.toContainText('Recipient: ');
   await expect(copilotSays(page).locator('small')).toHaveText('FLOFI COPILOT · AI');
   await expect(copilotSays(page)).toContainText('Would you like to add another action or review your workflow?');
   // No proposal to accept: the card is on the Canvas at once, and nothing was approved, signed or sent.
@@ -65,7 +65,6 @@ test('Portuguese and mainnet requests are committed with explicit notes, and the
   // BUILD-COPILOT-002: a Portuguese request is understood; A09 (intentional): FloFi answers in Portuguese, whatever the interface language
   // (English here); the canonical sentence stays the exact grammar.
   await expect(copilotSays(page)).toContainText('Adicionado ao seu fluxo: Depositar');
-  await expect(copilotSays(page)).toContainText('Interpretado como “supply 1 USDC to Aave on Base Sepolia”');
   await expect(copilotSays(page)).toContainText('Quer adicionar outra ação ou revisar o seu fluxo?');
   await revision(page, 1); await expect(cards(page)).toHaveCount(1);
   await undo(page, 'Desfazer esta alteração');
@@ -83,7 +82,6 @@ test('Portuguese and mainnet requests are committed with explicit notes, and the
   // A natural English request (not the exact grammar: no slippage) is answered in English again.
   await ask(page, 'Swap 100 USDC to WETH on Base');
   await expect(copilotSays(page)).toContainText('Swap added to your workflow: 100 USDC');
-  await expect(copilotSays(page)).toContainText('Interpreted as “swap 100 USDC to WETH on Base slippage 100 bps”');
   await expect(copilotSays(page)).toContainText('USDC → WETH');
   await expect(copilotSays(page)).toContainText('Base');
   await expect(proposal(page)).toHaveCount(0);
@@ -102,7 +100,6 @@ test('clarification with a guided option and a deterministic follow-up', async (
   // The model left the amount null; Flofi asks for it itself instead of guessing.
   await expect(copilotSays(page)).toContainText('To prepare this bridge, Flofi still needs the amount.');
   await ask(page, '5');
-  await expect(copilotSays(page)).toContainText('Interpreted as “bridge 5 USDC from Base Sepolia to Arbitrum Sepolia via auto slippage 100 bps”');
   await expect(copilotSays(page)).toContainText('Bridge added to your workflow: 5 USDC');
   await expect(copilotSays(page)).toContainText('Base Sepolia');
   await expect(copilotSays(page)).toContainText('Arbitrum Sepolia');

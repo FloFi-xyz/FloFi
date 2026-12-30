@@ -48,7 +48,7 @@ test('the captured sequence: "1usdc" → Lower → "180" keeps every value and a
   await copilotSays(page).getByRole('button', { name: 'Lower', exact: true }).click();
   await expect(copilotSays(page)).toContainText('The lower price is 1 USDC per SOL. What upper price in USDC per SOL should the range use?');
   await ask(page, '180');
-  await expect(copilotSays(page)).toContainText('Interpreted as “add liquidity 0.1 SOL and 10 USDC from 1 to 180 USDC per SOL on Solana slippage 100 bps”');
+  await expect(copilotSays(page)).toContainText(/ticks: (?:0\.9|1\.0)[0-9.]*–1(?:79|80|81)[0-9.]* USDC per SOL/);
   await expect(copilotSays(page)).toContainText('Effective range after aligning to the pool\'s ticks');
   await expect(copilotSays(page)).toContainText('Pool price read on chain at slot');
   await commits(page, 1);
@@ -61,7 +61,6 @@ test('a percentage answer ("faixa de 10%") is computed from the verified mainnet
   // A09 (intentional): a Portuguese conversation is answered in Portuguese, whatever the interface language.
   await expect(copilotSays(page)).toContainText('Qual faixa de preço a posição deve usar?');
   await ask(page, 'faixa de 10%');
-  await expect(copilotSays(page)).toContainText('Interpretado como “add liquidity 0.1 SOL and 10 USDC from');
   await expect(copilotSays(page)).toContainText(/Faixa: ±10% em torno do preço verificado atual do pool \([0-9.,]+ USDC por SOL\)\./);
   await expect(copilotSays(page)).toContainText('Faixa efetiva após o alinhamento aos ticks do pool');
   await commits(page, 1);
@@ -79,7 +78,7 @@ test('the full range is not substituted for Orca, and an explicit change of a bo
   await ask(page, 'actually make the upper 200');
   await expect(copilotSays(page)).toContainText('The upper price is 200 USDC per SOL.');
   await ask(page, '120');
-  await expect(copilotSays(page)).toContainText('Interpreted as “add liquidity 0.1 SOL and 10 USDC from 120 to 200 USDC per SOL on Solana slippage 100 bps”');
+  await expect(copilotSays(page)).toContainText(/ticks: 1(?:19|20|21)[0-9.]*–(?:199|200|201)[0-9.]* USDC per SOL/);
   await commits(page, 1);
   await publicAndUnderstood(page);
   expect(await signRequests(page)).toBe(0); expect(await mainnetSent()).toBe(0);

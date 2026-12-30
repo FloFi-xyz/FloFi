@@ -17,7 +17,7 @@ import { bindCompositionConsumer, compositionBindingFor, isBoundComposition, unb
 import { readConcentratedLiquiditySource, isLendingComposition, isSolanaLendingNode, workflowDependencyOrder, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 
 import { createAuthoredSupply, createAuthoredBorrow, createAuthoredRepay, createAuthoredWithdraw } from './supply-authoring';
-import { exactAmount, ownDeclaration, withExactAmount } from './node-declaration';
+import { deliveryShare, exactAmount, ownDeclaration, withDeliveryShare, withExactAmount } from './node-declaration';
 import { createAuthoredTransfer } from './robinhood-transfer-authoring';
 import { createAuthoredBatchPayment } from './batch-payment-authoring';
 import { BATCH_PAYMENT_ACTION } from '@defi-workflow-engine/workflow-contracts';
@@ -35,7 +35,7 @@ import { createCryptoActionNode, canSelectCryptoAssets, cryptoSelectionOf, crypt
 import { lendingProtocolOf } from './solana-lending-authoring';
 import { createJupiterPerpsWorkflowNode, JUPITER_PERPS_NETWORK } from './jupiter-perps-authoring';
 import { isJupiterPerpsNode } from '@defi-workflow-engine/workflow-contracts';
-import { acknowledgeDependency, nextDependencyBases, type DependencyBases } from './dependency-consistency';
+import { acknowledgeDependency, fundingProducers, nextDependencyBases, type DependencyBases } from './dependency-consistency';
 // V2-QA-014: an edit that yields the same step content is a no-op even when the stored step (restored from PostgreSQL jsonb) has its keys in
 // another order: no new revision, no retired Simulation or Review, the stored step kept as it is.
 import { canonicalContent } from './step-content';
@@ -89,10 +89,19 @@ function keepExact(before: Workflow, after: EditorState, command: Command): Edit
   if (after.error) return after;
   const { workflow } = after, financial = workflow.nodes.filter(node => !node.actionType.startsWith('mock-')), last = command.type === 'ADD_SEQUENCE' && command.exactLast ? workflow.nodes.at(-1)?.nodeId : undefined;
   const wasExact = new Set(before.nodes.filter(exactAmount).map(node => node.nodeId));
-  const nodes = workflow.nodes.map(node => withExactAmount(node, financial.length > 1 && (node.nodeId === last || wasExact.has(node.nodeId))));
+  // P03: a share stays with its step while the step keeps the amount it was quoted at. An amount set by hand is a limit of its own.
+  const asked = command.type === 'ADD_SEQUENCE' && command.shares ? new Map(workflow.nodes.slice(-command.steps.length).map((node, at) => [node.nodeId, command.shares![at] ?? null])) : null;
+  const spends = (node: Workflow['nodes'][number]) => canonicalContent(node.userConstraints.filter(item => item.kind === 'MAXIMUM_INPUT'));
+  const shareOf = (node: Workflow['nodes'][number]) => {
+    const old = before.nodes.find(item => item.nodeId === node.nodeId);
+    return asked?.get(node.nodeId) ?? (old && spends(old) === spends(node) ? deliveryShare(old) : null);
+  };
+  const paid = asked || before.nodes.some(node => deliveryShare(node) !== null) ? fundingProducers(workflow) : null;
+  const nodes = workflow.nodes.map(node => withDeliveryShare(withExactAmount(node, financial.length > 1 && (node.nodeId === last || wasExact.has(node.nodeId))), paid?.has(node.nodeId) ? shareOf(node) : null));
   return nodes.every((node, at) => node === workflow.nodes[at]) ? after : { ...after, workflow: freeze({ ...workflow, nodes }) as Workflow };
 }
-const withoutExact = (workflow: Workflow): Workflow => workflow.nodes.some(exactAmount) ? freeze({ ...workflow, nodes: workflow.nodes.map(node => withExactAmount(node, false)) }) as Workflow : workflow;
+const withoutExact = (workflow: Workflow): Workflow => workflow.nodes.some(node => exactAmount(node) || deliveryShare(node) !== null)
+  ? freeze({ ...workflow, nodes: workflow.nodes.map(node => withDeliveryShare(withExactAmount(node, false), null)) }) as Workflow : workflow;
 function workflowMixesPerps(workflow: Workflow): boolean {
   const financial = workflow.nodes.filter(node => !node.actionType.startsWith('mock-'));
   return financial.length > 1 && financial.some(node => isJupiterPerpsNode(node));

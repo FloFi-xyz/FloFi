@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { ingestion, tenantTag } from '../../server/product-analytics';
+import { createHash } from 'node:crypto';
+import { ACQUISITION_SOURCES } from '../../domain/cookie-choice';
+import { ingestion, personOf, tenantTag } from '../../server/product-analytics';
 import type { AnalyticsRange } from './workflows';
 
 const stages = ['site_visited','account_connected','workflow_simulated','workflow_authorized','workflow_submitted','workflow_completed'];
-const sources = ['X','LinkedIn','Partners','Direct','Other','Unknown'];
+const sources: readonly string[] = ACQUISITION_SOURCES;
 type Row = { source: string; counts: number[] };
 type Summary = { rows: Row[]; refreshed: number; link: string };
 type Result = Summary & { stale: boolean };
@@ -14,21 +16,23 @@ const cooldown = new Map<string, number>();
 
 // The selected interval is the entire conversion window. Find the earliest eligible
 // occurrence after each preceding stage, even when a person has multiple journeys.
-export function funnelQuery({ from, to }: AnalyticsRange, tag: string) {
-  if (!/^[a-f0-9]{64}$/.test(tag)) throw Error();
+// KAN-155: `team` holds the team's people: they, and the anonymous visits a sign-in proved to be theirs, are left out of every period. Their events stay.
+export function funnelQuery({ from, to }: AnalyticsRange, tag: string, team: readonly string[] = []) {
+  if (![tag, ...team].every(value => /^[a-f0-9]{64}$/.test(value))) throw Error();
+  const outside = team.length ? `AND person_id NOT IN (SELECT person_id FROM events WHERE distinct_id IN ('${team.join("','")}') AND properties.flofi_tenant = '${tag}')` : '';
   const arrays = stages.map((name,i) => "groupArrayIf(timestamp, event = '" + name + "') AS times" + i);
   let sql = `SELECT person_id, argMinIf(coalesce(person.properties.flofi_source, properties.source, 'Unknown'), timestamp, event = 'site_visited') AS origin,
     ${arrays.join(', ')}
     FROM events WHERE properties.flofi_tenant = '${tag}' AND timestamp >= parseDateTimeBestEffort('${from.toISOString()}')
     AND timestamp < parseDateTimeBestEffort('${to.toISOString()}')
-    AND event IN ('${stages.join("','")}') GROUP BY person_id HAVING countIf(event = 'site_visited') > 0`;
+    AND event IN ('${stages.join("','")}') ${outside} GROUP BY person_id HAVING countIf(event = 'site_visited') > 0`;
   sql = `SELECT *, arrayMin(times0) AS t0 FROM (${sql})`;
   for (let i=1; i<stages.length; i++) {
     sql = `SELECT *, arrayFirst(x -> t${i-1} > toDateTime(0) AND x >= t${i-1}, arraySort(times${i})) AS t${i} FROM (${sql})`;
   }
   return `SELECT if(origin IN ('${sources.join("','")}'), origin, 'Unknown') AS source,
     count(), ${stages.slice(1).map((_,i) => 'countIf(t'+(i+1)+' > toDateTime(0))').join(', ')}
-    FROM (${sql}) GROUP BY source ORDER BY count() DESC LIMIT 6`;
+    FROM (${sql}) GROUP BY source ORDER BY count() DESC LIMIT ${sources.length}`;
 }
 
 function rowsOf(data: unknown): Row[] {
@@ -44,15 +48,16 @@ function rowsOf(data: unknown): Row[] {
 }
 
 // One aggregate request serves both views. Never cache individual histories or upstream errors.
-export async function acquisitionReport(tenant: string, range: AnalyticsRange, env: Readonly<Record<string,string|undefined>> = process.env,
+export async function acquisitionReport(tenant: string, range: AnalyticsRange, accounts: readonly string[], env: Readonly<Record<string,string|undefined>> = process.env,
   send = fetch, now = Date.now()): Promise<Result|null> {
   const config = ingestion(env), project = env.FLOFI_POSTHOG_PROJECT_ID;
   if (!config || !project || !/^\d+$/.test(project) || range.to <= range.from || +range.to - +range.from > 366*86400000) return null;
   const host = config.host.replace('.i.', '.');
   const tag = tenantTag(config.secret,tenant);
   const scope = [host,project,tag].join('/');
+  const team = [...new Set(accounts)].sort().map(account => personOf(config.secret,tenant,account));
   // Custom ranges ending now (legacy deep links) share a key per minute instead of missing the cache on every load.
-  const key = [scope,'funnel',range.preset,...range.preset === 'custom' ? [Math.floor(+range.from/minute),Math.floor(+range.to/minute)] : []].join('/');
+  const key = [scope,'funnel',createHash('sha256').update(team.join()).digest('hex'),range.preset,...range.preset === 'custom' ? [Math.floor(+range.from/minute),Math.floor(+range.to/minute)] : []].join('/');
   const last = cache.get(key);
   if (last && now-last.refreshed < 5*minute) return { ...last, stale:false };
   const stale = last && now-last.refreshed < 60*minute ? { ...last, stale:true } : null;
@@ -65,7 +70,7 @@ export async function acquisitionReport(tenant: string, range: AnalyticsRange, e
       const response = await send(host+'/api/projects/'+project+'/query/', {
         method:'POST', redirect:'error', cache:'no-store', signal:AbortSignal.timeout(3000),
         headers:{ 'Content-Type':'application/json', Authorization:'Bearer '+env.FLOFI_POSTHOG_READ_KEY },
-        body: JSON.stringify({ query:{ kind:'HogQLQuery', query:funnelQuery(range,tag) } })
+        body: JSON.stringify({ query:{ kind:'HogQLQuery', query:funnelQuery(range,tag,team) } })
       });
       if (response.status === 429) {
         const retry = Number(response.headers.get('retry-after'));

@@ -94,7 +94,7 @@ test('Scenario A: Swap → Supply WETH → Borrow, edited by Enter, by leaving t
     await page.locator('#mock-prompt').fill(prompt); await page.getByRole('button', { name: 'Send message', exact: true }).click();
     await expect(page.getByRole('log', { name: 'Conversation' }).locator('.message.ai').last()).toContainText(added);
   };
-  await send('Please Swap 10 USDC for WETH on Arbitrum', /Swap added to your workflow|Interpreted as/);
+  await send('Please Swap 10 USDC for WETH on Arbitrum', /Swap added to your workflow/);
   await send('Please supply 1 WETH to Aave on Arbitrum', /Supply added to your workflow/);
   await send('Please borrow 20 USDC on Arbitrum', /Borrow added to your workflow/);
   const ir = async () => JSON.parse(await readWorkflowIr(page)) as Ir;

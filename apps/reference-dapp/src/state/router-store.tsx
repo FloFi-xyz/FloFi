@@ -249,6 +249,8 @@ export function RouterProvider({ children }: { children: ReactNode }) {
     // BUILD-FLOFI-MAINNET-EXEC-002 (review P1): a refusal that was re-quoted in place is not an error of the run: its fresh Review is valid and
     // authorizable. The store keeps no error for it (an error would block that Review); `requoted` carries the original reason and the changes.
     try { await action(); } catch (cause) { if (operationEpoch.current !== epoch) return; const code = cause instanceof Error ? cause.message : 'ROUTER_OPERATION_FAILED';
+      // A session the server says has ended is not kept here, as in the universal store: the next press would never ask for another.
+      if (/^WALLET_SESSION_(?:REQUIRED|EXPIRED|INVALID)$/.test(code)) { latestSession.current = null; setSession(null); }
       setError(REQUOTED_IN_PLACE.test(code) ? null : code); } finally { if (operationEpoch.current === epoch) { busyRef.current = false; setBusy(false); } }
   }
   async function ownerSession(interactive = true) {

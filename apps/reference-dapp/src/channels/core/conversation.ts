@@ -77,7 +77,7 @@ import type { ChannelLanguage } from './config.ts';
 import { channelCopy } from './copy.ts';
 import { guidedChannelTurn } from './guided-flows.ts';
 import { channelLearningCopy } from './learning-copy.ts';
-import { canonicalWorkflow, oneProposal, stepCommands, strategyOfCommand } from './strategy.ts';
+import { canonicalWorkflow, movedShares, oneProposal, stepCommands, stepShares, strategyOfCommand } from './strategy.ts';
 import type { RulePlan } from '../../domain/automation-rules.ts';
 import { walletKey } from '../../domain/wallet-context.ts';
 import type { ChannelReply, InboundContent, ReplyChoice } from './types.ts';
@@ -628,14 +628,16 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
       if (all.length >= MAX_WORKFLOW_STEPS) return decision('REPLY', 'STEPS_FULL', greet([text(m.stepsFull(MAX_WORKFLOW_STEPS))]), greeted);
       // The kept step leaves the Copilot's view: the next message authors a NEW step (a correction can no longer reach the kept one).
       // With the agent the conversation goes on: "send it to Ana" is about the step just kept, and the model reads that the next one comes after it.
-      return decision('ADD_STEP', 'STEP_ADDED', greet([]), { ...(agentic ? noting({ ...greeted, copilot: closed(false) }, raw, NOTED.STEP_KEPT) : { ...greeted, copilot: null }), steps: all, pending: null });
+      return decision('ADD_STEP', 'STEP_ADDED', greet([]), { ...(agentic ? noting({ ...greeted, copilot: closed(false) }, raw, NOTED.STEP_KEPT) : { ...greeted, copilot: null }),
+        // P03: a proposal whose step takes a part of a delivery is kept whole, with that part.
+        steps: whole.some(command => command.type === 'ADD_SEQUENCE' && command.shares) ? whole : all, pending: null });
     }
     const from = Number(match[1]) - 1, to = Number(match[2] ?? match[1]) - 1;
     if (from >= all.length || to >= all.length) return decision('REPLY', 'STEP_UNKNOWN', greet([text(m.stepUnknown(all.length))]), greeted);
-    const next = [...all];
-    if (kind === 'REMOVE') next.splice(from, 1);
-    else next.splice(to, 0, ...next.splice(from, 1));
-    const edited = agentic ? oneProposal(next) : null, last = edited ?? next.at(-1) ?? null;
+    const order = all.map((_, at) => at);
+    if (kind === 'REMOVE') order.splice(from, 1);
+    else order.splice(to, 0, ...order.splice(from, 1));
+    const next = order.map(at => all[at]!), edited = agentic ? oneProposal(next, movedShares(stepShares(whole), order)) : null, last = edited ?? next.at(-1) ?? null;
     return decision('WORKFLOW', kind === 'REMOVE' ? 'STEP_REMOVED' : 'STEP_MOVED', greet([]), { ...(agentic ? noting({ ...greeted, copilot: closed(true), ...next.length ? { signing: true } : {} }, raw, NOTED.STEPS_EDITED) : { ...greeted, copilot: null }),
       steps: edited ? [] : next.slice(0, -1), pending: last }, { command: last });
   }

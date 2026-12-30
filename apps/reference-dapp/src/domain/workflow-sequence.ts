@@ -13,6 +13,7 @@
  *   funding     step k is FUNDED BY the latest earlier step that delivers exactly k's input asset (chain + address + decimals; a native coin
  *               has no address) to the owner's own wallet. A funded step is simulated only after its producer reconciled, and spends
  *               min(authored amount, amount the producer actually delivered) — FloFi's existing binding rule (`engine/workflow-bindings.ts`)
+ *   share       a step asked to use a part of that delivery (`deliveryShare`) spends that part of the amount actually delivered, before its own Review
  *   independent a step that no earlier step funds spends its authored amount; it is still simulated and signed in order, after the step before it
  *   exact       a transfer or a deposit whose amount is locked (`node-declaration.ts`, the last step of a funding plan) is independent whatever is
  *               delivered before it: the wallet pays its exact amount, out of what it had and what arrived, or the step is refused
@@ -29,7 +30,7 @@ import type { Workflow } from './initial-workflow';
 import { editorReducer } from './editor';
 import { canvasAmountCommand } from './canvas-action-setup';
 import { canonicalContent } from './step-content';
-import { exactAmount, withExactAmount } from './node-declaration';
+import { deliveryShare, exactAmount, withDeliveryShare, withExactAmount } from './node-declaration';
 
 type Node = Workflow['nodes'][number];
 export type SequenceAsset = { readonly chainId: string; readonly address: string | null; readonly decimals: number };
@@ -42,6 +43,7 @@ export type SequenceStep = {
   readonly output: SequenceAsset | null; readonly ownerReceives: boolean;
   /** The earlier step whose delivered output this step spends, or null for an independent step. */ readonly fundedBy: number | null;
   /** All token deposits funded by earlier steps (a position may consume two distinct assets). */ readonly funding: readonly SequenceFunding[];
+  /** The part of its producer's delivery it was asked to use, in basis points (P03); null: its amount is its limit. */ readonly share?: number | null;
   /** The step alone, as its runtime receives it before any funding bound. */ readonly projection: Workflow;
 };
 export type WorkflowSequence = { readonly steps: readonly SequenceStep[] };
@@ -84,7 +86,7 @@ export function sequenceOrder(workflow: Workflow): readonly Node[] {
 }
 /** The step alone, as a one-action workflow of the same identity and revision. */
 export function stepProjection(workflow: Workflow, node: Node): Workflow {
-  return { ...workflow, nodes: [{ ...withExactAmount(node, false), dependencies: [] }], resourceEdges: [] } as Workflow;
+  return { ...workflow, nodes: [{ ...withDeliveryShare(withExactAmount(node, false), null), dependencies: [] }], resourceEdges: [] } as Workflow;
 }
 /** A workflow one of FloFi's existing composition runtimes executes as a whole (never split into steps). */
 export function compositionWorkflow(workflow: Workflow): boolean {
@@ -112,7 +114,7 @@ export function workflowSequence(workflow: Workflow, lint: (workflow: Workflow) 
       }
     }
     steps.push({ index, nodeId: node.nodeId, chainId: node.chainId, ...assets,
-      input: funding[0]?.input ?? assets.input, fundedBy: funding[0]?.fundedBy ?? null, funding, projection });
+      input: funding[0]?.input ?? assets.input, fundedBy: funding[0]?.fundedBy ?? null, funding, ...funding.length === 1 && deliveryShare(node) !== null ? { share: deliveryShare(node) } : {}, projection });
   }
   return { steps };
 }
@@ -192,11 +194,20 @@ export function validCompletions(sequence: WorkflowSequence | null, workflow: Wo
   }
   return kept;
 }
-/** The amount a funded step spends: min(authored cap, delivered); null when the step is independent or its funding is not provable. */
+/**
+ * What a funded step spends of a delivery: its share of all that was delivered (`share`), or no more than its own amount, and never more than earlier steps left.
+ * The share is applied to the proven delivery, so it can pass the amount it was quoted at; the step's own simulation, Review and signature are for this amount.
+ */
+function spentOf(step: Pick<SequenceStep, 'share'>, funding: SequenceFunding, completed: readonly CompletedStep[]): string | null {
+  const available = availableFunding(funding, completed), delivered = completed[funding.fundedBy]?.received;
+  if (available === null || !delivered) return null;
+  const most = step.share ? BigInt(delivered) * BigInt(step.share) / 10_000n : BigInt(funding.input.amount);
+  return BigInt(available) < most ? available : most.toString();
+}
+/** The amount a funded step spends: min(authored cap, delivered), or its share of the delivery; null when the step is independent or its funding is not provable. */
 export function boundAmount(step: SequenceStep, completed: readonly CompletedStep[]): string | null {
   if (step.fundedBy === null || !step.input) return null;
-  const available = availableFunding({ fundedBy: step.fundedBy, input: step.input }, completed);
-  return available === null ? null : BigInt(available) < BigInt(step.input.amount) ? available : step.input.amount;
+  return spentOf(step, { fundedBy: step.fundedBy, input: step.input }, completed);
 }
 /** Every completed consumer reserves its bound maximum; a producer's delivery cannot fund that same maximum twice. */
 function availableFunding(funding: SequenceFunding, completed: readonly CompletedStep[]): string | null {
@@ -208,9 +219,8 @@ function availableFunding(funding: SequenceFunding, completed: readonly Complete
 }
 export function fundingAllocations(step: SequenceStep, completed: readonly CompletedStep[]): NonNullable<CompletedStep['allocations']> {
   return step.funding.flatMap(funding => {
-    const available = availableFunding(funding, completed);
-    if (available === null) return [];
-    return [{ fundedBy: funding.fundedBy, input: funding.input, used: (BigInt(available) < BigInt(funding.input.amount) ? available : funding.input.amount) }];
+    const used = spentOf(step, funding, completed);
+    return used === null ? [] : [{ fundedBy: funding.fundedBy, input: funding.input, used }];
   });
 }
 /**
@@ -224,9 +234,9 @@ export function boundProjection(step: SequenceStep, amount: string | null, conte
     try {
       const node = step.projection.nodes[0]!, fields = readConcentratedLiquidity(node as SemanticWorkflow['nodes'][number]);
       for (const [index, funding] of step.funding.entries()) {
-        const received = completed ? availableFunding(funding, completed) : index === 0 ? amount : null;
+        const received = completed ? spentOf(step, funding, completed) : index === 0 ? amount : null;
         if (received === null || !UNITS.test(received)) return null;
-        const used = BigInt(received) < BigInt(funding.input.amount) ? received : funding.input.amount;
+        const used = !completed && BigInt(received) >= BigInt(funding.input.amount) ? funding.input.amount : received;
         if (used === '0') return null;
         const token = sameSequenceAsset(assetOf(fields.token0)!, funding.input) ? 0 :
           sameSequenceAsset(assetOf(fields.token1)!, funding.input) ? 1 : null;

@@ -169,14 +169,24 @@ describe('a request of several steps with a share of the balance', () => {
     const s = mainnet();
     steps(s, 'swap half of my ETH to USDC on Ethereum, then bridge it to Base', plan('ETHEREUM'));
     local(s, '0.2', { balanceAnswer: false });
-    expect(inputs(quoted(s, '700').reply).map(input => input.amount)).toEqual(['0.2', '700']);
+    const { reply } = quoted(s, '700');
+    expect(inputs(reply).map(input => input.amount)).toEqual(['0.2', '700']);
+    expect(reply?.command).not.toHaveProperty('shares');
+    // The most they say it may use is a limit, also in a step that was to take half.
+    const own = mainnet();
+    steps(own, 'swap 0.2 ETH to USDC on Ethereum, then bridge half of what arrives to Base', [{ ...plan('ETHEREUM')[0]!, amount: '0.2', share: undefined }, plan('ETHEREUM', HALF, { kind: 'PART', value: '50%' })[1]!]);
+    const stated = local(own, '300');
+    expect(inputs(stated).map(input => input.amount)).toEqual(['0.2', '300']); expect(stated.command).not.toHaveProperty('shares');
   });
   it('half of what arrives is half of the delivery, never of the wallet', () => {
     const s = mainnet();
     steps(s, 'swap all my ETH to USDC on Ethereum, then bridge half of what arrives to Base', plan('ETHEREUM', { kind: 'ALL', value: null }, { kind: 'PART', value: '1/2' }));
     filled(s, ETH);
     // 0.01 ETH stays for the network's fees.
-    expect(inputs(quoted(s, '1000').reply).map(input => input.amount)).toEqual(['0.99', '500']);
+    const { reply } = quoted(s, '1000');
+    expect(inputs(reply).map(input => input.amount)).toEqual(['0.99', '500']);
+    // P03: 500 is that half of the quote. What the step takes is half of what arrives.
+    expect(reply?.command).toMatchObject({ shares: [null, 5000] });
   });
   it('half of what they hold, in a step an earlier one pays for, is asked and never taken from the delivery', () => {
     const s = mainnet(), PART = { kind: 'PART', value: '50%' };
@@ -187,6 +197,7 @@ describe('a request of several steps with a share of the balance', () => {
     const other = mainnet();
     steps(other, 'swap 100 USDC to ETH on Base, then send half of what arrives to ' + ANA, [act.swap({ network: 'BASE', inputAsset: 'USDC', outputAsset: 'ETH', amount: '100' }), { ...send({ network: 'BASE', asset: 'ETH', amount: null, recipient: ANA }), share: PART }]);
     expect(inputs(quoted(other, '0.03').reply).map(input => input.amount)).toEqual(['100', '0.015']);
+    expect(other.state.referents.at(-1)?.command).toMatchObject({ shares: [null, 5000] });
   });
   it('a part of what an earlier step delivers is never taken from the wallet when no step delivers it', () => {
     const s = session();

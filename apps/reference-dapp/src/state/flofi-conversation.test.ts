@@ -78,7 +78,7 @@ function lifecycle(patch: Partial<ConversationBridge> = {}) {
   const base = { workflow: editor.workflow, context, source: { kind: 'public', state: { busy: false, error: null, retired: false, recoveryOnly: false, available: true, run: null } } as unknown as SimulationSource,
     authorization: { ...fixture.authorization, key: null, manifest: null, policy: null }, wallet: fixture.wallet, progress: null, invalidWorkflow: false, ...patch };
   const current = { ...base, execution: { ready: true, started: false, start: () => undefined, prompt: '', expiresAt: null } };
-  bridge = { ...base, simulate: simulate, simulationBlocked: null, connectWallet: () => undefined,
+  bridge = { ...base, sending: { evm: base.wallet.account, solana: null }, simulate: simulate, simulationBlocked: null, connectWallet: () => undefined,
     controls: { current, requesting: false, verifying: false, canContinue: false, canCheck: false, authorizing: false, requestFailed: false, live: null, ...controls } as unknown as ConversationBridge['controls'] };
 }
 /** The runtime's simulation starts (busy) and stays so until the test hands it a result. */
@@ -318,9 +318,8 @@ describe('BUILD-FLOFI-CONVERSATIONAL-001 conversational workflow', () => {
     await say('No');
     const chat = await say(`set ${editor.workflow.nodes[0]!.nodeId} amount 5`);
     expect(editor.workflow.revision).toBe(2);
-    // P1-03: before → after, and the edited card is the message's "View in plan" target.
+    // P1-03: before → after.
     expect(last(chat).text).toBe('Swap: 10 → 5 USDC.');
-    expect(last(chat).focus).toBe(editor.workflow.nodes[0]!.nodeId);
     expect(last(chat).notes).toContain('Any earlier simulation or review of this workflow no longer applies.');
     // The Review of revision 1 does not bind revision 2: "review" simulates again instead of presenting it.
     await say('Review workflow');
@@ -357,7 +356,7 @@ describe('BUILD-FLOFI-CONVERSATIONAL-001 conversational workflow', () => {
     expect(Object.hasOwn(portuguese, refusal.text)).toBe(true);
     expect(translate('PT', refusal.text, ...refusal.params ?? [])).toBe(portuguese[refusal.text]!.replace('{0}', 'Base Sepolia').replace('{1}', 'Base'));
   });
-  it('Copilot interpretations commit only through the validated command and say how FloFi read the words', async () => {
+  it('Copilot interpretations commit only through the validated command and say the slippage, the fee and the sending wallet, never how the words were read', async () => {
     f.respond = async () => ({ kind: 'PROPOSAL', text: 'Interpreted as “swap 3 USDC to WETH on Base Sepolia slippage 100 bps”. Review the proposal below: nothing changes until you apply it.',
       notes: ['Flofi swaps the ERC-20 WETH (wrapped ETH), not native ETH.'], options: [], sentence: 'swap 3 USDC to WETH on Base Sepolia slippage 100 bps',
       command: { type: 'ADD_SWAP', direction: 'USDC_TO_WETH', amount: '3', slippage: '100', source: 'CHAT', baseRevision: 0 } });
@@ -365,7 +364,8 @@ describe('BUILD-FLOFI-CONVERSATIONAL-001 conversational workflow', () => {
     expect(editor.workflow.revision).toBe(1); expect(f.propose).toEqual([]);
     expect(last(chat).role).toBe('ai');
     expect(last(chat).text).toMatch(/^Swap added to your workflow: 3 USDC/);
-    expect(last(chat).notes).toEqual(['Interpreted as “swap 3 USDC to WETH on Base Sepolia slippage 100 bps”.', 'Flofi swaps the ERC-20 WETH (wrapped ETH), not native ETH.']);
+    expect(last(chat).notes).toEqual(['Slippage: 1%', 'FloFi fee: up to 0.80%', 'Sending wallet: 0x1111…1111']);
+    expect(shownMessage(last(chat), 'PT').notes).toEqual(['Slippage: 1%', 'Taxa FloFi: até 0,80%', 'Carteira de envio: 0x1111…1111']);
     // BUILD-FLOFI-CHAT-E2E-FIX-002: native ETH named in a swap where no native path exists (a test network) is refused deterministically,
     // whatever an interpretation would say; nothing is committed. (BUILD-FLOFI-BRIDGE-LIVE-FIX-003: catalog mainnets have native ETH swaps.)
     const native = await say('swap 3 USDC to ETH on Base Sepolia slippage 100 bps');
@@ -537,6 +537,31 @@ describe('BUILD-FLOFI-CHAT-E2E-FIX-002 chat-first review and sequences', () => {
     render(); await flush(); chat = render();
     expect(chat.messages.some(message => message.text === 'Discarded. The step keeps its previous amount.')).toBe(true);
     expect(simulate).toHaveBeenCalledTimes(1);
+  });
+  it('KAN-130: a step that is still a draft is asked for its amount: it is never offered as an edit to discard, and no review starts', async () => {
+    await say('swap 1 USDC to WETH on Base Sepolia slippage 100 bps');
+    const nodeId = editor.workflow.nodes[0]!.nodeId, bridge = { nodeId: 'action-setup-1', step: 2, action: 'Bridge', value: '0 ETH', setup: true as const, empty: true };
+    const resolveEdit = vi.fn((id: string, apply: boolean) => { void apply; reviewedPatch = { ...reviewedPatch, pendingEdits: [bridge].filter(edit => edit.nodeId !== id) }; return null; });
+    reviewedPatch = { pendingEdits: [{ nodeId, step: 1, action: 'Swap', value: '2 USDC' }, bridge], resolveEdit }; lifecycle(reviewedPatch);
+    // The edit of the saved step is the one to discard; the draft of step 2 is not touched by it.
+    expect(last(await say('Review workflow')).text).toContain('2 USDC');
+    await say('Discard it');
+    expect(resolveEdit.mock.calls).toEqual([[nodeId, false]]);
+    render(); await flush(); const chat = render();
+    expect(last(chat).text).toBe('Step 2 (Bridge) still needs its amount. Tell me here or fill in its card.');
+    expect(last(chat).options ?? []).toEqual([]);
+    expect(simulate).not.toHaveBeenCalled();
+    // A change to step 1 does not offer the review of a plan that is not whole either; it can be taken back.
+    const changed = last(await say('swap 3 USDC to WETH on Base Sepolia slippage 100 bps'));
+    expect(changed.options).toEqual(['Undo this change']); expect(changed.question).toContain('still needs its amount');
+  });
+  it('KAN-130: a draft that has an amount can be applied, and "discard" keeps it in the workflow', async () => {
+    await say('swap 1 USDC to WETH on Base Sepolia slippage 100 bps');
+    const resolveEdit = vi.fn(() => null);
+    reviewedPatch = { pendingEdits: [{ nodeId: 'action-setup-1', step: 2, action: 'Bridge', value: '0.1 ETH', setup: true, empty: false }], resolveEdit }; lifecycle(reviewedPatch);
+    expect(last(await say('Review workflow')).options).toEqual(['Apply it']);
+    expect(last(await say('Discard it')).text).toBe('Step 2 (Bridge) stays in your workflow as a draft. To take it out, remove its card on the Canvas.');
+    expect(resolveEdit).not.toHaveBeenCalled(); expect(simulate).not.toHaveBeenCalled();
   });
   it('asks about the new draft if the pending swap direction changes before Apply', async () => {
     await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps');
@@ -1713,6 +1738,7 @@ describe('BUILD-FLOFI-SECURITY-0016-WALLET-RECOVERY-001 chat resumes after the d
  */
 describe('BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 Batch Payment in the chat', () => {
   const A = '0x2222222222222222222222222222222222222222', B = '0x3333333333333333333333333333333333333333';
+  const FACTS = ['FloFi fee: up to 0.80%', 'Sending wallet: 0x1111…1111'];
   const ATOMIC = 'It runs only as one atomic authorization of your wallet: every payment settles, or none does. Review every recipient before you authorize.';
   const ATOMIC_PT = 'Ele só executa como uma autorização atômica da sua carteira: todos os pagamentos são liquidados, ou nenhum. Revise cada destinatário antes de autorizar.';
   it('chat review L1: the exact `pay` confirmation lists each recipient and amount and the all-or-nothing rule', async () => {
@@ -1721,12 +1747,12 @@ describe('BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 Batch Payment in the c
     expect(editor.workflow.nodes.at(-1)!.actionType).toBe('asset.transfer.batch');
     // R09–R12: the batch is said as what was prepared (count, exact total, token, network), then every payment and the all-or-nothing rule.
     expect(last(chat).text).toBe('I prepared a batch payment of 0.003 ETH to 0x2222…2222 and 0x3333…3333.');
-    expect(last(chat).notes).toEqual(['2 recipients · 0.003 ETH · Base', `1. 0.001 ETH → ${A}`, `2. 0.002 ETH → ${B}`, ATOMIC]);
+    expect(last(chat).notes).toEqual(['2 recipients · 0.003 ETH · Base', `1. 0.001 ETH → ${A}`, `2. 0.002 ETH → ${B}`, ATOMIC, ...FACTS]);
     expect(last(chat).question).toBe('Would you like to add another recipient and amount, or review the payment?');
     expect(last(chat).options).toEqual(['Add a recipient', 'Review workflow', 'Undo this change']);
     // Chat review C4: switching the interface to Portuguese shows the all-or-nothing rule in Portuguese (never the English one reused), and back.
-    expect(shownMessage(last(chat), 'PT').notes).toEqual(['2 destinatários · 0,003 ETH · Base', `1. 0,001 ETH → ${A}`, `2. 0,002 ETH → ${B}`, ATOMIC_PT]);
-    expect(shownMessage(shownMessage(last(chat), 'PT'), 'EN').notes).toEqual(['2 recipients · 0.003 ETH · Base', `1. 0.001 ETH → ${A}`, `2. 0.002 ETH → ${B}`, ATOMIC]);
+    expect(shownMessage(last(chat), 'PT').notes).toEqual(['2 destinatários · 0,003 ETH · Base', `1. 0,001 ETH → ${A}`, `2. 0,002 ETH → ${B}`, ATOMIC_PT, 'Taxa FloFi: até 0,80%', 'Carteira de envio: 0x1111…1111']);
+    expect(shownMessage(shownMessage(last(chat), 'PT'), 'EN').notes).toEqual(['2 recipients · 0.003 ETH · Base', `1. 0.001 ETH → ${A}`, `2. 0.002 ETH → ${B}`, ATOMIC, ...FACTS]);
   });
   it('chat review L1: an interpreted Batch Payment keeps its per-recipient lines and atomic sentence in the confirmation', async () => {
     const command = { type: 'ADD_BATCH_PAYMENT', source: 'CHAT', baseRevision: 0,
@@ -1735,11 +1761,11 @@ describe('BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 Batch Payment in the c
       notes: ['Base uses real funds.'], options: [], sentence: 'batch payment of ETH to 2 recipients on Base', command });
     const chat = await say(`Send 0.001 ETH to ${A} and 0.002 ETH to ${B} on Base`);
     expect(editor.workflow.revision).toBe(1); expect(last(chat).role).toBe('ai');
-    // R09–R12: the confirmation's text says the prepared batch, so the "Interpreted as" line is not repeated; the model's own notes stay.
-    expect(last(chat).notes).toEqual(['2 recipients · 0.003 ETH · Base', `1. 0.001 ETH → ${A}`, `2. 0.002 ETH → ${B}`, ATOMIC, 'Base uses real funds.']);
+    // R09–R12: the confirmation's text says the prepared batch, so there is no "Interpreted as" line; the model's own notes stay.
+    expect(last(chat).notes).toEqual(['2 recipients · 0.003 ETH · Base', `1. 0.001 ETH → ${A}`, `2. 0.002 ETH → ${B}`, ATOMIC, ...FACTS, 'Base uses real funds.']);
     // Chat review C4: in Portuguese the payment lines keep their place and the all-or-nothing rule is the Portuguese one; the model's notes stay as written.
     expect(shownMessage(last(chat), 'PT').notes).toEqual(['2 destinatários · 0,003 ETH · Base', `1. 0,001 ETH → ${A}`, `2. 0,002 ETH → ${B}`,
-      ATOMIC_PT, 'Base uses real funds.']);
+      ATOMIC_PT, 'Taxa FloFi: até 0,80%', 'Carteira de envio: 0x1111…1111', 'Base uses real funds.']);
   });
   it('chat review M2: a `pay` refusal says why in English and Portuguese and never reaches the interpretation', async () => {
     const asked: string[] = [];
@@ -1767,7 +1793,7 @@ describe('BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 Batch Payment in the c
 
 /**
  * BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (R09–R12, P1-03): the product chat confirms a Batch Payment built and edited with saved recipients on the
- * SAME card (names from this page's own list, display only; count, exact total, token and network), retires an earlier Review, offers "View in plan"
+ * SAME card (names from this page's own list, display only; count, exact total, token and network), retires an earlier Review
  * and marks the changed card on the Canvas. The engine's own resolution is covered in `domain/copilot-batch-payment-recipients.test.ts`.
  */
 describe('R09–R12 / P1-03: Batch Payment with saved recipients in the product chat', () => {
@@ -1777,12 +1803,11 @@ describe('R09–R12 / P1-03: Batch Payment with saved recipients in the product 
   const payments = (...list: readonly (readonly [string, string])[]) => list.map(([recipient, amount]) => ({ recipient, amount }));
   const proposal = (command: Record<string, unknown>) => async () => ({ kind: 'PROPOSAL', text: 'x', notes: [], options: [], sentence: 'batch payment of ETH on Base', command });
   beforeEach(() => { f.recipients = [saved('Caio', CAIO, 'b'), saved('Dayane', DAYANE, 'c'), saved('Pedro', PEDRO, 'd')]; });
-  it('creates the batch, adds Pedro to the same card, says count · total · token · network in both languages and offers "View in plan"', async () => {
+  it('creates the batch, adds Pedro to the same card, says count · total · token · network in both languages', async () => {
     f.respond = proposal({ type: 'ADD_BATCH_PAYMENT', source: 'CHAT', baseRevision: 0, input: { network: 'Base', asset: 'ETH', payments: payments([CAIO, '0.002'], [DAYANE, '0.003']) } });
     let chat = await say('Envie 0.002 ETH para Caio e 0.003 ETH para Dayane pela Base.');
     const card = editor.workflow.nodes.at(-1)!.nodeId;
     expect(last(chat).text).toBe('I prepared a batch payment of 0.005 ETH to Caio and Dayane.');
-    expect(last(chat).focus).toBe(card);
     const pt = shownMessage(last(chat), 'PT');
     expect(pt.text).toBe('Preparei um pagamento em lote de 0,005 ETH para Caio e Dayane.');
     expect(pt.question).toBe('Deseja adicionar outro destinatário e valor ou revisar o pagamento?');
@@ -1798,7 +1823,6 @@ describe('R09–R12 / P1-03: Batch Payment with saved recipients in the product 
     expect(shownMessage(last(chat), 'PT').text).toBe('Pedro foi adicionado. Agora são 3 destinatários e um total de 0,006 ETH.');
     expect(shownMessage(last(chat), 'PT').question).toBe('Deseja adicionar mais alguém ou revisar?');
     expect(last(chat).notes).toContain(`3. 0.001 ETH → Pedro · ${PEDRO}`);
-    expect(last(chat).focus).toBe(card);
   });
   it('a recipient or amount change after a Review says the Review no longer applies, and "review" simulates the new list again', async () => {
     f.respond = proposal({ type: 'ADD_BATCH_PAYMENT', source: 'CHAT', baseRevision: 0, input: { network: 'Base', asset: 'ETH', payments: payments([CAIO, '0.002'], [DAYANE, '0.003']) } });

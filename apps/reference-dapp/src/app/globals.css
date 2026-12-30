@@ -2027,8 +2027,6 @@ button.wallet-option .wallet-option-status{border-color:var(--accent-line);backg
 .conversation-review-warnings [data-severity="blocking"]{color:var(--red)}
 .message p.conversation-review-note{margin-top:8px;color:var(--muted);font-size:12px}
 .message p.conversation-question{margin-top:10px}
-/* P1-03: the contextual "View in plan" of a chat change (the panel's quiet button style). */
-.message .chat-view-in-plan{display:inline-flex;margin-top:8px;min-height:32px;padding:0 10px;border-radius:6px;font-weight:700}
 
 /* BUILD0-UX-001: Build 0 (Chat) fills the workspace edge to edge (its own dotted field). */
 .main.build-entry-workspace{max-width:none;margin:0;padding:0}

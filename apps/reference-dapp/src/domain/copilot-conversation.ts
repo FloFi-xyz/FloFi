@@ -3,7 +3,7 @@ import { AGENT_COPY, agentTypedOf, BALANCE_ANSWER, changedAmount, contactNumber,
 import { holdsRecoveryPhrase } from './bip39-english';
 import { typesExportedKey, withoutExportedKeys } from './exported-keys';
 import { looksForSource, mostOf, needed, placeName, resolveSource, SOURCE_COPY, type FinancialAmount, type FinancialIntent, type FundingNeed, type FundingSource, type Signers } from './financial-intent';
-import { relativeAnswerIn, relativeAmountIn, relativeUnits, walletShare, type RelativeAmount } from './relative-amount';
+import { relativeAnswerIn, relativeAmountIn, relativeBasisPoints, relativeUnits, walletShare, type RelativeAmount } from './relative-amount';
 import { figureOfAnother, spokenNumbers, type WrittenPart } from './written-number';
 import { parseCloakIntent } from './cloak-intent';
 import { visualPlaceholders } from './copilot-visuals';
@@ -120,7 +120,7 @@ import { assetNamed, closeNamed, describePosition, halfNamed, liquidityRemovalNa
 import { readStepEdit, STEP_EDIT_COPY, type StepEdit } from './step-reference';
 import { detectLanguage, inPortuguese, readReplyLanguage } from './conversation-language';
 import { termAnswer, termQuestion } from './operation-terms';
-import { exactAmount } from './node-declaration';
+import { exactAmount, validShare } from './node-declaration';
 import { answerReadOnly, readOnlyQuestion, type ReadOnlyQuestion } from './assistant-answers';
 import { actionDiff, ADAPTATION_LIMITS, clarifiedAdaptation, confirmedAdaptation, correctionAdaptation, correctionCue, fieldsOfAction, inferredUse, mergeAdaptations, messageLanguage,
   NO_ADAPTATION, proposalReadings, type Adaptation, type AdaptationEvent, type LearningObservation, type ProposalReading, type ReadingField,
@@ -1380,7 +1380,10 @@ function proposedAgain(state: CopilotConversation, env: CopilotEnvironment, lang
   const m = copilotCopy(language), rebased = steps.map(step => ({ ...step, baseRevision: env.workflow.revision }) as Command);
   // What a funding plan pays stays exact while its last step is there (BUILD-FLOFI-UFA-004).
   const open = env.pending?.command, exact = open?.type === 'ADD_SEQUENCE' && open.exactLast && open.steps.at(-1)!.type === rebased.at(-1)!.type;
-  const command = rebased.length === 1 ? rebased[0]! : { type: 'ADD_SEQUENCE', steps: rebased, source: 'CHAT', baseRevision: env.workflow.revision, ...exact ? { exactLast: true } : {} } as Command;
+  // P03: a step that stays as it was keeps the part of the delivery it takes, while something still pays for it.
+  const asWritten = (step: Command) => JSON.stringify({ ...step, baseRevision: 0 }), paidNow = rebased.length > 1 ? fundedSteps(env, rebased) : [];
+  const shares = rebased.map((step, at) => { const was = open?.type === 'ADD_SEQUENCE' && open.shares ? open.steps.findIndex(item => asWritten(item) === asWritten(step)) : -1; return was >= 0 && paidNow[at] ? (open as Extract<Command, { type: 'ADD_SEQUENCE' }>).shares![was] ?? null : null; });
+  const command = rebased.length === 1 ? rebased[0]! : { type: 'ADD_SEQUENCE', steps: rebased, source: 'CHAT', baseRevision: env.workflow.revision, ...exact ? { exactLast: true } : shares.some(share => share !== null) ? { shares } : {} } as Command;
   const made = changedSteps(env, command), funded = fundedSteps(env, rebased), offset = workflowSteps(env.workflow, env.context).filter(step => step.kind !== 'TEMPLATE').length;
   if (made.length !== rebased.length) return refused(state, m, m.compositionUnsupported);
   const said = (spoken: CopilotLanguage) => made.map(step => stepSummary(step, spoken)), lost = funded.flatMap((paid, at) => !paid && paidBefore[at] ? [AGENT_COPY[language].ownBalance(offset + at + 1)] : []);
@@ -2131,10 +2134,12 @@ export function resolveWalletShare(state: CopilotConversation, env: CopilotEnvir
   return result.reply.command && step === undefined ? { ...result, reply: { ...result.reply, notes: [note, ...result.reply.notes] } } : result;
 }
 const withoutQuestion = (state: CopilotConversation) => state.transcript.at(-1)?.role === 'assistant' ? state.transcript.slice(0, -1) : state.transcript;
-const STEP_COPY = {
-  EN: { over: (asset: string) => `The other steps of this request leave less ${asset} than that share.`, part: (step: number, share: string, earlier: number) => `Step ${step} uses ${share} of what step ${earlier} delivers.`,
+export const STEP_COPY = {
+  EN: { second: 'The second quote is indicative. After settlement, simulation uses the amount received up to the cap shown.',
+    over: (asset: string) => `The other steps of this request leave less ${asset} than that share.`, part: (step: number, share: string, earlier: number) => `Step ${step} uses ${share} of what step ${earlier} delivers.`,
     indicative: 'Quoted amounts are indicative. Each later step uses what actually arrives, up to the limit shown.' },
-  PT: { over: (asset: string) => `Os outros passos deste pedido deixam menos ${asset} do que essa parte.`, part: (step: number, share: string, earlier: number) => `O passo ${step} usa ${share} do que o passo ${earlier} entrega.`,
+  PT: { second: 'A segunda cotação é indicativa. Após a liquidação, a simulação usa o valor recebido até o limite mostrado.',
+    over: (asset: string) => `Os outros passos deste pedido deixam menos ${asset} do que essa parte.`, part: (step: number, share: string, earlier: number) => `O passo ${step} usa ${share} do que o passo ${earlier} entrega.`,
     indicative: 'Os valores cotados são indicativos. Cada passo seguinte usa o que realmente chegar, até o limite mostrado.' },
 } as const;
 /** The request with the amount of one of its steps. */
@@ -2155,6 +2160,12 @@ function partOfDelivery(amount: string, share: AgentStep['share'], decimals: num
   const relative = walletShare(share, decimals);
   if (!relative) return null;
   try { const units = BigInt(parseTokenAmount(amount, decimals)), part = relative.kind === 'ALL' ? units : relativeUnits(units, relative); return part > 0n && part <= units ? formatTokenAmount(part.toString(), decimals) : null; } catch { return null; }
+}
+/** P03: that share as the run applies it to what really arrives, in whole basis points (rounded down, never up). Null: it takes all, or keeps a fixed amount back. */
+function shareOfDelivery(typed: Pick<AgentStep, 'share' | 'ofStep'>): number | null {
+  const relative = typed.share && typed.ofStep === true ? walletShare(typed.share, 0) : null;
+  const bps = relative && relative.kind !== 'ALL' && !('keep' in relative && relative.keep !== undefined) ? Number(relativeBasisPoints(relative)) : null;
+  return validShare(bps) ? bps : null;
 }
 /**
  * FloFi's open question for the most a step may use of what an earlier step delivers in another token, as the quote that answers it: the earlier step alone, for the
@@ -5829,7 +5840,8 @@ function authoredSequence(intent: CopilotIntentV2, plan: Extract<GoalPlan, { kin
   // Chat review M3: more sends than a sequence may hold are only ever one Batch Payment. When they are not one, the request is answered exactly as
   // before Batch Payment existed (`finishTurn` gives the interpretation's "too many steps" reply for this code).
   if (!plan && actions.length > COPILOT_LIMITS.maxActions) return failedWith(state, m, failureText(TOO_MANY_ACTIONS, language), TOO_MANY_ACTIONS);
-  const command = { type: 'ADD_SEQUENCE', steps, source: 'CHAT', baseRevision: env.workflow.revision } as Command;
+  const taken = steps.map((_, index) => agent && !plan && bound.has(index) && (bound.get(index) || extras.capFunded?.includes(index) && extras.computed?.includes(index)) ? shareOfDelivery(stepTyped(extras, index)) : null);
+  const command = { type: 'ADD_SEQUENCE', steps, source: 'CHAT', baseRevision: env.workflow.revision, ...taken.some(part => part !== null) ? { shares: taken } : {} } as Command;
   // The existing sequence runtime must take every step on its own, funded exactly as planned; otherwise this is not executable and FloFi says so.
   const sequence = workflowSequence(workflow, candidate => lintWorkflow(candidate, env.context));
   const added = sequence?.steps.slice(-steps.length) ?? [];
@@ -6892,9 +6904,7 @@ export function proposeHoldingSequence(result: AgentTurnResult, env: CopilotEnvi
   }
   if (steps.length !== 2) return result;
   const text = [c.goalIntro(2), ...steps.map((step, index) => c.goalStep(index + 1, stepSummary(step, language))), c.sequenceInterpreted].join(' ');
-  const note = language === 'PT' ? 'A segunda cotação é indicativa. Após a liquidação, a simulação usa o valor recebido até o limite mostrado.'
-    : 'The second quote is indicative. After settlement, simulation uses the amount received up to the cap shown.';
-  const selected = sealed(propose(state, env, command, sentence, text, [c.goalReasons.FUNDED_BY_PREVIOUS_STEP, c.goalReasons.EACH_STEP_REVIEWED, c.goalReasons.REAL_FUNDS, note, ...ways ? feeNotes(ways, networkLines(ways), language) : [SOURCE_COPY[language].networkFees]],
+  const selected = sealed(propose(state, env, command, sentence, text, [c.goalReasons.FUNDED_BY_PREVIOUS_STEP, c.goalReasons.EACH_STEP_REVIEWED, c.goalReasons.REAL_FUNDS, STEP_COPY[language].second, ...ways ? feeNotes(ways, networkLines(ways), language) : [SOURCE_COPY[language].networkFees]],
     copilotCopy(language).subject.request), env);
   return selected.reply.command === command ? { ...selected, reply: { ...selected.reply, ...keptForSurface(result.reply), ...ways ? costsOf(ways, networkLines(ways)) : {} } } : result;
 }

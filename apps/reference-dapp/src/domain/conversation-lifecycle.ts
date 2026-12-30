@@ -597,7 +597,7 @@ function beforeAfter(before: Workflow, old: Workflow['nodes'][number], after: Wo
   }
   return changes.length ? changes.join(' · ') : null;
 }
-/** P1-03: the visible steps a chat change added or edited (the cards the Canvas highlights and "View in plan" brings into view), in plan order. */
+/** P1-03: the visible steps a chat change added or edited (the cards the Canvas highlights), in plan order. */
 export function chatChangedSteps(before: Pick<Workflow, 'nodes'>, after: Workflow): string[] {
   return composerActions(after).filter(node => { const old = before.nodes.find(item => item.nodeId === node.nodeId); return !old || JSON.stringify(old) !== JSON.stringify(node); })
     .map(node => node.nodeId);
@@ -605,8 +605,8 @@ export function chatChangedSteps(before: Pick<Workflow, 'nodes'>, after: Workflo
 /**
  * P1-03: the other steps an edit of existing steps affects, each named with what that means. A step that spends an edited step's output (its input
  * references that output, a resource edge links them, or the sequence funds it with that step's delivery) is an enforceable financial dependency:
- * its amount is recalculated at the next review. A step that only runs after it (an ordering dependency) is a temporal connection: its own values do
- * not change. Added and removed steps are said by `describeChatChange` itself.
+ * its amount is recalculated at the next review. A step that only runs after it keeps its own values, so nothing is said of it (P05). Added and removed
+ * steps are said by `describeChatChange` itself.
  */
 export function chatChangeDependents(before: Workflow, after: Workflow, context: ReviewContext, language: ConversationLanguage, fundedBy: ReadonlyMap<string, readonly string[]> = new Map()): string[] {
   const c = conversationCopy(language), ordered = composerActions(after);
@@ -620,10 +620,8 @@ export function chatChangeDependents(before: Workflow, after: Workflow, context:
     if (edited.has(node.nodeId)) continue;
     const spends = [...edited].some(id => node.inputs.some(input => input.kind === 'OUTPUT_REFERENCE' && input.value.nodeId === id)
       || after.resourceEdges.some(edge => edge.fromNodeId === id && edge.toNodeId === node.nodeId) || (fundedBy.get(node.nodeId) ?? []).includes(id));
-    const waits = [...edited].some(id => node.dependencies.includes(id));
     const action = label(language, composerSummary(after, node, context).action);
     if (spends) lines.push(c.spendsOutput(index + 1, action));
-    else if (waits) lines.push(c.runsAfter(index + 1, action));
   }
   return lines;
 }

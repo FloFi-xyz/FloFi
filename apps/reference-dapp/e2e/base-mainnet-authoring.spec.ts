@@ -109,11 +109,10 @@ async function ask(page: Page, text: string) {
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
 }
 const copilotSays = (page: Page) => page.getByRole('log', { name: 'Conversation' }).locator('.message.ai').last();
-/** BUILD-FLOFI-CONVERSATIONAL-001: each interpretation is committed at once; FloFi says how it read the words and what it added. */
-async function expectProposal(page: Page, interpreted: string, change: string) {
-  await expect(copilotSays(page)).toContainText(interpreted);
+/** BUILD-FLOFI-CONVERSATIONAL-001: each interpretation is committed at once; FloFi says what it added. */
+async function expectProposal(page: Page, ...change: string[]) {
   await expect(copilotSays(page)).toContainText(CHAT_COMMITTED);
-  await expect(copilotSays(page)).toContainText(change);
+  for (const part of change) await expect(copilotSays(page)).toContainText(part);
 }
 
 // BUILD-BASE-001 (owner addendum): the product Copilot on committed replay answers (no model is called). FloFi resolves each token the user
@@ -126,7 +125,7 @@ test('the Copilot authors Base actions from normal language: a list token by nam
     await openBuilder(page);
     const recipient = '0x3333333333333333333333333333333333333333';
     await ask(page, 'Please swap 100 USDC for Coinbase Wrapped BTC on Base');
-    await expectProposal(page, 'Interpreted as “swap 100 USDC to cbBTC on Base slippage 100 bps”', 'cbBTC');
+    await expectProposal(page, 'Swap added to your workflow: 100 USDC', 'cbBTC');
     await expect(copilotSays(page)).toContainText('“Coinbase Wrapped BTC” is cbBTC (Coinbase Wrapped BTC) in the official Base catalog.');
     // BUILD-FLOFI-PRODUCT-POLISH-006 (P01, intentional): a swap answer keeps only its operation, the catalog identity and the slippage; the
     // wallet-signing boundary is stated by the Review and the wallet itself (FIX-02 still keeps it on transfers, lending and liquidity).
@@ -134,17 +133,17 @@ test('the Copilot authors Base actions from normal language: a list token by nam
     await expect(copilotSays(page)).not.toContainText('Real funds on Base');
     await ask(page, 'Quero colocar 100 USDC e 50 Aerodrome num pool da Uniswap na Base com taxa de 0,3%');
     // A09 (intentional): FloFi answers in the language the request is written in (Portuguese here), whatever the interface language.
-    await expectProposal(page, 'Interpretado como “add liquidity 100 USDC and 50 AERO on Base fee 0.3% slippage 100 bps”', 'AERO');
+    await expectProposal(page, 'Adicionado ao seu fluxo', 'AERO');
     await ask(page, `Please lend 25 USDC on Aave on Base for ${recipient}`);
-    await expectProposal(page, `Interpreted as “supply 25 USDC to Aave on Base beneficiary ${recipient}”`, 'Supply added to your workflow: 25 USDC');
+    await expectProposal(page, 'Supply added to your workflow: 25 USDC', recipient);
     await ask(page, `Please send 0.01 ETH on Base over to ${recipient}`);
-    await expectProposal(page, `Interpreted as “transfer 0.01 ETH on Base to ${recipient}”`, '0.01 ETH');
+    await expectProposal(page, '0.01 ETH', recipient);
     await ask(page, 'Move 20 USDC from Arbitrum over to Base');
-    await expectProposal(page, 'Interpreted as “bridge 20 USDC from Arbitrum to Base via auto slippage 100 bps”', '20 USDC');
+    await expectProposal(page, 'Bridge added to your workflow: 20 USDC', 'Arbitrum');
     // Each request became one committed revision; the swap is in the canonical IR with cbBTC's chain + address. A repeated request is a new step.
     await expect(page.locator('.summary-bar')).toHaveAttribute('data-workflow-revision', '5');
     await ask(page, 'Please swap 100 USDC for Coinbase Wrapped BTC on Base');
-    await expectProposal(page, 'Interpreted as “swap 100 USDC to cbBTC on Base slippage 100 bps”', 'cbBTC');
+    await expectProposal(page, 'Swap added to your workflow: 100 USDC', 'cbBTC');
     await expect(page.locator('.summary-bar')).toHaveAttribute('data-workflow-revision', '6');
     const ir = await readWorkflowIr(page);
     expect(ir).toContain('0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf');

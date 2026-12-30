@@ -115,7 +115,7 @@ test.describe('UX-001 / UX-005 Send card and destination', () => {
     await expect(answer()).toContainText('Which Arbitrum One wallet should I send it to? Paste its full address.');
     await expect(page.getByRole('button', { name: /^Review proposed change:/ })).toHaveCount(0);
     await say(page, MIXED);
-    await expect(answer()).toContainText(`Interpreted as “transfer 5 USDC on Arbitrum One to ${MIXED.toLowerCase()}”`);
+    await expect(answer()).toContainText(`Recipient: ${MIXED.toLowerCase()}`);
     await expect(answer()).toContainText(CHAT_COMMITTED);
     await expect(cards(page).first().getByRole('textbox', { name: 'To', exact: true })).toHaveValue(MIXED.toLowerCase());
     await expectCanonicalSend(page, MIXED.toLowerCase());
@@ -123,7 +123,7 @@ test.describe('UX-001 / UX-005 Send card and destination', () => {
     await openBuilder(page); await expect(conversation(page)).toContainText('Hi FloFier!');
     const recipient = '0x3333333333333333333333333333333333333333';
     await say(page, 'Please Send 5 USDC on Arbitrum to ' + recipient);
-    await expect(answer()).toContainText('Interpreted as'); await expect(answer()).toContainText(CHAT_COMMITTED);
+    await expect(answer()).toContainText(CHAT_COMMITTED);
     await expect(cards(page).first().getByRole('textbox', { name: 'To', exact: true })).toHaveValue(recipient);
     await expectCanonicalSend(page, recipient);
     await assertPassiveWallet(page); networkGuard.assertClean();
@@ -158,7 +158,6 @@ test.describe('UX-006 chat authoring in the empty Canvas', () => {
     const empty = page.locator('.build-flow-surface .canvas-empty'), artifact = page.getByRole('button', { name: /^Review proposed change:/ });
     await expect(empty).toContainText('Start your workflow'); await expect(actionsCount(page)).toHaveText('0 steps');
     await say(page, 'Swap 5 USDC for WETH on Base');
-    await expect(conversation(page).locator('.message.ai').last()).toContainText('Interpreted as');
     await expect(conversation(page).locator('.message.ai').last()).toContainText('Swap added to your workflow: 5 USDC');
     await expect(artifact).toHaveCount(0); await expect(empty).toHaveCount(0);
     await expect(actionsCount(page)).toHaveText('1 step'); await expect(cards(page)).toHaveCount(1);

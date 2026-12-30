@@ -143,7 +143,8 @@ for (const language of ['EN', 'PT'] as const) {
       await committed(page, 1);
       const collect = conversation(page).locator('.message:not(.you)', { hasText: W.collected }).last();
       await expect(collect).toContainText(W.wallet);
-      await expect(collect).toContainText(W.flow);
+      // P05: how a simulation works is not repeated in the chat.
+      await expect(collect).not.toContainText(W.flow);
       await expect(collect).toContainText(W.mocked);
       await expect(card(page)).toHaveCount(1);
       await expect(card(page)).toHaveAttribute('data-position-operation', 'COLLECT');

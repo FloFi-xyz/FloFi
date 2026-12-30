@@ -5,7 +5,7 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { AccountSessionToken } from '../accounts/account-session';
 import type { PlatformStateHost } from './platform-state-host';
-import { acquisition } from '../domain/cookie-choice';
+import { ACQUISITION_SOURCES, acquisition } from '../domain/cookie-choice';
 
 export function ingestion(env: Readonly<Record<string, string | undefined>>) {
   const { FLOFI_POSTHOG_HOST: host, FLOFI_POSTHOG_TOKEN: token, FLOFI_POSTHOG_SECRET: secret } = env;
@@ -21,7 +21,7 @@ export function campaignOf(header: string | null): Campaign {
     const input = JSON.parse(header);
     const safe = acquisition(new URLSearchParams(input), '');
     const source = input.source;
-    if (['Direct', 'Other', 'Unknown', 'LinkedIn', 'X', 'Partners'].includes(source)) return { ...safe, source };
+    if (ACQUISITION_SOURCES.includes(source)) return { ...safe, source };
   } catch { /* discard the entire malformed campaign */ }
   return { source: 'Unknown' };
 }
@@ -66,6 +66,18 @@ async function transitions({ db, tenantId }: PlatformStateHost, account: string,
 type Cursor = { login: string | null; grant: string; campaign: Campaign; id: string; connected: boolean; since: number; checked: number; visit: number };
 const digest = (secret: string, ...parts: string[]) => createHmac('sha256', secret).update(JSON.stringify(parts)).digest('hex');
 export const tenantTag = (secret: string, tenant: string) => digest(secret, 'tenant', tenant);
+
+/** The person an account is in PostHog. */
+export const personOf = (secret: string, tenant: string, accountId: string) => digest(secret, 'account', tenant, accountId);
+
+/**
+ * KAN-155: the mark of a browser where a team account signed in, so its signed-out visits stop counting. It holds for the consent it was made under only, names
+ * nobody, and goes when that consent does.
+ */
+export const internalMark = (secret: string, tenant: string, grant: string) => digest(secret, 'internal', tenant, grant);
+export function isInternalMark(secret: string, tenant: string, grant: string, value: string | undefined): boolean {
+  return Boolean(value && /^[a-f0-9]{64}$/.test(value) && timingSafeEqual(Buffer.from(value), Buffer.from(internalMark(secret, tenant, grant))));
+}
 
 function restore(secret: string, tenant: string, grant: string, cookie: string | undefined): Cursor | null {
   const [data, mac] = cookie?.split('.') ?? [];
@@ -114,11 +126,29 @@ async function claimable({ db, tenantId }: PlatformStateHost, account: string, f
 }
 
 type Config = NonNullable<ReturnType<typeof ingestion>>;
+/**
+ * KAN-155: the visits this very browser made signed out, under this consent, before a team account signed in are counted as that account's (its signed cursor names
+ * them), the assumption every sign-in makes. They are linked to the account
+ * (the link every sign-in makes), whose person the report leaves out. Nothing is deleted. False only when the link could not be sent, so it is tried again.
+ */
+export async function linkTeamVisits(config: Config, tenant: string, accountId: string, grant: string, cookie: string | undefined, now: number, send = fetch): Promise<boolean> {
+  const { secret, token, host } = config;
+  const previous = restore(secret, tenant, grant, cookie);
+  if (!previous || previous.connected) return true;
+  const hex = digest(secret, tenant, previous.id, '$identify', 'team');
+  const response = await send(host + '/batch/', { method: 'POST', headers: { 'content-type': 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(2000),
+    body: JSON.stringify({ api_key: token, batch: [{ event: '$identify', uuid: `${hex.slice(0,8)}-${hex.slice(8,12)}-4${hex.slice(13,16)}-8${hex.slice(17,20)}-${hex.slice(20,32)}`,
+      timestamp: new Date(now).toISOString(), properties: { distinct_id: personOf(secret, tenant, accountId), $anon_distinct_id: previous.id,
+        flofi_tenant: tenantTag(secret, tenant), $geoip_disable: true } }] }) });
+  return response.ok;
+}
+
 export async function collect(config: Config, host: PlatformStateHost, session: AccountSessionToken | null,
-  grant: string, cookie: string | undefined, campaign: Campaign, now: number, send = fetch, pageLoad = true, proof?: string): Promise<{ cursor: string; proof: string | null } | null> {
+  grant: string, cookie: string | undefined, campaign: Campaign, now: number, send = fetch, pageLoad = true, proof?: string,
+  /** KAN-155: a team account signed in from this browser under this consent. Its anonymous visits are the team's, never this person's, and this sign-in came after the consent. */ internal = false): Promise<{ cursor: string; proof: string | null } | null> {
   const { secret, token, host: origin } = config;
-  const previous = restore(secret, host.tenantId, grant, cookie);
-  const account = session && digest(secret, 'account', host.tenantId, session.accountId);
+  const restored = restore(secret, host.tenantId, grant, cookie), previous = internal && !restored?.connected ? null : restored;
+  const account = session && personOf(secret, host.tenantId, session.accountId);
   const login = session && digest(secret, 'session', host.tenantId, session.sessionId);
   const reset = previous?.connected && previous.id !== account;
   const prior = reset ? null : previous;
@@ -136,7 +166,7 @@ export async function collect(config: Config, host: PlatformStateHost, session: 
   if (!prior || visit !== prior.visit) add('site_visited', String(visit), now, { ...first, $set_once: { flofi_source: first.source } }, prior?.id ?? id);
   if (account && session && login && prior?.login !== login) {
     if (prior && !prior.connected) add('$identify', prior.id, now, { $anon_distinct_id: prior.id });
-    if (session.authenticatedAt >= Math.floor((previous?.since ?? now) / 1000)) add('account_connected', login, Math.max(since, session.authenticatedAt * 1000));
+    if (internal && !previous || session.authenticatedAt >= Math.floor((previous?.since ?? now) / 1000)) add('account_connected', login, Math.max(since, session.authenticatedAt * 1000));
   }
   const known = session ? verifiedRuns(secret, host.tenantId, session, grant, proof) : new Map<string, number>();
   const start = session ? Math.max(since, session.authenticatedAt * 1000) : now;

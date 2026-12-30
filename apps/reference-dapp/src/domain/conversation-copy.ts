@@ -14,7 +14,6 @@ export type ConversationCopy = {
    * (a temporal connection: its own values do not change).
    */
   readonly othersKept: string; readonly edited: (action: string, change: string) => string; readonly spendsOutput: (step: number, action: string) => string;
-  readonly runsAfter: (step: number, action: string) => string;
   /** R09–R12: the Batch Payment confirmation's answer that adds a recipient, and what FloFi asks then. */
   readonly addRecipient: string; readonly addRecipientPrompt: string;
   /** BUILD-FLOFI-CHAT-E2E-DASHBOARD-UX-001: after a final completed result, the next steps the side chat offers to keep building. */
@@ -42,7 +41,7 @@ export type ConversationCopy = {
   readonly stepReadyNext: (next: number) => string;
   readonly workflowCompleted: (total: number) => string; readonly awaitingDelivery: (current: number) => string;
   readonly stepStopped: (current: number, total: number) => string;
-  readonly editPending: (step: number, action: string, value: string) => string; readonly applyEdit: string; readonly discardEdit: string;
+  readonly editPending: (step: number, action: string, value: string) => string; readonly draftIncomplete: (step: number, action: string) => string; readonly draftKept: (step: number, action: string) => string; readonly applyEdit: string; readonly discardEdit: string;
   readonly editApplied: string; readonly editDiscarded: string; readonly proposalDiscarded: string; readonly proposalGone: string; readonly editRefused: (reason: string) => string; readonly editQuestion: string;
   readonly switchNetworkFor: (wallet: string | null, network: string) => string; readonly switchFailed: (reason: string) => string; readonly switched: (network: string) => string;
   readonly checkingProviders: string;
@@ -108,7 +107,6 @@ const en: ConversationCopy = {
   edited: (action, change) => `${action}: ${change}.`,
   othersKept: 'The other steps did not change.',
   spendsOutput: (step, action) => `Step ${step} (${action}) uses this step’s output, so its amount is recalculated at the next review.`,
-  runsAfter: (step, action) => `Step ${step} (${action}) only runs after this step; its own values stay as they are.`,
   addRecipient: 'Add a recipient',
   addRecipientPrompt: 'Tell me who to add and how much, for example “add 10 USDC for Pedro”.',
   afterExecution: 'What would you like to do next? Add another action to keep building this workflow (what already executed is not sent again), change it, or create a new workflow.',
@@ -184,6 +182,8 @@ const en: ConversationCopy = {
   workflowCompleted: total => `All ${total} steps completed.`,
   awaitingDelivery: current => `Step ${current} is confirmed. Waiting for the delivery before the next step.`,
   stepStopped: (current, total) => `Step ${current} of ${total} did not complete, so the steps after it were not started. Steps before it stay executed.`,
+  draftIncomplete: (step, action) => `Step ${step} (${action}) still needs its amount. Tell me here or fill in its card.`,
+  draftKept: (step, action) => `Step ${step} (${action}) stays in your workflow as a draft. To take it out, remove its card on the Canvas.`,
   editPending: (step, action, value) => `Step ${step} (${action}) has an amount you typed but did not apply: ${value}.`,
   applyEdit: 'Apply it', discardEdit: 'Discard it',
   proposalDiscarded: 'Discarded. Your workflow is unchanged.', proposalGone: 'This change is no longer pending. Your workflow is as shown on the Canvas.',
@@ -259,7 +259,6 @@ const pt: ConversationCopy = {
   edited: (action, change) => `${action}: ${change}.`,
   othersKept: 'As outras etapas não mudaram.',
   spendsOutput: (step, action) => `A etapa ${step} (${action}) usa o resultado desta etapa, então o valor dela é recalculado na próxima revisão.`,
-  runsAfter: (step, action) => `A etapa ${step} (${action}) só é executada depois desta; os valores dela continuam os mesmos.`,
   addRecipient: 'Adicionar destinatário',
   addRecipientPrompt: 'Diga quem adicionar e quanto, por exemplo “adicione 10 USDC para Pedro”.',
   afterExecution: 'O que quer fazer agora? Adicione outra ação para continuar este fluxo (o que já foi executado não é reenviado), altere-o ou crie um novo fluxo.',
@@ -334,6 +333,8 @@ const pt: ConversationCopy = {
   workflowCompleted: total => `As ${total} etapas foram concluídas.`,
   awaitingDelivery: current => `A etapa ${current} está confirmada. Aguardando a entrega antes da próxima etapa.`,
   stepStopped: (current, total) => `A etapa ${current} de ${total} não foi concluída, então as etapas seguintes não foram iniciadas. As etapas anteriores continuam executadas.`,
+  draftIncomplete: (step, action) => `Falta o montante da etapa ${step} (${action}). Diga aqui ou preencha no card.`,
+  draftKept: (step, action) => `A etapa ${step} (${action}) continua no fluxo como rascunho. Para tirá-la, remova o card no Canvas.`,
   editPending: (step, action, value) => `A etapa ${step} (${action}) tem um montante digitado que não foi aplicado: ${value}.`,
   applyEdit: 'Aplicar', discardEdit: 'Descartar',
   proposalDiscarded: 'Descartado. O seu fluxo não mudou.', proposalGone: 'Esta alteração já não está pendente. O seu fluxo está como aparece no Canvas.',
