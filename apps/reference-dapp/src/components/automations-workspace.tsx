@@ -26,6 +26,7 @@ import type { Command } from '../domain/commands';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import { useLocale } from '../i18n/locale';
 import { automationRunLabel, pendingSignatures } from './automation-run-status';
+import { ScheduledPayments } from './scheduled-payments';
 import { WalletProof, type useWalletProof } from './wallet-proof';
 import { ZoneChoice } from './zone-choice';
 import { ChosenDays, FirstDateInput, MonthDaySelect, ScheduleOutlook } from './schedule-fields';
@@ -1369,6 +1370,7 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
                   {o.approval?.runs.map(r => <span key={r.executionId}> · {t(automationRunLabel(r))} · <a href={`/app/dashboard/runs/${encodeURIComponent(r.executionId)}`}>{t('Open run')}</a></span>)}</li>)}</ul>
               </section>;
   const [automaticLocked, lockAutomatic] = useState(false);
+  const solanaOwner = owner?.namespace === 'solana' ? owner : other?.namespace === 'solana' ? other : null;
   const delegationReady = delegation.overview?.availability.enabled === true;
   // ADR-0012: whether what is in the form now can be automatic. Without it the choice stays "Ask every time", with the reason beside it.
   const automaticKnown = proven && heldDraft !== null && Boolean(delegation.overview || delegation.code), automaticWhy = !automaticKnown ? null : automaticIssue({ kind: creating ?? 'SCHEDULED_DCA', several: heldDraft.kind === 'PRICE_TRIGGER' && heldDraft.several === true, action: heldDraft.source === 'SUPPLY' ? { kind: 'SUPPLY', network: heldDraft.network ?? '' }
@@ -1514,6 +1516,9 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
               </section>}
               {!showSignatures && recentPanel}
             </>}
+    {/* ADR-0014: signed in advance by the main Solana wallet, so it is not one of the routines above, and it does not wait for them: a plan can be paused and cancelled also where automations are off or could not be
+        read. Draws nothing where the deployment does not offer it. While the page asks for the wallet's proof, that comes first. */}
+    {solanaOwner && !verificationRequired && <ScheduledPayments key={solanaOwner.address} owner={solanaOwner} proof={solanaOwner === owner ? proof : otherWallet?.proof}/>}
   </section>;
 }
 

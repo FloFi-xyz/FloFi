@@ -17,7 +17,9 @@ const asked = (kit: ReturnType<typeof reservedAcceptanceOf>, at = now) => Object
 describe('reserved Solana runs, as Privy documents its rules', () => {
   it.each([['USDC', '25000000'], ['SOL', '250000000']])('%s: signs the due run alone, and refuses another window, account, recipient, token, program and every other instruction', (asset, amount) => {
     const kit = reservedAcceptanceOf(input(asset, amount)), signed = asked(kit);
-    for (const { id, expect: wanted } of kit.cases) expect(signed[id], id).toBe(wanted !== 'DENY');
+    // The rule Privy documents reads one instruction at a time, so it cannot ask for the ownership proof beside the payment: it signs a run without it. By that rule alone option A2 is NOT accepted.
+    const decides = 'the-due-run-without-its-ownership-proof'; expect(signed[decides]).toBe(true);
+    for (const { id, expect: wanted } of kit.cases) if (id !== decides) expect(signed[id], id).toBe(wanted !== 'DENY');
   });
   it('never has two runs open together, at any second of the plan and at its edges, and none before or after it', () => {
     const { policy, plan } = reservedAcceptanceOf(usdc), open = (at: number) => plan.runs.filter(run => at >= run.from && at < run.until).length;

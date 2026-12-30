@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- BUILD-FLOFI-DATABASE-LEAST-PRIVILEGE-001. Transaction-local policy for the version 51 schema (BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 adds 0037
+-- BUILD-FLOFI-DATABASE-LEAST-PRIVILEGE-001. Transaction-local policy for the version 52 schema (BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 adds 0037
 -- and, in its completion, 0038: the runtime records authorized fee bases and drives fee collection on the ledger's checked transitions;
 -- BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 adds 0039, which redefines only the non-SECURITY-DEFINER snapshot predicate: no privilege changes;
 -- BTC-NATIVE-001 adds 0040, which widens only two CHECK constraints of flofi_account_recipients: no table, column or privilege changes;
@@ -20,6 +20,8 @@
 -- admin operations read them and bind only email_id to the outbox. No role deletes one: rows leave only through their foreign-key cascades.)
 -- BUILD-FLOFI-AGENTIC-RAG-001 adds 0050, four tables of published documentation: the runtime reads them and, on the worker, adds documents, versions and
 -- passages, updates only a document's row, the end of a version's use and the worker's claim, and deletes the oldest versions. No other role has access.
+-- BUILD-FLOFI-AUTOMATION-SOLANA-003 adds 0052, two tables of scheduled Solana payments: the runtime creates, reads and updates a plan and its signed payments, and deletes plans that are over (their
+-- payments go by the foreign key). Admin operations read and delete plans for a privacy request, and never see a payment. No other role has access.
 -- Table flags are SELECT (S), INSERT (I), UPDATE (U), DELETE (D). Column grants follow separately.
 SET LOCAL search_path = pg_catalog, pg_temp;
 SELECT pg_catalog.set_config('flofi_acl.policy', (
@@ -154,6 +156,8 @@ SELECT pg_catalog.set_config('flofi_acl.policy', (
       ('privacy_requests',                              '',     '',     'SI',   ''),
       ('privacy_retention_activations',                 '',     '',     'SI',   ''),
       ('saved_workflows',                               'SIUD', 'S',    '',     ''),
+      ('scheduled_payment_plans',                       'SIUD', '',     'SD',   ''),
+      ('scheduled_payments',                            'SIU',  '',     '',     ''),
       ('schema_migrations',                             'S',    'S',    'S',    'S'),
       ('studio_certifications',                         'S',    'SI',   'S',    ''),
       ('studio_integration_events',                     'SI',   'S',    'S',    ''),
@@ -228,7 +232,7 @@ SELECT pg_catalog.set_config('flofi_acl.policy', (
       ('runtime', 'platform_fee_ledger', 'UPDATE', 'state collection version'),
       ('runtime', 'workflows', 'UPDATE', 'last_seen_at')
     ) AS acl(role_key, table_name, privilege, columns)),
-    'ledger_sha256', jsonb_build_array('5359dbb1299fc59c2049113871c3a10fe639b43261ccb16ac2ed2bd770ef77b8', 'da8b580971bc727ca9f65f3eb64cffe0f57ce315adc517a1305882ed7a995aa9'),
+    'ledger_sha256', jsonb_build_array('bb795b7af9d83d8513425a777a3a2adaa34d77500265c3c02539d5518f851b08', '030e656cc819f273a8b332847574109af9e5fb370249ebc7c1809d05893f069b'),
     'purges', jsonb_build_array('purge_unstarted_execution(text,text,text)', 'purge_unsubmitted_workflow_run(text,text,text)'),
     -- PostgreSQL 18 catalog fingerprints. Role names are normalized to their keys before hashing.
     'history_guard_sha256', 'ad86c7e2322fc22248d4a79acbd52f9c3064fc88e2962552eb313e699a7be552',

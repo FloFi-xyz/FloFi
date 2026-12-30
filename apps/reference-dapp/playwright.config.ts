@@ -243,8 +243,10 @@ if (automationHarness) {
   process.env.FLOFI_E2E_AUTOMATION_SECRET ??= randomBytes(32).toString('hex');
   process.env.FLOFI_E2E_AUTOMATION_DISPATCH_TOKEN ??= randomBytes(24).toString('base64url');
   process.env.FLOFI_E2E_AUTOMATION_PRICES ??= join(mkdtempSync('/tmp/flofi-automation-e2e-'), 'prices.json');
+  // ADR-0014: scheduled Solana payments, on the spec's own Solana double (127.0.0.1:8591) and a key of this run. Offered only once the spec applies optional migration 0052.
+  process.env.FLOFI_E2E_SCHEDULED_PAYMENTS_KEY ??= randomBytes(32).toString('base64');
 }
-const automationServerEnv = automationHarness ? { FLOFI_AUTOMATIONS: 'enabled', FLOFI_AUTOMATION_SECRET: process.env.FLOFI_E2E_AUTOMATION_SECRET!,
+const automationServerEnv = automationHarness ? { FLOFI_SCHEDULED_PAYMENTS: 'enabled', FLOFI_SCHEDULED_PAYMENTS_KEY: process.env.FLOFI_E2E_SCHEDULED_PAYMENTS_KEY!, FLOFI_SCHEDULED_PAYMENTS_TEST_RPC: 'http://127.0.0.1:8591/', FLOFI_AUTOMATIONS: 'enabled', FLOFI_AUTOMATION_SECRET: process.env.FLOFI_E2E_AUTOMATION_SECRET!,
   FLOFI_PUBLIC_ORIGIN: E2E_APP_ORIGIN, FLOFI_AUTOMATION_TEST_CLOCK: 'enabled', FLOFI_AUTOMATION_PRICE_SOURCE: 'fixture',
   FLOFI_AUTOMATION_PRICE_FIXTURE: process.env.FLOFI_E2E_AUTOMATION_PRICES!,
   FLOFI_AUTOMATION_DISPATCH_TOKEN_SHA256: createHash('sha256').update(process.env.FLOFI_E2E_AUTOMATION_DISPATCH_TOKEN!).digest('hex') } : {};

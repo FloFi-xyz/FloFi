@@ -220,6 +220,20 @@ export async function floFiEvmBroadcast(signing: unknown, raw: unknown): Promise
   } catch (cause) { return failure(cause, 'FLOFI_WALLET_SUBMISSION_UNKNOWN'); }
 }
 
+/**
+ * BUILD-FLOFI-AUTOMATION-SOLANA-003 (ADR-0014): before Privy shows one transaction of a scheduled Solana payment plan. The wallet is this account's own, this browser proved it, and the transaction is byte for byte one
+ * its plan is waiting for (`scheduled-payments/service.ts`). What Privy's screen says is written there, from the plan. Signing the same bytes twice gives the same signature, so there is nothing to claim.
+ */
+export async function floFiScheduledPaymentGate(address: string, planId: string, wire: string): Promise<Result<import('../scheduled-payments/views').SigningView>> {
+  try {
+    assertExecutionEnabled();
+    const { host, session } = await signedIn();
+    if (!host.privy || !(await accountManagedWallets(host, session)).some(wallet => wallet.ecosystem === 'solana' && wallet.address === address)) fail('FLOFI_WALLET_ACCOUNT_MISMATCH');
+    const { scheduledPaymentOperation } = await import('../server/scheduled-payment-operation');
+    return await scheduledPaymentOperation('signing', [planId, wire], { namespace: 'solana', address });
+  } catch (cause) { return failure(cause, 'FLOFI_WALLET_REVIEW_UNAVAILABLE'); }
+}
+
 /** Managed deposits have a public on-chain amount and output commitment. Only those public fields and an
  * operation identifier enter the server review. Never send note salts, the viewing key or the account signature. */
 type Deposit = import('../server/cloak-deposit').ManagedDeposit;

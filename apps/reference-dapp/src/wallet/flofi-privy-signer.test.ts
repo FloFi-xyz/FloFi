@@ -11,7 +11,8 @@ import { classifySigningFailure } from './flofi-signing';
 import { solanaWire } from '../test-utils/solana-wire';
 
 const gate = vi.fn(), depositGate = vi.fn(), setupGate = vi.fn(), messageGate = vi.fn();
-vi.mock('../app/flofi-wallet-action', () => ({ floFiDepositSigningGate: (...args: unknown[]) => depositGate(...args), floFiDepositSetupGate: (...args: unknown[]) => setupGate(...args), floFiSigningGate: (...args: unknown[]) => gate(...args), floFiMessageGate: (...args: unknown[]) => messageGate(...args) }));
+const scheduledGate = vi.fn();
+vi.mock('../app/flofi-wallet-action', () => ({ floFiDepositSigningGate: (...args: unknown[]) => depositGate(...args), floFiDepositSetupGate: (...args: unknown[]) => setupGate(...args), floFiSigningGate: (...args: unknown[]) => gate(...args), floFiMessageGate: (...args: unknown[]) => messageGate(...args), floFiScheduledPaymentGate: (...args: unknown[]) => scheduledGate(...args) }));
 const privy = { ready: true, authenticated: true, embedded: [] as { ecosystem: string; address: string; imported: boolean }[], canSign: vi.fn<(ecosystem: string, address: string) => boolean>(() => true),
   signEvmTransaction: vi.fn(), signEvmMessage: vi.fn(), signSolanaTransaction: vi.fn(), signSolanaMessage: vi.fn(), signEvmTypedData: vi.fn(), signEvmAuthorization: vi.fn() };
 let current: typeof privy | null = privy;
@@ -368,5 +369,27 @@ describe('MASTER-003 P02: the transaction that also upgrades the address', () =>
     for (const bytes of [(await owner.signTransaction(base)).raw, (await owner.signTransaction({ ...base, authorization: foreign })).raw]) {
       privy.signEvmTransaction.mockResolvedValueOnce(bytes); expect(await code(requestThroughPrivy(request))).toBe('FLOFI_WALLET_SIGNATURE_UNKNOWN');
     }
+  });
+});
+
+describe('BUILD-FLOFI-AUTOMATION-SOLANA-003: one transaction of a scheduled payment plan', async () => {
+  const { base58Encode, compileMessageV0, serializeMessageV0, serializeSignedTransaction, toBase64 } = await import('@defi-workflow-engine/reference-compiler'), { generateKeyPairSync, sign } = await import('node:crypto'), { signScheduledTransaction } = await import('./flofi-privy-signer');
+  const key = () => { const { publicKey, privateKey } = generateKeyPairSync('ed25519'); return { address: base58Encode(publicKey.export({ format: 'der', type: 'spki' }).subarray(-32)), by: (m: Uint8Array) => new Uint8Array(sign(null, m, privateKey)) }; };
+  const owner = key(), seal = key(), REVIEW = { title: 'Scheduled payment 1 of 2', action: 'Pay 25 USDC', description: 'x', later: true };
+  const message = (n: number) => serializeMessageV0(compileMessageV0(owner.address, [{ programId: '11111111111111111111111111111111', accounts: [{ pubkey: owner.address, isSigner: true, isWritable: true }, { pubkey: seal.address, isSigner: true, isWritable: false }], data: Uint8Array.of(n) }], base58Encode(new Uint8Array(32).fill(7)), {}));
+  const wire = (m: Uint8Array, mine: Uint8Array | null) => serializeSignedTransaction([mine, seal.by(m)], m), asked = message(1);
+  beforeEach(() => { scheduledGate.mockReset(); scheduledGate.mockResolvedValue({ ok: true, value: REVIEW }); privy.canSign.mockReturnValue(true); });
+  it('is asked for only after the server says its plan waits for it, in the server’s words, and comes back unchanged', async () => {
+    privy.signSolanaTransaction.mockResolvedValue(wire(asked, owner.by(asked)));
+    expect(await signScheduledTransaction(owner.address, 'sp_x', toBase64(wire(asked, null)))).toBe(toBase64(wire(asked, owner.by(asked))));
+    expect(scheduledGate).toHaveBeenCalledWith(owner.address, 'sp_x', toBase64(wire(asked, null))); expect(privy.signSolanaTransaction).toHaveBeenCalledWith(owner.address, wire(asked, null), REVIEW);
+    scheduledGate.mockResolvedValue({ ok: false, code: 'SCHEDULED_PAYMENT_CHANGED_BY_WALLET' }); privy.signSolanaTransaction.mockClear();
+    expect(await code(signScheduledTransaction(owner.address, 'sp_x', toBase64(wire(asked, null))))).toBe('SCHEDULED_PAYMENT_CHANGED_BY_WALLET'); expect(privy.signSolanaTransaction).not.toHaveBeenCalled();
+  });
+  it('is dropped when Privy answers with anything else, and a refusal there is the person’s', async () => {
+    const other = message(2), ask = () => code(signScheduledTransaction(owner.address, 'sp_x', toBase64(wire(asked, null))));
+    for (const answer of [wire(other, owner.by(other)), wire(asked, seal.by(asked)), wire(asked, null)]) { privy.signSolanaTransaction.mockResolvedValueOnce(answer); expect(await ask()).toBe('FLOFI_WALLET_SIGNATURE_UNKNOWN'); }
+    privy.signSolanaTransaction.mockRejectedValueOnce(new Error('PRIVY_USER_CANCELLED')); expect(await ask()).toBe('FLOFI_WALLET_REJECTED');
+    expect(await code(signScheduledTransaction(seal.address, 'sp_x', toBase64(wire(asked, null))))).toBe('FLOFI_WALLET_REQUEST_INVALID');
   });
 });

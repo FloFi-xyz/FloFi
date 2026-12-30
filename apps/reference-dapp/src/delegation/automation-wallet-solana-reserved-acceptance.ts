@@ -60,6 +60,8 @@ export function reservedAcceptanceOf(input: ReservedInput) {
   const meta = (pubkey: string, isSigner = false, isWritable = false) => ({ pubkey, isSigner, isWritable }), own = (code: number, accounts: readonly ReturnType<typeof meta>[], data: readonly number[] = []): SolanaInstruction => ({ programId: P.token, accounts: [...accounts], data: Uint8Array.from([code, ...data]) }), reserved = meta(account(1), false, true);
   const cases: readonly ReservedCase[] = [
     of('the-run-that-is-due', 'ALLOW', openAccount(wallet, { address: to, owner: recipient, mint }), pay(1)),
+    // ADR-0012: a run always proves that the paid account is still the recipient's. A policy about one instruction cannot ask for another one beside it.
+    of('the-due-run-without-its-ownership-proof', 'DENY', pay(1)),
     // Each instruction is allowed alone, so Privy signs these and the token program undoes them whole: the account delegates one run and no more.
     of('two-payments-of-the-due-run', 'CHAIN', pay(1), pay(1)), of('two-parts-that-exceed-the-due-run', 'CHAIN', pay(1, { amount: amount / 2n + 1n }), pay(1, { amount: amount / 2n + 1n })),
     of('more-than-a-run', 'DENY', pay(1, { amount: amount + 1n })), of('a-run-whose-window-ended', 'DENY', pay(0)), of('a-run-before-its-window', 'DENY', pay(2)),

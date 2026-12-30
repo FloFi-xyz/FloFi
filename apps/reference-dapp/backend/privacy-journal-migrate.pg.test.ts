@@ -87,6 +87,7 @@ it.each([true, false])('converges without replacing historical rows (Flight firs
   expect(await assertSchemaCompatible(db)).toMatchObject({ version: 47 });
   await expect(run('bitcoin-wallet-link-types-migrate')).rejects.toThrow('BITCOIN_WALLET_LINK_TYPES_REQUIRES_SCHEMA_48');
   expect(await run('automation-edits-migrate')).toEqual({ applied: [48] });
+  await expect(run('scheduled-payments-migrate')).rejects.toThrow('SCHEDULED_PAYMENTS_REQUIRES_SCHEMA_51');
   await expect(run('automation-wallets-migrate')).rejects.toThrow('AUTOMATION_WALLETS_REQUIRES_SCHEMA_50');
   await expect(run('knowledge-migrate')).rejects.toThrow('KNOWLEDGE_REQUIRES_SCHEMA_49');
   expect(await run('automation-edits-migrate')).toEqual({ applied: [] });
@@ -97,7 +98,9 @@ it.each([true, false])('converges without replacing historical rows (Flight firs
   expect(await run('knowledge-migrate')).toEqual({ applied: [] });
   expect(await run('automation-wallets-migrate')).toEqual({ applied: [51] });
   expect(await run('automation-wallets-migrate')).toEqual({ applied: [] });
-  expect(await assertSchemaCompatible(db)).toMatchObject({ version: 51 });
+  expect(await run('scheduled-payments-migrate')).toEqual({ applied: [52] });
+  expect(await run('scheduled-payments-migrate')).toEqual({ applied: [] });
+  expect(await assertSchemaCompatible(db)).toMatchObject({ version: 52 });
   expect(await run(privacy)).toEqual({ applied: [] });
   expect(await run(flight)).toEqual({ applied: [] });
   expect((await db.query('SELECT message FROM flight_followups')).rows).toEqual(flightFirst ? [{ message: 'preserved' }] : []);

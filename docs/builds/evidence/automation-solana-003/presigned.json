@@ -1,0 +1,105 @@
+{
+ "nonceDeposit": 1447680,
+ "bytes": {
+  "usdc": 575,
+  "sol": 405
+ },
+ "rows": [
+  {
+   "id": "USDC run in its window (opens the recipient account)",
+   "wanted": "one run",
+   "result": "paid 25000000 USDC units",
+   "why": ""
+  },
+  {
+   "id": "the same run again",
+   "wanted": "nothing",
+   "result": "nothing moved",
+   "why": "BlockhashNotFound []"
+  },
+  {
+   "id": "the same run after the wallet is topped up",
+   "wanted": "nothing",
+   "result": "nothing moved",
+   "why": "BlockhashNotFound []"
+  },
+  {
+   "id": "SOL run, as SOL",
+   "wanted": "one run",
+   "result": "paid 250000000 lamports",
+   "why": ""
+  },
+  {
+   "id": "the same SOL run again",
+   "wanted": "nothing",
+   "result": "nothing moved",
+   "why": "BlockhashNotFound []"
+  },
+  {
+   "id": "the next run before its window",
+   "wanted": "nothing",
+   "result": "nothing moved",
+   "why": "TransactionErrorInstructionError [\"Program L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95 failed: custom program error: 0x1771\"]"
+  },
+  {
+   "id": "that next run in its window, after somebody sent it early",
+   "wanted": "shows the cost of an early attempt",
+   "result": "paid 25000000 USDC units",
+   "why": ""
+  },
+  {
+   "id": "a run after its window",
+   "wanted": "nothing",
+   "result": "nothing moved",
+   "why": "TransactionErrorInstructionError [\"Program L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95 failed: custom program error: 0x1771\"]"
+  },
+  {
+   "id": "another amount in the signed bytes",
+   "wanted": "nothing",
+   "result": "nothing moved",
+   "why": "SignatureFailure []"
+  },
+  {
+   "id": "another recipient in the signed bytes",
+   "wanted": "nothing",
+   "result": "nothing moved",
+   "why": "SignatureFailure []"
+  },
+  {
+   "id": "the ownership proof left out of the signed bytes",
+   "wanted": "nothing",
+   "result": "nothing moved",
+   "why": "SignatureFailure []"
+  },
+  {
+   "id": "the payment added a second time",
+   "wanted": "nothing",
+   "result": "nothing moved",
+   "why": "SignatureFailure []"
+  },
+  {
+   "id": "the window left out",
+   "wanted": "nothing",
+   "result": "nothing moved",
+   "why": "SignatureFailure []"
+  },
+  {
+   "id": "a run after the owner revoked it on chain",
+   "wanted": "nothing",
+   "result": "nothing moved",
+   "why": "BlockhashNotFound []"
+  },
+  {
+   "id": "the owner takes the deposit back",
+   "wanted": "done",
+   "result": "+1442680 lamports",
+   "why": ""
+  },
+  {
+   "id": "the recipient handed the token account to somebody else",
+   "wanted": "nothing",
+   "result": "nothing moved",
+   "why": "TransactionErrorInstructionError [\"Program ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL failed: custom program error: 0x0\"]"
+  }
+ ]
+}

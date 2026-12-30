@@ -215,8 +215,8 @@ export async function signWithSolanaWallet(session: SolanaSession, unsignedTrans
  * FloFi makes exactly one request. Every result must be a transaction of at most 1232 bytes; the server verifies each against its reviewed
  * message and the owner's signature before anything is sent. A wallet answering with another count is refused.
  */
-export async function signAllWithSolanaWallet(session: SolanaSession, unsignedTransactions: readonly string[], prefix = 'USER_FUNDED', assertCurrent?: () => void): Promise<string[]> {
-  if (!unsignedTransactions.length || unsignedTransactions.length > 8) throw new Error(`${prefix}_SOLANA_GROUP_INVALID`);
+export async function signAllWithSolanaWallet(session: SolanaSession, unsignedTransactions: readonly string[], prefix = 'USER_FUNDED', assertCurrent?: () => void, most = 8): Promise<string[]> {
+  if (!unsignedTransactions.length || unsignedTransactions.length > most) throw new Error(`${prefix}_SOLANA_GROUP_INVALID`);
   if (unsignedTransactions.length === 1) return [await signWithSolanaWallet(session, unsignedTransactions[0]!, prefix, assertCurrent)];
   const assertProvider = () => {
     if (invalidatedSessions.has(session) || !registeredWallets().includes(session.wallet)) throw new Error(`${prefix}_WALLET_CHANGED`);
