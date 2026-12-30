@@ -6,6 +6,7 @@ import { chatContext, chatPayees, isRoutineNote } from './chat-context';
 import { parseLocalCommand } from './commands';
 import { STEP_COPY } from './copilot-conversation';
 import { copilotCopy } from './copilot-messages';
+import { SOURCE_COPY } from './financial-intent';
 import { editorReducer, initialEditor } from './editor';
 
 const context = createReviewContext({ registryId: referenceRegistry.registryId, capabilityId: referenceRegistry.capabilities[0]!.id, actionId: referenceRegistry.actions[0]!.id, assets: baseAssetRegistry });
@@ -37,6 +38,6 @@ describe('BUILD-FLOFI-PRODUCT-RELIABILITY-001 (P05): what the chat says beside a
     for (const note of [m.defaultSlippageNote('100'), m.catalogFundsNote('Base'), m.universalBestRoutingNote, m.autoRoutingNote, m.universalFundsNote('Base → Solana'), m.beneficiaryNote(EVM), m.connectedRecipientNote,
       m.carried(m.fromPending, [m.carriedLabel.network, m.carriedLabel.token]), STEP_COPY[language].part(2, '50%', 1), STEP_COPY[language].indicative]) expect([note, isRoutineNote(note)]).toEqual([note, true]);
     for (const note of [m.addressFromEarlier, m.amountFromConversation, m.networkFromConversation, m.tokenFromConversation('DAI'), m.debtNote, m.exactInputNote('100', 'USDC'), m.carried(m.fromPending, [m.carriedLabel.network, m.carriedLabel.recipient]),
-      m.universalDefaultOutputNote('USDC', 'Solana'), 'Sem saldo para a taxa de rede: SOL · Solana.', '0x1111 is in your message and not in this request.']) expect([note, isRoutineNote(note)]).toEqual([note, false]);
+      m.universalDefaultOutputNote('USDC', 'Solana'), SOURCE_COPY[language].networkFees, 'Sem saldo para a taxa de rede: SOL · Solana.', '0x1111 is in your message and not in this request.']) expect([note, isRoutineNote(note)]).toEqual([note, false]);
   });
 });

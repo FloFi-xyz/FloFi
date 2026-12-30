@@ -183,7 +183,8 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   await expect(page.locator('main')).not.toContainText(W.authorizing);
   // BUILD-FLOFI-UX-REFINEMENT-HISTORY-001 (approved reference "Simular"): networks read as names (no chain number), and Simulate has no creation
   // tools. V2 UX cleanup 001 (owner-authorized): no Technical details section, so no chain identifier is shown at all.
-  for (const chip of await simulation.locator('.operation-summary-chip').allInnerTexts()) expect(chip).not.toMatch(/\(\d+\)/);
+  // P08: before a result the panel does not repeat the steps, which are on their cards.
+  await expect(simulation.locator('.operation-summary')).toHaveCount(0); await expect(simulation).not.toContainText('(8453)');
   await expect(simulation.locator('details.review-panel-technical')).toHaveCount(0);
   await expect(simulation).not.toContainText('eip155:8453');
   await expect(addStepMenu).toHaveCount(0);

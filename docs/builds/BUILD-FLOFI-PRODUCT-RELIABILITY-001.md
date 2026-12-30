@@ -1,7 +1,7 @@
 # BUILD-FLOFI-PRODUCT-RELIABILITY-001
 
 Corrections to execution recovery, chat edits, percentages, analytics, the chat's text and the plan card. Base `8d60caaf`. No new network, protocol, dependency,
-contract, signing power, fee or migration. No production change.
+contract, signing power, fee or migration. The lockfile moves `ua-parser-js`, which Privy brings in, to 1.0.42 for GHSA-xmcr-vgrj-vxj8. No production change.
 
 ## 1. Result
 
@@ -11,7 +11,7 @@ contract, signing power, fee or migration. No production change.
 | P02 (KAN-130) discard a change | A bridge still without its amount was offered for discard as if it were an edit, and discarding it removed the step. | It is not an edit: the chat asks for its amount. Discarding a real edit puts back the whole workflow, with that bridge still there. The required data is checked as before. |
 | P03 percentage of a delivery | "50% of what I received" was turned into a figure from the quote. What arrived differently was not halved. | The step keeps the share. In a step-by-step run it is worked out on the proven delivery, before that step's own Review. An absolute limit stays an absolute limit. A run signed at once never spends above the amount it showed. |
 | P04 (KAN-155) analytics | The team's visits before sign-in counted as anonymous people. Instagram and LCC had no source of their own, and links opened from phone apps lost theirs. | A browser where a team account signed in is marked, only with analytics consent, and its visits are linked to that account. Reports leave the team out with the lists that already existed. Instagram, LCC, WhatsApp and LinkedIn are named. A visit with no evidence stays "Other" or unknown. |
-| P05 chat text | Each change repeated the routing, the interpretation, the chaining and the quote. | A change says the action, the slippage, the FloFi fee ("up to 0.80%": the Review says if it is charged) and the sending wallet, when each applies, and the recipient when it is someone else. Relevant warnings stay. "View in plan" is gone. |
+| P05 chat text | Each change repeated the routing, the interpretation, the chaining and the quote. | A change says the action, the slippage, the FloFi fee ("up to 0.80%": the Review says if it is charged) and the sending wallet, when each applies, and the recipient when it is someone else. Relevant warnings stay, and so do the costs of a plan paid from several balances. "View in plan" is gone. |
 | P06 first simulation | See section 2. | The first press simulates. |
 | P07 signing panel | A boxed status, a minimum height and large margins. | One line for the status and the links. On a phone the signing button stays on the step's line. |
 | P08 repeated card | The Simulate panel listed the steps the card above it already shows. | The list appears only with a result, which has new information. The card above now names a Send's recipient, which only the list had. |
@@ -34,7 +34,7 @@ It was reproduced on the base revision with that message, in the two-step plan o
 
 ## 4. After the merge
 
-- Vercel: fill `FLOFI_ANALYTICS_TEAM_ACCOUNT_IDS` and `FLOFI_ANALYTICS_TEAM_WALLETS`. Without them nobody is left out.
+- Vercel: `FLOFI_ANALYTICS_TEAM_ACCOUNT_IDS` and `FLOFI_ANALYTICS_TEAM_WALLETS` must both be filled and complete (`none` when a list is empty). With one of them missing or badly written, no visit is recorded, as before, and the acquisition report is now hidden until it is fixed.
 - Each person of the team signs in once, with analytics accepted, in each browser they use.
 - Links: `utm_source=instagram`, `lcc`, `whatsapp` or `linkedin`. Links already sent with `utm_source=other` stay "Other".
 - Check in PostHog, with one test visit, that the visits before sign-in were joined to the account.

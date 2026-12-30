@@ -9,7 +9,6 @@ import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import { platformFeeFacts } from './assistant-facts';
 import { copilotCopy } from './copilot-messages';
 import { positionStepWallet } from './copilot-positions';
-import { SOURCE_COPY } from './financial-intent';
 import type { Workflow } from './initial-workflow';
 import { intelligenceCopy } from './intelligence/copy';
 import { solanaSwapDetails } from './jupiter-authoring';
@@ -66,7 +65,7 @@ const ROUTINE = (['EN', 'PT'] as const).flatMap(language => {
   return [m.defaultSlippageNote('50'), m.defaultFeeNote(ANY), m.catalogFundsNote(ANY), m.autoRoutingNote, m.universalBestRoutingNote, m.connectedRecipientNote, m.universalDestinationWalletNote(ANY),
     m.universalFundsNote(ANY), m.mainnetFundsNote, m.routeFundsNote({ sourceLabel: ANY, destinationLabel: ANY, pair: { source: { symbol: ANY }, destination: { symbol: ANY } }, funds: `Real funds: ${ANY}` } as unknown as Parameters<typeof m.routeFundsNote>[0]),
     m.beneficiaryNote(ANY), m.ownerNote(ANY), m.fullRangeNote, m.twoTransactionsNote, m.wethNote, m.positionNote, m.positionMaximaNote, m.lifecycle.selectedNote, m.lifecycle.flowNote, m.lifecycle.slippageNote(50),
-    positionStepWallet({ protocol: 'ORCA', chain: 'solana:mainnet', network: ANY } as unknown as Parameters<typeof positionStepWallet>[0], language), m.carried(ANY, [ANY]), chain.indicative, chain.second, chain.part(1, ANY, 1), SOURCE_COPY[language].networkFees, ...Object.values(goalReasons), ...Object.values(goalAlternatives)].map(pattern);
+    positionStepWallet({ protocol: 'ORCA', chain: 'solana:mainnet', network: ANY } as unknown as Parameters<typeof positionStepWallet>[0], language), m.carried(ANY, [ANY]), chain.indicative, chain.second, chain.part(1, ANY, 1), ...Object.values(goalReasons), ...Object.values(goalAlternatives)].map(pattern);
 });
 /** Whom a step pays, taken from another message, is not routine: it is said. */
 const PAYEE = (['EN', 'PT'] as const).flatMap(language => [copilotCopy(language).carriedLabel.recipient, copilotCopy(language).carriedLabel.beneficiary]);

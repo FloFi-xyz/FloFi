@@ -2,6 +2,7 @@
 import type { AdminHost } from '../../admin/host';
 import { acquisitionReport } from '../../admin/analytics/posthog';
 import { teamAccounts } from '../../admin/analytics/users';
+import { ingestion } from '../../server/product-analytics';
 import type { AnalyticsRange } from '../../admin/analytics/workflows';
 import type { Language } from '../../i18n/language';
 import { finopsCopy } from './finops-copy';
@@ -12,7 +13,8 @@ export async function Acquisition({ host, range, users, language }: {
 }) {
   const { copy, count } = finopsCopy(language);
   const title = copy('First-touch acquisition');
-  const team = await teamAccounts(host,process.env);
+  // Without PostHog there is no report to hide: it is said to be unavailable below.
+  const team = ingestion(process.env) ? await teamAccounts(host,process.env) : [];
   if (!team) return <section className="admin-card" role="status"><h2>{title}</h2><p>{copy('Hidden until the team exclusions can be read.')}</p></section>;
   const report = await acquisitionReport(host.tenantId,range,team);
   if (!report) return <section className="admin-card" role="status"><h2>{title}</h2>
