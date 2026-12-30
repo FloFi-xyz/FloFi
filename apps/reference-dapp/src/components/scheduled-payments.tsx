@@ -86,9 +86,9 @@ export function ScheduledPayments({ owner, proof }: { owner: WorkflowOwner; proo
   const unfinished = overview?.plans.filter(plan => plan.state === 'DRAFT' || plan.state === 'SIGNING') ?? [], over = overview?.plans.filter(plan => plan.state === 'CANCELLED' || plan.state === 'CLOSED') ?? [], current = overview?.plans.filter(plan => !unfinished.includes(plan) && !over.includes(plan)) ?? [];
 
   const card = (plan: PlanView) => {
-    const paid = plan.payments.filter(p => p.state === 'PAID').length, over = (p: PaymentView) => p.state === 'WAITING' && Date.parse(p.until) <= Date.now(), next = plan.payments.find(p => p.state === 'WAITING' && !over(p)), due = next && Date.parse(next.at) + 10 * 60_000 <= Date.now(), openPlan = plan.state === 'DRAFT' || plan.state === 'SIGNING', title = t('{0} {1} to {2}', plan.amount, plan.asset.symbol, short(plan.recipient));
+    const paid = plan.payments.filter(p => p.state === 'PAID').length, over = (p: PaymentView) => p.state === 'WAITING' && Date.parse(p.until) <= Date.now(), next = plan.payments.find(p => p.state === 'WAITING' && !over(p)), due = next && Date.parse(next.at) + 10 * 60_000 <= Date.now(), openPlan = plan.state === 'DRAFT' || plan.state === 'SIGNING', title = `${plan.amount} ${plan.asset.symbol} → ${short(plan.recipient)}`;
     return <article className={styles.plan} key={plan.planId} aria-label={title}>
-      <header><div><h3>{title}</h3><p title={plan.recipient}>{t(REPEAT_LABEL[plan.dates.repeat])} · {t('{0} of {1} paid', String(paid), String(plan.payments.length))}{next && plan.state === 'ACTIVE' ? ` · ${t('next {0}', when(next.at, plan.dates.timezone))}` : ''}</p></div><span className="automation-badge" data-state={plan.state}>{t(PLAN_LABEL[plan.state])}</span></header>
+      <header><div><h3>{title}</h3><p title={plan.recipient}>{t(REPEAT_LABEL[plan.dates.repeat])} · {t('Paid: {0} of {1}', String(paid), String(plan.payments.length))}{next && plan.state === 'ACTIVE' ? ` · ${t('Next payment: {0}', when(next.at, plan.dates.timezone))}` : ''}</p></div><span className="automation-badge" data-state={plan.state}>{t(PLAN_LABEL[plan.state])}</span></header>
       {due && plan.state === 'ACTIVE' && <p role="status">{next.code && next.code !== 'NOT_YET' ? `${words(next.code)}. ` : ''}{t('Not sent yet. It can still go out until {0}.', when(next.until, plan.dates.timezone))}</p>}
       {plan.state === 'PAUSED' && <p>{t('Paused in FloFi: nothing is sent. What you signed stays valid until you cancel.')}</p>}
       {openPlan && <p>{t('To')}: {plan.recipient}</p>}
@@ -126,10 +126,11 @@ export function ScheduledPayments({ owner, proof }: { owner: WorkflowOwner; proo
       {draft && review && <div className={styles.stack}>
         <dl className={styles.facts}>
           <div><dt>{t('Each payment')}</dt><dd>{review.amount} {review.asset.symbol}</dd></div><div><dt>{t('To')}</dt><dd>{review.recipient}</dd></div>
-          <div><dt>{t(review.payments.length === 1 ? 'Date' : '{0} payments', String(review.payments.length))}</dt><dd>{when(review.payments[0]!.at, zone())}{review.payments.length > 1 && <> – {when(review.payments.at(-1)!.at, zone())}</>}</dd></div>
+          {review.payments.length > 1 && <div><dt>{t('Number of payments')}</dt><dd>{review.payments.length}</dd></div>}
+          <div><dt>{t(review.payments.length === 1 ? 'Date' : 'Dates')}</dt><dd>{when(review.payments[0]!.at, zone())}{review.payments.length > 1 && <> – {when(review.payments.at(-1)!.at, zone())}</>}</dd></div>
           {review.payments.length > 1 && <div><dt>{t('In total')}</dt><dd>{review.total} {review.asset.symbol}</dd></div>}
           <div><dt>{t('Deposit, returned at the end')}</dt><dd>{review.deposit} SOL</dd></div><div><dt>{t('Network fees, at most')}</dt><dd>{t('{0} SOL for each payment, {1} SOL to open and close', review.paymentFee, review.setupFee)}</dd></div>
-          {review.accountRent && <div><dt>{t('If the recipient has no {0} account that day', review.asset.symbol)}</dt><dd>{t('{0} SOL more to open it', review.accountRent)}</dd></div>}
+          {review.accountRent && <div><dt>{t('If the recipient has no {0} account that day', review.asset.symbol)}</dt><dd>{t('Opening it costs {0} SOL more', review.accountRent)}</dd></div>}
         </dl>
         {review.payments.length > 1 && <details className="ux-details"><summary>{t('All dates')}</summary><ul className={styles.list}>{review.payments.map(p => <li key={p.at}>{when(p.at, zone())}</li>)}</ul></details>}
         {review.short && <p className={styles.note} role="note">{t('Your balance does not cover all of this today. A payment is made only if the money, and the SOL for its fees, is in your wallet on its day.')}</p>}

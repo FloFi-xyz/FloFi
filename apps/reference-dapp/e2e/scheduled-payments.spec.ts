@@ -67,12 +67,12 @@ test('schedules payments with two confirmations, pays on the day, pauses, cancel
   wallet.next.refuse = true; await section.getByRole('button', { name: 'Continue', exact: true }).click(); await expect(section.getByRole('alert')).toHaveText('You refused it in your wallet. Nothing was used.'); expect(net.nonces()).toBe(0);
   const plan = section.getByRole('article'); await plan.getByRole('button', { name: 'Set the deposits aside', exact: true }).click(); await expect(plan.getByRole('button', { name: 'Sign the 3 payments', exact: true })).toBeEnabled({ timeout: 20_000 }); expect(net.nonces()).toBe(3);
   await section.screenshot({ path: '/tmp/flofi-scheduled-sign.png' });
-  await plan.getByRole('button', { name: 'Sign the 3 payments', exact: true }).click(); await expect(plan).toContainText('Active'); await expect(plan).toContainText('0 of 3 paid'); expect(wallet.asked).toEqual([1, 1, 3]);
+  await plan.getByRole('button', { name: 'Sign the 3 payments', exact: true }).click(); await expect(plan).toContainText('Active'); await expect(plan).toContainText('Paid: 0 of 3'); expect(wallet.asked).toEqual([1, 1, 3]);
 
   await plan.getByRole('button', { name: 'Pause', exact: true }).click(); await expect(plan).toContainText('What you signed stays valid until you cancel.'); await plan.getByRole('button', { name: 'Resume', exact: true }).click(); await expect(plan.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
   const [first] = await query<{ at: string }>('SELECT extract(epoch FROM min(not_before))::bigint::text AS at FROM scheduled_payments s JOIN scheduled_payment_plans p USING (tenant_id,plan_id) WHERE p.owner_account=$1', [owner.address]);
   skew = Number(first!.at) - Math.floor(Date.now() / 1000) + 5; await worker(); skew += 60; await worker(); expect(net.usdc(payee.address)).toBe(25_000_000n); expect(net.usdc(owner.address)).toBe(75_000_000n); skew = 0;
-  await page.reload(); await expect(plan).toContainText('1 of 3 paid'); await plan.getByText('Payments', { exact: true }).click(); await expect(plan.getByRole('listitem')).toHaveCount(3);
+  await page.reload(); await expect(plan).toContainText('Paid: 1 of 3'); await plan.getByText('Payments', { exact: true }).click(); await expect(plan.getByRole('listitem')).toHaveCount(3);
   for (const width of [390, 1440]) { await page.setViewportSize({ width, height: 900 }); expect(await misfits(page), String(width)).toEqual([]); await section.screenshot({ path: `/tmp/flofi-scheduled-plan-${width}.png` }); }
 
   await plan.getByRole('button', { name: 'Cancel', exact: true }).click(); await expect(plan).toContainText('A payment already sent is not undone.'); await plan.getByRole('button', { name: 'Cancel this plan', exact: true }).click();
