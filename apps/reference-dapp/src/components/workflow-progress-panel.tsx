@@ -9,12 +9,14 @@
 import type { ReactNode } from 'react';
 import { useLocale } from '../i18n/locale';
 import { EXECUTION_PHASE_TONE } from '../domain/execution-phase';
+import { TokenUnitsText } from './token-amount-text';
 import { RecipientFull } from './copy-value';
 import { STEPS_COMPLETED, type WorkflowProgressView } from '../domain/workflow-progress';
 import { useCanvasHostsAction } from './canvas-step-action';
 
 /** What the next step of a step-by-step workflow is, while the Execute view continues it in place (never back to Simulate). */
 export type SequenceContinuation = {
+  readonly supplyReceipt?: import('../domain/aave-receipt').AaveReceipt | undefined;
   /** 1-based step now continued, and the workflow's number of steps. */ readonly current: number; readonly total: number;
   /** The step's action, network and what it spends (its card, or the bound amount an earlier step delivered). */
   readonly action: string; readonly network: string; readonly spends: string | null;
@@ -28,6 +30,17 @@ export type SequenceContinuation = {
    * reconciled (nothing is left to simulate, review or sign). */
   readonly status: 'SIMULATING' | 'READY' | 'SIMULATE' | 'BLOCKED' | 'COMPLETED'; readonly reason: string | null;
 };
+
+export function CompletedSupply({ receipt }: { receipt: SequenceContinuation['supplyReceipt'] }) {
+  const { t } = useLocale();
+  if (!receipt) return null;
+  const { actual, position, decimals, symbol } = receipt;
+  return <dl className="execution-receipt-amounts execution-observed-amounts">
+    {([['You supplied', actual], ['Position change', position]] as const).map(([label, units]) => units && <div key={label} data-observed="true">
+      <dt>{t(label)}</dt><dd><TokenUnitsText rounding="nearest" units={units} decimals={decimals} symbol={symbol}/></dd>
+    </div>)}
+  </dl>;
+}
 
 export function WorkflowProgressList({ progress, heading = true }: { progress: WorkflowProgressView; heading?: boolean }) {
   const { t } = useLocale();
@@ -74,6 +87,7 @@ export function SequenceContinuationPanel({ continuation, progress, action, step
   </section>;
   if (c.status === 'COMPLETED') return <section className="execution-plan panel sequence-continuation sequence-completed" aria-label={t('Workflow result')} data-sequence-step={`${c.total}/${c.total}`} data-continuation-status="COMPLETED">
     <div className="execution-plan-heading"><div><p className="eyebrow">{t('Completed')}</p><h2>{t('All {0} steps completed.', c.total)}</h2></div></div>
+    <CompletedSupply receipt={c.supplyReceipt}/>
     <div className="canvas-primary-action execution-lifecycle-actions">{action}</div>
     {count}
     {notices}

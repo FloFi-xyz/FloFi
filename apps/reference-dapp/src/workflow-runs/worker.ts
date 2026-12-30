@@ -15,8 +15,8 @@ import { createPgDelegationStore } from '../delegation/pg-store.ts';
 import type { McpRuntime as EngineRuntime } from '../mcp/runtime.ts';
 import { createPgWorkflowRunStore, type WorkflowRunStore } from './pg-store.ts';
 import { advanceRun, type RunnerDeps } from './runner.ts';
-import { settleClosedBatches } from './lost-batch-answer.ts';
-import { ADVANCE_TRANSIENT_RETRY_MS, ADVANCE_TRANSIENT_WINDOW_MS, TERMINAL_RUN, WORKFLOW_RUN_ADVANCE_KIND } from './state-machine.ts';
+import { batchAnswerLost, settleClosedBatches, verifiedDeclinesOf } from './lost-batch-answer.ts';
+import { ADVANCE_TRANSIENT_RETRY_MS, ADVANCE_TRANSIENT_WINDOW_MS, WALLET_REQUEST_REJECTED, TERMINAL_RUN, WORKFLOW_RUN_ADVANCE_KIND } from './state-machine.ts';
 import { backoffMs } from '@defi-workflow-engine/cloud-runtime';
 import { userFundedRuntime } from '../user-funded/runtime.ts';
 import { createPgHandoffStore } from '../platform/handoff-store.ts';
@@ -89,7 +89,23 @@ export function workflowRunHandlers(deps: RunnerDeps): Record<(typeof WORKFLOW_R
         if (!run || TERMINAL_RUN.includes(run.state)) { await settle({ outcome: 'DONE' }); return; }
       }
       let result: Awaited<ReturnType<typeof advanceRun>>;
-      try { result = await advanceRun(deps, runId); }
+      try {
+        // A single wallet batch may have been rejected while the tab was closing. The report alone proves nothing.
+        // Reuse the owner's guarded closure only after the on-chain window and margin, for the exact unchanged preparation.
+        const current = deps.userFunded && await deps.store.byId(runId);
+        if (current?.mode === 'USER_FUNDED' && current.state === 'RUNNING' && current.stepCount === 1) {
+          const [group] = await deps.store.groups(runId);
+          if (group && batchAnswerLost(group, deps.now())) {
+            const { verified } = await verifiedDeclinesOf(deps, current);
+            if (verified.has(group.groupIndex)) {
+              await deps.store.cancel(runId, current.version, WALLET_REQUEST_REJECTED, deps.now(), { verifiedDeclines: verified, onlyIfDeclineVerified: true });
+              await settle({ outcome: 'DONE' });
+              return;
+            }
+          }
+        }
+        result = await advanceRun(deps, runId);
+      }
       catch (error) {
         // A transient failure inside the window is retried within a minute (`ADVANCE_TRANSIENT_RETRY_MS`); outside it, the worker's own backoff.
         // Nothing was signed or submitted by the failed pass; the next one re-reads the run (idempotent, at-least-once).

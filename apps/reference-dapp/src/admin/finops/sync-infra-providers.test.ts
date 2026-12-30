@@ -7,7 +7,7 @@ import type { FinancialSyncAdapter } from './sync-engine.ts';
 const [neon, railway, vercel, alchemy] = infraFinancialAdapters;
 const period = { from: '2026-11-01', to: '2026-11-03' };
 const production = 'wandering-mode-28938220', preview = 'frosty-grass-75768827';
-const api = 'd56aa713-6ce6-487a-923e-effce2dc950c', worker = '5379d4b0-ea9d-4775-a369-34fa526968db';
+const serviceId = 'd56aa713-6ce6-487a-923e-effce2dc950c', worker = '5379d4b0-ea9d-4775-a369-34fa526968db';
 const env = { ...Object.fromEntries(['NEON_API_KEY', 'RAILWAY_API_TOKEN', 'VERCEL_BILLING_TOKEN', 'ALCHEMY_USAGE_KEY'].map(name =>
   ['FLOFI_FINOPS_' + name, 'dummy-fixture'])), FLOFI_FINOPS_ALCHEMY_APP_IDS: 'flofi_fixture_app' };
 const get = (adapter: FinancialSyncAdapter, fetch: typeof globalThis.fetch, window = period) =>
@@ -103,9 +103,9 @@ describe('Railway Public GraphQL usage', () => {
         project: RAILWAY_FINANCIAL_PROJECT, start: midnight(period.from), end: midnight(period.to),
         measurements: expect.arrayContaining(['CPU_USAGE', 'MEMORY_USAGE_GB', 'NETWORK_TX_GB', 'DISK_USAGE_GB', 'BACKUP_USAGE_GB']),
       } });
-      return Response.json({ data: { usage: [item(api, 'CPU_USAGE', 21_600), item(api, 'MEMORY_USAGE_GB', 43_200), item(api, 'DISK_USAGE_GB', 43_200),
-        item(worker, 'NETWORK_TX_GB', 2), item(worker, 'NETWORK_RX_GB', 100), item(api, 'CPU_USAGE', 10_000, { environmentId: 'preview-unrelated' }),
-        item(api, 'CPU_USAGE', 10_000, { projectId: 'roundfi-unrelated' }), item('another-service', 'CPU_USAGE', 10_000)] } });
+      return Response.json({ data: { usage: [item(serviceId, 'CPU_USAGE', 21_600), item(serviceId, 'MEMORY_USAGE_GB', 43_200), item(serviceId, 'DISK_USAGE_GB', 43_200),
+        item(worker, 'NETWORK_TX_GB', 2), item(worker, 'NETWORK_RX_GB', 100), item(serviceId, 'CPU_USAGE', 10_000, { environmentId: 'preview-unrelated' }),
+        item(serviceId, 'CPU_USAGE', 10_000, { projectId: 'roundfi-unrelated' }), item('another-service', 'CPU_USAGE', 10_000)] } });
     });
     const result = await get(railway, fetch);
     expect(result).toMatchObject({ kind: 'COMPLETE', coverage: 'PARTIAL', entries: [], meters: expect.arrayContaining([
@@ -134,7 +134,7 @@ describe('Railway Public GraphQL usage', () => {
   });
 
   it('honors the GraphQL concurrency limit even when the response also contains usage', async () => {
-    const fetch = async () => Response.json({ data: { usage: [item(api, 'CPU_USAGE', 1)] },
+    const fetch = async () => Response.json({ data: { usage: [item(serviceId, 'CPU_USAGE', 1)] },
       errors: [{ message: 'Too many usage queries are running at once. Try again later.' }] });
     await expect(get(railway, fetch)).rejects.toThrow('FINOPS_PROVIDER_RATE_LIMITED');
   });
@@ -142,22 +142,50 @@ describe('Railway Public GraphQL usage', () => {
 
 describe('Vercel team FOCUS charges', () => {
   const row = { SubAccountId: VERCEL_FINANCIAL_TEAM, Tags: { ProjectId: VERCEL_FINANCIAL_PROJECT }, BilledCost: '1.25', BillingCurrency: 'USD',
-    ChargePeriodStart: '2026-11-01T00:00:00.000Z', ChargePeriodEnd: '2026-11-02T00:00:00.000Z',
+    ChargePeriodStart: '2026-11-01T07:00:00.000Z', ChargePeriodEnd: '2026-11-02T08:00:00.000Z',
     ServiceName: 'Fluid Compute', SkuId: 'function-cpu', ConsumedQuantity: 4, ConsumedUnit: 'CPU-hours', x_CostAttribution: null };
   const response = (...rows: object[]) => new Response(rows.map(r => JSON.stringify(r)).join('\n') + '\n');
+
+  it.each([
+    ['2026-03-08T08:00:00.000Z', '2026-03-09T07:00:00.000Z'],
+    ['2026-11-01T07:00:00Z', '2026-11-02T08:00:00Z'],
+  ])('accounts for exactly one Pacific billing day from %s to %s', async (ChargePeriodStart, ChargePeriodEnd) => {
+    const window = { from: ChargePeriodStart.slice(0, 10), to: ChargePeriodEnd.slice(0, 10) };
+    await expect(get(vercel, async request => {
+      const params = new URL(String(request)).searchParams;
+      expect(params.get('from')).toBe(ChargePeriodStart.replace('.000Z', 'Z'));
+      expect(params.get('to')).toBe(ChargePeriodEnd.replace('.000Z', 'Z'));
+      return response({ ...row, ChargePeriodStart, ChargePeriodEnd });
+    }, window))
+      .resolves.toMatchObject({ entries: [{ period: window, net: '1.25' }] });
+    await expect(get(vercel, async () => response({ ...row, ChargePeriodStart, ChargePeriodEnd: ChargePeriodEnd.slice(0, 10) + ChargePeriodStart.slice(10) }), window))
+      .rejects.toThrow('FINOPS_PROVIDER_RESPONSE_INVALID');
+  });
+
+  it('refuses UTC-midnight charges outside the requested Pacific billing window, alone or mixed', async () => {
+    const utc = { ...row, ChargePeriodStart: '2026-11-01T00:00:00Z', ChargePeriodEnd: '2026-11-02T00:00:00Z' };
+    for (const charges of [[utc], [row, utc]]) {
+      await expect(get(vercel, async () => response(...charges))).rejects.toThrow('FINOPS_PROVIDER_RESPONSE_INVALID');
+    }
+  });
+
+  it('refuses the same billing interval twice even with different timestamp precision', async () => {
+    await expect(get(vercel, async () => response(row, { ...row, ChargePeriodStart: '2026-11-01T07:00:00Z', ChargePeriodEnd: '2026-11-02T08:00:00Z' })))
+      .rejects.toThrow('FINOPS_PROVIDER_RESPONSE_INVALID');
+  });
 
   it('reads a scoped JSONL response, separates attribution estimates from ledger costs, and excludes unmatched projects', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (request, init) => {
       const url = new URL(String(request));
       expect(url.origin + url.pathname).toBe('https://api.vercel.com/v1/billing/charges');
       expect(url.searchParams.get('teamId')).toBe(VERCEL_FINANCIAL_TEAM);
-      expect(url.searchParams.get('from')).toBe(midnight(period.from));
-      expect(url.searchParams.get('to')).toBe(midnight(period.to));
+      expect(url.searchParams.get('from')).toBe('2026-11-01T07:00:00Z');
+      expect(url.searchParams.get('to')).toBe('2026-11-03T08:00:00Z');
       expect(init?.redirect).toBe('error');
       return response(row, { ...row, ServiceName: 'Network Transfer', BilledCost: '-0.15', ConsumedQuantity: null },
         { ...row, Tags: JSON.stringify(row.Tags), ServiceName: 'Builds', x_CostAttribution: 'calibrated_estimate', BilledCost: '2' },
         { ...row, SubAccountId: 'team_unrelated', BilledCost: '100' }, { ...row, Tags: { ProjectName: 'flofi', ProjectId: 'prj_unrelated' }, BilledCost: '100' },
-        { ...row, ChargePeriodEnd: '2026-11-03T00:00:00.000Z', BilledCost: '100' });
+        { ...row, ChargePeriodEnd: '2026-11-03T08:00:00.000Z', BilledCost: '100' });
     });
     expect(await get(vercel, fetch)).toMatchObject({ kind: 'COMPLETE', coverage: 'PARTIAL',
       entries: [{ scope: 'vercel', environment: 'shared', source: 'PROVIDER_COST', net: '1.1', coverage: 'PARTIAL', period: { from: '2026-11-01', to: '2026-11-02' } }],
@@ -260,7 +288,7 @@ it('requires separate, valid, server-side configuration for each infrastructure 
   for (const adapter of infraFinancialAdapters) {
     expect(adapter.configured({})).toBe(false);
     expect(adapter.configured(env)).toBe(true);
-    await expect(adapter.read({ env: { RAILWAY_TOKEN: 'unrelated-runtime-token' }, fetch, period, signal: new AbortController().signal,
+    await expect(adapter.read({ env: { RAILWAY_TOKEN: '<unrelated runtime token>' }, fetch, period, signal: new AbortController().signal,
       checkpoint: null })).rejects.toThrow('FINOPS_PROVIDER_NOT_CONFIGURED');
   }
   expect(fetch).not.toHaveBeenCalled();

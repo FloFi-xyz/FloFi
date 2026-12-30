@@ -74,6 +74,13 @@ describe('run outcome (the run record decides; a submission or signature never c
     expect(runOutcome(run({ stepCount: 2, steps: [reconciledTransfer(0), step(1)], groups: [group([0, 0]), { ...group([1, 1], { state: 'PREPARED', signed: false }), index: 1 }] }),
       'WALLET_REQUEST_REJECTED')).toBe('OPEN');
     expect(runOutcome(run({ state: 'CANCELLED' }))).toBe('ENDED');
+    const declined = run({ state: 'CANCELLED', code: 'WALLET_REQUEST_REJECTED', steps: [step(0, { state: 'SKIPPED' })] });
+    expect(runOutcome(declined)).toBe('REJECTED');
+    expect(runConfirmation(declined, 'REJECTED', 'EN')!.text).toBe('You declined the request in your wallet. Nothing was sent.');
+    expect(runConfirmation(declined, 'REJECTED', 'PT')!.text).toBe('Recusou o pedido na sua carteira. Nada foi enviado.');
+    expect(runOutcome({ ...declined, steps: [step(0, { state: 'SKIPPED', code: 'WALLET_BATCH_OUTCOME_UNKNOWN' })] })).toBe('UNKNOWN');
+    expect(runOutcome({ ...declined, groups: [group([0, 0], { state: 'SKIPPED', signed: false, mayHaveExecuted: true })] })).toBe('UNKNOWN');
+    expect(runOutcome({ ...declined, groups: [group([0, 0], { state: 'SUBMITTED', signed: true })] })).not.toBe('REJECTED');
   });
 });
 

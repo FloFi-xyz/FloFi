@@ -93,7 +93,9 @@ async function usageMeters(csvs: AsyncIterable<string>, period: Period): Promise
       }
       jobs.set(id, detail);
       if (jobs.size > 90_000) return invalid();
-      const job = field('job_name'), workflowName = field('workflow_name'), executor = field('executor'), resource = field('resource_class');
+      // Snowflake NULLs are also possible before an executor starts. Never turn these into zero credits.
+      const optional = (name: string) => ['\\N', '\\\\N'].includes(field(name)) ? '' : field(name);
+      const job = optional('job_name'), workflowName = optional('workflow_name'), executor = optional('executor'), resource = optional('resource_class');
       if (workflowName && !safeLabel.test(workflowName)) return invalid();
       const service = [workflowName || 'workflow', job || 'job', executor || 'executor unavailable', resource || 'class unavailable'].join(' / ').slice(0, 128).trimEnd();
       const numeric = (name: string) => {
@@ -108,14 +110,14 @@ async function usageMeters(csvs: AsyncIterable<string>, period: Period): Promise
       // Skipped jobs have no executor and cannot be counted as executed work.
       // The export can represent their missing duration with a Snowflake NULL marker.
       if (status === 'skipped') {
-        if (!['', '\\N', '\\\\N'].includes(field('job_run_seconds')) ||
-          creditFields.some(name => field(name) !== '' && numeric(name) !== 0n)) return invalid();
+        if (optional('job_run_seconds') !== '' ||
+          creditFields.some(name => optional(name) !== '' && numeric(name) !== 0n)) return invalid();
         continue;
       }
       if (![job, executor, resource].every(value => safeLabel.test(value) || value === '')) return invalid();
       add('job_runs', 'runs', service, units('1'));
-      if (field('job_run_seconds') !== '') add('job_run_seconds', 'seconds', service, numeric('job_run_seconds'));
-      for (const metric of creditFields) if (field(metric) !== '') add(metric, 'credits', service, numeric(metric));
+      if (optional('job_run_seconds') !== '') add('job_run_seconds', 'seconds', service, numeric('job_run_seconds'));
+      for (const metric of creditFields) if (metric === 'total_credits' || optional(metric) !== '') add(metric, 'credits', service, numeric(metric));
     }
   }
   return [...totals.values()].map(row => ({ scope: 'circleci', environment: 'production', project: PROJECT, period, ...row, amount: decimal(row.amount) }));
