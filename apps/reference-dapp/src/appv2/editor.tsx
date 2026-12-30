@@ -291,8 +291,17 @@ function PlanCard({ view, staged, closer }: { view: ShellView; staged: boolean; 
   const pill = PHASE_PILL[view.conversation.phase ?? ''];
   const networks = overview.networks;
   const execution = view.chatExecution;
-  const [estimateHost, setEstimateHost] = useState<HTMLSpanElement | null>(null);
-  const singleSwap = view.tab === 'Simulate' && view.plan.length === 1 && !drafts.length && view.plan[0]?.action === 'Swap';
+  // Each step's own place for what the simulation expects of it (`simulation-facts.tsx`): its row is completed, never repeated under it.
+  const [estimateHosts, setEstimateHosts] = useState<ReadonlyMap<string, HTMLElement>>(new Map());
+  const hostRefs = useRef(new Map<string, (host: HTMLSpanElement | null) => void>());
+  const hostRef = (nodeId: string) => {
+    const known = hostRefs.current.get(nodeId);
+    if (known) return known;
+    const ref = (host: HTMLSpanElement | null) => setEstimateHosts(current => { if ((current.get(nodeId) ?? null) === host) return current; const next = new Map(current); if (host) next.set(nodeId, host); else next.delete(nodeId); return next; });
+    hostRefs.current.set(nodeId, ref);
+    return ref;
+  };
+  const estimates = useMemo(() => ({ hosts: estimateHosts }), [estimateHosts]);
   const answer = useContext(ConversationWalletContext);
   const pending = execution?.active ? execution.nodes[execution.active] : null;
   const waiting = pending && ['wallet', 'pending'].includes(pending.visual);
@@ -313,9 +322,9 @@ function PlanCard({ view, staged, closer }: { view: ShellView; staged: boolean; 
         <span className={styles.planNumber} aria-hidden="true">{current?.visual === 'done' ? <Icon>{paths.check}</Icon> : index + 1}</span>
         <span className={styles.planText}><span className={styles.planAction}><ProviderMark provider={provider} action={step.action}/><strong>{tr(step.action)}</strong></span>{where && <span className={styles.planWhere}>{where}</span>}
           {step.recipient && <span className={styles.planWhere} title={step.recipient}>{tr('Recipient')}: <span aria-hidden="true">{shortRecipient(step.recipient)}</span><span className="sr-only">{step.recipient}</span></span>}</span>
-        {what && <span className={styles.planValue}>{singleSwap && what.includes(' → ') ? <>
-          {what.slice(0, what.lastIndexOf(' → '))} → <span ref={setEstimateHost} className="chat-estimate"/><span>{what.slice(what.lastIndexOf(' → ') + 3)}</span>
-        </> : what}</span>}
+        {what && <span className={styles.planValue}>{!staged || received ? what : what.includes(' → ') ? <>
+          {what.slice(0, what.lastIndexOf(' → '))} → <span ref={hostRef(step.nodeId)} data-pair="" className="chat-estimate"/><span>{what.slice(what.lastIndexOf(' → ') + 3)}</span>
+        </> : <>{what} <span ref={hostRef(step.nodeId)} className="chat-estimate"/></>}</span>}
         {!request && control}
         {current && <span role="status" className={styles.transaction}>{tr(current.text.key, ...current.text.args)}
           {received && output && <strong>{tr(received.label)} · {localAmount(received.amount, language)} {output}</strong>}</span>}
@@ -345,7 +354,7 @@ function PlanCard({ view, staged, closer }: { view: ShellView; staged: boolean; 
     {execution && !staged && <button className={styles.planLink} type="button" onClick={() => view.setTab('Dashboard')}>{tr('View in dashboard')}</button>}
 
     {/* The stage that is not the Canvas: the existing panel, with the Canvas it frames left to "Abrir canvas". */}
-    {staged && <EditorChromeProvider value={{ ...chrome, stepper: null }}><div className={`app-shell ${styles.planStage}`}><CanvasHostsActionContext.Provider value={Boolean(execution)}><ChatExecutionContext.Provider value={execution ? rows : null}><ChatEstimateContext.Provider value={singleSwap ? estimateHost : null}>{view.body}</ChatEstimateContext.Provider></ChatExecutionContext.Provider></CanvasHostsActionContext.Provider></div></EditorChromeProvider>}
+    {staged && <EditorChromeProvider value={{ ...chrome, stepper: null }}><div className={`app-shell ${styles.planStage}`}><CanvasHostsActionContext.Provider value={Boolean(execution)}><ChatExecutionContext.Provider value={execution ? rows : null}><ChatEstimateContext.Provider value={estimates}>{view.body}</ChatEstimateContext.Provider></ChatExecutionContext.Provider></CanvasHostsActionContext.Provider></div></EditorChromeProvider>}
     <div className={styles.planFoot}>
       {/* APPV2 (FRONTEND-UX-6g): the Canvas opens without this card; chosen from the keyboard, focus goes to "Close canvas", as "Open canvas" does. */}
       <button type="button" className={styles.planLink} onClick={event => {

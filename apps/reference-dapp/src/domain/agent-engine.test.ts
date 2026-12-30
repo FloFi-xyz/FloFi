@@ -222,11 +222,24 @@ describe('a request of several steps with a share of the balance', () => {
     expect(s.state.draft?.intent).toMatchObject({ actions: [{ amount: '0.1' }, { amount: null }, {}] });
     expect(s.state.draft?.extras?.noted ?? '').not.toContain('50%'); expect(s.state.draft?.extras?.capFunded ?? []).not.toContain(1);
   });
-  it('a share the fee reserve does not leave is not filled, and the request stays open', () => {
+  it.each([['PT', '12000000000000000', ['0,012 ETH', '50%', '0,01 ETH', 'taxas de rede']], ['PT', '0', ['não tem ETH disponível na Ethereum']], ['EN', '12000000000000000', ['0.012 ETH', '50%', '0.01 ETH', 'network fees']]])(
+    '%s: "half" of a balance of %s, which the fee reserve does not leave, is said with why, never asked again as if it had not been answered', (language, units, says) => {
     const s = mainnet();
-    steps(s, 'swap half of my ETH to USDC on Ethereum, then bridge it to Base', plan('ETHEREUM'));
-    expect(filled(s, '12000000000000000').reply).toBeNull();
-    expect(awaitingAmount(s.state)).toMatchObject({ asset: 'ETH', relative: { percent: '50' } });
+    call(s, 'Quero trocar metade do meu ETH por USDC e depois levar para Base', 'propose_workflow_steps', { language, actions: plan(null) });
+    call(s, 'Ethereum', 'propose_workflow_steps', { language, actions: plan('ETHEREUM') });
+    for (const again of [false, true]) {
+      if (again) local(s, 'metade');
+      const question = s.state.draft!.question!, { reply } = filled(s, units);
+      expect(reply).toMatchObject({ kind: 'CLARIFICATION', recall: question }); expect(reply!.command).toBeUndefined();
+      for (const text of [...says, question]) expect(reply!.text).toContain(text);
+      // Nothing is dropped or shrunk: both steps, the network and the share are still the request.
+      expect(awaitingAmount(s.state)).toMatchObject({ asset: 'ETH', network: 'ETHEREUM', relative: { percent: '50' } });
+      expect(s.state.draft?.intent).toMatchObject({ kind: 'COMPOSITION', actions: [{ type: 'SWAP', amount: null }, { type: 'BRIDGE', destinationNetwork: 'BASE' }] });
+      expect(sent(s)).not.toMatch(/0[.,]012/);
+    }
+    // Funds arrived: the same words are worked out now, and the bridge is still bound to what the swap delivers.
+    local(s, 'metade'); filled(s, ETH);
+    expect(inputs(quoted(s, '1700.5').reply)).toMatchObject([{ amount: '0.5' }, { amount: '1700.5', source: 'Ethereum', destination: 'Base' }]);
   });
   it('two steps that spend the same balance never take more of it than there is', () => {
     const s = session(), usdc = { network: 'BASE', inputAsset: 'USDC', outputAsset: 'ETH' };

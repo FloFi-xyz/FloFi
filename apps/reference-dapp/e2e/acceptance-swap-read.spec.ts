@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Real product/API/service code; synthetic loopback read responses. No financial execution claim. */
-import { test, expect, continueToAuthorization, runAction, AUTHORIZE_REVIEW } from './fixtures';
+import { test, expect, continueToAuthorization, runAction, AUTHORIZE_REVIEW, simulationFacts } from './fixtures';
 import { installJourneyWallet, walletRequests, setWalletChain } from './journey-fixtures';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
 import { hashArtifactBytes, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
@@ -34,9 +34,12 @@ for (const [network, chain] of [['Base Sepolia', '0x14a34'], ['Ethereum Sepolia'
     const hash = hashArtifactBytes('semantic-workflow', new TextEncoder().encode(JSON.stringify(workflow)));
     await openEditorSection(page, 'Simulate');
     // V2 UX cleanup 001 (owner-authorized): the public Review panel has no Technical details; the simulated result is read on the panel itself.
-    const panel = await openPublicReviewPanel(page);
+    // BUILD-FLOFI-WORKFLOW-STATE-ISOLATION-001: the card beside the Canvas comes with the result.
+    await expect(page.locator('.canvas-review-dock')).toHaveCount(0);
     const primary = runAction(page);
     await page.getByRole('button', { name: 'Simulate workflow', exact: true }).click();
+    await expect(simulationFacts(page)).toBeVisible({ timeout: 30_000 });
+    const panel = await openPublicReviewPanel(page);
     await expect(panel).toContainText('0.0005 WETH');
     await expect(panel).not.toContainText('The workflow has changed.');
     // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (Caio, B2) / UX-05: Simulate states the result with no authorization; its one next action, "Continue to
@@ -48,7 +51,10 @@ for (const [network, chain] of [['Base Sepolia', '0x14a34'], ['Ethereum Sepolia'
     await expect(page.getByRole('button', { name: 'Continue to authorization', exact: true })).toHaveCount(1);
     await expect(page.getByRole('button', { name: AUTHORIZE_REVIEW })).toHaveCount(0);
     // The decision row the panel states for a swap (its minimum); the manifest's limits are no longer shown publicly, and no engineering surface is.
-    await expect(panel).toContainText(/Minimum you receive|Estimated minimum/);
+    await expect(panel).not.toContainText(/Minimum you receive|Estimated minimum/);
+    await panel.getByRole('button', { name: 'Amount details', exact: true }).click();
+    await expect(page.locator('.value-details-panel:popover-open')).toContainText(/Minimum you receive|Estimated minimum/);
+    await page.keyboard.press('Escape');
     await expect(panel.getByRole('button', { name: /^Authorize/ })).toHaveCount(0);
     await expect(page.locator('main pre, .simulation-technical, .review-workspace, .review-authorization-details')).toHaveCount(0);
     // Quote arrival does not edit the IR or semantic revision.

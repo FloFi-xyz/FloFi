@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test';
 import { test, expect, installPassiveWallet, assertPassiveWallet, readWorkflowIr, sendChatCommand } from './fixtures';
 import { replayProviderLogos } from './asset-logo-replay';
 import { workflowOrder, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
-import { continueToBuilder, openBuilder, openEditorSection, useDockedToolbar, useToolbarRail, addCanvasStep, openPickerNetworks, tokenPicker } from './build-entry-navigation';
+import { expectNoReviewPanelYet, continueToBuilder, openBuilder, openEditorSection, useDockedToolbar, useToolbarRail, addCanvasStep, openPickerNetworks, tokenPicker } from './build-entry-navigation';
 import { chooseLanguage } from './app-origin';
 const cards = (page: Page) => page.locator('.build-flow-surface .react-flow__node');
 const viewport = (page: Page) => page.locator('.build-flow-surface .react-flow__viewport');
@@ -36,8 +36,9 @@ test('a followed Send uses the swap output and the same workflow survives stage 
   const view = await viewport(page).getAttribute('style');
   await openEditorSection(page, 'Simulate');
   await expect(page.locator('.simulate-flow-surface')).toHaveAttribute('data-viewport', 'fitted');
-  // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (Caio, B2): before a simulation, Simulate's contextual panel offers it (no authorization language).
-  await expect(page.getByRole('heading', { name: 'Simulate workflow', exact: true })).toBeVisible();
+  // BUILD-FLOFI-WORKFLOW-STATE-ISOLATION-001: before a simulation there is no panel beside the Canvas; the round button under the steps offers it (no authorization language).
+  await expectNoReviewPanelYet(page);
+  await expect(page.locator('.simulate-flow-surface').getByRole('button', { name: 'Simulate workflow', exact: true })).toBeVisible();
   await expect(page.getByText(/^(You are authorizing|Review before authorizing|Check your operation)$/)).toHaveCount(0);
   await openEditorSection(page, 'Build');
   await expect.poll(() => viewport(page).getAttribute('style')).toBe(view);

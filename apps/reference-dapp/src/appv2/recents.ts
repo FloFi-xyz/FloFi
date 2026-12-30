@@ -47,8 +47,8 @@ type State = {
 const OFF: HistoryStatus = { available: false, erasable: false, signedIn: false, enabled: false, kept: null };
 /** This tab's pointer to the conversation a reload continues. */
 export const ACTIVE_CONVERSATION_KEY = 'flofi:active-conversation';
-// A reload can resume this tab's draft. A named history reopen starts independently, and so does a new visit, unless it continues the account's
-// last workflow (`visit-recovery.ts`), never one another tab shows.
+// A reload can resume this tab's draft. A named history reopen starts independently, and so does a new visit, except in a tab the
+// browser itself brings back (`visit-recovery.ts`).
 function initialConversation() {
   try {
     const id = sessionStorage.getItem(ACTIVE_CONVERSATION_KEY);

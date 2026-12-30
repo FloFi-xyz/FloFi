@@ -143,13 +143,12 @@ async function prepared(page: Page, operation: Operation, run: string | null = n
   expect(await orcaRun(page)).toBe(run);
   await expectNothingAsked(page);
 }
-/** The Simulate stage of a position workflow: the panel carries the operation (its canonical marker), the step's card names the position (P08: the panel does not repeat it before a result), and neither shows a deposit's amounts. */
-async function expectOperationPresented(page: Page, panel: string, operation: Operation, subject: string) {
-  const section = page.locator(`section${panel}[data-position-operation="${operation}"]`);
-  await expect(section).toBeVisible();
+/** The Simulate stage of a position workflow: the step's card carries the operation (its canonical marker) and names the position, and shows no deposit's amounts. BUILD-FLOFI-WORKFLOW-STATE-ISOLATION-001: V2's result card holds figures only, and a MOCKED result's are never presented, so there is none. */
+async function expectOperationPresented(page: Page, operation: Operation, subject: string) {
+  await expect(page.locator('.canvas-review-dock, .simulation-facts').filter({ visible: true })).toHaveCount(0);
   const step = page.locator('.simulate-workspace .composer-card');
   await expect(step).toHaveCount(1); await expect(step).toHaveAttribute('data-position-operation', operation); await expect(step).toContainText(subject);
-  for (const shown of [section, step]) await expect(shown).not.toContainText(/Expected pool contribution|Contribuição esperada|Deposit at most|Depositar no máximo/);
+  await expect(step).not.toContainText(/Expected pool contribution|Contribuição esperada|Deposit at most|Depositar no máximo/);
 }
 /**
  * Create's ONE action simulates the staged operation (read-only): Simulate opens with a fresh `orcalp-` run of the in-process MOCKED runtime. The
@@ -162,7 +161,7 @@ async function simulate(page: Page, operation: Operation, subject: string, langu
   // The run pointer still names the previous run until the new simulation answers.
   await expect.poll(async () => { const id = await orcaRun(page); return id !== previous && /^orcalp-[a-f0-9]{32}$/.test(id ?? ''); }, { timeout: 60_000 }).toBe(true);
   await expect(continueToAuthorization(page)).toBeEnabled({ timeout: 30_000 });
-  await expectOperationPresented(page, '.simulation-context-panel', operation, subject);
+  await expectOperationPresented(page, operation, subject);
   await expect(page.locator('.simulation-result-rows')).toHaveCount(0);
   expect(await orcaSent()).toBe(sent);
   return (await orcaRun(page))!;

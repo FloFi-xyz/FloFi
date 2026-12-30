@@ -93,7 +93,7 @@ import { lintWorkflow } from '@defi-workflow-engine/reference-linter';
 import { stepAssets, stepProjection, workflowSequence } from './workflow-sequence';
 import { networkCapabilityProfile, swapCatalogAnswer, swapCatalogQuestion } from './intelligence/capability-api';
 import { fiatReference, lookupAsset } from './intelligence/asset-resolution';
-import { alternativeSource, amountSource, amountBalance, feeOnTopFor, relativeShortcut, shortcutAnswer, shortcutFigure, workflowTouches, NATIVE_FEE_RESERVE, type AwaitingAmount } from './amount-shortcuts';
+import { alternativeSource, amountSource, amountBalance, feeOnTopFor, relativeShortcut, shortcutAnswer, shortcutFigure, workflowTouches, NATIVE_FEE_RESERVE, type AwaitingAmount, type RelativeShortfall } from './amount-shortcuts';
 import { intelligenceCopy } from './intelligence/copy';
 import { type ShownLimit, type ShownPlan } from './authorization-terms';
 import { directPayment, type FeeContext, fundingSignatures as askedAtLeast, routeSeconds, fundingPlaces, shownOf, type FundingAmount, type FundingOutcome, type FundingPlan, type InclusiveSpend } from './funding-plan';
@@ -2106,7 +2106,7 @@ export function resolveWalletShare(state: CopilotConversation, env: CopilotEnvir
   const age = (env.now ?? Date.now()) - Date.parse(read.observedAt);
   if (!Number.isFinite(age) || age < -30_000 || age > 60_000) return null;
   // A first Solana lending deposit may create accounts whose rent the 0.01 SOL reserve was not sized for: native "all" stays the person's choice.
-  if (request.action === 'SUPPLY' && source.native && source.ecosystem === 'solana' && request.relative.kind === 'ALL') return null;
+  if (request.action === 'SUPPLY' && source.native && source.ecosystem === 'solana' && request.relative.kind === 'ALL') return shareRefused(state, request, source, 'NO_RESERVE', read.units);
   const feeOnTop = feeOnTopFor(request);
   // What the other steps of the same request already take from this balance is not there for this one: "the rest" is what they leave.
   const step = draft.amountStep, committed = step === undefined || draft.intent.kind !== 'COMPOSITION' ? 0n : spentElsewhere(draft.intent.actions, step, draft.extras?.capFunded ?? [], source);
@@ -2116,7 +2116,7 @@ export function resolveWalletShare(state: CopilotConversation, env: CopilotEnvir
     || !rest && share.units > relativeShortcut(read.units > committed ? read.units - committed : 0n, source, { kind: 'ALL' }, { feeOnTop }).units);
   if (over) { const { relative: _over, ...open } = draft; void _over;
     return { reply: reply('CLARIFICATION', `${STEP_COPY[state.language].over(source.symbol)} ${request.question}`, { options: [] }), next: { ...state, draft: open } }; }
-  if (!share.amount) return null;
+  if (!share.amount) return shareRefused(state, request, source, share.shortfall ?? 'UNREPRESENTABLE', read.units);
   const intent = step === undefined ? patchIntent(draft.intent, { amount: share.amount }) : withStepAmount(draft.intent, step, share.amount);
   const pt = state.language === 'PT', relative = request.relative;
   const portion = relative.kind === 'ALL' ? (pt ? 'Saldo disponível' : 'Available balance') : relative.kind === 'FRACTION'
@@ -2132,6 +2132,38 @@ export function resolveWalletShare(state: CopilotConversation, env: CopilotEnvir
   const result = sealed(tallied(resolveIntent(intent, { ...env.agent ? withDerived(state, env, share.amount) : state, clarifications: 0, transcript: withoutQuestion(state) }, env, null, extras), env), env);
   // A request of several says it with its proposal, after whatever is still open of the other steps.
   return result.reply.command && step === undefined ? { ...result, reply: { ...result.reply, notes: [note, ...result.reply.notes] } } : result;
+}
+/**
+ * BUILD-FLOFI-WORKFLOW-STATE-ISOLATION-001: "half" was answered with the same bare question whenever that half could not be used, so a person who answered it
+ * was asked it again for ever. The question now comes with what stopped it: what the wallet holds and what FloFi keeps back, or that nothing was read. The
+ * share is neither shrunk nor dropped, no amount is proposed in its place, and the balance stays on this device (`recall` is the question alone).
+ */
+const SHARE_COPY = {
+  EN: { all: 'The whole balance', zero: (asset: string, network: string) => `This wallet has no ${asset} available on ${network}.`,
+    reserve: (held: string, network: string, part: string, reserve: string) => `This wallet has ${held} on ${network}. ${part} would not leave the ${reserve} FloFi keeps back for network fees.`,
+    fee: (held: string, network: string, part: string) => `This wallet has ${held} on ${network}. ${part} would not leave room for the FloFi fee.`,
+    unset: (asset: string, network: string) => `FloFi does not work out that part of the ${asset} balance on ${network}.`, small: (asset: string) => `That part of the ${asset} balance is too small to be an amount.`,
+    WALLET: 'Connect the wallet that holds it, and FloFi works that part out.', PLAN: 'Another step of this workflow already moves this balance, so FloFi cannot work that part out.',
+    UNREAD: 'FloFi could not read your balance right now, so it did not work that part out. Say it again to retry, or write an amount.' },
+  PT: { all: 'O saldo inteiro', zero: (asset: string, network: string) => `Esta carteira não tem ${asset} disponível na ${network}.`,
+    reserve: (held: string, network: string, part: string, reserve: string) => `Esta carteira tem ${held} na ${network}. ${part} não deixaria os ${reserve} que a FloFi reserva para as taxas de rede.`,
+    fee: (held: string, network: string, part: string) => `Esta carteira tem ${held} na ${network}. ${part} não deixaria espaço para a taxa da FloFi.`,
+    unset: (asset: string, network: string) => `A FloFi não calcula essa parte do saldo de ${asset} na ${network}.`, small: (asset: string) => `Essa parte do saldo de ${asset} é pequena demais para virar uma quantia.`,
+    WALLET: 'Conecte a carteira que tem esse saldo e a FloFi calcula essa parte.', PLAN: 'Outro passo deste fluxo já movimenta esse saldo, então a FloFi não consegue calcular essa parte.',
+    UNREAD: 'A FloFi não conseguiu ler seu saldo agora, então não calculou essa parte. Repita para tentar de novo ou escreva uma quantia.' },
+} as const;
+function shareRefused(state: CopilotConversation, request: AwaitingAmount, source: NonNullable<ReturnType<typeof amountSource>>, why: RelativeShortfall, held: bigint): Result {
+  const language = state.language === 'PT' ? 'PT' : 'EN', c = SHARE_COPY[language], network = COPILOT_NETWORK_LABEL[request.network], relative = request.relative!;
+  const figure = (units: bigint) => shortcutFigure(units, source.decimals, source.symbol, language, false);
+  const part = relative.kind === 'ALL' || relative.kind === 'PERCENT' && relative.keep !== undefined ? c.all : relative.kind === 'FRACTION' ? `${relative.numerator}/${relative.denominator}`
+    : `${language === 'PT' ? relative.percent.replace('.', ',') : relative.percent}%`;
+  const text = why === 'ZERO' ? c.zero(source.symbol, network) : why === 'RESERVE' ? c.reserve(figure(held), network, part, figure(NATIVE_FEE_RESERVE[source.chain] ?? 0n))
+    : why === 'FEE' ? c.fee(figure(held), network, part) : why === 'NO_RESERVE' ? c.unset(source.symbol, network) : c.small(source.symbol);
+  return { reply: reply('CLARIFICATION', `${text} ${request.question}`, { options: [], recall: request.question }), next: state };
+}
+/** The open question again, with why the share the person named was not worked out from a balance: no wallet, a step that already moves it, or a read that did not answer. */
+export function shareUnread<T extends { readonly reply: CopilotReply; readonly next: CopilotConversation }>(result: T, why: 'WALLET' | 'PLAN' | 'UNREAD'): T {
+  return { ...result, reply: { ...result.reply, text: `${SHARE_COPY[result.next.language === 'PT' ? 'PT' : 'EN'][why]} ${result.reply.text}`, recall: result.reply.recall ?? result.reply.text } };
 }
 const withoutQuestion = (state: CopilotConversation) => state.transcript.at(-1)?.role === 'assistant' ? state.transcript.slice(0, -1) : state.transcript;
 export const STEP_COPY = {

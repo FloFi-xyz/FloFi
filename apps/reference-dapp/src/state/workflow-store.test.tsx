@@ -73,6 +73,22 @@ describe('P0 hotfix (execution continuity): WorkflowProvider', () => {
     expect(store.newWorkflow).toBe(true);
     expect(store.pending).toBeNull();
   });
+  it('BUILD-FLOFI-WORKFLOW-STATE-ISOLATION-001: a conversation is its own workflow from its first render, also over a record that does not say so', () => {
+    const own = author('workflow-own', 'swap 0.001 ETH to USDC on Base slippage 100 bps'), thread = `guest|cnv-own`;
+    // Written by a version that did not mark it (no `fresh`): a run another workflow left in this browser attached to it.
+    persistEditor(window.sessionStorage, own, false, undefined, thread);
+    const seen: boolean[] = [];
+    const show = (persistCanvas: boolean) => { host.render(() => renderToStaticMarkup(
+      <ConversationBindingContext.Provider value={{ id: 'cnv-own', renew: () => undefined }}>
+        <WorkflowProvider accountScope="guest" initialContext={initialContext} initialWorkflowId="workflow-server" persistCanvas={persistCanvas}><Probe/></WorkflowProvider>
+      </ConversationBindingContext.Provider>)); seen.push(store.newWorkflow); };
+    show(true); show(true);
+    expect(store.state.workflow.workflowId).toBe('workflow-own');
+    expect(seen).toEqual([true, true]);
+    // The approval page composes its workflow from its link and keeps its own recovery.
+    host.unmount(); host = new HookHarness(); show(false);
+    expect(store.newWorkflow).toBe(false);
+  });
   it('a reload of the Editor puts the remembered Swap → Bridge back with its identity; /approve (no persistence) never does', () => {
     const workflow = author('workflow-stable-1', 'swap 0.001 ETH to USDC on Base slippage 100 bps', 'bridge 2 USDC from Base to Arbitrum');
     persistEditor({ setItem: (key, value) => storage.set(key, value) }, workflow);

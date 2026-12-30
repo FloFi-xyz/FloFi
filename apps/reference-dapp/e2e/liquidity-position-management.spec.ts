@@ -25,7 +25,7 @@ import { createTestWallet, type TestWallet } from '../../../packages/reference-r
 import { uniswapPositionReviewLines } from '../src/domain/simulation-presentation';
 import { chooseLanguage } from './app-origin';
 import { continueToBuilder, expectEditorSection, openEditorSection, openPortfolioPositions, reloadBuilder } from './build-entry-navigation';
-import { assertNoFinancialCanvasAction, expect, test, continueToAuthorization } from './fixtures';
+import { assertNoFinancialCanvasAction, expect, test, continueToAuthorization, simulationFacts } from './fixtures';
 import { installJourneyWallet, walletRequests } from './journey-fixtures';
 import { advanceBasePositions, BASE_CHAIN_HEX, harnessBalances, harnessPosition, harnessSends, ownerManages, ownerRuntime, POSITION_RUN_KEY,
   resetBasePositions } from './liquidity-position-fixtures';
@@ -234,11 +234,10 @@ test('Collect fees only: Simulate states the fees-only collection; the owner\'s 
     await prepared(page);
     const id = await simulate(page);
     // Simulate names the fees-only collection of this position, never a withdrawal.
-    const panel = page.locator('.simulation-context-panel');
-    await expect(panel).toHaveAttribute('data-position-operation', 'COLLECT');
-    // P08: the step is on its card, once; the panel repeats it only with a result.
+    // BUILD-FLOFI-WORKFLOW-STATE-ISOLATION-001: the step is on its card, once. V2's result card holds figures only, and a MOCKED result's are never presented, so there is none.
+    await expect(page.locator('.simulate-workspace .composer-card')).toHaveAttribute('data-position-operation', 'COLLECT');
     await expect(page.locator('.simulate-workspace .composer-card')).toContainText('Uniswap v3 position #9001');
-    await expect(panel.locator('.operation-summary')).toHaveCount(0);
+    await expect(page.locator('.canvas-review-dock').or(simulationFacts(page)).filter({ visible: true })).toHaveCount(0); await expect(page.locator('.simulate-workspace .operation-summary')).toHaveCount(0);
     await mockedBoundary(page);
     const before = await harnessBalances(), runtime = ownerRuntime(), run = await runtime.positionStatus(id);
     expect(run.request).toEqual({ operation: 'COLLECT', tokenId: '9001', partBps: null, close: false });
@@ -383,16 +382,13 @@ test('Create, Simulate and Execute name the position operation from its marker, 
   await expect(card.getByRole('textbox')).toHaveCount(0);
   await expect(card).not.toContainText(DEPOSIT);
   await simulate(page);
-  const panel = page.locator('.simulation-context-panel');
-  await expect(panel).toHaveAttribute('data-position-operation', 'DECREASE');
-  // P08: the step is on its card, once; the panel repeats it only with a result.
+  // The step is on its card, once; a MOCKED result's figures are never presented, so there is no result card.
   const simulated = page.locator('.simulate-workspace .composer-card');
   await expect(simulated).toHaveCount(1); await expect(simulated).toHaveAttribute('data-position-operation', 'DECREASE');
   await expect(simulated).toContainText('Remove 50% of liquidity');
   await expect(simulated).toContainText('Uniswap v3 position #9001');
   await expect(simulated).not.toContainText(DEPOSIT);
-  await expect(panel.locator('.operation-summary')).toHaveCount(0);
-  await expect(panel).not.toContainText(DEPOSIT);
+  await expect(page.locator('.canvas-review-dock').or(simulationFacts(page)).filter({ visible: true })).toHaveCount(0); await expect(page.locator('.simulate-workspace .operation-summary')).toHaveCount(0);
   await mockedBoundary(page);
   // Execute states the operation on its card: no side panel, and nothing to sign for a MOCKED result.
   const shown = page.locator('.execute-workspace .composer-card');

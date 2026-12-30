@@ -17,5 +17,9 @@ export const portugueseUxGuidelines: Readonly<Record<string, string>> = {
   // UX-01 / UX-03: a shortened recipient and its full address
   '{0}, show the full address {1}': '{0}, mostrar o endereço completo {1}', 'Full address': 'Endereço completo',
   'Paid by your wallet · at today\'s prices': 'Paga pela sua carteira · nos preços de agora', 'At today\'s prices': 'Nos preços de agora',
+  // BUILD-FLOFI-WORKFLOW-STATE-ISOLATION-001: the one presentation of a valid simulation, and its details
+  '{0} · step {1} of {2}': '{0} · etapa {1} de {2}', 'Shortcuts': 'Atalhos',
+  'You supply': 'Você deposita', 'You repay': 'Você paga', 'Amount details': 'Detalhes do valor', 'Fee details': 'Detalhes da taxa', 'What you will sign': 'O que você vai assinar',
+  '{0} · taken out of the swap': '{0} · descontada da troca', 'Simulation expired. Refresh it to continue.': 'A simulação expirou. Atualize para continuar.',
   // UX-05: the chat's hand-off names the panel's next action
 };

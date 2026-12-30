@@ -380,7 +380,7 @@ test.describe('UX-01 collapsible navigation rail', () => {
   });
 });
 
-test('V2: Portfolio, Back, the logo and a record keep the same open workflow; a record opened from the history goes back to it', async ({ page, networkGuard }) => {
+test('V2: Portfolio and Back keep the same open workflow, the logo leaves it in Recents, whole; a record opened from the history goes back to it', async ({ page, networkGuard }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openBuilder(page);
   await sendChatCommand(page, 'Swap 1 USDC to WETH on Base slippage 50 bps');
@@ -390,13 +390,17 @@ test('V2: Portfolio, Back, the logo and a record keep the same open workflow; a 
   await page.goBack();
   await expect(page).toHaveURL('/app'); await continueToBuilder(page);
   expect(await readWorkflowIr(page)).toBe(before);
-  // By keyboard, the logo goes to the start of the conversation; the Canvas opens on the same workflow.
+  // BUILD-FLOFI-WORKFLOW-STATE-ISOLATION-001 (owner's blocking criterion): by keyboard, the logo goes to a Home with nothing of the earlier request, which a new one would have been
+  // added to. The conversation is in Recents, and opening it there brings back exactly its workflow.
   await openDashboard(page); await expectDashboardPage(page);
   await page.getByRole('link', { name: 'FloFi — go to the conversation', exact: true }).first().focus();
   await page.keyboard.press('Enter');
-  await expect(page).toHaveURL('/app'); await continueToBuilder(page);
-  expect(await readWorkflowIr(page)).toBe(before);
+  await expect(page).toHaveURL('/app'); await expect(page.getByRole('heading', { name: 'What do you want to do?' })).toBeVisible();
+  await expect(page.getByRole('region', { name: /^PLAN/ })).toHaveCount(0); await expect(page.getByText(/^Your (last )?workflow/)).toHaveCount(0);
+  await page.getByRole('complementary').getByRole('button', { name: /^Swap 1 USDC to WETH/ }).first().click();
+  await continueToBuilder(page);
   await expect(graph(page).locator('.react-flow__node')).toHaveCount(1);
+  expect(await readWorkflowIr(page)).toBe(before);
   // A record's way back is the history it was opened from, a section of My account.
   await page.goto('/app/dashboard/runs/history-origin#from-workflows');
   await page.getByRole('button', { name: /^Back to / }).click();

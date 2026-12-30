@@ -28,7 +28,7 @@ const PrivateEntry = process.env.FLOFI_CLOAK_REVISION ? lazy(() => import('./pri
  * Design gaps kept honest (owner decision 4):
  * - The board's network selector would change how a request is interpreted; that does not exist. The chip states the connected wallet's
  *   network, the same value the conversation already reads, and is not a control. Without a wallet it is not shown.
- * - "Repetir um plano salvo" lists the owner's real saved workflows (their names; the step count is not in the list the server returns).
+ * - The shortcuts list the owner's real saved workflows (their names; the step count is not in the list the server returns).
  */
 function fitHeight(element: HTMLTextAreaElement | null) {
   if (!element) return;
@@ -145,9 +145,8 @@ export function ChatStart({ view }: { view: ShellView }) {
         : tr(steps === 1 ? 'Your workflow already has 1 step. A new request is added to it.' : 'Your workflow already has {0} steps. A new request is added to it.', steps)}</p>}
 
       <div className={styles.shortcuts}>
-        {plans.length > 0 && <p className={styles.shortcutsLabel} id={`${fieldId}-plans`}>{tr('Repeat a saved plan')}</p>}
-        <div className={styles.chips} role="group" aria-labelledby={plans.length > 0 ? `${fieldId}-plans` : undefined} aria-label={plans.length > 0 ? undefined : tr('Build on the canvas')}>
-          {plans.slice(0, 3).map(item => <button key={item.workflowId} type="button" className={styles.chip} disabled={busy} onClick={() => openPlan(item.workflowId)}>{item.name}</button>)}
+        <div className={styles.chips} role="group" aria-label={tr('Shortcuts')}>
+          {plans.slice(0, 3).map(item => <button key={item.workflowId} type="button" className={styles.chip} disabled={busy} aria-label={item.name ? tr('Repeat plan: {0}', item.name) : undefined} onClick={() => openPlan(item.workflowId)}>{item.name}</button>)}
           {/* The existing way into the Editor (no workflow, proposal or transaction is created by it; no wallet is asked). */}
           <button type="button" className={styles.chipDashed} data-tour="canvas" disabled={busy} onClick={() => { openCanvas(); view.setTab('Build'); }}>{tr('Build on the canvas')}</button>
           {/* P11: the existing agent connections (MCP), one press from the start page. */}

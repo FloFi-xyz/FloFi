@@ -112,6 +112,22 @@ describe('Execute with the V2 Canvas on screen', () => {
     expect(html).toContain('View in dashboard');
   });
   const stepAction = { nodeId: 'swap-1', control: createElement('button', { type: 'button' }, 'ROUND') };
+  it('BUILD-FLOFI-WORKFLOW-STATE-ISOLATION-001: what is signed can be read beside the button wherever the plan rows do not say it, and never as a step before it', () => {
+    const READ = 'aria-label="What you will sign"', details = createElement('p', null, 'TERMS'), facts = createElement('p', null, 'FACTS');
+    const inChat = (props: Props) => show(<ChatExecutionContext.Provider value={action => <li>{action?.control}</li>}><ExecuteWorkspace {...props}/></ChatExecutionContext.Provider>);
+    const first = { stepAction: { ...stepAction, reviewFirst: true }, facts, details };
+    // Before anything runs the rows carry the details; there is no paragraph about authorizing beside a button that signs.
+    expect(inChat(data([], first))).toContain('FACTS'); expect(inChat(data([], first))).not.toContain(READ); expect(inChat(data([], first))).not.toMatch(/simulation-tone-|Authorization required/);
+    expect(show(createElement(ExecuteWorkspace, data([], first)))).toContain(READ); expect(show(createElement(ExecuteWorkspace, data([], first)))).not.toMatch(/simulation-tone-/);
+    // A Review refreshed while an execution is under way, and the next request of one already accepted.
+    const live = data([{ step: 'approval', state: 'CONFIRMED' }], first);
+    expect(inChat(live)).toContain(READ); expect(inChat(live)).not.toContain('FACTS');
+    expect(inChat({ ...live, stepAction: { ...stepAction, followsReview: true } })).toContain(READ);
+    // A run whose rows say nothing of what is due next (`facts` is then null); a first signature with nothing to read is not offered, a next one still is.
+    expect(inChat(data([], { ...first, facts: null }))).toContain(READ);
+    expect(inChat(data([], { ...first, facts: null, details: null }))).not.toContain('ROUND');
+    const next = inChat({ ...live, stepAction: { ...stepAction, followsReview: true }, details: null }); expect(next).toContain('ROUND'); expect(next).not.toContain(READ);
+  });
   it('draws the action under the card there, and nowhere on the Canvas when the Canvas does not host it', () => {
     const live = data([{ step: 'swap', state: 'PENDING' }], { stepAction, actionInFooter: true });
     expect(show(createElement(ExecuteWorkspace, live))).toContain('<div data-card="swap-1"><button type="button">ROUND');
@@ -158,11 +174,12 @@ describe('Execute with the V2 Canvas on screen', () => {
   it('a next step keeps what its own Review states before the wallet, and only that', () => {
     const base = data([{ step: 'swap', state: 'CONFIRMED' }]), recipient = '0x' + 'b'.repeat(40);
     delete base.progress;
-    const step = (status: 'READY' | 'SIMULATING' | 'SIMULATE', reason: string | null = null) => show(createElement(ExecuteWorkspace, { ...base, stepAction: status === 'SIMULATING' ? null : stepAction,
+    const step = (status: 'READY' | 'SIMULATING' | 'SIMULATE', reason: string | null = null) => show(createElement(ExecuteWorkspace, { ...base, stepAction: status === 'SIMULATING' ? null : { ...stepAction, reviewFirst: status === 'READY' },
       continuation: { current: 2, total: 2, action: 'Bridge', network: 'Ethereum → Base', spends: '4 USDC', receives: '3.98 USDC', previous: { number: 1, delivered: '4 USDC' }, payer: '0x' + 'c'.repeat(40), recipient: { address: recipient, own: true }, status, reason } }));
     const ready = step('READY');
-    for (const text of ['4 USDC', '3.98 USDC', recipient, 'ROUND']) expect(ready).toContain(text);
-    expect(ready).not.toContain('Step 1 completed'); expect(ready.match(/ROUND/g)).toHaveLength(1);
+    // BUILD-FLOFI-WORKFLOW-STATE-ISOLATION-001: its amounts are on its card and one press away beside the button; the panel does not say them again.
+    expect(ready.match(/ROUND/g)).toHaveLength(1); expect(ready).toContain('aria-label="What you will sign"');
+    for (const text of ['Step 1 completed', '3.98 USDC', recipient, '<details', 'Check your operation']) expect(ready).not.toContain(text);
     expect(step('SIMULATE', 'The network did not answer.')).toContain('The network did not answer.');
   });
 });

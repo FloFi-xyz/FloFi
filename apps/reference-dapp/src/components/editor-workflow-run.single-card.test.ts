@@ -57,7 +57,7 @@ const review = { owner: OWNER, workflowHash: '0x' + '2'.repeat(64), validUntil: 
   steps: [{ index: 0, minimum: { units: '1500000', asset: `${CHAIN}/erc20:usdc`, text: '1.5 USDC' } }],
   groups: [{ strategy: 'EVM_WALLET_BATCH', steps: [0, 0], chain: CHAIN }], counts: { walletPrompts: 1 } };
 
-const render = (single = true) => { hooks.at = 0; return useEditorWorkflowRun({ workflow, evmAccount: OWNER, enabled: true, single }); };
+const render = (single = true, evmAccount: string | null = OWNER, conversationId?: string) => { hooks.at = 0; return useEditorWorkflowRun({ workflow, evmAccount, enabled: true, single, conversationId }); };
 /** Runs the effects of the last render (React would after it) and lets their promises settle. */
 async function settle() { for (const effect of hooks.effects.filter(Boolean)) effect(); await new Promise(resolve => setTimeout(resolve, 0)); }
 
@@ -89,6 +89,19 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: one card in the Editor\'
     availability.value = { enabled: false, code: 'ACCOUNT_SESSION_REQUIRED', singleStep: false }; render(); for (const end of previous) end(); effects(); await new Promise(resolve => setTimeout(resolve, 0));
     expect(render()).toMatchObject({ available: false }); late({ enabled: true, code: null, singleStep: true }); await new Promise(resolve => setTimeout(resolve, 0));
     expect(render()).toMatchObject({ available: false, canReview: false });
+  });
+
+  it('BUILD-FLOFI-WORKFLOW-STATE-ISOLATION-001: a run read while the wallet comes back after a reload is shown; one read for a conversation left meanwhile is not', async () => {
+    availability.value = { enabled: true, code: null, singleStep: true };
+    render(); await settle(); await render().startReview(); await render().authorize();
+    for (const [conversation, shown] of [['one', true], ['two', false]] as const) {
+      hooks.slots = []; hooks.effects = []; let answer!: (value: unknown) => void;
+      server.status.mockReset().mockReturnValue(new Promise(resolve => { answer = resolve; }));
+      render(true, null, 'one'); await settle(); expect(server.status).toHaveBeenCalled();
+      render(true, OWNER, conversation); answer({ ok: true, value: proposal('COMPLETED', 'RECONCILED') }); await new Promise(resolve => setTimeout(resolve, 0));
+      expect(render(true, OWNER, conversation).run?.state ?? null).toBe(shown ? 'COMPLETED' : null);
+    }
+    expect(wallet.requests.filter(m => m === 'wallet_sendCalls')).toHaveLength(1);
   });
 
   it('one Authorize → exactly ONE wallet batch, no sign-in prompt with a valid session, automatic report to the completed run', async () => {

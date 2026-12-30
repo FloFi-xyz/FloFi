@@ -10,7 +10,7 @@
  * scripted owner confirmations): MOCKED, no public provider, RPC or broadcast; a chat message is never a signature.
  */
 import type { APIRequestContext, Page } from '@playwright/test';
-import { test, expect, readWorkflowIr, AUTHORIZE_REVIEW, runAction } from './fixtures';
+import { test, expect, readWorkflowIr, AUTHORIZE_REVIEW, runAction, signingDetails } from './fixtures';
 import { installJourneyWallet, walletRequests } from './journey-fixtures';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
 import { expectEditorSection, openBuilder, openEditorSection, openSimulationReviewPanel, reloadBuilder, showMobilePane, expectWalletProvider, ROLLBACK_SHELL, expectNoSidewaysScroll } from './build-entry-navigation';
@@ -193,16 +193,18 @@ test('P0 hotfix: step 2 continues in Execute without the Simulate stage; N of N 
   const count = workspace.locator('.execution-status-progress');
   await executeStep(page, owner, 1, 2);
   // Step 1 reconciled: the stage stays Execute and step 2 continues here — simulated by FloFi (read-only), presented inline, never "Review required".
-  const next = page.locator('.sequence-continuation[data-sequence-step="2/2"]');
+  const next = page.locator('.execution-navigation [data-sequence-step="2/2"]');
   await expect(workspace.locator('.canvas-step-action button[data-wallet-action]')).toBeEnabled({ timeout: 45_000 });
-  await page.locator('.execution-terms > summary').click();
-  await expect(next).toBeVisible();
   await expectEditorSection(page, 'Execute');
   // P07: what step 1 delivered is on its own card, proven by its record; the panel says only what step 2 will do.
   const stepCards = workspace.locator('.simulation-workflow-canvas .composer-card');
   await expect(stepCards.first()).toContainText('You received'); await expect(stepCards.first()).toContainText('0.0005');
   await expect(next).toHaveAttribute('data-continuation-status', 'READY', { timeout: 45_000 });
-  await expect(next).toContainText('0.0005 WETH');
+  // What step 2 will sign is one press away beside its button; the card beside the Canvas does not say it again.
+  await expect(page.locator('.execution-navigation')).not.toContainText('0.0005');
+  const { details, close } = await signingDetails(page);
+  await expect(details).toContainText('0.0005 WETH'); await expect(details).toContainText('Minimum you receive');
+  await close();
   await expect(next).toContainText('1 of 2 steps completed'); await expect(count).toHaveCount(0);
   // The card of step 2 reads the step that will be signed: what was delivered, not the 0.001 WETH written before anything ran.
   await expect(stepCards.nth(1)).toContainText('0.0005'); await expect(stepCards.nth(1)).not.toContainText('0.001');
@@ -217,7 +219,7 @@ test('P0 hotfix: step 2 continues in Execute without the Simulate stage; N of N 
   await expect(cards(page)).toHaveCount(2);
   expect((JSON.parse(await readWorkflowIr(page)) as { workflowId: string }).workflowId).toBe(authored.workflowId);
   await openEditorSection(page, 'Execute');
-  const resumed = page.locator('.sequence-continuation[data-sequence-step="2/2"]');
+  const resumed = page.locator('.execution-navigation [data-sequence-step="2/2"]');
   await expect(resumed).toBeAttached({ timeout: 45_000 });
   await expect(resumed).toContainText('1 of 2 steps completed');
   await expect(workspace.locator('.canvas-execution-badge[data-visual="done"]')).toHaveCount(1);
@@ -369,8 +371,9 @@ for (const width of [1920, 1440, 1280, 1024, 390, 375]) test(`chat-first layout 
     await expect(page.locator(grid)).toBeVisible();
     if (name === 'Simulate') {
       // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (B2): Simulate's panel states the simulation result (the Review is authorized on Execute).
-      const dock = page.getByRole('complementary', { name: 'Simulation result', exact: true });
-      await expect(dock).toHaveCount(1);
+      if (ROLLBACK_SHELL) await expect(page.getByRole('complementary', { name: 'Simulation result', exact: true })).toHaveCount(1);
+      // BUILD-FLOFI-WORKFLOW-STATE-ISOLATION-001: V2's card holds three facts at every width.
+      else await expect(page.locator('.canvas-review-dock [data-simulation-fact]')).toHaveCount(3);
       await expect(page.locator('.simulation-workflow-canvas .canvas-review-dock')).toHaveCount(1);
     }
     // BUILD0-UX-001: Execute shows its short status panel instead of collapsed details (and no technical disclosure).

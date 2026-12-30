@@ -172,6 +172,19 @@ export const SIMULATE_AGAIN = /^(Simulate (workflow|again)|Refresh review)$/;
  * (the Canvas column's, or the plan card's while the Canvas is closed).
  */
 export const simulateStageAction = (page: Page) => page.locator(':is(.simulation-panel-action, .workflow-control, [data-v2-foot])');
+/**
+ * BUILD-FLOFI-WORKFLOW-STATE-ISOLATION-001: V2's one presentation of a valid simulation: the network fee under the plan's rows, or the small card beside the Canvas. It holds only what
+ * leaves the wallet, what is expected back and the fee.
+ */
+export const simulationFacts = (page: Page) => page.locator('.simulation-facts');
+/** What the round button signs, read one press away beside it (never a step before signing). `close` puts it away. */
+export async function signingDetails(page: Page): Promise<{ readonly details: Locator; close(): Promise<void> }> {
+  const button = runAction(page).getByRole('button', { name: /^(What you will sign|O que você vai assinar)$/ }), details = page.locator('.value-details-panel:popover-open');
+  await button.click();
+  // Its content is drawn once it is open.
+  await expect(details.locator('dt, p').first()).toBeVisible();
+  return { details, close: async () => { await page.keyboard.press('Escape'); await expect(details).toHaveCount(0); } };
+}
 const enabledReviewOperation = (page: Page) => simulateStageAction(page).locator('button[data-lifecycle-action="review-operation"]:enabled');
 /** UX-05: the Simulate panel's "Continue to authorization" (navigation to Execute only), once the simulation is valid. */
 export const continueToAuthorization = (page: Page) => simulateStageAction(page).getByRole('button', { name: /^(Continue to authorization|Continuar para autorização)$/ });
@@ -279,4 +292,28 @@ export async function openFirstActionSettings(page: Page): Promise<void> {
   await card.locator('.composer-action-title').click();
   const settings = card.getByRole('button', { name: 'Action settings', exact: true });
   if (await settings.getAttribute('aria-expanded') !== 'true') await settings.click();
+}
+// Measure the actual rendered foreground and nearest opaque surface, including color-mix.
+export async function readable(values: Locator) {
+  await expect(values.first()).toBeVisible();
+  const checks = await values.evaluateAll(elements => {
+    const canvas = document.createElement('canvas'), context = canvas.getContext('2d')!;
+    function luminance(color: string) {
+      context.clearRect(0, 0, 1, 1); context.fillStyle = color; context.fillRect(0, 0, 1, 1);
+      const channels = Array.from(context.getImageData(0, 0, 1, 1).data).slice(0, 3).map(channel => {
+        const value = channel / 255; return value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4;
+      });
+      return channels[0]! * .2126 + channels[1]! * .7152 + channels[2]! * .0722;
+    }
+    return elements.filter(element => element.getClientRects().length).map(element => {
+      let parent: Element | null = element, background = 'transparent';
+      while (parent && /^(transparent|rgba\(0, 0, 0, 0\))$/.test(background)) {
+        background = getComputedStyle(parent).backgroundColor; parent = parent.parentElement;
+      }
+      const foreground = luminance(getComputedStyle(element).color), surface = luminance(background);
+      return { label: element.textContent, ratio: (Math.max(foreground, surface) + .05) / (Math.min(foreground, surface) + .05) };
+    });
+  });
+  expect(checks.length).toBeGreaterThan(0);
+  for (const check of checks) expect(check.ratio, check.label ?? '').toBeGreaterThanOrEqual(4.5);
 }
