@@ -151,6 +151,14 @@ Only sign: never send. Their blockhash is no block's, so nothing Privy signs can
    It is not approved and not built. A test reads the Privy SDK that FloFi has installed and fails when an upgrade brings a total for Solana signatures, another kind of condition or another field of the Solana ones, which is when to ask again.
    The FloFi fee on Solana then needs its own proof as in "Before turning on swaps". No real provider result exists for either family in build 003.
 
+**Reserved runs (ADR-0013, option A2), only to decide on the proposal.** Nothing in the product uses this. With a Privy test app and three wallets that hold nothing, from `apps/reference-dapp`:
+
+```bash
+node --experimental-strip-types src/delegation/automation-wallet-solana-reserved-acceptance.ts <automation wallet> <main wallet> USDC 25000000 <recipient> <time now, as 2026-12-30T12:00:00Z>
+```
+
+Give the wallet `policy` within the half hour the open window lasts, and ask Privy to sign each case; send none. `ALLOW` must be signed and `DENY` refused for the policy. A `CHAIN` case may be signed: the token program refuses it. Repeat `the-run-that-is-due` after the window ends, and after the signer is removed: both must be refused. So must every other way of signing (a message made of a transaction's bytes among them). `reservedAccepted` says whether the first pass is enough. An error, a limit or no answer is `FAILED`, never a refusal. Ask also how many runs one policy takes, which Privy does not document.
+
 If a #380 signer was ever attached, inventory pending enrollments as well as active grants. Blocking a feature does not remove a permission at Privy.
 The owner should pause, remove the signer and verify its absence there, reconcile outstanding bytes, and recover funds before reauthorizing under a future policy.
 

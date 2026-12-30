@@ -3,7 +3,8 @@
 import { lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { shortRecipient } from '../components/operation-summary';
-import { localAmount } from '../domain/token-amount-display';
+import { displayAmountExpression, type DisplayAmountExpression } from '../domain/token-amount-display';
+import { ShortAmount, TokenAmountText } from '../components/token-amount-text';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { TextReplacements, useLocale } from '../i18n/locale';
 import { AutomationReference } from './automation-reference';
@@ -257,12 +258,18 @@ export function pressSimulate(footer: Pick<ParentNode, 'querySelector'> | null):
  * A step's amount and pair as one value, as its card states them: "0.001 ETH" and "ETH → USDC" read "0.001 ETH → USDC"; a pair that does not
  * start from the amount's asset is written beside it; a step with no amount ("—") shows its pair alone.
  */
-export function planValue(amount: string, pair: string | undefined): string {
-  const stated = amount && amount !== '—' ? amount : null;
-  if (!stated) return pair ?? '';
-  if (!pair) return stated;
-  const symbol = stated.split(' ').slice(1).join(' ');
-  return symbol && pair.startsWith(`${symbol} → `) ? `${stated.slice(0, stated.length - symbol.length)}${pair}` : `${stated} · ${pair}`;
+export function planValue(amount: string, pair: string | undefined, /** The amount as it is written on screen. */ shown = amount): string {
+  if (!amount || amount === '—') return pair ?? '';
+  if (!pair) return shown;
+  const symbol = amount.split(' ').slice(1).join(' ');
+  return symbol && shown.endsWith(symbol) && pair.startsWith(`${symbol} → `) ? `${shown.slice(0, shown.length - symbol.length)}${pair}` : `${shown} · ${pair}`;
+}
+/** BUILD-FLOFI-UX-POLISH-001 (P02): a plan's amount as every surface writes one, at six significant digits; null for words. The step keeps its exact amount. */
+const planAmount = (amount: string, language: 'EN' | 'PT', ceiling = false) => displayAmountExpression(amount, { language, marker: false, rounding: ceiling ? 'up' : 'nearest' });
+/** A plan's value; where its amount is shortened, the exact one is a press away, as in the balances and the history. */
+function PlanValue({ text, amount }: { text: string; amount: DisplayAmountExpression | null }) {
+  const at = amount && amount.text !== amount.exactText ? text.indexOf(amount.text) : -1, before = text.slice(0, Math.max(0, at));
+  return at < 0 ? <>{text}</> : <>{before}<ShortAmount shown={!amount!.approximate || before.endsWith('≈ ') ? amount! : { ...amount!, text: `≈ ${amount!.text}` }}/>{text.slice(at + amount!.text.length)}</>;
 }
 /** P03: a part of what an earlier step delivers, as that part and about how much it is now: "50% ≈ 0.0005 WETH → USDC". */
 export const shareValue = (share: number, stated: string | null, pair: string, language: 'EN' | 'PT'): string =>
@@ -316,18 +323,18 @@ function PlanCard({ view, staged, closer }: { view: ShellView; staged: boolean; 
       const provider = step.route ?? step.provider;
       const where = [provider ? tr(provider.replace(/Cross-chain Router/g, 'Router')) : null, step.chain.split(' → ').map(side => tr(plainNetwork(side))).join(' → ')].filter(Boolean).join(' · ');
       const output = received && (received.unit || step.pair?.split(' → ')[1]);
-      const value = planValue(localAmount(tr(step.amount), language), step.pair);
+      const stated = tr(step.amount), short = planAmount(stated, language, step.ceiling), value = planValue(stated, step.pair, short?.text);
       const what = step.share ? shareValue(step.share, step.amount === '—' ? null : value, value, language) : value;
       return <li key={step.nodeId} className={styles.planStep} data-step-state={current?.visual}>
         <span className={styles.planNumber} aria-hidden="true">{current?.visual === 'done' ? <Icon>{paths.check}</Icon> : index + 1}</span>
         <span className={styles.planText}><span className={styles.planAction}><ProviderMark provider={provider} action={step.action}/><strong>{tr(step.action)}</strong></span>{where && <span className={styles.planWhere}>{where}</span>}
           {step.recipient && <span className={styles.planWhere} title={step.recipient}>{tr('Recipient')}: <span aria-hidden="true">{shortRecipient(step.recipient)}</span><span className="sr-only">{step.recipient}</span></span>}</span>
-        {what && <span className={styles.planValue}>{!staged || received ? what : what.includes(' → ') ? <>
-          {what.slice(0, what.lastIndexOf(' → '))} → <span ref={hostRef(step.nodeId)} data-pair="" className="chat-estimate"/><span>{what.slice(what.lastIndexOf(' → ') + 3)}</span>
-        </> : <>{what} <span ref={hostRef(step.nodeId)} className="chat-estimate"/></>}</span>}
+        {what && <span className={styles.planValue}>{!staged || received ? <PlanValue text={what} amount={short}/> : what.includes(' → ') ? <>
+          <PlanValue text={what.slice(0, what.lastIndexOf(' → '))} amount={short}/> → <span ref={hostRef(step.nodeId)} data-pair="" className="chat-estimate"/><span>{what.slice(what.lastIndexOf(' → ') + 3)}</span>
+        </> : <><PlanValue text={what} amount={short}/> <span ref={hostRef(step.nodeId)} className="chat-estimate"/></>}</span>}
         {!request && control}
         {current && <span role="status" className={styles.transaction}>{tr(current.text.key, ...current.text.args)}
-          {received && output && <strong>{tr(received.label)} · {localAmount(received.amount, language)} {output}</strong>}</span>}
+          {received && output && <strong>{tr(received.label)} · <TokenAmountText value={`${received.amount} ${output}`} rounding="down"/></strong>}</span>}
         {operations.map(op => <span className={styles.transaction} key={op.id}>
           <span>{tr(op.approval ? 'Approve token use' : op.title)} · {tr(op.label, ...op.labelArgs ?? [])}</span>
           {op.hash && op.explorer?.startsWith('https://') && <a href={op.explorer} target="_blank" rel="noopener noreferrer">{tr('View transaction')} ↗</a>}
@@ -341,7 +348,7 @@ function PlanCard({ view, staged, closer }: { view: ShellView; staged: boolean; 
       return <li key={step.id} className={styles.planStep} data-draft="">
         <span className={styles.planNumber} aria-hidden="true">{view.plan.length + index + 1}</span>
         <span className={styles.planText}><span className={styles.planAction}><ProviderMark provider={step.provider} action={step.action}/><strong>{tr(step.action)}</strong></span>{where && <span className={styles.planWhere}>{where}</span>}</span>
-        <span className={styles.planValue}>{step.amount ? planValue(localAmount(tr(step.amount), language), step.pair) : [step.pair, tr('Amount to set')].filter(Boolean).join(' · ')}</span>
+        <span className={styles.planValue}>{step.amount ? <PlanValue text={planValue(tr(step.amount), step.pair, planAmount(tr(step.amount), language)?.text)} amount={planAmount(tr(step.amount), language)}/> : [step.pair, tr('Amount to set')].filter(Boolean).join(' · ')}</span>
       </li>;
     });
   return <section className={styles.plan} aria-labelledby={titleId}>

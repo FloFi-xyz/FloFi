@@ -10,7 +10,6 @@ import { FIXTURE_EVM, FIXTURE_SOLANA, fixtureInput, fixtureRow, fixtureSnapshot,
 import { ProductBootstrapProvider } from '../state/product-bootstrap';
 import { forgetPages, keepPage, PAGE_KEPT_MS } from '../state/page-memory';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
-import { SLOW_MS } from './waiting';
 import type { PortfolioSnapshot, WebPortfolioRequest } from '../domain/portfolio-snapshot';
 
 const f = vi.hoisted(() => ({ privy: { ready: true, authenticated: true, userId: 'did:a' as string | null, getAccessToken: async () => 'token-of-a' as string | null }, positions: vi.fn(), bitcoin: vi.fn() }));
@@ -31,7 +30,7 @@ vi.mock('../i18n/locale', async original => { const real = await original<typeof
 
 let host: HookHarness;
 const browser = new EventTarget(), flush = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); await new Promise(done => { setTimeout(done, 0); }); };
-const overview = { loading: false, restoring: false, needs: null, needsCount: 0, moreNeeds: false, current: null, executed: null, executedOne: false } as unknown as Parameters<typeof PortfolioPage>[0]['overview'];
+const overview = { loading: false, restoring: false, executed: null, executedOne: false } as unknown as Parameters<typeof PortfolioPage>[0]['overview'];
 const connected = { format: 'flofi.wallet-portfolio.v2', observedAt: '2026-12-20T12:00:00.000Z', accounts: [{ ecosystem: 'evm', address: FIXTURE_EVM }, { ecosystem: 'solana', address: FIXTURE_SOLANA }],
   networks: [{ id: 'base', name: 'Base', chain: 'eip155:8453', chainId: 8453, ecosystem: 'evm', status: 'READ', provenance: 'PUBLIC_MAINNET', observedAt: '2026-12-20T12:00:00.000Z', block: '1', slot: null, tokens: 'ALL', uncheckedTokens: 0, code: null }],
   holdings: [{ networkId: 'base', network: 'Base', chain: 'eip155:8453', symbol: 'USDC', name: 'USD Coin', address: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', decimals: 6, units: '100000000', displayUnits: '100000000', displayBasis: 'RAW',
@@ -52,10 +51,10 @@ beforeEach(() => {
 });
 afterEach(async () => { await release(); vi.unstubAllGlobals(); });
 
-function open({ evm = FIXTURE_EVM as string | null, solana = FIXTURE_SOLANA as string | null, scope = 'scope-a', bitcoin = false } = {}) {
+function open({ evm = FIXTURE_EVM as string | null, solana = FIXTURE_SOLANA as string | null, scope = 'scope-a', bitcoin = false, with: given = overview } = {}) {
   host.unmount(); host = new HookHarness();
   const page = () => host.render(() => renderToStaticMarkup(<ProductBootstrapProvider value={{ walletHint: [], copilotMode: null, conversationScope: scope }}>
-    <PortfolioPage label="Portfolio" overview={overview} wallet={{ evm, solana, bitcoin: bitcoin ? <i>btc</i> : null } as unknown as Parameters<typeof PortfolioPage>[0]['wallet']}/></ProductBootstrapProvider>));
+    <PortfolioPage label="Portfolio" overview={given} wallet={{ evm, solana, bitcoin: bitcoin ? <i>btc</i> : null } as unknown as Parameters<typeof PortfolioPage>[0]['wallet']}/></ProductBootstrapProvider>));
   return { page, settle: async () => { for (let i = 0; i < 4; i++) { await flush(); page(); } return page(); } };
 }
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').replace(/&#x27;/g, '\'').trim();
@@ -64,12 +63,15 @@ const waiting: (() => void)[] = [], never = () => new Promise(resolve => { waiti
 const release = async () => { host.unmount(); for (const end of waiting.splice(0)) end(); await flush(); };
 
 describe('the page on the snapshot', () => {
-  it('draws no figure while it reads, then all of them at once: no other label, amount or state comes first', async () => {
-    answer = never; const html = await open().settle(), shown = text(html);
-    expect(shown).toMatch(/Net worth Reading… In wallets Available In DeFi positions Debt/); expect(shown).not.toMatch(/\$|—|Total balance|Partial|Not known|Connected wallets only/); expect(html).not.toContain('<table');
+  it('BUILD-FLOFI-UX-POLISH-001 (P05): draws its structure at once, with no figure before one is read', () => {
+    const html = open().page(), shown = text(html);
+    expect(shown).toMatch(/Net worth Reading… In wallets Available In DeFi positions Debt Assets/); expect(shown).not.toMatch(/\$|—|Total balance|Partial|Not known|Connected wallets only/); expect(html).not.toContain('<table');
   });
-  it('when the whole portfolio takes long, shows the connected balances meanwhile, says they are only those, then leads with the net worth and its state', async () => {
-    const later = setTimeout; vi.stubGlobal('setTimeout', (run: () => void, ms?: number) => later(run, ms === SLOW_MS ? 0 : ms));
+  it('P05: the history that is still being read holds nothing back, and neither "Needs you" nor "Current execution" is on the page', async () => {
+    answer = never; const busy = { ...overview, loading: true }, shown = text(await open({ with: busy }).settle());
+    expect(shown).toMatch(/Total balance \$100\.00 Reading…/); expect(shown).toContain('USDC Base'); expect(shown).not.toMatch(/Needs you|Current execution/); expect(shown).toContain('View execution history');
+  });
+  it('shows the connected balances as soon as they are read, says they are only those, then leads with the net worth and its state', async () => {
     answer = never; const view = open(); let shown = text(await view.settle());
     expect(shown).toMatch(/Total balance \$100\.00 Reading… Connected wallets only\. Positions and your other wallets are still being read\./); expect(shown).toContain('USDC Base 0x1111…1111 100 $100.00'); expect(shown).not.toContain('Net worth');
     await release(); answer = ok(fixtureSnapshot()); shown = text(await open().settle());

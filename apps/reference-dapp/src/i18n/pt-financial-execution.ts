@@ -90,7 +90,8 @@ export const portugueseFinancialExecution: Readonly<Record<string, string>> = {
   'Without a FloFi account, Telegram follows one wallet at a time. Sign in to get the alerts of every wallet linked to your account in one connection.':
     'Sem uma conta FloFi, o Telegram acompanha uma carteira por vez. Entre para receber os alertas de todas as carteiras vinculadas à sua conta em uma única conexão.',
   'Your wallet {0} is shown here but is not connected in this browser. Connect it to use automations.': 'Sua carteira {0} aparece aqui, mas não está conectada neste navegador. Conecte-a para usar automações.',
-  'Sign in to see your saved conversations.': 'Entre para ver suas conversas salvas.', 'Connect your AI': 'Conectar sua IA',
+  'Sign in to see your saved conversations.': 'Entre para ver suas conversas salvas.',
+  'Your saved conversations could not be read now. Nothing was deleted.': 'Não foi possível ler suas conversas salvas agora. Nada foi apagado.', 'Connect your AI': 'Conectar sua IA',
   'Another account signed in on this browser. Reload this page to keep saving conversations.': 'Outra conta entrou neste navegador. Recarregue esta página para continuar salvando conversas.',
   'Reload': 'Recarregar',
   'Wallet {0} is verified in this browser. You can save plans and use automations with it.': 'A carteira {0} está verificada neste navegador. Você pode salvar planos e usar automações com ela.',

@@ -1,0 +1,48 @@
+{
+ "waits": {
+  "balances": 400,
+  "snapshot": 6000,
+  "positions": 1500,
+  "history": 2500
+ },
+ "median": {
+  "structure": 2079,
+  "balances": 6106,
+  "whole": 8231
+ },
+ "samples": [
+  {
+   "structure": 4458,
+   "balances": 8510,
+   "whole": 10527
+  },
+  {
+   "structure": 1191,
+   "balances": 5209,
+   "whole": 7258
+  },
+  {
+   "structure": 1569,
+   "balances": 5589,
+   "whole": 7622
+  },
+  {
+   "structure": 2079,
+   "balances": 6106,
+   "whole": 8231
+  },
+  {
+   "structure": 2283,
+   "balances": 6305,
+   "whole": 8467
+  }
+ ],
+ "requests": {
+  "/api/app/reads": 13,
+  "/api/dashboard/positions": 2,
+  "/api/guardians": 1,
+  "/api/dashboard/snapshot": 1,
+  "/api/dashboard/history": 1,
+  "/api/dashboard/portfolio": 1
+ }
+}

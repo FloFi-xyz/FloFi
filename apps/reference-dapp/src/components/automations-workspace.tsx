@@ -1378,6 +1378,9 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
     try { swapEstimate = inputOf(heldDraft); } catch { /* incomplete draft */ }
   }
   const automaticAllowed = automaticKnown && delegationReady && automaticWhy === null, automaticChosen = mode === 'DELEGATED' && automaticAllowed;
+  // A choice that is no longer offered is over: it never comes back by itself when the form changes again.
+  const automaticOver = automaticKnown && !automaticAllowed;
+  useEffect(() => { if (automaticOver) setMode('CONFIRM'); }, [automaticOver]);
   const live = rules.filter(r => r.state !== 'ARCHIVED'), archived = rules.filter(r => r.state === 'ARCHIVED');
   const otherOverview = otherRead?.value ?? null, otherRules = otherOverview?.rules ?? [], otherById = new Map(otherRules.map(r => [r.ruleId, r]));
   const otherLive = otherRules.filter(r => r.state !== 'ARCHIVED'), otherArchived = otherRules.filter(r => r.state === 'ARCHIVED');
@@ -1471,7 +1474,8 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
                     {!creating ? routines(overview.capabilities)
                       : <><div className="delegation-mode" role="radiogroup" aria-label={t('Execution')}>
                         <label><input type="radio" name="automation-mode" disabled={automaticLocked} checked={!automaticChosen} onChange={() => setMode('CONFIRM')}/> {t('Ask every time')}</label>
-                        <label><input type="radio" name="automation-mode" aria-describedby={automaticWhy ? 'automation-mode-why' : undefined} checked={automaticChosen} disabled={!automaticAllowed || automaticLocked} onChange={() => setMode('DELEGATED')}/> {t('Automatic within limits')}</label>
+                        {/* KAN-110: a mode that cannot be used here is not offered; what keeps this automation from it is said in its place. */}
+                        {automaticAllowed && <label><input type="radio" name="automation-mode" checked={automaticChosen} disabled={automaticLocked} onChange={() => setMode('DELEGATED')}/> {t('Automatic within limits')}</label>}
                       {automaticWhy && <p className="muted" id="automation-mode-why" aria-live="polite">{automaticText(automaticWhy, language === 'PT' ? 'PT' : 'EN')}
                         {swapEstimate && <AutomaticSwapEstimate key={JSON.stringify([owner, swapEstimate])} owner={owner} automation={swapEstimate}/>}</p>}</div>
                         {/* What spends without asking again needs this wallet's own signature in this browser, also where the FloFi account already holds it. */}

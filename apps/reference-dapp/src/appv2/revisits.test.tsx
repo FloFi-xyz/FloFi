@@ -179,7 +179,7 @@ describe('DeFi positions, scanned again', () => {
   });
   it('says that what it shows is being read again, in a button that keeps the room of its longest word beside the wallet selector', async () => {
     f.positions.mockImplementation(async (_: AbortSignal, of?: { address: string }) => of ? [{ ...scan('')[0], positions: [{ id: 'p1', type: 'SUPPLY', assets: [] }] }] : [wallet(a), wallet(b)]);
-    const overview = { loading: false, restoring: false, needs: null, needsCount: 0, moreNeeds: false, current: null, executed: null, executedOne: false } as unknown as Parameters<typeof PortfolioPage>[0]['overview'];
+    const overview = { loading: false, restoring: false, executed: null, executedOne: false } as unknown as Parameters<typeof PortfolioPage>[0]['overview'];
     const open = () => { host.unmount(); host = new HookHarness(); return () => host.render(() => renderToStaticMarkup(<ProductBootstrapProvider value={{ walletHint: [], copilotMode: null, conversationScope: 'scope-a' }}>
       <PortfolioPage label="Portfolio" overview={overview} wallet={{ evm: a, solana: null } as unknown as Parameters<typeof PortfolioPage>[0]['wallet']}/></ProductBootstrapProvider>)); };
     const button = (html: string) => /<button([^>]*)><span>(Refresh|Refreshing…)<\/span><span aria-hidden="true">Refreshing…<\/span><\/button>/.exec(html);

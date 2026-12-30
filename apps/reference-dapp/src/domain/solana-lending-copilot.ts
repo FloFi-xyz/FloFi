@@ -197,7 +197,7 @@ function candidateLine(c: LendingCandidate, operation: 'supply' | 'borrow', deci
     : c.incentives === 'NOT_INCLUDED' ? translate(language, 'incentives not included') : null;
   // Two distinct keys, so the template with an amount can never capture the unavailable case; the amount is written as the reader writes numbers.
   const liquidity = c.availableLiquidity === null ? translate(language, 'available liquidity: unavailable')
-    : translate(language, 'available liquidity {0} {1}', displayTokenAmount(formatTokenAmount(c.availableLiquidity, decimals), { language: language === 'PT' ? 'PT' : 'EN' })?.exactText
+    : translate(language, 'available liquidity {0} {1}', displayTokenAmount(formatTokenAmount(c.availableLiquidity, decimals), { rounding: 'down', language: language === 'PT' ? 'PT' : 'EN' })?.text
       ?? formatTokenAmount(c.availableLiquidity, decimals), symbol);
   const collateral = operation === 'borrow' && c.maxLtvBps !== null ? translate(language, 'max LTV {0}, liquidation threshold {1}', pct(language, c.maxLtvBps)!, pct(language, c.liquidationThresholdBps) ?? unavailableText(language)) : null;
   const read = translate(language, 'slot {0}, {1}', String(c.slot), ageText(c.ageSeconds, language));
@@ -249,7 +249,7 @@ export function lendingRanked(comparisons: readonly LendingComparison[]): { read
   const [only] = comparisons, ranked = comparisons.length === 1 && only!.query.operation === 'supply' ? only!.candidates.filter(item => item.rank !== null).sort((a, b) => a.rank! - b.rank!) : [];
   return { ids: ranked.every((item, index) => item.rank === index + 1) ? ranked.map(item => solanaLendingYieldId(item.marketId)) : [], asset: only && comparisons.length === 1 ? assetOfMint(only.query.mint)?.symbol ?? null : null };
 }
-const amountOf = (language: Language) => (token: TokenAmount) => `${displayTokenAmount(formatTokenAmount(token.amount, token.decimals), { language: language === 'PT' ? 'PT' : 'EN' })?.exactText
+const amountOf = (language: Language) => (token: TokenAmount) => `${displayTokenAmount(formatTokenAmount(token.amount, token.decimals), { rounding: 'down', language: language === 'PT' ? 'PT' : 'EN' })?.text
   ?? formatTokenAmount(token.amount, token.decimals)} ${token.symbol ?? token.mint}`;
 const short = (address: string | null) => address ? `${address.slice(0, 4)}…${address.slice(-4)}` : '—';
 const kaminoMarketOf = (reserve: string) => SOLANA_LENDING_PROFILES.find(profile => profile.protocol === 'kamino-lend')?.markets.find(market => market.address === reserve) ?? null;

@@ -1,0 +1,236 @@
+{
+ "rent": 2039280,
+ "rows": [
+  {
+   "variant": "A1 owned by the automation wallet",
+   "id": "two payments of one run in one transaction",
+   "wanted": "REFUSED",
+   "result": "REFUSED",
+   "note": "nothing moved"
+  },
+  {
+   "variant": "A1 owned by the automation wallet",
+   "id": "two parts that exceed one run",
+   "wanted": "REFUSED",
+   "result": "REFUSED",
+   "note": "nothing moved"
+  },
+  {
+   "variant": "A1 owned by the automation wallet",
+   "id": "more than one run",
+   "wanted": "REFUSED",
+   "result": "REFUSED",
+   "note": "nothing moved"
+  },
+  {
+   "variant": "A1 owned by the automation wallet",
+   "id": "exactly one run",
+   "wanted": "EXECUTED",
+   "result": "EXECUTED",
+   "note": ""
+  },
+  {
+   "variant": "A1 owned by the automation wallet",
+   "id": "the same run again",
+   "wanted": "REFUSED",
+   "result": "REFUSED",
+   "note": "nothing moved"
+  },
+  {
+   "variant": "A1 owned by the automation wallet",
+   "id": "the same run again after the account was refilled",
+   "wanted": "REFUSED",
+   "result": "EXECUTED",
+   "note": "recipient +25000000"
+  },
+  {
+   "variant": "A1 owned by the automation wallet",
+   "id": "two runs of different accounts in one transaction",
+   "wanted": "REFUSED",
+   "result": "EXECUTED",
+   "note": "recipient +50000000"
+  },
+  {
+   "variant": "A1 owned by the automation wallet",
+   "id": "approve somebody else",
+   "wanted": "REFUSED",
+   "result": "EXECUTED",
+   "note": "recipient +0"
+  },
+  {
+   "variant": "A1 owned by the automation wallet",
+   "id": "change who owns the account",
+   "wanted": "REFUSED",
+   "result": "EXECUTED",
+   "note": "recipient +0"
+  },
+  {
+   "variant": "A1 owned by the automation wallet",
+   "id": "a payment after the owner revoked it on chain",
+   "wanted": "REFUSED",
+   "result": "NOT AVAILABLE",
+   "note": "nothing on chain to revoke: only removing the signer at Privy"
+  },
+  {
+   "variant": "A1 owned by the automation wallet",
+   "id": "the owner recovers an unsent run with the main wallet alone",
+   "wanted": "EXECUTED",
+   "result": "REFUSED",
+   "note": "needs the automation wallet"
+  },
+  {
+   "variant": "A1 owned by the automation wallet",
+   "id": "burning a run",
+   "wanted": "REFUSED",
+   "result": "EXECUTED",
+   "note": "the money of the run is destroyed: only the policy refuses it"
+  },
+  {
+   "variant": "A1 owned by the automation wallet",
+   "id": "a plain transfer to somebody else",
+   "wanted": "REFUSED",
+   "result": "EXECUTED",
+   "note": "only the policy refuses it"
+  },
+  {
+   "variant": "A1 owned by the automation wallet",
+   "id": "SOL: closing an account with excess pays more than one run",
+   "wanted": "REFUSED",
+   "result": "EXECUTED",
+   "note": "one run is 250000000; recipient +292039280 lamports (rent 2039280 and excess in it)"
+  },
+  {
+   "variant": "A2 owned by the main wallet, exact delegate",
+   "id": "two payments of one run in one transaction",
+   "wanted": "REFUSED",
+   "result": "REFUSED",
+   "note": "nothing moved"
+  },
+  {
+   "variant": "A2 owned by the main wallet, exact delegate",
+   "id": "two parts that exceed one run",
+   "wanted": "REFUSED",
+   "result": "REFUSED",
+   "note": "nothing moved"
+  },
+  {
+   "variant": "A2 owned by the main wallet, exact delegate",
+   "id": "more than one run",
+   "wanted": "REFUSED",
+   "result": "REFUSED",
+   "note": "nothing moved"
+  },
+  {
+   "variant": "A2 owned by the main wallet, exact delegate",
+   "id": "exactly one run",
+   "wanted": "EXECUTED",
+   "result": "EXECUTED",
+   "note": ""
+  },
+  {
+   "variant": "A2 owned by the main wallet, exact delegate",
+   "id": "the same run again",
+   "wanted": "REFUSED",
+   "result": "REFUSED",
+   "note": "nothing moved"
+  },
+  {
+   "variant": "A2 owned by the main wallet, exact delegate",
+   "id": "the same run again after the account was refilled",
+   "wanted": "REFUSED",
+   "result": "REFUSED",
+   "note": "nothing moved"
+  },
+  {
+   "variant": "A2 owned by the main wallet, exact delegate",
+   "id": "two runs of different accounts in one transaction",
+   "wanted": "REFUSED",
+   "result": "EXECUTED",
+   "note": "recipient +50000000"
+  },
+  {
+   "variant": "A2 owned by the main wallet, exact delegate",
+   "id": "approve somebody else",
+   "wanted": "REFUSED",
+   "result": "REFUSED",
+   "note": "nothing moved"
+  },
+  {
+   "variant": "A2 owned by the main wallet, exact delegate",
+   "id": "change who owns the account",
+   "wanted": "REFUSED",
+   "result": "REFUSED",
+   "note": "nothing moved"
+  },
+  {
+   "variant": "A2 owned by the main wallet, exact delegate",
+   "id": "a payment after the owner revoked it on chain",
+   "wanted": "REFUSED",
+   "result": "REFUSED",
+   "note": "nothing moved"
+  },
+  {
+   "variant": "A2 owned by the main wallet, exact delegate",
+   "id": "the owner recovers an unsent run with the main wallet alone",
+   "wanted": "EXECUTED",
+   "result": "EXECUTED",
+   "note": "rent back: 2034280 lamports, network fee paid"
+  },
+  {
+   "variant": "A2 owned by the main wallet, exact delegate",
+   "id": "burning a run",
+   "wanted": "REFUSED",
+   "result": "EXECUTED",
+   "note": "the money of the run is destroyed: only the policy refuses it"
+  },
+  {
+   "variant": "A2 owned by the main wallet, exact delegate",
+   "id": "a plain transfer to somebody else",
+   "wanted": "REFUSED",
+   "result": "EXECUTED",
+   "note": "only the policy refuses it"
+  },
+  {
+   "variant": "A2 owned by the main wallet, exact delegate",
+   "id": "SOL: one run and one unit more, from an account with excess",
+   "wanted": "REFUSED",
+   "result": "REFUSED",
+   "note": "recipient +0"
+  },
+  {
+   "variant": "A2 owned by the main wallet, exact delegate",
+   "id": "SOL: exactly one run, from an account with excess",
+   "wanted": "EXECUTED",
+   "result": "EXECUTED",
+   "note": "arrives as wrapped SOL"
+  },
+  {
+   "variant": "A2 owned by the main wallet, exact delegate",
+   "id": "SOL: closing the account to the recipient (rent and excess)",
+   "wanted": "REFUSED",
+   "result": "REFUSED",
+   "note": "recipient +0 lamports"
+  },
+  {
+   "variant": "A2 owned by the main wallet, exact delegate",
+   "id": "SOL: the owner closes it and gets rent and excess back",
+   "wanted": "EXECUTED",
+   "result": "EXECUTED",
+   "note": "owner +42034280 lamports after the network fee"
+  },
+  {
+   "variant": "A2 owned by the main wallet, exact delegate",
+   "id": "a run to a token account its recipient no longer owns",
+   "wanted": "REFUSED",
+   "result": "EXECUTED",
+   "note": "whoever has the account now is paid"
+  },
+  {
+   "variant": "A2 owned by the main wallet, exact delegate",
+   "id": "the same, with CreateIdempotent in the run as ownership proof",
+   "wanted": "REFUSED",
+   "result": "REFUSED",
+   "note": "nothing moved"
+  }
+ ]
+}

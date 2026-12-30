@@ -220,7 +220,7 @@ export type ShellView = {
   readonly workflowName: string; readonly steps: number;
   /** The workflow's steps in order, each as its Canvas card states it (`composerSummary`): the action, its provider and network, the amount and the pair. */
   readonly plan: readonly { readonly nodeId: string; readonly action: string; readonly provider: string; /** MASTER-003 P10: the route a bridge was given, or asks for; null until one is selected. */ readonly route?: string | null; readonly chain: string; readonly amount: string; readonly pair: string | undefined;
-    /** P03: the part of an earlier step's delivery it takes, in basis points. */ readonly share?: number | null; /** Whom a Send pays, when it is not the person's own wallet. */ readonly recipient?: string | null }[];
+    /** The amount is the most that may be spent, so it is never written as less. */ readonly ceiling?: boolean; /** P03: the part of an earlier step's delivery it takes, in basis points. */ readonly share?: number | null; /** Whom a Send pays, when it is not the person's own wallet. */ readonly recipient?: string | null }[];
   /**
    * BUILD-FLOFI-PRODUCT-FIX-004 (P04): the steps the chat drafted that are not steps yet (their amount is still to be set), in order after `plan`, each
    * as its Canvas card states it. `amount` is null until the owner types one. Absent or empty: none.
@@ -1674,7 +1674,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
       const card = composerSummary(bound && actual ? bound : state.workflow, actual ?? node, context);
       // P03: a part of what an earlier step delivers is written as that part, until the delivery says how much it is.
       const share = actual ? null : deliveryShare(node);
-      return { nodeId: node.nodeId, action: card.action, provider: card.provider, route: stepRoute(routes, node), chain: card.chain, amount: card.amount, pair: card.detail ?? card.bridgePair, share, recipient: stepRecipient(node) }; }),
+      return { nodeId: node.nodeId, action: card.action, provider: card.provider, route: stepRoute(routes, node), chain: card.chain, amount: card.amount, ...card.amountKind === 'MAXIMUM' ? { ceiling: true } : {}, pair: card.detail ?? card.bridgePair, share, recipient: stepRecipient(node) }; }),
     drafts: [...actionSetup?.chat ? [actionSetup] : [], ...queuedSetups].map(setup => { const card = setupSummary(setup, context);
       return { id: setup.id, action: card.action, provider: card.provider, chain: card.chain, amount: setup.amount === '0' || setup.amount === '' ? null : card.amount, pair: card.detail ?? card.bridgePair }; }),
     newConversation: startNewChatWorkflow, saveWorkflow: () => void saveCurrentWorkflow(), navigate: path => navigate?.(path), setTab,
