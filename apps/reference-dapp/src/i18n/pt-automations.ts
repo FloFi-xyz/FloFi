@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** BUILD-AUTOMATION-001: the Automations workspace, its in-app notice and the automation wording of /approve. */
 export const portugueseAutomations: Readonly<Record<string, string>> = {
+  'Automations are unavailable here.': 'Automações indisponíveis aqui.',
   'Choose network and stablecoin': 'Escolha a rede e a stablecoin',
   'Recipient on {0}': 'Destinatário na rede {0}',
   'Bitcoin Mainnet recipient': 'Destinatário na rede principal Bitcoin',
@@ -53,7 +54,7 @@ export const portugueseAutomations: Readonly<Record<string, string>> = {
   'Max {0} per execution': 'Máx. {0} por execução', 'Max {0} per {1}': 'Máx. {0} por {1}', 'At most {0} proposals per {1}': 'No máximo {0} propostas por {1}',
   'Cooldown {0} min': 'Intervalo de espera {0} min', 'Max slippage {0} bps': 'Desvio máx. {0} bps',
   // Cards
-  'Proposal from {0}': 'Proposta de {0}', 'Scheduled for': 'Agendada para', 'met': 'atingida', 'not observed': 'sem observação', '{0} since the last round': '{0} desde a última ronda',
+  'Proposal from {0}': 'Proposta de {0}', 'Scheduled for': 'Agendada para', 'met': 'atingida', '{0} since the last round': '{0} desde a última ronda',
   'fixture': 'dados de teste', 'CoinGecko reference price': 'preço de referência da CoinGecko', 'Buy': 'Comprar', 'Sell': 'Vender', 'No BTC swap route in FloFi yet': 'O FloFi ainda não tem rota de troca para BTC',
   'Not executable on this deployment': 'Não executável neste ambiente', 'REAL FUNDS': 'FUNDOS REAIS', 'Amount ({0})': 'Valor ({0})', 'Prepare in the Editor': 'Preparar no Editor',
   'This is your own new trade, not part of this automation: it goes to your Editor draft as an ordinary proposal, exactly as if you had composed it there. The automation adds no authority and no limits to it. Nothing is signed: apply it, simulate and review the Strategy Manifest first.':

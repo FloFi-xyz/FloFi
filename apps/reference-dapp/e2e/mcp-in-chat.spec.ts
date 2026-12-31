@@ -346,7 +346,7 @@ test.describe('BUILD-MCP-002 in-chat execution (mocked MCP Apps host)', () => {
     // A second proven wallet holding the same link cannot take it: claimed by another wallet, and once applied the approval-session
     // link no longer resolves at all (it reveals nothing about the proposal).
     await proveConnectedEvmWallet(stranger, approval(stranger), other.address);
-    await expect(approval(stranger)).toContainText(/Another wallet already opened this proposal|HANDOFF_NOT_FOUND/);
+    await expect(approval(stranger)).toContainText(/Another wallet already opened this proposal|Approval link not found\./);
     await expect(approval(stranger).getByRole('status')).toHaveCount(0);
     await expect(stranger.locator('button[data-lifecycle-action]:enabled')).toHaveCount(0);
     // The owner's simulation creates a durable run owned by their wallet; the account cannot read it until the wallet is linked.

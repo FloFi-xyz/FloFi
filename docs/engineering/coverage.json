@@ -593,6 +593,10 @@
       "path": "apps/reference-dapp/e2e/editor-redesign.spec.ts",
       "stage": "browser"
     },
+    "app.e2e.channel-signing": {
+      "path": "apps/reference-dapp/e2e/channel-signing.spec.ts",
+      "stage": "browser"
+    },
     "app.e2e.ux-polish-004": {
       "path": "apps/reference-dapp/e2e/ux-polish-004.spec.ts",
       "stage": "browser"
@@ -1381,6 +1385,10 @@
     "reference-reconciler.orca-mainnet-liquidity": {
       "path": "packages/reference-reconciler/test/orca-mainnet-liquidity.test.ts",
       "stage": "unit"
+    },
+    "scripts.test_ci_ux_copy": {
+      "path": "scripts/test_ci_ux_copy.py",
+      "stage": "governance"
     },
     "scripts.test_ci_agent_guard": {
       "path": "scripts/test_ci_agent_guard.py",
@@ -8097,6 +8105,7 @@
       ],
       "suites": [
         "app.components.simulation-facts",
+        "app.e2e.channel-signing",
         "app.components.canvas-step-action",
         "app.components.funding-run-action",
         "app.components.canvas-panel-reveal",
@@ -10472,6 +10481,7 @@
         "pnpm-workspace.yaml",
         "scripts/agent_evolution.py",
         "scripts/agent_guard.py",
+        "scripts/ux_copy_guard.py",
         "scripts/bootstrap-anvil.py",
         "scripts/bootstrap-ci.py",
         "scripts/bootstrap-playwright.py",
@@ -10517,6 +10527,7 @@
         "scripts.test_ci_agent_guard",
         "scripts.test_ci_claude_agents",
         "scripts.test_ci_client_artifact_scan",
+        "scripts.test_ci_ux_copy",
         "scripts.test_ci_dependency_security",
         "scripts.test_ci_function_traces",
         "scripts.test_ci_gcp_orchestration",

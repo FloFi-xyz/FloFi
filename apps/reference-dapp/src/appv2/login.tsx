@@ -122,11 +122,11 @@ export function LoginView({ view }: { view: SignInView }) {
           {known && <button type="button" className={styles.text} disabled={!idle} onClick={() => setEveryMethod(true)}>{tr('Use another sign-in method')}</button>}
         </>}
 
-        {!availability.accounts && <div className={styles.note} role="status"><strong>{tr("Accounts aren't available on this deployment yet.")}</strong>
-          <p>{tr('You can still build workflows and use your own wallet in FloFi without an account.')}</p>
+        {!availability.accounts && <div className={styles.note} role="status"><strong>{tr('FloFi accounts are unavailable here.')}</strong>
+          <p>{tr('You can build flows and use your wallet without an account.')}</p>
           <a className={styles.primary} href={view.returnTo}>{tr('Continue to FloFi')}</a></div>}
-        {availability.accounts && !availability.google && <div className={styles.note} role="status"><strong>{tr("Sign-in isn't configured on this deployment yet.")}</strong>
-          <p>{tr('You can still build workflows and use your own wallet in FloFi without an account.')}</p></div>}
+        {availability.accounts && !availability.google && <div className={styles.note} role="status"><strong>{tr('Sign-in is unavailable here.')}</strong>
+          <p>{tr('You can build flows and use your wallet without an account.')}</p></div>}
 
         <p id={statusId} className={styles.status} role="status">{status}</p>
         {view.error && <p className={styles.error} role="alert">{tr(accountMessage(view.error))}</p>}

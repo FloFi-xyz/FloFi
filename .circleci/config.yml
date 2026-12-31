@@ -302,6 +302,9 @@ jobs:
             # A push build of a branch sees only its last commit as HEAD^1 HEAD; check every commit the branch adds to main.
             git fetch --no-tags origin main
             git diff --check "$(git merge-base FETCH_HEAD HEAD)" HEAD
+            base="$(git merge-base FETCH_HEAD HEAD)"
+            if [ "$CIRCLE_BRANCH" = main ]; then base="$(git rev-parse HEAD^1)"; fi
+            python3 scripts/ux_copy_guard.py "$base"
       - run:
           name: "Scan credentials introduced by this revision"
           command: |

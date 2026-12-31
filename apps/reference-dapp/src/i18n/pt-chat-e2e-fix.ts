@@ -18,8 +18,8 @@ export const portugueseChatE2eFix: Readonly<Record<string, string>> = {
     'A etapa {0} não pode gastar o que a etapa {1} entregou: a FloFi ainda não comprovou essa entrega de forma independente. Nada foi simulado nem enviado.',
   'Step {0} has nothing to spend: step {1} delivered none of its asset.': 'A etapa {0} não tem nada para gastar: a etapa {1} não entregou nenhuma quantidade do ativo.',
   'Step {0} cannot spend the amount step {1} delivered: the step refuses that amount.': 'A etapa {0} não pode gastar o valor que a etapa {1} entregou: a etapa recusa esse valor.',
-  'Step {0} ({1} on {2}) cannot run on this deployment: its provider is not available here. Nothing was simulated or sent.':
-    'A etapa {0} ({1} em {2}) não pode ser executada nesta implantação: o provedor não está disponível aqui. Nada foi simulado nem enviado.',
+  'Step {0} ({1} on {2}) is unavailable here. Nothing was simulated or sent.':
+    'A etapa {0} ({1} em {2}) está indisponível aqui. Nada foi simulado nem enviado.',
   // BUILD-FLOFI-BETA-REGRESSION-FIX-001 (FIX-09): the dependent-bridge limitation, stated before the funding step is authorized.
   'A later bridge step is quoted by its provider only after this step delivers, so its route for the exact delivered amount cannot be guaranteed yet; providers can refuse very small amounts. A completed step is never repeated.':
     'Uma etapa de ponte posterior só é cotada pelo provedor depois que esta etapa entregar, então a rota para o valor exato entregue ainda não pode ser garantida; provedores podem recusar valores muito pequenos. Uma etapa concluída nunca é repetida.',

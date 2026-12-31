@@ -56,10 +56,10 @@ test('"Not now" and Escape close the notice without any agreement, and it does n
 test('Privacy & memory: on a deployment without Copilot learning nothing is kept, and no wallet proof is asked', async ({ page }) => {
   // The default product profile runs without FLOFI_LEARNING: the notice and the page say nothing about how you write is kept.
   await page.goto('/app/privacy');
-  await expect(notice(page)).toContainText('Copilot learning is not enabled on this FloFi deployment: nothing about how you write is kept.');
+  await expect(notice(page)).toContainText('Copilot learning is unavailable here. Nothing about how you write is kept.');
   await notice(page).getByRole('button', { name: 'Not now', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Privacy & memory', exact: true })).toHaveCount(1);
   await expect(page.getByRole('heading', { name: 'Privacy & memory', exact: true })).toBeVisible();
-  await expect(page.locator('.privacy-controls')).toContainText('Copilot learning is not enabled on this FloFi deployment: nothing about how you write is kept.');
+  await expect(page.locator('.privacy-controls')).toContainText('Copilot learning is unavailable here. Nothing about how you write is kept.');
   await expect(page.getByRole('button', { name: /^Prove an? (EVM|Solana) wallet$/ })).toHaveCount(0);
 });

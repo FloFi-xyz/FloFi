@@ -184,7 +184,7 @@ function SolanaList({ view, query, choose, tr, balances }: { view: AssetPickerVi
         : <TokenBrandIcon symbol={token.symbol} network={SOLANA_MAINNET_CHAIN} address={token.native ? undefined : token.mint}/> }))}/>
       : noMatch(view, query, tr)}
     {discovery}
-    {catalog && catalog.excludedRecords > 0 && <p className={styles.note}>{tr('{0} entries excluded because display metadata is incomplete.', catalog.excludedRecords)}</p>}
+    {catalog && catalog.excludedRecords > 0 && <p className={styles.note}>{tr('{0} entries hidden due to missing details.', catalog.excludedRecords)}</p>}
     {catalog && !query.trim() && <p className={styles.note}>{tr('{0} tokens · type to search', catalog.assets.length)}</p>}
   </>;
 }

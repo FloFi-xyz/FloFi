@@ -1052,6 +1052,7 @@ test('signer pages render Privy from the server render on (no remount, no false 
   await setup(page, { email: 'keep@flofi-e2e.test' });
   const html = await (await page.request.get('/login')).text();
   expect(html).not.toContain('not configured on this deployment');
+  expect(html).not.toContain('Sign-in is unavailable here.');
   // The page stays mounted once loaded: what is typed survives Privy becoming ready, and the document is never reloaded.
   await page.goto('/login');
   await (await signInMethod(page, 'Email')).click();

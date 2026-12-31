@@ -311,6 +311,16 @@ describe('Creating an automation of any token by its network and address', () =>
     const card = new HookHarness().render(() => (props.type as unknown as (p: Props) => ReactNode)(props.props));
     expect(button(card, 'Buy')).toBeUndefined(); expect(textOf(card)).not.toContain('This network needs a wallet');
   });
+  it('an asset of a round with no price says why in plain words, never its code', async () => {
+    const missing = (asset: string, code: string) => ({ asset, code });
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, capabilities: caps, pending: [{ occurrenceId: 'occ-1', ruleId: 'rule-1', ruleName: 'My round', kind: 'WATCH', state: 'PENDING_OWNER', dueAt: '2026-12-10T12:00:00.000Z', expiresAt: '2026-12-11T12:00:00.000Z', action: null, observations: [missing('SOL', 'PRICE_NOT_STATED'), missing('ETH', 'PRICE_STALE')], notifications: [] }] } });
+    work(); await flush(); work(); await flush();
+    const props = nodes(work()).find(e => typeof e.type === 'function' && e.type.name === 'PendingCard')!;
+    const card = new HookHarness().render(() => (props.type as unknown as (p: Props) => ReactNode)(props.props));
+    const lines = nodes(card).filter(e => typeof e.type === 'function' && e.type.name === 'Observation')
+      .map(e => textOf((e.type as unknown as (p: Props) => ReactNode)(e.props)));
+    expect(lines).toEqual(['SOL · There is no market price', 'ETH · The price is too old']);
+  });
 });
 
 describe('Conditions with several parts (BUILD-FLOFI-DEFI-INTELLIGENCE-001, C05)', () => {
@@ -541,7 +551,7 @@ describe('Automation management server authorization', () => {
   });
   it('shows one "Coming soon" state, and no form or control, when automations are not enabled on the deployment', async () => {
     f.enabled = false; work(); await flush(); const tree = work(); const text = textOf(tree);
-    expect(text).toContain('Coming soon'); expect(text).toContain('Automations are not enabled on this deployment.');
+    expect(text).toContain('Coming soon'); expect(text).toContain('Automations are unavailable here.');
     // The overview is read in the same parallel request, but a deployment without automations never shows it.
     expect(nodes(tree).filter(e => e.type === 'button' || e.type === 'form' || e.type === 'input')).toHaveLength(0); expect(text).not.toContain('Wallet session verified');
   });

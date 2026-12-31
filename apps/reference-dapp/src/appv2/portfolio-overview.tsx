@@ -138,6 +138,6 @@ export function BitcoinFacts({ snapshot, language, activity }: { snapshot: Portf
         {item.code === 'BITCOIN_WALLET_SIGNING_UNAVAILABLE' && <small>{tr('This wallet only receives for now')}</small>}</div>
       <div>{amount(item.confirmedSats)}{valueOf(item) !== null && <small>{formatUsd(valueOf(item)!, language)}</small>}</div></li>)}</ul>
     {activity && <div className={`${styles.panelBody} ${styles.legacy}`}>{activity}</div>}
-    <div className={styles.panelFoot}><p className={styles.note}>{tr('No profit or loss is shown: FloFi does not know what this bitcoin cost.')}</p></div>
+    <div className={styles.panelFoot}><p className={styles.note}>{tr('Profit and loss unavailable. Bitcoin purchase cost unknown.')}</p></div>
   </Panel>;
 }

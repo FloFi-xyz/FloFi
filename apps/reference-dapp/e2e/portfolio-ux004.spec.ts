@@ -248,5 +248,5 @@ test('V2 Portfolio: another wallet never sees the figures of the one before it, 
   view.replay.answer = () => new Promise(() => undefined); await switchAccount(page, accounts[1]!.address);
   await expect.poll(() => view.asked.at(-1)?.evm.toLowerCase()).toBe(accounts[1]!.address.toLowerCase()); await expect(page.locator('#workspace')).not.toContainText('$5,662.00'); await expect(view.region('Allocation')).toHaveCount(0);
   view.replay.answer = () => ({ ok: false, code: 'PORTFOLIO_BUSY' }); await page.reload();
-  const lead = view.region('Total balance'); await expect(lead).toContainText('$100.00'); await expect(lead.getByRole('status')).toHaveAttribute('title', /The whole portfolio could not be read now\./); await expect(lead).toContainText('Partial'); await expect(page.locator('#workspace')).not.toContainText('PORTFOLIO_BUSY');
+  const lead = view.region('Total balance'); await expect(lead).toContainText('$100.00'); await expect(lead.getByRole('status')).toHaveAttribute('title', /Portfolio incomplete\./); await expect(lead).toContainText('Partial'); await expect(page.locator('#workspace')).not.toContainText('PORTFOLIO_BUSY');
 });

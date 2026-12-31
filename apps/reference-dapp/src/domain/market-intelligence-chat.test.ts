@@ -257,13 +257,14 @@ describe('comparisons and contextual follow-ups', () => {
 });
 
 describe('partial or unavailable CoinGecko data', () => {
-  it('says the provider is not configured, rate limited or down, with its closed code, and shows nothing in its place', () => {
-    for (const [code, text] of [['MARKET_DATA_NOT_CONFIGURED', 'not configured on this FloFi deployment'], ['MARKET_DATA_RATE_LIMITED', 'limiting requests'],
-      ['MARKET_DATA_UPSTREAM_ERROR', 'not available right now (MARKET_DATA_UPSTREAM_ERROR)']] as const) {
+  it('says the provider is not configured, rate limited or down, without its closed code, and shows nothing in its place', () => {
+    for (const [code, text] of [['MARKET_DATA_NOT_CONFIGURED', 'CoinGecko data is unavailable here.'], ['MARKET_DATA_UNAUTHORIZED', 'CoinGecko data is unavailable here.'], ['MARKET_DATA_RATE_LIMITED', 'limiting requests'],
+      ['MARKET_DATA_UPSTREAM_ERROR', 'CoinGecko data is temporarily unavailable. No substitute data is shown.']] as const) {
       const s = session(code);
       const reply = s.say('trending solana tokens')!;
       expect(reply.kind).toBe('ANSWER');
       expect(reply.text).toContain(text);
+      expect(reply.text).not.toContain(code);
       expect(reply.text).not.toMatch(/mint|\$\d/);
       // CG-005: nothing is listed in its place; the empty list stays so a later "swap into the second token" is told there is no list.
       expect(s.state.market?.list).toEqual([]);
@@ -274,7 +275,7 @@ describe('partial or unavailable CoinGecko data', () => {
   it('reads once per message: a read that brings nothing back is answered as unavailable, never read again', () => {
     const s = new CopilotSession([], null);
     s.marketReader = () => ({});
-    expect(s.say('trending solana tokens')!.text).toContain('not available right now (MARKET_DATA_UNAVAILABLE)');
+    expect(s.say('trending solana tokens')!.text).toContain('temporarily unavailable. No substitute data is shown.');
     expect(s.marketRequests).toHaveLength(1);
   });
 

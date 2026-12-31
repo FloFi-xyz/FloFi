@@ -34,7 +34,7 @@ for (const width of [320, 1440]) {
   test(`/app says it is a beta on the start page and keeps the Beta Mainnet notice in view with the Canvas open at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/app');
-    await expect(page.getByText(/^Public beta on mainnet\. Start small\. DeFi involves risk\./).filter({ visible: true })).toHaveCount(1);
+    await expect(page.getByText(/^Public beta on mainnet with real funds\. Start small\. DeFi involves risk\./).filter({ visible: true })).toHaveCount(1);
     await openBuilder(page);
     await expect(page.getByText(retiredNotice)).toHaveCount(0);
     const notice = page.getByRole('note').filter({ hasText: betaNotice });

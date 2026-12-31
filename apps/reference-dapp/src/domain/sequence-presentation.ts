@@ -87,7 +87,7 @@ export function sequenceUnsupportedMessage(workflow: Workflow, context: ReviewCo
 /** A step whose runtime exists but whose provider this deployment does not serve (switched off here). */
 export function sequenceUnservedMessage(workflow: Workflow, context: ReviewContext, step: SequenceStep, language: Language = 'EN'): string {
   const summary = card(workflow, context, step.nodeId);
-  return translate(language, 'Step {0} ({1} on {2}) cannot run on this deployment: its provider is not available here. Nothing was simulated or sent.',
+  return translate(language, 'Step {0} ({1} on {2}) is unavailable here. Nothing was simulated or sent.',
     step.index + 1, translate(language, summary?.action ?? 'Action'), summary?.network ?? step.chainId);
 }
 /** Why the current funded step cannot use what its producer delivered (unproven, nothing delivered, or an amount its card refuses). */

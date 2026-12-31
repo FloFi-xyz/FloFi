@@ -366,7 +366,7 @@ const REFUSAL_TEXT: Readonly<Record<string, string>> = {
   AUTOMATION_OCCURRENCE_NOT_FOUND: 'This alert is over.', AUTOMATION_OCCURRENCE_COMPLETED: 'This alert is over.', AUTOMATION_OCCURRENCE_EXPIRED: 'This alert is over.', AUTOMATION_OCCURRENCE_DISMISSED: 'This alert is over.',
   GUARDIAN_WALLET_REQUIRED: 'Choose a wallet for this Guardian.', GUARDIAN_TOO_MANY_WALLETS: 'A Guardian covers at most {0} wallets.', WALLET_SESSION_REQUIRED: 'Verify this wallet to continue.',
   GUARDIAN_CHANGE_IN_PROGRESS: 'Another change is still being saved.', ACCOUNT_CHANGED: 'The account changed. Open the page again.', GUARDIAN_TELEGRAM_UNCHANGED: 'Saved. The Telegram choice could not be changed.',
-  AUTOMATION_UNAVAILABLE: 'Guardians are unavailable right now. Try again in a moment.', AUTOMATIONS_NOT_ENABLED: 'Guardians are not available on this deployment.' };
+  AUTOMATION_UNAVAILABLE: 'Guardians are unavailable right now. Try again in a moment.', AUTOMATIONS_NOT_ENABLED: 'Guardians are unavailable here.' };
 export function refusalText(code: string, language: Language): string {
   const text = REFUSAL_TEXT[code] ?? ERROR_TEXT[code], limit = code === 'CONDITION_TOO_COMPLEX' ? GUARDIAN_LIMITS.predicates : GUARDIAN_LIMITS.wallets;
   return text ? translate(language, text, limit) : isGuardianPrepareCode(code) ? guardianPrepareText(code, language) : translate(language, 'FloFi could not complete this ({0}).', code);

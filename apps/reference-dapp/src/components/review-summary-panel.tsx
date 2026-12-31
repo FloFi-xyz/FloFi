@@ -426,7 +426,7 @@ export function BlockerPanel({ title, message, owner, feeShortfall, simulation =
       {fee.reserve && <div><dt>{t('Kept as Solana\'s minimum balance')}</dt><dd className="numeric">{fee.reserve} {fee.symbol}</dd></div>}
       <div data-emphasis="attention"><dt>{t('Missing, at least')}</dt><dd className="numeric">{fee.missing} {fee.symbol}</dd></div>
     </dl>}
-    <p className="review-panel-note">{fee ? t('Send a little {0} on the {1} network to this wallet, from an exchange or another wallet. Nothing was sent.', fee.symbol, t(fee.network)) : t(message)}</p>
+    {(fee || t(message) !== heading) && <p className="review-panel-note">{fee ? t('Send a little {0} on the {1} network to this wallet, from an exchange or another wallet. Nothing was sent.', fee.symbol, t(fee.network)) : t(message)}</p>}
     {/* ADR-0010: paying this fee in USDC through Circle was considered for this request; why it was not available, in plain words. */}
     {fee?.alternatives?.length ? <p className="review-panel-note">{t('Paying this fee in USDC through Circle is not available: {0}.', t(circleUnavailableReason(fee.alternatives[0]!)))}</p> : null}
     <div className="review-panel-actions">
