@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
  * BUILD-FLOFI-PRODUCT-RELIABILITY-004 (KAN-116): how a price moved, as one read-only tool of the conversational agent, on the web and in Telegram: an asset in dollars or in another asset, its volatility, or its beta
- * against another over a rolling window. The closes are the ones the automations' conditions and the backtests read (`price-history.ts`, its cache, quota and refusals), the assets are named as a backtest names
+ * against another over a rolling window. The closes are the ones the automations' conditions and the backtests read (`price-history.ts`, its cache and refusals, within the quota of browsing), the assets are named as a backtest names
  * them, and FloFi draws the answer itself (`domain/price-history-text.ts`). No other source, granularity or period stands in for one that is not there. Never throws; every failure is a closed code.
  */
 import { priceSubjectKey } from '../automations/expression.ts';
 import { CALL_FIELDS, refusalOf, RULE_NETWORKS } from '../domain/automation-rules.ts';
-import { memoryOf, type BacktestDesk, type TestedAsset } from '../domain/backtest-scenario.ts';
+import type { BacktestDesk, TestedAsset } from '../domain/backtest-scenario.ts';
 import { assetName, type BacktestPlace } from '../domain/backtest-text.ts';
 import { HISTORY_METRICS, historySummary, priceHistoryText, type HistoryMetric, type HistoryView } from '../domain/price-history-text.ts';
 import { closeSeries, DAY_MS, ratioCloses, rollingSeries, SERIES_DAYS } from '../domain/price-series.ts';
@@ -45,16 +45,16 @@ export function copilotPriceHistoryTool({ history, admit, place, prepareCatalogs
       if (against && priceSubjectKey(subjectOf(asset)) === priceSubjectKey(subjectOf(against))) refuse('VALUE_INVALID', `${WHERE}.against`, 'another asset than the first');
     } catch (cause) { const refusal = refusalOf(cause); if (!refusal) throw cause; return refused(refusal.code, { field: refusal.field, detail: refusal.detail }); }
     if (!await admit(against ? 2 : 1)) return refused('MARKET_REQUEST_LIMITED');
-    const answers = await Promise.all([asset, ...against ? [against] : []].map(item => history!.daily(subjectOf(item)))), failed = answers.find(answer => !answer.ok);
+    const answers = await Promise.all([asset, ...against ? [against] : []].map(item => history!.daily(subjectOf(item), 'OPEN'))), failed = answers.find(answer => !answer.ok);
     if (failed && !failed.ok) return refused(failed.code === 'PRICE_NOT_STATED' ? 'PRICE_HISTORY_NOT_FOUND' : 'PRICE_HISTORY_UNAVAILABLE');
     const [own, other] = answers.map(answer => answer.ok ? answer.closes : []), at = now(), series = metric === 'PRICE' ? closeSeries(days, at, against ? ratioCloses(own!, other!) : own!) : rollingSeries(metric, window!, days, at, own!, metric === 'BETA' ? other! : null);
     // Two points make a line. With fewer there is no history to show, and nothing is shown in its place.
     if (!series || series.points.length < 2) return refused('PRICE_HISTORY_INSUFFICIENT', { closes: own!.length, ...window ? { window } : {}, detail: 'there are not enough daily closes for this. Say so, and offer a shorter window or period' });
-    const view: HistoryView = { metric, asset: assetName({ asset }), against: against ? assetName({ asset: against }) : null, series, days, window, intraday, mocked: answers.some(answer => answer.ok && answer.mocked) }, { first, last, low, high, changePercent } = historySummary(view);
-    const date = (day: number) => new Date(day * DAY_MS).toISOString().slice(0, 10), said = (figure: number) => Number(figure.toPrecision(6));
+    const view: HistoryView = { metric, asset: assetName({ asset }), against: against ? assetName({ asset: against }) : null, series, days, window, intraday, wrapped: [asset, ...against ? [against] : []].flatMap(({ coin }) => coin === 'WETH' ? [coin] : []), mocked: answers.some(answer => answer.ok && answer.mocked) }, { first, last, low, high, changePercent } = historySummary(view);
+    const covered = series.last - series.first + (metric === 'PRICE' ? 0 : 1), date = (day: number) => new Date(day * DAY_MS).toISOString().slice(0, 10), said = (figure: number) => Number(figure.toPrecision(6));
     const output = { ok: true, readOnly: true, metric, asset: view.asset, ...view.against ? { against: view.against } : {}, ...window ? { windowDays: window } : {}, start: date(series.first), end: date(series.last), first: said(first.value), last: said(last.value), lowest: said(low.value), highest: said(high.value),
-      ...metric === 'PRICE' && changePercent !== null ? { changePercent: said(changePercent) } : {}, daysWithFigure: series.points.length, daysWithout: series.missing.slice(0, 12).map(date), history: { source: 'CoinGecko', granularity: 'one close a day, 00:00 UTC' }, notes: NOTES };
-    return { name: COPILOT_PRICE_HISTORY_TOOL_NAME, category: 'BACKTEST', outcome: 'OK', output, backtest: { text: priceHistoryText(view, language, place), memory: desk.memory() ?? memoryOf([]), shown: [] } };
+      days: covered, ...covered < days ? { daysAsked: days } : {}, ...metric === 'PRICE' && changePercent !== null ? { changePercent: said(changePercent) } : {}, daysWithFigure: series.points.length, daysWithout: series.missing.slice(0, 12).map(date), history: { source: 'CoinGecko', granularity: 'one close a day, 00:00 UTC' }, notes: NOTES };
+    return { name: COPILOT_PRICE_HISTORY_TOOL_NAME, category: 'BACKTEST', outcome: 'OK', output, prices: { text: priceHistoryText(view, language, place), shown: [{ metric, asset: view.asset, against: view.against, days, window }] } };
   }
   return {
     definitions: [COPILOT_PRICE_HISTORY_TOOL_DEFINITION],

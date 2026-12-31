@@ -217,8 +217,9 @@ export function walletGuardLimitation(guard: SolanaWalletGuard | undefined): str
   if (!guard) return null;
   // KAN-163: the wallet's own fee settings, inside the ceiling the Review authorized.
   const fee = guard.fee ? ` with the fee settings the owner's wallet chose inside the authorized ceiling (${guard.fee.unitLimit} compute units at ${guard.fee.unitPrice} micro-lamports, ${guard.fee.lamports} lamports in all)` : '';
-  return `Balances are finalized transaction metadata for the owner-signed transaction: every ${fee ? 'other ' : ''}reviewed instruction byte for byte${fee}, plus ${guard.instructions.length} ` +
-    `Lighthouse assertion instruction(s) the owner's wallet appended before signing (verified read-only post-state checks; signed message ${guard.signedMessageHash}).`;
+  return `Balances are finalized transaction metadata for the owner-signed transaction: every ${fee ? 'other ' : ''}reviewed instruction byte for byte${fee}` +
+    (guard.instructions.length || !fee ? `, plus ${guard.instructions.length} Lighthouse assertion instruction(s) the owner's wallet appended before signing (verified read-only post-state checks; signed message ${guard.signedMessageHash}).`
+      : ` (signed message ${guard.signedMessageHash}).`);
 }
 /** ADR-0010: the evidence's statement of who fronted the network fee and what the owner paid back for it. */
 export function koraFeeLimitation(fee: KoraFeeObservation): string {

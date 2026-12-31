@@ -31,6 +31,12 @@ describe('the daily closes of an asset', () => {
     const history = createPriceHistory({ env, fetcher, now: () => NOON })!, tokens = Array.from({ length: 11 }, (_, i) => ({ asset: 'TOKEN' as const, token: { ...TOKEN.token, mint: '0x' + String(i).padStart(40, '0') } }));
     expect((await Promise.all(tokens.map(token => history.daily(token)))).every(read => read.ok)).toBe(true); expect([most, fetcher.mock.calls.length]).toEqual([4, 11]);
   });
+  it('a person looking at the past never takes what the conditions have left: what is kept is free, and a refusal of theirs is nobody else\'s', async () => {
+    let left = false; const fetcher = vi.fn(async () => Response.json(chart())), history = createPriceHistory({ env, fetcher, now: () => NOON, mayBrowse: () => left })!;
+    expect(await history.daily(ETH, 'OPEN')).toEqual({ ok: false, code: 'HISTORY_UNAVAILABLE' }); expect(fetcher).not.toHaveBeenCalled();
+    expect(await history.daily(ETH)).toMatchObject({ ok: true }); expect(await history.daily(ETH, 'OPEN')).toMatchObject({ ok: true }); expect(fetcher).toHaveBeenCalledTimes(1);
+    left = true; expect(await history.daily(TOKEN, 'OPEN')).toMatchObject({ ok: true });
+  });
   it('have a closed reason when there are none, and a refusal pauses every one of them', async () => {
     expect(await port(() => new Response('', { status: 404 })).history.daily(TOKEN)).toEqual({ ok: false, code: 'PRICE_NOT_STATED' });
     expect(await port(() => new Response('not json')).history.daily(ETH)).toEqual({ ok: false, code: 'HISTORY_UNAVAILABLE' });

@@ -572,7 +572,15 @@ async function listKaminoObligations(rpc: SolanaRpc, owner: string, market: stri
   });
 }
 
+/**
+ * The ordinary obligations of a wallet in the Main Market as a transaction that names none would meet them (`simulateKaminoLending`), the empty ones too. `usable`: that simulation would accept acting on it (the operation's own limits aside), judged as it judges:
+ * from the decoded obligation, the reserves it uses and the wallet's own metadata. `complete`: every one of them is listed. `opens`: a wallet without one could open its first (not when it was referred to Kamino).
+ */
+export type KaminoDepositAccounts = { readonly accounts: readonly { readonly obligation: string; readonly usable: boolean }[]; readonly complete: boolean; readonly opens: boolean };
+/** How long the one read a wallet without obligations costs may take: a scan that found nothing is not held up by it. */
+const DEPOSITS_BUDGET_MS = 2_000;
 export type KaminoDiscoveryOptions = {
+  /** Receives the wallet's ordinary obligations, for a check before money moves toward one. Asked only by who needs it: a wallet with no obligation costs one more read. */ readonly deposits?: (value: KaminoDepositAccounts) => void;
   /** Vanilla obligation ids derived when getProgramAccounts is unavailable (default 4: ids 0..3). */ readonly vanillaIds?: number;
   /**
    * Receives every obligation that was found but not shown, with its closed reason code, and `{ obligation: '*', reason: 'DISCOVERY_VANILLA_IDS_ONLY' }`
@@ -606,17 +614,42 @@ export async function discoverKaminoPositions(rpc: SolanaRpc, profile: SolanaLen
       try { found.push(ownedObligation(owner, market, address, read.accounts[i])); } catch { fail('RPC_INVALID'); }
     }
   }
-  if (!found.length) return [];
+  const listed = !options.skipped?.some(item => item.obligation === '*'), metadataAddress = kaminoUserMetadataAddress(owner);
+  /** Whether FloFi may open or use an obligation of this wallet: not one that was referred, nor one whose metadata does not read. */
+  const unreferred = (account: RawSolanaAccount | null | undefined): boolean => {
+    if (!allocated(account)) return true;
+    try { const metadata = decodeKaminoUserMetadata(kaminoData(account, 'USER_METADATA_INVALID')); return metadata.owner === owner && metadata.referrer === NONE; } catch { return false; }
+  };
+  // The list is an index that can be behind: the accounts of the first ids are read by their address too, as the simulation reads them (`simulateKaminoLending`).
+  const vanilla = options.deposits && listed ? Array.from({ length: KAMINO_VANILLA_IDS }, (_, id) => kaminoObligationAddress(owner, market, id)) : [];
+  if (!found.length) {
+    if (!options.deposits) return [];
+    let late: ReturnType<typeof setTimeout> | undefined;
+    const own = await Promise.race([readAccounts(rpc, [metadataAddress, ...vanilla]).catch(() => null), new Promise<null>(resolve => { late = setTimeout(() => resolve(null), DEPOSITS_BUDGET_MS); })]);
+    clearTimeout(late);
+    for (const [i, address] of vanilla.entries()) if (own && allocated(own.accounts[i + 1])) { try { found.push(ownedObligation(owner, market, address, own.accounts[i + 1]!)); } catch { fail('RPC_INVALID'); } }
+    if (!found.length) { options.deposits({ accounts: [], complete: listed && own !== null, opens: own !== null && unreferred(own.accounts[0]) }); return []; }
+  }
   found.sort((a, b) => a.address < b.address ? -1 : a.address > b.address ? 1 : 0);
   const reservesOf = (o: DecodedKaminoObligation) => [...o.deposits.map(d => d.reserve), ...o.borrows.map(b => b.reserve)];
   const reserveKeys = [...new Set(found.flatMap(f => reservesOf(f.obligation)))], at = found.length + 1;
   // The registered reserves too: what one of their farms issued stays owed after the obligation left it, and only the reserve names the farm.
   const registered = profile.markets.map(item => item.address), more = registered.filter(key => !reserveKeys.includes(key));
-  const read = await readAccounts(rpc, [...found.map(f => f.address), market, ...reserveKeys, ...more]);
+  const unlisted = vanilla.filter(address => !found.some(f => f.address === address));
+  const read = await readAccounts(rpc, [...found.map(f => f.address), market, ...reserveKeys, ...more, ...options.deposits ? [metadataAddress, ...unlisted] : []]);
   let lendingMarket: DecodedKaminoLendingMarket;
   try { lendingMarket = decodeKaminoLendingMarket(kaminoData(read.accounts[found.length], 'MARKET_INVALID')); } catch { return fail('MARKET_INVALID'); }
   const reserves = new Map<string, DecodedKaminoReserve | null>(reserveKeys.map((key, i) => {
     try { return [key, decodeReserveAccount(read.accounts[at + i])]; } catch { return [key, null]; } }));
+  if (options.deposits) {
+    const known = new Map([...reserves].flatMap(([key, reserve]) => reserve ? [[key, reserve] as const] : [])), own = at + reserveKeys.length + more.length, ours = unreferred(read.accounts[own]);
+    more.forEach((key, i) => { try { known.set(key, decodeReserveAccount(read.accounts[at + reserveKeys.length + i])); } catch { /* An obligation that uses it is not usable. */ } });
+    // As they are now, all read together: one that closed meanwhile is gone, and one the list did not have yet is there.
+    const now = [...found.map((f, i) => ({ address: f.address, account: read.accounts[i] })), ...unlisted.map((address, i) => ({ address, account: read.accounts[own + 1 + i] }))].filter(item => allocated(item.account))
+      .flatMap(({ address, account }) => { try { return [ownedObligation(owner, market, address, account!)]; } catch { return fail('RPC_INVALID'); } }).filter(({ obligation }) => obligation.tag === 0n);
+    options.deposits({ opens: ours, complete: listed && now.every(({ address, obligation }) => !unlisted.includes(address) || reservesOf(obligation).every(key => known.has(key))), accounts: now.map(({ address, obligation }) => ({ obligation: address,
+      usable: ours && reservesOf(obligation).every(key => known.has(key)) && kaminoObligationManageable(obligation, known) && !obligation.numOfObsoleteDepositReserves && !obligation.numOfObsoleteBorrowReserves })) });
+  }
   const views: KaminoObligationView[] = [];
   found.forEach((f, i) => {
     let obligation: DecodedKaminoObligation;

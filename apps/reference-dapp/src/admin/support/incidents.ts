@@ -301,21 +301,22 @@ const BATCHES_SETTLED = `COALESCE((SELECT bool_and(EXISTS (SELECT 1 FROM workflo
 /** The rule for this deployment's database access: where the Admin cannot read those facts yet, a settled run simply stays listed. */
 export const unknownWalletBatchRule = async (db: Database): Promise<string> => await lateAnswersReadable(db).catch(() => false) ? `(${UNKNOWN_BATCH} AND NOT ${BATCHES_SETTLED})` : UNKNOWN_BATCH;
 /**
- * BUILD-FLOFI-PRODUCT-RELIABILITY-004 (P05): what the chain already said about those batches. True when every one of them was read, never ran as the request FloFi handed out, and the
+ * BUILD-FLOFI-PRODUCT-RELIABILITY-004 (P05): what the chain already said about those batches. True when every one of them, as it was last prepared, was read, never ran as the request FloFi handed out, and the
  * account made one of its exact calls by itself in the meantime. The run stays an incident (only its owner knows whether that call was meant instead), but the open question is
  * that one, not whether the batch ran. A record written before the finding was named says the same with the block it was proven at.
  */
 const PAID_SEPARATELY = `COALESCE((SELECT bool_and(EXISTS (SELECT 1 FROM workflow_run_events e WHERE e.tenant_id = g.tenant_id AND e.run_id = g.run_id AND e.kind = 'GROUP_BATCH_WINDOW'
-    AND e.detail->>'group' = g.group_index::text AND e.detail->>'elsewhere' = 'true'
+    AND e.detail->>'group' = g.group_index::text AND e.detail->>'preparedAt' = g.prepared->>'preparedAt' AND e.detail->>'elsewhere' = 'true'
     AND COALESCE(e.detail->>'finding' = 'WALLET_BATCH_EFFECT_OUTSIDE_REQUEST', e.detail ? 'provenAtBlock'))
     AND NOT EXISTS (SELECT 1 FROM workflow_run_events a WHERE a.tenant_id = g.tenant_id AND a.run_id = g.run_id AND a.kind = 'GROUP_ANSWER_AFTER_STOP'
       AND a.detail->>'group' = g.group_index::text AND (a.detail->>'batchIdReported' = 'true' OR a.detail->>'hashes' ~ '^[1-9][0-9]*$')))
   FROM workflow_run_groups g WHERE g.tenant_id = r.tenant_id AND g.run_id = r.run_id AND g.code = $2), false)`;
-/** The runs among these whose batches never ran while the account made the same call by itself; none where this database access cannot read the facts. */
+/** The runs among these whose batches never ran while the account made the same call by itself; none where they cannot be read: the incident then keeps its question, and is never hidden for it. */
 export async function batchesPaidSeparately(db: Database, tenantId: string, runIds: readonly string[]): Promise<ReadonlySet<string>> {
   if (!runIds.length || !await lateAnswersReadable(db).catch(() => false)) return new Set();
-  return new Set((await db.query<{ run_id: string }>(`SELECT r.run_id FROM workflow_runs r WHERE r.tenant_id = $1 AND r.run_id = ANY($3::text[]) AND ${PAID_SEPARATELY}`,
-    [tenantId, WALLET_BATCH_OUTCOME_UNKNOWN, runIds])).rows.map(row => row.run_id));
+  const read = await db.query<{ run_id: string }>(`SELECT r.run_id FROM workflow_runs r WHERE r.tenant_id = $1 AND r.run_id = ANY($3::text[]) AND ${PAID_SEPARATELY}`,
+    [tenantId, WALLET_BATCH_OUTCOME_UNKNOWN, runIds]).catch(() => null);
+  return new Set(read?.rows.map(row => row.run_id));
 }
 export async function unknownWalletBatchRun(db: Database, tenantId: string, runId: string): Promise<boolean> {
   return (await db.query(`SELECT 1 FROM workflow_runs r WHERE r.tenant_id = $1 AND r.run_id = $3 AND ${await unknownWalletBatchRule(db)}`,

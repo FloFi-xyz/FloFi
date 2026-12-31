@@ -15,6 +15,7 @@ import { workflowRunCancel, workflowRunUserFundedAuthorize, workflowRunUserFunde
 import { ownedRun } from '../platform/workflow-run-approvals.ts';
 import { runAdminCommand } from '../admin/cli-commands.ts';
 import { discoverIncidents } from '../admin/support/incidents.ts';
+import { explainCode } from '../admin/support/codes';
 import { incidentDetail } from '../admin/support/view.ts';
 import { checkHistoricalWalletBatch, walletBatchCheckPanel } from '../admin/support/wallet-batch-investigation.ts';
 import { evmCallsOf, type EvmGroupCalls } from '../user-funded/evm-calls.ts';
@@ -411,6 +412,7 @@ describe('BUILD-FLOFI-PRODUCT-RELIABILITY-004 (P05): the batch never ran and the
     // An answer of the wallet that contradicts it makes the outcome unknown again.
     await expect(workflowRunUserFundedAuthorize(s.h.surface, s.approval.approvalId, s.wallets, 0, { kind: 'EVM_WALLET_BATCH', batchId: s.p.request.id })).rejects.toThrow('WALLET_BATCH_ANSWERED_AFTER_STOP');
     expect(await incident(db, s)).toMatchObject({ title: 'Wallet batch outcome unknown' });
+    expect((await walletBatchCheckPanel({ db, tenantId: s.h.d.tenantId }, s.runId, true)).automatic).toEqual([expect.objectContaining({ code: 'WALLET_BATCH_EFFECT_OUTSIDE_REQUEST', contradicted: true })]);
   }));
   it('the records written before the finding was named read the same; one that settled nothing stays unknown', withDatabase(async db => {
     const legacy = await closedAsUnknown(db, 'ETH'), at = async (s: typeof legacy) => String((await s.h.store.groups(s.runId))[0]!.prepared!.preparedAt);
@@ -421,5 +423,13 @@ describe('BUILD-FLOFI-PRODUCT-RELIABILITY-004 (P05): the batch never ran and the
     await undecided.h.store.recordBatchWindow(undecided.runId, 0, await at(undecided), 'BATCH_WINDOW_ACCOUNT_OPERATION_FOUND', { elsewhere: true });
     expect(await incident(db, undecided)).toMatchObject({ title: 'Wallet batch outcome unknown' });
     expect((await walletBatchCheckPanel({ db, tenantId: undecided.h.d.tenantId }, undecided.runId, false)).automatic).toEqual([{ index: 0, code: 'WALLET_BATCH_WINDOW_UNDECIDED' }]);
+    // What was read of an earlier preparation says nothing of the one that closed; a recovered answer is named, and a fact of another kind is no reading of a batch.
+    const again = await closedAsUnknown(db, 'ETH');
+    await again.h.store.recordBatchWindow(again.runId, 0, '2026-01-01T00:00:00.000Z', 'WALLET_BATCH_EFFECT_OUTSIDE_REQUEST', { elsewhere: true, provenAtBlock: '4', finding: 'WALLET_BATCH_EFFECT_OUTSIDE_REQUEST' });
+    expect(await incident(db, again)).toMatchObject({ title: 'Wallet batch outcome unknown' });
+    const back = await closedAsUnknown(db, 'ETH');
+    await back.h.store.recordBatchWindow(back.runId, 0, await at(back), 'WALLET_BATCH_ANSWER_RECOVERED', { hashes: ['0x' + '2'.repeat(64)] });
+    expect((await walletBatchCheckPanel({ db, tenantId: back.h.d.tenantId }, back.runId, false)).automatic).toEqual([{ index: 0, code: 'WALLET_BATCH_ANSWER_RECOVERED' }]);
+    expect(explainCode('WALLET_BATCH_OUTCOME_UNKNOWN')).toMatchObject({ userAction: null });
   }));
 });

@@ -93,7 +93,7 @@ export function automationHarness(db: Database, options: { readonly tenantId?: s
   const service = (database: Database = db) => createAutomationService({ config, db: database, store: createPgAutomationStore(database, tenantId),
     handoffs: createPgHandoffStore(database, tenantId), allow: fixedWindow(database, tenantId).allow, runtime: engine, price: prices.source, tokens: options.tokens ?? null, conditions, log, now,
     guardians: options.guardians ?? null, reserves: options.reserves ?? null, ...options.prepareGuardian ? { prepareGuardian: options.prepareGuardian } : {}, newId: newAutomationId, telegramAvailable: false, singleStepRuns: () => singleStepRunsSupported(database) });
-  const runs: WorkflowRunSurface | null = options.runtime ? { store: createPgWorkflowRunStore(db, tenantId), runtime: engine, delegation: null, delegationFacts: null, now, log: () => undefined, newId: typedId, policyFor: () => config.policy } : null;
+  const runs: WorkflowRunSurface | null = options.runtime ? { store: createPgWorkflowRunStore(db, tenantId), runtime: engine, delegation: null, delegationFacts: null, now, log: () => undefined, newId: typedId, policyFor: () => config.policy, kaminoAccounts: async () => ({ accounts: [], complete: true, opens: true }) } : null;
   const surface = () => assembleApprovalSurface([{ scheme: automationApprovalScheme(config.keys), profiles: { AUTOMATION_RULE: { policy: config.policy,
     claimPolicy: automationClaimPolicy(store, now), origin: automationOrigin(store) } } }], handoffs, engine, runs);
   return { tenantId, config, prices, log, lines, rt, store, handoffs, service, surface, now, runs,

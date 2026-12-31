@@ -28,6 +28,7 @@ import { workflowOwner, WORKFLOW_OWNER_HEADER } from '../domain/saved-workflow.t
 import { applyApproval, assembleApprovalSurface, claimApproval, createPgHandoffStore, embeddedEngineRuntime, resumeApproval, shareApproval, viewApproval,
   type WalletRef } from '../platform/index.ts';
 import { ownerRunReaders } from '../server/flow-runtime.ts';
+import { kaminoAccounts } from '../server/kamino-accounts.ts';
 import { typedId } from '../platform/ids.ts';
 import { createPgWorkflowRunStore } from '../workflow-runs/pg-store.ts';
 import { readSequencesHeader } from '../workflow-runs/remote-facts.ts';
@@ -130,7 +131,7 @@ export function automationApiRoutes(env: Env, deps: AutomationApiDeps): Route[] 
         // The automation claim policy decides expiry on the same clock as view, claim, apply and share below.
         const contributor = automationApprovalContributor(env, enabled, now)!;
         const engine = engineFor(request), facts = await engine.sequences();
-        const runs = facts.enabled ? { store: createPgWorkflowRunStore(resolved.db, resolved.tenantId), runtime: engine, delegation: null, delegationFacts: null, now, log: () => undefined, newId: typedId, recordOnly: true as const,
+        const runs = facts.enabled ? { store: createPgWorkflowRunStore(resolved.db, resolved.tenantId), runtime: engine, delegation: null, delegationFacts: null, now, log: () => undefined, newId: typedId, recordOnly: true as const, kaminoAccounts: kaminoAccounts(env),
           policyFor: () => enabled.policy, ...facts.userFunded ? { userFundedFacts: facts.userFunded } : {} } : null;
         const surface = assembleApprovalSurface([contributor(resolved, () => undefined)], createPgHandoffStore(resolved.db, resolved.tenantId), engine, runs);
         if (method === 'view' && args.length === 1) return { status: 200, body: { ok: true, value: await viewApproval(surface, secret, wallets, now()) } };

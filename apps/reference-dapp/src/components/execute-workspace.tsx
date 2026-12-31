@@ -159,7 +159,7 @@ export function ExecuteWorkspace(props: ExecuteWorkspaceProps) {
   const status = continuation ? null
     : <div className={`simulation-validity simulation-tone-${tone}`} role="status" aria-live="polite"><strong><span className="simulation-status-dot" data-processing={processing ? 'true' : undefined} aria-hidden="true"/>{tr(statusLabel)}</strong><p>{tr(statusMessage)}</p></div>;
   // What needs the owner's attention or action: the same lines in the side summary and in the chat-first status panel.
-  const issue = requestIssue({ error: live ? props.source.state.error : null, failed: requestFailed, ended: Boolean(result) });
+  const issue = requestIssue({ error: props.source.state.error, failed: requestFailed, ended: isFinalExecutionResult(live), uncertain: Boolean(result), recorded: Boolean(live) });
   const notices = <>
         {issue && <p className="simulation-warning-blocking execution-request-error" role="status">{tr(issue)}</p>}
         {live && recovery?.contextIssue && <p className="execution-context execution-recovery-attention" role="status">{tr(recovery.contextIssue)}</p>}

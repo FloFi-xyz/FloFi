@@ -1090,7 +1090,7 @@ describe('BUILD-FLOFI-E2E-RELIABILITY-001 continuation after a landed approval',
     // The Review expired while the approval confirmed: no Continue is offered; FloFi prepares the swap's own fresh Review (read-only).
     vi.setSystemTime(reviewNow + 200_000); lifecycle(reviewedPatch); bridge = { ...bridge, controls: { ...bridge.controls, canContinue: false } as ConversationBridge['controls'] };
     render(); await flush(); let chat = render();
-    expect(chat.messages.some(message => message.text === 'Your earlier confirmed request stays in place, and nothing new was sent. The reviewed quote expired before the next request could start. I am getting a fresh quote for the next request now; you confirm it before your wallet is asked.')).toBe(true);
+    expect(chat.messages.some(message => message.text === 'Your earlier confirmed request stays in place, and nothing new was sent. The reviewed quote expired before this request could start. I am getting a fresh quote for the next request now; you confirm it before your wallet is asked.')).toBe(true);
     expect(simulate).toHaveBeenCalledTimes(2);
     vi.setSystemTime(reviewNow);
     reviewedPatch = { ...requoted('25000000000000000', '24875000000000000'), progress: approvalLanded as unknown as ConversationBridge['progress'] }; lifecycle(reviewedPatch); render(); await flush(); chat = render();
@@ -1188,7 +1188,7 @@ describe('BUILD-FLOFI-E2E-RELIABILITY-001 continuation after a landed approval',
     return simulated;
   };
   const times = (chat: ReturnType<typeof render>, text: RegExp) => chat.messages.filter(message => text.test(message.text) || text.test(message.question ?? '')).length;
-  const EXPIRED = /The reviewed quote expired before the next request could start\./, FRESH = /^Here is the fresh quote for Swap/, ACCEPT = /^Accept this updated quote and continue to your wallet for this request\?$/;
+  const EXPIRED = /The reviewed quote expired before this request could start\./, FRESH = /^Here is the fresh quote for Swap/, ACCEPT = /^Accept this updated quote and continue to your wallet for this request\?$/;
   it('MASTER-003 P06: a Review that also bound the swap continues with one question and no second Review; renewed in place, it says why and asks once', async () => {
     const simulated = await continuing(); let chat = render();
     expect(chat.question).toBe('CONFIRM_CONTINUE'); expect(last(chat).options).toEqual(['Continue', 'Not now']); expect(last(chat).text).toMatch(/Swap has not been sent yet and needs its own confirmation in your wallet\. Continue to your wallet\?$/);
@@ -1254,7 +1254,7 @@ describe('BUILD-FLOFI-E2E-RELIABILITY-001 continuation after a landed approval',
     expect(chat.question).toBe('CONFIRM_CONTINUE');
     vi.setSystemTime(reviewNow + 200_000); lifecycle(reviewedPatch); bridge = { ...bridge, controls: { ...bridge.controls, canContinue: false } as ConversationBridge['controls'] };
     render(); await flush(); render(); await flush(); chat = render();
-    expect(chat.messages.some(message => /The reviewed quote expired before the next request could start\. I am getting a fresh quote/.test(message.text))).toBe(true);
+    expect(chat.messages.some(message => /The reviewed quote expired before this request could start\. I am getting a fresh quote/.test(message.text))).toBe(true);
     expect(simulate).toHaveBeenCalledTimes(2);
   });
   it('another wallet\'s run is never continued from this wallet: FloFi says so and reviews a separate run with both confirmations', async () => {

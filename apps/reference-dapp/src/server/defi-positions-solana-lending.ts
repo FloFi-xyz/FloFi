@@ -21,6 +21,7 @@ import type { SolanaLendingProtocol } from '@defi-workflow-engine/workflow-contr
 import type { DefiPosition, PositionAsset, PositionRewards, PositionScan, PositionScanNotice } from '../domain/defi-positions.ts';
 import { lendingPositionKey, type LendingPositionAmount, type LendingPositionIdentifier, type LendingPositionReadOnly, type LendingPositionValue,
   type LendingPositionView } from '../domain/solana-lending-positions.ts';
+import { kaminoAccountsRead } from '../domain/kamino-account.ts';
 import { forgetWalletPositions } from './defi-positions-cache.ts';
 import { isHostedDeployment } from './deployment.ts';
 import { SOLANA_LENDING_DEPLOYMENT } from './solana-lending-deployment.ts';
@@ -232,7 +233,7 @@ export function solanaLendingPositionScan(protocol: SolanaLendingProtocol, owner
     ? [lendingPositionKey({ protocol, chain: setup.chain, kind: 'JUPITER_VAULT', positionId: n.position, owner })] : []);
   const observed = discovery.observedAt?.[protocol];
   return { ...setup, status: notices.length ? 'PARTIAL' : 'COMPLETE', observedAt: observed && Number.isFinite(Date.parse(observed)) ? observed : options.now.toISOString(),
-    provenance: read === 'MOCKED' ? 'MOCKED' : 'PUBLIC_MAINNET', positions: views.flatMap(({ view, rewards }) => rowsOf(view, rewards)), ...notices.length ? { notices } : {}, ...liquidated.length ? { liquidated } : {} };
+    provenance: read === 'MOCKED' ? 'MOCKED' : 'PUBLIC_MAINNET', positions: views.flatMap(({ view, rewards }) => rowsOf(view, rewards)), ...notices.length ? { notices } : {}, ...liquidated.length ? { liquidated } : {}, ...protocol === 'kamino-lend' ? { kamino: kaminoAccountsRead(discovery) } : {} };
 }
 
 /** Read one protocol's positions (and its current rates, in parallel) for the connected Solana wallet, through the shared reads only. */

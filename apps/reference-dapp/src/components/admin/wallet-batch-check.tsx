@@ -20,6 +20,7 @@ const DIAGNOSTIC: Record<string, string> = {
   WALLET_BATCH_WINDOW_PROVEN: 'Every transaction of the account inside the batch\'s validity was read: none of them is this batch, and its on-chain deadline has passed in a finalized block.',
   WALLET_BATCH_NOT_EXECUTED: 'Every transaction of the account inside the batch\'s validity was read: this batch never ran and no longer can.',
   WALLET_BATCH_ANSWER_RECOVERED: 'The batch ran. Its transaction was found on chain without the wallet\'s answer.',
+  WALLET_BATCH_ANSWER_NOT_RECORDED: 'A transaction with these calls was found, and FloFi did not count it for this request. Run the check to see why.',
   WALLET_BATCH_REVERTED: 'The batch was sent and reverted. Only the network fee was spent.',
   WALLET_BATCH_WINDOW_UNDECIDED: 'FloFi read the account\'s history and it settled nothing. Run the check to see why.',
   WALLET_BATCH_EFFECT_OUTSIDE_REQUEST: 'This request never ran as one batch, and the account made one of its exact calls with a separate transaction inside its validity. Whether that was meant instead, or the wallet sent the batch in pieces, cannot be proven: ask the owner.',
@@ -80,7 +81,7 @@ export function WalletBatchCheck({ csrf, runId, groups, history, automatic, canC
       <strong>Group {a.index + 1} · Read by FloFi</strong> · <code>{a.code}</code>{a.block ? ` · block ${a.block}` : ''}
       {DIAGNOSTIC[a.code] ? <div className="admin-diff">{DIAGNOSTIC[a.code]}</div> : null}
       {a.checkedAt ? <div className="admin-diff"><time dateTime={a.checkedAt}>{a.checkedAt.replace('T', ' ').slice(0, 19)} UTC</time></div> : null}
-    </li>)}</ul> : null}
+    {a.contradicted ? <div className="admin-diff">{DIAGNOSTIC.WALLET_BATCH_LATE_ANSWER_REPORTED}</div> : null}</li>)}</ul> : null}
     {canCheck && group ? <form className="admin-form" onSubmit={event => { event.preventDefault(); void check(); }}>
       <label>Batch group <select disabled={busy} value={index} onChange={event => { setIndex(Number(event.target.value)); setBatchId(''); setHash(''); setRequestId(''); setFinding(null); setError(''); }}>
         {groups.map(g => <option key={g.index} value={g.index}>Group {g.index + 1} · {g.chain}</option>)}

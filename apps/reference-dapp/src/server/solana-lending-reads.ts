@@ -175,7 +175,13 @@ export async function solanaLendingMarketsRead(env: Env = process.env, protocols
 
 // ---------------------------------------------------------------------------------------------------------------- positions
 type ProtocolPositions = { readonly positions: readonly SolanaLendingDiscoveredPosition[]; readonly notices: readonly SolanaLendingDiscoveryNotice[];
-  readonly provenance: ReadProvenance | null; readonly observedAt?: string };
+  readonly provenance: ReadProvenance | null; readonly observedAt?: string; readonly kaminoDeposits?: SolanaLendingDiscovery['kaminoDeposits'] };
+/** The accounts as they were read, or nothing when the answer is not one (an API from before this build has none). */
+function depositsOf(value: unknown): ProtocolPositions['kaminoDeposits'] {
+  if (!isObject(value) || !Array.isArray(value.accounts) || typeof value.complete !== 'boolean' || typeof value.opens !== 'boolean') return undefined;
+  const accounts = (value.accounts as unknown[]).flatMap(item => isObject(item) && typeof item.obligation === 'string' && typeof item.usable === 'boolean' ? [{ obligation: item.obligation, usable: item.usable }] : []);
+  return accounts.length === value.accounts.length ? { accounts, complete: value.complete, opens: value.opens } : undefined;
+}
 function positionsOf(protocol: SolanaLendingProtocol, value: unknown, fallback: ReadProvenance | null): ProtocolPositions {
   if (!isObject(value) || !Array.isArray(value.positions) || !Array.isArray(value.notices))
     return { positions: [], notices: [{ protocol, reason: 'SOLANA_LENDING_READ_INVALID', position: null }], provenance: null };
@@ -184,7 +190,8 @@ function positionsOf(protocol: SolanaLendingProtocol, value: unknown, fallback: 
   const notices = (value.notices as unknown[]).filter(isObject).filter(n => n.protocol === protocol)
     .map(n => ({ protocol, reason: closed(n.reason), position: typeof n.position === 'string' ? n.position : null }));
   const provenance = value.provenance === 'MOCKED' || value.provenance === 'PUBLIC_READ_ONLY' ? value.provenance : fallback;
-  return solanaLendingJson({ positions, notices, provenance, observedAt });
+  const kaminoDeposits = protocol === 'kamino-lend' ? depositsOf(value.kaminoDeposits) : undefined;
+  return solanaLendingJson({ positions, notices, provenance, observedAt, ...kaminoDeposits ? { kaminoDeposits } : {} });
 }
 /**
  * Whose authority a positions read carries. A cloud runtime checks (in beta mode) that the caller's proven beta account is bound to the owner it
@@ -201,7 +208,7 @@ function protocolPositions(protocol: SolanaLendingProtocol, env: Env, owner: str
   if (source.kind === 'off') return Promise.resolve({ positions: [], notices: [{ protocol, reason: source.code, position: null }], provenance: null });
   const disabled = source.kind === 'cloud' ? knownDisabled(protocol) : null;
   if (disabled) return Promise.resolve({ positions: [], notices: [{ protocol, reason: disabled, position: null }], provenance: null });
-  return cached(`positions\0${protocol}\0${sourceKey(source)}\0${callerScope(source)}\0${owner}`, value => value.notices.length === 0 && !value.positions.some(({ view }) => view.model === 'KAMINO_OBLIGATION' && view.rewards?.ok === false), async () => {
+  return cached(`positions\0${protocol}\0${sourceKey(source)}\0${callerScope(source)}\0${owner}`, value => value.notices.length === 0 && value.kaminoDeposits?.complete !== false && !value.positions.some(({ view }) => view.model === 'KAMINO_OBLIGATION' && view.rewards?.ok === false), async () => {
     try {
       return await withBudget(async (guard, signal) => {
         if (source.kind === 'cloud') {
@@ -223,9 +230,9 @@ export async function solanaLendingPositionsRead(env: Env, ownerInput: string, p
   const list = wanted(protocols), reads = await Promise.all(list.map(protocol => protocolPositions(protocol, env, owner)));
   const provenance: Partial<Record<SolanaLendingProtocol, ReadProvenance>> = {}, observedAt: Partial<Record<SolanaLendingProtocol, string>> = {};
   reads.forEach((r, i) => { if (r.provenance) provenance[list[i]!] = r.provenance; if (r.observedAt) observedAt[list[i]!] = r.observedAt; });
-  const notices = reads.flatMap(r => r.notices);
+  const notices = reads.flatMap(r => r.notices), kaminoDeposits = reads.find(r => r.kaminoDeposits)?.kaminoDeposits;
   return solanaLendingJson({ positions: reads.flatMap(r => r.positions), notices, complete: notices.length === 0, provenance,
-    ...Object.keys(observedAt).length ? { observedAt } : {} });
+    ...Object.keys(observedAt).length ? { observedAt } : {}, ...kaminoDeposits ? { kaminoDeposits } : {} });
 }
 
 // ---------------------------------------------------------------------------------------------------------------- comparison

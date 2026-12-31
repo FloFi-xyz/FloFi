@@ -12,7 +12,7 @@ import { SOLANA_LENDING_PROTOCOLS, isSolanaLendingNode, solanaLendingProtocolOf,
 import { solanaLendingProfile } from '@defi-workflow-engine/action-registry';
 import type { SolanaRpc } from './solana-swap.js';
 import { discoverJupiterLendPositionsReport, jupiterLendFullRepayCeiling, readJupiterLendMarkets, readJupiterLendPositionAfter, simulateJupiterLending } from './jupiter-lend.js';
-import { discoverKaminoPositions, kaminoFullRepayCeiling, kaminoObligationManageable, readKaminoMarkets, readKaminoPositionAfter, simulateKaminoLending } from './kamino-lend.js';
+import { type KaminoDepositAccounts, discoverKaminoPositions, kaminoFullRepayCeiling, kaminoObligationManageable, readKaminoMarkets, readKaminoPositionAfter, simulateKaminoLending } from './kamino-lend.js';
 import type { SolanaLendingMarketView, SolanaLendingPorts, SolanaLendingPositionView, SolanaLendingReview } from './solana-lending.js';
 
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
@@ -77,7 +77,8 @@ export type SolanaLendingDiscoveredPosition = { readonly protocol: SolanaLending
 export type SolanaLendingDiscoveryNotice = { readonly protocol: SolanaLendingProtocol; readonly reason: string; readonly position: string | null };
 export type SolanaLendingDiscovery = { readonly positions: readonly SolanaLendingDiscoveredPosition[];
   /** Positions found but not shown, partial coverage (e.g. `KAMINO_LEND_DISCOVERY_VANILLA_IDS_ONLY`) and protocols that could not be read. */
-  readonly notices: readonly SolanaLendingDiscoveryNotice[]; readonly complete: boolean };
+  readonly notices: readonly SolanaLendingDiscoveryNotice[]; readonly complete: boolean;
+  /** Kamino Lend: the ordinary obligations a deposit or a repayment that names none would meet. Absent: not read, or not asked for. */ readonly kaminoDeposits?: KaminoDepositAccounts };
 const marketIdOf = (protocol: SolanaLendingProtocol, view: SolanaLendingPositionView): string | null => {
   const markets = profileOf(protocol).markets;
   if (view.model === 'JUPITER_EARN') return markets.find(m => m.product === 'JUPITER_EARN' && m.fTokenMint === view.fTokenMint)?.id ?? null;
@@ -91,9 +92,10 @@ const marketIdOf = (protocol: SolanaLendingProtocol, view: SolanaLendingPosition
 export async function discoverSolanaLendingPositions(rpc: SolanaRpc, owner: string, protocols: readonly SolanaLendingProtocol[] = SOLANA_LENDING_PROTOCOLS,
   now = Date.now()): Promise<SolanaLendingDiscovery> {
   const positions: SolanaLendingDiscoveredPosition[] = [], notices: SolanaLendingDiscoveryNotice[] = [];
+  let kaminoDeposits: KaminoDepositAccounts | undefined;
   const kamino = async () => {
     const skipped: { obligation: string; reason: string }[] = [];
-    const views = await discoverKaminoPositions(rpc, profileOf('kamino-lend'), owner, { skipped });
+    const views = await discoverKaminoPositions(rpc, profileOf('kamino-lend'), owner, { skipped, deposits: value => { kaminoDeposits = value; } });
     for (const view of views) positions.push({ protocol: 'kamino-lend', marketId: null, view, manageable: kaminoObligationManageable(view) });
     for (const s of skipped) notices.push({ protocol: 'kamino-lend', reason: `KAMINO_LEND_${s.reason}`, position: s.obligation === '*' ? null : s.obligation });
   };
@@ -111,7 +113,7 @@ export async function discoverSolanaLendingPositions(rpc: SolanaRpc, owner: stri
   const order = (p: SolanaLendingDiscoveredPosition) => `${SOLANA_LENDING_PROTOCOLS.indexOf(p.protocol)}:${p.marketId ?? ''}:${'obligation' in p.view ? p.view.obligation
     : 'position' in p.view ? p.view.position ?? '' : p.view.fTokenMint}`;
   positions.sort((a, b) => order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : 0);
-  return { positions, notices, complete: notices.length === 0 };
+  return { positions, notices, complete: notices.length === 0, ...kaminoDeposits ? { kaminoDeposits } : {} };
 }
 
 // ---------------------------------------------------------------------------------------------------------------- deterministic comparison

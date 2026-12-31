@@ -42,6 +42,7 @@ import { OWN_CLOCK_ZONE } from '../domain/automation-zone';
 import { ACCOUNT_INSTRUCTION, ACCOUNT_TOOLS } from './copilot-account-tools';
 import { COPILOT_BACKTEST_TOOL_NAME } from './copilot-backtest-tool.ts';
 import { COPILOT_PRICE_HISTORY_TOOL_NAME } from './copilot-price-history-tool.ts';
+import { historyFigures, withoutOtherDecimals, type PriceCard } from '../domain/price-history-text.ts';
 import { COPILOT_RISK_TOOL_NAME, riskFigures, riskSourceLines } from '../domain/risk-evidence.ts';
 import { ALLOCATION_BACKTEST_TOOL_NAME, ALLOCATION_INSTRUCTION, ALLOCATION_TOOL, ALLOCATION_TOOL_NAME, targetSaid } from './copilot-allocation-tool.ts';
 import { readAllocationCall } from '../domain/allocation-ask';
@@ -514,7 +515,7 @@ const USUAL_SETS: readonly ToolSet[] = Object.freeze(TOOL_SETS.filter(set => set
 export const OPEN_WORKFLOW_TOOL_NAME = 'open_workflow_capabilities';
 const openWorkflowTool = (surface: CopilotAgentSurface) => ({ type: 'function', name: OPEN_WORKFLOW_TOOL_NAME, strict: false,
   description: 'Adds capabilities to your tools for the rest of this turn, when the user wants one done and it is not in your tools yet. PLAN: change or remove a step, plan the steps for a goal, manage existing liquidity positions. ' +
-    'AUTOMATIONS: create or change alerts, scheduled price reports, scheduled Aave deposits, scheduled or conditional purchases and sales, and plans that repeat; test a recurring purchase on past prices. ' + (setsOn(surface).includes('ALLOCATION') ? 'ALLOCATION: a target allocation in percentages, against their portfolio or on past prices. RISK: what is known of the risks of an asset, an order or a loan; past prices, volatility, beta. ' : '') + 'It shows the user nothing.',
+    'AUTOMATIONS: create or change alerts, scheduled price reports, scheduled Aave deposits, scheduled or conditional purchases and sales, and plans that repeat; test a recurring purchase on past prices. ' + (setsOn(surface).includes('ALLOCATION') ? 'ALLOCATION: a target allocation in percentages, against their portfolio or on past prices. RISK: known risks of an asset, order or loan; past prices, volatility, beta. ' : '') + 'It shows the user nothing.',
   parameters: { type: 'object', additionalProperties: false, properties: { need: { type: 'array', items: { type: 'string', enum: [...setsOn(surface)] }, description: 'Only what this request needs.' } } } });
 /** The sets a call of the opener names. Anything else in it opens the usual ones, or what is still closed when those are open: nothing here is a request of the person's, and a model must never be left without a way to what it needs. */
 function setsAsked(raw: string, surface: CopilotAgentSurface, opened: readonly ToolSet[]): readonly ToolSet[] {
@@ -1135,7 +1136,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
   const cards: YieldCard[] = [];
   let yields: YieldCard | null = null, yieldCode: string | null = null;
   // BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: the backtests of this turn, as FloFi shows them itself, and the scenarios a later call of the turn starts from.
-  const tests: BacktestCard[] = [], testedBefore = backtests, testsLength = (more?: BacktestCard) => [...tests, ...more ? [more] : []].reduce((sum, card) => sum + card.text.length + 2, 0), testRoom = () => surface === 'WEB' ? 0 : testsLength();
+  const tests: BacktestCard[] = [], histories: PriceCard[] = [], testedBefore = backtests, testsLength = (more?: { readonly text: string }) => [...tests, ...histories, ...more ? [more] : []].reduce((sum, card) => sum + card.text.length + 2, 0), testRoom = () => surface === 'WEB' ? 0 : testsLength();
   /** The scenarios the person was shown, before or now: one whose card had no room keeps its letter for this turn, and is nothing they can have chosen. */
   const seenTests = (): BacktestMemory | null => {
     const seen = new Map<string, KeptScenario>();
@@ -1171,7 +1172,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
   const shownReply = (raw: string, reserve = 0): Reply => {
     const room = Math.max(200, replyMax - reserve - testRoom() - (yields && surface !== 'WEB' ? yields.text.length + 2 : 0)), { text: written, cut } = drawn(raw, room);
     // Beside a backtest, an amount or a percentage nothing here gave goes with its sentence: FloFi's own card has the figures.
-    const beside = (words: string) => tests.length ? withoutOtherFigures(words, [...stated, ...reference], [...figures, ...reference], { assets: [...new Set(tests.flatMap(card => [...scenariosOf(card.memory).map(assetName), ...card.memory.portfolio?.allocations.flatMap(({ target }) => target.map(targetSymbol)) ?? []]))], spared: sentence => documented(sentence, passages) }) : words, text = beside(written);
+    const beside = (words: string) => tests.length || histories.length ? withoutOtherFigures(histories.length ? withoutOtherDecimals(words, [...figures, ...reference]) : words, [...stated, ...reference], [...figures, ...reference], { assets: [...new Set([...histories.flatMap(card => card.shown.flatMap(({ asset, against }) => against ? [asset, against] : [asset])), ...tests.flatMap(card => [...scenariosOf(card.memory).map(assetName), ...card.memory.portfolio?.allocations.flatMap(({ target }) => target.map(targetSymbol)) ?? []])])], spared: sentence => documented(sentence, passages) }) : words, text = beside(written);
     // A rate or a yearly amount no source stated: FloFi's own card, or its word on why there is none, answers alone.
     const own = yieldCode === null ? withoutUnreadRates(text, [...stated, ...said, ...figures], sentence => namesProtocol(sentence) && !documented(sentence, passages)) : passages.size ? onlyFounded(text, passages, sentence => yieldProseGrounded(sentence, stated, figures)) : yieldProseGrounded(text, stated, figures) ? text : '', unsourced = raw ? Boolean(text) : kept.unsourced;
     if (!kept.text) return { text: own, own, cut, unsourced };
@@ -1204,7 +1205,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
     let reply = shownReply(text);
     // FloFi's own comparison, asked for in the same turn, is the answer to a rate the model typed.
     if (!reply.own && reply.unsourced && (text || !reply.text) && !yields && !asks.some(ask => ask.kind === 'EARNING')) reply = { ...reply, text: joinedWords(reply.text, yieldCode === null || yieldCode === 'OK' ? yieldUnsourcedText(language) : yieldFailedText(yieldCode, language)) };
-    if (!reply.text && !turn.any && !yields && !tests.length) return fail('COPILOT_RESPONSE_INVALID');
+    if (!reply.text && !turn.any && !yields && !tests.length && !histories.length) return fail('COPILOT_RESPONSE_INVALID');
     report('OK', terminal ? terminal.kind === 'INTENT' ? terminal.intent.kind : 'LIFECYCLE' : 'TEXT');
     const lines = reply.text ? [...marketData ? marketSourceLines(marketCalls, reply.text, language) : [], ...priceSourceLines(prices, reply.text, language), ...riskSourceLines(risks, language)] : [];
     // The documents are listed after the text is what the person will read: words that were cut take their source with them.
@@ -1217,7 +1218,8 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
       // A tab opened before these requests were a list reads the two that existed then.
       ...only && asks.length === 1 && !terminal ? only.kind === 'PORTFOLIO' ? { portfolio: only.asked } : only.kind === 'EARNING' ? { earning: only.asked } : {} : {},
       ...truncated || reply.cut ? { truncated: true } : {}, ...context.key ? { contextKey: context.key } : {}, ...usedTools.size ? { tools: [...usedTools] } : {},
-      ...remembered ? { market: remembered } : {}, ...yields ? { yields: { text: yields.text, context: yields.context } } : {}, ...tests.length ? { backtest: { text: tests.map(card => card.text).join('\n\n'), /* A price history alone keeps no scenario. */ memory: seenTests() ?? memoryOf([]), shown: [...new Set(tests.flatMap(card => card.shown))], ...tests.some(card => card.portfolio) ? { portfolio: true as const } : {} } } : {} };
+      ...remembered ? { market: remembered } : {}, ...yields ? { yields: { text: yields.text, context: yields.context } } : {}, ...tests.length ? { backtest: { text: tests.map(card => card.text).join('\n\n'), memory: seenTests()!, shown: [...new Set(tests.flatMap(card => card.shown))], ...tests.some(card => card.portfolio) ? { portfolio: true as const } : {} } } : {},
+      ...histories.length ? { prices: { text: histories.map(card => card.text).join('\n\n'), shown: histories.flatMap(card => card.shown) } } : {} };
   };
   try {
     const base = buildAgentRequest(deps.settings, messages, { surface, tools, glossary, replyLanguage: forced, languageAsked: (input as { languageAsked?: unknown }).languageAsked === true, card: context.card, feedback, market, backtests });
@@ -1311,7 +1313,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
       const given: DocumentPassage[] = [];
       // One backtest after another, in the order they were asked: the letters follow it, and the second may start from the first.
       let tested: Promise<unknown> = Promise.resolve();
-      const toolsStarted = now(), readYields = new Map<string, Awaited<ReturnType<CopilotToolkit['run']>>>();
+      const toolsStarted = now(), readYields = new Map<string, Awaited<ReturnType<CopilotToolkit['run']>>>(), readPrices = new Map<string, Awaited<ReturnType<CopilotToolkit['run']>>>();
       await within(Promise.all(admitted.map(async call => {
         let output: string, marketRead = false, result: Awaited<ReturnType<CopilotToolkit['run']>> | null = null;
         const helped = (told: Record<string, unknown>) => { const code = told.ok === false && typeof told.code === 'string' ? told.code : null; answered.set(callKey(call), code ? answered.has(callKey(call)) || !mayAnswerNext(code) : settled(call.name, told)); const next = code && told.next === undefined ? nextFor(code) : null; return next ? { ...told, next } : told; };
@@ -1348,18 +1350,29 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
           trace.failures += 1; answered.delete(callKey(call)); output = JSON.stringify({ ok: false, code: 'BACKTEST_ANSWER_FULL', next: tests.length ? NEXT.NO_MORE : NEXT.FEWER });
         }
         else if (served && result?.backtest) { if (!tests.some(card => card.text === result!.backtest!.text)) tests.push(result.backtest); testsMayAnswer(); const read = result.backtest.portfolio ? portfolioFigures(result.output) : backtestFigures(result.output); figures.push(...read); stated.push(...read); }
+        else if (served && result?.prices) readPrices.set(call.call_id, result);
         // A percentage of a risk is one, and never also a plain number: 0.5% of a pool would stand behind "50%".
         else if (served && result?.category === 'RISK') { const read = riskFigures(result.output); figures.push(...read); stated.push(...read); live.push(...read); risks.push(result.output); }
         // P05: a figure of now is one the market, the chain or the person's own state gave. A reviewed text, what FloFi can do, a refusal and the number the model itself put in the call are none of these.
         else if (served && CURRENT.has(evidenceOf(call.name))) { const own = new Set(numbersInJson(call.arguments)), read = numbersInJson(output).filter(value => !own.has(value)); figures.push(...read); stated.push(...read); live.push(...read); brought ||= read.length > 0; }
         outputs.set(call.call_id, output);
       })), left());
+      // Shown in the order they were asked for, whichever was read first; the last ones are left out when they do not fit.
+      for (const call of admitted) {
+        const result = readPrices.get(call.call_id), card = result?.prices;
+        if (!result || !card) continue;
+        if (!histories.some(shown => shown.text === card.text)) {
+          if (testsLength(card) > BACKTEST_CARDS_MAX[surface === 'WEB' ? 'WEB' : 'CHAT'] || surface !== 'WEB' && testsLength(card) + (yields?.text.length ?? 0) > CHAT_CARDS_MAX) { trace.failures += 1; answered.delete(callKey(call)); outputs.set(call.call_id, JSON.stringify({ ok: false, code: 'PRICE_HISTORY_ANSWER_FULL', next: histories.length ? NEXT.NO_MORE : NEXT.FEWER })); continue; }
+          histories.push(card);
+        }
+        const read = historyFigures(result.output); figures.push(...read); stated.push(...read);
+      }
       for (const call of admitted) {
         const result = readYields.get(call.call_id);
         if (!result) continue;
         yieldCode = result.outcome;
         if (result.yields && !cards.some(card => card.text === result.yields!.text)) {
-          const all = joinedCards([...cards, result.yields], YIELD_CARD_LIMITS.room[surface === 'WEB' ? 'WEB' : 'TELEGRAM']), joined = all && tests.length && surface !== 'WEB' && all.text.length + testRoom() > CHAT_CARDS_MAX ? null : all;
+          const all = joinedCards([...cards, result.yields], YIELD_CARD_LIMITS.room[surface === 'WEB' ? 'WEB' : 'TELEGRAM']), joined = all && (tests.length || histories.length) && surface !== 'WEB' && all.text.length + testRoom() > CHAT_CARDS_MAX ? null : all;
           // The person sees every answer the model was given, or the model is told that this one is not shown and gets none of its figures.
           if (!joined) { trace.failures += 1; answered.delete(callKey(call)); outputs.set(call.call_id, JSON.stringify({ ok: false, code: 'YIELD_ANSWER_FULL', next: NEXT.NO_MORE })); continue; }
           cards.push(result.yields); yields = joined;

@@ -120,7 +120,7 @@ export async function settleClosedBatches(deps: Omit<Deps, 'store'> & { readonly
     deps.log('workflow_run.closed_batch', { run: run.runId, group: g.groupIndex, code, recorded });
     if (seen.state === 'UNPROVEN' && !seen.final) unread = true;
     // `elsewhere` is what a proof is not (`provenAtStop`): whatever its code, this event never reads as one.
-    else if (!recorded) await deps.store.recordBatchWindow(run.runId, g.groupIndex, preparedAt, code, { elsewhere: true, finding: code, checkedAt: deps.now().toISOString(), ...seen.state === 'NOT_EXECUTED' ? { fromBlock: seen.fromBlock, provenAtBlock: seen.provenAtBlock, blockHash: seen.blockHash } : {} });
+    else if (!recorded) await deps.store.recordBatchWindow(run.runId, g.groupIndex, preparedAt, code, { elsewhere: true, finding: code === WALLET_BATCH_ANSWER_RECOVERED ? 'WALLET_BATCH_ANSWER_NOT_RECORDED' : code, checkedAt: deps.now().toISOString(), ...seen.state === 'NOT_EXECUTED' ? { fromBlock: seen.fromBlock, provenAtBlock: seen.provenAtBlock, blockHash: seen.blockHash } : {} });
   }
   return { unread };
 }

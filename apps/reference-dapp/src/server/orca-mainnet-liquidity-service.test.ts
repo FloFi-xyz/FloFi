@@ -118,7 +118,7 @@ describe('Orca liquidity service lifecycle on Solana mainnet-beta (MOCKED loopba
     const collect = await reviewed(s, 'COLLECT', key.address);
     expect(collect.review).toMatchObject({ partBps: null, operationPlan: { liquidityDelta: '0', decrease: false, close: false, refreshFees: true },
       expected: { positionLiquidityAfter: (liquidity - liquidity / 2n).toString() } });
-    expect(collect.review.instructionSummary.map(i => i.name)).toEqual(['set_compute_unit_limit', 'create_idempotent', 'create_idempotent', 'update_fees_and_rewards',
+    expect(collect.review.instructionSummary.map(i => i.name)).toEqual(['set_compute_unit_limit', 'set_compute_unit_price', 'create_idempotent', 'create_idempotent', 'update_fees_and_rewards',
       'collect_fees_v2', 'close_account']);
     const collected = await execute(s, collect.id, null);
     expect(collected).toMatchObject({ verdict: 'RECONCILED', evidenceClass: 'MOCKED', attempt: { state: 'CONFIRMED' },

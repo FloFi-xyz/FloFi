@@ -1133,7 +1133,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       /** The turn as the plan changes read it. A plan the same message opened is the one its next words are about: from then on, the turn is of that plan, and of the same wallets. */
       let asking: PendingTurn = pending;
       /** What this turn has already gone through: a correction of another call that names one again does not do it again. */
-      const ran = new Set<string>();
+      const ran = new Set<string>(), drawnPrices = new Set<string>();
       /** The last answer, not shown yet: the chat shows it itself when nothing comes after it. */
       let waiting: { readonly reply: CopilotReply; readonly part: TurnPart } | null = null;
       let rounds = 0, skipped = false, worded = false, wrote = false;
@@ -1203,6 +1203,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
           const now = snapshotOf(environmentNow()), base = plans && !turnBase.current && STARTS_ONE.has(String((intent as { kind?: unknown }).kind)) && !contextChange(asking.snapshot, now) ? apart?.(said.typed?.placement) ?? null : null;
           if (base) { turnBase.current = base; aside.current = base; }
           const read: PendingTurn = base ? { ...asking, snapshot: snapshotOf(environmentNow()) } : asking, theirs = step.kind === 'WORDS' ? step.result : said;
+          if (theirs.prices) drawnPrices.add(theirs.prices.text);
           out = await answered(env => finishAgentTurn(read, theirs, { ...env, beside }, first ? undefined : state));
           if (out) out = await fillOpen(out);
         }
@@ -1219,7 +1220,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
           const next = again.ok && (again.intent !== null || again.asks?.length) ? afterCorrection(part, again, queue, ran, Boolean(surface?.keepsApart)) : null;
           if (next) {
             queue.splice(0, queue.length, ...next.flatMap(item => !worded || item.step.kind !== 'WORDS' ? [item]
-              : item.step.result.yields || item.step.result.backtest ? [{ ...item, step: { ...item.step, result: { ...item.step.result, text: '' } } }] : []));
+              : item.step.result.yields || item.step.result.backtest || item.step.result.prices && !drawnPrices.has(item.step.result.prices.text) ? [{ ...item, step: { ...item.step, result: { ...item.step.result, text: '' } } }] : []));
             turnBase.current = started; continue;
           }
           out = phraseAgentOutcome(out, again);

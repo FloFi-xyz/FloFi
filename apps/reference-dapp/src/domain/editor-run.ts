@@ -36,8 +36,7 @@ export const AUTHORIZATION_REFUSAL_TEXT: Readonly<Record<string, string>> = Obje
 });
 /** What the chat answers when such a plan is asked to be simulated here, step by step. */
 export const FUNDING_RUNS_WHOLE = 'Choose Run workflow: this plan is simulated and signed as a whole.';
-/** Whether the approval of a refused plan ends with it. Accounts that could not be read are asked for again: its owner can open the same approval once more. */
-export const isFundingRefusal = (code: string): code is FundingRefusal => code !== 'FUNDING_ACCOUNT_UNREAD' && Object.hasOwn(FUNDING_REFUSAL_TEXT, code);
+export const isFundingRefusal = (code: string): code is FundingRefusal => Object.hasOwn(FUNDING_REFUSAL_TEXT, code);
 export const EDITOR_RUN_STEP_LIMITS = Object.freeze({ min: 2, max: 8 });
 export type EditorRunInputs = {
   readonly sequence: { readonly steps: number; readonly cursor: number; readonly completed: number; readonly finished: boolean } | null;

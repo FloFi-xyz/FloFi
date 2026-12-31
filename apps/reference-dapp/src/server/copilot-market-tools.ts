@@ -182,7 +182,7 @@ function fittedResearch(out: Research): Research | null {
   ];
   let current = out, shortened = false;
   for (const step of steps) {
-    if (size(current) <= COPILOT_MARKET_LIMITS.maxOutputBytes) break;
+    if (size(current) <= COPILOT_MARKET_LIMITS.maxOutputBytes - (shortened ? SHORTENED_NOTE_BYTES : 0)) break;
     current = step(current); shortened = true;
   }
   if (!shortened) return current;

@@ -143,7 +143,7 @@ export async function workflowRunHarness(db: Database, options: {
     } } : null;
   const runs: WorkflowRunSurface = { store, runtime: flows.runtime, delegation: d.store, now: d.now, log, policyFor: () => policy, delegationFacts: facts,
     ...userFundedFacts ? { userFundedFacts } : {}, userFunded, ...options.funding ? { fundingBalances: options.funding } : {}, ...options.fundingFees ? { fundingFees: options.fundingFees } : {},
-    kaminoAccounts: options.kaminoAccounts ?? (async () => ({ accounts: [], complete: true })),
+    kaminoAccounts: options.kaminoAccounts ?? (async () => ({ accounts: [], complete: true, opens: true })),
     grantsOf: owner => d.store.grants(owner as Owner), newId: typedId,
     delegationOps: facts ? {
       review: (owner, run) => d.service.workflowRunWalletReview(owner as Owner, run as never),

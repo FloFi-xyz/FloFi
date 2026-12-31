@@ -27,9 +27,8 @@ import { shortAddress } from '../accounts/account-model';
 import { presentSequence, sequenceFundingMessage, sequenceUnservedMessage, sequenceUnsupportedMessage } from '../domain/sequence-presentation';
 import { composerActions, composerSummary, nextStepRoutes, stepRoute, type StepRoutes } from '../domain/composer-presentation';
 import { actionReviewValue, setupSummary } from '../domain/canvas-action-setup';
-import { useDepositAccountIssue, waitingDeposits } from '../state/kamino-deposit-account';
+import { useDepositAccountIssue, waitingDeposits, WAITING_ACCOUNT_TEXT } from '../state/kamino-deposit-account';
 import { readSolanaLendingPositionsAction } from '../app/solana-lending-action';
-import { KAMINO_REFUSAL_TEXT } from '../domain/kamino-account';
 import { attentionChain, shellChainLabel } from '../domain/product-shell';
 import type { PendingEdit } from '../state/flofi-conversation';
 import { BASE_MAINNET } from '@defi-workflow-engine/action-registry';
@@ -591,7 +590,8 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     : storedRestore.status === 'COMPLETED' ? translate(shown, 'Step {0} completed.', storedRestore.step)
       : translate(shown, 'Step {0} may already have run. Check its status first.', storedRestore.step);
   // UFA-008: a Kamino Lend deposit that waits for a bridge or a swap has its account before the first of them is simulated.
-  const depositIssue = useDepositAccountIssue(waitingDeposits(sequence), solanaSession?.account.address ?? null, readSolanaLendingPositionsAction);
+  const depositIssue = useDepositAccountIssue(waitingDeposits(sequence), solanaSession?.account.address ?? universal.solanaWallet ?? null, readSolanaLendingPositionsAction);
+  const depositHeld = depositIssue && !storedRestore && !stepInFlight && !(currentRun?.open && isStepRun(currentRun)) ? depositIssue : null;
   const sequenceIssueIn = (shown: 'EN' | 'PT'): string | null => !sequence ? null : storedRestore ? restoreIssueIn(shown) : stepInFlight ? null
     : fundingOwner && continuingWallet && continuingWallet !== fundingOwner
       ? translate(shown, 'Step {0} spends what an earlier step delivered to wallet {1}. Connect that wallet to continue; nothing was simulated or sent.', sequence.cursor + 1, shortAddress(fundingOwner))
@@ -599,7 +599,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
       : sequenceUnsupportedMessage(state.workflow, context, unsupportedStep, shown)
     : unservedStep ? presented ? translate(shown, 'Step {0} ({1}) is unavailable here. Nothing was sent.', unservedStep.index + 1, stepAction(unservedStep, shown))
       : sequenceUnservedMessage(state.workflow, context, unservedStep, shown)
-    : depositIssue ? translate(shown, depositIssue === 'CHECKING' ? 'Checking status…' : KAMINO_REFUSAL_TEXT[depositIssue])
+    : depositHeld ? translate(shown, WAITING_ACCOUNT_TEXT[depositHeld.why], depositHeld.step)
     : sequenceFundingMessage(sequence, shown);
   const sequenceIssue = sequenceIssueIn(language === 'PT' ? 'PT' : 'EN');
   const { universalPath, routerPath, solanaTransferPath, transferPath, lendingPath, withdrawPath, repayPath, borrowPath, supplyPath, uniswapLiquidityPath,
@@ -887,7 +887,8 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const loneSolanaBatch = !sequence && solanaBatchWorkflow(state.workflow);
   // KAN-122: nothing is asked of the wallet once the steps are done.
   const settledRun = currentExecution(executionProgress), stepsDone = Boolean(sequence?.finished || settledRun && isFinalExecutionResult(settledRun) && ['complete', 'refunded'].includes(settledRun.state));
-  const networkAction = !loneSolanaBatch && !stepsDone && signer && requiredSigningChain && networkTarget && reviewBinding.wallet.chain !== requiredSigningChain &&
+  // Nor while a later step's account holds the plan: another network would not let it go on.
+  const networkAction = !loneSolanaBatch && !stepsDone && !depositHeld && signer && requiredSigningChain && networkTarget && reviewBinding.wallet.chain !== requiredSigningChain &&
     (!canReadAcrossEvmNetworks || authorization.key && !reviewBinding.wallet.changed) ? {
     label: tr('Switch to {0}', networkTarget.label), labelIn: (shown: 'EN' | 'PT') => translate(shown, 'Switch to {0}', networkTarget.label), network: networkTarget.label, disabled: Boolean(simulationSource.state.busy || approvalGate || accountIssue),
     request: () => void walletConnection.switchNetwork(requiredSigningChain),
@@ -1546,7 +1547,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
       // BUILD-FLOFI-SECURITY-0016-WALLET-RECOVERY-001: the destination's wallets are still being read (the chat waits and resumes by itself).
       destinationLoading,
       destinationWalletAction: destinationActions ? { ...destinationActions.connect, retry: destinationActions.retry } : null,
-      pendingEdits, resolveEdit, runtimeChecking: runtimeChecking || walletReturning, walletNetwork: reviewBinding.wallet.chain ? shellChainLabel(reviewBinding.wallet.chain) : null, networkError: walletConnection.error, networkErrorNotice: walletConnection.notice,
+      pendingEdits, resolveEdit, runtimeChecking: runtimeChecking || walletReturning || depositHeld?.why === 'CHECKING', walletNetwork: reviewBinding.wallet.chain ? shellChainLabel(reviewBinding.wallet.chain) : null, networkError: walletConnection.error, networkErrorNotice: walletConnection.notice,
       wholeReview,
       simulationBlocked: (fundingPlan && !groupedPrimary ? FUNDING_RUNS_WHOLE : null) ?? walletIssue ?? batchRunBlocked ?? (groupedPrimary ? workflowRunHere.started ? 'This workflow runs as one workflow run: follow it in Execute.' : wholeHeld
         : simulationDisabled || !actionable || lifecycleState.invalidWorkflow ? conversationDestinationIssue
@@ -1682,7 +1683,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
         canvas: automateCanvas ? { workflow: state.workflow, name: workflowName, dismiss: () => setAutomateCanvas(false) } : null }}/>;
   // APPV2: what an optional presentation receives (see `ShellView`). Built only when one is given; nothing below changes without it.
   // KAN-122: in V2 the conversation and the Canvas have the step's own switch button, so the header repeats it only on the other pages.
-  const headerChain = attentionChain({ stepChain, sequence, settled: stepsDone || workflowRunHere.started || Boolean(sequenceRestore) });
+  const headerChain = attentionChain({ stepChain, sequence, settled: stepsDone || workflowRunHere.started || Boolean(sequenceRestore) || Boolean(depositHeld) });
   const shellView = (area: ShellArea, body: ReactNode, parts: Pick<ShellView, 'hostsWallet' | 'chatExecution' | 'workflowControl' | 'footer' | 'mobilePane' | 'portfolio' | 'chat' | 'saveStatus'> = {}): ShellView => ({ area, addAutomation, interactive: interactive && conversationBinding?.id !== HYDRATING_CONVERSATION, pathname: pathname ?? null, tab,
     manualSimulation: asksForSignIn, workflowStarted: repeatStarted,
     workflowCompleted,

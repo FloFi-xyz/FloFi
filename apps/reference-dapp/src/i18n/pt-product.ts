@@ -101,6 +101,10 @@ export const productPortuguese: Readonly<Record<string, string>> = {
   '{0} of {1} completed': '{0} de {1} concluídas', 'Providers': 'Fornecedores', 'Current step': 'Etapa atual',
   // KAN-122: why a wallet request did not complete, by what is known of it.
   'The network did not answer the last check. This request was not sent. Try again.': 'A rede não respondeu à última verificação. Este pedido não foi enviado. Tente de novo.',
+  'This wallet does not have enough for the network fee. Add funds to continue.': 'Esta carteira não tem saldo para a taxa de rede. Adicione fundos para continuar.',
+  'This wallet no longer has enough of the token for this amount.': 'Esta carteira não tem mais saldo do token para este valor.',
+  'The network did not answer the last check. Check the status again.': 'A rede não respondeu à última verificação. Verifique o status de novo.',
+  'The last request could not complete. Simulate again to continue.': 'O último pedido não foi concluído. Simule de novo para continuar.',
   'The network fee rose above the limit of your Review.': 'A taxa de rede passou do limite da sua revisão.',
   'A transaction is already in progress. Check its result before trying again.': 'Já há uma transação em andamento. Verifique o resultado antes de tentar de novo.',
   'The last request could not complete. Check the recorded status before taking another action.': 'Não foi possível concluir o último pedido. Verifique o estado registrado antes de agir novamente.',

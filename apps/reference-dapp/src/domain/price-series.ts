@@ -94,10 +94,10 @@ const seriesOver = (first: number, last: number, at: (day: number) => number | n
   const days = Array.from({ length: last - first + 1 }, (_, index) => first + index), read = days.map(day => ({ day, value: at(day) }));
   return { points: read.flatMap(({ day, value }) => value === null ? [] : [{ day, value }]), missing: read.filter(({ value }) => value === null).map(({ day }) => day), first, last };
 };
-/** The closes of the last `days` days, the one `days` before included. */
+/** The closes of the last `days` days, the one `days` before included. A shorter history starts where it starts: the days before it are not missing ones. */
 export function closeSeries(days: number, now: number, closes: readonly DailyClose[]): DailySeries | null {
   const own = new Map(closes.filter(({ price }) => Number.isFinite(price) && price > 0).map(({ day, price }) => [day, price])), last = newestOf(now, day => own.has(day));
-  return last === null ? null : seriesOver(last - days, last, day => own.get(day) ?? null);
+  return last === null ? null : seriesOver(Math.max(last - days, Math.min(...own.keys())), last, day => own.get(day) ?? null);
 }
 /**
  * One figure for each of the last `days` days, each over the `window` returns that end on that day (`seriesFigure`). A day without its own close has none: the figure of the day before is not repeated for it. The

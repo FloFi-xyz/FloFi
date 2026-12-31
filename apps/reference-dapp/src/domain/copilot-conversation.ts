@@ -101,6 +101,7 @@ import { depositNotes, depositQuestion, type DepositAsk, type DepositChoice } fr
 import { POOL_COPY, type PoolAsk } from './pool-choice';
 import { loanNotes, loanOptions, loanQuestion, overText, loanRefusal, type LoanAsk, type LoanChoice, type LoanPlace } from './lending-choice';
 import { KAMINO_REFUSAL_TEXT, kaminoRefusal } from './kamino-account';
+import { historyRecall, shownHistories } from './price-history-text';
 import { translate } from '../i18n/translate';
 import { directPayment, fundingSpend, type FeeContext, fundingSignatures as askedAtLeast, routeSeconds, fundingPlaces, shownOf, type FundingAmount, type FundingOutcome, type FundingPlan, type InclusiveSpend } from './funding-plan';
 import { networkLines, totalOf, type FeeLine, type FeeWay } from './network-fees';
@@ -2166,18 +2167,21 @@ export function refuseUnpaid(result: AgentTurnResult, env: CopilotEnvironment, {
   const copy = SOURCE_COPY[result.next.language]; return refuseFunding(result, env, from, { text: copy.blocked, said: UNPAID_TOLD, notes: [copy.noGas(blocked.map(item => `${item.symbol} · ${item.network}`).join(', '))] });
 }
 /**
- * BUILD-FLOFI-PRODUCT-RELIABILITY-004 (P03): the Kamino Lend deposit has no one account it is proven to enter, so no money is brought for it. With several, which one is the person's to say, with what is in each:
+ * BUILD-FLOFI-PRODUCT-RELIABILITY-004 (P03): the Kamino Lend deposit or repayment has no one account it is proven to enter, so no money is brought for it. With several, which one is the person's to say, with what is in each:
  * the answer makes the same request with that account named. What they hold is for them alone, so the history keeps that FloFi asked.
  */
-export function refuseAccount(result: AgentTurnResult, env: CopilotEnvironment, { market, why }: Extract<FundingOutcome, { kind: 'ACCOUNT' }>, holds: (account: string) => readonly string[]): AgentTurnResult {
+export function refuseAccount(result: AgentTurnResult, env: CopilotEnvironment, { why }: Extract<FundingOutcome, { kind: 'ACCOUNT' }>, holds: (account: string) => readonly string[]): AgentTurnResult {
   const { next } = result, language = next.language === 'PT' ? 'PT' : 'EN', command = result.reply.command, amount = command && commandAmount(command), spend = command && fundingSpend(command, env.context);
-  if (why.kind !== 'SEVERAL' || !spend || !amount) return refuseFunding(result, env, [], { text: translate(language, KAMINO_REFUSAL_TEXT[kaminoRefusal(why)!]), said: UNPAID_TOLD, notes: [] });
-  const action: CopilotAction = { type: 'SUPPLY', protocol: 'KAMINO_LEND', network: 'SOLANA', asset: spend.symbol, amount, beneficiary: null };
+  if (why.kind !== 'SEVERAL' || !spend?.kamino || !amount) return refuseFunding(result, env, [], { text: translate(language, KAMINO_REFUSAL_TEXT[kaminoRefusal(why)!]), said: UNPAID_TOLD, notes: [] });
+  const { market } = spend.kamino, repays = spend.goal === 'REPAY', action: CopilotAction = { type: repays ? 'REPAY' : 'SUPPLY', protocol: 'KAMINO_LEND', network: 'SOLANA', asset: spend.symbol, amount, beneficiary: null };
+  const carried: Extras = { typed: { steps: [{ ...result.reply.routeProfile ? { routeProfile: result.reply.routeProfile } : {}, ...result.reply.feesIncluded ? { feesIncluded: true as const } : {} }] }, carried: ['asset', 'network', 'protocol', 'amount'] }, place = { protocol: 'kamino-lend' as const, marketId: market, ...spend.debt?.full ? { mode: 'FULL' as const } : {} };
   const options = why.accounts.slice(0, COPILOT_LIMITS.maxOptions).map(account => { const inside = holds(account); return { label: `${language === 'PT' ? 'Conta' : 'Account'} …${account.slice(-4)} · ${inside.length ? inside.join(', ') : language === 'PT' ? 'vazia' : 'empty'}`,
-    fill: { kind: 'EXTRAS' as const, extras: { typed: { steps: [{}] }, carried: ['asset', 'network', 'protocol', 'amount'] as CarriedField[], lending: { 0: { protocol: 'kamino-lend' as const, marketId: market, position: account } } } satisfies Extras } }; });
+    fill: { kind: 'EXTRAS' as const, extras: { ...carried, lending: { 0: { ...place, position: account } } } } }; });
   const state = { ...next, recipientOffer: null, referents: next.referents.filter(item => item.command !== command), transcript: next.transcript.slice(0, -1) };
-  const draft: Draft = { intent: { version: '2', language, kind: 'ACTION', action, reuse: null } as CopilotIntentV2, options, amountFill: false, snapshot: snapshotOf(env), extras: options[0]!.fill.extras };
-  return askedAs({ ...result, ...question(state, copilotCopy(language), language === 'PT' ? 'Qual conta da Kamino Lend recebe o depósito?' : 'Which Kamino Lend account receives the deposit?', options.map(option => option.label), draft, [], { recall: ASKED_POSITION }) }, ASKED_POSITION);
+  const draft: Draft = { intent: { version: '2', language, kind: 'ACTION', action, reuse: null } as CopilotIntentV2, options, amountFill: false, snapshot: snapshotOf(env), 
+    // No account is in the request until one is chosen: whatever they change of it meanwhile, it is asked again.
+    extras: { ...carried, lending: { 0: place } } };
+  return askedAs({ ...result, ...question(state, copilotCopy(language), language === 'PT' ? `Qual conta da Kamino Lend recebe o ${repays ? 'pagamento' : 'depósito'}?` : `Which Kamino Lend account receives the ${repays ? 'repayment' : 'deposit'}?`, options.map(option => option.label), draft, [], { recall: ASKED_POSITION }) }, ASKED_POSITION);
 }
 /** The repayment would be refused: it is more than the debt there, or all of one FloFi repays only in part. Said with the debt, before any money is brought for it. */
 export function refuseOver(result: AgentTurnResult, env: CopilotEnvironment, owed: FundingAmount, partial: boolean): AgentTurnResult {
@@ -4135,13 +4139,13 @@ function turnSteps(result: CopilotAgentResult): { readonly steps: readonly Agent
   if (spoken.length) steps.splice(0, steps.length, ...spoken, ...steps.filter(step => !spoken.includes(step)));
   // The words of a journey step alone go with it. What FloFi says of the things it did not do comes last. With nothing done at all there is no rest: the answer could not be read.
   const dependent = dependsOnPool(steps, result.intent);
-  const said = Boolean(!dependent && result.text.trim() || result.yields || result.backtest), apart = said && (result.intent !== null || steps.some(step => step.kind === 'ASK')), nothing = !steps.length && !plans && !said;
+  const said = Boolean(!dependent && result.text.trim() || result.yields || result.backtest || result.prices), apart = said && (result.intent !== null || steps.some(step => step.kind === 'ASK')), nothing = !steps.length && !plans && !said;
   if (at === given.length || !plans && (lost || said && !apart || nothing)) steps.push({ kind: 'PLAN' });
   // What the server names came after what is counted here: it stopped before it.
   const names = [...kinds, ...(result.notRunKinds ?? []).filter(kind => NOT_RUN_KINDS.has(kind))].slice(0, lost);
   if (!apart) return { steps, lost: nothing ? 0 : lost, kinds: names };
-  const { text, truncated, market, tools, yields, backtest } = result;
-  return { steps: [{ kind: 'WORDS', result: { ok: true, text: dependent ? '' : text, intent: null, lifecycle: null, ...truncated ? { truncated } : {}, ...market ? { market } : {}, ...tools ? { tools } : {}, ...yields ? { yields } : {}, ...backtest ? { backtest } : {}, apart: { guardians: guardians >= 0, plans } } }, ...steps], lost, kinds: names };
+  const { text, truncated, market, tools, yields, backtest, prices } = result;
+  return { steps: [{ kind: 'WORDS', result: { ok: true, text: dependent ? '' : text, intent: null, lifecycle: null, ...truncated ? { truncated } : {}, ...market ? { market } : {}, ...tools ? { tools } : {}, ...yields ? { yields } : {}, ...backtest ? { backtest } : {}, ...prices ? { prices } : {}, apart: { guardians: guardians >= 0, plans } } }, ...steps], lost, kinds: names };
 }
 /**
  * What an agent turn does, in the order the model asked: each ask read again here (one that does not read is dropped, and counted as not done), and `PLAN` where `finishAgentTurn` runs. All the
@@ -4347,12 +4351,12 @@ export const finishAgentTurn = (pending: PendingTurn, result: CopilotAgentResult
 /** The letters of a card, as letters: the page reads what the server sent again. */
 const shownLetters = ({ shown }: BacktestCard): readonly string[] => (Array.isArray(shown) ? shown : []).filter((id): id is string => typeof id === 'string' && /^[A-Z]$/.test(id));
 /** The model's own words as they are shown and kept: with FloFi's card of the markets a tool returned, and with the names of the contacts. No `entry`: it said nothing. */
-function agentSaid({ text: written, truncated, yields, backtest }: Pick<Answered, 'text' | 'truncated' | 'yields' | 'backtest'>, state: CopilotConversation, language: CopilotLanguage) {
+function agentSaid({ text: written, truncated, yields, backtest, prices }: Pick<Answered, 'text' | 'truncated' | 'yields' | 'backtest' | 'prices'>, state: CopilotConversation, language: CopilotLanguage) {
   // B03: the markets a yield tool returned, drawn by FloFi from the tool's own result and shown under the model's words; it never typed their rates.
-  const memory = backtest ? backtestMemoryOf(backtest.memory) : null, tested = memory ? backtest! : null, markets = yields && yieldContextOf(yields.context) ? yields : null;
-  const card = markets || tested ? { text: [tested?.text, markets?.text].filter(Boolean).join('\n\n') } : null, text = written.trim(), named = withContactNames(text, state.recipientMasks), words = truncated && text ? `${named}\n\n${copilotCopy(language).agentTruncated}` : named;
+  const memory = backtest ? backtestMemoryOf(backtest.memory) : null, tested = memory ? backtest! : null, markets = yields && yieldContextOf(yields.context) ? yields : null, past = prices ? shownHistories(prices.shown) : null;
+  const card = markets || tested || past ? { text: [tested?.text, past ? prices!.text : null, markets?.text].filter(Boolean).join('\n\n') } : null, text = written.trim(), named = withContactNames(text, state.recipientMasks), words = truncated && text ? `${named}\n\n${copilotCopy(language).agentTruncated}` : named;
   // What a model reads of it later: its own words and the ids of the markets, never the card, whose names a provider wrote.
-  const noted = card ? [tested ? testedRecall(shownLetters(tested), tested.portfolio ? memory!.portfolio : null) : '', markets ? yieldNote(markets.context) : ''].filter(Boolean).join('\n') : null, own = agentEntry(text), entry: TranscriptEntry | null = noted ? { ...own, text: [own.text, noted].filter(Boolean).join('\n') } : text ? own : null;
+  const noted = card ? [tested ? testedRecall(shownLetters(tested), tested.portfolio ? memory!.portfolio : null) : '', past ? historyRecall(past) : '', markets ? yieldNote(markets.context) : ''].filter(Boolean).join('\n') : null, own = agentEntry(text), entry: TranscriptEntry | null = noted ? { ...own, text: [own.text, noted].filter(Boolean).join('\n') } : text ? own : null;
   const kept: Partial<CopilotReply> = card && noted ? { recall: `${own.text.slice(0, Math.max(0, PORTFOLIO_RECALL_MAX - noted.length - 1)).replace(/[\uD800-\uDBFF]$/, '')}\n${noted}`.trim(), ...markets ? { yields: markets.context } : {}, ...memory ? { backtests: memory } : {} } : {};
   return { text, card, said: card ? [words, card.text].filter(Boolean).join('\n\n') : words, entry, kept };
 }

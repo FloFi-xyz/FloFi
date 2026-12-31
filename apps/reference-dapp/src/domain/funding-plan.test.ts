@@ -186,7 +186,7 @@ it('opens as one workflow from its approval too, and an automation does not repe
 describe('BUILD-FLOFI-PRODUCT-RELIABILITY-004 (P03): a Kamino deposit that several balances pay for', () => {
   const FULL = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU', EMPTY = '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM', deposit = { ...act.lending('SUPPLY', { network: 'SOLANA', asset: 'USDC', amount: '500', protocol: 'KAMINO_LEND' }) };
   const inside = usdc('70000000', { wallet: 1, network: 'solana', address: SOLANA_USDC, kind: 'SUPPLIED', protocol: 'Kamino Lend', positionId: `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp:kamino-lend:KAMINO_OBLIGATION:${FULL}` } as never);
-  const held = (accounts: readonly { id: string; usable: boolean }[], status: 'COMPLETE' | 'PARTIAL' = 'COMPLETE') => { const all = world([solana('300000000'), usdc('250000000'), inside]); return { ...all, coverage: { ...all.coverage, protocols: [{ wallet: 1, network: 'solana', protocol: 'Kamino Lend', status, observedAt: null, accounts }] } }; };
+  const held = (accounts: readonly { id: string; usable: boolean }[], status: 'COMPLETE' | 'PARTIAL' = 'COMPLETE') => { const all = world([solana('300000000'), usdc('250000000'), inside]); return { ...all, coverage: { ...all.coverage, protocols: [{ wallet: 1, network: 'solana', protocol: 'Kamino Lend', status, observedAt: null, kamino: { accounts, complete: status === 'COMPLETE', opens: true } }] } }; };
   const asks = (snapshot: PortfolioSnapshot) => { const chat = new Chat(snapshot); return { chat, reply: chat.say('Deposite 500 USDC na Kamino', deposit as never) }; }, one = { id: FULL, usable: true };
   it('one account: the plan, with nothing to choose', async () => { expect(await asks(held([one])).reply).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_SEQUENCE', steps: [{ type: 'ADD_UNIVERSAL_BRIDGE' }, { type: 'ADD_CRYPTO_ACTION' }] } }); });
   it('an empty second one: which of them is asked before any bridge, and the answer is the account the deposit names', async () => {
@@ -195,8 +195,17 @@ describe('BUILD-FLOFI-PRODUCT-RELIABILITY-004 (P03): a Kamino deposit that sever
     // Which accounts they have, and what is in them, is theirs: no model is told.
     expect(JSON.stringify(chat.s.state.transcript)).not.toMatch(/AWWM|gAsU|vazia/);
   });
+  it('no account is taken for them: a change of the request is asked about again, and the limit they gave holds after the answer', async () => {
+    const two = held([one, { id: EMPTY, usable: true }]), { chat, reply } = asks(two); await reply; const again = await chat.say('faz 400', { ...deposit, amount: '400' } as never);
+    expect(again).toMatchObject({ kind: 'CLARIFICATION', text: 'Qual conta da Kamino Lend recebe o depósito?' }); expect(await chat.pick('Conta …gAsU · USDC')).toMatchObject({ kind: 'PROPOSAL', command: { steps: [{ type: 'ADD_UNIVERSAL_BRIDGE' }, { input: { amount: '400', position: FULL } }] } });
+  });
+  it('a repayment of all of a debt asks the same, and keeps its ceiling', async () => {
+    const owing = usdc('480000000', { wallet: 1, network: 'solana', address: SOLANA_USDC, kind: 'DEBT', protocol: 'Kamino Lend', positionId: `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp:kamino-lend:KAMINO_OBLIGATION:${FULL}` } as never), base = held([one, { id: EMPTY, usable: true }]), snapshot = { ...base, rows: [...base.rows, ...world([owing]).rows] };
+    const whole = `repay all USDC to Kamino Lend market kamino-main-usdc on Solana at most 500`; expect(await fund(whole, snapshot)).toMatchObject({ kind: 'ACCOUNT', why: { kind: 'SEVERAL', accounts: [FULL, EMPTY] } });
+    expect(await fund(`${whole} position ${FULL}`, snapshot)).toMatchObject({ kind: 'PLAN' });
+  });
   it('one FloFi cannot act on, or a list that may be short: said, and nothing is proposed', async () => {
-    expect(await asks(held([{ id: FULL, usable: false }])).reply).toMatchObject({ kind: 'ANSWER', text: 'O FloFi não consegue depositar nesta conta da Kamino Lend.' });
+    expect(await asks(held([{ id: FULL, usable: false }])).reply).toMatchObject({ kind: 'ANSWER', text: 'O FloFi não consegue usar esta conta da Kamino Lend.' });
     const unread = await asks(held([one], 'PARTIAL')).reply; expect(unread).toMatchObject({ kind: 'ANSWER', text: 'O FloFi não conseguiu conferir suas contas da Kamino Lend agora. Tente de novo.' }); expect(unread.command).toBeUndefined();
   });
 });

@@ -438,7 +438,7 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
         if (!authorized) return false;
         await groupUpdate(tx, runId, groupIndex, ['AUTHORIZED'], 'SUBMITTED', { submission: { kind, batchId: answer.batchId, hashes: [answer.hash], submittedAt: at, source: 'CHAIN' } }, 'GROUP_STATE',
           authorized.version);
-        await event(tx, runId, null, BATCH_WINDOW_EVENT, WALLET_BATCH_ANSWER_RECOVERED, { group: groupIndex, preparedAt: answer.preparedAt, hashes: [answer.hash] });
+        await event(tx, runId, null, BATCH_WINDOW_EVENT, WALLET_BATCH_ANSWER_RECOVERED, { group: groupIndex, preparedAt: answer.preparedAt, hashes: [answer.hash], finding: WALLET_BATCH_ANSWER_RECOVERED });
         return true;
       }),
     /**

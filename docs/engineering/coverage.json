@@ -5055,6 +5055,10 @@
     "app.components.execute-workspace": {
       "path": "apps/reference-dapp/src/components/execute-workspace.test.tsx",
       "stage": "unit"
+    },
+    "reference-compiler.kamino-deposit-accounts": {
+      "path": "packages/reference-compiler/test/kamino-deposit-accounts.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -5568,7 +5572,13 @@
     "app.network-onboarding",
     "app.network-capability-matrix",
     "app.domain.delivery-credit",
-    "app.server.delivery-credit"
+    "app.server.delivery-credit",
+    "app.domain.kamino-account",
+    "app.domain.orca-wallet-fee",
+    "reference-compiler.orca-wallet-fee",
+    "app.server.copilot-price-history-tool",
+    "app.components.execute-workspace",
+    "reference-compiler.kamino-deposit-accounts"
   ],
   "modules": [
     {
@@ -9203,7 +9213,8 @@
         "app.domain.solana-lending-copilot",
         "app.e2e.solana-lending-cards",
         "app.domain.kamino-account",
-        "app.domain.funding-plan"
+        "app.domain.funding-plan",
+        "reference-compiler.kamino-deposit-accounts"
       ],
       "gaps": [
         "Live Aave positions and real-wallet state transitions require separate acceptance on supported networks.",
@@ -11015,7 +11026,8 @@
         "app.server.solana-lending-flow",
         "app.server.solana-lending-reads",
         "app.e2e.solana-lending-cards",
-        "reference-compiler.kamino-farms"
+        "reference-compiler.kamino-farms",
+        "reference-compiler.kamino-deposit-accounts"
       ],
       "gaps": [
         "Live Aave positions and real-wallet state transitions require separate acceptance on supported networks.",
@@ -11379,7 +11391,9 @@
         "reference-executor.bound-composition",
         "reference-executor.cross-chain-liquidity-recovery",
         "reference-reconciler.meteora-liquidity",
-        "reference-reconciler.orca-mainnet-liquidity"
+        "reference-reconciler.orca-mainnet-liquidity",
+        "app.domain.orca-wallet-fee",
+        "reference-compiler.orca-wallet-fee"
       ],
       "gaps": [
         "Liquidity conversion sequences now have canonical token-specific bindings and owner-wallet runtime support; current-state per-step previews do not establish a full post-prefix mainnet simulation.",
@@ -12381,7 +12395,8 @@
         "apps/reference-dapp/src/server/solana-lending-deployment.ts",
         "apps/reference-dapp/src/server/solana-lending-reads.ts",
         "apps/reference-dapp/src/server/jupiter-lend-http.ts",
-        "apps/reference-dapp/src/server/defi-positions-solana-lending.ts"
+        "apps/reference-dapp/src/server/defi-positions-solana-lending.ts",
+        "apps/reference-dapp/src/server/kamino-accounts.ts"
       ],
       "suites": [
         "app.server.lending-composition-service",
@@ -12399,7 +12414,9 @@
         "app.server.solana-rpc",
         "app.server.defi-positions-solana-lending",
         "app.e2e.solana-lending-cards",
-        "reference-compiler.kamino-farms"
+        "reference-compiler.kamino-farms",
+        "app.domain.kamino-account",
+        "reference-compiler.kamino-deposit-accounts"
       ],
       "gaps": [
         "Live Aave positions and real-wallet state transitions require separate acceptance on supported networks.",
@@ -12465,7 +12482,9 @@
         "app.server.raydium-owed",
         "reference-compiler.orca-fees",
         "app.server.guardian-prepare-send",
-        "app.e2e.meteora-position-management"
+        "app.e2e.meteora-position-management",
+        "app.domain.orca-wallet-fee",
+        "reference-compiler.orca-wallet-fee"
       ],
       "gaps": [
         "Liquidity conversion sequences now have canonical token-specific bindings and owner-wallet runtime support; current-state per-step previews do not establish a full post-prefix mainnet simulation.",

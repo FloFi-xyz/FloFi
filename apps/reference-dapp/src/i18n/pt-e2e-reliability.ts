@@ -21,7 +21,7 @@ export const portugueseE2eReliability: Readonly<Record<string, string>> = {
   'No pool for this pair has usable liquidity for this amount right now, so nothing was simulated or sent. Try a smaller amount or another pair.':
     'Nenhuma pool deste par tem liquidez utilizável para este valor agora, então nada foi simulado nem enviado. Tente um valor menor ou outro par.',
   'A corporate action changed the shares per token since your Review.': 'Um evento societário alterou as ações por token desde a sua revisão.',
-  'The reviewed quote expired before the next request could start.': 'A cotação revisada expirou antes de o próximo pedido poder começar.',
+  'The reviewed quote expired before this request could start.': 'A cotação revisada expirou antes de este pedido começar.',
   'The quote moved outside the bounds of your Review.': 'A cotação saiu dos limites da sua Revisão.',
   'Your wallet’s on-chain state or the network fee changed since the Review (for example its next transaction number, allowance or the fee ceiling).':
     'O estado da sua carteira na rede ou a taxa de rede mudou desde a revisão (por exemplo o próximo número de transação, a permissão ou o teto de taxa).',

@@ -132,7 +132,7 @@ const BACKTEST = shape({ ...READ, scenarios: list(either(shape({ ...SCENARIO, st
   notes: texts });
 
 /** Past daily prices, or a figure of them over a rolling window. The points are on FloFi's card. */
-const PRICE_HISTORY = shape({ ...READ, metric: one('PRICE', 'VOLATILITY', 'EWMA_VOLATILITY', 'BETA'), asset: text, against: opt(text), windowDays: opt(whole), start: text, end: text, first: number, last: number, lowest: number, highest: number, changePercent: opt(number),
+const PRICE_HISTORY = shape({ ...READ, metric: one('PRICE', 'VOLATILITY', 'EWMA_VOLATILITY', 'BETA'), asset: text, against: opt(text), windowDays: opt(whole), days: whole, daysAsked: opt(whole), start: text, end: text, first: number, last: number, lowest: number, highest: number, changePercent: opt(number),
   daysWithFigure: whole, daysWithout: texts, history: shape({ source: text, granularity: text }), notes: texts });
 
 /** An allocation by its number, on past prices. What the model reads is public prices and the person's own percentages: nothing of what they hold. */

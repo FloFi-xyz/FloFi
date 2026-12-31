@@ -50,7 +50,7 @@ describe('KAN-163: the network fee Phantom sets on an Orca position', () => {
     const fees = JSON.stringify(view);
     expect(fees).toContain('Estimated network fee');
     expect(fees).toContain('Account deposits');
-    expect(fees).toContain('Maximum network fee and account rent');
+    expect(fees).toContain('Max network fee');
   });
   it('inside the ceiling: sent once, reconciled, and the receipt has the fee that was really paid, also after a restart', async () => {
     const { env, submitted, simulated, service } = await opened(375_000n);
