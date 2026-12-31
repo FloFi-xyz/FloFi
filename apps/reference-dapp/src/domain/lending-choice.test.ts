@@ -14,7 +14,8 @@ import { answerLoan, answerPool, finishAgentTurn, loanAsked, optionChosen, poolA
 import { CopilotSession } from './copilot-session.test-harness';
 import { fundSpend, type FeeContext, type FundingReader } from './funding-plan';
 import { registerFixtureCatalogs } from './intelligence/intelligence.test-harness';
-import { chooseLoan, loanMarketIds, loanPlaces, type LoanAsk } from './lending-choice';
+import type { CopilotLendingFacts } from './solana-lending-copilot';
+import { chooseLoan, loanMarketIds, loanNotes, loanOptions, loanPlaces, loanRefusal, type LoanAsk } from './lending-choice';
 import { setActiveNetworkScope } from './network-scope';
 import { poolNetworks } from './pool-choice';
 import type { PortfolioSnapshot, SnapshotInput, SnapshotRowInput } from './portfolio-snapshot';
@@ -38,7 +39,7 @@ function world(rows: readonly SnapshotRowInput[], more: Partial<SnapshotInput> =
 }
 const signers = (s: PortfolioSnapshot) => ({ evm: s.wallets[0]!.address, solana: FIXTURE_SOLANA });
 const FEES: FeeContext = { facts: { gasPrice: { 'eip155:8453': '10000000', 'eip155:42161': '10000000', 'eip155:1': '2000000000' }, circle: [], kora: [], gasless: [], bridges: [] }, prices: { ETH: '4000', SOL: '200' }, requireCoverage: true };
-const rate = (id: string, borrowApy: string | null, availableUsd = '9000000'): YieldMarket => ({ id, borrowApy, availableUsd } as YieldMarket), BASE = aaveYieldId('base', FIXTURE_USDC), ARBITRUM = aaveYieldId('arbitrum-one', ARBITRUM_USDC), KAMINO = solanaLendingYieldId('kamino-main-usdc');
+const rate = (id: string, borrowApy: string | null, availableUsd = '9000000', closed: string | null = null): YieldMarket => ({ id, borrowApy, availableUsd, execution: closed ? { kind: 'CLOSED_NOW', reason: closed } : { kind: 'EXECUTABLE' } } as YieldMarket), BASE = aaveYieldId('base', FIXTURE_USDC), ARBITRUM = aaveYieldId('arbitrum-one', ARBITRUM_USDC), KAMINO = solanaLendingYieldId('kamino-main-usdc');
 const ask = (action: LoanAsk['action'], more: Partial<LoanAsk> = {}): LoanAsk => ({ action, asset: 'USDC', amount: '100', network: null, protocol: null, profile: 'BALANCED', ...more });
 const choose = (asked: LoanAsk, snapshot: PortfolioSnapshot, markets: readonly YieldMarket[] = []) => chooseLoan(asked, loanPlaces(asked, snapshot, signers(snapshot)), markets, snapshot, signers(snapshot), FEES);
 
@@ -50,7 +51,9 @@ describe('which debt is repaid', () => {
   });
   it('several are asked about, a network or a protocol that was said leaves one, and a vault is known by its debt', () => {
     const snapshot = world([usdc('solana', '120000000', { kind: 'DEBT', ...vault }), sol('9000000000', { kind: 'SUPPLIED', ...vault }), usdc('base', '300000000', { kind: 'DEBT', ...aave('base') }), usdc('arbitrum-one', '40000000', { kind: 'DEBT', ...aave('arbitrum-one') }), ...COINS]);
-    expect(choose(ask('REPAY'), snapshot)).toMatchObject({ kind: 'SEVERAL', places: [{ protocol: 'jupiter-lend' }, { network: 'base' }, { network: 'arbitrum-one' }] }); expect(choose(ask('REPAY', { network: 'base' }), snapshot)).toMatchObject({ kind: 'ONE', place: { network: 'base', protocol: 'aave-v3', marketId: null, position: null } });
+    expect(choose(ask('REPAY', { amount: '30' }), snapshot)).toMatchObject({ kind: 'SEVERAL', places: [{ protocol: 'jupiter-lend' }, { network: 'base' }, { network: 'arbitrum-one' }] });
+    // More than one of them owes is not of that one.
+    expect(choose(ask('REPAY'), snapshot)).toMatchObject({ kind: 'SEVERAL', places: [{ protocol: 'jupiter-lend' }, { network: 'base' }] }); expect(choose(ask('REPAY', { network: 'base' }), snapshot)).toMatchObject({ kind: 'ONE', place: { network: 'base', protocol: 'aave-v3', marketId: null, position: null } });
     expect(choose(ask('REPAY', { protocol: 'JUPITER_LEND' }), snapshot)).toMatchObject({ kind: 'ONE', place: { marketId: 'jupiter-lend-vault-1', position: VAULT } });
   });
   it('a protocol nobody read is never "no debt"', () => {
@@ -64,7 +67,42 @@ describe('which deposit is withdrawn', () => {
     expect(loanMarketIds(asked, loanPlaces(asked, snapshot, signers(snapshot)))).toEqual([BASE]); expect(choose(asked, snapshot, [rate(BASE, null, '40.00')])).toMatchObject({ kind: 'ONE', short: '40.00', place: { network: 'base', backsDebt: true, units: 900_000_000n } }); expect(choose(asked, world([usdc('base', '5000000000'), ...COINS]))).toEqual({ kind: 'NONE', why: 'NO_DEPOSIT' });
   });
   it('a deposit of Earn and the collateral of a loan of the same token are two answers', () => {
-    const snapshot = world([usdc('solana', '50000000', { kind: 'SUPPLIED', collateral: false, ...EARN }), usdc('solana', '70000000', { kind: 'SUPPLIED', ...kamino }), ...COINS]); expect(choose(ask('WITHDRAW'), snapshot)).toMatchObject({ kind: 'SEVERAL', places: [{ marketId: 'jupiter-lend-earn-usdc', position: null }, { marketId: 'kamino-main-usdc', position: OBLIGATION }] });
+    const snapshot = world([usdc('solana', '50000000', { kind: 'SUPPLIED', collateral: false, ...EARN }), usdc('solana', '70000000', { kind: 'SUPPLIED', ...kamino }), ...COINS]); expect(choose(ask('WITHDRAW', { amount: '20' }), snapshot)).toMatchObject({ kind: 'SEVERAL', places: [{ marketId: 'jupiter-lend-earn-usdc', position: null }, { marketId: 'kamino-main-usdc', position: OBLIGATION }] });
+  });
+});
+describe('what a position on its own says', () => {
+  const borrow = ask('BORROW'), deposit = (network: string, units = '1000000000000000000') => weth(network, units, { kind: 'SUPPLIED', ...aave(network) });
+  it('the limit of another wallet of the account is not this one\'s, and one that was not read is said and never compared', () => {
+    const base = world([deposit('base'), ...COINS]), third = { namespace: 'eip155', address: '0x9999999999999999999999999999999999999999', verified: true, origin: 'LINKED' } as never;
+    const both = { ...base, wallets: [...base.wallets, third], risk: [{ ...risk('base', aave('base').positionId, 'Aave V3', 3_000, 9_500), wallet: 2 }] as never } as PortfolioSnapshot;
+    expect(choose(ask('BORROW', { amount: '1900' }), both, [rate(BASE, '5')])).toMatchObject({ kind: 'ONE', place: { use: null, floor: 4_750 } });
+    expect(loanNotes(choose(borrow, base, [rate(BASE, '5')]) as never, 'BORROW', 'PT')).toContain('O limite de liquidação não foi lido: a simulação confere antes de você assinar.');
+    // Half of all it is worth can never be passed, whatever its limit is.
+    expect(choose(ask('BORROW', { amount: '2001' }), base, [rate(BASE, '5')])).toEqual({ kind: 'NONE', why: 'COLLATERAL_SHORT' });
+    expect(choose(borrow, world([deposit('base'), deposit('arbitrum-one'), ...COINS]), [rate(BASE, '7'), rate(ARBITRUM, '4')])).toMatchObject({ kind: 'SEVERAL' });
+  });
+  it('a vault that owes nothing still is the vault it is', () => {
+    const second = world([sol('9000000000', { kind: 'SUPPLIED', ...vault }), row({ network: 'solana', symbol: 'USDT', address: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB', units: '0', group: 'USDT', kind: 'DEBT', ...vault }), ...COINS]);
+    expect(choose(borrow, second)).toEqual({ kind: 'NONE', why: 'NO_COLLATERAL' }); expect(choose(ask('BORROW', { asset: 'USDT' }), second)).toMatchObject({ kind: 'ONE', place: { marketId: 'jupiter-lend-vault-2', position: VAULT } }); expect(choose(ask('WITHDRAW', { asset: 'SOL', amount: '1' }), second)).toMatchObject({ kind: 'ONE', place: { marketId: 'jupiter-lend-vault-2' } });
+  });
+  it('one FloFi only shows is not acted on, and is not nothing either; one that was liquidated is not nothing', () => {
+    const shown = world([usdc('solana', '120000000', { kind: 'DEBT', readOnly: true, ...kamino }), ...COINS]); expect(choose(ask('REPAY'), shown)).toBeNull();
+    expect(choose(ask('REPAY'), world([...COINS], { liquidated: [{ wallet: 1, network: 'solana', protocol: 'Jupiter Lend', positionId: vault.positionId }] }))).toBeNull();
+    expect(choose(ask('REPAY'), world([...COINS], { protocols: [{ wallet: 1, network: 'solana', protocol: 'Jupiter Lend', status: 'UNSUPPORTED', observedAt: null, lending: true, gap: 'MISSING' }] as never }))).toBeNull();
+  });
+  it('more than is owed is said before anything is brought: Aave is repaid only in part, and Solana up to the debt', () => {
+    const snapshot = world([usdc('base', '100000000', { kind: 'DEBT', ...aave('base') }), ...COINS]), over = choose(ask('REPAY'), snapshot)!; expect(over).toMatchObject({ kind: 'NONE', why: 'OVER', over: { network: 'base' } }); expect(choose(ask('REPAY', { amount: '99.999999' }), snapshot)).toMatchObject({ kind: 'ONE' });
+    expect(loanRefusal(over as never, 'REPAY', 'USDC', 'PT')).toBe('Sua dívida é de 100 USDC: Aave V3 · Base. Ali o FloFi paga só uma parte, então o valor precisa ser menor que ela. Quanto quer pagar?');
+    expect(choose(ask('REPAY'), world([usdc('solana', '100000000', { kind: 'DEBT', ...kamino }), ...COINS]))).toMatchObject({ kind: 'ONE' });
+  });
+  it('a market that lends nothing now is never the cheapest, a cap on deposits says nothing of a loan, and what was not read is not said to be short', () => {
+    const snapshot = world([deposit('base'), deposit('arbitrum-one'), ...COINS], { risk: ['base', 'arbitrum-one'].map(network => risk(network, aave(network).positionId, 'Aave V3', 100, 8_000)) as never });
+    expect(choose(borrow, snapshot, [rate(BASE, '3', undefined, 'RESERVE_FROZEN'), rate(ARBITRUM, '5')])).toMatchObject({ kind: 'ONE', place: { network: 'arbitrum-one' } }); expect(choose(borrow, snapshot, [rate(BASE, '3', undefined, 'SUPPLY_CAP_REACHED'), rate(ARBITRUM, '5')])).toMatchObject({ kind: 'ONE', compared: 2, place: { network: 'base' } });
+    expect(choose(ask('BORROW', { amount: '3000' }), world([deposit('base'), ...COINS], { protocols: [{ wallet: 0, network: 'arbitrum-one', protocol: 'Aave V3', status: 'UNAVAILABLE', observedAt: null, lending: true, gap: 'MISSING' }] as never }), [rate(BASE, '5')])).toBeNull();
+  });
+  it('two positions with the same words are two answers, and neither says to a model where the collateral is', () => {
+    const other = { protocol: 'Kamino Lend', positionId: `${CHAINS.solana}:kamino-lend:KAMINO_OBLIGATION:${VAULT}` }, choice = choose(borrow, world([sol('9000000000', { kind: 'SUPPLIED', ...kamino }), sol('8000000000', { kind: 'SUPPLIED', ...other }), ...COINS]), [rate(KAMINO, '6')]); if (choice?.kind !== 'SEVERAL') throw new Error('One');
+    const labels = loanOptions(choice.places, 'BORROW', 'PT'); expect(labels).toEqual([`Garantia: Kamino Lend · Solana · …${OBLIGATION.slice(-4)} · 6% ao ano`, `Garantia: Kamino Lend · Solana · …${VAULT.slice(-4)} · 6% ao ano`]); for (const label of [...labels, ...loanOptions(choice.places, 'BORROW', 'EN')]) expect(optionChosen(label)).toBe('[chose one of the positions FloFi listed]');
   });
 });
 describe('what backs a loan', () => {
@@ -85,7 +123,7 @@ describe('what backs a loan', () => {
 
 /** What the web chat does: the model's call, FloFi's question, and the position, the network or the balances that answer it. */
 class Chat {
-  readonly s = new CopilotSession(); constructor(readonly snapshot: PortfolioSnapshot, readonly markets: readonly YieldMarket[] = []) { this.s.walletChainId = 'eip155:8453'; }
+  readonly s = new CopilotSession(); constructor(readonly snapshot: PortfolioSnapshot, readonly markets: readonly YieldMarket[] = [], held?: CopilotLendingFacts) { if (held) { this.s.lending = held; this.s.verified = { orcaPrice: null, solanaOwner: FIXTURE_SOLANA, lendingOwner: FIXTURE_SOLANA, orcaPositions: null, remaining: [] }; } this.s.walletChainId = 'eip155:8453'; }
   env(): CopilotEnvironment { return { ...this.s.env(), agent: true, surface: 'WEB', sourceReads: true, balanceAnswer: false, interfaceLanguage: undefined as never }; }
   say(text: string, action: Record<string, unknown>) {
     const call = workflowCall('propose_workflow_steps', JSON.stringify({ language: 'PT', actions: [action] }), null); if (!call?.ok || call.terminal.kind !== 'INTENT') throw new Error(JSON.stringify(call));
@@ -113,6 +151,13 @@ describe('in the chat', () => {
     const chat = new Chat(world([usdc('base', '300000000', { kind: 'DEBT', ...aave('base') }), usdc('solana', '120500000', { kind: 'DEBT', ...kamino }), usdc('solana', '900000000'), ...COINS])), asked = await chat.say('Pague 100 USDC da minha dívida', lending('REPAY'));
     expect(asked).toMatchObject({ kind: 'CLARIFICATION', text: 'Qual dívida você quer pagar?', options: ['300 USDC devidos em Base (Aave V3)', '120.5 USDC devidos em Solana (Kamino Lend)'] }); expect(optionChosen(asked.options[1]!)).toBe('[chose one of the positions FloFi listed]');
     const reply = await chat.pick(asked.options[1]!); expect(reply).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_CRYPTO_ACTION', input: { selection: { action: 'repay', protocol: 'kamino-lend', market: 'kamino-main-usdc' }, amount: '100', position: OBLIGATION } } }); expect(JSON.stringify(chat.s.state.transcript)).not.toMatch(/120|300/);
+  });
+  it('"Pague toda a minha dívida": no model is told the ceiling, which is the debt, nor the amount brought for it', async () => {
+    const debts = [usdc('solana', '120500000', { kind: 'DEBT', ...kamino })], all = { ...lending('REPAY', { amount: null }), share: { kind: 'ALL', value: null } };
+    const read: CopilotLendingFacts = { owner: FIXTURE_SOLANA, positions: { complete: true, notices: [], positions: [{ protocol: 'kamino-lend', manageable: true, marketId: null, view: { model: 'KAMINO_OBLIGATION', obligation: OBLIGATION, exists: true, elevationGroup: 0, ltvBps: 3_000, maxLtvBps: 7_500, liquidationLtvBps: 8_000, slot: 1,
+      deposits: [], borrows: [{ reserve: 'D6q6wuQSrifJKZYpR1M8R4YawnLDtDsMmWM1NbBmgJ59', symbol: 'USDC', decimals: 6, amount: '120500000' }] } }] } } as never;
+    const chat = new Chat(world([...debts, usdc('solana', '40000000'), usdc('base', '900000000'), ...COINS]), [], read), reply = await chat.say('Pague toda a minha dívida de USDC', all); expect(reply).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_SEQUENCE', steps: [{}, { input: { amountMode: 'FULL' } }] } });
+    expect(JSON.stringify(chat.s.state.transcript)).not.toMatch(/120|80[.,]|81[.,]/);
   });
   it('a withdrawal comes from the position that has it and brings nothing to it', async () => {
     const reply = await new Chat(world([usdc('solana', '900000000', { kind: 'SUPPLIED', ...kamino }), ...COINS])).say('Saque 100 USDC do que está rendendo', lending('WITHDRAW')); expect(reply).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_CRYPTO_ACTION', input: { selection: { action: 'withdraw', market: 'kamino-main-usdc' }, position: OBLIGATION } } }); expect(reply.notes[0]).toBe('Depositado: 900 USDC · Kamino Lend · Solana');

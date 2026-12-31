@@ -29,7 +29,7 @@ import { networkIdentity } from './network-registry';
 import type { PortfolioSnapshot } from './portfolio-snapshot';
 import { amountUnits, assetIdentity } from './spendable-balance';
 import { formatUsdMillionths } from './usd-estimate';
-import { yieldFlags } from './yield-comparison';
+import { kaminoAccountUnclear, yieldFlags } from './yield-comparison';
 import { aaveSupplyExecution, solanaSupplyExecution, solanaYieldMarket, yieldRequestWithAmounts } from './yield-execution';
 import { ratePercent, YIELD_FLAG_WORDS } from './yield-text';
 import { aaveYieldId, APY_DIGITS, decimalUnits, solanaLendingYieldId, yieldAssetKey, type YieldMarket } from './yield-market';
@@ -41,7 +41,7 @@ export type DepositOption = { readonly market: YieldMarket; /** The deposit alon
   /** Getting in and out: what the routes keep and every network fee, the later withdrawal's included, in millionths of a dollar. */ readonly cost: bigint; /** The same with the least each route guarantees. */ readonly most: bigint;
   readonly signatures: number; readonly seconds: number | null; /** What it earns in a year at today's rate, in millionths of a dollar. */ readonly yearly: bigint };
 export type DepositChoice = { readonly kind: 'CHOSEN'; readonly pick: DepositOption; /** The market with the highest rate of those that could be used, when it is another. */ readonly higher: DepositOption | null; readonly compared: number; readonly days: number | null; /** Some markets or ways were not read. */ readonly partial: boolean; readonly principal: bigint }
-  /** Which one is best changes on this day. */ | { readonly kind: 'HORIZON'; readonly at: number; readonly short: DepositOption; readonly long: DepositOption; readonly principal: bigint };
+  /** Which one is best changes on this day. */ | { readonly kind: 'HORIZON'; readonly at: number; readonly short: DepositOption; readonly long: DepositOption; /** The best of the longest time, when it is a third one. */ readonly last: DepositOption; readonly principal: bigint };
 
 export const SHORTEST_DAYS = 30, LONGEST_DAYS = 365;
 /** Markets that need quotes in one turn, the highest rate first. The quotes themselves are bounded by the session (`quoteSession`). */
@@ -70,7 +70,7 @@ function takes(market: YieldMarket, spend: FundingSpend, principal: bigint, now:
     && (free === null || free >= principal);
 }
 /** The portfolio with the asset only where the person said their money is. Everything else stays, coins for fees among it. */
-function only(snapshot: PortfolioSnapshot, from: string | null, spend: FundingSpend): PortfolioSnapshot {
+export function only(snapshot: PortfolioSnapshot, from: string | null, spend: FundingSpend): PortfolioSnapshot {
   if (from === null) return snapshot;
   const same = assetIdentity({ network: spend.network.key, asset: { key: `${spend.network.key}:${spend.asset.address ?? 'native'}`, address: spend.asset.address } });
   return { ...snapshot, rows: snapshot.rows.filter(row => row.kind !== 'LIQUID' || row.network === from || assetIdentity(row) !== same) };
@@ -115,7 +115,7 @@ export async function chooseDeposit(ask: DepositAsk, markets: readonly YieldMark
     let command: Command;
     try { command = parseLocalCommand(sentence, initialWorkflow(), context, signers.evm); } catch { return []; }
     const spend = fundingSpend(command, context), principal = spend && worthOf(spend.amount, spend, snapshot);
-    return spend?.goal === 'EARN' && spend.network.key === market.network && principal && takes(market, spend, principal, now) ? [{ market, command, spend, principal, snapshot: only(snapshot, ask.from, spend) }] : [];
+    return spend?.goal === 'EARN' && spend.network.key === market.network && principal && takes(market, spend, principal, now) && !(market.protocol === 'kamino-lend' && kaminoAccountUnclear(snapshot.rows, snapshot.wallets.findIndex(item => item.address === signers.solana))) ? [{ market, command, spend, principal, snapshot: only(snapshot, ask.from, spend) }] : [];
   }).toSorted((a, b) => { const [x, y] = [rateOf(a.market.apy), rateOf(b.market.apy)]; return x === y ? a.market.id < b.market.id ? -1 : 1 : x > y ? -1 : 1; });
   if (!entries.length) return null;
   // Where the balance already covers it, nothing has to be quoted.
@@ -130,7 +130,7 @@ export async function chooseDeposit(ask: DepositAsk, markets: readonly YieldMark
   const options = [...here, ...found.filter(option => option !== null)].filter(option => !option.plan || option.plan.expiresAt > Date.now()), principal = entries[0]!.principal, unread = partial || open.length > quoted.length || found.includes(null);
   if (!options.length) return null;
   const at = (days: number) => bestDeposit(options, principal, days, ask.profile)!, pick = at(ask.days ?? SHORTEST_DAYS);
-  if (ask.days === null) for (let days = SHORTEST_DAYS + 1; days <= LONGEST_DAYS; days += 1) { const other = at(days); if (other !== pick) return { kind: 'HORIZON', at: days, short: pick, long: at(LONGEST_DAYS), principal }; }
+  if (ask.days === null) for (let days = SHORTEST_DAYS + 1; days <= LONGEST_DAYS; days += 1) { const other = at(days); if (other !== pick) return { kind: 'HORIZON', at: days, short: pick, long: other, last: at(LONGEST_DAYS), principal }; }
   const top = options.reduce((best, option) => option.yearly > best.yearly ? option : best, pick);
   return { kind: 'CHOSEN', pick, higher: top === pick ? null : top, compared: options.length, days: ask.days, partial: unread, principal };
 }
@@ -150,7 +150,7 @@ export function depositNotes(choice: Extract<DepositChoice, { readonly kind: 'CH
       ...gain <= pick.cost ? [pt ? 'Nesse prazo, o rendimento não paga os custos.' : 'In that time, what it earns does not pay for the costs.'] : []]
     : paid === null ? [] : [pt ? `Custos para entrar e sair: ${cost}, pagos em ≈ ${timeOf(paid, language)} de rendimento` : `Costs to get in and out: ${cost}, paid back in ≈ ${timeOf(paid, language)} of yield`];
   return [`${pt ? 'Onde' : 'Where'}: ${placeOf(pick)} · ${rate(pick)} ${pt ? 'ao ano hoje, variável' : 'a year today, variable'}${flags.length ? ` (${flags.join(', ')})` : ''}`, ...result, ...higher ? [whyNot(pick, higher, days, rate(higher), language)]
-    : compared > 1 ? [pt ? `Entre ${compared} mercados comparados, tem a maior taxa e o custo compensa.` : `Of ${compared} markets compared, it has the highest rate and its cost pays off.`] : [],
+    : compared > 1 ? [pt ? `Entre ${compared} mercados comparados, tem a maior taxa.` : `Of ${compared} markets compared, it has the highest rate.`] : [],
     ...partial ? [pt ? 'Nem todos os mercados e rotas puderam ser comparados agora.' : 'Not every market and route could be compared now.'] : []];
 }
 function whyNot(pick: DepositOption, higher: DepositOption, days: number | null, rate: string, language: Language): string {
@@ -164,8 +164,8 @@ function whyNot(pick: DepositOption, higher: DepositOption, days: number | null,
 }
 const TIMES = [30, 90, 180, 365] as const;
 /** The one thing the choice depends on, with the answers that lead to each side of it. */
-export function depositQuestion({ at, short, long }: Extract<DepositChoice, { readonly kind: 'HORIZON' }>, language: Language): { readonly text: string; readonly options: readonly { readonly label: string; readonly days: number }[] } {
+export function depositQuestion({ at, short, long, last }: Extract<DepositChoice, { readonly kind: 'HORIZON' }>, language: Language): { readonly text: string; readonly options: readonly { readonly label: string; readonly days: number }[] } {
   const before = TIMES.findLast(days => days < at) ?? SHORTEST_DAYS, after = TIMES.find(days => days >= at) ?? LONGEST_DAYS, pt = language === 'PT';
-  return { text: pt ? `Por quanto tempo você quer deixar? Por menos de ≈ ${at} dias, compensa mais ${placeOf(short)}. Por mais tempo, ${placeOf(long)}.` : `How long will you leave it? For less than ≈ ${at} days, ${placeOf(short)} comes out ahead. For longer, ${placeOf(long)}.`,
+  return { text: pt ? `Por quanto tempo você quer deixar? Por menos de ≈ ${at} dias, compensa mais ${placeOf(short)}. ${last === long ? `Por mais tempo, ${placeOf(long)}` : `Depois disso, ${placeOf(long)} e, em prazos ainda maiores, ${placeOf(last)}`}.` : `How long will you leave it? For less than ≈ ${at} days, ${placeOf(short)} comes out ahead. ${last === long ? `For longer, ${placeOf(long)}` : `After that, ${placeOf(long)} and, for longer still, ${placeOf(last)}`}.`,
     options: [...new Set([before, after, LONGEST_DAYS])].map(days => ({ label: timeOf(days, language), days })) };
 }

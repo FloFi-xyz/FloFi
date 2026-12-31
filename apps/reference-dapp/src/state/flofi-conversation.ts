@@ -14,7 +14,7 @@ import { ownPublicDestination, parseCloakIntent, privateFollowUp, withoutDollars
 import { privateOperationRunning } from '../privacy/activity';
 import { aboutLiquidity, askedAloud } from '../domain/portfolio-intent';
 import { bitcoinToRead } from '../domain/portfolio-request';
-import { bareReply, contactsNamed, failureText, holdsLinkCode, purchaseIssue, looksSecret, mentionsPrivacyKey, optionChosen, privacyUnavailable, requestsPrivacy, restNotDone, batchPaymentConfirmation, planBinding, type CopilotReply, type PlanBinding } from '../domain/copilot-conversation';
+import { bareReply, contactsNamed, crossingChosen, failureText, holdsLinkCode, purchaseIssue, looksSecret, mentionsPrivacyKey, optionChosen, privacyUnavailable, requestsPrivacy, restNotDone, batchPaymentConfirmation, planBinding, type CopilotReply, type PlanBinding } from '../domain/copilot-conversation';
 import { ACCOUNT_RECALL, accountText } from '../domain/account-action-text';
 import { swapButtonRequest } from '../domain/last-swap';
 import { crossingButtonRequest } from '../domain/rebalance-crossing';
@@ -2385,7 +2385,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     latestUserText.current = text;
     // The request is shown at once; FloFi's answer follows (catalog reads and interpretation can take a moment).
     // What a model may read of it later is known now: the figure of a balance button and a choice that says what the person holds are kept as the choice they were.
-    const kept = copilot.keptInstead?.(text, sent.balance === true) ?? null;
+    const kept = copilot.keptInstead?.(text, sent.balance === true) ?? (sent.pressed || sent.offered ? crossingChosen(text) : null);
     setTurnShown(null); otherwiseAsked.current = false; flowLine.current = null; broughtNow.current = new Set(); unkept.current = kept ?? request;
     append(scope, { role: 'you', text, ...kept ? { recall: kept } : {} });
     // FloFi's confirmation that is open now. What is not an answer to it confirms nothing, and it is asked again after it.
@@ -2414,7 +2414,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const { scope } = turn, agent = copilot.agentReady ? await copilot.agentReady() : false;
     if (scope !== session.current) return;
     // P10 (BUILD-FLOFI-PRODUCT-FIX-010): the button that repeats the last swap stands for that exact request, in either language. What was swapped is private: a model is told that it was pressed.
-    const repeated = sent.pressed || sent.offered ? swapButtonRequest(text) ?? crossingButtonRequest(text) : null, pressed = repeated && optionChosen(text);
+    const repeated = sent.pressed || sent.offered ? swapButtonRequest(text) ?? crossingButtonRequest(text) : null, pressed = repeated && (optionChosen(text) ?? crossingChosen(text));
     if (repeated) { text = repeated.sentence; copilot.keepAmount?.(repeated.amount); }
     // P06: the choice offered beside an unfinished workflow answers for the request that was held with it.
     const waiting = held.current?.workflowId === latest.current.state.workflow.workflowId ? held.current : null, offered = (key: 'startSeparate' | 'addToThis') => text === conversationCopy('EN')[key] || text === conversationCopy('PT')[key];

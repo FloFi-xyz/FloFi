@@ -29,7 +29,7 @@ Base `90d0ea55` (merge of #416). The change is for V2 Web, Chat and Canvas, on p
 
 ### P01: how a deposit is chosen
 
-1. **Filter.** Exact asset by contract, a market of the Action Registry, a wallet that signs there, a rate read in the last five minutes, no cap reached, enough liquidity to pay the deposit back, and no unusual rate. DefiLlama rows and any market FloFi cannot execute never enter.
+1. **Filter.** Exact asset by contract, a market of the Action Registry, a wallet that signs there, a rate read in the last five minutes, room under the deposit cap for this amount, enough liquidity to pay the deposit back, and no unusual rate. A wallet whose Kamino account FloFi cannot tell apart, or only shows, is not sent to Kamino. DefiLlama rows and any market FloFi cannot execute never enter.
 2. **Way.** `fundSpend` gives each market its funding, its fees and its reserves. A market whose fee cannot be paid is out.
 3. **Compare.** The six UFA-007 profiles run on the net result over the time stated: yield less known entry and exit costs, bridge time, signatures and fee readiness. There is no second policy.
 4. **Time.** A time that was said is used. Without one, every day from 30 to 365 is compared. The same winner on all of them is chosen, with the days that pay its costs back. Otherwise one question is asked, how long, with the day on which the answer changes.
@@ -38,10 +38,10 @@ What the person named (network, protocol, balance, amount) is never replaced. Th
 
 ### P03: borrow, repay, withdraw
 
-- **Borrow** looks only at positions that already hold collateral. The debt with the new loan has to stay at half of what liquidates the position, the margin every Review asks (health factor 2.0), and the market needs the liquidity. No collateral is moved or opened.
-- **Repay** finds the debt of that exact asset. The exact amount is funded like a payment. Repay-all is funded up to the ceiling the person agreed to and stays a repay-all, so interest that grows meanwhile is inside it. What is not used stays in the wallet.
+- **Borrow** looks only at positions that already hold collateral. The debt with the new loan has to stay at half of what liquidates the position, the margin every Review asks (health factor 2.0), and the market has to lend now and have the amount. The portfolio reads that limit only where a debt exists. For a first loan the choice refuses only what half of the whole collateral could never back, says the limit was not read, and leaves it to the simulation. No collateral is moved or opened.
+- **Repay** finds the debt of that exact asset. The exact amount is funded like a payment, and never when it is more than the debt, or all of it on Aave: that is said with the debt, before any money moves. Repay-all needs only what the protocol can take now. When the wallet lacks it, it is funded up to the ceiling the person agreed to and stays a repay-all, so interest that grows meanwhile is inside it. What is not used stays in the wallet.
 - **Withdraw** reads the real position. Nothing funds it.
-- Several debts, deposits or positions lead to one question with the places. None leads to a sentence that says so.
+- Several debts, deposits or positions lead to one question with the places. None leads to a sentence that says so, except where a protocol was not read, a position was liquidated, or FloFi only shows it: then nothing is claimed.
 
 ### P04: liquidity and rebalance
 
@@ -58,7 +58,7 @@ What the person named (network, protocol, balance, amount) is never replaced. Th
 | Supply | Aave V3 · Ethereum, Base, Arbitrum One | Local and funded, once the place was named | Place compared, local and funded | Nothing known |
 | Supply | Kamino Lend · Solana | Local only, place asked | Place compared, local and funded | The deposit is signed by its owner in its own step. No automatic Solana signature |
 | Supply | Jupiter Lend Earn · Solana | Local only, place asked | Place compared, local and funded | Same as Kamino |
-| Borrow | Aave V3 · Ethereum, Base, Arbitrum One | Place asked | Taken from the collateral, compared when several fit | Never opens or moves collateral |
+| Borrow | Aave V3 · Ethereum, Base, Arbitrum One | Place asked | Taken from the collateral, compared when several fit and have a known limit | Never opens or moves collateral. First loans are not compared, because their limit is not read |
 | Borrow | Kamino Lend · Solana | Place asked | Same | Same |
 | Borrow | Jupiter Lend vaults · Solana | Place asked | Found from the position | The vault's loan rate is not read by the yield service, so with another position that fits it is asked about |
 | Repay, exact | Aave V3 | Local, place asked | Debt found, local and funded | Aave repayment stays partial: there is no repay-all step |
@@ -75,16 +75,16 @@ Modalities: Chat V2 has all of the above. Canvas shows and runs the same steps, 
 
 ## P05: continuity and authority
 
-- A choice becomes an ordinary proposal. Review, simulation, `AuthorizationTerms`, the reservation of balances and coins, reconciliation and #416 stay as they are. No server module changed except the wording and one field of the Web agent.
+- A choice becomes an ordinary proposal. Review, simulation, `AuthorizationTerms`, the reservation of balances and coins, reconciliation and #416 stay as they are. On the server only three things changed: the wording and one field of the Web agent, the deposit room of a Kamino reserve in the yield read, and a mark on the lending positions FloFi only shows.
 - Nothing is chosen again inside an authorized run. A material change still needs a new Review.
-- The model states the goal. It receives no balance, position, market choice, or amount worked out from them, and there is no extra model call. FloFi's own answer enters the history masked, as UFA-003 does.
+- The model states the goal. It receives no balance, no size of a position and no amount worked out from them, and there is no extra model call. As before this build, it later reads the plan FloFi proposed, so it knows the network and protocol of the step, which for a debt or a deposit found here is where that position is. This is the rule UFA-003 set for the source of a payment, and the owner may want to narrow it. FloFi's own answer enters the history masked, as UFA-003 does.
 - Chat catalogue: this is a way of filling `propose_workflow_steps`, so there is no new row. It gained `horizonDays` (1 to 3,650 days), on the web only. `plan_workflow_for_goal` has no such field, so there the time is asked when it matters. The ceilings of the prompt were not raised.
 
 ## Performance
 
 These are bounds the tests assert, not production measurements.
 
-- The markets are read once, by their ids, together with the balances.
+- The markets are read once, by their ids, together with the balances. A question that comes out of the comparison is not worked out again.
 - No quote where a balance already covers the deposit, and none for a market that pays no more than one already covered at a lower cost.
 - At most three markets are quoted, in one UFA-007 session: 12 s, 24 distinct quotes, three at a time, each once. The plan shown reuses those quotes.
 - No polling, cache, service or infrastructure was added. Reading rates and balances calls the same endpoints as before. Their latency was not measured.
@@ -101,6 +101,28 @@ These are bounds the tests assert, not production measurements.
 | Research market, expired quote, held balance, missing route, explicit choice | `deposit-choice.test.ts`, `funding-reservation.pg.test.ts` |
 | Chat and Canvas | `chat-agent.spec.ts` reads the canonical workflow the chat wrote, desktop and phone |
 
+## Review
+
+One round, three specialists in parallel on commit `714c772f`: flofi-workflow (9 findings), flofi-security (5) and flofi-lending (10). None is open. No finding was critical, and none let an unsafe transaction be signed. All were confirmed in the code first, and each fix has a test unless it says otherwise.
+
+| Finding | Severity | Result |
+| --- | --- | --- |
+| "All" or "half" of a Solana debt or deposit put a figure of the position in what the model reads next | High. On main too, when the protocol was named | Fixed for both, and for plans of several steps |
+| Limit of another wallet of the account used for this one | Medium | Fixed |
+| Limit never read without a debt, and the record said only Solana | Medium | Fixed as P03 says |
+| A Jupiter vault without debt could be taken for the other vault | Medium | Fixed |
+| Money could be bridged for a repayment above the debt, or to a position FloFi only shows | Medium | Fixed |
+| Repay-all asked for the ceiling when less was enough | Medium | Fixed |
+| Two positions with the same button | Medium | Fixed. The same cost is now asked about |
+| A sentence typed like the bridge button did not reach the model | Medium | Fixed. Only a press is masked |
+| Room of a Kamino reserve and rent of a second kind of Kamino account | Medium | Fixed |
+| "No debt" said after a partial read | Medium | Fixed |
+| A question FloFi asked was worked out twice | Medium | Fixed. The rule has a unit test, the loop of the page has none |
+| The network the money is on was lost when a compared plan expired | Medium | Fixed. No test covers the expiry |
+| Closed loan market, contradictory sentences, a third market over time, rent for a guest, this record | Low | Fixed |
+
+The limit of three reviewers left infrastructure, wallet execution, privacy, chat, automations, protocol integrations, bridge, swap, liquidity and frontend without a specialist of their own. Their suites run in CI.
+
 <!-- VALIDATION -->
 
 ## Limits
@@ -108,5 +130,6 @@ These are bounds the tests assert, not production measurements.
 - The search is bounded. Three markets quoted and a partial answer never prove the best of all, and the answer says when some were not compared.
 - Only the first step of a request is compared. "Half of my USDC" and a value in dollars with no token named go on as before.
 - A deposit's rate changes after it is made. Break-even uses today's.
-- The liquidation limit of a Solana position without debt is not always read. Such a position is used only when it is the only one, and the simulation checks it.
+- The borrow factor of a Kamino reserve and the borrow caps of a market are not in the comparison. The simulation has them.
+- A guest without Workflow Runs is not told the account rent of a first Solana deposit before the simulation.
 - Not exercised: a live model, a real wallet, a provider, a settlement, staging and production.

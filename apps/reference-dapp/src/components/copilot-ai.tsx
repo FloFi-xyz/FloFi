@@ -27,7 +27,7 @@ import { assistantSimulation } from '../domain/assistant-facts';
 import type { LifecycleView } from '../domain/conversation-lifecycle';
 import { estimateGoalStep, goalPrices } from '../state/build-estimate';
 import { bestHoldingSequence } from '../domain/intelligence/goal-routing';
-import { chooseDeposit, depositMarketIds } from '../domain/deposit-choice';
+import { chooseDeposit, depositMarketIds, only } from '../domain/deposit-choice';
 import { chooseLoan, loanMarketIds, loanPlaces } from '../domain/lending-choice';
 import { poolNetworks } from '../domain/pool-choice';
 import { holdingFees, bridgeSource, bridgeBalance, fundingSpend, fundSpend, spendWithin, stepFee, stepFeeIn, type FeeContext, type FundingOutcome, type FundingSpend } from '../domain/funding-plan';
@@ -41,7 +41,7 @@ import { mentionsOwnFunds, portfolioSubjectOf } from '../domain/portfolio-intent
 import { applyMarketPatch, marketPatchOf } from '../domain/market-agent-context';
 import { backtestMemoryOf } from '../domain/backtest-scenario';
 import { openAutomationCard, openAutomationCards, type ChatMessage } from '../domain/chat-message';
-import { answerDeposit, answerLoan, answerPool, depositAsked, loanAsked, poolAsked, financialIntentOf, refuseShort, shareUnread, askedBeside, answerAgentAsk, automationReplaced, DRAFT_DISMISSED, askedLine, bounded, contactsNamed, failureText, limitAsked, keptFromModels, keptInstead, localReadFallback, noteSurfaceReply, optionChosen, requestsPrivacy, resolveSourceAsked, resolveStepCap, resolveWalletShare, sourceAsked, stepQuoteAsked, draftAsStands, restNotDone, proposeFunding, proposeWithin, refuseLimit, refuseUnpaid, withStepFee, proposeHoldingSequence, refuseFunding, unfunded, automationCreated, automationDismissed, automationZoned, awaitingAmount as engineAwaitingAmount, awaitingNetwork as engineAwaitingNetwork, closeSegment, contextChange, emptyConversation, finishAgentTurn, finishTurn, observeWorkflow, phraseAgentOutcome, proposalApplied, recordProposal, startTurn, asksPortfolio, asksYields, asksGuardians, guardianCardsShown, guardianChosenTurn, guardiansSaved, needsWallets, portfolioKeyOf, portfolioOnlyTurn, withBalanceAmount, withContactsNamed, withRecall,
+import { answerDeposit, answerLoan, answerPool, depositAsked, loanAsked, placeAsked, poolAsked, refuseOver, financialIntentOf, refuseShort, shareUnread, askedBeside, answerAgentAsk, automationReplaced, DRAFT_DISMISSED, askedLine, bounded, contactsNamed, failureText, limitAsked, keptFromModels, keptInstead, localReadFallback, noteSurfaceReply, optionChosen, requestsPrivacy, resolveSourceAsked, resolveStepCap, resolveWalletShare, sourceAsked, stepQuoteAsked, draftAsStands, restNotDone, proposeFunding, proposeWithin, refuseLimit, refuseUnpaid, withStepFee, proposeHoldingSequence, refuseFunding, unfunded, automationCreated, automationDismissed, automationZoned, awaitingAmount as engineAwaitingAmount, awaitingNetwork as engineAwaitingNetwork, closeSegment, contextChange, emptyConversation, finishAgentTurn, finishTurn, observeWorkflow, phraseAgentOutcome, proposalApplied, recordProposal, startTurn, asksPortfolio, asksYields, asksGuardians, guardianCardsShown, guardianChosenTurn, guardiansSaved, needsWallets, portfolioKeyOf, portfolioOnlyTurn, withBalanceAmount, withContactsNamed, withRecall,
   type NamedContact, type PendingTurn, type PortfolioReadResult, type TurnStart, type AgentTurnResult, type CopilotConversation, type CopilotEnvironment, type CopilotReply, type CopilotResultV2, type CopilotVerified, type ReplyLearning } from '../domain/copilot-conversation';
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult, type NotRunKind, type SurfaceAsk } from '../domain/copilot-agent';
 import type { AccountAskContext } from '../state/copilot-account';
@@ -650,8 +650,8 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   const flexibleSources = useRef(new WeakSet<Command>());
   const feeReads = useRef(new WeakMap<Command, FeeContext>());
   const unplanned = useRef(new WeakMap<Command, AgentTurnResult>());
-  /** BUILD-FLOFI-UFA-008: how a deposit FloFi chose the market of is paid for, as it was compared: the same quotes are not asked for again. */
-  const compared = useRef(new WeakMap<Command, Extract<FundingOutcome, { kind: 'PLAN' | 'ENOUGH' }>>());
+  /** BUILD-FLOFI-UFA-008: how a deposit FloFi chose the market of is paid for, as it was compared: the same quotes are not asked for again. `from`: the network they said the money is on, which its step no longer names. */
+  const compared = useRef(new WeakMap<Command, { readonly way: Extract<FundingOutcome, { kind: 'PLAN' | 'ENOUGH' }>; readonly from: string | null }>());
   const fundingOffered = useCallback((): Promise<boolean> => !agentic.current || !accountRef.current?.scope ? Promise.resolve(false)
     : fundingRuns.current ??= editorWorkflowRunAvailability().then(({ enabled }) => enabled, () => { fundingRuns.current = null; return false; }), []);
   /** BUILD-FLOFI-UFA-005: how this deployment lets a network fee be paid, and what the coins that pay it are worth. Neither is waited for long: without them a fee is left to the simulation. */
@@ -692,11 +692,12 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       const { shortcutPortfolio } = await import('../appv2/portfolio-store'), kept = await inTime(shortcutPortfolio(evm, solana, source.ecosystem, FUNDING_KEPT_MS), FUNDING_READ_MS), balance = kept && amountBalance(kept, source);
       if (moved() || !balance) return ended() ? null : plain;
       const enough = balance.kind === 'READY' && balance.units - (source.native ? nativeReserveOf(source.networkId) ?? 0n : 0n) >= spend.total;
-      if (enough) { const way = stepFee(spend, feeWalletOf(kept, spend), await fees, opensAccount(kept, spend)); return moved() ? ended() ? null : plain : withStepFee(result, way); }
+      // What a deposit in a Solana market opens is known from the positions, which this reading does not have.
+      if (enough && !spend.market) { const way = stepFee(spend, feeWalletOf(kept, spend), await fees, opensAccount(kept, spend)); return moved() ? ended() ? null : plain : withStepFee(result, way); }
     }
     // Without a run to reserve them, several balances pay nothing together.
     if (!offered && !limited && !recent) return plain;
-    const chosen = limited ? undefined : compared.current.get(command);
+    const comparison = compared.current.get(command), chosen = limited ? undefined : comparison?.way;
     if (chosen && (chosen.kind === 'ENOUGH' ? recent : offered && chosen.plan.expiresAt > Date.now() + CHOSEN_LEFT_MS)) {
       if (chosen.kind === 'PLAN') return proposeFunding(result, env, chosen.plan) ?? refuseFunding(result, env, []);
       const way = stepFeeIn(command, env.context, recent!.report.snapshot, { evm, solana }, await fees);
@@ -706,7 +707,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     const outcome = await reading('find_routes', async () => {
       const report = recent ?? await inTime(readPortfolio(walletsWait(portfolioWallets), false), 2 * FUNDING_READ_MS);
       if (!report?.ok || moved()) return null;
-      const { snapshot } = report.report, found = await (limited ? spendWithin : fundSpend)(command, env.context, snapshot, who, quote, context, result.reply.routeProfile).catch(() => null);
+      const snapshot = spend ? only(report.report.snapshot, comparison?.from ?? null, spend) : report.report.snapshot, found = await (limited ? spendWithin : fundSpend)(command, env.context, snapshot, who, quote, context, result.reply.routeProfile).catch(() => null);
       if (offered && found && 'kind' in found && found.kind === 'ENOUGH' && !context.flexibleSource) covered(snapshot, context);
       return found && 'kind' in found && found.kind === 'ENOUGH' ? { ...found, way: stepFeeIn(command, env.context, snapshot, who, context) } : found;
     });
@@ -720,6 +721,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       case 'PLAN': return proposeFunding(result, env, outcome.plan) ?? refuseFunding(result, env, []);
       case 'NO_ROUTE': return refuseFunding(result, env, outcome.from);
       case 'NO_GAS': return refuseUnpaid(result, env, outcome);
+      case 'UNFIT': return outcome.owed ? refuseOver(result, env, outcome.owed, outcome.partial) : plain;
       // A limit the balances do not reach is about the balances, whatever the fees are.
       case 'SHORT': return limited ? refuseShort(result, env, outcome.from) : asked ?? unfunded(result, outcome.from);
       default: return limited && !outcome ? plain : asked ?? unfunded(result, null);
@@ -931,7 +933,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
           if (!unchanged()) return ended() ? null : result;
           const answered = choice && answerDeposit(result.next, environmentNow(), choice);
           if (answered) {
-            if (choice.kind === 'CHOSEN' && answered.reply.command) { compared.current.set(answered.reply.command, choice.pick.plan ? { kind: 'PLAN', plan: choice.pick.plan } : { kind: 'ENOUGH' }); feeReads.current.set(answered.reply.command, context); }
+            if (choice.kind === 'CHOSEN' && answered.reply.command) { compared.current.set(answered.reply.command, { way: choice.pick.plan ? { kind: 'PLAN', plan: choice.pick.plan } : { kind: 'ENOUGH' }, from: deposit.from }); feeReads.current.set(answered.reply.command, context); }
             return answered;
           }
         }
@@ -949,6 +951,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       const fillShare = async (given: AgentTurnResult): Promise<AgentTurnResult | null> => {
         if (ended()) return null;
         // BUILD-FLOFI-UFA-003: where the money can come from, before how much of it. Read only when it can answer what FloFi is about to ask.
+        if (placeAsked(given.next)) return given;
         const result = given.reply.kind === 'CLARIFICATION' && (sourceAsked(given.next, environmentNow()) || depositAsked(given.next, environmentNow()) || loanAsked(given.next, environmentNow()) || poolAsked(given.next, environmentNow())) ? await fillSource(given) : given;
         if (!result || ended()) return null;
         const request = result.reply.kind === 'CLARIFICATION' ? engineAwaitingAmount(result.next) : null;

@@ -99,6 +99,7 @@ function solanaMarket(view: SolanaLendingMarketView, prices: ReadonlyMap<string,
     apyReward: rewarded ? subtractDecimals(apy, apyBase) : view.incentives === 'NONE' ? '0' : null, borrowApy: percentOfBps(solanaLendingApyBps(view.borrowAprBps)), apyMean30d: null,
     tvlUsd, tvlBasis: tvlUsd === null ? null : 'SUPPLIED', availableUsd: usdOf(view.availableLiquidity, asset.decimals, prices.get(asset.mint) ?? null),
     stablecoin: canonicalStablecoin(networkIdentity('solana')!.chain, asset.mint, asset.decimals) !== null, outlier: unusualApy(apy, null), observedAt: view.observedAt, retrievedAt: view.observedAt,
+    ...view.depositCapRemaining !== null && UNITS.test(view.depositCapRemaining) ? { depositRoom: view.depositCapRemaining } : {},
     execution: closed ? { kind: 'CLOSED_NOW', reason: closed } : solanaSupplyExecution(view.marketId), ilRisk: false, ...view.provenance === 'MOCKED' ? { mocked: true } : {} };
 }
 type Group = { readonly part: YieldSourcePart; readonly markets: readonly YieldMarket[] };

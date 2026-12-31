@@ -11,9 +11,9 @@ import { decimalOf } from '../engine/workflow-bindings';
 import { editorWorkflowStrategy } from '../editor/workflow-strategy';
 import { FIXTURE_SOLANA, FIXTURE_USDC, fixtureInput, fixtureRow, fixtureSnapshot } from '../test-utils/portfolio-snapshot-fixture';
 import { resetNetworkCatalogs } from './asset-catalogs';
-import { answerDeposit, depositAsked, finishAgentTurn, proposeFunding, startTurn, type AgentTurnResult, type CopilotEnvironment } from './copilot-conversation';
+import { placeAsked, answerDeposit, depositAsked, finishAgentTurn, proposeFunding, startTurn, type AgentTurnResult, type CopilotEnvironment } from './copilot-conversation';
 import { CopilotSession } from './copilot-session.test-harness';
-import { chooseDeposit, depositMarketIds, depositNotes, type DepositAsk, type DepositChoice } from './deposit-choice';
+import { depositQuestion, chooseDeposit, depositMarketIds, depositNotes, type DepositAsk, type DepositChoice } from './deposit-choice';
 import { editorReducer } from './editor';
 import type { FeeContext, FundingReader } from './funding-plan';
 import { initialWorkflow } from './initial-workflow';
@@ -169,13 +169,24 @@ describe('in the chat', () => {
   it('no time said, and it does: that alone is asked, and each answer leads to its own market', async () => {
     const snapshot = world([ON.base('60000000000'), ...COINS]), both = [BASE('4'), ARBITRUM('6')], first = new Chat(snapshot, both), asked = await first.deposit('Coloque 1000 USDC para render', { amount: '1000' });
     expect(asked).toMatchObject({ kind: 'CLARIFICATION', text: expect.stringMatching(/^Por quanto tempo você quer deixar\? Por menos de ≈ \d+ dias, compensa mais Aave V3 · Base\. Por mais tempo, Aave V3 · Arbitrum One\.$/) }); expect(asked.options).toContain('1 ano'); expect(JSON.stringify(first.s.state.transcript)).not.toMatch(/Arbitrum One\./);
-    expect(await first.pick('1 ano')).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_SEQUENCE', steps: [{ type: 'ADD_ROUTER_BRIDGE' }, { type: 'ADD_SUPPLY', input: { network: 'Arbitrum One' } }] } });
+    // Only the person can answer it: nothing is read or quoted again for the same question.
+    expect(placeAsked(first.s.state)).toBe(true); expect(await first.pick('1 ano')).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_SEQUENCE', steps: [{ type: 'ADD_ROUTER_BRIDGE' }, { type: 'ADD_SUPPLY', input: { network: 'Arbitrum One' } }] } });
     const second = new Chat(snapshot, both); const [soon] = (await second.deposit('Coloque 1000 USDC para render', { amount: '1000' })).options; expect(await second.pick(soon!)).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_SUPPLY', input: { network: 'Base' } } });
   });
   it('a goal in words takes the same path, and what was named is not chosen again', async () => {
     const chat = new Chat(world([ON.base('500000000'), ...COINS]), markets), goal = (more: Record<string, unknown> = {}) => ({ language: 'PT', goal: { source: { network: null, asset: 'USDC', amount: '100' }, target: { network: null, asset: null, use: 'SUPPLY' }, preference: null, cap: null, recipient: null, liquidity: null, protocol: null, ...more } });
     expect(await chat.say('põe meus 100 USDC para trabalhar', 'plan_workflow_for_goal', goal())).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_SUPPLY', input: { network: 'Base' } } });
     const named = await new Chat(world([ON.base('500000000'), ...COINS]), markets).deposit('Deposite 100 USDC na Aave na Arbitrum', { protocol: 'AAVE_V3', network: 'ARBITRUM' }); expect(named).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_SUPPLY', input: { network: 'Arbitrum One' } } }); expect(named.notes.join()).not.toMatch(/^Onde:/);
+  });
+  it('says it has the highest rate without saying that it pays when it does not, and names each market of a time that has three', async () => {
+    const reply = await new Chat(world([ON.base('500000000'), ON.arbitrum('500000000'), ...COINS]), [BASE('4'), ARBITRUM('3.9')]).deposit('Coloque 1 USDC para render por uma semana', { amount: '1' }, { horizonDays: 7 });
+    expect(reply.notes).toEqual(expect.arrayContaining(['Nesse prazo, o rendimento não paga os custos.', 'Entre 2 mercados comparados, tem a maior taxa.']));
+    const [short, long, last] = [BASE('4'), ARBITRUM('6'), KAMINO('8')].map(item => ({ market: item }) as never); expect(depositQuestion({ kind: 'HORIZON', at: 55, short: short!, long: long!, last: last!, principal: 1n }, 'PT').text).toBe('Por quanto tempo você quer deixar? Por menos de ≈ 55 dias, compensa mais Aave V3 · Base. Depois disso, Aave V3 · Arbitrum One e, em prazos ainda maiores, Kamino Lend · Solana.');
+  });
+  it('a wallet whose Kamino account FloFi cannot tell or cannot use is never sent there', async () => {
+    const other = usdc('7000000', { wallet: 1, network: 'solana', address: SOLANA_USDC, kind: 'SUPPLIED', protocol: 'Kamino Lend', positionId: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp:kamino-lend:KAMINO_OBLIGATION:Multiply111111111111111111111111111111111111' } as never), rows = [ON.solana('500000000'), ...DEPOSITED, ...COINS];
+    expect(chosen(await choose(world(rows), [KAMINO('9'), JUPITER('4')])).pick.market.protocol).toBe('kamino-lend');
+    for (const more of [other, { ...other, readOnly: true as const }]) expect(chosen(await choose(world([...rows, more]), [KAMINO('9'), JUPITER('4')])).pick.market.protocol).toBe('jupiter-lend');
   });
   it('without a market to choose, the question stands as it was', async () => { expect(await new Chat(world([ON.base('500000000'), ...COINS]), []).deposit('Coloque 100 USDC para render')).toMatchObject({ kind: 'CLARIFICATION' }); });
 });

@@ -7,7 +7,7 @@ import { FIXTURE_SOLANA, FIXTURE_USDC, fixtureInput, fixtureRow, fixtureSnapshot
 import { allocationAnswer } from './allocation-chat';
 import { resetNetworkCatalogs } from './asset-catalogs';
 import { parseLocalCommand } from './commands';
-import { optionChosen } from './copilot-conversation';
+import { crossingChosen, optionChosen } from './copilot-conversation';
 import { initialWorkflow } from './initial-workflow';
 import { registerFixtureCatalogs } from './intelligence/intelligence.test-harness';
 import { setActiveNetworkScope } from './network-scope';
@@ -43,7 +43,9 @@ describe('the button', () => {
   const crossing = () => across([usdc('10000500000')], [{ coin: 'SOL', bps: 10_000 }]).crossings!.crossings[0]!;
   it('is an ordinary bridge of the exact grammar in both languages, for that amount and by the best route, and the history keeps no figure of it', () => {
     expect([crossingButton(crossing(), 'PT'), crossingButton(crossing(), 'EN')]).toEqual(['Levar 10000,5 USDC da Base para SOL na Solana', 'Move 10000.5 USDC on Base to SOL on Solana']);
-    for (const language of ['PT', 'EN'] as const) { const label = crossingButton(crossing(), language), request = crossingButtonRequest(label)!; expect(request.amount).toBe('10000.5'); expect(parseLocalCommand(request.sentence, initialWorkflow(), dappReviewContext(), OWNER)).toMatchObject({ type: 'ADD_UNIVERSAL_BRIDGE', input: { source: 'base', destination: 'solana', inputAsset: 'USDC', outputAsset: 'SOL', amount: '10000.5', routing: 'BEST' } }); expect(optionChosen(label)).toBe('[chose to move part of the portfolio to another network]'); }
+    for (const language of ['PT', 'EN'] as const) { const label = crossingButton(crossing(), language), request = crossingButtonRequest(label)!; expect(request.amount).toBe('10000.5'); expect(parseLocalCommand(request.sentence, initialWorkflow(), dappReviewContext(), OWNER)).toMatchObject({ type: 'ADD_UNIVERSAL_BRIDGE', input: { source: 'base', destination: 'solana', inputAsset: 'USDC', outputAsset: 'SOL', amount: '10000.5', routing: 'BEST' } }); expect(crossingChosen(label)).toBe('[chose to move part of the portfolio to another network]');
+      // The same words typed are a request like any other, and the model reads them.
+      expect(optionChosen(label)).toBeNull(); }
     for (const other of ['Levar 10 USDC da Base', 'Move 10 USDC on Base to SOL on Base', 'Move ten USDC on Base to SOL on Solana', 'Move 10 USDC on Base Sepolia to SOL on Solana', 'Levar 10 USDC da Base para SOL na Solana agora']) expect(crossingButtonRequest(other)).toBeNull();
   });
   it('is offered on the web to the owner who asked to prepare it, beside what it would solve, and nowhere else', () => {

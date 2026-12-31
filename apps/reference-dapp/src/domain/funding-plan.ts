@@ -34,8 +34,9 @@ import { parseTokenAmount } from './jupiter-authoring';
 import { accountRent, feesInOrder, feeWay, keptOf, mostUsd, networkFee, networkLines, surely, totalOf, usdOf, wayRank, type FeeLine, type FeePrices, type FeeStep, type FeeWallet, type FeeWay, type NetworkFeeFacts } from './network-fees';
 import { nativeCoinOf, networkIdentity, networkOfCopilot, type NetworkIdentity } from './network-registry';
 import type { PortfolioSnapshot } from './portfolio-snapshot';
-import { solanaLendingDetails } from './solana-lending-authoring';
-import { lendingAccountsRent } from './yield-comparison';
+import { lendingProtocolOf, solanaLendingDetails, solanaLendingMarketOption, type SolanaLendingProtocolId } from './solana-lending-authoring';
+import { lendingFullRepayMinimum } from './solana-lending-copilot';
+import { kaminoAccountUnclear, lendingAccountsRent, protocolKey } from './yield-comparison';
 import { canonicalStablecoin } from './price-assets';
 import { assetIdentity, balanceSources, type BalanceSource } from './spendable-balance';
 import { workflowSequence, sameSequenceAsset, stepAssets, stepProjection, type SequenceAsset } from './workflow-sequence';
@@ -74,6 +75,7 @@ export type FundingOutcome = { readonly kind: 'PLAN'; readonly plan: FundingPlan
   /** Together they do, and no route brings them there now. */ | { readonly kind: 'NO_ROUTE'; readonly from: readonly FundingAmount[] }
   /** They would, and a step of it has nothing to pay its network with. */ | { readonly kind: 'NO_GAS'; readonly from: readonly FundingAmount[]; readonly blocked: readonly BlockedFee[] }
   /** Its amount is a limit with the fees inside, and they leave nothing that fits in it. */ | { readonly kind: 'NO_FIT' }
+  /** The step itself would be refused, so nothing is brought for it. `owed`: the debt it is more than; `partial`: only a part of that debt can be repaid. */ | { readonly kind: 'UNFIT'; readonly owed: FundingAmount | null; readonly partial: boolean }
   /** Something it depends on was not read or is not settled. */ | { readonly kind: 'UNKNOWN' };
 /** Legs of one plan. A run has eight steps at most, and every leg is one more signature and one more thing that can stop. */
 export const MAX_FUNDING_LEGS = 4;
@@ -84,7 +86,8 @@ type Node = Workflow['nodes'][number];
 /** The one step a request became: what it takes, from where and for what. Null: not a step that takes one token from a wallet, or one that pays somebody through a bridge. */
 export type FundingSpend = { readonly goal: FundingGoal; readonly network: NetworkIdentity; readonly asset: SequenceAsset; readonly symbol: string; readonly amount: bigint; /** With FloFi's fee where it is paid on top. */ readonly total: bigint;
   /** What a conversion or a bridge brings, and where. */ readonly output: { readonly network: NetworkIdentity; readonly asset: SequenceAsset; readonly symbol: string } | null; readonly slippage: string;
-  /** The Solana lending market it goes to. */ readonly market?: string; /** What the step takes of the network's coin beside its gas: the accounts it opens there. */ readonly asks?: bigint };
+  /** The Solana lending market it goes to. */ readonly market?: string; /** What the step takes of the network's coin beside its gas: the accounts it opens there. */ readonly asks?: bigint;
+  /** The debt a repayment is of. `position` null: the wallet's only one there. */ readonly debt?: { readonly protocol: 'aave-v3' | SolanaLendingProtocolId; readonly full: boolean; readonly position: string | null } };
 const GOALS: Readonly<Record<string, FundingGoal>> = { 'asset.transfer': 'SEND', supply: 'EARN', repay: 'REPAY', 'asset.swap.exact-input': 'CONVERT', 'asset.bridge': 'MOVE' };
 const symbolOf = (network: NetworkIdentity, asset: SequenceAsset): string | null => { const found = lookupAsset(network.key, asset.address ? network.catalog ? asset.address : `${asset.address}@${asset.decimals}` : nativeCoinOf(network.chain)?.symbol ?? ''); return found.kind === 'FOUND' ? found.identity.symbol : null; };
 const inputOf = (command: Command): Readonly<Record<string, unknown>> => ('input' in command && command.input && typeof command.input === 'object' ? command.input : command) as Readonly<Record<string, unknown>>;
@@ -107,9 +110,14 @@ export function fundingSpend(command: Command, context: ReviewContext): FundingS
   if (goal === 'MOVE' && !['BEST', 'AUTO'].includes(String(input.routing))) return null;
   const converts = goal === 'CONVERT' || goal === 'MOVE', where = output && networkIdentity(output.chainId), brings = output && where ? symbolOf(where, output) : null;
   if (converts && (!output || !where || !brings || !ownerReceives)) return null;
-  const amount = BigInt(spent.amount), market = goal === 'EARN' ? solanaLendingDetails(step.node)?.marketId : undefined;
+  const amount = BigInt(spent.amount), lent = goal === 'EARN' || goal === 'REPAY' ? solanaLendingDetails(step.node) : null, market = goal === 'EARN' ? lent?.marketId : undefined, protocol = goal === 'REPAY' ? lendingProtocolOf(step.node) : null;
   return { goal, network, asset: spent, symbol, amount, total: goal === 'SEND' ? amount + platformFeeAmount(amount) : amount, output: converts ? { network: where!, asset: output!, symbol: brings! } : null,
-    slippage: typeof input.slippage === 'string' && input.slippage ? input.slippage : '100', ...market ? { market } : {} };
+    slippage: typeof input.slippage === 'string' && input.slippage ? input.slippage : '100', ...market ? { market } : {}, ...protocol ? { debt: { protocol, full: lent?.mode === 'FULL', position: lent && lent.position !== 'DEFAULT' ? lent.position : null } } : {} };
+}
+/** The debt a repayment is of, as this reading has it: the largest where it names none. Null: none FloFi can act on is there, or its amount was not read. */
+function owedOf({ debt, network, asset }: FundingSpend, snapshot: PortfolioSnapshot, wallet: number): bigint | null {
+  const rows = debt ? snapshot.rows.filter(row => row.wallet === wallet && row.kind === 'DEBT' && !row.readOnly && row.asset.key === keyOf(network.key, asset) && protocolKey(row.protocol ?? '') === debt.protocol && (debt.position === null || row.positionId?.endsWith(`:${debt.position}`))) : [];
+  return !rows.length || rows.some(row => row.units === null) ? null : rows.map(row => BigInt(row.units!)).reduce((most, units) => units > most ? units : most);
 }
 /** The step with what it opens in this wallet: known only from the wallet's own positions. */
 const opening = (spend: FundingSpend, snapshot: PortfolioSnapshot, wallet: number): FundingSpend => { const asks = spend.market && wallet >= 0 ? lendingAccountsRent(snapshot.rows, wallet, spend.market) : 0n; return asks > 0n ? { ...spend, asks } : spend; };
@@ -172,16 +180,21 @@ export async function fundSpend(command: Command, context: ReviewContext, snapsh
   const all = purses(snapshot, signers), key = keyOf(spend.network.key, spend.asset), here = all.find(item => item.source.wallet === wallet && item.source.asset.key === key), converts = spend.output !== null;
   // Money that may already have left, or that nobody read, is neither there nor missing.
   if (!complete(snapshot, wallet, spend.network.key) || snapshot.rows.some(row => row.wallet === wallet && row.asset.key === key && row.units === null) || here && (here.source.most === null || here.source.most > here.source.least)) return { kind: 'UNKNOWN' };
-  const enough = (here?.source.least ?? 0n) >= spend.total;
+  // Repaying everything needs what the protocol can take now, less than the ceiling its owner agreed to. A plan brings the ceiling, which is what a run holds.
+  const owed = owedOf(spend, snapshot, wallet), needs = spend.debt?.full && owed !== null ? least(spend.total, lendingFullRepayMinimum(spend.debt.protocol as SolanaLendingProtocolId, owed)) : spend.total;
+  const enough = (here?.source.least ?? 0n) >= needs;
   const flexible = converts && fees.flexibleSource;
   if (enough && fees.requireCoverage && !flexible && !converts) {
     const way = stepFeeIn(command, context, snapshot, signers, fees);
     if (!way || way.kind === 'UNKNOWN') return { kind: 'UNKNOWN' };
-    if (wayRank(way) >= 3 || here!.source.least < spend.total + keptOf(way, spend.asset)) {
+    if (wayRank(way) >= 3 || here!.source.least < needs + keptOf(way, spend.asset)) {
       return { kind: 'NO_GAS', from: [amountOf(here!.source.least, here!)], blocked: [{ network: way.network, symbol: way.coin }] };
     }
   }
   if (enough && !flexible) return { kind: 'ENOUGH' };
+  // Money is not moved for a step its protocol would then refuse: more than the debt (Aave: all of it), a debt or an account FloFi cannot act on.
+  if (spend.debt && (owed === null || !spend.debt.full && (spend.debt.protocol === 'aave-v3' ? spend.amount >= owed : spend.amount > owed))) return { kind: 'UNFIT', owed: owed === null ? null : amountOf(owed, spend), partial: spend.debt.protocol === 'aave-v3' };
+  if (spend.market && solanaLendingMarketOption(spend.market, 'supply')?.protocol === 'kamino-lend' && kaminoAccountUnclear(snapshot.rows, wallet)) return { kind: 'UNFIT', owed: null, partial: false };
   const book: Book = { fees: { facts: fees.facts, prices: feePrices(snapshot, fees.prices) }, wallet: network => feeWalletIn(network, snapshot, signers, all), holds: (network, asset) => all.some(item => item.network.key === network.key && sameSequenceAsset(item.asset, asset)) };
   // Where a conversion runs, the balance there is one leg like the others: with nothing to pay its fee it is not used.
   const ownWay = converts && here ? purseWay(here, spend.output!, book) : null, have = !here ? 0n : !ownWay ? here.source.least : ownWay.kind === 'NONE' ? 0n : tidy(positive(here.source.least - keptOf(ownWay, here.asset)), here);

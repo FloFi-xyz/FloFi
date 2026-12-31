@@ -99,7 +99,7 @@ import { intelligenceCopy } from './intelligence/copy';
 import { type ShownLimit, type ShownPlan } from './authorization-terms';
 import { depositNotes, depositQuestion, type DepositAsk, type DepositChoice } from './deposit-choice';
 import { POOL_COPY, type PoolAsk } from './pool-choice';
-import { loanNotes, loanOption, loanQuestion, loanRefusal, type LoanAsk, type LoanChoice, type LoanPlace } from './lending-choice';
+import { loanNotes, loanOptions, loanQuestion, overText, loanRefusal, type LoanAsk, type LoanChoice, type LoanPlace } from './lending-choice';
 import { directPayment, fundingSpend, type FeeContext, fundingSignatures as askedAtLeast, routeSeconds, fundingPlaces, shownOf, type FundingAmount, type FundingOutcome, type FundingPlan, type InclusiveSpend } from './funding-plan';
 import { networkLines, totalOf, type FeeLine, type FeeWay } from './network-fees';
 import { formatUsdMillionths } from './usd-estimate';
@@ -924,6 +924,10 @@ const STEP_BUTTON = /^(?:(?:Step|Passo|Etapa) (\d{1,3})|The pending proposal|A p
 const LAST_SWAP_CHOSEN = '[chose to do the last swap again]';
 /** The same for a bridge that a rebalance offered: its amount is what the person holds above their target. */
 const CROSSING_CHOSEN = '[chose to move part of the portfolio to another network]';
+/** What is kept of that button. Only once it is known to have been pressed: the same words typed are a request, and it is the model's to read. */
+export const crossingChosen = (label: string): string | null => crossingButtonRequest(label) ? CROSSING_CHOSEN : null;
+/** A position that can back a loan (`loanOptions`): where the person has collateral. */
+const LOAN_BUTTON = /^(?:Collateral|Garantia): (?:Aave V3|Kamino Lend|Jupiter Lend) · /;
 const HOLDING_BUTTON = /^[\d.,]+ \S{1,16} (?:(?:owed|supplied) on|(?:devidos|depositados) em) .+ \([^()]+\)$/u;
 /**
  * What is kept of a pressed button that names a step, a position or the last swap, live and when the conversation is opened again, or null for any other words. The label says what the step pays or the position holds, for
@@ -931,7 +935,7 @@ const HOLDING_BUTTON = /^[\d.,]+ \S{1,16} (?:(?:owed|supplied) on|(?:devidos|dep
  */
 export function optionChosen(label: string): string | null {
   const step = STEP_BUTTON.exec(label);
-  return step ? `[chose ${step[1] ? `step ${step[1]}` : 'the pending proposal'}: ${step[2]}]` : POSITION_BUTTON.test(label) || HOLDING_BUTTON.test(label) ? POSITION_OPTION_CHOSEN : swapButtonRequest(label) ? LAST_SWAP_CHOSEN : crossingButtonRequest(label) ? CROSSING_CHOSEN : null;
+  return step ? `[chose ${step[1] ? `step ${step[1]}` : 'the pending proposal'}: ${step[2]}]` : POSITION_BUTTON.test(label) || HOLDING_BUTTON.test(label) || LOAN_BUTTON.test(label) ? POSITION_OPTION_CHOSEN : swapButtonRequest(label) ? LAST_SWAP_CHOSEN : null;
 }
 /** The person's message as the history keeps it. */
 const userEntry = (text: string): TranscriptEntry => ({ role: 'user', text: optionChosen(text) ?? text });
@@ -1951,7 +1955,11 @@ export function depositAsked(state: CopilotConversation, env: Pick<CopilotEnviro
 const beforeQuestion = (state: CopilotConversation): CopilotConversation => ({ ...state, clarifications: Math.max(0, state.clarifications - 1), transcript: state.transcript.at(-1)?.role === 'assistant' ? state.transcript.slice(0, -1) : state.transcript });
 const DEPOSIT_PROTOCOL: Readonly<Record<string, DepositAsk['protocol']>> = { 'aave-v3': 'AAVE_V3', 'kamino-lend': 'KAMINO_LEND', 'jupiter-lend': 'JUPITER_LEND' };
 /** What the history has of the question about time: the two markets and the day come from what the person holds. */
-const ASKED_TIME = 'how long the deposit will stay';
+const ASKED_TIME = 'how long the deposit will stay', ASKED_POSITION = 'which of their positions it is about', ASKED_POOL = 'which network the pool is on';
+/** One of those questions as the history keeps it: that FloFi asked, and nothing of what the person holds. */
+const askedAs = (asked: AgentTurnResult, line: string): AgentTurnResult => ({ ...asked, next: { ...asked.next, ...asked.next.draft ? { draft: { ...asked.next.draft, line } } : {}, transcript: asked.next.transcript.map((entry, at, all) => at === all.length - 1 ? { ...entry, text: COPILOT_TRANSCRIPT.asked + line } : entry) } });
+/** Whether the open question is one that came out of what was already read and compared: only the person can answer it, so nothing is read or quoted again for it. */
+export const placeAsked = ({ draft }: CopilotConversation): boolean => draft?.question != null && [ASKED_TIME, ASKED_POSITION, ASKED_POOL].includes(draft.line ?? '');
 /**
  * The open deposit with the market FloFi chose for it (`deposit-choice.ts`), as the ordinary proposal of that step with why it is there, or the time it depends on, asked with its answers. Null: the engine does
  * not make that very deposit of it, and the question stands.
@@ -1963,8 +1971,7 @@ export function answerDeposit(state: CopilotConversation, env: CopilotEnvironmen
   if (choice.kind === 'HORIZON') {
     const { text, options } = depositQuestion(choice, language), typed = stepTyped(extras, 0), goal = draft.intent.kind === 'GOAL', fills = options.map(({ label, days }) => ({ label, fill: { kind: 'EXTRAS' as const,
       extras: goal ? { ...extras, typed: { ...extras.typed, goal: { ...extras.typed?.goal, horizonDays: days } } } : withStepTyped(extras, 0, { ...typed, horizonDays: days }) } })), { relative: _relative, ...open } = draft; void _relative;
-    const asked = question(before, copilotCopy(language), text, options.map(option => option.label), { ...open, options: fills, amountFill: false }, [], { recall: ASKED_TIME });
-    return { ...asked, next: { ...asked.next, ...asked.next.draft ? { draft: { ...asked.next.draft, line: ASKED_TIME } } : {}, transcript: asked.next.transcript.map((entry, at, all) => at === all.length - 1 ? { ...entry, text: COPILOT_TRANSCRIPT.asked + ASKED_TIME } : entry) } };
+    return askedAs(question(before, copilotCopy(language), text, options.map(option => option.label), { ...open, options: fills, amountFill: false }, [], { recall: ASKED_TIME }), ASKED_TIME);
   }
   const { market, command: wanted } = choice.pick, amount = commandAmount(wanted), solana = market.execution.kind === 'EXECUTABLE' ? market.execution.market : null, network = networkIdentity(market.network)?.copilot ?? null;
   if (amount === null || !network) return null;
@@ -2003,20 +2010,18 @@ export function poolAsked(state: CopilotConversation, env: Pick<CopilotEnvironme
 export function answerPool(state: CopilotConversation, env: CopilotEnvironment, networks: readonly CopilotNetworkId[]): AgentTurnResult | null {
   const draft = state.draft, language = state.language === 'PT' ? 'PT' : 'EN', before = beforeQuestion(state), copy = POOL_COPY[language], [only] = networks;
   if (!draft || !only || !poolAsked(state, env) || contextChange(draft.snapshot, snapshotOf(env))) return null;
-  if (networks.length > 1) { const options = networks.slice(0, COPILOT_LIMITS.maxOptions).map(network => ({ label: COPILOT_NETWORK_LABEL[network], fill: { kind: 'ACTION' as const, patch: { network } } })); return sealed(question(before, copilotCopy(language), copy.which, options.map(option => option.label), { ...draft, options, amountFill: false }), env); }
+  if (networks.length > 1) { const options = networks.slice(0, COPILOT_LIMITS.maxOptions).map(network => ({ label: COPILOT_NETWORK_LABEL[network], fill: { kind: 'ACTION' as const, patch: { network } } })); return askedAs(question(before, copilotCopy(language), copy.which, options.map(option => option.label), { ...draft, options, amountFill: false }, [], { recall: ASKED_POOL }), ASKED_POOL); }
   const extras: Extras = { ...draft.extras, carried: [...new Set<CarriedField>([...draft.extras?.carried ?? [], 'network'])] }, made = sealed(tallied(resolveIntent(patchIntent(draft.intent, { network: only }), before, env, null, extras), env), env);
   return { ...made, reply: { ...made.reply, notes: [copy.where(networkOfCopilot(only).name), ...made.reply.notes] } };
 }
-const ASKED_POSITION = 'which of their positions it is about';
 /** The open request with the position it is about (`lending-choice.ts`), the question of which one, or that there is none. What it says of a position is for the person alone. */
 export function answerLoan(state: CopilotConversation, env: CopilotEnvironment, choice: LoanChoice): AgentTurnResult | null {
   const draft = state.draft, ask = loanAsked(state, env), language = state.language === 'PT' ? 'PT' : 'EN', before = beforeQuestion(state), m = copilotCopy(language);
   if (!draft || !ask || contextChange(draft.snapshot, snapshotOf(env))) return null;
-  if (choice.kind === 'NONE') return sealed(terminal(before, reply('ANSWER', loanRefusal(choice.why, ask.asset, language), { recall: UNPAID_TOLD }), UNPAID_TOLD), env);
+  if (choice.kind === 'NONE') return sealed(terminal(before, reply('ANSWER', loanRefusal(choice, ask.action, ask.asset, language), { recall: UNPAID_TOLD }), UNPAID_TOLD), env);
   if (choice.kind === 'SEVERAL') {
-    const options = choice.places.slice(0, COPILOT_LIMITS.maxOptions).map(place => { const { patch, extras } = atPlace(draft, place); return { label: loanOption(place, ask.action, language), fill: place.protocol === 'aave-v3' ? { kind: 'ACTION' as const, patch } : { kind: 'EXTRAS' as const, extras } }; });
-    const asked = question(before, m, loanQuestion(ask.action, language), options.map(option => option.label), { ...draft, options, amountFill: false }, [], { recall: ASKED_POSITION });
-    return { ...asked, next: { ...asked.next, ...asked.next.draft ? { draft: { ...asked.next.draft, line: ASKED_POSITION } } : {}, transcript: asked.next.transcript.map((entry, at, all) => at === all.length - 1 ? { ...entry, text: COPILOT_TRANSCRIPT.asked + ASKED_POSITION } : entry) } };
+    const listed = choice.places.slice(0, COPILOT_LIMITS.maxOptions), labels = loanOptions(listed, ask.action, language), options = listed.map((place, at) => { const { patch, extras } = atPlace(draft, place); return { label: labels[at]!, fill: place.protocol === 'aave-v3' ? { kind: 'ACTION' as const, patch } : { kind: 'EXTRAS' as const, extras } }; });
+    return askedAs(question(before, m, loanQuestion(ask.action, language), options.map(option => option.label), { ...draft, options, amountFill: false }, [], { recall: ASKED_POSITION }), ASKED_POSITION);
   }
   const { patch, extras } = atPlace(draft, choice.place), made = sealed(tallied(resolveIntent(patchIntent(draft.intent, patch), before, env, null, extras), env), env);
   return { ...made, reply: { ...made.reply, notes: [...loanNotes(choice, ask.action, language), ...made.reply.notes] } };
@@ -2155,6 +2160,10 @@ const UNPAID_TOLD = 'This request was not proposed. FloFi showed the person why.
 /** The balances have it, and a step of it cannot pay its network: said with the coin that is missing, and the proposal that could not run is not made. */
 export function refuseUnpaid(result: AgentTurnResult, env: CopilotEnvironment, { from, blocked }: Extract<FundingOutcome, { kind: 'NO_GAS' }>): AgentTurnResult {
   const copy = SOURCE_COPY[result.next.language]; return refuseFunding(result, env, from, { text: copy.blocked, said: UNPAID_TOLD, notes: [copy.noGas(blocked.map(item => `${item.symbol} · ${item.network}`).join(', '))] });
+}
+/** The repayment would be refused: it is more than the debt there, or all of one FloFi repays only in part. Said with the debt, before any money is brought for it. */
+export function refuseOver(result: AgentTurnResult, env: CopilotEnvironment, owed: FundingAmount, partial: boolean): AgentTurnResult {
+  const { language } = result.next; return refuseFunding(result, env, [], { text: overText('REPAY', `${shownAmount(owed.units.toString(), owed.decimals, language)} ${owed.symbol}`, owed.network, partial, language), said: UNPAID_TOLD, notes: [] });
 }
 /** The amount was a limit and the fees leave nothing that fits in it. The whole amount is not proposed in its place: it would take more than they allowed. */
 export const refuseLimit = (result: AgentTurnResult, env: CopilotEnvironment): AgentTurnResult => refuseFunding(result, env, [], { text: SOURCE_COPY[result.next.language].noFit, said: UNPAID_TOLD, notes: [] });
@@ -5913,6 +5922,7 @@ function authoredSequence(intent: CopilotIntentV2, plan: Extract<GoalPlan, { kin
     }
     const keptHere = kept(planned);
     if (planned.kind !== 'PLAN') return stopped(planned, intent, state, env, m, keptHere, [], index);
+    if (env.agent && planned.plan.derived) state = withDerived(state, env, planned.plan.derived);
     const outcome = proposalFromPlan(planned.plan, { workflow, context: env.context, wallet: env.wallet }, language);
     if (outcome.kind !== 'PROPOSAL') return stopped(outcome, intent, state, env, m, keptHere);
     if (!SEQUENCE_STEP_COMMANDS.includes(outcome.command.type)) return refused(state, m, m.compositionUnsupported);
@@ -6819,7 +6829,7 @@ function author(intent: CopilotIntentV2, actions: readonly CopilotAction[], comp
   // "All of it" is worked out already with room for what it can hold, so nothing is taken from it a second time.
   const holdsFees = extras.typed?.steps?.some(step => step.feesIncluded) || stepTyped(extras, 0).feesIncluded === true, limited = holdsFees && stepTyped(extras, 0).share?.kind !== 'ALL';
   if (holdsFees) notes = [...notes, SOURCE_COPY[language].feesApart];
-  const planned = planCopilotActions(actions, composition, grounding, env.wallet);
+  const planned = planCopilotActions(actions, composition, env.agent && env.sourceReads === true && !composition && activeNetworkScope() === 'PUBLIC_MAINNET' && isEmptyDraft(env.workflow) ? { ...grounding, placeReads: true } : grounding, env.wallet);
   if (planned.kind !== 'PLAN') return stopped(planned, draftIntent, state, env, m, kept, readNotes);
   const outcome = proposalFromPlan(planned.plan, env, language);
   if (outcome.kind !== 'PROPOSAL') return stopped(outcome, draftIntent, state, env, m, kept, readNotes);
@@ -6846,7 +6856,8 @@ function author(intent: CopilotIntentV2, actions: readonly CopilotAction[], comp
   const asked = state.askedAt ?? state.segment.length, request = state.segment.slice(0, asked).join('\n'), answers = state.segment.slice(asked).join('\n');
   // With the agent every field is the model's reading of the conversation, so none of them says what a word of the person means.
   const readings = env.learning && !env.agent ? proposalReadings(stepFields(changedSteps(env, command)[0]), request, answers, lexicon, carried) : [];
-  let proposed = propose(state, env, command, outcome.sentence, describe(outcome.sentence), [...notes, ...saved.notes, ...outcome.notes, ...used.map(entry => usedNote(entry, language))], label,
+  // All or half of a debt or a deposit is a figure of the position, whoever named the place.
+  let proposed = propose(env.agent && planned.plan.derived ? withDerived(state, env, planned.plan.derived) : state, env, command, outcome.sentence, describe(outcome.sentence), [...notes, ...saved.notes, ...outcome.notes, ...used.map(entry => usedNote(entry, language))], label,
     readings.length ? { readings, request } : null);
   if (proposed.reply.kind !== 'PROPOSAL') return proposed;
   const routeProfile = stepTyped(extras, 0).routeProfile;
