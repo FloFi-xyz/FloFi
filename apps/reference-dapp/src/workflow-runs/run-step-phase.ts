@@ -8,11 +8,10 @@
  * Presentation only, client-safe (no server import): a phase is never authority, and nothing here signs, submits or retries.
  */
 import { bridgeObservationPhase, workflowProgress, type ExecutionPhase } from '../domain/execution-phase';
+import { EVM_NETWORKS } from '@defi-workflow-engine/action-registry';
 
 /** The network a delivery lands on, by CAIP-2 chain (FloFi's EVM mainnets; anything else is shown as its chain id). */
-const NETWORK_LABEL: Readonly<Record<string, string>> = Object.freeze({ 'eip155:1': 'Ethereum', 'eip155:8453': 'Base', 'eip155:42161': 'Arbitrum One',
-  'eip155:4663': 'Robinhood Chain' });
-export const networkLabel = (chain: string) => NETWORK_LABEL[chain] ?? chain;
+export const networkLabel = (chain: string) => EVM_NETWORKS.of(chain)?.name ?? chain;
 type DeliveryLike = { readonly step: number; readonly chain: string; readonly state: string } | null | undefined;
 type RunLike = { readonly mode: string | null; readonly steps: readonly { readonly index: number; readonly state: string }[];
   readonly groups: readonly { readonly steps: readonly [number, number]; readonly chain: string; readonly state: string; readonly delivery?: DeliveryLike }[] };

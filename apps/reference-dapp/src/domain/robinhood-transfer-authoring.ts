@@ -6,6 +6,7 @@ import { NATIVE_TRANSFER_PROFILES, ROBINHOOD_TESTNET_TRANSFER, formatAssetAmount
 import { authoringAssetSymbol, resolveNetworkAsset } from './asset-catalogs';
 import { createSolanaTransferNodeFrom, solanaTransferDetails } from './solana-transfer-authoring';
 import { BITCOIN_TRANSFER_NETWORK, bitcoinTransferDetails, createBitcoinTransferNodeFrom } from './bitcoin-transfer-authoring';
+import { nativeCoinOf } from './network-registry';
 /**
  * The transfer networks: the native test-ETH self-transfers of RH-DEMO-001 Robinhood Testnet and BUILD-ETHEREUM-001 Ethereum
  * Sepolia, and (BUILD-RH-002) Robinhood Chain mainnet — native ETH or a catalog asset (USDG, WETH, Stock Tokens), to the
@@ -29,11 +30,13 @@ export const isSolanaTransferNetwork = (network: string): network is typeof SOLA
 export type RobinhoodTransferInput = { network: TransferNetwork; asset: string; amount: string; recipient: 'CONNECTED_OWNER' | string; decimals?: string; program?: SolanaTokenProgram };
 export const TRANSFER_NETWORKS: Readonly<Record<EvmTransferNetwork, NativeTransferProfile>> = Object.freeze(Object.fromEntries(NATIVE_TRANSFER_PROFILES.map(profile => [profile.network, profile])) as Record<EvmTransferNetwork, NativeTransferProfile>);
 const WEI = 10n ** 18n;
-/** Exact decimal ETH to wei; at most 18 decimals and never above the profile's cap. */
+/** An exact decimal amount of the network's own coin to its base units; at most the decimals that coin has and never above the profile's cap. */
 export function parseTransferAmount(value: string, profile: NativeTransferProfile = ROBINHOOD_TESTNET_TRANSFER): string {
-  if (typeof value !== 'string' || value.length > 80 || !/^(0|[1-9][0-9]*)(?:\.[0-9]{1,18})?$/.test(value)) throw new Error('TRANSFER_AMOUNT_INVALID');
-  const [whole, fraction = ''] = value.split('.');
-  const wei = BigInt(whole!) * WEI + BigInt(fraction.padEnd(18, '0'));
+  if (typeof value !== 'string' || value.length > 80 || !/^(0|[1-9][0-9]*)(?:\.[0-9]+)?$/.test(value)) throw new Error('TRANSFER_AMOUNT_INVALID');
+  const [whole, fraction = ''] = value.split('.'), decimals = nativeCoinOf(profile.chain)?.decimals;
+  if (decimals === undefined) throw new Error('TRANSFER_PROFILE_UNSUPPORTED');
+  if (fraction.length > decimals) throw new Error('TRANSFER_AMOUNT_INVALID');
+  const wei = BigInt(whole! + fraction.padEnd(decimals, '0'));
   if (wei <= 0n || wei > BigInt(profile.maximumValueWei)) throw new Error('TRANSFER_AMOUNT_INVALID');
   return wei.toString();
 }
@@ -65,7 +68,7 @@ export function createAuthoredTransfer(nodeId: string, input: RobinhoodTransferI
   const recipient = input.recipient === 'CONNECTED_OWNER' ? 'CONNECTED_OWNER' : typeof input.recipient === 'string' && RECIPIENT.test(input.recipient) ? input.recipient.toLowerCase() : null;
   if (!recipient || (recipient !== 'CONNECTED_OWNER' && !transferAllowsRecipients(profile))) throw new Error('TRANSFER_PROFILE_UNSUPPORTED');
   const symbol = transferAllowsTokens(profile) ? authoringAssetSymbol(profile.chain, input.asset) : input.asset;
-  if (symbol === 'ETH') return createNativeTransferNode(nodeId, { chain: profile.chain, amount: parseTransferAmount(input.amount, profile), recipient });
+  if (symbol === nativeCoinOf(profile.chain)?.symbol) return createNativeTransferNode(nodeId, { chain: profile.chain, amount: parseTransferAmount(input.amount, profile), recipient });
   if (!transferAllowsTokens(profile)) throw new Error('TRANSFER_PROFILE_UNSUPPORTED');
   const token = resolveNetworkAsset(profile.chain, { symbol });
   if (!token) throw new Error('ASSET_CATALOG_UNAVAILABLE');
@@ -89,7 +92,7 @@ export function transferDetails(node: SemanticWorkflow['nodes'][number]): Robinh
     const read = readTransferNode({ ...node, dependencies: [] });
     const network = (Object.keys(TRANSFER_NETWORKS) as EvmTransferNetwork[]).find(name => TRANSFER_NETWORKS[name]?.chain === read.fields.chain);
     if (!network) return null;
-    if (read.kind === 'NATIVE') return { network, asset: 'ETH', amount: formatEth(read.fields.amount), recipient: read.fields.recipient };
+    if (read.kind === 'NATIVE') { const coin = nativeCoinOf(read.fields.chain)!; return { network, asset: coin.symbol, amount: formatAssetAmount(read.fields.amount, coin.decimals), recipient: read.fields.recipient }; }
     const token = resolveNetworkAsset(read.fields.chain, { address: read.fields.token.address });
     // Presentation only: an unresolved asset keeps a neutral label rather than a guessed symbol.
     const symbol = token && (token.stock?.officialId ?? null) === read.fields.token.officialId ? token.symbol : read.fields.token.officialId ? 'Stock Token' : 'Token';

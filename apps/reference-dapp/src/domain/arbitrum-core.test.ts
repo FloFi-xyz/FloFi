@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ARBITRUM_ONE, discoverNetworkCapabilities, parseArbitrumTokenList, workflowAsset } from '@defi-workflow-engine/action-registry';
+import { ARBITRUM_ONE, discoverNetworkCapabilities, parseArbitrumTokenList, workflowAsset, EVM_NETWORKS } from '@defi-workflow-engine/action-registry';
 import { assetIdentity, networkMark } from './asset-identity';
 import { OFFICIAL_CATALOG_CHAINS, officialCatalogLoaded, registerNetworkCatalog, resetNetworkCatalogs, resolveAssetReference, resolveNetworkAsset } from './asset-catalogs';
 import { AUTHORING_CAPABILITIES, bridgeOffers, capabilityNetworks, catalogCapabilityNetworks } from './authoring-capabilities';
@@ -23,7 +23,10 @@ describe('BUILD-ARB-001 shared first-class recognition through shared runtime re
   it('resolves one canonical network, its existing icon and wallet identity, including natural-language vocabulary', () => {
     const network = networkIdentity(chain)!;
     for (const value of ['arbitrum-one', 'Arbitrum', 'Arbitrum One', 'Arbitrum (42161)']) expect(networkIdentity(value)).toBe(network);
-    expect(network).toMatchObject({ chain, name: ARBITRUM_ONE.name, environment: 'MAINNET', catalog: true, evm: ARBITRUM_ONE });
+    expect(network).toMatchObject({ chain, name: ARBITRUM_ONE.name, environment: 'MAINNET', catalog: true });
+    // Its chain facts are in its profile (BUILD-FLOFI-UNIVERSAL-NETWORK-ONBOARDING-001), the one place every network has them.
+    expect(EVM_NETWORKS.of(chain)).toMatchObject({ key: network.key, name: ARBITRUM_ONE.name, chainId: ARBITRUM_ONE.chainId, chainHex: ARBITRUM_ONE.chainHex, environment: 'MAINNET',
+      native: ARBITRUM_ONE.nativeCurrency, rpc: { endpoint: ARBITRUM_ONE.rpc }, explorer: ARBITRUM_ONE.explorer, officialSource: ARBITRUM_ONE.officialSource });
     expect(NETWORKS.filter(n => n.chain === chain)).toHaveLength(1);
     expect(new Set(NETWORKS.map(n => n.chain)).size).toBe(NETWORKS.length);
     expect(new Set(NETWORKS.map(n => n.key)).size).toBe(NETWORKS.length);

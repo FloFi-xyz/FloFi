@@ -18,7 +18,7 @@
 import { SOLANA_MAINNET_CHAIN, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import type { OhlcvSeries } from '../domain/onchain-activity.ts';
 import { knownPriceDecimals } from '../domain/price-assets.ts';
-import { networkIdentity } from '../domain/network-registry.ts';
+import { nativeCoinOf, networkIdentity } from '../domain/network-registry.ts';
 import { onchainNetwork, onchainTokenIdentity } from '../domain/onchain-market.ts';
 import { readMarketAsset } from './market-asset.ts';
 import { centsText, decimalText, perMilleShares, PORTFOLIO_HISTORY_ASSETS, PORTFOLIO_MAX_DAYS, priceEffectCents, signedCents, valueCents, type PortfolioAnalysis,
@@ -27,6 +27,7 @@ import { sumUsd, type PortfolioHolding, type WalletPortfolio } from '../domain/w
 import { marketData } from './market-data.ts';
 import { coinGeckoOnchain, ONCHAIN_CACHE_POLICIES, TOKEN_PRICE_BATCH, type CoinGeckoOnchainProvider, type OnchainRead } from './coingecko-onchain.ts';
 import { readWalletPortfolio } from './wallet-portfolio.ts';
+import { MARKET_ASSET_PLATFORMS } from '../domain/market-asset.ts';
 
 const CHAIN = SOLANA_MAINNET_CHAIN, WSOL = SOLANA_MAINNET_TOKENS.SOL.mint, DAY_MS = 86_400_000;
 /** A start price is the daily close nearest before the period's start, at most this much earlier (a token can skip days without swaps). */
@@ -67,8 +68,10 @@ export function createPortfolioIntelligence({ wallet = input => readWalletPortfo
   { wallet?: WalletReader; native?: typeof readMarketAsset; provider?: Provider; now?: () => number } = {}) {
   const book = quoteBooks.get(provider) ?? new Map<string, Held>();
   quoteBooks.set(provider, book);
-  // Ether is every EVM network's native coin: one quote serves them all.
-  const bookKey = (chain: string, mint: string) => mint === 'native' ? 'native' : `${chain}|${mint}`;
+  /** The coin a network pays in, by CoinGecko's own id for it: the networks that share it share one quote, and no other coin is ever read as it. */
+  const coinOf = (chain: string) => MARKET_ASSET_PLATFORMS[chain]?.native ?? chain;
+  const readNative = (chain: string) => native({ chain, asset: 'native', decimals: nativeCoinOf(chain)?.decimals ?? null });
+  const bookKey = (chain: string, mint: string) => mint === 'native' ? `native|${coinOf(chain)}` : `${chain}|${mint}`;
   const heldQuote = (chain: string, mint: string) => { const held = book.get(bookKey(chain, mint)); return held && now() < held.until ? held : null; };
   function hold(chain: string, mint: string, quote: ReferenceQuote | null, retrievedAt: string, maxAgeMs: number) {
     const key = bookKey(chain, mint);
@@ -114,10 +117,10 @@ export function createPortfolioIntelligence({ wallet = input => readWalletPortfo
         for (const mint of batches[i]!) market.failed.set(mint, reasonOf(read));
       }
     });
-    // Ethereum's native coin has no ERC-20 address. Never query (or attribute PnL to) WETH in its place. Ether is every EVM market network's
-    // native coin: one read per analysis serves them all. Its CoinGecko update time counts in the prices' age; an old or failed read says so.
+    // Ethereum's native coin has no ERC-20 address. Never query (or attribute PnL to) WETH in its place. One read per analysis
+    // serves every network that pays in the same coin. Its CoinGecko update time counts in the prices' age; an old or failed read says so.
     if (missing.includes('native')) {
-      const coin = await (nativeOnce ?? (() => native({ chain, asset: 'native', decimals: 18 })))();
+      const coin = await (nativeOnce ?? (() => readNative(chain)))();
       const priceUsd = coin?.kind === 'FOUND' && coin.asset.usd !== null ? decimalText(coin.asset.usd) : null;
       if (coin?.kind === 'FOUND' && priceUsd) {
         const at = coin.asset.updatedAt ?? null, age = at ? now() - Date.parse(at) : NaN;
@@ -145,7 +148,7 @@ export function createPortfolioIntelligence({ wallet = input => readWalletPortfo
   };
 
   function validIdentity(h: PortfolioHolding) {
-    if (h.native) return h.address === null && h.decimals === (h.chain === CHAIN ? 9 : 18);
+    if (h.native) return h.address === null && h.decimals === nativeCoinOf(h.chain)?.decimals;
     if (!h.address || onchainTokenIdentity(h.chain, h.address)?.address !== h.address) return false;
     const decimals = knownPriceDecimals(h.chain, h.address);
     return decimals === undefined || decimals === h.decimals;
@@ -157,13 +160,14 @@ export function createPortfolioIntelligence({ wallet = input => readWalletPortfo
    */
   async function marketsFor(groups: readonly { readonly chain: string; readonly mints: readonly string[] }[], admit: PortfolioAnalysisOptions['admit'], pnl: boolean) {
     const missing = groups.map(({ chain, mints }) => ({ chain, mints: mints.filter(mint => !heldQuote(chain, mint)) }));
-    const ether = missing.find(group => group.mints.includes('native'));
+    // Each coin is asked for on the first of its networks.
+    const coins = new Map(missing.filter(group => group.mints.includes('native')).map(({ chain }) => [coinOf(chain), chain] as const).reverse());
     const cost = missing.reduce((n, { mints }) => n + Math.ceil(mints.filter(m => m !== 'native').length / TOKEN_PRICE_BATCH)
-      + Number(pnl), ether ? 2 : 0);
+      + Number(pnl), 2 * coins.size);
     const refused = !!admit && cost > 0 && !await admit(cost);
-    const nativeRead = ether && !refused ? native({ chain: ether.chain, asset: 'native', decimals: 18 }).catch(() => null) : null;
+    const reads = new Map(refused ? [] : [...coins].map(([coin, chain]) => [coin, readNative(chain).catch(() => null)] as const));
     return { refused, markets: new Map(await Promise.all(groups.map(async ({ chain, mints }) =>
-      [chain, await prices(chain, mints, refused, nativeRead ? () => nativeRead : undefined)] as const))) };
+    { const read = reads.get(coinOf(chain)); return [chain, await prices(chain, mints, refused, read ? () => read : undefined)] as const; }))) };
   }
   const mintsOf = (holdings: readonly PortfolioHolding[], chains: readonly string[]) =>
     chains.map(chain => ({ chain, mints: [...new Set(holdings.filter(h => h.chain === chain && priceable(h)).map(priceMint))] }));

@@ -26,7 +26,7 @@ import { nativeTransferProfile, transferAllowsRecipients, transferAllowsContract
 export { ROBINHOOD_TESTNET_TRANSFER, ETHEREUM_SEPOLIA_TRANSFER, ROBINHOOD_MAINNET_TRANSFER, NATIVE_TRANSFER_PROFILES, nativeTransferProfile,
   type NativeTransferProfile } from '@defi-workflow-engine/action-registry';
 import { readTransferNode, supplyAddress, hashSupplyValue, TRANSFER_ACTION, type SemanticWorkflow, type ArtifactSet, type TransferFields,
-  type SimulationBundle, type AuthorizationPolicy, type StrategyManifest, type ExecutionPlan } from '@defi-workflow-engine/workflow-contracts';
+  type SimulationBundle, type AuthorizationPolicy, type StrategyManifest, type ExecutionPlan, evmNativeAsset } from '@defi-workflow-engine/workflow-contracts';
 import { rpcRecord, rpcHex, rpcUint, rpcHash, supplyHex, supplyHash, supplyArtifactHash } from './supply.js';
 import { nativeRecipientRefusal, ownerAccountCode } from './account-code.js';
 
@@ -165,7 +165,7 @@ async function l1FeeUpperBound(rpc: TransferRpc, profile: NativeTransferProfile,
 /** Only reads. eth_call and eth_estimateGas execute the exact transfer against ephemeral state. */
 export async function simulateNativeTransfer(workflow: SemanticWorkflow, accountInput: string, rpc: TransferRpc, now = Date.now()): Promise<NativeTransferReview> {
   const semanticHash = supplyArtifactHash('semantic-workflow', workflow);
-  const { node, read, profile } = transferFields(workflow), native = { chainId: profile.chain, nativeId: 'ETH', decimals: 18 };
+  const { node, read, profile } = transferFields(workflow), native = evmNativeAsset(profile.chain);
   const token = read.kind === 'TOKEN' ? read.fields.token : null;
   const intendedRecipient = read.fields.recipient === 'CONNECTED_OWNER' ? supplyAddress(accountInput) : supplyAddress(read.fields.recipient);
   const state = await readTransferState(rpc, profile, accountInput, now, token ? { address: token.address, officialId: token.officialId } : undefined, intendedRecipient);

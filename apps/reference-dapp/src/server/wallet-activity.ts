@@ -18,7 +18,7 @@
  * provider); any other token is counted as hidden. A network the deployment does not enable is OFF. Test runs use the MOCKED loopback fixture
  * (`GRYLOO_WALLET_ACTIVITY_HARNESS=MOCKED_LOOPBACK_ONLY`), which a hosted deployment never serves.
  */
-import { ARBITRUM_ONE, BASE_MAINNET, ETHEREUM_MAINNET, JUPITER_SOLANA_MAINNET, ROBINHOOD_CHAIN_MAINNET, SOLANA_MAINNET_TOKENS, type AssetCatalog } from '@defi-workflow-engine/action-registry';
+import { EVM_NETWORK_KEYS, EVM_NETWORKS, ARBITRUM_ONE, BASE_MAINNET, ETHEREUM_MAINNET, JUPITER_SOLANA_MAINNET, SOLANA_MAINNET_TOKENS, type AssetCatalog } from '@defi-workflow-engine/action-registry';
 import { SOLANA_TOKEN_2022_PROGRAM } from './solana-token-amount.ts';
 import type { SolanaRpc } from '@defi-workflow-engine/reference-compiler';
 import { CATALOG_NETWORKS, type CatalogNetworkId } from './catalog-networks.ts';
@@ -33,9 +33,14 @@ import { TEST_NETWORK_FLOW_REFUSAL } from './test-network-flows.ts';
 import type { SolanaAssetCatalog } from '../domain/solana-asset-catalog.ts';
 import { ACTIVITY_NETWORKS, classifyLegs, hiddenMoveKey, type ActivityCategory, type ActivityCoverage, type ActivityLeg, type ActivityNetworkId, type WalletActivityPage,
   type WalletTransfer } from '../domain/wallet-activity.ts';
+import { nativeUnitOf } from '../domain/network-registry.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 type EvmActivityNetwork = Exclude<CatalogNetworkId, 'robinhood'>;
+/** Whether the provider serves this network: its profile names the provider's subdomain. Without one there is no history to ask for. */
+const indexed = (network: CatalogNetworkId): network is EvmActivityNetwork => EVM_NETWORKS.named(network)!.rpc.alchemy !== null;
+/** A page's streams: the two directions of each network the provider serves, and Solana's accounts. */
+const STREAM = new RegExp(`^(?:${EVM_NETWORK_KEYS.filter(indexed).join('|')}):(?:IN|OUT)$|^solana:[1-9A-HJ-NP-Za-km-z]{32,44}$`);
 export const ACTIVITY_PAGE = 20, SOLANA_SIGNATURES_PER_ADDRESS = 10, SOLANA_TRANSACTIONS_PER_PAGE = 12, SOLANA_MAX_TOKEN_ACCOUNTS = 6;
 const BUDGET_MS = 10_000, CACHE_COMPLETE_MS = 30_000, CACHE_INCOMPLETE_MS = 5_000, CACHE_ENTRIES = 200, MAX_CURSOR = 4096;
 /** A read in flight is joined until it settles (bounded by the route's own 60 s limit), however long its networks take within their budgets. */
@@ -49,15 +54,12 @@ const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/, PAGE_KEY = /^[A-Za-z0-9_\-:.=+/]
 /** A Solana address stream not read yet on this page: it starts from its newest signature next time. */
 const FROM_NEWEST = '*';
 
-/** The Alchemy Transfers API subdomains of the EVM networks it serves for this deployment's key. */
-const ALCHEMY: Readonly<Record<EvmActivityNetwork, string>> = Object.freeze({ ethereum: 'eth-mainnet', base: 'base-mainnet', 'arbitrum-one': 'arb-mainnet' });
 /** Categories requested per network: "internal" is listed by the provider on Ethereum only. */
 const CATEGORIES: Readonly<Record<EvmActivityNetwork, readonly string[]>> = Object.freeze({ ethereum: ['external', 'internal', 'erc20'], base: ['external', 'erc20'],
   'arbitrum-one': ['external', 'erc20'] });
-const EXPLORER: Readonly<Record<CatalogNetworkId, string>> = Object.freeze({ ethereum: ETHEREUM_MAINNET.explorer, base: BASE_MAINNET.explorer, 'arbitrum-one': ARBITRUM_ONE.explorer,
-  robinhood: ROBINHOOD_CHAIN_MAINNET.explorer });
+const EXPLORER: Readonly<Record<CatalogNetworkId, string>> = Object.freeze(Object.fromEntries(EVM_NETWORKS.profiles.map(({ key, explorer }) => [key, explorer])) as Record<CatalogNetworkId, string>);
 const explorerTx = (base: string, hash: string) => `${base.replace(/\/$/, '')}/tx/${hash}`;
-const ACTIVITY_NAME: Readonly<Record<ActivityNetworkId, string>> = Object.freeze({ ethereum: 'Ethereum', base: 'Base', 'arbitrum-one': 'Arbitrum One', robinhood: 'Robinhood Chain', solana: 'Solana' });
+const ACTIVITY_NAME: Readonly<Record<ActivityNetworkId, string>> = Object.freeze({ ...Object.fromEntries(EVM_NETWORKS.profiles.map(({ key, name }) => [key, name])) as Record<CatalogNetworkId, string>, solana: 'Solana' });
 
 export type AlchemyCall = (network: EvmActivityNetwork, params: Readonly<Record<string, unknown>>, signal?: AbortSignal) => Promise<unknown>;
 export type WalletActivityCache = Map<string, { readonly at: number; readonly ttlMs: number; readonly value: Promise<WalletActivityPage> }>;
@@ -114,7 +116,7 @@ function openCursor(cursor: string | null | undefined, account: string, key: Uin
   if (v.f !== undefined && !(typeof v.f === 'number' && Number.isSafeInteger(v.f) && v.f >= 0 && v.f <= UNKNOWN_TIME)) throw new Error('ACTIVITY_CURSOR_INVALID');
   const streams: Record<string, string | null> = {};
   for (const [key, page] of Object.entries(v.s as Record<string, unknown>)) {
-    if (!/^(ethereum|base|arbitrum-one):(IN|OUT)$|^solana:[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(key) || !(page === null || page === FROM_NEWEST || typeof page === 'string' && (PAGE_KEY.test(page) || SIGNATURE.test(page))))
+    if (!STREAM.test(key) || !(page === null || page === FROM_NEWEST || typeof page === 'string' && (PAGE_KEY.test(page) || SIGNATURE.test(page))))
       throw new Error('ACTIVITY_CURSOR_INVALID');
     streams[key] = page;
   }
@@ -161,7 +163,7 @@ export function alchemyTransport(env: Env): AlchemyCall | null {
   if (!key) return null;
   return async (network, params, signal) => {
     admitAlchemyCall();
-    const response = await fetch(`https://${ALCHEMY[network]}.g.alchemy.com/v2`, { method: 'POST', cache: 'no-store', redirect: 'error',
+    const response = await fetch(`https://${EVM_NETWORKS.named(network)!.rpc.alchemy}.g.alchemy.com/v2`, { method: 'POST', cache: 'no-store', redirect: 'error',
       signal: signal ? AbortSignal.any([AbortSignal.timeout(8_000), signal]) : AbortSignal.timeout(8_000),
       headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'alchemy_getAssetTransfers', params: [params] }) });
@@ -238,7 +240,7 @@ async function readEvm(network: EvmActivityNetwork, owner: string, alchemy: Alch
         // listed by both streams is one movement.
         if (!known || (decimals !== null && decimals !== known.decimals)) { hiddenMoves.push(hiddenMoveKey(runtime.chain, hash, moved, logPosition(raw.uniqueId, hash))); continue; }
         asset = { symbol: known.symbol, decimals: known.decimals, address: known.address!.toLowerCase(), logo: known.logoUrl };
-      } else asset = { symbol: native?.symbol ?? 'ETH', decimals: native?.decimals ?? 18, address: null, logo: native?.logoUrl ?? null };
+      } else asset = { symbol: native?.symbol ?? nativeUnitOf(CATALOG_NETWORKS[network].chain).symbol, decimals: native?.decimals ?? nativeUnitOf(CATALOG_NETWORKS[network].chain).decimals, address: null, logo: native?.logoUrl ?? null };
       const unique = typeof raw.uniqueId === 'string' && raw.uniqueId.length <= 200 ? raw.uniqueId : `${hash}:${category}:${legs.length}`;
       legs.push({ id: `${runtime.chain}:${unique}`, network, networkName: runtime.name, chain: runtime.chain, direction: moved, category, asset,
         amount: units.toString(), counterparty: self ? null : to === owner ? from : to, transaction: hash, explorerUrl: explorerTx(EXPLORER[network], hash),
@@ -463,7 +465,7 @@ async function readUncached(account: ActivityAccount, continuation: Continuation
   // its earlier coverage stays as the History shows it.
   const finished = (network: ActivityNetworkId) => Boolean(previous) && Object.keys(previous!).some(k => k.startsWith(`${network}:`))
     && Object.entries(previous!).every(([k, v]) => !k.startsWith(`${network}:`) || v === null);
-  const networks: readonly ActivityNetworkId[] = (account.ecosystem === 'evm' ? ['ethereum', 'base', 'arbitrum-one', 'robinhood'] as const : ['solana'] as const)
+  const networks: readonly ActivityNetworkId[] = (account.ecosystem === 'evm' ? EVM_NETWORK_KEYS : ['solana'] as const)
     .filter(network => !finished(network));
   // Each network's gate and read share its time budget: a slow gate can never hold the page past it.
   const results = await Promise.all(networks.map(network => withDeadline(async (signal): Promise<ReadResult | ActivityCoverage> => {
@@ -472,7 +474,7 @@ async function readUncached(account: ActivityAccount, continuation: Continuation
     if (enabled === 'off') return off(network);
     // The loopback harness of a network has no recorded history: never presented as an empty one.
     if (enabled === 'harness') return unsupported(network, 'ACTIVITY_HARNESS_NOT_RECORDED');
-    if (network === 'robinhood') return unsupported(network, 'ACTIVITY_SOURCE_NOT_CONFIGURED');
+    if (network !== 'solana' && !indexed(network)) return unsupported(network, 'ACTIVITY_SOURCE_NOT_CONFIGURED');
     if (network === 'solana') {
       const rpc = seams.solanaRpc ? seams.solanaRpc() : sharedSolanaRpc(solanaRpcOverride(env.GRYLOO_SOLANA_RPC_URL, 'SOLANA_RPC_CONFIGURATION_INVALID') ?? JUPITER_SOLANA_MAINNET.rpc);
       const catalog = seams.solanaCatalog ? seams.solanaCatalog() : loadSolanaCatalog();

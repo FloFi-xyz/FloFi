@@ -35,7 +35,7 @@
  * never an estimate; anything received above it stays in the owner's account. Anything else is refused with a closed code. Its consumption mode
  * (`engine/workflow-bindings.ts` `consumption`) applies to that guarantee: a share of it, or a fixed amount it must cover before signing.
  */
-import { uniswapV3PoolAddress } from '@defi-workflow-engine/action-registry';
+import { EVM_NETWORKS, uniswapV3PoolAddress } from '@defi-workflow-engine/action-registry';
 import { encodeSwap, erc7710, nativeRecipientRefusal as recipientRefusal } from '@defi-workflow-engine/reference-compiler';
 import { resolveNetworkAsset } from '../domain/asset-catalogs';
 import { ARBITRUM_MAINNET_SWAP, BASE_MAINNET_SWAP, ETHEREUM_MAINNET_SWAP, ROBINHOOD_MAINNET_SWAP } from '../domain/public-testnet-swap.ts';
@@ -105,7 +105,7 @@ export type BuildResult<T> = { readonly ok: true; readonly value: T } | { readon
  * OP Stack chains among the user-funded mainnets (Base): every transaction also pays an L1 data fee, charged to the sender on top of
  * gasUsed × effectiveGasPrice and reported in its receipt as `l1Fee`. Arbitrum-family chains (Arbitrum One, Robinhood Chain) include it in gasUsed.
  */
-export const OP_STACK_CHAIN_IDS: ReadonlySet<number> = new Set([8453]);
+export const OP_STACK_CHAIN_IDS: ReadonlySet<number> = new Set(EVM_NETWORKS.profiles.filter(({ fees }) => fees.model === 'OP_STACK').map(({ chainId }) => chainId));
 /** The OP Stack GasPriceOracle predeploy and its `getL1FeeUpperBound(uint256 unsignedTxSize)` selector. */
 export const OP_GAS_PRICE_ORACLE = '0x420000000000000000000000000000000000000f', L1_FEE_UPPER_BOUND_SELECTOR = '0xf1c7a58b';
 export const chainIdOf = (chain: string): number => { const m = /^eip155:([1-9][0-9]{0,18})$/.exec(chain); if (!m) throw new Error('USER_FUNDED_CHAIN_INVALID'); return Number(m[1]); };

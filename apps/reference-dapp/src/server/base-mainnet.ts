@@ -11,14 +11,15 @@
  * the existing HTTPS override `GRYLOO_BASE_RPC_URL`. The token list is read from its pinned HTTPS endpoint without redirects, size-capped,
  * and validated fail-closed; it is never committed or replaced by a recorded copy.
  */
-import { BASE_MAINNET, BASE_TOKEN_LIST, parseBaseTokenList } from '@defi-workflow-engine/action-registry';
+import { BASE_TOKEN_LIST, EVM_NETWORKS, parseBaseTokenList } from '@defi-workflow-engine/action-registry';
 import { createEvmCatalogRuntime, EVM_CATALOG_RPC_METHODS, type EvmCatalogMode } from './evm-catalog-runtime.ts';
 export type BaseMainnetMode = EvmCatalogMode;
 export const BASE_MAINNET_HARNESS = Object.freeze({ rpc: 'http://127.0.0.1:8562/rpc', tokenList: 'http://127.0.0.1:8562/token-list' });
 export const BASE_MAINNET_RPC_METHODS = EVM_CATALOG_RPC_METHODS;
 export const BASE_LIQUIDITY_RPC_METHODS = Object.freeze([...BASE_MAINNET_RPC_METHODS, 'eth_simulateV1']);
-const runtime = createEvmCatalogRuntime({ ...BASE_MAINNET, prefix: 'BASE', tokenList: BASE_TOKEN_LIST, parse: parseBaseTokenList,
+export const baseRuntime = createEvmCatalogRuntime(EVM_NETWORKS.named('base')!, { tokenList: BASE_TOKEN_LIST, parse: parseBaseTokenList,
   userAgent: 'Flofi/BUILD-BASE-001 asset catalog', harness: BASE_MAINNET_HARNESS });
+const runtime = baseRuntime;
 export const baseMainnetMode = runtime.mode, baseOwnerExecutionEnabled = runtime.ownerExecutionEnabled, baseRpcUrl = runtime.rpcUrl,
   baseMainnetRpc = runtime.rpc, createBaseCatalogLoader = runtime.createCatalogLoader, baseSwapRuntime = runtime.swapRuntime,
   baseCatalogFor = runtime.catalogFor, baseAuthoringCatalog = runtime.authoringCatalog;

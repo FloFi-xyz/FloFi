@@ -12,6 +12,7 @@ import { catalogSwapKind, createCatalogSwapNode, isCatalogSwapNode, readCatalogS
 import { resolveNetworkAsset, ROBINHOOD_NETWORK } from './asset-catalogs';
 import { SWAP_PROFILES, type CatalogSwapProfile } from './public-testnet-swap';
 import { parseSlippage } from './swap-authoring';
+import { nativeCoinOf } from './network-registry';
 
 type Node = SemanticWorkflow['nodes'][number];
 export type CatalogSwapNetwork = CatalogSwapProfile['network'];
@@ -54,14 +55,15 @@ export function catalogSwapDetails(node: { readonly actionType: string; readonly
   let fields;
   try { fields = readCatalogSwapNode({ ...node as Node, dependencies: [] }); } catch { return null; }
   if (!network) return null;
-  const resolve = (ref: CatalogAssetRef) => ref.address === null ? resolveNetworkAsset(fields.chain, { symbol: 'ETH' }) : resolveNetworkAsset(fields.chain, { address: ref.address });
+  const coin = nativeCoinOf(fields.chain)?.symbol ?? 'Token';
+  const resolve = (ref: CatalogAssetRef) => ref.address === null ? resolveNetworkAsset(fields.chain, { symbol: coin }) : resolveNetworkAsset(fields.chain, { address: ref.address });
   const fromAsset = resolve(fields.input), toAsset = resolve(fields.output);
   // A resolved asset must still match the authored decimals (a listing change never relabels an authored amount).
   const label = (asset: CanonicalAsset | null, decimals: number, officialId: string | null) =>
     asset && asset.decimals === decimals && (asset.stock?.officialId ?? null) === officialId ? asset.symbol : officialId ? 'Stock Token' : 'Token';
-  // The native side is ETH by its canonical identity, also when no catalog is loaded (it is never a token address).
-  const from = fields.input.address === null ? 'ETH' : label(fromAsset, fields.input.decimals, fields.input.officialId);
-  const to = fields.output.address === null ? 'ETH' : label(toAsset, fields.output.decimals, fields.output.officialId);
+  // The native side is the network's coin by its canonical identity, also when no catalog is loaded (it is never a token address).
+  const from = fields.input.address === null ? coin : label(fromAsset, fields.input.decimals, fields.input.officialId);
+  const to = fields.output.address === null ? coin : label(toAsset, fields.output.decimals, fields.output.officialId);
   const stockSide = network !== ROBINHOOD_NETWORK ? null
     : from === 'USDG' && fields.output.officialId !== null ? 'destination' : to === 'USDG' && fields.input.officialId !== null ? 'source' : null;
   return { network, from, to, fromAsset, toAsset, units: fields.amount, amount: formatAssetAmount(fields.amount, fields.input.decimals),

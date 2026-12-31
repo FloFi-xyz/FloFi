@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Bounded read failover. A provider's answer about execution is authoritative; unavailable reads can use another configured path. */
+import { EVM_NETWORKS } from '@defi-workflow-engine/action-registry';
 import { chainBoundRpc, createBaseSepoliaReadRpc, createPooledReadRpc, pacedReadRpc, READ_ABANDONED, readPacingFor, RPC_METHOD_UNAVAILABLE } from './public-testnet-rpc.ts';
 import type { Rpc, RpcContext } from './public-testnet-service.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
-const names: Readonly<Record<number, string>> = { 1: 'ETHEREUM', 8453: 'BASE', 42161: 'ARBITRUM', 4663: 'ROBINHOOD', 84532: 'BASE_SEPOLIA', 421614: 'ARBITRUM_SEPOLIA', 11155111: 'ETHEREUM_SEPOLIA' };
-const alchemy: Readonly<Record<number, string>> = { 1: 'eth-mainnet', 8453: 'base-mainnet', 42161: 'arb-mainnet' };
+/** The name each network's settings carry, and Alchemy's subdomain where it serves it: a mainnet's are its profile's. */
+const testNames: Readonly<Record<number, string>> = { 84532: 'BASE_SEPOLIA', 421614: 'ARBITRUM_SEPOLIA', 11155111: 'ETHEREUM_SEPOLIA' };
+const nameOf = (chainId: number) => EVM_NETWORKS.of(chainId)?.rpc.configuration ?? testNames[chainId], alchemyOf = (chainId: number) => EVM_NETWORKS.of(chainId)?.rpc.alchemy ?? null;
 const BRIDGE_READ_LIMIT = 4;
 // User-Funded may add its own primary and the keyed fallback to an existing four-endpoint list.
 const USER_FUNDED_READ_LIMIT = 6;
@@ -19,8 +21,8 @@ const httpsUrl = (value: string): string => {
 };
 /** The read endpoints a deployment configures for a chain besides its primary, as written: its fallback list, then the keyed provider. */
 const configuredFallbacks = (chainId: number, env: Env): readonly string[] => [
-  ...env[`GRYLOO_${names[chainId]}_FALLBACK_RPC_URLS`]?.split(',').map(s => s.trim()).filter(Boolean) ?? [],
-  ...env.GRYLOO_ALCHEMY_API_KEY && alchemy[chainId] ? [`https://${alchemy[chainId]}.g.alchemy.com/v2/${encodeURIComponent(env.GRYLOO_ALCHEMY_API_KEY)}`] : []];
+  ...env[`GRYLOO_${nameOf(chainId)}_FALLBACK_RPC_URLS`]?.split(',').map(s => s.trim()).filter(Boolean) ?? [],
+  ...env.GRYLOO_ALCHEMY_API_KEY && alchemyOf(chainId) ? [`https://${alchemyOf(chainId)}.g.alchemy.com/v2/${encodeURIComponent(env.GRYLOO_ALCHEMY_API_KEY)}`] : []];
 export function bridgeRpcUrls(chainId: number, primary: string, env: Env, userFunded = false): readonly string[] {
   const urls = [...new Set([primary, ...configuredFallbacks(chainId, env)].map(httpsUrl))];
   if (urls.length > (userFunded ? USER_FUNDED_READ_LIMIT : BRIDGE_READ_LIMIT)) throw Error('ROUTER_RPC_CONFIGURATION_INVALID');

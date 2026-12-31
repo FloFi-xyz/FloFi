@@ -7,6 +7,7 @@
  */
 import { aaveLendingProfile, AAVE_V3_BASE, AAVE_V3_BASE_SEPOLIA, AAVE_V3_ETHEREUM_SEPOLIA, type AaveLendingProfile } from '@defi-workflow-engine/action-registry';
 import type { SupplyRpc } from '@defi-workflow-engine/reference-compiler';
+import { evmRpcOverride } from './evm-rpc-configuration.ts';
 import { currentReadMetrics, READ_ABANDONED, readPacingFor } from './public-testnet-rpc.ts';
 
 const methods = new Set(['eth_chainId', 'eth_blockNumber', 'eth_getBlockByNumber', 'eth_getCode', 'eth_getStorageAt', 'eth_call', 'eth_simulateV1',
@@ -107,6 +108,6 @@ export function createBaseLendingReadRpc(harness: boolean, env: Readonly<Record<
 /** Catalog mainnet lending uses the network's existing chain and RPC override; no lending-specific gate. */
 export function createCatalogLendingReadRpc(network: { chain: string; id: string }, harness: boolean, env: Readonly<Record<string, string | undefined>> = {}): SupplyRpc {
   const profile = aaveLendingProfile(network.chain);
-  const override = network.id === 'base' ? env.GRYLOO_BASE_RPC_URL : network.id === 'ethereum' ? env.GRYLOO_ETHEREUM_RPC_URL : env.GRYLOO_ARBITRUM_RPC_URL;
+  const override = evmRpcOverride(network.chain, env);
   return createSupplyReadRpc(harness, profile, override, readPacingFor(env, Boolean(override)).minIntervalMs ?? 150);
 }

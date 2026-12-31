@@ -11,6 +11,7 @@
  */
 import { keccak_256 } from '@noble/hashes/sha3.js';
 import { sha256 } from '@noble/hashes/sha2.js';
+import { evmNativeNetwork } from '@defi-workflow-engine/workflow-contracts';
 import { ARBITRUM_ONE } from './arbitrum-chain.js';
 import { ETHEREUM_MAINNET } from './ethereum-chain.js';
 import { NORA_BRS, NORA_BRS_SOURCE } from './nora-brs.js';
@@ -40,7 +41,7 @@ export type StockTokenDetails = {
   readonly trading: StockTrading;
 };
 export type CanonicalAsset = {
-  /** CAIP-19: `eip155:<id>/erc20:<address>` or `eip155:<id>/slip44:60` for native ETH. */
+  /** CAIP-19: `eip155:<id>/erc20:<address>`, or `eip155:<id>/slip44:<coin type>` for the native coin (60 is ether). */
   readonly id: string;
   readonly chain: string; readonly chainId: number; readonly network: string;
   readonly kind: AssetKind; readonly assetClass: AssetClass;
@@ -100,7 +101,14 @@ export const caip2ChainId = (chain: string): number => {
   return Number.isSafeInteger(id) ? id : fail('ASSET_CHAIN_INVALID');
 };
 export const erc20AssetId = (chain: string, address: string) => `${chain}/erc20:${address.toLowerCase()}`;
-export const nativeAssetId = (chain: string) => `${chain}/slip44:60`;
+/** The native coin's id: the coin type its network registers (`evm-native.ts` in workflow-contracts). A chain without a registered coin has none, never ether's. */
+export const nativeAssetId = (chain: string): string => { const network = evmNativeNetwork(chain); return network ? `${chain}/slip44:${network.coin.slip44}` : fail('ASSET_CHAIN_INVALID'); };
+/** A native asset of a registered network is exactly its coin; on any other chain only the shape of its id can be checked. */
+function nativeAssetValid(asset: { readonly id: string; readonly chain: string; readonly symbol: string; readonly decimals: number }): boolean {
+  const coin = evmNativeNetwork(asset.chain)?.coin;
+  return coin ? asset.id === nativeAssetId(asset.chain) && asset.symbol === coin.symbol && asset.decimals === coin.decimals
+    : asset.id.startsWith(`${asset.chain}/slip44:`) && /^(0|[1-9][0-9]{0,9})$/.test(asset.id.slice(asset.chain.length + 8));
+}
 export function contentSha256(bytes: Uint8Array | string): string { return hex(sha256(typeof bytes === 'string' ? new TextEncoder().encode(bytes) : bytes)); }
 
 /** An 18-decimal string strictly greater than zero, returned as an integer scaled by 1e18. */
@@ -124,8 +132,8 @@ export function createAssetCatalog(input: { readonly chain: string; readonly net
   for (const asset of input.assets) {
     if (asset.chain !== input.chain || asset.chainId !== chainId || asset.network !== input.network) fail('ASSET_CHAIN_MISMATCH');
     if (!Number.isSafeInteger(asset.decimals) || asset.decimals < 0 || asset.decimals > 36 || !SYMBOL.test(asset.symbol)) fail('ASSET_CATALOG_INVALID');
-    const expectedId = asset.kind === 'NATIVE' ? nativeAssetId(asset.chain) : asset.address && /^0x[0-9a-f]{40}$/.test(asset.address) ? erc20AssetId(asset.chain, asset.address) : fail('ASSET_CATALOG_INVALID');
-    if (asset.id !== expectedId || (asset.kind === 'NATIVE') !== (asset.address === null)) fail('ASSET_CATALOG_INVALID');
+    const identified = asset.kind === 'NATIVE' ? nativeAssetValid(asset) : asset.address && /^0x[0-9a-f]{40}$/.test(asset.address) ? asset.id === erc20AssetId(asset.chain, asset.address) : false;
+    if (!identified || (asset.kind === 'NATIVE') !== (asset.address === null)) fail('ASSET_CATALOG_INVALID');
     if (asset.assetClass === 'STOCK_TOKEN' ? !asset.stock || asset.kind !== 'ERC20' : asset.stock !== null) fail('ASSET_CATALOG_INVALID');
     const symbol = asset.symbol.toUpperCase();
     if (ids.has(asset.id) || (asset.address && addresses.has(asset.address)) || symbols.has(symbol) ||
@@ -220,7 +228,7 @@ export function createAssetRegistry(catalogs: readonly AssetCatalog[]): AssetReg
 
 /** The IR asset of a canonical asset (chain + address + decimals, or chain + native id + decimals). */
 export function workflowAsset(asset: CanonicalAsset): { chainId: string; address: string; decimals: number } | { chainId: string; nativeId: string; decimals: number } {
-  return asset.address ? { chainId: asset.chain, address: asset.address, decimals: asset.decimals } : { chainId: asset.chain, nativeId: 'ETH', decimals: asset.decimals };
+  return asset.address ? { chainId: asset.chain, address: asset.address, decimals: asset.decimals } : { chainId: asset.chain, nativeId: asset.symbol, decimals: asset.decimals };
 }
 /** Exact decimal text (no exponent, no rounding) to native units of an asset. */
 export function parseAssetAmount(text: unknown, decimals: number): string {

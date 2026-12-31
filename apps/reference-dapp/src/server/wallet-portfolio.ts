@@ -23,7 +23,7 @@
  *    wallet's entry.
  */
 import { CATALOG_NETWORKS, type CatalogNetworkId } from './catalog-networks.ts';
-import { AAVE_V3_MARKETS, JUPITER_LEND_MAINNET, JUPITER_SOLANA_MAINNET, NORA_BRS, SOLANA_MAINNET_TOKENS, underlyingShares, type AssetCatalog,
+import { AAVE_V3_MARKETS, EVM_NETWORKS as EVM_PROFILES, EVM_NETWORK_KEYS, JUPITER_LEND_MAINNET, JUPITER_SOLANA_MAINNET, NORA_BRS, SOLANA_MAINNET_TOKENS, underlyingShares, type AssetCatalog,
   type CanonicalAsset } from '@defi-workflow-engine/action-registry';
 import { decodeRpcAccount, decodeSplTokenAccount, readSolanaAccounts, verifySolanaCluster, type SolanaRpc } from '@defi-workflow-engine/reference-compiler';
 import { isSolanaPublicKey } from '@defi-workflow-engine/workflow-contracts';
@@ -52,7 +52,7 @@ type ReadMode = Exclude<PortfolioMode, 'off'>;
 export const MULTICALL3 = '0xca11bde05977b3631167028862be2a173976ca11';
 export const SELECTOR = Object.freeze({ aggregate3: '82ad56cb', getEthBalance: '4d2301cc', balanceOf: '70a08231' });
 /** The EVM catalog mainnets, in display order. */
-export const EVM_NETWORKS: readonly CatalogNetworkId[] = Object.freeze(['ethereum', 'base', 'arbitrum-one', 'robinhood']);
+export const EVM_NETWORKS: readonly CatalogNetworkId[] = EVM_NETWORK_KEYS;
 /** Listed tokens per `aggregate3` call, and the most listed tokens checked per network (the rest are reported as unchecked). */
 export const PORTFOLIO_CHUNK = 120, PORTFOLIO_MAX_TOKENS = 600;
 /** Read methods only: nothing here can sign, send or simulate. */
@@ -243,11 +243,11 @@ function listedTokens(catalog: AssetCatalog): CanonicalAsset[] {
     });
 }
 /**
- * The feed an EVM asset follows: the native asset and the canonical wrapped native follow ETH, a canonical USDC/USDT contract its own feed;
- * a token that merely shares a symbol follows none.
+ * The feed an EVM asset follows: the native asset and the canonical wrapped native follow the one their network's profile names, a canonical USDC/USDT contract
+ * its own feed; a token that merely shares a symbol follows none.
  */
-const evmPriceAsset = (chainId: string, asset: Pick<CanonicalAsset, 'kind' | 'address' | 'decimals'>): PortfolioPriceAsset | null =>
-  asset.kind === 'NATIVE' ? displayPriceAsset({ chainId, nativeId: 'ETH', decimals: asset.decimals })
+const evmPriceAsset = (chainId: string, asset: Pick<CanonicalAsset, 'kind' | 'address' | 'decimals' | 'symbol'>): PortfolioPriceAsset | null =>
+  asset.kind === 'NATIVE' ? displayPriceAsset({ chainId, nativeId: asset.symbol, decimals: asset.decimals })
     : asset.address ? displayPriceAsset({ chainId, address: asset.address, decimals: asset.decimals }) : null;
 
 /** One paced client per network endpoint for the whole process (BUILD-FLOFI-CHAT-E2E-DASHBOARD-UX-001 review): concurrent reads share its pacing. */
@@ -293,7 +293,7 @@ async function readEvmNetwork(id: CatalogNetworkId, mode: ReadMode, owner: strin
   const base = { networkId: id, network: runtime.name, chain: runtime.chain, provenance } as const;
   const holdings: HoldingDraft[] = [];
   if (native > 0n) {
-    const asset = nativeAsset ?? { kind: 'NATIVE' as const, assetClass: 'NATIVE' as const, symbol: 'ETH', name: 'Ether', decimals: 18, logoUrl: null };
+    const { native: coin } = EVM_PROFILES.named(id)!, asset = nativeAsset ?? { kind: 'NATIVE' as const, assetClass: 'NATIVE' as const, symbol: coin.symbol, name: coin.name, decimals: coin.decimals, logoUrl: null };
     holdings.push({ ...base, symbol: asset.symbol, name: asset.name, address: null, decimals: asset.decimals, ...raw(native.toString()), native: true,
       logo: asset.logoUrl, priceAsset: evmPriceAsset(runtime.chain, { ...asset, address: null }) });
   }
@@ -484,7 +484,8 @@ async function readAccount(account: PortfolioAccount, env: Env, seams: WalletPor
       const read = await withBudget(async signal => {
         mode = await resolveMode(id, signal).catch(() => { throw new Error(GATE_UNAVAILABLE); });
         if (mode === 'off') return null;
-        observe(id === 'solana' ? 'SOL' : 'ETH');
+        const feed = id === 'solana' ? 'SOL' : displayPriceAsset({ chainId: CATALOG_NETWORKS[id].chain, nativeId: EVM_PROFILES.named(id)!.native.symbol, decimals: EVM_PROFILES.named(id)!.native.decimals });
+        if (feed) observe(feed);
         return id === 'solana' ? readSolanaNetwork(mode, account.address, env, seams, now, signal) : readEvmNetwork(id, mode, account.address, env, seams, now, signal);
       }, remaining(), 'PORTFOLIO_READ_TIMEOUT');
       if (!read) return { network: unreadNetwork(id, 'NOT_ENABLED', 'NETWORK_NOT_ENABLED', null), holdings: [], unlisted: 0 };

@@ -705,7 +705,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       source: x.source, destination: { chainId: f.destination.chain, position: x.destination.position, recipientBalance: x.destination.recipientBalance,
         ...x.destination.tokenAccount ? { recipientTokenAccount: x.destination.tokenAccount } : {} },
       deadlines: { reviewExpiresAt: x.expiresAt, quoteExpiresAt: route.quote.expiresAt, orderDeadline: route.order.deadline },
-      feePolicy: flofiFeePolicy({ upperBound: x.networkFee, symbol: f.source.native.symbol as 'ETH' | 'SOL', decimals: f.source.native.decimals }),
+      feePolicy: flofiFeePolicy({ upperBound: x.networkFee, symbol: f.source.native.symbol, decimals: f.source.native.decimals }),
       authorizations: { sourceSignatures: x.signatures, destinationAuthorization: 'NONE' }, artifacts: x.artifacts };
     return { ...review, commitment: universalReviewCommitment(review as UniversalReview) };
   }

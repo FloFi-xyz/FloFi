@@ -14,18 +14,22 @@
  *
  * A fee is an ESTIMATE of an ordinary step at the network's gas price now, never a quote. Without a gas price it is UNKNOWN, and never zero. Money is counted in millionths of a dollar, rounded up.
  *
+ * A network's coin, its decimals and its price come from `nativeCoinOf`: no network is taken to pay in ETH. A coin without a price leaves the dollars unknown and the coin's own figure standing.
+ *
  * Pure: no read, no clock, no provider call, and nothing here authorizes, reserves or pays a fee.
  */
 import { TOKEN_GAS_BY_CHAIN, selectGasMechanism, type TokenGasMechanism } from '../gas-abstraction/mechanism';
 import { nativeReserveOf } from './native-reserve';
-import type { NetworkIdentity } from './network-registry';
+import { EVM_NETWORKS } from '@defi-workflow-engine/action-registry';
+import { nativeCoinOf, type NativeCoin, type NetworkIdentity } from './network-registry';
 import { canonicalStablecoin } from './price-assets';
 import type { SequenceAsset } from './workflow-sequence';
 
 /** What this deployment offers, with nothing secret in it (`server/network-fee-facts.ts`). A network without a gas price was not read. */
 export type NetworkFeeFacts = { /** Wei, by CAIP-2 chain. */ readonly gasPrice: Readonly<Record<string, string>>; /** Where Circle's paymaster is on. */ readonly circle: readonly string[]; /** The tokens Kora takes. Empty: off. */ readonly kora: readonly string[];
   /** Where 0x Gasless is on. */ readonly gasless: readonly string[]; /** Bridges a group of steps can carry, `source>destination`. */ readonly bridges: readonly string[] };
-export type FeePrices = { readonly ETH?: string | undefined; readonly SOL?: string | undefined };
+/** Dollars of one coin, by the coin's own symbol (one symbol is one coin in the registry). A coin that is not here has no price. */
+export type FeePrices = Readonly<Partial<Record<string, string | undefined>>>;
 export type FeeAction = 'TRANSFER' | 'SWAP' | 'BRIDGE' | 'SUPPLY';
 export type FeeStep = { readonly action: FeeAction; readonly network: NetworkIdentity; readonly spends: SequenceAsset; readonly amount: bigint; /** The chain it ends on, when that is another one. */ readonly to?: string | undefined;
   /** That bridge is one a group of steps can carry. */ readonly grouped?: boolean | undefined;
@@ -37,7 +41,7 @@ export type FeeWallet = { readonly native: bigint | null; readonly tokens: reado
 export type FeeRefusal = 'NOT_COMPATIBLE' | 'NOT_CONFIGURED' | 'NEEDS_PLAN' | 'NO_BALANCE';
 type Cost = { /** In the network's coin. Null: unknown. */ readonly native: bigint | null; /** In millionths of a dollar. Null: unknown. */ readonly usd: bigint | null;
   /** BUILD-FLOFI-UFA-006: the most of the coin a wallet is asked to allow for it: the gas of the batch around the step, its limit above that, and twice the gas price (`user-funded/groups.ts`). */ readonly most: bigint | null; /** What a route charges of the coin beside its gas, already in the two above. */ readonly asks: bigint };
-export type FeeWay = Cost & { readonly coin: 'ETH' | 'SOL'; readonly network: string } & (
+export type FeeWay = Cost & { /** The symbol of the network's own coin. */ readonly coin: string; readonly network: string } & (
   /** `sure`: more than an ordinary fee is there. Otherwise there is some, and it may fall short. */
   | { readonly kind: 'NATIVE'; readonly sure: boolean }
   /** `keep`: what is set aside of that token for the fee, beside what the step spends. Null: it comes out of the trade itself. `depends`: only some wallets can sign it. */
@@ -50,8 +54,8 @@ export type FeeWay = Cost & { readonly coin: 'ETH' | 'SOL'; readonly network: st
 /** Gas of an ordinary step with its token approval, from what these operations use on chain. Only an estimate: the Review has the simulated figure. */
 const GAS: Readonly<Record<FeeAction, bigint>> = Object.freeze({ TRANSFER: 65_000n, SWAP: 235_000n, BRIDGE: 255_000n, SUPPLY: 305_000n });
 const NATIVE_TRANSFER_GAS = 21_000n;
-/** What posting to Ethereum adds: Arbitrum and Robinhood Chain count it as gas, Base charges it beside. Half as much gas again is left for it, and when Ethereum is busy it can be more. */
-const POSTS: ReadonlySet<string> = new Set(['eip155:8453', 'eip155:42161', 'eip155:4663']);
+/** Whether posting to Ethereum adds to its fee: Arbitrum and Robinhood Chain count it as gas, Base charges it beside. Half as much gas again is left for it, and when Ethereum is busy it can be more. */
+const posts = (chain: string): boolean => { const model = EVM_NETWORKS.of(chain)?.fees.model; return model !== undefined && model !== 'L1'; };
 /** A signature and an ordinary priority fee, and the rent of a new token account. */
 const SOLANA_FEE = 105_000n, SOLANA_RENT = 2_039_280n;
 /** What an account on Solana must keep to exist: no fee can be paid out of it. */
@@ -67,7 +71,8 @@ const KORA_ROOM = 3n, LEAST_KEPT = 500_000n;
 const CIRCLE_GAS = Object.freeze({ fixed: 755_000n, calls: 18n, price: 304n });
 /** The call and the allowance a batch adds around its steps, and how far its gas limit goes above the estimate. */
 const BATCH_GAS = 60_000n;
-const NATIVE_DECIMALS = { ETH: 18, SOL: 9 } as const;
+/** The coin of a step's network. A network without one is refused where it is registered, so it never reaches a fee. */
+const coinOf = (network: NetworkIdentity): NativeCoin => { const coin = nativeCoinOf(network.chain); if (!coin) throw new Error('NETWORK_COIN_UNREGISTERED'); return coin; };
 
 /** Units of a token in millionths of a dollar, rounded up: a cost is never said to be less than it is. */
 export function usdOf(units: bigint, decimals: number, price: string | undefined): bigint | null {
@@ -78,18 +83,18 @@ export function usdOf(units: bigint, decimals: number, price: string | undefined
 }
 /** What an ordinary step costs its network now. */
 export function networkFee(step: FeeStep, facts: NetworkFeeFacts | null, prices: FeePrices): Cost {
-  const solana = step.network.chain.startsWith('solana:'), coin = solana ? 'SOL' as const : 'ETH' as const, price = facts?.gasPrice[step.network.chain];
+  const solana = step.network.chain.startsWith('solana:'), coin = coinOf(step.network), price = facts?.gasPrice[step.network.chain];
   const at = price !== undefined && /^[1-9]\d{0,20}$/.test(price) ? BigInt(price) : null, own = solana ? SOLANA_FEE + (step.opensAccount ? SOLANA_RENT : 0n) : at === null ? null : gasOf(step) * at;
   const native = own === null ? null : own + (step.asks ?? 0n), most = own === null ? null : (solana ? own + SOLANA_FEE + rentAllowed(step) : (gasOf(step) + BATCH_GAS) * 3n * at!) + (step.asks ?? 0n);
-  return { native, most, asks: step.asks ?? 0n, usd: native === null ? null : usdOf(native, NATIVE_DECIMALS[coin], prices[coin]) };
+  return { native, most, asks: step.asks ?? 0n, usd: native === null ? null : usdOf(native, coin.decimals, prices[coin.symbol]) };
 }
 /** What that most is worth, in millionths of a dollar. */
 export const mostUsd = ({ native, usd, most }: Pick<Cost, 'native' | 'usd' | 'most'>): bigint | null => native === null || usd === null || most === null || native === 0n ? null : (usd * most + native - 1n) / native;
 /** Gas of an ordinary step on its network, with what posting it to Ethereum adds. */
-const gasOf = (step: FeeStep): bigint => (step.action === 'TRANSFER' && step.spends.address === null ? NATIVE_TRANSFER_GAS : GAS[step.action]) * (POSTS.has(step.network.chain) ? 3n : 2n) / 2n;
+const gasOf = (step: FeeStep): bigint => (step.action === 'TRANSFER' && step.spends.address === null ? NATIVE_TRANSFER_GAS : GAS[step.action]) * (posts(step.network.chain) ? 3n : 2n) / 2n;
 /** The part of a token that must be there for this step's fee now. Null: no price. */
 function setAside(step: FeeStep, mechanism: 'CIRCLE_USDC_PAYMASTER' | 'PIMLICO_KORA_SPL_FEE', cost: Cost, price: string | undefined, prices: FeePrices): bigint | null {
-  const needs = mechanism === 'PIMLICO_KORA_SPL_FEE' ? cost.usd === null ? null : cost.usd * KORA_ROOM : cost.native === null || price === undefined ? null : usdOf((CIRCLE_GAS.fixed + gasOf(step) * CIRCLE_GAS.calls / 10n) * CIRCLE_GAS.price / 100n * BigInt(price), 18, prices.ETH);
+  const needs = mechanism === 'PIMLICO_KORA_SPL_FEE' ? cost.usd === null ? null : cost.usd * KORA_ROOM : cost.native === null || price === undefined ? null : usdOf((CIRCLE_GAS.fixed + gasOf(step) * CIRCLE_GAS.calls / 10n) * CIRCLE_GAS.price / 100n * BigInt(price), coinOf(step.network).decimals, prices[coinOf(step.network).symbol]);
   const keep = needs === null ? null : needs > LEAST_KEPT ? needs : LEAST_KEPT;
   // What was agreed to is set aside while it is at least four fifths of that: gas moves between the review and the claim, and there is room for that much in it.
   return keep !== null && step.agreed !== undefined && step.agreed * 5n >= keep * 4n ? step.agreed : keep;
@@ -130,7 +135,7 @@ function tokenWay(step: FeeStep, wallet: FeeWallet, facts: NetworkFeeFacts, cost
 
 /** The way this step's network fee is paid, from what the wallet has now. What another step is to bring to this network is never counted on for it, except the token the step itself is given. */
 export function feeWay(step: FeeStep, wallet: FeeWallet, facts: NetworkFeeFacts | null, prices: FeePrices): FeeWay {
-  const { chain } = step.network, cost = networkFee(step, facts, prices), base = { ...cost, coin: chain.startsWith('solana:') ? 'SOL' as const : 'ETH' as const, network: step.network.name };
+  const { chain } = step.network, cost = networkFee(step, facts, prices), base = { ...cost, coin: coinOf(step.network).symbol, network: step.network.name };
   if (wallet.native === null) return { ...base, kind: 'UNKNOWN', empty: false };
   // Without a gas price, the reserve FloFi leaves for fees there.
   const enough = surely(step, cost) ?? nativeReserveOf(step.network.key), sure = enough !== null && wallet.native >= enough;

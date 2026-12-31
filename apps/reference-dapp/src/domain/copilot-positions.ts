@@ -10,7 +10,7 @@
  * acts on a position by itself.
  */
 import { shortTokenDecimal } from './token-amount-display';
-import { ARBITRUM_ONE_TRANSFER, BASE_MAINNET_TRANSFER, ETHEREUM_MAINNET_TRANSFER, ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY as ORCA, ROBINHOOD_MAINNET_TRANSFER,
+import { EVM_NETWORKS, ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY as ORCA,
   UNISWAP_CATALOG_DEPLOYMENTS, uniswapCatalogDeployment } from '@defi-workflow-engine/action-registry';
 import type { ConcentratedLiquidityManagement } from '@defi-workflow-engine/workflow-contracts';
 import { LIQUIDITY_POSITION_OPERATIONS, liquidityPositionKey, liquidityPositionRefValid, type LiquidityPositionManageability, type LiquidityPositionOperation,
@@ -301,12 +301,9 @@ export function positionSlippageBps(ref: Pick<LiquidityPositionRef, 'protocol' |
 /** A workflow's position-management step as `workflow-steps` reads it: protocol, chain and network, the pool's pair and fee tier, and the marker. */
 export type PositionManagementStep = { readonly protocol: LiquidityPositionRef['protocol']; readonly chain: string; readonly network: string; readonly tokenA: string;
   readonly tokenB: string; readonly fee: number; readonly management: ConcentratedLiquidityManagement };
-/** CAIP-2 chain → the confirmations the Uniswap position runtime waits for before it records a mainnet result (each network's transfer profile depth). */
-const EVM_CONFIRMATIONS: Readonly<Record<string, number>> = Object.freeze(Object.fromEntries([BASE_MAINNET_TRANSFER, ARBITRUM_ONE_TRANSFER, ETHEREUM_MAINNET_TRANSFER,
-  ROBINHOOD_MAINNET_TRANSFER].map(profile => [profile.chain, profile.minimumConfirmations])));
 /** How deep a position operation's one transaction must be before FloFi records its result: EVM confirmations, or Solana finality (the Orca reconciler). */
 export function positionConfirmations(ref: Pick<LiquidityPositionRef, 'protocol' | 'chain'>): number | 'FINALIZED' | null {
-  return isSolanaPositionProtocol(ref.protocol) ? 'FINALIZED' : EVM_CONFIRMATIONS[ref.chain] ?? null;
+  return isSolanaPositionProtocol(ref.protocol) ? 'FINALIZED' : EVM_NETWORKS.of(ref.chain)?.confirmations ?? null;
 }
 type StepCopy = {
   readonly position: (protocol: string, id: string, pair: string, network: string) => string; readonly collect: (what: string) => string;

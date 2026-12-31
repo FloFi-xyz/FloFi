@@ -60,7 +60,11 @@ describe('Ethereum Sepolia native test-ETH self-transfer', () => {
     try {
       const robinhoodOnly = createRobinhoodTransferService({ rpc: createRobinhoodTransferChain().rpc, journalDir, provenance: 'MOCKED' });
       await expect(robinhoodOnly.simulate(workflow(), owner)).rejects.toThrow('TRANSFER_NETWORK_UNAVAILABLE');
-      await expect(robinhoodOnly.simulate(workflow('eip155:137'), owner)).rejects.toThrow('TRANSFER_NETWORK_UNSUPPORTED');
+      // No node is made for a chain nobody registered, and the service refuses by itself a draft that says it is on one.
+      expect(() => workflow('eip155:137')).toThrow('TRANSFER_NETWORK_UNSUPPORTED');
+      const moved = JSON.parse(JSON.stringify(workflow()).replaceAll(ETH, 'eip155:137')) as SemanticWorkflow;
+      expect(moved.nodes[0]!.chainId).toBe('eip155:137');
+      await expect(robinhoodOnly.simulate(moved, owner)).rejects.toThrow('TRANSFER_NETWORK_UNSUPPORTED');
     } finally { await rm(journalDir, { recursive: true, force: true }); }
   });
   it('enables each network only by its own flag; the harness serves both', () => {

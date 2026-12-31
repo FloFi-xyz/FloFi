@@ -15,7 +15,7 @@
  * token (`readinessDetailAuthorized`, `FLOFI_READINESS_TOKEN`). Branch, region, runtime, tenant, schema, flows, Copilot mode, simulation
  * capacity and endpoint kinds are operational reconnaissance, and the probe spends paid RPC quota.
  */
-import { AAVE_V3_BASE_SEPOLIA, AAVE_V3_ETHEREUM_SEPOLIA, CROSSCHAIN_ROUTER_BASE_ARBITRUM as ROUTER, CROSSCHAIN_ROUTER_BASE_SEPOLIA_ARBITRUM_SEPOLIA as ROUTER_TESTNET,
+import { EVM_NETWORKS, AAVE_V3_BASE_SEPOLIA, AAVE_V3_ETHEREUM_SEPOLIA, CROSSCHAIN_ROUTER_BASE_ARBITRUM as ROUTER, CROSSCHAIN_ROUTER_BASE_SEPOLIA_ARBITRUM_SEPOLIA as ROUTER_TESTNET,
   JUPITER_SOLANA_MAINNET, ORCA_WHIRLPOOLS_DEVNET, ROBINHOOD_TESTNET_TRANSFER } from '@defi-workflow-engine/action-registry';
 import type { FlowName } from '../../backend/flows.ts';
 import { copilotConfig, copilotTuning } from './copilot-service.ts';
@@ -106,7 +106,7 @@ export function readinessProbes(env: Env): readonly Probe[] {
     ...userFundedProbes(env),
   ];
 }
-const USER_FUNDED_NAMES: Readonly<Record<string, string>> = Object.freeze({ 'eip155:1': 'ethereum', 'eip155:8453': 'base', 'eip155:42161': 'arbitrum', 'eip155:4663': 'robinhood' });
+const USER_FUNDED_NAMES: Readonly<Record<string, string>> = Object.freeze(Object.fromEntries(EVM_NETWORKS.profiles.map(({ chain, rpc }) => [chain, rpc.configuration.toLowerCase()])));
 /**
  * P0 universal execution: the read endpoints user-funded groups simulate their wallet batches on (`FLOFI_USER_FUNDED_RPC_<id>`, else
  * `FLOFI_DELEGATION_RPC_<id>` and the bridge's configured fallbacks), for every opted-in EVM chain. A chain whose primary endpoint is

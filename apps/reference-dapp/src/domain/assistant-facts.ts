@@ -20,6 +20,7 @@ import { conversationReview, type LifecycleView } from './conversation-lifecycle
 import type { Workflow } from './initial-workflow';
 import { projectSimulation, simulationAmount, SIMULATION_AVAILABILITY_CHECKING } from './simulation-presentation';
 import { workflowSteps, type WorkflowStep } from './workflow-steps';
+import { isEvmNativeAsset } from '@defi-workflow-engine/workflow-contracts';
 
 const FEE_RATE = `${(PLATFORM_FEE_BPS / 100).toFixed(2)}%`, NATIVE_ETH = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
 type Node = Workflow['nodes'][number];
@@ -76,7 +77,7 @@ export function platformFeeFacts(workflow: Workflow, context: ReviewContext): Pl
       const spends = one.userConstraints.filter(item => item.kind === 'MAXIMUM_INPUT') as unknown as { quantity: { asset: { chainId: string; address?: string; nativeId?: string; decimals: number } } }[];
       if (spends.length !== 1 || part.symbols.length !== 1) continue;
       const asset = spends[0]!.quantity.asset, evm = asset.chainId.startsWith('eip155:');
-      const address = asset.address ? (evm ? asset.address.toLowerCase() : asset.address) : asset.nativeId === 'ETH' && evm ? NATIVE_ETH : asset.nativeId === 'SOL' && !evm ? SOLANA_MAINNET_TOKENS.SOL.mint : null;
+      const address = asset.address ? (evm ? asset.address.toLowerCase() : asset.address) : isEvmNativeAsset(asset) ? NATIVE_ETH : asset.nativeId === 'SOL' && !evm ? SOLANA_MAINNET_TOKENS.SOL.mint : null;
       if (asset.chainId === line.chainId && asset.decimals === line.decimals && address === line.address) return part.symbols[0]!;
     }
     return resolveNetworkAsset(line.chainId, { address: line.address })?.symbol ?? null;

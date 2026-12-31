@@ -15,6 +15,7 @@ import { solanaNotSubmittedReason } from './solana-refusal';
 import type { SolanaWalletChange } from '@defi-workflow-engine/reference-compiler';
 import { JUPITER_PERPS_MAINNET } from '@defi-workflow-engine/action-registry';
 import { solanaLendingRepayOutcome, type SolanaLendingObservedFacts } from './solana-lending-review';
+import { nativeUnitOf } from './network-registry';
 
 export type EvidenceIdentifier = { label: string; value: string; kind: 'transaction' | 'order' | 'reference'; chain?: string; explorer?: string | null; status?: string;
   /** P0 hotfix: `{0}` of a status worded by its phase (a network name). */ statusArgs?: readonly string[] };
@@ -48,7 +49,7 @@ export function projectExecutionEvidence(source: ExecutionLifecycleSource, progr
     const expected = simulationAmount(planned, decimals, symbol);
     if (expected !== null) op(id).comparisons.push({ label, planned: expected, actual: value });
   };
-  const fee = (id: string, chain: string, hash: string | null | undefined, units: string | null | undefined, decimals = 18, symbol = 'ETH') => {
+  const fee = (id: string, chain: string, hash: string | null | undefined, units: string | null | undefined, decimals = nativeUnitOf(chain).decimals, symbol = nativeUnitOf(chain).symbol) => {
     // One cost per chain/transaction. L1 cost is already included in gasCostWei.
     if (hash && validUnits(units)) costs.set(`${chain}/${hash}`, { operation: id, chain, units, decimals, symbol });
   };
@@ -444,7 +445,7 @@ export function projectExecutionEvidence(source: ExecutionLifecycleSource, progr
         const moved = record.review.recipient === record.review.account ? record.review.value : (BigInt(observed.facts.tokenBalanceBefore) - BigInt(observed.facts.tokenBalanceAfter)).toString();
         amount('transfer', 'Actual transferred', moved, record.review.asset.decimals, resolveNetworkAsset(record.review.chain, { address: record.review.asset.token })?.symbol ?? 'Token', record.review.value);
       } else if (record.attempt?.reconciled && observed?.verdict === 'RECONCILED' && typeof observed.transaction?.value === 'string' && /^0x[0-9a-f]+$/i.test(observed.transaction.value)) {
-        amount('transfer', 'Actual transferred', BigInt(observed.transaction.value).toString(), 18, 'ETH', record.review.value);
+        amount('transfer', 'Actual transferred', BigInt(observed.transaction.value).toString(), nativeUnitOf(record.review.chain).decimals, nativeUnitOf(record.review.chain).symbol, record.review.value);
       } break;
     }
     case 'fork-swap': {
@@ -456,7 +457,7 @@ export function projectExecutionEvidence(source: ExecutionLifecycleSource, progr
       }
       if (actual?.outcome === 'RECONCILED') amount('step-swap', 'Actual received', actual.observedOut, prepared.decimalsOut, prepared.symbolOut);
       // totalFee is a run aggregate; never add it again to receipt-level fees.
-      fee('', 'eip155:31337', progress.runKey, actual?.totalFee);
+      fee('', 'eip155:31337', progress.runKey, actual?.totalFee, 18, 'ETH');
       allowance(actual?.residualAllowance); break;
     }
     case 'fork-pool': {
@@ -466,7 +467,7 @@ export function projectExecutionEvidence(source: ExecutionLifecycleSource, progr
         identifier('liquidity', attempt.stepId?.startsWith('approve-') ? 'Approval transaction' : 'Action transaction', attempt.transactionHash, 'transaction', 'eip155:31337', attempt.state);
         failure('liquidity', attempt.state, attempt.transactionHash);
       }
-      fee('', 'eip155:31337', progress.runKey, actual?.totalEthFee);
+      fee('', 'eip155:31337', progress.runKey, actual?.totalEthFee, 18, 'ETH');
       if (actual?.outcome === 'RECONCILED') {
         for (const [units, decimals, symbol] of [[actual.amountWeth, 18, 'WETH'], [actual.amountUsdc, 6, 'USDC']] as const) {
           if (typeof units === 'string' && /^-?(0|[1-9][0-9]*)$/.test(units)) amount('liquidity', units.startsWith('-') ? 'Actual liquidity deposited' : 'Actual received', units.replace(/^-/, ''), decimals, symbol);

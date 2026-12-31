@@ -39,7 +39,11 @@ import type { useUniversalRouter } from '../state/universal-router-store';
 import { gaslessLifecycleState } from './gas-payment';
 import { plannedSwapRequests, quoteDecimals } from './public-testnet-swap';
 import { transferDetails } from './robinhood-transfer-authoring';
+import { nativeUnitOf } from './network-registry';
 import { lendingView } from './supply-authoring';
+
+/** A network fee paid, in the coin of the network that charged it. */
+const nativeAmount = (chain: string, units: string | null | undefined) => { const coin = nativeUnitOf(chain); return simulationAmount(units, coin.decimals, coin.symbol); };
 
 /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend transaction is titled by its operation. */
 const LENDING_TITLES: Readonly<Record<'supply' | 'borrow' | 'repay' | 'withdraw', string>> = { supply: 'Supply', borrow: 'Borrow', repay: 'Repay', withdraw: 'Withdraw' };
@@ -227,7 +231,7 @@ export function projectExecutionLifecycle(currentWorkflow: Workflow, context: Re
         const a = r.attempts.filter(a => a.step === call.id).at(-1), approval = call.id.includes('APPROVAL');
         const observed = a ? r.observations.filter(o => o.attemptId === a.id).at(-1) : null;
         const title = approval ? 'Approve USDC' : call.id.charAt(0) + call.id.slice(1).toLowerCase();
-        add(call.id, call.nodeId, title, q.manifest.owner.chainId, a?.state ?? null, a?.hash ?? null, Boolean(a?.reconciled), approval, observed?.cost ? simulationAmount(observed.cost, 18, 'ETH') : null);
+        add(call.id, call.nodeId, title, q.manifest.owner.chainId, a?.state ?? null, a?.hash ?? null, Boolean(a?.reconciled), approval, observed?.cost ? nativeAmount(q.manifest.owner.chainId, observed.cost) : null);
         if (a?.notSubmitted && !a.reconciled) { const op = operations.at(-1)!; op.state = 'not-submitted'; op.label = labels['not-submitted']; }
       } break;
     }
@@ -241,7 +245,7 @@ export function projectExecutionLifecycle(currentWorkflow: Workflow, context: Re
       // networks until its allowance read-back, beside its confirmed transaction). Continuing to the swap still waits for that read-back: the
       // runtime observes it first (read-only), and the swap needs its own wallet confirmation (and its own fresh Review, unless this one also bound it: P06).
       if (approve) add('approval', nodeId, `Approve ${r.quote.inputSymbol}`, chain, r.divergence && last === approve ? 'DIVERGENT' : approve.state,
-        approve.txHash, false, true, simulationAmount(approve.receipt?.gasCostWei, 18, 'ETH'));
+        approve.txHash, false, true, nativeAmount(chain, approve.receipt?.gasCostWei));
       // MASTER-003 P06/P07: before the first request, an approval the Review bound is one of the wallet confirmations that follow.
       else if (!r.attempts.length && plannedSwapRequests(r)?.includes('approval')) add('approval', nodeId, `Approve ${r.quote.inputSymbol}`, chain, null, null, false, true);
       // BUILD-FLOFI-GAS-ABSTRACTION-MULTICHAIN-003: a 0x Gasless swap is the owner's typed-data signatures, relayed to 0x and settled by its relayer;
@@ -252,7 +256,7 @@ export function projectExecutionLifecycle(currentWorkflow: Workflow, context: Re
           zx.gasFee.token === r.quote.inputToken ? r.quote.inputSymbol : r.quote.outputSymbol) : null);
       // BUILD-FLOFI-BRIDGE-LIVE-FIX-003: a WETH9 conversion is one wallet request of its own kind, named as such.
       else add('swap', nodeId, r.quote.conversion === 'WRAP' ? 'Wrap ETH' : r.quote.conversion === 'UNWRAP' ? 'Unwrap WETH' : 'Swap', chain, r.divergence ? 'DIVERGENT' : r.quote.ownerReview && swap?.state === 'CONFIRMED' && !r.outcome ? 'PENDING' : swap?.state ?? null,
-        swap?.txHash ?? null, false, false, simulationAmount(swap?.receipt?.gasCostWei, 18, 'ETH'));
+        swap?.txHash ?? null, false, false, nativeAmount(chain, swap?.receipt?.gasCostWei));
       // A swap confirmed on its network whose outcome FloFi has not reconciled yet: still not complete (the step counts only once reconciled), and
       // worded as what it is — confirmed on that network — never "Pending confirmation".
       if (!r.divergence && r.quote.ownerReview && swap?.state === 'CONFIRMED' && !r.outcome) phrase(operations.at(-1)!, 'CONFIRMED_AT_SOURCE');
@@ -268,7 +272,7 @@ export function projectExecutionLifecycle(currentWorkflow: Workflow, context: Re
       const calls = [...new Set([...attempts.map(a => a.step), ...r.review.calls.map(call => call.purpose === 'APPROVAL' ? 'APPROVAL' as const : 'DEPOSIT' as const)])];
       for (const step of calls) {
         const a = attempts.filter(a => a.step === step).at(-1);
-        add(step, nodeId, step === 'APPROVAL' ? `Approve ${r.review.route.inputToken.symbol}` : 'Bridge deposit', r.review.intent.sourceChain, financialAttemptState(a), a?.replacementHash ?? a?.transactionHash ?? null, Boolean(a?.reconciled), step === 'APPROVAL', simulationAmount(a?.receipt?.gasCostWei, 18, 'ETH'));
+        add(step, nodeId, step === 'APPROVAL' ? `Approve ${r.review.route.inputToken.symbol}` : 'Bridge deposit', r.review.intent.sourceChain, financialAttemptState(a), a?.replacementHash ?? a?.transactionHash ?? null, Boolean(a?.reconciled), step === 'APPROVAL', nativeAmount(r.review.intent.sourceChain, a?.receipt?.gasCostWei));
         notSubmittedReason(operations.at(-1)!, a);
       }
       const settling = ['SOURCE_CONFIRMED', 'IN_FLIGHT', 'DESTINATION_OBSERVED'].includes(r.phase);
@@ -293,7 +297,7 @@ export function projectExecutionLifecycle(currentWorkflow: Workflow, context: Re
       const calls = [...new Set([...attempts.map(a => a.step), ...(src.ecosystem === 'EVM' ? src.calls.map(c => c.purpose === 'APPROVAL' ? 'APPROVAL' as const
         : c.purpose === 'UNWRAP' ? 'UNWRAP' as const : 'DEPOSIT' as const) : ['DEPOSIT' as const])])];
       for (const step of calls) {
-        const a = attempts.filter(x => x.step === step).at(-1), gas = a?.ecosystem === 'EVM' ? simulationAmount(a.receipt?.gasCostWei, 18, 'ETH')
+        const a = attempts.filter(x => x.step === step).at(-1), gas = a?.ecosystem === 'EVM' ? nativeAmount(chain, a.receipt?.gasCostWei)
           : a?.ecosystem === 'SOLANA' ? simulationAmount(a.feeLamports, 9, 'SOL') : null;
         add(step, nodeId, step === 'APPROVAL' ? `Approve ${r.review.route.inputToken.symbol}` : step === 'UNWRAP' ? `Unwrap ${r.review.route.inputToken.symbol} to ETH` : 'Bridge deposit', chain, financialAttemptState(a),
           a?.ecosystem === 'EVM' ? a.replacementHash ?? a.transactionHash : a?.transactionHash ?? null, Boolean(a?.reconciled), step === 'APPROVAL', gas);
@@ -360,7 +364,7 @@ export function projectExecutionLifecycle(currentWorkflow: Workflow, context: Re
         const attempts = r.attempts.filter(a => !supersededUnsent(a, q.commitment)); superseded ||= attempts.length < r.attempts.length;
         const a = attempts.at(-1), title = liquidityPositionActionLabel(q.operation, q.close);
         add(q.operation, nodeId, title, chain, financialAttemptState(a), a?.replacementHash ?? a?.transactionHash ?? null, Boolean(a?.reconciled && r.verdict === 'RECONCILED'), false,
-          simulationAmount(a?.receipt?.gasCostWei, 18, 'ETH'));
+          nativeAmount(chain, a?.receipt?.gasCostWei));
         notSubmittedReason(operations.at(-1)!, a);
         const share = q.operation === 'EXIT' ? '100%' : q.partBps !== null ? `${(q.partBps / 100).toFixed(2).replace(/\.?0+$/, '')}%` : null;
         positionStep = { nodeId, action: title, input: share ? `${share} · #${q.position.tokenId}` : `#${q.position.tokenId}` };
@@ -375,7 +379,7 @@ export function projectExecutionLifecycle(currentWorkflow: Workflow, context: Re
       const steps = order.filter(step => r.review.calls.some(c => c.step === step) || attempts.some(a => a.step === step && a.state === 'CONFIRMED'));
       for (const step of steps) {
         const a = attempts.filter(a => a.step === step).at(-1), approval = step !== 'MINT';
-        add(step, nodeId, approval ? `Approve ${step === 'APPROVE_TOKEN0' ? r.review.token0.symbol : r.review.token1.symbol}` : 'Add liquidity', chain, financialAttemptState(a), a?.replacementHash ?? a?.transactionHash ?? null, Boolean(a?.reconciled), approval, simulationAmount(a?.receipt?.gasCostWei, 18, 'ETH'));
+        add(step, nodeId, approval ? `Approve ${step === 'APPROVE_TOKEN0' ? r.review.token0.symbol : r.review.token1.symbol}` : 'Add liquidity', chain, financialAttemptState(a), a?.replacementHash ?? a?.transactionHash ?? null, Boolean(a?.reconciled), approval, nativeAmount(chain, a?.receipt?.gasCostWei));
         // A record from before EXEC-01 (incident balp-ae7ef0ce…): the hand-off refused a request that had been prepared after its own Review
         // expired. The record proves the expiry (the attempt's Review and its creation time), so the owner is told that, not a generic refusal.
         const expiredBeforeHandoff = a?.state === 'CANCELLED' && a.note === 'UNISWAP_WALLET_HANDOFF_NOT_AUTHORIZED' && a.reviewCommitment === r.review.commitment &&

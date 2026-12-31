@@ -29,7 +29,8 @@ import { formatBtc, MAX_BITCOIN_SATS, parseBitcoinAmount } from './bitcoin-amoun
 import { formatTokenAmount, parseTokenAmount } from './jupiter-authoring';
 import { ownDeclaration } from './node-declaration';
 import { RECIPIENT_FORMATS } from './recipient-address';
-import { formatEth, parseTransferAmount, transferProfileFor, TRANSFER_NETWORKS, type EvmTransferNetwork, type RobinhoodTransferInput } from './robinhood-transfer-authoring';
+import {  parseTransferAmount, transferProfileFor, TRANSFER_NETWORKS, type EvmTransferNetwork, type RobinhoodTransferInput } from './robinhood-transfer-authoring';
+import { nativeUnitOf, nativeCoinOf } from './network-registry';
 
 type Node = SemanticWorkflow['nodes'][number];
 export { BATCH_PAYMENT_MAX_RECIPIENTS, BATCH_PAYMENT_MIN_RECIPIENTS };
@@ -88,11 +89,11 @@ export function batchRecipientValid(value: unknown): value is string {
 const DECIMAL = /^(0|[1-9][0-9]*)(?:\.([0-9]+))?$/;
 /** A well-formed decimal with more fraction digits than the asset has (named, never "enter a positive amount"). */
 const tooPrecise = (value: unknown, decimals: number) => typeof value === 'string' && (DECIMAL.exec(value)?.[2]?.length ?? 0) > decimals;
-/** A well-formed ETH amount above the network's per-payment maximum. */
-function aboveNativeMaximum(value: unknown, maximumWei: bigint): boolean {
+/** A well-formed amount of the network's own coin above its per-payment maximum. */
+function aboveNativeMaximum(value: unknown, maximumWei: bigint, decimals: number): boolean {
   const m = typeof value === 'string' ? DECIMAL.exec(value) : null;
-  if (!m || (m[2]?.length ?? 0) > 18) return false;
-  return BigInt(m[1]!) * 10n ** 18n + BigInt((m[2] ?? '').padEnd(18, '0') || '0') > maximumWei;
+  if (!m || (m[2]?.length ?? 0) > decimals) return false;
+  return BigInt(m[1]! + (m[2] ?? '').padEnd(decimals, '0')) > maximumWei;
 }
 
 /** The canonical node of a Batch Payment input, or a closed refusal. */
@@ -109,11 +110,11 @@ export function createAuthoredBatchPayment(nodeId: string, input: BatchPaymentIn
     return p.recipient.toLowerCase();
   });
   const symbol = authoringAssetSymbol(profile.chain, input.asset);
-  if (symbol === 'ETH') {
+  if (symbol === nativeCoinOf(profile.chain)?.symbol) {
     const payments = input.payments.map((p, i) => {
       let amount: string;
       try { amount = parseTransferAmount(p.amount, profile); }
-      catch { throw new Error(aboveNativeMaximum(p.amount, BigInt(profile.maximumValueWei)) ? 'BATCH_PAYMENT_AMOUNT_ABOVE_MAXIMUM' : 'BATCH_PAYMENT_AMOUNT_INVALID'); }
+      catch { throw new Error(aboveNativeMaximum(p.amount, BigInt(profile.maximumValueWei), nativeUnitOf(profile.chain).decimals) ? 'BATCH_PAYMENT_AMOUNT_ABOVE_MAXIMUM' : 'BATCH_PAYMENT_AMOUNT_INVALID'); }
       return { recipient: recipients[i]!, amount };
     });
     return createBatchPaymentNode(nodeId, { chain: profile.chain, asset: { kind: 'NATIVE' }, payments });
@@ -193,8 +194,8 @@ export function batchPaymentDetails(node: Node): BatchPaymentDetails | null {
     const fields = readBatchPaymentNode({ ...node, dependencies: [] });
     const network = (Object.keys(TRANSFER_NETWORKS) as EvmTransferNetwork[]).find(name => TRANSFER_NETWORKS[name]?.chain === fields.chain);
     if (!network) return null;
-    if (fields.asset.kind === 'NATIVE') return { network, asset: 'ETH', fields, decimals: 18, total: formatEth(batchPaymentTotal(fields.payments)),
-      payments: fields.payments.map(p => ({ recipient: p.recipient, amount: formatEth(p.amount) })) };
+    if (fields.asset.kind === 'NATIVE') { const coin = nativeCoinOf(fields.chain)!; return { network, asset: coin.symbol, fields, decimals: coin.decimals, total: formatAssetAmount(batchPaymentTotal(fields.payments).toString(), coin.decimals),
+      payments: fields.payments.map(p => ({ recipient: p.recipient, amount: formatAssetAmount(p.amount, coin.decimals) })) }; }
     const { address, decimals } = fields.asset;
     const token = resolveNetworkAsset(fields.chain, { address });
     // Presentation only: an unresolved asset keeps a neutral label rather than a guessed symbol.
@@ -236,7 +237,7 @@ export function batchPaymentLegs(input: BatchPaymentInput): readonly RobinhoodTr
 }
 
 /**
- * The Canvas card's asset choices on a Batch Payment network: native ETH, then the network's declared catalog ERC-20s that are not Stock Tokens
+ * The Canvas card's asset choices on a Batch Payment network: its native coin, then the network's declared catalog ERC-20s that are not Stock Tokens
  * (presentation shortcuts only: whatever is chosen is still resolved and validated by `createAuthoredBatchPayment`).
  */
 export function batchPaymentAssetOptions(network: BatchPaymentNetwork): readonly string[] {
@@ -249,7 +250,7 @@ export function batchPaymentAssetOptions(network: BatchPaymentNetwork): readonly
     const asset = resolveNetworkAsset(profile.chain, { symbol });
     return asset?.kind === 'ERC20' && !asset.stock;
   }) : [];
-  return ['ETH', ...new Set(tokens)];
+  return [nativeUnitOf(profile.chain).symbol, ...new Set(tokens)];
 }
 /**
  * FE-BATCH-07: the card's Asset choices always include the draft's own asset (a catalog token outside the shortcuts, or the neutral label while
@@ -323,7 +324,7 @@ function draftAsset(input: BatchPaymentInput): DraftAsset | null {
   if (!input || !(BATCH_PAYMENT_EVM_NETWORKS as readonly string[]).includes(input.network) || typeof input.asset !== 'string' || !input.asset) return null;
   try {
     const profile = transferProfileFor(input.network as EvmTransferNetwork), symbol = authoringAssetSymbol(profile.chain, input.asset);
-    if (symbol === 'ETH') return { native: true, profile };
+    if (symbol === nativeCoinOf(profile.chain)?.symbol) return { native: true, profile };
     if (!transferAllowsTokens(profile)) return null;
     const token = resolveNetworkAsset(profile.chain, { symbol });
     if (!token || token.kind !== 'ERC20' || token.stock || (token as { assetClass?: string }).assetClass === 'STOCK_TOKEN') return null;
@@ -360,7 +361,7 @@ export function batchPaymentDraftTotal(input: BatchPaymentInput): string | null 
   }
   if (!asset.native && asset.solana) return total < U64 ? formatTokenAmount(total.toString(), asset.decimals) : null;
   if (isBitcoinDraft(asset)) return total <= MAX_BITCOIN_SATS ? formatBtc(total) : null;
-  return asset.native ? formatEth(total) : formatAssetAmount(total.toString(), asset.decimals);
+  return formatAssetAmount(total.toString(), asset.native ? nativeUnitOf(asset.profile.chain).decimals : asset.decimals);
 }
 const RESERVED_RECIPIENT = /^0x0{37}[0-9a-f]{3}$/;
 /**

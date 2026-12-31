@@ -19,6 +19,7 @@
  * English and Portuguese in full, Spanish for its common forms. Pure: no network, clock, wallet or model.
  */
 import { PORTFOLIO_MAX_DAYS } from './portfolio-intelligence.ts';
+import { EVM_NETWORK_KEYS } from '@defi-workflow-engine/action-registry';
 
 export const PORTFOLIO_ASKS = Object.freeze(['TOTAL', 'OVERVIEW', 'BALANCE', 'HOLDINGS', 'NETWORKS', 'ALLOCATION', 'WALLETS', 'POSITIONS', 'DEBT', 'AVAILABLE', 'UNPRICED', 'FEES', 'BEST_RATE',
   'MOVERS', 'PERFORMANCE', 'PNL'] as const);
@@ -29,9 +30,9 @@ export const PORTFOLIO_ASKS = Object.freeze(['TOTAL', 'OVERVIEW', 'BALANCE', 'HO
  */
 export type PortfolioAskKind = (typeof PORTFOLIO_ASKS)[number];
 /** Keys of `domain/network-registry.ts`, as the snapshot writes them. */
-export const PORTFOLIO_NETWORKS = Object.freeze(['ethereum', 'base', 'arbitrum-one', 'robinhood', 'solana', 'bitcoin'] as const);
+export const PORTFOLIO_NETWORKS = Object.freeze([...EVM_NETWORK_KEYS, 'solana', 'bitcoin'] as const);
 export type PortfolioNetwork = (typeof PORTFOLIO_NETWORKS)[number];
-export const PORTFOLIO_EVM_NETWORKS: readonly PortfolioNetwork[] = Object.freeze(['ethereum', 'base', 'arbitrum-one', 'robinhood']);
+export const PORTFOLIO_EVM_NETWORKS: readonly PortfolioNetwork[] = EVM_NETWORK_KEYS;
 /** The protocols a snapshot reads, by the names it writes. */
 export const PORTFOLIO_PROTOCOLS = Object.freeze(['Aave V3', 'Uniswap V3', 'Orca Whirlpools', 'Meteora DLMM', 'Raydium CLMM', 'Kamino Lend', 'Jupiter Lend'] as const);
 export type PortfolioProtocol = (typeof PORTFOLIO_PROTOCOLS)[number];

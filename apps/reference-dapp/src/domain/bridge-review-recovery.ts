@@ -5,6 +5,7 @@ import type { UniversalRecord } from '../server/universal-router/service';
 import type { EditorState } from './editor';
 import { nativeDestinationRefund } from './financial-observation';
 import { shortDecimal } from './review-block';
+import { nativeCoinOf } from './network-registry';
 
 /**
  * Refresh only an unsubmitted suffix of this exact run. Approval is evidence, never bridge completion or renewed authority.
@@ -69,7 +70,7 @@ export function bridgeReviewChanges(previous: RouterReviewShape | UniversalRevie
   compare('Network fee, at most', token(a.feePolicy.networkFeeUpperBound, a.feePolicy.networkFeeDecimals, a.feePolicy.networkFeeSymbol, 'up'),
     token(b.feePolicy.networkFeeUpperBound, b.feePolicy.networkFeeDecimals, b.feePolicy.networkFeeSymbol, 'up'));
   compare('Destination', a.recipient, b.recipient);
-  const refund = (r: UniversalReviewShape) => nativeDestinationRefund(r.route) ? 'ETH' : r.route.outputToken.symbol;
+  const refund = (r: UniversalReviewShape) => nativeDestinationRefund(r.route) ? nativeCoinOf(r.route.destinationChain)?.symbol ?? r.route.outputToken.symbol : r.route.outputToken.symbol;
   if (a.route.provider === 'relay' && b.route.provider === 'relay') compare('Refund on the destination network', refund(a), refund(b));
   compare('Provider', a.route.provider, b.route.provider);
   return changes;

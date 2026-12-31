@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { EVM_NETWORKS } from '@defi-workflow-engine/action-registry';
 import { validateArtifact } from '@defi-workflow-engine/workflow-contracts/schemas';
-import { hashArtifactBytes, type EvidenceBundle } from '@defi-workflow-engine/workflow-contracts';
+import { evmNativeAsset, isEvmNativeAsset, hashArtifactBytes, type EvidenceBundle } from '@defi-workflow-engine/workflow-contracts';
 import type { EvidenceRecord, McpRuntime } from '../mcp/runtime.ts';
 import type { HandoffRecord } from './handoff-store.ts';
 import type { RunRecord, WorkflowRunStore } from '../workflow-runs/pg-store.ts';
@@ -31,17 +32,19 @@ function verifiedBundle(record: EvidenceRecord): EvidenceBundle | null {
   } catch { return null; }
 }
 
-const EVM_SWAPS = ['base-sepolia-swap', 'base-swap', 'arbitrum-swap', 'ethereum-swap', 'robinhood-swap'] as const;
-const evmSwapFlow = (flow: string): flow is (typeof EVM_SWAPS)[number] => EVM_SWAPS.some(known => known === flow);
-export type ApprovalNetworkFee = { readonly asset: { readonly chainId: string; readonly nativeId: 'ETH'; readonly decimals: 18 }; readonly amount: string };
+type EvmSwapFlow = 'base-sepolia-swap' | 'base-swap' | 'arbitrum-swap' | 'ethereum-swap' | 'robinhood-swap';
+/** A mainnet's swap flow is named after the configuration of its profile. The platform cannot import the server's table (`catalog-networks.ts`), so `network-onboarding.test.ts` keeps the two equal. */
+export const EVM_SWAP_FLOWS: ReadonlySet<string> = new Set(['base-sepolia-swap', ...EVM_NETWORKS.profiles.map(({ rpc }) => `${rpc.configuration.toLowerCase()}-swap`)]);
+const evmSwapFlow = (flow: string): flow is EvmSwapFlow => EVM_SWAP_FLOWS.has(flow);
+export type ApprovalNetworkFee = { readonly asset: { readonly chainId: string; /** The coin of the swap's own network. */ readonly nativeId: string; readonly decimals: number }; readonly amount: string };
 /** Use the EVM swap's owner-paid native cost only when the reconciled bundle attests to that same cost. */
 function swapNetworkFee(flow: string, record: EvidenceRecord, bundle: EvidenceBundle | null, chain: string): ApprovalNetworkFee | null {
   if (!evmSwapFlow(flow) || !bundle) return null;
   const content = object(record.content);
   const [fee] = bundle.reconciliation.fees;
   return fee && bundle.reconciliation.fees.length === 1 && 'nativeId' in fee.asset && fee.asset.chainId === chain
-    && fee.asset.nativeId === 'ETH' && fee.asset.decimals === 18 && fee.amount === content?.gasCostWei && content?.gasPaid == null
-    ? { asset: { chainId: chain, nativeId: 'ETH', decimals: 18 }, amount: fee.amount } : null;
+    && isEvmNativeAsset(fee.asset) && fee.amount === content?.gasCostWei && content?.gasPaid == null
+    ? { asset: evmNativeAsset(chain), amount: fee.amount } : null;
 }
 
 /** Read the original direct-swap receipt for a completed workflow step. Older runs need no stored outcome backfill. */

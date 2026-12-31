@@ -43,10 +43,7 @@ import type { NetworkScope } from '../domain/network-scope';
 import { networkScope } from '../server/network-scope.ts';
 import { solanaAuthoringCatalog } from '../server/solana-asset-catalog.ts';
 import { prepareNetworkCatalogs } from '../platform/catalogs.ts';
-import { robinhoodAuthoringCatalog } from '../server/robinhood-mainnet.ts';
-import { ethereumAuthoringCatalog } from '../server/ethereum-mainnet.ts';
-import { arbitrumAuthoringCatalog } from '../server/arbitrum-mainnet.ts';
-import { baseAuthoringCatalog } from '../server/base-mainnet.ts';
+import { authoringCatalogLoaders } from '../server/catalog-networks.ts';
 import { approvalForRequester, approvalProgress, approvalStatus, batchPaymentViews, capabilityFacts, composeWorkflowOrRefuse, evidenceView, executionStatusView, findOwnedRun,
   NATIVE_SIGNING_WALLETS, nativeSigningEligible, openApprovalSession, PlatformRefusal, refuse, requestApproval, requesterScope, reviewWorkflow, simulatePreview, stepViews,
   validateStrategyReviewed, type ApprovalDeps, type ApprovalRequester, type NativeSigningWallet, type RequesterScope } from '../platform/index.ts';
@@ -699,10 +696,7 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
   const scopeNetworks = scope === 'ENGINEERING' ? NETWORK_IDS : PUBLIC_NETWORK_IDS, discovered = supportedNetworks(scope);
   // The networks discovery advertises for an action (engine/catalog-schema-parity.test.ts proves this equals what the public schema accepts).
   const networksFor = (action: unknown) => discovered.filter(network => (network.actions as readonly unknown[]).includes(action)).map(network => network.id);
-  const catalogs = {
-    solana: () => solanaAuthoringCatalog(), ethereum: async () => ethereumAuthoringCatalog(await ctx.runtime.mode('ethereum-swap')),
-    robinhood: async () => robinhoodAuthoringCatalog(await ctx.runtime.mode('robinhood-swap')), base: async () => baseAuthoringCatalog(await ctx.runtime.mode('base-swap')),
-    'arbitrum-one': async () => arbitrumAuthoringCatalog(await ctx.runtime.mode('arbitrum-swap')) };
+  const catalogs = { solana: () => solanaAuthoringCatalog(), ...authoringCatalogLoaders(undefined, network => ctx.runtime.mode(network.flows.swap)) };
   const register = <S extends TSchema>(name: ToolName, title: string, description: string, schema: S, annotations: ToolAnnotations,
     run: (args: Static<S>) => Promise<Output> | Output, toolMeta: Record<string, unknown> = {}) => {
     const scope = TOOL_SCOPES[name];

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import type { SolanaRpc } from '@defi-workflow-engine/reference-compiler';
-import { AAVE_V3_MARKETS, ARBITRUM_BASE_ASSETS, BASE_BASE_ASSETS, ETHEREUM_BASE_ASSETS, ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY as ORCA,
-  ROBINHOOD_BASE_ASSETS, type CanonicalAsset } from '@defi-workflow-engine/action-registry';
+import { AAVE_V3_MARKETS, ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY as ORCA, type CanonicalAsset, EVM_NETWORKS as EVM_PROFILES } from '@defi-workflow-engine/action-registry';
 import { deploymentPriceSource } from '../automations/config.ts';
 import { feedMaxAgeMs, observationFresh, type PriceFeedAsset, type PriceObservation, type PriceSource } from '../automations/price-source.ts';
 import { positionsWalletKey, type PositionAsset, type PositionScan, type PositionWallet } from '../domain/defi-positions.ts';
@@ -21,11 +20,9 @@ import { meteoraPositions } from './meteora-positions.ts';
 import { recordLiquidityOutcome } from './liquidity-lifecycle-telemetry.ts';
 import { positionScanCache, type CachedPositionScan } from './defi-positions-cache.ts';
 import { CANONICAL_STABLECOINS, EVM_NETWORKS, portfolioGate, strictFlowMode } from './wallet-portfolio.ts';
+import { displayPriceAsset } from '../domain/price-assets.ts';
 
-const registeredAssets: Readonly<Record<CatalogNetworkId, readonly CanonicalAsset[]>> = {
-  ethereum: ETHEREUM_BASE_ASSETS.assets, base: BASE_BASE_ASSETS.assets,
-  'arbitrum-one': ARBITRUM_BASE_ASSETS.assets, robinhood: ROBINHOOD_BASE_ASSETS.assets,
-};
+const registeredAssets = Object.fromEntries(EVM_PROFILES.profiles.map(({ key, assets }) => [key, assets.assets])) as Readonly<Record<CatalogNetworkId, readonly CanonicalAsset[]>>;
 const SOLANA_SETUP = { protocol: 'Orca Whirlpools', network: ORCA.network, chain: ORCA.chain } as const;
 /** BUILD-FLOFI-AUTOMATION-COMPLETE-001 (P05): Raydium's concentrated liquidity, read from the same endpoint and the same list of the wallet's NFTs as Orca's. Read only. */
 const RAYDIUM_SETUP = { ...SOLANA_SETUP, protocol: 'Raydium CLMM' } as const;
@@ -82,8 +79,8 @@ export function valuePositionAmounts(asset: Omit<PositionAsset, 'valuation'>, ob
 }
 function priceFeed(chain: string, asset: PositionAsset): PriceFeedAsset | undefined {
   if (chain === ORCA.chain && asset.address === ORCA.token0.mint && asset.decimals === ORCA.token0.decimals) return 'SOL';
-  if (Object.values(UNISWAP_POSITION_DEPLOYMENTS).some(deployment => deployment.chain === chain &&
-      asset.address === deployment.weth && asset.decimals === 18)) return 'ETH';
+  // The canonical wrapped coin of a network with Uniswap positions follows the feed its profile names, or none.
+  if (Object.values(UNISWAP_POSITION_DEPLOYMENTS).some(deployment => deployment.chain === chain && asset.address === deployment.weth)) return displayPriceAsset({ chainId: chain, address: asset.address, decimals: asset.decimals }) ?? undefined;
   const stablecoin = CANONICAL_STABLECOINS.get(`${chain}:${asset.address}`);
   return stablecoin?.decimals === asset.decimals ? stablecoin.asset : undefined;
 }

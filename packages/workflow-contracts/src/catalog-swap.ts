@@ -7,6 +7,7 @@
  * state are observations bound at Simulate/Review, never intent.
  */
 import { canonicalJson } from './canonical.js';
+import { evmNativeAsset, evmNativeNetwork } from './evm-native.js';
 import type { SemanticWorkflow } from './semantic-workflow.js';
 import { DIRECT_SWAP_MAXIMUM_SLIPPAGE_BPS } from './swap.js';
 
@@ -22,14 +23,15 @@ const BASE_USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', BASE_WETH = '0x4
 export const CATALOG_SWAP_REFERENCE_PAIRS: Readonly<Record<string, readonly [string, string]>> = Object.freeze({ 'eip155:8453': Object.freeze([BASE_USDC, BASE_WETH] as const) });
 export const CATALOG_SWAP_MAXIMUM_SLIPPAGE_BPS = DIRECT_SWAP_MAXIMUM_SLIPPAGE_BPS;
 /**
- * BUILD-FLOFI-BRIDGE-LIVE-FIX-003: each catalog network's native currency is ETH, and its WETH9 is the deployment the network's SwapRouter02
- * reports as `WETH9()` (verified read-only on all four networks; see scripts/verify-native-eth.mjs). Native ETH is its own asset — the IR's
- * `{ chainId, nativeId: 'ETH', decimals: 18 }`, no contract address — and never this WETH9; ETH ⇄ WETH9 on one network is a WETH9 conversion
- * (deposit / withdraw, exactly 1:1), not a pool swap.
+ * BUILD-FLOFI-BRIDGE-LIVE-FIX-003: each catalog network's native coin and its canonical wrapped form come from `evm-native.ts`. The native coin is its own
+ * asset — the IR's `{ chainId, nativeId, decimals }`, no contract address — and never the wrapped one; converting between them on one network is a WETH9
+ * conversion (deposit / withdraw, exactly 1:1), not a pool swap.
  */
-export const CATALOG_SWAP_WETH9: Readonly<Record<string, string>> = Object.freeze({ 'eip155:4663': '0x0bd7d308f8e1639fab988df18a8011f41eacad73',
-  'eip155:8453': BASE_WETH, 'eip155:42161': '0x82af49447d8a07e3bd95bd0d56f35241523fbab1', 'eip155:1': '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2' });
-/** `address: null` is the network's native ETH (18 decimals, no official id); any other value is an ERC-20 contract. */
+export const CATALOG_SWAP_WETH9: Readonly<Record<string, string>> = Object.freeze(Object.fromEntries(CATALOG_SWAP_CHAINS.flatMap(chain => {
+  const wrapped = evmNativeNetwork(chain)?.wrapped;
+  return wrapped ? [[chain, wrapped]] : [];
+})));
+/** `address: null` is the network's native coin (its own decimals, no official id); any other value is an ERC-20 contract. */
 export type CatalogAssetRef = { readonly chain: string; readonly address: string | null; readonly decimals: number; readonly officialId: string | null };
 export type CatalogSwapFields = { readonly chain: string; readonly input: CatalogAssetRef; readonly output: CatalogAssetRef;
   readonly amount: string; readonly slippageBps: number };
@@ -64,17 +66,18 @@ export const isCatalogSwapNode = (node: SwapLike) =>
 
 function asset(ref: CatalogAssetRef, chain: string): CatalogAssetRef {
   if (ref && ref.address === null) {
-    // Native ETH: no contract, 18 decimals, never an issuer-registered asset.
-    if (ref.chain !== chain || ref.decimals !== 18 || ref.officialId !== null) fail('CATALOG_SWAP_ASSET_INVALID');
-    return { chain, address: null, decimals: 18, officialId: null };
+    // The native coin: no contract, the network's own decimals, never an issuer-registered asset.
+    const native = evmNativeAsset(chain, 'CATALOG_SWAP_ASSET_INVALID');
+    if (ref.chain !== chain || ref.decimals !== native.decimals || ref.officialId !== null) fail('CATALOG_SWAP_ASSET_INVALID');
+    return { chain, address: null, decimals: native.decimals, officialId: null };
   }
   if (!ref || ref.chain !== chain || typeof ref.address !== 'string' || !ADDRESS.test(ref.address) || !Number.isSafeInteger(ref.decimals) ||
       ref.decimals < 0 || ref.decimals > 36 || (ref.officialId !== null && (typeof ref.officialId !== 'string' || !OFFICIAL_ID.test(ref.officialId))))
     fail('CATALOG_SWAP_ASSET_INVALID');
   return { chain, address: ref.address, decimals: ref.decimals, officialId: ref.officialId };
 }
-/** The IR asset of a catalog side: an ERC-20 by chain + address + decimals, or the network's native ETH by `nativeId`. */
-const irAsset = (ref: CatalogAssetRef) => ref.address === null ? { chainId: ref.chain, nativeId: 'ETH', decimals: 18 } : { chainId: ref.chain, address: ref.address, decimals: ref.decimals };
+/** The IR asset of a catalog side: an ERC-20 by chain + address + decimals, or the network's native coin by `nativeId`. */
+const irAsset = (ref: CatalogAssetRef) => ref.address === null ? evmNativeAsset(ref.chain, 'CATALOG_SWAP_ASSET_INVALID') : { chainId: ref.chain, address: ref.address, decimals: ref.decimals };
 export function createCatalogSwapNode(nodeId: string, fields: CatalogSwapFields): Node {
   if (!CATALOG_SWAP_CHAINS.includes(fields.chain)) fail('CATALOG_SWAP_NETWORK_UNSUPPORTED');
   const input = asset(fields.input, fields.chain), output = asset(fields.output, fields.chain);
@@ -113,9 +116,9 @@ export function readCatalogSwapNode(node: Node): CatalogSwapFields {
   const conversion = node.adapterConstraints.protocols.join() === 'weth9';
   if (amount?.kind !== 'QUANTITY' || out?.kind !== 'ASSET' || (conversion ? slip !== undefined : slip?.kind !== 'MAXIMUM_SLIPPAGE_BPS') ||
       (inId && inId.kind !== 'IDENTIFIER') || (outId && outId.kind !== 'IDENTIFIER')) fail('CATALOG_SWAP_NODE_INVALID');
-  // Only the network's native ETH is a native side; any other `nativeId` (or a native asset of another network) is refused by the rebuild.
+  // Only the network's own native coin is a native side; any other `nativeId` (or a native asset of another network) is refused by the rebuild.
   const side = (value: { readonly chainId: string; readonly decimals: number } & ({ readonly address: string } | { readonly nativeId: string }), id: typeof inId) =>
-    ({ chain: value.chainId, address: 'address' in value ? value.address : value.nativeId === 'ETH' ? null : fail('CATALOG_SWAP_NODE_INVALID'), decimals: value.decimals,
+    ({ chain: value.chainId, address: 'address' in value ? value.address : value.nativeId === evmNativeNetwork(value.chainId)?.coin.symbol ? null : fail('CATALOG_SWAP_NODE_INVALID'), decimals: value.decimals,
       officialId: id?.kind === 'IDENTIFIER' ? id.value : null });
   const fields: CatalogSwapFields = { chain: node.chainId, amount: amount.value.amount, slippageBps: slip?.kind === 'MAXIMUM_SLIPPAGE_BPS' ? slip.maximumBps : 0,
     input: side(amount.value.asset, inId), output: side(out.value, outId) };

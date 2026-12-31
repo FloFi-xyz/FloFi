@@ -1156,7 +1156,7 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
       onSelect: (reference: string) => card.actionSelection!.onToken(tokenPanel, reference) } : undefined;
   const tokenSearch = tokenPanel && catalogNetwork?.catalog && (searchAction === 'swap' || searchAction === 'pool' || (searchAction === 'transfer' && tokenPanel === 'source'))
     ? { chain: catalogNetwork.chain, accept: (asset: CanonicalAsset) => searchAction === 'transfer' || asset.kind === 'ERC20'
-      || (searchAction === 'swap' && asset.kind === 'NATIVE' && asset.symbol === 'ETH'),
+      || (searchAction === 'swap' && asset.kind === 'NATIVE'),
       onSelect: (symbol: string) => card.actionSelection!.onToken(tokenPanel, symbol) } : solanaSwapSearch;
   // P01: an exact Solana mint chosen through the search is matched by its reference (the card itself shows its verified label).
   const solanaReferenceSide = solanaSwapSearch ? (tokenPanel === 'source' ? card.actionSelection?.selection.from : card.actionSelection?.selection.to) : undefined;

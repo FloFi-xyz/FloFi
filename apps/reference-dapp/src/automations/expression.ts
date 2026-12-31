@@ -9,7 +9,7 @@
  */
 import { aaveReserveProfile, solanaLendingMarketById } from '@defi-workflow-engine/action-registry';
 import { isSolanaPublicKey } from '@defi-workflow-engine/workflow-contracts';
-import { networkIdentity } from '../domain/network-registry.ts';
+import { nativeCoinOf, networkIdentity } from '../domain/network-registry.ts';
 import { onchainTokenIdentity } from '../domain/onchain-market.ts';
 import { onSeveralNetworks } from '../domain/price-assets.ts';
 import { SERIES_DAYS, type SeriesMetric } from '../domain/price-series.ts';
@@ -214,10 +214,10 @@ function yieldSubject(value: unknown): YieldSubject {
   return { kind: 'BEST_EXECUTABLE', asset: raw.asset, networks: networks.map(conditionNetwork).sort(), except };
 }
 export const yieldSubjectKey = (subject: YieldSubject): string => subject.kind === 'MARKET' ? subject.id : `best:${subject.asset}:${subject.networks.join(',')}:${subject.except ?? ''}`;
-/** The native asset of a condition network: SOL on Solana, ether on every EVM network FloFi registers (`network-registry.ts` states the ones that carry their own metadata). */
+/** The native asset of a condition network, as the network registry states it. */
 export function nativeAsset(network: string): { readonly symbol: string; readonly decimals: number } {
-  const own = networkIdentity(network)?.evm?.nativeCurrency;
-  return network === 'solana' ? { symbol: 'SOL', decimals: 9 } : { symbol: own?.symbol ?? 'ETH', decimals: own?.decimals ?? 18 };
+  const coin = nativeCoinOf(network) ?? fail('CONDITION_SUBJECT_INVALID');
+  return { symbol: coin.symbol, decimals: coin.decimals };
 }
 function holdingSubject(value: unknown): HoldingSubject {
   const raw = closed(value, ['network', 'address', 'symbol', 'decimals']), network = conditionNetwork(raw.network), decimals = decimalsOf(raw.decimals);

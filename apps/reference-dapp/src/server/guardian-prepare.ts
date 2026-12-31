@@ -26,7 +26,7 @@ import { bridgeStep, chained, EVM_NATIVE_ADDRESS, freeOf, fundedBy, grossOf, len
   type WithdrawOption } from '../domain/guardian-workflow.ts';
 import { aaveLoan, aaveRoom, atGoal, measured, restoreOptions, solanaLoan, type LoanAsset, type LoanView, type RestoreOption } from '../domain/lending-restore.ts';
 import { nativeReserveOf } from '../domain/native-reserve.ts';
-import { networkIdentity } from '../domain/network-registry.ts';
+import { nativeUnitOf, networkIdentity } from '../domain/network-registry.ts';
 import { peggedAsset } from '../domain/pegged-assets.ts';
 import { lendingPositionKey, type LendingPositionView } from '../domain/solana-lending-positions.ts';
 import { crossNetworkAsset } from '../domain/yield-comparison.ts';
@@ -323,7 +323,7 @@ async function allocate(context: Preparation): Promise<PreparedWorkflowView> {
   const { reads, now, swaps, chain, target } = context, { slippageBps } = recipeOf(context, 'ALLOCATE');
   if (!swaps.length) return refuse('GUARDIAN_PREPARE_NO_SWAP');
   await listTokens(context);
-  const assetOf = (key: string) => assetOfKey(key).address === null && target.network !== 'solana' ? { token: tokenAt(chain, { symbol: 'ETH', address: EVM_NATIVE_ADDRESS, decimals: 18 }), native: true } : tokenOfKey(context, key);
+  const assetOf = (key: string) => assetOfKey(key).address === null && target.network !== 'solana' ? { token: tokenAt(chain, { ...nativeUnitOf(chain), address: EVM_NATIVE_ADDRESS }), native: true } : tokenOfKey(context, key);
   const sold = new Map<string, bigint>(), limits = new Set<GuardianLimitCode>(['GUARDIAN_LIMIT_ONE_NETWORK', 'GUARDIAN_LIMIT_SWAP_AT_SIMULATE', COSTS]);
   for (const { sell, units } of swaps) sold.set(sell, (sold.get(sell) ?? 0n) + BigInt(units));
   for (const [key, units] of sold) {

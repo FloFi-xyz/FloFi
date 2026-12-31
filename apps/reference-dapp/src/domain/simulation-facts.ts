@@ -6,7 +6,7 @@
  */
 import type { SimulationLine } from './simulation-presentation';
 import { INCLUDED_NETWORK_FEE_LABEL } from './gas-payment';
-import { feeAmountText } from './token-fee';
+import { feeAmountText, nativeFeeTotals } from './token-fee';
 import { reviewBlockView, reviewStepItems, type ReviewBlockText, type ReviewStepItem } from './review-block';
 import type { EditorExecutionReview } from '../editor/workflow-execution';
 
@@ -44,7 +44,7 @@ export function reviewNetworkFee(review: EditorExecutionReview): NetworkFeeFact 
     [feeAmountText(solana.reduce((sum, group) => sum + BigInt(group.solanaBatch!.estimatedFeeLamports), 0n).toString(), 'lamports')]) };
   // A fee paid in USDC through Circle has only its cap, and is never added to an amount of ETH.
   if (!priced.length || owner.some(group => !group.fee && group.gasPayment)) return { kind: priced.length || owner.some(group => group.gasPayment) ? 'CEILING' : 'STATED', text: ceiling };
-  return { kind: 'ESTIMATED', text: said(priced.length < owner.length ? later : '{0}', [feeAmountText(priced.reduce((sum, group) => sum + BigInt(group.fee!.estimatedWei), 0n).toString(), 'wei')]) };
+  return { kind: 'ESTIMATED', text: said(priced.length < owner.length ? later : '{0}', [nativeFeeTotals(priced.map(({ chain, fee }) => ({ chain, wei: fee!.estimatedWei }))).map(({ chain, wei }) => feeAmountText(wei, 'wei', null, 'up', chain)).join(' + ')]) };
 }
 export type NetStep = ReviewStepItem & { /** Not delivered by an earlier step. */ readonly fromWallet: boolean; /** Not spent by a later step. */ readonly stays: boolean };
 /** The Review's steps, each with whether its amount leaves the wallet and whether what it delivers stays there: a later step spends an earlier one's delivery. */

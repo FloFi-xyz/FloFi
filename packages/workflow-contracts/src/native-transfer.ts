@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { canonicalJson } from './canonical.js';
+import { evmNativeAsset } from './evm-native.js';
 import type { SemanticWorkflow } from './semantic-workflow.js';
 /** Chain-neutral transfer of an asset; the adapter decides how it executes. */
 export const TRANSFER_ACTION = 'asset.transfer';
@@ -31,7 +32,7 @@ const ordered = (n: Node) => ({ ...n, inputs: [...n.inputs].sort((a, b) => a.nam
 export function createNativeTransferNode(nodeId: string, fields: NativeTransferFields): Node {
   if (!/^eip155:[1-9][0-9]{0,18}$/.test(fields.chain) || !/^[1-9][0-9]{0,77}$/.test(fields.amount) ||
       BigInt(fields.amount) >= 1n << 256n || !recipientValid(fields.recipient)) throw new Error('TRANSFER_FIELDS_INVALID');
-  const quantity = { asset: { chainId: fields.chain, nativeId: 'ETH', decimals: 18 }, amount: fields.amount };
+  const quantity = { asset: evmNativeAsset(fields.chain, 'TRANSFER_NETWORK_UNSUPPORTED'), amount: fields.amount };
   return { nodeId, actionType: TRANSFER_ACTION, actionSchemaVersion: '1.0.0', chainId: fields.chain,
     requiredCapabilities: [NATIVE_TRANSFER_ADAPTER],
     adapterConstraints: { adapters: [{ id: NATIVE_TRANSFER_ADAPTER, version: '1.0.0' }], protocols: ['native'] },

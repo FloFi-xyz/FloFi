@@ -21,12 +21,13 @@ import { solanaDisplayAsset } from './solana-asset-catalog';
 import { onchainTokenIdentity } from './onchain-market';
 import { translate } from '../i18n/translate';
 import { UNSUPPORTED_MARKET_NETWORK, ORDINAL_WORDS, marketNetworksMentioned, mintsIn, shownText, tokenLabel, withoutNetworkIdioms, type MarketContext, type MarketTokenRef } from './market-intelligence-chat';
-import { copilotNetworksMentioned, networkIdentity, networkOfCopilot } from './network-registry';
+import { nativeCoinOf, copilotNetworksMentioned, networkIdentity, networkOfCopilot } from './network-registry';
 
 type Language = 'EN' | 'PT';
 /** Source or destination of a cross-chain market request. */
 export type MarketFundsNetwork = 'SOLANA' | 'BASE' | 'ARBITRUM' | 'ETHEREUM' | 'ROBINHOOD';
-const FUNDS_NETWORKS: readonly MarketFundsNetwork[] = ['SOLANA', 'BASE', 'ARBITRUM', 'ETHEREUM', 'ROBINHOOD'];
+/** Exported for the test that goes through every explicit list. */
+export const FUNDS_NETWORKS: readonly MarketFundsNetwork[] = ['SOLANA', 'BASE', 'ARBITRUM', 'ETHEREUM', 'ROBINHOOD'];
 /**
  * What the person asked to do with the token(s): BUY spends `asset` to receive each token, SELL spends the token to receive `asset`, PAIR spends
  * the first of two tokens to receive the second on its network. `amount` and `asset` exactly as written (null when not written; "$20" is an amount
@@ -123,7 +124,7 @@ export function marketStrategyAsset(token: Identity, crossChain = false): string
     if (decimals == null || token.decimals != null && decimals !== token.decimals) return null;
     return known?.symbol ?? `${token.address}@${decimals}`;
   }
-  const found = resolveAssetReference(chain, native ? 'ETH' : token.address);
+  const found = resolveAssetReference(chain, native ? nativeCoinOf(chain)?.symbol ?? '' : token.address);
   if (found.kind === 'FOUND') {
     const { asset } = found;
     if (token.decimals != null && token.decimals !== asset.decimals) return null;
@@ -156,7 +157,7 @@ function amountWritten(digits: string): string | null {
  */
 function verifiedSymbol(token: MarketTokenRef): string | null {
   if (chainOf(token) === SOLANA_MAINNET_CHAIN) return token.symbol;
-  if (token.address === 'native') return 'ETH';
+  if (token.address === 'native') return nativeCoinOf(chainOf(token))?.symbol ?? null;
   return exactCatalogSymbol(chainOf(token), token.address, token.decimals ?? null);
 }
 /** An exact EVM contract or Solana mint as written (never an amount). */

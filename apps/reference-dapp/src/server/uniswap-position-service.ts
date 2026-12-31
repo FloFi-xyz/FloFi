@@ -21,7 +21,7 @@ import { decodeUniswapAmounts, decodeUniswapCollect, decodeUniswapDecreaseLiquid
   decodeUniswapPositionRequest, uniswapAmountsForLiquidity, uniswapMinimum, uniswapPositionPlan, uniswapQuotePriceAtSqrt, uniswapQuotePriceAtTick,
   uniswapRangeState, UNISWAP_POSITION_TOPICS as PTOPIC, UNISWAP_SELECTORS as SEL, UNISWAP_TOPICS as TOPIC, type UniswapPositionInnerKind,
   type UniswapPositionOperation, type UniswapRangeState } from '@defi-workflow-engine/reference-compiler';
-import { hashArtifactBytes, type ConcentratedLiquidityManagement, type EvidenceBundle, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { evmNativeAsset, hashArtifactBytes, type ConcentratedLiquidityManagement, type EvidenceBundle, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { validateArtifact } from '@defi-workflow-engine/workflow-contracts/schemas';
 import { utf8, type ExecutionStorage } from '@defi-workflow-engine/reference-executor';
 import { evmNonceUnusedAt, sameEvmIntent } from './evm-submission-discovery.ts';
@@ -31,6 +31,7 @@ import { recordLiquidityOutcome, type LiquidityOutcome } from './liquidity-lifec
 import type { UniswapAttemptState, UniswapReceipt, UniswapTokenView, UniswapTx, UniswapWalletDiagnostic } from './uniswap-liquidity-service.ts';
 import { overrunNote } from './uniswap-network-fee.ts';
 import { refusalNote } from '../domain/wallet-nonce.ts';
+import { EVM_NETWORKS } from '@defi-workflow-engine/action-registry';
 
 export type { UniswapPositionOperation };
 /** What the owner asked for. `partBps` is a share of the selected position's liquidity (DECREASE only); `close` burns the emptied NFT (EXIT only). */
@@ -593,7 +594,7 @@ export function createUniswapPositionRuntime(deps: UniswapPositionDeps) {
     const asset1 = { chainId: profile.chain, address: profile.token1.address, decimals: profile.token1.decimals };
     const reconciliation = { balances: [{ asset: asset0, amount: balance0!.toString() }, { asset: asset1, amount: balance1!.toString() }], allowances: [], debt: [],
       positions: result.burned ? [] : [{ asset: { chainId: profile.chain, address: profile.positionManager, decimals: 0 }, amount: '1' }],
-      fees: [{ asset: { chainId: profile.chain, nativeId: 'ETH', decimals: 18 }, amount: receipt.gasCostWei }],
+      fees: [{ asset: evmNativeAsset(profile.chain), amount: receipt.gasCostWei }],
       residualAssets: [{ asset: asset0, amount: balance0!.toString() }, { asset: asset1, amount: balance1!.toString() }],
       ownership: [{ chainId: profile.chain, address: record.owner }],
       limitations: [provenance === 'PUBLIC_MAINNET' ? 'OWNER_WALLET_MAINNET' : 'MOCKED_CHAIN_ONLY',
@@ -672,7 +673,7 @@ export function createUniswapPositionRuntime(deps: UniswapPositionDeps) {
       try { review = await buildReview(workflow, owner, request); }
       catch (cause) {
         const node = isObject(workflow) && Array.isArray(workflow.nodes) ? workflow.nodes.find(n => n.actionType === 'asset.liquidity.concentrated') : undefined;
-        const network = ({ 'eip155:8453': 'Base', 'eip155:42161': 'Arbitrum One', 'eip155:1': 'Ethereum', 'eip155:4663': 'Robinhood Chain' } as Record<string, string>)[node?.chainId ?? ''];
+        const network = EVM_NETWORKS.of(node?.chainId)?.name;
         if (network) outcome('SIMULATION_REJECTED', network, request, cause instanceof Error ? cause.message : null);
         throw cause;
       }

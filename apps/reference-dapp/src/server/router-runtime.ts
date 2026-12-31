@@ -18,6 +18,7 @@
 import { ETHEREUM_ROUTER_DEPLOYMENTS, ETHEREUM_ROUTER_NETWORKS, type EthereumRouterNetwork, CROSSCHAIN_ROUTER_ARBITRUM_BASE, CROSSCHAIN_ROUTER_ARBITRUM_ROBINHOOD, CROSSCHAIN_ROUTER_BASE_ARBITRUM as profile, CROSSCHAIN_ROUTER_BASE_ROBINHOOD, CROSSCHAIN_ROUTER_BASE_SEPOLIA_ARBITRUM_SEPOLIA as TESTNET,
   CROSSCHAIN_ROUTER_ROBINHOOD_ARBITRUM, CROSSCHAIN_ROUTER_ROBINHOOD_BASE, type RouterProfile } from '@defi-workflow-engine/action-registry';
 import { ethereumMainnetMode, ethereumOwnerExecutionEnabled } from './ethereum-mainnet.ts';
+import { evmRpcOverride } from './evm-rpc-configuration.ts';
 import { robinhoodMainnetMode, robinhoodOwnerExecutionEnabled, robinhoodRpcUrl } from './robinhood-mainnet.ts';
 import { chainBoundRpc } from './public-testnet-rpc.ts';
 import { bridgeReadRpc } from './bridge-read-rpc.ts';
@@ -134,12 +135,10 @@ export function baseRouterRuntime(network: BaseRouterNetwork, mode: 'live' | 'ha
 function pairRouterRuntime(route: RouterProfile, mode: 'live' | 'harness', env: Env, executionEnabled: boolean, harnessPort: number): RouterRuntime {
   const http = createRouterHttp();
   if (mode === 'live') route = liveProfile(route);
-  const url = (chainId: number) => mode === 'harness' ? `http://127.0.0.1:${harnessPort}/router/${chainId}` : chainId === 4663 ? robinhoodRpcUrl(env.GRYLOO_ROBINHOOD_RPC_URL)
-    : routerRpcUrl(chainId === 1 ? env.GRYLOO_ETHEREUM_RPC_URL : chainId === 8453 ? env.GRYLOO_BASE_RPC_URL : env.GRYLOO_ARBITRUM_RPC_URL,
-      (route.source.chainId === chainId ? route.source : route.destination).rpc);
+  const url = (chainId: number) => mode === 'harness' ? `http://127.0.0.1:${harnessPort}/router/${chainId}` : chainId === 4663 ? robinhoodRpcUrl(evmRpcOverride(chainId, env))
+    : routerRpcUrl(evmRpcOverride(chainId, env), (route.source.chainId === chainId ? route.source : route.destination).rpc);
   const client = (chainId: number, methods: readonly string[]) => mode === 'harness' ? chainBoundRpc(createBaseSepoliaReadRpc(url(chainId), methods), chainId)
-    : bridgeReadRpc(chainId, url(chainId), methods, env, Boolean(chainId === 4663 ? env.GRYLOO_ROBINHOOD_RPC_URL : chainId === 1 ? env.GRYLOO_ETHEREUM_RPC_URL
-      : chainId === 8453 ? env.GRYLOO_BASE_RPC_URL : env.GRYLOO_ARBITRUM_RPC_URL));
+    : bridgeReadRpc(chainId, url(chainId), methods, env, Boolean(evmRpcOverride(chainId, env)));
   return { sourceRpc: client(route.source.chainId, ROUTER_BASE_RPC_METHODS), destinationRpc: client(route.destination.chainId, ROUTER_ARBITRUM_RPC_METHODS),
     providers: createRouteProviders({ http, profile: route, ...mode === 'live' && env.ACROSS_API_KEY ? { acrossApiKey: env.ACROSS_API_KEY } : {},
       ...mode === 'live' && env.ACROSS_INTEGRATOR_ID ? { acrossIntegratorId: env.ACROSS_INTEGRATOR_ID } : {}, ...mode === 'live' && env.LIFI_API_KEY ? { lifiApiKey: env.LIFI_API_KEY } : {},

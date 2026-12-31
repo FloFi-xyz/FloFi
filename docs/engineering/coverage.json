@@ -4983,6 +4983,22 @@
     "app.e2e.meteora-position-management": {
       "path": "apps/reference-dapp/e2e/meteora-position-management.spec.ts",
       "stage": "browser"
+    },
+    "action-registry.evm-network-profiles": {
+      "path": "packages/action-registry/test/evm-network-profiles.test.ts",
+      "stage": "unit"
+    },
+    "workflow-contracts.evm-native": {
+      "path": "packages/workflow-contracts/test/evm-native.test.ts",
+      "stage": "unit"
+    },
+    "app.network-onboarding": {
+      "path": "apps/reference-dapp/src/network-onboarding.test.ts",
+      "stage": "unit"
+    },
+    "app.network-capability-matrix": {
+      "path": "apps/reference-dapp/src/network-capability-matrix.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -5487,7 +5503,11 @@
     "app.server.guardian-prepare-send",
     "app.domain.claim-capabilities",
     "app.engine.meteora-strategy",
-    "app.mcp.oauth.external-clients"
+    "app.mcp.oauth.external-clients",
+    "action-registry.evm-network-profiles",
+    "workflow-contracts.evm-native",
+    "app.network-onboarding",
+    "app.network-capability-matrix"
   ],
   "modules": [
     {
@@ -6020,6 +6040,7 @@
         "packages/action-registry/src/base-token-list.ts",
         "packages/action-registry/src/ethereum-chain.ts",
         "packages/action-registry/src/ethereum-token-list.ts",
+        "packages/action-registry/src/evm-network-profiles.ts",
         "packages/action-registry/src/nora-brs.ts",
         "packages/action-registry/src/robinhood-chain.ts",
         "packages/action-registry/src/robinhood-stock-tokens.ts",
@@ -6036,7 +6057,9 @@
         "app.server.router-providers",
         "action-registry.base-network",
         "action-registry.nora-brs",
-        "app.domain.nora-brs"
+        "app.domain.nora-brs",
+        "action-registry.evm-network-profiles",
+        "app.network-onboarding"
       ],
       "gaps": [
         "Catalog/discovery and offline provider responses do not certify provider uptime or real execution."
@@ -6131,6 +6154,7 @@
         "packages/action-registry/src/ethereum-sepolia.ts",
         "packages/action-registry/src/execution-capabilities.ts",
         "packages/action-registry/src/index.ts",
+        "packages/action-registry/src/network-capabilities.ts",
         "packages/action-registry/src/reference-registry.ts",
         "packages/action-registry/src/schemas.ts"
       ],
@@ -6143,7 +6167,10 @@
         "reference-executor.composition.fork",
         "reference-linter.composition",
         "reference-reconciler.evidence",
-        "workflow-contracts.revision-state"
+        "workflow-contracts.revision-state",
+        "action-registry.evm-network-profiles",
+        "app.network-onboarding",
+        "app.network-capability-matrix"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -9193,7 +9220,8 @@
         "app.server.provider-boundary",
         "app.server.router-providers",
         "app.domain.network-scope",
-        "app.domain.token-display"
+        "app.domain.token-display",
+        "app.network-onboarding"
       ],
       "gaps": [
         "Catalog/discovery and offline provider responses do not certify provider uptime or real execution."
@@ -12423,7 +12451,8 @@
         "apps/reference-dapp/src/server/defi-positions-cache.ts",
         "apps/reference-dapp/src/server/admission-limiter.ts",
         "apps/reference-dapp/src/server/ordered-reads.ts",
-        "apps/reference-dapp/src/server/portfolio-admission.ts"
+        "apps/reference-dapp/src/server/portfolio-admission.ts",
+        "apps/reference-dapp/src/server/evm-rpc-configuration.ts"
       ],
       "suites": [
         "action-registry.asset-registry",
@@ -12445,7 +12474,8 @@
         "app.server.defi-positions-solana-lending",
         "app.server.ordered-reads",
         "app.app.portfolio-intelligence-action",
-        "app.server.agentic-performance"
+        "app.server.agentic-performance",
+        "app.network-onboarding"
       ],
       "gaps": [
         "Catalog/discovery and offline provider responses do not certify provider uptime or real execution.",
@@ -13768,6 +13798,7 @@
         "packages/workflow-contracts/src/common.ts",
         "packages/workflow-contracts/src/enforcement-matrix.ts",
         "packages/workflow-contracts/src/evidence-bundle.ts",
+        "packages/workflow-contracts/src/evm-native.ts",
         "packages/workflow-contracts/src/execution-plan.ts",
         "packages/workflow-contracts/src/index.ts",
         "packages/workflow-contracts/src/raw-json.ts",
@@ -13789,7 +13820,9 @@
         "reference-linter.composition",
         "reference-reconciler.evidence",
         "workflow-contracts.contracts",
-        "workflow-contracts.revision-state"
+        "workflow-contracts.revision-state",
+        "workflow-contracts.evm-native",
+        "app.network-onboarding"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",

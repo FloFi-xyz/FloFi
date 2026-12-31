@@ -21,7 +21,7 @@ import { ARBITRUM_ONE, CROSSCHAIN_ROUTER_BASE_ARBITRUM as MAINNET, resolveWorkfl
 import { createBaseSepoliaReviewContext, validateAuthoringWorkflow, validateRouterBridgeWorkflow } from '@defi-workflow-engine/reference-linter';
 import { compileRouterArtifacts, decodeErc20Approval, decodeFundsDeposited, decodeRouterApprove, EIP1967_IMPLEMENTATION_SLOT, ROUTER_SELECTORS as SEL,
   ROUTER_TOPICS as TOPIC, type FundsDeposited, type RouterArtifacts, type RouterLog } from '@defi-workflow-engine/reference-compiler';
-import { assertRouterTransition, authorizedNetworkFee, chargedNetworkFeeWithinAuthorization, classifyRouteRevalidation, compareRoutes, hashArtifactBytes, l1FeeReviewBound, networkFeeWithinAuthorization,
+import { evmNativeAsset, assertRouterTransition, authorizedNetworkFee, chargedNetworkFeeWithinAuthorization, classifyRouteRevalidation, compareRoutes, hashArtifactBytes, l1FeeReviewBound, networkFeeWithinAuthorization,
   routeCommitment, ROUTER_PHASES, type CanonicalRoute, type EvidenceBundle, type RouteChange, type RouterPhase, type RoutingProvider,
   type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { validateArtifact } from '@defi-workflow-engine/workflow-contracts/schemas';
@@ -899,7 +899,7 @@ export function createRouterService(input: { readonly storage: ExecutionStorage;
     const gas = confirmed.reduce((sum, x) => sum + BigInt(x.receipt!.gasCostWei), 0n);
     const reconciliation = { balances: [{ asset: src, amount: ownerUsdc.toString() }, { asset: dst, amount: recipientUsdc.toString() }],
       allowances: [{ asset: src, amount: allowance.toString() }], debt: [], positions: [],
-      fees: [{ asset: { chainId: SRC.chain, nativeId: 'ETH', decimals: 18 }, amount: gas.toString() }, { asset: src, amount: route.feeTotal }],
+      fees: [{ asset: evmNativeAsset(SRC.chain), amount: gas.toString() }, { asset: src, amount: route.feeTotal }],
       residualAssets: [{ asset: src, amount: ownerUsdc.toString() }], ownership: [{ chainId: SRC.chain, address: record.owner }, { chainId: DST.chain, address: route.recipient }],
       limitations: [provenance === 'PUBLIC_MAINNET' ? 'PUBLIC_MAINNET_OWNER_EXECUTED' : provenance === 'PUBLIC_TESTNET' ? 'PUBLIC_TESTNET_OWNER_EXECUTED' : 'MOCKED_CHAINS_ONLY',
         'SAFE_HEAD_FINALITY'] };

@@ -12,6 +12,7 @@ import { isEmptyDraft, type Workflow } from '../initial-workflow';
 import { parseTokenAmount } from '../jupiter-authoring';
 import { sameSequenceAsset, stepAssets, stepProjection, workflowSequence, type SequenceAsset } from '../workflow-sequence';
 import { resolveUniversalAsset, universalChatSentence } from '../universal-bridge-authoring';
+import { nativeCoinOf } from '../network-registry';
 import { displayPriceAsset } from '../price-assets';
 import type { DisplayPrices } from '../usd-estimate';
 import type { CopilotEnvironment } from '../copilot-conversation';
@@ -32,7 +33,7 @@ function gasInOutput(leg: Leg, output: SequenceAsset, prices: DisplayPrices, now
   if (!network || !gas.every(fee => fee.chainId === network.chain && fee.symbol === network.native.symbol && fee.decimals === network.native.decimals)) return null;
   const native = network.native, amount = gas.reduce((sum, fee) => sum + BigInt(fee.amount), 0n);
   const target = displayPriceAsset({ chainId: output.chainId, decimals: output.decimals,
-    ...output.address ? { address: output.address } : { nativeId: output.chainId.startsWith('eip155:') ? 'ETH' : 'SOL' } });
+    ...output.address ? { address: output.address } : { nativeId: nativeCoinOf(output.chainId)?.symbol ?? '' } });
   if (target === native.symbol) return amount * scale(output.decimals) / scale(native.decimals);
   if (!target || native.symbol !== 'SOL' && native.symbol !== 'ETH') return null;
   const from = prices[native.symbol], to = prices[target];
@@ -43,7 +44,7 @@ function gasInOutput(leg: Leg, output: SequenceAsset, prices: DisplayPrices, now
 
 function networkCost(ways: readonly FeeWay[], output: SequenceAsset, prices: DisplayPrices, now: number) {
   const usd = totalOf(networkLines(ways)), asset = displayPriceAsset({ chainId: output.chainId, decimals: output.decimals,
-    ...output.address ? { address: output.address } : { nativeId: output.chainId.startsWith('eip155:') ? 'ETH' : 'SOL' } });
+    ...output.address ? { address: output.address } : { nativeId: nativeCoinOf(output.chainId)?.symbol ?? '' } });
   const price = asset && prices[asset];
   if (usd === null || !price || price.validUntil <= now || price.evidence !== 'PUBLIC_READ_ONLY') return null;
   const denominator = BigInt(parseTokenAmount(price.priceUsd, 8));

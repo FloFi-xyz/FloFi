@@ -43,6 +43,7 @@ import { TokenUnitsText } from './token-amount-text';
 import type { ClaimedProposal } from '../platform/approvals';
 import type { WorkflowRunClaim } from '../platform/workflow-run-approvals';
 import { signWorkflowGrant } from './delegation-browser';
+import { EVM_NETWORKS } from '@defi-workflow-engine/action-registry';
 
 const STEP_STATE: Readonly<Record<string, string>> = { PENDING: 'Waiting', READY: 'Ready for your signature', AWAITING_OWNER: 'In your wallet', DELEGATED: 'Authorized',
   RECONCILED: 'Reconciled', FAILED: 'Failed', UNCERTAIN: 'Outcome pending', SKIPPED: 'Not run', BLOCKED: 'Stopped before submission' };
@@ -88,14 +89,14 @@ const SOLANA_STEP_SETTLE_MS = 30_000;
 const flofiPaymentGroup = (g: { readonly strategy: string; readonly signing: string }) => g.strategy === 'EVM_USER_OPERATION' && g.signing === 'WHEN_DUE';
 const GROUP_STATE: Readonly<Record<string, string>> = { PLANNED: 'Not signed yet', PREPARED: 'Waiting for your wallet', AUTHORIZED: 'Authorized', SUBMITTED: 'Sent to the network', RECONCILED: 'Reconciled',
   FAILED: 'Failed', UNCERTAIN: 'Outcome pending', BLOCKED: 'Stopped before submission', SKIPPED: 'Not run', EXPIRED: 'Expired' };
-const NETWORK: Readonly<Record<string, string>> = { 'eip155:1': 'Ethereum', 'eip155:8453': 'Base', 'eip155:42161': 'Arbitrum One', 'eip155:4663': 'Robinhood Chain',
+const NETWORK: Readonly<Record<string, string>> = { ...Object.fromEntries(EVM_NETWORKS.profiles.map(({ chain, name }) => [chain, name])),
   'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp': 'Solana' };
 /**
  * A fee amount with at most 6 decimals: a nonzero fee never reads "0" (L2 fees are tiny), and a maximum is rounded UP, never below itself.
- * ADR-0010: wei reads as ETH, lamports as SOL, a token fee in its own symbol and decimals — a USDC amount is never printed as ETH.
+ * ADR-0010: wei reads in the coin of its network, lamports as SOL, a token fee in its own symbol and decimals — a USDC amount is never printed as ETH.
  */
-const units = (amount: string, unit: string, round: 'down' | 'up' = 'down', token?: { readonly symbol: string; readonly decimals: number } | null) =>
-  feeAmountText(amount, unit, token ?? null, round);
+const units = (amount: string, unit: string, round: 'down' | 'up' = 'down', token?: { readonly symbol: string; readonly decimals: number } | null, chain?: string) =>
+  feeAmountText(amount, unit, token ?? null, round, chain);
 /** "Steps 2–3" or "Step 2": a single-step group is never "Steps 3–3". */
 const stepsOf = (tr: (key: string, ...args: string[]) => string, from: number, to: number) => from === to ? tr('Step {0}', String(from + 1)) : tr('Steps {0}–{1}', String(from + 1), String(to + 1));
 const short = (hash: string) => hash.length > 14 ? `${hash.slice(0, 8)}…${hash.slice(-6)}` : hash;
@@ -617,14 +618,14 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
             units(g.solanaBatch.estimatedFeeLamports, 'lamports', 'up'), units(g.solanaBatch.maximumAccountCreationLamports, 'lamports', 'up'))
           : tr('about {0} in network fees; your wallet pays it in SOL', units(g.solanaBatch.estimatedFeeLamports, 'lamports', 'up'))}</span>}
         {g.maxFee && !g.maxFee.token && g.maxFee.sponsorship !== 'REQUIRED' && !g.gasPaid && !g.solanaBatch && <span className="muted">{g.maxFee.estimated
-          ? tr('About {0} in network fees (an estimate; your wallet shows the final fee)', units(g.maxFee.amount, g.maxFee.unit, 'up'))
-          : tr('At most {0} in network fees', units(g.maxFee.amount, g.maxFee.unit, 'up'))}</span>}
+          ? tr('About {0} in network fees (an estimate; your wallet shows the final fee)', units(g.maxFee.amount, g.maxFee.unit, 'up', null, g.chain))
+          : tr('At most {0} in network fees', units(g.maxFee.amount, g.maxFee.unit, 'up', null, g.chain))}</span>}
         {g.maxFee?.sponsorship === 'OFFERED' && !g.gasPaid && <span className="muted">{tr('Sponsored network fee: FloFi offers to pay it when your wallet supports it; otherwise your wallet pays the estimate above')}</span>}
-        {g.gasPaid && <span className="muted">{g.gasPaid.sponsored ? tr('Gas paid by FloFi: {0}', units(g.gasPaid.amount, g.gasPaid.unit))
+        {g.gasPaid && <span className="muted">{g.gasPaid.sponsored ? tr('Gas paid by FloFi: {0}', units(g.gasPaid.amount, g.gasPaid.unit, 'down', null, g.chain))
           : g.gasPaid.paidInToken ? g.chain.startsWith('solana:')
             ? tr('Network fees paid: {0} from your wallet to Pimlico', units(g.gasPaid.paidInToken.amount, 'token', 'up', g.gasPaid.paidInToken))
             : tr('Network fee paid: {0}', units(g.gasPaid.paidInToken.amount, 'token', 'up', g.gasPaid.paidInToken))
-          : tr('Network fees paid: {0}', units(g.gasPaid.amount, g.gasPaid.unit))}</span>}
+          : tr('Network fees paid: {0}', units(g.gasPaid.amount, g.gasPaid.unit, 'down', null, g.chain))}</span>}
         {/* V2 UX cleanup 001 (review: security): with no Technical details, the permit's lasting allowance is said beside the group before signing. */}
         {g.gasPayment && <span className="muted">{tr('What is left of the permit cap stays approved to Circle\'s paymaster until your next USDC permit replaces it.')}</span>}
         {g.firstUse && !g.gasPaid && <span className="muted">{tr(FIRST_USE_CONSENT.DEPOSIT)}</span>}
