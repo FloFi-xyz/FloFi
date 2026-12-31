@@ -19,6 +19,7 @@ export const portugueseAutomationComplete: Readonly<Record<string, string>> = Ob
   'This deposit or loan is for another wallet. An automation can only use the wallet that creates it.': 'Este depósito ou empréstimo é para outra carteira. Uma automação só usa a carteira que a cria.',
   'FloFi cannot repeat this operation on this deployment.': 'O FloFi não pode repetir esta operação nesta instalação.',
   'This batch payment cannot be sent as one transaction on this network, so FloFi cannot repeat it.': 'Este pagamento em lote não pode ser enviado como uma só transação nesta rede, então o FloFi não pode repeti-lo.',
+  'Collected fees are sent once, so this workflow cannot be repeated.': 'Taxas coletadas são enviadas uma única vez, então este fluxo não pode ser repetido.',
   'An automation repeats at most 8 operations. Split this workflow into two.': 'Uma automação repete no máximo 8 operações. Divida este fluxo em dois.', 'Connect the operations in one sequence first.': 'Primeiro ligue as operações em uma única sequência.',
   'There is no operation here to repeat yet.': 'Ainda não há operação aqui para repetir.',
   'A plan paid from several balances cannot be repeated.': 'Um plano pago com vários saldos não pode ser repetido.',

@@ -10,9 +10,11 @@ import { describe, expect, it } from 'vitest';
 import { BITCOIN_MAINNET, canonicalizeUniversalRoute, RELAY_BITCOIN_DEPOSITORY, relayBitcoinOrderMemo, UNIVERSAL_NETWORKS, universalRouteCommitment } from '@defi-workflow-engine/workflow-contracts';
 import { parseBitcoinTransaction, psbtUnsignedTransactionHex, relayBitcoinDepositRefusal } from '@defi-workflow-engine/reference-compiler';
 import { normalizeRelayQuote, relayQuoteBody, relayQuoteRefusal, type UniversalQuoteRequest } from './relay-provider.ts';
+import { relayQuoteV3 } from './universal.test-harness.ts';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const recorded = JSON.parse(readFileSync(new URL('../testdata/universal/relay-btc-origin-base-usdc-2026-12-17.json', import.meta.url), 'utf8')) as { request: any; response: any };
+recorded.response = relayQuoteV3(recorded.response);
 const OWNER = recorded.request.user as string, RECIPIENT = recorded.request.recipient as string;
 const NOW = Date.parse('2026-12-17T05:00:00.000Z');
 const request = (patch: Partial<UniversalQuoteRequest> = {}): UniversalQuoteRequest => ({ source: UNIVERSAL_NETWORKS.bitcoin, destination: UNIVERSAL_NETWORKS.base,
@@ -22,18 +24,18 @@ const request = (patch: Partial<UniversalQuoteRequest> = {}): UniversalQuoteRequ
 const clone = <T,>(value: T): T => structuredClone(value);
 /** Rewrites one output of Relay's PSBT unsigned transaction (value or script) — a tampered quote. */
 function tamperOutput(raw: typeof recorded.response, index: number, patch: { value?: bigint; script?: string }) {
-  const psbt = Buffer.from(raw.steps[0].items[0].data.psbt, 'hex'), unsigned = psbtUnsignedTransactionHex(psbt.toString('hex'));
+  const psbt = Buffer.from(raw.steps[0].data.psbt, 'hex'), unsigned = psbtUnsignedTransactionHex(psbt.toString('hex'));
   const tx = parseBitcoinTransaction(unsigned), output = tx.outputs[index]!;
   const encode = (value: bigint, script: string) => { const v = Buffer.alloc(8); v.writeBigUInt64LE(value); const s = Buffer.from(script, 'hex'); return Buffer.concat([v, Buffer.of(s.length), s]).toString('hex'); };
   const before = encode(output.value, output.script), after = encode(patch.value ?? output.value, patch.script ?? output.script);
-  const next = clone(raw); next.steps[0].items[0].data.psbt = psbt.toString('hex').replace(before, after);
+  const next = clone(raw); next.steps[0].data.psbt = psbt.toString('hex').replace(before, after);
   return next;
 }
 
 describe('BUILD-BITCOIN-CROSSCHAIN-004 Relay quote with a native BTC source (recorded live quote)', () => {
   it('asks for an exact-input order from the owner\'s Bitcoin address, refunds to that address, no deposit-address flow', () => {
     expect(relayQuoteBody(request())).toMatchObject({ user: OWNER, originChainId: 8253038, originCurrency: 'bc1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqmql8k8', destinationChainId: 8453,
-      amount: '100000', tradeType: 'EXACT_INPUT', refundTo: OWNER, useDepositAddress: false });
+      amount: '100000', tradeType: 'EXACT_INPUT', refundTo: OWNER, useDepositAddress: false, includeProtocolData: true });
   });
   it('normalizes the verified order into a route whose source is the depository payment and its order marker', () => {
     const route = normalizeRelayQuote(recorded.response, request());
@@ -49,7 +51,7 @@ describe('BUILD-BITCOIN-CROSSCHAIN-004 Relay quote with a native BTC source (rec
     expect(universalRouteCommitment(route)).toMatch(/^0x[0-9a-f]{64}$/);
   });
   it('refuses a deposit that pays another amount, another recipient, or carries no or another marker', () => {
-    const tx = parseBitcoinTransaction(psbtUnsignedTransactionHex(recorded.response.steps[0].items[0].data.psbt));
+    const tx = parseBitcoinTransaction(psbtUnsignedTransactionHex(recorded.response.steps[0].data.psbt));
     const depositIndex = tx.outputs.findIndex(o => o.value === 100000n), markerIndex = tx.outputs.findIndex(o => o.script.startsWith('6a'));
     const changeIndex = tx.outputs.findIndex((_, i) => i !== depositIndex && i !== markerIndex);
     expect([depositIndex, markerIndex, changeIndex].every(i => i >= 0)).toBe(true);
@@ -59,7 +61,7 @@ describe('BUILD-BITCOIN-CROSSCHAIN-004 Relay quote with a native BTC source (rec
     expect(() => normalizeRelayQuote(tamperOutput(recorded.response, changeIndex, { script: '0014' + '11'.repeat(20) }), request())).toThrow('RELAY_TRANSACTION_MISMATCH');
     expect(() => normalizeRelayQuote(tamperOutput(recorded.response, markerIndex, { script: '6a42' + Buffer.from('0x' + 'ab'.repeat(32)).toString('hex') }), request()))
       .toThrow('RELAY_TRANSACTION_MISMATCH');
-    const noPsbt = clone(recorded.response); delete noPsbt.steps[0].items[0].data.psbt;
+    const noPsbt = clone(recorded.response); delete noPsbt.steps[0].data.psbt;
     expect(() => normalizeRelayQuote(noPsbt, request())).toThrow('RELAY_TRANSACTION_MISMATCH');
     // The order itself: another depository, another amount or recipient is refused before the transaction is read.
     const otherDepository = clone(recorded.response); otherDepository.protocol.v2.paymentDetails.depository = 'bc1qucqp46m2nsqusskmyg8n82a5hcxqcvqjlaljfq';
@@ -68,7 +70,7 @@ describe('BUILD-BITCOIN-CROSSCHAIN-004 Relay quote with a native BTC source (rec
     expect(() => normalizeRelayQuote(recorded.response, request({ recipient: '0x' + '22'.repeat(20) }))).toThrow(/RELAY_ORDER_RECIPIENT_MISMATCH|RELAY_PARTY_MISMATCH/);
   });
   it('checks a deposit transaction against the order directly: exact amount, one marker, change only to the owner, never the owner as depository', () => {
-    const tx = parseBitcoinTransaction(psbtUnsignedTransactionHex(recorded.response.steps[0].items[0].data.psbt));
+    const tx = parseBitcoinTransaction(psbtUnsignedTransactionHex(recorded.response.steps[0].data.psbt));
     const orderId = recorded.response.protocol.v2.orderId as string;
     const owner = '0020' + '00'.repeat(32), vault = '001416d73780aae93325aae14a59fb2f01d909e6320d';
     const ownerScript = tx.outputs.find(o => o.script !== vault && !o.script.startsWith('6a'))!.script;

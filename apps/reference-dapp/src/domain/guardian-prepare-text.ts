@@ -69,7 +69,7 @@ const REFUSALS = Object.freeze({
   GUARDIAN_PREPARE_COLLECT_MOVED: 'One of these coins was sent or swapped after the collection, so FloFi does not offer to send it again.',
   GUARDIAN_PREPARE_COLLECT_MOVING: 'A bridge of one of these coins was started and is not finished. Follow it in its own workflow.',
   GUARDIAN_PREPARE_COLLECT_SPENT: 'This wallet no longer has all that was collected, and FloFi does not use the rest of the balance.',
-  GUARDIAN_PREPARE_COSTS_TOO_HIGH: 'Sending these fees now would cost more than half of them. Let more add up, or only collect them.',
+  GUARDIAN_PREPARE_SEND_NO_ROUTE: 'No bridge takes these amounts now. Try again later.',
   // Coins, deposits and balances
   GUARDIAN_PREPARE_NOTHING_HELD: 'This wallet has none of this token to convert.',
   GUARDIAN_PREPARE_DESTINATION_MISSING: 'This Guardian has no token to convert to on this network. Edit it to add one.',
@@ -101,7 +101,8 @@ const LIMITS = Object.freeze({
   GUARDIAN_LIMIT_LEFTOVERS: 'What does not fit the new range stays in the wallet.',
   GUARDIAN_LIMIT_SEND_LATER: 'Step 2 sends only what this collection pays. It opens when the collection is confirmed, and you sign it too.',
   GUARDIAN_LIMIT_SIGN_EACH: 'You sign one transaction for each token sent. FloFi signs nothing for you.',
-  GUARDIAN_LIMIT_PART_STAYS: 'Part of it is not worth sending now, or pays network fees, and stays in the wallet.',
+  GUARDIAN_LIMIT_PART_STAYS: 'Part of it has no bridge now, or pays network fees, and stays in the wallet.',
+  GUARDIAN_LIMIT_REST_USED: 'The other token was already sent or used.',
   GUARDIAN_LIMIT_RATE_CHANGES: 'Rates change at any time.',
   GUARDIAN_LIMIT_BACKS_LOAN: 'It will also back the loan you have there.',
   GUARDIAN_LIMIT_OPEN_WORK_NOT_READ: 'What your open workflows need was not checked.',

@@ -45,7 +45,7 @@ function chainBehindFetch() {
   vi.stubGlobal('fetch', (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input instanceof Request ? input.url : input));
     seen.push(`${init?.method ?? 'GET'} ${url.origin}${url.pathname}`);
-    if (url.origin === RELAY && url.pathname === '/relay/quote/v2') {
+    if (url.origin === RELAY && url.pathname === '/relay/quote/v3') {
       relay.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
       return Response.json({ message: 'No routes found', errorCode: 'NO_SWAP_ROUTES_FOUND' }, { status: 400 });
     }
@@ -74,7 +74,7 @@ describe('BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION read-only Bitcoin-origin previ
     expect(relay[0]).toMatchObject({ user: signer.owner, amount: '100000', recipient: RECIPIENT });
     // Read-only on Bitcoin: no POST /tx (broadcast) ever; the database was never touched (the untouchable one would have failed the call).
     expect(chain.posted).toEqual([]);
-    expect(seen.filter(line => line.startsWith('POST') && !line.endsWith('/relay/quote/v2') && !line.includes('/unisat/'))).toEqual([]);
+    expect(seen.filter(line => line.startsWith('POST') && !line.endsWith('/relay/quote/v3') && !line.includes('/unisat/'))).toEqual([]);
     // Nothing persisted between previews: the same preview again starts from nothing (no reservation or run of the first one is seen).
     const again = await api.previewFlow('bitcoin-transfer', [ACCOUNT, request(signer.owner)]);
     expect(again).toEqual(first);

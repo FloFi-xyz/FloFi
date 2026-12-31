@@ -151,6 +151,8 @@ export const portugueseUniversalBridge: Readonly<Record<string, string>> = {
   'A bridge contract does not match its verified deployment. Nothing was signed.': 'Um contrato da bridge não corresponde à sua implementação verificada. Nada foi assinado.',
   'An earlier request from this wallet is still open in your wallet and holds the next transaction slot. Confirm or reject it, then try again.':
     'Um pedido anterior desta carteira ainda está aberto na sua carteira e ocupa a próxima posição de transação. Confirme-o ou rejeite-o e tente de novo.',
+  'These collected fees are already in another bridge, so nothing was signed here. Follow it in Execution history. To bridge other funds, start a new workflow.':
+    'Estas taxas coletadas já estão em outra bridge, então nada foi assinado aqui. Acompanhe no Histórico de execuções. Para enviar outros valores, comece um novo fluxo.',
   'This exact provider order is already handled by another FloFi run. Get a new route for a separate bridge.':
     'Esta mesma ordem do provedor já é tratada por outra execução do FloFi. Obtenha uma nova rota para uma bridge separada.',
   'A transaction is still being observed. Check it before continuing.': 'Uma transação ainda está sendo observada. Verifique-a antes de continuar.',

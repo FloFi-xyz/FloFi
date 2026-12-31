@@ -86,6 +86,7 @@ export const portugueseWallet: Readonly<Record<string, string>> = {
   'Max network fee (set by FloFi Wallet)': 'Taxa de rede máxima (definida pela FloFi Wallet)',
   'Max network fee before the L1 data fee': 'Taxa de rede máxima antes da taxa de dados L1',
   'Max network fee before the L1 data fee (set by FloFi Wallet)': 'Taxa de rede máxima antes da taxa de dados L1 (definida pela FloFi Wallet)',
+  'Max network cost before the L1 data fee': 'Custo máximo da rede antes da taxa de dados L1',
   'Maximum cost before the L1 data fee': 'Custo máximo antes da taxa de dados L1',
   'The FloFi page that asked for this was closed, so FloFi Wallet signed nothing. Start again from FloFi.':
     'A página do FloFi que pediu isto foi fechada, então a FloFi Wallet não assinou nada. Comece de novo pelo FloFi.',

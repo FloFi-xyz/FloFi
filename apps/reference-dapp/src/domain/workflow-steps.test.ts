@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { templateEditor } from './editor';
 import { applyCommand, BASE_CONTEXT, buildWorkflow, contextFor, FIXTURE, TEST_WALLET } from './copilot-test-fixtures';
+import { NETWORKS } from './network-registry';
 import { workflowSteps } from './workflow-steps';
 
 const steps = (sentences: readonly string[]) => { const workflow = buildWorkflow(sentences); return workflowSteps(workflow, contextFor(workflow)); };
@@ -45,6 +46,11 @@ describe('workflow steps (read-only descriptors of the canonical IR)', () => {
     expect(composition.map(step => step.kind)).toEqual(['SUPPLY', 'BORROW', 'SWAP']);
     expect(composition.every(step => step.removable && step.detail.type === 'LENDING_COMPOSITION')).toBe(true);
     expect(composition[2]).toMatchObject({ protocol: 'Uniswap v3', detail: { role: 'SWAP', input: { supply: '10', borrow: '4', slippage: '50', owner: TEST_WALLET } } });
+  });
+  it('names every network the registry knows and says whether its funds are real, on a step it does not type', () => {
+    const on = (chainId: string) => { const workflow = buildWorkflow([FIXTURE.baseSwap]); return workflowSteps({ ...workflow, nodes: workflow.nodes.map(node => ({ ...node, actionType: 'asset.unknown', chainId })) } as never, BASE_CONTEXT)[0]; };
+    for (const { chain, name, environment } of NETWORKS) expect(on(chain), chain).toMatchObject({ kind: 'OTHER', network: name, testFunds: environment === 'TESTNET' });
+    expect(on('eip155:1')).toMatchObject({ network: 'Ethereum', testFunds: false }); expect(on('eip155:999999')).toMatchObject({ network: 'eip155:999999', testFunds: null });
   });
   it('describes legacy actions without typing them as editable steps', () => {
     const workflow = applyCommand(templateEditor().workflow, { type: 'ADD_COW_SWAP', direction: 'USDC_TO_WETH', amount: '2', slippage: '50', source: 'CANVAS', baseRevision: 0 });

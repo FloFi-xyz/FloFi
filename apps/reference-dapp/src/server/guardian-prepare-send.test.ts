@@ -6,11 +6,13 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { GuardianRecipe } from '../automations/guardian';
 import { resetNetworkCatalogs } from '../domain/asset-catalogs';
+import { collectionOfWorkflow } from '../domain/collected-fees';
 import { financialRunStatus } from '../domain/financial-run-status';
 import type { BuildEstimateResult } from '../domain/build-estimate';
+import { emptyPreparedWorkflow, isPreparedWorkflow, preparedCopyId } from '../domain/initial-workflow';
 import type { GuardianPrepareResult, GuardianPrepareSeams } from './guardian-prepare';
 import { codeOf, engineWith, meteoraWorld, onCanvas, orcaWorld, prepare, registerCatalogs, type Change, type PoolWorld, type StoredRun } from './guardian-prepare.test-harness';
-import { bridgedAfter, readExit, type ExitReceipt } from './position-exit-receipt';
+import { bridgedAfter, bridgeSpent, readExit, type ExitReceipt } from './position-exit-receipt';
 
 const RECIPE = { kind: 'COLLECT_BRIDGE', to: 'arbitrum-one:native' } as const satisfies GuardianRecipe, HOUR = 3_600_000;
 const SOL = 'So11111111111111111111111111111111111111112', ARBITRUM = 'eip155:42161';
@@ -44,7 +46,7 @@ describe.each([['Meteora', () => meteoraWorld()], ['Orca', () => orcaWorld({ owe
   it('are collected first, with what sending them would bring and cost, and nothing of the principal', async () => {
     const world = await start(), first = valueOf(await ask(world));
     expect(first).toMatchObject({ recipe: 'COLLECT_BRIDGE', stage: { step: 1, of: 2 }, command: { type: 'MANAGE_LIQUIDITY_POSITION', choice: { operation: 'COLLECT', partBps: null, close: false } } });
-    expect(first.limits).toContain('GUARDIAN_LIMIT_SEND_LATER'); expect(figures(first)).toMatchObject({ 'Cost of the bridge': '$0.60' }); expect(Object.values(figures(first)).join(' ')).toMatch(/0\.03 SOL.*4 USDC/);
+    expect(first.limits).toContain('GUARDIAN_LIMIT_SEND_LATER'); expect(figures(first)).toMatchObject({ 'Cost of the bridge': '$0.30 of $4.50 in SOL + $0.30 of $4.00 in USDC' }); expect(Object.values(figures(first)).join(' ')).toMatch(/0\.03 SOL.*4 USDC/);
   });
   it('are then sent for exactly what the collection paid, each token by itself, to native ETH on Arbitrum', async () => {
     const world = await start(), record = await world.run(valueOf(await ask(world)).command), paid = receiptOf(world, record), next = valueOf(await ask(world));
@@ -53,30 +55,63 @@ describe.each([['Meteora', () => meteoraWorld()], ['Orca', () => orcaWorld({ owe
     // The wallet holds far more of both, and none of that is touched.
     expect(world.balances()[0]).toBeGreaterThan(2_000_000_000n); expect(next.limits).toContain('GUARDIAN_LIMIT_SIGN_EACH'); expect(figures(next)).toMatchObject({ 'The collection paid': '0.03 SOL + 4 USDC', 'Goes to the other network': '0.03 SOL + 4 USDC' });
   });
-  it('are not sent twice: one on its way or done ends the offer, one that came back whole does not', async () => {
-    const world = await start(), paid = receiptOf(world, await world.run(valueOf(await ask(world)).command)), after = async (run: StoredRun) => { world.runs.push(run); const read = await ask(world, {}); world.runs.pop(); return read.ok ? `STEP ${read.value.stage.step}` : read.code; };
+  it('are not sent twice: one on its way ends the offer, one that is done leaves only the other coin, one that came back whole takes nothing', async () => {
+    const world = await start(), paid = receiptOf(world, await world.run(valueOf(await ask(world)).command)), { collection } = valueOf(await ask(world)), after = async (...runs: StoredRun[]) => { world.runs.push(...runs.map(run => ({ ...run, record: { workflow: emptyPreparedWorkflow(collection), ...run.record as object } }))); const read = await ask(world, {}); world.runs.splice(-runs.length);
+      return read.ok ? `STEP ${read.value.stage.step}: ${legs(read.value).map(leg => leg.coin === 'NATIVE' ? 'SOL' : 'USDC').join('+')}` : read.code; };
     const amount = paid.received[1].toString(), whole = { chainId: paid.chain, token: paid.token1.address, amount };
-    expect(await after(bridge(world, paid))).toBe('GUARDIAN_PREPARE_COLLECT_MOVING'); expect(await after(bridge(world, paid, { ...landed(paid) }))).toBe('GUARDIAN_PREPARE_COLLECT_MOVED'); expect(await after(bridge(world, paid, { verdict: 'RECONCILED', ...landed(paid) }, 'SOL'))).toBe('GUARDIAN_PREPARE_COLLECT_MOVED');
-    expect(await after(bridge(world, paid, { verdict: 'REFUNDED', ...landed(paid), refund: whole }))).toBe('STEP 2'); expect(await after(bridge(world, paid, { verdict: 'REFUNDED', ...landed(paid), refund: { chainId: ARBITRUM } }))).toBe('GUARDIAN_PREPARE_COLLECT_MOVED');
+    const MOVED = 'GUARDIAN_PREPARE_COLLECT_MOVED', done = { verdict: 'RECONCILED', ...landed(paid) };
+    expect(await after(bridge(world, paid))).toBe('GUARDIAN_PREPARE_COLLECT_MOVING'); expect(await after(bridge(world, paid, landed(paid)))).toBe('STEP 2: SOL'); expect(await after(bridge(world, paid, done, 'SOL'))).toBe('STEP 2: USDC');
+    expect(await after(bridge(world, paid, done), bridge(world, paid, done, 'SOL'))).toBe(MOVED); expect(await after(bridge(world, paid, done), bridge(world, paid, {}, 'SOL'))).toBe('GUARDIAN_PREPARE_COLLECT_MOVING');
+    expect(await after(bridge(world, paid, { verdict: 'REFUNDED', ...landed(paid), refund: whole }))).toBe('STEP 2: SOL+USDC'); expect(await after(bridge(world, paid, { verdict: 'REFUNDED', ...landed(paid), refund: { chainId: ARBITRUM } }))).toBe('STEP 2: SOL');
     const TETHER = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB';
     // Less than was sent, or in the coin the route had changed it into, is not what was collected: the rest would be the wallet's own.
-    for (const refund of [{ ...whole, amount: (paid.received[1] - 1n).toString() }, { ...whole, token: TETHER }, { chainId: paid.chain }, { ...whole, amount: 'x' }]) expect(await after(bridge(world, paid, { verdict: 'REFUNDED', ...landed(paid), refund }))).toBe('GUARDIAN_PREPARE_COLLECT_MOVED');
-    for (const token of ['11111111111111111111111111111111', 'So11111111111111111111111111111111111111112']) expect(await after(bridge(world, paid, { verdict: 'REFUNDED', ...landed(paid), refund: { chainId: paid.chain, token, amount: paid.received[0].toString() } }, 'SOL'))).toBe('STEP 2');
+    for (const refund of [{ ...whole, amount: (paid.received[1] - 1n).toString() }, { ...whole, token: TETHER }, { chainId: paid.chain }, { ...whole, amount: 'x' }]) expect(await after(bridge(world, paid, { verdict: 'REFUNDED', ...landed(paid), refund }))).toBe('STEP 2: SOL');
+    for (const token of ['native', '11111111111111111111111111111111', 'So11111111111111111111111111111111111111112']) expect(await after(bridge(world, paid, { verdict: 'REFUNDED', ...landed(paid), refund: { chainId: paid.chain, token, amount: paid.received[0].toString() } }, 'SOL'))).toBe('STEP 2: SOL+USDC');
     // Another bridge of before carried other money, and one nobody signed carried none.
-    expect(await after(bridge(world, paid, { verdict: 'RECONCILED', ...landed(paid, -10) }))).toBe('STEP 2'); expect(await after(bridge(world, paid, { attempts: [] }))).toBe('STEP 2');
+    expect(await after(bridge(world, paid, { verdict: 'RECONCILED', ...landed(paid, -10) }))).toBe('STEP 2: SOL+USDC'); expect(await after(bridge(world, paid, { attempts: [] }))).toBe('STEP 2: SOL+USDC');
+  });
+  it('name the collection they are of: the bridge of another one, of the same coins, takes nothing from it, and one that names none may be of it', async () => {
+    const world = await start(), paid = receiptOf(world, await world.run(valueOf(await ask(world)).command)), first = valueOf(await ask(world)), again = valueOf(await ask(world)), { collection } = first;
+    // The same offer read twice (two tabs) is the same collection; it says nothing of what was collected.
+    expect(collection).toMatch(/^[0-9a-f]{32}$/); expect(again.collection).toBe(collection);
+    const of = (key?: string) => ({ verdict: 'RECONCILED', ...landed(paid), workflow: emptyPreparedWorkflow(key) }), after = async (over: object) => { world.runs.push(bridge(world, paid, over)); const read = valueOf(await ask(world)); world.runs.pop(); return legs(read).length; };
+    expect(await after(of('0'.repeat(32)))).toBe(2); expect(await after(of(collection))).toBe(1);
+    // One that names none (made by hand, or before this) can have the other coin among its next steps, which nothing would hold: it ends the offer of both.
+    for (const nameless of [of(), { ...of(), workflow: undefined }]) { world.runs.push(bridge(world, paid, nameless)); expect(codeOf(await ask(world))).toBe('GUARDIAN_PREPARE_COLLECT_MOVED'); world.runs.pop(); }
+    // Also while it is on its way, and wherever the workflow was copied to.
+    world.runs.push(bridge(world, paid, { ...of('0'.repeat(32)), verdict: 'PENDING', source: null, attempts: [{ step: 'DEPOSIT', state: 'PENDING' }] })); expect(valueOf(await ask(world)).stage.step).toBe(2); world.runs.pop();
+    const { workflowId } = emptyPreparedWorkflow(collection); for (const id of [workflowId, preparedCopyId('workflow-copy-1', workflowId), preparedCopyId(preparedCopyId('workflow-copy-1', workflowId), workflowId)]) { expect(collectionOfWorkflow({ workflowId: id })).toBe(collection); expect(isPreparedWorkflow({ workflowId: id })).toBe(true); expect(id.length).toBeLessThanOrEqual(128); }
+    for (const other of [emptyPreparedWorkflow().workflowId, preparedCopyId('workflow-copy-1'), 'workflow-local', `wfr-${collection}`, undefined]) expect(collectionOfWorkflow({ workflowId: other })).toBeNull();
+  });
+  it('a request the wallet never answered lets go of them once nothing of it can be sent any more, and an unknown result never does', async () => {
+    const world = await start(), paid = receiptOf(world, await world.run(valueOf(await ask(world)).command)), expiresAt = world.now().toISOString(), over = (attempt: object) => { const run = bridge(world, paid), record = run.record as { review: object };
+      return { ...record, review: { ...record.review, expiresAt }, attempts: [{ step: 'DEPOSIT', ecosystem: 'SOLANA', transactionHash: null, ...attempt }] }; }, at = (minutes: number) => new Date(world.now().getTime() + minutes * 60_000);
+    expect(bridgeSpent(over({ state: 'PREPARED' }), at(9))).toBe('PENDING'); expect(bridgeSpent(over({ state: 'PREPARED' }), at(11))).toBeNull();
+    for (const attempt of [{ state: 'SUBMITTING' }, { state: 'SUBMISSION_RESULT_UNKNOWN' }, { state: 'PENDING' }, { state: 'PREPARED', ecosystem: 'EVM' }, { state: 'PREPARED', transactionHash: 'sig' }]) expect(bridgeSpent(over(attempt), at(100_000))).toBe('PENDING');
+    for (const state of ['CANCELLED', 'NOT_FOUND', 'REVERTED']) expect(bridgeSpent(over({ state }), at(0))).toBeNull();
   });
 });
 describe('what stops it', () => {
   it('no fees at all, and none collected that are still to be sent', async () => {
     const world = await meteoraWorld({ fees: [0n, 0n] }); expect(codeOf(await ask(world))).toBe('GUARDIAN_PREPARE_NOTHING_TO_COLLECT');
   });
-  it('a bridge that would cost more than half of them, before anything is signed; the token that is worth it goes alone', async () => {
-    const world = await meteoraWorld(); expect(codeOf(await ask(world, { seams: { bridgeQuote: quotes(5) } }))).toBe('GUARDIAN_PREPARE_COSTS_TOO_HIGH'); expect(world.runs).toEqual([]);
-    const one = await meteoraWorld({ fees: [40_000_000n, 100_000n] }), first = valueOf(await ask(one)); expect(first.limits).toContain('GUARDIAN_LIMIT_PART_STAYS');
-    await one.run(first.command); const next = valueOf(await ask(one)); expect(legs(next).map(leg => leg.coin)).toEqual(['NATIVE']); expect(figures(next)).toMatchObject({ 'Goes to the other network': '0.04 SOL' });
+  it('no share of them: what sending costs is shown for each token, before the collection and before the bridges, and its owner decides', async () => {
+    const world = await meteoraWorld(), dear = { seams: { bridgeQuote: quotes(3.8) } }, cost = { 'Cost of the bridge': '$3.80 of $4.50 in SOL + $3.80 of $4.00 in USDC' }, first = valueOf(await ask(world, dear)); expect(figures(first)).toMatchObject(cost);
+    await world.run(first.command); const next = valueOf(await ask(world, dear)); expect(legs(next)).toHaveLength(2); expect(figures(next)).toMatchObject(cost); expect(next.limits).not.toContain('GUARDIAN_LIMIT_BRIDGE');
+    expect(next.figures.find(figure => figure.label.PT === 'Custo da ponte')?.value.PT).toBe('US$ 3,80 de US$ 4,50 em SOL + US$ 3,80 de US$ 4,00 em USDC');
+    // What is not known is not said, and never as zero.
+    const unpriced = quotes(0.3, () => ({ ok: true, estimate: { expected: '0.001', symbol: 'ETH' } as never })); const blind = valueOf(await ask(world, { seams: { bridgeQuote: unpriced } })); expect(Object.keys(figures(blind))).not.toContain('Cost of the bridge'); expect(blind.limits).toContain('GUARDIAN_LIMIT_BRIDGE');
+  });
+  it('one token that no bridge takes stays, and the other goes alone; it never holds back the fees earned after', async () => {
+    const alone = quotes(0.3, asset => asset === 'USDC' ? { ok: false, code: 'BRIDGE_BELOW_MINIMUM' } : undefined), one = await meteoraWorld({ fees: [40_000_000n, 100_000n] }), first = valueOf(await ask(one, { seams: { bridgeQuote: alone } })); expect(first.limits).toContain('GUARDIAN_LIMIT_PART_STAYS');
+    const paid = receiptOf(one, await one.run(first.command)), next = valueOf(await ask(one, { seams: { bridgeQuote: alone } })); expect(legs(next).map(leg => leg.coin)).toEqual(['NATIVE']); expect(figures(next)).toMatchObject({ 'Goes to the other network': '0.04 SOL', 'Cost of the bridge': '$0.30 of $6.00' });
+    one.runs.push(bridge(one, paid, { verdict: 'RECONCILED', ...landed(paid, 1), workflow: emptyPreparedWorkflow(next.collection) }, 'SOL')); expect(codeOf(await ask(one, { seams: { bridgeQuote: alone } }))).toBe('GUARDIAN_PREPARE_SEND_NO_ROUTE');
+    one.env.advance(50); one.env.earn(one.address, 25_000_000n, 100_000n); expect(valueOf(await ask(one, { seams: { bridgeQuote: alone } })).stage.step).toBe(1);
+    // With a bridge that takes it, what is left of the last collection comes first.
+    expect(valueOf(await ask(one))).toMatchObject({ stage: { step: 2 }, collection: next.collection });
   });
   it('an amount no route takes, but not a quote that did not come', async () => {
-    const world = await meteoraWorld(), none = (code: string) => ({ seams: { bridgeQuote: quotes(0.3, () => ({ ok: false, code })) } }); for (const code of ['BRIDGE_NO_ROUTE', 'BRIDGE_BELOW_MINIMUM', 'BRIDGE_ABOVE_MAXIMUM', 'BRIDGE_INSUFFICIENT_LIQUIDITY']) expect(codeOf(await ask(world, none(code)))).toBe('GUARDIAN_PREPARE_COSTS_TOO_HIGH');
+    const world = await meteoraWorld(), none = (code: string) => ({ seams: { bridgeQuote: quotes(0.3, () => ({ ok: false, code })) } }); for (const code of ['BRIDGE_NO_ROUTE', 'BRIDGE_BELOW_MINIMUM', 'BRIDGE_ABOVE_MAXIMUM', 'BRIDGE_INSUFFICIENT_LIQUIDITY']) expect(codeOf(await ask(world, none(code)))).toBe('GUARDIAN_PREPARE_SEND_NO_ROUTE');
     const unknown = valueOf(await ask(world, none('BUILD_ESTIMATE_UNAVAILABLE'))); expect(unknown.stage).toEqual({ step: 1, of: 2 }); expect(Object.keys(figures(unknown))).not.toContain('Arrives');
   });
   it('a collection whose result is not known yet, or is not proven', async () => {
@@ -89,7 +124,10 @@ describe('what stops it', () => {
     world.env.advance(50); world.env.earn(world.address, 25_000_000n, 3_000_000n); expect(valueOf(await ask({ ...world, now: () => new Date(world.now().getTime() + 100 * HOUR) })).stage.step).toBe(1);
   });
   it('the money being gone from the wallet: the rest of the balance never stands in for it', async () => {
-    const world = await meteoraWorld({ usdc: 1_000_000n }); await world.run(valueOf(await ask(world)).command); world.swap(1, 2_000_000n, 1n); expect(codeOf(await ask(world))).toBe('GUARDIAN_PREPARE_COLLECT_SPENT');
+    const world = await meteoraWorld({ usdc: 1_000_000n }); await world.run(valueOf(await ask(world)).command); world.swap(1, 2_000_000n, 1n);
+    const rest = valueOf(await ask(world)); expect(legs(rest)).toMatchObject([{ coin: 'NATIVE', amount: '30000000' }]); expect(rest.limits).toContain('GUARDIAN_LIMIT_REST_USED');
+    const single = await meteoraWorld({ fees: [0n, 4_000_000n] }); await single.run(valueOf(await ask(single)).command); const only = valueOf(await ask(single)); expect(legs(only)).toMatchObject([{ amount: '4000000' }]); expect(only.limits).not.toContain('GUARDIAN_LIMIT_REST_USED');
+    const dry = await meteoraWorld({ usdc: 1_000_000n, fees: [0n, 4_000_000n] }); await dry.run(valueOf(await ask(dry)).command); dry.swap(1, 2_000_000n, 1n); expect(codeOf(await ask(dry))).toBe('GUARDIAN_PREPARE_COLLECT_SPENT');
   });
   it('a swap of one of the coins since, whatever ran it', async () => {
     const world = await meteoraWorld(); await world.run(valueOf(await ask(world)).command); expect(codeOf(await ask(world, { seams: { soldInRuns: async () => true } }))).toBe('GUARDIAN_PREPARE_COLLECT_MOVED');
@@ -102,7 +140,7 @@ describe('what stops it', () => {
     const world = await meteoraWorld(); expect(codeOf(await ask(world, { seams: { engine: engineWith(() => world.runs, { off: ['crosschain-universal'] }) } }))).toBe('GUARDIAN_PREPARE_STEP_NOT_ENABLED');
   });
   it('fees that came after are collected again, and only those are sent then', async () => {
-    const world = await meteoraWorld(), paid = receiptOf(world, await world.run(valueOf(await ask(world)).command)); world.runs.push(bridge(world, paid, { verdict: 'RECONCILED', ...landed(paid, 1) }));
+    const world = await meteoraWorld(), paid = receiptOf(world, await world.run(valueOf(await ask(world)).command)); world.runs.push(bridge(world, paid, { verdict: 'RECONCILED', ...landed(paid, 1) }), bridge(world, paid, { verdict: 'RECONCILED', ...landed(paid, 1) }, 'SOL'));
     world.env.advance(50); world.env.earn(world.address, 25_000_000n, 3_000_000n); expect(valueOf(await ask(world)).stage.step).toBe(1);
     await world.run(valueOf(await ask(world)).command); expect(legs(valueOf(await ask(world))).map(leg => leg.amount)).toEqual(['25000000', '3000000']);
   });
@@ -115,8 +153,8 @@ describe('the pool’s other steps on Meteora', () => {
 });
 describe('a bridge run against what a collection paid', () => {
   it('counts only this owner’s, of one of its coins, from its network', async () => {
-    const world = await meteoraWorld(), paid = receiptOf(world, await world.run(valueOf(await ask(world)).command)), of = (over: object) => bridgedAfter({ ...bridge(world, paid).record as object, ...over }, paid), intent = (over: object) => ({ review: { intent: { ...(bridge(world, paid).record as { review: { intent: object } }).review.intent, ...over } } });
+    const world = await meteoraWorld(), paid = receiptOf(world, await world.run(valueOf(await ask(world)).command)), of = (over: object) => bridgedAfter({ ...bridge(world, paid).record as object, ...over }, paid, world.now(), 'a'.repeat(32)), intent = (over: object) => ({ review: { intent: { ...(bridge(world, paid).record as { review: { intent: object } }).review.intent, ...over } } });
     expect(of({})).toBe('PENDING'); for (const other of [{ owner: SOL }, { format: 'x' }, intent({ sourceChain: ARBITRUM }), intent({ inputAsset: { kind: 'TOKEN', address: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB' } })]) expect(of(other)).toBeNull();
-    for (const nothing of [null, 7, [], {}]) expect(bridgedAfter(nothing, paid)).toBeNull();
+    for (const nothing of [null, 7, [], {}]) expect(bridgedAfter(nothing, paid, world.now(), 'a'.repeat(32))).toBeNull();
   });
 });

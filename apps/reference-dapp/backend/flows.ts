@@ -1396,12 +1396,26 @@ const pixPayment: FlowDefinition = {
   ownership: { policy: PAYMENT_OWNERSHIP, ownerOf: record => (record as PaymentRecord).facts.owner.address },
 };
 
-const QUANTITY_ARG = /^0x(?:0|[1-9a-f][0-9a-f]{0,63})$/, RAW_TX = /^0x02(?:[0-9a-f]{2}){1,131072}$/, DATA_ARG = /^0x(?:[0-9a-f]{2}){0,131072}$/;
-const NUMBER_ARG = /^(?:0x[0-9a-f]{1,64}|0|[1-9][0-9]{0,77})$/;
+const QUANTITY_ARG = /^0x(?:0|[1-9a-f][0-9a-f]{0,63})$/, SIGNED_TX = /^0x0([24])(?:[0-9a-f]{2}){1,131072}$/, DATA_ARG = /^0x(?:[0-9a-f]{2}){0,131072}$/;
+const NUMBER_ARG = /^(?:0x[0-9a-f]{1,64}|0|[1-9][0-9]{0,77})$/, WORD_ARG = /^0x[0-9a-f]{64}$/, DECIMAL_ARG = /^(?:0|[1-9][0-9]{0,19})$/;
 const chainIdArg = (value: unknown) => typeof value === 'string' && QUANTITY_ARG.test(value);
-const expectedTx = (value: unknown) => isObject(value) && Object.keys(value).length === 9 && typeof value.hash === 'string' && HASH.test(value.hash)
+/** The one EIP-7702 authorization a first batch carries: exactly these six fields, for the chain the transaction is sent on. */
+const upgradeArg = (value: unknown, chainId: string) => isObject(value) && Object.keys(value).length === 6 && value.chainId === Number(BigInt(chainId)) && value.chainId > 0
+  && typeof value.address === 'string' && ACCOUNT.test(value.address) && typeof value.nonce === 'string' && DECIMAL_ARG.test(value.nonce) && (value.yParity === 0 || value.yParity === 1)
+  && ['r', 's'].every(key => typeof value[key] === 'string' && WORD_ARG.test(value[key] as string));
+const expectedTx = (value: unknown, fields: 9 | 10) => isObject(value) && Object.keys(value).length === fields && typeof value.hash === 'string' && HASH.test(value.hash)
   && ['from', 'to'].every(key => typeof value[key] === 'string' && ACCOUNT.test(value[key] as string)) && typeof value.data === 'string' && DATA_ARG.test(value.data)
   && ['value', 'nonce', 'gas', 'maxFeePerGas', 'maxPriorityFeePerGas'].every(key => typeof value[key] === 'string' && NUMBER_ARG.test(value[key] as string));
+/**
+ * What `broadcast` may be asked (BUILD-FLOFI-PRODUCT-RELIABILITY-003 P02): an ordinary (type 2) transaction with the nine reviewed fields and no authorization, or a wallet's first batch (type 4)
+ * with the same nine and the authorization its Review expects. Neither passes for the other; `broadcast` then compares every field with the signed bytes.
+ */
+const broadcastArgs = (args: Args): boolean => {
+  const [chainId, raw, expected] = args, type = typeof raw === 'string' ? SIGNED_TX.exec(raw)?.[1] : undefined;
+  if (args.length !== 3 || !type || typeof chainId !== 'string' || !chainIdArg(chainId)) return false;
+  return type === '2' ? expectedTx(expected, 9) && !Object.hasOwn(expected as object, 'authorization')
+    : expectedTx(expected, 10) && upgradeArg((expected as Readonly<Record<string, unknown>>).authorization, chainId);
+};
 /**
  * BUILD-FLOFI-AUTH-WALLETS-001: FloFi Wallet's EVM network side on hosted deployments (spec §4). The product server action has already
  * verified the account session, re-resolved the reviewed attempt through its own flow and checked the owner is a managed wallet of that
@@ -1414,7 +1428,7 @@ const managedWalletEvm: FlowDefinition = {
     pendingNonce: { mutates: false, validate: shape(chainIdArg, account) },
     fees: { mutates: false, validate: shape(chainIdArg) },
     broadcastReady: { mutates: false, validate: shape(chainIdArg) },
-    broadcast: { mutates: true, validate: shape(chainIdArg, value => typeof value === 'string' && RAW_TX.test(value), expectedTx) },
+    broadcast: { mutates: true, validate: broadcastArgs },
   },
   transport: () => ({ rpc: networkNotEnabled('FLOFI_WALLET_NETWORK_UNSUPPORTED') }),
   create(_storage, { env }) {

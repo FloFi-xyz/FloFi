@@ -9,7 +9,9 @@ import { baseAssetRegistry, referenceRegistry } from '@defi-workflow-engine/acti
 import { createReviewContext } from '@defi-workflow-engine/reference-linter';
 import { parseLocalCommand } from '../domain/commands';
 import { editorReducer, initialEditor, type EditorState } from '../domain/editor';
-import type { Workflow } from '../domain/initial-workflow';
+import { emptyPreparedWorkflow, type Workflow } from '../domain/initial-workflow';
+import { ERROR_TEXT } from '../automations/explain';
+import { planOfWorkflow } from '../automations/workflow-plan';
 import { composeWorkflowBound, semanticWorkflowHash } from '../engine/strategy-engine';
 import { editorWorkflowStrategy, EDITOR_RUN_MAX_STEPS } from './workflow-strategy';
 
@@ -52,6 +54,14 @@ describe('BUILD-FLOFI-UNIVERSAL-SINGLE-AUTH-MAINNET-001 Editor workflow → cano
     expect(semanticWorkflowHash(projection(0))).not.toBe(result.workflowHash);
   });
 
+  it('a workflow that sends the fees of a collection is never a run of its strategy, which could not say which collection: every card and one card, for an automation too', async () => {
+    const sends = (sentences: readonly string[], collection?: string): Workflow => ({ ...author(...sentences), workflowId: emptyPreparedWorkflow(collection).workflowId }), KEY = 'c'.repeat(32), refused = { ok: false, code: 'EDITOR_WORKFLOW_COLLECTED_FEES' };
+    const two = ['bridge 0.03 SOL from Solana to Arbitrum One receive ETH via best slippage 100 bps', 'bridge 4 USDC from Solana to Arbitrum One receive ETH via best slippage 100 bps'];
+    expect(ok(sends(two)).stepCount).toBe(2); expect(editorWorkflowStrategy(sends(two, KEY))).toEqual(refused); expect(editorWorkflowStrategy(sends(two.slice(0, 1), KEY), { singleStep: true })).toEqual(refused);
+    // One whose bridges were taken out sends none of it any more, whatever it is called.
+    expect(editorWorkflowStrategy(sends([SWAP_BASE, SWAP_BACK], KEY))).toMatchObject({ ok: true, stepCount: 2 });
+    expect(await planOfWorkflow(sends(two, KEY))).toMatchObject(refused); expect(ERROR_TEXT.EDITOR_WORKFLOW_COLLECTED_FEES).toMatch(/sent once/);
+  });
   it('covers the actions a Canvas sequence runs: swaps, bridges, Aave lending, transfers, positions and Solana', () => {
     const cases: [readonly string[], readonly string[]][] = [
       [[SWAP_BASE, 'bridge 5 USDC from Base to Arbitrum'], ['swap', 'bridge']],

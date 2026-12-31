@@ -173,7 +173,7 @@ describe('BTC purchase minimums and fresh wallet authorization', () => {
 
     const deposit = await c.service.begin(prepared.id, EVM_OWNER, w);
     expect(deposit.attempt.step).toBe('DEPOSIT');
-    c.relayMock.setTamper(raw => { raw.fees.relayerGas.amount = '453113'; });
+    c.relayMock.setTamper(raw => { raw.fees.execution.amount = '453113'; });
     await expect(c.service.handoff(prepared.id, deposit.attempt.attemptId)).rejects.toThrow('ROUTE_CHANGED');
     const retired = await c.service.observe(prepared.id);
     expect(retired).toMatchObject({ phase: 'PREPARED', authorization: null, requote: true, source: null, routeChanges: ['FEES_OUT_OF_BOUNDS'] });

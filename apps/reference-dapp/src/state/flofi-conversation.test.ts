@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hashArtifactBytes } from '@defi-workflow-engine/workflow-contracts';
 import { deferred, HookHarness } from '../test-utils/hook-harness';
 import { reviewFixture, reviewNow, reviewOwner } from '../test-utils/review-fixture';
+import { collectionOfWorkflow } from '../domain/collected-fees';
 import { emptyWorkflow, isPreparedWorkflow } from '../domain/initial-workflow';
 import { GUARDIAN_RECALL } from '../domain/guardian-chat';
 import { editorReducer, initialEditor, type EditorState } from '../domain/editor';
@@ -2369,7 +2370,9 @@ describe('BUILD-FLOFI-POSITION-GUARDIAN-001 (P09): the person\'s Guardians in th
   });
   it('has an identity that says its figures are private, on an empty Canvas too, and what is said of a change to it is read back without them', async () => {
     const empty = editor.workflow.workflowId; answers(reply({ text: '', guardians: reopen, guardianPrepared: prepared() })); await say('Prepare a rebalance for my pool');
-    expect(editor.workflow.workflowId).not.toBe(empty); expect(isPreparedWorkflow(editor.workflow)).toBe(true); expect(editor.workflow.nodes).toHaveLength(1);
+    expect(editor.workflow.workflowId).not.toBe(empty); expect(isPreparedWorkflow(editor.workflow)).toBe(true); expect(editor.workflow.nodes).toHaveLength(1); expect(collectionOfWorkflow(editor.workflow)).toBeNull();
+    // One that sends collected fees keeps which collection, for the bridge service to tell its runs by.
+    editor = initialEditor(); answers(reply({ text: '', guardians: reopen, guardianPrepared: prepared({ collection: 'c'.repeat(32) }) })); await say('Prepare a rebalance for my pool'); expect(collectionOfWorkflow(editor.workflow)).toBe('c'.repeat(32));
     const edit = { ...parseLocalCommand(`set ${editor.workflow.nodes[0]!.nodeId} amount 12`, editor.workflow, context, null), source: 'CHAT', baseRevision: editor.workflow.revision }; answers({ kind: 'PROPOSAL', text: 'Interpreted as “12”.', notes: [], options: [], command: edit, sentence: 'Swap 12 USDC for WETH' });
     const said = last(await say('make it 12')); expect(said.role).toBe('ai'); expect(said.text).toContain('10'); expect(recalledText(said)).toBe(GUARDIAN_RECALL.CHANGED);
   });

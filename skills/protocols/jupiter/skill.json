@@ -2,7 +2,7 @@
   "format": "flofi.engineering-skill.v1",
   "id": "protocols/jupiter",
   "title": "Jupiter Swap Build and Perpetuals",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "networks": [
     "solana"
   ],
@@ -114,7 +114,7 @@
     }
   ],
   "guidance": "SKILL.md",
-  "guidanceDigest": "sha256:47c610c658d90cebea020a346b6e9370d1b6b4c9066b5c822261778ef44296c9",
+  "guidanceDigest": "sha256:3c1eb1076909a7072236a0fb96862ba3bf7a27cbcad5e0c726148323f1d8f70d",
   "reviewIntervalDays": 90,
   "authority": "ENGINEERING_REFERENCE_ONLY",
   "performance": [

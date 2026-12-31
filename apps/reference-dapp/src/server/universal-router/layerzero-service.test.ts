@@ -247,7 +247,7 @@ describe('BUILD-NORA-002: LayerZero OFT BRS in the universal router', () => {
     await expect(ethOnly.service.simulate(bridge(BEST), OWNER)).rejects.toThrow('UNIVERSAL_ROUTES_NOT_COMPARABLE');
     // A Relay quote without a source network fee estimate cannot be costed: not comparable either.
     const noGas = await setup({ relayFeeUnits: 0n, prices: async t => t.kind === 'NATIVE' ? 3_000n * 10n ** 8n : 17_500_000n });
-    noGas.relayMock.setTamper(raw => { delete raw.fees.gas; });
+    noGas.relayMock.setTamper(raw => { delete raw.originGas; });
     await expect(noGas.service.simulate(bridge(BEST), OWNER)).rejects.toThrow('UNIVERSAL_ROUTES_NOT_COMPARABLE');
   });
 
@@ -259,7 +259,7 @@ describe('BUILD-NORA-002: LayerZero OFT BRS in the universal router', () => {
     expect(a.review.selection.considered.find(x => x.provider === 'layerzero')!.outcome).toBe('AVAILABLE');
     // Relay's source gas costs more than LayerZero's fee and gas, for a lower minimum: LayerZero dominates and is selected.
     const lzWins = await setup({ relayFeeUnits: 0n });
-    lzWins.relayMock.setTamper(raw => { raw.fees.gas.amount = (10n ** 17n).toString(); raw.fees.gas.minimumAmount = raw.fees.gas.amount; });
+    lzWins.relayMock.setTamper(raw => { raw.originGas.amount = (10n ** 17n).toString(); raw.originGas.minimumAmount = raw.originGas.amount; });
     expect((await lzWins.service.simulate(bridge(BEST), OWNER)).review.route.provider).toBe('layerzero');
     // Neither dominates: verified prices decide. ETH at $3,000 makes LayerZero's ~0.0023 ETH fee outweigh 0.5 BRS ($0.0875) — Relay is selected.
     const dear = await setup({ relayFeeUnits: 0n, prices: async t => t.kind === 'NATIVE' ? 3_000n * 10n ** 8n : 17_500_000n });

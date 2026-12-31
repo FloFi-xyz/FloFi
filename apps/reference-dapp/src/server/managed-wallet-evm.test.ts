@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // BUILD-FLOFI-AUTH-WALLETS-001: FloFi Wallet's EVM network side serves the four catalog mainnets only, broadcasts exactly the re-resolved
 // attempt's owner-signed transaction once, and decides an unclear send by reading the network, never by sending again.
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { erc4337, erc7710 } from '@defi-workflow-engine/reference-compiler';
 import { evmWallet } from '../delegation/delegation.test-harness.ts';
 import { memorySignerProvider } from '@defi-workflow-engine/reference-executor';
@@ -156,5 +156,70 @@ describe('MASTER-003 P02: the broadcast of a transaction that also upgrades the 
     await expect(s.broadcast('0x2105', plain.raw, { ...ordinary, authorization: expected.authorization! })).rejects.toThrow('FLOFI_WALLET_SIGNER_MISMATCH');
     expect(sent).toEqual([]);
     expect(await s.broadcast('0x2105', upgrade.raw, expected)).toEqual({ kind: 'HASH', hash: upgrade.hash }); expect(sent).toEqual([upgrade.raw]);
+  });
+});
+
+describe('BUILD-FLOFI-PRODUCT-RELIABILITY-003 P02: the first batch of a FloFi Wallet on a hosted deployment', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+  const flow = FLOWS['managed-wallet-evm'], ENV = { VERCEL: '1', GRYLOO_BASE_MAINNET: 'live', GRYLOO_BASE_OWNER_EXECUTION: 'MAINNET_OWNER_APPROVED', GRYLOO_BASE_RPC_URL: 'https://base.rpc.invalid/' };
+  /** What the web sends the API and the API reads back. */
+  const wire = (args: readonly unknown[]) => JSON.parse(JSON.stringify(args)) as readonly unknown[];
+  type Broadcast = ReturnType<typeof expectedBroadcast>;
+  async function firstBatch(patch: Partial<erc7710.Eip1559> = {}, delegate = erc4337.SIMPLE_7702_ACCOUNT_V0_8) {
+    const owner = await evmWallet(), from = owner.address.toLowerCase(), base = { chainId: 8453n, nonce: 7n, maxPriorityFeePerGas: 1_000_000n, maxFeePerGas: 2_000_000_000n, gasLimit: 90_000n, to: from, value: 0n, data: '0x34fcd5be', ...patch };
+    const tuple = { chainId: 8453, address: delegate, nonce: base.nonce + 1n }, authorization = erc4337.signedEip7702Authorization(tuple, await owner.signDigest(erc4337.eip7702AuthorizationHash(tuple)), from);
+    const upgrade = await owner.signTransaction({ ...base, authorization }), plain = await owner.signTransaction(base), of = (tx: typeof upgrade): Broadcast => expectedBroadcast(decodeSignedEip1559(tx.raw)!.tx, tx.hash);
+    return { from, upgrade, plain, expected: of(upgrade), ordinary: of(plain) };
+  }
+  /** The network, answering only what a broadcast asks it; `sent` is what reached `eth_sendRawTransaction`. */
+  function network(hashes: Readonly<Record<string, string>>) {
+    const sent: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: unknown, init: { body: string }) => {
+      const { id, method, params } = JSON.parse(init.body) as { id: number; method: string; params: string[] };
+      if (method === 'eth_sendRawTransaction') sent.push(params[0]!);
+      const result = method === 'eth_chainId' ? '0x2105' : method === 'eth_sendRawTransaction' ? hashes[params[0]!] : null;
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id, result }), { headers: { 'content-type': 'application/json' } });
+    }));
+    return sent;
+  }
+  const call = (args: readonly unknown[]) => flow.create(undefined as never, { env: ENV } as never).call('broadcast', args);
+
+  it('passes the endpoint with the authorization its Review expects, and is sent once', async () => {
+    const { upgrade, expected } = await firstBatch(), args = wire(['0x2105', upgrade.raw, expected]), sent = network({ [upgrade.raw]: upgrade.hash });
+    expect(upgrade.raw.startsWith('0x04')).toBe(true); expect(expected.authorization).toMatchObject({ chainId: 8453, address: erc4337.SIMPLE_7702_ACCOUNT_V0_8.toLowerCase(), nonce: '8' });
+    expect(flow.methods.broadcast!.validate(args)).toBe(true);
+    expect(await call(args)).toEqual({ kind: 'HASH', hash: upgrade.hash }); expect(sent).toEqual([upgrade.raw]);
+  });
+  it('still takes an ordinary transaction, and neither type passes for the other', async () => {
+    const { upgrade, plain, expected, ordinary } = await firstBatch(), valid = flow.methods.broadcast!.validate, sent = network({ [plain.raw]: plain.hash });
+    expect(valid(wire(['0x2105', plain.raw, ordinary]))).toBe(true); expect(await call(wire(['0x2105', plain.raw, ordinary]))).toEqual({ kind: 'HASH', hash: plain.hash }); expect(sent).toEqual([plain.raw]);
+    expect(valid(wire(['0x2105', plain.raw, { ...ordinary, authorization: expected.authorization }]))).toBe(false);
+    expect(valid(wire(['0x2105', upgrade.raw, ordinary]))).toBe(false);
+    for (const type of ['0x00', '0x01', '0x03', '0x05']) expect(valid(wire(['0x2105', type + upgrade.raw.slice(4), expected]))).toBe(false);
+  });
+  it('refuses an authorization that is not exactly the six fields for the chain it is sent on', async () => {
+    const { upgrade, expected } = await firstBatch(), authorization = expected.authorization!, valid = (value: unknown, chain = '0x2105') => flow.methods.broadcast!.validate(wire([chain, upgrade.raw, { ...expected, authorization: value }]));
+    expect(valid(authorization)).toBe(true); expect(valid(authorization, '0x1')).toBe(false);
+    for (const wrong of [null, [], [authorization], 'x', {}, { ...authorization, extra: 1 }, { ...authorization, chainId: 0 }, { ...authorization, chainId: 1 }, { ...authorization, chainId: '8453' }, { ...authorization, address: '0x12' },
+      { ...authorization, nonce: 8 }, { ...authorization, nonce: '-1' }, { ...authorization, nonce: '08' }, { ...authorization, yParity: 2 }, { ...authorization, yParity: '0' }, { ...authorization, r: '0x01' }, { ...authorization, s: undefined }]) expect(valid(wrong)).toBe(false);
+  });
+  it('sends nothing when the signed bytes differ from the Review in any field', async () => {
+    const { upgrade, expected } = await firstBatch(), a = expected.authorization!, other = '0x' + '9'.repeat(40), sent = network({ [upgrade.raw]: upgrade.hash });
+    const differs: readonly Partial<Broadcast>[] = [{ hash: '0x' + '1'.repeat(64) }, { from: other }, { to: other }, { value: '0x1' }, { data: '0x34fcd5bf' }, { nonce: '0x8' }, { gas: '0x1' }, { maxFeePerGas: '0x1' }, { maxPriorityFeePerGas: '0x1' },
+      { authorization: { ...a, address: other } }, { authorization: { ...a, nonce: '9' } }, { authorization: { ...a, yParity: a.yParity ? 0 : 1 } }, { authorization: { ...a, r: '0x' + '1'.repeat(64) } }, { authorization: { ...a, s: '0x' + '1'.repeat(64) } }];
+    for (const patch of differs) {
+      const args = wire(['0x2105', upgrade.raw, { ...expected, ...patch }]);
+      expect(flow.methods.broadcast!.validate(args)).toBe(true); await expect(call(args)).rejects.toThrow('FLOFI_WALLET_SIGNER_MISMATCH');
+    }
+    // The same bytes with one of them changed are not that owner's transaction, or no transaction at all.
+    const at = upgrade.raw.length - 20, changed = upgrade.raw.slice(0, at) + (upgrade.raw[at] === '0' ? '1' : '0') + upgrade.raw.slice(at + 1);
+    await expect(call(wire(['0x2105', changed, expected]))).rejects.toThrow(/^FLOFI_WALLET_(?:SIGNER_MISMATCH|SIGNED_TRANSACTION_INVALID)$/);
+    expect(sent).toEqual([]);
+  });
+  it('never sends an upgrade that is not the address\'s own batch, even when Review and bytes agree', async () => {
+    for (const tx of [await firstBatch({ to: '0x' + '2'.repeat(40) }), await firstBatch({ value: 1n }), await firstBatch({}, '0x' + '7'.repeat(40))]) {
+      const sent = network({ [tx.upgrade.raw]: tx.upgrade.hash });
+      await expect(call(wire(['0x2105', tx.upgrade.raw, tx.expected]))).rejects.toThrow('FLOFI_WALLET_SIGNER_MISMATCH'); expect(sent).toEqual([]);
+    }
   });
 });

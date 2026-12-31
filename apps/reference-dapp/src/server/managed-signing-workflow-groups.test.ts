@@ -13,6 +13,7 @@ import { prepareGroup, type Prepared, type SolanaGroupTx, type UserFundedDeps } 
 import { koraGasFromEnv } from '../gas-abstraction/kora/runtime.ts';
 import { startKoraDouble, type KoraDouble } from '../test-utils/kora-double.ts';
 import { OPERATION_REVOKE_GAS, operationRevokeSigningContext, solanaBatchSigningContext, solanaStepSigningContext } from '../wallet/flofi-signing.ts';
+import { translate } from '../i18n/translate.ts';
 import { parseSigningRequest, resolveManagedSigning, type CircleSigningRun, type ManagedSigningDeps, type ManagedSigningRequest } from './managed-signing.ts';
 
 const NOW = new Date('2026-11-27T12:00:00.000Z'), RUN = 'wfr_' + 'a'.repeat(26), OTHER_RUN = 'wfr_' + 'b'.repeat(26), NO_MATCH = { ok: false, code: 'FLOFI_WALLET_NO_MATCHING_REVIEW' };
@@ -203,6 +204,15 @@ describe('P05: FloFi Wallet sends the cancellation of a signed operation FloFi n
     expect(await at(10)).not.toBe(r.attempt);
     // A run halted at that group offers it too.
     expect((await resolveManagedSigning(context, request(), gate([group()], { state: 'HALTED' }))).ok).toBe(true);
+  });
+  it('PRODUCT-RELIABILITY-003 P03: on Base the maximum cost says the L1 data fee is charged beside it; the other networks keep their maximum', async () => {
+    const cost = async (chainId: number) => {
+      const r = value(await resolveManagedSigning(operationRevokeSigningContext(RUN, chainId)!, request({ chainId: BigInt(chainId), gas: OPERATION_REVOKE_GAS[chainId]! }), gate([group({ chain: `eip155:${chainId}` })])));
+      return r.summary.lines.filter(line => line.label.startsWith('Max network cost'));
+    };
+    expect(await cost(8453)).toEqual([{ label: 'Max network cost before the L1 data fee', value: '0.0001 ETH' }]);
+    for (const [chainId, amount] of [[1, '0.0001 ETH'], [42161, '0.002 ETH'], [4663, '0.002 ETH']] as const) expect(await cost(chainId), String(chainId)).toEqual([{ label: 'Max network cost', value: amount }]);
+    expect(translate('PT', 'Max network cost before the L1 data fee')).toBe('Custo máximo da rede antes da taxa de dados L1');
   });
   it('a run that may still relay it, an operation FloFi sent, or one never signed is not cancelled from here', async () => {
     for (const state of ['PENDING', 'RUNNING', 'ATTENTION']) expect(await resolveManagedSigning(context, request(), gate([group()], { state })), state).toEqual(NO_MATCH);

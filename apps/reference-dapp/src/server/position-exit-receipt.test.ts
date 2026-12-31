@@ -73,7 +73,7 @@ describe('a Uniswap v3 exit', () => {
   });
   it('proves nothing when any part of the proof is missing', async () => {
     const world = await uniswapWorld('base'), position = positionOf(world), { record } = await exited(world), since = (record as { review: { block: { number: number } } }).review.block.number;
-    const parts: readonly (readonly [readonly (string | number)[], unknown])[] = [[['verdict'], 'DIVERGENT'], [['error'], 'UNISWAP_X'], [['result'], null], [['result', 'collected0'], '1.5'], [['result', 'collected1'], -1], [['result', 'collected0'], null],
+    const parts: readonly (readonly [readonly (string | number)[], unknown])[] = [[['verdict'], 'DIVERGENT'], [['id'], null], [['error'], 'UNISWAP_X'], [['result'], null], [['result', 'collected0'], '1.5'], [['result', 'collected1'], -1], [['result', 'collected0'], null],
       [['result', 'tokenId'], '9002'], [['result', 'operation'], 'DECREASE'], [['result', 'blockNumber'], 0], [['evidence'], null], [['evidence', 'reconciliation'], 'PENDING'], [['evidence', 'owner'], `0x${'7'.repeat(40)}`], [['provenance'], 'PUBLIC_TESTNET'],
       [['review', 'token0', 'address'], null], [['review', 'token1', 'decimals'], 99], [['review', 'pool', 'fee'], '500'], [['review', 'contracts', 'pool'], null], [['review', 'position', 'tickLower'], 1.5], [['review', 'position', 'tickUpper'], -900_000]];
     for (const [path, value] of parts) expect(readExit(changed(record, path, value), position, NOW), path.join('.')).toEqual({ state: 'UNPROVEN', since });
@@ -107,7 +107,7 @@ describe('an Orca exit', () => {
   });
   it('proves nothing when any part of the proof is missing', async () => {
     const world = await orcaWorld(), position = positionOf(world), { record } = await exited(world), last = (record as { observations: unknown[] }).observations.length - 1;
-    const parts: readonly (readonly [readonly (string | number)[], unknown])[] = [[['verdict'], 'DIVERGENT'], [['error'], 'ORCA_X'], [['evidence'], null], [['observations'], []], [['observations', last, 'verdict'], 'INCONCLUSIVE'], [['observations', last, 'effects'], null],
+    const parts: readonly (readonly [readonly (string | number)[], unknown])[] = [[['verdict'], 'DIVERGENT'], [['id'], null], [['error'], 'ORCA_X'], [['evidence'], null], [['observations'], []], [['observations', last, 'verdict'], 'INCONCLUSIVE'], [['observations', last, 'effects'], null],
       [['observations', last, 'effects', 'collectedFeesA'], 10], [['observations', last, 'effects', 'withdrawnPrincipalB'], null], [['observations', last, 'slot'], null], [['review', 'range'], null], [['review', 'token0', 'mint'], 7], [['provenance'], 'PUBLIC_DEVNET']];
     for (const [path, value] of parts) expect(readExit(changed(record, path, value), position, NOW)?.state, path.join('.')).toBe('UNPROVEN');
   });

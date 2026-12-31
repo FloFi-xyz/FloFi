@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { collectionOfWorkflow, PREPARED_WORKFLOW, preparedWorkflowId } from './collected-fees';
 import { createMockNode } from './mock-actions';
 
 export type Immutable<T> = T extends readonly (infer V)[] ? readonly Immutable<V>[]
@@ -27,16 +28,16 @@ export function initialWorkflow(): Workflow {
 }
 /** The same empty draft under a new identity (P06: the chat's next independent workflow). */
 export const emptyWorkflow = (workflowId: string): Workflow => freeze<SemanticWorkflow>({ ...structuredClone(initialWorkflow()) as SemanticWorkflow, workflowId });
-const PREPARED = 'workflow-prepared-';
 /**
  * BUILD-FLOFI-POSITION-GUARDIAN-001: the empty draft of a workflow FloFi builds from a Guardian or a position. Its amounts are figures of what the person holds, which they never wrote, so no
- * request to a model says them (`intelligence/operational-state.ts`). Its identity tells which one it is, wherever it is kept and opened again.
+ * request to a model says them (`intelligence/operational-state.ts`). Its identity tells which one it is, wherever it is kept and opened again, and, of one that sends collected fees, which
+ * collection (`collected-fees.ts`).
  */
-export const emptyPreparedWorkflow = (): Workflow => emptyWorkflow(`${PREPARED}${crypto.randomUUID()}`);
+export const emptyPreparedWorkflow = (collection?: string): Workflow => emptyWorkflow(preparedWorkflowId(crypto.randomUUID(), collection));
 /** One without an identity (a request from outside the editor) is not one of them. */
-/** The identity of a copy that holds the figures of such a workflow: it is as private as the one it is of, wherever it is opened. */
-export const preparedCopyId = (copyId: string): string => `${PREPARED}${copyId.replace(/^workflow-(?:prepared-)?/, '')}`;
-export const isPreparedWorkflow = ({ workflowId }: { readonly workflowId?: string }): boolean => workflowId?.startsWith(PREPARED) === true;
+/** The identity of a copy that holds the figures of such a workflow: it is as private as the one it is of, wherever it is opened, and sends the same collection. */
+export const preparedCopyId = (copyId: string, from?: string): string => preparedWorkflowId(copyId.replace(/^workflow-(?:prepared-(?:c[0-9a-f]{32}-)?)?/, ''), collectionOfWorkflow({ workflowId: from }));
+export const isPreparedWorkflow = ({ workflowId }: { readonly workflowId?: string }): boolean => workflowId?.startsWith(PREPARED_WORKFLOW) === true;
 /** Engineering / unit-test starting graph: one non-executing mock read at `node-001`. Not the product's empty canvas. */
 export function templateWorkflow(): Workflow {
   return freeze<SemanticWorkflow>({

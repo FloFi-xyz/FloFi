@@ -962,8 +962,9 @@ async function operationRevoke(flow: SigningFlow, runId: string, loaded: CircleS
   if (!fields.ok) return refuse(fields.code);
   if (!await deps.managed('evm', owner)) return refuse(NO_MATCH);
   const tx = fields.tx, { g } = match, expires = now + REVOKE_WINDOW_MS;
+  // On Base (OP Stack) the L1 data fee is charged on top of gas × maxFeePerGas: the line says so instead of calling it a maximum.
   const summaryLines = lines(['Cancels', `The operation you signed for ${g.stepFrom === g.stepTo ? `step ${g.stepFrom + 1}` : `steps ${g.stepFrom + 1} to ${g.stepTo + 1}`}`],
-    ['Funds moved', 'None'], ['Contract', `EntryPoint ${match.entryPoint}`], ['Max network cost', nativeUnits(network.chainId, tx.gas * tx.maxFeePerGas)]);
+    ['Funds moved', 'None'], ['Contract', `EntryPoint ${match.entryPoint}`], [`Max network cost${l1Beside(network.chainId)}`, nativeUnits(network.chainId, tx.gas * tx.maxFeePerGas)]);
   if (!summaryLines) return refuse(NO_MATCH);
   return { ok: true, value: { attempt: `${flow}:${runId}:g${g.groupIndex}:${tx.nonce}:${tx.maxFeePerGas}:${tx.maxPriorityFeePerGas}:w${Math.floor(now / REVOKE_WINDOW_MS)}`, owner, expiresAtMs: expires, evm: { chainId: network.chainId, tx },
     summary: { flow: flow as SigningSummary['flow'], runId, network: network.network, chain, realFunds: true, action: 'Cancel a signed operation', owner, lines: summaryLines,

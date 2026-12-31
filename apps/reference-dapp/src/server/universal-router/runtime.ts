@@ -8,7 +8,7 @@
  *    transaction (EVM: the wallet sends; Solana: FloFi broadcasts the verified owner-signed bytes once). Real funds;
  *  - `GRYLOO_UNIVERSAL_ROUTER_HARNESS=MOCKED_LOOPBACK_ONLY`: the loopback MOCKED harness (tests); it always wins over `live`.
  * Optional HTTPS RPC overrides reuse the existing variables (`GRYLOO_BASE_RPC_URL`, `GRYLOO_ARBITRUM_RPC_URL`, `GRYLOO_ETHEREUM_RPC_URL`,
- * `GRYLOO_ROBINHOOD_RPC_URL`, `GRYLOO_SOLANA_RPC_URL`); optional provider keys `RELAY_API_KEY`, `LIFI_API_KEY` stay server-side.
+ * `GRYLOO_ROBINHOOD_RPC_URL`, `GRYLOO_SOLANA_RPC_URL`); the provider keys stay server-side: `RELAY_API_KEY` (Relay quotes nothing without it) and the optional `LIFI_API_KEY`.
  * BTC-NATIVE-001: Bitcoin deliveries are read from public Esplora indexers (mempool.space and blockstream.info; all must agree);
  * `GRYLOO_BITCOIN_ESPLORA_URLS` (comma-separated HTTPS URLs) may replace them. Read-only: there is no Bitcoin key or send path.
  */

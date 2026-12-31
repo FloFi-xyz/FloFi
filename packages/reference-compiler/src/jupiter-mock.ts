@@ -70,8 +70,10 @@ export function createMockedSolanaJupiter(options: MockedJupiterOptions = {}) {
       routePlan: [{ percent: 100, bps: 10_000, swapInfo: { ammKey: pool, label: 'MockedAMM', inputMint: input.mint, outputMint: output.mint, inAmount: amount.toString(), outAmount: out.toString() } }],
       computeBudgetInstructions: [ix(P.computeBudget, [], [3, ...u64Bytes(1_000n)])], setupInstructions: setup, swapInstruction: swap,
       cleanupInstruction: wrapped ? ix(P.token, [[wrapped, false, true], [owner, false, true], [owner, true, false]], [9]) : null,
-      otherInstructions: [], tipInstruction: null, addressesByLookupTableAddress: { [tableAddress]: table },
+      otherInstructions: [], tipInstruction: null, addressesByLookupTableAddress: { [tableAddress]: table }, transactionVersion: 0,
       blockhashWithMetadata: { blockhash: [...publicKeyBytes(blockhash(state.blockHeight))], lastValidBlockHeight: state.blockHeight + 150 } };
+    // As Jupiter answers from 2027-02-01: a request that does not name version 0 gets v1 instructions, with no lookup tables and no compute budget instructions.
+    if (query.transactionVersion !== '0') Object.assign(response, { transactionVersion: 1, computeBudgetInstructions: [], addressesByLookupTableAddress: {}, computeUnitPrice: '1000' });
     options.tamperBuild?.(response);
     return response;
   }
