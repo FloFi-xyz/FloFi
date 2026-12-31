@@ -130,7 +130,7 @@ export function withLinkEdit(settings: GuardianSettings, edit: GuardianLinkEdit)
 // ── What an edit changes, in words ───────────────────────────────────────────────────────────────────────────────────────────────────────
 /** What each mode and each recipe is called in the form (catalog keys, `i18n/pt-guardian-page.ts`). */
 export const GUARDIAN_MODE_LABELS: Readonly<Record<GuardianMode, string>> = { MONITOR: 'Only record', NOTIFY: 'Notify me', PREPARE: 'Prepare a workflow' };
-export const GUARDIAN_RECIPE_LABELS: Readonly<Record<GuardianRecipe['kind'], string>> = { REPAY: 'Repay the loan', ADD_COLLATERAL: 'Add collateral', WITHDRAW: 'Withdraw the deposit', REBALANCE: 'Rebalance the position', EXIT: 'Remove the liquidity', COLLECT: 'Collect the fees',
+export const GUARDIAN_RECIPE_LABELS: Readonly<Record<GuardianRecipe['kind'], string>> = { REPAY: 'Repay the loan', ADD_COLLATERAL: 'Add collateral', WITHDRAW: 'Withdraw the deposit', REBALANCE: 'Rebalance the position', EXIT: 'Remove the liquidity', COLLECT: 'Collect the fees', COLLECT_BRIDGE: 'Collect and send to Arbitrum as ETH',
   CONVERT: 'Convert the coin', MIGRATE: 'Move the deposit', SUPPLY: 'Supply the balance', ALLOCATE: 'Rebalance the portfolio' };
 const NONE = '—';
 /** Which other markets a condition compares with, which its own sentence does not say. Null: it compares with none. `minTvl` null: no least size. */

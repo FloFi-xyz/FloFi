@@ -17,7 +17,7 @@ through an approved tool. The catalogue (`platform/tool-catalogue.ts`) states th
 | Person | press the button that removes, replaces, connects, or creates or changes an automation or a Guardian | (nothing is taken from the conversation) |
 | Owner's wallet | simulate, Review and sign, as before | |
 | Telegram, WhatsApp | answer; prepare one approval link at a time; link to FloFi's pages | change a contact, wallet, plan, setting, automation or Guardian |
-| MCP client | the tools and scopes it had | |
+| MCP client | the tools and scopes it had, also when it is an external client its operator listed (`FLOFI_MCP_EXTERNAL_CLIENTS`) | sign, approve, create or change an automation, or read a wallet its person did not link |
 
 Exporting or importing a key, sign-in methods and deleting the account are pages. The chat can only open them.
 
@@ -56,6 +56,10 @@ can only ever apply to the operation shown in the current Review. Chat, Canvas a
 Telegram, WhatsApp and the Developer API have no position-management authority. Workers only observe and reconcile; nothing is resent. The
 owner-history purge of an unstarted position simulation (migration 0031) is prepared and certified but not applied: applying it to any
 production database is a separate owner decision ([RELEASE-POSITION-PURGE-0031.md](deploy/RELEASE-POSITION-PURGE-0031.md)).
+
+BUILD-FLOFI-CLAIM-AND-YIELD-AUTOMATION-001 adds one runtime and no authority. A Meteora DLMM position on Solana mainnet is Mode A only, in the same terms as an Orca one: the owner's connected wallet is the
+only signer of each reviewed transaction (with the one-time key of the position account when it opens), the position has to name that wallet as its owner, and nobody else as its operator or fee owner. FloFi
+Wallet and automation wallets do not sign for it. The Guardian that collects fees and sends them to Arbitrum prepares two workflows that the owner signs one by one; it signs, sends and schedules nothing.
 
 ## Current BUILD-011D-1 capability authority
 

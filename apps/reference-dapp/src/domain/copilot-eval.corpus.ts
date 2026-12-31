@@ -653,7 +653,7 @@ export const COPILOT_EVAL_CASES: readonly EvalCase[] = [
     model: intent.action(fundedPool({ funding: 'REMAINING', deposits: [{ asset: 'DEVUSDC', maxAmount: '250' }] })), expect: Q({ contains: ['only from a reconciled execution'] }) }] },
   // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: the owner's verified mainnet positions (S06/S07); the engineering Devnet path keeps its own cases (S06D/S07D).
   { id: 'S06', category: 'unsupported', language: 'EN', verified: lpVerified([], []), turns: [{ user: 'Remove 50% of my liquidity', model: intent.position('DECREASE', '50'),
-    expect: U(['Connect the wallet that holds the position (an EVM wallet for Uniswap v3, a Solana wallet for Orca)'], { absent: ['Devnet'] }) }] },
+    expect: U(['Connect the wallet that holds the position (an EVM wallet for Uniswap v3, a Solana wallet for Orca or Meteora)'], { absent: ['Devnet'] }) }] },
   { id: 'S07', category: 'direct', language: 'EN', verified: lpVerified([LP_BASE]), turns: [{ user: 'Remove 50% of my liquidity', model: intent.position('DECREASE', '50'),
     expect: P('MANAGE_LIQUIDITY_POSITION', { input: { choice: { operation: 'DECREASE', partBps: 5000, close: false, position: { chain: 'eip155:8453', positionId: '123456' } } },
       sentence: 'remove 50% of the liquidity of Uniswap v3 position #123456 WETH/USDC on Base' }) }] },

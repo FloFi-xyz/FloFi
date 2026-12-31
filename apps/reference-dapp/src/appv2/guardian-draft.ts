@@ -11,7 +11,7 @@
  */
 import { AAVE_V3_MARKETS } from '@defi-workflow-engine/action-registry';
 import { compareDecimals } from '../automations/decimal';
-import { GUARDIAN_LIMITS, GUARDIAN_RECIPES, GUARDIAN_TARGET, GUARDIAN_TYPES, comparesMarkets, guardianChange, guardianMetrics, guardianMetricUnit, guardianPreset, guardianTypeText, readGuardianExpression, readGuardianRecipe,
+import { COLLECT_DESTINATIONS, GUARDIAN_LIMITS, GUARDIAN_RECIPES, GUARDIAN_TARGET, GUARDIAN_TYPES, comparesMarkets, guardianChange, guardianMetrics, guardianMetricUnit, guardianPreset, guardianTypeText, readGuardianExpression, readGuardianRecipe, recipeReaches,
   CLAIMS_OF, targetKey, type GuardianExpression, type GuardianMetric, type GuardianMode, type GuardianPredicate, type GuardianRecipe, type GuardianScope, type GuardianType, type MarketChoice } from '../automations/guardian';
 import { MARKET_NETWORKS } from '../automations/trigger';
 import type { DefiPosition, PositionScan } from '../domain/defi-positions';
@@ -155,7 +155,7 @@ export const typesFor = ({ metrics, options }: Pick<FormContext, 'metrics' | 'op
 const readsOnly = (draft: Pick<GuardianDraftForm, 'position'> & Partial<Pick<GuardianDraftForm, 'protocols'>>, context: Pick<FormContext, 'options'>): boolean => { const position = positionOf(draft, context), names = position ? [position.scope.protocol] : draft.protocols ?? []; return names.length > 0 && names.every(name => name === 'Raydium CLMM'); };
 /** What FloFi can prepare for it. A deposit inside a Jupiter vault cannot be moved to another market (`server/guardian-prepare.ts`), and a conversion needs a coin where it looks. */
 export const recipesFor = (draft: Pick<GuardianDraftForm, 'type' | 'position' | 'wallets' | 'networks' | 'assets'> & Partial<Pick<GuardianDraftForm, 'protocols'>>, context: Pick<FormContext, 'options' | 'wallets'>): readonly GuardianRecipe['kind'][] =>
-  readsOnly(draft, context) ? [] : GUARDIAN_RECIPES[draft.type].filter(kind => kind === 'MIGRATE' ? !positionOf(draft, context)?.scope.positionId.includes(':JUPITER_VAULT:') : kind !== 'CONVERT' || coinsFor(draft, context).length > 0);
+  readsOnly(draft, context) ? [] : GUARDIAN_RECIPES[draft.type].filter(kind => recipeReaches(kind, positionOf(draft, context)?.scope ?? { kind: 'WALLET', networks: draft.networks, protocols: draft.protocols ?? [], assets: [] }, ownersOf(draft, context).map(owner => owner.namespace))).filter(kind => kind === 'MIGRATE' ? !positionOf(draft, context)?.scope.positionId.includes(':JUPITER_VAULT:') : kind !== 'CONVERT' || coinsFor(draft, context).length > 0);
 
 /** The networks these wallets live on where something of this kind can be: a loan or a deposit is only where a lending market is. */
 const LENDING: ReadonlySet<string> = new Set([...AAVE_V3_MARKETS.flatMap(market => networkIdentity(market.chain)?.key ?? []), 'solana']);
@@ -187,6 +187,7 @@ export function recipeOf(draft: GuardianDraftForm, context: FormContext): Guardi
     case 'REBALANCE': return readGuardianRecipe({ kind, range: wide ? { kind: 'PERCENT', percent: typedNumber(width) } : { kind: 'KEEP_WIDTH' }, slippageBps });
     case 'CONVERT': return readGuardianRecipe({ kind, to: draft.to ?? coinOn(coin, networksOf(draft, ownersOf(draft, context))), slippageBps });
     case 'SUPPLY': return readGuardianRecipe({ kind, keep: typedNumber(keep) || '0' });
+    case 'COLLECT_BRIDGE': return readGuardianRecipe({ kind, to: COLLECT_DESTINATIONS[0] });
     default: return readGuardianRecipe({ kind });
   }
 }

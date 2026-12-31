@@ -82,6 +82,17 @@ export const portugueseGuardianPrepare: Readonly<Record<string, string>> = Objec
   'Rates change at any time.': 'As taxas mudam a qualquer momento.',
   'It will also back the loan you have there.': 'Também vai garantir o empréstimo que você tem lá.',
   'What your open workflows need was not checked.': 'O que os seus fluxos abertos precisam não foi verificado.',
+  // Collected fees sent to Arbitrum as ETH (BUILD-FLOFI-CLAIM-AND-YIELD-AUTOMATION-001)
+  'The collection is not confirmed yet. Step 2 opens when it is.': 'A coleta ainda não foi confirmada. A etapa 2 abre quando for.',
+  'FloFi could not confirm what the collection paid, so it cannot build step 2 from it.': 'O FloFi não conseguiu confirmar o que a coleta pagou, então não pode montar a etapa 2 a partir dela.',
+  'No fees were collected in the last 72 hours that are still to be sent.': 'Nenhuma taxa coletada nas últimas 72 horas ainda está por enviar.',
+  'One of these coins was sent or swapped after the collection, so FloFi does not offer to send it again.': 'Uma dessas moedas foi enviada ou trocada depois da coleta, então o FloFi não oferece enviá-la de novo.',
+  'A bridge of one of these coins was started and is not finished. Follow it in its own workflow.': 'Uma ponte de uma dessas moedas foi iniciada e não terminou. Acompanhe no próprio fluxo.',
+  'This wallet no longer has all that was collected, and FloFi does not use the rest of the balance.': 'Esta carteira não tem mais tudo o que foi coletado, e o FloFi não usa o resto do saldo.',
+  'Sending these fees now would cost more than half of them. Let more add up, or only collect them.': 'Enviar estas taxas agora custaria mais da metade delas. Deixe acumular mais, ou apenas colete.',
+  'Step 2 sends only what this collection pays. It opens when the collection is confirmed, and you sign it too.': 'A etapa 2 envia só o que esta coleta pagar. Ela abre quando a coleta for confirmada, e você também a assina.',
+  'You sign one transaction for each token sent. FloFi signs nothing for you.': 'Você assina uma transação para cada token enviado. O FloFi não assina nada por você.',
+  'Part of it is not worth sending now, or pays network fees, and stays in the wallet.': 'Uma parte não compensa enviar agora, ou paga taxas de rede, e fica na carteira.',
   // Portfolio allocations (BUILD-FLOFI-STRATEGY-INTELLIGENCE-002)
   'No swap FloFi can make brings this portfolio closer to its target now.': 'Nenhuma troca que o FloFi pode fazer aproxima esta carteira do alvo agora.',
   'Each network is a workflow of its own. Choose which to prepare first.': 'Cada rede é um fluxo próprio. Escolha qual preparar primeiro.',

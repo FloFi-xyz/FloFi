@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { ORCA_WHIRLPOOLS_DEVNET_LIQUIDITY as program, orcaLiquidityProfile, type OrcaLiquidityOperation, type OrcaLiquidityProfile } from '@defi-workflow-engine/action-registry';
+import { ORCA_WHIRLPOOLS_DEVNET_LIQUIDITY as program, orcaLiquidityProfile, type OrcaLiquidityOperation, type OrcaLiquidityProfile, type SolanaLiquidityProfile } from '@defi-workflow-engine/action-registry';
 export { ORCA_WHIRLPOOLS_DEVNET_LIQUIDITY, ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY, ORCA_LIQUIDITY_OPERATIONS, ORCA_LIQUIDITY_PROFILES, orcaLiquidityProfile } from '@defi-workflow-engine/action-registry';
 export type { OrcaLiquidityOperation, OrcaLiquidityProfile } from '@defi-workflow-engine/action-registry';
 import { CONCENTRATED_LIQUIDITY_ACTION, readConcentratedLiquidity, readConcentratedLiquidityManagement, type ConcentratedLiquidityManagement, type SemanticWorkflow, type ArtifactSet, type SimulationBundle,
@@ -188,6 +188,36 @@ export function decodeOrcaPosition(address: string, data: Uint8Array): OrcaPosit
   return { address, whirlpool: base58Encode(data.slice(8, 40)), positionMint: base58Encode(data.slice(40, 72)), liquidity: u128(data, 72).toString(),
     tickLowerIndex: i32(data, 88), tickUpperIndex: i32(data, 92), feeOwedA: readU64(data, 112).toString(), feeOwedB: readU64(data, 136).toString(),
     rewardOwed: [0, 1, 2].map(i => readU64(data, 160 + i * 24).toString()) };
+}
+/**
+ * BUILD-FLOFI-CLAIM-AND-YIELD-AUTOMATION-001: what a position earned since its last checkpoint. The program credits it to `fee_owed` only when the position is touched, so a position nobody touched
+ * says it is owed nothing while it earns. These are the program's own integers (manager/tick_manager.rs, position_manager.rs): the growth inside the range, by both edges' ticks and the pool's own.
+ */
+type OrcaTick = { readonly initialized: boolean; readonly outsideA: bigint; readonly outsideB: bigint };
+const DYNAMIC_TICK_ARRAY = '11d8f68ee1c7da38', TICK_BYTES = 113;
+/** One tick of an array, of either form the program keeps: 88 fixed entries, or entries of one byte while nobody opened them. */
+export function decodeOrcaTick(data: Uint8Array, pool: string, tick: number, tickSpacing: number): OrcaTick {
+  const kind = hex(data.slice(0, 8)), start = data.length >= 12 ? i32(data, 8) : NaN, index = (tick - start) / tickSpacing, fixed = kind === program.tickArrayDiscriminator && data.length === 9_988, dynamic = kind === DYNAMIC_TICK_ARRAY && data.length >= 148;
+  if (!fixed && !dynamic || !Number.isInteger(index) || index < 0 || index >= 88 || base58Encode(fixed ? data.slice(9_956, 9_988) : data.slice(12, 44)) !== pool) return fail('ORCA_TICK_ARRAY_INVALID');
+  const read = (at: number): OrcaTick => data[at] === 0 ? { initialized: false, outsideA: 0n, outsideB: 0n } : data[at] === 1 && at + TICK_BYTES <= data.length ? { initialized: true, outsideA: u128(data, at + 33), outsideB: u128(data, at + 49) } : fail('ORCA_TICK_ARRAY_INVALID');
+  if (fixed) return read(12 + index * TICK_BYTES);
+  let at = 60;
+  for (let i = 0; i < index; i++) { if (data[at] !== 0 && data[at] !== 1) fail('ORCA_TICK_ARRAY_INVALID'); at += data[at] === 1 ? TICK_BYTES : 1; }
+  return read(at);
+}
+const wrap = (value: bigint) => value & (1n << 128n) - 1n;
+/** Everything a collection would pay now, `[token A, token B]`: what is recorded and what grew since. All four accounts have to be of one read. */
+export function orcaPositionFees(pool: Uint8Array, position: Uint8Array, lower: Uint8Array, upper: Uint8Array, tickSpacing: number): readonly [bigint, bigint] {
+  if (pool.length < 261 || position.length !== 216 || hex(position.slice(0, 8)) !== program.positionDiscriminator) return fail('ORCA_POSITION_INVALID');
+  const address = base58Encode(position.slice(8, 40)), current = i32(pool, 81), tickLower = i32(position, 88), tickUpper = i32(position, 92), liquidity = u128(position, 72);
+  const low = decodeOrcaTick(lower, address, tickLower, tickSpacing), high = decodeOrcaTick(upper, address, tickUpper, tickSpacing);
+  const owed = (global: bigint, outsideLow: bigint, outsideHigh: bigint, checkpoint: bigint, recorded: bigint) => {
+    const below = !low.initialized ? global : current < tickLower ? global - outsideLow : outsideLow, above = !high.initialized ? 0n : current < tickUpper ? outsideHigh : global - outsideHigh;
+    const grown = liquidity * wrap(global - below - above - checkpoint);
+    // The program credits nothing when the product does not fit, and so is nothing said to be due.
+    return recorded + (grown >> 128n ? 0n : grown >> 64n);
+  };
+  return [owed(u128(pool, 165), low.outsideA, high.outsideA, u128(position, 96), readU64(position, 112)), owed(u128(pool, 245), low.outsideB, high.outsideB, u128(position, 120), readU64(position, 136))];
 }
 /** Token-2022 (or SPL) token account base layout; extensions follow byte 165. */
 export function decodeToken2022Account(data: Uint8Array): { mint: string; owner: string; amount: bigint; delegate: string | null } {
@@ -397,7 +427,8 @@ export function verifyOrcaPosition(owner: string, mint: string, positionAccount:
 
 export type OrcaLiquidityRequest = { operation: OrcaLiquidityOperation; positionMint: string; partBps?: number };
 export type OrcaLiquidityBalances = { slot: number; ownerLamports: string; tokenA: string | null; tokenB: string | null; position: OrcaPosition | null;
-  positionLamports: string; positionMintLamports: string; positionTokenLamports: string; vaultA: string; vaultB: string };
+  positionLamports: string; positionMintLamports: string; positionTokenLamports: string; vaultA: string; vaultB: string;
+  /** Lamports of the owner's token B account: the rent an account created by the transaction really took. Absent in records of before. */ tokenBLamports?: string };
 export type OrcaLiquiditySimulation = { slot: number; unitsConsumed: number; logs: string[]; events: OrcaLiquidityEvent[]; pre: OrcaLiquidityBalances; post: OrcaLiquidityBalances;
   /** Owner economic deltas: positive values leave the owner. SOL is measured on lamports net of fee and rent. */
   depositedA: string; depositedB: string; withdrawnPrincipalA: string; withdrawnPrincipalB: string; collectedFeesA: string; collectedFeesB: string;
@@ -420,6 +451,7 @@ export type OrcaLiquidityReview = OrcaLiquidityArtifacts & {
   message: string; messageHash: string; unsignedTransaction: string; simulationResult: OrcaLiquiditySimulation; observedAt: string; expiresAt: string; commitment: string;
 };
 
+/** The rent of a token account before the network lowered it; only a record written without `tokenBLamports` is read with it. */
 const TOKEN_ACCOUNT_RENT = 2_039_280n;
 function tokenAmount(a: RawSolanaAccount, owner: string, mint: string): string | null {
   if (!a || a.lamports === 0n && a.data.length === 0) return null;
@@ -442,7 +474,7 @@ function readBalances(slot: number, a: OrcaLiquidityAccounts, accounts: RawSolan
   return { slot, ownerLamports: (owner?.lamports ?? 0n).toString(), tokenA: tokenAmount(tokenA ?? null, a.owner, POOL.tokenMintA), tokenB: tokenAmount(tokenB ?? null, a.owner, POOL.tokenMintB),
     position: live(position) && position!.owner === P.whirlpool ? decodeOrcaPosition(a.position, position!.data) : null,
     positionLamports: (live(position)?.lamports ?? 0n).toString(), positionMintLamports: (live(mint)?.lamports ?? 0n).toString(),
-    positionTokenLamports: (live(positionToken)?.lamports ?? 0n).toString(), vaultA: vaultAmount(vaultA ?? null, POOL.tokenMintA, POOL.address),
+    positionTokenLamports: (live(positionToken)?.lamports ?? 0n).toString(), tokenBLamports: (live(tokenB)?.lamports ?? 0n).toString(), vaultA: vaultAmount(vaultA ?? null, POOL.tokenMintA, POOL.address),
     vaultB: vaultAmount(vaultB ?? null, POOL.tokenMintB, POOL.address) };
 }
 /** Read-only simulateTransaction of the exact unsigned multi-signer message; nothing is signed. */
@@ -630,7 +662,7 @@ export function assessOrcaLiquidityEffects(input: { operation: OrcaLiquidityOper
   const vaultDeltaA = BigInt(post.vaultA) - BigInt(pre.vaultA), vaultDeltaB = BigInt(post.vaultB) - BigInt(pre.vaultB);
   const tokenBDelta = BigInt(post.tokenB ?? '0') - BigInt(pre.tokenB ?? '0');
   if (post.tokenA !== null) fail('ORCA_LIQUIDITY_WRAPPED_SOL_NOT_CLOSED');
-  const createdB = pre.tokenB === null && post.tokenB !== null ? TOKEN_ACCOUNT_RENT : 0n;
+  const createdB = pre.tokenB === null && post.tokenB !== null ? post.tokenBLamports === undefined ? TOKEN_ACCOUNT_RENT : BigInt(post.tokenBLamports) : 0n;
   const positionRent = (b: OrcaLiquidityBalances) => BigInt(b.positionLamports) + BigInt(b.positionMintLamports) + BigInt(b.positionTokenLamports);
   const lamportsDelta = BigInt(post.ownerLamports) - BigInt(pre.ownerLamports);
   let depositedA = 0n, depositedB = 0n, principalA = 0n, principalB = 0n, feesA = 0n, feesB = 0n, rentPaid = createdB, rentRefunded = 0n;
@@ -686,14 +718,20 @@ export function assessOrcaLiquidityEffects(input: { operation: OrcaLiquidityOper
  * The frozen v1 artifact chain for one liquidity operation. `collectedFees` (COLLECT only, required there) is the program's own simulated fee payout:
  * the expected output, with zero as minimum and adverse because fees are whatever the position has earned when the transaction lands.
  */
-export function buildOrcaLiquidityArtifacts(input: { workflow: SemanticWorkflow; intent: OrcaLiquidityIntent; operation: OrcaLiquidityOperation; plan: OrcaLiquidityPlan;
-  pool: OrcaLiquidityReview['pool']; messageHash: string; observedAt: string; expiresAt: string; lastValidBlockHeight: number; maximumNetworkCostLamports: bigint;
-  positionMint: string; profile: OrcaLiquidityProfile; collectedFees?: { a: string; b: string } }): OrcaLiquidityArtifacts {
-  const { workflow, intent, plan, profile } = input, chain = profile.chain, prefix = 'orca-liquidity', adapter = { id: profile.adapterId, version: '1.0.0' };
+export function buildOrcaLiquidityArtifacts(input: { workflow: SemanticWorkflow; intent: OrcaLiquidityIntent; operation: OrcaLiquidityOperation; plan: Pick<OrcaLiquidityPlan, 'tokenA' | 'tokenB' | 'refreshFees'>;
+  pool: object; messageHash: string; observedAt: string; expiresAt: string; lastValidBlockHeight: number; maximumNetworkCostLamports: bigint;
+  positionMint: string; profile: SolanaLiquidityProfile; collectedFees?: { a: string; b: string };
+  /**
+   * BUILD-FLOFI-CLAIM-AND-YIELD-AUTOMATION-001: another engine of the same action (Meteora DLMM). Its withdrawal has no minimum, so what the simulation
+   * paid is the expected output and zero is the minimum. Absent for Orca, whose artifacts keep their exact bytes.
+   */
+  engine?: { prefix: string; program: string; functionIds: string[]; withdrawn: { a: string; b: string } } }): OrcaLiquidityArtifacts {
+  const { workflow, intent, plan, profile, engine } = input, chain = profile.chain, prefix = engine?.prefix ?? 'orca-liquidity', adapter = { id: profile.adapterId, version: '1.0.0' };
+  const issuer = engine?.program ?? P.whirlpool;
   const semanticHash = solanaSwapArtifactHash('semantic-workflow', workflow);
   const asset0 = { chainId: chain, address: profile.token0.mint, decimals: profile.token0.decimals }, asset1 = { chainId: chain, address: profile.token1.mint, decimals: profile.token1.decimals };
-  const positionAsset = { chainId: chain, address: P.whirlpool, decimals: 0 };
-  const contract = { chainId: chain, address: P.whirlpool, version: profile.contractVersion };
+  const positionAsset = { chainId: chain, address: issuer, decimals: 0 };
+  const contract = { chainId: chain, address: issuer, version: profile.contractVersion };
   const artifactSet: ArtifactSet = { schemaVersion: '1.0.0', artifactSetId: `${prefix}-artifacts`, semanticWorkflowHash: semanticHash,
     artifacts: [{ artifactId: `${prefix}-pool-state`, nodeId: intent.nodeId, artifactHash: solanaSwapHash({ pool: input.pool, plan, positionMint: input.positionMint, messageHash: input.messageHash }) }] };
   const artifactHash = solanaSwapArtifactHash('artifact-set', artifactSet);
@@ -703,8 +741,8 @@ export function buildOrcaLiquidityArtifacts(input: { workflow: SemanticWorkflow;
   const outputs = input.operation === 'OPEN' ? [{ nodeId: intent.nodeId, outputId: 'position-nft', expected: one(positionAsset, '1'), minimum: one(positionAsset, '1'), adverse: one(positionAsset, '1') }]
     : fees ? [{ nodeId: intent.nodeId, outputId: 'collected-fee-token0', expected: one(asset0 as never, fees.a), minimum: one(asset0 as never, '0'), adverse: one(asset0 as never, '0') },
       { nodeId: intent.nodeId, outputId: 'collected-fee-token1', expected: one(asset1 as never, fees.b), minimum: one(asset1 as never, '0'), adverse: one(asset1 as never, '0') }]
-    : [{ nodeId: intent.nodeId, outputId: 'withdrawn-token0', expected: one(asset0 as never, plan.tokenA), minimum: one(asset0 as never, plan.tokenA), adverse: one(asset0 as never, plan.tokenA) },
-      { nodeId: intent.nodeId, outputId: 'withdrawn-token1', expected: one(asset1 as never, plan.tokenB), minimum: one(asset1 as never, plan.tokenB), adverse: one(asset1 as never, plan.tokenB) }];
+    : [{ nodeId: intent.nodeId, outputId: 'withdrawn-token0', expected: one(asset0 as never, engine?.withdrawn.a ?? plan.tokenA), minimum: one(asset0 as never, plan.tokenA), adverse: one(asset0 as never, plan.tokenA) },
+      { nodeId: intent.nodeId, outputId: 'withdrawn-token1', expected: one(asset1 as never, engine?.withdrawn.b ?? plan.tokenB), minimum: one(asset1 as never, plan.tokenB), adverse: one(asset1 as never, plan.tokenB) }];
   const simulation: SimulationBundle = { schemaVersion: '1.0.0', simulationId: `${prefix}-simulation`, semanticWorkflowRevision: workflow.revision,
     semanticWorkflowHash: semanticHash, artifactSetHash: artifactHash, adapters: [adapter], contracts: [contract], outputs, propagatedOutputs: [], failurePaths: [],
     uncertainty: [], unsupportedAssumptions: [], freshness: { observedAt: input.observedAt, expiresAt: input.expiresAt, maximumAgeSeconds: profile.reviewTtlSeconds } };
@@ -714,12 +752,13 @@ export function buildOrcaLiquidityArtifacts(input: { workflow: SemanticWorkflow;
   const gasBudgets = [{ asset: { chainId: chain, nativeId: 'SOL', decimals: 9 }, maximumAmount: input.maximumNetworkCostLamports.toString() }];
   const recovery = { failurePolicy: 'ABORT' as const, residualAssetRecipient: owner, maximumAttemptsPerStep: 1, requiresHumanReview: true as const };
   const providers = { kind: 'FIXED' as const, providerId: profile.adapterId };
-  const functionIds = input.operation === 'OPEN' ? ['open-position-with-token-extensions', 'increase-liquidity-v2']
+  const opens = 'open-position-with-token-extensions';
+  const functionIds = engine ? engine.functionIds : input.operation === 'OPEN' ? [opens, 'increase-liquidity-v2']
     : input.operation === 'COLLECT' ? [...plan.refreshFees === true ? ['update-fees-and-rewards'] : [], 'collect-fees-v2']
     : ['decrease-liquidity-v2', 'collect-fees-v2', ...input.operation === 'EXIT' ? ['close-position-with-token-extensions'] : []];
   const policy: AuthorizationPolicy = { schemaVersion: '1.0.0', policyId: `${prefix}-policy`, semanticWorkflowHash: semanticHash, artifactSetHash: artifactHash, simulationHash,
     requiredAuthorizationClass: 'MODE_A', allowlists: { owners: [owner], accounts: [owner], recipients: [owner], chains: [chain], adapters: [adapter], protocols: [profile.protocol],
-      contracts: [contract], functions: functionIds.map(functionId => ({ chainId: chain, contract: P.whirlpool, functionId })) },
+      contracts: [contract], functions: functionIds.map(functionId => ({ chainId: chain, contract: issuer, functionId })) },
     budgetReservation: { rule: 'RESERVE_BEFORE_SUBMISSION', concurrentConsumption: 'CUMULATIVE_ACROSS_BRANCHES', implementation: 'NOT_IMPLEMENTED' },
     spendLimits, maximumSlippageBps: intent.slippageBps, gasBudgets, feeBudgets: [], oracleRules: [], accountRiskRules: [], checkpointRules: [], providers,
     nonce: String(input.lastValidBlockHeight), deadline: input.expiresAt, revocationEpoch: workflow.revision, recovery, enforcement: 'NOT_ENFORCED' };

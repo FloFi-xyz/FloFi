@@ -1,0 +1,272 @@
+{
+ "format": "flofi.meteora-readonly-validation.v1",
+ "observedAt": "2026-12-31",
+ "network": "solana mainnet-beta",
+ "pool": "BVRbyLjjfSBcoyiYFuxbgKYnWuiFaF9CSXEa5vdSZ9Hh",
+ "class": "PUBLIC_READ_ONLY",
+ "method": "simulateTransaction with sigVerify false and public accounts; nothing was signed or sent. Positions are numbered, their owners are not kept.",
+ "rows": [
+  {
+   "operation": "OPEN",
+   "case": "both \u00b134",
+   "asked": [
+    "50000000",
+    "5000000"
+   ],
+   "deposited": [
+    "49999986",
+    "4999995"
+   ],
+   "rentLamports": "21238600",
+   "computeUnits": 418504,
+   "transactionBytes": 923,
+   "state": "IN_RANGE",
+   "result": "SIMULATED"
+  },
+  {
+   "operation": "OPEN",
+   "case": "1 USDC + 0.001 SOL",
+   "asked": [
+    "1000000",
+    "1000000"
+   ],
+   "deposited": [
+    "999983",
+    "999985"
+   ],
+   "rentLamports": "21238600",
+   "computeUnits": 417901,
+   "transactionBytes": 923,
+   "state": "IN_RANGE",
+   "result": "SIMULATED"
+  },
+  {
+   "operation": "OPEN",
+   "case": "USDC only below",
+   "asked": [
+    "0",
+    "2000000"
+   ],
+   "deposited": [
+    "0",
+    "2000000"
+   ],
+   "rentLamports": "21238600",
+   "computeUnits": 110740,
+   "transactionBytes": 901,
+   "state": "ABOVE_RANGE",
+   "result": "SIMULATED"
+  },
+  {
+   "operation": "OPEN",
+   "case": "SOL only above",
+   "asked": [
+    "20000000",
+    "0"
+   ],
+   "deposited": [
+    "19999983",
+    "0"
+   ],
+   "rentLamports": "21238600",
+   "computeUnits": 281475,
+   "transactionBytes": 890,
+   "state": "BELOW_RANGE",
+   "result": "SIMULATED"
+  },
+  {
+   "operation": "OPEN",
+   "case": "USDC across range",
+   "asked": [
+    "0",
+    "2000000"
+   ],
+   "deposited": [
+    "0",
+    "1999998"
+   ],
+   "rentLamports": "21238600",
+   "computeUnits": 136235,
+   "transactionBytes": 901,
+   "state": "IN_RANGE",
+   "result": "SIMULATED"
+  },
+  {
+   "operation": "OPEN",
+   "case": "tiny",
+   "result": "REFUSED",
+   "code": "METEORA_AMOUNT_TOO_SMALL_FOR_RANGE"
+  },
+  {
+   "operation": "OPEN",
+   "case": "too much USDC",
+   "result": "REFUSED",
+   "code": "ORCA_LIQUIDITY_INSUFFICIENT_USDC"
+  },
+  {
+   "operation": "COLLECT",
+   "position": 1,
+   "bins": 69,
+   "principal": [
+    "0",
+    "0"
+   ],
+   "fees": [
+    "187261419",
+    "43249597"
+   ],
+   "feesByFlofiMath": [
+    "187261419",
+    "43249597"
+   ],
+   "rent": [
+    "0",
+    "0"
+   ],
+   "computeUnits": 184565,
+   "transactionBytes": 689,
+   "result": "SIMULATED"
+  },
+  {
+   "operation": "DECREASE 25%",
+   "position": 1,
+   "bins": 69,
+   "principal": [
+    "2163547507",
+    "0"
+   ],
+   "fees": [
+    "187261419",
+    "43249597"
+   ],
+   "feesByFlofiMath": [
+    "187261419",
+    "43249597"
+   ],
+   "rent": [
+    "0",
+    "0"
+   ],
+   "computeUnits": 449103,
+   "transactionBytes": 731,
+   "result": "SIMULATED"
+  },
+  {
+   "operation": "EXIT",
+   "position": 1,
+   "bins": 69,
+   "principal": [
+    "8654190133",
+    "0"
+   ],
+   "fees": [
+    "187261419",
+    "43249597"
+   ],
+   "feesByFlofiMath": [
+    "187261419",
+    "43249597"
+   ],
+   "rent": [
+    "0",
+    "57406080"
+   ],
+   "computeUnits": 423206,
+   "transactionBytes": 747,
+   "result": "SIMULATED"
+  },
+  {
+   "operation": "COLLECT",
+   "position": 2,
+   "bins": 70,
+   "principal": [
+    "0",
+    "0"
+   ],
+   "fees": [
+    "173853642",
+    "16626017"
+   ],
+   "feesByFlofiMath": [
+    "173853642",
+    "16626017"
+   ],
+   "rent": [
+    "0",
+    "0"
+   ],
+   "computeUnits": 208514,
+   "transactionBytes": 689,
+   "result": "SIMULATED"
+  },
+  {
+   "operation": "DECREASE 25%",
+   "position": 2,
+   "bins": 70,
+   "principal": [
+    "4649910367",
+    "0"
+   ],
+   "fees": [
+    "173853642",
+    "16626017"
+   ],
+   "feesByFlofiMath": [
+    "173853642",
+    "16626017"
+   ],
+   "rent": [
+    "0",
+    "0"
+   ],
+   "computeUnits": 476968,
+   "transactionBytes": 731,
+   "result": "SIMULATED"
+  },
+  {
+   "operation": "EXIT",
+   "position": 2,
+   "bins": 70,
+   "principal": [
+    "18599641574",
+    "0"
+   ],
+   "fees": [
+    "173853642",
+    "16626017"
+   ],
+   "feesByFlofiMath": [
+    "173853642",
+    "16626017"
+   ],
+   "rent": [
+    "0",
+    "41899840"
+   ],
+   "computeUnits": 450650,
+   "transactionBytes": 747,
+   "result": "SIMULATED"
+  },
+  {
+   "operation": "COLLECT",
+   "position": 3,
+   "bins": 53,
+   "result": "REFUSED",
+   "code": "ORCA_LIQUIDITY_WRAPPED_SOL_ACCOUNT_PRESENT"
+  },
+  {
+   "operation": "DECREASE 25%",
+   "position": 3,
+   "bins": 53,
+   "result": "REFUSED",
+   "code": "ORCA_LIQUIDITY_WRAPPED_SOL_ACCOUNT_PRESENT"
+  },
+  {
+   "operation": "EXIT",
+   "position": 3,
+   "bins": 53,
+   "result": "REFUSED",
+   "code": "ORCA_LIQUIDITY_WRAPPED_SOL_ACCOUNT_PRESENT"
+  }
+ ]
+}

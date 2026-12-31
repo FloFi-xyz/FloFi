@@ -134,7 +134,7 @@ export const GUARDIAN_NOTICE_MAX = 1_500;
 const NOTICE_TARGETS = 5, NOTICE_CONDITION = 400;
 /** What a recipe does, after "You can prepare a workflow to" (catalog keys, `i18n/pt-guardian-notify.ts`). */
 const RECIPE_WORDS: Readonly<Record<GuardianRecipe['kind'], string>> = { REPAY: 'repay part of the debt', ADD_COLLATERAL: 'add collateral', WITHDRAW: 'withdraw the deposit', COLLECT: 'collect the fees',
-  EXIT: 'close the position', MIGRATE: 'move the deposit to another market', REBALANCE: 'rebalance the position', CONVERT: 'convert the stablecoin', SUPPLY: 'supply the available balance', ALLOCATE: 'rebalance the portfolio' };
+  EXIT: 'close the position', MIGRATE: 'move the deposit to another market', REBALANCE: 'rebalance the position', CONVERT: 'convert the stablecoin', SUPPLY: 'supply the available balance', COLLECT_BRIDGE: 'collect the fees and send them to Arbitrum as ETH', ALLOCATE: 'rebalance the portfolio' };
 /** What a chat turns into a link or a mention by itself. */
 const LURE = /[\p{L}\p{N}-]\.\p{L}{2,}|@/u;
 /** A token names itself, so its symbol can be a lure: one that is not plain, or that reads like a link, is never repeated in a message of FloFi's. */

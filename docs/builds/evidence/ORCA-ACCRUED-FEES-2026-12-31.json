@@ -1,0 +1,220 @@
+{
+ "format": "flofi.orca-accrued-fees-check.v1",
+ "observedAt": "2026-12-31",
+ "network": "solana mainnet-beta",
+ "pool": "HJPjoWUrhoZzkNfRpHuieeFk9WcZWjwy6PBjZ81ngndJ",
+ "class": "PUBLIC_READ_ONLY",
+ "method": "14 of the 1464 positions of the pool, taken evenly by address among those with liquidity: orcaPositionFees over accounts of one read, against fee_owed after a simulated update_fees_and_rewards with the pool unchanged between both. Nothing was signed or sent.",
+ "rows": [
+  {
+   "recorded": [
+    "0",
+    "0"
+   ],
+   "flofi": [
+    "4",
+    "0"
+   ],
+   "program": [
+    "4",
+    "0"
+   ],
+   "equal": true
+  },
+  {
+   "recorded": [
+    "0",
+    "0"
+   ],
+   "flofi": [
+    "7392343",
+    "880470"
+   ],
+   "program": [
+    "7392343",
+    "880470"
+   ],
+   "equal": true
+  },
+  {
+   "recorded": [
+    "0",
+    "0"
+   ],
+   "flofi": [
+    "24",
+    "0"
+   ],
+   "program": [
+    "24",
+    "0"
+   ],
+   "equal": true
+  },
+  {
+   "recorded": [
+    "0",
+    "0"
+   ],
+   "flofi": [
+    "925801237",
+    "30945915"
+   ],
+   "program": [
+    "925801237",
+    "30945915"
+   ],
+   "equal": true
+  },
+  {
+   "recorded": [
+    "0",
+    "0"
+   ],
+   "flofi": [
+    "1709",
+    "41"
+   ],
+   "program": [
+    "1709",
+    "41"
+   ],
+   "equal": true
+  },
+  {
+   "recorded": [
+    "0",
+    "0"
+   ],
+   "flofi": [
+    "242168509",
+    "29732671"
+   ],
+   "program": [
+    "242168509",
+    "29732671"
+   ],
+   "equal": true
+  },
+  {
+   "recorded": [
+    "0",
+    "0"
+   ],
+   "flofi": [
+    "2",
+    "0"
+   ],
+   "program": [
+    "2",
+    "0"
+   ],
+   "equal": true
+  },
+  {
+   "recorded": [
+    "0",
+    "0"
+   ],
+   "flofi": [
+    "72410183",
+    "5930448"
+   ],
+   "program": [
+    "72410183",
+    "5930448"
+   ],
+   "equal": true
+  },
+  {
+   "recorded": [
+    "0",
+    "0"
+   ],
+   "flofi": [
+    "7408",
+    "254"
+   ],
+   "program": [
+    "7408",
+    "254"
+   ],
+   "equal": true
+  },
+  {
+   "recorded": [
+    "0",
+    "0"
+   ],
+   "flofi": [
+    "150140358",
+    "3724232"
+   ],
+   "program": [
+    "150140358",
+    "3724232"
+   ],
+   "equal": true
+  },
+  {
+   "recorded": [
+    "0",
+    "0"
+   ],
+   "flofi": [
+    "20397708",
+    "2193027"
+   ],
+   "program": [
+    "20397708",
+    "2193027"
+   ],
+   "equal": true
+  },
+  {
+   "recorded": [
+    "0",
+    "0"
+   ],
+   "flofi": [
+    "2329723282",
+    "82716874"
+   ],
+   "program": [
+    "2329723282",
+    "82716874"
+   ],
+   "equal": true
+  },
+  {
+   "recorded": [
+    "0",
+    "0"
+   ],
+   "flofi": [
+    "1775999",
+    "150111"
+   ],
+   "program": [
+    "1775999",
+    "150111"
+   ],
+   "equal": true
+  },
+  {
+   "recorded": [
+    "0",
+    "0"
+   ],
+   "flofi": [
+    "0",
+    "0"
+   ],
+   "program": [
+    "0",
+    "0"
+   ],
+   "equal": true
+  }
+ ]
+}

@@ -266,9 +266,9 @@ describe('what FloFi refuses, honestly', () => {
   it('explains a wallet that is not connected, not verified, unreadable or partly read, and a position it cannot manage', () => {
     const none = session(); none.verified = facts([], []);
     expect(none.say('Show my pools', position('LIST'))).toMatchObject({ kind: 'UNSUPPORTED',
-      text: 'Connect the wallet that holds the position (an EVM wallet for Uniswap v3, a Solana wallet for Orca) so FloFi can read its positions. Nothing changed.' });
+      text: 'Connect the wallet that holds the position (an EVM wallet for Uniswap v3, a Solana wallet for Orca or Meteora) so FloFi can read its positions. Nothing changed.' });
     const solana = session(); solana.verified = facts([BASE], [WALLETS[0]!]);
-    expect(solana.say('Close my Orca position', position('CLOSE', { protocol: 'ORCA' }))!.text).toBe('Connect your Solana wallet so FloFi can read its Orca positions. Nothing changed.');
+    expect(solana.say('Close my Orca position', position('CLOSE', { protocol: 'ORCA' }))!.text).toBe('Connect your Solana wallet so FloFi can read its positions. Nothing changed.');
     const unverified = session(); unverified.verified = facts([], [{ ...WALLETS[0]!, status: 'UNVERIFIED' }]);
     expect(unverified.say('Collect my fees', position('COLLECT'))!.text).toBe('FloFi reads positions only for a wallet verified or linked in your FloFi session. Verify or link the connected wallet, then ask again. Nothing changed.');
     const unavailable = session(); unavailable.verified = facts([], [{ ...WALLETS[0]!, status: 'UNAVAILABLE' }]);
@@ -283,7 +283,7 @@ describe('what FloFi refuses, honestly', () => {
     const legacy = orca({ manageable: { ok: false, reason: 'LEGACY_POSITION_TOKEN' } });
     expect(session([legacy]).say('Close my Orca position', position('CLOSE', { protocol: 'ORCA' }))!.text).toContain('an older Orca position token');
     const rewards = orca({ manageable: { ok: false, reason: 'REWARDS_UNSUPPORTED' } });
-    expect(session([rewards]).say('Collect my Orca fees', position('COLLECT', { protocol: 'ORCA' }))!.text).toContain('Orca rewards owed, which FloFi does not collect');
+    expect(session([rewards]).say('Collect my Orca fees', position('COLLECT', { protocol: 'ORCA' }))!.text).toMatch(/your Orca .*: it has rewards owed, which FloFi does not collect/);
   });
   it('refuses a workflow with other steps, and a chat channel (no verified wallet there)', () => {
     const s = new CopilotSession([FIXTURE.baseSwap]);

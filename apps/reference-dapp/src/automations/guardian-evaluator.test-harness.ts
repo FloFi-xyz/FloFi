@@ -17,7 +17,7 @@ export const held = (id: string, minutes: number, node: Node): Node => ({ op: 'S
 export const guardianOf = (type: GuardianType = 'LENDING', over: Partial<Guardian> = {}): Guardian => ({ version: 1, id: GRD, account: null, type, mode: 'NOTIFY', scope: { kind: 'WALLET', networks: [], protocols: [], assets: [] }, recipe: null,
   ...guardianPreset(type, { aave: true }), cooldownMinutes: 0, ...over });
 
-const subject = (value: Omit<GuardianSubject, 'key'>): GuardianSubject => ({ ...value, key: targetKey(value) });
+export const subject = (value: Omit<GuardianSubject, 'key'>): GuardianSubject => ({ ...value, key: targetKey(value) });
 const CHAIN: Readonly<Record<string, number>> = { ethereum: 1, base: 8453, 'arbitrum-one': 42161 };
 /** The wallet's whole Aave account on a network is one position. */
 export const aave = (network = 'base'): GuardianSubject => subject({ label: 'Aave V3', network, protocol: 'Aave V3', positionId: `eip155:${CHAIN[network] ?? 0}:Aave V3`, asset: null, symbol: null });

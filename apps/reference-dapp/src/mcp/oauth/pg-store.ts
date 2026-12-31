@@ -156,6 +156,18 @@ export function createPgOAuthStore(db: Database, tenantId: string): McpOAuthStor
       [tenantId, accountId, now])).rows;
       return rows.map(row => ({ clientId: String(row.client_id), redirectUris: Array.isArray(row.redirect_uris) ? row.redirect_uris.map(String) : [] }));
     },
+    async connections(accountId, now) {
+      const rows = (await db.query(`SELECT g.grant_id, g.client_id, g.client_name, g.scopes, g.created_at, max(t.created_at) AS renewed_at FROM mcp_oauth_grants g
+        JOIN mcp_accounts a ON a.tenant_id = g.tenant_id AND a.account_id = g.account_id AND a.status = 'ACTIVE' JOIN mcp_oauth_tokens t ON t.tenant_id = g.tenant_id AND t.grant_id = g.grant_id
+        WHERE g.tenant_id = $1 AND g.account_id = $2 AND g.status = 'ACTIVE' AND t.kind = 'REFRESH' AND t.revoked_at IS NULL AND t.used_at IS NULL AND t.expires_at > $3 AND t.family_expires_at > $3
+        GROUP BY g.tenant_id, g.grant_id ORDER BY g.created_at DESC LIMIT 50`, [tenantId, accountId, now])).rows;
+      return rows.map(row => ({ grantId: String(row.grant_id), clientId: String(row.client_id), clientName: String(row.client_name), scopes: scopesOf(row.scopes), createdAt: date(row.created_at), renewedAt: date(row.renewed_at) }));
+    },
+    disconnect: (accountId, grantId, now) => db.transaction(async tx => {
+      const ended = (await tx.query(`UPDATE mcp_oauth_grants SET status = 'REVOKED', revoked_at = $4 WHERE tenant_id = $1 AND account_id = $2 AND grant_id = $3 AND status = 'ACTIVE'`, [tenantId, accountId, grantId, now])).rowCount === 1;
+      if (ended) await tx.query('UPDATE mcp_oauth_tokens SET revoked_at = $3 WHERE tenant_id = $1 AND grant_id = $2 AND revoked_at IS NULL', [tenantId, grantId, now]);
+      return ended;
+    }),
     // BUILD-DEVELOPER-001: the shared fixed-window limiter (same SQL and buckets as before).
     allow: (bucket, limit, windowSeconds, now) => fixedWindow(db, tenantId).allow(bucket, limit, windowSeconds, now),
     async purge(now) {

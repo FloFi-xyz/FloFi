@@ -14,7 +14,7 @@ export const COPILOT_ASSETS = ['USDC', 'WETH', 'ETH', 'SOL', 'USDT', 'DEVUSDC', 
 export const COPILOT_ROUTING = ['AUTO', 'LIFI', 'ACROSS'] as const;
 export const COPILOT_V2_ROUTING = [...COPILOT_ROUTING, 'BEST', 'RELAY', 'MAYAN'] as const;
 export const COPILOT_LENDING_TYPES = ['SUPPLY', 'BORROW', 'REPAY', 'WITHDRAW'] as const;
-export const COPILOT_LIQUIDITY_PROTOCOLS = ['UNISWAP_V3', 'ORCA'] as const;
+export const COPILOT_LIQUIDITY_PROTOCOLS = ['UNISWAP_V3', 'ORCA', 'METEORA'] as const;
 export const COPILOT_RANGE_UNITS = ['PRICE', 'TICK'] as const;
 /**
  * BUILD-BASE-001 (CopilotIntentV2 only; V1 is unchanged): catalog networks join the vocabulary (ROBINHOOD; BASE already is one), a token

@@ -11,7 +11,12 @@
  * earlier without collecting, so they are never labelled as yield.
  */
 import { LIQUIDITY_MANAGEMENT_INPUT, readConcentratedLiquidityManagement, type ConcentratedLiquidityManagement } from '@defi-workflow-engine/workflow-contracts';
-export type LiquidityPositionProtocol = 'UNISWAP_V3' | 'ORCA';
+export type LiquidityPositionProtocol = 'UNISWAP_V3' | 'ORCA' | 'METEORA';
+/**
+ * BUILD-FLOFI-CLAIM-AND-YIELD-AUTOMATION-001: the protocols of the Solana liquidity runtime. They share one lifecycle (one transaction signed by the
+ * owner's Solana wallet, an exit that always closes the position); the protocol still selects the engine, its math and its words.
+ */
+export const isSolanaPositionProtocol = (protocol: unknown): protocol is 'ORCA' | 'METEORA' => protocol === 'ORCA' || protocol === 'METEORA';
 /** BUILD-FLOFI-AUTOMATION-COMPLETE-001 (P05): what FloFi reads positions of. Raydium is read only: no operation is prepared for it, so it is never a protocol of a workflow. */
 export type ReadPositionProtocol = LiquidityPositionProtocol | 'RAYDIUM';
 /** COLLECT: owed tokens and fees only (liquidity unchanged). DECREASE: a share of the position's liquidity. EXIT: all of it (Orca also closes the position). */
@@ -21,9 +26,9 @@ export type LiquidityPositionRef = {
   readonly protocol: ReadPositionProtocol;
   /** CAIP-2 chain id (eip155:8453, solana:5eykt4…). */ readonly chain: string;
   /** Display name of the network (Base, Arbitrum One, Ethereum, Robinhood Chain, Solana). */ readonly network: string;
-  /** Uniswap NonfungiblePositionManager address, or the Whirlpools program id. */ readonly manager: string;
+  /** Uniswap NonfungiblePositionManager address, or the Whirlpools or DLMM program id. */ readonly manager: string;
   readonly pool: string;
-  /** Uniswap token id (decimal) or Orca position mint (base58). */ readonly positionId: string;
+  /** Uniswap token id (decimal), Orca position mint or Meteora position account (base58). */ readonly positionId: string;
   /** The owner verified on chain at the observation (lowercase EVM address or base58). */ readonly owner: string;
 };
 export type LiquidityPositionToken = { readonly symbol: string; readonly address: string; readonly decimals: number };
@@ -32,8 +37,10 @@ export type LiquidityPositionManageability =
   /** POOL_NOT_VERIFIED: a Uniswap v3 pair or pool FloFi cannot verify (non-catalog token or pool). Orca discovery reads only the verified SOL/USDC
    * Whirlpool; positions on other Whirlpools are not listed (a documented follow-up). LEGACY_POSITION_TOKEN / DELEGATED_POSITION_TOKEN: an Orca
    * position token the verified engine does not manage. REWARDS_UNSUPPORTED: emitting reward state the engine refuses. READ_ONLY_PROTOCOL: FloFi reads
-   * the protocol and prepares nothing for it. LIQUIDITY_LOCKED: it was locked for good in the protocol's own locking program. */
-  | { readonly ok: false; readonly reason: 'POOL_NOT_VERIFIED' | 'LEGACY_POSITION_TOKEN' | 'DELEGATED_POSITION_TOKEN' | 'REWARDS_UNSUPPORTED' | 'READ_ONLY_PROTOCOL' | 'LIQUIDITY_LOCKED' };
+   * the protocol and prepares nothing for it. LIQUIDITY_LOCKED: it was locked for good in the protocol's own locking program.
+   * POSITION_TOO_LONG / DELEGATED_POSITION / POSITION_LOCKED (Meteora): it covers more prices than one transaction manages; another address operates it or
+   * takes its fees; its liquidity cannot be removed yet. */
+  | { readonly ok: false; readonly reason: 'POOL_NOT_VERIFIED' | 'LEGACY_POSITION_TOKEN' | 'DELEGATED_POSITION_TOKEN' | 'REWARDS_UNSUPPORTED' | 'READ_ONLY_PROTOCOL' | 'LIQUIDITY_LOCKED' | 'POSITION_TOO_LONG' | 'DELEGATED_POSITION' | 'POSITION_LOCKED' };
 export type LiquidityPositionView = {
   readonly ref: LiquidityPositionRef;
   readonly token0: LiquidityPositionToken; readonly token1: LiquidityPositionToken;
@@ -74,7 +81,7 @@ export function liquidityPositionRefValid(value: unknown): value is LiquidityPos
   if (typeof v.network !== 'string' || !/^[A-Za-z][A-Za-z ]{1,40}$/.test(v.network) || typeof v.chain !== 'string') return false;
   if (v.protocol === 'UNISWAP_V3') return /^eip155:[1-9][0-9]{0,9}$/.test(v.chain) && [v.manager, v.pool, v.owner].every(x => typeof x === 'string' && EVM.test(x)) &&
     typeof v.positionId === 'string' && TOKEN_ID.test(v.positionId);
-  if (v.protocol === 'ORCA' || v.protocol === 'RAYDIUM') return /^solana:[1-9A-HJ-NP-Za-km-z]{32}$/.test(v.chain) && [v.manager, v.pool, v.owner, v.positionId].every(x => typeof x === 'string' && BASE58.test(x));
+  if (isSolanaPositionProtocol(v.protocol) || v.protocol === 'RAYDIUM') return /^solana:[1-9A-HJ-NP-Za-km-z]{32}$/.test(v.chain) && [v.manager, v.pool, v.owner, v.positionId].every(x => typeof x === 'string' && BASE58.test(x));
   return false;
 }
 /** The operations a verified position supports, from its state alone (the runtime verifies again at Review and before each wallet request). */
@@ -99,8 +106,8 @@ export function liquidityPositionChoiceValid(choice: unknown): choice is Liquidi
       !LIQUIDITY_POSITION_OPERATIONS.includes(c.operation as LiquidityPositionOperation) || typeof c.close !== 'boolean') return false;
   if (c.operation === 'DECREASE' ? !Number.isSafeInteger(c.partBps) || (c.partBps as number) < 1 || (c.partBps as number) > 9_999 : c.partBps !== null) return false;
   if ((c.position as LiquidityPositionRef).protocol === 'RAYDIUM') return false;
-  const orca = (c.position as LiquidityPositionRef).protocol === 'ORCA';
-  // Orca: EXIT is the verified remove-all + collect + close; there is no separate close. Uniswap: closing (burn) only with a full exit, never implied.
+  const orca = isSolanaPositionProtocol((c.position as LiquidityPositionRef).protocol);
+  // Orca and Meteora: EXIT is the verified remove-all + collect + close; there is no separate close. Uniswap: closing (burn) only with a full exit, never implied.
   return orca ? c.close === (c.operation === 'EXIT') : !c.close || c.operation === 'EXIT';
 }
 /** The Uniswap position runtime's request for a staged choice. */
@@ -108,9 +115,9 @@ export function uniswapPositionRequestOf(choice: LiquidityPositionChoice): { ope
   if (choice.position.protocol !== 'UNISWAP_V3' || !liquidityPositionChoiceValid(choice)) throw new Error('LIQUIDITY_POSITION_CHOICE_INVALID');
   return { operation: choice.operation, tokenId: choice.position.positionId, partBps: choice.partBps, close: choice.close };
 }
-/** The Orca runtime's request for a staged choice (the engine's own operation names). */
+/** The Solana runtime's request for a staged choice (the engine's own operation names); `positionMint` is the position's identity on either protocol. */
 export function orcaPositionRequestOf(choice: LiquidityPositionChoice): { operation: 'COLLECT' | 'DECREASE_PARTIAL' | 'EXIT'; positionMint: string; partBps?: number } {
-  if (choice.position.protocol !== 'ORCA' || !liquidityPositionChoiceValid(choice)) throw new Error('LIQUIDITY_POSITION_CHOICE_INVALID');
+  if (!isSolanaPositionProtocol(choice.position.protocol) || !liquidityPositionChoiceValid(choice)) throw new Error('LIQUIDITY_POSITION_CHOICE_INVALID');
   return choice.operation === 'DECREASE' ? { operation: 'DECREASE_PARTIAL', positionMint: choice.position.positionId, partBps: choice.partBps! }
     : { operation: choice.operation, positionMint: choice.position.positionId };
 }
@@ -128,8 +135,8 @@ export function workflowPositionManagement(workflow: { readonly nodes: readonly 
   try {
     const { management } = readConcentratedLiquidityManagement(node);
     const protocol = node.adapterConstraints.protocols.join();
-    return management && (protocol === 'uniswap-v3' || protocol === 'orca-whirlpools')
-      ? { protocol: protocol === 'uniswap-v3' ? 'UNISWAP_V3' : 'ORCA', chain: node.chainId, management } : null;
+    const named = protocol === 'uniswap-v3' ? 'UNISWAP_V3' as const : protocol === 'orca-whirlpools' ? 'ORCA' as const : protocol === 'meteora-dlmm' ? 'METEORA' as const : null;
+    return management && named ? { protocol: named, chain: node.chainId, management } : null;
   } catch { return null; }
 }
 /**

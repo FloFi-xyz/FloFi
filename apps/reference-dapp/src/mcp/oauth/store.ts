@@ -27,6 +27,7 @@ export type Decision =
 export type GrantError = 'invalid_grant' | 'invalid_scope' | 'invalid_target';
 export type GrantResult = { readonly ok: true; readonly scopes: readonly McpScope[]; readonly accountId: string } | { readonly ok: false; readonly error: GrantError; readonly reason: string };
 
+export type ConnectedApp = { readonly grantId: string; readonly clientId: string; readonly clientName: string; readonly scopes: readonly McpScope[]; readonly createdAt: Date; /** When it last got a token. */ readonly renewedAt: Date };
 export interface McpOAuthStore {
   /** A usable client registration (absent or expired → null). */
   readonly getClient: (clientId: string, now: Date) => Promise<ClientRecord | null>;
@@ -62,6 +63,10 @@ export interface McpOAuthStore {
    * Read-only; it never changes a grant or a token.
    */
   readonly connectedClients: (accountId: string, now: Date) => Promise<readonly { readonly clientId: string; readonly redirectUris: readonly string[] }[]>;
+  /** BUILD-FLOFI-CLAIM-AND-YIELD-AUTOMATION-001: what is connected to this account right now, one entry for each consent. */
+  readonly connections: (accountId: string, now: Date) => Promise<readonly ConnectedApp[]>;
+  /** Ends one of them, for this account alone: its grant and every token of it, at once. False when it is not this account's, or ended already. */
+  readonly disconnect: (accountId: string, grantId: string, now: Date) => Promise<boolean>;
   /** Fixed-window counter: true while `bucket` stays within `limit` per `windowSeconds`. */
   readonly allow: (bucket: string, limit: number, windowSeconds: number, now: Date) => Promise<boolean>;
   /** Bounded retention: deletes expired credentials, requests, caches and counters past their grace periods. */

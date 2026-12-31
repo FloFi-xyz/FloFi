@@ -9,6 +9,7 @@
  *   FLOFI_MCP_OAUTH_ACCESS=invite|open      invite codes (engineering fixtures) or open (default; public mainnet always open)
  *   FLOFI_MCP_OAUTH_INVITES=<sha256>,…      SHA-256 hex digests of invite codes (codes themselves are never configured)
  *   FLOFI_MCP_CIMD_HOSTS=claude.ai,…        hosts whose Client ID Metadata Documents are accepted
+ *   FLOFI_MCP_EXTERNAL_CLIENTS=[…]          the external clients its operator checked, one by one (`external-clients.ts`); none by default
  *   FLOFI_MCP_OAUTH_DCR=enabled             narrow dynamic client registration fallback (off by default)
  *   FLOFI_MCP_DCR_REDIRECT_HOSTS=…          redirect hosts a dynamically registered client may use (plus loopback)
  *
@@ -17,6 +18,7 @@
  */
 import { createHash, hkdfSync, timingSafeEqual } from 'node:crypto';
 import { deploymentEnvironment, deploymentTenant, publicOrigin } from '../../server/deployment.ts';
+import { externalClients, type ExternalClient } from './external-clients.ts';
 import { scopeOfEnv } from '../../domain/network-scope';
 
 /** BUILD-DEVELOPER-001: `publicOrigin` moved to the deployment module (every surface uses it); re-exported for existing importers. */
@@ -33,7 +35,7 @@ export type OAuthKeys = { readonly token: Buffer; readonly csrf: Buffer; readonl
 export type OAuthConfig = {
   readonly enabled: true; readonly tenantId: string; readonly origin: string; readonly issuer: string; readonly resource: string;
   readonly resourceMetadataUrl: string; readonly keys: OAuthKeys; readonly access: 'invite' | 'open'; readonly invites: readonly Buffer[];
-  readonly cimdHosts: readonly string[]; readonly dcr: { readonly enabled: boolean; readonly redirectHosts: readonly string[] };
+  readonly cimdHosts: readonly string[]; readonly externalClients: readonly ExternalClient[]; readonly dcr: { readonly enabled: boolean; readonly redirectHosts: readonly string[] };
   readonly secureCookies: boolean; readonly production: boolean;
 };
 export type OAuthConfigResult = OAuthConfig | { readonly enabled: false; readonly code: 'MCP_OAUTH_NOT_ENABLED' | 'MCP_OAUTH_CONFIGURATION_INVALID'; readonly reason?: string };
@@ -68,6 +70,8 @@ export function readOAuthConfig(env: Env): OAuthConfigResult {
   if (invites.length > 64 || !invites.every(d => /^[0-9a-f]{64}$/.test(d))) return invalid('FLOFI_MCP_OAUTH_INVITES');
   const cimdHosts = hostList(env.FLOFI_MCP_CIMD_HOSTS, ['claude.ai', 'chatgpt.com']);
   if (!cimdHosts) return invalid('FLOFI_MCP_CIMD_HOSTS');
+  const external = externalClients(env.FLOFI_MCP_EXTERNAL_CLIENTS);
+  if (!external) return invalid('FLOFI_MCP_EXTERNAL_CLIENTS');
   const dcrFlag = env.FLOFI_MCP_OAUTH_DCR ?? '';
   if (dcrFlag !== '' && dcrFlag !== 'enabled' && dcrFlag !== 'disabled') return invalid('FLOFI_MCP_OAUTH_DCR');
   const redirectHosts = hostList(env.FLOFI_MCP_DCR_REDIRECT_HOSTS, ['claude.ai', 'chatgpt.com']);
@@ -76,7 +80,7 @@ export function readOAuthConfig(env: Env): OAuthConfigResult {
     account: deriveKey(secret, 'account-session'), ip: deriveKey(secret, 'ip') });
   return Object.freeze({ enabled: true, tenantId, origin, issuer: origin, resource: origin + MCP_RESOURCE_PATH,
     resourceMetadataUrl: `${origin}/.well-known/oauth-protected-resource${MCP_RESOURCE_PATH}`, keys, access,
-    invites: Object.freeze(invites.map(d => Buffer.from(d, 'hex'))), cimdHosts,
+    invites: Object.freeze(invites.map(d => Buffer.from(d, 'hex'))), cimdHosts, externalClients: external,
     dcr: Object.freeze({ enabled: dcrFlag === 'enabled', redirectHosts }), secureCookies: origin.startsWith('https:'),
     production: deploymentEnvironment(env) === 'production' });
 }

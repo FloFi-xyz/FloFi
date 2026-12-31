@@ -62,6 +62,14 @@ const REFUSALS = Object.freeze({
   GUARDIAN_PREPARE_EXIT_SWAP_UNKNOWN: 'A swap was asked for after the exit and its result is not known. Step 2 is not built again. You can open the new position by hand.',
   GUARDIAN_PREPARE_REOPENED: 'A new position was already opened in this pool after the exit.',
   GUARDIAN_PREPARE_REOPEN_PENDING: 'A new position in this pool is being confirmed.',
+  // Collected fees sent to another network
+  GUARDIAN_PREPARE_COLLECT_PENDING: 'The collection is not confirmed yet. Step 2 opens when it is.',
+  GUARDIAN_PREPARE_COLLECT_UNPROVEN: 'FloFi could not confirm what the collection paid, so it cannot build step 2 from it.',
+  GUARDIAN_PREPARE_COLLECT_NONE: 'No fees were collected in the last 72 hours that are still to be sent.',
+  GUARDIAN_PREPARE_COLLECT_MOVED: 'One of these coins was sent or swapped after the collection, so FloFi does not offer to send it again.',
+  GUARDIAN_PREPARE_COLLECT_MOVING: 'A bridge of one of these coins was started and is not finished. Follow it in its own workflow.',
+  GUARDIAN_PREPARE_COLLECT_SPENT: 'This wallet no longer has all that was collected, and FloFi does not use the rest of the balance.',
+  GUARDIAN_PREPARE_COSTS_TOO_HIGH: 'Sending these fees now would cost more than half of them. Let more add up, or only collect them.',
   // Coins, deposits and balances
   GUARDIAN_PREPARE_NOTHING_HELD: 'This wallet has none of this token to convert.',
   GUARDIAN_PREPARE_DESTINATION_MISSING: 'This Guardian has no token to convert to on this network. Edit it to add one.',
@@ -91,6 +99,9 @@ const LIMITS = Object.freeze({
   GUARDIAN_LIMIT_EMPTY_NFT: 'The empty position stays in the wallet.',
   GUARDIAN_LIMIT_FEES_MAY_BE_MORE: 'The fees can be more than what is recorded.',
   GUARDIAN_LIMIT_LEFTOVERS: 'What does not fit the new range stays in the wallet.',
+  GUARDIAN_LIMIT_SEND_LATER: 'Step 2 sends only what this collection pays. It opens when the collection is confirmed, and you sign it too.',
+  GUARDIAN_LIMIT_SIGN_EACH: 'You sign one transaction for each token sent. FloFi signs nothing for you.',
+  GUARDIAN_LIMIT_PART_STAYS: 'Part of it is not worth sending now, or pays network fees, and stays in the wallet.',
   GUARDIAN_LIMIT_RATE_CHANGES: 'Rates change at any time.',
   GUARDIAN_LIMIT_BACKS_LOAN: 'It will also back the loan you have there.',
   GUARDIAN_LIMIT_OPEN_WORK_NOT_READ: 'What your open workflows need was not checked.',
@@ -126,7 +137,7 @@ const STEPS = Object.freeze({
   REPAY: ['Repay {0} on {1}', 'Pagar {0} em {1}'], ADD_COLLATERAL: ['Add {0} as collateral on {1}', 'Adicionar {0} como garantia em {1}'],
   WITHDRAW: ['Withdraw {0} from {1}', 'Sacar {0} de {1}'], SUPPLY: ['Supply {0} to {1}', 'Depositar {0} em {1}'],
   BRIDGE: ['Bridge {0} from {1} to {2}', 'Levar {0} de {1} para {2}'], SWAP: ['Swap {0} for {1}', 'Trocar {0} por {1}'],
-  COLLECT: ['Collect the fees of {0}', 'Coletar as taxas de {0}'], EXIT: ['Remove all liquidity from {0} and collect the fees', 'Retirar toda a liquidez de {0} e coletar as taxas'],
+  COLLECT: ['Collect the fees of {0}', 'Coletar as taxas de {0}'], SEND_AS: ['Bridge {0} from {1} to {2}, where it arrives as {3}', 'Enviar {0} por ponte de {1} para {2}, onde chega como {3}'], EXIT: ['Remove all liquidity from {0} and collect the fees', 'Retirar toda a liquidez de {0} e coletar as taxas'],
   CLOSE: ['Close {0} and collect the fees', 'Encerrar {0} e coletar as taxas'], OPEN: ['Open {0} from {1} to {2} {3}', 'Abrir {0} de {1} a {2} {3}'],
 } as const);
 const FIGURES = Object.freeze({
@@ -137,6 +148,7 @@ const FIGURES = Object.freeze({
   DEPOSIT_LEFT: ['Deposit left', 'Depósito restante'], RATE_NOW: ['APY now', 'APY agora'], RATE_THERE: ['APY there', 'APY lá'],
   // Pools
   FEES: ['Fees to collect', 'Taxas a coletar'], RETURNS: ['You get back', 'Você recebe de volta'], DELIVERED: ['The exit delivered', 'A saída entregou'],
+  COLLECTED: ['The collection paid', 'A coleta pagou'], SENT: ['Goes to the other network', 'Vai para a outra rede'], ARRIVES: ['Arrives', 'Chega'], BRIDGE_COST: ['Cost of the bridge', 'Custo da ponte'],
   PRICE_NOW: ['Price now', 'Preço agora'], OLD_RANGE: ['Current range', 'Faixa atual'], NEW_RANGE: ['New range', 'Nova faixa'], SWAPPED: ['Swapped', 'Trocado'],
   BOUGHT: ['Received from the swap', 'Recebido da troca'], DEPOSITED: ['Goes into the position', 'Entra na posição'], LEFT: ['Stays in the wallet', 'Fica na carteira'],
   SLIPPAGE: ['Max price difference', 'Diferença máxima de preço'],
@@ -150,6 +162,8 @@ const filled = ([en, pt]: readonly [string, string], parts: readonly Part[]): Bo
   const fill = (text: string, language: Language) => text.replace(/\{([0-9])\}/g, (_, index: string) => inLanguage(parts[Number.parseInt(index, 10)] ?? '', language));
   return { EN: fill(en, 'EN'), PT: fill(pt, 'PT') };
 };
+/** What its owner agrees to sign, said before a Guardian that sends the collected fees on is saved. */
+export const COLLECT_BRIDGE_SIGNATURES = 'Each time, you sign the collection on Solana and then one bridge for each token it paid. The ETH goes to the Ethereum wallet you connect. FloFi never signs for you, and nothing moves until you do.';
 export const preparedStep = (step: StepWords, ...parts: readonly Part[]): BothLanguages => filled(STEPS[step], parts);
 /** `kind` ESTIMATE: from the pool or an oracle at the prices of now. EXACT: read as it is, or what the workflow itself names. */
 export const preparedFigure = (label: FigureWords, value: Part, kind: PreparedFigure['kind']): PreparedFigure =>

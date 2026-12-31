@@ -397,8 +397,10 @@ const coinsNamed = (symbol: string, networks: readonly string[]): Readonly<Recor
   return coin.asset === symbol && network && (!networks.length || networks.includes(network)) ? [[network, `${network}:${id.slice(cut + 1)}`]] : [];
 }));
 /** What to prepare, from the words after "prepare". Its choices are the person's; what they left open is asked, or filled in with what changes least and marked. */
+/** Sending the fees on is only said in the closed fields of a call or on a card: these words never ask it. */
+type WordedRecipe = Exclude<GuardianRecipe['kind'], 'COLLECT_BRIDGE'>;
 function preparedOf(words: Words, type: GuardianType, where: GuardianWhere): Prepared {
-  const allowed = GUARDIAN_RECIPES[type], said = of(words, 'RECIPE').filter(w => w.recipe !== 'FIX'), names = distinct(said.map(w => w.recipe as GuardianRecipe['kind'])), assumed: GuardianAssumed[] = [], questions: GuardianQuestion[] = [];
+  const allowed = GUARDIAN_RECIPES[type].filter((kind): kind is WordedRecipe => kind !== 'COLLECT_BRIDGE'), said = of(words, 'RECIPE').filter(w => w.recipe !== 'FIX'), names = distinct(said.map(w => w.recipe as WordedRecipe)), assumed: GuardianAssumed[] = [], questions: GuardianQuestion[] = [];
   const kind = names.length === 1 && allowed.includes(names[0]!) ? names[0]! : !names.length && allowed.length === 1 ? allowed[0]! : null, anchor = said.length ? said : of(words, 'PREPARE'), numbers = of(words, 'NUM'), [limit] = of(words, 'SLIPPAGE');
   const done = (recipe: GuardianRecipe | null): Prepared => ({ recipe: questions.length ? null : recipe, questions, assumed });
   if (!kind) return { recipe: null, questions: [question('RECIPE', anchor, { recipes: allowed })], assumed: [] };

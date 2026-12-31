@@ -127,6 +127,8 @@ export type GuardianScope =
 export const scopeNames = (scope: GuardianScope): { readonly networks: readonly string[]; readonly protocols: readonly string[]; readonly assets: readonly string[] } => scope.kind === 'WALLET' ? scope
   : scope.kind === 'POSITION' ? { networks: [scope.network], protocols: [scope.protocol], assets: scope.asset === null ? [] : [scope.asset] } : { networks: [], protocols: [], assets: [] };
 export type GuardianOwner = { readonly namespace: 'eip155' | 'solana'; readonly address: string };
+/** Where collected fees can be sent: native ETH on Arbitrum One. */
+export const COLLECT_DESTINATIONS = ['arbitrum-one:native'] as const;
 export type GuardianRecipe =
   /** Repay, or add collateral, until the position reaches the owner's own target. */ | { readonly kind: 'REPAY' | 'ADD_COLLATERAL'; readonly target: { readonly metric: 'HEALTH_FACTOR' | 'LTV'; readonly value: string } }
   | { readonly kind: 'WITHDRAW' | 'COLLECT' | 'EXIT' | 'MIGRATE' }
@@ -134,9 +136,23 @@ export type GuardianRecipe =
   | { readonly kind: 'REBALANCE'; readonly range: { readonly kind: 'KEEP_WIDTH' } | { readonly kind: 'PERCENT'; readonly percent: string }; readonly slippageBps: number }
   /** `to`: an asset key on the same network. */ | { readonly kind: 'CONVERT'; readonly to: Readonly<Record<string, string>>; readonly slippageBps: number }
   /** `keep`: units of the asset that stay in the wallet. */ | { readonly kind: 'SUPPLY'; readonly keep: string }
+  /**
+   * BUILD-FLOFI-CLAIM-AND-YIELD-AUTOMATION-001: collect the fees, then send exactly what that collection paid to another network, where it arrives as one asset: two
+   * workflows, each signed by its owner. `to`: that asset, by its key.
+   */
+  | { readonly kind: 'COLLECT_BRIDGE'; readonly to: (typeof COLLECT_DESTINATIONS)[number] }
   /** The swaps that bring the portfolio to its target, one workflow for each wallet and network. */ | { readonly kind: 'ALLOCATE'; readonly slippageBps: number };
-export const GUARDIAN_RECIPES: Readonly<Record<GuardianType, readonly GuardianRecipe['kind'][]>> = Object.freeze({ LENDING: ['REPAY', 'ADD_COLLATERAL', 'WITHDRAW'], LIQUIDITY: ['REBALANCE', 'EXIT', 'COLLECT'],
-  STABLECOIN: ['CONVERT'], YIELD: ['MIGRATE', 'WITHDRAW'], IDLE: ['SUPPLY'], REWARDS: ['COLLECT'], ALLOCATION: ['ALLOCATE'] });
+export const GUARDIAN_RECIPES: Readonly<Record<GuardianType, readonly GuardianRecipe['kind'][]>> = Object.freeze({ LENDING: ['REPAY', 'ADD_COLLATERAL', 'WITHDRAW'], LIQUIDITY: ['REBALANCE', 'EXIT', 'COLLECT', 'COLLECT_BRIDGE'],
+  STABLECOIN: ['CONVERT'], YIELD: ['MIGRATE', 'WITHDRAW'], IDLE: ['SUPPLY'], REWARDS: ['COLLECT', 'COLLECT_BRIDGE'], ALLOCATION: ['ALLOCATE'] });
+/** The pools each of these can act on. A new range is planned for a pool FloFi can open again around the price; what is collected is sent on from the pools of Solana. */
+export const POOLS_OF: Readonly<Partial<Record<GuardianRecipe['kind'], readonly string[]>>> = Object.freeze({ REBALANCE: ['Uniswap V3', 'Orca Whirlpools'], EXIT: ['Uniswap V3', 'Orca Whirlpools', 'Meteora DLMM'], COLLECT: ['Uniswap V3', 'Orca Whirlpools', 'Meteora DLMM'],
+  COLLECT_BRIDGE: ['Orca Whirlpools', 'Meteora DLMM'] });
+/** Whether a recipe can act on anything a scope names, in wallets of these kinds. What is about no pool is not asked here. */
+export function recipeReaches(kind: GuardianRecipe['kind'], scope: GuardianScope, namespaces: readonly GuardianOwner['namespace'][] = ['eip155', 'solana']): boolean {
+  const pools = POOLS_OF[kind], { networks, protocols } = scopeNames(scope);
+  return !pools || pools.some(name => { const solana = name !== 'Uniswap V3';
+    return namespaces.includes(solana ? 'solana' : 'eip155') && (!protocols.length || protocols.includes(name)) && (!networks.length || networks.some(network => (network === 'solana') === solana)); });
+}
 export type Guardian = {
   readonly version: typeof GUARDIAN_VERSION;
   /** Shared by the rules of one Guardian over several wallets. */ readonly id: string;
@@ -197,6 +213,7 @@ function recipeOf(value: unknown, type: GuardianType): GuardianRecipe {
       if (!entries.length || entries.length > 5 || !entries.every(([network, key]) => conditionNetwork(network) === network && typeof key === 'string' && ASSET_KEY.test(key) && key.startsWith(`${network}:`))) return bad();
       return { kind, to: Object.fromEntries(entries.sort(([a], [b]) => a < b ? -1 : 1)) as Readonly<Record<string, string>>, slippageBps: whole(raw.slippageBps, 1, 300, 'GUARDIAN_RECIPE_INVALID') };
     }
+    case 'COLLECT_BRIDGE': return { kind, to: oneOf(COLLECT_DESTINATIONS, closed(value, ['kind', 'to']).to, 'GUARDIAN_RECIPE_INVALID') };
     case 'ALLOCATE': return { kind, slippageBps: whole(closed(value, ['kind', 'slippageBps']).slippageBps, 1, 300, 'GUARDIAN_RECIPE_INVALID') };
     case 'SUPPLY': { const { keep } = closed(value, ['kind', 'keep']); return { kind, keep: keep === '0' ? '0' : amountOf(keep, '1000000000000000000000000', 18) }; }
   }
@@ -300,6 +317,7 @@ export type GuardianReportView = { readonly asOf: string; /** Whether everything
 /** Why a Guardian asks for its owner: a condition holds, a workflow can be prepared, what it watched is gone, it cannot read, or it lost its wallet. */
 export type GuardianAttention = 'PREPARE' | 'ALERT' | 'CLOSED' | 'UNREAD' | 'REVOKED';
 export type GuardianView = Omit<Guardian, 'version' | 'account'> & { readonly text: Readonly<Record<'EN' | 'PT', string>>; readonly report: GuardianReportView | null; readonly attention: GuardianAttention | null;
+  /** COLLECT_BRIDGE only: when its latest alert was made (ISO), while what was collected for it can still be sent. */ readonly toldAt?: string;
   /** It covers wallets this caller did not prove (`portfolio-shown.ts`): the scope names only the ones they did, and what it found is not here. It is no copy to edit from. */ readonly hidden?: true };
 /** The recorded steps that say nothing of what a check found: what the owner did to it, that it ended, and that its wallet left the account. */
 export const GUARDIAN_LIFECYCLE = ['AUTOMATION_EDITED', 'AUTOMATION_PAUSED', 'AUTOMATION_RESUMED', 'AUTOMATION_EXPIRED', 'GUARDIAN_WALLET_REVOKED'] as const;

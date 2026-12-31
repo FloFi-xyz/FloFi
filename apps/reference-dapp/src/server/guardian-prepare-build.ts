@@ -30,7 +30,7 @@ export type GuardianPrepareTarget = { readonly network: string; readonly protoco
 /** One preparation: the verified wallet, what was asked, and the reads made for it. `chain`: the target's CAIP-2 chain. */
 export type Preparation = { readonly owner: PositionWallet; readonly recipe: GuardianRecipe; readonly target: GuardianPrepareTarget; readonly market: string | null;
   /** The markets each comparison of the owner's condition counts. */ readonly markets: readonly MarketChoice[];
-  /** ALLOCATE: exactly what is swapped, by the assets' keys. */ readonly swaps: readonly AllocationSwap[];
+  /** ALLOCATE: exactly what is swapped, by the assets' keys. */ readonly swaps: readonly AllocationSwap[]; /** COLLECT_BRIDGE: only its second half may be built. */ readonly second: boolean;
   readonly now: Date; readonly chain: string; readonly reads: PrepareReads };
 export const recipeOf = <K extends GuardianRecipe['kind']>({ recipe }: Preparation, ...kinds: readonly K[]): Extract<GuardianRecipe, { readonly kind: K }> =>
   (kinds as readonly string[]).includes(recipe.kind) ? recipe as Extract<GuardianRecipe, { readonly kind: K }> : refuse('GUARDIAN_PREPARE_TARGET_INVALID');

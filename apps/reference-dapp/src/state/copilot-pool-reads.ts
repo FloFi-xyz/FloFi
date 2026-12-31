@@ -11,6 +11,8 @@ import type { PoolPriceRead, PoolRef } from '../domain/pool-range';
 type Result<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly code: string };
 export type PoolReadActions = {
   readonly orca: () => Promise<Result<{ readonly pool: string; readonly price: string; readonly tickCurrentIndex: number; readonly slot: number }>>;
+  /** The registered Meteora pool; absent where the surface cannot read it. */
+  readonly meteora?: PoolReadActions['orca'];
   readonly catalog: (chain: string, pair: { tokenA: string; tokenB: string; fee: number }) =>
     Promise<Result<{ readonly sqrtPriceX96: string; readonly tick: number; readonly blockNumber: number; readonly pool?: string }>>;
 };
@@ -29,8 +31,10 @@ export function poolReader(actions: PoolReadActions, now: () => number = Date.no
   async function read(ref: PoolRef, readAt: number): Promise<PoolPriceRead> {
     const failed = (code: string): PoolPriceRead => ({ ref, readAt, ok: false, code });
     try {
-      if (ref.kind === 'ORCA') {
-        const result = await actions.orca();
+      if (ref.kind !== 'UNISWAP_V3') {
+        const read = ref.kind === 'METEORA' ? actions.meteora : actions.orca;
+        if (!read) return failed('COPILOT_POOL_PRICE_UNAVAILABLE');
+        const result = await read();
         if (!result.ok) return failed(result.code);
         if (result.value.pool !== ref.pool) return failed('COPILOT_POOL_IDENTITY_CHANGED');
         return { ref, readAt, ok: true, price: result.value.price, tick: result.value.tickCurrentIndex, at: result.value.slot };

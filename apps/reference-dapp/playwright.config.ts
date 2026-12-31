@@ -72,6 +72,9 @@ if (devnetHarness) process.env.GRYLOO_ORCA_MAINNET_JOURNAL = orcaMainnetJournal;
 // `/mainnet-control`: positions opened outside FloFi, discovered on the Dashboard and managed by the in-process MOCKED Orca mainnet runtime); never
 // a public network or a broadcast. The spec authorizes as the owner through the very runtime the server actions run, so its workers share the
 // server's journal (GRYLOO_ORCA_MAINNET_JOURNAL, inherited above).
+// BUILD-FLOFI-CLAIM-AND-YIELD-AUTOMATION-001: the registered Meteora pool on the same harness (`/meteora-rpc`, `/meteora-control`), with a journal of its own.
+const meteoraJournal = process.env.GRYLOO_METEORA_MAINNET_JOURNAL ?? join(tmpdir(), 'gryloo-meteora-mainnet-' + Date.now() + '-' + process.pid);
+if (process.env.FLOFI_ORCA_POSITIONS_E2E) process.env.GRYLOO_METEORA_MAINNET_JOURNAL = meteoraJournal;
 const orcaPositionsHarness = process.env.FLOFI_ORCA_POSITIONS_E2E === 'MOCKED_LOOPBACK_ONLY';
 if (process.env.FLOFI_ORCA_POSITIONS_E2E && !orcaPositionsHarness) throw new Error('Orca positions E2E permits only the MOCKED loopback harness');
 if (orcaPositionsHarness && !devnetHarness) throw new Error('Orca positions E2E runs on the MOCKED Solana loopback harness (GRYLOO_SOLANA_DEVNET_E2E=MOCKED_LOOPBACK_ONLY)');
@@ -372,6 +375,7 @@ export default defineConfig({
       ...(marketHarness ? { FLOFI_COINGECKO_HARNESS: 'MOCKED_LOOPBACK_ONLY', COINGECKO_API_PLAN: 'pro' } : {}),
       ...(devnetHarness ? { GRYLOO_SOLANA_DEVNET_HARNESS: 'MOCKED_LOOPBACK_ONLY', GRYLOO_SOLANA_DEVNET_JOURNAL: devnetJournal,
         GRYLOO_ORCA_MAINNET_HARNESS: 'MOCKED_LOOPBACK_ONLY', GRYLOO_ORCA_MAINNET_JOURNAL: orcaMainnetJournal } : {}),
+      ...(orcaPositionsHarness ? { GRYLOO_METEORA_MAINNET_HARNESS: 'MOCKED_LOOPBACK_ONLY', GRYLOO_METEORA_MAINNET_JOURNAL: meteoraJournal } : {}),
       ...(solanaLendingHarness ? { GRYLOO_KAMINO_LENDING_HARNESS: 'MOCKED_LOOPBACK_ONLY', GRYLOO_KAMINO_LENDING_JOURNAL: kaminoLendingJournal,
         GRYLOO_JUPITER_LEND_HARNESS: 'MOCKED_LOOPBACK_ONLY', GRYLOO_JUPITER_LEND_JOURNAL: jupiterLendJournal } : {}),
       ...(robinhoodHarness ? { GRYLOO_ROBINHOOD_HARNESS: 'MOCKED_LOOPBACK_ONLY', GRYLOO_ROBINHOOD_JOURNAL: robinhoodJournal } : {}),

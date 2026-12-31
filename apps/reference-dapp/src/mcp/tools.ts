@@ -85,6 +85,7 @@ import { accountView, balancesUnreadableReason, historyView, linkedOwners, MAX_A
 import { approvalState, authoringState, conversationState, executionState, simulationState, userFacingError, validationState } from '../platform/conversation-state.ts';
 import { centsText, signedCents } from '../domain/portfolio-intelligence.ts';
 import { SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
+import { CLAIM_CAPABILITIES, CLAIM_REASON_TEXT } from '../domain/claim-capabilities.ts';
 import type { PortfolioSnapshot } from '../domain/portfolio-snapshot.ts';
 import type { YieldReadPort } from '../domain/yield-market.ts';
 import { comparedProviders, comparisonEntry, discoveryOutput, marketSourceOf, notesFrom, MARKET_NETWORKS, MARKET_NOTES, marketChain, marketTokenInput, MarketSchemas, MultichainMarketSchemas, PORTFOLIO_DEFINITIONS, portfolioWalletOutput, researchOutput, type MarketReadPort,
@@ -806,6 +807,8 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
         toolAuthority: 'mcpExecution NOT_AVAILABLE means model tools have no signing or submission authority; wallet-driven MCP Apps use the existing financial runtime.',
         externalFallback: 'OPTIONAL_NOT_IN_CHAT_COMPLETION',
         limitation: 'A host must allow the FloFi signing frame and a compatible wallet must expose its provider there. Phantom does not inject into iframes. No host wallet API or standing mainnet delegation is assumed.' },
+      // What each protocol pays the owner of a position, whether FloFi can collect it, and why not where it cannot.
+      claims: CLAIM_CAPABILITIES.map(({ why, ...claim }) => ({ ...claim, why, note: why && CLAIM_REASON_TEXT[why] })),
       stepLists: { contract: 'strategy version 2: {version: 2, steps: [...], bindings?: [{step, amountFrom}]}', maxSteps: MAX_WORKFLOW_STEPS,
         oneStep: 'identical to version 1 (same strategy, same hash)',
         executableToday: ['every one-action path whose row below can be handed off',

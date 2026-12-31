@@ -63,7 +63,7 @@ import { conditionReport, evaluateExpression, evidenceOf, expressionEvidence, ex
   type Expression, type ExpressionEvidence, type Predicate } from './expression.ts';
 import { formatScaled } from './decimal.ts';
 import { limitViolation, readConditions, readGuarded } from './evaluator.ts';
-import { CLAIMS_OF, PORTFOLIO_TARGET, allocationPlace, allocationSwapsOf, GUARDIAN_LIFECYCLE, GUARDIAN_TARGET, guardianText, ownerKey, parseGuardian, readGuardianRecipe, targetKey, targetMark, type AllocationSwap, type Guardian, type GuardianAttention, type GuardianObserver, type GuardianRecipe, type GuardianReportView, type GuardianSubject,
+import { CLAIMS_OF, PORTFOLIO_TARGET, allocationPlace, allocationSwapsOf, GUARDIAN_LIFECYCLE, GUARDIAN_TARGET, guardianText, ownerKey, POOLS_OF, parseGuardian, readGuardianRecipe, targetKey, targetMark, type AllocationSwap, type Guardian, type GuardianAttention, type GuardianObserver, type GuardianRecipe, type GuardianReportView, type GuardianSubject,
   type GuardianView, type MarketChoice } from './guardian.ts';
 import { guardianReport, POSITION_LIQUIDATED, recheckGuardian, stepGuardian, UNREAD_CHECKS, unreadChecks, walletOffset } from './guardian-evaluator.ts';
 import { bindingViolation } from './limits.ts';
@@ -179,7 +179,9 @@ function guardianOf(guardian: Guardian, rule: Pick<RuleRecord, 'state' | 'lastOu
   const { id, type, mode, scope, expression, cooldownMinutes, recovery, recipe, schedule } = guardian, symbols = new Set(report?.targets.map(target => target.symbol) ?? []), symbol = symbols.size === 1 ? [...symbols][0]! : null;
   // An amount of the asset itself takes its name from the targets when they share one.
   const text = (language: 'EN' | 'PT') => guardianText(expression, language, symbol, rule.timezone);
-  return { id, type, mode, scope, expression, cooldownMinutes, recovery, recipe, ...schedule ? { schedule } : {}, text: { EN: text('EN'), PT: text('PT') }, report, attention: attentionOf(rule, guardian, report) };
+  // Collecting ends the condition, so what is left to do is told by the alert that asked for it.
+  const told = recipe?.kind === 'COLLECT_BRIDGE' ? rule.triggerState?.lastTriggeredAt ?? null : null;
+  return { id, type, mode, scope, expression, cooldownMinutes, recovery, recipe, ...schedule ? { schedule } : {}, text: { EN: text('EN'), PT: text('PT') }, report, attention: attentionOf(rule, guardian, report), ...told ? { toldAt: told } : {} };
 }
 function guardianView(rule: RuleRecord, seen?: GuardianReportView | null): Pick<RuleView, 'guardian'> {
   if (rule.definition.guardian === undefined) return {};
@@ -251,7 +253,9 @@ function alertView(o: OccurrenceRecord, rule: RuleRecord | undefined, editedAt: 
 }
 // ── What a Guardian can be asked ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** The protocols of a portfolio snapshot whose positions each kind of recipe can act on. */
-const LENDERS: readonly string[] = ['Aave V3', 'Kamino Lend', 'Jupiter Lend'], POOLS: readonly string[] = ['Uniswap V3', 'Orca Whirlpools'], ON_SOLANA: ReadonlySet<string> = new Set(['Kamino Lend', 'Jupiter Lend', 'Orca Whirlpools', 'Raydium CLMM']);
+const LENDERS: readonly string[] = ['Aave V3', 'Kamino Lend', 'Jupiter Lend'], ON_SOLANA: ReadonlySet<string> = new Set(['Kamino Lend', 'Jupiter Lend', 'Orca Whirlpools', 'Meteora DLMM', 'Raydium CLMM']);
+/** Of these FloFi keeps what a position opened with, which a loss against holding and all it ever earned are measured from. */
+const OPENINGS_KEPT: readonly string[] = ['Uniswap V3', 'Orca Whirlpools'];
 const networkOf = (key: string) => key.slice(0, key.indexOf(':'));
 /** The protocols a scope can find anything on, among `served`: the ones its owner named, on the kind of network the wallet lives on. */
 const reachable = (served: readonly string[], { scope }: Pick<Guardian, 'scope'>, solana: boolean) => served.filter(protocol => ON_SOLANA.has(protocol) === solana
@@ -262,7 +266,7 @@ function preparable(recipe: GuardianRecipe, guardian: Pick<Guardian, 'scope'>, s
     // A health factor is Aave's own: another protocol's loan can only be brought to a loan-to-value.
     case 'REPAY': case 'ADD_COLLATERAL': return reachable(recipe.target.metric === 'HEALTH_FACTOR' ? ['Aave V3'] : LENDERS, guardian, solana).length > 0;
     case 'WITHDRAW': case 'MIGRATE': return reachable(LENDERS, guardian, solana).length > 0;
-    case 'REBALANCE': case 'EXIT': case 'COLLECT': return reachable(POOLS, guardian, solana).length > 0;
+    case 'REBALANCE': case 'EXIT': case 'COLLECT': case 'COLLECT_BRIDGE': return reachable(POOLS_OF[recipe.kind]!, guardian, solana).length > 0;
     // Into a coin of the network the coin is on: where the owner looks has to be one of those.
     case 'CONVERT': {
       const { scope } = guardian, looks = scope.kind === 'POSITION' ? [scope.network] : scope.kind === 'PORTFOLIO' ? [] : scope.networks.length ? scope.networks : scope.assets.map(networkOf);
@@ -469,7 +473,7 @@ export function createAutomationService(deps: ServiceDeps) {
     } else if ((scope.kind === 'POSITION' ? [scope.network] : [...scope.networks, ...scope.assets.map(networkOf)]).some(network => (network === 'solana') !== solana)) refuse('CONDITION_WALLET_NETWORK_MISMATCH');
     if (leaves.some(p => p.metric === 'HEALTH_FACTOR') && !reachable(['Aave V3'], sent, solana).length) refuse('POSITION_RISK_NOT_STATED');
     // Claims are read of the protocols that state them (`CLAIMS_OF`), and what a position lost only from one that FloFi opened: anywhere else the figure would be unknown for ever.
-    if (leaves.some(p => p.metric === 'CLAIMABLE_USD') && !reachable(CLAIMS_OF[type] ?? [], sent, solana).length || leaves.some(p => p.metric === 'IMPERMANENT_LOSS' || p.metric === 'FEES_EARNED_USD') && !reachable(POOLS, sent, solana).length) refuse('POSITION_RISK_NOT_STATED');
+    if (leaves.some(p => p.metric === 'CLAIMABLE_USD') && !reachable(CLAIMS_OF[type] ?? [], sent, solana).length || leaves.some(p => p.metric === 'IMPERMANENT_LOSS' || p.metric === 'FEES_EARNED_USD') && !reachable(OPENINGS_KEPT, sent, solana).length) refuse('POSITION_RISK_NOT_STATED');
     if (recipe && !preparable(recipe, sent, solana)) refuse('GUARDIAN_RECIPE_UNSUPPORTED');
     if (!windowsReachable(expression, v.timezone, now.getTime(), walletOffset(owner))) refuse('CONDITION_WINDOW_NEVER_CHECKED');
     if (current && questionOf(guardian, v.timezone) === questionOf(current, edited!.timezone)) return { guardian, seen: null };
@@ -1012,9 +1016,9 @@ export function createAutomationService(deps: ServiceDeps) {
       const now = deps.now(), prepare = deps.prepareGuardian ?? refuse('GUARDIAN_PREPARE_UNAVAILABLE');
       const allowed = async () => { if (!await deps.allow(`${priceCheckBucket(config.keys, owner)}:prepare`, PREPARATIONS_PER_HOUR, 3_600, now)) refuse('AUTOMATION_PRICE_CHECK_LIMITED'); };
       // A token picked for it is one of this same position: it never turns the alert about one deposit into a workflow about another.
-      const { choice } = request, built = async (recipe: GuardianRecipe, { network, protocol, positionId, asset }: PrepareTarget, markets: readonly MarketChoice[] = [], allocation: { readonly wallet: Owner; readonly swaps: readonly AllocationSwap[] } | null = null): Promise<PreparedWorkflowView> => {
+      const { choice } = request, built = async (recipe: GuardianRecipe, { network, protocol, positionId, asset }: PrepareTarget, markets: readonly MarketChoice[] = [], allocation: { readonly wallet: Owner; readonly swaps: readonly AllocationSwap[] } | null = null, second = false): Promise<PreparedWorkflowView> => {
         if (choice?.asset && (networkOf(choice.asset) !== network || asset !== null && asset !== choice.asset)) refuse('GUARDIAN_TARGET_NOT_FOUND');
-        const result = await prepare({ owner: allocation?.wallet ?? owner, recipe, target: { network, protocol, positionId, asset: choice?.asset ?? asset }, now, ...choice?.market && !allocation ? { market: choice.market } : {}, ...markets.length ? { markets } : {}, ...allocation ? { swaps: allocation.swaps } : {} });
+        const result = await prepare({ owner: allocation?.wallet ?? owner, recipe, target: { network, protocol, positionId, asset: choice?.asset ?? asset }, now, ...choice?.market && !allocation ? { market: choice.market } : {}, ...markets.length ? { markets } : {}, ...allocation ? { swaps: allocation.swaps } : {}, ...second ? { second } : {} });
         if (result.ok) return result.value;
         throw new PreparationRefused(result.code, { ...result.figures?.length ? { figures: result.figures } : {}, ...result.choices?.length ? { choices: result.choices } : {} });
       };
@@ -1059,7 +1063,9 @@ export function createAutomationService(deps: ServiceDeps) {
       const observed = await readGuarded(deps.guardians, owner, narrow, now), checked = recheckGuardian(narrow, observed, rule.triggerState, mark, { version: rule.version, now, timezone: rule.timezone });
       // The second half of a rebalance starts where the first one ended: the position is gone, and the builder answers only from the owner's own reconciled exit of exactly it.
       const reopening = checked?.closed === true && recipe.kind === 'REBALANCE' && known !== undefined;
-      const refused = !checked ? 'CONDITION_UNSUPPORTED' : reopening ? null : checked.closed ? 'POSITION_NOT_FOUND' : checked.truth === 'FALSE' ? 'CONDITION_NO_LONGER_MET'
+      // Collecting ends the condition it was collected for. What is left then is only to send what that collection paid: the builder offers nothing else.
+      const sending = recipe.kind === 'COLLECT_BRIDGE' && checked?.closed === false && checked.truth === 'FALSE' && known !== undefined;
+      const refused = !checked ? 'CONDITION_UNSUPPORTED' : reopening || sending ? null : checked.closed ? 'POSITION_NOT_FOUND' : checked.truth === 'FALSE' ? 'CONDITION_NO_LONGER_MET'
         : checked.truth === 'UNKNOWN' || !checked.subject ? 'CONDITION_UNKNOWN' : checked.liquidated ? POSITION_LIQUIDATED : null;
       // The log does not say what became of the position, only that nothing was prepared for it; its owner is told why.
       if (refused) { deps.log.info('automation.open_refused', { rule: rule.ruleId, ...alert ? { occurrence: alert.occurrenceId } : {}, guardian: guardian.type,
@@ -1074,7 +1080,7 @@ export function createAutomationService(deps: ServiceDeps) {
         deps.log.info('automation.guardian_prepared', { rule: rule.ruleId, ...alert ? { occurrence: alert.occurrenceId } : {}, guardian: guardian.type });
         return swapped;
       }
-      const prepared = await built(recipe, reopening ? known! : checked!.subject!, leavesOf(guardian.expression.root).flatMap(leaf => leaf.market ?? []));
+      const prepared = await built(recipe, reopening || sending ? known! : checked!.subject!, leavesOf(guardian.expression.root).flatMap(leaf => leaf.market ?? []), null, sending);
       await store.recordPrepared(owner, rule.ruleId, alert?.occurrenceId ?? null, { recipe: recipe.kind, target: mark }, now);
       deps.log.info('automation.guardian_prepared', { rule: rule.ruleId, ...alert ? { occurrence: alert.occurrenceId } : {}, guardian: guardian.type });
       return prepared;

@@ -9,7 +9,7 @@ import { useLocale } from '../i18n/locale';
  * flofi.runs). It is never ownership and never authorizes a transaction.
  */
 import { useEffect, useState } from 'react';
-import { connectionsView, linkProvenWallet, revokeWalletLink, withdrawApproval, type ConnectionsView } from '../app/connections-action';
+import { connectionsView, disconnectApp, linkProvenWallet, revokeWalletLink, withdrawApproval, type ConnectionsView } from '../app/connections-action';
 import { useWalletProof, WalletProof, walletProofMessage, type Namespace } from './wallet-proof';
 import { useFloFiSignInOffered } from './flofi-wallet-continue';
 import { McpRoutePage, McpRouteState } from './mcp-route-state';
@@ -18,6 +18,8 @@ import { WalletSelectorProvider } from './wallet-selector';
 /** `/connections` renders outside the product shell, so it mounts its own instance of the canonical wallet selector. */
 export function ConnectionsPanel() { return <WalletSelectorProvider><ConnectionsContent/></WalletSelectorProvider>; }
 
+/** What each permission lets an app do, in a few words. None of them signs or moves anything. */
+const SCOPE_WORDS: Readonly<Record<string, string>> = { 'flofi.strategy': 'plans and simulates', 'flofi.approval': 'asks for your approval', 'flofi.runs': 'reads linked wallets' };
 function ConnectionsContent() {
   const { t: tr } = useLocale();
   const [view, setView] = useState<ConnectionsView | null>(null);
@@ -35,6 +37,10 @@ function ConnectionsContent() {
   return <McpRoutePage label="Connections"><section className="panel approval-handoff" aria-label={tr("Connections")}>
     <p className="eyebrow">{tr("CONNECTIONS")}</p><h2>{tr("Your FloFi account")}</h2>
     <p>{tr("Account ")}<code>{view.account}</code>{tr(" (pseudonymous; no email, no wallet by default).")}</p>
+    <h3>{tr("Connected apps")}</h3>
+    {view.apps.length === 0 ? <p className="muted">{tr("No app is connected now.")}</p> : <ul className="approval-explanation">{view.apps.map(app => <li key={app.grantId}>
+      <strong>{app.client}</strong>{' · '}{app.scopes.map(scope => tr(SCOPE_WORDS[scope] ?? scope)).join(', ')}{' · '}{tr('connected {0}', new Date(app.createdAt).toLocaleDateString())}{' '}
+      <button type="button" className="quiet" aria-label={tr('Disconnect {0}', app.client)} onClick={() => void disconnectApp(app.grantId).then(apply)}>{tr("Disconnect")}</button></li>)}</ul>}
     <h3>{tr("Linked wallets")}</h3>
     <p className="muted">{tr("A linked wallet lets your connected assistants read that wallet's balances and DeFi positions, the history, status and evidence of its FloFi runs and the read-only status of its automations. It never lets anyone sign, move funds or change an automation. Links expire after ")}{tr(view.linkDays)}{tr(" days.")}</p>
     {view.links.length === 0 ? <p className="muted">{tr("No linked wallet.")}</p> : <ul className="approval-explanation">{view.links.map(link => <li key={link.linkId}>

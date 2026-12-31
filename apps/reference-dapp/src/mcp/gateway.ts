@@ -32,6 +32,7 @@ import { nativeSigningSwitch } from '../platform/native-signing.ts';
 import { PANEL_URI } from './app/panel.ts';
 import { readHandoffPolicy } from './execution.ts';
 import { DEFAULT_SCOPES, readOAuthConfig, type McpScope, type OAuthConfig } from './oauth/config.ts';
+import { clientScopes } from './oauth/external-clients.ts';
 import { credentialDigest, credentialOf } from './oauth/crypto.ts';
 import { mcpState, type McpState } from './oauth/state.ts';
 import { boundedRuntime, requestFacts, deploymentRuntime, type McpRuntime } from './runtime.ts';
@@ -205,8 +206,10 @@ async function serve(request: Request, options: GatewayOptions, budget: RequestB
     const found = await store(() => oauthState.oauth.authenticate(credentialDigest(oauth.keys.token, accessToken), now)).catch(() => 'UNAVAILABLE' as const);
     if (found === 'UNAVAILABLE') { logger?.warn('mcp.oauth.store_unavailable', { request_id: budget.requestId }); return reject(503, 'MCP_OAUTH_STORE_UNAVAILABLE'); }
     // Audience binding: a token minted for another resource (another origin of a shared database) is not valid here.
-    if (found && found.resource === oauth.resource) principal = Object.freeze({ kind: 'mcp-oauth', id: found.grantId, tenantId: oauth.tenantId, accountId: found.accountId,
-      clientId: found.clientId, clientName: found.clientName, scopes: found.scopes, wallets: Object.freeze([]) }) satisfies McpOAuthPrincipal;
+    // An external client that its operator took off the list, or gave fewer scopes, has that from this request on.
+    const most = found ? clientScopes(oauth.externalClients, found.clientId) : [], scopes = found?.scopes.filter(scope => most.includes(scope)) ?? [];
+    if (found && scopes.length && found.resource === oauth.resource) principal = Object.freeze({ kind: 'mcp-oauth', id: found.grantId, tenantId: oauth.tenantId, accountId: found.accountId,
+      clientId: found.clientId, clientName: found.clientName, scopes, wallets: Object.freeze([]) }) satisfies McpOAuthPrincipal;
   } else if (!accessToken) principal = authenticate(config, header);
   if (!principal) {
     logger?.warn('mcp.unauthorized');

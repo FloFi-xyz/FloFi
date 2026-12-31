@@ -53,6 +53,10 @@ describe('BUILD-FLOFI-BUILDER-UX-002 Canvas card summary', () => {
     const pool = apply(initialEditor(), { type: 'ADD_UNISWAP_LIQUIDITY', input: { network: 'Base Sepolia', maxUsdc: '10', maxWeth: '0.005', rangeUnit: 'PRICE', lower: '140', upper: '180', slippage: '100' } });
     expect(canvasCardParams(pool.workflow.nodes.find(item => item.actionType === 'asset.liquidity.concentrated')!)).toEqual([
       { key: 'slippage', value: '1% (100 bps)' }, { key: 'fee-tier', value: '0.05%' }]);
+    for (const [provider, fee] of [[undefined, '0.30%'], ['Meteora DLMM', 'Meteora · 0.20%']] as const) {
+      const solana = apply(initialEditor(), { type: 'ADD_SOLANA_LIQUIDITY', input: { network: 'Solana', maxSol: '0.01', maxDevUsdc: '1', rangeUnit: 'PRICE', lower: '118', upper: '128', slippage: '100', ...provider ? { provider } : {} } });
+      expect(canvasCardParams(solana.workflow.nodes.find(item => item.actionType === 'asset.liquidity.concentrated')!)[1]).toEqual({ key: 'fee-tier', value: fee });
+    }
     const supply = apply(initialEditor(), { type: 'ADD_SUPPLY', input: { network: 'Base Sepolia', asset: 'USDC', amount: '1', beneficiary: '0x1111111111111111111111111111111111111111' } });
     expect(canvasCardParams(supply.workflow.nodes.find(item => item.actionType === 'supply')!)).toEqual([]);
   });

@@ -11,8 +11,8 @@
  *
  * What an answer needs is asked for (`READ`), and the same message is read again with it. Pure: no I/O, no clock of its own.
  */
-import { inUnit, leavesOf, networkName, say } from '../automations/expression.ts';
-import { GUARDIAN_RECIPES, guardianMetricText, guardianScopeText, guardianTypeText, readGuardianRecipe, readPositionScope, scopeNames, targetMark, targetKey, WATCHED_TYPES, type GuardianRecipe, type GuardianScope,
+import { durationText, inUnit, leavesOf, networkName, say } from '../automations/expression.ts';
+import { GUARDIAN_RECIPES, guardianMetricText, guardianScopeText, guardianText, guardianTypeText, readGuardianRecipe, recipeReaches, readPositionScope, scopeNames, targetMark, targetKey, WATCHED_TYPES, type GuardianRecipe, type GuardianScope,
   type GuardianType } from '../automations/guardian.ts';
 import type { GuardianPrepareDetail, GuardianPrepareRequest, GuardianRuleRef, GuardiansView, PreparedWorkflowView, RuleHistoryView } from '../automations/views.ts';
 import type { Language } from '../i18n/language.ts';
@@ -23,9 +23,9 @@ import { draftWallets, GUARDIAN_CARDS_MAX, guardianFields, guardianWalletOf, isG
   type GuardianThen } from './guardian-card.ts';
 import { guardianIntent, type GuardianIntent } from './guardian-intent.ts';
 import { recipeWords } from './guardian-link.ts';
-import { guardianLimitText } from './guardian-prepare-text.ts';
+import { COLLECT_BRIDGE_SIGNATURES, guardianLimitText } from './guardian-prepare-text.ts';
 import { guardianAnswered, guardianQuestion, STEP_LABELS } from './guardian-question.ts';
-import { guardianEditedBy, guardianEditedPartly, guardianHeard, guardianLacks, guardianRecipe, guardianSaidOf, guardianStarts, guardianUnsaid, PROTOCOL_TYPES, recipeOver, typeOfStep, type GuardianAsk, type GuardianCall, type GuardianSet, type GuardianWhereAsk, type GuardianWhich } from './guardian-spec.ts';
+import { guardianEditedBy, guardianEditedPartly, guardianHeard, guardianLacks, guardianRecipe, guardianSaidOf, guardianStarts, guardianUnsaid, PROTOCOL_TYPES, readGuardianCall, recipeOver, typeOfStep, type GuardianAsk, type GuardianCall, type GuardianSet, type GuardianWhereAsk, type GuardianWhich } from './guardian-spec.ts';
 import { alertsLabel, attentionLabel, checkLine, codeText, groupGuardians, guardianRefs, guardianSettings, guardiansOfPosition, hiddenText, historyLines, missingText, partialText, refusalText, scopeLine, statusLabel, targetLine, unreadText,
   valueLine, walletKey, type GuardianEntry, type GuardianSettings, type GuardianWallet, type WatchedTarget } from './guardian-view.ts';
 import { guardianWords, hasWord } from './guardian-words.ts';
@@ -39,7 +39,8 @@ import type { PortfolioSnapshot, SnapshotRow } from './portfolio-snapshot.ts';
 /** The second half of a rebalance: the position its exit closed, and what its owner asked for. The server builds it only from that exit's own reconciled receipt. */
 export type GuardianReopen = { readonly owner: GuardianWallet; readonly place: Extract<GuardianScope, { readonly kind: 'POSITION' }>; readonly recipe: Extract<GuardianRecipe, { readonly kind: 'REBALANCE' }> };
 /** The Guardians shown last, by id and in the order they were numbered: never a name, a target or a figure. `last`: they are the last thing said, so "it" and "the 2nd" mean them. `key`: whose they are. */
-export type GuardianMemory = { readonly ids: readonly string[]; readonly focus?: string; readonly types?: readonly GuardianType[]; readonly last?: true; readonly key: string; readonly reopen?: GuardianReopen };
+export type GuardianMemory = { readonly ids: readonly string[]; readonly focus?: string; readonly types?: readonly GuardianType[]; readonly last?: true; readonly key: string; readonly reopen?: GuardianReopen;
+  /** BUILD-FLOFI-CLAIM-AND-YIELD-AUTOMATION-001: the Guardians asked for with a deposit that had not happened, as they were asked. None of them exists: each becomes a card once its owner says so, and a Guardian once they press its button. */ readonly waiting?: readonly GuardianAsk[] };
 /** FloFi's open question about a request: the person's own words so far. `id`: the one Guardian it is about, when they pointed at it. */
 export type GuardianPending = { readonly request: string; readonly missing: readonly GuardianQuestion[]; readonly id?: string };
 const LISTED_MAX = 50;
@@ -47,8 +48,32 @@ const LISTED_MAX = 50;
 export function guardianMemoryOf(value: unknown): GuardianMemory | null {
   const raw = value as Readonly<Record<string, unknown>> | null;
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.ids) || raw.ids.length > LISTED_MAX || !raw.ids.every(isGuardianRef) || typeof raw.key !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(raw.key)) return null;
-  const ids = raw.ids as readonly string[], types = Array.isArray(raw.types) ? WATCHED_TYPES.filter(type => (raw.types as unknown[]).includes(type)) : [], reopen = reopenOf(raw.reopen);
-  return { ids, ...ids.includes(raw.focus as string) ? { focus: raw.focus as string } : {}, ...types.length ? { types } : {}, ...raw.last === true ? { last: true as const } : {}, key: raw.key, ...reopen ? { reopen } : {} };
+  const ids = raw.ids as readonly string[], types = Array.isArray(raw.types) ? WATCHED_TYPES.filter(type => (raw.types as unknown[]).includes(type)) : [], reopen = reopenOf(raw.reopen), waiting = waitingOf(raw.waiting);
+  return { ids, ...ids.includes(raw.focus as string) ? { focus: raw.focus as string } : {}, ...types.length ? { types } : {}, ...raw.last === true ? { last: true as const } : {}, key: raw.key, ...reopen ? { reopen } : {}, ...waiting ? { waiting } : {} };
+}
+/** By the reader of every call, whole or not at all. */
+function waitingOf(value: unknown): readonly GuardianAsk[] | null { const read = Array.isArray(value) && value.length ? readGuardianCall({ op: 'CREATE', guardians: value }) : null; return read?.ok && read.call.op === 'CREATE' ? read.call.guardians : null; }
+/** FloFi's own button for them, in the language of the page, and the exact words it sends: nothing else is read as it. */
+export const WAITING_BUTTON = 'Create the Guardian you asked for';
+export const asksWaiting = (text: string): boolean => (['EN', 'PT'] as const).some(language => plain(text) === plain(translate(language, WAITING_BUTTON)));
+/** Whether this card is the Guardian that waits, and not another of its type: the same step, on the same first figure. */
+export const isWaiting = (ask: GuardianAsk, settings: GuardianSettings): boolean => ask.type === settings.type && (ask.prepare?.step ?? null) === (settings.recipe?.kind ?? null)
+  && (!ask.conditions?.[0] || JSON.stringify(settings.expression).includes(`"metric":"${ask.conditions[0].metric}"`));
+/** What was asked for, in FloFi's words: the condition, how often it looks and what it prepares. Of a number nobody gave, that it is chosen on the card. */
+export function waitingLines(asks: readonly GuardianAsk[], language: Language): readonly string[] {
+  return asks.flatMap(ask => {
+    const said = guardianSaidOf(ask), settled = said.ok ? guardianSettled(said.value) : null; if (!said.ok || !settled) return [];
+    const condition = ask.conditions ? capital(guardianText(settled.expression, language)) : translate(language, 'Its condition is chosen on the card'), every = durationText(settled.expression.checkEveryMinutes, language);
+    return [[`${guardianTypeText(ask.type, language)}: ${condition}`, translate(language, 'Checked every {0}', every), ...settled.recipe ? [`${translate(language, 'Prepares')}: ${translate(language, STEP_LABELS[settled.recipe.kind])}`] : []].join(' · ')];
+  });
+}
+/** The same for a chat that shows no cards and keeps nothing for later. */
+export const waitingElsewhere = (language: Language): string => translate(language, 'The Guardian is not created yet: the position it would watch does not exist. After the deposit completes, ask for it again.');
+/** What FloFi says of them while the position does not exist: that nothing was created, that it is kept, and what they will have to sign. */
+export function waitingText(asks: readonly GuardianAsk[], language: Language): string {
+  const lines = waitingLines(asks, language), sends = asks.some(ask => ask.prepare?.step === 'COLLECT_BRIDGE');
+  return [translate(language, 'The Guardian is not created yet: the position it would watch does not exist. FloFi keeps what you asked for:'), ...lines.map(line => `• ${line}`),
+    translate(language, 'When the deposit completes, FloFi offers it here. It starts only after you check it and press Create.'), ...sends ? [translate(language, COLLECT_BRIDGE_SIGNATURES)] : []].join('\n');
 }
 function reopenOf(value: unknown): GuardianReopen | null {
   const raw = value as Readonly<Record<string, unknown>> | null;
@@ -113,6 +138,7 @@ function pointed({ memory, cards }: Pick<GuardianGiven, 'memory' | 'cards'>): { 
 /** What a message asks of the person's Guardians here, or null when it is another reader's. */
 export function guardianMessage(text: string, given: Pick<GuardianGiven, 'memory' | 'ask' | 'cards' | 'language'>): 'SEE' | 'CHANGE' | null {
   const { memory, ask, cards, language } = given, folded = plain(text);
+  if (memory?.waiting && asksWaiting(text)) return 'CHANGE';
   if (cards.length && (CANCELS.test(folded) || cards.some(card => confirms(card, folded))) || memory?.reopen && REOPENS.test(folded) || ask && guardianAnswered(ask.request, ask.missing, text, language) !== null) return 'CHANGE';
   const op = guardianIntent(text, { last: pointed(given), language })?.op;
   return !op ? null : op === 'LIST' || op === 'ATTENTION' || op === 'STATUS' || op === 'HISTORY' ? 'SEE' : 'CHANGE';
@@ -446,6 +472,8 @@ function draftCard(said: GuardianSaid, settled: NonNullable<ReturnType<typeof gu
   const parts = [...protocols, ...assets, ...networks.map(networkName)].map(item => shownInert(item, 40) ?? '').filter(Boolean), wholeName = parts.join(' · ').slice(0, 120) || guardianScopeText({ type, scope: whole }, language);
   const name = [guardianTypeText(type, language), ...one ? [one.label] : parts].join(' · ').slice(0, 80).trim();
   const starts = said.preset && said.assumed.includes('CONDITION') ? 'ALL' as const : [...said.cooldownMinutes === null ? ['cooldown'] : [], ...every ? [] : ['every'], ...said.assumed.includes('SLIPPAGE') ? ['slippage'] : [], ...said.assumed.includes('RANGE') ? ['width'] : [], ...said.assumed.includes('KEEP') ? ['keep'] : []];
+  // Said here, and not after they pressed the button: what it would prepare is for other pools than this one.
+  if (settled.recipe && !recipeReaches(settled.recipe.kind, scope, one ? undefined : view?.wallets.length ? view.wallets.map(({ namespace }) => namespace) : undefined)) return { text: refusalText('GUARDIAN_RECIPE_UNSUPPORTED', language) };
   const card: GuardianDraftCard = { kind: 'DRAFT', settings: { name, ...settled, scope, timezone, telegram: true }, wallets: [], starts, whole, wholeName, places, ...choose ? { choose: true as const } : {} };
   // Before a wallet is verified nothing can be read or created: the card asks for that first.
   const wallets = choose ? [] : view ? walletsFor(said, { settings: card.settings, places: found }, view, connected) : [];

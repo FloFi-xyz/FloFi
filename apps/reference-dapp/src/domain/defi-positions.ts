@@ -19,7 +19,7 @@ export type PortfolioReadPort = {
 
 export type PositionWallet = { readonly namespace: 'eip155' | 'solana'; readonly address: string };
 /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: 'Kamino Lend' and 'Jupiter Lend' are Solana lending scans (one per protocol, each position's own view). */
-export type PositionProtocol = 'Aave V3' | 'Uniswap V3' | 'Orca Whirlpools' | 'Raydium CLMM' | 'Kamino Lend' | 'Jupiter Lend';
+export type PositionProtocol = 'Aave V3' | 'Uniswap V3' | 'Orca Whirlpools' | 'Meteora DLMM' | 'Raydium CLMM' | 'Kamino Lend' | 'Jupiter Lend';
 export type PositionValuation = { readonly usd: string; readonly observedAt: string; readonly expiresAt: string };
 export type PositionAsset = {
   readonly address: string;

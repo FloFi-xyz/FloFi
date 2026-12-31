@@ -4,7 +4,7 @@
  * that the server prepares the same command for a Guardian (BUILD-FLOFI-POSITION-GUARDIAN-001) without loading a screen. Pure: only what the verified view offers can be chosen.
  */
 import type { LiquidityPositionPoolInput } from './commands.ts';
-import { liquidityPositionChoiceValid, type LiquidityPositionChoice, type LiquidityPositionView } from './liquidity-positions.ts';
+import { isSolanaPositionProtocol, liquidityPositionChoiceValid, type LiquidityPositionChoice, type LiquidityPositionView } from './liquidity-positions.ts';
 import { DEFAULT_SLIPPAGE_BPS } from './slippage-policy.ts';
 
 /** The Dashboard's three position actions; each is offered only when the verified view lists its operation. */
@@ -22,7 +22,7 @@ export function liquidityPositionActions(view: Pick<LiquidityPositionView, 'oper
  */
 export function liquidityPositionChoiceFor(view: LiquidityPositionView, action: LiquidityPositionAction, shareBps = 5_000): LiquidityPositionChoice | null {
   if (!liquidityPositionActions(view).includes(action)) return null;
-  const orca = view.ref.protocol === 'ORCA', position = view.ref;
+  const orca = isSolanaPositionProtocol(view.ref.protocol), position = view.ref;
   let choice: LiquidityPositionChoice | null;
   if (action === 'COLLECT') choice = { position, operation: 'COLLECT', partBps: null, close: false };
   else if (action === 'CLOSE') choice = { position, operation: 'EXIT', partBps: null, close: true };

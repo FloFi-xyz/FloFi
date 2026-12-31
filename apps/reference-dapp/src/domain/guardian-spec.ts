@@ -15,7 +15,7 @@
 import { AAVE_V3_MARKETS } from '@defi-workflow-engine/action-registry';
 import { canonicalDecimal, compareDecimals } from '../automations/decimal.ts';
 import { COMPARISONS, display, durationText, EXPRESSION_LIMITS, inUnit, leavesOf, networkName, nodesOf, say, type Comparison, type TimeWindow } from '../automations/expression.ts';
-import { CLAIMS_OF, scopeNames, comparesMarkets, GUARDIAN_LIMITS, GUARDIAN_METRICS, GUARDIAN_MODES, GUARDIAN_RECIPES, GUARDIAN_TARGET, GUARDIAN_TYPES, guardianChange, guardianMetrics, guardianMetricText, guardianMetricUnit, guardianPreset, readGuardianExpression, readGuardianRecipe, WATCHED_TYPES,
+import { CLAIMS_OF, COLLECT_DESTINATIONS, scopeNames, comparesMarkets, GUARDIAN_LIMITS, GUARDIAN_METRICS, GUARDIAN_MODES, GUARDIAN_RECIPES, GUARDIAN_TARGET, GUARDIAN_TYPES, guardianChange, guardianMetrics, guardianMetricText, guardianMetricUnit, guardianPreset, readGuardianExpression, readGuardianRecipe, recipeReaches, POOLS_OF, WATCHED_TYPES,
   type GuardianExpression, type GuardianMetric, type GuardianMode, type GuardianRecipe, type GuardianScope, type GuardianType } from '../automations/guardian.ts';
 import { validTime } from '../automations/schedule.ts';
 import { MARKET_NETWORKS } from '../automations/trigger.ts';
@@ -78,7 +78,7 @@ const made = <T,>(value: T): GuardianMade<T> => ({ ok: true, value });
 
 // ── The builder: closed fields as a Guardian stores them ─────────────────────────────────────────────────────────────────────────────────
 /** The protocols each holds positions of a kind on. An asset of the wallet is watched wherever it is. */
-export const PROTOCOL_TYPES: Readonly<Record<string, readonly GuardianType[]>> = { 'Aave V3': ['LENDING', 'YIELD'], 'Kamino Lend': ['LENDING', 'YIELD'], 'Jupiter Lend': ['LENDING', 'YIELD'], 'Uniswap V3': ['LIQUIDITY', 'REWARDS'], 'Orca Whirlpools': ['LIQUIDITY', 'REWARDS'], 'Raydium CLMM': ['LIQUIDITY', 'REWARDS'] };
+export const PROTOCOL_TYPES: Readonly<Record<string, readonly GuardianType[]>> = { 'Aave V3': ['LENDING', 'YIELD'], 'Kamino Lend': ['LENDING', 'YIELD'], 'Jupiter Lend': ['LENDING', 'YIELD'], 'Uniswap V3': ['LIQUIDITY', 'REWARDS'], 'Orca Whirlpools': ['LIQUIDITY', 'REWARDS'], 'Meteora DLMM': ['LIQUIDITY', 'REWARDS'], 'Raydium CLMM': ['LIQUIDITY', 'REWARDS'] };
 const AAVE_NETWORKS: readonly string[] = AAVE_V3_MARKETS.flatMap(market => networkIdentity(market.chain)?.key ?? []);
 /** Whether a protocol has positions on one of these networks. A Guardian of a place that is nowhere would never find anything, and its owner would wait for it. */
 const isOn = (protocol: string, networks: readonly string[]): boolean => !networks.length || networks.some(network => protocol === 'Aave V3' ? AAVE_NETWORKS.includes(network) : (protocol === 'Uniswap V3') !== (network === 'solana'));
@@ -127,7 +127,7 @@ export function guardianRecipe(type: GuardianType, ask: GuardianPrepareAsk, netw
   const slippageBps = slippagePercent === undefined ? DEFAULT_SLIPPAGE_BPS : bpsOf(slippagePercent);
   if (slippageBps === null) return refusal('SLIPPAGE_INVALID', `${path}prepare.slippagePercent`, 'The price difference is from 0.01 to 3 percent.', RECIPE);
   const own: Readonly<Record<string, unknown>> = REPAIRS.includes(step) ? { target: { metric: untilMetric, value: until } } : step === 'REBALANCE' ? { range: rangePercent === undefined ? { kind: 'KEEP_WIDTH' } : { kind: 'PERCENT', percent: rangePercent }, slippageBps }
-    : step === 'CONVERT' ? { to: convertInto(coin!, networks.length ? networks : undefined), slippageBps } : step === 'SUPPLY' ? { keep: keep ?? '0' } : {};
+    : step === 'CONVERT' ? { to: convertInto(coin!, networks.length ? networks : undefined), slippageBps } : step === 'SUPPLY' ? { keep: keep ?? '0' } : step === 'COLLECT_BRIDGE' ? { to: COLLECT_DESTINATIONS[0] } : {};
   const read = readGuardianRecipe({ kind: step, ...own });
   return read ? made(read) : REPAIRS.includes(step) ? no('GOAL_INVALID', 'until') : step === 'REBALANCE' ? no('RANGE_INVALID', 'rangePercent') : step === 'CONVERT' ? no('COIN_NOT_THERE', 'coin') : no('KEEP_INVALID', 'keep');
 }
@@ -157,6 +157,11 @@ export function guardianNowhere({ type, protocols = [], networks = [], condition
   if (claims >= 0 && !claimed && guardianMetrics(type).includes('CLAIMABLE_USD')) return refusal('NOT_READ_THERE', at(`conditions[${claims}].metric`), `FloFi reads the rewards to claim of ${stated.join(' and ') || 'loans and pools'} only. Tell the person, and offer another figure.`, CONDITION);
   if (readOnly && earned >= 0) return refusal('NOT_READ_THERE', at(`conditions[${earned}].metric`), 'FEES_EARNED_USD counts the fees FloFi collected, and it collects none on Raydium. Offer the fees to collect (FEES_USD).', CONDITION);
   if (readOnly && loss >= 0) return refusal('NOT_READ_THERE', at(`conditions[${loss}].metric`), 'Impermanent loss needs a position opened in FloFi, which opens none on Raydium. Tell the person, and offer another figure.', CONDITION);
+  // Of Meteora no opening is kept, so nothing can be measured from it.
+  const unkept = loss >= 0 ? loss : earned;
+  if (unkept >= 0 && protocols.length && protocols.every(name => name === 'Meteora DLMM')) return refusal('NOT_READ_THERE', at(`conditions[${unkept}].metric`), 'FloFi keeps no opening record of Meteora positions, so it measures neither impermanent loss nor the fees earned in all. Offer the fees to collect (FEES_USD).', CONDITION);
+  if (prepare && !readOnly && GUARDIAN_RECIPES[type].includes(prepare.step) && !recipeReaches(prepare.step, { kind: 'WALLET', networks, protocols, assets: [] })) return refusal('NOT_READ_THERE', at('prepare'), prepare.step === 'COLLECT_BRIDGE'
+    ? 'COLLECT_BRIDGE is for the fees of Orca and Meteora positions on Solana. Elsewhere offer COLLECT.' : `FloFi prepares ${prepare.step} for ${POOLS_OF[prepare.step]!.join(' and ')} only. Offer COLLECT, EXIT or an alert.`, RECIPE);
   if (readOnly && prepare) return refusal('NOT_READ_THERE', at('prepare'), 'FloFi only reads Raydium positions: it prepares nothing for them. Offer an alert.', RECIPE);
   return onlyElsewhere && prepare?.untilMetric === 'HEALTH_FACTOR' ? refusal('HEALTH_FACTOR_ONLY_ON_AAVE', at('prepare.untilMetric'), 'Only Aave states a health factor. Elsewhere the goal is an LTV: ask the person for it.', RECIPE) : null;
 }
@@ -207,7 +212,7 @@ export function guardianChangeOf(set: GuardianSet, type: GuardianType, networks:
 export function recipeOver(prepare: GuardianPrepareAsk | undefined, recipe: GuardianRecipe | null, own: GuardianRecipe | null): GuardianRecipe | null {
   if (!prepare || !recipe || own?.kind !== recipe.kind) return recipe;
   const next = { ...own, ...prepare.until !== undefined && 'target' in recipe ? { target: recipe.target } : {}, ...prepare.rangePercent !== undefined && 'range' in recipe ? { range: recipe.range } : {}, ...prepare.slippagePercent !== undefined && 'slippageBps' in recipe ? { slippageBps: recipe.slippageBps } : {},
-    ...prepare.coin !== undefined && 'to' in recipe && 'to' in own ? { to: Object.fromEntries(Object.entries(recipe.to).filter(([network]) => network in own.to)) } : {}, ...prepare.keep !== undefined && 'keep' in recipe ? { keep: recipe.keep } : {} } as GuardianRecipe;
+    ...prepare.coin !== undefined && recipe.kind === 'CONVERT' && own.kind === 'CONVERT' ? { to: Object.fromEntries(Object.entries(recipe.to).filter(([network]) => network in own.to)) } : {}, ...prepare.keep !== undefined && 'keep' in recipe ? { keep: recipe.keep } : {} } as GuardianRecipe;
   return JSON.stringify(next) === JSON.stringify(own) ? null : next;
 }
 /** What a Guardian leaves open of a call's edit, when FloFi's questions about words do not say it: a figure it has no number of, whose number never takes the place of another, and a check that comes too late. */

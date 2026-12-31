@@ -6,13 +6,13 @@
  *
  *   the owner's wallet   a workflow is about the wallet it was built for. While another one is connected it is not opened, and the wallet to connect is named
  *   nothing under way    while a workflow is being executed the shell refuses (`open`), so a run is never left behind by a click
- *   two steps            a rebalance is an exit and then a new position from what the exit delivered: each is asked for by itself, and which one it is comes from the server, every time
+ *   two steps            fees that are sent on are a collection and then a bridge of exactly what it paid; a rebalance is an exit and then a new position from what the exit delivered: each is asked for by itself, and which one it is comes from the server, every time
  *
  * Nothing is signed, approved or sent, and nothing of it is kept: closing it forgets it, and asking again computes it again.
  */
 import { useEffect, useRef, useState } from 'react';
 import { prepareGuardian } from '../app/guardian-action';
-import { targetMark, type GuardianRecipe, type GuardianTargetView } from '../automations/guardian';
+import { targetMark, type GuardianRecipe, type GuardianTargetView, type GuardianView } from '../automations/guardian';
 import type { GuardianPrepareDetail, GuardianPrepareRequest, OccurrenceView, PreparedWorkflowView } from '../automations/views';
 import { guardianLimitText } from '../domain/guardian-prepare-text';
 import { refusalText, targetLine, walletKey, type GuardianEntry, type GuardianWallet } from '../domain/guardian-view';
@@ -26,11 +26,16 @@ import styles from './guardian-prepare.module.css';
 /** What the shell gives a page that can open a prepared workflow: the wallets connected in it, and the act itself, which answers with a closed code when it did not. */
 export type GuardianOpener = { readonly wallets: { readonly evm: string | null; readonly solana: string | null }; readonly open: (prepared: PreparedWorkflowView) => string | null };
 /** One thing that can be prepared: for whom, and what is asked. `label` names it among others, without a figure. */
-export type Preparation = { readonly key: string; readonly owner: GuardianWallet; readonly request: GuardianPrepareRequest; readonly label: string; /** The second half of a rebalance whose exit is done. */ readonly second: boolean };
+export type Preparation = { readonly key: string; readonly owner: GuardianWallet; readonly request: GuardianPrepareRequest; readonly label: string; /** The second half of a rebalance whose exit is done, or of fees that were collected to be sent on. */ readonly second: boolean };
 
 const second = (target: Pick<GuardianTargetView, 'state' | 'network' | 'protocol' | 'positionId'>, recipe: GuardianRecipe | null): GuardianPrepareRequest | null =>
   recipe?.kind === 'REBALANCE' && target.state === 'CLOSED' && target.protocol !== null && target.positionId !== null
     ? { from: 'POSITION', network: target.network, protocol: target.protocol, positionId: target.positionId, asset: null, recipe } : null;
+/** As long as an alert waits for its owner. */
+const SENDING_MS = 72 * 3_600_000;
+/** Whether it was told of these fees and they are no longer there: they were perhaps collected, and what that paid can be sent. The server answers only from the collection's own record. */
+const collected = (target: Pick<GuardianTargetView, 'state' | 'truth'>, guardian: GuardianView | null | undefined, now: number): boolean =>
+  guardian?.recipe?.kind === 'COLLECT_BRIDGE' && target.state === 'OPEN' && target.truth === 'FALSE' && guardian.toldAt !== undefined && now - Date.parse(guardian.toldAt) < SENDING_MS;
 /** What an open alert can prepare: each target it told about. */
 export const alertPreparations = (alert: Pick<OccurrenceView, 'occurrenceId' | 'guardian'>, owner: GuardianWallet): readonly Preparation[] => !alert.guardian?.prepare ? []
   : alert.guardian.targets.map(target => ({ key: `${walletKey(owner)}|${targetMark(target.key)}`, owner, label: targetLine(target), second: false, request: { from: 'OCCURRENCE', occurrenceId: alert.occurrenceId, target: targetMark(target.key) } }));
@@ -38,13 +43,14 @@ export const alertPreparations = (alert: Pick<OccurrenceView, 'occurrenceId' | '
  * Everything a Guardian can prepare now, each target once: what its open alerts are about, what its last check found to hold, and the second step of a rebalance whose position is gone. The
  * server asks the condition again before it builds anything, so an offer that is out of date is refused with its reason.
  */
-export function preparations(entry: Pick<GuardianEntry, 'rules' | 'targets' | 'pending' | 'guardian'>): readonly Preparation[] {
+export function preparations(entry: Pick<GuardianEntry, 'rules' | 'targets' | 'pending' | 'guardian'>, now = Date.now()): readonly Preparation[] {
   const recipe = entry.guardian?.mode === 'PREPARE' ? entry.guardian.recipe : null, found = new Map<string, Preparation>();
   if (!recipe) return [];
   for (const target of entry.targets) {
     const rule = entry.rules.find(item => item.ruleId === target.ruleId), key = `${walletKey(target.owner)}|${target.mark}`, exited = second(target, recipe), item = { key, owner: target.owner, label: targetLine(target) };
     if (exited) found.set(key, { ...item, second: true, request: exited });
     else if (rule?.state === 'ACTIVE' && target.state === 'OPEN' && target.truth === 'TRUE') found.set(key, { ...item, second: false, request: { from: 'RULE', ruleId: target.ruleId, target: target.mark } });
+    else if (rule?.state === 'ACTIVE' && collected(target, rule.guardian, now)) found.set(key, { ...item, second: true, request: { from: 'RULE', ruleId: target.ruleId, target: target.mark } });
   }
   for (const alert of entry.pending) {
     const rule = entry.rules.find(item => item.ruleId === alert.ruleId);

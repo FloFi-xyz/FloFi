@@ -33,6 +33,7 @@ import { crossNetworkAsset } from '../domain/yield-comparison.ts';
 import { aaveYieldId, decimalUnits, parseYieldMarketId, solanaLendingYieldId, yieldAssetKey, type YieldMarket } from '../domain/yield-market.ts';
 import { built, listTokens, networkName, recipeOf, shortOf, supplyFeeBps, unitsOf, type GuardianPrepareTarget, type Preparation } from './guardian-prepare-build.ts';
 import { collectOrExit, rebalance, slippageWords } from './guardian-prepare-pools.ts';
+import { collectBridge } from './guardian-prepare-send.ts';
 import { isNativeSol, prepareReads, Refusal, refuse, tokenAt, type GuardianPrepareSeams, type PrepareChoice } from './guardian-prepare-reads.ts';
 
 export type { GuardianPrepareTarget } from './guardian-prepare-build.ts';
@@ -42,19 +43,20 @@ export type GuardianPrepareInput = { readonly owner: PositionWallet; readonly re
   readonly env: Readonly<Record<string, string | undefined>>;
   /** A yield market's id (`domain/yield-market.ts`), for MIGRATE and SUPPLY. Absent: the highest rate FloFi can use on the asset's own network. */ readonly market?: string;
   /** The markets each comparison of the owner's condition counts (its networks, its minimum size): a deposit goes to no other. Absent: no condition names any. */
-  readonly markets?: readonly MarketChoice[]; /** ALLOCATE: exactly what is swapped, by the assets' keys. */ readonly swaps?: readonly AllocationSwap[] };
+  readonly markets?: readonly MarketChoice[]; /** ALLOCATE: exactly what is swapped, by the assets' keys. */ readonly swaps?: readonly AllocationSwap[];
+  /** COLLECT_BRIDGE: only its second half may be built. */ readonly second?: boolean };
 /** What a refusal says beside its code is the owner's own, for their screen only: what is missing, and what can be picked. */
 export type GuardianPrepareResult = { readonly ok: true; readonly value: PreparedWorkflowView } | { readonly ok: false; readonly code: string } & GuardianPrepareDetail;
 
 const RECIPES: Readonly<Record<GuardianRecipe['kind'], (context: Preparation) => Promise<PreparedWorkflowView>>> = Object.freeze({ REPAY: restore, ADD_COLLATERAL: restore,
-  WITHDRAW: withdraw, COLLECT: collectOrExit, EXIT: collectOrExit, REBALANCE: rebalance, CONVERT: convert, MIGRATE: migrate, SUPPLY: supply, ALLOCATE: allocate });
+  WITHDRAW: withdraw, COLLECT: collectOrExit, EXIT: collectOrExit, REBALANCE: rebalance, CONVERT: convert, MIGRATE: migrate, SUPPLY: supply, COLLECT_BRIDGE: collectBridge, ALLOCATE: allocate });
 /** Prepares one recipe for one thing of one verified wallet. It never throws and logs nothing: a refusal is a closed code of `domain/guardian-prepare-text.ts`. */
 export async function prepareGuardianWorkflow(input: GuardianPrepareInput, seams: GuardianPrepareSeams = {}): Promise<GuardianPrepareResult> {
   try {
-    const { recipe, target, now, env, market = null, markets = [], swaps = [] } = input, network = networkIdentity(target.network);
+    const { recipe, target, now, env, market = null, markets = [], swaps = [], second = false } = input, network = networkIdentity(target.network);
     const owner: PositionWallet = input.owner.namespace === 'eip155' ? { ...input.owner, address: input.owner.address.toLowerCase() } : input.owner;
     if (!network || network.key !== target.network || !network.chain.startsWith(`${owner.namespace}:`)) return refuse('GUARDIAN_PREPARE_TARGET_INVALID');
-    return { ok: true, value: await RECIPES[recipe.kind]({ owner, recipe, target, market, markets, swaps, now, chain: network.chain, reads: prepareReads(owner, now, env, seams) }) };
+    return { ok: true, value: await RECIPES[recipe.kind]({ owner, recipe, target, market, markets, swaps, second, now, chain: network.chain, reads: prepareReads(owner, now, env, seams) }) };
   } catch (cause) {
     const code = cause instanceof Error && isGuardianPrepareCode(cause.message) ? cause.message : 'GUARDIAN_PREPARE_UNAVAILABLE';
     return { ok: false, code, ...cause instanceof Refusal ? cause.detail : {} };

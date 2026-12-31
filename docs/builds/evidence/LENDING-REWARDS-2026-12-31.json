@@ -1,0 +1,27 @@
+{
+ "format": "flofi.lending-rewards-check.v1",
+ "observedAt": "2026-12-31",
+ "class": "PUBLIC_READ_ONLY",
+ "aaveRewardsControllers": [
+  {
+   "chain": "eip155:8453",
+   "tokens": 30,
+   "active": 0,
+   "ended": 1
+  },
+  {
+   "chain": "eip155:42161",
+   "tokens": 40,
+   "active": 0,
+   "ended": 3
+  },
+  {
+   "chain": "eip155:1",
+   "tokens": 134,
+   "active": 0,
+   "ended": 2
+  }
+ ],
+ "kaminoFarms": "the supply farms of the three registered reserves: 0 available and rate 0; no farm on their debt",
+ "jupiterLend": "rewards are part of the exchange rate of the deposit"
+}

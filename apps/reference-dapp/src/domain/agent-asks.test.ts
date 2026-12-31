@@ -18,7 +18,7 @@ import { agentTurnSteps, answerAgentAsk, contactsNamed, holdsLinkCode, languageA
   type CopilotEnvironment, type CopilotReply, type PortfolioReadResult } from './copilot-conversation';
 import { act, CopilotSession } from './copilot-session.test-harness';
 import type { GuardianCard } from './guardian-card';
-import { GUARDIAN_RECALL, type GuardianFacts } from './guardian-chat';
+import { GUARDIAN_RECALL, guardianMemoryOf, WAITING_BUTTON, type GuardianFacts } from './guardian-chat';
 import { readGuardianCall } from './guardian-spec';
 import { registerFixtureCatalogs } from './intelligence/intelligence.test-harness';
 import { interpretedOf, parseTurnMetrics, turnMetrics } from './intelligence/turn-metrics';
@@ -127,6 +127,28 @@ const lines = (chat: Chat) => chat.s.state.transcript.filter(entry => entry.role
 describe('the steps of a turn', () => {
   const kinds = (result: CopilotAgentResult) => agentTurnSteps(result).map(item => item.kind === 'ASK' ? item.ask.kind : item.kind);
   const LIST = guardians({ op: 'LIST' }), CREATE = guardians({ op: 'CREATE', guardians: [{ type: 'LENDING' }] });
+  // KAN-159: the Guardian asked for with the deposit it would watch.
+  it.each([['ORCA', 'EN'], ['ORCA', 'PT'], ['METEORA', 'EN'], ['METEORA', 'PT']] as const)('keeps the Guardian asked for with an %s deposit (%s), offers it once the position exists and creates nothing by itself', (protocol, language) => {
+    const name = protocol === 'ORCA' ? 'Orca Whirlpools' : 'Meteora DLMM', chat = new Chat(), wallet = '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM', owner = { namespace: 'solana' as const, address: wallet }; chat.language = language;
+    const open = steps(act.liquidity({ protocol, network: 'SOLANA', deposits: [{ asset: 'SOL', maxAmount: '0.01' }, { asset: 'USDC', maxAmount: '1' }] }));
+    const watch = guardians({ op: 'CREATE', guardians: [{ type: 'REWARDS', networks: ['solana'], protocols: [name], checkEveryMinutes: 1440, conditions: [{ metric: 'FEES_USD', comparison: 'GTE', threshold: '2' }], prepare: { step: 'COLLECT_BRIDGE' } }] });
+    const said = chat.turn('Add liquidity to the SOL/USDC pool with 1 USDC and 0.01 SOL. Check my fees every day. When they reach $2, prepare a plan to claim them, bridge to Arbitrum and swap to ETH. I approve each time.', [open, watch], 'It will all happen by itself.'), told = said.find(reply => reply.guardians?.waiting)!;
+    // Said as it is: not created, what is kept, when it is offered and what has to be signed.
+    expect(chat.reads).toEqual([]); expect(chat.s.state.guardianCards).toBeFalsy(); for (const words of language === 'EN' ? ['is not created yet', 'at or above $2', '1 day', 'send them to Arbitrum as ETH', 'press Create', 'FloFi never signs for you'] : ['ainda não foi criado', '$2', '1 dia', 'enviar para a Arbitrum como ETH', 'apertar Criar', 'nunca assina por você']) expect(told.text).toContain(words);
+    expect(said.map(reply => reply.text).join()).not.toContain('by itself');
+    // Kept with the message, so the page can be closed; for these wallets alone.
+    const memory = guardianMemoryOf(JSON.parse(JSON.stringify(told.guardians)))!; expect(memory.waiting).toEqual(chat.s.state.guardians!.waiting); expect(guardianMemoryOf({ ...memory, waiting: [{ type: 'REWARDS', key: 'x' }] })!.waiting).toBeUndefined();
+    const later = new Chat(); later.language = language; later.s.state = { ...emptyConversation(), language, guardians: memory }; const button = language === 'EN' ? WAITING_BUTTON : 'Criar o Guardian que você pediu';
+    const position = `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp:${name}:${wallet}`, row = fixtureRow({ network: 'solana', symbol: 'USDC', address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', decimals: 6, units: '1000000', usd: '1', kind: 'LIQUIDITY', protocol: name, positionId: position, discovery: 'POSITION' });
+    later.guards = { view: { ok: true, value: guardiansView([], { wallets: [owner], metrics: [] }) }, portfolio: { ok: true, value: fixtureSnapshot({ rows: [...base.rows, row] }) } };
+    const card = cards(later.press(button)!)[0]!; expect(card).toMatchObject({ kind: 'DRAFT', settings: { type: 'REWARDS', mode: 'PREPARE', recipe: { kind: 'COLLECT_BRIDGE', to: 'arbitrum-one:native' }, expression: { checkEveryMinutes: 1440, root: { metric: 'FEES_USD', comparison: 'GTE', value: '2' } } } });
+    // Another Guardian of the same type is not the one that waits.
+    const aside = new Chat(); aside.language = language; aside.s.state = { ...emptyConversation(), language, guardians: memory }; aside.guards = later.guards;
+    aside.turn('Also tell me when fees reach $50', [guardians({ op: 'CREATE', guardians: [{ type: 'REWARDS', networks: ['solana'], conditions: [{ metric: 'FEES_USD', comparison: 'GTE', threshold: '50' }] }] })]); expect(aside.s.state.guardianCards).toHaveLength(1); expect(aside.s.state.guardians?.waiting).toEqual(memory.waiting);
+    // On a card it waits no more; created it is only by the button of that card, which this suite never presses.
+    expect(later.s.state.guardians?.waiting).toBeUndefined(); expect(later.surface).toEqual([]);
+    const other = new Chat(); other.s.state = { ...emptyConversation(), language, guardians: { ...memory, key: 'somebody-else' } }; expect(other.press(button)?.guardianCards ?? []).toEqual([]);
+  });
   it('keeps the immediate Orca plan without looking up an unopened pool or relaying a promise', () => {
     const open = steps(act.liquidity({ protocol: 'ORCA', deposits: [{ asset: 'SOL', maxAmount: null }, { asset: 'USDC', maxAmount: '1' }] }));
     const watch = guardians({ op: 'CREATE', guardians: [{ type: 'REWARDS', assets: ['SOL', 'USDC'], conditions: [{ metric: 'FEES_USD', comparison: 'GTE', threshold: '2' }], prepare: { step: 'COLLECT' } }] });

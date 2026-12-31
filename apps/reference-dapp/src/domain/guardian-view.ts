@@ -139,7 +139,7 @@ export function guardianAutomation(settings: Omit<GuardianSettings, 'telegram'>,
 type PositionKind = 'LENDING' | 'LIQUIDITY';
 /** The protocols whose positions FloFi reads, by the kind of wallet they live in and what they hold. */
 const PROTOCOLS: Readonly<Record<GuardianWallet['namespace'], Readonly<Record<PositionKind, readonly PositionProtocol[]>>>> = {
-  eip155: { LENDING: ['Aave V3'], LIQUIDITY: ['Uniswap V3'] }, solana: { LENDING: ['Kamino Lend', 'Jupiter Lend'], LIQUIDITY: ['Orca Whirlpools', 'Raydium CLMM'] } };
+  eip155: { LENDING: ['Aave V3'], LIQUIDITY: ['Uniswap V3'] }, solana: { LENDING: ['Kamino Lend', 'Jupiter Lend'], LIQUIDITY: ['Orca Whirlpools', 'Meteora DLMM', 'Raydium CLMM'] } };
 const KIND: Readonly<Record<GuardianType, PositionKind | null>> = { LENDING: 'LENDING', YIELD: 'LENDING', LIQUIDITY: 'LIQUIDITY', REWARDS: 'LIQUIDITY', STABLECOIN: null, IDLE: null, ALLOCATION: null };
 const LISTS = ['networks', 'protocols', 'assets'] as const;
 const protocolsIn = (namespace: GuardianWallet['namespace']): readonly string[] => Object.values(PROTOCOLS[namespace]).flat();

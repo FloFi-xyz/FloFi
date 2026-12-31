@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { JUPITER_LEND_PROGRAM, KAMINO_LEND_PROGRAM, KAMINO_MAIN_MARKET } from '@defi-workflow-engine/action-registry';
-import { solanaAddress, type SolanaRpc } from '@defi-workflow-engine/reference-compiler';
+import { JUPITER_LEND_PROGRAM, KAMINO_LEND_PROGRAM, KAMINO_MAIN_MARKET, METEORA_DLMM_MAINNET_LIQUIDITY } from '@defi-workflow-engine/action-registry';
+import { meteoraPositionsQuery, solanaAddress, type SolanaRpc } from '@defi-workflow-engine/reference-compiler';
 import { assertExecutionEnabled } from './execution-guard.ts';
 import { metered } from '../platform/operation-meter.ts';
 
@@ -21,13 +21,18 @@ const dataSize = (value: unknown, size: number) => exactKeys(value, ['dataSize']
 const memcmp = (value: unknown, offset: number, bytes: (value: unknown) => boolean) => exactKeys(value, ['memcmp']) &&
   exactKeys(value.memcmp, ['offset', 'bytes']) && value.memcmp.offset === offset && bytes(value.memcmp.bytes);
 /**
- * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: `getProgramAccounts` is allowed for exactly two owner-scoped position lookups and nothing else, so no
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: `getProgramAccounts` is allowed for exactly three owner-scoped position lookups and nothing else, so no
  * caller can turn the transport into an unbounded program scan:
  *  - Kamino Lend: the owner's obligations in the Kamino Main Market (KLend program; filters dataSize 3,344, market at 32, owner at 64);
  *  - Jupiter Lend: the one vault Position account of a position NFT mint (Vaults program; filters the Position size, the mint at 14).
- * Exact key sets, encoding base64 and commitment confirmed; no data slice, context or other filter. Anything else is SOLANA_RPC_METHOD_DENIED.
+ *  - Meteora DLMM: the owner's positions in the registered pool, addresses only (`meteoraPositionsQuery`, compared whole).
+ * Exact key sets, encoding base64 and commitment confirmed; no data slice (but Meteora's empty one), context or other filter. Anything else is SOLANA_RPC_METHOD_DENIED.
  */
 export function solanaProgramAccountsAllowed(params: readonly unknown[]): boolean {
+  if (Array.isArray(params) && params[0] === METEORA_DLMM_MAINNET_LIQUIDITY.programs.dlmm) {
+    const owner = (params[1] as { filters?: { memcmp?: { bytes?: unknown } }[] } | undefined)?.filters?.[2]?.memcmp?.bytes;
+    return isPublicKey(owner) && JSON.stringify(params) === JSON.stringify(meteoraPositionsQuery(owner as string, METEORA_DLMM_MAINNET_LIQUIDITY));
+  }
   if (!Array.isArray(params) || params.length !== 2 || !exactKeys(params[1], ['encoding', 'commitment', 'filters'])) return false;
   const config = params[1], filters = config.filters;
   if (config.encoding !== 'base64' || config.commitment !== 'confirmed' || !Array.isArray(filters)) return false;

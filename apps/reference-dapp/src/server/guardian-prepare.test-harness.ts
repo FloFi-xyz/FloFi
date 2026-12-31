@@ -9,8 +9,8 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AAVE_V3_MARKETS, ARBITRUM_BASE_ASSETS, BASE_BASE_ASSETS, catalogAsset, catalogPoolOn, ETHEREUM_BASE_ASSETS, JUPITER_LEND_MAINNET, KAMINO_LEND_MAINNET,
-  ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY as ORCA, parseArbitrumTokenList, parseBaseTokenList, parseEthereumTokenList, ROBINHOOD_BASE_ASSETS, SOLANA_MAINNET_TOKENS, type AssetCatalog, type CanonicalAsset } from '@defi-workflow-engine/action-registry';
-import { associatedTokenAddress, createMockedJupiterLendChain, createMockedKaminoChain, createMockedSolanaDevnetOrca, createMockedSolanaWallet, discoverAaveReserves,
+  METEORA_DLMM_MAINNET_LIQUIDITY as METEORA, ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY as ORCA, parseArbitrumTokenList, parseBaseTokenList, parseEthereumTokenList, ROBINHOOD_BASE_ASSETS, SOLANA_MAINNET_TOKENS, type AssetCatalog, type CanonicalAsset } from '@defi-workflow-engine/action-registry';
+import { associatedTokenAddress, createMockedJupiterLendChain, createMockedKaminoChain, createMockedMeteoraChain, createMockedSolanaDevnetOrca, createMockedSolanaWallet, discoverAaveReserves,
   discoverSolanaLendingPositions, fromBase64, createMockedSolanaJupiter, parseTransaction, readSolanaLendingMarkets, serializeSignedTransaction, toBase64, type MockedJupiterLendOptions, type MockedOrcaOptions, type SolanaLendingMarketView } from '@defi-workflow-engine/reference-compiler';
 import { createFileExecutionStorage } from '@defi-workflow-engine/reference-executor';
 import { lintWorkflow } from '@defi-workflow-engine/reference-linter';
@@ -39,6 +39,7 @@ import { uniswapPositions, UNISWAP_POSITION_DEPLOYMENTS } from './defi-positions
 import { orcaPositions } from './defi-positions-solana';
 import { solanaLendingPositionScan } from './defi-positions-solana-lending';
 import { prepareGuardianWorkflow, type GuardianPrepareResult, type GuardianPrepareSeams, type GuardianPrepareTarget } from './guardian-prepare';
+import { meteoraPositions } from './meteora-positions';
 import { orcaPoolNow, orcaRangeOpen, uniswapPoolNow } from './guardian-prepare-reads';
 import { createJupiterService } from './jupiter-service';
 import { createOrcaLiquidityService } from './orca-liquidity-service';
@@ -241,6 +242,34 @@ export async function orcaWorld(seed: OrcaSeed = {}): Promise<PoolWorld & { read
       const sent = keep(await service.load(id));
       return until === 'SENT' ? sent : keep(await service.observe(id));
     } };
+}
+
+export type MeteoraSeed = { readonly amounts?: readonly [bigint, bigint]; readonly fees?: readonly [bigint, bigint]; readonly lamports?: bigint; readonly usdc?: bigint };
+/** A wallet with one SOL/USDC position in the registered Meteora pool, 20 bins wide on each side. The price moves in bins. */
+export async function meteoraWorld(seed: MeteoraSeed = {}): Promise<PoolWorld & { readonly env: ReturnType<typeof createMockedMeteoraChain>; readonly address: string }> {
+  const env = createMockedMeteoraChain(), wallet = createMockedSolanaWallet(), owner: PositionWallet = { namespace: 'solana', address: wallet.owner }, [amountX, amountY] = seed.amounts ?? [400_000_000n, 42_000_000n], [feeX, feeY] = seed.fees ?? [30_000_000n, 4_000_000n];
+  env.fund(wallet.owner, seed.lamports ?? 3_000_000_000n, seed.usdc ?? 50_000_000n);
+  const address = env.seedPosition({ owner: wallet.owner, tickLower: env.activeBin - 20, tickUpper: env.activeBin + 20, amountX, amountY, feeX, feeY });
+  let clock = Date.parse('2026-12-23T12:00:00.000Z');
+  const now = () => new Date(clock), runs: StoredRun[] = [], keep = recorder(runs, 'meteora-liquidity-mainnet', wallet.owner), account = env.ata(wallet.owner, USDC.mint);
+  const service = createOrcaLiquidityService({ rpc: env.rpc, journalDir: await directory('meteora'), profile: METEORA, provenance: 'MOCKED', executionEnabled: true, now: () => clock }), world = () => env.state.world;
+  const balances = () => [world().lamports.get(wallet.owner) ?? 0n, world().tokens.get(account)?.amount ?? 0n] as const;
+  const seams: GuardianPrepareSeams = { ...NOTHING_ELSE, engine: engineWith(() => runs), prepareCatalogs: async () => true, feeCollected: false, pool: never,
+    positions: async who => [{ protocol: 'Meteora DLMM', network: 'Solana', chain: METEORA.chain, provenance: 'MOCKED', ...await meteoraPositions(env.rpc, who.address, now(), unvalued) }],
+    balances: async who => portfolioOf(who, { solana: [{ symbol: 'SOL', address: null, decimals: 9, units: balances()[0] }, { symbol: 'USDC', address: USDC.mint, decimals: 6, units: balances()[1] }] }) };
+  return { owner, now, target: { network: 'solana', protocol: 'Meteora DLMM', positionId: `${METEORA.chain}:Meteora DLMM:${address}`, asset: null }, seams, runs, balances, env, address,
+    movePrice(bins) { env.moveTo(env.activeBin + bins); clock += 2_000; },
+    swap(sells, amountIn, out) { world().lamports.set(wallet.owner, balances()[0] + (sells === 0 ? -amountIn : out)); world().tokens.get(account)!.amount += sells === 0 ? out : -amountIn; },
+    async run(command, until) {
+      const workflow = onCanvas(command), { id, review } = keep(await service.simulate(workflow, wallet.owner, orcaPositionRequestOf(positionChoice(command))));
+      if (until === 'SIMULATED') return service.load(id);
+      await service.review(id, review.commitment, workflow);
+      const begun = await service.begin(id, wallet.owner, workflow);
+      await service.submit(id, wallet.sign(begun.unsignedTransaction));
+      const sent = keep(await service.load(id));
+      return until === 'SENT' ? sent : keep(await service.observe(id));
+    },
+    open: never };
 }
 
 // ── Swaps ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

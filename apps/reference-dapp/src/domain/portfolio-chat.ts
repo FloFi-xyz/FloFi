@@ -507,6 +507,7 @@ function notesOf({ w, scope, report, part }: Context): string[] {
   if (scope.assets?.includes('BTC') && report.bitcoin === 'NONE' && !report.snapshot.wallets.some(wallet => wallet.namespace === 'bip122')) out.push(w.t('No Bitcoin wallet is connected or in your account.'));
   if (scope.ask !== 'UNPRICED' && snapshot.coverage.unpricedCount) out.push(w.t('Balances without a price: {0}. Ask "show what has no price".', String(snapshot.coverage.unpricedCount)));
   if (report.omittedWallets) out.push(w.t('Wallets of your account not in this answer: {0}.', String(report.omittedWallets)));
+  if (scope.protocols?.includes('Meteora DLMM')) out.push(w.t('Of Meteora, FloFi reads your positions in the SOL/USDC pool it works with, and no other pool.'));
   if (scope.ask === 'POSITIONS') out.push(w.place === 'WEB' ? w.t('For Jupiter Perps, ask "show my open perpetual positions".') : w.t('Jupiter Perps positions are not part of this.'));
   return out;
 }
@@ -524,6 +525,8 @@ function coversAll(report: PortfolioReport, scope: PortfolioScopeAsk): boolean {
 const isWhole = (report: PortfolioReport, part: PortfolioPart, scope: PortfolioScopeAsk): boolean => part.snapshot.totals.complete && coversAll(report, scope);
 /** The answer to a question from one read of the portfolio. The web form is FloFi's own Markdown with its cards; the other is plain lines, for a chat that shows text as written. */
 export function portfolioReportText(asked: PortfolioScopeAsk, report: PortfolioReport, language: Language, place: PortfolioPlace): string {
+  // A deployment that has Meteora off scans nothing of it. "You have none" would then be a guess.
+  if (asked.protocols?.length && asked.protocols.every(name => name === 'Meteora DLMM') && report.snapshot.wallets.some(wallet => wallet.namespace === 'solana') && !report.snapshot.coverage.protocols.some(item => item.protocol === 'Meteora DLMM')) return portfolioUnreadText({ kind: 'PROTOCOL', name: 'Meteora' }, language);
   const w: Writer = { language, place, t: (text, ...values) => values.length ? translate(language, text, ...values) : translate(language, text) }, count = report.snapshot.wallets.length;
   // "How much is in wallet 5?" of three: the wallets there are, never an empty total with nothing missing from it.
   const absent = typeof asked.wallet === 'number' && asked.wallet > count ? asked.wallet : null, scope: PortfolioScopeAsk = absent === null ? settled(asked) : { ask: 'WALLETS' }, part = portfolioPart(report.snapshot, scope);

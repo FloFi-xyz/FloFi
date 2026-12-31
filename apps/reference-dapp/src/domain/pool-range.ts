@@ -5,8 +5,8 @@
  * read-only service (Orca SOL/USDC on Solana mainnet-beta, a catalog network's Uniswap v3 pool) and hands the result to the engine with the time it
  * was read; nothing here invents, caches or estimates a price. The model never supplies a price or a tick: it only reports the user's words.
  */
-import { catalogPoolOn, ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY, type UniswapPoolProfile } from '@defi-workflow-engine/action-registry';
-import { orcaPriceFromSqrtPrice, orcaSqrtPriceAtTick, sqrtRatioAtTick, UNISWAP_MAX_SQRT_RATIO, UNISWAP_MAX_TICK, UNISWAP_MIN_SQRT_RATIO, UNISWAP_MIN_TICK,
+import { catalogPoolOn, METEORA_DLMM_MAINNET_LIQUIDITY, ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY, type UniswapPoolProfile } from '@defi-workflow-engine/action-registry';
+import { meteoraPriceOfBin, orcaPriceFromSqrtPrice, orcaSqrtPriceAtTick, sqrtRatioAtTick, UNISWAP_MAX_SQRT_RATIO, UNISWAP_MAX_TICK, UNISWAP_MIN_SQRT_RATIO, UNISWAP_MIN_TICK,
   uniswapAlignPriceRange, uniswapBandAroundSqrtPriceIn, uniswapPriceAtSqrt, uniswapPriceAtTick, type UniswapPriceOrientation } from '@defi-workflow-engine/reference-compiler';
 import { fullRange } from './liquidity-position-display.ts';
 import type { LiquidityPositionView } from './liquidity-positions.ts';
@@ -15,7 +15,8 @@ import { solanaLiquidityTicks } from './solana-liquidity-authoring.ts';
 
 /** Which pool a price is needed for: the identity the surface reads (and the engine checks again before using the answer). */
 export type PoolRef =
-  | { readonly kind: 'ORCA'; readonly network: 'SOLANA'; readonly pool: string }
+  /** METEORA: the registered DLMM pool; its `tick` is a bin id. */
+  | { readonly kind: 'ORCA' | 'METEORA'; readonly network: 'SOLANA'; readonly pool: string }
   | { readonly kind: 'UNISWAP_V3'; readonly chain: string; readonly pool: string; readonly tokenA: string; readonly tokenB: string; readonly fee: number };
 /**
  * One read of a pool, as the surface reports it: `at` is the Solana slot or EVM block it was read at, `readAt` when (epoch ms). A failed read
@@ -31,7 +32,8 @@ export const POOL_PRICE_MAX_AGE_MS = 120_000;
 /** How many pools a surface reads for one message: a request touching several pools (a composition) is answered after each one's read, up to this. */
 export const POOL_READS_PER_TURN = 3;
 export const ORCA_MAINNET_POOL: PoolRef = Object.freeze({ kind: 'ORCA', network: 'SOLANA', pool: ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY.pool.address });
-export const poolRefKey = (ref: PoolRef): string => ref.kind === 'ORCA' ? `orca:${ref.network}:${ref.pool}` : `uniswap-v3:${ref.chain}:${ref.pool}:${ref.fee}`;
+export const METEORA_MAINNET_POOL: PoolRef = Object.freeze({ kind: 'METEORA', network: 'SOLANA', pool: METEORA_DLMM_MAINNET_LIQUIDITY.pool.address });
+export const poolRefKey = (ref: PoolRef): string => ref.kind !== 'UNISWAP_V3' ? `${ref.kind.toLowerCase()}:${ref.network}:${ref.pool}` : `uniswap-v3:${ref.chain}:${ref.pool}:${ref.fee}`;
 /** The newest read of exactly this pool that is still fresh at `now`, or null. A read from the future (a skewed clock) is not trusted. */
 export function poolReadFor(ref: PoolRef, reads: readonly PoolPriceRead[] | undefined, now: number): PoolPriceRead | null {
   const key = poolRefKey(ref);
@@ -45,6 +47,8 @@ const ORCA_TICK_BOUND = 443_636;
 function usable(read: GoodRead): boolean {
   if (!Number.isSafeInteger(read.tick) || !Number.isSafeInteger(read.at) || read.at <= 0) return false;
   if (read.ref.kind === 'ORCA') return Math.abs(read.tick) <= ORCA_TICK_BOUND && typeof read.price === 'string' && validPoolPrice(read.price) && orcaTickHolds(read.tick, read.price);
+  // A bin has one price: the read must state exactly it.
+  if (read.ref.kind === 'METEORA') { try { return read.price === meteoraPriceOfBin(read.tick); } catch { return false; } }
   if (typeof read.sqrtPrice !== 'string' || !/^[1-9][0-9]{0,48}$/.test(read.sqrtPrice) || read.tick < UNISWAP_MIN_TICK || read.tick >= UNISWAP_MAX_TICK) return false;
   const sqrt = BigInt(read.sqrtPrice);
   if (sqrt < UNISWAP_MIN_SQRT_RATIO || sqrt >= UNISWAP_MAX_SQRT_RATIO) return false;
@@ -62,13 +66,13 @@ function orcaTickHolds(tick: number, price: string): boolean {
 }
 /** Codes of a read that found no usable pool at this pair and fee tier (as opposed to a price that could not be read right now). */
 // A pool locked at a block boundary has never been initialized (slot0 is unlocked after every swap), so it is a missing pool too.
-const POOL_MISSING = /^(?:UNISWAP_POOL_MISMATCH|UNISWAP_CONTRACT_CODE_MISSING|UNISWAP_POOL_UNINITIALIZED|UNISWAP_POOL_LOCKED|UNISWAP_FEE_TIER_UNSUPPORTED|ORCA_POOL_INVALID|ORCA_POOL_MISMATCH)$/;
+const POOL_MISSING = /^(?:UNISWAP_POOL_MISMATCH|UNISWAP_CONTRACT_CODE_MISSING|UNISWAP_POOL_UNINITIALIZED|UNISWAP_POOL_LOCKED|UNISWAP_FEE_TIER_UNSUPPORTED|ORCA_POOL_INVALID|ORCA_POOL_MISMATCH|METEORA_POOL_MISMATCH)$/;
 export const poolMissing = (code: string): boolean => POOL_MISSING.test(code);
 /**
  * Codes another read cannot change: a deployment or code-pin integrity failure, a pool FloFi does not support as it is, a network not enabled here,
  * a pool identity the surface could not bind. FloFi says what it could not confirm, without offering "Try again".
  */
-const POOL_FINAL = /^(?:UNISWAP_UNEXPECTED_CONTRACT|UNISWAP_LIQUIDITY_NETWORK_UNSUPPORTED|CATALOG_ASSET_IDENTITY_CHANGED|ORCA_POOL_NO_LIQUIDITY|ORCA_POOL_REWARDS_UNSUPPORTED|COPILOT_POOL_IDENTITY_CHANGED|COPILOT_POOL_IDENTITY_MISSING|UNISWAP_NETWORK_UNAVAILABLE|[A-Z_]+_NOT_ENABLED|[A-Z_]+_NOT_CONFIGURED|[A-Z_]+_MISMATCH)$/;
+const POOL_FINAL = /^(?:UNISWAP_UNEXPECTED_CONTRACT|UNISWAP_LIQUIDITY_NETWORK_UNSUPPORTED|CATALOG_ASSET_IDENTITY_CHANGED|ORCA_POOL_NO_LIQUIDITY|ORCA_POOL_REWARDS_UNSUPPORTED|METEORA_POOL_REWARDS_UNSUPPORTED|METEORA_POOL_DISABLED|COPILOT_POOL_IDENTITY_CHANGED|COPILOT_POOL_IDENTITY_MISSING|UNISWAP_NETWORK_UNAVAILABLE|[A-Z_]+_NOT_ENABLED|[A-Z_]+_NOT_CONFIGURED|[A-Z_]+_MISMATCH)$/;
 export const poolRetryable = (code: string): boolean => !POOL_MISSING.test(code) && !POOL_FINAL.test(code);
 
 /** Where the current pool price sits relative to a range, as a person reads it (prices rise to the right). */
@@ -83,16 +87,19 @@ export type ResolvedRange = { readonly tickLower: number; readonly tickUpper: nu
 
 // ── Orca SOL/USDC (Solana mainnet-beta) ─────────────────────────────────────────────────────────────────────────────────────────────
 const orca = ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY;
+/** The two registered Solana pools of the same pair. */
+export type SolanaPoolKind = 'ORCA' | 'METEORA';
+const solanaPrice = (tick: number, kind: SolanaPoolKind) => kind === 'METEORA' ? meteoraPriceOfBin(tick) : orcaPrice(tick);
 const orcaPrice = (tick: number) => orcaPriceFromSqrtPrice(orcaSqrtPriceAtTick(tick), orca.token0.decimals, orca.token1.decimals);
 /** The verified Orca mainnet price (USDC per SOL) of a read; a read without a valid price is unusable. */
 export function orcaReadPrice(read: GoodRead): string {
   if (!read.price || !validPoolPrice(read.price) || !Number.isSafeInteger(read.tick)) throw new Error('COPILOT_POOL_PRICE_UNAVAILABLE');
   return read.price;
 }
-/** Orca's own tick rule: a current tick below tickLower holds only SOL (price below the range); at or above tickUpper only USDC. */
-function orcaPosition(read: GoodRead | null, tickLower: number, tickUpper: number) {
+/** Orca's own tick rule: a current tick below tickLower holds only SOL (price below the range); at or above tickUpper only USDC. A Meteora position holds its upper bin too. */
+function orcaPosition(read: GoodRead | null, tickLower: number, tickUpper: number, kind: SolanaPoolKind) {
   if (!read) return { position: null, onlyToken: null };
-  const position: RangePosition = read.tick < tickLower ? 'BELOW' : read.tick >= tickUpper ? 'ABOVE' : 'INSIDE';
+  const position: RangePosition = read.tick < tickLower ? 'BELOW' : (kind === 'METEORA' ? read.tick > tickUpper : read.tick >= tickUpper) ? 'ABOVE' : 'INSIDE';
   return { position, onlyToken: position === 'BELOW' ? orca.token0.symbol : position === 'ABOVE' ? orca.token1.symbol : null };
 }
 /**
@@ -102,19 +109,21 @@ function orcaPosition(read: GoodRead | null, tickLower: number, tickUpper: numbe
 export function orcaPercentRange(read: GoodRead, percent: string): ResolvedRange & { readonly lower: string; readonly upper: string } {
   const value = percentValue(percent), price = orcaReadPrice(read);
   const bounds = priceBoundsAround(price, -value, value);
-  return { ...orcaPriceRange(bounds.lower, bounds.upper, read), lower: bounds.lower, upper: bounds.upper, reference: price };
+  return { ...orcaPriceRange(bounds.lower, bounds.upper, read, read.ref.kind === 'METEORA' ? 'METEORA' : 'ORCA'), lower: bounds.lower, upper: bounds.upper, reference: price };
 }
 /** An explicit USDC-per-SOL range on the mainnet pool, aligned outward exactly as the exact grammar will align it. */
-export function orcaPriceRange(lower: string, upper: string, read: GoodRead | null): ResolvedRange {
+export function orcaPriceRange(lower: string, upper: string, read: GoodRead | null, kind: SolanaPoolKind = 'ORCA'): ResolvedRange {
   let ticks: { tickLower: number; tickUpper: number };
-  try { ticks = solanaLiquidityTicks({ rangeUnit: 'PRICE', lower, upper, network: 'Solana' }); } catch { throw new Error('COPILOT_RANGE_CONVERSION_INVALID'); }
-  return { ...ticks, lowerPrice: orcaPrice(ticks.tickLower), upperPrice: orcaPrice(ticks.tickUpper), reference: read ? orcaReadPrice(read) : null,
-    ...orcaPosition(read, ticks.tickLower, ticks.tickUpper) };
+  try { ticks = solanaLiquidityTicks({ rangeUnit: 'PRICE', lower, upper, network: 'Solana', ...kind === 'METEORA' ? { provider: 'Meteora DLMM' as const } : {} }); }
+  catch (cause) { throw new Error(cause instanceof Error && cause.message === 'METEORA_PRICE_RANGE_TOO_WIDE' ? cause.message : 'COPILOT_RANGE_CONVERSION_INVALID', { cause }); }
+  return { ...ticks, lowerPrice: solanaPrice(ticks.tickLower, kind), upperPrice: solanaPrice(ticks.tickUpper, kind), reference: read ? orcaReadPrice(read) : null,
+    ...orcaPosition(read, ticks.tickLower, ticks.tickUpper, kind) };
 }
 /** Explicit Orca ticks (already validated by the authoring) with their prices and position. */
-export function orcaTickRange(tickLower: number, tickUpper: number, read: GoodRead | null): ResolvedRange {
-  return { tickLower, tickUpper, lowerPrice: orcaPrice(tickLower), upperPrice: orcaPrice(tickUpper), reference: read ? orcaReadPrice(read) : null,
-    ...orcaPosition(read, tickLower, tickUpper) };
+export function orcaTickRange(tickLower: number, tickUpper: number, read: GoodRead | null, kind: SolanaPoolKind = 'ORCA'): ResolvedRange {
+  if (kind === 'METEORA' && tickUpper - tickLower >= METEORA_DLMM_MAINNET_LIQUIDITY.maximumBins) throw new Error('METEORA_PRICE_RANGE_TOO_WIDE');
+  return { tickLower, tickUpper, lowerPrice: solanaPrice(tickLower, kind), upperPrice: solanaPrice(tickUpper, kind), reference: read ? orcaReadPrice(read) : null,
+    ...orcaPosition(read, tickLower, tickUpper, kind) };
 }
 
 // ── Uniswap v3 on a catalog network (Base, Arbitrum One, Ethereum, Robinhood Chain) ─────────────────────────────────────────────────────
@@ -195,7 +204,7 @@ export type PositionRange = { readonly lower: string; readonly upper: string; re
 /** `sqrtPrice`: the raw Q96 square-root price of a Uniswap pool, read with the position; null for one that was not read, and for Orca, whose view already reads USDC per SOL. */
 export function positionRange(view: LiquidityPositionView, sqrtPrice: bigint | null): PositionRange {
   const full = fullRange(view), { token0, token1 } = view;
-  if (view.ref.protocol === 'ORCA' || readingDirection(token0.symbol, token1.symbol) === 'TOKEN0_PER_TOKEN1')
+  if (view.ref.protocol === 'ORCA' || view.ref.protocol === 'METEORA' || readingDirection(token0.symbol, token1.symbol) === 'TOKEN0_PER_TOKEN1')
     return { lower: view.lowerPrice, upper: view.upperPrice, current: view.currentPrice, base: view.price.base, quote: view.price.quote, full };
   const at = (tick: number) => uniswapPriceAtTick(tick, token0.decimals, token1.decimals, 'TOKEN1_PER_TOKEN0');
   return { lower: at(view.tickLower), upper: at(view.tickUpper), current: sqrtPrice === null ? null : uniswapPriceAtSqrt(sqrtPrice, token0.decimals, token1.decimals, 'TOKEN1_PER_TOKEN0'),

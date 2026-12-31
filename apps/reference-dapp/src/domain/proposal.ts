@@ -9,6 +9,7 @@ import { swapDetails } from './swap-authoring';
 import { bridgeDetails } from './bridge-authoring';
 import { UNIVERSAL_BRIDGE_ROUTING_LABEL, universalBridgeDetails } from './universal-bridge-authoring';
 import { liquidityDetails } from '@defi-workflow-engine/reference-linter';
+import { isSolanaPositionProtocol } from './liquidity-positions';
 import { solanaLiquidityDetails } from './solana-liquidity-authoring';
 import { uniswapLiquidityDetails } from './uniswap-liquidity-authoring';
 import { routerDetails, ROUTER_NETWORK_OPTIONS, ROUTER_ROUTING_LABEL } from './router-authoring';
@@ -67,7 +68,7 @@ export function describeProposal(before: EditorState, after: EditorState, comman
     const removed = before.workflow.nodes.filter(node => !node.actionType.startsWith('mock-') && !after.workflow.nodes.some(next => next.nodeId === node.nodeId));
     const id = position.protocol === 'UNISWAP_V3' ? `Uniswap v3 position #${position.positionId}` : `Orca position ${position.positionId}`;
     const what = operation === 'COLLECT' ? 'collect its fees and owed tokens (liquidity unchanged)' : operation === 'DECREASE' ? `remove ${partBps! / 100}% of its liquidity and collect the released tokens and fees`
-      : `remove all liquidity and collect everything owed${close ? position.protocol === 'ORCA' ? ', then close the position (rent refunded)' : ', then burn the position NFT' : '; the position NFT stays in the wallet'}`;
+      : `remove all liquidity and collect everything owed${close ? isSolanaPositionProtocol(position.protocol) ? ', then close the position (rent refunded)' : ', then burn the position NFT' : '; the position NFT stays in the wallet'}`;
     return Object.freeze([after.workflow === before.workflow ? `Revision ${before.workflow.revision} (workflow unchanged)` : `Revision ${before.workflow.revision} → ${after.workflow.revision}`,
       `${id} on ${position.network}: ${what}`,
       `Position step: ${pool.token0.symbol}/${pool.token1.symbol} fee ${pool.feeTier / 10_000}%, ticks ${pool.tickLower} to ${pool.tickUpper}; owner ${position.owner}; slippage ${pool.slippageBps} bps` +
