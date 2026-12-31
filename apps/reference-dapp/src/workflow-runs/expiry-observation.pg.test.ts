@@ -48,14 +48,16 @@ describe('expired confirm-mode owner steps', () => {
       expect(await h.store.openWithoutWork(100, new Date(after.getTime() + 2 * ADVANCE_REARM_COOLDOWN_MS))).not.toContain(run.runId);
     } finally { await t.drop(); }
   });
-  it('a step with a recorded flow run (refused before sending) stays observed past its expiry: never stopped on absence of a submission', async () => {
+  it('parks an expired refusal without closing it, but keeps observing an unanswered wallet request', async () => {
     const t = await createTestDatabase();
     try {
       const h = await workflowRunHarness(t.db, { delegation: false }), { run, approval } = await loaded(h);
-      h.flows.ownerExecutes('base-sepolia-swap', h.evm.address, approval.composed.steps[0]!.workflow, 'REFUSED_BEFORE_SUBMISSION');
+      const attempt = h.flows.ownerExecutes('base-sepolia-swap', h.evm.address, approval.composed.steps[0]!.workflow, 'REFUSED_BEFORE_SUBMISSION');
       const after = new Date(run.expiresAt.getTime() + OWNER_STEP_EXPIRY_GRACE_MS + 3_600_000);
-      expect(await advanceRun(deps(h, after), run.runId)).toMatchObject({ state: 'RUNNING' });
+      expect(await advanceRun(deps(h, after), run.runId)).toMatchObject({ state: 'RUNNING', retryMs: null });
       expect((await h.store.steps(run.runId))[0]!.state).toBe('AWAITING_OWNER');
+      Object.assign(attempt, { status: 'PREPARED', errorCode: null, attempts: [{ state: 'PREPARED', transactionHash: null }] });
+      expect(await advanceRun(deps(h, after), run.runId)).toMatchObject({ state: 'RUNNING', retryMs: expect.any(Number) });
     } finally { await t.drop(); }
   });
   it('when more of the owner\'s runs of the flow exist than are read, absence proves nothing: the step stays observed', async () => {
@@ -118,6 +120,30 @@ describe('stopped advance items are re-armed only for a legitimate recovery cond
       expect(await h.store.openWithoutWork(100, new Date(run.expiresAt.getTime() + 120_000))).not.toContain(run.runId);
       // The loaded step may have been signed: after the cooldown it is observed again, at most once per stopped item.
       expect(await h.store.openWithoutWork(100, new Date(run.expiresAt.getTime() + 60_000 + ADVANCE_REARM_COOLDOWN_MS))).toContain(run.runId);
+      // The last cooldown can straddle the grace boundary. One final pass can now prove expiry.
+      const graceEnd = run.expiresAt.getTime() + OWNER_STEP_EXPIRY_GRACE_MS;
+      await stopped(t, h, run.runId, new Date(graceEnd - 1));
+      const finalCheck = new Date(graceEnd + ADVANCE_REARM_COOLDOWN_MS);
+      expect(await h.store.openWithoutWork(100, finalCheck)).toContain(run.runId);
+      expect(await advanceRun(deps(h, finalCheck), run.runId)).toMatchObject({ state: 'FAILED', code: 'WORKFLOW_RUN_EXPIRED' });
+    } finally { await t.drop(); }
+  });
+  it('an expired owner wait exhausted by age at delivery 481 gets no further budget after grace without new evidence', async () => {
+    const t = await createTestDatabase();
+    try {
+      const h = await workflowRunHarness(t.db, { delegation: false }), { run, approval } = await loaded(h);
+      h.flows.ownerExecutes('base-sepolia-swap', h.evm.address, approval.composed.steps[0]!.workflow, 'REFUSED_BEFORE_SUBMISSION');
+      const stop = new Date(Math.max((await lastEventAt(h, run.runId)).getTime(), run.expiresAt.getTime()) + OWNER_STEP_EXPIRY_GRACE_MS + 1);
+      await stopped(t, h, run.runId, stop);
+      await t.db.query(`UPDATE work_items SET deliveries = 481, created_at = $2 WHERE dedupe_key = $1`, [run.runId, new Date(stop.getTime() - 7 * 86400_000 - 1)]);
+      expect(await h.store.openWithoutWork(100, new Date(stop.getTime() + ADVANCE_REARM_COOLDOWN_MS))).not.toContain(run.runId);
+      expect(await currentStep({ ...h.runs, now: () => stop }, run, [h.evm, h.sol])).toBeNull();
+      expect((await t.db.query('SELECT state FROM work_items WHERE dedupe_key = $1', [run.runId])).rows).toEqual([{ state: 'DEAD' }]);
+      expect((await h.store.byId(run.runId))?.state).toBe('RUNNING'); // no proof of non-submission
+      // An observation that finished normally after grace must not loop either.
+      await t.db.query(`INSERT INTO work_items (tenant_id, kind, dedupe_key, run_id, payload, state, deliveries, completed_at)
+        VALUES ($1, $2, $3, NULL, jsonb_build_object('runId', $3::text), 'DONE', 1, $4)`, [h.d.tenantId, WORKFLOW_RUN_ADVANCE_KIND, run.runId, stop]);
+      expect(await h.store.openWithoutWork(100, new Date(stop.getTime() + ADVANCE_REARM_COOLDOWN_MS))).not.toContain(run.runId);
     } finally { await t.drop(); }
   });
   it('completed runs with historical stopped items are never re-armed', async () => {

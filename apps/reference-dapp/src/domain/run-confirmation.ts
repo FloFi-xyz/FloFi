@@ -43,6 +43,8 @@ const mayHaveExecuted = (run: Run, step: Run['steps'][number]) => {
 export function runOutcome(run: Run, error: string | null = null): RunOutcome {
   const done = reconciled(run), total = run.steps.length;
   if (run.state === 'COMPLETED') return total > 0 && done === total ? 'COMPLETED' : done > 0 ? 'PARTIAL' : 'OPEN';
+  if (run.state === 'CANCELLED' && !done && run.steps.some(step => mayHaveExecuted(run, step))) return 'UNKNOWN';
+  if (run.state === 'CANCELLED' && run.code === 'WALLET_REQUEST_REJECTED' && !sentAny(run)) return 'REJECTED';
   if (run.state === 'CANCELLED') return done > 0 ? 'PARTIAL' : 'ENDED';
   if (done === 0 && ['HALTED', 'FAILED', 'EXPIRED'].includes(run.state) && run.steps.some(step => mayHaveExecuted(run, step))) return 'UNKNOWN';
   if (run.state === 'HALTED') return run.halted === 'PARTIAL' || done > 0 ? 'PARTIAL' : run.halted === 'NOTHING_SENT' ? 'NOT_SENT' : 'FAILED';
@@ -139,7 +141,8 @@ export function runConfirmation(run: Run, outcome: RunOutcome, language: Convers
     case 'NOT_SENT':
       return { text: t('Not sent: nothing of this workflow reached the network, and your funds stay in your wallet.'), notes: [], explorer: [] };
     case 'REJECTED':
-      return { text: t('You declined the request in your wallet. Nothing was sent. You can authorize again; the workflow can be ended once the prepared request expires.'), notes: [], explorer: [] };
+      return { text: run.state === 'CANCELLED' ? t('You declined the request in your wallet. Nothing was sent.')
+        : t('You declined the request in your wallet. Nothing was sent. You can authorize again; the workflow can be ended once the prepared request expires.'), notes: [], explorer: [] };
     case 'PENDING': {
       const awaited = run.groups.find(g => g.delivery?.state === 'AWAITING_DESTINATION' && (g.state === 'SUBMITTED' || g.state === 'UNCERTAIN'));
       return awaited?.delivery && run.state !== 'ATTENTION'

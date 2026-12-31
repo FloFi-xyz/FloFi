@@ -309,7 +309,9 @@ export function createBackend(options: BackendOptions) {
           const walletRefusal = await walletRequestRefusal(flow, method, args, tenantId, principal, developerLive, snapshot);
           if (walletRefusal) return { ok: false, code: walletRefusal } as const;
           const boundArgs = snapshot && args.length === 3 ? [...args, snapshot.review.commitment] : args;
-          const value = await withReadRecovery(flow, method, () => service(flow, tenantId).call(method, boundArgs), { onRetry: code => logger.info('flow.read_retried', { flow, action: method, code }) });
+          const call = () => withReadRecovery(flow, method, () => service(flow, tenantId).call(method, boundArgs), { onRetry: code => logger.info('flow.read_retried', { flow, action: method, code }) });
+          const value = method === 'reserves' && flow.endsWith('-aave')
+            ? await measureQuoteRpc(call, metrics => logger.info('flow.reserves_rpc', { flow, ...metrics })) : await call();
           await recordCreatedOrigin(flow, method, value, tenantId, surface);
           await platformFees.recordReviewedFee(flow, method, args, value, tenantId);
           return { ok: true, value } as const;
@@ -395,9 +397,15 @@ export function createBackend(options: BackendOptions) {
         const gone = new Promise<FlowResult>(resolve => abandoned.signal.addEventListener('abort', () => resolve({ ok: false, code: stopCode }), { once: true }));
         try {
           // Inside the try: a transport that cannot be built (e.g. an invalid RPC URL) is this preview's classified refusal, never a rejection.
-          const deps = previewTransport(depsFor(flow, true), abandoned.signal);
+          const reads = previewTransport(depsFor(flow, true), abandoned.signal), catalog = reads.catalog;
+          const deps = flow === 'base-swap' && catalog ? { ...reads, catalog: (chain: string) =>
+            withSpan(logger, 'flow.preview_catalog', { flow, purpose }, () => catalog(chain)) } : reads;
           const compute = async (): Promise<FlowResult> => {
-            if (purpose === 'SIMULATION') return { ok: true, value: await definition.create(previewStorage(), deps, {}).call(method, args) };
+            if (purpose === 'SIMULATION') {
+              const simulate = () => definition.create(previewStorage(), deps, {}).call(method, args);
+              return { ok: true, value: flow === 'base-swap'
+                ? await measureQuoteRpc(simulate, metrics => logger.info('flow.preview_rpc', { flow, purpose, ...metrics })) : await simulate() };
+            }
             if (purpose === 'SLIPPAGE') return { ok: true, value: await jupiterSlippagePreview(args[0], deps.http) };
             const quote = definition.quote;
             if (quote) return { ok: true, value: await measureQuoteRpc(() => quote(args[0] as SemanticWorkflow, deps),
@@ -773,13 +781,15 @@ export function createBackend(options: BackendOptions) {
         const record = await svc.load(runId);
         if (!definition.needsObservation(record)) { await settle({ outcome: 'DONE' }); reconciled = true; return; }
         const read = svc.progress?.(record) ?? null, before = JSON.stringify(record);
+        const started = performance.now();
         const next = await svc.observe(runId) as { error?: string | null; verdict?: string; phase?: string; source?: { confirmedAt?: string } | null;
           observation?: { outcome: string; reason: string }; progress?: { status?: string } | null };
+        const observation_ms = Math.round(performance.now() - started);
         const pending = definition.needsObservation(next), scanned = svc.progress?.(next) ?? null;
         progressed = pending && scanned !== null && (read === null || scanned > read);
         // An observation that found nothing new, of a run nothing has moved for a while, is repeated less often (`QUIET_CADENCE`).
         const quietMs = pending && !progressed && item.deliveries > 1 && JSON.stringify(next) === before ? await quietFor(item.tenantId, runId) : 0;
-        log.info('reconcile.observed', { flow, run_id: runId, reconciliation_state: next.verdict ?? null, error_code: next.error ?? null,
+        log.info('reconcile.observed', { flow, observation_ms, run_id: runId, reconciliation_state: next.verdict ?? null, error_code: next.error ?? null,
           ...scanned !== null && pending ? { scanned_block: scanned, progressed } : {}, ...quietMs ? { quiet_ms: quietMs } : {},
           observation_outcome: next.observation?.outcome ?? null, observation_reason: next.observation?.reason ?? null, still_pending: pending });
         const reason = next.observation?.reason ?? next.error ?? 'OBSERVATION_PENDING';
@@ -796,6 +806,7 @@ export function createBackend(options: BackendOptions) {
         // BUILD-BITCOIN-WALLET-003: an unresolved Bitcoin transfer outlives any one work item's budget (a dropped transaction stays unresolved until a
         // conflicting spend is final). Before the item would be dead-lettered, it ends DONE and the sweeper re-creates a fresh reconcile item from the
         // run's durable `needs_observation`: observation continues with the browser closed. Nothing is rebroadcast; only the owner can resend.
+        if (pending && flow.endsWith('-transfer')) log.info('reconcile.transfer_wait', { flow, proposed_delay_ms: delayMs, observation_reason: next.observation?.reason ?? next.error ?? 'OBSERVATION_PENDING' });
         await settle(pending ? { outcome: 'RETRY', delayMs, reason } : { outcome: 'DONE' });
         if (!pending) { reconciled = true; if (item.deliveries > 1) log.info('reconcile.settled', { flow, run_id: runId, reconciliation_state: next.verdict ?? null, delivery: item.deliveries,
           age_ms: Date.now() - item.createdAt.getTime() }); }

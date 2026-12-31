@@ -298,6 +298,22 @@ function vercelCost(value: unknown): bigint {
 }
 const vercelLedgerAmount = (cost: bigint) => decimal(divide(cost, 100_000_000n));
 
+// Resolve each end independently: a Los Angeles billing day can span 23 or 25 hours.
+const pacificHour = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: '2-digit', hourCycle: 'h23' });
+function vercelMidnight(day: string): string {
+  if (!validDay(day)) return invalid();
+  for (const hour of ['07', '08']) {
+    const instant = `${day}T${hour}:00:00Z`;
+    if (pacificHour.format(new Date(instant)) === '00') return instant;
+  }
+  return invalid();
+}
+function vercelDay(value: unknown): string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T0[78]:00:00(?:\.0{1,9})?Z$/.test(value)
+    || !validDay(value.slice(0, 10)) || pacificHour.format(new Date(value)) !== '00') return invalid();
+  return value.slice(0, 10);
+}
+
 function vercelResult(raw: string, period: Period) {
   const rows = raw.split(/\r?\n/);
   if (rows.length > 30_000) return invalid();
@@ -319,19 +335,19 @@ function vercelResult(raw: string, period: Period) {
   for (const line of rows) {
     if (!line.trim()) continue;
     if (line.length > 32_768) return invalid();
-    // The documented format is a decimal string. Preserve numeric JSON tokens
-    // verbatim as well, using the pinned Node runtime's reviver source.
+    // Preserve numeric FOCUS tokens verbatim alongside decimal strings.
     const row = financialJson(line, (key, value: unknown, context?: { source?: string }) =>
       key === 'BilledCost' && typeof value === 'number' ? context?.source : value);
     if (!record(row)) return invalid();
     if (row.SubAccountId !== VERCEL_FINANCIAL_TEAM || vercelTags(row.Tags)?.ProjectId !== VERCEL_FINANCIAL_PROJECT) { sharedExcluded = true; continue; }
-    const from = boundary(row.ChargePeriodStart), to = boundary(row.ChargePeriodEnd);
+    const from = vercelDay(row.ChargePeriodStart), to = vercelDay(row.ChargePeriodEnd);
     if (to !== addDays(from, 1) || !contains(period, { from, to })) { nonDailyExcluded = true; continue; }
     if (typeof row.BillingCurrency !== 'string' || !/^[A-Z]{3}$/.test(row.BillingCurrency)) return invalid();
     const cost = vercelCost(row.BilledCost), currency = row.BillingCurrency;
     // The stream has no charge-ID field. A duplicate complete row is
     // ambiguous, so refuse the snapshot instead of recording it twice.
-    const identity = JSON.stringify(Object.keys(row).sort().map(key => [key, key === 'BilledCost' ? cost.toString() : row[key]]));
+    const identity = JSON.stringify(Object.keys(row).sort().map(key => [key, key === 'BilledCost' ? cost.toString()
+      : key === 'ChargePeriodStart' ? from : key === 'ChargePeriodEnd' ? to : row[key]]));
     if (seen.has(identity)) return invalid();
     seen.add(identity);
     const service = providerLabel(row.ServiceName, 'Vercel');
@@ -381,7 +397,7 @@ const vercel: FinancialSyncAdapter = {
   async read(input) {
     const key = required(input.env.FLOFI_FINOPS_VERCEL_BILLING_TOKEN);
     const url = new URL('https://api.vercel.com/v1/billing/charges');
-    url.search = new URLSearchParams({ teamId: VERCEL_FINANCIAL_TEAM, from: dateTime(input.period.from), to: dateTime(input.period.to) }).toString();
+    url.search = new URLSearchParams({ teamId: VERCEL_FINANCIAL_TEAM, from: vercelMidnight(input.period.from), to: vercelMidnight(input.period.to) }).toString();
     const raw = await requestFinancial(url, { headers: bearer(key) }, input.fetch, input.signal, 3_000_000, vercelNotFound);
     return vercelResult(raw, input.period);
   },

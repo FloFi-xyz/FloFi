@@ -122,6 +122,7 @@ describe('BUILD-FLOFI-EXECUTION-RECONCILIATION-003: a transfer whose checks ran 
     await w.pass();
     expect(await s.run()).toMatchObject({ status: 'PENDING', error_code: 'TRANSFER_RELAY_SCAN_UNAVAILABLE', needs_observation: true, has_evidence: false });
     expect((await s.items()).at(-1)!.delay).toBeGreaterThan(45 * 60);
-    expect(s.lines.filter(l => l.event === 'reconcile.observed').at(-1)).toMatchObject({ still_pending: true, quiet_ms: expect.any(Number) });
+    expect(s.lines.filter(l => l.event === 'reconcile.observed').at(-1)).toMatchObject({ still_pending: true, quiet_ms: expect.any(Number), observation_ms: expect.any(Number) });
+    expect(s.lines.filter(l => l.event === 'reconcile.transfer_wait').at(-1)).toMatchObject({ proposed_delay_ms: expect.any(Number), observation_reason: expect.any(String) });
   }, 120_000);
 });

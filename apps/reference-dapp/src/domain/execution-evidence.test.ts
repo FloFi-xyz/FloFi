@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { projectExecutionEvidence } from './execution-evidence';
 import { projectExecutionLifecycle, type ExecutionLifecycleSource } from './execution-lifecycle';
 import { reviewFixture } from '../test-utils/review-fixture';
-import { baseAssetRegistry } from '@defi-workflow-engine/action-registry';
+import { restoredSupply } from './aave-receipt';
+import { AAVE_V3_LENDING_PROFILES, AAVE_V3_BASE_SEPOLIA, baseAssetRegistry } from '@defi-workflow-engine/action-registry';
 
 const approvalHash = '0x' + 'a'.repeat(64), actionHash = '0x' + 'b'.repeat(64), destinationHash = '0x' + 'c'.repeat(64);
 const bundle = { evidenceBundleId: 'recorded-evidence', manifestHash: 'recorded-manifest', outcome: 'RECONCILED', receipts: [], reconciliation: { limitations: ['Existing evidence limitation'] } };
@@ -107,8 +108,22 @@ describe('recorded execution evidence projection', () => {
     const fixture = reviewFixture(), progress = projectExecutionLifecycle(fixture.workflow, fixture.context, publicSource());
     return projectExecutionEvidence(source(kind, state), { ...progress, local: kind.startsWith('fork-'), runKey: 'recorded-run' });
   }
+  it('KAN-162 uses the reconciled reserve and exact units before and after reload, including every registered precision', () => {
+    for (const { chain, asset, symbol, decimals } of AAVE_V3_LENDING_PROFILES) {
+      const amount = decimals < 6 ? '1' : String(15n * 10n ** BigInt(decimals - 6));
+      const expected = (decimals >= 6 ? '0.000015' : decimals === 0 ? '1' : '0.' + '1'.padStart(decimals, '0')) + ' ' + symbol;
+      const record = { format: 'gryloo.supply-run.v1', id: 'original', verdict: 'RECONCILED', evidence: { bundleHash: 'proof' },
+        review: { chain, asset, account: 'owner', amount }, attempts: [{ step: 'SUPPLY', state: 'CONFIRMED', reconciled: true, transactionHash: actionHash }],
+        observations: [{ receipt: { transactionHash: actionHash }, verdict: 'RECONCILED', reason: 'SUPPLY_TRANSACTION_AND_POSITION_VERIFIED', delta: amount, prePosition: { balance: amount }, postPosition: { balance: '1' } }] };
+      expect(observed('supply', { record }).operations.SUPPLY?.values).toEqual([
+        { label: 'Position change', value: expected }, { label: 'Actual supplied', value: expected }]);
+      expect(restoredSupply(structuredClone(record), 'original', chain, asset)).toEqual({ symbol, decimals, position: amount, actual: amount });
+      expect(restoredSupply(record, 'other', chain, asset)).toBeNull();
+      expect(restoredSupply(record, 'original', chain, 'unknown')).toBeNull();
+    }
+  });
   it.each(['SUPPLY', 'BORROW', 'REPAY', 'WITHDRAW'])('uses real %s token balance changes rather than requested amounts', step => {
-    const result = observed('supply', { record: { review: { account: 'wallet', chain: 'eip155:84532', amount: '100000000' },
+    const result = observed('supply', { record: { review: { account: 'wallet', chain: 'eip155:84532', asset: AAVE_V3_BASE_SEPOLIA.asset, amount: '100000000' },
       attempts: [{ step, state: 'CONFIRMED', transactionHash: actionHash, reconciled: true }],
       observations: [{ receipt: { transactionHash: actionHash }, verdict: 'RECONCILED', cost: '100000000000000', delta: '99000000', prePosition: { balance: '200000000' }, postPosition: { balance: step === 'BORROW' || step === 'WITHDRAW' ? '299000000' : '101000000' } }],
     } });

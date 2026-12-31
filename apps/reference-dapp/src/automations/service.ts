@@ -754,13 +754,24 @@ export function createAutomationService(deps: ServiceDeps) {
       // handoffs independently of the short history window and share each run lookup across proposals.
       const beside = started(Promise.all([capabilities(owner, account, held), telegram ? targetsOf(deps.db, config.tenantId, owner, now) : [],
         telegram ? accountNotifications(owner, account, now, held) : null, telegram && unnamed && held.links().then(async links => links ? { heldByAccount: await held.holder() !== null } : null)]));
-      const [rules, occurrences, applied] = await Promise.all([store.listRules(owner), store.listOccurrences(owner, { limit: 60 }, now), store.listOccurrences(owner, { applied: true, limit: 200 }, now)]);
+      const timed = async <T>(kind: string, read: () => Promise<T>) => {
+        const start = performance.now();
+        try { return await read(); }
+        finally { deps.log.info('automation.overview_read', { kind, duration_ms: Math.round(performance.now() - start) }); }
+      };
+      const [rules, occurrences, applied] = await Promise.all([timed('RULES', () => store.listRules(owner)),
+        timed('OCCURRENCES', () => store.listOccurrences(owner, { limit: 60 }, now)),
+        timed('APPLIED', () => store.listOccurrences(owner, { applied: true, limit: 200 }, now))]);
       const owned = new Map(rules.map(r => [r.ruleId, r]));
       const reads = onceEachRun(deps.runtime), editOf = (o: OccurrenceRecord) => edited.get(o.ruleId) ?? null;
       // Only the evidence of a condition can have outlived the comparisons it names.
-      const edited: ReadonlyMap<string, Date> = [...occurrences, ...applied].some(o => evidenceOf(o.observation) || guardianReport(o.observation)?.targets.some(target => target.network === PORTFOLIO_TARGET)) ? await store.lastEdits(owner) : new Map();
+      const needsEdits = [...occurrences, ...applied].some(o => evidenceOf(o.observation) || guardianReport(o.observation)?.targets.some(target => target.network === PORTFOLIO_TARGET));
       const open = occurrences.filter(o => o.state === 'PENDING_OWNER' || o.state === 'APPROVAL_CREATED');
-      const [notified, asHeld] = await Promise.all([notificationsOf(owner, occurrences.slice(0, 30)), asHeldNow(owner, rules), catalogsOf(rules)]);
+      const [edited, notified, asHeld] = await Promise.all([
+        needsEdits ? timed('EDITS', () => store.lastEdits(owner)) : new Map<string, Date>(),
+        timed('NOTIFICATIONS', () => notificationsOf(owner, occurrences.slice(0, 30))),
+        timed('HOLDINGS', () => asHeldNow(owner, rules)), timed('CATALOGS', () => catalogsOf(rules)),
+      ]);
       const pending = await Promise.all(open.map(o => occurrenceView(o, owned, true, notified, reads, editOf(o))));
       const history = occurrences.filter(o => !open.includes(o)).slice(0, 20);
       const live = new Set(applied.map(o => o.occurrenceId));

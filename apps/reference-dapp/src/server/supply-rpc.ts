@@ -7,7 +7,7 @@
  */
 import { aaveLendingProfile, AAVE_V3_BASE, AAVE_V3_BASE_SEPOLIA, AAVE_V3_ETHEREUM_SEPOLIA, type AaveLendingProfile } from '@defi-workflow-engine/action-registry';
 import type { SupplyRpc } from '@defi-workflow-engine/reference-compiler';
-import { READ_ABANDONED, readPacingFor } from './public-testnet-rpc.ts';
+import { currentReadMetrics, READ_ABANDONED, readPacingFor } from './public-testnet-rpc.ts';
 
 const methods = new Set(['eth_chainId', 'eth_blockNumber', 'eth_getBlockByNumber', 'eth_getCode', 'eth_getStorageAt', 'eth_call', 'eth_simulateV1',
   'eth_getBalance', 'eth_getTransactionCount', 'eth_estimateGas', 'eth_gasPrice', 'eth_maxPriorityFeePerGas', 'eth_getTransactionByHash', 'eth_getTransactionReceipt']);
@@ -53,12 +53,16 @@ export function createSupplyReadRpc(harness: boolean, profile: AaveLendingProfil
       if (wait > 0) await pause(wait);
       abandoned();
       lastStart = Date.now();
-      let response: Response;
+      let response: Response, text: string;
+      const metrics = currentReadMetrics(), start = performance.now();
+      if (metrics) { metrics.requests++; metrics.wire_calls++; }
       try {
         response = await fetch(endpoint, { method: 'POST', cache: 'no-store', signal: gone ? AbortSignal.any([AbortSignal.timeout(15_000), gone]) : AbortSignal.timeout(15_000), headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+        text = await response.text();
       } catch (cause) { if (gone?.aborted) throw new Error(READ_ABANDONED, { cause }); throw cause; }
-      const text = await response.text(); if (text.length > 1_048_576) throw new Error('SUPPLY_RPC_RESPONSE_TOO_LARGE');
+      finally { if (metrics) metrics.provider_ms += Math.round(performance.now() - start); }
+      if (text.length > 1_048_576) throw new Error('SUPPLY_RPC_RESPONSE_TOO_LARGE');
       const value: unknown = JSON.parse(text);
       const throttled = response.status === 429 || !!value && typeof value === 'object' && 'error' in value && !!value.error && typeof value.error === 'object' &&
         'code' in value.error && value.error.code === -32005;
@@ -74,8 +78,11 @@ export function createSupplyReadRpc(harness: boolean, profile: AaveLendingProfil
   };
   // P0 catalog reliability: a read whose caller stopped waiting (an abandoned preview) is dropped when its turn comes, never sent.
   return (method: string, params: readonly unknown[], context?: { readonly signal?: AbortSignal }) => {
+    const metrics = currentReadMetrics(), start = performance.now();
+    if (metrics) metrics.logical_calls++;
     const result = queue.then(() => context?.signal?.aborted ? Promise.reject(new Error(READ_ABANDONED)) : read(method, params, context?.signal));
-    queue = result.catch(() => undefined); return result;
+    queue = result.catch(() => undefined);
+    return metrics ? result.finally(() => { metrics.paced_ms += Math.round(performance.now() - start); }) : result;
   };
 }
 /**

@@ -33,6 +33,13 @@ export type FlowRuntimeMode = 'live' | 'harness' | 'off';
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
 const classified = (error: unknown, fallback: string) => error instanceof Error && CODE.test(error.message) ? error.message : fallback;
 
+// Join only simultaneous public reads. No result survives completion, including failures.
+// Identity objects are request-local. Never join different identities, transports or runtime configurations.
+const publicReads = new WeakMap<Env, Map<string, {
+  started: number; transport: typeof fetch; identity: BetaRequestIdentity | null; base: string | undefined; token: string | undefined;
+  result: Promise<FlowResult<unknown>>;
+}>>();
+
 export function flowRuntimeKind(env: Env): FlowRuntimeKind {
   if (env.API_BASE_URL) return 'remote';
   const embedded = env.FLOFI_RUNTIME === 'embedded';
@@ -124,8 +131,27 @@ export async function cloudFlow<T>(flow: FlowName, method: string, args: readonl
   if (kind === 'local') return null;
   if (kind === 'unconfigured') return { ok: false, code: 'CLOUD_RUNTIME_NOT_CONFIGURED' };
   let result: FlowResult<T>;
-  if (kind === 'remote') result = await callCloudFlow<T>(flow, method, args, { ...options, env, principal });
-  else {
+  if (kind === 'remote') {
+    const read = () => callCloudFlow<T>(flow, method, args, { ...options, env, principal });
+    const share = (method === 'mode' && !args.length || method === 'reserves' && flow.endsWith('-aave') && args.length === 1
+      && typeof args[0] === 'string' && /^eip155:[0-9]{1,16}$/.test(args[0]))
+      && !principal && !options.signal && !options.developerLive && !options.surface && !options.correlationId
+      && options.maxAttempts === undefined && options.timeoutMs === undefined;
+    if (!share) result = await read();
+    else {
+      const key = JSON.stringify([flow, method, args]), transport = options.transport ?? fetch, identity = options.betaIdentity ?? null;
+      let pending = publicReads.get(env);
+      if (!pending) { pending = new Map(); publicReads.set(env, pending); }
+      // Join one burst only. A stalled transport or retry may outlive the snapshot itself.
+      const hit = pending.get(key), started = performance.now();
+      if (hit && started - hit.started < 100 && hit.identity === identity && hit.transport === transport && hit.base === env.API_BASE_URL && hit.token === env.API_AUTH_TOKEN)
+        return structuredClone(await hit.result) as FlowResult<T>;
+      if (hit || pending.size >= 128) return read();
+      const request = read();
+      pending.set(key, { started, transport, identity, base: env.API_BASE_URL, token: env.API_AUTH_TOKEN, result: request });
+      try { return await request; } finally { pending.delete(key); }
+    }
+  } else {
     try { result = await (await embeddedRuntime(env)).backend.callFlow(flow, method, args, undefined, principal, options.betaIdentity, options.developerLive,
       options.surface ?? null) as FlowResult<T>; }
     catch (error) { return { ok: false, code: classified(error, 'CLOUD_RUNTIME_UNAVAILABLE') }; }

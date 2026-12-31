@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** BUILD AAVE-V3-EXPANSION-001: completed sequence steps are restored after a refresh only when their own durable records prove them. */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { visibleSupply } from './aave-receipt';
 import { NATIVE_ETH } from './public-testnet-swap';
 import { checkFundedBridge } from './bridge-estimate';
 import type { DiscoveryResult } from '../server/universal-router/discovery';
@@ -31,6 +32,24 @@ const swapRecord = (workflowId: string, nodeId: string, received = '310000000000
   outcome: { inputSpent: '100000000', outputReceived: received }, attempts: [{ account: OWNER.toUpperCase().replace('0X', '0x') }], ...extra });
 
 describe('BUILD AAVE-V3-EXPANSION-001 sequence restoration after a refresh', () => {
+  it('KAN-162 restores Supply from the same final record without using the pointer as financial evidence', async () => {
+    const { s, sequence, swapNode } = composed(), step = sequence.steps[1]!, hash = '0x' + '1'.repeat(64);
+    const pointers = [{ nodeId: swapNode.nodeId, node: stepNodeKey(swapNode), kind: 'public', runKey: 'swap', received: null },
+      { nodeId: step.nodeId, node: stepNodeKey(s.workflow.nodes.find(n => n.nodeId === step.nodeId)!), kind: 'supply', runKey: 'supply', received: null }];
+    const record = { format: 'gryloo.supply-run.v1', id: 'supply', verdict: 'RECONCILED', review: { chain: step.chainId, account: OWNER,
+      asset: WETH, workflow: step.projection, amount: '15000000000000' },
+      attempts: [{ step: 'SUPPLY', state: 'CONFIRMED', reconciled: true, transactionHash: hash }],
+      observations: [{ verdict: 'RECONCILED', reason: 'SUPPLY_TRANSACTION_AND_POSITION_VERIFIED', receipt: { transactionHash: hash }, delta: '14999999999999' }] };
+    const reload = (id: string) => proveCompletions(pointers, s.workflow, sequence,
+      async kind => kind === 'public' ? swapRecord(s.workflow.workflowId, swapNode.nodeId) : { ...record, id });
+    const completion = (await reload('supply')).proven[1];
+    expect(visibleSupply(completion, null)).toBeUndefined();
+    expect(visibleSupply(completion, '0x' + '0'.repeat(40))).toBeUndefined();
+    expect(visibleSupply(completion, OWNER)).toMatchObject({ actual: '15000000000000' });
+    expect(completion).toMatchObject({ received: null,
+      supplyReceipt: { symbol: 'WETH', decimals: 18, actual: '15000000000000', position: '14999999999999' } });
+    expect((await reload('another')).proven[1]?.supplyReceipt).toBeUndefined();
+  });
   it('restores a completed swap from its own reconciled record, recomputing the delivered WETH that funds the Supply', async () => {
     const { s, sequence, swapNode } = composed();
     const stored: StoredCompletion[] = [{ nodeId: swapNode.nodeId, node: stepNodeKey(swapNode), kind: 'public', runKey: 'exec-0001', received: '31000000000000000' }];

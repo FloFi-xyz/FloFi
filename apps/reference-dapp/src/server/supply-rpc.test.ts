@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AAVE_V3_BASE_SEPOLIA, AAVE_V3_ETHEREUM_SEPOLIA, ETHEREUM_SEPOLIA_TRANSFER } from '@defi-workflow-engine/action-registry';
 import { createLendingReadRpcs, createSupplyReadRpc, supplyRpcUrl } from './supply-rpc';
+import { measureQuoteRpc } from './public-testnet-rpc';
 import { createNativeTransferReadRpc } from './robinhood-rpc';
 
 /** A scripted JSON-RPC endpoint: answers eth_chainId with `chain` and records every URL and method. */
@@ -21,7 +22,10 @@ describe('chain-bound Aave read clients', () => {
   it('reads Ethereum Sepolia from its own endpoint and accepts only chain 0xaa36a7', async () => {
     const requests = endpoint('0xaa36a7');
     const rpc = createSupplyReadRpc(true, AAVE_V3_ETHEREUM_SEPOLIA);
-    expect(await rpc('eth_chainId', [])).toBe('0xaa36a7');
+    const report = vi.fn();
+    expect(await measureQuoteRpc(() => rpc('eth_chainId', []), report)).toBe('0xaa36a7');
+    expect(report).toHaveBeenCalledWith({ logical_calls: 1, wire_calls: 1, requests: 1, batch_requests: 0, fallbacks: 0,
+      provider_ms: expect.any(Number), paced_ms: expect.any(Number) });
     expect(await rpc('eth_blockNumber', [])).toBe('0x1');
     expect(requests.map(request => request.url)).toEqual(['http://127.0.0.1:8549/ethereum-sepolia', 'http://127.0.0.1:8549/ethereum-sepolia']);
   });
@@ -51,7 +55,10 @@ describe('chain-bound Aave read clients', () => {
   it('accepts only an HTTPS override without credentials, and uses the public endpoint by default', () => {
     expect(supplyRpcUrl(AAVE_V3_ETHEREUM_SEPOLIA, undefined)).toBe('https://ethereum-sepolia-rpc.publicnode.com');
     expect(supplyRpcUrl(AAVE_V3_ETHEREUM_SEPOLIA, 'https://sepolia.example.org/rpc')).toBe('https://sepolia.example.org/rpc');
-    for (const bad of ['http://sepolia.example.org', 'https://user:pass@sepolia.example.org', 'https://sepolia.example.org/#x', 'not a url', 'wss://sepolia.example.org'])
+    const withUserInfo = new URL('https://sepolia.example.org');
+    withUserInfo.username = 'fixture';
+    withUserInfo.password = '<test password>';
+    for (const bad of ['http://sepolia.example.org', withUserInfo.href, 'https://sepolia.example.org/#x', 'not a url', 'wss://sepolia.example.org'])
       expect(() => supplyRpcUrl(AAVE_V3_ETHEREUM_SEPOLIA, bad)).toThrow('SUPPLY_RPC_CONFIGURATION_INVALID');
   });
   it('builds one client per registered profile, keyed by CAIP-2 chain', () => {

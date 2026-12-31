@@ -14,7 +14,7 @@
 import { CERTIFIED_FORWARD_MIGRATIONS, SHIPPED_MIGRATIONS, type Database, type Queryable, type Row } from '@defi-workflow-engine/cloud-runtime';
 import type { StrategyInput, StrategySpec } from '../engine/strategy-spec';
 import type { ApprovalRequesterKind, RequesterScope, WalletRef } from '../platform/handoff-store.ts';
-import { CLOSED_BATCH_RETRY_MS, CLOSED_BATCH_WATCH_MS, ADVANCE_REARM_COOLDOWN_MS, CIRCLE_OPERATION_NOT_INCLUDED, WALLET_BATCH_ANSWER_RECOVERED, WALLET_BATCH_NOT_EXECUTED, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_REQUEST_REJECTED, WORKFLOW_RUN_ADVANCE_KIND, canEndWorkflow, groupInFlight, walletBatchUnanswered, type RunMode,
+import { CLOSED_BATCH_RETRY_MS, CLOSED_BATCH_WATCH_MS, ADVANCE_REARM_COOLDOWN_MS, OWNER_STEP_EXPIRY_GRACE_MS, CIRCLE_OPERATION_NOT_INCLUDED, WALLET_BATCH_ANSWER_RECOVERED, WALLET_BATCH_NOT_EXECUTED, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_REQUEST_REJECTED, WORKFLOW_RUN_ADVANCE_KIND, canEndWorkflow, groupInFlight, walletBatchUnanswered, type RunMode,
   type RunState, type StepState } from './state-machine.ts';
 import type { ExecutionGroup, GroupStrategy, SigningTime } from './execution-groups.ts';
 import { plannedGroupCode } from './owner-step-circle.ts';
@@ -603,6 +603,13 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
     automationFirstStepClosed: (run: RunRecord, now: Date) => automationFirstStepClosed(db, tenantId, run, now),
     async groups(runId: string): Promise<readonly GroupRecord[]> {
       const groups = (await db.query('SELECT * FROM workflow_run_groups WHERE tenant_id = $1 AND run_id = $2 ORDER BY group_index', [tenantId, runId])).rows.map(groupOf);
+      // A late positive answer contradicts an earlier verified rejection. Preserve the proof and surface uncertainty.
+      if (groups.some(g => g.code === WALLET_REQUEST_REJECTED)) {
+        const { rows } = await db.query(`SELECT kind, detail FROM workflow_run_events WHERE tenant_id = $1 AND run_id = $2 AND kind = 'GROUP_ANSWER_AFTER_STOP'`, [tenantId, runId]);
+        for (const [i, group] of groups.entries()) if (group.code === WALLET_REQUEST_REJECTED &&
+          rows.some(r => answeredAfterStop(r) && (r.detail as { group?: number }).group === group.groupIndex))
+          groups[i] = { ...group, code: WALLET_BATCH_OUTCOME_UNKNOWN };
+      }
       const later = await afterClose(runId, groups);
       return groups.map(g => {
         const about = later.find(x => x.group === g.groupIndex), closedAs = settledBatch(g.code, about);
@@ -705,7 +712,9 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
      * Open runs whose advance item is missing (defense in depth; the sweep re-arms them).
      *
      * BUILD-FLOFI-EXECUTION-RECONCILIATION-002: a run whose newest advance item is DEAD (its observation budget ran out) is NOT re-armed with a fresh
-     * budget on every sweep. Production re-armed two completed bridges 30 times each (15,000 deliveries apiece) and an expired, never-signed owner
+     * budget on every sweep. An owner wait that exhausted its budget before grace ended still needs its final check
+     * even if the cooldown crosses that boundary. After a post-grace check, the wait alone is no reason to grant another.
+     * Production re-armed two completed bridges 30 times each (15,000 deliveries apiece) and an expired, never-signed owner
      * step 11 times. A stopped run is re-armed only for a legitimate recovery condition:
      *   - progress: the run, a step or a group changed after the item stopped (an owner action or a late wallet answer appended an event);
      *   - expiry: the run expired after the item stopped, so its expiry pass (which ends what nobody signed) still has to run once;
@@ -723,17 +732,23 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
             SELECT 1 FROM workflow_run_steps s WHERE s.tenant_id = r.tenant_id AND s.run_id = r.run_id
               AND s.step_index = r.current_step AND s.state <> 'PENDING'))
           AND NOT EXISTS (SELECT 1 FROM work_items w WHERE w.tenant_id = r.tenant_id AND w.kind = $2 AND w.dedupe_key = r.run_id AND w.state IN ('READY', 'LEASED'))
+          -- An exhausted or finished post-grace observation is not a new job. Owner actions and new evidence still wake it.
+          AND (last.state IS DISTINCT FROM 'DONE' OR last.completed_at < r.expires_at + make_interval(secs => $6::double precision / 1000)
+            OR EXISTS (SELECT 1 FROM workflow_run_events e WHERE e.tenant_id = r.tenant_id AND e.run_id = r.run_id AND e.at > last.completed_at)
+            OR NOT EXISTS (SELECT 1 FROM workflow_run_steps s WHERE s.tenant_id = r.tenant_id AND s.run_id = r.run_id
+              AND s.step_index = r.current_step AND s.state = 'AWAITING_OWNER'))
           AND (last.state IS DISTINCT FROM 'DEAD'
             OR EXISTS (SELECT 1 FROM workflow_run_events e WHERE e.tenant_id = r.tenant_id AND e.run_id = r.run_id AND e.at > last.completed_at)
             OR (r.expires_at <= $4 AND last.completed_at < r.expires_at)
             OR (last.completed_at <= $4::timestamptz - make_interval(secs => $5::double precision / 1000) AND (r.state = 'ATTENTION'
               OR EXISTS (SELECT 1 FROM workflow_run_steps s WHERE s.tenant_id = r.tenant_id AND s.run_id = r.run_id AND s.step_index = r.current_step
-                AND s.state IN ('AWAITING_OWNER', 'DELEGATED', 'UNCERTAIN'))
+                AND (s.state IN ('DELEGATED', 'UNCERTAIN') OR (s.state = 'AWAITING_OWNER'
+                  AND last.completed_at < r.expires_at + make_interval(secs => $6::double precision / 1000))))
               OR EXISTS (SELECT 1 FROM workflow_run_groups g WHERE g.tenant_id = r.tenant_id AND g.run_id = r.run_id
                 AND g.state IN ('SUBMITTED', 'UNCERTAIN', 'AUTHORIZED')))))
         ORDER BY GREATEST(r.updated_at, COALESCE((SELECT max(w.updated_at) FROM work_items w
           WHERE w.tenant_id = r.tenant_id AND w.kind = $2 AND w.dedupe_key = r.run_id), r.updated_at)), r.run_id
-        LIMIT $3`, [tenantId, WORKFLOW_RUN_ADVANCE_KIND, Math.min(Math.max(1, limit), 500), now, ADVANCE_REARM_COOLDOWN_MS])).rows.map(r => String(r.run_id));
+        LIMIT $3`, [tenantId, WORKFLOW_RUN_ADVANCE_KIND, Math.min(Math.max(1, limit), 500), now, ADVANCE_REARM_COOLDOWN_MS, OWNER_STEP_EXPIRY_GRACE_MS])).rows.map(r => String(r.run_id));
     },
   };
 }

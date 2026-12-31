@@ -20,7 +20,7 @@ import { isFinalExecutionResult } from '../domain/execution-result';
 import { refreshableRun } from '../domain/canvas-lifecycle';
 
 import { STEPS_COMPLETED, type WorkflowProgressView } from '../domain/workflow-progress';
-import { SequenceContinuationPanel, WorkflowProgressList, type SequenceContinuation } from './workflow-progress-panel';
+import { CompletedSupply, SequenceContinuationPanel, WorkflowProgressList, type SequenceContinuation } from './workflow-progress-panel';
 import { ExecutionObservedAmounts, ExecutionResultNotes, ExecutionResultSummary, ExecutionTransactionLinks } from './execution-result-summary';
 import { projectLiveExecutionResult } from '../domain/execution-receipt';
 import { SimulationExpired, ValueDetails } from './simulation-facts';
@@ -253,6 +253,7 @@ export function ExecuteWorkspace(props: ExecuteWorkspaceProps) {
         {expired ? <SimulationExpired/> : attention ? status : live && <span className="sr-only" role="status">{tr(statusLabel)}</span>}
         {live?.state === 'refunded' && canvasLive && <p role="status">{tr(live.message)}</p>}
         {rowsRead && props.facts}
+        {continuation?.status === 'COMPLETED' && <CompletedSupply receipt={continuation.supplyReceipt}/>}
         {live && <><ExecutionResultNotes live={live}/><ExecutionObservedAmounts live={live}/></>}
         {!grouped && !expired && notices}
         <CompactRunContext.Provider value={true}>
