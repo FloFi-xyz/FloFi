@@ -43,6 +43,7 @@ import { prepareStandaloneBridge, type StandaloneCandidate, createUniversalRoute
 import type { ProviderStatusHint } from './relay-provider.ts';
 import { createEvmMockChain, createRelayMock, createSolanaMock, mockedUniversalDeployment, solanaTestWallet, type EvmMock } from './universal.test-harness.ts';
 import { refreshBridgeAfterApproval } from '../../domain/bridge-review-recovery';
+import { amountsFromOwnerRecord, creditedAmounts } from '../../workflow-runs/received-amounts.ts';
 
 const T0 = Date.parse('2026-10-25T12:00:00.000Z');
 const USDC = { base: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', 'arbitrum-one': '0xaf88d065e77c8cc2239327c5edb3a432268e5831',
@@ -182,6 +183,7 @@ describe('native contract settlement', () => {
     base.state.traces.set(hash, trace);
     base.state.callTraces.set(hash, callTrace);
     const restarted = c.restart();
+    base.mine();
     expect(await restarted.observe(confirmed.id)).toMatchObject({ phase: 'DESTINATION_OBSERVED', verdict: 'PENDING', error: 'UNIVERSAL_AWAITING_FINALITY',
       received: amount.toString(), evidence: null, destination: { orderBound: true, final: false } });
     for (let i = 0; i < 3; i++) { source.mine(); base.mine(); }
@@ -263,7 +265,7 @@ describe('native contract settlement', () => {
     for (const change of ['changed', 'unavailable'] as const) {
       const { c, base, source, confirmed, route } = await inFlight();
       const hash = base.deliver({ recipient: EVM_OWNER, token: null, amount: BigInt(route.expectedOutput), orderId: route.order.orderId, via: relayRouter });
-      c.relayMock.setStatus(route.quote.id, { status: 'success', txHashes: [hash] });
+      c.relayMock.setStatus(route.quote.id, { status: 'success', txHashes: [hash] }); base.mine();
       expect(await c.service.observe(confirmed.id)).toMatchObject({ phase: 'DESTINATION_OBSERVED', destination: { final: false } });
       const parity = base.state.traces.get(hash), call = base.state.callTraces.get(hash);
       if (change === 'changed') {
@@ -335,6 +337,8 @@ describe('direct destination executor settlement', () => {
     destination.state.receipts.get(hash)!.gasUsed = '0x5708';
     destination.state.traces.delete(hash); destination.state.callTraces.delete(hash);
     c.relayMock.setStatus(route.quote.id, { status: 'success', inTxHashes: [confirmed.source!.transactionHash], txHashes: [hash] });
+    // Ethereum's own depth (three blocks), before its safe head.
+    destination.state.safeLag = 3; destination.mine(); destination.mine();
     const early = await c.service.observe(confirmed.id);
     expect(early.evidence).toBeNull();
     if (error) {
@@ -485,6 +489,7 @@ describe('A–E: Solana ⇄ every EVM mainnet, verified source to verified deliv
     // Replay the pre-upgrade journal in a fresh store, keeping the same chain facts.
     const storage = createFileExecutionStorage(await mkdtemp(join(tmpdir(), 'flofi-legacy-')), 'UNIVERSAL_BUSY');
     const legacy = { ...early, destination: { ...early.destination, orderBound: false } };
+    delete (legacy as { credit?: unknown }).credit;
     await storage.log.extend(name, new TextEncoder().encode(new TextDecoder().decode(before!) + JSON.stringify(legacy) + '\n'), validateUniversalLog);
     c.chainOf('base').mine(); c.chainOf('base').mine(); c.chainOf('base').mine();
     const restarted = c.restart(storage);
@@ -576,7 +581,7 @@ describe('I–K: independent and identical bridges, duplicate clicks and retries
     const c = await setup(), arbitrum = c.chainOf('arbitrum-one'), w = workflow({ sourceChain: UNIVERSAL_NETWORKS.ethereum.chain, destinationChain: UNIVERSAL_NETWORKS['arbitrum-one'].chain, inputAsset: token('ethereum'), outputAsset: token('arbitrum-one'),
       amount: '5000000', recipient: 'CONNECTED_OWNER' }), final = () => { for (const m of Object.values(c.evm)) { m.mine(); m.mine(); m.mine(); } };
     const confirmed = await executeEvm(c, c.chainOf('ethereum'), (await reviewed(c, w, EVM_OWNER)).id, w), { route } = confirmed.review, sent = confirmed.attempts.length;
-    const hash = arbitrum.deliver({ recipient: EVM_OWNER, token: route.outputToken.address, amount: BigInt(route.expectedOutput), orderId: route.order.orderId }); c.relayMock.setStatus(route.quote.id, { status: 'success', txHashes: [hash] });
+    const hash = arbitrum.deliver({ recipient: EVM_OWNER, token: route.outputToken.address, amount: BigInt(route.expectedOutput), orderId: route.order.orderId }); c.relayMock.setStatus(route.quote.id, { status: 'success', txHashes: [hash] }); arbitrum.mine();
     // Delivered is not final: it is said as it is, however often it is looked at, and nothing is sent again.
     for (let look = 0; look < 3; look++) expect(await c.service.observe(confirmed.id)).toMatchObject({ verdict: 'PENDING', error: 'UNIVERSAL_AWAITING_FINALITY' });
     final(); expect(await c.restart().observe(confirmed.id)).toMatchObject({ verdict: 'RECONCILED', destination: { transactionHash: hash, final: true }, source: { final: true } }); expect((await c.service.load(confirmed.id)).attempts).toHaveLength(sent);
@@ -802,7 +807,7 @@ describe('L: pending, delayed, reverted, expired and refunded bridges', () => {
     expect(pending.evidence.operations.destination?.values ?? []).toEqual([]);
     const route = confirmed.review.route, base = c.chainOf('base');
     const hash = base.deliver({ recipient: route.recipient, token: route.outputToken.address, amount: BigInt(route.expectedOutput), orderId: route.order.orderId });
-    c.relayMock.setStatus(route.quote.id, { status: 'success', inTxHashes: [confirmed.source!.transactionHash], txHashes: [hash] });
+    c.relayMock.setStatus(route.quote.id, { status: 'success', inTxHashes: [confirmed.source!.transactionHash], txHashes: [hash] }); base.mine();
     const observed = await c.service.observe(confirmed.id), view = financialView(observed);
     expect(observed).toMatchObject({ verdict: 'PENDING', destination: { final: false } });
     expect(view.progress.steps[0]?.operations.at(-1)?.label).toBe('Destination observed · awaiting finality');
@@ -1489,6 +1494,7 @@ describe('BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 R01/R05: Nitro destination
     if (receipt.gasUsedForL1 === undefined) delete stored.gasUsedForL1; else stored.gasUsedForL1 = receipt.gasUsedForL1;
     destination.state.traces.delete(hash); destination.state.callTraces.delete(hash);
     c.relayMock.setStatus(route.quote.id, { status: 'success', inTxHashes: [confirmed.source!.transactionHash], txHashes: [hash] });
+    destination.mine();
     return { c, source, destination, confirmed, hash, amount: BigInt(route.expectedOutput) };
   };
 
@@ -1856,3 +1862,88 @@ describe.each([['ETH', '63071252685862'], ['WETH', '63018344049439']] as const)(
     expect(sequenceCursor(sequence, validCompletions(sequence, s.workflow, read.proven))).toMatchObject({ cursor: 1, finished: false });
   });
 });
+
+describe('BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: what the next step may count on before a bridge reconciles', () => {
+  const L1_CONFIRMATIONS = '0xe5ca238c';
+  async function delivered(options: { to?: 'arbitrum-one' | 'base'; native?: boolean } = {}) {
+    const to = options.to ?? 'arbitrum-one', l1 = { count: 0, /** A fallback node behind the delivery answers after the first look at `safe`. */ behind: null as number | null, looks: 0 }, chain = UNIVERSAL_NETWORKS[to].chain;
+    const c = await setup({ evmRpc: (at, rpc) => at !== 'eip155:42161' ? rpc : async (method, params) => l1.behind !== null && (method === 'eth_blockNumber' || method === 'eth_getBlockByNumber' && params[0] === 'safe' && l1.looks++ > 0)
+      ? method === 'eth_blockNumber' ? '0x' + l1.behind.toString(16) : { number: '0x' + l1.behind.toString(16) } : method === 'eth_call' && (params[0] as { data: string }).data.startsWith(L1_CONFIRMATIONS)
+      ? '0x' + l1.count.toString(16).padStart(64, '0') : rpc(method, params) });
+    const destination = c.chainOf(to), w = workflow({ sourceChain: UNIVERSAL_NETWORKS.ethereum.chain, destinationChain: chain, inputAsset: options.native ? native('ethereum') : token('ethereum'),
+      outputAsset: options.native ? native(to) : token(to), amount: options.native ? '1000000000000000' : '5000000', recipient: 'CONNECTED_OWNER' });
+    for (let i = 0; i < 6; i++) destination.mine();
+    destination.state.safeLag = 5;
+    const run = await executeEvm(c, c.chainOf('ethereum'), (await reviewed(c, w, EVM_OWNER)).id, w), { route } = run.review;
+    const deliver = () => destination.deliver({ recipient: EVM_OWNER, token: route.outputToken.address, amount: BigInt(route.expectedOutput), orderId: route.order.orderId, ...options.native ? { sender: route.order.solver } : {} });
+    const hash = deliver();
+    c.relayMock.setStatus(route.quote.id, { status: 'success', txHashes: [hash] });
+    return { c, l1, destination, run, route, hash, at: () => c.service.observe(run.id) };
+  }
+  it('records a delivery only at the depth FloFi asks of its own transactions, so the network moving it to another block ends nothing', async () => {
+    const { c, destination, run, hash, at } = await delivered();
+    expect(await at()).toMatchObject({ verdict: 'PENDING', destination: null, error: 'UNIVERSAL_DESTINATION_PENDING' });
+    expect(await at()).not.toHaveProperty('credit');
+    // The same transaction, included again one block later.
+    const receipt = destination.state.receipts.get(hash)!, landed = destination.state.head;
+    destination.state.hashes.set(landed, '0x' + 'e'.repeat(64)); destination.mine();
+    const block = await destination.rpc('eth_getBlockByNumber', ['0x' + destination.state.head.toString(16), false]) as { hash: string };
+    for (const included of [receipt, destination.state.txs.get(hash)!]) Object.assign(included, { blockNumber: '0x' + destination.state.head.toString(16), blockHash: block.hash });
+    destination.state.blockTxs.set(destination.state.head, [hash]); destination.state.blockTxs.delete(landed);
+    destination.mine();
+    expect(await at()).toMatchObject({ verdict: 'PENDING', destination: { transactionHash: hash, final: false, position: { height: landed + 1 } } });
+    destination.state.safeLag = 0; for (const m of Object.values(c.evm)) { m.mine(); m.mine(); m.mine(); }
+    expect(await c.service.observe(run.id)).toMatchObject({ verdict: 'RECONCILED' });
+  });
+  it('says how deep the delivery is and what the wallet held beside it, and changes nothing of when the run reconciles', async () => {
+    const { c, l1, destination, run, route, hash, at } = await delivered();
+    destination.mine();
+    // The owner already held 1,000 USDC there.
+    expect(await at()).toMatchObject({ verdict: 'PENDING', phase: 'DESTINATION_OBSERVED', evidence: null, error: 'UNIVERSAL_AWAITING_FINALITY', source: { final: false }, destination: { final: false }, credit: { level: 'CONFIRMED', others: '1000000000' } });
+    const entries = async () => utf8Lines(await c.storage.log.read(run.id + '.jsonl')), written = (await entries()).length;
+    await at(); await at();
+    // An unchanged credit writes nothing more.
+    expect((await entries()).length).toBe(written);
+    l1.count = 2; expect(await at()).toMatchObject({ credit: { level: 'CONFIRMED' } });
+    l1.count = 3; const posted = await at();
+    expect(posted).toMatchObject({ verdict: 'PENDING', evidence: null, credit: { level: 'POSTED', others: '1000000000' } });
+    expect(amountsFromOwnerRecord(posted).received).toEqual([]);
+    expect(creditedAmounts(posted)).toMatchObject({ received: [{ amount: route.expectedOutput, orderProof: 'RELAY_EVM_TOKEN_V1' }], credit: { level: 'POSTED' } });
+    destination.state.safeLag = 0; for (const m of Object.values(c.evm)) { m.mine(); m.mine(); m.mine(); }
+    const done = await c.restart().observe(run.id);
+    expect(done).toMatchObject({ verdict: 'RECONCILED', destination: { transactionHash: hash, final: true }, evidence: { received: route.expectedOutput } });
+    expect(creditedAmounts(done)).toBeNull();
+  });
+  it('allows nothing once another block stands in its place, and never again', async () => {
+    const { destination, at } = await delivered(); destination.mine();
+    expect(await at()).toMatchObject({ credit: { level: 'CONFIRMED' } });
+    destination.state.hashes.set(destination.state.head - 1, '0x' + 'e'.repeat(64));
+    const after = await at();
+    expect(after.verdict).toBe('DIVERGENT');
+    expect(creditedAmounts(after)).toBeNull();
+  });
+  it('the network\'s own coin never says what the wallet held: only a posted or final block lets the next step go on', async () => {
+    const { l1, destination, at } = await delivered({ native: true }); destination.mine();
+    expect(await at()).toMatchObject({ credit: { level: 'CONFIRMED', others: null } });
+    l1.count = 3; expect(await at()).toMatchObject({ credit: { level: 'POSTED', others: null } });
+  });
+  it('a node that is behind when the network\'s own coin is looked at a last time holds the bridge back, and ends nothing', async () => {
+    const { c, l1, destination, run, at } = await delivered({ native: true }); destination.mine();
+    expect(await at()).toMatchObject({ destination: { final: false } });
+    destination.state.safeLag = 0; for (const m of Object.values(c.evm)) { m.mine(); m.mine(); m.mine(); }
+    Object.assign(l1, { behind: 10, looks: 0 });
+    expect(await at()).toMatchObject({ verdict: 'PENDING', error: 'UNIVERSAL_DELIVERY_NOT_INDEPENDENTLY_VERIFIABLE' });
+    l1.behind = null;
+    expect(await c.service.observe(run.id)).toMatchObject({ verdict: 'RECONCILED' });
+  });
+  it('a stored credit that is malformed, goes back or has no delivery is a corrupt log', async () => {
+    const { c, destination, run, at } = await delivered(); destination.mine(); await at();
+    const log = (await c.storage.log.read(run.id + '.jsonl'))!, last = JSON.parse(utf8Lines(log).at(-1)!) as UniversalRecord, add = (record: object) => new TextEncoder().encode(new TextDecoder().decode(log) + JSON.stringify(record) + '\n');
+    expect(() => validateUniversalLog(add({ ...last, credit: { ...last.credit!, level: 'POSTED' } }))).not.toThrow();
+    const none = { ...last };
+    delete (none as { credit?: unknown }).credit;
+    for (const record of [none, { ...last, credit: { ...last.credit!, level: 'SAFE' } }, { ...last, credit: { ...last.credit!, others: '1' } }, { ...last, credit: { ...last.credit!, delivery: { ...last.destination!, recipient: EVM_RECIPIENT } } }])
+      expect(() => validateUniversalLog(add(record))).toThrow('UNIVERSAL_STORE_CORRUPT');
+  });
+});
+const utf8Lines = (bytes: Uint8Array | null) => new TextDecoder().decode(bytes!).trimEnd().split('\n');

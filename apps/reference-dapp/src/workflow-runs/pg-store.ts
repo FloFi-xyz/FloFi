@@ -22,6 +22,7 @@ import { AUTHORIZATION_BOUND, AUTHORIZATION_RENEWED } from './run-authorization.
 import { automationFirstStepClosed, automationRequestRefusal, takeUpAutomation } from './automation-gate.ts';
 import type { AfterClose } from '../user-funded/groups.ts';
 import type { TokenFeePaid } from '../user-funded/gas-payer.ts';
+import type { StepCredit } from '../domain/delivery-credit.ts';
 import { revenueOriginsActive, type ExecutionOrigin } from './execution-origins.ts';
 import { feeAuthorizationsActive, loadFeeAuthorization, recordFeeAuthorization } from '../platform-fee/authorization.ts';
 import type { FeeBasis } from '../platform-fee/principal';
@@ -41,6 +42,11 @@ export type StepOutcome = {
   readonly spent: readonly { readonly asset: string; readonly amount: string }[];
   readonly received: readonly import('./received-amounts.ts').FlowAmount[];
   readonly observedAt: string;
+  /**
+   * BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: what a bridge that is not reconciled yet delivered, and what the next step may count on (`domain/delivery-credit.ts`). Only an UNCERTAIN step has
+   * one, and only `funding.ts` reads it: `received` stays empty until the bridge reconciles.
+   */
+  readonly credit?: StepCredit;
   /** BUILD-FLOFI-UNIVERSAL-WORKFLOW-002: network fees actually paid for the group this step ran in, and by whom (always the owner's wallet). */
   readonly gasPaid?: { readonly payer: string; readonly amount: string; readonly unit: 'wei' | 'lamports'; readonly source: string; readonly group: number;
     /** ADR-0010: the payer fronted the native fee and the OWNER paid it back in a token (proven from the same receipt). */
@@ -107,6 +113,11 @@ const stepOf = (r: Row): RunStepRecord => ({ runId: String(r.run_id), stepIndex:
   strategy: (r.strategy ?? null) as StrategySpec | null, workflowHash: str(r.workflow_hash), bound: (r.bound ?? null) as BoundResolution | null,
   claimedAt: maybeDate(r.claimed_at), outcome: (r.outcome ?? null) as StepOutcome | null, code: str(r.code), version: Number(r.version), updatedAt: date(r.updated_at) });
 
+/** BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: whether run `r` went past a bridge that delivered and is not reconciled yet. */
+const passedStep = (states: string) => `EXISTS (SELECT 1 FROM workflow_run_steps p WHERE p.tenant_id = r.tenant_id AND p.run_id = r.run_id AND p.step_index < r.current_step AND p.state IN (${states}))`;
+const PASSED_OPEN = passedStep("'UNCERTAIN'");
+const sameCredit = (a: StepCredit | null | undefined, b: StepCredit | null | undefined) => a?.level === b?.level && a?.others === b?.others && a?.at === b?.at
+  && (a?.received ?? []).map(f => `${f.asset}=${f.amount}`).join() === (b?.received ?? []).map(f => `${f.asset}=${f.amount}`).join();
 /** The append-only fact of a closed group (`recordAfterClose`). */
 const AFTER_CLOSE_EVENT = 'GROUP_AFTER_CLOSE';
 /** The append-only fact of an unanswered wallet batch's closed window (`recordBatchWindow`). */
@@ -295,10 +306,12 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
       return (await db.query(`SELECT s.* FROM workflow_runs r JOIN workflow_run_steps s USING (tenant_id, run_id)
         WHERE r.tenant_id = $1
           AND r.wallets->>(CASE WHEN left($2::text, 2) = '0x' THEN 'eip155' ELSE 'solana' END) = $2
-          AND s.flow = $3 AND (s.bound IS NOT NULL OR s.flow = 'crosschain-universal')
+          AND s.flow = $3 AND (s.bound IS NOT NULL OR s.flow = 'crosschain-universal' OR ${passedStep("'UNCERTAIN', 'FAILED'")})
           AND r.mode IN ('CONFIRM_EACH_STEP', 'USER_FUNDED') AND s.claimed_at <= $4::timestamptz + interval '1 second'
-          AND (r.current_step = s.step_index AND r.state IN ('RUNNING', 'ATTENTION') AND s.state IN ('AWAITING_OWNER', 'UNCERTAIN')
-            OR $4::timestamptz <= LEAST(r.expires_at, s.updated_at))`, [tenantId, wallet, flow, createdAt])).rows.map(stepOf);
+          AND (r.current_step >= s.step_index AND r.state IN ('RUNNING', 'ATTENTION') AND s.state IN ('AWAITING_OWNER', 'UNCERTAIN')
+            OR $4::timestamptz <= LEAST(r.expires_at, s.updated_at)
+            -- Stopped unasked because a bridge before it failed: a page that still shows the step may review it again.
+            OR r.state IN ('RUNNING', 'ATTENTION', 'HALTED') AND (s.state = 'BLOCKED' OR s.code = 'WORKFLOW_EARLIER_STEP_FAILED') AND ${passedStep("'FAILED'")} AND $4::timestamptz <= LEAST(r.expires_at, s.updated_at + interval '1 hour'))`, [tenantId, wallet, flow, createdAt])).rows.map(stepOf);
     },
     async events(runId: string, limit = 100): Promise<readonly RunEvent[]> {
       return (await db.query(`SELECT * FROM workflow_run_events WHERE tenant_id = $1 AND run_id = $2 ORDER BY event_id DESC LIMIT $3`,
@@ -328,13 +341,18 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
         // The lookup after the advisory lock must see the other transaction's committed step, even with a different session default.
         await tx.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
         const run = await lockRun(tx, runId);
-        if (!run || !['RUNNING', 'ATTENTION'].includes(run.state) || run.currentStep !== stepIndex) return 'MOVED';
-        const { rows: [step] } = await tx.query<{ state: 'AWAITING_OWNER' | 'UNCERTAIN'; code: string | null; execution_id: string | null }>(`
-          SELECT state, code, outcome->>'executionId' AS execution_id FROM workflow_run_steps
+        // BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: a bridge the run went past before it reconciled is settled too, also while the run is stopped.
+        const passed = run !== null && stepIndex < run.currentStep;
+        if (!run || !(passed ? ['RUNNING', 'ATTENTION', 'HALTED'] : ['RUNNING', 'ATTENTION']).includes(run.state) || run.currentStep < stepIndex) return 'MOVED';
+        const { rows: [step] } = await tx.query<{ state: 'AWAITING_OWNER' | 'UNCERTAIN'; code: string | null; execution_id: string | null; credit: StepCredit | null; observed_at: string | null }>(`
+          SELECT state, code, outcome->>'executionId' AS execution_id, outcome->'credit' AS credit, outcome->>'observedAt' AS observed_at FROM workflow_run_steps
           WHERE tenant_id = $1 AND run_id = $2 AND step_index = $3 AND flow = $4 AND state IN ('AWAITING_OWNER', 'UNCERTAIN')`, [tenantId, runId, stepIndex, outcome.flow]);
-        if (!step) return 'MOVED';
+        if (!step || passed && step.state !== 'UNCERTAIN') return 'MOVED';
         if (step.execution_id && step.execution_id !== outcome.executionId) return 'CLAIMED';
-        if (to === 'UNCERTAIN' && step.state === 'UNCERTAIN' && step.execution_id === outcome.executionId && step.code === code) return 'RECORDED';
+        if (to === 'UNCERTAIN' && step.state === 'UNCERTAIN' && step.execution_id === outcome.executionId && step.code === code
+          && sameCredit(step.credit, outcome.credit)) return 'RECORDED';
+        // Another observation began later and is recorded already: what it saw of the delivery stands.
+        if (to === 'UNCERTAIN' && step.state === 'UNCERTAIN' && step.execution_id === outcome.executionId && Date.parse(step.observed_at ?? '') > Date.parse(outcome.observedAt)) return 'RECORDED';
         const key = JSON.stringify(['flofi.workflow-owner-execution', tenantId, outcome.flow, outcome.executionId]);
         await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [key]);
         const { rows: [claim] } = await tx.query(`SELECT 1 FROM workflow_run_steps
@@ -720,15 +738,16 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
      *   - expiry: the run expired after the item stopped, so its expiry pass (which ends what nobody signed) still has to run once;
      *   - possibly in flight: something of the run may be on a chain (ATTENTION, an owner-signed, delegated or uncertain current step, a submitted,
      *     uncertain or authorized group) and the item stopped at least ADVANCE_REARM_COOLDOWN_MS ago: late financial evidence is still observed,
-     *     but at a bounded rate instead of a fresh budget every minute.
+     *     but at a bounded rate instead of a fresh budget every minute. BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: so may a bridge the run went past before it reconciled,
+     *     also when the run stopped after it: it is settled whatever became of the steps after it.
      * Owner actions re-arm the run themselves (`advanceLater`), whatever stopped before.
      */
     async openWithoutWork(limit = 50, now: Date = new Date()): Promise<readonly string[]> {
       return (await db.query(`SELECT r.run_id FROM workflow_runs r
           LEFT JOIN LATERAL (SELECT w.state, w.completed_at FROM work_items w WHERE w.tenant_id = r.tenant_id AND w.kind = $2 AND w.dedupe_key = r.run_id
             ORDER BY w.id DESC LIMIT 1) last ON true
-        WHERE r.tenant_id = $1 AND r.state IN ('RUNNING', 'ATTENTION')
-          AND (r.mode IS DISTINCT FROM 'CONFIRM_EACH_STEP' OR r.expires_at <= $4 OR EXISTS (
+        WHERE r.tenant_id = $1 AND (r.state IN ('RUNNING', 'ATTENTION') OR r.state = 'HALTED' AND r.mode IS DISTINCT FROM 'DELEGATED' AND ${PASSED_OPEN})
+          AND (r.mode IS DISTINCT FROM 'CONFIRM_EACH_STEP' OR r.expires_at <= $4 OR ${PASSED_OPEN} OR EXISTS (
             SELECT 1 FROM workflow_run_steps s WHERE s.tenant_id = r.tenant_id AND s.run_id = r.run_id
               AND s.step_index = r.current_step AND s.state <> 'PENDING'))
           AND NOT EXISTS (SELECT 1 FROM work_items w WHERE w.tenant_id = r.tenant_id AND w.kind = $2 AND w.dedupe_key = r.run_id AND w.state IN ('READY', 'LEASED'))
@@ -740,7 +759,7 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
           AND (last.state IS DISTINCT FROM 'DEAD'
             OR EXISTS (SELECT 1 FROM workflow_run_events e WHERE e.tenant_id = r.tenant_id AND e.run_id = r.run_id AND e.at > last.completed_at)
             OR (r.expires_at <= $4 AND last.completed_at < r.expires_at)
-            OR (last.completed_at <= $4::timestamptz - make_interval(secs => $5::double precision / 1000) AND (r.state = 'ATTENTION'
+            OR (last.completed_at <= $4::timestamptz - make_interval(secs => $5::double precision / 1000) AND (r.state = 'ATTENTION' OR ${PASSED_OPEN}
               OR EXISTS (SELECT 1 FROM workflow_run_steps s WHERE s.tenant_id = r.tenant_id AND s.run_id = r.run_id AND s.step_index = r.current_step
                 AND (s.state IN ('DELEGATED', 'UNCERTAIN') OR (s.state = 'AWAITING_OWNER'
                   AND last.completed_at < r.expires_at + make_interval(secs => $6::double precision / 1000))))

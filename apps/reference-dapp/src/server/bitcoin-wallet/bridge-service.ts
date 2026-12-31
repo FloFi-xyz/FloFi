@@ -20,6 +20,8 @@ import { type SolanaRpc } from '@defi-workflow-engine/reference-compiler';
 import { bitcoinOriginOutput, BITCOIN_MAINNET, canonicalUniversalAddress, isUniversalQuoteSubject, RELAY_BITCOIN_DEPOSITORY, relayBitcoinOrderMemo,
   UNIVERSAL_NETWORKS, universalNetworkOfChain, universalRouteCommitment, type UniversalRoute, type UniversalToken } from '@defi-workflow-engine/workflow-contracts';
 import { utf8, type ExecutionStorage } from '@defi-workflow-engine/reference-executor';
+import { creditFollows, creditOf, type DeliveryCredit } from '../../domain/delivery-credit.ts';
+import { evmDeepEnough, evmDeliveryCredit } from '../delivery-credit.ts';
 import { isBitcoinTransferAmount, percentOfSats, type BitcoinTransferAmount } from '../../domain/bitcoin-amount.ts';
 import type { Rpc } from '../public-testnet-service.ts';
 import { solanaTransactionClaim } from '../solana-transaction-claim.ts';
@@ -77,7 +79,9 @@ export type BitcoinBridgeRecord = {
   readonly createdAt: string; readonly review: BitcoinBridgeReview; readonly authorization: string | null; readonly submittedAt: string | null;
   readonly source: BitcoinBridgeSource | null; readonly lastHint: ProviderStatusHint | null; readonly destination: BitcoinBridgeDelivery | null;
   readonly refund: BitcoinBridgeRefund | null; readonly status: BitcoinBridgeStatus; readonly verdict: BitcoinBridgeVerdict;
-  readonly feeObligation: FeeObligation | null; readonly evidence: BitcoinBridgeEvidence | null; readonly attention: boolean; readonly error: string | null };
+  readonly feeObligation: FeeObligation | null; readonly evidence: BitcoinBridgeEvidence | null; readonly attention: boolean; readonly error: string | null;
+  /** What the next step may count on before the run reconciles (`domain/delivery-credit.ts`): the delivery, verified and claimed, while the deposit still gains confirmations. */
+  readonly credit?: DeliveryCredit };
 export type BitcoinBridgeBegin = { readonly record: BitcoinBridgeRecord; readonly psbtHex: string; readonly toSignInputs: readonly { index: number; address: string }[] };
 
 export type BitcoinBridgeServiceInput = {
@@ -113,6 +117,7 @@ export function createBitcoinBridgeService(input: BitcoinBridgeServiceInput) {
           || record.review.routeCommitment !== universalRouteCommitment(record.review.route)) fail('BITCOIN_BRIDGE_STORE_CORRUPT');
       if (prior && (record.id !== prior.id || record.account !== prior.account || record.review.commitment !== prior.review.commitment
           || (prior.verdict !== 'PENDING' && record.verdict !== prior.verdict) || (prior.submittedAt && record.submittedAt !== prior.submittedAt)
+          || record.credit !== undefined && (!creditOf(record.credit) || record.credit.level !== 'LOST' && !record.destination) || prior.credit && !creditFollows(prior.credit, creditOf(record.credit))
           || (prior.evidence && JSON.stringify(prior.evidence) !== JSON.stringify(record.evidence)))) fail('BITCOIN_BRIDGE_STORE_CORRUPT');
       prior = record;
     }
@@ -344,9 +349,14 @@ export function createBitcoinBridgeService(input: BitcoinBridgeServiceInput) {
     // A delivery observed but not yet final on its chain is checked again until it is (or diverges).
     if (record.destination && !record.destination.final) {
       const again = await verifyDestination(record, record.destination.transactionHash);
-      if (again.ok && again.delivery.amount === record.destination.amount) record = { ...record, destination: again.delivery };
+      // The same transaction in another block: what was counted on is gone with the first one.
+      if (again.ok && again.delivery.amount === record.destination.amount) record = { ...record, destination: again.delivery,
+        ...record.credit && again.delivery.blockHash !== record.destination.blockHash ? { credit: { ...record.credit, level: 'LOST' as const, at } } : {} };
       else if (!again.ok && (again.reason === 'BELOW_MINIMUM' || again.reason === 'NO_CREDIT')) return save(withStatus({ ...record, verdict: 'DIVERGENT',
         error: 'UNIVERSAL_DESTINATION_REORGANIZED', feeObligation: feeObligationFor(record.review.route, 'DIVERGENT') }, deposit));
+      // No longer in the chain: nothing may count on it any more, and the order's delivery or refund is looked for again.
+      else if (!again.ok && ['NOT_CANONICAL', 'REVERTED'].includes(again.reason) && await gone(record.destination)) record = { ...record, destination: null,
+        ...record.credit ? { credit: { ...record.credit, level: 'LOST' as const, at } } : {} };
     }
     if (record.destination?.final && record.source!.final) {
       try { await claim('delivery', record.destination.transactionHash, record.id); }
@@ -356,10 +366,26 @@ export function createBitcoinBridgeService(input: BitcoinBridgeServiceInput) {
       }
       return save(withStatus(finish({ ...record, verdict: 'RECONCILED', error: null, feeObligation: feeObligationFor(record.review.route, 'RECONCILED') }), deposit));
     }
+    record = await withCredit(record);
     // Past the attention window after the deposit's first confirmation, the run needs attention; it keeps observing (a late fill or a refund).
     const firstSeen = record.source!.blockHeight !== null ? Date.parse(record.source!.observedAt) : null;
     const attention = !record.destination && !record.refund && firstSeen !== null && now() - firstSeen > D.bitcoin.deliveryAttentionSeconds * 1000;
     return save(withStatus({ ...record, attention: record.attention || attention }, deposit));
+  }
+
+  /**
+   * BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: the next step uses what was delivered, not the deposit, so it does not wait for the deposit's six confirmations: they are still
+   * required before this run reconciles. The delivery is claimed by this run first, as it is at the end. A read that fails changes nothing.
+   */
+  async function withCredit(record: BitcoinBridgeRecord): Promise<BitcoinBridgeRecord> {
+    const d = record.destination, prior = creditOf(record.credit);
+    if (!d?.orderBound || prior?.level === 'FINAL' || prior?.level === 'LOST') return record;
+    const at = new Date(now()), rpc = input.evmRpcs[d.chainId];
+    const credit = d.blockHash !== null && rpc ? await evmDeliveryCredit(rpc, { chain: d.chainId, recipient: d.recipient, token: d.token === 'native' ? null : d.token, amount: d.amount,
+      blockNumber: d.blockHeight, blockHash: d.blockHash }, prior, d.final, at).catch(() => prior) : d.final ? { level: 'FINAL' as const, others: prior?.others ?? null, at: at.toISOString() } : prior;
+    if (!credit || credit === prior) return record;
+    try { await claim('delivery', d.transactionHash, record.id); } catch { return record; }
+    return { ...record, credit };
   }
 
   function finish(record: BitcoinBridgeRecord): BitcoinBridgeRecord {
@@ -368,6 +394,14 @@ export function createBitcoinBridgeService(input: BitcoinBridgeServiceInput) {
       routeCommitment: record.review.routeCommitment, sourceTxid: record.source!.txid, amountSats: record.review.amountSats,
       destination: record.verdict === 'RECONCILED' ? record.destination : null, refund: record.verdict === 'REFUNDED' ? record.refund : null, observedAt: iso(now()) };
     return { ...record, authorization: null, attention: false, evidence: { bundleHash: sha256(JSON.stringify(bundle)), bundle } };
+  }
+
+  /** Whether another block stands where this delivery's was: a node that does not answer, or is behind, says nothing. */
+  async function gone(delivery: BitcoinBridgeDelivery): Promise<boolean> {
+    const rpc = input.evmRpcs[delivery.chainId];
+    if (delivery.blockHash === null || !rpc) return false;
+    const block = await rpc('eth_getBlockByNumber', [evm.tag(delivery.blockHeight), false]).catch(() => null) as { readonly hash?: unknown } | null;
+    return typeof block?.hash === 'string' && /^0x[0-9a-fA-F]{64}$/.test(block.hash) && block.hash.toLowerCase() !== delivery.blockHash;
   }
 
   type Verified = { ok: true; delivery: BitcoinBridgeDelivery } | { ok: false; reason: string };
@@ -382,6 +416,7 @@ export function createBitcoinBridgeService(input: BitcoinBridgeServiceInput) {
         orderId: route.order.orderId, requireTokenBinding: true, nativeAuthority: { solver: route.order.solver, ...d.relaySettlement ? { settlement: d.relaySettlement } : {} } });
       if (!check.ok) return check;
       const safe = await evm.evmSafeHead(rpc);
+      if (check.blockNumber > safe && !await evmDeepEnough(rpc, chain, check.blockNumber)) return { ok: false, reason: 'SHALLOW' };
       return { ok: true, delivery: { chainId: chain, transactionHash: hash, recipient: route.recipient, token: token.address ?? 'native', amount: check.amount.toString(),
         blockHeight: check.blockNumber, blockHash: check.blockHash, orderBound: check.orderBound, final: check.blockNumber <= safe, contentHash: check.contentHash, observedAt: at } };
     }

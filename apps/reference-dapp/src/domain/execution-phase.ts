@@ -15,13 +15,15 @@
  *   AWAITING_DESTINATION     a bridge deposit confirmed at the source; the delivery on the destination network is not observed yet
  *   DESTINATION_OBSERVED     the delivery was verified on the destination network; FloFi still waits for finality and its definitive
  *                            reconciliation (BUILD-FLOFI-EXECUTION-UX-RELIABILITY-001). Not a completed step, and nothing to sign again
+ *   DELIVERED_SETTLING       a bridge step whose delivery is verified enough for the next step to use it, while the bridge itself still settles
+ *                            (BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001, `delivery-credit.ts`). Not a completed step
  *   RECONCILED               FloFi read the confirmed outcome from the chain (what was spent and received)
  *   COMPLETED                every step of the workflow reconciled (written once; never before the last reconciliation)
  *   FAILED                   it reverted or was refused; what already reconciled stays reconciled
  *   OUTCOME_UNKNOWN          it may have been sent and its outcome is not known yet: observed only, never sent again
  */
 export const EXECUTION_PHASES = ['PREPARED', 'AWAITING_AUTHORIZATION', 'SENT_TO_WALLET', 'SUBMITTED', 'CONFIRMED_AT_SOURCE', 'AWAITING_DESTINATION',
-  'DESTINATION_OBSERVED', 'PROVIDER_PROCESSING', 'BITCOIN_CONFIRMATIONS_PENDING', 'REFUND_EXPECTED', 'REFUND_VERIFICATION_PENDING',
+  'DESTINATION_OBSERVED', 'DELIVERED_SETTLING', 'PROVIDER_PROCESSING', 'BITCOIN_CONFIRMATIONS_PENDING', 'REFUND_EXPECTED', 'REFUND_VERIFICATION_PENDING',
   'RECONCILED', 'COMPLETED', 'REFUNDED', 'FAILED', 'OUTCOME_UNKNOWN'] as const;
 export type ExecutionPhase = (typeof EXECUTION_PHASES)[number];
 
@@ -34,6 +36,7 @@ export const EXECUTION_PHASE_LABEL: Readonly<Record<ExecutionPhase, string>> = O
   CONFIRMED_AT_SOURCE: 'Confirmed on {0}',
   AWAITING_DESTINATION: 'Waiting for delivery on {0}',
   DESTINATION_OBSERVED: 'Transfer observed on {0}',
+  DELIVERED_SETTLING: 'Delivered · awaiting final confirmation',
   PROVIDER_PROCESSING: 'Provider processing',
   BITCOIN_CONFIRMATIONS_PENDING: 'Awaiting Bitcoin network confirmations',
   REFUND_EXPECTED: 'Provider rejected · refund expected',
@@ -48,7 +51,7 @@ export const EXECUTION_PHASE_LABEL: Readonly<Record<ExecutionPhase, string>> = O
 /** The tone a surface may give a phase (never green before RECONCILED/COMPLETED). */
 export const EXECUTION_PHASE_TONE: Readonly<Record<ExecutionPhase, 'neutral' | 'active' | 'done' | 'attention' | 'blocked'>> = Object.freeze({
   PREPARED: 'neutral', AWAITING_AUTHORIZATION: 'attention', SENT_TO_WALLET: 'active', SUBMITTED: 'active', CONFIRMED_AT_SOURCE: 'active',
-  AWAITING_DESTINATION: 'active', DESTINATION_OBSERVED: 'active', PROVIDER_PROCESSING: 'active', BITCOIN_CONFIRMATIONS_PENDING: 'active',
+  AWAITING_DESTINATION: 'active', DESTINATION_OBSERVED: 'active', DELIVERED_SETTLING: 'active', PROVIDER_PROCESSING: 'active', BITCOIN_CONFIRMATIONS_PENDING: 'active',
   REFUND_EXPECTED: 'active', REFUND_VERIFICATION_PENDING: 'active', RECONCILED: 'done', COMPLETED: 'done', REFUNDED: 'neutral', FAILED: 'blocked', OUTCOME_UNKNOWN: 'attention',
 });
 
@@ -57,6 +60,8 @@ const OBSERVATION_PHASES = {
   UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS: 'BITCOIN_CONFIRMATIONS_PENDING',
   UNIVERSAL_PROVIDER_REPORTED_FAILURE_REFUND_EXPECTED: 'REFUND_EXPECTED',
   UNIVERSAL_REFUND_NOT_OBSERVED: 'REFUND_VERIFICATION_PENDING',
+  // BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: a bridge step whose delivery is verified while it still settles (`STEP_DELIVERED`, delivery-credit.ts).
+  STEP_DELIVERED: 'DELIVERED_SETTLING',
 } as const satisfies Record<string, ExecutionPhase>;
 
 /** Routine continuation of an already recorded operation, based on a closed set of observation codes. */
@@ -69,7 +74,7 @@ export function bridgeObservationPhase(code: unknown): ExecutionPhase | null {
 export const phaseCompletesStep = (phase: ExecutionPhase): boolean => phase === 'RECONCILED' || phase === 'COMPLETED';
 /** A phase in which nothing may be offered to the wallet again (it may already be on its way or on chain). */
 export const phaseLocksResubmission = (phase: ExecutionPhase): boolean =>
-  phase === 'SENT_TO_WALLET' || phase === 'SUBMITTED' || phase === 'CONFIRMED_AT_SOURCE' || phase === 'AWAITING_DESTINATION' || phase === 'DESTINATION_OBSERVED'
+  phase === 'SENT_TO_WALLET' || phase === 'SUBMITTED' || phase === 'CONFIRMED_AT_SOURCE' || phase === 'AWAITING_DESTINATION' || phase === 'DESTINATION_OBSERVED' || phase === 'DELIVERED_SETTLING'
     || phase === 'PROVIDER_PROCESSING' || phase === 'BITCOIN_CONFIRMATIONS_PENDING' || phase === 'REFUND_EXPECTED' || phase === 'REFUND_VERIFICATION_PENDING'
     || phase === 'OUTCOME_UNKNOWN';
 

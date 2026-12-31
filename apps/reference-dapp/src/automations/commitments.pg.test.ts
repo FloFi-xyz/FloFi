@@ -143,6 +143,22 @@ describe('what a wallet\'s open work still needs', () => {
     await r.ready(2, { amount: '100', amountFrom: 1 }); await r.signing(2); await r.end(2);
     expect(await needs()).toEqual({});
   });
+  it('BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: counts what a run went on to spend while its bridge still settles, and lets go of what a bridge that failed never brought', async () => {
+    const r = await run({ version: 2, steps: [BRIDGE, SUPPLY], bindings: [{ step: 1, amountFrom: 0 }] }), store = createPgWorkflowRunStore(t.db, 'default');
+    await r.ready(0); await r.signing(0); await r.end(0, 'UNCERTAIN');
+    const held = (await needs() as Record<string, unknown>)[ARB_USDC], at = (await store.byId(r.runId))!;
+    expect(held).toBeUndefined();
+    // The delivery is in the wallet and the run went on: a wallet batch keeps its amount to itself until it ends, so the most the step takes counts.
+    expect(await store.transition(r.runId, { version: at.version, from: ['RUNNING'] }, 'RUNNING', { currentStep: 1 })).not.toBeNull();
+    expect((await needs() as Record<string, unknown>)[ARB_USDC]).toEqual(['120000000', 1]);
+    await r.ready(1, { amount: '100', amountFrom: 0 });
+    expect((await needs() as Record<string, unknown>)[ARB_USDC]).toEqual(['100000000', 1]);
+    // The bridge failed after all and the step was stopped before it was asked for: nothing arrived for it to take.
+    expect(await store.stepTransition(r.runId, 0, ['UNCERTAIN'], 'FAILED', { code: 'BRIDGE_REFUNDED' })).not.toBeNull();
+    expect((await needs() as Record<string, unknown>)[ARB_USDC]).toEqual(['100000000', 1]);
+    expect(await store.stepTransition(r.runId, 1, ['READY'], 'BLOCKED', { code: 'BRIDGE_REFUNDED' })).not.toBeNull();
+    expect(await needs()).toEqual({});
+  });
   it('reads the same without a binding, and a step that brings something in needs nothing', async () => {
     const r = await run({ version: 2, steps: [{ action: 'withdraw', network: 'base', asset: 'USDC', amount: '150' }, PAY('90'), PAY('0.01', 'ETH')] });
     expect(await needs()).toEqual({ 'base:native': ['10000000000000000', 1] });

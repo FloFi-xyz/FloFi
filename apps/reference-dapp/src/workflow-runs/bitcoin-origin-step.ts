@@ -23,7 +23,8 @@ import { NETWORK_CHAINS } from '../engine/capability-catalog';
 import type { HandoffRecord, WalletRef } from '../platform/handoff-store.ts';
 import type { StepVerdict } from './observe.ts';
 import type { OwnerStepOutcome, RunRecord, RunStepRecord, StepOutcome } from './pg-store.ts';
-import { bitcoinOriginAmounts } from './received-amounts.ts';
+import { bitcoinOriginAmounts, creditedAmounts } from './received-amounts.ts';
+import { STEP_DELIVERED } from '../domain/delivery-credit.ts';
 
 export const BITCOIN_ORIGIN_FLOW = 'bitcoin-transfer';
 export const BITCOIN_BRIDGE_RUN = /^btcx-[a-f0-9]{32}$/;
@@ -166,6 +167,9 @@ export async function observeBitcoinOriginStep(reader: BitcoinOriginReader | nul
   if (unproven) return { verdict: 'UNCERTAIN', outcome: pendingOutcome(unproven), code: 'STEP_RECONCILIATION_EVIDENCE_UNAVAILABLE' };
   // The deposit reached (or may have reached) the network and nothing is final: observed again, never retried.
   const pending = seen.find(s => s.verdict === 'PENDING' && s.submitted);
+  const credited = pending && creditedAmounts(pending.record), wallet = run.wallets[expected.destinationChain.startsWith('solana:') ? 'solana' : 'eip155'];
+  if (pending && credited && typeof wallet === 'string' && (expected.destinationChain.startsWith('eip155:') ? credited.recipient?.toLowerCase() === wallet.toLowerCase() : credited.recipient === wallet))
+    return { verdict: 'UNCERTAIN', outcome: { ...pendingOutcome(pending), credit: credited.credit }, code: STEP_DELIVERED };
   if (pending) return { verdict: 'UNCERTAIN', outcome: pendingOutcome(pending), code: pending.error ?? 'STEP_OUTCOME_PENDING' };
   const refunded = seen.find(s => s.verdict === 'REFUNDED');
   if (refunded) return { verdict: 'FAILED', outcome: outcomeOf(refunded, false), code: 'BRIDGE_REFUNDED' };

@@ -561,3 +561,55 @@ test('a bridge already sent is never offered as a plan to run when its tab comes
   expect(await counters()).toEqual({ solanaSends: 0, evmSends: 2 });
   networkGuard.assertClean();
 });
+
+test('BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: the step after a bridge is next as soon as the delivery is verified, the bridge is not completed, and a reload keeps both', async ({ page, networkGuard }) => {
+  test.setTimeout(120_000);
+  const ARBITRUM = 'eip155:42161';
+  await installEvmWallet(page, wallets.evm);
+  await authorByChat(page, 'bridge 1 USDC from Base to Arbitrum receive WETH');
+  await sendChatCommand(page, 'Please supply 1 WETH to Aave on Arbitrum');
+  await expect(page.locator('.build-flow-surface .composer-card')).toHaveCount(2);
+  const workflow = JSON.parse(await readWorkflowIr(page)) as SemanticWorkflow;
+  await page.getByRole('button', { name: 'Simulate workflow' }).click(); await openSimulationDetails(page);
+  await expect(panel(page)).toContainText('Guaranteed minimum');
+  const orderId = /order\s+(0x[0-9a-fA-F]{64})/.exec((await panel(page).textContent()) ?? '')?.[1];
+  await acceptAndExecute(page);
+  await control('MOCK_mine', [{ blocks: 3 }]);
+  const sent = panel(page).getByRole('list', { name: 'Source transactions' });
+  await expect(sent).toContainText('Approval: confirmed', { timeout: 30_000 });
+  await panel(page).getByRole('button', { name: 'Execute with your wallet', exact: true }).click();
+  await expect(sent).toContainText(/Bridge deposit: (pending|confirmed)/, { timeout: 30_000 });
+  // Arbitrum's newest block is far ahead of its `safe` one from here on; the page follows the bridge by itself.
+  await control('MOCK_mine', [{ blocks: 10 }]);
+  await control('MOCK_finality', [{ chain: ARBITRUM, blocks: 8 }]);
+  await control('MOCK_fill', [orderId ? { orderId } : {}]);
+  await control('MOCK_mine', [{ blocks: 1 }]);
+  const pointers = () => page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? 'null') as { completed: { received: string | null }[] } | null, SEQUENCE_RUN_STORAGE_KEY + workflow.workflowId);
+  await expect(page.getByRole('heading', { name: 'Simulate Supply', exact: true })).toBeVisible({ timeout: 45_000 });
+  // What is not reconciled is never written down as received.
+  expect((await pointers())!.completed.map(step => step.received)).toEqual([null]);
+  expect(await counters()).toEqual({ solanaSends: 0, evmSends: 2 });
+
+  // The product's own Canvas continues the workflow of its tab, as in the test above, and once more after a reload.
+  const conversation = newConversationId(), tab = memory(), app = page.locator('[data-appv2]');
+  persistEditor(tab, workflow as never, true, undefined, `guest|${conversation}`);
+  tab.setItem('flofi:v2-remembered:v1', JSON.stringify({ scope: 'guest', conversation, kept: false }));
+  await page.goto('/app');
+  await page.goto('/flofi-logo.png');
+  await page.evaluate(own => { sessionStorage.clear(); for (const [key, value] of own) sessionStorage.setItem(key, value); }, [...tab.data]);
+  await page.goBack();
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    if (width === 390) await page.reload();
+    await expect(app.getByText('Delivered · awaiting final confirmation').first()).toBeVisible({ timeout: 30_000 });
+    await expect(app.getByText(/All 2 steps completed|Workflow completed/)).toHaveCount(0);
+    // The next step is the one to act on, for what arrived and not for the 1 WETH that was written.
+    await expect(app.getByText('0.00024975 WETH').first()).toBeVisible();
+    await expect(app.getByRole('button', { name: 'Switch to Arbitrum One', exact: true }).first()).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: test.info().outputPath(`settling-${width}.png`), fullPage: true });
+  }
+  // Nothing was sent again. (The worker settles the bridge, and this harness runs none: `workflow-store.test.tsx` and `fast-continuation.pg.test.ts` hold what follows.)
+  expect(await counters()).toEqual({ solanaSends: 0, evmSends: 2 });
+  networkGuard.assertClean();
+});

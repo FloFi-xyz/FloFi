@@ -75,7 +75,7 @@ export function circleConsentOffer(prepared: unknown): CircleConsentOffer | null
  * APPROVAL_FAILED is the server action's own unexpected failure.
  */
 export const CIRCLE_ASK_AGAIN: ReadonlySet<string> = new Set(['USER_FUNDED_RPC_UNAVAILABLE', 'DELEGATION_RPC_UNAVAILABLE', 'WORKFLOW_RUN_CHANGED', 'EXECUTION_PAUSED',
-  'EXECUTION_PAUSE_CONFIGURATION_INVALID', 'APPROVAL_FAILED']);
+  'EXECUTION_PAUSE_CONFIGURATION_INVALID', 'APPROVAL_FAILED', 'WORKFLOW_DELIVERY_SETTLING']);
 
 /**
  * MASTER-003 (P02): what FloFi Wallet's own batch needs before it is asked for: nothing for an address that is a smart account already; for a plain one, FloFi's

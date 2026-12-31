@@ -102,7 +102,7 @@ async function setup(opts: { readonly transactions?: number; readonly stepFrom?:
   const mem = memoryStore(run, group, steps), chain = solanaChain(), logs: string[] = [];
   const userFunded: UserFundedDeps = { chains: [SOLANA], evm: () => null, bundler: () => null, jupiter: null, solana: chain.rpc, now: () => NOW };
   const deps = (solana: UserFundedDeps['solana'] = chain.rpc): UserFundedPassDeps => ({ store: mem.store, userFunded: { ...userFunded, solana }, now: () => NOW,
-    log: event => { logs.push(event); }, confirmPass: async () => { throw new Error('UNEXPECTED_CONFIRM_PASS'); } });
+    log: event => { logs.push(event); }, confirmPass: async () => { throw new Error('UNEXPECTED_CONFIRM_PASS'); }, goOn: async () => null, completionWaits: async () => null });
   return { mem, chain, deps, logs, txs };
 }
 
@@ -188,7 +188,7 @@ describe('review fix R1: run expiry never blocks a batch the owner\'s wallet may
       submission: null, outcome: null, code: null, validUntil: new Date(NOW.getTime() + 120_000), version: 3, updatedAt: NOW, ...patch } as GroupRecord;
     const mem = memoryStore(run, group, ['DELEGATED', 'DELEGATED']), logs: string[] = [];
     const deps: UserFundedPassDeps = { store: mem.store, userFunded: null, now: () => NOW, log: event => { logs.push(event); },
-      confirmPass: async () => { throw new Error('UNEXPECTED_CONFIRM_PASS'); } };
+      confirmPass: async () => { throw new Error('UNEXPECTED_CONFIRM_PASS'); }, goOn: async () => null, completionWaits: async () => null };
     return { mem, deps, logs };
   }
 
@@ -456,7 +456,7 @@ describe('KAN-20 C.4 (H1 + H3): an expired, unsigned Solana Batch Payment prepar
     const mem = memoryStore(run, group, [...from > 0 ? ['RECONCILED' as const] : [], 'DELEGATED', 'DELEGATED', 'DELEGATED']), logs: string[] = [], logged: string[] = [];
     const deps = (now: Date, solana: UserFundedDeps['solana'] = chain.rpc): UserFundedPassDeps => ({ store: mem.store, userFunded: { ...uf, solana }, now: () => now,
       log: (event, fields) => { logs.push(`${event}${fields.outcome ? `:${String(fields.outcome)}` : ''}`); logged.push(JSON.stringify({ event, fields })); },
-      confirmPass: async () => { throw new Error('UNEXPECTED_CONFIRM_PASS'); } });
+      confirmPass: async () => { throw new Error('UNEXPECTED_CONFIRM_PASS'); }, goOn: async () => null, completionWaits: async () => null });
     const after = new Date(NOW.getTime() + 60_000);
     /** The same group prepared again on the cluster as it is now (what the owner's next prepare request builds: a new blockhash, the same manifest). */
     const reprepare = async () => {

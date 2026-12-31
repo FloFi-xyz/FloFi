@@ -56,7 +56,8 @@ const keyOf = (asset: Pick<AssetIdentity, 'chainId' | 'address'>): string | null
 /** What open work needs of one asset of a snapshot. Native SOL and its wrapped token both answer with what SOL needs: the engine spends either under one identity. */
 export const committedTo = (byAsset: ReadonlyMap<string, Commitment>, key: string): Commitment => byAsset.get(key === `solana:${WRAPPED_SOL}` ? 'solana:native' : key) ?? { units: 0n, workflows: 0 };
 
-type Work = { readonly strategy: unknown; readonly hash: string; /** One entry per step; absent: none of it started. */ readonly steps?: readonly { readonly state: string; readonly strategy: unknown }[];
+type Work = { readonly strategy: unknown; readonly hash: string; /** One entry per step; absent: none of it started. */ readonly steps?: readonly { readonly state: string; readonly strategy: unknown;
+    /** The run went past it: a bridge that delivered and only settles. */ readonly passed?: boolean }[];
   /** BUILD-FLOFI-UFA-006: what was set aside to pay a step's network fee (`workflow-runs/run-authorization.ts`): held until that step ends. */ readonly fees?: readonly { readonly step: number; readonly asset: string; readonly units: string }[];
   /** BUILD-FLOFI-HARDENING-002: the groups of steps a wallet was given to sign, with the fee each was prepared with. */ readonly groups?: readonly PreparedGroup[] };
 type PreparedGroup = { readonly from: number; readonly to: number; readonly chain: string; readonly fee: { readonly unit?: unknown; readonly maxCost?: unknown; readonly sponsorship?: unknown } | null };
@@ -83,6 +84,9 @@ export function needsOf(work: Work, workflow: WorkflowComposition, namespace: st
   /** `coming`: what earlier steps will bring and no step has used yet. */
   const needs = new Map<string, bigint>(), sent = new Map<string, bigint>(), coming = new Map<string, bigint>(), stateOf = (step: number) => work.steps?.[step]?.state ?? 'PENDING';
   if (work.steps && work.steps.length !== workflow.steps.length) unreadable('COMMITMENTS_UNREADABLE');
+  /** Whether what a step takes of its source is in the wallet. It never is for one that was stopped because its source failed. */
+  const arrived = (from: number, index: number) => stateOf(from) === 'RECONCILED' || work.steps?.[from]?.passed === true && ['UNCERTAIN', 'ON_ITS_WAY'].includes(stateOf(from))
+    || work.steps?.[index]?.strategy != null && !(stateOf(index) === 'BLOCKED' && stateOf(from) === 'FAILED');
   for (const [index, step] of workflow.steps.entries()) {
     if (ENDED.has(stateOf(index))) continue;
     // A step whose amount was resolved from an earlier delivery carries the exact one; the workflow itself only has the most it could be.
@@ -91,10 +95,10 @@ export function needsOf(work: Work, workflow: WorkflowComposition, namespace: st
     const exact = resolved?.ok ? stepInputs(resolved) : [];
     for (const input of inputsOf(step, namespace)) {
       const bound = workflow.bindings.find(item => item.step === index && sameAsset(item.asset, input));
-      const key = keyOf(input) ?? unreadable('COMMITMENTS_UNREADABLE'), units = BigInt(exact.find(item => sameAsset(item, input))?.amount ?? input.amount), waits = bound !== undefined && stateOf(bound.amountFrom) !== 'RECONCILED';
+      const key = keyOf(input) ?? unreadable('COMMITMENTS_UNREADABLE'), units = BigInt(exact.find(item => sameAsset(item, input))?.amount ?? input.amount), waits = bound !== undefined && !arrived(bound.amountFrom, index);
       const ready = bound && !waits ? 0n : coming.get(key) ?? 0n, used = ready < units ? ready : units;
       coming.set(key, (coming.get(key) ?? 0n) - used);
-      // A bound step takes no more than what its own source delivers.
+      // A bound step takes no more than what its own source delivers. Once its amount is resolved the delivery is in the wallet, reconciled or not.
       if (waits || used === units) continue;
       needs.set(key, (needs.get(key) ?? 0n) + units - used);
       if (step.strategy.action === 'transfer') sent.set(key, (sent.get(key) ?? 0n) + units);
@@ -136,7 +140,7 @@ const RUNS = `WITH mine AS (
     SELECT run_id FROM workflow_runs WHERE tenant_id = $1 AND owner_namespace = $2 AND owner_account = $3 AND (state IN ('RUNNING', 'ATTENTION') OR state IN ('PENDING', 'HALTED') AND expires_at > $4)
     UNION
     SELECT run_id FROM workflow_runs WHERE tenant_id = $1 AND state IN ('PENDING', 'RUNNING', 'ATTENTION') AND wallets->>$2 = $3 AND (state <> 'PENDING' OR expires_at > $4))
-  SELECT r.run_id, r.handoff_id, r.strategy, r.workflow_hash, (SELECT coalesce(jsonb_agg(jsonb_build_object('state', s.state, 'strategy', CASE WHEN s.bound IS NOT NULL THEN s.strategy END)
+  SELECT r.run_id, r.handoff_id, r.strategy, r.workflow_hash, (SELECT coalesce(jsonb_agg(jsonb_build_object('state', s.state, 'passed', s.step_index < r.current_step, 'strategy', CASE WHEN s.bound IS NOT NULL THEN s.strategy END)
       ORDER BY s.step_index), '[]') FROM workflow_run_steps s WHERE s.tenant_id = r.tenant_id AND s.run_id = r.run_id) AS steps,
     (SELECT jsonb_agg(jsonb_build_object('fees', e.detail->'fees', 'changes', e.detail->'changes') ORDER BY e.event_id) FROM workflow_run_events e WHERE e.tenant_id = r.tenant_id AND e.run_id = r.run_id
       AND e.kind IN ('AUTHORIZATION_BOUND', 'AUTHORIZATION_RENEWED')) AS authorized,

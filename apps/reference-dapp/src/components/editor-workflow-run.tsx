@@ -1162,6 +1162,8 @@ export const EXECUTION_REFUSAL: Readonly<Record<string, string>> = {
   WALLET_BATCH_REFUSAL_RECORDED: 'FloFi recorded the refusal. It needs to check the network before you can confirm the steps separately.',
   WORKFLOW_RUN_FALLBACK_UNAVAILABLE: 'This batch cannot switch to separate confirmations. Check your wallet activity before trying again.',
   BATCH_PAYMENT_WALLET_REFUSED: 'Your wallet refused this Batch Payment. FloFi never splits it into separate transfers. Check your wallet activity before trying again.',
+  WORKFLOW_EARLIER_STEP_FAILED: 'An earlier step did not complete, so this one cannot go on.',
+  WORKFLOW_DELIVERY_SETTLING: 'The network is still confirming what the bridge delivered. Try again in a moment.',
   WORKFLOW_RUN_FALLBACK_NOT_READY: 'FloFi is still waiting for the network to confirm the wallet request expired. Try again in a minute.',
   WORKFLOW_RUN_FALLBACK_UNPROVEN: 'FloFi could not verify that the batch stayed off-chain. Check your wallet activity before continuing.',
   WORKFLOW_RUN_FALLBACK_NOT_THIS_REQUEST: 'The workflow changed while FloFi checked the batch. Check its latest status.',

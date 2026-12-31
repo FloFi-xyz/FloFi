@@ -510,7 +510,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     /** The continuation (run and record fingerprint) whose fresh Review FloFi already prepared, so it is never re-offered in a loop. */
     requoted?: string | null | undefined;
     /** Review round 3: the runtime's in-place re-quote this follow-up already accounted for (present when it began, or already presented). */
-    inPlace?: unknown;
+    inPlace?: unknown; /** Said that a bridge before the step still settles. */ bridgeSettles?: true;
     /**
      * ADR-0010 (review CH1): the live run this follow-up last saw, before anything of it was submitted (every request still in the wallet), with
      * the runtime error then. A 0x Gasless swap's run is visible while the owner signs (its attempt is recorded first), so the start tracker is
@@ -1513,7 +1513,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   function workflowExecuting(view: ConversationBridge): boolean {
     const live = currentExecution(view.progress), sequence = view.sequence;
     return Boolean(live && !isFinalExecutionResult(live)) || Boolean(view.editingPaused)
-      || Boolean(sequence && !sequence.finished && sequence.steps.some(step => step.state === 'COMPLETED'));
+      || Boolean(sequence && !sequence.finished && sequence.steps.some(step => step.state === 'COMPLETED' || step.state === 'SETTLING'));
   }
   /** Where the executing workflow stands (whole-workflow count and the current step's phase, from durable records) and the next action. */
   function reportProgress(scope: number, language: ConversationLanguage, action: ReturnType<typeof projectCanvasAction>) {
@@ -2084,8 +2084,10 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       }
     }
     const view = conversationExecution(bridge)!, phase = view.phase;
-    if (phase !== followed.phase) {
-      followed.phase = phase; followed.runKey = live.runKey;
+    // BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: a step that is done while a bridge before it settles is said once, whatever was said of its own confirmation.
+    const settles = live.bridgeSettles === true && !followed.bridgeSettles;
+    if (phase !== followed.phase || settles) {
+      followed.phase = phase; followed.runKey = live.runKey; if (settles) followed.bridgeSettles = true;
       // P0 hotfix (one progress truth): in a step-by-step workflow the run covers one step, so its own count ("0 of 1 actions completed") is
       // replaced by the whole workflow's ("1 of 2 steps completed"), the numbers Execute and the Dashboard show. Each piece is translated in the
       // message's own language and joined as `{0}. {1}` (never an English label inside Portuguese).
@@ -2130,7 +2132,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
           ...startNew ? { options: [c.startNew] } : {}, ...pages.length ? { explorer: explorer(language) } : {} }]);
         return;
       } else if (phase === 'RECONCILING') {
-        if (whole) say(followed.scope, language, language => status(language), 'flofi', { executionNotice: true });
+        if (whole || live.bridgeSettles) say(followed.scope, language, language => status(language), 'flofi', { executionNotice: true });
         else { const message = live.message; say(followed.scope, language, language => translate(language, message), 'flofi', { executionNotice: true }); }
       }
     }
@@ -2190,6 +2192,19 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     say(scope, language, language => { const m = confirmation(language)!; return [m.text, { ...m.notes.length ? { notes: m.notes } : {}, ...m.explorer.length ? { explorer: m.explorer } : {} }]; });
   }, [bridge.workflowRun?.run, bridge.workflowRun?.phase, bridge.workflowRun?.error, direct]);
 
+  // BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: the bridge this conversation follows handed over before it reconciled: the next step goes on from here, once.
+  const handedEarly = useRef<string | null>(null);
+  useEffect(() => {
+    const followed = watch.current, sequence = bridge.sequence, from = (sequence?.current ?? 0) - 1, key = `${session.current}:${bridge.workflow.workflowId}:${from}`;
+    // The workflow went back to the bridge: when it goes on again, that is said again.
+    if (sequence && !sequence.steps.some(step => step.state === 'SETTLING')) handedEarly.current = null;
+    // The run followed is the bridge's only while the page shows no run of the step after it.
+    if (!followed?.runKey || followed.scope !== session.current || handover.current || currentExecution(bridge.progress)?.runKey === followed.runKey || sequence?.steps[from - 1]?.state !== 'SETTLING' || handedEarly.current === key) return;
+    handedEarly.current = key; watch.current = null;
+    handover.current = { scope: followed.scope, language: followed.language, from, waiting: false };
+    setTick(n => n + 1);
+  });
+
   // BUILD-FLOFI-CHAT-E2E-FIX-002: the next step of a sequence is simulated (read-only) as soon as the shell recorded the previous step's reconciled
   // delivery; while that delivery is not proven yet, FloFi says so once and waits (observation only, nothing is resent).
   useEffect(() => {
@@ -2199,7 +2214,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const done = sequence.steps[next.from - 1], from = next.from;
     if (sequence.current > next.from || sequence.finished) {
       handover.current = null;
-      say(next.scope, next.language, (_, c) => c.stepCompleted(from, sequence.total, done?.delivered ? shownAmount(done.delivered, next.language) : null));
+      // BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: a bridge that still settles delivered; it is not completed yet.
+      say(next.scope, next.language, (language, c) => done?.state === 'SETTLING' && done.delivered ? c.stepDelivered(from, translate(language, done.action), shownAmount(done.delivered, language))
+        : c.stepCompleted(from, sequence.total, done?.delivered ? shownAmount(done.delivered, next.language) : null));
       // P0 hotfix (execution continuity): the shell may already be simulating the next step (read-only, in Execute): its Review is presented
       // here once that simulation settles, never a second simulation and never "still working on the previous step".
       if (!sequence.finished && bridge.source.state.busy) {

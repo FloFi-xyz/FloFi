@@ -26,7 +26,8 @@ import { actionReviewValue, amountEditNeedsReview, DIRECT_EDIT_ACTIONS } from '.
 import { singleAmountProposalTarget } from '../domain/composer-presentation';
 import { createCryptoActionNode, type CryptoActionInput, type CryptoSelection, type CryptoSelections } from '../domain/crypto-action-picker';
 import { isPristineDraft } from '../domain/initial-workflow';
-import { compositionWorkflow, fundingAllocations, sameStepKeys, sameStepNode, sequenceCursor, sequenceOrder, stepAssets, stepNodeKey, stepRuntimeWorkflow, validCompletions, workflowSequence, type CompletedStep, type SequenceStep, type WorkflowSequence } from '../domain/workflow-sequence';
+import type { DeliveryCredit } from '../domain/delivery-credit.ts';
+import { compositionWorkflow, fundingAllocations, mayComplete, sameStepKeys, sameStepNode, sequenceCursor, sequenceOrder, stepAssets, stepNodeKey, stepRuntimeWorkflow, validCompletions, workflowSequence, type CompletedStep, type SequenceStep, type WorkflowSequence } from '../domain/workflow-sequence';
 import { followedPointers, keptPointers, proveCompletions, RECORD_NEEDS_SIGN_IN, type RefundState, SEQUENCE_RUN_STORAGE_KEY, storedCompletions, type StoredCompletion } from '../domain/sequence-restore';
 import { SETTLEMENT_SYNC_MS } from '../domain/settlement-sync';
 import { useVisiblePoll } from './settlement-sync';
@@ -227,13 +228,13 @@ export function batchDraftHolds(id: string, entry: BatchDraftEntry, setup: Batch
 }
 const sameBatchInput = (a: BatchPaymentInput, b: BatchPaymentInput) => JSON.stringify(normalizeBatchPaymentDraft(a)) === JSON.stringify(normalizeBatchPaymentDraft(b));
 /** A step's own reconciled run: delivered amount, durable run id, runtime and the wallet that executed it (from its record). */
-export type StepCompletion = { readonly received: string | null; readonly runKey: string | null; readonly kind?: string; readonly owner?: string | null };
+export type StepCompletion = { readonly received: string | null; readonly runKey: string | null; readonly kind?: string; readonly owner?: string | null; /** A bridge handed over before it reconciled (`settlingHandover`). */ readonly settling?: DeliveryCredit };
 export type SequenceRestore = { readonly refund?: RefundState; readonly status: 'CHECKING' | 'UNVERIFIED' | 'COMPLETED'; readonly step: number; readonly kind: string; readonly runKey: string;
   /** Its record was read and its run is still open: it ran, so it can never be declared as not run. */ readonly open: boolean;
   /** KAN-126: reads the record again; true once it no longer withholds the step. `signIn`: only its own wallet's sign-in opens the record. */ retry(): Promise<{ readonly settled: boolean; readonly signIn: boolean }> };
 type RestoreState = { readonly refund?: RefundState; readonly workflowId: string; readonly status: SequenceRestore['status']; readonly pointers: readonly StoredCompletion[]; readonly proven: number; readonly open?: boolean };
 const completionPointers = (completed: readonly CompletedStep[]): readonly StoredCompletion[] => completed.flatMap(done => done.kind && done.runKey
-  ? [{ nodeId: done.nodeId, node: done.node, kind: done.kind, runKey: done.runKey, received: done.received }] : []);
+  ? [{ nodeId: done.nodeId, node: done.node, kind: done.kind, runKey: done.runKey, /* Recomputed until it is final. */ received: done.settling ? null : done.received }] : []);
 /** The stored run pointers of a workflow. Both throw where storage is refused: every caller treats storage as optional. */
 function readPointers(workflowId: string): readonly StoredCompletion[] {
   try { return storedCompletions(JSON.parse(localStorage.getItem(SEQUENCE_RUN_STORAGE_KEY + workflowId) ?? 'null'), workflowId); } catch { return []; }
@@ -621,7 +622,10 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
   const cursor = position?.cursor ?? 0, currentStep = sequence?.steps[cursor] ?? null;
   const finished = Boolean(position?.finished);
   const priorCompletions = position?.before ?? completed;
-  const runtimeStep = useMemo(() => currentStep ? stepRuntimeWorkflow(currentStep, priorCompletions, contextOf(currentStep.projection)) : null, [currentStep, priorCompletions, contextOf]);
+  const boundStep = useMemo(() => currentStep ? stepRuntimeWorkflow(currentStep, priorCompletions, contextOf(currentStep.projection)) : null, [currentStep, priorCompletions, contextOf]);
+  // The same step for the same amount stays the same object: a bridge before it that reconciles meanwhile never drops its simulation or its Review.
+  const lastStep = useRef(boundStep), runtimeStep = lastStep.current && boundStep && JSON.stringify(lastStep.current) === JSON.stringify(boundStep) ? lastStep.current : boundStep;
+  lastStep.current = runtimeStep;
   const bound = runtimeStep?.bound ?? null;
   const producerDelivery = currentStep?.fundedBy !== null && currentStep?.fundedBy !== undefined ? completed[currentStep.fundedBy]?.received ?? null : null;
   const boundWorkflow = runtimeStep?.workflow ?? null;
@@ -722,12 +726,34 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
   }, [restore, state.workflow, sequence, completed, proveStored]);
   const completeSequenceStep = useCallback((index: number, completion: StepCompletion) => {
     const { sequence, completed, workflow } = sequenceRef.current, step = sequence?.steps[index], node = step && workflow.nodes.find(item => item.nodeId === step.nodeId);
-    if (!step || !node || index !== completed.length) return;
+    if (!step || !node || index !== completed.length || !mayComplete(completed, sequence!.steps[index + 1])) return;
     // An executed step changed the owner's balances or Aave positions: no card shows the market read from before it.
     forgetAaveReserves();
     setSequenceRun({ workflowId: workflow.workflowId, completed: [...completed, { nodeId: step.nodeId, node: stepNodeKey(node), received: completion.received, runKey: completion.runKey,
-      ...completion.kind ? { kind: completion.kind } : {}, ...completion.owner ? { owner: completion.owner } : {}, allocations: fundingAllocations(step, completed) }] });
+      ...completion.kind ? { kind: completion.kind } : {}, ...completion.owner ? { owner: completion.owner } : {}, ...completion.settling ? { settling: completion.settling } : {}, allocations: fundingAllocations(step, completed) }] });
   }, []);
+  // BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: a bridge that handed over early is read again from its own record while the page is visible, until it reconciles. One whose record no longer proves the
+  // delivery is not counted on any more: the workflow goes back to it, as to any step that is not confirmed, and what ran after it stays remembered. A read that failed says nothing.
+  useVisiblePoll({ due: !restore && completed.some(done => done.settling), id: state.workflow.workflowId, everyMs: SETTLEMENT_SYNC_MS, read: async stopped => {
+    const { sequence, completed, workflow } = sequenceRef.current, at = completed.findIndex(done => done.settling);
+    if (!sequence || at < 0) return;
+    const pointers = completionPointers(completed.slice(0, at + 1));
+    if (pointers.length !== at + 1) return;
+    let remembered: readonly StoredCompletion[] = [];
+    try { remembered = readPointers(workflow.workflowId); } catch { /* storage is optional */ }
+    // Once the next step has a run of its own, a reading that only grew old takes nothing back: that run ends by itself. A delivery that was lost still does.
+    const { proven, open, released, refund } = await proveCompletions(pointers, workflow, sequence, readSequenceRecord, remembered.length > pointers.length), shown = sequenceRef.current;
+    if (stopped() || shown.workflow !== workflow || shown.completed !== completed) return;
+    const seen = proven[at], known = completed[at]!;
+    if (seen && seen.received === known.received) {
+      if (seen.settling?.level !== known.settling!.level) setSequenceRun(run => run.workflowId === workflow.workflowId ? { ...run, completed: run.completed.map((done, index) => index === at && done.runKey === known.runKey ? seen : done) } : run);
+      return;
+    }
+    if (!seen && open === undefined && !released && !refund) return;
+    const stored = keptPointers(remembered, pointers);
+    setSequenceRun({ workflowId: workflow.workflowId, completed: completed.slice(0, at) });
+    settleStored(workflow.workflowId, stored, false, [], true, open, undefined, refund);
+  } });
   const recordExecutedAction = useCallback((completion: StepCompletion) => {
     const { sequence, workflow } = sequenceRef.current, actions = sequenceOrder(workflow), node = actions[0];
     // A sequence records its own steps; a composition runtime executes its workflow as a whole and is never split into steps.

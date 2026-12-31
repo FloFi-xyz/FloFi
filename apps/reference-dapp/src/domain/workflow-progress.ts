@@ -106,7 +106,7 @@ export function workflowProgressView(input: { readonly sequence: SequencePresent
     steps = sequence.steps.map((step, index): WorkflowStepProgress => {
       const current = !sequence.finished && step.state === 'CURRENT';
       const runStep = current && live ? live.steps[0] ?? null : null;
-      const phase: ExecutionPhase | null = step.state === 'COMPLETED' ? 'RECONCILED' : !current ? null
+      const phase: ExecutionPhase | null = step.state === 'COMPLETED' ? 'RECONCILED' : step.state === 'SETTLING' ? 'DELIVERED_SETTLING' : !current ? null
         : runStep ? lifecycleStepPhase(runStep, stepReconciled(live!, runStep.id)) ?? (prepared ? 'PREPARED' : null) : prepared ? 'PREPARED' : null;
       // A current step that nothing was requested for and whose preparation was refused says so (still no phase: nothing was sent). The refusal's
       // own sentence is shown once, by the surface that ran the simulation (the Editor's continuation panel, the chat's reply).

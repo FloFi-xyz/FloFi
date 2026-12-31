@@ -134,5 +134,5 @@ export const portugueseUserFunded: Readonly<Record<string, string>> = {
   'Your own wallet pays every network fee; FloFi never pays, advances or reimburses gas.': 'A sua própria carteira paga todas as taxas de rede; a FloFi nunca paga, adianta nem reembolsa gás.',
   'One wallet interaction is not one transaction: a batch executes several steps in one transaction on one network; each network needs its own wallet authorization.':
     'Uma interação da carteira não é uma transação: um lote executa várias etapas numa transação em uma rede; cada rede precisa da sua própria autorização da carteira.',
-  'Each group starts only after the previous one reconciled on chain.': 'Cada grupo só começa depois de o anterior ser reconciliado na rede.',
+  'Each group starts only after the previous one is confirmed on chain.': 'Cada grupo só começa depois de o anterior ser confirmado na rede.',
 };

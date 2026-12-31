@@ -145,7 +145,7 @@ export function authorizationPlan(workflow: WorkflowComposition, gates: Pick<Gat
   // The notes describe the modes actually offered: group wording only where user-funded groups are available here.
   const notes = ['Your own wallet pays every network fee; FloFi never pays, advances or reimburses gas.',
     ...userFundedAvailable ? ['One wallet interaction is not one transaction: a batch executes several steps in one transaction on one network; each network needs its own wallet authorization.',
-      'Each group starts only after the previous one reconciled on chain.'] : ['Each step starts only after the previous step reconciled on chain.']];
+      'Each group starts only after the previous one is confirmed on chain.'] : ['Each step starts only after the previous step is confirmed on chain.']];
   if (namespaces.length > 1) notes.push('This workflow uses an EVM wallet and a Solana wallet: both must be proven before it starts.');
   // ADR-0010 review (C5): whether ETH or USDC (Circle) pays a group's fee is decided when it is prepared: never "one interaction" for such a group
   // (`summarize` counts it as a minimum), and the plan says how many signatures Circle needs.

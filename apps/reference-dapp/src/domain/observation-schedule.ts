@@ -30,6 +30,14 @@ export function observationTransient(cause: unknown): boolean {
     || /^(?:PUBLIC|SOLANA)_RPC_|_UNAVAILABLE$|_TIMEOUT$|_RATE_LIMITED$|_BUSY$/.test(code);
 }
 
+/**
+ * BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: follows a bridge whose deposit is confirmed until its delivery is verified, when another step waits for it: on the same schedule, only while the page is in
+ * front, and without holding the card. The durable record is read as before once it ends.
+ */
+export const followDelivery = <T extends { readonly verdict: string; readonly credit?: unknown }>(observe: () => Promise<T>, active: () => boolean): Promise<unknown> =>
+  observeUntilSettled(observe, value => value.verdict !== 'PENDING' || Boolean(value.credit),
+    { active: () => active() && (typeof document === 'undefined' || document.visibilityState === 'visible'), timeoutMs: OBSERVATION_TIMEOUT_MS, transient: observationTransient }).catch(() => undefined);
+
 /** Internal: the follow ended (unmounted, replaced run) while it waited; never thrown to a caller. */
 const OBSERVATION_INACTIVE = 'OBSERVATION_INACTIVE';
 export type ObservationOutcome<T> = { readonly value: T | null; readonly settled: boolean; readonly observations: number };

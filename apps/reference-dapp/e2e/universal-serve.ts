@@ -114,6 +114,8 @@ createServer(async (request, response) => {
       }
       if (method === 'MOCK_mine') { for (const m of Object.values(h.evm)) for (let i = 0; i < Number(p.blocks ?? 3); i++) m.mine();
         if (p.bitcoinBlocks !== undefined) h.bitcoin.mine(Number(p.bitcoinBlocks)); reply({ result: true }); return; }
+      // BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: how far one chain's `safe` block is behind its newest.
+      if (method === 'MOCK_finality') { h.evm[String(p.chain)]!.state.safeLag = Number(p.blocks); reply({ result: true }); return; }
       if (method === 'MOCK_counters') { reply({ result: h.counters }); return; }
       reply({ error: { code: -32601, message: 'MOCK_METHOD_UNSUPPORTED' } });
     } catch (error) { reply({ error: { code: -32000, message: error instanceof Error ? error.message : 'MOCK_ERROR' } }); }

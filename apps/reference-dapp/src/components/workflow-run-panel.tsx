@@ -548,7 +548,7 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
     {awaited && <p role="status">{tr('Your batch is confirmed on {0}. FloFi is waiting for the delivery on {1} and keeps checking even if you leave this page; nothing is sent again.',
       tr(awaited.source), tr(awaited.destination))}</p>}
     {choosing && <div className="workflow-run-choice">
-      <p><strong>{tr('Nothing is authorized yet.')}</strong> {tr('Choose how to authorize this workflow. Each step starts only after the previous one is reconciled on chain.')}</p>
+      <p><strong>{tr('Nothing is authorized yet.')}</strong> {tr('Choose how to authorize this workflow. Each step starts only after the previous one is confirmed on chain.')}</p>
       <div className="approval-actions">
         {plan.confirmEachStep.available && <button type="button" className="secondary" disabled={busy} onClick={() => void act(() => startWorkflowRunHandoff(approvalId))}>
           {tr('Confirm each step in my wallet ({0} confirmations at least)', String(confirmations))}</button>}
@@ -603,7 +603,7 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
       {(run.groups ?? []).map(g => <li key={g.index} data-group-state={g.state}>
         <span>{tr('{0} on {1}', stepsOf(tr, g.steps[0], g.steps[1]), NETWORK[g.chain] ?? g.chain)} · {tr(g.firstBatch ? FIRST_BATCH_SIGNATURES : g.firstUse ? FIRST_USE_SIGNATURES : g.gasPayment
           ? CIRCLE_SIGNATURES[g.gasPayment.signatures] : g.solanaBatch ? GROUP_HOW.SOLANA_BATCH! : flofiPaymentGroup(g) ? circleChain(g.chain) ? FLOFI_PAYMENT_HOW : FIRST_USE_HOW : howOf(g.strategy))}</span>
-        <span className="workflow-run-state">{g.delivery?.state === 'AWAITING_DESTINATION' && (g.state === 'SUBMITTED' || g.state === 'UNCERTAIN') && awaited
+        <span className="workflow-run-state">{g.delivery?.state === 'AWAITING_DESTINATION' && (g.state === 'SUBMITTED' || g.state === 'UNCERTAIN') && awaited?.step === g.delivery.step
           ? `${tr(EXECUTION_PHASE_LABEL.CONFIRMED_AT_SOURCE, tr(awaited.source))} · ${tr(EXECUTION_PHASE_LABEL.AWAITING_DESTINATION, tr(awaited.destination))}`
           : tr(refusedInWallet(g) ? 'Refused in your wallet' : stateText(GROUP_STATE, g))}</span>
         {g.gasPaid?.sponsored || g.maxFee?.sponsorship === 'REQUIRED' && !g.gasPaid ? null : <span className="muted">{tr('Fees paid by {0}', short(g.feePayer))}</span>}
@@ -700,6 +700,7 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
         // wallet (that batch may have spent them); the note below says what may have happened.
         : halted === 'STOPPED' ? tr(unanswered ? 'Stopped. FloFi submits nothing more of this workflow; you decide what happens next.'
           : 'Stopped before any step completed. FloFi submits nothing more of this workflow; you decide what happens next.')
+        : !run.steps.some(s => s.state === 'RECONCILED') ? tr('Stopped. An earlier step was already sent, and FloFi keeps checking it. Nothing more is submitted.')
         : tr(unanswered ? 'Partially completed: the reconciled steps stay done. FloFi submits nothing more of this workflow; you decide what happens next.'
           : 'Partially completed: the reconciled steps stay done and their funds rest in your wallet. The step that stopped shows what happened to it.')}</p>
       {resumable ? <div className="approval-actions">

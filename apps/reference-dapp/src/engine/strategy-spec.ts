@@ -309,7 +309,7 @@ export const WorkflowBindingSchema = Type.Object({
 export const StrategyWorkflowSchema = Type.Object({
   version: Type.Literal(2, { description: 'Step-list workflow contract.' }),
   steps: Type.Array(Type.Union(Object.values(BRANCHES)), { minItems: 1, maxItems: MAX_WORKFLOW_STEPS,
-    description: 'Ordered steps, each one single-action strategy (the same objects as version 1). Executed in this order; each step starts only after the previous one reconciled.' }),
+    description: 'Ordered steps, each one single-action strategy (the same objects as version 1). Executed in this order; each step starts only after the previous one is confirmed on chain.' }),
   bindings: Type.Optional(Type.Array(WorkflowBindingSchema, { minItems: 1, maxItems: 2 * (MAX_WORKFLOW_STEPS - 1),
     description: 'Optional typed dependencies: a step spends what an earlier step actually delivered (capped by its own amount). The input asset must be exactly the earlier step\'s output token. A liquidity step may bind each of its two distinct deposits.' })),
 }, strict);
@@ -414,7 +414,7 @@ export function strategyRequiredFields(action: StrategyAction, network?: string)
 export const PublicStrategyWorkflowSchema = Type.Object({
   version: Type.Literal(2, { description: 'Step-list workflow contract.' }),
   steps: Type.Array(Type.Union(Object.values(PUBLIC_BRANCHES)), { minItems: 1, maxItems: MAX_WORKFLOW_STEPS,
-    description: 'Ordered steps, each one single-action strategy (the same objects as version 1). Executed in this order; each step starts only after the previous one reconciled.' }),
+    description: 'Ordered steps, each one single-action strategy (the same objects as version 1). Executed in this order; each step starts only after the previous one is confirmed on chain.' }),
   bindings: Type.Optional(Type.Array(WorkflowBindingSchema, { minItems: 1, maxItems: 2 * (MAX_WORKFLOW_STEPS - 1),
     description: 'Optional typed dependencies: a step spends what an earlier step actually delivered (capped by its own amount). The input asset must be exactly the earlier step\'s output token. A liquidity step may bind each of its two distinct deposits.' })),
 }, strict);

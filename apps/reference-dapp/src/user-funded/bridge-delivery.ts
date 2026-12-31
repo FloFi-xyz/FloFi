@@ -22,6 +22,8 @@ import type { ChainTransport } from '../delegation/chains.ts';
 import { assetKey } from '../delegation/steps.ts';
 import { depositMatches, fillMatches, refundMatches } from '../server/across-route.ts';
 import { logRangeRefused } from '../server/public-testnet-rpc.ts';
+import type { StepCredit } from '../domain/delivery-credit.ts';
+import { evmDeliveryCredit } from '../server/delivery-credit.ts';
 import { acrossPairOf, batchBridgeProfile, depositExpectationOf, type AcrossDepositUserCall, type AcrossRoutes } from './bridge-calls.ts';
 import type { AssetAmountFact, EvmGroupCalls } from './evm-calls.ts';
 import type { ReconciledReceipt } from './evm-reconcile.ts';
@@ -47,6 +49,11 @@ export type BridgeProgress = {
   readonly scanCheckpoint?: string | null;
   readonly fill: { readonly transactionHash: string; readonly blockNumber: string; readonly blockHash: string; readonly outputAmount: string; readonly relayer: string } | null;
   readonly refund: { readonly transactionHash: string; readonly amount: string } | null;
+  /**
+   * BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: the fill, verified in a block that is not `safe` yet, and what the next step may count on (`domain/delivery-credit.ts`). Kept apart from `fill` and the
+   * scan cursor: the delivery itself is still decided by the scan up to `safe` alone.
+   */
+  readonly credit?: StepCredit & { readonly fill: NonNullable<BridgeProgress['fill']> } | null;
 };
 export type BridgeDelivery =
   | { readonly status: 'UNREADABLE' }
@@ -136,7 +143,7 @@ async function canonicalReceipt(rpc: ChainTransport['rpc'], hash: string): Promi
  * One observation of a batched bridge's delivery. `prior`: the progress persisted on the group (null the first time). Nothing is ever sent;
  * the caller persists `progress` when `changed` (or the outcome), and moves the group and its steps.
  */
-export async function observeBridgeDelivery(deps: { readonly evm: (chain: string) => ChainTransport | null; readonly across?: AcrossRoutes }, group: EvmGroupCalls,
+export async function observeBridgeDelivery(deps: { readonly evm: (chain: string) => ChainTransport | null; readonly across?: AcrossRoutes; readonly now?: () => Date }, group: EvmGroupCalls,
   receipts: readonly ReconciledReceipt[], prior: BridgeProgress | null): Promise<BridgeDelivery> {
   const bridge = bridgeOf(group);
   if (!bridge) return { status: 'DIVERGENT', code: 'BRIDGE_DEPOSIT_EVENT_MISMATCH', progress: null };
@@ -187,6 +194,10 @@ export async function observeBridgeDelivery(deps: { readonly evm: (chain: string
     const delivery = await withProvider<BridgeDelivery>(dt, 'bridge:destination-finality',
       (rpc, observedSafe) => observeDestination(rpc, profile, pair, call, owner, progress, changed, observedSafe),
       observedDestinationBlock === null ? undefined : { block: observedDestinationBlock, finality: profile.finality, pending: { status: 'PENDING', progress, changed } });
+    if (delivery.status === 'PENDING') {
+      const credit = await creditOfFill(deps, dt, group.chain, pair, call, owner, delivery.progress).catch(() => delivery.progress.credit ?? null);
+      return credit && credit !== delivery.progress.credit ? { ...delivery, progress: { ...delivery.progress, credit }, changed: true } : delivery;
+    }
     if (delivery.status === 'NOT_OBSERVED')
       return await refund(deps, group, call, profile, pair, delivery.progress, t) ?? delivery;
     return delivery;
@@ -281,6 +292,31 @@ async function observeDestination(rpc: ChainTransport['rpc'], profile: RouterPro
   return { status: 'DELIVERED', progress: { ...progress, state: 'DELIVERED' },
     received: { asset: assetKey({ chain: call.destinationChain, address: call.outputToken }), amount: f.outputAmount },
     transaction: { chain: call.destinationChain, hash: f.transactionHash } };
+}
+/**
+ * The fill of this deposit before its block is `safe`: the provider's status names a transaction, and the same checks as ever prove it (or it proves nothing). A status that fails, or a fill that
+ * disagrees, is left to the scan. The amount is the deposit's own output, so nothing about it can change later.
+ */
+async function creditOfFill(deps: { readonly across?: AcrossRoutes; readonly now?: () => Date }, dt: ChainTransport, source: string, pair: ReturnType<typeof acrossPairOf>, call: AcrossDepositUserCall, owner: string,
+  progress: BridgeProgress): Promise<BridgeProgress['credit']> {
+  const prior = progress.credit ?? null;
+  if (prior?.level === 'LOST') return prior;
+  return dt.withReadProvider ? dt.withReadProvider('bridge:destination-credit', read) : read(dt.rpc);
+  async function read(rpc: ChainTransport['rpc']): Promise<BridgeProgress['credit']> {
+    let fill = progress.fill ?? prior?.fill ?? null;
+    if (!fill) {
+      const hint = await deps.across?.(source, call.destinationChain)?.status?.(progress.sourceTransaction), hash = hint?.destinationTxHash;
+      if (!hash || !HASH.test(hash)) return prior;
+      const receipt = await canonicalReceipt(rpc, hash);
+      const check = receipt && fillMatches(pair, { depositId: progress.depositId, inputAmount: call.inputAmount, outputAmount: call.outputAmount, depositor: owner, fillDeadline: call.fillDeadline },
+        { recipient: owner, minimumOutput: call.outputAmount, expectedOutput: call.outputAmount }, receipt.logs);
+      if (!receipt || !check?.ok) return prior;
+      fill = { transactionHash: hash, blockNumber: receipt.blockNumber.toString(), blockHash: receipt.blockHash, outputAmount: check.fill.updatedOutputAmount.toString(), relayer: check.fill.relayer };
+    }
+    const credit = await evmDeliveryCredit((method, params) => rpc(method, params), { chain: call.destinationChain, recipient: owner, token: call.outputToken, amount: fill.outputAmount, blockNumber: Number(fill.blockNumber),
+      blockHash: fill.blockHash }, prior, progress.fill !== null, deps.now?.() ?? new Date());
+    return credit === prior ? prior : credit && { ...credit, fill, received: [{ asset: assetKey({ chain: call.destinationChain, address: call.outputToken }), amount: fill.outputAmount }] };
+  }
 }
 /** A refund the provider's deposit status points at, verified on the source chain (exactly the input back to the owner from the SpokePool). */
 async function refund(deps: { readonly across?: AcrossRoutes }, group: EvmGroupCalls, call: AcrossDepositUserCall, profile: RouterProfile, pair: ReturnType<typeof acrossPairOf>,

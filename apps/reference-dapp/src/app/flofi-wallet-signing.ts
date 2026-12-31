@@ -115,7 +115,7 @@ async function loadGroupRun(runId: string) {
 async function loadCircleSigningRun(runId: string, strategy: 'EVM_USER_OPERATION' | 'EVM_WALLET_BATCH' = 'EVM_USER_OPERATION'): Promise<CircleSigningRun> {
   const { store, loaded: { run, groups } } = await loadGroupRun(runId);
   const group = groups.find(g => g.state === 'PREPARED' && g.strategy === strategy && g.stepFrom <= run.currentStep && run.currentStep <= g.stepTo);
-  const refusal = group ? await preparedGroupDeliveryRefusal(run, group, await store.steps(runId), strategyCatalogPreparer(process.env)) : null;
+  const refusal = group ? await preparedGroupDeliveryRefusal(run, group, await store.steps(runId), strategyCatalogPreparer(process.env), new Date()) : null;
   if (refusal) throw new Error(refusal);
   return { run, groups };
 }

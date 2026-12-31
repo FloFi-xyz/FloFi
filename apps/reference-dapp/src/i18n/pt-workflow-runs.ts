@@ -33,8 +33,13 @@ export const portugueseWorkflowRuns: Readonly<Record<string, string>> = {
     'Revogar impede a FloFi de iniciar qualquer outra etapa. As transações enviadas continuam sendo observadas. As chamadas que você assinou continuam válidas on-chain até expirarem (no máximo uma hora); para cancelá-las on-chain imediatamente, revogue-as com sua carteira em FloFi → Credenciais.',
   'Switch this wallet to a MetaMask smart account (one time, in MetaMask), then sign again.': 'Converta esta carteira em uma conta inteligente MetaMask (uma vez, no MetaMask) e assine de novo.',
   'Authorized once with your passkey': 'Autorizado uma vez com a sua passkey', 'You confirm each step in your wallet': 'Você confirma cada etapa na sua carteira',
-  'Choose how to authorize this workflow. Each step starts only after the previous one is reconciled on chain.':
-    'Escolha como autorizar este fluxo. Cada etapa só começa depois de a anterior ser reconciliada na rede.',
+  // BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001
+  'Stopped. An earlier step was already sent, and FloFi keeps checking it. Nothing more is submitted.': 'Interrompido. Uma etapa anterior já foi enviada, e a FloFi continua verificando-a. Nada mais é enviado.',
+  'Nothing else to sign.': 'Nada mais a assinar.', 'The next step starts once the network confirms it.': 'A próxima etapa começa quando a rede confirmar.',
+  'An earlier step did not complete, so this one cannot go on.': 'Uma etapa anterior não foi concluída, por isso esta não pode continuar.',
+  'The network is still confirming what the bridge delivered. Try again in a moment.': 'A rede ainda está confirmando o que a ponte entregou. Tente de novo em instantes.',
+  'Choose how to authorize this workflow. Each step starts only after the previous one is confirmed on chain.':
+    'Escolha como autorizar este fluxo. Cada etapa só começa depois de a anterior ser confirmada na rede.',
   'Confirm each step in my wallet ({0} confirmations at least)': 'Confirmar cada etapa na minha carteira (pelo menos {0} confirmações)',
   'Authorize the whole workflow once': 'Autorizar o fluxo inteiro uma vez', 'Authorizing once is not available here.': 'Autorizar uma vez não está disponível aqui.',
   'Enroll a Credential for every network of this workflow in FloFi → Automations → Credentials first.':
@@ -68,7 +73,7 @@ export const portugueseWorkflowRuns: Readonly<Record<string, string>> = {
   'Every step reconciled.': 'Todas as etapas reconciliadas.', 'Your conversation can show the result.': 'A sua conversa pode mostrar o resultado.',
   'This workflow uses an EVM wallet and a Solana wallet: both must be proven before it starts.':
     'Este fluxo usa uma carteira EVM e uma carteira Solana: as duas precisam ser comprovadas antes de ele começar.',
-  'Each step starts only after the previous step reconciled on chain.': 'Cada etapa só começa depois de a anterior ser reconciliada na rede.',
+  'Each step starts only after the previous step is confirmed on chain.': 'Cada etapa só começa depois de a anterior ser confirmada na rede.',
   'A dependent step spends what an earlier step actually delivered (after reconciliation), capped by its own amount.':
     'Uma etapa dependente gasta o que uma etapa anterior realmente entregou (após a reconciliação), limitado ao seu próprio valor.',
   'One authorization is not one transaction: every step still submits its own transactions and pays its own network fees.':

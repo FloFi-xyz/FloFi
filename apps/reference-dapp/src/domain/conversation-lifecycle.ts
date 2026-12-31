@@ -251,7 +251,8 @@ export function executionStatusAnswer(view: LifecycleView, asked: ExecutionQuest
   const runDone = phase === 'COMPLETED' && Boolean(result) && isFinalExecutionResult(live) && runReconciled(live);
   const done = runDone && (!whole || whole.finished);
   // Later steps of this workflow still need their own Review and wallet confirmation (this run is one step of several).
-  const later = Boolean(whole && !whole.finished && (runDone ? whole.completed < whole.total : whole.completed + 1 < whole.total));
+  // A bridge that delivered and only settles needs none.
+  const settling = whole?.steps.filter(item => item.phase === 'DELIVERED_SETTLING').length ?? 0, later = Boolean(whole && !whole.finished && whole.completed + settling + (runDone ? 0 : 1) < whole.total);
   let text: string;
   if (asked === 'SIGNATURE') {
     text = phase === 'AWAITING_WALLET' ? c.signWallet : phase === 'UNCERTAIN' ? c.signUncertain : phase === 'FAILED' || phase === 'PARTIAL' ? c.signAfterFailure
@@ -289,6 +290,7 @@ export function answerLanguage(text: string, interfaceLanguage: ConversationLang
 export function conversationPhase(view: LifecycleView, question: PendingQuestion | null, draftOpen: boolean, now = Date.now()): ConversationPhase {
   const live = currentExecution(view.progress);
   if (live) {
+    if (live.bridgeSettles) return 'RECONCILING';
     const operations = live.steps.flatMap(step => step.operations);
     if (operations.some(operation => operation.state === 'wallet')) return 'AWAITING_WALLET';
     if (live.state === 'uncertain') return 'UNCERTAIN';

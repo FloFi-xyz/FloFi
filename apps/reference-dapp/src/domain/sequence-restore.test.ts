@@ -9,7 +9,7 @@ import { lintWorkflow } from '@defi-workflow-engine/reference-linter';
 import { CopilotSession, act, intent } from './copilot-session.test-harness';
 import { setActiveNetworkScope } from './network-scope';
 import { sameStepKeys, sameStepNode, sequenceCursor, stepNodeKey, stepRuntimeWorkflow, validCompletions, workflowSequence } from './workflow-sequence';
-import { bridgeRefundState, completedByRecord, followedPointers, keptPointers, releasedByRecord, openRecord, ownerByRecord, payerByRecord, proveCompletions, storedCompletions, type RecordReader, type StoredCompletion } from './sequence-restore';
+import { bridgeRefundState, completedByRecord, followedPointers, keptPointers, releasedByRecord, openRecord, ownerByRecord, payerByRecord, proveCompletions, settlingHandover, storedCompletions, type RecordReader, type StoredCompletion } from './sequence-restore';
 import { registerFixtureCatalogs, resetNetworkCatalogs } from './intelligence/intelligence.test-harness';
 
 beforeAll(registerFixtureCatalogs);
@@ -399,5 +399,52 @@ describe('KAN-126: what proves that nothing of a step was sent', () => {
     expect(releasedByRecord('universal', run([]), 'other', 'n')).toBe(false); expect(releasedByRecord('universal', run([]), 'w', 'other')).toBe(false);
     // A grouped run and a pool say how they ended by their own runtime.
     expect(says(run([]), 'workflow-run')).toBe(false); expect(says(run([]), 'uniswap-pool')).toBe(false);
+  });
+});
+
+describe('BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: a bridge that delivered while it still settles', () => {
+  const RUN = 'xuni-' + 'b'.repeat(32), NEXT = 'xuni-' + 'c'.repeat(32), LAST = 'xuni-' + 'd'.repeat(32), AT = new Date().toISOString();
+  function plan() {
+    const s = new CopilotSession(); s.walletChainId = 'eip155:1';
+    s.say('bridge 10 USDC from Ethereum to Base, supply up to 9.9 USDC on Aave on Base, then withdraw 5 USDC', intent.composition([
+      act.bridge({ sourceNetwork: 'ETHEREUM', destinationNetwork: 'BASE', asset: 'USDC', amount: '10', routing: 'BEST' }),
+      act.lending('SUPPLY', { network: 'BASE', asset: 'USDC', amount: '9.9' }), act.lending('WITHDRAW', { network: 'BASE', asset: 'USDC', amount: '5' })]));
+    s.apply();
+    const sequence = workflowSequence(s.workflow, candidate => lintWorkflow(candidate, s.context))!, node = (index: number) => s.workflow.nodes.find(item => item.nodeId === sequence.steps[index]!.nodeId)!;
+    const record = (level: string | null, others: string | null = '0', extra: Record<string, unknown> = {}) => ({ format: 'flofi.universal-bridge-run.v1', verdict: 'PENDING', owner: OWNER, attempts: [{ step: 'DEPOSIT', state: 'CONFIRMED' }],
+      workflow: { workflowId: s.workflow.workflowId, nodes: [{ nodeId: node(0).nodeId }] }, received: '9800000', source: { final: false },
+      destination: { chainId: 'eip155:8453', token: USDC, recipient: OWNER, orderBound: true, orderProof: 'RELAY_EVM_TOKEN_V1', amount: '9800000', final: false }, ...level ? { credit: { level, others, at: AT } } : {},
+      review: { recipient: OWNER, route: { sourceChain: 'eip155:1', destinationChain: 'eip155:8453', outputToken: { chainId: 'eip155:8453', kind: 'TOKEN', address: USDC, decimals: 6 } } }, ...extra });
+    const done = (index: number) => ({ format: 'flofi.universal-bridge-run.v1', verdict: 'RECONCILED', owner: OWNER, received: null, workflow: { workflowId: s.workflow.workflowId, nodes: [{ nodeId: node(index).nodeId }] } });
+    const pointers = [RUN, NEXT, LAST].map((runKey, index): StoredCompletion => ({ nodeId: node(index).nodeId, node: stepNodeKey(node(index)), kind: 'universal', runKey, received: null }));
+    const prove = (records: readonly unknown[]) => proveCompletions(pointers.slice(0, records.length), s.workflow, sequence, async (_kind, runKey) => records[[RUN, NEXT, LAST].indexOf(runKey)]);
+    return { s, sequence, record, done, prove };
+  }
+  it('hands over for exactly what the next step takes, and not while the wallet could pay it without the delivery', () => {
+    const { sequence, record } = plan(), at = (value: unknown, index = 0) => settlingHandover('universal', value, sequence, index, []);
+    expect(at(record('CONFIRMED', '0'))).toEqual({ received: '9800000', settling: { level: 'CONFIRMED', others: '0', at: AT } });
+    expect(at(record('CONFIRMED', '9800000'))).toBeNull();
+    expect(at(record('CONFIRMED', null))).toBeNull();
+    expect(at(record('POSTED', '9800000'))).toMatchObject({ received: '9800000' });
+    for (const value of [record(null), record('LOST'), record('POSTED', '0', { verdict: 'DIVERGENT' }), record('POSTED', '0', { refund: { amount: '1' } }), null]) expect(at(value)).toBeNull();
+    // Another runtime's record says nothing of a delivery, and the last step hands over to nobody.
+    expect(settlingHandover('public', record('POSTED'), sequence, 0, [])).toBeNull();
+    expect(settlingHandover('universal', record('POSTED'), { steps: sequence.steps.slice(0, 1) }, 0, [])).toBeNull();
+  });
+  it('after a reload goes on where it was: the bridge is settling, never completed, and the next step runs on what it delivered', async () => {
+    const { s, sequence, record, prove } = plan(), { proven, unreadable } = await prove([record('CONFIRMED')]);
+    expect(unreadable).toBe(false);
+    expect(proven).toMatchObject([{ runKey: RUN, received: '9800000', owner: OWNER, settling: { level: 'CONFIRMED' } }]);
+    expect(stepRuntimeWorkflow(sequence.steps[1]!, proven, s.context).bound).toBe('9800000');
+    // The same bridge once the network took its delivery back, or before it had one: withheld, and never offered again.
+    for (const level of ['LOST', null]) expect(await prove([record(level)])).toMatchObject({ proven: [], unreadable: true, open: true });
+  });
+  it('a later step counts only once the bridge allows any step, and the last one only once the bridge reconciled', async () => {
+    const { record, done, prove } = plan(), of = async (records: readonly unknown[]) => { const { proven, unreadable, open } = await prove(records); return [proven.length, unreadable, open]; };
+    expect(await of([record('CONFIRMED'), done(1)])).toEqual([1, true, true]);
+    expect(await of([record('POSTED'), done(1)])).toEqual([2, false, undefined]);
+    expect(await of([record('FINAL'), done(1), done(2)])).toEqual([2, true, true]);
+    const proof = record(null);
+    expect(await of([{ ...proof, verdict: 'RECONCILED', destination: { ...proof.destination, final: true } }, done(1), done(2)])).toEqual([3, false, undefined]);
   });
 });

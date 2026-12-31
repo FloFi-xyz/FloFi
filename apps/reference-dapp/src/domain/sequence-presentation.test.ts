@@ -7,6 +7,7 @@ import { editorReducer, initialEditor, type EditorState } from './editor';
 import type { Workflow } from './initial-workflow';
 import { presentSequence, sequenceSimulationSteps, sequenceFundingMessage } from './sequence-presentation';
 import { workflowSequence } from './workflow-sequence';
+import { workflowProgressView } from './workflow-progress';
 import type { SequenceView } from '../state/workflow-store';
 
 const context = createReviewContext({ registryId: referenceRegistry.registryId, capabilityId: referenceRegistry.capabilities[0]!.id, actionId: referenceRegistry.actions[0]!.id,
@@ -64,4 +65,14 @@ describe('BUILD-FLOFI-EXECUTION-CONTINUITY-FIX-001 (P04): what a step-by-step si
     expect(states(0, 'QUOTED')[0]).toEqual(['PENDING', 'Price quoted']);
     expect(states(1, true)).toEqual([['COMPLETED', 'Completed'], ['SIMULATED', 'Simulated']]);
   });
+});
+
+it('BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: a bridge that delivered and still settles is not a completed step, in the list and in the count', () => {
+  const done = { nodeId: producer!.nodeId, node: '', received: '4000000000000000', runKey: 'run' }, shown = (completed: SequenceView['completed']) => presentSequence(WORKFLOW, context, { ...view(null), completed });
+  const settling = shown([{ ...done, settling: { level: 'CONFIRMED', others: '0', at: '2026-12-31T12:00:00.000Z' } }]);
+  expect(settling.steps.map(step => step.state)).toEqual(['SETTLING', 'CURRENT']);
+  expect(settling.steps[0]!.delivered).toBe('0.004 WETH');
+  expect(sequenceSimulationSteps(settling, true).map(step => step.text.key)).toEqual(['Delivered · awaiting final confirmation', 'Simulated']);
+  expect(workflowProgressView({ sequence: settling, live: null })).toMatchObject({ completed: 0, total: 2, finished: false, steps: [{ phase: 'DELIVERED_SETTLING', text: { key: 'Delivered · awaiting final confirmation' } }, {}] });
+  expect(shown([done]).steps[0]!.state).toBe('COMPLETED');
 });
