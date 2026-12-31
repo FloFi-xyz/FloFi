@@ -4052,7 +4052,7 @@
                   "steps": {
                     "minItems": 1,
                     "maxItems": 8,
-                    "description": "Ordered steps, each one single-action strategy (the same objects as version 1). Executed in this order; each step starts only after the previous one reconciled.",
+                    "description": "Ordered steps, each one single-action strategy (the same objects as version 1). Executed in this order; each step starts only after the previous one is confirmed on chain.",
                     "type": "array",
                     "items": {
                       "anyOf": [

@@ -118,6 +118,11 @@ describe('Live Canvas: a step-by-step workflow (Swap → Bridge → Transfer)', 
     expect(visuals(sequenceCanvasExecution(workflow, seq(0), current('swap', 'pending')))).toEqual({ swap: 'pending', bridge: 'waiting', transfer: 'waiting' });
     expect(visuals(sequenceCanvasExecution(workflow, seq(1), current('bridge', 'wallet')))).toEqual({ swap: 'done', bridge: 'wallet', transfer: 'waiting' });
     expect(visuals(sequenceCanvasExecution(workflow, seq(2), current('transfer', 'submitted')))).toEqual({ swap: 'done', bridge: 'done', transfer: 'pending' });
+    // BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: a bridge that delivered and still settles is never green.
+    const settling = { ...seq(2), completed: [{}, { settling: { level: 'CONFIRMED' } }] }, shown = sequenceCanvasExecution(workflow, settling, current('transfer', 'wallet'))!;
+    expect(visuals(shown)).toEqual({ swap: 'done', bridge: 'pending', transfer: 'wallet' });
+    expect(shown.nodes.bridge).toEqual({ visual: 'pending', phase: 'DELIVERED_SETTLING', text: { key: 'Delivered · awaiting final confirmation', args: [] } });
+    expect(shown.settled).toBe(false);
     // Finished: its last run stays on the workflow's Canvas; another step's run is not the workflow's result.
     expect(sequenceCanvasExecution(workflow, seq(3, true), current('transfer', 'confirmed'))!.runKeys).toHaveLength(1);
     expect(sequenceCanvasExecution(workflow, seq(3, true), current('swap', 'confirmed'))!.runKeys).toEqual([]);

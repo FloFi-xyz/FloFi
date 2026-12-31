@@ -11,14 +11,15 @@ import { composerSummary, stepRoute, type StepRoutes } from './composer-presenta
 import type { SequenceStep } from './workflow-sequence';
 import type { SequenceView } from '../state/workflow-store';
 import { translate } from '../i18n/locale';
+import { EXECUTION_PHASE_LABEL } from './execution-phase';
 
 type Language = 'EN' | 'PT';
 export type SequenceStepPresentation = {
   readonly number: number; readonly action: string; readonly amount: string | null; readonly detail: string | null; readonly network: string;
   /** MASTER-003 P10: the step's own protocol, or the route its bridge was given (its router until one is selected). Absent in a Review kept before it was recorded. */
   readonly provider?: string | null;
-  /** COMPLETED: executed and reconciled; CURRENT: the step simulated, reviewed and signed now; NEXT: simulated after the steps before it. */
-  readonly state: 'COMPLETED' | 'CURRENT' | 'NEXT';
+  /** COMPLETED: executed and reconciled; SETTLING: a bridge that delivered while it still reconciles; CURRENT: the step simulated, reviewed and signed now; NEXT: simulated after the steps before it. */
+  readonly state: 'COMPLETED' | 'SETTLING' | 'CURRENT' | 'NEXT';
   /** A funded step: the producing step's number, the authored cap, and (once known) the amount it spends. */
   readonly funding: { readonly from: number; readonly cap: string; readonly bound: string | null } | null;
   /** What a completed step's reconciled record proves it delivered, when FloFi can read it. */ readonly delivered: string | null;
@@ -45,7 +46,7 @@ export function sequenceStepLabel(workflow: Workflow, context: ReviewContext, st
 export function presentSequence(workflow: Workflow, context: ReviewContext, sequence: SequenceView, routes: StepRoutes | null = null): SequencePresentation {
   const steps = sequence.steps.map((step, index): SequenceStepPresentation => {
     const summary = card(workflow, context, step.nodeId, routes), done = sequence.completed[index];
-    const state = index < sequence.completed.length ? 'COMPLETED' : index === sequence.cursor ? 'CURRENT' : 'NEXT';
+    const state = done ? done.settling ? 'SETTLING' : 'COMPLETED' : index === sequence.cursor ? 'CURRENT' : 'NEXT';
     const producer = step.fundedBy === null ? null : sequence.steps[step.fundedBy]!, producerDone = step.fundedBy === null ? undefined : sequence.completed[step.fundedBy];
     const bound = producerDone?.received && step.input ? BigInt(producerDone.received) < BigInt(step.input.amount) ? producerDone.received : step.input.amount : null;
     // The delivered asset's symbol is the card's own output label (the text after its arrow, e.g. "USDC → WETH"), never guessed.
@@ -70,6 +71,7 @@ export function sequenceSimulationSteps(sequence: SequencePresentation, result: 
   return sequence.steps.map(step => {
     const base = { number: step.number, action: step.action, network: step.network };
     if (step.state === 'COMPLETED') return { ...base, state: 'COMPLETED' as const, text: { key: 'Completed', args: [] } };
+    if (step.state === 'SETTLING') return { ...base, state: 'COMPLETED' as const, text: { key: EXECUTION_PHASE_LABEL.DELIVERED_SETTLING, args: [] } };
     if (step.state === 'CURRENT' && result === 'QUOTED') return { ...base, state: 'PENDING' as const, text: { key: 'Price quoted', args: [] } };
     if (step.state === 'CURRENT') return result ? { ...base, state: 'SIMULATED' as const, text: { key: 'Simulated', args: [] } } : { ...base, state: 'PENDING' as const, text: { key: 'Not simulated yet', args: [] } };
     return { ...base, state: 'WAITS' as const, text: { key: 'Simulated after step {0}', args: [String(step.funding?.from ?? step.number - 1)] } };

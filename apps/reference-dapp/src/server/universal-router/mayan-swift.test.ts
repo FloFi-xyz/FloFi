@@ -9,6 +9,7 @@
  *  - A recorded fulfilment on Arbitrum One, Base and Ethereum is proven; another order, recipient, chain, minimum or an unsafe block is refused.
  *  - The recorded Solana refund is proven to its owner; another order or owner is refused.
  */
+import { newestAsSafe } from '../delivery-credit.ts';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { SolanaInstruction } from '@defi-workflow-engine/reference-compiler';
@@ -169,6 +170,10 @@ describe('Mayan Swift V2 settlement, proven on chain', () => {
     await expect(verifySwiftFulfilment(rpc, { ...target, token: BASE_USDC }, hash)).rejects.toThrow('MAYAN_SWIFT_RECIPIENT_NOT_CREDITED');
     await expect(verifySwiftFulfilment(recordedEvm(arb, 8453), target, hash)).rejects.toThrow('UNIVERSAL_WRONG_CHAIN');
     await expect(verifySwiftFulfilment(recordedEvm(arb, 42161, Number(arb.block.number) - 1), target, hash)).rejects.toThrow('MAYAN_DESTINATION_NOT_FINAL');
+    // BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: looked at in the newest block, the same checks prove it, and refuse the same things.
+    const newest = newestAsSafe(async (method, params) => method === 'eth_getBlockByNumber' && params[0] === 'latest' ? { number: arb.block.number } : recordedEvm(arb, 42161, 1)(method, params));
+    expect(await verifySwiftFulfilment(newest, target, hash)).toMatchObject({ blockNumber: Number(arb.block.number), blockHash: arb.block.hash });
+    await expect(verifySwiftFulfilment(newest, { ...target, recipient: '0x' + 'cd'.repeat(20) }, hash)).rejects.toThrow('MAYAN_SWIFT_RECIPIENT_NOT_CREDITED');
     await expect(verifySwiftFulfilment(rpc, target, '0x' + '22'.repeat(32))).rejects.toThrow('MAYAN_DESTINATION_NOT_FINAL');
   });
 

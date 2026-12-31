@@ -211,7 +211,7 @@ export function createBackend(options: BackendOptions) {
     }
     // Some catalog reviews bind their wallet on the first begin. Apply the guard before that begin can return a request.
     const owner = run.owner_account ?? claimed;
-    if (!owner || !owner.startsWith('0x') && flow !== 'crosschain-universal') return null;
+    if (!owner) return null;
     installSourceResolution();
     return loadedOwnerStepDeliveryRefusal(db, { tenantId, flow, owner,
       workflowId: run.workflow_id, createdAt: run.created_at, load });

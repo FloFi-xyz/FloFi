@@ -43,7 +43,7 @@ describe('BUILD-CHAT-E2E-001 authorization plan', () => {
     expect(evmOnly.delegatedSingleAuthorization).toMatchObject({ available: false, reason: EXECUTOR_FUNDED_GAS_RETIRED });
     expect(plan.notes[0]).toMatch(/Your own wallet pays every network fee/);
     // Without user-funded groups on offer, the notes describe confirm mode only (no group or batch wording).
-    expect(plan.notes).toContain('Each step starts only after the previous step reconciled on chain.');
+    expect(plan.notes).toContain('Each step starts only after the previous step is confirmed on chain.');
     expect(plan.notes.join(' ')).not.toMatch(/group|batch/);
     expect(plan.notes).toContain('This workflow uses an EVM wallet and a Solana wallet: both must be proven before it starts.');
   });

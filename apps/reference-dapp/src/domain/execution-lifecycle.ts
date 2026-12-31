@@ -157,7 +157,14 @@ export type LifecycleStep = { id: string; number: number; action: string; input:
   recipient?: string };
 export type ExecutionLifecycle = { started: boolean; restored: boolean; local: boolean; matchesWorkflow?: boolean;
   /** BUILD-P0-MAINNET-EXECUTION-RELIABILITY (Incident F): the run belongs to another workflow identity than an explicitly created new Canvas. */
-  detached?: boolean; planUnavailable?: boolean; stepEvidence?: Record<string, ExecutionStepEvidence>; evidence?: ExecutionEvidence; steps: LifecycleStep[]; active: LifecycleStep | null; completed: number; label: string; message: string; state: 'idle' | 'active' | 'complete' | 'attention' | 'uncertain' | 'refunded'; runKey: string | null; fingerprint: string; busy: boolean };
+  detached?: boolean; planUnavailable?: boolean; stepEvidence?: Record<string, ExecutionStepEvidence>; evidence?: ExecutionEvidence; steps: LifecycleStep[]; active: LifecycleStep | null; completed: number; label: string; message: string; state: 'idle' | 'active' | 'complete' | 'attention' | 'uncertain' | 'refunded'; runKey: string | null; fingerprint: string; busy: boolean;
+  /** `whileBridgeSettles`. */ bridgeSettles?: true };
+/**
+ * BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: a step's finished run while a bridge before it still settles. The step is done and the workflow is not: its execution is no result yet, so nothing starts
+ * over, and it is not edited, because the step counts as completed only once the bridge does. `more`: another step comes after it.
+ */
+export const whileBridgeSettles = <T extends ExecutionLifecycle>(run: T, more: boolean): T => ({ ...run, state: 'active', active: null, bridgeSettles: true, label: EXECUTION_PHASE_LABEL.DELIVERED_SETTLING,
+  message: more ? 'The next step starts once the network confirms it.' : 'Nothing else to sign.' });
 
 /** BUILD-FLOFI-PRODUCT-FIX-005 (P01): operation states in which FloFi itself is still working (a request in flight or a settlement being verified). */
 const PROCESSING_STATES: ReadonlySet<LifecycleState> = new Set(['preparing', 'submitting', 'submitted', 'pending', 'signed', 'posted', 'settling', 'partial']);

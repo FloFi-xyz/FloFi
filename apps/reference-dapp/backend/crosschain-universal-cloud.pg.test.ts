@@ -206,6 +206,8 @@ describe('BUILD-CROSSCHAIN-UNIVERSAL-001 universal router on durable cloud state
     c.solana.land(submitted.attempts.at(-1)!.transactionHash!);
     const worker = await deployment(c, owner, { tenantId: 'tenant-b', evidenceDir: api.evidenceDir });
     fill(c, await drain(c, worker, id, 'IN_FLIGHT'));
+    // The delivery has the depth FloFi asks for (one in the newest block is not written down yet), and its network is not final there.
+    c.base.state.safeLag = 8; c.mine();
     // The run has already been observed many times (a long bridge, a slow source): the generic backoff would now wait ten minutes.
     await t.db.query(`UPDATE work_items SET deliveries = 12 WHERE run_id = $1 AND kind = 'reconcile' AND state = 'READY'`, [id]);
     await due(worker.db); await worker.worker.drainOnce();
@@ -218,7 +220,7 @@ describe('BUILD-CROSSCHAIN-UNIVERSAL-001 universal router on durable cloud state
     expect(next.delay_s).toBeGreaterThan(5);
     expect(next.delay_s).toBeLessThanOrEqual(18);                  // 15 s ±20 %, never the 480–720 s backoff of a twelfth delivery
     // The destination block becomes safe: the very next observation reconciles; no status request, wallet or signature is involved.
-    c.mine();
+    c.base.state.safeLag = 1; c.mine();
     await due(worker.db); await worker.worker.drainOnce();
     expect(ok<UniversalRecord>(await worker.call('status', id))).toMatchObject({ phase: 'RECONCILED', verdict: 'RECONCILED', destination: { final: true } });
     expect(worker.methods.filter(m => SEND.includes(m))).toEqual([]);

@@ -133,7 +133,8 @@ const unitState = (states: readonly string[]) => states.every(s => s === states[
   : states.find(s => !UNIT_STATE_ORDER.includes(s)) ?? UNIT_STATE_ORDER.find(s => states.includes(s))!;
 const unitFact = (run: WorkflowRunProgress, unit: Unit, unprovable: readonly [number, number] | null, observation: RunObservationCode | null): RunFacts['steps'][number] => unit.batch === null
   ? { index: unit.index, action: unit.legs[0]!.action, state: stepState(run, unit.legs[0]!, unprovable), transaction: unit.legs[0]!.outcome?.submissions[0]?.hash ?? null,
-    ...observation && unit.legs[0]!.index === run.currentStep ? { observation } : {},
+    // BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: a bridge the run went past says what it is, not that its outcome is pending.
+    ...unit.legs[0]!.code === 'STEP_DELIVERED' && unit.legs[0]!.state === 'UNCERTAIN' ? { observation: 'STEP_DELIVERED' as const } : observation && unit.legs[0]!.index === run.currentStep ? { observation } : {},
     ...unit.legs[0]!.outcome?.receiptUrl ? { receiptUrl: unit.legs[0]!.outcome.receiptUrl } : {} }
   : { index: unit.index, action: unit.batch, state: unitState(unit.legs.map(leg => stepState(run, leg, unprovable))),
     transaction: unit.legs.map(leg => leg.outcome?.submissions[0]?.hash ?? null).find(Boolean) ?? null };
@@ -302,6 +303,8 @@ function workflowNotifications(language: ChannelLanguage, handoff: HandoffRecord
   const people = personSteps(language, handoff, run), current = people.stepOf(run.currentStep), unprovable = unprovableBatchRequest(run, people);
   const observation = workflowObservation(run), presentedState = workflowState(run, observation), leftOut = leftOutWords(run, language);
   for (const unit of people.units(run)) {
+    // The next step is announced instead; the bridge is said again when it reconciles.
+    if (unit.legs[0]!.code === 'STEP_DELIVERED' && unit.legs[0]!.index < run.currentStep) continue;
     const fact = unitFact(run, unit, unprovable, observation);
     const state = fact.state === 'REFUNDED' ? fact.state : unitState(unit.legs.map(leg => leg.state));
     const code = unit.legs.find(leg => leg.state === state)?.code ?? null;
@@ -330,12 +333,15 @@ function workflowNotifications(language: ChannelLanguage, handoff: HandoffRecord
   if (run.state === 'COMPLETED') due.push({ key: key('done'), text: m.runDone });
   else if (run.state === 'HALTED') {
     const entered = Date.parse(run.updatedAt);
+    // Stopped after a bridge that is not reconciled: nothing is said to be done, and what became of the bridge later is no other stop.
+    const passedOnly = !run.steps.some(s => s.state === 'RECONCILED') && run.steps.some(s => s.index < run.currentStep && s.state !== 'SKIPPED');
+    const halted = passedOnly && (run.halted === 'PARTIAL' || run.halted === 'STOPPED') ? null : run.halted;
     // A halt with a batch whose outcome is unknown is keyed apart, so its "may have executed" notice is never shadowed by a plain halt notice.
     // Review CH-4: so is a halt with a batch that executed in part (never "stopped before any step completed").
-    due.push({ key: key(`halted:${run.currentStep}:${keyPart(run.halted)}:${keyPart(run.code)}${unknown ? ':unknown' : ''}${!unknown && partly ? ':partial' : ''}`
+    due.push({ key: key(`halted:${run.currentStep}:${keyPart(passedOnly ? 'PASSED' : run.halted)}:${keyPart(run.code)}${unknown ? ':unknown' : ''}${!unknown && partly ? ':partial' : ''}`
       + `${Number.isFinite(entered) ? `:${entered}` : ''}`),
-      text: unknown ? m.runHaltedBatchUnknown(run.halted === 'PARTIAL') : partly ? PARTLY_EXECUTED[language] : run.halted === 'PARTIAL' ? [m.runHalted, leftOut].filter(Boolean).join(' ')
-        : run.halted === 'NOTHING_SENT' ? m.runHaltedNothingSent(run.resumable === true) : run.halted === 'STOPPED' ? m.runHaltedStopped : m.runHaltedUnclassified });
+      text: unknown ? m.runHaltedBatchUnknown(halted === 'PARTIAL') : partly ? PARTLY_EXECUTED[language] : halted === 'PARTIAL' ? [m.runHalted, leftOut].filter(Boolean).join(' ')
+        : halted === 'NOTHING_SENT' ? m.runHaltedNothingSent(run.resumable === true) : halted === 'STOPPED' ? m.runHaltedStopped : m.runHaltedUnclassified });
   } else if (run.state === 'ATTENTION') {
     // Once per step: a later step's submission without a final outcome is a new fact (the run goes back to RUNNING when a step settles).
     // Review CH-4: a batch that executed in part is keyed apart and said as such, never "no final outcome yet".

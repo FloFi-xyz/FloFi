@@ -549,3 +549,61 @@ describe('BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Dashboard lending position 
     expect(store.state.workflow.nodes.filter(node => !node.actionType.startsWith('mock-'))).toHaveLength(0);
   });
 });
+
+describe('BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: a sequence that went on from a bridge that still settles', () => {
+  const settle = async () => { for (let turn = 0; turn < 16; turn++) { await Promise.resolve(); render(true); } };
+  const reread = async () => { Object.assign(document, { visibilityState: 'visible' }); document.dispatchEvent(new Event('visibilitychange')); await settle(); };
+  const USDC = '0xaf88d065e77c8cc2239327c5edb3a432268e5831', at = new Date().toISOString(), old = new Date(Date.now() - 600_000).toISOString();
+  const started = async (id: string) => {
+    const workflow = author(id, 'bridge 2 USDC from Base to Arbitrum', 'swap 2 USDC to ETH on Arbitrum slippage 100 bps');
+    persistEditor({ setItem: (key, value) => storage.set(key, value) }, workflow);
+    render(true); await settle();
+    const bridge = store.sequence!.steps[0]!;
+    const record = (level: string, extra: Record<string, unknown> = {}) => ({ ok: true, value: { format: 'flofi.universal-bridge-run.v1', id: bridgeRun, verdict: 'PENDING', owner: OWNER, workflow, received: '1990000', attempts: [{ step: 'DEPOSIT', state: 'CONFIRMED' }],
+      source: { final: false }, destination: { chainId: 'eip155:42161', token: USDC, recipient: OWNER, orderBound: true, orderProof: 'RELAY_EVM_TOKEN_V1', amount: '1990000', final: false },
+      credit: { level, others: '0', at }, review: { nodeId: bridge.nodeId, recipient: OWNER, route: { sourceChain: 'eip155:8453', destinationChain: 'eip155:42161', outputToken: { chainId: 'eip155:42161', kind: 'TOKEN', address: USDC, decimals: 6 } } }, ...extra } });
+    const reconciled = () => { const { value } = record('FINAL'); return { ok: true, value: { ...value, verdict: 'RECONCILED', source: { final: true }, destination: { ...value.destination, final: true } } }; };
+    store.completeSequenceStep(0, { received: '1990000', runKey: bridgeRun, kind: 'universal', owner: OWNER, settling: { level: 'CONFIRMED', others: '0', at } }); await settle();
+    return { workflow, record, reconciled };
+  };
+  it('runs the next step on what was delivered, and is finished only once the bridge reconciled', async () => {
+    const { record, reconciled } = await started('workflow-fast-1');
+    expect(store.sequence).toMatchObject({ cursor: 1, finished: false, bound: '1990000', fundingIssue: null, completed: [{ settling: { level: 'CONFIRMED' } }] });
+    // An amount that is not final is not remembered as one.
+    expect(JSON.parse(storage.get(SEQUENCE_RUN_STORAGE_KEY + 'workflow-fast-1')!).completed).toMatchObject([{ runKey: bridgeRun, received: null }]);
+    const runtime = store.runtimeWorkflow;
+    store.completeSequenceStep(1, { received: null, runKey: swapRun, kind: 'public', owner: OWNER }); await settle();
+    expect(store.sequence).toMatchObject({ cursor: 1, finished: false });
+    universalRecord.read = async () => record('POSTED'); await reread();
+    expect(store.sequence!.completed).toMatchObject([{ settling: { level: 'POSTED' } }]);
+    universalRecord.read = async () => reconciled(); await reread();
+    expect(store.sequence!.completed[0]).not.toHaveProperty('settling');
+    // The step being reviewed is still the same object: nothing of its simulation or Review is dropped.
+    expect(store.runtimeWorkflow).toBe(runtime);
+    store.completeSequenceStep(1, { received: null, runKey: swapRun, kind: 'public', owner: OWNER }); await settle();
+    expect(store.sequence).toMatchObject({ finished: true });
+  });
+  it('a reading of the wallet that grew old holds back a step nobody was asked for, and takes nothing from one that already has a run', async () => {
+    const { record } = await started('workflow-fast-3'), aged = () => { const answer = record('CONFIRMED'); return { ...answer, value: { ...answer.value, credit: { level: 'CONFIRMED', others: '0', at: old } } }; };
+    universalRecord.read = async () => aged(); await reread();
+    expect(store.sequence).toMatchObject({ cursor: 0, completed: [] });
+    universalRecord.read = async () => record('CONFIRMED'); await reread();
+    expect(store.sequence).toMatchObject({ cursor: 1, completed: [{ settling: { level: 'CONFIRMED' } }] });
+    store.followSequenceStep(1, 'public', swapRun, true); await settle();
+    universalRecord.read = async () => aged(); await reread();
+    expect(store.sequence).toMatchObject({ cursor: 1 });
+  });
+  it('goes back to the bridge, unconfirmed and never offered again, when its record no longer proves the delivery; a failed read changes nothing', async () => {
+    const { record, reconciled } = await started('workflow-fast-2');
+    store.followSequenceStep(1, 'public', swapRun, true); await settle();
+    universalRecord.read = async () => { throw new Error('offline'); }; await reread();
+    expect(store.sequence).toMatchObject({ cursor: 1 });
+    universalRecord.read = async () => record('LOST'); await reread();
+    expect(store.sequence).toMatchObject({ cursor: 0, completed: [] });
+    expect(store.sequenceRestore).toMatchObject({ status: 'UNVERIFIED', step: 1, runKey: bridgeRun, open: true });
+    // What ran after it is still remembered.
+    expect(JSON.parse(storage.get(SEQUENCE_RUN_STORAGE_KEY + 'workflow-fast-2')!).completed.map((r: { runKey: string }) => r.runKey)).toEqual([bridgeRun, swapRun]);
+    universalRecord.read = async () => reconciled(); await reread();
+    expect(store.sequence).toMatchObject({ cursor: 1, completed: [{ runKey: bridgeRun }] });
+  });
+});

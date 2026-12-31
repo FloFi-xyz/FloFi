@@ -30,6 +30,8 @@ import { verifyOwnerSubmission, type Rpc } from './public-testnet-service.ts';
 import { acrossCallPlan, depositMatches as acrossDepositMatches, fillMatches, refundMatches, routeMatchesIntent, routeMatchesPair } from './across-route.ts';
 import { nitroGasLimit, nitroMaxFeePerGas, nitroPostingGas } from './arbitrum-fees.ts';
 import { refusalNote } from '../domain/wallet-nonce.ts';
+import { creditFollows, creditOf, type DeliveryCredit } from '../domain/delivery-credit.ts';
+import { evmDeepEnough, evmDeliveryCredit } from './delivery-credit.ts';
 import type { RouteProvider, RouteRequest, TransferHint } from './router-providers.ts';
 import { NoExecutableRouteError, providerRefusal } from '../domain/route-refusals.ts';
 
@@ -107,6 +109,8 @@ export type RouterRecord = { readonly observation?: FinancialObservation; readon
   readonly lastHint: TransferHint | null; readonly routeChanges: readonly RouteChange[];
   /** A fresh quote, simulation and Review are required before this run can be authorized again (route changed, state changed, expired). */
   readonly requote: boolean; readonly evidence: RouterEvidence | null;
+  /** What the next step may count on before the run reconciles (`domain/delivery-credit.ts`): written by the observation of a verified fill, never evidence of the run. */
+  readonly credit?: DeliveryCredit;
   readonly verdict: 'PENDING' | 'RECONCILED' | 'DIVERGENT' | 'FAILED' | 'REFUNDED'; readonly error: string | null };
 export type RouterBegin = { readonly record: RouterRecord; readonly attempt: RouterAttempt; readonly transaction: RouterTx };
 export type RouterWalletDiagnostic = { attemptId?: string; invoked: boolean; calls: { method: string; submission?: boolean; result?: string | null; error?: unknown }[]; code: string; rejectionCode?: number };
@@ -196,6 +200,7 @@ export function validateRouterLog(bytes: Uint8Array, profile: RouterProfile = MA
         // Authorization exists exactly while the owner may still be asked to sign: AUTHORIZED, or a deposit request outstanding.
         (['AUTHORIZED', 'SOURCE_SUBMITTED'].includes(run.phase) ? run.authorization !== run.review.commitment : run.authorization !== null) ||
         (run.phase === 'SOURCE_SUBMITTED' && !run.attempts.some(a => a.step === 'DEPOSIT' && ROUTER_OBSERVABLE.includes(a.state))) ||
+        run.credit !== undefined && (!creditOf(run.credit) || run.destination === null) ||
         typeof run.requote !== 'boolean' || (run.requote && run.phase !== 'PREPARED') || !Number.isSafeInteger(run.scanFrom) || run.scanFrom < 0)
       fail('ROUTER_STORE_CORRUPT');
     if (prior) {
@@ -203,6 +208,7 @@ export function validateRouterLog(bytes: Uint8Array, profile: RouterProfile = MA
           run.attempts.length < prior.attempts.length || (prior.evidence && !same(run.evidence, prior.evidence)) || (prior.refund && !same(run.refund, prior.refund)) ||
           (prior.source && !same({ ...run.source, safe: null }, { ...prior.source, safe: null })) || (prior.source?.safe && !run.source?.safe) ||
           (prior.destination && !same({ ...run.destination, safe: null }, { ...prior.destination, safe: null })) || (prior.destination?.safe && !run.destination?.safe) ||
+          (prior.credit && !creditFollows(prior.credit, creditOf(run.credit))) ||
           (prior.verdict !== 'PENDING' && run.verdict !== prior.verdict) || run.scanFrom < prior.scanFrom ||
           // The reviewed route can only be replaced (refresh) while no deposit attempt exists.
           (!same(run.review, prior.review) && prior.attempts.some(a => a.step === 'DEPOSIT' && a.state !== 'CANCELLED')))
@@ -817,7 +823,7 @@ export function createRouterService(input: { readonly storage: ExecutionStorage;
       let found: DestinationFill | null = null;
       if (h?.destinationTxHash) {
         const check = await verifyFill(record, h.destinationTxHash, 'PROVIDER_HINT');
-        if (check.ok) found = check.fill;
+        if (check.ok) { if (await evmDeepEnough(drpc, DST.chain, check.fill.blockNumber)) found = check.fill; }
         else if (check.divergent) return save({ ...transition(record, 'RECONCILIATION_REQUIRED'), verdict: 'DIVERGENT', lastHint, error: check.divergent });
       }
       let scanFrom = record.scanFrom;
@@ -884,6 +890,13 @@ export function createRouterService(input: { readonly storage: ExecutionStorage;
     if (record.source!.safe && record.destination?.safe) {
       const evidence = await buildEvidence(record);
       return save({ ...transition(record, 'RECONCILED'), evidence, verdict: 'RECONCILED', error: null });
+    }
+    // BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: what the next step may count on meanwhile. A read that fails changes nothing and never holds the settlement back.
+    if (record.destination) {
+      const d = record.destination, prior = creditOf(record.credit);
+      const credit = await evmDeliveryCredit(drpc, { chain: DST.chain, recipient: d.recipient, token: d.outputToken, amount: d.transferAmount, blockNumber: d.blockNumber, blockHash: d.blockHash },
+        prior, d.safe, now()).catch(() => prior);
+      if (credit && credit !== prior) record = { ...record, credit };
     }
     return save({ ...record, error: record.destination ? 'ROUTER_AWAITING_FINALITY' : record.error });
   }

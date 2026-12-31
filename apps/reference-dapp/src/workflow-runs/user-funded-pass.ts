@@ -39,7 +39,9 @@ import { executionRefusal } from '../server/execution-guard.ts';
 import { plannedStrategyOf } from '../user-funded/circle-gas.ts';
 import { stagedFactsOf } from '../user-funded/first-use-facts.ts';
 import { expireTokenGasPreparation } from './owner-step-circle.ts';
-import { missingDeliveryProof } from './received-amounts.ts';
+import { DELIVERY_SETTLING, EARLIER_STEP_FAILED, earlierStepsAllow, failedBefore, fundingOutcome, missingDeliveryProof, resolveBoundAmount, takenBy } from './received-amounts.ts';
+import { STEP_DELIVERED } from '../domain/delivery-credit.ts';
+import type { WorkflowBinding } from '../engine/workflow-bindings';
 import { recomposeWithCatalogs } from '../platform/recompose.ts';
 import { batchAnswerLost, LOST_ANSWER_PATIENCE_MS, lostBatchAnswer } from './lost-batch-answer.ts';
 import { stepIdentities, type StepBinding, type StepSpend } from './step-identity.ts';
@@ -50,6 +52,10 @@ export type UserFundedPassDeps = {
   readonly log: (event: string, fields: Readonly<Record<string, string | number | boolean | null>>) => void;
   /** The confirm-each-step pass (owner-step groups run exactly as confirm mode). */
   readonly confirmPass: (run: RunRecord) => Promise<Pass>;
+  /** BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: on from bridge step `k`, whose delivery is recorded (`runner.ts`): null while the next step still waits for it. */
+  readonly goOn: (run: RunRecord, k: number) => Promise<Pass | null>;
+  /** What still holds a run whose last step is done: a bridge it went past (`runner.ts`); null when nothing does. */
+  readonly completionWaits: (run: RunRecord) => Promise<Pass | null>;
   /** How this process loads the official asset catalogs a stored strategy names (`EngineRuntime.prepareCatalogs`): a worker starts with none. */
   readonly prepareCatalogs?: (strategy: unknown) => Promise<boolean | void>;
 };
@@ -80,7 +86,10 @@ function refusedOperation(g: GroupRecord, now: Date): RefusedOperation {
   const seen = (g.outcome as { unused?: { block?: unknown; at?: unknown } } | null)?.unused, at = typeof seen?.at === 'string' ? Date.parse(seen.at) : NaN;
   return { unusedAt: typeof seen?.block === 'string' && /^[0-9]{1,20}$/.test(seen.block) ? BigInt(seen.block) : null, refresh: !(now.getTime() - at < REFUSED_OPERATION_REFRESH_MS) };
 }
-const ownerStep = (g: GroupRecord) => g.strategy === 'EVM_OWNER_STEP' || g.strategy === 'SOLANA_OWNER_STEP';
+const ownerStep = (g: Pick<GroupRecord, 'strategy'>) => g.strategy === 'EVM_OWNER_STEP' || g.strategy === 'SOLANA_OWNER_STEP';
+export { ownerStep as ownerStepGroup };
+/** Whether something before step `from` may have moved funds: a reconciled step, or a bridge the run went past before it reconciled. */
+export const ranBefore = (steps: readonly RunStepRecord[], from: number) => steps.some(s => s.stepIndex < from && (s.state === 'RECONCILED' || s.state === 'UNCERTAIN'));
 
 /** Match the stored manifest's expanded legs, even when the workflow no longer composes to its original hash. */
 function evmBatchPayment(run: RunRecord, g: GroupRecord): boolean {
@@ -107,7 +116,10 @@ function paymentStepsMatch(g: GroupRecord, steps: readonly RunStepRecord[], stat
  * official catalogs it names loaded on demand: a process that holds none cannot tell yet (ASSET_CATALOG_UNAVAILABLE), which is not a stale workflow.
  */
 export async function preparedGroupDeliveryRefusal(run: RunRecord, group: GroupRecord, steps: readonly RunStepRecord[],
-  prepareCatalogs: UserFundedPassDeps['prepareCatalogs']): Promise<string | null> {
+  prepareCatalogs: UserFundedPassDeps['prepareCatalogs'], now: Date): Promise<string | null> {
+  // BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: and each signature of the group that is due only while the bridges before it still allow it. One signed up front is not due yet.
+  const waits = run.currentStep >= group.stepFrom ? await groupWaitsForDelivery(run, group, steps, prepareCatalogs, now) : null;
+  if (waits) return waits;
   if (group.namespace !== 'eip155' || !steps.some(step => step.stepIndex < group.stepFrom &&
     (step.outcome?.flow ?? step.flow) === 'crosschain-universal')) return null;
   const { composed, catalogUnavailable } = await recomposeWithCatalogs(run.strategy, run.workflowHash, prepareCatalogs);
@@ -116,6 +128,38 @@ export async function preparedGroupDeliveryRefusal(run: RunRecord, group: GroupR
     binding.amountFrom < group.stepFrom && missingDeliveryProof(binding, steps)) ? 'WORKFLOW_BINDING_NOTHING_RECEIVED' : null;
 }
 const ASSET_CATALOG_UNAVAILABLE = 'ASSET_CATALOG_UNAVAILABLE';
+/** One request that runs whole or not at all: its first step failing leaves nothing of it. */
+const ATOMIC_GROUPS: readonly string[] = ['EVM_WALLET_BATCH', 'EVM_USER_OPERATION', /* prepared here only as one Circle-paid operation */ 'EVM_OWNER_STEP'];
+/**
+ * BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: why a group may not be asked of its owner (or sent) while a bridge before it is not reconciled; null when it may. The same rule as for one step
+ * (`earlierStepsAllow`): what counts as an exact amount of the delivery is only what the FIRST step of an atomic request takes of it, so that without the delivery nothing of the request runs. A group
+ * signed before the delivery waits until every bridge reconciled.
+ */
+export async function groupWaitsForDelivery(run: RunRecord, group: GroupRecord, steps: readonly RunStepRecord[], prepareCatalogs: UserFundedPassDeps['prepareCatalogs'], now: Date): Promise<string | null> {
+  const before = steps.filter(step => step.stepIndex < group.stepFrom && step.state !== 'RECONCILED');
+  if (!before.length) return null;
+  if (failedBefore(steps, group.stepFrom)) return EARLIER_STEP_FAILED;
+  if (group.signing === 'UPFRONT' || before.some(step => step.state !== 'UNCERTAIN' || step.code !== STEP_DELIVERED)) return DELIVERY_SETTLING;
+  const { composed, catalogUnavailable } = await recomposeWithCatalogs(run.strategy, run.workflowHash, prepareCatalogs);
+  if (!composed.ok) return catalogUnavailable ? ASSET_CATALOG_UNAVAILABLE : 'WORKFLOW_RUN_STALE';
+  return groupMayStart(composed, group, steps, now) ? null : DELIVERY_SETTLING;
+}
+/** Whether what the steps before a group delivered allows it now, for a workflow already composed. */
+export function groupMayStart(composed: { readonly bindings: readonly WorkflowBinding[]; readonly steps: readonly { readonly strategy: { readonly action: string } }[] }, group: GroupRecord, steps: readonly RunStepRecord[], now: Date): boolean {
+  const bound = composed.bindings.filter(binding => binding.step >= group.stepFrom && binding.step <= group.stepTo && binding.amountFrom < group.stepFrom), only = bound.length === 1 ? bound[0]! : null;
+  const amount = only && only.step === group.stepFrom && ATOMIC_GROUPS.includes(group.strategy) ? resolveBoundAmount(steps, only.step, only) : null;
+  const taken = only && amount?.ok ? takenBy(composed.steps[only.step]!.strategy.action, { amountFrom: only.amountFrom, asset: only.asset, cap: only.cap, received: amount.received.toString(), used: amount.used.toString() })
+    : new Map(bound.map(binding => [binding.amountFrom, null]));
+  return earlierStepsAllow(steps, group.stepFrom, taken, now) === 'YES';
+}
+/**
+ * Settles the bridges that wallet batches carried and the run went past, exactly as while it waited for them. The run itself never moves here: one that failed after all stops it at the group
+ * or step it waits for (`failedBefore`).
+ */
+export async function settlePassedGroups(deps: UserFundedPassDeps, run: RunRecord): Promise<void> {
+  for (const g of (await deps.store.groups(run.runId)).filter(x => x.stepTo < run.currentStep && !ownerStep(x) && (x.state === 'SUBMITTED' || x.state === 'UNCERTAIN')))
+    await submittedGroup(deps, run, g, await deps.store.steps(run.runId), true);
+}
 
 /**
  * A grouped step bound to an earlier output records what it was signed to spend from it, exactly as a confirm-mode step does: a later
@@ -124,7 +168,7 @@ const ASSET_CATALOG_UNAVAILABLE = 'ASSET_CATALOG_UNAVAILABLE';
  */
 function boundResolution(all: readonly StepBinding[], steps: readonly RunStepRecord[], facts: readonly StepFacts[], spent: string | null): BoundResolution | null {
   if (!spent || !all.length) return null;
-  const receivedOf = (producer: number, asset: string) => (steps[producer]?.outcome?.received ?? facts.find(f => f.stepIndex === producer)?.received ?? [])
+  const receivedOf = (producer: number, asset: string) => (fundingOutcome(steps[producer])?.received ?? facts.find(f => f.stepIndex === producer)?.received ?? [])
     .filter(x => x.asset === asset).reduce((sum, x) => sum + BigInt(x.amount), 0n);
   const resolutions = all.map(b => ({ amountFrom: b.amountFrom, asset: b.asset, cap: b.cap,
     received: receivedOf(b.amountFrom, assetKey({ chain: b.asset.chainId, address: b.asset.address })).toString(), used: spent }));
@@ -200,13 +244,15 @@ export async function userFundedPass(deps: UserFundedPassDeps, run: RunRecord): 
     if (!await deps.store.groupTransition(run.runId, g.groupIndex, [g.state], 'BLOCKED', { code: marked, ...options.outcome ? { outcome: options.outcome } : {} }, 'GROUP_STATE',
       g.version)) return { ...settled(run), progressed: true };
     for (let i = g.stepFrom; i <= g.stepTo; i++) await deps.store.stepTransition(run.runId, i, ['DELEGATED'], 'BLOCKED', { code: marked });
-    const partial = steps.some(s => s.stepIndex < g.stepFrom && s.state === 'RECONCILED');
+    const partial = ranBefore(steps, g.stepFrom);
     const moved = await stopRunFromCurrent(deps, run.runId, options.halt || partial || unanswered ? 'HALTED' : 'FAILED', code);
     deps.log('workflow_run.group_blocked', { run: run.runId, group: g.groupIndex, code, partial, unanswered });
     return moved ? settled(moved) : { ...settled(run), progressed: true };
   };
+  // BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: a bridge the run went past failed after all: this group is over too, by the same proofs as at the run's expiry.
+  const failed = failedBefore(steps, g.stepFrom), ends = failed ? failed.code ?? 'WORKFLOW_RUN_FAILED' : 'WORKFLOW_RUN_EXPIRED';
   // BUILD-FLOFI-AUTOMATION-COMPLETE-001: the first request of an automation is over with its occurrence: no wallet can be asked for it any more, so it ends like one whose run expired, with the same proofs.
-  const lapsed = run.requester?.kind === 'AUTOMATION_RULE' && run.expiresAt > now && g.groupIndex === 0 && (g.state === 'PLANNED' || g.state === 'PREPARED') && await deps.store.automationFirstStepClosed(run, now), over = lapsed || run.expiresAt <= now;
+  const lapsed = run.requester?.kind === 'AUTOMATION_RULE' && run.expiresAt > now && g.groupIndex === 0 && (g.state === 'PLANNED' || g.state === 'PREPARED') && await deps.store.automationFirstStepClosed(run, now), over = lapsed || failed !== null || run.expiresAt <= now;
   // KAN-20 (C.4, H1 + H3): an unsigned Solana Batch Payment preparation past its validity (or at the run's expiry) may still land: its owner's wallet
   // may have signed it and broadcast it outside FloFi. Until the chain decides, it stays PREPARED (never offered again: its answer is refused after
   // `validUntil`) and the run is never failed or planned again; once its blockhash provably expired, the owner's history decides. A copy that landed,
@@ -233,17 +279,17 @@ export async function userFundedPass(deps: UserFundedPassDeps, run: RunRecord): 
     const answer = await lostBatchAnswer(deps, run, g, over);
     if (answer === 'RECOVERED') return { ...settled(run), progressed: true };
     // Expired before the chain could say (a deadline not final yet, a provider that did not answer): asked again for an hour, never closed as unknown for that.
-    // One that ends with its occurrence is waited for as long from that moment.
+    // One that ends with its occurrence is waited for as long from that moment, and one behind a bridge that failed from its own deadline.
     const patient = lapsed ? !await deps.store.automationFirstStepClosed(run, new Date(now.getTime() - LOST_ANSWER_PATIENCE_MS))
-      : now.getTime() < Math.max(run.expiresAt.getTime(), g.validUntil?.getTime() ?? 0) + LOST_ANSWER_PATIENCE_MS;
+      : now.getTime() < Math.max(run.expiresAt <= now ? run.expiresAt.getTime() : 0, g.validUntil?.getTime() ?? 0) + LOST_ANSWER_PATIENCE_MS;
     if (over && (answer === 'OPEN' || answer === 'UNREAD') && patient) return settled(run, ADVANCE_TRANSIENT_RETRY_MS);
-    if (over) return block('WORKFLOW_RUN_EXPIRED', { neverRan: answer === 'NOT_EXECUTED' });
+    if (over) return block(ends, { halt: failed !== null, neverRan: answer === 'NOT_EXECUTED' });
   }
   // At the run's expiry a group nobody signed yet is blocked — never one the owner's wallet may still be confirming: a wallet batch inside its
   // validity (`groupInFlight`) executes if the owner confirms before its on-chain deadline, and that answer must still be taken. It is blocked
   // only once its validity passed (the deadline then reverts any late confirmation). Nothing AUTHORIZED is blocked here (already signed);
   // an operation of the owner's own that was never sent by then is not sent any more (`authorizedGroup`).
-  if ((g.state === 'PLANNED' || g.state === 'PREPARED') && over && !groupInFlight(g, now)) return block('WORKFLOW_RUN_EXPIRED');
+  if ((g.state === 'PLANNED' || g.state === 'PREPARED') && over && !groupInFlight(g, now)) return block(ends, { halt: failed !== null });
   switch (g.state) {
     case 'PLANNED': return settled(run, OWNER_WAIT_MS, false, 'OWNER_SIGNS_GROUP');
     case 'PREPARED':
@@ -274,9 +320,11 @@ export async function userFundedPass(deps: UserFundedPassDeps, run: RunRecord): 
         false, 'OWNER_SIGNS_GROUP');
     case 'AUTHORIZED': {
       // A wallet batch's authorization is a report that the wallet already sent it. Keep observing it.
-      const deliveryRefusal = g.strategy === 'EVM_USER_OPERATION' ? await preparedGroupDeliveryRefusal(run, g, steps, deps.prepareCatalogs) : null;
+      const deliveryRefusal = g.strategy === 'EVM_WALLET_BATCH' ? null : await preparedGroupDeliveryRefusal(run, g, steps, deps.prepareCatalogs, deps.now());
       // A catalog that cannot be read now decides nothing about a signed operation: it is neither sent nor given up, and looked at again.
-      if (deliveryRefusal === ASSET_CATALOG_UNAVAILABLE) return settled(run, SUBMIT_RETRY_MS, false, deliveryRefusal);
+      if (deliveryRefusal === ASSET_CATALOG_UNAVAILABLE || deliveryRefusal === DELIVERY_SETTLING) return settled(run, SUBMIT_RETRY_MS, false, deliveryRefusal);
+      // Signed once its delivery was there, and not sent yet: a bridge that failed since ends it, and one that no longer allows it is waited for. A wallet batch is already on its way.
+      if (failed && g.strategy !== 'EVM_WALLET_BATCH') return block(ends);
       return deliveryRefusal ? block(deliveryRefusal) : authorizedGroup(deps, run, g, block);
     }
     case 'SUBMITTED': case 'UNCERTAIN': return submittedGroup(deps, run, g, steps);
@@ -287,7 +335,7 @@ export async function userFundedPass(deps: UserFundedPassDeps, run: RunRecord): 
       // A group that failed on chain while its run is still open (the process stopped between the group's FAILED write and the run's stop,
       // or every stop attempt lost a race): this pass stops the run, so it is never left RUNNING or ATTENTION behind it. Only FAILED heals
       // here — a BLOCKED group is moved back to PLANNED by Resume after the run, so a pass between those two writes must not halt it again.
-      const partial = steps.some(s => s.stepIndex <= g.stepTo && s.state === 'RECONCILED');
+      const partial = ranBefore(steps, g.stepFrom) || steps.some(s => s.stepIndex <= g.stepTo && s.state === 'RECONCILED');
       const moved = await stopRunFromCurrent(deps, run.runId, partial ? 'HALTED' : 'FAILED', g.code ?? 'USER_FUNDED_GROUP_REFUSED');
       if (moved) deps.log('workflow_run.group_failed_run_stopped', { run: run.runId, group: g.groupIndex, code: g.code, partial });
       return moved ? settled(moved, watched(g.code)) : settled(run);
@@ -340,7 +388,8 @@ async function authorizedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Grou
   return { ...settled(run, SUBMIT_RETRY_MS), progressed: true };
 }
 
-async function submittedGroup(deps: UserFundedPassDeps, run: RunRecord, g: GroupRecord, steps: readonly RunStepRecord[]): Promise<Pass> {
+async function submittedGroup(deps: UserFundedPassDeps, run: RunRecord, g: GroupRecord, steps: readonly RunStepRecord[],
+  /** A group the run went past (`settlePassedGroups`): only its own record moves. */ passed = false): Promise<Pass> {
   if (!deps.userFunded) return settled(run, ADVANCE_RETRY_MS, false, 'USER_FUNDED_NOT_ENABLED');
   const prepared = g.prepared as Prepared, submission = g.submission!;
   const payment = evmBatchPayment(run, g), closed = resendClosed(run, g, deps.now()), refused = relayRefused(g);
@@ -368,7 +417,7 @@ async function submittedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Group
       if (step.state === 'SENT' || step.state === 'WAITING') return settled(run, 2_000, latest !== live, step.code);
       // Final review (P3): a Kora transaction that can never be decided (KORA_RECOVERY_INCOMPLETE) may have landed: the group and its steps are
       // UNCERTAIN and the run needs ATTENTION (observed again, never resent), with the closed code the owner's page words.
-      if (step.state === 'UNCERTAIN') return attention(deps, run, g, stored(step.code ?? 'KORA_RECOVERY_INCOMPLETE'));
+      if (step.state === 'UNCERTAIN') return attention(deps, run, g, stored(step.code ?? 'KORA_RECOVERY_INCOMPLETE'), passed);
       // MASTER-003 P03: what ran after the transaction that expired or failed is completed too: its own transactions, reconciled with the ones before it.
       const upTo = (step.index ?? 0) + (step.state === 'FAILED' ? 1 : 0), ran = (step.landed ?? []).length ? [...Array(upTo).keys(), ...step.landed!] : null;
       if (step.state === 'EXPIRED' || step.state === 'FAILED') r = await reconcileSolanaGroup(deps.userFunded, ran ? { ...prepared, transactions: ran.map(i => (prepared.transactions as readonly SolanaGroupTx[])[i]!) } : prepared,
@@ -376,7 +425,7 @@ async function submittedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Group
         g.chain, g.feePayer).then(x => x.status === 'RECONCILED' ? { status: 'FAILED' as const, code: step.code!, gasPaid: x.gasPaid, transactions: x.transactions, steps: x.steps } : x);
       else r = await reconcileSolanaGroup(deps.userFunded, prepared, latest, g.chain, g.feePayer);
     } else {
-      const observeOnly = g.strategy === 'EVM_USER_OPERATION' && (closed || refused && !relayNeedsFunds(g) || await preparedGroupDeliveryRefusal(run, g, steps, deps.prepareCatalogs) !== null);
+      const observeOnly = g.strategy === 'EVM_USER_OPERATION' && (closed || refused && !relayNeedsFunds(g) || await preparedGroupDeliveryRefusal(run, g, steps, deps.prepareCatalogs, deps.now()) !== null);
       const observedSource = bridgeProgressOf(g.outcome)?.sourceTransaction;
       const transport = payment ? deps.userFunded.evm(g.chain) : null;
       mocked = transport?.provenance === 'MOCKED';
@@ -386,6 +435,7 @@ async function submittedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Group
     }
   } catch (cause) {
     const code = cause instanceof Error && /^[A-Z][A-Z0-9_]{2,80}$/.test(cause.message) ? cause.message : 'RECONCILIATION_FAILED';
+    if (passed) return settled(run, ADVANCE_RETRY_MS);
     if (g.state === 'SUBMITTED') await deps.store.groupTransition(run.runId, g.groupIndex, ['SUBMITTED'], 'UNCERTAIN', { code });
     if (run.state === 'RUNNING') await deps.store.transition(run.runId, { version: run.version, from: ['RUNNING'] }, 'ATTENTION', { code });
     return { state: 'ATTENTION', code, retryMs: ADVANCE_RETRY_MS, progressed: false };
@@ -402,10 +452,10 @@ async function submittedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Group
   }
   // Final review (P1): the chain did not revert what was reported, yet it does not match what the owner signed — funds may have moved. Never
   // FAILED (nothing irreversible happened): the group and its steps are UNCERTAIN and the run needs ATTENTION, observed again, never resent.
-  if (r.status === 'UNMATCHED') return attention(deps, run, g, stored(r.code));
+  if (r.status === 'UNMATCHED') return attention(deps, run, g, stored(r.code), passed);
   // BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (security review): a batch offered sponsorship that its owner paid for has no operation to tell it by, so its transaction must not be another batch's.
   if (r.status === 'RECONCILED' && g.strategy === 'EVM_WALLET_BATCH' && g.state !== 'RECONCILED' && sponsoredBatch(prepared) && r.gasPaid?.sponsored !== true
-    && !await deps.store.countsForThisBatch(run.runId, g.groupIndex, r.transactions)) return attention(deps, run, g, 'RECONCILIATION_TRANSACTION_ALREADY_COUNTED');
+    && !await deps.store.countsForThisBatch(run.runId, g.groupIndex, r.transactions)) return attention(deps, run, g, 'RECONCILIATION_TRANSACTION_ALREADY_COUNTED', passed);
   // P0 hotfix (E1): a batch that carried a bridge: its source side reconciled above; the bridge step needs its verified destination delivery.
   const sentGroup = r.status === 'RECONCILED' ? r.group ?? (prepared as { group?: EvmGroupCalls }).group ?? null : null;
   const bridge = sentGroup ? bridgeOf(sentGroup) : null;
@@ -441,7 +491,7 @@ async function submittedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Group
   };
   // A crash can leave a terminal leg behind. A later observation cannot reverse it or settle the other legs against a conflicting result.
   if (payment && steps.some(s => s.stepIndex >= g.stepFrom && s.stepIndex <= g.stepTo &&
-    (s.state === 'FAILED' || s.state === 'RECONCILED') && s.state !== r.status)) return attention(deps, run, g, 'BATCH_PAYMENT_STEP_MISMATCH');
+    (s.state === 'FAILED' || s.state === 'RECONCILED') && s.state !== r.status)) return attention(deps, run, g, 'BATCH_PAYMENT_STEP_MISMATCH', passed);
   // Final review (P1): recording what the chain already decided never depends on how the workflow composes today, in this process (`step-identity.ts`): a
   // deploy may have changed the canonical bytes, and this process may hold no catalog of a token the workflow names. Only the steps recorded now are
   // asked for; the amounts are those of the artifact the batch was actually sent from (an earlier preparation, when it reconciled against one).
@@ -484,39 +534,52 @@ async function submittedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Group
     ...r.status === 'RECONCILED' && 'platformFee' in r && r.platformFee ? { platformFee: r.platformFee } : {} };
   // The group stays open while its bridge waits, or while a step of it cannot be recorded: what was observed of the bridge (deposit id, scan cursor,
   // fill) is kept on its outcome when it changed, before anything else is decided, so no later pass has to find it again.
+  let overtaken = false;
   if (delivery && (waiting || unrecorded)) {
     const progress = delivery.progress, known = bridgeProgressOf(g.outcome);
     if (progress && (delivery.status === 'DIVERGENT' || ('changed' in delivery && delivery.changed) || !known || progress.state !== known.state))
-      await deps.store.groupTransition(run.runId, g.groupIndex, [g.state], g.state, { outcome: { ...groupOutcome, status: 'AWAITING_DESTINATION' } }, 'GROUP_BRIDGE_OBSERVED');
+      overtaken = await deps.store.groupTransition(run.runId, g.groupIndex, [g.state], g.state, { outcome: { ...groupOutcome, status: 'AWAITING_DESTINATION' } }, 'GROUP_BRIDGE_OBSERVED', g.version) === null;
   }
   // Executed steps FloFi cannot record (neither the workflow nor the artifact says what they were): the run needs attention, never advances past them.
-  if (unrecorded) return attention(deps, run, g, 'WORKFLOW_RUN_STALE');
+  if (unrecorded) return attention(deps, run, g, 'WORKFLOW_RUN_STALE', passed);
   if (delivery && waiting) {
     if (delivery.status === 'PENDING') {
+      // BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: the fill is verified before its block is `safe`. Kept on the bridge's step, and the next step is asked for now if that is enough for it.
+      // Another pass saw the group since: what it saw is newer, and nothing older is written over it.
+      const credit = overtaken ? undefined : delivery.progress.credit, now = steps[bridge!.step]!, known = now.outcome?.credit, code = credit?.level === 'LOST' ? 'STEP_OUTCOME_PENDING' : STEP_DELIVERED;
+      if (credit && (known?.level !== credit.level || known.others !== credit.others || known.at !== credit.at || now.code !== code)) {
+        const { level, others, at, received } = credit;
+        await deps.store.stepTransition(run.runId, bridge!.step, ['DELEGATED', 'UNCERTAIN'], 'UNCERTAIN', { code,
+          outcome: { ...outcomeOf(bridge!.step, 'AWAITING_DESTINATION'), /* The batch's own, not the bridge's. */ evidence: null, received: [], credit: { level, others, at, received } } });
+      }
+      const on = credit && !passed && bridge!.step === g.stepTo ? await deps.goOn(run, bridge!.step) : null;
+      if (on) return on;
       deps.log('workflow_run.bridge_awaiting_delivery', { run: run.runId, group: g.groupIndex, sourceFinal: delivery.progress.sourceSafe, filled: delivery.progress.fill !== null });
       return settled(run, SUBMIT_RETRY_MS, false, 'BRIDGE_AWAITING_DELIVERY');
     }
     // Not observed past its fill deadline, or a deposit / fill that disagrees with what was signed: observed again on every pass, never resent.
-    return attention(deps, run, g, stored((delivery as { code: string }).code));
+    return attention(deps, run, g, stored((delivery as { code: string }).code), passed);
   }
   if (delivery?.status === 'REFUNDED') {
     await deps.store.groupTransition(run.runId, g.groupIndex, ['SUBMITTED', 'UNCERTAIN'], 'FAILED', { outcome: { ...groupOutcome, status: 'FAILED' }, code: 'BRIDGE_REFUNDED' });
-    const partial = steps.some(s => s.stepIndex < g.stepFrom && s.state === 'RECONCILED') || g.stepFrom < delivery.progress.step;
+    const partial = ranBefore(steps, g.stepFrom) || g.stepFrom < delivery.progress.step;
+    if (passed) return settled(run);
     const moved = await stopRunFromCurrent(deps, run.runId, partial ? 'HALTED' : 'FAILED', 'BRIDGE_REFUNDED');
     deps.log('workflow_run.bridge_refunded', { run: run.runId, group: g.groupIndex });
     return moved ? settled(moved) : { ...settled(run), progressed: true };
   }
   // Each leg moves by compare-and-set. Re-read before finalizing so a lost write never advances a partially recorded payment.
-  if (payment && !paymentStepsMatch(g, await deps.store.steps(run.runId), r.status)) return attention(deps, run, g, 'BATCH_PAYMENT_STEP_MISMATCH');
+  if (payment && !paymentStepsMatch(g, await deps.store.steps(run.runId), r.status)) return attention(deps, run, g, 'BATCH_PAYMENT_STEP_MISMATCH', passed);
   if (r.status === 'RECONCILED') {
     await deps.store.groupTransition(run.runId, g.groupIndex, ['SUBMITTED', 'UNCERTAIN'], 'RECONCILED', { outcome: groupOutcome, code: null });
     deps.log('workflow_run.group_reconciled', { run: run.runId, group: g.groupIndex, gasPaid: r.gasPaid.amount, ...r.gasPaid.sponsored ? { gasSponsored: true } : {} });
     return afterGroup(deps, (await deps.store.byId(run.runId))!, g);
   }
   await deps.store.groupTransition(run.runId, g.groupIndex, ['SUBMITTED', 'UNCERTAIN'], 'FAILED', { outcome: groupOutcome, code: stored(r.code) });
-  const partial = facts.length > 0 || steps.some(s => s.stepIndex < g.stepFrom && s.state === 'RECONCILED');
+  const partial = facts.length > 0 || ranBefore(steps, g.stepFrom);
   // From the run's CURRENT version, re-read on every attempt (a status poll, or a concurrent pass moving it to ATTENTION, may move it between a
   // read and the write). Should it still not move (the process stops here, or every attempt loses), the next pass stops it (case 'FAILED').
+  if (passed) return settled(run);
   const moved = await stopRunFromCurrent(deps, run.runId, partial ? 'HALTED' : 'FAILED', stored(r.code));
   deps.log('workflow_run.group_failed', { run: run.runId, group: g.groupIndex, code: r.code });
   return moved ? settled(moved, watched(stored(r.code))) : { ...settled(run), progressed: true };
@@ -566,9 +629,13 @@ export async function recordLandedSolanaSteps(deps: Pick<UserFundedPassDeps, 'st
  * A submitted group whose outcome FloFi cannot record (the chain did not revert it, yet it does not match what was signed; or its executed
  * steps no longer compose): the group and its still-open steps are UNCERTAIN, the run needs ATTENTION — observation only, never a resend.
  */
-async function attention(deps: UserFundedPassDeps, run: RunRecord, g: GroupRecord, code: string): Promise<Pass> {
+async function attention(deps: UserFundedPassDeps, run: RunRecord, g: GroupRecord, code: string, /** The run went past this group. */ passed = false): Promise<Pass> {
   if (g.state === 'SUBMITTED') await deps.store.groupTransition(run.runId, g.groupIndex, ['SUBMITTED'], 'UNCERTAIN', { code });
   for (let i = g.stepFrom; i <= g.stepTo; i++) await deps.store.stepTransition(run.runId, i, ['DELEGATED'], 'UNCERTAIN', { code });
+  // A delivery that was counted on and no longer agrees allows nothing more.
+  for (const step of await deps.store.steps(run.runId)) if (step.stepIndex >= g.stepFrom && step.stepIndex <= g.stepTo && step.state === 'UNCERTAIN' && step.outcome?.credit && step.code !== code)
+    await deps.store.stepTransition(run.runId, step.stepIndex, ['UNCERTAIN'], 'UNCERTAIN', { code });
+  if (passed) return settled(run, ADVANCE_RETRY_MS);
   const current = await deps.store.byId(run.runId);
   if (current?.state === 'RUNNING') await deps.store.transition(run.runId, { version: current.version, from: ['RUNNING'] }, 'ATTENTION', { code });
   deps.log('workflow_run.group_unmatched', { run: run.runId, group: g.groupIndex, code });
@@ -593,7 +660,8 @@ async function syncOwnerGroups(deps: UserFundedPassDeps, runId: string): Promise
 /** A reconciled group: the run moves past its last step, or completes (written once). */
 async function afterGroup(deps: UserFundedPassDeps, run: RunRecord, g: GroupRecord): Promise<Pass> {
   if (run.currentStep > g.stepTo) return settled(run);
-  const last = g.stepTo + 1 >= run.stepCount;
+  const last = g.stepTo + 1 >= run.stepCount, waits = last ? await deps.completionWaits(run) : null;
+  if (waits) return waits;
   const moved = await deps.store.transition(run.runId, { version: run.version, from: ['RUNNING', 'ATTENTION'] }, last ? 'COMPLETED' : 'RUNNING',
     last ? { completedAt: deps.now(), code: null } : { currentStep: g.stepTo + 1, code: null }, last ? 'RUN_COMPLETED' : 'RUN_STEP_ADVANCED');
   if (moved) deps.log(last ? 'workflow_run.completed' : 'workflow_run.advanced', { run: run.runId, step: g.stepTo, mode: 'USER_FUNDED' });

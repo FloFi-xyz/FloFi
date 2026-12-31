@@ -18,7 +18,7 @@ import { observeWalletNonce, walletNonceRefusal } from '../domain/wallet-nonce';
 import { assertFloFiReviewTime, bindFloFiSigning } from '../wallet/flofi-wallet-channel';
 import { floFiRefusalCode, routerSigningContext } from '../wallet/flofi-signing';
 import { useSettlementSync } from './settlement-sync';
-import { OBSERVATION_TIMEOUT_MS, observationTransient, observeUntilSettled } from '../domain/observation-schedule';
+import { followDelivery, OBSERVATION_TIMEOUT_MS, observationTransient, observeUntilSettled } from '../domain/observation-schedule';
 import { SETTLING_ATTEMPT_STATES } from '../domain/settlement-sync';
 import { okResult, probeOnce } from './capability-probe';
 import { announceProof, sessionEnded, sharedWalletSession, sessionBeforeSignIn } from './session-status';
@@ -83,9 +83,10 @@ function readPointer(network: RouterNetwork): Pointer | null {
 
 /** The store's own signal that a refused request was re-quoted in place (the fresh Review is valid; nothing was sent). */
 export const REQUOTED_IN_PLACE = /_REQUOTED_REVIEW_REQUIRED$/;
-export function RouterProvider({ children }: { children: ReactNode }) {
+export function RouterProvider({ children, approving = false }: { children: ReactNode; /** The step of an approved workflow run: the steps after it are the run's, not this page's. */ readonly approving?: boolean }) {
   const { t: tr } = useLocale();
-  const { runtimeWorkflow, selectBridgeRuntime } = useWorkflow(), wallet = useBuild009Wallet();
+  const { runtimeWorkflow, selectBridgeRuntime, sequence } = useWorkflow(), wallet = useBuild009Wallet();
+  const stepWaits = approving || Boolean(sequence && sequence.cursor < sequence.steps.length - 1);
   const [record, setRecord] = useState<RouterRecord | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
   const [signing, setSigning] = useState(false), [executionEnabled, setExecutionEnabled] = useState(false);
   const [availability, setAvailability] = useState<Record<RouterNetwork, boolean>>(() => Object.fromEntries(NETWORKS.map(n => [n, false])) as Record<RouterNetwork, boolean>);
@@ -454,13 +455,18 @@ export function RouterProvider({ children }: { children: ReactNode }) {
     }
     // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): the shared schedule, which outlasts a read that did not answer. It stops once the request itself has a final
     // result (the bridge then settles through the durable record below), when another run is shown or when the page unmounts.
-    following.current++;
-    await observeUntilSettled(async () => {
+    const read = async () => {
       const observed = await routerObserve(net, id); if (!observed.ok) throw new Error(observed.code);
       acceptCurrent(observed.value);
       return observed.value;
-    }, value => value.verdict !== 'PENDING' || !SETTLING_ATTEMPT_STATES.includes(value.attempts.at(-1)?.state ?? ''),
-    { active: () => mountedRef.current && visibleRun.current === id, timeoutMs: OBSERVATION_TIMEOUT_MS, transient: observationTransient }).catch(() => undefined).finally(() => { following.current--; });
+    }, shown = () => mountedRef.current && visibleRun.current === id;
+    following.current++;
+    const followed = await observeUntilSettled(read, value => value.verdict !== 'PENDING' || !SETTLING_ATTEMPT_STATES.includes(value.attempts.at(-1)?.state ?? ''),
+    { active: shown, timeoutMs: OBSERVATION_TIMEOUT_MS, transient: observationTransient }).catch(() => undefined).finally(() => { following.current--; });
+    if (stepWaits && followed?.settled && followed.value?.verdict === 'PENDING' && !followed.value.credit && followed.value.attempts.at(-1)?.state === 'CONFIRMED' && shown()) {
+      following.current++;
+      void followDelivery(read, shown).finally(() => { following.current--; });
+    }
     void refreshRuns(net);
   }); }
   // BUILD-FLOFI-EXECUTION-UX-RELIABILITY-001 (EXEC-02): a settling run follows the worker's reconciliation from its durable record (no chain read).

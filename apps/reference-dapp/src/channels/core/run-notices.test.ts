@@ -84,6 +84,16 @@ describe('channel run notices (P0 universal execution)', () => {
     }
   });
 
+  it('BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: a bridge the run went past is delivered and awaits its confirmation; only the next step is announced', () => {
+    const next = runOf({ state: 'RUNNING', currentStep: 1, nextAction: 'OWNER_SIGNS_STEP', mode: 'CONFIRM_EACH_STEP', steps: [{ ...step(0, 'UNCERTAIN', 'STEP_DELIVERED'), action: 'bridge' }, step(1, 'READY')] });
+    expect(status(next, 'EN')).toContain('Delivered, awaiting final confirmation.');
+    expect(status(next, 'PT')).toContain('Entregue, aguardando confirmação final.');
+    expect(status(next, 'EN')).not.toContain('outcome pending');
+    expect(notices(next).filter(n => n.key.includes(':step:0:'))).toEqual([]);
+    const settled = runOf({ ...next, steps: [{ ...step(0, 'RECONCILED'), action: 'bridge' }, step(1, 'READY')] });
+    expect(notices(settled).filter(n => n.key.includes(':step:0:'))).toHaveLength(1);
+  });
+
   it('a partial completion says the reconciled steps stay done and points to the step that stopped — never "nothing later was submitted" (EN/PT)', () => {
     // Step 2's group was sent and failed on chain after step 1 reconciled: something later WAS submitted.
     const partial = runOf({ state: 'HALTED', halted: 'PARTIAL', currentStep: 1, code: 'USER_FUNDED_BATCH_REVERTED', nextAction: 'OWNER_DECIDES',

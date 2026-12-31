@@ -58,6 +58,7 @@ export function projectCanvasAction(props: ExecutionControlsState, controls: {
   if (controls.requesting || op?.state === 'wallet' && !controls.canCheck) return { kind: 'status', label: 'Waiting for wallet…', disabled: true, processing: true };
   if (controls.authorizing) return { kind: 'status', label: 'Preparing authorization…', disabled: true, processing: true };
   if (controls.verifying) return { kind: 'status', label: 'Checking…', disabled: true };
+  if (progress?.bridgeSettles) return { kind: 'status', label: progress.label, disabled: true };
   if (progress) {
     if (controls.canContinue) return { kind: 'continue', label: props.execution.nextLabel ?? 'Continue to wallet', disabled: false };
     if (controls.canCheck) {

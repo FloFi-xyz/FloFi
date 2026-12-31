@@ -45,6 +45,8 @@ import { refusalNote, WALLET_NONCE_REFUSAL } from '../../domain/wallet-nonce.ts'
 import { isBitcoinQuotePolicyRefusal } from '../../domain/bridge-failure.ts';
 import { nativeDestinationRefund } from '../../domain/financial-observation.ts';
 import { collectionOfWorkflow } from '../../domain/collected-fees.ts';
+import { creditFollows, creditOf } from '../../domain/delivery-credit.ts';
+import { evmDeepEnough, evmDeliveryCredit, newestAsSafe } from '../delivery-credit.ts';
 import { bridgeSpent, WRAPPED_SOL } from '../position-exit-receipt.ts';
 import { chainRelationOf, type WalletNonceCheck } from './nonce-check.ts';
 import { assertUnwrapEffects, unwrapCall, wrappedNativeOf } from './wrapped-native.ts';
@@ -156,6 +158,8 @@ export function validateUniversalLog(bytes: Uint8Array): void {
         (run.phase === 'FAILED') !== (run.verdict === 'FAILED') || (run.phase === 'RECONCILIATION_REQUIRED') !== (run.verdict === 'DIVERGENT') ||
         (['AUTHORIZED', 'SOURCE_SUBMITTED'].includes(run.phase) ? run.authorization !== r.commitment : run.authorization !== null) ||
         (run.phase === 'SOURCE_SUBMITTED' && !run.attempts.some(a => a.step === 'DEPOSIT' && UNIVERSAL_OBSERVABLE.includes(a.state))) ||
+        run.credit !== undefined && (!creditOf(run.credit) || !(run.destination ?? run.credit.delivery)?.orderBound || run.credit.delivery !== undefined &&
+          (run.credit.delivery.chainId !== r.route.destinationChain || run.credit.delivery.recipient !== r.route.recipient || run.credit.delivery.token !== (r.route.outputToken.address ?? 'native'))) ||
         typeof run.requote !== 'boolean' || (run.requote && run.phase !== 'PREPARED') || (run.received !== null && run.destination?.amount !== run.received) ||
         (run.verdict === 'PENDING') !== (run.feeObligation === null) ||
         (run.verdict === 'RECONCILED' && (run.feeObligation?.status !== 'OBLIGATED' || run.evidence?.feeObligation?.status !== 'OBLIGATED')) ||
@@ -172,6 +176,7 @@ export function validateUniversalLog(bytes: Uint8Array): void {
           run.attempts.length < prior.attempts.length || (prior.evidence && !same(run.evidence, prior.evidence)) || (prior.refund && !same(run.refund, prior.refund)) ||
           (prior.source && !same({ ...run.source, final: null }, { ...prior.source, final: null })) || (prior.source?.final && !run.source?.final) ||
           (acceptedDestination && !same({ ...run.destination, final: null }, { ...acceptedDestination, final: null })) || (prior.destination?.final && !run.destination?.final) ||
+          (prior.credit && !creditFollows(prior.credit, creditOf(run.credit))) ||
           (prior.verdict !== 'PENDING' && run.verdict !== prior.verdict) ||
           (!same(run.review, prior.review) && prior.attempts.some(a => a.step === 'DEPOSIT' && !['CANCELLED', 'NOT_FOUND'].includes(a.state))))
         fail('UNIVERSAL_STORE_CORRUPT');
@@ -1231,6 +1236,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
         nativeAuthority: { solver: order.solver, ...allowSettlementExecutor && d.relaySettlement ? { settlement: d.relaySettlement } : {} } });
       if (!check.ok) return { ok: false, reason: check.reason };
       const safe = await evm.evmSafeHead(rpc);
+      if (check.blockNumber > safe && !await evmDeepEnough(rpc, chain, check.blockNumber)) return { ok: false, reason: 'SHALLOW' };
       const canonical = await rpc('eth_getBlockByNumber', [evm.tag(check.blockNumber), false]);
       if (!isObject(canonical) || evm.hex(canonical.hash) !== check.blockHash) return { ok: false, reason: 'NOT_CANONICAL' };
       return { ok: true, final: check.blockNumber <= safe, delivery: { chainId: chain, transactionHash: hash, position: { kind: 'BLOCK', height: check.blockNumber },
@@ -1317,7 +1323,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       else if (check.reason === 'NO_CREDIT') divergent ??= 'UNIVERSAL_DELIVERY_RECIPIENT_MISMATCH';
       else if (check.reason === 'UNVERIFIABLE_NATIVE') waiting = 'UNIVERSAL_DELIVERY_NOT_INDEPENDENTLY_VERIFIABLE';
       else if (check.reason === 'UNBOUND_NATIVE' || check.reason === 'UNBOUND_TOKEN') waiting ??= 'UNIVERSAL_DELIVERY_ORDER_NOT_BOUND';
-      else if (check.reason === 'NOT_CANONICAL') waiting ??= 'UNIVERSAL_DESTINATION_PENDING';
+      else if (check.reason === 'NOT_CANONICAL' || check.reason === 'SHALLOW') waiting ??= 'UNIVERSAL_DESTINATION_PENDING';
     }
     if (unreadable) throw unreadable.cause;
     if (waiting) return { waiting };
@@ -1369,6 +1375,26 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     const block = await rpc('eth_getBlockByNumber', [evm.tag(s.position.height), false]);
     if (!isObject(block)) fail('UNIVERSAL_RPC_INVALID');
     return evm.hex((block as Record<string, unknown>).hash) === s.blockHash ? true : 'REORGANIZED';
+  }
+  /**
+   * BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: a verified delivery of this run that is not reconciled yet, and what the next step may count on meanwhile. The source's finality
+   * is not asked for it: what the destination delivered does not depend on the source any more. A read that fails changes nothing and never holds the settlement back.
+   */
+  async function withCredit(record: UniversalRecord, early?: DestinationDelivery): Promise<UniversalRecord> {
+    // The delivery a credit was given for is the one it goes on speaking of: when its block is gone the credit is lost, whatever the order brings after it.
+    const d = record.destination ?? record.credit?.delivery ?? early, prior = creditOf(record.credit);
+    if (!d?.orderBound || d.token !== 'native' && d.position.kind === 'BLOCK' && !isBitcoin(d.chainId) && !d.orderProof) return record;
+    const evmBlock = d.position.kind === 'BLOCK' && !isBitcoin(d.chainId);
+    const credit = !evmBlock ? d.final ? prior ?? { level: 'FINAL' as const, others: null, at: now().toISOString() } : prior
+      : await evmDeliveryCredit(evmOf(d.chainId).rpc, { chain: d.chainId, recipient: d.recipient, token: d.token === 'native' ? null : d.token, amount: d.amount, blockNumber: d.position.height,
+        blockHash: d.blockHash! }, prior, d.final, now()).catch(() => prior);
+    if (!credit || credit === prior) return record;
+    // The network's own coin may have been proven from a trace that names no block: it is derived again from the block that is settled now, as it is before the run reconciles.
+    if (record.destination && evmBlock && d.token === 'native' && !d.final && credit.level === 'POSTED') {
+      const route = record.review.route, again = await verifyCredit(d.chainId, d.transactionHash, d.recipient, route.outputToken, BigInt(route.minimumOutput), route.order, true).catch(() => null);
+      if (!again?.ok || again.delivery.amount !== d.amount || again.delivery.blockHash !== d.blockHash) return record;
+    }
+    return { ...record, credit: { ...credit, ...record.destination ? {} : { delivery: d } } };
   }
   async function observeSettlement(record0: UniversalRecord): Promise<UniversalRecord> {
     let record = record0;
@@ -1444,7 +1470,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
             const route = record.review.route;
             const again = await verifyCredit(d.chainId, d.transactionHash, d.recipient, route.outputToken, BigInt(route.minimumOutput), route.order, true);
             if (!again.ok) {
-              if (['UNVERIFIABLE_NATIVE', 'NOT_CANONICAL'].includes(again.reason)) return save({ ...record, error: 'UNIVERSAL_DELIVERY_NOT_INDEPENDENTLY_VERIFIABLE' });
+              if (['UNVERIFIABLE_NATIVE', 'NOT_CANONICAL', 'SHALLOW'].includes(again.reason)) return save({ ...record, error: 'UNIVERSAL_DELIVERY_NOT_INDEPENDENTLY_VERIFIABLE' });
               return save(divergent(record, 'UNIVERSAL_DESTINATION_REORGANIZED'));
             }
             if (again.delivery.amount !== d.amount || again.delivery.blockHash !== d.blockHash) return save(divergent(record, 'UNIVERSAL_DESTINATION_REORGANIZED'));
@@ -1480,6 +1506,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       const evidence = buildEvidence(record, feeObligation);
       return save({ ...transition(record, 'RECONCILED'), evidence, verdict: 'RECONCILED', error: null, feeObligation });
     }
+    record = await withCredit(record);
     return save({ ...record, error: record.destination ? 'UNIVERSAL_AWAITING_FINALITY' : record.error });
   }
   /**
@@ -1509,13 +1536,14 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
         return true;
       } catch (cause) { if (cause instanceof Error && cause.message === 'UNIVERSAL_SETTLEMENT_CLAIMED_BY_ANOTHER_RUN') return false; throw cause; }
     };
-    const found = isMayanSwift(route)
-      ? await findMayanSwiftDelivery({ solana: input.solanaRpc, destination: evmOf(route.destinationChain).rpc }, route, h, claimDelivery)
+    const find = (read: (rpc: Rpc) => Rpc) => isMayanSwift(route)
+      ? findMayanSwiftDelivery({ solana: input.solanaRpc, destination: read(evmOf(route.destinationChain).rpc) }, route, h, claimDelivery)
       : evmSource
-      ? await findMayanEvmDelivery({ source: evmOf(route.sourceChain).rpc, destination: isEvmChain(route.destinationChain) ? evmOf(route.destinationChain).rpc : null,
+      ? findMayanEvmDelivery({ source: evmOf(route.sourceChain).rpc, destination: isEvmChain(route.destinationChain) ? read(evmOf(route.destinationChain).rpc) : null,
         solana: input.solanaRpc, circle: provider.circle, iris: provider.circleIris }, route, record.source!.transactionHash, h, claimDelivery)
-      : await findMayanDelivery({ solana: input.solanaRpc, base: evmOf(route.destinationChain).rpc, circle: provider.circle, iris: provider.circleIris },
+      : findMayanDelivery({ solana: input.solanaRpc, base: read(evmOf(route.destinationChain).rpc), circle: provider.circle, iris: provider.circleIris },
         record.review, record.source!.transactionHash, (deposit as UniversalSolanaAttempt).transaction!, h, claimDelivery);
+    const found = await find(rpc => rpc);
     if ('divergent' in found) return save(divergent(record, found.divergent));
     if ('delivery' in found) {
       await save({ ...transition(record, 'DESTINATION_OBSERVED'), destination: found.delivery, received: found.delivery.amount, error: null });
@@ -1528,6 +1556,12 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       if (record.phase !== 'RECOVERY_REQUIRED') record = await save({ ...transition(record, 'RECOVERY_REQUIRED'), error: 'UNIVERSAL_REFUND_NOT_OBSERVED' });
       return save({ ...transition(record, 'REFUNDED'), verdict: 'REFUNDED', refund: found.refund, error: null,
         feeObligation: feeObligationFor(record.review.route, 'REFUNDED', reviewedFeeRate(record.review.feePolicy)) });
+    }
+    // The delivery is reported in a block that is not final yet: verified there with the same checks, it is the credit's evidence and nothing else.
+    if ((found.waiting === 'UNIVERSAL_AWAITING_FINALITY' || record.credit?.delivery) && isEvmChain(route.destinationChain)) {
+      const early = record.credit?.delivery ? null : await find(newestAsSafe).catch(() => null);
+      const seen = early && 'delivery' in early ? { ...early.delivery, final: false } : record.credit?.delivery;
+      if (seen) record = await withCredit(record, seen);
     }
     const attention = late || h?.status === 'FAILED' || h?.status === 'REFUNDED';
     if (attention && record.phase !== 'RECOVERY_REQUIRED') return save({ ...transition(record, 'RECOVERY_REQUIRED'), error: late ? 'UNIVERSAL_DELIVERY_DELAYED'
@@ -1564,6 +1598,8 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     }
     if ('divergent' in found) return save(divergent(record, found.divergent));
     if ('delivery' in found) {
+      const { chainId, position, final } = found.delivery;
+      if (!final && position.kind === 'BLOCK' && !await evmDeepEnough(evmOf(chainId).rpc, chainId, position.height)) return save({ ...record, error: 'UNIVERSAL_DESTINATION_PENDING' });
       await save({ ...transition(record, 'DESTINATION_OBSERVED'), destination: found.delivery, received: found.delivery.amount, error: null });
       return null;
     }

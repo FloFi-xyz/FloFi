@@ -517,18 +517,18 @@ const executionMode = (w: { readonly steps: readonly unknown[] }, batches: reado
   batches.length === 1 && batches[0]!.legs[0] === 0 && batches[0]!.legs[1] === w.steps.length - 1 ? 'ATOMIC_BATCH' as const : 'STEP_BY_STEP' as const;
 const BATCH_EXECUTION_NOTE = 'A Batch Payment runs only as ONE atomic authorization of the owner\'s own wallet (an atomic wallet batch or their own smart-account ' +
   'operation): every payment settles, or none does. It is never confirmed payment by payment and never split into separate transfers; the owner\'s wallet ' +
-  'pays every fee. Any other step runs in order, each group after the previous one reconciled.';
+  'pays every fee. Any other step runs in order, each group after the previous one is confirmed on chain.';
 /** KAN-20: the same rule for a Solana Batch Payment: one owner-signed Solana transaction. */
 const SOLANA_BATCH_EXECUTION_NOTE = 'A Solana Batch Payment runs only as ONE Solana transaction signed by the owner\'s own wallet (FloFi Wallet, Phantom or Solflare): every ' +
   'payment settles, or none does. It is never confirmed payment by payment and never split into separate transfers; the owner\'s wallet pays the network fee ' +
-  'and any token-account deposit in SOL. Any other step runs in order, each group after the previous one reconciled.';
+  'and any token-account deposit in SOL. Any other step runs in order, each group after the previous one is confirmed on chain.';
 /** The execution notes of a workflow's batches: the EVM note for an EVM batch, the Solana note for a Solana batch (EVM-only results keep their text). */
 const batchExecutionNotes = (batches: readonly { readonly network: string }[]) => [...batches.some(b => b.network !== 'solana') ? [BATCH_EXECUTION_NOTE] : [],
   ...batches.some(b => b.network === 'solana') ? [SOLANA_BATCH_EXECUTION_NOTE] : []];
 /** A workflow with a Batch Payment AND other steps: confirm-each-step is never offered for it (the batch is atomic-only), so its other steps run in
- *  the owner's user-funded groups, one group after the previous one reconciled. */
+ *  the owner's user-funded groups, one group after the previous one is confirmed on chain. */
 const BATCH_MIXED_NOTE = 'The other steps of this workflow run in user-funded groups: the owner\'s own wallet authorizes each group of same-network steps once and ' +
-  'pays every fee, and each group starts only after the previous one reconciled. Confirming each step separately is not offered for a workflow with a Batch Payment.';
+  'pays every fee, and each group starts only after the previous one is confirmed on chain. Confirming each step separately is not offered for a workflow with a Batch Payment.';
 const BATCH_APPROVAL_NEXT = 'request_user_approval to hand the whole workflow to its owner (it re-checks every step\'s review). The Batch Payment is handed ' +
   'off only where it can run as one atomic authorization of the owner\'s own wallet (otherwise BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE: tell the ' +
   'person); its payments are authorized together, every payment or none, and never split into transfers.';
@@ -808,7 +808,7 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
         executableToday: ['every one-action path whose row below can be handed off',
           ...scope === 'ENGINEERING' ? ['supply → borrow → swap on base-sepolia (the lending composition)'] : [],
           'a sequence whose every step has an owner-execution flow, where this deployment runs workflows (request_user_approval says so)'],
-        sequences: 'One approval for the whole workflow; the owner confirms each step in their wallet, in order, each after the previous step reconciled. ' +
+        sequences: 'One approval for the whole workflow; the owner confirms each step in their wallet, in order, each after the previous step is confirmed on chain. ' +
           'Where request_user_approval reports user-funded groups available, the owner\'s own wallet can instead authorize each group of consecutive ' +
           'same-network steps in one wallet interaction (an atomic batch, a signed operation of their own account, or one Solana signing request) and pays ' +
           'every fee; a workflow on several networks needs at least one interaction per network, and a step through its own flow at least one more. ' +
@@ -855,7 +855,7 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
         fundsClass: c.fundsClass, workflow: c.workflow, steps: stepViews(c), summary: c.summary, explanation: c.explanation, flow: plan.steps[index]?.flow ?? null })),
       notes: w.notes, authority: AUTHORITY, visual, conversationState: conversationState('DRAFT_CREATED'), readiness: readiness({}),
       nextSteps: canRequestApproval(ctx) ? [batches.length ? BATCH_APPROVAL_NEXT : 'request_user_approval to hand the whole workflow to its owner (it re-checks every ' +
-        'step\'s review): it reports how many authorizations each mode needs. Each step runs only after the previous one reconciled.',
+        'step\'s review): it reports how many authorizations each mode needs. Each step runs only after the previous one is confirmed on chain.',
         'review_strategy or simulate_strategy only if the person asks for findings or a read-only quote first (optional)']
         : ['review_strategy for every step\'s findings', 'simulate_strategy with this complete strategy and workflowHash for every step\'s preview',
           ...batches.length ? [...batchExecutionNotes(batches), ...executionMode(w, batches) === 'STEP_BY_STEP' ? [BATCH_MIXED_NOTE] : []] : []] };
@@ -923,7 +923,7 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
         summary: reviewed.summary, executionPlan: { kind: plan.kind, reason: plan.reason, mode: executionMode(w, batches) }, workflowSteps: reviewed.steps,
         conversationState: authoringState('REVIEWED', reviewed.summary.block),
         readiness: readiness({ review: reviewReadiness(reviewed.steps.flatMap(step => step.findings)) }),
-        nextSteps: batches.length ? [...batchExecutionNotes(batches), ...executionMode(w, batches) === 'STEP_BY_STEP' ? [BATCH_MIXED_NOTE] : []] : ['Steps run in order, each after the previous step reconciled. Confirm each step: every step gets a ' +
+        nextSteps: batches.length ? [...batchExecutionNotes(batches), ...executionMode(w, batches) === 'STEP_BY_STEP' ? [BATCH_MIXED_NOTE] : []] : ['Steps run in order, each after the previous step is confirmed on chain. Confirm each step: every step gets a ' +
           'fresh simulation and the owner\'s Review and wallet confirmation before it runs. User-funded groups (where request_user_approval reports them available): ' +
           'the owner\'s own wallet authorizes each group of same-network steps once and pays every fee.'] };
     }
@@ -1546,7 +1546,7 @@ function registerApprovalTools(ctx: ToolContext, register: Register) {
     'Mainnet may be disabled by policy. A multi-step workflow is one approval: tell the user how many wallet interactions `authorizationPlan` reports (one ' +
     'confirmation per step, or — where `userFunded` is available — one interaction per group of same-network steps, `atLeast` when a step runs through its ' +
     'own flow or the owner\'s wallet was not read yet (`userFunded.wallets` ASSUMED): say "at least N" then, never promise a single signature); ' +
-    'the owner\'s own wallet pays every fee and FloFi never does; each step or group runs only after the previous one reconciled. ' +
+    'the owner\'s own wallet pays every fee and FloFi never does; each step or group runs only after the previous one is confirmed on chain. ' +
     'The same approvalUrl reopens the next step for the owner.', SCHEMAS[ctx.scope ?? networkScope()].request,
   { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }, async args => {
     // BUILD-FLOFI-UNIVERSAL-CHANNEL-EXECUTION-PARITY-001: one eligible EVM step may be handed off as a run of that step (one wallet batch where the
@@ -1578,8 +1578,9 @@ function registerApprovalTools(ctx: ToolContext, register: Register) {
     'reopens FloFi so their wallet reports its batch), and — when the owner shares status — each step\'s ' +
     'transaction hashes, explorer links, reconciled amounts and evidence. An applied approval without sharing can return `receiptSharingUrl` for owner consent in FloFi. ' +
     'HALTED means stopped and the owner decides in FloFi: `workflowRun.halted` says whether ' +
-    'steps reconciled (PARTIAL: they stay done; a later step may have been sent and failed, so read the step that stopped), nothing was sent (NOTHING_SENT) or ' +
-    'neither is claimed (STOPPED); Resume is possible only while `workflowRun.resumable` is true. A step or group code WALLET_BATCH_OUTCOME_UNKNOWN means a batch ' +
+    'an earlier step reconciled and stays done, or was sent and is still being checked (PARTIAL: read each step\'s state; a later step may have been sent and failed), nothing was sent (NOTHING_SENT) or ' +
+    'neither is claimed (STOPPED). A step UNCERTAIN with code STEP_DELIVERED is a bridge whose delivery is verified and that still settles: never report it, or the workflow, as completed, ' +
+    'though the next step may already be signed. Resume is possible only while `workflowRun.resumable` is true. A step or group code WALLET_BATCH_OUTCOME_UNKNOWN means a batch ' +
     'handed to the owner\'s wallet may have executed: never report it as not run. Poll this tool when asked; no callback or push is promised. ' +
     'It never reveals the claiming wallet or authorizes anything.', ApprovalSchemas.byId, { ...pure, idempotentHint: false },
   async args => { const value = await progress(args.approvalId); return { ok: true, ...value, conversationState: approvalState(value) }; });

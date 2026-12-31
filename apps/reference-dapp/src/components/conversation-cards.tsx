@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
+import { EXECUTION_PHASE_LABEL } from '../domain/execution-phase';
 import { JUPITER_PERPS_MATERIAL_DETAILS } from '../domain/jupiter-perps-presentation';
 import { REVIEW_COST_AND_RISK_DETAILS } from '../domain/simulation-presentation';
 import { useEffect, useId } from 'react';
@@ -170,7 +171,7 @@ export function ConversationReviewCard({ review, language }: { review: Conversat
     {/* BUILD-FLOFI-CHAT-E2E-FIX-002: a sequence lists every canonical action in order; only the current step is simulated now. */}
     {sequence ? <ol className="conversation-review-steps" aria-label={t('Workflow actions')}>{sequence.steps.map(step => <li key={step.number} data-sequence-state={step.state}>
       {heading(step, step.network, step.state === 'CURRENT' ? simulated?.provider : integrationOf(step.provider) ? step.provider : null)}
-      {step.state === 'COMPLETED' ? <span className="conversation-review-state">{step.delivered ? t('Completed · {0} received', shortAmount(step.delivered, 'down')) : t('Completed')}</span>
+      {step.state === 'SETTLING' ? <span className="conversation-review-state">{t(EXECUTION_PHASE_LABEL.DELIVERED_SETTLING)}</span> : step.state === 'COMPLETED' ? <span className="conversation-review-state">{step.delivered ? t('Completed · {0} received', shortAmount(step.delivered, 'down')) : t('Completed')}</span>
         : step.state === 'NEXT' ? <span className="conversation-review-state">{step.amount ? `${t(step.amount)} · ` : ''}{t('Reviewed after step {0}', step.number - 1)}</span> : null}
       {step.funding && <span className="conversation-review-funding">{step.funding.bound ? t('Uses {1} from step {0}', step.funding.from, step.funding.bound)
         : t('Uses up to {1} from step {0}', step.funding.from, step.funding.cap)}</span>}

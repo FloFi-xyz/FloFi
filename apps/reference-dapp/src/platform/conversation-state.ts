@@ -14,7 +14,7 @@
  *   AWAITING_SIGNATURE           the owner proved a wallet and loaded the proposal; their wallet decision is pending
  *   SUBMITTED                    a submission is recorded; its transaction hash is not known yet
  *   PENDING_CONFIRMATION         a hash is known or a step landed; the outcome is not reconciled yet
- *   PARTIALLY_EXECUTED           earlier steps reconciled and stay done; a later step did not complete
+ *   PARTIALLY_EXECUTED           earlier steps reconciled and stay done, or were sent and are still checked; a later step did not complete
  *   CONFIRMED                    the outcome is reconciled (the only "completed" state)
  *   REFUNDED                     a refund of the operation was verified on chain (final)
  *   FAILED                       the action failed or reverted (final)
@@ -118,6 +118,8 @@ function inFlightState(run: WorkflowRunFacts): ConversationState {
   if (group?.state === 'UNCERTAIN' || step?.state === 'UNCERTAIN') return conversationState('NEEDS_ATTENTION', 'OUTCOME_NOT_PROVEN');
   if (group?.state === 'SUBMITTED') return conversationState('PENDING_CONFIRMATION');
   if (group?.state === 'AUTHORIZED') return conversationState('SUBMITTED', 'GROUP_AUTHORIZED');
+  // Done, and a bridge before it still settles (its owner may not share more than that).
+  if (step?.state === 'RECONCILED') return conversationState('PENDING_CONFIRMATION');
   return conversationState('STATUS_UNKNOWN', 'STEP_IN_SIGNING_FLOW');
 }
 export type ApprovalFacts = { readonly status: string; readonly runs?: readonly ApprovalRunFacts[]; readonly runsVisible?: boolean; readonly runsComplete?: boolean;
@@ -148,17 +150,23 @@ export function workflowRunState(run: WorkflowRunFacts): ConversationState {
     const step = run.steps?.find((value, index) => (value.index ?? index) === run.currentStep);
     const code = step?.state === 'UNCERTAIN' ? step.code : null;
     if (code && bridgeObservationPhase(code)) return conversationState('PENDING_CONFIRMATION', code);
+    // BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: nothing is left to sign now, and a bridge the run went past still settles.
+    const open = (run.steps ?? []).filter((value, index) => (value.index ?? index) < (run.currentStep ?? 0) && value.state === 'UNCERTAIN'), passed = open.find(value => !bridgeObservationPhase(value.code)) ?? open[0];
+    if (passed && step && ['RECONCILED', 'PENDING', 'READY', 'DELEGATED'].includes(String(step.state)) && !(run.groups ?? []).some(g => g.steps[0] <= (run.currentStep ?? 0) && (run.currentStep ?? 0) <= g.steps[1] && ['AUTHORIZED', 'SUBMITTED', 'UNCERTAIN'].includes(g.state)))
+      return bridgeObservationPhase(passed.code) ? conversationState('PENDING_CONFIRMATION', passed.code) : conversationState(run.state === 'ATTENTION' ? 'NEEDS_ATTENTION' : 'PENDING_CONFIRMATION', 'OUTCOME_NOT_PROVEN');
   }
   // MASTER-003 (P08): an operation the network left out names itself in every stopped or ended state, never only that the run failed or stopped.
-  const leftOut = leftOutReason(run);
+  const leftOut = leftOutReason(run), failedBridge = run.stepsVisible === false ? undefined : run.steps?.find((step, index) => (step.index ?? index) < (run.currentStep ?? 0) && step.state === 'FAILED');
   switch (run.state) {
     case 'COMPLETED': return conversationState('CONFIRMED');
-    case 'CANCELLED': return reconciledSteps ? conversationState('PARTIALLY_EXECUTED', leftOut ?? 'CANCELLED_AFTER_PARTIAL', { final: true }) : conversationState('CANCELLED');
+    // A bridge that failed after the run went past it stopped the run, and its owner ended it: what became of the bridge is the result.
+    case 'CANCELLED': if (!reconciledSteps && !leftOut && failedBridge) return failedBridge.code === 'BRIDGE_REFUNDED' ? conversationState('REFUNDED', 'BRIDGE_REFUNDED') : conversationState('FAILED');
+      return reconciledSteps ? conversationState('PARTIALLY_EXECUTED', leftOut ?? 'CANCELLED_AFTER_PARTIAL', { final: true }) : conversationState('CANCELLED');
     case 'EXPIRED': return reconciledSteps ? conversationState('PARTIALLY_EXECUTED', 'EXPIRED_AFTER_PARTIAL', { final: true }) : conversationState('EXPIRED');
     case 'FAILED': return reconciledSteps ? conversationState('PARTIALLY_EXECUTED', leftOut ?? 'FAILED_AFTER_PARTIAL', { final: true }) : conversationState('FAILED', leftOut);
     case 'ATTENTION': return conversationState('NEEDS_ATTENTION', 'INTERVENTION_REQUIRED');
     case 'HALTED':
-      if (run.halted === 'PARTIAL') return conversationState('PARTIALLY_EXECUTED', run.resumable ? 'RESUMABLE' : leftOut ?? 'HALTED', { final: !run.resumable });
+      if (run.halted === 'PARTIAL') return conversationState('PARTIALLY_EXECUTED', run.resumable ? 'RESUMABLE' : leftOut ?? 'HALTED', { final: !run.resumable && !(run.steps ?? []).some(s => s.state === 'UNCERTAIN') });
       // Nothing sent is proven: the owner may resume or leave it. Otherwise neither progress nor "nothing sent" is claimed.
       return conversationState('NEEDS_ATTENTION', run.halted === 'NOTHING_SENT' ? 'HALTED_NOTHING_SENT' : 'HALTED');
     case 'PENDING': return conversationState('AWAITING_SIGNATURE', 'OWNER_CHOOSES_MODE');

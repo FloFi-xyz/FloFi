@@ -17,6 +17,7 @@ import { setActiveNetworkScope } from '../domain/network-scope';
 import { translate } from '../i18n/translate';
 import { portuguese } from '../i18n/pt';
 import { conversationCopy } from '../domain/conversation-copy';
+import { whileBridgeSettles, type ExecutionLifecycle } from '../domain/execution-lifecycle';
 
 /**
  * BUILD-FLOFI-CONVERSATIONAL-001: the chat's lifecycle over the real editor reducer, the real Review projections and the real Canvas lifecycle
@@ -631,6 +632,68 @@ describe('BUILD-FLOFI-CHAT-E2E-FIX-002 chat-first review and sequences', () => {
     expect(simulate).toHaveBeenCalledTimes(2);
     reviewedPatch = { ...reviewed(), sequence: next }; lifecycle(reviewedPatch); chat = render();
     expect(last(chat).question).toBe('Do you confirm step 2 of 2?');
+  });
+  it('BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: goes on from a bridge that delivered, once, and says the workflow is completed only when the bridge is', async () => {
+    await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps');
+    const sequence = { total: 2, current: 1, finished: false, steps: SEQUENCE_STEPS, issue: null, awaitingDelivery: false };
+    reviewedPatch = { sequence }; lifecycle(reviewedPatch);
+    await say('Review workflow');
+    reviewedPatch = { ...reviewed(), sequence }; lifecycle(reviewedPatch); render();
+    await say('Yes, I confirm'); await say('Yes, execute');
+    controls.authorizing = false;
+    const moving = { ...completedRun, state: 'active' } as unknown as ConversationBridge['progress'];
+    reviewedPatch = { ...reviewedPatch, progress: moving }; lifecycle(reviewedPatch); render(); await flush(); render();
+    const simulated = simulate.mock.calls.length, delivered = { ...SEQUENCE_STEPS[0]!, state: 'SETTLING' as const, delivered: '0.0042 WETH' };
+    const next = { ...sequence, current: 2, steps: [delivered, { ...SEQUENCE_STEPS[1]!, state: 'CURRENT' as const }] };
+    reviewedPatch = { sequence: next }; lifecycle(reviewedPatch); render(); await flush(); let chat = render(); await flush(); chat = render();
+    const said = (text: string) => chat.messages.filter(message => message.text === text).length;
+    expect(said('Step 1 (Swap) delivered 0.0042 WETH.')).toBe(1);
+    expect(chat.messages.some(message => /Step 1 of 2 completed/.test(message.text))).toBe(false);
+    expect(simulate.mock.calls.length).toBe(simulated + 1);
+    // Step 2 is confirmed, executed and done while the bridge still settles.
+    reviewedPatch = { ...reviewed(), sequence: next }; lifecycle(reviewedPatch); render();
+    await say('Yes, I confirm'); await say('Yes, execute');
+    // The shell reads that run as an execution that goes on: nothing is a result yet (`whileBridgeSettles`).
+    reviewedPatch = { ...reviewedPatch, progress: whileBridgeSettles(completedRun as unknown as ExecutionLifecycle, false) }; lifecycle(reviewedPatch); render(); await flush(); chat = render(); await flush(); chat = render();
+    expect(chat.messages.filter(message => message.text.startsWith('Delivered · awaiting final confirmation'))).toHaveLength(1);
+    // The run it follows is step 2's own: the bridge is not handed over again.
+    expect(simulate.mock.calls.length).toBe(simulated + 1);
+    expect(said('Step 1 (Swap) delivered 0.0042 WETH.')).toBe(1);
+    expect(chat.messages.some(message => /All 2 steps|Workflow completed|Execution completed/.test(message.text))).toBe(false);
+    reviewedPatch = { ...reviewedPatch, progress: completedRun as unknown as ConversationBridge['progress'], sequence: { ...next, finished: true, steps: [{ ...delivered, state: 'COMPLETED' }, { ...SEQUENCE_STEPS[1]!, state: 'COMPLETED' }] } }; lifecycle(reviewedPatch); render(); await flush(); chat = render();
+    expect(chat.messages.some(message => message.text.startsWith('All 2 steps completed.'))).toBe(true);
+  });
+  it('BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: with three steps it goes on after the second too, while the bridge settles; and says the delivery again when the workflow went back to it', async () => {
+    await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps');
+    const third = { ...SEQUENCE_STEPS[1]!, number: 3 }, sequence = { total: 3, current: 1, finished: false, steps: [...SEQUENCE_STEPS, third], issue: null, awaitingDelivery: false };
+    reviewedPatch = { sequence }; lifecycle(reviewedPatch);
+    await say('Review workflow');
+    reviewedPatch = { ...reviewed(), sequence }; lifecycle(reviewedPatch); render();
+    await say('Yes, I confirm'); await say('Yes, execute');
+    controls.authorizing = false;
+    let chat = render();
+    const settle = async () => { render(); await flush(); chat = render(); await flush(); chat = render(); }, said = (text: string) => chat.messages.filter(message => message.text === text).length;
+    const bridging = { ...completedRun, state: 'active' } as unknown as ConversationBridge['progress'], own = { ...completedRun, runKey: 'pub-2' };
+    reviewedPatch = { ...reviewedPatch, progress: bridging }; lifecycle(reviewedPatch); await settle();
+    const delivered = { ...SEQUENCE_STEPS[0]!, state: 'SETTLING' as const, delivered: '0.0042 WETH' }, second = { ...sequence, current: 2, steps: [delivered, { ...SEQUENCE_STEPS[1]!, state: 'CURRENT' as const }, third] };
+    let simulated = simulate.mock.calls.length;
+    reviewedPatch = { sequence: second }; lifecycle(reviewedPatch); await settle();
+    expect([said('Step 1 (Swap) delivered 0.0042 WETH.'), simulate.mock.calls.length]).toEqual([1, simulated + 1]);
+    // Back to the bridge, followed from the chat, and on again: the person is told, and step 2 is reviewed again.
+    const plain = controls; controls = { ...controls, canCheck: true } as typeof controls; reviewedPatch = { sequence, progress: bridging }; lifecycle(reviewedPatch); await settle(); await say('Review workflow'); await settle(); controls = plain;
+    simulated = simulate.mock.calls.length;
+    reviewedPatch = { sequence: second }; lifecycle(reviewedPatch); await settle();
+    expect([said('Step 1 (Swap) delivered 0.0042 WETH.'), simulate.mock.calls.length]).toEqual([2, simulated + 1]);
+    reviewedPatch = { ...reviewed(), sequence: second }; lifecycle(reviewedPatch); render();
+    await say('Yes, I confirm'); await say('Yes, execute');
+    controls.authorizing = false;
+    reviewedPatch = { ...reviewedPatch, progress: whileBridgeSettles(own as unknown as ExecutionLifecycle, true) }; lifecycle(reviewedPatch); await settle();
+    // The delivery is enough for any step now: step 2 counts, and step 3 is next while the bridge still settles.
+    simulated = simulate.mock.calls.length;
+    reviewedPatch = { ...reviewedPatch, progress: own as unknown as ConversationBridge['progress'] }; lifecycle(reviewedPatch); await settle();
+    reviewedPatch = { sequence: { ...second, current: 3, steps: [delivered, { ...SEQUENCE_STEPS[1]!, state: 'COMPLETED' as const }, { ...third, state: 'CURRENT' as const }] } }; lifecycle(reviewedPatch); await settle();
+    expect([said('Step 2 of 3 completed.'), simulate.mock.calls.length]).toEqual([1, simulated + 1]);
+    expect(said('Step 1 (Swap) delivered 0.0042 WETH.')).toBe(2);
   });
   // BUILD-FLOFI-BETA-REGRESSION-FIX-001 (FIX-07, production 2026-11-18: swap RECONCILED, bridge stuck on "Simulando o fluxo…"): a next step whose
   // simulation may open a wallet request (the universal bridge's SIWE sign-in) is never started by FloFi itself — the owner's own answer starts it.

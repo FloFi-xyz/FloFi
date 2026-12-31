@@ -79,6 +79,8 @@ const CLAIM_TEXT: Record<string, string> = {
   USER_FUNDED_GASLESS_REQUIRES_STEP_MODE: 'Your wallet does not hold enough ETH on Robinhood Chain for the network fee of this batch, so nothing was sent. Run its swaps one step at a time: each swap can then pay its network fee from the tokens it swaps.',
   WORKFLOW_RUN_GROUP_IN_FLIGHT: 'A group of this workflow may still be executing from your wallet. Wait until it is reconciled, then try again.',
   WORKFLOW_RUN_GROUP_SIGNED: 'Something you already signed for this step is never replaced: end this workflow and start a new one.',
+  WORKFLOW_EARLIER_STEP_FAILED: 'An earlier step did not complete, so this one cannot go on.',
+  WORKFLOW_DELIVERY_SETTLING: 'The network is still confirming what the bridge delivered. Try again in a moment.',
   WORKFLOW_RUN_GROUP_NOT_DUE: 'This group can be authorized only when it becomes due, after the previous group reconciled.',
   USER_FUNDED_TRANSFER_RECIPIENT_NOT_EOA: 'A payment of ETH in this workflow goes to a contract, not a wallet, so it cannot run in one confirmation. Nothing was sent. Use another address for it.',
   USER_FUNDED_TRANSFER_RECIPIENT_DELEGATION_UNVERIFIED: 'A payment of ETH in this workflow goes to a smart account (EIP-7702) whose code FloFi has not reviewed, so it cannot run in one confirmation. Nothing was sent. Use another address for it.',

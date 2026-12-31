@@ -88,6 +88,18 @@ describe('BUILD-FLOFI-UNIVERSAL-CHANNELS-001 conversational lifecycle', () => {
     expect(workflowRunState({ ...waiting, groups: [{ state: 'RECONCILED', steps: [0, 0] }, { state: 'SUBMITTED', steps: [1, 2] }] }).state).toBe('PENDING_CONFIRMATION');
     expect(workflowRunState({ ...waiting, groups: [{ state: 'AUTHORIZED', steps: [0, 2] }] })).toMatchObject({ state: 'SUBMITTED', reason: 'GROUP_AUTHORIZED' });
     expect(workflowRunState(waiting).state).toBe('STATUS_UNKNOWN');
+    // BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: the last step is done and the bridge before it still settles.
+    const bridge = { index: 0, state: 'UNCERTAIN', code: 'STEP_DELIVERED' };
+    expect(workflowRunState({ ...waiting, steps: [bridge, { index: 1, state: 'RECONCILED' }] })).toMatchObject({ state: 'PENDING_CONFIRMATION', reason: 'STEP_DELIVERED', final: false });
+    // Its owner shares no status: nothing is left to sign, and that is all that is said.
+    expect(workflowRunState({ ...waiting, stepsVisible: false, steps: [bridge, { index: 1, state: 'RECONCILED' }] })).toMatchObject({ state: 'PENDING_CONFIRMATION', reason: null, final: false });
+    // Of two, the one that needs attention speaks; a refund on its way is said as one.
+    expect(workflowRunState({ ...waiting, state: 'ATTENTION', currentStep: 2, steps: [bridge, { index: 1, state: 'UNCERTAIN', code: 'BRIDGE_FILL_MISMATCH' }, { index: 2, state: 'RECONCILED' }] }).state).toBe('NEEDS_ATTENTION');
+    expect(workflowRunState({ ...waiting, steps: [{ ...bridge, code: 'UNIVERSAL_REFUND_NOT_OBSERVED' }, { index: 1, state: 'RECONCILED' }] })).toMatchObject({ state: 'PENDING_CONFIRMATION', reason: 'UNIVERSAL_REFUND_NOT_OBSERVED' });
+    // One that no longer agrees with what it delivered needs its owner's attention.
+    for (const [state, code, expected] of [['ATTENTION', 'BRIDGE_FILL_MISMATCH', 'NEEDS_ATTENTION'], ['ATTENTION', 'STEP_DELIVERED', 'PENDING_CONFIRMATION'], ['RUNNING', 'STEP_OUTCOME_PENDING', 'PENDING_CONFIRMATION']] as const)
+      expect(workflowRunState({ ...waiting, state, steps: [{ ...bridge, code }, { index: 1, state: 'RECONCILED' }] }).state, `${state} ${code}`).toBe(expected);
+    expect(workflowRunState({ ...waiting, steps: [bridge, { index: 1, state: 'UNCERTAIN' }] }).state).toBe('NEEDS_ATTENTION');
     // A wallet batch already reported by the wallet may have executed: never "sign again".
     expect(workflowRunState({ state: 'RUNNING', nextAction: 'OWNER_CONFIRMS_BATCH', halted: null, resumable: false }))
       .toMatchObject({ state: 'SUBMITTED', reason: 'WALLET_BATCH_REPORT_PENDING', nextStep: 'OPEN_SIGNING_LINK' });
