@@ -60,7 +60,7 @@ export async function workflowRunSurface(env: Env, host: ApprovalHost, runtime: 
     }),
     policyFor: kind => profiles[kind]?.policy ?? CLOSED, delegationFacts: delegation ? sequenceFacts(env).delegation : null,
     ...delegation ? { grantsOf: (owner: Parameters<typeof delegation.store.grants>[0]) => delegation.store.grants(owner) } : {}, newId: typedId,
-    delegationOps: delegation?.ops ?? null, fundingBalances: fundingBalances(env, host), fundingFees };
+    delegationOps: delegation?.ops ?? null, fundingBalances: fundingBalances(env, host), fundingFees, kaminoAccounts: kaminoAccounts(env) };
 }
 /**
  * BUILD-FLOFI-UFA-004: what the wallets of a new run hold now. The balances alone, asked again whatever is kept, and FloFi's own records once before, which loads the token catalogs their check needs under the
@@ -74,6 +74,9 @@ const fundingBalances = (env: Env, host: ApprovalHost): FundingBalanceReader => 
   const held = read.holdings.filter(item => known.has(item.networkId) && item.unavailableCode === null && /^\d{1,78}$/.test(item.units));
   return { networks: new Map(networks.map(network => [network.id, network.observedAt!])), units: new Map(held.map(item => [`${item.networkId}:${item.native ? 'native' : item.address!.startsWith('0x') ? item.address!.toLowerCase() : item.address!}`, BigInt(item.units) - BigInt(item.frozenUnits ?? '0')])) };
 };
+/** BUILD-FLOFI-PRODUCT-RELIABILITY-004 (P03): the accounts as the Dashboard reads them, through the same gate, budget and short cache. */
+const kaminoAccounts = (env: Env) => async (owner: string) => { const [{ solanaLendingPositionsRead }, { kaminoAccountsRead }] = await Promise.all([import('./solana-lending-reads.ts'), import('../domain/kamino-account.ts')]);
+  return kaminoAccountsRead(await solanaLendingPositionsRead(env, owner, ['kamino-lend'])); };
 /** BUILD-FLOFI-UFA-006: how network fees can be paid here now, from what the chat already reads for its estimate. What did not answer is unknown, and a plan that depends on it has no run. */
 const fundingFees = async (): Promise<FundingFees> => {
   const [{ networkFeeFacts }, { readDisplayPrices }] = await Promise.all([import('./network-fee-facts.ts'), import('./build-estimate.ts')]), [facts, prices] = await Promise.all([networkFeeFacts().catch(() => null), readDisplayPrices().catch(() => null)]);

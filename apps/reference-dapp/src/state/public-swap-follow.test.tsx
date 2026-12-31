@@ -15,6 +15,7 @@ import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts'
 import { HookHarness } from '../test-utils/hook-harness';
 import { projectExecutionLifecycle } from '../domain/execution-lifecycle';
 import { cryptoReviewContext } from '../domain/crypto-action-picker';
+import { projectSimulation, simulationError } from '../domain/simulation-presentation';
 import { OBSERVATION_DELAYS_MS, observationTransient } from '../domain/observation-schedule';
 import { createSwapNode } from '../domain/swap-authoring';
 import { baseAsset, baseCatalog } from '../server/base-mainnet.test-harness';
@@ -57,7 +58,7 @@ vi.mock('../app/public-testnet-action', () => {
 });
 const { PublicTestnetProvider, publicFollowSettled, publicRunRegresses, publicSyncDue, usePublicTestnet } = await import('./public-testnet-store');
 
-let host: HookHarness, store: ReturnType<typeof usePublicTestnet>, chain: RobinhoodMockChain, dir: string, storage: Map<string, string>, sent: string[], failBalances: number;
+let host: HookHarness, store: ReturnType<typeof usePublicTestnet>, chain: RobinhoodMockChain, dir: string, storage: Map<string, string>, sent: string[], failBalances: number, down: boolean, pay: (weth: bigint) => void;
 function Probe() { store = usePublicTestnet(); return null; }
 const read = () => host.render(() => renderToStaticMarkup(<PublicTestnetProvider><Probe/></PublicTestnetProvider>));
 async function until(condition: () => boolean, ms = 4_000) {
@@ -72,19 +73,21 @@ const worker = async (id: string) => { await (f.service as PublicTestnetService)
 const visiblePage = () => vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'visible' }));
 
 beforeEach(() => {
-  host = new HookHarness(); storage = new Map(); sent = []; failBalances = 0; f.before = []; f.calls = { begin: 0, observe: 0, status: 0, report: [] }; f.report = 'normal'; f.wallet = 'answers';
+  host = new HookHarness(); storage = new Map(); sent = []; failBalances = 0; down = false; f.before = []; f.calls = { begin: 0, observe: 0, status: 0, report: [] }; f.report = 'normal'; f.wallet = 'answers';
   vi.stubGlobal('localStorage', { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => { storage.set(key, value); } });
   vi.stubGlobal('sessionStorage', { getItem: () => null, setItem: () => undefined });
   vi.stubGlobal('window', { setInterval, clearInterval, setTimeout, clearTimeout });
   const catalog = baseCatalog(), usdc = baseAsset(catalog, 'USDC').address!, weth = baseAsset(catalog, 'WETH').address!;
   chain = createRobinhoodMockChain(catalog, { now: () => Date.now(), network: 'base' });
-  chain.addPool(usdc, weth, { fee: 500, liquidity: 10n ** 20n, rate: { [usdc]: 400_000_000_000_000_000_000_000_000n, [weth]: 2_500_000n } });
+  pay = rate => { chain.addPool(usdc, weth, { fee: 500, liquidity: 10n ** 20n, rate: { [usdc]: rate, [weth]: 2_500_000n } }); };
+  pay(400_000_000_000_000_000_000_000_000n);
   chain.fund(usdc, OWNER, 1_000_000_000n); chain.fundNative(OWNER, 10n ** 17n);
   chain.state.allowances.set(`${usdc}:${OWNER}:${UNI.router}`, 10n ** 12n);
   dir = mkdtempSync(join(tmpdir(), 'flofi-swap-follow-'));
   // `failBalances`: after a receipt was read, that many balance reads at its block are refused (a node that has not indexed the new block yet).
   let receipt = false;
   const rpc: typeof chain.rpc = async (method, params) => {
+    if (down) throw new Error('PUBLIC_RPC_UNAVAILABLE');
     if (method === 'eth_getTransactionReceipt') receipt = true;
     if (receipt && method === 'eth_call' && failBalances > 0 && typeof params[1] === 'string' && params[1].startsWith('0x')) { failBalances--; throw new Error('PUBLIC_RPC_UNAVAILABLE'); }
     return chain.rpc(method, params);
@@ -276,5 +279,37 @@ describe('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P10): a swap FloFi Wallet cannot
     expect(store.error).toBe('FLOFI_WALLET_REVIEW_EXPIRED'); expect(durable(id).attempts).toEqual([expect.objectContaining({ state: 'REJECTED', txHash: null })]);
     expect(sent).toEqual([]); expect(f.calls.report).toEqual(['REJECTED']);
     store.simulate(); await until(() => store.busy === null && store.run!.quote.executionId !== id); expect(store.error).toBeNull();
+  });
+});
+
+describe('KAN-122: a USDC to WETH swap on Base whose request stopped just before the wallet', () => {
+  const shown = () => projectSimulation(f.workflow as never, cryptoReviewContext('Base'), { kind: 'public', state: store } as never, Date.now());
+  const accepted = () => store.run!.reviewedManifestHash === store.run!.quote.manifestHash;
+  it('the network did not answer the last check: the accepted Review stays, and the same click sends it once', async () => {
+    const id = await reviewed(); down = true;
+    store.execute(); await until(() => store.requoted != null && store.busy === null);
+    expect(store.error).toBeNull(); expect(store.requoted).toEqual({ code: 'PUBLIC_RPC_UNAVAILABLE', runId: id }); expect(accepted()).toBe(true);
+    expect(sent).toEqual([]); expect(durable(id).attempts).toEqual([]);
+    /* Ready to authorize, with its reason: never blocked. */ expect(shown().status).toBe('attention'); expect(JSON.stringify(shown().warnings)).toContain('The network did not answer the last check. This request was not sent. Try again.');
+    down = false; store.execute(); await until(() => store.run?.outcome != null);
+    expect(store.run!.quote.executionId).toBe(id); expect(store.requoted).toBeNull(); expect(sent).toHaveLength(1);
+  });
+  it('the price left the reviewed bounds: the new quote is shown for a new authorization, never sent under the old one nor simulated again by hand', async () => {
+    const id = await reviewed(), before = store.run!.quote; pay(380_000_000_000_000_000_000_000_000n);
+    store.execute(); await until(() => store.requoted != null && store.busy === null);
+    expect(store.error).toBeNull(); expect(store.requoted).toEqual({ code: 'QUOTE_CHANGED_REVIEW_REQUIRED', runId: id }); expect(sent).toEqual([]);
+    expect(store.run!.quote.manifestHash).not.toBe(before.manifestHash); expect(store.run!.reviewedManifestHash).toBeNull(); /* Ready to authorize, with its reason: never blocked. */ expect(shown().status).toBe('attention');
+    // The new Review needs its own acceptance: another click on the old authority asks the wallet for nothing.
+    store.execute(); await until(() => store.error === 'REVIEW_REQUIRED'); expect(sent).toEqual([]);
+    store.review(); await until(accepted); store.execute(); await until(() => store.run?.outcome != null); expect(sent).toHaveLength(1);
+  });
+  it('a status that could not be read is told to who asked, and the request keeps its own reason', async () => {
+    const id = await reviewed(); f.wallet = 'answer lost'; f.before = Array.from({ length: OBSERVATION_DELAYS_MS.length + 2 }, () => async () => ({ ok: false as const, code: 'PUBLIC_RPC_UNAVAILABLE' }));
+    store.execute(); await until(() => store.error !== null && !store.busy && !store.following); const reason = store.error;
+    f.before = [async () => ({ ok: false as const, code: 'PUBLIC_RPC_UNAVAILABLE' })];
+    await expect(store.observe()).rejects.toThrow('PUBLIC_RPC_UNAVAILABLE'); await until(() => store.busy === null);
+    expect(store.error).toBe(reason); expect(sent).toHaveLength(1); expect(durable(id).attempts).toHaveLength(1);
+    store.simulate(); await until(() => store.error === 'ATTEMPT_ALREADY_ACTIVE');
+    expect(simulationError('ATTEMPT_ALREADY_ACTIVE', 'public')).toBe('A transaction is already in progress. Check its result before trying again.'); expect(sent).toHaveLength(1);
   });
 });

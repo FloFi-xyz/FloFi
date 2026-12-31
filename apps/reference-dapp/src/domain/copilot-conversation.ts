@@ -100,6 +100,8 @@ import { type ShownLimit, type ShownPlan } from './authorization-terms';
 import { depositNotes, depositQuestion, type DepositAsk, type DepositChoice } from './deposit-choice';
 import { POOL_COPY, type PoolAsk } from './pool-choice';
 import { loanNotes, loanOptions, loanQuestion, overText, loanRefusal, type LoanAsk, type LoanChoice, type LoanPlace } from './lending-choice';
+import { KAMINO_REFUSAL_TEXT, kaminoRefusal } from './kamino-account';
+import { translate } from '../i18n/translate';
 import { directPayment, fundingSpend, type FeeContext, fundingSignatures as askedAtLeast, routeSeconds, fundingPlaces, shownOf, type FundingAmount, type FundingOutcome, type FundingPlan, type InclusiveSpend } from './funding-plan';
 import { networkLines, totalOf, type FeeLine, type FeeWay } from './network-fees';
 import { formatUsdMillionths } from './usd-estimate';
@@ -927,6 +929,8 @@ const CROSSING_CHOSEN = '[chose to move part of the portfolio to another network
 /** What is kept of that button. Only once it is known to have been pressed: the same words typed are a request, and it is the model's to read. */
 export const crossingChosen = (label: string): string | null => crossingButtonRequest(label) ? CROSSING_CHOSEN : null;
 /** A position that can back a loan (`loanOptions`): where the person has collateral. */
+/** An account a deposit can enter (`refuseAccount`): what is in it. */
+const ACCOUNT_BUTTON = /^(?:Account|Conta) …[1-9A-HJ-NP-Za-km-z]{4} · /;
 const LOAN_BUTTON = /^(?:Collateral|Garantia): (?:Aave V3|Kamino Lend|Jupiter Lend) · /;
 const HOLDING_BUTTON = /^[\d.,]+ \S{1,16} (?:(?:owed|supplied) on|(?:devidos|depositados) em) .+ \([^()]+\)$/u;
 /**
@@ -935,7 +939,7 @@ const HOLDING_BUTTON = /^[\d.,]+ \S{1,16} (?:(?:owed|supplied) on|(?:devidos|dep
  */
 export function optionChosen(label: string): string | null {
   const step = STEP_BUTTON.exec(label);
-  return step ? `[chose ${step[1] ? `step ${step[1]}` : 'the pending proposal'}: ${step[2]}]` : POSITION_BUTTON.test(label) || HOLDING_BUTTON.test(label) || LOAN_BUTTON.test(label) ? POSITION_OPTION_CHOSEN : swapButtonRequest(label) ? LAST_SWAP_CHOSEN : null;
+  return step ? `[chose ${step[1] ? `step ${step[1]}` : 'the pending proposal'}: ${step[2]}]` : POSITION_BUTTON.test(label) || HOLDING_BUTTON.test(label) || LOAN_BUTTON.test(label) || ACCOUNT_BUTTON.test(label) ? POSITION_OPTION_CHOSEN : swapButtonRequest(label) ? LAST_SWAP_CHOSEN : null;
 }
 /** The person's message as the history keeps it. */
 const userEntry = (text: string): TranscriptEntry => ({ role: 'user', text: optionChosen(text) ?? text });
@@ -2160,6 +2164,20 @@ const UNPAID_TOLD = 'This request was not proposed. FloFi showed the person why.
 /** The balances have it, and a step of it cannot pay its network: said with the coin that is missing, and the proposal that could not run is not made. */
 export function refuseUnpaid(result: AgentTurnResult, env: CopilotEnvironment, { from, blocked }: Extract<FundingOutcome, { kind: 'NO_GAS' }>): AgentTurnResult {
   const copy = SOURCE_COPY[result.next.language]; return refuseFunding(result, env, from, { text: copy.blocked, said: UNPAID_TOLD, notes: [copy.noGas(blocked.map(item => `${item.symbol} · ${item.network}`).join(', '))] });
+}
+/**
+ * BUILD-FLOFI-PRODUCT-RELIABILITY-004 (P03): the Kamino Lend deposit has no one account it is proven to enter, so no money is brought for it. With several, which one is the person's to say, with what is in each:
+ * the answer makes the same request with that account named. What they hold is for them alone, so the history keeps that FloFi asked.
+ */
+export function refuseAccount(result: AgentTurnResult, env: CopilotEnvironment, { market, why }: Extract<FundingOutcome, { kind: 'ACCOUNT' }>, holds: (account: string) => readonly string[]): AgentTurnResult {
+  const { next } = result, language = next.language === 'PT' ? 'PT' : 'EN', command = result.reply.command, amount = command && commandAmount(command), spend = command && fundingSpend(command, env.context);
+  if (why.kind !== 'SEVERAL' || !spend || !amount) return refuseFunding(result, env, [], { text: translate(language, KAMINO_REFUSAL_TEXT[kaminoRefusal(why)!]), said: UNPAID_TOLD, notes: [] });
+  const action: CopilotAction = { type: 'SUPPLY', protocol: 'KAMINO_LEND', network: 'SOLANA', asset: spend.symbol, amount, beneficiary: null };
+  const options = why.accounts.slice(0, COPILOT_LIMITS.maxOptions).map(account => { const inside = holds(account); return { label: `${language === 'PT' ? 'Conta' : 'Account'} …${account.slice(-4)} · ${inside.length ? inside.join(', ') : language === 'PT' ? 'vazia' : 'empty'}`,
+    fill: { kind: 'EXTRAS' as const, extras: { typed: { steps: [{}] }, carried: ['asset', 'network', 'protocol', 'amount'] as CarriedField[], lending: { 0: { protocol: 'kamino-lend' as const, marketId: market, position: account } } } satisfies Extras } }; });
+  const state = { ...next, recipientOffer: null, referents: next.referents.filter(item => item.command !== command), transcript: next.transcript.slice(0, -1) };
+  const draft: Draft = { intent: { version: '2', language, kind: 'ACTION', action, reuse: null } as CopilotIntentV2, options, amountFill: false, snapshot: snapshotOf(env), extras: options[0]!.fill.extras };
+  return askedAs({ ...result, ...question(state, copilotCopy(language), language === 'PT' ? 'Qual conta da Kamino Lend recebe o depósito?' : 'Which Kamino Lend account receives the deposit?', options.map(option => option.label), draft, [], { recall: ASKED_POSITION }) }, ASKED_POSITION);
 }
 /** The repayment would be refused: it is more than the debt there, or all of one FloFi repays only in part. Said with the debt, before any money is brought for it. */
 export function refuseOver(result: AgentTurnResult, env: CopilotEnvironment, owed: FundingAmount, partial: boolean): AgentTurnResult {

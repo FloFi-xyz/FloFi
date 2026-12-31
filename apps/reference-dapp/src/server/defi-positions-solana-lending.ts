@@ -87,7 +87,7 @@ function kaminoView(found: SolanaLendingDiscoveredPosition, view: KaminoObligati
   });
   const limit = oldDeposits ? null : usd(view.borrowLimitUsd), adjusted = oldDebts ? null : usd(view.adjustedDebtValueUsd);
   const capacity = limit !== null && adjusted !== null ? fromMicro(microUsd(limit) > microUsd(adjusted) ? microUsd(limit) - microUsd(adjusted) : 0n) : null;
-  const readOnly: LendingPositionReadOnly | null = found.manageable ? null : view.elevationGroup !== 0 ? 'ELEVATION_GROUP' : view.tag !== 0 ? 'OBLIGATION_TYPE'
+  const readOnly: LendingPositionReadOnly | null = found.manageable ? null : /* The kind first: a Multiply account is usually in an elevation group too, and it is never the one a deposit enters. */ view.tag !== 0 ? 'OBLIGATION_TYPE' : view.elevationGroup !== 0 ? 'ELEVATION_GROUP'
     : view.lendingMarket !== KAMINO_MAIN_MARKET.address ? 'MARKET_NOT_SUPPORTED' : [...view.deposits, ...view.borrows].some(e => !marketOf(e.reserve)) ? 'RESERVE_NOT_SUPPORTED' : 'NOT_MANAGEABLE';
   const identifiers: LendingPositionIdentifier[] = [{ kind: 'OBLIGATION', value: view.obligation }, { kind: 'LENDING_MARKET', value: view.lendingMarket },
     ...view.elevationGroup !== 0 ? [{ kind: 'ELEVATION_GROUP' as const, value: String(view.elevationGroup) }] : []];

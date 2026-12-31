@@ -10,6 +10,9 @@ export const portugueseEditorRuns: Readonly<Record<string, string>> = {
   'Another open plan already uses this balance. Finish or end it, or ask for a new plan.': 'Outro plano aberto já usa este saldo. Conclua ou encerre o outro, ou peça um novo plano.',
   'Your balances do not cover the network fees of this plan.': 'Seus saldos não cobrem as taxas de rede deste plano.',
   'FloFi could not check the network fees of this plan now. Try again.': 'A FloFi não conseguiu conferir as taxas de rede deste plano agora. Tente de novo.',
+  'You have more than one Kamino Lend account. Choose the one for this deposit.': 'Você tem mais de uma conta na Kamino Lend. Escolha a que recebe este depósito.',
+  'FloFi cannot deposit into this Kamino Lend account.': 'O FloFi não consegue depositar nesta conta da Kamino Lend.',
+  'FloFi could not check your Kamino Lend accounts now. Try again.': 'O FloFi não conseguiu conferir suas contas da Kamino Lend agora. Tente de novo.',
   'Your balances do not cover this plan. Ask for a new one.': 'Seus saldos não cobrem este plano. Peça um novo.',
   'FloFi could not read your balances now. Ask for a new plan.': 'O FloFi não conseguiu ler seus saldos agora. Peça um novo plano.',
   // BUILD-FLOFI-UFA-006: a plan is held to what was agreed, and what became worse is asked about.

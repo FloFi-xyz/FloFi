@@ -195,10 +195,26 @@ const providerNames: Record<string, string> = {
 export const simulationProvider = (id: string) => providerNames[id] ?? routeProviderName(id);
 /** Only known error meanings reach the primary UI; never echo provider responses or validation paths. */
 /** Why a bridge was re-quoted in place, said once: the original refusal's reason, then what the owner does now. */
+/** KAN-122: the one line a surface gives when it knows nothing about a wallet request that did not complete. */
+export const REQUEST_INCOMPLETE = 'The last request could not complete. Check the recorded status before taking another action.';
+/**
+ * KAN-122: why the last wallet request did not complete, by what is known of it: declined, expired, moved, unread or unproven are different situations with different next steps.
+ * `ended`: the run already shows its final result with its reason, so nothing is added. Null when there is nothing to say.
+ */
+export function requestIssue({ error, failed, ended }: { readonly error: string | null; readonly failed: boolean; readonly ended: boolean }): string | null {
+  if (ended || !failed && !error) return null;
+  if (!error) return REQUEST_INCOMPLETE;
+  if (/SUBMISSION_RESULT_UNKNOWN|_UNKNOWN$|NOT_OBSERVED|TIMEOUT_UNPROVEN/.test(error)) return 'The wallet response did not establish whether this transaction was sent. Check its status; no transaction is repeated.';
+  if (/(?:^|_)(?:AUTHORIZATION_REJECTED|WALLET_REJECTED|REQUEST_REJECTED)$/.test(error)) return 'You rejected this wallet request. Earlier confirmed transactions and costs remain recorded.';
+  if (/^(?:QUOTE_EXPIRED|QUOTE_CHANGED|OWNER_STATE_CHANGED|SWAP_FEES_CHANGED)_REVIEW_REQUIRED$|^(?:EXECUTION_BUSY|PUBLIC_RPC_UNAVAILABLE)$/.test(error)) return requotedMessage(error);
+  return REQUEST_INCOMPLETE;
+}
 export function requotedMessage(code: string): string {
   // MASTER-003 P06: a swap whose approval is already on chain: only the swap itself was not sent, so the reason is the one the chat gives for the next request.
   if (code === 'QUOTE_EXPIRED_REVIEW_REQUIRED') return 'The reviewed quote expired before the next request could start.';
   if (code === 'QUOTE_CHANGED_REVIEW_REQUIRED') return 'The quote moved outside the bounds of your Review.';
+  if (code === 'PUBLIC_RPC_UNAVAILABLE') return 'The network did not answer the last check. This request was not sent. Try again.';
+  if (code === 'SWAP_FEES_CHANGED_REVIEW_REQUIRED') return 'The network fee rose above the limit of your Review.';
   if (code === 'OWNER_STATE_CHANGED_REVIEW_REQUIRED') return 'Your wallet’s on-chain state or the network fee changed since the Review (for example its next transaction number, allowance or the fee ceiling).';
   // The swap only has to wait, and its Review stands.
   if (code === 'APPROVAL_NOT_RECONCILED') return simulationError(code);
@@ -455,6 +471,8 @@ export function simulationError(error: string, kind?: SimulationSource['kind']):
   if (/PARTIAL_DEBT_REQUIRED|NO_DEBT|DEBT_TOO_LOW/i.test(error)) return 'Your current debt is lower than this repayment. Reduce the amount and simulate again.';
   // HOTFIX-WORKFLOW-CONCURRENCY-001: no wallet-wide block remains; these refusals concern one transaction identity only.
   if (/DUPLICATE_TRANSACTION/i.test(error)) return 'This exact transaction is already handled by another FloFi execution, which keeps tracking it. Simulate again for a fresh, separate transaction.';
+  // The swap refuses a new simulation while that transaction is open, so its text never asks for one.
+  if (kind === 'public' && error === 'ATTEMPT_ALREADY_ACTIVE') return 'A transaction is already in progress. Check its result before trying again.';
   if (/EXISTING_ATTEMPT|ATTEMPT_ACTIVE|ATTEMPT_ALREADY_ACTIVE|ALREADY_ATTEMPTED/i.test(error)) return 'This execution already has a transaction, and FloFi keeps tracking it; it is never sent twice. Simulate again to start a separate execution.';
   if (/NONCE_IN_USE|NONCE_ALREADY_RESERVED/i.test(error)) return 'An earlier request from this wallet is still waiting in your wallet, or its result is still being checked, and it holds the next transaction slot (nonce). Confirm or reject it in your wallet; FloFi keeps tracking it. Then simulate again.';
   if (/DEPOSIT_IDENTITY_IN_FLIGHT/i.test(error)) return 'This exact deposit (the same quote) is already handled by another FloFi execution, which keeps tracking it. Get a new route for a separate deposit.';

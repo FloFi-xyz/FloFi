@@ -166,14 +166,19 @@ function fittedDiscovery(out: Discovery): Discovery & { readonly shown?: { reado
   return shownAs(Math.max(count, 1));
 }
 type Research = ReturnType<typeof researchOutput>;
-/** A research within the agent's output limit: lists shortened first (holders, pools, trades), then older candles, saying so. */
+/** What saying that a list was shortened adds to the answer. */
+const SHORTENED_NOTE_BYTES = 400;
+/** A research within the agent's output limit: lists shortened first (holders, trades, pools), then older candles, saying so. */
 function fittedResearch(out: Research): Research | null {
   const listed = COPILOT_MARKET_LIMITS.listed;
   const steps: ((value: Research) => Research)[] = [
     value => ({ ...value, holders: value.holders && { ...value.holders, top: value.holders.top && { ...value.holders.top, listed: value.holders.top.listed.slice(0, listed) } },
       pools: value.pools && { ...value.pools, top: value.pools.top.slice(0, listed) }, trades: value.trades && { ...value.trades, recent: value.trades.recent.slice(0, listed) } }),
-    value => ({ ...value, history: value.history && { ...value.history, candles: value.history.candles.slice(-COPILOT_MARKET_LIMITS.candles) } }),
     value => ({ ...value, trades: value.trades && { ...value.trades, recent: [] } }),
+    value => ({ ...value, pools: value.pools && { ...value.pools, top: value.pools.top.slice(0, 2) } }),
+    // KAN-116: the period they asked for goes last, and only as many of its oldest days as have to.
+    value => { const candles = value.history?.candles.length ?? 0; let kept = candles; const cut = () => ({ ...value, history: value.history && { ...value.history, candles: value.history.candles.slice(-kept) } });
+      while (kept > COPILOT_MARKET_LIMITS.candles && size(cut()) > COPILOT_MARKET_LIMITS.maxOutputBytes - SHORTENED_NOTE_BYTES) kept -= 1; return kept < candles ? cut() : value; },
   ];
   let current = out, shortened = false;
   for (const step of steps) {

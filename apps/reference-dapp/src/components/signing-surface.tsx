@@ -10,7 +10,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLocale } from '../i18n/locale';
 import { projectReview } from '../domain/review-presentation';
-import { projectSimulation, simulationStatusPresentation } from '../domain/simulation-presentation';
+import { projectSimulation, requestIssue, simulationStatusPresentation } from '../domain/simulation-presentation';
 import { isFinalExecutionResult } from '../domain/execution-result';
 import type { ExecutionControls, ExecutionControlsState } from '../state/execution-controls';
 import { CanvasLifecycleAction } from './canvas-lifecycle-action';
@@ -116,7 +116,7 @@ export function SigningSurface(props: SigningSurfaceProps) {
   else if (!authorization.key) { const s = simulationStatusPresentation(simulation, Boolean(props.invalidWorkflow), source.state.busy); status = { label: s.label, message: s.message, tone: s.tone }; }
   else status = { label: c.view.canExecute || review.canApprove ? 'Ready to authorize' : c.view.label, message: c.view.canExecute || review.canApprove
     ? 'Check the details, then authorize. Your wallet shows the exact transaction for your confirmation.' : c.view.message, tone: c.view.canExecute || review.canApprove ? 'ready' : 'blocked' };
-  const final = isFinalExecutionResult(live);
+  const final = isFinalExecutionResult(live), issue = requestIssue({ error: live ? source.state.error : null, failed: c.requestFailed, ended: Boolean(final) });
   // Workflow review: also next to an expired Review whose "Simulate again" is what the destination blocks (its reason is then shown under it).
   // MCP review: only where Simulate is the action (no Review, or one that expired), never beside a Review that can still be authorized.
   const destinationShown = !props.gated && !live && !props.walletIssue && Boolean(props.destinationIssue)
@@ -218,7 +218,7 @@ export function SigningSurface(props: SigningSurfaceProps) {
             onClick={() => window.dispatchEvent(new CustomEvent(APPROVAL_DECLINE_EVENT))}>{tr('Reject request')}</button>}
         </div>}
         {props.walletRequestError && <p className="simulation-warning-blocking" role="status">{tr(props.walletRequestError)}</p>}
-        {(c.requestFailed || live && source.state.error) && <p className="simulation-warning-blocking" role="status">{tr('The last request could not complete. Check the recorded status before taking another action.')}</p>}
+        {issue && <p className="simulation-warning-blocking" role="status">{tr(issue)}</p>}
         <details className="signing-details"><summary>{tr('Details')}</summary>
           <dl className="signing-facts simulation-summary-values">
             <div><dt>{tr('Wallet')}</dt><dd>{wallet.account ?? tr('Connect your wallet')}</dd></div>

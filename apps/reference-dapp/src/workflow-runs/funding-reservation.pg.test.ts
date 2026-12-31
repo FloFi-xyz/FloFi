@@ -209,6 +209,23 @@ describe('BUILD-FLOFI-UFA-008 (P02, P03): a deposit and a repayment that several
     h.flows.ownerExecutes(flow, h.sol.address, last.workflow, 'RECONCILED'); await h.drain(run.runId);
     expect(await h.store.byId(run.runId)).toMatchObject({ state: 'COMPLETED' }); expect([await holds(h, 'eip155', BASE_USDC), await holds(h, 'solana', SOLANA_USDC)]).toEqual(['0', '0']);
   });
+  // BUILD-FLOFI-PRODUCT-RELIABILITY-004 (P03): the wallet's second account was empty, so nothing showed it, and only the deposit's own simulation found it: after the bridge.
+  it('a Kamino deposit has the one account it enters before the bridge is authorized, or there is no run', async () => {
+    const A = 'KaminoAccount1111111111111111111111111111111', B = 'KaminoAccount2222222222222222222222222222222', plan = (position?: string) => ({ version: 2, steps: [INTO_SOLANA('206.68'), { ...LAST[0][2], ...position ? { position } : {} }] });
+    const of = (list: readonly (readonly [string, boolean])[], complete = true) => async () => ({ accounts: list.map(([id, usable]) => ({ id, usable })), complete });
+    const run = async (kaminoAccounts: () => Promise<{ accounts: { id: string; usable: boolean }[]; complete: boolean }>) => { const h = await world(held(250_000_000n, 300_000_000n), { flows, kaminoAccounts }), approval = await h.request(plan());
+      return { h, approval, answer: await claim(h, approval.secret).then(() => 'RUN', (cause: Error) => cause.message) }; };
+    for (const [accounts, answer] of [[of([]), 'RUN'], [of([[A, true]]), 'RUN'], [of([[A, true], [B, true]]), 'FUNDING_ACCOUNT_SEVERAL'], [of([[A, false]]), 'FUNDING_ACCOUNT_UNSUPPORTED'], [of([], false), 'FUNDING_ACCOUNT_UNREAD'], [of([[A, true]], false), 'FUNDING_ACCOUNT_UNREAD'],
+      [async () => { throw new Error('down'); }, 'FUNDING_ACCOUNT_UNREAD']] as const) {
+      const { h, approval, answer: said } = await run(accounts); expect(said).toBe(answer);
+      if (said !== 'RUN') { expect(await h.store.byHandoff(approval.approvalId)).toBeNull(); expect(await holds(h, 'eip155', BASE_USDC)).toBe('0'); }
+      await t.db.query('TRUNCATE workflow_runs, mcp_handoffs CASCADE');
+    }
+  });
+  it('accounts that could not be read are asked for again with the same approval; several end it', async () => {
+    let read = false; const h = await world(held(250_000_000n, 300_000_000n), { flows, kaminoAccounts: async () => { if (!read) throw new Error('down'); return { accounts: [], complete: true }; } }), approval = await h.request({ version: 2, steps: [INTO_SOLANA('206.68'), LAST[0][2]] });
+    await expect(claim(h, approval.secret)).rejects.toThrow('FUNDING_ACCOUNT_UNREAD'); read = true; await claim(h, approval.secret); expect(await h.store.byHandoff(approval.approvalId)).toMatchObject({ stepCount: 2 });
+  });
   it('a bridge that fails deposits nothing, and a second plan cannot take the money of the first', async () => {
     const plan = { version: 2, steps: [INTO_SOLANA('206.68'), LAST[0][2]] }, h = await world(held(250_000_000n, 300_000_000n), { flows }), approval = await h.request(plan), first = await claim(h, approval.secret), run = await ownedRun(h.runs, approval.approvalId, [h.evm, h.sol]);
     await expect(claim(h, (await h.request({ version: 2, steps: [INTO_SOLANA('120'), { ...LAST[1][2], amount: '410' }] })).secret)).rejects.toThrow('FUNDING_BALANCE_RESERVED');

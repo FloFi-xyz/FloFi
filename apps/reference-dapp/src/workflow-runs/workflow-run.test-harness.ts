@@ -117,6 +117,7 @@ export async function workflowRunHarness(db: Database, options: {
   readonly funding?: FundingBalanceReader;
   /** BUILD-FLOFI-UFA-006: how network fees can be paid (default: nothing read, so only a whole reserve of the coin pays them). */
   readonly fundingFees?: () => Promise<FundingFees>;
+  /** The owner's Kamino Lend accounts. Left out: read, and there are none. */ readonly kaminoAccounts?: WorkflowRunSurface['kaminoAccounts'];
 } = {}) {
   const d = await delegationHarness(db, options.start ? { start: options.start } : {});
   const facts: DelegationFacts = options.delegation === false ? null : { mode: 'MOCKED_HARNESS', unavailable: null };
@@ -142,6 +143,7 @@ export async function workflowRunHarness(db: Database, options: {
     } } : null;
   const runs: WorkflowRunSurface = { store, runtime: flows.runtime, delegation: d.store, now: d.now, log, policyFor: () => policy, delegationFacts: facts,
     ...userFundedFacts ? { userFundedFacts } : {}, userFunded, ...options.funding ? { fundingBalances: options.funding } : {}, ...options.fundingFees ? { fundingFees: options.fundingFees } : {},
+    kaminoAccounts: options.kaminoAccounts ?? (async () => ({ accounts: [], complete: true })),
     grantsOf: owner => d.store.grants(owner as Owner), newId: typedId,
     delegationOps: facts ? {
       review: (owner, run) => d.service.workflowRunWalletReview(owner as Owner, run as never),

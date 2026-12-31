@@ -41,6 +41,7 @@ import { assetName, backtestFigures, backtestNote, type BacktestCard } from '../
 import { OWN_CLOCK_ZONE } from '../domain/automation-zone';
 import { ACCOUNT_INSTRUCTION, ACCOUNT_TOOLS } from './copilot-account-tools';
 import { COPILOT_BACKTEST_TOOL_NAME } from './copilot-backtest-tool.ts';
+import { COPILOT_PRICE_HISTORY_TOOL_NAME } from './copilot-price-history-tool.ts';
 import { COPILOT_RISK_TOOL_NAME, riskFigures, riskSourceLines } from '../domain/risk-evidence.ts';
 import { ALLOCATION_BACKTEST_TOOL_NAME, ALLOCATION_INSTRUCTION, ALLOCATION_TOOL, ALLOCATION_TOOL_NAME, targetSaid } from './copilot-allocation-tool.ts';
 import { readAllocationCall } from '../domain/allocation-ask';
@@ -144,7 +145,7 @@ const WEB_PRESENTATION = 'This chat renders Markdown: use headings, bold, lists,
 /** The tools that test something on past prices: they run one after another, over the memory of the conversation. */
 const BACKTESTS: ReadonlySet<string> = new Set([COPILOT_BACKTEST_TOOL_NAME, ALLOCATION_BACKTEST_TOOL_NAME]);
 /** The tools that read what the conversation knows of its assets and scenarios (`BacktestDesk`). */
-const WITH_DESK: ReadonlySet<string> = new Set([...BACKTESTS, COPILOT_RISK_TOOL_NAME]);
+const WITH_DESK: ReadonlySet<string> = new Set([...BACKTESTS, COPILOT_RISK_TOOL_NAME, COPILOT_PRICE_HISTORY_TOOL_NAME]);
 const BACKTEST_CARDS_MAX = Object.freeze({ WEB: 12_000, CHAT: 2_900 }), /** Of these and the yield cards beside them, in one chat message. */ CHAT_CARDS_MAX = 3_300;
 /**
  * BUILD-FLOFI-AGENTIC-HARNESS-002 (P07): how figures are drawn, said once in a turn, after the first read that brought some. FloFi drops a block with a number it did not read in the turn, so before one there is nothing to draw,
@@ -513,7 +514,7 @@ const USUAL_SETS: readonly ToolSet[] = Object.freeze(TOOL_SETS.filter(set => set
 export const OPEN_WORKFLOW_TOOL_NAME = 'open_workflow_capabilities';
 const openWorkflowTool = (surface: CopilotAgentSurface) => ({ type: 'function', name: OPEN_WORKFLOW_TOOL_NAME, strict: false,
   description: 'Adds capabilities to your tools for the rest of this turn, when the user wants one done and it is not in your tools yet. PLAN: change or remove a step, plan the steps for a goal, manage existing liquidity positions. ' +
-    'AUTOMATIONS: create or change alerts, scheduled price reports, scheduled Aave deposits, scheduled or conditional purchases and sales, and plans that repeat; test a recurring purchase on past prices. ' + (setsOn(surface).includes('ALLOCATION') ? 'ALLOCATION: a target allocation in percentages, against their portfolio or on past prices. RISK: what is known of the risks of an asset, an order or a loan. ' : '') + 'It shows the user nothing.',
+    'AUTOMATIONS: create or change alerts, scheduled price reports, scheduled Aave deposits, scheduled or conditional purchases and sales, and plans that repeat; test a recurring purchase on past prices. ' + (setsOn(surface).includes('ALLOCATION') ? 'ALLOCATION: a target allocation in percentages, against their portfolio or on past prices. RISK: what is known of the risks of an asset, an order or a loan; past prices, volatility, beta. ' : '') + 'It shows the user nothing.',
   parameters: { type: 'object', additionalProperties: false, properties: { need: { type: 'array', items: { type: 'string', enum: [...setsOn(surface)] }, description: 'Only what this request needs.' } } } });
 /** The sets a call of the opener names. Anything else in it opens the usual ones, or what is still closed when those are open: nothing here is a request of the person's, and a model must never be left without a way to what it needs. */
 function setsAsked(raw: string, surface: CopilotAgentSurface, opened: readonly ToolSet[]): readonly ToolSet[] {
@@ -1216,7 +1217,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
       // A tab opened before these requests were a list reads the two that existed then.
       ...only && asks.length === 1 && !terminal ? only.kind === 'PORTFOLIO' ? { portfolio: only.asked } : only.kind === 'EARNING' ? { earning: only.asked } : {} : {},
       ...truncated || reply.cut ? { truncated: true } : {}, ...context.key ? { contextKey: context.key } : {}, ...usedTools.size ? { tools: [...usedTools] } : {},
-      ...remembered ? { market: remembered } : {}, ...yields ? { yields: { text: yields.text, context: yields.context } } : {}, ...tests.length ? { backtest: { text: tests.map(card => card.text).join('\n\n'), memory: seenTests()!, shown: [...new Set(tests.flatMap(card => card.shown))], ...tests.some(card => card.portfolio) ? { portfolio: true as const } : {} } } : {} };
+      ...remembered ? { market: remembered } : {}, ...yields ? { yields: { text: yields.text, context: yields.context } } : {}, ...tests.length ? { backtest: { text: tests.map(card => card.text).join('\n\n'), /* A price history alone keeps no scenario. */ memory: seenTests() ?? memoryOf([]), shown: [...new Set(tests.flatMap(card => card.shown))], ...tests.some(card => card.portfolio) ? { portfolio: true as const } : {} } } : {} };
   };
   try {
     const base = buildAgentRequest(deps.settings, messages, { surface, tools, glossary, replyLanguage: forced, languageAsked: (input as { languageAsked?: unknown }).languageAsked === true, card: context.card, feedback, market, backtests });

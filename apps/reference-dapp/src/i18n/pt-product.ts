@@ -99,6 +99,10 @@ export const productPortuguese: Readonly<Record<string, string>> = {
   'Execution Summary': 'Resumo da execução', 'Result Summary': 'Resumo do resultado', 'of': 'de', 'Connected wallet': 'Carteira conectada',
   'Execution wallet': 'Carteira de execução', 'Reconciliation': 'Reconciliação', 'reconciled': 'reconciliado', 'recovered': 'recuperado',
   '{0} of {1} completed': '{0} de {1} concluídas', 'Providers': 'Fornecedores', 'Current step': 'Etapa atual',
+  // KAN-122: why a wallet request did not complete, by what is known of it.
+  'The network did not answer the last check. This request was not sent. Try again.': 'A rede não respondeu à última verificação. Este pedido não foi enviado. Tente de novo.',
+  'The network fee rose above the limit of your Review.': 'A taxa de rede passou do limite da sua revisão.',
+  'A transaction is already in progress. Check its result before trying again.': 'Já há uma transação em andamento. Verifique o resultado antes de tentar de novo.',
   'The last request could not complete. Check the recorded status before taking another action.': 'Não foi possível concluir o último pedido. Verifique o estado registrado antes de agir novamente.',
   'Local signed-order execution · scripted settlement. No public settlement or funds are observed.': 'Execução local de ordem assinada · liquidação de teste. Não se observa liquidação nem fundos numa rede pública.',
   'Unable to check execution status. The recorded result is unchanged; no transaction was resent.': 'Não foi possível verificar o estado da execução. O resultado registrado mantém-se; nenhuma transação foi reenviada.',

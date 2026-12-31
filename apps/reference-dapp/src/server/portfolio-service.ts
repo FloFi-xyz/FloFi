@@ -374,7 +374,13 @@ function protocolRead(wallet: number, network: string, scan: PositionScan, lendi
   const accounted = status === 'PARTIAL' && (scan.accounted === true || notices.length > 0 && notices.every(notice => notice.code === 'SOLANA_LENDING_RATES_UNAVAILABLE'
     || notice.position !== null && scan.liquidated?.some(key => key.endsWith(`:${notice.position}`))));
   return { wallet, network, protocol: scan.protocol, status, observedAt: scan.observedAt, lending, gap: status === 'PARTIAL' ? limited ? 'LIMITED' : 'MISSING' : off && enabled ? 'MISSING' : 'NONE',
-    ...accounted ? { accounted } : {}, ...status === 'PARTIAL' && scan.otherPools ? { otherPools: true } : {} };
+    ...accounted ? { accounted } : {}, ...status === 'PARTIAL' && scan.otherPools ? { otherPools: true } : {}, ...status === 'COMPLETE' || status === 'PARTIAL' ? kaminoAccounts(scan) : {} };
+}
+/** An account with nothing in it has no row, and a deposit still has to say which account it enters. */
+function kaminoAccounts(scan: PositionScan): Pick<SnapshotProtocolRead, 'accounts'> {
+  if (scan.protocol !== 'Kamino Lend') return {};
+  const found = new Map(scan.positions.flatMap(({ lending }) => lending && lending.readOnly !== 'OBLIGATION_TYPE' ? [[lending.ref.positionId, { id: lending.ref.positionId, usable: lending.manageable }] as const] : []));
+  return { accounts: [...found.values()] };
 }
 /** The scans a wallet would have had, when none ran: nothing on a network this deployment does not enable. */
 const unscanned = (wallet: number, namespace: 'eip155' | 'solana', status: 'WALLET_UNVERIFIED' | 'UNAVAILABLE', facts: ScanFacts, enabled: (network: string) => boolean): SnapshotProtocolRead[] =>

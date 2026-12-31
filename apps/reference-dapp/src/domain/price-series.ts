@@ -79,3 +79,34 @@ export function levelFigure(metric: LevelMetric, days: number, now: number, asse
   const prices = window as readonly number[];
   return figure((prices[0]! / (metric === 'FROM_HIGH' ? Math.max(...prices) : mean(prices)) - 1) * 100, last);
 }
+
+// ── Over time (BUILD-FLOFI-PRODUCT-RELIABILITY-004, KAN-116) ──────────────────────────────────────────────────────────────────────────────
+export type SeriesPoint = { readonly day: number; readonly value: number };
+export type DailySeries = { /** One for each day that has a figure, the oldest first. */ readonly points: readonly SeriesPoint[]; /** The days of the period that have none: nothing is put in their place. */ readonly missing: readonly number[]; readonly first: number; readonly last: number };
+/** The price of one asset in another, from the closes of the same instant: a day only one of them has is not a day of the ratio. It is worked out from two dollar prices, and is no trade between the two. */
+export function ratioCloses(asset: readonly DailyClose[], other: readonly DailyClose[]): readonly DailyClose[] {
+  const by = new Map(other.map(({ day, price }) => [day, price]));
+  return asset.flatMap(({ day, price }) => { const against = by.get(day); return against !== undefined && against > 0 && price > 0 ? [{ day, price: price / against }] : []; });
+}
+/** The newest close must be of today or yesterday (UTC), as for one figure. */
+const newestOf = (now: number, has: (day: number) => boolean): number | null => { const today = Math.floor(now / DAY_MS); return [today, today - 1].find(has) ?? null; };
+const seriesOver = (first: number, last: number, at: (day: number) => number | null): DailySeries => {
+  const days = Array.from({ length: last - first + 1 }, (_, index) => first + index), read = days.map(day => ({ day, value: at(day) }));
+  return { points: read.flatMap(({ day, value }) => value === null ? [] : [{ day, value }]), missing: read.filter(({ value }) => value === null).map(({ day }) => day), first, last };
+};
+/** The closes of the last `days` days, the one `days` before included. */
+export function closeSeries(days: number, now: number, closes: readonly DailyClose[]): DailySeries | null {
+  const own = new Map(closes.filter(({ price }) => Number.isFinite(price) && price > 0).map(({ day, price }) => [day, price])), last = newestOf(now, day => own.has(day));
+  return last === null ? null : seriesOver(last - days, last, day => own.get(day) ?? null);
+}
+/**
+ * One figure for each of the last `days` days, each over the `window` returns that end on that day (`seriesFigure`). A day without its own close has none: the figure of the day before is not repeated for it. The
+ * period starts where the closes allow a whole window, so a shorter history gives fewer days and never a shorter window.
+ */
+export function rollingSeries(metric: Exclude<SeriesMetric, 'PRICE_RETURN'>, window: number, days: number, now: number, asset: readonly DailyClose[], reference: readonly DailyClose[] | null = null): DailySeries | null {
+  const shared = metric === 'BETA' ? ratioCloses(asset, reference ?? []) : asset, held = new Set(shared.map(({ day }) => day)), last = newestOf(now, day => held.has(day));
+  if (last === null) return null;
+  const oldest = Math.min(...held), first = Math.max(last - days + 1, oldest + window);
+  if (first > last) return null;
+  return seriesOver(first, last, day => { const found = held.has(day) ? seriesFigure(metric, window, day * DAY_MS, asset, reference) : null; return found?.ok && found.day === day ? Number(found.value) : null; });
+}

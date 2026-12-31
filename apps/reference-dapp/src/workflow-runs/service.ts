@@ -64,6 +64,7 @@ import { assertReviewedMechanism, GAS_ABSTRACTION_CODES, selectGasMechanism } fr
 import type { GroupRecord, GroupState } from './pg-store.ts';
 import type { ReviewedGas } from './execution-groups.ts';
 import { bridgeProgressOf, type BridgeDeliveryState } from '../user-funded/bridge-delivery.ts';
+import { depositsAfterFunding, kaminoDestination, kaminoRefusal, type KaminoAccount } from '../domain/kamino-account.ts';
 import { executionStep, isLiveDeveloperRun } from './external-step.ts';
 import { presentedDeliveryState } from './run-step-phase.ts';
 
@@ -83,6 +84,8 @@ export type WorkflowRunDeps = Omit<RunnerDeps, 'policyFor'> & {
   readonly fundingBalances?: FundingBalanceReader;
   /** BUILD-FLOFI-UFA-006: how network fees can be paid here now. Absent, or nothing read: only a wallet with the whole reserve of the coin can pay them. */
   readonly fundingFees?: () => Promise<FundingFees>;
+  /** BUILD-FLOFI-PRODUCT-RELIABILITY-004 (P03): the Kamino Lend accounts of a wallet, the empty ones too. Absent: no plan that moves money into Kamino Lend is created here. */
+  readonly kaminoAccounts?: (owner: string) => Promise<{ readonly accounts: readonly KaminoAccount[]; readonly complete: boolean }>;
   /**
    * BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (KAN-25 §8.1): where the request creating an Editor handoff's run was initiated, verified by FloFi's
    * server for that request (`server/chat-initiation.ts`): `WEB_CHAT` records the run as Web Chat. Absent, `WEB_EDITOR` or any other requester kind:
@@ -126,6 +129,7 @@ export async function ensureForClaim(deps: WorkflowRunDeps, h: HandoffRecord, wo
   const primary = planNamespace(h.plan), owner = { namespace: primary, address: bound[primary]! };
   if (h.claimed && (h.claimed.namespace !== owner.namespace || h.claimed.address !== owner.address)) refuse('WORKFLOW_RUN_OWNER_MISMATCH');
   const now = deps.now(), feeOnTop = platformFeeActivation(process.env).collection.active, asked = h.requesterContext?.funding === true, named = termsOf(h), fresh = (asked || named !== null) && !await deps.store.byHandoff(h.handoffId), funding = asked && fresh;
+  if (depositsAfterFunding(workflow.steps).length && !await deps.store.byHandoff(h.handoffId)) await assertDepositAccounts(deps, workflow, bound.solana);
   // BUILD-FLOFI-UFA-006: the run is started with exactly the wallets its owner agreed to, or not at all: another one of theirs is another authorization.
   const terms = fresh ? named : null;
   if (terms && !sameWallets(terms, bound)) refuse(AUTHORIZATION_CODES.wallet);
@@ -144,6 +148,14 @@ export async function ensureForClaim(deps: WorkflowRunDeps, h: HandoffRecord, wo
     } : undefined);
   assertRunWallets(run, wallets);
   return run;
+}
+/** UFA-008: a deposit that waits for a bridge or a swap has its account before the first of them is authorized, or there is no run. */
+async function assertDepositAccounts({ kaminoAccounts }: WorkflowRunDeps, workflow: WorkflowComposition, owner: string | undefined): Promise<void> {
+  const deposits = depositsAfterFunding(workflow.steps);
+  if (!deposits.length) return;
+  const read = owner && kaminoAccounts ? await kaminoAccounts(owner).catch(() => null) : null;
+  if (!read) return refuse('FUNDING_ACCOUNT_UNREAD');
+  for (const named of deposits) { const code = kaminoRefusal(kaminoDestination(read.accounts, read.complete, named)); if (code) refuse(code); }
 }
 
 /** The origin a new run of this handoff records (its requester's; an Editor handoff's run started from a verified Chat initiation is Web Chat). */

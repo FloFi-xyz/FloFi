@@ -8,10 +8,11 @@ import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts'
 import { authorizationTerms } from './authorization-terms';
 import { bestRoute, routeProfiles, untilAbort, type RouteMetrics } from './intelligence/route-policy';
 import { parseLocalCommand, type Command } from './commands';
-import { finishAgentTurn, limitAsked, refuseShort, proposeFunding, proposeWithin, recordProposal, refuseFunding, refuseLimit, refuseUnpaid, resolveSourceAsked, withStepFee, sourceAsked, startTurn, unfunded, type AgentTurnResult, type CopilotEnvironment } from './copilot-conversation';
+import { finishAgentTurn, limitAsked, refuseAccount, refuseShort, proposeFunding, proposeWithin, recordProposal, refuseFunding, refuseLimit, refuseUnpaid, resolveSourceAsked, withStepFee, sourceAsked, startTurn, unfunded, type AgentTurnResult, type CopilotEnvironment } from './copilot-conversation';
 import { CopilotSession, act } from './copilot-session.test-harness';
 import { editorReducer } from './editor';
 import { platformFeeAmount } from '../platform-fee/policy';
+import { insideAccount } from './kamino-account';
 import { bridgeSource, bridgeBalance, fundingSpend, fundSpend, spendWithin, stepFeeIn, type FeeContext, type FundingReader } from './funding-plan';
 import { initialWorkflow } from './initial-workflow';
 import { registerFixtureCatalogs } from './intelligence/intelligence.test-harness';
@@ -168,7 +169,7 @@ class Chat {
     const who = signers(this.snapshot); let out = given; this.s.state = out.next;
     if (out.reply.kind === 'CLARIFICATION' && sourceAsked(out.next, this.env())) out = resolveSourceAsked(out.next, this.env(), { ok: true, report: { snapshot: this.snapshot, omittedWallets: 0, bitcoin: 'NONE' } }, who, { funding: true }) ?? out;
     if (out.reply.kind === 'PROPOSAL') { const command = out.reply.command!, limited = out.reply.feesIncluded === true, done = await (limited ? spendWithin : fundSpend)(command, context, this.snapshot, who, this.read, this.fees, out.reply.routeProfile);
-      out = done && !('kind' in done) ? proposeWithin(out, this.env(), done) ?? out : done?.kind === 'PLAN' ? proposeFunding(out, this.env(), done.plan) ?? out : done?.kind === 'NO_ROUTE' ? refuseFunding(out, this.env(), done.from) : done?.kind === 'NO_GAS' ? refuseUnpaid(out, this.env(), done) : done?.kind === 'NO_FIT' ? refuseLimit(out, this.env())
+      out = done && !('kind' in done) ? proposeWithin(out, this.env(), done) ?? out : done?.kind === 'PLAN' ? proposeFunding(out, this.env(), done.plan) ?? out : done?.kind === 'NO_ROUTE' ? refuseFunding(out, this.env(), done.from) : done?.kind === 'NO_GAS' ? refuseUnpaid(out, this.env(), done) : done?.kind === 'ACCOUNT' ? refuseAccount(out, this.env(), done, account => insideAccount(this.snapshot, account)) : done?.kind === 'NO_FIT' ? refuseLimit(out, this.env())
         : done?.kind === 'SHORT' ? limited ? refuseShort(out, this.env(), done.from) : unfunded(out, done.from) : done?.kind === 'UNKNOWN' ? unfunded(out, null) : done?.kind === 'ENOUGH' ? withStepFee(out, stepFeeIn(command, context, this.snapshot, who, this.fees)) : out;
       if (out.reply.feesIncluded) out = limitAsked(out, this.env()); }
     this.s.state = out.next; return out.reply;
@@ -181,6 +182,23 @@ it('opens as one workflow from its approval too, and an automation does not repe
   const plan = await planOf(send, world([usdc('300000000'), solana('250000000')])), made = editorReducer({ workflow: initialWorkflow(), error: null }, { type: 'ADD_SEQUENCE', steps: plan.steps, source: 'CHAT', baseRevision: 0, exactLast: true }, context), whole = editorWorkflowStrategy(made.workflow); if (!whole.ok) throw new Error(whole.code);
   const shown = canvasWorkflowOfStrategy(whole.strategy, { exactLast: whole.funding === true }); expect(shown).toMatchObject({ ok: true, workflowHash: whole.workflowHash }); expect(shown.ok && exactAmount(shown.workflow.nodes.at(-1))).toBe(true);
   expect(canvasWorkflowOfStrategy(whole.strategy)).toMatchObject({ ok: false, code: 'CANVAS_PARITY_FAILED' }); expect(await planOfWorkflow(made.workflow)).toEqual({ ok: false, code: 'EDITOR_WORKFLOW_FUNDING_PLAN', step: null });
+});
+describe('BUILD-FLOFI-PRODUCT-RELIABILITY-004 (P03): a Kamino deposit that several balances pay for', () => {
+  const FULL = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU', EMPTY = '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM', deposit = { ...act.lending('SUPPLY', { network: 'SOLANA', asset: 'USDC', amount: '500', protocol: 'KAMINO_LEND' }) };
+  const inside = usdc('70000000', { wallet: 1, network: 'solana', address: SOLANA_USDC, kind: 'SUPPLIED', protocol: 'Kamino Lend', positionId: `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp:kamino-lend:KAMINO_OBLIGATION:${FULL}` } as never);
+  const held = (accounts: readonly { id: string; usable: boolean }[], status: 'COMPLETE' | 'PARTIAL' = 'COMPLETE') => { const all = world([solana('300000000'), usdc('250000000'), inside]); return { ...all, coverage: { ...all.coverage, protocols: [{ wallet: 1, network: 'solana', protocol: 'Kamino Lend', status, observedAt: null, accounts }] } }; };
+  const asks = (snapshot: PortfolioSnapshot) => { const chat = new Chat(snapshot); return { chat, reply: chat.say('Deposite 500 USDC na Kamino', deposit as never) }; }, one = { id: FULL, usable: true };
+  it('one account: the plan, with nothing to choose', async () => { expect(await asks(held([one])).reply).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_SEQUENCE', steps: [{ type: 'ADD_UNIVERSAL_BRIDGE' }, { type: 'ADD_CRYPTO_ACTION' }] } }); });
+  it('an empty second one: which of them is asked before any bridge, and the answer is the account the deposit names', async () => {
+    const { chat, reply } = asks(held([one, { id: EMPTY, usable: true }])), asked = await reply; expect(asked).toMatchObject({ kind: 'CLARIFICATION', text: 'Qual conta da Kamino Lend recebe o depósito?', options: ['Conta …gAsU · USDC', 'Conta …AWWM · vazia'] }); expect(asked.command).toBeUndefined();
+    const chosen = await chat.pick('Conta …AWWM · vazia'); expect(chosen).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_SEQUENCE', exactLast: true, steps: [{ type: 'ADD_UNIVERSAL_BRIDGE' }, { type: 'ADD_CRYPTO_ACTION', input: { amount: '500', position: EMPTY } }] } });
+    // Which accounts they have, and what is in them, is theirs: no model is told.
+    expect(JSON.stringify(chat.s.state.transcript)).not.toMatch(/AWWM|gAsU|vazia/);
+  });
+  it('one FloFi cannot act on, or a list that may be short: said, and nothing is proposed', async () => {
+    expect(await asks(held([{ id: FULL, usable: false }])).reply).toMatchObject({ kind: 'ANSWER', text: 'O FloFi não consegue depositar nesta conta da Kamino Lend.' });
+    const unread = await asks(held([one], 'PARTIAL')).reply; expect(unread).toMatchObject({ kind: 'ANSWER', text: 'O FloFi não conseguiu conferir suas contas da Kamino Lend agora. Tente de novo.' }); expect(unread.command).toBeUndefined();
+  });
 });
 describe('in the chat', () => {
   it('"Envie 500 USDC ao Pedro": the plan, with where it comes from, what the routes keep and how many times the wallet is asked', async () => {

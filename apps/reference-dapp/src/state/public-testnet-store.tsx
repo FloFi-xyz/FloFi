@@ -109,7 +109,7 @@ type Store = { readonly available: boolean;
    * block the Review).
    */
   readonly requoted?: { readonly code: string; readonly runId: string } | null;
-  simulate(): void; review(): void; execute(): void; observe(): void; switchNetwork(): void };
+  simulate(): void; review(): void; execute(): void; /** Read-only. Rejects when the state could not be read: that is no failure of the request, whose own error stays as it was. */ observe(): Promise<void>; switchNetwork(): void };
 const Context = createContext<Store | null>(null);
 function unwrap<T>(result: { ok: true; value: T } | { ok: false; code: string }): T {
   if (!result.ok) throw new Error(result.code);
@@ -121,6 +121,8 @@ function unwrap<T>(result: { ok: true; value: T } | { ok: false; code: string })
  * refusal — QUOTE_CHANGED_REVIEW_REQUIRED included — reached the owner as "FloFi could not complete this simulation". Unclassified causes keep a
  * stable code of their own.
  */
+/** The refusals after which the server saved the swap's fresh quote for a new Review (`begin`). */
+const RENEWED_REVIEW: readonly string[] = ['QUOTE_EXPIRED_REVIEW_REQUIRED', 'QUOTE_CHANGED_REVIEW_REQUIRED', 'OWNER_STATE_CHANGED_REVIEW_REQUIRED', 'SWAP_FEES_CHANGED_REVIEW_REQUIRED'];
 export function publicSwapErrorCode(error: unknown): string {
   const code = error instanceof Error ? error.message : '';
   return /^[A-Z][A-Z0-9_]{2,80}$/.test(code) ? code : 'PUBLIC_OPERATION_FAILED';
@@ -353,12 +355,15 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
     setRun(unwrap(await publicReview(run.quote.executionId, run.quote.manifestHash)));
     setRequoted(null);
   }), [guarded, run, retired]);
-  const observe = useCallback(() => guarded('Checking transaction', async () => {
-    if (!run) throw new Error('EXECUTION_NOT_FOUND');
-    // A request whose hash only this browser holds is recorded first: without it there is nothing to observe.
-    if (savedPublicHash(run)) setRun(unwrap(await recordedRun(run.quote.executionId)));
-    setRun(unwrap(await publicObserve(run.quote.executionId)));
-  }), [guarded, run]);
+  const observe = useCallback((): Promise<void> => busyRef.current ? Promise.resolve() : new Promise((resolve, reject) => guarded('Checking transaction', async () => {
+    try {
+      if (!run) throw new Error('EXECUTION_NOT_FOUND');
+      // A request whose hash only this browser holds is recorded first: without it there is nothing to observe.
+      if (savedPublicHash(run)) setRun(unwrap(await recordedRun(run.quote.executionId)));
+      setRun(unwrap(await publicObserve(run.quote.executionId)));
+      resolve();
+    } catch (cause) { setError(error); reject(cause); }
+  })), [guarded, run, error]);
   // Switching only asks the wallet to move to the quoted (else the authored) swap's chain; it never signs or sends.
   const switchNetwork = useCallback(() => guarded('Switching wallet network', async () => {
     const profile = swapProfile((unrelated ? null : run)?.quote.chainId ?? workflowRef.current.nodes.find(n => n.actionType === 'asset.swap.exact-input')?.chainId);
@@ -461,14 +466,21 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
     if (!begun.ok) {
       const current = await publicStatus(run.quote.executionId);
       if (current.ok) setRun(current.value);
+      // Nothing was prepared for the wallet: the run has exactly the requests it had.
+      const untouched = current.ok && current.value.attempts.length === run.attempts.length;
       // MASTER-003 P06: the Review accepted for both requests no longer covers the swap, and the server already bound the swap's own: that one is shown, with why.
-      if (current.ok && reviewContinuesToSwap(run) && !current.value.reviewedManifestHash && current.value.quote.manifestHash !== run.quote.manifestHash) {
+      // KAN-122: the same for any Review the server replaced here (it expired, or the market or the fee left its bounds), as the bridges and pools do: the fresh one is
+      // shown for a new authorization, instead of an error that hides it and asks for another simulation.
+      if (current.ok && (reviewContinuesToSwap(run) || untouched && RENEWED_REVIEW.includes(begun.code)) && !current.value.reviewedManifestHash && current.value.quote.manifestHash !== run.quote.manifestHash) {
         setRequoted({ code: begun.code, runId: run.quote.executionId }); return;
       }
       // The server only asked to wait (a node behind the approval's block, the run in use for a moment): that Review stands, and "Continue to swap" with it.
       if (current.ok && ['APPROVAL_NOT_RECONCILED', 'EXECUTION_BUSY'].includes(begun.code) && reviewContinuesToSwap(current.value) && current.value.quote.manifestHash === run.quote.manifestHash) {
         setRequoted({ code: begun.code, runId: run.quote.executionId }); return;
       }
+      // KAN-122: the network did not answer the last check, or the run was in use for a moment. The server kept the accepted Review, so it stays on screen and can be tried again.
+      if (current.ok && untouched && ['PUBLIC_RPC_UNAVAILABLE', 'EXECUTION_BUSY'].includes(begun.code) && current.value.reviewedManifestHash === run.quote.manifestHash
+        && current.value.quote.manifestHash === run.quote.manifestHash) { setRequoted({ code: begun.code, runId: run.quote.executionId }); return; }
       throw new Error(begun.code);
     }
     setRequoted(null);

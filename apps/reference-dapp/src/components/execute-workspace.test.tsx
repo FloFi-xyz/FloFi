@@ -9,6 +9,8 @@ import { projectExecutionLifecycle, type ExecutionLifecycleSource } from '../dom
 import { canvasAddCommand } from '../domain/canvas-authoring';
 import { editorReducer, initialEditor } from '../domain/editor';
 import { lifecycleCanvasExecution } from '../domain/canvas-execution';
+import { REQUEST_INCOMPLETE, requestIssue } from '../domain/simulation-presentation';
+import { portuguese } from '../i18n/pt';
 vi.mock('./simulate-workflow-canvas', () => ({ SimulateWorkflowCanvas: ({ workflowName, stage, primaryAction, dock }: { workflowName: string; stage: string; primaryAction: ReactNode; dock?: ReactNode }) => createElement('section', { 'aria-label': stage === 'execute' ? 'Execution plan' : 'Workflow simulation' }, workflowName, primaryAction, dock) }));
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(reviewNow); });
 afterEach(() => vi.useRealTimers());
@@ -322,5 +324,22 @@ describe('BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001: a live run stays on the C
       const html = render({ ...data, canvasExecution });
       expect(html).toContain('Workflow step progression'); expect(html).toContain('aria-label="Execution plan"');
     }
+  });
+});
+
+describe('KAN-122: why the last wallet request did not complete', () => {
+  const say = (error: string | null, failed = false, ended = false) => requestIssue({ error, failed, ended });
+  it('expired, moved, declined, unread and unproven are told apart, in both languages, and only the unknown keeps the general line', () => {
+    const told = ['QUOTE_EXPIRED_REVIEW_REQUIRED', 'QUOTE_CHANGED_REVIEW_REQUIRED', 'SWAP_FEES_CHANGED_REVIEW_REQUIRED', 'WALLET_AUTHORIZATION_REJECTED', 'PUBLIC_RPC_UNAVAILABLE', 'EXECUTION_BUSY', 'SUBMISSION_RESULT_UNKNOWN'].map(code => say(code)!);
+    expect(new Set(told).size).toBe(told.length);
+    for (const text of told) { expect(text).not.toBe(REQUEST_INCOMPLETE); expect(portuguese[text], text).toBeTruthy(); }
+    // An unproven outcome never says that nothing was sent, and never offers another simulation.
+    expect(say('SUBMISSION_RESULT_UNKNOWN')).toMatch(/Check its status; no transaction is repeated/);
+    expect(say('SUBMISSION_RESULT_UNKNOWN')).not.toMatch(/not sent|nothing was sent|imulate/);
+    expect(say('RECONCILIATION_MISMATCH')).toBe(REQUEST_INCOMPLETE); expect(say(null, true)).toBe(REQUEST_INCOMPLETE);
+    expect(say(null)).toBeNull();
+  });
+  it('a run that already shows its result adds no second line about the same request', () => {
+    expect(say('WALLET_AUTHORIZATION_REJECTED', false, true)).toBeNull(); expect(say(null, true, true)).toBeNull();
   });
 });

@@ -15,6 +15,7 @@
  *
  * BUILD-FLOFI-POSITION-GUARDIAN-001: a snapshot of the positions alone (`parts`) says nothing of the wallet around them, so it states no gross, no net and no share.
  */
+import type { KaminoAccount } from './kamino-account.ts';
 import { centsText, perMilleShares, signedCents, valueCents } from './portfolio-intelligence.ts';
 import { shortAddress } from './wallet-portfolio.ts';
 import { networkIdentity } from './network-registry.ts';
@@ -88,7 +89,8 @@ export type SnapshotProtocolCoverage = { readonly wallet: number; readonly netwo
    * wallet holds there is in no total, so `complete` is false. Absent on UNSUPPORTED: there is nothing to read (no such market, or a network that is off).
    */ readonly notServed?: boolean;
   /** With PARTIAL only: every position the scan found is in the rows or in `liquidated`, so one that is in neither is not there. What it could not read is amounts or rates. */ readonly accounted?: true;
-  /** With PARTIAL only: everything was read but positions in pools FloFi never lists. A listed one that is gone is gone; what the wallet has in the protocol is more than the rows say. */ readonly otherPools?: true };
+  /** With PARTIAL only: everything was read but positions in pools FloFi never lists. A listed one that is gone is gone; what the wallet has in the protocol is more than the rows say. */ readonly otherPools?: true;
+  /** Kamino Lend only: the wallet's ordinary accounts there, the empty ones too, which no row shows (`kamino-account.ts`). For FloFi's own checks and the wallet's owner: no model and no channel is told them. */ readonly accounts?: readonly KaminoAccount[] };
 export type SnapshotRisk = { readonly wallet: number; readonly network: string; readonly protocol: string; readonly positionId: string | null;
   /** Aave only, as a decimal with 4 places, rounded down ("1.8042"). Never derived for another protocol. */ readonly healthFactor: string | null;
   readonly ltvBps: number | null; readonly liquidationLtvBps: number | null;
@@ -271,7 +273,7 @@ export function buildPortfolioSnapshot(input: SnapshotInput): PortfolioSnapshot 
     risk: input.risk, ...input.liquidated?.length ? { liquidated: input.liquidated } : {}, ...input.rewards?.length ? { rewards: input.rewards } : {}, ...input.bitcoin?.length ? { bitcoin: input.bitcoin } : {}, ...input.holds?.length ? { holds: input.holds } : {}, ...input.parts ? { parts: input.parts } : {},
     coverage: { networks: input.networks,
       protocols: input.protocols.map(protocol => { const { wallet: index, network, protocol: name, status, observedAt } = protocol;
-        return { wallet: index, network, protocol: name, status, observedAt, ...debtUnknown(protocol) ? { debtUnknown: true } : {}, ...notServed(protocol) ? { notServed: true } : {}, ...protocol.accounted ? { accounted: true } : {}, ...protocol.otherPools ? { otherPools: true } : {} }; }),
+        return { wallet: index, network, protocol: name, status, observedAt, ...debtUnknown(protocol) ? { debtUnknown: true } : {}, ...notServed(protocol) ? { notServed: true } : {}, ...protocol.accounted ? { accounted: true } : {}, ...protocol.otherPools ? { otherPools: true } : {}, ...protocol.accounts ? { accounts: protocol.accounts } : {} }; }),
       unpricedCount: unpriced.length, suspectedSpamCount: rows.filter(markedRow).length, privateBalances: 'NOT_INCLUDED' },
     mocked: input.mocked,
   };
