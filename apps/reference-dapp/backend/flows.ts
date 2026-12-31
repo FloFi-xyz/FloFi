@@ -23,7 +23,7 @@ import { gaslessNeedsObservation, UNSUBMITTED_GASLESS, type GaslessAttempt } fro
 import { JUPITER_LEND_MAINNET, JUPITER_SOLANA_MAINNET, KAMINO_LEND_MAINNET, ORCA_WHIRLPOOLS_DEVNET, ORCA_WHIRLPOOLS_DEVNET_LIQUIDITY, ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY, METEORA_DLMM_MAINNET_LIQUIDITY, type SolanaLiquidityProfile,
   SOLANA_DEVNET_TRANSFER, SOLANA_MAINNET_TRANSFER, type AssetCatalog, type SolanaLendingProfile,
   type SolanaTransferProfile } from '@defi-workflow-engine/action-registry';
-import { CATALOG_NETWORKS, type CatalogNetworkRuntime } from '../src/server/catalog-networks.ts';
+import { CATALOG_NETWORKS, catalogNetworkOfFlow, type CatalogNetworkRuntime } from '../src/server/catalog-networks.ts';
 import type { JupiterHttp, JupiterPerpsHttp, SolanaLendingPorts } from '@defi-workflow-engine/reference-compiler';
 import { nativeTransferEnabledNetworks, nativeTransferReadRpcs } from '../src/server/robinhood-rpc.ts';
 import { createCatalogLendingReadRpc, createLendingReadRpcs } from '../src/server/supply-rpc.ts';
@@ -1513,14 +1513,13 @@ function configuredFlowMode(flow: FlowName, env: Readonly<Record<string, string 
   if (flow === 'pix-payment') return paymentMode(env);
   // BUILD-RH-002 Robinhood Chain mainnet: `GRYLOO_ROBINHOOD_MAINNET=live` enables the catalog, quotes, simulation and Review;
   // owner execution additionally needs GRYLOO_ROBINHOOD_OWNER_EXECUTION. The MOCKED loopback harness wins.
-  if (flow === 'robinhood-swap' || flow === 'robinhood-mainnet-transfer' || flow === 'robinhood-liquidity') return CATALOG_NETWORKS.robinhood.mode(env);
+  // Base, Arbitrum One and Ethereum have the same two gates under their own names: a catalog network's flow is on where its own row says so.
+  const catalog = catalogNetworkOfFlow(flow);
+  if (catalog) return catalog.mode(env);
   // BUILD-RH-002 Robinhood Chain router routes: the Robinhood mainnet gates (real funds), the MOCKED loopback harness wins.
   if (flow.startsWith('crosschain-router-') && flow.includes('robinhood')) return routerNetworkMode(flow.slice('crosschain-router-'.length) as RouterNetwork, env);
   // BUILD-BASE-001 Base mainnet: `GRYLOO_BASE_MAINNET=live` enables the catalog, quotes, simulation and Review; owner execution additionally
   // needs GRYLOO_BASE_OWNER_EXECUTION. The MOCKED loopback harness wins. Arbitrum One → Base is the Router's own route and gates.
-  if (flow === 'ethereum-swap' || flow === 'ethereum-mainnet-transfer' || flow === 'ethereum-liquidity' || flow === 'ethereum-aave') return CATALOG_NETWORKS.ethereum.mode(env);
-  if (flow === 'arbitrum-swap' || flow === 'arbitrum-mainnet-transfer' || flow === 'arbitrum-liquidity' || flow === 'arbitrum-aave') return CATALOG_NETWORKS['arbitrum-one'].mode(env);
-  if (flow === 'base-swap' || flow === 'base-mainnet-transfer' || flow === 'base-liquidity' || flow === 'base-aave') return CATALOG_NETWORKS.base.mode(env);
   if (flow === 'crosschain-router-ethereum-to-base') return routerNetworkMode('ethereum-to-base', env);
   if (flow === 'crosschain-router-base-to-ethereum') return routerNetworkMode('base-to-ethereum', env);
   if (flow === 'crosschain-router-ethereum-to-arbitrum') return routerNetworkMode('ethereum-to-arbitrum', env);

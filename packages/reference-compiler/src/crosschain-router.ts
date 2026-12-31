@@ -10,7 +10,7 @@
  * appends as an integrator marker; it is reviewed as part of the exact calldata.
  */
 import { hashArtifactBytes, hashRawBytes, type SemanticWorkflow, type QuoteStateArtifact, type ArtifactSet, type SimulationBundle,
-  type AuthorizationPolicy, type StrategyManifest, type ExecutionPlan, type CanonicalRoute } from '@defi-workflow-engine/workflow-contracts';
+  type AuthorizationPolicy, type StrategyManifest, type ExecutionPlan, type CanonicalRoute, evmNativeAsset } from '@defi-workflow-engine/workflow-contracts';
 import { validateArtifact } from '@defi-workflow-engine/workflow-contracts/schemas';
 
 export const ROUTER_SELECTORS = Object.freeze({
@@ -257,7 +257,7 @@ export function compileRouterArtifacts(input: RouterArtifactInput): RouterArtifa
   const gasBudget = input.simulation.totalFeeUpperBoundWei ?? input.simulation.executionFeeUpperBoundWei;
   const inputAsset = { chainId: src, address: route.inputToken.address, decimals: route.inputToken.decimals };
   const outputAsset = { chainId: dst, address: route.outputToken.address, decimals: route.outputToken.decimals };
-  const native = { chainId: src, nativeId: 'ETH', decimals: 18 };
+  const native = evmNativeAsset(src);
   const sourceOwner = { chainId: src, address: owner }, recipient = { chainId: dst, address: route.recipient };
   const workflowHash = H('semantic-workflow', workflow), suffix = input.routeCommitment.slice(2, 26);
   const payloads = input.calls.map(c => hashRawBytes('payload', enc.encode(JSON.stringify({ chainId: src, to: c.to, data: c.data, value: '0x0' }))));

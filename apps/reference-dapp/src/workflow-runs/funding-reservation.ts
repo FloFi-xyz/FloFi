@@ -41,7 +41,7 @@ const refuse = (code: FundingRefusal): never => { throw new Error(code); };
 
 const NATIVE = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', WRAPPED_SOL = 'So11111111111111111111111111111111111111112';
 const keyOf = ({ chainId, address }: Pick<AssetIdentity, 'chainId' | 'address'>): string | null => { const network = networkIdentity(chainId)?.key; return network ? `${network}:${address === NATIVE || address === WRAPPED_SOL ? 'native' : address}` : null; };
-const issuerOf = ({ chainId, address }: AssetIdentity): string | null => address === NATIVE ? 'ETH' : issuerAsset(networkIdentity(chainId)?.key ?? '', address);
+const issuerOf = ({ chainId, address }: AssetIdentity): string | null => issuerAsset(networkIdentity(chainId)?.key ?? '', address === NATIVE ? null : address);
 const slippageOf = (workflow: WorkflowComposition, at: number): bigint => { const bps = (workflow.strategy as { readonly steps?: readonly { readonly slippageBps?: unknown }[] }).steps?.[at]?.slippageBps; return typeof bps === 'number' && Number.isInteger(bps) && bps >= 0 && bps < 10_000 ? BigInt(bps) : 0n; };
 /**
  * What the earlier steps are sure to bring of the token a last step takes an exact amount of. BUILD-FLOFI-HARDENING-002 (P03): the least the quote its owner agreed to guarantees, and no request that brings less is

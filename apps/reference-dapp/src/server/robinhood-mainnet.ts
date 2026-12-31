@@ -103,3 +103,8 @@ export async function robinhoodAuthoringCatalog(deploymentMode: RobinhoodMainnet
   if (mode === 'off') throw new Error('ROBINHOOD_MAINNET_NOT_ENABLED');
   return robinhoodCatalogFor(mode)(ROBINHOOD_CHAIN_MAINNET.chain);
 }
+/** The endpoint of a mode, as `createEvmCatalogRuntime` gives the other networks theirs. */
+const robinhoodEndpoint = (mode: 'live' | 'harness', env: Env): string => mode === 'harness' ? ROBINHOOD_MAINNET_HARNESS.rpc : robinhoodRpcUrl(env.GRYLOO_ROBINHOOD_RPC_URL);
+/** The same shape as the token-list networks' runtime. Robinhood Chain keeps its own functions: its catalog is the Stock Token registry, and its swaps can be paid through 0x. */
+export const robinhoodRuntime = Object.freeze({ mode: robinhoodMainnetMode, ownerExecutionEnabled: robinhoodOwnerExecutionEnabled, endpoint: robinhoodEndpoint, rpc: robinhoodMainnetRpc,
+  catalogFor: robinhoodCatalogFor, swapRuntime: robinhoodSwapRuntime, authoringCatalog: robinhoodAuthoringCatalog });

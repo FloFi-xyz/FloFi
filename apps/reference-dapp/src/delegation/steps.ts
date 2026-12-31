@@ -5,7 +5,7 @@
  * a step requirement is read from the step's own IR nodes (action type, chain, verified asset identities, exact native amounts, slippage)
  * and from the capability registry's adapter for that node. UI labels never enter here.
  */
-import { BITCOIN_MAINNET } from '@defi-workflow-engine/workflow-contracts';
+import { isEvmNativeAsset, BITCOIN_MAINNET } from '@defi-workflow-engine/workflow-contracts';
 import { orcaLiquidityProfile, resolveNodeCapability, uniswapLiquidityProfile } from '@defi-workflow-engine/action-registry';
 import { resolveNetworkAsset } from '../domain/asset-catalogs';
 import { composeWorkflowBound, destinationNetworkFacts, NETWORKS, strategyNetwork, type Composition, type WorkflowComposition } from '../engine/strategy-engine';
@@ -52,10 +52,10 @@ export type WorkflowRequirement = { readonly workflowHash: string; readonly stra
 type Node = Composition['workflow']['nodes'][number];
 type Quantity = { readonly asset: { readonly chainId: string; readonly address?: string; readonly nativeId?: string; readonly decimals: number }; readonly amount: string };
 /**
- * BUILD-FLOFI-UNIVERSAL-WORKFLOW-002: a native asset (ETH on an EVM chain, SOL on Solana) has no contract; it gets the same internal identity
- * the typed bindings use (`engine/workflow-bindings.ts`): the 0xeeee… marker for ETH, the wrapped-SOL mint for SOL. Never a transfer target.
+ * BUILD-FLOFI-UNIVERSAL-WORKFLOW-002: a native asset (an EVM network's own coin, SOL on Solana) has no contract; it gets the same internal identity
+ * the typed bindings use (`engine/workflow-bindings.ts`): the 0xeeee… marker on EVM, the wrapped-SOL mint for SOL. Never a transfer target.
  */
-const NATIVE_IDENTITY = (asset: Quantity['asset']): string | null => asset.nativeId === 'ETH' && asset.chainId.startsWith('eip155:') && asset.decimals === 18
+const NATIVE_IDENTITY = (asset: Quantity['asset']): string | null => isEvmNativeAsset(asset)
   ? '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee' : asset.nativeId === 'SOL' && asset.chainId.startsWith('solana:') && asset.decimals === 9
     ? 'So11111111111111111111111111111111111111112' : null;
 /** P0 universal execution: a bridge's own authored assets (its input, and its output when it names another one), never a fixed label. */
@@ -67,7 +67,7 @@ const EXPLICIT_TOKEN = /^(?:0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})@[0-9]
  * token), else the authored symbol. An authored explicit token (`address@decimals`) without a catalog entry reads as its shortened address.
  */
 function displaySymbol(asset: Quantity['asset'], authored: string): string {
-  if (asset.nativeId === 'ETH' || asset.nativeId === 'SOL') return asset.nativeId;
+  if (asset.nativeId !== undefined && (asset.nativeId === 'SOL' || isEvmNativeAsset(asset))) return asset.nativeId;
   const address = typeof asset.address === 'string' ? asset.address : null;
   if (address) {
     const evm = asset.chainId.startsWith('eip155:'), key = evm ? address.toLowerCase() : address;

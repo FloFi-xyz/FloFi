@@ -13,6 +13,7 @@ import { nextStreamView, streamCopilotAgent, streamedNames, type CopilotStreamVi
 import { interpretedOf, turnMetrics } from '../domain/intelligence/turn-metrics';
 import { pageRead } from '../app/page-reads';
 import { learningApply, learningFeedback, learningObserve, learningStatus } from '../app/learning-action';
+import { nativeCoinOf } from '../domain/network-registry';
 import { learningCopy } from '../domain/copilot-learning-copy';
 import type { LearningStatusView } from '../learning/web-actions';
 import { LEARNING_CHANGED } from './wallet-proof';
@@ -184,7 +185,7 @@ const FEE_READ_MS = 2_500;
 const inTime = async <T,>(work: Promise<T>, ms: number): Promise<T | null> => { let timer: ReturnType<typeof setTimeout> | undefined; try { return await Promise.race([work, new Promise<null>(late => { timer = setTimeout(() => late(null), ms); })]); } catch { return null; } finally { clearTimeout(timer); } };
 const balanceIn = (kept: WalletPortfolio, spend: FundingSpend, asset: string): bigint | null => { const source = amountSource({ asset, network: spend.network.copilot! }), balance = source && amountBalance(kept, source); return balance?.kind === 'READY' ? balance.units : null; };
 /** What the wallet has to pay the network fee of this step with. */
-const feeWalletOf = (kept: WalletPortfolio, spend: FundingSpend): FeeWallet => ({ native: balanceIn(kept, spend, spend.network.chain.startsWith('solana:') ? 'SOL' : 'ETH'),
+const feeWalletOf = (kept: WalletPortfolio, spend: FundingSpend): FeeWallet => ({ native: balanceIn(kept, spend, nativeCoinOf(spend.network.chain)?.symbol ?? ''),
   tokens: ['USDC', 'USDT'].flatMap(symbol => { const source = amountSource({ asset: symbol, network: spend.network.copilot! }), free = balanceIn(kept, spend, symbol); return source?.address && free !== null ? [{ address: source.address, symbol, decimals: source.decimals, free }] : []; }) });
 const opensAccount = (kept: WalletPortfolio, spend: FundingSpend): boolean => spend.output !== null && spend.output.network === spend.network && balanceIn(kept, spend, spend.output.symbol) === 0n;
 /** Whether the page knows who the contacts of `scope` are: a list, even one read a while ago, or the answer that there is none. A session that ended says nothing of the account the page was loaded for. */

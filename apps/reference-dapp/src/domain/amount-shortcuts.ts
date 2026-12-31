@@ -25,6 +25,7 @@ import { stepAssets } from './workflow-sequence';
 import { relativeUnits, type RelativeAmount } from './relative-amount';
 import { NATIVE_FEE_RESERVE } from './native-reserve';
 import { PLATFORM_FEE_BPS, PLATFORM_FEE_DENOMINATOR, PLATFORM_FEE_TREATMENT } from '../platform-fee/policy';
+import { EVM_NETWORK_KEYS } from '@defi-workflow-engine/action-registry';
 
 /** What FloFi is waiting for: the amount of one single action that spends a wallet balance (never a cap on a future output). */
 export type AwaitingAmount = { readonly field: 'amount'; readonly action: 'SWAP' | 'BRIDGE' | 'TRANSFER' | 'SUPPLY'; readonly asset: string;
@@ -41,7 +42,7 @@ export type AmountShortcutKey = '25' | '50' | '75' | 'MAX';
 /** One shortcut: the amount it writes (canonical decimal text, sent as the answer) or null when it cannot be offered. */
 export type AmountShortcut = { readonly key: AmountShortcutKey; readonly units: bigint; readonly amount: string | null };
 
-const PORTFOLIO_NETWORKS: ReadonlySet<string> = new Set<PortfolioNetworkId>(['ethereum', 'base', 'arbitrum-one', 'robinhood', 'solana']);
+const PORTFOLIO_NETWORKS: ReadonlySet<string> = new Set<PortfolioNetworkId>([...EVM_NETWORK_KEYS, 'solana']);
 /** Native coin kept back by a Max, per network (base units, `native-reserve.ts`). A network without a reserve here offers no native Max at all. */
 export { NATIVE_FEE_RESERVE };
 const PERCENT: readonly [AmountShortcutKey, bigint][] = [['25', 25n], ['50', 50n], ['75', 75n]];

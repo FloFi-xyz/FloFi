@@ -16,7 +16,7 @@ import type { Workflow } from './initial-workflow';
 import { lookupAsset } from './intelligence/asset-resolution';
 import { platformFeeAmount } from '../platform-fee/policy';
 import type { FeeWay } from './network-fees';
-import { networkIdentity, type NetworkIdentity } from './network-registry';
+import { nativeCoinOf, networkIdentity, type NetworkIdentity } from './network-registry';
 import { exactAmount } from './node-declaration';
 import { canonicalStablecoin } from './price-assets';
 import { sequenceOrder, stepAssets, type SequenceAsset } from './workflow-sequence';
@@ -52,8 +52,8 @@ export const termNetwork = (key: string): string => key.slice(0, key.indexOf(':'
 function assetOf(asset: SequenceAsset): (TermAsset & { readonly network: NetworkIdentity }) | null {
   const network = networkIdentity(asset.chainId);
   if (!network) return null;
-  const solana = network.chain.startsWith('solana:'), found = lookupAsset(network.key, asset.address === null ? solana ? 'SOL' : 'ETH' : network.catalog ? asset.address : `${asset.address}@${asset.decimals}`);
-  return { asset: termKey(network.key, asset.address), symbol: found.kind === 'FOUND' ? found.identity.symbol : asset.address === null ? solana ? 'SOL' : 'ETH' : `${asset.address.slice(0, 4)}…${asset.address.slice(-4)}`, decimals: asset.decimals, network };
+  const coin = nativeCoinOf(network.chain)?.symbol ?? '', found = lookupAsset(network.key, asset.address === null ? coin : network.catalog ? asset.address : `${asset.address}@${asset.decimals}`);
+  return { asset: termKey(network.key, asset.address), symbol: found.kind === 'FOUND' ? found.identity.symbol : asset.address === null ? coin : `${asset.address.slice(0, 4)}…${asset.address.slice(-4)}`, decimals: asset.decimals, network };
 }
 /** Who a step pays, when that is not its owner. Undefined: it names somebody in a way nobody can read, so the step cannot be agreed to here. */
 function recipientOf(node: Node): string | null | undefined {
@@ -199,9 +199,9 @@ export function agreedFee(terms: AuthorizationTerms, from: number, through: numb
 }
 /** The coin of a network, or a dollar token FloFi knows there. Null: neither, so no fee is paid with it. */
 export function feeAsset(asset: string): { readonly symbol: string; readonly decimals: number } | null {
-  const network = termNetwork(asset), chain = networkIdentity(network)?.chain, solana = chain?.startsWith('solana:');
+  const network = termNetwork(asset), chain = networkIdentity(network)?.chain, coin = nativeCoinOf(chain);
   if (!chain) return null;
-  if (asset === termKey(network, null)) return solana ? { symbol: 'SOL', decimals: 9 } : { symbol: 'ETH', decimals: 18 };
+  if (asset === termKey(network, null)) return coin && { symbol: coin.symbol, decimals: coin.decimals };
   const symbol = canonicalStablecoin(chain, asset.slice(network.length + 1), 6);
   return symbol ? { symbol, decimals: 6 } : null;
 }

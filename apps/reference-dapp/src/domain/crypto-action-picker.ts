@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { METEORA_DLMM_MAINNET_LIQUIDITY as METEORA, AAVE_V3_LENDING_PROFILES, ASSET_SYMBOL, transferAllowsTokens, UNISWAP_LIQUIDITY_PROFILES, baseAssetRegistry, SOLANA_SWAP_RUNTIMES, ORCA_LIQUIDITY_PROFILES, SOLANA_TRANSFER_PROFILES } from '@defi-workflow-engine/action-registry';
 import { createBaseSepoliaReviewContext, createEthereumSepoliaReviewContext, createReviewContext } from '@defi-workflow-engine/reference-linter';
-import { BITCOIN_MAINNET, type Asset, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { isEvmNativeAsset, BITCOIN_MAINNET, type Asset, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { createAuthoredTransfer, transferDetails, TRANSFER_NETWORKS, type TransferNetwork } from './robinhood-transfer-authoring';
 import { classifyWalletEnvironment, type WalletEnvironment } from '../wallet/environment';
 import type { Workflow } from './initial-workflow';
@@ -72,8 +72,8 @@ function solanaExactSwapSide(profile: CryptoPickerProfile, symbol: string, actio
 function profileHasToken(profile: CryptoPickerProfile, symbol: string | undefined, action: CryptoAction): boolean {
   if (!symbol) return false;
   if (solanaExactSwapSide(profile, symbol, action)) return true;
-  // BUILD-FLOFI-BRIDGE-LIVE-FIX-003: a catalog network's native ETH is a swap side of its own (a native swap or a WETH9 wrap/unwrap), never WETH.
-  const nativeSwap = (asset: ReturnType<typeof resolveNetworkAsset>) => action === 'swap' && asset?.kind === 'NATIVE' && asset.symbol === 'ETH';
+  // BUILD-FLOFI-BRIDGE-LIVE-FIX-003: a catalog network's native coin is a swap side of its own (a native swap or a WETH9 wrap/unwrap), never WETH.
+  const nativeSwap = (asset: ReturnType<typeof resolveNetworkAsset>) => action === 'swap' && asset?.kind === 'NATIVE';
   if (profile.tokens.includes(symbol)) { const asset = profile.catalog ? resolveNetworkAsset(profile.chain, { symbol }) : null;
     return !profile.catalog || !erc20Only(action) || asset?.kind !== 'NATIVE' || nativeSwap(asset); }
   if (!profile.catalog || !ASSET_SYMBOL.test(symbol)) return false;
@@ -270,7 +270,7 @@ function followOnAsset(action: CryptoAction, profile: CryptoPickerProfile, outpu
     // A swap unwraps its SOL output. A bridge's wrapped-SOL mint cannot be substituted for native SOL.
     return token?.symbol === 'SOL' && 'address' in output && !swapOutput ? null : token?.symbol ?? null;
   }
-  if ('nativeId' in output) return output.nativeId === 'ETH' && output.decimals === 18 ? 'ETH' : null;
+  if ('nativeId' in output) return isEvmNativeAsset(output) && output.chainId === profile.chain ? output.nativeId : null;
   const asset = resolveNetworkAsset(profile.chain, { address: output.address.toLowerCase() });
   if (!asset || asset.decimals !== output.decimals) return null;
   // A label is safe to seed only when the picker resolves it back to the very same asset.

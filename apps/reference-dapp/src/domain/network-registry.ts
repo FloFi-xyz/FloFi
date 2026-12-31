@@ -4,9 +4,12 @@
  * the chat grammar of catalog networks, the Copilot vocabulary and display labels read it instead of keeping their own network lists.
  * It carries identity only (names, environment, local mark, the identifiers each surface uses); what a network supports stays in the
  * capability and profile registries. Nothing here grants authority: a mainnet entry only marks real funds.
+ *
+ * BUILD-FLOFI-UNIVERSAL-NETWORK-ONBOARDING-001: an EVM mainnet's facts (chain, name, aliases, coin, explorer) are its profile's in action-registry (`EVM_NETWORKS`). Here it only gets
+ * how FloFi shows and reads it. `nativeCoinOf` is the one answer to "what coin is this network's", on every ecosystem.
  */
-import { ARBITRUM_ONE, BASE_MAINNET, ETHEREUM_MAINNET, ETHEREUM_SEPOLIA, ROBINHOOD_CHAIN_MAINNET, ROBINHOOD_CHAIN_TESTNET, SOLANA_DEVNET_CHAIN } from '@defi-workflow-engine/action-registry';
-import { BITCOIN_MAINNET } from '@defi-workflow-engine/workflow-contracts';
+import { EVM_NETWORKS, ETHEREUM_SEPOLIA, ROBINHOOD_CHAIN_TESTNET, SOLANA_DEVNET_CHAIN, type EvmNetworkKey } from '@defi-workflow-engine/action-registry';
+import { BITCOIN_MAINNET, evmNativeNetwork } from '@defi-workflow-engine/workflow-contracts';
 
 export const BITCOIN_MARK = '/brand/crypto/bitcoin.svg';
 
@@ -23,9 +26,6 @@ export type NetworkIdentity = {
   readonly chain: string; readonly name: string;
   /** Other labels surfaces already show for this network ("Arbitrum", "Base (8453)"); never parsed as authority. */ readonly aliases: readonly string[];
   readonly environment: NetworkEnvironment;
-  /** Canonical EVM metadata when registered; presentation fields never flow into workflow semantics. */
-  readonly evm?: { readonly chainId: number; readonly chainHex: string; readonly rpc: string; readonly explorer: string;
-    readonly nativeCurrency: { readonly name: string; readonly symbol: string; readonly decimals: number } };
   /** A local, license-recorded network mark under `public/brand`, or null (a generated monogram is used). */ readonly mark: string | null;
   /** Assets come from a validated official catalog (search reaches the whole catalog; pinned assets always resolve). */ readonly catalog: boolean;
   readonly copilot: CopilotNetworkId | null;
@@ -38,20 +38,22 @@ export type NetworkIdentity = {
 };
 const SOLANA_MAINNET_CHAIN = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
 const network = (value: NetworkIdentity) => Object.freeze({ ...value, aliases: Object.freeze([...value.aliases]) });
+/** An EVM mainnet: its profile's identity, with how FloFi shows it and how a message names it. Its assets come from an official catalog. */
+function evmMainnet(key: EvmNetworkKey, shown: Pick<NetworkIdentity, 'mark' | 'copilot' | 'family' | 'mention' | 'chatName'>): NetworkIdentity {
+  const { chain, name, aliases, environment } = EVM_NETWORKS.named(key)!;
+  return network({ key, chain, name, aliases, environment, catalog: true, ...shown });
+}
 export const NETWORKS: readonly NetworkIdentity[] = Object.freeze([
-  network({ key: 'base', chain: BASE_MAINNET.chain, name: BASE_MAINNET.name, aliases: ['Base (8453)'], environment: 'MAINNET', mark: '/brand/crypto/base.svg',
-    catalog: true, copilot: 'BASE', family: 'base', mention: /\bbase\b(?![\s-]*sepolia)/i, chatName: /Base(?![\s-]*Sepolia)/ }),
+  evmMainnet('base', { mark: '/brand/crypto/base.svg', copilot: 'BASE', family: 'base', mention: /\bbase\b(?![\s-]*sepolia)/i, chatName: /Base(?![\s-]*Sepolia)/ }),
   network({ key: 'base-sepolia', chain: 'eip155:84532', name: 'Base Sepolia', aliases: [], environment: 'TESTNET', mark: '/brand/crypto/base.svg', catalog: false,
     copilot: 'BASE_SEPOLIA', family: 'base', mention: /\bbase[\s-]*sepolia\b/i, chatName: null }),
-  network({ key: 'arbitrum-one', chain: ARBITRUM_ONE.chain, name: ARBITRUM_ONE.name, aliases: ['Arbitrum', 'Arbitrum (42161)', 'ARB network', 'ARB rede'], environment: ARBITRUM_ONE.environment,
-    evm: ARBITRUM_ONE, mark: '/brand/crypto/arbitrum.png', catalog: true, copilot: 'ARBITRUM', family: 'arbitrum',
+  evmMainnet('arbitrum-one', { mark: '/brand/crypto/arbitrum.png', copilot: 'ARBITRUM', family: 'arbitrum',
     // ARB alone is a token. Only an explicit network/rede phrase names the mainnet; Sepolia never does.
     mention: /\barbitrum\b(?![\s-]*(?:one[\s-]*)?sepolia)|\barb\s+(?:network|rede)\b(?![\s-]*sepolia)/i,
     chatName: /(?:Arbitrum(?: One)?|ARB (?:network|rede))(?![\s-]*(?:One[\s-]*)?Sepolia)/ }),
   network({ key: 'arbitrum-sepolia', chain: 'eip155:421614', name: 'Arbitrum Sepolia', aliases: [], environment: 'TESTNET', mark: '/brand/crypto/arbitrum.png',
     catalog: false, copilot: 'ARBITRUM_SEPOLIA', family: 'arbitrum', mention: /\barbitrum[\s-]*sepolia\b/i, chatName: null }),
-  network({ key: 'ethereum', chain: ETHEREUM_MAINNET.chain, name: ETHEREUM_MAINNET.name, aliases: ['Ethereum (1)', 'Ethereum Mainnet', 'Ethereum Mainnet (1)'], environment: 'MAINNET',
-    evm: ETHEREUM_MAINNET, mark: '/brand/crypto/ethereum-network.svg', catalog: true, copilot: 'ETHEREUM', family: 'ethereum',
+  evmMainnet('ethereum', { mark: '/brand/crypto/ethereum-network.svg', copilot: 'ETHEREUM', family: 'ethereum',
     mention: /\bethereum\b(?![\s-]*sepolia)/i, chatName: /Ethereum(?: Mainnet)?(?![\s-]*Sepolia)/ }),
   network({ key: 'ethereum-sepolia', chain: ETHEREUM_SEPOLIA.chain, name: 'Ethereum Sepolia', aliases: ['Ethereum Sepolia (11155111)'], environment: 'TESTNET',
     mark: '/brand/crypto/ethereum-network.svg', catalog: false, copilot: 'ETHEREUM_SEPOLIA', family: 'ethereum', mention: /\bethereum[\s-]*sepolia\b/i, chatName: null }),
@@ -59,8 +61,7 @@ export const NETWORKS: readonly NetworkIdentity[] = Object.freeze([
     catalog: false, copilot: 'SOLANA', family: 'solana', mention: /\bsolana\b(?![\s-]*devnet)/i, chatName: null }),
   network({ key: 'solana-devnet', chain: SOLANA_DEVNET_CHAIN, name: 'Solana Devnet', aliases: [], environment: 'TESTNET', mark: '/brand/crypto/solana.svg',
     catalog: false, copilot: 'SOLANA_DEVNET', family: 'solana', mention: /\bsolana[\s-]*devnet\b/i, chatName: null }),
-  network({ key: 'robinhood', chain: ROBINHOOD_CHAIN_MAINNET.chain, name: 'Robinhood Chain', aliases: ['Robinhood', 'Robinhood Chain (4663)'], environment: 'MAINNET',
-    mark: '/brand/robinhood-avatar.jpg', catalog: true, copilot: 'ROBINHOOD', family: 'robinhood', mention: /\brobinhood(?![\s-]*(?:chain[\s-]*)?testnet)(?:[\s-]*chain)?\b/i, chatName: /Robinhood(?: Chain)?(?![\s-]*Testnet)/ }),
+  evmMainnet('robinhood', { mark: '/brand/robinhood-avatar.jpg', copilot: 'ROBINHOOD', family: 'robinhood', mention: /\brobinhood(?![\s-]*(?:chain[\s-]*)?testnet)(?:[\s-]*chain)?\b/i, chatName: /Robinhood(?: Chain)?(?![\s-]*Testnet)/ }),
   network({ key: 'robinhood-testnet', chain: ROBINHOOD_CHAIN_TESTNET.chain, name: 'Robinhood Chain Testnet', aliases: ['Robinhood Testnet', 'Robinhood Chain Testnet (46630)'],
     environment: 'TESTNET', mark: '/brand/robinhood-avatar.jpg', catalog: false, copilot: 'ROBINHOOD_TESTNET', family: 'robinhood',
     mention: /\brobinhood[\s-]*(?:chain[\s-]*)?testnet\b/i, chatName: /Robinhood(?: Chain)? Testnet/ }),
@@ -72,12 +73,32 @@ const NAMED_ONLY: readonly NetworkIdentity[] = Object.freeze([
   network({ key: 'optimism', chain: 'eip155:10', name: 'Optimism', aliases: ['OP Mainnet'], environment: 'MAINNET', mark: '/brand/crypto/optimism.png',
     catalog: false, copilot: null, family: 'optimism', mention: null, chatName: null }),
 ]);
-const ALL = [...NETWORKS, ...NAMED_ONLY];
+/** A profiled mainnet FloFi has not given a mark and a grammar yet: its own name and a monogram, in no catalog, and nothing a message says reaches it. */
+const UNPRESENTED = EVM_NETWORKS.profiles.filter(profile => !NETWORKS.some(n => n.key === profile.key)).map(({ key, chain, name, aliases, environment }) =>
+  network({ key, chain, name, aliases, environment, mark: null, catalog: false, copilot: null, family: key, mention: null, chatName: null }));
+const ALL = [...NETWORKS, ...NAMED_ONLY, ...UNPRESENTED];
 
 /** The network of a CAIP-2 chain, a display name or alias (case-sensitive, as shown), or a registry key. */
 export function networkIdentity(value: string | null | undefined): NetworkIdentity | null {
   if (!value) return null;
   return ALL.find(n => n.chain === value || n.name === value || n.key === value || n.aliases.includes(value)) ?? null;
+}
+/** How an amount in base units of a chain's own coin is written, by CAIP-2 chain or EVM chain id. A chain without a registered coin keeps the raw units, never ETH. */
+export function nativeUnitOf(chain: string | number): { readonly symbol: string; readonly decimals: number } {
+  const coin = nativeCoinOf(typeof chain === 'number' ? `eip155:${chain}` : chain);
+  return coin ? { symbol: coin.symbol, decimals: coin.decimals } : { symbol: 'base units', decimals: 0 };
+}
+export type NativeCoin = { readonly symbol: string; readonly decimals: number;
+  /** The USD feed it follows, or null: then nothing says what it is worth. A test network's coin has none. */ readonly feed: string | null };
+const SOL: NativeCoin = Object.freeze({ symbol: 'SOL', decimals: 9, feed: 'SOL' }), BTC: NativeCoin = Object.freeze({ symbol: 'BTC', decimals: 8, feed: 'BTC' });
+/** The coin a network's fees and native transfers are paid in, by its chain, key, name or alias. Null: FloFi has none registered for it, and nobody may assume one. */
+export function nativeCoinOf(value: string | null | undefined): NativeCoin | null {
+  const identity = networkIdentity(value), coin = identity && evmNativeNetwork(identity.chain)?.coin;
+  if (!identity) return null;
+  if (identity.family === 'solana') return identity.environment === 'MAINNET' ? SOL : { ...SOL, feed: null };
+  if (identity.key === 'bitcoin') return BTC;
+  const profile = EVM_NETWORKS.of(identity.chain), own = profile?.native ?? coin;
+  return own ? { symbol: own.symbol, decimals: own.decimals, feed: profile?.pricing.feed ?? null } : null;
 }
 export const networkOfCopilot = (id: CopilotNetworkId): NetworkIdentity => ALL.find(n => n.copilot === id)!;
 /**

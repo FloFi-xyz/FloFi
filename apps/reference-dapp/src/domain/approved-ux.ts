@@ -7,6 +7,7 @@
 import { shortTokenDecimal } from './token-amount-display';
 import type { NativeFeeShortfall } from '../user-funded/groups';
 import { networkIdentity } from './network-registry';
+import { EVM_NETWORKS } from '@defi-workflow-engine/action-registry';
 
 /** A network answer as the registry knows it (`Base (8453)` and `Base` name the same network). */
 export const networkOfOption = (option: string) => networkIdentity(option.replace(/ \(\d+\)$/, '').trim());
@@ -78,25 +79,24 @@ export type FeeShortfallView = { readonly network: string; readonly symbol: stri
    * minimum balance (part of `required`); each only when the evidence carries it and it is not zero. Absent on EVM.
    */
   readonly deposits?: string; readonly reserve?: string };
-const NATIVE: Readonly<Record<string, { readonly network: string; readonly symbol: string }>> = Object.freeze({
-  'eip155:1': { network: 'Ethereum', symbol: 'ETH' }, 'eip155:8453': { network: 'Base', symbol: 'ETH' }, 'eip155:42161': { network: 'Arbitrum One', symbol: 'ETH' },
-  'eip155:4663': { network: 'Robinhood Chain', symbol: 'ETH' } });
+const NATIVE: Readonly<Record<string, { readonly network: string; readonly symbol: string; readonly decimals: number }>> = Object.freeze(
+  Object.fromEntries(EVM_NETWORKS.profiles.map(({ chain, name, native }) => [chain, { network: name, symbol: native.symbol, decimals: native.decimals }])));
 /** KAN-20: the one network whose fee evidence is in lamports (a Solana Batch Payment on Solana mainnet-beta: SOL, 9 decimals). */
-const LAMPORTS: Readonly<Record<string, { readonly network: string; readonly symbol: string }>> = Object.freeze({
-  'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp': { network: 'Solana', symbol: 'SOL' } });
+const LAMPORTS: Readonly<Record<string, { readonly network: string; readonly symbol: string; readonly decimals: number }>> = Object.freeze({
+  'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp': { network: 'Solana', symbol: 'SOL', decimals: 9 } });
 /** The blocker panel's three numbers from the server's own evidence; null when the evidence names a network FloFi does not label. */
 export function feeShortfallView(evidence: NativeFeeShortfall | null | undefined): FeeShortfallView | null {
   // EVM evidence is in wei on an EVM network FloFi labels; KAN-20 lamports only on Solana mainnet (9 decimals). Any other pairing is not shown.
   const native = !evidence ? undefined : evidence.unit === 'wei' ? NATIVE[evidence.chainId] : evidence.unit === 'lamports' ? LAMPORTS[evidence.chainId] : undefined;
   if (!evidence || !native) return null;
-  const decimals = evidence.unit === 'lamports' ? 9 : 18;
+  const { decimals, ...named } = native;
   const positive = (value: unknown): value is string => typeof value === 'string' && /^[1-9][0-9]{0,77}$/.test(value);
   const sends = positive(evidence.nativeSpend) ? nativeAmount(evidence.nativeSpend, decimals) : null;
   const alternatives = Array.isArray(evidence.unavailable) ? evidence.unavailable.filter(u => u && u.mechanism === 'CIRCLE_USDC_PAYMASTER' && typeof u.code === 'string')
     .map(u => u.code) : [];
   const solana = evidence.unit === 'lamports' ? { ...positive(evidence.deposits) ? { deposits: nativeAmount(evidence.deposits, decimals) } : {},
     ...positive(evidence.reserve) ? { reserve: nativeAmount(evidence.reserve, decimals) } : {} } : {};
-  return { ...native, owner: evidence.owner, balance: nativeBalance(evidence.balance, decimals), fee: nativeAmount(evidence.maxFee, decimals), sends,
+  return { ...named, owner: evidence.owner, balance: nativeBalance(evidence.balance, decimals), fee: nativeAmount(evidence.maxFee, decimals), sends,
     required: nativeAmount(evidence.required, decimals), missing: nativeAmount(evidence.shortfall, decimals), ...alternatives.length ? { alternatives } : {}, ...solana };
 }
 

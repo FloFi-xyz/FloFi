@@ -23,7 +23,7 @@ import { solanaLendingApyBps } from '@defi-workflow-engine/reference-compiler';
 import { BITCOIN_MAINNET, isSolanaPublicKey, parseBitcoinAddress } from '@defi-workflow-engine/workflow-contracts';
 import type { PriceFeedAsset } from '../automations/price-source.ts';
 import type { DefiPosition, PositionAsset, PositionScan, PositionWallet } from '../domain/defi-positions.ts';
-import { networkIdentity } from '../domain/network-registry.ts';
+import { nativeCoinOf, networkIdentity } from '../domain/network-registry.ts';
 import { peggedAsset } from '../domain/pegged-assets.ts';
 import { centsText, valueCents } from '../domain/portfolio-intelligence.ts';
 import { buildPortfolioSnapshot, discoveredTokenMark, REWARD_PROTOCOLS, type PortfolioSnapshotResult, type SnapshotAsset, type SnapshotHolds, type SnapshotTransit, type SnapshotLiquidated, type SnapshotNetworkCoverage, type SnapshotProtocolRead, type SnapshotRewardsRead, type SnapshotRisk,
@@ -243,7 +243,7 @@ const BITCOIN_ASSET: SnapshotAsset = Object.freeze({ key: 'bitcoin:native', grou
 /** The verified feed an exact asset follows (its own identity on that chain, never its symbol), or null. */
 const priceAddress = (draft: Draft) => draft.pricedAs ?? draft.row.asset.address;
 const feedOf = (chain: string, address: string | null, decimals: number): PriceFeedAsset | null => chain === BITCOIN_MAINNET ? 'BTC'
-  : displayPriceAsset(address === null ? { chainId: chain, nativeId: chain.startsWith('eip155:') ? 'ETH' : 'SOL', decimals } : { chainId: chain, address, decimals });
+  : displayPriceAsset(address === null ? { chainId: chain, nativeId: nativeCoinOf(chain)?.symbol ?? '', decimals } : { chainId: chain, address, decimals });
 function assetOf(network: string, chain: string, asset: { readonly address: string | null; readonly symbol: string; readonly name: string | null; readonly decimals: number; readonly logo: string | null }): SnapshotAsset {
   const address = asset.address === null ? null : chain.startsWith('eip155:') ? asset.address.toLowerCase() : asset.address, key = `${network}:${address ?? 'native'}`;
   return { key, group: feedOf(chain, address, asset.decimals) ?? key, address, symbol: asset.symbol, name: asset.name, decimals: asset.decimals, logo: asset.logo };

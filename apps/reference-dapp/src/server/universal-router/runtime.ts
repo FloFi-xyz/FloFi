@@ -19,6 +19,7 @@ import type { Rpc } from '../public-testnet-service.ts';
 import { robinhoodRpcUrl } from '../robinhood-mainnet.ts';
 import { routerRpcUrl } from '../router-runtime.ts';
 import { bridgeReadRpc } from '../bridge-read-rpc.ts';
+import { evmRpcOverride } from '../evm-rpc-configuration.ts';
 import { createSolanaRpc, solanaRpcOverride } from '../solana-rpc.ts';
 import { createUniversalHttp, type UniversalHttp } from './http.ts';
 import { bitcoinIndexerUrls, createBitcoinReader, type BitcoinReader } from './bitcoin-chain.ts';
@@ -40,14 +41,12 @@ export type UniversalRouterTransport = { readonly evmRpcs: Readonly<Record<strin
   readonly apis: { readonly relay?: string; readonly lifi?: string; readonly mayan?: string; readonly across?: string } };
 export type UniversalRouterRuntime = UniversalRouterTransport & { readonly provenance: UniversalProvenance; readonly executionEnabled: boolean;
   readonly mockedDeployment?: UniversalRouterDeployment; readonly keys: { readonly relay?: string; readonly lifi?: string } };
-const overrideOf = (env: Env, chainId: number) => chainId === 1 ? env.GRYLOO_ETHEREUM_RPC_URL : chainId === 8453 ? env.GRYLOO_BASE_RPC_URL : env.GRYLOO_ARBITRUM_RPC_URL;
 export function universalRouterTransport(mode: 'live' | 'harness', env: Env): UniversalRouterTransport {
   const D = UNIVERSAL_ROUTER_DEPLOYMENT, loop = `http://127.0.0.1:${UNIVERSAL_HARNESS_PORT}`;
   const evmRpcs = Object.fromEntries(Object.values(D.evm).map(d => {
-    const url = mode === 'harness' ? `${loop}/evm/${d.chainId}` : d.chainId === 4663 ? robinhoodRpcUrl(env.GRYLOO_ROBINHOOD_RPC_URL) : routerRpcUrl(overrideOf(env, d.chainId), d.rpc);
+    const url = mode === 'harness' ? `${loop}/evm/${d.chainId}` : d.chainId === 4663 ? robinhoodRpcUrl(evmRpcOverride(d.chainId, env)) : routerRpcUrl(evmRpcOverride(d.chainId, env), d.rpc);
     const client = createBaseSepoliaReadRpc(url, UNIVERSAL_EVM_RPC_METHODS);
-    return [d.chain, mode === 'harness' ? chainBoundRpc(client, d.chainId) : bridgeReadRpc(d.chainId, url, UNIVERSAL_EVM_RPC_METHODS, env,
-      Boolean(d.chainId === 4663 ? env.GRYLOO_ROBINHOOD_RPC_URL : overrideOf(env, d.chainId)))];
+    return [d.chain, mode === 'harness' ? chainBoundRpc(client, d.chainId) : bridgeReadRpc(d.chainId, url, UNIVERSAL_EVM_RPC_METHODS, env, Boolean(evmRpcOverride(d.chainId, env)))];
   }));
   const solanaRpc = createSolanaRpc(mode === 'harness' ? `${loop}/solana` : solanaRpcOverride(env.GRYLOO_SOLANA_RPC_URL, 'UNIVERSAL_RPC_CONFIGURATION_INVALID') ?? D.solana.rpc,
     mode === 'harness');

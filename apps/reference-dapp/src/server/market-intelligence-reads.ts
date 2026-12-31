@@ -11,6 +11,7 @@ import { readMarketAsset } from './market-asset';
 import { robinhoodAuthoringCatalog } from './robinhood-mainnet';
 import { marketDiscoveryCost, marketResearchCost } from './public-request-limit';
 import type { MintProgramReader } from './market-mint-programs';
+import { nativeCoinOf } from '../domain/network-registry';
 
 type NativeView = { chain: string; native: MarketAsset };
 export type MarketActionResult<T> = { ok: true; value: T } | { ok: false; code: string };
@@ -76,7 +77,7 @@ export function marketReadActions(admitted: (cost: number) => Promise<boolean>, 
     if (!network || history === null) return { ok: false, code: 'MARKET_REQUEST_INVALID' };
     if (address === 'native' && network.chain !== SOLANA_MAINNET_CHAIN) {
       if (!await admitted(2)) return LIMITED;
-      const result = await readMarketAsset({ chain: network.chain, asset: 'native', decimals: 18 });
+      const result = await readMarketAsset({ chain: network.chain, asset: 'native', decimals: nativeCoinOf(network.chain)?.decimals ?? null });
       if (result?.kind !== 'FOUND') return { ok: false, code: result ? 'MARKET_DATA_UNAVAILABLE' : 'MARKET_DATA_NOT_CONFIGURED' };
       return { ok: true, value: { chain: network.chain, native: result.asset } };
     }

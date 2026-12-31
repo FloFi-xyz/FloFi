@@ -14,7 +14,7 @@
  * directly, and the portfolio snapshot that sizes amounts is priced
  * by `planningPrices`, so an amount or a rule never depends on DEX Screener.
  */
-import { ARBITRUM_BASE_ASSETS, BASE_BASE_ASSETS, ETHEREUM_BASE_ASSETS, ROBINHOOD_BASE_ASSETS, SOLANA_MAINNET_CHAIN, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
+import { EVM_NETWORKS, SOLANA_MAINNET_CHAIN, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import { onchainNetwork, type OnchainPoolPage } from '../domain/onchain-market.ts';
 import { coinGeckoOnchain, type CoinGeckoOnchainProvider, type OnchainRead } from './coingecko-onchain.ts';
 import { createDexScreener, type DexScreener } from './dexscreener.ts';
@@ -24,7 +24,7 @@ const anchorsOf = (catalog: { readonly assets: readonly { readonly assetClass: s
   .filter(asset => (asset.assetClass === 'WRAPPED_NATIVE' || asset.assetClass === 'STABLECOIN') && asset.address).slice(0, 2).map(asset => asset.address!.toLowerCase());
 /** Each network's wrapped coin and dollar: most of its trading is against one of them. */
 const ANCHORS: Readonly<Record<string, readonly string[]>> = Object.freeze({ [SOLANA_MAINNET_CHAIN]: [SOLANA_MAINNET_TOKENS.SOL.mint, SOLANA_MAINNET_TOKENS.USDC.mint],
-  'eip155:8453': anchorsOf(BASE_BASE_ASSETS), 'eip155:42161': anchorsOf(ARBITRUM_BASE_ASSETS), 'eip155:1': anchorsOf(ETHEREUM_BASE_ASSETS), 'eip155:4663': anchorsOf(ROBINHOOD_BASE_ASSETS) });
+  ...Object.fromEntries(EVM_NETWORKS.profiles.map(({ chain, assets }) => [chain, anchorsOf(assets)])) });
 
 export function createMarketData({ coinGecko = coinGeckoOnchain, dexScreener, holders }: { readonly coinGecko?: CoinGeckoOnchainProvider; readonly dexScreener: DexScreener; readonly holders: SolanaHolderReader }): CoinGeckoOnchainProvider {
   const dexFirst = () => dexScreener.enabled() && coinGecko.plan() !== 'pro';

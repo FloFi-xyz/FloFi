@@ -20,9 +20,10 @@ import type { StepRequirement } from '../delegation/steps.ts';
 import { NETWORKS } from '../engine/strategy-engine.ts';
 import type { GroupStrategy, UserFundedFacts } from '../workflow-runs/execution-groups.ts';
 import { gaslessSwapStep } from '../user-funded/gasless-groups.ts';
+import { nativeCoinOf } from '../domain/network-registry.ts';
 
 export type NativeLaterWarning = {
-  readonly chain: string; readonly network: string; readonly symbol: 'ETH' | 'SOL';
+  readonly chain: string; readonly network: string; /** The network's own coin. */ readonly symbol: string;
   /** The earliest step (0-based) on this chain whose network fee may be paid in a token. */
   readonly after: number;
   /** The later steps (0-based) on this chain whose own flow needs `symbol` for its network fee, in order, with their actions. */
@@ -58,6 +59,5 @@ export function nativeLaterWarnings(steps: readonly Step[], groups: readonly Gro
     if (pay === 'TOKEN') { if (!seen) byChain.set(step.chain, { after: step.index, network: NETWORKS[step.network]?.label ?? step.chain, steps: [] }); continue; }
     if (seen) seen.steps.push({ index: step.index, action: step.action });
   }
-  return [...byChain].filter(([, w]) => w.steps.length > 0).map(([chain, w]) => ({ chain, network: w.network,
-    symbol: chain.startsWith('solana:') ? 'SOL' as const : 'ETH' as const, after: w.after, steps: w.steps }));
+  return [...byChain].filter(([, w]) => w.steps.length > 0).map(([chain, w]) => ({ chain, network: w.network, symbol: nativeCoinOf(chain)?.symbol ?? w.network, after: w.after, steps: w.steps }));
 }

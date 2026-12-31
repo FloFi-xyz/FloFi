@@ -28,7 +28,7 @@ import { useVisiblePoll } from '../state/settlement-sync';
 import { localAmount } from '../domain/token-amount-display';
 import { FUNDING_REFUSAL_TEXT } from '../domain/editor-run';
 import type { eip5792 } from '@defi-workflow-engine/reference-compiler';
-import { SOLANA_MAINNET_TRANSFER } from '@defi-workflow-engine/action-registry';
+import { EVM_NETWORKS, SOLANA_MAINNET_TRANSFER } from '@defi-workflow-engine/action-registry';
 import { BATCH_PAYMENT_ACTION } from '@defi-workflow-engine/workflow-contracts';
 import { pageRead } from '../app/page-reads';
 import { authorizeEditorWorkflow, editorWorkflowExecutionAvailability, reviewEditorWorkflow } from '../app/editor-workflow-execution-action';
@@ -239,7 +239,7 @@ const codeOf = (cause: unknown) => cause instanceof Error && CODE.test(cause.mes
 const OPEN_RUN = ['PENDING', 'RUNNING', 'ATTENTION', 'HALTED'];
 /** A USDC amount (6 decimals) as the owner reads it, rounded up (a cap is never understated). */
 const usdcText = (units: bigint | string) => feeAmountText(String(units), 'token', { symbol: 'USDC', decimals: 6 });
-const EVM_MAINNETS: readonly string[] = ['eip155:1', 'eip155:8453', 'eip155:42161', 'eip155:4663'];
+const EVM_MAINNETS: readonly string[] = EVM_NETWORKS.profiles.map(({ chain }) => chain);
 /** KAN-20: Solana mainnet-beta, the one cluster a Solana Batch Payment runs on. */
 const SOLANA_MAINNET = SOLANA_MAINNET_TRANSFER.chain;
 /**
@@ -1248,7 +1248,7 @@ const fmtTime = (iso: string, language: string) => new Date(iso).toLocaleTimeStr
  * A native fee in wei as ETH by the shared rule of these fee sentences (`feeAmountText`): six significant digits rounded up, so an estimate or a
  * ceiling never reads below itself and a non-zero fee never reads 0 (BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001, R06; formerly cut to 6 decimals).
  */
-const eth = (wei: string) => feeAmountText(wei, 'wei');
+const nativeFeeText = (wei: string, chain: string) => feeAmountText(wei, 'wei', null, 'up', chain);
 /** An Aave health factor (1e18) truncated to 2 decimals: a value below 2 never reads as 2.00. */
 const healthFactor = (wad: string) => { const v = BigInt(wad); return v >= 10n ** 30n ? '∞' : (Number(v / 10n ** 16n) / 100).toFixed(2); };
 /** P07: the amount as recorded, its unit shown as the verified symbol when it is an unlisted Solana mint's short-mint stand-in (display only). */
@@ -1542,7 +1542,7 @@ export function EditorWorkflowRunPanel({ state, view = 'panel', nodes = [], acti
   const groupFee = (fee: NonNullable<RunView['groups'][number]['maxFee']>) => feeAmountText(fee.amount, fee.unit, fee.token ?? null);
   const paidWords = (paid: NonNullable<RunView['groups'][number]['gasPaid']>, chain: string) => paid.paidInToken
     ? tr(chain.startsWith('solana:') ? 'Network fees paid: {0} from your wallet to Pimlico' : 'Network fee paid: {0}', feeAmountText(paid.paidInToken.amount, 'token', paid.paidInToken))
-    : paid.sponsored ? tr('Gas paid by FloFi: {0}', feeAmountText(paid.amount, paid.unit)) : tr('network fees paid: {0}', feeAmountText(paid.amount, paid.unit));
+    : paid.sponsored ? tr('Gas paid by FloFi: {0}', feeAmountText(paid.amount, paid.unit, null, 'up', chain)) : tr('network fees paid: {0}', feeAmountText(paid.amount, paid.unit, null, 'up', chain));
   const circleDetails = (payment: { readonly paymaster: string; readonly entryPoint: string; readonly permitCap: string } | null | undefined) => payment
     ? ` · ${tr('Circle paymaster {0} · EntryPoint {1} · USDC permit cap {2}', payment.paymaster, payment.entryPoint, usdcFee(payment.permitCap))}`
       + ` · ${tr('What is left of the permit cap stays approved to Circle\'s paymaster until your next USDC permit replaces it.')}` : '';
@@ -1559,11 +1559,11 @@ export function EditorWorkflowRunPanel({ state, view = 'panel', nodes = [], acti
       : tr('about {0} in network fees; your wallet pays it in SOL', sol(g.solanaBatch.estimatedFeeLamports))
     : g.fee?.sponsorship === 'REQUIRED' ? tr('Sponsored network fee: FloFi offers to pay it (your wallet must support sponsored fees on this network)')
     // MASTER-002: a fee FloFi fixed (a first use, FloFi Wallet's own batch): the wallet sets none of it.
-    : (g.firstUse || g.ownFee === 'MAXIMUM') && g.fee ? tr(FIRST_USE_CONSENT.FEE, eth(g.fee.maxWei))
-    : g.ownFee && g.fee ? tr(OWN_BATCH_FEE_TODAY, eth(g.fee.estimatedWei), eth(g.fee.maxWei))
-    : g.fee ? tr('about {0} in network fees (up to {1} at today\'s prices; your wallet sets the final fee)', eth(g.fee.estimatedWei), eth(g.fee.maxWei))
-    : run?.groups[g.index]?.maxFee?.unit === 'wei' && !run.groups[g.index]!.maxFee!.estimated ? tr('At most {0} in network fees', eth(run.groups[g.index]!.maxFee!.amount))
-    : run?.groups[g.index]?.maxFee?.unit === 'wei' ? tr('up to {0} in network fees at today\'s prices; your wallet sets the final fee', eth(run.groups[g.index]!.maxFee!.amount))
+    : (g.firstUse || g.ownFee === 'MAXIMUM') && g.fee ? tr(FIRST_USE_CONSENT.FEE, nativeFeeText(g.fee.maxWei, g.chain))
+    : g.ownFee && g.fee ? tr(OWN_BATCH_FEE_TODAY, nativeFeeText(g.fee.estimatedWei, g.chain), nativeFeeText(g.fee.maxWei, g.chain))
+    : g.fee ? tr('about {0} in network fees (up to {1} at today\'s prices; your wallet sets the final fee)', nativeFeeText(g.fee.estimatedWei, g.chain), nativeFeeText(g.fee.maxWei, g.chain))
+    : run?.groups[g.index]?.maxFee?.unit === 'wei' && !run.groups[g.index]!.maxFee!.estimated ? tr('At most {0} in network fees', nativeFeeText(run.groups[g.index]!.maxFee!.amount, run.groups[g.index]!.chain))
+    : run?.groups[g.index]?.maxFee?.unit === 'wei' ? tr('up to {0} in network fees at today\'s prices; your wallet sets the final fee', nativeFeeText(run.groups[g.index]!.maxFee!.amount, run.groups[g.index]!.chain))
     : run?.groups[g.index]?.maxFee?.unit === 'lamports' && !run.groups[g.index]!.maxFee!.token
       ? tr('up to {0} in network fees and account deposits; your wallet pays it in SOL', feeAmountText(run.groups[g.index]!.maxFee!.amount, 'lamports'))
     : run?.groups[g.index]?.maxFee?.token ? tr(tokenFeeKey(run.groups[g.index]!.chain), groupFee(run.groups[g.index]!.maxFee!), run.groups[g.index]!.maxFee!.token!.symbol) : null;
@@ -1767,8 +1767,8 @@ export function EditorWorkflowRunPanel({ state, view = 'panel', nodes = [], acti
     if (g.gasPaid) return paidWords(g.gasPaid, g.chain);
     if (reviewed) return feeWords(reviewed);
     return g.maxFee?.token ? tr(tokenFeeKey(g.chain), groupFee(g.maxFee), g.maxFee.token.symbol)
-      : g.maxFee?.unit === 'wei' && !g.maxFee.estimated ? tr('At most {0} in network fees', eth(g.maxFee.amount))
-      : g.maxFee?.unit === 'wei' ? tr('up to {0} in network fees at today\'s prices; your wallet sets the final fee', eth(g.maxFee.amount))
+      : g.maxFee?.unit === 'wei' && !g.maxFee.estimated ? tr('At most {0} in network fees', nativeFeeText(g.maxFee.amount, g.chain))
+      : g.maxFee?.unit === 'wei' ? tr('up to {0} in network fees at today\'s prices; your wallet sets the final fee', nativeFeeText(g.maxFee.amount, g.chain))
       : g.maxFee?.unit === 'lamports' ? tr('up to {0} in network fees and account deposits; your wallet pays it in SOL', feeAmountText(g.maxFee.amount, 'lamports')) : null;
   };
   const runFlofiFee = (g: RunView['groups'][number]) => {

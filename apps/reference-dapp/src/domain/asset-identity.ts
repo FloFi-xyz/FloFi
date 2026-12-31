@@ -18,7 +18,7 @@
  * Every image mark has the same deterministic monogram (`AssetIdentity.fallback`) to show if the file cannot be loaded.
  * Presentation only: nothing here enters the workflow IR, a hash, a Manifest, a Review or execution.
  */
-import { AAVE_V3_LENDING_PROFILES, NORA_BRS, ROBINHOOD_BASE_ASSETS, SOLANA_MAINNET_CHAIN, SOLANA_MAINNET_TOKENS, TOKEN_LIST_NETWORKS, trustedAssetLogo, type AssetCatalog,
+import { EVM_NETWORKS, AAVE_V3_LENDING_PROFILES, NORA_BRS, SOLANA_MAINNET_CHAIN, SOLANA_MAINNET_TOKENS, trustedAssetLogo, type AssetCatalog,
   type CanonicalAsset } from '@defi-workflow-engine/action-registry';
 import { resolveNetworkAsset } from './asset-catalogs';
 import { BITCOIN_MARK, networkIdentity, type NetworkIdentity } from './network-registry';
@@ -61,9 +61,8 @@ const RESERVE_LABEL_MARKS: Readonly<Record<string, string>> = Object.freeze({
   MKR: '/brand/crypto/tokens/mkr.svg', SNX: '/brand/crypto/tokens/snx.svg', BAL: '/brand/crypto/tokens/bal.svg', '1INCH': '/brand/crypto/tokens/1inch.svg',
   KNC: '/brand/crypto/tokens/knc.svg',
 });
-/** Every code-pinned catalog: each curated token-list network's pinned assets (Base, Arbitrum One, Ethereum) and Robinhood Chain's. */
-export const PINNED_ASSET_CATALOGS: readonly AssetCatalog[] = Object.freeze([...new Map(
-  [...TOKEN_LIST_NETWORKS.map(profile => profile.pinned), ROBINHOOD_BASE_ASSETS].map(catalog => [catalog.chain, catalog] as const)).values()]);
+/** Every code-pinned catalog: each EVM mainnet's own pinned assets. */
+export const PINNED_ASSET_CATALOGS: readonly AssetCatalog[] = Object.freeze(EVM_NETWORKS.profiles.map(({ assets }) => assets));
 const assetKey = (chain: string, address: string | null) => `${chain}|${address ?? 'native'}`;
 /** Code-pinned assets of every pinned catalog: their local mark, keyed by `chain|address` (native assets by `chain|native`). */
 const PINNED_MARKS: ReadonlyMap<string, string> = new Map(PINNED_ASSET_CATALOGS.flatMap(catalog => catalog.assets.flatMap(asset => {

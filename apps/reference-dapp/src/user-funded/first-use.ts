@@ -23,11 +23,12 @@ import { CIRCLE_ESTIMATION_SIGNATURE, entryPointSequence, floFiWalletAccount, ph
   type CircleRuntimeDeps, type CircleSend } from './circle-gas.ts';
 import { assertFirstUseOperation, firstUseFactsOf, firstUseMaxCost, firstUseOperationOf, type FirstUseFacts, type FirstUseGas } from './first-use-facts.ts';
 import { assertUserFundedSubmission } from './gas-payer.ts';
+import { EVM_NETWORKS } from '@defi-workflow-engine/action-registry';
 
 /** The first use's maximum fee price over the gas price, in percent (see the header). */
 export const FIRST_USE_FEE_PERCENT = 150n;
 /** Nitro charges a transaction's L1 data as gas, inside the pre-verification gas: allowed for before the bundler can say how much (Arbitrum One, Robinhood Chain). */
-const NITRO_L1_ALLOWANCE = 400_000n, NITRO: ReadonlySet<number> = new Set([42161, 4663]);
+const NITRO_L1_ALLOWANCE = 400_000n;
 type Artifact = Readonly<Record<string, unknown>>;
 const no = (code: string): CircleResult<never> => ({ ok: false, code });
 const codeOf = (cause: unknown, fallback: string) => cause instanceof Error && /^[A-Z][A-Z0-9_:]{2,100}$/.test(cause.message) ? cause.message : fallback;
@@ -84,7 +85,7 @@ export async function firstUseAttempt(deps: CircleRuntimeDeps, input: CircleAtte
   if (maxFeePerGas <= 0n) return refuse('USER_FUNDED_RPC_UNAVAILABLE');
   const limits = phase1Gas(input, true), key = erc4337.nonceKeyOf(`${input.runId}:g${input.groupIndex}`);
   const gas: FirstUseGas = { verificationGasLimit: limits.verificationGasLimit.toString(), callGasLimit: limits.callGasLimit.toString(),
-    preVerificationGas: (limits.preVerificationGas + (NITRO.has(chainId) ? NITRO_L1_ALLOWANCE : 0n)).toString(), maxFeePerGas: maxFeePerGas.toString(), maxPriorityFeePerGas: priority.toString() };
+    preVerificationGas: (limits.preVerificationGas + (EVM_NETWORKS.of(chainId)?.fees.model === 'NITRO' ? NITRO_L1_ALLOWANCE : 0n)).toString(), maxFeePerGas: maxFeePerGas.toString(), maxPriorityFeePerGas: priority.toString() };
   const maximum = firstUseMaxCost({ gas });
   if (input.fees.balance < maximum + input.nativeSpend) return { ok: false, code: 'USER_FUNDED_INSUFFICIENT_NATIVE_BALANCE', short: { maximum } };
   let sequence: bigint | null, fromBlock: string, callData: string;

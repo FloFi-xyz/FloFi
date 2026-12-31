@@ -12,6 +12,7 @@ import { MOCKED_SWAP_PROGRAM } from './harness/constants.ts';
 import { delegationAavePool, delegationAaveReserve, delegationSwapProfile } from './profiles.ts';
 import type { StepRequirement } from './steps.ts';
 import { AUTOMATION_WALLET, type AutomationWalletNeed } from './automation-wallet.ts';
+import { networkIdentity } from '../domain/network-registry.ts';
 
 /** ADR-0012: the automation wallet is the only one that executes. The two before it are kept to read and revoke what they granted. */
 export const MECHANISMS = ['EVM_ERC7710_METAMASK_V1_3', 'SOLANA_SPL_DELEGATE_V1', AUTOMATION_WALLET] as const;
@@ -30,7 +31,8 @@ export type StepCapability = { readonly ok: true; readonly mechanism: Mechanism;
   | { readonly ok: false; readonly code: string; readonly mechanism: Mechanism | null };
 
 const WSOL = 'So11111111111111111111111111111111111111112';
-const MAINNET = new Set(['eip155:1', 'eip155:8453', 'eip155:42161', 'eip155:4663', 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp']);
+/** Real funds, for every network the registry names: a mainnet added there is refused here until `mainnet` opts it in, never taken for a test network. */
+const isMainnet = (chain: string): boolean => networkIdentity(chain)?.environment === 'MAINNET';
 /**
  * BUILD-FLOFI-UNIVERSAL-SINGLE-AUTH-MAINNET-001: Robinhood Chain has no MetaMask Delegation Framework v1.3.0 deployment (the framework's own
  * deployment list names Ethereum, Base, Arbitrum One and others, not 4663) and no verified EIP-7702 support in FloFi's registries.
@@ -50,7 +52,7 @@ export function stepCapability(step: StepRequirement, mode: CapabilityMode, main
     return refuse(step.strategy.action === 'bridge' && step.strategy.routing === 'across' ? 'DELEGATION_TEMPLATE_NOT_IMPLEMENTED' : 'DELEGATED_TARGET_SCOPE_UNAVAILABLE');
   }
   if (FRAMEWORK_NOT_DEPLOYED.has(step.chain)) return refuse('DELEGATION_FRAMEWORK_NOT_DEPLOYED');
-  if (MAINNET.has(step.chain) && !(evm && mainnet.includes(step.chain))) return refuse('MAINNET_DELEGATION_DISABLED');
+  if (isMainnet(step.chain) && !(evm && mainnet.includes(step.chain))) return refuse('MAINNET_DELEGATION_DISABLED');
   // BUILD-FLOFI-SINGLE-AUTH-WORKFLOW-UX-001: Aave V3 Supply and variable-rate Borrow on an opted-in mainnet market.
   if (evm && (step.action === 'supply' || step.action === 'borrow')) {
     const pool = delegationAavePool(step.chain, mainnet), input = step.inputs[0];

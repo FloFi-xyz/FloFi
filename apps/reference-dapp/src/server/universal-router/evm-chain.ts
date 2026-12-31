@@ -11,6 +11,7 @@ import type { UniversalRoute } from '@defi-workflow-engine/workflow-contracts';
 import { nitroGasLimit, nitroMaxFeePerGas, nitroPostingGas } from '../arbitrum-fees.ts';
 import { started } from '../ordered-reads.ts';
 import { verifyOwnerSubmission, type Rpc } from '../public-testnet-service.ts';
+import { EVM_NETWORKS } from '@defi-workflow-engine/action-registry';
 
 const HEX = /^0x[0-9a-fA-F]*$/, HASH = /^0x[0-9a-f]{64}$/, ADDRESS = /^0x[0-9a-f]{40}$/;
 const fail = (code: string): never => { throw new Error(code); };
@@ -299,10 +300,11 @@ function directTokenPayout(data: string, sender: string, recipient: string, orde
  * now applies to execution gas on those chains only; anywhere else, or with a missing or inconsistent `gasUsedForL1`, it applies to `gasUsed`
  * unchanged (never a looser bound).
  */
-const NITRO_RECEIPT_CHAINS: ReadonlySet<number> = new Set([42161, 421614, 4663, 46630]);
+const NITRO_TEST_CHAINS: ReadonlySet<number> = new Set([421614, 46630]);
+const nitroReceipts = (chainId: number) => EVM_NETWORKS.of(chainId)?.fees.model === 'NITRO' || NITRO_TEST_CHAINS.has(chainId);
 export function executionGasUsed(receipt: Record<string, unknown>, chainId: number): bigint {
   const used = quantity(receipt.gasUsed);
-  if (!NITRO_RECEIPT_CHAINS.has(chainId) || typeof receipt.gasUsedForL1 !== 'string' || !/^0x[0-9a-fA-F]{1,64}$/.test(receipt.gasUsedForL1)) return used;
+  if (!nitroReceipts(chainId) || typeof receipt.gasUsedForL1 !== 'string' || !/^0x[0-9a-fA-F]{1,64}$/.test(receipt.gasUsedForL1)) return used;
   const l1 = BigInt(receipt.gasUsedForL1);
   return l1 <= used ? used - l1 : used;
 }

@@ -21,6 +21,7 @@ import { canonicalJson, domainDigest } from './canonical.ts';
 import type { StepRequirement, WorkflowRequirement } from './steps.ts';
 import { feeAbi, feeFits, feeShape, feeWords, FLAT, NATIVE_ETHER, SWAP_ABI, SWAP_VENUES, withFee, type SwapCall, type SwapFee } from './automation-wallet-swap.ts';
 import { isSolanaCall, SOL_MINT, SOLANA_CHAIN, solanaAsset, solanaRecipient, solanaRules, type SolanaCall, type SolanaCondition } from './automation-wallet-solana.ts';
+import { nativeCoinOf } from '../domain/network-registry.ts';
 
 const D = erc7710;
 const fail = (code: string): never => { throw new Error(code); };
@@ -30,7 +31,7 @@ export const AUTOMATION_WALLET = 'EVM_PRIVY_AUTOMATION_WALLET_V1' as const;
 export const AUTOMATION_WALLET_CHAINS: readonly string[] = Object.freeze(['eip155:1', 'eip155:8453', 'eip155:42161']);
 export const isSolana = (chain: string): boolean => chain === SOLANA_CHAIN;
 /** What pays the network fee, and how many decimals its amounts have. */
-export const feeAsset = (chain: string): { readonly symbol: 'ETH' | 'SOL'; readonly decimals: number } => isSolana(chain) ? { symbol: 'SOL', decimals: 9 } : { symbol: 'ETH', decimals: 18 };
+export const feeAsset = (chain: string): { readonly symbol: string; readonly decimals: number } => { const coin = nativeCoinOf(chain) ?? fail('AUTOMATION_WALLET_CHAIN_UNSUPPORTED'); return { symbol: coin.symbol, decimals: coin.decimals }; };
 /** One wallet written the way its network compares it. */
 export const walletKey = (chain: string, value: string): string => isSolana(chain) ? value : value.toLowerCase();
 
@@ -156,7 +157,7 @@ export function spentOf(scope: Pick<AutomationWalletScope, 'chain' | 'calls'>): 
   const call = scope.calls.at(-1);
   if (!call) return null;
   const at = call.kind === 'UNISWAP_V3_SWAP' ? call.tokenIn : call.kind === 'JUPITER_SWAP' ? call.inputMint : call.kind === 'SOL_TRANSFER' ? SOL_MINT : call.kind === 'SPL_TRANSFER' ? call.mint : call.kind === 'AAVE_V3_SUPPLY' ? call.asset : call.token;
-  const asset: ScopeAsset | null = call.kind === 'UNISWAP_V3_SWAP' && call.native ? { address: NATIVE_ETHER, symbol: 'ETH', decimals: 18, native: true } : listed(scope.chain, at);
+  const asset: ScopeAsset | null = call.kind === 'UNISWAP_V3_SWAP' && call.native ? { address: NATIVE_ETHER, ...feeAsset(scope.chain), native: true } : listed(scope.chain, at);
   return asset && { ...asset, amount: call.amount };
 }
 export function boughtOf(scope: Pick<AutomationWalletScope, 'chain' | 'calls'>): (ScopeAsset & { readonly minimum: string }) | null {

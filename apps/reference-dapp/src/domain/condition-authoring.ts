@@ -12,7 +12,7 @@
  *
  * Pure: no network, wallet or model. What has to be looked up is returned (`ConditionLookup`), and the surface asks again with it.
  */
-import { AAVE_V3_MARKETS, SOLANA_LENDING_PROFILES, solanaLendingAssetOf, SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
+import { EVM_NETWORKS, AAVE_V3_MARKETS, SOLANA_LENDING_PROFILES, solanaLendingAssetOf, SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
 import { canonicalMarketId, expressionText, metricUnit, nativeAsset, type Comparison, type Expression, type HoldingSubject, type Metric, type PositionSubject, type YieldSubject } from '../automations/expression.ts';
 import { MARKET_NETWORKS, type MarketToken } from '../automations/trigger.ts';
 import type { Language } from '../i18n/language.ts';
@@ -29,6 +29,7 @@ import type { CopilotMarketFacts, MarketContext, MarketTokenRef } from './market
 import { networkIdentity } from './network-registry.ts';
 import { onSeveralNetworks } from './price-assets.ts';
 import type { PortfolioSnapshot } from './portfolio-snapshot.ts';
+import { ETHER } from '@defi-workflow-engine/workflow-contracts';
 
 export { conditionLanguage } from './condition-words.ts';
 /** A yield market as the yield service lists it (`/api/automations/markets`). */
@@ -71,7 +72,7 @@ const SCOPE: ReadonlySet<Word['k']> = new Set(['HOLD', 'WHEN', 'ONLY', 'BOTH', '
 /** "None of them", "only one of them", "except", "without": what is beside it says another thing, or the opposite, once it is left out. */
 const TURNS = /(?<![\p{L}\p{N}])(?:none|nenhum\w*|(?:only|just|exactly) one|(?:apenas|so|somente|exatamente) um|except|excluding|exceto|salvo|fora|without|sem|instead|rather|em vez|ao inves|no lugar|outside|against|contra|fails?|failed|stops?|parar|false|falso|opposite|contrario|less|half|metade|senao|otherwise)(?![\p{L}\p{N}])/u;
 const NOTHING: ConditionLookup = { markets: [], portfolio: false, tokens: [] };
-const MAX_QUOTE = 80, PRICED = ['ETH', 'BTC', 'SOL', 'USDC', 'USDT'] as const, ETHER_NETWORKS = new Set(['ethereum', 'base', 'arbitrum-one', 'robinhood']);
+const MAX_QUOTE = 80, PRICED = ['ETH', 'BTC', 'SOL', 'USDC', 'USDT'] as const, ETHER_NETWORKS: ReadonlySet<string> = new Set(EVM_NETWORKS.profiles.filter(({ native }) => native.slip44 === ETHER.slip44).map(({ key }) => key));
 const SOLANA_ONLY = new Set(['kamino lend', 'jupiter lend']);
 const plainWords = (text: string) => text.toLowerCase().replace(/[-_]/g, ' ');
 

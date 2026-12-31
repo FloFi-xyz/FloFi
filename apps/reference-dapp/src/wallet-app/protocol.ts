@@ -119,7 +119,7 @@ export function parseEvmTypedData(value: unknown): EvmTypedData | null {
   try { size = JSON.stringify(r).length; } catch { return null; }
   return size <= 65_536 ? { types: types as EvmTypedData['types'], domain, primaryType: r.primaryType, message } : null;
 }
-const AUTHORIZATION_CHAINS: ReadonlySet<number> = new Set([1, 8453, 42161, 4663]);
+export const AUTHORIZATION_CHAINS: ReadonlySet<number> = new Set([1, 8453, 42161, 4663]);
 /** A strictly shaped authorization tuple (exact keys; one of FloFi Wallet's mainnets, never chain 0; an address; a uint64 decimal nonce). */
 export function parseEvmAuthorization(value: unknown): EvmAuthorization | null {
   const r = record(value);

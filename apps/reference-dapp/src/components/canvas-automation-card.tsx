@@ -28,7 +28,7 @@ import { currentFloFiPrivy } from '../accounts/privy-context';
 import { useCanvasAutomation, type CanvasAutomationController } from '../state/canvas-automation';
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import { MARKET_ASSETS } from '../domain/market-overview';
-import { networkIdentity } from '../domain/network-registry';
+import { nativeCoinOf, networkIdentity } from '../domain/network-registry';
 import { solanaDisplayAsset } from '../domain/solana-asset-catalog';
 import { AssetPicker, PICKER_EXIT_MS } from '../appv2/asset-picker';
 import { Icon, paths } from '../appv2/icons';
@@ -110,7 +110,7 @@ type PanelRules = { readonly id: string; readonly networkKey: string; readonly n
   readonly coins?: Parameters<typeof AssetPicker>[0]['coins'];
   /** Absent where the network is the linked operation's. */ browse?: ((key: string | null) => void) | undefined; collapse(): void };
 /** The network an automation asset's native coin is browsed on, and the coin of a network. */
-const nativeOf = (key: string | null | undefined) => key === 'bitcoin' ? 'BTC' : key === 'solana' ? 'SOL' : 'ETH';
+const nativeOf = (key: string | null | undefined) => key ? nativeCoinOf(key)?.symbol ?? '' : 'ETH';
 /** The Canvas's own token selector beside the card, for any asset field of it: the networks' catalogs, a search by address, and the network's native coin. */
 function assetPanel({ id, networkKey, networks, symbol, selected, exact, native, nativeAllowed, chooseNative, accept, choose, solana, coins, browse, collapse }: PanelRules) {
   const network = tokenNetwork(networkKey), pick = (token: AutomationToken | null) => { if (token && accept(token)) choose(token); };
@@ -159,8 +159,8 @@ function useAutomationPicker(automation: CanvasAutomationController, card: Autom
     <Chevron/>
   </button>}</Field>;
   const watches = priceAssets(automation), exact = !price || watches.exact;
-  const network = tokenNetwork(browse), native = nativeOf(browse);
-  const nativeAllowed = !price || watches.observable.includes(native) && (!route || route.asset !== 'TOKEN' && observedOf(route.asset) === native);
+  const network = tokenNetwork(browse), native = nativeOf(browse), observed = watches.observable.find(asset => asset === native);
+  const nativeAllowed = !price || observed !== undefined && (!route || route.asset !== 'TOKEN' && observedOf(route.asset) === native);
   const accept = (item: AutomationToken) => {
     if (item.network !== network?.key || !exact) return false;
     if (price) return !route || Boolean(routeOfToken(route, item));
@@ -174,7 +174,7 @@ function useAutomationPicker(automation: CanvasAutomationController, card: Autom
     collapse: () => { setBrowse(null); trigger.current?.focus({ preventScroll: true }); },
     chooseNative: () => {
       if (!nativeAllowed) return;
-      if (price) automation.edit({ asset: native, token: undefined });
+      if (price) { if (observed) automation.edit({ asset: observed, token: undefined }); }
       else if (network && native !== 'BTC') automation.choosePurchase({ network: network.key, native });
     },
     choose: item => { if (price) automation.edit({ token: item }); else automation.choosePurchase(item); },

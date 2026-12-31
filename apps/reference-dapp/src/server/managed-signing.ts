@@ -16,7 +16,7 @@
  * The summary is built from the server's Review only (amounts, minimum received, recipients, fees, expiry), never from request fields.
  * Nothing here signs, broadcasts or writes; claims (one signature and one broadcast per attempt) are the caller's.
  */
-import { aaveReserveProfile, JUPITER_PERPS_MAINNET, JUPITER_SOLANA_MAINNET, routerProfileFor, SOLANA_MAINNET_TRANSFER } from '@defi-workflow-engine/action-registry';
+import { aaveReserveProfile, EVM_NETWORKS as EVM_PROFILES, JUPITER_PERPS_MAINNET, JUPITER_SOLANA_MAINNET, routerProfileFor, SOLANA_MAINNET_TRANSFER } from '@defi-workflow-engine/action-registry';
 import { base58Encode, circlePaymaster, eip712, erc4337, erc7710, parseRlpInteger, parseSolanaWire, rlpBytes, rlpDecode, rlpList, solanaSignerSlot, verifyEd25519 } from '@defi-workflow-engine/reference-compiler';
 import { circleFactsOf, circleGasPayment, circleOperationTypedData, circlePermitOf, circleUpgradeAuthorization, circleUserOpHash,
   type CircleFacts } from '../user-funded/circle-facts.ts';
@@ -47,6 +47,7 @@ import type { OrcaLiquidityRecord } from './orca-liquidity-service.ts';
 import type { JupiterPerpsRecord } from './jupiter-perps-service.ts';
 import { lendingEip1559Transaction } from '../wallet/flofi-lending-transaction.ts';
 import { universalNetworkOfChain, SOLANA_MAINNET } from '@defi-workflow-engine/workflow-contracts';
+import { nativeUnitOf, nativeCoinOf } from '../domain/network-registry.ts';
 
 export { decodeSignedEip1559, type ManagedEvmTransaction } from './managed-evm-transaction.ts';
 
@@ -121,6 +122,10 @@ export function units(amount: unknown, decimals: number, symbol: string): string
   const fraction = decimals ? padded.slice(-decimals).replace(/0+$/, '') : '';
   return `${whole}${fraction ? `.${fraction}` : ''} ${symbol}`.trim();
 }
+/** Said beside a fee where the network charges for posting to Ethereum on top of gas × price: there the line is not the whole maximum. */
+const l1Beside = (chainId: number): string => EVM_PROFILES.of(chainId)?.fees.model === 'OP_STACK' ? ' before the L1 data fee' : '';
+/** Base units of the coin of an EVM network, as the person reads them before signing. */
+const nativeUnits = (chainId: number, amount: unknown): string | null => { const coin = nativeUnitOf(chainId); return units(amount, coin.decimals, coin.symbol); };
 const percent = (bps: unknown) => typeof bps === 'number' && Number.isSafeInteger(bps) && bps >= 0 && bps <= 10_000 ? `${(bps / 100).toFixed(2)}%` : null;
 const short = (value: string) => value.length > 14 ? `${value.slice(0, 6)}…${value.slice(-4)}` : value;
 type Line = { label: string; value: string };
@@ -316,12 +321,12 @@ async function evmTransfer(flow: SigningFlow, runId: string, run: TransferRecord
   if (!await deps.managed('evm', owner)) return refuse(NO_MATCH);
   const expires = Date.parse(review.expiresAt);
   if (!Number.isFinite(expires) || expires <= now) return refuse('FLOFI_WALLET_REVIEW_EXPIRED');
-  const token = review.asset;
+  const token = review.asset, coin = nativeUnitOf(network.chainId);
   const summaryLines = lines(
-    ['You send', token ? units(review.value, token.decimals, `(token ${short(token.token)})`) : units(review.value, 18, 'ETH')],
+    ['You send', token ? units(review.value, token.decimals, `(token ${short(token.token)})`) : units(review.value, coin.decimals, coin.symbol)],
     ['Token contract', token?.token],
     ['Recipient', review.recipient],
-    ['Max network cost', units(review.feeBudget, 18, 'ETH')],
+    ['Max network cost', units(review.feeBudget, coin.decimals, coin.symbol)],
     ['Nonce', BigInt(attempt.nonce).toString()]);
   if (!summaryLines) return refuse(NO_MATCH);
   return { ok: true, value: { attempt: `${flow}:${runId}:TRANSFER:${attempt.nonce}`, owner, expiresAtMs: expires, evm: { chainId: network.chainId, tx: fields.tx },
@@ -349,7 +354,7 @@ async function evmSwap(flow: SigningFlow, runId: string, run: PublicRun, request
   const inDecimals = sideDecimals(q.inputDecimals, q.inputSymbol), outDecimals = sideDecimals(q.outputDecimals, q.outputSymbol);
   if (inDecimals === null || outDecimals === null) return refuse('FLOFI_WALLET_FLOW_NOT_SUPPORTED');
   // On Base (OP Stack) the L1 data fee is charged on top of gas × maxFeePerGas: the line says so instead of calling it a maximum.
-  const fee = units(fields.tx.gas * fields.tx.maxFeePerGas, 18, 'ETH'), l1 = network.chainId === 8453 ? ' before the L1 data fee' : '';
+  const fee = nativeUnits(network.chainId, fields.tx.gas * fields.tx.maxFeePerGas), l1 = l1Beside(network.chainId);
   // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P08): `amountIn` is what the pool receives. The owner approves and pays that amount plus FloFi's fee, in the same
   // transaction, as the service builds it and the page checks it for every wallet (`swapWalletRequestMatches`).
   const platformFee = q.conversion ? 0n : BigInt(q.platformFee?.amount ?? '0'), gross = BigInt(q.amountIn) + platformFee;
@@ -418,7 +423,7 @@ async function evmReviewedRequest(flow: SigningFlow, runId: string, reviewed: { 
   if (!await deps.managed('evm', owner)) return refuse(NO_MATCH);
   if (!Number.isFinite(reviewed.expires) || reviewed.expires <= now) return refuse('FLOFI_WALLET_REVIEW_EXPIRED');
   // On Base (OP Stack) the L1 data fee is charged on top of gas × maxFeePerGas: the line says so instead of calling it a maximum.
-  const summaryLines = lines(...reviewed.details, [`Max network fee${network.chainId === 8453 ? ' before the L1 data fee' : ''}`, units(fields.tx.gas * fields.tx.maxFeePerGas, 18, 'ETH')],
+  const summaryLines = lines(...reviewed.details, [`Max network fee${l1Beside(network.chainId)}`, nativeUnits(network.chainId, fields.tx.gas * fields.tx.maxFeePerGas)],
     ['Nonce', nonce.toString()]);
   if (!summaryLines) return refuse(NO_MATCH);
   return { ok: true, value: { attempt: reviewed.attempt, owner, expiresAtMs: reviewed.expires, evm: { chainId: network.chainId, tx: fields.tx },
@@ -449,11 +454,11 @@ async function universalEvmBridge(flow: 'universal-evm-bridge', runId: string, r
     action: purpose === 'APPROVAL' ? 'Token approval' : purpose === 'UNWRAP' ? 'Unwrap WETH' : 'Cross-chain bridge',
     details: purpose === 'APPROVAL' ? [...approvalLines(call.data, input, bridge), ['Provider', provider]]
       : purpose === 'UNWRAP' ? [['Unwrap', units(route.inputAmount, 18, 'WETH')], ['For', bridge], ['Provider', provider]]
-      : [['You send', units(route.inputAmount, input.decimals, unwrapped ? 'ETH' : input.symbol)], ['Destination network', destination], ['Recipient', review.recipient],
+      : [['You send', units(route.inputAmount, input.decimals, unwrapped ? nativeCoinOf(review.intent.sourceChain)?.symbol ?? input.symbol : input.symbol)], ['Destination network', destination], ['Recipient', review.recipient],
         ['Expected to receive', units(route.expectedOutput, output.decimals, output.symbol)], ['Minimum received', units(route.minimumOutput, output.decimals, output.symbol)],
         ['Max slippage', percent(review.intent.slippageBps)],
-        // A token deposit that also carries ETH pays the bridge protocol's message with it.
-        ['ETH sent with the deposit', value !== null && value > 0n && input.kind === 'TOKEN' && !unwrapped ? units(value, 18, 'ETH') : undefined],
+        // A token deposit that also carries the network's coin pays the bridge protocol's message with it.
+        [`${nativeUnitOf(src.chainId).symbol} sent with the deposit`, value !== null && value > 0n && input.kind === 'TOKEN' && !unwrapped ? nativeUnits(src.chainId, value) : undefined],
         ...mayanAuctionLines(route).map(line => [line.label, line.value] as const), ['Provider', provider]] }, request, deps, now);
 }
 /** P05: the certified Router's approval or deposit on exactly its flow's mainnet route. The testnet route has no signing flow. */
@@ -723,7 +728,7 @@ function operationLines(run: CircleSigningRun['run'], prepared: Readonly<Record<
     if (!payments.length && !others.length) return null;
     const fees = group.calls.flatMap((call): [string, string | null][] => {
       if (call.kind !== 'PLATFORM_FEE') return [];
-      const token = call.token?.toLowerCase(), ref = token ? steps.flatMap(s => [...s.inputs, ...s.outputs]).find(r => r.address.toLowerCase() === token) : { decimals: 18, symbol: 'ETH' };
+      const token = call.token?.toLowerCase(), ref = token ? steps.flatMap(s => [...s.inputs, ...s.outputs]).find(r => r.address.toLowerCase() === token) : nativeUnitOf(chainId);
       return [['FloFi fee', ref ? units(call.amount, ref.decimals, ref.symbol) : null]];
     });
     return [...payments.length ? [['You send', [...totals.values()].map(t => units(t.amount.toString(), t.decimals, t.symbol)).join(' and ')] as const] : [], ...fees, ...others, ...payments];
@@ -785,9 +790,9 @@ async function circleGroupSigning(flow: SigningFlow, runId: string, loaded: Circ
     bound = kind === 'permit' ? (c as CircleFacts).permitNonce : circleUserOpHash(c, network.chainId, stagedOperationOf(c, address));
   }
   if (!await deps.managed('evm', address)) return refuse(NO_MATCH);
-  // What the fee may take at most, in the words of who takes it: Circle, in USDC; or the EntryPoint, in ETH, keeping what it does not use as a deposit.
-  const cap = isFirstUse(c) ? units((c.stage === 'OPERATION' ? firstUseMaxCost(c) : c.maximum).toString(), 18, 'ETH') : units(circleGasPayment(c).maxFee.amount, circleGasPayment(c).maxFee.decimals, 'USDC');
-  const feeLine: readonly [string, string | null] = ['Network fee', cap === null ? null : isFirstUse(c) ? `At most ${cap}, from your ETH; what it does not use stays as this address's deposit in the EntryPoint`
+  // What the fee may take at most, in the words of who takes it: Circle, in USDC; or the EntryPoint, in the network's coin, keeping what it does not use as a deposit.
+  const cap = isFirstUse(c) ? nativeUnits(network.chainId, (c.stage === 'OPERATION' ? firstUseMaxCost(c) : c.maximum).toString()) : units(circleGasPayment(c).maxFee.amount, circleGasPayment(c).maxFee.decimals, 'USDC');
+  const feeLine: readonly [string, string | null] = ['Network fee', cap === null ? null : isFirstUse(c) ? `At most ${cap}, from your ${nativeUnitOf(network.chainId).symbol}; what it does not use stays as this address's deposit in the EntryPoint`
     : `At most ${cap}, paid from your USDC through Circle`];
   const moves = kind === 'operation' ? operationLines(run, prepared, c, network.chainId, address) : [];
   if (!moves) return refuse(NO_MATCH);
@@ -851,7 +856,7 @@ async function walletBatchSigning(flow: SigningFlow, runId: string, loaded: Circ
   const steps = g.stepTo - g.stepFrom + 1;
   const summaryLines = moves && lines(['Batch', `${steps === 1 ? '1 step' : `${steps} steps`} on ${network.network} in one transaction: all of it or nothing`],
     // On Base (OP Stack) the L1 data fee is charged on top of gas × maxFeePerGas: the line says so instead of calling it a maximum.
-    [`Max network fee${network.chainId === 8453 ? ' before the L1 data fee' : ''}`, units(BigInt(bound.gas) * BigInt(bound.maxFeePerGas), 18, 'ETH')],
+    [`Max network fee${l1Beside(network.chainId)}`, nativeUnits(network.chainId, BigInt(bound.gas) * BigInt(bound.maxFeePerGas))],
     ...bound.authorization ? [['Upgrade', `This address becomes a smart account in the same transaction (${short(facts.delegate)}), as you agreed in FloFi`] as const] : [], ...moves,
     ['Contract', `Your own address, a smart account (${short(facts.delegate)})`]);
   if (!summaryLines) return refuse(NO_MATCH);
@@ -958,7 +963,7 @@ async function operationRevoke(flow: SigningFlow, runId: string, loaded: CircleS
   if (!await deps.managed('evm', owner)) return refuse(NO_MATCH);
   const tx = fields.tx, { g } = match, expires = now + REVOKE_WINDOW_MS;
   const summaryLines = lines(['Cancels', `The operation you signed for ${g.stepFrom === g.stepTo ? `step ${g.stepFrom + 1}` : `steps ${g.stepFrom + 1} to ${g.stepTo + 1}`}`],
-    ['Funds moved', 'None'], ['Contract', `EntryPoint ${match.entryPoint}`], ['Max network cost', units(tx.gas * tx.maxFeePerGas, 18, 'ETH')]);
+    ['Funds moved', 'None'], ['Contract', `EntryPoint ${match.entryPoint}`], ['Max network cost', nativeUnits(network.chainId, tx.gas * tx.maxFeePerGas)]);
   if (!summaryLines) return refuse(NO_MATCH);
   return { ok: true, value: { attempt: `${flow}:${runId}:g${g.groupIndex}:${tx.nonce}:${tx.maxFeePerGas}:${tx.maxPriorityFeePerGas}:w${Math.floor(now / REVOKE_WINDOW_MS)}`, owner, expiresAtMs: expires, evm: { chainId: network.chainId, tx },
     summary: { flow: flow as SigningSummary['flow'], runId, network: network.network, chain, realFunds: true, action: 'Cancel a signed operation', owner, lines: summaryLines,

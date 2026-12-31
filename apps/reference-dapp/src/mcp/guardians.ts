@@ -14,7 +14,7 @@
  */
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { scheduleText } from '../automations/explain.ts';
-import { nativeAsset, networkName, say } from '../automations/expression.ts';
+import { networkName, say } from '../automations/expression.ts';
 import { GUARDIAN_LIFECYCLE, AUTHORED_METRICS, GUARDIAN_LIMITS, GUARDIAN_MODES, GUARDIAN_RECIPES, GUARDIAN_TARGET, GUARDIAN_TYPE_WORDS, GUARDIAN_TYPES, scopeNames, guardianMetrics, guardianPreset, guardianText, guardianTypeText,
   type GuardianExpression } from '../automations/guardian.ts';
 import { MARKET_NETWORKS } from '../automations/trigger.ts';
@@ -25,7 +25,7 @@ import { guardianCondition, guardianEditedBy, guardianMode, guardianNowhere, gua
 import { groupGuardians, guardianRefs, guardianSettings, outcomeText, scopeLine, statusLabel, typeLabel, type GuardianEntry } from '../domain/guardian-view.ts';
 import { COLLECT_BRIDGE_SIGNATURES } from '../domain/guardian-prepare-text.ts';
 import { translate } from '../i18n/translate.ts';
-import { networkIdentity } from '../domain/network-registry.ts';
+import { nativeCoinOf, networkIdentity } from '../domain/network-registry.ts';
 import { PEGS } from '../domain/pegged-assets.ts';
 import { PORTFOLIO_PROTOCOLS, type PortfolioNetwork, type PortfolioProtocol } from '../domain/portfolio-intent.ts';
 import { shortAddress } from '../domain/wallet-portfolio.ts';
@@ -107,7 +107,7 @@ async function guardiansOf(port: AutomationReadPort, owners: readonly McpWalletO
 /** An asset of a scope by its symbol, or null when FloFi's lists do not name it. Never its address. */
 function assetName(key: string): string | null {
   const [network, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)], chain = networkIdentity(network)?.chain ?? '';
-  const found = id === 'native' ? null : resolveAssetReference(chain, id), symbol = id === 'native' ? nativeAsset(network).symbol : PEGS.get(key)?.symbol ?? (found?.kind === 'FOUND' ? found.asset.symbol : null);
+  const found = id === 'native' ? null : resolveAssetReference(chain, id), symbol = id === 'native' ? nativeCoinOf(chain)?.symbol ?? null : PEGS.get(key)?.symbol ?? (found?.kind === 'FOUND' ? found.asset.symbol : null);
   return symbol && `${symbol} (${networkName(network)})`;
 }
 /** Where it looks, as its owner chose it. Of one position it says only that it is one: its protocol and network are part of what the wallet holds. */

@@ -13,11 +13,11 @@ import { inOrder, started, withReadScope } from './ordered-reads.ts';
 import { createHash, randomBytes } from 'node:crypto';
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { ARBITRUM_ONE, ARBITRUM_ONE_TRANSFER, BASE_MAINNET_TRANSFER, ETHEREUM_MAINNET_TRANSFER, ROBINHOOD_MAINNET_TRANSFER, baseAssetRegistry, catalogAsset, referenceRegistry, resolveWorkflowCapability, uniswapV3PoolAddress, type AssetCatalog, type CanonicalAsset } from '@defi-workflow-engine/action-registry';
+import { EVM_NETWORKS, ARBITRUM_ONE, baseAssetRegistry, catalogAsset, referenceRegistry, resolveWorkflowCapability, uniswapV3PoolAddress, type AssetCatalog, type CanonicalAsset } from '@defi-workflow-engine/action-registry';
 import { createBaseSepoliaReviewContext, createReviewContext, reviewContextForChain, validateAuthoringWorkflow } from '@defi-workflow-engine/reference-linter';
 import type { IntegratedFeePlan } from '../platform-fee/integrated-leg.ts';
 import { encodeNativeSwap, encodeSwap, encodeSwapWithPlatformFee, encodeWethDeposit, encodeWethWithdraw, erc7710, ownerAccountCode, toHex } from '@defi-workflow-engine/reference-compiler';
-import { catalogSwapKind, hashArtifactBytes, isCatalogSwapNode, isReferencePairSwap, l1FeeReviewBound, networkFeeWithinAuthorization, readCatalogSwapNode, type CatalogAssetRef, type CatalogSwapFields, type EvidenceBundle, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { evmNativeAsset, catalogSwapKind, hashArtifactBytes, isCatalogSwapNode, isReferencePairSwap, l1FeeReviewBound, networkFeeWithinAuthorization, readCatalogSwapNode, type CatalogAssetRef, type CatalogSwapFields, type EvidenceBundle, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { validateArtifact } from '@defi-workflow-engine/workflow-contracts/schemas';
 import { createFileExecutionStorage, discoverTransferByNonce, utf8, type ExecutionStorage } from '@defi-workflow-engine/reference-executor';
 import { BASE_SEPOLIA, NATIVE_ETH, ownerBoundSwapReview, publicSwapProfile, quoteDecimals, reviewedSwapRequest, swapProfile, type CatalogSwapProfile, type PairSwapProfile, type SwapProfile } from '../domain/public-testnet-swap.ts';
@@ -406,8 +406,7 @@ const quoteData = (a: string, b: string, amount: bigint, fee: number) => callDat
  * BUILD-FLOFI-FINOPS-AUTOMATED-SYNC-002 P0: a public mainnet swap is reconciled at the same confirmation depth as a transfer on that
  * network. Until then its receipt is re-read (and re-checked for canonical inclusion) on every observation; nothing is recorded.
  */
-export const MAINNET_SWAP_CONFIRMATIONS: Readonly<Record<number, number>> = Object.freeze(Object.fromEntries([BASE_MAINNET_TRANSFER, ARBITRUM_ONE_TRANSFER,
-  ETHEREUM_MAINNET_TRANSFER, ROBINHOOD_MAINNET_TRANSFER].map(profile => [profile.chainId, profile.minimumConfirmations])));
+export const MAINNET_SWAP_CONFIRMATIONS: Readonly<Record<number, number>> = Object.freeze(Object.fromEntries(EVM_NETWORKS.profiles.map(({ chainId, confirmations }) => [chainId, confirmations])));
 /** Public or unlabelled catalog runs use the mainnet depth (fail closed); only a MOCKED runtime may inject its own for tests. */
 function swapConfirmations(P: SwapProfile, provenance: 'PUBLIC_MAINNET' | 'MOCKED' | undefined, runtime: CatalogSwapRuntime | undefined): number {
   if (P.kind !== 'CATALOG') return 0;
@@ -1389,10 +1388,10 @@ const deploymentFactsOf = (runtime: CatalogSwapRuntime): DeploymentFactCache | n
 const sha256Hex = (code: string) => createHash('sha256').update(Buffer.from(code.slice(2), 'hex')).digest('hex');
 /** One side of a catalog swap: the current official catalog must still map the authored identity exactly. */
 function catalogSide(catalog: AssetCatalog, ref: CatalogAssetRef, side: 'input' | 'output'): CanonicalAsset {
-  // BUILD-FLOFI-BRIDGE-LIVE-FIX-003: the network's native ETH, by the catalog's own NATIVE entry (never its WETH).
+  // BUILD-FLOFI-BRIDGE-LIVE-FIX-003: the network's native coin, by the catalog's own NATIVE entry (never its wrapped form).
   if (ref.address === null) {
-    const native = catalogAsset(catalog, { symbol: 'ETH' });
-    if (!native || native.kind !== 'NATIVE' || native.decimals !== 18 || native.chain !== catalog.chain) fail('CATALOG_ASSET_IDENTITY_CHANGED');
+    const coin = evmNativeAsset(catalog.chain, 'CATALOG_ASSET_IDENTITY_CHANGED'), native = catalogAsset(catalog, { symbol: coin.nativeId });
+    if (!native || native.kind !== 'NATIVE' || native.decimals !== coin.decimals || native.chain !== catalog.chain) fail('CATALOG_ASSET_IDENTITY_CHANGED');
     return native;
   }
   const asset = catalogAsset(catalog, { address: ref.address });
@@ -2481,8 +2480,8 @@ function createPublicTestnetCore(rpcFor: (profile: SwapProfile) => Rpc, now: () 
           { ...a, nativeAfter: nativeAfter.toString() } : a) };
         const journalHeadHash = digest(canonical(run));
         const receiptHash = digest(canonical(raw));
-        const nativeAsset = { chainId: P.chainRef, nativeId: 'ETH', decimals: 18 };
-        // Native ETH is reconciled as the native asset, never as WETH9 or the EIP-7528 marker.
+        const nativeAsset = evmNativeAsset(P.chainRef);
+        // The native coin is reconciled as the native asset, never as WETH9 or the EIP-7528 marker.
         const inputAsset = run.quote.inputToken === NATIVE_ETH ? nativeAsset : { chainId: P.chainRef, address: run.quote.inputToken, decimals: quoteDecimals(run.quote, 'input') };
         const outputAsset = run.quote.outputToken === NATIVE_ETH ? nativeAsset : { chainId: P.chainRef, address: run.quote.outputToken, decimals: quoteDecimals(run.quote, 'output') };
         const reconciliation = { balances: [{ asset: inputAsset, amount: inputAfter.toString() },

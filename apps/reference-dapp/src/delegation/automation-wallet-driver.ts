@@ -16,7 +16,7 @@
  * Where the FloFi fee is collected (BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-003) it is in the swap's own transaction, and what is quoted, swapped and held against the minimum is the net amount.
  * It counts as received only when that transaction's own events show it reached the treasury: a swap that failed has none, and reading the same receipt again finds the same one.
  */
-import { AAVE_V3_POOL_UPGRADES } from '@defi-workflow-engine/action-registry';
+import { AAVE_V3_POOL_UPGRADES, EVM_NETWORKS } from '@defi-workflow-engine/action-registry';
 import { assertSupplyCap, erc7710, readSupplyState, reserveFlags, type SupplyRpc } from '@defi-workflow-engine/reference-compiler';
 import { assertExecutionEnabled } from '../server/execution-guard.ts';
 import { feeOfCalls, maxFeeOf, SUPPLY_GAS, SWAP_GAS, withMargin, AUTOMATION_WALLET, automationReserve, chainIdOf, encodeCall, isSolana, targetOf, type AutomationWalletNeed } from './automation-wallet.ts';
@@ -35,7 +35,7 @@ const fail = (code: string): never => { throw new Error(code); };
 const TRANSFER = D.keccakHex('Transfer(address,address,uint256)');
 const GAS_ORACLE = '0x420000000000000000000000000000000000000f', L1_FEE_BOUND = D.selectorOf('getL1FeeUpperBound(uint256)');
 /** The largest signed transaction this driver makes is far below this many bytes; with the FloFi fee in it a swap is some 900. */
-const l1Bytes = (need: AutomationWalletNeed) => feeOfCalls(need.calls) ? 1_024n : 512n, OP_STACK: ReadonlySet<string> = new Set(['eip155:8453']);
+const l1Bytes = (need: AutomationWalletNeed) => feeOfCalls(need.calls) ? 1_024n : 512n, OP_STACK: ReadonlySet<string> = new Set(EVM_NETWORKS.profiles.filter(({ fees }) => fees.model === 'OP_STACK').map(({ chain }) => chain));
 /** An Aave deposit before its approval is mined cannot be estimated; this covers it with the parent-chain data cost of Arbitrum One. */
 const GAS_CEILING = 5_000_000n;
 /** Signed bytes are first sent within this time of the reading they rest on. */

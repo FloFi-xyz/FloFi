@@ -42,7 +42,7 @@ import { erc4337, eip5792, decompileMessageV0, decodeTokenAccount, fromBase64, i
 import { findLandedSolanaBatchPreparation, findLandedSolanaCopies, koraLamportRefund, proveSolanaAbsence, reconcileSolanaBatchTransaction, recoverKoraTransaction,
   type PreparedSolanaCopy } from '@defi-workflow-engine/reference-reconciler';
 import { isSolanaBatchPaymentNode, isSolanaTransferNode, readSolanaBatchPaymentNode, readSolanaTransferNode, type SolanaBatchPaymentFields } from '@defi-workflow-engine/workflow-contracts';
-import { ARBITRUM_ONE } from '@defi-workflow-engine/action-registry';
+import { EVM_NETWORKS, ARBITRUM_ONE } from '@defi-workflow-engine/action-registry';
 import type { KoraGas } from '../gas-abstraction/kora/runtime.ts';
 import { nitroMaxFeePerGas } from '../server/arbitrum-fees.ts';
 import { createHash } from 'node:crypto';
@@ -243,7 +243,8 @@ async function batchesForItself(deps: UserFundedDeps, requirement: WorkflowRequi
   return account !== null && (account.ok || account.code === 'WALLET_BATCH_NONCE_PENDING');
 }
 /** Gas headroom of an own batch over the node's estimate of exactly it, in percent. Nitro prices its L1 data in gas, which moves between blocks. */
-const OWN_BATCH_GAS_PERCENT = 130n, OWN_BATCH_NITRO_GAS_PERCENT = 150n, NITRO_CHAIN_IDS: ReadonlySet<number> = new Set([42161, 4663]);
+const OWN_BATCH_GAS_PERCENT = 130n, OWN_BATCH_NITRO_GAS_PERCENT = 150n;
+const nitro = (chainId: number): boolean => EVM_NETWORKS.of(chainId)?.fees.model === 'NITRO';
 
 /**
  * ADR-0010: the shortfall of a group whose owner cannot pay the native fee, or — when the policy picks it — the Circle-paid operation that replaces
@@ -345,12 +346,12 @@ async function prepareWalletBatch(deps: UserFundedDeps, requirement: WorkflowReq
     // MASTER-003 (P02): no node can estimate the exact transaction before its authorization exists, so it is simulated as the address will be when it runs.
     const first = await simulateFirstBatch(t, group.owner, delegatedCode(erc4337.SIMPLE_7702_ACCOUNT_V0_8), ownData);
     if (!first.ok) return first.code === 'UNAVAILABLE' ? no(FIRST_BATCH_UNAVAILABLE) : no(first.code, group.steps[0]?.stepIndex ?? null);
-    gas = first.gas + AUTHORIZATION_GAS + (NITRO_CHAIN_IDS.has(group.chainId) ? NITRO_FIRST_BATCH_L1_GAS : 0n);
+    gas = first.gas + AUTHORIZATION_GAS + (nitro(group.chainId) ? NITRO_FIRST_BATCH_L1_GAS : 0n);
   } else if (ownData && fees.balance >= nativeSpend(group)) {
     try { gas = big(await t.rpc('eth_estimateGas', [{ from: group.owner, to: group.owner, value: '0x0', data: ownData }])); }
     catch (cause) { return no(codeOf(cause, '') === 'DELEGATION_RPC_UNAVAILABLE' ? 'USER_FUNDED_RPC_UNAVAILABLE' : 'SIMULATION_REVERTED', group.steps[0]?.stepIndex ?? null); }
   }
-  const gasLimit = ownData ? gas * (NITRO_CHAIN_IDS.has(group.chainId) ? OWN_BATCH_NITRO_GAS_PERCENT : OWN_BATCH_GAS_PERCENT) / 100n : gas;
+  const gasLimit = ownData ? gas * (nitro(group.chainId) ? OWN_BATCH_NITRO_GAS_PERCENT : OWN_BATCH_GAS_PERCENT) / 100n : gas;
   if (OP_STACK_CHAIN_IDS.has(group.chainId)) {
     const size = ((ownData ?? erc4337.batchCallData(calls)).length - 2) / 2;
     try { l1FeeUpperBound = big(await t.rpc('eth_call', [{ to: OP_GAS_PRICE_ORACLE, data: L1_FEE_UPPER_BOUND_SELECTOR + (BigInt(size) + 120n + (upgrades ? AUTHORIZATION_BYTES : 0n)).toString(16).padStart(64, '0') }, 'latest'])); }

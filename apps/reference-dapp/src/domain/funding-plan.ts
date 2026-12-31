@@ -29,7 +29,7 @@ import { initialWorkflow, type Workflow } from './initial-workflow';
 import { lookupAsset } from './intelligence/asset-resolution';
 import { parseTokenAmount } from './jupiter-authoring';
 import { accountRent, feesInOrder, feeWay, keptOf, mostUsd, networkFee, networkLines, surely, totalOf, usdOf, wayRank, type FeeLine, type FeePrices, type FeeStep, type FeeWallet, type FeeWay, type NetworkFeeFacts } from './network-fees';
-import { networkIdentity, networkOfCopilot, type NetworkIdentity } from './network-registry';
+import { nativeCoinOf, networkIdentity, networkOfCopilot, type NetworkIdentity } from './network-registry';
 import type { PortfolioSnapshot } from './portfolio-snapshot';
 import { canonicalStablecoin } from './price-assets';
 import { assetIdentity, balanceSources, type BalanceSource } from './spendable-balance';
@@ -78,7 +78,7 @@ type Node = Workflow['nodes'][number];
 export type FundingSpend = { readonly goal: FinancialGoal; readonly network: NetworkIdentity; readonly asset: SequenceAsset; readonly symbol: string; readonly amount: bigint; /** With FloFi's fee where it is paid on top. */ readonly total: bigint;
   /** What a conversion or a bridge brings, and where. */ readonly output: { readonly network: NetworkIdentity; readonly asset: SequenceAsset; readonly symbol: string } | null; readonly slippage: string };
 const GOALS: Readonly<Record<string, FinancialGoal>> = { 'asset.transfer': 'SEND', supply: 'EARN', 'asset.swap.exact-input': 'CONVERT', 'asset.bridge': 'MOVE' };
-const symbolOf = (network: NetworkIdentity, asset: SequenceAsset): string | null => { const found = lookupAsset(network.key, asset.address ? network.catalog ? asset.address : `${asset.address}@${asset.decimals}` : network.chain.startsWith('solana:') ? 'SOL' : 'ETH'); return found.kind === 'FOUND' ? found.identity.symbol : null; };
+const symbolOf = (network: NetworkIdentity, asset: SequenceAsset): string | null => { const found = lookupAsset(network.key, asset.address ? network.catalog ? asset.address : `${asset.address}@${asset.decimals}` : nativeCoinOf(network.chain)?.symbol ?? ''); return found.kind === 'FOUND' ? found.identity.symbol : null; };
 const inputOf = (command: Command): Readonly<Record<string, unknown>> => ('input' in command && command.input && typeof command.input === 'object' ? command.input : command) as Readonly<Record<string, unknown>>;
 /** The step alone, as its card would be. Null: it cannot be authored here. */
 function authored(command: Command, context: ReviewContext): { readonly workflow: Workflow; readonly node: Node } | null {
@@ -275,10 +275,12 @@ const NO_FEES: FeeContext = Object.freeze({ facts: null, prices: Object.freeze({
 type Book = { readonly fees: FeeContext; readonly wallet: (network: NetworkIdentity) => FeeWallet; readonly holds: (network: NetworkIdentity, asset: SequenceAsset) => boolean };
 const positive = (units: bigint) => units > 0n ? units : 0n;
 const complete = (snapshot: PortfolioSnapshot, wallet: number, network: string) => snapshot.coverage.networks.some(item => item.wallet === wallet && item.network === network && item.status === 'COMPLETE');
-/** The coins' own prices in this reading, and what the caller has where nobody holds the coin. */
-function feePrices(snapshot: PortfolioSnapshot, known: FeePrices): FeePrices {
-  const seen = (solana: boolean) => snapshot.rows.find(row => row.asset.address === null && row.price !== null && networkIdentity(row.network)?.chain.startsWith(solana ? 'solana:' : 'eip155:'))?.price?.usd;
-  return { ETH: seen(false) ?? known.ETH, SOL: seen(true) ?? known.SOL };
+/** The coins' own prices in this reading, and what the caller has where nobody holds the coin. Exported for its test. */
+export function feePrices(snapshot: PortfolioSnapshot, known: FeePrices): FeePrices {
+  // By the coin of each row's own network: what one EVM coin is worth says nothing of another.
+  const seen = new Map<string, string>();
+  for (const row of snapshot.rows) { const coin = row.asset.address === null && row.price !== null ? nativeCoinOf(row.network) : null; if (coin && !seen.has(coin.symbol)) seen.set(coin.symbol, row.price!.usd); }
+  return { ...known, ...Object.fromEntries(seen) };
 }
 /** What the wallet that signs there has to pay a fee with: the coin with the part FloFi leaves for fees, and its dollar tokens. */
 function feeWallet(network: NetworkIdentity, snapshot: PortfolioSnapshot, signers: Signers, held: readonly Purse[] = purses(snapshot, signers)): FeeWallet {
@@ -367,7 +369,7 @@ function ways(from: Source, to: Destination, amount: string, slippage: string, {
 }
 /** What the chosen route asks for in the network's coin beside its quote. The provider's own estimate of the network fee is not one of them: that is counted once, here. */
 const asksOf = (quote: BuildEstimate, from: NetworkIdentity): bigint => (quote.bridge?.discovery.candidates?.[quote.bridge.selected]?.fees ?? []).reduce((sum, fee) =>
-  !fee.included && fee.chainId === from.chain && fee.symbol === (from.chain.startsWith('solana:') ? 'SOL' : 'ETH') && !fee.label.endsWith('network fee (estimate)') && /^\d{1,30}$/.test(fee.amount) ? sum + BigInt(fee.amount) : sum, 0n);
+  !fee.included && fee.chainId === from.chain && fee.symbol === nativeCoinOf(from.chain)?.symbol && !fee.label.endsWith('network fee (estimate)') && /^\d{1,30}$/.test(fee.amount) ? sum + BigInt(fee.amount) : sum, 0n);
 // BEST's linked conversion spends only a reconciled delivery on its second step.
 // Neither that delivery nor another network's native coin can be used to promise gas.
 export function holdingFees(command: Command, quotes: readonly BuildEstimate[], context: ReviewContext, snapshot: PortfolioSnapshot, signers: Signers, fees: FeeContext) {

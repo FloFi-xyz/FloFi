@@ -16,7 +16,7 @@
  * Client-safe: no I/O.
  */
 import { SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
-import { onchainNetwork } from './onchain-market';
+import { ONCHAIN_NETWORKS, onchainNetwork } from './onchain-market';
 import { isSolanaAddressText, normalizeEvmAddress, usdCents, type PortfolioNetwork } from './wallet-portfolio';
 import type { PortfolioDisplayBasis, PortfolioProvenance, PortfolioTokenCoverage } from './wallet-portfolio';
 
@@ -26,7 +26,7 @@ export type PortfolioScope = { readonly chains: readonly string[]; readonly sola
 export function validPortfolioScope(owner: string, value: unknown): value is PortfolioScope {
   if (!value || typeof value !== 'object' || Object.keys(value).some(key => key !== 'chains' && key !== 'solana')) return false;
   const { chains, solana } = value as PortfolioScope;
-  if (!Array.isArray(chains) || !chains.length || chains.length > 5 || new Set(chains).size !== chains.length
+  if (!Array.isArray(chains) || !chains.length || chains.length > Object.keys(ONCHAIN_NETWORKS).length || new Set(chains).size !== chains.length
     || !chains.every(chain => onchainNetwork(chain))) return false;
   if (chains.length === 1 && chains[0] === SOLANA_MAINNET_CHAIN) return isSolanaAddressText(owner) && solana === undefined;
   return !!normalizeEvmAddress(owner) && (chains.includes(SOLANA_MAINNET_CHAIN) ? isSolanaAddressText(solana) : solana === undefined);

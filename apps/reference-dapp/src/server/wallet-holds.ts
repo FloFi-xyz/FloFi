@@ -23,6 +23,7 @@ import type { SnapshotHolds } from '../domain/portfolio-snapshot.ts';
 import { semanticWorkflowHash } from '../engine/strategy-engine.ts';
 import { platformFeeActivation } from '../platform-fee/activation.ts';
 import { platformFeeAmount } from '../platform-fee/policy.ts';
+import { CATALOG_NETWORK_IDS, CATALOG_NETWORKS } from './catalog-networks.ts';
 
 export type HoldsOwner = { readonly namespace: 'eip155' | 'solana'; readonly address: string };
 /** Money that left a wallet at `at`. `to`: still on its way, to a wallet of the same person on that network (null: one FloFi has no name for). */
@@ -40,7 +41,7 @@ const unknown = (code: string): WalletHolds => ({ code, held: [], landed: [] });
 /** More operations than this in one wallet are not summed in part. */
 const MOST = 50;
 /** The EVM swaps have no step between "prepared" and "sent": the wallet is asked while the attempt is PREPARED, and Base and Robinhood Chain never look again for one that has no hash. Neither does Pix. */
-const SWAPS: ReadonlySet<string> = new Set(['base-swap', 'robinhood-swap', 'ethereum-swap', 'arbitrum-swap']), UNWATCHED: readonly string[] = [...SWAPS, 'pix-payment'];
+const SWAPS: ReadonlySet<string> = new Set(CATALOG_NETWORK_IDS.map(id => CATALOG_NETWORKS[id].flows.swap)), UNWATCHED: readonly string[] = [...SWAPS, 'pix-payment'];
 /** How long a request nobody answered, and nobody watches, still holds its money; and how long one that landed can be newer than a balance (kept for 30 seconds, `wallet-portfolio.ts`). */
 const UNANSWERED_MS = 60 * 60_000, LANDED_MS = 2 * 60_000;
 /**

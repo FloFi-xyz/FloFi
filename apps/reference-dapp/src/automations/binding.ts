@@ -22,7 +22,7 @@
  * BUILD-FLOFI-AUTOMATION-COMPLETE-001: any other operation or workflow FloFi prepares by hand binds whole, as the engine composes it (`plan.ts`), with every step's own network, asset, amount and
  * recipient. A saved workflow binds the same way when the engine reproduces every step of it (`editor/workflow-strategy.ts`).
  */
-import { catalogAsset, ROBINHOOD_BASE_ASSETS, tokenListNetwork, type AssetCatalog } from '@defi-workflow-engine/action-registry';
+import { EVM_NETWORKS, catalogAsset, EVM_NETWORK_KEYS, type AssetCatalog } from '@defi-workflow-engine/action-registry';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { reviewContextForChain } from '@defi-workflow-engine/reference-linter';
 import { savedWorkflowHash } from '../domain/saved-workflow.ts';
@@ -53,8 +53,7 @@ export async function prepareTokenCatalog(token: MarketToken): Promise<boolean> 
 }
 /** The code-pinned base assets of a catalog network: always resolvable, without a load. */
 function pinnedCatalog(network: CatalogNetworkId): AssetCatalog | null {
-  const chain = networkIdentity(network)?.chain;
-  return network === 'robinhood' ? ROBINHOOD_BASE_ASSETS : chain ? tokenListNetwork(chain)?.pinned ?? null : null;
+  return EVM_NETWORKS.named(network)?.assets ?? null;
 }
 /** Only the official loader can reuse an unexpired catalog. A prior registration alone may be stale. */
 async function registerOfficialCatalog(network: CatalogNetworkId): Promise<boolean> {
@@ -64,7 +63,7 @@ async function registerOfficialCatalog(network: CatalogNetworkId): Promise<boole
   } catch { return false; }
 }
 /** The catalog networks a bound swap can name (Solana assets are bound by mint and need no catalog). */
-const CATALOG_SWAPS: readonly string[] = ['robinhood', 'base', 'arbitrum-one', 'ethereum'] satisfies CatalogNetworkId[];
+const CATALOG_SWAPS: readonly string[] = EVM_NETWORK_KEYS;
 /**
  * The same preparation for a bound action, whatever its rule observes (a recurring buy observes nothing). An EVM swap is bound by the symbol its official
  * catalog gives the exact contract, so an instance that holds only the pinned assets could not reproduce it and would call a valid rule stale. False
@@ -113,7 +112,7 @@ function officialCatalog(network: CatalogNetworkId): Promise<AssetCatalog> {
  * `prepareCatalogs`): another replica may have opened it. Never throws; an unread catalog is refused there as temporary.
  */
 export const prepareHandoffCatalogs = (strategy: unknown): Promise<boolean> => prepareNetworkCatalogs(strategy,
-  Object.fromEntries((['robinhood', 'base', 'arbitrum-one', 'ethereum'] as const).map(network => [network, () => officialCatalog(network)])));
+  Object.fromEntries(EVM_NETWORK_KEYS.map(network => [network, () => officialCatalog(network)])));
 
 export type WorkflowSource = { readonly workflowId: string; readonly workflowHash: string; readonly version: number };
 /** `strategy` is a v1 single action, or a v2 step list (a plan, or a delegated rule of BUILD-AUTOMATION-002). */
