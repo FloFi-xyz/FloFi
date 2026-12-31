@@ -116,7 +116,7 @@ function Observation({ o }: { o: ObservationView }) {
   const { t } = useLocale();
   // CG-009: a Solana token by exact mint is named by its symbol and mint (never the internal "TOKEN"), and its price by its real source.
   const subject = o.asset === 'TOKEN' && o.token ? tokenLabel(o.token) : o.asset;
-  if (!('priceUsd' in o)) return <span className="automation-observation">{subject} · {t('not observed')} ({o.code})</span>;
+  if (!('priceUsd' in o)) return <span className="automation-observation">{subject} · {t('not observed')}</span>;
   const change = changeOf(o);
   const source = o.source === 'CHAINLINK' ? 'Chainlink' : o.source === 'COINGECKO' ? <a href={COINGECKO_API_URL} target="_blank" rel="noopener noreferrer">{t('CoinGecko reference price')}</a> : t('fixture');
   return <span className="automation-observation"><strong>{subject}</strong> {usd(o.priceUsd)}{change && <> · {t('{0} since the last round', change)}</>} · {source}{o.evidence === 'MOCKED' ? ' · MOCKED' : ''}</span>;
@@ -1441,7 +1441,7 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
       : enabled === null ? <div className="automation-loading" aria-busy="true"><WaitingLine className="ux-panel ux-list-empty">{t('Loading automations…')}</WaitingLine></div>
       // P0 approved UX (board 12): a deployment without automations shows one "Coming soon" state, never a form or a disabled control.
       : !enabled ? <section className="ux-panel ux-empty automation-coming-soon" aria-label={t('Automations')}><StatusTag tone="soon">{t('Coming soon')}</StatusTag>
-        <h2>{t('Recurring buys, price triggers and daily watches')}</h2><p>{t('Automations are not enabled on this deployment.')}</p></section>
+        <h2>{t('Recurring buys, price triggers and daily watches')}</h2><p>{t('Automations are unavailable here.')}</p></section>
         : !owner ? restoring ? <WaitingLine className="ux-panel ux-list-empty">{t('Restoring wallet…')}</WaitingLine> : <div className="ux-panel ux-list-empty">{reconnect
           ? <p>{t('Your wallet {0} is shown here but is not connected in this browser. Connect it to use automations.', reconnect.wallet)}{' '}<button type="button" className="ux-button ux-button-small" onClick={reconnect.connect}>{t('Connect wallet')}</button></p>
           : <p>{t('Connect a wallet in the wallet selector to use automations.')}</p>}</div>

@@ -152,7 +152,7 @@ export function SavedPlans({ nav, plans: source, label }: { nav: Navigation; pla
       <div className={styles.head}>
         <div>
           <h1 id={titleId} className={styles.title}>{tr('Saved plans')}</h1>
-          <p className={styles.lede}>{tr('Repeat a plan from here. You sign every time.')}</p>
+          <p className={styles.lede}>{tr('Each repeat needs your signature.')}</p>
         </div>
         <div className={styles.headActions}>
           <label className={styles.search}>
@@ -167,7 +167,7 @@ export function SavedPlans({ nav, plans: source, label }: { nav: Navigation; pla
       {waiting ? <WaitingLine className={styles.strip}>{tr('Loading your saved plans…')}</WaitingLine>
         : !connected ? <p className={styles.strip}>{tr('Connect a wallet to see your saved plans.')}</p>
         : error === 'WALLET_SESSION_REQUIRED' ? <div className={`${styles.strip} ${styles.verify}`}>{verification ?? <div className="ux-notice" role="status">
-          <p>{tr('This wallet is not held by a FloFi account you are signed in to. Verify it to save and reopen its workflows; the verification lasts for a limited time in this browser, signs a message only and never moves funds.')}</p>
+          <p>{tr('Verify this wallet to save and reopen plans. Sign a message only. Verification is temporary in this browser and moves no funds.')}</p>
           <button type="button" className="ux-button ux-button-small" onClick={refresh}>{tr('Retry')}</button></div>}</div>
         : error ? <p className={`${styles.strip} ${styles.stateRow}`} role="alert"><span>{tr('Your workflows are temporarily unavailable.')}</span>
           <button type="button" className={styles.outline} disabled={busy || loading} onClick={refresh}>{tr('Retry')}</button></p>
@@ -204,7 +204,7 @@ export function SavedPlans({ nav, plans: source, label }: { nav: Navigation; pla
         {!needle && create && <li><button type="button" className={styles.dashed} style={{ height: '100%' }} onClick={create}>
           <Droplet/>
           <span className={styles.dashedTitle}>{tr('Save an operation you repeat')}</span>
-          <span className={styles.dashedText}>{tr('After you sign, tap “Save plan” and give it a name.')}</span>
+          <span className={styles.dashedText}>{tr('After signing, save and name the plan.')}</span>
         </button></li>}
       </ul>}
       {list?.hasMore && <p className={styles.note}>{tr('Showing up to 100 workflows.')}</p>}

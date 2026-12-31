@@ -73,7 +73,7 @@ describe('the page on the snapshot', () => {
   });
   it('shows the connected balances as soon as they are read, says they are only those, then leads with the net worth and its state', async () => {
     answer = never; const view = open(); let shown = text(await view.settle());
-    expect(shown).toMatch(/Total balance \$100\.00 Reading… Connected wallets only\. Positions and your other wallets are still being read\./); expect(shown).toContain('USDC Base 0x1111…1111 100 $100.00'); expect(shown).not.toContain('Net worth');
+    expect(shown).toMatch(/Total balance \$100\.00 Reading… Connected wallets only\. Loading other wallets and positions…/); expect(shown).toContain('USDC Base 0x1111…1111 100 $100.00'); expect(shown).not.toContain('Net worth');
     await release(); answer = ok(fixtureSnapshot()); shown = text(await open().settle());
     expect(shown).toMatch(/Net worth \$5,662\.00 Complete In wallets \$2,162\.00/);
     // A whole figure says nothing about itself, and there is no panel of notes under it.
@@ -131,7 +131,7 @@ describe('the page on the snapshot', () => {
   });
   it('shows the connected wallets’ balances and says so when the whole portfolio cannot be read, and keeps the last one when a refresh fails', async () => {
     answer = () => ({ ok: false, code: 'PORTFOLIO_BUSY' }); let shown = text(await open().settle());
-    expect(shown).toMatch(/Total balance \$100\.00 Partial The whole portfolio could not be read now\. These are the balances of the connected wallets\./); expect(shown).not.toContain('PORTFOLIO_BUSY');
+    expect(shown).toMatch(/Total balance \$100\.00 Partial Portfolio incomplete\. Only connected wallet balances are shown\./); expect(shown).not.toContain('PORTFOLIO_BUSY');
     answer = ok(fixtureSnapshot()); await open().settle(); answer = () => ({ ok: false, code: 'PORTFOLIO_BUSY' });
     shown = text(await open().settle()); expect(shown).toMatch(/Net worth \$5,662\.00 Complete Refresh failed\. Try again\./);
   });
@@ -156,10 +156,10 @@ describe('the page on the snapshot', () => {
       { ...holdings, wallet: 4, confirmedSats: '500000', code: 'BITCOIN_WALLET_SIGNING_UNAVAILABLE' }] });
     answer = ok(all, { bitcoin: 'READ' }); let shown = text(await open().settle());
     expect(shown).toContain('Native bitcoin 0.015 BTC'); expect(shown).toMatch(/Waiting to confirm: −0\.0002 BTC, not in the total Spendable now: 0\.007 BTC Reserved by transfers in progress: 0\.001 BTC Protected or in use: [^:]*: 0\.002 BTC 0\.01 BTC \$1,000\.00/);
-    expect(shown).toMatch(/This wallet only receives for now 0\.005 BTC \$500\.00/); expect(shown.match(/Spendable now/g)).toHaveLength(1); expect(shown).toContain('FloFi does not know what this bitcoin cost');
+    expect(shown).toMatch(/This wallet only receives for now 0\.005 BTC \$500\.00/); expect(shown.match(/Spendable now/g)).toHaveLength(1); expect(shown).toContain('Bitcoin purchase cost unknown');
     // The total counts the confirmed balance once: the fixture's and these two.
     expect(all.totals.netUsd).toBe('7162.00'); forgetPages(); language.value = 'PT'; shown = text(await open().settle());
-    for (const said of ['Bitcoin nativo', 'Disponível agora: 0,007 BTC', 'Reservado por transferências em andamento', 'fora do total', 'Por enquanto, esta carteira só recebe', 'Não mostramos lucro ou prejuízo']) expect(shown).toContain(said);
+    for (const said of ['Bitcoin nativo', 'Disponível agora: 0,007 BTC', 'Reservado por transferências em andamento', 'fora do total', 'Por enquanto, esta carteira só recebe', 'Lucro e prejuízo indisponíveis']) expect(shown).toContain(said);
   });
   it('a fee without a price makes the sum of the fees partial and is named, while the net worth it is not part of stays complete', async () => {
     answer = ok(fixtureSnapshot({ rows: [...fixtureInput().rows, fixtureRow({ wallet: 1, network: 'solana', symbol: 'SOL', decimals: 9, units: '90000000000', group: 'SOL', kind: 'COLLECTABLE_FEE', protocol: 'Orca Whirlpools', positionId: 'orca:1', discovery: 'POSITION', unpriced: 'PRICES_UNAVAILABLE' })] }));

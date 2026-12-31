@@ -141,6 +141,14 @@ const CLAIM_TEXT: Record<string, string> = {
   ...SOLANA_GROUP_REFUSAL,
   ...OWN_BATCH_REFUSAL,
 };
+// Display only. CLAIM_TEXT membership also controls wallet recovery, so keep it unchanged.
+function approvalNotice(code: string) {
+  if (code === 'APPROVAL_ACCOUNT_REQUIRED') return 'Use the FloFi account connected to your assistant.';
+  if (code === 'HANDOFF_NOT_FOUND') return 'Approval link not found.';
+  if (code === 'APPROVAL_UNAVAILABLE') return 'Approval status unconfirmed. Reload to check.';
+  return CLAIM_TEXT[code] ?? floFiWalletMessage(code) ?? (code.startsWith('SOLANA_BATCH_PAYMENT_')
+    ? SOLANA_BATCH_FALLBACK : 'Status unconfirmed. Check the proposal before continuing.');
+}
 function unwrap<T>(result: { ok: true; value: T } | { ok: false; code: string }): T { if (!result.ok) throw new Error(result.code); return result.value; }
 /**
  * The handoff secret travels only in the URL fragment; it is moved to this tab's session storage and removed from the address bar.
@@ -186,7 +194,8 @@ export function ApprovalHandoff({ onAutomationId, onAutomationOrigin, onAutomati
   const [view, setView] = useState<(ClaimedProposal['view'] & { readonly receiptConsentAllowed?: true }) | null>(null);
   const [sharingOnly, setSharingOnly] = useState(false);
   const [preview, setPreview] = useState<ApprovalPreview | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [{ error, sharingError }, reportError] = useState<{ error: string | null; sharingError: boolean }>({ error: null, sharingError: false });
+  const setError = useCallback((error: string | null) => reportError({ error, sharingError: false }), []);
   const [busy, setBusy] = useState(false);
   const [share, setShare] = useState<boolean | null>(null);
   const [claimed, setClaimed] = useState(false);
@@ -333,11 +342,14 @@ export function ApprovalHandoff({ onAutomationId, onAutomationOrigin, onAutomati
       .finally(() => { if (applying.current === current) applying.current = null; });
   }, [state.workflow, claimed, applicable, secret, view?.status]);
 
-  async function run(action: () => Promise<void>) {
+  async function run(action: () => Promise<void>, context?: 'sharing') {
     if (acting.current) return; acting.current = true; setBusy(true); setError(null);
     const current = generation.current;
     try { await action(); } catch (cause) {
-      if (current === generation.current) setError(cause instanceof Error && /^[A-Z][A-Z0-9_]{2,80}$/.test(cause.message) ? cause.message : 'WALLET_REQUEST_FAILED');
+      if (current === generation.current) reportError({
+        error: cause instanceof Error && /^[A-Z][A-Z0-9_]{2,80}$/.test(cause.message) ? cause.message : 'WALLET_REQUEST_FAILED',
+        sharingError: context === 'sharing',
+      });
     }
     finally { acting.current = false; setBusy(false); }
   }
@@ -454,7 +466,7 @@ export function ApprovalHandoff({ onAutomationId, onAutomationOrigin, onAutomati
         setView(v => v && { ...v, statusShared });
         setRecovery(r => r && { ...r, view: { ...r.view, statusShared } });
       }
-    });
+    }, 'sharing');
   };
   /** `declinedFrom`: set by "Reject request" only (who sent it, '' unnamed); every other close shows "Approval closed". */
   const close = (declined: string | null = null) => {
@@ -520,7 +532,7 @@ export function ApprovalHandoff({ onAutomationId, onAutomationOrigin, onAutomati
         onClick={() => void (view.walletNamespace === 'solana' ? proof.proveSolana(true) : proof.proveEvm(true))}>{tr('Use another wallet')}</button>}
       <label className="approval-share"><input type="checkbox" disabled={busy || !appliedMcp} checked={view.statusShared}
         onChange={event => toggleShare(event.target.checked)}/>{tr('Share status and evidence with {0}', view.clientName)}</label>
-      {(error || proof.error) && <p role="alert">{error ? tr(error) : tr(walletProofMessage(proof.error!, view.walletNamespace))}</p>}
+      {(error || proof.error) && <p role="alert">{error ? tr('Sharing status unconfirmed. Reload to check who has access.') : tr(walletProofMessage(proof.error!, view.walletNamespace))}</p>}
     </section></McpRoutePage>;
   }
   if (!view && error && /^APPROVAL_(EXPIRED|REVOKED|SUPERSEDED|STALE)$/.test(error)) return <McpRouteState label="Approval"
@@ -531,7 +543,7 @@ export function ApprovalHandoff({ onAutomationId, onAutomationOrigin, onAutomati
       : fromApp ? 'Open the FloFi approval link again from the app that sent it. If the link has expired, ask that app for a new one.'
       : error === 'APPROVAL_ACCOUNT_REQUIRED' ? 'Open this link in the browser used to connect FloFi to ChatGPT or Claude. For another browser or a mobile wallet, use the FloFi panel’s wallet action.'
       : 'Open the FloFi approval link from ChatGPT, Claude, WhatsApp or Telegram. If the link has expired, ask for a new one.'}/>
-      {error && <div className="approval-page"><p role="alert">{tr(error)}</p><button type="button" onClick={() => setReload(n => n + 1)}>Try again</button></div>}</>;
+      {error && <div className="approval-page"><p role="alert">{tr(approvalNotice(error), error)}</p><button type="button" onClick={() => setReload(n => n + 1)}>{tr('Try again')}</button></div>}</>;
   // BUILD-FLOFI-MAINNET-PRODUCT-001: a proposal prepared for a test network before FloFi became Mainnet-only is never loaded or signed, and never
   // moved to a mainnet on the owner's behalf: the owner asks for a new mainnet proposal, or builds it in FloFi.
   if (view.refusal === TEST_NETWORK_NOT_AVAILABLE) {
@@ -549,9 +561,10 @@ export function ApprovalHandoff({ onAutomationId, onAutomationOrigin, onAutomati
   const real = view.fundsClass === 'REAL_FUNDS', shown = error;
   // Wallet F: a proof failure is explained in words; a claim refusal keeps its own texts.
   const proofText = proof.error ? walletProofMessage(proof.error, view.walletNamespace) : secondProof.error ? walletProofMessage(secondProof.error, otherNamespace) : null;
-  const errorText = shown === 'APPROVALS_NOT_ENABLED' || shown === 'MCP_OAUTH_NOT_ENABLED'
+  const errorText = sharingError ? 'Sharing status unconfirmed. Reload to check who has access.'
+    : shown === 'APPROVALS_NOT_ENABLED' || shown === 'MCP_OAUTH_NOT_ENABLED'
     ? fromApp ? 'Approvals are unavailable right now. Return to the app that sent this link and try again later.' : 'Approvals are unavailable right now. Return to your assistant and try again later.'
-    : shown ? CLAIM_TEXT[shown] ?? floFiWalletMessage(shown) ?? (shown.startsWith('SOLANA_BATCH_PAYMENT_') ? SOLANA_BATCH_FALLBACK : shown) : proofText;
+    : shown ? approvalNotice(shown) : proofText;
   const prove = () => void (view.walletNamespace === 'solana' ? proof.proveSolana(true) : proof.proveEvm(true));
   const facts = <dl className="approval-facts">
     <div><dt>{tr("Network")}</dt><dd>{tr(view.networkEnvironment === 'MAINNET' ? 'Mainnet' : 'Public testnet')} · {tr([...new Set(view.steps.flatMap(s => [s.network, s.destinationNetwork].filter(Boolean)))].join(' → '))}</dd></div>

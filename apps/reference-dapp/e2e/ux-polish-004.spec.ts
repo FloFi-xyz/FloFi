@@ -699,7 +699,7 @@ test.describe('post-#254 hotfix: Agents connects Claude and ChatGPT', () => {
     await level(claude, chatgpt);
     // This loopback deployment has no live assistant connection: none is claimed.
     await expect(agents.getByText('Agent connected', { exact: true })).toHaveCount(0);
-    await expect(agents.getByText(/^(Agent connections are not enabled on this deployment\.|No agent connected yet\..*)$/)).toBeVisible();
+    await expect(agents.getByText(/^(Agent connections are unavailable here\.|No agent connected yet\..*)$/)).toBeVisible();
     await claude.click();
     await expect(claude).toHaveAttribute('aria-expanded', 'true');
     const setup = agents.getByRole('region', { name: 'Connect Claude to FloFi', exact: true });
@@ -712,7 +712,7 @@ test.describe('post-#254 hotfix: Agents connects Claude and ChatGPT', () => {
     await setup.getByRole('button', { name: 'Copy FloFi MCP server URL', exact: true }).click();
     await expect(agents.getByRole('status').filter({ hasText: 'FloFi MCP server URL copied.' })).toHaveCount(1);
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(endpoint);
-    await expect(setup).toContainText('Nothing runs until you review it in FloFi and sign with your own wallet.');
+    await expect(setup).toContainText('Review it in FloFi and sign with your wallet to proceed.');
     // One assistant's steps at a time; ChatGPT names its own setup.
     await chatgpt.click();
     await expect(setup).toHaveCount(0);

@@ -865,7 +865,7 @@ export function comparisonAnswer(tokens: readonly MarketTokenRef[], facts: Copil
   return blocks.join('\n\n');
 }
 const UNAVAILABLE: Readonly<Record<string, string>> = {
-  MARKET_DATA_NOT_CONFIGURED: 'CoinGecko market data is not configured on this FloFi deployment.',
+  MARKET_DATA_NOT_CONFIGURED: 'CoinGecko data is unavailable here.',
   MARKET_DATA_QUOTA_RESERVED: 'This month\'s CoinGecko calls left are kept for prices that value balances and automations; this read was not made.',
   MARKET_DATA_RATE_LIMITED: 'CoinGecko is limiting requests right now; try again in a few minutes.',
   MARKET_DATA_PLAN_REQUIRED: 'This needs a paid CoinGecko plan (Analyst or above).',
@@ -878,7 +878,7 @@ const UNAVAILABLE: Readonly<Record<string, string>> = {
 };
 /** Why a read gave nothing (its closed code kept): nothing is shown in its place. */
 export const unavailableText = (code: string, language: Language): string => UNAVAILABLE[code] ? translate(language, UNAVAILABLE[code]!)
-  : translate(language, 'CoinGecko market data is not available right now ({0}); FloFi shows nothing in its place.', code);
+  : translate(language, 'CoinGecko data is temporarily unavailable. No substitute data is shown.');
 const UNSUPPORTED_TEXT: Readonly<Record<Extract<MarketLocalTurn, { kind: 'UNSUPPORTED' }>['reason'], string>> = {
   NETWORK: 'Specify the matching mainnet for each token (Solana, Base, Ethereum, Arbitrum One or Robinhood Chain).',
   NO_LIST: 'There is no list in this conversation to refer to yet. Ask for trending or new Solana tokens, or paste a mint address.',

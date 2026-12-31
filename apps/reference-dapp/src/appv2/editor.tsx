@@ -279,7 +279,7 @@ const plainNetwork = (network: string) => network.replace(/ \(\d+\)$/, '').trim(
 /** The live execution's own state, as the conversation reads it from the execution records (never a guess): shown on the plan as a pill. */
 const PHASE_PILL: Readonly<Record<string, readonly [tone: string, label: string]>> = {
   SIMULATING: ['info', 'Simulating…'], AWAITING_WALLET: ['attention', 'Awaiting signature'], EXECUTING: ['info', 'In progress'], RECONCILING: ['info', 'In progress'],
-  UNCERTAIN: ['attention', 'Checking status'], COMPLETED: ['success', 'Completed'], REFUNDED: ['attention', 'Refunded'], PARTIAL: ['attention', 'Partially completed'], FAILED: ['danger', 'Failed'],
+  UNCERTAIN: ['attention', 'Outcome unconfirmed'], COMPLETED: ['success', 'Completed'], REFUNDED: ['attention', 'Refunded'], PARTIAL: ['attention', 'Partially completed'], FAILED: ['danger', 'Failed'],
 };
 
 /**

@@ -183,7 +183,7 @@ function Account({ settings, account, read }: { settings: HeaderSettingsView; ac
   return <>
     <div className={styles.group}>
       {!read ? <p className={styles.empty} role="status"><Waiting>{tr('Checking your FloFi session…')}</Waiting></p>
-        : account && !account.availability.accounts ? <Row label={tr('FloFi account')} hint={tr("Accounts aren't available on this deployment yet.")}>{null}</Row>
+        : account && !account.availability.accounts ? <Row label={tr('FloFi account')} hint={tr('FloFi accounts are unavailable here.')}>{null}</Row>
         : view ? <>
           <Row label={tr('FloFi account')} hint={tr('Signed in with {0}', tr(IDENTITY_LABEL[view.method]))}><span className={styles.tag} data-tone="success"><i aria-hidden="true"/>{tr('Signed in')}</span></Row>
           {/* The methods that open this account, as the account lists them (their own labels: an address or a masked email). */}
@@ -314,7 +314,7 @@ function Wallets({ wallet, wallets, account, read, retry, leave }: { read: boole
       {/* The existing page that imports a wallet into the account (its own page and policy, built for typing a key: a full load; it asks
           for sign-in itself). Where the deployment has no account wallets, the action is there and closed, with its reason. */}
       {canImport ? <a className={styles.pill} href="/app/credentials#import-wallet">{tr('Import wallet')}</a>
-        : <button type="button" className={styles.pill} disabled title={tr("Wallet import isn't available on this deployment yet.")}>{tr('Import wallet')}</button>}
+        : <button type="button" className={styles.pill} disabled title={tr('Wallet import is unavailable here.')}>{tr('Import wallet')}</button>}
       {/* The existing export, started here: its own dialog, and the key shown only in the wallet provider's own screen. */}
       <button type="button" className={styles.pill} disabled={!exportable.length} aria-expanded={exportable.length > 1 ? choosing : undefined}
         title={exportable.length ? undefined : tr(signedIn ? 'Only a wallet created or imported in FloFi can be exported here. An external wallet exports its key in its own app.' : 'Sign in to export a wallet created or imported in FloFi.')}
@@ -327,7 +327,7 @@ function Wallets({ wallet, wallets, account, read, retry, leave }: { read: boole
       </div>)}
     </div>}
     {exportNote && <p className={styles.note} role="status">{tr(exportNote)}</p>}
-    <p className={styles.note}>{tr('The full address, always copyable here. FloFi never holds your keys. The wallet created with your email is yours too, and only you export its key.')}</p>
+    <p className={styles.note}>{tr('Copy the full address here. FloFi never holds your keys. Only you can export your email wallet’s key.')}</p>
     {exporting && account && <ExportWalletDialog wallet={exporting} state={account} onClose={() => setExporting(null)}/>}
   </>;
 }
@@ -360,21 +360,21 @@ export function ConversationHistory() {
   return <section ref={section} className={styles.historySection} aria-labelledby={titleId} tabIndex={-1}>
     <h3 id={titleId} className={styles.historyTitle}>{tr('Conversation history')}</h3>
     <div className={styles.group}>
-      {!status.signedIn ? <Row label={tr('Keep my conversations')} hint={tr('Sign in to your FloFi account to keep your conversations across sessions and devices.')}>
+      {!status.signedIn ? <Row label={tr('Keep my conversations')} hint={tr('Sign in to save chats across sessions and devices.')}>
         <a className={styles.pill} href={SIGN_IN} data-own-sign-in="">{tr('Sign in')}</a></Row>
-        : !status.available && !status.erasable ? <Row label={tr('Keep my conversations')} hint={tr("Conversation history isn't available on this deployment yet.")}>{null}</Row>
+        : !status.available && !status.erasable ? <Row label={tr('Keep my conversations')} hint={tr('Conversation history is unavailable here.')}>{null}</Row>
         : <>
           {/* Without the whole feature (e.g. its key withdrawn), history can still be turned off and what is kept deleted: never turned on. */}
           {/* APPV2 (FRONTEND-UX-1): the switch is named by its row's label. */}
-          <Row label={tr('Keep my conversations')} labelId={keepId} hint={status.available ? tr('Your conversations, their plans and an open question are kept in your FloFi account, encrypted, until you delete them. Off by default; turning it off keeps what is already there.')
-            : tr('New conversations cannot be kept on this deployment right now. You can still turn this off and delete what is kept.')}>
+          <Row label={tr('Keep my conversations')} labelId={keepId} hint={status.available ? tr('Off by default. Chats, their plans and pending questions stay encrypted in your FloFi account until you delete them. Turning history off keeps saved chats.')
+            : tr('New chats can’t be saved. You can still disable history and delete saved chats.')}>
             <button type="button" role="switch" aria-checked={status.enabled} aria-labelledby={keepId} className={styles.switch} disabled={busy !== null || !status.available && !status.enabled}
               onClick={() => void act('toggle', () => chooseHistory(!status.enabled), status.enabled ? 'Conversation history is off. New conversations are not kept.' : 'Conversation history is on.',
                 'Your choice could not be saved. Try again.')}><span aria-hidden="true"/></button></Row>
           {visit.length > 0 && <Row label={tr('This visit')} hint={tr(visit.length === 1 ? '1 conversation of this visit is not kept yet.' : '{0} conversations of this visit are not kept yet.', visit.length)}>
             <button type="button" className={styles.pill} disabled={busy !== null} onClick={() => void act('keep', () => keepVisit(visitItems()),
               'Kept in your conversation history.', 'They could not be kept. Try again.')}>{tr('Keep them')}</button></Row>}
-          {status.available && <Row label={tr('Download conversations')} hint={tr('A JSON file with every kept conversation, its messages and its plan.')}>
+          {status.available && <Row label={tr('Download conversations')} hint={tr('Saved chats with their messages and plans in JSON.')}>
             <button type="button" className={styles.pill} disabled={busy !== null} onClick={() => void act('download', downloadKept, 'Downloaded.', 'The download failed. Try again.')}>
               {tr('Download')}</button></Row>}
           <Row label={tr('Delete all conversations')} hint={tr('Removes every kept conversation. Saved plans, execution records and operations in progress are not affected.')}>
@@ -399,9 +399,9 @@ function Notifications({ page }: { page: ShellView['page'] }) {
   const { t: tr } = useLocale();
   return <>
     <div className={styles.group}>
-      <Row label={tr('In FloFi')} hint={tr('Always on: what an automation prepares waits for you in the app.')}><span className={styles.tag} data-tone="success"><i aria-hidden="true"/>{tr('Active')}</span></Row>
+      <Row label={tr('In FloFi')} hint={tr('Automation proposals always appear in the app.')}><span className={styles.tag} data-tone="success"><i aria-hidden="true"/>{tr('Active')}</span></Row>
       {page('automations', { notifications: view => <>
-        <Row label="Telegram" hint={view.state === 'unavailable' ? tr('Not available on this deployment yet') : view.state === 'wallet' ? tr('No wallet connected.') : undefined}>
+        <Row label="Telegram" hint={view.state === 'unavailable' ? tr('Currently unavailable here') : view.state === 'wallet' ? tr('No wallet connected.') : undefined}>
           {/* P11: a chat linked to the account is ended here also while the wallet shown is not one of the account's. */}
           {view.state === 'linked' || view.state === 'elsewhere' ? <button type="button" className={styles.pill} disabled={view.busy} onClick={view.disconnect}>{tr('Disconnect Telegram')}</button>
             : view.state === 'unavailable' ? null

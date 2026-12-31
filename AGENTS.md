@@ -49,6 +49,16 @@ pass. Browser and fork tests use closed replay and loopback only.
 - Test the intent, tool and resulting state, never the reply's wording. A scripted
   model proves plumbing. Report live-model acceptance separately from CI.
 
+## UX Copy & Communication Governance
+
+For every new or changed user-facing message follow [UX copy](docs/engineering/UX_COPY.md).
+Use the shortest accurate wording in natural, consistent PT/EN. Lead with the next
+action. Say each thing once per context. Skip repeated titles, button instructions,
+obvious explanations, routine AI commentary and empty success messages. Keep
+engineering jargon, internals and documentation out of the main view. Expand
+optional detail on demand. Check mobile and accessibility from the start. Keep
+financial facts, risks and consent visible and precise before each decision.
+
 ## Work
 
 - State a brief plan and proceed. Ask only about material ambiguity, unauthorized

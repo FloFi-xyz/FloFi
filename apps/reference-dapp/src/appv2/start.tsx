@@ -107,7 +107,7 @@ export function ChatStart({ view }: { view: ShellView }) {
     <div className={styles.column}>
       <div className={styles.heading}>
         <h1 id={`${fieldId}-title`} className={styles.title}>{tr('What do you want to ')}<span>{tr('do?')}</span></h1>
-        <p className={styles.lede}>{tr('Say it in one sentence. FloFi builds the steps and simulates. Nothing happens without your signature.')}</p>
+        <p className={styles.lede}>{tr('FloFi simulates your plan. Nothing runs without your signature.')}</p>
       </div>
 
       <form className={styles.composer} data-tour="chat" onSubmit={onSubmit} aria-busy={busy}>
@@ -123,7 +123,7 @@ export function ChatStart({ view }: { view: ShellView }) {
                 disabled={busy} onClick={() => setPlansOpen(value => !value)}><Icon stroke={1.9}>{paths.plus}</Icon></button>
               {plansOpen && <div ref={plansMenu} id={plansId} className={styles.plans} role="group" aria-label={tr('Saved plans')}>
                 {plans.length ? plans.slice(0, 8).map(item => <button key={item.workflowId} type="button" className={styles.plan} onClick={() => openPlan(item.workflowId)}>{item.name}</button>)
-                  : <p className={styles.plansEmpty} role="status">{tr(savedPlans.loading ? 'Loading your saved plans…' : savedPlans.items ? 'No saved plans yet.' : 'Your saved plans appear here once your wallet is connected and verified.')}</p>}
+                  : <p className={styles.plansEmpty} role="status">{tr(savedPlans.loading ? 'Loading your saved plans…' : savedPlans.items ? 'No saved plans yet.' : 'Connect and verify your wallet to see saved plans.')}</p>}
                 <Link className={styles.plansAll} href={routePath('/app/workflows')}>{tr('Open saved plans')}</Link>
               </div>}
             </span>
@@ -137,12 +137,12 @@ export function ChatStart({ view }: { view: ShellView }) {
 
       {busy && <p className={`${styles.status} ${styles.processing}`} role="status" data-processing="true">{tr('Understanding your request and preparing the workflow…')}</p>}
       {refused && <div id={errorId} className={styles.error} role="alert">
-        <p>{refusal ?? tr('FloFi could not build this strategy yet. Try describing it differently or start manually.')}</p>
+        <p>{refusal ?? tr('FloFi couldn’t prepare this plan.')}</p>
         <p>{tr('Your text was kept. Edit it and try again, or open the editor.')}</p>
       </div>}
-      {steps > 0 && !refused && !busy && view.standing !== 'SETTLING' && <p className={styles.status} role="note">{view.standing === 'ENDED' ? tr('Your last workflow has ended and is still on the canvas. A new request starts its own.')
-        : view.standing ? tr('Your workflow on the canvas is not finished. FloFi asks before starting another one.')
-        : tr(steps === 1 ? 'Your workflow already has 1 step. A new request is added to it.' : 'Your workflow already has {0} steps. A new request is added to it.', steps)}</p>}
+      {steps > 0 && !refused && !busy && view.standing !== 'SETTLING' && <p className={styles.status} role="note">{view.standing === 'ENDED' ? tr('Your last flow ended. It’s on the canvas until your next request starts a new flow.')
+        : view.standing ? tr('Unfinished flow. FloFi will ask before starting another.')
+        : tr(steps === 1 ? 'New requests join your current flow (1 step).' : 'New requests join your current flow ({0} steps).', steps)}</p>}
 
       <div className={styles.shortcuts}>
         <div className={styles.chips} role="group" aria-label={tr('Shortcuts')}>
@@ -167,6 +167,6 @@ export function ChatStart({ view }: { view: ShellView }) {
       </div>}
       {PrivateEntry && <Suspense fallback={null}><PrivateEntry/></Suspense>}
     </div>
-    <p className={styles.disclaimer}>{tr('Public beta on mainnet. Start small. DeFi involves risk. A simulation does not guarantee price or result. Review before you sign.')}</p>
+    <p className={styles.disclaimer}>{tr('Public beta on mainnet. Start small. DeFi involves risk. Real funds. Simulations don’t guarantee price or outcome. Review before signing.')}</p>
   </main>;
 }

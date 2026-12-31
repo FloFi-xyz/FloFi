@@ -66,7 +66,7 @@ export function ExecutionHistory({ nav }: { nav: Partial<WorkflowNavigation> }) 
   if (!connected || !records) return <p className={page.state}>{tr('Connect a wallet to see its execution history.')}</p>;
   return <div className={`${page.section} ${page.legacy} ${page.history}`}>
     <div className={page.sectionHead}>
-      <p className={page.note}>{tr('Every execution of this wallet: its status, details, evidence and what needs you.')}</p>
+      <p className={page.note}>{tr('Track this wallet’s activity and see what needs attention.')}</p>
       <button type="button" className={page.outline} disabled={busy || loading} onClick={() => { refresh?.(); refreshRecords.current?.(); refreshActivity.current?.(); }}>{tr(loading && list ? 'Refreshing…' : 'Refresh')}</button>
     </div>
     {process.env.FLOFI_CLOAK_REVISION && <a className="ux-link" href={cloakHandoffUrl('', { kind: 'status' })}>
@@ -82,6 +82,6 @@ export function ExecutionHistory({ nav }: { nav: Partial<WorkflowNavigation> }) 
       <WalletActivity account={activityAccount} filter={view === 'IN' ? 'IN' : view === 'OUT' ? 'OUT' : 'ALL'} recorded={recorded} refreshRef={refreshActivity}
         epoch={error === 'WALLET_SESSION_REQUIRED' ? 'unverified' : 'verified'}/>
       {/* Bitcoin is not this wallet's network: the account's Bitcoin wallet keeps its own transactions (Portfolio), never an unmentioned gap here. */}
-      <p className={page.note}>{tr('Bitcoin: your Bitcoin wallet lists the bitcoin it received and sent in Portfolio.')}</p></div>}
+      <p className={page.note}>{tr('See bitcoin sent and received in Portfolio.')}</p></div>}
   </div>;
 }

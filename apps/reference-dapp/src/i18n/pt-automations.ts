@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** BUILD-AUTOMATION-001: the Automations workspace, its in-app notice and the automation wording of /approve. */
 export const portugueseAutomations: Readonly<Record<string, string>> = {
+  'Automations are unavailable here.': 'Automações indisponíveis aqui.',
   'Choose network and stablecoin': 'Escolha a rede e a stablecoin',
   'Recipient on {0}': 'Destinatário na rede {0}',
   'Bitcoin Mainnet recipient': 'Destinatário na rede principal Bitcoin',

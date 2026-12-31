@@ -100,12 +100,12 @@ type Copy = { readonly kicker: string; readonly title: string; readonly body: st
 function useCopy(): Record<StepId, Copy> {
   const { t: tr } = useLocale();
   return {
-    wallets: { kicker: tr('Wallets'), title: tr('Your *wallets*, in one place'), body: tr('Connect and manage your wallets here. Your keys stay with you.') },
-    canvas: { kicker: tr('Canvas'), title: tr('See every *step*'), body: tr('Build and adjust your steps on the canvas. FloFi simulates them before you sign.') },
+    wallets: { kicker: tr('Wallets'), title: tr('Your *wallets*, in one place'), body: tr('Connect wallets here. You control your keys.') },
+    canvas: { kicker: tr('Canvas'), title: tr('See every *step*'), body: tr('Edit steps here. FloFi simulates before you sign.') },
     automations: { kicker: tr('Automations'), title: tr('Automate what you *repeat*'), body: tr('Recurring purchases, price triggers and daily monitoring. You approve each one.') },
-    chat: { kicker: tr('Chat'), title: tr('What do you want to do *first*?'), body: tr('Ask FloFi anything to start. Nothing happens until you sign.') },
-    addStep: { kicker: tr('Add step'), title: tr('Build your *workflow*'), body: tr('Add and combine available actions to build your workflow.') },
-    private: { kicker: tr('Cloak'), title: tr('Private *workflows*'), body: tr('Access supported private operations powered by Cloak.') },
+    chat: { kicker: tr('Chat'), title: tr('What do you want to do *first*?'), body: tr('Describe your goal. Transactions need your signature.') },
+    addStep: { kicker: tr('Add step'), title: tr('Build your *workflow*'), body: tr('Combine actions in the order you want.') },
+    private: { kicker: tr('Cloak'), title: tr('Private *workflows*'), body: tr('Use Cloak for supported private operations.') },
   };
 }
 /** The title with its marked word in the brand accent; a title without a mark is drawn as it is. */

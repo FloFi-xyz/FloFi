@@ -60,9 +60,9 @@ describe('Agents, visited again', () => {
   it('remembers that this deployment offers no agent connections, never a read that failed', async () => {
     f.assistants.mockResolvedValue({ ok: false, code: 'MCP_OAUTH_NOT_ENABLED' }); f.connections.mockResolvedValue({ ok: false, code: 'MCP_OAUTH_NOT_ENABLED' });
     let opened = visit(); await flush(); opened.page(); const back = visit().first;
-    expect(back).toContain('Agent connections are not enabled on this deployment.'); expect(back).not.toContain('Checking your assistant connection…');
+    expect(back).toContain('Agent connections are unavailable here.'); expect(back).not.toContain('Checking your assistant connection…');
     forgetPages(); f.assistants.mockResolvedValue({ ok: false, code: 'CONNECTIONS_FAILED' }); f.connections.mockResolvedValue({ ok: false, code: 'CONNECTIONS_FAILED' });
-    opened = visit(); await flush(); expect(opened.page()).toContain('Connections are unavailable right now.'); expect(visit().first).toContain('Checking your assistant connection…');
+    opened = visit(); await flush(); expect(opened.page()).toContain('Connection unavailable.'); expect(visit().first).toContain('Checking your assistant connection…');
   });
   it('shows nothing of one account to another, nor while the session is not known', async () => {
     const opened = visit(); await flush(); opened.page();

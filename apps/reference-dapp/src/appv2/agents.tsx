@@ -160,7 +160,7 @@ export function AgentsPage({ label, guardians }: { label: string; guardians?: Gu
                 <button type="button" aria-label={tr('Copy FloFi MCP server URL')} onClick={() => void copy()}><Icon size={15}>{paths.copy}</Icon></button></div>
               <a className={page.outline} href={ASSISTANT_SETUP[open].open} target="_blank" rel="noopener noreferrer">{tr('Open {0}', open)}</a>
             </div>
-            <p className={page.note}>{tr('Your assistant drafts and previews workflows and asks for your approval. Nothing runs until you review it in FloFi and sign with your own wallet.')}</p>
+            <p className={page.note}>{tr('Your assistant proposes a plan. Review it in FloFi and sign with your wallet to proceed.')}</p>
           </>}
         </div>
         <p className={page.srOnly} role="status">{copied ?? ''}</p>
@@ -186,9 +186,9 @@ export function AgentsPage({ label, guardians }: { label: string; guardians?: Gu
           <a className={page.outline} href="/connections">{tr('Manage')}</a>
         </li>)}</ul>
           : <p className={`${page.panel} ${styles.empty}`} role="status">{connections?.code !== 'MCP_OAUTH_NOT_ENABLED' && (!read.assistants || connections === null && assistants === null) ? <Waiting>{tr('Checking your assistant connection…')}</Waiting>
-            : <span key="none" className={page.arrives}>{tr(connections?.code === 'MCP_OAUTH_NOT_ENABLED' ? 'Agent connections are not enabled on this deployment.' : 'No agent connected yet. Connect one above, then return here in the same browser.')}</span>}</p>}
-        {connections?.code && connections.code !== 'MCP_OAUTH_NOT_ENABLED' && <p className={page.note} role="alert">{tr('Connections are unavailable right now. Return to your assistant and try again later.')}</p>}
-        <p className={page.note}>{tr('Nothing happens without your signature. Every transaction goes through your wallet.')}</p>
+            : <span key="none" className={page.arrives}>{tr(connections?.code === 'MCP_OAUTH_NOT_ENABLED' ? 'Agent connections are unavailable here.' : 'No agent connected yet. After connecting, return in this browser.')}</span>}</p>}
+        {connections?.code && connections.code !== 'MCP_OAUTH_NOT_ENABLED' && <p className={page.note} role="alert">{tr('Connection unavailable. Try again later from your assistant.')}</p>}
+        {!open && <p className={page.note}>{tr('Every transaction requires your wallet signature.')}</p>}
       </section>
       </WithGuardians>
     </div>

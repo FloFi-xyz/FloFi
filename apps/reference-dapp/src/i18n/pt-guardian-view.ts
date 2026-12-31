@@ -35,5 +35,5 @@ export const portugueseGuardianView: Readonly<Record<string, string>> = Object.f
   'This condition is too long. Use at most {0} comparisons.': 'Esta condição é longa demais. Use no máximo {0} comparações.', 'This alert is over.': 'Este alerta acabou.', 'Resume this Guardian first.': 'Retome este Guardian primeiro.',
   'Verify this wallet to continue.': 'Verifique esta carteira para continuar.', 'Another change is still being saved.': 'Outra mudança ainda está sendo salva.',
   'The account changed. Open the page again.': 'A conta mudou. Abra a página de novo.', 'Guardians are unavailable right now. Try again in a moment.': 'Os Guardians estão indisponíveis agora. Tente de novo em instantes.',
-  'Guardians are not available on this deployment.': 'Os Guardians não estão disponíveis nesta instalação.', 'Saved. The Telegram choice could not be changed.': 'Salvo. A opção do Telegram não pôde ser alterada.',
+  'Guardians are unavailable here.': 'Guardians indisponíveis aqui.', 'Saved. The Telegram choice could not be changed.': 'Salvo. A opção do Telegram não pôde ser alterada.',
 });

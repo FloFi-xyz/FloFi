@@ -130,7 +130,7 @@ test('moving between the conversation, the Canvas and the pages keeps one shell,
   await expect(app.locator('main#workspace[data-ready]')).toBeVisible(); await sameShell('Canvas to conversation');
   await nav.getByRole('link', { name: 'Agents' }).click();
   await expect(heading('Agents')).toBeVisible();
-  const answer = app.getByText('Agent connections are not enabled on this deployment.');
+  const answer = app.getByText('Agent connections are unavailable here.');
   await expect(answer).toBeVisible();
   await nav.getByRole('link', { name: 'Credentials' }).click();
   await expect(heading('Credentials')).toBeVisible(); await sameShell('page to page');
