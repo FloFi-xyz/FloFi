@@ -91,8 +91,12 @@ export type HostLog = { openLinks: string[]; modelContext: { content?: { text: s
 export async function openHost(page: Page, client: ReturnType<typeof mcpClient>, panelHtml: string, toolInput: Record<string, unknown>, toolResult: ToolResult,
   options: { hostName?: string; openLinkRefused?: boolean; embedded?: boolean } = {}): Promise<FrameLocator> {
   await page.exposeFunction('hostCallTool', (name: string, args: Record<string, unknown>) => client.toolResult(name, args));
-  if (options.embedded) await page.goto(`${APP_ORIGIN}/mcp-e2e-callback`);
-  await page.setContent(options.embedded ? HOST_HTML.replace('sandbox="allow-scripts"', 'sandbox="allow-scripts allow-same-origin allow-forms"') : HOST_HTML);
+  if (options.embedded) {
+    // The host has the app's origin and its response headers, and none of its scripts: the app's own page there, still loading, could draw itself over the host after it was written.
+    const url = `${APP_ORIGIN}/mcp-e2e-callback`, body = HOST_HTML.replace('sandbox="allow-scripts"', 'sandbox="allow-scripts allow-same-origin allow-forms"');
+    await page.route(url, async route => route.fulfill({ response: await route.fetch(), status: 200, contentType: 'text/html; charset=utf-8', body }));
+    await page.goto(url);
+  } else await page.setContent(HOST_HTML);
   await page.evaluate(({ html, input, result, options }) => {
     const w = window as unknown as { toolInput: unknown; toolResult: unknown; fixtureHostName?: string; fixtureOpenLinkRefused?: boolean };
     w.toolInput = input; w.toolResult = result;
