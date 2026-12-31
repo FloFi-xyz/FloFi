@@ -4,7 +4,7 @@
  * `route_v2`, and only when it is exactly the swap of the grant (`readRoute`). What Jupiter suggests around it (accounts, wrapping, tips) is not: FloFi writes those itself.
  */
 import { JUPITER_SOLANA_MAINNET, solanaTokenOn } from '@defi-workflow-engine/action-registry';
-import { parseJupiterBuild, readU64, type JupiterHttp, type SolanaInstruction } from '@defi-workflow-engine/reference-compiler';
+import { JUPITER_BUILD_PARAMETERS, parseJupiterBuild, readU64, type JupiterHttp, type SolanaInstruction } from '@defi-workflow-engine/reference-compiler';
 import { accountsOf, MAX_UNIT_PRICE, readRoute, SOL_MINT, SOLANA_CHAIN, type SolanaCall } from './automation-wallet-solana.ts';
 import { JUPITER_VENUES } from './jupiter-route-idl.ts';
 
@@ -13,7 +13,7 @@ export type JupiterRoute = { readonly swap: SolanaInstruction; readonly quoted: 
 const fail = (code: string): never => { throw new Error(code); };
 export function routeQuery(call: JupiterCall, wallet: string): Record<string, string> {
   const sol = call.outputMint === SOL_MINT;
-  return { inputMint: call.inputMint, outputMint: call.outputMint, amount: call.amount, taker: wallet, slippageBps: String(call.slippageBps), wrapAndUnwrapSol: String(sol || call.inputMint === SOL_MINT), maxAccounts: '40', dexes: JUPITER_VENUES, dynamicSwap: 'false',
+  return { inputMint: call.inputMint, outputMint: call.outputMint, amount: call.amount, taker: wallet, slippageBps: String(call.slippageBps), wrapAndUnwrapSol: String(sol || call.inputMint === SOL_MINT), maxAccounts: '40', dexes: JUPITER_VENUES, ...JUPITER_BUILD_PARAMETERS,
     ...sol ? { nativeDestinationAccount: call.recipient } : { destinationTokenAccount: accountsOf(call, wallet).destination } };
 }
 /** A key Jupiter does not take is not an outage: waiting does not mend it, and whoever runs this deployment has to know. */

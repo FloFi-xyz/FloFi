@@ -15,12 +15,12 @@ import { tokenLabel } from '../automations/explain';
 import type { AutomationStep, AutomationSteps } from '../automations/automation-steps';
 import { useLocale } from '../i18n/locale';
 import { automaticText } from '../domain/automatic-mode';
+import { networkIdentity } from '../domain/network-registry';
 import { DELEGATION_ERROR_TEXT } from './delegated-automations';
 
 export type CanvasAutomationDraft = { readonly workflow: unknown; readonly name: string; readonly dismiss: () => void };
 const NETWORK_LABEL: Readonly<Record<string, string>> = { 'base-sepolia': 'Base Sepolia', 'ethereum-sepolia': 'Ethereum Sepolia', 'solana-devnet': 'Solana Devnet', base: 'Base', solana: 'Solana', ethereum: 'Ethereum',
   'arbitrum-one': 'Arbitrum One', robinhood: 'Robinhood Chain' };
-const MAINNET_CHAINS = new Set(['eip155:1', 'eip155:8453', 'eip155:42161', 'eip155:10', 'eip155:4663', 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d']);
 const REFUSAL_TEXT: Readonly<Record<string, string>> = {
   AUTOMATION_WORKFLOW_NOT_REPRESENTABLE: 'Some steps cannot run as an automation yet.', AUTOMATION_WORKFLOW_EMPTY: 'Add an action to the Canvas first.',
   AUTOMATION_WORKFLOW_TOO_LONG: 'An automation can have at most four steps.', AUTOMATION_WORKFLOW_ORDER_UNSUPPORTED: 'A step depends on a later step; reorder the Canvas first.',
@@ -39,7 +39,7 @@ const labelOf = (r: RouteAction) => {
   return `${r.amount} ${from} → ${to} · ${NETWORK_LABEL[r.network] ?? r.network}${r.recipient ? ' · ' + r.recipient : ''}`;
 };
 /** Why a Canvas step cannot run as an automation: precise, before anything is created. */
-const reasonOf = (s: AutomationStep) => MAINNET_CHAINS.has(s.chainId) ? 'real-funds networks are disabled for automatic execution'
+export const reasonOf = (s: Pick<AutomationStep, 'chainId' | 'actionType'>) => networkIdentity(s.chainId)?.environment === 'MAINNET' ? 'real-funds networks are disabled for automatic execution'
   : s.actionType !== 'asset.swap.exact-input' ? 'this action cannot run automatically yet' : 'FloFi cannot reproduce this step exactly';
 
 export function CanvasAutomation({ canvas, confirm }: { canvas: CanvasAutomationDraft; confirm: (route: RouteAction) => ReactNode }) {

@@ -5,7 +5,7 @@ import { createExactInputSwapNode, type SemanticWorkflow } from '@defi-workflow-
 import { JUPITER_SOLANA_MAINNET as profile, SOLANA_MAINNET_TOKENS as T, type SolanaTokenSymbol } from '@defi-workflow-engine/action-registry';
 import { associatedTokenAddress, base58Decode, base58Encode, compileMessageV0, findProgramAddress, fromBase64, parseMessageV0, serializeMessageV0,
   toBase64, parseTransaction, serializeTransaction } from '../src/solana.js';
-import { assertJupiterReview, assertMessageRoundTrip, decodeJupiterSwap, inspectJupiterInstructions, jupiterInstructions, jupiterIntent,
+import { assertJupiterReview, assertMessageRoundTrip, decodeJupiterSwap, inspectJupiterInstructions, jupiterBuildQuery, jupiterInstructions, jupiterIntent,
   JUPITER_MAX_LOOKUP_TABLES, parseJupiterBuild, readJupiterSlippageRecommendation, simulateJupiterSwap, verifySignedJupiterTransaction, type JupiterIntent } from '../src/jupiter.js';
 import { createMockedSolanaJupiter, createMockedSolanaWallet } from '../src/jupiter-mock.js';
 
@@ -37,6 +37,38 @@ describe('Solana codec and mint identity', () => {
     expect(node.actionType).toBe('asset.swap.exact-input');
     expect(node.inputs[0]).toEqual({ name: 'amount-in', kind: 'QUANTITY', value: { asset: { chainId: chain, address: T.USDC.mint, decimals: 6 }, amount: '10000000' } });
     expect(JSON.stringify(node)).not.toContain('"USDC"');
+  });
+});
+
+// Recorded from the public API on 2026-12-31 (read only): the default becomes v1 on 2027-02-01.
+describe('BUILD-FLOFI-PRODUCT-RELIABILITY-003 P06: FloFi asks Jupiter for v0 and a fixed route, and compiles nothing else', () => {
+  const recorded = JSON.parse(readFileSync(new URL('./fixtures/jupiter-build-transaction-versions.json', import.meta.url), 'utf8')) as { taker: string; responses: Record<'v0' | 'v0TwoHops' | 'v0DynamicSwap' | 'v1', Record<string, unknown>> };
+  const intent: JupiterIntent = { owner: recorded.taker, input: T.SOL, output: T.USDC, amount: '1000000000', slippageBps: 50 };
+  it('states both in every request, the slippage recommendation too', async () => {
+    expect(jupiterBuildQuery(intent)).toMatchObject({ transactionVersion: '0', dynamicSwap: 'false', maxAccounts: '64' });
+    const mock = createMockedSolanaJupiter(); await readJupiterSlippageRecommendation(usdcSol, mock.http, 'now'); expect(mock.state.queries).toEqual([expect.objectContaining({ slippageBps: 'rtse', transactionVersion: '0', dynamicSwap: 'false' })]);
+  });
+  it('the answer to that request compiles into a v0 message with its lookup tables', () => {
+    const parsed = parseJupiterBuild(recorded.responses.v0, intent, 'now'), seen = inspectJupiterInstructions(parsed, intent);
+    expect(parsed.quote.routePlan.map(step => step.label)).toEqual(['BisonFi', 'Raydium CLMM']); expect(parsed.lookupTableAddresses).toHaveLength(3); expect(parsed.computeBudget).toHaveLength(1); expect(BigInt(seen.computeUnitPrice)).toBeGreaterThan(0n);
+    // Without the tables' contents every account is a static key: the message says version 0 all the same.
+    const small = { ...parsed, swap: { ...parsed.swap, accounts: parsed.swap.accounts.slice(0, 14) } }, message = serializeMessageV0(compileMessageV0(intent.owner, jupiterInstructions(small, 200_000), '11111111111111111111111111111111', {}));
+    expect(message[0]).toBe(0x80); expect(parseMessageV0(message).staticKeys[0]).toBe(intent.owner);
+  });
+  it('a route through a third token, which opens another account at the owner\'s cost, is still refused: the version changes no check', () => {
+    expect(() => inspectJupiterInstructions(parseJupiterBuild(recorded.responses.v0TwoHops, intent, 'now'), intent)).toThrow('JUPITER_SETUP_UNEXPECTED');
+  });
+  it('refuses v1 instructions and a step whose split is chosen while the transaction runs', () => {
+    expect(recorded.responses.v1).toMatchObject({ transactionVersion: 1, addressesByLookupTableAddress: {}, computeBudgetInstructions: [] });
+    for (const transactionVersion of [1, '1', '0', 'legacy', null]) expect(() => parseJupiterBuild({ ...recorded.responses.v0, transactionVersion }, intent, 'now')).toThrow('JUPITER_TRANSACTION_VERSION_UNSUPPORTED');
+    expect(() => parseJupiterBuild(recorded.responses.v1, intent, 'now')).toThrow('JUPITER_TRANSACTION_VERSION_UNSUPPORTED');
+    expect(() => parseJupiterBuild(recorded.responses.v0DynamicSwap, intent, 'now')).toThrow('JUPITER_ROUTE_INVALID');
+    // An answer recorded before Jupiter named a version is v0.
+    expect(parseJupiterBuild(fixture('jupiter-build-usdc-sol.json').response, usdcSol, 'now').quote.inAmount).toBe(usdcSol.amount);
+  });
+  it('a request that forgot the version would be refused once the default changes, never compiled without its tables', async () => {
+    const mock = createMockedSolanaJupiter(), { transactionVersion: _, ...forgotten } = jupiterBuildQuery(usdcSol);
+    const answer = await mock.http(forgotten as Record<string, string>); expect(() => parseJupiterBuild(answer, usdcSol, 'now')).toThrow('JUPITER_TRANSACTION_VERSION_UNSUPPORTED');
   });
 });
 

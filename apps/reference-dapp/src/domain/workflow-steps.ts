@@ -67,10 +67,12 @@ export type WorkflowStep = {
   readonly failurePolicy: string; readonly authorization: string; readonly dependencies: readonly string[]; readonly removable: boolean;
 };
 
-const CHAIN_LABEL: Readonly<Record<string, string>> = { 'eip155:8453': 'Base', 'eip155:84532': 'Base Sepolia', 'eip155:42161': 'Arbitrum One',
-  'eip155:421614': 'Arbitrum Sepolia', 'eip155:11155111': 'Ethereum Sepolia', 'eip155:4663': 'Robinhood Chain', 'mock:local': 'local template' };
-const TEST_CHAINS: ReadonlySet<string> = new Set(['eip155:84532', 'eip155:421614', 'eip155:11155111', 'mock:local']);
-const MAIN_CHAINS: ReadonlySet<string> = new Set(['eip155:8453', 'eip155:42161', 'eip155:4663']);
+/** A step's network as the registry names it, and whether it holds test funds. One it does not know keeps its chain id, and nobody says whether its funds are real. */
+function networkOfStep(chainId: string): Pick<WorkflowStep, 'network' | 'testFunds'> {
+  if (chainId === 'mock:local') return { network: 'local template', testFunds: true };
+  const identity = networkIdentity(chainId);
+  return { network: identity?.name ?? chainId, testFunds: identity ? identity.environment === 'TESTNET' : null };
+}
 const LENDING_ROLE = { 'lending-supply': 'SUPPLY', 'lending-borrow': 'BORROW', 'lending-swap': 'SWAP' } as const;
 
 type Node = Workflow['nodes'][number];
@@ -138,8 +140,7 @@ function describe(node: Node, workflow: Workflow, context: ReviewContext): Descr
     protocol: orca.provider, network: orca.network, testFunds: orca.network === 'Solana Devnet' };
   if (orca) return { kind: 'LIQUIDITY', detail: { type: 'ORCA_LIQUIDITY', input: solanaLiquidityInputOf(orca), lowerPrice: orca.lowerPrice, upperPrice: orca.upperPrice },
     protocol: orca.provider, network: orca.network, testFunds: orca.network === 'Solana Devnet' };
-  const network = CHAIN_LABEL[node.chainId] ?? node.chainId;
-  const testFunds = TEST_CHAINS.has(node.chainId) ? true : MAIN_CHAINS.has(node.chainId) ? false : null;
+  const { network, testFunds } = networkOfStep(node.chainId);
   // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: a Batch Payment is one typed step (all of its recipients and amounts).
   const batch = read(() => batchPaymentDetails(node as Parameters<typeof batchPaymentDetails>[0]));
   if (batch) return { kind: 'BATCH_PAYMENT', detail: { type: 'BATCH_PAYMENT', input: { network: batch.network, asset: batch.asset, payments: batch.payments }, total: batch.total },

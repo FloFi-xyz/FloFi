@@ -113,6 +113,7 @@ export function solanaDouble() {
   /** Jupiter's `/build`: one hop through a pinned venue, in the instruction the real one returns. */
   const asked: Record<string, string>[] = [], jupiter: JupiterHttp = async query => {
     asked.push(query);
+    if (query.transactionVersion !== '0') throw new Error('JUPITER_ANSWERS_V1_WHEN_VERSION_0_IS_NOT_ASKED');
     const { inputMint, outputMint, amount, taker, slippageBps } = query as Record<string, string>, quoted = out(inputMint!, BigInt(amount!)), bps = Number(slippageBps), key = (pubkey: string, isSigner = false, isWritable = false) => ({ pubkey, isSigner, isWritable });
     const data = Uint8Array.from([187, 100, 250, 204, 49, 196, 175, 20, ...u64Bytes(BigInt(amount!)), ...u64Bytes(quoted), bps & 255, bps >> 8, 0, 0, 0, 0, 1, 0, 0, 0, 17, 1, 0x10, 0x27, 0, 1]), src = accountOf(taker!, inputMint!), via = accountOf(taker!, outputMint!);
     return { inputMint, outputMint, inAmount: amount, outAmount: quoted.toString(), otherAmountThreshold: ((quoted * BigInt(10_000 - bps) + 9_999n) / 10_000n).toString(), swapMode: 'ExactIn', slippageBps: bps, priceImpactPct: '0', routePlan: [{ bps: 10_000, swapInfo: { label: 'Whirlpool', ammKey: address('pool'), inputMint, outputMint, inAmount: amount, outAmount: quoted.toString() } }],

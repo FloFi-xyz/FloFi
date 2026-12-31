@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use server';
 import { JUPITER_SOLANA_MAINNET as profile, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
+import { JUPITER_BUILD_PARAMETERS } from '@defi-workflow-engine/reference-compiler';
 import { createJupiterHttp } from '../server/jupiter-http';
 import { currentPrivacyScope } from '../privacy/session';
 
@@ -21,7 +22,7 @@ export async function cloakSwapQuote(input: { amount: string; output: 'USDC' | '
   try {
     const http = createJupiterHttp(profile.api + profile.endpoint, process.env.JUPITER_API_KEY);
     const quote = await http({ inputMint, outputMint, amount: input.amount, taker: input.taker, slippageBps: String(input.slippageBps),
-      wrapAndUnwrapSol: 'true', maxAccounts: '64' }, AbortSignal.timeout(9_000)) as Record<string, unknown>;
+      wrapAndUnwrapSol: 'true', maxAccounts: '64', ...JUPITER_BUILD_PARAMETERS }, AbortSignal.timeout(9_000)) as Record<string, unknown>;
     const out = String(quote?.outAmount ?? ''), min = String(quote?.otherAmountThreshold ?? '');
     if (quote?.inputMint !== inputMint || quote?.outputMint !== outputMint || String(quote?.inAmount) !== input.amount || quote?.swapMode !== 'ExactIn' ||
         quote?.slippageBps !== input.slippageBps || !UINT.test(out) || !UINT.test(min) || BigInt(min) > BigInt(out) ||

@@ -6,9 +6,12 @@ import { describe, expect, it, vi } from 'vitest';
 import type { RuleView } from '../automations/views';
 import { cardOfRule } from '../domain/canvas-automation';
 import { CanvasAutomationContext, type CanvasAutomationController } from '../state/canvas-automation';
+import { NETWORKS } from '../domain/network-registry';
+import { reasonOf } from './canvas-automation';
 import { AutomationCardNode } from './canvas-automation-card';
 
 vi.mock('@xyflow/react', () => ({ Handle: () => null, Position: { Right: 'right' } }));
+vi.mock('../app/automation-action', () => ({ canvasAutomationSteps: vi.fn() })); vi.mock('./delegated-automations', () => ({ DELEGATION_ERROR_TEXT: {} }));
 vi.mock('./automations-workspace', () => ({ AccountTelegram: () => null }));
 vi.mock('../appv2/asset-picker', () => ({ AssetPicker: () => null, PICKER_EXIT_MS: 0 }));
 const expression: NonNullable<RuleView['expression']> = { version: 1, checkEveryMinutes: 15, root: { op: 'AND', id: 'g', nodes: [{ op: 'IS', id: 'a', metric: 'PRICE', comparison: 'LT', value: '3000', subject: { asset: 'ETH' } },
@@ -31,5 +34,13 @@ describe('the Automation card of a condition with several parts', () => {
     expect(newer).toContain('This automation has a condition the Canvas has no fields for. Change it in Automations.'); expect(newer).toContain('href="/app/automations"');
     const plain = html(rule({ condition: { type: 'PRICE_BELOW', asset: 'ETH', threshold: '3000', reference: null, percent: null, effectiveThreshold: '3000', checkEveryMinutes: 15 } }));
     expect(plain).toContain('If ETH falls below $3,000 · checked every 15 min'); expect(plain).toContain('Price trigger'); expect(plain).not.toContain('has no fields for');
+  });
+});
+
+describe('PRODUCT-RELIABILITY-003 P03: why a Canvas step cannot run as an automation', () => {
+  it('knows every mainnet of the registry, Solana by its own chain id', () => {
+    const swap = (chainId: string) => reasonOf({ chainId, actionType: 'asset.swap.exact-input' }), funds = 'real-funds networks are disabled for automatic execution';
+    expect(swap('solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp')).toBe(funds); for (const { chain, environment } of NETWORKS) expect(swap(chain) === funds, chain).toBe(environment === 'MAINNET');
+    expect(swap('eip155:84532')).toBe('FloFi cannot reproduce this step exactly'); expect(reasonOf({ chainId: 'eip155:84532', actionType: 'asset.transfer' })).toBe('this action cannot run automatically yet');
   });
 });

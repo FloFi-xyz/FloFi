@@ -379,7 +379,7 @@ export function simulationError(error: string, kind?: SimulationSource['kind']):
   if (error === 'SOLANA_MINT_DECIMALS_MISMATCH') return 'This token\'s decimals on Solana differ from the ones in this workflow, so nothing was simulated or sent. Prepare the swap again.';
   if (/^(?:JUPITER|DEVNET_SWAP)_SWAP_FAILED$/.test(error)) return 'The swap failed on chain. Only the network fee was charged.';
   if (error === 'JUPITER_WRAPPED_SOL_ACCOUNT_PRESENT') return 'Your wallet holds a wrapped SOL account. Unwrap it in your wallet before swapping SOL.';
-  if (/^JUPITER_(?:SLIPPAGE_MISMATCH|MINIMUM_OUTPUT_INVALID)$/.test(error)) return 'The provider response could not be verified. Try another route or try again later.';
+  if (/^JUPITER_(?:SLIPPAGE_MISMATCH|MINIMUM_OUTPUT_INVALID|TRANSACTION_VERSION_UNSUPPORTED)$/.test(error)) return 'The provider response could not be verified. Try another route or try again later.';
   // An Aave reserve short of liquidity (or collateral) is not the owner's balance: it keeps the lending sentence, before the balance rule.
   if (/^(?:BORROW|WITHDRAW)_INSUFFICIENT_LIQUIDITY$|LIQUIDITY_(?:UNAVAILABLE|INSUFFICIENT)|INSUFFICIENT_COLLATERAL/i.test(error)) return 'The available collateral or liquidity cannot support this action.';
   // BUILD-P0-MAINNET-EXECUTION-RELIABILITY (Incident B): a single owner-wallet swap pays its network fee in the network's own ETH. FloFi's USDC fee

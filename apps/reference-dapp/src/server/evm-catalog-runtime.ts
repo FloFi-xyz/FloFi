@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { AssetCatalog, EvmNetworkProfile } from '@defi-workflow-engine/action-registry';
 import { chainBoundRpc, createBaseSepoliaReadRpc, createCatalogQuoteReadRpc, createCatalogReviewReadRpc, pacedReadRpc, readPacingFor } from './public-testnet-rpc.ts';
+import { hostedHarnessOff } from './deployment.ts';
 import { logScanRpc } from './log-scan-rpc.ts';
 import { createOfficialCatalogLoader, type RegistryFetch } from './network-catalog.ts';
 import type { CatalogSwapRuntime, Rpc } from './public-testnet-service.ts';
@@ -64,7 +65,7 @@ export function createEvmCatalogRuntime(network: Pick<EvmNetworkProfile, 'chain'
       // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: `GRYLOO_DEPLOYMENT_FACT_CACHE=off` re-verifies every immutable deployment fact on every quote.
       ...env.GRYLOO_DEPLOYMENT_FACT_CACHE === 'off' ? { deploymentFacts: null } : {} });
   async function authoringCatalog(deploymentMode: EvmCatalogMode | null, env: Env = process.env) {
-    const m = deploymentMode ?? mode(env);
+    const m = hostedHarnessOff(deploymentMode ?? mode(env), env);
     if (m === 'off') throw new Error(`${profile.prefix}_MAINNET_NOT_ENABLED`);
     return catalogFor(m)(profile.chain);
   }

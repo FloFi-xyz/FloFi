@@ -87,9 +87,17 @@ export async function verifyUnlistedMints(rpc: SolanaRpc, intent: Pick<JupiterIn
 }
 /** The balance code for a short input: the listed symbol, or TOKEN for an unlisted mint (its short label is not a code). */
 const insufficient = (token: SolanaSwapToken) => `JUPITER_INSUFFICIENT_${solanaTokenOn(profile.chain, token.mint) ? token.symbol : 'TOKEN'}`;
+/**
+ * What every FloFi request to `/build` states, whoever makes it (BUILD-FLOFI-PRODUCT-RELIABILITY-003 P06). `transactionVersion`: FloFi compiles, reviews and signs v0 messages with lookup tables read from
+ * the chain; unsaid, Jupiter's default becomes v1 on 2027-02-01, whose answer has neither tables nor compute budget instructions. `dynamicSwap`: a Dynamic Swap (JIT) step chooses its split when the
+ * transaction executes, so neither the route a Review shows nor the compute limit its simulation gave would be the one that runs.
+ */
+export const JUPITER_BUILD_PARAMETERS = Object.freeze({ transactionVersion: '0', dynamicSwap: 'false' } as const);
+/** The `ammKey` Jupiter gives a Dynamic Swap step: no account, and no route FloFi asked for. */
+const DYNAMIC_SWAP_STEP = 'DynamicSwap11111111111111111111111111111112';
 export function jupiterBuildQuery(intent: JupiterIntent): Record<string, string> {
   return { inputMint: intent.input.mint, outputMint: intent.output.mint, amount: intent.amount, taker: intent.owner,
-    slippageBps: String(intent.slippageBps), wrapAndUnwrapSol: 'true', maxAccounts: '64' };
+    slippageBps: String(intent.slippageBps), wrapAndUnwrapSol: 'true', maxAccounts: '64', ...JUPITER_BUILD_PARAMETERS };
 }
 
 function instruction(value: unknown): SolanaInstruction {
@@ -106,6 +114,8 @@ export type ParsedJupiterBuild = { quote: JupiterQuote; computeBudget: SolanaIns
 /** Quote validation: every economic field must equal the semantic intent; the minimum honours the slippage bound. */
 export function parseJupiterBuild(value: unknown, intent: JupiterIntent, fetchedAt: string): ParsedJupiterBuild {
   const b = record(value, 'JUPITER_QUOTE_INVALID');
+  // Asked for v0; an answer that says it is anything else is not compiled. One that says nothing is v0 (Jupiter named no version before it had two).
+  if (b.transactionVersion !== undefined && b.transactionVersion !== 0) fail('JUPITER_TRANSACTION_VERSION_UNSUPPORTED');
   if (b.inputMint !== intent.input.mint) fail('JUPITER_INPUT_MINT_MISMATCH');
   if (b.outputMint !== intent.output.mint) fail('JUPITER_OUTPUT_MINT_MISMATCH');
   if (uint(b.inAmount, 'JUPITER_QUOTE_INVALID') !== intent.amount) fail('JUPITER_INPUT_AMOUNT_MISMATCH');
@@ -117,7 +127,7 @@ export function parseJupiterBuild(value: unknown, intent: JupiterIntent, fetched
   if (!Array.isArray(b.routePlan) || b.routePlan.length < 1 || b.routePlan.length > 16) fail('JUPITER_ROUTE_INVALID');
   const routePlan = (b.routePlan as unknown[]).map(step => {
     const s = record(step, 'JUPITER_ROUTE_INVALID'), info = record(s.swapInfo, 'JUPITER_ROUTE_INVALID');
-    if (typeof info.label !== 'string' || info.label.length > 64 || typeof s.bps !== 'number' || !Number.isInteger(s.bps) || s.bps < 1 || s.bps > 10_000) fail('JUPITER_ROUTE_INVALID');
+    if (typeof info.label !== 'string' || info.label.length > 64 || typeof s.bps !== 'number' || !Number.isInteger(s.bps) || s.bps < 1 || s.bps > 10_000 || info.ammKey === DYNAMIC_SWAP_STEP) fail('JUPITER_ROUTE_INVALID');
     return { label: info.label as string, ammKey: solanaAddress(info.ammKey), inputMint: solanaAddress(info.inputMint), outputMint: solanaAddress(info.outputMint),
       inAmount: uint(info.inAmount, 'JUPITER_ROUTE_INVALID'), outAmount: uint(info.outAmount, 'JUPITER_ROUTE_INVALID'), bps: s.bps as number };
   });
