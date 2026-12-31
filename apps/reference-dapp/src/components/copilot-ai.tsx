@@ -27,7 +27,10 @@ import { assistantSimulation } from '../domain/assistant-facts';
 import type { LifecycleView } from '../domain/conversation-lifecycle';
 import { estimateGoalStep, goalPrices } from '../state/build-estimate';
 import { bestHoldingSequence } from '../domain/intelligence/goal-routing';
-import { holdingFees, bridgeSource, bridgeBalance, fundingSpend, fundSpend, spendWithin, stepFee, stepFeeIn, type FeeContext, type FundingSpend } from '../domain/funding-plan';
+import { chooseDeposit, depositMarketIds } from '../domain/deposit-choice';
+import { chooseLoan, loanMarketIds, loanPlaces } from '../domain/lending-choice';
+import { poolNetworks } from '../domain/pool-choice';
+import { holdingFees, bridgeSource, bridgeBalance, fundingSpend, fundSpend, spendWithin, stepFee, stepFeeIn, type FeeContext, type FundingOutcome, type FundingSpend } from '../domain/funding-plan';
 import type { FeeWallet } from '../domain/network-fees';
 import type { WalletPortfolio } from '../domain/wallet-portfolio';
 import { rememberPlan } from '../state/plan-costs';
@@ -38,7 +41,7 @@ import { mentionsOwnFunds, portfolioSubjectOf } from '../domain/portfolio-intent
 import { applyMarketPatch, marketPatchOf } from '../domain/market-agent-context';
 import { backtestMemoryOf } from '../domain/backtest-scenario';
 import { openAutomationCard, openAutomationCards, type ChatMessage } from '../domain/chat-message';
-import { financialIntentOf, refuseShort, shareUnread, askedBeside, answerAgentAsk, automationReplaced, DRAFT_DISMISSED, askedLine, bounded, contactsNamed, failureText, limitAsked, keptFromModels, keptInstead, localReadFallback, noteSurfaceReply, optionChosen, requestsPrivacy, resolveSourceAsked, resolveStepCap, resolveWalletShare, sourceAsked, stepQuoteAsked, draftAsStands, restNotDone, proposeFunding, proposeWithin, refuseLimit, refuseUnpaid, withStepFee, proposeHoldingSequence, refuseFunding, unfunded, automationCreated, automationDismissed, automationZoned, awaitingAmount as engineAwaitingAmount, awaitingNetwork as engineAwaitingNetwork, closeSegment, contextChange, emptyConversation, finishAgentTurn, finishTurn, observeWorkflow, phraseAgentOutcome, proposalApplied, recordProposal, startTurn, asksPortfolio, asksYields, asksGuardians, guardianCardsShown, guardianChosenTurn, guardiansSaved, needsWallets, portfolioKeyOf, portfolioOnlyTurn, withBalanceAmount, withContactsNamed, withRecall,
+import { answerDeposit, answerLoan, answerPool, depositAsked, loanAsked, poolAsked, financialIntentOf, refuseShort, shareUnread, askedBeside, answerAgentAsk, automationReplaced, DRAFT_DISMISSED, askedLine, bounded, contactsNamed, failureText, limitAsked, keptFromModels, keptInstead, localReadFallback, noteSurfaceReply, optionChosen, requestsPrivacy, resolveSourceAsked, resolveStepCap, resolveWalletShare, sourceAsked, stepQuoteAsked, draftAsStands, restNotDone, proposeFunding, proposeWithin, refuseLimit, refuseUnpaid, withStepFee, proposeHoldingSequence, refuseFunding, unfunded, automationCreated, automationDismissed, automationZoned, awaitingAmount as engineAwaitingAmount, awaitingNetwork as engineAwaitingNetwork, closeSegment, contextChange, emptyConversation, finishAgentTurn, finishTurn, observeWorkflow, phraseAgentOutcome, proposalApplied, recordProposal, startTurn, asksPortfolio, asksYields, asksGuardians, guardianCardsShown, guardianChosenTurn, guardiansSaved, needsWallets, portfolioKeyOf, portfolioOnlyTurn, withBalanceAmount, withContactsNamed, withRecall,
   type NamedContact, type PendingTurn, type PortfolioReadResult, type TurnStart, type AgentTurnResult, type CopilotConversation, type CopilotEnvironment, type CopilotReply, type CopilotResultV2, type CopilotVerified, type ReplyLearning } from '../domain/copilot-conversation';
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult, type NotRunKind, type SurfaceAsk } from '../domain/copilot-agent';
 import type { AccountAskContext } from '../state/copilot-account';
@@ -76,7 +79,7 @@ import type { GuardianCard, GuardianThen } from '../domain/guardian-card';
 import { guardianReader } from '../state/copilot-guardian-reads';
 import { guardiansSnapshot } from '../app/guardian-reads';
 import { guardianHistory, prepareGuardian } from '../app/guardian-action';
-import { yieldContextOf, YIELD_READS_PER_TURN, type YieldFacts, type YieldRead } from '../domain/yield-chat';
+import { readOf, yieldContextOf, YIELD_READS_PER_TURN, type YieldFacts, type YieldRead } from '../domain/yield-chat';
 import { discoverMarketAction, researchTokenAction } from '../app/market-intelligence-action';
 import { analyzePortfolioAction } from '../app/portfolio-intelligence-action';
 import type { CopilotMarketFacts } from '../domain/market-intelligence-chat';
@@ -177,6 +180,10 @@ const UNREAD_RECALL = 'Flofi could not read what it needed for that, and said so
 const CONTACTS_AGAIN_MS = 2_500, CONTACTS_FIRST_MS = 6_000;
 /** How long a request that is complete waits for the balance it leaves from (BUILD-FLOFI-UFA-004). Later than this it is proposed without having been looked at. */
 const FUNDING_READ_MS = 5_000, FUNDING_KEPT_MS = 30_000;
+/** What the quotes of a compared deposit must have left to be shown as its plan. Its Review quotes every step again. */
+const CHOSEN_LEFT_MS = 5_000;
+/** The most markets one read asks for by their ids (`yieldReadOf`). */
+const LOAN_MARKETS = 20;
 /** The amounts of one request FloFi reads by itself in a message (a request has eight steps at most), and how long it waits for the quote of one step. */
 const OPEN_AMOUNTS_PER_TURN = 8, STEP_QUOTE_MS = 6_000;
 /** What network fees are worked out with may take this long. */
@@ -643,6 +650,8 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   const flexibleSources = useRef(new WeakSet<Command>());
   const feeReads = useRef(new WeakMap<Command, FeeContext>());
   const unplanned = useRef(new WeakMap<Command, AgentTurnResult>());
+  /** BUILD-FLOFI-UFA-008: how a deposit FloFi chose the market of is paid for, as it was compared: the same quotes are not asked for again. */
+  const compared = useRef(new WeakMap<Command, Extract<FundingOutcome, { kind: 'PLAN' | 'ENOUGH' }>>());
   const fundingOffered = useCallback((): Promise<boolean> => !agentic.current || !accountRef.current?.scope ? Promise.resolve(false)
     : fundingRuns.current ??= editorWorkflowRunAvailability().then(({ enabled }) => enabled, () => { fundingRuns.current = null; return false; }), []);
   /** BUILD-FLOFI-UFA-005: how this deployment lets a network fee be paid, and what the coins that pay it are worth. Neither is waited for long: without them a fee is left to the simulation. */
@@ -687,6 +696,12 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     }
     // Without a run to reserve them, several balances pay nothing together.
     if (!offered && !limited && !recent) return plain;
+    const chosen = limited ? undefined : compared.current.get(command);
+    if (chosen && (chosen.kind === 'ENOUGH' ? recent : offered && chosen.plan.expiresAt > Date.now() + CHOSEN_LEFT_MS)) {
+      if (chosen.kind === 'PLAN') return proposeFunding(result, env, chosen.plan) ?? refuseFunding(result, env, []);
+      const way = stepFeeIn(command, env.context, recent!.report.snapshot, { evm, solana }, await fees);
+      return moved() ? ended() ? null : plain : withStepFee(result, way, true);
+    }
     const context = { ...await fees, flexibleSource: flexibleSources.current.has(command) }, who = { evm, solana }, quote: typeof estimateGoalStep = (...request) => moved() || !offered ? Promise.resolve(null) : estimateGoalStep(...request);
     const outcome = await reading('find_routes', async () => {
       const report = recent ?? await inTime(readPortfolio(walletsWait(portfolioWallets), false), 2 * FUNDING_READ_MS);
@@ -884,9 +899,42 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
         const { snapshot: original } = result.next.draft!, evm = original.wallet, solana = original.solanaOwner ?? null;
         const unchanged = () => !ended() && !contextChange(original, snapshotOf(environmentNow()));
         if (!evm && !solana || !unchanged()) return ended() ? null : result;
-        const report = await readPortfolio(settled, false).catch(() => null);
+        const pool = poolAsked(result.next, environmentNow());
+        if (pool) {
+          const [report, context] = await Promise.all([readPortfolio(settled, false).catch(() => null), networkFees()]);
+          return !unchanged() ? ended() ? null : result : report?.ok ? answerPool(result.next, environmentNow(), poolNetworks(pool, report.report.snapshot, { evm, solana }, context)) ?? result : result;
+        }
+        const loan = loanAsked(result.next, environmentNow());
+        if (loan) {
+          // BUILD-FLOFI-UFA-008 (P03): which debt, deposit or collateral it is about comes from the person's own positions, and then from the markets those are in.
+          const report = await readPortfolio(settled, false).catch(() => null);
+          if (!unchanged()) return ended() ? null : result;
+          if (!report?.ok || report.report.snapshot.mocked) return result;
+          const { snapshot } = report.report, places = loanPlaces(loan, snapshot, { evm, solana }), wanted = loanMarketIds(loan, places), read: YieldRead | null = wanted.length ? { kind: 'IDS', ids: wanted.slice(0, LOAN_MARKETS) } : null;
+          const [facts, context] = await Promise.all([read ? reading('discover_yield_markets', () => readYieldMarkets(read)) : null, networkFees()]);
+          if (!unchanged()) return ended() ? null : result;
+          const choice = chooseLoan(loan, places, read && facts ? readOf(facts, read)?.answer?.markets.markets ?? [] : [], snapshot, { evm, solana }, context), answered = choice && answerLoan(result.next, environmentNow(), choice);
+          if (!choice || !answered?.reply.lendingRead) return answered ?? result;
+          // A part or all of a position on Solana: the engine reads the position itself, as it does for one that was named.
+          const held = await readLending(answered.reply.lendingRead, contextNow().verified?.lendingOwner ?? null, undefined);
+          return !unchanged() ? ended() ? null : result : answerLoan(result.next, withLendingReads(environmentNow(), held), choice) ?? result;
+        }
+        const deposit = depositAsked(result.next, environmentNow()), ids = deposit ? depositMarketIds(deposit) : [], markets: YieldRead | null = ids.length ? { kind: 'IDS', ids } : null;
+        // BUILD-FLOFI-UFA-008: the balances and the markets of the asset are read at once, and neither request says anything of the other.
+        const [report, facts] = await Promise.all([readPortfolio(settled, false).catch(() => null), markets ? reading('discover_yield_markets', () => readYieldMarkets(markets)) : null]);
         if (!unchanged()) return ended() ? null : result;
         const funding = await fundingOffered();
+        const listed = markets && facts ? readOf(facts, markets)?.answer?.markets : null;
+        if (deposit && listed && report?.ok) {
+          const here = environmentNow(), context = await networkFees(), quote: typeof estimateGoalStep = (...request) => !funding || !unchanged() ? Promise.resolve(null) : estimateGoalStep(...request);
+          const choice = await reading('find_routes', () => chooseDeposit(deposit, listed.markets, here.context, report.report.snapshot, { evm, solana }, quote, context, listed.sources.some(source => source.status === 'PARTIAL' || source.status === 'UNAVAILABLE')).catch(() => null));
+          if (!unchanged()) return ended() ? null : result;
+          const answered = choice && answerDeposit(result.next, environmentNow(), choice);
+          if (answered) {
+            if (choice.kind === 'CHOSEN' && answered.reply.command) { compared.current.set(answered.reply.command, choice.pick.plan ? { kind: 'PLAN', plan: choice.pick.plan } : { kind: 'ENOUGH' }); feeReads.current.set(answered.reply.command, context); }
+            return answered;
+          }
+        }
         const intent = financialIntentOf(result.next, environmentNow());
         const fees = funding && report?.ok && intent?.goal === 'SEND' && intent.spends && !intent.network && intent.amount?.kind === 'TOKEN' ? await networkFees() : null;
         if (!unchanged()) return ended() ? null : result;
@@ -901,7 +949,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       const fillShare = async (given: AgentTurnResult): Promise<AgentTurnResult | null> => {
         if (ended()) return null;
         // BUILD-FLOFI-UFA-003: where the money can come from, before how much of it. Read only when it can answer what FloFi is about to ask.
-        const result = given.reply.kind === 'CLARIFICATION' && sourceAsked(given.next, environmentNow()) ? await fillSource(given) : given;
+        const result = given.reply.kind === 'CLARIFICATION' && (sourceAsked(given.next, environmentNow()) || depositAsked(given.next, environmentNow()) || loanAsked(given.next, environmentNow()) || poolAsked(given.next, environmentNow())) ? await fillSource(given) : given;
         if (!result || ended()) return null;
         const request = result.reply.kind === 'CLARIFICATION' ? engineAwaitingAmount(result.next) : null;
         if (!request?.relative || activeNetworkScope() !== 'PUBLIC_MAINNET') return result;

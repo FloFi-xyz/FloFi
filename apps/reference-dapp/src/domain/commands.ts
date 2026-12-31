@@ -92,9 +92,10 @@ export const SEQUENCE_STEP_COMMANDS: readonly string[] = Object.freeze(['ADD_CRY
 /** P03: a pool spends up to its own maxima, never a part of a delivery. */
 const poolStep = (step: unknown): boolean => { const { type, input } = (step ?? {}) as { readonly type?: string; readonly input?: { readonly selection?: { readonly action?: string } } };
   return /LIQUIDITY/.test(String(type)) || type === 'ADD_CRYPTO_ACTION' && input?.selection?.action === 'pool'; };
-/** The step a funding plan ends in: a payment, a deposit or a bridge, whose amount can be exact (`node-declaration.ts`). */
+/** The step a funding plan ends in: a payment, a deposit, a repayment or a bridge, whose amount can be exact (`node-declaration.ts`). */
 const exactStep = (step: unknown): boolean => { const { type, input } = (step ?? {}) as { readonly type?: string; readonly input?: { readonly selection?: { readonly action?: string } } };
-  return type === 'ADD_RH_TRANSFER' || type === 'ADD_SUPPLY' || type === 'ADD_UNIVERSAL_BRIDGE' || type === 'ADD_ROUTER_BRIDGE' || type === 'ADD_CRYPTO_ACTION' && input?.selection?.action === 'supply'; };
+  return type === 'ADD_RH_TRANSFER' || type === 'ADD_SUPPLY' || type === 'ADD_REPAY' || type === 'ADD_UNIVERSAL_BRIDGE' || type === 'ADD_ROUTER_BRIDGE'
+    || type === 'ADD_CRYPTO_ACTION' && (input?.selection?.action === 'supply' || input?.selection?.action === 'repay'); };
 /** BUILD-FLOFI-RELIABILITY-FIX-001 (P05): a sequence may add a whole workflow (8 steps, `EDITOR_RUN_MAX_STEPS`); it was 4, so a fifth requested step failed. */
 export const MAX_SEQUENCE_STEPS = 8;
 export type Command = Base & (

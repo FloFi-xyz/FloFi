@@ -4860,6 +4860,18 @@
       "path": "apps/reference-dapp/src/domain/funding-plan.test.ts",
       "stage": "unit"
     },
+    "app.domain.deposit-choice": {
+      "path": "apps/reference-dapp/src/domain/deposit-choice.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.lending-choice": {
+      "path": "apps/reference-dapp/src/domain/lending-choice.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.rebalance-crossing": {
+      "path": "apps/reference-dapp/src/domain/rebalance-crossing.test.ts",
+      "stage": "unit"
+    },
     "app.components.funding-run-action": {
       "path": "apps/reference-dapp/src/components/funding-run-action.test.tsx",
       "stage": "unit"
@@ -5505,6 +5517,9 @@
     "app.domain.spendable-balance",
     "app.domain.financial-intent",
     "app.domain.funding-plan",
+    "app.domain.deposit-choice",
+    "app.domain.lending-choice",
+    "app.domain.rebalance-crossing",
     "app.domain.network-fees",
     "app.server.network-fee-facts",
     "app.state.plan-costs",
@@ -8839,7 +8854,8 @@
         "apps/reference-dapp/src/domain/portfolio-rebalance.ts",
         "apps/reference-dapp/src/domain/portfolio-strategy-text.ts",
         "apps/reference-dapp/src/domain/portfolio-target.ts",
-        "apps/reference-dapp/src/server/copilot-allocation-tool.ts"
+        "apps/reference-dapp/src/server/copilot-allocation-tool.ts",
+        "apps/reference-dapp/src/domain/rebalance-crossing.ts"
       ],
       "suites": [
         "app.domain.portfolio-allocation",
@@ -8853,11 +8869,12 @@
         "app.automations.notify.pg",
         "app.evaluation.semantic-web",
         "app.evaluation.semantic-telegram",
-        "app.e2e.chat-agent"
+        "app.e2e.chat-agent",
+        "app.domain.rebalance-crossing"
       ],
       "gaps": [
         "BUILD-FLOFI-STRATEGY-INTELLIGENCE-002: every suite uses invented balances and closes. The configured price provider is read by the owner alone (price-history.live.test.ts), and no real model picked the tools or their fields.",
-        "The plan swaps inside one wallet and one network: what is on another network is said to be left over. A route, its price and its fees are known when the workflow is simulated, never before.",
+        "The plan swaps inside one wallet and one network. What is on another network is said to be left over and, in the web chat, may be offered as at most three bridges the person presses one by one (BUILD-FLOFI-UFA-008), each quoted and reviewed as an ordinary request. A route, its price and its fees are known when the workflow is simulated, never before.",
         "No balance of a real wallet was read, and no prepared swap was simulated against a network, signed or sent."
       ]
     },
@@ -8916,6 +8933,7 @@
         "flofi-data-privacy",
         "flofi-frontend-ux",
         "flofi-lending",
+        "flofi-liquidity",
         "flofi-mcp",
         "flofi-security",
         "flofi-swap",
@@ -9009,6 +9027,9 @@
         "apps/reference-dapp/src/domain/automation-about.ts",
         "apps/reference-dapp/src/domain/financial-intent.ts",
         "apps/reference-dapp/src/domain/funding-plan.ts",
+        "apps/reference-dapp/src/domain/deposit-choice.ts",
+        "apps/reference-dapp/src/domain/lending-choice.ts",
+        "apps/reference-dapp/src/domain/pool-choice.ts",
         "apps/reference-dapp/src/domain/network-fees.ts",
         "apps/reference-dapp/src/domain/chat-context.ts"
       ],
@@ -9096,6 +9117,8 @@
         "app.domain.percent-split",
         "app.domain.financial-intent",
         "app.domain.funding-plan",
+        "app.domain.deposit-choice",
+        "app.domain.lending-choice",
         "app.domain.network-fees",
         "app.domain.chat-context"
       ],
@@ -9104,7 +9127,8 @@
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity.",
         "Turn analytics are content-free log records; no durable Admin dashboard or cost estimate is derived from them.",
         "The conversational agent turn (BUILD-FLOFI-AGENTIC-INTELLIGENCE-001) has scripted plumbing coverage only; what real models understand is measured by copilot-agent-eval.live.test.ts, which needs provider keys and had not been run when this entry was written.",
-        "BUILD-FLOFI-UFA-005: the network fee said before a simulation is an estimate from typical gas, never measured against a settled transaction, and whether a real model marks a limit that holds the fees (feesIncluded) is unmeasured until the owner runs the live suite. Telegram, MCP and the Developer API do not say it."
+        "BUILD-FLOFI-UFA-005: the network fee said before a simulation is an estimate from typical gas, never measured against a settled transaction, and whether a real model marks a limit that holds the fees (feesIncluded) is unmeasured until the owner runs the live suite. Telegram, MCP and the Developer API do not say it.",
+        "BUILD-FLOFI-UFA-008: the market of a deposit is compared only for the first step of a request in the web chat, with the rates of the moment and at most three markets quoted. Which rates a market pays later, what a live model makes of \"to earn\", and a real deposit, repayment or bridge are not measured by any suite. A two-token liquidity funding is not composed, and Telegram, MCP, the Developer API and automations are unchanged."
       ]
     },
     {

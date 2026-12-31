@@ -98,7 +98,7 @@ export function stepSummary(step: WorkflowStep, language: CopilotLanguage): stri
     case 'EVM_SWAP': return `Swap ${d.amount} ${d.from} → ${d.to} · ${d.network}`;
     case 'SOLANA_SWAP': return `Swap ${d.input.amount} ${solanaSideShown(d.input.from)} → ${solanaSideShown(d.input.to)} · ${d.input.network} (${step.protocol})`;
     case 'ROUTER': return `Bridge ${d.input.amount} ${d.input.token} · ${step.network}`;
-    case 'UNIVERSAL_BRIDGE': return `Bridge ${d.input.amount} ${d.input.inputAsset} → ${d.input.outputAsset} · ${step.network}`;
+    case 'UNIVERSAL_BRIDGE': return `Bridge ${d.input.amount} ${d.inputSymbol ?? d.input.inputAsset} → ${d.outputSymbol ?? d.input.outputAsset} · ${step.network}`;
     case 'CATALOG_SWAP': return `Swap ${d.amount} ${d.from} → ${d.to} · ${d.network}`;
     case 'CATALOG_LIQUIDITY': return `${pt ? 'Liquidez' : 'Liquidity'} ≤ ${d.input.amountA} ${d.input.tokenA} + ${d.input.amountB} ${d.input.tokenB} · Uniswap v3 · ${d.input.network}`;
     case 'AAVE': return `${d.operation === 'SUPPLY' ? 'Supply' : d.operation === 'BORROW' ? 'Borrow' : 'Repay'} ${d.input.amount} ${d.input.asset} · Aave V3 · ${d.input.network}`;

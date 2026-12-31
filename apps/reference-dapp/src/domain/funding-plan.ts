@@ -5,6 +5,7 @@
  *
  *   SEND, EARN      what is missing is brought to the network the step runs on, and the step itself stays exactly as it was asked. It takes its exact amount from the wallet (`exactLast`), never the
  *                   smaller of that and one delivery. The goal is a NET amount: each leg is sized so that the least its quote guarantees covers its part
+ *   REPAY           the same as a deposit: only what the wallet lacks of the debt's own token is brought, and the repayment takes exactly the amount (or the ceiling) it was asked with
  *   CONVERT, MOVE   each balance goes straight to what is wanted, so there is nothing to gather first. The goal is a BUDGET: the legs together spend exactly what was asked
  *
  * What is counted on is `least` of each source (`spendable-balance.ts`), so nothing reserved, in transit, frozen or not read is used. A source is the same issuer's token as the one that is needed, or, for a
@@ -12,6 +13,8 @@
  *
  * BUILD-FLOFI-UFA-005: every step needs a way to pay its network fee from what its wallet has NOW (`network-fees.ts`), so a balance whose fee cannot be paid is not used, and one step is never counted on to
  * bring the coin that another needs. A fee paid in a token is set aside beside what the step spends. What a quote already keeps is counted once, in what arrives.
+ *
+ * BUILD-FLOFI-UFA-008: a deposit in Kamino Lend or Jupiter Lend is planned like one in Aave. The accounts a first deposit opens there are paid in SOL (`lendingAccountsRent`), beside its network fee.
  *
  * The clock only limits the search and rejects stale quotes. The comparison is deterministic. It moves, reserves and approves nothing. The balance is reserved when the run is created
  * (`workflow-runs/funding-reservation.ts`), and Simulate, Review and the wallet have the last word on each step.
@@ -31,6 +34,8 @@ import { parseTokenAmount } from './jupiter-authoring';
 import { accountRent, feesInOrder, feeWay, keptOf, mostUsd, networkFee, networkLines, surely, totalOf, usdOf, wayRank, type FeeLine, type FeePrices, type FeeStep, type FeeWallet, type FeeWay, type NetworkFeeFacts } from './network-fees';
 import { nativeCoinOf, networkIdentity, networkOfCopilot, type NetworkIdentity } from './network-registry';
 import type { PortfolioSnapshot } from './portfolio-snapshot';
+import { solanaLendingDetails } from './solana-lending-authoring';
+import { lendingAccountsRent } from './yield-comparison';
 import { canonicalStablecoin } from './price-assets';
 import { assetIdentity, balanceSources, type BalanceSource } from './spendable-balance';
 import { workflowSequence, sameSequenceAsset, stepAssets, stepProjection, type SequenceAsset } from './workflow-sequence';
@@ -45,7 +50,9 @@ export type FundingReader = (workflow: SemanticWorkflow, owner: string, destinat
 export type FundingAmount = { readonly units: bigint; readonly symbol: string; readonly decimals: number; readonly network: string };
 export type FundingLeg = { readonly from: FundingAmount; readonly command: Command; readonly sentence: string; readonly provider: string; /** What it brings, and the least it does. */ readonly expected: FundingAmount; readonly minimum: bigint;
   readonly seconds: number | null; readonly expiresAt: number };
-export type FundingPlan = { readonly tradeoff?: 'FASTER' | 'FEWER'; readonly goal: FinancialGoal; /** In the order they run. */ readonly steps: readonly Command[]; readonly sentences: readonly string[]; /** The person's own step is the last one, and what is gathered is for it. */ readonly gathered: boolean;
+/** What a plan can complete: a request's goal, or a debt that is paid back. */
+export type FundingGoal = FinancialGoal | 'REPAY';
+export type FundingPlan = { readonly tradeoff?: 'FASTER' | 'FEWER'; readonly goal: FundingGoal; /** In the order they run. */ readonly steps: readonly Command[]; readonly sentences: readonly string[]; /** The person's own step is the last one, and what is gathered is for it. */ readonly gathered: boolean;
   /** What the first balance gives without moving. */ readonly direct: FundingAmount | null; readonly legs: readonly FundingLeg[];
   /** What the routes keep, in the token that is needed: null where the token changes, and the rate says it. */ readonly cost: FundingAmount | null;
   /** How each step pays its network, in the order they run. */ readonly ways: readonly FeeWay[]; /** Every cost beside the amount, each once: what the routes keep, when it can be said, and the network fees. */ readonly fees: readonly FeeLine[]; readonly expiresAt: number };
@@ -75,9 +82,10 @@ const COMPARED = 3, ATTEMPTS = 3, QUOTES_MS = 12_000, BPS = 10_000n;
 
 type Node = Workflow['nodes'][number];
 /** The one step a request became: what it takes, from where and for what. Null: not a step that takes one token from a wallet, or one that pays somebody through a bridge. */
-export type FundingSpend = { readonly goal: FinancialGoal; readonly network: NetworkIdentity; readonly asset: SequenceAsset; readonly symbol: string; readonly amount: bigint; /** With FloFi's fee where it is paid on top. */ readonly total: bigint;
-  /** What a conversion or a bridge brings, and where. */ readonly output: { readonly network: NetworkIdentity; readonly asset: SequenceAsset; readonly symbol: string } | null; readonly slippage: string };
-const GOALS: Readonly<Record<string, FinancialGoal>> = { 'asset.transfer': 'SEND', supply: 'EARN', 'asset.swap.exact-input': 'CONVERT', 'asset.bridge': 'MOVE' };
+export type FundingSpend = { readonly goal: FundingGoal; readonly network: NetworkIdentity; readonly asset: SequenceAsset; readonly symbol: string; readonly amount: bigint; /** With FloFi's fee where it is paid on top. */ readonly total: bigint;
+  /** What a conversion or a bridge brings, and where. */ readonly output: { readonly network: NetworkIdentity; readonly asset: SequenceAsset; readonly symbol: string } | null; readonly slippage: string;
+  /** The Solana lending market it goes to. */ readonly market?: string; /** What the step takes of the network's coin beside its gas: the accounts it opens there. */ readonly asks?: bigint };
+const GOALS: Readonly<Record<string, FundingGoal>> = { 'asset.transfer': 'SEND', supply: 'EARN', repay: 'REPAY', 'asset.swap.exact-input': 'CONVERT', 'asset.bridge': 'MOVE' };
 const symbolOf = (network: NetworkIdentity, asset: SequenceAsset): string | null => { const found = lookupAsset(network.key, asset.address ? network.catalog ? asset.address : `${asset.address}@${asset.decimals}` : nativeCoinOf(network.chain)?.symbol ?? ''); return found.kind === 'FOUND' ? found.identity.symbol : null; };
 const inputOf = (command: Command): Readonly<Record<string, unknown>> => ('input' in command && command.input && typeof command.input === 'object' ? command.input : command) as Readonly<Record<string, unknown>>;
 /** The step alone, as its card would be. Null: it cannot be authored here. */
@@ -95,16 +103,16 @@ export function fundingSpend(command: Command, context: ReviewContext): FundingS
   if (!step || !goal) return null;
   const { input: spent, output, ownerReceives } = stepAssets(step.node), network = spent && networkIdentity(spent.chainId), symbol = spent && network && symbolOf(network, spent);
   if (!spent || !network || !symbol || network.environment !== 'MAINNET' || !network.copilot) return null;
-  // A deposit on Solana runs through its own flow and not in a workflow run, which is what holds the balances (`editor/workflow-strategy.ts`).
-  if (goal === 'EARN' && network.chain.startsWith('solana:')) return null;
   // A route the person chose is not joined by others of FloFi's choosing.
   if (goal === 'MOVE' && !['BEST', 'AUTO'].includes(String(input.routing))) return null;
   const converts = goal === 'CONVERT' || goal === 'MOVE', where = output && networkIdentity(output.chainId), brings = output && where ? symbolOf(where, output) : null;
   if (converts && (!output || !where || !brings || !ownerReceives)) return null;
-  const amount = BigInt(spent.amount);
+  const amount = BigInt(spent.amount), market = goal === 'EARN' ? solanaLendingDetails(step.node)?.marketId : undefined;
   return { goal, network, asset: spent, symbol, amount, total: goal === 'SEND' ? amount + platformFeeAmount(amount) : amount, output: converts ? { network: where!, asset: output!, symbol: brings! } : null,
-    slippage: typeof input.slippage === 'string' && input.slippage ? input.slippage : '100' };
+    slippage: typeof input.slippage === 'string' && input.slippage ? input.slippage : '100', ...market ? { market } : {} };
 }
+/** The step with what it opens in this wallet: known only from the wallet's own positions. */
+const opening = (spend: FundingSpend, snapshot: PortfolioSnapshot, wallet: number): FundingSpend => { const asks = spend.market && wallet >= 0 ? lendingAccountsRent(snapshot.rows, wallet, spend.market) : 0n; return asks > 0n ? { ...spend, asks } : spend; };
 /** The same step for another amount. */
 const withAmount = (command: Command, amount: string): Command => ('input' in command ? { ...command, input: { ...command.input as object, amount } } : { ...command, amount }) as Command;
 
@@ -115,6 +123,8 @@ const address = (a: string, b: string | null | undefined) => Boolean(b) && (a.st
 const keyOf = (network: string, asset: SequenceAsset) => `${network}:${asset.address ?? 'native'}`;
 const scaled = (units: bigint, from: number, to: number, up = false): bigint => { if (to >= from) return units * 10n ** BigInt(to - from); const step = 10n ** BigInt(from - to); return units / step + (up && units % step > 0n ? 1n : 0n); };
 const least = (a: bigint, b: bigint) => a < b ? a : b;
+/** The wallet of the snapshot that signs on that network, or -1. */
+const walletOf = ({ chain }: NetworkIdentity, snapshot: PortfolioSnapshot, signers: Signers) => { const solana = chain.startsWith('solana:'); return snapshot.wallets.findIndex(item => item.namespace === (solana ? 'solana' : 'eip155') && address(item.address, solana ? signers.solana : signers.evm)); };
 /** An amount FloFi works out is one a person can read: cents of a dollar token, six decimals of any other. Up to cover what is needed, down to stay inside a balance. */
 const tidy = (units: bigint, { network, asset }: Pick<Purse, 'network' | 'asset'>, up = false): bigint => { const step = 10n ** BigInt(Math.max(0, asset.decimals - (dollar(network, asset) ? 2 : 6))), left = units % step; return units - left + (up && left > 0n ? step : 0n); };
 const amountOf = (units: bigint, { symbol, asset, network }: Pick<Purse, 'symbol' | 'asset' | 'network'>): FundingAmount => ({ units, symbol, decimals: asset.decimals, network: network.name });
@@ -155,9 +165,9 @@ export function bridgeBalance(node: Node, snapshot: PortfolioSnapshot | null, si
  * The plan that lets one step be paid from several balances, or why there is none. `omitted`: wallets of the person that are not in the snapshot do not matter here, because only the ones that can sign are used.
  */
 export async function fundSpend(command: Command, context: ReviewContext, snapshot: PortfolioSnapshot, signers: Signers, read: FundingReader, fees: FeeContext = NO_FEES, profile: RouteProfile = 'BALANCED', session = quoteSession(read)): Promise<FundingOutcome | null> {
-  const spend = fundingSpend(command, context);
-  if (!spend || snapshot.mocked) return null;
-  const namespace = spend.network.chain.startsWith('solana:') ? 'solana' : 'eip155', signer = namespace === 'solana' ? signers.solana : signers.evm, wallet = snapshot.wallets.findIndex(item => item.namespace === namespace && address(item.address, signer));
+  const asked = fundingSpend(command, context);
+  if (!asked || snapshot.mocked) return null;
+  const wallet = walletOf(asked.network, snapshot, signers), spend = opening(asked, snapshot, wallet);
   if (wallet < 0) return null;
   const all = purses(snapshot, signers), key = keyOf(spend.network.key, spend.asset), here = all.find(item => item.source.wallet === wallet && item.source.asset.key === key), converts = spend.output !== null;
   // Money that may already have left, or that nobody read, is neither there nor missing.
@@ -172,7 +182,7 @@ export async function fundSpend(command: Command, context: ReviewContext, snapsh
     }
   }
   if (enough && !flexible) return { kind: 'ENOUGH' };
-  const book: Book = { fees: { facts: fees.facts, prices: feePrices(snapshot, fees.prices) }, wallet: network => feeWallet(network, snapshot, signers, all), holds: (network, asset) => all.some(item => item.network.key === network.key && sameSequenceAsset(item.asset, asset)) };
+  const book: Book = { fees: { facts: fees.facts, prices: feePrices(snapshot, fees.prices) }, wallet: network => feeWalletIn(network, snapshot, signers, all), holds: (network, asset) => all.some(item => item.network.key === network.key && sameSequenceAsset(item.asset, asset)) };
   // Where a conversion runs, the balance there is one leg like the others: with nothing to pay its fee it is not used.
   const ownWay = converts && here ? purseWay(here, spend.output!, book) : null, have = !here ? 0n : !ownWay ? here.source.least : ownWay.kind === 'NONE' ? 0n : tidy(positive(here.source.least - keptOf(ownWay, here.asset)), here);
   const place = here ?? { network: spend.network, symbol: spend.symbol, asset: spend.asset };
@@ -260,7 +270,7 @@ export function directPayment(intent: FinancialIntent, choices: readonly Funding
     if (!network || !need || source.least < need.total || source.gap || !complete(snapshot, source.wallet, network.key)) return [];
     const spend: FundingSpend = { goal: 'SEND', network, asset: { chainId: network.chain, address: source.asset.address, decimals: source.asset.decimals },
       symbol: item.symbol, ...need, output: null, slippage: '0' };
-    const way = stepFee(spend, feeWallet(network, snapshot, signers), { facts: fees.facts, prices: feePrices(snapshot, fees.prices) });
+    const way = stepFee(spend, feeWalletIn(network, snapshot, signers), { facts: fees.facts, prices: feePrices(snapshot, fees.prices) });
     const principal = worthOf(need.total, spend, snapshot);
     if (!principal || wayRank(way) >= 3 || way.usd === null || source.least < need.total + keptOf(way, spend.asset)) return [];
     const loss = principal + way.usd;
@@ -283,15 +293,15 @@ export function feePrices(snapshot: PortfolioSnapshot, known: FeePrices): FeePri
   return { ...known, ...Object.fromEntries(seen) };
 }
 /** What the wallet that signs there has to pay a fee with: the coin with the part FloFi leaves for fees, and its dollar tokens. */
-function feeWallet(network: NetworkIdentity, snapshot: PortfolioSnapshot, signers: Signers, held: readonly Purse[] = purses(snapshot, signers)): FeeWallet {
-  const wallet = snapshot.wallets.findIndex(item => address(item.address, network.chain.startsWith('solana:') ? signers.solana : signers.evm)), there = held.filter(item => item.network.key === network.key), coin = there.find(item => item.asset.address === null)?.source;
+export function feeWalletIn(network: NetworkIdentity, snapshot: PortfolioSnapshot, signers: Signers, held: readonly Purse[] = purses(snapshot, signers)): FeeWallet {
+  const wallet = walletOf(network, snapshot, signers), there = held.filter(item => item.network.key === network.key), coin = there.find(item => item.asset.address === null)?.source;
   const unread = !complete(snapshot, wallet, network.key) || snapshot.rows.some(row => row.wallet === wallet && row.network === network.key && row.asset.address === null && row.units === null);
   return { native: unread ? null : coin ? coin.least + coin.held.networkFees : 0n, tokens: there.filter(item => dollar(item.network, item.asset)).map(item => ({ address: item.asset.address!, symbol: item.symbol, decimals: item.asset.decimals, free: item.source.least })) };
 }
-const ACTIONS = { SEND: 'TRANSFER', EARN: 'SUPPLY', CONVERT: 'SWAP', MOVE: 'BRIDGE' } as const satisfies Record<FinancialGoal, FeeStep['action']>;
+const ACTIONS = { SEND: 'TRANSFER', EARN: 'SUPPLY', REPAY: 'SUPPLY', CONVERT: 'SWAP', MOVE: 'BRIDGE' } as const satisfies Record<FundingGoal, FeeStep['action']>;
 /** The fee of a leg on the network of the step it is for, paid in the very token it brings there: that much more has to come. */
 const toll = (item: Source, spend: FundingSpend): bigint => item.network.key === spend.network.key ? keptOf(item.way, spend.asset) : 0n;
-const finalStep = (spend: FundingSpend): FeeStep => ({ action: ACTIONS[spend.goal], network: spend.network, spends: spend.asset, amount: spend.total, inPlan: true, gathered: true });
+const finalStep = (spend: FundingSpend): FeeStep => ({ action: ACTIONS[spend.goal], network: spend.network, spends: spend.asset, amount: spend.total, inPlan: true, gathered: true, ...spend.asks ? { asks: spend.asks } : {} });
 const legStep = (from: Purse, units: bigint, to: Destination, book: Book, asks = 0n): FeeStep => { const same = from.network.key === to.network.key;
   return { action: same ? 'SWAP' : 'BRIDGE', network: from.network, spends: from.asset, amount: units, inPlan: true, asks, ...same ? { brings: to.asset, opensAccount: from.network.chain.startsWith('solana:') && to.asset.address !== null && !book.holds(to.network, to.asset) } : { to: to.network.chain, grouped: groupable(from, to) } }; };
 /** Whether FloFi has, for this very token, the bridge that a group of steps can carry. */
@@ -304,18 +314,22 @@ function purseWay(from: Purse, to: Destination, book: Book, exact = false): FeeW
 /** What must be left of the coin that is sent, for the step that sends it. */
 function headroom(spend: FundingSpend, book: Book): bigint { const step = finalStep(spend); return surely(step, networkFee(step, book.fees.facts, book.fees.prices)) ?? nativeReserveOf(spend.network.key) ?? 0n; }
 /** Units of the token of a step in millionths of a dollar, at the price of this reading. Null: no price. */
-const worthOf = (units: bigint, spend: FundingSpend, snapshot: PortfolioSnapshot): bigint | null => { const identity = assetIdentity({ network: spend.network.key, asset: { key: keyOf(spend.network.key, spend.asset), address: spend.asset.address } });
-  return usdOf(units, spend.asset.decimals, snapshot.rows.find(row => row.price !== null && assetIdentity(row) === identity)?.price?.usd ?? (dollar(spend.network, spend.asset) ? '1' : undefined)); };
+export const worthOf = (units: bigint, spend: FundingSpend, snapshot: PortfolioSnapshot): bigint | null => usdOf(units, spend.asset.decimals, spendPrice(snapshot, spend.network.key, spend.asset.address) ?? (dollar(spend.network, spend.asset) ? '1' : undefined));
+/** The price this reading has of an asset, wherever its issuer's token is held. */
+export function spendPrice(snapshot: PortfolioSnapshot, network: string, address: string | null): string | undefined {
+  const identity = assetIdentity({ network, asset: { key: `${network}:${address ?? 'native'}`, address } });
+  return snapshot.rows.find(row => row.price !== null && assetIdentity(row) === identity)?.price?.usd;
+}
 /** The network fee of a step that needs no plan, from what its wallet has on its network. `opensAccount`: it brings a token the wallet has no account for. */
-export const stepFee = (spend: FundingSpend, wallet: FeeWallet, fees: FeeContext, opensAccount = false): FeeWay => feeWay({ action: ACTIONS[spend.goal], network: spend.network, spends: spend.asset, amount: spend.total, inPlan: false,
+export const stepFee = (spend: FundingSpend, wallet: FeeWallet, fees: FeeContext, opensAccount = false): FeeWay => feeWay({ action: ACTIONS[spend.goal], network: spend.network, spends: spend.asset, amount: spend.total, inPlan: false, ...spend.asks ? { asks: spend.asks } : {},
   ...spend.output && spend.output.network !== spend.network ? { to: spend.output.network.chain } : { ...spend.output ? { brings: spend.output.asset } : {}, opensAccount: opensAccount && spend.network.chain.startsWith('solana:') && spend.output !== null && spend.output.asset.address !== null } },
 spend.asset.address === null && wallet.native !== null ? { ...wallet, native: positive(wallet.native - spend.total) } : wallet, fees.facts, fees.prices);
 /** The same from a reading of the portfolio. Null: its wallet is not in it. */
 export function stepFeeIn(command: Command, context: ReviewContext, snapshot: PortfolioSnapshot, signers: Signers, fees: FeeContext): FeeWay | null {
-  const spend = fundingSpend(command, context);
-  if (!spend || snapshot.mocked) return null;
-  const held = purses(snapshot, signers), brings = spend.output;
-  return stepFee(spend, feeWallet(spend.network, snapshot, signers, held), { facts: fees.facts, prices: feePrices(snapshot, fees.prices) }, brings !== null && !held.some(item => item.network.key === brings.network.key && sameSequenceAsset(item.asset, brings.asset)));
+  const asked = fundingSpend(command, context);
+  if (!asked || snapshot.mocked) return null;
+  const spend = opening(asked, snapshot, walletOf(asked.network, snapshot, signers)), held = purses(snapshot, signers), brings = spend.output;
+  return stepFee(spend, feeWalletIn(spend.network, snapshot, signers, held), { facts: fees.facts, prices: feePrices(snapshot, fees.prices) }, brings !== null && !held.some(item => item.network.key === brings.network.key && sameSequenceAsset(item.asset, brings.asset)));
 }
 
 /** A request whose amount is the most to spend, fees included: the step for what is left of it, and what completes it when one balance does not. */
@@ -388,7 +402,7 @@ export function holdingFees(command: Command, quotes: readonly BuildEstimate[], 
       ...swap ? { brings: spend.output.asset, opensAccount: spend.network.chain.startsWith('solana:') && spend.output.asset.address !== null &&
         !held.some(item => sameSequenceAsset(item.asset, spend.output!.asset)) } : { to: spend.output.network.chain } });
   }
-  const paid = feesInOrder(steps, network => feeWallet(network, snapshot, signers, held), fees.facts, prices);
+  const paid = feesInOrder(steps, network => feeWalletIn(network, snapshot, signers, held), fees.facts, prices);
   return paid.some(item => item.short || wayRank(item.way) >= 3) ? null : paid.map(item => item.way);
 }
 
@@ -425,7 +439,7 @@ async function sized(from: Source, needed: bigint, spend: FundingSpend, desk: De
   return null;
 }
 /** A single request budget, including any re-sizing of an inclusive amount. Shared by parallel allocations only within this turn. */
-function quoteSession(reader: FundingReader) {
+export function quoteSession(reader: FundingReader) {
   const signal = AbortSignal.timeout(QUOTES_MS), cache = new Map<string, ReturnType<FundingReader>>();
   const waiting: (() => void)[] = [];
   let active = 0;
@@ -533,8 +547,7 @@ export function fundingPlaces(intent: FinancialIntent, snapshot: PortfolioSnapsh
 }
 /** A token the person holds none of on that network, at the price of the same issuer's token elsewhere. */
 function emptyPlace(at: FundingSource['network'], reference: string, held: readonly Purse[], snapshot: PortfolioSnapshot, signers: Signers): FundingSource | null {
-  const network = held.find(item => item.network.copilot === at)?.network ?? networkOfCopilot(at), found = lookupAsset(network.key, reference), solana = network.chain.startsWith('solana:');
-  const wallet = snapshot.wallets.findIndex(item => item.namespace === (solana ? 'solana' : 'eip155') && address(item.address, solana ? signers.solana : signers.evm));
+  const network = held.find(item => item.network.copilot === at)?.network ?? networkOfCopilot(at), found = lookupAsset(network.key, reference), wallet = walletOf(network, snapshot, signers);
   if (found.kind !== 'FOUND' || wallet < 0 || !snapshot.coverage.networks.some(item => item.wallet === wallet && item.network === network.key && item.status === 'COMPLETE')) return null;
   const { symbol, address: contract, decimals } = found.identity, asset = { key: keyOf(network.key, { chainId: network.chain, address: contract, decimals }), address: contract, symbol, decimals } as BalanceSource['asset'];
   const like = held.find(item => assetIdentity(item.source) === assetIdentity({ network: network.key, asset })), price = like ? snapshot.rows.find(row => row.asset.key === like.source.asset.key && row.price !== null)?.price ?? null : null;

@@ -20,6 +20,7 @@ import { setActiveNetworkScope } from './network-scope';
 import { exactAmount } from './node-declaration';
 import type { SavedRecipient } from './saved-recipients';
 import { stepAssets, workflowSequence } from './workflow-sequence';
+import { solanaSupplyExecution, yieldRequestWithAmounts } from './yield-execution';
 import { planOfWorkflow } from '../automations/workflow-plan';
 import { canvasWorkflowOfStrategy, editorWorkflowStrategy } from '../editor/workflow-strategy';
 import { workflowCall } from '../server/copilot-agent';
@@ -228,8 +229,21 @@ describe('in the chat', () => {
     expect(short).toMatchObject({ kind: 'CLARIFICATION', notes: ['Disponível: 300 USDC · Arbitrum One'] }); expect(short.command).toBeUndefined();
     expect(await new Chat(world([solana('250000000'), arbitrum('300000000')])).say('Leve 500 USDC para a Base', move)).toMatchObject({ command: { type: 'ADD_SEQUENCE', steps: [{}, {}] } });
   });
-  it('a deposit on Solana, which no run can hold, is no plan', async () => {
-    const snapshot = world([solana('300000000'), usdc('250000000')]); for (const sentence of ['supply 500 USDC to Kamino Lend on Solana', 'supply 500 USDC to Jupiter Lend on Solana']) { let command: Command | null = null; try { command = say(sentence); } catch { /* its market is asked for */ } if (command) expect(fundingSpend(command, context), sentence).toBeNull(); }
+  it.each(['kamino-main-usdc', 'jupiter-lend-earn-usdc'])('a deposit on Solana is paid by the balance there and by another network: %s', async id => {
+    const snapshot = world([solana('300000000'), usdc('250000000')]), command = say(yieldRequestWithAmounts(solanaSupplyExecution(id), ['500'])!);
+    expect(fundingSpend(command, context)).toMatchObject({ goal: 'EARN', symbol: 'USDC', network: { key: 'solana' }, amount: 500_000_000n });
+    const outcome = await fundSpend(command, context, snapshot, signers(snapshot), reader()); expect(outcome).toMatchObject({ kind: 'PLAN', plan: { legs: [{ from: { network: 'Base' } }] } });
+    if (outcome?.kind !== 'PLAN') throw new Error('No plan');
+    // The bridge comes first, and the deposit is still of exactly what was asked, in the market that was named.
+    expect(outcome.plan.steps).toHaveLength(2); expect(outcome.plan.steps.at(-1)).toEqual(command);
+  });
+  it('a repayment of everything is brought up to its ceiling and stays one of everything', async () => {
+    const snapshot = world([solana('300000000'), usdc('250000000')]), outcome = await fundSpend(say('repay all USDC to Kamino Lend at most 500'), context, snapshot, signers(snapshot), reader()); if (outcome?.kind !== 'PLAN') throw new Error('No plan');
+    const { workflow } = editorReducer({ workflow: initialWorkflow(), error: null }, { type: 'ADD_SEQUENCE', steps: outcome.plan.steps, source: 'CHAT', baseRevision: 0, exactLast: true }, context), strategy = editorWorkflowStrategy(workflow);
+    expect(strategy).toMatchObject({ ok: true, funding: true, strategy: { steps: [{ action: 'bridge', destinationNetwork: 'solana' }, { action: 'repay', protocol: 'kamino', amount: '500', mode: 'FULL' }] } });
+  });
+  it('a payment still does not count what another network holds as already there', async () => {
+    const snapshot = world([solana('300000000'), usdc('250000000')]);
     expect(await new Chat(snapshot).say('Envie 900 USDC na Base ao Pedro', pay({ network: 'BASE', asset: 'USDC', amount: '900' }))).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_RH_TRANSFER' }, notes: expect.arrayContaining(['Disponível: 250 USDC · Base + 300 USDC · Solana']) });
   });
 });

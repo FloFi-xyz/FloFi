@@ -17,6 +17,7 @@ import { bitcoinToRead } from '../domain/portfolio-request';
 import { bareReply, contactsNamed, failureText, holdsLinkCode, purchaseIssue, looksSecret, mentionsPrivacyKey, optionChosen, privacyUnavailable, requestsPrivacy, restNotDone, batchPaymentConfirmation, planBinding, type CopilotReply, type PlanBinding } from '../domain/copilot-conversation';
 import { ACCOUNT_RECALL, accountText } from '../domain/account-action-text';
 import { swapButtonRequest } from '../domain/last-swap';
+import { crossingButtonRequest } from '../domain/rebalance-crossing';
 import { ACCOUNT_CARDS_MAX, keptAccountCards, type AccountAsk, type AccountCard, type AccountCardRecord } from '../domain/account-actions';
 import { proposalRecall, same as sameRule, type AutomationCall } from '../domain/automation-rules';
 import { conditionText, expressionLine, scheduleText } from '../automations/explain';
@@ -2413,7 +2414,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const { scope } = turn, agent = copilot.agentReady ? await copilot.agentReady() : false;
     if (scope !== session.current) return;
     // P10 (BUILD-FLOFI-PRODUCT-FIX-010): the button that repeats the last swap stands for that exact request, in either language. What was swapped is private: a model is told that it was pressed.
-    const repeated = sent.pressed || sent.offered ? swapButtonRequest(text) : null, pressed = repeated && optionChosen(text);
+    const repeated = sent.pressed || sent.offered ? swapButtonRequest(text) ?? crossingButtonRequest(text) : null, pressed = repeated && optionChosen(text);
     if (repeated) { text = repeated.sentence; copilot.keepAmount?.(repeated.amount); }
     // P06: the choice offered beside an unfinished workflow answers for the request that was held with it.
     const waiting = held.current?.workflowId === latest.current.state.workflow.workflowId ? held.current : null, offered = (key: 'startSeparate' | 'addToThis') => text === conversationCopy('EN')[key] || text === conversationCopy('PT')[key];

@@ -56,6 +56,12 @@ describe('what a call states beside the intent', () => {
     for (const feesIncluded of [false, null]) expect(read('plan_workflow_for_goal', { goal, feesIncluded }).typed).toBeUndefined();
     expect(refused('propose_workflow_steps', { actions: [send()], feesIncluded: 'yes' }).code).toBe('ARGUMENTS_INVALID');
   });
+  it('BUILD-FLOFI-UFA-008: how long a deposit stays is said of the request, in whole days, on the web only', () => {
+    const kept = (horizonDays: unknown) => read('propose_workflow_steps', { actions: [send()], horizonDays }).typed;
+    expect(kept(90)).toEqual({ steps: [{ horizonDays: 90 }] }); expect(kept(null)).toBeUndefined();
+    for (const horizonDays of ['90', 0, 1.5, 3_651]) expect(refused('propose_workflow_steps', { actions: [send()], horizonDays }).code, String(horizonDays)).toBe('ARGUMENTS_INVALID');
+    const seen = (surface: string) => JSON.stringify(agentToolDefinitions({ surface, workflow: true } as never)); expect(seen('WEB')).toContain('"horizonDays"'); for (const surface of ['TELEGRAM', 'WHATSAPP']) expect(seen(surface), surface).not.toContain('horizonDays');
+  });
   it('a goal states its protocol, and one that has none is not given Aave', () => {
     const goal = { source: { network: 'SOLANA', asset: 'USDC', amount: '100' }, target: { network: null, asset: null, use: 'SUPPLY' } };
     expect(read('plan_workflow_for_goal', { goal: { ...goal, protocol: 'JUPITER_LEND' } }).typed).toEqual({ goal: { protocol: 'JUPITER_LEND' } });

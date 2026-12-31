@@ -25,7 +25,7 @@ import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import { commandIsValid, SEQUENCE_STEP_COMMANDS, type Command } from './commands';
 import { bridgePairLabel, setupDraftOfCommand, type CanvasSetupDraft } from './canvas-action-setup';
 import { editorReducer } from './editor';
-import type { Workflow } from './initial-workflow';
+import { isEmptyDraft, type Workflow } from './initial-workflow';
 import { lendingDetails } from './lending-authoring';
 import { workflowSteps, type WorkflowStep } from './workflow-steps';
 import { editCommandFor, removeCommandFor } from './workflow-edits';
@@ -46,6 +46,7 @@ import type { PoolPriceRead, PoolRef } from './pool-range';
 import { canonicalSymbol } from './asset-catalogs';
 import { catalogNetworkOfChatName, NETWORKS, networkIdentity, networkOfCopilot } from './network-registry';
 import { swapButtonRequest } from './last-swap';
+import { crossingButtonRequest } from './rebalance-crossing';
 import { UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
 import { defaultUniversalOutput, resolveUniversalAsset } from './universal-bridge-authoring';
 import { ROUTER_NETWORK_OPTIONS, routerNetworkOfInput } from './router-authoring';
@@ -96,7 +97,10 @@ import { fiatReference, lookupAsset } from './intelligence/asset-resolution';
 import { alternativeSource, amountSource, amountBalance, feeOnTopFor, relativeShortcut, shortcutAnswer, shortcutFigure, workflowTouches, NATIVE_FEE_RESERVE, type AwaitingAmount, type RelativeShortfall } from './amount-shortcuts';
 import { intelligenceCopy } from './intelligence/copy';
 import { type ShownLimit, type ShownPlan } from './authorization-terms';
-import { directPayment, type FeeContext, fundingSignatures as askedAtLeast, routeSeconds, fundingPlaces, shownOf, type FundingAmount, type FundingOutcome, type FundingPlan, type InclusiveSpend } from './funding-plan';
+import { depositNotes, depositQuestion, type DepositAsk, type DepositChoice } from './deposit-choice';
+import { POOL_COPY, type PoolAsk } from './pool-choice';
+import { loanNotes, loanOption, loanQuestion, loanRefusal, type LoanAsk, type LoanChoice, type LoanPlace } from './lending-choice';
+import { directPayment, fundingSpend, type FeeContext, fundingSignatures as askedAtLeast, routeSeconds, fundingPlaces, shownOf, type FundingAmount, type FundingOutcome, type FundingPlan, type InclusiveSpend } from './funding-plan';
 import { networkLines, totalOf, type FeeLine, type FeeWay } from './network-fees';
 import { formatUsdMillionths } from './usd-estimate';
 import { planGoal, type Goal, type GoalField, type GoalPlan, type GoalStep } from './intelligence/goal-planner';
@@ -918,6 +922,8 @@ const STEP_BUTTON = /^(?:(?:Step|Passo|Etapa) (\d{1,3})|The pending proposal|A p
 /** A loan or a deposit to repay or withdraw from (`holdingOption`): it says what the person owes or has there. */
 /** The button that repeats the last swap (P10, BUILD-FLOFI-PRODUCT-FIX-010): it says what the person swapped, which is their private activity. */
 const LAST_SWAP_CHOSEN = '[chose to do the last swap again]';
+/** The same for a bridge that a rebalance offered: its amount is what the person holds above their target. */
+const CROSSING_CHOSEN = '[chose to move part of the portfolio to another network]';
 const HOLDING_BUTTON = /^[\d.,]+ \S{1,16} (?:(?:owed|supplied) on|(?:devidos|depositados) em) .+ \([^()]+\)$/u;
 /**
  * What is kept of a pressed button that names a step, a position or the last swap, live and when the conversation is opened again, or null for any other words. The label says what the step pays or the position holds, for
@@ -925,7 +931,7 @@ const HOLDING_BUTTON = /^[\d.,]+ \S{1,16} (?:(?:owed|supplied) on|(?:devidos|dep
  */
 export function optionChosen(label: string): string | null {
   const step = STEP_BUTTON.exec(label);
-  return step ? `[chose ${step[1] ? `step ${step[1]}` : 'the pending proposal'}: ${step[2]}]` : POSITION_BUTTON.test(label) || HOLDING_BUTTON.test(label) ? POSITION_OPTION_CHOSEN : swapButtonRequest(label) ? LAST_SWAP_CHOSEN : null;
+  return step ? `[chose ${step[1] ? `step ${step[1]}` : 'the pending proposal'}: ${step[2]}]` : POSITION_BUTTON.test(label) || HOLDING_BUTTON.test(label) ? POSITION_OPTION_CHOSEN : swapButtonRequest(label) ? LAST_SWAP_CHOSEN : crossingButtonRequest(label) ? CROSSING_CHOSEN : null;
 }
 /** The person's message as the history keeps it. */
 const userEntry = (text: string): TranscriptEntry => ({ role: 'user', text: optionChosen(text) ?? text });
@@ -1925,6 +1931,96 @@ export function financialIntentOf(state: CopilotConversation, env?: Pick<Copilot
 export const sourceAsked = (state: CopilotConversation, env: Pick<CopilotEnvironment, 'recipients' | 'pending' | 'sourceReads'>): boolean => env.sourceReads === true && activeNetworkScope() === 'PUBLIC_MAINNET'
   // What goes on with a proposal still open takes what that one leaves, which no balance says yet.
   && !(env.pending && state.draft?.extras?.typed?.placement === 'CONTINUE') && looksForSource(financialIntentOf(state, env));
+/** The fields that say where a deposit goes. A question about anything else is not one the markets answer. */
+const DEPOSIT_FIELDS: ReadonlySet<string> = new Set<DraftField>(['network', 'sourceNetwork', 'destinationNetwork', 'protocol']);
+/**
+ * BUILD-FLOFI-UFA-008: FloFi's open question as a deposit whose market nobody named: the asset and how much are said, and the network, the protocol or both are not. Null: it is another question, or what was said
+ * already names one market. Only for a request of its own: a step that goes on with a plan takes what that plan leaves, which no balance says yet.
+ */
+export function depositAsked(state: CopilotConversation, env: Pick<CopilotEnvironment, 'agent' | 'workflow' | 'recipients' | 'pending' | 'sourceReads'>): DepositAsk | null {
+  const draft = state.draft, extras = draft?.extras ?? {}, typed = stepTyped(extras, 0);
+  if (!draft?.question || !env.agent || !extras.typed || env.sourceReads !== true || activeNetworkScope() !== 'PUBLIC_MAINNET' || !isEmptyDraft(env.workflow) || env.pending && extras.typed.placement === 'CONTINUE'
+    || !draft.expected?.length || !draft.expected.every(field => DEPOSIT_FIELDS.has(field)) || typed.recipientRef && typed.recipientRef !== 'SELF') return null;
+  const intent = financialIntentOf(state, env), goal = draft.intent.kind === 'GOAL' ? draft.intent.goal : null, someone = goal ? goal.recipient : draft.intent.kind === 'ACTION' && draft.intent.action.type === 'SUPPLY' ? draft.intent.action.beneficiary : null;
+  if (intent?.goal !== 'EARN' || !intent.spends || !intent.amount || intent.amount.kind === 'SHARE' || someone || intent.receives !== null && intent.receives.toUpperCase() !== intent.spends.toUpperCase()) return null;
+  const at = goal ? intent.destination : intent.network, protocol = intent.protocol as DepositAsk['protocol'], from = goal ? intent.network : null;
+  if (!(at === null && (protocol === null || protocol === 'AAVE_V3') || at === 'SOLANA' && protocol === null)) return null;
+  return { asset: intent.spends, amount: intent.amount, network: at && networkOfCopilot(at).key, protocol, from: from && networkOfCopilot(from).key, days: typed.horizonDays ?? null, profile: typed.routeProfile ?? 'BALANCED' };
+}
+/** The conversation before FloFi's own question, which is being answered and not asked again. */
+const beforeQuestion = (state: CopilotConversation): CopilotConversation => ({ ...state, clarifications: Math.max(0, state.clarifications - 1), transcript: state.transcript.at(-1)?.role === 'assistant' ? state.transcript.slice(0, -1) : state.transcript });
+const DEPOSIT_PROTOCOL: Readonly<Record<string, DepositAsk['protocol']>> = { 'aave-v3': 'AAVE_V3', 'kamino-lend': 'KAMINO_LEND', 'jupiter-lend': 'JUPITER_LEND' };
+/** What the history has of the question about time: the two markets and the day come from what the person holds. */
+const ASKED_TIME = 'how long the deposit will stay';
+/**
+ * The open deposit with the market FloFi chose for it (`deposit-choice.ts`), as the ordinary proposal of that step with why it is there, or the time it depends on, asked with its answers. Null: the engine does
+ * not make that very deposit of it, and the question stands.
+ */
+export function answerDeposit(state: CopilotConversation, env: CopilotEnvironment, choice: DepositChoice): AgentTurnResult | null {
+  const draft = state.draft, ask = depositAsked(state, env), language = state.language === 'PT' ? 'PT' : 'EN', before = beforeQuestion(state);
+  if (!draft || !ask || contextChange(draft.snapshot, snapshotOf(env))) return null;
+  const extras = draft.extras ?? {};
+  if (choice.kind === 'HORIZON') {
+    const { text, options } = depositQuestion(choice, language), typed = stepTyped(extras, 0), goal = draft.intent.kind === 'GOAL', fills = options.map(({ label, days }) => ({ label, fill: { kind: 'EXTRAS' as const,
+      extras: goal ? { ...extras, typed: { ...extras.typed, goal: { ...extras.typed?.goal, horizonDays: days } } } : withStepTyped(extras, 0, { ...typed, horizonDays: days }) } })), { relative: _relative, ...open } = draft; void _relative;
+    const asked = question(before, copilotCopy(language), text, options.map(option => option.label), { ...open, options: fills, amountFill: false }, [], { recall: ASKED_TIME });
+    return { ...asked, next: { ...asked.next, ...asked.next.draft ? { draft: { ...asked.next.draft, line: ASKED_TIME } } : {}, transcript: asked.next.transcript.map((entry, at, all) => at === all.length - 1 ? { ...entry, text: COPILOT_TRANSCRIPT.asked + ASKED_TIME } : entry) } };
+  }
+  const { market, command: wanted } = choice.pick, amount = commandAmount(wanted), solana = market.execution.kind === 'EXECUTABLE' ? market.execution.market : null, network = networkIdentity(market.network)?.copilot ?? null;
+  if (amount === null || !network) return null;
+  const { worth: _worth, ...typed } = stepTyped(extras, 0), { goal: _goal, ...rest } = extras.typed!, { protocol: _protocol, ...step } = typed as typeof typed & { readonly protocol?: unknown }; void _worth; void _goal; void _protocol;
+  const action: CopilotAction = { type: 'SUPPLY', protocol: DEPOSIT_PROTOCOL[market.protocol] ?? null, network, asset: ask.asset, amount, beneficiary: null };
+  const settled: Extras = { ...extras, typed: { ...rest, steps: [step] }, carried: [...new Set<CarriedField>([...extras.carried ?? [], 'asset', 'network', 'protocol', ...ask.amount.kind === 'USD' ? ['amount' as const] : []])], ...solana ? { lending: { 0: { protocol: LENDING_PROTOCOL_ID[action.protocol!]!, marketId: solana } } } : {} };
+  const made = sealed(tallied(resolveIntent({ version: '2', language: draft.intent.language, kind: 'ACTION', action, reuse: null } as CopilotIntentV2, before, env, null, settled), env), env), { command } = made.reply;
+  const spends = (item: Command) => { const spend = fundingSpend(item, env.context); return spend && JSON.stringify([spend.goal, spend.network.key, spend.asset.address, String(spend.amount), spend.market ?? null]); };
+  return made.reply.kind === 'PROPOSAL' && command && spends(command) !== null && spends(command) === spends(wanted) ? { ...made, reply: { ...made.reply, notes: [...depositNotes(choice, language), ...made.reply.notes] } } : null;
+}
+/**
+ * BUILD-FLOFI-UFA-008 (P03): FloFi's open question as a loan, a repayment or a withdrawal that did not say where. Null: it is about something else, or a step before it changes the positions it would be read from.
+ */
+export function loanAsked(state: CopilotConversation, env: Pick<CopilotEnvironment, 'agent' | 'workflow' | 'pending' | 'sourceReads'>): LoanAsk | null {
+  const draft = state.draft, extras = draft?.extras ?? {}, action = draft?.intent.kind === 'ACTION' ? draft.intent.action : null;
+  if (!draft?.question || !env.agent || !extras.typed || env.sourceReads !== true || activeNetworkScope() !== 'PUBLIC_MAINNET' || !isEmptyDraft(env.workflow) || env.pending && extras.typed.placement === 'CONTINUE' || extras.target || extras.planned || extras.lending?.[0]
+    || !draft.expected?.length || !draft.expected.every(field => DEPOSIT_FIELDS.has(field)) || !action || action.type !== 'BORROW' && action.type !== 'REPAY' && action.type !== 'WITHDRAW') return null;
+  const { asset, network, protocol, amount, beneficiary } = action;
+  if (!asset || asset === 'OTHER' || fiatReference(asset) || network === 'OTHER' || beneficiary || stepTyped(extras, 0).worth) return null;
+  return { action: action.type, asset, amount, network: network && networkOfCopilot(network).key, protocol, profile: stepTyped(extras, 0).routeProfile ?? 'BALANCED' };
+}
+/** The open request at one position: its network and protocol, and on Solana its market and its own address, settled by FloFi from what the person holds there. */
+function atPlace(draft: Draft, { network, protocol, marketId, position }: LoanPlace): { readonly patch: Readonly<Record<string, unknown>>; readonly extras: Extras } {
+  const extras = draft.extras ?? {}, solana = protocol !== 'aave-v3';
+  return { patch: { network: networkIdentity(network)!.copilot, protocol: solana ? protocol === 'kamino-lend' ? 'KAMINO_LEND' : 'JUPITER_LEND' : 'AAVE_V3' },
+    extras: { ...extras, carried: [...new Set<CarriedField>([...extras.carried ?? [], 'network', 'protocol'])], ...solana ? { lending: { 0: { protocol, ...marketId ? { marketId } : {}, ...position ? { position } : {} } } } : {} } };
+}
+/** BUILD-FLOFI-UFA-008 (P04): FloFi's open question about the network of a pool whose two tokens and amounts were said. Null: anything else. */
+export function poolAsked(state: CopilotConversation, env: Pick<CopilotEnvironment, 'agent' | 'workflow' | 'pending' | 'sourceReads'>): PoolAsk | null {
+  const draft = state.draft, extras = draft?.extras ?? {}, action = draft?.intent.kind === 'ACTION' ? draft.intent.action : null;
+  if (!draft?.question || !env.agent || !extras.typed || env.sourceReads !== true || activeNetworkScope() !== 'PUBLIC_MAINNET' || !isEmptyDraft(env.workflow) || env.pending && extras.typed.placement === 'CONTINUE' || extras.target || extras.planned || extras.swap
+    || draft.expected?.length !== 1 || draft.expected[0] !== 'network' || action?.type !== 'LIQUIDITY' || action.network !== null || action.deposits.length !== 2 || amountOpen(action)) return null;
+  return { deposits: action.deposits.map(({ asset, maxAmount }) => ({ asset, amount: maxAmount })) };
+}
+/** The open pool on the one network where its owner has both sides, or which of several. Null: there is none, and the question stands with every network. */
+export function answerPool(state: CopilotConversation, env: CopilotEnvironment, networks: readonly CopilotNetworkId[]): AgentTurnResult | null {
+  const draft = state.draft, language = state.language === 'PT' ? 'PT' : 'EN', before = beforeQuestion(state), copy = POOL_COPY[language], [only] = networks;
+  if (!draft || !only || !poolAsked(state, env) || contextChange(draft.snapshot, snapshotOf(env))) return null;
+  if (networks.length > 1) { const options = networks.slice(0, COPILOT_LIMITS.maxOptions).map(network => ({ label: COPILOT_NETWORK_LABEL[network], fill: { kind: 'ACTION' as const, patch: { network } } })); return sealed(question(before, copilotCopy(language), copy.which, options.map(option => option.label), { ...draft, options, amountFill: false }), env); }
+  const extras: Extras = { ...draft.extras, carried: [...new Set<CarriedField>([...draft.extras?.carried ?? [], 'network'])] }, made = sealed(tallied(resolveIntent(patchIntent(draft.intent, { network: only }), before, env, null, extras), env), env);
+  return { ...made, reply: { ...made.reply, notes: [copy.where(networkOfCopilot(only).name), ...made.reply.notes] } };
+}
+const ASKED_POSITION = 'which of their positions it is about';
+/** The open request with the position it is about (`lending-choice.ts`), the question of which one, or that there is none. What it says of a position is for the person alone. */
+export function answerLoan(state: CopilotConversation, env: CopilotEnvironment, choice: LoanChoice): AgentTurnResult | null {
+  const draft = state.draft, ask = loanAsked(state, env), language = state.language === 'PT' ? 'PT' : 'EN', before = beforeQuestion(state), m = copilotCopy(language);
+  if (!draft || !ask || contextChange(draft.snapshot, snapshotOf(env))) return null;
+  if (choice.kind === 'NONE') return sealed(terminal(before, reply('ANSWER', loanRefusal(choice.why, ask.asset, language), { recall: UNPAID_TOLD }), UNPAID_TOLD), env);
+  if (choice.kind === 'SEVERAL') {
+    const options = choice.places.slice(0, COPILOT_LIMITS.maxOptions).map(place => { const { patch, extras } = atPlace(draft, place); return { label: loanOption(place, ask.action, language), fill: place.protocol === 'aave-v3' ? { kind: 'ACTION' as const, patch } : { kind: 'EXTRAS' as const, extras } }; });
+    const asked = question(before, m, loanQuestion(ask.action, language), options.map(option => option.label), { ...draft, options, amountFill: false }, [], { recall: ASKED_POSITION });
+    return { ...asked, next: { ...asked.next, ...asked.next.draft ? { draft: { ...asked.next.draft, line: ASKED_POSITION } } : {}, transcript: asked.next.transcript.map((entry, at, all) => at === all.length - 1 ? { ...entry, text: COPILOT_TRANSCRIPT.asked + ASKED_POSITION } : entry) } };
+  }
+  const { patch, extras } = atPlace(draft, choice.place), made = sealed(tallied(resolveIntent(patchIntent(draft.intent, patch), before, env, null, extras), env), env);
+  return { ...made, reply: { ...made.reply, notes: [...loanNotes(choice, ask.action, language), ...made.reply.notes] } };
+}
 /** What a read of the balances answered. `holds`: it says what the person has, so it goes to them alone. */
 export type SourceAnswer = Result & { readonly holds: boolean; /** Of the reply's notes, the ones that say where the money comes from and how much of it dollars are. */ readonly found: readonly string[]; /** What it can come from, with the one wallet that has it when no other of theirs could be meant. */ readonly sources: readonly FoundSource[] };
 export type FoundSource = { readonly network: string; readonly asset: string; readonly amount: string | null; readonly wallet: { readonly namespace: 'eip155' | 'solana'; readonly address: string } | null };
@@ -2040,7 +2136,7 @@ function feeLines(ways: readonly FeeWay[], fees: readonly FeeLine[], language: '
   return [...cost !== null && network.length ? [copy.networkCost(formatUsdMillionths(cost, language), paid)] : silent ? [] : [copy.networkFees], ...new Set(trades.map(way => copy.inTrade(way.network, way.coin))), ...fees.length > network.length && total !== null ? [`${copy.total}: ${formatUsdMillionths(total, language)}`] : []];
 }
 /** A proposal of one step that its balance covers, with what its network fee is about and what pays it. */
-export const withStepFee = (result: AgentTurnResult, way: FeeWay | null): AgentTurnResult => { const notes = way && result.reply.kind === 'PROPOSAL' ? feeNotes([way], networkLines([way]), result.next.language, true) : [];
+export const withStepFee = (result: AgentTurnResult, way: FeeWay | null, /** BUILD-FLOFI-UFA-008: say how many times the wallet is asked too, as a plan does. */ signatures = false): AgentTurnResult => { const notes = way && result.reply.kind === 'PROPOSAL' ? [...feeNotes([way], networkLines([way]), result.next.language, true), ...signatures ? [SOURCE_COPY[result.next.language].signatures(askedAtLeast([way]))] : []] : [];
   return way && notes.length ? { ...result, reply: { ...result.reply, notes: [...result.reply.notes, ...notes], ...costsOf([way], networkLines([way])) } } : result; };
 /** A request whose amount holds the fees too, as the step for what is left of it. It was asked as a limit, so the amount it becomes is said beside it. Null: it is not this request any more. */
 export function proposeWithin(result: AgentTurnResult, env: CopilotEnvironment, within: InclusiveSpend): AgentTurnResult | null {
@@ -2980,9 +3076,9 @@ function allocationTurn(state: CopilotConversation, env: CopilotEnvironment, lan
   if (!read) return { kind: 'LOCAL', reply: reply('ANSWER', '', { code: PORTFOLIO_READ_CODE, portfolioRead: true }), next: state };
   if (!read.ok) return read.code === 'PORTFOLIO_NO_ACCOUNT' ? answered(reply('ANSWER', portfolioConnectText({ ask: 'ALLOCATION' }, language), { topic: 'MARKET_DATA', ...env.canvasDrafts ? { options: [connectWalletOption(language)] } : {} }), PORTFOLIO_RECALL.WALLET, closed)
     : answered(reply('ANSWER', portfolioFailedText(read.code, language), { topic: 'MARKET_DATA' }), PORTFOLIO_RECALL.UNREAD, closed);
-  const key = portfolioKeyOf(env), { text, recall, cards, link, memory } = allocationAnswer(ask, { report: read.report, memory: state.backtests?.portfolio, language, place: env.surface === 'WEB' ? 'WEB' : 'TELEGRAM', timezone: env.timezone ?? 'UTC', now: env.now ?? Date.now() });
+  const key = portfolioKeyOf(env), { text, recall, cards, link, memory, options } = allocationAnswer(ask, { report: read.report, signers: { evm: env.wallet, solana: env.verified?.solanaOwner ?? null }, memory: state.backtests?.portfolio, language, place: env.surface === 'WEB' ? 'WEB' : 'TELEGRAM', timezone: env.timezone ?? 'UTC', now: env.now ?? Date.now() });
   const backtests: BacktestMemory = memoryOf(scenariosOf(state.backtests), memory), guardians = cards.length ? { ids: [], key } : null;
-  return answered(reply('ANSWER', text, { recall, topic: 'MARKET_DATA', ...env.surface === 'WEB' ? { markdown: true as const } : {}, backtests, ...link ? { link } : {}, ...guardians ? { guardianCards: cards, guardians } : {} }), recall, { ...closed, backtests, ...guardians ? { guardians, guardianCards: cards } : {} });
+  return answered(reply('ANSWER', text, { recall, topic: 'MARKET_DATA', ...env.surface === 'WEB' ? { markdown: true as const } : {}, backtests, ...options.length ? { options } : {}, ...link ? { link } : {}, ...guardians ? { guardianCards: cards, guardians } : {} }), recall, { ...closed, backtests, ...guardians ? { guardians, guardianCards: cards } : {} });
 }
 /** The person pressed a choice of a card: the answer to what was asked, with nothing of it written as a message of theirs. */
 export function guardianChosenTurn(state: CopilotConversation, then: GuardianThen, env: CopilotEnvironment): TurnStart {
