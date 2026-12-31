@@ -38,6 +38,18 @@ The 13 messages originally over 15 English words went from 282 to 189 words
 in English and 270 to 206 in Portuguese. The subset includes financial and
 privacy disclosures. No product-wide reduction is inferred.
 
+### Availability and verification messages
+
+A second pass followed the imports of `/app` and `/login`. It found 63 more
+messages that explained a disabled feature by “deployment”, “this server” or
+“app instance” (56) or a result by “reconciled” (7). They are outside the table.
+EN 708 words/4518 characters → 469/3229. PT-BR 792/5097 → 500/3475.
+Two Copilot availability replies were shortened in both languages as well.
+
+`CONCISE_TEXT` reached only the editor. `AppV2Locale` applies it now, so
+Portfolio, Settings, Automations, Saved plans and login use the same wording.
+Codes, conditions and the product catalog stay as they were.
+
 ## What changed
 
 - “Say it in one sentence. FloFi builds the steps and simulates. Nothing happens
@@ -78,3 +90,8 @@ The size comparison uses the refreshed base. Conditional text, dynamic
 responses and the presence of feedback across independent surfaces still need
 human review. Device screen readers, physical keyboards on phones, live models,
 hosted providers and real transactions are outside the local evidence.
+
+Wording left as is: `/approve` and `/mcp/approve` still show “reconciled” in the
+run panel, because they use the product catalog. `/__engineering`, testnet
+panels, the FloFi Wallet window and the rollback shell were not edited. A chat
+card shown in another language than the page keeps the longer wording.

@@ -17,6 +17,15 @@ describe('APPV2 concise statuses', () => {
       expect(short.length).toBeLessThan(key.length);
     }
   });
+  it('reaches every V2 page through its locale, in both languages, and leaves the product catalog alone', () => {
+    const key = 'Automatic execution is not enabled on this deployment.', render = (language: 'EN' | 'PT', text: string) =>
+      renderToStaticMarkup(<LocaleProvider initialLanguage={language}><AppV2Locale><Message text={text}/></AppV2Locale></LocaleProvider>);
+    expect(render('EN', key)).toBe('<p>Automatic execution is unavailable here.</p>');
+    expect(render('PT', key)).toBe('<p>Execução automática indisponível aqui.</p>');
+    expect(render('PT', translate('PT', key))).toBe('<p>Execução automática indisponível aqui.</p>');
+    expect(translate('EN', key)).toBe(key);
+    for (const short of Object.values(CONCISE_TEXT)) expect(short).not.toMatch(/deployment|this server|app instance|reconcil/i);
+  });
   it('shows the short line, with its parameters, only under the provider', () => {
     const plain = renderToStaticMarkup(<LocaleProvider initialLanguage="EN"><Message text={KEY} values={['Solana', 'Solana']}/></LocaleProvider>);
     expect(plain).toContain('Connect one or enter its public address.');
