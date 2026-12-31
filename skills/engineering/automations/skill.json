@@ -51,6 +51,7 @@
       "apps/reference-dapp/src/domain/portfolio-allocation*",
       "apps/reference-dapp/src/domain/portfolio-backtest*",
       "apps/reference-dapp/src/domain/portfolio-rebalance*",
+      "apps/reference-dapp/src/domain/rebalance-crossing*",
       "apps/reference-dapp/src/domain/portfolio-strategy-text*",
       "apps/reference-dapp/src/domain/portfolio-target*",
       "apps/reference-dapp/src/domain/allocation-*",
