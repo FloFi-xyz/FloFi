@@ -67,8 +67,8 @@ describe('BUILD-FLOFI-PRODUCT-RELIABILITY-003 P06: FloFi asks Jupiter for v0 and
     expect(parseJupiterBuild(fixture('jupiter-build-usdc-sol.json').response, usdcSol, 'now').quote.inAmount).toBe(usdcSol.amount);
   });
   it('a request that forgot the version would be refused once the default changes, never compiled without its tables', async () => {
-    const mock = createMockedSolanaJupiter(), { transactionVersion: _, ...forgotten } = jupiterBuildQuery(usdcSol);
-    const answer = await mock.http(forgotten as Record<string, string>); expect(() => parseJupiterBuild(answer, usdcSol, 'now')).toThrow('JUPITER_TRANSACTION_VERSION_UNSUPPORTED');
+    const mock = createMockedSolanaJupiter(), forgotten: Record<string, string> = { ...jupiterBuildQuery(usdcSol) }; delete forgotten.transactionVersion;
+    const answer = await mock.http(forgotten); expect(() => parseJupiterBuild(answer, usdcSol, 'now')).toThrow('JUPITER_TRANSACTION_VERSION_UNSUPPORTED');
   });
 });
 

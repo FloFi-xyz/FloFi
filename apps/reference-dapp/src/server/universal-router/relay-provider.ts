@@ -63,14 +63,14 @@ export const isPinnedWrappedNative = (chain: string, address: string): boolean =
 const WRAPPED_NATIVE: ReadonlyMap<string, string> = new Map([BASE_BASE_ASSETS, ARBITRUM_BASE_ASSETS, ETHEREUM_BASE_ASSETS, ROBINHOOD_BASE_ASSETS]
   .flatMap(catalog => catalog.assets.filter(asset => asset.assetClass === 'WRAPPED_NATIVE' && asset.address).map(asset => [`${asset.chain}:${asset.address!.toLowerCase()}`, asset.symbol] as const)));
 /**
- * The quote body FloFi sends: exact input, FloFi's slippage, refunds to the owner, no app fee, no deposit-address flow. BUILD-BITCOIN-CROSSCHAIN-004:
+ * The quote body FloFi sends: exact input, FloFi's slippage, refunds to the owner, no app fee, no deposit-address flow, and the order itself (`protocol`), without which nothing is proven. BUILD-BITCOIN-CROSSCHAIN-004:
  * for a native BTC source the owner is the proven P2WPKH address (Relay builds its PSBT from that address's outputs; without spendable outputs it
  * answers INSUFFICIENT_FUNDS) and refunds go back to that address on Bitcoin.
  */
 export function relayQuoteBody(r: UniversalQuoteRequest, recommendSlippage = false): Record<string, unknown> {
   return { user: r.owner, recipient: r.recipient, originChainId: r.source.providers.relay.chainId, destinationChainId: r.destination.providers.relay.chainId,
     originCurrency: relayCurrency(r.source, r.inputToken), destinationCurrency: relayCurrency(r.destination, r.outputToken), amount: r.amount, tradeType: 'EXACT_INPUT',
-    refundTo: r.owner, ...!recommendSlippage ? { slippageTolerance: String(r.slippageBps) } : {}, useDepositAddress: false };
+    refundTo: r.owner, ...!recommendSlippage ? { slippageTolerance: String(r.slippageBps) } : {}, useDepositAddress: false, includeProtocolData: true };
 }
 /** Relay's "no route" answers, mapped to stable codes (the provider message is kept only as a bounded note). */
 export function relayRefusal(message: string): string {
@@ -205,7 +205,7 @@ export function normalizeRelayQuote(raw: unknown, r: UniversalQuoteRequest): Uni
 
   // Costs, as Relay itemizes them: execution (its gas and flat fee), platform and swap, each an amount of the one `fees.currency` and already inside the quoted output. A cost has a negative
   // `usd`; a positive one is what Relay gives for improving its balance (seen on swaps into BTC), which the quoted output already holds and which is no cost to show. `null` is an amount Relay does
-  // not know: no line. The app fee must be zero (FloFi asks for none). The origin gas is apart: the owner pays it to the network.
+  // not know: no line for the swap, and no route without the other two, whose total would be told short. The app fee must be zero (FloFi asks for none). The origin gas is apart: the owner pays it to the network.
   const fees = rec(q.fees, 'RELAY_FEES_INVALID'), lines: UniversalRouteFee[] = [];
   const line = (currency: unknown, value: string, kind: UniversalRouteFee['kind'], label: string, included: boolean) => {
     const c = rec(currency, 'RELAY_FEES_INVALID'), network = c.chainId === S.providers.relay.chainId ? S : c.chainId === D.providers.relay.chainId ? D : fail('RELAY_FEE_ASSET_UNSUPPORTED');
@@ -223,6 +223,7 @@ export function normalizeRelayQuote(raw: unknown, r: UniversalQuoteRequest): Uni
   if (app.amount !== '0' && (app.amount !== null || app.usd !== 0)) fail('RELAY_APP_FEE_UNEXPECTED');
   for (const [key, kind, label] of [['platform', 'RELAYER_SERVICE', 'Relay platform fee'], ['execution', 'RELAYER_DESTINATION_GAS', 'Relay execution cost'], ['swap', 'BRIDGE_OTHER', 'Relay swap cost']] as const) {
     const { usd, amount } = component(key);
+    if (amount === null && key !== 'swap') fail('RELAY_FEES_INVALID');
     if (amount !== null && amount !== '0' && !(usd !== null && usd > 0)) line(fees.currency, amount, kind, label, true);
   }
   if (q.originGas !== undefined && q.originGas !== null) {

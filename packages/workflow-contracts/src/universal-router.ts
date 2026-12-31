@@ -422,8 +422,11 @@ export function canonicalizeUniversalRoute(route: UniversalRoute): UniversalRout
 export function universalRouteCommitment(route: UniversalRoute): string {
   return '0x' + createHash('sha256').update('flofi/universal-route-commitment/v1\n' + canonicalJson(canonicalizeUniversalRoute(route))).digest('hex');
 }
-/** Fees inside the quote, summed per token (chain:token), for comparison. */
-const includedFees = (route: UniversalRoute) => route.fees.filter(f => f.included).reduce<Record<string, bigint>>((sum, f) => {
+/**
+ * Fees inside the quote, summed per token (chain:token), for comparison. Relay's swap cost is left out: it moves with the market at every quote, is a gain at times, and is already in the output,
+ * which is compared by itself. Its v2 quote did not itemize it.
+ */
+const includedFees = (route: UniversalRoute) => route.fees.filter(f => f.included && !(route.provider === 'relay' && f.kind === 'BRIDGE_OTHER')).reduce<Record<string, bigint>>((sum, f) => {
   const key = `${f.chainId}:${f.token}`; sum[key] = (sum[key] ?? 0n) + BigInt(f.amount); return sum; }, {});
 /**
  * Material differences between a reviewed route and a candidate.

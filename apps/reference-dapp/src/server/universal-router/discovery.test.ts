@@ -146,6 +146,12 @@ it('malformed provider responses cannot claim a quote or execution', async () =>
   expect(result.candidates.every(c => c.status !== 'EXECUTABLE' && c.status !== 'LIVE_QUOTE' && c.executableBy === null)).toBe(true);
 });
 
+it.each([[[]], [null], [{}], ['ok']])('an answer of Relay that holds no quote (%j) is Relay not being read, never "no route"', async answer => {
+  const d = createUniversalDiscovery({ http: http({ 'api.relay.link': answer }) });
+  const result = await d.discover({ source: UNIVERSAL_NETWORKS.base, destination: UNIVERSAL_NETWORKS['arbitrum-one'], inputToken: BASE_USDC, outputToken: ARB_USDC, amount: '1000000', slippageBps: 100 }, ['relay']);
+  expect(result.candidates).toMatchObject([{ provider: 'relay', status: 'TEMPORARILY_UNAVAILABLE', executableBy: null }]);
+});
+
 describe('BUILD-FLOFI-EXECUTION-PERFORMANCE-001 discovery window', () => {
   const request = { source: UNIVERSAL_NETWORKS.solana, destination: UNIVERSAL_NETWORKS.base, inputToken: SOL_USDC, outputToken: BASE_USDC, amount: '20000000',
     slippageBps: 200, owner: String(relay.request!.user), recipient: String(relay.request!.recipient) };

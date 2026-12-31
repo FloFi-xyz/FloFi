@@ -412,7 +412,8 @@ export function relayQuoteV3(v2: Record<string, any>): Record<string, any> { // 
   const { fees, details: { expandedPriceImpact: impact, ...details }, steps, ...rest } = structuredClone(v2), zero = { usd: '0', amount: '0', amountFormatted: '0' };
   const cost = (fee: Record<string, any>) => fee.amount === '0' ? zero : { usd: '-' + fee.amountUsd, amount: fee.amount, amountFormatted: fee.amountFormatted ?? fee.amount }; // eslint-disable-line @typescript-eslint/no-explicit-any
   const swap = Number(impact?.swap?.usd ?? 0), swapped = swap && Number(fees.relayer.amountUsd) ? String(Math.round(Math.abs(swap) * Number(fees.relayer.amount) / Number(fees.relayer.amountUsd))) : '0';
-  return { ...rest, details, steps: steps.flatMap(({ items, requestId: _, depositAddress: __, ...step }: Record<string, any>) => items.map((item: Record<string, unknown>) => ({ action: '', description: '', ...step, ...item }))), // eslint-disable-line @typescript-eslint/no-explicit-any
+  return { ...rest, details, steps: steps.flatMap(({ items, ...step }: Record<string, any>) => items.map((item: Record<string, unknown>) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+    const flat: Record<string, unknown> = { action: '', description: '', ...step, ...item }; delete flat.requestId; delete flat.depositAddress; return flat; })),
     fees: { execution: cost(fees.relayerGas), platform: cost(fees.relayerService), swap: swapped === '0' ? zero : { usd: impact.swap.usd, amount: swapped, amountFormatted: swapped }, app: zero, sponsored: zero, currency: fees.relayer.currency },
     originGas: fees.gas };
 }

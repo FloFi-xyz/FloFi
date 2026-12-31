@@ -35,7 +35,7 @@ function tamperOutput(raw: typeof recorded.response, index: number, patch: { val
 describe('BUILD-BITCOIN-CROSSCHAIN-004 Relay quote with a native BTC source (recorded live quote)', () => {
   it('asks for an exact-input order from the owner\'s Bitcoin address, refunds to that address, no deposit-address flow', () => {
     expect(relayQuoteBody(request())).toMatchObject({ user: OWNER, originChainId: 8253038, originCurrency: 'bc1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqmql8k8', destinationChainId: 8453,
-      amount: '100000', tradeType: 'EXACT_INPUT', refundTo: OWNER, useDepositAddress: false });
+      amount: '100000', tradeType: 'EXACT_INPUT', refundTo: OWNER, useDepositAddress: false, includeProtocolData: true });
   });
   it('normalizes the verified order into a route whose source is the depository payment and its order marker', () => {
     const route = normalizeRelayQuote(recorded.response, request());

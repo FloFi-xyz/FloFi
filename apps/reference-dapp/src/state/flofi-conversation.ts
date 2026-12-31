@@ -1081,7 +1081,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       say(scope, meta.language, (language, c) => [c.destructive(lostSteps(before, preview.workflow, command, now.context, language).join(', ')),
         { notes: commitNotes(meta, language), options: [c.applyEdit, c.discardEdit] }], meta.role); return false;
     }
-    const result = separate ? workflow.startChatWorkflow(own ? emptyPreparedWorkflow() : nextBase(command), command) : commitChatCommand(command);
+    const result = separate ? workflow.startChatWorkflow(own ? emptyPreparedWorkflow(meta.prepared?.view.collection) : nextBase(command), command) : commitChatCommand(command);
     if (!result.ok) {
       // A refusal sentence (a test network in the public product) is shown as is (the interface translates it); an editor code gets the
       // Copilot's existing explanation.

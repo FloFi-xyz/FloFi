@@ -176,6 +176,7 @@ import { bridgeBalance } from '../domain/funding-plan';
 import { editorOverview, EMPTY_EDITOR_OVERVIEW, type EditorOverview } from '../domain/editor-overview';
 import { EditorOverviewPanel, focusCanvasStep } from './editor-overview-panel';
 import { EditorStepper } from './editor-stepper';
+import { sendsCollectedFees } from '../domain/collected-fees';
 import { emptyPreparedWorkflow, isPristineDraft, type Workflow } from '../domain/initial-workflow';
 import { editorPersistencePath } from '../domain/editor-persistence';
 import { conversationStorage, forgetConversations } from '../domain/conversation-persistence';
@@ -894,8 +895,10 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const [runSimulation, setRunSimulation] = useState<{ readonly workflowId: string; readonly revision: number } | null>(null);
   useEffect(() => { if (runSimulated) setRunSimulation({ workflowId: state.workflow.workflowId, revision: state.workflow.revision }); },
     [runSimulated, state.workflow.workflowId, state.workflow.revision]);
+  // P01 (BUILD-FLOFI-PRODUCT-RELIABILITY-003): collected fees go step by step, where each bridge says which collection it sends (`editorWorkflowStrategy` refuses the whole run).
+  const sendsCollected = sendsCollectedFees(state.workflow);
   const editorRun = editorRunReadiness({
-    sequence: sequence && !approvalSlot && !autoPrepare && surface === 'workspace' ? { steps: sequence.steps.length, cursor: sequence.cursor, completed: sequence.completed.length,
+    sequence: sequence && !sendsCollected && !approvalSlot && !autoPrepare && surface === 'workspace' ? { steps: sequence.steps.length, cursor: sequence.cursor, completed: sequence.completed.length,
       finished: sequence.finished } : null,
     restoring: Boolean(sequenceRestore), started: Boolean(currentExecution(executionProgress)) || executionProgress.started || executionStart.started,
     invalid: Boolean(lifecycleState.invalidWorkflow || state.error), issue: sequenceIssue, lifecycle: canvasAction.kind, busy: Boolean(simulationSource.state.busy),
@@ -932,7 +935,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const workflowRunHere = useEditorWorkflowRun({ conversationId: conversationBinding?.id, workflow: state.workflow, evmAccount: connectedWallet.account,
     // KAN-20: a Solana Batch Payment is reviewed and signed with the Solana wallet connected on Solana mainnet (Phantom or Solflare), as reported.
     solanaAccount: solanaSession?.chain === 'solana:mainnet' ? solanaSession.account.address : null, solanaWallet: solanaSession?.wallet.name ?? null, single: singleCardRun,
-    enabled: (Boolean(sequence) || singleCardRun || batchPaymentRun) && !approvalSlot && !autoPrepare && surface === 'workspace' && !sequenceRestore && !localSequenceStarted });
+    enabled: (Boolean(sequence) || singleCardRun || batchPaymentRun) && !sendsCollected && !approvalSlot && !autoPrepare && surface === 'workspace' && !sequenceRestore && !localSequenceStarted });
   // A single card goes back to its own flow when its Review is not one grouped interaction, refuses the batch, or could not answer at all
   // (`singleCardFallsBack`); a started run of it always stays here.
   const singleCardReview = singleCardRun ? workflowRunHere.review : null;
@@ -1439,12 +1442,12 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
    * is checked before anything is replaced; nothing is simulated, reviewed or signed here. Refused while this workflow is being executed or is not finished (`openingRefusal`), and for any wallet
    * but the one it was built for. The plan of one that ran to its end is kept beside its record, as the chat does.
    */
-  function openPreparedWorkflow({ command, owner: { namespace, address } }: Parameters<GuardianOpener['open']>[0]): string | null {
+  function openPreparedWorkflow({ command, collection, owner: { namespace, address } }: Parameters<GuardianOpener['open']>[0]): string | null {
     const refusal = canvasOpening();
     if (refusal) return refusal;
     const connected = namespace === 'solana' ? solanaSession?.account.address === address : connectedWallet.account?.toLowerCase() === address.toLowerCase();
     if (!connected) return 'WALLET_SESSION_REQUIRED';
-    if (!startChatWorkflow(emptyPreparedWorkflow(), command).ok) return 'GUARDIAN_PREPARE_STEP_UNSUPPORTED';
+    if (!startChatWorkflow(emptyPreparedWorkflow(collection), command).ok) return 'GUARDIAN_PREPARE_STEP_UNSUPPORTED';
     if (conversationBinding && standing === 'ENDED') void keepWorkflow();
     conversationBinding?.renew();
     leaveWorkflow(); setWorkflowEpoch(epoch => epoch + 1); openCanvas();

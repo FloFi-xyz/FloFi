@@ -164,6 +164,7 @@ export type GuardianPrepareDetail = { /** Of a refused plan (`plan.ts`): which o
 /** A workflow built now, from figures read now. It is a draft: the owner simulates, reviews and signs it in the ordinary flow, and nothing was created, approved or sent. */
 export type PreparedWorkflowView = { readonly recipe: import('./guardian').GuardianRecipe['kind']; readonly owner: { readonly namespace: 'eip155' | 'solana'; readonly address: string }; readonly network: string;
   /** The authoring command for a NEW workflow of the owner's draft. */ readonly command: import('../domain/commands').Command;
+  /** The collection whose fees it sends (`domain/collected-fees.ts`), kept in the identity of the workflow it starts. */ readonly collection?: string;
   /** A rebalance is two workflows: the exit, then the new position from what the exit delivered. */ readonly stage: { readonly step: 1 | 2; readonly of: 1 | 2 };
   /** Each step in words, in order. */ readonly steps: readonly { readonly EN: string; readonly PT: string }[];
   /** Figures for the owner's screen. `kind` ESTIMATE: computed from the pool or the oracle, not a quote; Simulate gives the executable one. */

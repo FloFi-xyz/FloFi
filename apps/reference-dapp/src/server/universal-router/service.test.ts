@@ -15,6 +15,7 @@ import { registerFixtureCatalogs, resetNetworkCatalogs } from '../../domain/inte
 import { createSupplyService } from '../supply-service';
 // @ts-expect-error The MOCKED loopback harness is plain JavaScript shared with the browser suite.
 import { createSupplyHarness, mockAllowanceSlot } from '../../../e2e/supply-harness.mjs';
+import { randomUUID } from 'node:crypto';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -26,6 +27,7 @@ import { projectExecutionStepEvidence } from '../../domain/execution-step-eviden
 import { projectDashboardRecord } from '../../lib/dashboard/record-projection';
 import { projectDashboardRun } from '../../lib/dashboard/run-mapping';
 import { financialRunStatus } from '../../domain/financial-run-status';
+import { preparedWorkflowId } from '../../domain/collected-fees';
 import type { Workflow } from '../../domain/initial-workflow';
 import type { DashboardRunDetail } from '../../lib/dashboard/types';
 import { createFileExecutionStorage } from '@defi-workflow-engine/reference-executor';
@@ -570,6 +572,18 @@ describe('I–K: independent and identical bridges, duplicate clicks and retries
     expect(settled.map(r => r.verdict)).toEqual(['RECONCILED', 'RECONCILED', 'RECONCILED']);
     expect(new Set(settled.map(r => r.destination!.transactionHash)).size).toBe(3);
   });
+  it('KAN-161 (P05): the first look after both networks are final ends the run, and none before does, whatever the provider reported', { timeout: 15_000 }, async () => {
+    const c = await setup(), arbitrum = c.chainOf('arbitrum-one'), w = workflow({ sourceChain: UNIVERSAL_NETWORKS.ethereum.chain, destinationChain: UNIVERSAL_NETWORKS['arbitrum-one'].chain, inputAsset: token('ethereum'), outputAsset: token('arbitrum-one'),
+      amount: '5000000', recipient: 'CONNECTED_OWNER' }), final = () => { for (const m of Object.values(c.evm)) { m.mine(); m.mine(); m.mine(); } };
+    const confirmed = await executeEvm(c, c.chainOf('ethereum'), (await reviewed(c, w, EVM_OWNER)).id, w), { route } = confirmed.review, sent = confirmed.attempts.length;
+    const hash = arbitrum.deliver({ recipient: EVM_OWNER, token: route.outputToken.address, amount: BigInt(route.expectedOutput), orderId: route.order.orderId }); c.relayMock.setStatus(route.quote.id, { status: 'success', txHashes: [hash] });
+    // Delivered is not final: it is said as it is, however often it is looked at, and nothing is sent again.
+    for (let look = 0; look < 3; look++) expect(await c.service.observe(confirmed.id)).toMatchObject({ verdict: 'PENDING', error: 'UNIVERSAL_AWAITING_FINALITY' });
+    final(); expect(await c.restart().observe(confirmed.id)).toMatchObject({ verdict: 'RECONCILED', destination: { transactionHash: hash, final: true }, source: { final: true } }); expect((await c.service.load(confirmed.id)).attempts).toHaveLength(sent);
+    // Nobody looked until it was all final: one look finds the source, the delivery and the end of it.
+    const again = await executeEvm(c, c.chainOf('ethereum'), (await reviewed(c, w, EVM_OWNER)).id, w), other = arbitrum.deliver({ recipient: EVM_OWNER, token: route.outputToken.address, amount: BigInt(again.review.route.expectedOutput), orderId: again.review.route.order.orderId });
+    c.relayMock.setStatus(again.review.route.quote.id, { status: 'success', txHashes: [other] }); final(); expect(await c.service.observe(again.id)).toMatchObject({ verdict: 'RECONCILED', destination: { transactionHash: other } });
+  });
   it('J. one delivery cannot reconcile two identical bridges', { timeout: 15_000 }, async () => {
     const c = await setup();
     const w = () => workflow({ sourceChain: UNIVERSAL_NETWORKS.solana.chain, destinationChain: UNIVERSAL_NETWORKS.base.chain, inputAsset: token('solana'), outputAsset: token('base'),
@@ -606,6 +620,51 @@ describe('I–K: independent and identical bridges, duplicate clicks and retries
   });
 });
 
+describe('BUILD-FLOFI-PRODUCT-RELIABILITY-003 (P01): the fees one collection paid are sent by one run', () => {
+  const A = 'a'.repeat(32), B = 'b'.repeat(32), ELSEWHERE = 'UNIVERSAL_COLLECTED_FEES_IN_ANOTHER_RUN';
+  /** The workflow each tab makes of the same offer: an identity of its own, of the same collection. */
+  const tab = (collection: string | null, coin: 'USDC' | 'SOL' = 'USDC') => workflow({ sourceChain: UNIVERSAL_NETWORKS.solana.chain, destinationChain: UNIVERSAL_NETWORKS['arbitrum-one'].chain, inputAsset: coin === 'SOL' ? native('solana') : token('solana'),
+    outputAsset: native('arbitrum-one'), amount: '10000000', recipient: EVM_RECIPIENT }, preparedWorkflowId(randomUUID(), collection));
+  const begin = async (c: Ctx, id: string, w: SemanticWorkflow) => { const begun = await c.service.begin(id, c.wallet.publicKey, w); if (begun.ecosystem !== 'SOLANA') throw new Error('expected Solana'); return begun; };
+  const open = async (c: Ctx, w: SemanticWorkflow) => ({ w, id: (await reviewed(c, w, c.wallet.publicKey)).id });
+  it('two tabs that both reached Review: only one gets to the wallet, also when both ask at once, and no later one is even reviewed', { timeout: 20_000 }, async () => {
+    const c = await setup(), one = await open(c, tab(A)), two = await open(c, tab(A));
+    const asked = await Promise.allSettled([one, two].map(({ id, w }) => begin(c, id, w))), won = asked.findIndex(({ status }) => status === 'fulfilled'), lost = asked[1 - won] as PromiseRejectedResult, [first, second] = won === 0 ? [one, two] : [two, one];
+    expect(asked.map(({ status }) => status).sort()).toEqual(['fulfilled', 'rejected']); expect(String(lost.reason)).toMatch(/UNIVERSAL_COLLECTED_FEES_IN_ANOTHER_RUN|UNIVERSAL_BUSY/);
+    await expect(begin(c, second.id, second.w)).rejects.toThrow(ELSEWHERE); expect((await c.service.load(second.id)).attempts).toEqual([]);
+    await expect(c.service.simulate(tab(A), c.wallet.publicKey)).rejects.toThrow(ELSEWHERE);
+    // The one that has it goes on to the end, and then they were sent: a restart, or more time, changes nothing.
+    const { unsignedTransaction } = (asked[won] as PromiseFulfilledResult<Awaited<ReturnType<typeof begin>>>).value, sent = await c.service.submit(first.id, c.wallet.sign(unsignedTransaction)); c.solana.land(sent.attempts.at(-1)!.transactionHash!);
+    expect((await settle(c, await c.service.observe(first.id))).verdict).toBe('RECONCILED'); c.tick(86_400_000);
+    await expect(c.restart().simulate(tab(A), c.wallet.publicKey)).rejects.toThrow(ELSEWHERE); expect(c.solana.state.sent.size).toBe(1);
+  });
+  it('another collection, the other coin of this one, and a bridge that is of none are not held by it', { timeout: 20_000 }, async () => {
+    const c = await setup(), first = await open(c, tab(A)); await begin(c, first.id, first.w);
+    for (const w of [tab(B), tab(A, 'SOL'), tab(null), tab(null)]) { const other = await open(c, w); await begin(c, other.id, w); }
+    await expect(c.service.simulate(tab(B), c.wallet.publicKey)).rejects.toThrow(ELSEWHERE);
+  });
+  it('a request that never left lets them go: declined, or left unanswered until nothing of it can be sent', { timeout: 20_000 }, async () => {
+    const c = await setup(), first = await open(c, tab(A)), { attempt } = await begin(c, first.id, first.w);
+    await c.service.walletFailure(first.id, { code: 'UNIVERSAL_WALLET_REJECTED', invoked: true, calls: [], attemptId: attempt.attemptId } as never);
+    const second = await open(c, tab(A)), waiting = await begin(c, second.id, second.w); await expect(c.service.simulate(tab(A), c.wallet.publicKey)).rejects.toThrow(ELSEWHERE);
+    c.tick(Date.parse((await c.service.load(second.id)).review.expiresAt) + 660_000 - c.now()); const third = await open(c, tab(A)); await begin(c, third.id, third.w);
+    // What the second tab's wallet signs after all is refused, so it never competes with the third.
+    expect((await c.service.submit(second.id, c.wallet.sign(waiting.unsignedTransaction))).attempts.at(-1)!.state).toBe('CANCELLED'); expect(c.solana.state.sent.size).toBe(0);
+  });
+  it('a result nobody knows keeps them, however long; a refund of all of it on Solana, proven there, lets them go', { timeout: 20_000 }, async () => {
+    const c = await setup(), first = await open(c, tab(A)), begun = await begin(c, first.id, first.w), sent = await c.service.submit(first.id, c.wallet.sign(begun.unsignedTransaction));
+    c.tick(7 * 86_400_000); await expect(c.service.simulate(tab(A), c.wallet.publicKey)).rejects.toThrow(ELSEWHERE);
+    c.solana.land(sent.attempts.at(-1)!.transactionHash!); const confirmed = await c.service.observe(first.id); expect(confirmed).toMatchObject({ verdict: 'PENDING', source: { transactionHash: sent.attempts.at(-1)!.transactionHash } }); await expect(c.service.simulate(tab(A), c.wallet.publicKey)).rejects.toThrow(ELSEWHERE);
+    const refund = c.solana.deliver({ recipient: c.wallet.publicKey, mint: USDC.solana, amount: 10_000_000n, orderId: confirmed.review.route.order.orderId });
+    c.relayMock.setStatus(confirmed.review.route.quote.id, { status: 'refund', txHashes: [refund], failReason: 'EXECUTION_REVERTED' }); await expect(c.service.simulate(tab(A), c.wallet.publicKey)).rejects.toThrow(ELSEWHERE);
+    expect((await c.service.observe(first.id)).verdict).toBe('REFUNDED'); const second = await open(c, tab(A)); expect((await executeSolana(c, second.id, second.w)).source).not.toBeNull(); expect(c.solana.state.sent.size).toBe(2);
+  });
+  it('the same of SOL, whose refund is of the coin itself', { timeout: 20_000 }, async () => {
+    const c = await setup(), first = await open(c, tab(A, 'SOL')), confirmed = await executeSolana(c, first.id, first.w), refund = c.solana.deliver({ recipient: c.wallet.publicKey, mint: null, amount: 10_000_000n, orderId: confirmed.review.route.order.orderId });
+    c.relayMock.setStatus(confirmed.review.route.quote.id, { status: 'refund', txHashes: [refund], failReason: 'EXECUTION_REVERTED' }); await expect(c.service.simulate(tab(A, 'SOL'), c.wallet.publicKey)).rejects.toThrow(ELSEWHERE);
+    expect(await c.service.observe(first.id)).toMatchObject({ verdict: 'REFUNDED', refund: { token: 'native', amount: '10000000' } }); const second = await open(c, tab(A, 'SOL')); await begin(c, second.id, second.w);
+  });
+});
 describe('L: pending, delayed, reverted, expired and refunded bridges', () => {
   const sol = () => workflow({ sourceChain: UNIVERSAL_NETWORKS.solana.chain, destinationChain: UNIVERSAL_NETWORKS.base.chain, inputAsset: token('solana'), outputAsset: token('base'),
     amount: '10000000', recipient: EVM_RECIPIENT });
@@ -912,8 +971,8 @@ describe('N: wrong chain, wrong recipient, modified quote, changed bytes, unexpe
     const cases: [string, (raw: Record<string, any>) => void][] = [ // eslint-disable-line @typescript-eslint/no-explicit-any
       ['wrong recipient', raw => { raw.protocol.v2.orderData.output.payments[0].recipient = '6NTyH8FQ3sQqsqYXiDPHEDfQZjjqhwnUg8wH9Y1UgJWk'; }],
       ['modified quote', raw => { raw.protocol.v2.orderData.output.payments[0].minimumAmount = '1'; }],
-      ['changed calldata', raw => { raw.steps[1].items[0].data.data = raw.steps[1].items[0].data.data.slice(0, -4) + 'beef'; }],
-      ['unexpected spender', raw => { raw.steps[0].items[0].data.data = '0x095ea7b3' + '0'.repeat(24) + '9'.repeat(40) + raw.steps[0].items[0].data.data.slice(74); }],
+      ['changed calldata', raw => { raw.steps[1].data.data = raw.steps[1].data.data.slice(0, -4) + 'beef'; }],
+      ['unexpected spender', raw => { raw.steps[0].data.data = '0x095ea7b3' + '0'.repeat(24) + '9'.repeat(40) + raw.steps[0].data.data.slice(74); }],
       ['invalid minimum', raw => { raw.details.currencyOut.minimumAmount = '1'; }]];
     for (const [name, tamper] of cases) {
       c.relayMock.setTamper(tamper);

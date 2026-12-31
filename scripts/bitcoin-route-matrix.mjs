@@ -4,7 +4,7 @@
  * discovery and Relay adapter (the code the product runs: order hash recomputed, source transaction rebuilt, recipient checked), plus the
  * two Bitcoin indexers' best-chain agreement.
  *
- * Read-only by construction: public quote APIs (no API key) with FloFi's fixed public quote subjects (sha256-derived addresses for which no
+ * Read-only by construction: public quote APIs (Relay's v3 quote needs `RELAY_API_KEY`, sent to Relay only and never printed) with FloFi's fixed public quote subjects (sha256-derived addresses for which no
  * private key is known) and public Esplora GETs. No wallet, no key, no signing, no transaction, no simulation with anyone's funds. A quote
  * is not an execution: nothing here is evidence of a public execution or delivery.
  *
@@ -19,6 +19,8 @@ import { bitcoinTip, createBitcoinReader, DEFAULT_BITCOIN_INDEXERS } from '../ap
 
 const [outputPath] = process.argv.slice(2);
 if (!outputPath) throw Error('Usage: node scripts/bitcoin-route-matrix.mjs output.json');
+// Without it every row would read as an outage of Relay.
+if (!process.env.RELAY_API_KEY) throw Error('RELAY_API_KEY is required: Relay answers no v3 quote without a key');
 const sleep = ms => new Promise(resolve => globalThis.setTimeout(resolve, ms));
 /** Each source network's native coin and its catalog dollar stablecoin(s) (amounts ≈ USD 50–100). */
 const SOURCES = {
@@ -30,7 +32,7 @@ const SOURCES = {
   solana: [['SOL', { kind: 'NATIVE' }, '500000000'], ['USDC', { kind: 'TOKEN', address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', decimals: 6, symbol: 'USDC' }, '100000000'],
     ['USDT', { kind: 'TOKEN', address: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB', decimals: 6, symbol: 'USDT' }, '100000000']],
 };
-const discovery = createUniversalDiscovery({ http: createUniversalHttp() });
+const discovery = createUniversalDiscovery({ http: createUniversalHttp(), keys: { relay: process.env.RELAY_API_KEY } });
 const rows = [];
 for (const source of UNIVERSAL_SOURCE_NETWORK_KEYS) for (const [symbol, inputToken, amount] of SOURCES[source]) {
   const request = parseDiscoveryRequest({ source, destination: 'bitcoin', inputToken, outputToken: { kind: 'NATIVE' }, amount, slippageBps: 100, providers: ['relay'] });

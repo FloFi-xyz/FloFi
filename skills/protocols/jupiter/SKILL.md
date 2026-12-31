@@ -3,7 +3,8 @@
 ## Swap path
 - `GET https://api.jup.ag/swap/v2/build` (Metis routing, raw instructions). FloFi assembles, simulates and compiles
   the v0 transaction itself. It does not use `/order`, `/execute` or Jupiter's `/submit` landing service.
-- Query: `inputMint`, `outputMint`, `amount`, `taker`, `slippageBps`, `wrapAndUnwrapSol=true`, `maxAccounts=64`.
+- Query: `inputMint`, `outputMint`, `amount`, `taker`, `slippageBps`, `wrapAndUnwrapSol=true`, `maxAccounts=64`,
+  `transactionVersion=0`, `dynamicSwap=false` (`JUPITER_BUILD_PARAMETERS`; Jupiter's default becomes v1 on 2027-02-01).
   Every economic field of the response must equal the intent (`parseJupiterBuild`); unexpected instructions,
   signers, fees or recipients fail closed (`inspectJupiterInstructions`).
 

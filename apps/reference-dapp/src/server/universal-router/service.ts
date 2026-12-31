@@ -44,6 +44,8 @@ import { feeObligationFor, flofiFeePolicy, reviewedFeeRate } from './fee-obligat
 import { refusalNote, WALLET_NONCE_REFUSAL } from '../../domain/wallet-nonce.ts';
 import { isBitcoinQuotePolicyRefusal } from '../../domain/bridge-failure.ts';
 import { nativeDestinationRefund } from '../../domain/financial-observation.ts';
+import { collectionOfWorkflow } from '../../domain/collected-fees.ts';
+import { bridgeSpent, WRAPPED_SOL } from '../position-exit-receipt.ts';
 import { chainRelationOf, type WalletNonceCheck } from './nonce-check.ts';
 import { assertUnwrapEffects, unwrapCall, wrappedNativeOf } from './wrapped-native.ts';
 import { bitcoinTip, verifyBitcoinCredit, type BitcoinReader } from './bitcoin-chain.ts';
@@ -711,20 +713,42 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
   }
 
   // --- duplicate-effect guards ------------------------------------------------------------------------------------------
+  /** Whether the attempt that holds an identity may still use it, or did. */
+  const attemptHolds = (holder: UniversalRecord, attemptId: string): boolean => {
+    const held = holder.attempts.find(a => a.attemptId === attemptId);
+    return Boolean(held && (UNIVERSAL_ACTIVE.includes(held.state) || legacyUnprovenApproval(held)) || held && held.step === 'DEPOSIT' && ['CONFIRMED', 'PENDING'].includes(held.state));
+  };
   /** Claims an exclusive identity, then persists while holding it; an entry whose attempt is no longer active (or never persisted) is stale. */
-  async function claim<T>(key: string, name: string, code: string, record: UniversalRecord, attemptId: string, inner: () => Promise<T>): Promise<T> {
+  async function claim<T>(key: string, name: string, code: string, record: UniversalRecord, attemptId: string, inner: () => Promise<T>, holds = attemptHolds): Promise<T> {
     return leases.hold(key, async () => {
       const entry = JSON.stringify({ runId: record.id, attemptId }) + '\n', existing = await log.read(name);
       if (existing === null) { if (!await log.create(name, new TextEncoder().encode(entry))) fail(code); }
       else {
         const prior = JSON.parse(utf8(existing).trimEnd().split('\n').at(-1)!) as { runId: string; attemptId: string };
-        const holder = prior.runId === record.id ? record : await load(prior.runId);
-        const held = holder.attempts.find(a => a.attemptId === prior.attemptId);
-        if (held && (UNIVERSAL_ACTIVE.includes(held.state) || legacyUnprovenApproval(held)) || held && held.step === 'DEPOSIT' && ['CONFIRMED', 'PENDING'].includes(held.state)) fail(code);
+        if (holds(prior.runId === record.id ? record : await load(prior.runId), prior.attemptId)) fail(code);
         await log.extend(name, new TextEncoder().encode(utf8(existing) + entry), () => undefined);
       }
       return inner();
     });
+  }
+  /**
+   * BUILD-FLOFI-PRODUCT-RELIABILITY-003 (P01): the fees a collection paid are sent by one run. Two tabs can open the same offer, and each makes a workflow, a quote and an order of its own, so none of the
+   * claims above tells them apart: this one is of the owner, the collection its workflow names (`collected-fees.ts`) and the coin. It is let go only when that run provably left the money in the wallet, or
+   * brought all of it back (`bridgeSpent`). A result nobody knows keeps it. Fees are collected on Solana only, so only a deposit there asks for it. null: the workflow sends no collection.
+   */
+  const collectedCoin = (record: UniversalRecord): string | null => {
+    const collection = collectionOfWorkflow(record.workflow), { route } = record.review;
+    return collection && createHash('sha256').update(JSON.stringify([record.owner, collection, route.sourceChain, route.inputToken.address ?? WRAPPED_SOL])).digest('hex').slice(0, 32);
+  };
+  const COLLECTED_ELSEWHERE = 'UNIVERSAL_COLLECTED_FEES_IN_ANOTHER_RUN', spends = (holder: UniversalRecord) => bridgeSpent(holder, now()) !== null;
+  const claimCollected = <T,>(record: UniversalRecord, attemptId: string, inner: () => Promise<T>): Promise<T> => {
+    const coin = collectedCoin(record);
+    return coin === null ? inner() : claim(`collect-${coin}`, `${coin}.xuni-collect`, COLLECTED_ELSEWHERE, record, attemptId, inner, spends);
+  };
+  /** The same answer before a Review is made, so that nobody reviews what cannot be signed. It holds nothing: `claimCollected` decides. */
+  async function assertCollectedFree(record: UniversalRecord): Promise<void> {
+    const coin = record.review.source.ecosystem === 'SOLANA' ? collectedCoin(record) : null, held = coin && await log.read(`${coin}.xuni-collect`);
+    if (held && spends(await load((JSON.parse(utf8(held).trimEnd().split('\n').at(-1)!) as { runId: string }).runId))) fail(COLLECTED_ELSEWHERE);
   }
   /** One delivery (or refund) transaction belongs to exactly one run: two identical bridges never reconcile against the same fill. */
   const claimSettlementTx = (kind: 'delivery' | 'refund', hash: string, id: string) => {
@@ -1143,7 +1167,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       preparedAtHeight: handoff, lastValidBlockHeight: src.lastValidBlockHeight, transaction: null, walletGuard: null, feeLamports: null };
     const route = review.route;
     record = await claim(`order-${route.order.orderId.slice(2, 34)}`, `order-${route.order.orderId.slice(2)}.xuni-order`, 'UNIVERSAL_ORDER_IN_FLIGHT_SIMULATE_AGAIN', record,
-      attempt.attemptId, () => save({ ...record, attempts: [...record.attempts, attempt], error: null }));
+      attempt.attemptId, () => claimCollected(record, attempt.attemptId, () => save({ ...record, attempts: [...record.attempts, attempt], error: null })));
     return { record, attempt, ecosystem: 'SOLANA', unsignedTransaction: src.unsignedTransaction, walletChain: D.solana.walletChain };
   }
   async function observeSolanaAttempt(record: UniversalRecord, attempt: UniversalSolanaAttempt): Promise<UniversalRecord> {
@@ -1601,9 +1625,11 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     /** Read-only: a new run with fresh quotes, a fresh simulation and a route-bound Manifest for this owner. */
     async simulate(workflowInput: unknown, ownerInput: string, destinationWallet?: string): Promise<UniversalRecord> {
       const workflow = workflowInput as SemanticWorkflow, review = await buildReview(workflow, ownerInput, destinationWallet);
-      return save({ format: 'flofi.universal-bridge-run.v1', id: 'xuni-' + randomBytes(16).toString('hex'), provenance, workflow, owner: review.owner, review,
+      const record: UniversalRecord = { format: 'flofi.universal-bridge-run.v1', id: 'xuni-' + randomBytes(16).toString('hex'), provenance, workflow, owner: review.owner, review,
         authorization: null, phase: 'PREPARED', attempts: [], source: null, destination: null, refund: null, lastHint: null, routeChanges: [], requote: false, evidence: null,
-        verdict: 'PENDING', error: null, received: null, feeObligation: null });
+        verdict: 'PENDING', error: null, received: null, feeObligation: null };
+      await assertCollectedFree(record);
+      return save(record);
     },
     /** New quote, simulation and Review for the same run; only before any deposit can exist. */
     async refresh(id: string, destinationWallet?: string): Promise<UniversalRecord> { return locked(id, async () => {

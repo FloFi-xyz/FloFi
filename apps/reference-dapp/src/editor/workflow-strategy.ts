@@ -21,6 +21,7 @@ import { lintWorkflow } from '@defi-workflow-engine/reference-linter';
 import { isBatchPaymentNode, isBitcoinBatchPaymentNode, parseArtifactBytes, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { nodeSemantics } from '../automations/binding.ts';
 import { strategyOfCommand } from '../channels/core/strategy.ts';
+import { sendsCollectedFees } from '../domain/collected-fees.ts';
 import type { Command } from '../domain/commands';
 import type { Workflow } from '../domain/initial-workflow';
 import { exactAmount, withDeliveryShare, withExactAmount } from '../domain/node-declaration';
@@ -100,6 +101,9 @@ const financialNodes = (workflow: Pick<Workflow, 'nodes'>) => workflow.nodes.fil
 export function editorWorkflowStrategy(input: unknown, options: { readonly singleStep?: boolean; readonly everyStep?: boolean } = {}): EditorWorkflowStrategy | EditorWorkflowRefusal {
   const workflow = canonicalWorkflow(input);
   if (!workflow) return { ok: false, code: 'EDITOR_WORKFLOW_INVALID' };
+  // BUILD-FLOFI-PRODUCT-RELIABILITY-003 (P01): a strategy has no identity, so a run made of one would not say which collection it sends, and the same fees could be sent again beside it
+  // (`claimCollected`). Such a workflow runs step by step, where each bridge names it, and is never repeated by an automation.
+  if (sendsCollectedFees(workflow)) return { ok: false, code: 'EDITOR_WORKFLOW_COLLECTED_FEES' };
   const ordered = sequenceOrder(workflow);
   if (!ordered.length) return { ok: false, code: 'EDITOR_WORKFLOW_EMPTY' };
   // A workflow one of FloFi's composition runtimes executes as a whole keeps that path; it is not a sequence of independent steps.

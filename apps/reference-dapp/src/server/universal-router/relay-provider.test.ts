@@ -105,7 +105,7 @@ describe('BUILD-CROSSCHAIN-UNIVERSAL-001 Relay adapter (recorded live quotes)', 
     expect(relayQuoteBody(requestOf('sol-base', { slippageBps: 50 }).request)).toEqual({ user: 'qwjYpMzHkNQ6rNuMWaLshaxouXKLAmEDvRcgHLiQMwJ',
       recipient: '0x639b2563d7b015df363568bef260034eea9c274f', originChainId: 792703809, destinationChainId: 8453, originCurrency: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
       destinationCurrency: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', amount: '20000000', tradeType: 'EXACT_INPUT', refundTo: 'qwjYpMzHkNQ6rNuMWaLshaxouXKLAmEDvRcgHLiQMwJ',
-      slippageTolerance: '50', useDepositAddress: false });
+      slippageTolerance: '50', useDepositAddress: false, includeProtocolData: true });
   });
 });
 
@@ -258,7 +258,7 @@ describe('Relay quote v3', () => {
     for (const name of ALL) expect(() => normalizeRelayQuote(recordedV2(name).response, at(name).request)).toThrow(/^RELAY_(?:STEPS_UNSUPPORTED|FEES_INVALID)$/);
   });
   it('asks once, at /quote/v3, with the key in its header and nowhere else; a refusal is said and not asked again', async () => {
-    const { raw, request } = at('sol-base'), post = vi.fn(async (..._: unknown[]): Promise<unknown> => clone(raw)), get = vi.fn(async (..._: unknown[]): Promise<unknown> => ({ status: 'waiting' })), relay = createRelayProvider({ http: { post, get }, apiKey: 'relay-key' });
+    const { raw, request } = at('sol-base'), post = vi.fn<(...input: unknown[]) => Promise<unknown>>(async () => clone(raw)), get = vi.fn<(...input: unknown[]) => Promise<unknown>>(async () => ({ status: 'waiting' })), relay = createRelayProvider({ http: { post, get }, apiKey: 'relay-key' });
     const quoted = await relay.quote(request); expect(post.mock.calls).toEqual([['https://api.relay.link/quote/v3', relayQuoteBody(request), { 'x-api-key': 'relay-key' }]]); expect(JSON.stringify([quoted, relayQuoteBody(request)])).not.toContain('relay-key');
     await relay.status(quoted); expect(get.mock.calls).toEqual([[`https://api.relay.link/intents/status/v3?requestId=${raw.requestId}`, { 'x-api-key': 'relay-key' }]]);
     for (const [answer, code] of [[{ __httpStatus: 401, __body: { message: 'Unauthorized: Check API Key or API session', errorCode: 'UNAUTHORIZED_QUOTE' } }, 'RELAY_HTTP_401'], [{ __httpStatus: 503, __body: { errorCode: 'SERVICE_UNAVAILABLE' } }, 'RELAY_HTTP_503'],
@@ -283,13 +283,18 @@ describe('Relay quote v3', () => {
     expect(cost(raw => { raw.fees.swap = { usd: null, amount: null, amountFormatted: null }; delete raw.originGas; })).toEqual(['RELAYER_SERVICE', 'RELAYER_DESTINATION_GAS']);
     expect(costs(route('base-eth-btc-p2sh', raw => { raw.fees.swap = { usd: null, amount: '-5', amountFormatted: '-5' }; })).find(([kind]) => kind === 'BRIDGE_OTHER')).toEqual(['BRIDGE_OTHER', 'Relay swap cost', '5', true]);
     const refuse = (change: (raw: Raw) => void, code: string) => expect(() => route('sol-base', change)).toThrow(code);
-    refuse(raw => { raw.fees.app = { usd: '-0.1', amount: null, amountFormatted: null }; }, 'RELAY_APP_FEE_UNEXPECTED'); refuse(raw => { delete raw.fees.platform; }, 'RELAY_FEES_INVALID'); refuse(raw => { delete raw.fees.app; }, 'RELAY_FEES_INVALID');
+    refuse(raw => { raw.fees.app = { usd: '-0.1', amount: null, amountFormatted: null }; }, 'RELAY_APP_FEE_UNEXPECTED'); refuse(raw => { delete raw.fees.platform; }, 'RELAY_FEES_INVALID'); for (const key of ['platform', 'execution']) refuse(raw => { raw.fees[key] = { usd: '-0.5', amount: null, amountFormatted: null }; }, 'RELAY_FEES_INVALID'); refuse(raw => { delete raw.fees.app; }, 'RELAY_FEES_INVALID');
     refuse(raw => { raw.fees.execution.amount = '1.5'; }, 'RELAY_FEES_INVALID'); refuse(raw => { raw.fees.currency.chainId = 10; }, 'RELAY_FEE_ASSET_UNSUPPORTED'); refuse(raw => { raw.originGas.currency = raw.fees.currency; }, 'RELAY_FEES_INVALID');
   });
   it('a Review and a run made from a v2 quote stay what they were: readable, and the same bridge as a v3 quote of it', () => {
     // As FloFi normalized it before: two lines, under the names of then.
     const fresh = route('base-sol'), before = { ...fresh, fees: fresh.fees.filter(f => f.kind !== 'BRIDGE_OTHER').map(f => ({ ...f, label: f.kind === 'RELAYER_SERVICE' ? 'Relay service fee' : f.kind === 'RELAYER_DESTINATION_GAS' ? 'Relay destination network fee' : f.label })) };
     expect(universalRouteCommitment(before)).toMatch(/^0x[0-9a-f]{64}$/); expect(compareUniversalRoutes(before, fresh, 'REQUOTE')).toEqual([]);
+    // Into Bitcoin no fee may grow. The swap cost, which v2 did not itemize and a quote can turn from a gain into a cost, is judged by the output it is in.
+    const swapped = route('base-eth-btc-p2sh'), v2 = { ...swapped, fees: swapped.fees.filter(f => f.kind !== 'BRIDGE_OTHER') }; expect(swapped.fees).toHaveLength(v2.fees.length + 1); expect(compareUniversalRoutes(v2, swapped, 'REQUOTE')).toEqual([]);
+    expect(compareUniversalRoutes(route('base-btc-p2wpkh'), route('base-btc-p2wpkh', raw => { raw.fees.swap = { usd: '-0.01', amount: '10000', amountFormatted: '0.01' }; }), 'REQUOTE')).toEqual([]);
+    expect(compareUniversalRoutes(swapped, route('base-eth-btc-p2sh', raw => { raw.fees.platform.amount = String(BigInt(raw.fees.platform.amount) + 1n); }), 'REQUOTE')).toEqual(['FEES_OUT_OF_BOUNDS']);
+    expect(compareUniversalRoutes(swapped, { ...swapped, minimumOutput: (BigInt(swapped.minimumOutput) - 1n).toString() }, 'REQUOTE')).toContain('MINIMUM_OUTPUT_DECREASED');
   });
   it('reads the published status shape', () => {
     for (const status of ['refund', 'waiting', 'depositing', 'failure', 'pending', 'submitted', 'success']) { const answer = { status, inTxHashes: ['0x' + 'ab'.repeat(32)], txHashes: ['0x' + 'cd'.repeat(32)], updatedAt: 1, originChainId: 8453, destinationChainId: 42161 }; expect(valid('status', answer)).toEqual([]); expect(normalizeRelayStatus(answer).status).not.toBe('UNKNOWN'); }
