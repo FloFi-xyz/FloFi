@@ -21,6 +21,7 @@ import { changeProblems, groupGuardians, guardianRefs, guardianSettings, refusal
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import { shortAddress } from '../domain/wallet-portfolio';
 import { useLocale } from '../i18n/locale';
+import { COLLECT_BRIDGE_SIGNATURES } from '../domain/guardian-prepare-text';
 import { useGuardians, type GuardianChangeResult, type Guardians } from '../state/guardians';
 import styles from './copilot-guardian-card.module.css';
 import { WalletProof, type useWalletProof } from './wallet-proof';
@@ -30,7 +31,7 @@ export type GuardianCardChanged = (proposalId: string, card: GuardianCard | null
 type Shared = { readonly record: GuardianCardRecord; readonly guardians: Guardians; readonly disabled: boolean; readonly onChange: GuardianCardChanged; /** The account of the page, for the server to compare with the one signed in. */ readonly account: readonly [scope?: string] };
 type Tr = ReturnType<typeof useLocale>['t'];
 type Problems = readonly { readonly wallet: string | null; readonly text: string }[];
-const STEP: Readonly<Record<GuardianRecipe['kind'], string>> = { REPAY: 'repay part of the debt', ADD_COLLATERAL: 'add collateral', WITHDRAW: 'withdraw the deposit', COLLECT: 'collect the fees', EXIT: 'close the position',
+const STEP: Readonly<Record<GuardianRecipe['kind'], string>> = { REPAY: 'repay part of the debt', ADD_COLLATERAL: 'add collateral', WITHDRAW: 'withdraw the deposit', COLLECT: 'collect the fees', COLLECT_BRIDGE: 'collect the fees and send them to Arbitrum as ETH', EXIT: 'close the position',
   MIGRATE: 'move the deposit to another market', REBALANCE: 'rebalance the position', CONVERT: 'convert the stablecoin', SUPPLY: 'supply the available balance', ALLOCATE: 'rebalance the portfolio' };
 const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -70,7 +71,7 @@ function PortfolioWallets({ settings, scope, wallets, home = null, locked, onSet
     onChange={event => mark(wallet, event.target.checked)}/> <code>{shortAddress(wallet.address)}</code></label>)}</fieldset> : null;
 }
 /** The values of a Guardian as inputs. What is typed stays as typed while it is no value, and the button waits. */
-function Settings({ settings, starts, locked, telegram, onSettings, onValid }: { readonly settings: GuardianSettings; readonly starts: GuardianDraftCard['starts']; readonly locked: boolean; readonly telegram: boolean;
+function Settings({ settings, starts, locked, telegram, kinds, onSettings, onValid }: { readonly settings: GuardianSettings; /** The kinds of wallet it is for, when they are known. */ readonly kinds?: readonly GuardianWallet['namespace'][] | undefined; readonly starts: GuardianDraftCard['starts']; readonly locked: boolean; readonly telegram: boolean;
   readonly onSettings: (settings: GuardianSettings) => void; readonly onValid: (valid: boolean) => void }) {
   const { t, language: shown } = useLocale(), language = shown === 'PT' ? 'PT' : 'EN', [texts, setTexts] = useState<Readonly<Record<string, string>>>({}), first = useRef(new Map<string, GuardianField>());
   // A time keeps the unit it was first shown in, so "24 h" does not turn into "1 day" under the person's hands.
@@ -84,7 +85,7 @@ function Settings({ settings, starts, locked, telegram, onSettings, onValid }: {
   };
   const markets = guardianMarkets(settings.expression, language), elsewhere = leavesOf(settings.expression.root).some(leaf => leaf.market?.networks.length);
   const { schedule, scope } = settings, portfolio = scope.kind === 'PORTFOLIO' ? scope : null, [weighed, setWeighed] = useState(true);
-  const recipes = recipesOffered(settings), mode = (value: string) => { const [kind = 'NOTIFY', recipe] = value.split(':') as [GuardianSettings['mode'], GuardianRecipe['kind']?]; onSettings(withGuardianMode(settings, kind, recipe)); };
+  const recipes = recipesOffered(settings, kinds), mode = (value: string) => { const [kind = 'NOTIFY', recipe] = value.split(':') as [GuardianSettings['mode'], GuardianRecipe['kind']?]; onSettings(withGuardianMode(settings, kind, recipe)); };
   return <>
     {portfolio && <Weights settings={settings} scope={portfolio} locked={locked} onSettings={onSettings} onValid={valid => { setWeighed(valid); onValid(valid && wrong.length === 0); }}/>}
     <dl className={styles.rows}>{portfolio?.only && <Row label={t('Compared with')}>{t('Only these assets')}</Row>}{schedule && <Row label={t('When')}>{scheduleText({ schedule, timezone: settings.timezone }, language)}</Row>}{!portfolio && <Row label={t('Condition')}>{capital(guardianText(settings.expression, language, symbolCounted(settings), settings.timezone))}</Row>}
@@ -96,6 +97,7 @@ function Settings({ settings, starts, locked, telegram, onSettings, onValid }: {
       <label className={`${styles.field} ${styles.wide}`}><span>{t('When it happens')}</span><select value={settings.mode === 'PREPARE' ? `PREPARE:${settings.recipe?.kind}` : settings.mode} disabled={locked} onChange={event => mode(event.target.value)}>
         {(['MONITOR', 'NOTIFY'] as const).map(item => <option key={item} value={item}>{guardianModeText(item, language)}</option>)}
         {recipes.map(({ kind }) => <option key={kind} value={`PREPARE:${kind}`}>{t('Notify me and prepare: {0}', t(STEP[kind]))}</option>)}</select></label></div>
+    {settings.mode === 'PREPARE' && settings.recipe?.kind === 'COLLECT_BRIDGE' && <p className={styles.said}>{t(COLLECT_BRIDGE_SIGNATURES)}</p>}
     {settings.mode !== 'MONITOR' && (!schedule || telegram) && <div className={styles.checks}>
       {!schedule && <label><input type="checkbox" checked={settings.recovery} disabled={locked} onChange={event => onSettings({ ...settings, recovery: event.target.checked })}/> {t('Tell me when it is over')}</label>}
       {telegram && <label><input type="checkbox" checked={settings.telegram} disabled={locked} onChange={event => onSettings({ ...settings, telegram: event.target.checked })}/> Telegram</label>}</div>}
@@ -124,7 +126,7 @@ function DraftCard({ record: { proposalId }, card, guardians, disabled, onChange
   return <Frame title={settings.name}>
     <dl className={styles.rows}><Row label={t('Where')}>{watchesPositions(settings.type) && places.length > 0 ? <select aria-label={t('Where')} value={card.choose ? '' : String(at)} disabled={locked} onChange={event => { const next = Number(event.target.value); onChange(proposalId, withPlace(card, places[next] ?? null, wallets)); }}>
         {card.choose && <option value="" disabled>{t('Choose')}</option>}<option value="-1">{card.wholeName}</option>{places.map((place, index) => <option key={index} value={index}>{place.label}{wallets.length > 1 ? ` · ${shortAddress(place.wallet.address)}` : ''}</option>)}</select> : card.wholeName}</Row></dl>
-    <Settings settings={settings} starts={card.starts} locked={locked} telegram={guardians.view?.telegramLinked === true} onSettings={next => onChange(proposalId, { ...card, settings: next })} onValid={setValid}/>
+    <Settings settings={settings} starts={card.starts} locked={locked} kinds={offered.length ? offered.map(wallet => wallet.namespace) : undefined} telegram={guardians.view?.telegramLinked === true} onSettings={next => onChange(proposalId, { ...card, settings: next })} onValid={setValid}/>
     {offered.length > 0 && <fieldset className={styles.checks} disabled={locked}><legend>{t('Wallets')}</legend>{offered.map(wallet => <label key={walletKey(wallet)}><input type="checkbox" checked={marked(wallet)} onChange={event => mark(wallet, event.target.checked)}/> <code>{shortAddress(wallet.address)}</code>
       {made.includes(walletKey(wallet)) && <em className={styles.start}>{t('Created')}</em>}</label>)}</fieldset>}
     {guardians.read && !wallets.length && owner && proof && <WalletProof namespace={owner.namespace} proof={proof}/>}

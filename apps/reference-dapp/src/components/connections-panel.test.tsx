@@ -8,7 +8,7 @@ import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { HookHarness } from '../test-utils/hook-harness';
 
 const f = vi.hoisted(() => ({ language: 'EN' as 'EN' | 'PT', offered: true, presence: null as { accounts: boolean; signedIn: boolean } | null, proven: null as string | null, error: null as string | null,
-  result: null as unknown }));
+  result: null as unknown, disconnect: vi.fn() }));
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 vi.mock('../i18n/locale', async original => {
   const actual = await original<typeof import('../i18n/locale')>();
@@ -23,7 +23,7 @@ vi.mock('../app/wallet-session-action', () => ({}));
 vi.mock('./wallet-selector', () => ({ WalletSelectorProvider: ({ children }: { children: ReactNode }) => children, useWalletSelector: () => ({ choose: async () => null }) }));
 vi.mock('./wallet-proof', async original => ({ ...await original<typeof import('./wallet-proof')>(), useWalletProof: () => ({ proven: f.proven, error: f.error, busy: false, connected: null, checking: false }) }));
 vi.mock('./mcp-route-state', () => ({ McpRoutePage: ({ children }: { children: ReactNode }) => children, McpRouteState: () => null }));
-vi.mock('../app/connections-action', () => ({ connectionsView: async () => f.result, linkProvenWallet: vi.fn(), revokeWalletLink: vi.fn(), withdrawApproval: vi.fn() }));
+vi.mock('../app/connections-action', () => ({ connectionsView: async () => f.result, disconnectApp: f.disconnect, linkProvenWallet: vi.fn(), revokeWalletLink: vi.fn(), withdrawApproval: vi.fn() }));
 const { ConnectionsPanel } = await import('./connections-panel');
 const { WalletProof } = await import('./wallet-proof');
 
@@ -40,7 +40,7 @@ async function open() {
 }
 beforeEach(() => {
   host = new HookHarness();
-  Object.assign(f, { language: 'EN', offered: true, presence: { accounts: true, signedIn: false }, proven: null, error: null, result: { ok: true, value: { account: 'mcpacct_x', linkDays: 30, links: [], proven: [], approvals: [] } } });
+  Object.assign(f, { language: 'EN', offered: true, presence: { accounts: true, signedIn: false }, proven: null, error: null, result: { ok: true, value: { account: 'mcpacct_x', linkDays: 30, apps: [], links: [], proven: [], approvals: [] } } });
 });
 afterEach(() => { host.unmount(); });
 
@@ -71,5 +71,16 @@ describe('/connections with FloFi accounts', () => {
     }
     f.error = null;
     expect((await open()).alert).toBeUndefined();
+  });
+});
+describe('the apps a person let in', () => {
+  const app = { grantId: 'grant-1', client: 'Kuka bot', scopes: ['flofi.strategy', 'flofi.approval'], createdAt: '2026-12-30T12:00:00.000Z' }, value = { account: 'mcpacct_x', linkDays: 30, apps: [app], links: [], proven: [], approvals: [] };
+  it('each is named with what it may do, and is ended here by the server, never by the page alone', async () => {
+    for (const [language, name, may] of [['EN', 'Disconnect Kuka bot', 'plans and simulates, asks for your approval'], ['PT', 'Desconectar Kuka bot', 'planeja e simula, pede a sua aprovação']] as const) {
+      f.language = language; f.result = { ok: true, value }; f.disconnect.mockReset().mockResolvedValue({ ok: true, value: { ...value, apps: [] } });
+      const { page } = await open(), button = page.find(element => element.props['aria-label'] === name)!; expect(page.some(element => element.type === 'li' && textOf(element).includes(may))).toBe(true);
+      (button.props.onClick as () => void)(); expect(f.disconnect.mock.calls).toEqual([['grant-1']]);
+    }
+    f.result = { ok: true, value: { ...value, apps: [] } }; f.language = 'EN'; expect((await open()).page.map(textOf)).toContain('No app is connected now.');
   });
 });

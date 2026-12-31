@@ -23,6 +23,8 @@ import { resolveAssetReference } from '../domain/asset-catalogs.ts';
 import { changedLine, guardianChanges, guardianLinkPath, guardianLinkScope, guardianMarkets, guardianPagePath, GUARDIANS_PAGE, readGuardianLink, withLinkEdit, type GuardianLinkEdit } from '../domain/guardian-link.ts';
 import { guardianCondition, guardianEditedBy, guardianMode, guardianNowhere, guardianRecipe, guardianShort, type GuardianMade, type GuardianRefusal } from '../domain/guardian-spec.ts';
 import { groupGuardians, guardianRefs, guardianSettings, outcomeText, scopeLine, statusLabel, typeLabel, type GuardianEntry } from '../domain/guardian-view.ts';
+import { COLLECT_BRIDGE_SIGNATURES } from '../domain/guardian-prepare-text.ts';
+import { translate } from '../i18n/translate.ts';
 import { networkIdentity } from '../domain/network-registry.ts';
 import { PEGS } from '../domain/pegged-assets.ts';
 import { PORTFOLIO_PROTOCOLS, type PortfolioNetwork, type PortfolioProtocol } from '../domain/portfolio-intent.ts';
@@ -55,7 +57,7 @@ const SETTINGS = {
   cooldownMinutes: Type.Optional(Type.Integer({ minimum: 0, maximum: GUARDIAN_LIMITS.cooldownMinutes, description: 'The least time between two alerts about the same position or asset.' })),
   tellWhenOver: Type.Optional(Type.Boolean({ description: 'Whether the owner is also told when an alert is over.' })),
   prepare: Type.Optional(Type.Object({
-    step: literals([...new Set(GUARDIAN_TYPES.flatMap(type => GUARDIAN_RECIPES[type]))], `What to prepare. ${GUARDIAN_TYPES.map(type => `${type}: ${GUARDIAN_RECIPES[type].join(', ')}`).join('. ')}. FloFi reads the amount from the position when its owner opens it.`),
+    step: literals([...new Set(GUARDIAN_TYPES.flatMap(type => GUARDIAN_RECIPES[type]))], `What to prepare. ${GUARDIAN_TYPES.map(type => `${type}: ${GUARDIAN_RECIPES[type].join(', ')}`).join('. ')}. FloFi reads the amount from the position when its owner opens it. COLLECT_BRIDGE is for the fees of an Orca or Meteora position on Solana: they are collected, and then exactly what that paid is sent to Arbitrum One as ETH. The owner signs each step.`),
     untilMetric: Type.Optional(literals(['HEALTH_FACTOR', 'LTV'] as const, 'REPAY and ADD_COLLATERAL: the figure to restore.')), until: Type.Optional(Decimal('REPAY and ADD_COLLATERAL: the person\'s own goal for it.')),
     rangePercent: Type.Optional(Decimal('REBALANCE: the new range on each side of the price, in percent. Default: as wide as it is now.')), coin: Type.Optional(literals(['USDC', 'USDT'] as const, 'CONVERT: the coin to convert into.')),
     keep: Type.Optional(Decimal('SUPPLY: units of the asset that stay in the wallet. Default 0.')) }, { ...strict, description: 'Only with mode PREPARE.' })),
@@ -89,7 +91,7 @@ export function guardianDraft(args: Static<typeof GuardianSchemas.draft>, origin
   const scope = guardianLinkScope({ networks: networks as readonly PortfolioNetwork[], protocols: (args.protocols ?? []) as readonly PortfolioProtocol[], assets }, type), cooldownMinutes = args.cooldownMinutes ?? start.cooldownMinutes, recovery = args.tellWhenOver ?? start.recovery;
   const path = guardianLinkPath({ kind: 'DRAFT', draft: { type, mode, scope, expression, cooldownMinutes, recovery, recipe } }) ?? unlinkable();
   return { type, typeLabel: guardianTypeText(type, language), condition: guardianText(expression, language, assets.length === 1 ? assets[0]! : null), ...marketsOf(expression, language), checkEveryMinutes: expression.checkEveryMinutes, mode, networks, protocols: args.protocols ?? [], assets, cooldownMinutes, tellWhenOver: recovery,
-    prepares: recipe?.kind ?? null, /** The person named no number: these are values to review, not advice. */ startingPoint: !args.conditions, chooseInFloFi: [...scope ? [] : ['WHAT_IT_WATCHES'], ...mode === 'PREPARE' && !recipe ? ['WHAT_TO_PREPARE'] : []],
+    prepares: recipe?.kind ?? null, ...recipe?.kind === 'COLLECT_BRIDGE' ? { /** For the person to know before they save it. */ ownerSteps: translate(language, COLLECT_BRIDGE_SIGNATURES) } : {}, /** The person named no number: these are values to review, not advice. */ startingPoint: !args.conditions, chooseInFloFi: [...scope ? [] : ['WHAT_IT_WATCHES'], ...mode === 'PREPARE' && !recipe ? ['WHAT_TO_PREPARE'] : []],
     created: false as const, link: `${origin}${path}` };
 }
 

@@ -483,7 +483,8 @@ function solanaSwapInputValid(fields: unknown): boolean {
   try { createSolanaSwapNode('node-preview', fields as SolanaSwapInput); return true; } catch { return false; }
 }
 function solanaLiquidityInputValid(fields: unknown): boolean {
-  if (!plainFields(fields, ['network', 'maxSol', 'maxDevUsdc', 'rangeUnit', 'lower', 'upper', 'slippage'], 40)) return false;
+  const base = ['network', 'maxSol', 'maxDevUsdc', 'rangeUnit', 'lower', 'upper', 'slippage'];
+  if (!plainFields(fields, base, 40) && !plainFields(fields, [...base, 'provider'], 40)) return false;
   try { createSolanaLiquidityNode('node-preview', fields as SolanaLiquidityInput); return true; } catch { return false; }
 }
 export function commandIsValid(input: unknown): input is Command {

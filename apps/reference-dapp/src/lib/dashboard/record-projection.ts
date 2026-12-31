@@ -15,7 +15,7 @@ export function projectDashboardRecord(detail: DashboardRunDetail, context: Revi
   if (!object(record)) return null;
   const kinds: Record<string, ExecutionLifecycleSource['kind']> = { 'aave-supply': 'supply', 'base-sepolia-swap': 'public',
     'crosschain-router': 'router', 'crosschain-universal': 'universal', 'lending-composition': 'lending', 'crosschain-router-testnet': 'router', 'robinhood-transfer': 'transfer',
-    'solana-devnet-swap': 'solana-swap', 'jupiter-swap': 'solana-swap', 'orca-liquidity': 'solana-pool', 'orca-liquidity-mainnet': 'solana-pool', 'uniswap-liquidity': 'uniswap-pool',
+    'solana-devnet-swap': 'solana-swap', 'jupiter-swap': 'solana-swap', 'orca-liquidity': 'solana-pool', 'orca-liquidity-mainnet': 'solana-pool', 'meteora-liquidity-mainnet': 'solana-pool', 'uniswap-liquidity': 'uniswap-pool',
     'solana-transfer': 'solana-transfer', 'solana-devnet-transfer': 'solana-transfer',
     // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Kamino Lend (`kamino-…`) and Jupiter Lend (`jlend-…`) runs.
     'kamino-lending': 'solana-lending', 'jupiter-lend': 'solana-lending',

@@ -47,7 +47,8 @@ export type ConsentView = {
 export function consentPage(view: ConsentView): string {
   const redirect = new URL(view.redirectUri), loopback = ['localhost', '127.0.0.1', '[::1]'].includes(redirect.hostname);
   const account = 'existing' in view.account
-    ? `<p>You are signed in to FloFi as <code>${escapeHtml(view.account.existing)}</code> (a pseudonymous account; it has no wallet attached).</p>`
+    ? `<p>You are signed in to FloFi as <code>${escapeHtml(view.account.existing)}</code> (a pseudonymous account).</p>` + (view.scopes.includes('flofi.runs')
+      ? `<p><strong>If you already linked a wallet to this account, ${escapeHtml(view.clientName)} can read it too.</strong> Links belong to the account, not to one app. See or remove them on FloFi, at <code>/connections</code>.</p>` : '')
     : `<p>A new pseudonymous FloFi account will be created for this connection. It has no name, no email and no wallet.</p>` +
       (view.account.inviteRequired ? `<label for="invite">Invite code</label><input id="invite" name="invite" type="text" autocomplete="off" required maxlength="128">` : '');
   return page('Connect to FloFi', `<h1>Connect ${escapeHtml(view.clientName)} to FloFi</h1>
@@ -63,7 +64,7 @@ ${view.error ? `<p role="alert"><strong>${escapeHtml(view.error)}</strong></p>` 
 <input type="hidden" name="request_id" value="${escapeHtml(view.requestId)}"><input type="hidden" name="csrf" value="${escapeHtml(view.csrf)}">
 <div class="actions"><button class="approve" type="submit" name="decision" value="approve">Allow</button>
 <button class="deny" type="submit" name="decision" value="deny" formnovalidate>Deny</button></div></section></form>
-<p class="muted">You can disconnect at any time from the client or on FloFi.</p>`);
+<p class="muted">You can disconnect at any time from the app itself, or at <code>/connections</code> on FloFi: in this browser, or in any browser where you are signed in to the FloFi account you are signed in to now.</p>`);
 }
 
 /** An error page for requests that must not be redirected (unknown client, unregistered redirect, expired request). */

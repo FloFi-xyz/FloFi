@@ -16,8 +16,9 @@ export function base58Encode(bytes: Uint8Array): string {
 export function isSolanaSecretKey(text: string): boolean {
   try { const bytes = base58Decode(text); return bytes.length === 64 && ed25519.getPublicKey(bytes.subarray(0, 32)).every((byte, index) => byte === bytes[32 + index]); } catch { return false; }
 }
-export function base58Decode(text: string): Uint8Array {
-  if (typeof text !== 'string' || text.length === 0 || text.length > 128) throw new Error('SOLANA_BASE58_INVALID');
+/** `limit`: characters accepted; an address or signature fits the default, an inner instruction's data needs more. */
+export function base58Decode(text: string, limit = 128): Uint8Array {
+  if (typeof text !== 'string' || text.length === 0 || text.length > limit) throw new Error('SOLANA_BASE58_INVALID');
   let n = 0n;
   for (const char of text) {
     const digit = ALPHABET.indexOf(char);

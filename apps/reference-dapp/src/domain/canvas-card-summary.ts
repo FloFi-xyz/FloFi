@@ -72,7 +72,9 @@ export function canvasCardParams(node: Workflow['nodes'][number]): readonly Canv
   const collecting = workflowPositionManagement({ nodes: [node] })?.management.operation === 'COLLECT';
   if (slippage !== null && !collecting) params.push({ key: 'slippage', value: formatSlippage(slippage) });
   const fee = node.inputs.find(input => input.name === 'fee-tier');
-  if (fee?.kind === 'INTEGER' && Number.isSafeInteger(fee.value) && fee.value > 0 && fee.value < 1_000_000) params.push({ key: 'fee-tier', value: percent(fee.value, 10_000) });
+  if (fee?.kind === 'INTEGER' && Number.isSafeInteger(fee.value) && fee.value > 0 && fee.value < 1_000_000) params.push({ key: 'fee-tier',
+    // Solana has this pair in two protocols and the card names only the network: the one that is not the usual one says so here.
+    value: `${node.adapterConstraints?.protocols?.includes('meteora-dlmm') ? 'Meteora · ' : ''}${percent(fee.value, 10_000)}` });
   return params;
 }
 

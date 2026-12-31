@@ -93,6 +93,11 @@ describe('what can be prepared', () => {
     for (const pending of [[], [alertOf(rule, 'o')]]) { const items = preparations(entry(rule, { pending })); expect(items).toHaveLength(1); expect(items[0]).toMatchObject(wanted); }
     expect(preparations(entry(pools([gone], { recipe: { kind: 'EXIT' } })))).toEqual([]); expect(section(guardians(guardiansView([rule])))).toContain('Prepare step 2');
   });
+  it('is the second step of fees that are sent on while they are no longer there, for 72 hours from the alert and no longer', () => {
+    const told = '2026-12-23T12:00:00.000Z', hour = 3_600_000, sent = { kind: 'COLLECT_BRIDGE', to: 'arbitrum-one:native' } as const, rule = (truth: 'TRUE' | 'FALSE', over: object = {}) => pools([poolTarget({ readings: [reading('FEES_USD', '0', truth)] })], { recipe: sent, toldAt: told, ...over }), at = (hours: number) => Date.parse(told) + hours * hour;
+    const seconds = (held: ReturnType<typeof pools>, hours = 1) => preparations(entry(held), at(hours)).map(item => [item.second, item.request.from]);
+    expect(seconds(rule('TRUE'))).toEqual([[false, 'RULE']]); expect(seconds(rule('FALSE'))).toEqual([[true, 'RULE']]); expect(seconds(rule('FALSE'), 73)).toEqual([]); expect(seconds(rule('FALSE', { toldAt: undefined }))).toEqual([]); expect(seconds(rule('FALSE', { recipe: { kind: 'COLLECT' } }))).toEqual([]);
+  });
 });
 
 describe('a position of the Portfolio', () => {

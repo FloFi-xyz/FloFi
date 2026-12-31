@@ -77,7 +77,7 @@ export function previewPlan(spec: StrategySpec): PreviewPlan | { readonly code: 
     case 'supply': case 'borrow': case 'repay': case 'withdraw':
       // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Solana lending is decided before the Aave flows (and their 'aave-supply' fallback) are considered.
       return solanaLendingPreviewPlan(spec) ?? { flow: catalogNetworkOfChain(networkIdentity(spec.network)?.chain)?.flows.lending ?? 'aave-supply', subject: 'EVM' };
-    // Orca positions need a position-mint key generated in the owner's browser; there is nothing to preview without it.
+    // Orca and Meteora positions need a one-time key generated in the owner's browser; there is nothing to preview without it.
     case 'add_liquidity': return spec.network === 'solana-devnet' || spec.network === 'solana' ? { code: 'SIMULATION_REQUIRES_OWNER_BROWSER' }
       : { flow: spec.network === 'robinhood' ? 'robinhood-liquidity' : catalogNetworkOfChain(networkIdentity(spec.network)?.chain)?.flows.liquidity ?? 'uniswap-liquidity', subject: 'EVM' };
     case 'lending_composition': return { flow: 'lending-composition', subject: 'EVM' };
@@ -93,7 +93,7 @@ export function strategyFlow(spec: StrategySpec): FlowName | null {
   // UTXOs, change and fees are simulated only in the proven user's Bitcoin wallet flow (BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin
   // conversion too: its `btcx-` run is a method of that flow).
   if (isBitcoinPayment(spec) || isBitcoinOriginBridge(spec)) return 'bitcoin-transfer';
-  return spec.action === 'add_liquidity' ? spec.network === 'solana' ? 'orca-liquidity-mainnet' : 'orca-liquidity' : spec.action === 'transfer'
+  return spec.action === 'add_liquidity' ? spec.network === 'solana' ? spec.protocol === 'meteora-dlmm' ? 'meteora-liquidity-mainnet' : 'orca-liquidity-mainnet' : 'orca-liquidity' : spec.action === 'transfer'
     ? spec.network === 'ethereum-sepolia' || spec.network === 'robinhood-testnet' ? 'robinhood-transfer'
       : catalogNetworkOfChain(networkIdentity(spec.network)?.chain)?.flows.transfer ?? null : null;
 }

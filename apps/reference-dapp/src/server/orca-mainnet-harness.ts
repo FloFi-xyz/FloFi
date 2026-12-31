@@ -5,3 +5,5 @@
  * endpoint when `GRYLOO_ORCA_MAINNET_HARNESS=MOCKED_LOOPBACK_ONLY`; it is never a public endpoint, and nothing read from it is mainnet evidence.
  */
 export const ORCA_MAINNET_HARNESS_RPC = 'http://127.0.0.1:8552/mainnet-rpc';
+/** BUILD-FLOFI-CLAIM-AND-YIELD-AUTOMATION-001: the same of the registered Meteora pool, when `GRYLOO_METEORA_MAINNET_HARNESS=MOCKED_LOOPBACK_ONLY`. */
+export const METEORA_MAINNET_HARNESS_RPC = 'http://127.0.0.1:8552/meteora-rpc';

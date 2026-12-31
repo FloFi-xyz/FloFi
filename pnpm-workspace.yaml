@@ -30,10 +30,10 @@ overrides:
   '@typescript-eslint/typescript-estree@8.70.0>minimatch': 11.0.25
   # GHSA-ghv9-86vm-4v8m and GHSA-w3gc-668g-rf8f: update ESLint's command runner.
   'eslint@10.10.0>cross-spawn': 7.1.1
-  # GHSA-rx28-c24h-x234 and GHSA-w7p6-25gg-jppr: patch every existing WebSocket consumer within ws 8.
-  '@solana/rpc-subscriptions-channel-websocket@8.3.0>ws': 8.23.2
-  '@solana/rpc-subscriptions-channel-websocket@8.5.0>ws': 8.23.2
-  'viem@2.57.17>ws': 8.23.2
+  # GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr, GHSA-8862-65x6-997w and GHSA-25qv-j4h4-x525: patch every existing WebSocket consumer within ws 8.
+  '@solana/rpc-subscriptions-channel-websocket@8.3.0>ws': 8.23.4
+  '@solana/rpc-subscriptions-channel-websocket@8.5.0>ws': 8.23.4
+  'viem@2.57.17>ws': 8.23.4
   # MASTER-003 P01: one viem copy, Privy's own pin, as before the upgrade (else @base-org/account keeps 2.57.8 with the ws above unpatched).
   '@base-org/account@1.1.1>viem': 2.57.17
   # BUILD-FLOFI-PRIVY-UX-001: Privy's React SDK lists packages for features FloFi does not use. FloFi removes them (owner review,

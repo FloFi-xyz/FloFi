@@ -12,7 +12,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
 const signed = vi.hoisted(() => ({ identity: null as { accountId: string; sessionId: string } | null }));
 vi.mock('../accounts/account-host.ts', () => ({ accountHost: async () => ({}), currentAccountSession: async () => signed.identity }));
-import { bindMcpAccount, boundFloFiAccount, mcpAccountIdentity } from './account-binding';
+import { bindMcpAccount, boundFloFiAccount, manageableMcpAccounts, mcpAccountIdentity } from './account-binding';
 import { oauthClient, oauthEnv, signIn } from './oauth/oauth-test-harness';
 import { createPgOAuthStore } from './oauth/pg-store';
 
@@ -59,6 +59,18 @@ describe('MCP account binding on the public product', () => {
     expect(await mcpAccountIdentity(host(), account!, NOW + 3_600_001)).toBeNull();
     await t.db.query(`UPDATE flofi_account_sessions SET revoked_at = $2 WHERE tenant_id = 'default' AND session_id = $1`, [alice.sessionId, iso(NOW)]);
     expect(await mcpAccountIdentity(host(), account!, NOW)).toBeNull();
+  });
+
+  it('is managed at /connections by its person alone: in any browser where they are signed in, and by nobody who signs in after them', async () => {
+    const [alice, bob] = [await person(), await person()]; signed.identity = alice; const [first] = await created(() => consent(browser())), [second] = await created(() => consent(browser()));
+    signed.identity = null; const [loose] = await created(() => consent(browser())), of = (cookie: string | null, who: { accountId: string } | null) => manageableMcpAccounts(host(), cookie, who?.accountId ?? null);
+    // Her other browser, without the cookie, reaches both; the cookie's own is where a new link goes.
+    expect(new Set(await of(null, alice))).toEqual(new Set([first, second])); expect((await of(first!, alice))[0]).toBe(first); expect(await of(first!, alice)).toHaveLength(2);
+    // The cookie outlives her: signed out, or with Bob signed in, it opens nothing of hers.
+    expect(await of(first!, null)).toEqual([]); expect(await of(first!, bob)).toEqual([]); expect(await of(null, null)).toEqual([]);
+    // One made while signed out is of its browser.
+    expect(await of(loose!, null)).toEqual([loose]);
+    await t.db.query(`UPDATE mcp_accounts SET status = 'DISABLED' WHERE tenant_id = 'default' AND account_id = $1`, [second]); expect(await of(null, alice)).toEqual([first]);
   });
 
   it('never binds an existing unbound MCP account to whoever signs in next: a signed-in consent gets a fresh account', async () => {

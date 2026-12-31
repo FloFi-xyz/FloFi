@@ -16,7 +16,8 @@ import { orcaPositions, positionCertificates, type PositionCertificates } from '
 import { raydiumPositions } from './raydium-positions.ts';
 import { SOLANA_LENDING_POSITION_PROTOCOLS, SOLANA_LENDING_POSITION_SETUP, solanaLendingScan } from './defi-positions-solana-lending.ts';
 import { createSolanaRpc, solanaRpcOverride } from './solana-rpc.ts';
-import { ORCA_MAINNET_HARNESS_RPC } from './orca-mainnet-harness.ts';
+import { METEORA_MAINNET_HARNESS_RPC, ORCA_MAINNET_HARNESS_RPC } from './orca-mainnet-harness.ts';
+import { meteoraPositions } from './meteora-positions.ts';
 import { recordLiquidityOutcome } from './liquidity-lifecycle-telemetry.ts';
 import { positionScanCache, type CachedPositionScan } from './defi-positions-cache.ts';
 import { CANONICAL_STABLECOINS, EVM_NETWORKS, portfolioGate, strictFlowMode } from './wallet-portfolio.ts';
@@ -28,6 +29,8 @@ const registeredAssets: Readonly<Record<CatalogNetworkId, readonly CanonicalAsse
 const SOLANA_SETUP = { protocol: 'Orca Whirlpools', network: ORCA.network, chain: ORCA.chain } as const;
 /** BUILD-FLOFI-AUTOMATION-COMPLETE-001 (P05): Raydium's concentrated liquidity, read from the same endpoint and the same list of the wallet's NFTs as Orca's. Read only. */
 const RAYDIUM_SETUP = { ...SOLANA_SETUP, protocol: 'Raydium CLMM' } as const;
+/** BUILD-FLOFI-CLAIM-AND-YIELD-AUTOMATION-001: Meteora DLMM, behind its own switch. A deployment that has it off scans nothing and says nothing of it. */
+const METEORA_SETUP = { ...SOLANA_SETUP, protocol: 'Meteora DLMM' } as const;
 const CACHE_LIMIT = 200, COMPLETE_TTL_MS = 30_000, PARTIAL_TTL_MS = 5_000, BUDGET_MS = 12_000;
 /** Wallets scanned at once in this process, whoever asks: a caller with several wallets takes turns (`portfolio-service.ts`). */
 export const POSITION_SCANS_AT_ONCE = 2;
@@ -131,7 +134,7 @@ function evmScans(owner: string, now: Date, signal: AbortSignal): readonly ScanJ
 }
 /** Every scan a wallet of this namespace gets, in order: what a caller reports when it did not scan (an unproven wallet) or the whole read failed. */
 export function positionScanSources(namespace: PositionWallet['namespace']): readonly Pick<PositionScan, 'protocol' | 'network' | 'chain'>[] {
-  return namespace === 'solana' ? [SOLANA_SETUP, RAYDIUM_SETUP, ...SOLANA_LENDING_POSITION_PROTOCOLS.map(protocol => SOLANA_LENDING_POSITION_SETUP[protocol])]
+  return namespace === 'solana' ? [SOLANA_SETUP, RAYDIUM_SETUP, ...localMeteoraMode(process.env) === 'off' ? [] : [METEORA_SETUP], ...SOLANA_LENDING_POSITION_PROTOCOLS.map(protocol => SOLANA_LENDING_POSITION_SETUP[protocol])]
     : EVM_NETWORKS.flatMap(id => {
       const { name: network, chain } = CATALOG_NETWORKS[id];
       return [...AAVE_V3_MARKETS.some(market => market.chain === chain) ? [{ protocol: 'Aave V3', network, chain } as const] : [], { protocol: 'Uniswap V3', network, chain } as const];
@@ -159,6 +162,19 @@ function solanaPoolScans(owner: string, now: Date, signal: AbortSignal, until: n
     return reader ? { ...source, ...await read(reader.rpc, owner, now, unvalued, await reader.certificates, until), provenance: reader.provenance } : snapshotState(source, 'NETWORK_UNAVAILABLE');
   } }));
 }
+/** Meteora's positions name their owner, so they are found by one program read and not among the wallet's NFTs. */
+function meteoraScan(owner: string, now: Date, signal: AbortSignal): ScanJob {
+  return { source: METEORA_SETUP, work: async () => {
+    const mode = await strictFlowMode('meteora-liquidity-mainnet', process.env, signal) ?? localMeteoraMode(process.env);
+    if (mode !== 'live' && mode !== 'harness' || mode === 'harness' && isHostedDeployment(process.env)) return snapshotState(METEORA_SETUP, 'NETWORK_UNAVAILABLE');
+    const endpoint = mode === 'harness' ? METEORA_MAINNET_HARNESS_RPC : solanaRpcOverride(process.env.GRYLOO_SOLANA_RPC_URL, 'POSITION_SOLANA_RPC_CONFIGURATION_INVALID') ?? ORCA.rpc;
+    const rpc = rpcBeforeDeadline(createSolanaRpc(endpoint, mode === 'harness') as (method: string, params: readonly unknown[], context: { readonly signal: AbortSignal }) => Promise<unknown>, signal);
+    return { ...METEORA_SETUP, ...await meteoraPositions(rpc, owner, now, unvalued), provenance: mode === 'live' ? 'PUBLIC_MAINNET' : 'MOCKED' };
+  } };
+}
+const localMeteoraMode = (env: Env) => env.GRYLOO_METEORA_MAINNET_HARNESS === 'MOCKED_LOOPBACK_ONLY' ? 'harness' : env.GRYLOO_METEORA_MAINNET === 'live' ? 'live' : 'off';
+/** A Meteora scan of a deployment that has the protocol off is no scan at all. */
+const reported = (scans: readonly PositionScan[]) => scans.filter(scan => scan.protocol !== 'Meteora DLMM' || scan.status !== 'NETWORK_UNAVAILABLE');
 async function solanaPoolReader(signal: AbortSignal): Promise<{ readonly rpc: SolanaRpc; readonly provenance: 'PUBLIC_MAINNET' | 'MOCKED' } | null> {
   const source = solanaPositionSource(process.env, await strictFlowMode('orca-liquidity-mainnet', process.env, signal));
   if (!source) return null;
@@ -177,7 +193,7 @@ export const LENDING_PROTOCOLS: ReadonlySet<PositionScan['protocol']> = new Set(
 function discoveryOutcomes(scans: readonly PositionScan[]): void {
   for (const scan of scans) {
     if (LENDING_PROTOCOLS.has(scan.protocol) || scan.status === 'UNSUPPORTED' || scan.status === 'NETWORK_UNAVAILABLE') continue;
-    const protocol = scan.protocol === 'Orca Whirlpools' ? 'ORCA' as const : scan.protocol === 'Raydium CLMM' ? 'RAYDIUM' as const : 'UNISWAP_V3' as const, provenance = scan.provenance ?? 'UNKNOWN';
+    const protocol = scan.protocol === 'Orca Whirlpools' ? 'ORCA' as const : scan.protocol === 'Meteora DLMM' ? 'METEORA' as const : scan.protocol === 'Raydium CLMM' ? 'RAYDIUM' as const : 'UNISWAP_V3' as const, provenance = scan.provenance ?? 'UNKNOWN';
     if (scan.status !== 'UNAVAILABLE')
       recordLiquidityOutcome({ outcome: 'POSITIONS_DISCOVERED', protocol, network: scan.network, count: scan.positions.filter(position => position.liquidity).length, provenance });
     if (scan.status !== 'COMPLETE') recordLiquidityOutcome({ outcome: 'INSPECTION_UNAVAILABLE', protocol, network: scan.network, code: `POSITION_SCAN_${scan.status}`, provenance });
@@ -189,12 +205,12 @@ function readPositions(owner: PositionWallet, budgetMs: number): { readonly read
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Solana wallet is also scanned for its Kamino Lend and Jupiter Lend positions, one scan per protocol,
   // through the shared lending reads (their own flow gates, transports, 10 s budget and cache), within this scan's budget.
   const jobs: readonly ScanJob[] = owner.namespace === 'eip155' ? evmScans(owner.address, started, signal)
-    : [...solanaPoolScans(owner.address, started, signal, started.getTime() + budgetMs),
+    : [...solanaPoolScans(owner.address, started, signal, started.getTime() + budgetMs), meteoraScan(owner.address, started, signal),
       ...SOLANA_LENDING_POSITION_PROTOCOLS.map(protocol => ({ source: SOLANA_LENDING_POSITION_SETUP[protocol],
         work: () => solanaLendingScan(protocol, owner.address, process.env, started) }))];
   const finished = jobs.map(job => snapshotState(job.source, 'UNAVAILABLE'));
-  const read = Promise.all(jobs.map(async (job, i) => (finished[i] = await scanOne(job, signal)))).then(scans => valuedScans(scans, signal));
-  return { read, soFar: () => [...finished] };
+  const read = Promise.all(jobs.map(async (job, i) => (finished[i] = await scanOne(job, signal)))).then(scans => valuedScans(reported(scans), signal));
+  return { read, soFar: () => reported(finished) };
 }
 async function valuedScans(scans: readonly PositionScan[], signal: AbortSignal): Promise<readonly PositionScan[]> {
   discoveryOutcomes(scans);

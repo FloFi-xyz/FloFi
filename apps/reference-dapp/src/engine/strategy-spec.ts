@@ -173,6 +173,9 @@ const SolanaLendingFull = (action: 'repay' | 'withdraw') => Type.Object({ ...sol
     : 'EXACT (default): withdraw exactly amount. FULL: withdraw the whole position (amount is the expected amount).')) }, strict);
 const SOLANA_LENDING_BRANCH_TEXT = 'A lending action: Aave V3 on an EVM network (with its beneficiary), or Kamino Lend / Jupiter Lend on solana (with the chosen protocol).';
 const Bound = Type.String({ pattern: '^-?(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$', maxLength: 48 });
+/** Which program holds a position on Solana. Every other network has one, so naming one there is refused. */
+export const SOLANA_LIQUIDITY_PROTOCOLS = ['orca-whirlpools', 'meteora-dlmm'] as const;
+const LiquidityProtocol = Type.Optional(enumOf(SOLANA_LIQUIDITY_PROTOCOLS, 'solana only: the protocol the person named. Default orca-whirlpools. meteora-dlmm: Meteora SOL/USDC, up to 70 prices for one position (about 7% on each side of the current price).'));
 const Liquidity = Type.Object({
   version: Type.Optional(Version), action: Type.Literal('add_liquidity'),
   network: enumOf(['base-sepolia', 'ethereum-sepolia', 'solana', 'solana-devnet', 'robinhood', 'base', 'arbitrum-one', 'ethereum'] as const, 'Uniswap v3 USDC/WETH on base-sepolia or ethereum-sepolia; Orca ' +
@@ -186,6 +189,7 @@ const Liquidity = Type.Object({
     Type.Object({ unit: Type.Literal('full', { description: 'Catalog networks: the widest usable range of the selected fee tier.' }) }, strict)]),
   feeTier: Type.Optional(Type.Union([Type.Literal(100), Type.Literal(500), Type.Literal(3000), Type.Literal(10000)],
     { description: 'Catalog networks: the Uniswap v3 fee tier in hundredths of a basis point (3000 = 0.3%). Default 3000; a missing pool is refused.' })),
+  protocol: LiquidityProtocol,
   slippageBps: Type.Optional(Slippage),
 }, strict);
 const LendingComposition = Type.Object({
@@ -352,7 +356,7 @@ const PublicWithdraw = Type.Object({
 }, strict);
 const PublicLiquidity = Type.Object({
   version: Type.Optional(Version), action: Type.Literal('add_liquidity'),
-  network: enumOf(['solana', 'robinhood', 'base', 'arbitrum-one', 'ethereum'] as const, 'Real funds. Orca SOL/USDC on solana; on the catalog networks (base, arbitrum-one, ' +
+  network: enumOf(['solana', 'robinhood', 'base', 'arbitrum-one', 'ethereum'] as const, 'Real funds. Orca or Meteora SOL/USDC on solana; on the catalog networks (base, arbitrum-one, ' +
     'ethereum, robinhood), Uniswap v3 on two catalog ERC-20 assets at feeTier, only when the factory pool exists.'),
   maxAmounts: Type.Record(CatalogSymbol, Decimal('Maximum deposit of this asset.'),
     { minProperties: 2, maxProperties: 2, description: 'Maximum deposit of each pool asset (limits, not amounts to spend); exactly the pool\'s two assets by symbol or whole catalog name: ' +
@@ -363,6 +367,7 @@ const PublicLiquidity = Type.Object({
     Type.Object({ unit: Type.Literal('full', { description: 'Catalog networks: the widest usable range of the selected fee tier.' }) }, strict)]),
   feeTier: Type.Optional(Type.Union([Type.Literal(100), Type.Literal(500), Type.Literal(3000), Type.Literal(10000)],
     { description: 'Catalog networks: the Uniswap v3 fee tier in hundredths of a basis point (3000 = 0.3%). Default 3000; a missing pool is refused.' })),
+  protocol: LiquidityProtocol,
   slippageBps: Type.Optional(Slippage),
 }, strict);
 const PublicTransfer = Type.Object({

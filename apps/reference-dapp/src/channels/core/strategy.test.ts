@@ -51,6 +51,7 @@ const SENTENCES: Readonly<Record<string, string>> = {
   'add-liquidity-ethereum-sepolia': 'add liquidity 10 USDC and 0.005 WETH ticks 189960 to 200040 on Ethereum Sepolia slippage 100 bps',
   'add-liquidity-solana-devnet': 'add liquidity 0.01 SOL and 0.3 devUSDC ticks -29952 to -25600 on Solana Devnet slippage 100 bps',
   'add-liquidity-solana': 'add liquidity 0.01 SOL and 0.3 USDC ticks -29952 to -25600 on Solana slippage 100 bps',
+  'add-liquidity-solana-meteora': 'add meteora liquidity 0.01 SOL and 1 USDC from 118 to 128 USDC per SOL on Solana slippage 100 bps',
   'lending-composition-base-sepolia': `compose supply 10 USDC to Aave then borrow 2 USDC then swap borrowed USDC to WETH on Base Sepolia slippage 100 bps owner ${OWNER}`,
   // BUILD-RH-002: Robinhood Chain (real funds).
   'bridge-base-robinhood': 'bridge 5 USDC from Base to Robinhood via auto slippage 100 bps',

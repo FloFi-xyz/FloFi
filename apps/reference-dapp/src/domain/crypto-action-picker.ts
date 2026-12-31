@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { AAVE_V3_LENDING_PROFILES, ASSET_SYMBOL, transferAllowsTokens, UNISWAP_LIQUIDITY_PROFILES, baseAssetRegistry, SOLANA_SWAP_RUNTIMES, ORCA_LIQUIDITY_PROFILES, SOLANA_TRANSFER_PROFILES } from '@defi-workflow-engine/action-registry';
+import { METEORA_DLMM_MAINNET_LIQUIDITY as METEORA, AAVE_V3_LENDING_PROFILES, ASSET_SYMBOL, transferAllowsTokens, UNISWAP_LIQUIDITY_PROFILES, baseAssetRegistry, SOLANA_SWAP_RUNTIMES, ORCA_LIQUIDITY_PROFILES, SOLANA_TRANSFER_PROFILES } from '@defi-workflow-engine/action-registry';
 import { createBaseSepoliaReviewContext, createEthereumSepoliaReviewContext, createReviewContext } from '@defi-workflow-engine/reference-linter';
 import { BITCOIN_MAINNET, type Asset, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { createAuthoredTransfer, transferDetails, TRANSFER_NETWORKS, type TransferNetwork } from './robinhood-transfer-authoring';
@@ -27,7 +27,8 @@ export type CryptoAction = 'swap' | 'pool' | 'supply' | 'borrow' | 'repay' | 'wi
  * selection also names its protocol and its registry market id (`kamino-main-usdc`, `jupiter-lend-vault-1`), which fix the exact asset it moves;
  * every other selection (Aave included) never has these keys.
  */
-export type CryptoSelection = { action: CryptoAction; network: string; from: string; to?: string; protocol?: SolanaLendingProtocolId; market?: string };
+export type CryptoSelection = { action: CryptoAction; network: string; from: string; to?: string; protocol?: SolanaLendingProtocolId; market?: string;
+  /** The pool's protocol where a network has the pair in two: Meteora on Solana. Absent is Orca, as before. */ pool?: 'Meteora DLMM' };
 export type CryptoSelections = Readonly<Record<string, CryptoSelection>>;
 /**
  * `catalog`: the network's assets come from its official asset catalog (BUILD-RH-002 Robinhood Chain, BUILD-BASE-001 Base). `tokens` are
@@ -91,6 +92,8 @@ const pools: readonly CryptoPickerProfile[] = [
   ...Object.entries(CATALOG_LIQUIDITY_NETWORKS).filter(([network]) => network !== BASE_NETWORK && network !== ROBINHOOD_NETWORK)
     .map(([network, chain]): CryptoPickerProfile => ({ network, chain, provider: 'Uniswap v3', get tokens() { return featuredNetworkSymbols(chain); }, catalog: true })),
 ];
+/** Beside the network list, never in it: Solana stays one network, and its card's settings choose between the two protocols. */
+const meteoraPool: CryptoPickerProfile = { network: METEORA.network, chain: METEORA.chain, provider: METEORA.providerLabel, tokens: [METEORA.token0.symbol, METEORA.token1.symbol], pair: [METEORA.token0.symbol, METEORA.token1.symbol] };
 const transfers: readonly CryptoPickerProfile[] = Object.entries(TRANSFER_NETWORKS).map(([network, profile]): CryptoPickerProfile => profile.chain === ROBINHOOD_CHAIN
   // BUILD-RH-002: Robinhood Chain transfers native ETH and catalog assets; non-shortcut assets come from the official catalog.
   ? { network, chain: profile.chain, provider: 'Send', get tokens() { return ['ETH', 'USDG', 'WETH', ...featuredStockSymbols()]; }, catalog: true }
@@ -143,6 +146,7 @@ export function solanaOnlyLendingStart(action: CryptoAction, environment: Wallet
 }
 /** The selection's profile: its network and (Solana lending) its protocol; a Solana lending network without a named protocol is its first protocol. */
 export function cryptoProfile(selection: CryptoSelection) {
+  if (selection.pool !== undefined) return selection.action === 'pool' && selection.network === meteoraPool.network && selection.pool === meteoraPool.provider ? meteoraPool : undefined;
   const profiles = cryptoProfiles(selection.action).filter(profile => profile.network === selection.network);
   return profiles.find(profile => profile.protocol === selection.protocol) ?? (selection.protocol === undefined ? profiles[0] : undefined);
 }
@@ -165,7 +169,7 @@ function validSolanaLendingSelection(profile: CryptoPickerProfile, selection: Cr
   return Boolean(option && option.protocol === profile.protocol && option.asset.symbol === selection.from);
 }
 export function validCryptoSelection(selection: CryptoSelection): boolean {
-  if (!selection || !['swap', 'pool', 'supply', 'borrow', 'repay', 'withdraw', 'transfer'].includes(selection.action) || Object.keys(selection).some(key => !['action', 'network', 'from', 'to', 'protocol', 'market'].includes(key))) return false;
+  if (!selection || !['swap', 'pool', 'supply', 'borrow', 'repay', 'withdraw', 'transfer'].includes(selection.action) || Object.keys(selection).some(key => !['action', 'network', 'from', 'to', 'protocol', 'market', 'pool'].includes(key))) return false;
   const profile = cryptoProfile(selection);
   if (profile?.protocol) return validSolanaLendingSelection(profile, selection);
   // Only a Solana lending selection carries a protocol or a market (an Aave or any other selection stays exactly {action, network, from, to?}).
@@ -187,7 +191,7 @@ export function selectCryptoNetwork(action: CryptoAction, network: string, curre
   const pooled = action === 'pool' && profile.catalog ? profile.chain !== ROBINHOOD_CHAIN ? profile.tokens.find(token => token !== from)
     : (from === 'USDG' ? featuredStockSymbols()[0] : 'USDG') : undefined;
   const to = profile.pair?.[1] ?? (erc20Only(action) ? current?.to && current.to !== from && profile.tokens.includes(current.to) ? current.to : pooled ?? profile.tokens.find(token => token !== from) : undefined);
-  return { action, network, from, ...(to ? { to } : {}) };
+  return { action, network, from, ...(to ? { to } : {}), ...action === 'pool' && current?.pool && network === current.network ? { pool: current.pool } : {} };
 }
 
 /** The Solana lending selection of a protocol: `market` when it is this protocol's market for `symbol`, else the first market of `symbol`, else the first. */
@@ -387,7 +391,7 @@ export function cryptoSelectionOf(node: Node): CryptoSelection | null {
   const catalogPool = catalogLiquidityDetails(node);
   if (catalogPool) return catalogPool.tokenA === 'Token' || catalogPool.tokenB === 'Token' ? null : { action: 'pool', network, from: catalogPool.tokenA, to: catalogPool.tokenB };
   // The BUILD-006 fork-only Base position (`asset.liquidity.uniswap-v3`) is a legacy declaration: the network picker never edits or converts it.
-  if (uniswapLiquidityDetails(node) || solanaLiquidityDetails(node)) return selectCryptoNetwork('pool', network);
+  if (uniswapLiquidityDetails(node) || solanaLiquidityDetails(node)) return { ...selectCryptoNetwork('pool', network), ...solanaLiquidityDetails(node)?.provider === 'Meteora DLMM' ? { pool: 'Meteora DLMM' as const } : {} };
   if (['supply', 'borrow', 'repay', 'withdraw', 'transfer'].includes(node.actionType) && AAVE_V3_LENDING_PROFILES.some(profile => profile.chain === node.chainId)) {
     // The node's own reserve (chain + address), never the market's first token.
     // A reserve that is not registered on this market is never shown (or re-picked) as the market's first token: the card stays fixed.
@@ -446,7 +450,7 @@ export function createCryptoActionNode(id: string, input: CryptoActionInput): Se
   }
   if (selection.action === 'pool') {
     const range = { rangeUnit: input.rangeUnit ?? 'TICK', lower: input.lower ?? defaultPoolRange(selection.network).lower, upper: input.upper ?? defaultPoolRange(selection.network).upper, slippage };
-    if (selection.network === 'Solana Devnet' || selection.network === 'Solana') return createSolanaLiquidityNode(id, { ...range, network: selection.network, maxSol: amount, maxDevUsdc: input.secondAmount ?? '0' });
+    if (selection.network === 'Solana Devnet' || selection.network === 'Solana') return createSolanaLiquidityNode(id, { ...range, network: selection.network, maxSol: amount, maxDevUsdc: input.secondAmount ?? '0', ...selection.pool ? { provider: selection.pool } : {} });
     if (selection.network === 'Base Sepolia' || selection.network === 'Ethereum Sepolia') return createUniswapLiquidityNode(id, { ...range, network: selection.network, maxUsdc: amount, maxWeth: input.secondAmount ?? '0' });
     throw new Error('ACTION_NETWORK_UNSUPPORTED');
   }

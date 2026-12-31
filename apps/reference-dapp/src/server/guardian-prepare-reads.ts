@@ -37,6 +37,9 @@ import { createSolanaRpc } from './solana-rpc.ts';
 import { forgetSolanaLendingReads, solanaLendingMarketsRead } from './solana-lending-reads.ts';
 import { portfolioGate, readWalletPortfolio, scopedRpc, strictFlowMode, withBudget } from './wallet-portfolio.ts';
 import { yieldService } from './yield-service.ts';
+import { readBuildEstimate } from './build-estimate.ts';
+import type { BuildEstimateResult } from '../domain/build-estimate.ts';
+import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 /** Another way to do the same thing, for the owner to pick: ask again with it as `target.asset`, or as `market`. */
@@ -66,6 +69,7 @@ export type GuardianPrepareSeams = {
   /** What the wallet already sent, from this deployment's database (`guardian-prepare-runs.ts`). Absent: the engine's own list of each flow, which counts simulations too. */
   readonly sentRuns?: RunHistory['sentRuns'];
   /** The same for the swaps that have no run of a flow. Absent: nobody can say, so no second step is built. */ readonly soldInRuns?: RunHistory['soldInRuns'];
+  /** What a bridge step would deliver now, from its providers' own quotes. */ readonly bridgeQuote?: (workflow: SemanticWorkflow, nodeId: string, owner: string) => Promise<BuildEstimateResult>;
   /** Whether FloFi's fee is collected here now; default: this deployment's own activation. */ readonly feeCollected?: boolean;
 };
 
@@ -201,6 +205,9 @@ export function prepareReads(owner: PositionWallet, now: Date, env: Env, seams: 
         return read?.ok ? read.value : refuse('GUARDIAN_PREPARE_RUNS_UNREADABLE');
       }) };
     }, 'GUARDIAN_PREPARE_RUNS_UNREADABLE'),
+    /** A quote of a bridge step. It is read-only, binds nothing, and one that did not come is said as such. */
+    bridgeQuote: (workflow: SemanticWorkflow, nodeId: string): Promise<BuildEstimateResult | null> =>
+      (seams.bridgeQuote ?? ((flow, node, wallet) => readBuildEstimate({ workflow: flow, nodeId: node, owner: wallet }, env)))(workflow, nodeId, owner.address).catch(() => null),
     /** Whether a swap that has no run of a flow sold one of these coins, or may still. */
     soldInRuns: (sale: Omit<SalesQuery, 'owner'>): Promise<Sale> =>
       closed(async () => seams.soldInRuns ? seams.soldInRuns({ ...sale, owner }, now, prepareCatalogs) : refuse('GUARDIAN_PREPARE_RUNS_UNREADABLE'), 'GUARDIAN_PREPARE_RUNS_UNREADABLE'),

@@ -372,6 +372,9 @@ test.describe('BUILD-MCP-002 in-chat execution (mocked MCP Apps host)', () => {
     await panel.getByRole('button', { name: 'Remove link' }).click();
     await expect(panel).toContainText('No linked wallet.');
     expect(await client.tool('get_execution_status', { executionId: runId })).toEqual({ ok: false, code: 'RUN_NOT_FOUND' });
+    // BUILD-FLOFI-CLAIM-AND-YIELD-AUTOMATION-001: the consent page promises that a connection can be ended here. It stops at the client's next request.
+    await panel.getByRole('button', { name: /^Disconnect / }).click();
+    await expect(panel).toContainText('No app is connected now.'); await expect(client.tool('get_account', {})).rejects.toThrow('MCP_CALL_FAILED');
     expect(await journeySends()).toBe(0);
     expect([...unexpected, ...elsewhere.unexpected]).toEqual([]);
     await elsewhere.context.close(); await context.close();

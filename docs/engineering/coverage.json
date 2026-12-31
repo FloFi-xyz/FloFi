@@ -4947,6 +4947,42 @@
     "app.components.scheduled-payments-browser": {
       "path": "apps/reference-dapp/src/components/scheduled-payments-browser.test.ts",
       "stage": "unit"
+    },
+    "reference-compiler.meteora-dlmm": {
+      "path": "packages/reference-compiler/test/meteora-dlmm.test.ts",
+      "stage": "unit"
+    },
+    "reference-compiler.orca-fees": {
+      "path": "packages/reference-compiler/test/orca-fees.test.ts",
+      "stage": "unit"
+    },
+    "reference-reconciler.meteora-liquidity": {
+      "path": "packages/reference-reconciler/test/meteora-liquidity.test.ts",
+      "stage": "unit"
+    },
+    "app.server.guardian-prepare-send": {
+      "path": "apps/reference-dapp/src/server/guardian-prepare-send.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.claim-capabilities": {
+      "path": "apps/reference-dapp/src/domain/claim-capabilities.test.ts",
+      "stage": "unit"
+    },
+    "app.engine.meteora-strategy": {
+      "path": "apps/reference-dapp/src/engine/meteora-strategy.test.ts",
+      "stage": "unit"
+    },
+    "app.mcp.oauth.external-clients": {
+      "path": "apps/reference-dapp/src/mcp/oauth/external-clients.test.ts",
+      "stage": "unit"
+    },
+    "app.mcp.oauth.external-client.pg": {
+      "path": "apps/reference-dapp/src/mcp/oauth/external-client.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.e2e.meteora-position-management": {
+      "path": "apps/reference-dapp/e2e/meteora-position-management.spec.ts",
+      "stage": "browser"
     }
   },
   "requiredUnitSuites": [
@@ -5444,7 +5480,14 @@
     "app.workflow-runs.run-authorization",
     "app.components.workflow-run-panel-authorization",
     "app.components.authorization-changes",
-    "app.scheduled-payments.payment"
+    "app.scheduled-payments.payment",
+    "reference-compiler.meteora-dlmm",
+    "reference-compiler.orca-fees",
+    "reference-reconciler.meteora-liquidity",
+    "app.server.guardian-prepare-send",
+    "app.domain.claim-capabilities",
+    "app.engine.meteora-strategy",
+    "app.mcp.oauth.external-clients"
   ],
   "modules": [
     {
@@ -5934,6 +5977,7 @@
       ],
       "sharedFinancialCore": true,
       "sources": [
+        "packages/action-registry/src/meteora-liquidity-mainnet.ts",
         "packages/action-registry/src/orca-liquidity-devnet.ts",
         "packages/action-registry/src/orca-liquidity-mainnet.ts",
         "packages/action-registry/src/orca-liquidity-profiles.ts",
@@ -5942,6 +5986,7 @@
       "suites": [
         "reference-compiler.liquidity",
         "reference-compiler.liquidity.fork",
+        "reference-compiler.meteora-dlmm",
         "reference-compiler.uniswap-public-liquidity",
         "reference-executor.bound-composition",
         "reference-executor.cross-chain-liquidity-recovery",
@@ -6648,6 +6693,7 @@
       "sources": [
         "apps/reference-dapp/src/app/cross-chain-liquidity-action.ts",
         "apps/reference-dapp/src/app/liquidity-action.ts",
+        "apps/reference-dapp/src/app/meteora-liquidity-action.ts",
         "apps/reference-dapp/src/app/solana-liquidity-action.ts",
         "apps/reference-dapp/src/app/solana-mainnet-liquidity-action.ts",
         "apps/reference-dapp/src/app/uniswap-liquidity-action.ts"
@@ -6667,7 +6713,9 @@
         "app.server.defi-positions-cache",
         "app.e2e.chat-liquidity-positions",
         "app.e2e.orca-position-management",
-        "app.backend.solana-cloud.pg"
+        "app.backend.solana-cloud.pg",
+        "reference-compiler.meteora-dlmm",
+        "app.e2e.meteora-position-management"
       ],
       "gaps": [
         "Liquidity conversion sequences now have canonical token-specific bindings and owner-wallet runtime support; current-state per-step previews do not establish a full post-prefix mainnet simulation.",
@@ -9068,19 +9116,20 @@
       ],
       "sharedFinancialCore": false,
       "sources": [
+        "apps/reference-dapp/src/domain/claim-capabilities.ts",
         "apps/reference-dapp/src/domain/cross-chain-liquidity.ts",
         "apps/reference-dapp/src/domain/liquidity-authoring.ts",
+        "apps/reference-dapp/src/domain/liquidity-position-display.ts",
+        "apps/reference-dapp/src/domain/liquidity-position-summary.ts",
+        "apps/reference-dapp/src/domain/liquidity-positions.ts",
         "apps/reference-dapp/src/domain/pool-price-bounds.ts",
         "apps/reference-dapp/src/domain/pool-range.ts",
-        "apps/reference-dapp/src/state/copilot-pool-reads.ts",
+        "apps/reference-dapp/src/domain/protocol-links.ts",
         "apps/reference-dapp/src/domain/robinhood-liquidity-authoring.ts",
         "apps/reference-dapp/src/domain/solana-liquidity-authoring.ts",
         "apps/reference-dapp/src/domain/uniswap-liquidity-authoring.ts",
         "apps/reference-dapp/src/domain/uniswap-liquidity-continuation.ts",
-        "apps/reference-dapp/src/domain/liquidity-positions.ts",
-        "apps/reference-dapp/src/domain/liquidity-position-summary.ts",
-        "apps/reference-dapp/src/domain/liquidity-position-display.ts",
-        "apps/reference-dapp/src/domain/protocol-links.ts"
+        "apps/reference-dapp/src/state/copilot-pool-reads.ts"
       ],
       "suites": [
         "reference-compiler.liquidity",
@@ -9108,7 +9157,9 @@
         "app.domain.liquidity-position-execute",
         "app.components.review-summary-panel-position",
         "app.e2e.chat-liquidity-positions",
-        "app.domain.liquidity-position-display"
+        "app.domain.liquidity-position-display",
+        "app.domain.claim-capabilities",
+        "app.engine.meteora-strategy"
       ],
       "gaps": [
         "Liquidity conversion sequences now have canonical token-specific bindings and owner-wallet runtime support; current-state per-step previews do not establish a full post-prefix mainnet simulation.",
@@ -9672,116 +9723,117 @@
         "apps/reference-dapp/src/i18n/locale.tsx",
         "apps/reference-dapp/src/i18n/preserved-values.ts",
         "apps/reference-dapp/src/i18n/pt-aave-expansion.ts",
+        "apps/reference-dapp/src/i18n/pt-amount-shortcuts.ts",
         "apps/reference-dapp/src/i18n/pt-approved-ux-editor.ts",
         "apps/reference-dapp/src/i18n/pt-approved-ux-pages.ts",
         "apps/reference-dapp/src/i18n/pt-approved-ux.ts",
+        "apps/reference-dapp/src/i18n/pt-appv2.ts",
         "apps/reference-dapp/src/i18n/pt-authoring.ts",
+        "apps/reference-dapp/src/i18n/pt-automatic-mode.ts",
         "apps/reference-dapp/src/i18n/pt-automation-canvas.ts",
+        "apps/reference-dapp/src/i18n/pt-automation-complete.ts",
+        "apps/reference-dapp/src/i18n/pt-automation-conditions.ts",
         "apps/reference-dapp/src/i18n/pt-automations.ts",
         "apps/reference-dapp/src/i18n/pt-base.ts",
+        "apps/reference-dapp/src/i18n/pt-batch-payment.ts",
+        "apps/reference-dapp/src/i18n/pt-beta-ux-intelligence.ts",
+        "apps/reference-dapp/src/i18n/pt-bitcoin-crosschain.ts",
+        "apps/reference-dapp/src/i18n/pt-bitcoin-origin-agents.ts",
+        "apps/reference-dapp/src/i18n/pt-bitcoin-origin-runs.ts",
+        "apps/reference-dapp/src/i18n/pt-bitcoin-origin-surfaces.ts",
+        "apps/reference-dapp/src/i18n/pt-bitcoin-send.ts",
         "apps/reference-dapp/src/i18n/pt-bridge-live-fix.ts",
         "apps/reference-dapp/src/i18n/pt-bridges.ts",
         "apps/reference-dapp/src/i18n/pt-build-entry.ts",
         "apps/reference-dapp/src/i18n/pt-builder-canvas.ts",
+        "apps/reference-dapp/src/i18n/pt-buy-bitcoin.ts",
         "apps/reference-dapp/src/i18n/pt-catalog-reliability.ts",
+        "apps/reference-dapp/src/i18n/pt-channel-execution-parity.ts",
         "apps/reference-dapp/src/i18n/pt-chat-dashboard.ts",
         "apps/reference-dapp/src/i18n/pt-chat-e2e-fix.ts",
         "apps/reference-dapp/src/i18n/pt-chat-editor.ts",
         "apps/reference-dapp/src/i18n/pt-concurrency.ts",
+        "apps/reference-dapp/src/i18n/pt-condition-authoring.ts",
+        "apps/reference-dapp/src/i18n/pt-condition-editor.ts",
         "apps/reference-dapp/src/i18n/pt-conversation.ts",
-        "apps/reference-dapp/src/i18n/pt-transfer-messages.ts",
         "apps/reference-dapp/src/i18n/pt-copilot-assist.ts",
         "apps/reference-dapp/src/i18n/pt-cross-chain.ts",
         "apps/reference-dapp/src/i18n/pt-delegation.ts",
         "apps/reference-dapp/src/i18n/pt-domain.ts",
         "apps/reference-dapp/src/i18n/pt-e2e-reliability.ts",
+        "apps/reference-dapp/src/i18n/pt-editor-fidelity.ts",
         "apps/reference-dapp/src/i18n/pt-editor-runs.ts",
         "apps/reference-dapp/src/i18n/pt-execution-continuity.ts",
+        "apps/reference-dapp/src/i18n/pt-execution-reliability.ts",
+        "apps/reference-dapp/src/i18n/pt-execution-ux-reliability.ts",
         "apps/reference-dapp/src/i18n/pt-execution-ux.ts",
         "apps/reference-dapp/src/i18n/pt-financial-execution.ts",
-        "apps/reference-dapp/src/i18n/pt-learning.ts",
-        "apps/reference-dapp/src/i18n/pt-lending.ts",
-        "apps/reference-dapp/src/i18n/pt-lifecycle.ts",
-        "apps/reference-dapp/src/i18n/pt-local-runtime.ts",
-        "apps/reference-dapp/src/i18n/pt-locale-contract.ts",
-        "apps/reference-dapp/src/i18n/pt-mainnet-exec.ts",
-        "apps/reference-dapp/src/i18n/pt-round2-requote.ts",
-        "apps/reference-dapp/src/i18n/pt-round2-frontend.ts",
-        "apps/reference-dapp/src/i18n/pt-mainnet-product.ts",
-        "apps/reference-dapp/src/i18n/pt-networks.ts",
-        "apps/reference-dapp/src/i18n/pt-permissions.ts",
-        "apps/reference-dapp/src/i18n/pt-pools.ts",
-        "apps/reference-dapp/src/i18n/pt-portfolio.ts",
-        "apps/reference-dapp/src/i18n/pt-product.ts",
-        "apps/reference-dapp/src/i18n/pt-review.ts",
-        "apps/reference-dapp/src/i18n/pt-robinhood.ts",
-        "apps/reference-dapp/src/i18n/pt-saved-recipients.ts",
-        "apps/reference-dapp/src/i18n/pt-simulation.ts",
-        "apps/reference-dapp/src/i18n/pt-solana-composition.ts",
-        "apps/reference-dapp/src/i18n/pt-solana-mainnet.ts",
-        "apps/reference-dapp/src/i18n/pt-status-truth.ts",
-        "apps/reference-dapp/src/i18n/pt-universal-bridge.ts",
-        "apps/reference-dapp/src/i18n/pt-integrated-fee.ts",
-        "apps/reference-dapp/src/i18n/pt-user-funded.ts",
-        "apps/reference-dapp/src/i18n/pt-wallets.ts",
-        "apps/reference-dapp/src/i18n/pt-wallet-resolution.ts",
-        "apps/reference-dapp/src/i18n/pt-workflow-execution.ts",
-        "apps/reference-dapp/src/i18n/pt-workflow-runs.ts",
-        "apps/reference-dapp/src/i18n/pt.ts",
-        "apps/reference-dapp/src/i18n/translate.ts",
-        "apps/reference-dapp/src/server/request-language.ts",
         "apps/reference-dapp/src/i18n/pt-gas-circle.ts",
         "apps/reference-dapp/src/i18n/pt-gas-kora.ts",
         "apps/reference-dapp/src/i18n/pt-gas-zerox.ts",
-        "apps/reference-dapp/src/i18n/pt-smart-account-transfer.ts",
-        "apps/reference-dapp/src/i18n/pt-execution-reliability.ts",
-        "apps/reference-dapp/src/i18n/pt-execution-ux-reliability.ts",
+        "apps/reference-dapp/src/i18n/pt-global-precision.ts",
+        "apps/reference-dapp/src/i18n/pt-guardian-authoring.ts",
+        "apps/reference-dapp/src/i18n/pt-guardian-channel.ts",
+        "apps/reference-dapp/src/i18n/pt-guardian-chat.ts",
+        "apps/reference-dapp/src/i18n/pt-guardian-engine.ts",
+        "apps/reference-dapp/src/i18n/pt-guardian-notify.ts",
+        "apps/reference-dapp/src/i18n/pt-guardian-page.ts",
+        "apps/reference-dapp/src/i18n/pt-guardian-prepare.ts",
+        "apps/reference-dapp/src/i18n/pt-guardian-view.ts",
         "apps/reference-dapp/src/i18n/pt-identity-recovery.ts",
-        "apps/reference-dapp/src/i18n/pt-amount-shortcuts.ts",
+        "apps/reference-dapp/src/i18n/pt-integrated-fee.ts",
+        "apps/reference-dapp/src/i18n/pt-jupiter-perps.ts",
+        "apps/reference-dapp/src/i18n/pt-learning.ts",
+        "apps/reference-dapp/src/i18n/pt-lending.ts",
+        "apps/reference-dapp/src/i18n/pt-lifecycle.ts",
         "apps/reference-dapp/src/i18n/pt-liquidity-execution.ts",
         "apps/reference-dapp/src/i18n/pt-live-canvas-activity.ts",
-        "apps/reference-dapp/src/i18n/pt-ux-editor-finops.ts",
-        "apps/reference-dapp/src/i18n/pt-ux-guidelines.ts",
-        "apps/reference-dapp/src/i18n/pt-ux-refinement.ts",
-        "apps/reference-dapp/src/i18n/pt-editor-fidelity.ts",
-        "apps/reference-dapp/src/i18n/pt-global-precision.ts",
-        "apps/reference-dapp/src/i18n/pt-beta-ux-intelligence.ts",
-        "apps/reference-dapp/src/i18n/pt-channel-execution-parity.ts",
+        "apps/reference-dapp/src/i18n/pt-local-runtime.ts",
+        "apps/reference-dapp/src/i18n/pt-locale-contract.ts",
+        "apps/reference-dapp/src/i18n/pt-mainnet-exec.ts",
+        "apps/reference-dapp/src/i18n/pt-mainnet-product.ts",
+        "apps/reference-dapp/src/i18n/pt-networks.ts",
+        "apps/reference-dapp/src/i18n/pt-nora-bridge.ts",
+        "apps/reference-dapp/src/i18n/pt-permissions.ts",
+        "apps/reference-dapp/src/i18n/pt-pools.ts",
+        "apps/reference-dapp/src/i18n/pt-portfolio-chat.ts",
+        "apps/reference-dapp/src/i18n/pt-portfolio-page.ts",
+        "apps/reference-dapp/src/i18n/pt-portfolio-strategy.ts",
+        "apps/reference-dapp/src/i18n/pt-portfolio.ts",
+        "apps/reference-dapp/src/i18n/pt-product-fix-002.ts",
+        "apps/reference-dapp/src/i18n/pt-product.ts",
+        "apps/reference-dapp/src/i18n/pt-review.ts",
+        "apps/reference-dapp/src/i18n/pt-robinhood.ts",
+        "apps/reference-dapp/src/i18n/pt-round2-frontend.ts",
+        "apps/reference-dapp/src/i18n/pt-round2-requote.ts",
+        "apps/reference-dapp/src/i18n/pt-saved-recipients.ts",
         "apps/reference-dapp/src/i18n/pt-signing-card-v2.ts",
-        "apps/reference-dapp/src/i18n/pt-batch-payment.ts",
+        "apps/reference-dapp/src/i18n/pt-simulation.ts",
+        "apps/reference-dapp/src/i18n/pt-smart-account-transfer.ts",
         "apps/reference-dapp/src/i18n/pt-solana-batch-payment.ts",
+        "apps/reference-dapp/src/i18n/pt-solana-composition.ts",
         "apps/reference-dapp/src/i18n/pt-solana-lending-cards.ts",
         "apps/reference-dapp/src/i18n/pt-solana-lending-chat.ts",
         "apps/reference-dapp/src/i18n/pt-solana-lending-dashboard.ts",
         "apps/reference-dapp/src/i18n/pt-solana-lending-exec.ts",
         "apps/reference-dapp/src/i18n/pt-solana-lending-surfaces.ts",
-        "apps/reference-dapp/src/i18n/pt-buy-bitcoin.ts",
-        "apps/reference-dapp/src/i18n/pt-appv2.ts",
-        "apps/reference-dapp/src/i18n/pt-jupiter-perps.ts",
-        "apps/reference-dapp/src/i18n/pt-bitcoin-send.ts",
-        "apps/reference-dapp/src/i18n/pt-product-fix-002.ts",
-        "apps/reference-dapp/src/i18n/pt-bitcoin-crosschain.ts",
-        "apps/reference-dapp/src/i18n/pt-bitcoin-origin-agents.ts",
-        "apps/reference-dapp/src/i18n/pt-bitcoin-origin-runs.ts",
-        "apps/reference-dapp/src/i18n/pt-bitcoin-origin-surfaces.ts",
-        "apps/reference-dapp/src/i18n/pt-nora-bridge.ts",
-        "apps/reference-dapp/src/i18n/pt-automation-conditions.ts",
-        "apps/reference-dapp/src/i18n/pt-condition-editor.ts",
-        "apps/reference-dapp/src/i18n/pt-portfolio-chat.ts",
-        "apps/reference-dapp/src/i18n/pt-portfolio-page.ts",
-        "apps/reference-dapp/src/i18n/pt-condition-authoring.ts",
+        "apps/reference-dapp/src/i18n/pt-solana-mainnet.ts",
+        "apps/reference-dapp/src/i18n/pt-status-truth.ts",
+        "apps/reference-dapp/src/i18n/pt-transfer-messages.ts",
+        "apps/reference-dapp/src/i18n/pt-universal-bridge.ts",
+        "apps/reference-dapp/src/i18n/pt-user-funded.ts",
+        "apps/reference-dapp/src/i18n/pt-ux-editor-finops.ts",
+        "apps/reference-dapp/src/i18n/pt-ux-guidelines.ts",
+        "apps/reference-dapp/src/i18n/pt-ux-refinement.ts",
+        "apps/reference-dapp/src/i18n/pt-wallet-resolution.ts",
+        "apps/reference-dapp/src/i18n/pt-wallets.ts",
+        "apps/reference-dapp/src/i18n/pt-workflow-execution.ts",
+        "apps/reference-dapp/src/i18n/pt-workflow-runs.ts",
+        "apps/reference-dapp/src/i18n/pt-yield-automation.ts",
         "apps/reference-dapp/src/i18n/pt-yield-chat.ts",
-        "apps/reference-dapp/src/i18n/pt-guardian-authoring.ts",
-        "apps/reference-dapp/src/i18n/pt-guardian-engine.ts",
-        "apps/reference-dapp/src/i18n/pt-guardian-notify.ts",
-        "apps/reference-dapp/src/i18n/pt-guardian-prepare.ts",
-        "apps/reference-dapp/src/i18n/pt-guardian-view.ts",
-        "apps/reference-dapp/src/i18n/pt-guardian-channel.ts",
-        "apps/reference-dapp/src/i18n/pt-guardian-chat.ts",
-        "apps/reference-dapp/src/i18n/pt-guardian-page.ts",
-        "apps/reference-dapp/src/i18n/pt-automation-complete.ts",
-        "apps/reference-dapp/src/i18n/pt-portfolio-strategy.ts",
-        "apps/reference-dapp/src/i18n/pt-automatic-mode.ts"
+        "apps/reference-dapp/src/i18n/pt.ts",
+        "apps/reference-dapp/src/i18n/translate.ts",
+        "apps/reference-dapp/src/server/request-language.ts"
       ],
       "suites": [
         "app.e2e.canvas-keyboard",
@@ -9979,6 +10031,7 @@
       "sharedFinancialCore": false,
       "sources": [
         "apps/reference-dapp/src/domain/assistant-connections.ts",
+        "apps/reference-dapp/src/mcp/account-binding.ts",
         "apps/reference-dapp/src/mcp/account.ts",
         "apps/reference-dapp/src/mcp/app/panel.ts",
         "apps/reference-dapp/src/mcp/approval-profile.ts",
@@ -9986,15 +10039,19 @@
         "apps/reference-dapp/src/mcp/config.ts",
         "apps/reference-dapp/src/mcp/deadline.ts",
         "apps/reference-dapp/src/mcp/execution.ts",
+        "apps/reference-dapp/src/mcp/financial-display.ts",
         "apps/reference-dapp/src/mcp/gateway.ts",
+        "apps/reference-dapp/src/mcp/guardians.ts",
         "apps/reference-dapp/src/mcp/handoff/links.ts",
         "apps/reference-dapp/src/mcp/handoff/service.ts",
         "apps/reference-dapp/src/mcp/handoff/store.ts",
+        "apps/reference-dapp/src/mcp/market.ts",
         "apps/reference-dapp/src/mcp/network-aliases.ts",
         "apps/reference-dapp/src/mcp/oauth/cimd.ts",
         "apps/reference-dapp/src/mcp/oauth/config.ts",
         "apps/reference-dapp/src/mcp/oauth/consent-page.ts",
         "apps/reference-dapp/src/mcp/oauth/crypto.ts",
+        "apps/reference-dapp/src/mcp/oauth/external-clients.ts",
         "apps/reference-dapp/src/mcp/oauth/oauth-test-harness.ts",
         "apps/reference-dapp/src/mcp/oauth/pg-store.ts",
         "apps/reference-dapp/src/mcp/oauth/routes.ts",
@@ -10006,12 +10063,8 @@
         "apps/reference-dapp/src/mcp/runtime.ts",
         "apps/reference-dapp/src/mcp/simulation.ts",
         "apps/reference-dapp/src/mcp/tools.ts",
-        "apps/reference-dapp/src/platform/output-guard.ts",
-        "apps/reference-dapp/src/mcp/financial-display.ts",
-        "apps/reference-dapp/src/mcp/market.ts",
-        "apps/reference-dapp/src/mcp/account-binding.ts",
         "apps/reference-dapp/src/mcp/yield.ts",
-        "apps/reference-dapp/src/mcp/guardians.ts"
+        "apps/reference-dapp/src/platform/output-guard.ts"
       ],
       "suites": [
         "app.mcp.oauth.gateway-oauth.pg",
@@ -10050,7 +10103,10 @@
         "app.mcp.account-binding.pg",
         "app.mcp.portfolio-summary",
         "app.mcp.yield",
-        "app.mcp.guardians"
+        "app.mcp.guardians",
+        "app.engine.meteora-strategy",
+        "app.mcp.oauth.external-clients",
+        "app.mcp.oauth.external-client.pg"
       ],
       "gaps": [
         "External ChatGPT/Claude OAuth and approval acceptance remains manual; local gateway tests do not certify hosted clients."
@@ -10869,10 +10925,12 @@
         "packages/reference-compiler/src/cross-chain-liquidity-artifacts.ts",
         "packages/reference-compiler/src/cross-chain-liquidity.ts",
         "packages/reference-compiler/src/liquidity.ts",
+        "packages/reference-compiler/src/meteora-dlmm.ts",
         "packages/reference-compiler/src/orca-liquidity.ts",
         "packages/reference-compiler/src/orca-whirlpool.ts",
-        "packages/reference-compiler/src/uniswap-public-liquidity.ts",
-        "packages/reference-compiler/src/uniswap-position-management.ts"
+        "packages/reference-compiler/src/solana-liquidity-engine.ts",
+        "packages/reference-compiler/src/uniswap-position-management.ts",
+        "packages/reference-compiler/src/uniswap-public-liquidity.ts"
       ],
       "suites": [
         "reference-compiler.liquidity",
@@ -10882,7 +10940,10 @@
         "reference-executor.bound-composition",
         "reference-executor.cross-chain-liquidity-recovery",
         "reference-reconciler.orca-mainnet-liquidity",
-        "reference-compiler.uniswap-position-management"
+        "reference-compiler.uniswap-position-management",
+        "reference-compiler.meteora-dlmm",
+        "reference-compiler.orca-fees",
+        "reference-reconciler.meteora-liquidity"
       ],
       "gaps": [
         "Liquidity conversion sequences now have canonical token-specific bindings and owner-wallet runtime support; current-state per-step previews do not establish a full post-prefix mainnet simulation.",
@@ -11048,21 +11109,22 @@
       "sharedFinancialCore": true,
       "sources": [
         "packages/reference-compiler/src/abi.ts",
+        "packages/reference-compiler/src/bitcoin-settlement.ts",
+        "packages/reference-compiler/src/bitcoin-taproot.ts",
         "packages/reference-compiler/src/composition.ts",
         "packages/reference-compiler/src/execution-plan.ts",
         "packages/reference-compiler/src/fork-quote.ts",
         "packages/reference-compiler/src/index.ts",
         "packages/reference-compiler/src/lighthouse-mock.ts",
         "packages/reference-compiler/src/manifest.ts",
+        "packages/reference-compiler/src/meteora-mock.ts",
         "packages/reference-compiler/src/orca-mock.ts",
         "packages/reference-compiler/src/profile.ts",
         "packages/reference-compiler/src/review.ts",
         "packages/reference-compiler/src/simulation.ts",
         "packages/reference-compiler/src/solana-composition.ts",
         "packages/reference-compiler/src/universal-artifacts.ts",
-        "packages/reference-compiler/src/universal-relay.ts",
-        "packages/reference-compiler/src/bitcoin-settlement.ts",
-        "packages/reference-compiler/src/bitcoin-taproot.ts"
+        "packages/reference-compiler/src/universal-relay.ts"
       ],
       "suites": [
         "action-registry.engineering-regression",
@@ -11075,7 +11137,8 @@
         "reference-reconciler.evidence",
         "workflow-contracts.revision-state",
         "reference-compiler.bitcoin-settlement",
-        "app.server.bitcoin-wallet.transfer-recovery"
+        "app.server.bitcoin-wallet.transfer-recovery",
+        "reference-compiler.meteora-dlmm"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -11199,6 +11262,7 @@
         "reference-compiler.uniswap-public-liquidity",
         "reference-executor.bound-composition",
         "reference-executor.cross-chain-liquidity-recovery",
+        "reference-reconciler.meteora-liquidity",
         "reference-reconciler.orca-mainnet-liquidity"
       ],
       "gaps": [
@@ -11708,6 +11772,7 @@
         "reference-compiler.uniswap-public-liquidity",
         "reference-executor.bound-composition",
         "reference-executor.cross-chain-liquidity-recovery",
+        "reference-reconciler.meteora-liquidity",
         "reference-reconciler.orca-mainnet-liquidity"
       ],
       "gaps": [
@@ -12234,19 +12299,20 @@
       ],
       "sharedFinancialCore": false,
       "sources": [
+        "apps/reference-dapp/src/server/defi-positions-solana.ts",
         "apps/reference-dapp/src/server/liquidity-service.ts",
+        "apps/reference-dapp/src/server/meteora-positions.ts",
         "apps/reference-dapp/src/server/orca-liquidity-response.ts",
         "apps/reference-dapp/src/server/orca-liquidity-service.ts",
-        "apps/reference-dapp/src/server/uniswap-liquidity-mock.ts",
-        "apps/reference-dapp/src/server/uniswap-liquidity-service.ts",
-        "apps/reference-dapp/src/server/defi-positions-solana.ts",
-        "apps/reference-dapp/src/server/uniswap-position-service.ts",
-        "apps/reference-dapp/src/server/uniswap-network-fee.ts",
         "apps/reference-dapp/src/server/orca-mainnet-harness.ts",
-        "apps/reference-dapp/src/server/raydium-positions.ts",
         "apps/reference-dapp/src/server/position-openings.ts",
         "apps/reference-dapp/src/server/raydium-owed.ts",
-        "apps/reference-dapp/src/server/testdata/raydium-owed-official.json"
+        "apps/reference-dapp/src/server/raydium-positions.ts",
+        "apps/reference-dapp/src/server/testdata/raydium-owed-official.json",
+        "apps/reference-dapp/src/server/uniswap-liquidity-mock.ts",
+        "apps/reference-dapp/src/server/uniswap-liquidity-service.ts",
+        "apps/reference-dapp/src/server/uniswap-network-fee.ts",
+        "apps/reference-dapp/src/server/uniswap-position-service.ts"
       ],
       "suites": [
         "app.server.copilot-pool-integration",
@@ -12276,7 +12342,10 @@
         "app.backend.solana-cloud.pg",
         "app.server.raydium-positions",
         "app.server.position-openings.pg",
-        "app.server.raydium-owed"
+        "app.server.raydium-owed",
+        "reference-compiler.orca-fees",
+        "app.server.guardian-prepare-send",
+        "app.e2e.meteora-position-management"
       ],
       "gaps": [
         "Liquidity conversion sequences now have canonical token-specific bindings and owner-wallet runtime support; current-state per-step previews do not establish a full post-prefix mainnet simulation.",
@@ -15036,6 +15105,7 @@
         "apps/reference-dapp/src/server/guardian-prepare-pools.ts",
         "apps/reference-dapp/src/server/guardian-prepare-reads.ts",
         "apps/reference-dapp/src/server/guardian-prepare-runs.ts",
+        "apps/reference-dapp/src/server/guardian-prepare-send.ts",
         "apps/reference-dapp/src/server/guardian-prepare.ts",
         "apps/reference-dapp/src/server/position-exit-receipt.ts"
       ],
@@ -15049,7 +15119,8 @@
         "app.server.guardian-prepare-runs.pg",
         "app.server.guardian-prepare",
         "app.server.position-exit-receipt",
-        "app.server.guardian-prepare-allocation"
+        "app.server.guardian-prepare-allocation",
+        "app.server.guardian-prepare-send"
       ],
       "gaps": [
         "BUILD-FLOFI-POSITION-GUARDIAN-001: workflows prepared from a position read now. Every recipe composes through the real engine on scripted chains; none was simulated or executed on a live network.",
@@ -15245,6 +15316,7 @@
     "app.server.wallet-holds.pg",
     "app.backend.gasless-swap-cloud.pg",
     "app.workflow-runs.authorization-run.pg",
-    "app.scheduled-payments.scheduled-payments.pg"
+    "app.scheduled-payments.scheduled-payments.pg",
+    "app.mcp.oauth.external-client.pg"
   ]
 }

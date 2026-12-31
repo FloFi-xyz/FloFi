@@ -25,7 +25,7 @@ import { createSolanaSwapNode, solanaSwapDetails } from './jupiter-authoring';
 import { createSolanaLiquidityNode, solanaLiquidityDetails } from './solana-liquidity-authoring';
 import { createConcentratedLiquidityNode, CONCENTRATED_LIQUIDITY_ACTION, markConcentratedLiquidityManagement } from '@defi-workflow-engine/workflow-contracts';
 import { workflowMixesPositionManagement } from './liquidity-positions';
-import { catalogPoolOn, ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY, uniswapCatalogDeployment } from '@defi-workflow-engine/action-registry';
+import { catalogPoolOn, METEORA_DLMM_MAINNET_LIQUIDITY, ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY, uniswapCatalogDeployment } from '@defi-workflow-engine/action-registry';
 import { uniswapPositionAsset } from '@defi-workflow-engine/reference-linter';
 import { formatTokenAmount } from './jupiter-authoring';
 import { createUniswapLiquidityNode, uniswapLiquidityDetails } from './uniswap-liquidity-authoring';
@@ -297,12 +297,12 @@ function reduceEditor(state: EditorState, command: Command, context?: ReviewCont
           amount0Min: '0', amount1Min: '0', tickLower: pool.tickLower, tickUpper: pool.tickUpper, feeTier: pool.feeTier, slippageBps: pool.slippageBps,
           protocols: [profile.protocol], recipient: null, positionAsset: uniswapPositionAsset(profile) }) as SemanticWorkflow['nodes'][number];
       } else {
-        const orca = ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY;
-        if (ref.chain !== orca.chain || ref.pool !== orca.pool.address || ref.manager !== orca.programs.whirlpool) return reject('ORCA_POSITION_POOL_MISMATCH');
+        const meteora = ref.protocol === 'METEORA', orca = meteora ? METEORA_DLMM_MAINNET_LIQUIDITY : ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY;
+        if (ref.chain !== orca.chain || ref.pool !== orca.pool.address || ref.manager !== (meteora ? METEORA_DLMM_MAINNET_LIQUIDITY.programs.dlmm : ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY.programs.whirlpool)) return reject('ORCA_POSITION_POOL_MISMATCH');
         const cap = (units: string, max: string) => BigInt(units) > BigInt(max) ? max : units;
         const [sol, usdc] = pool.amount0 === '0' && pool.amount1 === '0' ? ['1', '0'] : [cap(pool.amount0, orca.token0.maximumAmount), cap(pool.amount1, orca.token1.maximumAmount)];
         position = createSolanaLiquidityNode(id, { network: 'Solana', maxSol: formatTokenAmount(sol, orca.token0.decimals), maxDevUsdc: formatTokenAmount(usdc, orca.token1.decimals),
-          rangeUnit: 'TICK', lower: String(pool.tickLower), upper: String(pool.tickUpper), slippage: String(pool.slippageBps) });
+          rangeUnit: 'TICK', lower: String(pool.tickLower), upper: String(pool.tickUpper), slippage: String(pool.slippageBps), ...meteora ? { provider: 'Meteora DLMM' as const } : {} });
       }
       // The operation is part of the canonical node: a new operation, portion, close or position is a new workflow revision and hash, and the
       // strict deposit reader refuses the marked node, so it can never be simulated or executed as a deposit.

@@ -13,7 +13,7 @@
  */
 import { createServer } from 'node:http';
 import { Buffer } from 'node:buffer';
-import { ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY, createMockedJupiterLendChain, createMockedKaminoChain, createMockedSolanaDevnetOrca,
+import { ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY, createMockedJupiterLendChain, createMockedKaminoChain, createMockedMeteoraChain, createMockedSolanaDevnetOrca,
   orcaPositionAddress } from '../../../packages/reference-compiler/dist/index.js';
 import { JUPITER_LEND_MAINNET, KAMINO_LEND_MAINNET } from '../../../packages/action-registry/dist/index.js';
 
@@ -105,6 +105,8 @@ if (process.argv.includes('--serve')) {
     if (wall > 0) jupiterLend.advanceTime(wall);
     return jupiterLend;
   };
+  // BUILD-FLOFI-CLAIM-AND-YIELD-AUTOMATION-001: the registered Meteora pool, with synthetic bins; created on first use.
+  let meteora = null; const meteoraChain = () => meteora ??= createMockedMeteoraChain();
   const server = createServer(async (req, res) => {
     try {
       if (req.method === 'GET' && req.url === '/') { res.end('MOCKED Solana Devnet / Orca harness'); return; }
@@ -134,6 +136,21 @@ if (process.argv.includes('--serve')) {
           const result = await (req.url === '/kamino-rpc' ? kaminoChain() : jupiterLendChain()).rpc(value.method, value.params ?? []);
           res.end(json({ jsonrpc: '2.0', id: value.id, result }));
         } catch (cause) { res.end(json({ jsonrpc: '2.0', id: value.id, error: { code: cause?.rpc ?? -32000, message: String(cause?.message ?? 'MOCK_RPC_DENIED') } })); }
+        return;
+      }
+      if (req.url === '/meteora-control') {
+        let result = true;
+        if (value.action === 'reset') { meteora = null; meteoraChain().fund(value.owner, BigInt(value.lamports ?? '3000000000'), BigInt(value.usdc ?? '50000000')); }
+        else if (value.action === 'seed') result = meteoraChain().seedPosition({ owner: value.owner, tickLower: meteoraChain().activeBin - 20, tickUpper: meteoraChain().activeBin + 20, amountX: BigInt(units(value.amountX)), amountY: BigInt(units(value.amountY)), feeX: BigInt(units(value.feeX)), feeY: BigInt(units(value.feeY)) });
+        else if (value.action === 'sent') result = meteoraChain().state.sent.length;
+        else if (value.action === 'exists') result = meteoraChain().state.world.positions.has(value.address);
+        else throw new Error('MOCK_CONTROL_DENIED');
+        res.setHeader('content-type', 'application/json'); res.end(json({ result })); return;
+      }
+      if (req.url === '/meteora-rpc') {
+        res.setHeader('content-type', 'application/json');
+        try { res.end(json({ jsonrpc: '2.0', id: value.id, result: await meteoraChain().rpc(value.method, value.params ?? []) })); }
+        catch (cause) { res.end(json({ jsonrpc: '2.0', id: value.id, error: { code: cause?.rpc ?? -32000, message: String(cause?.message ?? 'MOCK_RPC_DENIED') } })); }
         return;
       }
       if (req.url === '/control' || req.url === '/mainnet-control') {

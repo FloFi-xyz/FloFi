@@ -255,3 +255,17 @@ describe('P01 Solana swap card: exact mints from the verified catalog search', (
     expect(() => selectCryptoToken(selectCryptoNetwork('transfer', 'Solana'), 'source', BONK)).toThrow('ACTION_TOKEN_UNSUPPORTED');
   });
 });
+describe('the two protocols that have SOL/USDC on Solana', () => {
+  const orca = selectCryptoNetwork('pool', 'Solana'), meteora = { ...orca, pool: 'Meteora DLMM' as const }, input = { amount: '0.01', secondAmount: '1', rangeUnit: 'PRICE' as const, lower: '118', upper: '128', slippage: '100' };
+  it('Solana is offered once, as Orca; Meteora is a choice of its card, kept through every read of the step', () => {
+    expect(cryptoNetworks('pool', 'mainnet').filter(item => item.network === 'Solana').map(item => item.provider)).toEqual(['Orca Whirlpools']); expect(orca).not.toHaveProperty('pool');
+    const protocols = (value: unknown) => (value as { adapterConstraints: { protocols: string[] } }).adapterConstraints.protocols, node = createCryptoActionNode('node-001', { selection: meteora, ...input }); expect(protocols(node)).toEqual(['meteora-dlmm']);
+    const read = cryptoInputOf(node)!; expect(read.selection).toEqual(meteora); expect(protocols(createCryptoActionNode('node-001', { ...read, amount: '0.02' }))).toEqual(['meteora-dlmm']);
+    expect(selectCryptoToken(meteora, 'source', 'SOL')).toEqual(meteora); expect(selectCryptoNetwork('pool', 'Solana', meteora)).toEqual(meteora); expect(selectCryptoNetwork('pool', 'Base', meteora)).not.toHaveProperty('pool');
+    expect(cryptoInputOf(createCryptoActionNode('node-001', { selection: orca, ...input }))!.selection).toEqual(orca);
+  });
+  it('is no choice anywhere else, and a range wider than one position is refused, never narrowed', () => {
+    for (const other of [{ ...meteora, network: 'Solana Devnet' }, { ...meteora, network: 'Base' }, { ...meteora, action: 'swap' as const }, { ...meteora, pool: 'Raydium' as never }]) expect(validCryptoSelection(other)).toBe(false);
+    expect(validCryptoSelection(meteora)).toBe(true); expect(() => createCryptoActionNode('node-001', { selection: meteora, ...input, lower: '50', upper: '300' })).toThrow('METEORA_PRICE_RANGE_TOO_WIDE');
+  });
+});

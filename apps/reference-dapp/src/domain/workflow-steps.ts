@@ -9,7 +9,7 @@ import { solanaSwapDetails, solanaSwapLabels, type SolanaSwapInput } from './jup
 import { routerDetails, routerInputOf, ROUTER_NETWORK_OPTIONS, ROUTER_ROUTING_LABEL, type RouterBridgeInput, type RouterNetwork } from './router-authoring';
 import { universalBridgeDetails, universalInputOf, UNIVERSAL_BRIDGE_ROUTING_LABEL, type UniversalBridgeInput } from './universal-bridge-authoring';
 import { borrowDetails, lendingProfileFor, repayDetails, supplyDetails, withdrawDetails, type SupplyInput, type WithdrawInput } from './supply-authoring';
-import { aaveEnvironment, orcaLiquidityProfile } from '@defi-workflow-engine/action-registry';
+import { aaveEnvironment } from '@defi-workflow-engine/action-registry';
 import { uniswapLiquidityDetails, uniswapLiquidityInputOf, type UniswapLiquidityInput } from './uniswap-liquidity-authoring';
 import { solanaLiquidityDetails, solanaLiquidityInputOf, type SolanaLiquidityInput } from './solana-liquidity-authoring';
 import { lendingDetails, type LendingInput } from './lending-authoring';
@@ -17,6 +17,7 @@ import { catalogSwapDetails, type CatalogSwapNetwork } from './catalog-swap-auth
 import { robinhoodLiquidityDetails, robinhoodLiquidityInputOf, type RobinhoodLiquidityInput } from './robinhood-liquidity-authoring';
 import { transferDetails, type RobinhoodTransferInput } from './robinhood-transfer-authoring';
 import { networkIdentity } from './network-registry';
+import type { LiquidityPositionProtocol } from './liquidity-positions';
 import { solanaLendingDetails, type SolanaLendingDetails, type SolanaLendingInput } from './solana-lending-authoring';
 
 /**
@@ -49,7 +50,7 @@ export type StepDetail =
    * BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: an existing position's management operation, read from the node's canonical marker (collect, remove a
    * share, exit, exit and close). Never a deposit: it is described, explained and simulated as that operation, and no authoring command re-creates it.
    */
-  | { readonly type: 'LIQUIDITY_POSITION'; readonly protocol: 'UNISWAP_V3' | 'ORCA'; readonly chain: string; readonly network: string; readonly tokenA: string;
+  | { readonly type: 'LIQUIDITY_POSITION'; readonly protocol: LiquidityPositionProtocol; readonly chain: string; readonly network: string; readonly tokenA: string;
       readonly tokenB: string; readonly fee: number; readonly management: ConcentratedLiquidityManagement }
   /** BUILD-BASE-001: a transfer (native ETH, or a catalog token on a catalog network) to the connected owner or an explicit recipient. */
   | { readonly type: 'TRANSFER'; readonly input: RobinhoodTransferInput }
@@ -132,8 +133,8 @@ function describe(node: Node, workflow: Workflow, context: ReviewContext): Descr
   if (rhPool) return { kind: 'LIQUIDITY', detail: { type: 'CATALOG_LIQUIDITY', input: robinhoodLiquidityInputOf(rhPool), lowerPrice: rhPool.lowerPrice,
     upperPrice: rhPool.upperPrice, priceUnit: rhPool.priceUnit, fullRange: rhPool.fullRange }, protocol: rhPool.provider, network: rhPool.network, testFunds: false };
   const orca = read(() => solanaLiquidityDetails(node));
-  if (orca?.management) return { kind: 'LIQUIDITY', detail: { type: 'LIQUIDITY_POSITION', protocol: 'ORCA', chain: node.chainId, network: orca.network,
-    tokenA: orcaLiquidityProfile(node.chainId)?.token0.symbol ?? 'SOL', tokenB: orca.tokenB, fee: orcaLiquidityProfile(node.chainId)?.feeTier ?? 0, management: orca.management },
+  if (orca?.management) return { kind: 'LIQUIDITY', detail: { type: 'LIQUIDITY_POSITION', protocol: orca.provider === 'Meteora DLMM' ? 'METEORA' : 'ORCA', chain: node.chainId, network: orca.network,
+    tokenA: 'SOL', tokenB: orca.tokenB, fee: orca.feeTier, management: orca.management },
     protocol: orca.provider, network: orca.network, testFunds: orca.network === 'Solana Devnet' };
   if (orca) return { kind: 'LIQUIDITY', detail: { type: 'ORCA_LIQUIDITY', input: solanaLiquidityInputOf(orca), lowerPrice: orca.lowerPrice, upperPrice: orca.upperPrice },
     protocol: orca.provider, network: orca.network, testFunds: orca.network === 'Solana Devnet' };

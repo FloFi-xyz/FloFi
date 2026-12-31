@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY as PROFILE } from '@defi-workflow-engine/action-registry';
-import { decodeOrcaPosition, decodeRpcAccount, decodeSplTokenAccount, decodeToken2022Account, decodeWhirlpool, orcaLiquidityAmounts, orcaPositionAddress,
+import { decodeOrcaPosition, decodeRpcAccount, decodeSplTokenAccount, decodeToken2022Account, decodeWhirlpool, orcaLiquidityAmounts, orcaLiquidityTickArray, orcaPositionAddress, orcaPositionFees,
   orcaPositionTokenAccount, orcaPriceFromSqrtPrice, orcaSqrtPriceAtTick, readSolanaAccounts, verifySolanaCluster, type SolanaRpc } from '@defi-workflow-engine/reference-compiler';
 import { liquidityPositionOperations, type LiquidityPositionView } from '../domain/liquidity-positions.ts';
 import { positionRange } from '../domain/pool-range.ts';
@@ -56,6 +56,24 @@ export async function positionCertificates(rpc: SolanaRpc, owner: string): Promi
   if (!results.length) throw invalid();
   return { candidates: results.flatMap(result => result.candidates), partial: results.length !== programIds.length || results.some(result => result.partial),
     slot: Math.max(...results.map(result => result.slot)), chain: PROFILE.chain, network: PROFILE.network };
+}
+/**
+ * BUILD-FLOFI-CLAIM-AND-YIELD-AUTOMATION-001: what collecting each of these positions would pay now. The program records fees only when a position is touched, so what it recorded is often nothing while
+ * fees wait. The pool, the positions and the ticks at both edges are read at one slot; a position whose fees could not be worked out is left out, and stays known by what was recorded.
+ */
+async function orcaFees(rpc: SolanaRpc, minimumSlot: number, positions: readonly { readonly address: string; readonly tickLower: number; readonly tickUpper: number }[]): Promise<ReadonlyMap<string, readonly [string, string]>> {
+  const found = new Map<string, readonly [string, string]>(), { address: pool, tickSpacing } = PROFILE.pool;
+  if (!positions.length) return found;
+  // One read holds up to 100 accounts: the pool, and three for each position.
+  if (positions.length > 30) return new Map([...await orcaFees(rpc, minimumSlot, positions.slice(0, 30)), ...await orcaFees(rpc, minimumSlot, positions.slice(30))]);
+  const arrays = positions.map(({ tickLower, tickUpper }) => [orcaLiquidityTickArray(pool, tickLower, tickSpacing), orcaLiquidityTickArray(pool, tickUpper, tickSpacing)] as const), keys = [...new Set([pool, ...positions.map(({ address }) => address), ...arrays.flat()])];
+  try {
+    const { accounts } = await readSolanaAccounts((method, params) => rpc(method, [params[0], { ...params[1] as object, minContextSlot: minimumSlot }]), keys), at = (key: string) => { const account = accounts[keys.indexOf(key)]; if (!account || account.owner !== PROFILE.programs.whirlpool) throw invalid(); return account.data; };
+    for (const [i, { address }] of positions.entries()) {
+      try { const [a, b] = orcaPositionFees(at(pool), at(address), at(arrays[i]![0]), at(arrays[i]![1]), tickSpacing); found.set(address, [a.toString(), b.toString()]); } catch { /* Known by what was recorded. */ }
+    }
+  } catch { /* The same, for all of them. */ }
+  return found;
 }
 /** Standalone position certificates in this wallet on the registered pool. Bundled NFTs are outside this scan's scope. */
 export async function orcaPositions(rpc: SolanaRpc, owner: string, now: Date, value: ValuePositionAsset, certificates?: PositionCertificates):
@@ -117,7 +135,7 @@ export async function orcaPositions(rpc: SolanaRpc, owner: string, now: Date, va
         lowerPrice: price(orcaSqrtPriceAtTick(position.tickLowerIndex)), upperPrice: price(orcaSqrtPriceAtTick(position.tickUpperIndex)),
         currentPrice: price(BigInt(pool.sqrtPrice)), rangeState: amounts.state === 'IN_RANGE' ? 'IN_RANGE' : amounts.state === 'BELOW_RANGE' ? 'BELOW_RANGE' : 'ABOVE_RANGE',
         liquidity: liquidity.toString(), principal: [amounts.amount0.toString(), amounts.amount1.toString()], recordedOwed,
-        // Fees accrued since the last checkpoint are credited only on chain (update_fees_and_rewards); the Review's simulation states them exactly.
+        // Read apart, with the ticks of its range (`orcaFees`).
         collectable: null, status: liquidity > 0n ? 'OPEN' : 'EMPTY', manageable,
         operations: liquidityPositionOperations({ manageable, liquidity: liquidity.toString(), recordedOwed, collectable: null }),
         observedAt: now.toISOString(), observedAtHeight: snapshot.slot };
@@ -128,6 +146,11 @@ export async function orcaPositions(rpc: SolanaRpc, owner: string, now: Date, va
             ...owed !== '0' && { recordedOwedUnits: owed } })),
       });
     } catch { partial = true; }
+  }
+  const views = [...positions.values()].flatMap(({ id, liquidity }) => liquidity && BigInt(liquidity.liquidity) > 0n ? [{ id, address: orcaPositionAddress(id), tickLower: liquidity.tickLower, tickUpper: liquidity.tickUpper }] : []), fees = await orcaFees(rpc, snapshot.slot, views);
+  for (const { id, address } of views) {
+    const position = positions.get(id)!, view = position.liquidity!, collectable = fees.get(address);
+    if (collectable) positions.set(id, { ...position, liquidity: { ...view, collectable, operations: liquidityPositionOperations({ manageable: view.manageable, liquidity: view.liquidity, recordedOwed: view.recordedOwed, collectable }) } });
   }
   return { status: partial || otherPools ? 'PARTIAL' : 'COMPLETE', positions: [...positions.values()], observedAt: now.toISOString(), ...otherPools && !partial ? { otherPools } : {} };
 }

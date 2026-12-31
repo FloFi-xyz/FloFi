@@ -104,12 +104,12 @@ const BATCH_PAYMENT_REJECTION_PT: typeof BATCH_PAYMENT_REJECTION_EN = {
  * Review. Nothing is removed or collected until the owner reviews, confirms and signs in their own wallet. The same copy in every scope (the
  * engineering scope keeps its own Solana Devnet copy above for its Devnet path).
  */
-export type PositionRefusal = 'POOL_NOT_VERIFIED' | 'LEGACY_POSITION_TOKEN' | 'DELEGATED_POSITION_TOKEN' | 'REWARDS_UNSUPPORTED' | 'READ_ONLY_PROTOCOL' | 'LIQUIDITY_LOCKED' | 'NOTHING_TO_COLLECT' | 'NO_LIQUIDITY'
+export type PositionRefusal = 'POOL_NOT_VERIFIED' | 'LEGACY_POSITION_TOKEN' | 'DELEGATED_POSITION_TOKEN' | 'REWARDS_UNSUPPORTED' | 'READ_ONLY_PROTOCOL' | 'LIQUIDITY_LOCKED' | 'POSITION_TOO_LONG' | 'DELEGATED_POSITION' | 'POSITION_LOCKED' | 'NOTHING_TO_COLLECT' | 'NO_LIQUIDITY'
   | 'OPERATION_UNAVAILABLE';
 const LIFECYCLE_EN = {
-  walletRequired: (family: 'eip155' | 'solana' | null): string => family === 'solana' ? 'Connect your Solana wallet so FloFi can read its Orca positions. Nothing changed.'
+  walletRequired: (family: 'eip155' | 'solana' | null): string => family === 'solana' ? 'Connect your Solana wallet so FloFi can read its positions. Nothing changed.'
     : family === 'eip155' ? 'Connect your EVM wallet so FloFi can read its Uniswap v3 positions. Nothing changed.'
-      : 'Connect the wallet that holds the position (an EVM wallet for Uniswap v3, a Solana wallet for Orca) so FloFi can read its positions. Nothing changed.',
+      : 'Connect the wallet that holds the position (an EVM wallet for Uniswap v3, a Solana wallet for Orca or Meteora) so FloFi can read its positions. Nothing changed.',
   unverified: 'FloFi reads positions only for a wallet verified or linked in your FloFi session. Verify or link the connected wallet, then ask again. Nothing changed.',
   unavailable: 'FloFi could not read your positions right now, so it cannot select one. Try again in a moment. Nothing changed.',
   partial: 'Some networks could not be read right now: positions there are not shown, and FloFi does not assume there are none.',
@@ -139,7 +139,8 @@ const LIFECYCLE_EN = {
   reason: { POOL_NOT_VERIFIED: 'its pool is not one FloFi can verify (a token outside the network’s official catalog, or a non-standard pool)',
     LEGACY_POSITION_TOKEN: 'it is held as an older Orca position token that FloFi’s verified engine does not manage',
     DELEGATED_POSITION_TOKEN: 'its Orca position token has a delegate, which FloFi does not manage',
-    REWARDS_UNSUPPORTED: 'it has Orca rewards owed, which FloFi does not collect', READ_ONLY_PROTOCOL: 'FloFi reads this protocol but prepares no action for it', LIQUIDITY_LOCKED: 'its liquidity is locked for good, so it only pays fees and rewards', NOTHING_TO_COLLECT: 'it has no liquidity and nothing owed to collect',
+    REWARDS_UNSUPPORTED: 'it has rewards owed, which FloFi does not collect', POSITION_TOO_LONG: 'it covers more prices than FloFi manages in one transaction',
+    DELEGATED_POSITION: 'another address operates it or receives its fees, which FloFi does not manage', POSITION_LOCKED: 'its liquidity is locked for now', READ_ONLY_PROTOCOL: 'FloFi reads this protocol but prepares no action for it', LIQUIDITY_LOCKED: 'its liquidity is locked for good, so it only pays fees and rewards', NOTHING_TO_COLLECT: 'it has no liquidity and nothing owed to collect',
     NO_LIQUIDITY: 'it has no liquidity left to remove', OPERATION_UNAVAILABLE: 'this operation is not available for it now' } as Readonly<Record<PositionRefusal, string>>,
   otherSteps: 'This workflow has other steps. A position is managed from a workflow that holds only its position step: remove or finish the other steps first, or start a new workflow. Nothing changed.',
   collect: (position: string) => `Collect the fees and owed tokens of your ${position}. Its liquidity stays in the position.`,
@@ -169,9 +170,9 @@ const LIFECYCLE_EN = {
 };
 export type LifecycleCopy = typeof LIFECYCLE_EN;
 const LIFECYCLE_PT: LifecycleCopy = {
-  walletRequired: family => family === 'solana' ? 'Conecte sua carteira Solana para o FloFi ler as posições dela na Orca. Nada mudou.'
+  walletRequired: family => family === 'solana' ? 'Conecte sua carteira Solana para o FloFi ler as posições dela. Nada mudou.'
     : family === 'eip155' ? 'Conecte sua carteira EVM para o FloFi ler as posições dela na Uniswap v3. Nada mudou.'
-      : 'Conecte a carteira que tem a posição (uma carteira EVM para a Uniswap v3, uma carteira Solana para a Orca) para o FloFi ler suas posições. Nada mudou.',
+      : 'Conecte a carteira que tem a posição (uma carteira EVM para a Uniswap v3, uma carteira Solana para a Orca ou a Meteora) para o FloFi ler suas posições. Nada mudou.',
   unverified: 'O FloFi só lê posições de uma carteira verificada ou vinculada à sua sessão do FloFi. Verifique ou vincule a carteira conectada e pergunte de novo. Nada mudou.',
   unavailable: 'O FloFi não conseguiu ler suas posições agora, então não consegue selecionar uma. Tente de novo em instantes. Nada mudou.',
   partial: 'Algumas redes não puderam ser lidas agora: as posições delas não aparecem, e o FloFi não supõe que não existam.',
@@ -201,7 +202,8 @@ const LIFECYCLE_PT: LifecycleCopy = {
   reason: { POOL_NOT_VERIFIED: 'o pool dela não é um que o FloFi consiga verificar (um token fora do catálogo oficial da rede, ou um pool fora do padrão)',
     LEGACY_POSITION_TOKEN: 'ela está em um token de posição antigo da Orca que o motor verificado do FloFi não gerencia',
     DELEGATED_POSITION_TOKEN: 'o token de posição da Orca dela tem um delegado, o que o FloFi não gerencia',
-    REWARDS_UNSUPPORTED: 'ela tem recompensas da Orca devidas, que o FloFi não coleta', READ_ONLY_PROTOCOL: 'o FloFi lê este protocolo, mas não prepara nenhuma ação para ele', LIQUIDITY_LOCKED: 'a liquidez dela está travada para sempre, então ela só paga taxas e recompensas', NOTHING_TO_COLLECT: 'ela não tem liquidez nem nada devido para coletar',
+    REWARDS_UNSUPPORTED: 'ela tem recompensas devidas, que o FloFi não coleta', POSITION_TOO_LONG: 'ela cobre mais preços do que o FloFi gerencia em uma transação',
+    DELEGATED_POSITION: 'outro endereço a opera ou recebe as taxas dela, o que o FloFi não gerencia', POSITION_LOCKED: 'a liquidez dela está travada por enquanto', READ_ONLY_PROTOCOL: 'o FloFi lê este protocolo, mas não prepara nenhuma ação para ele', LIQUIDITY_LOCKED: 'a liquidez dela está travada para sempre, então ela só paga taxas e recompensas', NOTHING_TO_COLLECT: 'ela não tem liquidez nem nada devido para coletar',
     NO_LIQUIDITY: 'ela não tem mais liquidez para remover', OPERATION_UNAVAILABLE: 'esta operação não está disponível para ela agora' },
   otherSteps: 'Este fluxo tem outros passos. Uma posição é gerenciada a partir de um fluxo que contém só o passo dela: remova ou conclua os outros passos primeiro, ou comece um novo fluxo. Nada mudou.',
   collect: position => `Coletar as taxas e os tokens devidos da sua ${position}. A liquidez continua na posição.`,
@@ -447,6 +449,7 @@ const EN = {
   percentOneSided: (percent: string, quote: string, base: string) =>
     `A percentage range is ±${percent}% around the current pool price, on both sides. For a range on one side of the price, give the lower and upper prices in ${quote} per ${base}.`,
   // BUILD-P1 pool conversational reliability: FloFi's own range questions and notes. Every value shown is the user's, or a verified on-chain read.
+  meteoraRangeTooWide: 'A Meteora position holds up to 70 prices here, about 7% on each side of the current price. Which narrower range should it use?',
   rangeNeeded: (quote: string, base: string, percent = true) => `Which price range should the position use? Give the lower and upper prices in ${quote} per ${base}, ${percent ? 'a percentage around the current pool price (for example ±10%), ' : ''}or ticks.`,
   rangeBoundsNeeded: (unit: 'PRICE' | 'TICK', quote: string, base: string) => unit === 'TICK' ? 'Which lower and upper ticks should the range use?'
     : `What lower and upper prices in ${quote} per ${base} should the range use?`,
@@ -734,6 +737,7 @@ const PT: CopilotCopy = {
   percentNotFound: percent => `O Flofi não encontrou ${percent}% na sua mensagem. Qual faixa percentual?`,
   percentOneSided: (percent, quote, base) =>
     `Uma faixa percentual é ±${percent}% em torno do preço atual do pool, dos dois lados. Para uma faixa de um lado só do preço, informe os preços inferior e superior em ${quote} por ${base}.`,
+  meteoraRangeTooWide: 'Uma posição na Meteora comporta até 70 preços aqui, cerca de 7% para cada lado do preço atual. Qual faixa mais estreita ela deve usar?',
   rangeNeeded: (quote, base, percent = true) => `Qual faixa de preço a posição deve usar? Informe os preços inferior e superior em ${quote} por ${base}${percent ? ', uma porcentagem em torno do preço atual do pool (por exemplo ±10%)' : ''} ou ticks.`,
   rangeBoundsNeeded: (unit, quote, base) => unit === 'TICK' ? 'Quais ticks inferior e superior a faixa deve usar?' : `Quais preços inferior e superior em ${quote} por ${base} a faixa deve usar?`,
   rangeOtherBound: (known, value, unit, quote, base) => {

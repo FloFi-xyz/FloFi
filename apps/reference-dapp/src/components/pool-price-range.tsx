@@ -76,6 +76,13 @@ export function PoolPriceRangeProvider({ children }: { children: ReactNode }) {
     const node = state.workflow.nodes.find(node => node.nodeId === nodeId);
     return node ? solanaLiquidityDetails(node)?.network ?? null : null;
   }
+  /** Two protocols have the pair on Solana: a range is only ever drawn from the price of its own pool. */
+  function solanaProvider(nodeId: string): 'Meteora DLMM' | undefined {
+    const selected = actionSetup?.id === nodeId ? actionSetup.cryptoSelection : cryptoSelections[nodeId];
+    if (selected?.action === 'pool') return selected.pool;
+    const node = state.workflow.nodes.find(node => node.nodeId === nodeId);
+    return node && solanaLiquidityDetails(node)?.provider === 'Meteora DLMM' ? 'Meteora DLMM' : undefined;
+  }
   function network(nodeId: string): UniswapLiquidityNetwork | null {
     const selected = actionSetup?.id === nodeId ? actionSetup.cryptoSelection : cryptoSelections[nodeId];
     if (selected?.action === 'pool' && (selected.network === 'Base Sepolia' || selected.network === 'Ethereum Sepolia')) return selected.network;
@@ -87,7 +94,7 @@ export function PoolPriceRangeProvider({ children }: { children: ReactNode }) {
     const selectedNetwork = network(nodeId);
     const orca = solanaNetwork(nodeId);
     const price = protocol(nodeId) === 'uniswap' ? selectedNetwork && uniswap.priceChain === uniswapLiquidityProfileFor(selectedNetwork).chain ? uniswap.price : null
-      : protocol(nodeId) === 'solana' ? solana.price && (solana.price.network ?? 'Solana Devnet') === orca ? solana.price : null : null;
+      : protocol(nodeId) === 'solana' ? solana.price && (solana.price.network ?? 'Solana Devnet') === orca && solana.price.provider === solanaProvider(nodeId) ? solana.price : null : null;
     // BUILD-SOLANA-MAINNET-001: an Orca position quotes in its own pool's token B (devUSDC on Devnet, USDC on mainnet-beta).
     const quoteToken = protocol(nodeId) === 'uniswap' || orca === 'Solana' ? 'USDC' : 'devUSDC';
     return price && validPrice(price.price) ? { ...(selectedNetwork ? { network: selectedNetwork } : {}), price: price.price, quoteToken, ...('sqrtPriceX96' in price ? { sqrtPriceX96: price.sqrtPriceX96 } : {}) } : null;
@@ -107,7 +114,7 @@ export function PoolPriceRangeProvider({ children }: { children: ReactNode }) {
     async refresh(nodeId) {
       if (reference(nodeId)) return;
       if (protocol(nodeId) === 'uniswap' && !uniswap.busy) await uniswap.fetchPrice(uniswapLiquidityProfileFor(network(nodeId) ?? 'Base Sepolia').chain);
-      if (protocol(nodeId) === 'solana' && !solana.busy) await solana.fetchPrice(solanaNetwork(nodeId) ?? undefined);
+      if (protocol(nodeId) === 'solana' && !solana.busy) await solana.fetchPrice(solanaNetwork(nodeId) ?? undefined, solanaProvider(nodeId));
     },
     edit(nodeId, percent, extent = 100) {
       if (!Number.isFinite(percent)) return;

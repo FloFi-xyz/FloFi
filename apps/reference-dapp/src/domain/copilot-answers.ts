@@ -12,6 +12,7 @@ import { copilotCopy, type CopilotLanguage } from './copilot-messages';
 import type { CopilotQuestionTopic } from './copilot-intent-v2';
 import { positionStepSentence, positionStepSummary, positionStepWallet } from './copilot-positions';
 import type { AssistantSimulation } from './assistant-answers';
+import { isSolanaPositionProtocol } from './liquidity-positions';
 
 /**
  * BUILD-COPILOT-002: read-only answers written by Flofi, never by the model. The model only classifies the question;
@@ -52,7 +53,7 @@ export function simulationFlowOf(steps: readonly WorkflowStep[]): SimulationFlow
   if (types.has('ORCA_LIQUIDITY')) return 'ORCA';
   // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: a position-management step is served by its protocol's own position runtime.
   const managed = steps.find(step => step.detail.type === 'LIQUIDITY_POSITION')?.detail;
-  if (managed?.type === 'LIQUIDITY_POSITION') return managed.protocol === 'ORCA' ? 'ORCA' : 'UNISWAP';
+  if (managed?.type === 'LIQUIDITY_POSITION') return isSolanaPositionProtocol(managed.protocol) ? 'ORCA' : 'UNISWAP';
   if (types.has('SOLANA_SWAP')) return 'SOLANA_SWAP';
   // The public swap panel also serves Robinhood Chain catalog swaps (BUILD-RH-002).
   if (steps.some(step => step.detail.type === 'EVM_SWAP' && step.detail.network !== 'Base' || step.detail.type === 'CATALOG_SWAP')) return 'PUBLIC_TESTNET';
@@ -161,9 +162,9 @@ export function stepSentence(step: WorkflowStep, language: CopilotLanguage): str
         : `between ${d.lowerPrice} and ${d.upperPrice} ${d.priceUnit}`;
       return pt ? `Adiciona liquidez concentrada na Uniswap v3 (${pool}): até ${d.input.amountA} ${d.input.tokenA} e ${d.input.amountB} ${d.input.tokenB} ${range}, com slippage máximo de ${d.input.slippage} bps. Fundos reais.`
         : `Adds concentrated liquidity on Uniswap v3 (${pool}): up to ${d.input.amountA} ${d.input.tokenA} and ${d.input.amountB} ${d.input.tokenB} ${range}, with at most ${d.input.slippage} bps slippage. Real funds.`; }
-    case 'ORCA_LIQUIDITY': { const quote = orcaQuote(d.input.network), real = d.input.network === 'Solana' ? (pt ? ' Fundos reais.' : ' Real funds.') : '';
-      return pt ? `Adiciona liquidez concentrada na Orca Whirlpools (${d.input.network}, SOL/${quote}): até ${d.input.maxSol} SOL e ${d.input.maxDevUsdc} ${quote} entre ${d.lowerPrice} e ${d.upperPrice} ${quote} por SOL, com slippage máximo de ${d.input.slippage} bps.${real}`
-        : `Adds concentrated liquidity on Orca Whirlpools (${d.input.network}, SOL/${quote}): up to ${d.input.maxSol} SOL and ${d.input.maxDevUsdc} ${quote} between ${d.lowerPrice} and ${d.upperPrice} ${quote} per SOL, with at most ${d.input.slippage} bps slippage.${real}`; }
+    case 'ORCA_LIQUIDITY': { const quote = orcaQuote(d.input.network), venue = d.input.provider ?? 'Orca Whirlpools', real = d.input.network === 'Solana' ? (pt ? ' Fundos reais.' : ' Real funds.') : '';
+      return pt ? `Adiciona liquidez concentrada na ${venue} (${d.input.network}, SOL/${quote}): até ${d.input.maxSol} SOL e ${d.input.maxDevUsdc} ${quote} entre ${d.lowerPrice} e ${d.upperPrice} ${quote} por SOL, com slippage máximo de ${d.input.slippage} bps.${real}`
+        : `Adds concentrated liquidity on ${venue} (${d.input.network}, SOL/${quote}): up to ${d.input.maxSol} SOL and ${d.input.maxDevUsdc} ${quote} between ${d.lowerPrice} and ${d.upperPrice} ${quote} per SOL, with at most ${d.input.slippage} bps slippage.${real}`; }
     // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: the staged operation the canonical marker names (collect, remove a share, exit, close), never a deposit.
     case 'LIQUIDITY_POSITION': return positionStepSentence(d, language);
     case 'LENDING_COMPOSITION': return d.role === 'SUPPLY' ? (pt ? `Faz supply de ${d.input.supply} USDC na Aave V3 como colateral para ${d.input.owner}.`

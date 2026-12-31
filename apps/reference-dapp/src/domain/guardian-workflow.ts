@@ -53,6 +53,8 @@ export const swapStep = (move: DraftMove, to: DraftToken, slippageBps: number): 
 export const bridgeStep = (move: DraftMove, to: DraftToken, names: readonly [string, string]): DraftStep => ({ moves: [move], delivers: to,
   words: preparedStep('BRIDGE', amountWords(move.units, move.token), ...names),
   strategy: { action: 'bridge', sourceNetwork: move.token.network, destinationNetwork: to.network, asset: move.token.symbol, outputAsset: to.symbol, amount: text(move) } });
+/** A bridge that delivers another asset than the one it takes: the route itself converts it. `names`: the two networks as a person knows them. */
+export const sendStep = (move: DraftMove, to: DraftToken, names: readonly [string, string]): DraftStep => ({ ...bridgeStep(move, to, names), words: preparedStep('SEND_AS', amountWords(move.units, move.token), ...names, to.symbol) });
 /** `words`: the range as the owner reads it. `feeTier`: null on Orca, whose pool alone says it (`poolFee`). */
 export function openStep(tokens: readonly [DraftToken, DraftToken], maxima: readonly [bigint, bigint], range: TickRange, feeTier: number | null, poolFee: number, slippageBps: number,
   words: BothLanguages): DraftStep {

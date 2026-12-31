@@ -490,7 +490,7 @@ export { liquidityPositionActionLabel, liquidityPositionOperationPhrase } from '
  * an estimate is shown approximately, a guaranteed minimum rounded down. `expected` null: only a lower bound exists (a collection).
  */
 function liquiditySummary(s: { phrase: string; pool: string; position: string; expected: string | null; minimum: string | null; slippageBps: number | null;
-  recipient: string; owner: string; nft: string }): SimulationLine[] {
+  recipient: string; owner: string; /** Null for a protocol whose position is no NFT. */ nft: string | null }): SimulationLine[] {
   // "Your wallet" only when the reviewed recipient IS the owner; any other recipient is shown in full (frontend-ux review).
   const own = s.recipient.toLowerCase() === s.owner.toLowerCase();
   return [
@@ -499,7 +499,7 @@ function liquiditySummary(s: { phrase: string; pool: string; position: string; e
     ...s.minimum !== null ? [{ label: s.expected !== null ? 'Minimum you receive' : 'You receive, at least', value: s.minimum, amount: 'down' as const }] : [],
     ...s.slippageBps !== null ? [{ label: 'Slippage', value: percentOfBps(s.slippageBps) }] : [],
     { label: 'Recipient', value: own ? `Your wallet · ${s.recipient.length > 16 ? `${s.recipient.slice(0, 6)}…${s.recipient.slice(-4)}` : s.recipient}` : s.recipient },
-    { label: 'Position NFT', value: s.nft }, { label: 'Wallet requests', value: '1' },
+    ...s.nft === null ? [] : [{ label: 'Position NFT', value: s.nft }], { label: 'Wallet requests', value: '1' },
   ];
 }
 const rangeStateLabel: Readonly<Record<string, string>> = { IN_RANGE: 'In range', BELOW_RANGE: 'Out of range (below)', ABOVE_RANGE: 'Out of range (above)' };
@@ -946,23 +946,25 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
       const s = step(q.nodeId), sim = q.simulationResult, opening = q.operation === 'OPEN';
       // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: COLLECT moves fees only (liquidity unchanged); a withdrawal returns principal and collects fees.
       const operation: string = q.operation, collecting = operation === 'COLLECT';
+      const meteora = q.format === 'flofi.meteora-liquidity-review.v1', protocol = meteora ? 'METEORA' as const : 'ORCA' as const, provider = meteora ? 'Meteora DLMM' : 'Orca Whirlpools';
       const sym0 = solanaSymbol(q.token0.symbol, q.cluster), sym1 = solanaSymbol(q.token1.symbol, q.cluster);
       const amounts = collecting ? [simulationAmount(sim.collectedFeesA, q.token0.decimals, sym0), simulationAmount(sim.collectedFeesB, q.token1.decimals, sym1)]
         : [simulationAmount(opening ? sim.depositedA : sim.withdrawnPrincipalA, q.token0.decimals, sym0), simulationAmount(opening ? sim.depositedB : sim.withdrawnPrincipalB, q.token1.decimals, sym1)];
-      result(s, null, amounts.every(Boolean) ? `${collecting ? '≥ ' : ''}${amounts.join(' + ')}` : null, 'Orca Whirlpools', null, q.intent.slippageBps);
+      result(s, null, amounts.every(Boolean) ? `${collecting ? '≥ ' : ''}${amounts.join(' + ')}` : null, provider, null, q.intent.slippageBps);
       if (s) s.resultLabel = opening ? 'Expected pool contribution' : collecting ? 'Fees collected, at least' : 'Expected withdrawal';
       if (s && !opening) {
         const share = operation === 'EXIT' ? '100%' : q.partBps !== null ? percentOfBps(q.partBps) : null, mint = q.accounts.positionMint;
         s.action = liquidityPositionActionLabel(operation, operation === 'EXIT');
         s.input = share ? `${share} · ${mint}` : mint; s.networks = [q.cluster === 'devnet' ? 'Solana Devnet' : 'Solana'];
         const min = [simulationAmount(q.operationPlan.tokenA, q.token0.decimals, sym0), simulationAmount(q.operationPlan.tokenB, q.token1.decimals, sym1)];
-        if (!collecting && min.every(Boolean)) s.minimum = min.join(' + ');
+        // A Meteora withdrawal carries no minimum in its instruction: none is stated, and the Review says what can change instead.
+        if (!collecting && !meteora && min.every(Boolean)) s.minimum = min.join(' + ');
         // The Editor's Simulate result and Execute Review state the network and what happens to the position NFT (an Orca exit always closes it).
-        s.details.push({ label: 'Operation', value: liquidityPositionOperationPhrase('ORCA', operation, operation === 'EXIT') }, { label: 'Protocol', value: 'Orca Whirlpools' },
+        s.details.push({ label: 'Operation', value: liquidityPositionOperationPhrase(protocol, operation, operation === 'EXIT') }, { label: 'Protocol', value: provider },
           { label: 'Network', value: s.networks[0]! }, { label: 'Position', value: mint }, { label: 'Pool', value: `${sym0}/${sym1} · ${q.pool.feeRate / 10_000}%` },
           ...collecting ? [] : [{ label: 'Liquidity removed', value: `${q.expected.liquidity}` }, { label: 'Liquidity remaining', value: q.expected.positionLiquidityAfter }],
           { label: 'Fees collected, at least', value: `${simulationAmount(sim.collectedFeesA, q.token0.decimals, sym0) ?? '—'} + ${simulationAmount(sim.collectedFeesB, q.token1.decimals, sym1) ?? '—'}` },
-          { label: 'Position NFT', value: operation === 'EXIT' ? 'Closed (account rent refunded)' : 'Stays in your wallet' },
+          ...meteora ? [] : [{ label: 'Position NFT', value: operation === 'EXIT' ? 'Closed (account rent refunded)' : 'Stays in your wallet' }],
           { label: 'Wallet requests', value: '1' });
         // B: the operation is the summary's first row; how the figures are built is a Technical detail; real funds stay visible.
         const fees = `${simulationAmount(sim.collectedFeesA, q.token0.decimals, sym0) ?? '—'} + ${simulationAmount(sim.collectedFeesB, q.token1.decimals, sym1) ?? '—'}`;
@@ -971,15 +973,16 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
           const shownA = simulationAmount(units(a), q.token0.decimals, sym0), shownB = simulationAmount(units(b), q.token1.decimals, sym1);
           return shownA && shownB ? `${shownA} + ${shownB}` : null;
         };
-        s.summary = liquiditySummary({ phrase: liquidityPositionOperationPhrase('ORCA', operation, operation === 'EXIT'),
-          pool: `Orca Whirlpools · ${s.networks[0]!} · ${sym0}/${sym1} · ${q.pool.feeRate / 10_000}%`,
+        s.summary = liquiditySummary({ phrase: liquidityPositionOperationPhrase(protocol, operation, operation === 'EXIT'),
+          pool: `${provider} · ${s.networks[0]!} · ${sym0}/${sym1} · ${q.pool.feeRate / 10_000}%`,
           position: `${mint.length > 12 ? `${mint.slice(0, 4)}…${mint.slice(-4)}` : mint}${share ? ` · ${share}` : ''}`,
           // Like Uniswap: the estimate is the principal plus the fees collected in the same transaction; the guaranteed floor is only the principal
           // minimum the chain enforces (decrease_liquidity token minima).
           expected: collecting ? null : sum([sim.withdrawnPrincipalA, sim.collectedFeesA], [sim.withdrawnPrincipalB, sim.collectedFeesB]),
           minimum: collecting ? fees : s.minimum,
-          slippageBps: collecting ? null : q.intent.slippageBps, recipient: q.owner, owner: q.owner,
-          nft: operation === 'EXIT' ? 'Closed (account rent refunded)' : 'Stays in your wallet' });
+          slippageBps: collecting || meteora ? null : q.intent.slippageBps, recipient: q.owner, owner: q.owner,
+          nft: meteora ? null : operation === 'EXIT' ? 'Closed (account rent refunded)' : 'Stays in your wallet' });
+        if (meteora && !collecting) warn('info', 'Meteora pays each price of your position in its own token, so how much of this is SOL and how much is USDC can change until it lands. The program enforces no minimum.');
         warn('info', 'The collected amount is a lower bound: you receive at least the amount shown; fees accrued until execution are also collected.', true);
         warn('info', 'Tokens are returned to your wallet as the pool\'s own tokens; wrapped SOL is closed back to SOL in the same transaction.', true);
         if (q.cluster !== 'devnet') warn('attention', 'This uses real funds. One wallet request; FloFi never signs or sends.');
@@ -1001,7 +1004,7 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
         const rent = { label: 'Account rent refunded', value: simulationAmount(sim.rentRefundedLamports, 9, 'SOL') ?? '—', amount: 'down' as const };
         s.details.push({ label: rent.label, value: rent.value });
         // B: money that comes back to the owner is part of the short Review, beside what happens to the position NFT.
-        if (s.summary) s.summary.splice(s.summary.findIndex(line => line.label === 'Position NFT'), 0, rent);
+        if (s.summary) { const nft = s.summary.findIndex(line => line.label === 'Position NFT'); s.summary.splice(nft < 0 ? s.summary.length : nft, 0, rent); }
       }
       break;
     }
