@@ -47,7 +47,9 @@ describe('get_approval_status description', () => {
     } finally { vi.unstubAllEnvs(); }
     const tool = ((listed.result as { tools: { name: string; description: string }[] }).tools).find(t => t.name === 'get_approval_status')!;
     expect(tool.description).toContain('Resume is possible only while `workflowRun.resumable` is true');
-    expect(tool.description).toContain('PARTIAL: they stay done; a later step may have been sent and failed');
+    // BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: PARTIAL may hold only a bridge that was sent and still settles, which is never a completed step.
+    expect(tool.description).toContain("an earlier step reconciled and stays done, or was sent and is still being checked (PARTIAL: read each step's state; a later step may have been sent and failed)");
+    expect(tool.description).toMatch(/STEP_DELIVERED is a bridge whose delivery is verified and that still settles: never report it, or the workflow, as completed/);
     expect(tool.description).toContain('WALLET_BATCH_OUTCOME_UNKNOWN');
     // Never an unconditional resume offer, never "nothing later was submitted".
     expect(tool.description).not.toMatch(/\(resume or end\)|nothing later|nothing more was sent/i);
