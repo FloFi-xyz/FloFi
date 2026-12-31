@@ -26,13 +26,13 @@ import { discoverEvmNonce, evmNonceUnusedAt, legacyUnprovenApproval, sameEvmInte
 import { readNotAnswered } from './public-testnet-rpc.ts';
 import { overrunNote } from './uniswap-network-fee.ts';
 import { createHash, randomBytes } from 'node:crypto';
-import { ARBITRUM_ONE, ARBITRUM_ONE_TRANSFER, BASE_MAINNET_TRANSFER, catalogAsset, ETHEREUM_MAINNET_TRANSFER, ROBINHOOD_MAINNET_TRANSFER, catalogPoolOn, resolveWorkflowCapability, UNISWAP_V3_BASE_SEPOLIA_LIQUIDITY as BASE_PROFILE, UNISWAP_V3_ROBINHOOD as ROBINHOOD,
+import { EVM_NETWORKS, ARBITRUM_ONE, catalogAsset, catalogPoolOn, resolveWorkflowCapability, UNISWAP_V3_BASE_SEPOLIA_LIQUIDITY as BASE_PROFILE, UNISWAP_V3_ROBINHOOD as ROBINHOOD,
   uniswapCatalogDeployment, uniswapLiquidityProfile, type AssetCatalog, type CanonicalAsset, type UniswapPoolProfile } from '@defi-workflow-engine/action-registry';
 import { createBaseSepoliaReviewContext, validateAuthoringWorkflow, validateUniswapLiquidityWorkflow } from '@defi-workflow-engine/reference-linter';
 import { UNISWAP_SELECTORS as SEL, UNISWAP_TOPICS as TOPIC, decodeUniswapApprove, decodeUniswapMint, decodeUniswapMintResult, decodeUniswapPosition,
   encodeUniswapApprove, encodeUniswapMint, uniswapComposition, uniswapMinimum, uniswapQuotePriceAtSqrt, uniswapQuotePriceAtTick, uniswapRangeState,
   type UniswapRangeState } from '@defi-workflow-engine/reference-compiler';
-import { hashArtifactBytes, l1FeeReviewBound, networkFeeWithinAuthorization, readConcentratedLiquidity, readConcentratedLiquidityManagement,
+import { evmNativeAsset, hashArtifactBytes, l1FeeReviewBound, networkFeeWithinAuthorization, readConcentratedLiquidity, readConcentratedLiquidityManagement,
   type EvidenceBundle, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { validateArtifact } from '@defi-workflow-engine/workflow-contracts/schemas';
 import { utf8, type ExecutionStorage } from '@defi-workflow-engine/reference-executor';
@@ -153,8 +153,7 @@ const runChainMatches = (id: string, chainId: number) => catalogRun(id) ? id.sta
 
 function fail(code: string): never { throw new Error(code); }
 /** The confirmation depth a transfer on the same mainnet waits for (BUILD-FLOFI-FINOPS-AUTOMATED-SYNC-002 P0). */
-export const MAINNET_LIQUIDITY_CONFIRMATIONS: Readonly<Record<number, number>> = Object.freeze(Object.fromEntries([BASE_MAINNET_TRANSFER, ARBITRUM_ONE_TRANSFER,
-  ETHEREUM_MAINNET_TRANSFER, ROBINHOOD_MAINNET_TRANSFER].map(transfer => [transfer.chainId, transfer.minimumConfirmations])));
+export const MAINNET_LIQUIDITY_CONFIRMATIONS: Readonly<Record<number, number>> = Object.freeze(Object.fromEntries(EVM_NETWORKS.profiles.map(({ chainId, confirmations }) => [chainId, confirmations])));
 function isObject(value: unknown): value is Record<string, unknown> { return !!value && typeof value === 'object' && !Array.isArray(value); }
 function hex(value: unknown): string { if (typeof value !== 'string' || !/^0x[0-9a-fA-F]*$/.test(value)) fail('UNISWAP_RPC_INVALID'); return value.toLowerCase(); }
 function quantity(value: unknown): bigint { const h = hex(value); if (h === '0x') fail('UNISWAP_RPC_INVALID'); return BigInt(h); }
@@ -633,7 +632,7 @@ export function createUniswapLiquidityService(input: { readonly storage: Executi
     const reconciliation = { balances: [{ asset: asset0, amount: balance0.toString() }, { asset: asset1, amount: balance1.toString() }],
       allowances: [{ asset: asset0, amount: allowance0.toString() }, { asset: asset1, amount: allowance1.toString() }], debt: [],
       positions: [{ asset: { chainId: profile.chain, address: profile.positionManager, decimals: 0 }, amount: '1' }],
-      fees: [{ asset: { chainId: profile.chain, nativeId: 'ETH', decimals: 18 }, amount: fees.toString() }],
+      fees: [{ asset: evmNativeAsset(profile.chain), amount: fees.toString() }],
       residualAssets: [{ asset: asset0, amount: balance0.toString() }, { asset: asset1, amount: balance1.toString() }],
       ownership: [{ chainId: profile.chain, address: record.owner }],
       limitations: [provenance === 'PUBLIC_TESTNET' ? 'PUBLIC_TESTNET_ONLY' : provenance === 'PUBLIC_MAINNET' ? 'OWNER_WALLET_MAINNET' : 'MOCKED_CHAIN_ONLY',

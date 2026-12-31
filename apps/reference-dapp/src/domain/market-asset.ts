@@ -5,19 +5,15 @@
  * and the asset's contract (or the network's native coin) — never by its ticker. Informational only: no quote, simulation, review, signature or
  * execution reads these values. This module holds no key and no endpoint, so the browser may import it.
  */
-import { SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
+import { EVM_NETWORKS, SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
 import { BITCOIN_MAINNET } from '@defi-workflow-engine/workflow-contracts';
 
 /**
  * The networks whose assets can be looked up, by chain: CoinGecko's asset platform (contract lookups) and the platform's native coin, as
- * CoinGecko's own `/asset_platforms` lists them (read 2026-12-07: ethereum 1, base 8453, arbitrum-one 42161 and robinhood 4663 have the native
- * coin `ethereum`; solana has `solana`). Bitcoin has no contracts; its native coin is `bitcoin`. Test networks have no market data.
+ * CoinGecko's own `/asset_platforms` lists them. An EVM mainnet's are in its profile (`EVM_NETWORKS`); solana has `solana`. Bitcoin has no contracts; its native coin is `bitcoin`. Test networks have no market data.
  */
 export const MARKET_ASSET_PLATFORMS: Readonly<Record<string, { readonly platform: string | null; readonly native: string }>> = Object.freeze({
-  'eip155:1': { platform: 'ethereum', native: 'ethereum' },
-  'eip155:8453': { platform: 'base', native: 'ethereum' },
-  'eip155:42161': { platform: 'arbitrum-one', native: 'ethereum' },
-  'eip155:4663': { platform: 'robinhood', native: 'ethereum' },
+  ...Object.fromEntries(EVM_NETWORKS.profiles.flatMap(({ chain, pricing: { coinGecko } }) => coinGecko ? [[chain, { platform: coinGecko.platform, native: coinGecko.native }]] : [])),
   [SOLANA_MAINNET_CHAIN]: { platform: 'solana', native: 'solana' },
   [BITCOIN_MAINNET]: { platform: null, native: 'bitcoin' },
 });

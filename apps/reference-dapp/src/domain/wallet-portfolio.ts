@@ -15,10 +15,11 @@
  */
 import { displayTokenAmount } from './token-amount-display';
 import { usdAmount } from './usd-estimate';
+import type { EvmNetworkKey } from '@defi-workflow-engine/action-registry';
 
 export type PortfolioLanguage = 'EN' | 'PT';
 export type PortfolioEcosystem = 'evm' | 'solana';
-export type PortfolioNetworkId = 'ethereum' | 'base' | 'arbitrum-one' | 'robinhood' | 'solana';
+export type PortfolioNetworkId = EvmNetworkKey | 'solana';
 /** `PUBLIC_MAINNET`: read from the network's public mainnet. `MOCKED`: a loopback test harness — never presented as live. */
 export type PortfolioProvenance = 'PUBLIC_MAINNET' | 'MOCKED';
 /** `NOT_ENABLED`: this deployment does not enable the network (nothing was read). `UNAVAILABLE`: enabled, but the read failed. */

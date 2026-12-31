@@ -23,7 +23,7 @@
 import { EIP7702_DELEGATE_NAMES, erc7710, nativeRecipientRefusal, rpcRecord, rpcHash, supplyHex, supplyHash, supplyArtifactHash, nativeTransferProfile,
   type NativeTransferReview, type TransferRpc } from '@defi-workflow-engine/reference-compiler';
 import { transferL1FeeOracle } from '@defi-workflow-engine/action-registry';
-import { hashJournalBytes, type EvidenceBundle, type ExecutionJournal } from '@defi-workflow-engine/workflow-contracts';
+import { evmNativeAsset, hashJournalBytes, type EvidenceBundle, type ExecutionJournal } from '@defi-workflow-engine/workflow-contracts';
 
 export type TransferChainAttempt = { nonce: string; transactionHash: string | null; preparedAtBlock: number };
 export type TransferObservation = { verdict: 'RECONCILED' | 'DIVERGENT' | 'INCONCLUSIVE'; reason: string;
@@ -245,7 +245,7 @@ export function buildNativeTransferEvidence(input: { id: string; review: NativeT
   const head = hashJournalBytes(new TextEncoder().encode(JSON.stringify(input.journal))).at(-1);
   if (!head) throw new Error('TRANSFER_JOURNAL_EMPTY');
   const profile = nativeTransferProfile(review.chain);
-  const nativeAsset = { chainId: profile.chain, nativeId: 'ETH', decimals: 18 };
+  const nativeAsset = evmNativeAsset(profile.chain);
   const publicExecution = { network: profile.network, chainId: profile.chainId, explorer: profile.explorer, officialSource: profile.officialSource,
     account: review.account, recipient: review.recipient, value: review.value, nonce: review.nonce, transactionHash: o.receipt.transactionHash,
     explorerUrl: `${profile.explorer}/tx/${String(o.receipt.transactionHash)}`, ...o.facts, provenance: input.provenance, ownerInitiated: input.ownerInitiated,

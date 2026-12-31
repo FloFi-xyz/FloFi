@@ -16,7 +16,7 @@
  * Tokens whose contract answers like a receipt (an Aave-style aToken or debt token, a vault share, a lending or pool share) are RECEIPT: listed, never
  * added to a total, because they stand for a position. That answer is the contract's own word, so it can only take a token OUT of the totals.
  */
-import { JUPITER_SOLANA_MAINNET, SOLANA_LENDING_SYSTEM, TOKEN_2022_EXTENSIONS, type AssetCatalog } from '@defi-workflow-engine/action-registry';
+import { EVM_NETWORKS, JUPITER_SOLANA_MAINNET, SOLANA_LENDING_SYSTEM, TOKEN_2022_EXTENSIONS, type AssetCatalog } from '@defi-workflow-engine/action-registry';
 import { decodeSplMint, findProgramAddress, publicKeyBytes, readSolanaAccounts, type DecodedMint, type RawSolanaAccount } from '@defi-workflow-engine/reference-compiler';
 import type { PortfolioDisplayBasis, PortfolioNetwork, PortfolioNetworkId, WalletPortfolio } from '../domain/wallet-portfolio.ts';
 import { shortAddress } from '../domain/wallet-portfolio.ts';
@@ -27,6 +27,8 @@ import { addressWord, decodeAggregate3, encodeAggregate3, MULTICALL3, outsideMin
 
 type Env = Readonly<Record<string, string | undefined>>;
 type IndexedNetwork = Exclude<CatalogNetworkId, 'robinhood'>;
+/** Whether the provider serves this network: its profile names the provider's subdomain. */
+const indexed = (network: CatalogNetworkId): network is IndexedNetwork => EVM_NETWORKS.named(network)!.rpc.alchemy !== null;
 export type DiscoveredToken = {
   readonly networkId: PortfolioNetworkId; readonly chain: string;
   /** Lowercase contract, or mint. */ readonly address: string;
@@ -59,8 +61,6 @@ const CODE = /^[A-Z][A-Z0-9_]{2,80}$/, ADDRESS = /^0x[0-9a-fA-F]{40}$/, BALANCE 
 const codeOf = (error: unknown, fallback: string) => error instanceof Error && CODE.test(error.message) ? error.message : fallback;
 
 // ── The indexer (candidate addresses only) ──────────────────────────────────────────────────────────────────────────────────────
-/** Alchemy's fixed hosts of the networks it serves for this deployment's key (the History's, `wallet-activity.ts`). */
-const ALCHEMY: Readonly<Record<IndexedNetwork, string>> = Object.freeze({ ethereum: 'eth-mainnet', base: 'base-mainnet', 'arbitrum-one': 'arb-mainnet' });
 /** Discovery's own share of the key per minute in this server instance: the key also serves the History and the bridge's read failover. */
 export const DISCOVERY_CALLS_PER_MINUTE = 60;
 const calls: number[] = [];
@@ -77,7 +77,7 @@ export function alchemyTokenIndexer(env: Env, fetcher: typeof fetch = fetch): To
   if (!key) return null;
   return async (network, owner, pageKey, signal) => {
     admitCall();
-    const response = await fetcher(`https://${ALCHEMY[network]}.g.alchemy.com/v2`, { method: 'POST', cache: 'no-store', redirect: 'error',
+    const response = await fetcher(`https://${EVM_NETWORKS.named(network)!.rpc.alchemy}.g.alchemy.com/v2`, { method: 'POST', cache: 'no-store', redirect: 'error',
       signal: AbortSignal.any([AbortSignal.timeout(8_000), signal]), headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'alchemy_getTokenBalances', params: [owner, 'erc20', { maxCount: PAGE, ...pageKey ? { pageKey } : {} }] }) });
     if (response.status === 429) throw new Error('DISCOVERY_PROVIDER_RATE_LIMITED');
@@ -392,8 +392,9 @@ export function discoverWalletTokens(read: WalletPortfolio, env: Env = process.e
     const none = (status: NetworkDiscovery['status'], code: string | null): NetworkDiscovery => ({ networkId: network.id, status, code, observedAt: null, tokens: [] });
     if (network.status === 'NOT_ENABLED') return none('UNSUPPORTED', network.code);
     if (network.status !== 'READ') return none('UNAVAILABLE', network.code);
-    if (network.id === 'robinhood') return none('UNSUPPORTED', 'DISCOVERY_NETWORK_UNSUPPORTED');
-    const id = network.id, budgetMs = Math.min(seams.budgetMs ?? BUDGET_MS, BUDGET_MS);
+    const id = network.id;
+    if (id !== 'solana' && !indexed(id)) return none('UNSUPPORTED', 'DISCOVERY_NETWORK_UNSUPPORTED');
+    const budgetMs = Math.min(seams.budgetMs ?? BUDGET_MS, BUDGET_MS);
     try {
       return await withBudget(signal => id === 'solana' ? discoverSolana(read, network, env, seams, now, signal) : discoverEvm(network, id, owner, env, seams, now, signal, budgetMs), budgetMs, 'DISCOVERY_TIMEOUT');
     } catch (error) { return none('UNAVAILABLE', codeOf(error, 'DISCOVERY_UNAVAILABLE')); }

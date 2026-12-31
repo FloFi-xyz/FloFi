@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Product projections of existing records. No quoting, fee aggregation or execution decisions. */
 import { displaySymbolFor } from './token-display';
-import { BITCOIN_MAINNET, ELEVATED_SLIPPAGE_WARNING_BPS, hashArtifactBytes, universalNetworkOfChain, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { isEvmNativeAsset, BITCOIN_MAINNET, ELEVATED_SLIPPAGE_WARNING_BPS, hashArtifactBytes, universalNetworkOfChain, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { bridgeFailureMessage } from './bridge-failure';
 import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import type { useSupply } from '../state/supply-store';
@@ -44,6 +44,7 @@ import { nativeDestinationRefund, NATIVE_DESTINATION_REFUND_NOTE } from './finan
 import { networkIdentity } from './network-registry';
 import { stockTradingRefusal } from './catalog-swap-authoring';
 import { lendingView } from './supply-authoring';
+import { nativeCoinOf, nativeUnitOf } from './network-registry.ts';
 
 /** The reviewed rate of the route input, for Review disclosure (obligation; not collected here). */
 const flofiFeeUnits = (inputAmount: string, rateBps: FloFiFeeRateBps): string => flofiFeeAmount(inputAmount, rateBps);
@@ -649,6 +650,9 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
     s.input = input ?? s.input; s.result = output; s.provider = provider; s.minimum = minimum ?? null;
     if (slippage !== undefined) s.slippage = bps(slippage);
   };
+  /** The network a step runs on, as the step itself declares it (a bridge's is its source): the coin its fee is paid in follows from that. */
+  const chainOf = (nodeId: string) => (workflow.nodes.find(node => node.nodeId === nodeId) ?? workflow.nodes.find(node => nativeCoinOf(node.chainId)))?.chainId ?? '';
+  const nativeFee = (chain: string, label: string, units: string | null, note: string | undefined, treatment: FeeTreatment) => { const coin = nativeUnitOf(chain); fee(label, units, coin.decimals, coin.symbol, note, treatment); };
   const fee = (label: string, units: string | null, decimalPlaces: number, symbol: string, note: string | undefined, treatment: FeeTreatment) => {
     const value = simulationAmount(units, decimalPlaces, symbol);
     if (value !== null) view.fees.push({ label, value, ...(note ? { note } : {}), treatment });
@@ -661,9 +665,9 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
     fee('Network fee', gas.amount, gas.token.decimals, gas.token.symbol, `Paid from your ${gas.token.symbol} to Pimlico.`, 'CEILING');
     if (s) s.details.push({ label: 'Network fee payer (Pimlico)', value: gas.feePayer }, { label: 'Network fee payment address', value: gas.paymentAddress });
   };
-  const networkFees = (f: { totalUpperBoundWei: string | null; executionFeeUpperBoundWei: string; l1FeeUpperBoundWei: string | null }) => {
-    if (f.totalUpperBoundWei !== null) fee('Maximum network fee', f.totalUpperBoundWei, 18, 'ETH', 'Includes execution and L1 data fees.', 'CEILING');
-    else { fee('Maximum execution fee', f.executionFeeUpperBoundWei, 18, 'ETH', undefined, 'CEILING'); warn('attention', 'The L1 data fee is not available; the network fee total is incomplete.'); }
+  const networkFees = (chain: string, f: { totalUpperBoundWei: string | null; executionFeeUpperBoundWei: string; l1FeeUpperBoundWei: string | null }) => {
+    if (f.totalUpperBoundWei !== null) nativeFee(chain, 'Maximum network fee', f.totalUpperBoundWei, 'Includes execution and L1 data fees.', 'CEILING');
+    else { nativeFee(chain, 'Maximum execution fee', f.executionFeeUpperBoundWei, undefined, 'CEILING'); warn('attention', 'The L1 data fee is not available; the network fee total is incomplete.'); }
   };
   const health = (s: SimulationStep | undefined, value: string | undefined) => {
     if (!s || value === undefined) return;
@@ -683,7 +687,7 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
       const reserve = lendingView(q.chain, q.asset), s = step(), amount = simulationAmount(q.amount, reserve.decimals, reserve.asset);
       result(s, amount, amount ? `${s?.action ?? 'Supply'} ${amount}` : null, 'Aave V3');
       if (s) s.resultLabel = 'Expected action';
-      for (const budget of q.manifest.gasBudgets) if ('nativeId' in budget.asset && budget.asset.nativeId === 'ETH') fee('Maximum network fee', budget.maximumAmount, budget.asset.decimals, 'ETH', undefined, 'CEILING');
+      for (const budget of q.manifest.gasBudgets) if (isEvmNativeAsset(budget.asset) && 'nativeId' in budget.asset) fee('Maximum network fee', budget.maximumAmount, budget.asset.decimals, budget.asset.nativeId, undefined, 'CEILING');
       health(s, q.borrow?.expectedPostHealthFactor ?? q.repay?.expectedPostHealthFactor ?? q.withdraw?.expectedPostHealthFactor);
       if (q.borrow) warn('attention', 'Borrowing creates variable-rate debt and changes your collateral risk.');
       break;
@@ -721,7 +725,7 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
           if (segment.protocol) s.details.push({ label: 'Route segment', value: `${segment.protocol} · ${routeNetwork(segment.fromChain)} → ${routeNetwork(segment.toChain)}` });
         }
       }
-      networkFees(q.fees);
+      networkFees(chainOf(q.nodeId), q.fees);
       const feeLabels = { INTEGRATOR: 'Provider fee', BRIDGE_RELAYER_CAPITAL: 'Bridge relayer fee', BRIDGE_DESTINATION_GAS: 'Destination delivery fee', BRIDGE_LP: 'Bridge liquidity fee', BRIDGE_OTHER: 'Bridge fee' };
       for (const f of route.fees) if (f.chainId === route.inputToken.chainId && f.token.toLowerCase() === route.inputToken.address.toLowerCase() && BigInt(f.amount) > 0n) {
         fee(feeLabels[f.kind], f.amount, route.inputToken.decimals, route.inputToken.symbol, 'Included in the route fee total.', 'COMPONENT');
@@ -847,17 +851,17 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
       // the wallet requests the Review binds only.
       if (Number.isSafeInteger(q.fee) && q.fee > 0) view.fees.push({ label: 'Pool fee', value: `${(q.fee / 10_000).toFixed(2)}%`, note: 'Uniswap v3 fee tier, already reflected in the quoted output.', treatment: 'INCLUDED' });
       // MASTER-003 P06: a Review that also bound the swap after the approval states what both wallet requests can cost together; after the approval, the swap's own.
-      if (owned) fee('Maximum network fee', owned.next ? (BigInt(owned.feeBudgetWei) + BigInt(owned.next.feeBudgetWei)).toString() : owned.feeBudgetWei, 18, 'ETH', owned.next
+      if (owned) nativeFee(chainOf(q.nodeId), 'Maximum network fee', owned.next ? (BigInt(owned.feeBudgetWei) + BigInt(owned.next.feeBudgetWei)).toString() : owned.feeBudgetWei, owned.next
         ? 'Covers the token approval and the swap. Fee ceiling, not an additional charge.' : owned.step === 'approval'
         ? 'Ceiling for the token approval request; the swap\'s own network fee is checked after the approval confirms.' : 'Ceiling for this wallet request, separate from the swap output.', 'CEILING');
       // ADR-0010: a quote made for the owner on Robinhood Chain knows the native path's worst-case fee, and says before anything is signed when the
       // wallet's ETH does not cover it and why paying it in tokens is not available.
-      else if (q.gas?.native.worstCaseWei) fee('Maximum network fee', q.gas.native.worstCaseWei, 18, 'ETH', 'Paid in ETH by your wallet, separate from the swap output.', 'CEILING');
+      else if (q.gas?.native.worstCaseWei) nativeFee(chainOf(q.nodeId), 'Maximum network fee', q.gas.native.worstCaseWei, 'Paid in ETH by your wallet, separate from the swap output.', 'CEILING');
       // MASTER-003 P05: on Base, what this Review's wallet requests are estimated to cost and the most they can: the gas limits and fees the wallet is asked for,
       // plus the bound of the L1 data fee. What is actually paid is read from each receipt.
       else if (q.networkFee) {
-        fee('Estimated network fee', q.networkFee.estimatedWei, 18, 'ETH', undefined, 'ADDITIONAL');
-        fee('Maximum network fee', q.networkFee.maximumWei, 18, 'ETH', approvalOnly ? 'Ceiling for the token approval request.' : q.networkFee.requests.length > 1
+        nativeFee(chainOf(q.nodeId), 'Estimated network fee', q.networkFee.estimatedWei, undefined, 'ADDITIONAL');
+        nativeFee(chainOf(q.nodeId), 'Maximum network fee', q.networkFee.maximumWei, approvalOnly ? 'Ceiling for the token approval request.' : q.networkFee.requests.length > 1
           ? 'Covers the token approval and the swap. Fee ceiling, not an additional charge.' : 'Fee ceiling, not an additional charge.', 'CEILING');
         if (approvalOnly) warn('attention', 'The network fee shown covers only the token approval. The swap\'s own fee is not available yet; your wallet shows it before you confirm the swap.');
       }
@@ -926,7 +930,7 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
           Object.assign(s, { action: lines.action, input: lines.input, pair: lines.pair, networks: [q.network], result: lines.result, resultLabel: lines.resultLabel,
             provider: 'Uniswap V3', minimum: lines.minimum, details: lines.details, summary: lines.summary, configuredSlippage: bps(q.slippageBps), slippage: lines.minimum ? bps(q.slippageBps) : null });
         }
-        networkFees(q.fees);
+        networkFees(chainOf(q.nodeId), q.fees);
         for (const w of lines.warnings) warn(w.severity, w.message, w.technical === true);
         break;
       }
@@ -937,7 +941,7 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
       result(s, null, amounts.every(Boolean) ? amounts.join(' + ') : null, 'Uniswap V3', null, q.intent.slippageBps);
       if (s) s.resultLabel = 'Expected pool contribution';
       // The range is token0 per token1 (the pool's own order; WETH is token0 on Base and Arbitrum One), never a fixed "USDC per WETH".
-      range(s, q.range, `${q.token0.symbol} per ${q.token1.symbol}`); networkFees(q.fees);
+      range(s, q.range, `${q.token0.symbol} per ${q.token1.symbol}`); networkFees(chainOf(q.nodeId), q.fees);
       break;
     }
     case 'solana-pool': {
@@ -1043,11 +1047,11 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
       const r = source.state.record; if (!r) break; const q = r.review;
       if (!guard(same(q.workflow), r.provenance, iso(q.expiresAt), r.error)) break;
       // BUILD-RH-002: a token transfer is shown in its own asset and decimals; an explicit recipient is named.
-      const symbol = q.asset ? resolveNetworkAsset(q.chain, { address: q.asset.token })?.symbol ?? 'Token' : 'ETH';
-      const amount = simulationAmount(q.value, q.asset?.decimals ?? 18, symbol), s = step(), self = q.recipient === q.account;
+      const coin = nativeUnitOf(q.chain), symbol = q.asset ? resolveNetworkAsset(q.chain, { address: q.asset.token })?.symbol ?? 'Token' : coin.symbol;
+      const amount = simulationAmount(q.value, q.asset?.decimals ?? coin.decimals, symbol), s = step(), self = q.recipient === q.account;
       result(s, amount, amount ? self ? `Send ${amount} to your wallet` : `Send ${amount} to ${q.recipient}` : null, 'Wallet send');
       if (s) { s.resultLabel = 'Expected action'; s.destination = q.recipient; }
-      fee('Estimated network fee', q.expectedFee, 18, 'ETH', undefined, 'ADDITIONAL'); fee('Maximum network fee', q.feeBudget, 18, 'ETH', 'Fee ceiling, not an additional charge.', 'CEILING');
+      nativeFee(q.chain, 'Estimated network fee', q.expectedFee, undefined, 'ADDITIONAL'); nativeFee(q.chain, 'Maximum network fee', q.feeBudget, 'Fee ceiling, not an additional charge.', 'CEILING');
       if (q.asset?.multiplierWad) warn('attention', `${symbol}: ${simulationAmount(q.asset.multiplierWad, 18)} underlying shares per token (Robinhood corporate-action multiplier).`);
       if (!self) warn('attention', 'Funds go to an address other than the signing wallet. Confirm it belongs to the intended recipient.');
       warn('info', self && !q.asset ? 'Sending to the same wallet returns the funds; only the network fee is spent.' : 'Only the reviewed amount moves; the network fee is paid in ETH.'); break;

@@ -251,6 +251,8 @@ export * from './ethereum-token-list.js';
 export * from './arbitrum-token-list.js';
 export * from './uniswap-token-list.js';
 export * from './token-list-networks.js';
+export * from './evm-network-profiles.js';
+export * from './network-capabilities.js';
 export * from './capability-discovery.js';
 export * from './asset-logos.js';
 export * from './asset-logo-rules.js';

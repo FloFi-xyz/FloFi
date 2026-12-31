@@ -6,6 +6,8 @@
  */
 import { displaySymbolFor } from './token-display';
 import { resolveNetworkAsset } from './asset-catalogs';
+import { nativeAssetId } from '@defi-workflow-engine/action-registry';
+import { evmNativeNetwork } from '@defi-workflow-engine/workflow-contracts';
 
 export type ReceivedAmount = { readonly asset: string; readonly units: string; readonly decimals: number; readonly symbol: string };
 const UNITS = /^(0|[1-9][0-9]*)$/;
@@ -19,7 +21,7 @@ export function reconciledReceived(step: { readonly state: string; readonly outc
     const [chain, reference] = fact.asset.split('/');
     if (!chain || !reference) continue;
     const evm = chain.startsWith('eip155:');
-    const id = evm && /^native:/i.test(reference) ? `${chain}/slip44:60` : evm ? `${chain}/${reference.toLowerCase()}` : fact.asset;
+    const id = evm && /^native:/i.test(reference) && evmNativeNetwork(chain) ? nativeAssetId(chain) : evm ? `${chain}/${reference.toLowerCase()}` : fact.asset;
     let asset: ReturnType<typeof resolveNetworkAsset>;
     try { asset = resolve(chain, { id }); } catch { asset = null; }
     if (asset && Number.isInteger(asset.decimals)) out.push({ asset: fact.asset, units: fact.amount, decimals: asset.decimals, symbol: displaySymbolFor(fact.asset, asset.symbol) });

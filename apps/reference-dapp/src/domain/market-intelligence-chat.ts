@@ -20,7 +20,7 @@ import { SOLANA_MAINNET_CHAIN as SOLANA } from '@defi-workflow-engine/action-reg
 import { translate } from '../i18n/translate';
 import { activeCriteria, discoveryCriteria, discoverySort, type DiscoveryCriteria, type DiscoveryCoverage, type DiscoveryCounts, type DiscoveryMode,
   type DiscoveryResult, type DiscoverySort, type DiscoverySortField } from './market-discovery';
-import { copilotNetworksMentioned, networkIdentity, networkOfCopilot } from './network-registry';
+import { nativeCoinOf, copilotNetworksMentioned, networkIdentity, networkOfCopilot } from './network-registry';
 import { resolveAssetReference } from './asset-catalogs';
 import { onchainNetwork, onchainTokenIdentity, type OnchainPool, type OnchainToken, type OnchainWindow } from './onchain-market';
 import { marketProviderNames, marketProviders, type MarketProvider } from './market-provider';
@@ -376,7 +376,7 @@ function marketTurnOf(text: string, context: MarketContext | null, draftOpen: bo
     const tokens = context.focus.length > 1 ? context.focus : context.list;
     return tokens.length >= 2 ? { kind: 'COMPARE', tokens: tokens.slice(0, MAX_COMPARED) } : { kind: 'UNSUPPORTED', reason: 'TOO_FEW' };
   }
-  if ((compare || STRONG.test(text)) && /\bETH\b/i.test(text) && !mints.length && chains.length === 1 && chains[0] !== SOLANA) {
+  if ((compare || STRONG.test(text)) && /\bETH\b/i.test(text) && !mints.length && chains.length === 1 && nativeCoinOf(chains[0]!)?.symbol === 'ETH') {
     const native = { chain: chains[0]!, address: 'native', decimals: 18, symbol: 'ETH', name: 'Ether' };
     if (compare) return context?.focus.length === 1 && IT.test(text) && !sameToken(context.focus[0]!, native)
       ? { kind: 'COMPARE', tokens: [context.focus[0]!, native] } : { kind: 'UNSUPPORTED', reason: 'TOO_FEW' };

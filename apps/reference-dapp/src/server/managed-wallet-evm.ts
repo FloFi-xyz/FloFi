@@ -13,11 +13,8 @@
  * Shared by the in-process server actions (local development, MOCKED harness) and the `managed-wallet-evm` backend flow (hosted). Plain-Node
  * safe: explicit `.ts` imports, no TypeScript-only runtime syntax.
  */
-import { BASE_MAINNET_HARNESS, baseRpcUrl } from './base-mainnet.ts';
-import { arbitrumRpcUrl } from './arbitrum-mainnet.ts';
-import { ethereumRpcUrl } from './ethereum-mainnet.ts';
-import { ROBINHOOD_MAINNET_HARNESS, robinhoodRpcUrl } from './robinhood-mainnet.ts';
-import { catalogNetworkOfChain, type CatalogNetworkId, type CatalogNetworkMode, type CatalogNetworkRuntime } from './catalog-networks.ts';
+import { FLOFI_WALLET_EVM_CHAIN_IDS } from '../wallet/flofi-signing.ts';
+import { catalogNetworkOfChain, type CatalogNetworkMode, type CatalogNetworkRuntime } from './catalog-networks.ts';
 import { decodeSignedEip1559, sameAuthorization, type ManagedEvmTransaction } from './managed-evm-transaction.ts';
 import type { Rpc } from './public-testnet-service.ts';
 import { assertExecutionEnabled } from './execution-guard.ts';
@@ -38,20 +35,14 @@ export type ManagedEvmBroadcast = { readonly kind: 'HASH'; readonly hash: string
 type SendRpc = (raw: string) => Promise<{ ok: true; result: unknown } | { ok: false; definite: boolean }>;
 const ADDRESS = /^0x[0-9a-f]{40}$/, HASH = /^0x[0-9a-f]{64}$/, QUANTITY = /^0x(?:0|[1-9a-f][0-9a-f]{0,63})$/;
 const fail = (code: string): never => { throw new Error(code); };
-const SEND_URL: Readonly<Record<CatalogNetworkId, (mode: 'live' | 'harness', env: Env) => string>> = Object.freeze({
-  robinhood: (mode, env) => mode === 'harness' ? ROBINHOOD_MAINNET_HARNESS.rpc : robinhoodRpcUrl(env.GRYLOO_ROBINHOOD_RPC_URL),
-  base: (mode, env) => mode === 'harness' ? BASE_MAINNET_HARNESS.rpc : baseRpcUrl(env.GRYLOO_BASE_RPC_URL),
-  'arbitrum-one': (mode, env) => mode === 'harness' ? fail('ARBITRUM_MAINNET_NOT_ENABLED') : arbitrumRpcUrl(env.GRYLOO_ARBITRUM_RPC_URL),
-  ethereum: (mode, env) => mode === 'harness' ? fail('ETHEREUM_MAINNET_NOT_ENABLED') : ethereumRpcUrl(env.GRYLOO_ETHEREUM_RPC_URL),
-});
 const quantity = (value: unknown, code: string): bigint => typeof value === 'string' && /^0x[0-9a-fA-F]{1,64}$/.test(value) ? BigInt(value) : fail(code);
 const hex = (value: bigint) => `0x${value.toString(16)}`;
 const big = (value: string) => /^(?:0x[0-9a-fA-F]{1,64}|0|[1-9][0-9]{0,77})$/.test(value) ? BigInt(value) : fail('FLOFI_WALLET_REQUEST_INVALID');
 
-/** The catalog mainnet of a chain id FloFi Wallet serves, or null. */
+/** The catalog mainnet of a chain id FloFi Wallet serves, or null. The wallet's own list decides (`FLOFI_WALLET_EVM_CHAIN_IDS`): a network added to the catalogs is not signed or broadcast for until it is there. */
 export function managedEvmNetwork(chainId: unknown): CatalogNetworkRuntime | null {
   const id = typeof chainId === 'number' ? chainId : typeof chainId === 'string' && QUANTITY.test(chainId.toLowerCase()) ? Number(BigInt(chainId)) : null;
-  return id === null || !Number.isSafeInteger(id) ? null : catalogNetworkOfChain(id);
+  return id === null || !FLOFI_WALLET_EVM_CHAIN_IDS.has(id) ? null : catalogNetworkOfChain(id);
 }
 /** A JSON-RPC transport that can send one raw transaction and nothing else; an error reply is `definite` (the node refused it). */
 export function rawTransactionSender(url: string, transport: typeof fetch = fetch): SendRpc {
@@ -132,7 +123,7 @@ export function createManagedWalletEvm(input: { readonly env: Env; readonly mode
         || tx.gas !== big(expected.gas) || tx.maxFeePerGas !== big(expected.maxFeePerGas) || tx.maxPriorityFeePerGas !== big(expected.maxPriorityFeePerGas)
         || !sameAuthorization(tx.authorization, expected.authorization && { ...expected.authorization, nonce: big(expected.authorization.nonce) }))
         fail('FLOFI_WALLET_SIGNER_MISMATCH');
-      const rpc = read(chainId), sender = input.send ? input.send(n, mode) : rawTransactionSender(SEND_URL[n.id](mode, input.env));
+      const rpc = read(chainId), sender = input.send ? input.send(n, mode) : rawTransactionSender(n.endpoint(mode, input.env));
       await rpc('eth_chainId', []).catch(() => fail('FLOFI_WALLET_NETWORK_READ_FAILED'));
       assertExecutionEnabled(input.env);
       const sent = await sender((raw as string).toLowerCase()).catch(() => ({ ok: false as const, definite: false }));

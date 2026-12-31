@@ -32,6 +32,7 @@ import type { Composition } from './strategy-engine';
 import type { SchemaIssue, StrategyAction, StrategySpec } from './strategy-spec';
 import { orcaLiquidityProfile, uniswapLiquidityProfile, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import { resolveNetworkAsset } from '../domain/asset-catalogs';
+import { isEvmNativeAsset } from '@defi-workflow-engine/workflow-contracts';
 
 export type ConsumptionMode = 'ALL' | 'PERCENT' | 'FIXED';
 export const CONSUMPTION_MODES: readonly ConsumptionMode[] = Object.freeze(['ALL', 'PERCENT', 'FIXED']);
@@ -93,7 +94,7 @@ const PRODUCERS: ReadonlySet<StrategyAction> = new Set(['swap', 'bridge', 'withd
 /** Native identifiers are internal binding keys only. They never become a token contract or transfer recipient. */
 const identity = (asset: Quantity['asset'] | undefined): AssetIdentity | null => {
   if (!asset || !Number.isInteger(asset.decimals)) return null;
-  const address = typeof asset.address === 'string' ? asset.address : asset.nativeId === 'ETH' && asset.chainId.startsWith('eip155:') && asset.decimals === 18
+  const address = typeof asset.address === 'string' ? asset.address : isEvmNativeAsset(asset)
     ? '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee' : asset.nativeId === 'SOL' && asset.chainId.startsWith('solana:') && asset.decimals === 9 ? SOLANA_MAINNET_TOKENS.SOL.mint : null;
   return address ? { chainId: asset.chainId, address: asset.chainId.startsWith('eip155:') ? address.toLowerCase() : address, decimals: asset.decimals } : null;
 };

@@ -13,7 +13,7 @@
  * EXECUTABLE means FloFi's code can prepare the step for the owner's wallet (`executionCapabilityRegistry`) and the agent surfaces may offer it
  * (`agentRolloutAllows`). Whether the market takes a deposit now, and whether this deployment serves it, is read live by `server/yield-service.ts`; Simulate checks it again.
  */
-import { AAVE_V3_MARKETS, aaveReserveProfile, catalogPoolOn, executionCapabilityRegistry, ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY, SOLANA_LENDING_PROFILES, SOLANA_MAINNET_TOKENS,
+import { EVM_NETWORKS, AAVE_V3_MARKETS, aaveReserveProfile, catalogPoolOn, executionCapabilityRegistry, ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY, SOLANA_LENDING_PROFILES, SOLANA_MAINNET_TOKENS,
   solanaLendingAssetOf, solanaLendingMarketById, uniswapCatalogDeployment, type AaveLendingProfile, type SolanaLendingMarket, type SolanaLendingProfile } from '@defi-workflow-engine/action-registry';
 import { agentRolloutAllows } from './agent-rollout.ts';
 import { exactCatalogSymbol, networkCatalog, resolveNetworkAsset } from './asset-catalogs.ts';
@@ -185,7 +185,7 @@ export function identifyYieldRows(rows: readonly ProviderYieldRow[]): ReadonlyMa
 export const collateralOnly = (row: Pick<ProviderYieldRow, 'project' | 'meta'>): boolean => row.project === 'jupiter-lend' && row.meta !== null && row.meta.includes('/');
 
 // ── Tokens and rows as markets ──────────────────────────────────────────────────────────────────────────────────────────────────────
-const NATIVE_SYMBOL: Readonly<Record<string, string>> = Object.freeze({ ethereum: 'ETH', base: 'ETH', 'arbitrum-one': 'ETH', robinhood: 'ETH', solana: 'SOL', bitcoin: 'BTC' });
+const NATIVE_SYMBOL: Readonly<Record<string, string>> = Object.freeze({ ...Object.fromEntries(EVM_NETWORKS.profiles.map(({ key, native }) => [key, native.symbol])), solana: 'SOL', bitcoin: 'BTC' });
 /** The asset as FloFi's registries name it: `verified` only for a native asset or an address the reserve registry or the network's catalog holds. */
 export function yieldTokenOf(network: string, address: string | null, providerSymbol: string | null = null): YieldToken {
   if (address === null) return { address, symbol: NATIVE_SYMBOL[network] ?? providerSymbol, verified: Object.hasOwn(NATIVE_SYMBOL, network) };

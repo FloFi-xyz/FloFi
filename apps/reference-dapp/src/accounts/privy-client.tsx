@@ -35,6 +35,7 @@ import { createWalletFrame } from './wallet-frame';
 import { clearLinkMarker, LINK_PAGE, linkReturnAddress, oauthReturnUrl, readLinkMarker, writeLinkMarker } from './oauth-return';
 import { safeWalletIcon, safeWalletName, type WalletEcosystem } from '../wallet/wallet-registry';
 import { rememberPrivySolanaWallet } from '../wallet/wallet-hint';
+import { EVM_NETWORKS } from '@defi-workflow-engine/action-registry';
 
 /** The four mainnets FloFi signs on (privy-client.test.ts checks them against the action registry). Base is the default. */
 export const PRIVY_EVM_CHAINS = Object.freeze([
@@ -44,7 +45,9 @@ export const PRIVY_EVM_CHAINS = Object.freeze([
   { id: 4663, name: 'Robinhood Chain', rpc: 'https://rpc.mainnet.chain.robinhood.com' },
 ] as const);
 type Chain = NonNullable<PrivyClientConfig['supportedChains']>[number];
-const chains = PRIVY_EVM_CHAINS.map(chain => ({ id: chain.id, name: chain.name, nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+/** The coin of each network Privy is given, from its profile. Which networks those are stays this file's own list. */
+const currency = (id: number) => { const { name, symbol, decimals } = EVM_NETWORKS.of(id)!.native; return { name, symbol, decimals }; };
+const chains = PRIVY_EVM_CHAINS.map(chain => ({ id: chain.id, name: chain.name, nativeCurrency: currency(chain.id),
   rpcUrls: { default: { http: [chain.rpc] } } }) as unknown as Chain);
 
 /** Privy's configuration for FloFi. Exported for its unit test: these choices are security properties, not styling. */

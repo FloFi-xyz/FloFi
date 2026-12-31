@@ -15,6 +15,8 @@ import { DAY_MS, seriesFigure, type DailyClose } from './price-series.ts';
 import { roundedDecimal } from './backtest.ts';
 import { valueCurve } from './value-curve.ts';
 import { AMOUNT_SCALE, decimalFromNumber, parseScaled } from '../automations/decimal.ts';
+import { EVM_NETWORKS } from '@defi-workflow-engine/action-registry';
+import { ETHER } from '@defi-workflow-engine/workflow-contracts';
 
 /** The tool that answers with it (`server/copilot-risk-tool.ts`). Its name is here because the agent, which passes it the conversation, loads none of the readers behind it. */
 export const COPILOT_RISK_TOOL_NAME = 'check_risks';
@@ -46,7 +48,7 @@ export function riskSourceLines(outputs: readonly Readonly<Record<string, unknow
 const share = (part: number, whole: number): number => { const percent = part / whole * 100; return percent >= 0.01 ? Math.round(percent * 100) / 100 : Number(percent.toPrecision(1)); };
 
 /** Where each coin is the network's own. Anywhere else a balance under its name is a token somebody issued. */
-const HOME: Readonly<Record<string, readonly string[]>> = Object.freeze({ ETH: ['ethereum', 'base', 'arbitrum-one', 'robinhood'], SOL: ['solana'], BTC: [] });
+const HOME: Readonly<Record<string, readonly string[]>> = Object.freeze({ ETH: EVM_NETWORKS.profiles.filter(({ native }) => native.slip44 === ETHER.slip44).map(({ key }) => key), SOL: ['solana'], BTC: [] });
 /** A coin of its own network: nobody issues it by a contract that could mint more or freeze a balance. `network`: the one that was asked about, when one was. */
 export const nativeEvidence = (coin: string, network: string | null = null): RiskEvidence => !HOME[coin] || network !== null && !HOME[coin].includes(network) ? none('ISSUER_POWERS') : { kind: 'FACT', code: 'NO_ISSUER', values: { coin }, source: null, asOf: null };
 /**

@@ -6,7 +6,7 @@ import { keccak_256 } from '@noble/hashes/sha3.js';
 import { aaveReserveProfile, assertAaveLendingProfile, type AaveLendingProfile } from '@defi-workflow-engine/action-registry';
 import { reserveFlags } from './borrow.js';
 import { readSupplyNode, readBorrowNode, readRepayNode, readWithdrawNode, supplyAddress, hashArtifactBytes, type SemanticWorkflow,
-  hashSupplyValue, type ArtifactSet, type SimulationBundle, type AuthorizationPolicy, type StrategyManifest, type ExecutionPlan } from '@defi-workflow-engine/workflow-contracts';
+  hashSupplyValue, type ArtifactSet, type SimulationBundle, type AuthorizationPolicy, type StrategyManifest, type ExecutionPlan, evmNativeAsset } from '@defi-workflow-engine/workflow-contracts';
 export { AAVE_V3_BASE_SEPOLIA, AAVE_V3_ETHEREUM_SEPOLIA, aaveLendingProfile, type AaveLendingProfile } from '@defi-workflow-engine/action-registry';
 export type SupplyRpc = (method: string, params: readonly unknown[]) => Promise<unknown>;
 export type SupplyTransaction = { from: string; to: string; data: string; value: '0x0'; chainId: AaveLendingProfile['chainHex'] };
@@ -245,7 +245,7 @@ export async function simulateSupply(workflow: SemanticWorkflow, accountInput: s
     freshness:{ observedAt:new Date(now).toISOString(), expiresAt, maximumAgeSeconds:120 } };
   const simulationHash = supplyArtifactHash('simulation-bundle',simulation), owner = { chainId:profile.chain,address:account };
   const spendLimits = [{asset,maximumAmount:fields.amount,maximumPerStepAmount:fields.amount,maximumCumulativeAmount:fields.amount}];
-  const gasBudgets = [{asset:{chainId:profile.chain,nativeId:'ETH',decimals:18},maximumAmount:gasBudget.toString()}];
+  const gasBudgets = [{asset:evmNativeAsset(profile.chain),maximumAmount:gasBudget.toString()}];
   const recovery = { failurePolicy:'ABORT' as const,residualAssetRecipient:owner,maximumAttemptsPerStep:1,requiresHumanReview:true as const };
   const providers = {kind:'FIXED' as const,providerId:'aave-v3'};
   const policy: AuthorizationPolicy = { schemaVersion:'1.0.0',policyId:'supply-policy',semanticWorkflowHash:semanticHash,artifactSetHash:artifactHash,simulationHash,

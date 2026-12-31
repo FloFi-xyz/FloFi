@@ -91,7 +91,7 @@ export type UniversalReview = {
    * on-chain settlement requires an owner decision (see fee-obligation.ts and the build report). Provider fees are the route's itemized lines.
    */
   readonly feePolicy: { readonly flofiFee: 'WORKFLOW_0_1_PCT' | 'WORKFLOW_0_80_PCT'; readonly flofiFeeRateBps: 10 | 80; readonly flofiFeeBasis: 'COMPLETED_WORKFLOW_INPUT';
-    readonly flofiFeeCollection: 'OBLIGATION_RECORDED'; readonly networkFeeUpperBound: string; readonly networkFeeSymbol: 'ETH' | 'SOL';
+    readonly flofiFeeCollection: 'OBLIGATION_RECORDED'; readonly networkFeeUpperBound: string; readonly networkFeeSymbol: string;
     readonly networkFeeDecimals: number };
   /** Owner signatures this route needs on the source chain, and whether anything is needed on the destination chain. */
   readonly authorizations: { readonly sourceSignatures: number; readonly destinationAuthorization: 'NONE' };

@@ -2,21 +2,33 @@
 /**
  * BUILD-FLOFI-GAS-ABSTRACTION-MULTICHAIN-003 (ADR-0010): how a network fee reads when the owner may pay it in a token — presentation only.
  *
- *   amounts   a native fee in wei reads as ETH, in lamports as SOL, a token fee in its own symbol and decimals — never a token amount as ETH.
+ *   amounts   a native fee in wei reads in its network's coin, in lamports as SOL, a token fee in its own symbol and decimals — never a token amount as ETH.
  *             A fee (a ceiling, or what was paid) is shown at six significant digits rounded UP, never below itself; a non-zero fee never reads 0.
  *   reasons   why the token-paid alternative (Circle) was not offered for a group whose owner lacks native gas, in plain words (the closed codes
  *             come from `user-funded/circle-gas.ts`; any other code reads as "not available here").
  */
 import { shortTokenDecimal } from './token-amount-display';
+import { ETHER } from '@defi-workflow-engine/workflow-contracts';
+import { nativeUnitOf } from './network-registry';
 
-/** A fee's amount as text: `unit` 'wei' | 'lamports' | 'token' (with `token`); anything else is shown raw with its unit, never as ETH. */
-export function feeAmountText(amount: string, unit: string, token?: { readonly symbol: string; readonly decimals: number } | null, round: 'up' | 'down' = 'up'): string {
+/**
+ * A fee's amount as text: `unit` 'wei' | 'lamports' | 'token' (with `token`); anything else is shown raw with its unit, never as ETH. `chain`: the network a 'wei' amount was charged on, whose own coin it is in
+ * (every EVM network counts its fee in base units called wei, whatever the coin).
+ */
+export function feeAmountText(amount: string, unit: string, token?: { readonly symbol: string; readonly decimals: number } | null, round: 'up' | 'down' = 'up', chain?: string): string {
   if (!/^(0|[1-9][0-9]{0,77})$/.test(amount)) return '—';
-  const known = unit === 'wei' ? { symbol: 'ETH', decimals: 18 } : unit === 'lamports' ? { symbol: 'SOL', decimals: 9 }
+  const known = unit === 'wei' ? chain === undefined ? ETHER : nativeUnitOf(chain) : unit === 'lamports' ? { symbol: 'SOL', decimals: 9 }
     : unit === 'token' && token && Number.isInteger(token.decimals) && token.decimals >= 0 && token.decimals <= 36 ? token : null;
   if (!known) return `${amount} ${unit}`;
   // BUILD-FLOFI-LIQUIDITY-RELIABILITY-GLOBAL-PRECISION-001: six significant digits (the global rule), rounded by purpose.
   return `${shortTokenDecimal({ units: amount, decimals: known.decimals }, round)} ${known.symbol}`;
+}
+
+/** Native fees of several groups, one amount for each coin: what two networks charge is added only when they charge in the same one. */
+export function nativeFeeTotals(fees: readonly { readonly chain: string; readonly wei: string }[]): readonly { readonly chain: string; readonly wei: string }[] {
+  const totals = new Map<string, { readonly chain: string; readonly wei: string }>();
+  for (const { chain, wei } of fees) { const { symbol } = nativeUnitOf(chain), had = totals.get(symbol); totals.set(symbol, { chain: had?.chain ?? chain, wei: (BigInt(had?.wei ?? '0') + BigInt(wei)).toString() }); }
+  return [...totals.values()];
 }
 
 /** Plain words for why paying the fee in USDC through Circle is not available for a group (shown with the native-fee shortfall). */

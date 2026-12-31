@@ -29,6 +29,7 @@ import { canonicalAddress } from '../accounts/account-model';
 import { floFiSignInMessage } from '../accounts/wallet-relay';
 import { cloakHandoffOrigin } from '../server/deployment';
 import { decodeSignedEip1559, parseSigningRequest, resolveManagedSigning } from '../server/managed-signing';
+import { catalogNetworkOfFlow } from '../server/catalog-networks';
 import { expectedBroadcast, managedEvmNetwork, type ManagedEvmBroadcast, type ManagedEvmFees } from '../server/managed-wallet-evm';
 import type { PublicRun } from '../server/public-testnet-service';
 import { requestOrigin } from '../server/session-principal';
@@ -173,9 +174,8 @@ export async function floFiEvmBatchReceipt(chainId: string, hash: string): Promi
  * Base or Robinhood Chain binds no nonce to find it by: it executed, and its run stayed unresolved. Every other flow is observed by its reviewed nonce.
  * A recording that fails changes nothing for the caller.
  */
-const SWAP_FLOWS: readonly string[] = ['base-swap', 'arbitrum-swap', 'ethereum-swap', 'robinhood-swap'];
 async function recordSwapHash(context: SigningContext, record: unknown, hash: string): Promise<void> {
-  if (!SWAP_FLOWS.includes(context.flow)) return;
+  if (catalogNetworkOfFlow(context.flow)?.flows.swap !== context.flow) return;
   try {
     const { publicReport } = await import('./public-testnet-action');
     await publicReport(context.runId, (record as PublicRun).attempts.at(-1)!.attemptId, { kind: 'HASH', txHash: hash });

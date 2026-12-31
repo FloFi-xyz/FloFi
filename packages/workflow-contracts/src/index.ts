@@ -51,6 +51,7 @@ export * from './liquidity.js';
 export * from './withdraw.js';
 
 export * from './lending-composition.js';
+export * from './evm-native.js';
 export * from './native-transfer.js';
 export * from './batch-payment.js';
 export * from './solana-transfer.js';

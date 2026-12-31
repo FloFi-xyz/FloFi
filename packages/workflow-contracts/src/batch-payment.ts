@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (WS02): the canonical Batch Payment operation. ONE semantic node pays several recipients, from one
- * source wallet, on one EVM network, in one asset (native ETH or one catalog ERC-20), each its own exact amount. The whole ordered manifest (every
+ * source wallet, on one EVM network, in one asset (the network's native coin or one catalog ERC-20), each its own exact amount. The whole ordered manifest (every
  * recipient, every amount, the asset, the chain) is the node's declaration, so the semantic workflow hash binds it: changing, adding, removing or
  * reordering a payment is a different workflow and needs a fresh Review.
  *
@@ -16,6 +16,7 @@
  *   total      the exact integer sum of the amounts, the node's MAXIMUM_INPUT (what the source wallet spends, before network fees)
  */
 import { canonicalJson } from './canonical.js';
+import { evmNativeAsset, evmNativeNetwork, isEvmNativeAsset } from './evm-native.js';
 import type { SemanticWorkflow } from './semantic-workflow.js';
 import { SOLANA_TOKEN_PROGRAMS, type SolanaTokenProgram } from './solana-transfer.js';
 import { BITCOIN_CORE_DUST_SATOSHIS, parseBitcoinAddress } from './bitcoin-address.js';
@@ -83,7 +84,7 @@ export function validateBatchPaymentFields(fields: BatchPaymentFields): void {
 /** The canonical node of a Batch Payment (closed declaration; the order of `payments` is part of it). */
 export function createBatchPaymentNode(nodeId: string, fields: BatchPaymentFields): Node {
   validateBatchPaymentFields(fields);
-  const asset = fields.asset.kind === 'NATIVE' ? { chainId: fields.chain, nativeId: 'ETH', decimals: 18 }
+  const asset = fields.asset.kind === 'NATIVE' ? evmNativeAsset(fields.chain, 'BATCH_PAYMENT_NETWORK_UNSUPPORTED')
     : { chainId: fields.chain, address: fields.asset.address, decimals: fields.asset.decimals };
   const total = batchPaymentTotal(fields.payments).toString();
   const payments = fields.payments.flatMap((p, i) => [
@@ -111,7 +112,7 @@ export function readBatchPaymentNode(node: Node): BatchPaymentFields {
       fail('BATCH_PAYMENT_PORTS_INVALID');
     const a = amount.value.asset as { readonly nativeId?: string; readonly address?: string; readonly decimals: number };
     const here: BatchPaymentAsset = typeof a.address === 'string' ? { kind: 'TOKEN', address: a.address, decimals: a.decimals, officialId: null }
-      : a.nativeId === 'ETH' && a.decimals === 18 ? { kind: 'NATIVE' } : fail('BATCH_PAYMENT_PORTS_INVALID');
+      : isEvmNativeAsset({ ...a, chainId: node.chainId }) ? { kind: 'NATIVE' } : fail(evmNativeNetwork(node.chainId) ? 'BATCH_PAYMENT_PORTS_INVALID' : 'BATCH_PAYMENT_NETWORK_UNSUPPORTED');
     if (asset && canonicalJson(asset) !== canonicalJson(here)) fail('BATCH_PAYMENT_ASSET_MIXED');
     asset = here;
     payments.push({ recipient: recipient.value.address, amount: amount.value.amount });

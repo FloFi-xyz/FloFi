@@ -13,7 +13,7 @@ import { NORA_BRS_OFT_ROUTES, ETHEREUM_BASE_ASSETS, ARBITRUM_BASE_ASSETS, AAVE_V
   NATIVE_TRANSFER_PROFILES, NORA_BRS_SOURCE, ORCA_LIQUIDITY_PROFILES, ROBINHOOD_TESTNET_TRANSFER, SOLANA_LENDING_PROFILES, solanaLendingAssetOf,
   type CapabilityDimension, type EvidenceMaturity, type ExecutionEnvironment } from '@defi-workflow-engine/action-registry';
 import { createBaseSepoliaReviewContext, createEthereumSepoliaReviewContext } from '@defi-workflow-engine/reference-linter';
-import { ROUTER_PAIRS } from '@defi-workflow-engine/workflow-contracts';
+import { evmNativeAsset, ROUTER_PAIRS } from '@defi-workflow-engine/workflow-contracts';
 import { composeStrategy, dappReviewContext, destinationNetworkFacts, NETWORKS, strategyNetwork } from './strategy-engine';
 import { STRATEGY_EXAMPLES } from './strategy-examples';
 import { networkCatalog } from '../domain/asset-catalogs';
@@ -89,8 +89,9 @@ function assetEntries(): Entry[] {
     out.push({ chain: SOLANA_MAINNET_TRANSFER.chain, symbol: a.symbol, address: a.mint, decimals: a.decimals, action: 'batch_payment', source: 'solana-batch-payment:Solana' });
   for (const profile of ORCA_LIQUIDITY_PROFILES) for (const t of [profile.token0, profile.token1])
     out.push({ chain: profile.chain, symbol: t.symbol, address: t.mint, decimals: t.decimals, action: 'add_liquidity', source: `orca-whirlpools-liquidity:${profile.network}` });
+  const nativeOf = (chain: string) => { const { nativeId: symbol, decimals } = evmNativeAsset(chain); return { symbol, decimals }; };
   for (const profile of NATIVE_TRANSFER_PROFILES)
-    out.push({ chain: profile.chain, symbol: 'ETH', address: null, decimals: 18, action: 'transfer', source: `native-transfer:${profile.network}` });
+    out.push({ chain: profile.chain, ...nativeOf(profile.chain), address: null, action: 'transfer', source: `native-transfer:${profile.network}` });
   // P0 catalog reliability: the Universal Router's Solana-source bridge rows (their EVM sides are the Router pairs' tokens above), so asset discovery
   // agrees with capability discovery. Merged by chain and address below, so each asset appears once.
   for (const { strategy } of STRATEGY_EXAMPLES) {

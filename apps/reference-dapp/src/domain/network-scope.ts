@@ -11,7 +11,7 @@
  * There is no user-facing switch between the two. Nothing here grants authority: a mainnet network still needs a fresh simulation, the
  * owner's Review and the owner's wallet signature, and the deployment's own enablement still decides which mainnet actions run.
  */
-import { copilotNetworksMentioned, familyCounterpart, networkIdentity, networkOfCopilot, type NetworkIdentity } from './network-registry.ts';
+import { nativeCoinOf, copilotNetworksMentioned, familyCounterpart, networkIdentity, networkOfCopilot, type NetworkIdentity } from './network-registry.ts';
 
 export type NetworkScope = 'PUBLIC_MAINNET' | 'ENGINEERING';
 /** The refusal every surface reports for a test network in the public product. */
@@ -124,6 +124,6 @@ export const REAL_FUNDS_TEMPLATE = 'Real funds on {0}: the amounts above leave y
 export function realFundsTemplate(chain: string | null | undefined): readonly [string, string, string] | null {
   const network = networkIdentity(chain);
   if (network?.environment !== 'MAINNET') return null;
-  return [REAL_FUNDS_TEMPLATE, network.name, network.chain.startsWith('solana:') ? 'SOL' : network.evm?.nativeCurrency.symbol ?? 'ETH'];
+  return [REAL_FUNDS_TEMPLATE, network.name, nativeCoinOf(network.chain)?.symbol ?? network.name];
 }
 export const realFundsNotice = (chain: string | null | undefined): string | null => { const template = realFundsTemplate(chain); return template ? fill(template) : null; };

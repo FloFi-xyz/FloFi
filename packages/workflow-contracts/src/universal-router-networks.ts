@@ -15,6 +15,7 @@
  * builds itself (`UNIVERSAL_BITCOIN_ORIGIN_DESTINATIONS`). It is not one of the five account networks (`UNIVERSAL_SOURCE_NETWORK_KEYS`).
  */
 import { parseBitcoinAddress } from './bitcoin-address.js';
+import { evmNativeAsset } from './evm-native.js';
 export * from './bitcoin-address.js';
 export const UNIVERSAL_ROUTER_ADAPTER = Object.freeze({ id: 'flofi.router.universal', version: '1.0.0' } as const);
 export const UNIVERSAL_ROUTER_CAPABILITY = 'bridge.universal-route';
@@ -37,7 +38,7 @@ export type UniversalSourceNetworkKey = Exclude<UniversalNetworkKey, 'bitcoin'>;
 export type UniversalNetwork = {
   readonly key: UniversalNetworkKey; readonly name: string; readonly chain: string; readonly ecosystem: UniversalEcosystem;
   /** EVM chain id; null on Solana and Bitcoin. */ readonly evmChainId: number | null;
-  readonly native: { readonly nativeId: 'ETH' | 'SOL' | 'BTC'; readonly symbol: 'ETH' | 'SOL' | 'BTC'; readonly decimals: number };
+  /** The coin its fees are paid in: `SOL`, `BTC`, or an EVM network's own (`evm-native.ts`). */ readonly native: { readonly nativeId: string; readonly symbol: string; readonly decimals: number };
   /** Whether the network can fund a bridge. BUILD-BITCOIN-CROSSCHAIN-004: true on Bitcoin too (native BTC through Relay; no tokens). */ readonly source: boolean;
   readonly explorer: string;
   readonly providers: { readonly relay: { readonly chainId: number; readonly slug: string }; readonly lifi: { readonly chainId: number };
@@ -48,21 +49,22 @@ export type UniversalNetwork = {
 export const SOLANA_MAINNET = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
 /** BTC-NATIVE-001: Bitcoin Mainnet, CAIP-2 `bip122:<first 16 bytes of the genesis block hash>`. */
 export const BITCOIN_MAINNET = 'bip122:000000000019d6689c085ae165831e93';
+const evmNative = (chain: string) => { const { nativeId, decimals } = evmNativeAsset(chain); return Object.freeze({ nativeId, symbol: nativeId, decimals }); };
 export const UNIVERSAL_NETWORKS: Readonly<Record<UniversalNetworkKey, UniversalNetwork>> = Object.freeze({
   solana: Object.freeze({ key: 'solana', name: 'Solana', chain: SOLANA_MAINNET, ecosystem: 'SOLANA', source: true, evmChainId: null,
     native: Object.freeze({ nativeId: 'SOL', symbol: 'SOL', decimals: 9 }), explorer: 'https://solscan.io/',
     providers: Object.freeze({ relay: Object.freeze({ chainId: 792703809, slug: 'solana' }), lifi: Object.freeze({ chainId: 1151111081099710 }), mayan: 'solana', across: null, layerzero: 30168 }) }),
   base: Object.freeze({ key: 'base', name: 'Base', chain: 'eip155:8453', ecosystem: 'EVM', source: true, evmChainId: 8453,
-    native: Object.freeze({ nativeId: 'ETH', symbol: 'ETH', decimals: 18 }), explorer: 'https://basescan.org/',
+    native: evmNative('eip155:8453'), explorer: 'https://basescan.org/',
     providers: Object.freeze({ relay: Object.freeze({ chainId: 8453, slug: 'base' }), lifi: Object.freeze({ chainId: 8453 }), mayan: 'base', across: 8453, layerzero: 30184 }) }),
   'arbitrum-one': Object.freeze({ key: 'arbitrum-one', name: 'Arbitrum One', chain: 'eip155:42161', ecosystem: 'EVM', source: true, evmChainId: 42161,
-    native: Object.freeze({ nativeId: 'ETH', symbol: 'ETH', decimals: 18 }), explorer: 'https://arbiscan.io/',
+    native: evmNative('eip155:42161'), explorer: 'https://arbiscan.io/',
     providers: Object.freeze({ relay: Object.freeze({ chainId: 42161, slug: 'arbitrum' }), lifi: Object.freeze({ chainId: 42161 }), mayan: 'arbitrum', across: 42161, layerzero: null }) }),
   ethereum: Object.freeze({ key: 'ethereum', name: 'Ethereum', chain: 'eip155:1', ecosystem: 'EVM', source: true, evmChainId: 1,
-    native: Object.freeze({ nativeId: 'ETH', symbol: 'ETH', decimals: 18 }), explorer: 'https://etherscan.io/',
+    native: evmNative('eip155:1'), explorer: 'https://etherscan.io/',
     providers: Object.freeze({ relay: Object.freeze({ chainId: 1, slug: 'ethereum' }), lifi: Object.freeze({ chainId: 1 }), mayan: 'ethereum', across: 1, layerzero: 30101 }) }),
   robinhood: Object.freeze({ key: 'robinhood', name: 'Robinhood Chain', chain: 'eip155:4663', ecosystem: 'EVM', source: true, evmChainId: 4663,
-    native: Object.freeze({ nativeId: 'ETH', symbol: 'ETH', decimals: 18 }), explorer: 'https://robinhoodchain.blockscout.com/',
+    native: evmNative('eip155:4663'), explorer: 'https://robinhoodchain.blockscout.com/',
     providers: Object.freeze({ relay: Object.freeze({ chainId: 4663, slug: 'robinhood' }), lifi: Object.freeze({ chainId: 4663 }), mayan: null, across: 4663, layerzero: null }) }),
   bitcoin: Object.freeze({ key: 'bitcoin', name: 'Bitcoin', chain: BITCOIN_MAINNET, ecosystem: 'BITCOIN', source: true, evmChainId: null,
     native: Object.freeze({ nativeId: 'BTC', symbol: 'BTC', decimals: 8 }), explorer: 'https://mempool.space/',

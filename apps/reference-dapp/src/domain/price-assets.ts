@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { ARBITRUM_BASE_ASSETS, BASE_BASE_ASSETS, ETHEREUM_BASE_ASSETS, JUPITER_SOLANA_MAINNET, SOLANA_MAINNET_TOKENS,
-  UNISWAP_V3_ARBITRUM, UNISWAP_V3_BASE, UNISWAP_V3_ETHEREUM, UNISWAP_V3_ROBINHOOD } from '@defi-workflow-engine/action-registry';
+import { ETHEREUM_BASE_ASSETS, EVM_NETWORKS, JUPITER_SOLANA_MAINNET, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
+import { ETHER, evmNativeNetwork } from '@defi-workflow-engine/workflow-contracts';
 import { networkIdentity } from './network-registry.ts';
 
 export const DISPLAY_PRICE_ASSETS = ['ETH', 'SOL', 'USDC', 'USDT'] as const;
 export type DisplayPriceAsset = (typeof DISPLAY_PRICE_ASSETS)[number];
+const isDisplayPriceAsset = (value: string | null): value is DisplayPriceAsset => (DISPLAY_PRICE_ASSETS as readonly (string | null)[]).includes(value);
 export const ETHEREUM_USDT = '0xdac17f958d2ee523a2206206994597c13d831ec7';
 /** Issuer-canonical stablecoins. The same symbol at another address says nothing about the asset's value. */
 export const CANONICAL_STABLECOINS: ReadonlyMap<string, { readonly asset: 'USDC' | 'USDT'; readonly decimals: number }> = new Map([
-  ...[ETHEREUM_BASE_ASSETS, BASE_BASE_ASSETS, ARBITRUM_BASE_ASSETS].flatMap(pinned => pinned.assets
+  ...EVM_NETWORKS.profiles.map(profile => profile.assets).flatMap(pinned => pinned.assets
     .filter(asset => asset.symbol === 'USDC' && asset.assetClass === 'STABLECOIN' && asset.address)
     .map(asset => [`${pinned.chain}:${asset.address!.toLowerCase()}`, { asset: 'USDC' as const, decimals: asset.decimals }] as const)),
   [`${ETHEREUM_BASE_ASSETS.chain}:${ETHEREUM_USDT}`, { asset: 'USDT', decimals: 6 }],
@@ -21,18 +22,18 @@ export function canonicalStablecoin(chain: string, address: string, decimals: nu
   return known && known.decimals === decimals ? known.asset : null;
 }
 
-const WRAPPED_ETH: Readonly<Record<string, string>> = {
-  'eip155:1': UNISWAP_V3_ETHEREUM.weth, 'eip155:8453': UNISWAP_V3_BASE.weth,
-  'eip155:42161': UNISWAP_V3_ARBITRUM.weth, 'eip155:4663': UNISWAP_V3_ROBINHOOD.weth,
-};
+/** Whether an address is the canonical wrapped form of its network's own coin. */
+const isWrappedNative = (chain: string, address: string): boolean => EVM_NETWORKS.of(chain)?.wrappedNative === address.toLowerCase();
+/** Whether a chain's coin is ether itself, by its registered identity. A coin with the same decimals, or another one in the same place, is not. */
+const paysInEther = (chain: string): boolean => evmNativeNetwork(chain)?.coin.slip44 === ETHER.slip44;
 
-/** The issuer's asset behind an address, for the few identities FloFi holds on several networks (ether, its wrapped form, USDC and USDT); null for any other, which is then its own network's alone. */
+/** The issuer's asset behind an address, for the few identities FloFi holds on several networks (ether, its wrapped form, USDC and USDT); null for any other, a network's own coin included, which is then its own network's alone. */
 export function issuerAsset(network: string, address: string | null): string | null {
   const chain = networkIdentity(network)?.chain;
   if (!chain) return null;
-  if (address === null) return chain.startsWith('eip155:') ? 'ETH' : null;
+  if (address === null) return paysInEther(chain) ? 'ETH' : null;
   const key = address.startsWith('0x') ? address.toLowerCase() : address;
-  return CANONICAL_STABLECOINS.get(`${chain}:${key}`)?.asset ?? (displayPriceAsset({ chainId: chain, decimals: 18, address: key }) === 'ETH' ? 'WETH' : null);
+  return CANONICAL_STABLECOINS.get(`${chain}:${key}`)?.asset ?? (paysInEther(chain) && isWrappedNative(chain, key) ? 'WETH' : null);
 }
 
 /** Whether the same issuer's asset is one FloFi holds the address of on more than one EVM network: only then does a total across them mean more than one balance. */
@@ -42,15 +43,17 @@ export function onSeveralNetworks(network: string, address: string | null): bool
 }
 export function knownPriceDecimals(chain: string, address: string): number | undefined {
   if (chain === JUPITER_SOLANA_MAINNET.chain && address === SOLANA_MAINNET_TOKENS.SOL.mint) return 9;
-  if (WRAPPED_ETH[chain]?.toLowerCase() === address.toLowerCase()) return 18;
+  if (isWrappedNative(chain, address)) return EVM_NETWORKS.of(chain)!.native.decimals;
   return CANONICAL_STABLECOINS.get(`${chain}:${chain.startsWith('eip155:') ? address.toLowerCase() : address}`)?.decimals;
 }
 
 export function displayPriceAsset(ref: { chainId: string; decimals: number } & ({ address: string } | { nativeId: string })): DisplayPriceAsset | null {
   const address = 'address' in ref ? ref.address : null;
   const nativeId = 'nativeId' in ref ? ref.nativeId : null;
-  const weth = WRAPPED_ETH[ref.chainId];
-  if (weth && ref.decimals === 18 && (nativeId === 'ETH' || address?.toLowerCase() === weth.toLowerCase())) return 'ETH';
+  // The network's own coin and its canonical wrapped form follow the feed its profile names; without one they have no price, whatever their symbol says.
+  const profile = EVM_NETWORKS.of(ref.chainId);
+  if (profile && ref.decimals === profile.native.decimals && (nativeId === profile.native.symbol || address !== null && isWrappedNative(profile.chain, address)))
+    return isDisplayPriceAsset(profile.pricing.feed) ? profile.pricing.feed : null;
   if (ref.chainId === JUPITER_SOLANA_MAINNET.chain && ref.decimals === 9 && (nativeId === 'SOL' || address === SOLANA_MAINNET_TOKENS.SOL.mint)) return 'SOL';
   return address ? canonicalStablecoin(ref.chainId, address, ref.decimals) : null;
 }

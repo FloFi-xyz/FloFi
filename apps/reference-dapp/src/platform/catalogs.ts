@@ -9,14 +9,14 @@
  * and fails otherwise. On any failure nothing is registered and such a symbol is refused at composition (ASSET_CATALOG_UNAVAILABLE); the
  * pinned assets (USDG/WETH on Robinhood, ETH/USDC/WETH on Base) always resolve. Never a recorded copy.
  */
-import type { AssetCatalog } from '@defi-workflow-engine/action-registry';
+import type { AssetCatalog, EvmNetworkKey } from '@defi-workflow-engine/action-registry';
 import { registerNetworkCatalog } from '../domain/asset-catalogs';
 import { registerSolanaDisplayCatalog, clearSolanaDisplayCatalog, type SolanaAssetCatalog } from '../domain/solana-asset-catalog';
 import { CATALOG_NETWORK_IDENTITIES, catalogNetworksNamed } from '../domain/network-registry';
 import { mapBounded, SOURCE_FAN_OUT } from './bounded-reads';
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
-export type CatalogNetworkId = 'robinhood' | 'base' | 'arbitrum-one' | 'ethereum';
+export type CatalogNetworkId = EvmNetworkKey;
 type CatalogLoaders = Readonly<Partial<Record<CatalogNetworkId, () => Promise<AssetCatalog>>> & { solana?: () => Promise<SolanaAssetCatalog> }>;
 /** One catalog to prepare: its source, and what registering it (or failing to) does. */
 type Preparation = { readonly load: () => Promise<unknown>; readonly register: (catalog: never) => void; readonly unavailable?: () => void };

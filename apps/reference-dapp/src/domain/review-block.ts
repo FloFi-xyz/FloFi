@@ -6,7 +6,7 @@
  * value carries the full value for a tooltip.
  */
 import { shortTokenDecimal } from './token-amount-display';
-import { CIRCLE_SIGNATURES, feeAmountText, FIRST_BATCH_SIGNATURES, FIRST_USE_SIGNATURES } from './token-fee';
+import { CIRCLE_SIGNATURES, feeAmountText, FIRST_BATCH_SIGNATURES, FIRST_USE_SIGNATURES, nativeFeeTotals } from './token-fee';
 import type { EditorExecutionReview, ReviewAmount } from '../editor/workflow-execution';
 
 /** A catalog key and its parameters; `full` holds the untruncated amounts (tooltip). */
@@ -83,7 +83,6 @@ const fullOf = (values: readonly (ReviewAmount | null | undefined)[], mode: 'dow
 const text = (key: string, parameters: readonly string[] = [], full: string | null = null): ReviewBlockText => ({ key, parameters, full });
 
 /** A native amount in wei at six significant digits, rounded UP (a ceiling is never understated; a non-zero fee never reads 0). */
-const ethUp = (wei: bigint) => `${shortTokenDecimal({ units: wei, decimals: 18 }, 'up')} ETH`;
 /** Who a token approval lets spend: the protocol the step's call goes to (a batched bridge is always a direct Across deposit). */
 /** Catalog labels of the actions without a sentence of their own (translated where the line is shown). */
 const ACTION_LABEL: ReadonlyMap<string, string> = new Map([['add_liquidity', 'Add liquidity'], ['transfer', 'Transfer']]);
@@ -141,7 +140,7 @@ export function reviewBlockView(review: EditorExecutionReview): ReviewBlockView 
   // takes the sponsored fee) costs the owner no network fee, so its ceiling is not in "Network fee, at most". An OFFERED one stays: the wallet
   // pays it when it cannot take the sponsorship (never understated).
   const owner = review.groups.filter(g => g.fee?.sponsorship !== 'REQUIRED'), sponsored = owner.length < review.groups.length;
-  const priced = owner.filter(g => g.fee), total = priced.reduce((sum, g) => sum + BigInt(g.fee!.maxWei), 0n);
+  const priced = owner.filter(g => g.fee), total = nativeFeeTotals(priced.map(g => ({ chain: g.chain, wei: g.fee!.maxWei }))).map(({ chain, wei }) => feeAmountText(wei, 'wei', null, 'up', chain)).join(' + ');
   // ADR-0010: a request whose fee is paid in the owner's USDC through Circle (its native balance is short): the permit's cap, in USDC, and who
   // pays it — never added to an ETH amount, never shown as ETH.
   const circle = owner.filter(g => !g.fee && g.gasPayment?.mechanism === 'CIRCLE_USDC_PAYMASTER');
@@ -157,10 +156,10 @@ export function reviewBlockView(review: EditorExecutionReview): ReviewBlockView 
   const deposits = solana.length ? lamports(b => b.maximumAccountCreationLamports) : '0';
   const fee = solanaFee ?? (owner.length === 0 ? text('None from your wallet: FloFi offers to pay it')
     : usdcText && priced.length ? text(later ? '{0} + {1} — paid from your USDC through Circle + later requests, quoted when due' : '{0} + {1} — paid from your USDC through Circle',
-      [ethUp(total), usdcText])
+      [total, usdcText])
     : usdcText ? text(later ? '{0} — paid from your USDC through Circle + later requests, quoted when due' : '{0} — paid from your USDC through Circle', [usdcText])
     : priced.length === 0 ? text(sponsored ? 'Later requests, quoted when due' : 'Quoted when each request is due')
-    : priced.length < owner.length ? text('{0} + later requests, quoted when due', [ethUp(total)]) : text('{0}', [ethUp(total)]));
+    : priced.length < owner.length ? text('{0} + later requests, quoted when due', [total]) : text('{0}', [total]));
   // Token permissions: each step whose prepared calls include an approval lets its protocol spend exactly the step's amount.
   // KAN-20: a Solana Batch Payment prepared by this Review asks no token approval (the owner's wallet signs the transfers themselves).
   const prepared = review.groups.filter(g => g.calls || g.solanaBatch);

@@ -32,7 +32,7 @@ export type FloFiFeePolicy = {
   readonly flofiFeeBasis: 'COMPLETED_WORKFLOW_INPUT';
   readonly flofiFeeCollection: 'OBLIGATION_RECORDED';
   readonly networkFeeUpperBound: string;
-  readonly networkFeeSymbol: 'ETH' | 'SOL';
+  readonly networkFeeSymbol: string;
   readonly networkFeeDecimals: number;
 };
 
@@ -46,7 +46,7 @@ export type FeeObligation = {
   readonly reason: string | null;
 };
 
-export function flofiFeePolicy(networkFee: { readonly upperBound: string; readonly symbol: 'ETH' | 'SOL'; readonly decimals: number }): FloFiFeePolicy {
+export function flofiFeePolicy(networkFee: { readonly upperBound: string; readonly symbol: string; readonly decimals: number }): FloFiFeePolicy {
   return {
     flofiFee: label(FLOFI_WORKFLOW_FEE_BPS),
     flofiFeeRateBps: FLOFI_WORKFLOW_FEE_BPS,

@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { hashArtifactBytes } from '@defi-workflow-engine/workflow-contracts';
 import { createBaseSepoliaReviewContext } from '@defi-workflow-engine/reference-linter';
-import { editorReducer, initialEditor } from './editor';
+import { editorReducer, initialEditor, templateEditor } from './editor';
 import { canvasAddCommand } from './canvas-authoring';
 import { payableCosts } from './conversation-lifecycle';
 import { translate } from '../i18n/translate';
@@ -19,6 +19,18 @@ const quote = { workflowHash: hash(swap), revision: swap.revision, nodeId: swap.
 const publicSource = () => snapshot('public', { run: { workflow: swap, quote, attempts: [], outcome: null } });
 const project = (source?: SimulationSource, time = now, workflow = swap) => projectSimulation(workflow, context, source, time);
 describe('simulation financial presentation', () => {
+  it('a send is in the coin of its own network, also in an older draft that starts with a template step', () => {
+    const input = { network: 'Base', asset: 'ETH', amount: '0.000001', recipient: 'CONNECTED_OWNER' } as const;
+    for (const start of [initialEditor(), templateEditor()]) {
+      const { workflow } = editorReducer(start, { type: 'ADD_RH_TRANSFER', input, source: 'CANVAS', baseRevision: start.workflow.revision }, context);
+      expect(workflow.nodes.at(-1)!.chainId).toBe('eip155:8453'); expect(workflow.nodes[0]!.chainId).toBe(start.workflow.nodes.length ? 'mock:local' : 'eip155:8453');
+      const review = { workflow, chain: 'eip155:8453', asset: null, value: '1000000000000', account: '0x' + '1'.repeat(40), recipient: '0x' + '1'.repeat(40), expiresAt: expiry, expectedFee: '2000000000', feeBudget: '3000000000' };
+      const result = project(snapshot('transfer', { record: { provenance: 'PUBLIC_MAINNET', verdict: 'PENDING', error: null, review } }), now, workflow);
+      expect(result.message).toBe('Current simulation. Checks run again before continuing.');
+      expect(result.fees.map(fee => fee.value)).toEqual(['0.000000002 ETH', '0.000000003 ETH']); expect(JSON.stringify(result)).not.toContain('base units');
+      expect(JSON.stringify(result.steps)).toContain('0.000001 ETH');
+    }
+  });
   it('formats exact quantities without rounding small fees or large balances', () => {
     expect(simulationAmount('1', 18, 'ETH')).toBe('0.000000000000000001 ETH');
     expect(simulationAmount('123456789123456789123456789', 6)).toBe('123456789123456789123.456789');

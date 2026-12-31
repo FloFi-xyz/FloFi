@@ -34,7 +34,7 @@ import { routeOfToken, TOKEN_SALE_UNAVAILABLE, sameToken, storedAutomationToken,
 import { CARD_TIME_ZONES } from './automation-zone.ts';
 import { automationCapabilityIssue } from './copilot-automation.ts';
 import { canSelectCryptoAssets, cryptoInputOf, selectCryptoToken, validCryptoSelection } from './crypto-action-picker.ts';
-import { networkIdentity } from './network-registry.ts';
+import { nativeCoinOf, networkIdentity } from './network-registry.ts';
 import { tokenNetwork, type TokenNetwork } from './automation-token.ts';
 import type { Workflow } from './initial-workflow';
 import { canonicalSchedule, sameSchedule, scheduleShape, type Frequency } from '../automations/schedule.ts';
@@ -50,7 +50,7 @@ export type CardCondition = (typeof CONDITIONS)[number];
 export const CARD_CONDITION_LABEL: Readonly<Record<CardCondition, string>> = { PRICE_BELOW: 'Price falls below', PRICE_ABOVE: 'Price rises above',
   PERCENT_DROP: 'Price falls by a percentage', PERCENT_RISE: 'Price rises by a percentage' };
 
-export type PurchaseAsset = AutomationToken | { readonly network: TokenNetwork; readonly native: 'ETH' | 'SOL' };
+export type PurchaseAsset = AutomationToken | { readonly network: TokenNetwork; /** The network's own coin. */ readonly native: string };
 /** A choice on a disconnected card constrains the link. Once linked the swap is the only source of truth. */
 export function matchesPurchase(route: RouteAction, pick: PurchaseAsset): boolean {
   return route.side === 'BUY' && route.network === pick.network && ('native' in pick ? route.asset === pick.native : Boolean(routeOfToken(route, pick)));
@@ -124,8 +124,8 @@ export function validAutomationCard(value: unknown): AutomationCard | null {
   const token = c.token === undefined || c.token === null ? c.token : storedAutomationToken(c.token);
   const pick = c.purchase as Partial<{ network: string; native: string }> | undefined;
   const market = tokenNetwork(pick?.network);
-  const purchase = market && pick?.native === (market.key === 'solana' ? 'SOL' : 'ETH')
-    ? { network: market.key, native: pick.native as 'SOL' | 'ETH' } : storedAutomationToken(pick);
+  const purchase = market && pick?.native !== undefined && pick.native === nativeCoinOf(market.chain)?.symbol
+    ? { network: market.key, native: pick.native } : storedAutomationToken(pick);
   if (pick !== undefined && !purchase) return null;
   const tokens = c.tokens === undefined ? undefined : Array.isArray(c.tokens) ? c.tokens.map(storedAutomationToken) : [null];
   if (c.token && !token || tokens && (tokens.some((item, i) => !item || tokens.slice(0, i).some(other => sameToken(other, item))) || tokens.length + c.watch.length > WATCH_MAX)) return null;

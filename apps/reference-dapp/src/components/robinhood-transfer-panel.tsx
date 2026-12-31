@@ -9,7 +9,7 @@ import { createAuthoredTransfer, formatEth, isSolanaTransferNetwork, SOLANA_TRAN
   type TransferNetwork } from '../domain/robinhood-transfer-authoring';
 import { solanaTransferSymbols } from '../domain/solana-transfer-authoring';
 import { BASE_CHAIN, featuredNetworkSymbols, featuredStockSymbols, resolveNetworkAsset } from '../domain/asset-catalogs';
-import { networkIdentity } from '../domain/network-registry';
+import { nativeCoinOf, networkIdentity } from '../domain/network-registry';
 import { useWorkflow } from '../state/workflow-store';
 import { LiveField, SettingsCardContext } from '../state/live-field';
 import { directEdit } from '../domain/direct-edit';
@@ -46,7 +46,7 @@ export function RobinhoodTransferAuthoringForm({ nodeId, onDone, direct = false 
   // BUILD-RH-002: Robinhood Chain mainnet moves native ETH or a catalog asset, to the owner or an explicit recipient (BUILD-BASE-001: so does Base).
   // BUILD-SOLANA-TRANSFER-UX-001: Solana (SOL, USDC, USDT) and Solana Devnet (SOL, devUSDC) always name an explicit recipient wallet.
   const solana = isSolanaTransferNetwork(network), mainnet = solana || networkIdentity(network)?.catalog === true;
-  const [asset, setAsset] = useState(existing?.asset ?? (solana ? 'SOL' : 'ETH'));
+  const [asset, setAsset] = useState(existing?.asset ?? (nativeCoinOf(network)?.symbol ?? ''));
   const [customToken, setCustomToken] = useState(Boolean(existing?.decimals !== undefined));
   const [mint, setMint] = useState(existing?.decimals !== undefined ? existing.asset : '');
   const [decimals, setDecimals] = useState(existing?.decimals ?? '6');
@@ -82,7 +82,7 @@ export function RobinhoodTransferAuthoringForm({ nodeId, onDone, direct = false 
       commit={() => { dispatch(authored()); return true; }}/>
     <strong>{tr(mainnet ? `${network} transfer` : transferCopy('Robinhood Testnet test-ETH self-transfer', network))}</strong>
     <label>{tr("Transfer network")}<select aria-label={tr("Transfer network")} value={network} onChange={e => { const next = e.target.value as TransferNetwork; setNetwork(next);
-      if (isSolanaTransferNetwork(next) !== solana) setAsset(isSolanaTransferNetwork(next) ? 'SOL' : 'ETH'); }}>
+      if (isSolanaTransferNetwork(next) !== solana) setAsset(nativeCoinOf(next)?.symbol ?? ''); }}>
       {([...Object.keys(TRANSFER_NETWORKS), ...SOLANA_TRANSFER_NETWORKS] as TransferNetwork[]).map(name => <option key={name}>{name}</option>)}</select></label>
     {mainnet && <label>{tr("Asset")}<select aria-label={tr("Transfer asset")} value={solana && customToken ? 'CUSTOM_SPL' : asset} onChange={e => {
       setCustomToken(e.target.value === 'CUSTOM_SPL'); if (e.target.value !== 'CUSTOM_SPL') setAsset(e.target.value);
