@@ -14,7 +14,7 @@ import { FLOWS } from '../../backend/flows.ts';
 import { previewStorage } from '../../backend/preview.ts';
 import { fixtureBitcoinSigner, fixtureEsplora, fixtureFunding } from '../test-utils/bitcoin-chain-fixture';
 import { normalizeRelayQuote, type UniversalProviderAdapter } from '../server/universal-router/relay-provider';
-import { createBitcoinMock, mockedUniversalDeployment } from '../server/universal-router/universal.test-harness';
+import { relayQuoteV3, createBitcoinMock, mockedUniversalDeployment } from '../server/universal-router/universal.test-harness';
 import { createEsploraBroadcaster } from '../server/bitcoin-wallet/network';
 import type { ClassifyBitcoinUtxos } from '../server/bitcoin-wallet/spendable';
 import { createBitcoinTransferService } from '../server/bitcoin-wallet/transfer-service';
@@ -26,6 +26,7 @@ import { createFlofiMcpServer, type ToolContext } from './tools';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const recorded = JSON.parse(readFileSync(new URL('../server/testdata/universal/relay-btc-origin-base-usdc-2026-12-17.json', import.meta.url), 'utf8')) as { request: any; response: any };
+recorded.response = relayQuoteV3(recorded.response);
 const ACCOUNT = 'acct_' + '1'.repeat(32), OTHER = 'acct_' + '2'.repeat(32);
 const USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', BASE = 'eip155:8453', RECIPIENT = '0x' + '5a'.repeat(20);
 const STRATEGY = { action: 'bridge', sourceNetwork: 'bitcoin', destinationNetwork: 'base', asset: 'BTC', outputAsset: 'USDC', amount: '0.001', recipient: RECIPIENT };

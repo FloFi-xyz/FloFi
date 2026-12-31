@@ -5,9 +5,13 @@ import { UNIVERSAL_NETWORKS, type UniversalToken } from '@defi-workflow-engine/w
 import { createUniversalDiscovery } from './discovery.ts';
 import type { UniversalHttp } from './http.ts';
 import { parseDiscoveryRequest } from './requests.ts';
+import { relayQuoteV3 } from './universal.test-harness.ts';
 
 /** Live provider answers recorded read-only on 2026-10-25 (random addresses). */
-const fixture = (name: string) => JSON.parse(readFileSync(new URL(`../testdata/universal/${name}.json`, import.meta.url), 'utf8')) as { request?: Record<string, string>; response: unknown };
+const fixture = (name: string): { request?: Record<string, string>; response: unknown } => {
+  const read = JSON.parse(readFileSync(new URL(`../testdata/universal/${name}.json`, import.meta.url), 'utf8')) as { request?: Record<string, string>; response: Record<string, unknown> };
+  return name.startsWith('relay-') ? { ...read, response: relayQuoteV3(read.response) } : read;
+};
 const SOL_USDC: UniversalToken = { chainId: UNIVERSAL_NETWORKS.solana.chain, kind: 'TOKEN', address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', decimals: 6, symbol: 'USDC' };
 const BASE_USDC: UniversalToken = { chainId: UNIVERSAL_NETWORKS.base.chain, kind: 'TOKEN', address: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', decimals: 6, symbol: 'USDC' };
 const ARB_USDC: UniversalToken = { chainId: UNIVERSAL_NETWORKS['arbitrum-one'].chain, kind: 'TOKEN', address: '0xaf88d065e77c8cc2239327c5edb3a432268e5831', decimals: 6, symbol: 'USDC' };
@@ -32,7 +36,7 @@ describe('Relay Auto slippage uses the verified route', () => {
     const d = createUniversalDiscovery({ now, http: { post, get: vi.fn() } });
     const r = parseDiscoveryRequest(request), result = await d.discover(r, r.providers);
     expect(post.mock.calls).toHaveLength(1);
-    expect(post).toHaveBeenCalledWith(expect.stringContaining('/quote/v2'), expect.not.objectContaining({ slippageTolerance: expect.anything() }), undefined, expect.anything());
+    expect(post).toHaveBeenCalledWith(expect.stringContaining('/quote/v3'), expect.not.objectContaining({ slippageTolerance: expect.anything() }), undefined, expect.anything());
     expect(result.candidates).toMatchObject([{ provider: 'relay', status: 'EXECUTABLE', recommendedSlippageBps: 200, minimumOutput: '19574715' }]);
   });
 

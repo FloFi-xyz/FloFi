@@ -4,7 +4,7 @@
  * Arbitrum One, Ethereum, Robinhood Chain, Solana) and MOCKED Relay API (orders hashed for real) as the unit and PostgreSQL tests. Never a
  * public network; nothing is broadcast anywhere but these in-memory chains.
  *   /evm/<chainId>, /solana   JSON-RPC (the app's universal router reads, simulates and — Solana only — submits the owner-signed bytes here)
- *   /relay/*                  quote/v2 and intents/status/v3 like Relay; /lifi/*, /mayan/*, /across/* answer "no route" (recorded shapes)
+ *   /relay/*                  quote/v3 and intents/status/v3 like Relay; /lifi/*, /mayan/*, /across/* answer "no route" (recorded shapes)
  *   /bitcoin/*                BTC-NATIVE-001: an Esplora-compatible MOCKED Bitcoin Mainnet (txs, blocks, Merkle proofs; no proof of work)
  *   /control                  the test's own wallet and chain clock: reset, evm_send (the EVM wallet's broadcast), fill, mine, counters
  * A Solana transaction FloFi submits lands immediately (finalized in the mock); EVM sends mine one block, `mine` adds confirmations.

@@ -29,6 +29,10 @@ export const portugueseBuyBitcoin: Readonly<Record<string, string>> = {
   'Buy Bitcoin': 'Comprar Bitcoin',
   'Estimated BTC': 'BTC estimado',
   'Minimum received': 'Mínimo recebido',
+  'Relay platform fee': 'Taxa de plataforma da Relay',
+  'Relay execution cost': 'Custo de execução da Relay',
+  'Relay swap cost': 'Custo de troca da Relay',
+  // Reviews made before Relay's v3 quotes keep these two.
   'Relay service fee': 'Taxa de serviço da Relay',
   'Relay destination network fee': 'Custo da rede de destino cobrado pela Relay',
   'Recorded on completion. No charge in this route.': 'Registrada na conclusão. Sem cobrança nesta rota.',

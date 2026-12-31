@@ -10,6 +10,8 @@
  *    refunds only to the owner or the recipient, the owner's slippage bound, a future deadline;
  *  - the source step rebuilt by FloFi (EVM `depositErc20`/`depositNative` calldata on the Depository; Solana `deposit_token`/
  *    `deposit_native` with every account derived) and required to equal Relay's byte for byte; any other step shape is refused;
+ *    BUILD-FLOFI-PRODUCT-RELIABILITY-003 (P04): quotes come from `/quote/v3` (`relayQuoteUrl`), whose steps are one transaction each. The retired v2 shape (`items`)
+ *    is not read: a run started on it keeps the route FloFi normalized then, and its status was already asked of `/intents/status/v3`;
  *  - the quote summary (`details`, `fees`) consistent with the order and the request (tokens, decimals, amounts, fee assets).
  * The route carries the verified order and FloFi's own transaction; Relay's approval and lookup tables are never used.
  * Server-side and read-only: nothing here can sign or send.
@@ -23,6 +25,8 @@ import { ARBITRUM_BASE_ASSETS, BASE_BASE_ASSETS, ETHEREUM_BASE_ASSETS, ROBINHOOD
 import { providerHttpError, providerRefusalCode, type UniversalHttp } from './http.ts';
 
 export const RELAY_API = 'https://api.relay.link';
+/** Relay's quote endpoint. It takes only the parameters it knows and only with an API key: without `RELAY_API_KEY` every quote is refused with 401. */
+export const relayQuoteUrl = (api: string): string => `${api}/quote/v3`;
 export type UniversalQuoteRequest = {
   readonly source: UniversalNetwork; readonly destination: UniversalNetwork;
   /** Tokens as FloFi resolved them; decimals are the on-chain or catalog-verified values. */
@@ -76,13 +80,17 @@ export function relayRefusal(message: string): string {
       : /amount.*(?:too (?:high|large)|maximum)|exceeds/i.test(message) ? 'RELAY_AMOUNT_TOO_HIGH' : /invalid address/i.test(message) ? 'RELAY_ADDRESS_REFUSED' : 'RELAY_QUOTE_REFUSED';
 }
 
+/** Relay's documented quote errors (`errorCode`). One it does not name here is read from its message. An outage of its own is never "no route": nothing about the route changed. */
+const REFUSED: Readonly<Record<string, string>> = Object.freeze({ AMOUNT_TOO_LOW: 'RELAY_AMOUNT_TOO_LOW', AMOUNT_TOO_HIGH: 'RELAY_AMOUNT_TOO_HIGH', INSUFFICIENT_LIQUIDITY: 'RELAY_INSUFFICIENT_LIQUIDITY',
+  // BUILD-BITCOIN-CROSSCHAIN-004: a Bitcoin source address with no outputs Relay can spend.
+  INSUFFICIENT_FUNDS: 'RELAY_INSUFFICIENT_FUNDS',
+  ...Object.fromEntries(['NO_QUOTES', 'NO_SWAP_ROUTES_FOUND', 'NO_INTERNAL_SWAP_ROUTES_FOUND', 'UNSUPPORTED_ROUTE', 'UNSUPPORTED_CURRENCY', 'UNSUPPORTED_CHAIN', 'CHAIN_DISABLED', 'INVALID_INPUT_CURRENCY',
+    'INVALID_OUTPUT_CURRENCY'].map(code => [code, 'RELAY_NO_ROUTE'])),
+  ...Object.fromEntries(['INVALID_ADDRESS', 'INVALID_RECIPIENT', 'BLOCKED_WALLET_ADDRESS', 'SANCTIONED_WALLET_ADDRESS'].map(code => [code, 'RELAY_ADDRESS_REFUSED'])),
+  ...Object.fromEntries(['ROUTE_TEMPORARILY_RESTRICTED', 'REQUEST_TIMED_OUT', 'RPC_HTTP_ERROR', 'PRICE_FETCH_FAILED', 'SERVICE_UNAVAILABLE'].map(code => [code, 'RELAY_UNAVAILABLE'])) });
 export function relayQuoteRefusal(refused: NonNullable<ReturnType<typeof providerHttpError>>): string {
   if ([401, 403, 408, 425, 429].includes(refused.status) || refused.status >= 500) return providerRefusalCode('RELAY', refused);
-  if (refused.errorCode === 'AMOUNT_TOO_LOW') return 'RELAY_AMOUNT_TOO_LOW';
-  if (refused.errorCode === 'AMOUNT_TOO_HIGH') return 'RELAY_AMOUNT_TOO_HIGH';
-  // BUILD-BITCOIN-CROSSCHAIN-004: a Bitcoin source address with no outputs Relay can spend.
-  if (refused.errorCode === 'INSUFFICIENT_FUNDS') return 'RELAY_INSUFFICIENT_FUNDS';
-  return relayRefusal(refused.message);
+  return refused.errorCode && Object.hasOwn(REFUSED, refused.errorCode) ? REFUSED[refused.errorCode]! : relayRefusal(refused.message);
 }
 
 /** Bitcoin Core's default dust policy applies to the quoted payment output. The signed minimum is a slippage bound. */
@@ -150,8 +158,8 @@ export function normalizeRelayQuote(raw: unknown, r: UniversalQuoteRequest): Uni
   if (S.ecosystem === 'BITCOIN' && (unwrapping || r.inputToken.kind !== 'NATIVE')) fail('RELAY_PAYMENT_MISMATCH');
   if (!unwrapping && (!allowed.some(a => a.length === ids.length && a.every((id, i) => id === ids[i])) || steps.some(s => s.kind !== 'transaction'))) fail('RELAY_STEPS_UNSUPPORTED');
   if (unwrapping && (steps.length < 1 || steps.some(s => s.kind !== 'transaction'))) fail('RELAY_STEPS_UNSUPPORTED');
-  const item = (s: Record<string, unknown>) => { const items = list(s.items, 'RELAY_STEPS_UNSUPPORTED'); if (items.length !== 1) fail('RELAY_STEPS_UNSUPPORTED');
-    return rec(rec(items[0], 'RELAY_STEPS_UNSUPPORTED').data, 'RELAY_STEPS_UNSUPPORTED'); };
+  // One step is one transaction: its own `data`. A step still wrapped in `items` (v2) has none and is refused.
+  const item = (s: Record<string, unknown>) => rec(s.data, 'RELAY_STEPS_UNSUPPORTED');
   const amount = BigInt(r.amount);
   let source: UniversalRoute['source'];
   if (S.ecosystem === 'EVM' && unwrapping) {
@@ -195,13 +203,12 @@ export function normalizeRelayQuote(raw: unknown, r: UniversalQuoteRequest): Uni
     source = { ecosystem: 'SOLANA', chainId: S.chain, instruction: { programId: built.programId, accounts: built.accounts, data: '0x' + Buffer.from(built.data).toString('hex') } };
   }
 
-  // Fees, as Relay itemizes them. The app fee must be zero (FloFi requests none); relayer fees are inside the quote; origin gas is paid separately.
+  // Costs, as Relay itemizes them: execution (its gas and flat fee), platform and swap, each an amount of the one `fees.currency` and already inside the quoted output. A cost has a negative
+  // `usd`; a positive one is what Relay gives for improving its balance (seen on swaps into BTC), which the quoted output already holds and which is no cost to show. `null` is an amount Relay does
+  // not know: no line. The app fee must be zero (FloFi asks for none). The origin gas is apart: the owner pays it to the network.
   const fees = rec(q.fees, 'RELAY_FEES_INVALID'), lines: UniversalRouteFee[] = [];
-  const line = (key: string, kind: UniversalRouteFee['kind'], label: string, included: boolean) => {
-    const v = fees[key]; if (v === undefined) return;
-    const f = rec(v, 'RELAY_FEES_INVALID'), c = rec(f.currency, 'RELAY_FEES_INVALID'), value = units(f.amount, 'RELAY_FEES_INVALID');
-    if (value === '0') return;
-    const network = c.chainId === S.providers.relay.chainId ? S : c.chainId === D.providers.relay.chainId ? D : fail('RELAY_FEE_ASSET_UNSUPPORTED');
+  const line = (currency: unknown, value: string, kind: UniversalRouteFee['kind'], label: string, included: boolean) => {
+    const c = rec(currency, 'RELAY_FEES_INVALID'), network = c.chainId === S.providers.relay.chainId ? S : c.chainId === D.providers.relay.chainId ? D : fail('RELAY_FEE_ASSET_UNSUPPORTED');
     const nativeCurrency = nativeCurrencyOf(network);
     const token = typeof c.address !== 'string' ? fail('RELAY_FEES_INVALID') : sameCurrency(network, c.address, nativeCurrency) ? 'native'
       : network.ecosystem === 'EVM' ? c.address.toLowerCase() : c.address;
@@ -209,11 +216,19 @@ export function normalizeRelayQuote(raw: unknown, r: UniversalQuoteRequest): Uni
     lines.push({ kind, label, chainId: network.chain, token, decimals: c.decimals as number, symbol: String(c.symbol).slice(0, 24).replace(/[^A-Za-z0-9.$+_-]/g, '') || 'TOKEN',
       amount: value, included, recipient: null });
   };
-  const app = fees.app === undefined ? '0' : units(rec(fees.app, 'RELAY_FEES_INVALID').amount, 'RELAY_FEES_INVALID');
-  if (app !== '0') fail('RELAY_APP_FEE_UNEXPECTED');
-  line('relayerService', 'RELAYER_SERVICE', 'Relay service fee', true);
-  line('relayerGas', 'RELAYER_DESTINATION_GAS', 'Relay destination network fee', true);
-  line('gas', 'SOURCE_NETWORK_FEE', `${S.name} network fee (estimate)`, false);
+  const component = (key: string) => { const v = rec(fees[key], 'RELAY_FEES_INVALID'), usd = v.usd === null ? null : typeof v.usd === 'string' && /^-?[0-9]{1,30}(?:\.[0-9]{1,30})?$/.test(v.usd) ? Number(v.usd) : fail('RELAY_FEES_INVALID');
+    const amount = v.amount === null ? null : typeof v.amount === 'string' ? units(v.amount.replace(/^-/, ''), 'RELAY_FEES_INVALID') : fail('RELAY_FEES_INVALID');
+    return { usd, amount }; };
+  const app = component('app');
+  if (app.amount !== '0' && (app.amount !== null || app.usd !== 0)) fail('RELAY_APP_FEE_UNEXPECTED');
+  for (const [key, kind, label] of [['platform', 'RELAYER_SERVICE', 'Relay platform fee'], ['execution', 'RELAYER_DESTINATION_GAS', 'Relay execution cost'], ['swap', 'BRIDGE_OTHER', 'Relay swap cost']] as const) {
+    const { usd, amount } = component(key);
+    if (amount !== null && amount !== '0' && !(usd !== null && usd > 0)) line(fees.currency, amount, kind, label, true);
+  }
+  if (q.originGas !== undefined && q.originGas !== null) {
+    const gas = rec(q.originGas, 'RELAY_FEES_INVALID');
+    if (gas.amount !== null && units(gas.amount, 'RELAY_FEES_INVALID') !== '0') line(gas.currency, gas.amount as string, 'SOURCE_NETWORK_FEE', `${S.name} network fee (estimate)`, false);
+  }
   const sourceFee = lines.find(l => l.kind === 'SOURCE_NETWORK_FEE');
   if (sourceFee && (sourceFee.chainId !== S.chain || sourceFee.token !== 'native')) fail('RELAY_FEES_INVALID');
 
@@ -262,6 +277,6 @@ export function normalizeRelayStatus(raw: unknown): ProviderStatusHint {
 export function createRelayProvider(config: { readonly http: UniversalHttp; readonly api?: string; readonly apiKey?: string }): UniversalProviderAdapter {
   const api = config.api ?? RELAY_API, headers = config.apiKey ? { 'x-api-key': config.apiKey } : undefined;
   return Object.freeze({ id: 'relay',
-    quote: async request => normalizeRelayQuote(await config.http.post(`${api}/quote/v2`, relayQuoteBody(request), headers), request),
+    quote: async request => normalizeRelayQuote(await config.http.post(relayQuoteUrl(api), relayQuoteBody(request), headers), request),
     status: async route => normalizeRelayStatus(await config.http.get(`${api}/intents/status/v3?${new URLSearchParams({ requestId: route.quote.id })}`, headers)) });
 }
