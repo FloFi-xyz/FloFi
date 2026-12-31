@@ -11,10 +11,10 @@
  */
 import { EVM_NETWORKS, type AssetCatalog, type EvmNetworkKey } from '@defi-workflow-engine/action-registry';
 import type { CatalogSwapRuntime, Rpc } from './public-testnet-service.ts';
-import { robinhoodRuntime, ROBINHOOD_LIQUIDITY_RPC_METHODS, ROBINHOOD_MAINNET_RPC_METHODS } from './robinhood-mainnet.ts';
-import { baseRuntime, BASE_LIQUIDITY_RPC_METHODS, BASE_MAINNET_RPC_METHODS } from './base-mainnet.ts';
-import { arbitrumRuntime, ARBITRUM_LIQUIDITY_RPC_METHODS, ARBITRUM_MAINNET_RPC_METHODS } from './arbitrum-mainnet.ts';
-import { ethereumRuntime, ETHEREUM_LIQUIDITY_RPC_METHODS, ETHEREUM_MAINNET_RPC_METHODS } from './ethereum-mainnet.ts';
+import { robinhoodRuntime, robinhoodSwapRuntime, ROBINHOOD_LIQUIDITY_RPC_METHODS, ROBINHOOD_MAINNET_RPC_METHODS } from './robinhood-mainnet.ts';
+import { baseRuntime, baseSwapRuntime, BASE_LIQUIDITY_RPC_METHODS, BASE_MAINNET_RPC_METHODS } from './base-mainnet.ts';
+import { arbitrumRuntime, arbitrumSwapRuntime, ARBITRUM_LIQUIDITY_RPC_METHODS, ARBITRUM_MAINNET_RPC_METHODS } from './arbitrum-mainnet.ts';
+import { ethereumRuntime, ethereumSwapRuntime, ETHEREUM_LIQUIDITY_RPC_METHODS, ETHEREUM_MAINNET_RPC_METHODS } from './ethereum-mainnet.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 export type CatalogNetworkId = EvmNetworkKey;
@@ -47,24 +47,25 @@ export type CatalogNetworkRuntime = {
     readonly lending: `${Exclude<FlowPrefix, 'robinhood'>}-aave` | null };
 };
 /** What one network's adapter brings. Its gates' names, codes and journal follow from the configuration name of its profile. */
-type Adapter = { readonly runtime: Pick<CatalogNetworkRuntime, 'mode' | 'ownerExecutionEnabled' | 'rpc' | 'endpoint' | 'catalogFor' | 'authoringCatalog' | 'swapRuntime'>; readonly methods: readonly string[]; readonly liquidityMethods: readonly string[];
+type Adapter = { readonly runtime: Pick<CatalogNetworkRuntime, 'mode' | 'ownerExecutionEnabled' | 'rpc' | 'endpoint' | 'catalogFor' | 'authoringCatalog'>;
+  /** The module's own export, not the runtime's copy: the suites replace that export to give a chain double the pins of its synthetic contracts. */ readonly swapRuntime: CatalogNetworkRuntime['swapRuntime']; readonly methods: readonly string[]; readonly liquidityMethods: readonly string[];
   readonly prefixes: CatalogNetworkRuntime['prefixes']; readonly flow: FlowPrefix; readonly lending: CatalogNetworkRuntime['flows']['lending']; /** When its catalog is not a token list. */ readonly catalogUnavailableCode?: string };
-function catalogNetwork(id: CatalogNetworkId, { runtime, methods, liquidityMethods, prefixes, flow, lending, catalogUnavailableCode }: Adapter): CatalogNetworkRuntime {
+function catalogNetwork(id: CatalogNetworkId, { runtime, swapRuntime, methods, liquidityMethods, prefixes, flow, lending, catalogUnavailableCode }: Adapter): CatalogNetworkRuntime {
   const { name, chain, chainId, rpc: { configuration } } = EVM_NETWORKS.named(id)!;
   return Object.freeze({ id, name, chain, chainId, mode: runtime.mode, ownerExecutionEnabled: runtime.ownerExecutionEnabled, rpc: runtime.rpc, endpoint: runtime.endpoint,
-    rpcMethods: methods, liquidityRpcMethods: liquidityMethods, catalogFor: runtime.catalogFor, authoringCatalog: runtime.authoringCatalog, swapRuntime: runtime.swapRuntime,
+    rpcMethods: methods, liquidityRpcMethods: liquidityMethods, catalogFor: runtime.catalogFor, authoringCatalog: runtime.authoringCatalog, swapRuntime,
     disabledCode: `${configuration}_MAINNET_NOT_ENABLED`, storageCode: `${configuration}_STORAGE_NOT_CONFIGURED`, catalogUnavailableCode: catalogUnavailableCode ?? `${configuration}_TOKEN_LIST_UNAVAILABLE`,
     journalEnv: `GRYLOO_${configuration}_JOURNAL`, prefixes: Object.freeze(prefixes), flows: Object.freeze({ swap: `${flow}-swap`, transfer: `${flow}-mainnet-transfer`, liquidity: `${flow}-liquidity`, lending }) });
 }
 
 export const CATALOG_NETWORKS: Readonly<Record<CatalogNetworkId, CatalogNetworkRuntime>> = Object.freeze({
-  robinhood: catalogNetwork('robinhood', { runtime: robinhoodRuntime, methods: ROBINHOOD_MAINNET_RPC_METHODS, liquidityMethods: ROBINHOOD_LIQUIDITY_RPC_METHODS,
+  robinhood: catalogNetwork('robinhood', { runtime: robinhoodRuntime, swapRuntime: robinhoodSwapRuntime, methods: ROBINHOOD_MAINNET_RPC_METHODS, liquidityMethods: ROBINHOOD_LIQUIDITY_RPC_METHODS,
     prefixes: { swap: 'rhs', transfer: 'rht', liquidity: 'rhlp', lending: null }, flow: 'robinhood', lending: null, catalogUnavailableCode: 'STOCK_REGISTRY_UNAVAILABLE' }),
-  base: catalogNetwork('base', { runtime: baseRuntime, methods: BASE_MAINNET_RPC_METHODS, liquidityMethods: BASE_LIQUIDITY_RPC_METHODS,
+  base: catalogNetwork('base', { runtime: baseRuntime, swapRuntime: baseSwapRuntime, methods: BASE_MAINNET_RPC_METHODS, liquidityMethods: BASE_LIQUIDITY_RPC_METHODS,
     prefixes: { swap: 'bas', transfer: 'bat', liquidity: 'balp', lending: 'baave' }, flow: 'base', lending: 'base-aave' }),
-  'arbitrum-one': catalogNetwork('arbitrum-one', { runtime: arbitrumRuntime, methods: ARBITRUM_MAINNET_RPC_METHODS, liquidityMethods: ARBITRUM_LIQUIDITY_RPC_METHODS,
+  'arbitrum-one': catalogNetwork('arbitrum-one', { runtime: arbitrumRuntime, swapRuntime: arbitrumSwapRuntime, methods: ARBITRUM_MAINNET_RPC_METHODS, liquidityMethods: ARBITRUM_LIQUIDITY_RPC_METHODS,
     prefixes: { swap: 'ars', transfer: 'art', liquidity: 'arlp', lending: 'araave' }, flow: 'arbitrum', lending: 'arbitrum-aave' }),
-  ethereum: catalogNetwork('ethereum', { runtime: ethereumRuntime, methods: ETHEREUM_MAINNET_RPC_METHODS, liquidityMethods: ETHEREUM_LIQUIDITY_RPC_METHODS,
+  ethereum: catalogNetwork('ethereum', { runtime: ethereumRuntime, swapRuntime: ethereumSwapRuntime, methods: ETHEREUM_MAINNET_RPC_METHODS, liquidityMethods: ETHEREUM_LIQUIDITY_RPC_METHODS,
     prefixes: { swap: 'ets', transfer: 'ett', liquidity: 'etlp', lending: 'etaave' }, flow: 'ethereum', lending: 'ethereum-aave' }),
 });
 export const CATALOG_NETWORK_IDS: readonly CatalogNetworkId[] = Object.freeze(Object.keys(CATALOG_NETWORKS) as CatalogNetworkId[]);

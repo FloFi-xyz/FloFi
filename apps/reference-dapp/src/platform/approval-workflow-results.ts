@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { EVM_NETWORKS } from '@defi-workflow-engine/action-registry';
 import { validateArtifact } from '@defi-workflow-engine/workflow-contracts/schemas';
 import { evmNativeAsset, isEvmNativeAsset, hashArtifactBytes, type EvidenceBundle } from '@defi-workflow-engine/workflow-contracts';
 import type { EvidenceRecord, McpRuntime } from '../mcp/runtime.ts';
-import type { CatalogNetworkRuntime } from '../server/catalog-networks.ts';
 import type { HandoffRecord } from './handoff-store.ts';
 import type { RunRecord, WorkflowRunStore } from '../workflow-runs/pg-store.ts';
 import type { RunView } from '../workflow-runs/service.ts';
-import { catalogNetworkOfFlow } from '../server/catalog-networks.ts';
 
 export type ApprovalRunReader = Pick<WorkflowRunStore, 'byHandoff' | 'steps' | 'groups'>;
 
@@ -33,8 +32,10 @@ function verifiedBundle(record: EvidenceRecord): EvidenceBundle | null {
   } catch { return null; }
 }
 
-type EvmSwapFlow = 'base-sepolia-swap' | CatalogNetworkRuntime['flows']['swap'];
-const evmSwapFlow = (flow: string): flow is EvmSwapFlow => flow === 'base-sepolia-swap' || catalogNetworkOfFlow(flow)?.flows.swap === flow;
+type EvmSwapFlow = 'base-sepolia-swap' | 'base-swap' | 'arbitrum-swap' | 'ethereum-swap' | 'robinhood-swap';
+/** A mainnet's swap flow is named after the configuration of its profile. The platform cannot import the server's table (`catalog-networks.ts`), so `network-onboarding.test.ts` keeps the two equal. */
+export const EVM_SWAP_FLOWS: ReadonlySet<string> = new Set(['base-sepolia-swap', ...EVM_NETWORKS.profiles.map(({ rpc }) => `${rpc.configuration.toLowerCase()}-swap`)]);
+const evmSwapFlow = (flow: string): flow is EvmSwapFlow => EVM_SWAP_FLOWS.has(flow);
 export type ApprovalNetworkFee = { readonly asset: { readonly chainId: string; /** The coin of the swap's own network. */ readonly nativeId: string; readonly decimals: number }; readonly amount: string };
 /** Use the EVM swap's owner-paid native cost only when the reconciled bundle attests to that same cost. */
 function swapNetworkFee(flow: string, record: EvidenceRecord, bundle: EvidenceBundle | null, chain: string): ApprovalNetworkFee | null {

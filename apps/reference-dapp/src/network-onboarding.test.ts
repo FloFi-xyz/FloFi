@@ -53,9 +53,10 @@ import { networkLabel } from './workflow-runs/run-step-phase';
 import { CIRCLE_GAS_CHAINS } from './gas-abstraction/config';
 import { TOKEN_GAS_BY_CHAIN } from './gas-abstraction/mechanism';
 import { SPONSORABLE_EVM_CHAINS } from './gas-sponsorship/config';
+import { EVM_SWAP_FLOWS } from './platform/approval-workflow-results';
 import { INTEGRATED_FEE_NETWORKS } from './platform-fee/integrated-leg';
 import { bridgeRpcUrls } from './server/bridge-read-rpc';
-import { CATALOG_NETWORK_IDS, catalogNetworkOfChain, catalogNetworkOfFlow } from './server/catalog-networks';
+import { CATALOG_NETWORK_IDS, CATALOG_NETWORKS, catalogNetworkOfChain, catalogNetworkOfFlow } from './server/catalog-networks';
 import { createEvmCatalogRuntime } from './server/evm-catalog-runtime';
 import { evmRpcOverride } from './server/evm-rpc-configuration';
 import { managedEvmNetwork } from './server/managed-wallet-evm';
@@ -141,6 +142,10 @@ describe('what a profile does not bring', () => {
     expect(NETWORKS.some(({ key }) => key === SYN.key)).toBe(false); expect(network).toMatchObject({ catalog: false, copilot: null, mention: null, chatName: null, mark: null });
     expect(catalogNetworkOfChain(SYN.chain)).toBeNull(); expect(CATALOG_NETWORK_IDS).toEqual(['robinhood', 'base', 'arbitrum-one', 'ethereum']); expect(MARKET_NETWORKS as readonly string[]).not.toContain(SYN.key);
     expect(catalogNetworkOfFlow('synthetic-swap')).toBeNull(); expect(catalogNetworkOfFlow('robinhood-aave')).toBeNull(); expect(catalogNetworkOfFlow('base-aave')?.id).toBe('base');
+  });
+  it('a mainnet’s swap flow has the name the platform expects of its profile, since the platform cannot read the server’s table', () => {
+    for (const id of CATALOG_NETWORK_IDS) expect(CATALOG_NETWORKS[id].flows.swap).toBe(`${EVM_NETWORKS.named(id)!.rpc.configuration.toLowerCase()}-swap`);
+    expect([...EVM_SWAP_FLOWS].sort()).toEqual(['base-sepolia-swap', 'synthetic-swap', ...CATALOG_NETWORK_IDS.map(id => CATALOG_NETWORKS[id].flows.swap)].sort());
   });
   it('no permission: signing, delegation, paymaster, gasless, sponsorship and fees keep their own lists', () => {
     expect(managedEvmNetwork(990099)).toBeNull(); expect(FLOFI_WALLET_EVM_CHAIN_IDS.has(990099)).toBe(false); expect(SPONSORABLE_EVM_CHAINS).not.toContain(990099);

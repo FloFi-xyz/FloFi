@@ -68,8 +68,9 @@ One of them got safer: the list of mainnets that delegation refuses by default i
 
 - Typecheck, lint, schema exports, and all 2,361 unit tests of the packages.
 - The unit tests of the app that import a changed module (about 480 files of 1,222). The network was closed: only loopback existed.
-- One existing test changed: `domain/arbitrum-core.test.ts` read the network's chain facts from a field that only two networks had. The same facts are checked in the profile, where they moved.
-- Not run here, left to CircleCI: the browser, PostgreSQL and fork suites. No live-model acceptance was made.
+- Two existing tests changed. `domain/arbitrum-core.test.ts` read the network's chain facts from a field that only two networks had: the same facts are checked in the profile, where they moved. `server/ethereum-sepolia-transfer.test.ts` built a send on an unregistered chain, which is now refused when the node is made: it checks that, and hands the service a draft moved to that chain, which the service still refuses with the same code.
+- Left to CircleCI: the browser and fork suites, and most PostgreSQL ones. No live-model acceptance was made.
+- The first pipeline found three things the local selection had missed, all corrected here: that test; `platform/approval-workflow-results.ts` importing the server's network table, which the platform may not do; and the network table taking each swap runtime from an object, not from the module's export that two PostgreSQL suites replace with a double's code pins. The deployed pins were never affected. The 16 PostgreSQL files around the change then passed on a disposable local database.
 
 ## Review
 
