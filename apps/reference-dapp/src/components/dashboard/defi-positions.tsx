@@ -4,11 +4,12 @@
 import { TokenAmountText, TokenUnitsText } from '../token-amount-text';
 import { displayTokenAmount } from '../../domain/token-amount-display';
 import { createContext, useContext, useEffect, useId, useRef, useState, type Ref } from 'react';
+import { claimNote } from '../../domain/claim-capabilities';
 import { positionsWalletKey, type DefiPosition, type PositionAsset, type PositionReward, type PositionRewards, type PositionScan, type PositionScanNotice, type PositionWallet } from '../../domain/defi-positions';
 import { lendingPositionActions, lendingPositionChoice, lendingPositionKey, lendingPositionTargets, type LendingPositionAction, type LendingPositionAmount,
   type LendingPositionTarget, type LendingPositionValue, type LendingPositionView } from '../../domain/solana-lending-positions';
 import type { SolanaLendingInput } from '../../domain/solana-lending-authoring';
-import type { LiquidityPositionChoice, LiquidityPositionView } from '../../domain/liquidity-positions';
+import { isSolanaPositionProtocol, type LiquidityPositionChoice, type LiquidityPositionView } from '../../domain/liquidity-positions';
 import { liquidityPositionActions, liquidityPositionChoiceFor, liquidityPositionPoolOf } from '../../domain/liquidity-position-choice';
 import type { LiquidityPositionPoolInput } from '../../domain/commands';
 import { WALLET_PROOF_CHANGED } from '../../domain/wallet-proof-events';
@@ -187,6 +188,7 @@ export function PositionResults({ scans, prepare, prepareLending }: { scans: rea
           {t('Health factor: {0}', formatTokenAmount(scan.risk.healthFactor, 18, language))} · {' '}
           {t('Liquidation threshold: {0}%', formatTokenAmount(scan.risk.liquidationThresholdBps, 2, language))}
         </p>}
+        {!!scan.positions.length && claimWords(scan).map(text => <p key={text} className="ux-panel-text">{t(text)}</p>)}
         {!!scan.positions.length && <ul className="ux-list">{positionGroups(scan.positions).map(group => 'view' in group
           ? <LendingPositionItem key={lendingPositionKey(group.view.ref)} view={group.view} rows={group.rows} now={now} prepare={prepareLendingAction}/>
           : <li key={group.position.id} className={styles.row}>
@@ -201,6 +203,9 @@ export function PositionResults({ scans, prepare, prepareLending }: { scans: rea
   </div>;
 }
 
+/** What a protocol's section says of claiming, once: that its interest needs none, and, where a position is owed a reward FloFi does not claim, why. */
+const claimWords = (scan: PositionScan): readonly string[] => { const due = scan.positions.some(({ rewards }) => rewards?.state === 'READ' && rewards.items.some(item => !/^0+$/.test(item.units)));
+  return [claimNote(scan.protocol, 'BALANCE'), due ? claimNote(scan.protocol, 'REWARDS') : null].filter((text): text is string => text !== null); };
 /** One asset of a row: its amount (or "amount unavailable", never 0), a fresh live Chainlink valuation or "Valuation unavailable", and recorded owed tokens. */
 function AssetLine({ asset, now }: { asset: PositionAsset; now: number }) {
   const { t, language } = useLocale();
@@ -428,6 +433,9 @@ const unmanageable: Readonly<Record<string, string>> = {
   LEGACY_POSITION_TOKEN: 'This position token type is not managed by FloFi.',
   DELEGATED_POSITION_TOKEN: 'This position token is delegated, so FloFi does not manage it.',
   READ_ONLY_PROTOCOL: 'FloFi reads this protocol but prepares no action for it.',
+  POSITION_TOO_LONG: 'This position covers more prices than FloFi manages in one transaction. You can manage it on Meteora.',
+  DELEGATED_POSITION: 'Another address operates this position or receives its fees, so FloFi does not manage it.',
+  POSITION_LOCKED: 'The liquidity of this position is locked for now, so FloFi prepares no action for it.',
   REWARDS_UNSUPPORTED: 'This pool emits rewards FloFi does not model yet, so it cannot prepare actions for this position.',
 };
 
@@ -456,7 +464,7 @@ function LiquidityPositionFacts({ view, assets = [], rewards, locked = false, no
   const valuation = positionValuation(assets, now);
   const verified = formatObservedAt(view.observedAt, language);
   const actions = prepare ? liquidityPositionActions(view) : [];
-  const orca = view.ref.protocol === 'ORCA';
+  const orca = isSolanaPositionProtocol(view.ref.protocol);
   // P04 (BUILD-FLOFI-PRODUCT-FIX-002): a click never does nothing silently: an action the view cannot form, or a preparation the Editor refused, says why.
   const run = (choice: LiquidityPositionChoice | null, fresh = false) => {
     if (!prepare) return;
@@ -498,7 +506,8 @@ function LiquidityPositionFacts({ view, assets = [], rewards, locked = false, no
         </label>
         <button type="button" className="ux-button ux-button-small" onClick={() => run(liquidityPositionChoiceFor(view, 'REMOVE', share))}>{t('Prepare removal')}</button>
       </div>}
-      <p className={styles.note}>{t(orca && actions.includes('CLOSE') ? 'These actions prepare the workflow only. You review it and confirm in your wallet; nothing is executed here. Closing an Orca position refunds its account rent.'
+      <p className={styles.note}>{t(orca && actions.includes('CLOSE') ? view.ref.protocol === 'METEORA' ? 'These actions prepare the workflow only. You review it and confirm in your wallet; nothing is executed here. Closing a Meteora position refunds its account rent.'
+        : 'These actions prepare the workflow only. You review it and confirm in your wallet; nothing is executed here. Closing an Orca position refunds its account rent.'
         : 'These actions prepare the workflow only. You review it and confirm in your wallet; nothing is executed here.')}</p>
     </>}
     {refusal && <PreparationRefusal code={refusal.code} startNew={() => run(refusal.choice, true)}/>}
@@ -518,6 +527,7 @@ const PREPARATION_REASONS: Readonly<Record<string, string>> = {
   LIQUIDITY_POSITION_CHOICE_INVALID: 'This action is not available for this position as it was last read. Refresh the positions and try again; nothing was sent.',
   UNISWAP_POSITION_POOL_MISMATCH: 'This position’s pool no longer matches FloFi’s verified pool. Refresh the positions; nothing was sent.',
   ORCA_POSITION_POOL_MISMATCH: 'This position’s pool no longer matches FloFi’s verified pool. Refresh the positions; nothing was sent.',
+  METEORA_PRICE_RANGE_TOO_WIDE: 'This position covers more prices than FloFi manages in one transaction. You can manage it on Meteora.',
   UNISWAP_POSITION_NETWORK_UNSUPPORTED: 'FloFi cannot prepare actions for Uniswap positions on this network yet. You can manage it on Uniswap; nothing was sent.',
 };
 export function PreparationRefusal({ code, startNew }: { code: string; startNew: () => void }) {

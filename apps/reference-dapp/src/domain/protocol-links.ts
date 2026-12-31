@@ -15,7 +15,7 @@
 import type { LiquidityPositionView } from './liquidity-positions';
 import type { LendingPositionView } from './solana-lending-positions';
 
-export type ProtocolLink = { readonly protocol: 'Uniswap' | 'Aave' | 'Orca' | 'Raydium' | 'Kamino' | 'Jupiter Lend'; readonly url: string };
+export type ProtocolLink = { readonly protocol: 'Uniswap' | 'Aave' | 'Orca' | 'Meteora' | 'Raydium' | 'Kamino' | 'Jupiter Lend'; readonly url: string };
 export const PROTOCOL_LINK_HOSTS: readonly string[] = Object.freeze(['app.uniswap.org', 'app.aave.com', 'www.orca.so', 'raydium.io', 'kamino.com', 'jup.ag']);
 const UNISWAP_CHAINS: Readonly<Record<string, string>> = { 'eip155:1': 'ethereum', 'eip155:8453': 'base', 'eip155:42161': 'arbitrum' };
 const AAVE_MARKETS: Readonly<Record<string, string>> = { 'eip155:1': 'proto_mainnet_v3', 'eip155:8453': 'proto_base_v3', 'eip155:42161': 'proto_arbitrum_v3' };
@@ -30,6 +30,7 @@ function allowed(link: ProtocolLink): ProtocolLink | null {
 /** A Uniswap position's own page (its chain and NFT id), or Uniswap's positions list on a chain without a verified slug; Orca: the portfolio. */
 export function liquidityPositionLink(view: Pick<LiquidityPositionView, 'ref'>): ProtocolLink | null {
   const { ref } = view;
+  if (ref.protocol === 'METEORA') return allowed({ protocol: 'Meteora', url: 'https://app.meteora.ag/portfolio' });
   if (ref.protocol === 'ORCA') return allowed({ protocol: 'Orca', url: 'https://www.orca.so/portfolio' });
   if (ref.protocol === 'RAYDIUM') return allowed({ protocol: 'Raydium', url: 'https://raydium.io/portfolio/' });
   if (ref.protocol !== 'UNISWAP_V3' || !/^[1-9][0-9]{0,77}$/.test(ref.positionId)) return null;

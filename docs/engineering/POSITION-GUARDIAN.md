@@ -91,7 +91,8 @@ converted into each other.
   for the step that is bound to it.
 
 Not read, and not offered: Orca pools other than the registered SOL/USDC, a pool rate of the position alone, campaigns and points paid outside a protocol's own program, and any claim of a
-reward. Orca fees are the recorded ones and can be higher. A balance added over the wallet's networks is a condition of the Automations page (`TOTAL_BALANCE`), not of a Guardian.
+reward (`domain/claim-capabilities.ts` says of each protocol what it pays and why there is no claim). Orca fees are worked out from the ticks of the range at one slot (`orcaPositionFees`), because the program records them only when a position is touched; when those
+accounts cannot be read, what was recorded is the least they are. A balance added over the wallet's networks is a condition of the Automations page (`TOTAL_BALANCE`), not of a Guardian.
 
 ## 3. A check
 
@@ -135,7 +136,8 @@ returns one authoring command for a new workflow. Simulate, Review and the walle
 | REPAY, ADD_COLLATERAL | the exact amount that reaches the owner's own target |
 | WITHDRAW | what the protocol lets out |
 | COLLECT, EXIT | the position operations that exist |
-| REBALANCE | two workflows, below |
+| REBALANCE | two workflows, below; Uniswap and Orca |
+| COLLECT_BRIDGE | two workflows, below: the fees of an Orca or Meteora position, and then exactly what that collection paid, to Arbitrum One as ETH |
 | CONVERT | one swap of the coin to the coin the owner named, on the same network |
 | MIGRATE | withdraw and supply, with a bridge between Aave networks |
 | SUPPLY | the available balance minus what the owner keeps |
@@ -146,6 +148,15 @@ what is needed and opens the new position from exactly what step 1's reconciled 
 offered only when step 2 can be built: catalog tokens, a range that compiles for the pool, and on Orca tick arrays that exist. Between the
 steps the tokens are in the wallet. A Guardian of the whole wallet keeps the closed position in its report for 72 hours, so step 2 can still be
 offered. Estimates are labelled as estimates.
+
+**Fees sent on are two workflows** (`server/guardian-prepare-send.ts`). Step 1 is the collection, offered only when step 2 could be built with the fees of now and the bridge costs at most half of them.
+Step 2 is one bridge for each token the collection paid, for the amount of its own reconciled record: never the principal, an estimate or the rest of the balance. The router delivers ETH, so nothing is
+signed on Arbitrum. The owner signs each, and is told so before the Guardian is saved. Collecting ends the condition, so for 72 hours the alert's Guardian offers step 2 instead. It is refused while a
+bridge of one of the coins is on its way (`…_COLLECT_MOVING`), after one left or a swap sold one (`…_COLLECT_MOVED`), when the wallet no longer holds all of it (`…_COLLECT_SPENT`), and when the collection is not
+settled or not proven. A bridge whose money came back on Solana whole and in the same coin does not count. The check is made when step 2 is prepared: two copies opened before either is signed are two bridges if both are signed.
+
+**Asked for with the deposit.** A Guardian asked for in the message that opens the position is kept as it was asked, in the memory of FloFi's own answer (`GuardianMemory.waiting`), and nothing is created. When
+the deposit completes, its confirmation offers a button that opens the card; the card's own button creates it.
 
 **Step 2 is built once.** Its swap is a run of its own, so step 2 is refused (`GUARDIAN_PREPARE_EXIT_SWAPPED`) while a swap of this wallet on this network
 that sells one of the two exit coins is in flight or landed after the exit: a run of the swap flow, a group its owner signed in a workflow run, or a

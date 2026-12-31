@@ -286,8 +286,8 @@ const LENDING_KIND = { SUPPLIED: 'SUPPLIED', VARIABLE_DEBT: 'DEBT', LIQUIDITY: '
 function positionDrafts(wallet: number, scan: PositionScan, network: string, catalogs: Catalogs): Draft[] {
   const catalog = catalogs.get(network) ?? null, mocked = scan.provenance !== 'PUBLIC_MAINNET', solana = scan.chain.startsWith('solana:');
   const verified = (position: DefiPosition) => position.liquidity?.manageable.ok === true || scan.protocol === 'Orca Whirlpools';
-  // Uniswap states its price as token0 for one token1, Orca as token1 for one token0 (`LiquidityPositionView.price`).
-  const base = scan.protocol === 'Orca Whirlpools' ? 0 : 1, poolSide = (position: DefiPosition, side: number): { readonly pool?: PoolSide } => {
+  // Uniswap states its price as token0 for one token1, Orca and Meteora as token1 for one token0 (`LiquidityPositionView.price`).
+  const base = scan.protocol === 'Orca Whirlpools' || scan.protocol === 'Meteora DLMM' ? 0 : 1, poolSide = (position: DefiPosition, side: number): { readonly pool?: PoolSide } => {
     const price = position.liquidity?.currentPrice;
     return verified(position) && position.assets.length === 2 && price && /^[0-9]+(?:\.[0-9]+)?$/.test(price) ? { pool: { side, base, price } } : {};
   };

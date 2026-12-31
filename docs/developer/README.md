@@ -29,6 +29,7 @@ Contact your deployment's operator for availability. Store every key in your bac
 | Document | What it covers |
 | --- | --- |
 | [QUICKSTART.md](QUICKSTART.md) | The local sandbox walkthrough and gated mainnet integration with the TypeScript SDK |
+| [EXTERNAL-BOTS.md](EXTERNAL-BOTS.md) | Connect one bot over MCP with its person's consent, with an example in one file |
 | [API.md](API.md) | Endpoints, conventions, scopes, errors, limits, idempotency |
 | [WEBHOOKS.md](WEBHOOKS.md) | Events, signatures, verification, retries, rotation |
 | [openapi.json](openapi.json) | OpenAPI 3.1, generated from the server's own schemas |

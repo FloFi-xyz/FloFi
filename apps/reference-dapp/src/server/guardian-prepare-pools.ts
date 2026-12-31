@@ -21,7 +21,7 @@ import type { Command } from '../domain/commands.ts';
 import { amountsWords, amountWords, decimalWords, pairWords, preparedFigure, preparedStep, rangeWords, type BothLanguages, type PreparedFigure } from '../domain/guardian-prepare-text.ts';
 import { freeOf, openStep, rebalanceDraft, type Draft, type DraftToken } from '../domain/guardian-workflow.ts';
 import { liquidityPositionPoolOf } from '../domain/liquidity-position-choice.ts';
-import type { LiquidityPositionChoice, LiquidityPositionToken, LiquidityPositionView } from '../domain/liquidity-positions.ts';
+import { isSolanaPositionProtocol, type LiquidityPositionChoice, type LiquidityPositionToken, type LiquidityPositionView } from '../domain/liquidity-positions.ts';
 import { newRange, planRebalance, type RangeRead, type RebalancePlan, type RebalancePool, type TickRange } from '../domain/liquidity-rebalance.ts';
 import { nativeReserveOf } from '../domain/native-reserve.ts';
 import { catalogPoolView, catalogTickRange, orcaTickRange, type CatalogPoolView } from '../domain/pool-range.ts';
@@ -35,7 +35,7 @@ import { readExit, reopenedAfter, soldAfter, type ExitedPosition, type ExitRecei
 type Tokens = { readonly token0: LiquidityPositionToken; readonly token1: LiquidityPositionToken };
 type Pair = readonly [bigint, bigint];
 const COSTS = 'GUARDIAN_LIMIT_COSTS_AT_SIMULATE' as const, EMPTY_NFT = 'GUARDIAN_LIMIT_EMPTY_NFT' as const;
-const bothWords = ({ token0, token1 }: Tokens, [first, second]: Pair): BothLanguages => amountsWords([{ units: first, token: token0 }, { units: second, token: token1 }]);
+export const bothWords = ({ token0, token1 }: Tokens, [first, second]: Pair): BothLanguages => amountsWords([{ units: first, token: token0 }, { units: second, token: token1 }]);
 /** Basis points as a percent: 50 is "0.5%". */
 export function slippageWords(bps: number): BothLanguages {
   const hundredths = String(bps % 100).padStart(2, '0').replace(/0+$/, '');
@@ -44,22 +44,22 @@ export function slippageWords(bps: number): BothLanguages {
 
 // ── One position ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** The one flow that opens and closes positions on a network, and keeps their records. */
-const poolFlow = (chain: string): FlowName => chain === ORCA.chain ? 'orca-liquidity-mainnet' : catalogNetworkOfChain(chain)?.flows.liquidity ?? refuse('GUARDIAN_PREPARE_TARGET_INVALID');
+export const poolFlow = (chain: string, protocol: LiquidityPositionView['ref']['protocol']): FlowName => protocol === 'METEORA' ? 'meteora-liquidity-mainnet' : chain === ORCA.chain ? 'orca-liquidity-mainnet' : catalogNetworkOfChain(chain)?.flows.liquidity ?? refuse('GUARDIAN_PREPARE_TARGET_INVALID');
 /** The one flow that swaps on a network. */
 const swapFlow = (chain: string): FlowName => chain === ORCA.chain ? 'jupiter-swap' : catalogNetworkOfChain(chain)?.flows.swap ?? refuse('GUARDIAN_PREPARE_TARGET_INVALID');
 /** `proved`: the whole wallet was read, so a position that is not listed is not there. */
-type PositionRead = { readonly view: LiquidityPositionView | null; readonly proved: boolean; readonly observedAt: string; readonly positionId: string };
-async function readPosition({ reads, target, chain, now }: Preparation): Promise<PositionRead> {
+export type PositionRead = { readonly view: LiquidityPositionView | null; readonly proved: boolean; readonly observedAt: string; readonly positionId: string };
+export async function readPosition({ reads, target, chain, now }: Preparation): Promise<PositionRead> {
   const { protocol, positionId } = target, prefix = `${chain}:${protocol}:`;
   if (protocol === 'Raydium CLMM') return refuse('GUARDIAN_PREPARE_POSITION_READ_ONLY');
-  if (protocol !== 'Uniswap V3' && protocol !== 'Orca Whirlpools' || !positionId?.startsWith(prefix)) return refuse('GUARDIAN_PREPARE_TARGET_INVALID');
+  if (protocol !== 'Uniswap V3' && protocol !== 'Orca Whirlpools' && protocol !== 'Meteora DLMM' || !positionId?.startsWith(prefix)) return refuse('GUARDIAN_PREPARE_TARGET_INVALID');
   const scan = await reads.scan(protocol, chain), id = positionId.slice(prefix.length), found = scan.positions.find(item => item.type === 'LIQUIDITY' && item.id === id);
   // Listed without the facts an operation needs: it is there, and it was not read.
   if (found && !found.liquidity) return refuse('GUARDIAN_PREPARE_POSITION_UNREADABLE');
   return { view: found?.liquidity ?? null, proved: scan.status === 'COMPLETE', observedAt: scan.observedAt ?? now.toISOString(), positionId: id };
 }
 /** What collecting pays: exactly, where the protocol itself was asked; at least what it recorded, where it was not. */
-function feesOf(view: LiquidityPositionView): { readonly amounts: Pair; readonly exact: boolean } {
+export function feesOf(view: LiquidityPositionView): { readonly amounts: Pair; readonly exact: boolean } {
   const [first, second] = view.collectable ?? view.recordedOwed;
   return { amounts: [unitsOf(first) ?? 0n, unitsOf(second) ?? 0n], exact: view.collectable !== null };
 }
@@ -70,9 +70,9 @@ function returnsOf(view: LiquidityPositionView): Pair {
 }
 /** COLLECT, or all of it. An Orca exit also closes the position; a Uniswap one keeps the empty NFT, because burning it is its owner's own choice in the editor. */
 const choiceOf = ({ ref }: LiquidityPositionView, operation: 'COLLECT' | 'EXIT'): LiquidityPositionChoice =>
-  ({ position: ref, operation, partBps: null, close: operation === 'EXIT' && ref.protocol === 'ORCA' });
+  ({ position: ref, operation, partBps: null, close: operation === 'EXIT' && isSolanaPositionProtocol(ref.protocol) });
 /** The position's own command: its pool, its exact range and the operation. It runs through the pool's flow, so that is the gate asked. */
-async function positionCommand(context: Preparation, view: LiquidityPositionView, operation: 'COLLECT' | 'EXIT', slippageBps?: number): Promise<Command> {
+export async function positionCommand(context: Preparation, view: LiquidityPositionView, operation: 'COLLECT' | 'EXIT', slippageBps?: number): Promise<Command> {
   const { reads, chain, owner } = context;
   if (!view.manageable.ok || view.ref.owner !== owner.address || view.ref.chain !== chain) return refuse('GUARDIAN_PREPARE_POSITION_READ_ONLY');
   if (!view.operations.includes(operation)) return refuse(operation === 'COLLECT' ? 'GUARDIAN_PREPARE_NOTHING_TO_COLLECT' : 'GUARDIAN_PREPARE_STEP_UNSUPPORTED');
@@ -80,10 +80,10 @@ async function positionCommand(context: Preparation, view: LiquidityPositionView
   const command: Command = { type: 'MANAGE_LIQUIDITY_POSITION', source: 'CHAT', baseRevision: 0, choice: choiceOf(view, operation), pool: liquidityPositionPoolOf(view, slippageBps) };
   if (!drawn(command)) return refuse(listed ? 'GUARDIAN_PREPARE_STEP_UNSUPPORTED' : 'GUARDIAN_PREPARE_CATALOG_UNAVAILABLE');
   // A position of these flows is on one network, which the flow itself names; only a shared transfer flow is asked for more.
-  return (await deploymentGate({ flow: poolFlow(chain), networks: [] }, reads.engine, false)).enabled ? command : refuse('GUARDIAN_PREPARE_STEP_NOT_ENABLED');
+  return (await deploymentGate({ flow: poolFlow(chain, view.ref.protocol), networks: [] }, reads.engine, false)).enabled ? command : refuse('GUARDIAN_PREPARE_STEP_NOT_ENABLED');
 }
 /** "WETH/USDC": the pair as its price is read. A pair FloFi has no pool profile for is named in the pool's own order. */
-function pairOf(chain: string, { token0, token1, feeTier }: Tokens & { readonly feeTier: number }): string {
+export function pairOf(chain: string, { token0, token1, feeTier }: Tokens & { readonly feeTier: number }): string {
   if (chain === ORCA.chain) return `${ORCA.token0.symbol}/${ORCA.token1.symbol}`;
   try { const { base, quote } = catalogPoolView(chain, token0, token1, feeTier); return `${base}/${quote}`; } catch { return `${token0.symbol}/${token1.symbol}`; }
 }
@@ -93,7 +93,7 @@ export async function collectOrExit(context: Preparation): Promise<PreparedWorkf
   const collecting = context.recipe.kind === 'COLLECT', { view: found, proved, observedAt } = await readPosition(context);
   const view = found ?? refuse(proved ? 'GUARDIAN_PREPARE_POSITION_NOT_FOUND' : 'GUARDIAN_PREPARE_POSITION_UNREADABLE');
   const command = await positionCommand(context, view, collecting ? 'COLLECT' : 'EXIT'), pair = pairOf(context.chain, view), { amounts, exact } = feesOf(view);
-  const recorded = exact ? [] : ['GUARDIAN_LIMIT_FEES_MAY_BE_MORE' as const], orca = view.ref.protocol === 'ORCA';
+  const recorded = exact ? [] : ['GUARDIAN_LIMIT_FEES_MAY_BE_MORE' as const], orca = isSolanaPositionProtocol(view.ref.protocol);
   return collecting ? viewOf(context, command, [preparedStep('COLLECT', pair)], { observedAt, limits: [...recorded, COSTS],
     figures: [preparedFigure('FEES', bothWords(view, amounts), exact ? 'EXACT' : 'ESTIMATE')] })
     : viewOf(context, command, [preparedStep(orca ? 'CLOSE' : 'EXIT', pair)], { observedAt, limits: [...recorded, ...orca ? [] : [EMPTY_NFT], COSTS],
@@ -169,9 +169,10 @@ const holds = async (reads: Preparation['reads'], token: DraftToken): Promise<bi
 
 type Rebalance = Extract<GuardianRecipe, { readonly kind: 'REBALANCE' }>;
 export async function rebalance(context: Preparation): Promise<PreparedWorkflowView> {
+  if (context.target.protocol === 'Meteora DLMM') return refuse('GUARDIAN_PREPARE_POOL_UNSUPPORTED');
   const recipe = recipeOf(context, 'REBALANCE'), { chain, owner, reads, now } = context, { view, proved, observedAt, positionId } = await readPosition(context);
   // Read before step 1 too: an exit that is on its way must not be prepared twice, and without these records there could be no step 2.
-  const { records, all } = await reads.records(poolFlow(chain)), position: ExitedPosition = { protocol: chain === ORCA.chain ? 'ORCA' : 'UNISWAP_V3', chain, positionId, owner: owner.address };
+  const { records, all } = await reads.records(poolFlow(chain, chain === ORCA.chain ? 'ORCA' : 'UNISWAP_V3')), position: ExitedPosition = { protocol: chain === ORCA.chain ? 'ORCA' : 'UNISWAP_V3', chain, positionId, owner: owner.address };
   const exits = records.flatMap(record => readExit(record, position, now) ?? []);
   if (exits.some(exit => exit.state === 'PENDING')) return refuse('GUARDIAN_PREPARE_EXIT_PENDING');
   if (view?.status === 'OPEN') return stepOne(context, view, recipe, observedAt);
@@ -198,7 +199,7 @@ async function stepOne(context: Preparation, view: LiquidityPositionView, { rang
  * Whether a swap of this wallet, on this network, sold one of the coins of the exit after it, or is on its way: a run of the swap flow, or a step of a workflow run or of a delegated
  * execution that has none. One that cannot be read may be the one that matters. UNKNOWN: none did, and one was asked after it whose result nobody knows.
  */
-async function soldSince({ reads, chain, now }: Preparation, exit: ExitReceipt): Promise<Sale> {
+export async function soldSince({ reads, chain, now }: Preparation, exit: ExitReceipt): Promise<Sale> {
   const since = exit.reviewedAt === null ? null : new Date(exit.reviewedAt), { records, all } = await reads.records(swapFlow(chain), since), sold = records.map(record => soldAfter(record, exit, now));
   if (sold.includes(true)) return true;
   if (!all || sold.includes(null)) return refuse('GUARDIAN_PREPARE_RUNS_UNREADABLE');

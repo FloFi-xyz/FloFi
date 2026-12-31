@@ -21,6 +21,7 @@ import { mcpStateHost } from './runtime.ts';
 import { cimdClientId, fetchClientMetadata, redirectMatches, redirectUriAcceptable, isLoopbackRedirect, type DocumentFetcher } from './cimd.ts';
 import { consentPage, errorPage, pageHeaders, type ConsentView } from './consent-page.ts';
 import { DEFAULT_SCOPES, inviteAccepted, MCP_SCOPES, readOAuthConfig, type McpScope, type OAuthConfig } from './config.ts';
+import { clientScopes, EXTERNAL_CLIENT_PREFIX } from './external-clients.ts';
 import { credentialDigest, credentialOf, newCredential, newId, PKCE_CHALLENGE, pkceMatches, sealValue, unsealValue } from './crypto.ts';
 import { deploymentOAuthStore, STORE_UNAVAILABLE } from './runtime.ts';
 import type { ClientRecord, McpOAuthStore, TokenIssue } from './store.ts';
@@ -122,8 +123,11 @@ export const accountCookie = (config: OAuthConfig, accountId: string, now: Date)
 
 type Context = { readonly env: Env; readonly betaHost?: McpAccountHost; readonly config: OAuthConfig; readonly store: McpOAuthStore; readonly now: Date; readonly fetcher?: DocumentFetcher; readonly logger?: OAuthLogger };
 
-/** A usable client: a cached or freshly fetched CIMD document, or a dynamically registered client. */
-async function resolveClient(ctx: Context, clientId: string): Promise<ClientRecord | null> {
+/** What `resolveClient` needs of a client; an external one is read from the configuration every time and stored nowhere, so taking it off the list is enough. */
+type KnownClient = Pick<ClientRecord, 'clientId' | 'clientName' | 'redirectUris'>;
+/** A usable client: one on the operator's own list, a cached or freshly fetched CIMD document, or a dynamically registered client. */
+async function resolveClient(ctx: Context, clientId: string): Promise<KnownClient | null> {
+  if (clientId.startsWith(EXTERNAL_CLIENT_PREFIX)) return ctx.config.externalClients.find(client => client.clientId === clientId) ?? null;
   const cached = await ctx.store.getClient(clientId, ctx.now);
   if (cached) return cached;
   const check = cimdClientId(clientId, ctx.config.cimdHosts);
@@ -160,8 +164,10 @@ async function authorizeGet(ctx: Context, request: Request): Promise<Response> {
   if (!state || state.length > 512) return fail('invalid_request');
   const challenge = params.get('code_challenge') ?? '';
   if (params.get('code_challenge_method') !== 'S256' || !PKCE_CHALLENGE.test(challenge)) return fail('invalid_request');
-  const scopes = parseScopes(params.get('scope'));
-  if (!scopes) return fail('invalid_scope');
+  const most = clientScopes(config.externalClients, client.clientId), asked = parseScopes(params.get('scope'));
+  // A client that names no scope gets the usual ones it may have; one that names more than it may have is told so.
+  const scopes = asked && (params.get('scope')?.trim() ? asked : asked.filter(scope => most.includes(scope)));
+  if (!scopes?.length || !scopes.every(scope => most.includes(scope))) return fail('invalid_scope');
   const resource = params.get('resource');
   if (resource !== undefined && resource !== config.resource) return fail('invalid_target');
   const requestId = newId('oar'), csrf = newCredential('csrf');
@@ -248,7 +254,7 @@ async function token(ctx: Context, request: Request): Promise<Response> {
   const { config } = ctx, form = await readForm(request);
   if (!form) return oauthError('invalid_request');
   const clientId = form.get('client_id') ?? '';
-  if (!clientId || clientId.length > 512) return oauthError('invalid_client', 401);
+  if (!clientId || clientId.length > 512 || !clientScopes(config.externalClients, clientId).length) return oauthError('invalid_client', 401);
   if (!await ctx.store.allow(`token:ip:${ipBucket(config, request)}`, LIMITS.token[0], LIMITS.token[1], ctx.now)) return oauthError('slow_down', 429);
   const resource = form.get('resource') ?? null;
   if (resource !== null && resource !== config.resource) return oauthError('invalid_target');

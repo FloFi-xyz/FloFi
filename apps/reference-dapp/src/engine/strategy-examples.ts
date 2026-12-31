@@ -54,6 +54,8 @@ export const STRATEGY_EXAMPLES: readonly { readonly id: string; readonly strateg
     range: { unit: 'tick', lower: '-29952', upper: '-25600' } } },
   { id: 'add-liquidity-solana', strategy: { action: 'add_liquidity', network: 'solana', maxAmounts: { SOL: '0.01', USDC: '0.3' },
     range: { unit: 'tick', lower: '-29952', upper: '-25600' } } },
+  { id: 'add-liquidity-solana-meteora', strategy: { action: 'add_liquidity', network: 'solana', maxAmounts: { SOL: '0.01', USDC: '1' },
+    range: { unit: 'price', lower: '118', upper: '128' }, protocol: 'meteora-dlmm' } },
   { id: 'lending-composition-base-sepolia', strategy: { action: 'lending_composition', network: 'base-sepolia', asset: 'USDC', supplyAmount: '10', borrowAmount: '2',
     outputAsset: 'WETH', owner: EXAMPLE_ACCOUNT } },
   // BUILD-RH-002: Robinhood Chain (real funds). Examples use the code-pinned USDG and WETH so they compose without the registry; a Stock Token

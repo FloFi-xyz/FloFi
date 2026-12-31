@@ -34,9 +34,10 @@ const ORDER: readonly GuardianQuestionCode[] = ['NOT_OFFERED', 'ONE_KIND', 'TOO_
 type Said = readonly [en: string, pt: string];
 const TYPE_WORDS: Readonly<Record<GuardianType, Said>> = { LENDING: ['for my loans', 'dos meus empréstimos'], LIQUIDITY: ['for my pools', 'das minhas pools'], STABLECOIN: ['for my stablecoins', 'das minhas stablecoins'],
   YIELD: ['for my deposits', 'dos meus depósitos'], IDLE: ['for my idle balance', 'do meu saldo parado'], REWARDS: ['for my rewards', 'das minhas recompensas'], ALLOCATION: ['for my allocation', 'da minha alocação'] };
-export const STEP_LABELS: Readonly<Record<GuardianRecipe['kind'], string>> = { REPAY: 'repay part of the debt', ADD_COLLATERAL: 'add collateral', WITHDRAW: 'withdraw the deposit', COLLECT: 'collect the fees', EXIT: 'close the position',
+export const STEP_LABELS: Readonly<Record<GuardianRecipe['kind'], string>> = { REPAY: 'repay part of the debt', ADD_COLLATERAL: 'add collateral', WITHDRAW: 'withdraw the deposit', COLLECT: 'collect the fees', COLLECT_BRIDGE: 'collect the fees and send them to Arbitrum as ETH', EXIT: 'close the position',
   MIGRATE: 'move the deposit to another market', REBALANCE: 'rebalance the position', CONVERT: 'convert the stablecoin', SUPPLY: 'supply the available balance', ALLOCATE: 'rebalance the portfolio' };
-const STEP_WORDS: Readonly<Record<GuardianRecipe['kind'], Said>> = { REPAY: ['a repayment', 'um pagamento'], ADD_COLLATERAL: ['more collateral', 'mais garantia'], WITHDRAW: ['a withdrawal', 'um saque'],
+/** What the reader of the person's own words knows. Sending the fees on is only said in the closed fields of a call or a card. */
+const STEP_WORDS: Readonly<Record<Exclude<GuardianRecipe['kind'], 'COLLECT_BRIDGE'>, Said>> = { REPAY: ['a repayment', 'um pagamento'], ADD_COLLATERAL: ['more collateral', 'mais garantia'], WITHDRAW: ['a withdrawal', 'um saque'],
   COLLECT: ['collecting the fees', 'a coleta das taxas'], EXIT: ['an exit', 'uma saída'], MIGRATE: ['a migration', 'uma migração'], REBALANCE: ['a rebalance', 'um rebalanceamento'], CONVERT: ['a conversion', 'uma conversão'],
   SUPPLY: ['a deposit', 'um depósito'], ALLOCATE: ['a rebalance of the portfolio', 'um rebalanceamento da carteira'] };
 /** How a request names each figure, so the reader finds that one and no other. Absent: no word tells it from the others beside it. */
@@ -125,7 +126,7 @@ function choicesOf(place: Place, language: Language): readonly GuardianChoice[] 
     }
     // "My pool is out of range and my health factor is below 1.5": two Guardians, each with its own half.
     case 'ONE_KIND': { const [and, more] = of(words, 'AND'); return and && !more && question.end && !question.metric && !has(words, 'OR', 'COMMA') ? option(t('One for each'), [[and.at, and.end, '||']]) : []; }
-    case 'RECIPE': return (question.recipes ?? []).flatMap(recipe => option(capital(t(STEP_LABELS[recipe])), stepped(place, say(...STEP_WORDS[recipe]))));
+    case 'RECIPE': return (question.recipes ?? []).flatMap(recipe => recipe === 'COLLECT_BRIDGE' ? [] : option(capital(t(STEP_LABELS[recipe])), stepped(place, say(...STEP_WORDS[recipe]))));
     case 'AMOUNT': return number ? option(t('Go on without that'), [[read.text.slice(0, number.at).replace(/\s+(?:of|for|with|de|com|por)\s+$/i, ' ').length, number.end, '']]) : [];
     case 'CONVERT_TO': { const watched = of(read.words, 'ASSET').flatMap(w => w.symbols); return COINS.filter(coin => !watched.includes(coin)).flatMap(coin => option(coin, into(place, coin))); }
     case 'WIDTH': {

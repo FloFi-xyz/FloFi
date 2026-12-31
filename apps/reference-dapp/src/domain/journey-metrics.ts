@@ -51,7 +51,7 @@ const ID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}
 // Closed vocabularies (no free text): a journey names only one of FloFi's registered networks and a known provider label, so neither field can
 // carry an address or any other identifier.
 const knownNetwork = (value: unknown) => typeof value === 'string' && NETWORKS.some(network => network.chain === value);
-export const JOURNEY_PROVIDERS = Object.freeze(['Uniswap V3', 'Jupiter', 'Orca Whirlpools', 'Bridge', 'Relay', 'LI.FI', 'Mayan', 'Across'] as const);
+export const JOURNEY_PROVIDERS = Object.freeze(['Uniswap V3', 'Jupiter', 'Orca Whirlpools', 'Meteora DLMM', 'Bridge', 'Relay', 'LI.FI', 'Mayan', 'Across'] as const);
 const knownProvider = (value: unknown) => typeof value === 'string' && (JOURNEY_PROVIDERS as readonly string[]).includes(value);
 const MAX_MS = 24 * 3_600_000;
 

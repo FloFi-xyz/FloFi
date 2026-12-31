@@ -43,6 +43,7 @@ import { solanaLendingCall } from '../app/solana-lending-action';
 import { transferStatus } from '../app/robinhood-transfer-action';
 import { solanaLiquidityStatus } from '../app/solana-liquidity-action';
 import { solanaMainnetLiquidityStatus } from '../app/solana-mainnet-liquidity-action';
+import { meteoraLiquidityStatus } from '../app/meteora-liquidity-action';
 import { uniswapLiquidityStatus } from '../app/uniswap-liquidity-action';
 import { SOLANA_DEVNET_TRANSFER } from '@defi-workflow-engine/action-registry';
 import { routerStatus } from '../app/router-action';
@@ -341,7 +342,7 @@ async function readSequenceRecord(kind: string, runKey: string, sourceChain?: st
     : kind === 'solana-swap' ? await (devnet ? solanaDevnetStatus(runKey) : jupiterStatus(runKey))
     : kind === 'solana-transfer' ? await solanaTransferStatus(devnet ? 'devnet' : 'mainnet', runKey)
     : kind === 'transfer' ? await transferStatus(runKey)
-    : kind === 'solana-pool' ? await (devnet ? solanaLiquidityStatus(runKey) : solanaMainnetLiquidityStatus(runKey))
+    : kind === 'solana-pool' ? await (devnet ? solanaLiquidityStatus(runKey) : runKey.startsWith('dlmmlp-') ? meteoraLiquidityStatus(runKey) : solanaMainnetLiquidityStatus(runKey))
     : kind === 'uniswap-pool' ? await uniswapLiquidityStatus(runKey) : null;
   return result && result.ok ? result.value : null;
 }

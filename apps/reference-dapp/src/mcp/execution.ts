@@ -32,7 +32,7 @@ export const ENGINE_VERSION = 'flofi-engine-2';
 // Only newly proposed sequences may resolve a BEST bridge to a provider-specific step.
 export const BEST_BRIDGE_ENGINE_VERSION = 'flofi-engine-2+best-bridge.1';
 /** Flows that expose `info.executionEnabled` (a separate owner-execution switch). Kept equal to `backend/flows.ts` by a test. */
-export const FLOWS_WITH_EXECUTION_SWITCH: readonly FlowName[] = Object.freeze(['solana-devnet-swap', 'jupiter-swap', 'orca-liquidity', 'uniswap-liquidity',
+export const FLOWS_WITH_EXECUTION_SWITCH: readonly FlowName[] = Object.freeze(['solana-devnet-swap', 'jupiter-swap', 'orca-liquidity', 'meteora-liquidity-mainnet', 'uniswap-liquidity',
   'robinhood-transfer',
   'crosschain-router', 'crosschain-router-testnet', 'pix-payment',
   // BUILD-RH-002: the Robinhood Chain bridge routes (owner execution needs the Robinhood real-funds approval).

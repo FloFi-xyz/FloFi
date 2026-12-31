@@ -13,7 +13,7 @@ import { simulationUnavailableReason } from '../domain/simulation-unavailable';
 import { refreshBridgeAfterApproval } from '../domain/bridge-review-recovery';
 import { uniswapPositionRefreshInPlace, uniswapRefreshInPlace } from '../domain/uniswap-liquidity-continuation';
 import { positionPreparationRefusal } from '../domain/liquidity-position-summary';
-import { orcaPositionRequestOf, orcaPositionRequestOfMarker, workflowPositionManagement, type LiquidityPositionChoice } from '../domain/liquidity-positions';
+import { isSolanaPositionProtocol, orcaPositionRequestOf, orcaPositionRequestOfMarker, workflowPositionManagement, type LiquidityPositionChoice } from '../domain/liquidity-positions';
 import type { LiquidityPositionPoolInput } from '../domain/commands';
 import { lendingPositionPreparationRefusal } from '../domain/solana-lending-positions';
 import { solanaLendingProtocolOfWorkflow, type SolanaLendingInput } from '../domain/solana-lending-authoring';
@@ -310,12 +310,12 @@ export function solanaPoolPrevious(review: { operation: string; accounts: { posi
 export function solanaPoolSimulation(staged: StagedPosition | null, previous: { operation: string; positionMint: string; partBps: number | null } | null | undefined,
   workflow?: { readonly nodes: readonly unknown[] } | null):
   { operation: 'OPEN' | 'DECREASE_PARTIAL' | 'EXIT' | 'COLLECT'; positionMint: string | undefined; partBps: number | undefined } {
-  const orca = staged && (!staged.choice || staged.choice.position.protocol === 'ORCA') ? staged : null;
+  const orca = staged && (!staged.choice || isSolanaPositionProtocol(staged.choice.position.protocol)) ? staged : null;
   if (orca?.choice) { const request = orcaPositionRequestOf(orca.choice); return { operation: request.operation, positionMint: request.positionMint, partBps: request.partBps }; }
   if (orca) return { operation: orca.operation, positionMint: orca.positionId, partBps: orca.partBps ?? undefined };
   // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001 (F1): with no staged choice, the canonical node's management marker decides: never OPEN for a position workflow.
   const marked = workflowPositionManagement(workflow);
-  if (marked?.protocol === 'ORCA') {
+  if (isSolanaPositionProtocol(marked?.protocol) && marked) {
     const request = orcaPositionRequestOfMarker(marked.management);
     if (!request) throw new Error('ORCA_POSITION_REQUEST_MISMATCH');
     return { operation: request.operation, positionMint: request.positionMint, partBps: request.partBps ?? undefined };
@@ -500,7 +500,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: a staged Uniswap position operation (or that store's own run of this workflow) is served by the position store.
   const uniswapPosition = useUniswapPosition();
   // A staged position belongs to its verified owner: another connected wallet clears it (nothing was simulated or signed for it).
-  const stagedOwner = stagedPosition?.choice?.position.owner ?? null, stagedOrca = stagedPosition?.choice?.position.protocol === 'ORCA';
+  const stagedOwner = stagedPosition?.choice?.position.owner ?? null, stagedOrca = isSolanaPositionProtocol(stagedPosition?.choice?.position.protocol);
   const stagedSigner = stagedOrca ? solanaSession?.account.address ?? null : connectedWallet.account?.toLowerCase() ?? null;
   useEffect(() => { if (stagedOwner && stagedSigner && stagedSigner !== stagedOwner) clearStagedPosition?.(); }, [stagedOwner, stagedSigner, clearStagedPosition]);
   const universal = useUniversalRouter();

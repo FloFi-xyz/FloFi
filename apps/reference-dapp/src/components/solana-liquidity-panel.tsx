@@ -14,6 +14,7 @@ import { useJupiter } from '../state/jupiter-store';
 import { useSolanaLiquidity, type LiquidityOperation } from '../state/solana-liquidity-store';
 import { PendingExecutionNote, SolanaWalletGuardNote } from './execution-concurrency-notes';
 import { floFiWalletMessage } from '../wallet/flofi-signing';
+import { isSolanaPositionProtocol } from '../domain/liquidity-positions';
 
 /**
  * Canvas form for the canonical concentrated-liquidity node on Orca Whirlpools: Solana Devnet (SOL / devUSDC test pool) or, BUILD-SOLANA-MAINNET-001,
@@ -33,7 +34,7 @@ export function SolanaLiquidityForm({ nodeId, onDone, reviewFormId }: { nodeId?:
   // P03: on a saved position the card and this form type into one draft, applied to the step as it is typed (`PoolLiveDraft`).
   const saved = existing && contributions.values ? solanaLiquidityInputOf(existing) : null, typed = contributions.draft;
   const input: SolanaLiquidityInput = saved ? { ...saved, rangeUnit: typed?.rangeUnit ?? saved.rangeUnit, lower: typed?.lower ?? saved.lower, upper: typed?.upper ?? saved.upper, slippage: typed?.slippage ?? saved.slippage } : created;
-  const devnet = input.network === 'Solana Devnet';
+  const devnet = input.network === 'Solana Devnet', meteora = input.provider === 'Meteora DLMM';
   const contributionInput = contributions.values ? { ...input, maxSol: contributions.values[0]!.amount, maxDevUsdc: contributions.values[1]!.amount } : input;
   const set = (patch: Partial<SolanaLiquidityInput>) => {
     if (patch.maxSol !== undefined) contributions.edit(0, patch.maxSol);
@@ -48,8 +49,16 @@ export function SolanaLiquidityForm({ nodeId, onDone, reviewFormId }: { nodeId?:
   /** The current price arrives after more was typed: it fills the range in over the fields as they are then. */
   const latestSet = useRef(set); latestSet.current = set;
   async function band() {
-    const price = await liquidity.fetchPrice(input.network);
+    const price = await liquidity.fetchPrice(input.network, input.provider);
     if (price) latestSet.current({ rangeUnit: 'PRICE', lower: price.lowerPrice, upper: price.upperPrice });
+  }
+  /** The other pool's own price, with a range it accepts; the amounts stay as they are. */
+  async function switchProtocol(toMeteora: boolean) {
+    const { provider: _provider, ...rest } = contributionInput; void _provider;
+    const provider = toMeteora ? { provider: 'Meteora DLMM' as const } : {}, price = await liquidity.fetchPrice(rest.network, provider.provider);
+    if (!price) return;
+    const next: SolanaLiquidityInput = { ...rest, ...provider, rangeUnit: 'PRICE', lower: price.lowerPrice, upper: price.upperPrice };
+    if (nodeId) propose({ type: 'SET_SOLANA_LIQUIDITY', nodeId, input: next, source: 'CANVAS', baseRevision: state.workflow.revision }); else setInput(next);
   }
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -66,17 +75,21 @@ export function SolanaLiquidityForm({ nodeId, onDone, reviewFormId }: { nodeId?:
   if (range.edited && range.reference) {
     try { effectiveInput = { ...contributionInput, ...poolPriceBounds(range.reference, range.percent, range.preset) }; } catch { /* submit reports the existing validation failure */ }
   }
-  const unit = effectiveInput.rangeUnit === 'PRICE' ? devnet ? 'price (devUSDC per SOL)' : 'price (USDC per SOL)' : 'tick';
+  const unit = effectiveInput.rangeUnit === 'PRICE' ? devnet ? 'price (devUSDC per SOL)' : 'price (USDC per SOL)' : meteora ? 'bin' : 'tick';
   return <form id={reviewFormId} className="inspector-fields" aria-label={tr(devnet ? nodeId ? 'Edit Solana Devnet liquidity position' : 'Create Solana Devnet liquidity position'
     : nodeId ? 'Edit Solana liquidity position' : 'Create Solana liquidity position')} onSubmit={submit}>
+    {/* Two protocols have this pair. Changing it keeps the amounts and asks for a new range: each pool prices and rounds its own. */}
+    {!devnet && !existing?.management && <label>{tr("Protocol")}<select aria-label={tr("Protocol")} value={meteora ? 'METEORA' : 'ORCA'} onChange={e => switchProtocol(e.target.value === 'METEORA')}>
+      <option value="ORCA">Orca Whirlpools</option><option value="METEORA">Meteora DLMM</option></select></label>}
     <p className="muted">{tr(devnet ? "Orca Whirlpools · Devnet SOL / devUSDC (test) · fee 0.20% · tick spacing 64. Maxima are limits, not amounts to spend."
-      : "Orca Whirlpools · SOL / USDC · fee 0.30% · tick spacing 64. Maxima are limits, not amounts to spend.")}</p>
+      : meteora ? "Meteora DLMM · SOL / USDC · base fee 0.20% · up to 70 prices per position. SOL goes to prices above the current one and USDC to prices at or below it."
+        : "Orca Whirlpools · SOL / USDC · fee 0.30% · tick spacing 64. Maxima are limits, not amounts to spend.")}</p>
     <label>{tr(devnet ? "Maximum Devnet SOL" : "Maximum SOL")}<TokenAmountInput aria-label={tr("Maximum SOL")} maxLength={40} value={contributionInput.maxSol} onValueChange={maxSol => set({ maxSol })}/></label>
     <label>{tr(devnet ? "Maximum devUSDC (test)" : "Maximum USDC")}<TokenAmountInput aria-label={tr(devnet ? "Maximum devUSDC" : "Maximum USDC")} maxLength={40} value={contributionInput.maxDevUsdc} onValueChange={maxDevUsdc => set({ maxDevUsdc })}/></label>
     <label>{tr("Lower ")}{tr(unit)}<input aria-label={tr("Lower bound")} inputMode="decimal" autoComplete="off" maxLength={40} value={effectiveInput.lower} onChange={e => set({ lower: decimalSeparatorEntry(e.target.value) })}/></label>
     <label>{tr("Upper ")}{tr(unit)}<input aria-label={tr("Upper bound")} inputMode="decimal" autoComplete="off" maxLength={40} value={effectiveInput.upper} onChange={e => set({ upper: decimalSeparatorEntry(e.target.value) })}/></label>
-    <button type="button" className="quiet" disabled={liquidity.busy} onClick={() => void band()}>{tr(devnet ? "Use ±10% around the current Devnet price" : "Use ±10% around the current pool price")}</button>
-    {liquidity.price && (liquidity.price.network ?? 'Solana Devnet') === input.network && <small>{tr("Current pool price ")}{tr(liquidity.price.price)}{tr(devnet ? " devUSDC per SOL (tick " : " USDC per SOL (tick ")}{tr(liquidity.price.tickCurrentIndex)}{tr(", slot ")}{tr(liquidity.price.slot)}{tr("). The range is aligned outward to usable ticks.")}</small>}
+    <button type="button" className="quiet" disabled={liquidity.busy} onClick={() => void band()}>{tr(devnet ? "Use ±10% around the current Devnet price" : meteora ? "Use the widest range around the current pool price" : "Use ±10% around the current pool price")}</button>
+    {liquidity.price && (liquidity.price.network ?? 'Solana Devnet') === input.network && liquidity.price.provider === input.provider && <small>{tr("Current pool price ")}{tr(liquidity.price.price)}{tr(devnet ? " devUSDC per SOL (tick " : meteora ? " USDC per SOL (bin " : " USDC per SOL (tick ")}{tr(liquidity.price.tickCurrentIndex)}{tr(", slot ")}{tr(liquidity.price.slot)}{tr("). The range is aligned outward to usable ticks.")}</small>}
     <label>{tr("Slippage (bps)")}<input aria-label={tr("Liquidity slippage (bps)")} inputMode="numeric" autoComplete="off" maxLength={4} value={input.slippage} onChange={e => set({ slippage: e.target.value })}/></label>
     <p className="muted">{tr(devnet ? "Devnet test tokens have no value. The position belongs to your connected wallet." : "This position uses real funds on Solana mainnet. The position belongs to your connected wallet.")}</p>
     {error && <p role="alert">{tr(error)}</p>}
@@ -115,6 +128,17 @@ const messages: Record<string, string> = {
   ORCA_TICK_ARRAY_UNINITIALIZED: 'This range needs tick arrays that are not initialized on the pool. Choose a range closer to the price.',
   SOLANA_WRONG_CLUSTER: 'The Solana network provider is not on Solana Devnet. Nothing was simulated or sent.',
   SOLANA_RPC_RATE_LIMITED: 'The Solana network provider is busy. Try again shortly.',
+  INSUFFICIENT_SOL: 'Your wallet needs more SOL: the amount, the refundable rent of the position account and the network fee.',
+  METEORA_AMOUNT_TOO_SMALL_FOR_RANGE: 'This amount is too small to spread over the prices of this range. Increase it or choose a narrower range.',
+  METEORA_PRICE_MOVED: 'The price moved past your slippage limit. Simulate again.',
+  METEORA_PRICE_RANGE_TOO_WIDE: 'A Meteora position holds up to 70 prices here, about 7% on each side of the current price. Choose a narrower range.',
+  METEORA_LIQUIDITY_NOT_ENABLED: 'Meteora is not enabled on this FloFi yet. Nothing was simulated.',
+  METEORA_POOL_DISABLED: 'Meteora has paused this pool. Nothing was simulated.',
+  METEORA_POOL_MISMATCH: 'The Meteora pool does not match the verified profile. Nothing was simulated.',
+  METEORA_POOL_REWARDS_UNSUPPORTED: 'This Meteora pool now pays rewards, which FloFi does not claim yet. Nothing was simulated.',
+  METEORA_BIN_ARRAY_UNINITIALIZED: 'This range includes prices nobody has opened on the pool yet. Choose a range closer to the price.',
+  METEORA_POSITION_TOO_LONG: 'This position covers more prices than FloFi manages in one transaction. You can manage it on Meteora.',
+  METEORA_POSITION_LOCKED: 'The liquidity of this position is locked for now.',
 };
 /** BUILD-SOLANA-MAINNET-001: the messages that name the cluster, for a Solana mainnet-beta position (real funds). */
 const mainnetMessages: Record<string, string> = {
@@ -146,7 +170,7 @@ export function SolanaLiquidityPanel({ view }: { view: 'simulate' | 'execute' })
   const { t: tr, language } = useLocale();
   const { state, stagedPosition: staged } = useWorkflow(), jupiter = useJupiter(), liquidity = useSolanaLiquidity();
   // Only an Orca operation (the Devnet engineering command or an Orca mainnet choice) is staged here; a Uniswap choice never is.
-  const stagedPosition = staged && (!staged.choice || staged.choice.position.protocol === 'ORCA') ? staged : null;
+  const stagedPosition = staged && (!staged.choice || isSolanaPositionProtocol(staged.choice.position.protocol)) ? staged : null;
   const node = state.workflow.nodes.find(n => solanaLiquidityDetails(n)), fields = node ? solanaLiquidityDetails(node) : null;
   const record = liquidity.record, review = record?.review, attempt = record?.attempt, sim = review?.simulationResult;
   // An applied chat selection must stay on that mint; a missing selection never falls back to another position.
@@ -169,11 +193,11 @@ export function SolanaLiquidityPanel({ view }: { view: 'simulate' | 'execute' })
   const created = review?.accounts.mayBeCreated ?? [];
   // BUILD-SOLANA-MAINNET-001: the position's own cluster names every value. BUILD-SOLANA-TRANSFER-UX-001: mainnet-beta real funds are stated in the
   // review and confirmed in the wallet; there is no separate acknowledgement step.
-  const devnet = liquidity.network === 'Solana Devnet', { sol, usdc } = amounts(devnet, language === 'PT' ? 'PT' : 'EN');
+  const devnet = liquidity.network === 'Solana Devnet', meteora = liquidity.provider === 'Meteora DLMM', { sol, usdc } = amounts(devnet, language === 'PT' ? 'PT' : 'EN');
   const canExecuteNow = canExecute;
   return <section className="panel" aria-label={tr(devnet ? "Solana Devnet liquidity" : "Solana liquidity")}><h2>{tr(view === 'simulate' ? 'Simulate liquidity position' : 'Review liquidity position')}</h2>
     {fields && (devnet ? <p>{tr("Concentrated liquidity on Solana Devnet via Orca Whirlpools: up to ")}{tr(fields.maxSol)}{tr(" Devnet SOL and ")}{tr(fields.maxDevUsdc)}{tr(" devUSDC between ")}{tr(fields.lowerPrice)}{tr(" and ")}{tr(fields.upperPrice)}{tr(" devUSDC per SOL.")}</p>
-      : <p>{tr("Concentrated liquidity on Solana Mainnet via Orca Whirlpools: up to ")}{tr(fields.maxSol)}{tr(" SOL and ")}{tr(fields.maxDevUsdc)}{tr(" USDC between ")}{tr(fields.lowerPrice)}{tr(" and ")}{tr(fields.upperPrice)}{tr(" USDC per SOL.")}</p>)}
+      : <p>{tr(meteora ? "Concentrated liquidity on Solana Mainnet via Meteora DLMM: up to " : "Concentrated liquidity on Solana Mainnet via Orca Whirlpools: up to ")}{tr(fields.maxSol)}{tr(" SOL and ")}{tr(fields.maxDevUsdc)}{tr(" USDC between ")}{tr(fields.lowerPrice)}{tr(" and ")}{tr(fields.upperPrice)}{tr(" USDC per SOL.")}</p>)}
     <p role="note">{tr(devnet ? "Solana Devnet test tokens only. They have no value, and no real funds are used." : "This position uses real funds on Solana Mainnet.")}</p>
     {liquidity.retired && <p role="alert">{tr("The workflow changed. Prior authorization is invalid. Simulate the current position again.")}</p>}
     {stagedPosition && liquidity.positions && !active && <p role="alert">{tr('The selected position is unavailable for this wallet. Choose a position again on the Canvas.')}</p>}
@@ -201,8 +225,8 @@ export function SolanaLiquidityPanel({ view }: { view: 'simulate' | 'execute' })
         operation === 'DECREASE_PARTIAL' ? Number(part) : undefined)}>{tr("Simulate ")}{tr(subject(operation))}</button>
       {review && sim && !liquidity.retired && <dl className="swap-summary" aria-label={tr("Liquidity simulation")}>
         <dt>{tr("Operation")}</dt><dd>{tr(labels[review.operation])}{tr(" (1 transaction; the full lifecycle is open, partial removal, then exit)")}</dd>
-        <dt>{tr("Network")}</dt><dd>{tr(devnet ? "Solana Devnet (genesis " : "Solana Mainnet (genesis ")}{tr(review.genesisHash)})</dd><dt>{tr("Provider")}</dt><dd>{tr("Orca Whirlpools · program ")}<code>{tr(review.program)}</code></dd>
-        <dt>{tr("Pool")}</dt><dd><code>{review.pool.address}</code>{tr(" · config ")}<code>{tr(review.whirlpoolsConfig)}</code></dd>
+        <dt>{tr("Network")}</dt><dd>{tr(devnet ? "Solana Devnet (genesis " : "Solana Mainnet (genesis ")}{tr(review.genesisHash)})</dd><dt>{tr("Provider")}</dt><dd>{tr(meteora ? "Meteora DLMM · program " : "Orca Whirlpools · program ")}<code>{tr(review.program)}</code></dd>
+        <dt>{tr("Pool")}</dt><dd><code>{review.pool.address}</code>{'whirlpoolsConfig' in review && <>{tr(" · config ")}<code>{tr(review.whirlpoolsConfig)}</code></>}</dd>
         <dt>{tr("Token mints")}</dt><dd>{tr(devnet ? "Devnet SOL " : "SOL ")}<code>{tr(review.token0.mint)}</code>{tr(devnet ? " / devUSDC (test) " : " / USDC ")}<code>{tr(review.token1.mint)}</code></dd>
         <dt>{tr("Pool price")}</dt><dd>{tr(review.pool.price)}{tr(devnet ? " devUSDC per SOL · current tick " : " USDC per SOL · current tick ")}{tr(review.pool.tickCurrentIndex)}{tr(" · tick spacing ")}{tr(review.pool.tickSpacing)}{tr(" · fee ")}{tr(review.pool.feeRate / 10_000)}{tr("% · slot ")}{tr(review.pool.slot)}</dd>
         <dt>{tr("Range")}</dt><dd>{tr(review.range.lowerPrice)}–{tr(review.range.upperPrice)}{tr(devnet ? " devUSDC per SOL · aligned ticks " : " USDC per SOL · aligned ticks ")}{tr(review.range.tickLower)}{tr(" to ")}{tr(review.range.tickUpper)} · {tr(review.range.state.toLowerCase().replace('_', ' '))}</dd>
@@ -213,15 +237,15 @@ export function SolanaLiquidityPanel({ view }: { view: 'simulate' | 'execute' })
           <dt>{tr("Slippage bounds")}</dt><dd>{tr(review.intent.slippageBps)}{tr(" bps → at most ")}{tr(sol(review.operationPlan.tokenA, 'up'))}{tr(" and ")}{tr(usdc(review.operationPlan.tokenB, 'up'))}{tr(", never above your maxima")}</dd>
           <dt>{tr("Expected residual")}</dt><dd>{tr(sol(sim.residualTokenA))}{tr(devnet ? " not deposited (stays in your wallet) · devUSDC balance after " : " not deposited (stays in your wallet) · USDC balance after ")}{tr(usdc(sim.residualTokenB))}</dd>
         </> : <>
-          <dt>{tr("What happens")}</dt><dd>{tr(liquidityPositionOperationPhrase('ORCA', review.operation, review.operation === 'EXIT'))}</dd>
+          <dt>{tr("What happens")}</dt><dd>{tr(liquidityPositionOperationPhrase(meteora ? 'METEORA' : 'ORCA', review.operation, review.operation === 'EXIT'))}</dd>
           <dt>{tr("Liquidity removed")}</dt><dd>{tr(review.expected.liquidity)}{tr(" of the position (remaining ")}{tr(review.expected.positionLiquidityAfter)})</dd>
-          <dt>{tr("Expected principal returned")}</dt><dd>{tr(sol(review.expected.amountA))} + {tr(usdc(review.expected.amountB))}{tr("; minimum ")}{tr(sol(review.operationPlan.tokenA, 'down'))} + {tr(usdc(review.operationPlan.tokenB, 'down'))} ({tr(review.intent.slippageBps)}{tr(" bps)")}</dd>
+          <dt>{tr("Expected principal returned")}</dt><dd>{tr(sol(review.expected.amountA))} + {tr(usdc(review.expected.amountB))}{meteora ? tr("; the program enforces no minimum, and the mix of the two tokens can change until it lands") : <>{tr("; minimum ")}{tr(sol(review.operationPlan.tokenA, 'down'))} + {tr(usdc(review.operationPlan.tokenB, 'down'))} ({tr(review.intent.slippageBps)}{tr(" bps)")}</>}</dd>
           <dt>{tr("Fees collected (simulated)")}</dt><dd>{tr(sol(sim.collectedFeesA))} + {tr(usdc(sim.collectedFeesB))}{tr(" (separate from principal)")}</dd>
           <dt>{tr("Fees collected, at least")}</dt><dd>{tr("At least the simulated amount; fees accrued until execution are also collected. Tokens return as the pool's own tokens.")}</dd>
         </>}
         <dt>{tr("Owner balances")}</dt><dd>{tr(sol(review.ownerBalances.lamports, 'down'))} · {tr(usdc(review.ownerBalances.tokenB ?? '0', 'down'))}</dd>
-        <dt>{tr("Token accounts")}</dt><dd>{tr("wrapped SOL (temporary, closed in the same transaction) ")}<code>{tr(review.accounts.ownerTokenA)}</code>{tr(devnet ? " · devUSDC " : " · USDC ")}<code>{tr(review.accounts.ownerTokenB)}</code>{tr(" · position token (Token-2022) ")}<code>{tr(review.accounts.positionTokenAccount)}</code></dd>
-        <dt>{tr("Position")}</dt><dd>{tr(review.operation === 'OPEN' ? 'new' : 'existing')}{tr(" position mint ")}<code>{tr(review.accounts.positionMint)}</code>{tr(" · position account ")}<code>{tr(review.accounts.position)}</code>{tr(" · owner: your wallet")}</dd>
+        <dt>{tr("Token accounts")}</dt><dd>{tr("wrapped SOL (temporary, closed in the same transaction) ")}<code>{tr(review.accounts.ownerTokenA)}</code>{tr(devnet ? " · devUSDC " : " · USDC ")}<code>{tr(review.accounts.ownerTokenB)}</code>{'positionTokenAccount' in review.accounts && <>{tr(" · position token (Token-2022) ")}<code>{tr(review.accounts.positionTokenAccount)}</code></>}</dd>
+        <dt>{tr("Position")}</dt><dd>{tr(review.operation === 'OPEN' ? 'new' : 'existing')}{!meteora && <>{tr(" position mint ")}<code>{tr(review.accounts.positionMint)}</code></>}{tr(" · position account ")}<code>{tr(review.accounts.position)}</code>{tr(" · owner: your wallet")}</dd>
         <dt>{tr("Accounts that may be created")}</dt><dd>{created.length ? created.map(a => <code key={a}>{tr(a)} </code>) : 'none'}</dd>
         <dt>{tr("Estimated network fee")}</dt><dd>{tr(sol(review.estimatedFeeLamports, 'up'))} ({tr(review.signers.length)}{tr(" signature")}{tr(review.signers.length > 1 ? 's' : '')})</dd>
         <dt>{tr("Account deposits")}</dt><dd>{tr(review.operation === 'OPEN' ? `${sol(sim.rentPaidLamports)} refundable when the position is closed` : sim.rentRefundedLamports !== '0' ? `${sol(sim.rentRefundedLamports)} refunded on close` : 'none')}</dd>
@@ -232,8 +256,8 @@ export function SolanaLiquidityPanel({ view }: { view: 'simulate' | 'execute' })
       {review && <dl className="swap-summary" aria-label={tr("Liquidity review")}>
         <dt>{tr("Owner and position authority")}</dt><dd>{tr(review.owner)}</dd><dt>{tr("Operation")}</dt><dd>{tr(labels[review.operation])}</dd>
         <dt>{tr("Range")}</dt><dd>{tr("ticks ")}{tr(review.range.tickLower)}{tr(" to ")}{tr(review.range.tickUpper)} ({tr(review.range.lowerPrice)}–{tr(review.range.upperPrice)}{tr(devnet ? " devUSDC per SOL)" : " USDC per SOL)")}</dd>
-        <dt>{tr(review.operation === 'OPEN' ? 'Deposit at most' : 'Receive at least')}</dt><dd>{tr(sol(review.operationPlan.tokenA, review.operation === 'OPEN' ? 'up' : 'down'))} + {tr(usdc(review.operationPlan.tokenB, review.operation === 'OPEN' ? 'up' : 'down'))}{tr(" · liquidity ")}{tr(review.operationPlan.liquidityDelta)}</dd>
-        <dt>{tr("Signers")}</dt><dd>{review.signers.length === 2 ? <>{tr("your wallet, then a one-time position-mint key created in this browser (")}<code>{tr(review.signers[1])}</code>{tr("; no authority after creation)")}</> : 'your wallet only'}</dd>
+        <dt>{tr(review.operation === 'OPEN' ? 'Deposit at most' : 'Receive at least')}</dt><dd>{meteora && review.operation !== 'OPEN' ? tr("the program enforces no minimum") : <>{tr(sol(review.operationPlan.tokenA, review.operation === 'OPEN' ? 'up' : 'down'))} + {tr(usdc(review.operationPlan.tokenB, review.operation === 'OPEN' ? 'up' : 'down'))}{!meteora && <>{tr(" · liquidity ")}{tr(review.operationPlan.liquidityDelta)}</>}</>}</dd>
+        <dt>{tr("Signers")}</dt><dd>{review.signers.length === 2 ? <>{tr(meteora ? "your wallet, then a one-time position-account key created in this browser (" : "your wallet, then a one-time position-mint key created in this browser (")}<code>{tr(review.signers[1])}</code>{tr("; no authority after creation)")}</> : 'your wallet only'}</dd>
         <dt>{tr("Exact message")}</dt><dd><code>{tr(review.messageHash)}</code>{tr(" · blockhash ")}<code>{tr(review.blockhash)}</code>{tr(" · valid to block height ")}{tr(review.lastValidBlockHeight)}</dd>
         {!attempt && <><dt>{tr("Review freshness")}</dt><dd>{tr(fresh > 0 ? `Valid for ${fresh}s` : 'Expired')}</dd></>}
       </dl>}

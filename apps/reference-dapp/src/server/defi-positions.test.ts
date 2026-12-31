@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { catalogPoolOn, ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY as ORCA, type AssetCatalog } from '@defi-workflow-engine/action-registry';
-import { base58Encode, createMockedSolanaDevnetOrca, createMockedSolanaWallet, encodeMockedWhirlpool, encodeUniswapCollect, orcaPositionAddress, orcaPositionTokenAccount, publicKeyBytes, supplyCall, supplyWord,
+import { base58Encode, createMockedSolanaDevnetOrca, createMockedSolanaWallet, encodeMockedWhirlpool, encodeUniswapCollect, orcaLiquidityTickArray, orcaPositionAddress, orcaPositionTokenAccount, publicKeyBytes, supplyCall, supplyWord,
   UNISWAP_MAX_UINT128, UNISWAP_Q96, type AaveMarketCatalog, type AaveReserveStatus, type SolanaRpc } from '@defi-workflow-engine/reference-compiler';
 import { liquidityPositionKey, liquidityPositionRefValid, type LiquidityPositionView } from '../domain/liquidity-positions';
 import { positionRange } from '../domain/pool-range';
@@ -448,5 +448,20 @@ describe('BUILD-FLOFI-DEFI-INTELLIGENCE-001: a deployment gate that could not an
     // The scan it joined went on for the surface that started it.
     for (const answer of waiting) answer(off());
     expect(await uniswap(whole)).toEqual([['Ethereum', 'NETWORK_UNAVAILABLE'], ...answered]);
+  });
+
+  // BUILD-FLOFI-CLAIM-AND-YIELD-AUTOMATION-001: the program records fees only when a position is touched, so what it recorded is often nothing while fees wait.
+  it('states what an Orca position nobody touched earned, by the ticks of its range, and only what was recorded where they cannot be read', async () => {
+    const env = createMockedSolanaDevnetOrca({ liquidityProfile: ORCA }), owner = createMockedSolanaWallet().owner; env.fund(owner, 1_000_000_000n);
+    const mint = env.seedPosition({ owner, liquidity: 4_000_000_000n, tickLower: -39_104, tickUpper: -36_992, feeOwedA: 5n }), address = orcaPositionAddress(mint), arrays = [-39_104, -36_992].map(tick => orcaLiquidityTickArray(ORCA.pool.address, tick, ORCA.pool.tickSpacing));
+    const put = (data: Uint8Array, at: number, value: bigint) => { const view = new DataView(data.buffer); view.setBigUint64(at, value & (1n << 64n) - 1n, true); view.setBigUint64(at + 8, value >> 64n, true); };
+    // The pool grew by a quarter of a token unit for each unit of liquidity while the price was inside the range.
+    const grown: SolanaRpc = async (method, params) => { const answer = await env.rpc(method, params) as { value: ({ data: [string, string]; space: number } | null)[] }; if (method !== 'getMultipleAccounts') return answer;
+      return { ...answer, value: answer.value.map((account, i) => { const key = (params[0] as string[])[i]!, at = arrays.indexOf(key); if (!account || key !== ORCA.pool.address && at < 0) return account;
+        const data = at < 0 ? Uint8Array.from(Buffer.from(account.data[0], 'base64')) : new Uint8Array(9_988); if (at < 0) { put(data, 165, 1n << 62n); put(data, 245, 1n << 61n); }
+        else { const tick = [-39_104, -36_992][at]!, start = Math.floor(tick / 5_632) * 5_632; data.set(Buffer.from(ORCA.tickArrayDiscriminator, 'hex')); new DataView(data.buffer).setInt32(8, start, true); data.set(publicKeyBytes(ORCA.pool.address), 9_956); data[12 + (tick - start) / 64 * 113] = 1; }
+        return { ...account, data: [Buffer.from(data).toString('base64'), 'base64'], space: data.length }; }) }; };
+    const [exact] = (await orcaPositions(grown, owner, NOW, unvalued)).positions, [recorded] = (await orcaPositions(env.rpc, owner, NOW, unvalued)).positions;
+    expect(exact!.liquidity).toMatchObject({ ref: { positionId: mint }, recordedOwed: ['5', '0'], collectable: ['1000000005', '500000000'] }); expect(recorded!.liquidity).toMatchObject({ recordedOwed: ['5', '0'], collectable: null }); expect(address).not.toBe(mint);
   });
 });

@@ -152,7 +152,7 @@ const definitions = [
   // prepare; a delegated position listed with its reason and no action), the Editor stages (each operation simulated as itself on the real server
   // actions; Execute's MOCKED boundary: no Authorize), the owner's one signed transaction through the same runtime, reconciliation and recovery:
   // a 50% withdrawal then an exit that closes, and a fees-only collect in Portuguese. MOCKED evidence only; nothing is broadcast.
-  ['orca-position-management', ['orca-position-management.spec.ts'], { GRYLOO_SOLANA_DEVNET_E2E: 'MOCKED_LOOPBACK_ONLY', FLOFI_E2E_NETWORK_SCOPE: 'PUBLIC_MAINNET',
+  ['orca-position-management', ['orca-position-management.spec.ts', 'meteora-position-management.spec.ts'], { GRYLOO_SOLANA_DEVNET_E2E: 'MOCKED_LOOPBACK_ONLY', FLOFI_E2E_NETWORK_SCOPE: 'PUBLIC_MAINNET',
     FLOFI_ORCA_POSITIONS_E2E: 'MOCKED_LOOPBACK_ONLY' }],
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Kamino Lend and Jupiter Lend on the same Supply / Borrow cards, on the MOCKED loopback chains of the
   // 8552 harness (`/kamino-rpc`, `/jupiter-lend-rpc`, the Lend API loopback `/jupiter-lend-api`): Solana → protocol → market → amount on the card,

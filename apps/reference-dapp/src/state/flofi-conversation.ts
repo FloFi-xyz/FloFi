@@ -87,7 +87,7 @@ import { decidePerpsTurn, PERPS_CHAT_COPY, perpsEditedText, perpsPreparedText, r
 import { jupiterPerpsInputOf } from '../domain/jupiter-perps-authoring';
 import { canonicalContent } from '../domain/step-content';
 import { jupiterPerpsInfoAnswer, jupiterPerpsPositionsAnswer, jupiterPerpsRefusal, type PerpsPositionEvidence } from '../domain/jupiter-perps-presentation';
-import { isJupiterPerpsNode } from '@defi-workflow-engine/workflow-contracts';
+import { isJupiterPerpsNode, LIQUIDITY_MANAGEMENT_INPUT } from '@defi-workflow-engine/workflow-contracts';
 import type { JupiterPerpsStore } from './jupiter-perps-context';
 import { connectedBitcoinLabel, savedOption, BUY_BITCOIN_QUESTION_TTL_MS, buyBitcoinCopilotNetwork, buyBitcoinTurn as decideBuyBitcoin, type BuyBitcoinOpen, type BuyBitcoinTurn } from '../domain/buy-bitcoin';
 import { bitcoinSendChatTurn, type BitcoinChatTurn } from '../domain/bitcoin-send-chat';
@@ -116,7 +116,7 @@ import { conversationStorage, forgetConversations, historical, pruneConversation
 import { conversationCopy } from '../domain/conversation-copy';
 import { emptyPreparedWorkflow, emptyWorkflow, isPreparedWorkflow } from '../domain/initial-workflow';
 import { aboutCurrentWorkflow, addsOperation, asksForOperation, extendsCurrentWorkflow } from '../domain/workflow-renewal';
-import { GUARDIAN_RECALL, preparedNotes, preparedTitle, type GuardianMemory } from '../domain/guardian-chat';
+import { GUARDIAN_RECALL, preparedNotes, preparedTitle, WAITING_BUTTON, waitingLines, type GuardianMemory } from '../domain/guardian-chat';
 import type { AllocationAsk } from '../domain/allocation-ask';
 import { readAllocationLink } from '../domain/allocation-link';
 import { keptCards, type GuardianCard, type GuardianCardRecord, type GuardianThen } from '../domain/guardian-card';
@@ -1007,7 +1007,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   /** After an execution: a workflow that runs as a whole takes no further action (its next review would send what already executed again). */
   const nextOptions = (c: Copy, continuable: boolean, view: ConversationBridge, language: ConversationLanguage) =>
     // P09: the exit of a rebalance is over and nothing holds its assets yet: its second half comes first.
-    [...exitWorkflow.current === latest.current.state.workflow.workflowId && copilot.rebalanceOpen?.() ? [translate(language, 'Prepare the new position')] : [], ...continuable || !view.leaveWorkflow ? [c.addAnother] : [], c.modify, ...view.startNewWorkflow || view.leaveWorkflow ? [c.startNew] : []];
+    [...exitWorkflow.current === latest.current.state.workflow.workflowId && copilot.rebalanceOpen?.() ? [translate(language, 'Prepare the new position')] : [], ...guardianDue() ? [translate(language, WAITING_BUTTON)] : [], ...continuable || !view.leaveWorkflow ? [c.addAnother] : [], c.modify, ...view.startNewWorkflow || view.leaveWorkflow ? [c.startNew] : []];
+  /** Whether what just ended opened a pool position while a Guardian asked for with it waits: only then is it offered, and only a press of its button goes on. */
+  const guardianDue = () => Boolean(copilot.guardiansWaiting?.()?.length) && latest.current.state.workflow.nodes.some(node => node.actionType === 'asset.liquidity.concentrated' && !node.inputs.some(input => input.name === LIQUIDITY_MANAGEMENT_INPUT));
   /** Whether a card on the Canvas still waits for its amount. It is no step yet, so no saved plan holds it and another workflow would drop it. */
   const settingUp = () => { const { actionSetup, batchSetup, queuedSetups } = latest.current.workflow; return Boolean(actionSetup || batchSetup || queuedSetups?.length); };
   /**
@@ -2184,7 +2186,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const names = (copilot.savedRecipients?.() ?? []).map(recipient => ({ label: recipient.label, address: recipient.address }));
     const confirmation = (language: ConversationLanguage) => runConfirmation(run, outcome, language, names, own.owner);
     if (!confirmation(language)) return;
-    if (outcome === 'COMPLETED') { offerNextSteps(scope, language, language => { const m = confirmation(language)!; return [m.text, m.notes, m.explorer]; }); return; }
+    if (outcome === 'COMPLETED') { offerNextSteps(scope, language, language => { const m = confirmation(language)!, waiting = guardianDue() ? copilot.guardiansWaiting?.() ?? [] : []; return [m.text, [...m.notes, ...waiting.length ? [translate(language, 'The position exists now. The Guardian you asked for is not created yet. Check it on its card and create it, or leave it.'), ...waitingLines(waiting, language)] : []], m.explorer]; }); return; }
     say(scope, language, language => { const m = confirmation(language)!; return [m.text, { ...m.notes.length ? { notes: m.notes } : {}, ...m.explorer.length ? { explorer: m.explorer } : {} }]; });
   }, [bridge.workflowRun?.run, bridge.workflowRun?.phase, bridge.workflowRun?.error, direct]);
 

@@ -41,6 +41,8 @@ const ORCA_MAX_TICK = 443_636, ORCA_FULL_RANGE_MARGIN = 32_768;
 /** Whether the position's range is the whole usable range of its pool (so its bounds are effectively zero and infinity). */
 export function fullRange(view: Pick<LiquidityPositionView, 'ref' | 'feeTier' | 'tickLower' | 'tickUpper'>): boolean {
   if (view.ref.protocol === 'ORCA' || view.ref.protocol === 'RAYDIUM') return view.tickLower <= -ORCA_MAX_TICK + ORCA_FULL_RANGE_MARGIN && view.tickUpper >= ORCA_MAX_TICK - ORCA_FULL_RANGE_MARGIN;
+  // A DLMM position holds a bounded number of prices: it never covers the whole range, and its bin ids are not ticks.
+  if (view.ref.protocol === 'METEORA') return false;
   const spacing = UNISWAP_SPACING[view.feeTier];
   if (!spacing) return false;
   const min = Math.ceil(-UNISWAP_MAX_TICK / spacing) * spacing, max = Math.floor(UNISWAP_MAX_TICK / spacing) * spacing;

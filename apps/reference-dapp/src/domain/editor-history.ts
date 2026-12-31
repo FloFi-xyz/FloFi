@@ -201,7 +201,7 @@ function lendingAssetChanged(previous: CryptoSelection, next: CryptoSelection): 
 }
 /** P03: a pool has no direction, so the saved pool's own pair picked the other way round is that same pool, with each amount still its token's. */
 const samePoolPair = (saved: CryptoSelection, next: CryptoSelection): boolean =>
-  saved.action === 'pool' && next.action === 'pool' && saved.network === next.network && saved.from === next.to && saved.to === next.from;
+  saved.action === 'pool' && next.action === 'pool' && saved.network === next.network && saved.pool === next.pool && saved.from === next.to && saved.to === next.from;
 const setupActionType = (setup: CanvasActionSetup) => setup.action === 'swap' ? 'asset.swap.exact-input' : setup.action === 'bridge' ? 'asset.bridge' : setup.action;
 /**
  * Whether a step the chat adds is the drafted card's own step with its amount now given: the same action on the same network(s) with the same
@@ -236,7 +236,7 @@ function standsFor(step: Command, card: CanvasActionSetup, typedRecipient = ''):
   if (step.type === 'ADD_SOLANA_SWAP') return selected.action === 'swap' && selected.network === step.input.network && selected.from === step.input.from && selected.to === step.input.to;
   if (step.type !== 'ADD_CRYPTO_ACTION') return false;
   const a = step.input.selection;
-  return a.action === selected.action && a.network === selected.network && a.from === selected.from && a.to === selected.to && a.protocol === selected.protocol && a.market === selected.market
+  return a.action === selected.action && a.network === selected.network && a.from === selected.from && a.to === selected.to && a.protocol === selected.protocol && a.market === selected.market && a.pool === selected.pool
     && sameParty(card.cryptoRecipient, step.input.recipient) && sameParty(card.cryptoBeneficiary, step.input.beneficiary);
 }
 /**

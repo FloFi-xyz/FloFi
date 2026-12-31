@@ -5,6 +5,7 @@ import { useLocale } from '../i18n/locale';
 import { useRef, useState, type FormEvent } from 'react';
 import { cryptoInputOf, cryptoProfile, defaultPoolRange } from '../domain/crypto-action-picker';
 import { useUniswapLiquidity } from '../state/uniswap-liquidity-store';
+import { useSolanaLiquidity } from '../state/solana-liquidity-store';
 import { uniswapBandInput, uniswapLiquidityProfileFor } from '../domain/uniswap-liquidity-authoring';
 import { useWorkflow } from '../state/workflow-store';
 import { useBuild009Wallet } from '../state/build009-wallet-store';
@@ -21,8 +22,8 @@ import { DEFAULT_SLIPPAGE } from '../domain/slippage-policy';
 /** Picker drafts use the existing pool builders and range validators at Review. */
 export function CryptoPoolForm({ nodeId }: { nodeId: string }) {
   const { t: tr } = useLocale();
-  const { state, actionSetup, cryptoSelections, editPoolSetup, reviewCryptoPool, dismissProposal } = useWorkflow();
-  const liquidity = useUniswapLiquidity();
+  const { state, actionSetup, cryptoSelections, editCryptoSelection, editPoolSetup, reviewCryptoPool, dismissProposal } = useWorkflow();
+  const liquidity = useUniswapLiquidity(), solana = useSolanaLiquidity();
   const wallet = useBuild009Wallet(), contributions = usePoolContributionInputs(nodeId), range = usePoolPriceRange(nodeId);
   const setup = actionSetup?.id === nodeId && actionSetup.action === 'pool' ? actionSetup : null;
   const node = state.workflow.nodes.find(node => node.nodeId === nodeId), existing = node ? cryptoInputOf(node) : null;
@@ -61,15 +62,24 @@ export function CryptoPoolForm({ nodeId }: { nodeId: string }) {
     const price = await liquidity.fetchPrice(uniswapLiquidityProfileFor(selection.network).chain);
     if (price) { const bounds = uniswapBandInput(price.sqrtPriceX96, 1_000, selection.network); latestSet.current({ rangeUnit: bounds.rangeUnit, lower: bounds.lower, upper: bounds.upper }); }
   }
+  /** Two protocols have this pair on Solana. The amounts stay; each pool prices and rounds its own range, so it starts again at the one its price gives, and nothing changes without that price. */
+  async function chooseProtocol(pool: 'Meteora DLMM' | undefined) {
+    const price = await solana.fetchPrice('Solana', pool);
+    if (!price) { setError('The price of this pool could not be read. Try again in a moment.'); return; }
+    const { pool: _pool, ...rest } = selection!; void _pool; setError('');
+    editCryptoSelection(nodeId, { ...rest, ...pool ? { pool } : {} }); latestSet.current({ rangeUnit: 'PRICE', lower: price.lowerPrice, upper: price.upperPrice });
+  }
   const profile = cryptoProfile(selection)!;
   const catalogNetwork = networkIdentity(selection.network), symbols = [selection.from, selection.to!], robinhood = catalogNetwork?.catalog === true;
   /** A new fee tier has its own tick spacing: the range restarts at that tier's full range. */
   const chooseFee = (value: number) => { const full = robinhoodFullRange(value, catalogNetwork?.chain); set({ rangeUnit: 'TICK', lower: String(full.tickLower), upper: String(full.tickUpper) }, value); };
   return <form id={poolReviewFormId(nodeId)} className="inspector-fields" aria-label={tr(`Edit ${selection.network} liquidity position`)} onSubmit={submit}>
     <p className="muted">{tr(profile.provider)} · {tr(selection.network)} · {tr(symbols.join(' / '))}</p>
+    {selection.network === 'Solana' && <label>{tr("Protocol")}<select aria-label={tr("Protocol")} disabled={solana.busy} value={selection.pool ?? ''} onChange={event => void chooseProtocol(event.target.value ? 'Meteora DLMM' : undefined)}>
+      <option value="">Orca Whirlpools</option><option value="Meteora DLMM">Meteora DLMM</option></select></label>}
     {symbols.map((symbol, index) => <label key={symbol}>{tr("Maximum ")}{symbol}<TokenAmountInput aria-label={tr(`Maximum ${symbol}`)} maxLength={40} value={contributions.values![index]!.amount} onValueChange={amount => contributions.edit(index, amount)}/></label>)}
     <label>{tr("Range unit")}<select aria-label={tr("Range unit")} value={input.rangeUnit} onChange={event => { const rangeUnit = event.target.value as 'PRICE' | 'TICK'; set({ rangeUnit, ...setup ? {} : otherUnitBounds(saved, rangeUnit) }); }}>
-      <option value="TICK">{tr("Tick")}</option>{!robinhood && <option value="PRICE">{tr("Price")}</option>}
+      <option value="TICK">{tr(selection.pool ? "Bin" : "Tick")}</option>{!robinhood && <option value="PRICE">{tr("Price")}</option>}
     </select></label>
     {robinhood && <label>{tr("Fee tier")}<select aria-label={tr("Liquidity fee tier")} value={fee} onChange={event => chooseFee(Number(event.target.value))}>
       {ROBINHOOD_LIQUIDITY_FEE_TIERS.map(tier => <option key={tier} value={tier}>{tr(`${tier / 10_000}%`)}</option>)}</select></label>}

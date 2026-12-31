@@ -44,6 +44,17 @@ export async function signedInAccount(env: Readonly<Record<string, string | unde
   } catch { return null; }
 }
 
+/**
+ * The MCP accounts the person in this browser may manage: the one of its consent cookie, unless that is bound to a FloFi account that is not the one signed in here (the cookie outlives a change
+ * of person), and every other one bound to the FloFi account that is, which a browser without that cookie would otherwise never reach.
+ */
+export async function manageableMcpAccounts(host: McpAccountHost, cookieAccount: string | null, signedIn: string | null): Promise<readonly string[]> {
+  const bound = cookieAccount ? await boundFloFiAccount(host, cookieAccount) : null, own = cookieAccount && (bound === null || bound === signedIn) ? [cookieAccount] : [];
+  const others = signedIn && ACCOUNT.test(signedIn) ? (await host.db.query<{ mcp_account_id: string }>(`SELECT b.mcp_account_id FROM flight_beta_mcp_accounts b JOIN mcp_accounts a ON a.tenant_id = b.tenant_id
+    AND a.account_id = b.mcp_account_id AND a.status = 'ACTIVE' WHERE b.tenant_id = $1 AND b.flofi_account_id = $2 ORDER BY a.created_at DESC LIMIT 20`, [host.tenantId, signedIn])).rows.map(row => row.mcp_account_id) : [];
+  return [...new Set([...own, ...others])];
+}
+
 /** The FloFi account an MCP account is bound to, or null when it was never bound. */
 export async function boundFloFiAccount(host: McpAccountHost, mcpAccountId: string): Promise<string | null> {
   return (await host.db.query<{ flofi_account_id: string }>(`SELECT flofi_account_id FROM flight_beta_mcp_accounts WHERE tenant_id = $1 AND mcp_account_id = $2`,

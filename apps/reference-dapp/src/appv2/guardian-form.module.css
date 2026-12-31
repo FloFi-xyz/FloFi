@@ -65,3 +65,4 @@
   .markets > :first-child { grid-column: 1 / -1; }
   .checks { min-height: 0; }
 }
+.said { margin: 0; color: var(--v2-muted); font: 400 13px/1.6 var(--v2-font-ui, inherit); overflow-wrap: anywhere; }

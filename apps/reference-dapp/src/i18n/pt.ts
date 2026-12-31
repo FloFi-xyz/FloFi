@@ -41,6 +41,7 @@ import { portugueseGuardianEngine } from './pt-guardian-engine';
 import { portugueseGuardianNotify } from './pt-guardian-notify';
 import { portugueseGuardianPage } from './pt-guardian-page';
 import { portugueseGuardianPrepare } from './pt-guardian-prepare';
+import { portugueseYieldAutomation } from './pt-yield-automation';
 import { portuguesePortfolioStrategy } from './pt-portfolio-strategy';
 import { portugueseGuardianView } from './pt-guardian-view';
 import { portugueseDelegation } from './pt-delegation';
@@ -185,6 +186,7 @@ export const portuguese: Readonly<Record<string, string>> = {
   ...portugueseGuardianNotify,
   ...portugueseGuardianPage,
   ...portugueseGuardianPrepare,
+  ...portugueseYieldAutomation,
   ...portuguesePortfolioStrategy,
   ...portugueseGuardianView,
   ...portugueseRobinhood,

@@ -15,7 +15,7 @@ import { ROBINHOOD_LIQUIDITY_DEFAULT_SLIPPAGE } from './robinhood-liquidity-auth
 import { SOLANA_LIQUIDITY_DEFAULT_SLIPPAGE } from './solana-liquidity-authoring';
 import type { SolanaSwapInput } from './jupiter-authoring';
 import { priceBoundsAround } from './pool-price-bounds';
-import { catalogPercentRange, catalogPoolView, catalogPriceRange, catalogTickRange, orcaPercentRange, orcaPriceRange, orcaTickRange, ORCA_MAINNET_POOL, poolMissing, poolRetryable,
+import { catalogPercentRange, catalogPoolView, catalogPriceRange, catalogTickRange, orcaPercentRange, orcaPriceRange, orcaTickRange, METEORA_MAINNET_POOL, ORCA_MAINNET_POOL, poolMissing, poolRetryable,
   poolReadFor, percentValue, type CatalogPoolView, type PoolPriceRead, type PoolRef, type ResolvedRange } from './pool-range';
 import { COPILOT_FEE_TIERS, COPILOT_LIMITS, CopilotIntentError, parseCopilotIntent, safeCopilotProse, type CopilotAction, type CopilotAsset, type CopilotBridgeAction,
   type CopilotLegacyAsset, type CopilotLendingAction, type CopilotLiquidityAction, type CopilotMissingField, type CopilotNetwork, type CopilotSwapAction,
@@ -1659,7 +1659,7 @@ export const COPILOT_POOLS = Object.freeze({
 });
 function planLiquidity(a: CopilotLiquidityAction, g: Grounding): Plan {
   const m = copyOf(g), notes: string[] = [], text = g.text;
-  const named = (source: string) => (['UNISWAP_V3', 'ORCA'] as const).filter(p => (p === 'UNISWAP_V3' ? /uniswap/i : /\borca\b|whirlpool/i).test(source) ||
+  const named = (source: string) => (['UNISWAP_V3', 'ORCA', 'METEORA'] as const).filter(p => (p === 'UNISWAP_V3' ? /uniswap/i : p === 'METEORA' ? /\bmeteora\b/i : /\borca\b|whirlpool/i).test(source) ||
     (g.carried.has('protocol') && a.protocol === p));
   const answered = g.latest === undefined ? [] : named(g.latest);
   const namedProtocols = answered.length === 1 ? answered : named(text);
@@ -1669,19 +1669,21 @@ function planLiquidity(a: CopilotLiquidityAction, g: Grounding): Plan {
   // BUILD-BASE-001: Uniswap v3 also runs on the catalog networks (Base, Robinhood Chain: real funds), which are always named.
   // The pool networks come from the capability truth; Orca serves its own network and Uniswap v3 every other one.
   const pools = actionNetworks('add_liquidity', g), orca = pools.filter(n => n === 'SOLANA' || n === 'SOLANA_DEVNET'), uniswap = pools.filter(n => !orca.some(value => value === n));
-  const supported: Network[] = namedProtocols.length ? namedProtocols[0] === 'UNISWAP_V3' ? uniswap : orca : pools;
-  const devnetImplied = a.network === null && namedProtocols[0] !== 'UNISWAP_V3' && !namedNetworks(g).length && impliesDevnet(g, a.deposits.map(d => d.asset));
+  const supported: Network[] = namedProtocols.length ? namedProtocols[0] === 'UNISWAP_V3' ? uniswap : namedProtocols[0] === 'METEORA' ? orca.filter(n => n === 'SOLANA') : orca : pools;
+  const devnetImplied = a.network === null && namedProtocols[0] !== 'UNISWAP_V3' && namedProtocols[0] !== 'METEORA' && !namedNetworks(g).length && impliesDevnet(g, a.deposits.map(d => d.asset));
   const network = devnetImplied ? devnetByAsset(g, notes) : resolveNetwork(a.network, supported, g, 'liquidity', notes);
   if (g.policy.catalog && isCatalogNetwork(network)) {
-    if (a.protocol === 'ORCA' || namedProtocols[0] === 'ORCA') ask(['protocol'], m.whichPool, m.poolOptions);
+    if (a.protocol === 'ORCA' || a.protocol === 'METEORA' || namedProtocols[0] === 'ORCA' || namedProtocols[0] === 'METEORA') ask(['protocol'], m.whichPool, m.poolOptions);
     return planCatalogLiquidity(a, g, network, notes);
   }
+  // Two protocols have the pair on Solana. Meteora is used only when the person named it; the model's own choice of it is never enough.
+  const meteora = network === 'SOLANA' && namedProtocols[0] === 'METEORA';
   const protocol = network === 'SOLANA' || network === 'SOLANA_DEVNET' ? 'ORCA' : 'UNISWAP_V3';
   // BUILD-SOLANA-MAINNET-001: the mainnet pool quotes in USDC; BUILD-P1: every question names that pool's own unit (never devUSDC on mainnet).
   const pool = network === 'SOLANA' ? { ...COPILOT_POOLS.ORCA, quote: 'USDC', second: 'USDC',
     symbol: (asset: string) => asset.toUpperCase() === 'SOL' ? 'SOL' : asset.toUpperCase() === 'USDC' ? 'USDC' : null } : COPILOT_POOLS[protocol];
   if (a.feeTier) ask(['range'], m.rangeNotFound(pool.quote, pool.base));
-  if (a.protocol !== null && a.protocol !== protocol) ask(['protocol'], m.whichPool, m.poolOptions);
+  if (a.protocol !== null && a.protocol !== (meteora ? 'METEORA' : protocol)) ask(['protocol'], m.whichPool, m.poolOptions);
   const deposits = new Map<string, string>();
   for (const deposit of a.deposits) {
     const symbol = pool.symbol(deposit.asset);
@@ -1703,7 +1705,7 @@ function planLiquidity(a: CopilotLiquidityAction, g: Grounding): Plan {
   if (a.rangeUnit === 'FULL') ask(['range'], m.fullRangeUnavailable(pool.quote, pool.base, percentOffered), [], undefined, { code: 'COPILOT_RANGE_UNSUPPORTED' });
   if (a.rangeUnit === 'PERCENT' && protocol !== 'ORCA') ask(['range'], m.percentRangeOrcaOnly, [], undefined, { code: 'COPILOT_RANGE_UNSUPPORTED' });
   if (openRange) ask(['range'], openRange.question, [], undefined, { code: openRange.code });
-  const range = network === 'SOLANA' ? orcaMainnetRange(a, g, notes) : protocol === 'ORCA' ? orcaRange(a, g, notes, pool.quote) : (() => {
+  const range = network === 'SOLANA' ? orcaMainnetRange(a, g, notes, meteora ? 'METEORA' : 'ORCA') : protocol === 'ORCA' ? orcaRange(a, g, notes, pool.quote) : (() => {
     const lower = a.lower!, upper = a.upper!;
     const grounded = g.carried.has('range') ? true : a.rangeUnit === 'PRICE' ? !lower.startsWith('-') && !upper.startsWith('-') && groundedAmount(text, lower) && groundedAmount(text, upper)
       : /^-?\d+$/.test(lower) && /^-?\d+$/.test(upper) && groundedSigned(text, lower) && groundedSigned(text, upper);
@@ -1711,7 +1713,7 @@ function planLiquidity(a: CopilotLiquidityAction, g: Grounding): Plan {
     return a.rangeUnit === 'PRICE' ? `from ${lower} to ${upper} ${pool.quote} per ${pool.base}` : `ticks ${lower} to ${upper}`;
   })();
   const slippage = slippageOf(a.slippageBps, pool.slippage, g, notes, undefined, true);
-  return { sentence: `add liquidity ${deposits.get(pool.first)} ${pool.first} and ${deposits.get(pool.second)} ${pool.second} ${range} on ` +
+  return { sentence: `add ${meteora ? 'meteora ' : ''}liquidity ${deposits.get(pool.first)} ${pool.first} and ${deposits.get(pool.second)} ${pool.second} ${range} on ` +
     `${COPILOT_NETWORK_LABEL[network]} slippage ${slippage} bps`, expect: pool.expect, notes };
 }
 
@@ -1731,7 +1733,7 @@ function rangeQuestion(a: CopilotLiquidityAction, units: Units, m: CopilotCopy, 
 /** The pool's price unit for FloFi's range questions (quote per base); null when the pool is not known yet. */
 export function liquidityUnits(a: CopilotLiquidityAction): Units | null {
   const network = a.network;
-  if (network === 'SOLANA' || (network === null && a.protocol === 'ORCA' && publicScope())) return { quote: 'USDC', base: 'SOL' };
+  if (network === 'SOLANA' || (network === null && (a.protocol === 'ORCA' || a.protocol === 'METEORA') && publicScope())) return { quote: 'USDC', base: 'SOL' };
   if (network === 'SOLANA_DEVNET' || (network === null && a.protocol === 'ORCA')) return { quote: COPILOT_POOLS.ORCA.quote, base: COPILOT_POOLS.ORCA.base };
   if (network === null || network === 'OTHER') return null;
   if (!isCatalogNetwork(network)) return { quote: COPILOT_POOLS.UNISWAP_V3.quote, base: COPILOT_POOLS.UNISWAP_V3.base };
@@ -1847,7 +1849,7 @@ function explicitBounds(a: CopilotLiquidityAction, g: Grounding, units: Units, s
 function requiredRead(ref: PoolRef, g: Grounding, label: string): GoodRead {
   const m = copyOf(g), read = poolReadFor(ref, g.pools, g.now ?? Date.now());
   if (read?.ok) return read;
-  if (read && poolMissing(read.code)) return ask(['range'], m.poolNotFound(label, ref.kind !== 'ORCA'), [], undefined, { code: 'COPILOT_POOL_NOT_FOUND' });
+  if (read && poolMissing(read.code)) return ask(['range'], m.poolNotFound(label, ref.kind === 'UNISWAP_V3'), [], undefined, { code: 'COPILOT_POOL_NOT_FOUND' });
   if (!read && g.poolReads) return ask(['range'], m.poolPriceReading, [m.retryOption], undefined, { code: 'COPILOT_POOL_PRICE_REQUIRED', pool: ref });
   // "Try again" only where the surface can read the pool again (the web chat) and another read could succeed; elsewhere FloFi says what it could
   // not confirm. FloFi's own read failures (a timeout, an unbound or malformed answer) keep their code, so the turn metrics tell them apart.
@@ -1858,7 +1860,7 @@ function requiredRead(ref: PoolRef, g: Grounding, label: string): GoodRead {
 /** A read used only to tell where an explicit range sits against the current price: a failed read never blocks it, a missing pool does. */
 function advisoryRead(ref: PoolRef, g: Grounding, label: string): GoodRead | null {
   const m = copyOf(g), read = poolReadFor(ref, g.pools, g.now ?? Date.now());
-  if (read && !read.ok && poolMissing(read.code)) return ask(['range'], m.poolNotFound(label, ref.kind !== 'ORCA'), [], undefined, { code: 'COPILOT_POOL_NOT_FOUND' });
+  if (read && !read.ok && poolMissing(read.code)) return ask(['range'], m.poolNotFound(label, ref.kind === 'UNISWAP_V3'), [], undefined, { code: 'COPILOT_POOL_NOT_FOUND' });
   if (read) return read.ok ? read : null;
   if (g.poolReads) ask(['range'], m.poolPriceReading, [m.retryOption], undefined, { code: 'COPILOT_POOL_PRICE_REQUIRED', pool: ref });
   return null;
@@ -1868,6 +1870,7 @@ function converted<T>(g: Grounding, label: string, run: () => T): T {
   const m = copyOf(g);
   try { return run(); } catch (cause) {
     const code = cause instanceof Error ? cause.message : '';
+    if (code === 'METEORA_PRICE_RANGE_TOO_WIDE') return ask(['range'], m.meteoraRangeTooWide, [], undefined, { code: 'COPILOT_RANGE_UNSUPPORTED' });
     if (code === 'COPILOT_RANGE_OUT_OF_RANGE') return ask(['range'], m.percentRangeInvalid, [], undefined, { code });
     if (code === 'COPILOT_POOL_PRICE_UNAVAILABLE') return ask(['range'], m.poolPriceUnavailable(label, !!g.poolReads), g.poolReads ? [m.retryOption] : [], undefined, { code });
     return ask(['range'], m.rangeConversionInvalid, [], undefined, { code: 'COPILOT_RANGE_CONVERSION_INVALID' });
@@ -1882,18 +1885,19 @@ function rangeNotes(m: CopilotCopy, r: ResolvedRange, units: Units, read: GoodRe
  * BUILD-P1: the Orca SOL/USDC range on Solana mainnet-beta. A percentage is ±that percent around the mainnet pool's verified price, through the
  * same bounds as the Canvas range control; explicit prices or ticks are the user's own. The aligned (effective) range is always shown.
  */
-function orcaMainnetRange(a: CopilotLiquidityAction, g: Grounding, notes: string[]): string {
-  const m = copyOf(g), units = { quote: 'USDC', base: 'SOL' }, label = `Orca SOL/USDC (${COPILOT_NETWORK_LABEL.SOLANA})`;
+function orcaMainnetRange(a: CopilotLiquidityAction, g: Grounding, notes: string[], kind: 'ORCA' | 'METEORA' = 'ORCA'): string {
+  const m = copyOf(g), units = { quote: 'USDC', base: 'SOL' }, label = `${kind === 'METEORA' ? 'Meteora' : 'Orca'} SOL/USDC (${COPILOT_NETWORK_LABEL.SOLANA})`;
+  const place = kind === 'METEORA' ? METEORA_MAINNET_POOL : ORCA_MAINNET_POOL;
   if (a.rangeUnit === 'PERCENT') {
     const percent = bandPercent(a, g, units);
     converted(g, label, () => percentValue(percent));
-    const read = requiredRead(ORCA_MAINNET_POOL, g, label), r = converted(g, label, () => orcaPercentRange(read, percent));
+    const read = requiredRead(place, g, label), r = converted(g, label, () => orcaPercentRange(read, percent));
     notes.push(m.percentRangeIn(canonicalDecimal(percent), r.reference!, units.quote, units.base), ...rangeNotes(m, r, units, read, 'SLOT'));
     return `from ${r.lower} to ${r.upper} USDC per SOL`;
   }
-  const { lower, upper } = explicitBounds(a, g, units, ORCA_WHIRLPOOLS_MAINNET_TICK_SPACING);
-  const read = advisoryRead(ORCA_MAINNET_POOL, g, label);
-  const r = converted(g, label, () => a.rangeUnit === 'PRICE' ? orcaPriceRange(lower, upper, read) : orcaTickRange(Number(lower), Number(upper), read));
+  const { lower, upper } = explicitBounds(a, g, units, kind === 'METEORA' ? 1 : ORCA_WHIRLPOOLS_MAINNET_TICK_SPACING);
+  const read = advisoryRead(place, g, label);
+  const r = converted(g, label, () => a.rangeUnit === 'PRICE' ? orcaPriceRange(lower, upper, read, kind) : orcaTickRange(Number(lower), Number(upper), read, kind));
   notes.push(...rangeNotes(m, r, units, read, 'SLOT'));
   return a.rangeUnit === 'PRICE' ? `from ${lower} to ${upper} USDC per SOL` : `ticks ${lower} to ${upper}`;
 }

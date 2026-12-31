@@ -39,3 +39,4 @@
 /* The conversation centres its buttons on one line in a pill: a choice of two lines is said as firmly, as in the account card. */
 .pick.pick > button[type="button"]:global(.chat-action) { display: grid; justify-content: stretch; gap: 2px; width: 100%; padding: 10px var(--v2-space-4); border-radius: var(--v2-radius-md); text-align: left; font: var(--v2-text-body); overflow-wrap: anywhere; }
 @media (pointer: coarse) { .value, .card select, .checks label, .items label { min-height: 44px; } }
+.said { margin: 0; color: var(--v2-muted); font: var(--v2-text-label); overflow-wrap: anywhere; }

@@ -55,6 +55,7 @@ import { namesSavedRecipient, rebindCopilot, restorableCopilot, restoredCopilot,
   type RestorableCopilot } from '../domain/copilot-conversation';
 import { solanaLiquidityPositions, solanaLiquidityPrice } from '../app/solana-liquidity-action';
 import { solanaMainnetLiquidityPrice } from '../app/solana-mainnet-liquidity-action';
+import { meteoraLiquidityPrice } from '../app/meteora-liquidity-action';
 import { catalogLiquidityPrice } from '../app/uniswap-liquidity-action';
 import { POOL_READS_PER_TURN, type PoolPriceRead } from '../domain/pool-range';
 import { POOL_READ_TIMEOUT_MS, poolReader } from '../state/copilot-pool-reads';
@@ -1333,6 +1334,8 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     },
     /** P09: the exit of a rebalance was started here and its second half was not. */
     rebalanceOpen: () => Boolean(conversation.current.guardians?.reopen),
+    /** BUILD-FLOFI-CLAIM-AND-YIELD-AUTOMATION-001: the Guardians asked for with a deposit, which nobody created yet. */
+    guardiansWaiting: () => conversation.current.guardians?.key === whose() ? conversation.current.guardians?.waiting ?? null : null,
     marketMemory: () => {
       const market = conversation.current.market;
       return market?.portfolio ? null : marketPatchOf(market);
@@ -1361,7 +1364,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       const yields = markets && at === messages.length - 1 ? markets : markets ? older as typeof markets : null;
       // P09: the Guardians numbered last, by the same rule. The second half of a rebalance stays open whatever was listed after it, until it is prepared.
       const guardedAt = messages.findLastIndex(message => message.guardians !== undefined), held = guardedAt < 0 ? null : guardianMemoryOf(messages[guardedAt]!.guardians), { last: _shown, ...earlier } = held ?? { ids: [], key: '' }; void _shown;
-      const guardians = !held ? null : listedAfter(guardedAt) ? held.reopen ? { ids: [], key: held.key, reopen: held.reopen } : null : guardedAt === messages.length - 1 ? held : earlier;
+      const guardians = !held ? null : listedAfter(guardedAt) ? held.reopen || held.waiting ? { ids: [], key: held.key, ...held.reopen ? { reopen: held.reopen } : {}, ...held.waiting ? { waiting: held.waiting } : {} } : null : guardedAt === messages.length - 1 ? held : earlier;
       const proposals = openAutomationCards(messages).map(({ input, ruleId, key }) => ({ input, created: Boolean(ruleId), key }));
       // The language asked for in this conversation, by its own line. The page keeps the same (`state/flofi-conversation.ts`).
       const chosen = languageChosenIn(messages, interfaceLanguageRef.current ?? 'EN');
@@ -1399,7 +1402,7 @@ async function readWalletPositions(wallet: Pick<CopilotPositionWallet, 'namespac
   } catch { return { wallet: { ...wallet, status: 'UNAVAILABLE' }, positions: [] }; } finally { clearTimeout(timer); }
 }
 /** BUILD-P1: the web chat's pool reads, through the existing read-only server actions (see `state/copilot-pool-reads.ts`). */
-const readPool = poolReader({ orca: solanaMainnetLiquidityPrice, catalog: catalogLiquidityPrice });
+const readPool = poolReader({ orca: solanaMainnetLiquidityPrice, meteora: meteoraLiquidityPrice, catalog: catalogLiquidityPrice });
 /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the web chat's lending reads, through the existing read-only server actions. */
 const readLending = lendingReader({ positions: readSolanaLendingPositionsAction, compare: compareSolanaLendingAction });
 /** An automation of a token found by name: its network's official catalog says whether FloFi can swap that exact contract. */

@@ -3553,7 +3553,7 @@
                     "type": "string"
                   },
                   "network": {
-                    "description": "Real funds. Orca SOL/USDC on solana; on the catalog networks (base, arbitrum-one, ethereum, robinhood), Uniswap v3 on two catalog ERC-20 assets at feeTier, only when the factory pool exists.",
+                    "description": "Real funds. Orca or Meteora SOL/USDC on solana; on the catalog networks (base, arbitrum-one, ethereum, robinhood), Uniswap v3 on two catalog ERC-20 assets at feeTier, only when the factory pool exists.",
                     "anyOf": [
                       {
                         "const": "solana",
@@ -3661,6 +3661,19 @@
                       {
                         "const": 10000,
                         "type": "number"
+                      }
+                    ]
+                  },
+                  "protocol": {
+                    "description": "solana only: the protocol the person named. Default orca-whirlpools. meteora-dlmm: Meteora SOL/USDC, up to 70 prices for one position (about 7% on each side of the current price).",
+                    "anyOf": [
+                      {
+                        "const": "orca-whirlpools",
+                        "type": "string"
+                      },
+                      {
+                        "const": "meteora-dlmm",
+                        "type": "string"
                       }
                     ]
                   },
@@ -5139,7 +5152,7 @@
                               "type": "string"
                             },
                             "network": {
-                              "description": "Real funds. Orca SOL/USDC on solana; on the catalog networks (base, arbitrum-one, ethereum, robinhood), Uniswap v3 on two catalog ERC-20 assets at feeTier, only when the factory pool exists.",
+                              "description": "Real funds. Orca or Meteora SOL/USDC on solana; on the catalog networks (base, arbitrum-one, ethereum, robinhood), Uniswap v3 on two catalog ERC-20 assets at feeTier, only when the factory pool exists.",
                               "anyOf": [
                                 {
                                   "const": "solana",
@@ -5247,6 +5260,19 @@
                                 {
                                   "const": 10000,
                                   "type": "number"
+                                }
+                              ]
+                            },
+                            "protocol": {
+                              "description": "solana only: the protocol the person named. Default orca-whirlpools. meteora-dlmm: Meteora SOL/USDC, up to 70 prices for one position (about 7% on each side of the current price).",
+                              "anyOf": [
+                                {
+                                  "const": "orca-whirlpools",
+                                  "type": "string"
+                                },
+                                {
+                                  "const": "meteora-dlmm",
+                                  "type": "string"
                                 }
                               ]
                             },

@@ -7,7 +7,7 @@
  * (a management operation never deposits). Presentation only: nothing here simulates, authorizes, signs or sends.
  */
 import type { ConcentratedLiquidityManagement } from '@defi-workflow-engine/workflow-contracts';
-import { workflowPositionManagement, type LiquidityPositionChoice, type LiquidityPositionProtocol } from './liquidity-positions';
+import { isSolanaPositionProtocol, workflowPositionManagement, type LiquidityPositionChoice, type LiquidityPositionProtocol } from './liquidity-positions';
 import { robinhoodLiquidityDetails } from './robinhood-liquidity-authoring';
 import { solanaLiquidityDetails } from './solana-liquidity-authoring';
 import { shellChainLabel } from './product-shell';
@@ -20,9 +20,10 @@ export const percentOfBps = (value: number) => `${(value / 100).toFixed(2).repla
  * tokens can include principal withdrawn earlier and not collected.
  */
 export function liquidityPositionOperationPhrase(protocol: LiquidityPositionProtocol, operation: string, close: boolean): string {
-  if (operation === 'COLLECT') return protocol === 'ORCA' ? 'Collect fees (liquidity unchanged)' : 'Collect owed tokens and fees (liquidity unchanged)';
-  if (operation === 'DECREASE' || operation === 'DECREASE_PARTIAL') return protocol === 'ORCA' ? 'Remove part of the position\'s liquidity and collect fees'
+  if (operation === 'COLLECT') return isSolanaPositionProtocol(protocol) ? 'Collect fees (liquidity unchanged)' : 'Collect owed tokens and fees (liquidity unchanged)';
+  if (operation === 'DECREASE' || operation === 'DECREASE_PARTIAL') return isSolanaPositionProtocol(protocol) ? 'Remove part of the position\'s liquidity and collect fees'
     : 'Remove part of the position\'s liquidity and collect';
+  if (protocol === 'METEORA') return 'Remove all liquidity, collect fees and close the position; its account rent is refunded';
   if (protocol === 'ORCA') return 'Remove all liquidity, collect fees and close the position; the position NFT is closed and its account rent is refunded';
   return close ? 'Remove all liquidity, collect and close the position (burns the NFT)' : 'Remove all liquidity and collect (the position NFT stays in your wallet)';
 }
@@ -37,19 +38,19 @@ export function liquidityPositionActionLabel(operation: string, close: boolean):
 export function liquidityPositionTitle(protocol: LiquidityPositionProtocol, management: Pick<ConcentratedLiquidityManagement, 'operation' | 'partBps' | 'close'>): string {
   if (management.operation === 'COLLECT') return 'Collect fees';
   if (management.operation === 'DECREASE') return management.partBps === null ? 'Remove liquidity' : `Remove ${percentOfBps(management.partBps)} of liquidity`;
-  return protocol === 'ORCA' || management.close ? 'Close position' : 'Remove all liquidity';
+  return isSolanaPositionProtocol(protocol) || management.close ? 'Close position' : 'Remove all liquidity';
 }
 /** The position itself, as the owner recognises it: the Uniswap token id, or the Orca position mint (shortened; the Review shows it whole). */
 export function liquidityPositionSubject(protocol: LiquidityPositionProtocol, positionId: string): string {
   return protocol === 'UNISWAP_V3' ? `Uniswap v3 position #${positionId}`
-    : `Orca position ${positionId.length > 12 ? `${positionId.slice(0, 4)}…${positionId.slice(-4)}` : positionId}`;
+    : `${protocol === 'METEORA' ? 'Meteora' : 'Orca'} position ${positionId.length > 12 ? `${positionId.slice(0, 4)}…${positionId.slice(-4)}` : positionId}`;
 }
 
 export type LiquidityPositionSummary = {
   readonly protocol: LiquidityPositionProtocol; readonly chain: string; readonly management: ConcentratedLiquidityManagement;
   /** "Collect fees", "Remove 50% of liquidity", "Remove all liquidity", "Close position". */ readonly title: string;
   /** "Uniswap v3 position #123", "Orca position 6daH…dhiQ". */ readonly subject: string;
-  readonly provider: 'Uniswap v3' | 'Orca Whirlpools';
+  readonly provider: 'Uniswap v3' | 'Orca Whirlpools' | 'Meteora DLMM';
   /** The network's display name, without its chain number ("Base", "Solana"). */ readonly network: string;
   /** The pool's pair ("USDC / cbBTC", "SOL / USDC"), or null when the catalog no longer resolves it. */ readonly pair: string | null;
   /** The operation in plain words (`liquidityPositionOperationPhrase`). */ readonly phrase: string;
@@ -61,11 +62,11 @@ export function liquidityPositionSummaryOf(node: { readonly actionType: string; 
   if (!managed) return null;
   const { protocol, chain, management } = managed;
   const uniswapPool = protocol === 'UNISWAP_V3' ? robinhoodLiquidityDetails(node as Parameters<typeof robinhoodLiquidityDetails>[0]) : null;
-  const orcaPool = protocol === 'ORCA' ? solanaLiquidityDetails(node as Parameters<typeof solanaLiquidityDetails>[0]) : null;
+  const orcaPool = isSolanaPositionProtocol(protocol) ? solanaLiquidityDetails(node as Parameters<typeof solanaLiquidityDetails>[0]) : null;
   const pair = uniswapPool ? `${uniswapPool.tokenA} / ${uniswapPool.tokenB}` : orcaPool ? `SOL / ${orcaPool.tokenB}` : null;
   const title = liquidityPositionTitle(protocol, management), subject = liquidityPositionSubject(protocol, management.positionId);
   const network = shellChainLabel(chain).replace(/ \(\d+\)$/, '').trim();
-  return { protocol, chain, management, title, subject, provider: protocol === 'UNISWAP_V3' ? 'Uniswap v3' : 'Orca Whirlpools', network, pair,
+  return { protocol, chain, management, title, subject, provider: protocol === 'UNISWAP_V3' ? 'Uniswap v3' : protocol === 'METEORA' ? 'Meteora DLMM' : 'Orca Whirlpools', network, pair,
     phrase: liquidityPositionOperationPhrase(protocol, management.operation, management.close), label: `${title} · ${subject} · ${network}` };
 }
 

@@ -14,7 +14,7 @@ import { ARBITRUM_ONE_TRANSFER, BASE_MAINNET_TRANSFER, ETHEREUM_MAINNET_TRANSFER
   UNISWAP_CATALOG_DEPLOYMENTS, uniswapCatalogDeployment } from '@defi-workflow-engine/action-registry';
 import type { ConcentratedLiquidityManagement } from '@defi-workflow-engine/workflow-contracts';
 import { LIQUIDITY_POSITION_OPERATIONS, liquidityPositionKey, liquidityPositionRefValid, type LiquidityPositionManageability, type LiquidityPositionOperation,
-  type LiquidityPositionProtocol, type LiquidityPositionRef, type LiquidityPositionView } from './liquidity-positions';
+  type LiquidityPositionProtocol, type LiquidityPositionRef, type LiquidityPositionView, isSolanaPositionProtocol } from './liquidity-positions';
 import { formatTokenAmount } from './jupiter-authoring';
 import { copilotNetworksMentioned, networkIdentity, type CopilotNetworkId } from './network-registry';
 import { SOLANA_LIQUIDITY_DEFAULT_SLIPPAGE } from './solana-liquidity-authoring';
@@ -37,7 +37,7 @@ const token = (value: unknown) => !!value && typeof value === 'object' && typeof
   && /^[\x20-\x7e]{1,24}$/.test((value as { symbol: string }).symbol) && typeof (value as { address?: unknown }).address === 'string'
   && Number.isSafeInteger((value as { decimals?: unknown }).decimals) && (value as { decimals: number }).decimals >= 0 && (value as { decimals: number }).decimals <= 36;
 const pair = (value: unknown, ok: (item: unknown) => boolean) => Array.isArray(value) && value.length === 2 && value.every(ok);
-const MANAGEABILITY_REASONS = ['POOL_NOT_VERIFIED', 'LEGACY_POSITION_TOKEN', 'DELEGATED_POSITION_TOKEN', 'REWARDS_UNSUPPORTED', 'READ_ONLY_PROTOCOL', 'LIQUIDITY_LOCKED'];
+const MANAGEABILITY_REASONS = ['POOL_NOT_VERIFIED', 'LEGACY_POSITION_TOKEN', 'DELEGATED_POSITION_TOKEN', 'REWARDS_UNSUPPORTED', 'READ_ONLY_PROTOCOL', 'LIQUIDITY_LOCKED', 'POSITION_TOO_LONG', 'DELEGATED_POSITION', 'POSITION_LOCKED'];
 /** A strict shape check of one discovery view (a surface hands the engine only views that pass it). */
 export function liquidityViewValid(value: unknown): value is LiquidityPositionView {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -54,7 +54,7 @@ export function liquidityViewValid(value: unknown): value is LiquidityPositionVi
     && Array.isArray(v.operations) && (v.operations as unknown[]).every(op => (LIQUIDITY_POSITION_OPERATIONS as readonly unknown[]).includes(op))
     && typeof v.observedAt === 'string' && (v.observedAtHeight === null || Number.isSafeInteger(v.observedAtHeight));
 }
-const LIQUIDITY_PROTOCOLS = new Set(['Uniswap V3', 'Orca Whirlpools', 'Raydium CLMM']);
+const LIQUIDITY_PROTOCOLS = new Set(['Uniswap V3', 'Orca Whirlpools', 'Meteora DLMM', 'Raydium CLMM']);
 const ownerKey = (namespace: 'eip155' | 'solana', address: string) => namespace === 'eip155' ? address.toLowerCase() : address;
 /**
  * One wallet's discovery answer (`PositionScan[]`) as conversation facts: only the verified liquidity views that wallet owns. A network the scan
@@ -94,7 +94,7 @@ export const positionOwnersKey = (owners: { readonly evm: string | null; readonl
 
 // ── Display (EN/PT): verified values only; an amount FloFi could not verify is "unavailable", never 0 ───────────────────────────────────────
 export const positionKey = (view: Pick<LiquidityPositionView, 'ref'>) => liquidityPositionKey(view.ref);
-export const protocolName = (protocol: LiquidityPositionRef['protocol']) => protocol === 'ORCA' ? 'Orca' : protocol === 'RAYDIUM' ? 'Raydium' : 'Uniswap v3';
+export const protocolName = (protocol: LiquidityPositionRef['protocol']) => protocol === 'ORCA' ? 'Orca' : protocol === 'METEORA' ? 'Meteora' : protocol === 'RAYDIUM' ? 'Raydium' : 'Uniswap v3';
 /** Pool fee in hundredths of a basis point as a percentage ("500" → "0.05"). */
 export const feePercent = (feeTier: number) => String(feeTier / 10_000);
 export const pairName = (view: Pick<LiquidityPositionView, 'token0' | 'token1'>) => `${view.token0.symbol}/${view.token1.symbol}`;
@@ -168,7 +168,7 @@ const range = (view: LiquidityPositionView, w: Copy) => `${view.lowerPrice}–${
 /** One line of a list of positions: what it is, its range state, its principal (compact) and what is owed. */
 export function positionLine(view: LiquidityPositionView, language: CopilotLanguage): string {
   const w = WORDS[language], l = LABELS[language];
-  const owed = view.recordedOwed.some(units => units !== '0') ? `; ${view.ref.protocol === 'ORCA' ? l.owedOrca : l.owedUniswap}: ${amountsText(view.recordedOwed, view, w)}` : '';
+  const owed = view.recordedOwed.some(units => units !== '0') ? `; ${isSolanaPositionProtocol(view.ref.protocol) ? l.owedOrca : l.owedUniswap}: ${amountsText(view.recordedOwed, view, w)}` : '';
   const locked = !view.manageable.ok && view.manageable.reason === 'LIQUIDITY_LOCKED' ? `${l.locked}; ` : '';
   return `${describePosition(view, language)} — ${locked}${rangeStateText(view, w)}; ${l.range} ${range(view, w)}; ${amountsText(view.principal, view, w)}${owed}`;
 }
@@ -179,7 +179,7 @@ export function positionDetails(view: LiquidityPositionView, language: CopilotLa
   return [
     `${l.range}: ${range(view, w)} (ticks ${view.tickLower} ${language === 'PT' ? 'a' : 'to'} ${view.tickUpper}); ${current}; ${rangeStateText(view, w)}.`,
     `${l.principal}: ${exactly(view.principal)}.`,
-    `${view.ref.protocol === 'ORCA' ? l.owedOrca : l.owedUniswap}: ${exactly(view.recordedOwed)}.`,
+    `${isSolanaPositionProtocol(view.ref.protocol) ? l.owedOrca : l.owedUniswap}: ${exactly(view.recordedOwed)}.`,
     view.collectable ? `${l.collectable}: ${exactly(view.collectable)}.` : `${view.operations.length ? l.collectableUnknown : l.collectableUnread}.`,
     view.operations.length ? `${l.can}: ${view.operations.map(op => OPERATION_NAMES[language][op]).join(', ')}.` : `${l.cannot}: ${reason(view.manageable)}.`,
     ...view.observedAtHeight === null ? [] : [`${l.read} ${view.ref.protocol === 'UNISWAP_V3' ? l.block : l.slot} ${view.observedAtHeight}.`],
@@ -293,7 +293,7 @@ export function positionNetworksText(language: CopilotLanguage): string {
 /** The default slippage bound of a position's network profile (Uniswap catalog profiles; the Orca mainnet pool's policy). */
 export function positionSlippageBps(ref: Pick<LiquidityPositionRef, 'protocol' | 'chain'>): number | null {
   if (ref.protocol === 'RAYDIUM') return null;
-  if (ref.protocol === 'ORCA') return Number(SOLANA_LIQUIDITY_DEFAULT_SLIPPAGE);
+  if (isSolanaPositionProtocol(ref.protocol)) return Number(SOLANA_LIQUIDITY_DEFAULT_SLIPPAGE);
   return uniswapCatalogDeployment(ref.chain)?.defaultSlippageBps ?? null;
 }
 
@@ -306,12 +306,12 @@ const EVM_CONFIRMATIONS: Readonly<Record<string, number>> = Object.freeze(Object
   ROBINHOOD_MAINNET_TRANSFER].map(profile => [profile.chain, profile.minimumConfirmations])));
 /** How deep a position operation's one transaction must be before FloFi records its result: EVM confirmations, or Solana finality (the Orca reconciler). */
 export function positionConfirmations(ref: Pick<LiquidityPositionRef, 'protocol' | 'chain'>): number | 'FINALIZED' | null {
-  return ref.protocol === 'ORCA' ? 'FINALIZED' : EVM_CONFIRMATIONS[ref.chain] ?? null;
+  return isSolanaPositionProtocol(ref.protocol) ? 'FINALIZED' : EVM_CONFIRMATIONS[ref.chain] ?? null;
 }
 type StepCopy = {
   readonly position: (protocol: string, id: string, pair: string, network: string) => string; readonly collect: (what: string) => string;
   readonly decrease: (what: string, percent: string) => string; readonly exit: (what: string) => string; readonly exitClose: (what: string) => string;
-  readonly orcaExit: (what: string) => string; readonly nothingDeposited: string; readonly collectShort: string; readonly decreaseShort: (percent: string) => string;
+  readonly orcaExit: (what: string) => string; readonly meteoraExit: (what: string) => string; readonly nothingDeposited: string; readonly collectShort: string; readonly decreaseShort: (percent: string) => string;
   readonly exitShort: string; readonly closeShort: string; readonly evmWallet: (network: string, confirmations: number | null) => string; readonly orcaWallet: string;
 };
 const STEP_COPY: Readonly<Record<CopilotLanguage, StepCopy>> = {
@@ -321,6 +321,7 @@ const STEP_COPY: Readonly<Record<CopilotLanguage, StepCopy>> = {
     exit: what => `Removes all liquidity from your ${what} and collects everything owed; the position NFT stays in your wallet.`,
     exitClose: what => `Removes all liquidity from your ${what}, collects everything owed and closes the position: its NFT is burned.`,
     orcaExit: what => `Removes all liquidity from your ${what}, collects its fees and closes the position: the rent of its accounts is refunded to your wallet.`,
+    meteoraExit: what => `Removes all liquidity from your ${what}, collects its fees and closes the position: the rent of its account is refunded to your wallet.`,
     nothingDeposited: 'Nothing is deposited. Real funds.', collectShort: 'Collect fees', decreaseShort: percent => `Remove ${percent}%`, exitShort: 'Remove all (NFT kept)',
     closeShort: 'Remove all and close',
     evmWallet: (network, confirmations) => `Position operation: no token approval; your wallet is asked for one request, a single transaction to the Uniswap v3 position ` +
@@ -332,6 +333,7 @@ const STEP_COPY: Readonly<Record<CopilotLanguage, StepCopy>> = {
     exit: what => `Remove toda a liquidez da sua ${what} e coleta tudo o que é devido; o NFT da posição continua na sua carteira.`,
     exitClose: what => `Remove toda a liquidez da sua ${what}, coleta tudo o que é devido e fecha a posição: o NFT dela é queimado.`,
     orcaExit: what => `Remove toda a liquidez da sua ${what}, coleta as taxas e fecha a posição: o aluguel (rent) das contas dela volta para a sua carteira.`,
+    meteoraExit: what => `Remove toda a liquidez da sua ${what}, coleta as taxas e fecha a posição: o aluguel (rent) da conta dela volta para a sua carteira.`,
     nothingDeposited: 'Nada é depositado. Fundos reais.', collectShort: 'Coletar taxas', decreaseShort: percent => `Remover ${percent}%`, exitShort: 'Remover tudo (NFT mantido)',
     closeShort: 'Remover tudo e fechar',
     evmWallet: (network, confirmations) => `Operação de posição: sem approval de token; sua carteira recebe um único pedido, uma transação para o gerenciador de posições ` +
@@ -344,7 +346,7 @@ const stepId = (step: PositionManagementStep) => shortPositionId({ protocol: ste
 export function positionStepSummary(step: PositionManagementStep, language: CopilotLanguage): string {
   const c = STEP_COPY[language], m = step.management;
   const what = m.operation === 'COLLECT' ? c.collectShort : m.operation === 'DECREASE' ? c.decreaseShort(percentOfBps(m.partBps))
-    : m.close || step.protocol === 'ORCA' ? c.closeShort : c.exitShort;
+    : m.close || isSolanaPositionProtocol(step.protocol) ? c.closeShort : c.exitShort;
   return `${what} · ${protocolName(step.protocol)} ${stepId(step)} ${step.tokenA}/${step.tokenB} · ${step.network}`;
 }
 /** What the staged operation does: collect, remove a share, exit (the Uniswap NFT kept), exit and close; an Orca exit always closes. */
@@ -352,11 +354,11 @@ export function positionStepSentence(step: PositionManagementStep, language: Cop
   const c = STEP_COPY[language], m = step.management;
   const what = c.position(protocolName(step.protocol), stepId(step), `${step.tokenA}/${step.tokenB} ${feePercent(step.fee)}%`, step.network);
   const sentence = m.operation === 'COLLECT' ? c.collect(what) : m.operation === 'DECREASE' ? c.decrease(what, percentOfBps(m.partBps))
-    : step.protocol === 'ORCA' ? c.orcaExit(what) : m.close ? c.exitClose(what) : c.exit(what);
+    : step.protocol === 'METEORA' ? c.meteoraExit(what) : step.protocol === 'ORCA' ? c.orcaExit(what) : m.close ? c.exitClose(what) : c.exit(what);
   return `${sentence} ${c.nothingDeposited}`;
 }
 /** The one wallet request a position operation asks for, and how deep it must be before FloFi records it (the runtimes' own policy). */
 export function positionStepWallet(step: Pick<PositionManagementStep, 'protocol' | 'chain' | 'network'>, language: CopilotLanguage): string {
   const depth = positionConfirmations(step);
-  return step.protocol === 'ORCA' ? STEP_COPY[language].orcaWallet : STEP_COPY[language].evmWallet(step.network, typeof depth === 'number' ? depth : null);
+  return isSolanaPositionProtocol(step.protocol) ? STEP_COPY[language].orcaWallet : STEP_COPY[language].evmWallet(step.network, typeof depth === 'number' ? depth : null);
 }

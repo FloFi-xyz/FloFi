@@ -9,7 +9,7 @@
  *
  * Pure and closed: it loads nothing, and a record it does not recognise is not read in part.
  */
-import type { LiquidityPositionProtocol, LiquidityPositionToken } from '../domain/liquidity-positions.ts';
+import { isSolanaPositionProtocol, type LiquidityPositionProtocol, type LiquidityPositionToken } from '../domain/liquidity-positions.ts';
 import type { TickRange } from '../domain/liquidity-rebalance.ts';
 
 /** `chain`: CAIP-2. `positionId`: the Uniswap token id, or the Orca position mint. */
@@ -62,12 +62,18 @@ function inFlight(record: Raw, now: Date): boolean {
 }
 
 // ── An exit ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-/** What a run says of this owner's exit of this position; null when the run is about anything else. */
-export function readExit(value: unknown, position: ExitedPosition, now: Date): ExitRead | null {
+/** The Review each Solana protocol's runs carry; their runs share one format. */
+const SOLANA_REVIEW = { ORCA: 'gryloo.orca-liquidity-review.v1', METEORA: 'flofi.meteora-liquidity-review.v1' } as const;
+/**
+ * What a run says of this owner's exit of this position; null when the run is about anything else. `operation` COLLECT (the Solana protocols): the same of a collection of its fees,
+ * whose receipt is what it paid.
+ */
+export function readExit(value: unknown, position: ExitedPosition, now: Date, operation: 'EXIT' | 'COLLECT' = 'EXIT'): ExitRead | null {
   const record = object(value), uniswap = position.protocol === 'UNISWAP_V3', review = object(record.review), request = object(record.request);
   if (record.format !== (uniswap ? 'flofi.uniswap-position-run.v1' : 'gryloo.orca-liquidity-run.v1') || chainOf(review) !== position.chain) return null;
+  if (position.protocol !== 'UNISWAP_V3' && review.format !== SOLANA_REVIEW[position.protocol] || uniswap && operation !== 'EXIT') return null;
   if (!same(position.chain, uniswap ? record.owner : review.owner, position.owner)) return null;
-  if ((uniswap ? request.operation : record.operation) !== 'EXIT' || (uniswap ? request.tokenId : record.positionMint) !== position.positionId) return null;
+  if ((uniswap ? request.operation : record.operation) !== operation || (uniswap ? request.tokenId : record.positionMint) !== position.positionId) return null;
   if (record.verdict === 'RECONCILED') {
     const receipt = uniswap ? uniswapReceipt(record, review, position) : orcaReceipt(record, review, position);
     return receipt ? { state: 'DELIVERED', receipt } : { state: 'UNPROVEN', since: reviewedAt(review) };
@@ -110,6 +116,7 @@ export function reopenedAfter(value: unknown, exit: ExitReceipt, now: Date): 'OP
   return since !== null && since < exit.at ? null : 'OPENED';
 }
 
+const WRAPPED_SOL = 'So11111111111111111111111111111111111111112', /** How a route names SOL itself. */ SYSTEM = '11111111111111111111111111111111';
 // ── A swap of what it delivered ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 const delivered = (exit: ExitReceipt, coin: unknown): boolean => same(exit.chain, coin, exit.token0.address) || same(exit.chain, coin, exit.token1.address);
 /** Attempts of an EVM swap that sent nothing, or whose transaction failed. */
@@ -126,7 +133,28 @@ export type Sale = boolean | 'UNKNOWN';
  */
 export function soldAfter(value: unknown, exit: ExitReceipt, now: Date): Sale | null {
   const record = object(value);
-  return exit.protocol === 'ORCA' ? soldOnSolana(record, exit) : soldOnEvm(record, exit, now);
+  return isSolanaPositionProtocol(exit.protocol) ? soldOnSolana(record, exit) : soldOnEvm(record, exit, now);
+}
+/**
+ * BUILD-FLOFI-CLAIM-AND-YIELD-AUTOMATION-001: whether a bridge run of this owner took one of the coins a collection paid out of this network since. MOVED: it left, wherever it is now.
+ * PENDING: it was sent, or its wallet has it, and nobody can say yet. null: it says nothing of the kind, the coins came back whole (a refund on this network), or nothing ever left. Then,
+ * and only then, sending what was collected is not sending it twice.
+ */
+export function bridgedAfter(value: unknown, paid: ExitReceipt): 'MOVED' | 'PENDING' | null {
+  const record = object(value), review = object(record.review), intent = object(review.intent), asset = object(intent.inputAsset);
+  if (record.format !== 'flofi.universal-bridge-run.v1' || intent.sourceChain !== paid.chain || !same(paid.chain, record.owner, paid.owner)) return null;
+  const coin = asset.kind === 'NATIVE' ? WRAPPED_SOL : asset.address;
+  if (!delivered(paid, coin)) return null;
+  const deposits = (Array.isArray(record.attempts) ? record.attempts : []).map(object).filter(attempt => attempt.step === 'DEPOSIT'), landed = height(object(object(record.source).position).height);
+  // One that landed before the collection carried other money.
+  if (landed !== null && landed < paid.at) return null;
+  if (record.verdict === 'REFUNDED') {
+    // Whole and in the same coin, or it is not what was collected: a route can refund less its fee, or in the coin it had changed it into.
+    const refund = object(record.refund), units = (value: unknown) => typeof value === 'string' && /^\d{1,39}$/.test(value) ? BigInt(value) : null, back = units(refund.amount), sent = units(intent.amount), native = asset.kind === 'NATIVE' && [WRAPPED_SOL, SYSTEM].includes(String(refund.token));
+    return refund.chainId === paid.chain && (native || typeof coin === 'string' && same(paid.chain, refund.token, coin)) && back !== null && sent !== null && back >= sent ? null : 'MOVED';
+  }
+  if (landed !== null || record.verdict === 'RECONCILED' || record.verdict === 'DIVERGENT') return 'MOVED';
+  return deposits.some(({ state }) => SENT.has(state) || state === 'PREPARED' || state === 'CONFIRMED' || state === 'RECONCILIATION_REQUIRED') ? 'PENDING' : null;
 }
 function soldOnEvm(record: Raw, exit: ExitReceipt, now: Date): Sale | null {
   const quote = object(record.quote), { attempts, gasless = [] } = record;

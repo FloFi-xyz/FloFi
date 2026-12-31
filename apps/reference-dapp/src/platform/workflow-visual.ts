@@ -15,6 +15,7 @@ import type { Workflow } from '../domain/initial-workflow';
 import { transferDetails } from '../domain/robinhood-transfer-authoring';
 import { ROUTER_NETWORK_OPTIONS } from '../domain/router-authoring';
 import { UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
+import { isSolanaPositionProtocol } from '../domain/liquidity-positions';
 import { workflowSteps, type WorkflowStep } from '../domain/workflow-steps';
 import { operationSteps, semanticWorkflowHash, type WorkflowComposition } from '../engine/strategy-engine';
 import { strategyFlow } from '../mcp/simulation.ts';
@@ -130,7 +131,7 @@ function project(s: WorkflowStep, node: Workflow['nodes'][number] | undefined): 
         slippageBps: bps(d.input.slippage), testFunds }); }
     // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: an existing position's management step (no channel or MCP tool authors one): never shown as a deposit, and
     // its pool maxima are not amounts it moves.
-    case 'LIQUIDITY_POSITION': return step({ action: 'OTHER', provider: s.protocol, network: d.network, chain: d.protocol === 'ORCA' ? 'SOLANA' : 'EVM', testFunds });
+    case 'LIQUIDITY_POSITION': return step({ action: 'OTHER', provider: s.protocol, network: d.network, chain: isSolanaPositionProtocol(d.protocol) ? 'SOLANA' : 'EVM', testFunds });
     case 'LENDING_COMPOSITION': {
       const owner: VisualAccount = { role: 'OWNER', address: short(d.input.owner) };
       if (d.role === 'SWAP') return step({ action: 'SWAP', provider: 'Uniswap v3', network: s.network, amounts: [{ amount: d.input.borrow, asset: 'USDC' }], toAsset: 'WETH',

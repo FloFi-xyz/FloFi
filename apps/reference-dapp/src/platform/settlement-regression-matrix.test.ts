@@ -79,6 +79,9 @@ const SETTLEMENT: Readonly<Record<string, Settlement>> = {
   'asset.liquidity.concentrated|orca.whirlpools-mainnet-liquidity': { proof: 'Finalized transaction and the position account; COLLECT (BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001): the fee checkpoint and collect_fees_v2 vault outflows to the owner with liquidity and principal unchanged and the position authority re-verified',
     finality: 'Finalized commitment',
     suites: [S + 'orca-mainnet-liquidity-service.test.ts', 'packages/reference-reconciler/test/orca-mainnet-liquidity.test.ts', 'packages/reference-compiler/test/orca-mainnet-liquidity.test.ts'] },
+  // BUILD-FLOFI-CLAIM-AND-YIELD-AUTOMATION-001: Meteora DLMM, by the program's own events in the finalized transaction.
+  'asset.liquidity.concentrated|meteora.dlmm-mainnet-liquidity': { proof: 'Finalized transaction: the program\'s own events (principal and fees each by its own), equal to what left the pool\'s two reserves and to what reached the owner, with the position account after it; a payment beside the events is DIVERGENT; a failed transaction settles nothing',
+    finality: 'Finalized commitment', suites: ['packages/reference-reconciler/test/meteora-liquidity.test.ts', 'packages/reference-compiler/test/meteora-dlmm.test.ts', S + 'guardian-prepare-send.test.ts'] },
   // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: a Jupiter Perps market open or full close settles only as its one owner-signed transaction (co-signed and
   // broadcast by Jupiter's keeper), reconciled from finalized meta and the position account read at or after the landed slot.
   ...Object.fromEntries(['perp.position.open', 'perp.position.close'].map(action => [`${action}|jupiter.perps`, { proof: 'One owner-signed v0 transaction with ' +

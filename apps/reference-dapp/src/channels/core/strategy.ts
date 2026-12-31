@@ -116,10 +116,10 @@ export function strategyOfCommand(command: Command): StrategySpec | null {
         range: { unit: i.rangeUnit === 'PRICE' ? 'price' : 'tick', lower: i.lower, upper: i.upper }, slippageBps: bps(i.slippage) } as StrategySpec;
     }
     case 'ADD_SOLANA_LIQUIDITY': {
-      const i = c.input as { network: string; maxSol: string; maxDevUsdc: string; rangeUnit: 'PRICE' | 'TICK'; lower: string; upper: string; slippage: string };
+      const i = c.input as { network: string; maxSol: string; maxDevUsdc: string; rangeUnit: 'PRICE' | 'TICK'; lower: string; upper: string; slippage: string; provider?: string };
       const mainnet = i.network === 'Solana';
       return { version: 1, action: 'add_liquidity', network: mainnet ? 'solana' : 'solana-devnet', maxAmounts: { SOL: i.maxSol, [mainnet ? 'USDC' : 'devUSDC']: i.maxDevUsdc },
-        range: { unit: i.rangeUnit === 'PRICE' ? 'price' : 'tick', lower: i.lower, upper: i.upper }, slippageBps: bps(i.slippage) } as StrategySpec;
+        range: { unit: i.rangeUnit === 'PRICE' ? 'price' : 'tick', lower: i.lower, upper: i.upper }, ...i.provider === 'Meteora DLMM' ? { protocol: 'meteora-dlmm' } : {}, slippageBps: bps(i.slippage) } as StrategySpec;
     }
     case 'AUTHOR_LENDING': {
       const i = c.input as { supply: string; borrow: string; slippage: string; owner: string };

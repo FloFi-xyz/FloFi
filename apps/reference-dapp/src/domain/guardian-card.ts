@@ -13,8 +13,8 @@
 import { subtractDecimals } from '../automations/decimal.ts';
 import { leavesOf, nodesOf, say } from '../automations/expression.ts';
 import { targetAssetKey, WHOLE_BPS, type TargetAllocation } from '../automations/allocation.ts';
-import { allocationWords, GUARDIAN_LIMITS, GUARDIAN_RECIPES, GUARDIAN_TARGET, GUARDIAN_VERSION, guardianChange, guardianMetricText, guardianMetricUnit, guardianTypeText, ownerKey, readGuardian, type GuardianExpression, type GuardianMode, type GuardianPredicate,
-  type GuardianRecipe, type GuardianScope, type GuardianType } from '../automations/guardian.ts';
+import { allocationWords, COLLECT_DESTINATIONS, GUARDIAN_LIMITS, GUARDIAN_RECIPES, GUARDIAN_TARGET, GUARDIAN_VERSION, guardianChange, guardianMetricText, guardianMetricUnit, guardianTypeText, ownerKey, readGuardian, recipeReaches, type GuardianExpression, type GuardianMode, type GuardianPredicate,
+  type GuardianOwner, type GuardianRecipe, type GuardianScope, type GuardianType } from '../automations/guardian.ts';
 import type { GuardianPrepareRequest } from '../automations/views.ts';
 import type { Language } from '../i18n/language.ts';
 import { translate } from '../i18n/translate.ts';
@@ -141,12 +141,14 @@ export function recipeStart(kind: GuardianRecipe['kind'], { expression, recipe }
     case 'REBALANCE': return { kind, range: { kind: 'KEEP_WIDTH' }, slippageBps: 100 };
     case 'SUPPLY': return { kind, keep: '0' };
     case 'WITHDRAW': case 'COLLECT': case 'EXIT': case 'MIGRATE': return { kind };
+    case 'COLLECT_BRIDGE': return { kind, to: COLLECT_DESTINATIONS[0] };
     case 'CONVERT': return null;
     case 'ALLOCATE': return { kind, slippageBps: 100 };
   }
 }
 /** What this Guardian can be set to prepare on a card. */
-export const recipesOffered = (settings: Pick<GuardianSettings, 'type' | 'expression' | 'recipe'>): readonly GuardianRecipe[] => GUARDIAN_RECIPES[settings.type].flatMap(kind => recipeStart(kind, settings) ?? []);
+export const recipesOffered = (settings: Pick<GuardianSettings, 'type' | 'scope' | 'expression' | 'recipe'>, namespaces?: readonly GuardianOwner['namespace'][]): readonly GuardianRecipe[] =>
+  GUARDIAN_RECIPES[settings.type].flatMap(kind => recipeReaches(kind, settings.scope, namespaces) ? recipeStart(kind, settings) ?? [] : []);
 /** Another mode, with something to prepare when it prepares. */
 export function withGuardianMode(settings: GuardianSettings, mode: GuardianMode, kind?: GuardianRecipe['kind']): GuardianSettings {
   const offered = recipesOffered(settings), recipe = mode !== 'PREPARE' ? null : (kind ? offered.find(item => item.kind === kind) : settings.recipe ?? offered[0]) ?? null;

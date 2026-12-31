@@ -67,6 +67,9 @@ export * from './repay.js';
 
 export type { RlpValue } from './rlp.js';
 export * from './orca-liquidity.js';
+export * from './meteora-dlmm.js';
+export * from './meteora-mock.js';
+export * from './solana-liquidity-engine.js';
 export * from './solana-composition.js';
 
 export * from './withdraw.js';

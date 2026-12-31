@@ -3,7 +3,8 @@ import { mkdtemp, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY as mainnet, associatedTokenAddress, createMockedSolanaDevnetOrca, createMockedSolanaWallet, fromBase64, orcaPositionAddress,
+import { METEORA_DLMM_MAINNET_LIQUIDITY as meteora } from '@defi-workflow-engine/action-registry';
+import { ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY as mainnet, associatedTokenAddress, createMockedMeteoraChain, createMockedSolanaDevnetOrca, createMockedSolanaWallet, fromBase64, orcaPositionAddress,
   orcaPositionTokenAccount, parseTransaction, serializeSignedTransaction, toBase64, type MockedOrcaOptions, type OrcaLiquidityOperation } from '@defi-workflow-engine/reference-compiler';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { createSolanaLiquidityNode, type SolanaLiquidityInput } from '../domain/solana-liquidity-authoring';
@@ -208,4 +209,15 @@ describe('Orca liquidity service lifecycle on Solana mainnet-beta (MOCKED loopba
     expect(s.env.state.sent).toHaveLength(2);
     expect((await s.service.positions(s.wallet.owner))[0]).toMatchObject({ status: 'ACTIVE', runs: [{ operation: 'OPEN', verdict: 'RECONCILED' }, { operation: 'COLLECT', verdict: 'RECONCILED' }] });
   });
+});
+// BUILD-FLOFI-CLAIM-AND-YIELD-AUTOMATION-001: the same service on Meteora, whose positions another app can lock.
+it('a Meteora position locked elsewhere is listed with its reason, and blocks no other of its owner', async () => {
+  const env = createMockedMeteoraChain(), wallet = createMockedSolanaWallet(), owner = wallet.owner; env.fund(owner, 3_000_000_000n, 50_000_000n);
+  const seed = () => env.seedPosition({ owner, tickLower: -1_070, tickUpper: -1_030, amountX: 400_000_000n, amountY: 42_000_000n, feeX: 1_500_000n, feeY: 210_000n }), [locked, other] = [seed(), seed()];
+  const service = createOrcaLiquidityService({ rpc: env.rpc, journalDir: await mkdtemp(join(tmpdir(), 'flofi-meteora-')), profile: meteora, provenance: 'MOCKED', executionEnabled: true, now: () => Date.parse('2026-12-31T12:00:00.000Z') });
+  const flow: SemanticWorkflow = { ...workflow(), nodes: [createSolanaLiquidityNode('node-002', { network: 'Solana', provider: 'Meteora DLMM', maxSol: '0.01', maxDevUsdc: '1', rangeUnit: 'TICK', lower: '-1070', upper: '-1030', slippage: '100' })] };
+  const run = await service.simulate(flow, owner, { operation: 'COLLECT', positionMint: locked }); await service.review(run.id, run.review.commitment, flow); await service.begin(run.id, owner, flow);
+  env.state.world.positions.get(locked)!.lock = 9n;
+  expect(await service.positions(owner)).toEqual([expect.objectContaining({ positionMint: locked, status: 'UNMANAGEABLE', code: 'METEORA_POSITION_LOCKED' })]);
+  await expect(service.simulate(flow, owner, { operation: 'EXIT', positionMint: locked })).rejects.toThrow('METEORA_POSITION_LOCKED'); expect((await service.simulate(flow, owner, { operation: 'COLLECT', positionMint: other })).review.operation).toBe('COLLECT');
 });

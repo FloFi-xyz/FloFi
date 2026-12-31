@@ -14,8 +14,8 @@ import { createTestDatabase, type TestDatabase } from '../../../../packages/clou
 import { guardianAutomation } from '../domain/guardian-view.ts';
 import { automationHarness, ethDip, OWNER_A, OWNER_B } from './automation.test-harness.ts';
 import { dispatchAutomations } from './dispatch.ts';
-import { GUARDIAN_METRICS, guardianPreset, type Guardian, type GuardianMetric, type GuardianObserved, type GuardianRecipe, type GuardianScope, type GuardianType } from './guardian.ts';
-import { aave, all, BASE_USDC, deposit, held, is, markOf, observed, partial, pool, scriptedGuardians, target, tree, unavailable } from './guardian-evaluator.test-harness.ts';
+import { GUARDIAN_METRICS, guardianPreset, targetMark, type Guardian, type GuardianMetric, type GuardianObserved, type GuardianRecipe, type GuardianScope, type GuardianType } from './guardian.ts';
+import { aave, all, BASE_USDC, deposit, held, is, markOf, observed, partial, pool, subject, scriptedGuardians, target, tree, unavailable } from './guardian-evaluator.test-harness.ts';
 import { runAutomationOperation } from './operations.ts';
 import type { PreparationRefused, PrepareGuardian } from './service.ts';
 import { MAX_RULES_PER_OWNER, type Owner } from './store.ts';
@@ -394,6 +394,18 @@ describe('preparing a workflow', () => {
     await hold(OWNER_A);
     expect(await refusal(s.service.guardianPrepare(OWNER_A, { from: 'RULE', ruleId, target: mark }))).toBe('AUTOMATION_PAUSED');
     expect([s.guardians.calls, s.prepare.mock.calls]).toEqual([[], []]);
+  });
+
+  it('fees that are sent on: for 72 hours after the alert, and with the fees gone, only what the collection paid is asked for', async () => {
+    const recipe = { kind: 'COLLECT_BRIDGE', to: 'arbitrum-one:native' } as const, place = { network: 'solana', protocol: 'Meteora DLMM', positionId: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp:Meteora DLMM:9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM', asset: null }, sol = subject({ label: 'SOL/USDC', ...place, symbol: null });
+    const s = start(), fees = (value: string) => observed(target(sol, { c1: value })), rewards = (over: Partial<Guardian> = {}) => input('REWARDS', { mode: 'PREPARE', recipe, expression: tree(is('c1', 'FEES_USD', 'GTE', '2')), ...over }), view = async () => (await s.service.overview(SOLANA)).rules[0]!.guardian!;
+    // Not of a wallet, or a protocol, whose fees FloFi cannot send on.
+    expect(await refusal(s.service.create(OWNER_A, rewards()))).toBe('GUARDIAN_RECIPE_UNSUPPORTED'); expect(await refusal(s.service.create(SOLANA, rewards({ scope: { ...WALLET, protocols: ['Raydium CLMM'] } as GuardianScope })))).toBe('GUARDIAN_RECIPE_UNSUPPORTED');
+    s.guardians.see(fees('1.4')); const { ruleId } = await s.service.create(SOLANA, rewards()), ask = () => s.service.guardianPrepare(SOLANA, { from: 'RULE', ruleId, target: targetMark(sol.key) }); await s.check(ruleId); expect((await view()).toldAt).toBeUndefined();
+    await s.check(ruleId, fees('2.3')); expect((await view()).toldAt).toBeTruthy(); await ask(); expect(s.prepare.mock.lastCall![0]).toMatchObject({ recipe, target: place }); expect(s.prepare.mock.lastCall![0]).not.toHaveProperty('second');
+    // Collected: the condition is over. What is asked for now is the second half, which the builder makes of the collection's own record or refuses.
+    s.guardians.see(fees('0')); await ask(); expect(s.prepare.mock.lastCall![0]).toMatchObject({ recipe, target: place, second: true });
+    expect(await count('mcp_handoffs')).toBe(0);
   });
 
   it('one position asked for directly has no condition, only a recipe its protocol can do, and the same limit an hour', async () => {

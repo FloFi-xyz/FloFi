@@ -13,7 +13,7 @@ import { percentSplit } from './percent-split';
 import { aboutOf } from './automation-about';
 import { answerRules, pickedOption, proposalRecall, proposeRules, readAutomationCall, RULE_LIMITS, rulesPendingOf, same as sameValue, type DismissCall, type ProposeCall, type RuleContext, type RuleItem, type RuleOption, type RulesOutcome, type RulesPending } from './automation-rules';
 import { readGuidedCall } from './guided-flows';
-import { readGuardianCall, type GuardianCall } from './guardian-spec';
+import { readGuardianCall, type GuardianAsk, type GuardianCall } from './guardian-spec';
 import { activeNetworkScope, introducedTestNetworks, mentionsTestNetwork, publicText, testNetworkMessage } from './network-scope';
 import { inTimeZone, timeZoneOf } from './automation-zone';
 import { automationFaq, groundAutomationDraft, matchAutomationFaq, newAutomationRequest, proposalSubject, proposalWords, rescheduleDraft, SAME_TIME } from './copilot-automation';
@@ -78,7 +78,7 @@ import { aboutLiquidity, askedAloud, asksYield, balanceRefusal, fittedTo, namesO
 import { YIELD_RECALL, YIELD_ROWS, yieldComparisonText, yieldFailedText, yieldHistoryText, yieldHoldingsText, yieldListText, yieldMarketText, yieldOtherText, yieldPoolText, yieldRefusedText, yieldStoppedText, yieldUnreadText } from './yield-chat-text';
 import { comparisonRead, depositRequested, inScope, integratedProtocol, marketMeant, marketsRead, protocolsWithout, readOf, yieldContextOf, yieldIntent, yieldLanguage, yieldScopeOf, type YieldAnswer, type YieldContext, type YieldFacts, type YieldIntent, type YieldRead } from './yield-chat';
 import { registeredMarketId } from './yield-text';
-import { GUARDIAN_RECALL, guardianAnswer, guardianCalls, guardianChosen, guardianMessage, guardiansElsewhere, type GuardianFacts, type GuardianGiven, type GuardianMemory, type GuardianOutcome, type GuardianPending, type GuardianRead } from './guardian-chat';
+import { asksWaiting, isWaiting, waitingElsewhere, waitingText, GUARDIAN_RECALL, guardianAnswer, guardianCalls, guardianChosen, guardianMessage, guardiansElsewhere, type GuardianFacts, type GuardianGiven, type GuardianMemory, type GuardianOutcome, type GuardianPending, type GuardianRead } from './guardian-chat';
 import type { GuardianCard, GuardianThen } from './guardian-card';
 import { yieldRequestWithAmounts } from './yield-execution';
 import type { YieldMarket } from './yield-market';
@@ -113,7 +113,7 @@ import { authoringAssetSymbol, resolveNetworkAsset } from './asset-catalogs';
 import { lendingProfileOfReserve } from './supply-authoring';
 import { contextCard, contextKey, derivedAmounts, holdsAmount, operationalState, privateAmounts, withoutFigures, type CopilotContextCard, type PreparedAmounts } from './intelligence/operational-state';
 import { groundedProse } from './intelligence/grounding';
-import { liquidityPositionChoiceValid, liquidityPositionKey, type LiquidityPositionChoice, type LiquidityPositionOperation, type LiquidityPositionView } from './liquidity-positions';
+import { isSolanaPositionProtocol, liquidityPositionChoiceValid, liquidityPositionKey, type LiquidityPositionChoice, type LiquidityPositionOperation, type LiquidityPositionView } from './liquidity-positions';
 import { assetNamed, closeNamed, describePosition, halfNamed, liquidityRemovalNamed, ordinalNamed, pairMatches, pairName, positionDetails, positionKey, positionLine,
   positionNetworksText, positionOptionLabel, positionSlippageBps, positionStepWallet, POSITION_FACT_LIMITS, protocolName, rangeFilterNamed, readPositionAnswer, shortPositionId,
   statedPercent, redactPositionIds, type CopilotLiquidityFacts } from './copilot-positions';
@@ -1479,7 +1479,7 @@ function stepAction(step: WorkflowStep): Base | null {
       deposits: [{ asset: 'USDC', maxAmount: d.input.maxUsdc }, { asset: 'WETH', maxAmount: d.input.maxWeth }], rangeUnit: d.input.rangeUnit, lower: d.input.lower,
       upper: d.input.upper, slippageBps: d.input.slippage }] };
     // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: the step's own network (an Orca step on Solana is re-authored on Solana with USDC, never on Devnet).
-    case 'ORCA_LIQUIDITY': return { composition: false, role: null, actions: [{ type: 'LIQUIDITY', protocol: 'ORCA', network: d.input.network === 'Solana' ? 'SOLANA' : 'SOLANA_DEVNET',
+    case 'ORCA_LIQUIDITY': return { composition: false, role: null, actions: [{ type: 'LIQUIDITY', protocol: d.input.provider === 'Meteora DLMM' ? 'METEORA' : 'ORCA', network: d.input.network === 'Solana' ? 'SOLANA' : 'SOLANA_DEVNET',
       deposits: [{ asset: 'SOL', maxAmount: d.input.maxSol }, { asset: d.input.network === 'Solana' ? 'USDC' : 'DEVUSDC', maxAmount: d.input.maxDevUsdc }], rangeUnit: d.input.rangeUnit, lower: d.input.lower,
       upper: d.input.upper, slippageBps: d.input.slippage }] };
     case 'LENDING_COMPOSITION': {
@@ -1506,7 +1506,7 @@ function allFields(base: Base): Set<CarriedField> {
 /** A deposit's pool token: the fixed test pools map their aliases; a catalog pool (BUILD-BASE-001) takes the catalog's own spelling. */
 const poolSymbol = (action: Extract<CopilotAction, { type: 'LIQUIDITY' }>, asset: string) => {
   const network = action.network !== null && action.network !== 'OTHER' ? networkOfCopilot(action.network) : null;
-  return network?.catalog ? canonicalSymbol(network.chain, asset) ?? asset : COPILOT_POOLS[action.protocol === 'ORCA' ? 'ORCA' : 'UNISWAP_V3'].symbol(asset);
+  return network?.catalog ? canonicalSymbol(network.chain, asset) ?? asset : COPILOT_POOLS[isSolanaPositionProtocol(action.protocol) ? 'ORCA' : 'UNISWAP_V3'].symbol(asset);
 };
 const CARRIED_LABEL: Readonly<Record<string, CarriedLabel>> = { network: 'network', sourceNetwork: 'network', destinationNetwork: 'destination', asset: 'token',
   inputAsset: 'token', outputAsset: 'token', amount: 'amount', supplyAmount: 'amount', borrowAmount: 'amount', slippage: 'slippage', recipient: 'recipient',
@@ -2628,7 +2628,7 @@ const conditionSpokenIn = (state: CopilotConversation, text: string, env: Copilo
 const withoutGuardianTurn = (state: CopilotConversation): CopilotConversation => state.guardians?.last || state.guardianAsk || state.guardianCards
   ? { ...state, guardians: withoutLastGuardians(state.guardians), guardianAsk: null, guardianCards: null } : state;
 /** Another list was numbered: "the 2nd" is none of the Guardians. The second half of a rebalance is no list, and stays; so does whose the cards still on screen are. */
-const withoutGuardianList = ({ guardians, guardianCards }: CopilotConversation): GuardianMemory | null => !guardians || !guardians.reopen && !guardianCards?.length ? null : { ids: [], key: guardians.key, ...guardians.reopen ? { reopen: guardians.reopen } : {} };
+const withoutGuardianList = ({ guardians, guardianCards }: CopilotConversation): GuardianMemory | null => !guardians || !guardians.reopen && !guardians.waiting && !guardianCards?.length ? null : { ids: [], key: guardians.key, ...guardians.reopen ? { reopen: guardians.reopen } : {}, ...guardians.waiting ? { waiting: guardians.waiting } : {} };
 /** The markets shown last are no longer the last thing said: a number still means one of them, "and on Solana?" no longer does. */
 const withoutLastYields = (state: CopilotConversation): CopilotConversation => { if (!state.yields?.last) return state; const { last: _last, ...yields } = state.yields; void _last; return { ...state, yields }; };
 /**
@@ -2941,6 +2941,8 @@ export const asksGuardians = (state: CopilotConversation, text: string, env: Cop
  */
 function guardianTurn(state: CopilotConversation, text: string, env: CopilotEnvironment, language: CopilotLanguage): TurnStart | null {
   if (!env.guardianReads) return null;
+  const waiting = asksWaiting(text) && state.guardians?.key === portfolioKeyOf(env) ? state.guardians.waiting : undefined;
+  if (waiting) return guardianCallTurn(state, text, env, language, [{ op: 'CREATE', guardians: waiting }], personWords(state));
   const outcome = guardianAnswer(text, guardianGiven(state, env, language));
   return outcome && guardianSaid(state, env, outcome, (value, extra, market) => answeredTurn(state, text, language, value, outcome.kind === 'SAY' ? outcome.recall : '', market, extra));
 }
@@ -2959,7 +2961,10 @@ function guardianSaid(state: CopilotConversation, env: CopilotEnvironment, outco
   if (outcome.kind === 'READ') return { kind: 'LOCAL', reply: reply('ANSWER', '', { code: GUARDIAN_READ_CODE, guardianRead: outcome.read }), next: state };
   const { text, recall, markdown, options, link, ask, cards, prepared, refused: stopped } = outcome, listed = Boolean(outcome.memory?.ids.length || cards?.length), key = portfolioKeyOf(env);
   // A card or a question belongs to the wallets and the account it was made for, also when no Guardian was listed with it.
-  const memory = outcome.memory ?? (cards?.length || ask ? withoutLastGuardians(state.guardians?.key === key ? state.guardians : null) ?? { ids: [], key } : undefined);
+  const own = outcome.memory ?? (cards?.length || ask ? withoutLastGuardians(state.guardians?.key === key ? state.guardians : null) ?? { ids: [], key } : undefined);
+  // What waits for a deposit waits through everything else that is said of Guardians, until it is on a card.
+  const { waiting = state.guardians?.key === key ? state.guardians.waiting : undefined, ...listed_ } = own ?? {} as Partial<GuardianMemory>, left = waiting?.filter(item => !cards?.some(card => card.kind === 'DRAFT' && isWaiting(item, card.settings)));
+  const memory: GuardianMemory | undefined = own && { ...listed_ as GuardianMemory, ...left?.length ? { waiting: left } : {} };
   const value = reply(stopped ? 'UNSUPPORTED' : 'ANSWER', text, { recall, topic: 'AUTOMATIONS', ...markdown ? { markdown } : {}, ...options?.length ? { options } : {}, ...link ? { link } : {}, ...memory ? { guardians: memory } : {}, ...cards?.length ? { guardianCards: cards } : {},
     ...prepared ? { guardianPrepared: prepared } : {} });
   // One list at a time is "the list", and one card is "it": what was numbered or proposed before this is neither any more.
@@ -2993,8 +2998,8 @@ export function guardianChosenTurn(state: CopilotConversation, then: GuardianThe
 export const guardianCardsShown = (state: CopilotConversation, cards: readonly GuardianCard[]): CopilotConversation => ({ ...state, guardianCards: cards.length ? cards : null });
 /** The button of a card was pressed and these Guardians changed: they are what "it" means next. One just created is named by the rule it was saved as. */
 export const guardiansSaved = (state: CopilotConversation, ids: readonly string[], key: string): CopilotConversation => {
-  const { reopen } = state.guardians ?? {};
-  return ids.length ? { ...state, guardians: { ids, ...ids.length === 1 ? { focus: ids[0]! } : {}, last: true, key, ...reopen ? { reopen } : {} } } : state;
+  const { reopen, waiting } = state.guardians ?? {};
+  return ids.length ? { ...state, guardians: { ids, ...ids.length === 1 ? { focus: ids[0]! } : {}, last: true, key, ...reopen ? { reopen } : {}, ...waiting ? { waiting } : {} } } : state;
 };
 const MARKET_EXECUTION_SUMMARY = { AMBIGUOUS: 'Flofi asked which token from the market data the user meant.',
   DECIMALS: 'Flofi said the market data did not state the decimals an exact token reference needs.' } as const;
@@ -3367,7 +3372,7 @@ function readTurn(current: CopilotConversation, raw: string, env: CopilotEnviron
   const conditionSpoken = conditionSpokenIn(state, text, env);
   // P09: right after a Guardian answer, a question about one or a card of one, "it", "the 2nd", "1.8" and "yes" are about that. Any other message leaves it behind.
   if (state.guardians && state.guardians.key !== portfolioKeyOf(env)) state = { ...state, guardians: null, guardianAsk: null, guardianCards: null };
-  const guarding = Boolean(state.guardians?.last || state.guardians?.reopen || state.guardianAsk || state.guardianCards?.length), followed = guarding && (readers || bare && state.guardianAsk) ? guardianTurn(state, text, env, conditionSpoken) : null;
+  const guarding = Boolean(state.guardians?.last || state.guardians?.reopen || state.guardians?.waiting && asksWaiting(text) || state.guardianAsk || state.guardianCards?.length), followed = guarding && (readers || bare && state.guardianAsk) ? guardianTurn(state, text, env, conditionSpoken) : null;
   if (followed) return followed;
   // With the agent, what is on screen stays until its answer says what the message is about ("make it 1.8" is about a card; `agentFinished`). FloFi's own answers below leave it behind.
   const cards = env.agent && guarding ? { guardians: state.guardians ?? null, guardianCards: state.guardianCards ?? null } : null;
@@ -3969,8 +3974,8 @@ function pendingPool(intent: unknown, g: Extract<GuardianCall, { op: 'CREATE' }>
   return actions.some(action => {
     if (!isRecord(action) || action.type !== 'LIQUIDITY' || !Array.isArray(action.deposits)) return false;
     // The workflow tool omits a side whose amount the person has not supplied yet.
-    const assets = action.protocol === 'ORCA' ? ['SOL', 'USDC'] : action.deposits.map(d => isRecord(d) ? d.asset : null);
-    const protocol = action.protocol === 'ORCA' ? 'Orca Whirlpools' : action.protocol === 'UNISWAP_V3' ? 'Uniswap V3' : null;
+    const assets = isSolanaPositionProtocol(action.protocol) ? ['SOL', 'USDC'] : action.deposits.map(d => isRecord(d) ? d.asset : null);
+    const protocol = action.protocol === 'ORCA' ? 'Orca Whirlpools' : action.protocol === 'METEORA' ? 'Meteora DLMM' : action.protocol === 'UNISWAP_V3' ? 'Uniswap V3' : null;
     return (g.type === 'LIQUIDITY' || g.type === 'REWARDS') && !g.wallets
       && (!g.protocols?.length || g.protocols.every(p => p === protocol))
       && (!g.networks?.length || g.networks.every(n => !action.network || n.toUpperCase() === action.network))
@@ -4072,20 +4077,19 @@ export function answerAgentAsk(pending: PendingTurn, state: CopilotConversation,
     }
     case 'GUARDIANS': {
       const calls = [ask.asked, ...ask.more ?? []], independent: GuardianCall[] = [];
-      let deferred = false;
+      const deferred: GuardianAsk[] = [];
       for (const call of calls) {
         if (call.op !== 'CREATE') { independent.push(call); continue; }
         const guardians = call.guardians.filter(g => !pendingPool(result?.ok ? result.intent : null, g));
-        if (guardians.length !== call.guardians.length) deferred = true;
+        deferred.push(...call.guardians.filter(g => !guardians.includes(g)));
         if (guardians.length || !call.guardians.length) independent.push({ ...call, guardians });
       }
-      if (!deferred) { start = guardianCallTurn(asked, text, agentEnv, spoken, calls, words); break; }
-      const notice = chosen === 'PT'
-        ? 'O monitoramento não foi criado. A posição ainda não existe. Depois que o depósito for concluído, peça o Guardian e confirme no cartão. Ele pode acompanhar as taxas e preparar a coleta para sua aprovação. Peça a ponte e a troca separadamente.'
-        : 'Monitoring has not been created. The position does not exist yet. After the deposit completes, ask for a Guardian and confirm on the card. It can monitor fees and prepare collection for your approval. Request the bridge and swap separately.';
-      if (!independent.length) start = answeredTurn(asked, text, chosen, reply('ANSWER', notice, { topic: 'AUTOMATIONS' }), notice, undefined);
+      if (!deferred.length) { start = guardianCallTurn(asked, text, agentEnv, spoken, calls, words); break; }
+      // Kept as it was asked, for this account and these wallets, also when the page is closed: it is in the memory of this answer.
+      const key = portfolioKeyOf(agentEnv), kept = asked.guardians?.key === key ? withoutLastGuardians(asked.guardians) : null, memory: GuardianMemory = { ...kept ?? { ids: [], key }, waiting: deferred }, notice = agentEnv.guardianReads && (agentEnv.surface ?? 'WEB') === 'WEB' ? waitingText(deferred, chosen) : waitingElsewhere(chosen);
+      if (!independent.length) start = answeredTurn(asked, text, chosen, reply('ANSWER', notice, { topic: 'AUTOMATIONS', guardians: memory }), notice, undefined, { guardians: memory });
       else {
-        start = guardianCallTurn(asked, text, agentEnv, spoken, independent, words);
+        start = guardianCallTurn({ ...asked, guardians: memory }, text, agentEnv, spoken, independent, words);
         if (start.kind === 'LOCAL' && !start.reply.guardianRead) start = { ...start, reply: { ...start.reply, notes: [...start.reply.notes, notice] } };
       }
       break;
@@ -6189,7 +6193,8 @@ function positionFilters(intent: PositionIntent, text: string, agent = false) {
   // several that fit are still asked about.
   if (agent) { const on = intent.network !== null && intent.network !== 'OTHER' ? networkOfCopilot(intent.network) : null;
     return { protocol: intent.protocol, chain: on?.chain ?? null, networkName: on?.name ?? null, assets: [...intent.select?.assets ?? []], ordinal: intent.select?.ordinal ?? null }; }
-  const protocol = intent.protocol === 'UNISWAP_V3' && /uniswap/i.test(text) ? 'UNISWAP_V3' as const : intent.protocol === 'ORCA' && /(?<![A-Za-z])orca(?![A-Za-z])/i.test(text) ? 'ORCA' as const : null;
+  const protocol = intent.protocol === 'UNISWAP_V3' && /uniswap/i.test(text) ? 'UNISWAP_V3' as const : intent.protocol === 'ORCA' && /(?<![A-Za-z])orca(?![A-Za-z])/i.test(text) ? 'ORCA' as const
+    : intent.protocol === 'METEORA' && /(?<![A-Za-z])meteora(?![A-Za-z])/i.test(text) ? 'METEORA' as const : null;
   const network = intent.network !== null && intent.network !== 'OTHER' && copilotNetworksMentioned(text).includes(intent.network) ? networkOfCopilot(intent.network) : null;
   const assets = (intent.select?.assets ?? []).filter(asset => assetNamed(text, asset));
   const ordinal = intent.select?.ordinal && ordinalNamed(text, intent.select.ordinal) ? intent.select.ordinal : null;
@@ -6209,7 +6214,7 @@ const positionRefusal = (view: LiquidityPositionView, operation: LiquidityPositi
 function positionSentence(view: LiquidityPositionView, operation: LiquidityPositionOperation, partBps: number | null, close: boolean): string {
   const what = `${protocolName(view.ref.protocol)} position ${shortPositionId(view.ref)} ${pairName(view)} on ${view.ref.network}`;
   return operation === 'COLLECT' ? `collect the fees and owed tokens of ${what}` : operation === 'DECREASE' ? `remove ${partBps! / 100}% of the liquidity of ${what}`
-    : `remove all liquidity from ${what}${close ? view.ref.protocol === 'ORCA' ? ' and close it' : ' and burn its NFT' : ''}`;
+    : `remove all liquidity from ${what}${close ? isSolanaPositionProtocol(view.ref.protocol) ? ' and close it' : ' and burn its NFT' : ''}`;
 }
 function resolveLiquidityPosition(intent: PositionIntent, state: CopilotConversation, env: CopilotEnvironment, extras: Extras): Result {
   const language = intent.language, m = copilotCopy(language), p = m.lifecycle, text = segmentText(state), latest = state.segment.at(-1) ?? '';
@@ -6226,7 +6231,7 @@ function resolveLiquidityPosition(intent: PositionIntent, state: CopilotConversa
     return question(state, m, m.realFundsWhichNetwork(COPILOT_NETWORK_LABEL[intent.network]), options.map(option => option.label), { intent, options, amountFill: false, snapshot: snapshotOf(env), extras, expected: ['network'] });
   }
   const filter = positionFilters(intent, text, extras.typed !== undefined), facts = env.verified?.liquidity;
-  const family = filter.protocol === 'ORCA' || filter.chain?.startsWith('solana:') ? 'solana' as const
+  const family = isSolanaPositionProtocol(filter.protocol) || filter.chain?.startsWith('solana:') ? 'solana' as const
     : filter.protocol === 'UNISWAP_V3' || filter.chain?.startsWith('eip155:') ? 'eip155' as const : null;
   // Facts the surface could not read (or a wallet it may not read) are said as such: never "you have no positions".
   if (!facts) return env.wallet || env.verified?.solanaOwner ? failedWith(state, m, p.unavailable, 'COPILOT_POSITIONS_UNAVAILABLE') : refused(state, m, p.walletRequired(family));
@@ -6325,7 +6330,7 @@ function resolveLiquidityPosition(intent: PositionIntent, state: CopilotConversa
   }
   // Only an operation the verified position offers now; a collection never becomes a removal.
   if (!chosen.operations.includes(operation)) return refused(state, m, p.cannot(describePosition(chosen, language), p.reason[positionRefusal(chosen, operation)]));
-  const orca = chosen.ref.protocol === 'ORCA';
+  const orca = isSolanaPositionProtocol(chosen.ref.protocol);
   // Orca's verified exit always closes the position; a Uniswap NFT is burned only when the user's own words ask to close it (in this request, or
   // in the choice a short answer changes: `extras.close`).
   const close = operation === 'EXIT' && (orca || closeNamed(text) || extras.close === true);

@@ -136,7 +136,7 @@ describe('what it returns is closed', () => {
       expect(JSON.stringify(rest).replace(/"(?:ordinals|days)":\[?[\d,]+\]?|USD[A-Z]*|V3/g, ''), text).not.toMatch(/\d/); }
   });
   it('a protocol or a network FloFi does not read is named, never taken for another', () => {
-    expect(guardianIntent('Create a Guardian for my Meteora pool')).toMatchObject({ op: 'CREATE', types: ['LIQUIDITY'], unread: { kind: 'PROTOCOL', name: 'Meteora' } }); expect(guardianIntent('Create a Guardian for my Raydium pool')).toMatchObject({ op: 'CREATE', types: ['LIQUIDITY'], protocols: ['Raydium CLMM'] }); expect(guardianIntent('Mostra meus guardians na Polygon')).toMatchObject({ op: 'LIST', unread: { kind: 'NETWORK', name: 'Polygon' } });
+    expect(guardianIntent('Create a Guardian for my Curve pool')).toMatchObject({ op: 'CREATE', types: ['LIQUIDITY'], unread: { kind: 'PROTOCOL', name: 'Curve' } }); expect(guardianIntent('Create a Guardian for my Meteora pool')).toMatchObject({ op: 'CREATE', types: ['LIQUIDITY'], protocols: ['Meteora DLMM'] }); expect(guardianIntent('Create a Guardian for my Raydium pool')).toMatchObject({ op: 'CREATE', types: ['LIQUIDITY'], protocols: ['Raydium CLMM'] }); expect(guardianIntent('Mostra meus guardians na Polygon')).toMatchObject({ op: 'LIST', unread: { kind: 'NETWORK', name: 'Polygon' } });
     expect(guardianIntent('Monitor my Uniswap v4 position')).toMatchObject({ unread: { kind: 'PROTOCOL', name: 'Uniswap V4' } });
   });
 });

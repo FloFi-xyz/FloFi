@@ -33,6 +33,7 @@ and [report](../builds/BUILD-MCP-001-REPORT.md); [MCP-002 plan](../builds/BUILD-
 | `FLOFI_MCP_OAUTH_ACCESS` | no | `open` (default). `invite` is restricted to local engineering. The hosted beta requires an eligible linked FloFi account independently of OAuth consent. |
 | `FLOFI_MCP_OAUTH_INVITES` | with `invite` | Comma-separated SHA-256 hex digests of invite codes (`printf '%s' "$CODE" \| sha256sum`). Codes are never configured in clear. |
 | `FLOFI_MCP_CIMD_HOSTS` | no | Hosts whose Client ID Metadata Documents are accepted. Default `claude.ai,chatgpt.com`. |
+| `FLOFI_MCP_EXTERNAL_CLIENTS` | no | The external clients this operator checked, as a closed JSON list (section 2.1). None by default. No secret is in it. |
 | `FLOFI_MCP_OAUTH_DCR` / `FLOFI_MCP_DCR_REDIRECT_HOSTS` | no | `enabled` turns on narrow dynamic registration (public clients; redirect URIs on the listed hosts, default `claude.ai,chatgpt.com`, or loopback). Off by default. |
 | `FLOFI_MCP_HANDOFF_TEST_FUNDS` | no | `enabled` (default) or `disabled`: whether test-funds strategies may be handed to their owner. |
 | `FLOFI_MCP_HANDOFF_MAINNET_NETWORKS` | no | Empty (default): every mainnet handoff is refused with `MAINNET_HANDOFF_DISABLED_BY_POLICY`. A comma list of mainnet ids (`base`, `arbitrum-one`, `solana`) enables exactly those; every mainnet a workflow touches must be listed. A testnet name here is a configuration error. |
@@ -75,10 +76,28 @@ a tool outside the token's scopes gets `403 insufficient_scope` (the client can 
 | Claude Code | `claude mcp add --transport http flofi <origin>/api/mcp` → OAuth in the browser (CIMD `https://claude.ai/oauth/claude-code-client-metadata`, loopback callback on any port, RFC 8252). |
 | Developer/partner with a static credential (development, Preview) | `Authorization: Bearer <token>` from `FLOFI_MCP_CLIENTS` (section 7). |
 
-Revoke a connection from the client (it calls `/oauth/revoke`) or by revoking the refresh token; a revoked or expired token
+Its person ends a connection on FloFi (`/connections` → **Connected apps** → Disconnect; in the browser that allowed it, or signed in to the FloFi account it was allowed with) or from the client (it calls `/oauth/revoke`); a revoked or expired token
 stops working on the next request. Access tokens live 15 minutes; a refresh family at most 30 days. The exact menus of each
 client change over time; these paths follow the clients' documentation as of 2026-10-06 and were not exercised with the live
 clients in BUILD-MCP-002 (see the report's consumer acceptance section).
+
+### 2.1 An external client (a person's own bot, a partner)
+
+Dynamic registration stays off. An external client is one line its operator writes after checking who is behind it:
+
+```
+FLOFI_MCP_EXTERNAL_CLIENTS=[{"id":"kuka-bot","name":"Kuka bot","redirectUris":["http://127.0.0.1/callback"],"scopes":["flofi.strategy","flofi.approval","flofi.runs"]}]
+```
+
+| Field | Rule |
+| --- | --- |
+| `id` | 3 to 32 of `a-z 0-9 -`. The client id is `flofi_ext_<id>`. It is no secret: PKCE binds a code to whoever asked for it. |
+| `name` | What the consent page shows. A name with FloFi, Claude, Anthropic, ChatGPT or OpenAI in it is refused. Any other likeness is for the operator to judge. |
+| `redirectUris` | 1 to 4, exact. HTTPS, or a loopback address without a port, which matches any port (RFC 8252) for a program on the person's own computer. |
+| `scopes` | The most it can ever be given. Default: the three. The person still consents, for their own account alone. |
+
+One wrong field refuses the whole list and, as any OAuth configuration error, turns OAuth off (`503 MCP_CONFIGURATION_INVALID`), so check a change on a preview first. Taking a client off the list, or a scope
+off a client, takes effect at its next request, for everybody. How a bot connects, with an example: [EXTERNAL-BOTS.md](../developer/EXTERNAL-BOTS.md).
 
 ## 3. Scopes and tools
 
@@ -99,7 +118,7 @@ No account tool takes a wallet or address input.
 
 | Tool | Input | Notes |
 | --- | --- | --- |
-| `get_capabilities` | `{ network?, action? }` | per action × network: `supportedByCode`, `enabledByDeployment`, `enabledByPolicy`, `demonstratedEvidence`; whether the caller can request an approval; the step-list contract |
+| `get_capabilities` | `{ network?, action? }` | `claims`: what each protocol pays, whether FloFi collects it and why not; per action × network: `supportedByCode`, `enabledByDeployment`, `enabledByPolicy`, `demonstratedEvidence`; whether the caller can request an approval; the step-list contract |
 | `plan_strategy` | `{ goal: { sourceNetwork?, sourceAsset?, amount?, targetNetwork?, targetAsset?, use, preference?, cap?, beneficiary? } }` | BUILD-FLOFI-INTELLIGENCE-001: FloFi's goal planner (the same as its own chat) → `kind: PLAN` with one composed `strategy` (v2 with bindings when a step spends an earlier step's output), `workflowHash`, `reasons`, `alternatives`; or `NEEDS` (the one missing field), `UNSUPPORTED` (closed code), `NOTHING_TO_DO`, `LIQUIDITY`; authorizes nothing |
 | `compose_strategy` | `{ strategy }` | canonical IR, `workflowHash`, steps, explanation, `executionPlan` |
 | `validate_strategy` / `review_strategy` | `{ strategy, workflowHash? }` | authoring rules + hash binding; BLOCK / WARNING / INFORMATION findings; authorize nothing |

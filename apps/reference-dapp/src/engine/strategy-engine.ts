@@ -287,11 +287,13 @@ export function normalizeStrategy(spec: StrategySpec): { readonly strategy: Stra
       const catalog = catalogNetworkName(spec.network) !== null;
       const feeTier = catalog ? spec.feeTier ?? ROBINHOOD_LIQUIDITY_DEFAULT_FEE : spec.feeTier;
       if (catalog && spec.feeTier === undefined) notes.push(`Default fee tier ${ROBINHOOD_LIQUIDITY_DEFAULT_FEE / 10_000}% applied.`);
+      // BUILD-FLOFI-CLAIM-AND-YIELD-AUTOMATION-001: the protocol is part of what was asked. Orca, the only one before, stays unsaid, so what was composed before keeps its hash.
+      if (spec.protocol && spec.network !== 'solana' && !(spec.network === 'solana-devnet' && spec.protocol === 'orca-whirlpools')) throw new Error('LIQUIDITY_PROTOCOL_UNSUPPORTED');
       const amounts = Object.entries(spec.maxAmounts).map(([reference, amount]) => [symbol(spec.network, reference), amount] as const);
       if (new Set(amounts.map(([asset]) => asset)).size !== amounts.length) throw new Error('INVALID_ASSET_PAIR');
       return { notes, strategy: { version: 1, action: 'add_liquidity', network: spec.network, maxAmounts: Object.fromEntries(amounts),
         range: spec.range.unit === 'full' ? { unit: 'full' } : { unit: spec.range.unit, lower: spec.range.lower, upper: spec.range.upper },
-        ...feeTier === undefined ? {} : { feeTier }, slippageBps: slippage! } };
+        ...feeTier === undefined ? {} : { feeTier }, ...spec.protocol === 'meteora-dlmm' ? { protocol: spec.protocol } : {}, slippageBps: slippage! } };
     }
     case 'transfer': {
       // BUILD-SOLANA-TRANSFER-UX-001: a Solana transfer always names its destination wallet (kept case-sensitive); a mint states decimals and program.
@@ -455,7 +457,7 @@ function build(spec: StrategySpec, context: ReviewContext): Built {
       if (spec.network === 'solana-devnet' || spec.network === 'solana') {
         const devnet = spec.network === 'solana-devnet', quote = devnet ? 'devUSDC' : 'USDC';
         if (keys !== ['SOL', quote].sort().join()) refuse('LIQUIDITY_ASSET_PAIR_UNSUPPORTED');
-        const input = { network: devnet ? 'Solana Devnet' as const : 'Solana' as const, maxSol: amounts.SOL!, maxDevUsdc: amounts[quote]!, rangeUnit, lower, upper, slippage };
+        const input = { network: devnet ? 'Solana Devnet' as const : 'Solana' as const, maxSol: amounts.SOL!, maxDevUsdc: amounts[quote]!, rangeUnit, lower, upper, slippage, ...spec.protocol === 'meteora-dlmm' ? { provider: 'Meteora DLMM' as const } : {} };
         return { command: { ...base, type: 'ADD_SOLANA_LIQUIDITY', input }, check: () => createSolanaLiquidityNode('node-preview', input) };
       }
       if (keys !== 'USDC,WETH') refuse('LIQUIDITY_ASSET_PAIR_UNSUPPORTED');

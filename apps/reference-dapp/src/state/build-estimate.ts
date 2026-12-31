@@ -201,7 +201,7 @@ export function useLiveQuote(workflow: SemanticWorkflow | undefined, nodeId: str
   const bridge = node?.actionType === 'asset.bridge' ? bridgeEstimateRequest(node) : null;
   const provider = node?.adapterConstraints.protocols.some(protocol => protocol === 'uniswap' || protocol === 'uniswap-v3') ? 'Uniswap V3'
     : node?.adapterConstraints.protocols.includes('jupiter') ? 'Jupiter'
-      : node?.adapterConstraints.protocols.includes('orca-whirlpools') ? 'Orca Whirlpools' : bridge ? 'Bridge' : null;
+      : node?.adapterConstraints.protocols.includes('orca-whirlpools') ? 'Orca Whirlpools' : node?.adapterConstraints.protocols.includes('meteora-dlmm') ? 'Meteora DLMM' : bridge ? 'Bridge' : null;
   const [result, setResult] = useState<{ key: string; estimate: BuildEstimate | null; failed: boolean; failure?: Extract<BuildEstimateResult, { ok: false }> } | null>(null);
   // P0 workflow execution: the last answer of THIS snapshot after it expired (shown marked as expired until its fresh answer replaces it).
   const [expired, setExpired] = useState<{ key: string; estimate: BuildEstimate } | null>(null);

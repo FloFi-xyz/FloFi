@@ -14,6 +14,7 @@ import type { ConditionPreviewResult } from '../app/api/automations/preview/rout
 import { durationText, networkName } from '../automations/expression';
 import { GUARDIAN_LIMITS, GUARDIAN_MODES, GUARDIAN_TARGET, guardianMetricText, guardianText, guardianTypeText, readGuardianExpression, type GuardianMetric, type GuardianRecipe } from '../automations/guardian';
 import { changeProblems, guardianRefs, guardianSettings, refusalText, targetLine, valueLine, walletKey, type GuardianEntry, type GuardianSettings, type GuardianWallet } from '../domain/guardian-view';
+import { COLLECT_BRIDGE_SIGNATURES } from '../domain/guardian-prepare-text';
 import { shortAddress } from '../domain/wallet-portfolio';
 import type { Language } from '../i18n/language';
 import { useLocale } from '../i18n/locale';
@@ -215,6 +216,7 @@ export function GuardianForm(props: GuardianFormProps) {
         {draft.recipe.kind === 'SUPPLY' && <Field label={tr('Keep in the wallet')} problem={problem('keep')} id={`${id}-keep`}>{number('keep', tr('Keep in the wallet'), draft.recipe.keep, keep => recipe({ keep }))}</Field>}
         {(draft.recipe.kind === 'REBALANCE' || draft.recipe.kind === 'CONVERT') && <Field label={tr('Max price difference')} problem={problem('slippage')} id={`${id}-slippage`}>{number('slippage', tr('Max price difference'), draft.recipe.slippage, slippage => recipe({ slippage }), 'PERCENT')}</Field>}
       </div>}
+      {draft.mode === 'PREPARE' && draft.recipe.kind === 'COLLECT_BRIDGE' && <p className={styles.said}>{tr(COLLECT_BRIDGE_SIGNATURES)}</p>}
       {draft.mode !== 'MONITOR' && <div className={styles.grid}>
         <Field label={tr('Notify again after')}><Dropdown fill name={tr('Notify again after')} disabled={busy} value={String(draft.cooldown)} options={times(COOLDOWNS, draft.cooldown, item => item ? durationText(item, language) : tr('At once'))} onChange={value => change({ cooldown: Number(value) })}/></Field>
         <div className={styles.checks}><label><input type="checkbox" checked={draft.recovery} disabled={busy} onChange={event => change({ recovery: event.currentTarget.checked })}/> {tr('Tell me when it is over')}</label>

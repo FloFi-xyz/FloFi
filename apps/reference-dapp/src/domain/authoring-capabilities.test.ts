@@ -78,6 +78,8 @@ function naturalTurn(strategy: StrategySpec): { text: string; model: Record<stri
       const deposits = [{ asset: reported(a), maxAmount: x }, { asset: reported(b), maxAmount: y }], range = s.range as { unit: string; lower?: string; upper?: string };
       if (range.unit === 'full') return { text: `Please add liquidity with ${x} ${a} and ${y} ${b} on ${on(s.network).name} at ${FEE[s.feeTier as number]}% over the full range`,
         model: intent.action(act.catalogLiquidity({ network: on(s.network).copilot, deposits, rangeUnit: 'FULL', feeTier: FEE[s.feeTier as number] })) };
+      if (s.protocol === 'meteora-dlmm') return { text: `Please add liquidity on Meteora with ${x} ${a} and ${y} ${b} on ${on(s.network).name} from ${range.lower} to ${range.upper} USDC per SOL`,
+        model: intent.action(act.liquidity({ protocol: 'METEORA', network: on(s.network).copilot, deposits, rangeUnit: 'PRICE', lower: range.lower, upper: range.upper })) };
       return { text: `Please add liquidity with ${x} ${a} and ${y} ${b} on ${on(s.network).name} between ticks ${range.lower} and ${range.upper}`,
         model: intent.action(act.liquidity({ network: on(s.network).copilot, deposits, rangeUnit: 'TICK', lower: range.lower, upper: range.upper })) };
     }

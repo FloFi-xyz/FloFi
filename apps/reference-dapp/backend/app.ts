@@ -91,7 +91,7 @@ export function previewTransport(deps: FlowDeps, signal: AbortSignal): FlowDeps 
 
 export type FlowResult = { ok: true; value: unknown } | { ok: false; code: string; correlationId?: string };
 function flowResponse<T>(flow: FlowName, response: T): T {
-  if (flow !== 'orca-liquidity' && flow !== 'orca-liquidity-mainnet' && flow !== 'solana-devnet-composition') return response;
+  if (flow !== 'orca-liquidity' && flow !== 'orca-liquidity-mainnet' && flow !== 'meteora-liquidity-mainnet' && flow !== 'solana-devnet-composition') return response;
   if (!response || typeof response !== 'object' || !('value' in response)) return response;
   return { ...response, value: orcaLiquidityResponse(response.value) };
 }
