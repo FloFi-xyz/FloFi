@@ -67,6 +67,8 @@ describe('with the provider off, FloFi still answers from the chain', () => {
     const { service } = setup(), result = await service.markets({ executableOnly: true });
     expect(result.markets.map(market => market.id)).toEqual([kaminoUsdc, earnUsdc, baseUsdc, aaveYieldId('base', YIELD_TOKENS.baseWeth)]);
     expect((await service.markets({})).total).toBe(6 + BASE_RESERVES);
+    // BUILD-FLOFI-UFA-008: what a Kamino reserve still takes. Jupiter Lend Earn states no cap.
+    expect([kaminoUsdc, earnUsdc].map(id => result.markets.find(market => market.id === id)!.depositRoom)).toEqual(['5', undefined]);
     expect(result.markets.find(market => market.id === baseUsdc)).toEqual({ id: baseUsdc, source: 'FLOFI_ONCHAIN', providerId: null, protocol: 'aave-v3', protocolName: 'Aave V3', network: 'base', symbol: 'USDC',
       tokens: [{ address: AAVE_V3_BASE.asset, symbol: 'USDC', verified: true }], address: AAVE_V3_BASE.pool, category: 'LENDING', note: null, apy: '3.4521', apyBase: '3.4521', apyReward: null, borrowApy: '5.2015', apyMean30d: null,
       // 150,000,000.123456 USDC at 0.9999.

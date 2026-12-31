@@ -203,7 +203,7 @@ function withoutDates(line: string): string {
 const SUPPORT_SAID: Readonly<Record<string, (surface: CopilotAgentSurface, line: string) => string | null>> = Object.freeze({
   '- AUTOMATION:': () => null, '- BRS:': brsLine, '- BRIDGE (Cross-chain Router):': () => null,
   '- BRIDGE (universal Cross-chain Router):': () => `- BRIDGE (Cross-chain Router): any asset FloFi knows, between any two of ${universalNames('EN')} (mainnets, real funds).${arrivesAs()}`,
-  '- SOLANA LENDING:': () => `- SOLANA LENDING: SUPPLY, BORROW, REPAY, WITHDRAW on Solana (real funds) with Kamino Lend or Jupiter Lend, only the one the user named (otherwise FloFi asks or compares, never picks). ${solanaMarkets()}. A Jupiter Lend Earn deposit is never collateral; a Jupiter Lend Borrow vault takes SOL collateral and lends its own debt asset. ` +
+  '- SOLANA LENDING:': surface => `- SOLANA LENDING: SUPPLY, BORROW, REPAY, WITHDRAW on Solana (real funds) with Kamino Lend or Jupiter Lend, ${surface === 'WEB' ? 'as the user named it, else null' : 'only the one the user named (otherwise FloFi asks or compares, never picks)'}. ${solanaMarkets()}. A Jupiter Lend Earn deposit is never collateral; a Jupiter Lend Borrow vault takes SOL collateral and lends its own debt asset. ` +
     'All or half of a position is a share, which FloFi reads from the verified position.',
   '- SUPPLY, BORROW, REPAY, WITHDRAW on Aave V3': (_surface, line) => withoutDates(line), '- POSITION ': (_surface, line) => line.replace(/ Each operation is only prepared for .*$/, ''),
   '- COMPOSITION:': (_surface, line) => line.replace(' Each step uses its own verified runtime and fresh review; an earlier', ' An earlier'),
@@ -281,7 +281,7 @@ ${OWN_NOTES[surface]}
 - Amounts: exactly the value the user means, stated, referred to or computed from their own numbers. A part or all of what they hold, or of a debt or deposit they repay or withdraw, goes in share: FloFi reads the figure itself, so never turn a share into an amount or ask for a number instead. So does a value in dollars (USD), never as USDC. Leave a network or asset they did not name null: FloFi finds it or asks.
 - Recipients: copy an address exactly as the user typed it, character for character. Never complete, correct or invent one. Their saved contacts are private and reach you only as markers, "[#1]" or "[saved recipient]": send them back as the capability says, and never write one in your reply. A payment to several people is one TRANSFER for each, in written order, every contact included. One amount for a list applies to each unless a total is stated; for a total, clarify the distribution if unclear. Carry forward known amounts, token, network and recipients when the user answers a question or adds someone, and ask only for what is missing.
 - Networks: ${networkRule()} Use exactly the network the user means; never move a request from a test network to a mainnet or the reverse.
-- Choices that are the user's alone: slippage, the bridge provider and the lending protocol. Set one only when the user stated it in this conversation; otherwise FloFi applies its default or asks. A token is the one the user named: never another stablecoin, and ETH and WETH are different tokens.
+- Choices that are the user's alone: slippage, the bridge provider and the lending protocol. Set one only when the user stated it in this conversation; otherwise FloFi applies its default or asks.${surface === 'WEB' ? ' "Put 100 USDC to earn" is a SUPPLY, network and protocol null: FloFi compares markets.' : ''} A token is the one the user named: never another stablecoin, and ETH and WETH are different tokens.
 - A swap with ETH needs no explanation: never volunteer that it uses ETH rather than WETH, or how the ETH is sent or paid out. If the user asks which of the two they get, or corrects it, say it in one short sentence.
 
 # ${workflowSupport(surface)}
@@ -409,6 +409,8 @@ const TAKES: Schema = { ...SHARE_FIELD, anyOf: [object({ ...((SHARE_FIELD.anyOf 
   description: `${String(SHARE_FIELD.description)} PART: of a step's result. USD: dollars, not tokens ("$20 of SOL").` };
 /** BUILD-FLOFI-UFA-005: a limit that holds the fees too. FloFi works out what is left of it. */
 const ROUTE_PROFILE: Schema = { type: ['string', 'null'], enum: [...routeProfiles, null], description: 'Only their stated priority.' };
+/** BUILD-FLOFI-UFA-008: how long a deposit stays decides whether a higher rate pays for getting to it. A goal has no field for it: FloFi asks when the answer depends on it. */
+const HORIZON_DAYS: Schema = { type: ['integer', 'null'], description: 'Days a deposit stays, only if said.' };
 const FEES_INCLUDED: Schema = { type: ['boolean', 'null'], description: 'True only when their amount is a limit with the fees inside.' };
 const PAYS: Schema = { share: SHARE_FIELD, amountSaid: AMOUNT_SAID }, SPENDS: Schema = { ...PAYS, share: TAKES }, TO: Schema = { recipientRef: RECIPIENT_REF, recipientName: RECIPIENT_NAME };
 /** Each kind of step with the agent's fields it can carry: its amount as a share or in words, and whose wallet it pays. */
@@ -423,7 +425,7 @@ export const WORKFLOW_SCHEMAS: Readonly<Record<string, Schema>> = Object.freeze(
     reuse: { ...property('ACTION', 'reuse'), description: 'For one step that takes values from an existing step you cannot see in full ("send it to the same address"): which step and which fields. Null otherwise.' },
     draft: { type: ['boolean', 'null'], description: 'True only when the user asks FloFi to build the workflow or Canvas now and set the missing values themselves ' +
       '("just build it, I will fill in the amounts", "monta o fluxo que eu coloco os valores"): send every step, unknown amounts null, instead of asking (shares stay); not for Solana pools. Null otherwise.' },
-    placement: PLACEMENT, feesIncluded: FEES_INCLUDED, routeProfile: ROUTE_PROFILE,
+    placement: PLACEMENT, feesIncluded: FEES_INCLUDED, routeProfile: ROUTE_PROFILE, horizonDays: HORIZON_DAYS,
     repeats: { type: ['boolean', 'null'], description: 'True only when a RECURRING_PLAN of propose_automations is to repeat these steps ("send Ana 10 USDC every Friday"): make both. A swap or an Aave deposit on a schedule, or a swap on a condition, is propose_automations alone, with no step here unless they also want it now. Null otherwise.' },
   })) as Schema,
   change_workflow_step: forAgent(object({
@@ -572,8 +574,8 @@ export function agentToolDefinitions(options: { readonly surface: CopilotAgentSu
   return tools.map(tool => {
     if (tool.name !== 'propose_workflow_steps' && tool.name !== 'plan_workflow_for_goal') return tool;
     const parameters = tool.parameters as Schema;
-    const { routeProfile: _webOnly, ...properties } = parameters.properties as Schema;
-    void _webOnly;
+    const { routeProfile: _webOnly, horizonDays: _web, ...properties } = parameters.properties as Schema;
+    void _webOnly; void _web;
     return { ...tool, parameters: { ...parameters, properties } };
   });
 }
@@ -732,7 +734,7 @@ export function workflowCall(name: string, raw: string, forced: 'EN' | 'PT' | nu
       // One step may take values from another; of several, FloFi does not know which. Saying so beats dropping what the person asked to reuse.
       if (args.reuse !== null && actions.length > 1) return invalid('arguments.reuse: only for a call of one step; write the value in each step the user means it for, or ask them for it');
       repeats = args.repeats === true;
-      stated = { steps: steps.map(step => ({ ...step.typed, routeProfile: args.routeProfile, feesIncluded: args.feesIncluded })), placement: args.placement };
+      stated = { steps: steps.map(step => ({ ...step.typed, routeProfile: args.routeProfile, horizonDays: args.horizonDays, feesIncluded: args.feesIncluded })), placement: args.placement };
       const draft = args.draft === true ? { draft: true } : {};
       for (const action of actions) settledDeposits(action, args.draft === true);
       intent = actions.length === 1 ? { ...head, kind: 'ACTION', action: actions[0], reuse: args.reuse, ...draft } : { ...head, kind: 'COMPOSITION', actions, ...draft };

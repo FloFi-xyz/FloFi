@@ -196,6 +196,9 @@ describe('positions', () => {
     const value = await snapshot([solana()], { prices: feeds({ SOL: '150', USDC: '1' }), solana: { lamports: 0n } }, { positions });
     expect(brief(value)).toEqual([['SUPPLIED', 'JitoSOL', '180.25', 'PROTOCOL_ORACLE'], ['DEBT', 'USDC', '50.00', 'CHAINLINK']]);
     expect(value.rows.map(row => row.apyPercent)).toEqual(['5.12', '-0.24']);
+    // BUILD-FLOFI-UFA-008: a position FloFi only shows says so in each of its rows, and one it can act on says nothing.
+    expect(value.rows.some(row => 'readOnly' in row)).toBe(false); const shown = { ...lending, manageable: false } as LendingPositionView, only = async () => [scan({ ...KAMINO, positions: [{ id: 'd', type: 'VARIABLE_DEBT', lending: shown, assets: [asset(SOLANA_USDC, 'USDC', 6, '50000000')] }] })];
+    expect((await snapshot([solana()], { prices: feeds({ SOL: '150', USDC: '1' }), solana: { lamports: 0n } }, { positions: only })).rows).toMatchObject([{ kind: 'DEBT', readOnly: true }]);
     expect(value.risk).toEqual([expect.objectContaining({ protocol: 'Kamino Lend', healthFactor: null, ltvBps: 3000, liquidationLtvBps: 7500 })]);
     expect(value.totals).toEqual({ walletUsd: '0.00', defiUsd: '180.25', grossUsd: '180.25', debtUsd: '50.00', netUsd: '130.25', complete: false });
   });

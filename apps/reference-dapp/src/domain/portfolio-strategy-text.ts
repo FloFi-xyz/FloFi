@@ -17,7 +17,8 @@ import { numbersInJson, visualFence, type GroundFigure, type Visual } from './co
 import type { PortfolioBacktest, PortfolioCoverage, PortfolioTested } from './portfolio-backtest.ts';
 import { lines, paragraph, table, title, type Piece } from './portfolio-chat.ts';
 import { centsText } from './portfolio-intelligence.ts';
-import type { RebalancePlan, UnresolvedReason } from './portfolio-rebalance.ts';
+import { REBALANCE_DUST_CENTS, type RebalancePlan, type UnresolvedReason } from './portfolio-rebalance.ts';
+import type { RebalanceCrossings } from './rebalance-crossing';
 import { moneyText, networkName } from './portfolio-snapshot-text.ts';
 import { allocationView, targetSymbol, type KeptAllocation, type PortfolioMemory, type PortfolioTest } from './portfolio-target.ts';
 import { shortAddress } from './wallet-portfolio.ts';
@@ -47,6 +48,8 @@ const W = {
   EMPTY: { EN: 'No available balance with a price was found, so there is nothing to compare with allocation {0}.', PT: 'Nenhum saldo disponível com preço foi encontrado, então não há o que comparar com a alocação {0}.' },
   ADJUST: { EN: 'Adjustments, before costs', PT: 'Ajustes, antes dos custos' }, ADJUST_TO: { EN: 'Adjustments to allocation {0}, before costs', PT: 'Ajustes para a alocação {0}, antes dos custos' }, BALANCED: { EN: 'It is at the target already.', PT: 'Já está no alvo.' }, SWAP: { EN: '{0}: {1} into {2}, about {3}', PT: '{0}: {1} em {2}, cerca de {3}' }, SWAP_WALLET: { EN: '{0} ({4}): {1} into {2}, about {3}', PT: '{0} ({4}): {1} em {2}, cerca de {3}' },
   LEFT: { EN: 'Not solved by swaps: {0}. {1}', PT: 'Não se resolve com swaps: {0}. {1}' }, AFTER: { EN: 'Largest difference after them: {0} points', PT: 'Maior diferença depois deles: {0} pontos' },
+  ACROSS: { EN: 'Between networks, if you allow it: {0} on {1} to {2} on {3}, about {4}', PT: 'Entre redes, se você permitir: {0} da {1} para {2} na {3}, cerca de {4}' }, ACROSS_AFTER: { EN: 'Largest difference with these bridges too: {0} points. Each is quoted, reviewed and signed by itself.', PT: 'Maior diferença também com essas pontes: {0} pontos. Cada uma é cotada, revisada e assinada separadamente.' },
+  ACROSS_LEFT: { EN: 'Still pending after them: {0}', PT: 'Ainda pendente depois delas: {0}' },
 } as const satisfies Readonly<Record<string, Words>>;
 const REASONS: Readonly<Record<UnresolvedReason, Words>> = {
   OTHER_NETWORK: { EN: 'What is left over is on another network, and FloFi does not bridge to rebalance.', PT: 'O que sobra está em outra rede, e o FloFi não faz ponte para rebalancear.' },
@@ -55,6 +58,8 @@ const REASONS: Readonly<Record<UnresolvedReason, Words>> = {
   TOO_SMALL: { EN: 'Amounts under $1 are left as they are.', PT: 'Valores abaixo de US$ 1 ficam como estão.' },
   TOO_MANY: { EN: 'One workflow holds 8 swaps: prepare again after it.', PT: 'Um workflow tem até 8 swaps: prepare de novo depois dele.' },
 };
+/** The same surplus where its owner can allow a bridge. */
+const ELSEWHERE: Words = { EN: 'What is left over is on another network.', PT: 'O que sobra está em outra rede.' };
 /** The whole of what a model may read of an answer about the person's own allocation. */
 export const ALLOCATION_RECALL = Object.freeze({
   SHOWN: (id: number) => `Flofi showed the user how their own portfolio compares with allocation ${id}, with the adjustments it would take. The figures are private and are not repeated here.`,
@@ -146,7 +151,7 @@ export function portfolioNote({ allocations, shown, test }: PortfolioMemory): st
 /** Rows of a table before the smallest assets the target does not name are added up. */
 const ROWS = 9;
 /** `plan`: null when part of the portfolio was not read. `preparing`: its buttons are under it. `known`: the person has this allocation on screen already, so what is prepared is said and the comparison is not said again. */
-export function allocationReport({ id }: Pick<KeptAllocation, 'id'>, measured: MeasuredAllocation, plan: RebalancePlan | null, language: Language, place: StrategyPlace, { preparing = false, known = false }: { readonly preparing?: boolean; readonly known?: boolean } = {}): string {
+export function allocationReport({ id }: Pick<KeptAllocation, 'id'>, measured: MeasuredAllocation, plan: RebalancePlan | null, language: Language, place: StrategyPlace, { preparing = false, known = false, across = null }: { readonly preparing?: boolean; readonly known?: boolean; /** BUILD-FLOFI-UFA-008: the bridges that would do what no swap does. */ readonly across?: RebalanceCrossings | null } = {}): string {
   const t = sayer(language), usd = (cents: bigint) => moneyText(centsText(cents), language), number_ = String(id);
   const { unread } = measured, missing = [...unread.networks.length ? [t(W.UNREAD, unread.networks.map(networkName).join(', '))] : [], ...unread.symbols.length ? [t(W.MISSING, unread.symbols.slice(0, 6).map(symbolText).join(', ')).replace(/\.$/, '')] : []];
   if (measured.totalCents === 0n) return placed([paragraph(t(W.EMPTY, number_)), ...missing.length ? lines(missing) : []], place, null);
@@ -157,10 +162,11 @@ export function allocationReport({ id }: Pick<KeptAllocation, 'id'>, measured: M
   const facts = [`${t(measured.only ? W.TOTAL_ONLY : W.TOTAL, usd(measured.totalCents))}${measured.gaps.length ? ` (${t(W.PARTIAL)})` : ''}`, ...missing, ...measured.byNetwork.length > 1 ? [t(W.NETWORKS, measured.byNetwork.map(({ network, share }) => `${networkName(network)} ${percentText(share, language)}`).join(', '))] : [],
     ...measured.stablecoinShare === '0' || measured.only ? [] : [t(W.STABLE, percentText(measured.stablecoinShare, language))], ...apart.length ? [t(W.APART, apart.join(', '))] : []];
   const places = plan?.places ?? [], swaps = places.flatMap(({ wallet, network, swaps: made }) => { const shared = places.some(other => other.network === network && other.wallet !== wallet); return made.map(({ from, to, units, cents }) => t(shared ? W.SWAP_WALLET : W.SWAP, networkName(network), `${amountText(units, from.decimals, language)} ${symbolText(from.symbol)}`, symbolText(to.symbol), usd(cents), shortAddress(wallet.address))); });
-  const left = plan && plan.reasons.length && plan.unresolvedCents > 0n ? [t(W.LEFT, usd(plan.unresolvedCents), plan.reasons.map(reason => t(REASONS[reason])).join(' '))] : [], after = plan && places.length && left.length && plan.driftAfter ? [t(W.AFTER, decimalText(plan.driftAfter, language))] : [];
+  const left = plan && plan.reasons.length && plan.unresolvedCents > 0n ? [t(W.LEFT, usd(plan.unresolvedCents), plan.reasons.map(reason => t(across && reason === 'OTHER_NETWORK' ? ELSEWHERE : REASONS[reason])).join(' '))] : [], after = plan && places.length && left.length && plan.driftAfter ? [t(W.AFTER, decimalText(plan.driftAfter, language))] : [];
+  const bridges = across ? [...across.crossings.map(({ from, to, units, cents }) => t(W.ACROSS, `${amountText(units, from.decimals, language)} ${symbolText(from.symbol)}`, networkName(from.network), symbolText(to.symbol), networkName(to.network), usd(cents))), t(W.ACROSS_AFTER, decimalText(across.driftAfter, language)), ...across.unresolvedCents >= REBALANCE_DUST_CENTS ? [t(W.ACROSS_LEFT, usd(across.unresolvedCents))] : []] : [];
   const short = preparing && known, seen = short ? [title(`${t(W.ADJUST_TO, number_)}${measured.gaps.length ? ` (${t(W.PARTIAL)})` : ''}`)] : [title(t(W.YOURS, number_)), ...table([t(W.ASSET), t(W.NOW), t(W.TARGET), t(W.AWAY)], ['l', 'r', 'r', 'r'], rows), ...lines(facts), title(t(W.ADJUST))];
-  const pieces = [...seen, ...!plan ? [paragraph(t(W.NO_PLAN))] : plan.balanced ? [paragraph(t(W.BALANCED))] : lines([...swaps, ...left, ...after])];
-  return placed(pieces, place, preparing ? null : actionsOf([...places.length ? [{ label: t(W.DO_PREPARE, number_), kind: 'workflow' as const }] : [], { label: t(W.DO_MONITOR, number_), kind: 'workflow' }, { label: t(W.DO_TEST, number_), kind: 'compare' }]));
+  const pieces = [...seen, ...!plan ? [paragraph(t(W.NO_PLAN))] : plan.balanced ? [paragraph(t(W.BALANCED))] : lines([...swaps, ...left, ...after, ...bridges])];
+  return placed(pieces, place, preparing ? null : actionsOf([...places.length || across ? [{ label: t(W.DO_PREPARE, number_), kind: 'workflow' as const }] : [], { label: t(W.DO_MONITOR, number_), kind: 'workflow' }, { label: t(W.DO_TEST, number_), kind: 'compare' }]));
 }
 /** An amount of a token to six significant places after the point, cut and never rounded up. */
 export function amountText(units: bigint, decimals: number, language: Language): string {

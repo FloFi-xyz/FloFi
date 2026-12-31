@@ -17,8 +17,8 @@ export function ownDeclaration<T>(node: T): T {
   return { ...(own as object), dependencies: [], ...exact ? { lockedParameters: [] } : {} } as T;
 }
 type Locked = { readonly actionType?: string; readonly inputs?: readonly { readonly name?: string }[]; readonly lockedParameters?: readonly { readonly name?: string }[]; readonly editableBounds?: readonly unknown[] };
-/** The steps a funding plan can end in, with the name each gives its amount: a payment, a deposit, or the last bridge of several balances that meet. */
-const AMOUNT_OF: Readonly<Record<string, string>> = { 'asset.transfer': 'amount', supply: 'amount', 'asset.bridge': 'amount-in' };
+/** The steps a funding plan can end in, with the name each gives its amount: a payment, a deposit, a repayment, or the last bridge of several balances that meet. */
+const AMOUNT_OF: Readonly<Record<string, string>> = { 'asset.transfer': 'amount', supply: 'amount', repay: 'amount', 'asset.bridge': 'amount-in' };
 const amountName = (node: Locked | null): string | undefined => Object.hasOwn(AMOUNT_OF, node?.actionType ?? '') && !node!.editableBounds?.length ? AMOUNT_OF[node!.actionType!] : undefined;
 /**
  * BUILD-FLOFI-UFA-004: a step whose amount is locked (`lockedParameters`, the IR's own word for it) takes exactly that amount from the wallet, whatever the steps before it deliver. Without the lock a step

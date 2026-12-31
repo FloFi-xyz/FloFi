@@ -191,3 +191,35 @@ describe('BUILD-FLOFI-UFA-006 (P05): a plan is whole only with its network fees'
     expect(await run(null)).toBe('RUN'); expect(await run('50000000000000')).toBe('FUNDING_FEE_UNPAID');
   });
 });
+
+describe('BUILD-FLOFI-UFA-008 (P02, P03): a deposit and a repayment that several balances pay for', () => {
+  const INTO_SOLANA = (amount: string) => ({ ...BRIDGE(amount), sourceNetwork: 'base', destinationNetwork: 'solana' }), brought = { receivedAmounts: [{ asset: `${SOLANA}/token:${SOLANA_MAINNET_TOKENS.USDC.mint}`, amount: '204400000' }], spentAmounts: [{ asset: `${BASE}/erc20:${BASE_USDC.slice(5)}`, amount: '206680000' }] };
+  const flows = ['crosschain-universal', 'kamino-lending', 'jupiter-lend', 'aave-v3'] as never;
+  const LAST = [['kamino supply', 'kamino-lending', { action: 'supply', network: 'solana', protocol: 'kamino', asset: 'USDC', amount: '500' }], ['jupiter supply', 'jupiter-lend', { action: 'supply', network: 'solana', protocol: 'jupiter-lend', asset: 'USDC', amount: '500' }],
+    ['kamino repay', 'kamino-lending', { action: 'repay', network: 'solana', protocol: 'kamino', asset: 'USDC', amount: '500' }]] as const;
+  it.each(LAST)('%s: runs after the bridge settled and never before, of the exact amount, in its own market', async (_name, flow, step) => {
+    const h = await world(held(250_000_000n, 300_000_000n), { flows }), wallets = [h.evm, h.sol], approval = await h.request({ version: 2, steps: [INTO_SOLANA('206.68'), step] }), first = await claim(h, approval.secret), run = await ownedRun(h.runs, approval.approvalId, wallets);
+    // Both balances are held, and FloFi signs nothing for the Solana step: its owner confirms each one.
+    expect(run).toMatchObject({ state: 'RUNNING', mode: 'CONFIRM_EACH_STEP', currentStep: 0 }); expect([await holds(h, 'eip155', BASE_USDC), await holds(h, 'solana', SOLANA_USDC)]).toEqual(['206680000', '500000000']);
+    const sent = h.flows.ownerExecutes('crosschain-universal', h.evm.address, first.workflow, 'PENDING'); await h.drain(run.runId); expect((await workflowRunContinue(h.surface, approval.approvalId, wallets)).view.workflowRun!.step).toBeNull();
+    expect((await h.store.steps(run.runId)).map(item => item.state)).toEqual(['UNCERTAIN', 'PENDING']);
+    sent.recordExtras = brought; h.flows.reconcile(sent); await h.drain(run.runId);
+    const last = await workflowRunContinue(h.surface, approval.approvalId, wallets); expect(last.view.workflowRun!.step).toEqual({ index: 1, count: 2 });
+    expect((await h.store.steps(run.runId))[1]).toMatchObject({ state: 'AWAITING_OWNER', bound: null, strategy: step }); expect(await holds(h, 'solana', SOLANA_USDC)).toBe('500000000');
+    h.flows.ownerExecutes(flow, h.sol.address, last.workflow, 'RECONCILED'); await h.drain(run.runId);
+    expect(await h.store.byId(run.runId)).toMatchObject({ state: 'COMPLETED' }); expect([await holds(h, 'eip155', BASE_USDC), await holds(h, 'solana', SOLANA_USDC)]).toEqual(['0', '0']);
+  });
+  it('a bridge that fails deposits nothing, and a second plan cannot take the money of the first', async () => {
+    const plan = { version: 2, steps: [INTO_SOLANA('206.68'), LAST[0][2]] }, h = await world(held(250_000_000n, 300_000_000n), { flows }), approval = await h.request(plan), first = await claim(h, approval.secret), run = await ownedRun(h.runs, approval.approvalId, [h.evm, h.sol]);
+    await expect(claim(h, (await h.request({ version: 2, steps: [INTO_SOLANA('120'), { ...LAST[1][2], amount: '410' }] })).secret)).rejects.toThrow('FUNDING_BALANCE_RESERVED');
+    h.flows.ownerExecutes('crosschain-universal', h.evm.address, first.workflow, 'REVERTED'); await h.drain(run.runId); expect(await h.store.byId(run.runId)).toMatchObject({ state: 'FAILED' });
+    expect([await holds(h, 'eip155', BASE_USDC), await holds(h, 'solana', SOLANA_USDC)]).toEqual(['0', '0']);
+  });
+  it('the rent of an account a deposit opens is part of what its network fee needs', async () => {
+    const read = async () => ({ facts: { gasPrice: { [BASE]: '10000000' }, circle: [], kora: [], gasless: [], bridges: [] }, prices: { ETH: '4000', SOL: '200' } });
+    const run = async (sol: bigint) => { const h = await world(held(250_000_000n, 300_000_000n, undefined, { ...COINS, sol }), { flows, fundingFees: read }), fees = [{ way: 'NATIVE', asset: 'base:native', symbol: 'ETH', most: '2000000000000000', usd: '390000', asks: null }, { way: 'NATIVE', asset: 'solana:native', symbol: 'SOL', most: '315000', usd: '21000', asks: '40000000' }];
+      Object.assign(h.requester, { context: { funding: true, authorization: keptTerms({ format: 'flofi.authorization-terms.v1', wallets: { eip155: h.evm.address.toLowerCase(), solana: h.sol.address }, steps: [], budget: [], fees, cost: null, routes: null, limit: null, walletAsks: 2 } as AuthorizationTerms) } });
+      return claim(h, (await h.request({ version: 2, steps: [INTO_SOLANA('206.68'), LAST[0][2]] })).secret).then(() => 'RUN', (cause: Error) => cause.message); };
+    expect(await run(1_000_000_000n)).toBe('RUN'); expect(await run(30_000_000n)).toBe('FUNDING_FEE_UNPAID');
+  });
+});

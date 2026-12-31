@@ -3,7 +3,7 @@ import { JUPITER_LEND_MAINNET } from '@defi-workflow-engine/action-registry';
 import { describe, expect, it } from 'vitest';
 import { YIELD_TOKENS } from '../test-utils/yield-provider-fixture';
 import type { PortfolioSnapshot, SnapshotRow } from './portfolio-snapshot';
-import { compareWithPortfolio, crossNetworkAsset, marketOfPosition, offlineSwitchCosts, solanaAccountsExist, yieldFlags, type OfflineMove } from './yield-comparison';
+import { compareWithPortfolio, crossNetworkAsset, lendingAccountsRent, marketOfPosition, offlineSwitchCosts, solanaAccountsExist, yieldFlags, type OfflineMove } from './yield-comparison';
 import { aaveYieldId, solanaLendingYieldId, type YieldMarket } from './yield-market';
 
 const AT = '2026-12-23T12:00:00.000Z', USDC = YIELD_TOKENS.baseUsdc.toLowerCase(), WETH = YIELD_TOKENS.baseWeth, PYUSD = '2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo';
@@ -171,9 +171,10 @@ describe('what a move costs, as far as it can be known without a quote', () => {
     expect(moved('200')).toMatchObject({ breakEven: 'KNOWN', breakEvenDays: 2, costs: { totalUsd: '0.06' } });
     expect(moved(null)).toMatchObject({ breakEven: 'COSTS_UNKNOWN', breakEvenDays: null, costs: { totalUsd: 'UNKNOWN' } });
   });
+  const kaminoRow = (address: string, id = 'Obligation1', patch: Partial<SnapshotRow> = {}) => holding('SUPPLIED', 'solana', address, 'X', '10.00', { protocol: 'Kamino Lend', positionId: positionKey('KAMINO_OBLIGATION', id), units: '10', ...patch });
+  const earnRow = holding('SUPPLIED', 'solana', YIELD_TOKENS.solanaUsdc, 'USDC', '10.00', { protocol: 'Jupiter Lend', positionId: positionKey('JUPITER_EARN', shareMint('jupiter-lend-earn-usdc')), units: '10' });
   it('says a move creates no account only when the wallet\'s own rows prove it', () => {
-    const kaminoRow = (address: string, id = 'Obligation1', patch: Partial<SnapshotRow> = {}) => holding('SUPPLIED', 'solana', address, 'X', '10.00', { protocol: 'Kamino Lend', positionId: positionKey('KAMINO_OBLIGATION', id), units: '10', ...patch });
-    const earnRow = holding('SUPPLIED', 'solana', YIELD_TOKENS.solanaUsdc, 'USDC', '10.00', { protocol: 'Jupiter Lend', positionId: positionKey('JUPITER_EARN', shareMint('jupiter-lend-earn-usdc')), units: '10' }), usdc = holding('LIQUID', 'solana', YIELD_TOKENS.solanaUsdc, 'USDC', '1.00');
+    const usdc = holding('LIQUID', 'solana', YIELD_TOKENS.solanaUsdc, 'USDC', '1.00');
     const known = (rows: readonly SnapshotRow[], from: string | null = KAMINO, to = EARN) => solanaAccountsExist(rows, 0, from, to), kamino = kaminoRow(YIELD_TOKENS.solanaUsdc);
     expect(known([kamino, earnRow, usdc])).toBe(true);
     // No share account yet; nowhere for the withdrawal to land; another wallet's deposit.
@@ -183,6 +184,12 @@ describe('what a move costs, as far as it can be known without a quote', () => {
     // SOL is wrapped inside the transaction, and an idle balance is where it is.
     expect(solanaAccountsExist([kaminoRow(YIELD_TOKENS.sol)], 0, solanaLendingYieldId('jupiter-lend-earn-sol'), solanaLendingYieldId('kamino-main-sol'))).toBe(true);
     expect([known([earnRow], null), known([], null), solanaAccountsExist([kamino], 0, null, BASE)]).toEqual([true, false, false]);
+  });
+  it('BUILD-FLOFI-UFA-008: the SOL a deposit takes for the accounts it opens, only of those the wallet does not have', () => {
+    const rent = (bytes: number) => BigInt((128 + bytes) * 6_960), mine = kaminoRow(YIELD_TOKENS.solanaUsdc), all = lendingAccountsRent([], 0, 'kamino-main-usdc'), farm = lendingAccountsRent([kaminoRow(YIELD_TOKENS.sol)], 0, 'kamino-main-usdc');
+    expect(lendingAccountsRent([], 0, 'jupiter-lend-earn-usdc')).toBe(rent(165)); expect(lendingAccountsRent([earnRow], 0, 'jupiter-lend-earn-usdc')).toBe(0n); expect(lendingAccountsRent([mine], 0, 'kamino-main-usdc')).toBe(0n);
+    // A first deposit in Kamino opens the wallet's own accounts too; another asset of the same loan opens only its farm. Another wallet's position is not this one's.
+    expect(all).toBeGreaterThan(farm); expect(farm).toBeGreaterThan(0n); expect(lendingAccountsRent([mine], 1, 'kamino-main-usdc')).toBe(all); expect(lendingAccountsRent([], 0, 'nothing')).toBe(0n);
   });
 });
 
