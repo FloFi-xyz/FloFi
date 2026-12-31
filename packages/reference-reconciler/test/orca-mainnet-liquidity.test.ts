@@ -73,7 +73,7 @@ describe('Orca liquidity on Solana mainnet-beta: reconciliation and evidence (MO
     const collect = await simulateOrcaLiquidity(workflow(mainnet), owner, { operation: 'COLLECT', positionMint: mint }, s.env.rpc, NOW);
     const collectAttempt = await send(s, collect), c = await reconcileOrcaLiquidityAttempt(collect, collectAttempt, s.env.rpc);
     expect(c).toMatchObject({ verdict: 'RECONCILED', reason: 'ORCA_LIQUIDITY_TRANSACTION_AND_BALANCES_VERIFIED', events: [],
-      instructions: ['set_compute_unit_limit', 'create_idempotent', 'create_idempotent', 'update_fees_and_rewards', 'collect_fees_v2', 'close_account'],
+      instructions: ['set_compute_unit_limit', 'set_compute_unit_price', 'create_idempotent', 'create_idempotent', 'update_fees_and_rewards', 'collect_fees_v2', 'close_account'],
       // The position stays open: the owner still holds its single Token-2022 position token after the collect.
       positionAuthority: { tokenAccount: collect.accounts.positionTokenAccount, owner, amount: '1' },
       effects: { withdrawnPrincipalA: '0', withdrawnPrincipalB: '0', collectedFeesA: '777', collectedFeesB: '33', depositedA: '0', depositedB: '0', closedAccounts: [], rentRefundedLamports: '0' } });

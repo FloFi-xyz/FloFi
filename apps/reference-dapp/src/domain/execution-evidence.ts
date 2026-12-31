@@ -12,7 +12,7 @@ import { quoteDecimals } from './public-testnet-swap';
 import { resolveNetworkAsset } from './asset-catalogs';
 import { shellChainLabel } from './product-shell';
 import { solanaNotSubmittedReason } from './solana-refusal';
-import type { SolanaWalletChange } from '@defi-workflow-engine/reference-compiler';
+import { orcaLiquidityFeeAuthorization, type SolanaFeeAuthorization, type SolanaWalletChange } from '@defi-workflow-engine/reference-compiler';
 import { JUPITER_PERPS_MAINNET } from '@defi-workflow-engine/action-registry';
 import { solanaLendingRepayOutcome, type SolanaLendingObservedFacts } from './solana-lending-review';
 import { nativeUnitOf } from './network-registry';
@@ -91,9 +91,9 @@ export function projectExecutionEvidence(source: ExecutionLifecycleSource, progr
     for (const receipt of value.receipts ?? []) detail('Receipt content hash', receipt.contentHash, true);
   };
   // A Solana request refused before any broadcast: the owner-facing reason, plus what the wallet changed for technical details.
-  const refused = (id: string, run: { attempt: { signature: string | null } | null; notSubmitted?: boolean; walletDiagnostic?: { code: string; change?: SolanaWalletChange } } | null | undefined) => {
+  const refused = (id: string, run: { attempt: { signature: string | null } | null; notSubmitted?: boolean; walletDiagnostic?: { code: string; change?: SolanaWalletChange } } | null | undefined, authorized: SolanaFeeAuthorization | null = null) => {
     if (!run?.attempt || !run.notSubmitted || run.attempt.signature) return;
-    const reason = solanaNotSubmittedReason(run.walletDiagnostic?.code, run.walletDiagnostic?.change);
+    const reason = solanaNotSubmittedReason(run.walletDiagnostic?.code, run.walletDiagnostic?.change, authorized);
     if (reason) { op(id).note = reason.text; op(id).noteArgs = reason.args; }
     detail('Wallet result', run.walletDiagnostic?.code);
     const change = run.walletDiagnostic?.change;
@@ -397,7 +397,8 @@ export function projectExecutionEvidence(source: ExecutionLifecycleSource, progr
     case 'solana-pool': {
       const record = source.state.record; if (!record) break;
       evidence.wallet = record.review.owner; bundle(record.evidence?.bundle, record.evidence?.bundleHash);
-      refused('transaction', record);
+      if (record.attempt) failure('transaction', record.attempt.state, record.attempt.signature, record.notSubmitted ? record.walletDiagnostic?.code : undefined);
+      refused('transaction', record, orcaLiquidityFeeAuthorization(record.review));
       const observed = record.observations?.findLast(item => item.signature === record.attempt?.signature);
       fee('transaction', record.review.chain, observed?.signature, observed?.feeLamports, 9, 'SOL');
       if (record.attempt?.reconciled && observed?.verdict === 'RECONCILED' && observed.effects) {
@@ -424,7 +425,7 @@ export function projectExecutionEvidence(source: ExecutionLifecycleSource, progr
       }
       if (v.record.binding) amount('position', 'Bound from the swap', v.record.binding.bound, q.liquidity.boundToken === 0 ? 9 : 6, q.liquidity.boundToken === 0 ? 'SOL' : 'devUSDC');
       const lp = v.liquidity, lpObserved = lp?.observations?.findLast(item => item.signature === lp.attempt?.signature);
-      if (lp?.attempt && v.phase !== 'BOUND') { failure('position', lp.attempt.state, lp.attempt.signature, lp.notSubmitted ? lp.walletDiagnostic?.code : undefined); refused('position', lp); }
+      if (lp?.attempt && v.phase !== 'BOUND') { failure('position', lp.attempt.state, lp.attempt.signature, lp.notSubmitted ? lp.walletDiagnostic?.code : undefined); refused('position', lp, orcaLiquidityFeeAuthorization(lp.review)); }
       fee('position', chain, lpObserved?.signature, lpObserved?.feeLamports, 9, 'SOL');
       if (lp?.attempt?.reconciled && lpObserved?.verdict === 'RECONCILED' && lpObserved.effects) {
         amount('position', 'Actual liquidity deposited · Token 1', lpObserved.effects.depositedA, lp.review.token0.decimals, lp.review.token0.symbol);

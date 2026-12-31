@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { JUPITER_SOLANA_MAINNET, SOLANA_MAINNET_TOKENS } from './jupiter-solana.js';
 import { ORCA_WHIRLPOOLS_DEVNET_LIQUIDITY as devnet } from './orca-liquidity-devnet.js';
+import { SOLANA_MAINNET_TRANSFER } from './solana-transfer.js';
 
 /**
  * BUILD-SOLANA-MAINNET-001: Orca Whirlpools concentrated liquidity on Solana mainnet-beta — the same canonical
@@ -32,8 +33,11 @@ export const ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY = Object.freeze({
   positionDiscriminator: devnet.positionDiscriminator, tickArrayDiscriminator: devnet.tickArrayDiscriminator,
   tickArraySize: devnet.tickArraySize, minTick: devnet.minTick, maxTick: devnet.maxTick,
   maximumSlippageBps: 300, reviewTtlSeconds: 60, baseFeeLamports: '5000', maximumComputeUnits: 400_000,
-  /** Unchanged mainnet bytes: a mainnet priority-fee policy is an owner decision (the Devnet profile sets one; see the P0 report). */
-  computeUnitPriceMicroLamports: '0',
+  /**
+   * KAN-163: the reviewed price of every Solana mainnet transaction FloFi builds (transfers, batches and lending). Without one Phantom inserts its own
+   * before signing, and the transaction is no longer the reviewed one.
+   */
+  computeUnitPriceMicroLamports: SOLANA_MAINNET_TRANSFER.computeUnitPriceMicroLamports,
   environment: 'MAINNET', provenance: 'PUBLIC_MAINNET', executedEvidence: 'PUBLIC_EXECUTED', bundleEnvironment: 'MAINNET_EXECUTED', realFunds: true,
   contractVersion: 'orca-whirlpools-mainnet', explorerTx: (signature: string) => `${JUPITER_SOLANA_MAINNET.explorer}/tx/${signature}`,
 });

@@ -1006,6 +1006,9 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
       else if (s && /^\d+(\.\d+)?$/.test(q.range.lowerPrice) && /^\d+(\.\d+)?$/.test(q.range.upperPrice)) s.details.push({ label: 'Price range', value: `${q.range.lowerPrice}–${q.range.upperPrice} ${sym1} per SOL` });
       fee('Estimated network fee', q.estimatedFeeLamports, 9, 'SOL', undefined, 'ADDITIONAL');
       if (BigInt(sim.rentPaidLamports) > 0n) fee('Account deposits', sim.rentPaidLamports, 9, 'SOL', 'Account rent, separate from network fees.', 'ADDITIONAL');
+      // KAN-163: the most the wallet may set as the fee, with the deposits: the SOL to keep for this step besides what goes into the pool.
+      if ('maximumFeeLamports' in q && q.maximumFeeLamports) fee('Maximum network fee and account rent', (BigInt(q.maximumFeeLamports) + BigInt(sim.rentPaidLamports)).toString(), 9, 'SOL',
+        'Ceiling for the fee and any one-time account rent, not an additional charge.', 'CEILING');
       if (!opening && BigInt(sim.rentRefundedLamports) > 0n && s) {
         const rent = { label: 'Account rent refunded', value: simulationAmount(sim.rentRefundedLamports, 9, 'SOL') ?? '—', amount: 'down' as const };
         s.details.push({ label: rent.label, value: rent.value });

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createJournal, appendJournalState } from './journal.js';
 import { assertKoraRelayedAttempt, assertRecordedSolanaWalletGuard, fromBase64, parseTransaction, requireSolanaSwapRuntime, solanaSwapArtifactHash, solanaSwapHash,
-  type KoraGasTerms, type LookupTables, type SignedSolanaTransaction, type SolanaSwapReview, type SolanaWalletGuard } from '@defi-workflow-engine/reference-compiler';
+  type KoraGasTerms, type LookupTables, type SignedSolanaTransaction, type SolanaFeeAuthorization, type SolanaSwapReview, type SolanaWalletGuard } from '@defi-workflow-engine/reference-compiler';
 import { hashJournalBytes, type ExecutionJournal } from '@defi-workflow-engine/workflow-contracts';
 
 /**
@@ -116,9 +116,10 @@ export function assertSolanaAttemptIdentity(gas: KoraGasTerms | undefined, attem
  * Journaled signed bytes are the reviewed message, or a wallet guard that still verifies against it and is exactly the recorded one.
  * Shared by every owner-signed Solana run (swaps, transfers, liquidity).
  */
-export function assertSignedSolanaAttempt(reviewedMessage: string, attempt: { transaction: string | null; walletGuard?: SolanaWalletGuard }, tables: LookupTables, corrupt: string): void {
+export function assertSignedSolanaAttempt(reviewedMessage: string, attempt: { transaction: string | null; walletGuard?: SolanaWalletGuard }, tables: LookupTables, corrupt: string,
+  authorized?: SolanaFeeAuthorization | null): void {
   if (!attempt.transaction) { if (attempt.walletGuard !== undefined) fail(corrupt); return; }
-  try { assertRecordedSolanaWalletGuard(fromBase64(reviewedMessage), parseTransaction(fromBase64(attempt.transaction, 2048)).message, attempt.walletGuard, tables); }
+  try { assertRecordedSolanaWalletGuard(fromBase64(reviewedMessage), parseTransaction(fromBase64(attempt.transaction, 2048)).message, attempt.walletGuard, tables, authorized); }
   catch { fail(corrupt); }
 }
 export type SolanaSwapObservationDecision = 'FOUND' | 'WAIT' | 'EXPIRED';

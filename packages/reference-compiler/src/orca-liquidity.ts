@@ -10,7 +10,7 @@ import { associatedTokenAddress, base58Encode, compileMessageV0, decompileMessag
 import { readSolanaAccounts, rpcContextValue, setComputeUnitLimit, setComputeUnitPrice, solanaSwapArtifactHash, solanaSwapHash, verifySolanaCluster, decodeRpcAccount,
   type RawSolanaAccount, type SignedSolanaTransaction, type SolanaRpc } from './solana-swap.js';
 import { decodeWhirlpool, type OrcaPool } from './orca-whirlpool.js';
-import { verifySolanaWalletGuard, type SolanaWalletGuard } from './solana-wallet-guard.js';
+import { verifySolanaWalletGuard, type SolanaFeeAuthorization, type SolanaWalletGuard } from './solana-wallet-guard.js';
 
 /**
  * BUILD-015: the canonical `asset.liquidity.concentrated` action on Solana Devnet through Orca Whirlpools; BUILD-SOLANA-MAINNET-001: the same
@@ -447,6 +447,11 @@ export type OrcaLiquidityReview = OrcaLiquidityArtifacts & {
   accounts: OrcaLiquidityAccounts & { tokenProgramPosition: string; vaultA: string; vaultB: string; mayBeCreated: string[] };
   signers: string[]; programs: string[]; instructionSummary: { programId: string; name: string; args: unknown }[];
   blockhash: string; lastValidBlockHeight: number; computeUnitLimit: number; estimatedFeeLamports: string; estimatedRentLamports: string;
+  /**
+   * KAN-163: the most network fee this Review authorizes, the reviewed price at the profile's compute limit, which the first simulation proved the wallet can
+   * pay. A wallet may set its own fee up to it. Absent on Reviews made before it, whose fee is exactly the reviewed one.
+   */
+  maximumFeeLamports?: string;
   ownerBalances: { lamports: string; tokenA: string | null; tokenB: string | null };
   message: string; messageHash: string; unsignedTransaction: string; simulationResult: OrcaLiquiditySimulation; observedAt: string; expiresAt: string; commitment: string;
 };
@@ -492,6 +497,10 @@ async function simulateMessage(rpc: SolanaRpc, message: Uint8Array, signers: num
 /** Base fee per signature plus the reviewed priority fee, charged on the requested compute-unit limit (rounded up, as the runtime does). */
 export const orcaLiquidityFee = (signers: number, units = 0, microLamports = '0') =>
   (BigInt(program.baseFeeLamports) * BigInt(signers) + (BigInt(units) * BigInt(microLamports) + 999_999n) / 1_000_000n).toString();
+/** The fee ceiling of a Review as the wallet guard takes it, or null when it authorizes only its exact bytes (older Reviews, and any other engine's). */
+export const orcaLiquidityFeeAuthorization = (review: { readonly format?: string; readonly maximumFeeLamports?: string }): SolanaFeeAuthorization | null =>
+  review.maximumFeeLamports === undefined ? null : { maximumFeeLamports: review.maximumFeeLamports, baseFeeLamports: program.baseFeeLamports };
+const maximumFeeOf = (signers: number, profile: OrcaLiquidityProfile) => orcaLiquidityFee(signers, profile.maximumComputeUnits, profile.computeUnitPriceMicroLamports);
 const NAMES: Record<string, string> = { [program.instructions.openPositionWithTokenExtensions]: 'open_position_with_token_extensions',
   [program.instructions.increaseLiquidityV2]: 'increase_liquidity_v2', [program.instructions.decreaseLiquidityV2]: 'decrease_liquidity_v2',
   [program.instructions.collectFeesV2]: 'collect_fees_v2', [program.instructions.closePositionWithTokenExtensions]: 'close_position_with_token_extensions',
@@ -601,6 +610,7 @@ export async function simulateOrcaLiquidity(workflow: SemanticWorkflow, ownerInp
     return { instructions, bytes };
   };
   const addresses = balanceKeys(accounts, POOL);
+  // At the profile's compute limit: it also proves that the wallet can pay the highest fee this Review authorizes.
   const probe = await simulateMessage(rpc, build(profile.maximumComputeUnits).bytes, signers.length, addresses);
   const units = Math.min(profile.maximumComputeUnits, Math.ceil(probe.unitsConsumed * 1.2) + 10_000);
   const final = build(units);
@@ -608,7 +618,7 @@ export async function simulateOrcaLiquidity(workflow: SemanticWorkflow, ownerInp
   const instructionSummary = summarizeOrcaLiquidityInstructions(final.instructions);
   const simulated = await simulateMessage(rpc, final.bytes, signers.length, addresses);
   const post = readBalances(slot, accounts, simulated.accounts, POOL);
-  const fee = BigInt(orcaLiquidityFee(signers.length, units, profile.computeUnitPriceMicroLamports));
+  const fee = BigInt(orcaLiquidityFee(signers.length, units, profile.computeUnitPriceMicroLamports)), maximumFee = maximumFeeOf(signers.length, profile);
   const result = assessOrcaLiquidityEffects({ operation, plan, accounts, pre, post, logs: simulated.allLogs, feeLamports: fee, owner, profile });
   // The program's own amounts must equal Gryloo's independent integer math against the same pool state.
   if (operation === 'OPEN' ? result.depositedA !== expected.amountA || result.depositedB !== expected.amountB
@@ -627,7 +637,7 @@ export async function simulateOrcaLiquidity(workflow: SemanticWorkflow, ownerInp
   const poolView = { address: pool.address, tickSpacing: pool.tickSpacing, feeRate: pool.feeRate, liquidity: pool.liquidity, sqrtPrice: pool.sqrtPrice,
     tickCurrentIndex: pool.tickCurrentIndex, slot: pool.slot, price: orcaPriceFromSqrtPrice(sqrtPrice, token0.decimals, token1.decimals) };
   const artifacts = buildOrcaLiquidityArtifacts({ workflow, intent, operation, plan, pool: poolView, messageHash, observedAt, expiresAt, lastValidBlockHeight: lastValidBlockHeight as number,
-    maximumNetworkCostLamports: fee + rent, positionMint, profile,
+    maximumNetworkCostLamports: BigInt(maximumFee) + rent, positionMint, profile,
     ...operation === 'COLLECT' ? { collectedFees: { a: result.collectedFeesA, b: result.collectedFeesB } } : {} });
   const review: Omit<OrcaLiquidityReview, 'commitment'> = { format: 'gryloo.orca-liquidity-review.v1', operation, provider: 'Orca Whirlpools', workflow, nodeId: intent.nodeId,
     chain: profile.chain, cluster: profile.cluster, genesisHash: profile.genesisHash, owner, program: P.whirlpool, whirlpoolsConfig: profile.whirlpoolsConfig, token0, token1, intent, partBps,
@@ -636,7 +646,7 @@ export async function simulateOrcaLiquidity(workflow: SemanticWorkflow, ownerInp
       mayBeCreated: operation === 'OPEN' ? [accounts.ownerTokenA, ...pre.tokenB === null ? [accounts.ownerTokenB] : [], accounts.position, positionMint, accounts.positionTokenAccount]
         : [accounts.ownerTokenA, ...pre.tokenB === null ? [accounts.ownerTokenB] : []] },
     signers, programs: [...new Set(final.instructions.map(ix => ix.programId))], instructionSummary, blockhash, lastValidBlockHeight: lastValidBlockHeight as number,
-    computeUnitLimit: units, estimatedFeeLamports: fee.toString(), estimatedRentLamports: rent.toString(),
+    computeUnitLimit: units, estimatedFeeLamports: fee.toString(), maximumFeeLamports: maximumFee, estimatedRentLamports: rent.toString(),
     ownerBalances: { lamports: pre.ownerLamports, tokenA: pre.tokenA, tokenB: pre.tokenB }, message, messageHash,
     unsignedTransaction: toBase64(serializeSignedTransaction(new Array<null>(signers.length).fill(null), final.bytes)), simulationResult, observedAt, expiresAt, ...artifacts };
   return { ...review, commitment: solanaSwapHash(review) };
@@ -795,6 +805,7 @@ export function assertOrcaLiquidityReview(review: OrcaLiquidityReview, workflow:
       toBase64(serializeSignedTransaction(new Array<null>(review.signers.length).fill(null), bytes)) !== review.unsignedTransaction) fail('ORCA_LIQUIDITY_TRANSACTION_CHANGED');
   const expectedSigners = review.operation === 'OPEN' ? [review.owner, review.accounts.positionMint] : [review.owner];
   if (JSON.stringify(review.signers) !== JSON.stringify(expectedSigners)) fail('ORCA_LIQUIDITY_TRANSACTION_CHANGED');
+  if (review.maximumFeeLamports !== undefined && review.maximumFeeLamports !== maximumFeeOf(review.signers.length, profile!)) fail('ORCA_LIQUIDITY_AUTHORIZATION_INVALID');
   // The rebuilt instructions come from the plan, so the plan must be the Review's own operation (a withdrawal or collect is never an OPEN).
   if (review.operationPlan.operation !== review.operation) fail('ORCA_LIQUIDITY_TRANSACTION_CHANGED');
   // Defense in depth: rebuild the planned instructions and require byte-identical decoded instructions.
@@ -808,16 +819,16 @@ export function assertOrcaLiquidityReview(review: OrcaLiquidityReview, workflow:
 }
 /**
  * The returned transaction must carry the reviewed message (or it plus only verified Lighthouse assertions, which keep the
- * reviewed signer slots) and a valid signature from every reviewed signer (owner, and for OPEN the client-side position-mint
+ * reviewed signer slots, or its fee settings changed inside the ceiling the Review authorized) and a valid signature from every reviewed signer (owner, and for OPEN the client-side position-mint
  * key) over exactly that message. Any other difference fails closed.
  */
-export function verifySignedOrcaLiquidityTransaction(review: Pick<OrcaLiquidityReview, 'message' | 'signers'>, signedBase64: unknown): SignedSolanaTransaction {
+export function verifySignedOrcaLiquidityTransaction(review: Pick<OrcaLiquidityReview, 'message' | 'signers' | 'maximumFeeLamports'>, signedBase64: unknown): SignedSolanaTransaction {
   const bytes = fromBase64(signedBase64, 2048);
   let parsed: { signatures: Uint8Array[]; message: Uint8Array };
   try { parsed = parseTransaction(bytes); } catch { return fail('ORCA_LIQUIDITY_TRANSACTION_CHANGED'); }
   if (parsed.signatures.length !== review.signers.length) fail('ORCA_LIQUIDITY_TRANSACTION_CHANGED');
   let walletGuard: SolanaWalletGuard | null;
-  try { walletGuard = verifySolanaWalletGuard(fromBase64(review.message), parsed.message, {}); } catch { return fail('ORCA_LIQUIDITY_TRANSACTION_CHANGED'); }
+  try { walletGuard = verifySolanaWalletGuard(fromBase64(review.message), parsed.message, {}, orcaLiquidityFeeAuthorization(review)); } catch { return fail('ORCA_LIQUIDITY_TRANSACTION_CHANGED'); }
   review.signers.forEach((signer, i) => { if (!verifyEd25519(parsed.signatures[i]!, parsed.message, signer)) fail(i === 0 ? 'ORCA_LIQUIDITY_SIGNATURE_INVALID' : 'ORCA_LIQUIDITY_POSITION_SIGNATURE_INVALID'); });
   return { signature: base58Encode(parsed.signatures[0]!), transaction: toBase64(bytes), ...walletGuard ? { walletGuard } : {} };
 }

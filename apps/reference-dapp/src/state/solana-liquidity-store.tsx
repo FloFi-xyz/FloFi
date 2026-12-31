@@ -3,7 +3,7 @@
 import { WalletPendingNotice } from '../components/wallet-pending-notice';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
-import type { SolanaWalletChange } from '@defi-workflow-engine/reference-compiler';
+import { orcaLiquidityFeeAuthorization, type SolanaWalletChange } from '@defi-workflow-engine/reference-compiler';
 import { useWorkflow, type StagedPosition } from './workflow-store';
 import { activeNetworkScope } from '../domain/network-scope';
 import { useJupiter } from './jupiter-store';
@@ -249,7 +249,7 @@ export function SolanaLiquidityProvider({ children }: { children: ReactNode }) {
         // Checked before the wallet is asked and again before anything it signed is submitted, as the Solana swap and transfer do.
         if (latestSession.current !== session) throw new Error('ORCA_LIQUIDITY_WALLET_CHANGED');
         if (replacing.current || shownRun.current !== record.id || JSON.stringify(latest.current) !== JSON.stringify(snapshot)) throw new Error('ORCA_LIQUIDITY_SEMANTIC_REVISION_CHANGED');
-      });
+      }, orcaLiquidityFeeAuthorization(record.review));
     } catch (cause) {
       const failure = cause instanceof Error && /^ORCA_LIQUIDITY_[A-Z_]+$/.test(cause.message) ? cause.message : walletCode(cause);
       const recorded = await api.walletFailure(record.id, { stage: 'SIGN', code: failure, error: bounded(cause), ...walletChange(cause) });
