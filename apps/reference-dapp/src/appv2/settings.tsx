@@ -360,21 +360,21 @@ export function ConversationHistory() {
   return <section ref={section} className={styles.historySection} aria-labelledby={titleId} tabIndex={-1}>
     <h3 id={titleId} className={styles.historyTitle}>{tr('Conversation history')}</h3>
     <div className={styles.group}>
-      {!status.signedIn ? <Row label={tr('Keep my conversations')} hint={tr('Sign in to save chats across sessions and devices.')}>
+      {!status.signedIn ? <Row label={tr('Keep my conversations')} hint={tr('Sign in to keep conversations across sessions and devices.')}>
         <a className={styles.pill} href={SIGN_IN} data-own-sign-in="">{tr('Sign in')}</a></Row>
         : !status.available && !status.erasable ? <Row label={tr('Keep my conversations')} hint={tr('Conversation history is unavailable here.')}>{null}</Row>
         : <>
           {/* Without the whole feature (e.g. its key withdrawn), history can still be turned off and what is kept deleted: never turned on. */}
           {/* APPV2 (FRONTEND-UX-1): the switch is named by its row's label. */}
-          <Row label={tr('Keep my conversations')} labelId={keepId} hint={status.available ? tr('Off by default. Chats, their plans and pending questions stay encrypted in your FloFi account until you delete them. Turning history off keeps saved chats.')
-            : tr('New chats can’t be saved. You can still disable history and delete saved chats.')}>
+          <Row label={tr('Keep my conversations')} labelId={keepId} hint={status.available ? tr('Off by default. Conversations, their plans and pending questions stay encrypted in your FloFi account until you delete them. Turning this off keeps what is already there.')
+            : tr('New conversations can’t be kept. You can still turn this off and delete kept conversations.')}>
             <button type="button" role="switch" aria-checked={status.enabled} aria-labelledby={keepId} className={styles.switch} disabled={busy !== null || !status.available && !status.enabled}
               onClick={() => void act('toggle', () => chooseHistory(!status.enabled), status.enabled ? 'Conversation history is off. New conversations are not kept.' : 'Conversation history is on.',
                 'Your choice could not be saved. Try again.')}><span aria-hidden="true"/></button></Row>
           {visit.length > 0 && <Row label={tr('This visit')} hint={tr(visit.length === 1 ? '1 conversation of this visit is not kept yet.' : '{0} conversations of this visit are not kept yet.', visit.length)}>
             <button type="button" className={styles.pill} disabled={busy !== null} onClick={() => void act('keep', () => keepVisit(visitItems()),
               'Kept in your conversation history.', 'They could not be kept. Try again.')}>{tr('Keep them')}</button></Row>}
-          {status.available && <Row label={tr('Download conversations')} hint={tr('Saved chats with their messages and plans in JSON.')}>
+          {status.available && <Row label={tr('Download conversations')} hint={tr('All kept conversations with their messages and plans in JSON.')}>
             <button type="button" className={styles.pill} disabled={busy !== null} onClick={() => void act('download', downloadKept, 'Downloaded.', 'The download failed. Try again.')}>
               {tr('Download')}</button></Row>}
           <Row label={tr('Delete all conversations')} hint={tr('Removes every kept conversation. Saved plans, execution records and operations in progress are not affected.')}>

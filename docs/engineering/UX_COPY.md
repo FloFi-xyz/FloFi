@@ -55,7 +55,7 @@ Aim for 1–3 words per button, 6 per heading, 15 per hint, 25 per tooltip,
 Meaning, financial precision and accessibility take precedence. Check both
 languages, mobile wrapping, focus, accessible names and live feedback.
 
-Run `python3 scripts/ux_copy_guard.py origin/main`. Governance checks changed
+Run `python3 scripts/ux_copy_guard.py "$(git merge-base origin/main HEAD)"`. Governance checks changed
 single-line PT catalog pairs and literal UI translation calls. Empty translations,
 placeholder mismatches and isolated known infrastructure codes block. Technical
 terms, adjacent repeated sentences and length need judgment. Existing catalog

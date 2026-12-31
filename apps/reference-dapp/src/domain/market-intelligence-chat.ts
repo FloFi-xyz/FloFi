@@ -866,6 +866,9 @@ export function comparisonAnswer(tokens: readonly MarketTokenRef[], facts: Copil
 }
 const UNAVAILABLE: Readonly<Record<string, string>> = {
   MARKET_DATA_NOT_CONFIGURED: 'CoinGecko data is unavailable here.',
+  // A key or plan CoinGecko refuses does not clear by waiting.
+  MARKET_DATA_UNSUPPORTED_PLAN: 'CoinGecko data is unavailable here.', MARKET_DATA_PLAN_MISMATCH: 'CoinGecko data is unavailable here.',
+  MARKET_DATA_UNAUTHORIZED: 'CoinGecko data is unavailable here.', MARKET_DATA_FORBIDDEN: 'CoinGecko data is unavailable here.',
   MARKET_DATA_QUOTA_RESERVED: 'This month\'s CoinGecko calls left are kept for prices that value balances and automations; this read was not made.',
   MARKET_DATA_RATE_LIMITED: 'CoinGecko is limiting requests right now; try again in a few minutes.',
   MARKET_DATA_PLAN_REQUIRED: 'This needs a paid CoinGecko plan (Analyst or above).',
@@ -876,7 +879,7 @@ const UNAVAILABLE: Readonly<Record<string, string>> = {
   MARKET_REQUEST_INVALID: 'FloFi could not read that request.',
   MARKET_REQUEST_LIMITED: 'Too many market data requests from this connection right now. Try again in a minute.',
 };
-/** Why a read gave nothing (its closed code kept): nothing is shown in its place. */
+/** Why a read gave nothing (its closed code stays in the facts): nothing is shown in its place. */
 export const unavailableText = (code: string, language: Language): string => UNAVAILABLE[code] ? translate(language, UNAVAILABLE[code]!)
   : translate(language, 'CoinGecko data is temporarily unavailable. No substitute data is shown.');
 const UNSUPPORTED_TEXT: Readonly<Record<Extract<MarketLocalTurn, { kind: 'UNSUPPORTED' }>['reason'], string>> = {

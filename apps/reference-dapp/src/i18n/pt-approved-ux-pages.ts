@@ -4,7 +4,7 @@
  * these six pages show (spread late in `pt.ts`, so they replace older European Portuguese forms; the final shell catalog still wins).
  */
 export const portugueseApprovedUxPages: Readonly<Record<string, string>> = {
-  'Verify this wallet to save and reopen plans. Sign a message only. Verification is temporary in this browser and moves no funds.': 'Verifique a carteira para salvar e reabrir planos. Você assina só uma mensagem. A verificação é temporária neste navegador e não movimenta fundos.',
+  'Sign in to this wallet’s FloFi account, or verify it here, to save and reopen plans. You only sign a message. Verification is temporary in this browser and moves no funds.': 'Entre na conta FloFi desta carteira ou verifique-a aqui para salvar e reabrir planos. Você assina só uma mensagem. A verificação é temporária neste navegador e não movimenta fundos.',
   // Shared: status tags and approved terms (board 16 §4).
   'Coming soon': 'Em breve', 'In testing': 'Em teste', 'Your workflows': 'Seus fluxos', 'Create workflow': 'Criar fluxo', 'Passkeys': 'Passkeys',
   'Saved': 'Salvo', 'Executed': 'Executado', 'All': 'Todos', 'Open': 'Abrir', 'Save': 'Salvar', 'Connect': 'Conectar', 'Disconnect': 'Desconectar',

@@ -82,6 +82,10 @@ describe('APPV2 locale contract', () => {
   it('adds new keys only: within V2, every existing translation of the same message still wins', () => {
     for (const [key, value] of Object.entries(portugueseAppV2)) expect(appV2Catalog[key], key).toBe(Object.hasOwn(portuguese, key) ? portuguese[key] : value);
   });
+  it('keeps every value of a message in both languages', () => {
+    const slots = (text: string) => [...new Set(text.match(/\{\d+\}/g))].sort();
+    for (const [key, value] of Object.entries(portugueseAppV2)) expect(slots(value), key).toEqual(slots(key));
+  });
   it('keeps V2 labels and templates out of every other page: the product catalog holds none of them (final review)', () => {
     const own = Object.keys(portugueseAppV2).filter(key => portuguese[key] !== portugueseAppV2[key]);
     expect(own.length).toBeGreaterThan(100);

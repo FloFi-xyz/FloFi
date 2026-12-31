@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 export const portugueseReview: Readonly<Record<string, string>> = {
-  'Sharing status unconfirmed. Reload to check who has access.': 'Compartilhamento ainda não confirmado. Recarregue para verificar quem tem acesso.',
+  'Sharing status unconfirmed. Reload to check who has access.': 'Status do compartilhamento não confirmado. Recarregue para verificar quem tem acesso.',
   'Status unconfirmed. Check the proposal before continuing.': 'Status ainda não confirmado. Confira a proposta antes de continuar.',
   'Approval status unconfirmed. Reload to check.': 'Status da aprovação ainda não confirmado. Recarregue para verificar.',
+  'This proposal is no longer available. Ask for a new one.': 'Esta proposta não está mais disponível. Peça uma nova.',
+  'This plan can’t run here.': 'Este plano não pode ser executado aqui.',
+  'This plan no longer matches the proposal. Open the approval link again.': 'Este plano não corresponde mais à proposta. Abra o link de aprovação de novo.',
+  'Link not copied. Try again.': 'Link não copiado. Tente novamente.',
   'Approval link not found.': 'Link de aprovação não encontrado.',
   'Use the FloFi account connected to your assistant.': 'Use a conta FloFi conectada ao seu assistente.',
   'Canvas navigator': 'Navegador do Canvas', 'Fit workflow': 'Enquadrar fluxo', 'Canvas zoom': 'Zoom do Canvas', 'Zoom {0}. Reset to 100%': 'Zoom {0}. Repor a 100%', 'Reset zoom to 100%': 'Repor zoom a 100%',

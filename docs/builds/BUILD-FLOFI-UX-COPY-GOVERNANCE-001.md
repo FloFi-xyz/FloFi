@@ -17,33 +17,33 @@ The verification notice is counted once under saved plans even when reused.
 
 | Group | EN words/chars | PT-BR words/chars |
 | --- | --- | --- |
-| Start, Chat, saved shortcuts | 120/690 → 83/515 | 118/682 → 91/540 |
+| Start, Chat, saved shortcuts | 120/690 → 84/519 | 118/682 → 94/561 |
 | Tour and Canvas onboarding | 51/312 → 35/227 | 53/321 → 41/251 |
 | Login | 29/179 → 20/123 | 31/193 → 18/116 |
-| Wallets, settings, privacy, notifications, Telegram | 144/854 → 100/618 | 146/903 → 105/699 |
-| Agents and assistant setup | 71/445 → 45/301 | 72/442 → 44/304 |
+| Wallets, settings, privacy, notifications, Telegram | 144/854 → 104/664 | 146/903 → 107/708 |
+| Agents and assistant setup | 71/445 → 48/312 | 72/442 → 46/308 |
 | Token picker | 8/60 → 7/42 | 8/65 → 7/37 |
-| Editor, simulation, Review, execution, recovery | 173/1122 → 109/814 | 186/1239 → 129/918 |
+| Editor, simulation, Review, execution, recovery | 173/1122 → 108/811 | 186/1239 → 129/918 |
 | History | 26/162 → 16/101 | 26/170 → 20/119 |
-| Saved plans and wallet verification | 60/307 → 34/198 | 55/318 → 36/224 |
-| Portfolio | 45/274 → 26/194 | 48/309 → 30/218 |
+| Saved plans and wallet verification | 60/307 → 43/242 | 55/318 → 42/259 |
+| Portfolio | 45/274 → 25/187 | 48/309 → 27/205 |
 | Bitcoin overview | 14/71 → 8/59 | 13/77 → 10/72 |
 | Market Insights | 25/154 → 15/106 | 31/183 → 18/120 |
 | Automations | 7/47 → 4/33 | 8/60 → 3/30 |
 | Guardians | 7/47 → 4/31 | 7/52 → 3/29 |
-| Total | 780/4724 → 506/3362 | 802/5014 → 555/3677 |
+| Total | 780/4724 → 521/3457 | 802/5014 → 565/3733 |
 
-Word counts fell 35.1% in English and 30.8% in Portuguese for these pairs.
-The 13 messages originally over 15 English words went from 282 to 189 words
-in English and 270 to 206 in Portuguese. The subset includes financial and
+Word counts fell 33.2% in English and 29.6% in Portuguese for these pairs.
+The 13 messages originally over 15 English words went from 282 to 202 words
+in English and 270 to 215 in Portuguese. The subset includes financial and
 privacy disclosures. No product-wide reduction is inferred.
 
 ### Availability and verification messages
 
-A second pass followed the imports of `/app` and `/login`. It found 63 more
+A second pass followed the imports of `/app` and `/login`. It found 67 more
 messages that explained a disabled feature by “deployment”, “this server” or
-“app instance” (56) or a result by “reconciled” (7). They are outside the table.
-EN 708 words/4518 characters → 469/3229. PT-BR 792/5097 → 500/3475.
+“app instance” (56) or a result by “reconciled” (11). They are outside the table.
+EN 737 words/4731 characters → 497/3418. PT-BR 823/5336 → 526/3663.
 Two Copilot availability replies were shortened in both languages as well.
 
 `CONCISE_TEXT` reached only the editor. `AppV2Locale` applies it now, so
@@ -63,8 +63,8 @@ Codes, conditions and the product catalog stay as they were.
   the assistant guide carries its own signature notice while open, and a Review
   blocker omits the body when the translated heading already says it.
 - Public approvals now explain missing links, wrong account context, unknown
-  status and unconfirmed sharing changes. Unknown market errors and failed
-  observations no longer print their code in the affected messages. Diagnostic
+  status and unconfirmed sharing changes. Unknown market errors no longer
+  print their code. An asset without a price says why in plain words. Diagnostic
   codes stay in their existing data paths. No new advanced disclosures.
 - The separate Chat and Canvas retain their own context. Swap and bridge card
   details, liquidity positions, payment schedules, lending limits, external and
@@ -75,6 +75,15 @@ Codes, conditions and the product catalog stay as they were.
 - No new chat capability. The build changes presentation and review tooling.
   It leaves UFA-008 routing, providers, calculation, storage, authorization,
   transaction submission and recovery decisions untouched.
+
+## Reviews
+
+Codex reviewers ran before the first commit. The eight must-review specialists
+and the wallet boundary then reviewed `80feaaf2`. Workflow had no findings. The
+others reported 23, with repeats. All were confirmed in source and fixed: definite approval refusals
+shown as unconfirmed, a sign-in error that could deny an open session, a daily
+watch that lost its reason, a Portuguese line that claimed all funds were in
+the wallet, a guard rule that refused a repeated placeholder, and wording.
 
 ## Costs and limits
 
@@ -93,5 +102,8 @@ hosted providers and real transactions are outside the local evidence.
 
 Wording left as is: `/approve` and `/mcp/approve` still show “reconciled” in the
 run panel, because they use the product catalog. `/__engineering`, testnet
-panels, the FloFi Wallet window and the rollback shell were not edited. A chat
+panels and the FloFi Wallet window were not edited. Shared components changed
+their wording in the rollback shell too. A few automation reasons composed
+outside the page’s translator still say “deployment”, and so do the Telegram
+and WhatsApp replies. A chat
 card shown in another language than the page keeps the longer wording.

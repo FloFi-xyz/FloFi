@@ -311,6 +311,16 @@ describe('Creating an automation of any token by its network and address', () =>
     const card = new HookHarness().render(() => (props.type as unknown as (p: Props) => ReactNode)(props.props));
     expect(button(card, 'Buy')).toBeUndefined(); expect(textOf(card)).not.toContain('This network needs a wallet');
   });
+  it('an asset of a round with no price says why in plain words, never its code', async () => {
+    const missing = (asset: string, code: string) => ({ asset, code });
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, capabilities: caps, pending: [{ occurrenceId: 'occ-1', ruleId: 'rule-1', ruleName: 'My round', kind: 'WATCH', state: 'PENDING_OWNER', dueAt: '2026-12-10T12:00:00.000Z', expiresAt: '2026-12-11T12:00:00.000Z', action: null, observations: [missing('SOL', 'PRICE_NOT_STATED'), missing('ETH', 'PRICE_STALE')], notifications: [] }] } });
+    work(); await flush(); work(); await flush();
+    const props = nodes(work()).find(e => typeof e.type === 'function' && e.type.name === 'PendingCard')!;
+    const card = new HookHarness().render(() => (props.type as unknown as (p: Props) => ReactNode)(props.props));
+    const lines = nodes(card).filter(e => typeof e.type === 'function' && e.type.name === 'Observation')
+      .map(e => textOf((e.type as unknown as (p: Props) => ReactNode)(e.props)));
+    expect(lines).toEqual(['SOL · There is no market price', 'ETH · The price is too old']);
+  });
 });
 
 describe('Conditions with several parts (BUILD-FLOFI-DEFI-INTELLIGENCE-001, C05)', () => {

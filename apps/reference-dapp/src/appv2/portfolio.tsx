@@ -420,10 +420,10 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
       notes: !portfolio ? [] : [...whole.failed ? [tr('Portfolio incomplete. Only connected wallet balances are shown.')] : [tr('Connected wallets only. Loading other wallets and positions…')],
         ...portfolio.pricedTotalUsd === null && holdings.length ? [tr(portfolio.priceSource ? 'No verified USD price for these assets.' : 'USD values unavailable here.')] : []] };
   const shown = overall ? overall.snapshot.coverage.networks : null;
-  const empty = shown ? shown.every(network => network.status === 'NOT_ENABLED') ? 'Balance checks unavailable on all networks.' : shown.some(network => network.status === 'COMPLETE' || network.status === 'PARTIAL')
+  const empty = shown ? shown.every(network => network.status === 'NOT_ENABLED') ? 'Balance checks are unavailable here.' : shown.some(network => network.status === 'COMPLETE' || network.status === 'PARTIAL')
     // Net worth counts a priced token outside the list: "no balances" beside it would not be true.
     ? snapshotGroups(overall!.snapshot).unverified.length ? 'No token of FloFi’s list was found on the networks read.' : 'No balances found on the networks read.' : 'Wallet balances are unavailable right now.'
-    : summary && !summary.read.length && !summary.unavailable.length ? 'Balance checks unavailable on all networks.' : summary?.read.length ? 'No balances found on the networks read.' : 'Wallet balances are unavailable right now.';
+    : summary && !summary.read.length && !summary.unavailable.length ? 'Balance checks are unavailable here.' : summary?.read.length ? 'No balances found on the networks read.' : 'Wallet balances are unavailable right now.';
 
   return <main id="workspace" className={styles.main} tabIndex={-1} aria-label={label}>
     <div className={styles.column}>

@@ -167,6 +167,6 @@ export function ChatStart({ view }: { view: ShellView }) {
       </div>}
       {PrivateEntry && <Suspense fallback={null}><PrivateEntry/></Suspense>}
     </div>
-    <p className={styles.disclaimer}>{tr('Public beta on mainnet. Start small. DeFi involves risk. Real funds. Simulations don’t guarantee price or outcome. Review before signing.')}</p>
+    <p className={styles.disclaimer}>{tr('Public beta on mainnet with real funds. Start small. DeFi involves risk. Simulations don’t guarantee price or outcome. Review before signing.')}</p>
   </main>;
 }

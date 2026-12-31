@@ -257,8 +257,8 @@ describe('comparisons and contextual follow-ups', () => {
 });
 
 describe('partial or unavailable CoinGecko data', () => {
-  it('says the provider is not configured, rate limited or down, with its closed code, and shows nothing in its place', () => {
-    for (const [code, text] of [['MARKET_DATA_NOT_CONFIGURED', 'CoinGecko data is unavailable here.'], ['MARKET_DATA_RATE_LIMITED', 'limiting requests'],
+  it('says the provider is not configured, rate limited or down, without its closed code, and shows nothing in its place', () => {
+    for (const [code, text] of [['MARKET_DATA_NOT_CONFIGURED', 'CoinGecko data is unavailable here.'], ['MARKET_DATA_UNAUTHORIZED', 'CoinGecko data is unavailable here.'], ['MARKET_DATA_RATE_LIMITED', 'limiting requests'],
       ['MARKET_DATA_UPSTREAM_ERROR', 'CoinGecko data is temporarily unavailable. No substitute data is shown.']] as const) {
       const s = session(code);
       const reply = s.say('trending solana tokens')!;

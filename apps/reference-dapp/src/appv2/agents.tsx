@@ -186,7 +186,7 @@ export function AgentsPage({ label, guardians }: { label: string; guardians?: Gu
           <a className={page.outline} href="/connections">{tr('Manage')}</a>
         </li>)}</ul>
           : <p className={`${page.panel} ${styles.empty}`} role="status">{connections?.code !== 'MCP_OAUTH_NOT_ENABLED' && (!read.assistants || connections === null && assistants === null) ? <Waiting>{tr('Checking your assistant connection…')}</Waiting>
-            : <span key="none" className={page.arrives}>{tr(connections?.code === 'MCP_OAUTH_NOT_ENABLED' ? 'Agent connections are unavailable here.' : 'No agent connected yet. After connecting, return in this browser.')}</span>}</p>}
+            : <span key="none" className={page.arrives}>{tr(connections?.code === 'MCP_OAUTH_NOT_ENABLED' ? 'Agent connections are unavailable here.' : 'No agent connected yet. Connect one above, then return here in this browser.')}</span>}</p>}
         {connections?.code && connections.code !== 'MCP_OAUTH_NOT_ENABLED' && <p className={page.note} role="alert">{tr('Connection unavailable. Try again later from your assistant.')}</p>}
         {!open && <p className={page.note}>{tr('Every transaction requires your wallet signature.')}</p>}
       </section>

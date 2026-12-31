@@ -120,7 +120,7 @@ describe('V2-QA-013 WorkflowVerification', () => {
     expect(renderToStaticMarkup(<WorkflowVerification namespace="eip155" account={account} proof={proof({ connected: null })}/>)).toContain('Connect wallet and prove ownership');
     expect(renderToStaticMarkup(<WorkflowVerification namespace="eip155" account={account} proof={proof({})}/>)).toMatch(/>Verify wallet<\/button>/);
     // The explanation no longer promises a one-time verification.
-    expect(html(proof({}))).toContain('Sign a message only. Verification is temporary in this browser and moves no funds.');
+    expect(html(proof({}))).toContain('You only sign a message. Verification is temporary in this browser and moves no funds.');
     expect(html(proof({}))).not.toContain('Verify it once');
     expect(html(proof({ proven: account }))).toMatch(/<button[^>]*>Refresh<\/button>/);
   });

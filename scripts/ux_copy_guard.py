@@ -9,7 +9,8 @@ import time
 ROOT = 'apps/reference-dapp/src/'
 STRING = r"""(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")"""
 PAIR = re.compile(rf'({STRING})\s*:\s*({STRING})(?=\s*[,}}]|\s*$)')
-CALL = re.compile(rf'\{{\s*(?:tr|t)\(\s*({STRING})(?=\s*[,\)])')
+CALL = re.compile(rf'(?<![\w.$])(?:tr|t)\(\s*({STRING})(?=\s*[,\)])')
+COMMENT = re.compile(r'(?<!:)//|/\*')
 INTERNAL = re.compile(r'\b(?:deployment|implantaç[aã]o|feature flag|stack trace|worker queue|RPC_ERROR|ECONNREFUSED|ETIMEDOUT)\b', re.I)
 RAW = re.compile(r'^(?:RPC_ERROR|ECONNREFUSED|ETIMEDOUT|INTERNAL_SERVER_ERROR|HTTP_5\d\d)$')
 
@@ -22,12 +23,12 @@ def messages(path, line):
             for en, pt in PAIR.findall(line):
                 yield en[1:-1], pt[1:-1]
     elif re.fullmatch(r'(?:appv2|components)/(?:[\w-]+/)*[\w-]+\.tsx', path):
-        # Only direct JSX expressions. Computed props, templates and diagnostics need human review.
+        # Only literal arguments. Computed messages, templates and diagnostics need human review.
         if line.lstrip().startswith(('*', '/*', '//')) or 'console.' in line:
             return
         for match in CALL.finditer(line):
             prefix = line[:match.start()]
-            if '//' in prefix or '/*' in prefix or '`' in prefix:
+            if COMMENT.search(prefix) or '`' in prefix:
                 break
             value = match[1]
             yield value[1:-1], None
@@ -36,7 +37,7 @@ def messages(path, line):
 def inspect(en, pt):
     if pt is not None:
         def slots(s):
-            return sorted(re.findall(r'\{\d+\}', s))
+            return set(re.findall(r'\{\d+\}', s))
         if not pt.strip() or slots(en) != slots(pt):
             yield 'ERROR', 'PT translation empty or placeholders differ'
     for lang, value in [('EN', en), ('PT', pt)]:
