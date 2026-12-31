@@ -417,13 +417,13 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
   const reading = !overall && !whole.failed && (whole.loading || balances.loading), slow = useSlow(reading), waiting = reading && !portfolio && !slow;
   const leading: Leading = waiting ? { label: tr('Net worth'), usd: null, state: 'waiting', notes: [] } : overall ? { ...withScanGaps(leadingOf(overall, tr), unread, tr), ...whole.failed ? { failed: [tr('Refresh failed. Try again.'), ...updated ? [tr('Updated {0}', updated)] : []].join(' ') } : {} }
     : { label: tr(portfolio && partialValuation(portfolio) ? 'Partial balance' : 'Total balance'), usd: portfolio?.pricedTotalUsd ?? null, state: whole.loading || !portfolio && balances.loading ? 'reading' : portfolio ? 'partial' : 'unavailable',
-      notes: !portfolio ? [] : [...whole.failed ? [tr('The whole portfolio could not be read now. These are the balances of the connected wallets.')] : [tr('Connected wallets only. Positions and your other wallets are still being read.')],
-        ...portfolio.pricedTotalUsd === null && holdings.length ? [tr(portfolio.priceSource ? 'No verified USD price for these assets.' : 'USD values are unavailable on this deployment.')] : []] };
+      notes: !portfolio ? [] : [...whole.failed ? [tr('Portfolio incomplete. Only connected wallet balances are shown.')] : [tr('Connected wallets only. Loading other wallets and positions…')],
+        ...portfolio.pricedTotalUsd === null && holdings.length ? [tr(portfolio.priceSource ? 'No verified USD price for these assets.' : 'USD values unavailable here.')] : []] };
   const shown = overall ? overall.snapshot.coverage.networks : null;
-  const empty = shown ? shown.every(network => network.status === 'NOT_ENABLED') ? 'No network is enabled for balance reads on this deployment.' : shown.some(network => network.status === 'COMPLETE' || network.status === 'PARTIAL')
+  const empty = shown ? shown.every(network => network.status === 'NOT_ENABLED') ? 'Balance checks are unavailable here.' : shown.some(network => network.status === 'COMPLETE' || network.status === 'PARTIAL')
     // Net worth counts a priced token outside the list: "no balances" beside it would not be true.
     ? snapshotGroups(overall!.snapshot).unverified.length ? 'No token of FloFi’s list was found on the networks read.' : 'No balances found on the networks read.' : 'Wallet balances are unavailable right now.'
-    : summary && !summary.read.length && !summary.unavailable.length ? 'No network is enabled for balance reads on this deployment.' : summary?.read.length ? 'No balances found on the networks read.' : 'Wallet balances are unavailable right now.';
+    : summary && !summary.read.length && !summary.unavailable.length ? 'Balance checks are unavailable here.' : summary?.read.length ? 'No balances found on the networks read.' : 'Wallet balances are unavailable right now.';
 
   return <main id="workspace" className={styles.main} tabIndex={-1} aria-label={label}>
     <div className={styles.column}>

@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { HookHarness } from '../test-utils/hook-harness';
+import { translate } from '../i18n/translate';
 
 type Proof = { proven: string | null; connected: string | null; checking: boolean; busy: boolean; error: string | null };
 const NO_PROOF: Proof = { proven: null, connected: null, checking: false, busy: false, error: null };
@@ -34,7 +35,7 @@ vi.mock('./approval-bitcoin-bridge', () => ({ ApprovalBitcoinBridge: () => null 
 vi.mock('./dashboard/bitcoin-chat-card', () => ({ BitcoinChatCard: () => null }));
 vi.mock('./signing-surface', () => ({ APPROVAL_DECLINE_EVENT: 'flofi:approval-decline' }));
 vi.mock('./mcp-route-state', () => ({ McpRoutePage: () => null, McpRouteState: () => null }));
-const { ApprovalHandoff, takeSecret } = await import('./approval-handoff');
+const { ApprovalHandoff, approvalNotice, takeSecret } = await import('./approval-handoff');
 const { WalletProof } = await import('./wallet-proof');
 
 const SECRET = `flofi_hs_${'A'.repeat(43)}`, OTHER = `flofi_chs_${'B'.repeat(43)}`, OWNER = '0x' + '1'.repeat(40);
@@ -206,5 +207,24 @@ describe('KAN-126: a run that waits for "Choose how to authorize" has no step to
     const { page } = await open(transfer);
     expect(f.apply).toHaveBeenCalledWith(SECRET, step);
     expect(page.some(element => element.props.role === 'alert')).toBe(true);
+  });
+});
+
+describe('approval notices', () => {
+  const unconfirmed = 'Status unconfirmed. Check the proposal before continuing.';
+  it('gives a known outcome its own words, and only an unknown one the unconfirmed notice', () => {
+    for (const code of ['APPROVALS_NOT_ENABLED', 'MCP_OAUTH_NOT_ENABLED', 'APPROVAL_STORE_UNAVAILABLE', 'HANDOFF_STALE', 'HANDOFF_NOT_FOUND', 'HANDOFF_WORKFLOW_MISMATCH', 'WORKFLOW_RUNS_NOT_ENABLED',
+      'EVM_WALLET_NOT_FOUND', 'APPROVAL_LINK_NOT_COPIED', 'APPROVAL_ACCOUNT_REQUIRED', 'APPROVAL_UNAVAILABLE']) {
+      const text = approvalNotice(code);
+      expect(text, code).not.toBe(unconfirmed); expect(text, code).not.toContain(code);
+      expect(translate('PT', text), code).not.toBe(text);
+    }
+    expect(approvalNotice('SOMETHING_NEW')).toBe(unconfirmed);
+    expect(approvalNotice('APPROVALS_NOT_ENABLED', true)).toContain('Return to the app that sent this link');
+  });
+  it('says approvals are unavailable when nothing could be loaded, without asking to check a proposal', async () => {
+    f.read.mockResolvedValue({ ok: false, code: 'APPROVALS_NOT_ENABLED' });
+    const text = (await open()).page.filter(element => element.props.role === 'alert').map(textOf).join(' ');
+    expect(text).toContain('Approvals are unavailable right now.'); expect(text).not.toContain('Check the proposal');
   });
 });

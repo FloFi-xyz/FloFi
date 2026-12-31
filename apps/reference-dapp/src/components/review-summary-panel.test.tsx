@@ -8,7 +8,7 @@ import { editorReducer, initialEditor } from '../domain/editor';
 import type { SimulationSource } from '../domain/simulation-presentation';
 import type { ReviewAuthorization, ReviewWallet } from '../domain/review-presentation';
 import type { NativeFeeShortfall } from '../user-funded/groups';
-import { ReviewSummaryPanel } from './review-summary-panel';
+import { BlockerPanel, ReviewSummaryPanel } from './review-summary-panel';
 import { EditorStepper, stepLook } from './editor-stepper';
 
 const context = createBaseSepoliaReviewContext();
@@ -20,6 +20,12 @@ const render = (source: SimulationSource, feeShortfall: NativeFeeShortfall | nul
   workflow, context, source, authorization, wallet, feeShortfall }));
 
 describe('blocker panel (board 07)', () => {
+  it('states an identical blocker once and retains a distinct recovery instruction', () => {
+    const panel = (message: string) => renderToStaticMarkup(createElement(BlockerPanel, {
+      title: 'Quote expired', message, error: null, owner: null, feeShortfall: null }));
+    expect(panel('Quote expired').match(/Quote expired/g)).toHaveLength(1);
+    expect(panel('Refresh the quote')).toContain('Refresh the quote');
+  });
   it('states the server numbers for a native-fee shortfall and the address to copy; the raw code is never shown', () => {
     const html = render(blocked('USER_FUNDED_INSUFFICIENT_NATIVE_BALANCE'), { kind: 'NATIVE_FEE_SHORTFALL', chainId: 'eip155:8453', owner: wallet.account!, unit: 'wei',
       balance: '120000000000000', maxFee: '300000000000001', nativeSpend: '0', required: '300000000000001', shortfall: '180000000000001' });

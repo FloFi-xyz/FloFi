@@ -31,7 +31,7 @@ const loan = guardianView('LENDING', { report: report([target()]) });
 describe('the section', () => {
   it('waits without a word on screen, and then says one thing: not here, not connected, not verified, or none', () => {
     const waiting = section(guardians(null)); expect(waiting).toContain('Loading your Guardians…'); expect(waiting).toMatch(/class="[^"]*srOnly[^"]*">Loading your Guardians…/); expect(text(waiting)).not.toContain('No Guardian yet.'); expect(waiting).not.toContain('New Guardian');
-    const off = section(guardians(null, { read: false, code: 'AUTOMATIONS_NOT_ENABLED', off: true })); expect(text(off)).toContain('Guardians are not available on this deployment.'); expect(off).not.toContain('<button');
+    const off = section(guardians(null, { read: false, code: 'AUTOMATIONS_NOT_ENABLED', off: true })); expect(text(off)).toContain('Guardians are unavailable here.'); expect(off).not.toContain('<button');
     const nobody = section(guardians(guardiansView([], { wallets: [] })), { owner: null }); expect(text(nobody)).toContain('Connect a wallet to create a Guardian.'); expect(nobody).not.toContain('New Guardian');
     const unverified = section(guardians(guardiansView([], { wallets: [] }))); expect(unverified).toContain('verify eip155'); expect(text(unverified)).toContain('Verify this wallet to continue.');
     const none = section(guardians(guardiansView([], { wallets: [EVM_A] }))); expect(text(none)).toContain('No Guardian yet.'); expect(none).toContain('New Guardian');

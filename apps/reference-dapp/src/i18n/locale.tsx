@@ -70,13 +70,15 @@ export function SpokenLanguage({ language, children }: { language: Language | nu
 }
 /**
  * APPV2 (owner request of 2026-12-06): an optional, shorter wording of some catalog messages for the components under this provider. A message
- * named in `replace` (by its catalog key, or by that key's Portuguese text when it arrives already translated) is shown as its replacement key,
+ * named in `replace` (by its catalog key, or on a Portuguese page by that key's Portuguese text when it arrives already translated) is shown as its replacement key,
  * translated as any other, with the same parameters. Nothing else changes: language, every other message and what each message stands for.
  * Absent (every existing page), every message reads as before.
  */
 export function TextReplacements({ replace, children }: { replace: Readonly<Record<string, string>>; children: ReactNode }) {
   const parent = useContext(Context);
-  const lookup = useMemo(() => new Map(Object.entries(replace).flatMap(([key, value]) => [[key, value], [translate('PT', key), value]] as [string, string][])), [replace]);
+  const lookup = useMemo(() => new Map(Object.entries(replace).flatMap(([key, value]) =>
+    // A message already in Portuguese is matched only on a Portuguese page: an answer given in that language on an English page stays as it is.
+    [[key, value], ...parent.language === 'PT' ? [[translate('PT', key), value]] : []] as [string, string][])), [replace, parent.language]);
   const value = useMemo(() => ({ ...parent, t: <T,>(input: T, ...parameters: readonly (string | number)[]) => {
     const replaced = typeof input === 'string' ? lookup.get(input.trim()) : undefined;
     return parent.t((replaced ?? input) as T, ...parameters);

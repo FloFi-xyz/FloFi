@@ -513,8 +513,8 @@ const EN = {
   positionMaximaNote: 'The position step’s maxima only limit adding liquidity; a removal never deposits.',
   lifecycle: LIFECYCLE_EN,
   failures: {
-    COPILOT_OFF: 'Flofi Copilot is off on this server. Exact commands still work.',
-    COPILOT_NOT_CONFIGURED: 'Flofi Copilot is not configured on this server. Exact commands still work.',
+    COPILOT_OFF: 'Copilot is off. Exact commands still work.',
+    COPILOT_NOT_CONFIGURED: 'Copilot is unavailable here. Exact commands still work.',
     COPILOT_INPUT_INVALID: 'Flofi Copilot accepts plain messages of up to 1,024 characters.',
     COPILOT_BUSY: 'Flofi Copilot is handling too many requests. Wait a moment and try again.',
     COPILOT_TIMEOUT: 'Flofi Copilot did not answer in time.',
@@ -797,8 +797,8 @@ const PT: CopilotCopy = {
   positionMaximaNote: 'Os máximos do passo da posição só limitam adicionar liquidez; uma remoção nunca deposita.',
   lifecycle: LIFECYCLE_PT,
   failures: {
-    COPILOT_OFF: 'O Flofi Copilot está desligado neste servidor. Comandos exatos continuam funcionando.',
-    COPILOT_NOT_CONFIGURED: 'O Flofi Copilot não está configurado neste servidor. Comandos exatos continuam funcionando.',
+    COPILOT_OFF: 'O Copilot está desligado. Comandos exatos continuam funcionando.',
+    COPILOT_NOT_CONFIGURED: 'O Copilot está indisponível aqui. Comandos exatos continuam funcionando.',
     COPILOT_INPUT_INVALID: 'O Flofi Copilot aceita mensagens simples de até 1.024 caracteres.',
     COPILOT_BUSY: 'O Flofi Copilot está atendendo muitos pedidos. Espere um pouco e tente de novo.',
     COPILOT_TIMEOUT: 'O Flofi Copilot não respondeu a tempo.',

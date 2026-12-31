@@ -26,12 +26,12 @@ describe('APPV2 sign-in', () => {
     expect(button(html, 'Create a wallet with email or Google')).toContain('disabled=""');
     expect(button(html, 'Browser wallet')).toContain('disabled=""');
     expect(html.match(/Not available yet/g)).toHaveLength(2);
-    expect(html).toContain('Accounts aren&#x27;t available on this deployment yet.');
+    expect(html).toContain('FloFi accounts are unavailable here.');
     expect(html).toMatch(/href="\/app">Continue to FloFi<\/a>/);
   });
   it('with accounts but without the wallet provider, sign-in says it is not configured and nothing can be started', () => {
     const html = render(state({ accounts: true }), false);
-    expect(html).toContain('Sign-in isn&#x27;t configured on this deployment yet.');
+    expect(html).toContain('Sign-in is unavailable here.');
     expect(button(html, 'Create a wallet with email or Google')).toContain('disabled=""');
     expect(button(html, 'Browser wallet')).toContain('disabled=""');
   });

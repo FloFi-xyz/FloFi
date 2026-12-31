@@ -235,11 +235,11 @@ describe('card placement', () => {
 
 describe('words', () => {
   it('every tour message has its Portuguese', () => {
-    for (const text of ['Your *wallets*, in one place', 'Connect and manage your wallets here. Your keys stay with you.', 'See every *step*',
-      'Build and adjust your steps on the canvas. FloFi simulates them before you sign.', 'Automate what you *repeat*', 'Wallets', 'Automations',
+    for (const text of ['Your *wallets*, in one place', 'Connect wallets here. You control your keys.', 'See every *step*',
+      'Edit steps here. FloFi simulates before you sign.', 'Automate what you *repeat*', 'Wallets', 'Automations',
       'Recurring purchases, price triggers and daily monitoring. You approve each one.', 'What do you want to do *first*?',
-      'Ask FloFi anything to start. Nothing happens until you sign.', 'What can I do with FloFi?', 'Build your *workflow*',
-      'Add and combine available actions to build your workflow.', 'Private *workflows*', 'Access supported private operations powered by Cloak.', 'Product tour',
+      'Describe your goal. Transactions need your signature.', 'What can I do with FloFi?', 'Build your *workflow*',
+      'Combine actions in the order you want.', 'Private *workflows*', 'Use Cloak for supported private operations.', 'Product tour',
       'Learn how to use FloFi.', 'Start tour', 'Delete your account?', 'Private workflow', 'How deletion and wallet export work',
       'This permanently deletes your FloFi account data and revokes your developer credentials. Your wallets, funds and Privy account are not deleted.', 'Open the menu to find them.', 'Skip', 'Back', 'Next', 'Done', 'Try an example'])
       expect(translateV2('PT', text), text).not.toBe(text);

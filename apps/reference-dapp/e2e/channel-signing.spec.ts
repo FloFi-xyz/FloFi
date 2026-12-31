@@ -28,7 +28,7 @@ for (const hostName of ['ChatGPT fixture', 'Claude fixture']) {
     await expect(panel.getByRole('button', { name: 'Open FloFi in Phantom' })).toHaveCount(0);
     const elsewhere = await guardedContext(browser), stranger = await elsewhere.context.newPage();
     await stranger.goto(fallback);
-    await expect(stranger.locator('.approval-page [role=alert]')).toContainText('APPROVAL_ACCOUNT_REQUIRED');
+    await expect(stranger.locator('.approval-page [role=alert]')).toHaveText('Use the FloFi account connected to your assistant.');
     // P0 approved UX (board 03b): no product navigation here — neither the Editor stepper nor the ☰ drawer (the former stage tabs are gone).
     await expect(stranger.getByRole('navigation', { name: 'Editor steps' })).toHaveCount(0);
     await expect(stranger.getByRole('button', { name: 'Open navigation' })).toHaveCount(0);
@@ -65,7 +65,7 @@ for (const hostName of ['ChatGPT fixture', 'Claude fixture']) {
     });
     // The proof loads the proposal at once: claim, restore, apply (whose response is lost here).
     await proveConnectedEvmWallet(page, region, owner.address);
-    await expect(region.getByRole('alert')).toContainText('APPROVAL_UNAVAILABLE');
+    await expect(region.getByRole('alert')).toHaveText('Approval status unconfirmed. Reload to check.');
     await page.unroute('**/approve');
     // After a reload the consumed session is recovered for its proven owner, restored only on the owner's explicit choice.
     await page.reload();
@@ -82,7 +82,7 @@ for (const hostName of ['ChatGPT fixture', 'Claude fixture']) {
     await expect(region).toContainText('Nothing is authorized yet.');
     // A different presented link must clear the old recovery hint, even in that proven owner's tab.
     await page.goto(new URL('/approve#flofi_hs_' + 'x'.repeat(43), fallback).href);
-    await expect(page.locator('.approval-page [role=alert]')).toContainText('HANDOFF_NOT_FOUND');
+    await expect(page.locator('.approval-page [role=alert]')).toHaveText('Approval link not found.');
     await expect(region).toHaveCount(0);
     await panel.getByRole('button', { name: 'Refresh status' }).click();
     await expect.poll(async () => (await hostLog(host)).modelContext.length).toBeGreaterThan(0);
@@ -122,7 +122,7 @@ test('a delayed apply response cannot restore the previous proposal after anothe
     await expect.poll(() => page.evaluate(() => sessionStorage.getItem('flofi.approval.id'))).toBeNull();
     releaseApply();
     await expect(page.getByRole('heading', { name: 'Open this link from your assistant' })).toBeVisible();
-    await expect(page.locator('.approval-page [role=alert]')).toContainText('HANDOFF_NOT_FOUND');
+    await expect(page.locator('.approval-page [role=alert]')).toHaveText('Approval link not found.');
     await expect(region).toHaveCount(0);
     // P0 approved UX (board 03b): no product navigation here — neither the Editor stepper nor the ☰ drawer (the former stage tabs are gone).
     await expect(page.getByRole('navigation', { name: 'Editor steps' })).toHaveCount(0);

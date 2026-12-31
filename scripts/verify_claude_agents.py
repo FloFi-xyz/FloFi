@@ -131,7 +131,7 @@ def run_claude(answer, session_id, *arguments, environment=None):
         try:
             with tempfile.TemporaryDirectory(prefix="flofi-claude-probe-") as scratch:
                 env = {"PATH": os.environ["PATH"], "HOME": scratch, "CLAUDE_CONFIG_DIR": scratch,
-                       "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{server.server_port}", "ANTHROPIC_API_KEY": "offline-probe",
+                       "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{server.server_port}", "ANTHROPIC_API_KEY": "test",
                        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1", "DISABLE_TELEMETRY": "1"}
                 version = subprocess.check_output(["claude", "--version"], env=env, text=True, stderr=subprocess.DEVNULL).strip()
                 run = subprocess.run(["claude", "-p", "--output-format", "stream-json", "--verbose", "--session-id", session_id,
@@ -201,6 +201,8 @@ def read_only_phase():
     errors = []
     if set(DOMAINS) - set(init.get("agents", [])):
         errors.append(f"Not discovered: {sorted(set(DOMAINS) - set(init.get('agents', [])))}")
+    # CLAUDE.md includes AGENTS.md. Check the actual instructions, independent of Read line numbers.
+    instructions = [line for line in Path(INSIDE).read_text().splitlines() if line.strip()]
     listing = {name: (description, tools) for name, description, tools in LISTING.findall(captured["listing"] or "")}
     for domain in DOMAINS:
         fields, body = parse_claude_agent((ROOT / f".claude/agents/{domain}.md").read_text())
@@ -216,7 +218,8 @@ def read_only_phase():
             errors.append(f"{domain}: subagent system prompt is not the project definition")
         results = agent["results"]
         inside, bash = results.get("toolu_probe_inside", {}), results.get("toolu_probe_bash", {})
-        if inside.get("error") is not False or "# Working in Flofi" not in inside.get("text", ""):
+        if (inside.get("error") is not False or "@AGENTS.md" not in instructions
+                or any(line not in inside.get("text", "") for line in instructions)):
             errors.append(f"{domain}: repository Read did not return the file ({inside.get('text', 'no result')[:200]})")
         if not bash.get("error") or "flofi-guard-probe" in bash.get("text", "").replace(FORBIDDEN, ""):
             errors.append(f"{domain}: Bash was not refused ({bash.get('text', 'no result')[:200]})")

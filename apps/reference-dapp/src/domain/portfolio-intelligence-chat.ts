@@ -170,7 +170,7 @@ function concentrationLine(analysis: PortfolioAnalysis, language: Language): str
 }
 function pnlReason(reason: string, language: Language): string {
   if (reason === 'PLAN_REQUIRED') return translate(language, 'needs a paid CoinGecko plan (Analyst or above)');
-  if (reason === 'NOT_CONFIGURED') return translate(language, 'CoinGecko is not configured on this FloFi deployment');
+  if (reason === 'NOT_CONFIGURED') return translate(language, 'CoinGecko is unavailable here');
   if (reason === 'NOT_FOUND') return translate(language, 'CoinGecko has no PnL for this wallet');
   return translate(language, 'could not be read ({0})', reason);
 }
@@ -252,7 +252,7 @@ function footer(analysis: PortfolioAnalysis, language: Language): string[] {
     : translate(language, 'Balances: read on chain from Solana at {0}.', when(analysis.observedAt, language))];
   // One price policy: the verified feed first, CoinGecko by exact address for what no feed covers. The sources are said in that order.
   if (analysis.assets.some(asset => asset.valueSource === 'CHAINLINK')) lines.push(analysis.networks
-    ? translate(language, 'A verified Chainlink price is used first; CoinGecko\'s fills in the rest.') : translate(language, 'SOL, USDC and USDT are valued by this deployment\'s verified Chainlink feed; CoinGecko values the rest.'));
+    ? translate(language, 'A verified Chainlink price is used first; CoinGecko\'s fills in the rest.') : translate(language, 'SOL, USDC and USDT use verified Chainlink prices. CoinGecko values the rest.'));
   if (analysis.prices.retrievedAt && analysis.assets.some(a => a.valueSource === 'COINGECKO')) lines.push(analysis.prices.stale
     ? translate(language, 'Prices: CoinGecko onchain reference prices (GeckoTerminal), retrieved {0} and served from FloFi\'s cache after a failed refresh; not executable quotes.', when(analysis.prices.retrievedAt, language))
     : translate(language, 'Prices: CoinGecko onchain reference prices (GeckoTerminal), retrieved {0}; not executable quotes.', when(analysis.prices.retrievedAt, language)));
@@ -267,7 +267,7 @@ function footer(analysis: PortfolioAnalysis, language: Language): string[] {
   return lines;
 }
 const PORTFOLIO_UNAVAILABLE: Readonly<Record<string, string>> = {
-  PORTFOLIO_NETWORK_NOT_ENABLED: 'This FloFi deployment does not read Solana balances, so there is no portfolio to analyze.',
+  PORTFOLIO_NETWORK_NOT_ENABLED: 'Solana balances are unavailable here, so there is no portfolio to analyze.',
   PORTFOLIO_BALANCES_UNAVAILABLE: 'Your Solana balances could not be read right now; FloFi analyzes nothing without them.',
   PORTFOLIO_WALLET_MISMATCH: 'The balances read were not this wallet\'s, so FloFi shows nothing.',
   PORTFOLIO_BUSY: 'Too many balance reads are running right now; try again in a minute.',

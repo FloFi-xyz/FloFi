@@ -6,9 +6,8 @@ import { shortRecipient } from '../components/operation-summary';
 import { displayAmountExpression, type DisplayAmountExpression } from '../domain/token-amount-display';
 import { ShortAmount, TokenAmountText } from '../components/token-amount-text';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
-import { TextReplacements, useLocale } from '../i18n/locale';
+import { useLocale } from '../i18n/locale';
 import { AutomationReference } from './automation-reference';
-import { CONCISE_TEXT } from './concise-text';
 import { CanvasWheelZoomContext } from '../components/canvas-navigator';
 import { ChatEstimateContext, ConversationWalletContext, CanvasStepButton, ChatExecutionContext, type CanvasStepAction, WorkflowControlContext, CanvasHostsActionContext } from '../components/canvas-step-action';
 import { StageViewportContext, type StageViewport } from '../components/simulate-workflow-canvas';
@@ -279,7 +278,7 @@ const plainNetwork = (network: string) => network.replace(/ \(\d+\)$/, '').trim(
 /** The live execution's own state, as the conversation reads it from the execution records (never a guess): shown on the plan as a pill. */
 const PHASE_PILL: Readonly<Record<string, readonly [tone: string, label: string]>> = {
   SIMULATING: ['info', 'Simulating…'], AWAITING_WALLET: ['attention', 'Awaiting signature'], EXECUTING: ['info', 'In progress'], RECONCILING: ['info', 'In progress'],
-  UNCERTAIN: ['attention', 'Checking status'], COMPLETED: ['success', 'Completed'], REFUNDED: ['attention', 'Refunded'], PARTIAL: ['attention', 'Partially completed'], FAILED: ['danger', 'Failed'],
+  UNCERTAIN: ['attention', 'Outcome unconfirmed'], COMPLETED: ['success', 'Completed'], REFUNDED: ['attention', 'Refunded'], PARTIAL: ['attention', 'Partially completed'], FAILED: ['danger', 'Failed'],
 };
 
 /**
@@ -507,8 +506,7 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
   const only = view.plan.length === 1 ? view.plan[0]! : null;
   const from = { phase: view.conversation?.phase ?? null, operation: only ? planValue(tr(only.amount), only.pair) || tr(only.action) : view.plan.length ? tr('{0} steps', view.plan.length) : null,
     network: only ? only.chain.split(' → ').map(side => tr(plainNetwork(side))).join(' → ') : null };
-  // Long operational statuses read as V2's short lines in the conversation, the plan card, the Canvas and the footer (`concise-text.ts`).
-  return <TextReplacements replace={CONCISE_TEXT}><div className={styles.frame} data-resizing={resizing || undefined} style={{ '--chat': `${hidden ? 0 : chatWidth}px` } as CSSProperties}>
+  return <div className={styles.frame} data-resizing={resizing || undefined} style={{ '--chat': `${hidden ? 0 : chatWidth}px` } as CSSProperties}>
   <div ref={root} className={styles.editor} data-canvas={open ? 'open' : 'closed'} data-chat={hidden ? 'collapsed' : undefined}>
     <section id={chatId} className={styles.chat} aria-label={tr('Conversation')} inert={hidden}>
       <header className={styles.head}>
@@ -574,5 +572,5 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
     {open && !privateMode && <div className={`app-shell ${styles.foot}`} data-v2-foot=""><CanvasHostsActionContext.Provider value={true}>{view.footer}</CanvasHostsActionContext.Provider></div>}
     {/* P03: the private Canvas's footer (its count, status and the current step's Review), drawn by the private workflow into this slot. */}
     {open && privateMode && <div ref={setPrivateFoot} className={`app-shell ${styles.foot}`} data-v2-foot=""/>}
-  </div></div></TextReplacements>;
+  </div></div>;
 }
