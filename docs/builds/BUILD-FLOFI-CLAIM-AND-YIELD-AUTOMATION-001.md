@@ -87,6 +87,11 @@ One round, read-only: security, workflow and liquidity. No blocker. 22 findings,
 The ones that mattered: a partial refund would have offered the full amount again; an old unproven collection blocked later ones; `/connections` did not check who is signed in; a node without inner instructions made a good Meteora
 transaction look divergent; one locked position blocked the owner's others. Not changed: the local (not hosted) Meteora action needs only its journal and its execution switch, exactly as Orca's.
 
+## One dependency patch
+
+Two high advisories against `ws` (GHSA-8862-65x6-997w, GHSA-25qv-j4h4-x525) began to block the supply-chain job while this build was being certified. They reach main as well. The three existing overrides move from 8.23.2 to the patched
+8.23.4; nothing else of the lockfile changes, and the policy and the audit pass again.
+
 ## What is not here
 
 - One Meteora pool. Positions in others are not listed, and FloFi says so when asked.
