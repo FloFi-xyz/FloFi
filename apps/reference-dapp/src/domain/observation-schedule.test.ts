@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it, vi } from 'vitest';
-import { OBSERVATION_DELAYS_MS, OBSERVATION_TIMEOUT_MS, observeUntilSettled } from './observation-schedule';
+import { followDelivery, OBSERVATION_DELAYS_MS, OBSERVATION_TIMEOUT_MS, observeUntilSettled } from './observation-schedule';
 
 describe('BUILD-FLOFI-EXECUTION-PERFORMANCE-001 observation schedule', () => {
   it('asks every 2 s for the first 30 s (as before), then backs off and keeps following for about four more minutes', () => {
@@ -62,5 +62,20 @@ describe('BUILD-FLOFI-EXECUTION-PERFORMANCE-001 observation schedule', () => {
   it('without a bound an observation is awaited as before; a timely answer is never cut short', async () => {
     const outcome = await observeUntilSettled(async () => 'done', value => value === 'done', { timeoutMs: 1_000 });
     expect(outcome).toEqual({ value: 'done', settled: true, observations: 1 });
+  });
+});
+
+describe('BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: following a bridge until its delivery is verified', () => {
+  it('stops at the first verified delivery, at the end of the bridge, or when the page shows something else', async () => {
+    const follow = async (answers: readonly { verdict: string; credit?: unknown }[], active = () => true) => { let reads = 0; await followDelivery(async () => answers[Math.min(reads++, answers.length - 1)]!, active); return reads; };
+    vi.useFakeTimers();
+    try {
+      const run = async (work: Promise<number>) => { await vi.runAllTimersAsync(); return work; };
+      expect(await run(follow([{ verdict: 'PENDING' }, { verdict: 'PENDING' }, { verdict: 'PENDING', credit: { level: 'CONFIRMED' } }]))).toBe(3);
+      expect(await run(follow([{ verdict: 'PENDING' }, { verdict: 'REFUNDED' }]))).toBe(2);
+      expect(await run(follow([{ verdict: 'PENDING' }], () => false))).toBe(0);
+      // One that never delivers ends with the shared schedule, never later.
+      expect(await run(follow([{ verdict: 'PENDING' }]))).toBe(OBSERVATION_DELAYS_MS.length + 1);
+    } finally { vi.useRealTimers(); }
   });
 });

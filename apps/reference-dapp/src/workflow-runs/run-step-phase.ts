@@ -8,12 +8,13 @@
  * Presentation only, client-safe (no server import): a phase is never authority, and nothing here signs, submits or retries.
  */
 import { bridgeObservationPhase, workflowProgress, type ExecutionPhase } from '../domain/execution-phase';
+import { STEP_DELIVERED } from '../domain/delivery-credit';
 import { EVM_NETWORKS } from '@defi-workflow-engine/action-registry';
 
 /** The network a delivery lands on, by CAIP-2 chain (FloFi's EVM mainnets; anything else is shown as its chain id). */
 export const networkLabel = (chain: string) => EVM_NETWORKS.of(chain)?.name ?? chain;
 type DeliveryLike = { readonly step: number; readonly chain: string; readonly state: string } | null | undefined;
-type RunLike = { readonly mode: string | null; readonly steps: readonly { readonly index: number; readonly state: string }[];
+type RunLike = { readonly mode: string | null; readonly steps: readonly { readonly index: number; readonly state: string; readonly code?: string | null }[];
   readonly groups: readonly { readonly steps: readonly [number, number]; readonly chain: string; readonly state: string; readonly delivery?: DeliveryLike }[] };
 
 /**
@@ -40,9 +41,11 @@ export function runStepPhase(run: RunLike, step: { readonly index: number; reado
   if (delivery.state === 'NOT_OBSERVED' && step.state === 'UNCERTAIN') return { phase: 'OUTCOME_UNKNOWN', network: null };
   return null;
 }
+/** BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: a bridge whose delivery arrived and only settles is not awaited any more. */
+const delivered = (run: RunLike, step: number) => { const s = run.steps.find(x => x.index === step); return s?.state === 'UNCERTAIN' && s.code === STEP_DELIVERED; };
 /** The group whose source batch is confirmed while its bridge's delivery is awaited: the source and destination networks, else null. */
 export function awaitedDelivery(run: RunLike): { readonly source: string; readonly destination: string; readonly step: number } | null {
-  const g = run.groups.find(x => x.delivery?.state === 'AWAITING_DESTINATION' && (x.state === 'SUBMITTED' || x.state === 'UNCERTAIN'));
+  const g = run.groups.find(x => x.delivery?.state === 'AWAITING_DESTINATION' && (x.state === 'SUBMITTED' || x.state === 'UNCERTAIN') && !delivered(run, x.delivery.step));
   return g?.delivery ? { source: networkLabel(g.chain), destination: networkLabel(g.delivery.chain), step: g.delivery.step } : null;
 }
 /** "X of N steps completed": reconciled steps only (never a group, a transaction or a submitted step). */

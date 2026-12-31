@@ -21,6 +21,7 @@
  * Only a whole sequence of steps each runtime can serve on its own is a sequence. A workflow one of FloFi's composition runtimes serves as a
  * whole (Supply → Borrow → Swap, the Solana Swap → Orca position, the engineering graphs, anything with resource edges) keeps its existing path.
  */
+import { creditAllows, type DeliveryCredit } from './delivery-credit.ts';
 import { NATIVE_ETH } from './public-testnet-swap';
 import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import { formatAssetAmount, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
@@ -53,6 +54,10 @@ export type CompletedStep = {
   readonly supplyReceipt?: import('./aave-receipt').AaveReceipt; readonly nodeId: string; readonly node: string; readonly received: string | null; readonly runKey: string | null;
   /** The runtime that executed the step (its durable record is read back by `runKey` after a refresh; BUILD AAVE-V3-EXPANSION-001). */ readonly kind?: string;
   /** The wallet that executed it, from its own record: a later step of the sequence continues only with that wallet. */ readonly owner?: string;
+  /**
+   * BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: set while this bridge is not reconciled: its delivery is verified, and this is what the steps after it may count on. Such a step is not completed
+   * and is never shown as one; the next step runs on `received`.
+   */ readonly settling?: DeliveryCredit;
   readonly allocations?: readonly { readonly fundedBy: number; readonly input: SequenceAsset; readonly used: string }[] };
 
 const financial = (workflow: Workflow) => workflow.nodes.filter(node => !node.actionType.startsWith('mock-'));
@@ -275,6 +280,11 @@ export function sequenceCursor(sequence: WorkflowSequence, completed: readonly C
   const cursor = Math.max(0, Math.min(completed.length, sequence.steps.length - 1));
   return { cursor, finished, before: completed.slice(0, cursor) };
 }
+/**
+ * Whether a step whose own run reconciled counts as completed while a bridge before it still settles. `next`: the step after it. The last one never does, so a workflow is complete only once every step of it
+ * is; any other hands over to a step that may have nothing to do with the delivery, which needs more than its depth on chain, and never to another bridge, whose runtime still shows the one that settles.
+ */
+export const mayComplete = (completed: readonly CompletedStep[], next: SequenceStep | undefined): boolean => completed.every(done => !done.settling || next !== undefined && next.projection.nodes[0]?.actionType !== 'asset.bridge' && creditAllows(done.settling, null, new Date(done.settling.at)));
 /** The workflow the step's runtime receives, bound only by what the steps before it delivered (null: the bound is refused or unprovable). */
 export function stepRuntimeWorkflow(step: SequenceStep, before: readonly CompletedStep[], context: ReviewContext): { readonly bound: string | null; readonly workflow: Workflow | null } {
   const bound = boundAmount(step, before);

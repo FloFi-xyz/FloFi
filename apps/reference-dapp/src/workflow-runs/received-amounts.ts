@@ -8,7 +8,10 @@
  */
 import { assetKey } from '../delegation/steps.ts';
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
-import type { BoundResolution, RunStepRecord } from './pg-store.ts';
+import { evmNativeNetwork } from '@defi-workflow-engine/workflow-contracts';
+import { consumption, type WorkflowBinding } from '../engine/workflow-bindings';
+import { creditAllows, creditedRecord, creditOf, exactSpend, STEP_DELIVERED, type StepCredit } from '../domain/delivery-credit.ts';
+import type { BoundResolution, RunStepRecord, StepOutcome } from './pg-store.ts';
 
 /** BUILD-FLOFI-MAYAN-INTEGRATION-001: `MAYAN_CCTP_V2_V1` proves a Mayan delivery (the Base redemption of the run's own CCTP message) as Relay's proof does. */
 /** BUILD-FLOFI-MULTICHAIN-AUTOMATION-001: `MAYAN_SWIFT_V2_V1` proves a Mayan Swift delivery (the pinned Swift contract fulfilled the run's own order hash). */
@@ -43,16 +46,104 @@ export function amountsAvailable(outcome: { readonly flow: string | null; readon
   return outcome.received.filter(fact => fact.asset === asset && (!required || proofAccepted(outcome.flow, fact.orderProof)));
 }
 
+/**
+ * BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: what a step delivered, for the steps after it: its reconciled outcome, or the verified delivery of a bridge that is not reconciled yet. Null when nothing
+ * of it may be counted on. How much a later step may take of it, and when, is `earlierStepsAllow`.
+ */
+export function fundingOutcome(step: Pick<RunStepRecord, 'state' | 'outcome'> | undefined): StepOutcome | null {
+  if (step?.state !== 'UNCERTAIN') return step?.outcome ?? null;
+  const credit = creditOf(step.outcome?.credit);
+  return step.outcome && credit && credit.level !== 'LOST' ? { ...step.outcome, received: (step.outcome.credit as StepCredit).received as readonly FlowAmount[] } : step.outcome;
+}
+/** What a step takes of each earlier step's delivery: the exact amount (`exactSpend`), or null where it is not exact. A producer that is not named is one the step takes nothing of. */
+export type Taken = ReadonlyMap<number, string | null>;
+export function takenBy(action: string | undefined, bound: BoundResolution | null): Taken {
+  const all = bound ? [bound, ...bound.additional ?? []] : [], taken = new Map<number, string | null>();
+  for (const { amountFrom, asset, used } of all) taken.set(amountFrom, all.length > 1 || !action ? null
+    : exactSpend({ action, chain: asset.chainId, address: EVM_NATIVE.test(asset.address) ? null : asset.address, amount: used }, evmNativeNetwork(asset.chainId)?.wrapped ?? null));
+  return taken;
+}
+const EVM_NATIVE = /^0xe{40}$/i;
+/**
+ * Whether step `k` may be asked of its owner while an earlier bridge is not reconciled yet: every step before it is reconciled, or delivered enough for what step `k` takes. `WAIT`: a bridge
+ * is still on its way there. `NO`: a step before it never ran, or failed.
+ */
+export function earlierStepsAllow(steps: readonly RunStepRecord[], k: number, taken: Taken, now: Date): 'YES' | 'WAIT' | 'NO' {
+  const open = steps.filter(step => step.stepIndex < k && step.state !== 'RECONCILED');
+  if (open.some(step => step.state !== 'UNCERTAIN')) return 'NO';
+  // What the wallet holds beside a delivery is known only until something is taken of it: a later step that takes of the same one never counts as exact.
+  const takenBefore = (producer: number) => steps.some(step => step.stepIndex < k && step.bound && [step.bound, ...step.bound.additional ?? []].some(b => b.amountFrom === producer));
+  return open.every(step => step.code === STEP_DELIVERED && creditAllows(creditOf(step.outcome?.credit), takenBefore(step.stepIndex) ? null : taken.get(step.stepIndex) ?? null, now)) ? 'YES' : 'WAIT';
+}
+/** The same for a step that is not resolved yet: whether what its bindings would take now allows it. */
+export function stepMayStart(composed: { readonly bindings: readonly WorkflowBinding[]; readonly steps: readonly { readonly strategy: { readonly action: string } }[] }, k: number, steps: readonly RunStepRecord[], now: Date): boolean {
+  const resolutions: BoundResolution[] = [];
+  for (const binding of composed.bindings.filter(b => b.step === k)) {
+    const amount = resolveBoundAmount(steps, k, binding);
+    if (!amount.ok) return false;
+    resolutions.push({ amountFrom: binding.amountFrom, asset: binding.asset, cap: binding.cap, received: amount.received.toString(), used: amount.used.toString() });
+  }
+  const bound = resolutions[0] ? { ...resolutions[0], ...resolutions.length > 1 ? { additional: resolutions.slice(1) } : {} } : null;
+  return earlierStepsAllow(steps, k, takenBy(composed.steps[k]?.strategy.action, bound), now) === 'YES';
+}
+/** The refusal of a wallet request while an earlier bridge does not allow it (any more): a wait, never a stop. */
+export const DELIVERY_SETTLING = 'WORKFLOW_DELIVERY_SETTLING';
+/** A step before `k` that failed after the run went past it: nothing after it is asked for, and the run stops. */
+export const failedBefore = (steps: readonly RunStepRecord[], k: number): RunStepRecord | null => steps.find(s => s.stepIndex < k && s.state === 'FAILED') ?? null;
+export const EARLIER_STEP_FAILED = 'WORKFLOW_EARLIER_STEP_FAILED';
+export const deliverySettlingRefusal = (steps: readonly RunStepRecord[], step: Pick<RunStepRecord, 'stepIndex' | 'bound' | 'strategy'>, now: Date): string | null => failedBefore(steps, step.stepIndex) ? EARLIER_STEP_FAILED
+  : steps.some(s => s.stepIndex < step.stepIndex && s.state === 'UNCERTAIN') && earlierStepsAllow(steps, step.stepIndex, takenBy(step.strategy?.action, step.bound), now) !== 'YES' ? DELIVERY_SETTLING : null;
+
+/**
+ * How much of a reconciled producer's delivery a bound step `k` takes: only the producer's reconciled RECEIVED facts that carry the proof their flow
+ * requires (`amountsAvailable`: a Bitcoin-origin delivery only with its own verified, final, order-bound credit), less what earlier consumers of the
+ * same delivery reserved or proved they spent, by the binding's consumption rule (`consumption`). Never a quote, an expected or a minimum output.
+ */
+export function resolveBoundAmount(steps: readonly RunStepRecord[], k: number, binding: Pick<WorkflowBinding, 'amountFrom' | 'asset' | 'cap' | 'exact' | 'consume' | 'bps'>):
+  { readonly ok: true; readonly received: bigint; readonly used: bigint } | { readonly ok: false; readonly code: string } {
+  const producer = steps[binding.amountFrom], outcome = fundingOutcome(producer);
+  // BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: a bridge that delivered and is not reconciled yet counts too; whether step `k` may take it now is decided on what it takes (`earlierStepsAllow`).
+  if (!producer || !outcome || producer.state !== 'RECONCILED' && !(producer.state === 'UNCERTAIN' && outcome.received.length)) return { ok: false, code: 'WORKFLOW_BINDING_PRODUCER_NOT_RECONCILED' };
+  const key = assetKey({ chain: binding.asset.chainId, address: binding.asset.address });
+  const received = amountsAvailable(outcome, key).reduce((sum, r) => sum + BigInt(r.amount), 0n);
+  // One reconciled delivery is a finite funding budget across all its consumers. Reserve an earlier consumer's approved maximum
+  // unless its reconciled record proves it spent less; missing spend evidence must never unlock the owner's unrelated balance.
+  const consumed = steps.filter(previous => previous.stepIndex < k && previous.bound).reduce((sum, previous) => {
+    const prior = [previous.bound!, ...previous.bound!.additional ?? []].filter(resolution => resolution.amountFrom === binding.amountFrom &&
+      assetKey({ chain: resolution.asset.chainId, address: resolution.asset.address }) === key);
+    if (!prior.length) return sum;
+    const reserved = prior.reduce((total, resolution) => total + BigInt(resolution.used), 0n);
+    const facts = previous.outcome?.spent.filter(fact => fact.asset === key) ?? [];
+    const spent = facts.reduce((total, fact) => total + BigInt(fact.amount), 0n);
+    return sum + (facts.length && spent < reserved ? spent : reserved);
+  }, 0n);
+  // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: a Batch Payment leg pays exactly its amount, never less (a new Review is needed instead).
+  // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001: the binding's consumption mode (all, a share or a fixed amount of THIS delivery) is applied here.
+  const taken = consumption(binding, received, received > consumed ? received - consumed : 0n);
+  return taken.ok ? { ok: true, received, used: taken.amount } : { ok: false, code: taken.code };
+}
+
 export function missingDeliveryProof(binding: Pick<BoundResolution, 'amountFrom' | 'asset'>, steps: readonly RunStepRecord[]): boolean {
-  const producer = steps[binding.amountFrom];
+  const producer = steps[binding.amountFrom], outcome = fundingOutcome(producer);
   const asset = assetKey({ chain: binding.asset.chainId, address: binding.asset.address });
-  const flow = producer?.outcome?.flow ?? producer?.flow ?? null;
-  return proofRequired(flow, asset) && !producer?.outcome?.received.some(fact => fact.asset === asset && proofAccepted(flow, fact.orderProof));
+  const flow = outcome?.flow ?? producer?.flow ?? null;
+  return proofRequired(flow, asset) && !outcome?.received.some(fact => fact.asset === asset && proofAccepted(flow, fact.orderProof));
 }
 
 export function boundDeliveryRefusal(bound: BoundResolution | null, steps: readonly RunStepRecord[]): string | null {
-  return bound && [bound, ...bound.additional ?? []].some(binding => missingDeliveryProof(binding, steps))
+  // An amount resolved from a delivery that was still settling holds only while the step before it still proves at least that much.
+  const less = ({ amountFrom, asset, received }: Pick<BoundResolution, 'amountFrom' | 'asset' | 'received'>) => steps[amountFrom]?.outcome?.kind === 'OWNER_RUN' && amountsAvailable(fundingOutcome(steps[amountFrom]),
+    assetKey({ chain: asset.chainId, address: asset.address })).reduce((sum, fact) => sum + BigInt(fact.amount), 0n) < BigInt(received);
+  return bound && [bound, ...bound.additional ?? []].some(binding => missingDeliveryProof(binding, steps) || less(binding))
     ? 'WORKFLOW_BINDING_NOTHING_RECEIVED' : null;
+}
+
+/** What a bridge record that is not reconciled yet delivered, by the same reading as when it is; null when nothing of it may be counted on. */
+export function creditedAmounts(record: unknown): (OwnerAmounts & { readonly credit: StepCredit }) | null {
+  const credited = creditedRecord(record);
+  if (!credited) return null;
+  const amounts = credited.record.format === 'flofi.bitcoin-bridge-run.v1' ? bitcoinOriginAmounts(credited.record, true) : amountsFromOwnerRecord(credited.record);
+  return amounts.received.length ? { ...amounts, credit: { ...credited.credit, received: amounts.received } } : null;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -209,11 +300,11 @@ const deliveredAddress = (chain: string, token: string): string | null => token 
  * reviewed asset and at least the reviewed minimum counts, and then exactly `destination.amount` (the credit verified on chain): never
  * `expectedOutput` or `minimumOutput`. A pending, refunded, not executed or divergent run delivered nothing a step may spend.
  */
-export function bitcoinOriginAmounts(record: Record<string, unknown>): OwnerAmounts {
+export function bitcoinOriginAmounts(record: Record<string, unknown>, /** A verified delivery whose deposit still gains confirmations (`creditedRecord`): no evidence exists yet. */ credited = false): OwnerAmounts {
   const none: OwnerAmounts = { spent: [], received: [] };
   if (record.format !== 'flofi.bitcoin-bridge-run.v1' || record.verdict !== 'RECONCILED' || !isObject(record.review) || !isObject(record.source)
-      || !isObject(record.destination) || !isObject(record.evidence)) return none;
-  const review = record.review, source = record.source, d = record.destination, evidence = record.evidence;
+      || !isObject(record.destination) || !credited && !(isObject(record.evidence) && typeof record.evidence.bundleHash === 'string' && record.evidence.bundleHash)) return none;
+  const review = record.review, source = record.source, d = record.destination;
   const destination = isObject(review.destination) ? review.destination : null, output = isObject(review.output) ? review.output : null;
   if (!destination || !output || typeof destination.chainId !== 'string' || typeof review.recipient !== 'string' || typeof d.token !== 'string'
       || typeof d.recipient !== 'string' || typeof d.chainId !== 'string') return none;
@@ -221,8 +312,7 @@ export function bitcoinOriginAmounts(record: Record<string, unknown>): OwnerAmou
   const same = (a: string, b: string) => evm ? a.toLowerCase() === b.toLowerCase() : a === b;
   const amount = units(d.amount), minimum = units(review.minimumOutput), sats = units(review.amountSats);
   const reviewedToken = output.kind === 'NATIVE' ? 'native' : typeof output.address === 'string' ? output.address : null;
-  if (source.final !== true || d.final !== true || d.orderBound !== true || typeof evidence.bundleHash !== 'string' || !evidence.bundleHash
-      || d.chainId !== chain || output.chainId !== chain || !reviewedToken || !same(d.token, reviewedToken) || !same(d.recipient, review.recipient)
+  if (source.final !== true || d.final !== true || d.orderBound !== true || d.chainId !== chain || output.chainId !== chain || !reviewedToken || !same(d.token, reviewedToken) || !same(d.recipient, review.recipient)
       || !amount || !minimum || BigInt(amount) < BigInt(minimum)) return none;
   const address = deliveredAddress(chain, d.token);
   if (!address) return none;

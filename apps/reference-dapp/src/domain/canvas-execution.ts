@@ -129,7 +129,7 @@ const provenDelivery = (units: string | null | undefined, { output, ownerReceive
   const amount = output && units ? simulationAmount(units, output.decimals) : null;
   return amount ? { received: { amount, unit: null, label: ownerReceives === false ? 'Delivered' : 'You received' } } : {};
 };
-type SequenceLike = { readonly steps: readonly ({ readonly nodeId: string } & Delivers)[]; readonly cursor: number; readonly completed: readonly { readonly received?: string | null }[]; readonly finished: boolean };
+type SequenceLike = { readonly steps: readonly ({ readonly nodeId: string } & Delivers)[]; readonly cursor: number; readonly completed: readonly { readonly received?: string | null; readonly settling?: unknown }[]; readonly finished: boolean };
 /**
  * A step-by-step workflow: its completed steps (reconciled records) are done; its current step is its runtime's lifecycle when that lifecycle is
  * the current step's own (its single step is the current node); every other step waits. Null until a step was requested or completed.
@@ -146,7 +146,8 @@ export function sequenceCanvasExecution(workflow: CanvasWorkflow, sequence: Sequ
   if (!sequence.completed.length && !ownLive && !held) return null;
   const nodes: Record<string, CanvasNodeExecution> = {};
   sequence.steps.forEach((step, index) => {
-    nodes[step.nodeId] = index < sequence.completed.length ? { visual: 'done', phase: 'RECONCILED', text: text('Reconciled'), ...provenDelivery(sequence.completed[index]!.received, step) }
+    nodes[step.nodeId] = sequence.completed[index]?.settling ? { visual: visualOfPhase('DELIVERED_SETTLING'), phase: 'DELIVERED_SETTLING', text: text(EXECUTION_PHASE_LABEL.DELIVERED_SETTLING) }
+      : index < sequence.completed.length ? { visual: 'done', phase: 'RECONCILED', text: text('Reconciled'), ...provenDelivery(sequence.completed[index]!.received, step) }
       : ownLive && step.nodeId === current?.nodeId ? lifecycleNodeExecution(ownLive, ownLive.steps[0]!) : held?.step === index ? heldNode(held) : WAITING;
   });
   // A step-by-step workflow between steps is not a result: it is final once every step completed, or its current run ended needing attention.

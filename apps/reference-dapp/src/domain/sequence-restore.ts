@@ -10,7 +10,9 @@
  * treated as done. Pure apart from the injected reader.
  */
 import { restoredSupply } from './aave-receipt';
-import { deliveredByRecord, fundingAllocations, sameStepNode, SEQUENCE_RUNTIMES, type CompletedStep, type WorkflowSequence } from './workflow-sequence';
+import { evmNativeNetwork } from '@defi-workflow-engine/workflow-contracts';
+import { creditAllows, creditedRecord, exactSpend, type DeliveryCredit } from './delivery-credit.ts';
+import { boundAmount, deliveredByRecord, fundingAllocations, mayComplete, sameStepNode, SEQUENCE_RUNTIMES, type CompletedStep, type WorkflowSequence } from './workflow-sequence';
 import type { Workflow } from './initial-workflow';
 
 /**
@@ -172,6 +174,21 @@ export function completedByRecord(kind: string, record: unknown, workflowId: str
   return final && Boolean(workflow) && workflow!.workflowId === workflowId && Array.isArray(workflow!.nodes) &&
     workflow!.nodes.some(node => isObject(node) && node.nodeId === nodeId);
 }
+/** No credit is too old at this time. */
+const ANY_AGE = new Date(0);
+/**
+ * BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: whether bridge step `index` hands over to the next one before it reconciles: its own record holds a verified delivery that is enough for exactly what
+ * the next step takes (`delivery-credit.ts`), read lately enough at `now`. One bridge at a time, never the last step, and never to another bridge, whose runtime still shows this one.
+ */
+export function settlingHandover(kind: string, record: unknown, sequence: Pick<WorkflowSequence, 'steps'>, index: number, completed: readonly CompletedStep[], now = new Date()): { readonly received: string; readonly settling: DeliveryCredit } | null {
+  const step = sequence.steps[index], next = sequence.steps[index + 1], node = next?.projection.nodes[0], credited = kind === 'universal' || kind === 'router' ? creditedRecord(record) : null;
+  if (!step || !next || !node || !credited || node.actionType === 'asset.bridge' || completed.slice(0, index).some(done => done.settling)) return null;
+  const received = deliveredByRecord(kind, credited.record, step.output);
+  if (!received || received === '0') return null;
+  const takes = next.funding.length === 1 && next.fundedBy === index ? boundAmount(next, [...completed.slice(0, index), { nodeId: step.nodeId, node: '', received, runKey: null }]) : null;
+  const exact = takes && next.input ? exactSpend({ action: node.actionType, chain: next.chainId, address: next.input.address, amount: takes }, evmNativeNetwork(next.chainId)?.wrapped ?? null) : null;
+  return creditAllows(credited.credit, exact, now) ? { received, settling: credited.credit } : null;
+}
 /** The wallet that executed a step, from the runtime's own durable record (lower-case EVM address or Solana key); null when not recorded. */
 export function ownerByRecord(kind: string, record: unknown): string | null {
   if (!isObject(record)) return null;
@@ -199,7 +216,7 @@ export function payerByRecord(kind: string, record: unknown): string | null {
  * the restoration there. `unreadable` is true when it stopped because a record could not be read (retry; never treat the step as new).
  */
 export async function proveCompletions(stored: readonly StoredCompletion[], workflow: Workflow, sequence: WorkflowSequence | null,
-  read: RecordReader): Promise<{ readonly proven: CompletedStep[]; readonly unreadable: boolean;
+  read: RecordReader, /** The step after them has a run of its own: a credit that only grew old still stands. */ goneOn = false): Promise<{ readonly proven: CompletedStep[]; readonly unreadable: boolean;
   /** Whether the run of the record it stopped at is still open; absent when that record could not be read, which says nothing about it. */ readonly open?: boolean;
   /** KAN-126: the record permits fresh simulation after non-execution or a proven full refund. */ readonly released?: true; readonly refund?: RefundState;
   /** The record it stopped at opens only with its own wallet's sign-in, or will not end by itself without it; absent when the read itself failed. */ readonly signIn?: true }> {
@@ -213,6 +230,14 @@ export async function proveCompletions(stored: readonly StoredCompletion[], work
     try { record = await read(item.kind, item.runKey, step.chainId, step.projection); }
     catch (cause) { return { proven, unreadable: true, ...cause instanceof Error && cause.message === RECORD_NEEDS_SIGN_IN ? { signIn: true as const } : {} }; }
     if (record === null || record === undefined) return { proven, unreadable: true };
+    // BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: a bridge that delivered and still settles is where it was before the page was left: the next step goes on.
+    const original = isObject(record) ? recordWorkflow(record) : null, early = original?.workflowId === workflow.workflowId && Array.isArray(original.nodes) && original.nodes.some(n => isObject(n) && n.nodeId === item.nodeId)
+      ? settlingHandover(item.kind, record, sequence, index, proven, goneOn ? ANY_AGE : undefined) : null;
+    if (early) {
+      const owner = ownerByRecord(item.kind, record);
+      proven.push({ nodeId: item.nodeId, node: item.node, ...early, runKey: item.runKey, kind: item.kind, ...owner ? { owner } : {}, allocations: fundingAllocations(step, proven) });
+      continue;
+    }
     if (!completedByRecord(item.kind, record, workflow.workflowId, item.nodeId)) {
       const refund = bridgeRefundState(item.kind, record);
       if (refund) {
@@ -225,6 +250,8 @@ export async function proveCompletions(stored: readonly StoredCompletion[], work
       return { proven, unreadable: true, open: openRecord(record), ...refund ? { refund } : {},
         ...released ? { released: true as const } : stalledBridge(item.kind, record) ? { signIn: true as const } : {} };
     }
+    // It ran and is done; it counts as the workflow's progress once the bridge before it does.
+    if (!mayComplete(proven, sequence.steps[index + 1])) return { proven, unreadable: true, open: true };
     const received = deliveredByRecord(item.kind, record, step.output), owner = ownerByRecord(item.kind, record);
     const funds = sequence.steps.some(later => later.funding.some(funding => funding.fundedBy === index));
     const mismatch = item.received !== null && received !== item.received;

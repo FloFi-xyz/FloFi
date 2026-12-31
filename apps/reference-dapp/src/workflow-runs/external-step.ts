@@ -66,22 +66,24 @@ function destinationRefusal(flow: string, record: unknown, wallets: RunRecord['w
 /** Older owner proposals have an ordinary workflow ID. Apply the same wallet, flow, claim time and exact reviewed hash used by observation. */
 export async function loadedOwnerStepDeliveryRefusal(db: Database, input: {
   readonly tenantId: string; readonly flow: string; readonly owner: string; readonly createdAt: Date; readonly workflowId: string;
-  readonly load: () => Promise<unknown>;
+  readonly load: () => Promise<unknown>; readonly now?: Date;
 }): Promise<string | null> {
-  const [{ createPgWorkflowRunStore }, { boundDeliveryRefusal }] = await Promise.all([import('./pg-store.ts'), import('./received-amounts.ts')]);
+  const [{ createPgWorkflowRunStore }, { boundDeliveryRefusal, deliverySettlingRefusal, EARLIER_STEP_FAILED }] = await Promise.all([import('./pg-store.ts'), import('./received-amounts.ts')]);
   const store = createPgWorkflowRunStore(db, input.tenantId);
   const steps = await store.loadedBoundSteps(input.owner, input.flow, input.createdAt);
   if (!steps.length) return null;
   const record = await input.load();
   const hashes = new Set(recordWorkflows(record).filter(w => w.workflowId === input.workflowId).map(stepHash));
-  for (const step of steps) {
-    if (!step.workflowHash || !hashes.has(step.workflowHash)) continue;
+  // The same step of a workflow that goes on speaks for the request, not the one a stopped workflow left behind.
+  const same = steps.filter(step => step.workflowHash && hashes.has(step.workflowHash)), open = same.filter(step => step.state !== 'BLOCKED' && step.code !== EARLIER_STEP_FAILED);
+  for (const step of open.length ? open : same) {
     if (input.flow === 'crosschain-universal') {
       const run = await store.byId(step.runId);
       const refusal = run ? destinationRefusal(input.flow, record, run.wallets) : null;
       if (refusal) return refusal;
     }
-    const refusal = boundDeliveryRefusal(step.bound, await store.steps(step.runId));
+    // BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: read at every wallet request, so a delivery the network took back holds the step here.
+    const all = await store.steps(step.runId), refusal = deliverySettlingRefusal(all, step, input.now ?? new Date()) ?? boundDeliveryRefusal(step.bound, all);
     if (refusal) return refusal;
   }
   return null;

@@ -42,6 +42,9 @@ export function panelPresentation(input: { readonly status: string; readonly pro
   const progress = input.progress ?? {}, status = String(progress.status ?? input.status);
   const cs = progress.conversationState && typeof progress.conversationState === 'object' ? progress.conversationState as Record<string, unknown> : null;
   const state = cs ? String(cs.state ?? '') : '', reason = cs ? String(cs.reason ?? '') : '', final = cs?.final === true;
+  const run = progress.workflowRun && typeof progress.workflowRun === 'object' ? progress.workflowRun as Record<string, unknown> : null;
+  /** Whether a step of it reconciled; a run whose steps are not shared here says nothing against it. */
+  const reconciled = !run || !Array.isArray(run.steps) || !run.steps.length || run.steps.some(step => (step as { state?: unknown } | null)?.state === 'RECONCILED');
   const ACTIONS: Record<string, [string, string]> = { swap: ['swap', 'troca'], bridge: ['bridge', 'ponte'], transfer: ['transfer', 'transferência'], supply: ['supply', 'depósito'],
     borrow: ['borrow', 'empréstimo'], repay: ['repayment', 'pagamento'], withdraw: ['withdrawal', 'saque'], add_liquidity: ['liquidity', 'liquidez'] };
   const named = input.action ? ACTIONS[input.action] ?? [input.action, input.action] : null;
@@ -95,7 +98,8 @@ export function panelPresentation(input: { readonly status: string; readonly pro
         'A carteira foi chamada para enviar este lote. Reabra a FloFi neste navegador para a carteira informá-lo; nunca assine de novo.')
         : t('FloFi follows the network and reconciles automatically. Nothing is sent again.', 'A FloFi acompanha a rede e reconcilia automaticamente. Nada é enviado de novo.'),
       t('In progress', 'Em andamento'), false, reason === 'WALLET_BATCH_REPORT_PENDING');
-    case 'PARTIALLY_EXECUTED': return make('ATTENTION', t('Partially completed', 'Parcialmente concluído'), leftOut
+    case 'PARTIALLY_EXECUTED': return make('ATTENTION', t('Partially completed', 'Parcialmente concluído'), !reconciled
+      ? t('An earlier step was already sent, and FloFi keeps checking it. Check what stopped before any other action.', 'Uma etapa anterior já foi enviada, e a FloFi continua verificando-a. Verifique o que parou antes de qualquer outra ação.') + (leftOut ? ` ${leftOut}` : '') : leftOut
       ? `${t('Some steps reconciled and stay done.', 'Algumas etapas foram reconciliadas e continuam feitas.')} ${leftOut}`
       : t('Some steps reconciled and stay done. Check what stopped before any other action.',
         'Algumas etapas foram reconciliadas e continuam feitas. Verifique o que parou antes de qualquer outra ação.'), t('Partially completed', 'Parcialmente concluído'), final, !final);
@@ -480,6 +484,7 @@ export function panelMain(settings: PanelSettings, trustedUrl: typeof trustedFlo
     AWAITING_OWNER: ['Awaiting your signature', 'Aguardando sua assinatura'], DELEGATED: ['Authorized', 'Autorizado'], RECONCILED: ['Reconciled', 'Reconciliado'],
     FAILED: ['Failed', 'Falhou'], REFUNDED: ['Refunded', 'Reembolsado'], UNCERTAIN: ['Outcome unknown: never sent again', 'Resultado desconhecido: nunca reenviado'], SKIPPED: ['Not run', 'Não executado'],
     BLOCKED: ['Blocked', 'Bloqueado'] };
+  const STEP_DELIVERED: [string, string] = ['Delivered, awaiting final confirmation', 'Entregue, aguardando confirmação final'];
   // `SKIPPED` means never ran (workflow-runs/state-machine.ts), e.g. the remaining steps of an ended run.
 
   function render() {
@@ -524,7 +529,7 @@ export function panelMain(settings: PanelSettings, trustedUrl: typeof trustedFlo
     if (runSteps.length) {
       const list = el('ul', undefined, 'runs');
       for (const step of runSteps) {
-        const status = String(stepStatus(step)), words = STEP_STATE[status];
+        const status = String(stepStatus(step)), words = status === 'UNCERTAIN' && step.code === 'STEP_DELIVERED' ? STEP_DELIVERED : STEP_STATE[status];
         const row = el('li', `${L('Step', 'Etapa')} ${Number(step.index) + 1} · ${String(step.action)} · ${words ? L(words[0], words[1]) : status}`), link = stepReceipt(step);
         if (link) row.append(button(L('View receipt', 'Ver recibo'), () => { void openLink(link).catch(() => { view.error = 'OPEN_LINK_REFUSED'; render(); }); }));
         list.append(row);

@@ -2412,7 +2412,7 @@ export const DOCS: Readonly<Record<SiteLanguage, { readonly pages: readonly DocP
        {
         "kind": "p",
         "text": [
-         "A list of steps is approved once and executed in order: each step gets its own fresh simulation, Review and wallet signature, and starts only after the previous step reconciled on chain. A step that cannot run (a disabled flow, a network or asset FloFi does not support) stops the workflow before anything new is submitted, and steps already reconciled stay done. The existing Base Sepolia supply → borrow → swap lending composition has a dedicated implementation. Where a deployment does not run workflows, a list is refused with ",
+         "A list of steps is approved once and executed in order: each step gets its own fresh simulation, Review and wallet signature, and starts only after the previous step is confirmed on chain. A step that cannot run (a disabled flow, a network or asset FloFi does not support) stops the workflow before anything new is submitted, and steps already reconciled stay done. The existing Base Sepolia supply → borrow → swap lending composition has a dedicated implementation. Where a deployment does not run workflows, a list is refused with ",
          {
           "code": "WORKFLOW_RUNS_NOT_ENABLED"
          },

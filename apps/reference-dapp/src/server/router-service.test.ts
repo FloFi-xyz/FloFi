@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** BUILD-ROUTER-001 router service on MOCKED in-process Base/Arbitrum chains and loopback providers: no network, no key, no send path. */
+import { amountsFromOwnerRecord, creditedAmounts } from '../workflow-runs/received-amounts.ts';
 import { appendFile, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -404,6 +405,15 @@ describe('BUILD-ROUTER-001 asynchronous execution and destination reconciliation
     expect(done.evidence!.transactions.map(t => t.step)).toEqual(['APPROVAL', 'DEPOSIT', 'FILL']);
     expect(h.counters.sends).toBe(2);
     expect(routerNeedsObservation(done)).toBe(false);
+  });
+  it('BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: a fill verified at depth says what the next step may count on; the run still reconciles only at its safe heads', async () => {
+    const { service, h } = await setup(), w = workflow(), run = await reviewed(service, w);
+    await deposit(service, h, run.id, w);
+    const observed = await until(service, h, run.id, 'DESTINATION_OBSERVED', 3);
+    expect(observed).toMatchObject({ verdict: 'PENDING', evidence: null, destination: { safe: false }, credit: { level: 'CONFIRMED' } });
+    expect(amountsFromOwnerRecord(observed).received).toEqual([]);
+    expect(creditedAmounts(observed)).toMatchObject({ recipient: ROUTER_OWNER, received: [{ amount: observed.destination!.transferAmount }] });
+    expect(creditedAmounts(await until(service, h, run.id, 'RECONCILED', 5))).toBeNull();
   });
   it('Across direct route reconciles the same way and pays no integrator fee', async () => {
     const { service, h } = await setup(), w = workflow({ routing: 'ACROSS', recipient: ROUTER_RECIPIENT }), run = await reviewed(service, w);

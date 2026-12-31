@@ -23,7 +23,7 @@ import { observeWalletNonce, walletNonceRefusal } from '../domain/wallet-nonce';
 import { useSettlementSync, useVisiblePoll } from './settlement-sync';
 import { lostSubmission, SETTLEMENT_SYNC_MS, submissionUnanswered } from '../domain/settlement-sync';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
-import { HELD_FOLLOW_MS, OBSERVATION_TIMEOUT_MS, observationTransient, observeUntilSettled } from '../domain/observation-schedule';
+import { followDelivery, HELD_FOLLOW_MS, OBSERVATION_TIMEOUT_MS, observationTransient, observeUntilSettled } from '../domain/observation-schedule';
 import type { useRouter } from './router-store';
 import type { DiscoveryResult } from '../server/universal-router/discovery';
 import type { UniversalRecord, UniversalWalletDiagnostic } from '../server/universal-router/types';
@@ -87,10 +87,12 @@ function readPointer(): Pointer | null {
   } catch { return null; }
 }
 
-export function UniversalRouterProvider({ children, automationId, approvalDestination = null }: { children: ReactNode; automationId?: string | null;
+export function UniversalRouterProvider({ children, automationId, approvalDestination = null, approving = false }: { children: ReactNode; automationId?: string | null;
+  /** The step of an approved workflow run: the steps after it are the run's, not this page's. */ readonly approving?: boolean;
   approvalDestination?: { readonly workflowId: string; readonly address: string } | null }) {
   const { t: tr } = useLocale();
-  const { runtimeWorkflow } = useWorkflow(), wallet = useBuild009Wallet(), solana = useJupiter();
+  const { runtimeWorkflow, sequence } = useWorkflow(), wallet = useBuild009Wallet(), solana = useJupiter();
+  const stepWaits = approving || Boolean(sequence && sequence.cursor < sequence.steps.length - 1);
   const [record, setRecord] = useState<UniversalRecord | null>(null), [discovery, setDiscovery] = useState<DiscoveryResult | null>(null);
   const [busy, setBusy] = useState(false), [signing, setSigning] = useState(false), [error, setError] = useState<string | null>(null);
   const [correlationId, setCorrelationId] = useState<string | null>(null);
@@ -341,13 +343,17 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
    */
   async function poll(eco: UniversalEcosystem, id: string) {
     const shown = () => mountedRef.current && visibleRun.current === id, until = Date.now() + HELD_FOLLOW_MS;
-    following.current++;
-    await observeUntilSettled(async () => {
+    const read = async () => {
       const observed = await universalObserve(eco, id); if (!observed.ok) throw new Error(observed.code);
       if (shown()) accept(observed.value);
       return observed.value;
-    }, value => value.verdict !== 'PENDING' || !OBSERVABLE.includes(value.attempts.at(-1)?.state ?? ''),
+    };
+    following.current++;
+    const followed = await observeUntilSettled(read, value => value.verdict !== 'PENDING' || !OBSERVABLE.includes(value.attempts.at(-1)?.state ?? ''),
     { active: () => shown() && Date.now() < until, timeoutMs: OBSERVATION_TIMEOUT_MS, transient: observationTransient }).catch(() => undefined).finally(() => { following.current--; });
+    if (!stepWaits || !followed?.settled || followed.value?.verdict !== 'PENDING' || followed.value.credit || followed.value.attempts.at(-1)?.state !== 'CONFIRMED' || !shown()) return;
+    following.current++;
+    void followDelivery(read, shown).finally(() => { following.current--; });
   }
   async function observe() { await operation(async () => {
     if (!record) throw new Error('UNIVERSAL_RUN_MISSING');

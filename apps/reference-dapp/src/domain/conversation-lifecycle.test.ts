@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { hashArtifactBytes } from '@defi-workflow-engine/workflow-contracts';
 import { editorReducer, initialEditor } from './editor';
 import { canvasAddCommand } from './canvas-authoring';
-import { projectExecutionLifecycle, type ExecutionLifecycleSource } from './execution-lifecycle';
+import { projectExecutionLifecycle, whileBridgeSettles, type ExecutionLifecycleSource } from './execution-lifecycle';
+import { isFinalExecutionResult, projectExecutionResult } from './execution-result';
 import type { SimulationSource } from './simulation-presentation';
 import { answerLanguage, bindingIssue, chatChangeDependents, chatChangedSteps, classifyAnswer, conversationExecution, conversationPhase, conversationReview, describeChatChange, lifecycleRequest, lostSteps, reviewBinding, reviewChanges, workflowHash, type LifecycleView, sumByAsset } from './conversation-lifecycle';
 import { conversationCopy } from './conversation-copy';
@@ -232,4 +233,16 @@ describe('P1-03: Chat → Canvas synchronization of an applied chat edit', () =>
     expect(lifecycleRequest('revisar o pagamento')).toBe('REVIEW');
     expect(lifecycleRequest('Review the payment')).toBe('REVIEW');
   });
+});
+
+it('BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: a step that is done while a bridge before it settles is no result yet: nothing is completed, edited or started over', () => {
+  const v = withRun([{ step: 'approval', state: 'CONFIRMED', txHash: hash('a') }]), done = { ...v.progress!, state: 'complete' as const, label: 'Execution confirmed', message: 'All workflow actions are confirmed in the current execution record.' };
+  expect(isFinalExecutionResult(done)).toBe(true);
+  const settling = whileBridgeSettles(done, false);
+  expect(isFinalExecutionResult(settling)).toBe(false);
+  expect(projectExecutionResult(settling)).toBeNull();
+  expect(conversationPhase({ ...v, progress: settling }, null, false, reviewNow)).toBe('RECONCILING');
+  expect(settling).toMatchObject({ runKey: done.runKey, label: 'Delivered · awaiting final confirmation', message: 'Nothing else to sign.' });
+  expect(whileBridgeSettles(done, true).message).toBe('The next step starts once the network confirms it.');
+  for (const text of [settling.label, settling.message, whileBridgeSettles(done, true).message]) expect(portuguese[text]).toBeTruthy();
 });

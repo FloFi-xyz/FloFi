@@ -17,6 +17,7 @@ import { createEsploraBroadcaster } from './network';
 import type { ClassifyBitcoinUtxos } from './spendable';
 import { bitcoinTransferBytes } from './transfer-plan';
 import { createBitcoinTransferService } from './transfer-service';
+import { bitcoinOriginAmounts, creditedAmounts } from '../../workflow-runs/received-amounts.ts';
 import { bitcoinBridgeNeedsObservation, createBitcoinBridgeService } from './bridge-service';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -148,6 +149,50 @@ describe('BUILD-BITCOIN-CROSSCHAIN-004 Bitcoin-origin coordinator', () => {
         destination: { transactionHash: fill } } } });
     expect(bitcoinBridgeNeedsObservation(final)).toBe(false);
     expect(s.chain.posted).toHaveLength(2);
+  });
+
+  it('BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: a verified delivery may be used while the deposit gains confirmations; one the network took back may not, and the order is looked for again', async () => {
+    const s = setup(), { run, raw } = await submitted(s), block = fixtureBlock(raw, FIXTURE_TIP_HEIGHT + 1);
+    s.chain.set(block.routes); s.chain.tip(FIXTURE_TIP_HEIGHT + 2, 'cd'.repeat(32));
+    for (let i = 0; i < 6; i++) s.base.mine();
+    s.base.state.safeLag = 5;
+    const amount = BigInt(s.route().minimumOutput), order = { recipient: RECIPIENT, token: USDC, amount, orderId: s.route().order.orderId }, fill = s.base.deliver(order);
+    s.setHint({ status: 'FILLED', destinationTxHashes: [fill] });
+    expect(await s.service.observe(run.id)).toMatchObject({ destination: null });
+    s.base.mine();
+    const early = await s.service.observe(run.id);
+    expect(early).toMatchObject({ status: 'DESTINATION_OBSERVED', verdict: 'PENDING', evidence: null, source: { final: false }, destination: { transactionHash: fill, final: false }, credit: { level: 'CONFIRMED', others: '0' } });
+    expect(bitcoinOriginAmounts(early as never).received).toEqual([]);
+    expect(creditedAmounts(early)).toMatchObject({ recipient: RECIPIENT, received: [{ asset: `${BASE}/erc20:${USDC}`, amount: String(amount), orderProof: 'RELAY_BITCOIN_ORIGIN_V1' }], credit: { level: 'CONFIRMED' } });
+    // Another block stands where the delivery was, and Relay pays the order again.
+    s.base.state.hashes.set(s.base.state.head - 1, '0x' + 'e'.repeat(64));
+    const lost = await s.service.observe(run.id);
+    expect(lost).toMatchObject({ verdict: 'PENDING', destination: null, credit: { level: 'LOST' } });
+    expect(creditedAmounts(lost)).toBeNull();
+    const again = s.base.deliver(order); s.base.mine();
+    s.setHint({ status: 'FILLED', destinationTxHashes: [fill, again] });
+    const second = await s.service.observe(run.id);
+    expect(second).toMatchObject({ destination: { transactionHash: again }, credit: { level: 'LOST' } });
+    expect(creditedAmounts(second)).toBeNull();
+    s.base.state.safeLag = 0; s.base.mine(); s.chain.tip(FIXTURE_TIP_HEIGHT + 6, 'ce'.repeat(32));
+    expect(await s.service.observe(run.id)).toMatchObject({ verdict: 'RECONCILED', evidence: { bundle: { destination: { transactionHash: again } } } });
+  });
+
+  it('BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: the same delivery in another block is followed there, and what was counted on in the first one is lost', async () => {
+    const s = setup(), { run, raw } = await submitted(s), block = fixtureBlock(raw, FIXTURE_TIP_HEIGHT + 1), base = s.base.state;
+    s.chain.set(block.routes); s.chain.tip(FIXTURE_TIP_HEIGHT + 2, 'cd'.repeat(32));
+    for (let i = 0; i < 6; i++) s.base.mine();
+    base.safeLag = 5;
+    const fill = s.base.deliver({ recipient: RECIPIENT, token: USDC, amount: BigInt(s.route().minimumOutput), orderId: s.route().order.orderId }), landed = base.head;
+    s.setHint({ status: 'FILLED', destinationTxHashes: [fill] }); s.base.mine();
+    expect(await s.service.observe(run.id)).toMatchObject({ destination: { blockHeight: landed }, credit: { level: 'CONFIRMED' } });
+    base.hashes.set(landed, '0x' + 'e'.repeat(64)); s.base.mine();
+    const next = await s.base.rpc('eth_getBlockByNumber', ['latest', false]) as { hash: string };
+    for (const included of [base.receipts.get(fill)!, base.txs.get(fill)!]) Object.assign(included, { blockNumber: '0x' + base.head.toString(16), blockHash: next.hash });
+    base.blockTxs.set(base.head, [fill]); base.blockTxs.delete(landed); s.base.mine();
+    const moved = await s.service.observe(run.id);
+    expect(moved).toMatchObject({ verdict: 'PENDING', destination: { transactionHash: fill, blockHeight: landed + 2 }, credit: { level: 'LOST' } });
+    expect(creditedAmounts(moved)).toBeNull();
   });
 
   it('recovers a submission whose own save was lost from the deposit run (the transfer engine is authoritative)', async () => {

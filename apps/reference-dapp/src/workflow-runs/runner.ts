@@ -17,6 +17,11 @@
  * USER_FUNDED (BUILD-FLOFI-UNIVERSAL-WORKFLOW-002, `user-funded-pass.ts`)
  *   execution groups the owner's own wallet authorizes and pays for; owner-step groups follow the confirm-each-step rules above.
  *
+ * BRIDGES THAT DELIVERED (BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001)
+ *   a bridge step stays UNCERTAIN until its flow reconciles it. Once its delivery is verified enough for exactly what the next step takes (`earlierStepsAllow`), the run
+ *   goes on to that step, which its owner reviews and signs as ever. Every later pass settles the bridge it went past first, also while the run is stopped; the run
+ *   COMPLETES only when every step reconciled. Never for a DELEGATED run, an automation's, or an operation that was signed before the delivery and that FloFi sends.
+ *
  * Nothing here signs, chooses a wallet or retries a submission with different bytes. Bound amounts are resolved only from reconciled facts.
  */
 import { isDestinationOnlyNetwork, type NetworkId, type StrategySpec } from '../engine/strategy-spec';
@@ -24,8 +29,7 @@ import { composeWorkflowBound } from '../engine/strategy-engine';
 import { recomposeWithCatalogs } from '../platform/recompose.ts';
 import { stepIdentities, type StepSpend } from './step-identity.ts';
 import { NETWORK_CHAINS } from '../engine/capability-catalog';
-import { boundStrategy, consumption } from '../engine/workflow-bindings';
-import { assetKey } from '../delegation/steps.ts';
+import { boundStrategy } from '../engine/workflow-bindings';
 import type { DelegationStore, ExecutionRecord, StepRecord as DelegatedStepRecord } from '../delegation/pg-store.ts';
 import { selectPendingBridge } from '../platform/preview.ts';
 import { PlatformRefusal } from '../platform/refusal.ts';
@@ -33,14 +37,16 @@ import { BEST_BRIDGE_ENGINE_VERSION, evaluateGates, handoffFindings, type Handof
 import type { McpRuntime as EngineRuntime } from '../mcp/runtime.ts';
 import { executionStep, hasOwnStepIdentity, isLiveDeveloperRun } from './external-step.ts';
 import { observeOwnerStep, type StepVerdict } from './observe.ts';
-import { amountsAvailable } from './received-amounts.ts';
+import { DELIVERY_SETTLING, EARLIER_STEP_FAILED, earlierStepsAllow, failedBefore, resolveBoundAmount, takenBy } from './received-amounts.ts';
+export { resolveBoundAmount } from './received-amounts.ts';
+import { STEP_DELIVERED } from '../domain/delivery-credit.ts';
 import { BITCOIN_ORIGIN_FLOW, bitcoinOriginExpectation, bitcoinOriginNamespace, isBitcoinOriginStrategy, observeBitcoinOriginStep,
   type BitcoinOriginReader } from './bitcoin-origin-step.ts';
-import type { WorkflowBinding } from '../engine/workflow-bindings';
-import type { BoundResolution, RunRecord, RunStepRecord, StepOutcome, WorkflowRunStore } from './pg-store.ts';
+import type { BoundResolution, RunRecord, RunStepRecord, StepOutcome, StepPatch, WorkflowRunStore } from './pg-store.ts';
 import { OWNER_EXECUTION_CLAIMED } from './pg-store.ts';
 import { ADVANCE_RETRY_MS, OWNER_STEP_EXPIRY_GRACE_MS, TERMINAL_RUN, type RunState } from './state-machine.ts';
-import { userFundedPass } from './user-funded-pass.ts';
+import { circleAskPending } from './owner-step-circle.ts';
+import { groupWaitsForDelivery, ownerStepGroup, settlePassedGroups, stopRunFromCurrent, userFundedPass, type UserFundedPassDeps } from './user-funded-pass.ts';
 import type { UserFundedDeps } from '../user-funded/groups.ts';
 
 export type RunnerDeps = {
@@ -81,14 +87,17 @@ const networkOf = (s: StrategySpec): NetworkId => {
 /** Advances one run. Returns when nothing more can happen now; `retryMs` says when to look again (null: only an owner action can). */
 export async function advanceRun(deps: RunnerDeps, runId: string): Promise<AdvanceOutcome> {
   let last: AdvanceOutcome = { runId, state: 'NOT_FOUND', code: null, retryMs: null };
+  await settlePassed(deps, runId);
   for (let pass = 0; pass < MAX_PASSES; pass++) {
     const run = await deps.store.byId(runId);
     if (!run) return last;
     const result = run.mode === 'DELEGATED' ? await delegatedPass(deps, run)
-      : run.mode === 'USER_FUNDED' ? await userFundedPass({ store: deps.store, userFunded: deps.userFunded ?? null, now: deps.now, log: deps.log,
-        ...deps.runtime.prepareCatalogs ? { prepareCatalogs: deps.runtime.prepareCatalogs } : {}, confirmPass: r => confirmPass(deps, r) }, run)
+      : run.mode === 'USER_FUNDED' ? await userFundedPass(groupDeps(deps), run)
       : await confirmPass(deps, run);
-    last = { runId, state: result.state, code: result.code, retryMs: result.retryMs };
+    // A bridge the run went past is looked at until it ends, whatever the run itself waits for.
+    const now = result.progressed ? null : await deps.store.byId(runId), open = now && !TERMINAL_RUN.includes(now.state) && now.mode !== 'DELEGATED' && now.currentStep > 0
+      && passedOpen(now, await deps.store.steps(runId)).length > 0;
+    last = { runId, state: result.state, code: result.code, retryMs: open ? Math.min(result.retryMs ?? ADVANCE_RETRY_MS, ADVANCE_RETRY_MS) : result.retryMs };
     // BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P05): a run that needed attention and moved on from what the chain showed is counted, with what had held it.
     if (run.state === 'ATTENTION' && result.state !== 'ATTENTION') deps.log('workflow_run.recovered', { run: runId, from: run.code, state: result.state });
     if (!result.progressed) return last;
@@ -103,7 +112,7 @@ const settled = (run: RunRecord, retryMs: number | null = null, progressed = fal
  * Whether another step than `k` is done: the run then HALTS, because something irreversible happened, and FAILS only when nothing did. MASTER-003 (P03): also a step
  * after `k`, which another wallet's group can run while `k` never did (`recordLandedSolanaSteps`).
  */
-const otherStepRan = (steps: readonly RunStepRecord[], k: number) => steps.some(s => s.stepIndex !== k && s.state === 'RECONCILED');
+const otherStepRan = (steps: readonly RunStepRecord[], k: number) => steps.some(s => s.stepIndex !== k && (s.state === 'RECONCILED' || s.stepIndex < k && s.state === 'UNCERTAIN'));
 /** The run stops before step `k` (nothing of step k was submitted): HALTED when another step is done, else FAILED. */
 async function stopBefore(deps: RunnerDeps, run: RunRecord, steps: readonly RunStepRecord[], k: number, code: string): Promise<Pass> {
   // A concurrent owner load may already have handed this step to the wallet. Stop only after the unsigned step was blocked.
@@ -112,6 +121,195 @@ async function stopBefore(deps: RunnerDeps, run: RunRecord, steps: readonly RunS
   if (!await deps.store.stepTransition(run.runId, k, [expected], 'BLOCKED', { code })) return { ...settled(run), progressed: true };
   deps.log('workflow_run.stopped', { run: run.runId, step: k, code, partial: otherStepRan(steps, k) });
   return afterFailed(deps, run, steps, k, code);
+}
+
+type Resolved = { readonly ready: StepPatch } | { readonly stop: string } | { readonly wait: number | null; readonly code?: string };
+/** Step `k` as its owner may sign it now: re-composed, bound to what the steps before it delivered, and past its own gates and review. Nothing is written. */
+async function resolveStep(deps: Pick<RunnerDeps, 'runtime' | 'policyFor' | 'now'>, run: RunRecord, steps: readonly RunStepRecord[], k: number): Promise<Resolved> {
+  const now = deps.now(), stop = (code: string): Resolved => ({ stop: code });
+  // Only a step that has not started is re-composed: an in-flight step is always observed from its own stored facts.
+  // A catalog token's step recomposes with its network's official catalog (loaded on demand); a catalog that cannot be read now never
+  // blocks the run: the step stays PENDING and is retried.
+  const { composed, catalogUnavailable } = await recomposeWithCatalogs(run.strategy, run.workflowHash, deps.runtime.prepareCatalogs);
+  if (catalogUnavailable) return run.expiresAt <= now ? stop('WORKFLOW_RUN_EXPIRED') : { wait: ADVANCE_RETRY_MS, code: 'ASSET_CATALOG_UNAVAILABLE' };
+  if (!composed.ok) return stop('WORKFLOW_RUN_STALE');
+  const before = earlierStepsAllow(steps, k, new Map(), now);
+  if (before === 'NO') return stop('WORKFLOW_RUN_ORDER_INVALID');
+  if (run.expiresAt <= now) return stop('WORKFLOW_RUN_EXPIRED');
+  // BUILD-CROSSCHAIN-UNIVERSAL-001: confirm mode resolves bound amounts from the producer step's reconciled received facts
+  // (the same min(cap, received) rule delegated runs already apply).
+  const bindings = composed.bindings.filter(b => b.step === k);
+  let strategy = composed.steps[k]!.strategy;
+  let bound: BoundResolution | null = null;
+  const resolutions: BoundResolution[] = [];
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin bridge spends the owner's own BTC chosen at its Review; nothing earlier can fund it.
+  if (isBitcoinOriginStrategy(strategy) && bindings.length) return stop('BITCOIN_ORIGIN_BRIDGE_AMOUNT_NOT_BINDABLE');
+  for (const binding of bindings) {
+    const resolved = resolveBoundAmount(steps, k, binding);
+    if (!resolved.ok) return before === 'WAIT' && resolved.code === 'WORKFLOW_BINDING_PRODUCER_NOT_RECONCILED' ? { wait: ADVANCE_RETRY_MS, code: DELIVERY_SETTLING } : stop(resolved.code);
+    const used = resolved.used;
+    strategy = boundStrategy(strategy, used, binding.asset.decimals, binding.inputAsset);
+    resolutions.push({ amountFrom: binding.amountFrom, asset: binding.asset, cap: binding.cap, received: resolved.received.toString(), used: used.toString() });
+  }
+  if (resolutions[0]) bound = { ...resolutions[0], ...resolutions.length > 1 ? { additional: resolutions.slice(1) } : {} };
+  // An earlier bridge that is not reconciled yet: what this step takes of its delivery decides whether it may be asked for now.
+  if (before === 'WAIT' && earlierStepsAllow(steps, k, takenBy(strategy.action, bound), now) !== 'YES') return { wait: ADVANCE_RETRY_MS, code: DELIVERY_SETTLING };
+  const policy = deps.policyFor(run);
+  if (!policy) return { wait: null };
+  // The step alone, re-composed now (with the resolved amount when bound), must pass its own gates and review today.
+  const alone = composeWorkflowBound(strategy, undefined);
+  if (!alone.ok || alone.steps.length !== 1) return stop('WORKFLOW_STEP_STALE');
+  const gates = await evaluateGates(alone.steps[0]!, deps.runtime, policy);
+  if (isLiveDeveloperRun(run) && gates.enabledByDeployment.mockedHarness) return stop('MAINNET_RUNTIME_REQUIRED');
+  if (!gates.handoff.allowed) return stop(gates.handoff.reason ?? 'WORKFLOW_STEP_NOT_EXECUTABLE');
+  if (handoffFindings(alone.steps[0]!).blockers.length) return stop('REVIEW_BLOCKED');
+  if (strategy.action === 'transfer' && isDestinationOnlyNetwork(strategy.network)) return stop('BITCOIN_TRANSFER_SEQUENCE_UNSUPPORTED');
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin step is signed in the owner's proven UniSat wallet (its own flow, `btcx-` runs) and is
+  // only ever the first step; delivered to the owner's connected wallet of the destination network, that wallet must be the run's own.
+  const bitcoinOrigin = isBitcoinOriginStrategy(strategy) ? strategy : null;
+  if (bitcoinOrigin && k !== 0) return stop('BITCOIN_ORIGIN_BRIDGE_FIRST_STEP_ONLY');
+  if (bitcoinOrigin && gates.plan.flow !== BITCOIN_ORIGIN_FLOW) return stop('BITCOIN_ORIGIN_BRIDGE_FLOW_UNAVAILABLE');
+  const namespace = bitcoinOrigin ? bitcoinOriginNamespace(bitcoinOrigin) : namespaceOf(networkOf(strategy));
+  if ((!bitcoinOrigin || bitcoinOrigin.recipient === undefined) && !run.wallets[namespace])
+    return stop(namespace === 'solana' ? 'SOLANA_WALLET_PROOF_REQUIRED' : 'EVM_WALLET_PROOF_REQUIRED');
+  // Freeze the selected provider at the same transition as the resolved amount. The parent
+  // hash stays unchanged. A reload, existing approval or submitted step cannot select again.
+  let selected = alone.steps[0]!, flow = gates.plan.flow!;
+  // userFundedPass calls confirmPass only for an unbatched owner step.
+  if (run.engineVersion === BEST_BRIDGE_ENGINE_VERSION && (run.mode === 'CONFIRM_EACH_STEP' || run.mode === 'USER_FUNDED') &&
+      flow === 'crosschain-universal' &&
+      strategy.action === 'bridge' && strategy.routing === 'best' && namespace === 'eip155') {
+    let winner;
+    try { winner = await selectPendingBridge(deps.runtime, selected, run.wallets[namespace]!); }
+    catch (cause) {
+      if (!(cause instanceof PlatformRefusal)) throw cause;
+      if (/TIMEOUT|DEADLINE_EXCEEDED|SIMULATION_BUSY|SIMULATION_RATE_LIMITED|UNAVAILABLE/.test(cause.message))
+        return { wait: ADVANCE_RETRY_MS, code: cause.message };
+      return stop(cause.message);
+    }
+    if (winner && winner.flow !== flow) {
+      const provider = winner.review.selection.selected;
+      if (provider !== 'across' && provider !== 'lifi') return stop('UNIVERSAL_REVIEW_CHANGED');
+      const restricted = { ...strategy, routing: provider, slippageBps: winner.review.intent.slippageBps };
+      delete restricted.outputAsset;
+      const projection = composeWorkflowBound(restricted, undefined);
+      if (!projection.ok || projection.steps.length !== 1 || JSON.stringify(projection.steps[0]!.workflow) !== JSON.stringify(winner.record.workflow))
+        return stop('UNIVERSAL_REVIEW_CHANGED');
+      selected = projection.steps[0]!;
+      const checked = await evaluateGates(selected, deps.runtime, policy);
+      if (!checked.handoff.allowed || checked.plan.flow !== winner.flow || checked.enabledByDeployment.mode !== gates.enabledByDeployment.mode ||
+          handoffFindings(selected).blockers.length)
+        return stop(checked.handoff.reason ?? 'WORKFLOW_STEP_NOT_EXECUTABLE');
+      if (Date.parse(winner.review.expiresAt) <= Date.now()) return { wait: ADVANCE_RETRY_MS };
+      strategy = selected.strategy;
+      flow = winner.flow;
+    }
+  }
+  if (run.expiresAt <= deps.now()) return stop('WORKFLOW_RUN_EXPIRED');
+  return { ready: { flow, strategy, workflowHash: executionStep(run, k, selected).workflowHash, ...(bound ? { bound } : {}) } };
+}
+
+/** What step's own flow says about it, read as the step's wallet; null when the run has no wallet for it. */
+async function observeStep(deps: RunnerDeps, run: RunRecord, step: RunStepRecord): Promise<StepVerdict | null> {
+  const now = deps.now();
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: observed by its bound btcx run through the account-scoped Bitcoin flow (never by wallet).
+  if (isBitcoinOriginStrategy(step.strategy)) return observeBitcoinOriginStep(deps.bitcoinOrigin, { run, step, now,
+    expected: bitcoinOriginExpectation(run, step.strategy, reviewedStepWorkflow(step.strategy)) });
+  const network = networkOf(step.strategy!), wallet = run.wallets[namespaceOf(network)];
+  if (!wallet) return null;
+  // A delivery already recorded on the step names its execution: no other run of the same workflow can settle it, nor be settled by it.
+  const pinnedExecutionId = (hasOwnStepIdentity(run) || step.outcome?.credit || step.stepIndex < run.currentStep) && step.outcome?.kind === 'OWNER_RUN' ? step.outcome.executionId : null;
+  return observeOwnerStep(deps.runtime, { flow: step.flow!, wallet, workflowHash: step.workflowHash!, claimedAt: step.claimedAt!,
+    chain: NETWORK_CHAINS[network], now, ownerWallets: run.wallets,
+    ...(pinnedExecutionId ? { pinnedExecutionId } : {}), ...run.requester.kind === 'AUTOMATION_RULE' ? { gated: true } : {} });
+}
+
+/**
+ * BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: the run goes on from bridge step `k`, whose delivery is recorded and not reconciled yet, when the next step may be asked of its owner now. Null when
+ * it may not, for whatever reason: the run then waits for the bridge exactly as before, and nothing is stopped here. An owner's step moves and becomes READY in one transaction. A process without the
+ * requester's policy (the worker, a status poll) leaves it PENDING, as after a step that reconciled: it is resolved when its owner opens it.
+ */
+async function goOn(deps: RunnerDeps, run: RunRecord, k: number): Promise<Pass | null> {
+  const next = k + 1;
+  if (next >= run.stepCount || run.mode === 'DELEGATED' || run.requester.kind === 'AUTOMATION_RULE') return null;
+  const [steps, groups] = await Promise.all([deps.store.steps(run.runId), run.mode === 'USER_FUNDED' ? deps.store.groups(run.runId) : []]);
+  const group = groups.find(g => g.stepFrom <= next && next <= g.stepTo);
+  if (group && !ownerStepGroup(group)) {
+    // Signed before the delivery and sent by FloFi itself, or not at its start: it waits for the bridge.
+    if (group.state !== 'PLANNED' || group.signing !== 'WHEN_DUE' || group.stepFrom !== next || await groupWaitsForDelivery(run, group, steps, deps.runtime.prepareCatalogs, deps.now())) return null;
+    return advanceTo(deps, run, next);
+  }
+  if (steps[next]?.state !== 'PENDING') return null;
+  // One that Circle may pay for as a whole is asked about as a whole first, so the whole of it has to be allowed.
+  if (group && circleAskPending(group, next) && await groupWaitsForDelivery(run, group, steps, deps.runtime.prepareCatalogs, deps.now())) return null;
+  const resolved = await resolveStep(deps, run, steps, next);
+  return 'ready' in resolved ? advanceTo(deps, run, next, resolved.ready) : 'wait' in resolved && resolved.wait === null ? advanceTo(deps, run, next) : null;
+}
+async function advanceTo(deps: Pick<RunnerDeps, 'store' | 'log'>, run: RunRecord, next: number, ready?: StepPatch): Promise<Pass | null> {
+  const moved = await deps.store.atomically(run.runId, async scope => {
+    if (ready && !await scope.stepTransition(run.runId, next, ['PENDING'], 'READY', ready)) return null;
+    return scope.transition({ version: scope.run.version, from: scope.run.currentStep === run.currentStep ? ['RUNNING', 'ATTENTION'] : [] }, 'RUNNING', { currentStep: next, code: null }, 'RUN_STEP_ADVANCED');
+  });
+  if (moved) deps.log('workflow_run.advanced_on_delivery', { run: run.runId, step: next - 1 });
+  return moved ? { ...settled(moved), progressed: true } : null;
+}
+const groupDeps = (deps: RunnerDeps): UserFundedPassDeps => ({ store: deps.store, userFunded: deps.userFunded ?? null, now: deps.now, log: deps.log,
+  ...deps.runtime.prepareCatalogs ? { prepareCatalogs: deps.runtime.prepareCatalogs } : {}, confirmPass: run => confirmPass(deps, run), goOn: (run, k) => goOn(deps, run, k),
+  completionWaits: run => completionWaits(deps, run) });
+/** The bridges a run went past before they reconciled. */
+const passedOpen = (run: Pick<RunRecord, 'currentStep'>, steps: readonly RunStepRecord[]) => steps.filter(s => s.stepIndex < run.currentStep && s.state === 'UNCERTAIN');
+/**
+ * Settles them from their own flows, whatever the run itself waits for. One that failed after all stops the run before a step its owner's wallet was not asked for (`stopUnasked`; a group:
+ * `userFundedPass`); one that was asked for is left to end on its own, and `completionWaits` stops the run then. Whether any is still open.
+ */
+export async function settlePassed(deps: RunnerDeps, runId: string): Promise<boolean> {
+  const run = await deps.store.byId(runId);
+  if (!run || run.currentStep === 0 || run.mode === 'DELEGATED' || !['RUNNING', 'ATTENTION', 'HALTED'].includes(run.state)) return false;
+  for (const step of passedOpen(run, await deps.store.steps(runId))) {
+    if (step.outcome?.kind !== 'OWNER_RUN') continue;
+    const verdict = await observeStep(deps, run, step);
+    if (verdict?.verdict === 'RECONCILED') for (const outcome of verdict.outcomes) if (await deps.store.settleOwnerStep(runId, step.stepIndex, 'RECONCILED', outcome, null) !== 'CLAIMED') break;
+    if (verdict?.verdict === 'UNCERTAIN') await deps.store.settleOwnerStep(runId, step.stepIndex, 'UNCERTAIN', verdict.outcome, verdict.code);
+    if (verdict?.verdict === 'FAILED') await deps.store.settleOwnerStep(runId, step.stepIndex, 'FAILED', verdict.outcome, verdict.code);
+  }
+  if (run.mode === 'USER_FUNDED') await settlePassedGroups(groupDeps(deps), run);
+  const after = await deps.store.steps(runId), failed = failedBefore(after, run.currentStep);
+  if (failed) await stopUnasked(deps, runId, failed);
+  return passedOpen(run, after).length > 0;
+}
+/**
+ * Stops the run before its current step after an earlier bridge failed, only if no wallet was asked to pay for that step. One its owner opened counts as not asked while its own flow has no payment that
+ * could still be sent (a token approval moves nothing): the wallet-request gate refuses it since the failure, and a request it let through just before is recorded by the end of `ASKED_BEFORE_MS`.
+ * One seen while its approval was pending is UNCERTAIN, which ends only as FAILED. A step blocked before a crash stops its run here.
+ */
+async function stopUnasked(deps: RunnerDeps, runId: string, failed: RunStepRecord): Promise<void> {
+  const run = await deps.store.byId(runId), code = failed.code ?? 'WORKFLOW_RUN_FAILED';
+  if (!run || !['RUNNING', 'ATTENTION'].includes(run.state)) return;
+  const k = run.currentStep, step = (await deps.store.steps(runId))[k];
+  if (step?.state === 'BLOCKED') return void await stopRunFromCurrent(deps, runId, 'HALTED', code);
+  const approving = step?.state === 'UNCERTAIN' && step.claimedAt !== null && step.code !== OWNER_EXECUTION_CLAIMED;
+  if (!step || !approving && !['PENDING', 'READY', 'AWAITING_OWNER'].includes(step.state)) return;
+  if (approving || step.state === 'AWAITING_OWNER') {
+    if (deps.now().getTime() - (failed.outcome ? Date.parse(failed.outcome.observedAt) : failed.updatedAt.getTime()) < ASKED_BEFORE_MS) return;
+    const seen = await observeStep(deps, run, step);
+    if (seen?.verdict !== 'OPEN' || seen.runs !== 0 && seen.payments !== 0 || seen.truncated || approving && seen.runs === 0) return;
+  }
+  if (await deps.store.stepTransition(runId, k, [step.state], approving ? 'FAILED' : 'BLOCKED', { code: approving ? EARLIER_STEP_FAILED : code })) await stopRunFromCurrent(deps, runId, 'HALTED', code);
+}
+const ASKED_BEFORE_MS = 60_000;
+/** The last step is done: the run completes only if every step before it reconciled. One still open is waited for; one that failed stops the run (null: nothing holds it). */
+async function completionWaits(deps: Pick<RunnerDeps, 'store'>, run: RunRecord): Promise<Pass | null> {
+  const before = (await deps.store.steps(run.runId)).filter(s => s.stepIndex < run.stepCount - 1 && s.state !== 'RECONCILED');
+  if (!before.length) return null;
+  const failed = before.find(s => s.state === 'FAILED');
+  if (!failed) {
+    // Only the bridge is left. One that delivered needs nobody; one that no longer agrees with what it delivered does.
+    const held = before.find(s => s.state === 'UNCERTAIN' && s.code !== STEP_DELIVERED), code = held ? held.code ?? 'STEP_OUTCOME_PENDING' : null, to = held ? 'ATTENTION' : 'RUNNING';
+    const moved = run.state !== to || held && run.code !== code ? await deps.store.transition(run.runId, { version: run.version, from: ['RUNNING', 'ATTENTION'] }, to, { code }) : null;
+    return { ...settled(moved ?? run, ADVANCE_RETRY_MS), code: code ?? STEP_DELIVERED };
+  }
+  const moved = await stopRunFromCurrent(deps, run.runId, 'HALTED', failed.code ?? 'WORKFLOW_RUN_FAILED');
+  return moved ? settled(moved) : { ...settled(run), progressed: true };
 }
 
 async function confirmPass(deps: RunnerDeps, run: RunRecord): Promise<Pass> {
@@ -126,106 +324,19 @@ async function confirmPass(deps: RunnerDeps, run: RunRecord): Promise<Pass> {
   if (!step) return settled(run);
   switch (step.state) {
     case 'PENDING': {
-      // Only a step that has not started is re-composed: an in-flight step is always observed from its own stored facts.
-      // A catalog token's step recomposes with its network's official catalog (loaded on demand); a catalog that cannot be read now never
-      // blocks the run: the step stays PENDING and is retried.
-      const { composed, catalogUnavailable } = await recomposeWithCatalogs(run.strategy, run.workflowHash, deps.runtime.prepareCatalogs);
-      if (catalogUnavailable) return run.expiresAt <= now ? stopBefore(deps, run, steps, k, 'WORKFLOW_RUN_EXPIRED')
-        : { ...settled(run, ADVANCE_RETRY_MS), code: 'ASSET_CATALOG_UNAVAILABLE' };
-      if (!composed.ok) return stopBefore(deps, run, steps, k, 'WORKFLOW_RUN_STALE');
-      if (k > 0 && steps[k - 1]!.state !== 'RECONCILED') return stopBefore(deps, run, steps, k, 'WORKFLOW_RUN_ORDER_INVALID');
-      if (run.expiresAt <= now) return stopBefore(deps, run, steps, k, 'WORKFLOW_RUN_EXPIRED');
-      // BUILD-CROSSCHAIN-UNIVERSAL-001: confirm mode resolves bound amounts from the producer step's reconciled received facts
-      // (the same min(cap, received) rule delegated runs already apply).
-      const bindings = composed.bindings.filter(b => b.step === k);
-      let strategy = composed.steps[k]!.strategy;
-      let bound: BoundResolution | null = null;
-      const resolutions: BoundResolution[] = [];
-      // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin bridge spends the owner's own BTC chosen at its Review; nothing earlier can fund it.
-      if (isBitcoinOriginStrategy(strategy) && bindings.length) return stopBefore(deps, run, steps, k, 'BITCOIN_ORIGIN_BRIDGE_AMOUNT_NOT_BINDABLE');
-      for (const binding of bindings) {
-        const resolved = resolveBoundAmount(steps, k, binding);
-        if (!resolved.ok) return stopBefore(deps, run, steps, k, resolved.code);
-        const used = resolved.used;
-        strategy = boundStrategy(strategy, used, binding.asset.decimals, binding.inputAsset);
-        resolutions.push({ amountFrom: binding.amountFrom, asset: binding.asset, cap: binding.cap, received: resolved.received.toString(), used: used.toString() });
-      }
-      if (resolutions[0]) bound = { ...resolutions[0], ...resolutions.length > 1 ? { additional: resolutions.slice(1) } : {} };
-      const policy = deps.policyFor(run);
-      if (!policy) return settled(run);
-      // The step alone, re-composed now (with the resolved amount when bound), must pass its own gates and review today.
-      const alone = composeWorkflowBound(strategy, undefined);
-      if (!alone.ok || alone.steps.length !== 1) return stopBefore(deps, run, steps, k, 'WORKFLOW_STEP_STALE');
-      const gates = await evaluateGates(alone.steps[0]!, deps.runtime, policy);
-      if (isLiveDeveloperRun(run) && gates.enabledByDeployment.mockedHarness) return stopBefore(deps, run, steps, k, 'MAINNET_RUNTIME_REQUIRED');
-      if (!gates.handoff.allowed) return stopBefore(deps, run, steps, k, gates.handoff.reason ?? 'WORKFLOW_STEP_NOT_EXECUTABLE');
-      if (handoffFindings(alone.steps[0]!).blockers.length) return stopBefore(deps, run, steps, k, 'REVIEW_BLOCKED');
-      if (strategy.action === 'transfer' && isDestinationOnlyNetwork(strategy.network)) return stopBefore(deps, run, steps, k, 'BITCOIN_TRANSFER_SEQUENCE_UNSUPPORTED');
-      // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin step is signed in the owner's proven UniSat wallet (its own flow, `btcx-` runs) and is
-      // only ever the first step; delivered to the owner's connected wallet of the destination network, that wallet must be the run's own.
-      const bitcoinOrigin = isBitcoinOriginStrategy(strategy) ? strategy : null;
-      if (bitcoinOrigin && k !== 0) return stopBefore(deps, run, steps, k, 'BITCOIN_ORIGIN_BRIDGE_FIRST_STEP_ONLY');
-      if (bitcoinOrigin && gates.plan.flow !== BITCOIN_ORIGIN_FLOW) return stopBefore(deps, run, steps, k, 'BITCOIN_ORIGIN_BRIDGE_FLOW_UNAVAILABLE');
-      const namespace = bitcoinOrigin ? bitcoinOriginNamespace(bitcoinOrigin) : namespaceOf(networkOf(strategy));
-      if ((!bitcoinOrigin || bitcoinOrigin.recipient === undefined) && !run.wallets[namespace])
-        return stopBefore(deps, run, steps, k, namespace === 'solana' ? 'SOLANA_WALLET_PROOF_REQUIRED' : 'EVM_WALLET_PROOF_REQUIRED');
-      // Freeze the selected provider at the same transition as the resolved amount. The parent
-      // hash stays unchanged. A reload, existing approval or submitted step cannot select again.
-      let selected = alone.steps[0]!, flow = gates.plan.flow!;
-      // userFundedPass calls confirmPass only for an unbatched owner step.
-      if (run.engineVersion === BEST_BRIDGE_ENGINE_VERSION && (run.mode === 'CONFIRM_EACH_STEP' || run.mode === 'USER_FUNDED') &&
-          flow === 'crosschain-universal' &&
-          strategy.action === 'bridge' && strategy.routing === 'best' && namespace === 'eip155') {
-        let winner;
-        try { winner = await selectPendingBridge(deps.runtime, selected, run.wallets[namespace]!); }
-        catch (cause) {
-          if (!(cause instanceof PlatformRefusal)) throw cause;
-          if (/TIMEOUT|DEADLINE_EXCEEDED|SIMULATION_BUSY|SIMULATION_RATE_LIMITED|UNAVAILABLE/.test(cause.message))
-            return { ...settled(run, ADVANCE_RETRY_MS), code: cause.message };
-          return stopBefore(deps, run, steps, k, cause.message);
-        }
-        if (winner && winner.flow !== flow) {
-          const provider = winner.review.selection.selected;
-          if (provider !== 'across' && provider !== 'lifi') return stopBefore(deps, run, steps, k, 'UNIVERSAL_REVIEW_CHANGED');
-          const restricted = { ...strategy, routing: provider, slippageBps: winner.review.intent.slippageBps };
-          delete restricted.outputAsset;
-          const projection = composeWorkflowBound(restricted, undefined);
-          if (!projection.ok || projection.steps.length !== 1 || JSON.stringify(projection.steps[0]!.workflow) !== JSON.stringify(winner.record.workflow))
-            return stopBefore(deps, run, steps, k, 'UNIVERSAL_REVIEW_CHANGED');
-          selected = projection.steps[0]!;
-          const checked = await evaluateGates(selected, deps.runtime, policy);
-          if (!checked.handoff.allowed || checked.plan.flow !== winner.flow || checked.enabledByDeployment.mode !== gates.enabledByDeployment.mode ||
-              handoffFindings(selected).blockers.length)
-            return stopBefore(deps, run, steps, k, checked.handoff.reason ?? 'WORKFLOW_STEP_NOT_EXECUTABLE');
-          if (Date.parse(winner.review.expiresAt) <= Date.now()) return settled(run, ADVANCE_RETRY_MS);
-          strategy = selected.strategy;
-          flow = winner.flow;
-        }
-      }
-      if (run.expiresAt <= deps.now()) return stopBefore(deps, run, steps, k, 'WORKFLOW_RUN_EXPIRED');
-      const ready = await deps.store.stepTransition(run.runId, k, ['PENDING'], 'READY', {
-        flow, strategy, workflowHash: executionStep(run, k, selected).workflowHash, ...(bound ? { bound } : {}) });
-      deps.log('workflow_run.step_ready', { run: run.runId, step: k, ...(bound ? { boundUsed: bound.used } : {}) });
+      const next = await resolveStep(deps, run, steps, k);
+      if ('stop' in next) return stopBefore(deps, run, steps, k, next.stop);
+      if ('wait' in next) return { ...settled(run, next.wait), code: next.code ?? run.code };
+      const ready = await deps.store.stepTransition(run.runId, k, ['PENDING'], 'READY', next.ready);
+      deps.log('workflow_run.step_ready', { run: run.runId, step: k, ...(next.ready.bound ? { boundUsed: next.ready.bound.used } : {}) });
       return { ...settled(run), progressed: ready !== null };
     }
     case 'READY':
       if (run.expiresAt <= now) return stopBefore(deps, run, steps, k, 'WORKFLOW_RUN_EXPIRED');
       return settled(run, READY_RECHECK_MS);
     case 'AWAITING_OWNER': case 'UNCERTAIN': {
-      const pinned = hasOwnStepIdentity(run);
-      let verdict: StepVerdict;
-      if (isBitcoinOriginStrategy(step.strategy)) {
-        // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: observed by its bound btcx run through the account-scoped Bitcoin flow (never by wallet).
-        verdict = await observeBitcoinOriginStep(deps.bitcoinOrigin, { run, step, now,
-          expected: bitcoinOriginExpectation(run, step.strategy, reviewedStepWorkflow(step.strategy)) });
-      } else {
-        const network = networkOf(step.strategy!), wallet = run.wallets[namespaceOf(network)];
-        if (!wallet) return { ...settled(run, ADVANCE_RETRY_MS), code: 'WORKFLOW_RUN_WALLET_MISSING' };
-        const pinnedExecutionId = pinned && step.outcome?.kind === 'OWNER_RUN' ? step.outcome.executionId : null;
-        verdict = await observeOwnerStep(deps.runtime, { flow: step.flow!, wallet, workflowHash: step.workflowHash!, claimedAt: step.claimedAt!,
-          chain: NETWORK_CHAINS[network], now, ownerWallets: run.wallets,
-          ...(pinnedExecutionId ? { pinnedExecutionId } : {}), ...run.requester.kind === 'AUTOMATION_RULE' ? { gated: true } : {} });
-      }
+      const pinned = hasOwnStepIdentity(run), verdict = await observeStep(deps, run, step);
+      if (!verdict) return { ...settled(run, ADVANCE_RETRY_MS), code: 'WORKFLOW_RUN_WALLET_MISSING' };
       if ((verdict.verdict === 'OPEN' || verdict.verdict === 'UNAVAILABLE') && step.code === OWNER_EXECUTION_CLAIMED)
         return afterAttention(deps, run, OWNER_EXECUTION_CLAIMED);
       if (verdict.verdict === 'UNAVAILABLE') return { ...settled(run, ADVANCE_RETRY_MS), code: verdict.code };
@@ -246,7 +357,14 @@ async function confirmPass(deps: RunnerDeps, run: RunRecord): Promise<Pass> {
         return settled(run, OPEN_RECHECK_MS);
       }
       if (verdict.verdict === 'UNCERTAIN') {
-        if (pinned) {
+        if (verdict.outcome.credit) {
+          // The delivery is verified: kept on the step with the execution it belongs to, and the next step is asked for now if that is enough for it.
+          const result = await deps.store.settleOwnerStep(run.runId, k, 'UNCERTAIN', verdict.outcome, STEP_DELIVERED);
+          if (result === 'MOVED') return { ...settled(run), progressed: true };
+          const on = result === 'RECORDED' ? await goOn(deps, run, k) : null;
+          return on ?? afterAttention(deps, run, result === 'CLAIMED' ? OWNER_EXECUTION_CLAIMED : STEP_DELIVERED);
+        }
+        if (pinned || step.outcome?.credit) {
           const result = await deps.store.settleOwnerStep(run.runId, k, 'UNCERTAIN', verdict.outcome, verdict.code);
           if (result === 'MOVED') return { ...settled(run), progressed: true };
           return afterAttention(deps, run, result === 'CLAIMED' ? OWNER_EXECUTION_CLAIMED : verdict.code);
@@ -280,33 +398,6 @@ async function confirmPass(deps: RunnerDeps, run: RunRecord): Promise<Pass> {
   }
 }
 
-/**
- * How much of a reconciled producer's delivery a bound step `k` takes: only the producer's reconciled RECEIVED facts that carry the proof their flow
- * requires (`amountsAvailable`: a Bitcoin-origin delivery only with its own verified, final, order-bound credit), less what earlier consumers of the
- * same delivery reserved or proved they spent, by the binding's consumption rule (`consumption`). Never a quote, an expected or a minimum output.
- */
-export function resolveBoundAmount(steps: readonly RunStepRecord[], k: number, binding: Pick<WorkflowBinding, 'amountFrom' | 'asset' | 'cap' | 'exact' | 'consume' | 'bps'>):
-  { readonly ok: true; readonly received: bigint; readonly used: bigint } | { readonly ok: false; readonly code: string } {
-  const producer = steps[binding.amountFrom];
-  if (!producer || producer.state !== 'RECONCILED' || !producer.outcome) return { ok: false, code: 'WORKFLOW_BINDING_PRODUCER_NOT_RECONCILED' };
-  const key = assetKey({ chain: binding.asset.chainId, address: binding.asset.address });
-  const received = amountsAvailable(producer.outcome, key).reduce((sum, r) => sum + BigInt(r.amount), 0n);
-  // One reconciled delivery is a finite funding budget across all its consumers. Reserve an earlier consumer's approved maximum
-  // unless its reconciled record proves it spent less; missing spend evidence must never unlock the owner's unrelated balance.
-  const consumed = steps.filter(previous => previous.stepIndex < k && previous.bound).reduce((sum, previous) => {
-    const prior = [previous.bound!, ...previous.bound!.additional ?? []].filter(resolution => resolution.amountFrom === binding.amountFrom &&
-      assetKey({ chain: resolution.asset.chainId, address: resolution.asset.address }) === key);
-    if (!prior.length) return sum;
-    const reserved = prior.reduce((total, resolution) => total + BigInt(resolution.used), 0n);
-    const facts = previous.outcome?.spent.filter(fact => fact.asset === key) ?? [];
-    const spent = facts.reduce((total, fact) => total + BigInt(fact.amount), 0n);
-    return sum + (facts.length && spent < reserved ? spent : reserved);
-  }, 0n);
-  // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: a Batch Payment leg pays exactly its amount, never less (a new Review is needed instead).
-  // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001: the binding's consumption mode (all, a share or a fixed amount of THIS delivery) is applied here.
-  const taken = consumption(binding, received, received > consumed ? received - consumed : 0n);
-  return taken.ok ? { ok: true, received, used: taken.amount } : { ok: false, code: taken.code };
-}
 /** A Bitcoin-origin step's reviewed node, re-composed from its stored strategy (null when it cannot be now: its stored facts then decide). */
 function reviewedStepWorkflow(strategy: StrategySpec): { readonly nodes?: readonly unknown[] } | null {
   try {
@@ -341,7 +432,8 @@ async function afterFailed(deps: RunnerDeps, run: RunRecord, steps: readonly Run
 
 /** Step `k` reconciled: the run moves to the next step, or completes (the completion fact is written once, with the transition). */
 async function afterReconciled(deps: RunnerDeps, run: RunRecord, k: number): Promise<Pass> {
-  const last = k + 1 >= run.stepCount;
+  const last = k + 1 >= run.stepCount, waits = last ? await completionWaits(deps, run) : null;
+  if (waits) return waits;
   const moved = await deps.store.transition(run.runId, { version: run.version, from: ['RUNNING', 'ATTENTION'] }, last ? 'COMPLETED' : 'RUNNING',
     last ? { completedAt: deps.now(), code: null } : { currentStep: k + 1, code: null }, last ? 'RUN_COMPLETED' : 'RUN_STEP_ADVANCED');
   if (moved) deps.log(last ? 'workflow_run.completed' : 'workflow_run.advanced', { run: run.runId, step: k });

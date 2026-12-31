@@ -65,6 +65,9 @@ describe('BUILD-FLOFI-UNIVERSAL-CHANNEL-EXECUTION-PARITY-001: panel presentation
       const partial = run({ ...state, steps, groups: [group(code.replace(/_UPGRADE$/, ''), code.endsWith('_UPGRADE'))] });
       expect(read(partial), code).toMatchObject({ badge: 'Partially completed', notice: `Some steps reconciled and stay done. ${userFacingError(code).EN}` });
       expect(read(partial, 'PT'), code).toMatchObject({ notice: `Algumas etapas foram reconciliadas e continuam feitas. ${userFacingError(code).PT}` });
+      // BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: before it only a bridge that still settles: nothing is called done, and the same is said.
+      if (state.state === 'HALTED') { const { notice } = read(run({ ...state, currentStep: 1, steps: [{ index: 0, action: 'bridge', state: 'UNCERTAIN', code: 'STEP_DELIVERED' }, steps[1]!], groups: [group(code.replace(/_UPGRADE$/, ''), code.endsWith('_UPGRADE'))] }));
+        expect(notice).toContain(userFacingError(code).EN); expect(notice).not.toContain('reconciled'); }
     }
   });
 

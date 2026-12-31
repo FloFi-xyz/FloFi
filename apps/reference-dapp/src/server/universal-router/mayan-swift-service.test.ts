@@ -22,6 +22,7 @@ import { createMayanProvider } from './mayan-provider.ts';
 import type * as MayanSwift from './mayan-swift.ts';
 import type * as MayanExecution from './mayan-execution.ts';
 import { createUniversalRouterService, validateUniversalLog, type SolanaReviewSource, type UniversalRecord } from './service.ts';
+import { creditedAmounts } from '../../workflow-runs/received-amounts.ts';
 import { createEvmMockChain, createRelayMock, createSolanaMock, mockedUniversalDeployment } from './universal.test-harness.ts';
 
 const proofs = vi.hoisted(() => ({
@@ -155,6 +156,28 @@ describe('BUILD-FLOFI-MULTICHAIN-AUTOMATION-001: a Mayan Swift order through the
     expect(await c.service.observe(other.id)).toMatchObject({ phase: 'RECONCILIATION_REQUIRED', verdict: 'DIVERGENT', error: 'UNIVERSAL_DELIVERY_CLAIMED_BY_ANOTHER_RUN' });
   });
 
+  it('BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: a fulfilment that is not final yet is a credit and no delivery of the run; when its block is gone the credit is lost, whatever fulfils the order next', async () => {
+    const c = await setup(), run = await authorized(c), base = c.evm[UNIVERSAL_NETWORKS.base.chain]!;
+    await submitted(c, run);
+    await c.service.observe(run.id);
+    base.mine(); base.setToken(BASE_USDC, RECIPIENT, 99_950_000n);
+    const block = await base.rpc('eth_getBlockByNumber', ['latest', false]) as { number: string; hash: string };
+    base.mine();
+    // Mayan's verifier finds nothing at the safe block; with the newest block it proves the order there.
+    const early = (hash: string, amount: string) => proofs.delivery.mockResolvedValueOnce({ waiting: 'UNIVERSAL_AWAITING_FINALITY' }).mockImplementationOnce(async orderHash => {
+      const found = delivery(orderHash, block); return { ...found, delivery: { ...found.delivery, transactionHash: hash, amount } }; });
+    early(FULFIL, '99950000');
+    const seen = await c.service.observe(run.id);
+    expect(seen).toMatchObject({ phase: 'IN_FLIGHT', verdict: 'PENDING', destination: null, received: null, evidence: null, error: 'UNIVERSAL_AWAITING_FINALITY', credit: { level: 'CONFIRMED', others: '0', delivery: { transactionHash: FULFIL, final: false } } });
+    expect(creditedAmounts(seen)).toMatchObject({ received: [{ amount: '99950000' }], credit: { level: 'CONFIRMED' } });
+    proofs.delivery.mockReset();
+    base.state.hashes.set(Number(block.number), '0x' + 'e'.repeat(64));
+    early('0x' + 'ab'.repeat(32), '99946000');
+    const lost = await c.service.observe(run.id);
+    expect(lost).toMatchObject({ destination: null, credit: { level: 'LOST', delivery: { transactionHash: FULFIL } } });
+    expect(creditedAmounts(lost)).toBeNull();
+    expect(() => validateUniversalLog(readFileSync(join(c.dir, `${run.id}.jsonl`)))).not.toThrow();
+  });
   it('MASTER-003 P03: a Mayan Swift deposit FloFi does not see expires only on the chain\'s proof; one that landed late is recognised, never repeated', async () => {
     for (const landed of [true, false]) {
       const c = await setup(), run = await authorized(c), begun = await c.service.begin(run.id, c.wallet.publicKey, bridge());

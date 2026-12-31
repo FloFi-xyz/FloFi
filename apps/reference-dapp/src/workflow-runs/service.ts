@@ -32,9 +32,10 @@ import type { GrantView } from '../delegation/authority.ts';
 import { authorizationPlan, type AuthorizationPlan, type DelegationFacts } from './authorization-plan.ts';
 import type { RunRecord, RunStepRecord, WorkflowRunStore } from './pg-store.ts';
 import { declineProofFacts, proveDeclinedBatchUnsent, provenOncePerMinute } from '../user-funded/decline-proof.ts';
-import { advanceRun, type RunnerDeps } from './runner.ts';
-import { amountsAvailable, boundDeliveryRefusal } from './received-amounts.ts';
-import { preparedGroupDeliveryRefusal, preparedSpendOf, recordLandedSolanaSteps, relayNeedsFunds, relayRefused, stopRunFromCurrent } from './user-funded-pass.ts';
+import { advanceRun, settlePassed, type RunnerDeps } from './runner.ts';
+import { STEP_DELIVERED } from '../domain/delivery-credit.ts';
+import { amountsAvailable, boundDeliveryRefusal, DELIVERY_SETTLING, deliverySettlingRefusal, failedBefore, fundingOutcome, stepMayStart } from './received-amounts.ts';
+import { groupMayStart, groupWaitsForDelivery, preparedGroupDeliveryRefusal, preparedSpendOf, ranBefore, recordLandedSolanaSteps, relayNeedsFunds, relayRefused, stopRunFromCurrent } from './user-funded-pass.ts';
 import type { FundingBalanceReader, FundingFees } from './funding-reservation.ts';
 import { agreedChanges, agreedTerms, AUTHORIZATION_BOUND, AUTHORIZATION_CODES, AUTHORIZATION_RENEWED, boundDetail, MOST_RENEWALS, renewalOf, sameWallets, termsOf } from './run-authorization.ts';
 import type { TermChange } from '../domain/authorization-terms.ts';
@@ -195,7 +196,7 @@ export async function currentStep(deps: WorkflowRunDeps, run: RunRecord, wallets
   const steps = await deps.store.steps(run.runId);
   let step = steps[fresh.currentStep];
   if (!step || !step.strategy || !step.workflowHash || !['READY', 'AWAITING_OWNER'].includes(step.state)) return null;
-  const deliveryRefusal = boundDeliveryRefusal(step.bound, steps);
+  const deliveryRefusal = deliverySettlingRefusal(steps, step, deps.now()) ?? boundDeliveryRefusal(step.bound, steps);
   if (deliveryRefusal) return refuse(deliveryRefusal);
   // Owner requirement (FloFi Wallet + Circle): a READY step whose group was just prepared as one Circle-paid operation is never loaded into its own
   // flow too (the switch moves it out of READY right after; this closes the window in between).
@@ -290,6 +291,8 @@ const isOwnerStepGroup = (g: GroupRecord | undefined) => g?.strategy === 'EVM_OW
 export function resumeRefusal(run: RunRecord, steps: readonly RunStepRecord[], groups: readonly GroupRecord[], now: Date): string | null {
   // A user-funded run halted at an owner-step group (its step's own flow) resumes exactly as confirm mode; any other group is re-planned.
   const at = run.mode === 'USER_FUNDED' ? groupAt(groups, run.currentStep) : undefined;
+  // BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: a step before the one it stopped at failed: nothing after it can go on.
+  if (run.state === 'HALTED' && failedBefore(steps, run.currentStep)) return 'WORKFLOW_RUN_NOT_RESUMABLE';
   if (run.state === 'HALTED' && run.mode === 'USER_FUNDED' && !isOwnerStepGroup(at)) {
     if (run.expiresAt <= now) return 'WORKFLOW_RUN_EXPIRED';
     if (!at || at.state !== 'BLOCKED') return 'WORKFLOW_RUN_NOT_RESUMABLE';
@@ -459,7 +462,7 @@ async function blockDueGroup(deps: WorkflowRunDeps, run: RunRecord, g: GroupReco
   const halted = await stopRunFromCurrent(deps, run.runId, 'HALTED', stored);
   const steps = await deps.store.steps(run.runId);
   deps.log('workflow_run.group_blocked', { run: run.runId, group: g.groupIndex, code: stored, halted: halted !== null,
-    partial: steps.some(s => s.stepIndex < g.stepFrom && s.state === 'RECONCILED') });
+    partial: ranBefore(steps, g.stepFrom) });
   return refuse(code);
 }
 /**
@@ -521,7 +524,7 @@ export async function startUserFunded(deps: WorkflowRunDeps, run: RunRecord, wal
  * missing spend evidence can never unlock the owner's unrelated balance.
  */
 function reconciledAvailable(steps: readonly RunStepRecord[], producer: number, asset: string, before: number): bigint {
-  const received = amountsAvailable(steps[producer]?.outcome, asset).reduce((sum, r) => sum + BigInt(r.amount), 0n);
+  const received = amountsAvailable(fundingOutcome(steps[producer]), asset).reduce((sum, r) => sum + BigInt(r.amount), 0n);
   const used = steps.filter(s => s.stepIndex > producer && s.stepIndex < before && s.bound).reduce((sum, s) => {
     const bound = [s.bound!, ...s.bound!.additional ?? []].filter(b => b.amountFrom === producer && assetKey({ chain: b.asset.chainId, address: b.asset.address }) === asset);
     if (!bound.length) return sum;
@@ -627,7 +630,8 @@ async function resumeRefusedWalletBatch(deps: WorkflowRunDeps, run: RunRecord, g
     const group = (await scope.groups(run.runId))[g.groupIndex];
     if (!group || group.version !== g.version || group.code !== WALLET_BATCH_REFUSAL_RECORDED || !dueUnansweredBatch(scope.run, group, deps.now())) return null;
     const steps = await scope.steps(run.runId);
-    if (steps.slice(0, g.stepFrom).length !== g.stepFrom || steps.slice(0, g.stepFrom).some(s => s.state !== 'RECONCILED')) return null;
+    // BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: a bridge the run went past may still be settling; each step then asks for itself (`resolveStep`).
+    if (steps.slice(0, g.stepFrom).length !== g.stepFrom || steps.slice(0, g.stepFrom).some(s => s.state !== 'RECONCILED' && !(s.state === 'UNCERTAIN' && s.code === STEP_DELIVERED))) return null;
     for (let index = g.stepFrom; index <= g.stepTo; index++) {
       if (steps[index]?.state !== 'DELEGATED' || !await scope.stepTransition(run.runId, index, ['DELEGATED'], 'BLOCKED', { code: WALLET_BATCH_FALLBACK_VERIFIED })) return null;
       if (!await scope.stepTransition(run.runId, index, ['BLOCKED'], 'PENDING', { code: null }, 'STEP_RESUMED')) return null;
@@ -698,7 +702,7 @@ async function ownBatchNumber(userFunded: UserFundedDeps, g: GroupRecord, nonce:
 }
 /** The answers to the owner's browser's Circle check after which asking again may still find Circle (`components/flofi-wallet-circle-flow.ts`). */
 const CIRCLE_ASK_AGAIN: ReadonlySet<string> = new Set(['USER_FUNDED_RPC_UNAVAILABLE', 'DELEGATION_RPC_UNAVAILABLE', 'WORKFLOW_RUN_CHANGED', 'EXECUTION_PAUSED',
-  'EXECUTION_PAUSE_CONFIGURATION_INVALID']);
+  'EXECUTION_PAUSE_CONFIGURATION_INVALID', DELIVERY_SETTLING]);
 async function prepareUserFundedGroupOnce(deps: WorkflowRunDeps, run: RunRecord, wallets: readonly WalletRef[], groupIndex: number,
   handout: string | undefined, wallet: 'INJECTED' | 'FLOFI_WALLET' | undefined, asked: { circle: boolean }, reviewedGas: ReviewedGas | undefined,
   reviewedPlatformFee = false): Promise<PreparedGroupView> {
@@ -712,6 +716,8 @@ async function prepareUserFundedGroupOnce(deps: WorkflowRunDeps, run: RunRecord,
   // would send the moment the owner confirms. Answers for batches already handed out are still taken (groups.ts `authorizeGroup`).
   const paused = executionRefusal();
   if (paused) refuse(paused);
+  // BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: a bridge before this group that is not reconciled yet is looked at again before its delivery is spent.
+  await settlePassed(runnerDeps(deps), run.runId);
   const groups = await deps.store.groups(run.runId), steps = await deps.store.steps(run.runId);
   let g: GroupRecord = groups[groupIndex] ?? refuse('WORKFLOW_RUN_GROUP_NOT_FOUND');
   // Owner requirement (FloFi Wallet + Circle): a FloFi Wallet owner-step group on a Circle chain may be prepared ONLY as one Circle-paid operation
@@ -723,6 +729,9 @@ async function prepareUserFundedGroupOnce(deps: WorkflowRunDeps, run: RunRecord,
   if (ownerCircle && !await ownerStepsUnloaded(deps.store, run.runId, g)) refuse('WORKFLOW_RUN_GROUP_OWNER_STEP');
   asked.circle = ownerCircle;
   const now = deps.now();
+  // It may be asked for only while that delivery still allows it: a wait, never a stop.
+  const settling = run.currentStep === g.stepFrom ? await groupWaitsForDelivery(run, g, steps, deps.runtime.prepareCatalogs, now) : null;
+  if (settling) return refuse(settling);
   // Nothing is handed out once the run's window has passed (a batch already in the owner's wallet is still answered, until its deadline).
   if (run.expiresAt <= now) refuse('WORKFLOW_RUN_EXPIRED');
   // MASTER-003 (P02): an address's first batch that ended unsent gives its group back the strategy it was planned with once the chain proves that it can never run:
@@ -749,7 +758,7 @@ async function prepareUserFundedGroupOnce(deps: WorkflowRunDeps, run: RunRecord,
   if (ownNumber === 'WAITING') refuse('WALLET_BATCH_NONCE_PENDING');
   const ownAgain = ownEarlier !== null && (wallet === 'INJECTED' || ownNumber !== null);
   if (g.state === 'PREPARED' && !ownAgain && g.validUntil && g.validUntil > now) {
-    const deliveryRefusal = await preparedGroupDeliveryRefusal(run, g, steps, deps.runtime.prepareCatalogs);
+    const deliveryRefusal = await preparedGroupDeliveryRefusal(run, g, steps, deps.runtime.prepareCatalogs, now);
     if (deliveryRefusal) return refuse(deliveryRefusal);
     // P0 universal execution: a cached wallet batch is handed out only with enough validity left to review and confirm it before its on-chain
     // deadline. With less, it is NOT prepared again while it is still valid: two devices or wallet instances share no EIP-5792 id dedupe, so a
@@ -870,7 +879,7 @@ async function prepareUserFundedGroupOnce(deps: WorkflowRunDeps, run: RunRecord,
     if (exactNeed + fixedNeed > available) return blockable && !ownerCircle ? blockDueGroup(deps, run, g, 'WORKFLOW_BINDING_INSUFFICIENT_FOR_FIXED_AMOUNT')
       : refuse('WORKFLOW_BINDING_INSUFFICIENT_FOR_FIXED_AMOUNT');
     // A share (PERCENT) is computed from what the producer itself delivered, never from what earlier consumers left (that only bounds it).
-    const delivered = amountsAvailable(steps[b.amountFrom]?.outcome, asset).reduce((sum, r) => sum + BigInt(r.amount), 0n);
+    const delivered = amountsAvailable(fundingOutcome(steps[b.amountFrom]), asset).reduce((sum, r) => sum + BigInt(r.amount), 0n);
     if (!guaranteed.has(b.amountFrom)) guaranteed.set(b.amountFrom, { asset, amount: available.toString(), delivered: delivered.toString() });
     if (g.namespace === 'solana') {
       const taken = consumption(b, delivered, available - (allocated.get(share) ?? 0n));
@@ -1004,7 +1013,7 @@ export async function consentUserFundedGroupUpgrade(deps: WorkflowRunDeps, run: 
   const g = (await deps.store.groups(run.runId))[groupIndex] ?? refuse('WORKFLOW_RUN_GROUP_NOT_FOUND');
   if (g.state !== 'PREPARED') refuse(`WORKFLOW_RUN_GROUP_${g.state}`);
   if (!g.validUntil || g.validUntil <= deps.now()) refuse('USER_FUNDED_PREPARED_EXPIRED');
-  const deliveryRefusal = await preparedGroupDeliveryRefusal(run, g, await deps.store.steps(run.runId), deps.runtime.prepareCatalogs);
+  const deliveryRefusal = await preparedGroupDeliveryRefusal(run, g, await deps.store.steps(run.runId), deps.runtime.prepareCatalogs, deps.now());
   if (deliveryRefusal) return refuse(deliveryRefusal);
   assertAnsweredPreparation(g, preparationId);
   const own = g.strategy === 'EVM_WALLET_BATCH' ? consentOwnBatchUpgrade(g.prepared as Prepared, deps.now()) : null;
@@ -1078,7 +1087,7 @@ export async function authorizeUserFundedGroupUpgrade(deps: WorkflowRunDeps, run
   if (g.state !== 'PREPARED' || !c?.upgrade) refuse(g.state !== 'PREPARED' ? `WORKFLOW_RUN_GROUP_${g.state}` : 'CIRCLE_UPGRADE_NOT_PREPARED');
   assertAnsweredPreparation(g, preparationId);
   if (!g.validUntil || g.validUntil <= deps.now()) refuse('USER_FUNDED_PREPARED_EXPIRED');
-  const deliveryRefusal = await preparedGroupDeliveryRefusal(run, g, await deps.store.steps(run.runId), deps.runtime.prepareCatalogs);
+  const deliveryRefusal = await preparedGroupDeliveryRefusal(run, g, await deps.store.steps(run.runId), deps.runtime.prepareCatalogs, deps.now());
   if (deliveryRefusal) return refuse(deliveryRefusal);
   const view = (prepared: Prepared, validUntil: Date): PreparedGroupView => ({ groupIndex, strategy: g.strategy, chain: g.chain, feePayer: g.feePayer,
     validUntil: validUntil.toISOString(), prepared: publicPrepared(prepared), handout: null });
@@ -1115,7 +1124,7 @@ export async function permitUserFundedGroup(deps: WorkflowRunDeps, run: RunRecor
   // The same permit can fit a later preparation byte for byte (same cap, same permit nonce): it is taken only for the one on the owner's screen.
   assertAnsweredPreparation(g, preparationId);
   if (!g.validUntil || g.validUntil <= deps.now()) refuse('USER_FUNDED_PREPARED_EXPIRED');
-  const deliveryRefusal = await preparedGroupDeliveryRefusal(run, g, await deps.store.steps(run.runId), deps.runtime.prepareCatalogs);
+  const deliveryRefusal = await preparedGroupDeliveryRefusal(run, g, await deps.store.steps(run.runId), deps.runtime.prepareCatalogs, deps.now());
   if (deliveryRefusal) return refuse(deliveryRefusal);
   const view = (prepared: Prepared, validUntil: Date): PreparedGroupView => ({ groupIndex, strategy: g.strategy, chain: g.chain, feePayer: g.feePayer,
     validUntil: validUntil.toISOString(), prepared: publicPrepared(prepared), handout: null });
@@ -1156,8 +1165,8 @@ export async function authorizeUserFundedGroup(deps: WorkflowRunDeps, run: RunRe
   // BUILD-FLOFI-AUTOMATION-COMPLETE-001: nor is one sent for an automation that was paused, ended or withdrawn after it was prepared.
   const closed = g.strategy === 'EVM_WALLET_BATCH' ? null : await deps.store.automationRequestRefusal(run, deps.now());
   if (closed) refuse(closed);
-  if (g.strategy === 'EVM_USER_OPERATION') {
-    const deliveryRefusal = await preparedGroupDeliveryRefusal(run, g, await deps.store.steps(run.runId), deps.runtime.prepareCatalogs);
+  if (g.strategy !== 'EVM_WALLET_BATCH') {
+    const deliveryRefusal = await preparedGroupDeliveryRefusal(run, g, await deps.store.steps(run.runId), deps.runtime.prepareCatalogs, deps.now());
     if (deliveryRefusal) return refuse(deliveryRefusal);
   }
   // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: a signature for a frozen platform fee leg is accepted only while FloFi would still collect exactly it
@@ -1327,7 +1336,7 @@ export async function reportUserFundedBatch(deps: WorkflowRunDeps, run: RunRecor
     if (!await deps.store.groupTransition(run.runId, groupIndex, ['AUTHORIZED'], 'BLOCKED', { code: 'EIP5792_BATCH_NOT_SENT' }, 'GROUP_STATE', g.version))
       return refuse('WORKFLOW_RUN_CHANGED');
     for (let i = g.stepFrom; i <= g.stepTo; i++) await deps.store.stepTransition(run.runId, i, ['DELEGATED'], 'BLOCKED', { code: 'EIP5792_BATCH_NOT_SENT' });
-    const partial = (await deps.store.steps(run.runId)).some(s => s.stepIndex < g.stepFrom && s.state === 'RECONCILED');
+    const partial = ranBefore(await deps.store.steps(run.runId), g.stepFrom);
     // From the run's CURRENT version (a status poll may have moved it since the caller read it), as `blockDueGroup` does.
     await stopRunFromCurrent(deps, run.runId, partial ? 'HALTED' : 'FAILED', 'EIP5792_BATCH_NOT_SENT');
     return (await deps.store.byId(run.runId))!;
@@ -1595,9 +1604,13 @@ export async function runView(deps: { readonly store: Pick<WorkflowRunStore, 'st
   const ownerGroup = group && (group.strategy === 'EVM_OWNER_STEP' || group.strategy === 'SOLANA_OWNER_STEP');
   // Review SEC-3: an unanswered Batch Payment request the chain can never prove unsent is never handed out again: the owner decides, never signs.
   const unprovable = run.mode === 'USER_FUNDED' && ['RUNNING', 'ATTENTION'].includes(run.state) && unprovableBatchRequest(run, group, now);
+  // BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: while a bridge before it settles, a step is its owner's to sign only once its delivery allows it.
+  const settling = steps.some(s => s.stepIndex < run.currentStep && (s.state === 'UNCERTAIN' || s.state === 'FAILED'))
+    && (!group || ownerGroup ? current?.state === 'PENDING' ? !(composed.ok && stepMayStart(composed, run.currentStep, steps, now)) : Boolean(current && deliverySettlingRefusal(steps, current, now))
+      : ['PLANNED', 'PREPARED'].includes(group.state) && !(composed.ok && groupMayStart(composed, group, steps, now)));
   const nextAction = run.state === 'PENDING' ? 'OWNER_CHOOSES_MODE' : run.state === 'HALTED' ? 'OWNER_DECIDES'
     : ['RUNNING', 'ATTENTION'].includes(run.state)
-      ? group?.code === WALLET_BATCH_REFUSAL_RECORDED && group.state === 'PREPARED' || unprovable ? 'OWNER_DECIDES'
+      ? group?.code === WALLET_BATCH_REFUSAL_RECORDED && group.state === 'PREPARED' || unprovable ? 'OWNER_DECIDES' : settling ? 'WAITING_FOR_RECONCILIATION'
         : (run.mode === 'CONFIRM_EACH_STEP' || (run.mode === 'USER_FUNDED' && ownerGroup)) && (current?.state === 'READY' || current?.state === 'PENDING') ? 'OWNER_SIGNS_STEP'
         : run.mode === 'USER_FUNDED' && group && !ownerGroup && ['PLANNED', 'PREPARED'].includes(group.state) ? 'OWNER_SIGNS_GROUP'
           : run.mode === 'USER_FUNDED' && group?.state === 'AUTHORIZED' && group.strategy === 'EVM_WALLET_BATCH' ? 'OWNER_CONFIRMS_BATCH'
@@ -1606,7 +1619,7 @@ export async function runView(deps: { readonly store: Pick<WorkflowRunStore, 'st
   // ran (blockDueGroup): it says so only when its own records prove nothing was sent, and never claims progress it did not make.
   // Decided here from the records every viewer depends on (a requester's view hides batch ids and plans): the Editor, /approve and the
   // channels word a HALTED run from this, never from what their own view happens to show.
-  const halted = run.state !== 'HALTED' ? null : steps.some(s => s.state === 'RECONCILED') ? 'PARTIAL' as const
+  const halted = run.state !== 'HALTED' ? null : steps.some(s => s.state === 'RECONCILED') || ranBefore(steps, run.currentStep) ? 'PARTIAL' as const
     : provenNothingSent(run, steps, groupRecords) ? 'NOTHING_SENT' as const : 'STOPPED' as const;
   // A Batch Payment stopped at its own group resumes only as the same atomic batch, never through each step's own flow.
   const haltedGroup = run.state === 'HALTED' && run.mode === 'USER_FUNDED' ? groupRecords.find(g => g.stepFrom <= run.currentStep && run.currentStep <= g.stepTo) : undefined;
@@ -1636,13 +1649,14 @@ export async function runView(deps: { readonly store: Pick<WorkflowRunStore, 'st
       : leftOut.code === CIRCLE_OPERATION_INCLUDED_LATE ? `The network included it later: ${leftOutUpgrades ? 'the owner\'s address was upgraded and ' : ''}its network fee was charged in USDC.`
       : `If the network still includes it, ${leftOutUpgrades ? 'the owner\'s address is upgraded and ' : ''}its network fee is charged in USDC.`);
   const note = !options.outcomes ? 'The owner has not shared the transactions and evidence of this workflow with this conversation.'
-    : halted === 'PARTIAL' && unanswered ? `Partially completed: the reconciled steps stay done. ${mayHaveExecuted} FloFi submits nothing more of it; the owner decides `
+    : halted === 'PARTIAL' && steps.some(s => s.state === 'RECONCILED') && unanswered ? `Partially completed: the reconciled steps stay done. ${mayHaveExecuted} FloFi submits nothing more of it; the owner decides `
       + 'what happens next.'
       : halted !== null && unanswered ? `Stopped. ${mayHaveExecuted} FloFi submits nothing more of it; the owner decides what happens next.`
         : unanswered ? `Ended. ${mayHaveExecuted}`
           : partlyExecuted ? 'Part of a batch executed: the owner\'s wallet sent it as several transactions and only some of them succeeded. FloFi never sends '
             + 'it again; the owner checks each of its transactions in the wallet\'s activity.'
           : notIncluded ? `${steps.some(s => s.state === 'RECONCILED') ? 'Partially completed: the reconciled steps stay done. ' : ''}${notIncluded}`
+          : halted === 'PARTIAL' && !steps.some(s => s.state === 'RECONCILED') ? 'Stopped. An earlier step was already sent and FloFi keeps observing it until it ends; nothing more is submitted.'
           : halted === 'PARTIAL' ? 'Partially completed: the reconciled steps stay done and their funds rest in the owner\'s wallet. See the step that stopped for its outcome.'
           : unprovable ? 'The Batch Payment request handed to the owner\'s wallet was never answered, and the chain cannot prove it was never sent, so FloFi '
             + 'never hands it out again. The owner checks the wallet\'s activity, then ends the run and starts a new Review.'

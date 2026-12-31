@@ -4,6 +4,7 @@ import type { SolanaWalletChange, SolanaWalletGuard, UniversalArtifacts } from '
 import type { EvidenceBundle, RouteChange, RouterPhase, SemanticWorkflow, UniversalAssetRef, UniversalRecipient, UniversalRoute, UniversalRouteSelection,
   UniversalRoutingProvider } from '@defi-workflow-engine/workflow-contracts';
 import type { AllowanceObservation, FinancialObservation } from '../../domain/financial-observation';
+import type { DeliveryCredit } from '../../domain/delivery-credit.ts';
 import type { ProviderStatusHint } from './relay-provider.ts';
 import type { WalletNonceEvidence } from '../../domain/wallet-nonce.ts';
 import type { WalletNonceCheck } from './nonce-check.ts';
@@ -132,6 +133,9 @@ export type UniversalRecord = { readonly format: 'flofi.universal-bridge-run.v1'
   readonly lastHint: ProviderStatusHint | null; readonly routeChanges: readonly RouteChange[]; readonly requote: boolean; readonly evidence: UniversalEvidence | null;
   readonly verdict: UniversalVerdict; readonly error: string | null;
   /** The delivered amount proven on the destination chain (what a later bound step may spend). */ readonly received: string | null;
+  /** What the next step may count on before the run reconciles (`domain/delivery-credit.ts`): written by the observation of a verified delivery, never evidence of the run. */
+  readonly credit?: DeliveryCredit & {
+    /** The verified delivery, for a provider whose `destination` is recorded only once final (Mayan). */ readonly delivery?: DestinationDelivery };
   /** Durable FloFi 0.1% obligation (or waiver) once the run reaches a terminal verdict; null while PENDING. */ readonly feeObligation: UniversalFeeObligation | null;
   /** BUILD-NORA-002: the next destination block a LayerZero run's EVM delivery scan reads (a durable cursor; absent until the first scan). */
   readonly layerZeroScanFrom?: number;

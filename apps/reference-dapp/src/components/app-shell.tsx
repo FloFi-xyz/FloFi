@@ -18,11 +18,11 @@ import type { LiquidityPositionPoolInput } from '../domain/commands';
 import { lendingPositionPreparationRefusal } from '../domain/solana-lending-positions';
 import { solanaLendingProtocolOfWorkflow, type SolanaLendingInput } from '../domain/solana-lending-authoring';
 import { selectOwnerRuntime, type OwnerRuntimeSignals } from '../domain/runtime-selection';
-import { compositionWorkflow, deliveredByRun, DELIVERY_READABLE, deliveredByRecord, localExecutionHolds, SEQUENCE_RUNTIMES, SINGLE_CARD_RUNTIMES, singleCardFallsBack, sequenceOrder, stepAssets,
+import { compositionWorkflow, deliveredByRun, DELIVERY_READABLE, deliveredByRecord, localExecutionHolds, mayComplete, SEQUENCE_RUNTIMES, SINGLE_CARD_RUNTIMES, singleCardFallsBack, sequenceOrder, stepAssets,
   stepRuntimeWorkflow, type SequenceStep } from '../domain/workflow-sequence';
 import { universalBridgeDetails } from '../domain/universal-bridge-authoring';
 import { routerDetails } from '../domain/router-authoring';
-import { openRecord, ownerByRecord, payerByRecord, REFUND_NOTICE } from '../domain/sequence-restore';
+import { openRecord, ownerByRecord, payerByRecord, REFUND_NOTICE, settlingHandover } from '../domain/sequence-restore';
 import { shortAddress } from '../accounts/account-model';
 import { presentSequence, sequenceFundingMessage, sequenceUnservedMessage, sequenceUnsupportedMessage } from '../domain/sequence-presentation';
 import { composerActions, composerSummary, nextStepRoutes, stepRoute, type StepRoutes } from '../domain/composer-presentation';
@@ -101,7 +101,7 @@ import { useExecutionLifecycle } from '../state/execution-lifecycle';
 import { useExecutionStart } from '../state/execution-start';
 import { restoredLocalExecutionKind } from '../domain/execution-recovery';
 import { currentExecution, isFinalExecutionResult, unfinishedRunHolds, workflowStanding } from '../domain/execution-result';
-import { executionProcessing } from '../domain/execution-lifecycle';
+import { executionProcessing, whileBridgeSettles } from '../domain/execution-lifecycle';
 import { executionContinuation } from '../domain/conversation-lifecycle';
 import { runReconciled, workflowProgressView } from '../domain/workflow-progress';
 import { shellCanvasExecution } from '../domain/canvas-execution';
@@ -661,13 +661,13 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // The position store's run has its own lifecycle projection (the same projections the shared hook applies to the mint run).
   const positionServed = simulationSource.kind === 'uniswap-pool' && uniswapPosition.engaged;
   const sharedProgress = useExecutionLifecycle(simulationSource.kind, reviewBinding.wallet), positionProgress = useUniswapPositionExecutionLifecycle(reviewBinding.wallet);
-  const executionProgress = positionServed ? positionProgress : sharedProgress;
+  const ownProgress = positionServed ? positionProgress : sharedProgress;
   const recordedStart = useExecutionStart(simulationSource.kind, reviewBinding.wallet);
   // BUILD-FIX-UX-001: a final run of another (new or edited) workflow has not started this workflow's execution; its record is unchanged.
-  const executionStart = executionProgress.started && !currentExecution(executionProgress) ? { ...recordedStart, started: false } : recordedStart;
+  const executionStart = ownProgress.started && !currentExecution(ownProgress) ? { ...recordedStart, started: false } : recordedStart;
   // BUILD-FLOFI-PRODUCT-FIX-009 (P01): the action of a one-action workflow that already ran, or may have, is withheld as a step of a sequence is: nothing of
   // it can be simulated, reviewed or signed until its own runtime shows its run (a bridge's record answers only to its wallet's session).
-  const sequenceRestore = sequence || !currentExecution(executionProgress) ? storedRestore : null, soleRestore = sequence ? null : sequenceRestore;
+  const sequenceRestore = sequence || !currentExecution(ownProgress) ? storedRestore : null, soleRestore = sequence ? null : sequenceRestore;
   if (soleRestore) simulationSource = { kind: 'unavailable', state: { error: null, busy: false, retired: true } } as SimulationSource;
   const sourceState = simulationSource.state as { readonly record?: unknown; readonly run?: unknown; readonly recoveryOnly?: boolean; readonly retired?: boolean; readonly busy?: boolean };
   const [restoredBinding, setRestoredBinding] = useState({ epoch: restorationEpoch, key: null as string | null });
@@ -681,7 +681,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // BUILD-FLOFI-CHAT-E2E-FIX-002: a sequence step hands over to the next one only when its own run is final and every step of it is
   // reconciled (its step evidence: the runtime read the outcome from the chain; a confirmed receipt alone is not enough), and — when a later step spends its output — once that record proves the delivered amount. Nothing is
   // submitted here; the next step still needs its own fresh simulation, Review, confirmations and wallet signature.
-  const liveStep = currentExecution(executionProgress);
+  const liveStep = currentExecution(ownProgress);
   // Individual actions (including sequence steps) can settle outside the whole-workflow
   // runner. Observe durable progress only, including each side of a bridge and refunds.
   const confirmations = liveStep?.steps.flatMap(step => step.operations
@@ -696,14 +696,19 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const stepDelivered = stepDone && sequence ? deliveredByRecord(simulationSource.kind, stepRecord, sequence.current.output) : null;
   const awaitingDelivery = stepDone && Boolean(sequence?.steps.some(step => step.funding.some(f => f.fundedBy === sequence.cursor))) && DELIVERY_READABLE.includes(simulationSource.kind) && stepDelivered === null;
   const stepRunKey = liveStep?.runKey ?? null;
-  const stepOwner = stepDone || (!sequence && liveStep?.state === 'complete') ? ownerByRecord(simulationSource.kind, stepRecord) : null;
+  // BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: the step is done and cannot count as completed yet, because a bridge before it is not: every surface below reads an execution that goes on.
+  const executionProgress = stepDone && !mayComplete(sequence!.completed, sequence!.steps[sequence!.cursor + 1]) ? whileBridgeSettles(ownProgress, sequence!.cursor < sequence!.steps.length - 1) : ownProgress;
+  // BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: a bridge hands over as soon as its verified delivery is enough for exactly what the next step takes; it goes on reconciling in the background.
+  const stepEarly = !stepDone && sequence && !sequence.finished && !sequenceIssue && liveStep && liveStep.matchesWorkflow !== false && sequence.completed.length === sequence.cursor
+    ? settlingHandover(simulationSource.kind, stepRecord, sequence, sequence.cursor, sequence.completed) : null;
+  const stepOwner = stepDone || stepEarly || (!sequence && liveStep?.state === 'complete') ? ownerByRecord(simulationSource.kind, stepRecord) : null;
   // P0 hotfix (execution continuity): the step this visit's own run completed hands over to the next one, which continues in place (below).
   const handedOver = useRef<string | null>(null);
   useEffect(() => {
-    if (!sequence || !stepDone || awaitingDelivery) return;
+    if (!sequence || !stepDone && !stepEarly || awaitingDelivery) return;
     handedOver.current = `${state.workflow.workflowId}:${sequence.cursor + 1}`;
-    completeSequenceStep(sequence.cursor, { received: stepDelivered, runKey: stepRunKey, kind: simulationSource.kind, owner: stepOwner });
-  }, [sequence?.cursor, stepDone, awaitingDelivery, stepDelivered, stepRunKey, completeSequenceStep, simulationSource.kind, stepOwner]);
+    completeSequenceStep(sequence.cursor, { received: stepEarly?.received ?? stepDelivered, runKey: stepRunKey, kind: simulationSource.kind, owner: stepOwner, ...stepEarly ? { settling: stepEarly.settling } : {} });
+  }, [sequence?.cursor, stepDone, Boolean(stepEarly), awaitingDelivery, stepDelivered, stepRunKey, completeSequenceStep, simulationSource.kind, stepOwner, sequence?.completed.find(done => done.settling)?.settling?.level]);
   // BUILD-FLOFI-CHAT-E2E-DASHBOARD-UX-001: a one-action workflow whose own run is final and reconciled (same rule as a sequence step) is kept as
   // an executed first step, so the owner can keep building it: an action added afterwards is its own next step, never a repeat of this one.
   const soleAction = !sequence ? sequenceOrder(state.workflow) : [];
@@ -1076,7 +1081,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
       receives: continuationSimulation?.result ?? null, payer: continuationSimulation?.destination ? signer : null,
       recipient: continuationSimulation?.destination ? { address: continuationSimulation.destination, own: Boolean(continuationSimulation.destinationOwned) } : null, priceImpact: continuationSimulation?.details.find(({ label }) => label === 'Price impact')?.value ?? null,
       cautions: continuationReview?.warnings.flatMap(({ message }) => RISK_WARNINGS.has(message) ? [message] : []) ?? [],
-      previous: previousStep ? { number: previousStep.number, delivered: previousStep.delivered } : null,
+      previous: previousStep && previousStep.state !== 'SETTLING' ? { number: previousStep.number, delivered: previousStep.delivered } : null,
       // Workflow review: the destination blocks only a new simulation; a Review that can still be authorized is READY, not "blocked".
       status: simulationSource.state.busy || canvasAction.processing ? 'SIMULATING' : sequenceIssue || sequenceRestore || walletIssue || networkAction
         || destinationBlocked && canvasAction.kind === 'simulate' ? 'BLOCKED'
@@ -1379,7 +1384,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     return assets ? { ...card, output: assets.output, ownerReceives: assets.ownerReceives } : card;
   }) : [], [Boolean(ownWorkflowRun), state.workflow]);
   const canvasExecutionShown = shellCanvasExecution(state.workflow, { run: ownWorkflowRun, order: runOrder,
-    authorizedFor: workflowRunHere.authorizedFor, unrecorded: workflowRunHere.unrecorded, sequence, live: liveExecution, held: sequenceRestore && sequenceRestore.status !== 'COMPLETED' ? { step: sequenceRestore.step - 1, open: sequenceRestore.open } : null });
+    authorizedFor: workflowRunHere.authorizedFor, unrecorded: workflowRunHere.unrecorded, sequence, live: liveStep, held: sequenceRestore && sequenceRestore.status !== 'COMPLETED' ? { step: sequenceRestore.step - 1, open: sequenceRestore.open } : null });
   // Execution UX regression fixes: a single card's reconciled whole-workflow run shows the amount the run proved delivered on the card, in place of
   // the estimate from before execution (the per-card flows carry it from their own evidence, `lifecycleNodeExecution`).
   const singleNode = soleAction.length === 1 ? soleAction[0]! : null, singleOutput = singleNode ? stepAssets(singleNode).output : null;
@@ -1395,11 +1400,12 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const receiptScope = JSON.stringify([state.workflow.workflowId, state.workflow.revision]);
   useEffect(() => { setReceipts(new Map()); }, [receiptScope]);
   useEffect(() => {
-    if (!stepDone || !liveStep || !stepRunKey || !stepOwner || !sequence || awaitingDelivery) return;
+    if (!stepDone && !stepEarly || !liveStep || !stepRunKey || !stepOwner || !sequence || awaitingDelivery) return;
     const key = JSON.stringify([receiptScope, stepOwner, sequence.current.nodeId, stepRunKey]);
-    const steps = liveStep.steps;
+    // A bridge that hands over early keeps what it sent; the rest of it goes on in the background.
+    const steps = stepDone ? liveStep.steps : liveStep.steps.map(step => ({ ...step, operations: step.operations.filter(operation => operation.state === 'confirmed') }));
     setReceipts(previous => previous.has(key) ? previous : new Map(previous).set(key, steps));
-  }, [receiptScope, stepDone, stepOwner, stepRunKey, awaitingDelivery, sequence?.cursor]);
+  }, [receiptScope, stepDone, Boolean(stepEarly), stepOwner, stepRunKey, awaitingDelivery, sequence?.cursor]);
   const canvasExecutionKey = canvasExecutionNow ? JSON.stringify(canvasExecutionNow) : null;
   const canvasExecution = useMemo(() => canvasExecutionNow, [canvasExecutionKey]);
   // Locked while the wallet is being asked (every prompting phase, the first Authorize included) or while this workflow's own run is open and

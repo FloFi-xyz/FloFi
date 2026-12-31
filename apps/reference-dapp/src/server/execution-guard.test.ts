@@ -184,7 +184,7 @@ describe('paused grouped runs keep their reconciliation and durable state', () =
     const store = { groups: vi.fn(async () => [{ strategy: 'EVM_USER_OPERATION', state: 'AUTHORIZED', groupIndex: 0, stepFrom: 0, stepTo: 0,
       prepared: { kind: 'EVM_USER_OPERATION' }, authorization: {} }]), steps: vi.fn(async () => []), groupTransition: vi.fn(), transition: vi.fn() };
     const run = { runId: 'fixture', requester: { kind: 'EDITOR_SESSION', ref: 'fixture' }, state: 'RUNNING', code: null, currentStep: 0, expiresAt: new Date('2026-11-13T12:00:00Z') } as RunRecord;
-    const passDeps: UserFundedPassDeps = { store: store as unknown as WorkflowRunStore, userFunded: deps(), now: deps().now, log: vi.fn(), confirmPass: vi.fn() };
+    const passDeps: UserFundedPassDeps = { store: store as unknown as WorkflowRunStore, userFunded: deps(), now: deps().now, log: vi.fn(), confirmPass: vi.fn(), goOn: vi.fn(async () => null), completionWaits: vi.fn(async () => null) };
     expect(await userFundedPass(passDeps, run)).toMatchObject({ state: 'RUNNING', code: 'EXECUTION_PAUSED', progressed: false, retryMs: 15_000 });
     expect(store.groupTransition).not.toHaveBeenCalled();
     expect(store.transition).not.toHaveBeenCalled();
@@ -200,7 +200,7 @@ describe('paused grouped runs keep their reconciliation and durable state', () =
     const submissionRefusal = vi.fn(async () => 'BETA_ACCESS_REVOKED'), send = vi.fn(), receipt = vi.fn(async () => null);
     const d = deps({ submissionRefusal, evm: () => ({ chain: 'eip155:8453', provenance: 'MOCKED', rpc: vi.fn() }),
       bundler: () => ({ chainId: 8453, verify: vi.fn(), estimate: vi.fn(), send, receipt, known: vi.fn(async () => false) }) });
-    const passDeps: UserFundedPassDeps = { store: store as unknown as WorkflowRunStore, userFunded: d, now: d.now, log: vi.fn(), confirmPass: vi.fn() };
+    const passDeps: UserFundedPassDeps = { store: store as unknown as WorkflowRunStore, userFunded: d, now: d.now, log: vi.fn(), confirmPass: vi.fn(), goOn: vi.fn(async () => null), completionWaits: vi.fn(async () => null) };
     expect(await userFundedPass(passDeps, run)).toMatchObject({ state: 'RUNNING', code: 'BETA_ACCESS_REVOKED', progressed: false });
     expect(submissionRefusal).toHaveBeenCalledWith(owner, owner);
     expect(store.groupTransition).not.toHaveBeenCalled();

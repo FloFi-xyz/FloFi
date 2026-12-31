@@ -63,6 +63,10 @@ export type RunLine = { readonly status: string; readonly reconciled: boolean; r
   readonly bitcoinBridge?: BitcoinBridgeReceipt };
 
 const RUN_OBSERVATION = {
+  STEP_DELIVERED: {
+    EN: 'Delivered, awaiting final confirmation.',
+    PT: 'Entregue, aguardando confirmação final.',
+  },
   UNIVERSAL_PROVIDER_PROCESSING: {
     EN: 'The provider is processing the recorded operation. FloFi keeps checking its status.',
     PT: 'O provedor está processando a operação registrada. A FloFi continua verificando o status.',
@@ -235,7 +239,7 @@ const EN = {
   network: (labels: string, real: boolean) => `Network: ${labels}${real ? ' — REAL FUNDS' : ' (test funds)'}`,
   preview: (p: PreviewNote) => p.kind === 'PASSED' ? `Simulation preview passed (read-only${p.provenance === 'MOCKED' ? ', MOCKED' : ''}). FloFi simulates again before your review.`
     : p.kind === 'MARKET_QUOTE' ? `${marketQuote(p.quote, 'EN')} Connect a Solana wallet in FloFi for simulation and Review.`
-    : p.kind === 'WORKFLOW' ? `Workflow preview: ${p.simulated}/${p.total} steps simulated against current state.${workflowQuotes(p.quotes, 'EN')}${p.pending ? ` ${p.pending} await earlier steps' received funds.` : ''}${p.codes.length ? ` ${previewDetails(p.codes, 'EN')}.` : ''} FloFi freshly simulates every step after the previous step reconciles, before your Manifest review and wallet signature.`
+    : p.kind === 'WORKFLOW' ? `Workflow preview: ${p.simulated}/${p.total} steps simulated against current state.${workflowQuotes(p.quotes, 'EN')}${p.pending ? ` ${p.pending} await earlier steps' received funds.` : ''}${p.codes.length ? ` ${previewDetails(p.codes, 'EN')}.` : ''} FloFi freshly simulates every step after the one before it is confirmed on chain, before your Manifest review and wallet signature.`
     : p.kind === 'FAILED' ? `Preview unavailable. ${previewDetails([p.code], 'EN')}. Open FloFi to continue.`
       : p.kind === 'SKIPPED' ? 'FloFi runs the simulation when you open it.' : 'FloFi runs the simulation when you open it.',
   authorize: (wallet: string | null, minutes: number) => `Nothing is authorized yet: open FloFi${wallet ? `, connect the wallet ${wallet}` : ', connect your wallet'}, review the Strategy Manifest and sign there. The link works once and expires in ${minutes} minutes.`,
@@ -299,7 +303,7 @@ const EN = {
   separateProposal: 'Your earlier proposal is already in your FloFi signing flow and may have run. This is a new, separate proposal: it does not replace or undo the earlier one.',
   linkApplied: 'That proposal is already in your FloFi signing flow, so it may have run. A new link would propose it again, so none was sent. To do it again on purpose, describe the action as a new request.',
   cancelApplied: 'This request is already in your FloFi signing flow, so it cannot be cancelled here. Reject it in your wallet or stop it in the FloFi signing page. Nothing confirmed onchain can be undone.',
-  stepKept: (n: number) => `Step ${n} kept. Describe step ${n + 1}: it runs only after step ${n} is reconciled. STEPS shows the workflow; NEW starts over.`,
+  stepKept: (n: number) => `Step ${n} kept. Describe step ${n + 1}: it runs only after step ${n} is confirmed on chain. STEPS shows the workflow; NEW starts over.`,
   stepsList: (lines: readonly string[]) => lines.length ? `Workflow (${lines.length} step${lines.length === 1 ? '' : 's'}):\n${lines.map((line, i) => `${i + 1}. ${line}`).join('\n')}`
     : 'There are no steps yet. Tell me what you want to do.',
   authorizations: (a: AuthorizationFacts) => [...a.confirm !== null ? [`Authorizations: at least ${a.confirm} wallet ${a.confirm === 1 ? 'confirmation' : 'confirmations'} in FloFi — one per step, each after a fresh simulation.`] : [],
@@ -386,7 +390,7 @@ const PT: Copy = {
   network: (labels, real) => `Rede: ${labels}${real ? ' — FUNDOS REAIS' : ' (fundos de teste)'}`,
   preview: p => p.kind === 'PASSED' ? `Prévia da simulação aprovada (somente leitura${p.provenance === 'MOCKED' ? ', MOCKED' : ''}). O FloFi simula de novo antes da sua revisão.`
     : p.kind === 'MARKET_QUOTE' ? `${marketQuote(p.quote, 'PT')} Conecte uma carteira Solana no FloFi para simular e revisar.`
-    : p.kind === 'WORKFLOW' ? `Prévia do fluxo: ${p.simulated}/${p.total} etapas simuladas no estado atual.${workflowQuotes(p.quotes, 'PT')}${p.pending ? ` ${p.pending} aguardam os fundos recebidos das etapas anteriores.` : ''}${p.codes.length ? ` ${previewDetails(p.codes, 'PT')}.` : ''} O FloFi simula cada etapa depois da reconciliação anterior, antes da revisão do Manifest e da assinatura da carteira.`
+    : p.kind === 'WORKFLOW' ? `Prévia do fluxo: ${p.simulated}/${p.total} etapas simuladas no estado atual.${workflowQuotes(p.quotes, 'PT')}${p.pending ? ` ${p.pending} aguardam os fundos recebidos das etapas anteriores.` : ''}${p.codes.length ? ` ${previewDetails(p.codes, 'PT')}.` : ''} O FloFi simula cada etapa depois que a anterior for confirmada na rede, antes da revisão do Manifest e da assinatura da carteira.`
     : p.kind === 'FAILED' ? `Prévia indisponível. ${previewDetails([p.code], 'PT')}. Abra o FloFi para continuar.` : 'O FloFi roda a simulação quando você abrir.',
   authorize: (wallet, minutes) => `Nada está autorizado ainda: abra o FloFi${wallet ? `, conecte a carteira ${wallet}` : ', conecte sua carteira'}, revise o Strategy Manifest e assine lá. O link funciona uma vez e expira em ${minutes} minutos.`,
   ai: 'Interpretado da sua mensagem com um assistente de IA. Não é recomendação financeira; a decisão é sua.',
@@ -442,7 +446,7 @@ const PT: Copy = {
   separateProposal: 'A sua proposta anterior já foi aberta para assinatura no FloFi e pode ter sido executada. Esta é uma proposta nova e separada: não substitui nem desfaz a anterior.',
   linkApplied: 'Essa proposta já foi aberta para assinatura no FloFi, então pode ter sido executada. Um novo link a proporia de novo, então nenhum foi enviado. Para fazer de novo de propósito, descreva a ação como um pedido novo.',
   cancelApplied: 'Este pedido já foi aberto para assinatura no FloFi, então não pode ser cancelado aqui. Rejeite-o na sua carteira ou interrompa-o na página de assinatura do FloFi. Nada confirmado na rede pode ser desfeito.',
-  stepKept: n => `Etapa ${n} mantida. Descreva a etapa ${n + 1}: ela só roda depois que a etapa ${n} for reconciliada. ETAPAS mostra o fluxo; NOVO recomeça.`,
+  stepKept: n => `Etapa ${n} mantida. Descreva a etapa ${n + 1}: ela só roda depois que a etapa ${n} for confirmada na rede. ETAPAS mostra o fluxo; NOVO recomeça.`,
   stepsList: lines => lines.length ? `Fluxo (${lines.length} etapa${lines.length === 1 ? '' : 's'}):\n${lines.map((line, i) => `${i + 1}. ${line}`).join('\n')}`
     : 'Ainda não há etapas. Diga o que você quer fazer.',
   authorizations: a => [...a.confirm !== null ? [`Autorizações: pelo menos ${a.confirm} ${a.confirm === 1 ? 'confirmação' : 'confirmações'} na carteira no FloFi — uma por etapa, cada uma depois de uma nova simulação.`] : [],
