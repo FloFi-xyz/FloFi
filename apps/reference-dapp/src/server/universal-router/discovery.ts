@@ -19,7 +19,7 @@ import { UNIVERSAL_ROUTER_DEPLOYMENT } from '@defi-workflow-engine/action-regist
 import { createLogger } from '@defi-workflow-engine/cloud-runtime';
 import { providerHttpError, providerRefusalCode, type UniversalHttp, type UniversalHttpOptions } from './http.ts';
 import { isMayanDirectQuote, isMayanSwiftQuote, mayanDirectTerms, mayanEvmTerms, mayanSlippageBound, mayanSwiftTerms } from './mayan-provider.ts';
-import { normalizeRelayQuote, relayCurrency, relayQuoteBody, relayQuoteRefusal, RELAY_API, type UniversalQuoteRequest } from './relay-provider.ts';
+import { normalizeRelayQuote, relayCurrency, relayQuoteBody, relayQuoteRefusal, relayQuoteUrl, RELAY_API, type UniversalQuoteRequest } from './relay-provider.ts';
 import { LAYERZERO_PROTOCOL, layerZeroRequestRefusal, type LayerZeroOftAdapter } from './layerzero-oft.ts';
 
 export type DiscoveryStatus = 'EXECUTABLE' | 'LIVE_QUOTE' | 'SUPPORTED_BY_PROVIDER' | 'TEMPORARILY_UNAVAILABLE' | 'NO_ROUTE' | 'BELOW_MINIMUM' | 'ABOVE_MAXIMUM' | 'INSUFFICIENT_LIQUIDITY' | 'INTERNAL_ERROR';
@@ -68,7 +68,7 @@ const tokenKey = (n: UniversalNetwork, t: UniversalToken, native: string) => t.k
 async function discoverRelay(http: UniversalHttp, api: string, r: UniversalQuoteRequest, headers: Record<string, string> | undefined, o: UniversalHttpOptions,
   recommendSlippage: boolean): Promise<DiscoveryCandidate> {
   let raw: unknown;
-  try { raw = await http.post(`${api}/quote/v2`, relayQuoteBody(r, recommendSlippage), headers, o); } catch (cause) { return failed('relay', 'relay-depository', cause); }
+  try { raw = await http.post(relayQuoteUrl(api), relayQuoteBody(r, recommendSlippage), headers, o); } catch (cause) { return failed('relay', 'relay-depository', cause); }
   const refused = providerHttpError(raw);
   if (refused) {
     const code = relayQuoteRefusal(refused);
@@ -95,7 +95,8 @@ async function discoverRelay(http: UniversalHttp, api: string, r: UniversalQuote
       it.decimals === r.inputToken.decimals && ot.decimals === r.outputToken.decimals &&
       (details.sender === undefined || sameAddress(r.source, details.sender, r.owner)) && (details.recipient === undefined || sameAddress(r.destination, details.recipient, r.recipient));
     const valid = matches && positiveQuote(out.amount, out.minimumAmount) && code !== 'RELAY_ORDER_REFUND_RECIPIENT_UNEXPECTED' && !/MISMATCH|INVALID|EXPIRED/.test(code);
-    return candidate('relay', 'relay-depository', valid ? 'LIVE_QUOTE' : 'NO_ROUTE', { reason: code, expectedOutput: valid ? units(out.amount) : null, minimumOutput: valid ? units(out.minimumAmount) : null,
+    // An answer that holds no quote at all says nothing of the route: Relay could not be read, as with the other providers.
+    return candidate('relay', 'relay-depository', valid ? 'LIVE_QUOTE' : isObject(raw) && isObject(raw.details) ? 'NO_ROUTE' : 'TEMPORARILY_UNAVAILABLE', { reason: code, expectedOutput: valid ? units(out.amount) : null, minimumOutput: valid ? units(out.minimumAmount) : null,
       estimatedDurationSeconds: seconds(details.timeEstimate) });
   }
 }

@@ -83,7 +83,7 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
   AUTOMATION_APPROVAL_APPLIED: 'You already started this one. Continue it where you left off.',
   WORKFLOW_RUNS_NOT_ENABLED: 'FloFi cannot repeat this operation on this deployment.', WORKFLOW_RUN_SINGLE_STEP_NOT_ENABLED: 'FloFi cannot repeat this operation on this deployment.',
   EDITOR_WORKFLOW_TOO_LONG: 'An automation repeats at most 8 operations. Split this workflow into two.', EDITOR_WORKFLOW_NOT_SEQUENCE: 'Connect the operations in one sequence first.', EDITOR_WORKFLOW_EMPTY: 'There is no operation here to repeat yet.',
-  EDITOR_WORKFLOW_FUNDING_PLAN: 'A plan paid from several balances cannot be repeated.',
+  EDITOR_WORKFLOW_FUNDING_PLAN: 'A plan paid from several balances cannot be repeated.', EDITOR_WORKFLOW_COLLECTED_FEES: 'Collected fees are sent once, so this workflow cannot be repeated.',
   BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE: 'This batch payment cannot be sent as one transaction on this network, so FloFi cannot repeat it.', REVIEW_BLOCKED: 'FloFi cannot review this operation. Check its values.',
   WALLET_SESSION_REQUIRED: 'Verify wallet ownership to use automations.', AUTOMATIONS_NOT_ENABLED: 'Automations are not enabled on this deployment.',
   AUTOMATION_STORE_UNAVAILABLE: 'Automations are unavailable on this deployment right now.', AUTOMATION_SCHEMA_NOT_INSTALLED: 'Automations are unavailable on this deployment right now.',

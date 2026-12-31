@@ -13,6 +13,7 @@
  * Shared by the in-process server actions (local development, MOCKED harness) and the `managed-wallet-evm` backend flow (hosted). Plain-Node
  * safe: explicit `.ts` imports, no TypeScript-only runtime syntax.
  */
+import { erc4337 } from '@defi-workflow-engine/reference-compiler';
 import { FLOFI_WALLET_EVM_CHAIN_IDS } from '../wallet/flofi-signing.ts';
 import { catalogNetworkOfChain, type CatalogNetworkMode, type CatalogNetworkRuntime } from './catalog-networks.ts';
 import { decodeSignedEip1559, sameAuthorization, type ManagedEvmTransaction } from './managed-evm-transaction.ts';
@@ -123,6 +124,8 @@ export function createManagedWalletEvm(input: { readonly env: Env; readonly mode
         || tx.gas !== big(expected.gas) || tx.maxFeePerGas !== big(expected.maxFeePerGas) || tx.maxPriorityFeePerGas !== big(expected.maxPriorityFeePerGas)
         || !sameAuthorization(tx.authorization, expected.authorization && { ...expected.authorization, nonce: big(expected.authorization.nonce) }))
         fail('FLOFI_WALLET_SIGNER_MISMATCH');
+      // A transaction that upgrades the address is only ever its own first batch: to itself, with no value of its own, designating the one reviewed account.
+      if (tx.authorization && (tx.to !== tx.from || tx.value !== 0n || tx.authorization.address.toLowerCase() !== erc4337.SIMPLE_7702_ACCOUNT_V0_8.toLowerCase())) fail('FLOFI_WALLET_SIGNER_MISMATCH');
       const rpc = read(chainId), sender = input.send ? input.send(n, mode) : rawTransactionSender(n.endpoint(mode, input.env));
       await rpc('eth_chainId', []).catch(() => fail('FLOFI_WALLET_NETWORK_READ_FAILED'));
       assertExecutionEnabled(input.env);

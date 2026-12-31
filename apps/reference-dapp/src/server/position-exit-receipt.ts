@@ -9,6 +9,7 @@
  *
  * Pure and closed: it loads nothing, and a record it does not recognise is not read in part.
  */
+import { collectionOfWorkflow } from '../domain/collected-fees.ts';
 import { isSolanaPositionProtocol, type LiquidityPositionProtocol, type LiquidityPositionToken } from '../domain/liquidity-positions.ts';
 import type { TickRange } from '../domain/liquidity-rebalance.ts';
 
@@ -18,7 +19,7 @@ export type ExitReceipt = ExitedPosition & { readonly pool: string; readonly ran
   /** Hundredths of a basis point; null where the pool alone says it (Orca). */ readonly feeTier: number | null;
   readonly token0: LiquidityPositionToken; readonly token1: LiquidityPositionToken; /** Base units of each token: principal and fees. */ readonly received: readonly [bigint, bigint];
   /** The block or slot it landed in. */ readonly at: number; /** When it was reviewed, which is before it landed (ISO); null when the record does not say. */ readonly reviewedAt: string | null;
-  readonly mocked: boolean };
+  /** The run that paid it. */ readonly run: string; readonly mocked: boolean };
 /** DELIVERED: reconciled, with what it paid. PENDING: sent, and nobody can say yet. UNPROVEN: it ended and what it paid could not be proven. OPEN: nothing left the wallet or the position. */
 export type ExitRead = { readonly state: 'DELIVERED'; readonly receipt: ExitReceipt } | { readonly state: 'PENDING' | 'OPEN' }
   | { readonly state: 'UNPROVEN'; /** The block or slot it was reviewed at, which is before it landed; null when it does not say. */ readonly since: number | null };
@@ -87,18 +88,18 @@ function uniswapReceipt(record: Raw, review: Raw, position: ExitedPosition): Exi
   if (record.error !== null || result.operation !== 'EXIT' || result.tokenId !== position.positionId) return null;
   if (evidence.reconciliation !== 'RECONCILED' || !same(position.chain, evidence.owner, position.owner)) return null;
   const first = token(review.token0, 'address'), second = token(review.token1, 'address'), received = [amount(result.collected0), amount(result.collected1)] as const;
-  const at = height(result.blockNumber), test = mocked(record);
-  if (typeof pool !== 'string' || !whole(fee) || !range || !first || !second || received[0] === null || received[1] === null || at === null || test === null) return null;
-  return { ...position, pool, feeTier: fee, range, token0: first, token1: second, received: [received[0], received[1]], at, reviewedAt: instant(review.observedAt), mocked: test };
+  const at = height(result.blockNumber), test = mocked(record), { id: run } = record;
+  if (typeof pool !== 'string' || !whole(fee) || !range || !first || !second || received[0] === null || received[1] === null || at === null || test === null || typeof run !== 'string') return null;
+  return { ...position, run, pool, feeTier: fee, range, token0: first, token1: second, received: [received[0], received[1]], at, reviewedAt: instant(review.observedAt), mocked: test };
 }
 function orcaReceipt(record: Raw, review: Raw, position: ExitedPosition): ExitReceipt | null {
   const seen = lastSeen(record), effects = object(seen.effects), pool = object(review.pool).address, range = rangeOf(review.range);
   if (record.error !== null || seen.verdict !== 'RECONCILED' || seen.transactionFailed !== false || record.evidence === null || record.evidence === undefined) return null;
-  const first = token(review.token0, 'mint'), second = token(review.token1, 'mint'), at = height(seen.slot), test = mocked(record);
+  const first = token(review.token0, 'mint'), second = token(review.token1, 'mint'), at = height(seen.slot), test = mocked(record), { id: run } = record;
   const [principalA, feesA, principalB, feesB] = [effects.withdrawnPrincipalA, effects.collectedFeesA, effects.withdrawnPrincipalB, effects.collectedFeesB].map(amount);
   if (principalA == null || feesA == null || principalB == null || feesB == null) return null;
-  if (typeof pool !== 'string' || !range || !first || !second || at === null || test === null) return null;
-  return { ...position, pool, feeTier: null, range, token0: first, token1: second, received: [principalA + feesA, principalB + feesB], at, reviewedAt: instant(review.observedAt), mocked: test };
+  if (typeof pool !== 'string' || !range || !first || !second || at === null || test === null || typeof run !== 'string') return null;
+  return { ...position, run, pool, feeTier: null, range, token0: first, token1: second, received: [principalA + feesA, principalB + feesB], at, reviewedAt: instant(review.observedAt), mocked: test };
 }
 
 /**
@@ -116,7 +117,7 @@ export function reopenedAfter(value: unknown, exit: ExitReceipt, now: Date): 'OP
   return since !== null && since < exit.at ? null : 'OPENED';
 }
 
-const WRAPPED_SOL = 'So11111111111111111111111111111111111111112', /** How a route names SOL itself. */ SYSTEM = '11111111111111111111111111111111';
+export const WRAPPED_SOL = 'So11111111111111111111111111111111111111112', /** How a route names SOL itself; a proven refund of it is of `native`. */ SYSTEM = '11111111111111111111111111111111';
 // ── A swap of what it delivered ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 const delivered = (exit: ExitReceipt, coin: unknown): boolean => same(exit.chain, coin, exit.token0.address) || same(exit.chain, coin, exit.token1.address);
 /** Attempts of an EVM swap that sent nothing, or whose transaction failed. */
@@ -139,22 +140,34 @@ export function soldAfter(value: unknown, exit: ExitReceipt, now: Date): Sale | 
  * BUILD-FLOFI-CLAIM-AND-YIELD-AUTOMATION-001: whether a bridge run of this owner took one of the coins a collection paid out of this network since. MOVED: it left, wherever it is now.
  * PENDING: it was sent, or its wallet has it, and nobody can say yet. null: it says nothing of the kind, the coins came back whole (a refund on this network), or nothing ever left. Then,
  * and only then, sending what was collected is not sending it twice.
+ * `collection`: the key of this collection. A run made from the workflow of another one carried that one's money, also of the same coin; a run that names none may be of this one, and counts.
  */
-export function bridgedAfter(value: unknown, paid: ExitReceipt): 'MOVED' | 'PENDING' | null {
+export function bridgedAfter(value: unknown, paid: ExitReceipt, now: Date, collection: string): 'MOVED' | 'PENDING' | null {
   const record = object(value), review = object(record.review), intent = object(review.intent), asset = object(intent.inputAsset);
   if (record.format !== 'flofi.universal-bridge-run.v1' || intent.sourceChain !== paid.chain || !same(paid.chain, record.owner, paid.owner)) return null;
   const coin = asset.kind === 'NATIVE' ? WRAPPED_SOL : asset.address;
-  if (!delivered(paid, coin)) return null;
-  const deposits = (Array.isArray(record.attempts) ? record.attempts : []).map(object).filter(attempt => attempt.step === 'DEPOSIT'), landed = height(object(object(record.source).position).height);
+  if (!delivered(paid, coin) || (collectionOfWorkflow(object(record.workflow)) ?? collection) !== collection) return null;
+  const landed = height(object(object(record.source).position).height);
   // One that landed before the collection carried other money.
-  if (landed !== null && landed < paid.at) return null;
+  return landed !== null && landed < paid.at ? null : bridgeSpent(record, now);
+}
+/** FloFi sends what a Solana wallet signs, never after its Review ended, and the signed bytes themselves are only good for a minute or two more. A request nobody answered by then never left. */
+const UNANSWERED_MS = 600_000;
+/**
+ * What a bridge run did with the coin it takes. MOVED: it left, or may have for all that can be proven. PENDING: it was sent, or its wallet has it, and nobody can say yet. null: nothing left (it was
+ * cancelled, refused, expired or failed on chain), or all of it came back in the same coin on the network it left. Only then may the same money be sent by another run.
+ */
+export function bridgeSpent(value: unknown, now: Date): 'MOVED' | 'PENDING' | null {
+  const record = object(value), review = object(record.review), intent = object(review.intent), chain = String(intent.sourceChain), asset = object(intent.inputAsset), coin = asset.kind === 'NATIVE' ? WRAPPED_SOL : asset.address;
+  const deposits = (Array.isArray(record.attempts) ? record.attempts : []).map(object).filter(attempt => attempt.step === 'DEPOSIT'), landed = height(object(object(record.source).position).height);
+  const unanswered = (attempt: Raw) => attempt.state === 'PREPARED' && attempt.ecosystem === 'SOLANA' && attempt.transactionHash === null && Date.parse(String(review.expiresAt)) + UNANSWERED_MS < now.getTime();
   if (record.verdict === 'REFUNDED') {
     // Whole and in the same coin, or it is not what was collected: a route can refund less its fee, or in the coin it had changed it into.
-    const refund = object(record.refund), units = (value: unknown) => typeof value === 'string' && /^\d{1,39}$/.test(value) ? BigInt(value) : null, back = units(refund.amount), sent = units(intent.amount), native = asset.kind === 'NATIVE' && [WRAPPED_SOL, SYSTEM].includes(String(refund.token));
-    return refund.chainId === paid.chain && (native || typeof coin === 'string' && same(paid.chain, refund.token, coin)) && back !== null && sent !== null && back >= sent ? null : 'MOVED';
+    const refund = object(record.refund), units = (value: unknown) => typeof value === 'string' && /^\d{1,39}$/.test(value) ? BigInt(value) : null, back = units(refund.amount), sent = units(intent.amount), native = asset.kind === 'NATIVE' && [WRAPPED_SOL, SYSTEM, 'native'].includes(String(refund.token));
+    return refund.chainId === chain && (native || typeof coin === 'string' && same(chain, refund.token, coin)) && back !== null && sent !== null && back >= sent ? null : 'MOVED';
   }
   if (landed !== null || record.verdict === 'RECONCILED' || record.verdict === 'DIVERGENT') return 'MOVED';
-  return deposits.some(({ state }) => SENT.has(state) || state === 'PREPARED' || state === 'CONFIRMED' || state === 'RECONCILIATION_REQUIRED') ? 'PENDING' : null;
+  return deposits.some(attempt => !unanswered(attempt) && (SENT.has(attempt.state) || attempt.state === 'PREPARED' || attempt.state === 'CONFIRMED' || attempt.state === 'RECONCILIATION_REQUIRED')) ? 'PENDING' : null;
 }
 function soldOnEvm(record: Raw, exit: ExitReceipt, now: Date): Sale | null {
   const quote = object(record.quote), { attempts, gasless = [] } = record;

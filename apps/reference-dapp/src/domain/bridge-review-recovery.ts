@@ -60,12 +60,11 @@ export function bridgeReviewChanges(previous: RouterReviewShape | UniversalRevie
   compare('Receives ≈', token(a.route.expectedOutput, a.route.outputToken.decimals, a.route.outputToken.symbol, 'down'),
     token(b.route.expectedOutput, b.route.outputToken.decimals, b.route.outputToken.symbol, 'down'));
   if (a.route.destinationChain === BITCOIN_MAINNET && b.route.destinationChain === BITCOIN_MAINNET) {
-    const fee = (r: UniversalReviewShape, kind: string) => {
-      const line = r.route.fees.find(f => f.kind === kind);
-      return line ? token(line.amount, line.decimals, line.symbol, 'up') : '—';
-    };
-    compare('Relay service fee', fee(a, 'RELAYER_SERVICE'), fee(b, 'RELAYER_SERVICE'));
-    compare('Relay destination network fee', fee(a, 'RELAYER_DESTINATION_GAS'), fee(b, 'RELAYER_DESTINATION_GAS'));
+    // Each of the provider's lines under the name the new Review gives it (a Review made before Relay's v3 quotes named them differently).
+    for (const kind of ['RELAYER_SERVICE', 'RELAYER_DESTINATION_GAS', 'BRIDGE_OTHER']) {
+      const [before, after] = [a, b].map(r => r.route.fees.find(f => f.kind === kind)), shown = (line: typeof before) => line ? token(line.amount, line.decimals, line.symbol, 'up') : '—';
+      if (before || after) compare((after ?? before)!.label, shown(before), shown(after));
+    }
   }
   compare('Network fee, at most', token(a.feePolicy.networkFeeUpperBound, a.feePolicy.networkFeeDecimals, a.feePolicy.networkFeeSymbol, 'up'),
     token(b.feePolicy.networkFeeUpperBound, b.feePolicy.networkFeeDecimals, b.feePolicy.networkFeeSymbol, 'up'));

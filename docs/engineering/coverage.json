@@ -3285,6 +3285,10 @@
       "path": "apps/reference-dapp/src/privacy/journal-sync.test.ts",
       "stage": "unit"
     },
+    "app.app.cloak-quote-action": {
+      "path": "apps/reference-dapp/src/app/cloak-quote-action.test.ts",
+      "stage": "unit"
+    },
     "app.domain.cloak-wallet-messages": {
       "path": "apps/reference-dapp/src/domain/cloak-wallet-messages.test.ts",
       "stage": "unit"
@@ -5559,6 +5563,7 @@
         "apps/reference-dapp/src/privacy/access.ts"
       ],
       "suites": [
+        "app.app.cloak-quote-action",
         "app.privacy.journal-sync",
         "app.domain.cloak-wallet-messages",
         "app.domain.cloak-intent",
@@ -12060,6 +12065,7 @@
         "apps/reference-dapp/src/server/testdata/universal/relay-base-arb-eth-weth-20261230.json",
         "apps/reference-dapp/src/server/testdata/universal/relay-base-arb-weth-weth-20261230.json",
         "apps/reference-dapp/src/server/testdata/universal/relay-weth-fill-arbitrum-20261230.json",
+        "apps/reference-dapp/src/server/testdata/universal/relay-openapi-v3-20261231.json",
         "apps/reference-dapp/src/server/universal-router/relay-provider.ts",
         "apps/reference-dapp/src/server/universal-router/requests.ts",
         "apps/reference-dapp/src/server/universal-router/runtime.ts",
@@ -15129,6 +15135,7 @@
       ],
       "sharedFinancialCore": false,
       "sources": [
+        "apps/reference-dapp/src/domain/collected-fees.ts",
         "apps/reference-dapp/src/domain/guardian-prepare-text.ts",
         "apps/reference-dapp/src/domain/guardian-workflow.ts",
         "apps/reference-dapp/src/domain/lending-restore.ts",

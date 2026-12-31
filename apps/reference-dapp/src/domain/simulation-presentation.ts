@@ -361,6 +361,8 @@ export function simulationError(error: string, kind?: SimulationSource['kind']):
   if (/^(?:BRIDGE_|RELAY_|LIFI_|ACROSS_|MAYAN_|ROUTER_|UNIVERSAL_)?NO_EXECUTABLE_ROUTE$/.test(error)) return 'No bridge route that FloFi can verify and execute is available for this amount right now, so this step was not simulated or sent. Try again later or change the amount.';
   // BUILD-FLOFI-BETA-REGRESSION-FIX-001 (FIX-09): a simulation never waits forever — an unanswered wallet sign-in or quote read becomes this
   // refusal (nothing was signed or sent) and the owner can simply try again.
+  // BUILD-FLOFI-PRODUCT-RELIABILITY-003 (P01): the same collected fees opened twice (two tabs): one run sends them.
+  if (error === 'UNIVERSAL_COLLECTED_FEES_IN_ANOTHER_RUN') return 'These collected fees are already in another bridge, so nothing was signed here. Follow it in Execution history. To bridge other funds, start a new workflow.';
   if (error === 'UNIVERSAL_WALLET_SIGNIN_TIMEOUT') return 'Your wallet did not answer the sign-in request, so this step was not simulated and nothing was signed or sent. Open your wallet and choose Review to try again.';
   if (error === 'UNIVERSAL_SIMULATION_TIMEOUT') return 'The bridge provider did not answer in time, so this step was not simulated and nothing was signed or sent. Try again in a moment.';
   if (/^ROUTER_(?:UNEXPECTED_CONTRACT|CONTRACT_CODE_MISSING|DEPLOYMENT_MISMATCH|SIMULATION_)/.test(error) ||
@@ -379,7 +381,7 @@ export function simulationError(error: string, kind?: SimulationSource['kind']):
   if (error === 'SOLANA_MINT_DECIMALS_MISMATCH') return 'This token\'s decimals on Solana differ from the ones in this workflow, so nothing was simulated or sent. Prepare the swap again.';
   if (/^(?:JUPITER|DEVNET_SWAP)_SWAP_FAILED$/.test(error)) return 'The swap failed on chain. Only the network fee was charged.';
   if (error === 'JUPITER_WRAPPED_SOL_ACCOUNT_PRESENT') return 'Your wallet holds a wrapped SOL account. Unwrap it in your wallet before swapping SOL.';
-  if (/^JUPITER_(?:SLIPPAGE_MISMATCH|MINIMUM_OUTPUT_INVALID)$/.test(error)) return 'The provider response could not be verified. Try another route or try again later.';
+  if (/^JUPITER_(?:SLIPPAGE_MISMATCH|MINIMUM_OUTPUT_INVALID|TRANSACTION_VERSION_UNSUPPORTED)$/.test(error)) return 'The provider response could not be verified. Try another route or try again later.';
   // An Aave reserve short of liquidity (or collateral) is not the owner's balance: it keeps the lending sentence, before the balance rule.
   if (/^(?:BORROW|WITHDRAW)_INSUFFICIENT_LIQUIDITY$|LIQUIDITY_(?:UNAVAILABLE|INSUFFICIENT)|INSUFFICIENT_COLLATERAL/i.test(error)) return 'The available collateral or liquidity cannot support this action.';
   // BUILD-P0-MAINNET-EXECUTION-RELIABILITY (Incident B): a single owner-wallet swap pays its network fee in the network's own ETH. FloFi's USDC fee

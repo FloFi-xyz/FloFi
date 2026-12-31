@@ -12,7 +12,7 @@ import { createFileExecutionStorage } from '@defi-workflow-engine/reference-exec
 import { BITCOIN_MAINNET, RELAY_BITCOIN_DEPOSITORY, relayBitcoinOrderMemo, UNIVERSAL_NETWORKS, type UniversalRoute } from '@defi-workflow-engine/workflow-contracts';
 import { fixtureBitcoinSigner, fixtureBlock, fixtureEsplora, fixtureFunding, FIXTURE_TIP_HEIGHT } from '../../test-utils/bitcoin-chain-fixture';
 import { normalizeRelayQuote, type ProviderStatusHint, type UniversalProviderAdapter } from '../universal-router/relay-provider';
-import { createBitcoinMock, createEvmMockChain, mockedUniversalDeployment } from '../universal-router/universal.test-harness';
+import { relayQuoteV3, createBitcoinMock, createEvmMockChain, mockedUniversalDeployment } from '../universal-router/universal.test-harness';
 import { createEsploraBroadcaster } from './network';
 import type { ClassifyBitcoinUtxos } from './spendable';
 import { bitcoinTransferBytes } from './transfer-plan';
@@ -21,6 +21,7 @@ import { bitcoinBridgeNeedsObservation, createBitcoinBridgeService } from './bri
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const recorded = JSON.parse(readFileSync(new URL('../testdata/universal/relay-btc-origin-base-usdc-2026-12-17.json', import.meta.url), 'utf8')) as { request: any; response: any };
+recorded.response = relayQuoteV3(recorded.response);
 const ACCOUNT = 'acct_' + '1'.repeat(32), OTHER = 'acct_' + '2'.repeat(32);
 const USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', BASE = 'eip155:8453';
 /** The recorded quote names Relay's quote subject as recipient; the tests deliver to an ordinary owner address instead. */

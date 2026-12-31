@@ -5,7 +5,7 @@
  * carries the order binding, so outpoint classification, reservations, PSBT planning, signature verification, the single broadcast and the
  * journal are that engine's. This coordinator (`btcx-` runs, the same storage and account binding) adds the route and its settlement:
  *
- *   Intent → Quote (Relay `/quote/v2` for the proven address; Relay's PSBT is checked against the order, never signed) → Prepare + Validate (FloFi's
+ *   Intent → Quote (Relay `/quote/v3` for the proven address; Relay's PSBT is checked against the order, never signed) → Prepare + Validate (FloFi's
  *   own PSBT: the exact order amount to Relay's pinned depository, the order marker, change to the owner) → Review (one commitment over the route
  *   and the deposit's Review) → Authorize (the deposit's outpoint reservations) → Sign (the owner's wallet) → Verify → Broadcast (once) → Source
  *   observation (the deposit's depth, final at six confirmations) → Destination observation (each provider hash verified on the destination chain:

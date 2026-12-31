@@ -17,6 +17,7 @@ import { createOfficialCatalogLoader, type RegistryFetch } from './network-catal
 import { readZeroExGaslessConfig } from '../gas-abstraction/config.ts';
 import { createZeroExHttp } from './zeroex-gasless/transport.ts';
 import { createZeroExGaslessClient } from './zeroex-gasless/client.ts';
+import { hostedHarnessOff } from './deployment.ts';
 import { logScanRpc } from './log-scan-rpc.ts';
 import type { GaslessRuntime } from './zeroex-gasless/swap.ts';
 
@@ -99,7 +100,7 @@ export function robinhoodCatalogFor(mode: 'live' | 'harness'): (chain: string) =
  * Robinhood Chain — `deploymentMode` is the cloud flow's own mode, `null` when unknowable here (then the local gates decide).
  */
 export async function robinhoodAuthoringCatalog(deploymentMode: RobinhoodMainnetMode | null, env: Env = process.env): Promise<AssetCatalog> {
-  const mode = deploymentMode ?? robinhoodMainnetMode(env);
+  const mode = hostedHarnessOff(deploymentMode ?? robinhoodMainnetMode(env), env);
   if (mode === 'off') throw new Error('ROBINHOOD_MAINNET_NOT_ENABLED');
   return robinhoodCatalogFor(mode)(ROBINHOOD_CHAIN_MAINNET.chain);
 }

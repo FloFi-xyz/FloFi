@@ -4,6 +4,7 @@ import { declaredStage, deploymentEnvironment, deploymentTenant, isHostedDeploym
 import { cloudFlow, cloudFlowMode, cloudPreview, cloudRuns, flowRuntimeKind, observeSimulations } from './flow-runtime.ts';
 import { withBetaIdentity } from '../flight/beta-context.ts';
 import { flowMode } from '../../backend/flows.ts';
+import { authoringCatalogLoaders, CATALOG_NETWORKS } from './catalog-networks.ts';
 
 const VERCEL_PREVIEW = { VERCEL: '1', VERCEL_ENV: 'preview', VERCEL_GIT_COMMIT_REF: 'claude/build-cloud-parity-001' };
 afterEach(() => { vi.restoreAllMocks(); });
@@ -219,5 +220,23 @@ describe('BUILD-CLOUD-PARITY-001 flow runtime selection', () => {
       expect(flowMode('orca-liquidity', { ...harness, ...hosted })).toBe('off');
     }
     expect(flowMode('aave-supply', { VERCEL: '1', GRYLOO_SUPPLY_TESTNET: 'live' })).toBe('live');
+  });
+});
+
+describe('BUILD-FLOFI-PRODUCT-RELIABILITY-003 P03: the authoring catalogs never read a loopback harness on a hosted deployment', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+  it.each([['base', 'GRYLOO_BASE_MAINNET', 'BASE_MAINNET_NOT_ENABLED'], ['robinhood', 'GRYLOO_ROBINHOOD_MAINNET', 'ROBINHOOD_MAINNET_NOT_ENABLED']] as const)('%s', async (id, gate, refused) => {
+    const read = vi.fn(async () => new Response('down', { status: 503 })), harness = { [`${gate}_HARNESS`]: 'MOCKED_LOOPBACK_ONLY' }, { authoringCatalog } = CATALOG_NETWORKS[id];
+    vi.stubGlobal('fetch', read);
+    for (const host of [{ VERCEL: '1' }, { RAILWAY_PROJECT_ID: 'p' }, { FLOFI_DEPLOYMENT: 'hosted' }]) {
+      await expect(authoringCatalog(null, { ...harness, ...host })).rejects.toThrow(refused);
+      // Not even when the live gate is open beside it, nor when the caller already read the mode.
+      await expect(authoringCatalog(null, { ...harness, ...host, [gate]: 'live' })).rejects.toThrow(refused); await expect(authoringCatalog('harness', host)).rejects.toThrow(refused);
+      await expect(authoringCatalogLoaders({ ...harness, ...host })[id]()).rejects.toThrow(refused);
+    }
+    expect(read).not.toHaveBeenCalled();
+    // A test server that is not hosted still reads its own loopback harness, and a hosted deployment its official catalog.
+    await expect(authoringCatalog(null, harness)).rejects.toThrow('UNAVAILABLE'); expect(read).toHaveBeenCalledTimes(1); expect(String((read.mock.calls as unknown[][])[0]![0])).toMatch(/^http:\/\/127\.0\.0\.1:/);
+    await expect(authoringCatalog(null, { VERCEL: '1', [gate]: 'live' })).rejects.toThrow('UNAVAILABLE'); expect(read).toHaveBeenCalledTimes(2); expect(String((read.mock.calls as unknown[][])[1]![0])).toMatch(/^https:/);
   });
 });

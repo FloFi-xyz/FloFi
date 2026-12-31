@@ -102,7 +102,7 @@ export function planChanged(plan: Plan, before: Workflow | null, derived: Amount
 export function copyIdFor(from: string, copyId: string): string {
   const [, derived = none, own = none] = planOf(from) ?? [];
   if (!derived.length && !isPreparedWorkflow({ workflowId: from })) { keep(copyId, none, own); return copyId; }
-  const id = preparedCopyId(copyId);
+  const id = preparedCopyId(copyId, from);
   keep(id, derived, own);
   return id;
 }

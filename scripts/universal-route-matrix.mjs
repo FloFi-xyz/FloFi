@@ -3,7 +3,7 @@
  * BUILD-CROSSCHAIN-UNIVERSAL-001 read-only route matrix: the 20 directed pairs of FloFi's five mainnets, every routing provider asked
  * through FloFi's own discovery (the code the product runs), plus the Relay contract pins re-read on every network.
  *
- * Read-only by construction: public quote APIs (no API key, FloFi's fixed public quote subjects, for which no private key exists) and
+ * Read-only by construction: public quote APIs (Relay's v3 quote needs `RELAY_API_KEY`, sent to Relay only and never printed; FloFi's fixed public quote subjects, for which no private key exists) and
  * public RPC reads (eth_blockNumber, eth_getCode, eth_call decimals(); Solana getSlot, getMultipleAccounts). No wallet, no key, no signing,
  * no transaction, no simulation with anyone's funds. A quote is not an execution: "simulation" is reported as not run (it needs the owner's
  * funded wallet at Simulate time), and nothing here is evidence of a public execution or a certification.
@@ -22,6 +22,8 @@ import { createUniversalHttp } from '../apps/reference-dapp/src/server/universal
 
 const [outputPath] = process.argv.slice(2);
 if (!outputPath) throw Error('Usage: node scripts/universal-route-matrix.mjs output.json');
+// Without it every Relay route would read as an outage.
+if (!process.env.RELAY_API_KEY) throw Error('RELAY_API_KEY is required: Relay answers no v3 quote without a key');
 const READ_METHODS = new Set(['eth_blockNumber', 'eth_getCode', 'eth_call', 'getSlot', 'getMultipleAccounts']);
 const D = UNIVERSAL_ROUTER_DEPLOYMENT;
 let requests = 0;
@@ -77,7 +79,7 @@ async function solanaPin() {
 }
 
 // --- the matrix ----------------------------------------------------------------------------------------------------------------------
-const discovery = createUniversalDiscovery({ http: createUniversalHttp() });
+const discovery = createUniversalDiscovery({ http: createUniversalHttp(), keys: { relay: process.env.RELAY_API_KEY } });
 const tokenOf = (key, kind) => kind === 'NATIVE' ? { kind: 'NATIVE' } : { kind: 'TOKEN', address: STABLE[key].address, decimals: 6, symbol: STABLE[key].symbol };
 const symbolOf = (key, kind) => kind === 'NATIVE' ? UNIVERSAL_NETWORKS[key].native.symbol : STABLE[key].symbol;
 function summary(result) {
@@ -129,7 +131,7 @@ const sourceFingerprint = Object.fromEntries(await Promise.all(sourceFiles.map(a
   createHash('sha256').update(await readFile(new URL(`../apps/reference-dapp/src/server/universal-router/${name}`, import.meta.url))).digest('hex')])));
 const workingTreeDirty = (() => { try { execFileSync('git', ['diff', '--quiet']); return false; } catch { return true; } })();
 const report = { sourceFingerprint, workingTreeDirty, format: 'flofi.universal-route-matrix.v1', build: 'BUILD-CROSSCHAIN-UNIVERSAL-001', commit, generatedAt: new Date().toISOString(),
-  method: 'Read-only public provider quotes through FloFi discovery (public quote subjects, no keys) and public RPC reads of the Relay contract pins.',
+  method: 'Read-only public provider quotes through FloFi discovery (public quote subjects; Relay asked with an API key) and public RPC reads of the Relay contract pins.',
   limits: ['A quote is not an execution; no simulation with real funds was run; nothing here is public execution evidence or a certification.',
     'Provider availability changes by the minute: TEMPORARILY_UNAVAILABLE is a moment, not a verdict.'],
   pins, regression, totals: { rows: pairs.length, executable: count('EXECUTABLE'), liveQuoteOnly: count('LIVE_QUOTE'), supportedNoQuote: count('SUPPORTED_BY_PROVIDER'),

@@ -17,6 +17,8 @@ export type DeploymentEnvironment = 'production' | 'preview' | 'development' | '
 export function isHostedDeployment(env: Env): boolean {
   return env.VERCEL === '1' || Boolean(env.RAILWAY_PROJECT_ID || env.RAILWAY_ENVIRONMENT_ID) || env.FLOFI_DEPLOYMENT === 'hosted';
 }
+/** A loopback harness is never the mode of a hosted deployment, whatever its variables say: there it is off. */
+export const hostedHarnessOff = <M extends string>(mode: M, env: Env): M | 'off' => mode === 'harness' && isHostedDeployment(env) ? 'off' : mode;
 /** Vercel's own environment name when present; other hosted deployments are production; everything else is local. */
 export function deploymentEnvironment(env: Env): DeploymentEnvironment {
   const vercel = env.VERCEL_ENV;

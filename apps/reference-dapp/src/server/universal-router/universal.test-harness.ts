@@ -404,6 +404,20 @@ const NATIVE = (n: UniversalNetwork) => n.ecosystem === 'EVM' ? '0x0000000000000
   : '11111111111111111111111111111111';
 export type RelayMock = ReturnType<typeof createRelayMock>;
 /**
+ * BUILD-FLOFI-PRODUCT-RELIABILITY-003 (P04): a quote recorded from `/quote/v2`, in the shape `/quote/v3` answers, by Relay's own table (docs.relay.link, "Migrating to quote v3"): each `items` entry is a
+ * step (its `depositAddress`, always empty here, is an object now), `fees.gas` is `originGas`, and `details.expandedPriceImpact` is `fees`. v2 gave that breakdown in dollars only, or not at all: the amounts are its `relayerGas` and `relayerService`, and the swap's is
+ * its dollars at the relayer fee's own price. The order, its proof, the transactions and the amounts are the recorded ones, untouched.
+ */
+export function relayQuoteV3(v2: Record<string, any>): Record<string, any> { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const { fees, details: { expandedPriceImpact: impact, ...details }, steps, ...rest } = structuredClone(v2), zero = { usd: '0', amount: '0', amountFormatted: '0' };
+  const cost = (fee: Record<string, any>) => fee.amount === '0' ? zero : { usd: '-' + fee.amountUsd, amount: fee.amount, amountFormatted: fee.amountFormatted ?? fee.amount }; // eslint-disable-line @typescript-eslint/no-explicit-any
+  const swap = Number(impact?.swap?.usd ?? 0), swapped = swap && Number(fees.relayer.amountUsd) ? String(Math.round(Math.abs(swap) * Number(fees.relayer.amount) / Number(fees.relayer.amountUsd))) : '0';
+  return { ...rest, details, steps: steps.flatMap(({ items, ...step }: Record<string, any>) => items.map((item: Record<string, unknown>) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+    const flat: Record<string, unknown> = { action: '', description: '', ...step, ...item }; delete flat.requestId; delete flat.depositAddress; return flat; })),
+    fees: { execution: cost(fees.relayerGas), platform: cost(fees.relayerService), swap: swapped === '0' ? zero : { usd: impact.swap.usd, amount: swapped, amountFormatted: swapped }, app: zero, sponsored: zero, currency: fees.relayer.currency },
+    originGas: fees.gas };
+}
+/**
  * Quotes priced by `rate` (output units per input unit, scaled 1e18) minus a relayer fee in input units; orders hashed for real.
  * `tamper` lets a test corrupt a response before the adapter sees it.
  */
@@ -438,24 +452,23 @@ export function createRelayMock(options: { now: () => number; feeUnits?: bigint;
     const requestId = '0x' + randomBytes(32).toString('hex');
     const native = body.originCurrency === NATIVE(S);
     let steps: unknown[];
+    const step = (id: string, data: Record<string, unknown>) => ({ id, action: 'Confirm', description: id, kind: 'transaction', status: 'incomplete', data, check: { endpoint: `/intents/status/v3?requestId=${requestId}`, method: 'GET' } });
     if (S.ecosystem === 'EVM') {
       const user = String(body.user).toLowerCase();
-      const deposit = { id: 'deposit', kind: 'transaction', items: [{ status: 'incomplete', data: { from: user, to: RELAY_EVM_DEPOSITORY, chainId: S.evmChainId,
-        data: native ? encodeRelayDepositNative(user, orderId) : encodeRelayDepositErc20(user, body.originCurrency, amount, orderId), value: native ? body.amount : '0' } }], requestId };
-      steps = native ? [deposit] : [{ id: 'approve', kind: 'transaction', items: [{ status: 'incomplete', data: { from: user, to: body.originCurrency, chainId: S.evmChainId,
-        data: encodeErc20ApproveExact(paidNative ? '0x5567954cd026cebfe486062cb75848e0f1c12e58' : RELAY_EVM_DEPOSITORY, amount), value: '0' } }], requestId },
-        paidNative ? { ...deposit, items: [{ status: 'incomplete', data: { from: user, to: '0x5567954cd026cebfe486062cb75848e0f1c12e58', chainId: S.evmChainId, data: '0x1234abcd', value: '0' } }] } : deposit];
+      const deposit = step('deposit', { from: user, to: RELAY_EVM_DEPOSITORY, chainId: S.evmChainId,
+        data: native ? encodeRelayDepositNative(user, orderId) : encodeRelayDepositErc20(user, body.originCurrency, amount, orderId), value: native ? body.amount : '0' });
+      steps = native ? [deposit] : [step('approve', { from: user, to: body.originCurrency, chainId: S.evmChainId,
+        data: encodeErc20ApproveExact(paidNative ? '0x5567954cd026cebfe486062cb75848e0f1c12e58' : RELAY_EVM_DEPOSITORY, amount), value: '0' }),
+        paidNative ? step('deposit', { from: user, to: '0x5567954cd026cebfe486062cb75848e0f1c12e58', chainId: S.evmChainId, data: '0x1234abcd', value: '0' }) : deposit];
     } else {
       const ix = relaySolanaDepositInstruction({ owner: body.user, mint: native ? null : body.originCurrency, tokenProgram: native ? null : SOLANA_TOKEN_PROGRAM_ID, amount, orderId });
-      steps = [{ id: 'deposit', kind: 'transaction', items: [{ status: 'incomplete', data: { instructions: [{ keys: ix.accounts, programId: ix.programId,
-        data: Buffer.from(ix.data).toString('hex') }], addressLookupTableAddresses: [] } }], requestId }];
+      steps = [step('deposit', { instructions: [{ keys: ix.accounts, programId: ix.programId, data: Buffer.from(ix.data).toString('hex') }], addressLookupTableAddresses: [] })];
     }
     const cur = (chainId: number, address: string, decimals: number) => ({ chainId, address, symbol: options.symbol?.(chainId, address) ?? 'TKN', name: 'Token', decimals, metadata: { verified: true } });
+    const cost = (amount: bigint) => ({ usd: amount ? '-0.01' : '0', amount: amount.toString(), amountFormatted: amount.toString() });
     const raw: Record<string, any> = { requestId, steps, // eslint-disable-line @typescript-eslint/no-explicit-any
-      fees: { gas: { currency: cur(body.originChainId, NATIVE(S), S.native.decimals), amount: '30000', minimumAmount: '30000' },
-        relayerService: { currency: cur(body.originChainId, body.originCurrency, inDec), amount: serviceFee.toString() },
-        relayerGas: { currency: cur(body.originChainId, body.originCurrency, inDec), amount: (fee - serviceFee).toString() },
-        app: { currency: cur(body.originChainId, body.originCurrency, inDec), amount: '0' } },
+      fees: { execution: cost(fee - serviceFee), platform: cost(serviceFee), swap: cost(0n), app: cost(0n), sponsored: cost(0n), currency: cur(body.originChainId, body.originCurrency, inDec) },
+      originGas: { currency: cur(body.originChainId, NATIVE(S), S.native.decimals), amount: '30000', amountFormatted: '30000', amountUsd: '0.01', minimumAmount: '30000' },
       details: { operation: 'swap', sender: body.user, recipient: body.recipient, currencyIn: { currency: cur(body.originChainId, body.originCurrency, inDec), amount: body.amount },
         currencyOut: { currency: cur(body.destinationChainId, body.destinationCurrency, outDec), amount: expected.toString(), minimumAmount: minimum.toString() }, timeEstimate: 5 },
       protocol: { v2: { orderId, orderData, paymentDetails: { chainId: SLUG(S), depository: S.ecosystem === 'EVM' ? RELAY_EVM_DEPOSITORY : RELAY_SOLANA_DEPOSITORY_PROGRAM,
@@ -466,7 +479,7 @@ export function createRelayMock(options: { now: () => number; feeUnits?: bigint;
     return raw;
   }
   const http: UniversalHttp = {
-    post: async (url, body) => { if (!url.endsWith('/quote/v2')) throw new Error('MOCK_URL'); return quote(body as Record<string, unknown>); },
+    post: async (url, body) => { if (!url.endsWith('/quote/v3')) throw new Error('MOCK_URL'); return quote(body as Record<string, unknown>); },
     get: async url => { const id = new URL(url).searchParams.get('requestId')!; return status.get(id) ?? { __httpStatus: 404, __body: {} }; },
   };
   return { http, quotes, setStatus: (requestId: string, value: Record<string, unknown>) => status.set(requestId, value),

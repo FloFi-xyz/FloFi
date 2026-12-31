@@ -102,6 +102,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   UNIVERSAL_UNEXPECTED_CONTRACT: 'A bridge contract does not match its verified deployment. Nothing was signed.',
   UNIVERSAL_OWNER_NONCE_IN_USE: 'An earlier request from this wallet is still open in your wallet and holds the next transaction slot. Confirm or reject it, then try again.',
   UNIVERSAL_ORDER_IN_FLIGHT_SIMULATE_AGAIN: 'This exact provider order is already handled by another FloFi run. Get a new route for a separate bridge.',
+  UNIVERSAL_COLLECTED_FEES_IN_ANOTHER_RUN: 'These collected fees are already in another bridge, so nothing was signed here. Follow it in Execution history. To bridge other funds, start a new workflow.',
   UNIVERSAL_ATTEMPT_ACTIVE_OBSERVE_EXISTING: 'A transaction is still being observed. Check it before continuing.',
   UNIVERSAL_SUBMISSION_UNKNOWN_OBSERVE_EXISTING: 'The wallet result is unknown. FloFi is observing the network and will not send another request.',
   UNIVERSAL_REJECTED: 'You declined the request in your wallet. Nothing was sent.', UNIVERSAL_WALLET_REJECTED: 'You declined the request in your wallet. Nothing was sent.',
