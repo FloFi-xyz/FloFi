@@ -29,7 +29,7 @@ export type AgentAmountChange = { readonly op: (typeof AMOUNT_CHANGE_OPS)[number
  * An address the person typed goes in the intent itself.
  */
 export type AgentRecipientRef = 'SELF' | 'NAMED' | `#${number}`;
-export type AgentStep = { readonly routeProfile?: RouteProfile; readonly share?: AgentShare; /** BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P01): the share is of what an earlier step delivers (`PART`). Any other is of the wallet's own balance. */ readonly ofStep?: true; /** The amount as a value in dollars, never as an amount of a dollar token: FloFi converts it at an observed price. */ readonly worth?: string; readonly amountSaid?: string; /** BUILD-FLOFI-UFA-005: the amount is the most to spend, with every fee inside it. */ readonly feesIncluded?: true; readonly recipientRef?: AgentRecipientRef; readonly recipientName?: string;
+export type AgentStep = { readonly routeProfile?: RouteProfile; /** BUILD-FLOFI-UFA-008: how many days a deposit is to stay, when they said it. */ readonly horizonDays?: number; readonly share?: AgentShare; /** BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P01): the share is of what an earlier step delivers (`PART`). Any other is of the wallet's own balance. */ readonly ofStep?: true; /** The amount as a value in dollars, never as an amount of a dollar token: FloFi converts it at an observed price. */ readonly worth?: string; readonly amountSaid?: string; /** BUILD-FLOFI-UFA-005: the amount is the most to spend, with every fee inside it. */ readonly feesIncluded?: true; readonly recipientRef?: AgentRecipientRef; readonly recipientName?: string;
   /** Set by FloFi alone, from its own button: the saved recipient picked among several. Never read from a model's answer. */ readonly recipientId?: string };
 export const AGENT_PAYMENT_OPS = ['ADD', 'CHANGE', 'EACH', 'REMOVE'] as const;
 /** Which payment of a Batch Payment a change is about: one more, one of its recipients (by contact number, name or address), or every one. */
@@ -91,7 +91,8 @@ function stepOf(value: Fields, field: string): AgentStep {
   // A name given without its reference is the same statement.
   const whose = ref ?? (name ? 'NAMED' as const : undefined);
   const routeProfile = absent(value.routeProfile) ? null : one(routeProfiles, value.routeProfile) ?? wrong(field, 'unknown route profile');
-  return { ...routeProfile ? { routeProfile } : {}, ...share ? { share, ...part || value.ofStep === true ? { ofStep: true as const } : {} } : worth ? { worth } : {}, ...quote ? { amountSaid: quote } : {}, ...value.feesIncluded === true ? { feesIncluded: true as const } : {}, ...whose ? { recipientRef: whose } : {}, ...whose === 'NAMED' ? { recipientName: name! } : {} };
+  const horizonDays = absent(value.horizonDays) ? null : typeof value.horizonDays === 'number' && Number.isInteger(value.horizonDays) && value.horizonDays >= 1 && value.horizonDays <= 3_650 ? value.horizonDays : wrong(field, 'horizonDays: expected whole days from 1 to 3650');
+  return { ...routeProfile ? { routeProfile } : {}, ...horizonDays ? { horizonDays } : {}, ...share ? { share, ...part || value.ofStep === true ? { ofStep: true as const } : {} } : worth ? { worth } : {}, ...quote ? { amountSaid: quote } : {}, ...value.feesIncluded === true ? { feesIncluded: true as const } : {}, ...whose ? { recipientRef: whose } : {}, ...whose === 'NAMED' ? { recipientName: name! } : {} };
 }
 function amountChangeOf(value: unknown, field: string): AgentAmountChange | undefined {
   if (absent(value)) return undefined;

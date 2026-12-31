@@ -65,8 +65,10 @@ export function aavePositions(catalog: AaveMarketCatalog, value: ValuePositionAs
   const risk = summary && isPositive(summary.debtBase) && BIGNUM.test(summary.healthFactor) && /^[0-9]{1,5}$/.test(summary.liquidationThresholdBps)
     ? { healthFactor: summary.healthFactor, liquidationThresholdBps: summary.liquidationThresholdBps,
       ...isPositive(summary.collateralBase) ? { ltvBps: Number((BigInt(summary.debtBase) * 10_000n + BigInt(summary.collateralBase) - 1n) / BigInt(summary.collateralBase)) } : {} } : undefined;
+  // An account in E-mode is read, and every borrow, repayment and withdrawal of FloFi refuses it.
+  const shown = summary !== undefined && summary.eMode !== '0' ? positions.map(position => ({ ...position, readOnly: true as const })) : positions;
   return { status: read ? incomplete ? 'PARTIAL' : 'COMPLETE' : 'UNAVAILABLE',
-    observedAt: read ? catalog.observedAt : null, positions, ...risk && { risk } };
+    observedAt: read ? catalog.observedAt : null, positions: shown, ...risk && { risk } };
 }
 
 const WORD = /^[0-9a-f]{64}$/;

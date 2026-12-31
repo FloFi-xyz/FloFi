@@ -157,6 +157,7 @@ export type Grounding = { readonly text: string; readonly carried: ReadonlySet<C
   /** The plan on screen, and the request or step an agent's one replaces, as text to find a token or a network in (`writtenInstead`). */ readonly plan?: string; readonly before?: string; /** What the agent's other calls of this answer are about, as text. */ readonly beside?: string;
   /** What was put to the person right before their newest message (the model's own words, FloFi's options): a protocol named there is one they can say yes to. */ readonly offered?: string;
   /** The percentages the agent's answer uses for something else (a share, a change, an alert): none of them is the slippage. */ readonly percents?: ReadonlySet<string>;
+  /** BUILD-FLOFI-UFA-008: the surface reads the person's positions to answer where a repayment or a withdrawal is (`lending-choice.ts`). */ readonly placeReads?: boolean;
   readonly typed?: AgentStep; readonly spends?: string | null; readonly spendsOn?: CopilotNetwork | null;
   /** The newest message of the person that writes an amount: "could I do 50?", answered in words, is the amount now, whatever the open request said before. */ readonly newestAmounts?: string;
   /**
@@ -929,7 +930,7 @@ function catalogToken(value: CopilotAsset | null, network: Network, g: Grounding
   return { asset, ether };
 }
 
-export type Plan = { readonly sentence: string; readonly expect: CopilotAuthoringCommand; readonly notes: string[] };
+export type Plan = { readonly sentence: string; readonly expect: CopilotAuthoringCommand; readonly notes: string[]; /** The amount FloFi worked out from a position of the person: no model is told it. */ readonly derived?: string };
 
 /**
  * V2: devUSDC exists only on Solana Devnet, so a request that names devUSDC (in any case) and no network is Solana Devnet, with a note. Test-token
@@ -1519,7 +1520,7 @@ ${latest}`);
   if (option.product !== 'JUPITER_EARN' && !position)
     notes.push(lendingText(g, 'Position: your connected Solana wallet\'s single position in this market, bound at Review.'));
   return { sentence: solanaLendingSentence({ protocol, action, marketId: option.marketId, amount, ...form === 'FULL' && holding || keptFull ? { mode: 'FULL' as const } : {},
-    ...position ? { position } : {} }), expect: 'ADD_CRYPTO_ACTION', notes };
+    ...position ? { position } : {} }), expect: 'ADD_CRYPTO_ACTION', notes, ...holding ? { derived: amount } : {} };
 }
 /**
  * "Withdraw my collateral": only deposits that back a loan (a Kamino Lend obligation deposit, a Jupiter Lend Borrow vault's collateral — never an Earn
@@ -1601,6 +1602,9 @@ function planLending(a: CopilotLendingAction, g: Grounding, wallet: string | nul
   const latestNames = lendingProtocolsWritten(g.latest ?? g.text), left = latestNames.protocols.filter(protocol => !(g.peers ?? []).some(peer => 'protocol' in peer && peer.protocol && INTENT_PROTOCOL[peer.protocol] === protocol));
   if (typedTurn(g) ? left.length && !latestNames.aave && !reallyCarried(g, 'protocol') : lendingProtocolsWritten(g.text).protocols.length) refuse(lendingCopy(g.policy.language, 'Kamino Lend and Jupiter Lend are on Solana only; on Ethereum, Base and Arbitrum One FloFi lends through Aave V3.'));
   const m = copyOf(g), notes: string[] = [], subject = LENDING_SUBJECT[a.type];
+  // All or half of a debt or a deposit nobody placed is of the protocol that holds it, which decides what can be done with it: where, before how much.
+  if (g.placeReads && (a.type === 'REPAY' || a.type === 'WITHDRAW') && g.typed?.share && a.amount === null && a.network === null && a.protocol === null && a.asset !== null && a.asset !== 'OTHER')
+    ask(['network'], stillNeeds(m, ['network'], LENDING_SUBJECT[a.type]), labels([...lendingNetworks(lendingOffers().find(offer => offer.asset.toLowerCase() === a.asset!.toLowerCase())?.asset ?? 'USDC', g), 'SOLANA']));
   const amountPolicy = a.type === 'REPAY' ? AAVE_V3_AMOUNT_POLICY.repay : a.type === 'WITHDRAW' ? AAVE_V3_AMOUNT_POLICY.withdraw : null;
   if (amountPolicy === 'PARTIAL_ONLY' && typedTurn(g) ? g.typed?.share?.kind === 'ALL' && a.amount === null : amountPolicy === 'PARTIAL_ONLY' && /\b(?:all|full|max(?:imum)?|entire|tudo|todos?|total|integral|máximo|maximo)\b/i.test(g.latest ?? g.text))
     refuse(m.partialLendingOnly(a.type === 'REPAY' ? 'repay' : 'withdraw'));

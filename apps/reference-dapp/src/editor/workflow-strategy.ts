@@ -72,7 +72,7 @@ export function authoringCommandOf(detail: StepDetail): Command | null {
 
 /**
  * BUILD-FLOFI-AUTOMATION-COMPLETE-001: the same for a Kamino Lend or Jupiter Lend card, for a plan an automation repeats. The Editor's own execution keeps running that card through its flow, so it is
- * asked for (`everyStep`) and never assumed.
+ * asked for (`everyStep`) and never assumed. BUILD-FLOFI-UFA-008: so is the step a funding plan ends in, because only a run holds the balances that complete it. It is still signed in its own flow, with its own Review.
  */
 function lendingCommandOf(detail: StepDetail): Command | null {
   if (detail.type !== 'SOLANA_LENDING') return null;
@@ -130,7 +130,7 @@ export function editorWorkflowStrategy(input: unknown, options: { readonly singl
   const context = reviewContextOf(workflow), described = new Map(workflowSteps(workflow, context).map(step => [step.nodeId, step.detail]));
   const specs: StrategySpec[] = [];
   for (const [index, step] of steps.entries()) {
-    const detail = described.get(step.nodeId), command = detail ? authoringCommandOf(detail) ?? (options.everyStep ? lendingCommandOf(detail) : null) : null;
+    const detail = described.get(step.nodeId), command = detail ? authoringCommandOf(detail) ?? (options.everyStep || exactAmount(ordered.find(node => node.nodeId === step.nodeId)) ? lendingCommandOf(detail) : null) : null;
     const spec = command ? strategyOfCommand(command) : null;
     if (!spec) return { ok: false, code: 'EDITOR_WORKFLOW_STEP_NOT_REPRESENTABLE', step: index };
     specs.push(spec);

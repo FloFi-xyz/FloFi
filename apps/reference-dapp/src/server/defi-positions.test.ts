@@ -37,6 +37,10 @@ describe('read-only DeFi positions', () => {
     expect(JSON.stringify(result)).not.toContain(reserve.aToken);
   });
 
+  it('BUILD-FLOFI-UFA-008: an account in E-mode is read whole and marked as one FloFi only shows, because its steps refuse it', () => {
+    const plain = market([reserve]), marked = aavePositions({ ...plain, account: { ...plain.account!, eMode: '1' } }, unvalued).positions; expect(marked.map(position => position.readOnly)).toEqual([true, true]);
+    for (const position of aavePositions({ ...plain, account: { ...plain.account!, eMode: '0' } }, unvalued).positions) expect(position).not.toHaveProperty('readOnly');
+  });
   it('states each Aave row\'s own APY in percent, the oracle\'s price beside it and the account\'s loan-to-value, and none of them when they were not read', () => {
     const rated = { ...reserve, price: '99985000', supplyApyPercent: 4.1234, borrowApyPercent: 0.0001, complete: true };
     const [supply, debt] = aavePositions(market([rated]), unvalued).positions;

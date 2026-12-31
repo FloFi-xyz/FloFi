@@ -12,7 +12,7 @@
  *  - The yearly figure is gross and an estimate: today's value at the difference between today's rates, held still for a year.
  *  - A switching cost is known only when the caller supplies a verified amount. Otherwise it is UNKNOWN, and with any cost unknown there is no break-even.
  */
-import { AAVE_V3_MARKETS, SOLANA_LENDING_PROFILES, solanaLendingAssetOf } from '@defi-workflow-engine/action-registry';
+import { AAVE_V3_MARKETS, KAMINO_LEND_PROGRAM, SOLANA_LENDING_PROFILES, solanaLendingAssetOf } from '@defi-workflow-engine/action-registry';
 import type { PortfolioSnapshot, SnapshotRow } from './portfolio-snapshot.ts';
 import { networkIdentity } from './network-registry.ts';
 import { centsText, signedCents } from './portfolio-intelligence.ts';
@@ -132,11 +132,27 @@ export function offlineSwitchCosts(move: OfflineMove): VerifiedSwitchCosts {
  * the transaction itself. A wallet with two Kamino obligations is not judged: which one a deposit enters is decided when it is prepared.
  */
 export function solanaAccountsExist(rows: readonly SnapshotRow[], wallet: number, from: string | null, to: string): boolean {
-  const own = rows.filter(row => row.wallet === wallet && row.network === 'solana'), supplied = own.filter(row => row.kind === 'SUPPLIED' && row.units !== '0');
+  const own = rows.filter(row => row.wallet === wallet && row.network === 'solana' && !row.readOnly), supplied = own.filter(row => row.kind === 'SUPPLIED' && row.units !== '0');
   const target = supplied.filter(row => marketOfPosition(row) === to), id = /^solana-lending:(.+)$/.exec(to)?.[1], profile = SOLANA_LENDING_PROFILES.find(item => item.markets.some(market => market.id === id));
   if (!target.length || !profile || profile.protocol === 'kamino-lend' && new Set(own.filter(row => protocolKey(row.protocol ?? '') === 'kamino-lend').map(row => row.positionId)).size !== 1) return false;
   const asset = yieldAssetKey('solana', target[0]!.asset.address);
   return from === null || asset === 'native' || own.some(row => row.kind === 'LIQUID' && row.units !== null && row.units !== '0' && yieldAssetKey('solana', row.asset.address) === asset);
+}
+/** Lamports an account needs to exist, by its bytes: the rate `network-fees.ts` counts a token account at. The network may ask for less, never for more. */
+const accountLamports = (bytes: number): bigint => BigInt(128 + bytes) * 6_960n;
+/** BUILD-FLOFI-UFA-008: whether a Kamino Lend deposit that names no account could be refused for it: the wallet has two, or one FloFi only shows (another type, an elevation group). Known before a bridge brings money for it. */
+export const kaminoAccountUnclear = (rows: readonly SnapshotRow[], wallet: number): boolean => { const own = rows.filter(row => row.wallet === wallet && row.network === 'solana' && row.positionId !== null && protocolKey(row.protocol ?? '') === 'kamino-lend'); return own.some(row => row.readOnly) || new Set(own.map(row => row.positionId)).size > 1; };
+/**
+ * BUILD-FLOFI-UFA-008: the most SOL a deposit in this market takes for the accounts it opens, judged from the wallet's own snapshot. Kamino Lend: the wallet's profile and loan account, once, and one farm account for
+ * each market. Jupiter Lend Earn: the account of its shares. Zero when the wallet already deposits there. It is not a fee, and FloFi has no step that takes it back, so it counts as a cost.
+ */
+export function lendingAccountsRent(rows: readonly SnapshotRow[], wallet: number, marketId: string): bigint {
+  const id = solanaLendingYieldId(marketId), profile = SOLANA_LENDING_PROFILES.find(item => item.markets.some(market => market.id === marketId));
+  if (!profile || solanaAccountsExist(rows, wallet, null, id)) return 0n;
+  if (profile.protocol === 'jupiter-lend') return accountLamports(165);
+  const { obligation, userMetadata } = KAMINO_LEND_PROGRAM.accounts, farm = accountLamports(KAMINO_LEND_PROGRAM.farmUserStateSize);
+  const opened = rows.some(row => row.wallet === wallet && row.network === 'solana' && !row.readOnly && protocolKey(row.protocol ?? '') === 'kamino-lend' && positionRef(row)[0] === 'KAMINO_OBLIGATION');
+  return opened ? farm : farm + accountLamports(obligation.size) + accountLamports(userMetadata.size);
 }
 /** What makes a rate less comparable. The reward share is of the rewards inside `apy`: a reward the provider states beside a rate read on chain is not part of that rate. */
 export function yieldFlags(market: YieldMarket): readonly YieldComparisonFlag[] {

@@ -74,6 +74,7 @@ export type SnapshotRow = {
   /** REWARD only: it is owed, and the protocol does not let it be claimed yet. */ readonly waiting?: true;
   /** LIQUIDITY only: locked for good in the protocol's own locking program. Nobody can take it out, so it is listed with its value and is in no total: only its fees and rewards are the owner's. */ readonly locked?: true;
   /** SUPPLIED only: false when this deposit backs no debt (its owner switched it off as collateral, or the product never is one), null when that was not read. Absent: it does. */ readonly collateral?: false | null;
+  /** BUILD-FLOFI-UFA-008: a row of a lending position FloFi shows and prepares nothing on (`LendingPositionView.manageable` is false, or an Aave account in E-mode). Absent: it can act on it. */ readonly readOnly?: true;
 };
 export type SnapshotNetworkCoverage = { readonly wallet: number; readonly network: string;
   readonly status: 'COMPLETE' | 'PARTIAL' | 'UNAVAILABLE' | 'NOT_ENABLED';
