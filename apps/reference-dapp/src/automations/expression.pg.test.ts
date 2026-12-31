@@ -85,7 +85,19 @@ describe('an expression rule from creation to its proposal', () => {
     // Every comparison was read once per evaluation, for the rule's own owner.
     expect(conditions.calls.every(call => call.owner === OWNER_A.address && call.ids.join() === 'eth,rate,usdc')).toBe(true);
 
-    const overview = await service.overview(OWNER_A), view = overview.rules[0]!;
+    // Independent evidence and notification queries should share one round trip on the overview's critical path.
+    let editing = false, overlap = false;
+    const db: Database = { ...t.db, query: async <R extends Record<string, unknown>>(sql: string, values?: readonly unknown[], timeout?: number) => {
+      if (sql.includes('max(e.at) AS at')) {
+        editing = true;
+        try { return await t.db.query<R>(sql, values, timeout); } finally { editing = false; }
+      }
+      if (sql.includes('FROM automation_notifications n')) overlap = editing;
+      return t.db.query<R>(sql, values, timeout);
+    } };
+    const overview = await h.service(db).overview(OWNER_A), view = overview.rules[0]!;
+    expect(overlap).toBe(true);
+    expect(h.lines.map(line => JSON.parse(line))).toContainEqual({ event: 'automation.overview_read', kind: 'EDITS', duration_ms: expect.any(Number) });
     expect(view).toMatchObject({ lastOutcome: 'TRIGGERED', armed: false, report: { truth: 'TRUE', asOf: h.now().toISOString() }, lastObservation: null, nextEvaluationAt: '2026-10-08T11:30:00.000Z' });
     expect(overview.pending[0]).toMatchObject({ observations: [], report: { truth: 'TRUE' } });
     expect(overview.capabilities.conditionMetrics).toEqual([...METRICS]);

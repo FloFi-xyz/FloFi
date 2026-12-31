@@ -215,6 +215,18 @@ describe('P0 hotfix (execution continuity): a step-by-step workflow continues in
       delivered: phase === 'RECONCILED' ? '2.5 USDC' : null })) });
   const continuation = (status: 'SIMULATING' | 'READY' | 'SIMULATE' | 'BLOCKED' | 'COMPLETED', reason: string | null = null) => ({ current: 2, total: 2, action: 'Bridge', network: 'Arbitrum → Base', spends: '2 USDC',
     receives: status === 'READY' ? '1.99 USDC' : null, previous: { number: 1, delivered: '2.5 USDC' }, status, reason });
+  it.each(['EN', 'PT'] as const)('shows both Supply amounts on the completed sequence after reload (%s)', language => {
+    const supplyReceipt = { symbol: 'WETH', decimals: 18, actual: '15000000000000', position: '14999999999999' };
+    const html = renderToStaticMarkup(createElement(LocaleProvider, { initialLanguage: language, children: createElement(ExecuteWorkspace, {
+      ...fixture(), detailsOnly: true, continuation: { ...continuation('COMPLETED'), action: 'Supply', supplyReceipt },
+    }) }));
+    const supplied = language === 'PT' ? 'Você depositou' : 'You supplied';
+    const change = language === 'PT' ? 'Alteração da posição' : 'Position change';
+    expect(html).toContain(`<dt>${supplied}</dt><dd>${language === 'PT' ? '0,000015' : '0.000015'} WETH</dd>`);
+    expect(html).toContain(`<dt>${change}</dt>`);
+    expect(html.split(`<dt>${change}</dt>`)[1]).toContain(language === 'PT' ? '0,000014999999999999 WETH' : '0.000014999999999999 WETH');
+    expect(html.match(/WETH/g)?.length).toBeGreaterThanOrEqual(2);
+  });
   it('presents step 2 inline (what it spends and receives, the one action, the whole progress) — never "Review required" or "Back to simulation"', () => {
     const data = fixture(); data.authorization.accepted = false; data.authorization.key = null;
     const html = render({ ...data, detailsOnly: true, continuation: continuation('READY'), workflowProgress: progress(1, ['RECONCILED', 'PREPARED']),

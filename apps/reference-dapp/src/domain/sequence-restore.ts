@@ -9,6 +9,7 @@
  * step that cannot be proven ends the restored history, so a completed financial action is never offered again and nothing unproven is ever
  * treated as done. Pure apart from the injected reader.
  */
+import { restoredSupply } from './aave-receipt';
 import { deliveredByRecord, fundingAllocations, sameStepNode, SEQUENCE_RUNTIMES, type CompletedStep, type WorkflowSequence } from './workflow-sequence';
 import type { Workflow } from './initial-workflow';
 
@@ -235,7 +236,9 @@ export async function proveCompletions(stored: readonly StoredCompletion[], work
       if (item.kind === 'universal' && mismatch && received !== null) return { proven, unreadable: true };
       if (item.kind !== 'universal') return { proven, unreadable: true };
     }
-    proven.push({ nodeId: item.nodeId, node: item.node, received, runKey: item.runKey, kind: item.kind, ...owner ? { owner } : {}, allocations: fundingAllocations(step, proven) });
+    const supplyReceipt = item.kind === 'supply' && owner && node.actionType === 'supply' && step.input
+      ? restoredSupply(record, item.runKey, step.chainId, step.input.address) : null;
+    proven.push({ ...supplyReceipt ? { supplyReceipt } : {}, nodeId: item.nodeId, node: item.node, received, runKey: item.runKey, kind: item.kind, ...owner ? { owner } : {}, allocations: fundingAllocations(step, proven) });
   }
   return { proven, unreadable: false };
 }

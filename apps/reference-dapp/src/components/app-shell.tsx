@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
+import { visibleSupply } from '../domain/aave-receipt';
 import { BitcoinChatCard } from './dashboard/bitcoin-chat-card';
 import { bitcoinPaymentsOf, bitcoinSendRequest } from '../domain/bitcoin-transfer-authoring';
 import { BitcoinBridgeChatCard } from './dashboard/bitcoin-bridge-chat-card';
@@ -1065,6 +1066,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const previousStep = sequence && sequence.cursor > 0 && sequencePresentation ? sequencePresentation.steps[sequence.cursor - 1] ?? null : null;
   const executeContinuation: SequenceContinuation | null = sequenceFinishedIdle && sequence && sequencePresentation ? {
     current: sequence.steps.length, total: sequence.steps.length, action: sequencePresentation.steps.at(-1)?.action ?? 'Action', network: sequencePresentation.steps.at(-1)?.network ?? '',
+    supplyReceipt: visibleSupply(sequence.completed.at(-1), connectedWallet.account),
     spends: null, receives: null, previous: null, status: 'COMPLETED', reason: null }
     : sequenceContinuing && sequence && continuationStep ? { current: sequence.cursor + 1, total: sequence.steps.length, action: continuationStep.action, network: continuationStep.network,
       spends: continuationSimulation && continuationSimulation.input !== '—' ? continuationSimulation.input : continuationStep.funding?.bound ?? continuationStep.amount,

@@ -135,6 +135,8 @@ type QuoteRpcMetrics = {
   paced_ms: number;
 };
 const quoteRpcMetrics = new AsyncLocalStorage<QuoteRpcMetrics>();
+// The Aave client uses a serial queue rather than JSON-RPC envelopes. Share only the enclosing operation's counters.
+export const currentReadMetrics = () => quoteRpcMetrics.getStore();
 export async function measureQuoteRpc<T>(run: () => Promise<T>, log: (metrics: QuoteRpcMetrics) => void): Promise<T> {
   const metrics: QuoteRpcMetrics = { logical_calls: 0, wire_calls: 0, requests: 0, batch_requests: 0, fallbacks: 0, provider_ms: 0, paced_ms: 0 };
   try { return await quoteRpcMetrics.run(metrics, run); }

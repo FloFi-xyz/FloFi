@@ -12,10 +12,11 @@
  * An answer that cannot change is remembered by this process, so a closed window is read once, and written down with the run only when the run ends on it: a run
  * that is still open keeps the exact history its owner's Delete recognizes (a request the wallet rejected, migration 0033).
  */
+import { proveDeclinedBatchUnsent, provenOncePerMinute, sendsNativeValue } from '../user-funded/decline-proof.ts';
 import type { UserFundedDeps } from '../user-funded/groups.ts';
 import { observeBatchWindow, type BatchWindow } from '../user-funded/batch-window.ts';
-import type { GroupRecord, RunRecord, WorkflowRunStore } from './pg-store.ts';
-import { groupInFlight, WALLET_BATCH_ANSWER_RECOVERED, WALLET_BATCH_NOT_EXECUTED, WALLET_BATCH_OUTCOME_UNKNOWN, walletBatchUnanswered } from './state-machine.ts';
+import type { GroupRecord, RunRecord, VerifiedDecline, WorkflowRunStore } from './pg-store.ts';
+import { groupInFlight, WALLET_BATCH_SETTLE_MS, WALLET_BATCH_REFUSAL_RECORDED, WALLET_BATCH_ANSWER_RECOVERED, WALLET_BATCH_NOT_EXECUTED, WALLET_BATCH_OUTCOME_UNKNOWN, walletBatchUnanswered } from './state-machine.ts';
 
 export type LostAnswer = 'RECOVERED' | 'NOT_EXECUTED' | 'UNKNOWN' | 'OPEN' | 'UNREAD';
 /** How long a run that would end on an undecided batch waits for the chain: longer than any supported network takes to finalize a block, and never for good. */
@@ -24,6 +25,40 @@ type Deps = { readonly store: Pick<WorkflowRunStore, 'recordBatchWindow' | 'reco
   readonly log: (event: string, fields: Readonly<Record<string, string | number | boolean | null>>) => void };
 /** How long one look may take: an owner may be waiting for the answer to "End workflow". */
 const LOOK_MS = 12_000;
+
+/**
+ * The run's unanswered wallet batches past their on-chain deadline that the owner's wallet rejected (a GROUP_WALLET_DECLINED fact for exactly
+ * the current, only preparation), each proven from the chain never sent (`proveDeclinedBatchUnsent`). Any doubt leaves a batch out: it is then
+ * ended with its outcome unknown, exactly as before.
+ */
+export async function verifiedDeclinesOf(deps: Pick<Deps, 'now' | 'log'> & { readonly store: WorkflowRunStore; readonly userFunded?: UserFundedDeps | null },
+  run: RunRecord, options: { readonly includeRefusal?: (run: RunRecord, group: GroupRecord) => boolean } = {}): Promise<{ readonly verified: ReadonlyMap<number, VerifiedDecline>; readonly unanswered: number }> {
+  const verified = new Map<number, VerifiedDecline>();
+  if (run.mode !== 'USER_FUNDED') return { verified, unanswered: 0 };
+  const groups = (await deps.store.groups(run.runId)).filter(g => g.state === 'PREPARED' && walletBatchUnanswered(g));
+  if (!groups.length || !deps.userFunded) return { verified, unanswered: groups.length };
+  const events = await deps.store.events(run.runId, 1_000);
+  for (const g of groups) {
+    const prepared = (g.prepared ?? {}) as { readonly request?: { readonly id?: unknown }; readonly preparedAt?: unknown };
+    const requestId = prepared.request?.id, preparedAt = prepared.preparedAt;
+    if (g.strategy !== 'EVM_WALLET_BATCH' || typeof requestId !== 'string' || typeof preparedAt !== 'string' || !g.validUntil) continue;
+    const of = (kind: string) => events.filter(e => e.kind === kind && e.detail?.group === g.groupIndex);
+    // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: a Batch Payment the wallet refused (e.g. no atomic batch) has no step-by-step fallback, so its recorded
+    // refusal is, like a rejection, closed as not sent once the same chain proof holds (never "may have executed" when the chain proves otherwise).
+    const answered = (e: { readonly detail?: Readonly<Record<string, unknown>> | null }) => e.detail?.requestId === requestId && e.detail?.preparedAt === preparedAt;
+    if (of('GROUP_PREPARED_AGAIN').length || !(of('GROUP_WALLET_DECLINED').some(answered)
+      || g.code === WALLET_BATCH_REFUSAL_RECORDED && options.includeRefusal?.(run, g) && of('GROUP_WALLET_REFUSAL_REPORTED').some(answered))) continue;
+    const settledAt = new Date(new Date(g.validUntil).getTime() + WALLET_BATCH_SETTLE_MS);
+    // Security review: one chain proof per preparation per minute and process; a repeat within it is simply not proven (nothing changes).
+    // Native value leaves no log to scan: such a batch is proven only against a canonical preparation block and the safe head, as the fallback is.
+    const evm = deps.userFunded.evm(g.chain), at = deps.now();
+    const proof = await provenOncePerMinute(`${run.runId}:${g.groupIndex}:${preparedAt}`, at.getTime(), () => proveDeclinedBatchUnsent(evm, g.prepared, settledAt, at, sendsNativeValue(g.prepared)));
+    if (!proof) continue;
+    if (proof.proven) verified.set(g.groupIndex, { requestId, preparedAt, ownerNonce: proof.ownerNonce, fromBlock: proof.fromBlock, toBlock: proof.toBlock });
+    else deps.log('workflow_run.decline_unproven', { runId: run.runId, group: g.groupIndex, reason: proof.reason });
+  }
+  return { verified, unanswered: groups.length };
+}
 
 /** Whether this group is such a batch now: handed out, unanswered, past its validity and the settle margin. */
 export const batchAnswerLost = (g: GroupRecord, now: Date): boolean => g.state === 'PREPARED' && walletBatchUnanswered(g) && !groupInFlight(g, now)

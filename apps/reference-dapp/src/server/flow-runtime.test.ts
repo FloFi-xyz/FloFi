@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { declaredStage, deploymentEnvironment, deploymentTenant, isHostedDeployment, publicOrigin } from './deployment.ts';
 import { cloudFlow, cloudFlowMode, cloudPreview, cloudRuns, flowRuntimeKind, observeSimulations } from './flow-runtime.ts';
+import { withBetaIdentity } from '../flight/beta-context.ts';
 import { flowMode } from '../../backend/flows.ts';
 
 const VERCEL_PREVIEW = { VERCEL: '1', VERCEL_ENV: 'preview', VERCEL_GIT_COMMIT_REF: 'claude/build-cloud-parity-001' };
@@ -120,6 +121,42 @@ describe('BUILD-CLOUD-PARITY-001 flow runtime selection', () => {
     expect(await cloudFlow('aave-supply', 'status', ['supply-' + '0'.repeat(32)], { env: {} })).toBeNull();
     expect(await cloudFlowMode('aave-supply', {})).toBeNull();
     expect(await cloudRuns('crosschain-router-testnet', '0x' + '1'.repeat(40), {})).toBeNull();
+  });
+  it('shares only overlapping mode and public reserve reads, observes the next change immediately', async () => {
+    const env = { API_BASE_URL: 'https://api.example', API_AUTH_TOKEN: 't'.repeat(40) };
+    let value = 'live';
+    const send = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ ok: true, value }));
+    const mode = () => cloudFlowMode('base-swap', env);
+    const reserves = () => cloudFlow('base-aave', 'reserves', ['eip155:8453'], { env });
+    await Promise.all([...Array.from({ length: 10 }, mode), ...Array.from({ length: 10 }, reserves)]);
+    expect(send).toHaveBeenCalledTimes(2);
+    value = 'off';
+    expect(await mode()).toBe('off');
+    const owner = '0x' + '1'.repeat(40);
+    await Promise.all([reserves(), ...[false, true].flatMap(fresh => Array.from({ length: 2 }, () =>
+      cloudFlow('base-aave', 'reserves', fresh ? ['eip155:8453', owner, true] : ['eip155:8453', owner], { env })))]);
+    expect(send).toHaveBeenCalledTimes(8);
+    await Promise.all(['a', 'b'].map(sessionId => withBetaIdentity({ accountId: 'account', sessionId }, mode)));
+    expect(send).toHaveBeenCalledTimes(10);
+    const before = mode();
+    env.API_AUTH_TOKEN = 'u'.repeat(40);
+    await Promise.all([before, mode(), cloudFlowMode('arbitrum-swap', env)]);
+    expect(send).toHaveBeenCalledTimes(13);
+    await Promise.all(['a', 'b'].map(sessionId => withBetaIdentity({ accountId: 'account', sessionId }, reserves)));
+    expect(send).toHaveBeenCalledTimes(15);
+    await Promise.all(['a', 'b'].map(sessionId => cloudFlow('base-aave', 'reserves', ['eip155:8453'],
+      { env, betaIdentity: { accountId: 'account', sessionId } })));
+    expect(send).toHaveBeenCalledTimes(17);
+  });
+  it('never waits on an older mode or public snapshot during a slow provider call', async () => {
+    const env = { API_BASE_URL: 'https://api.example', API_AUTH_TOKEN: 't'.repeat(40) };
+    const now = vi.spyOn(performance, 'now').mockReturnValue(0);
+    const send = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ ok: true, value: 'live' }));
+    const read = () => Promise.all([cloudFlowMode('base-swap', env), cloudFlow('base-aave', 'reserves', ['eip155:8453'], { env })]);
+    const old = read();
+    now.mockReturnValue(16_000);
+    await Promise.all([old, read()]);
+    expect(send).toHaveBeenCalledTimes(4);
   });
   it('remote mode forwards to the configured API with the server-only token and the verified principal', async () => {
     const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ ok: true, value: 'live' }), { status: 200 }));

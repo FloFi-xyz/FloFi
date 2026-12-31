@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Presentation of recorded evidence only. No runtime calls or state changes. */
+import { aaveReceipt } from './aave-receipt';
 import { supersededUnsent } from './execution-lifecycle';
 import { universalRefundAsset, financialObservationMessage, relayRejectionMessage, type AllowanceObservation } from './financial-observation';
 import { type EvidenceBundle } from '@defi-workflow-engine/workflow-contracts';
@@ -145,12 +146,12 @@ export function projectExecutionEvidence(source: ExecutionLifecycleSource, progr
         detail('Network fee payer', observed?.walletEnvelope?.feePayer);
         // delta describes the protocol position, not a transferred token amount.
         if (attempt.reconciled && observed?.verdict === 'RECONCILED' && attempt.step !== 'APPROVAL') {
-          amount(id, 'Position change', observed.delta, 6, 'USDC');
-          if (observed.prePosition && observed.postPosition) {
-            const delta = BigInt(observed.postPosition.balance) - BigInt(observed.prePosition.balance);
-            const label = attempt.step === 'SUPPLY' ? 'Actual supplied' : attempt.step === 'BORROW' ? 'Actual borrowed' : attempt.step === 'REPAY' ? 'Actual repaid' : 'Actual withdrawn';
-            amount(id, label, (delta < 0n ? -delta : delta).toString(), 6, 'USDC', record.review.amount);
-          }
+          const receipt = attempt.transactionHash && aaveReceipt(record, attempt.transactionHash);
+          if (!receipt) continue;
+          const { position, actual, decimals, symbol } = receipt;
+          amount(id, 'Position change', position, decimals, symbol);
+          const label = attempt.step === 'SUPPLY' ? 'Actual supplied' : attempt.step === 'BORROW' ? 'Actual borrowed' : attempt.step === 'REPAY' ? 'Actual repaid' : 'Actual withdrawn';
+          amount(id, label, actual, decimals, symbol, record.review.amount);
         }
       }
       if (record.approvalProof) identifier('approval', 'Approval transaction', record.approvalProof.hash, 'transaction', record.review.chain);

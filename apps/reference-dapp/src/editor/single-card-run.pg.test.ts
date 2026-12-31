@@ -21,7 +21,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { afterEach, describe, expect, it } from 'vitest';
-import { CERTIFIED_FORWARD_MIGRATIONS, createOwnerHistory, loadMigrations, migrate, type Migration } from '@defi-workflow-engine/cloud-runtime';
+import { CERTIFIED_FORWARD_MIGRATIONS, createOwnerHistory, createRunQueries, loadMigrations, migrate, type Migration } from '@defi-workflow-engine/cloud-runtime';
 import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
 import { createAccountStore } from '../accounts/account-store.ts';
 import type { Command } from '../domain/commands';
@@ -296,6 +296,25 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: one Uniswap V3 card on A
     expect(chain.control.allowance(WETH, owner, ROUTER)).toBe(0n);
   });
 
+  it('the worker settles a recorded rejection only after the request expires and chain proof succeeds, once', async () => {
+    const t = await schema32();
+    const { chain, h, authorize, wallets, surface, batches } = await setup(t);
+    const { approvalId, prepared } = await authorize(canvasOf(SWAP));
+    await workflowRunUserFundedWalletRejected(surface, approvalId, wallets, 0, groupOf(prepared).request.id);
+    const run = (await h.store.byHandoff(approvalId))!;
+    await h.drain();
+    expect((await h.store.byId(run.runId))?.state).toBe('RUNNING');
+    const group = (await h.store.groups(run.runId))[0]!;
+    h.d.advance(group.validUntil!.getTime() + 121_000 - h.d.now().getTime());
+    for (let i = 0; i < 2; i++) {
+      await h.store.advanceLater(run.runId);
+      await h.drain();
+      expect(await h.store.byId(run.runId)).toMatchObject({ state: 'CANCELLED', code: 'WALLET_REQUEST_REJECTED' });
+    }
+    expect((await h.store.events(run.runId)).filter(e => e.kind === 'GROUP_DECLINE_VERIFIED')).toHaveLength(1);
+    expect([batches(), chain.control.sends()]).toEqual([0, 0]);
+  });
+
   it('rejected in the wallet (4001): recorded, proven from the chain never sent once the batch expired on chain, ended as nothing sent', async () => {
     const t = await schema32();
     const { chain, h, owner, authorize, wallets, surface, batches } = await setup(t);
@@ -366,6 +385,10 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: one Uniswap V3 card on A
       .rejects.toThrow('WALLET_BATCH_ANSWERED_AFTER_STOP');
     expect((await t.db.query(`SELECT code FROM workflow_run_events WHERE run_id = $1 AND kind = 'GROUP_ANSWER_AFTER_STOP'`, [runId])).rows)
       .toEqual([{ code: 'WALLET_BATCH_ANSWERED_AFTER_STOP' }]);
+    expect((await h.store.groups(runId))[0]?.code).toBe('WALLET_BATCH_OUTCOME_UNKNOWN');
+    const history = createRunQueries(t.db, h.d.tenantId);
+    expect(await history.getOwnerWorkflowAttempt(runId, owner)).toMatchObject({ errorCode: 'WALLET_BATCH_OUTCOME_UNKNOWN', attentionRequired: true });
+    expect((await history.listRuns(null, 10, { owner, submittedOnly: true })).items).toContainEqual(expect.objectContaining({ runId, attentionRequired: true }));
     const deleted = await createOwnerHistory(t.db, h.d.tenantId).change(owner, 'WORKFLOW_RUN', runId, 'DELETE');
     expect(deleted).toMatchObject({ ok: false, code: 'RUN_DELETE_REFUSED' });
     expect(Number((await t.db.query('SELECT count(*)::int AS n FROM workflow_runs WHERE run_id = $1', [runId])).rows[0]!.n)).toBe(1);

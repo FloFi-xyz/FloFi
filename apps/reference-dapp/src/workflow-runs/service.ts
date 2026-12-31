@@ -30,8 +30,8 @@ import { TEST_NETWORK_NOT_AVAILABLE } from '../domain/network-scope';
 import { networkScope } from '../server/network-scope.ts';
 import type { GrantView } from '../delegation/authority.ts';
 import { authorizationPlan, type AuthorizationPlan, type DelegationFacts } from './authorization-plan.ts';
-import type { RunRecord, RunStepRecord, VerifiedDecline, WorkflowRunStore } from './pg-store.ts';
-import { declineProofFacts, proveDeclinedBatchUnsent, provenOncePerMinute, sendsNativeValue } from '../user-funded/decline-proof.ts';
+import type { RunRecord, RunStepRecord, WorkflowRunStore } from './pg-store.ts';
+import { declineProofFacts, proveDeclinedBatchUnsent, provenOncePerMinute } from '../user-funded/decline-proof.ts';
 import { advanceRun, type RunnerDeps } from './runner.ts';
 import { amountsAvailable, boundDeliveryRefusal } from './received-amounts.ts';
 import { preparedGroupDeliveryRefusal, preparedSpendOf, recordLandedSolanaSteps, relayNeedsFunds, relayRefused, stopRunFromCurrent } from './user-funded-pass.ts';
@@ -39,7 +39,7 @@ import type { FundingBalanceReader, FundingFees } from './funding-reservation.ts
 import { agreedChanges, agreedTerms, AUTHORIZATION_BOUND, AUTHORIZATION_CODES, AUTHORIZATION_RENEWED, boundDetail, MOST_RENEWALS, renewalOf, sameWallets, termsOf } from './run-authorization.ts';
 import type { TermChange } from '../domain/authorization-terms.ts';
 import { freezeStepIdentities } from './step-identity.ts';
-import { batchAnswerLost, LOST_ANSWER_PATIENCE_MS, lostBatchAnswer } from './lost-batch-answer.ts';
+import { batchAnswerLost, LOST_ANSWER_PATIENCE_MS, lostBatchAnswer, verifiedDeclinesOf } from './lost-batch-answer.ts';
 import { CIRCLE_OPERATION_CANCELLED, CIRCLE_OPERATION_INCLUDED_LATE, CIRCLE_OPERATION_NOT_INCLUDED, CIRCLE_OPERATION_NUMBER_USED, CONFIRM_RUN_SECONDS, EARLIER_REQUEST_STOPS, isWalletBatchFallbackCode, MAYBE_SUBMITTED, WALLET_BATCH_FALLBACK_VERIFIED, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_BATCH_REFUSAL_RECORDED,
   WALLET_BATCH_PARTIALLY_EXECUTED, WALLET_BATCH_SETTLE_MS, floFiSends, walletBatchUnanswered } from './state-machine.ts';
 import { isSingleEvmTransfer, planExecutionGroups, type UserFundedFacts, type WalletProfile } from './execution-groups.ts';
@@ -63,7 +63,7 @@ import { assertReviewedMechanism, GAS_ABSTRACTION_CODES, selectGasMechanism } fr
 import type { GroupRecord, GroupState } from './pg-store.ts';
 import type { ReviewedGas } from './execution-groups.ts';
 import { bridgeProgressOf, type BridgeDeliveryState } from '../user-funded/bridge-delivery.ts';
-import { executionStep, hasOwnStepIdentity, isLiveDeveloperRun } from './external-step.ts';
+import { executionStep, isLiveDeveloperRun } from './external-step.ts';
 import { presentedDeliveryState } from './run-step-phase.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -190,7 +190,7 @@ export async function currentStep(deps: WorkflowRunDeps, run: RunRecord, wallets
   if (run.mode !== 'CONFIRM_EACH_STEP' && run.mode !== 'USER_FUNDED') return null;
   await advanceRun(runnerDeps(deps), run.runId);
   const fresh = (await deps.store.byId(run.runId))!;
-  if (hasOwnStepIdentity(fresh) && fresh.expiresAt <= deps.now()) return null;
+  if (fresh.expiresAt <= deps.now()) return null;
   if (fresh.state !== 'RUNNING' && fresh.state !== 'ATTENTION') return null;
   const steps = await deps.store.steps(run.runId);
   let step = steps[fresh.currentStep];
@@ -217,7 +217,7 @@ export async function currentStep(deps: WorkflowRunDeps, run: RunRecord, wallets
   if (networkScope() !== 'ENGINEERING' && strategyTestNetworks(composed).length) return refuse(TEST_NETWORK_NOT_AVAILABLE);
   if (step.state === 'READY') step = await deps.store.stepTransition(run.runId, step.stepIndex, ['READY'], 'AWAITING_OWNER', { claimedAt: deps.now() }, 'STEP_LOADED')
     ?? (await deps.store.steps(run.runId))[fresh.currentStep]!;
-  if (step.state !== 'AWAITING_OWNER') return null;
+  if (step.state !== 'AWAITING_OWNER' || fresh.expiresAt <= deps.now()) return null;
   // The worker observes the step's own flow runs from now on (deduplicated: one open advance item per run).
   await deps.store.advanceLater(run.runId, 5_000);
   return { stepIndex: step.stepIndex, stepCount: fresh.stepCount, strategy: step.strategy!, workflowHash: execution.workflowHash, composition: execution };
@@ -243,7 +243,7 @@ export async function cancelRun(deps: WorkflowRunDeps, run: RunRecord, wallets: 
   assertRunWallets(run, wallets);
   // A Batch Payment's recorded refusal closes as "not sent" on the owner's ordinary End only; History's Delete keeps its own, narrower rule (a
   // rejection fact), which its database purge (0033) also checks.
-  const { verified, unanswered } = await verifiedDeclinesOf(deps, run, { refusals: !options.onlyIfDeclineVerified });
+  const { verified, unanswered } = await verifiedDeclinesOf(deps, run, { ...options.onlyIfDeclineVerified ? {} : { includeRefusal: holdsBatchPayment } });
   if (options.onlyIfDeclineVerified && (unanswered === 0 || verified.size !== unanswered)) refuse('WORKFLOW_RUN_DECLINE_NOT_PROVEN');
   // BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P04): any other unanswered batch past its deadline is looked for on the chain first. One that ran is reconciled
   // instead of ended; one that never did ends as unsent; anything else keeps its unknown outcome.
@@ -272,41 +272,8 @@ export async function recordWalletDecline(deps: WorkflowRunDeps, run: RunRecord,
   if (typeof preparedAt !== 'string') refuse('WORKFLOW_RUN_DECLINE_NOT_THIS_REQUEST');
   await deps.store.recordDecline(run.runId, groupIndex, requestId, preparedAt as string);
 }
-/**
- * The run's unanswered wallet batches past their on-chain deadline that the owner's wallet rejected (a GROUP_WALLET_DECLINED fact for exactly
- * the current, only preparation), each proven from the chain never sent (`proveDeclinedBatchUnsent`). Any doubt leaves a batch out: it is then
- * ended with its outcome unknown, exactly as before.
- */
 /** Decline-proof failures that a later read can never turn into a proof for the same preparation (the owner moved, or the range only grows). */
 const PERMANENT_REWRITE_PROOF_FAILURES: ReadonlySet<string> = new Set(['DECLINE_PROOF_OWNER_TRANSACTED', 'DECLINE_PROOF_OWNER_ACTIVITY', 'DECLINE_PROOF_RANGE_TOO_WIDE']);
-async function verifiedDeclinesOf(deps: WorkflowRunDeps, run: RunRecord, options: { readonly refusals?: boolean } = {}): Promise<{ readonly verified: ReadonlyMap<number, VerifiedDecline>; readonly unanswered: number }> {
-  const verified = new Map<number, VerifiedDecline>();
-  if (run.mode !== 'USER_FUNDED') return { verified, unanswered: 0 };
-  const groups = (await deps.store.groups(run.runId)).filter(g => g.state === 'PREPARED' && walletBatchUnanswered(g));
-  if (!groups.length || !deps.userFunded) return { verified, unanswered: groups.length };
-  const events = await deps.store.events(run.runId, 1_000);
-  for (const g of groups) {
-    const prepared = (g.prepared ?? {}) as { readonly request?: { readonly id?: unknown }; readonly preparedAt?: unknown };
-    const requestId = prepared.request?.id, preparedAt = prepared.preparedAt;
-    if (g.strategy !== 'EVM_WALLET_BATCH' || typeof requestId !== 'string' || typeof preparedAt !== 'string' || !g.validUntil) continue;
-    const of = (kind: string) => events.filter(e => e.kind === kind && e.detail?.group === g.groupIndex);
-    // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: a Batch Payment the wallet refused (e.g. no atomic batch) has no step-by-step fallback, so its recorded
-    // refusal is, like a rejection, closed as not sent once the same chain proof holds (never "may have executed" when the chain proves otherwise).
-    const answered = (e: { readonly detail?: Readonly<Record<string, unknown>> | null }) => e.detail?.requestId === requestId && e.detail?.preparedAt === preparedAt;
-    if (of('GROUP_PREPARED_AGAIN').length || !(of('GROUP_WALLET_DECLINED').some(answered)
-      || options.refusals === true && g.code === WALLET_BATCH_REFUSAL_RECORDED && holdsBatchPayment(run, g) && of('GROUP_WALLET_REFUSAL_REPORTED').some(answered))) continue;
-    const settledAt = new Date(new Date(g.validUntil).getTime() + WALLET_BATCH_SETTLE_MS);
-    // Security review: one chain proof per preparation per minute and process; a repeat within it is simply not proven (nothing changes).
-    // Native value leaves no log to scan: such a batch is proven only against a canonical preparation block and the safe head, as the fallback is.
-    const evm = deps.userFunded.evm(g.chain), at = deps.now();
-    const proof = await provenOncePerMinute(`${run.runId}:${g.groupIndex}:${preparedAt}`, at.getTime(), () => proveDeclinedBatchUnsent(evm, g.prepared, settledAt, at, sendsNativeValue(g.prepared)));
-    if (!proof) continue;
-    if (proof.proven) verified.set(g.groupIndex, { requestId, preparedAt, ownerNonce: proof.ownerNonce, fromBlock: proof.fromBlock, toBlock: proof.toBlock });
-    else deps.log('workflow_run.decline_unproven', { runId: run.runId, group: g.groupIndex, reason: proof.reason });
-  }
-  return { verified, unanswered: groups.length };
-}
-
 const groupAt = (groups: readonly GroupRecord[], step: number) => groups.find(x => x.stepFrom <= step && step <= x.stepTo);
 /**
  * KAN-20 (C.4): the codes a Solana Batch Payment group is BLOCKED with when an earlier, unsigned-by-FloFi request of it landed on chain, or can never be
