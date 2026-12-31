@@ -50,6 +50,7 @@ export type DefiPosition = {
   readonly type: 'SUPPLIED' | 'VARIABLE_DEBT' | 'LIQUIDITY';
   readonly assets: readonly PositionAsset[];
   readonly collateralEnabled?: boolean | null;
+  /** BUILD-FLOFI-UFA-008: FloFi shows it and its steps are refused for the whole account (Aave V3 in E-mode). A Solana one says so in `lending`. */ readonly readOnly?: true;
   /**
    * An Aave row's current variable rate as APY in PERCENT ("4.1234"): the supply rate of a SUPPLIED row, the borrow rate of a VARIABLE_DEBT row; null when it
    * was not read. Informational and variable, never a promise. A Solana lending row's rates stay in `lending` (base APR per asset, rewards apart).

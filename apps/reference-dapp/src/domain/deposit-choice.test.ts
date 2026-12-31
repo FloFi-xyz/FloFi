@@ -97,7 +97,8 @@ describe('what decides between them', () => {
   it('the accounts a first deposit opens on Solana are part of its cost, and nothing once they are there', async () => {
     const markets = [KAMINO('5'), JUPITER('4.9')], first = chosen(await choose(world([ON.solana('500000000'), ...COINS]), markets)), later = chosen(await choose(world([ON.solana('500000000'), ...DEPOSITED, ...COINS]), markets));
     expect(first.pick.market.protocol).toBe('jupiter-lend'); expect(first.higher?.market.protocol).toBe('kamino-lend'); expect(first.higher!.cost).toBeGreaterThan(7_000_000n);
-    expect(later.pick.market.protocol).toBe('kamino-lend'); expect(later.pick.cost).toBeLessThan(100_000n);
+    expect(later.pick.market.protocol).toBe('kamino-lend'); // Eighty cents of FloFi's own fee are in every market of a hundred dollars.
+    expect(later.pick.cost).toBeGreaterThan(800_000n); expect(later.pick.cost).toBeLessThan(900_000n);
   });
   it('rewards inside a rate count for what it says and are left out of the careful side', async () => {
     const snapshot = world([ON.solana('50000000000'), ...DEPOSITED, ...COINS]), markets = [KAMINO('5'), JUPITER('5.05', { apyBase: '2' })]; expect(chosen(await choose(snapshot, markets, { amount: { kind: 'TOKEN', value: '40000' }, days: 365 })).pick.market.protocol).toBe('kamino-lend');
@@ -156,7 +157,7 @@ describe('in the chat', () => {
   const markets = [BASE('4.83'), ARBITRUM('5.1'), KAMINO('5.4'), JUPITER('5.2')];
   it('"Coloque 100 USDC para render por 90 dias": one proposal, with where, the rate, what it costs and why', async () => {
     const reply = await new Chat(world([ON.base('500000000'), ...COINS]), markets).deposit('Coloque 100 USDC para render por 90 dias', {}, { horizonDays: 90 });
-    expect(reply).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_SUPPLY', input: { amount: '100', network: 'Base' } } }); expect(reply.notes.slice(0, 3)).toEqual(['Onde: Aave V3 · Base · 4,83% ao ano hoje, variável', expect.stringMatching(/^Em 90 dias: rende ≈ US\$\s1,19, com ≈ US\$\s0,\d+ de custos para entrar e sair$/), expect.stringMatching(/^(?:Kamino Lend · Solana) paga 5,4%, mas .+\.$/)]);
+    expect(reply).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_SUPPLY', input: { amount: '100', network: 'Base' } } }); expect(reply.notes.slice(0, 3)).toEqual(['Onde: Aave V3 · Base · 4,83% ao ano hoje, variável', expect.stringMatching(/^Em 90 dias: rende ≈ US\$\s1,18, com ≈ US\$\s0,8\d de custos para entrar e sair, já com a taxa FloFi$/), expect.stringMatching(/^(?:Kamino Lend · Solana) paga 5,4%, mas .+\.$/)]);
   });
   it('the plan that pays for it takes the place of the deposit, whole, and the exact amount stays', async () => {
     const chat = new Chat(world([ON.base('60000000000'), ...DEPOSITED, ...COINS]), [KAMINO('9'), BASE('3')]), reply = await chat.deposit('Coloque 50000 USDC para render por um ano', { amount: '50000' }, { horizonDays: 365 });
@@ -164,7 +165,7 @@ describe('in the chat', () => {
     expect(reply.notes[0]).toBe('Onde: Kamino Lend · Solana · 9% ao ano hoje, variável'); expect(reply.notes).toEqual(expect.arrayContaining(['Assinaturas: pelo menos 2'])); expect(reply.notes.join('\n')).not.toMatch(/undefined|NaN|garanti/i);
   });
   it('no time said, and the answer does not depend on it: taken, with when it has paid for itself', async () => {
-    const reply = await new Chat(world([ON.base('500000000'), ...COINS]), [BASE('4.83'), ARBITRUM('4.9')]).deposit('Coloque 100 USDC para render'); expect(reply).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_SUPPLY' } }); expect(reply.notes[1]).toMatch(/^Custos para entrar e sair: ≈ US\$\s0,\d+, pagos em ≈ \d+ dias? de rendimento$/);
+    const reply = await new Chat(world([ON.base('500000000'), ...COINS]), [BASE('4.83'), ARBITRUM('4.9')]).deposit('Coloque 100 USDC para render'); expect(reply).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_SUPPLY' } }); expect(reply.notes[1]).toMatch(/^Custos para entrar e sair, já com a taxa FloFi: ≈ US\$\s0,8\d, pagos em ≈ \d+ dias? de rendimento$/);
   });
   it('no time said, and it does: that alone is asked, and each answer leads to its own market', async () => {
     const snapshot = world([ON.base('60000000000'), ...COINS]), both = [BASE('4'), ARBITRUM('6')], first = new Chat(snapshot, both), asked = await first.deposit('Coloque 1000 USDC para render', { amount: '1000' });

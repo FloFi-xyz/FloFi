@@ -897,6 +897,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       // BUILD-FLOFI-INTELLIGENCE-001: one content-free turn record (counters and codes only), best effort and never awaited by the chat.
       const measure = (reply: CopilotReply, next: CopilotConversation, interpreted: string | null) =>
         void copilotTurnReport(turnMetrics(before, reply, next, interpreted, 'WEB')).catch(() => undefined);
+      let depositTried = false;
       const fillSource = async (result: AgentTurnResult): Promise<AgentTurnResult | null> => {
         const { snapshot: original } = result.next.draft!, evm = original.wallet, solana = original.solanaOwner ?? null;
         const unchanged = () => !ended() && !contextChange(original, snapshotOf(environmentNow()));
@@ -921,9 +922,11 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
           const held = await readLending(answered.reply.lendingRead, contextNow().verified?.lendingOwner ?? null, undefined);
           return !unchanged() ? ended() ? null : result : answerLoan(result.next, withLendingReads(environmentNow(), held), choice) ?? result;
         }
-        const deposit = depositAsked(result.next, environmentNow()), ids = deposit ? depositMarketIds(deposit) : [], markets: YieldRead | null = ids.length ? { kind: 'IDS', ids } : null;
+        // Once for a message: what could not be chosen is not read and compared again for the question that is left.
+        const deposit = depositTried ? null : depositAsked(result.next, environmentNow()), ids = deposit ? depositMarketIds(deposit) : [], markets: YieldRead | null = ids.length ? { kind: 'IDS', ids } : null;
         // BUILD-FLOFI-UFA-008: the balances and the markets of the asset are read at once, and neither request says anything of the other.
         const [report, facts] = await Promise.all([readPortfolio(settled, false).catch(() => null), markets ? reading('discover_yield_markets', () => readYieldMarkets(markets)) : null]);
+        depositTried ||= deposit !== null;
         if (!unchanged()) return ended() ? null : result;
         const funding = await fundingOffered();
         const listed = markets && facts ? readOf(facts, markets)?.answer?.markets : null;
@@ -952,7 +955,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
         if (ended()) return null;
         // BUILD-FLOFI-UFA-003: where the money can come from, before how much of it. Read only when it can answer what FloFi is about to ask.
         if (placeAsked(given.next)) return given;
-        const result = given.reply.kind === 'CLARIFICATION' && (sourceAsked(given.next, environmentNow()) || depositAsked(given.next, environmentNow()) || loanAsked(given.next, environmentNow()) || poolAsked(given.next, environmentNow())) ? await fillSource(given) : given;
+        const result = given.reply.kind === 'CLARIFICATION' && (sourceAsked(given.next, environmentNow()) || !depositTried && depositAsked(given.next, environmentNow()) || loanAsked(given.next, environmentNow()) || poolAsked(given.next, environmentNow())) ? await fillSource(given) : given;
         if (!result || ended()) return null;
         const request = result.reply.kind === 'CLARIFICATION' ? engineAwaitingAmount(result.next) : null;
         if (!request?.relative || activeNetworkScope() !== 'PUBLIC_MAINNET') return result;

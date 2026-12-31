@@ -305,7 +305,7 @@ function positionDrafts(wallet: number, scan: PositionScan, network: string, cat
         units, discovery: 'POSITION', catalog: listed !== null, apyPercent, ...apyRewardedPercent !== null ? { apyRewardedPercent } : {},
         ...kind === 'LIQUIDITY' && position.liquidity ? { rangeState: position.liquidity.rangeState } : {}, ...kind === 'LIQUIDITY' && position.pool ? { range: position.pool.range, poolTvlUsd: null } : {},
         ...kind === 'LIQUIDITY' && position.locked ? { locked: true } : {}, ...kind === 'LIQUIDITY' && verified(position) ? { poolVerified: true } : {}, ...kind === 'LIQUIDITY' ? poolOf(position, position.assets.indexOf(asset)) : {},
-        ...kind === 'SUPPLIED' && (position.collateralEnabled === false || position.collateralEnabled === null) ? { collateral: position.collateralEnabled } : {}, ...position.lending?.manageable === false ? { readOnly: true as const } : {} } };
+        ...kind === 'SUPPLIED' && (position.collateralEnabled === false || position.collateralEnabled === null) ? { collateral: position.collateralEnabled } : {}, ...position.readOnly || position.lending?.manageable === false ? { readOnly: true as const } : {} } };
   };
   /** What the protocol's own program owes the position beside the rest: each token once, and one that is owed nothing too, because that was read. */
   const rewards = (position: DefiPosition, positionId: string): Draft[] => position.rewards?.state !== 'READ' ? [] : position.rewards.items.map(({ units, recorded, waiting, ...item }) => {

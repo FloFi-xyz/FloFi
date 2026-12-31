@@ -76,7 +76,7 @@ describe('what a position on its own says', () => {
     const base = world([deposit('base'), ...COINS]), third = { namespace: 'eip155', address: '0x9999999999999999999999999999999999999999', verified: true, origin: 'LINKED' } as never;
     const both = { ...base, wallets: [...base.wallets, third], risk: [{ ...risk('base', aave('base').positionId, 'Aave V3', 3_000, 9_500), wallet: 2 }] as never } as PortfolioSnapshot;
     expect(choose(ask('BORROW', { amount: '1900' }), both, [rate(BASE, '5')])).toMatchObject({ kind: 'ONE', place: { use: null, floor: 4_750 } });
-    expect(loanNotes(choose(borrow, base, [rate(BASE, '5')]) as never, 'BORROW', 'PT')).toContain('O limite de liquidação não foi lido: a simulação confere antes de você assinar.');
+    expect(loanNotes(choose(borrow, base, [rate(BASE, '5')]) as never, 'BORROW', 'PT')).toContain('Não deu para comparar com o limite de liquidação agora: a simulação confere antes de você assinar.');
     // Half of all it is worth can never be passed, whatever its limit is.
     expect(choose(ask('BORROW', { amount: '2001' }), base, [rate(BASE, '5')])).toEqual({ kind: 'NONE', why: 'COLLATERAL_SHORT' });
     expect(choose(borrow, world([deposit('base'), deposit('arbitrum-one'), ...COINS]), [rate(BASE, '7'), rate(ARBITRUM, '4')])).toMatchObject({ kind: 'SEVERAL' });

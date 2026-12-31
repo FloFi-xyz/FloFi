@@ -36,6 +36,7 @@ import { nativeCoinOf, networkIdentity, networkOfCopilot, type NetworkIdentity }
 import type { PortfolioSnapshot } from './portfolio-snapshot';
 import { lendingProtocolOf, solanaLendingDetails, solanaLendingMarketOption, type SolanaLendingProtocolId } from './solana-lending-authoring';
 import { lendingFullRepayMinimum } from './solana-lending-copilot';
+import { yieldAssetKey } from './yield-market';
 import { kaminoAccountUnclear, lendingAccountsRent, protocolKey } from './yield-comparison';
 import { canonicalStablecoin } from './price-assets';
 import { assetIdentity, balanceSources, type BalanceSource } from './spendable-balance';
@@ -116,7 +117,7 @@ export function fundingSpend(command: Command, context: ReviewContext): FundingS
 }
 /** The debt a repayment is of, as this reading has it: the largest where it names none. Null: none FloFi can act on is there, or its amount was not read. */
 function owedOf({ debt, network, asset }: FundingSpend, snapshot: PortfolioSnapshot, wallet: number): bigint | null {
-  const rows = debt ? snapshot.rows.filter(row => row.wallet === wallet && row.kind === 'DEBT' && !row.readOnly && row.asset.key === keyOf(network.key, asset) && protocolKey(row.protocol ?? '') === debt.protocol && (debt.position === null || row.positionId?.endsWith(`:${debt.position}`))) : [];
+  const rows = debt ? snapshot.rows.filter(row => row.wallet === wallet && row.kind === 'DEBT' && !row.readOnly && yieldAssetKey(network.key, row.asset.address) === yieldAssetKey(network.key, asset.address) && protocolKey(row.protocol ?? '') === debt.protocol && (debt.position === null || row.positionId?.endsWith(`:${debt.position}`))) : [];
   return !rows.length || rows.some(row => row.units === null) ? null : rows.map(row => BigInt(row.units!)).reduce((most, units) => units > most ? units : most);
 }
 /** The step with what it opens in this wallet: known only from the wallet's own positions. */
@@ -193,7 +194,8 @@ export async function fundSpend(command: Command, context: ReviewContext, snapsh
   }
   if (enough && !flexible) return { kind: 'ENOUGH' };
   // Money is not moved for a step its protocol would then refuse: more than the debt (Aave: all of it), a debt or an account FloFi cannot act on.
-  if (spend.debt && (owed === null || !spend.debt.full && (spend.debt.protocol === 'aave-v3' ? spend.amount >= owed : spend.amount > owed))) return { kind: 'UNFIT', owed: owed === null ? null : amountOf(owed, spend), partial: spend.debt.protocol === 'aave-v3' };
+  if (spend.debt && owed === null) return { kind: 'UNKNOWN' };
+  if (spend.debt && owed !== null && (!spend.debt.full && (spend.debt.protocol === 'aave-v3' ? spend.amount >= owed : spend.amount > owed))) return { kind: 'UNFIT', owed: amountOf(owed, spend), partial: spend.debt.protocol === 'aave-v3' };
   if (spend.market && solanaLendingMarketOption(spend.market, 'supply')?.protocol === 'kamino-lend' && kaminoAccountUnclear(snapshot.rows, wallet)) return { kind: 'UNFIT', owed: null, partial: false };
   const book: Book = { fees: { facts: fees.facts, prices: feePrices(snapshot, fees.prices) }, wallet: network => feeWalletIn(network, snapshot, signers, all), holds: (network, asset) => all.some(item => item.network.key === network.key && sameSequenceAsset(item.asset, asset)) };
   // Where a conversion runs, the balance there is one leg like the others: with nothing to pay its fee it is not used.

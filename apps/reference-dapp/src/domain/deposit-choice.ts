@@ -26,6 +26,7 @@ import { lookupAsset } from './intelligence/asset-resolution';
 import { bestRoute, type RouteMetrics, type RouteProfile } from './intelligence/route-policy';
 import { networkLines, totalOf, wayRank, type FeeWay } from './network-fees';
 import { networkIdentity } from './network-registry';
+import { platformFeeAmount } from '../platform-fee/policy';
 import type { PortfolioSnapshot } from './portfolio-snapshot';
 import { amountUnits, assetIdentity } from './spendable-balance';
 import { formatUsdMillionths } from './usd-estimate';
@@ -59,8 +60,8 @@ export function depositMarketIds({ asset, network, protocol }: Pick<DepositAsk, 
   return [...aave, ...key ? SOLANA_LENDING_PROFILES.filter(profile => !named || profile.protocol === named).flatMap(profile => profile.markets.flatMap(market => solanaYieldMarket(market.id) && yieldAssetKey('solana', solanaLendingAssetOf(market, 'supply')!.mint) === key && solanaSupplyExecution(market.id).kind === 'EXECUTABLE' ? [solanaLendingYieldId(market.id)] : [])) : []];
 }
 const rateOf = (value: string | null | undefined): bigint => decimalUnits(value, APY_DIGITS) ?? 0n;
-/** What `principal` earns in that many days at one rate, cut. A year is 365 days, and nothing is added for what the earnings themselves would earn. */
-const earned = (principal: bigint, rate: bigint, days: number): bigint => principal * rate * BigInt(days) / YEAR;
+/** What `principal` earns in that many days at one rate, cut. FloFi's fee comes out of the amount, so it earns nothing. A year is 365 days, and nothing is added for what the earnings themselves would earn. */
+const earned = (principal: bigint, rate: bigint, days: number): bigint => (principal - platformFeeAmount(principal)) * rate * BigInt(days) / YEAR;
 /** Whether the market takes this deposit now, with evidence that is today's. */
 function takes(market: YieldMarket, spend: FundingSpend, principal: bigint, now: number): boolean {
   const read = Date.parse(market.observedAt ?? market.retrievedAt), free = market.availableUsd == null ? null : decimalUnits(market.availableUsd, 6);
@@ -84,8 +85,9 @@ const leaving = (way: FeeWay | null | undefined): bigint | null => !way || way.u
 function optionOf({ market, command, spend, principal, snapshot }: Entry, way: Way, context: ReviewContext, signers: Signers, fees: FeeContext): DepositOption | null {
   const plan = way.kind === 'PLAN' ? way.plan : null, own = stepFeeIn(command, context, snapshot, signers, fees), ways = plan ? plan.ways : own ? [own] : [], enters = plan ? totalOf(plan.fees) : totalOf(networkLines(ways)), leaves = leaving(ways.at(-1));
   if (enters === null || leaves === null || ways.some(item => wayRank(item) >= 3)) return null;
-  const slack = plan ? worthOf(plan.legs.reduce((sum, leg) => sum + leg.expected.units - leg.minimum, 0n), spend, snapshot) : 0n;
-  return slack === null ? null : { market, command, plan, ways, cost: enters + leaves, most: enters + leaves + slack, signatures: fundingSignatures(ways), seconds: plan ? routeSeconds(plan.legs) : 0, yearly: earned(principal, rateOf(market.apy), 365) };
+  // FloFi's fee is of the money that enters, once, whatever the way: the most it can be, because a page does not know whether this deployment charges it.
+  const fee = platformFeeAmount(principal), slack = plan ? worthOf(plan.legs.reduce((sum, leg) => sum + leg.expected.units - leg.minimum, 0n), spend, snapshot) : 0n;
+  return slack === null ? null : { market, command, plan, ways, cost: enters + leaves + fee, most: enters + leaves + fee + slack, signatures: fundingSignatures(ways), seconds: plan ? routeSeconds(plan.legs) : 0, yearly: earned(principal, rateOf(market.apy), 365) };
 }
 /** One option as the policy of UFA-007 reads it, for a deposit left that many days. */
 function metricsOf(option: DepositOption, principal: bigint, days: number, profile: RouteProfile): RouteMetrics & { readonly option: DepositOption } {
@@ -123,7 +125,7 @@ export async function chooseDeposit(ask: DepositAsk, markets: readonly YieldMark
   const settled = entries.map((entry, at) => { const outcome = first[at]; return outcome?.kind === 'ENOUGH' ? optionOf(entry, outcome, context, signers, covered) : null; }), here = settled.filter(option => option !== null);
   const open = entries.filter((entry, at) => { const outcome = first[at], fee = outcome?.kind === 'NO_ROUTE' ? stepFeeIn(entry.command, context, entry.snapshot, signers, covered) : null, back = leaving(fee);
     // One that pays no more than a market the balance is already at, and costs no less before any bridge, cannot be the answer.
-    return outcome?.kind === 'NO_ROUTE' && !here.some(option => rateOf(option.market.apy) >= rateOf(entry.market.apy) && fee?.usd != null && back !== null && option.cost <= fee.usd + back); });
+    return outcome?.kind === 'NO_ROUTE' && !here.some(option => rateOf(option.market.apy) >= rateOf(entry.market.apy) && fee?.usd != null && back !== null && option.cost <= fee.usd + back + platformFeeAmount(entry.principal)); });
   const quoted = open.slice(0, QUOTED_MARKETS), session = quoteSession(read), found = await Promise.all(quoted.map(async entry => {
     const outcome = await fundSpend(entry.command, context, entry.snapshot, signers, session.read, covered, ask.profile, session).catch(() => null);
     return outcome?.kind === 'PLAN' ? optionOf(entry, outcome, context, signers, covered) : null; }));
@@ -146,9 +148,9 @@ const timeOf = (days: number, language: Language): string => days >= 730 ? `${Ma
 export function depositNotes(choice: Extract<DepositChoice, { readonly kind: 'CHOSEN' }>, language: Language): readonly string[] {
   const { pick, higher, compared, days, partial, principal } = choice, pt = language === 'PT', rate = (option: DepositOption) => ratePercent(option.market.apy, language)!, paid = paidBackDays(pick), cost = dollars(pick.cost, language);
   const flags = yieldFlags(pick.market).flatMap(flag => YIELD_FLAG_WORDS[flag]?.[language] ?? []), gain = days === null ? null : earned(principal, rateOf(pick.market.apy), days);
-  const result = gain !== null ? [pt ? `Em ${timeOf(days!, language)}: rende ${earnings(gain, language)}, com ${cost} de custos para entrar e sair` : `In ${timeOf(days!, language)}: earns ${earnings(gain, language)}, with ${cost} of costs to get in and out`,
+  const result = gain !== null ? [pt ? `Em ${timeOf(days!, language)}: rende ${earnings(gain, language)}, com ${cost} de custos para entrar e sair, já com a taxa FloFi` : `In ${timeOf(days!, language)}: earns ${earnings(gain, language)}, with ${cost} of costs to get in and out, FloFi's fee included`,
       ...gain <= pick.cost ? [pt ? 'Nesse prazo, o rendimento não paga os custos.' : 'In that time, what it earns does not pay for the costs.'] : []]
-    : paid === null ? [] : [pt ? `Custos para entrar e sair: ${cost}, pagos em ≈ ${timeOf(paid, language)} de rendimento` : `Costs to get in and out: ${cost}, paid back in ≈ ${timeOf(paid, language)} of yield`];
+    : paid === null ? [] : [pt ? `Custos para entrar e sair, já com a taxa FloFi: ${cost}, pagos em ≈ ${timeOf(paid, language)} de rendimento` : `Costs to get in and out, FloFi's fee included: ${cost}, paid back in ≈ ${timeOf(paid, language)} of yield`];
   return [`${pt ? 'Onde' : 'Where'}: ${placeOf(pick)} · ${rate(pick)} ${pt ? 'ao ano hoje, variável' : 'a year today, variable'}${flags.length ? ` (${flags.join(', ')})` : ''}`, ...result, ...higher ? [whyNot(pick, higher, days, rate(higher), language)]
     : compared > 1 ? [pt ? `Entre ${compared} mercados comparados, tem a maior taxa.` : `Of ${compared} markets compared, it has the highest rate.`] : [],
     ...partial ? [pt ? 'Nem todos os mercados e rotas puderam ser comparados agora.' : 'Not every market and route could be compared now.'] : []];

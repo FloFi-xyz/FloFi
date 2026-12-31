@@ -219,20 +219,23 @@ test('BUILD-FLOFI-UFA-004: a payment no single balance covers becomes one plan, 
 
 test('BUILD-FLOFI-UFA-008: a deposit with no network and no protocol goes where it pays, with what it costs, and no model hears the balances', async ({ page, agent, networkGuard }) => {
   const { wallet } = await open(page), asked: string[] = [], read: string[] = []; await balances(page, wallet, ['base', 'arbitrum-one']); await bridges(page, asked);
-  // The real yield service on closed readers, observed now. Every rate is invented: 4.12% on Base, 9% on Arbitrum One.
+  // The real yield service on closed readers, observed now and with money to pay a deposit back. Every figure is invented: 4.12% on Base, 9% on Arbitrum One.
   const markets = yieldFixture({ aave: { 'arbitrum-one:USDC': 9 } });
   await page.route('**/api/yields', async route => { read.push(route.request().postData() ?? ''); const wanted = yieldReadOf(route.request().postDataJSON());
-    await route.fulfill(wanted ? { json: JSON.parse(JSON.stringify({ ok: true, value: await answerYieldRead(markets, wanted) }).replaceAll(YIELD_AT, new Date().toISOString())) } : { status: 400, json: { ok: false, code: 'YIELD_REQUEST_INVALID' } }); });
+    await route.fulfill(wanted ? { json: JSON.parse(JSON.stringify({ ok: true, value: await answerYieldRead(markets, wanted) }).replaceAll(YIELD_AT, new Date().toISOString()).replaceAll('"availableUsd":"0.00"', '"availableUsd":"20000000.00"')) } : { status: 400, json: { ok: false, code: 'YIELD_REQUEST_INVALID' } }); });
+  // This deployment reads no gas price, and without one no cost is known and nothing is compared. The page is told one, in the answer that says how fees can be paid.
+  await page.route('**/app', async route => { if (route.request().method() !== 'POST') return route.fallback(); const response = await route.fetch(), body = await response.text(); return route.fulfill({ response, body: body.replace('"gasPrice":{}', '"gasPrice":{"eip155:8453":"10000000","eip155:42161":"10000000","eip155:1":"2000000000"}') }); });
   const earn = (amount: string, days: number | null) => call('propose_workflow_steps', { language: 'PT', actions: [{ type: 'SUPPLY', network: null, protocol: null, asset: 'USDC', amount }], horizonDays: days }), plan = page.locator('.copilot-after');
   // Covered where the higher rate is: nothing is quoted, and the step is an ordinary one.
   agent.calls([earn('100', 90)]); await say(page, 'coloque 100 USDC para render por 90 dias');
-  await expect(log(page)).toContainText(/Onde: Aave V3 · Arbitrum One · 9[\d,]*% ao ano hoje, variável/); await expect(log(page)).toContainText('Em 90 dias: rende'); expect(asked).toEqual([]);
-  await expect(button(plan, 'Simulate workflow')).toBeEnabled(); expect((await steps(page)).map(node => node.actionType)).toEqual(['aave.supply']); expect(await fits(page)).toEqual([]); await page.screenshot({ path: test.info().outputPath('earn.png') });
+  await expect(log(page)).toContainText(/Onde: Aave V3 · Arbitrum One · 9[\d,]*% ao ano hoje, variável/); await expect(log(page)).toContainText(/Em 90 dias: rende ≈ US\$ 2,\d\d, com ≈ US\$ 0,8\d de custos para entrar e sair, já com a taxa FloFi/); expect(asked).toEqual([]);
+  // The wallet is on Base, so its own step asks for the other network first.
+  await expect(button(plan, 'Switch to Arbitrum One')).toBeEnabled(); expect((await steps(page)).map(node => node.actionType)).toEqual(['supply']); expect(await fits(page)).toEqual([]); await page.screenshot({ path: test.info().outputPath('earn.png') });
   // More than either balance: the same market, with a bridge before it, as one plan.
   await button(page.locator('body'), 'New conversation').click(); await expect(log(page)).toHaveCount(0); const before = agent.bodies.length;
   agent.calls([earn('100000', 365)]); await say(page, 'coloque 100000 USDC para render por um ano');
   await expect(log(page)).toContainText(/Onde: Aave V3 · Arbitrum One/); await expect(log(page)).toContainText(/Sai de: /); await expect(button(plan, 'Run workflow')).toBeEnabled(); await expect(button(plan, 'Simulate workflow')).toHaveCount(0);
-  expect((await steps(page)).map(node => node.actionType)).toEqual(['asset.bridge', 'aave.supply']); expect(asked.length).toBeGreaterThan(0); expect(await fits(page)).toEqual([]); await page.screenshot({ path: test.info().outputPath('earn-plan.png') });
+  expect((await steps(page)).map(node => node.actionType)).toEqual(['asset.bridge', 'supply']); expect(asked.length).toBeGreaterThan(0); expect(await fits(page)).toEqual([]); await page.screenshot({ path: test.info().outputPath('earn-plan.png') });
   await page.setViewportSize({ width: 390, height: 844 }); await expect(button(plan, 'Run workflow')).toBeVisible(); expect(await fits(page)).toEqual([]); await page.screenshot({ path: test.info().outputPath('earn-plan-mobile.png') });
   // The markets were asked for by their public ids, and neither they nor the model were told of the wallet or its balances.
   expect(read.length).toBeGreaterThan(0); for (const body of read) expect(body).not.toMatch(new RegExp(`${wallet.address}|60[.,]?000|50[.,]?000`, 'i'));

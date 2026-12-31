@@ -31,10 +31,10 @@ Base `90d0ea55` (merge of #416). The change is for V2 Web, Chat and Canvas, on p
 
 1. **Filter.** Exact asset by contract, a market of the Action Registry, a wallet that signs there, a rate read in the last five minutes, room under the deposit cap for this amount, enough liquidity to pay the deposit back, and no unusual rate. A wallet whose Kamino account FloFi cannot tell apart, or only shows, is not sent to Kamino. DefiLlama rows and any market FloFi cannot execute never enter.
 2. **Way.** `fundSpend` gives each market its funding, its fees and its reserves. A market whose fee cannot be paid is out.
-3. **Compare.** The six UFA-007 profiles run on the net result over the time stated: yield less known entry and exit costs, bridge time, signatures and fee readiness. There is no second policy.
+3. **Compare.** The six UFA-007 profiles run on the net result over the time stated: yield less known entry and exit costs, FloFi's own fee among them at its most (0.80% of the deposit, taken out of it), bridge time, signatures and fee readiness. There is no second policy.
 4. **Time.** A time that was said is used. Without one, every day from 30 to 365 is compared. The same winner on all of them is chosen, with the days that pay its costs back. Otherwise one question is asked, how long, with the day on which the answer changes.
 
-What the person named (network, protocol, balance, amount) is never replaced. The rate is called today's and variable, and nothing promises it. Rent of Solana accounts opened by a deposit counts as a cost, because FloFi has no step that takes it back.
+What the person named (network, protocol, balance, amount) is never replaced. A cost nobody could read, such as the gas price of a network, leaves its market out: nothing is guessed to be cheap. When no market is left, FloFi asks as it did before. The rate is called today's and variable, and nothing promises it. Rent of Solana accounts opened by a deposit counts as a cost, because FloFi has no step that takes it back.
 
 ### P03: borrow, repay, withdraw
 
@@ -75,7 +75,7 @@ Modalities: Chat V2 has all of the above. Canvas shows and runs the same steps, 
 
 ## P05: continuity and authority
 
-- A choice becomes an ordinary proposal. Review, simulation, `AuthorizationTerms`, the reservation of balances and coins, reconciliation and #416 stay as they are. On the server only three things changed: the wording and one field of the Web agent, the deposit room of a Kamino reserve in the yield read, and a mark on the lending positions FloFi only shows.
+- A choice becomes an ordinary proposal. Review, simulation, `AuthorizationTerms`, the reservation of balances and coins, reconciliation and #416 stay as they are. On the server only three things changed: the wording and one field of the Web agent, the deposit room of a Kamino reserve in the yield read, and a mark on the lending positions FloFi only shows, Aave accounts in E-mode among them.
 - Nothing is chosen again inside an authorized run. A material change still needs a new Review.
 - The model states the goal. It receives no balance, no size of a position and no amount worked out from them, and there is no extra model call. As before this build, it later reads the plan FloFi proposed, so it knows the network and protocol of the step, which for a debt or a deposit found here is where that position is. This is the rule UFA-003 set for the source of a payment, and the owner may want to narrow it. FloFi's own answer enters the history masked, as UFA-003 does.
 - Chat catalogue: this is a way of filling `propose_workflow_steps`, so there is no new row. It gained `horizonDays` (1 to 3,650 days), on the web only. `plan_workflow_for_goal` has no such field, so there the time is asked when it matters. The ceilings of the prompt were not raised.
@@ -103,7 +103,7 @@ These are bounds the tests assert, not production measurements.
 
 ## Review
 
-One round, three specialists in parallel on commit `714c772f`: flofi-workflow (9 findings), flofi-security (5) and flofi-lending (10). None is open. No finding was critical, and none let an unsafe transaction be signed. All were confirmed in the code first, and each fix has a test unless it says otherwise.
+One round, three specialists in parallel on commit `714c772f`: flofi-workflow (9 findings), flofi-security (5) and flofi-lending (10). Each then checked the fixes for its own findings on `3a7ac90a`. That check found a SOL debt that was not recognised, Aave accounts in E-mode and a sentence about an unread limit, fixed afterwards and tested, but not read again by a reviewer. No finding was critical, and none let an unsafe transaction be signed. All were confirmed in the code first, and each fix has a test unless it says otherwise.
 
 | Finding | Severity | Result |
 | --- | --- | --- |
@@ -111,7 +111,7 @@ One round, three specialists in parallel on commit `714c772f`: flofi-workflow (9
 | Limit of another wallet of the account used for this one | Medium | Fixed |
 | Limit never read without a debt, and the record said only Solana | Medium | Fixed as P03 says |
 | A Jupiter vault without debt could be taken for the other vault | Medium | Fixed |
-| Money could be bridged for a repayment above the debt, or to a position FloFi only shows | Medium | Fixed |
+| Money could be bridged for a repayment above the debt, or to a position FloFi only shows (Kamino elevation groups and other types, Aave in E-mode) | Medium | Fixed |
 | Repay-all asked for the ceiling when less was enough | Medium | Fixed |
 | Two positions with the same button | Medium | Fixed. The same cost is now asked about |
 | A sentence typed like the bridge button did not reach the model | Medium | Fixed. Only a press is masked |
@@ -123,7 +123,16 @@ One round, three specialists in parallel on commit `714c772f`: flofi-workflow (9
 
 The limit of three reviewers left infrastructure, wallet execution, privacy, chat, automations, protocol integrations, bridge, swap, liquidity and frontend without a specialist of their own. Their suites run in CI.
 
-<!-- VALIDATION -->
+## Validation
+
+Local runs, on fixtures and loopback only. They do not certify.
+
+- Unit, on `3a7ac90a`: 7,172 tests of `src/domain` passed, and 10,791 of components, state, editor, engine, server, channels, platform, automations, workflow runs, evaluation, MCP and lib. Two files failed there because they need a remote server and a live model (`cloud-parity.remote`, `copilot-live.live`). Under load two tests of the language corpus went past their 5 s limit, so these runs used 20 s. The files changed after it were run again and passed.
+- PostgreSQL 16, disposable: 97 tests of six suites passed: funding reservation, confirmation, editor and single card runs, and automated deposits. The new cases take a bridge and then a Kamino deposit, a Jupiter Lend deposit and a Kamino repayment through one run: order, holds, an unknown result, a failure, a second plan for the same money and the rent of an account.
+- Browser, production build: the 37 journeys of `chat-agent.spec.ts` were run. The new one was adjusted after that run and passed with the three UFA journeys on the last build. It covers desktop and phone. The deployment under test reads no gas price, so the test supplies one.
+- Type check, lint, `agent_guard.py check` and the credential scan passed. The ceilings of the prompt hold.
+- The look at the page found a real error: the cost of a deposit left FloFi's own fee out. It is in the cost, the payback time and the tests now. It is the same for every market, so it changes no choice.
+
 
 ## Limits
 
@@ -131,5 +140,6 @@ The limit of three reviewers left infrastructure, wallet execution, privacy, cha
 - Only the first step of a request is compared. "Half of my USDC" and a value in dollars with no token named go on as before.
 - A deposit's rate changes after it is made. Break-even uses today's.
 - The borrow factor of a Kamino reserve and the borrow caps of a market are not in the comparison. The simulation has them.
+- A second Kamino account that is empty leaves no trace in the portfolio. A deposit there can be prepared and then refused by the simulation as ambiguous, after a bridge ran.
 - A guest without Workflow Runs is not told the account rent of a first Solana deposit before the simulation.
 - Not exercised: a live model, a real wallet, a provider, a settlement, staging and production.
