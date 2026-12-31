@@ -15,7 +15,8 @@ import { workflowRunCancel, workflowRunUserFundedAuthorize, workflowRunUserFunde
 import { ownedRun } from '../platform/workflow-run-approvals.ts';
 import { runAdminCommand } from '../admin/cli-commands.ts';
 import { discoverIncidents } from '../admin/support/incidents.ts';
-import { checkHistoricalWalletBatch } from '../admin/support/wallet-batch-investigation.ts';
+import { incidentDetail } from '../admin/support/view.ts';
+import { checkHistoricalWalletBatch, walletBatchCheckPanel } from '../admin/support/wallet-batch-investigation.ts';
 import { evmCallsOf, type EvmGroupCalls } from '../user-funded/evm-calls.ts';
 import type { WalletBatchSettlement } from '../admin/support/wallet-batch-recovery.ts';
 import { sweepWorkflowRuns, workflowRunHandlers } from './worker.ts';
@@ -33,17 +34,19 @@ async function handedOut(db: TestDatabase['db'], asset: 'USDC' | 'ETH' = 'USDC',
   let clock: () => Date = () => new Date();
   const seconds = () => Math.floor(clock().getTime() / 1000), base = createEvmDouble(8453, seconds, { profile: BASE_MAINNET_SWAP });
   /** When each block was mined, and the account's own transactions: what an archive node answers and the double does not keep. */
-  const mined: { block: number; at: number }[] = [], sent: { block: number; hash: string }[] = [], faults = { down: false };
+  const mined: { block: number; at: number }[] = [], sent: { block: number; hash: string; /** One the account sent by itself, outside the double. */ own?: Record<string, unknown> }[] = [], faults = { down: false };
   const head = async () => Number(BigInt(String(await base.rpc('eth_blockNumber', []))));
   const archive: typeof base.rpc = async (method, params) => {
     if (faults.down) throw new Error('DELEGATION_RPC_UNAVAILABLE');
     const number = (tag: unknown) => typeof tag === 'string' && tag.startsWith('0x') ? Number(BigInt(tag)) : null;
     if (method === 'eth_getTransactionCount' && number(params[1]) !== null) return '0x' + sent.filter(s => s.block <= number(params[1])!).length.toString(16);
+    const own = method.startsWith('eth_getTransaction') ? sent.find(s => s.own && s.hash === params[0]) : undefined;
+    if (own) return method === 'eth_getTransactionByHash' ? own.own : { transactionHash: own.hash, blockHash: (await base.rpc('eth_getBlockByNumber', ['0x' + own.block.toString(16), false]) as { hash: string }).hash, status: '0x1' };
     const answer = await base.rpc(method, params);
     if (method !== 'eth_getBlockByNumber' || !answer) return answer;
     const block = answer as { number: string }, n = Number(BigInt(block.number)), at = mined.findLast(m => m.block <= n)?.at ?? mined[0]?.at ?? seconds();
     const here = sent.filter(s => s.block === n);
-    return { ...block, timestamp: '0x' + at.toString(16), ...params[1] === true ? { transactions: await Promise.all(here.map(s => base.rpc('eth_getTransactionByHash', [s.hash]))) } : {} };
+    return { ...block, timestamp: '0x' + at.toString(16), ...params[1] === true ? { transactions: await Promise.all(here.map(s => s.own ?? base.rpc('eth_getTransactionByHash', [s.hash]))) } : {} };
   };
   const h = await workflowRunHarness(db, { flows: ['base-mainnet-transfer'] as never, policyEnv: { FLOFI_MCP_HANDOFF_MAINNET_NETWORKS: 'base' }, userFundedChains: [BASE],
     userFundedRpc: c => c === BASE ? archive : null, sequencesUserFunded: true });
@@ -76,6 +79,13 @@ async function handedOut(db: TestDatabase['db'], asset: 'USDC' | 'ETH' = 'USDC',
     mined.push({ block, at: seconds() }); sent.push({ block, hash });
     return hash;
   };
+  /** The account makes the batch's first payment by itself while the request is open: one ordinary transaction, never the batch. */
+  const paysItself = async () => {
+    h.d.advance(20_000); await mine(1);
+    const block = await head(), [, call] = evmCallsOf(p.group), hash = '0x' + 'e7'.repeat(32);
+    sent.push({ block, hash, own: { hash, from: owner, to: call!.target, value: '0x' + call!.value.toString(16), input: call!.data, nonce: '0x' + sent.length.toString(16), type: '0x2' } });
+    return hash;
+  };
   /** Past the batch's on-chain deadline and the settle margin, with blocks to show for it. */
   const windowCloses = async () => { h.d.advance(13 * 60_000); await mine(3); };
   const expires = async () => { h.d.advance((await h.store.byId(runId))!.expiresAt.getTime() - h.d.now().getTime() + 60_000); await mine(3); };
@@ -83,7 +93,7 @@ async function handedOut(db: TestDatabase['db'], asset: 'USDC' | 'ETH' = 'USDC',
     userFunded: h.runs.userFunded ?? null }, runId);
   const view = async () => (await workflowRunStatus(h.surface, approval.approvalId, wallets)).view.workflowRun!.run;
   const windows = async () => (await h.store.events(runId, 1_000)).filter(e => e.kind === 'GROUP_BATCH_WINDOW').map(e => ({ code: e.code, ...e.detail }));
-  return { h, base, owner, wallets, approval, p, runId, another, executes, windowCloses, expires, pass, view, windows, faults };
+  return { h, base, owner, wallets, approval, p, runId, another, executes, paysItself, windowCloses, expires, pass, view, windows, faults };
 }
 const withDatabase = (run: (db: TestDatabase['db']) => Promise<void>) => async () => { const t = await createTestDatabase(); try { await run(t.db); } finally { await t.drop(); } };
 
@@ -378,5 +388,38 @@ describe('BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P06): every surface reads th
     const s = await handedOut(db); await s.executes(); await s.windowCloses(); await s.pass();
     expect(await surfacesOf(db, s.h, s.approval.approvalId)).toMatchObject({ owner: { state: 'COMPLETED', steps: ['RECONCILED', 'RECONCILED'] }, conversation: { state: 'CONFIRMED', final: true }, panel: 'COMPLETED',
       chat: { outcome: 'COMPLETED' }, canvas: ['done', 'done'], incidents: [], committed: 0 });
+  }));
+});
+
+describe('BUILD-FLOFI-PRODUCT-RELIABILITY-004 (P05): the batch never ran and the account made the same payment by itself', () => {
+  // Production (2026-12-28, three runs, and 2026-12-02): the chain had answered, and the Admin only said "outcome unknown".
+  const incident = async (db: TestDatabase['db'], s: Awaited<ReturnType<typeof handedOut>>) =>
+    (await discoverIncidents(db, s.h.d.tenantId, s.h.d.now())).incidents.find(i => i.id === `wfr:${s.runId}`);
+  it('stays an incident for its owner, says what the chain proved, and nothing is sent, closed or rewritten', withDatabase(async db => {
+    const s = await handedOut(db, 'ETH'), hash = await s.paysItself(); await s.windowCloses(); await s.expires(); await s.pass();
+    expect((await s.h.store.groups(s.runId))[0]).toMatchObject({ state: 'BLOCKED', code: 'WALLET_BATCH_OUTCOME_UNKNOWN', authorization: null, submission: null });
+    expect(await s.windows()).toEqual([expect.objectContaining({ code: 'WALLET_BATCH_NOT_EXECUTED', finding: 'WALLET_BATCH_EFFECT_OUTSIDE_REQUEST', elsewhere: true, checkedAt: expect.stringMatching(/^\d{4}-/) })]);
+    const open = await incident(db, s);
+    expect(open).toMatchObject({ lifecycle: 'ACTIVE', title: 'Wallet batch did not run; a matching call was made separately', outcomeKnown: false, codes: ['WALLET_BATCH_OUTCOME_UNKNOWN'], actions: [] });
+    expect(await incidentDetail({}, { db, tenantId: s.h.d.tenantId }, s.h.d.now(), `wfr:${s.runId}`)).toMatchObject({ incident: { title: open!.title } });
+    expect((await walletBatchCheckPanel({ db, tenantId: s.h.d.tenantId }, s.runId, true)).automatic).toEqual([{ index: 0, code: 'WALLET_BATCH_EFFECT_OUTSIDE_REQUEST', block: expect.any(String), checkedAt: expect.any(String) }]);
+    // The payment's own transaction is named only to the operator who asks: it is not FloFi's, so no record keeps it.
+    expect(JSON.stringify(await s.h.store.events(s.runId, 1_000))).not.toContain(hash);
+    expect(await checkHistoricalWalletBatch({ db, tenantId: s.h.d.tenantId }, { runId: s.runId, index: 0, actor: 'cli', walletStatus: null, now: s.h.d.now() }, c => s.h.runs.userFunded!.evm(c)))
+      .toMatchObject({ outcome: 'UNRESOLVED', code: 'WALLET_BATCH_EFFECT_OUTSIDE_REQUEST', transactionHash: hash });
+    expect(s.base.control.sends()).toBe(0);
+    // An answer of the wallet that contradicts it makes the outcome unknown again.
+    await expect(workflowRunUserFundedAuthorize(s.h.surface, s.approval.approvalId, s.wallets, 0, { kind: 'EVM_WALLET_BATCH', batchId: s.p.request.id })).rejects.toThrow('WALLET_BATCH_ANSWERED_AFTER_STOP');
+    expect(await incident(db, s)).toMatchObject({ title: 'Wallet batch outcome unknown' });
+  }));
+  it('the records written before the finding was named read the same; one that settled nothing stays unknown', withDatabase(async db => {
+    const legacy = await closedAsUnknown(db, 'ETH'), at = async (s: typeof legacy) => String((await s.h.store.groups(s.runId))[0]!.prepared!.preparedAt);
+    await legacy.h.store.recordBatchWindow(legacy.runId, 0, await at(legacy), 'WALLET_BATCH_EFFECT_OUTSIDE_REQUEST', { elsewhere: true, fromBlock: '1', provenAtBlock: '4', blockHash: '0x' + '1'.repeat(64) });
+    expect(await incident(db, legacy)).toMatchObject({ title: 'Wallet batch did not run; a matching call was made separately' });
+    expect((await walletBatchCheckPanel({ db, tenantId: legacy.h.d.tenantId }, legacy.runId, false)).automatic).toEqual([{ index: 0, code: 'WALLET_BATCH_EFFECT_OUTSIDE_REQUEST', block: '4' }]);
+    const undecided = await closedAsUnknown(db, 'ETH');
+    await undecided.h.store.recordBatchWindow(undecided.runId, 0, await at(undecided), 'BATCH_WINDOW_ACCOUNT_OPERATION_FOUND', { elsewhere: true });
+    expect(await incident(db, undecided)).toMatchObject({ title: 'Wallet batch outcome unknown' });
+    expect((await walletBatchCheckPanel({ db, tenantId: undecided.h.d.tenantId }, undecided.runId, false)).automatic).toEqual([{ index: 0, code: 'WALLET_BATCH_WINDOW_UNDECIDED' }]);
   }));
 });

@@ -12,7 +12,7 @@ import { CATEGORIES, type IncidentCategory } from './codes.ts';
 import { buildTimeline, incidentStatus, isIncidentId, listNotes, loadTimelineFacts, runTasks, type AttemptRow, type IncidentStatus, type JournalRow, type Milestone, type Note,
   type TaskRow } from './diagnostics.ts';
 import { copilotIncidents, delegatedIncident, discoverIncidents, executionIncident, FEATURE_LABELS, loadExecutions, platformIncidents, sortIncidents, taskIncident,
-  unknownWalletBatchRun, workflowRunIncident, type DelegatedRow, type ExecutionSnapshot, type Feature, type Incident, type Severity, type SourceStatus, type WorkflowRunRow } from './incidents.ts';
+  batchesPaidSeparately, unknownWalletBatchRun, workflowRunIncident, type DelegatedRow, type ExecutionSnapshot, type Feature, type Incident, type Severity, type SourceStatus, type WorkflowRunRow } from './incidents.ts';
 import { investigationOf, latestNoteKinds, loadExecutionAttention, runAttention, type ExecutionAttention, type LatestNote } from './lifecycle.ts';
 import { loadRunFacts, loadRunsFacts, recoveryHistory, recoverySummary, type HistoryEntry, type HistorySummary } from './recovery.ts';
 import { closedIncidentEvents, incidentResolutionDetail, resolutionMatches, resolutionReviews, type ResolutionReview } from './resolution.ts';
@@ -228,7 +228,7 @@ export async function incidentDetail(env: Env, host: Host, now: Date, id: string
     // BUILD-FLOFI-EXECUTION-RECONCILIATION-002: the same rule as discovery (`unknownWalletBatchRule`), so the list and this page agree.
     const unknownBatch = r.state !== 'ATTENTION' && await unknownWalletBatchRun(db, tenantId, key);
     return { type: 'workflow-run', row, incident: r.state === 'ATTENTION' ? await investigated(workflowRunIncident(row))
-      : unknownBatch ? await investigated(workflowRunIncident({ ...row, code: WALLET_BATCH_OUTCOME_UNKNOWN })) : null,
+      : unknownBatch ? await investigated(workflowRunIncident({ ...row, code: WALLET_BATCH_OUTCOME_UNKNOWN, paidSeparately: (await batchesPaidSeparately(db, tenantId, [key])).has(key) })) : null,
       steps: steps.rows.map(s => ({ index: s.step_index, state: s.state, code: s.code, flow: s.flow, chain: null, updatedAt: s.updated_at.toISOString() })) };
   }
   if (prefix === 'dex') {

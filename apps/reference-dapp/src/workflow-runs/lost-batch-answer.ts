@@ -16,7 +16,7 @@ import { proveDeclinedBatchUnsent, provenOncePerMinute, sendsNativeValue } from 
 import type { UserFundedDeps } from '../user-funded/groups.ts';
 import { observeBatchWindow, type BatchWindow } from '../user-funded/batch-window.ts';
 import type { GroupRecord, RunRecord, VerifiedDecline, WorkflowRunStore } from './pg-store.ts';
-import { groupInFlight, WALLET_BATCH_SETTLE_MS, WALLET_BATCH_REFUSAL_RECORDED, WALLET_BATCH_ANSWER_RECOVERED, WALLET_BATCH_NOT_EXECUTED, WALLET_BATCH_OUTCOME_UNKNOWN, walletBatchUnanswered } from './state-machine.ts';
+import { groupInFlight, WALLET_BATCH_SETTLE_MS, WALLET_BATCH_REFUSAL_RECORDED, WALLET_BATCH_ANSWER_RECOVERED, WALLET_BATCH_EFFECT_OUTSIDE_REQUEST, WALLET_BATCH_NOT_EXECUTED, WALLET_BATCH_OUTCOME_UNKNOWN, walletBatchUnanswered } from './state-machine.ts';
 
 export type LostAnswer = 'RECOVERED' | 'NOT_EXECUTED' | 'UNKNOWN' | 'OPEN' | 'UNREAD';
 /** How long a run that would end on an undecided batch waits for the chain: longer than any supported network takes to finalize a block, and never for good. */
@@ -96,7 +96,7 @@ export async function lostBatchAnswer(deps: Deps, run: RunRecord, g: GroupRecord
   // One of its calls made on its own in the meantime: whether that was meant instead of the request, or is a piece of it, is not for FloFi to say.
   const elsewhere = seen.elsewhere !== null;
   if (ending) await deps.store.recordBatchWindow(run.runId, g.groupIndex, preparedAt, WALLET_BATCH_NOT_EXECUTED, { fromBlock: seen.fromBlock, provenAtBlock: seen.provenAtBlock, blockHash: seen.blockHash,
-    transactions: seen.transactions, elsewhere });
+    transactions: seen.transactions, elsewhere, finding: elsewhere ? WALLET_BATCH_EFFECT_OUTSIDE_REQUEST : WALLET_BATCH_NOT_EXECUTED, checkedAt: deps.now().toISOString() });
   return elsewhere ? 'UNKNOWN' : 'NOT_EXECUTED';
 }
 
@@ -113,14 +113,14 @@ export async function settleClosedBatches(deps: Omit<Deps, 'store'> & { readonly
     if (g.code !== WALLET_BATCH_OUTCOME_UNKNOWN || !['BLOCKED', 'SKIPPED'].includes(g.state) || !walletBatchUnanswered(g) || typeof preparedAt !== 'string') continue;
     const seen = await observeBatchWindow(deps.userFunded?.evm(g.chain) ?? null, g.prepared, { signal: AbortSignal.timeout(2 * LOOK_MS) });
     const proven = seen.state === 'NOT_EXECUTED' && seen.elsewhere === null, code = proven ? WALLET_BATCH_NOT_EXECUTED : seen.state === 'EXECUTED' && !seen.reverted ? WALLET_BATCH_ANSWER_RECOVERED
-      : seen.state === 'UNPROVEN' ? seen.reason : seen.state === 'EXECUTED' ? 'WALLET_BATCH_REVERTED' : 'WALLET_BATCH_EFFECT_OUTSIDE_REQUEST';
+      : seen.state === 'UNPROVEN' ? seen.reason : seen.state === 'EXECUTED' ? 'WALLET_BATCH_REVERTED' : WALLET_BATCH_EFFECT_OUTSIDE_REQUEST;
     const recorded = (proven || code === WALLET_BATCH_ANSWER_RECOVERED) && await deps.store.settleClosedBatch(run.runId, g.groupIndex, preparedAt, { code,
       transactions: seen.state === 'EXECUTED' ? [seen.transactionHash] : [], detail: seen.state === 'NOT_EXECUTED' ? { fromBlock: seen.fromBlock, provenAtBlock: seen.provenAtBlock, blockHash: seen.blockHash,
         accountTransactions: seen.transactions } : seen.state === 'EXECUTED' ? { provenAtBlock: seen.block, blockHash: seen.blockHash } : {} });
     deps.log('workflow_run.closed_batch', { run: run.runId, group: g.groupIndex, code, recorded });
     if (seen.state === 'UNPROVEN' && !seen.final) unread = true;
     // `elsewhere` is what a proof is not (`provenAtStop`): whatever its code, this event never reads as one.
-    else if (!recorded) await deps.store.recordBatchWindow(run.runId, g.groupIndex, preparedAt, code, { elsewhere: true, ...seen.state === 'NOT_EXECUTED' ? { fromBlock: seen.fromBlock, provenAtBlock: seen.provenAtBlock, blockHash: seen.blockHash } : {} });
+    else if (!recorded) await deps.store.recordBatchWindow(run.runId, g.groupIndex, preparedAt, code, { elsewhere: true, finding: code, checkedAt: deps.now().toISOString(), ...seen.state === 'NOT_EXECUTED' ? { fromBlock: seen.fromBlock, provenAtBlock: seen.provenAtBlock, blockHash: seen.blockHash } : {} });
   }
   return { unread };
 }

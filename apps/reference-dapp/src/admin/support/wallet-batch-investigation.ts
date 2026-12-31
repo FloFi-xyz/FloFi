@@ -3,7 +3,7 @@ import type { Database, Queryable } from '@defi-workflow-engine/cloud-runtime';
 import type { ChainTransport } from '../../delegation/chains.ts';
 import { walletBatchId } from '../../user-funded/groups.ts';
 import { inspectWalletBatch, type ReportedWalletStatus, type WalletBatchFinding } from '../../user-funded/wallet-batch-investigation.ts';
-import { WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_BATCH_SETTLE_MS, WALLET_REQUEST_REJECTED } from '../../workflow-runs/state-machine.ts';
+import { WALLET_BATCH_EFFECT_OUTSIDE_REQUEST, WALLET_BATCH_NOT_EXECUTED, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_BATCH_SETTLE_MS, WALLET_REQUEST_REJECTED } from '../../workflow-runs/state-machine.ts';
 import { recordAudit } from '../store.ts';
 import { lateAnswersReadable } from './late-answers.ts';
 import { periodFingerprinter } from './privacy.ts';
@@ -23,16 +23,27 @@ export type BatchCheck = WalletBatchFinding & { readonly eventId: string; readon
 export type BatchCheckPanel = {
   readonly groups: readonly { readonly index: number; readonly chain: string; readonly batchId: string | null }[];
   readonly history: readonly BatchCheck[];
+  /** What FloFi's own reading of the chain concluded, by group. `checkedAt` is absent on the records written before it was kept. */
+  readonly automatic: readonly { readonly index: number; readonly code: string; readonly block?: string; readonly checkedAt?: string }[];
 };
+type AutomaticFacts = { readonly group?: unknown; readonly finding?: unknown; readonly elsewhere?: unknown; readonly provenAtBlock?: unknown; readonly checkedAt?: unknown };
+/** The conclusion of one recorded look. One written before findings were named says it with `elsewhere` and the block it was proven at; without either, only that it settled nothing. */
+export function automaticFinding(kind: string, d: AutomaticFacts): string {
+  if (typeof d.finding === 'string') return d.finding;
+  return kind === 'GROUP_BATCH_WINDOW' && typeof d.provenAtBlock === 'string' ? d.elsewhere === true ? WALLET_BATCH_EFFECT_OUTSIDE_REQUEST : WALLET_BATCH_NOT_EXECUTED : 'WALLET_BATCH_WINDOW_UNDECIDED';
+}
 
 export async function walletBatchCheckPanel(host: Host, runId: string, canCheck: boolean): Promise<BatchCheckPanel> {
-  const [groups, history] = await Promise.all([
+  const automatic = async () => await lateAnswersReadable(host.db) ? (await host.db.query<{ kind: string; detail: AutomaticFacts }>(
+    `SELECT kind, detail FROM workflow_run_events WHERE tenant_id = $1 AND run_id = $2 AND kind IN ('GROUP_BATCH_WINDOW', 'GROUP_AFTER_CLOSE') LIMIT 50`, [host.tenantId, runId])).rows : [];
+  const [groups, history, looks] = await Promise.all([
     host.db.query<{ group_index: number; chain: string }>(`SELECT group_index, chain FROM workflow_run_groups WHERE ${ELIGIBLE} ORDER BY group_index`,
       argsFor(host.tenantId, runId)),
     host.db.query<{ event_id: string; at: Date; actor: string; code: string; detail: { groupIndex: number; finding: WalletBatchFinding['outcome']; block: string | null;
       candidate: WalletBatchFinding['candidate'] | null } }>(
       `SELECT event_id::text, at, actor, code, detail FROM admin_audit_events WHERE tenant_id = $1 AND kind = $2 AND outcome = 'OK'
         AND target = $3 AND detail ? 'finding' ORDER BY event_id DESC LIMIT 20`, [host.tenantId, AUDIT_KIND, `wfr:${runId}`]),
+    automatic(),
   ]);
   const proofGroups = history.rows.filter(row => row.detail.finding === 'PROVEN_NON_EXECUTION').map(row => String(row.detail.groupIndex));
   const readable = proofGroups.length ? await lateAnswersReadable(host.db) : true;
@@ -41,6 +52,8 @@ export async function walletBatchCheckPanel(host: Host, runId: string, canCheck:
     [host.tenantId, runId, proofGroups])).rows.map(row => row.group_index) : readable ? [] : proofGroups;
   const contradicted = new Set(reported);
   return { groups: groups.rows.map(g => ({ index: g.group_index, chain: g.chain, batchId: canCheck ? walletBatchId(runId, g.group_index) : null })),
+    automatic: looks.map(({ kind, detail }) => ({ index: Number(detail.group), code: automaticFinding(kind, detail), ...typeof detail.provenAtBlock === 'string' ? { block: detail.provenAtBlock } : {},
+      ...typeof detail.checkedAt === 'string' ? { checkedAt: detail.checkedAt } : {} })),
     history: history.rows.map(row => ({ eventId: row.event_id, at: row.at.toISOString(), actor: row.actor, index: row.detail.groupIndex,
       outcome: row.detail.finding, code: row.code, ...row.detail.block ? { block: row.detail.block } : {},
       ...row.detail.candidate ? { candidate: row.detail.candidate } : {},
