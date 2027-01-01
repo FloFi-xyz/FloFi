@@ -5,8 +5,9 @@
  * official parameters after the wallet reports it unknown (EIP-1193 code 4902). Switching never
  * signs, sends or retries a transaction.
  */
-import { ARBITRUM_ONE, ETHEREUM_MAINNET, ETHEREUM_SEPOLIA, ROBINHOOD_CHAIN_MAINNET, ROBINHOOD_CHAIN_TESTNET, baseAddChainParameters, ethereumAddChainParameters, ethereumSepoliaAddChainParameters,
+import { avalancheAddChainParameters, AVALANCHE_C_CHAIN, ARBITRUM_ONE, ETHEREUM_MAINNET, ETHEREUM_SEPOLIA, ROBINHOOD_CHAIN_MAINNET, ROBINHOOD_CHAIN_TESTNET, baseAddChainParameters, ethereumAddChainParameters, ethereumSepoliaAddChainParameters,
   robinhoodAddChainParameters } from '@defi-workflow-engine/action-registry';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 export type AddChainParameters = { readonly chainId: string; readonly chainName: string;
   readonly nativeCurrency: { readonly name: string; readonly symbol: string; readonly decimals: number };
@@ -34,6 +35,8 @@ export const EVM_WALLET_NETWORKS: readonly EvmWalletNetwork[] = Object.freeze(([
   // Mainnet and Sepolia remain separate explicit switch targets. Switching never signs or submits. BUILD-FLOFI-PRODUCT-FIX-005 (P05): the public
   // product is mainnet-only, so the mainnet's label is its canonical name ("Ethereum"), as Base's and Arbitrum's are; the chain stays eip155:1.
   { hex: ETHEREUM_MAINNET.chainHex, chain: ETHEREUM_MAINNET.chain, label: 'Ethereum (1)', environment: 'mainnet', switchable: true, add: ethereumAddChainParameters() },
+  // BUILD-FLOFI-AVALANCHE-001: any injected wallet, added only from the official record after it reports 4902. Only where the build registers the network.
+  ...whereAvalanche({ hex: AVALANCHE_C_CHAIN.chainHex, chain: AVALANCHE_C_CHAIN.chain, label: 'Avalanche (43114)', environment: 'mainnet' as const, switchable: true, add: avalancheAddChainParameters() }),
 ] satisfies EvmWalletNetwork[]).map(network => Object.freeze(network)));
 
 export function walletNetwork(hex: string | null | undefined): EvmWalletNetwork | null {

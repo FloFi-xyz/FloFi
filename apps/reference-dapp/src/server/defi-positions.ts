@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import type { SolanaRpc } from '@defi-workflow-engine/reference-compiler';
-import { AAVE_V3_MARKETS, ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY as ORCA, type CanonicalAsset, EVM_NETWORKS as EVM_PROFILES } from '@defi-workflow-engine/action-registry';
+import { AAVE_V3_MARKETS, AVALANCHE_C_CHAIN, ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY as ORCA, type CanonicalAsset, EVM_NETWORKS as EVM_PROFILES } from '@defi-workflow-engine/action-registry';
 import { deploymentPriceSource } from '../automations/config.ts';
 import { feedMaxAgeMs, observationFresh, type PriceFeedAsset, type PriceObservation, type PriceSource } from '../automations/price-source.ts';
 import { positionsWalletKey, type PositionAsset, type PositionScan, type PositionWallet } from '../domain/defi-positions.ts';
@@ -79,8 +79,8 @@ export function valuePositionAmounts(asset: Omit<PositionAsset, 'valuation'>, ob
 }
 function priceFeed(chain: string, asset: PositionAsset): PriceFeedAsset | undefined {
   if (chain === ORCA.chain && asset.address === ORCA.token0.mint && asset.decimals === ORCA.token0.decimals) return 'SOL';
-  // The canonical wrapped coin of a network with Uniswap positions follows the feed its profile names, or none.
-  if (Object.values(UNISWAP_POSITION_DEPLOYMENTS).some(deployment => deployment.chain === chain && asset.address === deployment.weth)) return displayPriceAsset({ chainId: chain, address: asset.address, decimals: asset.decimals }) ?? undefined;
+  // The canonical wrapped coin of a network follows the feed its profile names, or none.
+  if (EVM_PROFILES.of(chain)?.wrappedNative === asset.address) return displayPriceAsset({ chainId: chain, address: asset.address, decimals: asset.decimals }) ?? undefined;
   const stablecoin = CANONICAL_STABLECOINS.get(`${chain}:${asset.address}`);
   return stablecoin?.decimals === asset.decimals ? stablecoin.asset : undefined;
 }
@@ -106,6 +106,7 @@ function evmScans(owner: string, now: Date, signal: AbortSignal): readonly ScanJ
     const network = CATALOG_NETWORKS[id], context = { network: network.name, chain: network.chain };
     const aave = { ...context, protocol: 'Aave V3' } as const, uniswap = { ...context, protocol: 'Uniswap V3' } as const;
     const lending = AAVE_V3_MARKETS.some(market => market.chain === network.chain);
+    const deployment = id === 'avalanche' ? null : UNISWAP_POSITION_DEPLOYMENTS[id];
     return [
       { source: aave, work: async () => {
         if (!lending) return snapshotState(aave, 'UNSUPPORTED');
@@ -115,7 +116,7 @@ function evmScans(owner: string, now: Date, signal: AbortSignal): readonly ScanJ
           return snapshotState(aave, 'UNAVAILABLE');
         return { ...aave, ...aavePositions(result.value, unvalued), provenance: result.value.provenance };
       } },
-      { source: uniswap, work: async () => {
+      ...deployment ? [{ source: uniswap, work: async () => {
         // Read strictly: a gate that could not answer is an unavailable scan, never a network this deployment switched off.
         const mode = await portfolioGate(id, process.env, signal);
         if (mode === 'off') return snapshotState(uniswap, 'NETWORK_UNAVAILABLE');
@@ -123,9 +124,9 @@ function evmScans(owner: string, now: Date, signal: AbortSignal): readonly ScanJ
         // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: the network's validated catalog decides which pools FloFi can manage; if it cannot be read in time,
         // positions are still shown but no operation is offered.
         const catalog = await budget(network.catalogFor(mode)(network.chain), signal).catch(() => null);
-        return { ...uniswap, ...await uniswapPositions(rpc, UNISWAP_POSITION_DEPLOYMENTS[id], owner, now, registeredAssets[id], unvalued, mode === 'live',
-          { network: network.name, catalog }), provenance: mode === 'live' ? 'PUBLIC_MAINNET' : 'MOCKED' };
-      } },
+        return { ...uniswap, ...await uniswapPositions(rpc, deployment, owner, now, registeredAssets[id], unvalued, mode === 'live',
+          { network: network.name, catalog }), provenance: mode === 'live' ? 'PUBLIC_MAINNET' as const : 'MOCKED' as const };
+      } }] : [],
     ];
   });
 }
@@ -134,7 +135,7 @@ export function positionScanSources(namespace: PositionWallet['namespace']): rea
   return namespace === 'solana' ? [SOLANA_SETUP, RAYDIUM_SETUP, ...localMeteoraMode(process.env) === 'off' ? [] : [METEORA_SETUP], ...SOLANA_LENDING_POSITION_PROTOCOLS.map(protocol => SOLANA_LENDING_POSITION_SETUP[protocol])]
     : EVM_NETWORKS.flatMap(id => {
       const { name: network, chain } = CATALOG_NETWORKS[id];
-      return [...AAVE_V3_MARKETS.some(market => market.chain === chain) ? [{ protocol: 'Aave V3', network, chain } as const] : [], { protocol: 'Uniswap V3', network, chain } as const];
+      return [...AAVE_V3_MARKETS.some(market => market.chain === chain) ? [{ protocol: 'Aave V3', network, chain } as const] : [], ...id === 'avalanche' ? [] : [{ protocol: 'Uniswap V3', network, chain } as const]];
     });
 }
 type Env = Readonly<Record<string, string | undefined>>;
@@ -231,6 +232,8 @@ async function valuedScans(scans: readonly PositionScan[], signal: AbortSignal):
  * One whose rewards could not be read is asked again soon.
  */
 const settledScan = (scan: PositionScan) => scan.status === 'COMPLETE' && !scan.positions.some(position => position.rewards?.state === 'UNREAD') || scan.status === 'UNSUPPORTED' ||
+  // BUILD-FLOFI-AVALANCHE-001: registered before its gate is opened, its market is off by configuration too.
+  (scan.status === 'NETWORK_UNAVAILABLE' && scan.chain === AVALANCHE_C_CHAIN.chain && CATALOG_NETWORKS.avalanche.mode(process.env) === 'off') ||
   (scan.status === 'NETWORK_UNAVAILABLE' && (scan.protocol === 'Kamino Lend' || scan.protocol === 'Jupiter Lend'));
 /** `entry` after at most `ms`: the whole scan when it ends by then, else the protocols that finished, with the others unavailable. */
 function scansWithin(entry: CachedScan, ms: number): Promise<readonly PositionScan[]> {

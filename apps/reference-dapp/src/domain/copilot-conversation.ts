@@ -2233,7 +2233,7 @@ export function resolveWalletShare(state: CopilotConversation, env: CopilotEnvir
   if (!Number.isFinite(age) || age < -30_000 || age > 60_000) return null;
   // A first Solana lending deposit may create accounts whose rent the 0.01 SOL reserve was not sized for: native "all" stays the person's choice.
   if (request.action === 'SUPPLY' && source.native && source.ecosystem === 'solana' && request.relative.kind === 'ALL') return shareRefused(state, request, source, 'NO_RESERVE', read.units);
-  const feeOnTop = feeOnTopFor(request);
+  const feeOnTop = feeOnTopFor(request, source.chain);
   // What the other steps of the same request already take from this balance is not there for this one: "the rest" is what they leave.
   const step = draft.amountStep, committed = step === undefined || draft.intent.kind !== 'COMPOSITION' ? 0n : spentElsewhere(draft.intent.actions, step, draft.extras?.capFunded ?? [], source);
   const rest = request.relative.kind === 'ALL' || request.relative.kind === 'PERCENT' && request.relative.keep !== undefined, held = rest ? read.units > committed ? read.units - committed : 0n : read.units;

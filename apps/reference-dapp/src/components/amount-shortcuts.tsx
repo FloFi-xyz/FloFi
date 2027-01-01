@@ -77,9 +77,9 @@ export function AmountShortcuts({ request, evm, solana, workflow, disabled, stil
   // figure this read gives; one click sends it through the same fresh-read checks as any shortcut (specialist review: never sent by itself, so the
   // answer is always the person's own action and can never be sent twice).
   const relative = request.relative ?? null;
-  const relativeAnswer = source && relative && read.status === 'ready' ? relativeShortcut(read.units, source, relative, { feeOnTop: feeOnTopFor(request) }) : null;
+  const relativeAnswer = source && relative && read.status === 'ready' ? relativeShortcut(read.units, source, relative, { feeOnTop: feeOnTopFor(request, source.chain) }) : null;
   if (!source || follows) return null;
-  const feeOnTop = feeOnTopFor(request);
+  const feeOnTop = feeOnTopFor(request, source?.chain);
   const shortcuts: readonly AmountShortcut[] = read.status === 'ready' ? amountShortcuts(read.units, source, { feeOnTop }) : [];
   /** The amount one choice writes from a read (a shortcut key, or the share the person named). */
   const amountOf = (key: AmountShortcutKey | 'RELATIVE', units: bigint): string | null => !source ? null : key === 'RELATIVE'

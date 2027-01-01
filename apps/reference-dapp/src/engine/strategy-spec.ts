@@ -12,12 +12,17 @@
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { Ajv, type ErrorObject, type ValidateFunction } from 'ajv';
 import { SOLANA_LENDING_PROFILES } from '@defi-workflow-engine/action-registry';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 /** Networks by stable MCP identifier. Chain ids come from the registries (see `capability-catalog.ts`). */
 /** BUILD-RH-002: `robinhood` is Robinhood Chain mainnet (4663, real funds); its assets are the official catalog's (USDG, WETH, Stock Tokens).
  *  BUILD-BASE-001: `base` is Base mainnet (8453, real funds), likewise a catalog network (pinned ETH/USDC/WETH plus the validated token list). */
-export const NETWORK_IDS = ['base', 'base-sepolia', 'arbitrum-one', 'ethereum', 'arbitrum-sepolia', 'ethereum-sepolia', 'solana', 'solana-devnet', 'robinhood', 'robinhood-testnet'] as const;
-export type NetworkId = (typeof NETWORK_IDS)[number];
+export type NetworkId = 'base' | 'base-sepolia' | 'arbitrum-one' | 'ethereum' | 'arbitrum-sepolia' | 'ethereum-sepolia' | 'solana' | 'solana-devnet' | 'robinhood' | 'robinhood-testnet' | 'avalanche';
+/** BUILD-FLOFI-AVALANCHE-001: `avalanche` (C-Chain, 43114, real funds) is in this list and in the schemas below only where the build registers it; without it they are what they were, byte for byte. */
+export const NETWORK_IDS: readonly NetworkId[] = Object.freeze<NetworkId[]>(['base', 'base-sepolia', 'arbitrum-one', 'ethereum', 'arbitrum-sepolia', 'ethereum-sepolia', 'solana', 'solana-devnet', 'robinhood', 'robinhood-testnet',
+  ...whereAvalanche('avalanche' as const)]);
+const AVALANCHE = whereAvalanche('avalanche' as const);
+const ARRIVES_ONLY = whereAvalanche(' avalanche = Avalanche C-Chain: only USDC arrives (outputAsset "USDC"), and no bridge starts there.').join('');
 /**
  * BTC-NATIVE-001: destination-only networks — a bridge may deliver there, nothing else names them (no account, no source, no catalog):
  * `bitcoin` is Bitcoin Mainnet (native BTC to an explicit Bitcoin address; real funds).
@@ -98,8 +103,8 @@ const Bridge = Type.Object({
   sourceNetwork: enumOf(['base-sepolia', 'base', 'arbitrum-one', 'robinhood', 'ethereum', 'solana', 'bitcoin'] as const, 'Source network. Every mainnet (solana, base, arbitrum-one, ethereum, ' +
     'robinhood) bridges to every other mainnet (real funds); base-sepolia pairs only with arbitrum-sepolia (test USDC). Routes are discovered live and shown with their provider at Review. ' +
     BITCOIN_ORIGIN_SOURCE_TEXT),
-  destinationNetwork: enumOf(['arbitrum-sepolia', 'arbitrum-one', 'robinhood', 'base', 'ethereum', 'solana', 'bitcoin'] as const, 'Destination network (a different network from the source). ' +
-    'bitcoin = Bitcoin Mainnet: buys NATIVE BTC (outputAsset "BTC", never WBTC/cbBTC) delivered to an explicit Bitcoin `recipient` address, which is required.'),
+  destinationNetwork: enumOf(['arbitrum-sepolia', 'arbitrum-one', 'robinhood', 'base', 'ethereum', 'solana', 'bitcoin', ...AVALANCHE] as const, 'Destination network (a different network from the source). ' +
+    'bitcoin = Bitcoin Mainnet: buys NATIVE BTC (outputAsset "BTC", never WBTC/cbBTC) delivered to an explicit Bitcoin `recipient` address, which is required.' + ARRIVES_ONLY),
   asset: BridgeAsset,
   amount: Decimal('Source token amount as a decimal string, e.g. "5".'),
   /** BUILD-CROSSCHAIN-UNIVERSAL-001 */
@@ -115,7 +120,7 @@ const Bridge = Type.Object({
 }, strict);
 const Swap = Type.Object({
   version: Type.Optional(Version), action: Type.Literal('swap'),
-  network: enumOf(['base', 'base-sepolia', 'ethereum-sepolia', 'solana', 'solana-devnet', 'robinhood', 'arbitrum-one', 'ethereum'] as const,
+  network: enumOf(['base', 'base-sepolia', 'ethereum-sepolia', 'solana', 'solana-devnet', 'robinhood', 'arbitrum-one', 'ethereum', ...AVALANCHE] as const,
     'Swap network. Assets, protocols and runtime support are validated against the shared registries; mainnet uses real funds.'),
   inputAsset: Type.Union([enumOf(ASSET_SYMBOLS, 'Asset spent.'), CatalogSymbol, SolanaTokenReference, CatalogTokenReference]),
   outputAsset: Type.Union([enumOf(ASSET_SYMBOLS, 'Asset received.'), CatalogSymbol, SolanaTokenReference, CatalogTokenReference]),
@@ -123,14 +128,14 @@ const Swap = Type.Object({
 }, strict);
 const Lending = (action: 'supply' | 'borrow' | 'repay', who: string) => Type.Object({
   version: Type.Optional(Version), action: Type.Literal(action),
-  network: enumOf(['base-sepolia', 'ethereum-sepolia', 'base', 'arbitrum-one', 'ethereum'] as const, 'Aave V3 network: base-sepolia lends test USDC, ethereum-sepolia lends test WBTC; base, arbitrum-one and ethereum lend every listed reserve of their Aave V3 Core market (real funds; asset by its reserve symbol, availability checked on chain at Simulate).'),
+  network: enumOf(['base-sepolia', 'ethereum-sepolia', 'base', 'arbitrum-one', 'ethereum', ...AVALANCHE] as const, 'Aave V3 network: base-sepolia lends test USDC, ethereum-sepolia lends test WBTC; base, arbitrum-one and ethereum lend every listed reserve of their Aave V3 Core market (real funds; asset by its reserve symbol, availability checked on chain at Simulate).'),
   asset: CatalogSymbol,
   amount: Decimal('Amount as a decimal string.'),
   beneficiary: EvmAddress(who),
 }, strict);
 const Withdraw = Type.Object({
   version: Type.Optional(Version), action: Type.Literal('withdraw'),
-  network: enumOf(['base-sepolia', 'ethereum-sepolia', 'base', 'arbitrum-one', 'ethereum'] as const, 'Aave V3 network (base and arbitrum-one: real funds).'), asset: CatalogSymbol,
+  network: enumOf(['base-sepolia', 'ethereum-sepolia', 'base', 'arbitrum-one', 'ethereum', ...AVALANCHE] as const, 'Aave V3 network (base and arbitrum-one: real funds).'), asset: CatalogSymbol,
   amount: Decimal('Amount as a decimal string. The recipient is always the wallet that signs.'),
 }, strict);
 /**
@@ -205,7 +210,7 @@ const LendingComposition = Type.Object({
 /** BUILD-RH-002: a transfer on Robinhood Chain (real funds): native ETH or an official catalog asset, to the signing wallet or a recipient. BUILD-BASE-001: and Base. */
 const Transfer = Type.Object({
   version: Type.Optional(Version), action: Type.Literal('transfer'),
-  network: enumOf(['robinhood', 'base', 'arbitrum-one', 'ethereum', 'solana', 'solana-devnet', 'ethereum-sepolia', 'robinhood-testnet', 'bitcoin'] as const, 'The network of this same-chain transfer. ' +
+  network: enumOf(['robinhood', 'base', 'arbitrum-one', 'ethereum', 'solana', 'solana-devnet', 'ethereum-sepolia', 'robinhood-testnet', 'bitcoin', ...AVALANCHE] as const, 'The network of this same-chain transfer. ' +
     'robinhood, base, arbitrum-one, ethereum, solana and bitcoin move real funds; solana-devnet moves valueless test tokens. ethereum-sepolia and robinhood-testnet support native test-ETH self-transfers only. ' +
     'bitcoin: native BTC on Bitcoin Mainnet only (never WBTC or another token), to an explicit Bitcoin address, signed in the owner\'s own Bitcoin wallet. Converting BTC to an asset of another network is a bridge with sourceNetwork bitcoin, never a transfer.'),
   asset: Type.Union([Type.Literal('ETH'), Type.Literal('SOL'), Type.Literal('BTC'), CatalogSymbol], { description: 'EVM: native ETH, or a symbol or whole name of the selected network\'s ' +
@@ -325,18 +330,18 @@ export const isStrategyWorkflow = (value: StrategyInput): value is StrategyWorkf
  * rules, with every network a mainnet (real funds). A public strategy is always a valid strategy of the full contract, so it composes to the
  * same canonical IR and workflow hash; the test networks and the Base Sepolia lending composition are simply not offered.
  */
-const PUBLIC_EVM_LENDING = ['base', 'arbitrum-one', 'ethereum'] as const;
+const PUBLIC_EVM_LENDING = ['base', 'arbitrum-one', 'ethereum', ...AVALANCHE] as const;
 // One bridge contract across public MCP, Developer API and the engineering engine.
 const PublicBridge = Type.Object({
   ...Bridge.properties,
-  sourceNetwork: enumOf([...PUBLIC_NETWORK_IDS, ...BITCOIN_ORIGIN_SOURCE_IDS], 'Source mainnet. All 20 directed pairs are representable; provider eligibility is discovered separately. ' +
+  sourceNetwork: enumOf([...PUBLIC_NETWORK_IDS.filter(id => id !== 'avalanche'), ...BITCOIN_ORIGIN_SOURCE_IDS], 'Source mainnet. All 20 directed pairs are representable; provider eligibility is discovered separately. ' +
     BITCOIN_ORIGIN_SOURCE_TEXT),
   destinationNetwork: enumOf([...PUBLIC_NETWORK_IDS, ...DESTINATION_ONLY_NETWORK_IDS], 'Destination mainnet, different from the source. bitcoin = Bitcoin Mainnet: ' +
-    'buys native BTC (outputAsset "BTC") delivered to the required Bitcoin `recipient` address.'),
+    'buys native BTC (outputAsset "BTC") delivered to the required Bitcoin `recipient` address.' + ARRIVES_ONLY),
 }, strict);
 const PublicSwap = Type.Object({
   version: Type.Optional(Version), action: Type.Literal('swap'),
-  network: enumOf(['base', 'solana', 'robinhood', 'arbitrum-one', 'ethereum'] as const,
+  network: enumOf(['base', 'solana', 'robinhood', 'arbitrum-one', 'ethereum', ...AVALANCHE] as const,
     'Swap network (real funds). Assets, protocols and runtime support are validated against the shared registries.'),
   inputAsset: Type.Union([enumOf(PUBLIC_ASSET_SYMBOLS, 'Asset spent.'), CatalogSymbol, SolanaTokenReference, CatalogTokenReference]),
   outputAsset: Type.Union([enumOf(PUBLIC_ASSET_SYMBOLS, 'Asset received.'), CatalogSymbol, SolanaTokenReference, CatalogTokenReference]),
@@ -372,7 +377,7 @@ const PublicLiquidity = Type.Object({
 }, strict);
 const PublicTransfer = Type.Object({
   version: Type.Optional(Version), action: Type.Literal('transfer'),
-  network: enumOf(['robinhood', 'base', 'arbitrum-one', 'ethereum', 'solana', 'bitcoin'] as const, 'The network of this same-chain transfer (real funds). bitcoin: native BTC on ' +
+  network: enumOf(['robinhood', 'base', 'arbitrum-one', 'ethereum', 'solana', 'bitcoin', ...AVALANCHE] as const, 'The network of this same-chain transfer (real funds). bitcoin: native BTC on ' +
     'Bitcoin Mainnet only (never WBTC or another token), to an explicit Bitcoin address, signed in the owner\'s own Bitcoin wallet. Converting BTC to an asset of another network is a bridge with sourceNetwork bitcoin, never a transfer.'),
   asset: Type.Union([Type.Literal('ETH'), Type.Literal('SOL'), Type.Literal('BTC'), CatalogSymbol], { description: 'EVM: native ETH, or a symbol or whole name of the selected network\'s ' +
     'validated official catalog. Solana: SOL, USDC, USDT or BRS, or an SPL token mint address together with decimals and tokenProgram. Bitcoin: BTC only.' }),

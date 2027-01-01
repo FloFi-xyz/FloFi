@@ -32,7 +32,7 @@ function verifiedBundle(record: EvidenceRecord): EvidenceBundle | null {
   } catch { return null; }
 }
 
-type EvmSwapFlow = 'base-sepolia-swap' | 'base-swap' | 'arbitrum-swap' | 'ethereum-swap' | 'robinhood-swap';
+type EvmSwapFlow = 'base-sepolia-swap' | 'base-swap' | 'arbitrum-swap' | 'ethereum-swap' | 'robinhood-swap' | 'avalanche-swap';
 /** A mainnet's swap flow is named after the configuration of its profile. The platform cannot import the server's table (`catalog-networks.ts`), so `network-onboarding.test.ts` keeps the two equal. */
 export const EVM_SWAP_FLOWS: ReadonlySet<string> = new Set(['base-sepolia-swap', ...EVM_NETWORKS.profiles.map(({ rpc }) => `${rpc.configuration.toLowerCase()}-swap`)]);
 const evmSwapFlow = (flow: string): flow is EvmSwapFlow => EVM_SWAP_FLOWS.has(flow);

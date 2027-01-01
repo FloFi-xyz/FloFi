@@ -129,3 +129,16 @@ export const STRATEGY_EXAMPLES: readonly { readonly id: string; readonly strateg
       sourceNetwork: source, destinationNetwork: destination, asset: 'ETH', outputAsset: destination === 'robinhood' ? 'USDG' : 'USDC', amount: '0.001',
       routing: 'best' } as StrategySpec }))),
 ]);
+/**
+ * BUILD-FLOFI-AVALANCHE-001: what runs on Avalanche C-Chain, apart from the list above because only a build that registers the network reads it (`whereAvalanche(...AVALANCHE_EXAMPLES)`). A bridge only
+ * arrives there, with USDC; liquidity and batch payments are not certified.
+ */
+export const AVALANCHE_EXAMPLES: readonly { readonly id: string; readonly strategy: StrategySpec }[] = Object.freeze([
+  { id: 'swap-avalanche', strategy: { action: 'swap', network: 'avalanche', inputAsset: 'USDC', outputAsset: 'WAVAX', amount: '10', slippageBps: 50 } },
+  { id: 'transfer-avalanche', strategy: { action: 'transfer', network: 'avalanche', asset: 'AVAX', amount: '0.1' } },
+  ...(['supply', 'borrow', 'repay'] as const).map(action =>
+    ({ id: `${action}-avalanche`, strategy: { action, network: 'avalanche', asset: 'USDC', amount: '1', beneficiary: EXAMPLE_ACCOUNT } as StrategySpec })),
+  { id: 'withdraw-avalanche', strategy: { action: 'withdraw', network: 'avalanche', asset: 'USDC', amount: '1' } },
+  ...(['base', 'arbitrum-one', 'ethereum', 'robinhood', 'solana'] as const).map(source => ({ id: `bridge-${source}-avalanche`, strategy: { action: 'bridge', sourceNetwork: source,
+    destinationNetwork: 'avalanche', asset: source === 'robinhood' ? 'USDG' : 'USDC', outputAsset: 'USDC', amount: '5', routing: 'best' } as StrategySpec })),
+]);

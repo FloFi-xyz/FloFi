@@ -3,8 +3,8 @@
 Bridge recovery read failover (`FIX-BRIDGE-RECOVERY-CAIO-001`): directed and Universal EVM bridges accept optional server-only comma-separated HTTPS `GRYLOO_BASE_FALLBACK_RPC_URLS`, `GRYLOO_ARBITRUM_FALLBACK_RPC_URLS`, `GRYLOO_ETHEREUM_FALLBACK_RPC_URLS` and `GRYLOO_ROBINHOOD_FALLBACK_RPC_URLS`. Their normal primary override remains authoritative. The existing `GRYLOO_ALCHEMY_API_KEY`, when configured, supplies an independent Base/Arbitrum/Ethereum path, including historical reads. At most four distinct paths are accepted, each chain-bound and limited to a 3-second read transport timeout. Credentials never reach the browser or logs. Outages and pruned historical state can use a configured fallback; reverts and wrong-chain answers are refused. No financial execution gate or production variable is changed by this build.
 
 Every variable the reference app, the backend and the build read, per environment. Values are supplied by the hosting platform or
-your own shell; none is committed. **No variable is `NEXT_PUBLIC_*`, and none may be**, with one reviewed exception:
-`NEXT_PUBLIC_FLOFI_JOURNEY_TELEMETRY` (§5k), a non-secret on/off switch inlined into the browser build (issue #149). Everything else below is
+your own shell; none is committed. **No variable is `NEXT_PUBLIC_*`, and none may be**, with these reviewed exceptions, both non-secret on/off switches
+inlined into the browser build: `NEXT_PUBLIC_FLOFI_JOURNEY_TELEMETRY` (§5k, issue #149) and `NEXT_PUBLIC_FLOFI_AVALANCHE` (§4a). Everything else below is
 read on the server, and the browser only talks to its own origin plus, for Credentials → Add card, Mercado Pago's three Secure Fields origins (CSP
 `connect-src 'self' https://api.mercadopago.com https://api-static.mercadopago.com https://secure-fields.mercadopago.com`).
 
@@ -164,6 +164,21 @@ worker (the flow runtime) and on the web for local/embedded runtimes:
 
 The Esplora indexers (`GRYLOO_BITCOIN_ESPLORA_URLS`) supply the tip, outpoints, the live fee rate, the broadcast (`POST /tx` to every
 configured indexer) and the confirmations. The worker's observer transport refuses the broadcast method unconditionally.
+
+## 4a. Avalanche C-Chain (BUILD-FLOFI-AVALANCHE-001)
+
+Everything is off by default. Use the same values in Vercel web, `flofi-api` and `flofi-worker`. The order, on and off, is in the [build record](../builds/BUILD-FLOFI-AVALANCHE-001.md#turning-it-on-and-off).
+
+| Variable | Where | Effect | Default |
+| --- | --- | --- | --- |
+| `NEXT_PUBLIC_FLOFI_AVALANCHE=on` | web (build), API, worker | registers the network. Without it no menu, schema or flow names it and the rows below do nothing (an AVAX feed is then ignored). It is inlined at build time, so a change needs a new web build | off |
+| `GRYLOO_AVALANCHE_MAINNET=live` | API, worker, embedded web | reads, quotes, Simulate and Review | off |
+| `GRYLOO_AVALANCHE_OWNER_EXECUTION=MAINNET_OWNER_APPROVED` | the same | the owner can sign. Owner's decision | off |
+| `GRYLOO_AVALANCHE_RPC_URL` | the same | a dedicated HTTPS endpoint of chain 43114 (secret if keyed) | Avalanche's public endpoint |
+| `GRYLOO_AVALANCHE_FALLBACK_RPC_URLS` | the same | other endpoints of the same chain | none |
+| `FLOFI_AUTOMATION_CHAINLINK_FEEDS` | as in §5f | add `AVAX=0xE70f2D34Fd04046aaEC26a198A35dD8F2dF5cd92`, Chainlink's AVAX/USD on Base. Without it AVAX has no dollar value | no AVAX |
+
+A bridge that arrives there also needs `GRYLOO_UNIVERSAL_ROUTER`, its owner execution and `RELAY_API_KEY`. **To turn it off, close the owner execution, wait until no Avalanche run is open, then close the reads. Keep the first variable on once the network was used**: past bridges cannot be opened without it.
 
 ## 5. Copilot
 

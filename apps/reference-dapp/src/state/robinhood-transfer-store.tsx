@@ -108,7 +108,7 @@ export function RobinhoodTransferProvider({ children }: { children: ReactNode })
     let mounted = true;
     try {
       const pointer = JSON.parse(window.localStorage.getItem(key) ?? 'null') as { id?: unknown; hash?: unknown; declined?: unknown } | null;
-      if (pointer && typeof pointer.id === 'string' && /^(rhx|rht|bat|art|ett)-[a-f0-9]{32}$/.test(pointer.id)) (async () => {
+      if (pointer && typeof pointer.id === 'string' && /^(rhx|rht|bat|art|ett|avt)-[a-f0-9]{32}$/.test(pointer.id)) (async () => {
         if (typeof pointer.hash === 'string' && /^0x[0-9a-f]{64}$/.test(pointer.hash)) await transferReport(pointer.id as string, { kind: 'HASH', hash: pointer.hash }).catch(() => undefined);
         return transferStatus(pointer.id as string);
       })().then(result => {

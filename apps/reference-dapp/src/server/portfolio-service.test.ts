@@ -467,6 +467,15 @@ describe('authorization, isolation and coverage', () => {
     expect(value.totals).toMatchObject({ walletUsd: '6000.00', netUsd: null, complete: false });
   });
 
+  it('BUILD-FLOFI-AVALANCHE-001: a network its reader does not serve leaves no row, total, risk or gap, even when it fails', async () => {
+    const positions = async (): Promise<readonly PositionScan[]> => [scan(AAVE), scan({ ...AAVE, network: 'Ethereum', chain: ETHEREUM, status: 'UNAVAILABLE', observedAt: null, positions: [] })];
+    const world: FakeWorld = { prices: feeds({ ETH: '3000' }), evm: { base: { native: 10n ** 18n }, ethereum: { native: 2n * 10n ** 18n } } }, read = (without?: readonly string[]) => readPortfolioSnapshot({ wallets: [evm()], env: {}, ...without ? { without } : {},
+      seams: { limiter: null, now: () => CHAIN_NOW, positions, prices: market({}).prices, discovery: { indexer: null }, wallet: worldSeams(world) } });
+    const all = await read(), some = await read(['ethereum']); if (!all.ok || !some.ok) throw new Error('read');
+    expect(all.snapshot.totals).toMatchObject({ walletUsd: '9000.00', complete: false }); expect(some.snapshot.totals).toMatchObject({ walletUsd: '3000.00', complete: true });
+    expect(JSON.stringify([some.snapshot.rows, some.snapshot.coverage, some.snapshot.risk, some.snapshot.allocation])).not.toContain('ethereum'); expect((await read([]))).toEqual(all);
+  });
+
   it('a network that did not answer in time costs every wallet that network only, however many wallets there are', async () => {
     const wallets = [...evmWallets(5, 0xa100), solana()];
     const value = await snapshot(wallets, { prices: feeds({ ETH: '3000', SOL: '150' }), evm: { ethereum: { never: true }, base: { native: 10n ** 18n } }, solana: { lamports: 10n ** 9n }, budgetMs: 60_000 }, { budgetMs: 400 });

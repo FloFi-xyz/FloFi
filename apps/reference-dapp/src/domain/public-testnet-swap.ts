@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { DIRECT_SWAP_MAXIMUM_SLIPPAGE_BPS, isCatalogSwapNode } from '@defi-workflow-engine/workflow-contracts';
-import { UNISWAP_V3_ETHEREUM as mainnet, UNISWAP_V3_ARBITRUM as arbitrum, UNISWAP_V3_BASE as base, UNISWAP_V3_ETHEREUM_SEPOLIA as ethereum, UNISWAP_V3_ROBINHOOD as robinhood } from '@defi-workflow-engine/action-registry';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
+import { UNISWAP_V3_AVALANCHE as avalanche, UNISWAP_V3_ETHEREUM as mainnet, UNISWAP_V3_ARBITRUM as arbitrum, UNISWAP_V3_BASE as base, UNISWAP_V3_ETHEREUM_SEPOLIA as ethereum, UNISWAP_V3_ROBINHOOD as robinhood } from '@defi-workflow-engine/action-registry';
 import type { PublicAttempt, PublicQuote, SwapOwnerReview, SwapRequestFee } from '../server/public-testnet-service';
 /** Pinned Base Sepolia Uniswap v3 profile; verified again against public chain state before use. */
 export const BASE_SEPOLIA = Object.freeze({
@@ -78,11 +79,21 @@ export const ETHEREUM_MAINNET_SWAP = Object.freeze({
   runPrefix: 'ets', pinnedTokens: { [mainnet.weth]: 'weth', [mainnet.usdc]: 'usdc' }, listedTokens: 'CODE_AND_DECIMALS', referencePair: null,
   ownerBoundReview: true, wethEvents: 'WETH9',
 } as const);
+/** BUILD-FLOFI-AVALANCHE-001: Avalanche C-Chain, its own EIP-1559 fees and no posting. WAVAX logs `Deposit` and `Withdrawal`, as WETH9 does. */
+export const AVALANCHE_MAINNET_SWAP = Object.freeze({
+  chainId: avalanche.chainId, chainHex: avalanche.chainHex, chainRef: avalanche.chain, network: avalanche.network,
+  rpcUrl: avalanche.rpc, explorer: `${avalanche.explorer}/tx/`, factory: avalanche.factory, router: avalanche.router, quoter: avalanche.quoter,
+  weth: avalanche.weth, usdc: avalanche.usdc, poolInitCodeHash: avalanche.poolInitCodeHash, feeTiers: avalanche.feeTiers,
+  codeSha256: avalanche.codeSha256, reviewTtlSeconds: avalanche.reviewTtlSeconds, maximumSlippageBps: avalanche.maximumSlippageBps,
+  l1DataFee: false, kind: 'CATALOG', environment: 'MAINNET',
+  runPrefix: 'avs', pinnedTokens: { [avalanche.weth]: 'weth', [avalanche.usdc]: 'usdc' }, listedTokens: 'CODE_AND_DECIMALS', referencePair: null,
+  ownerBoundReview: true, wethEvents: 'WETH9',
+} as const);
 /** BUILD-FLOFI-BRIDGE-LIVE-FIX-003: EIP-7528's native-asset address: a quote side that is the network's native ETH, never a token contract. */
 export const NATIVE_ETH = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
 export const ownerBoundSwapReview = (profile: SwapProfile) => 'ownerBoundReview' in profile && profile.ownerBoundReview;
 export type PairSwapProfile = typeof BASE_SEPOLIA | typeof ETHEREUM_SEPOLIA_SWAP;
-export type CatalogSwapProfile = typeof ROBINHOOD_MAINNET_SWAP | typeof BASE_MAINNET_SWAP | typeof ARBITRUM_MAINNET_SWAP | typeof ETHEREUM_MAINNET_SWAP;
+export type CatalogSwapProfile = typeof ROBINHOOD_MAINNET_SWAP | typeof BASE_MAINNET_SWAP | typeof ARBITRUM_MAINNET_SWAP | typeof ETHEREUM_MAINNET_SWAP | typeof AVALANCHE_MAINNET_SWAP;
 /** The exact USDC/WETH public-testnet pair profiles (unchanged by BUILD-RH-002). */
 export type PublicSwapProfile = PairSwapProfile;
 export const PUBLIC_SWAP_PROFILES: readonly PublicSwapProfile[] = Object.freeze([BASE_SEPOLIA, ETHEREUM_SEPOLIA_SWAP]);
@@ -92,7 +103,7 @@ export function publicSwapProfile(chain: string | number | null | undefined): Pu
 }
 /** Every profile the shared owner-wallet Uniswap swap service serves: the testnet pairs and the catalog networks (BUILD-RH-002, BUILD-BASE-001). */
 export type SwapProfile = PairSwapProfile | CatalogSwapProfile;
-export const SWAP_PROFILES: readonly SwapProfile[] = Object.freeze([...PUBLIC_SWAP_PROFILES, ROBINHOOD_MAINNET_SWAP, BASE_MAINNET_SWAP, ARBITRUM_MAINNET_SWAP, ETHEREUM_MAINNET_SWAP]);
+export const SWAP_PROFILES: readonly SwapProfile[] = Object.freeze([...PUBLIC_SWAP_PROFILES, ROBINHOOD_MAINNET_SWAP, BASE_MAINNET_SWAP, ARBITRUM_MAINNET_SWAP, ETHEREUM_MAINNET_SWAP, ...whereAvalanche(AVALANCHE_MAINNET_SWAP)]);
 export function swapProfile(chain: string | number | null | undefined): SwapProfile | null {
   return SWAP_PROFILES.find(profile => profile.chainRef === chain || profile.chainId === chain) ?? null;
 }

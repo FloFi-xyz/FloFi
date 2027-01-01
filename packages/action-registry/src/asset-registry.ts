@@ -11,8 +11,9 @@
  */
 import { keccak_256 } from '@noble/hashes/sha3.js';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { evmNativeNetwork } from '@defi-workflow-engine/workflow-contracts';
+import { AVALANCHE_REGISTERED, evmNativeNetwork } from '@defi-workflow-engine/workflow-contracts';
 import { ARBITRUM_ONE } from './arbitrum-chain.js';
+import { AVALANCHE_C_CHAIN } from './avalanche-chain.js';
 import { ETHEREUM_MAINNET } from './ethereum-chain.js';
 import { NORA_BRS, NORA_BRS_SOURCE } from './nora-brs.js';
 
@@ -292,6 +293,12 @@ export const ARBITRUM_BASE_ASSETS = staticCatalog(ARBITRUM_ONE.chain, ARBITRUM_O
   { symbol: 'USDC', name: 'USD Coin', assetClass: 'STABLECOIN', address: '0xaf88d065e77c8cc2239327c5edb3a432268e5831', decimals: 6 },
   { symbol: 'WETH', name: 'Wrapped Ether', assetClass: 'WRAPPED_NATIVE', address: '0x82af49447d8a07e3bd95bd0d56f35241523fbab1', decimals: 18 },
 ]);
+/** BUILD-FLOFI-AVALANCHE-001: Avalanche C-Chain. AVAX, WAVAX and Circle's own USDC (never the bridged USDC.e). Undefined where the network is not registered: its coin is then unknown. */
+export const AVALANCHE_BASE_ASSETS = (AVALANCHE_REGISTERED ? staticCatalog(AVALANCHE_C_CHAIN.chain, AVALANCHE_C_CHAIN.name, 'flofi.pinned', 'https://developers.circle.com/stablecoins/usdc-contract-addresses', [
+  { symbol: 'AVAX', name: 'Avalanche', assetClass: 'NATIVE', address: null, decimals: 18 },
+  { symbol: 'USDC', name: 'USD Coin', assetClass: 'STABLECOIN', address: '0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e', decimals: 6 },
+  { symbol: 'WAVAX', name: 'Wrapped AVAX', assetClass: 'WRAPPED_NATIVE', address: '0xb31f66aa3c1e785363f0875a1b74e27b85fd66c7', decimals: 18 },
+]) : undefined) as AssetCatalog;
 /** Ethereum native ETH is distinct from canonical WETH9. Circle USDC is never a Sepolia token. BUILD-NORA-001: Nora's BRS is pinned too. */
 export const ETHEREUM_BASE_ASSETS = staticCatalog(ETHEREUM_MAINNET.chain, ETHEREUM_MAINNET.name, 'flofi.pinned', 'https://developers.circle.com/stablecoins/usdc-contract-addresses', [
   { symbol: 'ETH', name: 'Ether', assetClass: 'NATIVE', address: null, decimals: 18 },

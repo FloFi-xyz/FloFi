@@ -67,7 +67,8 @@ export async function capabilityFacts(runtime: EngineRuntime, policy: HandoffPol
     // A Batch Payment executes as its transfer legs (one asset, one network): their flow's enablement governs the row (review MCP-3).
     const governing = workflow.batches?.length ? workflow.steps[0]!.strategy : row.example;
     const plan = previewPlan(row.example), flow = strategyFlow(governing), mode = flow ? await memo.mode(flow) : null;
-    const previewable = 'flow' in plan && cloud && (mode === 'live' || mode === 'harness');
+    const closed = row.destinationNetwork === 'avalanche' && flow ? (await memo.info?.(flow))?.closedDestinations?.review.includes('avalanche') === true : false;
+    const previewable = 'flow' in plan && cloud && (mode === 'live' || mode === 'harness') && !closed;
     const gates = await batchPaymentGates(workflow, await evaluateWorkflowGates(workflow, gatedRuntime, policy, { run: singleStepRun && row.network !== 'bitcoin' }), gatedRuntime, { ownerStepsOnly });
     const previewUnavailableReason = previewable ? null : 'code' in plan ? plan.code
       : !cloud ? (runtime.kind === 'local' ? 'MCP_CLOUD_RUNTIME_REQUIRED' : 'CLOUD_RUNTIME_NOT_CONFIGURED') : 'FLOW_NOT_ENABLED_IN_DEPLOYMENT';

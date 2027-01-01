@@ -41,6 +41,8 @@ import { walletNonceMessage } from './wallet-nonce';
 import { basisPointsLabel, bridgeIncludedCost, HIGH_BRIDGE_COST_BASIS_POINTS } from './bridge-costs';
 import { shellChainLabel } from './product-shell';
 import { nativeDestinationRefund, NATIVE_DESTINATION_REFUND_NOTE } from './financial-observation';
+import { AVALANCHE_C_CHAIN } from '@defi-workflow-engine/action-registry';
+import { inCoinOf } from './coin-words';
 import { networkIdentity } from './network-registry';
 import { stockTradingRefusal } from './catalog-swap-authoring';
 import { lendingView } from './supply-authoring';
@@ -604,7 +606,23 @@ const routeNetwork = (chain: string) => networkIdentity(chain)?.name ?? shellCha
 
 /** The Simulate panel's line while a runtime's availability has not answered yet (unknown, not "not available"). */
 export const SIMULATION_AVAILABILITY_CHECKING = 'Checking whether simulation is available on this network…';
+/** The chain a result is about: the one its own review names, or the only one the workflow runs on. */
+function chainOfResult(workflow: Workflow, source?: SimulationSource): string | null {
+  const state = (source?.state ?? {}) as { readonly record?: { readonly review?: { readonly chain?: unknown; readonly route?: { readonly sourceChain?: unknown } } } | null; readonly run?: { readonly quote?: { readonly chainId?: unknown } } | null };
+  const named = state.record?.review?.chain ?? state.record?.review?.route?.sourceChain ?? state.run?.quote?.chainId;
+  if (typeof named === 'string') return named.includes(':') ? named : `eip155:${named}`;
+  if (typeof named === 'number') return `eip155:${named}`;
+  const chains = new Set(workflow.nodes.filter(node => !node.actionType.startsWith('mock-')).map(node => node.chainId));
+  return chains.size === 1 ? [...chains][0]! : null;
+}
+/** What a simulation shows, in the coin of its network: the texts are written for ether, and a network that pays in another coin says its own. */
 export function projectSimulation(workflow: Workflow, context: ReviewContext, source?: SimulationSource, now = Date.now()): SimulationPresentation {
+  const view = projectInEther(workflow, context, source, now), chain = chainOfResult(workflow, source);
+  if (inCoinOf(chain, 'ETH') === 'ETH') return view;
+  return { ...view, message: inCoinOf(chain, view.message), warnings: view.warnings.map(warning => ({ ...warning, message: inCoinOf(chain, warning.message) })),
+    fees: view.fees.map(fee => ({ ...fee, ...fee.note === undefined ? {} : { note: inCoinOf(chain, fee.note) } })), steps: view.steps.map(step => step.provider === 'WETH9' ? { ...step, provider: inCoinOf(chain, step.provider) } : step) };
+}
+function projectInEther(workflow: Workflow, context: ReviewContext, source?: SimulationSource, now = Date.now()): SimulationPresentation {
   const steps: SimulationStep[] = composerActions(workflow).map((node, index) => {
     const card = composerSummary(workflow, node, context);
     const constraint = node.userConstraints.find(c => c.kind === 'MAXIMUM_SLIPPAGE_BPS');
@@ -717,6 +735,8 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
       for (const budget of q.manifest.gasBudgets) if (isEvmNativeAsset(budget.asset) && 'nativeId' in budget.asset) fee('Maximum network fee', budget.maximumAmount, budget.asset.decimals, budget.asset.nativeId, undefined, 'CEILING');
       health(s, q.borrow?.expectedPostHealthFactor ?? q.repay?.expectedPostHealthFactor ?? q.withdraw?.expectedPostHealthFactor);
       if (q.borrow) warn('attention', 'Borrowing creates variable-rate debt and changes your collateral risk.');
+      // The reserve's own configuration, as Review read it: its loan-to-value is the lowest 16 bits.
+      else if (q.chain === AVALANCHE_C_CHAIN.chain && !q.repay && !q.withdraw && q.state.reserveConfiguration !== undefined && (BigInt(q.state.reserveConfiguration) & 0xffffn) === 0n) warn('attention', 'This deposit doesn’t count as collateral, so you can’t borrow against it.');
       break;
     }
     case 'lending': {
@@ -819,6 +839,7 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
         const own = 'ownDestinations' in source.state ? (source.state as { readonly ownDestinations?: readonly string[] }).ownDestinations ?? [] : [];
         s.destination = q.recipient; s.destinationOwned = boundRecipientOwned(q.recipientKind, q.recipient, own);
       }
+      if (route.destinationChain === AVALANCHE_C_CHAIN.chain) warn('attention', 'To use this USDC on Avalanche, the receiving wallet needs AVAX for network fees. FloFi can’t bridge AVAX yet.');
       if (bitcoin) warn('info', 'The delivery is quoted, not simulated, and the provider sets no separate minimum for it.');
       // BUILD-NORA-002: a LayerZero send has no provider order: its own notice above says delivery is confirmed only on the destination chain.
       else if (route.provider !== 'layerzero') warn('attention', 'The provider\'s order sets the minimum you receive. The delivery is not simulated.');

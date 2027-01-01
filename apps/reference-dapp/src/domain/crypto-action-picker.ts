@@ -12,7 +12,7 @@ import { createSolanaLiquidityNode, solanaLiquidityDetails } from './solana-liqu
 import { createAuthoredSupply, createAuthoredBorrow, createAuthoredRepay, createAuthoredWithdraw, supplyDetails, borrowDetails, repayDetails, withdrawDetails, lendingProfileFor, lendingProfileOfReserve, lendingNodeAsset, lendingReservesFor, lendingSelectable } from './supply-authoring';
 import { BASE_CHAIN, BASE_NETWORK, ROBINHOOD_CHAIN, ROBINHOOD_NETWORK, authoringAssetSymbol, featuredNetworkSymbols, featuredStockSymbols, resolveNetworkAsset } from './asset-catalogs';
 import { CATALOG_SWAP_NETWORKS, catalogSwapDetails, createCatalogSwapAuthoringNode, type CatalogSwapNetwork } from './catalog-swap-authoring';
-import { networkIdentity } from './network-registry';
+import { nativeUnitOf, networkIdentity } from './network-registry';
 import { workflowPositionManagement } from './liquidity-positions';
 import { DEFAULT_SLIPPAGE, DEFAULT_SLIPPAGE_BPS } from './slippage-policy';
 import { CATALOG_LIQUIDITY_NETWORKS, createCatalogLiquidityNode, catalogLiquidityDetails, robinhoodFullRange, ROBINHOOD_LIQUIDITY_DEFAULT_FEE, type CatalogLiquidityNetwork } from './robinhood-liquidity-authoring';
@@ -98,7 +98,7 @@ const transfers: readonly CryptoPickerProfile[] = Object.entries(TRANSFER_NETWOR
   // BUILD-RH-002: Robinhood Chain transfers native ETH and catalog assets; non-shortcut assets come from the official catalog.
   ? { network, chain: profile.chain, provider: 'Send', get tokens() { return ['ETH', 'USDG', 'WETH', ...featuredStockSymbols()]; }, catalog: true }
   // BUILD-BASE-001: Base likewise (ETH, then its shortcuts; search reaches the validated token list).
-  : transferAllowsTokens(profile) ? { network, chain: profile.chain, provider: 'Send', get tokens() { return ['ETH', ...featuredNetworkSymbols(profile.chain)]; }, catalog: true }
+  : transferAllowsTokens(profile) ? { network, chain: profile.chain, provider: 'Send', get tokens() { return [nativeUnitOf(profile.chain).symbol, ...featuredNetworkSymbols(profile.chain)]; }, catalog: true }
   : { network, chain: profile.chain, provider: 'Native transfer', tokens: ['ETH'] })
   // BUILD-SOLANA-TRANSFER-UX-001: Solana mainnet-beta (SOL, USDC, USDT, real funds) and Devnet (SOL, devUSDC) on the same Send card.
   .concat(SOLANA_TRANSFER_PROFILES.map(profile => ({ network: profile.network, chain: profile.chain, provider: 'Send', tokens: profile.assets.map(asset => asset.symbol) })))

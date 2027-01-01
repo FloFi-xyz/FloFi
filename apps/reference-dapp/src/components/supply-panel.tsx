@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
 import { useLocale } from '../i18n/locale';
+import { inCoinOf } from '../domain/coin-words';
 import { formatDisplayTokenAmount, type DisplayLanguage, type DisplayRounding } from '../domain/token-amount-display';
 
 import { useContext, useState, type FormEvent } from 'react';
@@ -76,6 +77,7 @@ export function SupplyPanel({view}:{view:'simulate'|'execute'}){
   const {state}=useWorkflow(),supply=useSupply(),wallet=useBuild009Wallet();
   const node=state.workflow.nodes.find(n=>n.actionType==='supply'),fields=node?supplyDetails(node as Parameters<typeof supplyDetails>[0]):null;
   const record=supply.record,review=record?.review,shown=lendingView(review?.chain??node?.chainId,review?.asset??(node?lendingNodeAsset(node as Parameters<typeof lendingNodeAsset>[0]):null));
+  const coin=(text:string)=>inCoinOf(review?.chain??node?.chainId,text);
   const pending=record?.notSubmitted?undefined:record?.attempts.find(a=>!a.reconciled&&!record.approvalProof),approval=record?.attempts.find(a=>a.step==='APPROVAL');
   const canExecute=Boolean(record?.authorization&&!supply.retired&&!pending&&record.verdict==='PENDING');
   const info=supply.error??record?.error;
@@ -84,10 +86,10 @@ export function SupplyPanel({view}:{view:'simulate'|'execute'}){
     <p>{tr("Beneficiary: ")}<span>{tr(fields?.beneficiary??review?.beneficiary)}</span></p>
     {supply.retired&&<p role="alert">{tr("The workflow changed. Prior authorization is invalid. Observe any existing transaction before starting a new execution.")}</p>}
     {view==='simulate'?<>
-      <p>{lendingCopy('Your injected wallet must hold Aave test USDC and Base Sepolia ETH for gas.',shown,tr)}</p>
+      <p>{coin(lendingCopy('Your injected wallet must hold Aave test USDC and Base Sepolia ETH for gas.',shown,tr))}</p>
       <button type="button" disabled={supply.busy} onClick={()=>void supply.simulate()}>{tr("Simulate Supply")}</button><PendingExecutionNote pending={Boolean(pending)}/>
       {review&&!supply.retired&&<><p>{tr("Approval required: ")}{tr(review.approvalRequired?'Yes — approve exactly this Supply amount.':'No — existing allowance is sufficient.')}</p>
-        <p>{tr("Estimated maximum network cost: ")}{tr(short(review.manifest.gasBudgets[0]?.maximumAmount,18,'up'))}{tr(" ETH.")}</p></>}
+        <p>{tr("Estimated maximum network cost: ")}{tr(short(review.manifest.gasBudgets[0]?.maximumAmount,18,'up'))}{coin(tr(" ETH."))}</p></>}
     </>:<>
       {review&&wallet.account&&wallet.chainId!==shown.chainHex&&<button type="button" disabled={supply.busy||wallet.busy} onClick={()=>void supply.switchNetwork()}>{tr("Switch wallet to ")}{tr(shown.network)}</button>}
       {review&&<><p>{tr("Wallet account: ")}{review.account}</p><p>{tr("Aave V3 Pool / spender: ")}{tr(review.pool)}</p>
@@ -101,7 +103,7 @@ export function SupplyPanel({view}:{view:'simulate'|'execute'}){
         <button type="button" disabled={supply.busy} onClick={()=>void supply.recoverReview()}>{tr("Prepare fresh review")}</button></>}
       {record?.evidence&&<><p>{tr("Supply independently reconciled. Position increased by ")}{tr(short(record.observations.at(-1)?.delta,shown.decimals))} {tr(shown.asset)}.</p><a download="flofi-aave-supply-evidence.json" href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify(record.evidence,null,2))}>{tr("Download Evidence Bundle")}</a></>}
     </>}
-    {info&&<p role="status">{lendingCopy(walletNonceMessage(info)??messages[info]??floFiWalletMessage(info)??'Execution needs attention. Inspect technical details and observe any existing transaction.',shown,tr)}</p>}
+    {info&&<p role="status">{coin(lendingCopy(walletNonceMessage(info)??messages[info]??floFiWalletMessage(info)??'Execution needs attention. Inspect technical details and observe any existing transaction.',shown,tr))}</p>}
     <details><summary>{tr("Show technical details")}</summary><pre>{JSON.stringify({error:info,submissionError:record?.submissionError,walletDiagnostic:record?.walletDiagnostic,notSubmitted:record?.notSubmitted,absence:record?.absence,recoveryOf:record?.recoveryOf,review,attempts:record?.attempts,observations:record?.observations,verdict:record?.verdict,environment:record?.evidence?.bundle.environment},null,2)}</pre></details>
   </section>;
 }

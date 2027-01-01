@@ -148,7 +148,8 @@ export function createPortfolioIntelligence({ wallet = input => readWalletPortfo
   };
 
   function validIdentity(h: PortfolioHolding) {
-    if (h.native) return h.address === null && h.decimals === nativeCoinOf(h.chain)?.decimals;
+    // A coin the provider has no id for is not asked about: it has no price there, and asking would only spend the budget of the others.
+    if (h.native) return h.address === null && h.decimals === nativeCoinOf(h.chain)?.decimals && MARKET_ASSET_PLATFORMS[h.chain] !== undefined;
     if (!h.address || onchainTokenIdentity(h.chain, h.address)?.address !== h.address) return false;
     const decimals = knownPriceDecimals(h.chain, h.address);
     return decimals === undefined || decimals === h.decimals;

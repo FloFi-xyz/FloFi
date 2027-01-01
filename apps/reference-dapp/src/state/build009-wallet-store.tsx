@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import type { AVALANCHE_C_CHAIN } from '@defi-workflow-engine/action-registry';
 import { switchWalletNetwork, walletChainLabel } from '../wallet/evm-networks';
 import { chooseEvmWallet, chosenEvmProvider, clearChosenEvmWallet, evmWalletEntries, evmWalletIdentity, incompatibleWalletMessage, injected,
   subscribeEvmDiscovery, subscribeEvmSelection, type EvmProvider } from '../wallet/evm-discovery';
@@ -19,7 +20,7 @@ export const ROBINHOOD_TESTNET_HEX = '0xb626';
 export const ETHEREUM_SEPOLIA_HEX = '0xaa36a7';
 /** BUILD-RH-002: Robinhood Chain mainnet (4663), a first-class network and switch target. */
 export const ROBINHOOD_HEX = '0x1237';
-type Chain = '0x1' | typeof BASE_HEX | typeof ARBITRUM_HEX | typeof BASE_SEPOLIA_HEX | typeof ROBINHOOD_TESTNET_HEX | typeof ETHEREUM_SEPOLIA_HEX | typeof ROBINHOOD_HEX;
+type Chain = '0x1' | typeof BASE_HEX | typeof ARBITRUM_HEX | typeof BASE_SEPOLIA_HEX | typeof ROBINHOOD_TESTNET_HEX | typeof ETHEREUM_SEPOLIA_HEX | typeof ROBINHOOD_HEX | typeof AVALANCHE_C_CHAIN.chainHex;
 export type WalletSession = { readonly account: string; readonly chainId: string };
 /**
  * BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: a simulation FloFi starts by itself (`interactive: false`) never opens the wallet selector or asks

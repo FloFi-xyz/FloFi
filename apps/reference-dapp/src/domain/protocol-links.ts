@@ -18,7 +18,7 @@ import type { LendingPositionView } from './solana-lending-positions';
 export type ProtocolLink = { readonly protocol: 'Uniswap' | 'Aave' | 'Orca' | 'Meteora' | 'Raydium' | 'Kamino' | 'Jupiter Lend'; readonly url: string };
 export const PROTOCOL_LINK_HOSTS: readonly string[] = Object.freeze(['app.uniswap.org', 'app.aave.com', 'www.orca.so', 'raydium.io', 'kamino.com', 'jup.ag']);
 const UNISWAP_CHAINS: Readonly<Record<string, string>> = { 'eip155:1': 'ethereum', 'eip155:8453': 'base', 'eip155:42161': 'arbitrum' };
-const AAVE_MARKETS: Readonly<Record<string, string>> = { 'eip155:1': 'proto_mainnet_v3', 'eip155:8453': 'proto_base_v3', 'eip155:42161': 'proto_arbitrum_v3' };
+const AAVE_MARKETS: Readonly<Record<string, string>> = { 'eip155:1': 'proto_mainnet_v3', 'eip155:8453': 'proto_base_v3', 'eip155:42161': 'proto_arbitrum_v3', 'eip155:43114': 'proto_avalanche_v3' };
 
 /** A link only when it is HTTPS on an allowlisted protocol host (defense in depth: every builder below already produces one). */
 function allowed(link: ProtocolLink): ProtocolLink | null {

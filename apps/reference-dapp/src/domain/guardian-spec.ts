@@ -12,7 +12,7 @@
  *
  * Pure: no I/O, clock or wallet.
  */
-import { AAVE_V3_MARKETS } from '@defi-workflow-engine/action-registry';
+import { AUTOMATION_AAVE_MARKETS } from './automation-markets.ts';
 import { canonicalDecimal, compareDecimals } from '../automations/decimal.ts';
 import { COMPARISONS, display, durationText, EXPRESSION_LIMITS, inUnit, leavesOf, networkName, nodesOf, say, type Comparison, type TimeWindow } from '../automations/expression.ts';
 import { CLAIMS_OF, COLLECT_DESTINATIONS, scopeNames, comparesMarkets, GUARDIAN_LIMITS, GUARDIAN_METRICS, GUARDIAN_MODES, GUARDIAN_RECIPES, GUARDIAN_TARGET, GUARDIAN_TYPES, guardianChange, guardianMetrics, guardianMetricText, guardianMetricUnit, guardianPreset, readGuardianExpression, readGuardianRecipe, recipeReaches, POOLS_OF, WATCHED_TYPES,
@@ -79,7 +79,7 @@ const made = <T,>(value: T): GuardianMade<T> => ({ ok: true, value });
 // ── The builder: closed fields as a Guardian stores them ─────────────────────────────────────────────────────────────────────────────────
 /** The protocols each holds positions of a kind on. An asset of the wallet is watched wherever it is. */
 export const PROTOCOL_TYPES: Readonly<Record<string, readonly GuardianType[]>> = { 'Aave V3': ['LENDING', 'YIELD'], 'Kamino Lend': ['LENDING', 'YIELD'], 'Jupiter Lend': ['LENDING', 'YIELD'], 'Uniswap V3': ['LIQUIDITY', 'REWARDS'], 'Orca Whirlpools': ['LIQUIDITY', 'REWARDS'], 'Meteora DLMM': ['LIQUIDITY', 'REWARDS'], 'Raydium CLMM': ['LIQUIDITY', 'REWARDS'] };
-const AAVE_NETWORKS: readonly string[] = AAVE_V3_MARKETS.flatMap(market => networkIdentity(market.chain)?.key ?? []);
+const AAVE_NETWORKS: readonly string[] = AUTOMATION_AAVE_MARKETS.flatMap(market => networkIdentity(market.chain)?.key ?? []);
 /** Whether a protocol has positions on one of these networks. A Guardian of a place that is nowhere would never find anything, and its owner would wait for it. */
 const isOn = (protocol: string, networks: readonly string[]): boolean => !networks.length || networks.some(network => protocol === 'Aave V3' ? AAVE_NETWORKS.includes(network) : (protocol === 'Uniswap V3') !== (network === 'solana'));
 /** Whether none of the loans of a place can state a health factor. */

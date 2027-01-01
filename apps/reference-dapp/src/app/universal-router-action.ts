@@ -59,7 +59,7 @@ function current(preview = false): UniversalRouterService {
         ...runtime.provenance === 'PUBLIC_MAINNET' ? { mayan: createMayanProvider({ http: runtime.http }),
           // BUILD-NORA-002: LayerZero OFT reads and quotes the verified BRS deployments on chain (mainnet pins only; never the loopback harness).
           layerzero: createLayerZeroOftAdapter({ evmRpcs: runtime.evmRpcs, solanaRpc: runtime.solanaRpc }) } : {} },
-      provenance: runtime.provenance, executionEnabled: runtime.executionEnabled, ...runtime.mockedDeployment ? { mockedDeployment: runtime.mockedDeployment } : {},
+      provenance: runtime.provenance, executionEnabled: runtime.executionEnabled, destinationOpen: runtime.destinationOpen, ...runtime.mockedDeployment ? { mockedDeployment: runtime.mockedDeployment } : {},
       // ADR-0010 §4: a Relay Solana deposit is refused explicitly (KORA_OPERATION_UNSUPPORTED) when Kora is offered and the owner's SOL cannot pay.
       koraEnabled: readKoraGasConfig(process.env).enabled,
       // BUILD-NORA-002: verified prices (Chainlink) compare routes whose costs are not all inside their quotes; absent, such routes rank by dominance only.

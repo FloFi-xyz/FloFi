@@ -28,6 +28,17 @@ Paths are relative to `apps/reference-dapp/src` unless they begin with a root fo
 8. **Lists.** Run `network-onboarding.test.ts`. It goes through the lists marked ✓ below and fails with the file's name for each one the network is not in. Decide each, or declare the exception with its reason. The others in the table have to be read by hand.
 9. **Proof.** The certification criteria below.
 
+## A network that is not released yet
+
+Avalanche C-Chain is registered only when `NEXT_PUBLIC_FLOFI_AVALANCHE=on` (`packages/workflow-contracts/src/network-offer.ts`). Without it no registry has a row for it, so menus, schemas, chat and hashes are the ones of before (`avalanche-off.test.ts`). `whereAvalanche(…)` adds
+a row to a list only in that build. The matrix below is the default build's. With the switch on, the network adds the rows of [its build record](../builds/BUILD-FLOFI-AVALANCHE-001.md), and `avalanche-network.test.ts` says which explicit lists it is in.
+
+Three things it taught:
+
+- **A node without `eth_simulateV1`** cannot prove a pool deposit, a grouped payment or a bridge that starts there. Ask for the method before certifying those.
+- **A fee charged on the gas limit.** Avalanche charges at least half of the limit, so a margin of 200% or more costs real money.
+- **A coin that is not ether.** Sentences that say ETH go through `inCoinOf(chain, text)` (`domain/coin-words.ts`).
+
 ## Example profile
 
 This is the network the tests use (`test-utils/synthetic-network.ts`). It does not exist and is never published.

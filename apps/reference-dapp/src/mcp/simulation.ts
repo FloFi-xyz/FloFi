@@ -226,7 +226,7 @@ export function projectSimulation(flow: FlowName, value: unknown): SimulationVie
           deadlines: pick(r.deadlines, ['reviewExpiresAt', 'quoteExpiresAt', 'orderDeadline']) },
         canonicalArtifacts: canonicalArtifacts(r.artifacts) };
     }
-    case 'aave-supply': case 'base-aave': case 'arbitrum-aave': case 'ethereum-aave': {
+    case 'aave-supply': case 'base-aave': case 'arbitrum-aave': case 'ethereum-aave': case 'avalanche-aave': {
       const r = obj(record.review), operation = r.withdraw ? 'WITHDRAW' : r.repay ? 'REPAY' : r.borrow ? 'BORROW' : 'SUPPLY';
       return { kind: 'AAVE_V3', provenance: String(record.provenance), observedAt: String(obj(r.state).observedAt), expiresAt: String(r.expiresAt),
         facts: { operation, ...pick(r, ['chain', 'pool', 'asset', 'aToken', 'amount', 'beneficiary', 'approvalRequired', 'allowance', 'gasPrice']),
@@ -235,7 +235,7 @@ export function projectSimulation(flow: FlowName, value: unknown): SimulationVie
           projected: pick(r.withdraw ?? r.repay ?? r.borrow ?? {}, ['expectedPostHealthFactor', 'debtAfter', 'debtAfterBase', 'collateralAfter', 'walletAfter']) },
         canonicalArtifacts: canonicalArtifacts(r) };
     }
-    case 'base-sepolia-swap': case 'robinhood-swap': case 'base-swap': case 'arbitrum-swap': case 'ethereum-swap': {
+    case 'base-sepolia-swap': case 'robinhood-swap': case 'base-swap': case 'arbitrum-swap': case 'ethereum-swap': case 'avalanche-swap': {
       const q = obj(record.quote);
       // BUILD-RH-002: a catalog-network quote (Robinhood Chain, BUILD-BASE-001 Base) carries its own provenance (PUBLIC_MAINNET or MOCKED) and decimals;
       // Robinhood Chain quotes also carry the Stock Token multipliers.

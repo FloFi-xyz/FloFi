@@ -215,7 +215,7 @@ export const uint256 = (result: { readonly success: boolean; readonly data: stri
 
 // ── EVM networks ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
 type NetworkRead = { readonly network: PortfolioNetwork; readonly holdings: readonly HoldingDraft[]; readonly unlisted: number; readonly outside?: readonly OutsideMint[] };
-type PortfolioPriceAsset = PriceAsset | 'USDC' | 'USDT';
+type PortfolioPriceAsset = PriceAsset | 'USDC' | 'USDT' | 'AVAX';
 type HoldingDraft = Omit<PortfolioHolding, 'price' | 'valueUsd'> & { readonly priceAsset: PortfolioPriceAsset | null };
 const raw = (units: string) => ({ units, displayUnits: units, displayBasis: 'RAW' as const, unavailableCode: null });
 /** Tether USDt on Ethereum (issuer list: https://tether.to/en/supported-protocols/). */

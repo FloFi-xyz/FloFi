@@ -10,7 +10,7 @@
  * checks, and APY is the current variable rate compounded per second — informational, never a promise. Simulate and every financial
  * preflight re-read the chain; nothing here authorizes or prepares a transaction.
  */
-import { AAVE_V3_ADDRESS_BOOK, AAVE_V3_MARKETS, type AaveLendingProfile } from '@defi-workflow-engine/action-registry';
+import { AAVE_V3_ADDRESS_BOOK, AAVE_V3_ADDRESS_BOOK_AVALANCHE, AAVE_V3_MARKETS, type AaveLendingProfile } from '@defi-workflow-engine/action-registry';
 import { supplyAddress } from '@defi-workflow-engine/workflow-contracts';
 import { reserveFlags } from './borrow.js';
 import { rpcHash, rpcHex, rpcRecord, rpcUint, supplyCall, supplySelector, supplyWord, type SupplyRpc } from './supply.js';
@@ -166,7 +166,7 @@ export async function discoverAaveReserves(rpc: SupplyRpc, chain: string, accoun
     // currentATokenBalance, currentStableDebt, currentVariableDebt: all exactly zero.
     return words !== null && words.slice(0, 3).every(word => BigInt('0x' + word) === 0n);
   });
-  const book = AAVE_V3_ADDRESS_BOOK.find(item => item.chain === market.chain);
+  const book = [...AAVE_V3_ADDRESS_BOOK, AAVE_V3_ADDRESS_BOOK_AVALANCHE].find(item => item.chain === market.chain);
   const reserves = plan.map(({ profile, start }): AaveReserveStatus => statusOf(profile, listed.includes(profile.asset), results.slice(start, start + (account ? 10 : 7)), account !== null,
     userConfiguration, eMode, book?.reserves.find(reserve => reserve.underlying === profile.asset)?.oracle ?? null));
   const verifiedBlock = rpcRecord(await rpc('eth_getBlockByNumber', [tag, false]));

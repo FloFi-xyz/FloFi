@@ -9,7 +9,7 @@
  *
  * The rules themselves stay in `automations/guardian.ts`: every value is read by them here, before the server reads it again. Pure: no I/O, no clock.
  */
-import { AAVE_V3_MARKETS } from '@defi-workflow-engine/action-registry';
+import { AUTOMATION_AAVE_MARKETS } from '../domain/automation-markets';
 import { compareDecimals } from '../automations/decimal';
 import { COLLECT_DESTINATIONS, GUARDIAN_LIMITS, GUARDIAN_RECIPES, GUARDIAN_TARGET, GUARDIAN_TYPES, comparesMarkets, guardianChange, guardianMetrics, guardianMetricUnit, guardianPreset, guardianTypeText, readGuardianExpression, readGuardianRecipe, recipeReaches,
   CLAIMS_OF, targetKey, type GuardianExpression, type GuardianMetric, type GuardianMode, type GuardianPredicate, type GuardianRecipe, type GuardianScope, type GuardianType, type MarketChoice } from '../automations/guardian';
@@ -35,14 +35,18 @@ const option = (owner: GuardianWallet, scope: PositionScope, label: string, type
 export function watchOptionsOf(owner: GuardianWallet, scan: Pick<PositionScan, 'chain' | 'protocol'>, rows: readonly DefiPosition[]): readonly WatchOption[] {
   const [first] = rows;
   if (!first) return [];
-  const { network, protocol, positionId, kind } = guardedPosition(owner, scan, first), whole: PositionScope = { kind: 'POSITION', network, protocol, positionId, asset: null };
+  const { network, protocol, positionId, kind } = guardedPosition(owner, scan, first);
+  // BUILD-FLOFI-AVALANCHE-001: no Guardian is of Avalanche, so a position there has nothing to be watched for.
+  if (network === 'avalanche') return [];
+  const whole: PositionScope = { kind: 'POSITION', network, protocol, positionId, asset: null };
   if (kind === 'LIQUIDITY') return [option(owner, whole, first.assets.map(asset => asset.symbol).join('/'), ['LIQUIDITY', 'REWARDS'])];
   const deposits = new Map(rows.filter(row => row.type === 'SUPPLIED').flatMap(row => row.assets.map(asset => [`${network}:${owner.namespace === 'eip155' ? asset.address.toLowerCase() : asset.address}`, asset.symbol] as const)));
   return [option(owner, whole, first.lending?.label ?? protocol, ['LENDING']), ...[...deposits].map(([asset, symbol]) => option(owner, { ...whole, asset }, symbol, ['YIELD']))];
 }
 const ownRows = (snapshot: PortfolioSnapshot | null, owner: GuardianWallet): readonly SnapshotRow[] => {
   const index = snapshot?.wallets.findIndex(wallet => wallet.namespace === owner.namespace && walletKey({ namespace: owner.namespace, address: wallet.address }) === walletKey(owner)) ?? -1;
-  return index < 0 ? [] : snapshot!.rows.filter(row => row.wallet === index);
+  // Only of the networks a Guardian can be of (`walletNetworks`): one it could not be saved for is not offered.
+  return index < 0 ? [] : snapshot!.rows.filter(row => row.wallet === index && (walletNetworks(owner.namespace) as readonly string[]).includes(row.network));
 };
 /** Every position these wallets have in the snapshot. */
 export function snapshotOptions(snapshot: PortfolioSnapshot | null, owners: readonly GuardianWallet[]): readonly WatchOption[] {
@@ -158,7 +162,7 @@ export const recipesFor = (draft: Pick<GuardianDraftForm, 'type' | 'position' | 
   readsOnly(draft, context) ? [] : GUARDIAN_RECIPES[draft.type].filter(kind => recipeReaches(kind, positionOf(draft, context)?.scope ?? { kind: 'WALLET', networks: draft.networks, protocols: draft.protocols ?? [], assets: [] }, ownersOf(draft, context).map(owner => owner.namespace))).filter(kind => kind === 'MIGRATE' ? !positionOf(draft, context)?.scope.positionId.includes(':JUPITER_VAULT:') : kind !== 'CONVERT' || coinsFor(draft, context).length > 0);
 
 /** The networks these wallets live on where something of this kind can be: a loan or a deposit is only where a lending market is. */
-const LENDING: ReadonlySet<string> = new Set([...AAVE_V3_MARKETS.flatMap(market => networkIdentity(market.chain)?.key ?? []), 'solana']);
+const LENDING: ReadonlySet<string> = new Set([...AUTOMATION_AAVE_MARKETS.flatMap(market => networkIdentity(market.chain)?.key ?? []), 'solana']);
 export const networksFor = (type: GuardianType, owners: readonly GuardianWallet[]): readonly string[] =>
   [...new Set<string>(owners.flatMap(owner => walletNetworks(owner.namespace)))].filter(network => type !== 'LENDING' && type !== 'YIELD' || LENDING.has(network));
 

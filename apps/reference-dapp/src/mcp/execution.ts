@@ -209,7 +209,9 @@ export async function deploymentGate(plan: Pick<ExecutionPlan, 'flow' | 'network
     const networkReason = on && plan.flow === 'robinhood-transfer' ? !info?.networks ? 'EXECUTION_NETWORK_UNKNOWN'
       : !plan.networks.every(n => info.networks!.includes(n)) ? 'NETWORK_NOT_ENABLED_IN_DEPLOYMENT' : null
       // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin conversion also needs the deployment's Bitcoin-origin activation switch (operator-held).
-      : on && bitcoinOrigin && info?.bitcoinOriginBridge !== true ? 'BITCOIN_ORIGIN_BRIDGE_NOT_ENABLED' : null;
+      : on && bitcoinOrigin && info?.bitcoinOriginBridge !== true ? 'BITCOIN_ORIGIN_BRIDGE_NOT_ENABLED'
+      // BUILD-FLOFI-AVALANCHE-001: nor is a bridge handed off to a network whose owner could not sign for it here.
+      : on && plan.networks.some(network => info?.closedDestinations?.sign.includes(network)) ? 'NETWORK_NOT_ENABLED_IN_DEPLOYMENT' : null;
     const reason = !on ? 'FLOW_NOT_ENABLED_IN_DEPLOYMENT' : switchable && executionSwitch === null ? 'EXECUTION_SWITCH_UNKNOWN'
       : switchable && !executionSwitch ? 'OWNER_EXECUTION_NOT_ENABLED_IN_DEPLOYMENT' : networkReason;
     enabledByDeployment = { enabled: reason === null, flow: plan.flow, mode, executionSwitch, mockedHarness: mode === 'harness', reason };

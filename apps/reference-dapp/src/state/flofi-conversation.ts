@@ -2627,7 +2627,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     pendingBudget.current = null;
     const sourceAnswer = requested && Object.values(UNIVERSAL_NETWORKS).find(n => n.source &&
       (n.name.toLowerCase() === text.toLowerCase() || n.key === text.toLowerCase() || n.key === 'arbitrum-one' && /^arbitrum$/i.test(text)));
-    const purchase = requested && sourceAnswer && sourceAnswer.key !== 'bitcoin' ? { ...requested, source: sourceAnswer.key } : !exactCommand && reads && purchaseBudget(text, selectedWallet === 'solana' ? 'solana' : bridge.walletNetwork ?? (wallet.chainId ? 'eip155:' + Number(wallet.chainId) : null));
+    const purchase = requested && sourceAnswer && sourceAnswer.key !== 'bitcoin' && sourceAnswer.key !== 'avalanche' ? { ...requested, source: sourceAnswer.key } : !exactCommand && reads && purchaseBudget(text, selectedWallet === 'solana' ? 'solana' : bridge.walletNetwork ?? (wallet.chainId ? 'eip155:' + Number(wallet.chainId) : null));
     if (purchase) {
       buyBitcoin.current = null; setDestination(null); copilot.reset();
       if (!purchase.source && !purchase.ambiguous) pendingBudget.current = purchase;

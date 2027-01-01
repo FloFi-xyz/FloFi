@@ -23,7 +23,7 @@ import { BATCH_PAYMENT_MAX_RECIPIENTS, BATCH_PAYMENT_MIN_RECIPIENTS, createBatch
   createBitcoinBatchPaymentNode, isBitcoinBatchPaymentNode, readBitcoinBatchPaymentNode, bitcoinBatchPaymentTotal, BITCOIN_CORE_DUST_SATOSHIS, BITCOIN_MAINNET, parseBitcoinAddress,
   type BatchPaymentFields, type BitcoinBatchPaymentFields, type SemanticWorkflow, type SolanaBatchPaymentFields } from '@defi-workflow-engine/workflow-contracts';
 import { formatAssetAmount, isChecksumAddress, parseAssetAmount, SOLANA_MAINNET_TRANSFER, transferAllowsRecipients, transferAllowsTokens, transferEnvironment,
-  type SolanaTransferAsset } from '@defi-workflow-engine/action-registry';
+  networkExecutes, type SolanaTransferAsset } from '@defi-workflow-engine/action-registry';
 import { authoringAssetSymbol, declaredNetworkSymbols, resolveNetworkAsset } from './asset-catalogs';
 import { formatBtc, MAX_BITCOIN_SATS, parseBitcoinAmount } from './bitcoin-amount';
 import { formatTokenAmount, parseTokenAmount } from './jupiter-authoring';
@@ -38,10 +38,10 @@ export { BATCH_PAYMENT_MAX_RECIPIENTS, BATCH_PAYMENT_MIN_RECIPIENTS };
 export type BatchPaymentNetwork = EvmTransferNetwork | 'Solana' | 'Bitcoin';
 export const BATCH_PAYMENT_SOLANA_NETWORK = 'Solana' as const;
 export const BATCH_PAYMENT_BITCOIN_NETWORK = 'Bitcoin' as const;
-/** The EVM mainnet transfer profiles that pay explicit recipients: the networks of code that must stay EVM. */
+/** The EVM mainnet transfer profiles that pay explicit recipients, where a batch is certified too: the networks of code that must stay EVM. */
 export const BATCH_PAYMENT_EVM_NETWORKS: readonly EvmTransferNetwork[] = Object.freeze((Object.keys(TRANSFER_NETWORKS) as EvmTransferNetwork[]).filter(network => {
   const profile = TRANSFER_NETWORKS[network];
-  return profile !== undefined && transferEnvironment(profile) === 'MAINNET' && transferAllowsRecipients(profile);
+  return profile !== undefined && transferEnvironment(profile) === 'MAINNET' && transferAllowsRecipients(profile) && networkExecutes(profile.chain, 'asset.transfer.batch');
 }));
 /** Every Batch Payment network: the EVM ones in their order, then Solana, then Bitcoin. */
 export const BATCH_PAYMENT_NETWORKS: readonly BatchPaymentNetwork[] = Object.freeze([...BATCH_PAYMENT_EVM_NETWORKS, BATCH_PAYMENT_SOLANA_NETWORK, BATCH_PAYMENT_BITCOIN_NETWORK]);

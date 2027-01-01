@@ -34,7 +34,7 @@ const SHORT_REASON: Readonly<Record<CardReserveReason, string>> = Object.freeze(
   ACCOUNT_ISOLATION_MODE: 'Isolation-mode account', SILOED_BORROWING_CONFLICT: 'Siloed borrowing conflict',
 });
 const NOTE_TEXT: Readonly<Record<CardReserveNote, string>> = Object.freeze({
-  NO_WALLET_BALANCE: '0 in wallet', NO_COLLATERAL: 'Needs collateral first', NO_BORROW_CAPACITY: 'No borrowing capacity now',
+  NOT_COLLATERAL: 'Doesn’t count as collateral', NO_WALLET_BALANCE: '0 in wallet', NO_COLLATERAL: 'Needs collateral first', NO_BORROW_CAPACITY: 'No borrowing capacity now',
   HEALTH_FACTOR_BELOW_MINIMUM: 'Health factor below 2', ACCOUNT_STATE_UNKNOWN: 'Account state unknown', STATUS_UNKNOWN: 'Live status unavailable',
   OPENED_BY_EARLIER_STEP: 'Opened by an earlier step',
 });
@@ -47,7 +47,7 @@ const EMPTY: Readonly<Record<LendingKind, string>> = Object.freeze({
 });
 const REASON_CODES: Readonly<Record<string, string>> = Object.freeze({
   BASE_MAINNET_NOT_ENABLED: '{0} lending is not enabled on this deployment.', ARBITRUM_MAINNET_NOT_ENABLED: '{0} lending is not enabled on this deployment.',
-  ETHEREUM_MAINNET_NOT_ENABLED: '{0} lending is not enabled on this deployment.', SUPPLY_RPC_RATE_LIMITED: 'The {0} network is busy. Try again in a moment.',
+  ETHEREUM_MAINNET_NOT_ENABLED: '{0} lending is not enabled on this deployment.', AVALANCHE_MAINNET_NOT_ENABLED: '{0} lending is not enabled on this deployment.', SUPPLY_RPC_RATE_LIMITED: 'The {0} network is busy. Try again in a moment.',
 });
 /** A base-unit amount for a compact row: six significant digits (the global rule), rounded down (a balance or liquidity is never overstated). */
 export function compactLendingAmount(units: string, decimals: number): string {

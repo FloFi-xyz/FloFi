@@ -12,7 +12,8 @@
  *
  * Pure: no network, wallet or model. What has to be looked up is returned (`ConditionLookup`), and the surface asks again with it.
  */
-import { EVM_NETWORKS, AAVE_V3_MARKETS, SOLANA_LENDING_PROFILES, solanaLendingAssetOf, SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
+import { EVM_NETWORKS, SOLANA_LENDING_PROFILES, solanaLendingAssetOf, SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
+import { AUTOMATION_AAVE_MARKETS } from './automation-markets.ts';
 import { canonicalMarketId, expressionText, metricUnit, nativeAsset, type Comparison, type Expression, type HoldingSubject, type Metric, type PositionSubject, type YieldSubject } from '../automations/expression.ts';
 import { MARKET_NETWORKS, type MarketToken } from '../automations/trigger.ts';
 import type { Language } from '../i18n/language.ts';
@@ -80,7 +81,7 @@ const plainWords = (text: string) => text.toLowerCase().replace(/[-_]/g, ' ');
 export function registeredMarkets(network: string): readonly MarketOption[] {
   if (network === 'solana') return SOLANA_LENDING_PROFILES.flatMap(profile => profile.markets.flatMap(market => { const asset = solanaYieldMarket(market.id) ? solanaLendingAssetOf(market, 'supply') : null;
     return asset ? [{ id: solanaLendingYieldId(market.id), source: 'FLOFI_ONCHAIN', protocol: profile.protocol, protocolName: profile.providerLabel, network, symbol: asset.symbol, note: market.label }] : []; }));
-  return AAVE_V3_MARKETS.filter(market => networkIdentity(market.chain)?.key === network).flatMap(market => market.reserves.map(reserve => ({ id: aaveYieldId(network, reserve.asset), source: 'FLOFI_ONCHAIN', protocol: 'aave-v3', protocolName: 'Aave V3', network, symbol: reserve.symbol, note: null })));
+  return AUTOMATION_AAVE_MARKETS.filter(market => networkIdentity(market.chain)?.key === network).flatMap(market => market.reserves.map(reserve => ({ id: aaveYieldId(network, reserve.asset), source: 'FLOFI_ONCHAIN', protocol: 'aave-v3', protocolName: 'Aave V3', network, symbol: reserve.symbol, note: null })));
 }
 
 // ── What a comparison names, from its typed parts ───────────────────────────────────────────────────────────────────────────────────────

@@ -18,6 +18,7 @@
 import { readFile } from 'node:fs/promises';
 import { metered } from '../platform/operation-meter.ts';
 import { formatScaled, parseScaled, PRICE_SCALE } from './decimal.ts';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 import { OBSERVED_ASSETS } from './trigger.ts';
 
 /**
@@ -25,14 +26,15 @@ import { OBSERVED_ASSETS } from './trigger.ts';
  * used to value the Dashboard portfolio (BUILD-FLOFI-CHAT-E2E-DASHBOARD-UX-001). A stablecoin is valued only from its own verified feed,
  * never assumed to be $1; a deployment without that feed values it at nothing.
  */
-export const PRICE_FEED_ASSETS = Object.freeze([...OBSERVED_ASSETS, 'USDC', 'USDT', 'EUR', 'BRL'] as const);
+/** BUILD-FLOFI-AVALANCHE-001: AVAX values what a wallet holds on Avalanche C-Chain, where the build registers it. No rule observes it (`OBSERVED_ASSETS`). */
+export type PriceFeedAsset = (typeof OBSERVED_ASSETS)[number] | 'USDC' | 'USDT' | 'EUR' | 'BRL' | 'AVAX';
+export const PRICE_FEED_ASSETS: readonly PriceFeedAsset[] = Object.freeze<PriceFeedAsset[]>([...OBSERVED_ASSETS, 'USDC', 'USDT', 'EUR', 'BRL', ...whereAvalanche('AVAX' as const)]);
 /**
  * BUILD-FLOFI-AUTOMATION-COMPLETE-001 (P05): the dollar rate of the euro and of the real, for how far a coin of theirs is from its peg. They are currencies, never an asset a rule observes or a wallet holds.
  * Both are Chainlink's own feeds on Base mainnet (its reference data directory; "EUR / USD" and "BRL / USD", 8 decimals, read on the chain 2026-12-25). A deployment that configures another address uses
  * that one. As with every feed, the chain, the description and the decimals are asked before an answer is used, so a wrong address answers nothing.
  */
 export const CURRENCY_FEEDS: Readonly<Record<'EUR' | 'BRL', string>> = Object.freeze({ EUR: '0xc91d87e81fab8f93699ecf7ee9b44d11e1d53f0f', BRL: '0x0b0e64c05083fdf9ed7c5d3d8262c4216efc9394' });
-export type PriceFeedAsset = (typeof PRICE_FEED_ASSETS)[number];
 
 export type PriceEvidence = 'PUBLIC_READ_ONLY' | 'MOCKED';
 export type PriceObservation = {
@@ -55,9 +57,9 @@ export interface PriceSource {
  * BUILD-FLOFI-PRODUCT-FIX-002 (P03): the shortest age at which a feed's answer may be called stale. Chainlink's USDC/USD and USDT/USD feeds on Base
  * update on a 0.3% deviation or a 24-hour heartbeat, so a stable stablecoin price is normally hours old: under the deployment's one-hour default it
  * was stale most of the day and USDC showed "Valuation unavailable" beside a priced WETH. A stablecoin feed is therefore stale only past its
- * heartbeat plus an hour of margin. It is still only its own verified feed (never assumed to be $1); ETH, BTC and SOL keep the configured age.
+ * heartbeat plus an hour of margin. AVAX/USD on Base is the same kind of feed (a 0.5% move or 24 hours; Chainlink's directory, 2027-01-01). It is still only its own verified feed (never assumed to be $1); ETH, BTC and SOL keep the configured age.
  */
-export const FEED_HEARTBEAT_MAX_AGE_MS: Readonly<Partial<Record<PriceFeedAsset, number>>> = Object.freeze({ USDC: 25 * 3_600_000, USDT: 25 * 3_600_000 });
+export const FEED_HEARTBEAT_MAX_AGE_MS: Readonly<Partial<Record<PriceFeedAsset, number>>> = Object.freeze({ USDC: 25 * 3_600_000, USDT: 25 * 3_600_000, AVAX: 25 * 3_600_000 });
 const HOUR_MS = 3_600_000, WEEK_MS = 168 * HOUR_MS, CLOSED_MS = 48 * HOUR_MS;
 /** A Friday 22:00 UTC, when the currency markets close; they open again 48 hours later. */
 const CLOSING_MS = Date.UTC(2026, 0, 2, 22);

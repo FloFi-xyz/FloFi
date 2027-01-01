@@ -32,7 +32,8 @@ import { validShare } from './node-declaration';
 import { BASE_CHAIN, authoringAssetSymbol } from './asset-catalogs';
 import { catalogSwapDetails } from './catalog-swap-authoring';
 import { parseCatalogLiquidityChat, robinhoodLiquidityDetails } from './robinhood-liquidity-authoring';
-import { CATALOG_CHAT_NETWORKS, NETWORKS, catalogNetworkOfChatName, copilotNetworksMentioned, networkIdentity, networkOfCopilot, type NetworkIdentity } from './network-registry';
+import { wrappedSymbolOf } from './coin-words';
+import { CATALOG_CHAT_NETWORKS, CATALOG_NETWORK_IDENTITIES, NETWORKS, catalogNetworkOfChatName, copilotNetworksMentioned, nativeUnitOf, networkIdentity, networkOfCopilot, type NetworkIdentity } from './network-registry';
 
 type Base = { readonly baseRevision: number; readonly source: 'CHAT' | 'CANVAS' };
 /**
@@ -60,6 +61,9 @@ const SOLANA_PAY_LIST = new RegExp(String.raw`^(?:batch\s+)?(?:pay|send|transfer
 /** BUILD-BITCOIN-WALLET-005 (P04): a native BTC pay list, each amount in BTC or whole satoshis. */
 const BITCOIN_PAY_CLAUSE = String.raw`([0-9]+(?:\.[0-9]+)?)\s+(BTC|sats?|satoshis?)\s+(?:to|para)\s+([1-9A-Za-z][0-9A-Za-z]{24,89})`;
 const BITCOIN_PAY_LIST = new RegExp(String.raw`^(?:batch\s+)?(?:pay|send|transfer|pague|pagar|envie|enviar|transfira|transferir)\s+(${BITCOIN_PAY_CLAUSE}(?:\s*(?:,\s*(?:and\s+|e\s+)?|\s+and\s+|\s+e\s+)${BITCOIN_PAY_CLAUSE})+)(?:\s+(?:on|na|em|no)\s+Bitcoin)?\s*[.!]?$`, 'i');
+/** Each catalog network's own coin and its wrapped form, for the 1:1 conversion between them. */
+const WRAP_PAIRS: readonly { readonly chain: string; readonly sides: readonly string[] }[] = CATALOG_NETWORK_IDENTITIES.map(({ chain }) => ({ chain, sides: [nativeUnitOf(chain).symbol, wrappedSymbolOf(chain)] }));
+const WRAP_SIDES = [...new Set(WRAP_PAIRS.flatMap(pair => pair.sides))].join('|');
 /** Where a request continues with another step ("…, then bridge", "… and then …", "… e depois …"). */
 const SEQUENCED = /[,;]|\b(?:and|then|after|afterwards|next|e|depois|ent[aã]o)\b/i;
 /**
@@ -242,11 +246,12 @@ export function parseLocalCommand(text: string, workflow: Workflow, context: Rev
   if (nativeSwap && [nativeSwap[1], nativeSwap[2]].some(asset => /^eth$/i.test(asset!)) && !/solana/i.test(nativeSwap[3]!) && !nativeSwapNetwork(nativeSwap[3]!))
     throw new Error('SWAP_NATIVE_ASSET_UNSUPPORTED');
   // "wrap 0.01 ETH [to WETH] on Base" / "unwrap 0.01 WETH [to ETH] on Ethereum": a 1:1 WETH9 conversion of the network's own WETH9 (no slippage).
-  const wrap = new RegExp(`^(wrap|unwrap) ([0-9]+(?:\\.[0-9]+)?) (ETH|WETH)(?: (?:to|into|for) (ETH|WETH))?(?: on (${CATALOG_CHAT_NETWORKS}))?$`, 'i').exec(input);
+  const wrap = new RegExp(`^(wrap|unwrap) ([0-9]+(?:\\.[0-9]+)?) (${WRAP_SIDES})(?: (?:to|into|for) (${WRAP_SIDES}))?(?: on (${CATALOG_CHAT_NETWORKS}))?$`, 'i').exec(input);
   if (wrap) {
-    const unwrapping = /^unwrap$/i.test(wrap[1]!), from = unwrapping ? 'WETH' : 'ETH', to = unwrapping ? 'ETH' : 'WETH';
+    // The pair is the network's own coin and its wrapped form (ETH and WETH, or AVAX and WAVAX), so it is judged once the network is known; without one, by the coin named.
+    const network = wrap[5] ? catalogNetworkOfChatName(wrap[5]) : null, unwrapping = /^unwrap$/i.test(wrap[1]!), own = WRAP_PAIRS.find(pair => network ? pair.chain === network.chain : pair.sides.includes(wrap[3]!.toUpperCase())) ?? WRAP_PAIRS[0]!;
+    const [coin, wrapped] = own.sides as [string, string], from = unwrapping ? wrapped : coin, to = unwrapping ? coin : wrapped;
     if (wrap[3]!.toUpperCase() !== from || (wrap[4] && wrap[4].toUpperCase() !== to)) throw new Error('INVALID_ASSET_PAIR');
-    const network = wrap[5] ? catalogNetworkOfChatName(wrap[5]) : null;
     if (!network) throw new Error('WRAP_NETWORK_REQUIRED');
     const fields: CryptoActionInput = { selection: { action: 'swap', network: network.name, from, to }, amount: wrap[2]!, slippage: DEFAULT_SLIPPAGE };
     createCryptoActionNode('node-preview', fields);

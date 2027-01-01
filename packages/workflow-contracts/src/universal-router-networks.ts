@@ -16,6 +16,7 @@
  */
 import { parseBitcoinAddress } from './bitcoin-address.js';
 import { evmNativeAsset } from './evm-native.js';
+import { AVALANCHE_REGISTERED } from './network-offer.js';
 export * from './bitcoin-address.js';
 export const UNIVERSAL_ROUTER_ADAPTER = Object.freeze({ id: 'flofi.router.universal', version: '1.0.0' } as const);
 export const UNIVERSAL_ROUTER_CAPABILITY = 'bridge.universal-route';
@@ -32,9 +33,9 @@ export type UniversalRouteSelection = typeof UNIVERSAL_ROUTE_SELECTIONS[number];
 export const UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS = 500;
 
 export type UniversalEcosystem = 'EVM' | 'SOLANA' | 'BITCOIN';
-export type UniversalNetworkKey = 'solana' | 'base' | 'arbitrum-one' | 'ethereum' | 'robinhood' | 'bitcoin';
-/** The five account networks (every universal network except Bitcoin): EVM and Solana bridge sources and destinations. */
-export type UniversalSourceNetworkKey = Exclude<UniversalNetworkKey, 'bitcoin'>;
+export type UniversalNetworkKey = 'solana' | 'base' | 'arbitrum-one' | 'ethereum' | 'robinhood' | 'bitcoin' | 'avalanche';
+/** The five account networks: EVM and Solana bridge sources and destinations. Bitcoin is a source of its own kind, and Avalanche C-Chain is only a destination. */
+export type UniversalSourceNetworkKey = Exclude<UniversalNetworkKey, 'bitcoin' | 'avalanche'>;
 export type UniversalNetwork = {
   readonly key: UniversalNetworkKey; readonly name: string; readonly chain: string; readonly ecosystem: UniversalEcosystem;
   /** EVM chain id; null on Solana and Bitcoin. */ readonly evmChainId: number | null;
@@ -69,12 +70,28 @@ export const UNIVERSAL_NETWORKS: Readonly<Record<UniversalNetworkKey, UniversalN
   bitcoin: Object.freeze({ key: 'bitcoin', name: 'Bitcoin', chain: BITCOIN_MAINNET, ecosystem: 'BITCOIN', source: true, evmChainId: null,
     native: Object.freeze({ nativeId: 'BTC', symbol: 'BTC', decimals: 8 }), explorer: 'https://mempool.space/',
     providers: Object.freeze({ relay: Object.freeze({ chainId: 8253038, slug: 'bitcoin' }), lifi: Object.freeze({ chainId: 20000000000001 }), mayan: null, across: null, layerzero: null }) }),
+  // BUILD-FLOFI-AVALANCHE-001: a destination only (`source: false`). A bridge that starts on a network is simulated whole with `eth_simulateV1`, which no Avalanche endpoint read had on 2027-01-01.
+  // Ids from Relay `/chains` the same day. What can arrive there is `UNIVERSAL_DESTINATION_TOKENS`. Absent where the network is not registered (`network-offer.ts`).
+  ...(AVALANCHE_REGISTERED ? { avalanche: Object.freeze({ key: 'avalanche', name: 'Avalanche', chain: 'eip155:43114', ecosystem: 'EVM', source: false, evmChainId: 43114,
+    native: evmNative('eip155:43114'), explorer: 'https://snowtrace.io/',
+    providers: Object.freeze({ relay: Object.freeze({ chainId: 43114, slug: 'avalanche' }), lifi: Object.freeze({ chainId: 43114 }), mayan: null, across: null, layerzero: null }) }) } : {}) as { avalanche: UniversalNetwork },
 });
+/**
+ * BUILD-FLOFI-AVALANCHE-001: the only assets a bridge may deliver on a network that has such a list; a network without one takes any asset its provider quotes, as before. On Avalanche C-Chain it is
+ * Circle's USDC, one of the two assets Relay marks as bridged there: its delivery is proven by the receipt alone. Native AVAX is quoted and marked as not bridged, and a fill of it
+ * that goes through a contract needs a transaction trace, which the public endpoints do not serve.
+ */
+export const UNIVERSAL_DESTINATION_TOKENS: Readonly<Partial<Record<UniversalNetworkKey, readonly string[]>>> = Object.freeze({ avalanche: Object.freeze(['0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e']) });
+/** Whether a bridge may deliver `asset` on `network`. `null` is the native coin. */
+export const universalDestinationAccepts = (network: UniversalNetworkKey, asset: string | null): boolean => {
+  const only = UNIVERSAL_DESTINATION_TOKENS[network];
+  return only === undefined || asset !== null && only.includes(asset.toLowerCase());
+};
 export const UNIVERSAL_NETWORK_KEYS = Object.freeze(Object.keys(UNIVERSAL_NETWORKS) as UniversalNetworkKey[]);
 export const universalNetworkOfChain = (chain: string): UniversalNetwork | null =>
   Object.values(UNIVERSAL_NETWORKS).find(network => network.chain === chain) ?? null;
 /** The five account networks (EVM and Solana). Bitcoin is a source of its own kind (`UNIVERSAL_BITCOIN_ORIGIN_DESTINATIONS`). */
-export const UNIVERSAL_SOURCE_NETWORK_KEYS = Object.freeze(UNIVERSAL_NETWORK_KEYS.filter(key => UNIVERSAL_NETWORKS[key].ecosystem !== 'BITCOIN') as UniversalSourceNetworkKey[]);
+export const UNIVERSAL_SOURCE_NETWORK_KEYS = Object.freeze(UNIVERSAL_NETWORK_KEYS.filter(key => UNIVERSAL_NETWORKS[key].ecosystem !== 'BITCOIN' && UNIVERSAL_NETWORKS[key].source) as UniversalSourceNetworkKey[]);
 /**
  * Whether a network funds a Universal Router run from an account wallet (EVM or Solana). Bitcoin is a source of its own kind: a Bitcoin-origin bridge
  * is coordinated with the native BTC transfer engine (BUILD-BITCOIN-CROSSCHAIN-004), never authored as an account-wallet universal bridge.
