@@ -497,7 +497,7 @@ async function simulateMessage(rpc: SolanaRpc, message: Uint8Array, signers: num
 /** Base fee per signature plus the reviewed priority fee, charged on the requested compute-unit limit (rounded up, as the runtime does). */
 export const orcaLiquidityFee = (signers: number, units = 0, microLamports = '0') =>
   (BigInt(program.baseFeeLamports) * BigInt(signers) + (BigInt(units) * BigInt(microLamports) + 999_999n) / 1_000_000n).toString();
-/** The fee ceiling of a Review as the wallet guard takes it, or null when it authorizes only its exact bytes (older Reviews, and any other engine's). */
+/** The fee ceiling of a Review as the wallet guard takes it, or null when it authorizes only its exact bytes (older Reviews). One rule for both Solana engines. */
 export const orcaLiquidityFeeAuthorization = (review: { readonly format?: string; readonly maximumFeeLamports?: string }): SolanaFeeAuthorization | null =>
   review.maximumFeeLamports === undefined ? null : { maximumFeeLamports: review.maximumFeeLamports, baseFeeLamports: program.baseFeeLamports };
 const maximumFeeOf = (signers: number, profile: OrcaLiquidityProfile) => orcaLiquidityFee(signers, profile.maximumComputeUnits, profile.computeUnitPriceMicroLamports);

@@ -8,6 +8,7 @@ import { useWorkflow } from './workflow-store';
 import { injected, useBuild009Wallet, type SimulateOptions } from './build009-wallet-store';
 import { useJupiter } from './jupiter-store';
 import { signSolanaMessage, signWithSolanaWallet } from '../wallet/solana-wallet';
+import { createOneUseSigner, signWithMessageAccount, type PositionMintSigner } from '../wallet/position-mint-signer';
 import { assertFloFiReviewTime, bindFloFiSigning } from '../wallet/flofi-wallet-channel';
 import { explicitSigningContext, floFiRefusalCode, floFiWalletCodeOf, signingContextOf } from '../wallet/flofi-signing';
 import { prepareEvmBridge, universalBegin, universalDiscover, universalHandoff, universalInvalidate, universalObserve, universalRefresh, universalReport, universalReview,
@@ -16,7 +17,7 @@ import { prepareEvmBridge, universalBegin, universalDiscover, universalHandoff, 
 import { solanaSessionStatus, solanaSignIn, solanaSignInChallenge, walletSessionStatus, walletSignIn, walletSignInChallenge } from '../app/wallet-session-action';
 import { universalBridgeOfWorkflow, type UniversalBridgeDetails } from '../domain/universal-bridge-authoring';
 import { resolvedAddress, useDestinationWallets } from './destination-wallets';
-import { DESTINATION_ISSUE, destinationIssue, destinationRequirement, type DestinationIssue, type DestinationRequirement } from '../domain/destination-wallet';
+import { destinationsOn, DESTINATION_ISSUE, destinationIssue, destinationRequirement, type DestinationIssue, type DestinationRequirement } from '../domain/destination-wallet';
 import { bridgeReviewChanges, REQUOTE_IN_PLACE, requotableInPlace, type BridgeReviewChange } from '../domain/bridge-review-recovery';
 import { isBitcoinQuotePolicyRefusal, isProviderRouteRefusal } from '../domain/bridge-failure';
 import { observeWalletNonce, walletNonceRefusal } from '../domain/wallet-nonce';
@@ -110,7 +111,7 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
   // BUILD-FLOFI-MAINNET-EXEC-002: across ecosystems the funds go to the owner's wallet of the destination ecosystem — the one connected in this
   // session, else the one associated with the FloFi account, else the one saved in Credentials (exactly one per tier; several: the owner chooses
   // on the card, which writes it as an explicit recipient). The Review binds and shows this exact address.
-  const destinations = useDestinationWallets(wallet);
+  const everyDestination = useDestinationWallets(wallet), destinations = details ? destinationsOn(UNIVERSAL_NETWORKS[details.destination].chain, everyDestination) : everyDestination;
   const connectedDestination = destinationEcosystem === 'EVM' ? destinations.evm : destinations.solana;
   const pinned = approvalDestination && approvalDestination.workflowId === workflow.workflowId && destinationEcosystem && destinationEcosystem !== ecosystem
     ? approvalDestination.address : null;
@@ -138,6 +139,19 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
   const busyRef = useRef(false), operationEpoch = useRef(0), following = useRef(0), mountedRef = useRef(true);
   useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
   const visibleRun = useRef(record?.id); visibleRun.current = record?.id;
+  // KAN-164: the one-use keys of this page's Solana simulations, by address. A Mayan deposit is signed by the wallet first and by its key after it.
+  const messageKeys = useRef(new Map<string, PositionMintSigner>());
+  async function messageAccount(eco: UniversalEcosystem | null): Promise<string | undefined> {
+    if (eco !== 'SOLANA') return undefined;
+    // A browser that cannot make the key, or a server that does not take it yet, keeps the earlier order: the server's own key signs at Review.
+    const info = await deploymentCapability('universalInfo').catch(() => null);
+    const key = info?.ok && info.value.signsAfterWallet ? await createOneUseSigner('UNIVERSAL_MESSAGE').catch(() => null) : null;
+    if (!key) return undefined;
+    if (messageKeys.current.size >= 4) messageKeys.current.delete(messageKeys.current.keys().next().value!);
+    // Forgotten as it signs: one that refused what a wallet returned still serves the same Review.
+    messageKeys.current.set(key.address, { address: key.address, sign: message => { messageKeys.current.delete(key.address); return key.sign(message); } });
+    return key.address;
+  }
   const semanticRetired = Boolean(record && JSON.stringify(record.workflow) !== JSON.stringify(workflow) &&
     !(recovered && workflow.revision === 0 && workflow.nodes.every(n => n.actionType.startsWith('mock-'))));
   const changedRecipient = useRef<string | null>(null);
@@ -316,7 +330,7 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
       setRecovered(false); accept(winner.record); void refreshRuns();
       return;
     }
-    const result = await bounded(universalSimulate(snapshot, account, wallets.destination ?? undefined), SIMULATION_TIMEOUT_MS, 'UNIVERSAL_SIMULATION_TIMEOUT');
+    const result = await bounded(messageAccount(ecosystem).then(key => universalSimulate(snapshot, account, wallets.destination ?? undefined, key)), SIMULATION_TIMEOUT_MS, 'UNIVERSAL_SIMULATION_TIMEOUT');
     if (!current()) return;
     const value = unwrap(result);
     setRecovered(false); accept(value); void refreshRuns();
@@ -327,7 +341,7 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
     // destination wallet is resolved now (`refresh` in server/universal-router/service.ts), exactly as the automatic re-quote at Execute does.
     const snapshot = latest.current, wallets = latestSimulationWallets.current;
     if (!universalSimulationWalletsCurrent(wallets, wallets, record.owner)) return;
-    const result = await bounded(universalRefresh(ecosystemOfRecord(record), record.id, wallets.destination ?? undefined), SIMULATION_TIMEOUT_MS, 'UNIVERSAL_SIMULATION_TIMEOUT');
+    const result = await bounded(messageAccount(ecosystemOfRecord(record)).then(key => universalRefresh(ecosystemOfRecord(record), record.id, wallets.destination ?? undefined, key)), SIMULATION_TIMEOUT_MS, 'UNIVERSAL_SIMULATION_TIMEOUT');
     if (latest.current !== snapshot || !universalSimulationWalletsCurrent(wallets, latestSimulationWallets.current, record.owner)) return;
     accept(unwrap(result));
   }); }
@@ -475,7 +489,7 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
     const session = solana.session;
     if (!session || session.chain !== 'solana:mainnet') throw new Error('UNIVERSAL_SOLANA_WALLET_REQUIRED');
     if (session.account.address !== current.owner || sessions.SOLANA !== current.owner) throw new Error('UNIVERSAL_WRONG_OWNER');
-    const snapshot = current.workflow;
+    const snapshot = current.workflow, mayan = current.review.source.ecosystem === 'SOLANA' ? current.review.source.mayan : undefined, key = mayan?.signsAfterWallet ? messageKeys.current.get(mayan.messageAccount) : undefined;
     const begun = unwrap(await universalBegin('SOLANA', current.id, session.account.address, snapshot, current.review.commitment, automationId)); accept(begun.record);
     if (begun.ecosystem !== 'SOLANA' || begun.walletChain !== session.chain) throw new Error('UNIVERSAL_WRONG_CLUSTER');
     let signed: string;
@@ -489,7 +503,8 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
       // The sole owner-signature request, reachable only from the owner's Execute click. Phantom may append verified Lighthouse assertions.
       // BUILD-FLOFI-MULTICHAIN-COVERAGE-001 (P03): FloFi Wallet (Privy) signs only for this reviewed run (no effect on any other wallet).
       bindFloFiSigning(session.wallet, signingContextOf(current.id, 'crosschain-universal'));
-      signed = await signWithSolanaWallet(session, begun.unsignedTransaction, 'UNIVERSAL', validateSession);
+      signed = key ? await signWithMessageAccount(session, begun.unsignedTransaction, current.review.source.ecosystem === 'SOLANA' ? current.review.source.message : '', key, validateSession)
+        : await signWithSolanaWallet(session, begun.unsignedTransaction, 'UNIVERSAL', validateSession);
       validateSession();
     } catch (cause) {
       const value = cause as { code?: unknown; name?: unknown; message?: unknown } | null;
@@ -521,6 +536,15 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
     const eco = ecosystemOfRecord(record), reviewed = record;
     /** The wallet may answer after another run took the page: an older run is then neither re-quoted nor shown in its place. */
     const own = () => visibleRun.current === reviewed.id, acceptOwn = (value: UniversalRecord) => { if (own()) accept(value); };
+    // KAN-164: after a reload, or in another tab, the one-use key of this Review is gone and it can no longer be signed. Nothing was asked of the wallet: a fresh
+    // Review of the same run, with a key of this page, is shown for a new authorization, as for a quote that expired.
+    const mayan = reviewed.review.source.ecosystem === 'SOLANA' ? reviewed.review.source.mayan : undefined;
+    if (mayan?.signsAfterWallet && !messageKeys.current.has(mayan.messageAccount)) {
+      const refreshed = unwrap(await universalRefresh(eco, reviewed.id, undefined, await messageAccount(eco)));
+      acceptOwn(refreshed);
+      if (own()) setRequoted({ code: 'UNIVERSAL_REVIEW_EXPIRED', runId: reviewed.id, changes: bridgeReviewChanges(reviewed.review, refreshed.review) });
+      throw new Error('UNIVERSAL_REQUOTED_REVIEW_REQUIRED');
+    }
     try { await (eco === 'EVM' ? executeEvm(record) : executeSolana(record)); }
     catch (cause) {
       if (cause instanceof Error && isBitcoinQuotePolicyRefusal(cause.message)) {
@@ -538,7 +562,7 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
         if (!current.ok || !requotableInPlace(current.value)) fallback();
         else {
           // Review P2: an automatic re-quote keeps the REVIEWED recipient (the server reuses it); only the owner's own Refresh may pick another.
-          const refreshed = await universalRefresh(eco, reviewed.id, undefined).catch(failure => { fallback(); throw failure; });
+          const refreshed = await universalRefresh(eco, reviewed.id, undefined, await messageAccount(eco)).catch(failure => { fallback(); throw failure; });
           if (refreshed.ok) {
             acceptOwn(refreshed.value);
             if (own()) setRequoted({ code: cause.message, runId: reviewed.id, changes: bridgeReviewChanges(reviewed.review, refreshed.value.review) });

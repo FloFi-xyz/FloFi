@@ -53,7 +53,7 @@ describe('a deposit', () => {
     const { env, wallet, open } = setup(), address = fresh(), review = await open(workflow(), address);
     expect(review).toMatchObject({ format: 'flofi.meteora-liquidity-review.v1', provider: 'Meteora DLMM', operation: 'OPEN', signers: [wallet.owner, address], range: { state: 'IN_RANGE' }, estimatedRentLamports: env.positionRent.toString() });
     expect(BigInt(review.expected.amountA)).toBeLessThanOrEqual(50_000_000n); expect(BigInt(review.expected.amountB)).toBeLessThanOrEqual(5_000_000n); expect(BigInt(review.expected.amountA)).toBeGreaterThan(49_000_000n);
-    expect(review.instructionSummary.map(item => item.name)).toEqual(['set_compute_unit_limit', 'create_idempotent', 'transfer', 'sync_native', 'create_idempotent', 'initialize_position2', 'add_liquidity_by_strategy2', 'close_account']);
+    expect(review.instructionSummary.map(item => item.name)).toEqual(['set_compute_unit_limit', 'set_compute_unit_price', 'create_idempotent', 'transfer', 'sync_native', 'create_idempotent', 'initialize_position2', 'add_liquidity_by_strategy2', 'close_account']);
     expect(env.state.sent).toEqual([]);
   });
   it('asks for one token only where the range takes one', async () => {

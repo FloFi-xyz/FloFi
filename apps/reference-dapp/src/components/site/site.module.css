@@ -128,7 +128,7 @@
 .getGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:16px}
 .getGrid>div{border:1px solid var(--line);border-radius:24px;padding:28px;display:flex;flex-direction:column;gap:10px}
 .getGrid h3{font-size:22px}.getGrid p{font-size:17px;line-height:1.5;color:var(--muted)}
-.devAvailability,.devFlow{flex:1 1 480px;font-size:18px;line-height:1.5;color:var(--muted)}
+.devFlow{flex:1 1 480px;font-size:18px;line-height:1.5;color:var(--muted)}
 .devFlow ol{margin:0 0 20px;padding-inline-start:1.4em}
 .devFlow li+li{margin-top:12px}
 /* Docs */
@@ -482,6 +482,7 @@
 .newsByline{font-family:var(--mono);font-size:13px!important;color:var(--muted)}
 .newsList{margin:0;padding-left:22px;display:flex;flex-direction:column;gap:10px;font-size:17px;line-height:1.6}
 .newsList code{font-family:var(--mono);font-size:.88em;background:var(--soft);padding:2px 6px;border-radius:6px;overflow-wrap:anywhere}
+.newsActions{display:flex;flex-wrap:wrap;align-items:center;gap:14px 22px}
 .newsList a{overflow-wrap:anywhere}
 .newsPage .article{max-width:760px}
 @media(max-width:700px){.newsPage{padding-top:16px;gap:32px}.newsCard{padding:22px}}

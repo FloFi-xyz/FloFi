@@ -39,6 +39,7 @@ import type { useUniversalRouter } from '../state/universal-router-store';
 import { gaslessLifecycleState } from './gas-payment';
 import { plannedSwapRequests, quoteDecimals } from './public-testnet-swap';
 import { transferDetails } from './robinhood-transfer-authoring';
+import { inCoinOf } from './coin-words';
 import { nativeUnitOf } from './network-registry';
 import { lendingView } from './supply-authoring';
 
@@ -262,7 +263,7 @@ export function projectExecutionLifecycle(currentWorkflow: Workflow, context: Re
         gasless.state === 'CONFIRMED' && zx ? simulationAmount(zx.gasFee.amount, zx.gasFee.token === r.quote.inputToken ? quoteDecimals(r.quote, 'input') : quoteDecimals(r.quote, 'output'),
           zx.gasFee.token === r.quote.inputToken ? r.quote.inputSymbol : r.quote.outputSymbol) : null);
       // BUILD-FLOFI-BRIDGE-LIVE-FIX-003: a WETH9 conversion is one wallet request of its own kind, named as such.
-      else add('swap', nodeId, r.quote.conversion === 'WRAP' ? 'Wrap ETH' : r.quote.conversion === 'UNWRAP' ? 'Unwrap WETH' : 'Swap', chain, r.divergence ? 'DIVERGENT' : r.quote.ownerReview && swap?.state === 'CONFIRMED' && !r.outcome ? 'PENDING' : swap?.state ?? null,
+      else add('swap', nodeId, r.quote.conversion === 'WRAP' ? inCoinOf(chain, 'Wrap ETH') : r.quote.conversion === 'UNWRAP' ? inCoinOf(chain, 'Unwrap WETH') : 'Swap', chain, r.divergence ? 'DIVERGENT' : r.quote.ownerReview && swap?.state === 'CONFIRMED' && !r.outcome ? 'PENDING' : swap?.state ?? null,
         swap?.txHash ?? null, false, false, nativeAmount(chain, swap?.receipt?.gasCostWei));
       // A swap confirmed on its network whose outcome FloFi has not reconciled yet: still not complete (the step counts only once reconciled), and
       // worded as what it is — confirmed on that network — never "Pending confirmation".
@@ -496,7 +497,7 @@ export function projectExecutionLifecycle(currentWorkflow: Workflow, context: Re
     return { id: node.nodeId, number: index + 1, action: buysBitcoin ? 'Buy Bitcoin' : card.action.includes('.') ? 'Action' : card.action, input: card.amount === 'Amount not available' ? '—' : card.amount, pair: card.bridgePair ?? card.detail ?? null, network: card.chain,
       provider: source.kind === 'universal' ? simulationProvider(source.state.record?.review.route.provider ?? '') ?? card.provider ?? null
         : source.kind === 'router' ? simulationProvider(source.state.record?.review.route.routingProvider ?? '') ?? card.provider ?? null : source.kind === 'cow' ? 'CoW Protocol' : card.provider === 'Provider not specified' ? null : card.provider ?? null,
-      tokens: [...new Set(`${card.amount} ${card.detail ?? ''} ${card.bridgePair ?? ''}`.match(/\b(?:devUSDC|USDC|WETH|ETH|WSOL|SOL|USDT)\b/g) ?? [])],
+      tokens: [...new Set(`${card.amount} ${card.detail ?? ''} ${card.bridgePair ?? ''}`.match(/\b(?:devUSDC|USDC|WETH|ETH|WAVAX|AVAX|WSOL|SOL|USDT)\b/g) ?? [])],
       state: status, label: intent && completed ? 'Settled' : live?.label ?? labels[status], ...live?.labelArgs ? { labelArgs: live.labelArgs } : {}, operations: own,
       ...configuredRecipient(node) };
   });

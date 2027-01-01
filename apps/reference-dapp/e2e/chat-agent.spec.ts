@@ -4,7 +4,7 @@
  * (`chat-agent-fixtures.ts`). What is proven is what FloFi does with what a model asks for: in which order it answers, what it writes, what waits for a button, and what leaves the page. Nothing here says
  * what a real model understands. Invented figures, contacts and wallets; nothing is signed, simulated or sent.
  */
-import type { Locator, Page } from '@playwright/test';
+import type { Locator, Page, Route } from '@playwright/test';
 import { createTestWallet, type TestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
 import { formatAssetAmount } from '@defi-workflow-engine/action-registry';
 import { hashArtifactBytes, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
@@ -225,7 +225,8 @@ test('BUILD-FLOFI-UFA-008: a deposit with no network and no protocol goes where 
   await page.route('**/api/yields', async route => { read.push(route.request().postData() ?? ''); const wanted = yieldReadOf(route.request().postDataJSON());
     await route.fulfill(wanted ? { json: JSON.parse(JSON.stringify({ ok: true, value: await answerYieldRead(markets, wanted) }).replaceAll(YIELD_AT, new Date().toISOString()).replaceAll('"availableUsd":"0.00"', '"availableUsd":"20000000.00"')) } : { status: 400, json: { ok: false, code: 'YIELD_REQUEST_INVALID' } }); });
   // This deployment reads no gas price, and without one no cost is known and nothing is compared. The page is told one, in the answer that says how fees can be paid.
-  await page.route('**/app', async route => { if (route.request().method() !== 'POST') return route.fallback(); const response = await route.fetch(), body = await response.text(); return route.fulfill({ response, body: body.replace('"gasPrice":{}', '"gasPrice":{"eip155:8453":"10000000","eip155:42161":"10000000","eip155:1":"2000000000"}') }); });
+  const relayed: Promise<void>[] = [], relay = async (route: Route) => { const response = await route.fetch(), body = await response.text(); await route.fulfill({ response, body: body.replace('"gasPrice":{}', '"gasPrice":{"eip155:8453":"10000000","eip155:42161":"10000000","eip155:1":"2000000000"}') }); };
+  await page.route('**/app', route => { if (route.request().method() !== 'POST') return route.fallback(); const going = relay(route); relayed.push(going); return going; });
   const earn = (amount: string, days: number | null) => call('propose_workflow_steps', { language: 'PT', actions: [{ type: 'SUPPLY', network: null, protocol: null, asset: 'USDC', amount }], horizonDays: days }), plan = page.locator('.copilot-after');
   // Covered where the higher rate is: nothing is quoted, and the step is an ordinary one.
   agent.calls([earn('100', 90)]); await say(page, 'coloque 100 USDC para render por 90 dias');
@@ -242,6 +243,9 @@ test('BUILD-FLOFI-UFA-008: a deposit with no network and no protocol goes where 
   expect(read.length).toBeGreaterThan(0); for (const body of read) expect(body).not.toMatch(new RegExp(`${wallet.address}|60[.,]?000|50[.,]?000`, 'i'));
   agent.says('Certo.'); await say(page, 'obrigado'); kept(agent, [/60[.,]?000/, /Sai de/, /Onde: /, /rende /, ...asked.map(units => formatAssetAmount(units, 6)), wallet.address], before + 1);
   await unasked(page); networkGuard.assertClean();
+  // A request of the page can still be on its way through this test's own route (the account read after the last answer). It ends in this test: left to the context's
+  // teardown, it failed the next one. An error of the route still fails this test.
+  await page.goto('about:blank'); await Promise.all(relayed);
 });
 
 test('BUILD-FLOFI-UFA-005: with nothing to pay the network fee, a plan that could not run is not proposed, and what is missing is said', async ({ page, agent, networkGuard }) => {

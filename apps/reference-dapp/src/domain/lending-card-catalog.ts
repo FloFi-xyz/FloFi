@@ -16,14 +16,14 @@
  * - Withdraw — only reserves with a real supplied position can be chosen; liquidity and health factor are shown with it.
  */
 import type { AaveAccountSummary, AaveMarketCatalog, AaveReserveReason, AaveReserveStatus, SolanaLendingMarketView } from '@defi-workflow-engine/reference-compiler';
-import type { AaveLendingProfile } from '@defi-workflow-engine/action-registry';
+import { AVALANCHE_C_CHAIN, type AaveLendingProfile } from '@defi-workflow-engine/action-registry';
 import { lendingReservesFor, lendingSelectable } from './supply-authoring';
 import type { CryptoSelection } from './crypto-action-picker';
 import { solanaLendingMarketOption, solanaLendingMarketOptions, solanaLendingProtocolLabel, type SolanaLendingMarketOption, type SolanaLendingProtocolId } from './solana-lending-authoring';
 
 export type LendingKind = 'supply' | 'borrow' | 'repay' | 'withdraw';
 export type CardReserveReason = AaveReserveReason | 'LABEL_CONFLICT' | 'NO_DEBT' | 'NO_SUPPLY' | 'ACCOUNT_ISOLATION_MODE' | 'SILOED_BORROWING_CONFLICT';
-export type CardReserveNote = 'NO_WALLET_BALANCE' | 'NO_COLLATERAL' | 'NO_BORROW_CAPACITY' | 'HEALTH_FACTOR_BELOW_MINIMUM' | 'ACCOUNT_STATE_UNKNOWN' | 'STATUS_UNKNOWN'
+export type CardReserveNote = 'NOT_COLLATERAL' | 'NO_WALLET_BALANCE' | 'NO_COLLATERAL' | 'NO_BORROW_CAPACITY' | 'HEALTH_FACTOR_BELOW_MINIMUM' | 'ACCOUNT_STATE_UNKNOWN' | 'STATUS_UNKNOWN'
   | 'OPENED_BY_EARLIER_STEP';
 export type CardReserveEntry = {
   readonly symbol: string; readonly chain: string; readonly network: string; readonly address: string; readonly decimals: number; readonly reserveId: number;
@@ -88,6 +88,8 @@ function entryOf(kind: LendingKind, network: string, profile: AaveLendingProfile
   if (kind === 'supply') {
     primary = wallet ? balance > 0n : true; rank = wallet ? valueOf(balance, status) : 0n;
     if (wallet && balance === 0n) notes.push('NO_WALLET_BALANCE');
+    // BUILD-FLOFI-AVALANCHE-001: the dollars of that market give no borrowing power, which the deposit should not be made to find out.
+    if (profile.chain === AVALANCHE_C_CHAIN.chain && !status.collateralEligible) notes.push('NOT_COLLATERAL');
     const headroom = big(status.supplyCap) ? big(status.supplyCap) * unit - big(status.supplied) : null;
     available = wallet ? headroom === null ? balance : min(balance, headroom > 0n ? headroom : 0n) : null;
   } else if (kind === 'borrow') {
@@ -118,7 +120,8 @@ function entryOf(kind: LendingKind, network: string, profile: AaveLendingProfile
     if (opened) notes.push('OPENED_BY_EARLIER_STEP');
     else if (wallet && supplied === 0n && !reason) reason = 'NO_SUPPLY';
     available = wallet ? min(supplied, big(status.availableLiquidity)) : null;
-    if (account && big(account.debtBase) > 0n && big(account.healthFactor) < MINIMUM_HEALTH_FACTOR) notes.push('HEALTH_FACTOR_BELOW_MINIMUM');
+    // A supply that is not collateral backs no debt: the minimum does not apply to taking it out. One an earlier step opens becomes collateral with it.
+    if (account && (opened || wallet?.collateralEnabled !== false) && big(account.debtBase) > 0n && big(account.healthFactor) < MINIMUM_HEALTH_FACTOR) notes.push('HEALTH_FACTOR_BELOW_MINIMUM');
   }
   return { rank, entry: { ...identity, live: true, selectable: reason === null, reason, notes, primary,
     ...wallet ? { walletBalance: wallet.balance, supplied: wallet.supplied, debt: wallet.debt } : {},

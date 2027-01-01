@@ -23,7 +23,8 @@
  * issuer's coin on Base, so a coin that trades below its peg on another network alone is not seen; and it moves on 0.3% or once a day, so a smaller slip, or a market that falls
  * while the feed is silent, is not either. A euro or a real coin is its own market price against its currency's rate (Chainlink): its price in dollars alone says nothing of its peg.
  */
-import { AAVE_V3_MARKETS, SOLANA_LENDING_PROFILES, solanaLendingAssetOf } from '@defi-workflow-engine/action-registry';
+import { SOLANA_LENDING_PROFILES, solanaLendingAssetOf } from '@defi-workflow-engine/action-registry';
+import { AUTOMATION_AAVE_MARKETS } from '../domain/automation-markets.ts';
 import { nativeReserveOf } from '../domain/native-reserve.ts';
 import { networkIdentity } from '../domain/network-registry.ts';
 import { PEGS, type PeggedAsset } from '../domain/pegged-assets.ts';
@@ -90,7 +91,7 @@ const readingsOf = (leaves: readonly GuardianPredicate[], read: (leaf: GuardianP
 const within = (networks: readonly string[], network: string) => !networks.length || networks.includes(network);
 /** Whether a wallet of this kind can be on a network. One FloFi does not know is not said to be another wallet's. */
 const livesOn = (owner: Input['owner'], network: string) => networkIdentity(network)?.chain.startsWith(`${owner.namespace}:`) !== false;
-const AAVE_NETWORKS: ReadonlySet<string> = new Set(AAVE_V3_MARKETS.flatMap(market => networkIdentity(market.chain)?.key ?? []));
+const AAVE_NETWORKS: ReadonlySet<string> = new Set(AUTOMATION_AAVE_MARKETS.flatMap(market => networkIdentity(market.chain)?.key ?? []));
 /** What a scan does not list is not there: it was whole, or all it could not read was rates or what a liquidated position has left, and it is recent. */
 const proves = (scan: Scan, snapshot: PortfolioSnapshot, now: Date) => (scan.status === 'COMPLETE' || scan.accounted === true) && fresh(scan.observedAt ?? snapshot.observedAt, now, MAX_AGE_MS.portfolio);
 /** The networks a scope can be found in: the ones its owner named, else every one the snapshot read. A named one this deployment does not read is a gap; an unnamed one is not part of it. */
@@ -206,7 +207,7 @@ export function suppliableMarkets(asset: AssetRef, networks: readonly string[]):
   return [...new Set(networks.length ? networks : [asset.network])].flatMap(network => network === 'solana'
     ? SOLANA_LENDING_PROFILES.flatMap(profile => profile.markets.flatMap(item => { const mint = solanaYieldMarket(item.id) ? solanaLendingAssetOf(item, 'supply')?.mint : undefined;
       return mint !== undefined && same('solana', mint) && solanaSupplyExecution(item.id).kind === 'EXECUTABLE' ? [solanaLendingYieldId(item.id)] : []; }))
-    : (AAVE_V3_MARKETS.find(item => networkIdentity(item.chain)?.key === network)?.reserves ?? []).flatMap(reserve => same(network, reserve.asset) && aaveSupplyExecution(network, reserve.asset).kind === 'EXECUTABLE' ? [aaveYieldId(network, reserve.asset)] : []));
+    : (AUTOMATION_AAVE_MARKETS.find(item => networkIdentity(item.chain)?.key === network)?.reserves ?? []).flatMap(reserve => same(network, reserve.asset) && aaveSupplyExecution(network, reserve.asset).kind === 'EXECUTABLE' ? [aaveYieldId(network, reserve.asset)] : []));
 }
 /**
  * The market with the highest rate FloFi can supply this asset to now, other than `except`, or why nobody can say. A higher rate is not a better or safer market. Every market it

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { AAVE_V3_MARKETS, SOLANA_LENDING_PROFILES } from '@defi-workflow-engine/action-registry';
+import { SOLANA_LENDING_PROFILES } from '@defi-workflow-engine/action-registry';
+import { AUTOMATION_AAVE_MARKETS } from '../../../../domain/automation-markets';
 import { MARKET_NETWORKS } from '../../../../automations/trigger';
 import { networkIdentity } from '../../../../domain/network-registry';
 import { solanaYieldMarket } from '../../../../domain/yield-execution';
@@ -32,7 +33,7 @@ export type ConditionMarkets = { readonly markets: readonly ConditionMarket[]; /
   /** Every source that was asked answered whole. False: a market can be missing from the list, which does not mean that it does not exist. */ readonly complete: boolean };
 /** The ids of every market FloFi registers on a network: a bounded list, asked by identity. */
 const registered = (network: string): readonly string[] => network === 'solana' ? SOLANA_LENDING_PROFILES.flatMap(profile => profile.markets.filter(market => solanaYieldMarket(market.id)).map(market => solanaLendingYieldId(market.id)))
-  : AAVE_V3_MARKETS.filter(market => networkIdentity(market.chain)?.key === network).flatMap(market => market.reserves.map(reserve => aaveYieldId(network, reserve.asset)));
+  : AUTOMATION_AAVE_MARKETS.filter(market => networkIdentity(market.chain)?.key === network).flatMap(market => market.reserves.map(reserve => aaveYieldId(network, reserve.asset)));
 const provider = (result: YieldMarketsResult): YieldSourceStatus | undefined => result.sources.find(source => source.source === 'DEFILLAMA');
 const LISTED = 50, SEARCH = /^[A-Za-z0-9][A-Za-z0-9 .+-]{0,39}$/;
 const size = (market: YieldMarket) => { const [whole = '0'] = (market.tvlUsd ?? '-1').split('.'); return BigInt(whole); };

@@ -25,7 +25,7 @@ import { canonicalStablecoin, issuerAsset } from '../domain/price-assets.ts';
 import type { WorkflowComposition } from '../engine/strategy-engine';
 import { stepInputs, stepOutput, toppedUpSteps, type AssetIdentity } from '../engine/workflow-bindings';
 import type { AuthorizationTerms } from '../domain/authorization-terms.ts';
-import { platformFeeAmount } from '../platform-fee/policy.ts';
+import { feeOnTopOf } from '../platform-fee/networks.ts';
 import { walletHoldsOf } from '../server/wallet-holds.ts';
 import type { WalletSet } from './pg-store.ts';
 
@@ -84,7 +84,7 @@ function feeSteps(workflow: WorkflowComposition, balances: FundingBalances, arri
     if (!of || !network) return refuse('FUNDING_FEE_UNREAD');
     const spends = assetOf(of, network.chain), units = input ? BigInt(input.amount) : 0n, action = ACTIONS[step.strategy.action] ?? 'SUPPLY', crosses = Boolean(ends && ends.key !== network.key), gathered = topped.has(index);
     const brings = output && !crosses ? assetOf(output, network.chain) : undefined, routing = (step.strategy as { readonly routing?: string }).routing, shown = terms?.fees[index], said = shown?.most != null ? BigInt(shown.most) : undefined;
-    return { action, network, spends, amount: feeOnTop && action === 'TRANSFER' ? units + platformFeeAmount(units) : units, inPlan: true, gathered, ...gathered ? { arrives: arriving.get(index) ?? 0n } : {},
+    return { action, network, spends, amount: feeOnTop && action === 'TRANSFER' ? units + feeOnTopOf(units, network.chain) : units, inPlan: true, gathered, ...gathered ? { arrives: arriving.get(index) ?? 0n } : {},
       ...crosses ? { to: ends!.chain, grouped: routing === undefined || routing === 'auto' || routing === 'across' } : {}, ...shown?.way === 'TOKEN' && said !== undefined ? { agreed: said } : {}, ...shown?.asks ? { asks: BigInt(shown.asks) } : {},
       ...brings && action === 'SWAP' ? { brings, opensAccount: network.chain.startsWith('solana:') && brings.address !== null && !balances.units.has(keyOf(output!)!) } : {} };
   });

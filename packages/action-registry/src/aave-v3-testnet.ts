@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
+import { AAVE_V3_ADDRESS_BOOK_AVALANCHE } from './aave-v3-reserves-avalanche.generated.js';
 import { AAVE_V3_ADDRESS_BOOK, AAVE_V3_ADDRESS_BOOK_COMMIT, type AaveAddressBookReserve } from './aave-v3-reserves.generated.js';
+
+/** BUILD-FLOFI-AVALANCHE-001: every market of the snapshot. Which of them the app has is `AAVE_V3_MARKETS`. */
+const ADDRESS_BOOK = [...AAVE_V3_ADDRESS_BOOK, AAVE_V3_ADDRESS_BOOK_AVALANCHE];
 /** Existing engine scope, shared by capability wording and deterministic authoring. Amounts still require live debt/balance preflight. */
 export const AAVE_V3_AMOUNT_POLICY = Object.freeze({ repay: 'PARTIAL_ONLY', withdraw: 'PARTIAL_ONLY' } as const);
 /** Verified from Aave's current DAO address book and interface; only this runtime profile. */
@@ -99,6 +104,21 @@ export const AAVE_V3_ETHEREUM = Object.freeze({
   l1DataFee: false, environment: 'MAINNET', poolRevision: 12, ownerBeneficiary: true, validateSupplyCap: true,
 } as const);
 /**
+ * BUILD-FLOFI-AVALANCHE-001: Aave V3 on Avalanche C-Chain, native USDC reserve (id 2), read at block 104571790 on 2027-01-01 against the DAO address book: provider, Pool, oracle, aToken and debt
+ * token match, Pool revision 12 (see AAVE_V3_POOL_UPGRADES). At that block USDC and USDt had a loan-to-value of 0: they can be supplied and borrowed, and they are not collateral for a loan.
+ * The reserve's own state is read again before every Review.
+ */
+export const AAVE_V3_AVALANCHE = Object.freeze({
+  network: 'Avalanche', chainId: 43114, chain: 'eip155:43114', chainHex: '0xa86a', protocol: 'aave-v3',
+  pool: '0x794a61358d6845594f94dc1db02a252b5b4814ad', poolImplementation: '0x72573a9876566ba61657af47ee09a40b592099f1', provider: '0xa97684ead0e402dc232d5a977953df7ecbab3cdb',
+  asset: '0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e', decimals: 6, symbol: 'USDC', reserveId: 2,
+  aToken: '0x625e7708f30ca75bfd92586e17077590c60eb4cd', variableDebtToken: '0xfccf3cabbe80101232d343252614b6a3ee81c989',
+  oracle: '0xebd36016b3ed09d4693ed4251c67bd858c3c7c9c', faucet: null,
+  explorer: 'https://snowtrace.io', rpc: 'https://api.avax.network/ext/bc/C/rpc',
+  officialSource: 'https://github.com/aave-dao/aave-address-book/blob/main/src/AaveV3Avalanche.sol',
+  l1DataFee: false, environment: 'MAINNET', poolRevision: 12, ownerBeneficiary: true, validateSupplyCap: true,
+} as const);
+/**
  * BUILD AAVE-V3-EXPANSION-001: every reserve of the Ethereum, Base and Arbitrum One Aave V3 Core markets.
  *
  * A mainnet reserve profile is the market's verified market-level profile above (Pool, PoolAddressesProvider, AaveOracle, pool implementation
@@ -129,13 +149,16 @@ export const AAVE_V3_POOL_UPGRADES: readonly AavePoolUpgrade[] = Object.freeze([
   Object.freeze({ chain: 'eip155:42161', from: '0xf05fd3cc911b4c5e36e53c00354f645e22922c9a', to: '0xa6e7d235a5b2fc7811d10669bbe20fa14b658a1e', revision: 12,
     executor: '0xff1137243698caa18ee364cc966cf0e02a4e6327', verifiedAtBlock: 524037413,
     transaction: '0x6f9dce2a81c9b8609b5927cb4b27144700c0ba05181f80ec39a955e081ce6936' }),
+  // BUILD-FLOFI-AVALANCHE-001: read the same way on 2027-01-01; the address book's main branch already names `to`.
+  ...whereAvalanche(Object.freeze({ chain: 'eip155:43114', from: '0x6cddff90124ba51afac5715314db7c9546b32204', to: '0x72573a9876566ba61657af47ee09a40b592099f1', revision: 12,
+    executor: '0x3c06dce358add17aaf230f2234bccc4afd50d090', verifiedAtBlock: 104571790, transaction: null })),
 ]);
 /** The market's current Pool implementation: the snapshot's, or the recorded governance upgrade of exactly that snapshot implementation. */
 export function aavePoolImplementation(chain: string, snapshotImplementation: string): string {
   const upgrade = AAVE_V3_POOL_UPGRADES.find(item => item.chain === chain);
   return upgrade && upgrade.from === snapshotImplementation ? upgrade.to : snapshotImplementation;
 }
-type MainnetMarketProfile = typeof AAVE_V3_BASE | typeof AAVE_V3_ARBITRUM | typeof AAVE_V3_ETHEREUM;
+type MainnetMarketProfile = typeof AAVE_V3_BASE | typeof AAVE_V3_ARBITRUM | typeof AAVE_V3_ETHEREUM | typeof AAVE_V3_AVALANCHE;
 type ReserveIdentity = { readonly asset: string; readonly decimals: number; readonly symbol: string; readonly reserveId: number; readonly aToken: string;
   readonly variableDebtToken: string; readonly officialSource: string };
 /** A non-USDC mainnet reserve: the market's profile, that reserve's identity, owner-only beneficiary and an exact supply-cap check. */
@@ -146,11 +169,13 @@ export type AaveReserveProfile<M extends MainnetMarketProfile = MainnetMarketPro
   readonly pinnedImplementation?: string;
   readonly ownerBeneficiary: true; readonly validateSupplyCap: true }>;
 /** Display labels where the address-book key is not the token's symbol. The label is never an identity. */
-const RESERVE_LABELS: Readonly<Record<string, string>> = Object.freeze({ USDCn: 'USDC', USDCe: 'USDC.e', ONE_INCH: '1INCH', BTCb: 'BTC.b' });
+const RESERVE_LABELS: Readonly<Record<string, string>> = Object.freeze({ USDCn: 'USDC', USDCe: 'USDC.e', ONE_INCH: '1INCH', BTCb: 'BTC.b',
+  // Avalanche C-Chain: the symbols its bridged tokens have on chain.
+  DAIe: 'DAI.e', LINKe: 'LINK.e', WBTCe: 'WBTC.e', WETHe: 'WETH.e', AAVEe: 'AAVE.e' });
 export const aaveReserveLabel = (key: string): string => RESERVE_LABELS[key] ?? (key.startsWith('PT_') ? key.replaceAll('_', '-') : key);
-const MAINNET_MARKETS: readonly MainnetMarketProfile[] = [AAVE_V3_ETHEREUM, AAVE_V3_BASE, AAVE_V3_ARBITRUM];
+const MAINNET_MARKETS: readonly MainnetMarketProfile[] = [AAVE_V3_ETHEREUM, AAVE_V3_BASE, AAVE_V3_ARBITRUM, ...whereAvalanche(AAVE_V3_AVALANCHE)];
 function reserveProfiles(market: MainnetMarketProfile): readonly (MainnetMarketProfile | AaveReserveProfile)[] {
-  const book = AAVE_V3_ADDRESS_BOOK.find(item => item.chain === market.chain);
+  const book = ADDRESS_BOOK.find(item => item.chain === market.chain);
   // The snapshot must describe exactly the verified market (same Pool, provider and oracle) or the registry refuses to load.
   if (!book || book.pool !== market.pool || book.provider !== market.provider || book.oracle !== market.oracle ||
       ('poolImplementation' in market && aavePoolImplementation(book.chain, book.poolImplementation) !== market.poolImplementation)) throw new Error('AAVE_ADDRESS_BOOK_MARKET_MISMATCH');
@@ -174,7 +199,7 @@ export type AaveMarket = { readonly network: MainnetMarketProfile['network']; re
   readonly pool: string; readonly provider: string; readonly oracle: string; readonly dataProvider: string; readonly wethGateway: string;
   readonly primary: MainnetMarketProfile; readonly reserves: readonly AaveLendingProfile[]; readonly source: string };
 export const AAVE_V3_MARKETS: readonly AaveMarket[] = Object.freeze(MAINNET_MARKETS.map(market => {
-  const book = AAVE_V3_ADDRESS_BOOK.find(item => item.chain === market.chain)!, reserves = reserveProfiles(market);
+  const book = ADDRESS_BOOK.find(item => item.chain === market.chain)!, reserves = reserveProfiles(market);
   return Object.freeze({ network: market.network, chain: market.chain, chainId: market.chainId, pool: market.pool, provider: market.provider, oracle: market.oracle,
     dataProvider: book.dataProvider, wethGateway: book.wethGateway, primary: market,
     reserves: Object.freeze([market, ...reserves.filter(reserve => reserve !== market)]),
@@ -185,7 +210,7 @@ export const AAVE_V3_MARKETS: readonly AaveMarket[] = Object.freeze(MAINNET_MARK
  * USDC profile first. Profiles are chosen by the authored or reviewed chain AND underlying address, never by symbol.
  */
 export const AAVE_V3_LENDING_PROFILES: readonly AaveLendingProfile[] = Object.freeze([AAVE_V3_BASE_SEPOLIA, AAVE_V3_ETHEREUM_SEPOLIA,
-  ...[AAVE_V3_BASE, AAVE_V3_ARBITRUM, AAVE_V3_ETHEREUM].flatMap(market => AAVE_V3_MARKETS.find(item => item.chain === market.chain)!.reserves)]);
+  ...[AAVE_V3_BASE, AAVE_V3_ARBITRUM, AAVE_V3_ETHEREUM, ...whereAvalanche(AAVE_V3_AVALANCHE)].flatMap(market => AAVE_V3_MARKETS.find(item => item.chain === market.chain)!.reserves)]);
 /** The deployment environment of a lending profile (the testnet profiles predate the field). */
 export const aaveEnvironment = (profile: AaveLendingProfile): 'PUBLIC_TESTNET' | 'MAINNET' => 'environment' in profile ? profile.environment : 'PUBLIC_TESTNET';
 /**

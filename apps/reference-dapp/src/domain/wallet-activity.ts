@@ -11,10 +11,10 @@
  *   - "FloFi" is said only where a FloFi execution record carries the same transaction; nothing else claims an origin
  *   - a network the deployment cannot read history for is reported as such (`coverage`), never as an empty history
  */
-import { EVM_NETWORK_KEYS, formatAssetAmount } from '@defi-workflow-engine/action-registry';
+import { EVM_NETWORK_KEYS, formatAssetAmount, type EvmNetworkKey } from '@defi-workflow-engine/action-registry';
 import { displayTokenAmount, signedAmountExpression, type DisplayAmountExpression, type DisplayLanguage } from './token-amount-display';
 
-export const ACTIVITY_NETWORKS = [...EVM_NETWORK_KEYS, 'solana'] as const;
+export const ACTIVITY_NETWORKS: readonly (EvmNetworkKey | 'solana')[] = [...EVM_NETWORK_KEYS, 'solana'];
 export type ActivityNetworkId = (typeof ACTIVITY_NETWORKS)[number];
 export type ActivityDirection = 'IN' | 'OUT' | 'SELF';
 /** TRANSFER: one-way movement; INTERACTION: the same transaction moved assets both ways (swap, liquidity, bridge leg); MINT / BURN: from / to the zero address. */

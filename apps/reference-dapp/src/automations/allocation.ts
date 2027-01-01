@@ -10,7 +10,8 @@
  *
  * Pure: no I/O, no clock, no server or browser import (erasable TypeScript only: the worker loads it).
  */
-import { AAVE_V3_MARKETS, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
+import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
+import { AUTOMATION_AAVE_MARKETS } from '../domain/automation-markets.ts';
 import { storedAutomationToken } from '../domain/automation-token.ts';
 import { networkIdentity } from '../domain/network-registry.ts';
 import { CANONICAL_STABLECOINS, displayPriceAsset } from '../domain/price-assets.ts';
@@ -53,7 +54,7 @@ const dollars = (symbol: 'USDC' | 'USDT'): readonly AssetForm[] => [...CANONICAL
   return known.asset === symbol && network ? [form(network, id.slice(at + 1), symbol, known.decimals)] : [];
 });
 const COIN_FORMS: Readonly<Record<TargetCoin, readonly AssetForm[]>> = Object.freeze({
-  BTC: [form('bitcoin', null, 'BTC', 8), ...AAVE_V3_MARKETS.flatMap(market => {
+  BTC: [form('bitcoin', null, 'BTC', 8), ...AUTOMATION_AAVE_MARKETS.flatMap(market => {
     const network = networkIdentity(market.chain)?.key;
     return network ? BITCOINS.flatMap(symbol => { const reserve = market.reserves.find(item => item.symbol === symbol); return reserve ? [form(network, reserve.asset, reserve.symbol, reserve.decimals)] : []; }) : [];
   })],

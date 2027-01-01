@@ -10,6 +10,8 @@
  * makes the network readable where the deployment's gate says so. It adds no action: those are the certified rows of the execution capability registry.
  */
 import { EVM_NETWORKS, type AssetCatalog, type EvmNetworkKey } from '@defi-workflow-engine/action-registry';
+import { AVALANCHE_REGISTERED } from '@defi-workflow-engine/workflow-contracts';
+import { avalancheRuntime, AVALANCHE_MAINNET_RPC_METHODS } from './avalanche-mainnet.ts';
 import type { CatalogSwapRuntime, Rpc } from './public-testnet-service.ts';
 import { robinhoodRuntime, robinhoodSwapRuntime, ROBINHOOD_LIQUIDITY_RPC_METHODS, ROBINHOOD_MAINNET_RPC_METHODS } from './robinhood-mainnet.ts';
 import { baseRuntime, baseSwapRuntime, BASE_LIQUIDITY_RPC_METHODS, BASE_MAINNET_RPC_METHODS } from './base-mainnet.ts';
@@ -19,7 +21,7 @@ import { ethereumRuntime, ethereumSwapRuntime, ETHEREUM_LIQUIDITY_RPC_METHODS, E
 type Env = Readonly<Record<string, string | undefined>>;
 export type CatalogNetworkId = EvmNetworkKey;
 /** The name a network's cloud flows start with. */
-type FlowPrefix = 'robinhood' | 'base' | 'arbitrum' | 'ethereum';
+type FlowPrefix = 'robinhood' | 'base' | 'arbitrum' | 'ethereum' | 'avalanche';
 export type CatalogNetworkMode = 'live' | 'harness' | 'off';
 export type CatalogNetworkRuntime = {
   readonly id: CatalogNetworkId; readonly name: string; readonly chain: string; readonly chainId: number;
@@ -40,10 +42,10 @@ export type CatalogNetworkRuntime = {
   readonly disabledCode: string; readonly storageCode: string; readonly catalogUnavailableCode: string;
   /** The local journal root of the in-process actions (each capability has its own subdirectory). */
   readonly journalEnv: string;
-  /** Run namespaces; `lending` is null where the network has no Aave profile. */
-  readonly prefixes: { readonly swap: 'rhs' | 'bas' | 'ars' | 'ets'; readonly transfer: 'rht' | 'bat' | 'art' | 'ett'; readonly liquidity: 'rhlp' | 'balp' | 'arlp' | 'etlp'; readonly lending: 'baave' | 'araave' | 'etaave' | null };
+  /** Run namespaces; `lending` is null where the network has no Aave profile, and `liquidity` where it has no certified liquidity. */
+  readonly prefixes: { readonly swap: 'rhs' | 'bas' | 'ars' | 'ets' | 'avs'; readonly transfer: 'rht' | 'bat' | 'art' | 'ett' | 'avt'; readonly liquidity: 'rhlp' | 'balp' | 'arlp' | 'etlp' | null; readonly lending: 'baave' | 'araave' | 'etaave' | 'avaave' | null };
   /** Cloud flow names of each capability. */
-  readonly flows: { readonly swap: `${FlowPrefix}-swap`; readonly transfer: `${FlowPrefix}-mainnet-transfer`; readonly liquidity: `${FlowPrefix}-liquidity`;
+  readonly flows: { readonly swap: `${FlowPrefix}-swap`; readonly transfer: `${FlowPrefix}-mainnet-transfer`; readonly liquidity: `${Exclude<FlowPrefix, 'avalanche'>}-liquidity` | null;
     readonly lending: `${Exclude<FlowPrefix, 'robinhood'>}-aave` | null };
 };
 /** What one network's adapter brings. Its gates' names, codes and journal follow from the configuration name of its profile. */
@@ -55,7 +57,7 @@ function catalogNetwork(id: CatalogNetworkId, { runtime, swapRuntime, methods, l
   return Object.freeze({ id, name, chain, chainId, mode: runtime.mode, ownerExecutionEnabled: runtime.ownerExecutionEnabled, rpc: runtime.rpc, endpoint: runtime.endpoint,
     rpcMethods: methods, liquidityRpcMethods: liquidityMethods, catalogFor: runtime.catalogFor, authoringCatalog: runtime.authoringCatalog, swapRuntime,
     disabledCode: `${configuration}_MAINNET_NOT_ENABLED`, storageCode: `${configuration}_STORAGE_NOT_CONFIGURED`, catalogUnavailableCode: catalogUnavailableCode ?? `${configuration}_TOKEN_LIST_UNAVAILABLE`,
-    journalEnv: `GRYLOO_${configuration}_JOURNAL`, prefixes: Object.freeze(prefixes), flows: Object.freeze({ swap: `${flow}-swap`, transfer: `${flow}-mainnet-transfer`, liquidity: `${flow}-liquidity`, lending }) });
+    journalEnv: `GRYLOO_${configuration}_JOURNAL`, prefixes: Object.freeze(prefixes), flows: Object.freeze({ swap: `${flow}-swap`, transfer: `${flow}-mainnet-transfer`, liquidity: flow === 'avalanche' ? null : `${flow}-liquidity`, lending }) });
 }
 
 export const CATALOG_NETWORKS: Readonly<Record<CatalogNetworkId, CatalogNetworkRuntime>> = Object.freeze({
@@ -67,7 +69,14 @@ export const CATALOG_NETWORKS: Readonly<Record<CatalogNetworkId, CatalogNetworkR
     prefixes: { swap: 'ars', transfer: 'art', liquidity: 'arlp', lending: 'araave' }, flow: 'arbitrum', lending: 'arbitrum-aave' }),
   ethereum: catalogNetwork('ethereum', { runtime: ethereumRuntime, swapRuntime: ethereumSwapRuntime, methods: ETHEREUM_MAINNET_RPC_METHODS, liquidityMethods: ETHEREUM_LIQUIDITY_RPC_METHODS,
     prefixes: { swap: 'ets', transfer: 'ett', liquidity: 'etlp', lending: 'etaave' }, flow: 'ethereum', lending: 'ethereum-aave' }),
+  // BUILD-FLOFI-AVALANCHE-001: absent unless the build registers the network, so the record has it only then.
+  ...(AVALANCHE_REGISTERED ? { avalanche: avalancheNetwork() } : {}) as { avalanche: CatalogNetworkRuntime },
 });
+function avalancheNetwork(): CatalogNetworkRuntime {
+  const runtime = avalancheRuntime();
+  return catalogNetwork('avalanche', { runtime, swapRuntime: runtime.swapRuntime, methods: AVALANCHE_MAINNET_RPC_METHODS, liquidityMethods: AVALANCHE_MAINNET_RPC_METHODS,
+    prefixes: { swap: 'avs', transfer: 'avt', liquidity: null, lending: 'avaave' }, flow: 'avalanche', lending: 'avalanche-aave' });
+}
 export const CATALOG_NETWORK_IDS: readonly CatalogNetworkId[] = Object.freeze(Object.keys(CATALOG_NETWORKS) as CatalogNetworkId[]);
 
 /** The catalog network of a CAIP-2 chain or chain id, or null. */

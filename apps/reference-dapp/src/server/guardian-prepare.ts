@@ -11,7 +11,8 @@
  * It picks nothing for its owner. A loan with several debts, an account with several deposits and a token whose other markets are on other networks are answered with the
  * choices and what each one takes, unless only one of them can do it. When a wallet cannot pay, what is missing is a figure, and no step is invented to find the money.
  */
-import { AAVE_V3_MARKETS, aaveReserveProfile, solanaLendingAssetOf, solanaLendingMarketById, SOLANA_MAINNET_CHAIN, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
+import { aaveReserveProfile, solanaLendingAssetOf, solanaLendingMarketById, SOLANA_MAINNET_CHAIN, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
+import { AUTOMATION_AAVE_MARKETS } from '../domain/automation-markets.ts';
 import type { AaveMarketCatalog } from '@defi-workflow-engine/reference-compiler';
 import type { Rate } from '../automations/condition-observer.ts';
 import { compareDecimals } from '../automations/decimal.ts';
@@ -80,7 +81,7 @@ function reserveToken(chain: string, address: string): DraftToken {
 const readLending = (context: Preparation): Promise<Lending> => context.target.protocol === 'Aave V3' ? readAave(context) : readSolana(context);
 async function readAave({ reads, target, chain }: Preparation): Promise<Lending> {
   // A wallet has one Aave account on each network.
-  if (target.positionId !== `${chain}:Aave V3` || !AAVE_V3_MARKETS.some(market => market.chain === chain)) return refuse('GUARDIAN_PREPARE_TARGET_INVALID');
+  if (target.positionId !== `${chain}:Aave V3` || !AUTOMATION_AAVE_MARKETS.some(market => market.chain === chain)) return refuse('GUARDIAN_PREPARE_TARGET_INVALID');
   const aave = await reads.aave(chain), loan = aaveLoan(aave), view = loan.ok ? loan.view : refuse(loan.code);
   if (!view.debts.length && !view.collateral.length && !view.idle.length) return refuse('GUARDIAN_PREPARE_POSITION_NOT_FOUND');
   return { view, observedAt: aave.observedAt, aave, solana: null, tokenOf: item => reserveToken(chain, item.address), placeOf: () => aavePlace(chain),
@@ -167,7 +168,7 @@ async function withdraw(context: Preparation): Promise<PreparedWorkflowView> {
 type MarketPlace = { readonly chain: string; readonly token: DraftToken; readonly place: LendingPlace };
 type Destination = MarketPlace & { readonly market: YieldMarket };
 /** Every network a deposit could go to, by the registry alone. */
-const LENDING_NETWORKS: readonly string[] = [...AAVE_V3_MARKETS.flatMap(market => networkIdentity(market.chain)?.key ?? []), 'solana'];
+const LENDING_NETWORKS: readonly string[] = [...AUTOMATION_AAVE_MARKETS.flatMap(market => networkIdentity(market.chain)?.key ?? []), 'solana'];
 function placeOf(id: string): MarketPlace | null {
   const ref = parseYieldMarketId(id);
   if (ref?.kind === 'AAVE') {

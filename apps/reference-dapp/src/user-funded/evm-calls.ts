@@ -18,8 +18,8 @@
  *   repay     [approve(Pool, amount)] · Pool.repay(asset, amount, VARIABLE, OWNER) — a PARTIAL repayment of the owner's own variable debt, as the
  *             owner-signed Repay flow requires (`REPAY_PARTIAL_DEBT_REQUIRED`): the amount must be below the debt read now (plus anything the
  *             same batch borrows first), so Aave pulls exactly the amount and no approval is left over
- *   withdraw  Pool.withdraw(asset, amount, OWNER) — exact amount to the owner; the whole-batch simulation proves the owner's health factor stays
- *             at least 2.0 afterwards (the owner-signed Withdraw flow's minimum, `WITHDRAW_UNSAFE_HEALTH_FACTOR`)
+ *   withdraw  Pool.withdraw(asset, amount, OWNER) — exact amount to the owner; the whole-batch simulation proves that taking out collateral
+ *             leaves a health factor of at least 2.0 (the owner-signed Withdraw flow's minimum, `WITHDRAW_UNSAFE_HEALTH_FACTOR`)
  *   transfer  ERC20.transfer(recipient, amount) or a native value transfer to the recipient the owner authored (or the owner itself); an ERC-20
  *             only of a token a batched swap may spend (never a Stock Token), verified on chain the same way first; a native value transfer
  *             only to the owner or to a recipient without code (read first; the owner-signed native transfer's EOA rule)

@@ -52,6 +52,7 @@ export const preservedValues = new Set<string>([
   "Arbitrum (42161)",
   "Robinhood",
   "Robinhood Chain",
+  "Avalanche",
   "·",
   "wei",
   "Ethereum",

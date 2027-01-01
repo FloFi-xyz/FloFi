@@ -15,6 +15,7 @@
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import { translate } from '../i18n/translate.ts';
 import { visualFence, visualLabel, visualPlaceholders, type VisualFigure } from './copilot-visuals.ts';
+import { withAvalanche } from './coin-words.ts';
 import { markdownText, shownInert, type MarketTokenRef } from './market-intelligence-chat.ts';
 import { networkIdentity } from './network-registry.ts';
 import { centsText, signedCents } from './portfolio-intelligence.ts';
@@ -527,6 +528,8 @@ const isWhole = (report: PortfolioReport, part: PortfolioPart, scope: PortfolioS
 export function portfolioReportText(asked: PortfolioScopeAsk, report: PortfolioReport, language: Language, place: PortfolioPlace): string {
   // A deployment that has Meteora off scans nothing of it. "You have none" would then be a guess.
   if (asked.protocols?.length && asked.protocols.every(name => name === 'Meteora DLMM') && report.snapshot.wallets.some(wallet => wallet.namespace === 'solana') && !report.snapshot.coverage.protocols.some(item => item.protocol === 'Meteora DLMM')) return portfolioUnreadText({ kind: 'PROTOCOL', name: 'Meteora' }, language);
+  // BUILD-FLOFI-AVALANCHE-001: pools of Uniswap on Avalanche are not read at all, so there is nothing to say of them either.
+  if (asked.protocols?.length && asked.protocols.every(name => name === 'Uniswap V3') && asked.networks?.length && asked.networks.every(name => name === 'avalanche')) return portfolioUnreadText({ kind: 'PROTOCOL', name: 'Uniswap V3 · Avalanche' }, language);
   const w: Writer = { language, place, t: (text, ...values) => values.length ? translate(language, text, ...values) : translate(language, text) }, count = report.snapshot.wallets.length;
   // "How much is in wallet 5?" of three: the wallets there are, never an empty total with nothing missing from it.
   const absent = typeof asked.wallet === 'number' && asked.wallet > count ? asked.wallet : null, scope: PortfolioScopeAsk = absent === null ? settled(asked) : { ask: 'WALLETS' }, part = portfolioPart(report.snapshot, scope);
@@ -574,6 +577,6 @@ export const portfolioHeldNowText = (language: Language): string => translate(la
 export const portfolioLineLeftOutText = (language: Language): string => translate(language, 'A token whose name is not safe to send was left out here.');
 /** A network or protocol FloFi does not read, said before any read is made. */
 export function portfolioUnreadText(unread: NonNullable<PortfolioScopeAsk['unread']>, language: Language): string {
-  return unread.kind === 'NETWORK' ? translate(language, 'FloFi does not read balances on {0}. It reads Ethereum, Base, Arbitrum One, Robinhood Chain, Solana and Bitcoin.', unread.name)
+  return unread.kind === 'NETWORK' ? withAvalanche(translate(language, 'FloFi does not read balances on {0}. It reads Ethereum, Base, Arbitrum One, Robinhood Chain, Solana and Bitcoin.', unread.name))
     : translate(language, 'FloFi does not read positions on {0}, so anything you have there is in no total. It reads Aave V3, Uniswap V3, Orca, Raydium, Kamino Lend and Jupiter Lend.', unread.name);
 }

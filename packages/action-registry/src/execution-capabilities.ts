@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import {BITCOIN_MAINNET,isLendingComposition,readLendingComposition} from '@defi-workflow-engine/workflow-contracts';
+import {AVALANCHE_REGISTERED,BITCOIN_MAINNET,isLendingComposition,readLendingComposition} from '@defi-workflow-engine/workflow-contracts';
 import {AAVE_V3_BASE_SEPOLIA as lendingAave} from './aave-v3-testnet.js';
 import {LENDING_BASE_SEPOLIA as lendingUni} from './lending-base-sepolia.js';
 /** BUILD-011D-1: execution support is distinct from declarative action compatibility. */
@@ -192,6 +192,12 @@ for (const chain of ['solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', 'eip155:8453', '
 // native BTC transfer flow (`btcx-` runs): FloFi's own deposit PSBT signed only by the owner's proven Bitcoin wallet, broadcast once, settlement verified
 // on the destination chain. Gated by GRYLOO_BITCOIN_ORIGIN_BRIDGE and the native BTC execution opt-in; none is demonstrated, so no ceiling is claimed.
 add('asset.bridge', 'flofi.router.universal', BITCOIN_MAINNET, 'MAINNET', fork, null, 'DIRECT_TRANSACTION', ['INJECTED_WALLET', 'QUOTE_PROVIDER', 'REVIEWED_ARTIFACTS'], ['A']);
+// BUILD-FLOFI-AVALANCHE-001: Avalanche C-Chain, in the existing engines. Sends, Uniswap v3 swaps and the WAVAX conversion, and Aave V3 are checked with `eth_call` and `eth_estimateGas`, which its
+// nodes have. A bridge that starts there, a liquidity position and a batch are simulated with `eth_simulateV1`, which no endpoint read had, so they have no row. Nothing was run with real
+// funds, so no evidence ceiling is claimed.
+if (AVALANCHE_REGISTERED) for (const [action, adapter] of [['asset.transfer', 'evm.native-transfer'], ['asset.transfer', 'evm.token-transfer'], ['asset.swap.exact-input', 'uniswap.v3'], ['asset.swap.exact-input', 'weth9.wrap'],
+  ['supply', 'aave-v3'], ['borrow', 'aave-v3'], ['repay', 'aave-v3'], ['withdraw', 'aave-v3']] as const)
+  add(action, adapter, 'eip155:43114', 'MAINNET', fork, null, 'DIRECT_TRANSACTION', ['INJECTED_WALLET', 'QUOTE_PROVIDER', 'REVIEWED_ARTIFACTS'], ['A']);
 export const executionCapabilityRegistry: readonly ExecutionCapabilityProfile[] = Object.freeze(rows);
 
 export type CapabilityRuntime = {

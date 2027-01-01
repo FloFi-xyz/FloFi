@@ -229,6 +229,7 @@ export function checkActionCompatibility(
 
 export * from './aave-v3-testnet.js';
 export * from './aave-v3-reserves.generated.js';
+export * from './aave-v3-reserves-avalanche.generated.js';
 export * from './orca-liquidity-devnet.js';
 export * from './orca-liquidity-mainnet.js';
 export * from './orca-liquidity-profiles.js';
@@ -246,9 +247,11 @@ export * from './uniswap-v3-robinhood.js';
 export * from './base-chain.js';
 export * from './base-token-list.js';
 export * from './arbitrum-chain.js';
+export * from './avalanche-chain.js';
 export * from './ethereum-chain.js';
 export * from './ethereum-token-list.js';
 export * from './arbitrum-token-list.js';
+export * from './avalanche-token-list.js';
 export * from './uniswap-token-list.js';
 export * from './token-list-networks.js';
 export * from './evm-network-profiles.js';
@@ -260,6 +263,7 @@ export * from './uniswap-v3-catalog.js';
 export * from './uniswap-v3-base.js';
 export * from './uniswap-catalog-networks.js';
 export * from './uniswap-v3-arbitrum.js';
+export * from './uniswap-v3-avalanche.js';
 
 export * from './uniswap-v3-ethereum.js';
 

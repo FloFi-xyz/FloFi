@@ -12,7 +12,7 @@ import { assertLogName, reentrantLeases, utf8, type ExecutionStorage } from '@de
 import { ETHEREUM_ROUTER_NETWORKS } from '@defi-workflow-engine/action-registry';
 import type { FlowDeps, FlowName } from './flows.ts';
 import { jupiterBuildQuery, jupiterIntent, parseJupiterBuild, readJupiterSlippageRecommendation } from '@defi-workflow-engine/reference-compiler';
-import { hashArtifactBytes, UNIVERSAL_QUOTE_SUBJECTS } from '@defi-workflow-engine/workflow-contracts';
+import { hashArtifactBytes, UNIVERSAL_QUOTE_SUBJECTS, whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 import { createBaseSepoliaReviewContext, validateAuthoringWorkflow } from '@defi-workflow-engine/reference-linter';
 
 export type PreviewPurpose = 'SIMULATION' | 'QUOTE' | 'SLIPPAGE';
@@ -61,6 +61,7 @@ export const PREVIEW_METHODS: Readonly<Partial<Record<FlowName, 'simulate' | 'pr
   // BUILD-BASE-001: Base mainnet (real funds) previews, likewise read-only.
   'arbitrum-swap': 'prepare', 'arbitrum-liquidity': 'simulate', 'base-swap': 'prepare', 'base-liquidity': 'simulate', 'base-aave': 'simulate', 'arbitrum-aave': 'simulate', 'crosschain-router-arbitrum-to-base': 'simulate',
   'ethereum-swap': 'prepare', 'ethereum-liquidity': 'simulate', 'ethereum-aave': 'simulate',
+  ...whereAvalanche(['avalanche-swap', 'prepare'], ['avalanche-aave', 'simulate']).reduce<Partial<Record<FlowName, 'simulate' | 'prepare'>>>((all, [flow, method]) => ({ ...all, [flow as FlowName]: method }), {}),
   // BUILD-SOLANA-TRANSFER-UX-001: Solana transfer previews are the same read-only simulations.
   'solana-transfer': 'simulate', 'solana-devnet-transfer': 'simulate',
   // BUILD-CROSSCHAIN-UNIVERSAL-001: the universal router's preview is its unchanged read-only simulation (nothing persisted, signed or sent).

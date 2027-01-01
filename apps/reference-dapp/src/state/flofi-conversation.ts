@@ -107,6 +107,7 @@ import { composerActions } from '../domain/composer-presentation';
 import { projectCanvasAction } from '../domain/canvas-lifecycle';
 import { currentExecution, isFinalExecutionResult, unsentRefreshable } from '../domain/execution-result';
 import { STEPS_COMPLETED } from '../domain/workflow-progress';
+import { executionConfirmation, executionEffect } from '../domain/execution-confirmation';
 import { OWNER_ACTIVE_RUN_PHASES, REPORTED_RUN_OUTCOMES, runConfirmation, runOutcome, sentAny, type RunOutcome } from '../domain/run-confirmation';
 import { JUPITER_PERPS_FINAL_STATUSES, jupiterPerpsConfirmation, jupiterPerpsPositionsPrompt } from '../domain/jupiter-perps-lifecycle';
 import type { RunView } from '../workflow-runs/service';
@@ -1505,10 +1506,10 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       { review, ...notes(language, c), question: sequence ? c.confirmStep(sequence.current, sequence.total) : requoted ? c.confirmUpdated : c.confirmWorkflow, options: [c.confirmYes, c.confirmNo] }]);
   }
   /** P0 hotfix: a finished step-by-step workflow is Completed with every step and what its reconciled record proves it delivered. */
-  function completedSequenceText(language: ConversationLanguage, sequence: NonNullable<ConversationBridge['sequence']>): string {
+  function completedSequenceText(language: ConversationLanguage, sequence: NonNullable<ConversationBridge['sequence']>, /** What the last step did, said after it in place of its delivery. */ last: string | null = null): string {
     const c = conversationCopy(language);
-    const delivered = sequence.steps.filter(step => step.delivered).map(step => c.stepDelivered(step.number, translate(language, step.action), shownAmount(step.delivered!, language)));
-    return [c.workflowCompleted(sequence.total), ...delivered].join(' ');
+    const delivered = sequence.steps.filter(step => step.delivered && !(last && step.number === sequence.total)).map(step => c.stepDelivered(step.number, translate(language, step.action), shownAmount(step.delivered!, language)));
+    return [c.workflowCompleted(sequence.total), ...delivered, ...last ? [last] : []].join(' ');
   }
   /** A run of this workflow is open (not final), its wallet is being asked, or a step-by-step workflow is between its steps. */
   function workflowExecuting(view: ConversationBridge): boolean {
@@ -2126,8 +2127,10 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         // the shell records this step's reconciled delivery (`handover`); a step that did not complete stops the sequence there.
         const sequence = bridge.sequence;
         if (sequence && phase === 'COMPLETED' && sequence.current < sequence.total) { handover.current = { scope: followed.scope, language, from: sequence.current, waiting: false }; setTick(n => n + 1); return; }
-        if (sequence && phase === 'COMPLETED') { offerNextSteps(followed.scope, language, language => [completedSequenceText(language, sequence), [], explorer(language)], true); return; }
-        if (!sequence && phase === 'COMPLETED' && view.final) { offerNextSteps(followed.scope, language, (language, c) => [status(language), [c.finished], explorer(language)]); return; }
+        if (sequence && phase === 'COMPLETED') { offerNextSteps(followed.scope, language, language => [completedSequenceText(language, sequence, executionEffect(live, language)), [], explorer(language)], true); return; }
+        if (!sequence && phase === 'COMPLETED' && view.final) { offerNextSteps(followed.scope, language, (language, c) => { const did = executionConfirmation(live, language);
+          // What the record still asks of the owner (an allowance that remains) is part of the status sentence: said beside the other one too.
+          return [did ?? status(language), did ? (live.evidence?.attention ?? []).map(item => translate(language, item)) : [c.finished], explorer(language)]; }); return; }
         const startNew = view.final && Boolean(bridge.startNewWorkflow);
         say(followed.scope, language, (language, c) => [status(language), { ...sequence ? { notes: [c.stepStopped(sequence.current, sequence.total)] } : startNew ? { notes: [c.finished] } : {},
           ...startNew ? { options: [c.startNew] } : {}, ...pages.length ? { explorer: explorer(language) } : {} }]);
@@ -2627,7 +2630,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     pendingBudget.current = null;
     const sourceAnswer = requested && Object.values(UNIVERSAL_NETWORKS).find(n => n.source &&
       (n.name.toLowerCase() === text.toLowerCase() || n.key === text.toLowerCase() || n.key === 'arbitrum-one' && /^arbitrum$/i.test(text)));
-    const purchase = requested && sourceAnswer && sourceAnswer.key !== 'bitcoin' ? { ...requested, source: sourceAnswer.key } : !exactCommand && reads && purchaseBudget(text, selectedWallet === 'solana' ? 'solana' : bridge.walletNetwork ?? (wallet.chainId ? 'eip155:' + Number(wallet.chainId) : null));
+    const purchase = requested && sourceAnswer && sourceAnswer.key !== 'bitcoin' && sourceAnswer.key !== 'avalanche' ? { ...requested, source: sourceAnswer.key } : !exactCommand && reads && purchaseBudget(text, selectedWallet === 'solana' ? 'solana' : bridge.walletNetwork ?? (wallet.chainId ? 'eip155:' + Number(wallet.chainId) : null));
     if (purchase) {
       buyBitcoin.current = null; setDestination(null); copilot.reset();
       if (!purchase.source && !purchase.ambiguous) pendingBudget.current = purchase;

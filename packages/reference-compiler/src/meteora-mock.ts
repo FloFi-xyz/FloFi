@@ -148,7 +148,10 @@ export function createMockedMeteoraChain(options: MockedMeteoraOptions = {}) {
     fault('InvalidInstructionData');
   }
   function execute(w: World, instructions: SolanaInstruction[], payer: string, signers: number): { err: unknown; fee: bigint; units: number; logs: string[]; inner: Inner[] } {
-    const fee = 5_000n * BigInt(signers), logs: string[] = [], inner: Inner[] = [];
+    // Like the runtime: 5,000 lamports per signature plus the priority fee, compute-unit price × requested limit (rounded up).
+    const budget = (op: number) => instructions.find(i => i.programId === P.computeBudget && i.data[0] === op), limit = budget(2), price = budget(3);
+    const units = limit ? BigInt(new DataView(limit.data.buffer, limit.data.byteOffset).getUint32(1, true)) : 1_400_000n;
+    const fee = 5_000n * BigInt(signers) + (price ? (units * readU64(price.data, 1) + 999_999n) / 1_000_000n : 0n), logs: string[] = [], inner: Inner[] = [];
     if ((w.lamports.get(payer) ?? 0n) < fee) return { err: 'InsufficientFundsForFee', fee, units: 0, logs, inner };
     w.lamports.set(payer, w.lamports.get(payer)! - fee);
     let failed: unknown = null;

@@ -28,6 +28,13 @@ export function Amount({ row }: { row: ReceiptValue }) {
   return <TokenAmountText className="execution-receipt-amount" value={t(row.value)}/>;
 }
 
+/** KAN-122: another view of an amount already shown, on demand. */
+export function ReceiptDetails({ rows }: { rows: readonly ReceiptValue[] }) {
+  const { t } = useLocale(), details = rows.filter(row => row.detail);
+  return details.length > 0 && <details className="execution-receipt-more"><summary>{t('View details')}</summary>
+    <dl className="execution-receipt-facts">{details.map(row => <div key={`${row.label}:${row.value}`}><dt>{t(row.label, ...row.args ?? [])}</dt><dd><Amount row={row}/></dd></div>)}</dl></details>;
+}
+
 export function TransactionLink({ link }: { link: ReceiptLink }) {
   const { t } = useLocale();
   if (!link.explorer) return null;
@@ -43,7 +50,7 @@ export function ExecutionReceipt({ view, execute }: { view: DashboardRunView; ex
   const title = receipt.titleIsAction ? t(receipt.title) : receipt.title;
   const when = receiptDate(receipt.at, language === 'PT' ? 'PT' : 'EN');
   const sent = receipt.values.filter(row => ['You sent', 'You supplied', 'Configured amount'].includes(row.label));
-  const results = receipt.values.filter(row => !sent.includes(row));
+  const results = receipt.values.filter(row => !sent.includes(row) && !row.detail);
   return <section className="panel execution-receipt" aria-labelledby="execution-receipt-title" data-tone={receipt.tone} data-steps={receipt.steps.length || 1}>
     <header className="execution-receipt-head">
       <span className="execution-receipt-icon" aria-hidden="true"><ActionIcon action={receipt.titleIsAction ? ICON[receipt.title] ?? 'action' : 'action'}/></span>
@@ -63,13 +70,15 @@ export function ExecutionReceipt({ view, execute }: { view: DashboardRunView; ex
       {[...sent, ...results].map(row => <div key={`${row.label}:${row.value}`} data-observed={row.observed || undefined}>
         <dt>{t(row.label, ...row.args ?? [])}</dt><dd><Amount row={row}/></dd></div>)}
     </dl>}
+    <ReceiptDetails rows={receipt.values}/>
     {receipt.steps.length > 0 && <ol className="execution-receipt-steps" aria-label={t('Steps')}>{receipt.steps.map(step => <li key={step.number} data-tone={step.tone}>
       <span className="execution-receipt-step-number" aria-hidden="true">{step.number}</span>
       <div className="execution-receipt-step-body">
         <p className="execution-receipt-step-head"><strong>{t(step.action)}</strong><span className="execution-receipt-step-network"> · {t(step.network)}</span>
           <span className="execution-receipt-step-status" data-tone={step.tone}>{t(step.status)}</span></p>
-        {step.values.length > 0 && <dl className="execution-receipt-step-values">{step.values.map(row => <div key={`${row.label}:${row.value}`} data-observed={row.observed || undefined}>
+        {step.values.length > 0 && <dl className="execution-receipt-step-values">{step.values.filter(row => !row.detail).map(row => <div key={`${row.label}:${row.value}`} data-observed={row.observed || undefined}>
           <dt>{t(row.label, ...row.args ?? [])}</dt><dd><Amount row={row}/></dd></div>)}</dl>}
+        <ReceiptDetails rows={step.values}/>
         {step.recipient && <p className="execution-receipt-step-recipient">{t('Recipient')}: <CopyValue value={step.recipient} shown={shortAddress(step.recipient)} label="Recipient" step={step.number}/></p>}
         {step.transaction && <TransactionLink link={step.transaction}/>}
         {step.settlementTransaction && <TransactionLink link={step.settlementTransaction}/>}

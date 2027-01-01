@@ -14,7 +14,7 @@
  */
 import type { Workflow } from './initial-workflow';
 import { lookupAsset } from './intelligence/asset-resolution';
-import { platformFeeAmount } from '../platform-fee/policy';
+import { feeOnTopOf } from '../platform-fee/networks';
 import type { FeeWay } from './network-fees';
 import { nativeCoinOf, networkIdentity, type NetworkIdentity } from './network-registry';
 import { exactAmount } from './node-declaration';
@@ -63,7 +63,8 @@ function recipientOf(node: Node): string | null | undefined {
   return typeof address === 'string' && address ? canonical(address) : undefined;
 }
 /** FloFi's fee where it is added on top of what the step sends. Counted whether or not this deployment collects it now: it is a most. */
-const onTop = (action: TermAction, units: bigint): bigint => action === 'TRANSFER' ? platformFeeAmount(units) : 0n;
+const feeIn = (asset: string, units: bigint): bigint => feeOnTopOf(units, networkIdentity(asset.slice(0, asset.indexOf(':')))?.chain ?? '');
+const onTop = (action: TermAction, asset: string, units: bigint): bigint => action === 'TRANSFER' ? feeIn(asset, units) : 0n;
 const positive = (units: bigint) => units > 0n ? units : 0n;
 
 /**
@@ -95,7 +96,7 @@ export function authorizationTerms(workflow: Workflow, wallets: TermWallets, sho
       take(amount, coming === undefined ? units : exact ? positive(units - (coming ?? 0n)) : 0n);
       if (coming !== undefined) arrived.delete(amount.asset);
       // BUILD-FLOFI-HARDENING-002: FloFi's fee is added on top of a payment, which reaches whom it pays whole, and leaves the same balance. In every other step it is inside the amount.
-      take(amount, onTop(action, units));
+      take(amount, onTop(action, amount.asset, units));
     }
     if (brought && ownerReceives) { const before = arrived.get(brought.asset), least = figures ? BigInt(figures.least) : null; arrived.set(brought.asset, before === null || least === null ? null : (before ?? 0n) + least); }
     for (const chain of [network, ...brought ? [brought.network] : []]) if (/^(?:solana|eip155):/.test(chain.chain)) used.add(chain.chain.startsWith('solana:') ? 'solana' : 'eip155');
@@ -145,7 +146,7 @@ export function termsText(terms: AuthorizationTerms): string {
 export function provenSpend(terms: AuthorizationTerms): bigint {
   const { limit } = terms, last = terms.steps.at(-1);
   if (!limit || !last) return 0n;
-  return last.spends.filter(item => item.asset === limit.asset).reduce((sum, item) => sum + BigInt(item.units) + onTop(last.action, BigInt(item.units)), 0n)
+  return last.spends.filter(item => item.asset === limit.asset).reduce((sum, item) => sum + BigInt(item.units) + onTop(last.action, item.asset, BigInt(item.units)), 0n)
     + terms.fees.filter(fee => fee.asset === limit.asset && fee.most !== null).reduce((sum, fee) => sum + BigInt(fee.most!), 0n);
 }
 /**
@@ -182,7 +183,7 @@ export function changesOf(terms: AuthorizationTerms, prepared: PreparedTerms): r
   // FloFi's fee is of what the steps spend of an asset together, at the rate that was shown, and in no other asset: more than that was never agreed to.
   for (const { asset, units } of prepared.platform ?? []) {
     const spent = prepared.steps.reduce((sum, { index }) => sum + terms.steps[index]!.spends.filter(item => item.asset === asset).reduce((part, item) => part + BigInt(item.units), 0n), 0n);
-    if (BigInt(units) > platformFeeAmount(spent)) return 'MISMATCH';
+    if (BigInt(units) > feeIn(asset, spent)) return 'MISMATCH';
   }
   const { fee } = prepared, first = prepared.steps[0]?.index, through = prepared.steps.at(-1)?.index;
   if (fee && first !== undefined && through !== undefined) {

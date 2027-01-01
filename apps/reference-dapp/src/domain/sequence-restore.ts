@@ -9,7 +9,6 @@
  * step that cannot be proven ends the restored history, so a completed financial action is never offered again and nothing unproven is ever
  * treated as done. Pure apart from the injected reader.
  */
-import { restoredSupply } from './aave-receipt';
 import { evmNativeNetwork } from '@defi-workflow-engine/workflow-contracts';
 import { creditAllows, creditedRecord, exactSpend, type DeliveryCredit } from './delivery-credit.ts';
 import { boundAmount, deliveredByRecord, fundingAllocations, mayComplete, sameStepNode, SEQUENCE_RUNTIMES, type CompletedStep, type WorkflowSequence } from './workflow-sequence';
@@ -216,13 +215,15 @@ export function ownerByRecord(kind: string, record: unknown): string | null {
 export function payerByRecord(kind: string, record: unknown): string | null {
   return kind === 'universal' ? isObject(record) && typeof record.owner === 'string' ? record.owner : null : ownerByRecord(kind, record);
 }
+type ReceiptOf = (kind: string, record: unknown, step: { readonly nodeId: string; readonly runKey: string; readonly owner: string | null }, card: Workflow) => unknown;
 /**
  * The longest prefix of `stored` that the runtimes' durable records prove for this exact workflow and sequence. Allocations, owners and delivered
  * amounts are recomputed; a delivered amount that differs from the pointer's, or that a later step needs but the record does not prove, stops
  * the restoration there. `unreadable` is true when it stopped because a record could not be read (retry; never treat the step as new).
  */
 export async function proveCompletions(stored: readonly StoredCompletion[], workflow: Workflow, sequence: WorkflowSequence | null,
-  read: RecordReader, /** The step after them has a run of its own: a credit that only grew old still stands. */ goneOn = false): Promise<{ readonly proven: CompletedStep[]; readonly unreadable: boolean;
+  read: RecordReader, /** The step after them has a run of its own: a credit that only grew old still stands. */ goneOn = false,
+  /** KAN-163: what the page shows of a proven step's record (`step-receipt.ts`). Given by the page alone: this module is read by the channels and the agent too, which show none. */ receiptOf: ReceiptOf | null = null): Promise<{ readonly proven: CompletedStep[]; readonly unreadable: boolean;
   /** Whether the run of the record it stopped at is still open; absent when that record could not be read, which says nothing about it. */ readonly open?: boolean;
   /** KAN-126: the record permits fresh simulation after non-execution or a proven full refund. */ readonly released?: true; readonly refund?: RefundState;
   /** The record it stopped at opens only with its own wallet's sign-in, or will not end by itself without it; absent when the read itself failed. */ readonly signIn?: true }> {
@@ -269,9 +270,8 @@ export async function proveCompletions(stored: readonly StoredCompletion[], work
       if (item.kind === 'universal' && mismatch && received !== null) return { proven, unreadable: true };
       if (item.kind !== 'universal') return { proven, unreadable: true };
     }
-    const supplyReceipt = item.kind === 'supply' && owner && node.actionType === 'supply' && step.input
-      ? restoredSupply(record, item.runKey, step.chainId, step.input.address) : null;
-    proven.push({ ...supplyReceipt ? { supplyReceipt } : {}, nodeId: item.nodeId, node: item.node, received, runKey: item.runKey, kind: item.kind, ...owner ? { owner } : {}, allocations: fundingAllocations(step, proven) });
+    const receipt = receiptOf?.(item.kind, record, { nodeId: item.nodeId, runKey: item.runKey, owner: payerByRecord(item.kind, record) }, step.projection);
+    proven.push({ ...receipt ? { receipt } : {}, nodeId: item.nodeId, node: item.node, received, runKey: item.runKey, kind: item.kind, ...owner ? { owner } : {}, allocations: fundingAllocations(step, proven) });
   }
   return { proven, unreadable: false };
 }

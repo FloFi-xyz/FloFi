@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { ETHEREUM_BASE_ASSETS, EVM_NETWORKS, JUPITER_SOLANA_MAINNET, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
-import { ETHER, evmNativeNetwork } from '@defi-workflow-engine/workflow-contracts';
+import { ETHER, evmNativeNetwork, whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 import { networkIdentity } from './network-registry.ts';
 
-export const DISPLAY_PRICE_ASSETS = ['ETH', 'SOL', 'USDC', 'USDT'] as const;
-export type DisplayPriceAsset = (typeof DISPLAY_PRICE_ASSETS)[number];
+export type DisplayPriceAsset = 'ETH' | 'SOL' | 'USDC' | 'USDT' | 'AVAX';
+/** AVAX only where the build registers Avalanche C-Chain, and only from a feed the deployment names. */
+export const DISPLAY_PRICE_ASSETS: readonly DisplayPriceAsset[] = Object.freeze<DisplayPriceAsset[]>(['ETH', 'SOL', 'USDC', 'USDT', ...whereAvalanche('AVAX' as const)]);
 const isDisplayPriceAsset = (value: string | null): value is DisplayPriceAsset => (DISPLAY_PRICE_ASSETS as readonly (string | null)[]).includes(value);
 export const ETHEREUM_USDT = '0xdac17f958d2ee523a2206206994597c13d831ec7';
 /** Issuer-canonical stablecoins. The same symbol at another address says nothing about the asset's value. */

@@ -209,6 +209,32 @@ test('Solana USDC → Base: routes found, Review, one Solana signature, FloFi br
   networkGuard.assertClean();
 });
 
+test('KAN-163: a completed bridge opened again states the fee the network charged, once, and is not offered as new', async ({ page, networkGuard }) => {
+  test.setTimeout(120_000);
+  await installSolanaWallet(page, wallets.solana, { chains: ['solana:mainnet'], signMessage: true }); await installEvmWallet(page, wallets.evm);
+  await authorByChat(page, 'bridge 25 USDC from Solana to Base');
+  const workflow = JSON.parse(await readWorkflowIr(page)) as SemanticWorkflow;
+  await page.getByRole('button', { name: 'Simulate workflow' }).click(); await openSimulationDetails(page); await connectAndSignIn(page);
+  await panel(page).getByRole('button', { name: 'Get route and simulate' }).click(); await expect(panel(page)).toContainText('Guaranteed minimum');
+  const orderId = /order\s+(0x[0-9a-fA-F]{64})/.exec((await panel(page).textContent()) ?? '')?.[1];
+  await acceptAndExecute(page); await expect(panel(page).getByText('Working…')).toHaveCount(0);
+  await observeUntil(page, async () => (await panel(page).textContent())?.includes('Deposit confirmed on Solana (final)') ?? false);
+  await control('MOCK_fill', [{ orderId }]); await observeUntil(page, () => panel(page).getByRole('region', { name: 'Bridge result' }).isVisible());
+  await expect(panel(page).getByRole('region', { name: 'Bridge result' })).toContainText('Verified on both chains.');
+  await expect.poll(() => page.evaluate(key => localStorage.getItem(key), SEQUENCE_RUN_STORAGE_KEY + workflow.workflowId)).toContain('xuni-');
+  // The product's own page, opened on the same plan after the run ended (as in the fast continuation test below).
+  const conversation = newConversationId(), tab = memory(), app = page.locator('[data-appv2]');
+  persistEditor(tab, workflow as never, true, undefined, `guest|${conversation}`); tab.setItem('flofi:v2-remembered:v1', JSON.stringify({ scope: 'guest', conversation, kept: false }));
+  await page.goto('/app'); await page.goto('/flofi-logo.png');
+  await page.evaluate(own => { sessionStorage.clear(); for (const [key, value] of own) sessionStorage.setItem(key, value); }, [...tab.data]); await page.goBack();
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 }); if (width === 390) await page.reload();
+    await expect(app.getByText('Network fee', { exact: true })).toHaveCount(1, { timeout: 30_000 }); await expect(app.getByText(/Simulate (?:workflow|again)/)).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true); await page.screenshot({ path: test.info().outputPath(`completed-${width}.png`), fullPage: true });
+  }
+  expect(await counters()).toEqual({ solanaSends: 1, evmSends: 0 }); networkGuard.assertClean();
+});
+
 test('a Phantom wallet that adds its verified Lighthouse protections still signs the reviewed deposit; FloFi broadcasts it once', async ({ page }) => {
   await installSolanaWallet(page, wallets.solana, { chains: ['solana:mainnet'], signMessage: true, lighthouse: true });
   await installEvmWallet(page, wallets.evm);

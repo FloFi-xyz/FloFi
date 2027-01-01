@@ -14,16 +14,21 @@ import { base64ToBytes, bytesToBase64, signWithSolanaWallet, type SolanaSession 
  * owner is the connected wallet.
  */
 export type PositionMintSigner = { readonly address: string; sign(message: Uint8Array): Promise<Uint8Array> };
-export async function createPositionMintSigner(subtle: SubtleCrypto = globalThis.crypto.subtle): Promise<PositionMintSigner> {
+export const createPositionMintSigner = (subtle: SubtleCrypto = globalThis.crypto.subtle): Promise<PositionMintSigner> => createOneUseSigner('ORCA_LIQUIDITY_POSITION', subtle);
+/**
+ * The same key for the other Solana account a reviewed transaction creates at a fresh address: the CCTP message account of a Mayan deposit (KAN-164). It
+ * pays nothing, owns nothing and signs one message; `prefix` names its refusals.
+ */
+export async function createOneUseSigner(prefix: 'ORCA_LIQUIDITY_POSITION' | 'UNIVERSAL_MESSAGE', subtle: SubtleCrypto = globalThis.crypto.subtle): Promise<PositionMintSigner> {
   const pair = await subtle.generateKey({ name: 'Ed25519' }, false, ['sign', 'verify']) as CryptoKeyPair;
-  if (pair.privateKey.extractable) throw new Error('ORCA_LIQUIDITY_POSITION_KEY_EXTRACTABLE');
+  if (pair.privateKey.extractable) throw new Error(`${prefix}_KEY_EXTRACTABLE`);
   const address = base58Encode(new Uint8Array(await subtle.exportKey('raw', pair.publicKey)));
   let used = false;
   return { address, async sign(message: Uint8Array) {
-    if (used) throw new Error('ORCA_LIQUIDITY_POSITION_KEY_ALREADY_USED');
+    if (used) throw new Error(`${prefix}_KEY_ALREADY_USED`);
     used = true;
     const signature = new Uint8Array(await subtle.sign({ name: 'Ed25519' }, pair.privateKey, Uint8Array.from(message)));
-    if (signature.length !== 64) throw new Error('ORCA_LIQUIDITY_POSITION_SIGNATURE_INVALID');
+    if (signature.length !== 64) throw new Error(`${prefix}_SIGNATURE_INVALID`);
     return signature;
   } };
 }
@@ -53,4 +58,14 @@ export async function signOrcaLiquidityTransaction(session: SolanaSession, unsig
   if (signers.length !== 2 || !mintSigner || mintSigner.address !== signers[1]) throw new Error('ORCA_LIQUIDITY_POSITION_KEY_UNAVAILABLE');
   const signature = await mintSigner.sign(parsed.message);
   return bytesToBase64(serializeSignedTransaction([parsed.signatures[0]!, signature], parsed.message));
+}
+/**
+ * KAN-164: a Mayan deposit, wallet first. Phantom asks to be the first signer, so that it can check the transaction and add its own protections; one that
+ * another key signed before it may be shown as unsafe. The message account signs in its own slot, over exactly what the wallet returned, and only when that is
+ * the reviewed message or it plus verified Lighthouse assertions. Anything else goes back without it: the server refuses it, says what changed, and sends nothing.
+ */
+export async function signWithMessageAccount(session: SolanaSession, unsignedTransaction: string, reviewedMessage: string, messageAccount: PositionMintSigner, assertCurrent?: () => void): Promise<string> {
+  const walletSigned = await signWithSolanaWallet(session, unsignedTransaction, 'UNIVERSAL', assertCurrent), parsed = parseTransaction(base64ToBytes(walletSigned));
+  if (parsed.signatures.length !== 2 || !reviewedOrGuarded(parsed.message, base64ToBytes(reviewedMessage), null)) return walletSigned;
+  return bytesToBase64(serializeSignedTransaction([parsed.signatures[0]!, await messageAccount.sign(parsed.message)], parsed.message));
 }

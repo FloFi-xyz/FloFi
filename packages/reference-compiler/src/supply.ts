@@ -224,6 +224,8 @@ export async function simulateSupply(workflow: SemanticWorkflow, accountInput: s
   const estimate = borrowing ? estimateBorrow(fields.amount,state.borrow!,profile) : null;
   const repayment = repaying ? estimateRepay(fields.amount,state.borrow!,profile) : null;
   const withdrawal = withdrawing ? estimateWithdraw(fields.amount,state,profile) : null;
+  // The health-factor rule belongs to a withdrawal of collateral only; a Review never states a minimum that does not apply.
+  const backsDebt = state.borrow !== undefined && (BigInt(state.borrow.userConfiguration) & reserveBits(profile).collateral) !== 0n;
   const transactions = compileSupplyCalls(workflow,account,state.allowance);
   if (!borrowing && !withdrawing && BigInt(state.balance) < BigInt(fields.amount)) throw new Error(profile.symbol === 'USDC' ? 'SUPPLY_INSUFFICIENT_USDC' : 'SUPPLY_INSUFFICIENT_ASSET');
   // The public gateway rejects eth_simulateV1; the approved fallback proves a bounded
@@ -254,7 +256,7 @@ export async function simulateSupply(workflow: SemanticWorkflow, accountInput: s
       contracts:[{chainId:profile.chain,address:profile.pool,version:'aave-v3'},{chainId:profile.chain,address:profile.asset,version:'erc20'}],
       functions:withdrawing?[{chainId:profile.chain,contract:profile.pool,functionId:'withdraw'}]:borrowing?[{chainId:profile.chain,contract:profile.pool,functionId:'borrow'}]:repaying?[{chainId:profile.chain,contract:profile.pool,functionId:'repay'},...transactions.length===2?[{chainId:profile.chain,contract:profile.asset,functionId:'approve'}]:[]]:[{chainId:profile.chain,contract:profile.pool,functionId:'supply'},{chainId:profile.chain,contract:profile.asset,functionId:'approve'}]},
     budgetReservation:{rule:'RESERVE_BEFORE_SUBMISSION',concurrentConsumption:'CUMULATIVE_ACROSS_BRANCHES',implementation:'NOT_IMPLEMENTED'},
-    spendLimits,maximumSlippageBps:0,gasBudgets,feeBudgets:[],oracleRules:[],accountRiskRules:borrowing||withdrawing?[{account:owner,minimumHealthFactorNumerator:'2',minimumHealthFactorDenominator:'1',maximumLtvBps:Number(state.borrow!.ltvBps),maximumExposure:[],oracleId:'aave-oracle',checkpointId:'borrow-risk'}]:[],checkpointRules:[],providers,
+    spendLimits,maximumSlippageBps:0,gasBudgets,feeBudgets:[],oracleRules:[],accountRiskRules:borrowing||withdrawing&&backsDebt?[{account:owner,minimumHealthFactorNumerator:'2',minimumHealthFactorDenominator:'1',maximumLtvBps:Number(state.borrow!.ltvBps),maximumExposure:[],oracleId:'aave-oracle',checkpointId:'borrow-risk'}]:[],checkpointRules:[],providers,
     nonce:state.nonce,deadline:expiresAt,revocationEpoch:workflow.revision,recovery,enforcement:'NOT_ENFORCED'};
   const policyHash = supplyArtifactHash('authorization-policy',policy);
   const manifest: StrategyManifest = {schemaVersion:'1.0.0',manifestId:'supply-manifest',semanticWorkflowRevision:workflow.revision,semanticWorkflowHash:semanticHash,

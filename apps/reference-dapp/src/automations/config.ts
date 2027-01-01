@@ -66,6 +66,8 @@ export function parseFeeds(raw: string): Partial<Record<PriceFeedAsset, string>>
   const feeds: Partial<Record<PriceFeedAsset, string>> = {};
   for (const item of raw.split(',').map(s => s.trim()).filter(Boolean)) {
     const match = /^([A-Z]{2,5})=(0x[0-9a-fA-F]{40})$/.exec(item);
+    // BUILD-FLOFI-AVALANCHE-001: AVAX's feed may be set before the network is registered, and stay after it is not: it is then no feed, and never a broken list.
+    if (match?.[1] === 'AVAX' && !(PRICE_FEED_ASSETS as readonly string[]).includes('AVAX')) continue;
     if (!match || !(PRICE_FEED_ASSETS as readonly string[]).includes(match[1]!) || feeds[match[1] as PriceFeedAsset]) return null;
     feeds[match[1] as PriceFeedAsset] = match[2]!.toLowerCase();
   }

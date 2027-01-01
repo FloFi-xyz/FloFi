@@ -13,6 +13,7 @@ import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import type { Composition } from '../engine/strategy-engine';
 import { singleStepFeeBasis, workflowFeeBasis, type FeeBasis } from '../platform-fee/principal';
+import { feeless } from '../platform-fee/networks';
 import { PLATFORM_FEE_BPS } from '../platform-fee/policy';
 import { resolveNetworkAsset } from './asset-catalogs';
 import type { AssistantSimulation, PlatformFeeFacts } from './assistant-answers';
@@ -71,6 +72,9 @@ export function platformFeeFacts(workflow: Workflow, context: ReviewContext): Pl
   let basis: FeeBasis;
   try { basis = steps.length === 1 ? singleStepFeeBasis(steps[0]!) : workflowFeeBasis({ steps, bindings: [] }); }
   catch { return { rate: FEE_RATE, status: 'UNSUPPORTED', amounts: [], recorded: null }; }
+  // BUILD-FLOFI-AVALANCHE-001: a mainnet outside FloFi's collection (`INTEGRATED_FEE_NETWORKS`) is charged nothing, so no fee is announced for it.
+  const charged = basis.lines.filter(({ chainId }) => !feeless(chainId));
+  if (basis.lines.length && !charged.length) return { rate: FEE_RATE, status: 'NOT_APPLICABLE', amounts: [], recorded: null, none: true };
   // The symbol the owner authored for that exact asset (a single-input step), else the network catalog's; never a guess.
   const symbolOf = (line: FeeBasis['lines'][number]): string | null => {
     for (const part of parts) for (const one of part.nodes) {
@@ -82,7 +86,7 @@ export function platformFeeFacts(workflow: Workflow, context: ReviewContext): Pl
     }
     return resolveNetworkAsset(line.chainId, { address: line.address })?.symbol ?? null;
   };
-  const amounts = basis.lines.flatMap(line => { const symbol = symbolOf(line), value = symbol ? simulationAmount(line.fee, line.decimals, symbol) : null; return value ? [value] : []; });
+  const amounts = charged.flatMap(line => { const symbol = symbolOf(line), value = symbol ? simulationAmount(line.fee, line.decimals, symbol) : null; return value ? [value] : []; });
   return { rate: FEE_RATE, status: amounts.length || basis.status !== 'FEEABLE' ? basis.status : 'UNSUPPORTED', amounts, recorded: null };
 }
 

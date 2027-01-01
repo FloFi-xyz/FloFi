@@ -56,7 +56,7 @@ const FROM_NEWEST = '*';
 
 /** Categories requested per network: "internal" is listed by the provider on Ethereum only. */
 const CATEGORIES: Readonly<Record<EvmActivityNetwork, readonly string[]>> = Object.freeze({ ethereum: ['external', 'internal', 'erc20'], base: ['external', 'erc20'],
-  'arbitrum-one': ['external', 'erc20'] });
+  'arbitrum-one': ['external', 'erc20'], avalanche: ['external', 'erc20'] });
 const EXPLORER: Readonly<Record<CatalogNetworkId, string>> = Object.freeze(Object.fromEntries(EVM_NETWORKS.profiles.map(({ key, explorer }) => [key, explorer])) as Record<CatalogNetworkId, string>);
 const explorerTx = (base: string, hash: string) => `${base.replace(/\/$/, '')}/tx/${hash}`;
 const ACTIVITY_NAME: Readonly<Record<ActivityNetworkId, string>> = Object.freeze({ ...Object.fromEntries(EVM_NETWORKS.profiles.map(({ key, name }) => [key, name])) as Record<CatalogNetworkId, string>, solana: 'Solana' });

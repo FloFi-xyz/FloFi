@@ -9,7 +9,8 @@ import { createAuthoredTransfer, formatEth, isSolanaTransferNetwork, SOLANA_TRAN
   type TransferNetwork } from '../domain/robinhood-transfer-authoring';
 import { solanaTransferSymbols } from '../domain/solana-transfer-authoring';
 import { BASE_CHAIN, featuredNetworkSymbols, featuredStockSymbols, resolveNetworkAsset } from '../domain/asset-catalogs';
-import { nativeCoinOf, networkIdentity } from '../domain/network-registry';
+import { inCoinOf } from '../domain/coin-words';
+import { nativeCoinOf, nativeUnitOf, networkIdentity } from '../domain/network-registry';
 import { useWorkflow } from '../state/workflow-store';
 import { LiveField, SettingsCardContext } from '../state/live-field';
 import { directEdit } from '../domain/direct-edit';
@@ -53,6 +54,7 @@ export function RobinhoodTransferAuthoringForm({ nodeId, onDone, direct = false 
   const [program, setProgram] = useState<'spl-token' | 'token-2022'>(existing?.program ?? 'spl-token');
   const [recipient, setRecipient] = useState(existing && existing.recipient !== 'CONNECTED_OWNER' ? existing.recipient : '');
   const assets = solana ? [...new Set([...solanaTransferSymbols(network), asset])] : network === 'Base' ? [...new Set(['ETH', ...featuredNetworkSymbols(BASE_CHAIN), asset])]
+    : network === 'Avalanche' ? [...new Set([nativeUnitOf(network).symbol, ...featuredNetworkSymbols(networkIdentity(network)!.chain), asset])]
     : mainnet ? [...new Set(['ETH', 'USDG', 'WETH', ...featuredStockSymbols(), asset])] : ['ETH'];
   const input = inputOf({ network, asset, amount, customToken, mint, decimals, program, recipient });
   // P03 (BUILD-FLOFI-PRODUCT-FIX-006): a saved transfer's amount applies as it is typed. Another network, asset or recipient keeps this form's own Review;
@@ -82,7 +84,8 @@ export function RobinhoodTransferAuthoringForm({ nodeId, onDone, direct = false 
       commit={() => { dispatch(authored()); return true; }}/>
     <strong>{tr(mainnet ? `${network} transfer` : transferCopy('Robinhood Testnet test-ETH self-transfer', network))}</strong>
     <label>{tr("Transfer network")}<select aria-label={tr("Transfer network")} value={network} onChange={e => { const next = e.target.value as TransferNetwork; setNetwork(next);
-      if (isSolanaTransferNetwork(next) !== solana) setAsset(nativeCoinOf(next)?.symbol ?? ''); }}>
+      // Another coin there: the one chosen here does not exist on it.
+      if (isSolanaTransferNetwork(next) !== solana || nativeCoinOf(next)?.symbol !== nativeCoinOf(network)?.symbol) setAsset(nativeCoinOf(next)?.symbol ?? ''); }}>
       {([...Object.keys(TRANSFER_NETWORKS), ...SOLANA_TRANSFER_NETWORKS] as TransferNetwork[]).map(name => <option key={name}>{name}</option>)}</select></label>
     {mainnet && <label>{tr("Asset")}<select aria-label={tr("Transfer asset")} value={solana && customToken ? 'CUSTOM_SPL' : asset} onChange={e => {
       setCustomToken(e.target.value === 'CUSTOM_SPL'); if (e.target.value !== 'CUSTOM_SPL') setAsset(e.target.value);
@@ -110,6 +113,9 @@ const messages: Record<string, string> = {
   ETHEREUM_MAINNET_NOT_ENABLED: 'Ethereum Mainnet is not enabled on this app instance.',
   ETHEREUM_STORAGE_NOT_CONFIGURED: 'Ethereum Mainnet execution storage is not configured on this app instance.',
   ETHEREUM_TOKEN_LIST_UNAVAILABLE: 'The Ethereum token list is unavailable. Try again later.',
+  AVALANCHE_MAINNET_NOT_ENABLED: 'Avalanche is not enabled on this app instance.',
+  AVALANCHE_STORAGE_NOT_CONFIGURED: 'Avalanche execution storage is not configured on this app instance.',
+  AVALANCHE_TOKEN_LIST_UNAVAILABLE: 'The Avalanche token list is unavailable. Try again later.',
   OWNER_EXECUTION_NOT_ENABLED: 'Real-funds execution is not enabled on this app instance. Review is available; nothing was sent.',
   TRANSFER_INSUFFICIENT_ETH: 'The owner wallet needs ETH on this network for the network fee.', TRANSFER_INSUFFICIENT_TOKEN_BALANCE: 'The owner wallet does not hold enough of this asset.',
   TRANSFER_RECIPIENT_NOT_EOA: 'This address is a contract, not a wallet. FloFi sends ETH only to wallets on this network. Use another address.',
@@ -168,7 +174,7 @@ export function RobinhoodTransferPanel({ view }: { view: 'simulate' | 'execute' 
   const node = state.workflow.nodes.find(n => n.actionType === 'asset.transfer'), fields = node ? transferDetails(node as Parameters<typeof transferDetails>[0]) : null;
   // The reviewed chain (else the authored one) names the network; Robinhood Testnet before anything is authored, as before.
   const network: TransferNetwork = (Object.keys(TRANSFER_NETWORKS) as TransferNetwork[]).find(name => TRANSFER_NETWORKS[name]?.chain === (review?.chain ?? node?.chainId)) ?? 'Robinhood Chain Testnet';
-  const profile = transferProfileFor(network);
+  const profile = transferProfileFor(network), coin = (text: string) => inCoinOf(profile.chain, text);
   const attempt = record?.attempt, info = run.error ?? record?.error, observation = record?.observations.at(-1);
   const observing = Boolean(attempt && !attempt.reconciled && !record?.notSubmitted && record?.verdict === 'PENDING');
   const evidenceLevel = record?.evidence ? `${record.evidence.bundle.environment} / RECONCILED` : record?.verdict === 'DIVERGENT' ? 'DIVERGENT' : record?.authorization ? 'READY_FOR_OWNER_EXECUTION' : null;
@@ -192,15 +198,15 @@ export function RobinhoodTransferPanel({ view }: { view: 'simulate' | 'execute' 
         <div><dt>{tr("Asset balance")}</dt><dd className="numeric">{tr(shortAmount(review.asset.balanceBefore, review.asset.decimals, 'down'))} → {tr(shortAmount(review.asset.expectedBalanceAfter, review.asset.decimals, 'down'))} {tr(symbol)}</dd></div>
         <div><dt>{tr("Calldata")}</dt><dd><code>{tr(review.transaction.data)}</code>{tr(" (token transfer)")}</dd></div>
       </> : <>
-        <div><dt>{tr("Exact value")}</dt><dd className="numeric">{tr(formatEth(review.value))}{tr(" ETH (")}{tr(review.value)}{tr(" wei)")}</dd></div>
+        <div><dt>{tr("Exact value")}</dt><dd className="numeric">{tr(formatEth(review.value))}{coin(tr(" ETH ("))}{tr(review.value)}{tr(" wei)")}</dd></div>
         <div><dt>{tr("Calldata")}</dt><dd><code>{tr(review.transaction.data)}</code>{tr(" (none: native transfer)")}</dd></div>
       </>}
-      <div><dt>{tr("Current balance")}</dt><dd className="numeric">{tr(ethShort(review.balanceBefore, 'down'))}{tr(" ETH")}</dd></div>
-      <div><dt>{tr("Expected balance after")}</dt><dd className="numeric">{tr(ethShort(review.expectedBalanceAfter, 'down'))}{tr(selfTransfer && !review.asset ? ' ETH (value returns to the owner; only the fee is spent)' : ' ETH')}</dd></div>
+      <div><dt>{tr("Current balance")}</dt><dd className="numeric">{tr(ethShort(review.balanceBefore, 'down'))}{coin(tr(" ETH"))}</dd></div>
+      <div><dt>{tr("Expected balance after")}</dt><dd className="numeric">{tr(ethShort(review.expectedBalanceAfter, 'down'))}{coin(tr(selfTransfer && !review.asset ? ' ETH (value returns to the owner; only the fee is spent)' : ' ETH'))}</dd></div>
       <div><dt>{tr("Gas estimate")}</dt><dd className="numeric">{tr(review.gasEstimate)}{tr(" gas (limit ")}{tr(review.gasLimit)})</dd></div>
-      <div><dt>{tr("Expected network cost")}</dt><dd className="numeric">{tr(ethShort(review.expectedFee, 'up'))}{tr(" ETH")}</dd></div>
-      <div><dt>{tr("Maximum fee budget")}</dt><dd className="numeric">{tr(ethShort(review.feeBudget, 'up'))}{tr(" ETH (")}{tr(review.gasLimit)}{tr(" gas × ")}{tr(review.maxFeePerGas)}{tr(" wei)")}</dd></div>
-      <div><dt>{tr("Worst-case balance after")}</dt><dd className="numeric">{tr(ethShort(review.minimumBalanceAfter, 'down'))}{tr(" ETH")}</dd></div>
+      <div><dt>{tr("Expected network cost")}</dt><dd className="numeric">{tr(ethShort(review.expectedFee, 'up'))}{coin(tr(" ETH"))}</dd></div>
+      <div><dt>{tr("Maximum fee budget")}</dt><dd className="numeric">{tr(ethShort(review.feeBudget, 'up'))}{coin(tr(" ETH ("))}{tr(review.gasLimit)}{tr(" gas × ")}{tr(review.maxFeePerGas)}{tr(" wei)")}</dd></div>
+      <div><dt>{tr("Worst-case balance after")}</dt><dd className="numeric">{tr(ethShort(review.minimumBalanceAfter, 'down'))}{coin(tr(" ETH"))}</dd></div>
       <div><dt>{tr("Nonce")}</dt><dd className="numeric">{tr(review.nonce)}</dd></div>
       <div><dt>{tr("Reviewed state")}</dt><dd className="numeric">{tr("block ")}{tr(review.state.block)} · {tr(review.state.blockHash)}</dd></div>
       <div><dt>{tr("Review expires")}</dt><dd>{tr(review.expiresAt)}</dd></div>
@@ -220,13 +226,13 @@ export function RobinhoodTransferPanel({ view }: { view: 'simulate' | 'execute' 
         <button type="button" disabled={run.busy} onClick={() => void run.recoverReview()}>{tr("Prepare fresh review")}</button></>}
       {attempt && !record?.evidence && <a download="flofi-rh-demo-001-execution-record.json" href={'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(record, null, 2))}>{tr("Download execution record")}</a>}
       {/* BUILD-FLOFI-7702-TRANSFER-001: a relayed transfer was sent and paid for by MetaMask's relayer; the owner paid no network fee. */}
-      {record?.evidence && observation?.facts?.submission === 'RELAYED' && <p>{tr("Transfer reconciled. MetaMask relayed it for your Smart Account: the relayer {0} paid the network fee ({1} ETH); you paid no network fee and this transfer did not use your nonce.",
-        observation.facts.gasPayer ?? '', ethShort(observation.facts.networkFee ?? '0', 'nearest'))}</p>}
-      {record?.evidence && observation?.facts && observation.facts.submission !== 'RELAYED' && <p>{tr("Transfer reconciled. Exactly one owner-signed transaction, nonce ")}{tr(observation.facts.nonceBefore)} → {tr(observation.facts.nonceAfter)}{tr(", block ")}{tr(observation.facts.blockNumber)}{tr("; network cost ")}{tr(ethShort(observation.facts.fee, 'nearest'))}{tr(" ETH; balance ")}{tr(ethShort(observation.facts.balanceBefore, 'nearest'))} → {tr(ethShort(observation.facts.balanceAfter, 'nearest'))}{tr(" ETH.")}</p>}
+      {record?.evidence && observation?.facts?.submission === 'RELAYED' && <p>{coin(tr("Transfer reconciled. MetaMask relayed it for your Smart Account: the relayer {0} paid the network fee ({1} ETH); you paid no network fee and this transfer did not use your nonce.",
+        observation.facts.gasPayer ?? '', ethShort(observation.facts.networkFee ?? '0', 'nearest')))}</p>}
+      {record?.evidence && observation?.facts && observation.facts.submission !== 'RELAYED' && <p>{tr("Transfer reconciled. Exactly one owner-signed transaction, nonce ")}{tr(observation.facts.nonceBefore)} → {tr(observation.facts.nonceAfter)}{tr(", block ")}{tr(observation.facts.blockNumber)}{tr("; network cost ")}{tr(ethShort(observation.facts.fee, 'nearest'))}{coin(tr(" ETH; balance "))}{tr(ethShort(observation.facts.balanceBefore, 'nearest'))} → {tr(ethShort(observation.facts.balanceAfter, 'nearest'))}{coin(tr(" ETH."))}</p>}
       {/* Every reconciled transfer, direct or relayed, offers its Evidence Bundle. */}
       {record?.evidence && observation?.facts && <a download="flofi-rh-demo-001-evidence.json" href={'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(record.evidence, null, 2))}>{tr("Download Evidence Bundle")}</a>}
     </>}
-    {info && <p role="status">{tr(transferCopy(walletNonceMessage(info) ?? messages[info] ?? floFiWalletMessage(info) ?? 'The transfer needs attention. Inspect technical details and observe any existing transaction.', network))}</p>}
+    {info && <p role="status">{coin(tr(transferCopy(walletNonceMessage(info) ?? messages[info] ?? floFiWalletMessage(info) ?? 'The transfer needs attention. Inspect technical details and observe any existing transaction.', network)))}</p>}
     <details><summary>{tr("Show technical details")}</summary><pre>{JSON.stringify({ error: info, attempt, observations: record?.observations, walletDiagnostic: record?.walletDiagnostic,
       environment: record?.evidence?.bundle.environment, journal: record?.journal.entries.filter(e => e.level === 'attempt').map(e => e.toState) }, null, 2)}</pre></details>
   </section>;

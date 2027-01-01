@@ -24,6 +24,7 @@ import { canonicalStablecoin, displayPriceAsset } from './price-assets';
 import { stepAssets } from './workflow-sequence';
 import { relativeUnits, type RelativeAmount } from './relative-amount';
 import { NATIVE_FEE_RESERVE } from './native-reserve';
+import { feeless } from '../platform-fee/networks';
 import { PLATFORM_FEE_BPS, PLATFORM_FEE_DENOMINATOR, PLATFORM_FEE_TREATMENT } from '../platform-fee/policy';
 import { EVM_NETWORK_KEYS } from '@defi-workflow-engine/action-registry';
 
@@ -163,7 +164,9 @@ export function feeOnTopCapacity(balance: bigint): bigint {
   return x;
 }
 /** P02 review: a transfer carries the FloFi fee on top of the exact amount (`PLATFORM_FEE_TREATMENT`), on Solana and in EVM wallet batches alike. */
-export const feeOnTopFor = (request: Pick<AwaitingAmount, 'action'>) =>
+/** BUILD-FLOFI-AVALANCHE-001: never on a mainnet FloFi collects nothing on, where Max would leave it behind for nobody. */
+export const feeOnTopFor = (request: Pick<AwaitingAmount, 'action'>, chain: string | null = null) =>
+  !(chain !== null && feeless(chain)) &&
   PLATFORM_FEE_TREATMENT[request.action === 'TRANSFER' ? 'transfer' : request.action === 'SWAP' ? 'swap' : request.action === 'BRIDGE' ? 'bridge' : 'supply'] === 'ON_TOP';
 /**
  * KAN-127d: available, requested and the difference, never an auto-adjust. The block itself stays (0.1 with 0.082746 available is refused).

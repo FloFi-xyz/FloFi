@@ -59,7 +59,7 @@ function current(preview = false): UniversalRouterService {
         ...runtime.provenance === 'PUBLIC_MAINNET' ? { mayan: createMayanProvider({ http: runtime.http }),
           // BUILD-NORA-002: LayerZero OFT reads and quotes the verified BRS deployments on chain (mainnet pins only; never the loopback harness).
           layerzero: createLayerZeroOftAdapter({ evmRpcs: runtime.evmRpcs, solanaRpc: runtime.solanaRpc }) } : {} },
-      provenance: runtime.provenance, executionEnabled: runtime.executionEnabled, ...runtime.mockedDeployment ? { mockedDeployment: runtime.mockedDeployment } : {},
+      provenance: runtime.provenance, executionEnabled: runtime.executionEnabled, destinationOpen: runtime.destinationOpen, ...runtime.mockedDeployment ? { mockedDeployment: runtime.mockedDeployment } : {},
       // ADR-0010 §4: a Relay Solana deposit is refused explicitly (KORA_OPERATION_UNSUPPORTED) when Kora is offered and the owner's SOL cannot pay.
       koraEnabled: readKoraGasConfig(process.env).enabled,
       // BUILD-NORA-002: verified prices (Chainlink) compare routes whose costs are not all inside their quotes; absent, such routes rank by dominance only.
@@ -91,7 +91,8 @@ export async function universalRouterAvailability(): Promise<UniversalRouterMode
   return await cloudFlowMode(FLOW) ?? universalRouterMode(process.env);
 }
 export async function universalInfo() {
-  return run('EVM', 'info', [], async s => ({ executionEnabled: s.executionEnabled }));
+  // `signsAfterWallet` (KAN-164): this server takes the browser's key. One that does not say so refuses the argument, so the page never sends it there.
+  return run<{ executionEnabled: boolean; signsAfterWallet?: true }>('EVM', 'info', [], async s => ({ executionEnabled: s.executionEnabled, signsAfterWallet: true }));
 }
 /** Read-only route discovery for a pair (every provider, every answer classified). Persists nothing; binds no owner. */
 export async function universalDiscover(request: unknown): Promise<Result<DiscoveryResult>> {
@@ -121,9 +122,10 @@ export async function universalTokenFacts(network: UniversalNetworkKey, address:
     return { ok: true, value: { decimals, symbol } };
   } catch (cause) { return reportUniversalFailure(cause, 'request'); }
 }
-export async function universalSimulate(workflow: SemanticWorkflow, owner: string, destinationWallet?: string) {
-  const args = destinationWallet === undefined ? [workflow, owner] : [workflow, owner, destinationWallet];
-  return run(ecosystemOfAddress(owner), 'simulate', args, s => s.simulate(workflow, owner, destinationWallet));
+/** `messageAccount` (KAN-164): the address of the one-use key this browser holds, which signs a Mayan deposit after the wallet. */
+export async function universalSimulate(workflow: SemanticWorkflow, owner: string, destinationWallet?: string, messageAccount?: string) {
+  const args = messageAccount !== undefined ? [workflow, owner, destinationWallet ?? null, messageAccount] : destinationWallet === undefined ? [workflow, owner] : [workflow, owner, destinationWallet];
+  return run(ecosystemOfAddress(owner), 'simulate', args, s => s.simulate(workflow, owner, destinationWallet, messageAccount));
 }
 // Interactive preparation only. Approval links, refreshes, handoffs and observation always stay
 // on their original flow. Each service retains its own ownership, deployment and execution gates.
@@ -178,8 +180,9 @@ export async function prepareEvmBridge(workflow: SemanticWorkflow, owner: string
     return prepared.ok ? { ok: true as const, value: { record: prepared.value, session } } : prepared;
   } catch (cause) { return reportUniversalFailure(cause, 'simulate'); }
 }
-export async function universalRefresh(ecosystem: UniversalEcosystem, id: string, destinationWallet?: string) {
-  return run(ecosystem, 'refresh', destinationWallet === undefined ? [id] : [id, destinationWallet], s => s.refresh(id, destinationWallet));
+export async function universalRefresh(ecosystem: UniversalEcosystem, id: string, destinationWallet?: string, messageAccount?: string) {
+  return run(ecosystem, 'refresh', messageAccount !== undefined ? [id, destinationWallet ?? null, messageAccount] : destinationWallet === undefined ? [id] : [id, destinationWallet],
+    s => s.refresh(id, destinationWallet, messageAccount));
 }
 export async function universalReview(ecosystem: UniversalEcosystem, id: string, commitment: string, workflow: SemanticWorkflow) {
   return run(ecosystem, 'review', [id, commitment, workflow], s => s.review(id, commitment, workflow));

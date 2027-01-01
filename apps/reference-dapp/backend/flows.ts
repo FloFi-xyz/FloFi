@@ -12,7 +12,7 @@
  */
 import { lazyIntegratedFeePlanner } from './integrated-fee.ts';
 import { financialRunStatus } from '../src/domain/financial-run-status.ts';
-import { hashJournalBytes, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { AVALANCHE_REGISTERED, hashJournalBytes, UNIVERSAL_NETWORKS, whereAvalanche, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import type { EthereumRouterNetwork } from '@defi-workflow-engine/action-registry';
 import { boundCompositionNeedsObservation, boundCompositionPhase, type ExecutionStorage } from '@defi-workflow-engine/reference-executor';
 import type { Projection, Projector, WorkRequest } from '@defi-workflow-engine/cloud-runtime';
@@ -85,6 +85,8 @@ export type FlowName = `crosschain-router-${EthereumRouterNetwork}` | 'robinhood
   | 'crosschain-router-base-to-robinhood' | 'crosschain-router-robinhood-to-base' | 'crosschain-router-arbitrum-to-robinhood' | 'crosschain-router-robinhood-to-arbitrum'
   /** BUILD-BASE-001: Base mainnet (real funds) as a catalog network, and the Router's Arbitrum One → Base route. */
   | 'ethereum-swap' | 'ethereum-mainnet-transfer' | 'ethereum-liquidity' | 'ethereum-aave' | 'arbitrum-swap' | 'arbitrum-mainnet-transfer' | 'arbitrum-liquidity' | 'base-swap' | 'base-mainnet-transfer' | 'base-liquidity' | 'base-aave' | 'arbitrum-aave' | 'crosschain-router-arbitrum-to-base'
+  /** BUILD-FLOFI-AVALANCHE-001: only in a build that registers Avalanche C-Chain. */
+  | 'avalanche-swap' | 'avalanche-mainnet-transfer' | 'avalanche-aave'
   /** Solana Devnet Swap → Orca liquidity, composed from the two Solana Devnet flows above. */
   | 'solana-devnet-composition'
   /** BUILD-SOLANA-TRANSFER-UX-001: direct SOL / SPL transfers to another wallet on mainnet-beta (real funds) and Devnet. */
@@ -283,7 +285,7 @@ const supplyNeedsObservation = (value: unknown) => {
  * The shared Aave lending service: testnets use `aave-supply`; catalog mainnets bind the network's registered
  * flow, namespace, owner gate and read client. Durable reservations and observation-only workers are shared.
  */
-function supplyFlow(name: 'aave-supply' | 'base-aave' | 'arbitrum-aave' | 'ethereum-aave'): FlowDefinition {
+function supplyFlow(name: 'aave-supply' | 'base-aave' | 'arbitrum-aave' | 'ethereum-aave' | 'avalanche-aave'): FlowDefinition {
   const network = Object.values(CATALOG_NETWORKS).find(n => n.flows.lending === name);
   const SUPPLY_ID = new RegExp(`^${network?.prefixes.lending ?? 'supply'}-[a-f0-9]{32}$`);
   return {
@@ -1187,6 +1189,7 @@ const crosschainRouter = routerFlow('crosschain-router', 'mainnet'), crosschainR
  * wallet that simulated them — an EVM or a Solana session principal. `discover` is read-only and persists nothing.
  */
 const universalAccount = (value: unknown) => typeof value === 'string' && (ACCOUNT.test(value) || SOLANA_ADDRESS.test(value));
+const universalAccountOrNone = (value: unknown) => value === null || universalAccount(value);
 const universalDiagnostic = (value: unknown) => isObject(value) && typeof value.invoked === 'boolean' && Array.isArray(value.calls) && typeof value.code === 'string' &&
   JSON.stringify(value).length <= 65_536;
 const universalRequest = (value: unknown) => isObject(value) && JSON.stringify(value).length <= 4_096;
@@ -1196,8 +1199,9 @@ const crosschainUniversal: FlowDefinition = {
     info: { mutates: false, validate: shape() },
     // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: an optional discovery window name; older callers send the request alone.
     discover: { mutates: false, validate: optionalShape(1, universalRequest, (value: unknown) => value === 'STANDARD' || value === 'CONVERSATIONAL') },
-    simulate: { mutates: true, validate: optionalShape(2, workflow, universalAccount, universalAccount) },
-    refresh: { mutates: true, validate: optionalShape(1, id(UNIVERSAL_RUN_ID), universalAccount) },
+    // KAN-164: with the address of the browser's one-use key the destination wallet may be null (none).
+    simulate: { mutates: true, validate: args => optionalShape(2, workflow, universalAccount, universalAccount)(args) || shape(workflow, universalAccount, universalAccountOrNone, id(SOLANA_ADDRESS))(args) },
+    refresh: { mutates: true, validate: args => optionalShape(1, id(UNIVERSAL_RUN_ID), universalAccount)(args) || shape(id(UNIVERSAL_RUN_ID), universalAccountOrNone, id(SOLANA_ADDRESS))(args) },
     review: { mutates: true, validate: shape(id(UNIVERSAL_RUN_ID), commitment, workflow) },
     invalidate: { mutates: true, validate: optionalShape(1, id(UNIVERSAL_RUN_ID), invalidation, commitment) },
     begin: { mutates: true, validate: optionalShape(3, id(UNIVERSAL_RUN_ID), universalAccount, workflow, commitment) },
@@ -1219,7 +1223,7 @@ const crosschainUniversal: FlowDefinition = {
         ...runtime.provenance === 'PUBLIC_MAINNET' ? { mayan: createMayanProvider({ http: runtime.http }),
           // BUILD-NORA-002: LayerZero OFT reads and quotes the verified BRS deployments on chain (mainnet pins only; never the loopback harness).
           layerzero: createLayerZeroOftAdapter({ evmRpcs: runtime.evmRpcs, solanaRpc: runtime.solanaRpc }) } : {} },
-      provenance: runtime.provenance, executionEnabled: runtime.executionEnabled, ...runtime.mockedDeployment ? { mockedDeployment: runtime.mockedDeployment } : {},
+      provenance: runtime.provenance, executionEnabled: runtime.executionEnabled, destinationOpen: runtime.destinationOpen, ...runtime.mockedDeployment ? { mockedDeployment: runtime.mockedDeployment } : {},
       // BUILD-NORA-002: no price reader here (the automations price configuration does not load under the backend's plain Node): routes whose costs are
       // not all inside their quotes are ranked by dominance only and refused as not comparable otherwise (BRS has no verified price in any case).
       koraEnabled: readKoraGasConfig(env).enabled });
@@ -1228,10 +1232,11 @@ const crosschainUniversal: FlowDefinition = {
     const discovery = createUniversalDiscovery({ http: runtime.http, apis: runtime.apis, keys: runtime.keys, ...layerzero });
     const conversational = createUniversalDiscovery({ http: runtime.http, apis: runtime.apis, keys: runtime.keys, window: CONVERSATIONAL_DISCOVERY_WINDOW, ...layerzero });
     const table: Record<string, (args: Args) => Promise<unknown>> = {
-      info: async () => ({ executionEnabled: s.executionEnabled }),
-      discover: async ([r, w]) => { const request = parseDiscoveryRequest(r); return (w === 'CONVERSATIONAL' ? conversational : discovery).discover(request, request.providers); },
-      simulate: ([w, a, d]) => s.simulate(w, a as string, d as string | undefined),
-      refresh: ([i, d]) => s.refresh(i as string, d as string | undefined),
+      // BUILD-FLOFI-AVALANCHE-001: the destinations whose own gates are closed here, so that a handoff is refused before its link and not at Simulate. Said only where there is one.
+      info: async () => { const closed = (use: 'REVIEW' | 'SIGN') => whereAvalanche('avalanche').filter(() => !runtime.destinationOpen(UNIVERSAL_NETWORKS.avalanche.chain, use)); return { executionEnabled: s.executionEnabled, signsAfterWallet: true, ...closed('SIGN').length ? { closedDestinations: { review: closed('REVIEW'), sign: closed('SIGN') } } : {} }; },
+      discover: async ([r, w]) => { const request = parseDiscoveryRequest(r); if (!runtime.destinationOpen(request.destination.chain, 'REVIEW')) throw new Error('UNIVERSAL_NETWORK_NOT_ENABLED'); return (w === 'CONVERSATIONAL' ? conversational : discovery).discover(request, request.providers); },
+      simulate: ([w, a, d, m]) => s.simulate(w, a as string, (d ?? undefined) as string | undefined, m as string | undefined),
+      refresh: ([i, d, m]) => s.refresh(i as string, (d ?? undefined) as string | undefined, m as string | undefined),
       review: ([i, c, w]) => s.review(i as string, c as string, w as SemanticWorkflow),
       invalidate: ([i, r, c]) => s.invalidate(i as string, r as 'SEMANTIC_EDIT' | 'WALLET_CHANGED' | undefined, c as string | undefined),
       begin: ([i, a, w, c]) => s.begin(i as string, a as string, w as SemanticWorkflow, c as string | undefined),
@@ -1471,7 +1476,10 @@ export const FLOWS: Readonly<Record<FlowName, FlowDefinition>> = Object.freeze({
   'solana-transfer': solanaTransferFlow('solana-transfer', SOLANA_MAINNET_TRANSFER), 'solana-devnet-transfer': solanaTransferFlow('solana-devnet-transfer', SOLANA_DEVNET_TRANSFER),
   'crosschain-universal': crosschainUniversal, 'managed-wallet-evm': managedWalletEvm,
   'kamino-lending': solanaLendingFlow('kamino-lending', KAMINO_LEND_MAINNET), 'jupiter-lend': solanaLendingFlow('jupiter-lend', JUPITER_LEND_MAINNET),
-  'jupiter-perps': jupiterPerps, 'bitcoin-transfer': bitcoinTransfer });
+  'jupiter-perps': jupiterPerps, 'bitcoin-transfer': bitcoinTransfer,
+  // BUILD-FLOFI-AVALANCHE-001: where the network is not registered these are not flows at all, so the service does not know their names.
+  ...(AVALANCHE_REGISTERED ? { 'avalanche-swap': catalogSwapFlow(CATALOG_NETWORKS.avalanche), 'avalanche-mainnet-transfer': transferFlow('avalanche-mainnet-transfer', CATALOG_NETWORKS.avalanche),
+    'avalanche-aave': supplyFlow('avalanche-aave') } : {}) as { 'avalanche-swap': FlowDefinition; 'avalanche-mainnet-transfer': FlowDefinition; 'avalanche-aave': FlowDefinition } });
 export const isFlowName = (value: string): value is FlowName => Object.hasOwn(FLOWS, value);
 
 /**
@@ -1530,6 +1538,8 @@ function configuredFlowMode(flow: FlowName, env: Readonly<Record<string, string 
   // Base, Arbitrum One and Ethereum have the same two gates under their own names: a catalog network's flow is on where its own row says so.
   const catalog = catalogNetworkOfFlow(flow);
   if (catalog) return catalog.mode(env);
+  // An Avalanche flow asked of a build that does not register the network (a caller built with it): off, never the gate of another flow.
+  if (flow === 'avalanche-swap' || flow === 'avalanche-mainnet-transfer' || flow === 'avalanche-aave') return 'off';
   // BUILD-RH-002 Robinhood Chain router routes: the Robinhood mainnet gates (real funds), the MOCKED loopback harness wins.
   if (flow.startsWith('crosschain-router-') && flow.includes('robinhood')) return routerNetworkMode(flow.slice('crosschain-router-'.length) as RouterNetwork, env);
   // BUILD-BASE-001 Base mainnet: `GRYLOO_BASE_MAINNET=live` enables the catalog, quotes, simulation and Review; owner execution additionally
@@ -1577,5 +1587,6 @@ const DISABLED: Readonly<Record<FlowName, string>> = { 'robinhood-transfer': 'TR
   'solana-transfer': 'SOLANA_TRANSFER_PUBLIC_MAINNET_NOT_ENABLED', 'solana-devnet-transfer': 'SOLANA_TRANSFER_PUBLIC_DEVNET_NOT_ENABLED',
   'crosschain-universal': 'UNIVERSAL_ROUTER_NOT_ENABLED', 'managed-wallet-evm': 'FLOFI_WALLET_NETWORK_UNSUPPORTED',
   'kamino-lending': SOLANA_LENDING_DEPLOYMENT['kamino-lend'].disabledCode, 'jupiter-lend': SOLANA_LENDING_DEPLOYMENT['jupiter-lend'].disabledCode,
-  'jupiter-perps': JUPITER_PERPS_DEPLOYMENT.disabledCode, 'bitcoin-transfer': 'BITCOIN_TRANSFER_NOT_ENABLED' };
+  'jupiter-perps': JUPITER_PERPS_DEPLOYMENT.disabledCode, 'bitcoin-transfer': 'BITCOIN_TRANSFER_NOT_ENABLED',
+  'avalanche-swap': 'AVALANCHE_MAINNET_NOT_ENABLED', 'avalanche-mainnet-transfer': 'AVALANCHE_MAINNET_NOT_ENABLED', 'avalanche-aave': 'AVALANCHE_MAINNET_NOT_ENABLED' };
 export const disabledCode = (flow: FlowName) => DISABLED[flow];

@@ -42,8 +42,11 @@ export const runsAsWorkflow = (strategy: StrategyInput | null): strategy is Stra
 /** What a bound action takes per occurrence, for its limits and its record. */
 export const bindingSpend = (strategy: StrategyInput | null): Spend | null => strategy === null ? null : ownFlow(strategy) ? spendOf(strategy as StrategySpec) : movedOf(strategy);
 
+/** BUILD-FLOFI-AVALANCHE-001: whether an action runs on Avalanche C-Chain or delivers there. No rule repeats one: nothing that schedules is certified for that network. */
+export const onAvalanche = (step: StrategySpec): boolean => [(step as { network?: unknown }).network, (step as { sourceNetwork?: unknown }).sourceNetwork, (step as { destinationNetwork?: unknown }).destinationNetwork].includes('avalanche');
 /** Why a rule cannot repeat this step, or null. */
 function stepRefusal(step: StrategySpec): PlanRefusalCode | null {
+  if (onAvalanche(step)) return 'AUTOMATION_PLAN_STEP_UNSUPPORTED';
   // Native BTC is signed in the owner's Bitcoin wallet, which no automation belongs to. Its recurring purchase and sale are routes of their own.
   if ((step.action === 'transfer' || step.action === 'batch_payment') && step.network === 'bitcoin') return 'AUTOMATION_PLAN_BITCOIN_PAYMENT';
   if (step.action === 'bridge' && step.sourceNetwork === 'bitcoin') return 'AUTOMATION_PLAN_BITCOIN_SOURCE';

@@ -19,7 +19,9 @@
  *                  the same minimum the owner-signed Borrow flow enforces (reference-compiler `BORROW_MINIMUM_HEALTH_FACTOR`). It is read
  *                  from the protocol itself after the batch's supplies, so collateral enablement, prices, caps and liquidity are Aave's own.
  *   Aave withdraw  the same 2.0 minimum after the whole batch (the owner-signed Withdraw flow's `WITHDRAW_UNSAFE_HEALTH_FACTOR`); an account
- *                  without debt reports the maximum health factor, so withdrawing from it is never refused for its health.
+ *                  without debt reports the maximum health factor, so withdrawing from it is never refused for its health. A reserve that is
+ *                  not collateral when its withdrawal runs backs no debt, so the minimum does not apply to it (`estimateWithdraw`): the account's
+ *                  configuration is read right before each withdrawal, in the simulated sequence only. An unread one counts as collateral.
  *   bridge         P0 hotfix (E1): an Across deposit must emit exactly ONE FundsDeposited of its pinned origin SpokePool matching what the
  *                  batch records field by field (depositor and recipient = the owner, tokens, amounts, destination chain, quote time, fill
  *                  deadline, exclusive relayer, empty message), and debit the owner exactly its input — the Router's own `depositMatches`
@@ -31,10 +33,11 @@
  * batch the caller offers without it (`groups.ts`: no Aave call, and no swap output spent by a later call of the batch) carries the router's
  * on-chain minimums alone.
  */
-import { BORROW_MINIMUM_HEALTH_FACTOR, erc4337, type erc7710 } from '@defi-workflow-engine/reference-compiler';
+import { BORROW_MINIMUM_HEALTH_FACTOR, erc4337, reserveBits, type erc7710 } from '@defi-workflow-engine/reference-compiler';
 import type { RouterLog } from '@defi-workflow-engine/reference-compiler';
 import { ETHEREUM_USDT } from '../domain/price-assets.ts';
 import type { ChainTransport } from '../delegation/chains.ts';
+import { delegationAaveReserve } from '../delegation/profiles.ts';
 import { READ_ABANDONED, RPC_METHOD_UNAVAILABLE } from '../server/public-testnet-rpc.ts';
 import { depositMatches } from '../server/across-route.ts';
 import { acrossPairOf, depositExpectationOf } from './bridge-calls.ts';
@@ -42,6 +45,8 @@ import type { EvmGroupCalls, UserCall } from './evm-calls.ts';
 
 /** `getUserAccountData(address)` of an Aave V3 Pool. */
 const GET_USER_ACCOUNT_DATA = '0xbf92857c';
+/** `getUserConfiguration(address)` of an Aave V3 Pool: two bits per reserve, borrowing and collateral. */
+const GET_USER_CONFIGURATION = '0x4417a583';
 /** `balanceOf(address)` of an ERC-20. */
 const BALANCE_OF = '0x70a08231';
 const TRANSFER_TRUE = '0x' + '1'.padStart(64, '0');
@@ -151,13 +156,14 @@ export async function simulateWalletBatch(t: ChainTransport, group: EvmGroupCall
   if (calls.length !== group.calls.length || !calls.length) return { ok: false, code: 'USER_FUNDED_SIMULATION_INVALID', callIndex: null };
   const pools = aavePoolsOf(group.calls);
   // The simulated sequence: every call of the batch in order, each swap between two read-only balanceOf(owner) reads of its output token, then
-  // the Aave account reads. `at[i]` is where call i of the batch sits in it (its result, its gas); the swap's reads sit right before and after.
+  // the Aave account reads. `at[i]` is where call i of the batch sits in it (its result, its gas); the swap's reads sit right before and after. Each withdrawal has its read right before it.
   type Simulated = { readonly from: string; readonly to: string; readonly data: string; readonly value: string };
   const sequence: Simulated[] = [], at: number[] = [];
   const balanceRead = (token: string): Simulated => ({ from: group.owner, to: token, data: BALANCE_OF + word(group.owner), value: '0x0' });
   for (const [i, c] of calls.entries()) {
     const call = group.calls[i]!, swap = call.kind === 'UNISWAP_V3_EXACT_INPUT_SINGLE';
     if (swap) sequence.push(balanceRead(call.tokenOut));
+    if (call.kind === 'AAVE_V3_WITHDRAW') sequence.push({ from: group.owner, to: call.pool, data: GET_USER_CONFIGURATION + word(group.owner), value: '0x0' });
     at.push(sequence.length);
     sequence.push({ from: group.owner, to: c.target, data: c.data, value: hex(c.value) });
     if (swap) sequence.push(balanceRead(call.tokenOut));
@@ -183,8 +189,8 @@ export async function simulateWalletBatch(t: ChainTransport, group: EvmGroupCall
   }
   const blocks = Array.isArray(raw) ? raw : null, results = blocks?.length === 1 && blocks[0] && typeof blocks[0] === 'object' ? (blocks[0] as { calls?: unknown }).calls : null;
   if (!Array.isArray(results) || results.length !== sequence.length) return { ok: false, code: 'USER_FUNDED_SIMULATION_INVALID', callIndex: null };
-  /** One balanceOf read of the simulated sequence: exactly one word, or null (the simulation cannot prove what the owner held). */
-  const balanceAt = (index: number): bigint | null => {
+  /** One read of the simulated sequence: exactly one word, or null (the simulation cannot prove what the owner held). */
+  const wordAt = (index: number): bigint | null => {
     const r = results[index] as { status?: unknown; returnData?: unknown } | null;
     return r && r.status === '0x1' && typeof r.returnData === 'string' && /^0x[0-9a-fA-F]{64}$/.test(r.returnData) ? BigInt(r.returnData) : null;
   };
@@ -201,7 +207,7 @@ export async function simulateWalletBatch(t: ChainTransport, group: EvmGroupCall
       if (out < BigInt(call.amountOutMinimum)) return { ok: false, code: 'SWAP_MINIMUM_NOT_MET', callIndex: i };
       // The owner must receive at least what the pool sent, not merely the signed minimum: at today's price a small transfer fee hides inside the
       // slippage headroom, while on chain the pool may send exactly the minimum and the owner would then hold less than later bound calls spend.
-      const before = balanceAt(at[i]! - 1), after = balanceAt(at[i]! + 1);
+      const before = wordAt(at[i]! - 1), after = wordAt(at[i]! + 1);
       if (before === null || after === null) return { ok: false, code: 'USER_FUNDED_SIMULATION_INVALID', callIndex: i };
       if (after - before < out) return { ok: false, code: 'SIMULATION_SWAP_OUTPUT_SHORT', callIndex: i };
       output = out.toString();
@@ -226,7 +232,12 @@ export async function simulateWalletBatch(t: ChainTransport, group: EvmGroupCall
   for (const [i, call] of group.calls.entries()) if (call.kind === 'AAVE_V3_BORROW' && BigInt(healthFactorAfter[call.pool.toLowerCase()] ?? '0') < BORROW_MINIMUM_HEALTH_FACTOR)
     return { ok: false, code: 'BORROW_UNSAFE_HEALTH_FACTOR', callIndex: i };
   // A batch that WITHDRAWS collateral must leave the same minimum (the owner-signed Withdraw flow's rule).
-  for (const [i, call] of group.calls.entries()) if (call.kind === 'AAVE_V3_WITHDRAW' && BigInt(healthFactorAfter[call.pool.toLowerCase()] ?? '0') < BORROW_MINIMUM_HEALTH_FACTOR)
+  const takesCollateral = (pool: string, asset: string, index: number) => {
+    const reserve = delegationAaveReserve(group.chain, pool, asset), configuration = wordAt(index);
+    return !reserve || configuration === null || (configuration & reserveBits(reserve).collateral) !== 0n;
+  };
+  for (const [i, call] of group.calls.entries()) if (call.kind === 'AAVE_V3_WITHDRAW' && BigInt(healthFactorAfter[call.pool.toLowerCase()] ?? '0') < BORROW_MINIMUM_HEALTH_FACTOR
+    && takesCollateral(call.pool, call.asset, at[i]! - 1))
     return { ok: false, code: 'WITHDRAW_UNSAFE_HEALTH_FACTOR', callIndex: i };
   return { ok: true, value: { method: 'eth_simulateV1', block, gasUsed, outputs, healthFactorAfter } };
 }

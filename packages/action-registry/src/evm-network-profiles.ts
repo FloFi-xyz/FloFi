@@ -12,16 +12,18 @@
  *
  * Public facts only. A key, a private endpoint or a credential is configuration of the deployment and never belongs here; the usual shapes of one are refused.
  */
-import { evmNativeNetwork, type EvmNativeCoin } from '@defi-workflow-engine/workflow-contracts';
+import { evmNativeNetwork, whereAvalanche, type EvmNativeCoin } from '@defi-workflow-engine/workflow-contracts';
 import { ARBITRUM_ONE, ARBITRUM_ONE_TRANSFER } from './arbitrum-chain.js';
-import { ARBITRUM_BASE_ASSETS, BASE_BASE_ASSETS, ETHEREUM_BASE_ASSETS, ROBINHOOD_BASE_ASSETS, type AssetCatalog } from './asset-registry.js';
+import { AVALANCHE_C_CHAIN, AVALANCHE_C_CHAIN_TRANSFER } from './avalanche-chain.js';
+import { ARBITRUM_BASE_ASSETS, AVALANCHE_BASE_ASSETS, BASE_BASE_ASSETS, ETHEREUM_BASE_ASSETS, ROBINHOOD_BASE_ASSETS, type AssetCatalog } from './asset-registry.js';
 import { BASE_MAINNET, BASE_MAINNET_TRANSFER } from './base-chain.js';
 import { ETHEREUM_MAINNET, ETHEREUM_MAINNET_TRANSFER } from './ethereum-chain.js';
 import { ROBINHOOD_CHAIN_MAINNET, ROBINHOOD_MAINNET_TRANSFER } from './robinhood-chain.js';
 
 /** The keys of the profiled mainnets, in the order a portfolio lists them. Adding one makes the compiler ask for its row wherever a network needs its own adapter. */
-export const EVM_NETWORK_KEYS = Object.freeze(['ethereum', 'base', 'arbitrum-one', 'robinhood'] as const);
-export type EvmNetworkKey = (typeof EVM_NETWORK_KEYS)[number];
+export type EvmNetworkKey = 'ethereum' | 'base' | 'arbitrum-one' | 'robinhood' | 'avalanche';
+/** Avalanche only where the build registers it (`network-offer.ts` in workflow-contracts). */
+export const EVM_NETWORK_KEYS: readonly EvmNetworkKey[] = Object.freeze<EvmNetworkKey[]>(['ethereum', 'base', 'arbitrum-one', 'robinhood', ...whereAvalanche('avalanche' as const)]);
 /** How a network charges for posting to Ethereum: not at all (`L1`), beside the gas (`OP_STACK`), or inside it (`NITRO`). Another kind of network is a new value, handled where it matters. */
 export type EvmFeeModel = 'L1' | 'OP_STACK' | 'NITRO';
 export type EvmNetworkProfile = {
@@ -89,25 +91,31 @@ const ETHER_FEED = 'ETH', ETHER_COIN = 'ethereum';
 /** The coin and wrapped form of a registered chain, from the one table the workflow nodes read too. */
 const nativeOf = (chain: string) => { const found = evmNativeNetwork(chain); if (!found) throw new Error('EVM_NETWORK_PROFILE_INVALID:native'); return { native: found.coin, wrappedNative: found.wrapped }; };
 /**
- * The four EVM mainnets of the product, in the order a portfolio lists them. CoinGecko's platforms as its own `/asset_platforms` lists them (read 2026-12-07). The reserves are above a
+ * The EVM mainnets FloFi knows, in the order a portfolio lists them. CoinGecko's platforms as its own `/asset_platforms` lists them (read 2026-12-07). The reserves are above a
  * normal fee on purpose: 0.01 ETH covers an approval and a swap on Ethereum at a busy base fee, and 0.0005 ETH does on the others.
  */
-const PROFILES: Readonly<Record<EvmNetworkKey, EvmNetworkProfile>> = {
-  ethereum: { key: 'ethereum', name: ETHEREUM_MAINNET.name, aliases: ['Ethereum (1)', 'Ethereum Mainnet', 'Ethereum Mainnet (1)'], chain: ETHEREUM_MAINNET.chain, chainId: ETHEREUM_MAINNET.chainId, chainHex: ETHEREUM_MAINNET.chainHex,
+const PROFILES: Readonly<Record<EvmNetworkKey, () => EvmNetworkProfile>> = {
+  ethereum: () => ({ key: 'ethereum', name: ETHEREUM_MAINNET.name, aliases: ['Ethereum (1)', 'Ethereum Mainnet', 'Ethereum Mainnet (1)'], chain: ETHEREUM_MAINNET.chain, chainId: ETHEREUM_MAINNET.chainId, chainHex: ETHEREUM_MAINNET.chainHex,
     environment: 'MAINNET', ...nativeOf(ETHEREUM_MAINNET.chain), pricing: { feed: ETHER_FEED, coinGecko: { platform: 'ethereum', native: ETHER_COIN } },
     rpc: { endpoint: ETHEREUM_MAINNET.rpc, configuration: 'ETHEREUM', alchemy: 'eth-mainnet' }, explorer: ETHEREUM_MAINNET.explorer, officialSource: ETHEREUM_MAINNET.officialSource,
-    fees: { model: 'L1', reserve: 10_000_000_000_000_000n }, confirmations: ETHEREUM_MAINNET_TRANSFER.minimumConfirmations, assets: ETHEREUM_BASE_ASSETS },
-  base: { key: 'base', name: BASE_MAINNET.name, aliases: ['Base (8453)'], chain: BASE_MAINNET.chain, chainId: BASE_MAINNET.chainId, chainHex: BASE_MAINNET.chainHex,
+    fees: { model: 'L1', reserve: 10_000_000_000_000_000n }, confirmations: ETHEREUM_MAINNET_TRANSFER.minimumConfirmations, assets: ETHEREUM_BASE_ASSETS }),
+  base: () => ({ key: 'base', name: BASE_MAINNET.name, aliases: ['Base (8453)'], chain: BASE_MAINNET.chain, chainId: BASE_MAINNET.chainId, chainHex: BASE_MAINNET.chainHex,
     environment: 'MAINNET', ...nativeOf(BASE_MAINNET.chain), pricing: { feed: ETHER_FEED, coinGecko: { platform: 'base', native: ETHER_COIN } },
     rpc: { endpoint: BASE_MAINNET.rpc, configuration: 'BASE', alchemy: 'base-mainnet' }, explorer: BASE_MAINNET.explorer, officialSource: BASE_MAINNET.officialSource,
-    fees: { model: 'OP_STACK', reserve: 500_000_000_000_000n }, confirmations: BASE_MAINNET_TRANSFER.minimumConfirmations, assets: BASE_BASE_ASSETS },
-  'arbitrum-one': { key: 'arbitrum-one', name: ARBITRUM_ONE.name, aliases: ['Arbitrum', 'Arbitrum (42161)', 'ARB network', 'ARB rede'], chain: ARBITRUM_ONE.chain, chainId: ARBITRUM_ONE.chainId, chainHex: ARBITRUM_ONE.chainHex,
+    fees: { model: 'OP_STACK', reserve: 500_000_000_000_000n }, confirmations: BASE_MAINNET_TRANSFER.minimumConfirmations, assets: BASE_BASE_ASSETS }),
+  'arbitrum-one': () => ({ key: 'arbitrum-one', name: ARBITRUM_ONE.name, aliases: ['Arbitrum', 'Arbitrum (42161)', 'ARB network', 'ARB rede'], chain: ARBITRUM_ONE.chain, chainId: ARBITRUM_ONE.chainId, chainHex: ARBITRUM_ONE.chainHex,
     environment: 'MAINNET', ...nativeOf(ARBITRUM_ONE.chain), pricing: { feed: ETHER_FEED, coinGecko: { platform: 'arbitrum-one', native: ETHER_COIN } },
     rpc: { endpoint: ARBITRUM_ONE.rpc, configuration: 'ARBITRUM', alchemy: 'arb-mainnet' }, explorer: ARBITRUM_ONE.explorer, officialSource: ARBITRUM_ONE.officialSource,
-    fees: { model: 'NITRO', reserve: 500_000_000_000_000n }, confirmations: ARBITRUM_ONE_TRANSFER.minimumConfirmations, assets: ARBITRUM_BASE_ASSETS },
-  robinhood: { key: 'robinhood', name: ROBINHOOD_CHAIN_MAINNET.name, aliases: ['Robinhood', 'Robinhood Chain (4663)'], chain: ROBINHOOD_CHAIN_MAINNET.chain, chainId: ROBINHOOD_CHAIN_MAINNET.chainId, chainHex: ROBINHOOD_CHAIN_MAINNET.chainHex,
+    fees: { model: 'NITRO', reserve: 500_000_000_000_000n }, confirmations: ARBITRUM_ONE_TRANSFER.minimumConfirmations, assets: ARBITRUM_BASE_ASSETS }),
+  robinhood: () => ({ key: 'robinhood', name: ROBINHOOD_CHAIN_MAINNET.name, aliases: ['Robinhood', 'Robinhood Chain (4663)'], chain: ROBINHOOD_CHAIN_MAINNET.chain, chainId: ROBINHOOD_CHAIN_MAINNET.chainId, chainHex: ROBINHOOD_CHAIN_MAINNET.chainHex,
     environment: 'MAINNET', ...nativeOf(ROBINHOOD_CHAIN_MAINNET.chain), pricing: { feed: ETHER_FEED, coinGecko: { platform: 'robinhood', native: ETHER_COIN } },
     rpc: { endpoint: ROBINHOOD_CHAIN_MAINNET.rpc, configuration: 'ROBINHOOD', alchemy: null }, explorer: ROBINHOOD_CHAIN_MAINNET.explorer, officialSource: ROBINHOOD_CHAIN_MAINNET.officialSource,
-    fees: { model: 'NITRO', reserve: 500_000_000_000_000n }, confirmations: ROBINHOOD_MAINNET_TRANSFER.minimumConfirmations, assets: ROBINHOOD_BASE_ASSETS },
+    fees: { model: 'NITRO', reserve: 500_000_000_000_000n }, confirmations: ROBINHOOD_MAINNET_TRANSFER.minimumConfirmations, assets: ROBINHOOD_BASE_ASSETS }),
+  // BUILD-FLOFI-AVALANCHE-001. The reserve is for AVAX: an approval and a swap (about 0.45M gas) at 110 gwei, five times the base fee read on 2027-01-01. No CoinGecko ids: its shared monthly
+  // quota is not spent on a network that is still off, so a token without a feed there has no dollar value.
+  avalanche: () => ({ key: 'avalanche', name: AVALANCHE_C_CHAIN.name, aliases: ['Avalanche C-Chain', 'Avalanche (43114)'], chain: AVALANCHE_C_CHAIN.chain, chainId: AVALANCHE_C_CHAIN.chainId, chainHex: AVALANCHE_C_CHAIN.chainHex,
+    environment: 'MAINNET', ...nativeOf(AVALANCHE_C_CHAIN.chain), pricing: { feed: 'AVAX', coinGecko: null },
+    rpc: { endpoint: AVALANCHE_C_CHAIN.rpc, configuration: 'AVALANCHE', alchemy: 'avax-mainnet' }, explorer: AVALANCHE_C_CHAIN.explorer, officialSource: AVALANCHE_C_CHAIN.officialSource,
+    fees: { model: 'L1', reserve: 50_000_000_000_000_000n }, confirmations: AVALANCHE_C_CHAIN_TRANSFER.minimumConfirmations, assets: AVALANCHE_BASE_ASSETS }),
 };
-export const EVM_NETWORKS: EvmNetworkRegistry = createEvmNetworkRegistry(EVM_NETWORK_KEYS.map(key => PROFILES[key]));
+export const EVM_NETWORKS: EvmNetworkRegistry = createEvmNetworkRegistry(EVM_NETWORK_KEYS.map(key => PROFILES[key]()));

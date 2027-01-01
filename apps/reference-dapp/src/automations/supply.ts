@@ -6,7 +6,8 @@
  * A reserve is offered when its registry label names exactly it (`lendingSelectable`) and a proposal can record it (`recordableSpend`, the store's own rule). Whether it takes a deposit now is
  * read live through the deployment's one yield port, which the worker already has: a reserve proved closed proposes nothing, and one that could not be read proves nothing.
  */
-import { AAVE_V3_MARKETS, type AaveLendingProfile } from '@defi-workflow-engine/action-registry';
+import type { AaveLendingProfile } from '@defi-workflow-engine/action-registry';
+import { AUTOMATION_AAVE_MARKETS } from '../domain/automation-markets.ts';
 import { networkIdentity } from '../domain/network-registry.ts';
 import { lendingSelectable, parseLendingAmount } from '../domain/supply-authoring.ts';
 import { aaveYieldId, type YieldReadPort } from '../domain/yield-market.ts';
@@ -18,7 +19,7 @@ export type SupplyAction = { readonly kind: 'SUPPLY'; readonly protocol: 'AAVE_V
 /** An Aave deposit as the engine writes one: Solana lending names a protocol and no beneficiary. */
 export type SupplyStrategy = Extract<StrategySpec, { beneficiary: string }> & { action: 'supply' };
 export const SUPPLY_PROTOCOL = 'Aave V3';
-const MARKETS = new Map(AAVE_V3_MARKETS.map(market => [networkIdentity(market.chain)!.key as SupplyNetwork, market] as const));
+const MARKETS = new Map(AUTOMATION_AAVE_MARKETS.map(market => [networkIdentity(market.chain)!.key as SupplyNetwork, market] as const));
 /** The mainnets with an Aave V3 market in the registry. */
 export const SUPPLY_NETWORKS: readonly SupplyNetwork[] = Object.freeze([...MARKETS.keys()]);
 export const isSupplyNetwork = (network: string): network is SupplyNetwork => MARKETS.has(network as SupplyNetwork);

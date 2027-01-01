@@ -24,6 +24,7 @@ import { budgetTransport, DeadlineError, isDeadlineError, MCP_UPSTREAM_TIMEOUTS,
 type Env = Readonly<Record<string, string | undefined>>;
 export type Result<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly code: string };
 export type EvidenceRecord = { readonly bundleHash: string; readonly environment: string; readonly outcome: string; readonly content: unknown };
+export type ClosedDestinations = { readonly review: readonly string[]; readonly sign: readonly string[] };
 export type McpRuntime = {
   readonly kind: FlowRuntimeKind;
   /**
@@ -39,7 +40,7 @@ export type McpRuntime = {
    * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: `bitcoinOriginBridge` (the `bitcoin-transfer` flow only) is the deployment's Bitcoin-origin activation
    * switch (`GRYLOO_BITCOIN_ORIGIN_BRIDGE`), read, never set, here.
    */
-  readonly info?: (flow: FlowName) => Promise<{ readonly executionEnabled: boolean; readonly networks?: readonly string[]; readonly bitcoinOriginBridge?: boolean } | null>;
+  readonly info?: (flow: FlowName) => Promise<{ readonly executionEnabled: boolean; readonly networks?: readonly string[]; readonly bitcoinOriginBridge?: boolean; /** BUILD-FLOFI-AVALANCHE-001 (`crosschain-universal`): networks a bridge may not be reviewed, or signed, towards on this deployment. */ readonly closedDestinations?: ClosedDestinations } | null>;
   readonly preview: (flow: FlowName, args: readonly unknown[], purpose?: PreviewPurpose, signal?: AbortSignal) => Promise<Result<unknown>>;
   readonly run: (runId: string, owner: string) => Promise<Result<CloudRun | null>>;
   readonly journal: (runId: string, owner: string, after: number | null, limit: number) => Promise<Result<CloudJournalPage | null>>;
@@ -87,10 +88,13 @@ async function evidenceOf(flow: FlowName, record: Result<unknown> | null): Promi
     content: JSON.parse(new TextDecoder().decode(evidence.bytes)) as unknown } };
 }
 
+const names = (value: unknown): value is readonly string[] => Array.isArray(value) && value.every(item => typeof item === 'string');
+const closedOf = (value: unknown): value is ClosedDestinations => Boolean(value) && typeof value === 'object' && names((value as ClosedDestinations).review) && names((value as ClosedDestinations).sign);
 const infoOf = (flow: FlowName, result: { ok: boolean; value?: unknown } | null) => {
-  const value = result?.ok ? result.value as { executionEnabled?: unknown; classifierConfigured?: unknown; networks?: unknown; bitcoinOriginBridge?: unknown } | null : null;
+  const value = result?.ok ? result.value as { executionEnabled?: unknown; classifierConfigured?: unknown; networks?: unknown; bitcoinOriginBridge?: unknown; closedDestinations?: unknown } | null : null;
   return value && typeof value.executionEnabled === 'boolean' ? { executionEnabled: value.executionEnabled && (flow !== 'bitcoin-transfer' || value.classifierConfigured === true),
     ...(Array.isArray(value.networks) && value.networks.every(n => typeof n === 'string') ? { networks: value.networks as string[] } : {}),
+    ...flow === 'crosschain-universal' && closedOf(value.closedDestinations) ? { closedDestinations: value.closedDestinations } : {},
     ...flow === 'bitcoin-transfer' ? { bitcoinOriginBridge: value.bitcoinOriginBridge === true } : {} } : null;
 };
 

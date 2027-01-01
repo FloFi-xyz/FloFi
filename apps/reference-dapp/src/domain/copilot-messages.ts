@@ -2,6 +2,7 @@
 import { ROUTER_NETWORK_OPTIONS } from './router-authoring';
 import { capabilityText, catalogNetworkNames, compositionOnlyText, lendingOnlyText, routeLabels } from './authoring-capabilities';
 import { activeNetworkScope } from './network-scope';
+import { withAvalanche } from './coin-words';
 import { formatSlippage } from './slippage-policy';
 import { positionNetworksText } from './copilot-positions';
 import { BATCH_PAYMENT_MAX_RECIPIENTS, BATCH_PAYMENT_MIN_RECIPIENTS } from '@defi-workflow-engine/workflow-contracts';
@@ -327,6 +328,8 @@ const EN = {
     : `The contract or mint reference ${asset} is invalid on ${network}.`,
   universalAssetUnknown: (asset: string, network: string) => `${asset} is not an asset Flofi knows on ${network}. Name its symbol, or write its contract or mint as address@decimals.`,
   universalOutputQuestion: (network: string) => `Which asset do you want to receive on ${network}?`,
+  universalOnlyArrives: (network: string) => `FloFi can bridge to ${network}, not from it yet.`,
+  universalOutputOnly: (network: string, asset: string) => `A bridge to ${network} can only deliver ${asset} for now.`,
   // BUILD-FLOFI-UX-FIX-003: one question per missing bridge side (mainnets only), the amount asked in the asset sent, and why a received amount is not targeted.
   bridgeSourceQuestion: (asset: string | null) => asset ? `Which network are you bridging ${asset} from?` : 'Which network are you bridging from?',
   bridgeDestinationQuestion: (source: string) => `From ${source}. Which network should it arrive on?`,
@@ -357,7 +360,7 @@ const EN = {
   cannotAuthor: 'Flofi Copilot cannot author that request.',
   rejection: {
     SWAP_NATIVE_ASSET_UNSUPPORTED: 'On this network FloFi has no native ETH swap: native ETH swaps, wraps and unwraps are available on Base, Arbitrum One, Ethereum and Robinhood Chain. WETH is a different asset, and FloFi never swaps it in place of ETH.',
-    WRAP_NETWORK_REQUIRED: 'On which network should FloFi wrap or unwrap? Name Base, Arbitrum One, Ethereum or Robinhood Chain — for example “wrap 0.01 ETH to WETH on Base”.',
+    WRAP_NETWORK_REQUIRED: withAvalanche('On which network should FloFi wrap or unwrap? Name Base, Arbitrum One, Ethereum or Robinhood Chain — for example “wrap 0.01 ETH to WETH on Base”.'),
     SWAP_AMOUNT_REQUIRED: 'How much do you want to swap? Name the amount — for example “swap 0.001 ETH to USDC on Base”.',
     INVALID_AMOUNT: 'The amount is not a valid positive number.', SUPPLY_AMOUNT_INVALID: 'The amount is not a valid positive token amount.',
     AMOUNT_PRECISION: 'The amount has more decimal places than the token supports.', AMOUNT_OUT_OF_RANGE: 'The amount is outside the range Flofi allows for this token.',
@@ -621,6 +624,8 @@ const PT: CopilotCopy = {
     : `A referência de contrato ou mint ${asset} é inválida na ${network}.`,
   universalAssetUnknown: (asset, network) => `${asset} não é um ativo que o Flofi conhece na ${network}. Informe o símbolo, ou escreva o contrato ou mint como endereço@decimais.`,
   universalOutputQuestion: network => `Qual ativo você quer receber na ${network}?`,
+  universalOnlyArrives: network => `A FloFi já faz bridge para a ${network}, mas ainda não a partir dela.`,
+  universalOutputOnly: (network, asset) => `Por enquanto, uma bridge para a ${network} só entrega ${asset}.`,
   bridgeSourceQuestion: asset => asset ? `De qual rede você quer enviar ${asset}?` : 'De qual rede você quer enviar?',
   bridgeDestinationQuestion: source => `Saindo da ${source}. Para qual rede você quer enviar?`,
   howMuchToSend: (asset, subject) => subject === 'swap' ? `Quanto ${asset} você quer trocar?` : `Quanto ${asset} você quer enviar?`,
@@ -650,7 +655,7 @@ const PT: CopilotCopy = {
   cannotAuthor: 'O Flofi Copilot não pode criar esse pedido.',
   rejection: {
     SWAP_NATIVE_ASSET_UNSUPPORTED: 'Nesta rede a FloFi não tem swap de ETH nativo: swaps, wraps e unwraps de ETH nativo estão disponíveis na Base, Arbitrum One, Ethereum e Robinhood Chain. WETH é outro ativo, e a FloFi nunca o troca no lugar de ETH.',
-    WRAP_NETWORK_REQUIRED: 'Em qual rede a FloFi deve fazer o wrap ou unwrap? Diga Base, Arbitrum One, Ethereum ou Robinhood Chain — por exemplo “wrap 0.01 ETH to WETH on Base”.',
+    WRAP_NETWORK_REQUIRED: withAvalanche('Em qual rede a FloFi deve fazer o wrap ou unwrap? Diga Base, Arbitrum One, Ethereum ou Robinhood Chain — por exemplo “wrap 0.01 ETH to WETH on Base”.'),
     SWAP_AMOUNT_REQUIRED: 'Quanto você quer trocar? Diga o valor — por exemplo “swap 0.001 ETH to USDC on Base”.',
     INVALID_AMOUNT: 'O valor não é um número positivo válido.', SUPPLY_AMOUNT_INVALID: 'O valor não é uma quantia positiva válida do token.',
     AMOUNT_PRECISION: 'O valor tem mais casas decimais do que o token suporta.', AMOUNT_OUT_OF_RANGE: 'O valor está fora da faixa que o Flofi permite para este token.',
