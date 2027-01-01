@@ -22,12 +22,12 @@ import { compositionWorkflow, deliveredByRun, DELIVERY_READABLE, deliveredByReco
   stepRuntimeWorkflow, type SequenceStep } from '../domain/workflow-sequence';
 import { universalBridgeDetails } from '../domain/universal-bridge-authoring';
 import { routerDetails } from '../domain/router-authoring';
-import { openRecord, ownerByRecord, payerByRecord, REFUND_NOTICE, settlingHandover } from '../domain/sequence-restore';
+import { openRecord, ownerByRecord, payerByRecord, REFUND_NOTICE, requestedRecord, settlingHandover } from '../domain/sequence-restore';
 import { shortAddress } from '../accounts/account-model';
 import { presentSequence, sequenceFundingMessage, sequenceUnservedMessage, sequenceUnsupportedMessage } from '../domain/sequence-presentation';
 import { composerActions, composerSummary, nextStepRoutes, stepRoute, type StepRoutes } from '../domain/composer-presentation';
 import { actionReviewValue, setupSummary } from '../domain/canvas-action-setup';
-import { useDepositAccountIssue, waitingDeposits, WAITING_ACCOUNT_TEXT } from '../state/kamino-deposit-account';
+import { depositRecipient, useDepositAccountIssue, waitingDeposits, WAITING_ACCOUNT_TEXT } from '../state/kamino-deposit-account';
 import { readSolanaLendingPositionsAction } from '../app/solana-lending-action';
 import { attentionChain, shellChainLabel } from '../domain/product-shell';
 import type { PendingEdit } from '../state/flofi-conversation';
@@ -574,24 +574,26 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // BUILD-FLOFI-EXECUTION-CONTINUITY-FIX-001 (P02): a step of a sequence is withheld only until its own runtime shows that very run again; from then on it is
   // followed there, with its real progress. A final run of another projection of the step is not shown as this step's: its record still has to prove it.
   const runtimeRun = (kind: string | null | undefined) => {
-    if (kind === 'public') return publicTestnet.run && { id: publicTestnet.run.quote.executionId, workflow: publicTestnet.run.workflow, open: !publicTestnet.run.outcome, sent: Boolean(publicTestnet.run.outcome) || openRecord(publicTestnet.run) };
+    if (kind === 'public') return publicTestnet.run && { id: publicTestnet.run.quote.executionId, workflow: publicTestnet.run.workflow, open: !publicTestnet.run.outcome, requested: requestedRecord(publicTestnet.run), sent: Boolean(publicTestnet.run.outcome) || openRecord(publicTestnet.run) };
     const record = kind === 'universal' ? universal.record : kind === 'router' ? routerState.record : kind === 'solana-swap' ? jupiter.record
       : kind === 'solana-transfer' ? solanaTransfer.record : kind === 'transfer' ? transfer.record : kind === 'supply' ? supply.record
       : kind === 'uniswap-pool' ? uniswapLiquidity.record : kind === 'solana-pool' ? solanaLiquidity.record : kind === 'solana-lending' ? solanaLending.record : null;
-    return record && { id: record.id, workflow: 'workflow' in record ? record.workflow : record.review.workflow, open: record.verdict === 'PENDING', sent: openRecord(record) || record.verdict === 'RECONCILED' };
+    return record && { id: record.id, workflow: 'workflow' in record ? record.workflow : record.review.workflow, open: record.verdict === 'PENDING', requested: requestedRecord(record), sent: openRecord(record) || record.verdict === 'RECONCILED' };
   };
   const isStepRun = (run: ReturnType<typeof runtimeRun>) => Boolean(run && JSON.stringify(run.workflow) === JSON.stringify(runtimeWorkflow));
   const heldRun = sequence && heldRestore ? runtimeRun(heldRestore.kind) : null;
   const storedRestore = heldRun && heldRun.id === heldRestore?.runKey && (heldRun.open || isStepRun(heldRun)) ? null : heldRestore;
   // Nothing about another wallet, a later step or this deployment hides a request of the current step that was already sent: it is followed to its end first.
-  const currentRun = sequence && !sequence.finished ? runtimeRun(sequenceKinds[sequence.cursor]) : null, stepInFlight = Boolean(currentRun?.sent && isStepRun(currentRun));
+  // A universal bridge can be served by the router (`selectBridgeRuntime`): the run is looked for in both, and only the step's own counts.
+  const currentRun = sequence && !sequence.finished ? [sequenceKinds[sequence.cursor], runtime.kind].map(runtimeRun).find(run => run && isStepRun(run)) ?? null : null, stepInFlight = Boolean(currentRun?.sent);
   const restoreIssueIn = (shown: 'EN' | 'PT'): string | null => !storedRestore ? null : storedRestore.status === 'CHECKING' ? translate(shown, 'Checking status…')
     : storedRestore.refund ? translate(shown, REFUND_NOTICE[storedRestore.refund])
     : storedRestore.status === 'COMPLETED' ? translate(shown, 'Step {0} completed.', storedRestore.step)
       : translate(shown, 'Step {0} may already have run. Check its status first.', storedRestore.step);
   // UFA-008: a Kamino Lend deposit that waits for a bridge or a swap has its account before the first of them is simulated.
-  const depositIssue = useDepositAccountIssue(waitingDeposits(sequence), solanaSession?.account.address ?? universal.solanaWallet ?? null, readSolanaLendingPositionsAction);
-  const depositHeld = depositIssue && !storedRestore && !stepInFlight && !(currentRun?.open && isStepRun(currentRun)) ? depositIssue : null;
+  const depositIssue = useDepositAccountIssue(waitingDeposits(sequence), depositRecipient(sequence) ?? solanaSession?.account.address ?? universal.solanaWallet ?? null, readSolanaLendingPositionsAction);
+  // Never in the way of a request already made or of its result. A step that was only simulated waits: nothing of it was signed.
+  const depositHeld = depositIssue && !storedRestore && !currentRun?.requested ? depositIssue : null;
   const sequenceIssueIn = (shown: 'EN' | 'PT'): string | null => !sequence ? null : storedRestore ? restoreIssueIn(shown) : stepInFlight ? null
     : fundingOwner && continuingWallet && continuingWallet !== fundingOwner
       ? translate(shown, 'Step {0} spends what an earlier step delivered to wallet {1}. Connect that wallet to continue; nothing was simulated or sent.', sequence.cursor + 1, shortAddress(fundingOwner))

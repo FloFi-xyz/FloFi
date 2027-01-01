@@ -3,6 +3,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { registerNetworkCatalog, resetNetworkCatalogs } from '../domain/asset-catalogs';
 import { parseVisual } from '../domain/copilot-visuals';
+import { historyRecall } from '../domain/price-history-text';
+import { PORTFOLIO_RECALL_MAX } from '../domain/portfolio-chat';
 import { rollingSeries, seriesFigure, DAY_MS, type DailyClose } from '../domain/price-series';
 import { portuguesePriceHistory } from '../i18n/pt-price-history';
 import { FIXTURE_NOW, fixtureCloses, fixtureDesk } from '../test-utils/backtest-fixture';
@@ -81,7 +83,7 @@ describe('past prices in the chat', () => {
     if (!result.ok) throw new Error(result.code); expect(result.text).toBe('Ele acompanhou o Bitcoin em 30 dias.'); expect(result.backtest).toBeUndefined(); expect(result.prices).toMatchObject({ shown: [{ metric: 'BETA', asset: 'ETH', against: 'BTC', days: 30, window: 30 }] });
     const session = new CopilotSession(), env = { ...session.env(), agent: true as const }, start = startTurn(session.state, 'beta móvel de ETH contra BTC', env); if (start.kind !== 'REMOTE') throw new Error('read without the model');
     const { reply, next } = finishAgentTurn(start.turn, result, env); expect(reply.text).toContain('Source: CoinGecko'); expect(reply.text).toContain('```flofi'); expect(next.backtests ?? null).toBeNull();
-    expect(next.transcript.at(-1)!.text).toContain('Flofi showed the past daily BETA of ETH against BTC, window 30 days, over 30 days.'); expect(next.transcript.at(-1)!.text).not.toContain('CoinGecko');
+    expect(next.transcript.at(-1)!.text).toContain('Flofi showed past daily figures: BETA of ETH against BTC, window 30 days, over 30 days.'); expect(next.transcript.at(-1)!.text).not.toContain('CoinGecko');
   });
   it('two cards of one answer come in the order they were asked for, whichever was read first', async () => {
     setActiveNetworkScope('PUBLIC_MAINNET');
@@ -90,6 +92,9 @@ describe('past prices in the chat', () => {
     const answers = [say([call('c1', 'BTC'), call('c2', 'SOL')]), say([{ type: 'message', content: [{ type: 'output_text', text: 'Aqui estão.' }] }])];
     const result = await runCopilotAgent({ version: COPILOT_AGENT_VERSION, messages: [{ role: 'user', text: 'BTC e SOL em 30 dias' }] }, { settings: { model: 'm', temperature: null, maxOutputTokens: 100, reasoningEffort: null }, surface: 'WEB', toolkit: copilotToolkitOf('PUBLIC_MAINNET', { market: tool }), transport: async () => answers.shift()! });
     if (!result.ok) throw new Error(result.code); expect(result.prices!.shown.map(({ asset }) => asset)).toEqual(['BTC', 'SOL']);
+  });
+  it('what is kept of a turn full of cards still fits a kept note, so a reopened conversation knows what they were of', () => {
+    expect(historyRecall(Array.from({ length: 6 }, () => ({ metric: 'EWMA_VOLATILITY' as const, asset: 'TOKEN12345', against: null, days: 90, window: 90 }))).length).toBeLessThanOrEqual(PORTFOLIO_RECALL_MAX);
   });
   it('every sentence of the card has its Portuguese', () => { expect(Object.values(portuguesePriceHistory).every(Boolean)).toBe(true); });
 });

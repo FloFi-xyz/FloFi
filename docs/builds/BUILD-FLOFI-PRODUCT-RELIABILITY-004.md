@@ -78,7 +78,9 @@ which of these causes they met is not proven.
 - When FloFi chooses the market itself, it skips Kamino if the account is not
   proven.
 
-Limits: where the RPC refuses the full account list, a deposit funded from another
+Limits: on the Canvas, a swap that comes before the bridge can run before any Solana
+wallet is known; the bridge then stops at its own question about the destination.
+Where the RPC refuses the full account list, a deposit funded from another
 network is refused until the list is read, as its own simulation would. The Canvas
 reads the accounts once per plan: one opened elsewhere while the page stays open
 is seen after a reload. The chat offers four accounts at most. **Telegram does not
@@ -150,7 +152,7 @@ No variable, migration or setting changes.
 
 ## Review and checks
 
-Thirteen reviewers read the change once. Every confirmed finding was fixed or is a
+Fifteen reviewers read the change once. Every confirmed finding was fixed or is a
 limit above. The ones that mattered most:
 
 - The new notice said "not sent, try again" about a check of a transaction that
@@ -158,6 +160,8 @@ limit above. The ones that mattered most:
 - The price card did not appear in a new conversation.
 - The question about the Kamino account already carried the first account.
 - The account list could read as complete while the network's index was behind.
+- A plan waiting for a Kamino account could hide a bridge already sent or refunded.
+  A request that was made, and its result, are now always shown.
 
 Browser: eight local profiles, with a new case for past prices on a computer and a
 phone. Two `build009` cases need the live LI.FI quote and could not finish on a

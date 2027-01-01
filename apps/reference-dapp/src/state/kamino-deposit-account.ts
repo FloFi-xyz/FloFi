@@ -7,6 +7,8 @@
 import { useEffect, useState } from 'react';
 import { solanaLendingDetails } from '../domain/solana-lending-authoring';
 import { ENTERS_ACCOUNT, kaminoAccountsRead, kaminoDestination, kaminoRefusal, type KaminoDiscovery, type KaminoRefusal } from '../domain/kamino-account';
+import { universalBridgeOfWorkflow } from '../domain/universal-bridge-authoring';
+import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import type { SequenceStep } from '../domain/workflow-sequence';
 
 /** The steps that wait and the account each says it enters (`3:`: step 3, the wallet's one account; `3r:`: a repayment), or null when none waits. */
@@ -14,6 +16,11 @@ export function waitingDeposits(sequence: { readonly steps: readonly Pick<Sequen
   const waiting = !sequence || sequence.finished ? [] : sequence.steps.flatMap((step, at) => at <= sequence.cursor ? [] : step.projection.nodes.flatMap(node => { const lent = solanaLendingDetails(node);
     return lent?.protocol === 'kamino-lend' && ENTERS_ACCOUNT.has(lent.action) ? [`${at + 1}${lent.action === 'repay' ? 'r' : ''}:${lent.position === 'DEFAULT' ? '' : lent.position}`] : []; }));
   return waiting.length ? waiting.join(',') : null;
+}
+/** The Solana address written on the bridge that brings the money of the first of them, or null when it goes to the owner's own wallet: that one's accounts are the ones that matter. */
+export function depositRecipient(sequence: Parameters<typeof waitingDeposits>[0]): string | null {
+  const first = Number.parseInt(waitingDeposits(sequence) ?? '', 10);
+  return !sequence || Number.isNaN(first) ? null : sequence.steps.slice(sequence.cursor, first - 1).reduce<string | null>((to, step) => { const bridge = universalBridgeOfWorkflow(step.projection as unknown as SemanticWorkflow); return bridge?.destination === 'solana' ? bridge.recipient || null : to; }, null);
 }
 const REREAD_MS = 15_000, READ_MS = 20_000;
 /** `step`: the first one it is about, as people count them. */

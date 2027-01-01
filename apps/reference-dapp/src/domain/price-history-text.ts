@@ -72,8 +72,8 @@ export function shownHistories(value: unknown): readonly ShownHistory[] | null {
   return read.length === value.length ? read : null;
 }
 /** What the transcript keeps of a card, so "and over 60 days?" has what it is about. */
-export const historyRecall = (shown: readonly ShownHistory[]): string => shown.map(({ metric, asset, against, days, window }) =>
-  `Flofi showed the past daily ${metric === 'PRICE' ? `price of ${asset}${against ? ` in ${against}` : ''}` : `${metric} of ${asset}${against ? ` against ${against}` : ''}, window ${window} days,`} over ${days} days. The figures are not repeated here: call get_price_history again for them.`).join('\n');
+export const historyRecall = (shown: readonly ShownHistory[]): string => `Flofi showed past daily figures: ${shown.map(({ metric, asset, against, days, window }) =>
+  `${metric === 'PRICE' ? `price of ${asset}${against ? ` in ${against}` : ''}` : `${metric} of ${asset}${against ? ` against ${against}` : ''}, window ${window} days,`} over ${days} days`).join('; ')}. They are not repeated here: call get_price_history again for them.`;
 /** The figures of an answer, each as what it is: a volatility and a change are percentages, a price, a ratio and a beta are plain numbers. */
 export function historyFigures(output: Readonly<Record<string, unknown>>): readonly GroundFigure[] {
   const of = (...keys: readonly string[]) => keys.flatMap(key => typeof output[key] === 'number' ? [Math.abs(output[key] as number)] : []), rated = output.metric === 'VOLATILITY' || output.metric === 'EWMA_VOLATILITY';

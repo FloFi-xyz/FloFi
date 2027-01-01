@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** BUILD-FLOFI-PRODUCT-RELIABILITY-004 (P03, UFA-008): zero, one and several Kamino Lend accounts, the empty ones included, through the rule and what waits for it on the Canvas (the chat: `funding-plan.test.ts`). */
-import { WAITING_ACCOUNT_TEXT, waitingDeposits } from '../state/kamino-deposit-account';
+import { depositRecipient, WAITING_ACCOUNT_TEXT, waitingDeposits } from '../state/kamino-deposit-account';
 import { portuguese } from '../i18n/pt';
 import { KAMINO_LEND_MAINNET } from '@defi-workflow-engine/action-registry';
+import { createUniversalBridgeFromInput, universalCanvasInput } from './universal-bridge-authoring';
 import { createSolanaLendingWorkflowNode } from './solana-lending-authoring';
 import { describe, expect, it } from 'vitest';
 import { accountsAfterFunding, kaminoAccountsRead, kaminoDestination } from './kamino-account';
@@ -41,6 +42,9 @@ describe('which account a deposit enters', () => {
     const market = KAMINO_LEND_MAINNET.markets.find(item => item.product === 'KAMINO_RESERVE' && item.asset.symbol === 'USDC')!, at = (action: 'supply' | 'repay' | 'withdraw', position?: string) => ({ projection: { nodes: [createSolanaLendingWorkflowNode('node-001', { action, protocol: 'kamino-lend', marketId: market.id, amount: '10', ...position ? { position } : {} } as never)] } }) as never;
     const steps = [at('supply'), at('withdraw'), at('repay'), at('supply', KAMINO_LEND_MAINNET.markets[0]!.address)];
     expect(waitingDeposits({ steps, cursor: 0, finished: false })).toBe(`3r:,4:${KAMINO_LEND_MAINNET.markets[0]!.address}`); expect(waitingDeposits({ steps, cursor: 3, finished: false })).toBeNull();
+    // The wallet that is read is the one the bridge pays: the address written on it, else the owner's own.
+    const to = KAMINO_LEND_MAINNET.markets[1]!.address, bridge = (recipient: string) => ({ projection: { nodes: [createUniversalBridgeFromInput('node-001', { ...universalCanvasInput({ source: 'base', destination: 'solana' }, '10'), recipient })] } }) as never;
+    expect(depositRecipient({ steps: [bridge(to), at('supply')], cursor: 0, finished: false })).toBe(to); expect(depositRecipient({ steps: [bridge(''), at('supply')], cursor: 0, finished: false })).toBeNull(); expect(depositRecipient({ steps: [bridge(to)], cursor: 0, finished: false })).toBeNull();
     for (const text of Object.values(WAITING_ACCOUNT_TEXT)) expect(portuguese[text], text).toBeTruthy();
   });
 });

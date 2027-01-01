@@ -476,7 +476,7 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
       // shown for a new authorization, instead of an error that hides it and asks for another simulation.
       if (current.ok && (reviewContinuesToSwap(run) || untouched && RENEWED_REVIEW.includes(begun.code)) && !current.value.reviewedManifestHash && current.value.quote.manifestHash !== run.quote.manifestHash) {
         // The bridge that comes next is asked about the new minimum, as a simulation asks (`nextBridgeHolds`).
-        if (await nextBridgeHolds(current.value, workflowRef.current, session.account)) setRequoted({ code: begun.code, runId: run.quote.executionId });
+        if (await nextBridgeHolds(current.value, editing, session.account)) setRequoted({ code: begun.code, runId: run.quote.executionId });
         return;
       }
       // The server only asked to wait (a node behind the approval's block, the run in use for a moment): that Review stands, and "Continue to swap" with it.
