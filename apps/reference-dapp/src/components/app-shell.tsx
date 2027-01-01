@@ -884,13 +884,13 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const accountIssue = accountIssueIn(language === 'PT' ? 'PT' : 'EN');
   const canReadAcrossEvmNetworks = networkTarget?.ecosystem === 'evm' && (simulationSource.kind === 'universal' ||
     simulationSource.kind === 'public' && publicTestnet.catalogAvailable(requiredSigningChain ?? ''));
-  // KAN-20: a lone Solana Batch Payment card is reviewed and authorized only through the whole-workflow path, with the owner's Solana wallet on
-  // Solana mainnet (it asks for that wallet itself): never a per-card "Switch to" action.
-  const loneSolanaBatch = !sequence && solanaBatchWorkflow(state.workflow);
   // KAN-122: nothing is asked of the wallet once the steps are done.
   const settledRun = currentExecution(executionProgress), stepsDone = Boolean(sequence?.finished || settledRun && isFinalExecutionResult(settledRun) && ['complete', 'refunded'].includes(settledRun.state));
   // Nor while a later step's account holds the plan: another network would not let it go on.
-  const networkAction = !loneSolanaBatch && !stepsDone && !depositHeld && signer && requiredSigningChain && networkTarget && reviewBinding.wallet.chain !== requiredSigningChain &&
+  // KAN-20: a lone Solana Batch Payment card is reviewed and authorized only through the whole-workflow path, with the owner's Solana wallet on
+  // Solana mainnet (it asks for that wallet itself): never a per-card "Switch to" action.
+  const loneSolanaBatch = !sequence && solanaBatchWorkflow(state.workflow);
+  const networkAction = !loneSolanaBatch && signer && !stepsDone && !depositHeld && requiredSigningChain && networkTarget && reviewBinding.wallet.chain !== requiredSigningChain &&
     (!canReadAcrossEvmNetworks || authorization.key && !reviewBinding.wallet.changed) ? {
     label: tr('Switch to {0}', networkTarget.label), labelIn: (shown: 'EN' | 'PT') => translate(shown, 'Switch to {0}', networkTarget.label), network: networkTarget.label, disabled: Boolean(simulationSource.state.busy || approvalGate || accountIssue),
     request: () => void walletConnection.switchNetwork(requiredSigningChain),

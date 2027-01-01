@@ -100,9 +100,8 @@ import { type ShownLimit, type ShownPlan } from './authorization-terms';
 import { depositNotes, depositQuestion, type DepositAsk, type DepositChoice } from './deposit-choice';
 import { POOL_COPY, type PoolAsk } from './pool-choice';
 import { loanNotes, loanOptions, loanQuestion, overText, loanRefusal, type LoanAsk, type LoanChoice, type LoanPlace } from './lending-choice';
-import { KAMINO_REFUSAL_TEXT, kaminoRefusal } from './kamino-account';
+import { kaminoRefusalText } from './kamino-account';
 import { historyRecall, shownHistories } from './price-history-text';
-import { translate } from '../i18n/translate';
 import { directPayment, fundingSpend, type FeeContext, fundingSignatures as askedAtLeast, routeSeconds, fundingPlaces, shownOf, type FundingAmount, type FundingOutcome, type FundingPlan, type InclusiveSpend } from './funding-plan';
 import { networkLines, totalOf, type FeeLine, type FeeWay } from './network-fees';
 import { formatUsdMillionths } from './usd-estimate';
@@ -2172,7 +2171,7 @@ export function refuseUnpaid(result: AgentTurnResult, env: CopilotEnvironment, {
  */
 export function refuseAccount(result: AgentTurnResult, env: CopilotEnvironment, { why }: Extract<FundingOutcome, { kind: 'ACCOUNT' }>, holds: (account: string) => readonly string[]): AgentTurnResult {
   const { next } = result, language = next.language === 'PT' ? 'PT' : 'EN', command = result.reply.command, amount = command && commandAmount(command), spend = command && fundingSpend(command, env.context);
-  if (why.kind !== 'SEVERAL' || !spend?.kamino || !amount) return refuseFunding(result, env, [], { text: translate(language, KAMINO_REFUSAL_TEXT[kaminoRefusal(why)!]), said: UNPAID_TOLD, notes: [] });
+  if (why.kind !== 'SEVERAL' || !spend?.kamino || !amount) return refuseFunding(result, env, [], { text: kaminoRefusalText(language, why), said: UNPAID_TOLD, notes: [] });
   const { market } = spend.kamino, repays = spend.goal === 'REPAY', action: CopilotAction = { type: repays ? 'REPAY' : 'SUPPLY', protocol: 'KAMINO_LEND', network: 'SOLANA', asset: spend.symbol, amount, beneficiary: null };
   const carried: Extras = { typed: { steps: [{ ...result.reply.routeProfile ? { routeProfile: result.reply.routeProfile } : {}, ...result.reply.feesIncluded ? { feesIncluded: true as const } : {} }] }, carried: ['asset', 'network', 'protocol', 'amount'] }, place = { protocol: 'kamino-lend' as const, marketId: market, ...spend.debt?.full ? { mode: 'FULL' as const } : {} };
   const options = why.accounts.slice(0, COPILOT_LIMITS.maxOptions).map(account => { const inside = holds(account); return { label: `${language === 'PT' ? 'Conta' : 'Account'} …${account.slice(-4)} · ${inside.length ? inside.join(', ') : language === 'PT' ? 'vazia' : 'empty'}`,

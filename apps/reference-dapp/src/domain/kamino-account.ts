@@ -7,6 +7,8 @@
  */
 import { protocolKey } from './yield-comparison.ts';
 import type { PortfolioSnapshot } from './portfolio-snapshot.ts';
+import type { Language } from '../i18n/language.ts';
+import { translate } from '../i18n/translate.ts';
 
 /** `usable` false: its own simulation would refuse it (an elevation group, a referrer, a reserve that is closed). */
 export type KaminoAccount = { readonly id: string; readonly usable: boolean };
@@ -63,6 +65,8 @@ export const KAMINO_REFUSAL_TEXT: Readonly<Record<KaminoRefusal, string>> = Obje
 });
 /** Why a step has no account it is proven to enter, or null when it has one. */
 export const kaminoRefusal = ({ kind }: KaminoDestination): KaminoRefusal | null => kind === 'READY' ? null : `FUNDING_ACCOUNT_${kind}`;
+/** The same in words, for the chat; empty when the step has its account. */
+export const kaminoRefusalText = (language: Language, destination: KaminoDestination): string => { const why = kaminoRefusal(destination); return why ? translate(language, KAMINO_REFUSAL_TEXT[why]) : ''; };
 /** What brings money to an account: a withdrawal or a loan takes it out, and meets its own simulation first. */
 export const ENTERS_ACCOUNT: ReadonlySet<unknown> = new Set(['supply', 'repay']);
 /** The accounts the Kamino Lend deposits and repayments of a plan say they enter, of those that wait for an earlier step: once that step ran, its money has moved. `named` null: the wallet's one account. `opening`: a deposit. */
