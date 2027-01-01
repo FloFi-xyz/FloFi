@@ -138,7 +138,8 @@ export const EARLIER_REQUEST_STOPS: readonly string[] = Object.freeze(['BATCH_PA
  * BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P04): what the chain showed of an unanswered batch once its window closed (append-only events, never a group's or a
  * step's code: a batch that never ran reads as any request that expired or was ended unsent).
  */
-export const WALLET_BATCH_NOT_EXECUTED = 'WALLET_BATCH_NOT_EXECUTED', WALLET_BATCH_ANSWER_RECOVERED = 'WALLET_BATCH_ANSWER_RECOVERED';
+export const WALLET_BATCH_NOT_EXECUTED = 'WALLET_BATCH_NOT_EXECUTED', WALLET_BATCH_ANSWER_RECOVERED = 'WALLET_BATCH_ANSWER_RECOVERED',
+  /** It never ran as one batch, and the account made one of its exact calls by itself while it was valid. */ WALLET_BATCH_EFFECT_OUTSIDE_REQUEST = 'WALLET_BATCH_EFFECT_OUTSIDE_REQUEST';
 /**
  * BUILD-FLOFI-EXECUTION-RELIABILITY-004 (P01): how often the worker asks the chain again about a stopped run's unknown batch while nobody could read it, and for how
  * long after the run stopped. A conclusive look ends it at once.

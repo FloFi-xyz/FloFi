@@ -97,7 +97,7 @@ describe('simulation financial presentation', () => {
   });
   it('MASTER-003 P06: a swap that did not start after its approval says why, beside a Review that can be accepted or still stands', () => {
     const at = (code: string) => project(snapshot('public', { requoted: { code, runId: 'x' }, run: { workflow: swap, quote: { ...quote, chainId: 42161, ownerReview: { step: 'swap', feeBudgetWei: '10000000000000' } }, attempts: [], outcome: null } }));
-    for (const [code, reason] of [['QUOTE_EXPIRED_REVIEW_REQUIRED', 'The reviewed quote expired before the next request could start.'], ['QUOTE_CHANGED_REVIEW_REQUIRED', 'The quote moved outside the bounds of your Review.'],
+    for (const [code, reason] of [['QUOTE_EXPIRED_REVIEW_REQUIRED', 'The reviewed quote expired before this request could start.'], ['QUOTE_CHANGED_REVIEW_REQUIRED', 'The quote moved outside the bounds of your Review.'],
       ['OWNER_STATE_CHANGED_REVIEW_REQUIRED', 'Your wallet’s on-chain state or the network fee changed since the Review (for example its next transaction number, allowance or the fee ceiling).'],
       ['APPROVAL_NOT_RECONCILED', simulationError('APPROVAL_NOT_RECONCILED')], ['EXECUTION_BUSY', 'Another request for this workflow is still in progress.']] as const) {
       expect(at(code).warnings).toContainEqual({ severity: 'attention', message: reason }); expect(at(code).status).not.toBe('blocked'); expect(at(code).fees).toHaveLength(1);

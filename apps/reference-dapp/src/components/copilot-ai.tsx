@@ -30,6 +30,7 @@ import { bestHoldingSequence } from '../domain/intelligence/goal-routing';
 import { chooseDeposit, depositMarketIds, only } from '../domain/deposit-choice';
 import { chooseLoan, loanMarketIds, loanPlaces } from '../domain/lending-choice';
 import { poolNetworks } from '../domain/pool-choice';
+import { insideAccount } from '../domain/kamino-account';
 import { holdingFees, bridgeSource, bridgeBalance, fundingSpend, fundSpend, spendWithin, stepFee, stepFeeIn, type FeeContext, type FundingOutcome, type FundingSpend } from '../domain/funding-plan';
 import type { FeeWallet } from '../domain/network-fees';
 import type { WalletPortfolio } from '../domain/wallet-portfolio';
@@ -41,7 +42,7 @@ import { mentionsOwnFunds, portfolioSubjectOf } from '../domain/portfolio-intent
 import { applyMarketPatch, marketPatchOf } from '../domain/market-agent-context';
 import { backtestMemoryOf } from '../domain/backtest-scenario';
 import { openAutomationCard, openAutomationCards, type ChatMessage } from '../domain/chat-message';
-import { answerDeposit, answerLoan, answerPool, depositAsked, loanAsked, placeAsked, poolAsked, refuseOver, financialIntentOf, refuseShort, shareUnread, askedBeside, answerAgentAsk, automationReplaced, DRAFT_DISMISSED, askedLine, bounded, contactsNamed, failureText, limitAsked, keptFromModels, keptInstead, localReadFallback, noteSurfaceReply, optionChosen, requestsPrivacy, resolveSourceAsked, resolveStepCap, resolveWalletShare, sourceAsked, stepQuoteAsked, draftAsStands, restNotDone, proposeFunding, proposeWithin, refuseLimit, refuseUnpaid, withStepFee, proposeHoldingSequence, refuseFunding, unfunded, automationCreated, automationDismissed, automationZoned, awaitingAmount as engineAwaitingAmount, awaitingNetwork as engineAwaitingNetwork, closeSegment, contextChange, emptyConversation, finishAgentTurn, finishTurn, observeWorkflow, phraseAgentOutcome, proposalApplied, recordProposal, startTurn, asksPortfolio, asksYields, asksGuardians, guardianCardsShown, guardianChosenTurn, guardiansSaved, needsWallets, portfolioKeyOf, portfolioOnlyTurn, withBalanceAmount, withContactsNamed, withRecall,
+import { answerDeposit, answerLoan, answerPool, depositAsked, loanAsked, placeAsked, poolAsked, refuseAccount, refuseOver, financialIntentOf, refuseShort, shareUnread, askedBeside, answerAgentAsk, automationReplaced, DRAFT_DISMISSED, askedLine, bounded, contactsNamed, failureText, limitAsked, keptFromModels, keptInstead, localReadFallback, noteSurfaceReply, optionChosen, requestsPrivacy, resolveSourceAsked, resolveStepCap, resolveWalletShare, sourceAsked, stepQuoteAsked, draftAsStands, restNotDone, proposeFunding, proposeWithin, refuseLimit, refuseUnpaid, withStepFee, proposeHoldingSequence, refuseFunding, unfunded, automationCreated, automationDismissed, automationZoned, awaitingAmount as engineAwaitingAmount, awaitingNetwork as engineAwaitingNetwork, closeSegment, contextChange, emptyConversation, finishAgentTurn, finishTurn, observeWorkflow, phraseAgentOutcome, proposalApplied, recordProposal, startTurn, asksPortfolio, asksYields, asksGuardians, guardianCardsShown, guardianChosenTurn, guardiansSaved, needsWallets, portfolioKeyOf, portfolioOnlyTurn, withBalanceAmount, withContactsNamed, withRecall,
   type NamedContact, type PendingTurn, type PortfolioReadResult, type TurnStart, type AgentTurnResult, type CopilotConversation, type CopilotEnvironment, type CopilotReply, type CopilotResultV2, type CopilotVerified, type ReplyLearning } from '../domain/copilot-conversation';
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult, type NotRunKind, type SurfaceAsk } from '../domain/copilot-agent';
 import type { AccountAskContext } from '../state/copilot-account';
@@ -704,9 +705,11 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       return moved() ? ended() ? null : plain : withStepFee(result, way, true);
     }
     const context = { ...await fees, flexibleSource: flexibleSources.current.has(command) }, who = { evm, solana }, quote: typeof estimateGoalStep = (...request) => moved() || !offered ? Promise.resolve(null) : estimateGoalStep(...request);
+    let held: (account: string) => readonly string[] = () => [];
     const outcome = await reading('find_routes', async () => {
       const report = recent ?? await inTime(readPortfolio(walletsWait(portfolioWallets), false), 2 * FUNDING_READ_MS);
       if (!report?.ok || moved()) return null;
+      held = account => insideAccount(report.report.snapshot, account);
       const snapshot = spend ? only(report.report.snapshot, comparison?.from ?? null, spend) : report.report.snapshot, found = await (limited ? spendWithin : fundSpend)(command, env.context, snapshot, who, quote, context, result.reply.routeProfile).catch(() => null);
       if (offered && found && 'kind' in found && found.kind === 'ENOUGH' && !context.flexibleSource) covered(snapshot, context);
       return found && 'kind' in found && found.kind === 'ENOUGH' ? { ...found, way: stepFeeIn(command, env.context, snapshot, who, context) } : found;
@@ -721,7 +724,8 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       case 'PLAN': return proposeFunding(result, env, outcome.plan) ?? refuseFunding(result, env, []);
       case 'NO_ROUTE': return refuseFunding(result, env, outcome.from);
       case 'NO_GAS': return refuseUnpaid(result, env, outcome);
-      case 'UNFIT': return outcome.owed ? refuseOver(result, env, outcome.owed, outcome.partial) : plain;
+      case 'UNFIT': return refuseOver(result, env, outcome.owed, outcome.partial);
+      case 'ACCOUNT': return refuseAccount(result, env, outcome, held);
       // A limit the balances do not reach is about the balances, whatever the fees are.
       case 'SHORT': return limited ? refuseShort(result, env, outcome.from) : asked ?? unfunded(result, outcome.from);
       default: return limited && !outcome ? plain : asked ?? unfunded(result, null);
@@ -1129,7 +1133,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       /** The turn as the plan changes read it. A plan the same message opened is the one its next words are about: from then on, the turn is of that plan, and of the same wallets. */
       let asking: PendingTurn = pending;
       /** What this turn has already gone through: a correction of another call that names one again does not do it again. */
-      const ran = new Set<string>();
+      const ran = new Set<string>(), drawnPrices = new Set<string>();
       /** The last answer, not shown yet: the chat shows it itself when nothing comes after it. */
       let waiting: { readonly reply: CopilotReply; readonly part: TurnPart } | null = null;
       let rounds = 0, skipped = false, worded = false, wrote = false;
@@ -1199,6 +1203,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
           const now = snapshotOf(environmentNow()), base = plans && !turnBase.current && STARTS_ONE.has(String((intent as { kind?: unknown }).kind)) && !contextChange(asking.snapshot, now) ? apart?.(said.typed?.placement) ?? null : null;
           if (base) { turnBase.current = base; aside.current = base; }
           const read: PendingTurn = base ? { ...asking, snapshot: snapshotOf(environmentNow()) } : asking, theirs = step.kind === 'WORDS' ? step.result : said;
+          if (theirs.prices) drawnPrices.add(theirs.prices.text);
           out = await answered(env => finishAgentTurn(read, theirs, { ...env, beside }, first ? undefined : state));
           if (out) out = await fillOpen(out);
         }
@@ -1215,7 +1220,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
           const next = again.ok && (again.intent !== null || again.asks?.length) ? afterCorrection(part, again, queue, ran, Boolean(surface?.keepsApart)) : null;
           if (next) {
             queue.splice(0, queue.length, ...next.flatMap(item => !worded || item.step.kind !== 'WORDS' ? [item]
-              : item.step.result.yields || item.step.result.backtest ? [{ ...item, step: { ...item.step, result: { ...item.step.result, text: '' } } }] : []));
+              : item.step.result.yields || item.step.result.backtest || item.step.result.prices && !drawnPrices.has(item.step.result.prices.text) ? [{ ...item, step: { ...item.step, result: { ...item.step.result, text: '' } } }] : []));
             turnBase.current = started; continue;
           }
           out = phraseAgentOutcome(out, again);

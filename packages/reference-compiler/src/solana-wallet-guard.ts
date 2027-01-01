@@ -25,13 +25,21 @@ import { LIGHTHOUSE_PROGRAM } from './solana-wallet-change.js';
  *  - the resolved account set is the reviewed set plus only the Lighthouse program (read-only, unsigned), with every reviewed
  *    account's signer and writable flags unchanged, and lookups only through the reviewed lookup tables.
  * Nothing else may be added: no compute-budget change (the fee stays the reviewed fee), no memory writes, no new account.
+ *
+ * KAN-163, only where the caller passes the fee ceiling its Review showed and the owner authorized (`SolanaFeeAuthorization`): the values of the two
+ * reviewed Compute Budget instructions may differ, in their own places, while the whole network fee stays at or below that ceiling and the
+ * compute-unit limit is not lowered. Every other rule above is unchanged, so only the fee can move, and never past what was authorized.
  */
 const MAX_ADDED = 8, MAX_ASSERTIONS = 16;
 const KINDS = { 5: 'AssertAccountInfo', 6: 'AssertAccountInfoMulti', 9: 'AssertTokenAccount', 10: 'AssertTokenAccountMulti' } as const;
 export type LighthouseAssertionKind = typeof KINDS[keyof typeof KINDS];
 export type SolanaWalletGuardInstruction = { index: number; kind: LighthouseAssertionKind; target: string; assertions: string[]; data: string };
 export type SolanaWalletGuard = { format: 'flofi.solana-wallet-guard.v1'; program: typeof LIGHTHOUSE_PROGRAM; reviewedMessageHash: string; signedMessageHash: string;
-  instructions: SolanaWalletGuardInstruction[] };
+  instructions: SolanaWalletGuardInstruction[];
+  /** The fee settings the wallet chose instead of the reviewed ones, and the whole network fee they make. Absent when it kept them. */
+  fee?: { unitLimit: number; unitPrice: string; lamports: string } };
+/** The network fee a Review authorized: at most this much in all, with this base fee for each signature. */
+export type SolanaFeeAuthorization = { readonly maximumFeeLamports: string; readonly baseFeeLamports: string };
 
 // Runs in the browser (the liquidity step checks the wallet's bytes there) and on the server: no Node Buffer.
 const hex = (bytes: Uint8Array) => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
@@ -112,15 +120,33 @@ function resolvedAccounts(message: MessageV0, tables: LookupTables): Resolved {
   }
   return out;
 }
+const COMPUTE_BUDGET = 'ComputeBudget111111111111111111111111111111', MAX_UNITS = 1_400_000;
+/** The value of a well-formed `SetComputeUnitLimit` (2) or `SetComputeUnitPrice` (3), or null for any other instruction. */
+function budgetValue(ix: SolanaInstruction | undefined, code: 2 | 3): bigint | null {
+  if (!ix || ix.programId !== COMPUTE_BUDGET || ix.accounts.length || ix.data[0] !== code || ix.data.length !== (code === 2 ? 5 : 9)) return null;
+  return ix.data.slice(1).reduceRight((value, byte) => value * 256n + BigInt(byte), 0n);
+}
+/** The network's fee: the base fee of each signature plus the unit price charged on the requested unit limit, rounded up. */
+export const solanaNetworkFee = (signatures: number, baseFeeLamports: string, unitLimit: number, unitPrice: string): bigint =>
+  BigInt(baseFeeLamports) * BigInt(signatures) + (BigInt(unitLimit) * BigInt(unitPrice) + 999_999n) / 1_000_000n;
+/** The changed fee settings, when only the two reviewed values differ and the fee stays inside the authorization; null when they are the reviewed ones. */
+function changedFee(reviewed: readonly SolanaInstruction[], returned: readonly SolanaInstruction[], signatures: number, authorized: SolanaFeeAuthorization): SolanaWalletGuard['fee'] | null {
+  const from = [budgetValue(reviewed[0], 2), budgetValue(reviewed[1], 3)] as const, to = [budgetValue(returned[0], 2), budgetValue(returned[1], 3)] as const;
+  if (from[0] === null || from[1] === null || to[0] === null || to[1] === null) return fail('INSTRUCTIONS_CHANGED');
+  if (from[0] === to[0] && from[1] === to[1]) return null;
+  if (to[0] < from[0] || to[0] > BigInt(MAX_UNITS)) return fail('FEE_CHANGED');
+  const unitLimit = Number(to[0]), unitPrice = to[1].toString(), lamports = solanaNetworkFee(signatures, authorized.baseFeeLamports, unitLimit, unitPrice);
+  return lamports > BigInt(authorized.maximumFeeLamports) ? fail('FEE_ABOVE_AUTHORIZED') : { unitLimit, unitPrice, lamports: lamports.toString() };
+}
 const instructionKey = (ix: SolanaInstruction) => `${ix.programId}|${ix.accounts.map(a => `${a.pubkey}:${+a.isSigner}${+a.isWritable}`).join(',')}|${hex(ix.data)}`;
 
 /**
  * Verifies the message a wallet returned against the reviewed one. Returns null for the byte-identical reviewed message, the
- * guard's description when it is the reviewed transaction plus only verified Lighthouse assertions, and throws
+ * guard's description when it is the reviewed transaction plus only verified Lighthouse assertions (and fee settings inside an authorized ceiling), and throws
  * SOLANA_WALLET_GUARD_* for anything else. It never repairs or rebuilds a transaction; signatures are checked by the caller
  * over the returned message, which is exactly what would be broadcast.
  */
-export function verifySolanaWalletGuard(reviewedMessage: Uint8Array, returnedMessage: Uint8Array, tables: LookupTables): SolanaWalletGuard | null {
+export function verifySolanaWalletGuard(reviewedMessage: Uint8Array, returnedMessage: Uint8Array, tables: LookupTables, authorized?: SolanaFeeAuthorization | null): SolanaWalletGuard | null {
   if (sameBytes(reviewedMessage, returnedMessage)) return null;
   let reviewed: MessageV0, returned: MessageV0;
   try { reviewed = parseMessageV0(reviewedMessage); returned = parseMessageV0(returnedMessage); } catch { return fail('MESSAGE_INVALID'); }
@@ -131,8 +157,10 @@ export function verifySolanaWalletGuard(reviewedMessage: Uint8Array, returnedMes
   let reviewedIxs: SolanaInstruction[], returnedIxs: SolanaInstruction[];
   try { reviewedIxs = decompileMessageV0(reviewed, tables); returnedIxs = decompileMessageV0(returned, tables); } catch { return fail('LOOKUP_UNKNOWN'); }
   const added = returnedIxs.length - reviewedIxs.length;
-  if (added < 1 || added > MAX_ADDED) fail('INSTRUCTIONS_CHANGED');
-  reviewedIxs.forEach((ix, i) => { if (instructionKey(ix) !== instructionKey(returnedIxs[i]!)) fail('INSTRUCTIONS_CHANGED'); });
+  if (added < 0 || added > MAX_ADDED) fail('INSTRUCTIONS_CHANGED');
+  const fee = authorized ? changedFee(reviewedIxs, returnedIxs, reviewed.header[0], authorized) : null;
+  if (!added && !fee) fail('INSTRUCTIONS_CHANGED');
+  reviewedIxs.forEach((ix, i) => { if (!(fee && i < 2) && instructionKey(ix) !== instructionKey(returnedIxs[i]!)) fail('INSTRUCTIONS_CHANGED'); });
   const before = resolvedAccounts(reviewed, tables), after = resolvedAccounts(returned, tables);
   if (before.has(LIGHTHOUSE_PROGRAM)) fail('ACCOUNTS_CHANGED');
   for (const [key, flags] of before) { const now = after.get(key); if (!now || now.signer !== flags.signer || now.writable !== flags.writable) fail('ACCOUNTS_CHANGED'); }
@@ -145,14 +173,15 @@ export function verifySolanaWalletGuard(reviewedMessage: Uint8Array, returnedMes
     return { index: reviewedIxs.length + i, ...decodeLighthouseAssertion(ix.data), target, data: hex(ix.data) };
   });
   return { format: 'flofi.solana-wallet-guard.v1', program: LIGHTHOUSE_PROGRAM, reviewedMessageHash: solanaMessageHash(reviewedMessage),
-    signedMessageHash: solanaMessageHash(returnedMessage), instructions };
+    signedMessageHash: solanaMessageHash(returnedMessage), instructions, ...fee ? { fee } : {} };
 }
 /**
  * Store validation: a journaled signed message is either the reviewed message (no guard recorded) or a guard that still
  * verifies and is exactly the recorded one. A tampered journal can never turn into broadcastable, unverified bytes.
  */
-export function assertRecordedSolanaWalletGuard(reviewedMessage: Uint8Array, signedMessage: Uint8Array, recorded: SolanaWalletGuard | undefined, tables: LookupTables): void {
+export function assertRecordedSolanaWalletGuard(reviewedMessage: Uint8Array, signedMessage: Uint8Array, recorded: SolanaWalletGuard | undefined, tables: LookupTables,
+  authorized?: SolanaFeeAuthorization | null): void {
   let verified: SolanaWalletGuard | null;
-  try { verified = verifySolanaWalletGuard(reviewedMessage, signedMessage, tables); } catch { return fail('RECORD_INVALID'); }
+  try { verified = verifySolanaWalletGuard(reviewedMessage, signedMessage, tables, authorized); } catch { return fail('RECORD_INVALID'); }
   if (JSON.stringify(verified ?? undefined) !== JSON.stringify(recorded)) fail('RECORD_INVALID');
 }

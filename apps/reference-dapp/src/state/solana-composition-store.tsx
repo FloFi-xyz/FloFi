@@ -4,7 +4,7 @@ import { WalletPendingNotice } from '../components/wallet-pending-notice';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { isBoundComposition } from '@defi-workflow-engine/action-registry';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
-import type { SolanaWalletChange } from '@defi-workflow-engine/reference-compiler';
+import { orcaLiquidityFeeAuthorization, type SolanaWalletChange } from '@defi-workflow-engine/reference-compiler';
 import { useWorkflow } from './workflow-store';
 import { useJupiter } from './jupiter-store';
 import { signWithSolanaWallet } from '../wallet/solana-wallet';
@@ -163,7 +163,7 @@ export function SolanaCompositionProvider({ children }: { children: ReactNode })
       if (walletChain !== session.chain) throw new Error(`${prefix}_WRONG_CLUSTER`);
       if (reviewOf(begun) !== reviewOf(record)) throw new Error(`${prefix}_REVIEW_REQUIRED`);
       // The one owner-signature request of this step, reachable only from the owner's click.
-      signed = swap ? await signWithSolanaWallet(session, unsigned, prefix, assertCurrent) : await signOrcaLiquidityTransaction(session, unsigned, message, signers, positionKey, assertCurrent);
+      signed = swap ? await signWithSolanaWallet(session, unsigned, prefix, assertCurrent) : await signOrcaLiquidityTransaction(session, unsigned, message, signers, positionKey, assertCurrent, begun.liquidity ? orcaLiquidityFeeAuthorization(begun.liquidity.review) : null);
     } catch (cause) {
       const failure = cause instanceof Error && new RegExp(`^${prefix}_[A-Z_]+$`).test(cause.message) ? cause.message : walletCode(cause, prefix);
       const diagnostic = { stage: 'SIGN' as const, code: failure, error: bounded(cause), ...walletChange(cause) };

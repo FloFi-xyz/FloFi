@@ -1081,6 +1081,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     /** What of the message is not done, said in a message of its own. */
     const unfinished = (said: string): void => { const convo = exchange(at, NOTED.REST); done({ convo, decision: decision('REPLY', 'REST_NOT_DONE', [text(said)], withCopilot(at.base, convo, env)) }); };
     let spoke = false;
+    const drawnPrices = new Set<string>();
     const perform = async (first: Answered): Promise<void> => {
       queue.push(...agentTurnSteps(first).map(step => ({ step, result: first })));
       while (queue.length) {
@@ -1088,8 +1089,8 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
         doing = part;
         // What the model wrote is said first, once: beside a corrected call it is the same answer again. A backtest it made there is another one, and has its card.
         const again = step.kind === 'WORDS' && spoke;
-        if (again && !step.result.backtest) continue;
-        if (step.kind === 'WORDS') spoke = true;
+        if (again && !step.result.backtest && (!step.result.prices || drawnPrices.has(step.result.prices.text))) continue;
+        if (step.kind === 'WORDS') { spoke = true; if (step.result.prices) drawnPrices.add(step.result.prices.text); }
         const acted = parts.some(part => ACTS.has(part.action)), rest = () => { const convo = exchange(at, NOTED.REST); done({ convo, decision: decision('REPLY', 'ONE_AT_A_TIME', [text(agentCopy(language).one)], withCopilot({ ...at.base }, convo, env)) }); };
         // The plan the model read is not the one shown any more: the second change is asked for again, after the first.
         if (acted && (step.kind === 'PLAN' && result.intent !== null)) { rest(); continue; }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createJournal, appendJournalState } from './journal.js';
-import { liquidityEnginePrefix, ORCA_LIQUIDITY_OPERATIONS, profileOfLiquidityReview, solanaSwapArtifactHash, solanaSwapHash, type OrcaLiquidityReview, type SignedSolanaTransaction, type SolanaLiquidityReview } from '@defi-workflow-engine/reference-compiler';
+import { liquidityEnginePrefix, ORCA_LIQUIDITY_OPERATIONS, orcaLiquidityFeeAuthorization, profileOfLiquidityReview, solanaSwapArtifactHash, solanaSwapHash, type OrcaLiquidityReview, type SignedSolanaTransaction, type SolanaLiquidityReview } from '@defi-workflow-engine/reference-compiler';
 import { hashJournalBytes, type ExecutionJournal } from '@defi-workflow-engine/workflow-contracts';
 import type { SolanaSwapAttempt, SolanaSwapAttemptState } from './jupiter.js';
 import { SOLANA_SWAP_TERMINAL_STATES, assertSignedSolanaAttempt } from './jupiter.js';
@@ -107,5 +107,5 @@ export function validateOrcaLiquidityRun(run: OrcaLiquidityRun<SolanaLiquidityRe
       signed !== Boolean(attempt.signature && attempt.transaction) || attempt.signature !== null && !/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(attempt.signature) ||
       typeof attempt.reconciled !== 'boolean' || attempt.reconciled !== (attempt.state === 'CONFIRMED') ||
       run.verdict === 'RECONCILED' && !attempt.reconciled) fail(corrupt);
-  assertSignedSolanaAttempt(run.review.message, attempt, {}, corrupt);
+  assertSignedSolanaAttempt(run.review.message, attempt, {}, corrupt, orcaLiquidityFeeAuthorization(run.review));
 }

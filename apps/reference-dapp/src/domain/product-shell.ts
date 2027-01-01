@@ -30,6 +30,13 @@ export function shellChainLabel(chain: string): string {
   return chain;
 }
 
+/**
+ * KAN-122: the network the header may ask the wallet for: the one of the step that now needs its owner. `null` asks for none: the steps are done, what is on screen is a saved
+ * run still being checked, or a grouped run whose every request changes the network itself. Without a sequence the workflow's own first network stands (`undefined`).
+ */
+export function attentionChain({ stepChain, sequence, settled }: { readonly stepChain: string | null; readonly sequence: { readonly finished?: boolean } | null | undefined; readonly settled: boolean }): string | null | undefined {
+  return settled || sequence?.finished ? null : sequence ? stepChain : undefined;
+}
 /** A projection of the existing IR, never an authoring representation or authorization decision. */
 export function workflowShellContext(workflow: Workflow) {
   const actions = workflow.nodes.filter(node => !node.actionType.startsWith('mock-'));

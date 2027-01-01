@@ -41,6 +41,25 @@ description = "Jupiter Perps API signer and its test stand-in: exact public Sola
 regexTarget = "secret"
 regexes = ['''^(?:perpSnt3NivMdD5DRFc7VmW6x7PuvQJGNyDTL74mEYx|BixwUT85XuDcFddsvunD6WZi86fHoSSc82Jp9qpf2PH1)$''']
 
+# The two public token vaults of Orca's SOL/USDC pool on Solana mainnet, by exact value and only in the two files that pin them (approved by the owner on
+# 2027-01-01 for BUILD-FLOFI-PRODUCT-RELIABILITY-004). The generic rule reads `tokenVaultA` and `tokenVaultB` as API keys. Any other value in those fields,
+# and these values in any other file, stay blocked.
+[[rules.allowlists]]
+description = "Orca SOL/USDC mainnet pool vaults: exact public Solana addresses"
+condition = "AND"
+paths = ['''(?:^|/)packages/action-registry/src/orca-liquidity-mainnet\.ts$''', '''(?:^|/)packages/reference-compiler/test/orca-mainnet-liquidity\.test\.ts$''']
+regexTarget = "secret"
+regexes = ['''^(?:3YQm7ujtXWJU2e9jhp2QGHpnn1ShXn12QjvzMvDgabpX|2JTw1fE2wz1SymWUQ7UqpVtrTuKjcd6mWwYwUJUCh2rq)$''']
+
+# The public USDC mint of Solana mainnet and the name of an Orca program instruction, by exact value and only in the one test that compares them (approved by
+# the owner on 2027-01-01 for BUILD-FLOFI-PRODUCT-RELIABILITY-004). Both stay blocked in the same shape anywhere else, and so does any other value there.
+[[rules.allowlists]]
+description = "Orca mainnet test: the public USDC mint and the increase_liquidity_v2 instruction name"
+condition = "AND"
+paths = ['''(?:^|/)packages/reference-compiler/test/orca-mainnet-liquidity\.test\.ts$''']
+regexTarget = "secret"
+regexes = ['''^(?:EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v|increase_liquidity_v2)$''']
+
 [[rules]]
 id = "flofi-telegram-token"
 description = "Telegram bot token outside a known assignment"

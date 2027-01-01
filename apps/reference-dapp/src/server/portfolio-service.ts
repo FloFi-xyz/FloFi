@@ -374,7 +374,7 @@ function protocolRead(wallet: number, network: string, scan: PositionScan, lendi
   const accounted = status === 'PARTIAL' && (scan.accounted === true || notices.length > 0 && notices.every(notice => notice.code === 'SOLANA_LENDING_RATES_UNAVAILABLE'
     || notice.position !== null && scan.liquidated?.some(key => key.endsWith(`:${notice.position}`))));
   return { wallet, network, protocol: scan.protocol, status, observedAt: scan.observedAt, lending, gap: status === 'PARTIAL' ? limited ? 'LIMITED' : 'MISSING' : off && enabled ? 'MISSING' : 'NONE',
-    ...accounted ? { accounted } : {}, ...status === 'PARTIAL' && scan.otherPools ? { otherPools: true } : {} };
+    ...accounted ? { accounted } : {}, ...status === 'PARTIAL' && scan.otherPools ? { otherPools: true } : {}, ...scan.kamino ? { kamino: scan.kamino } : {} };
 }
 /** The scans a wallet would have had, when none ran: nothing on a network this deployment does not enable. */
 const unscanned = (wallet: number, namespace: 'eip155' | 'solana', status: 'WALLET_UNVERIFIED' | 'UNAVAILABLE', facts: ScanFacts, enabled: (network: string) => boolean): SnapshotProtocolRead[] =>

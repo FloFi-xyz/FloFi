@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { base58Encode, describeSolanaWalletChange, parseTransaction, serializeSignedTransaction, verifySolanaWalletGuard, type SolanaWalletChange } from '@defi-workflow-engine/reference-compiler';
+import { base58Encode, describeSolanaWalletChange, parseTransaction, serializeSignedTransaction, verifySolanaWalletGuard, type SolanaFeeAuthorization, type SolanaWalletChange } from '@defi-workflow-engine/reference-compiler';
 import { base64ToBytes, bytesToBase64, signWithSolanaWallet, type SolanaSession } from './solana-wallet';
 
 /**
@@ -28,10 +28,10 @@ export async function createPositionMintSigner(subtle: SubtleCrypto = globalThis
   } };
 }
 const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v, i) => v === b[i]);
-/** The reviewed message, or it plus only verified Lighthouse assertions the wallet appended (HOTFIX-PHANTOM-LIGHTHOUSE-001). */
-function reviewedOrGuarded(returned: Uint8Array, reviewed: Uint8Array): boolean {
+/** The reviewed message, or it plus only verified Lighthouse assertions the wallet appended (HOTFIX-PHANTOM-LIGHTHOUSE-001) and a fee inside the one the Review authorized (KAN-163). */
+function reviewedOrGuarded(returned: Uint8Array, reviewed: Uint8Array, fee: SolanaFeeAuthorization | null): boolean {
   if (sameBytes(returned, reviewed)) return true;
-  try { return verifySolanaWalletGuard(reviewed, returned, {}) !== null; } catch { return false; }
+  try { return verifySolanaWalletGuard(reviewed, returned, {}, fee) !== null; } catch { return false; }
 }
 /**
  * Wallet first: the owner's wallet signs the reviewed message (or the reviewed message plus verified Lighthouse assertions). If it
@@ -40,10 +40,10 @@ function reviewedOrGuarded(returned: Uint8Array, reviewed: Uint8Array): boolean 
  * right before the wallet is asked and right after it answers (`signWithSolanaWallet`), before the position key signs.
  */
 export async function signOrcaLiquidityTransaction(session: SolanaSession, unsignedTransaction: string, reviewedMessage: string,
-  signers: readonly string[], mintSigner: PositionMintSigner | null, assertCurrent?: () => void): Promise<string> {
+  signers: readonly string[], mintSigner: PositionMintSigner | null, assertCurrent?: () => void, fee: SolanaFeeAuthorization | null = null): Promise<string> {
   const walletSigned = await signWithSolanaWallet(session, unsignedTransaction, 'ORCA_LIQUIDITY', assertCurrent);
   const parsed = parseTransaction(base64ToBytes(walletSigned));
-  if (parsed.signatures.length !== signers.length || !reviewedOrGuarded(parsed.message, base64ToBytes(reviewedMessage))) {
+  if (parsed.signatures.length !== signers.length || !reviewedOrGuarded(parsed.message, base64ToBytes(reviewedMessage), fee)) {
     // Refused before the position key signs. The diagnostic says what the wallet changed (keys, counts, hashes; never the bytes).
     let change: SolanaWalletChange | undefined;
     try { change = describeSolanaWalletChange(reviewedMessage, walletSigned); } catch { change = undefined; }

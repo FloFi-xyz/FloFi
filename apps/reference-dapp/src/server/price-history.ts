@@ -20,7 +20,7 @@ type Env = Readonly<Record<string, string | undefined>>;
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 export type PriceHistory = { readonly ok: true; readonly closes: readonly DailyClose[]; readonly source: 'COINGECKO'; readonly mocked: boolean } | { readonly ok: false; readonly code: string };
 /** Null when this deployment has no provider of prices. */
-export type PriceHistoryPort = { readonly daily: (subject: PriceSubject) => Promise<PriceHistory> };
+export type PriceHistoryPort = { /** `use`: OPEN for a person looking at the past. An answer that is kept is free to it, and a new read is made only while browsing has quota left, so it never takes the conditions'. */ readonly daily: (subject: PriceSubject, use?: 'OPEN') => Promise<PriceHistory> };
 const COINS: Readonly<Record<string, string>> = Object.freeze({ ETH: 'ethereum', BTC: 'bitcoin', SOL: 'solana', USDC: 'usd-coin', USDT: 'tether' });
 const ENTRIES = 200, TIMEOUT_MS = 6_000, MAX_BYTES = 262_144, /** After midnight UTC, until a close is published. */ PUBLISHED_MS = 20 * 60_000, UNLISTED_MS = 3_600_000, /** Requests under way at once, and over how long the assets' next reads are spread: the key's budget is every price rule's. */ AT_ONCE = 4, SPREAD_MS = 40 * 60_000;
 
@@ -42,11 +42,11 @@ export function dailyCloses(body: unknown): readonly DailyClose[] | null {
 /** The one history of a process and environment, so conditions and backtests share its answers, its requests under way and its pauses. Null when this deployment has no provider of prices. */
 const histories = new WeakMap<Env, { readonly port: PriceHistoryPort | null }>();
 export function deploymentPriceHistory(env: Env): PriceHistoryPort | null {
-  const held = histories.get(env) ?? { port: createPriceHistory({ env, fetcher: quotaFetch(() => 'ESSENTIAL', () => deploymentCoinGeckoQuota(env)) }) };
+  const held = histories.get(env) ?? { port: createPriceHistory({ env, fetcher: quotaFetch(() => 'ESSENTIAL', () => deploymentCoinGeckoQuota(env)), mayBrowse: () => deploymentCoinGeckoQuota(env).allows('OPEN') }) };
   histories.set(env, held);
   return held.port;
 }
-export function createPriceHistory({ env, fetcher = fetch, now = Date.now, days = SERIES_DAYS.max + 2 }: { readonly env: Env; readonly fetcher?: Fetch; readonly now?: () => number;
+export function createPriceHistory({ env, fetcher = fetch, mayBrowse = () => true, now = Date.now, days = SERIES_DAYS.max + 2 }: { readonly env: Env; readonly fetcher?: Fetch; readonly mayBrowse?: () => boolean; readonly now?: () => number;
   /** The days asked for. A deployment asks for the longest window of a condition and no more: how far back a plan goes, and what its terms allow, was not proved. Only the owner's own check of that asks for others (`price-history.live.test.ts`). */ readonly days?: number }): PriceHistoryPort | null {
   const config = coinGeckoConfig(env), mocked = coinGeckoHarness(env);
   if (!config) return null;
@@ -83,11 +83,12 @@ export function createPriceHistory({ env, fetcher = fetch, now = Date.now, days 
     } catch { return refused('HISTORY_UNAVAILABLE', MARKET_RETRY_MS); }
   }
   return Object.freeze({
-    daily(subject: PriceSubject): Promise<PriceHistory> {
+    daily(subject: PriceSubject, use?: 'OPEN'): Promise<PriceHistory> {
       const key = priceSubjectKey(subject), found = held.get(key), path = pathOf(subject);
       if (found && found.until > now()) return found.read;
       if (!path) return Promise.resolve({ ok: false, code: 'PRICE_NOT_STATED' });
-      if (pausedUntil > now()) return Promise.resolve({ ok: false, code: 'HISTORY_UNAVAILABLE' });
+      // Nothing is kept of this refusal: a condition that asks next is not refused for it.
+      if (pausedUntil > now() || use === 'OPEN' && !mayBrowse()) return Promise.resolve({ ok: false, code: 'HISTORY_UNAVAILABLE' });
       const entry: { read: Promise<PriceHistory>; until: number } = { until: Number.POSITIVE_INFINITY, read: inTurn(() => pausedUntil > now() ? Promise.resolve({ history: { ok: false as const, code: 'HISTORY_UNAVAILABLE' }, keepMs: MARKET_RETRY_MS }) : ask(path)).then(({ history, keepMs }) => { entry.until = now() + keepMs + (history.ok ? spread(key) : 0); return history; }) };
       held.delete(key); held.set(key, entry);
       while (held.size > ENTRIES) held.delete(held.keys().next().value!);

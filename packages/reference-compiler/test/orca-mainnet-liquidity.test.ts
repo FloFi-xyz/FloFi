@@ -89,7 +89,7 @@ describe('Orca Whirlpools liquidity on Solana mainnet-beta (MOCKED loopback)', (
     expect(review.simulation.adapters).toEqual([{ id: 'orca.whirlpools-mainnet-liquidity', version: '1.0.0' }]);
     expect(review.simulation.contracts).toEqual([{ chainId: mainnet.chain, address: mainnet.programs.whirlpool, version: 'orca-whirlpools-mainnet' }]);
     expect(review.accounts.vaultA).toBe(mainnet.pool.tokenVaultA);
-    expect(review.instructionSummary.map(i => i.name)).toEqual(['set_compute_unit_limit', 'create_idempotent', 'transfer', 'sync_native', 'create_idempotent',
+    expect(review.instructionSummary.map(i => i.name)).toEqual(['set_compute_unit_limit', 'set_compute_unit_price', 'create_idempotent', 'transfer', 'sync_native', 'create_idempotent',
       'open_position_with_token_extensions', 'increase_liquidity_v2', 'close_account']);
     assertOrcaLiquidityReview(review, workflow(mainnet), s.wallet.owner, 380_000_000, NOW);
     expect(verifySignedOrcaLiquidityTransaction(review, fullySigned(s.wallet, review, mint)).signature).toBeTruthy();
@@ -172,7 +172,7 @@ describe('Orca position lifecycle on Solana mainnet-beta: partial removal, colle
       operationPlan: { operation: 'DECREASE_PARTIAL', liquidityDelta: (liquidity / 2n).toString(), decrease: true, close: false },
       expected: { positionLiquidityAfter: (liquidity - liquidity / 2n).toString() } });
     expect('refreshFees' in review.operationPlan).toBe(false);
-    expect(names(review)).toEqual(['set_compute_unit_limit', 'create_idempotent', 'create_idempotent', 'decrease_liquidity_v2', 'collect_fees_v2', 'close_account']);
+    expect(names(review)).toEqual(['set_compute_unit_limit', 'set_compute_unit_price', 'create_idempotent', 'create_idempotent', 'decrease_liquidity_v2', 'collect_fees_v2', 'close_account']);
     // Principal from the LiquidityDecreased event; the fees the decrease checkpointed are the remaining vault outflow.
     expect(review.simulationResult).toMatchObject({ withdrawnPrincipalA: review.expected.amountA, withdrawnPrincipalB: review.expected.amountB, collectedFeesA: '777', collectedFeesB: '33' });
     expect(functions(review)).toEqual(['decrease-liquidity-v2', 'collect-fees-v2']);
@@ -183,7 +183,7 @@ describe('Orca position lifecycle on Solana mainnet-beta: partial removal, colle
   it('exits: removes all liquidity, collects fees, closes the position and refunds every deposit', async () => {
     const s = setup(mainnet), open = await landOpen(s);
     const exit = await simulateOrcaLiquidity(workflow(mainnet), s.wallet.owner, { operation: 'EXIT', positionMint: open.mint }, s.env.rpc, NOW);
-    expect(names(exit)).toEqual(['set_compute_unit_limit', 'create_idempotent', 'create_idempotent', 'decrease_liquidity_v2', 'collect_fees_v2',
+    expect(names(exit)).toEqual(['set_compute_unit_limit', 'set_compute_unit_price', 'create_idempotent', 'create_idempotent', 'decrease_liquidity_v2', 'collect_fees_v2',
       'close_position_with_token_extensions', 'close_account']);
     expect(exit).toMatchObject({ operationPlan: { operation: 'EXIT', liquidityDelta: open.review.expected.liquidity, close: true }, expected: { positionLiquidityAfter: '0' } });
     expect(exit.simulationResult.closedAccounts).toEqual([exit.accounts.position, open.mint, exit.accounts.positionTokenAccount]);
@@ -198,9 +198,9 @@ describe('Orca position lifecycle on Solana mainnet-beta: partial removal, colle
   it('collects fees only: checkpoint then collect; liquidity, range and position unchanged; nothing is principal', async () => {
     const s = setup(mainnet, { accrueFees: { a: '777', b: '33' } }), open = await landOpen(s);
     const collect = await simulateOrcaLiquidity(workflow(mainnet), s.wallet.owner, { operation: 'COLLECT', positionMint: open.mint }, s.env.rpc, NOW);
-    // The mainnet profile reviews no compute-unit price (0), so the head is the limit and the owner's two token accounts.
-    expect(names(collect)).toEqual(['set_compute_unit_limit', 'create_idempotent', 'create_idempotent', 'update_fees_and_rewards', 'collect_fees_v2', 'close_account']);
-    expect(collect.instructionSummary[3]).toEqual({ programId: mainnet.programs.whirlpool, name: 'update_fees_and_rewards', args: {} });
+    // The head is the reviewed compute-unit limit and price (KAN-163).
+    expect(names(collect)).toEqual(['set_compute_unit_limit', 'set_compute_unit_price', 'create_idempotent', 'create_idempotent', 'update_fees_and_rewards', 'collect_fees_v2', 'close_account']);
+    expect(collect.instructionSummary[4]).toEqual({ programId: mainnet.programs.whirlpool, name: 'update_fees_and_rewards', args: {} });
     expect(collect).toMatchObject({ operation: 'COLLECT', partBps: null, signers: [s.wallet.owner],
       operationPlan: { operation: 'COLLECT', liquidityDelta: '0', tokenA: '0', tokenB: '0', wrapLamports: '0', decrease: false, close: false, refreshFees: true },
       expected: { liquidity: '0', amountA: '0', amountB: '0', positionLiquidityAfter: open.review.expected.liquidity },
@@ -238,7 +238,7 @@ describe('Orca position lifecycle on Solana mainnet-beta: partial removal, colle
   it('collects the stored fees of a position without liquidity, without a refresh (the program refuses one)', async () => {
     const s = setup(mainnet), held = externalPosition(s, { liquidity: 0n, feeOwedA: 500n, feeOwedB: 70n });
     const collect = await simulateOrcaLiquidity(workflow(mainnet), s.wallet.owner, { operation: 'COLLECT', positionMint: held.mint }, s.env.rpc, NOW);
-    expect(names(collect)).toEqual(['set_compute_unit_limit', 'create_idempotent', 'create_idempotent', 'collect_fees_v2', 'close_account']);
+    expect(names(collect)).toEqual(['set_compute_unit_limit', 'set_compute_unit_price', 'create_idempotent', 'create_idempotent', 'collect_fees_v2', 'close_account']);
     expect('refreshFees' in collect.operationPlan).toBe(false);
     expect(collect).toMatchObject({ expected: { positionLiquidityAfter: '0' },
       simulationResult: { collectedFeesA: '500', collectedFeesB: '70', withdrawnPrincipalA: '0', withdrawnPrincipalB: '0' } });
@@ -295,7 +295,7 @@ describe('Orca position lifecycle on Solana mainnet-beta: partial removal, colle
     const empty = externalPosition(s, { liquidity: 0n, feeOwedB: 70n });
     const refreshed = await message(orcaLiquidityAccounts(s.wallet.owner, empty.mint, -39104, -36992, mainnet), { ...bare, refreshFees: true });
     const result = await s.env.rpc('simulateTransaction', [refreshed, {}]) as { value: { err: unknown } };
-    expect(result.value.err).toEqual({ InstructionError: [3, { Custom: 6012 }] });
+    expect(result.value.err).toEqual({ InstructionError: [4, { Custom: 6012 }] });
     // A refresh belongs to COLLECT only, and a COLLECT plan moves no liquidity: anything else is refused before an instruction is built.
     expect(() => orcaLiquidityInstructions(accounts, { ...bare, operation: 'DECREASE_PARTIAL', liquidityDelta: '1', decrease: true, refreshFees: true }, 200_000, mainnet))
       .toThrow('ORCA_LIQUIDITY_PLAN_MISMATCH');

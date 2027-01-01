@@ -23,6 +23,7 @@ import { STEPS_COMPLETED, type WorkflowProgressView } from '../domain/workflow-p
 import { CompletedSupply, SequenceContinuationPanel, WorkflowProgressList, type SequenceContinuation } from './workflow-progress-panel';
 import { ExecutionObservedAmounts, ExecutionResultNotes, ExecutionResultSummary, ExecutionTransactionLinks } from './execution-result-summary';
 import { projectLiveExecutionResult } from '../domain/execution-receipt';
+import { requestIssue } from '../domain/simulation-presentation';
 import { SimulationExpired, ValueDetails } from './simulation-facts';
 import { CompactRunContext, ChatExecutionContext, useCanvasHostsAction, type CanvasStepAction } from './canvas-step-action';
 import { TokenAmountText } from './token-amount-text';
@@ -158,8 +159,9 @@ export function ExecuteWorkspace(props: ExecuteWorkspaceProps) {
   const status = continuation ? null
     : <div className={`simulation-validity simulation-tone-${tone}`} role="status" aria-live="polite"><strong><span className="simulation-status-dot" data-processing={processing ? 'true' : undefined} aria-hidden="true"/>{tr(statusLabel)}</strong><p>{tr(statusMessage)}</p></div>;
   // What needs the owner's attention or action: the same lines in the side summary and in the chat-first status panel.
+  const issue = requestIssue({ error: props.source.state.error, failed: requestFailed, ended: isFinalExecutionResult(live), uncertain: Boolean(result), recorded: Boolean(live) });
   const notices = <>
-        {(requestFailed || live && props.source.state.error) && <p className="simulation-warning-blocking execution-request-error" role="status">{tr("The last request could not complete. Check the recorded status before taking another action.")}</p>}
+        {issue && <p className="simulation-warning-blocking execution-request-error" role="status">{tr(issue)}</p>}
         {live && recovery?.contextIssue && <p className="execution-context execution-recovery-attention" role="status">{tr(recovery.contextIssue)}</p>}
         {/* BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001: with the Canvas as the view, the run's provenance stays visible here: a restored record sends nothing, a local run touches no public chain. */}
         {live && canvasLive && live.restored && <p className={canvasHosts ? 'sr-only' : 'execution-context'} role="status">{tr('Showing the saved execution.')}</p>}

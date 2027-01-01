@@ -187,6 +187,9 @@ describe('in the chat', () => {
   it('a wallet whose Kamino account FloFi cannot tell or cannot use is never sent there', async () => {
     const other = usdc('7000000', { wallet: 1, network: 'solana', address: SOLANA_USDC, kind: 'SUPPLIED', protocol: 'Kamino Lend', positionId: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp:kamino-lend:KAMINO_OBLIGATION:Multiply111111111111111111111111111111111111' } as never), rows = [ON.solana('500000000'), ...DEPOSITED, ...COINS];
     expect(chosen(await choose(world(rows), [KAMINO('9'), JUPITER('4')])).pick.market.protocol).toBe('kamino-lend');
+    // An empty second account is in no row: only the read of the protocol has it.
+    const listed = (accounts: readonly { id: string; usable: boolean }[], status: 'COMPLETE' | 'PARTIAL' = 'COMPLETE') => { const all = world(rows); return { ...all, coverage: { ...all.coverage, protocols: [{ wallet: 1, network: 'solana', protocol: 'Kamino Lend', status, observedAt: null, kamino: { accounts, complete: status === 'COMPLETE', opens: true } }] } }; }, one = { id: 'A', usable: true };
+    for (const [snapshot, market] of [[listed([]), 'kamino-lend'], [listed([one]), 'kamino-lend'], [listed([one, { id: 'B', usable: true }]), 'jupiter-lend'], [listed([{ id: 'A', usable: false }]), 'jupiter-lend'], [listed([one], 'PARTIAL'), 'jupiter-lend']] as const) expect(chosen(await choose(snapshot, [KAMINO('9'), JUPITER('4')])).pick.market.protocol).toBe(market);
     for (const more of [other, { ...other, readOnly: true as const }]) expect(chosen(await choose(world([...rows, more]), [KAMINO('9'), JUPITER('4')])).pick.market.protocol).toBe('jupiter-lend');
   });
   it('without a market to choose, the question stands as it was', async () => { expect(await new Chat(world([ON.base('500000000'), ...COINS]), []).deposit('Coloque 100 USDC para render')).toMatchObject({ kind: 'CLARIFICATION' }); });

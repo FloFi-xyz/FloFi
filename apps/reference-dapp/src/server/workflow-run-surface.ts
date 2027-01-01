@@ -27,6 +27,7 @@ import { collectionBlocker } from '../platform-fee/activation.ts';
 import { createPgHandoffStore } from '../platform/handoff-store.ts';
 import { bitcoinOriginReader } from '../workflow-runs/bitcoin-origin-step.ts';
 import { flowRuntimeKind } from './flow-runtime.ts';
+import { kaminoAccounts } from './kamino-accounts.ts';
 import { delegationOperation } from './delegation-operation.ts';
 import type { FlowResult } from './cloud-api-client.ts';
 
@@ -60,7 +61,7 @@ export async function workflowRunSurface(env: Env, host: ApprovalHost, runtime: 
     }),
     policyFor: kind => profiles[kind]?.policy ?? CLOSED, delegationFacts: delegation ? sequenceFacts(env).delegation : null,
     ...delegation ? { grantsOf: (owner: Parameters<typeof delegation.store.grants>[0]) => delegation.store.grants(owner) } : {}, newId: typedId,
-    delegationOps: delegation?.ops ?? null, fundingBalances: fundingBalances(env, host), fundingFees };
+    delegationOps: delegation?.ops ?? null, fundingBalances: fundingBalances(env, host), fundingFees, kaminoAccounts: kaminoAccounts(env) };
 }
 /**
  * BUILD-FLOFI-UFA-004: what the wallets of a new run hold now. The balances alone, asked again whatever is kept, and FloFi's own records once before, which loads the token catalogs their check needs under the

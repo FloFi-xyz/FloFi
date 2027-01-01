@@ -57,6 +57,8 @@ const EXACT: Readonly<Record<string, Entry>> = {
     likelyCause: 'Another transaction (possibly another FloFi workflow or the owner’s wallet) used the nonce reserved for the reviewed call.' },
   EVIDENCE_STORE_NOT_CONFIGURED: { label: 'Evidence storage not configured', category: 'BACKGROUND', remedy: 'CONFIGURATION', userAction: null, deployment: 'CONFIG',
     meaning: 'The worker has no evidence object store, so finished executions cannot be archived.', likelyCause: null },
+  WALLET_BATCH_OUTCOME_UNKNOWN: { label: 'Wallet batch outcome unknown', category: 'WALLET', remedy: 'UNKNOWN', userAction: null, deployment: 'NO',
+    meaning: 'A batch was handed to the wallet and no answer was recorded. It may have run, so nobody should try again before the check.', likelyCause: null },
   UNCLASSIFIED_ERROR: { label: 'Unclassified error', category: 'UNKNOWN', remedy: 'UNKNOWN', userAction: null, deployment: 'UNKNOWN',
     meaning: 'The service recorded an error without a closed code.', likelyCause: null },
 };

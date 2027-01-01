@@ -9,7 +9,7 @@ import { lintWorkflow } from '@defi-workflow-engine/reference-linter';
 import { CopilotSession, act, intent } from './copilot-session.test-harness';
 import { setActiveNetworkScope } from './network-scope';
 import { sameStepKeys, sameStepNode, sequenceCursor, stepNodeKey, stepRuntimeWorkflow, validCompletions, workflowSequence } from './workflow-sequence';
-import { bridgeRefundState, completedByRecord, followedPointers, keptPointers, releasedByRecord, openRecord, ownerByRecord, payerByRecord, proveCompletions, settlingHandover, storedCompletions, type RecordReader, type StoredCompletion } from './sequence-restore';
+import { bridgeRefundState, completedByRecord, followedPointers, keptPointers, releasedByRecord, openRecord, requestedRecord, ownerByRecord, payerByRecord, proveCompletions, settlingHandover, storedCompletions, type RecordReader, type StoredCompletion } from './sequence-restore';
 import { registerFixtureCatalogs, resetNetworkCatalogs } from './intelligence/intelligence.test-harness';
 
 beforeAll(registerFixtureCatalogs);
@@ -323,6 +323,11 @@ describe('BUILD-FLOFI-EXECUTION-CONTINUITY-FIX-001 (P02): the pointers of a sequ
   it('a record is open only when a request of it may have reached the network', () => {
     for (const state of ['SUBMITTING', 'PENDING', 'CONFIRMED', 'SUBMISSION_RESULT_UNKNOWN']) expect(openRecord({ verdict: 'PENDING', attempts: [{ state }] }), state).toBe(true);
     for (const state of ['PREPARED', 'CANCELLED', 'NOT_SUBMITTED']) expect(openRecord({ verdict: 'PENDING', attempt: { state } }), state).toBe(false);
+    // P03 of BUILD-FLOFI-PRODUCT-RELIABILITY-004: a later step's account never hides a request that was made, or how it ended; a simulation alone is held.
+    for (const verdict of ['RECONCILED', 'REFUNDED', 'FAILED', 'DIVERGENT']) expect(requestedRecord({ verdict, attempts: [] }), verdict).toBe(true);
+    for (const state of ['PENDING', 'SUBMISSION_RESULT_UNKNOWN', 'CONFIRMED', 'REJECTED']) expect(requestedRecord({ verdict: 'PENDING', attempts: [{ state }] }), state).toBe(true);
+    expect(requestedRecord({ verdict: 'PENDING', attempt: { state: 'SUBMITTED' } })).toBe(true); expect(requestedRecord({ outcome: null, attempts: [], gasless: [{ state: 'SUBMITTED' }] })).toBe(true); expect(requestedRecord({ outcome: 'SETTLED', attempts: [] })).toBe(true);
+    for (const simulated of [null, { verdict: 'PENDING', attempts: [] }, { verdict: 'PENDING', attempt: null }, { outcome: null, attempts: [], gasless: [] }]) expect(requestedRecord(simulated)).toBe(false);
     expect(openRecord({ verdict: 'RECONCILED', attempts: [{ state: 'CONFIRMED' }] })).toBe(false); expect(openRecord({ verdict: 'PENDING', attempts: [] })).toBe(false);
   });
 });

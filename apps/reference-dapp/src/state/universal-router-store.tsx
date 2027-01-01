@@ -50,7 +50,7 @@ type Store = { available: boolean; /** BUILD-FLOFI-CHAT-E2E-FIX-002: false until
   /** BUILD-FLOFI-MAINNET-EXEC-002: the last automatic in-place re-quote (the refusal code and the material values it changed), or null. */
   requoted: { readonly code: string; readonly runId: string; readonly changes: readonly BridgeReviewChange[] } | null;
   /** Review round 3: the owner's wallets connected in this session or on the FloFi account (not the device's saved Credentials addresses). */
-  ownDestinations?: readonly string[];
+  ownDestinations?: readonly string[]; /** The one Solana wallet a bridge with no recipient written on it delivers to, when there is exactly one. */ solanaWallet?: string | null;
   /**
    * BUILD-FLOFI-UNIFIED-WALLET-RESOLUTION-P0-001: the bridge's recipient as every surface reads it (`destinationRequirement`), and the refusal it
    * stands for while it blocks Simulate (no destination wallet yet, a choice pending, or the account's wallets still loading), or null.
@@ -557,7 +557,7 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
     read: shown => universalStatus(ecosystemOfRecord(shown), shown.id), accept: value => { accept(value); if (value.verdict !== 'PENDING') setError(null); } });
   return <Context.Provider value={{ available, availabilityKnown, executionEnabled, details, ecosystem, owner, destinationWallet, record, discovery, busy, signing, error, correlationId, retired, destinationRetired, recovered, runs,
     signedIn, connect, signIn, discover, simulate, refresh, review, execute, observe, open, loadRuns, switchNetwork,
-    requoted: requoted && requoted.runId === record?.id ? requoted : null, ownDestinations, destination, destinationIssue: destinationBlock }}>
+    requoted: requoted && requoted.runId === record?.id ? requoted : null, ownDestinations, solanaWallet: resolvedAddress(destinations.solana), destination, destinationIssue: destinationBlock }}>
     {signing && <p role="status">{tr('Open your wallet to approve or reject. You can navigate and check status while waiting.')}</p>}
     <div data-universal-wallet-pending={signing ? 'true' : undefined}>{children}</div></Context.Provider>;
 }

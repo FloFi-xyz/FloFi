@@ -15,6 +15,7 @@ import { allowEdits, assertAutomationHarness, dispatch, query, setPrices } from 
 import { chooseTheme } from './build-entry-navigation';
 import { answered, call, card, contactsOf, expect, fits, lastAnswer, log, say, send, signedIn, test, type AgentCall, type ScriptedAgent } from './chat-agent-fixtures';
 import { copilotToolkitOf } from '../src/platform/copilot-tools';
+import { copilotPriceHistoryTool } from '../src/server/copilot-price-history-tool';
 import { allocationLinkPath } from '../src/domain/allocation-link';
 import { answerYieldRead, yieldReadOf } from '../src/domain/yield-chat';
 import { yieldFixture, YIELD_AT } from '../src/test-utils/yield-chat-fixture';
@@ -518,6 +519,19 @@ test('a recurring purchase is tried on past prices, changed one part at a time, 
   agent.calls([call('propose_automations', { rules: [{ kind: 'RECURRING_TRADE', scenario: 'C', trade: { asset: 'ETH', network: 'base' } }] })]); await say(page, 'prepare the automation with that one on Base');
   const proposal = card(page, PROPOSAL); await expect(proposal).toContainText('200 USDC'); await expect(proposal).toContainText('Every two weeks'); await expect(proposal).toContainText('From scenario C of the backtest, which is past.'); await expect(proposal).toContainText('Friday at 09:00'); await expect(button(proposal, 'Create automation')).toBeVisible();
   expect(JSON.stringify((JSON.parse(agent.bodies.at(-1)!) as { request: { backtests: unknown } }).request.backtests)).toMatch(/"id":"C"/); expect(await rules(wallet)).toEqual([]);
+  await unasked(page); networkGuard.assertClean();
+});
+
+test('past prices of a pair and a rolling beta are drawn by FloFi, with what they cover, on a computer and on a phone', async ({ page, agent, networkGuard }) => {
+  test.setTimeout(90_000); await chooseLanguage(page.context(), 'PT'); await open(page);
+  const history = { daily: (subject: { readonly asset: string }) => historyOf(fixtureCloses(Date.now(), { price: day => subject.asset === 'BTC' ? 90_000 + day % 5 * 300 : 3_000 + 400 * Math.sin(day / 5) + day % 7 * 20 })).daily() }, past = (args: Readonly<Record<string, unknown>>) => call('get_price_history', args);
+  agent.toolkit = copilotToolkitOf('PUBLIC_MAINNET', { market: copilotPriceHistoryTool({ place: 'WEB', admit: async () => true, now: Date.now, history }) });
+  agent.turn({ calls: [past({ asset: 'ETH', against: 'BTC', days: 30 })] }, { text: 'Aqui está o par nos últimos 30 dias.' }); await say(page, 'ETH/BTC nos últimos 30 dias');
+  await expect(log(page)).toContainText('31 de 31 fechamentos diários, 00:00 UTC'); await expect(log(page)).toContainText('Não é o preço de um pool.'); await expect(log(page)).toContainText('Fonte: CoinGecko');
+  // The number the model made up goes with its sentence; the card stays.
+  agent.turn({ calls: [past({ asset: 'ETH', metric: 'VOLATILITY', window: 7, days: 60 })] }, { text: 'A volatilidade média foi 48,7%. Ela mudou bastante no período.' }); await say(page, 'e a volatilidade dela em 60 dias, janela de 7');
+  await expect(log(page)).toContainText('Cada ponto cobre os 7 dias anteriores.'); await expect(log(page)).toContainText('Ela mudou bastante no período.'); await expect(log(page)).not.toContainText('48,7%');
+  for (const theme of ['light', 'dark'] as const) { await page.setViewportSize({ width: 1440, height: 900 }); await chooseTheme(page, theme); for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 844 }); expect(await fits(page), `${theme} at ${width}px`).toEqual([]); await page.screenshot({ path: test.info().outputPath(`past-prices-${theme}-${width}.png`) }); } }
   await unasked(page); networkGuard.assertClean();
 });
 

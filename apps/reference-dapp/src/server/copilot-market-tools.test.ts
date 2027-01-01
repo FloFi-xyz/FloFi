@@ -287,7 +287,8 @@ describe('BUILD-FLOFI-AI-ORCHESTRATION-001: the declared answers', () => {
     expect((await tools().run('compare_tokens', { tokens: [SOL(P[0]!), SOL(P[1]!)] })).output).toMatchObject({ ok: false, code: 'MARKET_TOKEN_NOT_FOUND', tokens: [{ outcome: 'NOT_FOUND' }, { outcome: 'NOT_FOUND' }] });
     const days = Array.from({ length: 90 }, (_, day) => [Math.floor(NOW / 1000) - (90 - day) * 86_400, 1.123456789, 1.23456789, 0.987654321, 1.1, 1234.56789]);
     const long = (await tools({ plan: 'pro', route: url => url.includes('/ohlcv/') ? json({ data: { id: 'x', type: 'ohlcv', attributes: { ohlcv_list: days } }, meta: { base: { address: WOJAK }, quote: { address: WSOL } } }) : paid(url) }).run('research_token', { network: 'solana', address: WOJAK, historyDays: 90 })).output as { shown?: { candles: unknown } };
-    expect(long.shown?.candles).toEqual({ shown: COPILOT_MARKET_LIMITS.candles, of: 90 });
+    // KAN-116: the period that was asked for was cut to 14 days while five pools and every trade stayed. They go first now, and what is left of the period is as much as fits.
+    const { shown: kept } = long.shown!.candles as { shown: number }; expect(long.shown!.candles).toMatchObject({ of: 90 }); expect(kept).toBeGreaterThan(45); expect(JSON.stringify(long).length).toBeLessThanOrEqual(COPILOT_MARKET_LIMITS.maxOutputBytes);
   });
   it('were given by the three tools in this suite, served and refused', () => { both(COPILOT_MARKET_TOOL_NAMES); });
 });

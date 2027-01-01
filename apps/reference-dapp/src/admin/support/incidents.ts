@@ -300,22 +300,44 @@ const BATCHES_SETTLED = `COALESCE((SELECT bool_and(EXISTS (SELECT 1 FROM workflo
   FROM workflow_run_groups g WHERE g.tenant_id = r.tenant_id AND g.run_id = r.run_id AND g.code = $2), false)`;
 /** The rule for this deployment's database access: where the Admin cannot read those facts yet, a settled run simply stays listed. */
 export const unknownWalletBatchRule = async (db: Database): Promise<string> => await lateAnswersReadable(db).catch(() => false) ? `(${UNKNOWN_BATCH} AND NOT ${BATCHES_SETTLED})` : UNKNOWN_BATCH;
+/**
+ * BUILD-FLOFI-PRODUCT-RELIABILITY-004 (P05): what the chain already said about those batches. True when every one of them, as it was last prepared, was read, never ran as the request FloFi handed out, and the
+ * account made one of its exact calls by itself in the meantime. The run stays an incident (only its owner knows whether that call was meant instead), but the open question is
+ * that one, not whether the batch ran. A record written before the finding was named says the same with the block it was proven at.
+ */
+const PAID_SEPARATELY = `COALESCE((SELECT bool_and(EXISTS (SELECT 1 FROM workflow_run_events e WHERE e.tenant_id = g.tenant_id AND e.run_id = g.run_id AND e.kind = 'GROUP_BATCH_WINDOW'
+    AND e.detail->>'group' = g.group_index::text AND e.detail->>'preparedAt' = g.prepared->>'preparedAt' AND e.detail->>'elsewhere' = 'true'
+    AND COALESCE(e.detail->>'finding' = 'WALLET_BATCH_EFFECT_OUTSIDE_REQUEST', e.detail ? 'provenAtBlock'))
+    AND NOT EXISTS (SELECT 1 FROM workflow_run_events a WHERE a.tenant_id = g.tenant_id AND a.run_id = g.run_id AND a.kind = 'GROUP_ANSWER_AFTER_STOP'
+      AND a.detail->>'group' = g.group_index::text AND (a.detail->>'batchIdReported' = 'true' OR a.detail->>'hashes' ~ '^[1-9][0-9]*$')))
+  FROM workflow_run_groups g WHERE g.tenant_id = r.tenant_id AND g.run_id = r.run_id AND g.code = $2), false)`;
+/** The runs among these whose batches never ran while the account made the same call by itself; none where they cannot be read: the incident then keeps its question, and is never hidden for it. */
+export async function batchesPaidSeparately(db: Database, tenantId: string, runIds: readonly string[]): Promise<ReadonlySet<string>> {
+  if (!runIds.length || !await lateAnswersReadable(db).catch(() => false)) return new Set();
+  const read = await db.query<{ run_id: string }>(`SELECT r.run_id FROM workflow_runs r WHERE r.tenant_id = $1 AND r.run_id = ANY($3::text[]) AND ${PAID_SEPARATELY}`,
+    [tenantId, WALLET_BATCH_OUTCOME_UNKNOWN, runIds]).catch(() => null);
+  return new Set(read?.rows.map(row => row.run_id));
+}
 export async function unknownWalletBatchRun(db: Database, tenantId: string, runId: string): Promise<boolean> {
   return (await db.query(`SELECT 1 FROM workflow_runs r WHERE r.tenant_id = $1 AND r.run_id = $3 AND ${await unknownWalletBatchRule(db)}`,
     [tenantId, WALLET_BATCH_OUTCOME_UNKNOWN, runId])).rows.length > 0;
 }
 
 export type WorkflowRunRow = { readonly runId: string; readonly state: string; readonly code: string | null; readonly mode: string | null; readonly requesterKind: string;
-  readonly currentStep: number; readonly stepCount: number; readonly updatedAt: Date };
+  readonly currentStep: number; readonly stepCount: number; readonly updatedAt: Date;
+  /** `batchesPaidSeparately`. */ readonly paidSeparately?: boolean };
 export function workflowRunIncident(run: WorkflowRunRow): Incident {
   const delegated = run.mode === 'DELEGATED', code = explainCode(run.code);
   // BUILD-FLOFI-EXECUTION-RECONCILIATION-002: a halted run whose wallet batch outcome is unknown: nothing observes it any more, its outcome is open.
   if ((run.state === 'HALTED' || run.state === 'CANCELLED') && run.code === WALLET_BATCH_OUTCOME_UNKNOWN) return { id: `wfr:${run.runId}`, lifecycle: 'ACTIVE' as const, attention: null,
     kind: 'WORKFLOW_RUN_ATTENTION', source: 'WORKFLOW_RUN', category: code?.category ?? 'TRANSACTION_SUBMISSION', severity: 'HIGH', eligibility: 'INVESTIGATION',
-    title: 'Wallet batch outcome unknown', summary: 'The run stopped (at its expiry, or ended) with a wallet batch handed to the owner\'s wallet and no answer recorded.',
-    component: 'workflow-run', feature: 'workflow-run', at: run.updatedAt.toISOString(), environment: null, provenance: null, networks: [], outcome: 'Outcome unknown',
+    ...run.paidSeparately ? { title: 'Wallet batch did not run; a matching call was made separately',
+      summary: 'The chain shows that this request never ran as one batch. While it was valid, the account made one of its exact calls in a separate transaction.' }
+      : { title: 'Wallet batch outcome unknown', summary: 'The run stopped (at its expiry, or ended) with a wallet batch handed to the owner\'s wallet and no answer recorded.' },
+    component: 'workflow-run', feature: 'workflow-run', at: run.updatedAt.toISOString(), environment: null, provenance: null, networks: [], outcome: run.paidSeparately ? 'Waiting for its owner' : 'Outcome unknown',
     outcomeKnown: false, submitted: 'UNKNOWN', funds: 'UNKNOWN',
-    recommended: 'Run the read-only wallet batch check on this run; until a proof or the owner settles it, the outcome stays unknown. Nothing is resent.',
+    recommended: run.paidSeparately ? 'Run the read-only wallet batch check to see that transaction, then ask the owner whether it replaced this request. One transaction can replace one request only. Nothing is resent.'
+      : 'Run the read-only wallet batch check on this run; until a proof or the owner settles it, the outcome stays unknown. Nothing is resent.',
     actions: [], guided: null, codes: [run.code], resource: { type: 'workflow-run', id: run.runId } };
   return { id: `wfr:${run.runId}`, lifecycle: 'ACTIVE' as const, attention: null, kind: 'WORKFLOW_RUN_ATTENTION', source: 'WORKFLOW_RUN', category: run.requesterKind === 'AUTOMATION_RULE' ? 'AUTOMATION' : code?.category ?? 'TRANSACTION_SUBMISSION',
     severity: delegated ? 'HIGH' : 'MEDIUM', eligibility: code?.remedy === 'USER' ? 'USER_ACTION' : 'INVESTIGATION', title: 'Multi-step workflow needs attention',
@@ -431,8 +453,9 @@ export async function discoverIncidents(db: Database, tenantId: string, now: Dat
             r.step_count, r.updated_at FROM workflow_runs r
           WHERE r.tenant_id = $1 AND (r.state = 'ATTENTION' OR ${await unknownWalletBatchRule(db)})
           ORDER BY r.updated_at DESC LIMIT ${LIMITS.workflowRuns + 1}`, [tenantId, WALLET_BATCH_OUTCOME_UNKNOWN]);
-      for (const row of rows.slice(0, LIMITS.workflowRuns)) incidents.push(workflowRunIncident({ runId: row.run_id, state: row.state, code: row.code, mode: row.mode,
-        requesterKind: row.requester_kind, currentStep: row.current_step, stepCount: row.step_count, updatedAt: row.updated_at }));
+      const listed = rows.slice(0, LIMITS.workflowRuns), separately = await batchesPaidSeparately(db, tenantId, listed.filter(row => row.state !== 'ATTENTION').map(row => row.run_id));
+      for (const row of listed) incidents.push(workflowRunIncident({ runId: row.run_id, state: row.state, code: row.code, mode: row.mode,
+        requesterKind: row.requester_kind, currentStep: row.current_step, stepCount: row.step_count, updatedAt: row.updated_at, paidSeparately: separately.has(row.run_id) }));
       sources.push({ source: 'WORKFLOW_RUN', ok: true, code: null, truncated: rows.length > LIMITS.workflowRuns });
     } catch (error) { sources.push({ source: 'WORKFLOW_RUN', ok: false, code: failure(error), truncated: false }); }
   })();
