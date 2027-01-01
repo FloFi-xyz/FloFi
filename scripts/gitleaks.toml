@@ -51,6 +51,15 @@ paths = ['''(?:^|/)packages/action-registry/src/orca-liquidity-mainnet\.ts$''', 
 regexTarget = "secret"
 regexes = ['''^(?:3YQm7ujtXWJU2e9jhp2QGHpnn1ShXn12QjvzMvDgabpX|2JTw1fE2wz1SymWUQ7UqpVtrTuKjcd6mWwYwUJUCh2rq)$''']
 
+# The public USDC mint of Solana mainnet and the name of an Orca program instruction, by exact value and only in the one test that compares them (approved by
+# the owner on 2027-01-01 for BUILD-FLOFI-PRODUCT-RELIABILITY-004). Both stay blocked in the same shape anywhere else, and so does any other value there.
+[[rules.allowlists]]
+description = "Orca mainnet test: the public USDC mint and the increase_liquidity_v2 instruction name"
+condition = "AND"
+paths = ['''(?:^|/)packages/reference-compiler/test/orca-mainnet-liquidity\.test\.ts$''']
+regexTarget = "secret"
+regexes = ['''^(?:EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v|increase_liquidity_v2)$''']
+
 [[rules]]
 id = "flofi-telegram-token"
 description = "Telegram bot token outside a known assignment"

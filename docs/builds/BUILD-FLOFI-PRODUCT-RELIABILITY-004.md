@@ -175,6 +175,13 @@ waiting line were checked by tests, not by eye.
 - P03 can refuse a plan that would have worked when the account list is
   incomplete. It refuses before any signature.
 
+## Secret scanner
+
+The scanner read four public values in two Orca files as API keys. The owner
+approved each on 2027-01-01: two pool vaults, the USDC mint and the name of an
+instruction. They pass by exact value, in the generic rule, only in the files that
+use them. Tests prove that any other value there, and these elsewhere, stay blocked.
+
 ## Product retests before closing
 
 1. KAN-163: open SOL/USDC on Orca with Phantom, reload, check the receipt's fee.
