@@ -358,7 +358,8 @@ export type MeteoraLiquidityReview = OrcaLiquidityArtifacts & {
   operationPlan: MeteoraLiquidityPlan; expected: { liquidity: string; amountA: string; amountB: string; positionLiquidityAfter: string };
   accounts: MeteoraLiquidityAccounts & { vaultA: string; vaultB: string; mayBeCreated: string[] };
   signers: string[]; programs: string[]; instructionSummary: { programId: string; name: string; args: unknown }[]; blockhash: string; lastValidBlockHeight: number; computeUnitLimit: number;
-  estimatedFeeLamports: string; estimatedRentLamports: string; ownerBalances: { lamports: string; tokenA: string | null; tokenB: string | null };
+  estimatedFeeLamports: string; /** The most network fee this Review authorizes (`OrcaLiquidityReview.maximumFeeLamports`). Absent on Reviews made before it. */ maximumFeeLamports?: string;
+  estimatedRentLamports: string; ownerBalances: { lamports: string; tokenA: string | null; tokenB: string | null };
   message: string; messageHash: string; unsignedTransaction: string; simulationResult: MeteoraLiquiditySimulation; observedAt: string; expiresAt: string; commitment: string };
 
 const live = (a: RawSolanaAccount | undefined) => a && !(a.lamports === 0n && a.data.length === 0) ? a : null;
@@ -397,6 +398,8 @@ async function simulateMessage(rpc: SolanaRpc, message: Uint8Array, signers: num
   return { unitsConsumed: value.unitsConsumed as number, logs, inner, accounts: (value.accounts as unknown[]).map(decodeRpcAccount) };
 }
 const feeOf = (signers: number, units: number, price: string) => BigInt(program.baseFeeLamports) * BigInt(signers) + (BigInt(units) * BigInt(price) + 999_999n) / 1_000_000n;
+/** The fee ceiling of a Review: the reviewed price at the profile's compute limit, which the first simulation proves the wallet can pay. The same rule as an Orca Review. */
+const maximumFeeOf = (signers: number, profile: MeteoraLiquidityProfile) => feeOf(signers, profile.maximumComputeUnits, profile.computeUnitPriceMicroLamports);
 
 /**
  * Read-only: verify cluster, pool, bin arrays, owner accounts and (for everything but OPEN) the owner's position; plan the operation; compile and
@@ -437,7 +440,7 @@ async function simulateOnce(workflow: SemanticWorkflow, ownerInput: string, requ
     if (amountA === 0n && amountB === 0n) fail('ORCA_LIQUIDITY_ZERO');
     if (BigInt(pre.tokenB ?? '0') < amountB) fail(`ORCA_LIQUIDITY_INSUFFICIENT_${profile.token1.symbol.toUpperCase()}`);
     const [positionRent, tokenRent] = await Promise.all([POSITION_BASE, 165].map(async size => solanaRpcU64(await rpc('getMinimumBalanceForRentExemption', [size]))));
-    if (BigInt(pre.ownerLamports) < amountA + positionRent! + tokenRent! * (pre.tokenB === null ? 2n : 1n) + feeOf(2, 0, '0')) fail('ORCA_LIQUIDITY_INSUFFICIENT_SOL');
+    if (BigInt(pre.ownerLamports) < amountA + positionRent! + tokenRent! * (pre.tokenB === null ? 2n : 1n) + maximumFeeOf(2, profile)) fail('ORCA_LIQUIDITY_INSUFFICIENT_SOL');
     plan = { ...base, operation, liquidityDelta: '0', tokenA: amountA.toString(), tokenB: amountB.toString(), wrapLamports: amountA.toString(), decrease: false, close: false, removeBps: 0, maxActiveBinSlippage: slippageBins };
     outlook = { liquidity: '0', amountA, amountB };
   } else {
@@ -465,7 +468,7 @@ async function simulateOnce(workflow: SemanticWorkflow, ownerInput: string, requ
   const units = Math.min(profile.maximumComputeUnits, Math.ceil(probe.unitsConsumed * 1.2) + 10_000), final = build(units);
   assertLiquidityMessageRoundTrip(final.bytes, final.instructions, signers);
   const instructionSummary = summarizeMeteoraLiquidityInstructions(final.instructions), simulated = await simulateMessage(rpc, final.bytes, signers.length, addresses);
-  const second = readBalances(slot, accounts, simulated.accounts, profile), post = second.balances, fee = feeOf(signers.length, units, profile.computeUnitPriceMicroLamports);
+  const second = readBalances(slot, accounts, simulated.accounts, profile), post = second.balances, fee = feeOf(signers.length, units, profile.computeUnitPriceMicroLamports), maximumFee = maximumFeeOf(signers.length, profile);
   const result = assessMeteoraLiquidityEffects({ operation, plan, accounts, pre, post, events: parseMeteoraLiquidityEvents(simulated.inner), feeLamports: fee, owner, profile });
   // FloFi's own math against the program's answer. Trades between the read and the simulation change the mix of the two tokens, so they are compared by worth.
   const kept = operation === 'OPEN' ? second.position ? meteoraPositionAmounts(second.position, second.bins) : fail('ORCA_POSITION_STATE_MISMATCH') : null;
@@ -483,13 +486,13 @@ async function simulateOnce(workflow: SemanticWorkflow, ownerInput: string, requ
   const poolView = { address: pool.address, tickSpacing: POOL.tickSpacing, binStep: pool.binStep, feeRate: pool.feeRate, tickCurrentIndex: active, slot: pool.slot, price: meteoraPriceOfBin(active, profile) };
   const amount = (a: string, b: string) => ({ a, b });
   const artifacts = buildOrcaLiquidityArtifacts({ workflow, intent, operation, plan, pool: poolView, messageHash, observedAt, expiresAt, lastValidBlockHeight: lastValidBlockHeight as number,
-    maximumNetworkCostLamports: fee + rent, positionMint: address, profile, engine: { prefix: 'meteora-liquidity', program: P.dlmm, functionIds: instructionSummary.filter(i => i.programId === P.dlmm).map(i => i.name.replaceAll('_', '-')),
+    maximumNetworkCostLamports: maximumFee + rent, positionMint: address, profile, engine: { prefix: 'meteora-liquidity', program: P.dlmm, functionIds: instructionSummary.filter(i => i.programId === P.dlmm).map(i => i.name.replaceAll('_', '-')),
       withdrawn: amount(expected.amountA, expected.amountB) }, ...operation === 'COLLECT' ? { collectedFees: amount(result.collectedFeesA, result.collectedFeesB) } : {} });
   const review: Omit<MeteoraLiquidityReview, 'commitment'> = { format: 'flofi.meteora-liquidity-review.v1', operation, provider: 'Meteora DLMM', workflow, nodeId: intent.nodeId, chain: profile.chain,
     cluster: profile.cluster, genesisHash: profile.genesisHash, owner, program: P.dlmm, token0: token(profile.token0), token1: token(profile.token1), intent, partBps, pool: poolView, range, operationPlan: plan, expected,
     accounts: { ...accounts, vaultA: POOL.tokenVaultA, vaultB: POOL.tokenVaultB, mayBeCreated: [accounts.ownerTokenA, ...pre.tokenB === null ? [accounts.ownerTokenB] : [], ...entered ? [address] : []] },
     signers, programs: [...new Set(final.instructions.map(ix => ix.programId))], instructionSummary, blockhash, lastValidBlockHeight: lastValidBlockHeight as number, computeUnitLimit: units,
-    estimatedFeeLamports: fee.toString(), estimatedRentLamports: rent.toString(), ownerBalances: { lamports: pre.ownerLamports, tokenA: pre.tokenA, tokenB: pre.tokenB }, message, messageHash,
+    estimatedFeeLamports: fee.toString(), maximumFeeLamports: maximumFee.toString(), estimatedRentLamports: rent.toString(), ownerBalances: { lamports: pre.ownerLamports, tokenA: pre.tokenA, tokenB: pre.tokenB }, message, messageHash,
     unsignedTransaction: toBase64(serializeSignedTransaction(new Array<null>(signers.length).fill(null), final.bytes)),
     simulationResult: { slot, unitsConsumed: simulated.unitsConsumed, logs: simulated.logs, pre, post, ...result }, observedAt, expiresAt, ...artifacts };
   return { ...review, commitment: solanaSwapHash(review) };
@@ -540,6 +543,7 @@ export function assertMeteoraLiquidityReview(review: MeteoraLiquidityReview, wor
   if (solanaSwapArtifactHash('semantic-workflow', workflow) !== review.manifest.semanticWorkflowHash) fail('ORCA_LIQUIDITY_SEMANTIC_REVISION_CHANGED');
   if (owner !== review.owner) fail('ORCA_LIQUIDITY_WRONG_OWNER');
   if (now >= Date.parse(review.expiresAt) || now < Date.parse(review.observedAt) || !Number.isSafeInteger(blockHeight) || blockHeight >= review.lastValidBlockHeight - 20) fail('ORCA_LIQUIDITY_REVIEW_STALE');
+  if (review.maximumFeeLamports !== undefined && review.maximumFeeLamports !== maximumFeeOf(review.signers.length, profile!).toString()) fail('ORCA_LIQUIDITY_AUTHORIZATION_INVALID');
   const { intent } = meteoraLiquidityIntentProfile(workflow, owner);
   if (JSON.stringify(intent) !== JSON.stringify(review.intent)) fail('ORCA_LIQUIDITY_SEMANTIC_REVISION_CHANGED');
   const bytes = fromBase64(review.message), step = review.plan.segments[0]?.steps[0], signers = review.operation === 'OPEN' ? [review.owner, review.accounts.position] : [review.owner];

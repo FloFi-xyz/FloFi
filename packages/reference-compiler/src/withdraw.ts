@@ -12,7 +12,7 @@ export function estimateWithdraw(amount:string,state:SupplyState,profile:AaveLen
   const cfg=BigInt(b.reserveConfiguration),index=BigInt(state.index),scaled=BigInt(state.scaledPosition),price=BigInt(b.price);
   const collateralEnabled=Boolean(BigInt(b.userConfiguration)&collateral),multi=Boolean(b.positions);
   // BUILD AAVE-V3-EXPANSION-001: any supplied reserve can be withdrawn — collateral or not, isolated or not — so every Supply FloFi accepts has an
-  // exit. A reserve not used as collateral does not change the health factor; collateral is checked against FloFi's 2.0 minimum below.
+  // exit. A reserve not used as collateral does not change the health factor; only collateral is checked against FloFi's 2.0 minimum below.
   if(b.variableDebtToken!==p.variableDebtToken||BigInt(b.baseCurrencyUnit)!==100000000n||BigInt(b.eMode)!==0n||(!multi&&(BigInt(b.userConfiguration)&~mask))||price<=0n||index<ray||BigInt(b.debtIndex)<ray||((cfg>>48n)&255n)!==decimals)throw new Error('WITHDRAW_STATE_UNSUPPORTED');
   if(multi)assertAccountPositions(b,p,'WITHDRAW_STATE_UNSUPPORTED');
   // Frozen reserves still allow Withdraw (Aave semantics); inactive or paused ones do not.
@@ -36,7 +36,9 @@ export function estimateWithdraw(amount:string,state:SupplyState,profile:AaveLen
     debtBase=(BigInt(b.debt)*price+scale-1n)/scale+others.debtBase;
   }
   const healthFactorAfter=!collateralEnabled?b.healthFactor:borrowHealthFactor(collateralAfterBase.toString(),threshold.toString(),debtBase.toString());
-  if(BigInt(b.healthFactor)<BORROW_MINIMUM_HEALTH_FACTOR||BigInt(healthFactorAfter)<BORROW_MINIMUM_HEALTH_FACTOR)throw new Error('WITHDRAW_UNSAFE_HEALTH_FACTOR');
+  // Aave checks the health factor of a withdrawal only when the reserve is collateral. Any other one backs no debt, so taking it out moves no risk and
+  // FloFi's minimum does not apply, whatever the account owes elsewhere. The simulation of the exact call still has Aave's own answer.
+  if(collateralEnabled&&(BigInt(b.healthFactor)<BORROW_MINIMUM_HEALTH_FACTOR||BigInt(healthFactorAfter)<BORROW_MINIMUM_HEALTH_FACTOR))throw new Error('WITHDRAW_UNSAFE_HEALTH_FACTOR');
   return {collateralAfter:collateralAfter.toString(),collateralAfterBase:collateralAfterBase.toString(),healthFactorAfter,walletAfter:(BigInt(state.balance)+n).toString()};
 }
 export function assertWithdrawFresh(amount:string,before:SupplyState,after:SupplyState,profile:AaveLendingProfile):void {

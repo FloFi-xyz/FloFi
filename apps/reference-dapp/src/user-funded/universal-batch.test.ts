@@ -128,6 +128,39 @@ describe('P0 universal execution: Aave Repay and Withdraw in the owner\'s own wa
     expect(chain.control.sends()).toBe(0);
   });
 
+  it('a supply that is not collateral can be taken out below 2.0, because it backs no debt; collateral in the same account still cannot', async () => {
+    // 5 USD of WETH collateral against 2.4 USD of debt: health factor 1.73. Beside it, 2 USDC supplied and not used as collateral.
+    const { chain, transport, prepare } = await openPosition(), usdc = (amount: string) => ({ action: 'withdraw', network: 'arbitrum-one', asset: 'USDC', amount });
+    const more = await prepare({ version: 2, steps: [{ action: 'supply', network: 'arbitrum-one', asset: 'USDC', amount: '2', beneficiary: OWNER }] });
+    if (!more.r.ok) throw new Error(more.r.code);
+    chain.control.walletBatch(OWNER, evmCallsOf((more.r.value.prepared as unknown as BatchPrepared).group));
+    const debt = await prepare({ version: 2, steps: [{ action: 'borrow', network: 'arbitrum-one', asset: 'USDC', amount: '1.4', beneficiary: OWNER }] });
+    if (!debt.r.ok) throw new Error(debt.r.code);
+    chain.control.walletBatch(OWNER, evmCallsOf((debt.r.value.prepared as unknown as BatchPrepared).group));
+    chain.control.useAsCollateral(OWNER, USDC, false);
+    const hf = chain.control.accountData(OWNER).hf;
+    expect(hf).toBeLessThan(2n * 10n ** 18n);
+    const { r } = await prepare({ version: 2, steps: [usdc('1')] });
+    if (!r.ok) throw new Error(r.code);
+    const p = r.value.prepared as unknown as BatchPrepared;
+    expect(p.simulation!.healthFactorAfter[POOL.toLowerCase()]).toBe(hf.toString());
+    // Collateral, alone or beside it, keeps the rule, and so does the same supply once it is collateral.
+    expect((await prepare({ version: 2, steps: [withdraw('0.0001')] })).r).toMatchObject({ ok: false, code: 'WITHDRAW_UNSAFE_HEALTH_FACTOR', stepIndex: 0 });
+    expect((await prepare({ version: 2, steps: [usdc('1'), withdraw('0.0001')] })).r).toMatchObject({ ok: false, code: 'WITHDRAW_UNSAFE_HEALTH_FACTOR', stepIndex: 1 });
+    expect((await prepare({ version: 2, steps: [usdc('3')] })).r).toMatchObject({ ok: false, code: 'SIMULATION_REVERTED', stepIndex: 0 });
+    const hash = chain.control.walletBatch(OWNER, evmCallsOf(p.group));
+    expect(await reconcileWalletBatch(transport, p.group, [hash], p.fromBlock)).toMatchObject({ status: 'RECONCILED', steps: [{ received: [{ amount: '1000000' }] }] });
+    expect(chain.control.accountData(OWNER).hf).toBe(hf);
+    chain.control.useAsCollateral(OWNER, USDC, true);
+    expect((await prepare({ version: 2, steps: [usdc('0.9')] })).r).toMatchObject({ ok: false, code: 'WITHDRAW_UNSAFE_HEALTH_FACTOR', stepIndex: 0 });
+    // A supply of the same batch that Aave turns into collateral is read as such by the withdrawal after it.
+    chain.control.useAsCollateral(OWNER, USDC, false);
+    const last = await prepare({ version: 2, steps: [usdc('1')] });
+    if (!last.r.ok) throw new Error(last.r.code);
+    chain.control.walletBatch(OWNER, evmCallsOf((last.r.value.prepared as unknown as BatchPrepared).group));
+    expect((await prepare({ version: 2, steps: [{ action: 'supply', network: 'arbitrum-one', asset: 'USDC', amount: '1', beneficiary: OWNER }, usdc('1')] })).r).toMatchObject({ ok: false, code: 'WITHDRAW_UNSAFE_HEALTH_FACTOR', stepIndex: 1 });
+  });
+
   it('without eth_simulateV1, a batch that repays or withdraws is refused with a closed code instead of being signed blind', async () => {
     const { chain, prepare } = await openPosition();
     chain.control.disableSimulation();

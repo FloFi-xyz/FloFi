@@ -224,7 +224,7 @@ async function solanaTransfer(flow: 'solana-transfer', runId: string, run: Solan
  * BUILD-FLOFI-MULTICHAIN-COVERAGE-001 (P03): a universal router Solana-source bridge (Relay or Mayan). The run must be pending and authorized for
  * its current Review, its last attempt the PREPARED deposit of that Review (no signature, no transaction, the reviewed message hash), and the
  * request's wire bytes exactly the Review's `unsignedTransaction`: the reviewed message, the owner's slot (the fee payer, slot 0) empty and any
- * co-signer slot (Mayan's one-use message account) byte for byte the Review's. The summary comes from the Review only.
+ * co-signer slot (Mayan's one-use message account: signed at Review, or empty while it is to sign after the wallet) byte for byte the Review's. The summary comes from the Review only.
  */
 async function universalSolanaBridge(flow: 'universal-solana-bridge', runId: string, run: UniversalRecord, request: ManagedSigningRequest, deps: ManagedSigningDeps,
   now: number): Promise<ManagedSigningResult> {
@@ -235,8 +235,8 @@ async function universalSolanaBridge(flow: 'universal-solana-bridge', runId: str
   if (run.verdict !== 'PENDING' || run.phase !== 'AUTHORIZED' || run.authorization !== review.commitment || attempt?.ecosystem !== 'SOLANA' || attempt.state !== 'PREPARED'
     || attempt.transactionHash || attempt.transaction || attempt.messageHash !== src.messageHash || attempt.reviewCommitment !== review.commitment) return refuse(NO_MATCH);
   if (request.ecosystem !== 'solana' || request.chain && request.chain !== 'solana:mainnet' || request.address !== undefined && request.address !== run.owner) return refuse(NO_MATCH);
-  // The owner pays the fee and its slot is empty; only Mayan's one-use message account has signed (at Review); the request is the reviewed wire, every byte.
-  if (!matchesReviewedWire(request, run.owner, { message: src.message, unsignedTransaction: src.unsignedTransaction, ...src.mayan ? { cosigners: [src.mayan.messageAccount] } : {} })) return refuse(NO_MATCH);
+  // The owner pays the fee and its slot is empty; only Mayan's one-use message account may have signed (at Review); the request is the reviewed wire, every byte.
+  if (!matchesReviewedWire(request, run.owner, { message: src.message, unsignedTransaction: src.unsignedTransaction, ...src.mayan && !src.mayan.signsAfterWallet ? { cosigners: [src.mayan.messageAccount] } : {} })) return refuse(NO_MATCH);
   if (!await deps.managed('solana', run.owner)) return refuse(NO_MATCH);
   const expires = Math.min(Date.parse(review.expiresAt), Date.parse(review.deadlines.quoteExpiresAt));
   if (!Number.isFinite(expires) || expires <= now) return refuse('FLOFI_WALLET_REVIEW_EXPIRED');

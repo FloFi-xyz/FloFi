@@ -50,8 +50,8 @@ export type SequenceStep = {
 export type WorkflowSequence = { readonly steps: readonly SequenceStep[] };
 /** One step that already executed: the exact node it executed and what its reconciled record proves it delivered (null: not provable). */
 export type CompletedStep = {
-  /** Re-proven display data only. Never persisted or used as funding. */
-  readonly supplyReceipt?: import('./aave-receipt').AaveReceipt; readonly nodeId: string; readonly node: string; readonly received: string | null; readonly runKey: string | null;
+  /** What the step's record says it did, for the page alone (`step-receipt.ts` makes and reads it; opaque here). Never persisted or used as funding. */
+  readonly receipt?: unknown; readonly nodeId: string; readonly node: string; readonly received: string | null; readonly runKey: string | null;
   /** The runtime that executed the step (its durable record is read back by `runKey` after a refresh; BUILD AAVE-V3-EXPANSION-001). */ readonly kind?: string;
   /** The wallet that executed it, from its own record: a later step of the sequence continues only with that wallet. */ readonly owner?: string;
   /**

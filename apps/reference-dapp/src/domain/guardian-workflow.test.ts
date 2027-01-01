@@ -108,7 +108,7 @@ describe('what can leave a position', () => {
     expect(limits(free(deposit), true)).toEqual([['GUARDIAN_LIMIT_DUST']]);
     expect(limits(free(asset(10n ** 19n, { gives: 10n ** 18n })), true)).toEqual([['GUARDIAN_LIMIT_MARKET_LIQUIDITY']]);
     expect(limits(loan(deposit, 5_000n * 10n ** 8n), true)).toEqual([['GUARDIAN_LIMIT_MARGIN_KEPT']]);
-    // A loan below FloFi's margin gives nothing back, not even a deposit that backs nothing: the step itself refuses it.
+    // A loan below FloFi's margin gives nothing back, not even a deposit that backs nothing: the Guardian proposes nothing out of a position at risk.
     expect(limits(loan(deposit, 20_000n * 10n ** 8n, [asset(5n * 10n ** 18n)]), true)).toEqual([]);
     expect(limits(loan(deposit, 5_000n * 10n ** 8n, [asset(5n * 10n ** 18n)]), true)).toEqual([['GUARDIAN_LIMIT_MARGIN_KEPT'], ['GUARDIAN_LIMIT_DUST']]);
   });

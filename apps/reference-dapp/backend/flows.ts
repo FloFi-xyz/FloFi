@@ -1189,6 +1189,7 @@ const crosschainRouter = routerFlow('crosschain-router', 'mainnet'), crosschainR
  * wallet that simulated them — an EVM or a Solana session principal. `discover` is read-only and persists nothing.
  */
 const universalAccount = (value: unknown) => typeof value === 'string' && (ACCOUNT.test(value) || SOLANA_ADDRESS.test(value));
+const universalAccountOrNone = (value: unknown) => value === null || universalAccount(value);
 const universalDiagnostic = (value: unknown) => isObject(value) && typeof value.invoked === 'boolean' && Array.isArray(value.calls) && typeof value.code === 'string' &&
   JSON.stringify(value).length <= 65_536;
 const universalRequest = (value: unknown) => isObject(value) && JSON.stringify(value).length <= 4_096;
@@ -1198,8 +1199,9 @@ const crosschainUniversal: FlowDefinition = {
     info: { mutates: false, validate: shape() },
     // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: an optional discovery window name; older callers send the request alone.
     discover: { mutates: false, validate: optionalShape(1, universalRequest, (value: unknown) => value === 'STANDARD' || value === 'CONVERSATIONAL') },
-    simulate: { mutates: true, validate: optionalShape(2, workflow, universalAccount, universalAccount) },
-    refresh: { mutates: true, validate: optionalShape(1, id(UNIVERSAL_RUN_ID), universalAccount) },
+    // KAN-164: with the address of the browser's one-use key the destination wallet may be null (none).
+    simulate: { mutates: true, validate: args => optionalShape(2, workflow, universalAccount, universalAccount)(args) || shape(workflow, universalAccount, universalAccountOrNone, id(SOLANA_ADDRESS))(args) },
+    refresh: { mutates: true, validate: args => optionalShape(1, id(UNIVERSAL_RUN_ID), universalAccount)(args) || shape(id(UNIVERSAL_RUN_ID), universalAccountOrNone, id(SOLANA_ADDRESS))(args) },
     review: { mutates: true, validate: shape(id(UNIVERSAL_RUN_ID), commitment, workflow) },
     invalidate: { mutates: true, validate: optionalShape(1, id(UNIVERSAL_RUN_ID), invalidation, commitment) },
     begin: { mutates: true, validate: optionalShape(3, id(UNIVERSAL_RUN_ID), universalAccount, workflow, commitment) },
@@ -1231,10 +1233,10 @@ const crosschainUniversal: FlowDefinition = {
     const conversational = createUniversalDiscovery({ http: runtime.http, apis: runtime.apis, keys: runtime.keys, window: CONVERSATIONAL_DISCOVERY_WINDOW, ...layerzero });
     const table: Record<string, (args: Args) => Promise<unknown>> = {
       // BUILD-FLOFI-AVALANCHE-001: the destinations whose own gates are closed here, so that a handoff is refused before its link and not at Simulate. Said only where there is one.
-      info: async () => { const closed = (use: 'REVIEW' | 'SIGN') => whereAvalanche('avalanche').filter(() => !runtime.destinationOpen(UNIVERSAL_NETWORKS.avalanche.chain, use)); return { executionEnabled: s.executionEnabled, ...closed('SIGN').length ? { closedDestinations: { review: closed('REVIEW'), sign: closed('SIGN') } } : {} }; },
+      info: async () => { const closed = (use: 'REVIEW' | 'SIGN') => whereAvalanche('avalanche').filter(() => !runtime.destinationOpen(UNIVERSAL_NETWORKS.avalanche.chain, use)); return { executionEnabled: s.executionEnabled, signsAfterWallet: true, ...closed('SIGN').length ? { closedDestinations: { review: closed('REVIEW'), sign: closed('SIGN') } } : {} }; },
       discover: async ([r, w]) => { const request = parseDiscoveryRequest(r); if (!runtime.destinationOpen(request.destination.chain, 'REVIEW')) throw new Error('UNIVERSAL_NETWORK_NOT_ENABLED'); return (w === 'CONVERSATIONAL' ? conversational : discovery).discover(request, request.providers); },
-      simulate: ([w, a, d]) => s.simulate(w, a as string, d as string | undefined),
-      refresh: ([i, d]) => s.refresh(i as string, d as string | undefined),
+      simulate: ([w, a, d, m]) => s.simulate(w, a as string, (d ?? undefined) as string | undefined, m as string | undefined),
+      refresh: ([i, d, m]) => s.refresh(i as string, (d ?? undefined) as string | undefined, m as string | undefined),
       review: ([i, c, w]) => s.review(i as string, c as string, w as SemanticWorkflow),
       invalidate: ([i, r, c]) => s.invalidate(i as string, r as 'SEMANTIC_EDIT' | 'WALLET_CHANGED' | undefined, c as string | undefined),
       begin: ([i, a, w, c]) => s.begin(i as string, a as string, w as SemanticWorkflow, c as string | undefined),

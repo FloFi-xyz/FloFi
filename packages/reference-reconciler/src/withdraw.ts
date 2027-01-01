@@ -14,7 +14,7 @@ export function verifyWithdrawEffects(amount:string,pre:SupplyState,post:SupplyS
   if(burn<=0n||BigInt(post.scaledPosition)<=0n||burn!==nearest&&burn!==ceil||abs(normalized-n)>bound||abs(BigInt(pre.position)-(BigInt(pre.scaledPosition)*BigInt(pre.index)+ray/2n)/ray)>1n||abs(BigInt(post.position)-(BigInt(post.scaledPosition)*index+ray/2n)/ray)>1n||BigInt(post.position)>=BigInt(pre.position))throw new Error('WITHDRAW_COLLATERAL_INDEX_MISMATCH');
   const walletDelta=BigInt(post.balance)-BigInt(pre.balance);
   if(walletDelta!==n||pre.allowance!==post.allowance)throw new Error('WITHDRAW_WALLET_BALANCE_MISMATCH');
-  const accountMode=accountReconciliation(profile,a,b);
+  const accountMode=accountReconciliation(profile,a,b),collateral=Boolean(BigInt(b.userConfiguration)&reserveBits(profile).collateral);
   // Withdrawing collateral changes the account-weighted LTV and threshold by design; account mode proves them at each block instead.
   for(const k of ['scaledDebt','reserveConfiguration','userConfiguration','eMode','codeHash','variableDebtToken','baseCurrencyUnit',...accountMode?[]:['ltvBps','liquidationThresholdBps'] as const] as const)if(a[k]!==b[k])throw new Error('WITHDRAW_CONFIGURATION_OR_DEBT_MISMATCH');
   const debtIndex=BigInt(b.debtIndex),oldIndex=BigInt(a.debtIndex);
@@ -24,12 +24,12 @@ export function verifyWithdrawEffects(amount:string,pre:SupplyState,post:SupplyS
   if(accountMode){try{assertAccountTotals(pre.position,a,profile);assertAccountTotals(post.position,b,profile);}catch{throw new Error('WITHDRAW_ACCOUNT_MISMATCH');}}
   else{
     // A reserve supplied without collateral contributes nothing to the account's collateral.
-    const collateral=Boolean(BigInt(b.userConfiguration)&reserveBits(profile).collateral);
     if(abs(BigInt(b.price)-BigInt(a.price))>BigInt(a.price)/1000n||abs(BigInt(b.collateralBase)-(collateral?BigInt(post.position)*BigInt(b.price)/scale:0n))>2n||
         abs(BigInt(a.collateralBase)-(collateral?BigInt(pre.position)*BigInt(a.price)/scale:0n))>2n||abs(BigInt(b.debtBase)-BigInt(b.debt)*BigInt(b.price)/scale)>2n)throw new Error('WITHDRAW_ACCOUNT_MISMATCH');
   }
   const health=BigInt(borrowHealthFactor(b.collateralBase,b.liquidationThresholdBps,b.debtBase));
-  if(BigInt(b.healthFactor)<2n*10n**18n||abs(BigInt(b.healthFactor)-health)>health/1000000n+1n)throw new Error('WITHDRAW_HEALTH_FACTOR_MISMATCH');
+  // FloFi's minimum is a rule of collateral withdrawals (`estimateWithdraw`); the recomputed health factor must match for every one.
+  if(collateral&&BigInt(b.healthFactor)<2n*10n**18n||abs(BigInt(b.healthFactor)-health)>health/1000000n+1n)throw new Error('WITHDRAW_HEALTH_FACTOR_MISMATCH');
   estimateWithdraw(amount,pre,profile);
   return {walletDelta:walletDelta.toString(),collateralDelta:(BigInt(post.position)-BigInt(pre.position)).toString(),normalizedWithdrawal:normalized.toString(),roundingBound:bound.toString(),delta:normalized.toString(),scaledDelta:burn.toString()};
 }

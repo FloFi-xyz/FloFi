@@ -5083,6 +5083,30 @@
     "app.domain.avalanche-chat": {
       "path": "apps/reference-dapp/src/domain/avalanche-chat.test.ts",
       "stage": "unit"
+    },
+    "app.domain.meteora-wallet-fee": {
+      "path": "apps/reference-dapp/src/domain/meteora-wallet-fee.test.ts",
+      "stage": "unit"
+    },
+    "reference-compiler.meteora-wallet-fee": {
+      "path": "packages/reference-compiler/test/meteora-wallet-fee.test.ts",
+      "stage": "unit"
+    },
+    "reference-compiler.aave-multi-reserve": {
+      "path": "packages/reference-compiler/test/aave-multi-reserve.test.ts",
+      "stage": "unit"
+    },
+    "app.wallet.position-mint-signer": {
+      "path": "apps/reference-dapp/src/wallet/position-mint-signer.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.execution-evidence": {
+      "path": "apps/reference-dapp/src/domain/execution-evidence.test.ts",
+      "stage": "unit"
+    },
+    "app.backend.bridge-wallet-result": {
+      "path": "apps/reference-dapp/backend/bridge-wallet-result.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -5608,7 +5632,13 @@
     "app.avalanche-off",
     "app.server.avalanche-runtime",
     "app.server.universal-router.avalanche-bridge",
-    "app.domain.avalanche-chat"
+    "app.domain.avalanche-chat",
+    "app.domain.meteora-wallet-fee",
+    "reference-compiler.meteora-wallet-fee",
+    "reference-compiler.aave-multi-reserve",
+    "app.wallet.position-mint-signer",
+    "app.domain.execution-evidence",
+    "app.backend.bridge-wallet-result"
   ],
   "modules": [
     {
@@ -6113,7 +6143,8 @@
         "reference-compiler.uniswap-public-liquidity",
         "reference-executor.bound-composition",
         "reference-executor.cross-chain-liquidity-recovery",
-        "reference-reconciler.orca-mainnet-liquidity"
+        "reference-reconciler.orca-mainnet-liquidity",
+        "reference-compiler.meteora-wallet-fee"
       ],
       "gaps": [
         "Liquidity conversion sequences now have canonical token-specific bindings and owner-wallet runtime support; current-state per-step previews do not establish a full post-prefix mainnet simulation.",
@@ -7403,7 +7434,8 @@
         "app.backend.reconcile-pacing",
         "app.backend.exhausted-transfer-recovery.pg",
         "app.backend.worker-signals.pg",
-        "app.backend.gasless-swap-cloud.pg"
+        "app.backend.gasless-swap-cloud.pg",
+        "app.backend.bridge-wallet-result"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -9118,7 +9150,8 @@
         "apps/reference-dapp/src/domain/lending-choice.ts",
         "apps/reference-dapp/src/domain/pool-choice.ts",
         "apps/reference-dapp/src/domain/network-fees.ts",
-        "apps/reference-dapp/src/domain/chat-context.ts"
+        "apps/reference-dapp/src/domain/chat-context.ts",
+        "apps/reference-dapp/src/domain/execution-confirmation.ts"
       ],
       "suites": [
         "app.domain.copilot-assist",
@@ -9207,7 +9240,9 @@
         "app.domain.deposit-choice",
         "app.domain.lending-choice",
         "app.domain.network-fees",
-        "app.domain.chat-context"
+        "app.domain.chat-context",
+        "app.domain.meteora-wallet-fee",
+        "app.domain.sequence-restore"
       ],
       "gaps": [
         "Goal plans compose certified sequence steps including funded liquidity after a conversion when the position and range are stated; Channel Core uses the public-quote discovery adapter.",
@@ -9599,7 +9634,8 @@
         "apps/reference-dapp/src/domain/simulation-facts.ts",
         "apps/reference-dapp/src/domain/last-workflow.ts",
         "apps/reference-dapp/src/domain/authorization-terms.ts",
-        "apps/reference-dapp/src/domain/delivery-credit.ts"
+        "apps/reference-dapp/src/domain/delivery-credit.ts",
+        "apps/reference-dapp/src/domain/step-receipt.ts"
       ],
       "suites": [
         "action-registry.engineering-regression",
@@ -9647,7 +9683,9 @@
         "app.domain.last-workflow",
         "app.state.swap-one-review",
         "app.domain.authorization-terms",
-        "app.domain.delivery-credit"
+        "app.domain.delivery-credit",
+        "app.domain.meteora-wallet-fee",
+        "app.domain.execution-evidence"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -11070,7 +11108,8 @@
         "app.server.solana-lending-reads",
         "app.e2e.solana-lending-cards",
         "reference-compiler.kamino-farms",
-        "reference-compiler.kamino-deposit-accounts"
+        "reference-compiler.kamino-deposit-accounts",
+        "reference-compiler.aave-multi-reserve"
       ],
       "gaps": [
         "Live Aave positions and real-wallet state transitions require separate acceptance on supported networks.",
@@ -11114,7 +11153,9 @@
         "reference-compiler.orca-fees",
         "reference-reconciler.meteora-liquidity",
         "reference-compiler.orca-wallet-fee",
-        "app.domain.orca-wallet-fee"
+        "app.domain.orca-wallet-fee",
+        "app.domain.meteora-wallet-fee",
+        "reference-compiler.meteora-wallet-fee"
       ],
       "gaps": [
         "Liquidity conversion sequences now have canonical token-specific bindings and owner-wallet runtime support; current-state per-step previews do not establish a full post-prefix mainnet simulation.",
@@ -13643,7 +13684,8 @@
         "app.server.managed-signing-circle",
         "app.wallet.uniswap-position-eip1193",
         "app.user-funded.own-batch",
-        "app.user-funded.first-batch"
+        "app.user-funded.first-batch",
+        "app.wallet.position-mint-signer"
       ],
       "gaps": [
         "Injected test wallets do not certify browser extension hardware/user ceremonies or real signatures; production delegated signing is unavailable.",

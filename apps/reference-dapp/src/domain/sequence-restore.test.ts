@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** BUILD AAVE-V3-EXPANSION-001: completed sequence steps are restored after a refresh only when their own durable records prove them. */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { visibleSupply } from './aave-receipt';
+import { stepReceipt, visibleReceipt } from './step-receipt';
+import { projectLiveExecutionResult } from './execution-receipt';
+import { executionConfirmation } from './execution-confirmation';
 import { NATIVE_ETH } from './public-testnet-swap';
 import { checkFundedBridge } from './bridge-estimate';
 import type { DiscoveryResult } from '../server/universal-router/discovery';
@@ -41,14 +43,16 @@ describe('BUILD AAVE-V3-EXPANSION-001 sequence restoration after a refresh', () 
       attempts: [{ step: 'SUPPLY', state: 'CONFIRMED', reconciled: true, transactionHash: hash }],
       observations: [{ verdict: 'RECONCILED', reason: 'SUPPLY_TRANSACTION_AND_POSITION_VERIFIED', receipt: { transactionHash: hash }, delta: '14999999999999' }] };
     const reload = (id: string) => proveCompletions(pointers, s.workflow, sequence,
-      async kind => kind === 'public' ? swapRecord(s.workflow.workflowId, swapNode.nodeId) : { ...record, id });
+      async kind => kind === 'public' ? swapRecord(s.workflow.workflowId, swapNode.nodeId) : { ...record, id }, false, (kind, value, done, card) => stepReceipt(kind, value, done, card, s.context));
     const completion = (await reload('supply')).proven[1];
-    expect(visibleSupply(completion, null)).toBeUndefined();
-    expect(visibleSupply(completion, '0x' + '0'.repeat(40))).toBeUndefined();
-    expect(visibleSupply(completion, OWNER)).toMatchObject({ actual: '15000000000000' });
-    expect(completion).toMatchObject({ received: null,
-      supplyReceipt: { symbol: 'WETH', decimals: 18, actual: '15000000000000', position: '14999999999999' } });
-    expect((await reload('another')).proven[1]?.supplyReceipt).toBeUndefined();
+    expect(visibleReceipt(completion, [null, '0x' + '0'.repeat(40)])).toBeNull();
+    const result = projectLiveExecutionResult(visibleReceipt(completion, [OWNER.toUpperCase().replace('0X', '0x')])!);
+    expect(completion).toMatchObject({ received: null });
+    // KAN-122: one deposit. What the position grew by is the same movement, kept for its details.
+    expect(result.values).toEqual([{ label: 'You supplied', value: '0.000015 WETH', observed: true }, { label: 'Position change', value: '0.000014999999999999 WETH', observed: true, detail: true }]);
+    expect(result.transaction?.explorer).toBe(`https://basescan.org/tx/${hash}`);
+    expect(executionConfirmation(visibleReceipt(completion, [OWNER]), 'PT')).toBe('Depósito concluído. Você depositou 0,000015 WETH no Aave na rede Base.');
+    expect((await reload('another')).proven[1]?.receipt).toBeUndefined();
   });
   it('restores a completed swap from its own reconciled record, recomputing the delivered WETH that funds the Supply', async () => {
     const { s, sequence, swapNode } = composed();

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
-import { visibleSupply } from '../domain/aave-receipt';
+import { visibleReceipt } from '../domain/step-receipt';
+import type { CompletedStep } from '../domain/workflow-sequence';
+import { projectLiveExecutionResult, type ReceiptValue } from '../domain/execution-receipt';
 import { BitcoinChatCard } from './dashboard/bitcoin-chat-card';
 import { bitcoinPaymentsOf, bitcoinSendRequest } from '../domain/bitcoin-transfer-authoring';
 import { BitcoinBridgeChatCard } from './dashboard/bitcoin-bridge-chat-card';
@@ -100,6 +102,7 @@ import { editorRunReadiness, FUNDING_RUNS_WHOLE } from '../domain/editor-run';
 import { deliveryShare, exactAmount } from '../domain/node-declaration';
 import { revalidatePortfolio } from '../appv2/portfolio-store';
 import { useExecutionLifecycle } from '../state/execution-lifecycle';
+import type { ExecutionLifecycle } from '../domain/execution-lifecycle';
 import { useExecutionStart } from '../state/execution-start';
 import { restoredLocalExecutionKind } from '../domain/execution-recovery';
 import { currentExecution, isFinalExecutionResult, unfinishedRunHolds, workflowStanding } from '../domain/execution-result';
@@ -282,6 +285,7 @@ export type ShellView = {
     nodes: NonNullable<ReturnType<typeof shellCanvasExecution>>['nodes'];
     steps: NonNullable<ReturnType<typeof currentExecution>>['steps'];
     links: Map<string, string[]>;
+    /** KAN-163: what the network charged for a completed step, as its record says it. */ fees: ReadonlyMap<string, readonly ReceiptValue[]>;
   };
   readonly workflowControl?: CanvasStepAction | null;
   readonly footer?: ReactNode; readonly mobilePane?: string | undefined;
@@ -711,6 +715,14 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const stepEarly = !stepDone && sequence && !sequence.finished && !sequenceIssue && liveStep && liveStep.matchesWorkflow !== false && sequence.completed.length === sequence.cursor
     ? settlingHandover(simulationSource.kind, stepRecord, sequence, sequence.cursor, sequence.completed) : null;
   const stepOwner = stepDone || stepEarly || (!sequence && liveStep?.state === 'complete') ? ownerByRecord(simulationSource.kind, stepRecord) : null;
+  // Once a sequence advances, the active runtime no longer supplies the previous transactions. This mounted editor keeps what each of its runs said; a matching
+  // completed record (workflow, revision, owner, node and run) is required to show it. After a reload (KAN-163) the record that proved the step says the same, to its own wallet.
+  const [receipts, setReceipts] = useState<Map<string, ExecutionLifecycle>>(new Map());
+  const receiptScope = JSON.stringify([state.workflow.workflowId, state.workflow.revision]);
+  // The record read again comes first: a bridge that handed over early says there what it delivered since.
+  const receiptWallets = [connectedWallet.account, solanaSession?.account.address];
+  const completedRun = (step: CompletedStep): ExecutionLifecycle | null => visibleReceipt(step, receiptWallets)
+    ?? receipts.get(JSON.stringify([receiptScope, step.owner, step.nodeId, step.runKey])) ?? null;
   // P0 hotfix (execution continuity): the step this visit's own run completed hands over to the next one, which continues in place (below).
   const handedOver = useRef<string | null>(null);
   useEffect(() => {
@@ -738,7 +750,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const soleRunOpen = !isFinalExecutionResult(liveStep) || liveStep?.state === 'complete' || liveStep?.state === 'refunded';
   useEffect(() => { if (soleRun) followSoleRun(simulationSource.kind, soleRun, soleRunOpen); }, [soleRun, soleRunOpen, simulationSource.kind, followSoleRun]);
   useEffect(() => {
-    if (actionDone) recordExecutedAction({ received: actionDelivered, runKey: stepRunKey, kind: simulationSource.kind, owner: stepOwner });
+    if (actionDone) recordExecutedAction({ received: actionDelivered, runKey: stepRunKey, kind: simulationSource.kind, owner: stepOwner, ...liveStep ? { receipt: liveStep } : {} });
   }, [actionDone, actionDelivered, stepRunKey, recordExecutedAction, simulationSource.kind, stepOwner]);
   // P02: the current step's own run is remembered while it may still complete, so leaving or reloading the page never offers that step again.
   const stepRun = sequence && !sequence.finished && !sequenceIssue && SEQUENCE_RUNTIMES.includes(simulationSource.kind) && liveStep && liveStep.matchesWorkflow !== false ? stepRunKey : null;
@@ -1084,9 +1096,10 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const continuationReview = sequenceContinuing && !(orderOwner && signer && !sameAccount(orderOwner, signer)) ? projectSimulation(runtimeWorkflow, context, simulationSource) : null, continuationSimulation = continuationReview?.steps[0] ?? null;
   const continuationStep = sequence && sequencePresentation ? sequencePresentation.steps[sequence.cursor] ?? null : null;
   const previousStep = sequence && sequence.cursor > 0 && sequencePresentation ? sequencePresentation.steps[sequence.cursor - 1] ?? null : null;
+  const soleReceipt = soleRestore?.completed ? completedRun(soleRestore.completed) : null;
   const executeContinuation: SequenceContinuation | null = sequenceFinishedIdle && sequence && sequencePresentation ? {
     current: sequence.steps.length, total: sequence.steps.length, action: sequencePresentation.steps.at(-1)?.action ?? 'Action', network: sequencePresentation.steps.at(-1)?.network ?? '',
-    supplyReceipt: visibleSupply(sequence.completed.at(-1), connectedWallet.account),
+    receipts: sequence.completed.flatMap((step, index) => { const run = completedRun(step), live = run && visibleReceipt({ receipt: run }, receiptWallets); return live ? [{ number: index + 1, live }] : []; }),
     spends: null, receives: null, previous: null, status: 'COMPLETED', reason: null }
     : sequenceContinuing && sequence && continuationStep ? { current: sequence.cursor + 1, total: sequence.steps.length, action: continuationStep.action, network: continuationStep.network,
       spends: continuationSimulation && continuationSimulation.input !== '—' ? continuationSimulation.input : continuationStep.funding?.bound ?? continuationStep.amount,
@@ -1396,7 +1409,9 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     return assets ? { ...card, output: assets.output, ownerReceives: assets.ownerReceives } : card;
   }) : [], [Boolean(ownWorkflowRun), state.workflow]);
   const canvasExecutionShown = shellCanvasExecution(state.workflow, { run: ownWorkflowRun, order: runOrder,
-    authorizedFor: workflowRunHere.authorizedFor, unrecorded: workflowRunHere.unrecorded, sequence, live: liveStep, held: sequenceRestore && sequenceRestore.status !== 'COMPLETED' ? { step: sequenceRestore.step - 1, open: sequenceRestore.open } : null });
+    authorizedFor: workflowRunHere.authorizedFor, unrecorded: workflowRunHere.unrecorded, live: liveStep,
+    // KAN-163: a one-action workflow opened again after it ran shows its card as done, as a finished sequence does.
+    sequence: sequence ?? (soleRestore?.completed && soleAction[0] ? { steps: [{ nodeId: soleAction[0].nodeId, ...stepAssets(soleAction[0]) }], cursor: 0, completed: [soleRestore.completed], finished: true } : null), held: sequenceRestore && sequenceRestore.status !== 'COMPLETED' ? { step: sequenceRestore.step - 1, open: sequenceRestore.open } : null });
   // Execution UX regression fixes: a single card's reconciled whole-workflow run shows the amount the run proved delivered on the card, in place of
   // the estimate from before execution (the per-card flows carry it from their own evidence, `lifecycleNodeExecution`).
   const singleNode = soleAction.length === 1 ? soleAction[0]! : null, singleOutput = singleNode ? stepAssets(singleNode).output : null;
@@ -1405,18 +1420,13 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const canvasExecutionNow = canvasExecutionShown && singleNode && singleShown && singleReceived && singleShown.visual === 'done' && canvasExecutionShown.key.startsWith('run:')
     ? { ...canvasExecutionShown, nodes: { ...canvasExecutionShown.nodes, [singleNode.nodeId]: { ...singleShown,
       received: { amount: singleReceived, unit: null, label: stepAssets(singleNode).ownerReceives ? 'You received' as const : 'Delivered' as const } } } } : canvasExecutionShown;
-  // Once a sequence advances, the active runtime no longer supplies the previous
-  // transactions. Retain the rows in this mounted editor only. A matching completed
-  // record (workflow, revision, owner, node and run) is required to show them.
-  const [receipts, setReceipts] = useState<Map<string, typeof executionProgress.steps>>(new Map());
-  const receiptScope = JSON.stringify([state.workflow.workflowId, state.workflow.revision]);
   useEffect(() => { setReceipts(new Map()); }, [receiptScope]);
   useEffect(() => {
     if (!stepDone && !stepEarly || !liveStep || !stepRunKey || !stepOwner || !sequence || awaitingDelivery) return;
     const key = JSON.stringify([receiptScope, stepOwner, sequence.current.nodeId, stepRunKey]);
     // A bridge that hands over early keeps what it sent; the rest of it goes on in the background.
     const steps = stepDone ? liveStep.steps : liveStep.steps.map(step => ({ ...step, operations: step.operations.filter(operation => operation.state === 'confirmed') }));
-    setReceipts(previous => previous.has(key) ? previous : new Map(previous).set(key, steps));
+    setReceipts(previous => previous.has(key) ? previous : new Map(previous).set(key, { ...liveStep, steps }));
   }, [receiptScope, stepDone, Boolean(stepEarly), stepOwner, stepRunKey, awaitingDelivery, sequence?.cursor]);
   const canvasExecutionKey = canvasExecutionNow ? JSON.stringify(canvasExecutionNow) : null;
   const canvasExecution = useMemo(() => canvasExecutionNow, [canvasExecutionKey]);
@@ -1944,11 +1954,14 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     && tab !== 'Execute' && footerAction ? { nodeId: anchor, control: tab === 'Simulate' ? simulateActions(true) : footerAction } : null;
   // Only this plan's own run: the current one, or the record of a step this sequence already completed. A run of an earlier edit states nothing here.
   const chatRun = liveExecution ?? (sequence?.completed.some(step => step.runKey && step.runKey === executionProgress.runKey) ? executionProgress : null);
-  const chatSteps = groupedPrimary || !chatRun ? [] : [...chatRun.steps];
-  for (const step of sequence?.completed ?? []) {
+  const chatSteps = groupedPrimary || !chatRun ? [] : [...chatRun.steps], chatFees = new Map<string, readonly ReceiptValue[]>();
+  /** One step's own run: its costs are that step's. A run of several states them beside the plan. */
+  const keepFees = (live: ExecutionLifecycle | null) => { if (live?.steps.length === 1 && live.state === 'complete') chatFees.set(live.steps[0]!.id, projectLiveExecutionResult(live).fees); };
+  if (chatSteps.length) keepFees(chatRun);
+  for (const step of [...sequence?.completed ?? [], ...soleRestore?.completed ? [soleRestore.completed] : []]) {
     if (!step.runKey || !step.owner || chatSteps.some(row => row.id === step.nodeId)) continue;
-    const rows = receipts.get(JSON.stringify([receiptScope, step.owner, step.nodeId, step.runKey]));
-    if (rows) chatSteps.push(...rows.filter(row => row.id === step.nodeId));
+    const run = completedRun(step);
+    if (run) { chatSteps.push(...run.steps.filter(row => row.id === step.nodeId)); keepFees(run); }
   }
   const chatLinks = new Map<string, string[]>();
   if (tab === 'Execute' && runOnCards && ownWorkflowRun) {
@@ -1987,7 +2000,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
         <BitcoinChatCard key={JSON.stringify([state.workflow.workflowId, state.workflow.revision])} locked
           onContinue={tab === 'Simulate' ? () => setTab('Execute') : undefined}
           request={{ intent: 'SEND', ...bitcoinSendRequest(bitcoin) }}/>
-      </section> : tab === 'Execute' ? <ExecuteWorkspace detailsOnly={chatFirst} controls={lifecycleControls} groupedRun={groupedPrimary} reviewBlock={reviewBlock} canvasExecution={canvasExecution}
+      </section> : tab === 'Execute' ? <ExecuteWorkspace completedReceipts={soleReceipt ? [{ number: 1, live: soleReceipt }] : undefined} detailsOnly={chatFirst} controls={lifecycleControls} groupedRun={groupedPrimary} reviewBlock={reviewBlock} canvasExecution={canvasExecution}
         primaryAction={groupedPrimary ? <UnlessCanvasHosts hosted={runOnCards}><button type="button" className="simulation-back" onClick={() => setTab('Build')}>{tr('Back to the Canvas')}</button></UnlessCanvasHosts> : executeAction}
         actionInFooter={chatFirst && !groupedPrimary && placement === 'footer'} stepAction={runningCardAction} reviewExpired={reviewExpiredHere && (!groupedPrimary || !workflowRunHere.review?.refusal && (!workflowRunHere.error || workflowRunHere.error === 'REVIEW_EXPIRED'))} runStarted={runOnCards} review={executeReview} facts={executeReadable('facts')} details={executeReadable('details')}
         workflowProgress={workflowProgress} continuation={executeContinuationShown} workflowName={workflowName} workflow={runtimeWorkflow} context={context} source={simulationSource} authorization={authorization} wallet={reviewBinding.wallet} execution={executionStart} progress={executionProgress} recovery={executionProgress.recovery} invalidWorkflow={Boolean(reviewError || authoringIncomplete)} backToBuild={() => setTab('Build')} backToSimulate={() => setTab('Simulate')} startNewWorkflow={startNewWorkflow} openDashboard={() => setTab('Dashboard')}
@@ -2014,7 +2027,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
         : footerSimulation.status !== 'blocked' && footerSimulation.expiresAt === null) ? 'After simulating, you can review the details and then execute.' : null}/>;
   return framed(present ? present(shellView('editor', stage, { footer: stageFooter, workflowControl, hostsWallet: Boolean(runningCardAction && !groupedPrimary && (canvasAction.processing || ['approve', 'execute', 'continue'].includes(canvasAction.kind))),
     ...(tab === 'Execute' || tab === 'Build' && !groupedPrimary && (canvasExecution?.started || stepCardId && ['CONFIRM_EXECUTION', 'CONFIRM_CONTINUE', 'CONFIRM_CONTINUE_REVIEW'].includes(conversation.question ?? ''))) && !bitcoin && !bitcoinOrigin && chatFirst && (!liveExecution || liveExecution.runKey && canvasExecution?.runKeys.includes(liveExecution.runKey))
-      ? { chatExecution: { active: stepCardId, nodes: canvasExecution?.nodes ?? {}, steps: chatSteps, links: chatLinks } } : {}, mobilePane: mobile.pane, chat, saveStatus: tab === 'Build' ? saveStatus : null })) : <div className="app-shell" inert={!interactive} data-mobile-pane={mobile.pane}><a className="skip-link" href="#workspace">{tr("Skip to workspace")}</a><TopBar attentionChain={headerChain} tab={tab} setTab={setTab} pathname={pathname ?? null} engineering={engineering} entry={entry} newWorkflow={startNewChatWorkflow}/>{betaNotice}
+      ? { chatExecution: { active: stepCardId, nodes: canvasExecution?.nodes ?? {}, steps: chatSteps, links: chatLinks, fees: chatFees } } : {}, mobilePane: mobile.pane, chat, saveStatus: tab === 'Build' ? saveStatus : null })) : <div className="app-shell" inert={!interactive} data-mobile-pane={mobile.pane}><a className="skip-link" href="#workspace">{tr("Skip to workspace")}</a><TopBar attentionChain={headerChain} tab={tab} setTab={setTab} pathname={pathname ?? null} engineering={engineering} entry={entry} newWorkflow={startNewChatWorkflow}/>{betaNotice}
     {approvalSlot && <div className="approval-notice-slot" ref={approvalSlot}/>}
     {/* Execution UX regression fixes: no previous-workflow banner here. Previous and ongoing executions are in My Workflows (and the Dashboard);
         their records keep being reconciled server-side, and a run of the shown workflow is followed in place. */}

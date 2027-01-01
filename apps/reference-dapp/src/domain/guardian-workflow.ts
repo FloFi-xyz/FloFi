@@ -90,7 +90,7 @@ export type WithdrawOption = { readonly item: LoanAsset; readonly units: bigint;
   readonly limits: readonly ('GUARDIAN_LIMIT_DUST' | 'GUARDIAN_LIMIT_MARGIN_KEPT' | 'GUARDIAN_LIMIT_MARKET_LIQUIDITY')[] };
 /**
  * What each deposit can give back now. Without a debt, all of it (Aave rounds shares, so FloFi's withdrawal there always leaves a trace). With one, only what leaves the loan
- * FloFi's margin, and nothing at all when the loan does not have it, not even a deposit that backs nothing: FloFi's own step refuses that too. `aave`: whether the market is Aave.
+ * FloFi's margin, and nothing at all when the loan does not have it, not even a deposit that backs nothing: a proposal FloFi makes by itself stays clear of a loan at risk (the owner's own Aave withdrawal of one is accepted). `aave`: whether the market is Aave.
  */
 export function withdrawOptions(view: LoanView, aave: boolean): readonly WithdrawOption[] {
   const { loan } = view, owes = loan.debt > 0n, margin = keepsMargin(loan);

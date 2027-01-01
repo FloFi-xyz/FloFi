@@ -339,6 +339,7 @@ function PlanCard({ view, staged, closer }: { view: ShellView; staged: boolean; 
           {op.hash && op.explorer?.startsWith('https://') && <a href={op.explorer} target="_blank" rel="noopener noreferrer">{tr('View transaction')} ↗</a>}
           {op === request && control}
         </span>)}
+        {current?.visual === 'done' && execution?.fees.get(step.nodeId)?.map(fee => <span className={styles.transaction} key={fee.label}><span>{tr(fee.label, ...fee.args ?? [])}</span><span><TokenAmountText value={fee.value}/></span></span>)}
         {execution?.links.get(step.nodeId)?.map(url => <a key={url} href={url} target="_blank" rel="noreferrer noopener">{tr('View transaction')} ↗</a>)}
       </li>;
     })}{draftRows}</ol>;

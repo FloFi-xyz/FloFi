@@ -4,9 +4,9 @@
  * authorization, claims, observation and evidence as Relay; only the provider-specific proofs live here.
  *
  *  Review    official deployments re-checked (pinned program, upgrade authority, Circle proxies and implementations, USDC); FloFi compiles
- *            the exact message from the route (`mayanDirectMessage`), simulates it, and the one-use CCTP message account signs it while the
- *            Review is built. Its key exists only inside `buildMayanSolanaSource` and is never stored, returned or logged: it controls no
- *            funds (it only names the account Circle writes the message to, whose rent the owner pays).
+ *            the exact message from the route (`mayanDirectMessage`), simulates it, and names the one-use CCTP message account. Its key is the
+ *            browser's and signs after the wallet (KAN-164) or, without one, exists only inside `buildMayanSolanaSource` and signs here. It is
+ *            never stored or logged and controls no funds (it only names the account Circle writes the message to, whose rent the owner pays).
  *  Sign      the owner's wallet adds the owner signature to exactly those bytes (`verifyMayanWalletReturn`: both signatures, same message).
  *  Observe   the finalized owner-signed transaction debits exactly the input (`verifyMayanSourceDebit`).
  *  Settle    Circle's Iris names the message of that source transaction; FloFi rebuilds every field, requires the Base redemption of exactly
@@ -76,7 +76,7 @@ export function mayanIntentOf(review: UniversalReview): MayanSigningReview {
     minimum: terms.minimum, redeemFee: terms.redeemFee, maxFee: terms.maxFee, ...terms.destination === 'eip155:8453' ? {} : { destination: terms.destination },
     ...'order' in terms && terms.order ? { order: terms.order } : {},
     computeUnitLimit: src.computeUnitLimit,
-    ...src.computeUnitPrice !== '0' ? { computeUnitPrice: src.computeUnitPrice } : {}, message: src.message };
+    ...src.computeUnitPrice !== '0' ? { computeUnitPrice: src.computeUnitPrice } : {}, message: src.message, ...m.signsAfterWallet ? { signsAfterWallet: true as const } : {} };
 }
 
 /** Official deployments (Solana program and loader state, the destination's FastMCTP, Circle proxies and implementations, USDC) at current state. */
@@ -93,11 +93,16 @@ export async function assertMayanAdmission(solana: SolanaRpc, base: Rpc, destina
   }
 }
 
-/** Compiles, simulates and message-account-signs the exact Mayan transaction of a route. Returns the Review's Solana source. */
-export async function buildMayanSolanaSource(solana: SolanaRpc, route: UniversalRoute, computeUnitPrice: string): Promise<{ source: SolanaReviewSource; networkFee: string }> {
+/**
+ * Compiles and simulates the exact Mayan transaction of a route. Returns the Review's Solana source. `browserAccount` (KAN-164): the address of a one-use
+ * key the owner's browser holds, which signs after their wallet. Without one (a caller that has no such key) the account is made and signs here.
+ */
+export async function buildMayanSolanaSource(solana: SolanaRpc, route: UniversalRoute, computeUnitPrice: string, browserAccount?: string): Promise<{ source: SolanaReviewSource; networkFee: string }> {
   const terms = mayanRouteTerms(route), owner = terms.owner;
   const ownerToken = associatedTokenAddress(owner, MAYAN_SOURCE_USDC, SPL, SOLANA_ASSOCIATED_TOKEN_PROGRAM_ID);
-  const before = await readSolanaAccounts(solana, [owner, ownerToken]);
+  const before = await readSolanaAccounts(solana, browserAccount === undefined ? [owner, ownerToken] : [owner, ownerToken, browserAccount]);
+  // The deposit creates this account, and its proof says so: one that already exists could be sent and never reconciled.
+  if (before.accounts[2]) fail('UNIVERSAL_MESSAGE_ACCOUNT_INVALID');
   const ownerAccount = before.accounts[0] ?? fail('UNIVERSAL_OWNER_NOT_WALLET', { ownerAccount: 'ABSENT' });
   if (ownerAccount.owner !== SOLANA_SYSTEM_PROGRAM_ID || ownerAccount.data.length) fail('UNIVERSAL_OWNER_NOT_WALLET', { ownerAccount: 'NOT_A_WALLET' });
   const tokenAccount = before.accounts[1];
@@ -106,9 +111,9 @@ export async function buildMayanSolanaSource(solana: SolanaRpc, route: Universal
   const latest = await solana('getLatestBlockhash', [{ commitment: 'confirmed' }]) as { value?: { blockhash?: unknown; lastValidBlockHeight?: unknown } } | null;
   const blockhash = typeof latest?.value?.blockhash === 'string' ? latest.value.blockhash : fail('SOLANA_RPC_INVALID');
   const lastValidBlockHeight = Number.isSafeInteger(latest?.value?.lastValidBlockHeight) ? latest!.value!.lastValidBlockHeight as number : fail('SOLANA_RPC_INVALID');
-  // The one-use CCTP message account (swap-sdk `cctpMessage = Keypair.generate()`): created here, used for one signature, dropped.
-  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
-  const raw = Buffer.from(publicKey.export({ format: 'jwk' }).x!, 'base64url'), messageAccount = base58Encode(raw);
+  // The one-use CCTP message account (swap-sdk `cctpMessage = Keypair.generate()`): the browser's, or created here, used for one signature, dropped.
+  const own = browserAccount === undefined ? generateKeyPairSync('ed25519') : null;
+  const messageAccount = browserAccount ?? base58Encode(Buffer.from(own!.publicKey.export({ format: 'jwk' }).x!, 'base64url'));
   const intent = { ...terms, messageAccount, blockhash, ...computeUnitPrice !== '0' ? { computeUnitPrice } : {} };
   const keys = [owner, ownerToken, messageAccount];
   const simulate = async (units: number) => {
@@ -124,9 +129,8 @@ export async function buildMayanSolanaSource(solana: SolanaRpc, route: Universal
   // Two signatures (owner and message account) plus the priority fee; rent of the ledger, its token account and the CCTP message account.
   const fee = BigInt(estimateFee(units, computeUnitPrice, '10000')), rent = ownerAccount.lamports > ownerAfter ? ownerAccount.lamports - ownerAfter : 0n;
   if (ownerAccount.lamports < fee + rent) fail('UNIVERSAL_INSUFFICIENT_SOL_FOR_FEES');
-  const signature = new Uint8Array(sign(null, message, privateKey));
-  const partial = toBase64(serializeSignedTransaction([null, signature], message));
-  const review = { ...intent, computeUnitLimit: units, message: toBase64(message) };
+  const partial = toBase64(serializeSignedTransaction([null, own ? new Uint8Array(sign(null, message, own.privateKey)) : null], message));
+  const review = { ...intent, computeUnitLimit: units, message: toBase64(message), ...own ? {} : { signsAfterWallet: true as const } };
   mayanWalletHandoff(review, partial); // the exact bytes the wallet will see, verified before they are saved
   const source: SolanaReviewSource = { ecosystem: 'SOLANA', slot: before.slot, balance: balance.toString(), lamports: ownerAccount.lamports.toString(),
     program: { id: MAYAN_PROGRAM_PIN.id, programData: MAYAN_PROGRAM_PIN.programData, authority: MAYAN_PROGRAM_PIN.authority, deploymentSlot: MAYAN_PROGRAM_PIN.deploymentSlot },
@@ -134,15 +138,15 @@ export async function buildMayanSolanaSource(solana: SolanaRpc, route: Universal
     computeUnitPrice, estimatedFeeLamports: fee.toString(), vaultTokenCreationLamports: rent.toString(),
     simulation: { provenance: 'TRANSACTION_SIMULATION', method: 'simulateTransaction', slot: before.slot, unitsConsumed: simulated.unitsConsumed, orderId: route.order.orderId,
       ownerDebit: debit.toString(), notSimulated: ['DESTINATION_DELIVERY', 'SOLVER_BEHAVIOUR', 'REFUND'] },
-    mayan: { messageAccount, ledger: terms.ledger, randomKey: terms.randomKey, redeemFee: terms.redeemFee.toString() } };
+    mayan: { messageAccount, ledger: terms.ledger, randomKey: terms.randomKey, redeemFee: terms.redeemFee.toString(), ...own ? {} : { signsAfterWallet: true as const } } };
   return { source, networkFee: (fee + rent).toString() };
 }
 
-/** The exact two-signature bytes the wallet receives: the Review's message, the message account's signature, the owner's slot empty. */
+/** The exact two-slot bytes the wallet receives: the Review's message, the owner's slot empty, and the message account's signature or, when it signs last, its empty slot. */
 export function assertMayanHandoff(review: UniversalReview): void {
   mayanWalletHandoff(mayanIntentOf(review), (review.source as SolanaReviewSource).unsignedTransaction);
 }
-/** The owner-signed bytes, verified: the reviewed message, the message account's signature unchanged, the owner's signature valid. */
+/** The signed bytes, verified: the reviewed message (`verifyMayanWalletReturn`), and both signatures valid over it. */
 export function mayanSignedTransaction(review: UniversalReview, signed: string): SignedSolanaTransaction {
   const src = review.source as SolanaReviewSource;
   try { return verifyMayanWalletReturn(mayanIntentOf(review), src.unsignedTransaction, signed); }

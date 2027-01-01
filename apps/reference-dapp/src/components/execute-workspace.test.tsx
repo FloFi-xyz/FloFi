@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { LocaleProvider } from '../i18n/locale';
 import { ExecuteWorkspace, type ExecuteWorkspaceProps } from './execute-workspace';
 import { reviewFixture, reviewNow, reviewSpender } from '../test-utils/review-fixture';
-import { projectExecutionLifecycle, type ExecutionLifecycleSource } from '../domain/execution-lifecycle';
+import { projectExecutionLifecycle, type ExecutionLifecycle, type ExecutionLifecycleSource } from '../domain/execution-lifecycle';
 import { canvasAddCommand } from '../domain/canvas-authoring';
 import { editorReducer, initialEditor } from '../domain/editor';
 import { lifecycleCanvasExecution } from '../domain/canvas-execution';
@@ -217,15 +217,22 @@ describe('P0 hotfix (execution continuity): a step-by-step workflow continues in
       delivered: phase === 'RECONCILED' ? '2.5 USDC' : null })) });
   const continuation = (status: 'SIMULATING' | 'READY' | 'SIMULATE' | 'BLOCKED' | 'COMPLETED', reason: string | null = null) => ({ current: 2, total: 2, action: 'Bridge', network: 'Arbitrum → Base', spends: '2 USDC',
     receives: status === 'READY' ? '1.99 USDC' : null, previous: { number: 1, delivered: '2.5 USDC' }, status, reason });
-  it.each(['EN', 'PT'] as const)('shows both Supply amounts on the completed sequence after reload (%s)', language => {
-    const supplyReceipt = { symbol: 'WETH', decimals: 18, actual: '15000000000000', position: '14999999999999' };
+  it.each(['EN', 'PT'] as const)('KAN-122, KAN-163: a completed sequence opened again states one deposit, its transaction and its fee; the position is a detail (%s)', language => {
+    const hash = '0x' + '1'.repeat(64), base = fixture(), step = { id: 'node-002', number: 2, action: 'Supply', network: 'Arbitrum One (42161)', provider: 'Aave v3', input: '0.000015 WETH', state: 'confirmed', label: 'Confirmed',
+      operations: [{ id: 'SUPPLY', nodeId: 'node-002', title: 'Supply', chain: 'eip155:42161', state: 'confirmed', label: 'Confirmed', hash, explorer: `https://arbiscan.io/tx/${hash}`, fee: null, approval: false, intent: false, wallet: true }] };
+    const live = { steps: [step], state: 'complete', started: true, runKey: 'supply', evidence: { operations: { SUPPLY: { identifiers: [], comparisons: [], fees: [], values: [{ label: 'Position change', value: '0.000014999999999999 WETH' },
+      { label: 'Actual supplied', value: '0.000015 WETH' }] } }, wallet: null, knownCosts: [{ label: 'Known network cost · Arbitrum One (42161)', value: '0.000002 ETH' }], details: [], limitations: [], attention: [] } } as unknown as ExecutionLifecycle;
     const html = renderToStaticMarkup(createElement(LocaleProvider, { initialLanguage: language, children: createElement(ExecuteWorkspace, {
-      ...fixture(), detailsOnly: true, continuation: { ...continuation('COMPLETED'), action: 'Supply', supplyReceipt },
-    }) }));
+      ...base, detailsOnly: true, continuation: { ...continuation('COMPLETED'), action: 'Supply', receipts: [{ number: 1, live: { ...live, runKey: 'swap', steps: [{ ...step, action: 'Swap' }], evidence: { ...live.evidence!, knownCosts: [{ label: 'Known network cost · Base (8453)', value: '0.000001 ETH' }] } } as ExecutionLifecycle }, { number: 2, live }] },
+    }) })).replace(/<span class="execution-receipt-amount">([^<]*)<\/span>/g, '$1');
     const supplied = language === 'PT' ? 'Você depositou' : 'You supplied';
     const change = language === 'PT' ? 'Alteração da posição' : 'Position change';
     expect(html).toContain(`<dt>${supplied}</dt><dd>${language === 'PT' ? '0,000015' : '0.000015'} WETH</dd>`);
-    expect(html).toContain(`<dt>${change}</dt>`);
+    const [shown, details] = [html.split('<details')[0]!, html.split('<details')[1]!.split('</details>')[0]!];
+    expect(shown).not.toContain(change); expect(details).toContain(`<dt>${change}</dt>`); expect(details).toContain(language === 'PT' ? 'Ver detalhes' : 'View details');
+    expect(html).toContain(`href="https://arbiscan.io/tx/${hash}"`);
+    const [step_, fee] = language === 'PT' ? ['Etapa', 'Taxa de rede'] : ['Step', 'Network fee'];
+    for (const number of [1, 2]) { expect(html).toContain(`<dt>${step_} ${number} · ${fee}</dt><dd>${language === 'PT' ? '0,' : '0.'}00000${number} ETH</dd>`); expect(html).toContain(`${step_} ${number} · `); }
     expect(html.split(`<dt>${change}</dt>`)[1]).toContain(language === 'PT' ? '0,000014999999999999 WETH' : '0.000014999999999999 WETH');
     expect(html.match(/WETH/g)?.length).toBeGreaterThanOrEqual(2);
   });
