@@ -16,6 +16,8 @@ export type NewsEntry = {
   /** The publication date (ISO, UTC). */
   readonly date: string;
   readonly author: 'FloFi Team';
+  /** Where the reader can go next, inside the site. */
+  readonly actions?: readonly { readonly href: `/${string}`; readonly label: Readonly<Record<SiteLanguage, string>> }[];
   readonly sources: readonly { readonly href: string; readonly label: Readonly<Record<SiteLanguage, string>> }[];
 } & Readonly<Record<SiteLanguage, NewsArticle>>;
 
@@ -134,7 +136,107 @@ const BUILDING_FLOFI: NewsEntry = {
   },
 };
 
-export const NEWS: readonly NewsEntry[] = Object.freeze([BUILDING_FLOFI]);
+const MEET_GUARDIANS: NewsEntry = {
+  slug: 'meet-flofi-guardians',
+  date: '2027-01-01',
+  author: 'FloFi Team',
+  actions: [
+    { href: '/app/automations', label: { EN: 'Create a Guardian', PT: 'Criar um Guardian' } },
+    { href: '/docs/wallet-authorization', label: { EN: 'How authorization works', PT: 'Como funciona a autorização' } },
+  ],
+  sources: [
+    { href: 'https://github.com/FloFi-xyz/FloFi/blob/main/docs/engineering/POSITION-GUARDIAN.md', label: { EN: 'Position Guardian: engineering documentation', PT: 'Position Guardian: documentação de engenharia (em inglês)' } },
+    { href: 'https://github.com/FloFi-xyz/FloFi/blob/main/docs/builds/BUILD-FLOFI-CLAIM-AND-YIELD-AUTOMATION-001.md', label: { EN: 'Collecting fees and sending them on: build record', PT: 'Coleta e envio de taxas: registro do build (em inglês)' } },
+    { href: 'https://aave.com/help/borrowing/liquidations', label: { EN: 'Aave: health factor and liquidations', PT: 'Aave: fator de saúde e liquidações (em inglês)' } },
+    { href: 'https://developers.uniswap.org/docs/get-started/concepts/liquidity-providers/concentrated-liquidity', label: { EN: 'Uniswap: concentrated liquidity', PT: 'Uniswap: liquidez concentrada (em inglês)' } },
+  ],
+  EN: {
+    category: 'Product',
+    title: 'Meet FloFi Guardians: Stay Ahead of Your DeFi Positions',
+    description: 'Choose what matters in a loan, a pool or a stablecoin, and FloFi tells you when it happens. You still decide and sign every transaction.',
+    sections: [
+      { id: 'problem', title: 'A position keeps moving after you leave', blocks: [
+        p('You deposit collateral, borrow against it and close the tab. Prices keep moving. A loan that was comfortable in the morning can be near liquidation at night, and a pool position can leave its range and stop earning fees without telling anyone.'),
+        p('The usual answer is to keep checking, across several apps and networks. A Guardian does the checking and calls you when something you named happens.'),
+      ] },
+      { id: 'setup', title: 'How to set one up', blocks: [
+        p('On the Automations page, choose what to watch, the condition and how often to check. You can also ask in the chat: “Warn me if my health factor drops below 1.5”. FloFi shows a card with the condition, and nothing is created until you press its button.'),
+        p('A Guardian can only record what it finds, alert you, or alert you and offer a workflow. It covers one position or every eligible one in the wallet. Alerts appear in FloFi, and on Telegram if you connect it.'),
+      ] },
+      { id: 'types', title: 'What it can watch', blocks: [
+        { kind: 'list', items: [
+          'Lending: health factor on Aave, loan-to-value, distance to liquidation, debt and rates.',
+          'Liquidity: whether a pool position is in range, how close it is to the edge, its value and the fees to collect.',
+          'Stablecoins: distance from the peg for the coins you hold.',
+          'Yield: the rate of a deposit, and whether another market FloFi can use pays more.',
+          'Idle balance: money available in the wallet after a reserve for network fees.',
+          'Rewards: the trading fees waiting in your pool positions.',
+          'Allocation: how far the portfolio is from the split you chose.',
+        ] },
+      ] },
+      { id: 'examples', title: 'Four examples', blocks: [
+        { kind: 'list', items: [
+          'Your Aave health factor falls below 1.5. The alert can come with a repayment, or extra collateral, worked out to reach the target you set.',
+          'Your Uniswap or Orca position leaves its range. FloFi can prepare its closing and then a new range from exactly what came out.',
+          'A stablecoin you hold trades below $0.99. FloFi can prepare a swap into the coin you named, on the same network.',
+          'The fees of a pool position pass $20. FloFi can prepare the collection. For Orca and Meteora, it can also prepare sending those fees to Arbitrum as ETH, when these routes are available.',
+        ] },
+      ] },
+      { id: 'authorization', title: 'An alert is not an authorization', blocks: [
+        p('A Guardian never signs, sends or spends. When you open what it prepared, FloFi checks the condition and reads the position again, then follows the same path as any other workflow: simulation, Review and your wallet’s signature. Some actions take two workflows, each with its own signatures. If you do nothing, nothing moves.'),
+        p('That is different from automatic execution. FloFi also has an automation wallet that can repeat one narrow action inside limits its owner authorized beforehand. It is a separate feature, off by default, and Guardians do not use it.'),
+      ] },
+      { id: 'limits', title: 'What to keep in mind', blocks: [
+        p('A Guardian checks at intervals, so a fast market can move between two checks. It reduces the chance of a surprise and does not prevent a liquidation. When FloFi cannot read a figure, it treats it as unknown: no alert is sent, and none is closed.'),
+        p('Each Guardian follows up to 10 positions or assets. Only Aave has a health factor; other lenders use their own risk figures. Claiming protocol rewards is not supported, and some pools can be watched but not changed from FloFi. The Automations page shows what is available for your wallet.'),
+      ] },
+    ],
+  },
+  PT: {
+    category: 'Produto',
+    title: 'Conheça os Guardians da FloFi: acompanhe suas posições DeFi',
+    description: 'Escolha o que importa em um empréstimo, uma pool ou uma stablecoin, e a FloFi avisa quando acontecer. Você continua decidindo e assinando cada transação.',
+    sections: [
+      { id: 'problem', title: 'A posição continua mudando depois que você sai', blocks: [
+        p('Você deposita uma garantia, toma um empréstimo e fecha a aba. Os preços continuam andando. Um empréstimo tranquilo de manhã pode estar perto da liquidação à noite, e uma posição em pool pode sair da faixa e parar de render taxas sem avisar ninguém.'),
+        p('A saída de sempre é ficar conferindo, em vários apps e redes. Um Guardian confere por você e avisa quando acontece algo que você definiu.'),
+      ] },
+      { id: 'setup', title: 'Como configurar', blocks: [
+        p('Na página Automações, escolha o que acompanhar, a condição e a frequência da verificação. Você também pode pedir no chat: “Me avise se meu fator de saúde cair abaixo de 1,5”. A FloFi mostra um card com a condição, e nada é criado até você apertar o botão.'),
+        p('Um Guardian pode só registrar o que encontra, avisar você, ou avisar e oferecer um fluxo. Ele cobre uma posição ou todas as elegíveis da carteira. Os alertas aparecem na FloFi e no Telegram, se você conectar.'),
+      ] },
+      { id: 'types', title: 'O que ele acompanha', blocks: [
+        { kind: 'list', items: [
+          'Empréstimos: fator de saúde na Aave, relação entre dívida e garantia, distância da liquidação, dívida e juros.',
+          'Liquidez: se a posição está dentro da faixa, a distância até o limite, o valor e as taxas a coletar.',
+          'Stablecoins: a distância da paridade das moedas que você tem.',
+          'Rendimento: a taxa de um depósito e se outro mercado que a FloFi pode usar paga mais.',
+          'Saldo ocioso: o que está disponível na carteira depois de uma reserva para taxas de rede.',
+          'Recompensas: as taxas de negociação que esperam nas suas posições em pools.',
+          'Alocação: o quanto o portfólio se afastou da divisão que você escolheu.',
+        ] },
+      ] },
+      { id: 'examples', title: 'Quatro exemplos', blocks: [
+        { kind: 'list', items: [
+          'Seu fator de saúde na Aave cai abaixo de 1,5. O alerta pode vir com um pagamento, ou mais garantia, calculado para chegar ao alvo que você definiu.',
+          'Sua posição na Uniswap ou na Orca sai da faixa. A FloFi pode preparar o fechamento e depois uma nova faixa com exatamente o que saiu.',
+          'Uma stablecoin que você tem é negociada abaixo de US$ 0,99. A FloFi pode preparar a troca para a moeda que você escolheu, na mesma rede.',
+          'As taxas de uma posição em pool passam de US$ 20. A FloFi pode preparar a coleta. Na Orca e na Meteora, também pode preparar o envio dessas taxas para a Arbitrum em ETH, quando essas rotas estiverem disponíveis.',
+        ] },
+      ] },
+      { id: 'authorization', title: 'Um alerta não é uma autorização', blocks: [
+        p('Um Guardian nunca assina, envia ou gasta. Quando você abre o que ele preparou, a FloFi confere a condição, lê a posição de novo e segue o caminho de qualquer outro fluxo: simulação, revisão e a assinatura da sua carteira. Algumas ações usam dois fluxos, cada um com as suas assinaturas. Se você não fizer nada, nada se move.'),
+        p('Isso é diferente de execução automática. A FloFi também tem uma carteira de automação, que pode repetir uma ação bem restrita dentro de limites que o dono autorizou antes. É um recurso à parte, desligado por padrão, e os Guardians não o usam.'),
+      ] },
+      { id: 'limits', title: 'O que ter em mente', blocks: [
+        p('Um Guardian verifica em intervalos, então um mercado rápido pode se mover entre duas verificações. Ele reduz a chance de surpresa, mas não impede uma liquidação. Quando a FloFi não consegue ler um número, ele fica como desconhecido: nenhum alerta é enviado, e nenhum é encerrado.'),
+        p('Cada Guardian acompanha até 10 posições ou ativos. Só a Aave tem fator de saúde; os outros protocolos usam as próprias medidas de risco. O resgate de recompensas de protocolos não é suportado, e algumas pools podem ser acompanhadas, mas não alteradas pela FloFi. A página Automações mostra o que está disponível para a sua carteira.'),
+      ] },
+    ],
+  },
+};
+
+export const NEWS: readonly NewsEntry[] = Object.freeze([MEET_GUARDIANS, BUILDING_FLOFI]);
 export const newsArticle = (slug: string): NewsEntry | undefined => NEWS.find(entry => entry.slug === slug);
 /** "December 21, 2026" / "21 de dezembro de 2026", read from the ISO date in UTC (the same on the server and in every browser). */
 export function newsDate(date: string, language: SiteLanguage): string {

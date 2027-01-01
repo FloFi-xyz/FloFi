@@ -62,6 +62,7 @@ export function NewsArticlePage({ language, slug }: { language: SiteLanguage; sl
           <h2 id={`s-${section.id}`}>{section.title}</h2>
           {section.blocks.map((block, index) => <Block key={index} block={block}/>)}
         </section>)}
+        {entry.actions && <p className={styles.newsActions}>{entry.actions.map((action, index) => <Link key={action.href} href={action.href} className={index === 0 ? styles.pillBlue : undefined}>{action.label[language]}</Link>)}</p>}
         <section className={styles.articleSection} aria-labelledby="s-sources">
           <h2 id="s-sources">{t.sources}</h2>
           <ul className={styles.newsList}>{entry.sources.map(source => <li key={source.href}>
