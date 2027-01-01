@@ -242,6 +242,8 @@ test('BUILD-FLOFI-UFA-008: a deposit with no network and no protocol goes where 
   expect(read.length).toBeGreaterThan(0); for (const body of read) expect(body).not.toMatch(new RegExp(`${wallet.address}|60[.,]?000|50[.,]?000`, 'i'));
   agent.says('Certo.'); await say(page, 'obrigado'); kept(agent, [/60[.,]?000/, /Sai de/, /Onde: /, /rende /, ...asked.map(units => formatAssetAmount(units, 6)), wallet.address], before + 1);
   await unasked(page); networkGuard.assertClean();
+  // The page may still be asking how fees can be paid. This test's own route finishes that answer here: left in flight, it fails the next test.
+  await page.unrouteAll({ behavior: 'wait' });
 });
 
 test('BUILD-FLOFI-UFA-005: with nothing to pay the network fee, a plan that could not run is not proposed, and what is missing is said', async ({ page, agent, networkGuard }) => {
