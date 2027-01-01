@@ -20,4 +20,8 @@ export const portugueseConcurrency: Readonly<Record<string, string>> = {
     'Um pedido anterior desta carteira ainda espera na sua carteira, ou o seu resultado ainda está sendo verificado, e ocupa a próxima posição de transação (nonce). Confirme-o ou rejeite-o na carteira; o FloFi continua a acompanhá-lo. Depois simule novamente.',
   'This exact deposit (the same quote) is already handled by another FloFi execution, which keeps tracking it. Get a new route for a separate deposit.':
     'Este depósito exato (a mesma cotação) já é tratado por outra execução do FloFi, que continua a acompanhá-lo. Obtenha uma nova rota para um depósito separado.',
+  // KAN-163: the network fee a wallet sets on a reviewed Solana transaction.
+  'Your wallet set the network fee to {0}, within your limit.': 'A carteira definiu a taxa de rede em {0}, dentro do seu limite.',
+  'Your wallet raised the network fee to {0}, above the {1} you authorized. Nothing was sent and your funds did not move. Lower the fee in your wallet, then simulate again.':
+    'A carteira aumentou a taxa de rede para {0}, acima dos {1} que você autorizou. Nada foi enviado e seus fundos não se moveram. Reduza a taxa na carteira e simule de novo.',
 };

@@ -4,7 +4,8 @@
  * nothing for the attempt (the run records `notSubmitted`), so starting again from a fresh Simulate → Review → Execute cannot
  * repeat a transaction. A declined request is presented by the shared "declined" result instead.
  */
-import { LIGHTHOUSE_PROGRAM, walletAppendedInstructions, type SolanaWalletChange } from '@defi-workflow-engine/reference-compiler';
+import { LIGHTHOUSE_PROGRAM, solanaNetworkFee, walletAppendedInstructions, type SolanaFeeAuthorization, type SolanaWalletChange } from '@defi-workflow-engine/reference-compiler';
+import { feeAmountText } from './token-fee';
 
 const COMPUTE_BUDGET = 'ComputeBudget111111111111111111111111111111';
 const programName = (program: string) => program === LIGHTHOUSE_PROGRAM ? 'Lighthouse' : program === COMPUTE_BUDGET ? 'Compute Budget' : `${program.slice(0, 4)}…${program.slice(-4)}`;
@@ -12,7 +13,8 @@ const programName = (program: string) => program === LIGHTHOUSE_PROGRAM ? 'Light
 export type SolanaRefusalReason = { text: string; args: string[] };
 const reason = (text: string, ...args: string[]): SolanaRefusalReason => ({ text, args });
 
-export function solanaNotSubmittedReason(code: string | null | undefined, change?: SolanaWalletChange | null): SolanaRefusalReason | null {
+/** `authorized`: the fee ceiling of the Review, for the runs that have one (KAN-163). */
+export function solanaNotSubmittedReason(code: string | null | undefined, change?: SolanaWalletChange | null, authorized?: SolanaFeeAuthorization | null): SolanaRefusalReason | null {
   if (!code || /_WALLET_REJECTED$/.test(code)) return null;
   // Build 003: FloFi's own last checks failed after the wallet's bytes were verified as the reviewed transaction: never a wallet change.
   if (/_SUBMISSION_CHECK_UNAVAILABLE$/.test(code)) return reason('Your wallet signed the transaction you reviewed, but FloFi could not complete its final checks before sending it (the Solana network or FloFi’s records did not respond). FloFi did not send it, and nothing reached Solana. Simulate again for a fresh Review.');
@@ -22,9 +24,16 @@ export function solanaNotSubmittedReason(code: string | null | undefined, change
     if (known && (known.feePayerChanged || known.signersChanged || known.blockhashChanged))
       return reason('Your wallet changed who pays for or signs the transaction, or its validity window, after you reviewed it. FloFi did not send it, and nothing reached Solana. Simulate again for a fresh Review.');
     const budget = known?.computeBudget, returned = budget?.returned;
-    if (known && budget && returned && known.otherInstructionsPreserved && (returned.unitLimit !== budget.reviewed.unitLimit || returned.unitPrice !== budget.reviewed.unitPrice))
+    if (known && budget && returned && known.otherInstructionsPreserved && (returned.unitLimit !== budget.reviewed.unitLimit || returned.unitPrice !== budget.reviewed.unitPrice)) {
+      // Asking again changes nothing while the wallet keeps that fee, so this one says what to change first.
+      const lamports = authorized && known.signatures && returned.unitLimit !== null && returned.unitPrice !== null
+        ? solanaNetworkFee(known.signatures, authorized.baseFeeLamports, returned.unitLimit, returned.unitPrice) : null;
+      if (lamports !== null && lamports > BigInt(authorized!.maximumFeeLamports))
+        return reason('Your wallet raised the network fee to {0}, above the {1} you authorized. Nothing was sent and your funds did not move. Lower the fee in your wallet, then simulate again.',
+          feeAmountText(lamports.toString(), 'lamports'), feeAmountText(authorized!.maximumFeeLamports, 'lamports', null, 'down'));
       return reason('Your wallet changed the transaction’s fee settings after you reviewed it (compute unit limit {0} → {1}, unit price {2} → {3} micro-lamports), so the network fee could differ from the one you reviewed. FloFi did not send it, and nothing reached Solana. Simulate again for a fresh Review.',
         String(budget.reviewed.unitLimit ?? '—'), String(returned.unitLimit ?? '—'), budget.reviewed.unitPrice ?? '—', returned.unitPrice ?? '—');
+    }
     // HOTFIX-PHANTOM-LIGHTHOUSE-001: verified Lighthouse assertions are accepted; a refusal here means the additions could not be verified.
     if (change && walletAppendedInstructions(change)) return reason('Your wallet added {0} instruction(s) from {1} that FloFi could not verify as read-only protection checks of the transaction you reviewed, so it did not send it and nothing reached Solana. Simulate again for a fresh Review.',
       String(change.added.length), change.addedPrograms.map(programName).join(', '));

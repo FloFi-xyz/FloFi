@@ -10,7 +10,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLocale } from '../i18n/locale';
 import { projectReview } from '../domain/review-presentation';
-import { projectSimulation, simulationStatusPresentation } from '../domain/simulation-presentation';
+import { projectSimulation, requestIssue, requotedMessage, simulationStatusPresentation } from '../domain/simulation-presentation';
 import { isFinalExecutionResult } from '../domain/execution-result';
 import type { ExecutionControls, ExecutionControlsState } from '../state/execution-controls';
 import { CanvasLifecycleAction } from './canvas-lifecycle-action';
@@ -107,16 +107,20 @@ export function SigningSurface(props: SigningSurfaceProps) {
   const limits = review.limits.filter(line => SIGNING_LIMITS.includes(line.label)).filter((line, index, all) => all.findIndex(other => other.label === line.label && other.value === line.value) === index);
   const operations = live?.steps.flatMap(step => step.operations.filter(operation => operation.hash || operation.explorer
     || !operation.wallet && ['pending', 'uncertain'].includes(operation.state)).map(operation => ({ step, operation }))) ?? [];
+  const renewed = 'requoted' in source.state ? (source.state as { readonly requoted?: { readonly code: string } | null }).requoted : null;
   let status: { label: string; message: string; tone: string };
   if (props.gated) status = { label: 'Connect your wallet', message: 'Connect the wallet that will sign. Nothing is authorized until you confirm in your wallet.', tone: 'neutral' };
+  // The next request of a run whose Review was renewed, or that the network did not let start: nothing is in flight, and why is what matters.
+  else if (live && renewed && !result) status = { label: live.label, message: requotedMessage(renewed.code), tone: 'attention' };
   else if (live) status = { label: result?.label ?? live.label, message: result?.message ?? live.message, tone: result?.tone ?? (live.state === 'complete' ? 'ready' : live.state === 'active' ? 'neutral' : 'attention') };
   else if (props.walletIssue) status = { label: 'Wallet changed', message: props.walletIssue, tone: 'blocked' };
   else if (!authorization.key && props.destinationIssue) status = props.destinationLoading ? { label: 'Checking your wallets', message: props.destinationIssue, tone: 'neutral' }
     : { label: 'Destination wallet needed', message: props.destinationIssue, tone: 'attention' };
   else if (!authorization.key) { const s = simulationStatusPresentation(simulation, Boolean(props.invalidWorkflow), source.state.busy); status = { label: s.label, message: s.message, tone: s.tone }; }
+  // A Review renewed in place says why here, where it is announced: the list below then leaves it out.
   else status = { label: c.view.canExecute || review.canApprove ? 'Ready to authorize' : c.view.label, message: c.view.canExecute || review.canApprove
-    ? 'Check the details, then authorize. Your wallet shows the exact transaction for your confirmation.' : c.view.message, tone: c.view.canExecute || review.canApprove ? 'ready' : 'blocked' };
-  const final = isFinalExecutionResult(live);
+    ? renewed ? requotedMessage(renewed.code) : 'Check the details, then authorize. Your wallet shows the exact transaction for your confirmation.' : c.view.message, tone: c.view.canExecute || review.canApprove ? 'ready' : 'blocked' };
+  const final = isFinalExecutionResult(live), issue = requestIssue({ error: source.state.error, failed: c.requestFailed, ended: Boolean(final), uncertain: Boolean(result), recorded: Boolean(live) });
   // Workflow review: also next to an expired Review whose "Simulate again" is what the destination blocks (its reason is then shown under it).
   // MCP review: only where Simulate is the action (no Review, or one that expired), never beside a Review that can still be authorized.
   const destinationShown = !props.gated && !live && !props.walletIssue && Boolean(props.destinationIssue)
@@ -162,7 +166,7 @@ export function SigningSurface(props: SigningSurfaceProps) {
         {/* What is sent and the least received (single action), or each requested action; after signing, the recorded result below. */}
         <ol className={`signing-actions${single ? ' signing-amounts' : ''}`} aria-label={tr('Requested actions')}>
           {review.steps.map(step => {
-            const outcome = !live && simulation.steps.find(value => value.id === step.id);
+            const outcome = (!live || renewed) && simulation.steps.find(value => value.id === step.id);
             return <li key={step.id}>{single ? <><span className="signing-amount-label">{tr(SENDS_AMOUNT.has(step.action) ? 'You send' : 'Amount')}</span><span className="signing-amount">{tr(step.input)}</span></>
               : <><strong>{tr(step.action)}</strong><span>{tr(step.input)}</span>{step.pair && <span>{tr(step.pair)}</span>}</>}
               <small>{tr([step.network, step.provider].filter(Boolean).join(' · '))}</small>
@@ -218,7 +222,8 @@ export function SigningSurface(props: SigningSurfaceProps) {
             onClick={() => window.dispatchEvent(new CustomEvent(APPROVAL_DECLINE_EVENT))}>{tr('Reject request')}</button>}
         </div>}
         {props.walletRequestError && <p className="simulation-warning-blocking" role="status">{tr(props.walletRequestError)}</p>}
-        {(c.requestFailed || live && source.state.error) && <p className="simulation-warning-blocking" role="status">{tr('The last request could not complete. Check the recorded status before taking another action.')}</p>}
+        {issue && <p className="simulation-warning-blocking" role="status">{tr(issue)}</p>}
+        {c.checkFailed && <p className="signing-risk" role="status">{tr('Unable to check execution status. The recorded result is unchanged; no transaction was resent.')}</p>}
         <details className="signing-details"><summary>{tr('Details')}</summary>
           <dl className="signing-facts simulation-summary-values">
             <div><dt>{tr('Wallet')}</dt><dd>{wallet.account ?? tr('Connect your wallet')}</dd></div>

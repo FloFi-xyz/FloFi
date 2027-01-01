@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
 import type { SolanaWalletGuard } from '@defi-workflow-engine/reference-compiler';
+import { feeAmountText } from '../domain/token-fee';
 import { useLocale } from '../i18n/locale';
 
 /**
@@ -10,7 +11,9 @@ import { useLocale } from '../i18n/locale';
 export function SolanaWalletGuardNote({ guard }: { guard: SolanaWalletGuard | undefined }) {
   const { t: tr } = useLocale();
   if (!guard) return null;
-  return <p role="note" data-solana-wallet-guard={guard.instructions.length}>{tr('Your wallet added {0} protection check(s) (Lighthouse) before signing. FloFi verified that they only check the result and change nothing you reviewed: if the result is worse than your wallet expects, the whole transaction fails and only the network fee is spent.', String(guard.instructions.length))}</p>;
+  const checks = guard.instructions.length;
+  return <>{guard.fee && <p role="note" data-solana-wallet-fee={guard.fee.lamports}>{tr('Your wallet set the network fee to {0}, within your limit.', feeAmountText(guard.fee.lamports, 'lamports'))}</p>}
+    {checks > 0 && <p role="note" data-solana-wallet-guard={checks}>{tr('Your wallet added {0} protection check(s) (Lighthouse) before signing. FloFi verified that they only check the result and change nothing you reviewed: if the result is worse than your wallet expects, the whole transaction fails and only the network fee is spent.', String(checks))}</p>}</>;
 }
 
 /**

@@ -106,6 +106,21 @@ describe('public swap durable recovery and explicit fresh Review', () => {
     store.review(); await settle(); store.execute(); await settle();
     expect(publicReview).not.toHaveBeenCalled(); expect(publicBegin).not.toHaveBeenCalled();
   });
+  it.each([['cannot serve its new minimum', false], ['still holds', true]])('KAN-122: a Base quote renewed at the last check is offered only when the bridge that follows %s', async (_name, holds) => {
+    const composed = composeStrategy({ action: 'swap', network: 'base', inputAsset: 'USDC', outputAsset: 'WETH', amount: '10' });
+    if (!composed.ok) throw Error(composed.code);
+    const workflow = composed.workflow as PublicRun['workflow'], shown = { ...run, workflow, attempts: [], quote: { ...run.quote, chainId: 8453, expiresAt: new Date(Date.now() + 600_000).toISOString() } } as PublicRun;
+    f.workflow = workflow as Workflow; f.sequence = true; f.provider = { request: vi.fn() };
+    vi.mocked(publicStatus).mockResolvedValueOnce({ ok: false, code: 'EXECUTION_NOT_FOUND' }).mockResolvedValue({ ok: true, value: { ...shown, reviewedManifestHash: null, quote: { ...shown.quote, manifestHash: 'renewed', minimumOut: '1' } } });
+    vi.mocked(publicSwapAvailability).mockResolvedValue({ testnet: true, catalogs: { 'eip155:8453': true } });
+    f.session.mockResolvedValue({ account: '0x1111111111111111111111111111111111111111', chainId: '0x2105' });
+    vi.mocked(publicPrepare).mockResolvedValue({ ok: true, value: shown }); vi.mocked(publicReview).mockResolvedValue({ ok: true, value: { ...shown, reviewedManifestHash: shown.quote.manifestHash } });
+    vi.mocked(publicBegin).mockResolvedValue({ ok: false, code: 'QUOTE_CHANGED_REVIEW_REQUIRED' });
+    f.probe.mockResolvedValueOnce(undefined); if (holds) f.probe.mockResolvedValueOnce(undefined); else f.probe.mockRejectedValueOnce(new Error('SEQUENCE_BRIDGE_UNAVAILABLE'));
+    read(); await settle(); store.simulate(); await settle(); await settle(); store.review(); await settle(); store.execute(); await settle(); await settle(); await settle();
+    expect(publicBegin).toHaveBeenCalledOnce(); expect(f.probe).toHaveBeenCalledTimes(2); expect(f.probe.mock.calls[1]![2]).toBe('1');
+    if (holds) expect(store).toMatchObject({ retired: false, error: null, requoted: { code: 'QUOTE_CHANGED_REVIEW_REQUIRED' }, run: { reviewedManifestHash: null } }); else expect(store).toMatchObject({ retired: true, error: 'SEQUENCE_BRIDGE_UNAVAILABLE' });
+  });
   it('deduplicates concurrent simulation clicks and does not adopt a superseded response', async () => {
     const composed = composeStrategy({ action: 'swap', network: 'arbitrum-one', inputAsset: 'USDC', outputAsset: 'WETH', amount: '10' });
     if (!composed.ok) throw Error(composed.code);

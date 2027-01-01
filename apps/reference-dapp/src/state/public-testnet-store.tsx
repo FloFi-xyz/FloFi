@@ -109,7 +109,7 @@ type Store = { readonly available: boolean;
    * block the Review).
    */
   readonly requoted?: { readonly code: string; readonly runId: string } | null;
-  simulate(): void; review(): void; execute(): void; observe(): void; switchNetwork(): void };
+  simulate(): void; review(): void; execute(): void; /** Read-only. Rejects when the state could not be read: that is no failure of the request, whose own error stays as it was. */ observe(): Promise<void>; switchNetwork(): void };
 const Context = createContext<Store | null>(null);
 function unwrap<T>(result: { ok: true; value: T } | { ok: false; code: string }): T {
   if (!result.ok) throw new Error(result.code);
@@ -121,6 +121,8 @@ function unwrap<T>(result: { ok: true; value: T } | { ok: false; code: string })
  * refusal — QUOTE_CHANGED_REVIEW_REQUIRED included — reached the owner as "FloFi could not complete this simulation". Unclassified causes keep a
  * stable code of their own.
  */
+/** The refusals after which the server saved the swap's fresh quote for a new Review (`begin`). */
+const RENEWED_REVIEW: readonly string[] = ['QUOTE_EXPIRED_REVIEW_REQUIRED', 'QUOTE_CHANGED_REVIEW_REQUIRED', 'OWNER_STATE_CHANGED_REVIEW_REQUIRED', 'SWAP_FEES_CHANGED_REVIEW_REQUIRED'];
 export function publicSwapErrorCode(error: unknown): string {
   const code = error instanceof Error ? error.message : '';
   return /^[A-Z][A-Z0-9_]{2,80}$/.test(code) ? code : 'PUBLIC_OPERATION_FAILED';
@@ -287,6 +289,18 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
     }).catch(() => null);
     return () => { cancelled = true; };
   }, []);
+  /** False: another workflow is shown by now. Throws when the bridge this Base swap funds cannot serve what the swap would deliver at least: that quote is not offered for authorization. */
+  const nextBridgeHolds = useCallback(async (made: PublicRun, workflow: unknown, account: string | undefined): Promise<boolean> => {
+    if (!sequence || sequence.finished || made.quote.chainId !== 8453) return true;
+    try {
+      await checkFundedBridge(sequence.steps, sequence.cursor, made.quote.minimumOut, account, async request => (await import('../app/universal-router-action')).universalDiscover(request));
+    } catch (cause) {
+      if (workflowRef.current !== workflow) return false;
+      setSource(null); // Preserve the record, retire any earlier Review of this same swap.
+      throw cause;
+    }
+    return workflowRef.current === workflow;
+  }, [sequence]);
   const simulate = useCallback(() => guarded(`Reading ${swapProfile(authoredChain)?.network ?? 'Base Sepolia'}`, () => whileHeld(replacing, async () => {
     const profile = swapProfile(authoredChain);
     if (!available) throw new Error(profile?.kind === 'CATALOG' ? 'PUBLIC_NETWORK_UNAVAILABLE' : 'PUBLIC_RECORDING_OFF');
@@ -332,33 +346,27 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
       await publicPrepare(workflow as unknown as SemanticWorkflow, owner?.account ?? gasOwner?.account);
     if (workflowRef.current !== workflow) return;
     const prepared = unwrap(result);
-    if (sequence && !sequence.finished && prepared.quote.chainId === 8453) {
-      try {
-        await checkFundedBridge(sequence.steps, sequence.cursor, prepared.quote.minimumOut, owner?.account ?? gasOwner?.account,
-          async request => (await import('../app/universal-router-action')).universalDiscover(request));
-      } catch (cause) {
-        if (workflowRef.current !== workflow) return;
-        setSource(null); // Preserve the record, retire any earlier Review of this same swap.
-        throw cause;
-      }
-      if (workflowRef.current !== workflow) return;
-    }
+    if (!await nextBridgeHolds(prepared, workflow, owner?.account ?? gasOwner?.account)) return;
     localStorage.setItem(KEY, prepared.quote.executionId); markTab(prepared.quote.executionId);
     journey.mark('review_ready'); journeyRef.current = journey;
     setSource(workflow as unknown as SemanticWorkflow); setRecoveryOnly(false); setRun(prepared); shownRun.current = prepared.quote.executionId;
     setRequoted(lapsed ? { code: 'QUOTE_EXPIRED_REVIEW_REQUIRED', runId: prepared.quote.executionId } : null);
-  })), [guarded, available, run, recoveryOnly, source, authoredChain, wallet, error, sequence]);
+  })), [guarded, available, run, recoveryOnly, source, authoredChain, wallet, error, nextBridgeHolds]);
   const review = useCallback(() => guarded('Reviewing swap', async () => {
     if (!run || retired) throw new Error('REVIEW_REQUIRED');
     setRun(unwrap(await publicReview(run.quote.executionId, run.quote.manifestHash)));
     setRequoted(null);
   }), [guarded, run, retired]);
-  const observe = useCallback(() => guarded('Checking transaction', async () => {
-    if (!run) throw new Error('EXECUTION_NOT_FOUND');
-    // A request whose hash only this browser holds is recorded first: without it there is nothing to observe.
-    if (savedPublicHash(run)) setRun(unwrap(await recordedRun(run.quote.executionId)));
-    setRun(unwrap(await publicObserve(run.quote.executionId)));
-  }), [guarded, run]);
+  const observe = useCallback((): Promise<void> => busyRef.current ? Promise.resolve() : new Promise((resolve, reject) => guarded('Checking transaction', async () => {
+    const shown = workflowRef.current.workflowId;
+    try {
+      if (!run) throw new Error('EXECUTION_NOT_FOUND');
+      // A request whose hash only this browser holds is recorded first: without it there is nothing to observe.
+      if (savedPublicHash(run)) setRun(unwrap(await recordedRun(run.quote.executionId)));
+      setRun(unwrap(await publicObserve(run.quote.executionId)));
+      resolve();
+    } catch (cause) { if (workflowRef.current.workflowId === shown) setError(error); reject(cause); }
+  })), [guarded, run, error]);
   // Switching only asks the wallet to move to the quoted (else the authored) swap's chain; it never signs or sends.
   const switchNetwork = useCallback(() => guarded('Switching wallet network', async () => {
     const profile = swapProfile((unrelated ? null : run)?.quote.chainId ?? workflowRef.current.nodes.find(n => n.actionType === 'asset.swap.exact-input')?.chainId);
@@ -461,14 +469,24 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
     if (!begun.ok) {
       const current = await publicStatus(run.quote.executionId);
       if (current.ok) setRun(current.value);
+      // Nothing was prepared for the wallet: the run has exactly the requests it had.
+      const untouched = current.ok && current.value.attempts.length === run.attempts.length;
       // MASTER-003 P06: the Review accepted for both requests no longer covers the swap, and the server already bound the swap's own: that one is shown, with why.
-      if (current.ok && reviewContinuesToSwap(run) && !current.value.reviewedManifestHash && current.value.quote.manifestHash !== run.quote.manifestHash) {
-        setRequoted({ code: begun.code, runId: run.quote.executionId }); return;
+      // KAN-122: the same for any Review the server replaced here (it expired, or the market or the fee left its bounds), as the bridges and pools do: the fresh one is
+      // shown for a new authorization, instead of an error that hides it and asks for another simulation.
+      if (current.ok && (reviewContinuesToSwap(run) || untouched && RENEWED_REVIEW.includes(begun.code)) && !current.value.reviewedManifestHash && current.value.quote.manifestHash !== run.quote.manifestHash) {
+        // The bridge that comes next is asked about the new minimum, as a simulation asks (`nextBridgeHolds`).
+        if (await nextBridgeHolds(current.value, editing, session.account)) setRequoted({ code: begun.code, runId: run.quote.executionId });
+        return;
       }
       // The server only asked to wait (a node behind the approval's block, the run in use for a moment): that Review stands, and "Continue to swap" with it.
       if (current.ok && ['APPROVAL_NOT_RECONCILED', 'EXECUTION_BUSY'].includes(begun.code) && reviewContinuesToSwap(current.value) && current.value.quote.manifestHash === run.quote.manifestHash) {
         setRequoted({ code: begun.code, runId: run.quote.executionId }); return;
       }
+      // KAN-122: the network did not answer the last check, or the run was in use for a moment. The same quote stays on screen and can be tried again: with the Review the server kept, or, where
+      // it retired that Review (a network that binds the owner), with a new acceptance of it.
+      if (current.ok && untouched && ['PUBLIC_RPC_UNAVAILABLE', 'EXECUTION_BUSY'].includes(begun.code) && [run.quote.manifestHash, null].includes(current.value.reviewedManifestHash)
+        && current.value.quote.manifestHash === run.quote.manifestHash) { setRequoted({ code: begun.code, runId: run.quote.executionId }); return; }
       throw new Error(begun.code);
     }
     setRequoted(null);
@@ -558,7 +576,7 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
       const state = followed.value?.attempts.at(-1)?.state;
       finish(state === 'REVERTED' ? 'failed' : state === 'UNKNOWN' ? 'inconclusive' : followed.value?.outcome ? 'reconciled' : 'in_progress');
     } catch (cause) { finish('in_progress'); throw afterHash(cause); }
-  }), [guarded, run, retired, wallet, executeGasless]);
+  }), [guarded, run, retired, wallet, executeGasless, nextBridgeHolds]);
   // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): the page's own follow is bounded, and one that ended (or never started: the tab was suspended while the wallet
   // was open) left the last state on screen while the worker went on. The run's DURABLE record (`status`: no chain read, no observation) is re-read while
   // the page is visible until it is final, so the card, the chat, progress and history show the result every other surface shows, without a manual check.

@@ -5,10 +5,12 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { initialWorkflow, freeze, type Workflow } from '../domain/initial-workflow';
 import { setActiveNetworkScope } from '../domain/network-scope';
 import { createRouterNode } from '../domain/router-authoring';
+import { createSwapNode } from '../domain/swap-authoring';
+import { cryptoReviewContext } from '../domain/crypto-action-picker';
 import { TopBar, type TopBarWalletView } from './top-bar';
 import { HeaderSettings } from './header-settings';
 import { NavigationDrawer } from './navigation-drawer';
-import { WORKFLOW_STAGES } from '../domain/product-shell';
+import { attentionChain, WORKFLOW_STAGES } from '../domain/product-shell';
 import { BUILD_ENTRY } from '../domain/build-entry';
 import { translate } from '../i18n/locale';
 import { portuguese } from '../i18n/pt';
@@ -331,6 +333,28 @@ describe('product shell rendering', () => {
     expect(html).not.toContain('Switch to Base Sepolia');
     expect(html).not.toContain('network-attention');
     expect(wallet.switchTo).not.toHaveBeenCalled();
+  });
+
+  // KAN-122: a swap and a bridge on Base, then Aave on Arbitrum. The header asked for the workflow's FIRST network at every step, after the last one and after a reload.
+  it('asks for the network of the step that needs its owner now, and for none once the steps are done', () => {
+    setActiveNetworkScope('PUBLIC_MAINNET');
+    fixture.workflow = freeze({ ...initialWorkflow(), revision: 3, nodes: [createSwapNode('node-002', 'USDC_TO_WETH', '0.1', '50', cryptoReviewContext('Base'))] });
+    const strip = (chainId: string, attentionChain?: string | null) => {
+      Object.assign(wallet, { account: '0x1111111111111111111111111111111111111111', chainId });
+      return /class="network-attention"[^>]*>(.*?)<\/p>/.exec(renderToStaticMarkup(createElement(TopBar, { tab: 'Execute', setTab: vi.fn(), attentionChain })))?.[1]?.replace(/<[^>]*>/g, ' ') ?? null;
+    };
+    const steps = { finished: false }, at = (stepChain: string, settled = false) => attentionChain({ stepChain, sequence: steps, settled });
+    // First step on Base, wallet on Arbitrum.
+    expect(strip('0xa4b1', at('eip155:8453'))).toContain('Switch to Base');
+    // The Aave steps, on Arbitrum: nothing is asked of a wallet that is already there, and never Base.
+    expect(strip('0xa4b1', at('eip155:42161'))).toBeNull();
+    expect(strip('0x2105', at('eip155:42161'))).toContain('Switch to Arbitrum');
+    // Done, still being checked after a reload, or a grouped run: none.
+    expect(strip('0xa4b1', attentionChain({ stepChain: 'eip155:42161', sequence: { finished: true }, settled: false }))).toBeNull();
+    expect(strip('0xa4b1', at('eip155:8453', true))).toBeNull();
+    // Without a sequence the workflow's own network stands, as before.
+    expect(attentionChain({ stepChain: 'eip155:8453', sequence: null, settled: false })).toBeUndefined();
+    expect(strip('0xa4b1', undefined)).toContain('Switch to Base');
   });
 
   it('an empty canvas never shows a invented workflow network', () => {

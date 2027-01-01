@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
+import { useState } from 'react';
 import { useLocale } from '../i18n/locale';
 
 import { publicSwapMessage, usePublicTestnet } from '../state/public-testnet-store';
@@ -24,7 +25,7 @@ export function PublicTestnetPanel({ view }: { view: 'simulate' | 'execute' }) {
   const { t: tr } = useLocale();
   const flow = usePublicTestnet();
   const wallet = useBuild009Wallet();
-  const { run, busy, error } = flow;
+  const { run, busy, error } = flow, [checkFailed, setCheckFailed] = useState(false);
   const quote = run?.quote;
   // The quoted chain (else the authored swap's chain) names the network; Base Sepolia before anything is authored, as before.
   const authored = useWorkflow().state.workflow.nodes.find(node => node.actionType === 'asset.swap.exact-input')?.chainId;
@@ -85,7 +86,8 @@ export function PublicTestnetPanel({ view }: { view: 'simulate' | 'execute' }) {
     {last && ['HASH','PENDING','CONFIRMED'].includes(last.state) && !run.outcome && <div><p role="status">{tr(last.step === 'approval' && last.state === 'CONFIRMED' ? 'Token approval confirmed. Continue to the swap.' :
       last.state === 'CONFIRMED' ? 'Transaction confirmed. Checking token balances.' : 'Transaction submitted. Waiting for a public receipt.')}</p>
       {last.txHash && <a href={`${profile.explorer}${last.txHash}`} target="_blank" rel="noopener noreferrer">{tr("View transaction")}</a>}
-      {last.state !== 'CONFIRMED' || last.step === 'swap' ? <button type="button" onClick={flow.observe} disabled={Boolean(busy)}>{tr("Check result")}</button> : null}</div>}
+      {last.state !== 'CONFIRMED' || last.step === 'swap' ? <button type="button" onClick={() => { setCheckFailed(false); void flow.observe().catch(() => setCheckFailed(true)); }} disabled={Boolean(busy)}>{tr("Check result")}</button> : null}
+      {checkFailed && <p role="status">{tr("Unable to check execution status. The recorded result is unchanged; no transaction was resent.")}</p>}</div>}
     <div className="simulate-controls">
       {needReview && !flow.retired && !expired && last?.step !== 'swap' && last?.state !== 'UNKNOWN' &&
         <button type="button" onClick={flow.review} disabled={Boolean(busy)}>{tr("Confirm review")}</button>}

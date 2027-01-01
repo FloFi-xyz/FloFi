@@ -5035,6 +5035,30 @@
     "app.workflow-runs.fast-continuation.pg": {
       "path": "apps/reference-dapp/src/workflow-runs/fast-continuation.pg.test.ts",
       "stage": "postgres"
+    },
+    "app.domain.kamino-account": {
+      "path": "apps/reference-dapp/src/domain/kamino-account.test.ts",
+      "stage": "unit"
+    },
+    "app.server.copilot-price-history-tool": {
+      "path": "apps/reference-dapp/src/server/copilot-price-history-tool.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.orca-wallet-fee": {
+      "path": "apps/reference-dapp/src/domain/orca-wallet-fee.test.ts",
+      "stage": "unit"
+    },
+    "reference-compiler.orca-wallet-fee": {
+      "path": "packages/reference-compiler/test/orca-wallet-fee.test.ts",
+      "stage": "unit"
+    },
+    "app.components.execute-workspace": {
+      "path": "apps/reference-dapp/src/components/execute-workspace.test.tsx",
+      "stage": "unit"
+    },
+    "reference-compiler.kamino-deposit-accounts": {
+      "path": "packages/reference-compiler/test/kamino-deposit-accounts.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -5548,7 +5572,13 @@
     "app.network-onboarding",
     "app.network-capability-matrix",
     "app.domain.delivery-credit",
-    "app.server.delivery-credit"
+    "app.server.delivery-credit",
+    "app.domain.kamino-account",
+    "app.domain.orca-wallet-fee",
+    "reference-compiler.orca-wallet-fee",
+    "app.server.copilot-price-history-tool",
+    "app.components.execute-workspace",
+    "reference-compiler.kamino-deposit-accounts"
   ],
   "modules": [
     {
@@ -8179,7 +8209,8 @@
         "app.components.workflow-progress-panel",
         "app.components.workflow-run-panel-authorization",
         "app.components.authorization-changes",
-        "app.e2e.responsive-sections"
+        "app.e2e.responsive-sections",
+        "app.components.execute-workspace"
       ],
       "gaps": [
         "Browser profiles cover selected journeys; full accessibility audit, device matrix and language completeness remain acceptance gaps."
@@ -8813,7 +8844,9 @@
         "apps/reference-dapp/src/server/copilot-backtest-tool.ts",
         "apps/reference-dapp/src/domain/listed-zone.ts",
         "apps/reference-dapp/src/domain/buy-rule.ts",
-        "apps/reference-dapp/src/domain/value-curve.ts"
+        "apps/reference-dapp/src/domain/value-curve.ts",
+        "apps/reference-dapp/src/domain/price-history-text.ts",
+        "apps/reference-dapp/src/server/copilot-price-history-tool.ts"
       ],
       "suites": [
         "app.domain.backtest",
@@ -8828,12 +8861,14 @@
         "app.evaluation.semantic-telegram",
         "app.e2e.chat-agent",
         "app.server.copilot-risk-tool",
-        "app.domain.portfolio-backtest"
+        "app.domain.portfolio-backtest",
+        "app.server.copilot-price-history-tool"
       ],
       "gaps": [
         "BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: every suite uses invented closes. The coverage of the configured provider (assets, dates, days without a close) is read by the owner with price-history.live.test.ts and their own key; no CI job calls the provider.",
         "A backtest is one daily reference price before costs. Gas, protocol fees and slippage of past days are not modelled and are said to be missing. Scripted answers do not show that a real model picks the tool or its fields.",
-        "BUILD-FLOFI-STRATEGY-RISK-INTELLIGENCE-001: a purchase with a rule becomes an automation only where the scheduler decides the same dates, which app.domain.buy-rule checks with the worker's own decision on invented closes. No worker ran one against live prices. How far back the provider's plan goes was not read, so the window is the 92 days it was."
+        "BUILD-FLOFI-STRATEGY-RISK-INTELLIGENCE-001: a purchase with a rule becomes an automation only where the scheduler decides the same dates, which app.domain.buy-rule checks with the worker's own decision on invented closes. No worker ran one against live prices. How far back the provider's plan goes was not read, so the window is the 92 days it was.",
+        "BUILD-FLOFI-PRODUCT-RELIABILITY-004: get_price_history is tested on invented closes. That the provider states 30 days of cbBTC and WETH on Base, and that a live model picks the tool, were not read here."
       ]
     },
     {
@@ -9159,7 +9194,8 @@
         "apps/reference-dapp/src/domain/solana-lending-review.ts",
         "apps/reference-dapp/src/domain/solana-lending-commands.ts",
         "apps/reference-dapp/src/domain/solana-lending-copilot.ts",
-        "apps/reference-dapp/src/domain/solana-lending-positions.ts"
+        "apps/reference-dapp/src/domain/solana-lending-positions.ts",
+        "apps/reference-dapp/src/domain/kamino-account.ts"
       ],
       "suites": [
         "app.server.lending-composition-service",
@@ -9175,11 +9211,15 @@
         "app.domain.solana-lending-positions",
         "app.domain.solana-lending-commands",
         "app.domain.solana-lending-copilot",
-        "app.e2e.solana-lending-cards"
+        "app.e2e.solana-lending-cards",
+        "app.domain.kamino-account",
+        "app.domain.funding-plan",
+        "reference-compiler.kamino-deposit-accounts"
       ],
       "gaps": [
         "Live Aave positions and real-wallet state transitions require separate acceptance on supported networks.",
-        "Kamino Lend and Jupiter Lend on Solana mainnet-beta are implemented, tested on MOCKED closed replay only (compiler mocks and the 127.0.0.1:8552 loopback harness) and verified against live mainnet state read-only; no owner-executed mainnet transaction has been reconciled (registry evidenceMaturity null), so mainnet execution awaits the wallet owner's explicit acceptance through the reviewed flow."
+        "Kamino Lend and Jupiter Lend on Solana mainnet-beta are implemented, tested on MOCKED closed replay only (compiler mocks and the 127.0.0.1:8552 loopback harness) and verified against live mainnet state read-only; no owner-executed mainnet transaction has been reconciled (registry evidenceMaturity null), so mainnet execution awaits the wallet owner's explicit acceptance through the reviewed flow.",
+        "BUILD-FLOFI-PRODUCT-RELIABILITY-004: the account of a Kamino deposit is checked from doubles of the lending read. No wallet with an empty second account was read on Mainnet."
       ]
     },
     {
@@ -9915,7 +9955,8 @@
         "apps/reference-dapp/src/i18n/pt-yield-chat.ts",
         "apps/reference-dapp/src/i18n/pt.ts",
         "apps/reference-dapp/src/i18n/translate.ts",
-        "apps/reference-dapp/src/server/request-language.ts"
+        "apps/reference-dapp/src/server/request-language.ts",
+        "apps/reference-dapp/src/i18n/pt-price-history.ts"
       ],
       "suites": [
         "app.e2e.canvas-keyboard",
@@ -10985,7 +11026,8 @@
         "app.server.solana-lending-flow",
         "app.server.solana-lending-reads",
         "app.e2e.solana-lending-cards",
-        "reference-compiler.kamino-farms"
+        "reference-compiler.kamino-farms",
+        "reference-compiler.kamino-deposit-accounts"
       ],
       "gaps": [
         "Live Aave positions and real-wallet state transitions require separate acceptance on supported networks.",
@@ -11027,7 +11069,9 @@
         "reference-compiler.uniswap-position-management",
         "reference-compiler.meteora-dlmm",
         "reference-compiler.orca-fees",
-        "reference-reconciler.meteora-liquidity"
+        "reference-reconciler.meteora-liquidity",
+        "reference-compiler.orca-wallet-fee",
+        "app.domain.orca-wallet-fee"
       ],
       "gaps": [
         "Liquidity conversion sequences now have canonical token-specific bindings and owner-wallet runtime support; current-state per-step previews do not establish a full post-prefix mainnet simulation.",
@@ -11347,7 +11391,9 @@
         "reference-executor.bound-composition",
         "reference-executor.cross-chain-liquidity-recovery",
         "reference-reconciler.meteora-liquidity",
-        "reference-reconciler.orca-mainnet-liquidity"
+        "reference-reconciler.orca-mainnet-liquidity",
+        "app.domain.orca-wallet-fee",
+        "reference-compiler.orca-wallet-fee"
       ],
       "gaps": [
         "Liquidity conversion sequences now have canonical token-specific bindings and owner-wallet runtime support; current-state per-step previews do not establish a full post-prefix mainnet simulation.",
@@ -12349,7 +12395,8 @@
         "apps/reference-dapp/src/server/solana-lending-deployment.ts",
         "apps/reference-dapp/src/server/solana-lending-reads.ts",
         "apps/reference-dapp/src/server/jupiter-lend-http.ts",
-        "apps/reference-dapp/src/server/defi-positions-solana-lending.ts"
+        "apps/reference-dapp/src/server/defi-positions-solana-lending.ts",
+        "apps/reference-dapp/src/server/kamino-accounts.ts"
       ],
       "suites": [
         "app.server.lending-composition-service",
@@ -12367,7 +12414,9 @@
         "app.server.solana-rpc",
         "app.server.defi-positions-solana-lending",
         "app.e2e.solana-lending-cards",
-        "reference-compiler.kamino-farms"
+        "reference-compiler.kamino-farms",
+        "app.domain.kamino-account",
+        "reference-compiler.kamino-deposit-accounts"
       ],
       "gaps": [
         "Live Aave positions and real-wallet state transitions require separate acceptance on supported networks.",
@@ -12433,7 +12482,9 @@
         "app.server.raydium-owed",
         "reference-compiler.orca-fees",
         "app.server.guardian-prepare-send",
-        "app.e2e.meteora-position-management"
+        "app.e2e.meteora-position-management",
+        "app.domain.orca-wallet-fee",
+        "reference-compiler.orca-wallet-fee"
       ],
       "gaps": [
         "Liquidity conversion sequences now have canonical token-specific bindings and owner-wallet runtime support; current-state per-step previews do not establish a full post-prefix mainnet simulation.",
@@ -13120,7 +13171,8 @@
         "apps/reference-dapp/src/state/supply-store.tsx",
         "apps/reference-dapp/src/state/solana-lending-store.tsx",
         "apps/reference-dapp/src/state/solana-lending-reads.ts",
-        "apps/reference-dapp/src/state/copilot-lending-reads.ts"
+        "apps/reference-dapp/src/state/copilot-lending-reads.ts",
+        "apps/reference-dapp/src/state/kamino-deposit-account.ts"
       ],
       "suites": [
         "app.server.lending-composition-service",
@@ -13133,7 +13185,8 @@
         "app.state.solana-lending-reads",
         "app.e2e.solana-lending-cards",
         "app.platform.copilot-lending-tool",
-        "app.state.execution-revision"
+        "app.state.execution-revision",
+        "app.domain.kamino-account"
       ],
       "gaps": [
         "Live Aave positions and real-wallet state transitions require separate acceptance on supported networks.",

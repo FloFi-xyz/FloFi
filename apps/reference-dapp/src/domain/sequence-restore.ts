@@ -75,6 +75,12 @@ export function openRecord(record: unknown): boolean {
   // A request that provably never left, or was only being prepared, ran nothing.
   return !['PREPARED', 'RESERVED', 'CANCELLED', 'NOT_SUBMITTED', 'EXPIRED', 'REJECTED', 'REVERTED'].includes(String(attempt.state));
 }
+/** Whether a step's own run already asked a wallet for anything, or ended: a simulation alone is neither. Such a run is shown as it is, whatever a later step waits for. */
+export function requestedRecord(record: unknown): boolean {
+  if (!isObject(record)) return false;
+  if (record.outcome || record.divergence || record.verdict !== undefined && record.verdict !== 'PENDING') return true;
+  return Boolean(record.attempt) || [record.attempts, record.gasless].some(list => Array.isArray(list) && list.length > 0);
+}
 /**
  * States of a request that never reached a chain, or was undone by it whole. A prepared one is not here: its answer may have been lost. Nor is one the wallet said
  * it refused (`REJECTED`, or a bridge's `CANCELLED` with the note of `refusalNote`): that is the page's word, and a wallet can relay a transaction it reported as refused.

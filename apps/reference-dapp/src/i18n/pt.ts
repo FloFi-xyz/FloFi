@@ -10,6 +10,7 @@ import { portugueseMarketExecution } from './pt-market-execution';
 import { portuguesePortfolioIntelligenceChat } from './pt-portfolio-intelligence-chat';
 import { portuguesePortfolioChat } from './pt-portfolio-chat';
 import { portugueseYieldChat } from './pt-yield-chat';
+import { portuguesePriceHistory } from './pt-price-history';
 import { portugueseMarketMonitoringChat } from './pt-market-monitoring-chat';
 import { portugueseSolanaLendingSurfaces } from './pt-solana-lending-surfaces';
 import { portugueseSolanaLendingDashboard } from './pt-solana-lending-dashboard';
@@ -126,7 +127,7 @@ export const portuguese: Readonly<Record<string, string>> = {
   ...portuguesePortfolioIntelligenceChat,
   // BUILD-FLOFI-DEFI-INTELLIGENCE-001: portfolio answers in the chat (new keys), first so every existing translation of a shared word still wins.
   ...portuguesePortfolioChat,
-  ...portugueseYieldChat,
+  ...portugueseYieldChat, ...portuguesePriceHistory,
   ...portugueseMarketMonitoringChat,
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Kamino Lend / Jupiter Lend (new keys only), first so every existing translation of a shared word still wins.
   ...portugueseSolanaLendingExec,

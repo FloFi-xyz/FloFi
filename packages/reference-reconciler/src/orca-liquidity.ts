@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { assessMeteoraLiquidityEffects, isMeteoraReview, liquidityEnginePrefix, METEORA_LIQUIDITY_INNER_PROGRAMS, METEORA_LIQUIDITY_TOP_LEVEL_PROGRAMS, parseMeteoraLiquidityEvents, profileOfLiquidityReview,
   solanaInnerInstructions, summarizeMeteoraLiquidityInstructions, type MeteoraLiquidityEffects, type MeteoraLiquidityEvent, type MeteoraLiquidityReview, type SolanaLiquidityReview, solanaRpcU64, LIGHTHOUSE_PROGRAM, ORCA_LIQUIDITY_INNER_PROGRAMS, ORCA_LIQUIDITY_TOP_LEVEL_PROGRAMS, ORCA_WHIRLPOOLS_DEVNET_LIQUIDITY as program, assertRecordedSolanaWalletGuard,
-  assessOrcaLiquidityEffects, base58Encode, decompileMessageV0, fromBase64, parseMessageV0, parseTransaction, solanaSwapArtifactHash, solanaSwapHash,
+  assessOrcaLiquidityEffects, base58Encode, orcaLiquidityFeeAuthorization, decompileMessageV0, fromBase64, parseMessageV0, parseTransaction, solanaSwapArtifactHash, solanaSwapHash,
   summarizeOrcaLiquidityInstructions, verifyEd25519, verifySolanaCluster, type OrcaLiquidityBalances, type OrcaLiquidityEvent, type OrcaLiquidityProfile, type OrcaLiquidityReview, type OrcaLiquiditySimulation,
   type SolanaRpc, type SolanaWalletGuard } from '@defi-workflow-engine/reference-compiler';
 import { walletGuardLimitation } from './jupiter.js';
@@ -77,7 +77,7 @@ export async function reconcileOrcaLiquidityAttempt(review: SolanaLiquidityRevie
     const onChain = fromBase64((tx.transaction as unknown[])[0], 2048), parsed = parseTransaction(onChain);
     // The reviewed message, or the recorded wallet guard re-verified against it (HOTFIX-PHANTOM-LIGHTHOUSE-001).
     if (Buffer.from(onChain).toString('base64') !== Buffer.from(signed).toString('base64')) fail('ORCA_LIQUIDITY_TRANSACTION_MISMATCH');
-    try { assertRecordedSolanaWalletGuard(fromBase64(review.message), parsed.message, attempt.walletGuard, {}); } catch { fail('ORCA_LIQUIDITY_TRANSACTION_MISMATCH'); }
+    try { assertRecordedSolanaWalletGuard(fromBase64(review.message), parsed.message, attempt.walletGuard, {}, orcaLiquidityFeeAuthorization(review)); } catch { fail('ORCA_LIQUIDITY_TRANSACTION_MISMATCH'); }
     if (parsed.signatures.length !== review.signers.length || review.signers.some((signer, i) => !verifyEd25519(parsed.signatures[i]!, parsed.message, signer)))
       fail('ORCA_LIQUIDITY_SIGNATURE_MISMATCH');
     if (base.slot < review.simulationResult.slot) fail('ORCA_LIQUIDITY_SLOT_MISMATCH');
@@ -99,7 +99,8 @@ export async function reconcileOrcaLiquidityAttempt(review: SolanaLiquidityRevie
     const fee = solanaRpcU64(meta.fee);
     base.feeLamports = fee.toString();
     if (meta.err !== null) return { ...base, transactionFailed: true, verdict: 'DIVERGENT', reason: 'ORCA_LIQUIDITY_TRANSACTION_FAILED' };
-    if (fee > BigInt(review.estimatedFeeLamports)) fail('ORCA_LIQUIDITY_FEE_MISMATCH');
+    // The reviewed fee, or the one the wallet set and the recorded guard proved to be inside the authorized ceiling.
+    if (fee > BigInt(attempt.walletGuard?.fee?.lamports ?? review.estimatedFeeLamports)) fail('ORCA_LIQUIDITY_FEE_MISMATCH');
     const pre = lamportList(meta.preBalances, keys.length), post = lamportList(meta.postBalances, keys.length);
     const preTokens = tokenBalances(meta.preTokenBalances), postTokens = tokenBalances(meta.postTokenBalances);
     const at = (account: string) => keys.indexOf(account);

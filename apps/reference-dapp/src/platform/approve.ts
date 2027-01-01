@@ -31,7 +31,7 @@ import { authorizationReviewSequential, authorizeSequential, cancelSequential, c
 import type { OwnerAnswer, WalletProfile } from '../workflow-runs/execution-groups.ts';
 import type { ApprovalRequesterKind, HandoffRecord, HandoffStore, RequesterScope, WalletRef } from './handoff-store.ts';
 import { refuse } from './refusal.ts';
-import { recordWalletBatchRefusal, recordWalletDecline } from '../workflow-runs/service.ts';
+import { assertDepositAccounts, recordWalletBatchRefusal, recordWalletDecline } from '../workflow-runs/service.ts';
 import { atomicProfile } from '../domain/wallet-capabilities.ts';
 
 /** A requester kind's own rule for who may claim its handoffs (e.g. only an intended wallet). Evaluated on the handoff's immutable data. */
@@ -231,6 +231,8 @@ export async function claimApproval(surface: ApprovalSurface, secret: unknown, p
   // The requester's own rule reads only the handoff's immutable requester data, so deciding it before the row lock is exact.
   const rule = profile.claimPolicy ? await profile.claimPolicy(current, wallet) : { ok: true } as const;
   if (current.requesterKind === 'DEVELOPER_PROJECT' && current.requesterRef.endsWith('.production') && !rule.ok) return refuse(rule.code);
+  // Only of a claim that could go on: a paused rule or an ended approval says its own reason below, and nothing is read for it.
+  if (sequence && verified.ok && rule.ok && ['PENDING', 'CLAIMED'].includes(current.status)) await assertDepositAccounts(surface.workflowRuns!, current.handoffId, verified.workflow, wallets);
   // An untouched checkbox is distinct from an opt-out. Resolve the same-account default using this claim's authenticated session.
   const requester = share === null && current.requesterKind === 'MCP_ACCOUNT' ? await profile.viewerRequester?.() : null;
   const shareStatus = share === true || (requester?.kind === 'MCP_ACCOUNT' && requester.ref === current.requesterRef);

@@ -160,7 +160,7 @@ export type TopBarWalletView = {
   readonly networks?: { readonly options: readonly { readonly chain: string; readonly label: string; readonly current: boolean }[]; switchNetwork(chain: string): void;
     readonly busy: boolean } | null;
 };
-export function TopBar({ tab, setTab, pathname, engineering = false, compact = false, entry = false, center, newWorkflow, wallet: walletView }: { tab: ProductSection; setTab: (value: ProductSection) => void; pathname?: string | null; engineering?: boolean; compact?: boolean; entry?: boolean;
+export function TopBar({ tab, setTab, pathname, engineering = false, compact = false, entry = false, center, newWorkflow, wallet: walletView, attentionChain }: { /** KAN-122: the network of the step that now needs its owner (`product-shell.ts`): `null` asks for none, absent keeps the workflow's first. */ attentionChain?: string | null | undefined;  tab: ProductSection; setTab: (value: ProductSection) => void; pathname?: string | null; engineering?: boolean; compact?: boolean; entry?: boolean;
   /** APPV2: an optional presentation of the wallet this header resolved (see `TopBarWalletView`). Absent, the header renders exactly as before. */
   wallet?: ((view: TopBarWalletView) => ReactNode) | undefined;
   /**
@@ -193,7 +193,8 @@ export function TopBar({ tab, setTab, pathname, engineering = false, compact = f
       : pristine && jupiter.recovered && jupiter.record ? jupiter.record.review.chain : null);
   // This is only a shortcut to existing user-driven wallet switching, never a capability or execution decision.
   // BUILD-FLOFI-MAINNET-PRODUCT-001: never a test network (a legacy test-network workflow is rebuilt on its mainnet, not switched to).
-  const switchTarget = networkAllowed(requiredChain, activeNetworkScope()) ? EVM_WALLET_NETWORKS.find(network => network.chain === requiredChain && network.switchable) : undefined;
+  const askedChain = attentionChain === undefined ? requiredChain : attentionChain;
+  const switchTarget = networkAllowed(askedChain, activeNetworkScope()) ? EVM_WALLET_NETWORKS.find(network => network.chain === askedChain && network.switchable) : undefined;
   const solanaActive = walletKind === 'solana';
   const connection = useWalletConnection();
   // BUILD-FLOFI-PRIVY-UX-001: where FloFi accounts exist, Disconnect always ends the FloFi session and Privy too and lands on the sign-in

@@ -95,7 +95,7 @@ export type CopilotAgentResult =
      */
     readonly yields?: { readonly text: string; readonly context: import('./yield-chat').YieldContext };
     /** BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: the backtests of this turn as FloFi writes them, the scenarios the conversation keeps, and which were shown. The model wrote none of it. */
-    readonly backtest?: import('./backtest-text').BacktestCard;
+    readonly backtest?: import('./backtest-text').BacktestCard; /** Past prices as FloFi draws them, and what they are of. */ readonly prices?: import('./price-history-text').PriceCard;
     readonly contextKey?: string;
     /** The read-only tools this turn ran (names only): a market list the model showed replaces nothing FloFi stored. */
     readonly tools?: readonly string[];

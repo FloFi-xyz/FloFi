@@ -10,10 +10,12 @@
  *             an edit after the simulation (a new revision), an expired simulation or a simulation in progress disables it, with the reason
  */
 import type { CanvasAction } from './canvas-lifecycle';
+import { KAMINO_REFUSAL_TEXT, type KaminoRefusal } from './kamino-account.ts';
 
 /** BUILD-FLOFI-UFA-004: why a plan that several balances pay for has no run (`workflow-runs/funding-reservation.ts`). Nothing of it was signed. */
 export type FundingRefusal = 'FUNDING_BALANCE_RESERVED' | 'FUNDING_BALANCE_SHORT' | 'FUNDING_BALANCE_UNREAD' | 'FUNDING_RESERVATION_UNAVAILABLE'
-  /** BUILD-FLOFI-UFA-006: a step of it has nothing to pay its network with, or nobody can tell. */ | 'FUNDING_FEE_UNPAID' | 'FUNDING_FEE_UNREAD';
+  /** BUILD-FLOFI-UFA-006: a step of it has nothing to pay its network with, or nobody can tell. */ | 'FUNDING_FEE_UNPAID' | 'FUNDING_FEE_UNREAD'
+  /** UFA-008: a Kamino Lend deposit of it has no one account it is proven to enter (`kamino-account.ts`). */ | KaminoRefusal;
 export const FUNDING_REFUSAL_TEXT: Readonly<Record<FundingRefusal, string>> = Object.freeze({
   FUNDING_BALANCE_RESERVED: 'Another open plan already uses this balance. Finish or end it, or ask for a new plan.',
   FUNDING_BALANCE_SHORT: 'Your balances do not cover this plan. Ask for a new one.',
@@ -21,6 +23,7 @@ export const FUNDING_REFUSAL_TEXT: Readonly<Record<FundingRefusal, string>> = Ob
   FUNDING_RESERVATION_UNAVAILABLE: 'FloFi could not read your balances now. Ask for a new plan.',
   FUNDING_FEE_UNPAID: 'Your balances do not cover the network fees of this plan.',
   FUNDING_FEE_UNREAD: 'FloFi could not check the network fees of this plan now. Try again.',
+  ...KAMINO_REFUSAL_TEXT,
 });
 /** BUILD-FLOFI-UFA-006: why a plan is not started, or a step of it not handed to a wallet, beside what its owner agreed to. */
 export const AUTHORIZATION_REFUSAL_TEXT: Readonly<Record<string, string>> = Object.freeze({

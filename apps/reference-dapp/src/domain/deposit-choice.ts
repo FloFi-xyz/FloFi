@@ -30,7 +30,8 @@ import { platformFeeAmount } from '../platform-fee/policy';
 import type { PortfolioSnapshot } from './portfolio-snapshot';
 import { amountUnits, assetIdentity } from './spendable-balance';
 import { formatUsdMillionths } from './usd-estimate';
-import { kaminoAccountUnclear, yieldFlags } from './yield-comparison';
+import { kaminoStepIn } from './kamino-account';
+import { yieldFlags } from './yield-comparison';
 import { aaveSupplyExecution, solanaSupplyExecution, solanaYieldMarket, yieldRequestWithAmounts } from './yield-execution';
 import { ratePercent, YIELD_FLAG_WORDS } from './yield-text';
 import { aaveYieldId, APY_DIGITS, decimalUnits, solanaLendingYieldId, yieldAssetKey, type YieldMarket } from './yield-market';
@@ -117,7 +118,7 @@ export async function chooseDeposit(ask: DepositAsk, markets: readonly YieldMark
     let command: Command;
     try { command = parseLocalCommand(sentence, initialWorkflow(), context, signers.evm); } catch { return []; }
     const spend = fundingSpend(command, context), principal = spend && worthOf(spend.amount, spend, snapshot);
-    return spend?.goal === 'EARN' && spend.network.key === market.network && principal && takes(market, spend, principal, now) && !(market.protocol === 'kamino-lend' && kaminoAccountUnclear(snapshot.rows, snapshot.wallets.findIndex(item => item.address === signers.solana))) ? [{ market, command, spend, principal, snapshot: only(snapshot, ask.from, spend) }] : [];
+    return spend?.goal === 'EARN' && spend.network.key === market.network && principal && takes(market, spend, principal, now) && !(market.protocol === 'kamino-lend' && kaminoStepIn(snapshot, snapshot.wallets.findIndex(item => item.address === signers.solana)).kind !== 'READY') ? [{ market, command, spend, principal, snapshot: only(snapshot, ask.from, spend) }] : [];
   }).toSorted((a, b) => { const [x, y] = [rateOf(a.market.apy), rateOf(b.market.apy)]; return x === y ? a.market.id < b.market.id ? -1 : 1 : x > y ? -1 : 1; });
   if (!entries.length) return null;
   // Where the balance already covers it, nothing has to be quoted.

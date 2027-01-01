@@ -456,6 +456,7 @@ export type CopilotToolResult = { readonly name: string | null; readonly categor
    */
   readonly yields?: import('../domain/yield-chat-text.ts').YieldCard;
   /** BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: the same for a backtest: FloFi's own card, and the scenarios the conversation keeps from then on. */ readonly backtest?: import('../domain/backtest-text.ts').BacktestCard;
+  /** BUILD-FLOFI-PRODUCT-RELIABILITY-004 (KAN-116): the same for past prices. The conversation keeps what they were of, and no scenario. */ readonly prices?: import('../domain/price-history-text.ts').PriceCard;
   /** BUILD-FLOFI-AGENTIC-RAG-001: the document passages of this result, whole, by which the orchestrator checks what the reply says it took from them (`domain/document-citations.ts`). */
   readonly documents?: readonly import('../domain/document-citations.ts').DocumentPassage[] };
 /** The read-only tools of a turn: their definitions and a runner bound to the request's sanitized context. */

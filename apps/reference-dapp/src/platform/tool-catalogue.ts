@@ -32,7 +32,7 @@ export type McpToolScope = 'flofi.strategy' | 'flofi.approval' | 'flofi.runs';
 export type ToolTimeout = 'READ_ONLY' | 'STATUS_READ' | 'EFFECT_UNKNOWN';
 /**
  * What a turn with nothing in progress may start without. PLAN: what changes, removes or finishes work there is, and an outcome to plan for. AUTOMATIONS: creating and changing one. ALLOCATION: a target allocation, tested on past
- * prices or held against the person's portfolio. RISK: what is known of the risks of an asset, an order or a loan. A model always sees the opener that adds them.
+ * prices or held against the person's portfolio. RISK: what is known of the risks of an asset, an order or a loan, and how a price, its volatility or its beta moved. A model always sees the opener that adds them.
  */
 export const TOOL_SETS = ['PLAN', 'AUTOMATIONS', 'ALLOCATION', 'RISK'] as const;
 export type ToolSet = (typeof TOOL_SETS)[number];
@@ -82,6 +82,8 @@ export const TOOL_CATALOGUE = Object.freeze({
   discover_yield_markets: tool('YIELD', { ...WEB_TELEGRAM, ...STRATEGY }),
   compare_yield_markets: tool('YIELD', { ...WEB_TELEGRAM, ...STRATEGY }),
   get_yield_history: tool('YIELD', { ...WEB_TELEGRAM, ...STRATEGY }),
+  // BUILD-FLOFI-PRODUCT-RELIABILITY-004 (KAN-116): past daily prices, a pair, a volatility or a beta over time (`server/copilot-price-history-tool.ts`).
+  get_price_history: tool('BACKTEST', WEB_TELEGRAM, { set: 'RISK' }),
   // BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: a recurring purchase on past prices (`server/copilot-backtest-tool.ts`). It is asked for beside the automation it may become, so it opens with that set.
   backtest_recurring_buy: tool('BACKTEST', WEB_TELEGRAM, { set: 'AUTOMATIONS' }),
   // BUILD-FLOFI-STRATEGY-INTELLIGENCE-002: target allocations (`server/copilot-allocation-tool.ts`). The test reads public prices alone. The other is about the person's own wallets: FloFi reads and answers, a draft or a

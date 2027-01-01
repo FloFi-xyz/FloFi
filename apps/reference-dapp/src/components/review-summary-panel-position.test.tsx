@@ -235,7 +235,10 @@ describe('Orca position operations in the Editor', () => {
     expect(shown['Minimum you receive']).toMatch(/SOL \+ .* USDC$/);
     expect(shown['Position NFT']).toBe('Stays in your wallet');
     for (const label of [...TECHNICAL_ROWS, 'Fees collected, at least']) expect(shown[label], label).toBeUndefined();
-    expect(shown['Estimated network fee']).toBe('0.000005 SOL');
+    // KAN-163: one signature (5,000 lamports) and the reviewed price over this step's own compute limit, and the most the wallet may set.
+    const { review } = (await orcaPositionRun('DECREASE', 5_000)).record, lamports = Number(review.estimatedFeeLamports);
+    expect(lamports).toBeGreaterThan(5_000); expect(lamports).toBeLessThanOrEqual(Number(review.maximumFeeLamports));
+    expect(shown['Estimated network fee']).toBe(`${(lamports / 1e9).toFixed(9).replace(/0+$/, '')} SOL`);
     expect(html).not.toMatch(/Review before authorizing|Check your operation|You are authorizing|Token permission|Pool \/ Liquidity/);
     expect(html).not.toMatch(NO_AUTHORIZE);
   });

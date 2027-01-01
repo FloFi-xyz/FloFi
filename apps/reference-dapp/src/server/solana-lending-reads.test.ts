@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KAMINO_LEND_MAINNET, type KaminoReserveMarket } from '@defi-workflow-engine/action-registry';
 import { createMockedJupiterLendChain, createMockedKaminoChain, createMockedSolanaWallet } from '@defi-workflow-engine/reference-compiler';
+import { kaminoAccounts } from './kamino-accounts';
 import { forgetSolanaLendingReads, forgetSolanaLendingReadsAfter, solanaLendingComparisonRead, solanaLendingJson, solanaLendingMarketsRead,
   solanaLendingPositionsRead } from './solana-lending-reads';
 
@@ -81,6 +82,13 @@ describe('Solana lending shared reads', () => {
     expect(calls.filter(c => c.method === 'getProgramAccounts').map(c => c.path).sort()).toEqual(['/jupiter-lend-rpc', '/kamino-rpc']);
     expect(solanaLendingJson(read)).toEqual(read);
     await expect(solanaLendingPositionsRead(BOTH, 'not-an-owner')).rejects.toThrow('SOLANA_LENDING_OWNER_INVALID');
+  });
+
+  it('says which accounts a Kamino deposit would meet, an empty second one too, and a claim reads them again whatever is kept', async () => {
+    const { kamino } = loopback(), { owner } = createMockedSolanaWallet(), read = kaminoAccounts(KAMINO), full = kamino.seedObligation(owner, { deposits: [{ reserve: SOL_RESERVE, liquidity: SOL }] });
+    expect(await read(owner)).toEqual({ accounts: [{ id: full, usable: true }], complete: true, opens: true });
+    const empty = kamino.seedObligation(owner, { id: 1, deposits: [] }), now = await read(owner);
+    expect(now.accounts.map(({ id }) => id).sort()).toEqual([full, empty].sort()); expect((await solanaLendingPositionsRead(KAMINO, owner)).kaminoDeposits).toMatchObject({ complete: true, opens: true });
   });
 
   it('compares markets deterministically; MOCKED reads never rank, the disabled protocol is a note; a malformed query is refused', async () => {
@@ -229,6 +237,12 @@ describe('Solana lending shared reads on a cloud runtime (the flow\'s own gates 
     expect(requests).toHaveLength(4);
   });
 
+  it('takes the Kamino accounts of an API only whole: a malformed list, or none from an older one, is no list', async () => {
+    const owner = createMockedSolanaWallet().owner, whole = { accounts: [{ obligation: 'A', usable: true }, { obligation: 'B', usable: false }], complete: true, opens: true };
+    const read = async (kaminoDeposits: unknown) => { forgetSolanaLendingReads(); api({ '/v1/flows/kamino-lending/positions': { ok: true, value: { positions: [], notices: [], provenance: 'PUBLIC_READ_ONLY', ...kaminoDeposits === undefined ? {} : { kaminoDeposits } } } }); return (await solanaLendingPositionsRead(CLOUD, owner, ['kamino-lend'])).kaminoDeposits; };
+    expect(await read(whole)).toEqual(whole);
+    for (const wrong of [undefined, null, { ...whole, complete: 'yes' }, { ...whole, opens: undefined }, { ...whole, accounts: [{ obligation: 'A' }] }, { ...whole, accounts: 'A' }]) expect(await read(wrong)).toBeUndefined();
+  });
   it('reads positions through each flow with the owner in the body only; a malformed or failed answer is a closed notice, never a position', async () => {
     const owner = createMockedSolanaWallet().owner, position = { protocol: 'kamino-lend', marketId: 'kamino-main-sol', manageable: true, view: { model: 'KAMINO_OBLIGATION' } };
     const requests = api({

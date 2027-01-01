@@ -44,7 +44,7 @@ vi.mock('../app/public-testnet-action', () => {
 });
 const { PublicTestnetProvider, publicFollowSettled, usePublicTestnet } = await import('./public-testnet-store');
 
-let host: HookHarness, store: ReturnType<typeof usePublicTestnet>, chain: RobinhoodMockChain, dir: string, storage: Map<string, string>, asked: Record<string, string>[], failBalances: number,
+let host: HookHarness, store: ReturnType<typeof usePublicTestnet>, chain: RobinhoodMockChain, dir: string, storage: Map<string, string>, asked: Record<string, string>[], failBalances: number, down = false,
   /** The service the page talks to, over the same saved runs, reading through `rpc`. */ serve: (rpc: RobinhoodMockChain['rpc']) => void;
 function Probe() { store = usePublicTestnet(); return null; }
 const read = () => host.render(() => renderToStaticMarkup(<PublicTestnetProvider><Probe/></PublicTestnetProvider>));
@@ -68,7 +68,7 @@ describe.each([
   const reasons = () => shown().warnings.filter(warning => /Review|request/.test(warning.message)).map(warning => warning.message);
   const pool = (rate: bigint) => chain.addPool(UNI.usdc, UNI.weth, { fee: 500, liquidity: 10n ** 20n, rate: { [UNI.usdc]: rate, [UNI.weth]: 2_500_000n } });
   beforeEach(() => {
-    host = new HookHarness(); storage = new Map(); asked = []; failBalances = 0; f.calls = { prepare: 0, refresh: 0, review: 0, begin: 0 }; f.alter = null; f.chain = { ref: P.chainRef, hex: P.chainHex };
+    host = new HookHarness(); storage = new Map(); asked = []; failBalances = 0; down = false; f.calls = { prepare: 0, refresh: 0, review: 0, begin: 0 }; f.alter = null; f.chain = { ref: P.chainRef, hex: P.chainHex };
     vi.stubGlobal('localStorage', { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => { storage.set(key, value); } });
     vi.stubGlobal('sessionStorage', { getItem: () => null, setItem: () => undefined });
     vi.stubGlobal('window', { setInterval, clearInterval, setTimeout, clearTimeout });
@@ -77,6 +77,7 @@ describe.each([
     pool(4n * 10n ** 26n); chain.fund(UNI.usdc, OWNER, 1_000_000_000n); chain.fundNative(OWNER, 10n ** 18n);
     dir = mkdtempSync(join(tmpdir(), 'flofi-one-review-page-'));
     const rpc: typeof chain.rpc = async (method, params) => {
+      if (down) throw new Error('PUBLIC_RPC_UNAVAILABLE');
       if (failBalances > 0 && method === 'eth_getBalance' && chain.state.receipts.size > 0 && params[1] !== 'latest') { failBalances--; throw new Error('PUBLIC_RPC_UNAVAILABLE'); }
       return chain.rpc(method, params);
     };
@@ -163,12 +164,23 @@ describe.each([
     expect(reasons()[0]).toMatch(/^Your wallet’s on-chain state or the network fee changed since the Review/);
     expect(store.run).toMatchObject({ reviewedManifestHash: null, quote: { ownerReview: { step: 'swap', nonce: '2' } } }); expect(asked).toHaveLength(1);
   });
+  // KAN-122: where the network binds the owner, the server retires the Review when its last check is not answered. Nothing was sent, so the same quote is accepted again, not simulated again.
+  it('the network does not answer the last check: the same quote waits for a new acceptance, and its approval is never repeated', async () => {
+    const run = await approved(), id = run.quote.executionId; down = true;
+    store.execute(); await until(() => store.requoted != null && store.busy === null); down = false;
+    expect(store.error).toBeNull(); expect(store.requoted).toEqual({ code: 'PUBLIC_RPC_UNAVAILABLE', runId: id }); expect(asked).toHaveLength(1);
+    expect((f.service as PublicTestnetService).load(id)).toMatchObject({ reviewedManifestHash: null, attempts: [{ step: 'approval', state: 'CONFIRMED' }] });
+    // The old acceptance sends nothing; the new one leads to the swap alone.
+    store.execute(); await until(() => store.error === 'REVIEW_REQUIRED'); expect(asked).toHaveLength(1);
+    store.review(); await until(() => store.run?.reviewedManifestHash === store.run?.quote.manifestHash && store.busy === null); store.execute(); await until(() => store.run?.outcome != null);
+    expect(asked).toHaveLength(2); expect(store.run!.quote.executionId).toBe(id);
+  });
   it('a Review that ran out before the click: the new one is prepared read-only and says that it expired', async () => {
     const run = await approved(), clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(run.quote.expiresAt) + 1);
     // What the workspace does by itself when "Continue to swap" is no longer possible (`renewsAfterApproval`): a fresh, read-only Review.
     store.simulate(); await until(() => store.run!.quote.manifestHash !== run.quote.manifestHash && store.busy === null);
     expect(store.error).toBeNull(); expect(store.requoted).toMatchObject({ code: 'QUOTE_EXPIRED_REVIEW_REQUIRED' });
-    clock.mockRestore(); expect(reasons()).toEqual(['The reviewed quote expired before the next request could start.']);
+    clock.mockRestore(); expect(reasons()).toEqual(['The reviewed quote expired before this request could start.']);
     expect(store.run).toMatchObject({ reviewedManifestHash: null, quote: { ownerReview: { step: 'swap', nonce: '1' } } }); expect(asked).toHaveLength(1);
   });
   it('FloFi Wallet with too little of the Review left to confirm: nothing is begun, and the new Review says why', async () => {
@@ -178,7 +190,7 @@ describe.each([
     clock.mockRestore();
     expect(store.error).toBe('FLOFI_WALLET_REVIEW_EXPIRING'); expect(f.calls.begin).toBe(1); expect(asked).toHaveLength(1);
     store.simulate(); await until(() => store.requoted != null && store.busy === null);
-    expect(store.error).toBeNull(); expect(reasons()).toEqual(['The reviewed quote expired before the next request could start.']); expect(store.run).toMatchObject({ reviewedManifestHash: null, quote: { ownerReview: { step: 'swap' } } });
+    expect(store.error).toBeNull(); expect(reasons()).toEqual(['The reviewed quote expired before this request could start.']); expect(store.run).toMatchObject({ reviewedManifestHash: null, quote: { ownerReview: { step: 'swap' } } });
   });
   it('a reload between the two requests: the record comes back to look at, and the swap needs a Review this page showed', async () => {
     const run = await approved(), id = run.quote.executionId;

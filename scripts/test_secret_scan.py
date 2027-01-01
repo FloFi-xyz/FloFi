@@ -139,6 +139,50 @@ class SecretScan(unittest.TestCase):
             changed = self.write("changed.ts", f"const apiSigner = '{value}';\n")
             self.assert_scan(self.scan("--artifact", changed), 1, value)
 
+    def test_only_the_two_exact_orca_vaults_pass_and_only_in_the_files_that_pin_them(self):
+        public = ("3YQm7ujtXWJU2e9jhp2QGHpnn1ShXn12QjvzMvDgabpX", "2JTw1fE2wz1SymWUQ7UqpVtrTuKjcd6mWwYwUJUCh2rq")
+        pinned = ("packages/action-registry/src/orca-liquidity-mainnet.ts", "packages/reference-compiler/test/orca-mainnet-liquidity.test.ts")
+        vaults = lambda a, b: f"const pool = {{ tokenVaultA: '{a}',\n  tokenVaultB: '{b}' }};\n"
+
+        def staged(path, text, expected, value=None):
+            self.write(path, text)
+            self.git("add", path)
+            self.assert_scan(self.scan("--staged"), expected, value)
+            self.git("rm", "-q", "-f", "--cached", path)
+
+        for path in pinned:
+            staged(path, vaults(*public), 0)
+            # In those very files: one other character, the address inside something longer, or any other credential is a finding.
+            for value in (public[0][:-1] + "Z", public[1][:-1] + "r", public[0] + "Qm7Rk2Vt9"):
+                staged(path, vaults(value, public[1]), 1, value)
+            staged(path, vaults(*public) + "const credential = '" + GITHUB_FIXTURE + "';\n", 1, GITHUB_FIXTURE)
+        # The same two values anywhere else, a name that only looks alike included.
+        for path in ("config.ts", "packages/action-registry/src/orca-liquidity-mainnet.ts.bak", "packages/action-registry/src/orca-liquidity-mainnet-2.ts"):
+            for value in public:
+                staged(path, vaults(value, value), 1, value)
+
+    def test_the_usdc_mint_and_the_orca_instruction_name_pass_only_in_the_one_test_that_compares_them(self):
+        mint, name = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "increase_liquidity_v2"
+        only = "packages/reference-compiler/test/orca-mainnet-liquidity.test.ts"
+        minted = lambda value: f"const pool = {{ tokenMintB: '{value}' }};\n"
+        named = lambda value: f"const names = ['open_position_with_token_extensions', '{value}'];\n"
+
+        def staged(path, text, expected, value=None):
+            self.write(path, text)
+            self.git("add", path)
+            self.assert_scan(self.scan("--staged"), expected, value)
+            self.git("rm", "-q", "-f", "--cached", path)
+
+        staged(only, minted(mint) + named(name), 0)
+        # In that file: one other character, or any other credential, is a finding.
+        staged(only, minted(mint[:-1] + "w"), 1, mint[:-1] + "w")
+        staged(only, named(name[:-1] + "7"), 1, name[:-1] + "7")
+        staged(only, minted(mint) + "const credential = '" + GITHUB_FIXTURE + "';\n", 1, GITHUB_FIXTURE)
+        # The file that pins the vaults is not one of them.
+        for path in ("config.ts", "packages/action-registry/src/orca-liquidity-mainnet.ts"):
+            staged(path, minted(mint), 1, mint)
+            staged(path, named(name), 1, name)
+
     def test_only_pinned_npm_public_keys_in_the_dependency_policy_pass(self):
         # A synthetic 91-byte P-256 SubjectPublicKeyInfo: the fixed DER header and 64 bytes of point data.
         public = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE" + base64.b64encode(bytes(range(7, 72))).decode()
