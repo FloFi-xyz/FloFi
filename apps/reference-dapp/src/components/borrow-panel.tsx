@@ -2,6 +2,7 @@
 'use client';
 import { displayTokenAmount } from '../domain/token-amount-display';
 import { useLocale } from '../i18n/locale';
+import { inCoinOf } from '../domain/coin-words';
 
 import { TokenAmountInput } from './token-amount-input';
 import { LendingReserveStatus, reserveOptionLabel, useAaveReserves } from './lending-reserve-status';
@@ -83,6 +84,7 @@ export function BorrowPanel({view}:{view:'simulate'|'execute'}){
   const record=run.record?.review.borrow?run.record:null,review=record?.review,risk=review?.state.borrow,shown=lendingView(review?.chain??node?.chainId,review?.asset??(node?lendingNodeAsset(node as Parameters<typeof lendingNodeAsset>[0]):null));
   const pending=record?.notSubmitted?undefined:record?.attempts.find(a=>!a.reconciled),info=run.error??record?.error;
   const observation=record?.observations.at(-1) as BorrowObservation|undefined;
+  const coin=(text:string)=>inCoinOf(review?.chain??node?.chainId,text);
   return <section className="panel" aria-label={tr("Aave Borrow")}><h2>{tr(view==='simulate'?'Simulate Borrow':record?.evidence?'Borrow result':'Review Borrow')}</h2>
     <p>{tr("Borrow ")}{tr(fields?.amount??(review?exact(review.amount,shown.decimals):''))} {tr(shown.asset)}{tr(" from Aave V3 on ")}{tr(shown.network)}.</p>
     <p>{tr("Interest-rate mode: Variable (2). No ERC-20 approval required.")}</p>
@@ -92,7 +94,7 @@ export function BorrowPanel({view}:{view:'simulate'|'execute'}){
       <p>{tr("Health factor before: ")}{tr(hf(risk.healthFactor))}</p><p>{tr("Estimated health factor after: ")}{tr(hf(review!.borrow!.expectedPostHealthFactor))}</p>
       <p>{tr("Estimated debt after transaction: $")}{tr(human(review!.borrow!.debtAfterBase,8))}</p>
       <p>{tr("Liquidation threshold: ")}{tr(human(risk.liquidationThresholdBps,2))}{tr("%. Liquidation becomes possible below health factor 1. Flofi requires at least 2.0; prices and interest can change.")}</p>
-      <p>{tr("Estimated maximum network cost: ")}{tr(ceiling(review!.manifest.gasBudgets[0]?.maximumAmount??'0',18))}{tr(" ETH.")}</p></>}
+      <p>{tr("Estimated maximum network cost: ")}{tr(ceiling(review!.manifest.gasBudgets[0]?.maximumAmount??'0',18))}{coin(tr(" ETH."))}</p></>}
     {view==='simulate'?<><button type="button" disabled={run.busy} onClick={()=>void run.simulate()}>{tr("Simulate Borrow")}</button><PendingExecutionNote pending={Boolean(pending)}/></>:<>
       {review&&wallet.account&&wallet.chainId!==shown.chainHex&&<button type="button" disabled={run.busy||wallet.busy} onClick={()=>void run.switchNetwork()}>{tr("Switch wallet to ")}{tr(shown.network)}</button>}
       {review&&<p>{tr("Borrower / beneficiary: ")}{review.account}</p>}
@@ -106,7 +108,7 @@ export function BorrowPanel({view}:{view:'simulate'|'execute'}){
       {record?.evidence&&observation?.postPosition?.borrow&&<><p>{tr("Borrow independently reconciled. Wallet increased by ")}{tr(human(observation.walletDelta!,shown.decimals))} {tr(shown.asset)}{tr("; debt is ")}{tr(human(observation.postPosition.borrow.debt,shown.decimals))} {tr(shown.asset)}{tr("; health factor is ")}{tr(hf(observation.postPosition.borrow.healthFactor))}.</p>
         <a download="flofi-aave-borrow-evidence.json" href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify(record.evidence,null,2))}>{tr("Download Evidence Bundle")}</a></>}
     </>}
-    {info&&<p role="status">{lendingCopy(messages[info]??floFiWalletMessage(info)??'Borrow needs attention. Inspect technical details and observe any existing transaction.',shown,tr)}</p>}
+    {info&&<p role="status">{coin(lendingCopy(messages[info]??floFiWalletMessage(info)??'Borrow needs attention. Inspect technical details and observe any existing transaction.',shown,tr))}</p>}
     <details><summary>{tr("Show technical details")}</summary><pre>{JSON.stringify({error:info,review,attempts:record?.attempts,observations:record?.observations,walletDiagnostic:record?.walletDiagnostic,environment:record?.evidence?.bundle.environment},null,2)}</pre></details>
   </section>;
 }

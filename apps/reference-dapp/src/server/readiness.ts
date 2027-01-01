@@ -15,7 +15,8 @@
  * token (`readinessDetailAuthorized`, `FLOFI_READINESS_TOKEN`). Branch, region, runtime, tenant, schema, flows, Copilot mode, simulation
  * capacity and endpoint kinds are operational reconnaissance, and the probe spends paid RPC quota.
  */
-import { EVM_NETWORKS, AAVE_V3_BASE_SEPOLIA, AAVE_V3_ETHEREUM_SEPOLIA, CROSSCHAIN_ROUTER_BASE_ARBITRUM as ROUTER, CROSSCHAIN_ROUTER_BASE_SEPOLIA_ARBITRUM_SEPOLIA as ROUTER_TESTNET,
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
+import { AVALANCHE_C_CHAIN, EVM_NETWORKS, AAVE_V3_BASE_SEPOLIA, AAVE_V3_ETHEREUM_SEPOLIA, CROSSCHAIN_ROUTER_BASE_ARBITRUM as ROUTER, CROSSCHAIN_ROUTER_BASE_SEPOLIA_ARBITRUM_SEPOLIA as ROUTER_TESTNET,
   JUPITER_SOLANA_MAINNET, ORCA_WHIRLPOOLS_DEVNET, ROBINHOOD_TESTNET_TRANSFER } from '@defi-workflow-engine/action-registry';
 import type { FlowName } from '../../backend/flows.ts';
 import { copilotConfig, copilotTuning } from './copilot-service.ts';
@@ -103,6 +104,9 @@ export function readinessProbes(env: Env): readonly Probe[] {
       url: () => routerRpcUrl(env.GRYLOO_ARBITRUM_RPC_URL, ROUTER.destination.rpc) },
     { name: 'solana', chain: JUPITER_SOLANA_MAINNET.chain, kind: 'solana', genesisHash: JUPITER_SOLANA_MAINNET.genesisHash, override: env.GRYLOO_SOLANA_RPC_URL,
       url: () => solana(env.GRYLOO_SOLANA_RPC_URL, JUPITER_SOLANA_MAINNET.rpc) },
+    // BUILD-FLOFI-AVALANCHE-001: no `simulate`: nothing FloFi runs there needs `eth_simulateV1`, which its nodes do not have.
+    ...whereAvalanche({ name: 'avalanche', chain: AVALANCHE_C_CHAIN.chain, kind: 'evm' as const, chainId: AVALANCHE_C_CHAIN.chainId, override: env.GRYLOO_AVALANCHE_RPC_URL,
+      url: () => routerRpcUrl(env.GRYLOO_AVALANCHE_RPC_URL, AVALANCHE_C_CHAIN.rpc) }),
     ...userFundedProbes(env),
   ];
 }

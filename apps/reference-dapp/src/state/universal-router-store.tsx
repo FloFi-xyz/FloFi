@@ -16,7 +16,7 @@ import { prepareEvmBridge, universalBegin, universalDiscover, universalHandoff, 
 import { solanaSessionStatus, solanaSignIn, solanaSignInChallenge, walletSessionStatus, walletSignIn, walletSignInChallenge } from '../app/wallet-session-action';
 import { universalBridgeOfWorkflow, type UniversalBridgeDetails } from '../domain/universal-bridge-authoring';
 import { resolvedAddress, useDestinationWallets } from './destination-wallets';
-import { DESTINATION_ISSUE, destinationIssue, destinationRequirement, type DestinationIssue, type DestinationRequirement } from '../domain/destination-wallet';
+import { destinationsOn, DESTINATION_ISSUE, destinationIssue, destinationRequirement, type DestinationIssue, type DestinationRequirement } from '../domain/destination-wallet';
 import { bridgeReviewChanges, REQUOTE_IN_PLACE, requotableInPlace, type BridgeReviewChange } from '../domain/bridge-review-recovery';
 import { isBitcoinQuotePolicyRefusal, isProviderRouteRefusal } from '../domain/bridge-failure';
 import { observeWalletNonce, walletNonceRefusal } from '../domain/wallet-nonce';
@@ -110,7 +110,7 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
   // BUILD-FLOFI-MAINNET-EXEC-002: across ecosystems the funds go to the owner's wallet of the destination ecosystem — the one connected in this
   // session, else the one associated with the FloFi account, else the one saved in Credentials (exactly one per tier; several: the owner chooses
   // on the card, which writes it as an explicit recipient). The Review binds and shows this exact address.
-  const destinations = useDestinationWallets(wallet);
+  const everyDestination = useDestinationWallets(wallet), destinations = details ? destinationsOn(UNIVERSAL_NETWORKS[details.destination].chain, everyDestination) : everyDestination;
   const connectedDestination = destinationEcosystem === 'EVM' ? destinations.evm : destinations.solana;
   const pinned = approvalDestination && approvalDestination.workflowId === workflow.workflowId && destinationEcosystem && destinationEcosystem !== ecosystem
     ? approvalDestination.address : null;

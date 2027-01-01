@@ -21,7 +21,7 @@ import { createCryptoActionNode, cryptoInputOf, cryptoProfile, canSelectCryptoAs
 import { robinhoodFullRange, ROBINHOOD_LIQUIDITY_DEFAULT_FEE } from './robinhood-liquidity-authoring';
 import { checkRecipient } from './recipient-address';
 import { checkDestinationAddress } from './destination-wallet';
-import { UNIVERSAL_NETWORKS, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
+import { UNIVERSAL_NETWORKS, whereAvalanche, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { DEFAULT_SLIPPAGE } from './slippage-policy';
 import { solanaLendingMarketOption } from './solana-lending-authoring';
 import { canonicalContent } from './step-content';
@@ -69,7 +69,8 @@ export const CANVAS_BRIDGE_NETWORK_OPTIONS = {
   // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P02): Bitcoin (native BTC through Relay) is a universal source too.
   source: [...Object.values(ROUTER_NETWORK_OPTIONS).map(option => option.source), 'Solana' as const, 'Bitcoin' as const],
   // BTC-NATIVE-001: Bitcoin (native BTC, Buy Bitcoin) is a universal destination only.
-  destination: [...Object.values(ROUTER_NETWORK_OPTIONS).map(option => option.destination), 'Solana' as const, 'Bitcoin' as const],
+  // BUILD-FLOFI-AVALANCHE-001: so is Avalanche, where the build registers it.
+  destination: [...Object.values(ROUTER_NETWORK_OPTIONS).map(option => option.destination), 'Solana' as const, 'Bitcoin' as const, ...whereAvalanche('Avalanche' as const)],
 } as const;
 /** "USDC → USDC", or (BUILD-RH-002) "USDC → USDG" into Robinhood Chain; Solana pairs use the universal stablecoin defaults; anything else stays neutral USDC. */
 export function bridgePairLabel(networks: CanvasBridgeNetworks): string {

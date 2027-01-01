@@ -28,8 +28,9 @@ function side(chain: string, symbol: string): { asset: CanonicalAsset; ref: Cata
   const asset = resolveNetworkAsset(chain, { symbol });
   if (!asset) throw new Error('ASSET_CATALOG_UNAVAILABLE');
   if (asset.kind === 'NATIVE') {
-    if (asset.symbol !== 'ETH' || asset.decimals !== 18) throw new Error('SWAP_NATIVE_ASSET_UNSUPPORTED');
-    return { asset, ref: { chain, address: null, decimals: 18, officialId: null } };
+    const coin = nativeCoinOf(chain);
+    if (!coin || asset.symbol !== coin.symbol || asset.decimals !== coin.decimals) throw new Error('SWAP_NATIVE_ASSET_UNSUPPORTED');
+    return { asset, ref: { chain, address: null, decimals: coin.decimals, officialId: null } };
   }
   if (asset.kind !== 'ERC20') throw new Error('SWAP_NATIVE_ASSET_UNSUPPORTED');
   return { asset, ref: { chain: asset.chain, address: asset.address!, decimals: asset.decimals, officialId: asset.stock?.officialId ?? null } };

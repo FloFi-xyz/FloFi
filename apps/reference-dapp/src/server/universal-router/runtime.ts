@@ -12,7 +12,7 @@
  * BTC-NATIVE-001: Bitcoin deliveries are read from public Esplora indexers (mempool.space and blockstream.info; all must agree);
  * `GRYLOO_BITCOIN_ESPLORA_URLS` (comma-separated HTTPS URLs) may replace them. Read-only: there is no Bitcoin key or send path.
  */
-import { UNIVERSAL_ROUTER_DEPLOYMENT, type UniversalRouterDeployment } from '@defi-workflow-engine/action-registry';
+import { AVALANCHE_C_CHAIN, UNIVERSAL_ROUTER_DEPLOYMENT, type UniversalRouterDeployment } from '@defi-workflow-engine/action-registry';
 import type { SolanaRpc } from '@defi-workflow-engine/reference-compiler';
 import { chainBoundRpc, createBaseSepoliaReadRpc } from '../public-testnet-rpc.ts';
 import type { Rpc } from '../public-testnet-service.ts';
@@ -39,7 +39,7 @@ export type UniversalRouterTransport = { readonly evmRpcs: Readonly<Record<strin
   /** Absent when the Bitcoin indexer configuration is invalid: Bitcoin destinations are then refused, every other route keeps working. */
   readonly bitcoin?: BitcoinReader;
   readonly apis: { readonly relay?: string; readonly lifi?: string; readonly mayan?: string; readonly across?: string } };
-export type UniversalRouterRuntime = UniversalRouterTransport & { readonly provenance: UniversalProvenance; readonly executionEnabled: boolean;
+export type UniversalRouterRuntime = UniversalRouterTransport & { readonly provenance: UniversalProvenance; readonly executionEnabled: boolean; readonly destinationOpen: (chain: string, use: 'REVIEW' | 'SIGN') => boolean;
   readonly mockedDeployment?: UniversalRouterDeployment; readonly keys: { readonly relay?: string; readonly lifi?: string } };
 export function universalRouterTransport(mode: 'live' | 'harness', env: Env): UniversalRouterTransport {
   const D = UNIVERSAL_ROUTER_DEPLOYMENT, loop = `http://127.0.0.1:${UNIVERSAL_HARNESS_PORT}`;
@@ -58,8 +58,14 @@ export function universalRouterTransport(mode: 'live' | 'harness', env: Env): Un
   return { evmRpcs, solanaRpc, ...bitcoin ? { bitcoin } : {}, http: createUniversalHttp(),
     apis: mode === 'harness' ? { relay: `${loop}/relay`, lifi: `${loop}/lifi`, mayan: `${loop}/mayan`, across: `${loop}/across` } : {} };
 }
+/**
+ * BUILD-FLOFI-AVALANCHE-001: a bridge that delivers on Avalanche C-Chain also needs that network's own gates: the same two as its sends, swaps and lending, so money never arrives where the deployment
+ * does not let its owner move it. Every other destination follows the router's gates alone, as before.
+ */
+export const universalDestinationOpen = (mode: 'live' | 'harness', env: Env) => (chain: string, use: 'REVIEW' | 'SIGN'): boolean => chain !== AVALANCHE_C_CHAIN.chain || mode === 'harness' ||
+  env.GRYLOO_AVALANCHE_MAINNET === 'live' && (use === 'REVIEW' || env.GRYLOO_AVALANCHE_OWNER_EXECUTION === 'MAINNET_OWNER_APPROVED');
 export function universalRouterRuntime(mode: 'live' | 'harness', env: Env, transport: UniversalRouterTransport = universalRouterTransport(mode, env)): UniversalRouterRuntime {
-  return { ...transport, provenance: mode === 'harness' ? 'MOCKED' : 'PUBLIC_MAINNET', executionEnabled: universalOwnerExecutionEnabled(mode, env),
+  return { ...transport, provenance: mode === 'harness' ? 'MOCKED' : 'PUBLIC_MAINNET', executionEnabled: universalOwnerExecutionEnabled(mode, env), destinationOpen: universalDestinationOpen(mode, env),
     ...mode === 'harness' ? { mockedDeployment: mockedUniversalDeployment() } : {},
     keys: mode === 'live' ? { ...env.RELAY_API_KEY ? { relay: env.RELAY_API_KEY } : {}, ...env.LIFI_API_KEY ? { lifi: env.LIFI_API_KEY } : {} } : {} };
 }

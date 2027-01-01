@@ -36,7 +36,8 @@ import { COPILOT_NETWORK_IDS, copilotNetworksMentioned, catalogNetworkOfChatName
 import { routerNetworksOf } from './router-authoring';
 import { checkRecipient } from './recipient-address';
 import { defaultUniversalOutput, resolveUniversalAsset, universalAssetReference, universalChatSentence, UNIVERSAL_CANVAS_LABEL, universalCanvasPair, type UniversalBridgeRouting } from './universal-bridge-authoring';
-import { DIRECT_SWAP_MAXIMUM_SLIPPAGE_BPS, isSolanaPublicKey, UNIVERSAL_NETWORKS, UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS, UNIVERSAL_SOURCE_NETWORK_KEYS, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
+import { inCoinOf, wrappedSymbolOf } from './coin-words';
+import { AVALANCHE_REGISTERED, DIRECT_SWAP_MAXIMUM_SLIPPAGE_BPS, isSolanaPublicKey, UNIVERSAL_NETWORKS, UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS, UNIVERSAL_SOURCE_NETWORK_KEYS, whereAvalanche, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { lexiconAssets, lexiconNamedNetworkIds, lexiconNetworks, targetEnvironment, type LexiconEntry } from './copilot-lexicon';
 import { fiatCandidates, fiatReference, lookupAsset, writtenRegisteredCurrency } from './intelligence/asset-resolution';
 import { activeNetworkScope, TEST_NETWORK_NOT_AVAILABLE } from './network-scope';
@@ -654,8 +655,11 @@ function defaultNetwork(supported: readonly Network[], g: Grounding): Network | 
   const only = supported.length === 1 ? supported[0]! : null;
   return only && !MAINNETS.has(only) && !namedNetworks(g).some(n => FAMILY[n] === FAMILY[only]) ? only : null;
 }
-function resolveNetwork(value: CopilotNetwork | null, supported: readonly Network[], g: Grounding, subject: NetworkSubject, notes: string[]): Network {
-  const m = copyOf(g), what = m.networkSubject[subject], named = namedNetworks(g), options = labels(supported);
+/** BUILD-FLOFI-AVALANCHE-001: ether and WETH are not on Avalanche, loaded catalog or not, so a request for them is not offered it. */
+const etherAway = (network: Network, asset: string | null): boolean => network === 'AVALANCHE' && (asset === 'ETH' || asset === 'WETH');
+function resolveNetwork(value: CopilotNetwork | null, supported: readonly Network[], g: Grounding, subject: NetworkSubject, notes: string[], assets: readonly (string | null)[] = []): Network {
+  const offered = supported.filter(id => assets.every(asset => !etherAway(id, asset)));
+  const m = copyOf(g), what = m.networkSubject[subject], named = namedNetworks(g), options = labels(offered);
   const carried = networkCarried(g, 'network', value);
   if (value === 'OTHER') return ask(['network'], m.networkOnlyOn(what, options), options);
   // A model cannot reinterpret an explicitly named Ethereum Mainnet as Sepolia.
@@ -943,6 +947,7 @@ function devnetByAsset(g: Grounding, notes: string[]): Network { notes.push(copy
 /** Whether a swap on this network can name the token. Not known (its catalog did not load, several tokens share the name) is not a no: the network stays offered. */
 function swapsOn(network: Network, asset: string): boolean {
   if (network === 'SOLANA') return isSolanaTokenReference(asset) || Object.values(SOLANA_MAINNET_TOKENS).some(token => token.symbol === (legacyAsset(asset) ?? asset.toUpperCase()));
+  if (etherAway(network, asset)) return false;
   const { key, catalog } = networkOfCopilot(network);
   return !catalog || lookupAsset(key, asset).kind !== 'UNKNOWN';
 }
@@ -958,7 +963,7 @@ function planSwap(a: CopilotSwapAction, g: Grounding): Plan {
   // P11 (BUILD-FLOFI-PRODUCT-FIX-010): only the networks where both tokens exist are offered: Solana was a button for a swap to ETH, beside a text that said it has none.
   const both = supported.filter(network => [a.inputAsset, a.outputAsset].every(asset => asset === null || asset === 'OTHER' || swapsOn(network, asset)));
   if (missing.length) ask(missing, stillNeeds(m, missing, 'swap'), missing.length === 1 && missing[0] === 'network' ? labels(both.length ? both : supported) : []);
-  const network = devnetImplied ? devnetByAsset(g, notes) : resolveNetwork(a.network, supported, g, 'swap', notes);
+  const network = devnetImplied ? devnetByAsset(g, notes) : resolveNetwork(a.network, supported, g, 'swap', notes, [a.inputAsset, a.outputAsset]);
   // BUILD-FLOFI-CHAT-E2E-FIX-002 / BUILD-FLOFI-BRIDGE-LIVE-FIX-003: ETH and WETH are different assets. On a catalog network native ETH is its own
   // asset (a native swap, or a WETH9 wrap/unwrap against WETH); elsewhere (test networks: USDC ⇄ WETH only) it is refused, never authored as WETH.
   const catalogNetwork = g.policy.catalog && isCatalogNetwork(network);
@@ -971,7 +976,8 @@ function planSwap(a: CopilotSwapAction, g: Grounding): Plan {
     const slippage = slippageOf(a.slippageBps, DEFAULT_SLIPPAGE, g, notes, DIRECT_SWAP_MAXIMUM_SLIPPAGE_BPS, true);
     const from = input.asset.symbol, to = output.asset.symbol, label = COPILOT_NETWORK_LABEL[network];
     // MASTER-003 P12: only a WETH9 conversion needs a note (the slippage of its sentence never applies). An ETH swap names ETH itself; it is not explained.
-    if ([from, to].includes('ETH') && [from, to].includes('WETH')) notes.push(m.wrapNote);
+    const chain = networkOfCopilot(network).chain;
+    if ([from, to].includes(inCoinOf(chain, 'ETH')) && [from, to].includes(wrappedSymbolOf(chain))) notes.push(inCoinOf(chain, m.wrapNote));
     if (network === 'BASE' && [from, to].every(symbol => symbol === 'USDC' || symbol === 'WETH'))
       return { sentence: `swap ${amount} ${from} to ${to} on Base slippage ${slippage} bps`, expect: 'ADD_SWAP', notes };
     // BUILD-FLOFI-PRODUCT-POLISH-006 (P01): a swap's answer no longer repeats who signs (the Review and the wallet request say it, for this
@@ -1059,12 +1065,12 @@ function planRoute(a: CopilotBridgeAction, g: Grounding): Plan {
  * CopilotIntent V1 is frozen). As everywhere, both networks must be named (or carried), real funds are never inferred, values come only from
  * the user's own words, and a destination asset FloFi proposes is stated. The route itself is chosen at Simulate and shown at Review.
  */
-const UNIVERSAL_OF: Readonly<Partial<Record<Network, UniversalNetworkKey>>> = { SOLANA: 'solana', BASE: 'base', ARBITRUM: 'arbitrum-one', ETHEREUM: 'ethereum', ROBINHOOD: 'robinhood' };
+const UNIVERSAL_OF: Readonly<Partial<Record<Network, UniversalNetworkKey>>> = { SOLANA: 'solana', BASE: 'base', ARBITRUM: 'arbitrum-one', ETHEREUM: 'ethereum', ROBINHOOD: 'robinhood', ...(AVALANCHE_REGISTERED ? { AVALANCHE: 'avalanche' as const } : {}) };
 /** The destination asset the message names ("receive SOL"); never for a goal plan's step, whose own planned asset (or the default) stands. */
 const receivedAsset = (text: string, g?: Grounding) => g?.explicitAssets === false || g && typedTurn(g) ? null : explicitOutputAsset(text);
 const universalWanted = (a: CopilotBridgeAction, g: Grounding) => {
   if (!g.policy.catalog) return false;
-  if (a.sourceNetwork === 'SOLANA' || a.destinationNetwork === 'SOLANA' || namedNetworks(g).includes('SOLANA') ||
+  if (a.sourceNetwork === 'SOLANA' || a.destinationNetwork === 'SOLANA' || a.sourceNetwork === 'AVALANCHE' || a.destinationNetwork === 'AVALANCHE' || namedNetworks(g).includes('SOLANA') ||
     ['BEST', 'RELAY', 'MAYAN'].includes(a.routing ?? '') || !typedTurn(g) && /\b(?:relay|mayan)\b/i.test(g.text)) return true;
   const src = a.sourceNetwork && a.sourceNetwork !== 'OTHER' ? UNIVERSAL_OF[a.sourceNetwork] : undefined;
   const dst = a.destinationNetwork && a.destinationNetwork !== 'OTHER' ? UNIVERSAL_OF[a.destinationNetwork] : undefined;
@@ -1079,6 +1085,9 @@ function planUniversalBridge(a: CopilotBridgeAction, g: Grounding): Plan {
   const source = side(a.sourceNetwork), destination = side(a.destinationNetwork);
   // BTC-NATIVE-001: the any-pair bridge offers the five account networks; Bitcoin is reached through the Buy Bitcoin journey (explicit address).
   const labelsAll = UNIVERSAL_SOURCE_NETWORK_KEYS.map(key => UNIVERSAL_NETWORKS[key].name);
+  // BUILD-FLOFI-AVALANCHE-001: Avalanche only receives. It is offered as a destination and refused as the place a bridge starts.
+  const destinations = [...labelsAll, ...whereAvalanche('Avalanche')];
+  if (source === 'AVALANCHE') return refuse(m.universalOnlyArrives('Avalanche'));
   if (source === 'OTHER' || destination === 'OTHER' || (source !== null && !UNIVERSAL_OF[source]) || (destination !== null && !UNIVERSAL_OF[destination]))
     return refuse(m.universalNetworks(labelsAll));
   const missing: CopilotMissingField[] = [...(a.amount === null ? ['amount' as const] : []), ...(a.asset === null ? ['asset' as const] : []),
@@ -1088,13 +1097,13 @@ function planUniversalBridge(a: CopilotBridgeAction, g: Grounding): Plan {
   // BUILD-FLOFI-UX-FIX-003: the public product asks one network side at a time, offering only the mainnets the universal bridge serves (a button then
   // answers exactly that side); the asset and the amount follow. Whether a live route exists between the two is decided at Simulate, never here.
   if (publicScope() && (source === null || destination === null)) {
-    const offered = labelsAll.filter(label => known === null || label !== UNIVERSAL_NETWORKS[UNIVERSAL_OF[known]!].name);
+    const offered = (source === null ? labelsAll : destinations).filter(label => known === null || label !== UNIVERSAL_NETWORKS[UNIVERSAL_OF[known]!].name);
     if (source === null) ask(['sourceNetwork'], m.bridgeSourceQuestion(a.asset && a.asset !== 'OTHER' ? assetLabel(a.asset, null) : null), offered);
     ask(['destinationNetwork'], m.bridgeDestinationQuestion(UNIVERSAL_NETWORKS[UNIVERSAL_OF[source!]!].name), offered);
   }
   if (missing.length) ask(missing, stillNeeds(m, missing, 'bridge'), source === null || destination === null
     ? labelsAll.filter(label => known === null || label !== UNIVERSAL_NETWORKS[UNIVERSAL_OF[known]!].name) : []);
-  if (source === destination) return ask(['destinationNetwork'], m.universalSameNetwork, labelsAll.filter(label => label !== UNIVERSAL_NETWORKS[UNIVERSAL_OF[source!]!].name));
+  if (source === destination) return ask(['destinationNetwork'], m.universalSameNetwork, destinations.filter(label => label !== UNIVERSAL_NETWORKS[UNIVERSAL_OF[source!]!].name));
   const src = UNIVERSAL_OF[source!]!, dst = UNIVERSAL_OF[destination!]!, srcName = UNIVERSAL_NETWORKS[src].name, dstName = UNIVERSAL_NETWORKS[dst].name;
   const route = `${srcName} → ${dstName}`;
   if (testWording(g)) ask(['sourceNetwork', 'destinationNetwork'], m.routeRealFunds(route));
@@ -1116,6 +1125,8 @@ function planUniversalBridge(a: CopilotBridgeAction, g: Grounding): Plan {
   }
   let outputAsset: string;
   if (wantedOutput !== null) outputAsset = reference(dst, wantedOutput, dstName);
+  // BUILD-FLOFI-AVALANCHE-001: only USDC arrives there, so the question has one answer and the button is it.
+  else if (dst === 'avalanche' && asset !== 'USDC' && asset !== 'USDG') return ask(['outputAsset'], m.universalOutputOnly(dstName, 'USDC'), ['USDC']);
   else {
     try { outputAsset = defaultUniversalOutput(src, resolveUniversalAsset(src, asset).symbol, dst); } catch { return ask(['outputAsset'], m.universalOutputQuestion(dstName)); }
     notes.push(m.universalDefaultOutputNote(outputAsset, dstName));
@@ -1245,8 +1256,8 @@ function planTransfer(input: CopilotTransferAction, g: Grounding): Plan {
   const relative = a.amount === null && !missing.includes('amount');
   // One combined question when other slots are missing too; a lone missing destination is asked once the asset and network resolve.
   if (missing.length) ask(a.recipient === null && !self ? [...missing, 'recipient'] : missing, stillNeeds(m, a.recipient === null && !self ? [...missing, 'recipient'] : missing, 'transfer'),
-    missing.length === 1 && missing[0] === 'network' ? labels(TRANSFER_COPILOT_NETWORKS) : []);
-  const network = resolveNetwork(a.network, TRANSFER_COPILOT_NETWORKS, g, 'transfer', notes), label = COPILOT_NETWORK_LABEL[network];
+    missing.length === 1 && missing[0] === 'network' ? labels(TRANSFER_COPILOT_NETWORKS.filter(id => !etherAway(id, a.asset))) : []);
+  const network = resolveNetwork(a.network, TRANSFER_COPILOT_NETWORKS, g, 'transfer', notes, [a.asset]), label = COPILOT_NETWORK_LABEL[network];
   if (network === 'SOLANA' || network === 'SOLANA_DEVNET') {
     const profile = solanaTransferProfileFor(network === 'SOLANA' ? 'Solana' : 'Solana Devnet');
     const token = a.asset && solanaTransferAsset(profile, a.asset);
@@ -1621,13 +1632,15 @@ function planLending(a: CopilotLendingAction, g: Grounding, wallet: string | nul
   // When no network this conversation may use lists that reserve, the original default networks answer (and refuse the asset there).
   const preferred = wanted ? lendingNetworks(wanted, g) : [];
   const supported = lendingNetworks(namedCatalog ? null : preferred.length ? wanted : a.asset === 'WBTC' ? 'WBTC' : 'USDC', g);
-  const network = resolveNetwork(a.network, supported, g, 'aave', notes);
+  const network = resolveNetwork(a.network, supported, g, 'aave', notes, [a.asset]);
   const catalog = g.policy.catalog && isCatalogNetwork(network);
   // A known unsupported reserve can be refused from protocol profiles even before the token catalog is available.
   const legacy = a.asset === null ? null : legacyAsset(a.asset);
   if (catalog && legacy && !lendingOffers(subject).some(offer => offer.network.copilot === network && offer.asset === legacy)) refuse(m.aaveOnlyCatalog);
   // The market's own reserve, named by the user (its label, grounded in their words) and identity-checked against the catalog when loaded;
   // otherwise the official catalog resolves the token, which must then be one of the market's reserves.
+  // BUILD-FLOFI-AVALANCHE-001: as ether below, AVAX is no reserve, and WAVAX is offered in its place, never taken for it.
+  if (network === 'AVALANCHE' && a.asset === 'AVAX') ask(['asset'], inCoinOf(networkOfCopilot(network).chain, m.aaveNativeEth), ['WAVAX']);
   const asset = (catalog ? aaveReserveNamed(a.asset, network, g) : null)
     ?? (catalog ? catalogToken(a.asset, network, g, subject, 'asset', 'ERC20', notes).asset.symbol : needAsset(a.asset, g, subject, 'asset'));
   if (!lendingOffers(subject).some(offer => offer.network.copilot === network && offer.asset === asset))

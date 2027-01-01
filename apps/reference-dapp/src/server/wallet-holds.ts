@@ -22,7 +22,7 @@ import { networkIdentity } from '../domain/network-registry.ts';
 import type { SnapshotHolds } from '../domain/portfolio-snapshot.ts';
 import { semanticWorkflowHash } from '../engine/strategy-engine.ts';
 import { platformFeeActivation } from '../platform-fee/activation.ts';
-import { platformFeeAmount } from '../platform-fee/policy.ts';
+import { feeOnTopOf } from '../platform-fee/networks.ts';
 import { CATALOG_NETWORK_IDS, CATALOG_NETWORKS } from './catalog-networks.ts';
 
 export type HoldsOwner = { readonly namespace: 'eip155' | 'solana'; readonly address: string };
@@ -85,7 +85,7 @@ function spentBy(node: Raw, owner: HoldsOwner, feeOnTop: boolean): readonly Spen
   const bridge = node.actionType === 'asset.bridge', input = (name: string) => object(array(node.inputs).map(object).find(item => item.name === name));
   const recipient = input('recipient'), given = object(recipient.value).address, own = recipient.kind === 'IDENTIFIER' || typeof given === 'string' && (given.startsWith('0x') ? given.toLowerCase() : given) === owner.address;
   const spent = limits.map((quantity): Spent | null => { const asset = keyOf(quantity.asset), units = typeof quantity.amount === 'string' && UNITS.test(quantity.amount) ? BigInt(quantity.amount) : null;
-    return asset && units !== null ? { ...asset, units: units + (feeOnTop && node.actionType === 'asset.transfer' ? platformFeeAmount(units) : 0n), ...bridge ? { to: keyOf(input('asset-out').value)?.network ?? null, own } : {} } : null; });
+    return asset && units !== null ? { ...asset, units: units + (feeOnTop && node.actionType === 'asset.transfer' ? feeOnTopOf(units, networkIdentity(asset.network)?.chain ?? '') : 0n), ...bridge ? { to: keyOf(input('asset-out').value)?.network ?? null, own } : {} } : null; });
   // Closing a perpetual position is the one operation without a most: it takes nothing.
   return spent.some(item => item === null) || !spent.length && !String(node.actionType).startsWith('perp.') ? null : spent as readonly Spent[];
 }

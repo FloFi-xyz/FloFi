@@ -14,7 +14,8 @@
  *  - Rates are percent APY. A Solana protocol's APR becomes an APY with the repository's own conversion (`solanaLendingApyBps`); Aave's is compounded by its reader.
  *  - Nothing here names a wallet, prepares a step or recommends a market. It reaches no Next.js request, so the worker loads it on plain Node.
  */
-import { AAVE_V3_MARKETS, SOLANA_LENDING_PROFILES, solanaLendingAssetOf } from '@defi-workflow-engine/action-registry';
+import { SOLANA_LENDING_PROFILES, solanaLendingAssetOf, uniswapCatalogDeployment } from '@defi-workflow-engine/action-registry';
+import { AUTOMATION_AAVE_MARKETS } from '../domain/automation-markets.ts';
 import { solanaLendingApyBps, type AaveMarketCatalog, type AaveReserveStatus, type SolanaLendingMarketsRead, type SolanaLendingMarketView } from '@defi-workflow-engine/reference-compiler';
 import { SOLANA_LENDING_PROTOCOLS, type SolanaLendingProtocol } from '@defi-workflow-engine/workflow-contracts';
 import { networkCatalogsVersion, OFFICIAL_CATALOG_CHAINS, officialCatalogLoaded } from '../domain/asset-catalogs.ts';
@@ -131,10 +132,12 @@ export type YieldServiceDeps = {
   readonly budgetMs?: number;
 };
 export type YieldService = YieldReadPort & { /** The provider's state for an operator: closed values and counts only. */ readonly health: () => YieldProviderHealth };
-const AAVE = AAVE_V3_MARKETS.map(market => ({ chain: market.chain, network: networkIdentity(market.chain)!.key, reserves: market.reserves.map(reserve => reserve.asset) }));
+const AAVE = AUTOMATION_AAVE_MARKETS.map(market => ({ chain: market.chain, network: networkIdentity(market.chain)!.key, reserves: market.reserves.map(reserve => reserve.asset) }));
 /** The registered Solana markets a deposit earns in, by protocol. */
 const SOLANA_MARKETS: ReadonlyMap<string, readonly string[]> = new Map(SOLANA_LENDING_PROFILES.map(profile => [profile.protocol, profile.markets.filter(market => solanaYieldMarket(market.id)).map(market => market.id)]));
-const LIQUIDITY: readonly { readonly protocol: LiquidityProtocol; readonly network: string }[] = [...OFFICIAL_CATALOG_CHAINS.map(chain => ({ protocol: 'uniswap-v3' as const, network: networkIdentity(chain)!.key })),
+/** The official catalogs that decide which pools FloFi can enter: of the networks with certified liquidity. */
+const POOL_CATALOG_CHAINS = OFFICIAL_CATALOG_CHAINS.filter(chain => uniswapCatalogDeployment(chain) !== null);
+const LIQUIDITY: readonly { readonly protocol: LiquidityProtocol; readonly network: string }[] = [...POOL_CATALOG_CHAINS.map(chain => ({ protocol: 'uniswap-v3' as const, network: networkIdentity(chain)!.key })),
   { protocol: 'orca-dex', network: 'solana' }];
 /** `work`, or what `late` says once `ms` have passed. */
 async function within<T>(work: Promise<T>, ms: number, late: () => T): Promise<T> {
@@ -227,7 +230,7 @@ export function createYieldService({ aave, solana, provider, liquidity, prepareC
   let preparing: Promise<unknown> | null = null, prepareAgain = 0;
   /** The provider's list once the catalogs that decide on its pools were asked for: one attempt every ten minutes, and a slow one does not hold the answer. */
   async function providerRows(): Promise<YieldProviderRead<readonly ProviderYieldRow[]>> {
-    const missing = provider.mode === 'off' || !prepareCatalogs ? [] : OFFICIAL_CATALOG_CHAINS.filter(chain => !officialCatalogLoaded(chain)).map(chain => networkIdentity(chain)!.key);
+    const missing = provider.mode === 'off' || !prepareCatalogs ? [] : POOL_CATALOG_CHAINS.filter(chain => !officialCatalogLoaded(chain)).map(chain => networkIdentity(chain)!.key);
     if (missing.length && !preparing && now() >= prepareAgain) {
       prepareAgain = now() + CATALOG_RETRY_MS;
       preparing = prepareCatalogs!(missing).catch(() => undefined).finally(() => { preparing = null; });

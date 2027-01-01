@@ -2,6 +2,7 @@
 'use client';
 import { useState } from 'react';
 import { useLocale } from '../i18n/locale';
+import { inCoinOf } from '../domain/coin-words';
 
 import { publicSwapMessage, usePublicTestnet } from '../state/public-testnet-store';
 import { useBuild009Wallet } from '../state/build009-wallet-store';
@@ -30,6 +31,7 @@ export function PublicTestnetPanel({ view }: { view: 'simulate' | 'execute' }) {
   // The quoted chain (else the authored swap's chain) names the network; Base Sepolia before anything is authored, as before.
   const authored = useWorkflow().state.workflow.nodes.find(node => node.actionType === 'asset.swap.exact-input')?.chainId;
   const profile = swapProfile(quote?.chainId ?? authored) ?? BASE_SEPOLIA, network = profile.network, mainnet = profile.environment === 'MAINNET';
+  const shownChain = quote ? `eip155:${quote.chainId}` : authored;
   const last = run?.attempts.at(-1);
   const receipt = last?.receipt;
   const needReview = quote && run?.reviewedManifestHash !== quote.manifestHash;
@@ -39,7 +41,7 @@ export function PublicTestnetPanel({ view }: { view: 'simulate' | 'execute' }) {
       <p className="muted">{tr("Get a current quote from the public pool before reviewing the swap.")}</p></div>
       <button type="button" onClick={flow.simulate} disabled={Boolean(busy) || !flow.available || Boolean(last && ['PREPARED','HASH','PENDING','UNKNOWN'].includes(last.state))}>{tr("Simulate")}</button></div>
     {!flow.available && <p role="status">{tr(mainnet ? '{0} is not enabled on this app instance.' : 'Public testnet recording is not enabled on this app instance.', network)}</p>}
-    {busy && <p role="status">{tr(busy)}…</p>}{error && <p role="alert">{tr(publicSwapMessage(error))}</p>}
+    {busy && <p role="status">{tr(busy)}…</p>}{error && <p role="alert">{inCoinOf(shownChain, tr(publicSwapMessage(error)))}</p>}
     {quote && !flow.retired && <div className="step-card" aria-label={tr("Live swap quote")}><h3>{tr("Current quote")}</h3>
       <dl className="step-facts"><div><dt>{tr("You pay")}</dt><dd className="numeric">{tr(pay(quote, grossIn(quote)))}</dd></div>
         <div><dt>{tr("Expected")}</dt><dd className="numeric">{tr(get(quote, quote.expectedOut))}</dd></div>
@@ -58,7 +60,7 @@ export function PublicTestnetPanel({ view }: { view: 'simulate' | 'execute' }) {
     <dl className="step-facts"><div><dt>{tr("Swapped")}</dt><dd className="numeric">{tr(pay(quote, run.outcome.inputSpent))}</dd></div>
       <div><dt>{tr("Received")}</dt><dd className="numeric">{tr(get(quote, run.outcome.outputReceived))}</dd></div>
       <div><dt>{tr(last?.receipt?.gasPayer !== last?.account ? 'Sponsored network fee' : 'Network fee')}</dt>
-        <dd className="numeric">{tr(units(run.outcome.gasCostWei, 18))}{tr(" ETH")}</dd></div>
+        <dd className="numeric">{tr(units(run.outcome.gasCostWei, 18))}{inCoinOf(`eip155:${run.quote.chainId}`, tr(" ETH"))}</dd></div>
       <div><dt>{tr("Transaction")}</dt><dd className="numeric">{last?.txHash}</dd></div></dl>
     <a href={run.outcome.explorer} target="_blank" rel="noopener noreferrer">{tr("View transaction")}</a>
     <details><summary>{tr("Technical evidence")}</summary><pre>{JSON.stringify({ evidenceBundleHash: run.outcome.evidenceBundleHash,
@@ -77,7 +79,7 @@ export function PublicTestnetPanel({ view }: { view: 'simulate' | 'execute' }) {
     {mainnet && <p role="note">{tr("Real funds: your wallet signs and sends this transaction on {0}. Flofi never signs for you.", network)}</p>}
     {flow.retired && <p role="alert">{tr("This swap changed. Simulate it again.")}</p>}
     {expired && <p role="status">{tr("Quote expired. Simulate again.")}</p>}
-    {error && <p role="alert">{tr(publicSwapMessage(error))}</p>}{busy && <p role="status">{tr(busy)}…</p>}
+    {error && <p role="alert">{inCoinOf(shownChain, tr(publicSwapMessage(error)))}</p>}{busy && <p role="status">{tr(busy)}…</p>}
     {wallet.account && wallet.chainId !== profile.chainHex && <div><p role="status">{tr("Switch your wallet to ")}{network}{tr(" to continue.")}</p>
       <button type="button" onClick={flow.switchNetwork} disabled={Boolean(busy)}>{tr("Switch to ")}{network}</button></div>}
     {last?.state === 'REVERTED' && <p role="alert">{tr(last.step === 'approval' ? 'Token approval reverted.' : 'The swap reverted.')} <a href={`${profile.explorer}${last.txHash}`} target="_blank" rel="noopener noreferrer">{tr("View transaction")}</a></p>}

@@ -18,8 +18,9 @@
  * that carries the order id in its single OP_RETURN (public fills, 2026-11-30); FloFi reads it from two independent Esplora indexers and
  * treats it as final after six confirmations. There is no FloFi contract, key or account on Bitcoin.
  */
-import { BITCOIN_MAINNET, UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS } from '@defi-workflow-engine/workflow-contracts';
+import { AVALANCHE_REGISTERED, BITCOIN_MAINNET, UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS } from '@defi-workflow-engine/workflow-contracts';
 import { ARBITRUM_ONE } from './arbitrum-chain.js';
+import { AVALANCHE_C_CHAIN } from './avalanche-chain.js';
 import { ETHEREUM_MAINNET } from './ethereum-chain.js';
 import { ROBINHOOD_CHAIN_MAINNET } from './robinhood-chain.js';
 import { JUPITER_SOLANA_MAINNET } from './jupiter-solana.js';
@@ -94,6 +95,10 @@ export const RELAY_SETTLEMENT_EXECUTORS = Object.freeze({
   42161: relaySolvers([
       '0xf70da97812cb96acdf810712aa562db8dfa3dbef',
   ]),
+  // avalanche (43114): BUILD-FLOFI-AVALANCHE-001, Relay `/chains` 2027-01-01; the router's bytecode there has the same sha256 as on the four networks.
+  43114: relaySolvers([
+      '0xf70da97812cb96acdf810712aa562db8dfa3dbef',
+  ]),
   // robinhood (4663)
   4663: relaySolvers([
       '0x059df16bdcf8a6bd20bb4814518ff6a2df3c7b11', '0x0ec4e45f9ce3020024c0418a74cd31fbc487038f', '0x18dd3c14e34c1bc379f7538068c59160d9f68e25',
@@ -126,6 +131,9 @@ export const UNIVERSAL_ROUTER_DEPLOYMENT: UniversalRouterDeployment = Object.fre
     // Robinhood Chain (Arbitrum Orbit) is priced exactly as the existing Robinhood routes are: no OP Stack L1 fee, gasUsed folds in L1 data gas.
     'eip155:4663': evm('eip155:4663', 4663, ROBINHOOD_CHAIN_MAINNET.rpc, ROBINHOOD_CHAIN_MAINNET.explorer + '/', '3e9c39244f26b4a09b55792aaa61e37eb698ff83b3268e6c875c950e17a02b1a', {
       relaySettlement: RELAY_SETTLEMENT_EXECUTORS[4663] }),
+    // BUILD-FLOFI-AVALANCHE-001: read for deliveries only (`UNIVERSAL_NETWORKS.avalanche.source` is false). Depository: 8,628 bytes, no proxy slot, block 104571051.
+    ...(AVALANCHE_REGISTERED ? { 'eip155:43114': evm('eip155:43114', 43114, AVALANCHE_C_CHAIN.rpc, AVALANCHE_C_CHAIN.explorer + '/', '43e6185eaf4c6f4baf23dd42c0ca2776aa973df3765dcf7c86d1d50b979ad831', {
+      relaySettlement: RELAY_SETTLEMENT_EXECUTORS[43114] }) } : {}),
   }),
   solana: Object.freeze({ chain: JUPITER_SOLANA_MAINNET.chain, cluster: 'mainnet-beta', walletChain: 'solana:mainnet', genesisHash: JUPITER_SOLANA_MAINNET.genesisHash,
     rpc: JUPITER_SOLANA_MAINNET.rpc, explorer: 'https://solscan.io/',

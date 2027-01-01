@@ -19,7 +19,8 @@
  * A figure that was not read whole is a closed code, so its comparison is UNKNOWN: never zero, never the part that was read. What the protocol says is said as it says it:
  * a health factor is Aave's own and nobody else's, a loan Kamino values at prices past their age has no figure now, and a vault that was liquidated is LIQUIDATED, not missing.
  */
-import { AAVE_V3_MARKETS, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
+import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
+import { AUTOMATION_AAVE_MARKETS } from '../domain/automation-markets.ts';
 import { networkIdentity } from '../domain/network-registry.ts';
 import type { PositionRange } from '../domain/pool-range.ts';
 import { REWARD_PROTOCOLS, type PortfolioSnapshot, type SnapshotProtocolCoverage, type SnapshotRisk, type SnapshotRow } from '../domain/portfolio-snapshot.ts';
@@ -50,7 +51,7 @@ const LENDING_METRICS: readonly GuardianMetric[] = ['HEALTH_FACTOR', 'LTV', 'LIQ
 const LIQUIDITY_METRICS: readonly GuardianMetric[] = ['IN_RANGE', 'RANGE_DISTANCE', 'POSITION_USD', 'POOL_TVL_USD', 'FEES_USD'];
 /** The most pools one check asks the volume of, and the most positions it prices rewards or fees of: more than a Guardian can follow. */
 const MAX_POOLS = 12;
-const AAVE_NETWORKS: ReadonlySet<string> = new Set(AAVE_V3_MARKETS.flatMap(market => networkIdentity(market.chain)?.key ?? []));
+const AAVE_NETWORKS: ReadonlySet<string> = new Set(AUTOMATION_AAVE_MARKETS.flatMap(market => networkIdentity(market.chain)?.key ?? []));
 
 // ── The positions of a scope ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 type Position = { readonly subject: GuardianSubject; readonly liquidated: boolean; readonly rows: readonly SnapshotRow[]; readonly risk: SnapshotRisk | null;

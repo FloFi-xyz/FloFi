@@ -9,7 +9,7 @@
  *
  * The networks come from the registries. That a lending market pays no reward is a fact of a day (`checkedAt`), read on chain; a position's own reward is read every time it is shown.
  */
-import { AAVE_V3_MARKETS } from '@defi-workflow-engine/action-registry';
+import { AUTOMATION_AAVE_MARKETS } from './automation-markets.ts';
 import { POOLS_OF } from '../automations/guardian.ts';
 import type { PositionProtocol } from './defi-positions.ts';
 import { networkIdentity } from './network-registry.ts';
@@ -20,7 +20,7 @@ export type ClaimCapability = { readonly protocol: PositionProtocol; readonly ne
   /** Whether a Guardian can also send what was collected to Arbitrum One as ETH. */ readonly sentOn: boolean; /** Why there is no action. */ readonly why: ClaimReason | null; /** The day a fact of the market was read on chain. */ readonly checkedAt?: string };
 /** Aave: the rewards controllers of the three markets named 204 tokens and no emission that had not ended. Kamino: the farms of FloFi's three reserves paid nothing and had nothing to pay. */
 export const REWARDS_CHECKED_AT = '2026-12-31';
-const AAVE = [...new Set(AAVE_V3_MARKETS.flatMap(market => networkIdentity(market.chain)?.environment === 'MAINNET' ? networkIdentity(market.chain)!.key : []))], SOLANA = ['solana'] as const;
+const AAVE = [...new Set(AUTOMATION_AAVE_MARKETS.flatMap(market => networkIdentity(market.chain)?.environment === 'MAINNET' ? networkIdentity(market.chain)!.key : []))], SOLANA = ['solana'] as const;
 const pool = (protocol: PositionProtocol, networks: readonly string[]): ClaimCapability => ({ protocol, networks, kind: 'FEES', action: 'COLLECT', sentOn: POOLS_OF.COLLECT_BRIDGE!.includes(protocol), why: null });
 const none = (protocol: PositionProtocol, networks: readonly string[], kind: ClaimKind, why: ClaimReason, checkedAt?: string): ClaimCapability => ({ protocol, networks, kind, action: null, sentOn: false, why, ...checkedAt ? { checkedAt } : {} });
 export const CLAIM_CAPABILITIES: readonly ClaimCapability[] = Object.freeze([

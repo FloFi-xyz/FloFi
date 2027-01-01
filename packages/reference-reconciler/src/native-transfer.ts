@@ -265,14 +265,14 @@ export function buildNativeTransferEvidence(input: { id: string; review: NativeT
         'it is verified from its own transaction (exact call, nonce and fee bounds) and receipt (status, fee' + (review.asset ? ' and its exact token transfer log' : '') + ').'] : [],
         ...transferL1FeeOracle(profile) ? [
         `Inclusion is verified at ${profile.network} (L2) sequencer level after confirmations; L1 finality is not claimed.`,
-        review.asset ? 'Token transfer: exact transfer(recipient, amount) call, its transfer log(s) and both token balances; ETH moved by exactly the fee.'
+        review.asset ? `Token transfer: exact transfer(recipient, amount) call, its transfer log(s) and both token balances; ${nativeAsset.nativeId} moved by exactly the fee.`
           : review.recipient !== review.account ? 'Native transfer to an explicit recipient: the owner balance moved by exactly the value plus the fee.'
           : 'Self-transfer: the value leg nets to zero; the owner balance moved by exactly the fee.',
         'The fee is gasUsed × effectiveGasPrice plus the OP Stack L1 data fee (l1Fee) of the receipt.']
         : review.asset || review.recipient !== review.account ? [
         profile.settlement === 'L1' ? `Inclusion is verified on ${profile.network} (L1) after ${profile.minimumConfirmations} confirmations; finalized-checkpoint status is not claimed.`
           : `Inclusion is verified at ${profile.network} (L2) sequencer level after confirmations; L1 finality is not claimed.`,
-        review.asset ? 'Token transfer: exact transfer(recipient, amount) call, its transfer log(s) and both token balances; ETH moved by exactly the fee.'
+        review.asset ? `Token transfer: exact transfer(recipient, amount) call, its transfer log(s) and both token balances; ${nativeAsset.nativeId} moved by exactly the fee.`
           : 'Native transfer to an explicit recipient: the exact value-only call and owner debit (value plus fee) are verified; contract recipients may execute their receive/fallback code.',
         profile.settlement === 'L1' ? 'The network fee is gasUsed × effectiveGasPrice.' : 'The fee is gasUsed × effectiveGasPrice, which includes Arbitrum Nitro L1 data gas.'] : profile.settlement === 'L2' ? [`Inclusion is verified at ${profile.network} (L2) sequencer level after confirmations; L1 finality is not claimed.`,
         'Self-transfer: the value leg nets to zero; the fee is gasUsed × effectiveGasPrice, which includes Arbitrum Nitro L1 data gas.',

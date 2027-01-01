@@ -7,6 +7,7 @@
  *
  * Nothing here submits, simulates, quotes, authorizes, signs or executes: it only reads and edits the request text.
  */
+import { nativeCoinOf } from './network-registry';
 import { BUILD_ENTRY_SUGGESTIONS, type BuildEntrySuggestion } from './build-entry';
 import { cryptoProfiles, validCryptoSelection, type CryptoAction } from './crypto-action-picker';
 import { UNIVERSAL_BRIDGE_NETWORKS } from './universal-bridge-authoring';
@@ -80,10 +81,11 @@ const ACTIONS: Readonly<Record<BuildEntrySuggestion['id'], readonly CryptoAction
  * collateral templates name Aave ("Supply … to Aave on [network]"), so the Solana lending protocols' profiles are not suggested for them.
  */
 const mainnet = (action: CryptoAction) => cryptoProfiles(action).filter(profile => classifyWalletEnvironment(profile.chain) === 'mainnet' && !profile.protocol);
-/** A catalog network's own ETH is a swap side of its own (native swap or wrap); it is suggested only where the picker itself accepts it. */
+/** A catalog network's own coin is a swap side of its own (native swap or wrap); it is suggested only where the picker itself accepts it. */
 function tokensOf(action: CryptoAction, network: string, profileTokens: readonly string[]): readonly string[] {
-  const nativeSwap = action === 'swap' && profileTokens[0] !== undefined && validCryptoSelection({ action, network, from: 'ETH', to: profileTokens[0] });
-  return nativeSwap ? ['ETH', ...profileTokens] : profileTokens;
+  const coin = nativeCoinOf(network)?.symbol ?? 'ETH';
+  const nativeSwap = action === 'swap' && profileTokens[0] !== undefined && validCryptoSelection({ action, network, from: coin, to: profileTokens[0] });
+  return nativeSwap ? [coin, ...profileTokens] : profileTokens;
 }
 const unique = (values: readonly string[]) => [...new Set(values)];
 const MAX_SUGGESTIONS = 8;

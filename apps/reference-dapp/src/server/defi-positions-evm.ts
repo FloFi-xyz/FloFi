@@ -15,7 +15,8 @@ import { decodeAggregate3, encodeAggregate3, MULTICALL3 } from './wallet-portfol
 
 export const POSITION_EVM_METHODS = ['eth_chainId', 'eth_getBlockByNumber', 'eth_getCode', 'eth_call'] as const;
 export const UNISWAP_POSITION_LIMIT = 20;
-export const UNISWAP_POSITION_DEPLOYMENTS: Readonly<Record<CatalogNetworkId, UniswapCatalogLiquidity>> = {
+/** Avalanche C-Chain has none: its liquidity is not certified, so no position is read or offered there. */
+export const UNISWAP_POSITION_DEPLOYMENTS: Readonly<Record<Exclude<CatalogNetworkId, 'avalanche'>, UniswapCatalogLiquidity>> = {
   ethereum: UNISWAP_V3_ETHEREUM_LIQUIDITY,
   base: UNISWAP_V3_BASE_LIQUIDITY,
   'arbitrum-one': UNISWAP_V3_ARBITRUM_LIQUIDITY,

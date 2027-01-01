@@ -233,6 +233,11 @@ export type UniversalRouterServiceInput = {
    * (route-economics.ts). Absent: such routes are compared by dominance alone, and refused as not comparable otherwise.
    */
   readonly prices?: UniversalPriceReader;
+  /**
+   * BUILD-FLOFI-AVALANCHE-001: whether the deployment's own gates of the destination let a new Review (`REVIEW`) or a signature (`SIGN`) deliver there. Absent: every destination of the table, as
+   * before. It is asked before anything new, and never while a run that was already sent is observed, reconciled or refunded.
+   */
+  readonly destinationOpen?: (chain: string, use: 'REVIEW' | 'SIGN') => boolean;
 };
 
 /**
@@ -267,6 +272,8 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
   const D: UniversalRouterDeployment = input.mockedDeployment ?? UNIVERSAL_ROUTER_DEPLOYMENT;
   const now = input.now ?? (() => new Date());
   const executionEnabled = input.executionEnabled === true;
+  /** The destination's own gate still lets its owner sign. Asked when a transaction is prepared and again when it leaves. */
+  const signable = (record: UniversalRecord): boolean => input.destinationOpen?.(record.review.route.destinationChain, 'SIGN') !== false;
   const relay = input.providers.relay;
   const mayanProvider = (): MayanProviderAdapter => input.providers.mayan ?? fail('UNIVERSAL_PROVIDER_NOT_CONFIGURED');
   const mayanProvider0 = (): MayanProviderAdapter | null => input.providers.mayan ?? null;
@@ -368,6 +375,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     if (fields.sourceChain === D.bitcoin.chain) fail('UNIVERSAL_BITCOIN_SOURCE_USES_BITCOIN_FLOW');
     const capability = resolveWorkflowCapability(checked, { environment: 'MAINNET' });
     if (!capability.executionSupported || capability.nodes[0]?.adapterId !== D.adapterId) fail('UNIVERSAL_CAPABILITY_UNAVAILABLE');
+    if (input.destinationOpen?.(fields.destinationChain, 'REVIEW') === false) fail('UNIVERSAL_NETWORK_NOT_ENABLED');
     return { ...fields, source: universalNetworkOfChain(fields.sourceChain)!, destination: universalNetworkOfChain(fields.destinationChain)! };
   }
   /** Token facts read on chain; the node's decimals must be the chain's. */
@@ -1710,6 +1718,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       if (expectedCommitment !== undefined && record.review.commitment !== expectedCommitment) fail('UNIVERSAL_REVIEW_CHANGED');
       if (isUniversalQuoteSubject(record.owner) || isUniversalQuoteSubject(record.review.recipient)) fail('UNIVERSAL_REVIEW_REQUIRED');
       if (!executionEnabled) fail('UNIVERSAL_EXECUTION_NOT_ENABLED');
+      if (!signable(record)) fail('UNIVERSAL_EXECUTION_NOT_ENABLED');
       const network = universalNetworkOfChain(record.review.route.sourceChain)!, owner = canonicalUniversalAddress(network, ownerInput, 'UNIVERSAL_OWNER_INVALID');
       if (owner !== record.owner) fail('UNIVERSAL_WRONG_OWNER');
       if (!sameWorkflow(workflow, record.workflow)) fail('UNIVERSAL_SEMANTIC_REVISION_CHANGED');
@@ -1728,7 +1737,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       const record = await load(id), attempt = record.attempts.at(-1);
       if (expectedAttempt !== undefined && attempt?.attemptId !== expectedAttempt) fail('UNIVERSAL_ATTEMPT_ID_MISMATCH');
       if (isUniversalQuoteSubject(record.owner) || isUniversalQuoteSubject(record.review.recipient)) fail('UNIVERSAL_WALLET_HANDOFF_NOT_AUTHORIZED');
-      if (!executionEnabled || attempt?.ecosystem !== 'EVM' || attempt.state !== 'PREPARED' || record.authorization !== attempt.reviewCommitment ||
+      if (!executionEnabled || !signable(record) || attempt?.ecosystem !== 'EVM' || attempt.state !== 'PREPARED' || record.authorization !== attempt.reviewCommitment ||
           now().getTime() >= Date.parse(record.review.expiresAt)) fail('UNIVERSAL_WALLET_HANDOFF_NOT_AUTHORIZED');
       const a = attempt as UniversalEvmAttempt, { d, rpc } = evmOf(record.review.route.sourceChain);
       const invalidate = async (code: string, changes: readonly RouteChange[] = []): Promise<never> => {
@@ -1776,7 +1785,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     async submit(id: string, signedTransaction: string): Promise<UniversalRecord> { return locked(id, async () => {
       const record = await load(id), attempt = record.attempts.at(-1);
       if (isUniversalQuoteSubject(record.owner) || isUniversalQuoteSubject(record.review.recipient)) fail('UNIVERSAL_WALLET_HANDOFF_NOT_AUTHORIZED');
-      if (!executionEnabled || attempt?.ecosystem !== 'SOLANA' || attempt.state !== 'PREPARED' || record.authorization !== attempt.reviewCommitment)
+      if (!executionEnabled || !signable(record) || attempt?.ecosystem !== 'SOLANA' || attempt.state !== 'PREPARED' || record.authorization !== attempt.reviewCommitment)
         fail('UNIVERSAL_WALLET_HANDOFF_NOT_AUTHORIZED');
       const a = attempt as UniversalSolanaAttempt, src = record.review.source as SolanaReviewSource;
       // Provider admission was re-checked when this transaction was prepared, immediately before the wallet prompt (`beginSolana`), and the

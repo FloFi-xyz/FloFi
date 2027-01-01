@@ -2,6 +2,7 @@
 'use client';
 import { displayTokenAmount } from '../domain/token-amount-display';
 import { useLocale } from '../i18n/locale';
+import { inCoinOf } from '../domain/coin-words';
 
 import { TokenAmountInput } from './token-amount-input';
 import { LendingReserveStatus, reserveOptionLabel, useAaveReserves } from './lending-reserve-status';
@@ -72,6 +73,7 @@ export function RepayPanel({view}:{view:'simulate'|'execute'}){
   const pending=record?.notSubmitted?undefined:record?.attempts.find(a=>!a.reconciled),approval=record?.attempts.find(a=>a.step==='APPROVAL'&&a.reconciled);
   const info=run.error??record?.error,observation=record?.observations.at(-1) as RepayObservation|undefined;
   const reobserveApproval=record?.verdict==='DIVERGENT'&&record.error==='SUPPLY_RPC_INVALID'&&record.attempts.length===1&&pending?.step==='APPROVAL'&&pending.state==='RECONCILIATION_REQUIRED'&&observation?.transaction?.blockHash===null;
+  const coin=(text:string)=>inCoinOf(review?.chain??node?.chainId,text);
   return <section className="panel" aria-label={tr("Aave Repay")}><h2>{tr(view==='simulate'?'Simulate Repay':record?.evidence?'Repay result':'Review Repay')}</h2>
     <p>{tr("Repay ")}{tr(fields?.amount??(review?exact(review.amount,shown.decimals):''))} {tr(shown.asset)}{tr(" to Aave V3 on ")}{tr(shown.network)}.</p>
     <p>{tr("Variable debt mode: 2. onBehalfOf is your owner wallet.")}</p>
@@ -81,8 +83,8 @@ export function RepayPanel({view}:{view:'simulate'|'execute'}){
       <p>{tr("Allowance before: ")}{tr(human(review.allowance,shown.decimals))} {tr(shown.asset)}</p><p>{tr("Approval required: ")}{tr(review.approvalRequired?'Yes — exactly '+review.amount+' raw '+shown.asset+' to the Aave Pool':'No')}</p>
       <p>{tr("Estimated variable debt after: ")}{tr(human(review.repay!.debtAfter,shown.decimals))} {tr(shown.asset)}</p><p>{tr("Health factor before: ")}{tr(hf(risk.healthFactor))}</p><p>{tr("Estimated health factor after: ")}{tr(hf(review.repay!.expectedPostHealthFactor))}</p>
       <p>{tr("Collateral: ")}{tr(human(review.state.position,shown.decimals))} {tr(shown.asset)}{tr(" supplied · ")}{tr((BigInt(risk.userConfiguration)&shown.collateralBit)!==0n?'enabled':'disabled')}{tr(" · value $")}{tr(human(risk.collateralBase,8))}{tr(". Repay preserves collateral.")}</p>
-      <p>{tr("Estimated network cost: ")}{tr(human(review.gasLimits.reduce((total,gas)=>total+BigInt(gas)*BigInt(review.state.gasPrice),0n).toString(),18))}{tr(" ETH.")}</p>
-      <p>{tr("Maximum network budget: ")}{tr(ceiling(review.manifest.gasBudgets[0]?.maximumAmount??'0',18))}{tr(" ETH, including fee margin.")}</p>
+      <p>{tr("Estimated network cost: ")}{tr(human(review.gasLimits.reduce((total,gas)=>total+BigInt(gas)*BigInt(review.state.gasPrice),0n).toString(),18))}{coin(tr(" ETH."))}</p>
+      <p>{tr("Maximum network budget: ")}{tr(ceiling(review.manifest.gasBudgets[0]?.maximumAmount??'0',18))}{coin(tr(" ETH, including fee margin."))}</p>
       <p>{tr("Owner / onBehalfOf: ")}{review.account}</p><p>{tr("Pool / approval spender: ")}{tr(review.pool)}</p><p>{tr("Asset: ")}{tr(review.asset)}</p><p>{tr("State block: ")}{tr(review.state.block)}{tr(" · Review expires: ")}{tr(review.expiresAt)}</p>
       <p>{tr("Debt estimates use the current index. Interest accrues until execution; final repayment is independently reconciled.")}</p></>}
     {view==='simulate'?<><button type="button" disabled={run.busy} onClick={()=>void run.simulate()}>{tr("Simulate Repay")}</button><PendingExecutionNote pending={Boolean(pending)}/></>:<>
@@ -96,7 +98,7 @@ export function RepayPanel({view}:{view:'simulate'|'execute'}){
       {record?.attempts.length&&!record.evidence?<a download="flofi-aave-repay-execution-record.json" href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify(record,null,2))}>{tr("Download execution record")}</a>:null}
       {record?.evidence&&observation?.postPosition?.borrow&&<><p>{tr("Repay independently reconciled. Wallet paid exactly ")}{tr(exact(review!.amount,shown.decimals))} {tr(shown.asset)}{tr("; variable debt is ")}{tr(human(observation.postPosition.borrow.debt,shown.decimals))} {tr(shown.asset)}{tr("; health factor is ")}{tr(hf(observation.postPosition.borrow.healthFactor))}{tr(". Collateral is unchanged.")}</p><a download="flofi-aave-repay-evidence.json" href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify(record.evidence,null,2))}>{tr("Download Evidence Bundle")}</a></>}
     </>}
-    {info&&<p role="status">{lendingCopy(messages[info]??floFiWalletMessage(info)??'Repay needs attention. Inspect technical details and observe any existing transaction.',shown,tr)}</p>}
+    {info&&<p role="status">{coin(lendingCopy(messages[info]??floFiWalletMessage(info)??'Repay needs attention. Inspect technical details and observe any existing transaction.',shown,tr))}</p>}
     <details><summary>{tr("Show technical details")}</summary><pre>{JSON.stringify({error:info,review,attempts:record?.attempts,observations:record?.observations,walletDiagnostic:record?.walletDiagnostic,environment:record?.evidence?.bundle.environment},null,2)}</pre></details>
   </section>;
 }

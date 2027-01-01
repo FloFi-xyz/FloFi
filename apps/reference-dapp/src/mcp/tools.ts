@@ -32,7 +32,7 @@
  * canonical workflow, its hash or any authority, and a picture that cannot be drawn is simply omitted.
  */
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
-import { BATCH_PAYMENT_MAX_RECIPIENTS } from '@defi-workflow-engine/workflow-contracts';
+import { BATCH_PAYMENT_MAX_RECIPIENTS, whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 import { McpServer, type CallToolResult, type StandardSchemaWithJSON, type ToolAnnotations } from '@modelcontextprotocol/server';
 import { CATALOG_NETWORK_IDENTITIES } from '../domain/network-registry';
 import { officialCatalogLoaded } from '../domain/asset-catalogs';
@@ -312,7 +312,7 @@ function standard<T>(schema: TSchema, networks: readonly string[] = PUBLIC_NETWO
     const action = parent && typeof parent === 'object' ? (parent as { action?: unknown }).action : undefined;
     const accepted = action === undefined ? networks : networksFor(action);
     // BTC-NATIVE-001: a bridge destination may also be a destination-only network (bitcoin). BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: and so may its source.
-    const extra = action === 'bridge' && segments.length >= 0 && /(?:destinationNetwork|sourceNetwork)$/.test(path) ? DESTINATION_ONLY_NETWORK_IDS : [];
+    const extra: readonly string[] = action === 'bridge' && segments.length >= 0 && /(?:destinationNetwork|sourceNetwork)$/.test(path) ? [...DESTINATION_ONLY_NETWORK_IDS, .../destinationNetwork$/.test(path) ? whereAvalanche('avalanche') : []] : [];
     return ` (one of: ${[...accepted.length ? accepted : networks, ...extra].join(', ')})`;
   };
   const issuesOf = (value: unknown) => {

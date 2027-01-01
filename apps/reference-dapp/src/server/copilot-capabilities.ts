@@ -6,10 +6,10 @@
  * classify a request; FloFi still decides support deterministically for every proposal, so nothing here is authority.
  */
 import { NORA_BRS, NORA_BRS_OFT_ROUTES, NORA_BRS_SOURCE, SOLANA_MAINNET_TRANSFER } from '@defi-workflow-engine/action-registry';
-import { UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
+import { UNIVERSAL_NETWORKS, whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 import { COPILOT_FEE_TIERS } from '../domain/copilot-intent';
 import { COPILOT_POOLS } from '../domain/copilot-authoring';
-import { AUTHORING_CAPABILITIES, bridgeOffers, universalNames, catalogCapabilityNetworks, copilotCapabilityNetworks, lendingAmountScopeText, lendingOffers,
+import { AUTHORING_CAPABILITIES, bridgeOffers, universalArrivals, universalNames, catalogCapabilityNetworks, copilotCapabilityNetworks, lendingAmountScopeText, lendingOffers,
   solanaLendingOffers } from '../domain/authoring-capabilities';
 import { declaredNetworkSymbols, resolveNetworkAsset } from '../domain/asset-catalogs';
 import { COPILOT_NETWORK_IDS, networkIdentity, networkOfCopilot, type NetworkIdentity } from '../domain/network-registry';
@@ -99,11 +99,13 @@ function solanaLendingLine(scope: NetworkScope): string[] {
 export function copilotSupportsSection(scope: NetworkScope = networkScope()): string {
   const catalog = catalogCapabilityNetworks().filter(inScope(scope)), plain = (action: StrategyAction) => scoped(scope, action).filter(network => !network.catalog);
   const catalogLine = (action: StrategyAction) => catalog.filter(network => scoped(scope, action).includes(network));
+  // A catalog network without pools is not among the ones above (they have every action): Avalanche, where the build registers it.
+  const swapLine = [...catalogLine('swap'), ...scoped(scope, 'swap').filter(network => network.catalog && !catalog.includes(network))];
   // BUILD-FLOFI-MARKET-CONTEXT-TELEGRAM-001 (P03): Solana mainnet swaps through Jupiter also take any classic SPL Token mint by its exact reference
   // (`mint@decimals`, CG-005; Simulate verifies the mint on chain). Token-2022 mints are not executable (the supported-program policy is unchanged).
   const swap = [...plain('swap').map(network => `${join(tokensOf(network, 'swap'))} on ${network.name}` + (network.key === 'solana'
     ? ', and on Solana any classic SPL Token mint named by its exact `mint@decimals` reference through Jupiter (a token from FloFi\'s market data or a mint the user pasted; never a Token-2022 mint)' : '')),
-    `any two tokens of the official catalog on ${names(catalogLine('swap'))} (for example ${catalogLine('swap').map(network => `${examples(network)} on ${network.name}`).join('; ')})`];
+    `any two tokens of the official catalog on ${names(swapLine)} (for example ${swapLine.map(network => `${examples(network)} on ${network.name}`).join('; ')})`];
   // BUILD AAVE-V3-EXPANSION-001: one list per Aave market (every registered reserve; live availability is checked at Simulate).
   const lending = new Map<NetworkIdentity, string[]>();
   for (const offer of lendingOffers().filter(offer => inScope(scope)(offer.network))) lending.set(offer.network, [...lending.get(offer.network) ?? [], offer.asset]);
@@ -120,16 +122,16 @@ export function copilotSupportsSection(scope: NetworkScope = networkScope()): st
   return [
     'What Flofi supports (generated from Flofi\'s capability registry; anything else is UNSUPPORTED):',
     `- SWAP: ${swap.join('; ')}.`,
-    `- TRANSFER: ETH or any official catalog token on ${names(scoped(scope, 'transfer').filter(network => network.chain.startsWith('eip155:')))}, to the connected wallet or an explicit 0x address. ` +
+    `- TRANSFER: ETH or any official catalog token on ${names(scoped(scope, 'transfer').filter(network => network.chain.startsWith('eip155:') && network.copilot !== 'AVALANCHE'))}${whereAvalanche(', AVAX or any official catalog token on Avalanche').join('')}, to the connected wallet or an explicit 0x address. ` +
       (scope === 'ENGINEERING' ? `Solana: ${solanaTransferSymbols}; Solana Devnet: SOL or devUSDC.` : `Solana: ${solanaTransferSymbols}.`) +
       ' Solana transfers require an explicit recipient wallet public key in base58, kept case-sensitive. Never substitute the connected wallet.',
     noraBrsLine,
     `- BRIDGE (Cross-chain Router): ${join(bridgeOffers().filter(route => inScope(scope)(route.source) && inScope(scope)(route.destination)).map(routeText), 'or')}; optional LI.FI or Across preference and recipient.`,
-    `- BRIDGE (universal Cross-chain Router): any asset Flofi knows, between any two of ${universalNames('EN')} (mainnets, real funds), including Solana in or out; ` +
+    `- BRIDGE (universal Cross-chain Router): any asset Flofi knows, between any two of ${universalNames('EN')}${universalArrivals('EN')} (mainnets, real funds), including Solana in or out; ` +
       'put the source token in asset and the independently requested destination token in outputAsset (null only if unstated), and both networks. ' +
       'Recipient: an explicit 0x address for an EVM destination; for a Solana destination use the exact case-sensitive base58 public key if stated; null otherwise.',
     `- SUPPLY, BORROW, REPAY, WITHDRAW on Aave V3 (asset = one listed reserve of that network's market, by its symbol): ${[...lending].map(([network, assets]) => `${network.name}: ${assets.join(', ')}`).join('; ')}; nothing else. ` +
-      `Native ETH is not a reserve (WETH is). Availability (frozen, paused, caps, liquidity, collateral, health factor) is checked on chain at Simulate. ${lendingAmountScopeText('EN')}`,
+      `Native ETH is not a reserve (WETH is)${whereAvalanche(', nor is AVAX (WAVAX is)').join('')}. Availability (frozen, paused, caps, liquidity, collateral, health factor) is checked on chain at Simulate. ${lendingAmountScopeText('EN')}`,
     ...solanaLendingLine(scope),
     `- LIQUIDITY: ${[...pools, catalogPools].join('; ')}.`,
     // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: managing the owner's existing positions, from the runtime registries (catalog Uniswap v3 deployments, the Orca pool).

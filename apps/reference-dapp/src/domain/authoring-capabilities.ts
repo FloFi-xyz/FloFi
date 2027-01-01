@@ -14,10 +14,10 @@
  * here grants authority or decides deployment enablement: the owner's Review and wallet signature remain the only way anything executes.
  */
 import { AAVE_V3_AMOUNT_POLICY, AAVE_V3_LENDING_PROFILES, SOLANA_LENDING_PROFILES, solanaLendingAssetOf } from '@defi-workflow-engine/action-registry';
-import { UNIVERSAL_NETWORKS, UNIVERSAL_SOURCE_NETWORK_KEYS } from '@defi-workflow-engine/workflow-contracts';
+import { UNIVERSAL_NETWORKS, UNIVERSAL_SOURCE_NETWORK_KEYS, whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 import { isBitcoinOriginBridge, isBitcoinPayment, isDestinationOnlyNetwork, type StrategyAction, type StrategySpec } from '../engine/strategy-spec';
 export type { StrategyAction };
-import { STRATEGY_EXAMPLES } from '../engine/strategy-examples';
+import { AVALANCHE_EXAMPLES, STRATEGY_EXAMPLES } from '../engine/strategy-examples';
 import { NETWORKS, networkIdentity, type CopilotNetworkId, type NetworkIdentity } from './network-registry';
 import { agentRolloutAllows, type PendingAgentCapability } from './agent-rollout';
 import { activeNetworkScope, networkAllowed } from './network-scope';
@@ -44,7 +44,7 @@ function capabilityOf(strategy: StrategySpec): AuthoringCapability {
 export const isBitcoinTransferExample = (strategy: StrategySpec) => isBitcoinPayment(strategy);
 // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: so is a Bitcoin-origin conversion (the exact chat grammar, the channels' reader, MCP and the Developer API
 // strategy): Bitcoin is no Copilot network, and nothing about a Bitcoin wallet is read by a model.
-export const AUTHORING_CAPABILITIES: readonly AuthoringCapability[] = Object.freeze(STRATEGY_EXAMPLES
+export const AUTHORING_CAPABILITIES: readonly AuthoringCapability[] = Object.freeze([...STRATEGY_EXAMPLES, ...whereAvalanche(...AVALANCHE_EXAMPLES)]
   .filter(example => !(example.strategy.action === 'bridge' && isDestinationOnlyNetwork(example.strategy.destinationNetwork)) && !isBitcoinTransferExample(example.strategy)
     && !isBitcoinOriginBridge(example.strategy))
   .map(example => capabilityOf(example.strategy)));
@@ -153,16 +153,18 @@ const realFunds = () => unique(scopedCapabilities().flatMap(capability => [capab
 /** BUILD-CROSSCHAIN-UNIVERSAL-001: the universal Cross-chain Router's networks (the five mainnets, any pair). */
 // BTC-NATIVE-001: Bitcoin is a destination of the Buy Bitcoin journey only; the any-pair bridge stays between the five account networks.
 export const universalNames = (language: Language): string => join(UNIVERSAL_SOURCE_NETWORK_KEYS.map(key => UNIVERSAL_NETWORKS[key].name), language);
+/** BUILD-FLOFI-AVALANCHE-001: the network a universal bridge only reaches, said beside the ones it joins. Empty in a build without it. */
+export const universalArrivals = (language: Language): string => whereAvalanche(language === 'PT' ? ', e de qualquer uma delas para a Avalanche, onde só chega USDC, nunca a partir dela' : ', and from any of them to Avalanche, where only USDC arrives, never from it').join('');
 /** The Copilot's in-app answer to "what can you do", generated from the capability truth. Display copy only. */
 export function capabilityText(language: Language): string {
   const catalog = catalogCapabilityNetworks();
   const composed = (language: Language) => compositionText(language) ? `; ${language === 'PT' ? 'e' : 'and'} ${compositionText(language)}` : '';
   if (language === 'PT') return `O Flofi Copilot pode criar: swaps na ${names(copilotCapabilityNetworks('swap'), 'PT')}; transferências na ${names(copilotCapabilityNetworks('transfer'), 'PT')}; ` +
-    `bridges pelo Cross-chain Router ${join(routes(), 'PT')}; bridges universais de qualquer ativo conhecido entre ${universalNames('PT')} (a rota é escolhida em tempo real e mostrada na Review); Supply, Borrow, Repay e Withdraw na Aave V3 de ${lendingText('PT')}${solanaLendingCapability('PT')}; liquidez na ` +
+    `bridges pelo Cross-chain Router ${join(routes(), 'PT')}; bridges universais de qualquer ativo conhecido entre ${universalNames('PT')}${universalArrivals('PT')} (a rota é escolhida em tempo real e mostrada na Review); Supply, Borrow, Repay e Withdraw na Aave V3 de ${lendingText('PT')}${solanaLendingCapability('PT')}; liquidez na ` +
     `${names(copilotCapabilityNetworks('add_liquidity'), 'PT')}${composed('PT')}. ${lendingAmountScopeText('PT')} Na ${names(catalog, 'PT')}, swaps, transferências e liquidez aceitam qualquer token ` +
     `do catálogo oficial da rede, pelo símbolo ou pelo nome. Usam fundos reais: ${names(realFunds(), 'PT')}.`;
   return `Flofi Copilot can author: swaps on ${names(copilotCapabilityNetworks('swap'), 'EN')}; transfers on ${names(copilotCapabilityNetworks('transfer'), 'EN')}; ` +
-    `Cross-chain Router bridges ${join(routes(), 'EN')}; universal bridges of any known asset between ${universalNames('EN')} (the route is chosen live and shown at Review); Aave V3 Supply, Borrow, Repay and Withdraw of ${lendingText('EN')}${solanaLendingCapability('EN')}; liquidity on ` +
+    `Cross-chain Router bridges ${join(routes(), 'EN')}; universal bridges of any known asset between ${universalNames('EN')}${universalArrivals('EN')} (the route is chosen live and shown at Review); Aave V3 Supply, Borrow, Repay and Withdraw of ${lendingText('EN')}${solanaLendingCapability('EN')}; liquidity on ` +
     `${names(copilotCapabilityNetworks('add_liquidity'), 'EN')}${composed('EN')}. ${lendingAmountScopeText('EN')} On ${names(catalog, 'EN')}, swaps, transfers and liquidity take any token ` +
     `of the network's official catalog, by symbol or name. Real funds: ${names(realFunds(), 'EN')}.`;
 }

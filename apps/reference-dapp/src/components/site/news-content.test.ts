@@ -21,6 +21,7 @@ describe('News content', () => {
         expect(text).not.toContain('—');
         for (const section of article.sections) expect(section.blocks.length).toBeGreaterThan(0);
       }
+      for (const action of entry.actions ?? []) { expect(action.href).toMatch(/^\/(?:app|docs)\//); expect(action.label.EN && action.label.PT).toBeTruthy(); }
       for (const source of entry.sources) { expect(source.href).toMatch(/^https:\/\//); expect(source.label.EN && source.label.PT).toBeTruthy(); }
     }
     expect(newsArticle('building-flofi-on-solana')?.EN.title).toBe('Building FloFi: Bringing AI, Market Intelligence and DeFi Execution Together');

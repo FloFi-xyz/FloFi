@@ -31,7 +31,7 @@ import { assertSolanaStepArtifact, isSolanaStepPrepared } from '../user-funded/s
 import type { ManagedEvmTransaction } from './managed-evm-transaction.ts';
 import { CIRCLE_OPERATION_CANCELLED, CIRCLE_OPERATION_NUMBER_USED } from '../workflow-runs/state-machine.ts';
 import { reviewedSwapRequest, sameSwapRequest } from '../domain/public-testnet-swap.ts';
-import { isSigningFlow, isWalletBatchFlow, OPERATION_REVOKE_GAS, parseSignedAuthorization, SIGNING_FLOWS, type SigningContext, type SigningFlow, type SigningSummary } from '../wallet/flofi-signing.ts';
+import { FLOFI_WALLET_EVM_CHAIN_IDS, isSigningFlow, isWalletBatchFlow, OPERATION_REVOKE_GAS, parseSignedAuthorization, SIGNING_FLOWS, type SigningContext, type SigningFlow, type SigningSummary } from '../wallet/flofi-signing.ts';
 import type { WalletEcosystem } from '../wallet/wallet-registry.ts';
 import type { JupiterRecord } from './jupiter-service.ts';
 import type { SolanaTransferRecord } from './solana-transfer-service.ts';
@@ -103,6 +103,8 @@ const evmNetworkOf = (flow: SigningFlow) => EVM_NETWORKS[flow.split('-')[0]!] ??
 const ADDRESS = /^0x[0-9a-f]{40}$/, HEX = /^0x(?:[0-9a-f]{2})*$/;
 const refuse = (code: string): ManagedSigningResult => ({ ok: false, code });
 const NO_MATCH = 'FLOFI_WALLET_NO_MATCHING_REVIEW';
+/** BUILD-FLOFI-AVALANCHE-001: a bridge FloFi Wallet signs lands where FloFi Wallet can sign again, so its owner can always move what arrives. Solana and Bitcoin keep their own rules. */
+const landsWhereItSigns = (chain: string): boolean => !chain.startsWith('eip155:') || FLOFI_WALLET_EVM_CHAIN_IDS.has(Number(chain.slice(7)));
 const record = (value: unknown): Record<string, unknown> | null => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
 const big = (value: unknown): bigint | null => {
   if (typeof value === 'bigint') return value;
@@ -229,6 +231,7 @@ async function universalSolanaBridge(flow: 'universal-solana-bridge', runId: str
   const review = run.review, src = review?.source as SolanaReviewSource | undefined, attempt = run.attempts?.at(-1);
   if (run.id !== runId || review?.format !== 'flofi.universal-bridge-review.v1' || src?.ecosystem !== 'SOLANA' || review.intent.sourceChain !== SOLANA_MAINNET
     || review.route.sourceChain !== SOLANA_MAINNET || review.owner !== run.owner || review.route.depositor !== run.owner) return refuse(NO_MATCH);
+  if (!landsWhereItSigns(review.intent.destinationChain)) return refuse('FLOFI_WALLET_NETWORK_UNSUPPORTED');
   if (run.verdict !== 'PENDING' || run.phase !== 'AUTHORIZED' || run.authorization !== review.commitment || attempt?.ecosystem !== 'SOLANA' || attempt.state !== 'PREPARED'
     || attempt.transactionHash || attempt.transaction || attempt.messageHash !== src.messageHash || attempt.reviewCommitment !== review.commitment) return refuse(NO_MATCH);
   if (request.ecosystem !== 'solana' || request.chain && request.chain !== 'solana:mainnet' || request.address !== undefined && request.address !== run.owner) return refuse(NO_MATCH);
@@ -440,6 +443,7 @@ async function universalEvmBridge(flow: 'universal-evm-bridge', runId: string, r
   if (run.id !== runId || run.format !== 'flofi.universal-bridge-run.v1' || review?.format !== 'flofi.universal-bridge-review.v1' || src?.ecosystem !== 'EVM'
     || review.intent.sourceChain !== `eip155:${src.chainId}` || review.route.sourceChain !== review.intent.sourceChain || review.route.destinationChain !== review.intent.destinationChain
     || review.owner !== run.owner || review.route.depositor !== run.owner || review.route.recipient !== review.recipient) return refuse(NO_MATCH);
+  if (!landsWhereItSigns(review.intent.destinationChain)) return refuse('FLOFI_WALLET_NETWORK_UNSUPPORTED');
   if (run.verdict !== 'PENDING' || run.authorization !== review.commitment || attempt?.ecosystem !== 'EVM' || !awaitingWallet(attempt) || attempt.reviewCommitment !== review.commitment
     || run.phase !== bridgePhase(attempt.step)) return refuse(NO_MATCH);
   const purpose = attempt.step === 'DEPOSIT' ? 'BRIDGE_DEPOSIT' : attempt.step, call = onlyCall(src.calls, item => item.purpose === purpose);

@@ -155,7 +155,8 @@ export function planGoal(goal: Goal, scope: NetworkScope): GoalPlan {
   } else {
     // A certified route moves its own asset (it may arrive as the destination's stablecoin); a different requested asset needs the universal router.
     const certified = certifiedRoute(scope, from.network.key, target.key, goal.source.asset) && (!arrive || same(arrive, goal.source.asset));
-    const both = universal(from.network.key) && universal(target.key);
+    // Every network but the one a bridge only reaches (Avalanche, where the build registers it) can also be where it starts.
+    const both = universal(from.network.key) && universal(target.key) && from.network.key !== 'avalanche';
     if (!certified && !both) return { kind: 'UNSUPPORTED', code: 'NO_ROUTE_BETWEEN_NETWORKS', network: target.name,
       options: networkCapabilityProfiles(scope).filter(profile => profile.universalBridge && profile.key !== from.network.key).map(profile => profile.name), alternatives: [] };
     const best = (goal.target.use === 'HOLD' && !goal.liquidity && goal.preference === null) || goal.preference === 'LOWEST_COST' || goal.preference === 'FASTEST' || !certified;

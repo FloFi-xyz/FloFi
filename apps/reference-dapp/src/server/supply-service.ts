@@ -57,7 +57,7 @@ function recoveredRepayApproval(record:SupplyRecord):boolean {
 /** A request is prepared only while its Review stays valid for the wallet hand-off that follows (the same rule as Uniswap liquidity). */
 export const SUPPLY_REVIEW_HANDOFF_MARGIN_MS = 10_000;
 export function createSupplyService(input:{rpc:SupplyRpc;rpcs?:Readonly<Partial<Record<string,SupplyRpc>>>;journalDir?:string;storage?:ExecutionStorage;provenance:'PUBLIC_TESTNET'|'PUBLIC_MAINNET'|'MOCKED';
-  idPrefix?:'supply'|'baave'|'araave'|'etaave';executionEnabled?:boolean}) {
+  idPrefix?:'supply'|'baave'|'araave'|'etaave'|'avaave';executionEnabled?:boolean}) {
   const idPrefix=input.idPrefix??'supply',executionEnabled=input.executionEnabled??(idPrefix==='supply');
   // A mainnet service is never labelled as a testnet one, and a testnet service never as mainnet.
   if(input.provenance===(idPrefix!=='supply'?'PUBLIC_TESTNET':'PUBLIC_MAINNET'))throw new Error('SUPPLY_PROVENANCE_INVALID');
@@ -76,8 +76,8 @@ export function createSupplyService(input:{rpc:SupplyRpc;rpcs?:Readonly<Partial<
   const simulate=(workflow:SemanticWorkflow,account:string,rpc:SupplyRpc)=>{
     const chain=workflow.nodes.find(n=>['supply','borrow','repay','withdraw'].includes(n.actionType))?.chainId;
     return simulateSupply(workflow,account,rpc,Date.now(),chain==='eip155:42161'?{gasLimit:nitroGasLimit,maxFeePerGas:nitroMaxFeePerGas}
-      // BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P05): Base and Ethereum take a tip, and the wallet is asked for an EIP-1559 request there: its Review binds the network's own.
-      :chain==='eip155:8453'||chain==='eip155:1'?{...SUPPLY_FEE_POLICY,reviewPriorityFee:true}:undefined);
+      // BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P05): Base, Ethereum and Avalanche take a tip, and the wallet is asked for an EIP-1559 request there: its Review binds the network's own.
+      :chain==='eip155:8453'||chain==='eip155:1'||chain==='eip155:43114'?{...SUPPLY_FEE_POLICY,reviewPriorityFee:true}:undefined);
   };
   const feePreflight=async(review:SupplyReview,index:number,state:SupplyReview['state'])=>{
     const tx=review.transactions[index]!,rpc=rpcOf(review);

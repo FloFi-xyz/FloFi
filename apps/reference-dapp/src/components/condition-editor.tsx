@@ -12,7 +12,8 @@
  * Every control is a native one with its own name inside its card's group, so a keyboard and a screen reader meet the same structure the sentence says. A card that moves or
  * goes away leaves the focus on the next thing to do.
  */
-import { AAVE_V3_MARKETS, SOLANA_LENDING_PROFILES } from '@defi-workflow-engine/action-registry';
+import { SOLANA_LENDING_PROFILES } from '@defi-workflow-engine/action-registry';
+import { AUTOMATION_AAVE_MARKETS } from '../domain/automation-markets';
 import { cloneElement, useId, useRef, useState, type ReactElement } from 'react';
 import { WEEKDAYS } from '../automations/explain';
 import { daysOf, EXPRESSION_LIMITS, marketName, METRIC_LABEL, METRICS, metricUnit, readingText, subjectText, type Comparison, type HoldingSubject, type Metric, type PositionSubject, type Predicate,
@@ -48,7 +49,7 @@ const networkLabel = (key: string) => networkIdentity(key)?.name ?? key;
 const YIELD_NETWORKS = TOKEN_NETWORKS.filter(network => network.key !== 'robinhood');
 let deposits: readonly string[] | null = null;
 /** The assets FloFi can prepare a deposit of, by the name its own registry gives them, that a condition can name: what "the highest APY FloFi can use" can be asked for. */
-const depositAssets = (): readonly string[] => deposits ??= [...new Set([...AAVE_V3_MARKETS.flatMap(market => market.reserves.map(reserve => aaveSupplyExecution(networkIdentity(market.chain)?.key ?? '', reserve.asset))),
+const depositAssets = (): readonly string[] => deposits ??= [...new Set([...AUTOMATION_AAVE_MARKETS.flatMap(market => market.reserves.map(reserve => aaveSupplyExecution(networkIdentity(market.chain)?.key ?? '', reserve.asset))),
   ...SOLANA_LENDING_PROFILES.flatMap(profile => profile.markets.map(market => solanaSupplyExecution(market.id)))].flatMap(execution => execution.kind === 'EXECUTABLE' && searchableAsset(execution.asset) ? [execution.asset] : []))].sort((a, b) => a.localeCompare(b));
 
 type Capabilities = Pick<CapabilityView, 'observable' | 'conditionMetrics' | 'tokenPrices' | 'priceSource' | 'referencePrices'>;

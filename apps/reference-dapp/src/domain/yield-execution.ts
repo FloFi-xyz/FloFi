@@ -13,8 +13,9 @@
  * EXECUTABLE means FloFi's code can prepare the step for the owner's wallet (`executionCapabilityRegistry`) and the agent surfaces may offer it
  * (`agentRolloutAllows`). Whether the market takes a deposit now, and whether this deployment serves it, is read live by `server/yield-service.ts`; Simulate checks it again.
  */
-import { EVM_NETWORKS, AAVE_V3_MARKETS, aaveReserveProfile, catalogPoolOn, executionCapabilityRegistry, ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY, SOLANA_LENDING_PROFILES, SOLANA_MAINNET_TOKENS,
+import { EVM_NETWORKS, aaveReserveProfile, catalogPoolOn, executionCapabilityRegistry, ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY, SOLANA_LENDING_PROFILES, SOLANA_MAINNET_TOKENS,
   solanaLendingAssetOf, solanaLendingMarketById, uniswapCatalogDeployment, type AaveLendingProfile, type SolanaLendingMarket, type SolanaLendingProfile } from '@defi-workflow-engine/action-registry';
+import { AUTOMATION_AAVE_MARKETS } from './automation-markets.ts';
 import { agentRolloutAllows } from './agent-rollout.ts';
 import { exactCatalogSymbol, networkCatalog, resolveNetworkAsset } from './asset-catalogs.ts';
 import { networkIdentity } from './network-registry.ts';
@@ -44,7 +45,7 @@ function supported(actionType: 'supply' | 'asset.liquidity.concentrated', adapte
 /** The registered Aave reserve of a network and underlying address, or null. */
 export function aaveYieldProfile(network: string, asset: string): AaveLendingProfile | null {
   const chain = chainOf(network);
-  if (!chain || !AAVE_V3_MARKETS.some(market => market.chain === chain)) return null;
+  if (!chain || !AUTOMATION_AAVE_MARKETS.some(market => market.chain === chain)) return null;
   try { return aaveReserveProfile(chain, asset); } catch { return null; }
 }
 /** What FloFi can do with a registered Aave reserve, before its live state is read. */
@@ -103,7 +104,7 @@ function underlyingOf(row: ProviderYieldRow): readonly (string | null)[] {
 }
 function aaveRow(row: ProviderYieldRow): YieldIdentity {
   const chain = chainOf(row.network);
-  if (!AAVE_V3_MARKETS.some(market => market.chain === chain)) return research('NETWORK_NOT_SUPPORTED');
+  if (!AUTOMATION_AAVE_MARKETS.some(market => market.chain === chain)) return research('NETWORK_NOT_SUPPORTED');
   if (row.meta !== null) return research('MARKET_NOT_REGISTERED');
   const [asset] = row.underlying;
   if (row.underlying.length !== 1 || !asset) return research('IDENTITY_UNPROVEN');

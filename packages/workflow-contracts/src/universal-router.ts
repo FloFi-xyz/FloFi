@@ -18,7 +18,7 @@ import { BRIDGE_ACTION } from './bridge.js';
 import type { SemanticWorkflow } from './semantic-workflow.js';
 import { feeRecipients, type RouteChange } from './router.js';
 import { BITCOIN_MAINNET, canonicalUniversalAddress, canonicalUniversalToken, UNIVERSAL_ROUTE_SELECTIONS, UNIVERSAL_ROUTER_ADAPTER, UNIVERSAL_ROUTER_CAPABILITY,
-  UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS, UNIVERSAL_ROUTING_PROVIDERS, universalNetworkOfChain, type UniversalNetwork, type UniversalRouteSelection,
+  UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS, UNIVERSAL_ROUTING_PROVIDERS, universalDestinationAccepts, universalNetworkOfChain, type UniversalNetwork, type UniversalRouteSelection,
   type UniversalRoutingProvider } from './universal-router-networks.js';
 
 export * from './universal-router-networks.js';
@@ -75,6 +75,7 @@ export function createUniversalBridgeNode(nodeId: string, fields: UniversalBridg
   if (!source.source) fail('UNIVERSAL_SOURCE_NETWORK_UNSUPPORTED');
   if (source.ecosystem === 'BITCOIN' && fields.providers.some(provider => provider !== 'relay')) fail('UNIVERSAL_BITCOIN_SOURCE_PROVIDER_UNSUPPORTED');
   const input = assetRef(source, fields.inputAsset, 'UNIVERSAL_INPUT_ASSET_INVALID'), output = assetRef(destination, fields.outputAsset, 'UNIVERSAL_OUTPUT_ASSET_INVALID');
+  if (!universalDestinationAccepts(destination.key, output.kind === 'TOKEN' ? output.address : null)) fail('UNIVERSAL_OUTPUT_ASSET_UNSUPPORTED');
   if (typeof fields.amount !== 'string' || !UNITS.test(fields.amount) || BigInt(fields.amount) < 1n || BigInt(fields.amount) > universalAmountCeiling(source))
     fail('UNIVERSAL_AMOUNT_OUT_OF_RANGE');
   if (!Number.isSafeInteger(fields.slippageBps) || fields.slippageBps < 1 || fields.slippageBps > UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS) fail('UNIVERSAL_SLIPPAGE_OUT_OF_RANGE');
@@ -270,6 +271,7 @@ export function canonicalizeUniversalRoute(route: UniversalRoute): UniversalRout
   if (!(UNIVERSAL_ROUTING_PROVIDERS as readonly string[]).includes(route.provider)) fail('UNIVERSAL_ROUTE_PROVIDER_INVALID');
   if (typeof route.protocol !== 'string' || !/^[a-z0-9.-]{1,40}$/.test(route.protocol)) fail('UNIVERSAL_ROUTE_PROTOCOL_INVALID');
   const inputToken = universalToken(route.inputToken, source.chain), outputToken = universalToken(route.outputToken, destination.chain);
+  if (!universalDestinationAccepts(destination.key, outputToken.address)) fail('UNIVERSAL_ROUTE_NETWORK_INVALID');
   const inputAmount = units(route.inputAmount), expectedOutput = units(route.expectedOutput), minimumOutput = units(route.minimumOutput);
   if (BigInt(inputAmount) < 1n || BigInt(inputAmount) > universalAmountCeiling(source) || BigInt(minimumOutput) < 1n || BigInt(minimumOutput) > BigInt(expectedOutput) ||
       BigInt(expectedOutput) > universalAmountCeiling(destination)) fail('UNIVERSAL_ROUTE_AMOUNT_INVALID');

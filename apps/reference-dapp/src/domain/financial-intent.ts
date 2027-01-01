@@ -22,7 +22,7 @@ import type { PortfolioSnapshot, SnapshotRow } from './portfolio-snapshot';
 import { canonicalStablecoin } from './price-assets';
 import { amountUnits, assetIdentity, balanceSources, type BalanceSource } from './spendable-balance';
 import { feeOnTopCapacity, shortcutAnswer } from './amount-shortcuts';
-import { platformFeeAmount } from '../platform-fee/policy';
+import { feeless, feeOnTopOf } from '../platform-fee/networks';
 
 export const FINANCIAL_GOALS = ['SEND', 'CONVERT', 'MOVE', 'EARN'] as const;
 export type FinancialGoal = (typeof FINANCIAL_GOALS)[number];
@@ -99,7 +99,7 @@ export function candidates(intent: FinancialIntent, snapshot: PortfolioSnapshot)
 export function needed(intent: FinancialIntent, { source, price }: FundingSource): { readonly amount: bigint; readonly total: bigint } | null {
   const { amount: asked } = intent, { decimals } = source.asset;
   const amount = asked?.kind === 'TOKEN' ? amountUnits(asked.value, decimals) : asked?.kind === 'USD' && price ? unitsWorth(asked.value, price.usd, decimals) : null;
-  return amount === null || amount <= 0n ? null : { amount, total: intent.goal === 'SEND' ? amount + platformFeeAmount(amount) : amount };
+  return amount === null || amount <= 0n ? null : { amount, total: intent.goal === 'SEND' ? amount + feeOnTopOf(amount, networkIdentity(source.network)?.chain ?? '') : amount };
 }
 const byValue = (a: FundingSource, b: FundingSource) => { const [x, y] = [a.source.freeCents ?? -1n, b.source.freeCents ?? -1n]; return x === y ? 0 : x > y ? -1 : 1; };
 /** One entry for each token and network: two wallets with the same one are the same answer to "from where?". */
@@ -157,7 +157,7 @@ function fundingNeed(intent: FinancialIntent, amount: Exclude<FinancialAmount, {
     sources: from.map(item => { const { source } = item, wallet = snapshot.wallets[source.wallet]!; return { namespace: wallet.namespace, address: wallet.address, network: source.network, asset: source.asset.key, symbol: source.asset.symbol, decimals: source.asset.decimals, least: source.least.toString(), signsHere: signs(item) }; }) };
 }
 /** The most of a source the request can name: FloFi's fee on top of a payment leaves room for itself. */
-export const mostOf = (intent: FinancialIntent, { source }: FundingSource): bigint => intent.goal === 'SEND' ? feeOnTopCapacity(source.least) : source.least;
+export const mostOf = (intent: FinancialIntent, { source }: FundingSource): bigint => intent.goal === 'SEND' && !feeless(networkIdentity(source.network)?.chain ?? '') ? feeOnTopCapacity(source.least) : source.least;
 /** The network of a source as the request writes it. */
 export const placeName = ({ network }: Pick<FundingSource, 'network'>): string => networkOfCopilot(network).name;
 /** Short on purpose: a label and its value, and a sentence only where the person has something to decide. */

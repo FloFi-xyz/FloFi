@@ -8,17 +8,17 @@
  *    execution capability registry is resolved on that exact IR. "Supported by code" is the registry's verdict; demonstrated
  *    evidence is the registry's ceiling (often none). Deployment enablement is added by the caller from the runtime.
  */
-import { NORA_BRS_OFT_ROUTES, ETHEREUM_BASE_ASSETS, ARBITRUM_BASE_ASSETS, AAVE_V3_LENDING_PROFILES, executionCapabilityRegistry, LENDING_BASE_SEPOLIA, resolveNodeCapability, ROBINHOOD_BASE_ASSETS, BASE_BASE_ASSETS,
+import { AVALANCHE_BASE_ASSETS, AVALANCHE_C_CHAIN, NORA_BRS_OFT_ROUTES, ETHEREUM_BASE_ASSETS, ARBITRUM_BASE_ASSETS, AAVE_V3_LENDING_PROFILES, executionCapabilityRegistry, LENDING_BASE_SEPOLIA, resolveNodeCapability, ROBINHOOD_BASE_ASSETS, BASE_BASE_ASSETS,
   resolveWorkflowCapability, SOLANA_DEVNET_CHAIN, SOLANA_DEVNET_TOKENS, SOLANA_MAINNET_CHAIN, SOLANA_MAINNET_TOKENS, SOLANA_MAINNET_TRANSFER, SOLANA_TRANSFER_PROFILES, UNISWAP_LIQUIDITY_PROFILES,
   NATIVE_TRANSFER_PROFILES, NORA_BRS_SOURCE, ORCA_LIQUIDITY_PROFILES, ROBINHOOD_TESTNET_TRANSFER, SOLANA_LENDING_PROFILES, solanaLendingAssetOf,
   type CapabilityDimension, type EvidenceMaturity, type ExecutionEnvironment } from '@defi-workflow-engine/action-registry';
 import { createBaseSepoliaReviewContext, createEthereumSepoliaReviewContext } from '@defi-workflow-engine/reference-linter';
 import { evmNativeAsset, ROUTER_PAIRS } from '@defi-workflow-engine/workflow-contracts';
 import { composeStrategy, dappReviewContext, destinationNetworkFacts, NETWORKS, strategyNetwork } from './strategy-engine';
-import { STRATEGY_EXAMPLES } from './strategy-examples';
+import { AVALANCHE_EXAMPLES, STRATEGY_EXAMPLES } from './strategy-examples';
 import { networkCatalog } from '../domain/asset-catalogs';
 import { isDestinationOnlyNetwork, NETWORK_IDS, PUBLIC_NETWORK_IDS, PUBLIC_STRATEGY_ACTIONS, type DestinationNetworkId, type NetworkId, type StrategyAction, type StrategySpec } from './strategy-spec';
-import { BITCOIN_MAINNET } from '@defi-workflow-engine/workflow-contracts';
+import { BITCOIN_MAINNET, universalDestinationAccepts, whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 import type { NetworkScope } from '../domain/network-scope';
 
 /** CAIP-2 identity of each network, read from the registries that serve it. */
@@ -28,6 +28,8 @@ export const NETWORK_CHAINS: Readonly<Record<NetworkId, string>> = Object.freeze
   'ethereum-sepolia': AAVE_V3_LENDING_PROFILES.find(p => p.network === 'Ethereum Sepolia')!.chain,
   'solana': SOLANA_MAINNET_CHAIN, 'solana-devnet': SOLANA_DEVNET_CHAIN,
   'robinhood': ROBINHOOD_BASE_ASSETS.chain, 'robinhood-testnet': ROBINHOOD_TESTNET_TRANSFER.chain, 'ethereum': ETHEREUM_BASE_ASSETS.chain,
+  // BUILD-FLOFI-AVALANCHE-001: its chain is its own whether or not the build registers it; `NETWORK_IDS` decides if anything names it.
+  'avalanche': AVALANCHE_C_CHAIN.chain,
 });
 /** BTC-NATIVE-001: the CAIP-2 chain of a bridge destination (Bitcoin Mainnet included). */
 export const destinationChainOf = (id: DestinationNetworkId): string => isDestinationOnlyNetwork(id) ? BITCOIN_MAINNET : NETWORK_CHAINS[id];
@@ -35,8 +37,11 @@ const networkOfChain = (chain: string): NetworkId | null => NETWORK_IDS.find(id 
 /** A strategy of the public product: every network it names is a mainnet (so the Base Sepolia lending composition is not one). */
 export const strategyInScope = (strategy: StrategySpec): boolean => [strategyNetwork(strategy), strategy.action === 'bridge' ? strategy.destinationNetwork : null]
   .every(network => network === null || isDestinationOnlyNetwork(network) || PUBLIC_NETWORK_IDS.includes(network));
-const actionsOn = (network: NetworkId): StrategyAction[] => [...new Set(STRATEGY_EXAMPLES.filter(e => strategyNetwork(e.strategy) === network ||
-  e.strategy.action === 'bridge' && e.strategy.destinationNetwork === network).map(e => e.strategy.action))];
+/** Every example of this build, the unreleased network's last. */
+const EXAMPLES = [...STRATEGY_EXAMPLES, ...whereAvalanche(...AVALANCHE_EXAMPLES)];
+// `bridge` is said of a network it can start on, as the schema's `sourceNetwork` takes it. Avalanche only receives: the destination's own description says so.
+const actionsOn = (network: NetworkId): StrategyAction[] => [...new Set(EXAMPLES.filter(e => strategyNetwork(e.strategy) === network ||
+  network !== 'avalanche' && e.strategy.action === 'bridge' && e.strategy.destinationNetwork === network).map(e => e.strategy.action))];
 
 export type NetworkInfo = { readonly id: DestinationNetworkId; readonly name: string; readonly chainId: string; readonly class: 'MAINNET' | 'TESTNET' | 'DEVNET';
   readonly funds: 'REAL_FUNDS' | 'TEST_FUNDS'; readonly actions: readonly StrategyAction[] };
@@ -94,7 +99,7 @@ function assetEntries(): Entry[] {
     out.push({ chain: profile.chain, ...nativeOf(profile.chain), address: null, action: 'transfer', source: `native-transfer:${profile.network}` });
   // P0 catalog reliability: the Universal Router's Solana-source bridge rows (their EVM sides are the Router pairs' tokens above), so asset discovery
   // agrees with capability discovery. Merged by chain and address below, so each asset appears once.
-  for (const { strategy } of STRATEGY_EXAMPLES) {
+  for (const { strategy } of EXAMPLES) {
     if (strategy.action !== 'bridge' || strategy.sourceNetwork !== 'solana') continue;
     const token = (SOLANA_MAINNET_TOKENS as Readonly<Record<string, { symbol: string; mint: string; decimals: number }>>)[strategy.asset];
     if (token) out.push({ chain: SOLANA_MAINNET_CHAIN, symbol: token.symbol, address: token.mint, decimals: token.decimals, action: 'bridge', source: 'crosschain-universal:solana' });
@@ -105,7 +110,7 @@ function assetEntries(): Entry[] {
   // `catalog-swap-authoring.ts`), and the native coin, the dollar stablecoins and WETH are source or destination assets of a Universal Bridge (the
   // route converts in flight). Discovery said "transfer only" for native ETH, so a host model refused or split ETH swaps and ETH bridges. Other list
   // tokens (Robinhood Stock Tokens included: their issuer checks live on the swap path) are not advertised for bridges (flofi-bridge review).
-  for (const [catalog, name] of [[ROBINHOOD_BASE_ASSETS, 'robinhood'], [BASE_BASE_ASSETS, 'base'], [ARBITRUM_BASE_ASSETS, 'arbitrum-one'], [ETHEREUM_BASE_ASSETS, 'ethereum']] as const)
+  for (const [catalog, name] of [[ROBINHOOD_BASE_ASSETS, 'robinhood'], [BASE_BASE_ASSETS, 'base'], [ARBITRUM_BASE_ASSETS, 'arbitrum-one'], [ETHEREUM_BASE_ASSETS, 'ethereum'], ...whereAvalanche([AVALANCHE_BASE_ASSETS, 'avalanche'] as const)] as const)
     for (const t of (networkCatalog(catalog.chain) ?? catalog).assets)
       // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: a Batch Payment pays native ETH or a catalog ERC-20, never a Stock Token.
       // BUILD-NORA-001: an issuer-pinned asset (Nora's BRS) is discovered for transfers only: catalog swaps and positions need a Uniswap v3 pool, which
@@ -115,7 +120,8 @@ function assetEntries(): Entry[] {
         ? NORA_BRS_OFT_ROUTES.some(r => r.source === catalog.chain && r.status === 'EXECUTABLE') ? ['transfer', 'bridge'] as const : ['transfer'] as const
         : UNIVERSAL_BRIDGE_TOKENS.includes(t.symbol) ? ['swap', 'add_liquidity', 'bridge', 'transfer'] as const : ['swap', 'add_liquidity', 'transfer'] as const),
         ...'stock' in t && t.stock ? [] : ['batch_payment'] as const]
-        .filter(action => actionsOn(name).includes(action)))
+        // A bridge delivers only some assets on a network that says so (Avalanche C-Chain: USDC).
+        .filter(action => actionsOn(name).includes(action) && (action !== 'bridge' || universalDestinationAccepts(name, t.address))))
         out.push({ chain: catalog.chain, symbol: t.symbol, address: t.address, decimals: t.decimals, action,
           source: action === 'bridge' ? `crosschain-universal:${name}` : `${name}-catalog:${action}` });
   const aave = AAVE_V3_LENDING_PROFILES.find(p => p.network === 'Base Sepolia')!;
@@ -154,7 +160,7 @@ export type CodeCapability = {
 };
 /** Code capabilities for each supported action × network of `scope`, from the registry resolved on the composed IR. */
 export function codeCapabilities(scope: NetworkScope): readonly CodeCapability[] {
-  return STRATEGY_EXAMPLES.filter(({ strategy }) => scope === 'ENGINEERING' || strategyInScope(strategy)).map(({ strategy }) => {
+  return EXAMPLES.filter(({ strategy }) => scope === 'ENGINEERING' || strategyInScope(strategy)).map(({ strategy }) => {
     const composed = composeStrategy(strategy);
     if (!composed.ok) throw new Error('CAPABILITY_EXAMPLE_INVALID');
     const network = strategyNetwork(strategy), environment = destinationNetworkFacts(network).environment;

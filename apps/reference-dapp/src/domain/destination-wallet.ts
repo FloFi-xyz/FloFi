@@ -14,6 +14,7 @@
  * addresses are ever read or accepted: no private key, seed phrase or secret is asked for or stored. Nothing here connects, signs or sends.
  */
 import { bitcoinAddressRefusal, parseBitcoinAddress, isUniversalQuoteSubject, UNIVERSAL_NETWORKS, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
+import { FLOFI_WALLET_EVM_CHAIN_IDS } from '../wallet/flofi-signing';
 import { walletIdentity } from './wallet-inventory';
 import { operationWalletAddress, walletContext } from './wallet-context';
 
@@ -63,6 +64,16 @@ const unique = (wallets: readonly DestinationCandidate[]) => {
   return [...byId.values()];
 };
 
+/**
+ * BUILD-FLOFI-AVALANCHE-001: the same inventory without FloFi Wallet where it cannot sign (`FLOFI_WALLET_EVM_CHAIN_IDS`), so a bridge never fills in a wallet whose owner could not move what arrives. An
+ * address the owner writes is theirs to choose. The same object everywhere else.
+ */
+export function destinationInventoryOn(chain: string, inventory: DestinationInventory): DestinationInventory {
+  if (!chain.startsWith('eip155:') || FLOFI_WALLET_EVM_CHAIN_IDS.has(Number(chain.slice(7)))) return inventory;
+  const kept = (wallets: readonly DestinationCandidate[]) => wallets.filter(wallet => !/^FloFi Wallet(?: |$)/.test(wallet.providerName));
+  return { ...inventory, session: kept(inventory.session), account: kept(inventory.account), saved: kept(inventory.saved) };
+}
+
 /** Keep the existing session/account/device precedence, including an explicit
  * choice when an account read failed. A receiving address never needs a signer. */
 export function resolveDestinationWallet(ecosystem: DestinationEcosystem, inventory: DestinationInventory): DestinationResolution {
@@ -82,6 +93,13 @@ export function resolveDestinationWallet(ecosystem: DestinationEcosystem, invent
     if (tier.length > 1) return { kind: 'CHOOSE', candidates: all };
   }
   return inventory.accountUnavailable ? { kind: 'UNAVAILABLE' } : { kind: 'NONE' };
+}
+
+type Destinations = { readonly inventory: DestinationInventory; readonly evm: DestinationResolution; readonly solana: DestinationResolution };
+/** The wallets that can receive on `chain` (`destinationInventoryOn`): the same answer where every wallet can. */
+export function destinationsOn(chain: string, destinations: Destinations): Destinations {
+  const inventory = destinationInventoryOn(chain, destinations.inventory);
+  return inventory === destinations.inventory ? destinations : { inventory, evm: resolveDestinationWallet('evm', inventory), solana: destinations.solana };
 }
 
 /**

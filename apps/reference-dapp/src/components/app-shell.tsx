@@ -113,7 +113,8 @@ import { workflowBoundAuthorization } from '../domain/review-presentation';
 import { useReviewAuthorization } from '../state/review-authorization';
 import { useWalletConnection, walletNetworkTarget } from '../state/wallet-connection';
 import { usesFloFiWallet } from '../wallet/flofi-wallet-channel';
-import { floFiWalletBridgeIssue } from '../domain/flofi-wallet-bridge';
+import { inCoinOf } from '../domain/coin-words';
+import { floFiWalletBridgeIssue, workflowChains } from '../domain/flofi-wallet-bridge';
 import { SummaryBar } from './summary-bar';
 import type { SimulationSource } from '../domain/simulation-presentation';
 import { SimulateWorkspace } from './simulate-workspace';
@@ -968,7 +969,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const groupedPrimary = workflowRunHere.started || batchPaymentHere || workflowRunHere.available && !workflowRunHere.stepByStep && !singleCardFallback;
   const fundingPlan = Boolean(sequence && !sequence.finished && !sequence.completed.length) && !approvalSlot && !autoPrepare && surface === 'workspace' && state.workflow.nodes.some(exactAmount);
   // Incident 9 (`domain/flofi-wallet-bridge.ts`): a bridge FloFi Wallet cannot bind to a reviewed run is named before Simulate, never at its request.
-  const floFiBridgeIssue = floFiWalletBridgeIssue({ kind: simulationSource.kind, signerIsFloFiWallet: Boolean(signer && usesFloFiWallet(signer)),
+  const floFiBridgeIssue = floFiWalletBridgeIssue({ kind: simulationSource.kind, signerIsFloFiWallet: Boolean(signer && usesFloFiWallet(signer)), chains: workflowChains(state.workflow.nodes as SemanticWorkflow['nodes']),
     groupedRun: groupedPrimary, executing: Boolean(currentExecution(executionProgress)), ecosystem: networkTarget?.ecosystem,
     laterSteps: sequence && !sequence.finished ? sequence.steps.slice(sequence.cursor + 1).map((step, index) => ({ kind: sequenceKinds[sequence.cursor + 1 + index] ?? null, chainId: step.chainId })) : [] });
   const walletIssueIn = (shown: 'EN' | 'PT') => accountIssueIn(shown) ?? (floFiBridgeIssue ? translate(shown, floFiBridgeIssue) : null);
@@ -1075,7 +1076,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // serves as a whole already counts its own steps in its run; a step-by-step workflow is counted here, over all of its steps.
   const stepPrepared = Boolean(authorization.key && !simulationSource.state.busy && (canvasAction.kind === 'approve' || canvasAction.kind === 'execute'));
   // P0 hotfix (FIX 2, production 2026-11-13: Swap RECONCILED, Bridge "Not started" with no reason): the next step's refused simulation is shown.
-  const stepRefusal = sequenceContinuing && !simulationSource.state.busy && simulationSource.state.error ? simulationError(simulationSource.state.error, simulationSource.kind) : null;
+  const stepRefusal = sequenceContinuing && !simulationSource.state.busy && simulationSource.state.error ? inCoinOf(stepChain, simulationError(simulationSource.state.error, simulationSource.kind)) : null;
   const workflowProgress = sequence ? workflowProgressView({ sequence: sequencePresentation, live: liveStep, prepared: stepPrepared, refusal: stepRefusal }) : null;
   // P09: an order prepared for another wallet (it was switched meanwhile) is not what this wallet would sign: none of its values are shown beside it.
   const continuingOrder = 'record' in simulationSource.state ? simulationSource.state.record as unknown : null;
@@ -1099,7 +1100,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
         : (canvasAction.kind === 'approve' || canvasAction.kind === 'execute') && !canvasAction.disabled ? 'READY' : 'SIMULATE',
       reason: sequenceIssue ?? walletIssue ?? (networkAction ? tr('Switch your wallet to {0} to continue with this step.', networkAction.network) : null)
         ?? (canvasAction.kind === 'simulate' ? destinationBlocked : null)
-        ?? (simulationSource.state.error ? simulationError(simulationSource.state.error, simulationSource.kind) : null) } : null;
+        ?? (simulationSource.state.error ? inCoinOf(stepChain, simulationError(simulationSource.state.error, simulationSource.kind)) : null) } : null;
   // BUILD-FLOFI-SECURITY-0016-WALLET-RECOVERY-001 (security and wallet-execution reviews): a universal bridge whose receiving wallet was missing
   // here is not prepared by itself once it resolves (a connected wallet, Try again, a recovered read): its simulation may ask the source wallet
   // to sign in, so the owner chooses Simulate. A proposal that arrived with its destination already resolved is prepared as before.

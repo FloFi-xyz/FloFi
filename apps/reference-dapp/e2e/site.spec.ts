@@ -338,6 +338,9 @@ for (const width of [320, 390, 1440]) test(`How it works and For developers at $
     for (const [method, path] of DEVELOPER_ENDPOINTS) await expect(main).toContainText(`${method} ${path}`);
     await expect(main.getByRole('list').last().locator('li')).toHaveCount(8);
     await expect(main).toContainText(pt ? 'A API recusa estratégias de mainnet e chaves live.' : 'The API refuses mainnet strategies and live keys.');
+    // BUILD-FLOFI-AVALANCHE-001: named as what it is, and an API key is never a signature.
+    await expect(main).toContainText(pt ? 'Avalanche C-Chain está implementada e ainda não foi ativada.' : 'Avalanche C-Chain is implemented and not active yet.');
+    await expect(main).toContainText(pt ? 'Ela não dá acesso a carteiras nem assina.' : 'It gives no access to wallets and signs nothing.');
     await expect(main).toContainText(pt ? 'A assinatura on-chain fica bloqueada' : 'On-chain signing is blocked');
     await expect(main.getByRole('link', { name: 'MCP', exact: true })).toHaveAttribute('href', '/docs/mcp-integrations');
     await expect(main.getByRole('link', { name: 'Webhooks', exact: true })).toHaveAttribute('href', '/docs/typescript-sdk#webhooks');
@@ -463,6 +466,8 @@ for (const width of [320, 390, 1440]) test(`News at ${width}px: the listing, the
   await expect(page.locator('meta[property="og:type"]')).toHaveAttribute('content', 'article');
   await expect(page.locator('meta[property="og:title"]')).toHaveAttribute('content', article.EN.title);
   await expect(page.locator('meta[property="article:published_time"]')).toHaveAttribute('content', article.date);
+  // Where to go next, inside the site.
+  for (const action of article.actions ?? []) await expect(page.locator('main').getByRole('link', { name: action.label.EN, exact: true })).toHaveAttribute('href', action.href);
   // Every source opens in a new tab at its official https address; none is fetched by the page.
   for (const link of await page.locator('main a[target="_blank"]').all()) {
     await expect(link).toHaveAttribute('href', /^https:\/\//);

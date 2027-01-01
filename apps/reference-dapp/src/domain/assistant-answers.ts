@@ -34,6 +34,7 @@ export type PlatformFeeFacts = {
    * Review does not charge it.
    */
   readonly charged?: boolean;
+  /** BUILD-FLOFI-AVALANCHE-001: FloFi collects nothing on any network these steps introduce funds on. */ readonly none?: boolean;
 };
 export type AssistantSimulation = {
   readonly workflowId: string; readonly revision: number; readonly status: SimulationStatus;
@@ -106,7 +107,7 @@ type Copy = {
   readonly none: string; readonly empty: string;
   readonly stepFigure: (step: number, action: string, input: string, output: string | null, minimum: string | null) => string;
   readonly estimated: (lines: string) => string; readonly costsIntro: string; readonly costLine: (label: string, value: string) => string; readonly noCosts: string; readonly missing: (what: string) => string;
-  readonly fee: (rate: string, amounts: string | null) => string; readonly feeCharged: (rate: string, amounts: string | null) => string; readonly feeRecorded: (value: string) => string; readonly feeUnknown: (rate: string) => string;
+  readonly feeNone: string; readonly fee: (rate: string, amounts: string | null) => string; readonly feeCharged: (rate: string, amounts: string | null) => string; readonly feeRecorded: (value: string) => string; readonly feeUnknown: (rate: string) => string;
   readonly worthNeedsSimulation: string; readonly worthNoStep: (operation: string) => string; readonly worthOtherAmount: (simulated: string, asked: string) => string;
   readonly worth: (operation: string, input: string, output: string | null, cost: string, ratio: string) => string; readonly worthNoSameAsset: (operation: string, input: string) => string;
   readonly elsewhere: (costs: string) => string; readonly low: string; readonly moderate: string; readonly high: string;
@@ -129,6 +130,7 @@ const EN: Copy = {
   feeCharged: (rate, amounts) => `FloFi fee: ${rate}${amounts ? ` (${amounts})` : ''}, charged inside this same transaction when you sign it (already in the Review).`,
   feeRecorded: value => `FloFi fee recorded for this route: ${value}, not charged at this time.`,
   feeUnknown: rate => `FloFi fee: ${rate} of the amount you introduce, not charged at this time.`,
+  feeNone: 'FloFi charges no fee on this network.',
   worthNeedsSimulation: 'To compare the amount with its costs I need a current simulation. Do you want to simulate now?',
   worthNoStep: operation => `This workflow has no ${operation} yet. Add it and simulate to see its costs.`,
   worthOtherAmount: (simulated, asked) => `The current simulation is for ${simulated}, not ${asked}. Change the amount and simulate again to compare.`,
@@ -156,6 +158,7 @@ const PT: Copy = {
   feeCharged: (rate, amounts) => `Taxa da FloFi: ${rate}${amounts ? ` (${amounts})` : ''}, cobrada nesta mesma transação quando você assinar (já incluída na revisão).`,
   feeRecorded: value => `Taxa da FloFi registrada para esta rota: ${value}, não cobrada no momento.`,
   feeUnknown: rate => `Taxa da FloFi: ${rate} do valor que você coloca, não cobrada no momento.`,
+  feeNone: 'A FloFi não cobra taxa nesta rede.',
   worthNeedsSimulation: 'Para comparar o valor com os custos, preciso de uma simulação atual. Quer simular agora?',
   worthNoStep: operation => `Este fluxo ainda não tem ${operation}. Adicione e simule para ver os custos.`,
   worthOtherAmount: (simulated, asked) => `A simulação atual é de ${simulated}, não de ${asked}. Altere o valor e simule de novo para comparar.`,
@@ -200,6 +203,7 @@ export function answerReadOnly(question: ReadOnlyQuestion, facts: AssistantSimul
   // never "not charged" while the transaction charges it.
   const feeLine = () => facts.platformFee.charged
     ? c.feeCharged(rate, facts.platformFee.amounts.length ? facts.platformFee.amounts.map(value => shown(value, language, 'down')).join(' + ') : null)
+    : facts.platformFee.none ? c.feeNone
     : facts.platformFee.recorded ? c.feeRecorded(shown(facts.platformFee.recorded, language, 'up'))
     : facts.platformFee.status === 'FEEABLE' ? c.fee(rate, facts.platformFee.amounts.map(value => shown(value, language, 'down')).join(' + ')) : c.feeUnknown(rate);
   const figures = () => facts.steps.map(step => c.stepFigure(step.number, translate(language, step.action), shown(step.input, language),

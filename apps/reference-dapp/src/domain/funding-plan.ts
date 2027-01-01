@@ -43,7 +43,7 @@ import { canonicalStablecoin } from './price-assets';
 import { assetIdentity, balanceSources, type BalanceSource } from './spendable-balance';
 import { workflowSequence, sameSequenceAsset, stepAssets, stepProjection, type SequenceAsset } from './workflow-sequence';
 import { decimalOf } from '../engine/workflow-bindings';
-import { platformFeeAmount } from '../platform-fee/policy';
+import { feeless, feeOnTopOf } from '../platform-fee/networks';
 import { feeOnTopCapacity } from './amount-shortcuts';
 import { nativeReserveOf } from './native-reserve';
 
@@ -114,7 +114,7 @@ export function fundingSpend(command: Command, context: ReviewContext): FundingS
   const converts = goal === 'CONVERT' || goal === 'MOVE', where = output && networkIdentity(output.chainId), brings = output && where ? symbolOf(where, output) : null;
   if (converts && (!output || !where || !brings || !ownerReceives)) return null;
   const amount = BigInt(spent.amount), lent = goal === 'EARN' || goal === 'REPAY' ? solanaLendingDetails(step.node) : null, market = goal === 'EARN' ? lent?.marketId : undefined, protocol = goal === 'REPAY' ? lendingProtocolOf(step.node) : null;
-  return { goal, network, asset: spent, symbol, amount, total: goal === 'SEND' ? amount + platformFeeAmount(amount) : amount, output: converts ? { network: where!, asset: output!, symbol: brings! } : null,
+  return { goal, network, asset: spent, symbol, amount, total: goal === 'SEND' ? amount + feeOnTopOf(amount, spent.chainId) : amount, output: converts ? { network: where!, asset: output!, symbol: brings! } : null,
     slippage: typeof input.slippage === 'string' && input.slippage ? input.slippage : '100', ...market ? { market } : {}, ...lent?.protocol === 'kamino-lend' ? { kamino: { market: lent.marketId, account: lent.position === 'DEFAULT' ? null : lent.position } } : {}, ...protocol ? { debt: { protocol, full: lent?.mode === 'FULL', position: lent && lent.position !== 'DEFAULT' ? lent.position : null } } : {} };
 }
 /** The debt a repayment is of, as this reading has it: the largest where it names none. Null: none FloFi can act on is there, or its amount was not read. */
@@ -371,7 +371,7 @@ export async function spendWithin(command: Command, context: ReviewContext, snap
     return sum === null || cost === null ? null : sum + cost; }, list.at(-1)?.kind === 'NATIVE' ? 0n : opens);
   const first = stepFeeIn(command, context, snapshot, signers, fees), start = first && inToken([first]);
   if (start === null) return null;
-  const net = (units: bigint) => tidy(asked.goal === 'SEND' ? feeOnTopCapacity(units) : units, asked);
+  const net = (units: bigint) => tidy(asked.goal === 'SEND' && !feeless(asked.asset.chainId) ? feeOnTopCapacity(units) : units, asked);
   let amount = net(limit - start);
   for (let attempt = 0; attempt < ATTEMPTS && amount > 0n; attempt += 1) {
     const step = withAmount(command, decimalOf(amount, asked.asset.decimals)), spend = fundingSpend(step, context), outcome = spend && await fundSpend(step, context, snapshot, signers, read, known, profile, session);

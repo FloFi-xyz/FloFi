@@ -45,7 +45,7 @@
 
 FloFi is a non-custodial platform that brings decentralized finance, market intelligence and financial workflows into one experience. Instead of navigating separate protocol interfaces, users describe what they want to accomplish, inspect a structured workflow and authorize the relevant on-chain steps from their own wallet.
 
-The same workflow contracts, capability registry and execution lifecycle connect the web app, optional visual Canvas, developer integrations and connected AI clients. **AI interprets and proposes; the financial engine validates; the wallet owner authorizes.**
+The same workflow contracts, capability registry and execution lifecycle connect the web app, the optional visual Canvas, developer integrations and connected AI clients. The AI model reads what a person writes and calls FloFi's typed tools; deterministic services resolve, calculate and check every financial value. **AI interprets and proposes; the financial engine validates; the wallet owner authorizes.**
 
 > [!IMPORTANT]
 > The hosted application is a public mainnet beta and uses real funds. Simulation is not a guarantee of price, execution or safety. A feature in the repository may still require deployment activation or a supported wallet, asset and protocol. Check the app's discovery and review for availability.
@@ -55,11 +55,11 @@ The same workflow contracts, capability registry and execution lifecycle connect
 | Capability | What FloFi provides |
 | --- | --- |
 | **Agentic chat & Canvas** | Natural-language workflow composition in English and Portuguese, with an optional visual editor, saved plans and reviewed execution. |
-| **Multichain execution** | Eligible swaps, bridges, transfers, lending and liquidity operations through registered protocols. Compose supported steps into a single workflow. |
+| **Multichain execution** | Eligible swaps, bridges, transfers, lending and liquidity operations through registered protocols, composed into a single workflow. A step can be paid from what the wallet holds on another supported network, and the next one starts once the delivery is verified. |
 | **Portfolio intelligence** | Wallet and position balances, asset valuation, debt, coverage and portfolio insights across supported networks. Partial or missing reads remain explicit. |
 | **DeFi intelligence** | On-chain lending market discovery, yield comparisons and research with source and freshness information; optional wider DeFiLlama coverage. |
 | **Automations** | Scheduled and price-triggered rules, nested conditions and wallet-authorized execution handoffs. |
-| **Position Guardian** | Observe loans, pools, stablecoins, yield positions, idle balances and available fees; notify the owner and prepare eligible corrective workflows. |
+| **Position Guardians** | Watch loans, pools, stablecoins, yield, idle balances, fees and allocation targets; alert the owner and prepare eligible corrective workflows. A Guardian never signs. |
 | **Privacy** | Cloak integration on Solana for supported private balance and payment journeys, subject to deployment opt-in and separate authorization. |
 | **Bitcoin** | Native BTC wallet reads, transfers signed in UniSat, Xverse or Leather, and selected cross-chain journeys, subject to runtime gates. |
 | **Developer infrastructure** | Versioned API, TypeScript SDK, hosted approval links, signed webhooks and MCP tools with scoped access. |
@@ -112,7 +112,7 @@ flowchart TD
 
 ## Networks and operations
 
-The following describes registered implementation paths, **not a blanket guarantee of live execution or availability**. Assets, routes, wallets, provider health and deployment policy can restrict each operation.
+Registered implementation paths, **not a guarantee of live execution**. Assets, routes, wallets, provider health and deployment policy can restrict each operation. What still needs activation is [listed below](#what-needs-activation).
 
 | Network | Swaps | Bridges and transfers | Lending | Liquidity |
 | --- | --- | --- | --- | --- |
@@ -120,14 +120,27 @@ The following describes registered implementation paths, **not a blanket guarant
 | <img src="apps/reference-dapp/public/brand/crypto/base.svg" alt="" width="18" /> **Base** | Uniswap v3 | Eligible routes | Aave V3 | Uniswap v3 |
 | <img src="apps/reference-dapp/public/brand/crypto/arbitrum.png" alt="" width="18" /> **Arbitrum One** | Uniswap v3 | Eligible routes | Aave V3 | Uniswap v3 |
 | **Robinhood Chain** | Uniswap v3, including eligible stock tokens | Eligible routes | — | Uniswap v3 |
-| <img src="apps/reference-dapp/public/brand/crypto/solana.svg" alt="" width="18" /> **Solana** | Jupiter | Eligible routes; SOL and SPL transfers | Kamino Lend and Jupiter Lend¹ | Orca (registered SOL/USDC pool) |
+| <img src="apps/reference-dapp/public/brand/crypto/solana.svg" alt="" width="18" /> **Solana** | Jupiter | Eligible routes; SOL and SPL transfers | Kamino Lend and Jupiter Lend¹ | Orca and Meteora (one registered SOL/USDC pool each) |
 | <img src="apps/reference-dapp/public/brand/crypto/bitcoin.svg" alt="" width="18" /> **Bitcoin** | — | Native BTC transfers via UniSat, Xverse or Leather; selected Relay routes² | — | — |
+| **Avalanche C-Chain**³ | Uniswap v3 | Transfers; USDC arriving by bridge | Aave V3 | — |
 
 ¹ Kamino and Jupiter Lend flows support registered SOL/USDC/USDT markets as specified in the [lending build](docs/builds/BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001.md). They require deployment activation; the build's read-only mainnet and deterministic test evidence does not establish real-money execution.
 
 ² Native Bitcoin uses confirmed eligible UTXOs, a verified UniSat, Xverse or Leather wallet and a reviewed PSBT. The [native Bitcoin implementation](docs/builds/BUILD-BITCOIN-WALLET-003-PROGRESS.md) and [cross-chain automation integration](docs/builds/BUILD-AUTOMATION-BITCOIN-SOLANA-001.md) describe their separate gates. BTC-origin routing is not assumed to be enabled; embedded wallet PSBT signing is not implied by the UniSat path.
 
-**Cross-chain routing.** FloFi resolves applicable bridges between supported networks, including EVM and Solana; it identifies the actual provider, fees and minimum receiving amount before signing. Supported combinations are discovered per asset and route. [Nora Finance BRS](docs/builds/BUILD-NORA-002.md) adds registered LayerZero V2 OFT routes from Base and Ethereum to eligible destinations, including Solana. Solana-source BRS routes are not implemented. The documented evidence is read-only quotes and simulations, not proof of completed mainnet sends.
+³ Implemented and **not active**: a build leaves the network out unless it is registered, and its reads and execution have their own gates. Bridges that start there, liquidity and batch payments are not supported. See the [Avalanche build](docs/builds/BUILD-FLOFI-AVALANCHE-001.md).
+
+**Cross-chain routing.** FloFi resolves applicable bridges between supported networks, including EVM and Solana; it identifies the actual provider, fees and minimum receiving amount before signing. Relay quotes use its v3 API, which needs a provider key. Supported combinations are discovered per asset and route. [Nora Finance BRS](docs/builds/BUILD-NORA-002.md) adds registered LayerZero V2 OFT routes from Base and Ethereum to eligible destinations, including Solana. Solana-source BRS routes are not implemented. The documented evidence is read-only quotes and simulations, not proof of completed mainnet sends.
+
+### What needs activation
+
+| State | What it covers |
+| --- | --- |
+| **In the public beta** | Chat, Canvas, portfolio, market research, automations that ask for a signature, Guardians, and the swaps, bridges, transfers, lending and liquidity the app offers at the moment of the request |
+| **Implemented, off until the deployment turns it on** | Avalanche C-Chain · Meteora liquidity · Kamino Lend, Jupiter Lend and Jupiter Perps · Bitcoin transfers and Bitcoin-origin routes · [automation wallets](docs/adr/ADR-0012-automation-wallets.md), which run one narrow EVM automation within limits their owner signed · [scheduled Solana payments](docs/deploy/SCHEDULED-PAYMENTS.md) signed in advance · Cloak privacy · wider DeFiLlama coverage |
+| **Not supported** | Liquidity, batch payments and outgoing bridges on Avalanche · BRS routes that start on Solana · automatic swaps or lending on Solana · claiming protocol rewards · a Guardian that signs or spends |
+
+An item in the second row may already be on in a given deployment. The app's own discovery and Review are what say so.
 
 ### Intelligence, automations and privacy
 
@@ -136,7 +149,7 @@ The following describes registered implementation paths, **not a blanket guarant
 | Portfolio | Reads Ethereum, Base, Arbitrum One, Robinhood Chain, Solana and Bitcoin; positions and prices have explicit coverage and freshness. [Portfolio intelligence](docs/engineering/DEFI-INTELLIGENCE.md#1-portfolio) |
 | Market research | CoinGecko-powered token discovery, exact-mint research, comparisons and supported follow-up workflow composition. [Market intelligence](#coingecko-and-solana-market-intelligence) |
 | Yields & conditions | On-chain registered lending markets and nested AND/OR/NOT, time-window and sustained conditions. The optional DeFiLlama provider is off by default. [DeFi intelligence](docs/engineering/DEFI-INTELLIGENCE.md) |
-| Position Guardian | Position monitoring, alerts and prepared workflows, including supported lending restoration and liquidity rebalancing. No autonomous wallet signing; unsupported metrics remain explicit. [Guardian documentation](docs/engineering/POSITION-GUARDIAN.md) |
+| Position Guardians | Monitoring, alerts and prepared workflows: restoring a loan, rebalancing a pool, collecting fees and sending them on. No autonomous signing; unsupported metrics remain explicit. [Guardian documentation](docs/engineering/POSITION-GUARDIAN.md) |
 | Cloak | Built and certified as separate enabled staging and production bundle variants, with a default-disabled ordinary build. Production activation is an explicit opt-in, not implied by CI or a merge. [Privacy release record](docs/builds/BUILD-PRIVACY-012.md) |
 
 ## FloFi for Developers
@@ -153,7 +166,7 @@ Integrate FloFi as a financial workflow layer for a wallet, fintech, protocol, a
 | Model Context Protocol (MCP) | [OAuth clients and approval handoffs](docs/deploy/MCP.md) |
 | Telegram | [Channel access and configuration](docs/deploy/TELEGRAM.md) |
 
-Developer API sandbox access is available on configured engineering deployments. The account-based Developer Console, external mainnet API journeys, public live keys and package-registry publication remain release-gated. MCP access for Claude and ChatGPT is in beta and follows deployment configuration.
+Developer API sandbox access is available on configured engineering deployments. The account-based Developer Console, external mainnet API journeys, public live keys and package-registry publication remain release-gated. MCP access for Claude and ChatGPT is in beta and follows deployment configuration. Each MCP client gets only the tools its authorized scopes allow.
 
 ### Get started as a developer
 
@@ -260,6 +273,7 @@ The review itemizes network, provider and applicable FloFi fees. The repository'
 | [Engineering map](docs/engineering/README.md) | Architecture, ownership, application surfaces and regression contracts |
 | [Product specification](docs/specs/MASTER_SPEC_V3.2.md) | Product model and intended scope |
 | [DeFi intelligence](docs/engineering/DEFI-INTELLIGENCE.md) · [Position Guardian](docs/engineering/POSITION-GUARDIAN.md) | Portfolio, markets, conditions and monitoring |
+| [Adding an EVM network](docs/engineering/NETWORK-ONBOARDING.md) | Profiles, certified actions and the lists decided one by one |
 | [Deployment guides](docs/deploy) | Operators managing environments, credentials and runtime policy |
 | [Engineering history](docs/builds/README-ENGINEERING-HISTORY.md) | Historical builds and implementation records |
 | [Scope and governance](docs/SCOPE_GUARD.md) | Contribution boundaries, certification and owner approval |

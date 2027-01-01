@@ -47,7 +47,7 @@ import { WorkflowEditReview, workflowEditProposalVisible } from './workflow-edit
 import { CardHeadToolsContext, ComposerCard, supplyReviewFormId, poolReviewFormId, poolProposalTarget, type CardDestination, type CardRecipient, type ComposerCardData } from './composer-card';
 import { setTransferMessage, useTransferMessages, useTransferMessagesAvailable } from '../state/transfer-message-draft';
 import { transferMessageKey } from '../domain/transfer-message';
-import { checkDestinationAddress, destinationEcosystemOf, destinationLabel } from '../domain/destination-wallet';
+import { destinationsOn, checkDestinationAddress, destinationEcosystemOf, destinationLabel } from '../domain/destination-wallet';
 import { localizedProvider, resolvedAddress, retryAccountWallets, useDestinationWallets } from '../state/destination-wallets';
 import { loadSavedRecipients, useSavedRecipients } from '../state/saved-recipients-store';
 import { canEditCanvasAmount, canvasAmountCommand, setupSummary, bridgePairLabel, bridgeSetupNetworks, invertCanvasBridgeNetworks, type CanvasBridgeNetworks, universalCanvasNetworks } from '../domain/canvas-action-setup';
@@ -505,7 +505,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
   const workflow: Workflow = state.workflow;
   const wallet=useBuild009Wallet();
   // BUILD-FLOFI-MAINNET-EXEC-002: the owner's wallets a bridge can deliver to (session, account, Credentials), for each card's destination wallet.
-  const destinations = useDestinationWallets(wallet);
+  const everyDestination = useDestinationWallets(wallet), destinations = everyDestination;
   const solanaWallets = useOptionalJupiter();
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (UX-M3): the owner's Solana mainnet session (the only one Kamino Lend / Jupiter Lend sign with).
   const solanaMainnet = solanaWallets?.session?.chain === 'solana:mainnet';
@@ -951,7 +951,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
       const fromBitcoin = (source: string) => source === UNIVERSAL_CANVAS_LABEL.bitcoin;
       const destinationsOf = (source: string) => mainnets.filter(label => label !== source && (!fromBitcoin(source) ||
         UNIVERSAL_BITCOIN_ORIGIN_DESTINATIONS.some(key => UNIVERSAL_CANVAS_LABEL[key] === label))) as CanvasBridgeNetworks['destination'][];
-      const sources = universal ? mainnets : choices?.sources ?? [];
+      const sources = universal ? mainnets.filter(label => label !== UNIVERSAL_CANVAS_LABEL.avalanche) : choices?.sources ?? [];
       const destinations = (universal ? destinationsOf(networks.source) : choices?.destinations ?? []) as CanvasBridgeNetworks['destination'][];
       const routed = routerNetworkOfInput(networks);
       return {
@@ -1030,6 +1030,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
           placeholder: 'Bitcoin address (bc1…, 1… or 3…)', changed: typed !== undefined, onChange: (next: string) => editCanvasRecipient?.(id, next) };
       }
       // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P02): from Bitcoin every destination is across ecosystems (the owner's wallet of the destination receives).
+      const destinations = destinationsOn(UNIVERSAL_NETWORKS[destinationKey].chain, everyDestination);
       const ecosystem = destinationEcosystemOf(destinationKey), network = UNIVERSAL_NETWORKS[destinationKey].name;
       const cross = UNIVERSAL_NETWORKS[sourceKey].ecosystem === 'BITCOIN' || destinationEcosystemOf(sourceKey) !== ecosystem;
       const resolution = ecosystem === 'evm' ? destinations.evm : destinations.solana;

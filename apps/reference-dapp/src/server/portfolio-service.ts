@@ -506,9 +506,10 @@ async function servedNetworks(networks: readonly string[], env: Env, seams: Port
  * (positions are dropped where the operation is reconciled, `forgetWalletPositions`). `admit` absent: this call is not metered here. `parts`: POSITIONS reads what the
  * protocols say of the wallets and nothing else (above). PORTFOLIO_BUSY then means that the process had no room to scan any of them, so nothing was asked.
  */
-export async function readPortfolioSnapshot({ wallets: input, env = process.env, seams = {}, admit, settled = false, parts = 'ALL', claims = false, holds }: { readonly wallets: readonly SnapshotWallet[]; readonly env?: Env;
+export async function readPortfolioSnapshot({ wallets: input, env = process.env, seams = {}, admit, settled = false, parts = 'ALL', claims = false, holds, without = [] }: { readonly wallets: readonly SnapshotWallet[]; readonly env?: Env;
   readonly seams?: PortfolioSnapshotSeams; readonly admit?: MarketAdmission; readonly settled?: boolean; readonly parts?: 'ALL' | 'POSITIONS'; /** Also what can be claimed on Aave, which only a surface that shows it asks for. */ readonly claims?: boolean;
-  /** BUILD-FLOFI-UFA-002: also what FloFi's own records hold of the proven wallets (`wallet-holds.ts`). Absent: nobody asked, and no part of a balance can be called free. */ readonly holds?: HoldReader }): Promise<PortfolioSnapshotResult> {
+  /** BUILD-FLOFI-UFA-002: also what FloFi's own records hold of the proven wallets (`wallet-holds.ts`). Absent: nobody asked, and no part of a balance can be called free. */ readonly holds?: HoldReader;
+  /** BUILD-FLOFI-AVALANCHE-001: networks this reader does not serve. They are read with the others, which they share every cache with, and nothing of them is in the answer: no row, total, risk or gap. */ readonly without?: readonly string[] }): Promise<PortfolioSnapshotResult> {
   let wallets: readonly SnapshotWallet[];
   try { wallets = snapshotWallets(input); } catch (error) { return { ok: false, code: codeOf(error, 'PORTFOLIO_INPUT_INVALID') }; }
   const alone = parts === 'POSITIONS', waitMs = seams.slotWaitMs ?? SLOT_WAIT_MS;
@@ -578,7 +579,9 @@ export async function readPortfolioSnapshot({ wallets: input, env = process.env,
     observedAt: read.bitcoin.observedAt, code: 'BITCOIN_SPENDABLE_NOT_READ' }] : []);
   const claimed = await claiming?.catch(() => null), held = besideBalances(await holding ?? [], networks);
   if (claimed) { drafts.push(...claimed.drafts); rewards.push(...claimed.read); }
-  const rows = withPoolValues(drafts, await price(drafts, env, seams, alone ? NO_MARKET : admit, now, step));
-  return { ok: true, snapshot: buildPortfolioSnapshot({ observedAt: now().toISOString(), wallets, rows, networks, protocols, risk, liquidated, rewards, bitcoin, holds: held, ...parts === 'POSITIONS' ? { parts } : {},
-    mocked: drafts.some(draft => draft.mocked) || rows.some(row => row.price?.source === 'FIXTURE') || reads.some(read => read.balances?.mocked) }) };
+  const keptIn = <T extends { readonly network: string }>(items: readonly T[]): T[] => without.length ? items.filter(({ network }) => !without.includes(network)) : items as T[];
+  const told = without.length ? drafts.filter(({ row }) => !without.includes(row.network)) : drafts;
+  const rows = withPoolValues(told, await price(told, env, seams, alone ? NO_MARKET : admit, now, step));
+  return { ok: true, snapshot: buildPortfolioSnapshot({ observedAt: now().toISOString(), wallets, rows, networks: keptIn(networks), protocols: keptIn(protocols), risk: keptIn(risk), liquidated: keptIn(liquidated), rewards: keptIn(rewards), bitcoin, holds: held, ...parts === 'POSITIONS' ? { parts } : {},
+    mocked: told.some(draft => draft.mocked) || rows.some(row => row.price?.source === 'FIXTURE') || reads.some(read => read.balances?.mocked) }) };
 }

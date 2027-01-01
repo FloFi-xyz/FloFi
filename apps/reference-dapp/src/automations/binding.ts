@@ -42,7 +42,7 @@ import { CATALOG_NETWORKS } from '../server/catalog-networks.ts';
 import type { MarketToken } from './trigger.ts';
 import { EXECUTION_ROUTES } from './assets.ts';
 import { supplyOf } from './supply.ts';
-import { readPlan } from './plan.ts';
+import { onAvalanche, readPlan } from './plan.ts';
 
 /** An API instance or worker can start with only the pinned catalog. Prepare the same verified official
  * catalog used at authoring before binding or reproducing an exact token swap. Never load for an alert or watch. */
@@ -127,6 +127,7 @@ export function bindStrategy(input: unknown, source: WorkflowSource | null = nul
   if (!composed.ok) return { ok: false, code: composed.code };
   // BUILD-FLOFI-MAINNET-PRODUCT-001: the public product automates mainnet actions only.
   if (networkScope() !== 'ENGINEERING' && strategyTestNetworks(composed).length) return { ok: false, code: TEST_NETWORK_NOT_AVAILABLE };
+  if (composed.steps.some(item => onAvalanche(item.strategy))) return { ok: false, code: 'AUTOMATION_ACTION_UNSUPPORTED' };
   const step = composed.steps[0]!;
   // Only a swap has ever been repeated on a test network, by a local engineering server.
   if ((composed.steps.length !== 1 || step.strategy.action !== 'swap') && strategyTestNetworks(composed).length) return { ok: false, code: 'AUTOMATION_ACTION_UNSUPPORTED' };

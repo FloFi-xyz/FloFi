@@ -7,7 +7,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { CommitInput, CompactOptionDetail, CompactOptionList, ROUTING_NAMES } from './compact-options';
 import { editorReducer } from '../domain/editor';
 import type { Command } from '../domain/commands';
-import { checkDestinationAddress, destinationEcosystemOf, destinationLabel } from '../domain/destination-wallet';
+import { destinationsOn, checkDestinationAddress, destinationEcosystemOf, destinationLabel } from '../domain/destination-wallet';
 import { localizedProvider, retryAccountWallets, useDestinationWallets } from '../state/destination-wallets';
 import { loadSavedRecipients, useSavedRecipients } from '../state/saved-recipients-store';
 import type { DestinationInventory } from '../domain/destination-wallet';
@@ -196,7 +196,7 @@ export function UniversalBridgeForm({ nodeId, onDone, options = false, direct = 
     return next;
   });
   const cross = UNIVERSAL_NETWORKS[input.source].ecosystem !== UNIVERSAL_NETWORKS[input.destination].ecosystem;
-  const destinations = useDestinationWallets(useOptionalBuild009Wallet()), destinationListId = useId(), destinationInput = useRef<HTMLInputElement>(null);
+  const destinations = destinationsOn(UNIVERSAL_NETWORKS[input.destination].chain, useDestinationWallets(useOptionalBuild009Wallet())), destinationListId = useId(), destinationInput = useRef<HTMLInputElement>(null);
   const destinationEcosystem = destinationEcosystemOf(input.destination);
   // BTC-NATIVE-001: FloFi connects no Bitcoin wallet: a Bitcoin destination is always the address the owner writes or picks (nothing resolved or
   // filled automatically). Bitcoin Address Book: the signed-in account's saved Bitcoin addresses are offered as suggestions of the field only.

@@ -8,6 +8,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import type { Database, Logger, WorkHandler } from '@defi-workflow-engine/cloud-runtime';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 import { createPgChannelStore } from '../channels/core/pg-store.ts';
 import { channelLogger, type ChannelLogSink } from '../channels/core/log.ts';
 import { notifySubscriber } from '../channels/core/subscriber.ts';
@@ -140,8 +141,13 @@ function deploymentYields(env: Env): YieldReadPort {
     history: (id, days) => port().then(p => p.history(id, days)).catch(() => ({ ok: false, code: 'SOURCE_UNAVAILABLE' }) as const) };
 }
 const NO_BUDGET = async (): Promise<boolean> => false;
+/**
+ * BUILD-FLOFI-AVALANCHE-001: what the rules and Guardians are not told of a wallet. Nothing that watches or schedules is certified on Avalanche C-Chain, so it is outside a Guardian of the whole wallet and
+ * in no total a condition compares. Empty where the build does not register the network.
+ */
+const UNWATCHED = whereAvalanche('avalanche');
 const deploymentPortfolio = (env: Env): PortfolioReader => async (wallet, { parts, slotWaitMs } = {}) => {
-  try { return await (await import('../server/portfolio-service.ts')).readPortfolioSnapshot({ wallets: [{ ...wallet, verified: true, origin: 'ACCOUNT' }], env, ...parts === 'UNPRICED' ? { admit: NO_BUDGET } : parts ? { parts } : {}, ...slotWaitMs === undefined ? {} : { seams: { slotWaitMs } } }); }
+  try { return await (await import('../server/portfolio-service.ts')).readPortfolioSnapshot({ wallets: [{ ...wallet, verified: true, origin: 'ACCOUNT' }], env, ...UNWATCHED.length ? { without: UNWATCHED } : {}, ...parts === 'UNPRICED' ? { admit: NO_BUDGET } : parts ? { parts } : {}, ...slotWaitMs === undefined ? {} : { seams: { slotWaitMs } } }); }
   catch { return { ok: false, code: 'PORTFOLIO_UNAVAILABLE' }; }
 };
 /** Whether this deployment has a yield provider with history (`server/yield-provider-config.ts`); without one a TVL change cannot be read. */

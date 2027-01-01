@@ -75,7 +75,7 @@ function fromLifecycle(lifecycle: CanonicalLifecycle, landed: LandedEvidence, ru
 const titles: Record<string, string> = { 'aave-supply': 'Aave workflow', 'base-sepolia-swap': 'Swap', 'crosschain-router': 'Bridge', 'crosschain-universal': 'Bridge',
   'crosschain-router-testnet': 'Bridge', 'robinhood-transfer': 'Send', 'jupiter-swap': 'Swap', 'solana-devnet-swap': 'Swap',
   'orca-liquidity': 'Liquidity workflow', 'orca-liquidity-mainnet': 'Liquidity workflow', 'meteora-liquidity-mainnet': 'Liquidity workflow', 'uniswap-liquidity': 'Liquidity workflow',
-  'solana-transfer': 'Send', 'solana-devnet-transfer': 'Send', 'base-swap': 'Swap', 'arbitrum-swap': 'Swap', 'ethereum-swap': 'Swap',
+  'solana-transfer': 'Send', 'solana-devnet-transfer': 'Send', 'base-swap': 'Swap', 'arbitrum-swap': 'Swap', 'ethereum-swap': 'Swap', 'avalanche-swap': 'Swap', 'avalanche-mainnet-transfer': 'Send', 'avalanche-aave': 'Aave workflow',
   'base-mainnet-transfer': 'Send', 'arbitrum-mainnet-transfer': 'Send', 'ethereum-mainnet-transfer': 'Send', 'robinhood-mainnet-transfer': 'Send',
   'robinhood-swap': 'Swap', 'base-liquidity': 'Liquidity workflow', 'arbitrum-liquidity': 'Liquidity workflow', 'ethereum-liquidity': 'Liquidity workflow', 'robinhood-liquidity': 'Liquidity workflow',
   'base-aave': 'Aave workflow', 'arbitrum-aave': 'Aave workflow', 'ethereum-aave': 'Aave workflow', 'lending-composition': 'Lending workflow',

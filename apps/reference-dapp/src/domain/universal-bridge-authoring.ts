@@ -11,7 +11,7 @@
  */
 import { ownDeclaration } from './node-declaration';
 import { layerZeroOftRefusal, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
-import { bitcoinOriginOutput, createUniversalBridgeNode, isSolanaPublicKey, parseBitcoinAddress, isUniversalBridgeNode, readUniversalBridgeNode, UNIVERSAL_NETWORKS, universalNetworkOfChain, type UniversalAssetRef,
+import { AVALANCHE_REGISTERED, bitcoinOriginOutput, createUniversalBridgeNode, universalDestinationAccepts, isSolanaPublicKey, parseBitcoinAddress, isUniversalBridgeNode, readUniversalBridgeNode, UNIVERSAL_NETWORKS, universalNetworkOfChain, type UniversalAssetRef,
   isUniversalAccountSource, type UniversalBridgeFields, type UniversalNetworkKey, type UniversalRouteSelection, type UniversalRoutingProvider, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { authoringAssetSymbol, featuredNetworkSymbols, resolveNetworkAsset } from './asset-catalogs';
 import { solanaDisplayAsset, resolveSolanaCatalogAsset } from './solana-asset-catalog';
@@ -66,6 +66,7 @@ export function universalAssetResolves(key: UniversalNetworkKey, reference: stri
 export function universalFeaturedAssets(key: UniversalNetworkKey): readonly string[] {
   const network = UNIVERSAL_NETWORKS[key];
   if (network.ecosystem === 'BITCOIN') return Object.freeze(['BTC']);
+  if (!universalDestinationAccepts(key, null)) return Object.freeze([defaultUniversalInputAsset(key)]);
   if (network.ecosystem === 'SOLANA') return Object.freeze(['SOL', 'USDC', 'USDT']);
   return Object.freeze([...new Set([network.native.symbol, defaultUniversalInputAsset(key), ...featuredNetworkSymbols(network.chain)])]);
 }
@@ -118,6 +119,8 @@ export function defaultUniversalOutput(source: UniversalNetworkKey, inputSymbol:
   const symbol = inputSymbol.toUpperCase(), dst = UNIVERSAL_NETWORKS[destination];
   if (dst.ecosystem === 'BITCOIN') return 'BTC';
   if (STABLE_USD.includes(symbol)) return destination === 'robinhood' ? 'USDG' : 'USDC';
+  // BUILD-FLOFI-AVALANCHE-001: USDC is all a bridge delivers there, so another asset is named by the owner, never swapped for it in silence.
+  if (!universalDestinationAccepts(destination, null)) return fail('UNIVERSAL_OUTPUT_ASSET_REQUIRED');
   if (symbol === UNIVERSAL_NETWORKS[source].native.symbol) return dst.native.symbol;
   // 'TOKEN' is the placeholder of an explicit reference FloFi does not know: never a symbol to look up on the destination network.
   if (symbol === 'TOKEN') return fail('UNIVERSAL_OUTPUT_ASSET_REQUIRED');
@@ -218,7 +221,9 @@ export function universalBridgeOfWorkflow(workflow: SemanticWorkflow, nodeId?: s
 
 /** The Canvas Bridge card's network labels (the certified Router's labels, plus Solana). */
 export const UNIVERSAL_CANVAS_LABEL: Readonly<Record<UniversalNetworkKey, string>> = Object.freeze({ solana: 'Solana', base: 'Base', 'arbitrum-one': 'Arbitrum', ethereum: 'Ethereum',
-  robinhood: 'Robinhood Chain', bitcoin: 'Bitcoin' });
+  robinhood: 'Robinhood Chain', bitcoin: 'Bitcoin',
+  // BUILD-FLOFI-AVALANCHE-001: the card's menus are made of these, so it is a label only where the build registers the network.
+  ...(AVALANCHE_REGISTERED ? { avalanche: 'Avalanche' } : {}) as { avalanche: string } });
 export const universalKeyOfCanvasLabel = (label: string): UniversalNetworkKey | null =>
   (Object.keys(UNIVERSAL_CANVAS_LABEL) as UniversalNetworkKey[]).find(key => UNIVERSAL_CANVAS_LABEL[key] === label) ?? null;
 /** A Canvas pair the certified Router does not serve but the universal router does (network or asset pair outside its fixed certified routes), or null. */

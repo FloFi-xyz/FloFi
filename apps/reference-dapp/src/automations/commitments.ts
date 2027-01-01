@@ -23,7 +23,7 @@ import { nativeReserveOf } from '../domain/native-reserve.ts';
 import { networkIdentity } from '../domain/network-registry.ts';
 import { composeStrategy, composeWorkflow, type Composition, type WorkflowComposition } from '../engine/strategy-engine.ts';
 import { sameAsset, stepInputs, stepOutput, type AssetIdentity } from '../engine/workflow-bindings.ts';
-import { platformFeeAmount } from '../platform-fee/policy.ts';
+import { feeOnTopOf } from '../platform-fee/networks.ts';
 import { recomposeWithCatalogs } from '../platform/recompose.ts';
 import { prepareHandoffCatalogs } from './binding.ts';
 import type { Owner } from './store.ts';
@@ -106,7 +106,7 @@ export function needsOf(work: Work, workflow: WorkflowComposition, namespace: st
     const brought = broughtBy(step);
     if (brought) coming.set(brought.key, (coming.get(brought.key) ?? 0n) + brought.units);
   }
-  if (feeOnTop) for (const [key, units] of sent) needs.set(key, needs.get(key)! + platformFeeAmount(units));
+  if (feeOnTop) for (const [key, units] of sent) needs.set(key, needs.get(key)! + feeOnTopOf(units, networkIdentity(key.slice(0, key.indexOf(':')))?.chain ?? ''));
   for (const { step, asset, units } of work.fees ?? []) {
     if (!Number.isInteger(step) || typeof asset !== 'string' || typeof units !== 'string' || !/^[0-9]{1,78}$/.test(units)) unreadable('COMMITMENTS_UNREADABLE');
     if (!asset.endsWith(':native') && (asset.startsWith('solana:') ? 'solana' : 'eip155') === namespace && !ENDED.has(stateOf(step))) needs.set(asset, (needs.get(asset) ?? 0n) + BigInt(units));

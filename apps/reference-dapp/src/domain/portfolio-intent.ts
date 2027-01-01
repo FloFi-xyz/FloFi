@@ -19,7 +19,8 @@
  * English and Portuguese in full, Spanish for its common forms. Pure: no network, clock, wallet or model.
  */
 import { PORTFOLIO_MAX_DAYS } from './portfolio-intelligence.ts';
-import { EVM_NETWORK_KEYS } from '@defi-workflow-engine/action-registry';
+import { EVM_NETWORK_KEYS, type EvmNetworkKey } from '@defi-workflow-engine/action-registry';
+import { AVALANCHE_REGISTERED, whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 export const PORTFOLIO_ASKS = Object.freeze(['TOTAL', 'OVERVIEW', 'BALANCE', 'HOLDINGS', 'NETWORKS', 'ALLOCATION', 'WALLETS', 'POSITIONS', 'DEBT', 'AVAILABLE', 'UNPRICED', 'FEES', 'BEST_RATE',
   'MOVERS', 'PERFORMANCE', 'PNL'] as const);
@@ -30,7 +31,7 @@ export const PORTFOLIO_ASKS = Object.freeze(['TOTAL', 'OVERVIEW', 'BALANCE', 'HO
  */
 export type PortfolioAskKind = (typeof PORTFOLIO_ASKS)[number];
 /** Keys of `domain/network-registry.ts`, as the snapshot writes them. */
-export const PORTFOLIO_NETWORKS = Object.freeze([...EVM_NETWORK_KEYS, 'solana', 'bitcoin'] as const);
+export const PORTFOLIO_NETWORKS: readonly (EvmNetworkKey | 'solana' | 'bitcoin')[] = Object.freeze([...EVM_NETWORK_KEYS, 'solana', 'bitcoin'] as const);
 export type PortfolioNetwork = (typeof PORTFOLIO_NETWORKS)[number];
 export const PORTFOLIO_EVM_NETWORKS: readonly PortfolioNetwork[] = EVM_NETWORK_KEYS;
 /** The protocols a snapshot reads, by the names it writes. */
@@ -228,10 +229,10 @@ export const namesOwnFunds = (raw: string): boolean => { const text = normalized
 // ── Which part ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const IN = '(?:on|in|at|across|from|na|no|nas|nos|da|do|das|dos|em|en|para a|rede|network|chain|la)';
 const NETWORK_WORDS: Readonly<Record<Exclude<PortfolioNetwork, 'bitcoin'>, string>> = {
-  ethereum: 'ethereum|etherium|etheruem|etereum|eth mainnet', base: 'base', 'arbitrum-one': 'arbitrum(?: one)?|arbitrun|arbritum|abitrum|arb (?:network|one|rede)|rede arb', robinhood: 'robinhood(?: chain)?|robinhod', solana: 'solana|solona|solna' };
+  ethereum: 'ethereum|etherium|etheruem|etereum|eth mainnet', base: 'base', 'arbitrum-one': 'arbitrum(?: one)?|arbitrun|arbritum|abitrum|arb (?:network|one|rede)|rede arb', robinhood: 'robinhood(?: chain)?|robinhod', avalanche: AVALANCHE_REGISTERED ? 'avalanche(?: c(?: |-)?chain)?|avalance|avalanch' : '(?!)', solana: 'solana|solona|solna' };
 /** "How much Ethereum do I have", "meu saldo de Solana": the coin of that network, not the network. */
 const COIN_OF = (names: string) => new RegExp(`(?<![a-z0-9])(?:how much|how many|quanto|quanta|cuanto|any|some|algum|alguma|de|of|my|meu|mi) (?:de )?(?:${names})(?![a-z0-9])(?! (?:wallets?|carteiras?|portfolio|network|chain|rede|positions?|posicoes|balances?|saldos?|holdings?|assets?|tokens?|ativos?|mainnet))`);
-const OTHER_NETWORKS: readonly (readonly [string, RegExp])[] = [['Optimism', w('optimism|op mainnet')], ['Polygon', w('polygon|matic')], ['BNB Chain', w('bsc|bnb chain|bnb|binance smart chain')], ['Avalanche', w('avalanche|avax')],
+const OTHER_NETWORKS: readonly (readonly [string, RegExp])[] = [['Optimism', w('optimism|op mainnet')], ['Polygon', w('polygon|matic')], ['BNB Chain', w('bsc|bnb chain|bnb|binance smart chain')], ...(AVALANCHE_REGISTERED ? [] : [['Avalanche', w('avalanche|avax')] as const]),
   ['Sui', w('sui')], ['Tron', w('tron')], ['zkSync', w('zksync')], ['Aptos', w('aptos')], ['Cardano', w('cardano')], ['Monad', w('monad')], ['Berachain', w('berachain')], ['HyperEVM', w('hyperevm')],
   ...(['Linea', 'Scroll', 'Blast', 'Mantle', 'Near', 'TON', 'Celo', 'Gnosis'] as const).map(name => [name, w(`${IN} ${name.toLowerCase()}`)] as const), ['Sepolia', w('sepolia')], ['Solana Devnet', w('devnet')], ['Testnet', w('testnets?')]];
 const PROTOCOL_WORDS: Readonly<Record<PortfolioProtocol, RegExp>> = { 'Aave V3': w('aave'), 'Uniswap V3': w('uniswap|uni v3'), 'Orca Whirlpools': w('orca|whirlpools?'), 'Meteora DLMM': w('meteora|dlmm'), 'Raydium CLMM': w('raydium'), 'Kamino Lend': w('kamino|klend'), 'Jupiter Lend': w('jupiter lend') };
@@ -259,10 +260,10 @@ function partsOf(raw: string, text: string): Parts {
   const slot = TOKEN_SLOT.exec(text), token = slot?.[1] ?? slot?.[2] ?? slot?.[3], named = new Set<string>(token ? [token] : []);
   const places = (token ? text.replace(slot![0], slot![0].replace(token, ' ')) : text).replace(/(?<![a-z])(?:com base (?:em|no|na|nos|nas)|em base (?:diaria|semanal|mensal))(?![a-z])/g, ' ');
   const networks: PortfolioNetwork[] = [], assets: string[] = token ? [token.toUpperCase()] : [], sepolia = w('sepolia|devnet|testnets?').test(places);
-  for (const key of ['ethereum', 'base', 'arbitrum-one', 'robinhood', 'solana'] as const) {
+  for (const key of ['ethereum', 'base', 'arbitrum-one', 'robinhood', 'solana', ...whereAvalanche('avalanche' as const)] as const) {
     const names = NETWORK_WORDS[key];
     if (!w(names).test(places) || sepolia) continue;
-    if ((key === 'ethereum' || key === 'solana') && COIN_OF(names).test(places)) assets.push(key === 'ethereum' ? 'ETH' : 'SOL'); else networks.push(key);
+    if ((key === 'ethereum' || key === 'solana' || key === 'avalanche') && COIN_OF(names).test(places)) assets.push(key === 'ethereum' ? 'ETH' : key === 'solana' ? 'SOL' : 'AVAX'); else networks.push(key);
   }
   if (w('evms?').test(places)) networks.push(...PORTFOLIO_EVM_NETWORKS);
   let bitcoin = false;

@@ -40,9 +40,9 @@ export function DevelopersPage({ language, consoleConfigured }: { language: Site
         </div>
       </section>
       <section className={styles.section} aria-labelledby="dev-decide">
-        <div className={`${styles.wrap} ${styles.split}`}>
+        <div className={`${styles.wrap} ${styles.stack}`}>
           <h2 id="dev-decide" className={styles.h2s}>{t.availabilityTitle}</h2>
-          <p className={styles.devAvailability}>{t.availability}</p>
+          <div className={styles.getGrid}>{t.availability.map(([title, body]) => <div key={title}><h3>{title}</h3><p>{body}</p></div>)}</div>
         </div>
       </section>
       <section className={`${styles.section} ${styles.soft}`} aria-labelledby="dev-flow">

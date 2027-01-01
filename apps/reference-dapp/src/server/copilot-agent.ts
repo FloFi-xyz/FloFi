@@ -64,7 +64,7 @@ import { joinedCards, yieldFailedText, yieldUnsourcedText, type YieldCard } from
 import { copilotNetworkRule, copilotSupportsSection } from './copilot-capabilities';
 import { networkScope } from './network-scope.ts';
 import { activeNetworkScope } from '../domain/network-scope';
-import { solanaLendingOffers, universalNames } from '../domain/authoring-capabilities';
+import { solanaLendingOffers, universalArrivals, universalNames } from '../domain/authoring-capabilities';
 import { ROUTER_NETWORK_OPTIONS } from '../domain/router-authoring';
 import { COPILOT_SERVER_LIMITS, CopilotServiceError, PUBLIC_CODES, addUsage, billingRequest, replyLanguageOf, requestContext, retryAfterSeconds,
   type BillingRequest, type CopilotHttpResponse, type CopilotLimiter, type CopilotModelSettings, type CopilotTelemetry, type CopilotTransport,
@@ -204,7 +204,7 @@ function withoutDates(line: string): string {
  */
 const SUPPORT_SAID: Readonly<Record<string, (surface: CopilotAgentSurface, line: string) => string | null>> = Object.freeze({
   '- AUTOMATION:': () => null, '- BRS:': brsLine, '- BRIDGE (Cross-chain Router):': () => null,
-  '- BRIDGE (universal Cross-chain Router):': () => `- BRIDGE (Cross-chain Router): any asset FloFi knows, between any two of ${universalNames('EN')} (mainnets, real funds).${arrivesAs()}`,
+  '- BRIDGE (universal Cross-chain Router):': () => `- BRIDGE (Cross-chain Router): any asset FloFi knows, between any two of ${universalNames('EN')}${universalArrivals('EN')} (mainnets, real funds).${arrivesAs()}`,
   '- SOLANA LENDING:': surface => `- SOLANA LENDING: SUPPLY, BORROW, REPAY, WITHDRAW on Solana (real funds) with Kamino Lend or Jupiter Lend, ${surface === 'WEB' ? 'as the user named it, else null' : 'only the one the user named (otherwise FloFi asks or compares, never picks)'}. ${solanaMarkets()}. A Jupiter Lend Earn deposit is never collateral; a Jupiter Lend Borrow vault takes SOL collateral and lends its own debt asset. ` +
     'All or half of a position is a share, which FloFi reads from the verified position.',
   '- SUPPLY, BORROW, REPAY, WITHDRAW on Aave V3': (_surface, line) => withoutDates(line), '- POSITION ': (_surface, line) => line.replace(/ Each operation is only prepared for .*$/, ''),

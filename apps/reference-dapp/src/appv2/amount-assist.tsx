@@ -71,7 +71,7 @@ export function AmountAssist({ network, token, tokenAddress, action, owner, evmO
   const follows = !source || dependent || workflowTouches(others, source);
   const balance = source && ours && !follows && !kept.failed && kept.portfolio ? amountBalance(kept.portfolio, source) : null;
   const ready = balance?.kind === 'READY' ? balance : null;
-  const feeOnTop = feeOnTopFor({ action });
+  const feeOnTop = feeOnTopFor({ action }, source?.chain);
   const shortcuts = ready && source ? amountShortcuts(ready.units, source, { feeOnTop }) : [];
   // A pick waiting for a fresh read of the same wallets: written only if its figure is still the same.
   const scope = JSON.stringify([nodeId, signer, source?.chain, source?.address, source?.decimals]);

@@ -9,7 +9,7 @@
  * how FloFi shows and reads it. `nativeCoinOf` is the one answer to "what coin is this network's", on every ecosystem.
  */
 import { EVM_NETWORKS, ETHEREUM_SEPOLIA, ROBINHOOD_CHAIN_TESTNET, SOLANA_DEVNET_CHAIN, type EvmNetworkKey } from '@defi-workflow-engine/action-registry';
-import { BITCOIN_MAINNET, evmNativeNetwork } from '@defi-workflow-engine/workflow-contracts';
+import { BITCOIN_MAINNET, evmNativeNetwork, whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 export const BITCOIN_MARK = '/brand/crypto/bitcoin.svg';
 
@@ -18,9 +18,9 @@ export type NetworkEnvironment = 'MAINNET' | 'TESTNET';
  * Copilot's network identifiers, in the order the model's schema lists them (the model reports one of these; FloFi decides support).
  * Each has exactly one registry entry below, which carries its name, environment, family and how a message names it.
  */
-export const COPILOT_NETWORK_IDS = Object.freeze(['BASE', 'BASE_SEPOLIA', 'ARBITRUM', 'ARBITRUM_SEPOLIA', 'ETHEREUM', 'ETHEREUM_SEPOLIA', 'SOLANA', 'SOLANA_DEVNET',
-  'ROBINHOOD', 'ROBINHOOD_TESTNET'] as const);
-export type CopilotNetworkId = (typeof COPILOT_NETWORK_IDS)[number];
+export type CopilotNetworkId = 'BASE' | 'BASE_SEPOLIA' | 'ARBITRUM' | 'ARBITRUM_SEPOLIA' | 'ETHEREUM' | 'ETHEREUM_SEPOLIA' | 'SOLANA' | 'SOLANA_DEVNET' | 'ROBINHOOD' | 'ROBINHOOD_TESTNET' | 'AVALANCHE';
+export const COPILOT_NETWORK_IDS: readonly CopilotNetworkId[] = Object.freeze<CopilotNetworkId[]>(['BASE', 'BASE_SEPOLIA', 'ARBITRUM', 'ARBITRUM_SEPOLIA', 'ETHEREUM', 'ETHEREUM_SEPOLIA', 'SOLANA', 'SOLANA_DEVNET',
+  'ROBINHOOD', 'ROBINHOOD_TESTNET', ...whereAvalanche('AVALANCHE' as const)]);
 export type NetworkIdentity = {
   /** Stable key; equal to the MCP strategy network id where one exists. */ readonly key: string;
   readonly chain: string; readonly name: string;
@@ -43,6 +43,7 @@ function evmMainnet(key: EvmNetworkKey, shown: Pick<NetworkIdentity, 'mark' | 'c
   const { chain, name, aliases, environment } = EVM_NETWORKS.named(key)!;
   return network({ key, chain, name, aliases, environment, catalog: true, ...shown });
 }
+const AVALANCHE_PROFILED = EVM_NETWORKS.named('avalanche') !== null;
 export const NETWORKS: readonly NetworkIdentity[] = Object.freeze([
   evmMainnet('base', { mark: '/brand/crypto/base.svg', copilot: 'BASE', family: 'base', mention: /\bbase\b(?![\s-]*sepolia)/i, chatName: /Base(?![\s-]*Sepolia)/ }),
   network({ key: 'base-sepolia', chain: 'eip155:84532', name: 'Base Sepolia', aliases: [], environment: 'TESTNET', mark: '/brand/crypto/base.svg', catalog: false,
@@ -65,6 +66,8 @@ export const NETWORKS: readonly NetworkIdentity[] = Object.freeze([
   network({ key: 'robinhood-testnet', chain: ROBINHOOD_CHAIN_TESTNET.chain, name: 'Robinhood Chain Testnet', aliases: ['Robinhood Testnet', 'Robinhood Chain Testnet (46630)'],
     environment: 'TESTNET', mark: '/brand/robinhood-avatar.jpg', catalog: false, copilot: 'ROBINHOOD_TESTNET', family: 'robinhood',
     mention: /\brobinhood[\s-]*(?:chain[\s-]*)?testnet\b/i, chatName: /Robinhood(?: Chain)? Testnet/ }),
+  // BUILD-FLOFI-AVALANCHE-001: no mark is recorded, so it shows the monogram. AVAX alone is the coin, never the network, and Fuji (its test network) is not this one.
+  ...(AVALANCHE_PROFILED ? [evmMainnet('avalanche', { mark: null, copilot: 'AVALANCHE', family: 'avalanche', mention: /\bavalanche\b(?![\s-]*fuji)/i, chatName: /Avalanche(?: C-Chain)?(?![\s-]*Fuji)/ })] : []),
 ]);
 /** Additional networks with presentation identities outside the catalog authoring grammar. */
 const NAMED_ONLY: readonly NetworkIdentity[] = Object.freeze([

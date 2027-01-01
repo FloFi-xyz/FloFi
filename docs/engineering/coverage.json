@@ -5059,6 +5059,30 @@
     "reference-compiler.kamino-deposit-accounts": {
       "path": "packages/reference-compiler/test/kamino-deposit-accounts.test.ts",
       "stage": "unit"
+    },
+    "action-registry.avalanche-network": {
+      "path": "packages/action-registry/test/avalanche-network.test.ts",
+      "stage": "unit"
+    },
+    "app.avalanche-network": {
+      "path": "apps/reference-dapp/src/avalanche-network.test.ts",
+      "stage": "unit"
+    },
+    "app.avalanche-off": {
+      "path": "apps/reference-dapp/src/avalanche-off.test.ts",
+      "stage": "unit"
+    },
+    "app.server.avalanche-runtime": {
+      "path": "apps/reference-dapp/src/server/avalanche-runtime.test.ts",
+      "stage": "unit"
+    },
+    "app.server.universal-router.avalanche-bridge": {
+      "path": "apps/reference-dapp/src/server/universal-router/avalanche-bridge.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.avalanche-chat": {
+      "path": "apps/reference-dapp/src/domain/avalanche-chat.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -5578,7 +5602,13 @@
     "reference-compiler.orca-wallet-fee",
     "app.server.copilot-price-history-tool",
     "app.components.execute-workspace",
-    "reference-compiler.kamino-deposit-accounts"
+    "reference-compiler.kamino-deposit-accounts",
+    "action-registry.avalanche-network",
+    "app.avalanche-network",
+    "app.avalanche-off",
+    "app.server.avalanche-runtime",
+    "app.server.universal-router.avalanche-bridge",
+    "app.domain.avalanche-chat"
   ],
   "modules": [
     {
@@ -6024,6 +6054,7 @@
       ],
       "sharedFinancialCore": true,
       "sources": [
+        "packages/action-registry/src/aave-v3-reserves-avalanche.generated.ts",
         "packages/action-registry/src/aave-v3-reserves.generated.ts",
         "packages/action-registry/src/aave-v3-testnet.ts",
         "packages/action-registry/src/lending-base-sepolia.ts",
@@ -6107,6 +6138,8 @@
         "packages/action-registry/src/asset-logo-rules.ts",
         "packages/action-registry/src/asset-logos.ts",
         "packages/action-registry/src/asset-registry.ts",
+        "packages/action-registry/src/avalanche-chain.ts",
+        "packages/action-registry/src/avalanche-token-list.ts",
         "packages/action-registry/src/base-assets.ts",
         "packages/action-registry/src/base-chain.ts",
         "packages/action-registry/src/base-token-list.ts",
@@ -6131,7 +6164,12 @@
         "action-registry.nora-brs",
         "app.domain.nora-brs",
         "action-registry.evm-network-profiles",
-        "app.network-onboarding"
+        "app.network-onboarding",
+        "action-registry.avalanche-network",
+        "app.avalanche-network",
+        "app.avalanche-off",
+        "app.server.avalanche-runtime",
+        "app.server.universal-router.avalanche-bridge"
       ],
       "gaps": [
         "Catalog/discovery and offline provider responses do not certify provider uptime or real execution."
@@ -6151,6 +6189,7 @@
         "packages/action-registry/src/jupiter-solana.ts",
         "packages/action-registry/src/solana-swap-runtimes.ts",
         "packages/action-registry/src/uniswap-v3-arbitrum.ts",
+        "packages/action-registry/src/uniswap-v3-avalanche.ts",
         "packages/action-registry/src/uniswap-v3-base-sepolia.ts",
         "packages/action-registry/src/uniswap-v3-base.ts",
         "packages/action-registry/src/uniswap-v3-catalog.ts",
@@ -6159,7 +6198,9 @@
         "packages/action-registry/src/uniswap-v3-robinhood.ts"
       ],
       "suites": [
+        "action-registry.avalanche-network",
         "action-registry.engineering-regression",
+        "app.server.avalanche-runtime",
         "app.server.base-swap",
         "reference-compiler.compile.fork",
         "reference-compiler.jupiter",
@@ -8791,7 +8832,8 @@
         "apps/reference-dapp/src/state/copilot-automation-calls.ts",
         "apps/reference-dapp/src/domain/schedule-fields.ts",
         "apps/reference-dapp/src/domain/price-series.ts",
-        "apps/reference-dapp/src/domain/automatic-mode.ts"
+        "apps/reference-dapp/src/domain/automatic-mode.ts",
+        "apps/reference-dapp/src/domain/automation-markets.ts"
       ],
       "suites": [
         "app.automations.boundaries",
@@ -8818,7 +8860,8 @@
         "app.domain.automation-deposit",
         "app.domain.schedule-fields",
         "app.domain.price-series",
-        "app.domain.automatic-mode"
+        "app.domain.automatic-mode",
+        "app.avalanche-network"
       ],
       "gaps": [
         "CONFIRM_EACH_TIME proposals are supported; automatic runs are certified against doubles only, and live execution is not certified."
@@ -12563,7 +12606,8 @@
         "apps/reference-dapp/src/server/admission-limiter.ts",
         "apps/reference-dapp/src/server/ordered-reads.ts",
         "apps/reference-dapp/src/server/portfolio-admission.ts",
-        "apps/reference-dapp/src/server/evm-rpc-configuration.ts"
+        "apps/reference-dapp/src/server/evm-rpc-configuration.ts",
+        "apps/reference-dapp/src/server/avalanche-mainnet.ts"
       ],
       "suites": [
         "action-registry.asset-registry",
@@ -12586,11 +12630,14 @@
         "app.server.ordered-reads",
         "app.app.portfolio-intelligence-action",
         "app.server.agentic-performance",
-        "app.network-onboarding"
+        "app.network-onboarding",
+        "app.server.avalanche-runtime",
+        "app.avalanche-network"
       ],
       "gaps": [
         "Catalog/discovery and offline provider responses do not certify provider uptime or real execution.",
-        "Dashboard position discovery has bounded fixture coverage. Public RPC availability, protocol positions outside the audited scan scope and configured USD feed availability remain separate acceptance gaps."
+        "Dashboard position discovery has bounded fixture coverage. Public RPC availability, protocol positions outside the audited scan scope and configured USD feed availability remain separate acceptance gaps.",
+        "BUILD-FLOFI-AVALANCHE-001: Avalanche C-Chain is certified on doubles and read-only public reads, and is not registered by default. No owner-signed transaction was made there, and no keyed endpoint was tried."
       ]
     },
     {
@@ -13916,6 +13963,7 @@
         "packages/workflow-contracts/src/evm-native.ts",
         "packages/workflow-contracts/src/execution-plan.ts",
         "packages/workflow-contracts/src/index.ts",
+        "packages/workflow-contracts/src/network-offer.ts",
         "packages/workflow-contracts/src/raw-json.ts",
         "packages/workflow-contracts/src/revision.ts",
         "packages/workflow-contracts/src/schemas.ts",
@@ -13937,7 +13985,10 @@
         "workflow-contracts.contracts",
         "workflow-contracts.revision-state",
         "workflow-contracts.evm-native",
-        "app.network-onboarding"
+        "app.network-onboarding",
+        "action-registry.avalanche-network",
+        "app.avalanche-off",
+        "app.domain.avalanche-chat"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -14341,27 +14392,28 @@
       ],
       "sharedFinancialCore": true,
       "sources": [
-        "apps/reference-dapp/src/platform-fee/activation.ts",
-        "apps/reference-dapp/src/platform-fee/ledger.ts",
-        "apps/reference-dapp/src/platform-fee/policy.ts",
-        "apps/reference-dapp/src/platform-fee/principal.ts",
         "apps/reference-dapp/backend/integrated-fee.ts",
+        "apps/reference-dapp/backend/platform-fee-api.ts",
+        "apps/reference-dapp/src/app/platform-fee-action.ts",
+        "apps/reference-dapp/src/components/platform-fee-line.tsx",
+        "apps/reference-dapp/src/domain/platform-fee-execution.ts",
         "apps/reference-dapp/src/domain/platform-fee-review.ts",
+        "apps/reference-dapp/src/platform-fee/activation.ts",
+        "apps/reference-dapp/src/platform-fee/authorization.ts",
+        "apps/reference-dapp/src/platform-fee/disclosure.ts",
         "apps/reference-dapp/src/platform-fee/integrated-leg.ts",
         "apps/reference-dapp/src/platform-fee/integrated-settlement.ts",
         "apps/reference-dapp/src/platform-fee/integrated.ts",
-        "packages/cloud-runtime/optional-migrations/0037_execution_origins_platform_fees.sql",
-        "docs/deploy/RELEASE-REVENUE-ORIGINS-0037.reversal.sql",
-        "apps/reference-dapp/src/platform-fee/authorization.ts",
-        "apps/reference-dapp/src/platform-fee/disclosure.ts",
+        "apps/reference-dapp/src/platform-fee/ledger.ts",
+        "apps/reference-dapp/src/platform-fee/networks.ts",
+        "apps/reference-dapp/src/platform-fee/policy.ts",
+        "apps/reference-dapp/src/platform-fee/principal.ts",
         "apps/reference-dapp/src/platform-fee/semantic-basis.ts",
         "apps/reference-dapp/src/platform-fee/settlement.ts",
         "apps/reference-dapp/src/platform-fee/single-flow.ts",
-        "apps/reference-dapp/backend/platform-fee-api.ts",
-        "apps/reference-dapp/src/app/platform-fee-action.ts",
         "apps/reference-dapp/src/state/platform-fee-settlement.ts",
-        "apps/reference-dapp/src/components/platform-fee-line.tsx",
-        "apps/reference-dapp/src/domain/platform-fee-execution.ts",
+        "docs/deploy/RELEASE-REVENUE-ORIGINS-0037.reversal.sql",
+        "packages/cloud-runtime/optional-migrations/0037_execution_origins_platform_fees.sql",
         "packages/cloud-runtime/optional-migrations/0038_platform_fee_authorizations.sql"
       ],
       "suites": [
@@ -14375,7 +14427,8 @@
         "app.domain.conversation-fee",
         "app.app.platform-fee-action",
         "app.state.platform-fee-settlement",
-        "app.components.platform-fee-line"
+        "app.components.platform-fee-line",
+        "app.domain.avalanche-chat"
       ],
       "gaps": [
         "Collection is integrated into the execution the owner signs (BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: Solana transfer and Jupiter swap legs, EVM EOA SwapRouter02 swaps, whole-workflow EIP-5792 batches and user operations); the separate settlement transfer is retired and only reconciled. Production activation needs the approved financial policy and the collection switch. Exercised with MOCKED loopback chains and contract doubles only; no public-network collection was run.",
@@ -15077,7 +15130,8 @@
         "apps/reference-dapp/src/domain/pegged-assets.ts",
         "apps/reference-dapp/src/domain/bitcoin-holdings.ts",
         "apps/reference-dapp/src/domain/spendable-balance.ts",
-        "apps/reference-dapp/src/server/wallet-holds.ts"
+        "apps/reference-dapp/src/server/wallet-holds.ts",
+        "apps/reference-dapp/src/domain/coin-words.ts"
       ],
       "suites": [
         "app.e2e.quiet-loading",
@@ -15104,7 +15158,9 @@
         "app.domain.spendable-balance",
         "app.server.wallet-holds.pg",
         "app.automations.commitments.pg",
-        "app.e2e.responsive-sections"
+        "app.e2e.responsive-sections",
+        "app.avalanche-network",
+        "app.domain.avalanche-chat"
       ],
       "gaps": [
         "BUILD-FLOFI-DEFI-INTELLIGENCE-001 (A): one portfolio snapshot for the chat, Telegram, MCP, the Portfolio page and conditions. Unit suites use scripted chains, prices and index answers and closed replay in the browser; no live RPC, Alchemy index or price read is verified from this build.",

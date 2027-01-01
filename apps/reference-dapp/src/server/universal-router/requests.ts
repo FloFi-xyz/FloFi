@@ -4,7 +4,7 @@
  * (native, or a contract/mint with its decimals and display symbol), an amount in base units, the slippage bound, optional owner and
  * recipient for owner-specific quotes, optional provider subset. Everything is re-validated here; nothing is trusted.
  */
-import { canonicalUniversalAddress, UNIVERSAL_NETWORKS, UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS, UNIVERSAL_ROUTING_PROVIDERS, universalAmountCeiling, universalToken,
+import { canonicalUniversalAddress, UNIVERSAL_NETWORKS, UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS, UNIVERSAL_ROUTING_PROVIDERS, universalAmountCeiling, universalDestinationAccepts, universalToken,
   type UniversalNetworkKey, type UniversalRoutingProvider, type UniversalToken } from '@defi-workflow-engine/workflow-contracts';
 import type { DiscoveryRequest } from './discovery.ts';
 
@@ -37,7 +37,9 @@ export function parseDiscoveryRequest(value: unknown): DiscoveryRequest & { read
     ? value.providers as UniversalRoutingProvider[] : fail('UNIVERSAL_REQUEST_PROVIDERS_INVALID');
   if (value.recommendSlippage !== undefined && (value.recommendSlippage !== true || providers.length !== 1 || providers[0] !== 'relay'))
     return fail('UNIVERSAL_REQUEST_SLIPPAGE_INVALID');
-  return { source, destination, inputToken: token(source, value.inputToken), outputToken: token(destination, value.outputToken), amount: value.amount,
+  const outputToken = token(destination, value.outputToken);
+  if (!universalDestinationAccepts(destination.key, outputToken.address)) return fail('UNIVERSAL_OUTPUT_ASSET_UNSUPPORTED');
+  return { source, destination, inputToken: token(source, value.inputToken), outputToken, amount: value.amount,
     slippageBps: value.slippageBps as number, providers, ...value.recommendSlippage === true ? { recommendSlippage: true } : {},
     ...value.owner !== undefined ? { owner: canonicalUniversalAddress(source, value.owner, 'UNIVERSAL_REQUEST_OWNER_INVALID') } : {},
     ...value.recipient !== undefined ? { recipient: canonicalUniversalAddress(destination, value.recipient, 'UNIVERSAL_REQUEST_RECIPIENT_INVALID') } : {} };
