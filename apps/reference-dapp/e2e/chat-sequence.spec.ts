@@ -159,7 +159,8 @@ test('Swap → Swap funded by the first: each step simulated, confirmed, signed 
   await expect(second.locator('[data-sequence-state="COMPLETED"]')).toContainText('Completed · 0.0005 WETH received');
   await expect(second.locator('[data-sequence-state="CURRENT"]')).toContainText('0.0005 WETH');
   await expect(page.locator('.canvas-sequence-note')).toContainText(ROLLBACK_SHELL ? 'Step 2 of 2: Swap.' : 'Step 2 of 2: Swap');
-  await expect(second.locator('[data-sequence-state="CURRENT"]')).toContainText('Uses 0.0005 WETH from step 1');
+  // KAN-158: step 1 delivered less than step 2 was asked to spend, and the Review says so with both figures.
+  await expect(second.locator('[data-sequence-state="CURRENT"]')).toContainText('You asked for 0.001 WETH. Step 1 left 0.0005 WETH, so this step uses 0.0005 WETH.');
   // The canonical workflow is unchanged: the bound amount is the step's runtime input, never an edit of the owner's workflow.
   expect(JSON.stringify(JSON.parse(await readWorkflowIr(page)))).toBe(authored);
   await executeStep(page, owner, 2, 2);
@@ -200,8 +201,11 @@ test('P0 hotfix: step 2 continues in Execute without the Simulate stage; N of N 
   const stepCards = workspace.locator('.simulation-workflow-canvas .composer-card');
   await expect(stepCards.first()).toContainText('You received'); await expect(stepCards.first()).toContainText('0.0005');
   await expect(next).toHaveAttribute('data-continuation-status', 'READY', { timeout: 45_000 });
-  // What step 2 will sign is one press away beside its button; the card beside the Canvas does not say it again.
-  await expect(page.locator('.execution-navigation')).not.toContainText('0.0005');
+  // What step 2 will sign is one press away beside its button; the card beside the Canvas does not say it again. KAN-158: what it does say, once and before
+  // the signature, is that the step spends less than was asked.
+  const panel = page.locator('.execution-navigation'), reduced = panel.locator('[data-funding-reduced]');
+  await expect(reduced).toHaveText('You asked for 0.001 WETH. Step 1 left 0.0005 WETH, so this step uses 0.0005 WETH.'); await expect(reduced).toBeVisible();
+  expect((await panel.innerText()).replace(await reduced.innerText(), '')).not.toContain('0.0005');
   const { details, close } = await signingDetails(page);
   await expect(details).toContainText('0.0005 WETH'); await expect(details).toContainText('Minimum you receive');
   await close();
