@@ -44,6 +44,8 @@
       "apps/reference-dapp/src/components/schedule-fields*",
       "apps/reference-dapp/src/domain/schedule-fields*",
       "apps/reference-dapp/src/domain/price-series*",
+      "apps/reference-dapp/src/domain/price-history-text*",
+      "apps/reference-dapp/src/server/copilot-price-history*",
       "apps/reference-dapp/src/domain/backtest*",
       "apps/reference-dapp/src/domain/buy-rule*",
       "apps/reference-dapp/src/domain/value-curve*",
