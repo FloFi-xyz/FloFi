@@ -33,6 +33,7 @@ import { factNumbers, groundedProse } from './grounding';
 import { contextCard, contextKey, operationalState, preparedAmounts, redactCard } from './operational-state';
 import { parseTurnMetrics, turnMetrics } from './turn-metrics';
 import { registerFixtureCatalogs, resetNetworkCatalogs } from './intelligence.test-harness';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 beforeAll(registerFixtureCatalogs);
 afterAll(() => { resetNetworkCatalogs(); setActiveNetworkScope(null); });
@@ -43,7 +44,7 @@ const BENEFICIARY = '0x1111111111111111111111111111111111111111';
 describe('Capability API: one registry-driven view per network', () => {
   it('the public scope lists mainnets only, each action from the canonical examples, with code facts from the execution registry', () => {
     const profiles = networkCapabilityProfiles('PUBLIC_MAINNET');
-    expect(profiles.map(profile => profile.key)).toEqual(['base', 'arbitrum-one', 'ethereum', 'solana', 'robinhood']);
+    expect(profiles.map(profile => profile.key)).toEqual(['base', 'arbitrum-one', 'ethereum', 'solana', 'robinhood', ...whereAvalanche('avalanche')]);
     expect(profiles.every(profile => profile.environment === 'MAINNET' && profile.availability === 'PUBLIC' && profile.realFunds)).toBe(true);
     const rows = codeCapabilities('PUBLIC_MAINNET');
     for (const profile of profiles) for (const action of profile.actions) {
@@ -53,7 +54,7 @@ describe('Capability API: one registry-driven view per network', () => {
       expect(action.eligibility.deployment).toBe('DECIDED_BY_RUNTIME_AT_REVIEW');
       expect(action.requiredParameters.length).toBeGreaterThan(0);
     }
-    expect(universalBridgeNetworks('PUBLIC_MAINNET')).toEqual(['base', 'arbitrum-one', 'ethereum', 'solana', 'robinhood']);
+    expect(universalBridgeNetworks('PUBLIC_MAINNET')).toEqual(['base', 'arbitrum-one', 'ethereum', 'solana', 'robinhood', ...whereAvalanche('avalanche')]);
   });
   it('engineering certification keeps test networks, marked engineering-only; the public product never offers them', () => {
     const engineering = networkCapabilityProfiles('ENGINEERING');
@@ -77,7 +78,7 @@ describe('Capability API: one registry-driven view per network', () => {
     expect(base.actions.find(action => action.action === 'repay')!.limitations).toContain('PARTIAL_AMOUNTS_ONLY');
     // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (intended change): Solana lends through Kamino Lend / Jupiter Lend; its supply names the protocol, not a
     // beneficiary, and lists its own assets and protocols (the partial-only amount rule is Aave V3's).
-    expect(networksWith('PUBLIC_MAINNET', 'supply')).toEqual(['Base', 'Arbitrum One', 'Ethereum', 'Solana']);
+    expect(networksWith('PUBLIC_MAINNET', 'supply')).toEqual(['Base', 'Arbitrum One', 'Ethereum', 'Solana', ...whereAvalanche('Avalanche')]);
     const solana = networkCapabilityProfile('PUBLIC_MAINNET', 'solana')!.actions.find(action => action.action === 'supply')!;
     expect(solana.requiredParameters).toEqual(['network', 'protocol', 'asset', 'amount']);
     expect(solana.assets).toEqual({ kind: 'LISTED', symbols: ['SOL', 'USDC', 'USDT'] });
@@ -137,7 +138,7 @@ describe('goal planner: registry-driven steps, reasons and honest refusals', () 
       .toMatchObject({ kind: 'PLAN', reasons: expect.arrayContaining(['FASTEST_NOT_SELECTABLE']) });
   });
   it('supply: the market network first, a same-asset funded supply capped by the user\'s amount, or the user\'s own cap after a conversion', () => {
-    expect(planGoal(goal({ asset: 'USDC' }, { use: 'SUPPLY' }), scope)).toEqual({ kind: 'NEEDS', field: 'targetNetwork', options: ['Base', 'Arbitrum One', 'Ethereum'] });
+    expect(planGoal(goal({ asset: 'USDC' }, { use: 'SUPPLY' }), scope)).toEqual({ kind: 'NEEDS', field: 'targetNetwork', options: ['Base', 'Arbitrum One', 'Ethereum', ...whereAvalanche('Avalanche')] });
     expect(planGoal(goal({ network: 'base', asset: 'USDC', amount: '10' }, { network: 'base', use: 'SUPPLY' }), scope))
       .toMatchObject({ kind: 'PLAN', steps: [{ action: 'supply', amount: '10', fundedBy: null }] });
     expect(planGoal(goal({ network: 'base', asset: 'USDC', amount: '10' }, { network: 'arbitrum-one', use: 'SUPPLY' }), scope)).toMatchObject({ kind: 'PLAN',

@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { createBaseSepoliaReviewContext } from '@defi-workflow-engine/reference-linter';
 import { editorReducer, initialEditor } from './editor';
-import { projectSimulation, simulationError, type SimulationSource } from './simulation-presentation';
+import { CHARGED_FEE_LABEL, projectSimulation, simulationError, type SimulationSource } from './simulation-presentation';
 import { MATERIAL_STEP_DETAILS } from '../components/conversation-cards';
 import { translate } from '../i18n/translate';
 import { projectExecutionEvidence } from './execution-evidence';
@@ -48,6 +48,8 @@ describe('Kora network fee in the Review', () => {
       token: { program: 'spl-token' }, gas: payment, platformFee: { amount: '80000' } } } }), now);
     const details = result.steps[0]!.details;
     expect(details).toContainEqual({ label: 'Recipient receives', value: '10 USDC' });
+    // BUILD-FLOFI-AVALANCHE-RPC-FEE-ALIGNMENT-001 (P03): FloFi's own fee is named with its amount, apart from the network's.
+    expect(details.filter(d => d.label === CHARGED_FEE_LABEL)).toEqual([{ label: 'FloFi fee (0.80%)', value: '0.08 USDC', amount: 'up' }]);
     expect(details.filter(d => MATERIAL_STEP_DETAILS.includes(d.label))).toContainEqual(symbol === 'USDC'
       ? { label: 'Total from your wallet', value: '10.0831 USDC', amount: 'up' }
       : { label: 'Transfer and FloFi fee', value: '10.08 USDC', amount: 'up' });

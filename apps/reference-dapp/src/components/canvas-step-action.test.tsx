@@ -174,8 +174,11 @@ describe('Execute with the V2 Canvas on screen', () => {
   it('a next step keeps what its own Review states before the wallet, and only that', () => {
     const base = data([{ step: 'swap', state: 'CONFIRMED' }]), recipient = '0x' + 'b'.repeat(40);
     delete base.progress;
-    const step = (status: 'READY' | 'SIMULATING' | 'SIMULATE', reason: string | null = null) => show(createElement(ExecuteWorkspace, { ...base, stepAction: status === 'SIMULATING' ? null : { ...stepAction, reviewFirst: status === 'READY' },
-      continuation: { current: 2, total: 2, action: 'Bridge', network: 'Ethereum → Base', spends: '4 USDC', receives: '3.98 USDC', previous: { number: 1, delivered: '4 USDC' }, payer: '0x' + 'c'.repeat(40), recipient: { address: recipient, own: true }, status, reason } }));
+    const step = (status: 'READY' | 'SIMULATING' | 'SIMULATE', reason: string | null = null, reduced: { from: number; bound: string; cap: string } | null = null) => show(createElement(ExecuteWorkspace, { ...base, stepAction: status === 'SIMULATING' ? null : { ...stepAction, reviewFirst: status === 'READY' },
+      continuation: { current: 2, total: 2, action: 'Bridge', network: 'Ethereum → Base', spends: '4 USDC', receives: '3.98 USDC', previous: { number: 1, delivered: '4 USDC' }, payer: '0x' + 'c'.repeat(40), recipient: { address: recipient, own: true }, status, reason, reduced } }));
+    // KAN-158: a step ready to sign that spends less than was asked says so beside the cards, once, without opening its details.
+    const less = step('READY', null, { from: 1, bound: '4 USDC', cap: '5 USDC' }); expect(less.match(/data-funding-reduced/g)).toHaveLength(1);
+    expect(less).toContain('You asked for 5 USDC. Step 1 left 4 USDC, so this step uses 4 USDC.'); expect(step('READY')).not.toContain('data-funding-reduced');
     const ready = step('READY');
     // BUILD-FLOFI-WORKFLOW-STATE-ISOLATION-001: its amounts are on its card and one press away beside the button; the panel does not say them again.
     expect(ready.match(/ROUND/g)).toHaveLength(1); expect(ready).toContain('aria-label="What you will sign"');

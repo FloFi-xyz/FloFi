@@ -10,6 +10,12 @@
  */
 import type { SiteLanguage } from './site-language';
 
+/**
+ * `value` where this build offers Avalanche (`NEXT_PUBLIC_FLOFI_AVALANCHE=on`, the switch of `network-offer.ts` in workflow-contracts, read here so the public pages do not load the registries): the site
+ * names the network from the release that turns it on, and never before.
+ */
+export const onAvalanche = <T>(...value: readonly T[]): readonly T[] => process.env.NEXT_PUBLIC_FLOFI_AVALANCHE === 'on' ? value : [];
+
 export const SITE_LINKS = {
   x: 'https://x.com/FloFi_xyz',
   discord: 'https://discord.gg/36rEhdUa',
@@ -47,7 +53,7 @@ const PT = {
     asks: ['Trocar', 'Mudar de rede', 'Depositar na Aave', 'Adicionar liquidez', 'Transferir'],
     askLabel: (ask: string) => `Experimentar: ${ask}`,
     soonAsk: 'Comprar toda sexta', soon: 'Em breve',
-    networksLabel: 'Em 6 redes', receiveOnly: 'só recebe BTC nativo', bitcoinSends: 'envia e recebe BTC nativo', channelsLabel: 'No app, no chat e na sua IA',
+    networksLabel: `Em ${6 + onAvalanche('').length} redes`, receiveOnly: 'só recebe BTC nativo', bitcoinSends: 'envia e recebe BTC nativo', channelsLabel: 'No app, no chat e na sua IA',
     channels: [['App FloFi', 'Beta'], ['Claude e ChatGPT', 'Beta'], ['Telegram', 'Conforme acesso'], ['API e SDK', 'Acesso limitado']],
     safetyTitle: ['A decisão é', 'sempre', 'sua.'],
     safety: ['Suas chaves ficam com você.', 'Rede, saldo e permissões conferidos antes.', 'Cada passo acompanhado até o fim.'],
@@ -64,7 +70,7 @@ const PT = {
       { title: 'Sobre a FloFi', items: [
         ['what', 'O que é a FloFi?', 'Um jeito de usar DeFi falando. Você diz o que quer fazer com as suas criptos, a FloFi monta os passos entre apps e redes, simula, e você revisa e assina com a sua carteira.'],
         ['who', 'Para quem é a FloFi?', 'Para quem já usa DeFi e quer gastar menos tempo pulando entre apps, redes e telas. Ajuda saber o que você quer fazer; a FloFi cuida do caminho.'],
-        ['cost', 'Quanto custa?', 'Você paga as taxas da rede (gás) e, quando aplicável, as do protocolo ou provedor. A política da FloFi prevê uma taxa de 0,80% sobre os fundos elegíveis que você acrescenta a um fluxo concluído com sucesso. Quando cobrada, ela entra na mesma transação que você assina, sem pagamento separado: sai do valor de uma troca ou de um depósito, ou é somada a uma transferência para que o destinatário receba o valor exato. No momento, a FloFi não cobra essa taxa. A revisão mostra os custos estimados e a taxa da FloFi, e se ela é cobrada, antes de você autorizar.'],
+        ['cost', 'Quanto custa?', 'Você paga as taxas da rede (gás) e, quando aplicável, as do protocolo ou provedor. A taxa da FloFi é de 0,80% do valor elegível que você coloca, e só vale nas operações em que a cobrança está disponível. Ela entra na própria transação da operação: sai do valor de uma troca ou de um depósito, ou é somada a uma transferência para que o destinatário receba o valor exato. Quando há taxa da FloFi, a revisão mostra o valor antes de você autorizar.'],
       ] },
       { title: 'Segurança', items: [
         ['custody', 'A FloFi guarda minhas chaves ou meu dinheiro?', 'Não. Suas chaves e seus fundos ficam na sua carteira. Toda transação passa por ela.'],
@@ -73,7 +79,7 @@ const PT = {
         ['simulation', 'A simulação garante o resultado?', 'Não. Ela mostra o que deve acontecer com os dados do momento. Preço e resultado podem mudar até a transação entrar na rede.'],
       ] },
       { title: 'Como usar', items: [
-        ['networks', 'Quais redes a FloFi usa?', 'Ethereum, Base, Arbitrum, Robinhood Chain e Solana. E Bitcoin como destino: você recebe BTC nativo a partir delas.'],
+        ['networks', 'Quais redes a FloFi usa?', `Ethereum, Base, Arbitrum, Robinhood Chain e Solana. E Bitcoin como destino: você recebe BTC nativo a partir delas.${onAvalanche(' Na Avalanche: trocas, transferências, Aave e USDC recebido das outras redes.').join('')}`],
         ['today', 'O que dá para pedir hoje?', 'Trocar, mudar de rede (inclusive entre EVM e Solana), transferir, depositar USDC na Aave e adicionar liquidez na Uniswap ou na Orca. Dá para juntar mais de um passo no mesmo pedido.'],
         ['wallet', 'Preciso de carteira?', 'Para explorar, não. Para assinar, use sua conta FloFi ou uma carteira EVM ou Solana.'],
         ['stuck', 'E se algo travar no meio?', 'Você vê o status de cada passo. Os passos já concluídos ficam concluídos, e você retoma de onde parou.'],
@@ -98,13 +104,14 @@ const PT = {
       ['Acompanhe', 'Veja cada passo, retome se algo travar e confira o resultado.'],
     ],
     todayTitle: 'O que dá para fazer hoje.',
-    todayBody: 'Leve ativos de uma rede para outra entre as 5 redes, inclusive entre EVM e Solana, e receba BTC nativo no Bitcoin.',
+    todayBody: `Leve ativos de uma rede para outra entre as 5 redes, inclusive entre EVM e Solana, e receba BTC nativo no Bitcoin${onAvalanche(' ou USDC na Avalanche').join('')}.`,
     tableHead: ['Rede', 'Trocar', 'Levar para outra rede', 'Transferir', 'Emprestar (USDC)', 'Liquidez'],
     tableRows: [
       ['Ethereum', 'Uniswap', 'Sim', 'Sim', 'Aave', 'Uniswap'],
       ['Base', 'Uniswap', 'Sim', 'Sim', 'Aave', 'Uniswap'],
       ['Arbitrum', 'Uniswap', 'Sim', 'Sim', 'Aave', 'Uniswap'],
       ['Robinhood Chain', 'Uniswap, com ações tokenizadas', 'Sim', 'Sim', '—', 'Uniswap'],
+      ...onAvalanche(['Avalanche', 'Uniswap', 'Só receber USDC', 'Sim', 'Aave', '—']),
       ['Solana', 'Jupiter', 'Sim', 'SOL e tokens SPL', '—', 'Orca (SOL/USDC)'],
       ['Bitcoin', '—', 'Só receber BTC nativo', '—', '—', '—'],
     ],
@@ -122,7 +129,7 @@ const PT = {
     terminalTitle: 'API v1 · Descoberta e sandbox',
     productTitle: 'O que a FloFi suporta',
     product: [
-      ['Redes e operações', 'Base, Arbitrum One, Ethereum, Solana e Robinhood Chain. Swaps e transferências com ativos compatíveis, bridges em rotas registradas, lending Aave V3 em Base, Arbitrum One e Ethereum, e liquidez em pools Uniswap V3 e Orca compatíveis. Avalanche C-Chain está implementada e ainda não foi ativada.', '/docs/supported-networks'],
+      ['Redes e operações', `Base, Arbitrum One, Ethereum, Solana e Robinhood Chain. Swaps e transferências com ativos compatíveis, bridges em rotas registradas, lending Aave V3 em Base, Arbitrum One e Ethereum, e liquidez em pools Uniswap V3 e Orca compatíveis.${onAvalanche('').length ? ' Na Avalanche C-Chain: transferências, swaps, lending Aave V3 e USDC recebido por bridge.' : ' Avalanche C-Chain está implementada e ainda não foi ativada.'}`, '/docs/supported-networks'],
       ['Workflows e acompanhamento', 'Combine etapas compatíveis no app e acompanhe o progresso, o histórico e as evidências de reconciliação. A consulta de posições DeFi cobre carteiras verificadas e protocolos registrados. Automações e Guardians avisam e preparam propostas, e o usuário autoriza cada uma.', '/docs/execution-verification'],
       ['Carteiras, confirmações e taxas', 'A FloFi pode agrupar etapas quando a rede, a carteira e as operações permitem. Outras rotas pedem confirmações em sequência ou assinaturas adicionais. A revisão mostra as estimativas ou os limites de taxa disponíveis. Pagar em tokens depende da rota, da carteira e do provedor.', '/docs/wallet-authorization'],
     ],
@@ -217,7 +224,7 @@ const EN: Copy = {
     asks: ['Swap', 'Change networks', 'Deposit on Aave', 'Add liquidity', 'Transfer'],
     askLabel: (ask: string) => `Try it: ${ask}`,
     soonAsk: 'Buy every Friday', soon: 'Coming soon',
-    networksLabel: 'On 6 networks', receiveOnly: 'receives native BTC only', bitcoinSends: 'sends and receives native BTC', channelsLabel: 'In the app, in chat and in your AI',
+    networksLabel: `On ${6 + onAvalanche('').length} networks`, receiveOnly: 'receives native BTC only', bitcoinSends: 'sends and receives native BTC', channelsLabel: 'In the app, in chat and in your AI',
     channels: [['FloFi app', 'Beta'], ['Claude and ChatGPT', 'Beta'], ['Telegram', 'Subject to access'], ['API and SDK', 'Limited access']],
     safetyTitle: ['The decision is', 'always', 'yours.'],
     safety: ['Your keys stay with you.', 'Network, balance and permissions checked first.', 'Every step tracked to the end.'],
@@ -234,7 +241,7 @@ const EN: Copy = {
       { title: 'About FloFi', items: [
         ['what', 'What is FloFi?', 'A way to use DeFi by talking. You say what you want to do with your crypto, FloFi builds the steps across apps and networks, simulates them, and you review and sign with your own wallet.'],
         ['who', 'Who is FloFi for?', 'For people who already use DeFi and want to spend less time jumping between apps, networks and screens. It helps to know what you want to do; FloFi handles the route.'],
-        ['cost', 'How much does it cost?', 'You pay network fees (gas) and any applicable protocol or provider fees. FloFi’s policy sets a 0.80% fee on eligible funds you add to a successfully completed workflow. When charged, it is part of the same transaction you sign, with no separate payment: taken from a swap or deposit amount, or added on top of a transfer so the recipient receives the exact amount. FloFi is not currently collecting this fee. The review shows estimated costs and the FloFi fee, and whether it is charged, before you authorize.'],
+        ['cost', 'How much does it cost?', 'You pay network fees (gas) and any applicable protocol or provider fees. FloFi’s fee is 0.80% of the eligible amount you put in, and applies only to operations where it can be charged. It is part of the operation’s own transaction: taken from a swap or deposit amount, or added on top of a transfer so the recipient receives the exact amount. When there is a FloFi fee, the review shows the amount before you authorize.'],
       ] },
       { title: 'Security', items: [
         ['custody', 'Does FloFi hold my keys or my money?', 'No. Your keys and your funds stay in your wallet. Every transaction goes through it.'],
@@ -243,7 +250,7 @@ const EN: Copy = {
         ['simulation', 'Does the simulation guarantee the result?', 'No. It shows what should happen with the data at that moment. Price and result can change until the transaction lands on the network.'],
       ] },
       { title: 'Using FloFi', items: [
-        ['networks', 'Which networks does FloFi support?', 'Ethereum, Base, Arbitrum, Robinhood Chain and Solana. And Bitcoin as a destination: you receive native BTC from them.'],
+        ['networks', 'Which networks does FloFi support?', `Ethereum, Base, Arbitrum, Robinhood Chain and Solana. And Bitcoin as a destination: you receive native BTC from them.${onAvalanche(' On Avalanche: swaps, transfers, Aave and USDC received from the other networks.').join('')}`],
         ['today', 'What can I ask for today?', 'Swap, change networks (including between EVM and Solana), transfer, deposit USDC on Aave and add liquidity on Uniswap or Orca. You can combine more than one step in the same request.'],
         ['wallet', 'Do I need a wallet?', 'Not to explore. To sign, use your FloFi account or an EVM or Solana wallet.'],
         ['stuck', 'What if something gets stuck halfway?', 'You see the status of every step. Finished steps stay finished, and you pick up where you left off.'],
@@ -268,13 +275,14 @@ const EN: Copy = {
       ['Follow along', 'See every step, resume if something gets stuck and check the result.'],
     ],
     todayTitle: 'What you can do today.',
-    todayBody: 'Bridges between all 5 networks, including between EVM and Solana, and native BTC delivered to Bitcoin.',
+    todayBody: `Bridges between ${onAvalanche('').length ? '' : 'all '}5 networks, including between EVM and Solana, and native BTC delivered to Bitcoin${onAvalanche(' or USDC to Avalanche').join('')}.`,
     tableHead: ['Network', 'Swap', 'Move to another network', 'Transfer', 'Lend (USDC)', 'Liquidity'],
     tableRows: [
       ['Ethereum', 'Uniswap', 'Yes', 'Yes', 'Aave', 'Uniswap'],
       ['Base', 'Uniswap', 'Yes', 'Yes', 'Aave', 'Uniswap'],
       ['Arbitrum', 'Uniswap', 'Yes', 'Yes', 'Aave', 'Uniswap'],
       ['Robinhood Chain', 'Uniswap, with tokenized stocks', 'Yes', 'Yes', '—', 'Uniswap'],
+      ...onAvalanche(['Avalanche', 'Uniswap', 'Receive USDC only', 'Yes', 'Aave', '—']),
       ['Solana', 'Jupiter', 'Yes', 'SOL and SPL tokens', '—', 'Orca (SOL/USDC)'],
       ['Bitcoin', '—', 'Receive native BTC only', '—', '—', '—'],
     ],
@@ -292,7 +300,7 @@ const EN: Copy = {
     terminalTitle: 'API v1 · Discovery and sandbox',
     productTitle: 'What FloFi supports',
     product: [
-      ['Networks and operations', 'Base, Arbitrum One, Ethereum, Solana and Robinhood Chain. Swaps and transfers with supported assets, bridges on registered routes, Aave V3 lending on Base, Arbitrum One and Ethereum, and liquidity in supported Uniswap V3 and Orca pools. Avalanche C-Chain is implemented and not active yet.', '/docs/supported-networks'],
+      ['Networks and operations', `Base, Arbitrum One, Ethereum, Solana and Robinhood Chain. Swaps and transfers with supported assets, bridges on registered routes, Aave V3 lending on Base, Arbitrum One and Ethereum, and liquidity in supported Uniswap V3 and Orca pools.${onAvalanche('').length ? ' On Avalanche C-Chain: transfers, swaps, Aave V3 lending and USDC received by bridge.' : ' Avalanche C-Chain is implemented and not active yet.'}`, '/docs/supported-networks'],
       ['Workflows and tracking', 'Combine compatible steps in the app and follow progress, history and reconciliation evidence. DeFi position scans cover verified wallets and registered protocols. Automations and Guardians alert and prepare proposals, and the user authorizes each one.', '/docs/execution-verification'],
       ['Wallets, confirmations and fees', 'FloFi can group steps when the network, wallet and operations support it. Other routes require sequential confirmations or additional signatures. Review shows available fee estimates or limits. Paying in tokens depends on the route, wallet and provider.', '/docs/wallet-authorization'],
     ],
@@ -374,6 +382,7 @@ export const SITE_NETWORKS = [
   { name: 'Base', mark: '/brand/crypto/base.svg', href: 'https://base.org/', glyph: false, receiveOnly: false },
   { name: 'Arbitrum', mark: '/brand/crypto/arbitrum.png', href: 'https://arbitrum.io/', glyph: false, receiveOnly: false },
   { name: 'Robinhood Chain', mark: '/brand/robinhood-avatar.jpg', href: 'https://robinhood.com/us/en/chain/', glyph: false, receiveOnly: false },
+  ...onAvalanche({ name: 'Avalanche', mark: '/brand/crypto/avalanche.png', href: 'https://www.avax.network/', glyph: false, receiveOnly: false } as const),
   { name: 'Solana', mark: '/brand/crypto/solana.svg', href: 'https://solana.com/', glyph: true, receiveOnly: false },
   { name: 'Bitcoin', mark: '/brand/crypto/bitcoin.svg', href: 'https://bitcoin.org/', glyph: false, receiveOnly: true },
 ] as const;

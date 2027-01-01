@@ -7,6 +7,7 @@ import { handleMcpRequest, MCP_MAX_BODY_BYTES } from './gateway';
 import { credential, digest, gatewayEnv, memoryLogger, session } from './gateway.test-harness';
 import { MCP_TOOL_NAMES } from './tools';
 import { STRATEGY_EXAMPLES } from '../engine/strategy-examples';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 const OWNER = '0x1111111111111111111111111111111111111111';
 const BRIDGE = { action: 'bridge', sourceNetwork: 'base-sepolia', destinationNetwork: 'arbitrum-sepolia', asset: 'USDC', amount: '5', routing: 'auto' };
@@ -127,7 +128,7 @@ describe('BUILD-MCP-001 gateway: protocol and tool surface', () => {
     const call = await client().request('tools/call', { name: 'get_supported_networks', arguments: {} }, { modern: true });
     // BUILD-RH-002 adds Robinhood Chain mainnet (`robinhood`); BUILD-SOLANA-TRANSFER-UX-001 its testnet (`robinhood-testnet`, native self-transfer).
     expect((call.result as { structuredContent: { networks: { id: string }[] } }).structuredContent.networks.map(network => network.id)).toContain('robinhood-testnet');
-    expect((call.result as { structuredContent: { networks: unknown[] } }).structuredContent.networks.length).toBe(11);
+    expect((call.result as { structuredContent: { networks: unknown[] } }).structuredContent.networks.length).toBe(11 + whereAvalanche('avalanche').length);
   });
 
   it('exposes no input field for calldata, contract targets, chain ids, keys, signatures or transactions', async () => {

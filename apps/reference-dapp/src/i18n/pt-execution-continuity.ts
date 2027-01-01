@@ -55,6 +55,11 @@ export const portugueseExecutionContinuity: Readonly<Record<string, string>> = {
   'The bridge then runs through its own review: its token approval and its deposit may each ask your wallet once more.':
     'A ponte então passa pela própria revisão: a aprovação do token e o depósito podem pedir, cada um, mais uma confirmação na sua carteira.',
   '{0} of {1} steps completed': '{0} de {1} etapas concluídas',
+  'Steps 1 to {0} are done and moved their funds. They are not repeated.': 'As etapas 1 a {0} estão concluídas e movimentaram seus fundos. Elas não se repetem.',
+  'Step 1 is done and moved its funds. It is not repeated.': 'A etapa 1 está concluída e movimentou seus fundos. Ela não se repete.',
+  'Steps 1 to {1} are done and moved their funds. They are not repeated. Continue from step {0}.': 'As etapas 1 a {1} estão concluídas e movimentaram seus fundos. Elas não se repetem. Continue na etapa {0}.',
+  'Step 1 is done and moved its funds. It is not repeated. Continue from step {0}.': 'A etapa 1 está concluída e movimentou seus fundos. Ela não se repete. Continue na etapa {0}.',
+  'You asked for {2}. Step {0} left {1}, so this step uses {1}.': 'Você pediu {2}. A etapa {0} deixou {1}, então esta etapa usa {1}.',
   'Bridge deposit on Across (step {0})': 'Depósito da ponte na Across (passo {0})',
   'Your batch is confirmed on {0}. FloFi is waiting for the delivery on {1} and keeps checking even if you leave this page; nothing is sent again.':
     'Seu lote está confirmado na {0}. A FloFi aguarda a entrega na {1} e continua verificando mesmo se você sair desta página; nada é enviado novamente.',

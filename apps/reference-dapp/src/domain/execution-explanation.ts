@@ -10,6 +10,9 @@
  *   unresolved                 neither confirmed nor ruled out: the outcome is unverified; do not sign it again, FloFi keeps checking
  *   partial                    some steps are confirmed (their funds moved as recorded): review the rest before resuming; nothing confirmed repeats
  *
+ * KAN-158: each of these is about the requests it was given. A step-by-step workflow runs each step on its own, so a step that was not sent says that of itself, never of "this run": the steps before it may have
+ * moved funds (`workflowPaused` says where the workflow stands).
+ *
  * It never claims that funds did not move unless every request of the run is established as not executed, and never recommends repeating a request
  * that may have executed. Settlement still waiting (pending, settling, observed on the destination) is not a failure and gets no explanation here.
  */
@@ -17,9 +20,9 @@ import type { LifecycleOperation } from './execution-lifecycle';
 
 export type ExecutionOutcome = 'NOT_SUBMITTED' | 'DECLINED' | 'EXPIRED' | 'REVERTED' | 'UNRESOLVED' | 'PARTIAL' | 'INCOMPLETE';
 export const EXECUTION_EXPLANATIONS: Readonly<Record<ExecutionOutcome, string>> = Object.freeze({
-  NOT_SUBMITTED: 'No transaction from this run was sent, so no funds moved. Review the workflow again and sign when you are ready.',
-  DECLINED: 'You declined the request in your wallet, so nothing was sent and no funds moved. Nothing is retried automatically. Review the workflow again and sign when you are ready.',
-  EXPIRED: 'The request expired before the network included it and can no longer execute, so no funds moved and no network fee was charged. Refresh the quote and sign again if you still want it.',
+  NOT_SUBMITTED: 'This request was not sent, so it moved no funds. Review it again and sign when you are ready.',
+  DECLINED: 'You declined the request in your wallet, so it was not sent and moved no funds. Nothing is retried automatically. Review it again and sign when you are ready.',
+  EXPIRED: 'The request expired before the network included it and can no longer execute. It moved no funds and cost no network fee. Refresh the quote and sign again if you still want it.',
   REVERTED: 'The transaction reached the network but was reverted, so the amount did not move. The network fee for the attempt was still charged. Review the workflow before you try again.',
   UNRESOLVED: 'FloFi cannot yet confirm whether the transaction executed, so the outcome is still unverified. Do not sign it again: FloFi keeps checking the network. Check the transaction status for the latest.',
   PARTIAL: 'Some steps are confirmed and their funds moved as recorded; the next step did not complete. Review the remaining steps before you continue. Confirmed steps are never repeated.',

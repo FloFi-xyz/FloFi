@@ -9,6 +9,7 @@ import { COPILOT_TOOL_DEFINITIONS, COPILOT_TOOL_NAMES, COPILOT_TOOL_NOTES, copil
 import { declaredAnswers } from '../server/copilot-tool-answers.test-harness';
 import { registerFixtureCatalogs, resetNetworkCatalogs } from '../domain/intelligence/intelligence.test-harness';
 import type { CopilotContextCard } from '../domain/intelligence/operational-state';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 beforeAll(registerFixtureCatalogs);
 afterAll(resetNetworkCatalogs);
@@ -54,7 +55,7 @@ describe('capabilities, assets, context and validation', () => {
     expect((await runCopilotTool('get_capabilities', '{"network":"base-sepolia","action":null}', ctx())).outcome).toBe('TEST_NETWORK_NOT_AVAILABLE');
     const all = await runCopilotTool('get_capabilities', '{"network":null,"action":"supply"}', ctx());
     // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Solana supplies through Kamino Lend and Jupiter Lend (intended change: Aave V3 stays on the three EVM mainnets).
-    expect((all.output.networks as { network: string; actions: unknown[] }[]).filter(item => item.actions.length).map(item => item.network)).toEqual(['base', 'arbitrum-one', 'ethereum', 'solana']);
+    expect((all.output.networks as { network: string; actions: unknown[] }[]).filter(item => item.actions.length).map(item => item.network)).toEqual(['base', 'arbitrum-one', 'ethereum', 'solana', ...whereAvalanche('avalanche')]);
     expect(JSON.stringify(all.output)).not.toMatch(ADDRESS);
   });
   it('resolve_asset gives identity without addresses, ambiguity, or a currency with its stablecoins', async () => {
@@ -88,7 +89,7 @@ describe('capabilities, assets, context and validation', () => {
     const plan = await runCopilotTool('plan_goal', JSON.stringify({ sourceNetwork: 'base', sourceAsset: 'USDC', amount: '25', targetNetwork: 'solana', targetAsset: 'SOL', use: 'HOLD', preference: null }), ctx());
     expect(plan.output).toMatchObject({ ok: true, kind: 'PLAN', steps: [{ action: 'bridge', outputAsset: 'SOL', routing: 'BEST' }], composition: { valid: true } });
     const needs = await runCopilotTool('plan_goal', JSON.stringify({ sourceNetwork: null, sourceAsset: 'USDC', amount: null, targetNetwork: null, targetAsset: null, use: 'SUPPLY', preference: null }), ctx());
-    expect(needs.output).toEqual({ ok: true, kind: 'NEEDS', field: 'targetNetwork', options: ['Base', 'Arbitrum One', 'Ethereum'] });
+    expect(needs.output).toEqual({ ok: true, kind: 'NEEDS', field: 'targetNetwork', options: ['Base', 'Arbitrum One', 'Ethereum', ...whereAvalanche('Avalanche')] });
     expect((await runCopilotTool('explain_failure', '{"code":"BASE_REVISION_CONFLICT"}', ctx())).output).toMatchObject({ ok: true, code: 'BASE_REVISION_CONFLICT', explanation: expect.any(String) });
     expect((await runCopilotTool('explain_failure', '{"code":"lowercase"}', ctx())).outcome).toBe('CODE_INVALID');
   });

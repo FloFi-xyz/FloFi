@@ -273,6 +273,34 @@ describe('the engine in agent mode', () => {
     expect(agentSay(s, 'bridge 10 USDC from Arbitrum to Base via LI.FI', called(intent.action(act.bridge({ sourceNetwork: 'ARBITRUM', destinationNetwork: 'BASE', asset: 'USDC', amount: '10', routing: 'ACROSS' })))).reply.kind)
       .toBe('CLARIFICATION');
   });
+  describe('KAN-158: an answer that takes up the steps FloFi offered to build', () => {
+    const plan = [act.swap({ network: 'SOLANA', inputAsset: 'SOL', outputAsset: 'USDC', amount: '0.005' }), act.bridge({ sourceNetwork: 'SOLANA', destinationNetwork: 'ARBITRUM', asset: 'USDC', amount: '0.5' }),
+      act.swap({ network: 'ARBITRUM', inputAsset: 'USDC', outputAsset: 'ETH', amount: '0.2' }), act.lending('SUPPLY', { network: 'ARBITRUM', asset: 'USDC', amount: '0.1' })];
+    const asked = { PT: 'troca 0,005 SOL por USDC na Solana, leva 0,5 USDC pra Arbitrum, troca 0,2 USDC por ETH, deposita 0,1 USDC na Aave e depois envia 0,05 USDC pra Ana e 0,03 USDC pro Beto',
+      EN: 'swap 0.005 SOL to USDC on Solana, bridge 0.5 USDC to Arbitrum, swap 0.2 USDC to ETH, supply 0.1 USDC to Aave, then send 0.05 USDC to Ana and 0.03 USDC to Bob' };
+    const offer = { PT: 'Faltam os endereços dos dois envios. Enquanto isso, posso montar só os passos 1 a 4.', EN: 'I still need the two addresses. Meanwhile I can build only steps 1 to 4.' };
+    const answer = (language: 'PT' | 'EN', text: string, actions: unknown[] = plan) => { const s = session(); agentSay(s, asked[language], said(offer[language])); return agentSay(s, text, called(intent.composition(actions, language))).reply; };
+    it.each([['PT', 'Montar só os passos 1 a 4 por enquanto'], ['PT', 'pode montar os passos 1, 2, 3 e 4'], ['PT', 'as etapas 1-4'], ['PT', 'só as 4 primeiras etapas'], ['PT', 'do 1 ao 4'], ['PT', 'passos 1 até o 4'],
+      ['EN', 'Build only steps 1 to 4 for now'], ['EN', 'steps 1, 2, 3 and 4 please'], ['EN', 'steps 1-4'], ['EN', 'just 1 to 4'],
+      ['EN', 'Build steps 1, 2, 3, and 4'], ['EN', 'from step 1 to 4'], ['PT', 'monta do passo 1 ao 4'], ['PT', 'do 1º ao 4º'], ['PT', 'MONTAR SÓ OS PASSOS 1 A 4 POR ENQUANTO']] as const)('%s: "%s" names steps, and every amount stays as it was asked', (language, text) => {
+      const reply = answer(language, text);
+      expect(reply.text).not.toMatch(/You wrote|Você escreveu/); expect(reply.kind).toBe('PROPOSAL');
+      expect(JSON.stringify(reply)).toContain('0.005'); expect(JSON.stringify(reply)).toMatch(/bridge 0\.5 USDC from Solana to Arbitrum/);
+    });
+    it.each([['PT', 'passos 1 a 4, mas troca 4 SOL'], ['PT', 'muda o passo 1 para 4'], ['PT', '4'], ['PT', 'nos passos 1 e 2, 4 SOL'], ['EN', 'change step 1 to 4'], ['EN', 'steps 1 and 2, 4 SOL'], ['EN', '1 to 5'],
+      ['EN', 'change steps 2 and 3, 10 each'], ['PT', 'muda os passos 2 e 3, 10 cada'], ['EN', 'steps 1 to 4, 10 on the bridge'], ['PT', 'passos 1 a 4 e 10 na ponte'], ['EN', 'steps 1 and 2, 10$'], ['EN', 'steps 1 and 2, 5 brs'], ['EN', 'steps 1, 2, 10 each'],
+      ['EN', 'steps 1 and 2 to 10'], ['PT', 'passos 2 e 3 a 10'], ['EN', 'steps 1 to 4, 2 SOL']] as const)('%s: "%s" still writes an amount, so a plan that reads another one is asked about', (language, text) => {
+      expect(answer(language, text)).toMatchObject({ kind: 'CLARIFICATION', text: expect.stringMatching(/You wrote|Você escreveu/) });
+    });
+    it('the number of a step vouches for no amount', () => {
+      const misread = [act.swap({ network: 'SOLANA', inputAsset: 'SOL', outputAsset: 'USDC', amount: '4' }), ...plan.slice(1)];
+      for (const [language, text] of [['PT', 'Montar só os passos 1 a 4 por enquanto'], ['EN', 'Build only steps 1 to 4 for now']] as const) expect(answer(language, text, misread).kind).toBe('CLARIFICATION');
+    });
+    it('a range nobody numbered is read as before', () => {
+      const s = session(); agentSay(s, 'I want to bridge 100 USDC from Arbitrum to Base', said('Sure, shall I prepare it?'));
+      expect(agentSay(s, 'between 1 to 4', called(intent.action(act.bridge({ sourceNetwork: 'ARBITRUM', destinationNetwork: 'BASE', asset: 'USDC', amount: '100' })))).reply.kind).toBe('CLARIFICATION');
+    });
+  });
   it('says so on the proposal when the amount or the network is its reading of the conversation, not a value in the request', () => {
     const reply = (text: string, value: Record<string, unknown>) => agentSay(session(), text, called(intent.action(value))).reply;
     const written = reply('swap 10 USDC to ETH on Base', swap10);

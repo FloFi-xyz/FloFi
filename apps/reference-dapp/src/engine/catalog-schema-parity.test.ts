@@ -2,7 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import { PUBLIC_STRATEGY_ACTIONS, PublicStrategyInputSchema } from './strategy-spec';
 import { supportedNetworks } from './capability-catalog';
-import { STRATEGY_EXAMPLES } from './strategy-examples';
+import { AVALANCHE_EXAMPLES, STRATEGY_EXAMPLES } from './strategy-examples';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 /**
  * P0-D (catalog coherence): what the public tool contract accepts and what discovery advertises are one list. Before this test, the strategy
@@ -31,9 +32,9 @@ describe('P0-D: the public strategy contract and discovery advertise the same ne
     expect(advertised).toEqual(accepted.source);
     if (action === 'bridge') {
       // Every directed pair the contract accepts is a catalog row, so each one is discovered, composed and reported with its own status.
-      const rows = STRATEGY_EXAMPLES.flatMap(e => e.strategy.action === 'bridge' && 'sourceNetwork' in e.strategy && accepted.source.includes(e.strategy.sourceNetwork)
+      const rows = [...STRATEGY_EXAMPLES, ...whereAvalanche(...AVALANCHE_EXAMPLES)].flatMap(e => e.strategy.action === 'bridge' && 'sourceNetwork' in e.strategy && accepted.source.includes(e.strategy.sourceNetwork)
         ? [`${e.strategy.sourceNetwork}>${e.strategy.destinationNetwork}`] : []);
-      const pairs = accepted.source.flatMap(s => accepted.destination.filter(d => d !== s).map(d => `${s}>${d}`));
+      const pairs = accepted.source.flatMap(s => accepted.destination.filter(d => d !== s && !(s === 'bitcoin' && d === 'avalanche') /* refused when composed: no BTC route arrives there */).map(d => `${s}>${d}`));
       expect([...new Set(rows)].sort()).toEqual(pairs.sort());
     }
   });

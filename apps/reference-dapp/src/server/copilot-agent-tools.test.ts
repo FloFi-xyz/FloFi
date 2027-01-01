@@ -20,6 +20,7 @@ import { combineExtraTools } from './copilot-price-tool';
 import { anthropicRequest } from './copilot-providers';
 import { publicMarketTools } from './copilot-public-tools';
 import { COPILOT_YIELD_TOOL_DEFINITIONS } from './copilot-yield-tools';
+import { AVALANCHE_REGISTERED } from '@defi-workflow-engine/workflow-contracts';
 
 afterEach(() => setActiveNetworkScope(null));
 const SURFACES = ['WEB', 'TELEGRAM', 'WHATSAPP'] as const satisfies readonly CopilotAgentSurface[];
@@ -78,6 +79,8 @@ describe.each(SURFACES)('the tools of %s', surface => {
  */
 const CEILING: Readonly<Record<CopilotAgentSurface, { readonly instructions: number; readonly lean: number; readonly opened: number }>> = {
   WEB: { instructions: 23_950, lean: 54_300, opened: 90_100 }, TELEGRAM: { instructions: 22_700, lean: 46_100, opened: 81_900 }, WHATSAPP: { instructions: 19_000, lean: 20_300, opened: 45_700 } };
+/** BUILD-FLOFI-AVALANCHE-RPC-FEE-ALIGNMENT-001: what Avalanche adds where the build registers it, as measured: its name, its 18 Aave reserves and that only USDC arrives there. The default build keeps the ceilings above. */
+const AVALANCHE_ADDS = AVALANCHE_REGISTERED ? { instructions: 340, lean: 36, opened: 72 } : { instructions: 0, lean: 0, opened: 0 };
 it('the public market reads of every surface: refused by the surface\'s own admission before any source is asked', async () => {
   const asked: number[] = [], tools = publicMarketTools({}, async cost => { asked.push(cost); return false; });
   expect(tools.definitions.map(tool => tool.name)).toEqual(['discover_tokens', 'research_token', 'compare_tokens', 'get_market_price']);
@@ -88,7 +91,7 @@ describe('what every request carries', () => {
   it.each(SURFACES)('%s stays under its ceiling, lean and opened', async surface => {
     setActiveNetworkScope('PUBLIC_MAINNET');
     const lean = await first(surface, { lean: true }), opened = await first(surface, { lean: false });
-    expect(lean.size.instructions).toBeLessThan(CEILING[surface].instructions); expect(lean.size.tools).toBeLessThan(CEILING[surface].lean); expect(opened.size.tools).toBeLessThan(CEILING[surface].opened);
+    expect(lean.size.instructions).toBeLessThan(CEILING[surface].instructions + AVALANCHE_ADDS.instructions); expect(lean.size.tools).toBeLessThan(CEILING[surface].lean + AVALANCHE_ADDS.lean); expect(opened.size.tools).toBeLessThan(CEILING[surface].opened + AVALANCHE_ADDS.opened);
     // A turn that starts lean still knows that a scheduled deposit is one of them.
     expect(String((lean.tools.find(tool => tool.name === 'open_workflow_capabilities') as unknown as { description: string }).description)).toContain('scheduled Aave deposits');
     // One prefix for every turn of a surface, so a provider can keep it.

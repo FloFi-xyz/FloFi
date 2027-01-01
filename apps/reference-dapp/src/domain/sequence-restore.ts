@@ -162,10 +162,11 @@ export function releasedByRecord(kind: string, record: unknown, workflowId: stri
   return Array.isArray(attempts) && attempts.every(attempt => isObject(attempt) && (endedUnrun(attempt) || attempt.state === 'CONFIRMED' && /^approv/i.test(String(attempt.step ?? ''))));
 }
 /** A runtime's durable record is final, reconciled and is the run of this workflow's node. */
-const sequenceRecordFormat: Readonly<Record<string, string>> = {
+const sequenceRecordFormat: Readonly<Record<string, string | readonly string[]>> = {
   transfer: 'gryloo.native-transfer-run.v1',
   'solana-transfer': 'gryloo.solana-transfer-run.v1',
-  'uniswap-pool': 'flofi.uniswap-liquidity-run.v1',
+  // KAN-158: a position that was opened, or one whose fees were collected, that was reduced or that was closed. The second was refused here, so a collection that landed was "not confirmed" after a reload.
+  'uniswap-pool': ['flofi.uniswap-liquidity-run.v1', 'flofi.uniswap-position-run.v1'],
   'solana-pool': 'gryloo.orca-liquidity-run.v1',
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend run.
   'solana-lending': 'gryloo.solana-lending-run.v1',
@@ -173,7 +174,7 @@ const sequenceRecordFormat: Readonly<Record<string, string>> = {
 export function completedByRecord(kind: string, record: unknown, workflowId: string, nodeId: string): boolean {
   if (!isObject(record)) return false;
   const format = sequenceRecordFormat[kind];
-  if (format && record.format !== format) return false;
+  if (format && ![format].flat().includes(String(record.format))) return false;
   const final = kind === 'public' ? isObject(record.outcome) && !record.divergence : RESTORABLE_RUNTIMES.includes(kind) && record.verdict === 'RECONCILED';
   const workflow = recordWorkflow(record);
   return final && Boolean(workflow) && workflow!.workflowId === workflowId && Array.isArray(workflow!.nodes) &&

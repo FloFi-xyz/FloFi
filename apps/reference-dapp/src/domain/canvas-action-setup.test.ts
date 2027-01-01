@@ -6,7 +6,7 @@ import { canvasAddCommand } from './canvas-authoring';
 import { canvasAmountCommand, canvasAmountMessage, canvasAuthoringIncomplete, amountCommandTarget, setupReviewValue, canvasAmountReviewValue, bridgeSetupNetworks, bridgePairLabel, CANVAS_BRIDGE_NETWORK_OPTIONS, otherUnitBounds, poolEditCommand } from './canvas-action-setup';
 import { ROUTER_NETWORK_OPTIONS, routerDetails, createRouterNode } from './router-authoring';
 import { editorHistoryReducer, initialEditorHistory, type EditorHistory } from './editor-history';
-import { isBitcoinOriginBridgeNode, readBitcoinOriginBridge, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { isBitcoinOriginBridgeNode, readBitcoinOriginBridge, type SemanticWorkflow, whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 const context = createBaseSepoliaReviewContext();
 const owner = '0x1111111111111111111111111111111111111111';
@@ -315,7 +315,7 @@ describe('Bridge card networks use existing router authoring capabilities', () =
     // Intentional pin change (BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION, P02): Bitcoin is now a universal source too (a Bitcoin-origin bridge through Relay).
     expect(CANVAS_BRIDGE_NETWORK_OPTIONS.source).toEqual([...Object.values(ROUTER_NETWORK_OPTIONS).map(option => option.source), 'Solana', 'Bitcoin']);
     // BTC-NATIVE-001: Bitcoin as a destination is Buy Bitcoin.
-    expect(CANVAS_BRIDGE_NETWORK_OPTIONS.destination).toEqual([...Object.values(ROUTER_NETWORK_OPTIONS).map(option => option.destination), 'Solana', 'Bitcoin']);
+    expect(CANVAS_BRIDGE_NETWORK_OPTIONS.destination).toEqual([...Object.values(ROUTER_NETWORK_OPTIONS).map(option => option.destination), 'Solana', 'Bitcoin', ...whereAvalanche('Avalanche')]);
     const initial = input(start('bridge'), '2.5'), source = choose(initial, { source: 'Base' });
     expect(source.actionSetup).toMatchObject({ amount: '2.5', networks: { source: 'Base', destination: 'Arbitrum Sepolia' } });
     expect(source.editor.workflow).toBe(initial.editor.workflow);

@@ -126,6 +126,19 @@ export function workflowProgressView(input: { readonly sequence: SequencePresent
   return { steps, completed, total, current: finished || at < 0 ? null : at + 1, finished,
     attention: steps.some(step => step.phase === 'FAILED' || step.phase === 'OUTCOME_UNKNOWN' || step.current && !step.phase && step.text.key === STEP_REFUSED) };
 }
+/**
+ * KAN-158: a step-by-step workflow that stopped after steps that are done. Its current step's run says what happened to that step alone ("not sent"); this says that the earlier ones moved their funds, stay
+ * done and are never repeated, and where to go on from when this step has a way on (`resumableRun`). Null while nothing before it is done, or when it did not stop.
+ */
+export function workflowPaused(progress: WorkflowProgressView | null | undefined, live: Pick<ExecutionLifecycle, 'state'> | null | undefined, resumable: boolean): { readonly label: string; readonly key: string; readonly args: readonly string[] } | null {
+  if (!progress || live?.state !== 'attention' || progress.finished || progress.completed < 1) return null;
+  // The step that runs, which is not the first open one while a bridge before it still settles: then not every earlier step is done, and this is not said.
+  const at = progress.steps.find(step => step.current)?.number ?? progress.current;
+  if (at === null || progress.completed !== at - 1) return null;
+  const last = at - 1, args = [String(at)];
+  if (!resumable) return { label: 'Workflow partially completed', key: last > 1 ? 'Steps 1 to {0} are done and moved their funds. They are not repeated.' : 'Step 1 is done and moved its funds. It is not repeated.', args: last > 1 ? [String(last)] : [] };
+  return { label: 'Workflow partially completed', key: last > 1 ? 'Steps 1 to {1} are done and moved their funds. They are not repeated. Continue from step {0}.' : 'Step 1 is done and moved its funds. It is not repeated. Continue from step {0}.', args: last > 1 ? [...args, String(last)] : args };
+}
 /** P0 hotfix (FIX 2): a current step whose simulation was refused (EN catalog key). */
 export const STEP_REFUSED = 'Not started: its simulation was refused';
 /** "X of N steps completed" (EN catalog key; `{0}`/`{1}` as parameters). */

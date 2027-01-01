@@ -7,6 +7,7 @@ import { workflowSteps } from './workflow-steps';
 import { registerFixtureCatalogs } from './intelligence/intelligence.test-harness';
 import { resetNetworkCatalogs } from './asset-catalogs';
 import { setActiveNetworkScope } from './network-scope';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 const supply5 = act.lending('SUPPLY', { asset: 'USDC', amount: '5' });
 
@@ -27,7 +28,7 @@ describe('bounded multi-turn conversation', () => {
     const session = new CopilotSession();
     const asked = session.say('Quero colocar 5 USDC na Aave.', intent.action(supply5, 'PT'))!;
     // BUILD-BASE-001: Aave USDC also runs on Base mainnet; real funds are offered, never chosen for the user.
-    expect(asked).toMatchObject({ kind: 'CLARIFICATION', options: ['Base Sepolia', 'Base', 'Arbitrum One', 'Ethereum'] });
+    expect(asked).toMatchObject({ kind: 'CLARIFICATION', options: ['Base Sepolia', 'Base', 'Arbitrum One', 'Ethereum', ...whereAvalanche('Avalanche')] });
     expect(asked.text).toContain('Em qual rede?');
     expect(session.pending).toBeNull();
     const proposed = session.say('Base Sepolia')!;

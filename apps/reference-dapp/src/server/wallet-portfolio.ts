@@ -31,6 +31,7 @@ import { cloudFlow, cloudFlowMode } from './flow-runtime.ts';
 import { TEST_NETWORK_FLOW_REFUSAL } from './test-network-flows.ts';
 import { isHostedDeployment } from './deployment.ts';
 import { createSolanaRpc, solanaRpcOverride } from './solana-rpc.ts';
+import { MULTICALL3, rememberingRpc } from './endpoint-memory.ts';
 import { loadSolanaCatalog } from './solana-asset-catalog.ts';
 import type { Rpc } from './public-testnet-service.ts';
 import { deploymentPriceSource } from '../automations/config.ts';
@@ -48,8 +49,8 @@ type Env = Readonly<Record<string, string | undefined>>;
 export type PortfolioMode = 'live' | 'harness' | 'off';
 type ReadMode = Exclude<PortfolioMode, 'off'>;
 
-/** Multicall3: the same address on every EVM chain that has it; its presence is checked on chain before use. */
-export const MULTICALL3 = '0xca11bde05977b3631167028862be2a173976ca11';
+/** Multicall3: its presence is checked on chain before use (`endpoint-memory.ts` keeps that answer for a while). */
+export { MULTICALL3 };
 export const SELECTOR = Object.freeze({ aggregate3: '82ad56cb', getEthBalance: '4d2301cc', balanceOf: '70a08231' });
 /** The EVM catalog mainnets, in display order. */
 export const EVM_NETWORKS: readonly CatalogNetworkId[] = EVM_NETWORK_KEYS;
@@ -252,7 +253,10 @@ const evmPriceAsset = (chainId: string, asset: Pick<CanonicalAsset, 'kind' | 'ad
 
 /** One paced client per network endpoint for the whole process (BUILD-FLOFI-CHAT-E2E-DASHBOARD-UX-001 review): concurrent reads share its pacing. */
 export const portfolioEvmRpc = (id: CatalogNetworkId, mode: ReadMode, env: Env, seams: WalletPortfolioSeams = {}): Rpc => seams.evmRpc ? seams.evmRpc(id, mode)
-  : sharedClient(env, `evm:${id}:${mode}`, () => CATALOG_NETWORKS[id].rpc(mode, env, PORTFOLIO_EVM_RPC_METHODS));
+  : sharedClient(env, `evm:${id}:${mode}:${CATALOG_NETWORKS[id].endpoint(mode, env)}`, () => {
+    const network = CATALOG_NETWORKS[id], rpc = network.rpc(mode, env, PORTFOLIO_EVM_RPC_METHODS);
+    return mode === 'live' ? rememberingRpc(rpc, { chainId: network.chainId, endpoint: network.endpoint(mode, env), contracts: { [MULTICALL3]: null }, chain: true }, env) : rpc;
+  });
 export const portfolioEvmCatalog = (id: CatalogNetworkId, mode: ReadMode, seams: WalletPortfolioSeams = {}): Promise<AssetCatalog> =>
   seams.evmCatalog ? seams.evmCatalog(id, mode) : CATALOG_NETWORKS[id].catalogFor(mode)(CATALOG_NETWORKS[id].chain);
 async function readEvmNetwork(id: CatalogNetworkId, mode: ReadMode, owner: string, env: Env, seams: WalletPortfolioSeams, now: () => Date, signal: AbortSignal): Promise<NetworkRead> {
@@ -273,18 +277,20 @@ async function readEvmNetwork(id: CatalogNetworkId, mode: ReadMode, owner: strin
   const balances = new Map<string, bigint>();
   let native: bigint | null = null, unchecked = tokens.length - checked.length, failure: string | null = listed.ok ? null : listed.code;
   if (!multicall) failure ??= 'MULTICALL_UNAVAILABLE';
-  for (let start = 0; multicall && (start === 0 || start < checked.length); start += PORTFOLIO_CHUNK) {
+  // The chunks are independent reads of the same block: asked together (five at most, and the client still starts and holds no more than its endpoint's own pace allows), then taken in their order.
+  const starts = multicall ? Array.from({ length: Math.max(1, Math.ceil(checked.length / PORTFOLIO_CHUNK)) }, (_, i) => i * PORTFOLIO_CHUNK) : [];
+  const answers = starts.map(start => {
     const chunk = checked.slice(start, start + PORTFOLIO_CHUNK), first = start === 0;
     const calls = [...first ? [{ target: MULTICALL3, data: `0x${SELECTOR.getEthBalance}${addressWord(owner)}` }] : [],
       ...chunk.map(token => ({ target: token.address!, data: `0x${SELECTOR.balanceOf}${addressWord(owner)}` }))];
-    try {
-      const results = decodeAggregate3(await rpc('eth_call', [{ to: MULTICALL3, data: encodeAggregate3(calls) }, at]), calls.length);
-      if (first) native = uint256(results[0]);
-      chunk.forEach((token, i) => { const value = uint256(results[i + (first ? 1 : 0)]); if (value === null) unchecked++; else balances.set(token.address!, value); });
-    } catch (error) {
-      unchecked += chunk.length;
-      failure ??= codeOf(error, 'PORTFOLIO_MULTICALL_FAILED');
-    }
+    return { chunk, first, work: rpc('eth_call', [{ to: MULTICALL3, data: encodeAggregate3(calls) }, at]).then(answer => ({ ok: true as const, results: decodeAggregate3(answer, calls.length) }))
+      .catch((error: unknown) => ({ ok: false as const, code: codeOf(error, 'PORTFOLIO_MULTICALL_FAILED') })) };
+  });
+  for (const { chunk, first, work } of answers) {
+    const answer = await work;
+    if (!answer.ok) { unchecked += chunk.length; failure ??= answer.code; continue; }
+    if (first) native = uint256(answer.results[0]);
+    chunk.forEach((token, i) => { const value = uint256(answer.results[i + (first ? 1 : 0)]); if (value === null) unchecked++; else balances.set(token.address!, value); });
   }
   // The native balance never depends on Multicall3: read it directly when the aggregate could not.
   if (native === null) native = quantity(await rpc('eth_getBalance', [owner, at]));

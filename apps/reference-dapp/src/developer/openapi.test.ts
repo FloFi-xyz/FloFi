@@ -12,17 +12,28 @@ import { DOCS } from '../components/site/docs-content';
 import { DEVELOPER_ENDPOINTS } from '../components/site/site-copy';
 import { DEVELOPER_ROUTE_TABLE } from './http.ts';
 import { developerOpenApi } from './openapi.ts';
+import { AVALANCHE_REGISTERED } from '@defi-workflow-engine/workflow-contracts';
 
 const file = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../docs/developer/openapi.json');
 const distributed = resolve(dirname(fileURLToPath(import.meta.url)), '../../public/docs/api-reference.json');
 const generated = JSON.stringify(developerOpenApi(), null, 2) + '\n';
 if (process.env.UPDATE_DEVELOPER_OPENAPI === '1') for (const path of [file, distributed]) writeFileSync(path, generated);
+/**
+ * The documents state the default build. Where the build registers Avalanche its schemas also name it, and nothing else may differ: the network's own entries and its one sentence are taken out, and the
+ * rest is compared byte for byte. The pull request that makes the network part of the product regenerates both files.
+ */
+const ARRIVES_ONLY = / avalanche = Avalanche C-Chain: .*?no bridge starts there\./g;
+const ofTheNetwork = (value: unknown) => value === 'avalanche' || (value as { const?: unknown } | null)?.const === 'avalanche';
+const withoutAvalanche = (value: unknown): unknown => Array.isArray(value) ? value.filter(item => !ofTheNetwork(item)).map(withoutAvalanche) : value && typeof value === 'object'
+  ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, withoutAvalanche(item)])) : typeof value === 'string' ? value.replace(ARRIVES_ONLY, '') : value;
+const published = AVALANCHE_REGISTERED ? JSON.stringify(withoutAvalanche(JSON.parse(generated)), null, 2) + '\n' : generated;
 type Doc = { paths: Record<string, Record<string, { security?: unknown; parameters?: { name: string }[] }>>; components: { schemas: Record<string, unknown> } };
 
 describe('BUILD-DEVELOPER-001 OpenAPI document', () => {
   it('is committed exactly as generated from the server schemas', () => {
-    expect(readFileSync(file, 'utf8')).toBe(generated);
-    expect(readFileSync(distributed, 'utf8')).toBe(generated);
+    expect(generated.includes('avalanche')).toBe(AVALANCHE_REGISTERED); expect(published).not.toMatch(/avalanche/i);
+    expect(readFileSync(file, 'utf8')).toBe(published);
+    expect(readFileSync(distributed, 'utf8')).toBe(published);
   });
   it('keeps the public page and both localized endpoint tables aligned with the route table', () => {
     const served = DEVELOPER_ROUTE_TABLE.map(r => `${r.method} ${r.template}`).sort();

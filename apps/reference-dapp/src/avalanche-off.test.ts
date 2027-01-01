@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** BUILD-FLOFI-AVALANCHE-001: the app as it is built by default. Avalanche C-Chain is in no registry, menu, schema or flow, and no gate of it opens anything. */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AAVE_V3_MARKETS, EVM_NETWORKS, executionCapabilityRegistry, TOKEN_LIST_NETWORKS } from '@defi-workflow-engine/action-registry';
 import { AVALANCHE_REGISTERED, CATALOG_SWAP_CHAINS, createNativeTransferNode, UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
 import { flowMode, FLOWS, type FlowName } from '../backend/flows';
@@ -15,6 +15,9 @@ import { NETWORK_IDS } from './engine/strategy-spec';
 import { CATALOG_NETWORK_IDS } from './server/catalog-networks';
 import { readinessProbes } from './server/readiness';
 import { EVM_WALLET_NETWORKS } from './wallet/evm-networks';
+
+// The default build, whatever the environment of the run registers.
+vi.hoisted(() => { delete process.env.NEXT_PUBLIC_FLOFI_AVALANCHE; });
 
 const CHAIN = 'eip155:43114';
 describe('a build that does not register Avalanche', () => {

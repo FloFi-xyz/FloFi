@@ -20,7 +20,7 @@ vi.mock('./domain/onchain-market', async importOriginal => {
 });
 
 import { EVM_NETWORK_KEYS, EVM_NETWORKS, executionCapabilityRegistry, networkCapabilities, networkExecutes, NATIVE_TRANSFER_PROFILES, TOKEN_LIST_NETWORKS } from '@defi-workflow-engine/action-registry';
-import { CATALOG_SWAP_CHAINS, evmNativeAsset, isUniversalQuoteSubject, UNIVERSAL_NETWORKS, universalNetworkOfChain } from '@defi-workflow-engine/workflow-contracts';
+import { CATALOG_SWAP_CHAINS, evmNativeAsset, isUniversalQuoteSubject, UNIVERSAL_NETWORKS, universalNetworkOfChain, whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 import { nativeAsset } from './automations/expression';
 import { MARKET_NETWORKS } from './automations/trigger';
 import { AUTOMATION_WALLET_CHAINS } from './delegation/automation-wallet';
@@ -140,7 +140,7 @@ describe('what a profile does not bring', () => {
   });
   it('no option in the product: no menu, chat name, catalog flow or market reads it until its row is written', () => {
     expect(NETWORKS.some(({ key }) => key === SYN.key)).toBe(false); expect(network).toMatchObject({ catalog: false, copilot: null, mention: null, chatName: null, mark: null });
-    expect(catalogNetworkOfChain(SYN.chain)).toBeNull(); expect(CATALOG_NETWORK_IDS).toEqual(['robinhood', 'base', 'arbitrum-one', 'ethereum']); expect(MARKET_NETWORKS as readonly string[]).not.toContain(SYN.key);
+    expect(catalogNetworkOfChain(SYN.chain)).toBeNull(); expect(CATALOG_NETWORK_IDS).toEqual(['robinhood', 'base', 'arbitrum-one', 'ethereum', ...whereAvalanche('avalanche')]); expect(MARKET_NETWORKS as readonly string[]).not.toContain(SYN.key);
     expect(catalogNetworkOfFlow('synthetic-swap')).toBeNull(); expect(catalogNetworkOfFlow('robinhood-aave')).toBeNull(); expect(catalogNetworkOfFlow('base-aave')?.id).toBe('base');
   });
   it('a mainnet’s swap flow has the name the platform expects of its profile, since the platform cannot read the server’s table', () => {
@@ -183,31 +183,33 @@ describe('its reads, through the common runtime', () => {
  * or name it as an exception with the reason. The compiler asks for the rest (`Record<EvmNetworkKey, …>`).
  */
 describe('the lists a new network has to be decided on, one by one', () => {
+  /** BUILD-FLOFI-AVALANCHE-001 leaves Avalanche out of these, where the build registers it: nothing it grants is certified there. */
+  const AVALANCHE = whereAvalanche('avalanche');
   const chains = (keys: readonly string[]) => keys.map(key => EVM_NETWORKS.named(key)!.chain), all = chains(EVM_NETWORK_KEYS);
   it.each<[string, readonly string[], readonly string[]]>([
     ['packages/workflow-contracts/src/catalog-swap.ts CATALOG_SWAP_CHAINS', CATALOG_SWAP_CHAINS, []],
     ['packages/workflow-contracts/src/universal-router-networks.ts UNIVERSAL_NETWORKS', Object.values(UNIVERSAL_NETWORKS).map(({ chain }) => chain), []],
-    ['automations/trigger.ts MARKET_NETWORKS', MARKET_NETWORKS.map(key => networkIdentity(key)!.chain), []],
+    ['automations/trigger.ts MARKET_NETWORKS', MARKET_NETWORKS.map(key => networkIdentity(key)!.chain), AVALANCHE],
     ['server/catalog-networks.ts CATALOG_NETWORKS', CATALOG_NETWORK_IDS.map(key => networkIdentity(key)!.chain), []],
-    ['wallet/flofi-signing.ts FLOFI_WALLET_EVM_CHAIN_IDS', [...FLOFI_WALLET_EVM_CHAIN_IDS].map(id => `eip155:${id}`), []],
-    ['user-funded/config.ts USER_FUNDED_MAINNET_CHAINS', USER_FUNDED_MAINNET_CHAINS, []],
-    ['gas-sponsorship/config.ts SPONSORABLE_EVM_CHAINS', SPONSORABLE_EVM_CHAINS.map(id => `eip155:${id}`), []],
-    ['gas-abstraction/mechanism.ts TOKEN_GAS_BY_CHAIN', Object.keys(TOKEN_GAS_BY_CHAIN), []],
-    ['platform-fee/integrated-leg.ts INTEGRATED_FEE_NETWORKS', Object.keys(INTEGRATED_FEE_NETWORKS), []],
+    ['wallet/flofi-signing.ts FLOFI_WALLET_EVM_CHAIN_IDS', [...FLOFI_WALLET_EVM_CHAIN_IDS].map(id => `eip155:${id}`), AVALANCHE],
+    ['user-funded/config.ts USER_FUNDED_MAINNET_CHAINS', USER_FUNDED_MAINNET_CHAINS, AVALANCHE],
+    ['gas-sponsorship/config.ts SPONSORABLE_EVM_CHAINS', SPONSORABLE_EVM_CHAINS.map(id => `eip155:${id}`), AVALANCHE],
+    ['gas-abstraction/mechanism.ts TOKEN_GAS_BY_CHAIN', Object.keys(TOKEN_GAS_BY_CHAIN), AVALANCHE],
+    ['platform-fee/integrated-leg.ts INTEGRATED_FEE_NETWORKS', Object.keys(INTEGRATED_FEE_NETWORKS), AVALANCHE],
     ['wallet/evm-networks.ts EVM_WALLET_NETWORKS', EVM_WALLET_NETWORKS.map(({ chain }) => chain), []],
-    ['wallet-app/protocol.ts AUTHORIZATION_CHAINS', [...AUTHORIZATION_CHAINS].map(id => `eip155:${id}`), []],
-    ['accounts/privy-client.tsx PRIVY_EVM_CHAINS', PRIVY_EVM_CHAINS.map(({ id }) => `eip155:${id}`), []],
+    ['wallet-app/protocol.ts AUTHORIZATION_CHAINS', [...AUTHORIZATION_CHAINS].map(id => `eip155:${id}`), AVALANCHE],
+    ['accounts/privy-client.tsx PRIVY_EVM_CHAINS', PRIVY_EVM_CHAINS.map(({ id }) => `eip155:${id}`), AVALANCHE],
     ['engine/strategy-spec.ts NETWORK_IDS', NETWORK_IDS.map(key => networkIdentity(key)!.chain), []],
-    ['domain/yield-chat.ts YIELD_NETWORKS', YIELD_NETWORKS.map(key => networkIdentity(key)!.chain), []],
-    ['domain/onchain-market.ts ONCHAIN_NETWORKS', Object.keys(ONCHAIN_NETWORKS), []],
-    ['domain/dexscreener-market.ts DEXSCREENER_CHAINS', Object.values(ONCHAIN_NETWORKS).filter(({ network }) => Object.hasOwn(DEXSCREENER_CHAINS, network)).map(({ chain }) => chain), []],
-    ['domain/market-execution.ts FUNDS_NETWORKS', FUNDS_NETWORKS.map(id => networkOfCopilot(id).chain), []],
+    ['domain/yield-chat.ts YIELD_NETWORKS', YIELD_NETWORKS.map(key => networkIdentity(key)!.chain), AVALANCHE],
+    ['domain/onchain-market.ts ONCHAIN_NETWORKS', Object.keys(ONCHAIN_NETWORKS), AVALANCHE],
+    ['domain/dexscreener-market.ts DEXSCREENER_CHAINS', Object.values(ONCHAIN_NETWORKS).filter(({ network }) => Object.hasOwn(DEXSCREENER_CHAINS, network)).map(({ chain }) => chain), AVALANCHE],
+    ['domain/market-execution.ts FUNDS_NETWORKS', FUNDS_NETWORKS.map(id => networkOfCopilot(id).chain), AVALANCHE],
     // Robinhood Chain's catalog is its Stock Token registry, not a token list.
     ['packages/action-registry/src/token-list-networks.ts TOKEN_LIST_NETWORKS', TOKEN_LIST_NETWORKS.map(({ pinned }) => pinned.chain), ['robinhood']],
     // Robinhood Chain: Circle's paymaster and Aave V3 are not there, and MetaMask's delegation framework has no deployment.
-    ['gas-abstraction/config.ts CIRCLE_GAS_CHAINS', CIRCLE_GAS_CHAINS, ['robinhood']],
-    ['delegation/automation-wallet.ts AUTOMATION_WALLET_CHAINS', AUTOMATION_WALLET_CHAINS, ['robinhood']],
-    ['delegation/profiles.ts MAINNET_DELEGATION_CHAINS', MAINNET_DELEGATION_CHAINS, ['robinhood']],
+    ['gas-abstraction/config.ts CIRCLE_GAS_CHAINS', CIRCLE_GAS_CHAINS, ['robinhood', ...AVALANCHE]],
+    ['delegation/automation-wallet.ts AUTOMATION_WALLET_CHAINS', AUTOMATION_WALLET_CHAINS, ['robinhood', ...AVALANCHE]],
+    ['delegation/profiles.ts MAINNET_DELEGATION_CHAINS', MAINNET_DELEGATION_CHAINS, ['robinhood', ...AVALANCHE]],
   ])('%s', (_file, list, exceptions) => {
     expect(all.filter(chain => !list.includes(chain))).toEqual(chains(exceptions));
   });

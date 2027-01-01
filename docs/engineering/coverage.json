@@ -3989,6 +3989,18 @@
       "path": "apps/reference-dapp/src/server/token-discovery.test.ts",
       "stage": "unit"
     },
+    "app.server.endpoint-memory": {
+      "path": "apps/reference-dapp/src/server/endpoint-memory.test.ts",
+      "stage": "unit"
+    },
+    "app.server.rpc-read-efficiency": {
+      "path": "apps/reference-dapp/src/server/rpc-read-efficiency.test.ts",
+      "stage": "unit"
+    },
+    "app.server.supply-rpc": {
+      "path": "apps/reference-dapp/src/server/supply-rpc.test.ts",
+      "stage": "unit"
+    },
     "app.server.yield-service": {
       "path": "apps/reference-dapp/src/server/yield-service.test.ts",
       "stage": "unit"
@@ -10859,6 +10871,7 @@
       "sharedFinancialCore": false,
       "sources": [
         "apps/reference-dapp/public/brand/crypto/arbitrum.png",
+        "apps/reference-dapp/public/brand/crypto/avalanche.png",
         "apps/reference-dapp/public/brand/crypto/base.svg",
         "apps/reference-dapp/public/brand/crypto/bitcoin-brand.LICENSE",
         "apps/reference-dapp/public/brand/crypto/bitcoin.svg",
@@ -12489,6 +12502,7 @@
         "reference-compiler.supply",
         "reference-compiler.withdraw",
         "app.server.supply-service",
+        "app.server.supply-rpc",
         "app.server.defi-positions",
         "app.server.solana-lending-service",
         "app.backend.solana-lending-purge.pg",
@@ -12633,6 +12647,7 @@
         "apps/reference-dapp/src/server/fork-rpc.ts",
         "apps/reference-dapp/src/server/network-catalog.ts",
         "apps/reference-dapp/src/server/network-scope.ts",
+        "apps/reference-dapp/src/server/endpoint-memory.ts",
         "apps/reference-dapp/src/server/public-testnet-rpc.ts",
         "apps/reference-dapp/src/server/robinhood-mainnet.ts",
         "apps/reference-dapp/src/server/robinhood-rpc.ts",
@@ -12673,7 +12688,9 @@
         "app.server.agentic-performance",
         "app.network-onboarding",
         "app.server.avalanche-runtime",
-        "app.avalanche-network"
+        "app.avalanche-network",
+        "app.server.endpoint-memory",
+        "app.server.rpc-read-efficiency"
       ],
       "gaps": [
         "Catalog/discovery and offline provider responses do not certify provider uptime or real execution.",

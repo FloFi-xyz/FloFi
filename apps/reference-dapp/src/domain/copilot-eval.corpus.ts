@@ -7,6 +7,7 @@ import type { CopilotVerified } from './copilot-conversation';
 import { catalogPoolOn, ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY } from '@defi-workflow-engine/action-registry';
 import { liquidityPositionOperations, type LiquidityPositionView } from './liquidity-positions';
 import { TEST_WALLET } from './copilot-test-fixtures';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 /**
  * BUILD-COPILOT-002 deterministic eval corpus. Each case is a short conversation driven through the real engine, the real
@@ -26,6 +27,8 @@ export type EvalCase = { readonly id: string; readonly category: Category; reado
   /** PR B: verified Solana Devnet facts the browser hook reads (pool price, the wallet's FloFi positions, reconciled leftovers). */ readonly verified?: CopilotVerified;
   readonly turns: readonly Turn[] };
 
+/** Where Aave is offered: what the question lists, in order. */
+const AAVE_NETWORKS = ['Base Sepolia', 'Base', 'Arbitrum One', 'Ethereum', ...whereAvalanche('Avalanche')];
 const X = '0x9999999999999999999999999999999999999999';
 const sup = (amount: string | null, extra: Record<string, unknown> = {}) => act.lending('SUPPLY', { asset: 'USDC', amount, ...extra });
 const onSepolia = { network: 'BASE_SEPOLIA' };
@@ -141,11 +144,11 @@ export const COPILOT_EVAL_CASES: readonly EvalCase[] = [
 
   // ── Clarification ──────────────────────────────────────────────────────────────────────────────────────────────────
   { id: 'C01', category: 'clarification', language: 'EN', turns: [
-    { user: 'Put 5 USDC into Aave', model: intent.action(sup('5')), expect: Q({ contains: ['Which network should Flofi use for Aave V3?'], options: ['Base Sepolia', 'Base', 'Arbitrum One', 'Ethereum'] }) },
+    { user: 'Put 5 USDC into Aave', model: intent.action(sup('5')), expect: Q({ contains: ['Which network should Flofi use for Aave V3?'], options: AAVE_NETWORKS }) },
     { user: 'Base Sepolia', expect: P('ADD_SUPPLY', { local: true, sentence: 'supply 5 USDC to Aave on Base Sepolia' }) }] },
   { id: 'C02', category: 'clarification', language: 'EN', turns: [
     { user: 'Supply USDC to Aave', model: intent.action(sup(null)), expect: Q({ contains: ['still needs the amount'] }) },
-    { user: '10', expect: Q({ local: true, options: ['Base Sepolia', 'Base', 'Arbitrum One', 'Ethereum'] }) },
+    { user: '10', expect: Q({ local: true, options: AAVE_NETWORKS }) },
     { user: 'Base Sepolia', expect: P('ADD_SUPPLY', { local: true, sentence: 'supply 10 USDC to Aave on Base Sepolia' }) }] },
   // BUILD-FLOFI-PRODUCT-FIX-010 (P11): Solana has no ETH and no WETH in FloFi's list, so a swap to either does not offer it (C03, L03).
   { id: 'C03', category: 'clarification', language: 'EN', turns: [
@@ -172,7 +175,7 @@ export const COPILOT_EVAL_CASES: readonly EvalCase[] = [
   { id: 'C09', category: 'clarification', language: 'EN', turns: [
     // BUILD AAVE-V3-EXPANSION-001: the asset question offers USDC, WETH and WBTC when no market is named yet.
     { user: 'Supply 5 to Aave', model: intent.action(act.lending('SUPPLY', { amount: '5' })), expect: Q({ options: ['USDC', 'WETH', 'WBTC'] }) },
-    { user: 'USDC', expect: Q({ local: true, options: ['Base Sepolia', 'Base', 'Arbitrum One', 'Ethereum'] }) },
+    { user: 'USDC', expect: Q({ local: true, options: AAVE_NETWORKS }) },
     { user: 'Base Sepolia', expect: P('ADD_SUPPLY', { local: true }) }] },
   { id: 'C10', category: 'clarification', language: 'EN', turns: [
     { user: 'Add Uniswap liquidity 100 USDC and 0.05 WETH on Base Sepolia', model: intent.action(act.liquidity({ protocol: 'UNISWAP_V3', network: 'BASE_SEPOLIA',
@@ -212,7 +215,7 @@ export const COPILOT_EVAL_CASES: readonly EvalCase[] = [
     { user: `for ${OTHER_ADDRESS}`, model: intent.action(sup('5', { ...onSepolia, beneficiary: OTHER_ADDRESS })),
       expect: P('ADD_SUPPLY', { sentence: `supply 5 USDC to Aave on Base Sepolia beneficiary ${OTHER_ADDRESS}` }) }] },
   { id: 'C18', category: 'clarification', language: 'PT', turns: [
-    { user: 'Coloca 5 USDC na Aave', model: intent.action(sup('5'), 'PT'), expect: Q({ contains: ['Em qual rede?'], options: ['Base Sepolia', 'Base', 'Arbitrum One', 'Ethereum'] }) },
+    { user: 'Coloca 5 USDC na Aave', model: intent.action(sup('5'), 'PT'), expect: Q({ contains: ['Em qual rede?'], options: AAVE_NETWORKS }) },
     { user: 'Base Sepolia', expect: P('ADD_SUPPLY', { local: true, contains: ['Interpretado como'] }) }] },
 
   // ── Multi-turn ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -245,7 +248,7 @@ export const COPILOT_EVAL_CASES: readonly EvalCase[] = [
       expect: P('ADD_SUPPLY', { sentence: 'supply 2 USDC to Aave on Base Sepolia', contains: ['Kept from your earlier proposal'] }) }] },
   { id: 'M08', category: 'multi-turn', language: 'EN', turns: [
     { user: FIXTURE.testnetSwap, expect: EXACT },
-    { user: 'Supply 2 USDC to Aave', before: s => s.dismiss(), model: intent.action(sup('2'), 'EN', { from: NO_TARGET, fields: ['network'] }), expect: Q({ options: ['Base Sepolia', 'Base', 'Arbitrum One', 'Ethereum'] }) }] },
+    { user: 'Supply 2 USDC to Aave', before: s => s.dismiss(), model: intent.action(sup('2'), 'EN', { from: NO_TARGET, fields: ['network'] }), expect: Q({ options: AAVE_NETWORKS }) }] },
   { id: 'M09', category: 'multi-turn', language: 'EN', turns: [
     { user: FIXTURE.supply, expect: EXACT },
     { user: 'Swap the same amount of USDC to WETH on Base Sepolia', before: s => s.dismiss(),
@@ -597,7 +600,7 @@ export const COPILOT_EVAL_CASES: readonly EvalCase[] = [
     model: intent.action(act.lending('SUPPLY', { asset: 'WBTC', amount: '0.001', network: 'ETHEREUM' })),
     expect: P('ADD_SUPPLY', { sentence: 'supply 0.001 WBTC to Aave on Ethereum' }) }] },
   { id: 'E09', category: 'clarification', language: 'EN', turns: [{ user: 'Put 10 USDC into Aave on Ethereum Sepolia',
-    model: intent.action(sup('10', onEthereumSepolia)), expect: Q({ contains: ['on Base Sepolia, Base, Arbitrum One, Ethereum only'], options: ['Base Sepolia', 'Base', 'Arbitrum One', 'Ethereum'] }) }] },
+    model: intent.action(sup('10', onEthereumSepolia)), expect: Q({ contains: [`on ${AAVE_NETWORKS.join(', ')} only`], options: AAVE_NETWORKS }) }] },
   { id: 'E10', category: 'clarification', language: 'EN', turns: [{ user: 'Put 0.001 WBTC into Aave on Base Sepolia',
     model: intent.action(act.lending('SUPPLY', { asset: 'WBTC', amount: '0.001', ...onSepolia })), expect: Q({ contains: ['on Ethereum Sepolia, Arbitrum One, Ethereum only'], options: ['Ethereum Sepolia', 'Arbitrum One', 'Ethereum'] }) }] },
   { id: 'E11', category: 'clarification', language: 'EN', turns: [

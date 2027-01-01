@@ -102,5 +102,15 @@ describe('the network fee of a swap on Base in the single-card Review', () => {
     // The approval landed under this Review: one confirmation is left, at the swap's own maximum.
     expect(text({ next }, 'EN', true)).toMatch(/Expected wallet confirmations\|1\|/); expect(text({ next }, 'EN', true)).toMatch(/Max network fee\|0\.000004\D/);
   });
+  it('BUILD-FLOFI-AVALANCHE-RPC-FEE-ALIGNMENT-001 (P03): a swap that carries the FloFi fee names it with its amount on both stages, in EN and PT; one that does not carry it says nothing of it', () => {
+    const source = swapSource(); if (source.kind !== 'public') throw Error('fixture');
+    // 100 USDC of budget: 0.8 to the treasury and 99.2 to the pool, in the one transaction reviewed.
+    Object.assign(source.state.run!.quote, { amountIn: '99200000', platformFee: { chain: 'eip155:8453', address: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', decimals: 6, amount: '800000' } });
+    for (const stage of ['simulate', 'execute'] as const) for (const [language, row] of [['EN', /FloFi fee \(0\.80%\)\|0\.8 USDC/], ['PT', /Taxa FloFi \(0,80%\)\|0,8 USDC/]] as const) {
+      const text = renderToStaticMarkup(createElement(LocaleProvider, { initialLanguage: language, children: createElement(ReviewSummaryPanel, { stage, workflow, context, source, authorization: base, wallet: evm }) })).replace(/<[^>]+>/g, '|').replace(/\|+/g, '|');
+      expect(text, `${stage} ${language}`).toMatch(row); expect(text.match(/(?:FloFi fee|Taxa FloFi) \(0[.,]80%\)/g), `${stage} ${language}`).toHaveLength(1);
+      expect(html(stage)).not.toContain('FloFi fee');
+    }
+  });
   it('shows no figure when none was read', () => { const text = html('simulate'); expect(text).not.toMatch(/network fee\|/i); expect(text).toContain('This is a pool quote.'); });
 });

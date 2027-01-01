@@ -13,6 +13,7 @@ import { decideTurn, freshState, parseState, type ChannelAgent, type ChannelStat
 import { statusAction } from '../core/status.ts';
 import type { InboundContent } from '../core/types.ts';
 import { choicesFitKeyboard, renderSendMessage } from './render.ts';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 beforeAll(() => registerFixtureCatalogs());
 afterAll(() => resetNetworkCatalogs());
@@ -40,15 +41,15 @@ const texts = (d: TurnDecision) => d.replies.map(reply => reply.text), labels = 
 describe('Telegram /start', () => {
   it('is the short introduction with three buttons in one row, in the conversation\'s language, every time it is sent', async () => {
     const c = chat('PT'), first = await c.turn(START);
-    expect(texts(first)).toEqual(['Oi! Eu monto trocas, envios e alertas em 5 redes.\nVocê revisa e assina no FloFi, nunca aqui. Nunca envie sua chave ou frase-semente.\nSuporte: hello@flofi.test']);
-    expect(renderSendMessage({ kind: 'chat', value: '1' }, first.replies[0]!)).toMatchObject({ parse_mode: 'HTML', text: expect.stringMatching(/^<b>Oi! Eu monto trocas, envios e alertas em 5 redes\.<\/b>\n/),
+    expect(texts(first)).toEqual([`Oi! Eu monto trocas, envios e alertas em ${5 + whereAvalanche('avalanche').length} redes.\nVocê revisa e assina no FloFi, nunca aqui. Nunca envie sua chave ou frase-semente.\nSuporte: hello@flofi.test`]);
+    expect(renderSendMessage({ kind: 'chat', value: '1' }, first.replies[0]!)).toMatchObject({ parse_mode: 'HTML', text: expect.stringMatching(new RegExp(`^<b>Oi! Eu monto trocas, envios e alertas em ${5 + whereAvalanche('avalanche').length} redes\\.</b>\n`)),
       reply_markup: { inline_keyboard: [[{ text: 'Trocar' }, { text: 'Em alta' }, { text: 'Criar alerta' }]] } });
     // "/start" and "/steps" are English words in every language: the conversation stays Portuguese.
     await c.turn({ kind: 'TEXT', text: 'steps', command: true });
     expect(c.state.language).toBe('PT');
     expect(texts(await c.turn(START))).toEqual(texts(first));
     const en = await chat('EN').turn(START);
-    expect([texts(en)[0]!.split('\n')[0], labels(en)]).toEqual(['Hi! I set up swaps, transfers and alerts on 5 networks.', ['Swap', 'Trending', 'Create alert']]);
+    expect([texts(en)[0]!.split('\n')[0], labels(en)]).toEqual([`Hi! I set up swaps, transfers and alerts on ${5 + whereAvalanche('avalanche').length} networks.`, ['Swap', 'Trending', 'Create alert']]);
   });
   it('is never repeated before another answer, not even after an idle conversation was erased; after STOP it resumes and introduces', async () => {
     const c = chat('EN');
@@ -113,7 +114,7 @@ describe('Telegram network question', () => {
   });
   it('when the model asks "which network?" itself, the networks it named, or those FloFi can use, become buttons; any other question gets none', async () => {
     const ask = async (text: string, request: string) => labels(await chat('PT', { agent: [{ ok: true, text, intent: null, lifecycle: null }] }).say(request));
-    expect(await ask('Beleza. Em qual rede?', '0.1 usdc para eth')).toEqual(['Base', 'Arbitrum One', 'Ethereum', 'Robinhood Chain']);
+    expect(await ask('Beleza. Em qual rede?', '0.1 usdc para eth')).toEqual(['Base', 'Arbitrum One', 'Ethereum', 'Robinhood Chain', ...whereAvalanche('Avalanche')]);
     expect(await ask('Você quer na Base ou na Arbitrum? Qual rede?', '0.1 usdc para eth')).toEqual(['Base', 'Arbitrum One']);
     expect(await ask('Quanto você quer trocar?', '0.1 usdc para eth')).toEqual([]);
     expect(await ask('A rede cobra uma taxa.', 'o que é gas?')).toEqual([]);
