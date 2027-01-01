@@ -293,6 +293,7 @@ export const portugueseWorkflowExecution: Readonly<Record<string, string>> = {
   'Bridge completed. You bridged {0} from {1} and received {2} on {3}.': 'Transferência entre redes concluída. Você levou {0} da rede {1} e recebeu {2} na rede {3}.',
   'Bridge completed. You bridged {0} from {1} to {2}.': 'Transferência entre redes concluída. Você levou {0} da rede {1} para a rede {2}.',
   'Bridge completed. You bridged {0} from {1}.': 'Transferência entre redes concluída. Você levou {0} da rede {1}.',
+  'Liquidity added. You deposited {0} and {1} on {2}.': 'Liquidez adicionada. Você depositou {0} e {1} na rede {2}.',
   'Supply completed. You supplied {0} to Aave on {1}.': 'Depósito concluído. Você depositou {0} no Aave na rede {1}.',
   'Repayment completed. You repaid {0} to Aave on {1}.': 'Pagamento concluído. Você pagou {0} ao Aave na rede {1}.',
   'Borrow completed. You borrowed {0} from Aave on {1}.': 'Empréstimo concluído. Você pegou emprestado {0} do Aave na rede {1}.',

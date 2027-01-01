@@ -16,19 +16,3 @@ export function aaveReceipt(record: SupplyRecord, hash: string) {
     : change === null ? null : String(change < 0n ? -change : change);
   return { symbol: reserve.symbol, decimals: reserve.decimals, position: delta, actual };
 }
-
-export type AaveReceipt = NonNullable<ReturnType<typeof aaveReceipt>>;
-
-export function visibleSupply(step: { owner?: string; supplyReceipt?: AaveReceipt } | undefined, account: string | null) {
-  return account && step?.owner && step.owner.toLowerCase() === account.toLowerCase() ? step.supplyReceipt : undefined;
-}
-
-/** Reuse the status read that proved this sequence step. Never read amounts from the browser pointer. */
-export function restoredSupply(value: unknown, runKey: string, chain: string, asset: string | null) {
-  const record = value as SupplyRecord | null;
-  if (record?.format !== 'gryloo.supply-run.v1' || record.id !== runKey || record.verdict !== 'RECONCILED'
-    || record.review?.chain !== chain || typeof asset !== 'string' || typeof record.review.asset !== 'string' || record.review.asset.toLowerCase() !== asset.toLowerCase()
-    || !Array.isArray(record.attempts) || !Array.isArray(record.observations)) return null;
-  const hash = record.attempts.find(a => a.step === 'SUPPLY' && a.reconciled && a.state === 'CONFIRMED')?.transactionHash;
-  return hash ? aaveReceipt(record, hash) : null;
-}

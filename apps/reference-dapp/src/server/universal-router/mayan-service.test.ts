@@ -34,19 +34,19 @@ vi.mock('./mayan-execution.ts', async importOriginal => {
   return { ...real,
     assertMayanAdmission: async () => proofs.admission(),
     /** FloFi's exact Mayan transaction for the route, signed by a fresh message account (simulation is a mainnet read; its verdict is given). */
-    buildMayanSolanaSource: async (_solana: unknown, route: UniversalRoute) => {
+    buildMayanSolanaSource: async (_solana: unknown, route: UniversalRoute, _price: unknown, browserAccount?: string) => {
       const terms = real.mayanRouteTerms(route), aux = generateKeyPairSync('ed25519');
-      const messageAccount = base58Encode(Buffer.from(aux.publicKey.export({ format: 'jwk' }).x!, 'base64url'));
+      const messageAccount = browserAccount ?? base58Encode(Buffer.from(aux.publicKey.export({ format: 'jwk' }).x!, 'base64url'));
       const blockhash = base58Encode(Buffer.alloc(32, 7)), computeUnitLimit = 200_000;
       const message = mayanDirectMessage({ ...terms, messageAccount, blockhash, computeUnitLimit });
-      const partial = toBase64(serializeSignedTransaction([null, new Uint8Array(sign(null, message, aux.privateKey))], message));
+      const partial = toBase64(serializeSignedTransaction([null, browserAccount ? null : new Uint8Array(sign(null, message, aux.privateKey))], message));
       const source: SolanaReviewSource = { ecosystem: 'SOLANA', slot: 300_000_000, balance: '500000000', lamports: '2000000000',
         program: { id: MAYAN_PROGRAM_PIN.id, programData: MAYAN_PROGRAM_PIN.programData, authority: MAYAN_PROGRAM_PIN.authority, deploymentSlot: MAYAN_PROGRAM_PIN.deploymentSlot },
         message: toBase64(message), messageHash: solanaMessageHash(message), unsignedTransaction: partial, blockhash, lastValidBlockHeight: proofs.height + 150,
         computeUnitLimit, computeUnitPrice: '0', estimatedFeeLamports: '10000', vaultTokenCreationLamports: '4000000',
         simulation: { provenance: 'TRANSACTION_SIMULATION', method: 'simulateTransaction', slot: 300_000_000, unitsConsumed: 150_000, orderId: route.order.orderId,
           ownerDebit: route.inputAmount, notSimulated: ['DESTINATION_DELIVERY', 'SOLVER_BEHAVIOUR', 'REFUND'] },
-        mayan: { messageAccount, ledger: terms.ledger, randomKey: terms.randomKey, redeemFee: terms.redeemFee.toString() } };
+        mayan: { messageAccount, ledger: terms.ledger, randomKey: terms.randomKey, redeemFee: terms.redeemFee.toString(), ...browserAccount ? { signsAfterWallet: true as const } : {} } };
       return { source, networkFee: '4010000' };
     },
     mayanSourceLanded: async (_solana: unknown, _review: unknown, signature: string) => proofs.landed(signature),
@@ -288,6 +288,30 @@ describe('BUILD-FLOFI-MAYAN-INTEGRATION-001 signing, settlement and reconciliati
     const foreign = await c.service.submit(again.id, intruder.sign(next.unsignedTransaction));
     expect(foreign.attempts.at(-1)).toMatchObject({ state: 'CANCELLED', note: 'UNIVERSAL_TRANSACTION_CHANGED' });
     expect(c.solana.state.sent.size).toBe(0);
+  });
+  it('KAN-164: with a one-use key of the browser the wallet is the first signer: it gets both slots empty, and the key signs what it returned', async () => {
+    const c = await setup(), key = owner(), w = bridge(), second = (signed: string) => { const { signatures, message } = parseTransaction(fromBase64(signed));
+      return toBase64(serializeSignedTransaction([signatures[0]!, parseTransaction(fromBase64(key.sign(toBase64(serializeSignedTransaction([null, null], message))))).signatures[0]!], message)); };
+    const run = await c.service.simulate(w, c.wallet.publicKey, undefined, key.publicKey);
+    expect((run.review.source as SolanaReviewSource).mayan).toMatchObject({ messageAccount: key.publicKey, signsAfterWallet: true });
+    const begin = async () => { const fresh = await c.service.simulate(w, c.wallet.publicKey, undefined, key.publicKey); await c.service.review(fresh.id, fresh.review.commitment, w);
+      const begun = await c.service.begin(fresh.id, c.wallet.publicKey, w); if (begun.ecosystem !== 'SOLANA') throw new Error('expected Solana'); return { id: fresh.id, wire: begun.unsignedTransaction }; };
+    const first = await begin();
+    expect(parseTransaction(fromBase64(first.wire)).signatures.every(signature => signature.every(b => b === 0))).toBe(true);
+    // The wallet's signature alone, as when the key refuses what came back, sends nothing.
+    expect((await c.service.submit(first.id, c.wallet.sign(first.wire))).attempts.at(-1)).toMatchObject({ state: 'CANCELLED', note: 'UNIVERSAL_TRANSACTION_CHANGED' });
+    expect(c.solana.state.sent.size).toBe(0);
+    const next = await begin(), record = await c.service.submit(next.id, second(c.wallet.sign(next.wire))), signature = record.attempts.at(-1)!.transactionHash!;
+    expect(record.phase).toBe('SOURCE_SUBMITTED'); expect([...c.solana.state.sent.keys()]).toEqual([signature]);
+    c.solana.state.transactions.set(signature, { slot: c.solana.state.slot, meta: { err: null } });
+    const proof = await delivered(c); proofs.delivery.mockImplementation(async (nonce, claim) => (await claim(nonce, proof.delivery.transactionHash)) ? proof : { divergent: 'UNIVERSAL_DELIVERY_CLAIMED_BY_ANOTHER_RUN' });
+    await c.service.observe(next.id);
+    expect(await c.service.observe(next.id)).toMatchObject({ phase: 'RECONCILED', verdict: 'RECONCILED' });
+    expect(() => validateUniversalLog(readFileSync(join(c.dir, `${next.id}.jsonl`)))).not.toThrow();
+    // A new quote takes the page's new key; an address that is no key is refused before anything is read.
+    const other = owner(), refreshed = await c.service.refresh(run.id, undefined, other.publicKey);
+    expect((refreshed.review.source as SolanaReviewSource).mayan!.messageAccount).toBe(other.publicKey);
+    await expect(c.service.simulate(w, c.wallet.publicKey, undefined, '1'.repeat(31))).rejects.toThrow('UNIVERSAL_MESSAGE_ACCOUNT_INVALID');
   });
   it('a changed redeem fee or deployment between Review and the wallet prompt asks for a new Review; nothing is substituted', async () => {
     const c = await setup({ mayan: url => url.includes('/swap/trx/') ? {} : (() => {

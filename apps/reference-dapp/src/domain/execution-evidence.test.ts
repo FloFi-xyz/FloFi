@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import { projectExecutionEvidence } from './execution-evidence';
 import { projectExecutionLifecycle, type ExecutionLifecycleSource } from './execution-lifecycle';
 import { reviewFixture } from '../test-utils/review-fixture';
-import { restoredSupply } from './aave-receipt';
 import { AAVE_V3_LENDING_PROFILES, AAVE_V3_BASE_SEPOLIA, baseAssetRegistry } from '@defi-workflow-engine/action-registry';
 
 const approvalHash = '0x' + 'a'.repeat(64), actionHash = '0x' + 'b'.repeat(64), destinationHash = '0x' + 'c'.repeat(64);
@@ -117,9 +116,7 @@ describe('recorded execution evidence projection', () => {
         observations: [{ receipt: { transactionHash: actionHash }, verdict: 'RECONCILED', reason: 'SUPPLY_TRANSACTION_AND_POSITION_VERIFIED', delta: amount, prePosition: { balance: amount }, postPosition: { balance: '1' } }] };
       expect(observed('supply', { record }).operations.SUPPLY?.values).toEqual([
         { label: 'Position change', value: expected }, { label: 'Actual supplied', value: expected }]);
-      expect(restoredSupply(structuredClone(record), 'original', chain, asset)).toEqual({ symbol, decimals, position: amount, actual: amount });
-      expect(restoredSupply(record, 'other', chain, asset)).toBeNull();
-      expect(restoredSupply(record, 'original', chain, 'unknown')).toBeNull();
+      expect(observed('supply', { record: structuredClone(record) }).operations.SUPPLY?.values).toHaveLength(2);
     }
   });
   it.each(['SUPPLY', 'BORROW', 'REPAY', 'WITHDRAW'])('uses real %s token balance changes rather than requested amounts', step => {
@@ -139,6 +136,19 @@ describe('recorded execution evidence projection', () => {
     expect(result.knownCosts[0]?.value).toBe('0.000005 SOL');
     expect(result.operations.transaction?.values).toContainEqual({ label: 'Account creation cost', value: '0.00203928 SOL' });
     expect(observed('solana-swap', { record: { ...record, attempt: { signature: 'real-signature', reconciled: false } } }).operations.transaction?.values ?? []).toEqual([]);
+  });
+  it('KAN-163: the network fee is the one the owner paid: a relayer’s gas is not, and a gasless swap names its own wallet', () => {
+    const relayed = project(publicSource(null, [{ step: 'swap', state: 'CONFIRMED', txHash: actionHash, account: '0xowner', receipt: { transactionHash: actionHash, gasCostWei: '200000000000000', gasPayer: '0xrelayer' } }]));
+    expect(relayed.knownCosts).toEqual([]); expect(relayed.details).toContainEqual(expect.objectContaining({ label: 'Network fee payer', value: '0xrelayer' }));
+    const own = project(publicSource(null, [{ step: 'swap', state: 'CONFIRMED', txHash: actionHash, account: '0xowner', receipt: { transactionHash: actionHash, gasCostWei: '200000000000000', gasPayer: '0xOWNER' } }]));
+    expect(own.knownCosts[0]?.value).toBe('0.0002 ETH');
+    const current = publicSource(null, []) as unknown as { state: { run: Record<string, unknown> } }; current.state.run.gasless = [{ state: 'CONFIRMED', final: true, account: '0xgasless', txHash: actionHash }];
+    expect(project(current as unknown as ExecutionLifecycleSource).wallet).toBe('0xgasless');
+  });
+  it('a token transfer without balances of its own states the reviewed amount its log proved, never the zero native value', () => {
+    const result = observed('transfer', { record: { review: { account: 'wallet', recipient: 'other', chain: 'eip155:8453', value: '100000', asset: { token: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', decimals: 6 } },
+      attempt: { reconciled: true, transactionHash: actionHash, state: 'CONFIRMED' }, observations: [{ receipt: { transactionHash: actionHash }, verdict: 'RECONCILED', transaction: { value: '0x0' }, facts: { fee: '1' } }] } });
+    expect(result.operations.transfer?.values).toEqual([{ label: 'Actual transferred', value: '0.1 USDC' }]);
   });
   it('uses real liquidity deposits and distinct token approvals', () => {
     const result = observed('uniswap-pool', { record: { review: { chainId: 84532, token0: { decimals: 6, symbol: 'USDC' }, token1: { decimals: 18, symbol: 'WETH' }, expected: { amount0: '100000000', amount1: '25000000000000000' } },

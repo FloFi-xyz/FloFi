@@ -28,6 +28,7 @@ import { createCryptoActionNode, type CryptoActionInput, type CryptoSelection, t
 import { isPristineDraft } from '../domain/initial-workflow';
 import type { DeliveryCredit } from '../domain/delivery-credit.ts';
 import { compositionWorkflow, fundingAllocations, mayComplete, sameStepKeys, sameStepNode, sequenceCursor, sequenceOrder, stepAssets, stepNodeKey, stepRuntimeWorkflow, validCompletions, workflowSequence, type CompletedStep, type SequenceStep, type WorkflowSequence } from '../domain/workflow-sequence';
+import { stepReceipt } from '../domain/step-receipt';
 import { followedPointers, keptPointers, proveCompletions, RECORD_NEEDS_SIGN_IN, type RefundState, SEQUENCE_RUN_STORAGE_KEY, storedCompletions, type StoredCompletion } from '../domain/sequence-restore';
 import { SETTLEMENT_SYNC_MS } from '../domain/settlement-sync';
 import { useVisiblePoll } from './settlement-sync';
@@ -228,9 +229,10 @@ export function batchDraftHolds(id: string, entry: BatchDraftEntry, setup: Batch
 }
 const sameBatchInput = (a: BatchPaymentInput, b: BatchPaymentInput) => JSON.stringify(normalizeBatchPaymentDraft(a)) === JSON.stringify(normalizeBatchPaymentDraft(b));
 /** A step's own reconciled run: delivered amount, durable run id, runtime and the wallet that executed it (from its record). */
-export type StepCompletion = { readonly received: string | null; readonly runKey: string | null; readonly kind?: string; readonly owner?: string | null; /** A bridge handed over before it reconciled (`settlingHandover`). */ readonly settling?: DeliveryCredit };
+export type StepCompletion = { readonly received: string | null; readonly runKey: string | null; readonly kind?: string; readonly owner?: string | null; /** A bridge handed over before it reconciled (`settlingHandover`). */ readonly settling?: DeliveryCredit; /** What its run says it did, for the screen only. */ readonly receipt?: unknown };
 export type SequenceRestore = { readonly refund?: RefundState; readonly status: 'CHECKING' | 'UNVERIFIED' | 'COMPLETED'; readonly step: number; readonly kind: string; readonly runKey: string;
   /** Its record was read and its run is still open: it ran, so it can never be declared as not run. */ readonly open: boolean;
+  /** COMPLETED: the step, as its own record proves it. */ readonly completed?: CompletedStep;
   /** KAN-126: reads the record again; true once it no longer withholds the step. `signIn`: only its own wallet's sign-in opens the record. */ retry(): Promise<{ readonly settled: boolean; readonly signIn: boolean }> };
 type RestoreState = { readonly refund?: RefundState; readonly workflowId: string; readonly status: SequenceRestore['status']; readonly pointers: readonly StoredCompletion[]; readonly proven: number; readonly open?: boolean };
 const completionPointers = (completed: readonly CompletedStep[]): readonly StoredCompletion[] => completed.flatMap(done => done.kind && done.runKey
@@ -410,6 +412,8 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     return swapChain ? reviewContextForChain(swapChain, createReviewContext(initialContext)) : createReviewContext(initialContext);
   }, [initialContext]);
   const context = useMemo(() => contextOf(state.workflow), [state.workflow, contextOf]);
+  const contextRef = useRef(context); contextRef.current = context;
+  const receiptOf = useCallback((...[kind, record, step, card]: [string, unknown, Parameters<typeof stepReceipt>[2], Workflow]) => stepReceipt(kind, record, step, card, contextRef.current), []);
   // P03: an edit made while a field's own typed value is being applied (`LiveFields.typed`) belongs to that field's typing, for undo.
   const typingRef = useRef<TypedCommit | null>(null);
   const typed = useCallback((key: string, pause: boolean, commit: () => boolean) => {
@@ -667,7 +671,7 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     const before = restoreRef.current?.workflowId === workflowId ? restoreRef.current : null;
     setRestore({ workflowId, status: 'CHECKING', pointers, proven: before?.proven ?? 0, ...before?.open ? { open: true } : {} });
     const settle = (proven: readonly CompletedStep[], unreadable: boolean, open?: boolean, released?: true, refund?: RefundState) => { if (!isCancelled()) settleStored(workflowId, pointers, !sequence, proven, unreadable, open, released, refund); };
-    return proveCompletions(pointers, workflow, current, readSequenceRecord).then(({ proven, unreadable, open, released, signIn, refund }) => {
+    return proveCompletions(pointers, workflow, current, readSequenceRecord, false, receiptOf).then(({ proven, unreadable, open, released, signIn, refund }) => {
       // A pointer whose step was edited since is kept: undoing that edit, also after a reload, brings back the step that may have run.
       const left = proven.length < pointers.length && !(!sequence && proven.length > 0);
       settle(proven, unreadable || left, open, released, refund); return { settled: !unreadable || released === true, signIn: signIn === true };
@@ -693,7 +697,7 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
   useVisiblePoll({ due: restore?.status === 'UNVERIFIED' && restore.workflowId === state.workflow.workflowId, id: restore?.workflowId ?? null, everyMs: SETTLEMENT_SYNC_MS, read: async stopped => {
     const shown = restoreRef.current, { sequence, workflow } = sequenceRef.current, current = sequence ?? soleStep(workflow);
     if (!current || shown?.status !== 'UNVERIFIED' || workflow.workflowId !== shown.workflowId) return;
-    const { proven, unreadable, open, released, refund } = await proveCompletions(shown.pointers, workflow, current, readSequenceRecord);
+    const { proven, unreadable, open, released, refund } = await proveCompletions(shown.pointers, workflow, current, readSequenceRecord, false, receiptOf);
     if (stopped() || restoreRef.current !== shown || proven.length < shown.proven) return;
     if (released) { settleStored(shown.workflowId, shown.pointers, !sequence, proven, unreadable, open, released, refund); return; }
     if (proven.length === shown.proven) { if (open !== undefined && (open !== Boolean(shown.open) || refund && refund !== shown.refund)) setRestore({ ...shown, open, ...refund ? { refund } : {} }); return; }
@@ -722,8 +726,9 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     const index = completed.length, pointer = restore.pointers[index], step = steps[index], node = step && state.workflow.nodes.find(item => item.nodeId === step.nodeId);
     if (!pointer || !step || !node || pointer.nodeId !== step.nodeId || !sameStepNode(pointer.node, node)) return null;
     return { status: restore.status, ...restore.refund && index === restore.proven ? { refund: restore.refund } : {}, step: index + 1, kind: pointer.kind, runKey: pointer.runKey, open: Boolean(restore.open),
+      ...restore.status === 'COMPLETED' && sequenceRun.workflowId === restore.workflowId && sequenceRun.completed[0]?.runKey === pointer.runKey ? { completed: sequenceRun.completed[0] } : {},
       retry: () => restoreRef.current?.status === 'UNVERIFIED' ? proveStored(restore.workflowId, restore.pointers, () => false) : Promise.resolve({ settled: false, signIn: false }) };
-  }, [restore, state.workflow, sequence, completed, proveStored]);
+  }, [restore, state.workflow, sequence, sequenceRun, completed, proveStored]);
   const completeSequenceStep = useCallback((index: number, completion: StepCompletion) => {
     const { sequence, completed, workflow } = sequenceRef.current, step = sequence?.steps[index], node = step && workflow.nodes.find(item => item.nodeId === step.nodeId);
     if (!step || !node || index !== completed.length || !mayComplete(completed, sequence!.steps[index + 1])) return;
@@ -742,7 +747,7 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     let remembered: readonly StoredCompletion[] = [];
     try { remembered = readPointers(workflow.workflowId); } catch { /* storage is optional */ }
     // Once the next step has a run of its own, a reading that only grew old takes nothing back: that run ends by itself. A delivery that was lost still does.
-    const { proven, open, released, refund } = await proveCompletions(pointers, workflow, sequence, readSequenceRecord, remembered.length > pointers.length), shown = sequenceRef.current;
+    const { proven, open, released, refund } = await proveCompletions(pointers, workflow, sequence, readSequenceRecord, remembered.length > pointers.length, receiptOf), shown = sequenceRef.current;
     if (stopped() || shown.workflow !== workflow || shown.completed !== completed) return;
     const seen = proven[at], known = completed[at]!;
     if (seen && seen.received === known.received) {
@@ -760,7 +765,7 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     if (sequence || actions.length !== 1 || !node || compositionWorkflow(workflow)) return;
     forgetAaveReserves();
     const done: CompletedStep = { nodeId: node.nodeId, node: stepNodeKey(node), received: completion.received, runKey: completion.runKey, ...completion.kind ? { kind: completion.kind } : {},
-      ...completion.owner ? { owner: completion.owner } : {}, allocations: [] };
+      ...completion.owner ? { owner: completion.owner } : {}, ...completion.receipt ? { receipt: completion.receipt } : {}, allocations: [] };
     setSequenceRun(run => {
       // The same executed run already heads this workflow's history: keep every later step (an undone and redone addition), only learning a
       // delivery its record proves now.

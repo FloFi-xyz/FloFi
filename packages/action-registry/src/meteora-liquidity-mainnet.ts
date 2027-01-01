@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { JUPITER_SOLANA_MAINNET, SOLANA_MAINNET_TOKENS } from './jupiter-solana.js';
 import { ORCA_LIQUIDITY_PROFILES, orcaLiquidityProfile, type OrcaLiquidityProfile, type OrcaLiquidityToken } from './orca-liquidity-profiles.js';
+import { SOLANA_MAINNET_TRANSFER } from './solana-transfer.js';
 
 /** The pool's two reserve accounts, public like every address here: SOL, then USDC. */
 const RESERVES = ['FMzVsENjscefpAtUJYBUTeJAYaKNfFQBHjTZE1AQRFYY', '7du3jFJK4rhf9JnZSQmhr6qPkgdQyJ88528qyxpYPPtL'] as const;
@@ -48,7 +49,9 @@ export const METEORA_DLMM_MAINNET_LIQUIDITY = Object.freeze({
   binsPerArray: 70,
   /** The most prices one position opened here covers (one `initialize_position2` account). Longer positions, opened elsewhere, are read and not managed. */
   maximumBins: 70, minTick: -21_855, maxTick: 21_855,
-  maximumSlippageBps: 300, reviewTtlSeconds: 60, baseFeeLamports: '5000', maximumComputeUnits: 1_400_000, computeUnitPriceMicroLamports: '0',
+  maximumSlippageBps: 300, reviewTtlSeconds: 60, baseFeeLamports: '5000', maximumComputeUnits: 1_400_000,
+  /** The reviewed price of every Solana mainnet transaction FloFi builds. Without one Phantom inserts its own before signing (KAN-163, as on Orca). */
+  computeUnitPriceMicroLamports: SOLANA_MAINNET_TRANSFER.computeUnitPriceMicroLamports,
   environment: 'MAINNET', provenance: 'PUBLIC_MAINNET', executedEvidence: 'PUBLIC_EXECUTED', bundleEnvironment: 'MAINNET_EXECUTED', realFunds: true,
   contractVersion: 'meteora-dlmm-mainnet', explorerTx: (signature: string) => `${JUPITER_SOLANA_MAINNET.explorer}/tx/${signature}`,
 });

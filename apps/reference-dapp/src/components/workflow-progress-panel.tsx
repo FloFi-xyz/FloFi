@@ -6,17 +6,18 @@
  * control the shell passes in (it accepts this step's own fresh Review and opens its wallet request only on the owner's click — nothing is signed
  * or sent for them, and FloFi never resends a request whose outcome is unknown).
  */
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { useLocale } from '../i18n/locale';
 import { EXECUTION_PHASE_TONE } from '../domain/execution-phase';
-import { TokenUnitsText } from './token-amount-text';
+import { ExecutionFees, ExecutionObservedAmounts, ExecutionTransactionLinks } from './execution-result-summary';
 import { RecipientFull } from './copy-value';
 import { STEPS_COMPLETED, type WorkflowProgressView } from '../domain/workflow-progress';
 import { useCanvasHostsAction } from './canvas-step-action';
 
+export type CompletedStepReceipts = readonly { readonly number: number; readonly live: import('../domain/execution-lifecycle').ExecutionLifecycle }[];
 /** What the next step of a step-by-step workflow is, while the Execute view continues it in place (never back to Simulate). */
 export type SequenceContinuation = {
-  readonly supplyReceipt?: import('../domain/aave-receipt').AaveReceipt | undefined;
+  /** COMPLETED: the reconciled record of each step this wallet ran. */ readonly receipts?: CompletedStepReceipts;
   /** 1-based step now continued, and the workflow's number of steps. */ readonly current: number; readonly total: number;
   /** The step's action, network and what it spends (its card, or the bound amount an earlier step delivered). */
   readonly action: string; readonly network: string; readonly spends: string | null;
@@ -31,15 +32,14 @@ export type SequenceContinuation = {
   readonly status: 'SIMULATING' | 'READY' | 'SIMULATE' | 'BLOCKED' | 'COMPLETED'; readonly reason: string | null;
 };
 
-export function CompletedSupply({ receipt }: { receipt: SequenceContinuation['supplyReceipt'] }) {
-  const { t } = useLocale();
-  if (!receipt) return null;
-  const { actual, position, decimals, symbol } = receipt;
-  return <dl className="execution-receipt-amounts execution-observed-amounts">
-    {([['You supplied', actual], ['Position change', position]] as const).map(([label, units]) => units && <div key={label} data-observed="true">
-      <dt>{t(label)}</dt><dd><TokenUnitsText rounding="nearest" units={units} decimals={decimals} symbol={symbol}/></dd>
-    </div>)}
-  </dl>;
+/** KAN-163: a finished workflow opened again: what its last step did, and each step's network fee and transaction, as in the visit that ran it. `rows`: the plan's rows beside it state the last two. */
+export function CompletedReceipts({ receipts, total, rows = false }: { receipts: CompletedStepReceipts | undefined; /** The workflow's steps: several are always told apart. */ total: number; rows?: boolean }) {
+  if (!receipts?.length) return null;
+  const last = receipts.find(receipt => receipt.number === total);
+  return <>
+    {last && <ExecutionObservedAmounts live={last.live} rows={rows}/>}
+    {!rows && receipts.map(({ number, live }) => <Fragment key={number}><ExecutionFees live={live} number={total > 1 ? number : null}/><ExecutionTransactionLinks live={live} number={total > 1 ? number : null}/></Fragment>)}
+  </>;
 }
 
 export function WorkflowProgressList({ progress, heading = true }: { progress: WorkflowProgressView; heading?: boolean }) {
@@ -87,7 +87,7 @@ export function SequenceContinuationPanel({ continuation, progress, action, step
   </section>;
   if (c.status === 'COMPLETED') return <section className="execution-plan panel sequence-continuation sequence-completed" aria-label={t('Workflow result')} data-sequence-step={`${c.total}/${c.total}`} data-continuation-status="COMPLETED">
     <div className="execution-plan-heading"><div><p className="eyebrow">{t('Completed')}</p><h2>{t('All {0} steps completed.', c.total)}</h2></div></div>
-    <CompletedSupply receipt={c.supplyReceipt}/>
+    <CompletedReceipts receipts={c.receipts} total={c.total}/>
     <div className="canvas-primary-action execution-lifecycle-actions">{action}</div>
     {count}
     {notices}

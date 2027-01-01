@@ -989,6 +989,12 @@
 /* BUILD-FLOFI-UX-POLISH-001 (P01, P03): the links of an execution share one left edge, one size and one height, whether they open a transaction, the Canvas or the dashboard. */
 .editor :global(.execution-navigation .simulation-back) { width: auto; min-width: 0; min-height: 28px; margin: 0; padding: 0; border: 0; background: transparent; color: var(--v2-link); cursor: pointer; font: inherit; text-align: left; }
 .editor :global(.execution-navigation .execution-receipt-link) { min-height: 28px; padding: 0; border: 0; background: transparent; color: var(--v2-link); font: inherit; }
+/* KAN-163: the recorded network fee and the details of an amount, under the amounts they belong to. */
+.editor :global(.execution-navigation > :is(.execution-receipt-facts, .execution-receipt-more)) { flex: 1 1 100%; border: 0; }
+.editor :global(.execution-navigation .execution-receipt-facts > div) { flex-flow: row wrap; gap: 0 12px; padding: 2px 0; border: 0; }
+.editor :global(.execution-navigation .execution-receipt-facts :is(dt, dd)) { font-size: 13px; }
+.editor :global(.execution-navigation .execution-receipt-more > summary) { min-height: 28px; color: var(--v2-link); line-height: 28px; }
+@media (pointer: coarse) { .editor :global(.execution-navigation .execution-receipt-more > summary) { min-height: 44px; line-height: 44px; } }
 .editor :global(.execution-navigation > .editor-workflow-run) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0; margin: 0; min-width: 0; }
 .editor :global(.execution-navigation .editor-run-links) { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 0; }
 .editor .stage :global(.compact-execution) { position: relative; }
@@ -1011,7 +1017,7 @@
 /* Simulating again after a valid result is the secondary control beside the way on. */
 .editor :global(.workflow-control .canvas-step-button[data-look="idle"]:not(:disabled)) { border: 1px solid var(--v2-line); background: var(--v2-paper); color: var(--v2-link); }
 .planStep[data-step-state="done"] .planNumber { color: var(--v2-green); background: var(--v2-green-soft); }
-.transaction { display: flex; flex: 1 0 100%; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; color: var(--v2-muted); font: 400 13px/1.45 var(--v2-font-sans); overflow-wrap: anywhere; }
+.transaction { display: flex; flex: 1 0 100%; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 8px; min-width: 0; color: var(--v2-muted); font: 400 13px/1.45 var(--v2-font-sans); overflow-wrap: break-word; }
 .transaction { padding-left: 44px; }
 /* Every "View transaction" of the plan ends on the same edge, whether its row says the operation or is the link alone. */
 .planStep > a { flex: 1 0 100%; padding-left: 44px; text-align: right; font: 400 13px/1.45 var(--v2-font-sans); }

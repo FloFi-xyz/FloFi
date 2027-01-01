@@ -120,7 +120,8 @@ function entryOf(kind: LendingKind, network: string, profile: AaveLendingProfile
     if (opened) notes.push('OPENED_BY_EARLIER_STEP');
     else if (wallet && supplied === 0n && !reason) reason = 'NO_SUPPLY';
     available = wallet ? min(supplied, big(status.availableLiquidity)) : null;
-    if (account && big(account.debtBase) > 0n && big(account.healthFactor) < MINIMUM_HEALTH_FACTOR) notes.push('HEALTH_FACTOR_BELOW_MINIMUM');
+    // A supply that is not collateral backs no debt: the minimum does not apply to taking it out. One an earlier step opens becomes collateral with it.
+    if (account && (opened || wallet?.collateralEnabled !== false) && big(account.debtBase) > 0n && big(account.healthFactor) < MINIMUM_HEALTH_FACTOR) notes.push('HEALTH_FACTOR_BELOW_MINIMUM');
   }
   return { rank, entry: { ...identity, live: true, selectable: reason === null, reason, notes, primary,
     ...wallet ? { walletBalance: wallet.balance, supplied: wallet.supplied, debt: wallet.debt } : {},

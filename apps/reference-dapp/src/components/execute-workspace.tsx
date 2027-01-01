@@ -20,8 +20,8 @@ import { isFinalExecutionResult } from '../domain/execution-result';
 import { refreshableRun } from '../domain/canvas-lifecycle';
 
 import { STEPS_COMPLETED, type WorkflowProgressView } from '../domain/workflow-progress';
-import { CompletedSupply, SequenceContinuationPanel, WorkflowProgressList, type SequenceContinuation } from './workflow-progress-panel';
-import { ExecutionObservedAmounts, ExecutionResultNotes, ExecutionResultSummary, ExecutionTransactionLinks } from './execution-result-summary';
+import { CompletedReceipts, SequenceContinuationPanel, WorkflowProgressList, type CompletedStepReceipts, type SequenceContinuation } from './workflow-progress-panel';
+import { ExecutionFees, ExecutionObservedAmounts, ExecutionResultNotes, ExecutionResultSummary, ExecutionTransactionLinks } from './execution-result-summary';
 import { projectLiveExecutionResult } from '../domain/execution-receipt';
 import { requestIssue } from '../domain/simulation-presentation';
 import { SimulationExpired, ValueDetails } from './simulation-facts';
@@ -80,6 +80,7 @@ export type ExecuteWorkspaceProps = ExecutionWorkspaceState & {
    * covering the run: the timeline is shown.
    */
   canvasExecution?: CanvasExecution | null;
+  /** KAN-163: a one-action workflow opened again after it ran: what its record says, where no run or sequence on screen says it. */ completedReceipts?: CompletedStepReceipts | undefined;
   /**
    * BUILD-FLOFI-UX-EDITOR-FINOPS-001 (C1/C2): the Editor footer hosts the ONE lifecycle action (Execute workflow, Refresh review, or the existing
    * execution action) while Execute shows the Canvas, so the Canvas frame carries none (`executeActionPlacement` decides; same handlers).
@@ -255,8 +256,11 @@ export function ExecuteWorkspace(props: ExecuteWorkspaceProps) {
         {expired ? <SimulationExpired/> : attention ? status : live && <span className="sr-only" role="status">{tr(statusLabel)}</span>}
         {live?.state === 'refunded' && canvasLive && <p role="status">{tr(live.message)}</p>}
         {rowsRead && props.facts}
-        {continuation?.status === 'COMPLETED' && <CompletedSupply receipt={continuation.supplyReceipt}/>}
-        {live && <><ExecutionResultNotes live={live}/><ExecutionObservedAmounts live={live}/></>}
+        {continuation?.status === 'COMPLETED' && <CompletedReceipts receipts={continuation.receipts} total={continuation.total} rows={Boolean(chat)}/>}
+        {!continuation && !live && <CompletedReceipts receipts={props.completedReceipts} total={1} rows={Boolean(chat)}/>}
+        {live && <><ExecutionResultNotes live={live}/><ExecutionObservedAmounts live={live} rows={Boolean(chat)}/>
+          {/* A completed step's row in the conversation has its own fee. */}
+          {(!chat || live.steps.length > 1 || live.state !== 'complete') && <ExecutionFees live={live}/>}</>}
         {!grouped && !expired && notices}
         <CompactRunContext.Provider value={true}>
           {/* What a step ready to sign says is on its card and in its details: here only how far the workflow is, for who cannot see the cards. */}

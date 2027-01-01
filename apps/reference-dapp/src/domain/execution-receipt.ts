@@ -20,7 +20,8 @@ import type { BitcoinBridgeStatus } from '../server/bitcoin-wallet/bridge-servic
 export type ReceiptTone = 'success' | 'attention' | 'progress' | 'failed' | 'neutral';
 /** A row of the receipt. `observed`: the record observed this value (an execution effect), as opposed to the configured plan. */
 export type ReceiptValue = { readonly label: string; readonly value: string; readonly observed: boolean;
-  /** Parameters of a templated label ("Network fee · {0}"), translated by the catalog. */ readonly args?: readonly string[] };
+  /** Parameters of a templated label ("Network fee · {0}"), translated by the catalog. */ readonly args?: readonly string[];
+  /** KAN-122: another view of an amount already shown (the position a deposit grew), behind "View details". */ readonly detail?: true };
 export type ReceiptLink = { readonly hash: string; readonly explorer: string | null; readonly network: string; readonly label?: string };
 /**
  * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a further fact of the record (an order id, a confirmation count, refund or evidence status). `copy`: an
@@ -138,6 +139,9 @@ function stepValues(step: LifecycleStep, observed: readonly Observed[], status: 
     if (seen.has(key)) continue;
     seen.add(key); rows.push({ label, value: value.value, observed: true });
   }
+  // KAN-122: what was deposited and what the position grew by are one movement seen twice; beside each other they read as two.
+  const grew = rows.findIndex(row => row.label === 'Position change');
+  if (grew >= 0 && rows.length > 1) rows[grew] = { ...rows[grew]!, detail: true };
   rows.sort((a, b) => Number(SENT_FIRST.includes(b.label)) - Number(SENT_FIRST.includes(a.label)));
   // Nothing observed was sent: the owner's configured amount, labelled as configured (it never reads as an executed movement).
   if (step.input && step.input !== '—' && !rows.some(row => SENT_FIRST.includes(row.label))) rows.unshift({ label: 'Configured amount', value: step.input, observed: false });
@@ -161,7 +165,7 @@ function feesOf(evidence: ExecutionLifecycle['evidence'], steps: readonly Lifecy
     return (evidence?.knownCosts.length ?? 0) > 1 ? { label: 'Network fee · {0}', args: [networkName(network)], value: cost.value, observed: true }
       : { label: 'Network fee', value: cost.value, observed: true };
   });
-  for (const step of steps) for (const value of observedOf(evidence, step)) if (FEE_LABELS.has(value.label)) fees.push({ label: value.label, value: value.value, observed: true });
+  for (const step of steps) for (const value of observedOf(evidence, step)) if (FEE_LABELS.has(value.label) && /^(?!0+(?:\.0+)? )/.test(value.value)) fees.push({ label: value.label, value: value.value, observed: true });
   return fees;
 }
 

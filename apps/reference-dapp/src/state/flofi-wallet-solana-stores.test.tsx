@@ -11,14 +11,15 @@ import { SOLANA_MAINNET_TRANSFER, SOLANA_DEVNET_TRANSFER } from '@defi-workflow-
 import { FLOFI_WALLET_MESSAGES } from '../wallet/flofi-signing';
 import { deferred, HookHarness } from '../test-utils/hook-harness';
 import { solanaWire } from '../test-utils/solana-wire';
+import { parseTransaction, serializeSignedTransaction, verifyEd25519 } from '@defi-workflow-engine/reference-compiler';
 import { createUniversalBridgeFromInput } from '../domain/universal-bridge-authoring';
 import { simulationError } from '../domain/simulation-presentation';
 
 const OWNER = '2CERLkG39Jq8zc8FaVkmHjkpsptwQVFMwzvWQgdtmCzb', RUN = 'a'.repeat(32), CHAIN = 'solana:mainnet';
-const f = vi.hoisted(() => ({ workflow: {} as Record<string, unknown>, record: null as null | Record<string, unknown>, failures: [] as { code: string }[], submits: 0, begun: 0, /** A simulation kept on its way. */ slow: null as Promise<void> | null, lost: null as null | 'recorded' | 'unknown' | 'unreachable' | 'never' }));
+const f = vi.hoisted(() => ({ workflow: {} as Record<string, unknown>, record: null as null | Record<string, unknown>, failures: [] as { code: string }[], submits: 0, begun: 0, /** KAN-164: the one-use key each bridge simulation was given. */ keys: [] as unknown[], /** What was submitted, and the two-signer deposit made for the key it was given. */ sent: null as string | null, mayan: null as null | ((key: string) => Record<string, unknown>), /** The server is the version before the key. */ older: false, /** A simulation kept on its way. */ slow: null as Promise<void> | null, lost: null as null | 'recorded' | 'unknown' | 'unreachable' | 'never' }));
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 vi.mock('../components/wallet-selector', () => ({ useWalletSelector: () => ({ open: false, choose: async () => null }) }));
-vi.mock('./capability-snapshot', () => ({ deploymentCapability: async (key: string) => key === 'universalAvailability' ? 'mainnet' : { ok: true, value: { executionEnabled: true } } }));
+vi.mock('./capability-snapshot', () => ({ deploymentCapability: async (key: string) => key === 'universalAvailability' ? 'mainnet' : { ok: true, value: { executionEnabled: true, ...f.older ? {} : { signsAfterWallet: true } } } }));
 vi.mock('./build009-wallet-store', () => ({ useBuild009Wallet: () => ({ account: null, chainId: null, session: async () => null, connect: async () => null }), injected: () => null }));
 vi.mock('./destination-wallets', () => ({ resolvedAddress: () => null, useDestinationWallets: () => ({ inventory: { session: [], account: [], saved: [] }, evm: { kind: 'NONE' }, solana: { kind: 'NONE' } }) }));
 vi.mock('./settlement-sync', () => ({ useVisiblePoll: () => undefined, useSettlementSync: () => undefined, useRunRecordSync: () => undefined }));
@@ -28,6 +29,10 @@ const { actions } = vi.hoisted(() => ({ actions: (names: readonly string[]) => O
   const answer = (value: unknown) => ({ ok: true, value });
   if (/Info$/.test(name)) return answer({ executionEnabled: true });
   if (/Runs$/.test(name)) return answer([]);
+  if (/(?:Simulate|Refresh)$/.test(name) && name.startsWith('universal')) f.keys.push(args[3]);
+  if (name === 'universalSimulate' && f.mayan) f.record = f.mayan(args[3] as string);
+  if (name === 'universalSubmit') f.sent = args[1] as string;
+  if (/Refresh$/.test(name) && f.record) { f.record = { ...f.record, authorization: null, phase: 'PREPARED' }; return answer(f.record); }
   if (/Observe$/.test(name) && f.lost === 'never') { const attempt = { ...(f.record as { attempt: object }).attempt, state: 'CANCELLED' }; f.record = { ...f.record, notSubmitted: true, attempt, attempts: [attempt] }; return answer(f.record); }
   if (/Submit$/.test(name) && f.lost === 'never') { f.submits++; const attempt = { ...(f.record as { attempt: object }).attempt, state: 'PREPARED' }; f.record = { ...f.record, attempt, attempts: [attempt] }; return { ok: false, code: 'CLOUD_API_UNAVAILABLE' }; }
   if (/Observe$/.test(name) && (f.lost === 'recorded' || f.lost === 'unreachable')) { const attempt = { ...(f.record as { attempt: object }).attempt, state: 'CONFIRMED' }; f.record = { ...f.record, attempt, attempts: [attempt] }; return answer(f.record); }
@@ -76,7 +81,7 @@ async function execute(c: Case) {
   return null;
 }
 beforeEach(() => {
-  host = new HookHarness(); f.failures = []; f.submits = 0; f.begun = 0; f.lost = null; f.slow = null; asked = []; prompt = null;
+  host = new HookHarness(); f.failures = []; f.submits = 0; f.begun = 0; f.keys = []; f.older = false; f.mayan = null; f.sent = null; f.lost = null; f.slow = null; asked = []; prompt = null;
   f.workflow = { schemaVersion: '1.0.0', workflowId: 'workflow-refusal', revision: 1, resourceEdges: [],
     nodes: [createUniversalBridgeFromInput('bridge', { source: 'solana', destination: 'base', inputAsset: 'USDC', outputAsset: 'USDC', amount: '5', recipient: '0x' + '2'.repeat(40), slippage: '100', routing: 'BEST' })] };
   const values = new Map<string, string>(), localStorage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => void values.set(key, value), removeItem: (key: string) => void values.delete(key) };
@@ -97,6 +102,33 @@ it('blocks a transfer reviewed for another chain before begin or signature', asy
   expect(f.begun).toBe(0);
   expect(asked).toEqual([]);
   expect(f.submits).toBe(0);
+});
+
+it('KAN-164: a bridge whose one-use key this page does not hold is reviewed again with a new one; the wallet is asked nothing', async () => {
+  const c = CASES.find(item => item.prefix === 'UNIVERSAL')!; run(c);
+  f.record = { ...f.record, review: { ...(f.record as { review: object }).review, source: { ecosystem: 'SOLANA', message: '', mayan: { signsAfterWallet: true, messageAccount: OWNER } },
+    route: { provider: 'mayan', sourceChain: CHAIN, destinationChain: 'eip155:8453', fees: [], order: { orderData: {} }, inputToken: { decimals: 6, symbol: 'USDC' }, outputToken: { decimals: 6, symbol: 'USDC' }, inputAmount: '5', expectedOutput: '5', minimumOutput: '5' },
+    feePolicy: { networkFeeUpperBound: '1', networkFeeDecimals: 9, networkFeeSymbol: 'SOL' } } };
+  await execute(c);
+  // No error: the fresh Review is valid, and `requoted` says why there is one.
+  expect(store.error).toBeNull(); expect((store as unknown as { requoted: unknown }).requoted).toMatchObject({ runId: c.id, code: 'UNIVERSAL_REVIEW_EXPIRED' }); expect(store.record).toMatchObject({ id: c.id, authorization: null });
+  expect(f.keys).toEqual([expect.stringMatching(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/), expect.stringMatching(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/)]); expect(new Set(f.keys).size).toBe(2);
+  expect([asked.length, f.begun, f.submits]).toEqual([0, 0, 0]);
+});
+it('KAN-164: the wallet is asked with two empty slots, and the key of this page signs after it, once', async () => {
+  const c = CASES.find(item => item.prefix === 'UNIVERSAL')!; refusal = null; run(c); const base = f.record!; let message: Uint8Array = new Uint8Array(), account = '';
+  f.mayan = key => { ({ message } = solanaWire([OWNER, key])); account = key;
+    return { ...base, unsigned: base64(serializeSignedTransaction([null, null], message)), review: { ...(base as { review: object }).review, source: { ecosystem: 'SOLANA', message: base64(message), mayan: { signsAfterWallet: true, messageAccount: key } } } }; };
+  await execute(c);
+  expect(asked).toEqual([expect.objectContaining({ transaction: base64(serializeSignedTransaction([null, null], message)) })]);
+  const sent = parseTransaction(new Uint8Array(Buffer.from(f.sent!, 'base64')));
+  expect(sent.signatures[0]![0]).toBe(1); expect(verifyEd25519(sent.signatures[1]!, message, account)).toBe(true); expect(f.submits).toBe(1);
+  // The key is spent: the same Review asks the wallet for nothing more.
+  await store.execute(); expect(asked).toHaveLength(1);
+});
+it('KAN-164: a server that does not say it takes the key is never sent one', async () => {
+  const c = CASES.find(item => item.prefix === 'UNIVERSAL')!; f.older = true; refusal = new Error('FLOFI_WALLET_REJECTED'); run(c); await execute(c);
+  expect(f.keys).toEqual([undefined]); expect(asked).toHaveLength(1);
 });
 
 describe.each(CASES)('P10 $name with FloFi Wallet', c => {

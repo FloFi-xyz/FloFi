@@ -54,6 +54,12 @@ describe('FloFi Wallet signs universal Solana bridges (P03)', () => {
       { label: 'Expected to receive', value: '99.9 USDC' }, { label: 'Minimum received', value: '98.9 USDC' }, { label: 'Max slippage', value: '1.00%' },
       { label: 'Max network cost', value: '0.00002 SOL' }, { label: 'Provider', value: 'Relay' }]);
   });
+  it('KAN-164: Mayan with the message account signing last is signed with both slots empty, and never with one already filled', async () => {
+    const empty = wire(0, 0), source = { ecosystem: 'SOLANA', message: b64(MESSAGE), messageHash: '0xm', unsignedTransaction: b64(empty), mayan: { messageAccount: ACCOUNT.owner, signsAfterWallet: true } };
+    expect((await resolve(record('mayan', {}, {}, { source }), empty)).ok).toBe(true);
+    expect(await resolve(record('mayan', {}, {}, { source }), MAYAN_WIRE)).toEqual({ ok: false, code: 'FLOFI_WALLET_NO_MATCHING_REVIEW' });
+    expect(await resolve(record('mayan', {}, {}, { source: { ...source, unsignedTransaction: b64(MAYAN_WIRE) } }), MAYAN_WIRE)).toEqual({ ok: false, code: 'FLOFI_WALLET_NO_MATCHING_REVIEW' });
+  });
   it('Mayan: the message account\'s Review signature is preserved — the request must carry it byte for byte', async () => {
     expect(request(MAYAN_WIRE).request).toMatchObject({ ecosystem: 'solana', presigned: true });
     const result = await resolve(record('mayan'), MAYAN_WIRE);

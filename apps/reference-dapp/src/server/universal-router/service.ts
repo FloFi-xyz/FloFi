@@ -24,7 +24,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { resolveWorkflowCapability, UNIVERSAL_ROUTER_DEPLOYMENT, type UniversalEvmDeployment, type UniversalRouterDeployment } from '@defi-workflow-engine/action-registry';
 import { createBaseSepoliaReviewContext, validateAuthoringWorkflow } from '@defi-workflow-engine/reference-linter';
 import { associatedTokenAddress, compileUniversalArtifacts, decodeOftSentLog, decodeRelayDepositLog, OFT_SENT_TOPIC, decodeSplTokenAccount, describeSolanaWalletChange, encodeErc20ApproveExact, readSolanaAccounts,
-  solanaAddress, verifySignedSolanaSwap, verifySolanaCluster, SOLANA_ASSOCIATED_TOKEN_PROGRAM_ID, type SignedSolanaTransaction, type SolanaRpc,
+  isStrictSolanaSigner, solanaAddress, verifySignedSolanaSwap, verifySolanaCluster, SOLANA_ASSOCIATED_TOKEN_PROGRAM_ID, type SignedSolanaTransaction, type SolanaRpc,
   type SolanaWalletChange } from '@defi-workflow-engine/reference-compiler';
 import { assertRouterTransition, canonicalUniversalAddress, compareUniversalRoutes, hashArtifactBytes, isUniversalQuoteSubject, l1FeeReviewBound, networkFeeWithinAuthorization, ROUTER_PHASES,
   universalMessagingFee, universalNetworkOfChain, universalRouteCommitment,
@@ -505,11 +505,12 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
 
   // --- Review -----------------------------------------------------------------------------------------------------------
   /** `unwrapped`: a refresh of a run whose own unwrap is confirmed — the owner already holds the input as native ETH; only the deposit remains. */
-  function buildReview(workflow: SemanticWorkflow, ownerInput: string, destinationWallet?: string, unwrapped = false): Promise<UniversalReview> {
+  function buildReview(workflow: SemanticWorkflow, ownerInput: string, destinationWallet?: string, unwrapped = false, messageAccount?: string): Promise<UniversalReview> {
+    if (messageAccount !== undefined && !isStrictSolanaSigner(messageAccount)) fail('UNIVERSAL_MESSAGE_ACCOUNT_INVALID');
     // The Review's EVM reads share one cancellation: once its verdict is known, a read still waiting for its turn is dropped, not asked.
-    return withReadScope(bind => readReview(bind, workflow, ownerInput, destinationWallet, unwrapped));
+    return withReadScope(bind => readReview(bind, workflow, ownerInput, destinationWallet, unwrapped, messageAccount));
   }
-  async function readReview(bind: Bind, workflow: SemanticWorkflow, ownerInput: string, destinationWallet: string | undefined, unwrapped: boolean): Promise<UniversalReview> {
+  async function readReview(bind: Bind, workflow: SemanticWorkflow, ownerInput: string, destinationWallet: string | undefined, unwrapped: boolean, messageAccount: string | undefined): Promise<UniversalReview> {
     if (isUniversalQuoteSubject(ownerInput)) fail('UNIVERSAL_OWNER_INVALID');
     const f = intentOf(workflow), owner = canonicalUniversalAddress(f.source, ownerInput, 'UNIVERSAL_OWNER_INVALID');
     const { recipient, kind } = bindRecipient(f, f.destination, owner, destinationWallet);
@@ -654,7 +655,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       const swift = isMayanSwift(route);
       await (swift ? assertMayanSwiftAdmission(input.solanaRpc, base, route.destinationChain) : assertMayanAdmission(input.solanaRpc, base, route.destinationChain));
       const built = await (swift ? buildMayanSwiftSource(input.solanaRpc, route, S.computeUnitPriceMicroLamports, input.mayanSwiftBuilder ?? mayanProvider().swiftBuilder)
-        : buildMayanSolanaSource(input.solanaRpc, route, S.computeUnitPriceMicroLamports)).catch((cause: unknown) => {
+        : buildMayanSolanaSource(input.solanaRpc, route, S.computeUnitPriceMicroLamports, messageAccount)).catch((cause: unknown) => {
         const code = cause instanceof Error ? cause.message : '';
         const noSol = code === 'UNIVERSAL_INSUFFICIENT_SOL_FOR_FEES'
           || code === 'UNIVERSAL_OWNER_NOT_WALLET' && ((cause as Error).cause as { ownerAccount?: unknown } | undefined)?.ownerAccount === 'ABSENT';
@@ -668,7 +669,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       const artifacts = compileUniversalArtifacts({ workflow, nodeId: f.nodeId, route, routeCommitment: commitment, owner,
         payload: { ecosystem: 'SOLANA', messageHash: source.messageHash, programId: source.program.id },
         simulation: { position: { kind: 'SLOT', height: source.slot }, observedAt: observed.toISOString(), networkFeeUpperBound: built.networkFee }, expiresAt });
-      // Two signatures, one wallet prompt: the message account signed at Review; the owner signs once in the wallet.
+      // Two signatures, one wallet prompt: the owner signs once in the wallet; the message account signs after it in the browser, or signed at Review.
       return finishReview({ f, workflow, owner, recipient, kind, route, considered, inputFacts, outputFacts, destination, observed, expiresAt, source, artifacts,
         networkFee: built.networkFee, signatures: 1 });
     }
@@ -1165,7 +1166,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       try { await assertMayanSwiftAdmission(input.solanaRpc, evmOf(review.route.destinationChain).rpc, review.route.destinationChain); }
       catch (cause) { if (cause instanceof Error && cause.message === 'UNIVERSAL_UNEXPECTED_CONTRACT') return invalidate('UNIVERSAL_STATE_CHANGED_REVIEW_REQUIRED'); throw cause; }
     } else if (isMayan(review.route)) {
-      // BUILD-FLOFI-MAYAN-INTEGRATION-001: the official deployments again, and the exact two-signature bytes the wallet will receive.
+      // BUILD-FLOFI-MAYAN-INTEGRATION-001: the official deployments again, and the exact bytes the wallet will receive.
       try { await assertMayanAdmission(input.solanaRpc, evmOf(review.route.destinationChain).rpc, review.route.destinationChain); }
       catch (cause) { if (cause instanceof Error && cause.message === 'UNIVERSAL_UNEXPECTED_CONTRACT') return invalidate('UNIVERSAL_STATE_CHANGED_REVIEW_REQUIRED'); throw cause; }
       try { assertMayanHandoff(review); } catch { return invalidate('UNIVERSAL_STATE_CHANGED_REVIEW_REQUIRED'); }
@@ -1666,9 +1667,12 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
 
   return {
     executionEnabled, deployment: D,
-    /** Read-only: a new run with fresh quotes, a fresh simulation and a route-bound Manifest for this owner. */
-    async simulate(workflowInput: unknown, ownerInput: string, destinationWallet?: string): Promise<UniversalRecord> {
-      const workflow = workflowInput as SemanticWorkflow, review = await buildReview(workflow, ownerInput, destinationWallet);
+    /**
+     * Read-only: a new run with fresh quotes, a fresh simulation and a route-bound Manifest for this owner. `messageAccount` (KAN-164): the address of a
+     * one-use key the caller holds for a Mayan CCTP message account, to sign after the wallet; no other route uses it.
+     */
+    async simulate(workflowInput: unknown, ownerInput: string, destinationWallet?: string, messageAccount?: string): Promise<UniversalRecord> {
+      const workflow = workflowInput as SemanticWorkflow, review = await buildReview(workflow, ownerInput, destinationWallet, false, messageAccount);
       const record: UniversalRecord = { format: 'flofi.universal-bridge-run.v1', id: 'xuni-' + randomBytes(16).toString('hex'), provenance, workflow, owner: review.owner, review,
         authorization: null, phase: 'PREPARED', attempts: [], source: null, destination: null, refund: null, lastHint: null, routeChanges: [], requote: false, evidence: null,
         verdict: 'PENDING', error: null, received: null, feeObligation: null };
@@ -1676,13 +1680,13 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       return save(record);
     },
     /** New quote, simulation and Review for the same run; only before any deposit can exist. */
-    async refresh(id: string, destinationWallet?: string): Promise<UniversalRecord> { return locked(id, async () => {
+    async refresh(id: string, destinationWallet?: string, messageAccount?: string): Promise<UniversalRecord> { return locked(id, async () => {
       const record = await load(id);
       if (record.verdict !== 'PENDING' || active(record) || !['PREPARED', 'AUTHORIZED'].includes(record.phase) ||
           record.attempts.some(a => a.step === 'DEPOSIT' && !['CANCELLED', 'NOT_FOUND'].includes(a.state))) fail('UNIVERSAL_REFRESH_NOT_ALLOWED');
       const wallet = destinationWallet ?? (record.review.recipientKind === 'CONNECTED_DESTINATION_WALLET' ? record.review.recipient : undefined);
       const unwrapped = record.attempts.some(a => a.step === 'UNWRAP' && a.state === 'CONFIRMED' && a.reconciled);
-      const review = await buildReview(record.workflow, record.owner, wallet, unwrapped);
+      const review = await buildReview(record.workflow, record.owner, wallet, unwrapped, messageAccount);
       if (review.owner !== record.owner) fail('UNIVERSAL_WRONG_OWNER');
       return save({ ...record, phase: 'PREPARED', review, authorization: null, error: null, requote: false, routeChanges: compareUniversalRoutes(record.review.route, review.route, 'REQUOTE') });
     }); },
@@ -1792,7 +1796,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       // blockhash bounds the time since. A signed deposit is never discarded for a re-quote: it stays valid until its last valid block height.
       let signed: SignedSolanaTransaction;
       try {
-        // BUILD-FLOFI-MAYAN-INTEGRATION-001: a Mayan transaction carries the message account's Review signature beside the owner's; only those exact bytes.
+        // BUILD-FLOFI-MAYAN-INTEGRATION-001: a Mayan transaction carries the message account's signature beside the owner's, both over the reviewed message.
         signed = isMayan(record.review.route) && !isMayanSwift(record.review.route) ? mayanSignedTransaction(record.review, signedTransaction)
           : verifySignedSolanaSwap({ message: src.message, owner: record.owner, ...src.mayanSwift ? { lookupTables: src.mayanSwift.lookupTables } : {} }, signedTransaction, 'UNIVERSAL');
         if (now().getTime() >= Date.parse(record.review.expiresAt) || await blockHeight('confirmed') >= src.lastValidBlockHeight) fail('UNIVERSAL_QUOTE_STALE');

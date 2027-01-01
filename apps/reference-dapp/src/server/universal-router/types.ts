@@ -59,8 +59,9 @@ export type SolanaReviewSource = { readonly ecosystem: 'SOLANA'; readonly slot: 
   /**
    * BUILD-FLOFI-MAYAN-INTEGRATION-001: a Mayan FAST_MCTP Review — the one-use CCTP message account that already signed `unsignedTransaction`
    * (the owner's signature slot is empty), the bridge ledger and its seed, and the redeem fee bound in the message. Absent for Relay.
+   * `signsAfterWallet` (KAN-164): the account's key is in the owner's browser and signs only after their wallet; both slots of `unsignedTransaction` are empty.
    */
-  readonly mayan?: { readonly messageAccount: string; readonly ledger: string; readonly randomKey: number; readonly redeemFee: string };
+  readonly mayan?: { readonly signsAfterWallet?: true; readonly messageAccount: string; readonly ledger: string; readonly randomKey: number; readonly redeemFee: string };
   /**
    * BUILD-FLOFI-MULTICHAIN-AUTOMATION-001 (P02): a Mayan Swift V2 Review — the order hash, its state account and the state's token account, and the
    * address lookup tables (read by FloFi from the chain) the owner-signed v0 message uses. The owner is the only signer.

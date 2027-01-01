@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
 import { base58Decode, createMockedSolanaWallet, fromBase64, parseTransaction, serializeSignedTransaction, toBase64, verifyEd25519 } from '@defi-workflow-engine/reference-compiler';
-import { createPositionMintSigner, signOrcaLiquidityTransaction } from './position-mint-signer';
+import { createOneUseSigner, createPositionMintSigner, signOrcaLiquidityTransaction, signWithMessageAccount } from './position-mint-signer';
 import type { SolanaSession, StandardWallet } from './solana-wallet';
 import { registeredSolanaSession } from '../test-utils/registered-solana-session';
 
@@ -38,5 +38,15 @@ describe('client-side position-mint key (non-extractable WebCrypto Ed25519)', ()
     // The key was never used, so a mismatch never produced a position-mint signature.
     expect(verifyEd25519(await key.sign(message), message, key.address)).toBe(true);
     await expect(signOrcaLiquidityTransaction(session(wallet.sign), unsigned, toBase64(message), [wallet.owner, key.address], null)).rejects.toThrow('ORCA_LIQUIDITY_POSITION_KEY_UNAVAILABLE');
+  });
+  it('KAN-164: a Mayan deposit reaches the wallet unsigned; the message account signs only the reviewed message, after it', async () => {
+    const wallet = createMockedSolanaWallet(), key = await createOneUseSigner('UNIVERSAL_MESSAGE'), unsigned = toBase64(serializeSignedTransaction([null, null], message)), seen: string[] = [];
+    const changing = session(u => { const b = fromBase64(u, 4096); b[b.length - 1] = 9; return wallet.sign(toBase64(b)); });
+    const refused = parseTransaction(fromBase64(await signWithMessageAccount(changing, unsigned, toBase64(message), key), 4096));
+    expect(refused.signatures[1]!.every(byte => byte === 0)).toBe(true);
+    const signed = parseTransaction(fromBase64(await signWithMessageAccount(session(u => { seen.push(u); return wallet.sign(u); }), unsigned, toBase64(message), key), 4096));
+    expect(seen).toEqual([unsigned]);
+    expect([verifyEd25519(signed.signatures[0]!, message, wallet.owner), verifyEd25519(signed.signatures[1]!, message, key.address)]).toEqual([true, true]);
+    await expect(key.sign(message)).rejects.toThrow('UNIVERSAL_MESSAGE_KEY_ALREADY_USED');
   });
 });

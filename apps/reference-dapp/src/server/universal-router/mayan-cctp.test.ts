@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, it } from 'vitest';
-import { base58Encode, findProgramAddress, parseMessageV0, fromBase64, parseTransaction, publicKeyBytes, serializeSignedTransaction,
-  supplyTopic, toBase64 } from '@defi-workflow-engine/reference-compiler';
+import { base58Encode, compileMessageV0, decompileMessageV0, findProgramAddress, mockedPhantomGuardInstructions, parseMessageV0, fromBase64, parseTransaction, publicKeyBytes, serializeMessageV0, serializeSignedTransaction,
+  supplyTopic, toBase64, type SolanaInstruction } from '@defi-workflow-engine/reference-compiler';
 import { solanaTestWallet } from './universal.test-harness.ts';
 import { verifyMayanDirectDelivery, mayanDirectAttestation, assertMayanDeployments, mayanDirectMessage, mayanDirectFloor, mayanWalletHandoff, verifyMayanBaseSettlement, verifyMayanSourceDebit, verifyMayanWalletReturn } from './mayan-cctp.ts';
 
@@ -40,6 +40,39 @@ it('binds both signatures to the same reviewed bytes and only the message accoun
     expect(() => mayanWalletHandoff({ ...review, ...patch }, partial)).toThrow('MAYAN_MESSAGE_ACCOUNT_INVALID');
   expect(() => mayanDirectMessage({ ...intent, messageAccount: '11111111111111111111111111111111' })).toThrow();
   expect(() => mayanDirectMessage({ ...intent, minimum: 492286n })).toThrow();
+});
+
+it('KAN-164: with the message account signing last, the wallet gets two empty slots and its own verified protections survive', async () => {
+  const owner = solanaTestWallet(), auxiliary = solanaTestWallet();
+  const intent = { owner: owner.publicKey, messageAccount: auxiliary.publicKey, blockhash: solanaTestWallet().publicKey, recipient: '0x' + 'ab'.repeat(20), randomKey: 123, amount: 500000n, minimum: 492163n,
+    redeemFee: 2743n, maxFee: 0n, computeUnitLimit: 200_000, computeUnitPrice: '50000', destination: 'eip155:42161' };
+  const message = mayanDirectMessage(intent), review = { ...intent, message: toBase64(message), signsAfterWallet: true as const };
+  const wire = (list: (Uint8Array | null)[], m = message) => toBase64(serializeSignedTransaction(list, m));
+  const sign = (wallet: typeof owner, m = message) => parseTransaction(fromBase64(wallet.sign(wire([null, null], m)))).signatures[0]!;
+  const a = sign(owner), b = sign(auxiliary), empty = wire([null, null]);
+  expect(mayanWalletHandoff(review, empty)).toBe(empty);
+  expect(() => mayanWalletHandoff(review, wire([null, b]))).toThrow('MAYAN_MESSAGE_SIGNATURE_INVALID');
+  expect(verifyMayanWalletReturn(review, empty, wire([a, b]))).toEqual({ signature: base58Encode(a), transaction: wire([a, b]) });
+  for (const invalid of [wire([a, null]), wire([null, b]), wire([b, a]), wire([a, a])]) expect(() => verifyMayanWalletReturn(review, empty, invalid)).toThrow('MAYAN_WALLET_SIGNATURE_INVALID');
+  // Phantom's own Lighthouse checks, appended: both keys sign what the wallet returned, it fits in a transaction, and the finalized debit is still proven.
+  const edited = (edit: (list: SolanaInstruction[]) => SolanaInstruction[]) => { const parsed = parseMessageV0(message); return serializeMessageV0(compileMessageV0(intent.owner, edit(decompileMessageV0(parsed, {})), parsed.blockhash, {})); };
+  const guarded = edited(list => [...list, ...mockedPhantomGuardInstructions(intent.owner, { lamportsAtLeast: 1n })]), signed = wire([sign(owner, guarded), sign(auxiliary, guarded)], guarded);
+  expect(fromBase64(signed).length).toBeLessThanOrEqual(1232);
+  expect(verifyMayanWalletReturn(review, empty, signed).walletGuard?.instructions.length).toBeGreaterThan(0);
+  const keys = parseMessageV0(guarded).staticKeys, balances = (amount: string) => [{ accountIndex: 2, owner: intent.owner, mint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', uiTokenAmount: { amount } }];
+  const rpc = async () => ({ slot: 123, transaction: [signed, 'base64'], meta: { err: null, fee: 10000, preBalances: keys.map(() => 0), postBalances: keys.map((_, i) => i === 1 ? 1774800 : 0), preTokenBalances: balances('500000'), postTokenBalances: balances('0') } });
+  expect(await verifyMayanSourceDebit(rpc, review, empty, signed)).toMatchObject({ amount: 500000n, slot: 123 });
+  // The order (auction) message is the longest one: with the two checks Phantom was seen to add it still fits.
+  const order = mayanDirectMessage({ ...intent, minimum: 1n, order: { tokenOut: 'ab'.repeat(20).padStart(64, '0'), amountOutMin: 490000n, refundFee: 10n, deadline: 1_900_000_000n } }), list = parseMessageV0(order);
+  const longest = serializeMessageV0(compileMessageV0(intent.owner, [...decompileMessageV0(list, {}), ...mockedPhantomGuardInstructions(intent.owner, { lamportsAtLeast: 1n, tokenAccount: list.staticKeys[2]!, tokenAmountAtLeast: 1n })], list.blockhash, {}));
+  expect(serializeSignedTransaction([null, null], longest).length).toBeLessThanOrEqual(1232);
+  // Anything else the message could say is refused, also when both keys signed it, and so is the guard where the account had signed at Review.
+  const stranger = solanaTestWallet().publicKey;
+  const cases = [edited(list => list.slice(0, -1)), edited(list => [...list, list[2]!]), edited(list => list.map((ix, i) => i === 3 ? { ...ix, data: Uint8Array.from([3, 1, 0, 0, 0, 0, 0, 0, 0]) } : ix)),
+    edited(list => list.map((ix, i) => i === 3 ? { ...ix, accounts: ix.accounts.map((account, n) => n === 1 ? { ...account, pubkey: stranger } : account) } : ix))];
+  for (const changed of cases) expect(() => verifyMayanWalletReturn(review, empty, wire([sign(owner, changed), sign(auxiliary, changed)], changed))).toThrow('MAYAN_WALLET_SIGNATURE_INVALID');
+  const { signsAfterWallet: _last, ...first } = review; void _last;
+  expect(() => verifyMayanWalletReturn(first, wire([null, b]), signed)).toThrow('MAYAN_WALLET_SIGNATURE_INVALID');
 });
 
 it('bounds redeem by the contract fee cap without imposing a size threshold', () => {

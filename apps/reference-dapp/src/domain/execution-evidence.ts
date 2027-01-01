@@ -112,10 +112,11 @@ export function projectExecutionEvidence(source: ExecutionLifecycleSource, progr
   switch (source.kind) {
     case 'public': {
       const run = source.state.run; if (!run) break;
-      evidence.wallet = run.attempts.find(attempt => attempt.account)?.account ?? null;
+      evidence.wallet = run.attempts.find(attempt => attempt.account)?.account ?? run.gasless?.findLast(attempt => attempt.state === 'CONFIRMED' && attempt.final === true)?.account ?? null;
       for (const attempt of run.attempts) {
         identifier(attempt.step, attempt.step === 'approval' ? 'Approval transaction' : 'Action transaction', attempt.txHash, 'transaction', `eip155:${run.quote.chainId}`, attempt.state);
-        fee(attempt.step, `eip155:${run.quote.chainId}`, attempt.receipt?.transactionHash, attempt.receipt?.gasCostWei);
+        // Gas that a relayer paid (a Smart Account's redemption) is not a cost of the owner's.
+        if (!attempt.receipt?.gasPayer || attempt.receipt.gasPayer.toLowerCase() === attempt.account.toLowerCase()) fee(attempt.step, `eip155:${run.quote.chainId}`, attempt.receipt?.transactionHash, attempt.receipt?.gasCostWei);
         failure(attempt.step, attempt.state, attempt.txHash); detail(`${attempt.step} recorded at`, attempt.createdAt);
         detail('Network fee payer', attempt.receipt?.gasPayer);
       }
@@ -441,9 +442,11 @@ export function projectExecutionEvidence(source: ExecutionLifecycleSource, progr
       if (record.attempt) failure('transfer', record.attempt.state, record.attempt.transactionHash, record.notSubmitted ? record.walletDiagnostic?.code : undefined);
       const observed = record.observations?.findLast(item => item.receipt?.transactionHash === record.attempt?.transactionHash);
       fee('transfer', record.review.chain, record.attempt?.transactionHash, observed?.facts?.fee);
-      if (record.attempt?.reconciled && observed?.verdict === 'RECONCILED' && record.review.asset && observed.facts?.tokenBalanceBefore !== undefined && observed.facts.tokenBalanceAfter !== undefined) {
+      if (record.attempt?.reconciled && observed?.verdict === 'RECONCILED' && record.review.asset) {
         // BUILD-RH-002: the reconciled token movement (the owner's token balance delta, or the recipient's for a self-transfer).
-        const moved = record.review.recipient === record.review.account ? record.review.value : (BigInt(observed.facts.tokenBalanceBefore) - BigInt(observed.facts.tokenBalanceAfter)).toString();
+        // Without balances of its own (another transaction of the owner in the same block), its single Transfer log proved exactly the reviewed amount.
+        const before = observed.facts?.tokenBalanceBefore, after = observed.facts?.tokenBalanceAfter;
+        const moved = record.review.recipient === record.review.account || before === undefined || after === undefined ? record.review.value : (BigInt(before) - BigInt(after)).toString();
         amount('transfer', 'Actual transferred', moved, record.review.asset.decimals, resolveNetworkAsset(record.review.chain, { address: record.review.asset.token })?.symbol ?? 'Token', record.review.value);
       } else if (record.attempt?.reconciled && observed?.verdict === 'RECONCILED' && typeof observed.transaction?.value === 'string' && /^0x[0-9a-f]+$/i.test(observed.transaction.value)) {
         amount('transfer', 'Actual transferred', BigInt(observed.transaction.value).toString(), nativeUnitOf(record.review.chain).decimals, nativeUnitOf(record.review.chain).symbol, record.review.value);

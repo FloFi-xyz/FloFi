@@ -30,7 +30,7 @@ import { publicSwapProfile, type PublicSwapProfile } from '../../domain/public-t
 const D = erc7710, F = D.DELEGATION_FRAMEWORK_V1_3;
 const TRANSFER = D.keccakHex('Transfer(address,address,uint256)'), APPROVAL = D.keccakHex('Approval(address,address,uint256)');
 const BALANCE_OF = D.selectorOf('balanceOf(address)'), ALLOWANCE = D.selectorOf('allowance(address,address)'), DECIMALS = D.selectorOf('decimals()');
-const QUOTE = '0xc6a5026a', GET_USER_ACCOUNT_DATA = D.selectorOf('getUserAccountData(address)'), MULTICALL_DEADLINE = '0x5ae401dc';
+const QUOTE = '0xc6a5026a', GET_USER_ACCOUNT_DATA = D.selectorOf('getUserAccountData(address)'), GET_USER_CONFIGURATION = D.selectorOf('getUserConfiguration(address)'), MULTICALL_DEADLINE = '0x5ae401dc';
 /** OP Stack GasPriceOracle predeploy, `getL1FeeUpperBound(uint256)` and the modelled L1 data price (wei per calldata byte). */
 const GAS_PRICE_ORACLE = '0x420000000000000000000000000000000000000f', L1_FEE_UPPER_BOUND = '0xf1c7a58b', L1_WEI_PER_BYTE = 2_000_000n;
 /** SwapRouter02's own calls that carry the FloFi fee: `pull`, `sweepToken`, `wrapETH`, `unwrapWETH9` (to an address). */
@@ -54,7 +54,7 @@ export type EvmDouble = ReturnType<typeof createEvmDouble>;
 export type DoubleSwapProfile = { readonly router: string; readonly quoter: string; readonly usdc: string; readonly weth: string; readonly pool?: string };
 /** One Aave V3 reserve of the modelled Pool: identity, oracle price (base currency, 8 decimals) and risk parameters (basis points). */
 export type DoubleAaveReserve = { readonly asset: string; readonly aToken: string; readonly variableDebtToken: string; readonly decimals: number;
-  readonly price: bigint; readonly ltvBps: bigint; readonly liquidationThresholdBps: bigint };
+  readonly price: bigint; readonly ltvBps: bigint; readonly liquidationThresholdBps: bigint; /** Its place in an account's configuration word. */ readonly reserveId?: number };
 /** An Across SpokePool model: its address and runtime code (pinned by tests), the token it moves, and this chain's role. */
 export type DoubleAcrossSpokePool = { readonly spokePool: string; readonly token: string; readonly code: string; readonly role: 'origin' | 'destination' };
 export type EvmDoubleOptions = { readonly profile?: DoubleSwapProfile; readonly aave?: { readonly pool: string; readonly reserves: readonly DoubleAaveReserve[] };
@@ -240,8 +240,8 @@ export function createEvmDouble(chainId: number, clock: () => number = () => Mat
       if (amount === 0n || amount > position) fail('NOT_ENOUGH_AVAILABLE_USER_BALANCE');
       if (bal(r.asset, r.aToken) < amount) fail('NOT_ENOUGH_AVAILABLE_LIQUIDITY');
       supplied.set(k, position - amount);
-      // Aave's HEALTH_FACTOR_LOWER_THAN_LIQUIDATION_THRESHOLD: the account must stay at or above 1.0 after the withdrawal.
-      if (accountData(account).hf < 10n ** 18n) { supplied.set(k, position); fail('HEALTH_FACTOR_LOWER_THAN_LIQUIDATION_THRESHOLD'); }
+      // Aave's HEALTH_FACTOR_LOWER_THAN_LIQUIDATION_THRESHOLD: the account must stay at or above 1.0 after a withdrawal of collateral.
+      if (collateralOn.has(k) && accountData(account).hf < 10n ** 18n) { supplied.set(k, position); fail('HEALTH_FACTOR_LOWER_THAN_LIQUIDATION_THRESHOLD'); }
       if (position === amount) collateralOn.delete(k);
       setBal(r.asset, r.aToken, bal(r.asset, r.aToken) - amount); setBal(r.asset, lower(to), bal(r.asset, lower(to)) + amount);
       return [{ address: r.aToken, topics: [TRANSFER, topic(account), topic('0x' + '0'.repeat(40))], data: word(amount) },
@@ -477,6 +477,7 @@ export function createEvmDouble(chainId: number, clock: () => number = () => Mat
           for (const c of calls) {
             const to = lower(c.to), call: erc7710.Call = { target: to, value: BigInt(c.value ?? '0x0'), data: c.data };
             if (aave && to === aave.pool && c.data.startsWith(GET_USER_ACCOUNT_DATA)) { results.push({ status: '0x1', returnData: userAccountDataWords('0x' + c.data.slice(34, 74)), gasUsed: '0x7530', logs: [] }); continue; }
+            if (aave && to === aave.pool && c.data.startsWith(GET_USER_CONFIGURATION)) { results.push({ status: '0x1', returnData: word(userConfiguration('0x' + c.data.slice(34, 74))), gasUsed: '0x1388', logs: [] }); continue; }
             // A read-only balanceOf between the simulated calls (what an account holds at that point of the sequence).
             if (tokens().includes(to) && c.data.startsWith(BALANCE_OF)) { results.push({ status: '0x1', returnData: word(bal(to, '0x' + c.data.slice(34, 74))), gasUsed: '0x5dc0', logs: [] }); continue; }
             const before = snapshotState();
@@ -500,6 +501,10 @@ export function createEvmDouble(chainId: number, clock: () => number = () => Mat
       default: return fail('METHOD_NOT_MODELED');
     }
   };
+  /** Aave's configuration word: for each reserve one bit for a debt, then one for a supply that is collateral. */
+  function userConfiguration(user: string): bigint {
+    return (aave?.reserves ?? []).reduce((bits, r) => { if (r.reserveId === undefined) throw new Error('EVM_DOUBLE_RESERVE_ID_REQUIRED'); const k = key(r.asset, user), at = 2n * BigInt(r.reserveId); return bits | ((debt.get(k) ?? 0n) > 0n ? 1n << at : 0n) | (collateralOn.has(k) ? 2n << at : 0n); }, 0n);
+  }
   function userAccountDataWords(user: string): string {
     const d = accountData(lower(user));
     return '0x' + [d.collateral, d.debt, d.available, d.lt, d.ltv, d.hf].map(v => v.toString(16).padStart(64, '0')).join('');
@@ -624,6 +629,8 @@ export function createEvmDouble(chainId: number, clock: () => number = () => Mat
     /** A fee-on-transfer token: each transfer of it delivers `bps` basis points less to the recipient (the fee is burned). */
     setTransferFeeBps(token: string, bps: bigint) { transferFeeBps.set(lower(token), bps); },
     accountData: (user: string) => accountData(lower(user)),
+    /** The owner turns a supplied reserve on or off as collateral (`setUserUseReserveAsCollateral`), outside FloFi. */
+    useAsCollateral(user: string, asset: string, on: boolean) { const k = key(lower(asset), lower(user)); if (on) collateralOn.add(k); else collateralOn.delete(k); },
     /**
      * P0 hotfix (E1), destination chain: a relayer fills an Across deposit — the output to the recipient and the SpokePool's `FilledRelay`, in one
      * mined transaction. `overrides` forge a fill that disagrees with the deposit (another recipient, amount, ...).

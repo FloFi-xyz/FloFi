@@ -5,7 +5,7 @@
  * and the aggregates are recomputed independently. Pure state fixtures; no network.
  */
 import { describe, expect, it } from 'vitest';
-import { aaveReserveProfile } from '@defi-workflow-engine/action-registry';
+import { AAVE_V3_LENDING_PROFILES, aaveReserveProfile } from '@defi-workflow-engine/action-registry';
 import { aaveAccountTotals, assertAccountPositions, assertAccountTotals, borrowHealthFactor, compileSupplyCalls, estimateBorrow, estimateRepay, estimateWithdraw,
   inIsolationMode, lendingProfile, reserveFlags, supplyCall, type AavePosition, type BorrowState, type SupplyState } from '../src/index.js';
 import { createSupplyNode, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
@@ -118,6 +118,28 @@ describe('BUILD AAVE-V3-EXPANSION-001 multi-reserve accounts', () => {
     const usdcBoth = position(USDC, { supplied: '1000000000', debt: '100000000', price: '100000000', ltv: 7500n, lt: 7800n });
     const state = account({ supplied: 10n ** 18n, collateral: false, debt: 0n, price: 3000n * 10n ** 8n, config: WETH_CONFIG }, [usdcBoth]);
     expect(estimateWithdraw('400000000000000000', state, WETH)).toMatchObject({ healthFactorAfter: state.borrow!.healthFactor, collateralAfter: '600000000000000000' });
+  });
+  it('a supply that backs no debt can be taken out whatever the health factor is; the same supply as collateral cannot', () => {
+    const risky = position(USDC, { supplied: '1000000000', debt: '500000000', price: '100000000', ltv: 7500n, lt: 7800n });
+    const idle = account({ supplied: 10n ** 18n, collateral: false, debt: 0n, price: 3000n * 10n ** 8n, config: WETH_CONFIG }, [risky]);
+    expect(idle.borrow!.healthFactor).toBe('1560000000000000000');
+    expect(estimateWithdraw('400000000000000000', idle, WETH)).toEqual({ collateralAfter: '600000000000000000', collateralAfterBase: '100000000000', healthFactorAfter: '1560000000000000000', walletAfter: '400000000000000000' });
+    // Its own limits stay: the position, the reserve's liquidity and a paused reserve.
+    expect(() => estimateWithdraw('1000000000000000000', idle, WETH)).toThrow('WITHDRAW_INSUFFICIENT_COLLATERAL');
+    expect(() => estimateWithdraw('400000000000000000', { ...idle, borrow: { ...idle.borrow!, liquidity: '1' } }, WETH)).toThrow('WITHDRAW_INSUFFICIENT_LIQUIDITY');
+    expect(() => estimateWithdraw('400000000000000000', { ...idle, borrow: { ...idle.borrow!, reserveConfiguration: (BigInt(WETH_CONFIG) | (1n << 60n)).toString() } }, WETH)).toThrow('WITHDRAW_RESERVE_UNAVAILABLE');
+    // As collateral, a small one that lowers the account below 2.0, or that starts below it, is refused as before.
+    const thin = position(USDC, { supplied: '1000000000', debt: '1900000000', price: '100000000', ltv: 7500n, lt: 7800n });
+    const used = account({ supplied: 10n ** 18n, collateral: true, debt: 0n, price: 3000n * 10n ** 8n, config: WETH_CONFIG }, [thin]);
+    expect(BigInt(used.borrow!.healthFactor)).toBeLessThan(2n * 10n ** 18n);
+    expect(() => estimateWithdraw('1000000000000000', used, WETH)).toThrow('WITHDRAW_UNSAFE_HEALTH_FACTOR');
+  });
+  it.each(AAVE_V3_LENDING_PROFILES.filter(p => p.chain !== 'eip155:84532' && p.chain !== 'eip155:11155111').map(p => [`${p.chain} ${p.symbol}`, p] as const))('has the same rule on %s', (_, profile) => {
+    const other = AAVE_V3_LENDING_PROFILES.find(p => p.chain === profile.chain && p.pool === profile.pool && p.reserveId !== profile.reserveId)!, unit = 10n ** BigInt(profile.decimals);
+    const risky = position(other as typeof USDC, { supplied: (1000n * 10n ** BigInt(other.decimals)).toString(), debt: (500n * 10n ** BigInt(other.decimals)).toString(), price: '100000000', ltv: 7500n, lt: 7800n });
+    const of = (collateral: boolean, lt: bigint) => account({ supplied: 10n * unit, collateral, debt: 0n, price: 10n ** 8n, config: config({ ltv: lt - 300n, lt, decimals: profile.decimals }) }, [risky], profile as typeof WETH);
+    expect(estimateWithdraw(unit.toString(), of(false, 7800n), profile).healthFactorAfter).toBe('1560000000000000000');
+    expect(() => estimateWithdraw(unit.toString(), of(true, 7800n), profile)).toThrow('WITHDRAW_UNSAFE_HEALTH_FACTOR');
   });
   it('every accepted Supply has an exit: a reserve supplied without collateral, or an isolated reserve, can be withdrawn (lending review)', () => {
     // Single-reserve account, WETH supplied but not enabled as collateral (e.g. Aave did not enable it automatically): HF stays unchanged.
