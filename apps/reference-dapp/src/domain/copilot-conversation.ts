@@ -2178,7 +2178,7 @@ export function refuseAccount(result: AgentTurnResult, env: CopilotEnvironment, 
   const options = why.accounts.slice(0, COPILOT_LIMITS.maxOptions).map(account => { const inside = holds(account); return { label: `${language === 'PT' ? 'Conta' : 'Account'} …${account.slice(-4)} · ${inside.length ? inside.join(', ') : language === 'PT' ? 'vazia' : 'empty'}`,
     fill: { kind: 'EXTRAS' as const, extras: { ...carried, lending: { 0: { ...place, position: account } } } } }; });
   const state = { ...next, recipientOffer: null, referents: next.referents.filter(item => item.command !== command), transcript: next.transcript.slice(0, -1) };
-  const draft: Draft = { intent: { version: '2', language, kind: 'ACTION', action, reuse: null } as CopilotIntentV2, options, amountFill: false, snapshot: snapshotOf(env), 
+  const draft: Draft = { intent: { version: '2', language, kind: 'ACTION', action, reuse: null } as CopilotIntentV2, options, amountFill: false, snapshot: snapshotOf(env),
     // No account is in the request until one is chosen: whatever they change of it meanwhile, it is asked again.
     extras: { ...carried, lending: { 0: place } } };
   return askedAs({ ...result, ...question(state, copilotCopy(language), language === 'PT' ? `Qual conta da Kamino Lend recebe o ${repays ? 'pagamento' : 'depósito'}?` : `Which Kamino Lend account receives the ${repays ? 'repayment' : 'deposit'}?`, options.map(option => option.label), draft, [], { recall: ASKED_POSITION }) }, ASKED_POSITION);
