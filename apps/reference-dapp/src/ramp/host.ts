@@ -6,29 +6,29 @@ import { channelNotifier } from '../automations/runtime.ts';
 import type { ChannelNotifier } from '../automations/notify.ts';
 import { accountTargetOf } from '../automations/subscriptions.ts';
 import { publicOrigin } from '../server/deployment.ts';
-import { enabledRamps } from './config.ts';
+import { rampsConfigured } from './config.ts';
 import { deploymentDeliveries, type DeliveryReader } from './delivery.ts';
 import { createRampStore, type RampOperation } from './pg-store.ts';
 import { rampRouteOf } from './providers.ts';
 import { sweepRamps } from './service.ts';
-import { receivedText } from './text.ts';
+import { arrivedText } from './text.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 type Seams = { readonly reader?: DeliveryReader; readonly notifier?: ChannelNotifier | null; readonly now?: () => Date };
-/** One message for one delivery, in the account's linked chat: what arrived and where, never the wallet's address, the payment or its reference. */
+/** One message for one delivery, in the account's linked chat: that it arrived and where. No amount, wallet, payment or reference: a link to notifications is no permission to show the owner's money there. */
 export function rampTeller(db: Database, tenantId: string, notifier: ChannelNotifier, origin: string, now: () => Date) {
   return async (o: RampOperation): Promise<boolean> => {
     const target = await accountTargetOf(db, tenantId, o.accountId, 'TELEGRAM', now()), route = rampRouteOf(o.network, o.asset);
     // Nobody to tell in Telegram: the app shows it.
     if (!target || !route || !o.delivery) return true;
-    const { amount } = o.delivery, reply = (language: 'EN' | 'PT'): ChannelReply => ({ text: receivedText(amount, route, language), choices: [], link: { label: language === 'PT' ? 'Ver no Portfólio' : 'See in Portfolio', url: `${origin}/app/dashboard` } });
+    const reply = (language: 'EN' | 'PT'): ChannelReply => ({ text: arrivedText(route, language), choices: [], link: { label: language === 'PT' ? 'Ver no Portfólio' : 'See in Portfolio', url: `${origin}/app/dashboard` } });
     const result = await notifier.send(target.conversationId, `ramp:${o.operationId}:delivered`, reply);
     // A chat that left or has no address is nobody to tell. One this process cannot open yet is asked again.
     return result.queued || result.code !== 'SUBSCRIBER_ADDRESS_UNREADABLE';
   };
 }
 export async function rampSweep(env: Env, db: Database, tenantId: string, logger: Pick<Logger, 'info' | 'warn'>, seams: Seams = {}): Promise<{ readonly sweep: () => Promise<unknown> } | { readonly disabled: string; readonly reason: string | null }> {
-  if (!enabledRamps(env).length) return { disabled: 'RAMP_NOT_ENABLED', reason: null };
+  if (!rampsConfigured(env)) return { disabled: 'RAMP_NOT_ENABLED', reason: null };
   const store = createRampStore(db, tenantId), now = seams.now ?? (() => new Date());
   if (!await store.installed()) return { disabled: 'RAMP_SCHEMA_REQUIRED', reason: null };
   const notifier = seams.notifier === undefined ? channelNotifier(env, { db, tenantId }, now) : seams.notifier, origin = notifier ? publicOrigin(env) : null;

@@ -16,6 +16,12 @@ import type { RampSignal } from './operation';
 const API = 'https://auth.privy.io/api/v1/onramp/fiat/', TIMEOUT_MS = 20_000;
 /** Where MoonPay's own payment page is. A page anywhere else is never opened. */
 const PAYMENT_HOSTS: Readonly<Record<RampEnvironment, readonly string[]>> = { production: ['buy.moonpay.com'], sandbox: ['buy-sandbox.moonpay.com'] };
+/** Whether an address is the provider's own payment page (`environment` absent: of either). */
+export function isPaymentPage(address: string, environment?: RampEnvironment): boolean {
+  let url: URL;
+  try { url = new URL(address); } catch { return false; }
+  return url.protocol === 'https:' && !url.username && !url.password && !url.port && (environment ? PAYMENT_HOSTS[environment] : Object.values(PAYMENT_HOSTS).flat()).includes(url.hostname);
+}
 const PROVIDER: Readonly<Record<RampEnvironment, 'moonpay' | 'moonpay-sandbox'>> = { production: 'moonpay', sandbox: 'moonpay-sandbox' };
 const REFERENCE = /^[A-Za-z0-9._:-]{1,200}$/;
 const SIGNAL: Readonly<Record<FiatOnrampTransactionStatus, RampSignal | null>> = { pending: 'AWAITING_PAYMENT', processing: 'PROCESSING', completed: 'PAID', failed: 'FAILED', cancelled: 'CANCELLED', refunded: 'REFUNDED', unknown: null };
@@ -53,9 +59,8 @@ export function createPrivyRamp({ appId, token, fetch: send = fetch }: PrivyRamp
       const input: GetFiatOnrampURLInput = { source: source(purchase), destination: destination(purchase), provider: PROVIDER[purchase.environment], payment_method: paymentMethod, redirect_url: returnTo };
       const { status, body } = await ask('provider_session_url', 'POST', input);
       if (status < 200 || status > 299 || body?.type !== 'url' || typeof body.url !== 'string' || typeof body.session_id !== 'string' || !REFERENCE.test(body.session_id)) throw new Error('RAMP_SESSION_UNAVAILABLE');
-      const url = new URL(body.url);
-      if (url.protocol !== 'https:' || url.username || url.password || url.port || !PAYMENT_HOSTS[purchase.environment].includes(url.hostname)) throw new Error('RAMP_PAYMENT_PAGE_REFUSED');
-      return { url: url.href, reference: body.session_id };
+      if (!isPaymentPage(body.url, purchase.environment)) throw new Error('RAMP_PAYMENT_PAGE_REFUSED');
+      return { url: new URL(body.url).href, reference: body.session_id };
     },
     /** What the provider says of it now; null when it says nothing FloFi can use. */
     async status(environment: RampEnvironment, reference: string, signal?: AbortSignal): Promise<RampReport | null> {

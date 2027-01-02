@@ -27,7 +27,8 @@ a written confirmation from Privy is an owner step before production.
 ## Decisions
 
 - **The provider's word never delivers.** A browser reports it, so it only starts the search. The transfer on the network, to the chosen wallet and in the chosen asset, is the delivery.
-- **Nothing is guessed.** Two transfers that fit leave a purchase undecided. One open purchase for each wallet and asset keeps two from claiming one transfer.
+- **Nothing is guessed.** If the provider names a transaction of the network, only that one counts. If not, the amount has to be believable for what was paid, and two that fit leave the purchase undecided.
+  A purchase that is over never stands in the way of the next one.
 - **No FloFi fee, no estimate.** The form says that MoonPay shows the rate, the fees and the final amount.
 - **Telegram and WhatsApp** say that it is in the web app. Nothing is bought from a chat there.
 
@@ -37,7 +38,7 @@ Everything below ran with stand-ins for Privy, MoonPay and the networks. **No pa
 
 - States, provider choice, delivery on both networks, the browser adapter: `src/ramp/ramp.test.ts`.
 - On PostgreSQL: one press sent three times, two accounts, refused combinations, late, failed, refunded and expired payments, an unreadable network, one transfer for two purchases, one
-  Telegram message, erasure and pruning: `src/ramp/ramp.pg.test.ts`. Migration and privileges: `certificate-0053.pg.test.ts`, `database-privileges.pg.test.ts`.
+  Telegram message, dust, a named transaction, two payments for one transfer, the limit of open purchases, erasure, legal hold and pruning: `src/ramp/ramp.pg.test.ts`. Who may call what: `src/app/ramp-action.test.ts`. Migration and privileges: `certificate-0053.pg.test.ts`, `database-privileges.pg.test.ts`.
 - Page and dialog: `src/state/add-funds.test.ts`, `src/appv2/add-funds.test.tsx`. Looked at on 375 and 900 px, light and dark, PT and EN.
 - Chat with a scripted model: `src/evaluation/add-funds.test.ts`. With the flag off, a request to the model is what it was.
 

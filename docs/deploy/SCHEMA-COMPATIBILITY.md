@@ -1801,5 +1801,6 @@ privilege policy, which requires schema 53: the runtime reads, inserts
 and updates the table and deletes rows that are over; Admin operations
 read and delete them for privacy requests. Nothing is written until a
 provider's flag is on ([RAMP.md](RAMP.md)); without 0053 nothing is
-offered. To stop, unset the flag. Keep the ledger intact and roll back
+offered. To stop, set the flag to `disabled`: it keeps the privacy
+notice while records are kept. Keep the ledger intact and roll back
 only to builds accepting 53.

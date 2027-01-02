@@ -43,8 +43,8 @@ export type ProductBootstrap = { readonly walletHint: readonly WalletHintEcosyst
   /** Only the initial Credentials document. Client-side revisits read the current session again. */
   readonly credentialsAccount?: import('../app/account-action').AccountState | undefined;
   readonly publishedIntegrations?: readonly PublishedStudioIntegration[] | undefined;
-  /** BUILD-FLOFI-UNIVERSAL-ONRAMP-001: whether this deployment turned on a provider of fiat purchases (configuration only). What can be bought is read when it is asked for. */
-  readonly addFunds?: boolean | undefined;
+  /** BUILD-FLOFI-UNIVERSAL-ONRAMP-001: purchases with fiat money, from the configuration alone. OFFERED: a provider is on. STOPPED: it was turned off again, and only what there is can be seen. Absent: never here. What can be bought is read when it is asked for. */
+  readonly addFunds?: 'OFFERED' | 'STOPPED' | undefined;
   /** MASTER-003 P13: the local rehearsal runtimes this server runs (`localRehearsals`; none on a hosted deployment). Absent: not known, each store asks. */
   readonly localRehearsals?: readonly LocalRehearsal[] | undefined;
 };

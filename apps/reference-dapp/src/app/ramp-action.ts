@@ -5,14 +5,14 @@
  * argument; `scope` is only compared with it (`accounts/account-scope.ts`). The wallets are that account's own, read here. None of these actions pays, signs or moves anything, and none receives a token,
  * a document or a payment detail: the person pays on the provider's page.
  *
- * Closed codes: RAMP_NOT_ENABLED (no provider is on, or 0053 is not applied), ACCOUNT_SESSION_REQUIRED, ACCOUNT_SESSION_CHANGED, RAMP_RATE_LIMITED, and those of `ramp/service.ts` and `ramp/pg-store.ts`.
+ * Closed codes: RAMP_NOT_ENABLED (no provider is configured, or 0053 is not applied), ACCOUNT_SESSION_REQUIRED, ACCOUNT_SESSION_CHANGED, RAMP_RATE_LIMITED, and those of `ramp/service.ts` and `ramp/pg-store.ts`.
  */
 import { headers } from 'next/headers';
 import { accountHost, currentAccountSession } from '../accounts/account-host';
 import { assertAccountScope } from '../accounts/account-scope';
 import { privyBrowserConfig } from '../accounts/privy-server';
 import { fixedWindow } from '../platform';
-import { enabledRamps } from '../ramp/config';
+import { enabledRamps, rampsConfigured } from '../ramp/config';
 import { deploymentDeliveries } from '../ramp/delivery';
 import { isRampSignal } from '../ramp/operation';
 import { createRampStore } from '../ramp/pg-store';
@@ -29,8 +29,9 @@ const LIMITS = { start: [12, 600], read: [240, 600] } as const;
 let reader: ReturnType<typeof deploymentDeliveries> | null = null;
 
 async function signedIn(kind: keyof typeof LIMITS, scope: unknown): Promise<{ readonly service: RampService; readonly accountId: string; readonly wallets: () => Promise<readonly AccountWallet[]> }> {
+  // Turned off again (`disabled`), nothing new starts, and what there is can still be read, followed and cancelled.
   const ramps = enabledRamps(process.env);
-  if (!ramps.length || (await headers()).get('x-flofi-pathname') === EMBEDDED_APPROVAL_PATH) fail('RAMP_NOT_ENABLED');
+  if (!rampsConfigured(process.env) || (await headers()).get('x-flofi-pathname') === EMBEDDED_APPROVAL_PATH) fail('RAMP_NOT_ENABLED');
   const host = await accountHost().catch(() => null) ?? fail('RAMP_NOT_ENABLED'), session = await currentAccountSession(host) ?? fail('ACCOUNT_SESSION_REQUIRED'), { db, tenantId } = await platformStateHost();
   assertAccountScope(scope, tenantId, session.accountId);
   const store = createRampStore(db, tenantId), [limit, seconds] = LIMITS[kind];

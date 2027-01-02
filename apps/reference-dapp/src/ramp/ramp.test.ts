@@ -2,13 +2,13 @@
 /** BUILD-FLOFI-UNIVERSAL-ONRAMP-001: the providers, the states, what counts as a delivery and what MoonPay through Privy may answer. No network: closed stand-ins. */
 import { describe, expect, it, vi } from 'vitest';
 import { associatedTokenAddress } from '@defi-workflow-engine/reference-compiler';
-import { JUPITER_SOLANA_MAINNET } from '@defi-workflow-engine/action-registry';
-import { enabledRamps } from './config';
+import { EVM_NETWORKS, JUPITER_SOLANA_MAINNET } from '@defi-workflow-engine/action-registry';
+import { enabledRamps, rampsConfigured } from './config';
 import { readEvmDeliveries, readSolanaDeliveries } from './delivery';
-import { afterSignal, DELIVERY_WATCH_MS, fiatDecimal, fiatMinor, lapsed, nextDeliveryCheck, RAMP_SIGNALS, RAMP_STATES } from './operation';
+import { afterSignal, DELIVERY_WATCH_MS, fiatDecimal, fiatMinor, lapsed, nextDeliveryCheck, plausible, RAMP_SIGNALS, RAMP_STATES } from './operation';
 import { createPrivyRamp, type PrivyPurchase } from './privy-moonpay';
 import { PRIVY_MOONPAY, rampChoice, rampProvider, RAMP_PROVIDERS, type RampProvider } from './providers';
-import { fiatText, receivedText } from './text';
+import { arrivedText, fiatText } from './text';
 
 const moonpay = rampProvider(PRIVY_MOONPAY)!, [base, solana] = moonpay.routes as [RampProvider['routes'][number], RampProvider['routes'][number]];
 const WALLET = `0x${'1'.repeat(40)}`, OTHER = `0x${'2'.repeat(40)}`;
@@ -28,6 +28,7 @@ describe('providers and what they can do', () => {
     expect(on({ VERCEL: '1', VERCEL_ENV: 'production', [FLAG]: 'sandbox' })).toEqual([]); expect(on({ VERCEL: '1', VERCEL_ENV: 'production', [FLAG]: 'production' })).toEqual(['production']);
     expect(on({ VERCEL: '1', VERCEL_ENV: 'preview', [FLAG]: 'production' })).toEqual([]); expect(on({ RAILWAY_PROJECT_ID: 'x', [FLAG]: 'production' })).toEqual(['production']);
   });
+  it('knows one that was turned off again from one that was never here', () => { const on = (value?: string) => rampsConfigured(value === undefined ? {} : { FLOFI_RAMP_PRIVY_MOONPAY: value }); expect([on(), on(''), on('disabled'), on('production')]).toEqual([false, false, true, true]); expect(enabledRamps({ FLOFI_RAMP_PRIVY_MOONPAY: 'disabled' })).toEqual([]); });
   it('offers nothing of Nora or BRS', () => { expect(JSON.stringify(RAMP_PROVIDERS)).not.toMatch(/nora|BRS/i); });
 });
 
@@ -35,7 +36,7 @@ describe('the states of a purchase', () => {
   it('no answer of a provider makes a delivery, and a late one never takes a purchase back', () => {
     for (const state of RAMP_STATES) for (const signal of RAMP_SIGNALS) expect(afterSignal(state, signal)).not.toBe('DELIVERED');
     for (const signal of RAMP_SIGNALS) { expect(afterSignal('DELIVERED', signal)).toBeNull(); expect(afterSignal('REFUNDED', signal)).toBeNull(); }
-    expect(afterSignal('PROCESSING', 'AWAITING_PAYMENT')).toBeNull(); expect(afterSignal('PAID', 'PROCESSING')).toBeNull(); expect(afterSignal('PAID', 'EXPIRED')).toBeNull(); expect(afterSignal('PAID', 'CANCELLED')).toBeNull();
+    expect(afterSignal('PROCESSING', 'AWAITING_PAYMENT')).toBeNull(); expect(afterSignal('PAID', 'PROCESSING')).toBeNull(); expect(afterSignal('PAID', 'EXPIRED')).toBeNull(); expect(afterSignal('PAID', 'CANCELLED')).toBeNull(); expect(afterSignal('PAID', 'FAILED')).toBeNull();
     expect(afterSignal('PAID', 'REFUNDED')).toBe('REFUNDED'); expect(afterSignal('AWAITING_PAYMENT', 'FAILED')).toBe('FAILED');
   });
   it('a payment that came after all opens an ended purchase again, and nothing else does', () => {
@@ -51,35 +52,45 @@ describe('the states of a purchase', () => {
   it('reads exact money and writes it as people do', () => {
     expect(fiatMinor('500')).toBe(50_000); expect(fiatMinor('12.5')).toBe(1_250); for (const bad of ['0', '', '-1', '1,5', '1.234', '01', '1e3', 'abc']) expect(fiatMinor(bad)).toBeNull();
     expect(fiatDecimal(1_250)).toBe('12.50'); expect(fiatText('1000.00', 'BRL', 'PT')).toBe('R$\u00a01.000,00'); expect(fiatText('1000000.5', 'BRL', 'EN')).toBe('R$1,000,000.50');
-    expect(receivedText('88120000', base, 'PT')).toBe('88,12 USDC chegaram na Base.');
+    expect(arrivedText(base, 'PT')).toBe('O USDC que você comprou chegou na Base.');
+  });
+  it('tells a purchase from dust and from other money, for an ordinary rate and fee', () => {
+    const can = (units: number, minor = 50_000) => plausible('BRL', minor, BigInt(Math.round(units * 1e6)), 6); for (const units of [88, 92.5, 60, 150]) expect(can(units), String(units)).toBe(true); for (const units of [0.000001, 1, 5, 19, 201, 5_000]) expect(can(units), String(units)).toBe(false);
+    expect(can(5.2, 5_000)).toBe(true); expect(plausible('USD', 50_000, 88_000_000n, 6)).toBe(false); expect(plausible('BRL', 50_000, 0n, 6)).toBe(false);
   });
 });
 
 describe('a delivery on an EVM network', () => {
-  const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef', word = (address: string) => `0x${address.slice(2).padStart(64, '0')}`, hash = (n: number) => `0x${String(n).repeat(64).slice(0, 64)}`, hex = (n: number) => `0x${n.toString(16)}`;
+  const USER_OPERATION = '0x49628fd1471006c1482da88028e9ce4dbb080b815c9b0344d39e5a8e6ec1419f', TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef', word = (address: string) => `0x${address.slice(2).padStart(64, '0')}`, hash = (n: number) => `0x${String(n).repeat(64).slice(0, 64)}`, hex = (n: number) => `0x${n.toString(16)}`;
   const log = (tx: string, block: number, over: Record<string, unknown> = {}) => ({ address: base.asset, topics: [TRANSFER, word(OTHER), word(WALLET)], data: `0x${(88_000_000).toString(16).padStart(64, '0')}`, transactionHash: tx, blockNumber: hex(block), logIndex: '0x3', ...over });
   /** `receipts`: who sent each transaction, and whether the wallet paid with a token in it. */
-  const chain = (head: number, logs: readonly ReturnType<typeof log>[], receipts: Record<string, { from?: string; spends?: boolean }> = {}, most = Infinity) => {
+  const chain = (head: number, logs: readonly ReturnType<typeof log>[], receipts: Record<string, { from?: string; spends?: boolean; operates?: boolean }> = {}, most = Infinity) => {
     const asked: [number, number][] = [];
     return { asked, rpc: async (method: string, params: readonly unknown[]) => {
       if (method === 'eth_blockNumber') return hex(head);
       if (method === 'eth_getLogs') { const { fromBlock, toBlock } = params[0] as { fromBlock: string; toBlock: string }, from = Number(fromBlock), to = Number(toBlock); asked.push([from, to]);
         if (to - from + 1 > most) throw Object.assign(new Error('PUBLIC_RPC_UNAVAILABLE'), { rpcRangeRefused: true });
         return logs.filter(item => Number(item.blockNumber) >= from && Number(item.blockNumber) <= to); }
-      const tx = params[0] as string, { from = OTHER, spends = false } = receipts[tx] ?? {};
-      return { transactionHash: tx, status: '0x1', from, logs: [...logs.filter(item => item.transactionHash === tx), ...spends ? [{ address: OTHER, topics: [TRANSFER, word(WALLET), word(OTHER)], data: '0x1' }] : []] };
+      const tx = params[0] as string, { from = OTHER, spends = false, operates = false } = receipts[tx] ?? {};
+      return { transactionHash: tx, status: '0x1', from, logs: [...operates ? [{ address: OTHER, topics: [USER_OPERATION, hash(9), word(WALLET), word(OTHER)], data: '0x1' }] : [], ...logs.filter(item => item.transactionHash === tx), ...spends ? [{ address: OTHER, topics: [TRANSFER, word(WALLET), word(OTHER)], data: '0x1' }] : []] };
     } };
   };
-  const watch = { wallet: WALLET, from: 1_000, since: new Date() };
+  const watch = { wallet: WALLET, from: 1_000, fits: () => true };
   it('is this asset into this wallet, deep enough, in a transaction that is not the wallet’s own', async () => {
     const found = await readEvmDeliveries(chain(2_000, [log(hash(1), 1_500)]).rpc, base, watch);
-    expect(found.found).toEqual([{ tx: hash(1), index: 3, amount: '88000000' }]);
+    expect(found).toEqual({ found: [{ tx: hash(1), index: 3, amount: '88000000', position: 1_500 }], through: 2_000 - EVM_NETWORKS.of(base.network)!.confirmations + 1 });
     // The person's own swap pays USDC into the wallet too.
     expect((await readEvmDeliveries(chain(2_000, [log(hash(1), 1_500)], { [hash(1)]: { from: WALLET } }).rpc, base, watch)).found).toEqual([]);
     expect((await readEvmDeliveries(chain(2_000, [log(hash(1), 1_500)], { [hash(1)]: { spends: true } }).rpc, base, watch)).found).toEqual([]);
     // The newest block is not deep enough, and nothing before the purchase is read.
     const shallow = await readEvmDeliveries(chain(1_500, [log(hash(1), 1_500)]).rpc, base, watch); expect(shallow.found).toEqual([]); expect(shallow.through).toBeLessThan(1_500);
     const early = chain(2_000, [log(hash(1), 900)]); expect((await readEvmDeliveries(early.rpc, base, watch)).found).toEqual([]); expect(early.asked[0]![0]).toBe(1_000);
+  });
+  it('reads on to the head, so that a later transfer is seen beside an earlier one, and looks into none that cannot be it', async () => {
+    const far = chain(9_000, [log(hash(1), 1_100), log(hash(2), 8_000), log(hash(3), 1_200, { data: word('0x1') })]); expect((await readEvmDeliveries(far.rpc, base, { ...watch, fits: units => units > 1n })).found.map(item => item.tx)).toEqual([hash(1), hash(2)]);
+  });
+  it('is not what the person’s own smart wallet did through somebody who sends its operations', async () => {
+    expect((await readEvmDeliveries(chain(2_000, [log(hash(1), 1_500)], { [hash(1)]: { operates: true } }).rpc, base, watch)).found).toEqual([]);
   });
   it('believes nothing of a node that answers about something else', async () => {
     for (const over of [{ address: OTHER }, { topics: [TRANSFER, word(OTHER), word(OTHER)] }, { removed: true }, { data: '0x1' }]) await expect(readEvmDeliveries(chain(2_000, [log(hash(1), 1_500, over)]).rpc, base, watch)).rejects.toThrow('RAMP_NETWORK_ANSWER_INVALID');
@@ -91,18 +102,24 @@ describe('a delivery on an EVM network', () => {
 });
 
 describe('a delivery on Solana', () => {
-  const owner = '4Nd1mYgkV6cW1XkRjJ8FJwQyH1rJqkXG1gk6kq6uZf3t', { token, associatedToken } = JUPITER_SOLANA_MAINNET.programs, since = new Date('2027-01-02T12:00:00Z'), at = Math.floor(since.getTime() / 1000), SIG = (letter: string) => letter.repeat(88);
-  const held = (amount: string, mint = solana.asset) => [{ owner, mint, uiTokenAmount: { amount } }];
-  const rpc = (txs: Record<string, { time: number; signer?: boolean; mint?: string }>) => vi.fn(async (method: string, params: readonly unknown[]) => {
-    if (method === 'getSignaturesForAddress') { expect(params[0]).toBe(associatedTokenAddress(owner, solana.asset, token, associatedToken)); return Object.entries(txs).map(([signature, { time }]) => ({ signature, blockTime: time, err: null })); }
-    const signature = params[0] as string, { signer = false, mint } = txs[signature]!;
-    return { meta: { err: null, preTokenBalances: held('5', mint), postTokenBalances: held('88000005', mint) }, transaction: { signatures: [signature], message: { accountKeys: [{ pubkey: 'x', signer: true }, { pubkey: owner, signer }] } } };
+  const owner = '4Nd1mYgkV6cW1XkRjJ8FJwQyH1rJqkXG1gk6kq6uZf3t', { token, associatedToken } = JUPITER_SOLANA_MAINNET.programs, at = 300_000_000, SIG = (letter: string) => letter.repeat(88);
+  const held = (amount: string, mint = solana.asset) => [{ owner: 'somebody', mint, accountIndex: 2, uiTokenAmount: { amount: '7' } }, { owner, mint, accountIndex: 4, uiTokenAmount: { amount } }];
+  const rpc = (txs: Record<string, { slot: number; signer?: boolean; mint?: string; amount?: string }>) => vi.fn(async (method: string, params: readonly unknown[]) => {
+    if (method === 'getSignaturesForAddress') { expect(params[0]).toBe(associatedTokenAddress(owner, solana.asset, token, associatedToken)); return Object.entries(txs).map(([signature, { slot }]) => ({ signature, slot, err: null })); }
+    const signature = params[0] as string, { signer = false, mint, amount = '88000005' } = txs[signature]!;
+    return { meta: { err: null, preTokenBalances: held('5', mint), postTokenBalances: held(amount, mint) }, transaction: { signatures: [signature], message: { accountKeys: [{ pubkey: 'x', signer: true }, { pubkey: owner, signer }] } } };
   });
   it('is the wallet’s own gain of this mint, after the purchase, in a transaction it did not sign', async () => {
-    const read = (txs: Parameters<typeof rpc>[0]) => readSolanaDeliveries(rpc(txs) as never, solana, { wallet: owner, from: null, since });
-    expect(await read({ [SIG('A')]: { time: at + 60 } })).toEqual({ found: [{ tx: SIG('A'), index: 0, amount: '88000000' }], through: null });
-    expect((await read({ [SIG('A')]: { time: at - 3_600 } })).found).toEqual([]); expect((await read({ [SIG('A')]: { time: at + 60, signer: true } })).found).toEqual([]); expect((await read({ [SIG('A')]: { time: at + 60, mint: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB' } })).found).toEqual([]);
-    expect((await read({ [SIG('B')]: { time: at + 90 }, [SIG('A')]: { time: at + 60 } })).found).toHaveLength(2);
+    const read = (txs: Parameters<typeof rpc>[0]) => readSolanaDeliveries(rpc(txs) as never, solana, { wallet: owner, from: at, fits: () => true });
+    expect(await read({ [SIG('A')]: { slot: at + 60 } })).toEqual({ found: [{ tx: SIG('A'), index: 4, amount: '88000000', position: at + 60 }], through: at + 60 });
+    // One slot before it began is another payment, however close.
+    expect((await read({ [SIG('A')]: { slot: at - 1 } })).found).toEqual([]); expect((await read({ [SIG('A')]: { slot: at + 60, signer: true } })).found).toEqual([]); expect((await read({ [SIG('A')]: { slot: at + 60, mint: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB' } })).found).toEqual([]);
+    expect((await read({ [SIG('B')]: { slot: at + 90 }, [SIG('A')]: { slot: at + 60 } })).found).toHaveLength(2);
+  });
+  it('is found behind any number of other transactions: each read goes on from the last', async () => {
+    const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ', txs = Object.fromEntries([...LETTERS].map((letter, n) => [SIG(letter), { slot: at + n, ...n === 20 ? {} : { amount: '5' } }])), seen: string[] = [];
+    let from = at; for (let reads = 0; reads < 3; reads++) { const { found, through } = await readSolanaDeliveries(rpc(txs) as never, solana, { wallet: owner, from, fits: () => true }); seen.push(...found.map(item => item.tx)); expect(through).toBeGreaterThanOrEqual(from - 1); from = through + 1; }
+    expect(seen).toEqual([SIG(LETTERS[20]!)]);
   });
 });
 
@@ -140,8 +157,8 @@ describe('MoonPay through Privy', () => {
 /** docs/deploy/RAMP.md: Nora's documented order of statuses, read into the same words. It is not a provider of FloFi: this holds only that the layer needs no change for it. */
 describe('a provider that is not here yet', () => {
   it('fits the same record: its statuses lead through the same states, and only the chain to a delivery', () => {
-    const nora = { awaiting_fiat_payment: 'AWAITING_PAYMENT', fiat_received: 'PROCESSING', minting: 'PROCESSING', completed: 'PAID', expired: 'EXPIRED', canceled: 'CANCELLED', failed: 'FAILED', refunded: 'REFUNDED' } as const;
+    const nora = { awaiting_fiat_payment: 'AWAITING_PAYMENT', fiat_received: 'PROCESSING', minting: 'PROCESSING', completed: 'PAID', expired: 'EXPIRED', canceled: 'CANCELLED', refunded: 'REFUNDED' } as const;
     const through = (statuses: readonly (keyof typeof nora)[]) => statuses.reduce((state, status) => afterSignal(state, nora[status]) ?? state, 'CREATED' as (typeof RAMP_STATES)[number]);
-    expect(through(['awaiting_fiat_payment', 'fiat_received', 'minting', 'completed'])).toBe('PAID'); expect(through(['awaiting_fiat_payment', 'expired', 'fiat_received', 'completed'])).toBe('PAID'); expect(through(['awaiting_fiat_payment', 'fiat_received', 'failed', 'refunded'])).toBe('REFUNDED');
+    expect(through(['awaiting_fiat_payment', 'fiat_received', 'minting', 'completed'])).toBe('PAID'); expect(through(['awaiting_fiat_payment', 'expired', 'fiat_received', 'completed'])).toBe('PAID'); expect(through(['awaiting_fiat_payment', 'fiat_received', 'refunded'])).toBe('REFUNDED');
   });
 });

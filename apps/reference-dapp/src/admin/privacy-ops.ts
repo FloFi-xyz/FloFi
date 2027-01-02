@@ -355,8 +355,11 @@ export async function privacyErase(db: Database, tenantId: string, requestId: st
     // Plans that are over go. One with deposits on the network stays: it is what finds them for their owner, and it goes by itself some time after they are taken back.
     const plans = Boolean(s.account) && await scheduledPlans(tx), scheduledPaymentPlansErased = plans ? (await tx.query("DELETE FROM scheduled_payment_plans WHERE tenant_id=$1 AND owner_account=$2 AND state IN ('CANCELLED','CLOSED')", [tenantId, s.account])).rowCount : 0;
     const scheduledPaymentPlansKept = plans ? (await tx.query<{ n: number }>('SELECT count(*)::int AS n FROM scheduled_payment_plans WHERE tenant_id=$1 AND owner_account=$2', [tenantId, s.account])).rows[0]!.n : 0;
-    // A purchase under way stays until it is over: it is how its owner finds the payment again. It goes by itself some time later.
-    const purchases = Boolean(s.account) && await rampOperations(tx), fiatPurchasesErased = purchases ? (await tx.query("DELETE FROM ramp_operations WHERE tenant_id=$1 AND wallet=$2 AND state IN ('DELIVERED','EXPIRED','CANCELLED','FAILED','REFUNDED')", [tenantId, s.account])).rowCount : 0;
+    // A purchase under way stays: it is how its owner finds the payment again. That is one still looked for on the network, or not paid yet and touched in the last week, after which nothing follows it.
+    // A hold over the whole tenant keeps them all.
+    const purchases = Boolean(s.account) && await rampOperations(tx), fiatPurchasesErased = purchases ? (await tx.query(`DELETE FROM ramp_operations t WHERE t.tenant_id=$1 AND t.wallet=$2 AND t.next_check_at IS NULL
+      AND (t.state NOT IN ('CREATED','AWAITING_PAYMENT','PROCESSING') OR t.updated_at < now() - interval '7 days')
+      AND NOT EXISTS (SELECT 1 FROM privacy_legal_holds h WHERE h.tenant_id=t.tenant_id AND h.released_at IS NULL AND h.scope='TENANT')`, [tenantId, s.account])).rowCount : 0;
     const fiatPurchasesKept = purchases ? (await tx.query<{ n: number }>('SELECT count(*)::int AS n FROM ramp_operations WHERE tenant_id=$1 AND wallet=$2', [tenantId, s.account])).rows[0]!.n : 0;
     // Execution records — Bitcoin transfer runs included — are financial records and stay under retention; only Support texts about them are erased.
     const result = { supportTextsErased: deleted, keptByLegalHold: held, auditSkeletonRetained: true, executionRecordsNotInScope: true,

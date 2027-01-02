@@ -16,7 +16,7 @@ import { createPrivyRamp, type PrivyRamp } from '../ramp/privy-moonpay';
 import { PRIVY_MOONPAY } from '../ramp/providers';
 import { fiatText } from '../ramp/text';
 import type { RampView } from '../ramp/views';
-import { canCheckAgain, cancelPurchase, closeAddFunds, followDelay, forgetArrived, learnPurchase, loadRamps, lookAgain, openAddFunds, paymentWindow, quoteOf, shownMoney, startPurchase, typedMoney, underWay, unresolved, useAddFunds, useRamps, type Asked } from '../state/add-funds';
+import { canCheckAgain, closeAddFunds, followDelay, forgetArrived, giveUp, learnPurchase, loadRamps, lookAgain, openAddFunds, paymentPage, paymentWindow, quoteOf, shownMoney, startPurchase, typedMoney, underWay, unresolved, useAddFunds, useRamps, type Asked } from '../state/add-funds';
 import { useProductBootstrap } from '../state/product-bootstrap';
 import { Icon, paths } from './icons';
 import { revalidatePortfolio } from './portfolio-store';
@@ -34,7 +34,12 @@ const sayCode = (code: string) => SAID[code] ?? 'The purchase couldn’t start. 
 /** Whether this page may offer it: a provider is on, and the person is signed in to a FloFi account. */
 export function useFundsOffered(): boolean {
   const { addFunds, accountPresence } = useProductBootstrap();
-  return addFunds === true && accountPresence?.signedIn === true;
+  return addFunds === 'OFFERED' && accountPresence?.signedIn === true;
+}
+/** Whether there may be purchases to follow: also where new ones were stopped. */
+function useFundsFollowed(): boolean {
+  const { addFunds, accountPresence } = useProductBootstrap();
+  return addFunds !== undefined && accountPresence?.signedIn === true;
 }
 export function AddFundsButton({ className }: { readonly className: string | undefined }) {
   const { t: tr } = useLocale();
@@ -43,20 +48,20 @@ export function AddFundsButton({ className }: { readonly className: string | und
 
 /** A purchase that is not over, or what has just arrived, on the Portfolio: in a line of its own, and never in a balance. */
 export function FundsStatus() {
-  const offered = useFundsOffered(), { t: tr, language } = useLocale(), lang = language === 'PT' ? 'PT' as const : 'EN' as const, { conversationScope: scope = null } = useProductBootstrap(), { overview, arrived } = useRamps(scope);
-  useEffect(() => { if (offered) void loadRamps(scope); }, [offered, scope]);
+  const followed = useFundsFollowed(), { t: tr, language } = useLocale(), lang = language === 'PT' ? 'PT' as const : 'EN' as const, { conversationScope: scope = null } = useProductBootstrap(), { overview, arrived } = useRamps(scope);
+  useEffect(() => { if (followed) void loadRamps(scope); }, [followed, scope]);
   const item = overview?.operations.find(underWay) ?? arrived ?? overview?.operations.find(unresolved);
-  if (!offered || !item) return null;
+  if (!followed || !item) return null;
   return <button type="button" className={styles.line} onClick={() => { openAddFunds(undefined, item.id); forgetArrived(scope); }}><span>{item.received ? `${received(item, lang)} ${item.route.symbol}` : `${fiatText(item.amount, item.fiat, lang)} · ${item.route.symbol}`} · {item.route.networkName}</span><b data-tone={stateText(item).tone} role="status">{tr(stateText(item).short)}</b></button>;
 }
 const received = (item: RampView, lang: 'EN' | 'PT'): string => formatTokenAmount(item.received!, item.route.decimals, lang);
 
 /** Mounted once, in the V2 frame: the dialog, and the following of what is under way, which goes on when the dialog is closed. */
 export function AddFunds({ host, evm, solana }: { readonly host: HTMLElement | null; /** The wallets connected here: of several that fit, one of these is the first choice. */ readonly evm: string | null; readonly solana: string | null }) {
-  const offered = useFundsOffered(), { open, opening, prefill, item } = useAddFunds(), { conversationScope: scope = null } = useProductBootstrap(), { overview } = useRamps(scope), privy = useFloFiPrivy();
+  const followed = useFundsFollowed(), { open, opening, prefill, item } = useAddFunds(), { conversationScope: scope = null } = useProductBootstrap(), { overview } = useRamps(scope), privy = useFloFiPrivy();
   const token = useRef(privy); token.current = privy;
   const appId = overview?.appId ?? null, ramp = useMemo(() => appId ? createPrivyRamp({ appId, token: async () => await token.current?.getAccessToken() ?? null }) : null, [appId]);
-  const following = offered && Boolean(overview?.operations.some(underWay));
+  const following = followed && Boolean(overview?.operations.some(underWay));
   useEffect(() => {
     if (!following) return;
     let looks = 0, timer: ReturnType<typeof setTimeout> | undefined, active = true;
@@ -78,7 +83,7 @@ export function AddFunds({ host, evm, solana }: { readonly host: HTMLElement | n
     asked.current = scope;
     if (overview.operations.some(known => canCheckAgain(known))) void lookAgain(ramp, scope, true).then(arrived => { if (arrived) revalidatePortfolio(); }, () => undefined);
   }, [ready, scope]);
-  return offered && open && host ? createPortal(<Dialog key={opening} prefill={prefill} first={item} ramp={ramp} scope={scope} connected={[evm?.toLowerCase() ?? null, solana]}/>, host) : null;
+  return followed && open && host ? createPortal(<Dialog key={opening} prefill={prefill} first={item} ramp={ramp} scope={scope} connected={[evm?.toLowerCase() ?? null, solana]}/>, host) : null;
 }
 
 type Checked = { readonly of: string; readonly status: 'CHECKING' | 'AVAILABLE' | 'NOT_OFFERED' | 'UNAVAILABLE' };
@@ -129,13 +134,14 @@ function Dialog({ prefill, first, ramp, scope, connected }: { readonly prefill: 
   }
   async function cancel(item: RampView) {
     setBusy(true); setProblem(null);
-    try { learnPurchase(scope, await cancelPurchase(item.id, scope)); } catch { load(); } finally { if (mounted.current) { setPicked(item.id); setBusy(false); } }
+    try { await giveUp(ramp, item, scope); } catch { load(); } finally { if (mounted.current) { setPicked(item.id); setBusy(false); } }
   }
+  const pick = (id: string) => { setPicked(id); setProblem(null); };
   async function check() {
     setBusy(true);
     try { if (await lookAgain(ramp, scope, true)) revalidatePortfolio(); } catch { /* It stays as it was, with the same button. */ } finally { if (mounted.current) setBusy(false); }
   }
-  const verdict = checked && checked.of === askedKey ? checked.status : null, others = (overview?.operations ?? []).filter(item => (underWay(item) || unresolved(item)) && item.id !== shown?.id);
+  const verdict = checked && checked.of === askedKey ? checked.status : null, rest = (overview?.operations ?? []).filter(item => item.id !== shown?.id && item.state !== 'CREATED'), others = rest.filter(item => underWay(item) || unresolved(item)), over = rest.filter(item => !others.includes(item));
 
   return <dialog ref={dialog} className={styles.dialog} aria-labelledby={ids.title} data-appv2-layer="" onClose={event => { if (event.target === event.currentTarget) closeAddFunds(); }} onCancel={event => { if (event.target !== event.currentTarget) return; event.preventDefault(); closeAddFunds(); }}
     onClick={event => { if (event.target === event.currentTarget) closeAddFunds(); }}>
@@ -143,7 +149,7 @@ function Dialog({ prefill, first, ramp, scope, connected }: { readonly prefill: 
       <div className={styles.head}><h2 ref={heading} id={ids.title} tabIndex={-1}>{tr('Add funds')}</h2><button type="button" className={styles.close} aria-label={tr('Close')} onClick={closeAddFunds}><Icon size={16} stroke={1.9}>{paths.close}</Icon></button></div>
       {failure && !overview ? <><p className={styles.problem} role="alert">{tr(sayCode(failure))}</p><button type="button" className={styles.secondary} onClick={load}>{tr('Try again')}</button></>
         : !overview || !read && !shown ? <p role="status"><Waiting>{tr('Loading…')}</Waiting></p>
-        : shown ? <Purchase item={shown} page={pages[shown.id] ?? null} busy={busy} onCancel={() => void cancel(shown)} onCheck={() => void check()} onNew={() => { setPicked(null); setProblem(null); }}/>
+        : shown ? <Purchase item={shown} page={paymentPage(shown.id, pages)} busy={busy} onCancel={() => void cancel(shown)} onCheck={() => void check()} onNew={() => { setPicked(null); setProblem(null); }}/>
         : !provider ? <p role="status">{tr(sayCode('RAMP_NOT_ENABLED'))}</p>
         : <form className={styles.form} onSubmit={event => { event.preventDefault(); void buy(); }}>
           {provider.test && <p className={styles.test}>{tr('Test mode: no money or USDC moves.')}</p>}
@@ -160,11 +166,16 @@ function Dialog({ prefill, first, ramp, scope, connected }: { readonly prefill: 
           {verdict === 'UNAVAILABLE' ? <button type="button" className={styles.primary} onClick={() => setAgain(count => count + 1)}>{tr('Check again')}</button>
             : <button type="submit" className={styles.primary} disabled={busy || verdict !== 'AVAILABLE'} aria-busy={busy || verdict === 'CHECKING' || undefined}>{busy ? tr('Opening MoonPay…') : verdict === 'CHECKING' ? tr('Checking PIX…') : amount ? tr('Pay {0} with PIX', fiatText(amount, 'BRL', lang)) : tr('Pay with PIX')}</button>}
         </form>}
-      {others.length > 0 && !failure && <ul className={styles.others} aria-label={tr('Purchases')}>{others.map(item => <li key={item.id}><button type="button" onClick={() => { setPicked(item.id); setProblem(null); }}>{fiatText(item.amount, item.fiat, lang)} · {item.route.symbol} · {item.route.networkName}<span>{tr(stateText(item).short)}</span></button></li>)}</ul>}
+      {others.length > 0 && !failure && <Purchases items={others} onPick={pick}/>}
+      {over.length > 0 && !failure && read && <details className={styles.past}><summary>{tr('Past purchases')}</summary><Purchases items={over} onPick={pick}/></details>}
     </div>
   </dialog>;
 }
 
+function Purchases({ items, onPick }: { readonly items: readonly RampView[]; readonly onPick: (id: string) => void }) {
+  const { t: tr, language } = useLocale(), lang = language === 'PT' ? 'PT' as const : 'EN' as const;
+  return <ul className={styles.others} aria-label={tr('Purchases')}>{items.map(item => <li key={item.id}><button type="button" onClick={() => onPick(item.id)}>{fiatText(item.amount, item.fiat, lang)} · {item.route.symbol} · {item.route.networkName}<span>{tr(stateText(item).short)}</span></button></li>)}</ul>;
+}
 type StateText = { readonly short: string; readonly text: string; readonly tone: 'wait' | 'done' | 'over' | 'attention' };
 /** Where a purchase is. "Confirmed" is the payment and "arrived" is the network: the two are never one. */
 export function stateText(item: RampView): StateText {
@@ -176,7 +187,7 @@ export function stateText(item: RampView): StateText {
       : item.code ? { short: 'Not arrived yet', text: 'Payment confirmed, but the funds weren’t found on the network. Contact MoonPay with your receipt.', tone: 'attention' }
       : { short: 'On its way', text: 'Payment confirmed. Waiting for the funds to arrive.', tone: 'wait' };
     case 'DELIVERED': return { short: 'Funds arrived', text: '{0} arrived on {1}.', tone: 'done' };
-    case 'EXPIRED': return { short: 'Purchase expired', text: 'No payment was seen. Already paid? Check it.', tone: 'over' };
+    case 'EXPIRED': return item.code === 'RAMP_NOT_CONFIRMED' ? { short: 'Not confirmed', text: 'MoonPay hasn’t confirmed this payment yet. Check it.', tone: 'attention' } : { short: 'Purchase expired', text: 'No payment was seen. Already paid? Check it.', tone: 'over' };
     case 'CANCELLED': return { short: 'Purchase cancelled', text: 'Purchase cancelled. Already paid? Check it.', tone: 'over' };
     case 'FAILED': return { short: 'Purchase not completed', text: 'MoonPay couldn’t complete this payment.', tone: 'attention' };
     case 'REFUNDED': return { short: 'Purchase refunded', text: 'MoonPay refunded this payment.', tone: 'over' };
@@ -186,7 +197,7 @@ function Purchase({ item, page, busy, onCancel, onCheck, onNew }: { readonly ite
   const { t: tr, language } = useLocale(), lang = language === 'PT' ? 'PT' as const : 'EN' as const, { text, tone } = stateText(item), got = item.received ? `${received(item, lang)} ${item.route.symbol}` : '';
   const paying = item.state === 'CREATED' || item.state === 'AWAITING_PAYMENT', stuck = item.state === 'FAILED' || item.state === 'PAID' && item.code !== null;
   return <div className={styles.form}>
-    <p className={styles.state} data-tone={tone} role="status">{tr(paying && !page ? 'Finish on the MoonPay page. Closed it? Cancel and start again.' : text, got, item.route.networkName)}</p>
+    <p className={styles.state} data-tone={tone} role="status">{tr(paying && !page ? 'Finish on the MoonPay page. Already paid? Don’t cancel.' : text, got, item.route.networkName)}</p>
     <dl className={styles.facts}><div><dt>{tr('Payment')}</dt><dd>{fiatText(item.amount, item.fiat, lang)} · PIX</dd></div><div><dt>{tr('You receive')}</dt><dd>{`${got || item.route.symbol} · ${item.route.networkName}`}</dd></div>
       <div><dt>{tr('Wallet')}</dt><dd><code title={item.wallet}>{shortAddress(item.wallet)}</code></dd></div>{stuck && item.reference && <div><dt>{tr('Reference')}</dt><dd><CopyValue value={item.reference} shown={item.reference} label="Reference"/></dd></div>}</dl>
     <div className={styles.actions}>

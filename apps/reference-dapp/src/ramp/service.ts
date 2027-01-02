@@ -11,7 +11,7 @@
  */
 import type { EnabledRamp } from './config.ts';
 import type { DeliveryReader } from './delivery.ts';
-import { afterSignal, AWAITING_TTL_MS, CREATED_TTL_MS, fiatDecimal, fiatMinor, lapsed, nextDeliveryCheck, PROCESSING_TTL_MS } from './operation.ts';
+import { afterSignal, AWAITING_TTL_MS, CREATED_TTL_MS, fiatDecimal, fiatMinor, lapsed, nextDeliveryCheck, plausible, PROCESSING_TTL_MS } from './operation.ts';
 import type { RampOperation, RampStore } from './pg-store.ts';
 import { rampProvider, rampRoute, rampRouteOf } from './providers.ts';
 import type { RampOverview, RampReport, RampRequest, RampView } from './views.ts';
@@ -23,6 +23,10 @@ const LEASE_MS = 90_000, SHOWN_OVER = 10, SETTLED_AT_ONCE = 3;
 /** The most one purchase may be written down for. The provider has its own limits, and says so on its page. */
 const MOST_MINOR = 10_000_000;
 const fail = (code: string): never => { throw new Error(code); };
+/** Only a closed code is logged: the message of a driver or of a node may hold anything. */
+const codeOf = (cause: unknown): string => cause instanceof Error && /^[A-Z][A-Z0-9_]{2,80}$/.test(cause.message) ? cause.message : 'UNKNOWN';
+/** What a transaction is called on each network. Another name the provider has for it says nothing here. */
+const HASH = { evm: /^0x[0-9a-fA-F]{64}$/, solana: /^[1-9A-HJ-NP-Za-km-z]{86,88}$/ } as const;
 
 export function rampView(o: RampOperation): RampView {
   const route = rampRouteOf(o.network, o.asset) ?? fail('RAMP_ROUTE_UNKNOWN');
@@ -30,7 +34,7 @@ export function rampView(o: RampOperation): RampView {
     wallet: o.wallet, received: o.delivery?.amount ?? null, tx: o.delivery?.tx ?? null, reference: o.providerRef, createdAt: o.createdAt.toISOString(), updatedAt: o.updatedAt.toISOString() };
 }
 
-/** Looks for one confirmed payment on the network. It is delivered by the transfer the provider named, or by the only one it can be. Anything else stays undecided and says so. */
+/** Looks for one confirmed payment on the network. It is delivered by the transaction the provider named and by no other, or, when it named none, by the only transfer it can be. Anything else stays undecided and says so. */
 export async function settleRamp({ store, reader, now, log }: Pick<RampDeps, 'store' | 'reader' | 'now' | 'log'>, o: RampOperation): Promise<'DELIVERED' | 'WAITING' | 'GIVEN_UP'> {
   const route = rampRouteOf(o.network, o.asset) ?? fail('RAMP_ROUTE_UNKNOWN'), paidAt = o.paidAt ?? fail('RAMP_STATE_INVALID');
   const later = () => nextDeliveryCheck(o.checks + 1, paidAt, now());
@@ -39,16 +43,17 @@ export async function settleRamp({ store, reader, now, log }: Pick<RampDeps, 'st
     if (!next) log('ramp.delivery_undecided', { operation: o.operationId, code: code ?? undefined });
     return next ? 'WAITING' as const : 'GIVEN_UP' as const;
   };
-  const read = await reader.read(route, { wallet: o.wallet, from: o.scannedPosition === null ? o.fromPosition : o.scannedPosition + 1, since: o.createdAt }).catch((cause: unknown) => {
-    log('ramp.delivery_read_failed', { operation: o.operationId, code: cause instanceof Error ? cause.message.slice(0, 80) : 'UNKNOWN' });
+  const named = o.providerTx !== null && HASH[route.ecosystem].test(o.providerTx) ? route.ecosystem === 'evm' ? o.providerTx.toLowerCase() : o.providerTx : null, from = o.scannedPosition === null ? o.fromPosition ?? fail('RAMP_STATE_INVALID') : o.scannedPosition + 1;
+  const read = await reader.read(route, { wallet: o.wallet, from, fits: (units, tx) => named === null ? plausible(o.fiat, o.fiatMinor, units, route.decimals) : tx === named }).catch((cause: unknown) => {
+    log('ramp.delivery_read_failed', { operation: o.operationId, code: codeOf(cause) });
     return null;
   });
   if (!read) return wait(later(), null, 'RAMP_DELIVERY_NOT_SEEN');
   const taken = read.found.length ? await store.claimed(o.network, read.found.map(item => item.tx)) : new Set<string>(), found = read.found.filter(item => !taken.has(`${item.tx}:${item.index}`));
   if (!found.length) return wait(later(), read.through, 'RAMP_DELIVERY_NOT_SEEN');
-  const named = found.filter(item => item.tx === (o.network.startsWith('eip155:') ? o.providerTx?.toLowerCase() : o.providerTx)), one = named.length === 1 ? named[0]! : found.length === 1 && !await store.rivals(o) ? found[0]! : null;
+  const only = found.length === 1 ? found[0]! : null, one = only && (named !== null || !await store.rivals(o, only.position)) ? only : null;
   // Two transfers that fit, or two payments that wait for one: it is not FloFi's to choose. The money is in the wallet either way, and the Portfolio shows it.
-  if (!one) return wait(null, null, 'RAMP_DELIVERY_AMBIGUOUS');
+  if (!one) return wait(null, read.through, 'RAMP_DELIVERY_AMBIGUOUS');
   if (!await store.deliver(o, one, now())) return wait(later(), null, 'RAMP_DELIVERY_NOT_SEEN');
   log('ramp.delivered', { operation: o.operationId, provider: o.provider, seconds: Math.round((now().getTime() - paidAt.getTime()) / 1000) });
   return 'DELIVERED';
@@ -57,12 +62,12 @@ export async function settleRamp({ store, reader, now, log }: Pick<RampDeps, 'st
 export function createRampService(deps: RampDeps) {
   const { store, ramps, reader, now, log } = deps;
   /** An operation that time ended is over from the first read on, and a late answer of the provider still moves it. */
-  const current = async (o: RampOperation): Promise<RampOperation> => lapsed(o.state, o.updatedAt, now()) && await store.move(o, 'EXPIRED', now(), { code: 'RAMP_NO_PAYMENT_SEEN' }) ? store.find(o.accountId, o.operationId) : o;
+  const current = async (o: RampOperation): Promise<RampOperation> => lapsed(o.state, o.updatedAt, now()) && await store.move(o, 'EXPIRED', now(), { code: o.state === 'PROCESSING' ? 'RAMP_NOT_CONFIRMED' : 'RAMP_NO_PAYMENT_SEEN' }) ? store.find(o.accountId, o.operationId) : o;
   return {
     async overview(accountId: string, wallets: readonly AccountWallet[], appId: string | null): Promise<RampOverview> {
       // Several confirmed payments are looked for together, each at its own time. One that cannot be read never hides the list.
       const due = await store.due(now(), SETTLED_AT_ONCE, LEASE_MS, accountId);
-      await Promise.all(due.map(o => settleRamp(deps, o).catch((cause: unknown) => { log('ramp.settle_failed', { operation: o.operationId, code: cause instanceof Error ? cause.message.slice(0, 80) : 'UNKNOWN' }); })));
+      await Promise.all(due.map(o => settleRamp(deps, o).catch((cause: unknown) => { log('ramp.settle_failed', { operation: o.operationId, code: codeOf(cause) }); })));
       const operations = await Promise.all((await store.list(accountId, SHOWN_OVER)).map(current));
       return { appId, wallets: wallets.map(({ namespace, address }) => ({ ecosystem: namespace === 'eip155' ? 'evm' as const : 'solana' as const, address })), operations: operations.map(rampView),
         providers: ramps.map(({ provider, environment }) => ({ id: provider.id, name: provider.name, test: environment === 'sandbox', fiat: provider.fiat, methods: provider.methods, routes: provider.routes })) };
@@ -102,7 +107,7 @@ export type RampService = ReturnType<typeof createRampService>;
 /** The worker's pass: the confirmed payments whose owner may not be looking, what time ended, and the message of each delivery. */
 export async function sweepRamps(deps: Pick<RampDeps, 'store' | 'reader' | 'now' | 'log'>, tell: ((o: RampOperation) => Promise<boolean>) | null): Promise<{ readonly read: number; readonly told: number }> {
   const { store, now, log } = deps, at = now(), due = await store.due(at, 20, LEASE_MS);
-  for (const o of due) await settleRamp(deps, o).catch((cause: unknown) => { log('ramp.settle_failed', { operation: o.operationId, code: cause instanceof Error ? cause.message.slice(0, 80) : 'UNKNOWN' }); });
+  for (const o of due) await settleRamp(deps, o).catch((cause: unknown) => { log('ramp.settle_failed', { operation: o.operationId, code: codeOf(cause) }); });
   await store.lapse(at, new Date(at.getTime() - CREATED_TTL_MS), new Date(at.getTime() - AWAITING_TTL_MS), new Date(at.getTime() - PROCESSING_TTL_MS));
   let told = 0;
   // A message waits for a channel that answers, for a day. One without a chat to go to has nobody to wait for.

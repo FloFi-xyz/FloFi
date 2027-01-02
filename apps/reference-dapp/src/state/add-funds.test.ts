@@ -10,7 +10,7 @@ vi.mock('../app/ramp-action', () => {
   const answer = (name: string, value: () => unknown) => async (...given: unknown[]) => { f.calls.push(`${name} ${JSON.stringify(given)}`); return f.codes[name] ? { ok: false, code: f.codes[name] } : { ok: true, value: value() }; };
   return { startRamp: answer('start', () => f.rows[0]), bindRamp: answer('bind', () => ({ ...f.rows[0] as object, state: 'AWAITING_PAYMENT', reference: 'ses-1' })), cancelRamp: answer('cancel', () => f.rows[0]), reportRamp: answer('report', () => f.rows[0]), rampOverview: answer('read', () => ({ providers: [], appId: null, wallets: [], operations: f.rows })) };
 });
-const { followDelay, followPurchases, shownMoney, startPurchase, typedMoney, underWay } = await import('./add-funds');
+const { followDelay, followPurchases, giveUp, learnRamps, ramps, shownMoney, startPurchase, typedMoney, underWay } = await import('./add-funds');
 
 const known = rampProvider(PRIVY_MOONPAY)!, base = known.routes[0]!, wallet = `0x${'1'.repeat(40)}`;
 const provider = { id: known.id, name: known.name, fiat: known.fiat, methods: known.methods, routes: known.routes, test: false } as unknown as RampProviderView;
@@ -54,9 +54,13 @@ describe('following it', () => {
     f.rows = [view({ state: 'DELIVERED', reference: 'ses-1', received: '88000000' })]; const first = await followPurchases(null, [waiting], 'scope'); expect(first.arrived).toMatchObject({ received: '88000000' }); expect((await followPurchases(null, first.overview.operations, 'scope')).arrived).toBeNull();
   });
   it('asks again about one that ended unpaid only when told to, and not for ever', async () => {
-    vi.useFakeTimers(); vi.setSystemTime(Date.parse('2027-01-03T12:00:00Z')); const status = vi.fn(async () => ({ signal: 'PAID' as const, transaction: null })), ended = [view({ state: 'EXPIRED', reference: 'ses-1' }), view({ id: 'c', state: 'CANCELLED', reference: 'ses-2' }), view({ id: 'n', state: 'CANCELLED' })];
-    try { await followPurchases(ramp({ status }), ended, 'scope'); expect(status).not.toHaveBeenCalled(); await followPurchases(ramp({ status }), ended, 'scope', true); expect(status).toHaveBeenCalledTimes(2); expect(names().filter(name => name === 'report')).toHaveLength(2);
-      vi.setSystemTime(Date.parse('2027-01-20T12:00:00Z')); await followPurchases(ramp({ status }), ended, 'scope', true); expect(status).toHaveBeenCalledTimes(2); } finally { vi.useRealTimers(); }
+    vi.useFakeTimers(); vi.setSystemTime(Date.parse('2027-01-03T12:00:00Z')); const status = vi.fn(async () => ({ signal: 'PAID' as const, transaction: null })), ended = [view({ state: 'EXPIRED', reference: 'ses-1' }), view({ id: 'c', state: 'CANCELLED', reference: 'ses-2' }), view({ id: 'n', state: 'CANCELLED' }), view({ id: 'f', state: 'FAILED', reference: 'ses-3' }), view({ id: 'p', state: 'PAID', code: 'RAMP_DELIVERY_NOT_SEEN', reference: 'ses-4' })];
+    try { await followPurchases(ramp({ status }), ended, 'scope'); expect(status).not.toHaveBeenCalled(); await followPurchases(ramp({ status }), ended, 'scope', true); expect(status).toHaveBeenCalledTimes(4); expect(names().filter(name => name === 'report')).toHaveLength(3);
+      vi.setSystemTime(Date.parse('2027-01-20T12:00:00Z')); await followPurchases(ramp({ status }), ended, 'scope', true); expect(status).toHaveBeenCalledTimes(4); } finally { vi.useRealTimers(); }
+  });
+  it('cancels only after the provider was asked, and never what was paid meanwhile', async () => {
+    const open = { providers: [], appId: 'app', wallets: [], operations: [waiting] } as never; learnRamps('scope', { overview: open }); f.rows = [waiting]; await giveUp(ramp(), waiting, 'scope'); expect(names()).toEqual(['read', 'cancel']);
+    f.calls = []; learnRamps('scope', { overview: open }); f.rows = [view({ state: 'PAID', reference: 'ses-1' })]; await giveUp(ramp({ status: async () => ({ signal: 'PAID', transaction: null }) }), waiting, 'scope'); expect(names()).toEqual(['report', 'read']); expect(ramps('scope').overview!.operations[0]!.state).toBe('PAID');
   });
   it('looks often only while somebody is paying, and stops when it is over', () => {
     expect([0, 23, 24, 60].map(followDelay)).toEqual([5_000, 5_000, 15_000, 60_000]);

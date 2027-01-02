@@ -5,8 +5,8 @@
  * A row says what FloFi asks for and never that it can be had now: `availability: 'QUOTE'` means that only the provider's own answer, for this amount, method, asset, network and wallet, makes a purchase
  * possible. FloFi holds no fiat money, charges nothing here and keeps no identity document: the provider takes the payment and identifies the payer on its own page.
  *
- * What a next provider needs (Nora: docs/deploy/RAMP.md): a row, its flag, and something that turns its statuses into `RampSignal` (`operation.ts`). The record, the reconciliation on chain, the chat and
- * the screens read only this file. Pure: read by the page and by the server alike.
+ * What a next provider needs (Nora: docs/deploy/RAMP.md): a row, its flag, something that turns its statuses into `RampSignal` (`operation.ts`), and, in the dialog, how its payment is opened and what its page
+ * shows (`appv2/add-funds.tsx` knows MoonPay's). The record, the reconciliation on chain and the chat's choice read only this file. Pure: read by the page and by the server alike.
  */
 import { baseAssetRegistry, JUPITER_SOLANA_MAINNET, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 

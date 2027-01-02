@@ -11,6 +11,8 @@
  *
  * A provider's status is a hint, whoever brings it: it moves an operation forward and never to DELIVERED. Nothing here is a balance. Pure.
  */
+import type { RampFiat } from './providers.ts';
+
 export const RAMP_STATES = ['CREATED', 'AWAITING_PAYMENT', 'PROCESSING', 'PAID', 'DELIVERED', 'EXPIRED', 'CANCELLED', 'FAILED', 'REFUNDED'] as const;
 export type RampState = (typeof RAMP_STATES)[number];
 /** What a provider may say, in the words every provider is read into. */
@@ -26,8 +28,8 @@ export function afterSignal(state: RampState, signal: RampSignal): RampState | n
   // It had ended without a payment: only a payment that came after all, or its refund, opens it again.
   if (at === undefined) return signal === 'PROCESSING' || signal === 'PAID' || signal === 'REFUNDED' ? signal : null;
   if (to !== undefined) return to > at ? signal : null;
-  // The provider says it sent the crypto: neither a lapsed session nor the person's own cancellation undoes that.
-  return state === 'PAID' && (signal === 'EXPIRED' || signal === 'CANCELLED') ? null : signal;
+  // The provider said it sent the crypto: only the network, or a refund, says otherwise. It is never looked for a second time from the start.
+  return state === 'PAID' && signal !== 'REFUNDED' ? null : signal;
 }
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
@@ -54,3 +56,10 @@ export function fiatMinor(amount: string): number | null {
   return minor > 0 ? minor : null;
 }
 export const fiatDecimal = (minor: number): string => `${Math.floor(minor / 100)}.${String(minor % 100).padStart(2, '0')}`;
+/** What one dollar's worth may have cost in a fiat, with every fee, for a transfer to be taken for a purchase. It is no rate and is shown to nobody: it is wide, and leaves out dust and money that is clearly another's. */
+const COST_OF_ONE: Readonly<Record<RampFiat, readonly [least: bigint, most: bigint]>> = { BRL: [250n, 2_500n] };
+/** Whether `units` of a dollar stablecoin can be what `minor` of a fiat bought. */
+export function plausible(fiat: string, minor: number, units: bigint, decimals: number): boolean {
+  const range = Object.hasOwn(COST_OF_ONE, fiat) ? COST_OF_ONE[fiat as RampFiat] : null, paid = BigInt(minor) * 10n ** BigInt(decimals);
+  return range !== null && units > 0n && paid >= range[0] * units && paid <= range[1] * units;
+}

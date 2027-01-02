@@ -6,8 +6,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { certifiedForwardHistory, forwardMigrationSqlUrl, loadMigrations, migrate } from '@defi-workflow-engine/cloud-runtime';
 import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.js';
 import { createAccountStore } from '../accounts/account-store';
-import { decidePrivacyRequest, openPrivacyRequest, privacyAccess, privacyErase, walletSubject } from '../admin/privacy-ops';
-import type { Delivery, DeliveryReader } from './delivery';
+import { decidePrivacyRequest, openPrivacyRequest, placeLegalHold, privacyAccess, privacyErase, releaseLegalHold, walletSubject } from '../admin/privacy-ops';
+import type { Delivery, DeliveryReader, DeliveryWatch } from './delivery';
 import { rampSweep } from './host';
 import { createRampStore } from './pg-store';
 import { PRIVY_MOONPAY, rampProvider } from './providers';
@@ -15,6 +15,8 @@ import { createRampService, type AccountWallet } from './service';
 
 const TENANT = 'default', ANA = `acct_${'a'.repeat(32)}`, BIA = `acct_${'b'.repeat(32)}`, A = `0x${'1'.repeat(40)}`, B = `0x${'2'.repeat(40)}`, T0 = Date.parse('2027-01-02T12:00:00Z');
 const anas: readonly AccountWallet[] = [{ namespace: 'eip155', address: A }], bias: readonly AccountWallet[] = [{ namespace: 'eip155', address: B }];
+/** A transfer into the wallet, at a block after the purchase began. */
+const at = (n: number, amount = '88000000', index = 0, position = 1_500): Delivery => ({ tx: `0x${n.toString(16).padStart(64, '0')}`, index, amount, position });
 const ask = (over = {}) => ({ provider: PRIVY_MOONPAY, fiat: 'BRL', amount: '500.00', method: 'PIX', route: 'base-usdc', wallet: A, ...over }), key = (n: number) => `press-${String(n).padStart(12, '0')}`, hash = (n: number) => `0x${n.toString(16).padStart(64, '0')}`;
 let test: TestDatabase, clock = T0;
 beforeAll(async () => {
@@ -27,8 +29,8 @@ afterAll(async () => { await test?.drop(); });
 beforeEach(async () => { clock = T0; await test.db.query('DELETE FROM flofi_accounts'); for (const id of [ANA, BIA]) await test.db.query("INSERT INTO flofi_accounts (tenant_id,account_id) VALUES ('default',$1)", [id]); });
 
 function setup(environment: 'production' | 'sandbox' = 'production') {
-  const store = createRampStore(test.db, TENANT), chain: { found: Delivery[]; fails: boolean } = { found: [], fails: false }, lines: string[] = [];
-  const reader = { position: vi.fn(async () => 1_000), read: vi.fn(async () => { if (chain.fails) throw new Error('PUBLIC_RPC_UNAVAILABLE'); return { found: chain.found, through: 2_000 }; }) } satisfies DeliveryReader;
+  const store = createRampStore(test.db, TENANT), chain: { found: Delivery[]; fails: boolean; head: number } = { found: [], fails: false, head: 2_000 }, lines: string[] = [];
+  const reader = { position: vi.fn(async () => chain.head - 1_000), read: vi.fn(async (_: unknown, { from, fits }: DeliveryWatch) => { if (chain.fails) throw new Error('PUBLIC_RPC_UNAVAILABLE'); return { found: chain.found.filter(item => item.position >= from && fits(BigInt(item.amount), item.tx)), through: chain.head }; }) } satisfies DeliveryReader;
   const service = createRampService({ store, reader, ramps: [{ provider: rampProvider(PRIVY_MOONPAY)!, environment }], now: () => new Date(clock), log: (event, fields) => lines.push(JSON.stringify({ event, ...fields })) });
   const paid = async (n: number, over = {}) => { const { id } = await service.start(ANA, key(n), ask(over), anas); await service.bind(ANA, id, `ses-${n}`); return service.report(ANA, id, { signal: 'PAID', transaction: null }); };
   const list = async () => (await service.overview(ANA, anas, null)).operations;
@@ -66,46 +68,75 @@ describe('BUILD-FLOFI-UNIVERSAL-ONRAMP-001 (PostgreSQL)', { timeout: 60_000 }, (
     expect({ state, received }).toEqual({ state: 'PAID', received: null }); expect((await list())[0]).toMatchObject({ state: 'PAID', received: null });
     // Asked again at once, by this page and by others: the network is read only when it is due.
     await Promise.all([list(), list(), list()]); expect(reader.read).toHaveBeenCalledTimes(1);
-    clock += 16_000; chain.found = [{ tx: hash(1), index: 3, amount: '88000000' }];
+    clock += 16_000; chain.found = [at(1, '88000000', 3, 2_500)]; chain.head = 3_000;
     expect((await list())[0]).toMatchObject({ id, state: 'DELIVERED', received: '88000000', tx: hash(1) });
     await service.report(ANA, id, { signal: 'REFUNDED', transaction: null }); expect((await list())[0]!.state).toBe('DELIVERED');
     // The same transfer is never the delivery of the next purchase.
     await paid(2); expect((await list()).find(item => item.id !== id)).toMatchObject({ state: 'PAID', received: null });
   });
   it('chooses nothing by guessing: two transfers that fit leave it undecided, and the one the provider named decides', async () => {
-    const two = [{ tx: hash(1), index: 0, amount: '88000000' }, { tx: hash(2), index: 0, amount: '5000000' }], first = setup(); first.chain.found = two;
+    const two = [at(1, '88000000', 0), at(2, '80000000', 0)], first = setup(); first.chain.found = two;
     await first.paid(1); expect((await first.list())[0]).toMatchObject({ state: 'PAID', received: null, code: 'RAMP_DELIVERY_AMBIGUOUS' }); clock += 86_400_000; await first.list(); expect(first.reader.read).toHaveBeenCalledTimes(1);
     await test.db.query('DELETE FROM ramp_operations'); clock = T0;
     const named = setup(), { id } = await named.service.start(ANA, key(1), ask(), anas); named.chain.found = two; await named.service.bind(ANA, id, 'ses-1'); await named.service.report(ANA, id, { signal: 'PAID', transaction: hash(1) }); expect((await named.list())[0]).toMatchObject({ state: 'DELIVERED', received: '88000000' });
   });
+  it('takes no dust and no other money for it, and goes on looking', async () => {
+    const { chain, paid, list } = setup(); await paid(1); chain.found = [at(8, '1'), at(9, '5000000000')]; expect((await list())[0]).toMatchObject({ state: 'PAID', received: null, code: null });
+    chain.found = [at(8, '1'), at(1, '88000000', 0, 2_400)]; chain.head = 3_000; clock += 16_000; expect((await list())[0]).toMatchObject({ state: 'DELIVERED', received: '88000000', tx: hash(1) });
+  });
+  it('waits for the very transaction the provider named, whatever else arrives', async () => {
+    const { chain, service, list } = setup(), { id } = await service.start(ANA, key(1), ask(), anas); await service.bind(ANA, id, 'ses-1'); await service.report(ANA, id, { signal: 'PAID', transaction: hash(7) }); chain.found = [at(1)];
+    expect((await list())[0]).toMatchObject({ state: 'PAID', received: null, code: null }); chain.found = [at(1), at(7, '91000000', 2, 2_500)]; chain.head = 3_000; clock += 16_000; expect((await list())[0]).toMatchObject({ state: 'DELIVERED', received: '91000000', tx: hash(7) });
+  });
+  it('gives one transfer to neither of two payments that wait for it, whoever is read first', async () => {
+    const { chain, service, list } = setup(), first = await service.start(ANA, key(1), ask(), anas); await service.bind(ANA, first.id, 'ses-1'); await service.cancel(ANA, first.id); const second = await service.start(ANA, key(2), ask(), anas); await service.bind(ANA, second.id, 'ses-2');
+    for (const { id } of [first, second]) await service.report(ANA, id, { signal: 'PAID', transaction: null }); chain.found = [at(1)]; await list(); clock += 16_000; await list();
+    expect((await list()).map(({ state, received, code: why }) => [state, received, why])).toEqual([['PAID', null, 'RAMP_DELIVERY_AMBIGUOUS'], ['PAID', null, 'RAMP_DELIVERY_AMBIGUOUS']]);
+  });
+  it('one that is over, in any way, never stands in the way of the next', async () => {
+    const undecided = setup(); undecided.chain.found = [at(1), at(2, '80000000')]; await undecided.paid(1); expect((await undecided.list())[0]!.code).toBe('RAMP_DELIVERY_AMBIGUOUS'); expect(await code(undecided.service.start(ANA, key(2), ask(), anas))).toBe('OK');
+    await test.db.query('DELETE FROM ramp_operations'); const unseen = setup(); await unseen.paid(3); for (let n = 0; n < 60; n++) { clock += 30 * 60_000; await unseen.list(); } expect(await code(unseen.service.start(ANA, key(4), ask(), anas))).toBe('OK');
+    await test.db.query('DELETE FROM ramp_operations'); const trial = setup('sandbox'); await trial.paid(5); expect(await code(trial.service.start(ANA, key(6), ask(), anas))).toBe('OK');
+    // One that is still looked for does.
+    await test.db.query('DELETE FROM ramp_operations'); const waiting = setup(); await waiting.paid(7); expect(await code(waiting.service.start(ANA, key(8), ask(), anas))).toBe('RAMP_ALREADY_OPEN');
+  });
+  it('a browser that says "paid" of many ended purchases has no more looked for than an account may have open', async () => {
+    const { service, store } = setup(), ids: string[] = []; for (let n = 1; n <= 8; n++) { const { id } = await service.start(ANA, key(n), ask(), anas); await service.bind(ANA, id, `ses-${n}`); await service.cancel(ANA, id); ids.push(id); }
+    for (const id of ids) await service.report(ANA, id, { signal: 'PAID', transaction: null }); expect((await store.list(ANA, 20)).filter(item => item.state === 'PAID')).toHaveLength(5); expect(await store.due(new Date(clock), 50, 1_000)).toHaveLength(5);
+    // Said again, and contradicted: nothing starts the search from the beginning.
+    await service.report(ANA, ids[0]!, { signal: 'FAILED', transaction: null }); await service.report(ANA, ids[0]!, { signal: 'PAID', transaction: null }); expect(await store.due(new Date(clock), 50, 1_000)).toEqual([]);
+  });
   it('an unreadable network delays it and loses nothing, and the search ends', async () => {
     const { chain, paid, list } = setup(); chain.fails = true; await paid(1); expect((await list())[0]).toMatchObject({ state: 'PAID', code: null });
-    chain.fails = false; chain.found = [{ tx: hash(1), index: 0, amount: '88000000' }]; clock += 16_000; expect((await list())[0]!.state).toBe('DELIVERED');
+    chain.fails = false; chain.found = [at(1, '88000000', 0)]; clock += 16_000; expect((await list())[0]!.state).toBe('DELIVERED');
     await test.db.query('DELETE FROM ramp_operations'); clock = T0; chain.found = []; await paid(2); for (let n = 0; n < 60; n++) { clock += 30 * 60_000; await list(); } expect((await list())[0]).toMatchObject({ state: 'PAID', code: 'RAMP_DELIVERY_NOT_SEEN' });
   });
   it('ends in every other way, tells them apart, and lets the next one start', async () => {
     const { service, list } = setup(), open = async (n: number) => { const { id } = await service.start(ANA, key(n), ask(), anas); await service.bind(ANA, id, `ses-${n}`); return id; };
     const first = await open(1); expect(await code(service.start(ANA, key(2), ask(), anas))).toBe('RAMP_ALREADY_OPEN'); expect((await service.cancel(ANA, first)).state).toBe('CANCELLED');
     for (const [n, signal] of [[3, 'FAILED'], [4, 'REFUNDED'], [5, 'EXPIRED']] as const) expect((await service.report(ANA, await open(n), { signal, transaction: null })).state).toBe(signal);
+    const stuck = await open(9); await service.report(ANA, stuck, { signal: 'PROCESSING', transaction: null }); clock += 8 * 86_400_000; expect((await list()).find(item => item.id === stuck)).toMatchObject({ state: 'EXPIRED', code: 'RAMP_NOT_CONFIRMED' });
     const unpaid = await open(6); clock += 25 * 3_600_000; expect((await list()).find(item => item.id === unpaid)).toMatchObject({ state: 'EXPIRED', code: 'RAMP_NO_PAYMENT_SEEN' });
     // Paid after all: it goes on.
     expect((await service.report(ANA, unpaid, { signal: 'PAID', transaction: null })).state).toBe('PAID'); expect(await code(service.cancel(ANA, unpaid))).toBe('RAMP_CANNOT_CANCEL');
   });
   it('a test payment never reads the network and is never a delivery', async () => {
-    const { chain, paid, list, reader } = setup('sandbox'); chain.found = [{ tx: hash(1), index: 0, amount: '88000000' }]; expect(await paid(1)).toMatchObject({ state: 'PAID', test: true }); clock += 60_000; expect((await list())[0]!.state).toBe('PAID'); expect(reader.read).not.toHaveBeenCalled(); expect(reader.position).not.toHaveBeenCalled();
+    const { chain, paid, list, reader } = setup('sandbox'); chain.found = [at(1, '88000000', 0)]; expect(await paid(1)).toMatchObject({ state: 'PAID', test: true }); clock += 60_000; expect((await list())[0]!.state).toBe('PAID'); expect(reader.read).not.toHaveBeenCalled(); expect(reader.position).not.toHaveBeenCalled();
   });
   it('the worker finishes what its owner left, tells the linked chat once, and forgets what is long over', async () => {
-    const { chain, paid, reader, store } = setup(), sent: string[] = [], lines: string[] = []; await paid(1); chain.found = [{ tx: hash(1), index: 0, amount: '88000000' }];
+    const { chain, paid, reader, store } = setup(), sent: string[] = [], lines: string[] = []; await paid(1); chain.found = [at(1, '88000000', 0)];
     const chat = `chc_${'c'.repeat(26)}`; await test.db.query("INSERT INTO channel_conversations (tenant_id,conversation_id,channel,business_id,subject_digest) VALUES ('default',$1,'TELEGRAM','bot',decode(repeat('ab',32),'hex'))", [chat]);
     await test.db.query("INSERT INTO automation_account_notification_targets (tenant_id,account_id,channel,conversation_id,linked_at,expires_at) VALUES ('default',$1,'TELEGRAM',$2,$3,$3::timestamptz+interval '90 days')", [ANA, chat, new Date(clock - 1_000)]);
     const notifier = { channel: 'TELEGRAM' as const, send: async (to: string, dedupe: string, reply: (language: 'EN' | 'PT') => { text: string }) => { sent.push(`${to === chat} ${dedupe.replace(/ramp_[a-z2-7]{26}/, 'ID')} ${reply('PT').text}`); return { queued: true, code: null, report: null }; } };
     const env = { FLOFI_RAMP_PRIVY_MOONPAY: 'sandbox', FLOFI_PUBLIC_ORIGIN: 'http://127.0.0.1:3000' }, parts = await rampSweep(env, test.db, TENANT, { info: (event, fields) => { lines.push(JSON.stringify({ event, ...fields })); }, warn: () => undefined }, { reader, notifier, now: () => new Date(clock) });
     if ('disabled' in parts) throw new Error(parts.disabled);
     await Promise.all([parts.sweep(), parts.sweep()]); await parts.sweep();
-    const [row] = await store.list(ANA, 5); expect(row).toMatchObject({ state: 'DELIVERED' }); expect(reader.read).toHaveBeenCalledTimes(1); expect(sent).toEqual(['true ramp:ID:delivered 88 USDC chegaram na Base.']);
+    const [row] = await store.list(ANA, 5); expect(row).toMatchObject({ state: 'DELIVERED' }); expect(reader.read).toHaveBeenCalledTimes(1); expect(sent).toEqual(['true ramp:ID:delivered O USDC que você comprou chegou na Base.']);
     // Nothing of a person is in a log line.
     expect(lines.join('\n')).not.toMatch(new RegExp(`${A}|${hash(1)}|${ANA}|500`));
     expect(await store.prune(new Date(clock - 1))).toBe(0); await paid(7); expect(await store.prune(new Date(clock + 1))).toBe(2); expect(await store.list(ANA, 5)).toEqual([]);
+    // Stopped again: nothing new starts, and what was paid is still found.
+    expect(await rampSweep({ FLOFI_RAMP_PRIVY_MOONPAY: 'disabled' }, test.db, TENANT, { info: () => undefined, warn: () => undefined }, { reader, notifier: null })).toHaveProperty('sweep');
     expect(await rampSweep({}, test.db, TENANT, { info: () => undefined, warn: () => undefined })).toMatchObject({ disabled: 'RAMP_NOT_ENABLED' });
   });
   it('a privacy request counts the purchases of a wallet, erases those that are over, and keeps the one still under way', async () => {
@@ -113,6 +144,10 @@ describe('BUILD-FLOFI-UNIVERSAL-ONRAMP-001 (PostgreSQL)', { timeout: 60_000 }, (
     const { id } = await service.start(ANA, key(1), ask(), anas); await service.cancel(ANA, id); await paid(2); const { id: other } = await service.start(BIA, key(1), ask({ wallet: B }), bias); await service.cancel(BIA, other);
     const report = await privacyAccess(test.db, TENANT, await request('ACCESS'), admin, A, false); expect(report).toMatchObject({ fiatPurchases: [{ state: 'CANCELLED', count: 1 }, { state: 'PAID', count: 1 }] });
     expect(await privacyErase(test.db, TENANT, await request('ERASURE'), admin, A)).toMatchObject({ fiatPurchasesErased: 1, fiatPurchasesKept: 1 }); expect((await test.db.query('SELECT state, wallet FROM ramp_operations ORDER BY state')).rows).toEqual([{ state: 'CANCELLED', wallet: B }, { state: 'PAID', wallet: A }]);
+    // No longer looked for, it is over, and goes too. A hold over the tenant keeps it until it is released.
+    await test.db.query('UPDATE ramp_operations SET next_check_at=NULL'); const hold = await placeLegalHold(test.db, TENANT, { scope: 'TENANT', value: null, reasonCode: 'LITIGATION', approvalRef: 'PRIV-2' }) as { holdId: string };
+    expect(await privacyErase(test.db, TENANT, await request('ERASURE'), admin, A)).toMatchObject({ fiatPurchasesErased: 0, fiatPurchasesKept: 1 }); await releaseLegalHold(test.db, TENANT, hold.holdId, 'PRIV-3');
+    expect(await privacyErase(test.db, TENANT, await request('ERASURE'), admin, A)).toMatchObject({ fiatPurchasesErased: 1, fiatPurchasesKept: 0 });
   });
   it('an account that bought something is not an empty duplicate, and its purchases go with it', async () => {
     const { paid } = setup(), accounts = createAccountStore(test.db, TENANT); expect(await accounts.retirementBlockers(ANA)).not.toContain('PURCHASES'); await paid(1); expect(await accounts.retirementBlockers(ANA)).toContain('PURCHASES'); expect(await accounts.retirementBlockers(BIA)).not.toContain('PURCHASES');

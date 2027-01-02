@@ -5186,6 +5186,10 @@
     "cloud-runtime.certificate-0053.pg": {
       "path": "packages/cloud-runtime/test/certificate-0053.pg.test.ts",
       "stage": "postgres"
+    },
+    "app.app.ramp-action": {
+      "path": "apps/reference-dapp/src/app/ramp-action.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -5728,7 +5732,8 @@
     "app.state.add-funds",
     "app.appv2.add-funds",
     "app.domain.funds-ask",
-    "app.evaluation.add-funds"
+    "app.evaluation.add-funds",
+    "app.app.ramp-action"
   ],
   "modules": [
     {
@@ -15619,6 +15624,7 @@
       "suites": [
         "app.ramp.ramp",
         "app.ramp.ramp.pg",
+        "app.app.ramp-action",
         "app.state.add-funds",
         "app.appv2.add-funds",
         "app.domain.funds-ask",
@@ -15629,6 +15635,7 @@
         "No purchase was ever made. FloFi's production Privy app has its on-ramp off, so Privy and MoonPay are doubles in every suite and PIX through them is not confirmed.",
         "Privy's types publish the three on-ramp routes the browser calls and no guide documents them.",
         "Provider status needs the person's own browser session: somebody who pays and never comes back is not told by FloFi.",
+        "A deposit of a similar amount that arrives between the start and the delivery can be taken for the purchase when the provider names no transaction. Whether Privy's transaction_id is the network's is not documented.",
         "No browser suite signs in an account and opens Add funds. The dialog is covered by component tests, and it was looked at by hand on phone and desktop widths with stand-ins for the server.",
         "Whether a live model calls add_funds was not measured. Telegram and WhatsApp point to the web app."
       ]

@@ -3,8 +3,8 @@
  * BUILD-FLOFI-UNIVERSAL-ONRAMP-001: finding a bought asset on the network. Read-only, over the endpoints this deployment already configures for the chain.
  *
  * A candidate is a transfer of exactly this asset into exactly this wallet, after the purchase was written down, as deep as FloFi asks of its own transactions (finalized on Solana), in a transaction the
- * wallet neither sent nor paid anything with: the output of the person's own swap is not a delivery. The provider's sending address and the amount are not known in advance, so two candidates are two, and
- * the caller decides nothing by guessing between them (`service.ts`).
+ * wallet neither sent nor paid anything with: the output of the person's own swap is not a delivery. The provider's sending address and the exact amount are not known in advance. `fits` leaves out what
+ * cannot be this purchase (dust, or far more than was paid), and where two are left they are two: the caller decides nothing by guessing between them (`service.ts`).
  */
 import { EVM_NETWORKS, JUPITER_SOLANA_MAINNET } from '@defi-workflow-engine/action-registry';
 import { associatedTokenAddress, type SolanaRpc } from '@defi-workflow-engine/reference-compiler';
@@ -16,16 +16,20 @@ import type { RampRoute } from './providers.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 export type EvmRead = (method: string, params: readonly unknown[]) => Promise<unknown>;
-export type Delivery = { readonly tx: string; readonly index: number; readonly amount: string };
-/** `through`: the last block that was read whole, for the next read to go on from. Null where the network is not read by block. */
-export type DeliveryRead = { readonly found: readonly Delivery[]; readonly through: number | null };
-export type DeliveryWatch = { readonly wallet: string; /** The first block that may hold it. */ readonly from: number | null; readonly since: Date };
+/** `index`: which transfer of the transaction (its log on EVM, the credited token account on Solana). `position`: its block or slot. */
+export type Delivery = { readonly tx: string; readonly index: number; readonly amount: string; readonly position: number };
+/** `through`: the last block or slot that was read whole, for the next read to go on from. */
+export type DeliveryRead = { readonly found: readonly Delivery[]; readonly through: number };
+export type DeliveryWatch = { readonly wallet: string; /** The first block or slot that may hold it. */ readonly from: number;
+  /** Whether an amount, in the asset's smallest units, can be this purchase, or its transaction is the one the provider named. Nothing else is looked into. */ readonly fits: (units: bigint, tx: string) => boolean };
 export type DeliveryReader = {
-  /** Where the network is now, for what is written down before a payment; null where time is enough. */ readonly position: (route: RampRoute) => Promise<number | null>;
+  /** Where the network is now, for what is written down before a payment. */ readonly position: (route: RampRoute) => Promise<number>;
   readonly read: (route: RampRoute, watch: DeliveryWatch) => Promise<DeliveryRead>;
 };
 
 const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef', HASH = /^0x[0-9a-f]{64}$/, WORD = /^0x[0-9a-f]{64}$/;
+/** `UserOperationEvent(userOpHash, sender, paymaster, …)` of ERC-4337: an operation of a smart wallet, which somebody else sends. */
+const USER_OPERATION = '0x49628fd1471006c1482da88028e9ce4dbb080b815c9b0344d39e5a8e6ec1419f';
 const invalid = (): never => { throw new Error('RAMP_NETWORK_ANSWER_INVALID'); };
 const quantity = (value: unknown): number => { const n = typeof value === 'string' && /^0x[0-9a-fA-F]{1,13}$/.test(value) ? Number(BigInt(value)) : NaN; return Number.isSafeInteger(n) ? n : invalid(); };
 const tag = (block: number) => `0x${block.toString(16)}`, topic = (address: string) => `0x${address.slice(2).toLowerCase().padStart(64, '0')}`;
@@ -33,9 +37,9 @@ const object = (value: unknown): Record<string, unknown> => value !== null && ty
 /** Blocks asked for at once (fewer where a provider takes fewer), and how many such questions one read makes: the rest is read the next time. */
 const WINDOW = 2_000, LEAST_WINDOW = 10, QUESTIONS = 16;
 
-export async function readEvmDeliveries(rpc: EvmRead, route: RampRoute, { wallet, from }: DeliveryWatch): Promise<DeliveryRead> {
+export async function readEvmDeliveries(rpc: EvmRead, route: RampRoute, { wallet, from, fits }: DeliveryWatch): Promise<DeliveryRead> {
   const profile = EVM_NETWORKS.of(route.network);
-  if (!profile || from === null) return invalid();
+  if (!profile) return invalid();
   const safe = quantity(await rpc('eth_blockNumber', [])) - profile.confirmations + 1, mine = topic(wallet), seen = new Map<string, Delivery[]>();
   let through = from - 1;
   for (let at = from, asked = 0, width = WINDOW; at <= safe && asked < QUESTIONS; asked++) {
@@ -46,31 +50,31 @@ export async function readEvmDeliveries(rpc: EvmRead, route: RampRoute, { wallet
       const log = object(entry), topics = Array.isArray(log.topics) ? log.topics.map(String) : invalid(), tx = String(log.transactionHash).toLowerCase(), amount = String(log.data).toLowerCase(), block = quantity(log.blockNumber);
       // A node that answers about another token, wallet or block is not believed at all.
       if (log.removed === true || String(log.address).toLowerCase() !== route.asset || topics.length !== 3 || topics[0]!.toLowerCase() !== TRANSFER || topics[2]!.toLowerCase() !== mine || !HASH.test(tx) || !WORD.test(amount) || block < at || block > to) return invalid();
-      if (BigInt(amount) > 0n) seen.set(tx, [...seen.get(tx) ?? [], { tx, index: quantity(log.logIndex), amount: BigInt(amount).toString() }]);
+      if (BigInt(amount) > 0n && fits(BigInt(amount), tx)) seen.set(tx, [...seen.get(tx) ?? [], { tx, index: quantity(log.logIndex), amount: BigInt(amount).toString(), position: block }]);
     }
     through = to; at = to + 1;
-    // One that is found is settled before more is read.
-    if (seen.size) break;
   }
   const found: Delivery[] = [];
   for (const [tx, credits] of seen) {
     const receipt = object(await rpc('eth_getTransactionReceipt', [tx])), logs = Array.isArray(receipt.logs) ? receipt.logs.map(object) : invalid();
     if (receipt.status !== '0x1' || String(receipt.transactionHash).toLowerCase() !== tx) return invalid();
-    const spent = logs.some(log => Array.isArray(log.topics) && log.topics.length >= 3 && String(log.topics[0]).toLowerCase() === TRANSFER && String(log.topics[1]).toLowerCase() === mine);
-    if (String(receipt.from).toLowerCase() !== wallet && !spent) found.push(...credits);
+    const about = (event: string, at: number) => logs.some(log => Array.isArray(log.topics) && log.topics.length >= 3 && String(log.topics[0]).toLowerCase() === event && String(log.topics[at]).toLowerCase() === mine);
+    // The wallet sent it, paid with a token in it, or asked for it through somebody who sends its operations: its own act, and no delivery.
+    if (String(receipt.from).toLowerCase() !== wallet && !about(TRANSFER, 1) && !about(USER_OPERATION, 2)) found.push(...credits);
   }
   return { found, through };
 }
 
-/** Transactions looked into at one read, and how far the clock of a block may be from ours. */
-const SIGNATURES = 50, LOOKS = 12, SKEW_SECONDS = 90;
-export async function readSolanaDeliveries(rpc: SolanaRpc, route: RampRoute, { wallet, since }: DeliveryWatch): Promise<DeliveryRead> {
-  const { token, associatedToken } = JUPITER_SOLANA_MAINNET.programs, account = associatedTokenAddress(wallet, route.asset, token, associatedToken), from = Math.floor(since.getTime() / 1000) - SKEW_SECONDS;
+/** Transactions listed at one read (the most the network gives), and how many of them are looked into: the rest is, the next time. */
+const SIGNATURES = 1_000, LOOKS = 12;
+export async function readSolanaDeliveries(rpc: SolanaRpc, route: RampRoute, { wallet, from, fits }: DeliveryWatch): Promise<DeliveryRead> {
+  const { token, associatedToken } = JUPITER_SOLANA_MAINNET.programs, account = associatedTokenAddress(wallet, route.asset, token, associatedToken);
   const list = await rpc('getSignaturesForAddress', [account, { limit: SIGNATURES, commitment: 'finalized' }]);
-  const recent = (Array.isArray(list) ? list : invalid()).map(object).filter(item => item.err === null && Number.isSafeInteger(item.blockTime) && (item.blockTime as number) >= from);
-  const found: Delivery[] = [];
-  // The oldest first: what came right after the payment is looked into before what came later.
-  for (const { signature } of recent.reverse().slice(0, LOOKS)) {
+  const slotOf = (item: Record<string, unknown>): number => Number.isSafeInteger(item.slot) ? item.slot as number : invalid();
+  // The oldest first, and on from there the next time.
+  const recent = (Array.isArray(list) ? list : invalid()).map(object).filter(item => slotOf(item) >= from && item.err === null).sort((a, b) => slotOf(a) - slotOf(b)), now = recent.slice(0, LOOKS), next = recent[LOOKS];
+  const found: Delivery[] = [], through = Math.max(from - 1, next ? slotOf(next) - 1 : recent.length ? slotOf(recent.at(-1)!) : 0);
+  for (const { signature, slot } of now) {
     if (typeof signature !== 'string' || !/^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(signature)) return invalid();
     const value = await rpc('getTransaction', [signature, { encoding: 'jsonParsed', commitment: 'finalized', maxSupportedTransactionVersion: 1 }]);
     if (value === null) continue;
@@ -78,12 +82,15 @@ export async function readSolanaDeliveries(rpc: SolanaRpc, route: RampRoute, { w
     if (!Array.isArray(body.signatures) || body.signatures[0] !== signature || !Array.isArray(keys) || meta.err !== null) return invalid();
     // A transaction the wallet signed is its own.
     if (keys.map(object).some(key => key.pubkey === wallet && key.signer === true)) continue;
-    const held = (rows: unknown, mint: string | null) => (Array.isArray(rows) ? rows.map(object) : []).filter(row => row.owner === wallet && (mint === null || row.mint === mint)).reduce((sum, row) => { const units = object(row.uiTokenAmount).amount;
+    const held = (rows: unknown, mint: string) => (Array.isArray(rows) ? rows.map(object) : []).filter(row => row.owner === wallet && row.mint === mint).reduce((sum, row) => { const units = object(row.uiTokenAmount).amount;
       return sum + (typeof units === 'string' && /^\d{1,20}$/.test(units) ? BigInt(units) : invalid()); }, 0n);
     const amount = held(meta.postTokenBalances, route.asset) - held(meta.preTokenBalances, route.asset);
-    if (amount > 0n) found.push({ tx: signature, index: 0, amount: amount.toString() });
+    if (amount <= 0n || !fits(amount, signature)) continue;
+    // One transaction may pay several wallets of FloFi: the account that was credited tells which.
+    const credited = (Array.isArray(meta.postTokenBalances) ? meta.postTokenBalances.map(object) : []).find(row => row.owner === wallet && row.mint === route.asset)?.accountIndex;
+    found.push({ tx: signature, index: Number.isSafeInteger(credited) && (credited as number) >= 0 ? credited as number : invalid(), amount: amount.toString(), position: slot as number });
   }
-  return { found, through: null };
+  return { found, through };
 }
 
 const METHODS = Object.freeze(['eth_chainId', 'eth_blockNumber', 'eth_getLogs', 'eth_getTransactionReceipt']);
@@ -99,13 +106,17 @@ export function deploymentDeliveries(env: Env): DeliveryReader {
     evm.set(route.network, rpc);
     return rpc;
   };
+  const solanaOf = (): SolanaRpc => solana ??= createSolanaRpc(solanaRpcOverride(env.GRYLOO_SOLANA_RPC_URL, 'RAMP_RPC_CONFIGURATION_INVALID') ?? JUPITER_SOLANA_MAINNET.rpc, false);
   const chain = async (route: RampRoute, rpc: EvmRead) => { if (quantity(await rpc('eth_chainId', [])) !== EVM_NETWORKS.of(route.network)!.chainId) throw new Error('WRONG_PROVIDER_CHAIN'); return rpc; };
   return {
-    async position(route) { return route.ecosystem === 'evm' ? quantity(await (await chain(route, evmOf(route)))('eth_blockNumber', [])) : null; },
+    async position(route) {
+      if (route.ecosystem === 'evm') return quantity(await (await chain(route, evmOf(route)))('eth_blockNumber', []));
+      const slot = await solanaOf()('getSlot', [{ commitment: 'confirmed' }]);
+      return Number.isSafeInteger(slot) && (slot as number) > 0 ? slot as number : invalid();
+    },
     async read(route, watch) {
       if (route.ecosystem === 'evm') return readEvmDeliveries(await chain(route, evmOf(route)), route, watch);
-      solana ??= createSolanaRpc(solanaRpcOverride(env.GRYLOO_SOLANA_RPC_URL, 'RAMP_RPC_CONFIGURATION_INVALID') ?? JUPITER_SOLANA_MAINNET.rpc, false);
-      return readSolanaDeliveries(solana, route, watch);
+      return readSolanaDeliveries(solanaOf(), route, watch);
     },
   };
 }

@@ -110,7 +110,7 @@ async function main(): Promise<void> {
     || command === 'studio-migrate' || command === 'studio-certification-migrate' || command === 'revenue-origins-migrate'
     || command === 'revenue-collection-migrate' || command === 'lending-purge-migrate' || command === 'bitcoin-recipients-migrate'
     || command === 'bitcoin-wallet-links-migrate' || command === 'conversation-history-migrate' || command === 'transfer-messages-migrate'
-    || command === 'account-notifications-migrate' || command === 'privacy-journal-migrate' || command === 'flight-followups-migrate' || command === 'telegram-portfolio-migrate' || command === 'automation-edits-migrate' || command === 'bitcoin-wallet-link-types-migrate' || command === 'knowledge-migrate' || command === 'automation-wallets-migrate' || command === 'scheduled-payments-migrate';
+    || command === 'account-notifications-migrate' || command === 'privacy-journal-migrate' || command === 'flight-followups-migrate' || command === 'telegram-portfolio-migrate' || command === 'automation-edits-migrate' || command === 'bitcoin-wallet-link-types-migrate' || command === 'knowledge-migrate' || command === 'automation-wallets-migrate' || command === 'scheduled-payments-migrate' || command === 'ramp-migrate';
   const connection = migration ? 'DATABASE_MIGRATION_URL' : 'DATABASE_ADMIN_OPERATIONS_URL';
   const tenantId = tenantOf(values), databaseUrl = process.env[connection] ?? '';
   if (!/^postgres(ql)?:\/\//.test(databaseUrl)) throw new Error(`${connection}_REQUIRED`);

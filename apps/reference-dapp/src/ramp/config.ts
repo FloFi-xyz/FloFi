@@ -17,5 +17,5 @@ export function enabledRamps(env: Env): readonly EnabledRamp[] {
   const allowed: RampEnvironment = deploymentEnvironment(env) === 'production' ? 'production' : 'sandbox';
   return RAMP_PROVIDERS.flatMap(provider => env[provider.flag]?.trim() === allowed ? [{ provider, environment: allowed }] : []);
 }
-/** Whether this deployment ever had one, also turned off again (`disabled`): what it kept is still followed, pruned and told of in the privacy policy. */
+/** Whether this deployment ever had one, also turned off again (`disabled`): nothing new starts, and what there is can still be seen, followed, pruned and told of in the privacy policy. */
 export const rampsConfigured = (env: Env): boolean => RAMP_PROVIDERS.some(provider => Boolean(env[provider.flag]?.trim()));

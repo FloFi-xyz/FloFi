@@ -9,7 +9,7 @@
  */
 import { useSyncExternalStore } from 'react';
 import { bindRamp, cancelRamp, rampOverview, reportRamp, startRamp } from '../app/ramp-action';
-import type { PrivyPurchase, PrivyRamp } from '../ramp/privy-moonpay';
+import { isPaymentPage, type PrivyPurchase, type PrivyRamp } from '../ramp/privy-moonpay';
 import type { RampMethod } from '../ramp/providers';
 import type { RampOverview, RampProviderView, RampView } from '../ramp/views';
 
@@ -67,10 +67,12 @@ export async function startPurchase(ramp: PrivyRamp, asked: Asked, requestKey: s
     throw new Error(codeOf(cause), { cause });
   }
 }
-const LATE_MS = 7 * 86_400_000;
-/** Ended without a payment that anybody saw. Only the person's own browser can ask the provider, so a payment made after all is found when they come back. */
-const late = (item: RampView, now = Date.now()): boolean => (item.state === 'EXPIRED' || item.state === 'CANCELLED') && item.reference !== null && now - Date.parse(item.createdAt) < LATE_MS;
-/** One look at the purchases: the provider's status of each that waits for it, reported when it says something new, and then everything as the server has it. `again`: those that ended unpaid too. */
+/** Paid, and the person has to look for themselves. */
+export const unresolved = (item: RampView): boolean => item.state === 'PAID' && item.code !== null;
+const LATE_MS = 14 * 86_400_000;
+/** Over, as far as is known, and the provider may say otherwise: paid after all, or refunded. Only the person's own browser can ask it, so that is found when they come back. */
+const late = (item: RampView, now = Date.now()): boolean => (item.state === 'EXPIRED' || item.state === 'CANCELLED' || item.state === 'FAILED' || unresolved(item)) && item.reference !== null && now - Date.parse(item.updatedAt) < LATE_MS;
+/** One look at the purchases: the provider's status of each that waits for it, reported when it says something new, and then everything as the server has it. `again`: those that are over too. */
 export async function followPurchases(ramp: PrivyRamp | null, operations: readonly RampView[], scope: string | null, again = false): Promise<{ readonly overview: RampOverview; /** What arrived since the last look: the balances every surface shows are old. */ readonly arrived: RampView | null }> {
   const asked = operations.filter(item => item.reference !== null && (item.state === 'AWAITING_PAYMENT' || item.state === 'PROCESSING' || again && late(item))).slice(0, 5);
   if (ramp) await Promise.all(asked.map(async item => {
@@ -81,8 +83,8 @@ export async function followPurchases(ramp: PrivyRamp | null, operations: readon
   return { overview, arrived: overview.operations.find(item => item.state === 'DELIVERED' && operations.some(before => before.id === item.id && before.state !== 'DELIVERED')) ?? null };
 }
 
-/** What this page knows of the account's purchases: one copy, for the dialog and the Portfolio's line. Never written to the device. */
-type Known = { readonly scope: string | null; readonly overview: RampOverview | null; readonly failure: string | null; /** The payment page of a purchase this page opened. */ readonly pages: Readonly<Record<string, string>>; /** What arrived while this page was open. */ readonly arrived: RampView | null };
+/** What this page knows of the account's purchases: one copy, for the dialog and the Portfolio's line. */
+type Known = { readonly scope: string | null; readonly overview: RampOverview | null; readonly failure: string | null; /** The payment page of a purchase this tab opened. */ readonly pages: Readonly<Record<string, string>>; /** What arrived while this page was open. */ readonly arrived: RampView | null };
 const UNKNOWN: Known = { scope: null, overview: null, failure: null, pages: {}, arrived: null };
 let known: Known = UNKNOWN, reading: { readonly scope: string | null; readonly done: Promise<void> } | null = null;
 const readers = new Set<() => void>();
@@ -97,17 +99,26 @@ export function loadRamps(scope: string | null): Promise<void> {
   reading = { scope, done };
   return done;
 }
-export const learnPurchase = (scope: string | null, view: RampView, url?: string): void => { const { overview, pages } = ramps(scope); if (overview) learn(scope, { overview: { ...overview, operations: [view, ...overview.operations.filter(item => item.id !== view.id)] }, ...url ? { pages: { ...pages, [view.id]: url } } : {} }); };
+/** The payment page of a purchase, kept by this tab alone until it is closed: a phone may reload FloFi while its owner is in the bank's app, and nobody should have to pay from the start again. */
+const PAGE_KEY = 'flofi.ramp.page.', tab = (): Storage | null => { try { return window.sessionStorage; } catch { return null; } };
+export const paymentPage = (id: string, pages: Readonly<Record<string, string>>): string | null => { const kept = pages[id] ?? tab()?.getItem(PAGE_KEY + id) ?? null; return kept && isPaymentPage(kept) ? kept : null; };
+export const learnPurchase = (scope: string | null, view: RampView, url?: string): void => { const { overview, pages } = ramps(scope);
+  try { if (url) tab()?.setItem(PAGE_KEY + view.id, url); else if (view.state !== 'AWAITING_PAYMENT') tab()?.removeItem(PAGE_KEY + view.id); } catch { /* The page is still known until a reload. */ }
+  if (overview) learn(scope, { overview: { ...overview, operations: [view, ...overview.operations.filter(item => item.id !== view.id)] }, ...url ? { pages: { ...pages, [view.id]: url } } : {} }); };
 /** One look, kept. Resolves to what arrived. */
 export async function lookAgain(ramp: PrivyRamp | null, scope: string | null, again = false): Promise<RampView | null> {
   const { overview, arrived } = await followPurchases(ramp, ramps(scope).overview?.operations ?? [], scope, again);
   learn(scope, { overview, failure: null, ...arrived ? { arrived } : {} });
   return arrived;
 }
+/** Cancels a purchase nobody paid. The provider is asked first: one that was paid meanwhile goes on instead. */
+export async function giveUp(ramp: PrivyRamp | null, item: RampView, scope: string | null): Promise<void> {
+  await lookAgain(ramp, scope).catch(() => null);
+  const now = ramps(scope).overview?.operations.find(known => known.id === item.id) ?? item;
+  if (now.state === 'CREATED' || now.state === 'AWAITING_PAYMENT') learnPurchase(scope, await cancelPurchase(item.id, scope));
+}
 export const forgetArrived = (scope: string | null): void => { if (ramps(scope).arrived) learn(scope, { arrived: null }); };
 /** How long until the next look, `looks` after the first: soon while the person pays, then rarely. */
 export const followDelay = (looks: number): number => looks < 24 ? 5_000 : looks < 60 ? 15_000 : 60_000;
 export const underWay = (item: RampView): boolean => item.state === 'AWAITING_PAYMENT' || item.state === 'PROCESSING' || item.state === 'PAID' && item.code === null && !item.test;
-/** Paid, and the person has to look for themselves. */
-export const unresolved = (item: RampView): boolean => item.state === 'PAID' && item.code !== null;
 export const canCheckAgain = late;
