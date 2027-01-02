@@ -5,6 +5,8 @@ import Image from 'next/image';
 import styles from './privacy.module.css';
 import { LanguageSwitch } from '../../components/flight/language-switch';
 import { siteLanguage } from '../../components/site/site-language';
+import { rampsConfigured } from '../../ramp/config';
+import { RAMP_KEPT_DAYS } from '../../ramp/operation';
 
 // The page is public and lives outside the authenticated product workspace.
 // Its contact information comes from the Telegram channel's server configuration.
@@ -215,6 +217,10 @@ const sectionsPT: readonly Paragraphs[] = [
     'Excluir no Histórico remove por completo uma tentativa de um único cartão só quando a FloFi consegue provar que nada foi enviado: a tentativa terminou antes de qualquer pedido à carteira, ou a sua carteira recusou o pedido e a FloFi comprovou na blockchain, depois do prazo em que o pedido expira, que ele nunca foi enviado. Qualquer tentativa assinada, enviada, pendente, incerta, parcial ou concluída é mantida como evidência financeira e pode apenas ser arquivada.',
     'Depois de uma exclusão, a FloFi mantém um registro mínimo e permanente dela (os identificadores da tentativa e da aprovação, o endereço público da carteira, o tipo de exclusão, o estado final e as datas), sem estratégia, valores, destinatários ou hashes, para que a exclusão seja definitiva e para responder a pedidos de titulares. Esse registro está incluído na revisão jurídica acima. As cópias de segurança da base de dados mantêm os dados excluídos até o fim da sua própria janela.'
   ] },
+  { title: 'Compra de cripto com dinheiro', id: 'add-funds', paragraphs: [
+    'Ao adicionar fundos, o pagamento é feito na página de uma empresa de pagamentos, hoje a MoonPay, acessada por meio da Privy. Essa empresa responde pelo pagamento, pela verificação da sua identidade e pelos documentos que pedir, conforme os termos e a política de privacidade dela. A FloFi nunca recebe seus documentos, seus dados bancários nem seu dinheiro. Para consultar se o pagamento está disponível enquanto você preenche o formulário, e para abri-lo, a Privy e a MoonPay recebem o valor, o ativo, a rede e o endereço da carteira que aparecem ali. Isso se soma aos fornecedores do item 5.',
+    `A FloFi guarda, com a sua conta, o valor e a moeda, a forma de pagamento, o ativo, a rede, a carteira, as referências do pagamento, as datas e o estado dele e, quando os fundos chegam, o valor recebido e o hash da transação. Isso serve para acompanhar a compra e avisar quando ela chega. Esses dados são apagados ${RAMP_KEPT_DAYS} dias depois da última mudança da compra, ou quando você exclui sua conta FloFi. A transferência em si fica na blockchain, que é pública e ninguém pode apagar.`
+  ] },
   { title: 'Pagamentos agendados na Solana', id: 'pagamentos-agendados-solana', paragraphs: [
     'Quando você agenda pagamentos na Solana, a sua carteira assina cada um deles com antecedência. A FloFi guarda esses pagamentos assinados criptografados até a data de cada um, para enviá-los no dia marcado. Uma assinatura guardada só serve para o pagamento que você assinou: não permite mudar o valor, o ativo, o destinatário nem a rede. Cancelar o plano apaga os pagamentos assinados que ainda não foram enviados, e excluir a sua conta FloFi apaga os da conta e das carteiras vinculadas a ela.',
     'Os dados do plano (endereços da carteira e do destinatário, ativo, valor, datas e estado) são guardados enquanto os depósitos dele não forem recuperados e por mais 90 dias depois disso. Um plano feito sem conta pertence apenas à carteira que o assinou. Pagamentos já enviados ficam na blockchain, que é pública e não pode ser apagada por ninguém.'
@@ -286,6 +292,10 @@ const sectionsEN: readonly Paragraphs[] = [
     'Delete in History removes a single-card attempt entirely only when FloFi can prove nothing was sent: the attempt ended before any wallet request existed, or your wallet rejected the request and FloFi verified on the blockchain, after the request’s expiry, that it was never sent. Any attempt that was signed, sent, pending, uncertain, partial or completed is kept as financial evidence and can only be archived.',
     'After a deletion, FloFi keeps a minimal, permanent record of it (the attempt and approval identifiers, the public wallet address, the kind of deletion, the final state and the dates), with no strategy, amounts, recipients or hashes, so that the deletion is final and data-subject requests can be answered. That record is part of the legal review above. Database backups keep deleted data until their own window passes.'
   ] },
+  { title: 'Buying crypto with money', id: 'add-funds', paragraphs: [
+    'When you add funds, the payment is made on the page of a payment company, today MoonPay, reached through Privy. That company is responsible for the payment, for checking your identity and for the documents it asks for, under its own terms and privacy policy. FloFi never receives your documents, your bank details or your money. To check whether the payment is available while you fill in the form, and to open it, Privy and MoonPay receive the amount, the asset, the network and the wallet address shown there. This is in addition to the providers listed in section 5.',
+    `FloFi keeps, with your account, the amount and currency, the payment method, the asset, the network, the wallet, the payment references, its dates and state and, when the funds arrive, the amount received and the transaction hash. This is to follow the purchase and tell you when it arrives. It is erased ${RAMP_KEPT_DAYS} days after the last change of the purchase, or when you delete your FloFi account. The transfer itself is on the blockchain, which is public and cannot be erased by anyone.`
+  ] },
   { title: 'Scheduled payments on Solana', id: 'scheduled-solana-payments', paragraphs: [
     'When you schedule payments on Solana, your wallet signs each of them in advance. FloFi keeps those signed payments encrypted until each one is due, so it can send them on the day you chose. A stored signature is good only for the payment you signed: it cannot change the amount, the asset, the recipient or the network. Cancelling the plan erases the signed payments not sent yet, and deleting your FloFi account erases those of the account and of the wallets linked to it.',
     'The plan data (your wallet and recipient addresses, asset, amount, dates and state) is kept until its deposits are recovered and for 90 days after that. A plan made without an account belongs only to the wallet that signed it. Payments already sent are on the blockchain, which is public and cannot be erased by anyone.'
@@ -300,7 +310,7 @@ const sectionsEN: readonly Paragraphs[] = [
 function Policy({ lang, heading, sections }: { lang: 'pt' | 'en'; heading: string; sections: readonly Paragraphs[] }) {
   return <section id={lang} className={styles.language} lang={lang === 'pt' ? 'pt-BR' : 'en'} aria-labelledby={'heading-' + lang}>
     <h2 id={'heading-' + lang} className={styles.languageTitle}>{heading}</h2>
-    {sections.map((section, i) => <section key={section.title} {...section.id ? { id: section.id } : {}}>
+    {sections.filter(section => section.id !== 'add-funds' || rampsConfigured(process.env)).map((section, i) => <section key={section.title} {...section.id ? { id: section.id } : {}}>
       <h3 className={styles.sectionTitle}>{`15.${i + 1}. ${section.title}`}</h3>
       {section.paragraphs.map((paragraph, j) => <p key={j}>{paragraph}</p>)}
     </section>)}

@@ -11,7 +11,7 @@ import { confirmationOn, mcpScopeOf, toolEntry, toolsOn, TOOL_CATALOGUE, type To
 const IDS = Object.keys(TOOL_CATALOGUE) as ToolId[], SURFACES: readonly ToolSurface[] = ['WEB', 'TELEGRAM', 'WHATSAPP', 'MCP', 'MCP_APP'];
 const sorted = (names: readonly string[]) => [...names].sort();
 /** What the agent adds to the toolkit, as decided for this build: it must have a row before a surface can offer it. */
-const AGENT = ['manage_recipients', 'manage_wallets', 'manage_plans', 'manage_settings', 'show_activity', 'open_page', 'propose_automations', 'change_automation', 'manage_automations', 'set_reply_language', 'manage_guardians',
+const AGENT = ['manage_recipients', 'manage_wallets', 'manage_plans', 'manage_settings', 'show_activity', 'open_page', 'add_funds', 'propose_automations', 'change_automation', 'manage_automations', 'set_reply_language', 'manage_guardians',
   'start_guided_flow', 'show_portfolio_report', 'show_portfolio_yield', 'get_notification_status', 'flofi_reference', 'open_workflow_capabilities', 'propose_workflow_steps', 'change_workflow_step', 'remove_workflow_step',
   'plan_workflow_for_goal', 'manage_liquidity_position', 'workflow_lifecycle', 'rebalance_portfolio'];
 const MARKET = ['discover_tokens', 'research_token', 'compare_tokens', 'get_market_price', 'discover_yield_markets', 'compare_yield_markets', 'get_yield_history', 'search_documents', 'get_price_history', 'backtest_recurring_buy', 'backtest_allocation', 'check_risks'];
@@ -31,7 +31,7 @@ describe('the catalogue', () => {
   it('gives each surface its tools', () => {
     expect(sorted(toolsOn('WEB'))).toEqual(sorted([...COPILOT_TOOL_NAMES, ...MARKET, ...AGENT]));
     // A chat changes no account record by itself: the account tools and the journey's steps are the web's; what is left hands over a link.
-    const WEB_ONLY = ['manage_recipients', 'manage_wallets', 'manage_plans', 'manage_settings', 'show_activity', 'open_page', 'get_notification_status', 'workflow_lifecycle'];
+    const WEB_ONLY = ['manage_recipients', 'manage_wallets', 'manage_plans', 'manage_settings', 'show_activity', 'open_page', 'add_funds', 'get_notification_status', 'workflow_lifecycle'];
     expect(sorted(toolsOn('TELEGRAM'))).toEqual(sorted([...COPILOT_TOOL_NAMES, ...MARKET, ...AGENT].filter(name => !WEB_ONLY.includes(name))));
     expect(sorted(toolsOn('WHATSAPP'))).toEqual(sorted([...COPILOT_TOOL_NAMES, 'flofi_reference', 'open_workflow_capabilities', 'propose_workflow_steps', 'change_workflow_step', 'remove_workflow_step', 'plan_workflow_for_goal',
       'manage_liquidity_position', 'propose_automations', 'change_automation', 'manage_automations', 'set_reply_language']));

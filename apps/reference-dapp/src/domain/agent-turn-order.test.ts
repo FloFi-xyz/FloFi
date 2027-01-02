@@ -32,6 +32,21 @@ describe('what needs an earlier step to be done', () => {
     for (const before of [plans('OPEN', { ref: 'Monday' }), plans('NEW'), account('manage_wallets', { op: 'SELECT', ref: 'Cold' })]) { expect(needs(before, swap)).toBe(true); expect(needs(before, journey('REVIEW'))).toBe(true); expect(needs(before, guided({ action: 'BITCOIN_BUY', asset: 'USDC', network: 'BASE', amount: '10', amountUnit: 'ASSET' }))).toBe(true); expect(needs(before, portfolio())).toBe(false); expect(needs(before, guardians({ op: 'LIST' }))).toBe(false); }
     expect(needs(plans('OPEN', { ref: 'Monday' }), plans('RENAME', { label: 'Friday' }))).toBe(true); expect(needs(plans('OPEN', { ref: 'Monday' }), plans('LIST'))).toBe(false); expect(needs(plans('LIST'), swap)).toBe(false);
   });
+  it('a purchase with money that could not be made stops the step that says no amount, and nothing that stands by itself', () => {
+    const funds = (op: string) => account('add_funds', { op, currency: 'BRL' }), supply = (amount: string | null) => steps([act.lending('SUPPLY', { network: 'BASE', asset: 'USDC', amount })]);
+    expect(needs(funds('ADD'), supply(null))).toBe(true); expect(needs(funds('ADD'), steps([act.swap({ network: 'BASE', inputAsset: 'USDC', outputAsset: 'ETH', amount: null } as never)]))).toBe(true); expect(needs(funds('ADD'), guided({ action: 'PERPS_OPEN', market: 'BTC', side: 'LONG' }))).toBe(true);
+    for (const next of [supply('50'), swap, journey('STATUS'), journey('REVIEW'), portfolio(), plans('LIST')]) expect(needs(funds('ADD'), next)).toBe(false);
+    expect(needs(funds('WITHDRAW'), supply(null))).toBe(false);
+    // Half of another token, or a value they said, is of what they have.
+    const swapOf = (fields: Record<string, unknown>) => steps([act.swap({ network: 'BASE', inputAsset: 'ETH', outputAsset: 'USDC', amount: null, ...fields } as never)]);
+    expect(needs(funds('ADD'), swapOf({ share: { kind: 'PERCENT', value: '50' } }))).toBe(false); expect(needs(funds('ADD'), swapOf({ inputAsset: 'USDC', outputAsset: 'ETH', share: { kind: 'USD', value: '20' } }))).toBe(false); expect(needs(funds('ADD'), swapOf({ inputAsset: 'USDC', outputAsset: 'ETH', share: { kind: 'ALL' } }))).toBe(true);
+    const bitcoin = account('add_funds', { op: 'ADD', currency: 'BRL', asset: 'BTC' }); expect(needs(bitcoin, steps([act.lending('SUPPLY', { network: 'BASE', asset: 'cbBTC', share: { kind: 'ALL' } })]))).toBe(true); expect(needs(bitcoin, steps([act.lending('SUPPLY', { network: 'BASE', asset: 'USDC', share: { kind: 'ALL' } })]))).toBe(false);
+    // What is taken out of a deposit or lent, and what an earlier step pays for, needs no purchase. A pool that waits for its USDC does.
+    const pool = (deposits: readonly Record<string, unknown>[]) => steps([act.catalogLiquidity({ network: 'BASE', deposits, rangeUnit: 'FULL' } as never)]), eth = { asset: 'ETH', maxAmount: '0.1' };
+    for (const type of ['WITHDRAW', 'BORROW']) expect(needs(funds('ADD'), steps([act.lending(type, { network: 'BASE', asset: 'USDC' })]))).toBe(false);
+    expect(needs(funds('ADD'), steps([act.swap({ network: 'BASE', inputAsset: 'ETH', outputAsset: 'USDC', amount: '1' }), act.lending('SUPPLY', { network: 'BASE', asset: 'USDC' })]))).toBe(false);
+    expect(needs(funds('ADD'), pool([eth]))).toBe(true); expect(needs(funds('ADD'), pool([eth, { asset: 'USDC', maxAmount: '50' }]))).toBe(false);
+  });
   it('a conversion of Bitcoin to their own wallet waits for the wallet that was not chosen; one to an address or a contact does not', () => {
     const wallet = account('manage_wallets', { op: 'SELECT', ref: 'Cold' }), convert = (to: Record<string, unknown> = {}) => guided({ action: 'BITCOIN_CONVERT', asset: 'USDC', network: 'BASE', amount: '0.01', amountUnit: 'BTC', ...to });
     expect(needs(wallet, convert())).toBe(true); expect(needs(wallet, convert({ recipientRef: 'SELF' }))).toBe(true); expect(needs(wallet, convert({ recipient: ADDRESS }))).toBe(false); expect(needs(wallet, convert({ recipientRef: '#1' }))).toBe(false);

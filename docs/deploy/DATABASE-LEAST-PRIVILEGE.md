@@ -1,6 +1,6 @@
 # BUILD-FLOFI-DATABASE-LEAST-PRIVILEGE-001
 
-This procedure applies to the certified FloFi schema through 0052 on PostgreSQL
+This procedure applies to the certified FloFi schema through 0053 on PostgreSQL
 18 (BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 added 0037 and 0038;
 BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 added 0039, which changes no privilege;
 BTC-NATIVE-001 added 0040, which widens two CHECK constraints and changes no
@@ -8,8 +8,8 @@ table or privilege; BUILD-BITCOIN-WALLET-002 added 0041, one table
 `flofi_bitcoin_wallet_links` that the runtime maintains and Admin reads for wallet aggregates;
 BUILD-FLOFI-CONVERSATION-HISTORY-001 added 0042, three tables of an account's opt-in conversation history that
 only the runtime reads and writes; V2-UX-TRANSFERS-002 added 0043, one table `flofi_transfer_messages` that only
-the runtime reads, inserts and updates in four columns, never deleting a row. Schema 0044 adds account notification links. Versions 45 and 46 add private journals and operator follow-ups in either certified order. 0050 adds published documentation, 0051 widens two CHECKs and 0052 adds two tables of scheduled Solana payments. Apply this policy only after 0052. It changes access control and row policies
-in the target database. All 52 migration files, checksums and ledger rows are preserved. The owner activates
+the runtime reads, inserts and updates in four columns, never deleting a row. Schema 0044 adds account notification links. Versions 45 and 46 add private journals and operator follow-ups in either certified order. 0050 adds published documentation, 0051 widens two CHECKs, 0052 adds two tables of scheduled Solana payments and 0053 adds one table of purchases with fiat money. Apply this policy only after 0053. It changes access control and row policies
+in the target database. All 53 migration files, checksums and ledger rows are preserved. The owner activates
 the database policy separately from reviewing and merging the application PR.
 
 ## Connections and consumers
@@ -32,8 +32,8 @@ logins do not establish row isolation between unrelated tenants by themselves.
 
 ## Privilege matrix and audit
 
-[The policy matrix](database-privileges/policy.sql) enumerates all 137 public
-tables on version 52 and the necessary privileges for each login. Blank cells
+[The policy matrix](database-privileges/policy.sql) enumerates all 138 public
+tables on version 53 and the necessary privileges for each login. Blank cells
 mean no table-level access. The column rows specify narrower INSERT and UPDATE
 permissions, including columns needed for authorized row locks and upserts.
 Table INSERT into a generated identity column's table uses the identity without
@@ -69,8 +69,8 @@ The snapshot includes metadata and ledger identity and does not include customer
    `PGSERVICE` and a protected passfile, run the read-only audit below. The
    service entry needs `sslmode=verify-full` and `sslrootcert=system`: `psql`
    does not verify the server with `sslmode=require` alone. Confirm
-   `existing_protections_intact=true`, 52 ledger entries and the expected owner.
-   The policy is pinned to version 52, after either of the two [certified schema-46 histories](SCHEMA-COMPATIBILITY.md#39-certificate-0046-convergence). Earlier databases retain their previous policy until convergence.
+   `existing_protections_intact=true`, 53 ledger entries and the expected owner.
+   The policy is pinned to version 53, after either of the two [certified schema-46 histories](SCHEMA-COMPATIBILITY.md#39-certificate-0046-convergence). Earlier databases retain their previous policy until convergence.
    Check the role attributes and direct memberships. The activation requires
    login roles with no parent roles and no elevated attributes or owned objects.
    Investigate catalog drift before changing grants. The prior 0016 and ledger
@@ -164,6 +164,6 @@ psql -X -v ON_ERROR_STOP=1 --single-transaction \
 - A future migration remains an operator one-shot using the direct owner
   connection. Review its ACL changes with the migration and add explicit
   grants for any new object before the feature needs it. The stage/enforce
-  application is pinned to the version 52 ledger and rejects inventory drift.
+  application is pinned to the version 53 ledger and rejects inventory drift.
   Compatibility of app rollout and migration ordering remains governed by
   [Schema compatibility](SCHEMA-COMPATIBILITY.md).

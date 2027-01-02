@@ -188,7 +188,7 @@ export const TOOL_OUTPUTS: Readonly<Record<string, ToolAnswer>> = Object.freeze(
     { readOnly: opt(YES), reason: opt(CODE), reasons: opt(list(CODE)), note: opt(text) }),
   open_workflow_capabilities: answer(shape({ ok: YES, added: texts })),
   // Requests FloFi takes to where the person is.
-  show_portfolio_report: HANDED, show_portfolio_yield: HANDED, show_activity: HANDED, open_page: HANDED, manage_recipients: HANDED, manage_wallets: HANDED, manage_plans: HANDED, manage_settings: HANDED, manage_guardians: HANDED, rebalance_portfolio: HANDED,
+  show_portfolio_report: HANDED, show_portfolio_yield: HANDED, show_activity: HANDED, open_page: HANDED, add_funds: HANDED, manage_recipients: HANDED, manage_wallets: HANDED, manage_plans: HANDED, manage_settings: HANDED, manage_guardians: HANDED, rebalance_portfolio: HANDED,
   propose_automations: HANDED, change_automation: HANDED, manage_automations: HANDED, set_reply_language: HANDED, propose_workflow_steps: HANDED, change_workflow_step: HANDED, remove_workflow_step: HANDED, plan_workflow_for_goal: HANDED,
   manage_liquidity_position: HANDED, start_guided_flow: HANDED, workflow_lifecycle: HANDED,
 });

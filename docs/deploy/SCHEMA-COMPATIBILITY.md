@@ -1788,3 +1788,19 @@ for privacy requests, never payments. Nothing is written until
 offered. To stop, unset the variable
 ([SCHEDULED-PAYMENTS.md](SCHEDULED-PAYMENTS.md)). Keep the ledger intact
 and roll back only to builds accepting 52.
+
+### Purchases with fiat money (0053)
+
+Both histories accept optional 0053 after 0052. Upgrade all readers,
+including web, API and workers, to builds accepting 53 first. Back up
+and run `ramp-migrate` with the migration role on schema 52. It adds one
+table, `ramp_operations`, with its own indexes and a foreign key to
+`flofi_accounts` that removes an account's rows with the account. No
+existing table, column, row or trigger changes. Then run the updated
+privilege policy, which requires schema 53: the runtime reads, inserts
+and updates the table and deletes rows that are over; Admin operations
+read and delete them for privacy requests. Nothing is written until a
+provider's flag is on ([RAMP.md](RAMP.md)); without 0053 nothing is
+offered. To stop, set the flag to `disabled`: it keeps the privacy
+notice while records are kept. Keep the ledger intact and roll back
+only to builds accepting 53.

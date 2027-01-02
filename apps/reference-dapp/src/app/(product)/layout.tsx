@@ -37,6 +37,7 @@ import '../ux-refinement.css';
 import '../editor-fidelity.css';
 // UX-01/02/03/05 (owner guidelines of 21-11-2026): loaded last so it refines the earlier Editor layers.
 import { platformFeeActivation } from '../../platform-fee/activation';
+import { enabledRamps, rampsConfigured } from '../../ramp/config';
 import '../ux-guidelines.css';
 // The V2 Design System foundation, last: tokens (scoped to the V2 root, so nothing of the previous presentation reads them) and the V2 type family.
 import '../../appv2/tokens.css';
@@ -85,6 +86,7 @@ export default async function ProductLayout({ children }: { children: ReactNode 
     // BUILD-FLOFI-UX-FIX-003: what `learningAvailability()` returns, known with the page instead of asked when Settings first opens.
     learningTier: learningConfig(process.env).enabled ? 'ENABLED' as const : sessionAdaptation(process.env) ? 'SESSION' as const : 'OFF' as const,
     platformFeeCollection: platformFeeActivation(process.env).collection.active,
+    addFunds: legacyAppSurface(process.env) ? undefined : enabledRamps(process.env).length ? 'OFFERED' as const : rampsConfigured(process.env) ? 'STOPPED' as const : undefined,
     localRehearsals: localRehearsals(process.env) };
   // BUILD-FLOFI-PRIVY-UX-001: the person's Privy wallets sign here (with Privy's own confirmation), and Disconnect logs out of Privy. The page
   // runs under the proxy's nonce policy (account-csp.ts productPagePolicy): Next.js puts the nonce on its own scripts.

@@ -48,6 +48,7 @@ import { solanaLendingSentence } from './solana-lending-commands';
 import { holdingAmount, holdingOption, lendingAmountForm, lendingAmountFormWritten, lendingCopy, lendingAssetsWritten, lendingExactWritten, lendingHoldings, lendingMarketWords, lendingProtocolsWritten, positionsFor,
   solanaLendingCodeText, lendingFullRepayMinimum,
   solCollateralPositions, type CopilotLendingFacts, type CopilotLendingRead, type LendingHolding } from './solana-lending-copilot';
+import { buysWith, purchaseBeside } from './funds-ask';
 
 /**
  * BUILD-COPILOT-001: the deterministic boundary between an untrusted AI intent and the existing authoring path.
@@ -159,7 +160,7 @@ export type Grounding = { readonly text: string; readonly carried: ReadonlySet<C
   /** What was put to the person right before their newest message (the model's own words, FloFi's options): a protocol named there is one they can say yes to. */ readonly offered?: string;
   /** The percentages the agent's answer uses for something else (a share, a change, an alert): none of them is the slippage. */ readonly percents?: ReadonlySet<string>;
   /** BUILD-FLOFI-UFA-008: the surface reads the person's positions to answer where a repayment or a withdrawal is (`lending-choice.ts`). */ readonly placeReads?: boolean;
-  readonly typed?: AgentStep; readonly spends?: string | null; readonly spendsOn?: CopilotNetwork | null;
+  readonly typed?: AgentStep; readonly spends?: string | null; readonly spendsOn?: CopilotNetwork | null; /** It is the amount of one deposit of a pool. */ readonly deposit?: true;
   /** The newest message of the person that writes an amount: "could I do 50?", answered in words, is the amount now, whatever the open request said before. */ readonly newestAmounts?: string;
   /**
    * BUILD-FLOFI-PRODUCT-FIX-004 (P04): a step of the agent's multi-step request whose own identity establishes its network. One request may name a
@@ -749,25 +750,40 @@ export const amountQuote = (g: Grounding, value: string | null): string | null =
 /**
  * BUILD-FLOFI-AI-ORCHESTRATION-001: "$100 of my ETH", "100 dollars of ETH" and "a hundred dollars" are money, never a hundred ETH: a number the person wrote only
  * as money (a currency's sign or name beside it, or in the words quoted for it) is no amount of a token that is not that money. FloFi quotes a fixed input and
- * converts nothing by itself, so the amount is asked.
+ * converts nothing by itself, so the amount is asked. A stablecoin is its own money alone: "$500" may be 500 USDC, and "500 reais" never is (BUILD-FLOFI-UNIVERSAL-ONRAMP-001).
  */
 function moneyNotTokens(g: Grounding, value: string): boolean {
   if (!g.spends || !typedTurn(g)) return false;
   const found = g.spendsOn && g.spendsOn !== 'OTHER' ? lookupAsset(networkOfCopilot(g.spendsOn).key, g.spends) : null;
-  if (found?.kind === 'FOUND' && found.identity.address && canonicalStablecoin(found.identity.chain, found.identity.address, found.identity.decimals)) return false;
-  if (/(?:usd|eur|brl|brs)/i.test(found?.kind === 'FOUND' ? found.identity.symbol : g.spends)) return false;
-  const written = [...withoutIdentifiers(g.text).matchAll(/(us\$|r\$|[$€£])?\s*(?<![\p{L}\d.,])(\d(?:[\d.,]*\d)?)(?:\s*(\p{L}+))?/giu)].filter(match => amountReadings(match[2]!).includes(canonicalDecimal(value)));
-  if (written.length) return written.every(match => match[1] !== undefined || fiatReference(match[3]) !== null);
-  const said = g.typed?.amountSaid;
-  return said !== undefined && (/[$€£]/.test(said) || said.split(/[^\p{L}]+/u).some(word => fiatReference(word) !== null));
+  const symbol = found?.kind === 'FOUND' ? found.identity.symbol : g.spends;
+  const own = found?.kind === 'FOUND' && found.identity.address && canonicalStablecoin(found.identity.chain, found.identity.address, found.identity.decimals) || /usd/i.test(symbol) ? 'USD' : /eur/i.test(symbol) ? 'EUR' : /brl|brs/i.test(symbol) ? 'BRL' : null;
+  /** Another money than the token's own. For one that is no money's, any is. */
+  const other = (currency: string | null): boolean => currency !== null && currency !== own, written = figuresWritten(g.text, value, g.spends, g.spendsOn ?? null, g.lexicon);
+  // A code before a figure may end what came before it ("to usd 0.1 eth"), so it counts for a stablecoin alone. The words quoted for a pool are of one of its deposits, and nobody knows which.
+  if (written.length) return written.every(({ money, token, code }) => !((own !== null || g.deposit) && token) && other(code && own === null ? null : money));
+  const said = g.deposit ? undefined : g.typed?.amountSaid;
+  return said !== undefined && (other(signMoney(/us\$|r\$|[$€£]/i.exec(said)?.[0])) || said.split(/[^\p{L}]+/u).some(word => other(fiatReference(word))));
 }
+const signMoney = (sign: string | undefined): string | null => sign === undefined ? null : sign === '£' ? 'GBP' : fiatReference(sign);
+/**
+ * Each place where the message writes this figure: the money right beside it, and whether the token's name comes right after it. The word after a figure says more than a sign ("$500 reais"), and a sign may
+ * come after it too ("100€", "100 R$"). "100 real USDC" is real USDC; "100 real" is money.
+ */
+export function figuresWritten(text: string, value: string, asset: string | null, network: CopilotNetwork | null, lexicon: readonly LexiconEntry[] = []): readonly { readonly money: string | null; readonly token: boolean; /** Its money is a code written before it ("BRL 500"). */ readonly code: boolean }[] {
+  const symbol = asset === null ? null : (knownToken(asset, network) ?? asset).toUpperCase(), wanted = canonicalDecimal(value);
+  const names = (word: string | undefined) => word !== undefined && asset !== null && fiatReference(word) === null && (word.toUpperCase() === symbol || !exactToken(asset) && tokenNamed(asset, network, word, lexicon));
+  return [...withoutIdentifiers(text).matchAll(/(?:(us\$|r\$|[$€£]|(?<![\p{L}\d])(?:brl|eur|usd))\s*|(?<![\p{L}\d.,]))(\d(?:[\d.,]*\d)?)(?=(?:\s*(us\$|r\$|[$€£])(?![\p{L}\d]))?(?:\s*(\p{L}[\p{L}\d]*))?(?:\s+(\p{L}[\p{L}\d]*))?)/giu)].filter(match => amountReadings(match[2]!).includes(wanted))
+    .map(([, before, , after, word, next]) => { const real = word?.toLowerCase() === 'real' && names(next); const named = (real || !word ? null : fiatReference(word) ?? fiatReference(`${word} ${next ?? ''}`)) ?? signMoney(after); return { money: named ?? signMoney(before), token: real || names(word), code: named === null && /^[a-z]{3}$/i.test(before ?? '') }; });
+}
+/** Whether an amount of this token is written only as another money ("R$ 500" of USDC). */
+export const writtenAsOtherMoney = (text: string, value: string, asset: string, network: CopilotNetwork | null): boolean => moneyNotTokens({ text, spends: asset, spendsOn: network, typed: {}, settled: new Set(), carried: new Set(), policy: { language: 'EN', networkDefaults: false, catalog: true } }, value);
 /**
  * BUILD-FLOFI-UFA-003: whether the message writes this figure as dollars alone: "$50 of SOL", "50 dólares de SOL com USDC". Then it is a value, also where the token it is paid with is a dollar one.
  * "$50 USDC" is fifty USDC.
  */
 export function writtenAsDollars(text: string, value: string): boolean {
   const written = [...withoutIdentifiers(text).matchAll(/(us\$|r\$|[$€£])?\s*(?<![\p{L}\d.,])(\d(?:[\d.,]*\d)?)(?:\s*(\p{L}[\p{L}\d]*))?/giu)].filter(match => amountReadings(match[2]!).includes(canonicalDecimal(value)));
-  return written.length > 0 && written.every(match => fiatReference(match[3]) === 'USD' || /^(?:us)?\$$/i.test(match[1] ?? '') && !/^(?:[A-Z][A-Z0-9]{2,}|usd[a-z])$/.test(match[3] ?? ''));
+  return written.length > 0 && written.every(match => fiatReference(match[3]) === 'USD' || fiatReference(match[3]) === null && /^(?:us)?\$$/i.test(match[1] ?? '') && !/^(?:[A-Z][A-Z0-9]{2,}|usd[a-z])$/.test(match[3] ?? ''));
 }
 /** Whether the message writes this figure as an amount of a token: of the one that is spent, of a dollar token or of a network's own coin. "30 USDC" is no value in dollars. */
 export const writtenAsToken = (text: string, value: string, asset: string | null): boolean => figuresOf(text, canonicalDecimal(value))
@@ -1732,7 +1748,7 @@ function planLiquidity(a: CopilotLiquidityAction, g: Grounding): Plan {
     if (deposits.has(symbol!)) reject('COPILOT_DUPLICATE_DEPOSIT', m.poolTokenOnce(pool.first, pool.second));
     // "The same tokens" carries the token names from a swap step (`asset:`); the amounts must still be the user's own words.
     needAsset(deposit.asset, g, 'liquidity', g.carried.has(`asset:${symbol}`) ? `asset:${symbol}` : `deposit:${symbol}`);
-    deposits.set(symbol!, amountOf(deposit.maxAmount, g, 'liquidity', `deposit:${symbol}`));
+    deposits.set(symbol!, amountOf(deposit.maxAmount, { ...g, spends: deposit.asset, spendsOn: a.network, deposit: true }, 'liquidity', `deposit:${symbol}`));
   }
   // A percentage is offered only where FloFi reads a verified price for the pool: Orca, and on mainnet only on a surface that reads pools (the web
   // chat; a channel cannot); the Uniswap test pools take prices or ticks.
@@ -2022,7 +2038,7 @@ function planSolanaComposition(swapAction: CopilotSwapAction | null, a: CopilotL
     const symbol = pool.symbol(deposit.asset);
     if (!symbol) refuse(m.poolTokens(pool.first, pool.second));
     needAsset(deposit.asset, g, 'liquidity', g.carried.has(`asset:${symbol}`) ? `asset:${symbol}` : `deposit:${symbol}`);
-    const value = amountOf(deposit.maxAmount, g, 'liquidity', `deposit:${symbol}`);
+    const value = amountOf(deposit.maxAmount, { ...g, spends: deposit.asset, spendsOn: a.network, deposit: true }, 'liquidity', `deposit:${symbol}`);
     if (symbol === bound) cap = value; else otherMax = value;
   }
   if (otherMax === null) return ask(['amount'], m.otherTokenMaximum(other, bound), [], other);
@@ -2059,7 +2075,7 @@ function planCatalogLiquidity(a: CopilotLiquidityAction, g: Grounding, network: 
   const tokens = a.deposits.map(deposit => {
     const token = catalogToken(deposit.asset, network, g, 'liquidity', `deposit:${deposit.asset}` as CarriedField, 'ERC20', notes);
     return { symbol: token.asset.symbol, address: token.asset.address, decimals: token.asset.decimals, ether: token.ether,
-      amount: amountOf(deposit.maxAmount, g, 'liquidity', `deposit:${deposit.asset}` as CarriedField) };
+      amount: amountOf(deposit.maxAmount, { ...g, spends: deposit.asset, spendsOn: a.network, deposit: true }, 'liquidity', `deposit:${deposit.asset}` as CarriedField) };
   });
   if (tokens[0]!.address === tokens[1]!.address) reject('COPILOT_DUPLICATE_DEPOSIT', m.poolTokenOnce(tokens[0]!.symbol, tokens[1]!.symbol));
   const fee = a.feeTier ?? null;
@@ -2201,7 +2217,9 @@ function writtenAssetsKept(action: CopilotAction, g: Grounding): CopilotAction {
     // Native ETH on a lending step has its own question (Aave takes WETH, which the wallet must hold).
     if (lending && typed && /^weth$/i.test(typed) && /^(?:eth|ether)$/i.test(written)) continue;
     // "50 dólares em ETH, pagando com USDC": the currency says how much, and the token they pay with is written too.
-    if (fiatReference(written)) { if (!typed || !symbolNamed(text, typed)) out = { ...out, [key]: written }; continue; }
+    // "Deposit 500 reais and put it in Aave": the money was the funding's, which another call of this answer is, and says nothing of what the step spends.
+    const currency = fiatReference(written);
+    if (currency) { if ((!typed || !symbolNamed(text, typed)) && !(key !== 'outputAsset' && buysWith(currency) && purchaseBeside(g.beside)?.currency === currency.toLowerCase())) out = { ...out, [key]: written }; continue; }
     if (network === null || network === 'OTHER') continue;
     const identity = (value: string) => { const found = lookupAsset(networkOfCopilot(network).key, value); return found?.kind === 'FOUND' ? found.identity.symbol : null; };
     const known = identity(written);

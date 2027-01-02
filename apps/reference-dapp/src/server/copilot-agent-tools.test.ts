@@ -29,9 +29,9 @@ const set = (definitions: readonly Record<string, unknown>[]): CopilotExtraTools
 const extra = (surface: CopilotAgentSurface) => surface === 'WHATSAPP' ? undefined
   : combineExtraTools(publicMarketTools({}, async () => false), set(COPILOT_YIELD_TOOL_DEFINITIONS), set([COPILOT_BACKTEST_TOOL_DEFINITION]), set([COPILOT_PRICE_HISTORY_TOOL_DEFINITION]), set([ALLOCATION_BACKTEST_TOOL]), set([COPILOT_RISK_TOOL_DEFINITION]), set([COPILOT_KNOWLEDGE_TOOL_DEFINITION]), surface === 'WEB' ? set([COPILOT_NOTIFICATION_TOOL_DEFINITION]) : null);
 /** The first request of a turn, as the provider gets it. */
-async function first(surface: CopilotAgentSurface, options: { readonly lean: boolean; readonly toolkit?: boolean }) {
+async function first(surface: CopilotAgentSurface, options: { readonly lean: boolean; readonly toolkit?: boolean; readonly funds?: boolean }) {
   let sent = ''; const market = extra(surface);
-  await runCopilotAgent({ version: COPILOT_AGENT_VERSION, messages: [{ role: 'user', text: 'x' }] }, { settings: { model: 'm', temperature: null, maxOutputTokens: 100, reasoningEffort: null }, surface, leanStart: options.lean,
+  await runCopilotAgent({ version: COPILOT_AGENT_VERSION, messages: [{ role: 'user', text: 'x' }] }, { settings: { model: 'm', temperature: null, maxOutputTokens: 100, reasoningEffort: null }, surface, leanStart: options.lean, funds: options.funds ?? true,
     ...options.toolkit === false ? {} : { toolkit: copilotToolkitOf('PUBLIC_MAINNET', market ? { market } : {}) },
     transport: async ({ body }) => { sent = body; return { status: 200, body: JSON.stringify({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: 'x' }] }] }) }; } });
   const { instructions, tools } = JSON.parse(sent) as { instructions: string; tools: { name: string }[] };
@@ -51,15 +51,20 @@ describe.each(SURFACES)('the tools of %s', surface => {
   });
   it('do not lose what FloFi does for the person when the read-only toolkit is off', async () => {
     const { names } = await first(surface, { lean: true, toolkit: false });
-    expect(names).toEqual([...agentSurfaceTools(surface).map(tool => String(tool.name)), 'flofi_reference', 'propose_workflow_steps', ...surface === 'WEB' ? ['workflow_lifecycle'] : [], 'open_workflow_capabilities']);
+    expect(names).toEqual([...agentSurfaceTools(surface, true).map(tool => String(tool.name)), 'flofi_reference', 'propose_workflow_steps', ...surface === 'WEB' ? ['workflow_lifecycle'] : [], 'open_workflow_capabilities']);
     for (const name of names) expect(toolsOn(surface)).toContain(name);
   });
   it('are the only ones the instructions tell it to use', () => {
-    const told = copilotAgentInstructions(surface), everywhere = [...toolsOn('WEB'), ...toolsOn('TELEGRAM'), ...toolsOn('MCP')];
+    const told = copilotAgentInstructions(surface, true), everywhere = [...toolsOn('WEB'), ...toolsOn('TELEGRAM'), ...toolsOn('MCP')];
     // Named with the condition of being there, so it is told what to say without it.
     const conditional = ['get_notification_status'];
     for (const name of everywhere) if (new RegExp(`\\b${name}\\b`).test(told) && !conditional.includes(name)) expect(toolsOn(surface), name).toContain(name);
     for (const gone of ['propose_automation', 'manage_automation', 'show_guardians']) expect(told).not.toMatch(new RegExp(`\\b${gone}\\b`));
+  });
+  // BUILD-FLOFI-UNIVERSAL-ONRAMP-001: a deployment with no provider on offers no purchase with money, and says that there is none.
+  it('has no word of adding funds with money where no provider is on', async () => {
+    const off = await first(surface, { lean: true, funds: false }), on = await first(surface, { lean: true });
+    expect(off.names).not.toContain('add_funds'); expect(off.instructions).toContain('fiat on-ramps and off-ramps'); expect(off.instructions).not.toMatch(/PIX|add_funds/); expect(on.instructions).not.toContain('fiat on-ramps'); expect(on.names.includes('add_funds')).toBe(surface === 'WEB');
   });
 });
 
@@ -90,12 +95,18 @@ it('the public market reads of every surface: refused by the surface\'s own admi
 describe('what every request carries', () => {
   it.each(SURFACES)('%s stays under its ceiling, lean and opened', async surface => {
     setActiveNetworkScope('PUBLIC_MAINNET');
-    const lean = await first(surface, { lean: true }), opened = await first(surface, { lean: false });
+    const lean = await first(surface, { lean: true, funds: false }), opened = await first(surface, { lean: false, funds: false });
     expect(lean.size.instructions).toBeLessThan(CEILING[surface].instructions + AVALANCHE_ADDS.instructions); expect(lean.size.tools).toBeLessThan(CEILING[surface].lean + AVALANCHE_ADDS.lean); expect(opened.size.tools).toBeLessThan(CEILING[surface].opened + AVALANCHE_ADDS.opened);
     // A turn that starts lean still knows that a scheduled deposit is one of them.
     expect(String((lean.tools.find(tool => tool.name === 'open_workflow_capabilities') as unknown as { description: string }).description)).toContain('scheduled Aave deposits');
     // One prefix for every turn of a surface, so a provider can keep it.
     expect(opened.instructions).toBe(lean.instructions);
+  });
+  // BUILD-FLOFI-UNIVERSAL-ONRAMP-001: only where a provider of purchases with money is on. Without one a request is what it was, to the byte.
+  it.each(SURFACES)('%s with purchases on carries little more', async surface => {
+    setActiveNetworkScope('PUBLIC_MAINNET');
+    const off = await first(surface, { lean: true, funds: false }), on = await first(surface, { lean: true });
+    expect(on.size.instructions - off.size.instructions).toBeLessThan(surface === 'WEB' ? 620 : 120); expect(on.size.tools - off.size.tools).toBeLessThan(surface === 'WEB' ? 1_500 : 1);
   });
 });
 
@@ -141,7 +152,7 @@ describe.each([['OPENAI', true], ['ANTHROPIC', false]] as const)('the prefix %s 
   });
 });
 it('the fixed prefix does not depend on what this process has read: an official catalog that loads later changes nothing in it', async () => {
-  const text = async (catalogs: boolean) => { vi.resetModules(); const agent = await import('./copilot-agent'); (await import('../domain/network-scope')).setActiveNetworkScope('PUBLIC_MAINNET'); if (catalogs) (await import('../domain/intelligence/intelligence.test-harness')).registerFixtureCatalogs(); return SURFACES.map(agent.copilotAgentInstructions); };
+  const text = async (catalogs: boolean) => { vi.resetModules(); const agent = await import('./copilot-agent'); (await import('../domain/network-scope')).setActiveNetworkScope('PUBLIC_MAINNET'); if (catalogs) (await import('../domain/intelligence/intelligence.test-harness')).registerFixtureCatalogs(); return SURFACES.map(surface => agent.copilotAgentInstructions(surface)); };
   try { const cold = await text(false), warm = await text(true); expect(warm).toEqual(cold); expect(new Set(cold).size).toBe(3); } finally { vi.resetModules(); }
 });
 it('the capabilities of the registry reach the agent in fewer words and with nothing left out', () => {

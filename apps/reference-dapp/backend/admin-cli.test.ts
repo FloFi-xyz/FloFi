@@ -21,5 +21,7 @@ describe('BUILD-ADMIN-001 admin operator CLI', () => {
     expect(await cli(['list', '--tenant', 'Bad Tenant'])).toMatchObject({ code: 1, stderr: 'TENANT_ID_INVALID\n' });
     expect(await cli(['grant', '--tenant', 'default', '--admin', 'yes'])).toMatchObject({ code: 1, stderr: 'ARGUMENTS_INVALID\n' });
     expect(await cli(['list', '--tenant', 'default'], { DATABASE_URL: 'postgres://127.0.0.1:1/none' })).toMatchObject({ code: 1, stderr: 'DATABASE_ADMIN_OPERATIONS_URL_REQUIRED\n' });
+    // A migration runs with the role that may change the schema, and with no other.
+    expect(await cli(['ramp-migrate', '--tenant', 'default'], { DATABASE_ADMIN_OPERATIONS_URL: 'postgres://127.0.0.1:1/none' })).toMatchObject({ code: 1, stderr: 'DATABASE_MIGRATION_URL_REQUIRED\n' });
   });
 });

@@ -4,7 +4,8 @@
  * It names the operation in closed fields and its part of the turn is over: FloFi reads, checks, does and answers where the person is (`domain/account-actions.ts`). No name, address, plan or result
  * comes back here. They stand beside the other tools of the person's own data, so both providers have them from the first round, and are read by `readAccountCall`.
  */
-import { ACCOUNT_PAGES, ACCOUNT_TOOL_NAMES, PLAN_OPS, RECIPIENT_OPS, SETTING_OPS, SETTING_VALUES, WALLET_OPS, type AccountToolName } from '../domain/account-actions';
+import { ACCOUNT_PAGES, ACCOUNT_TOOL_NAMES, FUNDS_TOOL_NAME, PLAN_OPS, RECIPIENT_OPS, SETTING_OPS, SETTING_VALUES, WALLET_OPS, type AccountToolName } from '../domain/account-actions';
+import { FUNDS_CURRENCIES, FUNDS_DIRECTIONS, FUNDS_METHODS, FUNDS_NETWORKS } from '../domain/funds-ask';
 import { SAVED_RECIPIENT_ECOSYSTEMS } from '../domain/saved-recipients';
 
 type Property = Readonly<Record<string, unknown>>;
@@ -34,3 +35,9 @@ export const ACCOUNT_TOOLS: readonly Readonly<Record<string, unknown>>[] = Objec
 export const ACCOUNT_INSTRUCTION = `- The user's own account (contacts, wallets, saved plans, notifications, language and theme, activity, the pages of the app): ${ACCOUNT_TOOL_NAMES.join(', ')} do what they ask; call the one that fits at once. `
   + 'FloFi finds what it is about, asks for what is missing, does it or shows the button for it. You receive nothing: never say it was done, and never guess a name, an address or which one they mean. '
   + 'A contact\'s marker, such as [#1], goes back as it is. What needs a private key or a seed phrase is on a page: open_page.';
+/** BUILD-FLOFI-UNIVERSAL-ONRAMP-001: buying with the money of a country. It is given to a model only where a provider is on, with the paragraph under it. */
+export const FUNDS_TOOL = tool(FUNDS_TOOL_NAME, 'Money from outside their wallet: depositing reais, or paying with PIX, a card or a bank to receive crypto, or the way back. Not for what they already hold, and not for a token said by its value ("buy $50 of ETH"): that is a step of a workflow.', {
+  op: oneOf(FUNDS_DIRECTIONS, 'ADD: money in. WITHDRAW: crypto back to money.'), amount: text('The money they pay, as plain digits (1000, 50.25). Leave it out when they gave none, or gave an amount of crypto.'), currency: oneOf(FUNDS_CURRENCIES, 'Only when they said it. "reais" and R$ are BRL.'),
+  method: oneOf(FUNDS_METHODS, 'Only when they said it.'), asset: text('The crypto they want, as its symbol, only when they named it.'), network: oneOf(FUNDS_NETWORKS, 'Only when they named it.') });
+export const FUNDS_INSTRUCTION = `- Adding funds with money ("quero depositar 500 reais", "buy USDC with PIX"): call ${FUNDS_TOOL_NAME} at once. FloFi checks what is available and shows the button. Nothing is paid by it, so never say that it was paid or that it arrived. `
+  + 'When they also say what to do with it ("e aplicar na Aave"), that is a second step: propose it in the same turn with its workflow tool and no amount, because the money is not the amount of crypto that arrives.';
