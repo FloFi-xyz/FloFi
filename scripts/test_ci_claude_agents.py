@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -356,6 +357,22 @@ class LifecycleLedger(Repository):
         start, stop = self.ledger()
         self.assertEqual((start["head"], stop["head"], stop["dirty"]), (head, head, True))  # fixture has untracked files
 
+    def test_the_review_hand_off_is_readable_and_leaves_the_commit_clean(self):
+        git = lambda *args: subprocess.run(["git", "-c", "user.email=f@example.invalid", "-c", "user.name=f", *args], cwd=self.root, check=True)
+        git("add", "-A")
+        git("commit", "-qm", "x")
+        self.assertIs(hooks.worktree_state(self.root)["dirty"], False)
+        (self.root / hooks.HANDOFF).mkdir()
+        (self.root / hooks.HANDOFF / "security.diff").write_text("diff\n")
+        self.assertIs(hooks.worktree_state(self.root)["dirty"], False)
+        self.assertIsNone(self.guard("Read", file_path=f"{hooks.HANDOFF}/security.diff"))
+        for path in (f"{hooks.HANDOFF}-2/a.diff", f"src/{hooks.HANDOFF}/a.diff", "src/new.ts"):  # only that one folder
+            with self.subTest(path=path):
+                (self.root / path).parent.mkdir(exist_ok=True)
+                (self.root / path).write_text("x\n")
+                self.assertIs(hooks.worktree_state(self.root)["dirty"], True)
+                (self.root / path).unlink()
+
     def test_hook_scope_matches_guard_and_never_records_build_label(self):
         import agent_guard
         subprocess.run(["git", "add", "CLAUDE.md"], cwd=self.root, check=True)
@@ -449,14 +466,78 @@ class ProjectWiring(unittest.TestCase):
 
     def test_settings_route_every_hook_to_an_implemented_mode(self):
         settings = json.loads((HOOK.parents[1] / "settings.json").read_text())
+        script = "${CLAUDE_PROJECT_DIR}/.claude/hooks/flofi_agent_hooks.py"
         for event, groups in settings["hooks"].items():
             for group in groups:
                 for hook in group["hooks"]:
-                    self.assertEqual((hook["type"], hook["command"]), ("command", "python3"))
-                    self.assertEqual(hook["args"], ["-I", "${CLAUDE_PROJECT_DIR}/.claude/hooks/flofi_agent_hooks.py",
-                                                    "guard" if event == "PreToolUse" else "record"])
+                    self.assertEqual(hook["type"], "command")
+                    if event != "PreToolUse":
+                        self.assertEqual((hook["command"], hook["args"]), ("python3", ["-I", script, "record"]))
         guard = settings["hooks"]["PreToolUse"][0]
         self.assertEqual((guard["matcher"], guard["hooks"][0]["onFailure"]), ("*", "block"))
+        self.assertEqual((guard["hooks"][0]["command"], guard["hooks"][0]["args"][0], guard["hooks"][0]["args"][-1]), ("sh", "-c", script))
+
+
+class GuardDispatch(unittest.TestCase):
+    """The PreToolUse command exactly as the settings hold it. Any exit but 0 blocks the call (`onFailure: block`)."""
+
+    MAIN = {"session_id": SESSION, "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "git push"}}
+
+    def setUp(self):
+        scratch = self.enterContext(tempfile.TemporaryDirectory())
+        self.shell_only = Path(scratch, "bin")
+        self.shell_only.mkdir()
+        for name in ("sh", "cat"):
+            (self.shell_only / name).symlink_to(shutil.which(name))
+        self.hook = json.loads((HOOK.parents[1] / "settings.json").read_text())["hooks"]["PreToolUse"][0]["hooks"][0]
+
+    def run_hook(self, event, root=HOOK.parents[2], path=None):
+        args = [arg.replace("${CLAUDE_PROJECT_DIR}", str(root)) for arg in self.hook["args"]]
+        env = {**os.environ, "FLOFI_AGENT_TELEMETRY": "off", **({"PATH": str(path)} if path else {})}
+        return subprocess.run([self.hook["command"], *args], input=event if isinstance(event, str) else json.dumps(event), text=True,
+                              capture_output=True, timeout=15, env=env)
+
+    def broken(self):
+        return {"no hook file": {"root": "/nonexistent"}, "no python": {"path": self.shell_only}}
+
+    def test_an_administrative_failure_never_blocks_the_main_session(self):
+        # Text that looks like a reviewer's event is escaped inside a value, and a key that only ends like one is not one.
+        quoted = {**self.MAIN, "tool_input": {"command": json.dumps({"agent_type": "flofi-swap"})}}
+        spawning = {**self.MAIN, "tool_name": "Agent", "tool_input": {"subagent_type": "flofi-swap", "prompt": "x"}}
+        large = {**self.MAIN, "tool_name": "Write", "tool_input": {"content": "é\"\n\\" * 200_000}}
+        for case, where in {"healthy": {}, **self.broken()}.items():
+            for event in (self.MAIN, quoted, spawning, large):
+                with self.subTest(case=case, tool=event["tool_name"]):
+                    result = self.run_hook(event, **where)
+                    self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+
+    def test_a_subagent_is_never_allowed_by_a_guard_that_cannot_answer(self):
+        for identity in ({"agent_type": "flofi-security", "agent_id": "a1"}, {"agent_type": "flofi-security"}, {"agent_id": "a1"},
+                         {"agent_type": "Explore", "agent_id": "a1"}):
+            for tool, tool_input in (("Bash", {"command": "git push"}), ("Read", {"file_path": "AGENTS.md"}), ("Edit", {"file_path": "a"})):
+                # The identity may come before or after the tool's fields.
+                for event in ({**self.MAIN, **identity, "tool_name": tool, "tool_input": tool_input},
+                              {**identity, **self.MAIN, "tool_name": tool, "tool_input": tool_input}):
+                    for case, where in self.broken().items():
+                        with self.subTest(identity=identity, tool=tool, case=case):
+                            self.assertNotEqual(self.run_hook(event, **where).returncode, 0)
+
+    def test_a_working_guard_still_decides_every_reviewer_call(self):
+        reviewer = {**self.MAIN, "agent_type": "flofi-security", "agent_id": "a1"}
+        for tool, tool_input, denied in [("Bash", {"command": "git status"}, True), ("Edit", {"file_path": "AGENTS.md"}, True),
+                                         ("Read", {"file_path": "/etc/hostname"}, True), ("Read", {"file_path": ".env.local"}, True),
+                                         ("Read", {"file_path": "AGENTS.md"}, False), ("SubagentHandback", {"message": "report"}, False)]:
+            with self.subTest(tool=tool, tool_input=tool_input):
+                result = self.run_hook({**reviewer, "tool_name": tool, "tool_input": tool_input})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual('"permissionDecision": "deny"' in result.stdout, denied)
+        explore = self.run_hook({**self.MAIN, "agent_type": "Explore", "agent_id": "a1"})
+        self.assertEqual((explore.returncode, explore.stdout), (0, ""))
+
+    def test_input_that_names_nobody_is_refused(self):
+        for body in ("", "{broken", "[]", "{}", '{"session_id":"s"}'):
+            with self.subTest(body=body):
+                self.assertEqual(self.run_hook(body).returncode, 2)
 
 
 class OfflineProbe(unittest.TestCase):

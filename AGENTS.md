@@ -73,12 +73,14 @@ financial facts, risks and consent visible and precise before each decision.
 ## Review
 
 - One round per stable scope: the reviewers the impact report requires, in parallel,
-  three at most, no grandchildren. Always include flofi-workflow and the changed
+  at most three running, no grandchildren. Always include flofi-workflow and the changed
   actions for shared financial core, flofi-security for authorization or identity,
   and affected channel, MCP and developer boundaries. Otherwise UI needs only
   flofi-frontend-ux and plain text none. Instruction files (AGENTS.md, CLAUDE.md,
   docs/SCOPE_GUARD.md and nested ones) are governance, not plain text: they always
-  need every reviewer the impact report requires.
+  need every reviewer the impact report requires. It reads their changed lines:
+  infrastructure and security for any edit, the specialist of each authority they
+  name, and all of them when it cannot tell.
 - Reviews are read-only. Confirm a finding before fixing it, follow up only on it.
   Main owns shared files and integrates.
 

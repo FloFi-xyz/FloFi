@@ -70,11 +70,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
+            "command": "sh",
             "args": [
-              "-I",
-              "${CLAUDE_PROJECT_DIR}/.claude/hooks/flofi_agent_hooks.py",
-              "guard"
+              "-c",
+              "event=$(cat)\ncase $event in\n*'\"agent_type\"'*|*'\"agent_id\"'*) printf %s \"$event\" | python3 -I \"$1\" guard ;;\n'{'*'\"tool_name\"'*'}') ;;\n*) echo 'FloFi review guard: unreadable hook input' >&2; exit 2 ;;\nesac",
+              "flofi-review-guard",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/flofi_agent_hooks.py"
             ],
             "timeout": 10,
             "onFailure": "block"

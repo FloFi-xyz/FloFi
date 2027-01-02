@@ -31,6 +31,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNS = ".claude/flofi-agent-runs"
+HANDOFF = ".flofi-review"  # main's untracked diffs for the specialists: readable, never part of the reviewed commit
 SAFE_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 SAFE_AGENT = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
 REVIEW_TOOLS = {"Read"}  # specialists have no shell, search or write tools
@@ -362,7 +363,7 @@ def worktree_state(root=ROOT):
         except (OSError, subprocess.SubprocessError):
             return None
         return result.stdout if result.returncode == 0 else None
-    head, status = git("rev-parse", "HEAD"), git("status", "--porcelain", "--untracked-files=all")
+    head, status = git("rev-parse", "HEAD"), git("status", "--porcelain", "--untracked-files=all", "--", ".", f":(exclude){HANDOFF}")
     head = head.strip() if head else ""
     return {"head": head if re.fullmatch(r"[0-9a-f]{40}", head) else None,
             "dirty": None if status is None else bool(status.strip())}

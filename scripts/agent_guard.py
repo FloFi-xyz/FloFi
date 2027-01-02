@@ -34,6 +34,9 @@ DOMAINS = tuple("flofi-" + name for name in (
 CLAUDE_SETTINGS = ".claude/settings.json"
 CLAUDE_HOOK = ".claude/hooks/flofi_agent_hooks.py"
 CLAUDE_RUNS = ".claude/flofi-agent-runs"
+# Main's untracked diffs for the specialists. Not part of a revision, so they neither select a reviewer nor make the reviewed commit unclean.
+# `check` refuses the folder until it is deleted, tracked or not.
+REVIEW_HANDOFF = ".flofi-review"
 CLAUDE_AGENTS = frozenset(f".claude/agents/{domain}.md" for domain in DOMAINS)
 CLAUDE_FILES = CLAUDE_AGENTS | {CLAUDE_SETTINGS, CLAUDE_HOOK}
 # Specialists have no shell: Read is their only tool. Main runs every command for them.
@@ -45,9 +48,18 @@ CLAUDE_FRONTMATTER = {"tools": "Read", "model": "inherit",
 _HOOK_ARGS = ["-I", "${CLAUDE_PROJECT_DIR}/" + CLAUDE_HOOK]
 _RECORD = [{"hooks": [{"type": "command", "command": "python3", "args": _HOOK_ARGS + ["record"], "timeout": 10}]}]
 _RECORD_BASH = [{"matcher": "Bash", **_RECORD[0]}]
+# Claude Code marks a subagent's event, and a session started as an agent, with these keys. Quotes inside a value are escaped, so text never
+# looks like one. Without them it is the main session, which goes on without Python or the hook file. Any other event needs the guard to answer.
+CLAUDE_GUARD_DISPATCH = """event=$(cat)
+case $event in
+*'"agent_type"'*|*'"agent_id"'*) printf %s "$event" | python3 -I "$1" guard ;;
+'{'*'"tool_name"'*'}') ;;
+*) echo 'FloFi review guard: unreadable hook input' >&2; exit 2 ;;
+esac"""
 CLAUDE_SETTINGS_CONTENT = {"hooks": {
     "SessionStart": _RECORD, "SubagentStart": _RECORD, "SubagentStop": _RECORD, "SessionEnd": _RECORD,
-    "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "python3", "args": _HOOK_ARGS + ["guard"],
+    "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "sh",
+                                               "args": ["-c", CLAUDE_GUARD_DISPATCH, "flofi-review-guard", _HOOK_ARGS[1]],
                                                "timeout": 10, "onFailure": "block"}]}],
     "PostToolUse": _RECORD_BASH, "PostToolUseFailure": _RECORD_BASH,
 }}
@@ -64,10 +76,24 @@ BOUNDARIES = frozenset({"flofi-security", "flofi-workflow", "flofi-wallet-execut
 TEST_PATH = re.compile(r"(?:\.(?:test|spec|test-harness)\.[^/]+$|^scripts/test_.*\.py$|^tests/|/(?:test|e2e|test-utils)/)")
 MAX_CONCURRENT_REVIEWS = 3
 LEDGER_LIMIT = 1 << 20  # the hook stops appending at this size
-# Instruction files change how work is done, not a product domain: their owner and security review the edit. An earlier review never survives
-# one (`unchanged_review`). The manifest is compared with its base revision instead.
+# Instruction files change how work is done, not a product domain: their owner and security review every edit, and the specialists whose
+# authority its changed lines name. An edit whose reach cannot be read selects every module. An earlier review never survives one
+# (`unchanged_review`). The manifest is compared with its base revision instead.
 GOVERNANCE_PATHS = frozenset({"AGENTS.md", "CLAUDE.md", "docs/SCOPE_GUARD.md"})
+INSTRUCTION_NAMES = frozenset({"AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "CLAUDE.local.md"})
 GOVERNANCE_REVIEWERS = ("flofi-infrastructure-ci", "flofi-security")
+# English and Portuguese stems. Wide on purpose: a word too many costs one review, a word too few loses it.
+INSTRUCTION_TOPICS = {name: re.compile(rf"\b(?:{stems})", re.I) for name, stems in {
+    "flofi-workflow": r"financ|money|dinheiro|funds?\b|fundos?\b|amount|valor|asset|ativo|balance|saldo|swap|bridge|lend|borrow|liquidity|transfer"
+                      r"|transa[cç]|execut|simulat|simula[cç]|reconcil|recover|recupera|mainnet|protocol|recipient|workflow",
+    "flofi-wallet-execution": r"wallet|carteira|sign(?:s|ed|ing|atures?|er)?\b|assin|custod|approv|aprov|authoriz|autoriz|transa[cç]"
+                              r"|execut|mainnet|seed|private key|delegat|automation wallet",
+    "flofi-data-privacy": r"privac|privad|personal|pessoa[il]|tenant|isola|consent|retention|reten[cç]|delet|database|postgres"
+                          r"|migrat|migra[cç]|telemetry|contact|contato",
+    "flofi-payments-billing": r"fees?\b|taxas?\b|billing|payment|pagament|charg|cobran|pric(?:e|ing)",
+}.items()}
+# Claude Code loads `@path` from an instruction file, so the changed line alone does not show what it brings.
+INSTRUCTION_IMPORT = re.compile(r"(?<![\w`])@[\w./~-]+")
 MANIFEST_DIFF_KEYS = frozenset({"modules", "suites", "requiredUnitSuites", "requiredPostgresSuites"})
 MANIFEST_OWNER = "flofi-infrastructure-ci"
 # A domain selected only for these reasons is a dependency-only reviewer; any other reason makes it must-review. `review` expects every
@@ -327,7 +353,8 @@ def validate(data, paths, root=ROOT):
     missing = set(DOMAINS) - {"flofi-infrastructure-ci"} - required_domains
     if missing:
         errors.append(f"Domains without required unit regressions: {sorted(missing)}")
-    actual = {path for path in paths if maintained(path)}
+    errors.extend(f"{path}: delete the review hand-off before staging" for path in paths if path.split("/")[0] == REVIEW_HANDOFF)
+    actual = {path for path in paths if maintained(path) and path.split("/")[0] != REVIEW_HANDOFF}
     for path in sorted(actual - set(owned)):
         errors.append(f"Unmapped maintained source: {path}")
     for path in sorted(set(owned) - actual):
@@ -343,6 +370,69 @@ def previous_manifest(revision, root=ROOT):
     except (OSError, ValueError, subprocess.CalledProcessError):
         return None
     return data if isinstance(data, dict) else None
+
+
+def is_instruction(path):
+    return path in GOVERNANCE_PATHS or PurePosixPath(path).name in INSTRUCTION_NAMES
+
+
+def is_role(path):
+    return path.startswith((".codex/agents/", ".claude/agents/"))
+
+
+def codex_role(path):
+    return f".codex/agents/{PurePosixPath(path).stem}.toml"
+
+
+def governance_texts(revision, changed, root=ROOT):
+    """(base text, working text) of each changed instruction or role file, and of the Codex role behind a changed twin.
+
+    "" where the file does not exist, None where it cannot be read.
+    """
+    paths = {path for path in changed if is_instruction(path) or is_role(path)}
+    paths |= {codex_role(path) for path in paths if is_role(path)}
+    texts = {}
+    for path in sorted(paths):
+        try:
+            entry = subprocess.check_output(["git", "ls-tree", "-z", revision, "--", path], cwd=root, stderr=subprocess.DEVNULL).decode()
+            if entry and not entry.startswith("100"):
+                raise ValueError("not a regular file")
+            before = subprocess.check_output(["git", "show", f"{revision}:{path}"], cwd=root,
+                                             stderr=subprocess.DEVNULL).decode() if entry else ""
+            target = root / path
+            if target.is_symlink() or target.exists() and not target.is_file():
+                raise ValueError("not a regular file")
+            texts[path] = (before, target.read_bytes().decode() if target.exists() else "")
+        except (OSError, ValueError, subprocess.CalledProcessError):  # includes UnicodeDecodeError
+            texts[path] = None
+    return texts
+
+
+def changed_lines(before, after):
+    return [line[1:] for line in difflib.ndiff(before.splitlines(), after.splitlines()) if line[:1] in "+-"]
+
+
+def instruction_reviewers(pair):
+    """(specialists the changed lines name, None), or (None, why) when the reach of the edit is unknown."""
+    if pair is None:
+        return None, "its text is unreadable"
+    lines = changed_lines(*pair)
+    if any(INSTRUCTION_IMPORT.search(line) for line in lines):
+        return None, "it changes an import"
+    return {name for name, stems in INSTRUCTION_TOPICS.items() if any(stems.search(line) for line in lines)}, None
+
+
+def shared_role_edit(path, texts):
+    """True when a role file changed only in what all 19 share: the Codex preamble, or the generated text around an unchanged role."""
+    codex = codex_role(path)
+    if not texts.get(path) or not texts.get(codex):
+        return False
+    try:
+        before, after = (tomllib.loads(text) for text in texts[codex])
+        own = [(agent["name"], agent["description"], codex_contract(agent)[1]) for agent in (before, after)]
+        return own[0] == own[1] and (path == codex or path in CLAUDE_AGENTS and texts[path][1] == claude_agent_text(after))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
 
 
 def _module_index(manifest):
@@ -420,8 +510,9 @@ def _record_change(before, after, suites):
     return {**change, **({"suiteContracts": contracts} if contracts else {})}
 
 
-def _selection(data, changed, previous=None):
+def _selection(data, changed, previous=None, texts=None):
     """The review plan, and per touched module why it is touched (read by the focused domain report)."""
+    texts = texts or {}
     owners = {path: module for module in data["modules"] for path in module["sources"]}
     modules, domains, suites, unmapped, reasons, touched, blanket, manifest = {}, set(), set(), [], {}, {}, [], None
 
@@ -444,6 +535,8 @@ def _selection(data, changed, previous=None):
             row[key].add(value)
 
     tests, unlinked, direct, core = set(), set(), set(), set()
+    # A governance suite tests the repository's own tooling. With a reviewed assignment it is no regression of the modules that cite it.
+    tooling = {suite["path"] for suite in data["suites"].values() if suite.get("stage") == "governance" and suite.get("reviewers")}
     for path in changed:
         # A skill's guidance is reviewed with its digest-bearing manifest.
         source = path.removesuffix("SKILL.md") + "skill.json" if path.startswith("skills/") and path.endswith("/SKILL.md") else path
@@ -464,10 +557,15 @@ def _selection(data, changed, previous=None):
                     affected = [owners[sibling]]
                 else:
                     mark([MANIFEST_OWNER], "unlinked test")
-        if path.endswith(("/AGENTS.md", "/CLAUDE.md")):
-            blanket.append("nested governance change")
-        if path in GOVERNANCE_PATHS:
-            mark(GOVERNANCE_REVIEWERS, "governance change")
+        shared_role = is_role(path) and shared_role_edit(path, texts)
+        if is_instruction(path) or shared_role:
+            mark(GOVERNANCE_REVIEWERS, "shared role contract" if shared_role else "governance change")
+            named, unknown = instruction_reviewers(texts.get(path))
+            if unknown:
+                # Never under-select silently: the reason every module is selected travels with each domain.
+                blanket.append(f"instruction fallback: {path}: {unknown}")
+            else:
+                mark(named, "named by the changed instructions")
         elif path == MANIFEST:
             delta, fallback = manifest_delta(previous, data)
             if delta is None:
@@ -488,7 +586,7 @@ def _selection(data, changed, previous=None):
                         suites.update(suite for suite in record["suites"] if suite in data["suites"])
                     modules[key] = records[-1]
                     touch(records, "manifest", _record_change(row["before"], row["after"], delta["suites"]))
-        if path.startswith((".codex/agents/", ".claude/agents/")):
+        if is_role(path) and not shared_role:
             domain = PurePosixPath(path).stem
             mark([domain if domain in DOMAINS else "flofi-infrastructure-ci", "flofi-infrastructure-ci"],
                  "agent definition")
@@ -503,9 +601,11 @@ def _selection(data, changed, previous=None):
                     mark(module["dependencies"], "dependency")
                     if module.get("sharedFinancialCore"):
                         mark(SHARED_CORE_DOMAINS, "shared financial core")
+                elif path in tooling:
+                    mark(["flofi-security"], "suite boundary")
                 else:
                     mark(BOUNDARIES.intersection(module["dependencies"]), "dependency")
-                if module.get("sharedFinancialCore"):
+                if module.get("sharedFinancialCore") and path not in tooling:
                     mark(["flofi-workflow", "flofi-security", "flofi-wallet-execution"], "financial regression")
                 suites.update(key for key in module["suites"] if data["suites"][key]["path"] == path)
             else:
@@ -539,20 +639,21 @@ def _selection(data, changed, previous=None):
     return plan, {"touched": touched, "blanket": list(dict.fromkeys(blanket))}
 
 
-def impact(data, changed, previous=None):
+def impact(data, changed, previous=None, texts=None):
     """Specialists to ask for these changed paths.
 
     `previous` is the base revision's manifest. With it, a coverage.json edit selects only the module records that
     differ; without it (or when the difference cannot be bounded) every module is selected and the reasons say so.
+    `texts` is `governance_texts`: without an instruction file's text, that file selects every module too.
     """
-    return _selection(data, changed, previous)[0]
+    return _selection(data, changed, previous, texts)[0]
 
 
 def review_tier(plan, domain):
     return next((tier for tier, names in plan.get("tiers", {}).items() if domain in names), None)
 
 
-def domain_contract(data, domain, changed=None, focused=False, previous=None):
+def domain_contract(data, domain, changed=None, focused=False, previous=None, texts=None):
     """One domain's live view of coverage.json, shared by its Codex and Claude roles.
 
     Without `changed` this is the whole inventory. With it, the complete contract plus the changed paths; `focused`
@@ -577,7 +678,7 @@ def domain_contract(data, domain, changed=None, focused=False, previous=None):
         })
     if changed is None:
         return result
-    plan, detail = _selection(data, changed, previous)
+    plan, detail = _selection(data, changed, previous, texts)
     owners = {path: module for module in data["modules"] for path in module["sources"]}
     suite_paths = {data["suites"][suite]["path"] for suite in suite_ids}
     paths = {
@@ -787,7 +888,7 @@ def unchanged_review(data, plan, domain, start, head, root=ROOT):
     # Changes to selection rules, inventory, build inputs or guidance are conservative invalidators.
     if paths & (GOVERNANCE_PATHS | {"skills/registry.json", CLAUDE_HOOK, CLAUDE_SETTINGS, ".codex/config.toml",
                                     "scripts/agent_guard.py", "scripts/skill_registry.py"}) or any(
-            PurePosixPath(path).name in {"AGENTS.md", "CLAUDE.md",
+            PurePosixPath(path).name in INSTRUCTION_NAMES | {
                 "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.json", "vitest.config.ts"}
             for path in paths):
         return False
@@ -915,7 +1016,8 @@ def review_summary(data, plan, runs, skips=None, reports=(), root=ROOT, streams=
         failed = sorted({a["error"] for a in seen if a["status"] == "failed"})
         reviews = [a["review"] for a in done if isinstance(a["review"], dict)]
         status = ("completed" if done else "failed" if failed else "incomplete" if seen
-                  else "skipped" if domain in skips else "optional" if domain in plan.get("optional", []) else "not-invoked")
+                  else "skipped" if domain in skips else "optional" if domain in plan.get("optional", [])
+                  else "not-invoked" if runs else "not-observed")
         reviewed = sorted({commit_label(a) for a in done})
         clean = [a for a in done if a.get("start") and a.get("start") == a.get("stop")
                  and a.get("startDirty") is False and a.get("stopDirty") is False
@@ -939,6 +1041,8 @@ def review_summary(data, plan, runs, skips=None, reports=(), root=ROOT, streams=
             problems.append(f"{domain}: started without a recorded completion (failed, interrupted or still running)")
         elif status == "not-invoked":
             problems.append(f"{domain}: expected specialist not invoked and no skip justification")
+        elif status == "not-observed":
+            problems.append(f"{domain}: no Claude session to observe this review; record it in the PR")
         if done and not reviews:
             problems.append(f"{domain}: completed without a valid FLOFI_REVIEW_RESULT")
         if any(review.get("result") == "blocked" for review in reviews):
@@ -973,7 +1077,8 @@ def review_summary(data, plan, runs, skips=None, reports=(), root=ROOT, streams=
         warnings.append(f"Earlier gate failures later passed: {', '.join(superseded)}")
     problems.extend(f"Recorded gate failed: {describe(key)}" for key, ok in sorted(latest.items()) if ok is False)
     try:
-        status = subprocess.run(["git", "--no-optional-locks", "status", "--porcelain", "--untracked-files=all"], cwd=root,
+        status = subprocess.run(["git", "--no-optional-locks", "status", "--porcelain", "--untracked-files=all", "--", ".",
+                                 f":(exclude){REVIEW_HANDOFF}"], cwd=root,
                                 capture_output=True, text=True, timeout=10)
         dirty_now = status.stdout.strip() if status.returncode == 0 else None
     except (OSError, subprocess.SubprocessError):
@@ -1140,7 +1245,8 @@ def changed_paths(base, root=ROOT, *, include_renamed_sources=False):
     merge_base = subprocess.check_output(["git", "merge-base", "HEAD", base], cwd=root, text=True).strip()
     rename_options = ["--no-renames"] if include_renamed_sources else []
     changed = subprocess.check_output(["git", "diff", *rename_options, "--name-only", "-z", merge_base], cwd=root).decode().split("\0")
-    changed += subprocess.check_output(["git", "ls-files", "--others", "--exclude-standard", "-z"], cwd=root).decode().split("\0")
+    changed += subprocess.check_output(["git", "ls-files", "--others", "--exclude-standard", "-z", "--", ".", f":(exclude){REVIEW_HANDOFF}"],
+                                       cwd=root).decode().split("\0")
     return merge_base, sorted(set(filter(None, changed)))
 
 
@@ -1242,12 +1348,13 @@ def main():
         merge_base, changed = changed_paths(args.base, include_renamed_sources=True) if args.base else (None, None)
         # Only a manifest edit needs the base revision's manifest; an unreadable one selects every module.
         previous = previous_manifest(merge_base) if changed and MANIFEST in changed else None
+        texts = governance_texts(merge_base, changed or [])
         if args.command == "domain":
-            contract = domain_contract(data, args.result_file, changed, focused=not args.full, previous=previous)
+            contract = domain_contract(data, args.result_file, changed, focused=not args.full, previous=previous, texts=texts)
             skills = skill_selection(changed or [], args.result_file)
             print(json.dumps({**contract, **({"skills": skills} if skills is not None else {})}, indent=2))
             return 0
-        result = impact(data, changed, previous)
+        result = impact(data, changed, previous, texts)
         if args.command == "impact":
             skills = skill_selection(changed)
             print(json.dumps({**result, **({"skills": skills} if skills is not None else {})}, indent=2))
@@ -1270,9 +1377,8 @@ def main():
         streams = {}
         for path in args.stream_json:
             streams.update(stream_sessions(Path(path).read_text()))
-        sessions = list(dict.fromkeys(args.session or sorted(streams) or [os.environ.get("CLAUDE_CODE_SESSION_ID", "")]))
-        if not all(sessions):
-            parser.error("review requires --session when CLAUDE_CODE_SESSION_ID is not set")
+        # Codex has no Claude ledger: the report still lists the reviewers and gaps, and observes none of them.
+        sessions = list(dict.fromkeys(filter(None, args.session or sorted(streams) or [os.environ.get("CLAUDE_CODE_SESSION_ID")])))
         skips = dict(item.split("=", 1) for item in args.skip if "=" in item and item.split("=", 1)[1].strip())
         if len(skips) != len(args.skip) or set(skips) - set(DOMAINS):
             parser.error("--skip takes DOMAIN=REASON with a known domain and a non-empty reason")
