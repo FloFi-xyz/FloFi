@@ -135,9 +135,10 @@ const WAIT_MS = 1_500;
 
 /** The panel of the Agents page, and then the rest of the page in the place it keeps. `connected`: a wallet is, whether or not it was verified. */
 export function StrategiesFirst({ strategies, connected, children }: { readonly strategies: Strategies; readonly connected: boolean; readonly children: ReactNode }) {
-  const [waited, setWaited] = useState(false), known = strategies.view !== null || strategies.code !== null || !strategies.expected;
-  useEffect(() => { if (known) return; const timer = setTimeout(() => setWaited(true), WAIT_MS); return () => clearTimeout(timer); }, [known]);
-  return <>{(known || waited) && <StrategiesSection strategies={strategies} connected={connected}/>}<div className={styles.after} data-held={!known && !waited || undefined}>{children}</div></>;
+  const [waited, setWaited] = useState(false), answered = strategies.view !== null || strategies.code !== null, waits = !answered && strategies.expected;
+  useEffect(() => { if (!waits) return; const timer = setTimeout(() => setWaited(true), WAIT_MS); return () => clearTimeout(timer); }, [waits]);
+  // Where nobody is known the panel comes with an answer or not at all: a title that goes away again is no answer.
+  return <>{(answered || waits && waited) && <StrategiesSection strategies={strategies} connected={connected}/>}<div className={styles.after} data-held={waits && !waited || undefined}>{children}</div></>;
 }
 export function StrategiesSection({ strategies: { view, read, code, busy, retry }, connected }: { readonly strategies: Strategies; readonly connected: boolean }) {
   const { t, language } = useLocale(), id = useId(), section = useRef<HTMLElement>(null), list = view?.strategies ?? [], problem = code === null ? null : strategiesProblem(code, t, language), none = view && read ? noStrategy(view, connected) : null, drawn = list.length > 0;

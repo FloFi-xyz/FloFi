@@ -56,7 +56,7 @@ describe('the panel of the Agents page', () => {
 });
 it('what follows the panel keeps its place out of sight until the first answer, and never where nobody is known', () => {
   const page = (value: StrategiesView | null, expected: boolean) => renderToStaticMarkup(<StrategiesFirst connected={expected} strategies={{ view: value, read: value !== null, code: null, busy: false, expected, retry: () => undefined }}><p>Connect an agent</p></StrategiesFirst>);
-  const waiting = page(null, true); expect(waiting).toContain('data-held="true"><p>Connect an agent</p>'); expect(waiting).not.toContain('Strategies'); expect(page(view([eth]), true)).not.toContain('data-held'); expect(page(null, false)).not.toContain('data-held');
+  const waiting = page(null, true); expect(waiting).toContain('data-held="true"><p>Connect an agent</p>'); expect(waiting).not.toContain('Strategies'); expect(page(view([eth]), true)).not.toContain('data-held'); const nobody = page(null, false); expect(nobody).not.toContain('data-held'); expect(nobody).not.toContain('Strategies');
 });
 it('side by side, each also says its return for the time its money was in', () => {
   const text = plain(renderToStaticMarkup(<StrategyRows strategies={[eth, sol]} compared/>)); expect(text.match(/For the time invested: [+−]\d+\.\d\d%/g)).toHaveLength(2); expect(plain(renderToStaticMarkup(<StrategyRows strategies={[eth]}/>))).not.toContain('For the time invested:');
