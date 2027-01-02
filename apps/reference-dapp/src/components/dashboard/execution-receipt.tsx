@@ -56,6 +56,7 @@ export function ExecutionReceipt({ view, execute, conversation = null, elsewhere
   const sent = receipt.values.filter(row => ['You sent', 'You supplied', 'Configured amount'].includes(row.label));
   // A page of its own: the address of a conversation is read once per document (`appv2/shell.tsx`).
   const resume = conversation && resumableRecord(view) ? `/app?c=${encodeURIComponent(conversation)}` : null;
+  const away = elsewhere && !resume && resumableRecord(view);
   const results = receipt.values.filter(row => !sent.includes(row) && !row.detail);
   return <section className="panel execution-receipt" aria-labelledby="execution-receipt-title" data-tone={receipt.tone} data-steps={receipt.steps.length || 1}>
     <header className="execution-receipt-head">
@@ -70,7 +71,7 @@ export function ExecutionReceipt({ view, execute, conversation = null, elsewhere
     {receipt.notice && <div className="execution-receipt-notice" data-tone={receipt.tone} role="status">
       <p>{t(receipt.notice.message)}</p>
       {receipt.notice.items.length > 0 && <ul>{receipt.notice.items.map(item => <li key={item}>{t(item)}</li>)}</ul>}
-      {!view.current && !resume && receipt.tone !== 'success' && <p className="execution-receipt-readonly">{t('This saved view does not retry or continue execution.')}</p>}
+      {!view.current && !resume && receipt.tone !== 'success' && <p className="execution-receipt-readonly">{t(away ? 'An earlier step already ran. Continue in the browser where you started, so it is not repeated.' : 'This saved view does not retry or continue execution.')}</p>}
     </div>}
     {receipt.values.length > 0 && <dl className="execution-receipt-amounts">
       {[...sent, ...results].map(row => <div key={`${row.label}:${row.value}`} data-observed={row.observed || undefined}>
@@ -110,6 +111,5 @@ export function ExecutionReceipt({ view, execute, conversation = null, elsewhere
       {view.current && <button type="button" className="dashboard-primary" onClick={execute}>{t(view.status === 'Completed' || view.status === 'Completed with attention' ? 'View execution result' : 'Open current execution')}</button>}
       {resume && <a className="dashboard-primary" href={resume}>{t('Continue in the chat')}</a>}
     </div>}
-    {elsewhere && !resume && resumableRecord(view) && <p className="execution-receipt-note">{t('An earlier step already ran. Continue in the browser where you started, so it is not repeated.')}</p>}
   </section>;
 }

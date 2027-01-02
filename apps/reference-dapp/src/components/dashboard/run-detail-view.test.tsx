@@ -51,7 +51,7 @@ describe('Run Details reuses the UX-005 execution and evidence truth', () => {
     expect(render('declined')).not.toContain('/app?c='); expect(render('declined')).toContain(readOnly);
     for (const mode of ['failed', 'unresolved', 'completed', 'bridge-pending', 'partial'] as const) expect(render(mode, { conversation }), mode).not.toContain(way);
     // Where an earlier step ran in another browser, this one would offer it again: it says where to go on, and does not lead there.
-    const away = render('declined', { elsewhere: true }); expect(away).toContain('Continue in the browser where you started, so it is not repeated.'); expect(away).not.toContain('/app?c='); expect(render('unresolved', { elsewhere: true })).not.toContain('Continue in the browser');
+    const away = render('declined', { elsewhere: true }); expect(away).toContain('Continue in the browser where you started, so it is not repeated.'); expect(away).not.toContain('/app?c='); expect(away).not.toContain(readOnly); expect(render('unresolved', { elsewhere: true })).not.toContain('Continue in the browser');
   });
   it('restoration alone is never stated as recovery or reconciliation', () => {
     const restored = render('restored'), recovered = render('recovered');

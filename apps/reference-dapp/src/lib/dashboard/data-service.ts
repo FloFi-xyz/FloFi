@@ -129,6 +129,18 @@ export async function loadLastWorkflowSwap(expectedAccount: string): Promise<Das
   } catch { return { ...empty, connection: 'UNAVAILABLE' }; }
 }
 
+/** KAN-158: what was sent of one saved workflow by this wallet, archived or not. Null: it could not be told, whole: another wallet's session, an answer cut short, or an API that does not know the question. */
+export async function loadWorkflowRuns(expectedAccount: string, workflowId: string): Promise<readonly DashboardRun[] | null> {
+  const scope = await connection(expectedAccount);
+  if (!scope.base || !scope.account) return null;
+  try {
+    const value = await cloudGet(scope.base, `v1/runs?${new URLSearchParams({ view: 'workflow', workflow: workflowId })}`, scope.account);
+    if (!object(value) || !Array.isArray(value.workflowRuns) || value.more !== false) return null;
+    const runs = value.workflowRuns.map(item => toDashboardRun(item, scope.account!));
+    return runs.every(run => run !== null) ? runs as DashboardRun[] : null;
+  } catch { return null; }
+}
+
 /** Details are resolved only after the owned index record is checked. Unknown IDs never become example runs. */
 export async function loadDashboardRunDetail(expectedAccount: string, runId: string, options: {
   /** BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: the account-scoped Bitcoin-origin reads (default: the signed-in account's own Bitcoin flow). */

@@ -749,6 +749,10 @@ describe('BUILD-FLOFI-CHAT-E2E-FIX-002 chat-first review and sequences', () => {
       f.respond = async () => ({ kind: 'ANSWER', text: '', notes: [], options: [], sentence: null, command: null, journey: 'REFRESH' });
       expect(last(await say('refresh it for me please')).options ?? []).not.toContain('Review workflow'); expect(simulate.mock.calls.length).toBe(simulated);
     });
+    it('a Review that lacks a wallet says so and offers to connect one: the step that stopped is not an execution under way', async () => {
+      await begin(); await stop('not-submitted'); bridge = { ...bridge, simulationBlocked: 'Connect a wallet', wallet: { account: null, chain: null } as unknown as ConversationBridge['wallet'] }; render();
+      const simulated = simulate.mock.calls.length, chat = await say('Review workflow'); expect(last(chat).text).not.toMatch(/is executing/); expect(last(chat).options).toEqual(['Connect wallet']); expect(simulate.mock.calls.length).toBe(simulated);
+    });
     it('a saved workflow reopened there says so once, with the Review', async () => {
       await begin(); let chat = await stop('not-submitted', { restored: true }); const said = () => chat.messages.filter(message => /Continue from step 2\./.test(message.text));
       expect(said()).toHaveLength(1); expect(said()[0]!.options).toEqual(['Review workflow']);

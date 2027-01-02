@@ -1620,7 +1620,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (view.simulationBlocked || (action.kind !== 'simulate' && !refresh) || action.disabled) {
       // P0 hotfix (production 2026-11-12: "the Assistant said it cannot start Review while the owner was executing"): a workflow that is executing
       // (a run, or a step-by-step workflow between its steps) is described with its status and next action, never refused as a Review.
-      if (workflowExecuting(view)) { reportProgress(scope, language, action); return; }
+      // KAN-158: a step that stopped with nothing sent is no execution: what its Review lacks (a wallet, the destination's ones) is said, with the way to it.
+      if (workflowExecuting(view) && !stoppedStep(view)) { reportProgress(scope, language, action); return; }
       // BUILD-FLOFI-SECURITY-0016-WALLET-RECOVERY-001: only the destination's wallets are missing because they are still being read: said once,
       // and the review continues by itself when they are (never armed again from that same resume; never while the workflow executes, above).
       const loading = view.destinationLoading;

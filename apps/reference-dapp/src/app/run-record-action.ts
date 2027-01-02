@@ -7,7 +7,7 @@
  * read, by run id. Read only: it never observes, begins, reports, signs or sends, and another person's run is never found.
  */
 import { accountWalletPrincipals, historyPrincipals } from '../server/history-principals';
-import { loadDashboardRunDetail, loadDashboardSnapshot } from '../lib/dashboard/data-service';
+import { loadDashboardRunDetail, loadWorkflowRuns } from '../lib/dashboard/data-service';
 import { projectDashboardRun } from '../lib/dashboard/run-mapping';
 import { WORKFLOW_ID } from '../domain/conversation-history';
 
@@ -31,8 +31,6 @@ export async function accountRunRecord(runId: string): Promise<AccountRunRecord>
   } catch { return { ok: false, code: 'UNREAD' }; }
 }
 
-/** Pages of a wallet's history read for one question. A longer one is not answered from a part of it. */
-const PAGES = 4;
 /**
  * KAN-158: the runs of this workflow that were sent, or may have been, of every wallet this request holds. Which steps of a workflow are done is known only to the browser that ran them, so a page that
  * leads back to a workflow asks first: one that does not know a run listed here would offer its step again. `UNREAD`: it could not be told, which is never "none".
@@ -43,16 +41,9 @@ export async function sentRunsOfWorkflow(workflowId: string): Promise<{ readonly
     const account = await accountWalletPrincipals(process.env, { unread: 'throw' }), wallets = await historyPrincipals({ account: async () => account });
     if (!wallets.length || wallets.length > MOST) return { ok: false, code: 'UNREAD' };
     const sent = await Promise.all(wallets.map(async ({ address }) => {
-      const own: string[] = [];
-      let cursor: string | null = null;
-      for (let page = 0; page < PAGES; page++) {
-        const { connection, runs, next } = await loadDashboardSnapshot(address, cursor);
-        if (connection !== 'CONNECTED') throw new Error('UNREAD');
-        own.push(...runs.filter(run => run.workflowId === workflowId && (run.needsObservation || projectDashboardRun(run).status !== 'Transaction not submitted')).map(run => run.runId));
-        if (!next) return own;
-        cursor = next;
-      }
-      throw new Error('UNREAD');
+      const runs = await loadWorkflowRuns(address, workflowId);
+      if (!runs) throw new Error('UNREAD');
+      return runs.filter(run => run.needsObservation || projectDashboardRun(run).status !== 'Transaction not submitted').map(run => run.runId);
     }));
     return { ok: true, value: [...new Set(sent.flat())] };
   } catch { return { ok: false, code: 'UNREAD' }; }
