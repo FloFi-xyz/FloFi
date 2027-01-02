@@ -19,7 +19,8 @@ export type RunFilter = { readonly owner?: string | null; readonly flow?: string
    * confirmed, reverted, reconciliation required…) or evidence, the library's own rule (EXECUTED_WORKFLOW_RUN) — and no single-card attempt that
    * ended before anything was submitted. Simulations and pre-submission cancellations stay in the database (and in every other read), unlisted.
    */
-  readonly submittedOnly?: boolean };
+  readonly submittedOnly?: boolean;
+  /** KAN-158: the execution records of one saved workflow alone. */ readonly workflowId?: string | null };
 export type Page<T> = { items: T[]; next: string | null };
 const CURSOR = /^[A-Za-z0-9_-]{1,400}$/;
 const encodeCursor = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -94,7 +95,7 @@ export function createRunQueries(db: Database, tenantId: string) {
         AND ($7::boolean OR NOT EXISTS (SELECT 1 FROM owner_history_visibility h WHERE h.tenant_id=execution_runs.tenant_id
           AND h.owner_account=execution_runs.owner_account AND h.kind='EXECUTION_RUN' AND h.record_id=execution_runs.run_id))
         AND ($2::timestamptz IS NULL OR (updated_at, run_id) < ($2::timestamptz, $3::text))
-        AND ($5::text IS NULL OR owner_account = $5) AND ($6::text IS NULL OR flow = $6)
+        AND ($5::text IS NULL OR owner_account = $5) AND ($6::text IS NULL OR flow = $6) AND ($9::text IS NULL OR workflow_id = $9)
         AND ($8::boolean IS NOT TRUE OR has_evidence OR EXISTS (SELECT 1 FROM execution_attempts ea WHERE ea.tenant_id=execution_runs.tenant_id
           AND ea.run_id=execution_runs.run_id AND ea.state NOT IN ('PREPARED','CANCELLED')))
         ORDER BY updated_at DESC, run_id DESC LIMIT $4`;
@@ -107,9 +108,9 @@ export function createRunQueries(db: Database, tenantId: string) {
           AND COALESCE(s.code, '') <> 'WALLET_BATCH_OUTCOME_UNKNOWN' AND NOT COALESCE(${REJECTION_DISPUTED}, false) AND NOT EXISTS (SELECT 1 FROM workflow_run_groups g WHERE g.tenant_id = r.tenant_id AND g.run_id = r.run_id
             AND (g.submission IS NOT NULL OR g.outcome IS NOT NULL OR g.state IN ('SUBMITTED', 'UNCERTAIN', 'RECONCILED', 'FAILED')))))
         ORDER BY r.updated_at DESC, r.run_id DESC LIMIT $4`;
-      const sql = filter.owner && !filter.flow ? `(${executions}) UNION ALL (${workflowAttempts}) ORDER BY updated_at DESC, run_id DESC LIMIT $4` : executions;
+      const sql = filter.owner && !filter.flow && !filter.workflowId ? `(${executions}) UNION ALL (${workflowAttempts}) ORDER BY updated_at DESC, run_id DESC LIMIT $4` : executions;
       const { rows } = await db.query<SummaryRow>(sql,
-        [tenantId, after?.[0] ?? null, after?.[1] ?? null, n + 1, filter.owner ?? null, filter.flow ?? null, filter.includeArchived ?? false, filter.submittedOnly ?? false]);
+        [tenantId, after?.[0] ?? null, after?.[1] ?? null, n + 1, filter.owner ?? null, filter.flow ?? null, filter.includeArchived ?? false, filter.submittedOnly ?? false, filter.workflowId ?? null]);
       const items = rows.slice(0, n), last = rows.length > n ? rows[n - 1] : undefined;
       return { items: items.map(summary), next: last ? encodeCursor([last.updated_cursor, last.run_id]) : null };
     },

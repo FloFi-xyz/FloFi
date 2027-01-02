@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { movementOfRecord } from '../automations/movements';
 import {describe,it,expect,vi} from 'vitest';
 import {mkdtemp,readdir,readFile,writeFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -43,6 +44,8 @@ describe('Supply service lifecycle',()=>{
      await service.handoff(run.id,begin.step);const hash=await model.rpc('MOCK_submit',[begin.transaction]) as string;await service.report(run.id,begin.step,{kind:'HASH',hash});run=await service.observe(run.id);
    }
    expect(run.verdict).toBe('RECONCILED');expect(run.evidence?.bundle.environment).toBe('MOCKED');expect(run.attempts).toHaveLength(2);expect(model.transactions).toHaveLength(2);
+   // P02: what a strategy counts of it is its principal, with the gas of both transactions.
+   expect(movementOfRecord(run,{id:run.id,occurrenceId:'occ',at:'2026-12-01T00:00:00Z',kind:'DEPOSIT'})).toMatchObject({spent:[{units:run.review.amount,asset:{decimals:6}}],received:[],networkFees:run.observations.filter(o=>o.verdict==='RECONCILED').map(o=>({units:o.cost,asset:{symbol:'ETH'}}))});
    await expect(service.begin(run.id,SUPPLY_OWNER,workflow)).rejects.toThrow();expect(model.transactions).toHaveLength(2);
  }));
  it.each(['APPROVAL','SUPPLY'] as const)('restart recovers uncertain %s without duplicate intent',async step=>fixture(async({model,dir,service})=>{

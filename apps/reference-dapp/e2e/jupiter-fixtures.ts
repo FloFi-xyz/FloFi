@@ -4,7 +4,7 @@ import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
-import { appendMockedWalletGuards, applyMockedPhantomLighthouseGuards, applyMockedPhantomPriorityFee, createMockedSolanaWallet } from '@defi-workflow-engine/reference-compiler';
+import { appendMockedWalletGuards, applyMockedPhantomDepositGuards, applyMockedPhantomLighthouseGuards, applyMockedPhantomPriorityFee, createMockedSolanaWallet, decompileMessageV0, fromBase64, parseMessageV0, parseTransaction } from '@defi-workflow-engine/reference-compiler';
 
 /** MOCKED Wallet Standard wallet. Its disposable key lives only in this test process's memory. */
 export async function resetJupiterHarness(options: Record<string, unknown> = {}, funding: { lamports?: string; usdc?: string; tokens?: Record<string, string> } = {}) {
@@ -22,18 +22,21 @@ export async function jupiterControl(body: Record<string, unknown>): Promise<unk
  * `guard`: the wallet appends Lighthouse guard instructions to its first `guard` transactions before signing them (an unknown modification).
  * `phantom`: the modification captured from Phantom on Devnet: SetComputeUnitPrice inserted when the transaction sets no price.
  * `lighthouse`: Phantom's transaction protection as captured on mainnet-beta (HOTFIX-PHANTOM-LIGHTHOUSE-001): an AssertAccountInfoMulti on the owner
- * is appended after the reviewed instructions before signing; FloFi verifies and accepts it.
+ * is appended after the reviewed instructions before signing; FloFi verifies and accepts it. `BRIDGE` (KAN-158): what Phantom did to a Relay deposit of a token in production,
+ * two checks before it, two after it and a higher unit limit.
  */
 /**
  * `forbidTransactions` (BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001): every transaction request is counted and fails as FINANCIAL_REQUEST_FORBIDDEN (never
  * signed and never a user rejection), for suites where the browser must ask the wallet for nothing but the sign-in message.
  */
 export async function installSolanaWallet(page: Page, wallet: ReturnType<typeof createMockedSolanaWallet>, behavior: { reject?: boolean; rejectAfter?: number; modify?: string; pause?: boolean; chains?: string[]; decoys?: { name: string; chains: string[] }[];
-  signMessage?: boolean; guard?: number; phantom?: boolean; lighthouse?: boolean; forbidTransactions?: boolean } = {}) {
+  signMessage?: boolean; guard?: number; phantom?: boolean; lighthouse?: boolean | 'BRIDGE'; forbidTransactions?: boolean } = {}) {
   let guarded = 0;
   await page.exposeFunction('grylooJupiterTestSign', async (unsigned: string) => {
     if (behavior.modify) return wallet.sign(behavior.modify);
     if (guarded < (behavior.guard ?? 0)) { guarded++; return wallet.sign(appendMockedWalletGuards(unsigned)); }
+    if (behavior.lighthouse === 'BRIDGE') return wallet.sign(applyMockedPhantomDepositGuards(unsigned, { extraUnits: 11_908, lamportsAtLeast: 1n, tokenAmountAtLeast: 0n,
+      tokenAccount: decompileMessageV0(parseMessageV0(parseTransaction(fromBase64(unsigned, 2048)).message), {})[2]!.accounts[5]!.pubkey }));
     if (behavior.lighthouse) return wallet.sign(applyMockedPhantomLighthouseGuards(unsigned, { lamportsAtLeast: 1n }));
     return wallet.sign(behavior.phantom ? applyMockedPhantomPriorityFee(unsigned) : unsigned);
   });

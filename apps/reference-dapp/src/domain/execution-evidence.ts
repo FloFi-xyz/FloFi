@@ -16,6 +16,7 @@ import { solanaNotSubmittedReason } from './solana-refusal';
 import { orcaLiquidityFeeAuthorization, type SolanaFeeAuthorization, type SolanaWalletChange } from '@defi-workflow-engine/reference-compiler';
 import { JUPITER_PERPS_MAINNET } from '@defi-workflow-engine/action-registry';
 import { solanaLendingRepayOutcome, type SolanaLendingObservedFacts } from './solana-lending-review';
+import { bridgeFeeAuthorization } from './bridge-fee-authorization';
 import { nativeUnitOf } from './network-registry';
 
 export type EvidenceIdentifier = { label: string; value: string; kind: 'transaction' | 'order' | 'reference'; chain?: string; explorer?: string | null; status?: string;
@@ -230,7 +231,7 @@ export function projectExecutionEvidence(source: ExecutionLifecycleSource, progr
         else failure(attempt.step, attempt.state, attempt.transactionHash, attempt.note ?? undefined);
         // KAN-158: why a Solana deposit was not sent, as every other Solana request says it.
         if (attempt.ecosystem === 'SOLANA' && attempt === record.attempts.at(-1) && refusedUnsent(attempt) && !op(attempt.step).note) {
-          const reason = solanaNotSubmittedReason(attempt.note, attempt.walletChange);
+          const reason = solanaNotSubmittedReason(attempt.note, attempt.walletChange, bridgeFeeAuthorization(review.source));
           if (reason) { op(attempt.step).note = reason.text; op(attempt.step).noteArgs = reason.args; }
         }
       }

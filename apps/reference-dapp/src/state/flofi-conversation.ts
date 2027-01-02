@@ -23,7 +23,7 @@ import { proposalRecall, same as sameRule, type AutomationCall } from '../domain
 import { conditionText, expressionLine, scheduleText } from '../automations/explain';
 import { languageChosenIn } from './chat-language';
 import { PORTFOLIO_RECALL_MAX } from '../domain/portfolio-chat';
-import { askedRecall, AUTOMATION_RECALL, changeText, NO_RULES, type AutomationReport, type RuleMemory } from '../domain/automation-changes';
+import { askedRecall, AUTOMATION_RECALL, changeText, NO_RULES, pointedAt, type AutomationReport, type RuleMemory } from '../domain/automation-changes';
 import type { CopilotAgentLifecycle, SurfaceAsk } from '../domain/copilot-agent';
 import { ASSIST_COPY } from '../domain/copilot-assist';
 import { guidedFlowOf, guidedRecall, guidedTurn, type GuidedAsk, type GuidedEnvironment, type GuidedFlow } from '../domain/guided-flows';
@@ -104,10 +104,10 @@ import { FLOFI_WELCOME_COMMANDS } from '../domain/assistant-welcome';
 import { copilotRejection } from '../domain/copilot-authoring';
 import { solanaLendingExactNotes } from '../domain/solana-lending-copilot';
 import { composerActions } from '../domain/composer-presentation';
-import { projectCanvasAction } from '../domain/canvas-lifecycle';
+import { projectCanvasAction, resumableRun } from '../domain/canvas-lifecycle';
 import { currentExecution, isFinalExecutionResult, unsentRefreshable } from '../domain/execution-result';
 import { projectLiveExecutionResult } from '../domain/execution-receipt';
-import { STEPS_COMPLETED } from '../domain/workflow-progress';
+import { STEPS_COMPLETED, workflowPaused } from '../domain/workflow-progress';
 import { executionConfirmation, executionEffect } from '../domain/execution-confirmation';
 import { OWNER_ACTIVE_RUN_PHASES, REPORTED_RUN_OUTCOMES, runConfirmation, runOutcome, sentAny, type RunOutcome } from '../domain/run-confirmation';
 import { JUPITER_PERPS_FINAL_STATUSES, jupiterPerpsConfirmation, jupiterPerpsPositionsPrompt } from '../domain/jupiter-perps-lifecycle';
@@ -263,11 +263,11 @@ const SETTLED: ReadonlySet<string> = new Set([AUTOMATION_RECALL.CHANGE, AUTOMATI
 /** The answers about the account after which nothing was done yet, or nothing will be: what follows in the same message may have needed it. */
 const ACCOUNT_OPEN: ReadonlySet<string> = new Set([ACCOUNT_RECALL.EXISTS, ACCOUNT_RECALL.REPEAT, ACCOUNT_RECALL.NOTHING, ACCOUNT_RECALL.CARD, ACCOUNT_RECALL.CHOICE, ACCOUNT_RECALL.ASKED, ACCOUNT_RECALL.REFUSED, ACCOUNT_RECALL.FAILED, ACCOUNT_RECALL.UNKNOWN]);
 /** FloFi's words over the card of a saved automation. The card has read nothing yet when they are said, so they claim nothing: it may find no change to make, or nothing that waits. */
-const CALL_TEXT: Readonly<Record<'CHANGE' | 'REPLACE' | 'PENDING', Readonly<Record<ConversationLanguage, string>>>> = { CHANGE: { EN: 'The change you asked for:', PT: 'A mudança que você pediu:' },
-  REPLACE: { EN: 'You already created it. The change you asked for:', PT: 'Você já criou essa automação. A mudança que você pediu:' }, PENDING: { EN: 'What is waiting for you:', PT: 'O que está esperando por você:' } };
+const CALL_TEXT: Readonly<Record<'CHANGE' | 'REPLACE' | 'PENDING' | 'PERFORMANCE', Readonly<Record<ConversationLanguage, string>>>> = { CHANGE: { EN: 'The change you asked for:', PT: 'A mudança que você pediu:' },
+  REPLACE: { EN: 'You already created it. The change you asked for:', PT: 'Você já criou essa automação. A mudança que você pediu:' }, PENDING: { EN: 'What is waiting for you:', PT: 'O que está esperando por você:' }, PERFORMANCE: { EN: 'What FloFi can measure of your strategies:', PT: 'O que o FloFi consegue medir das suas estratégias:' } };
 /** How long the server is waited for when a proposal whose Create answer was lost is looked for, and what a model may read when it could not be asked. */
 const SENT_WAIT_MS = 5_000, SENT_UNREAD = 'Flofi could not ask whether an automation the user pressed Create on was saved, and said that it may be. Its proposal stays on screen as it was: nothing took its place and it was not dismissed.';
-const callText = (op: Exclude<AutomationCall['op'], 'PROPOSE'> | 'REPLACE', language: ConversationLanguage): string => op === 'CHANGE' || op === 'REPLACE' || op === 'PENDING' ? CALL_TEXT[op][language] : ASSIST_COPY[language].manage[op === 'HISTORY' ? 'WHY_NOT_RUN' : op];
+const callText = (op: Exclude<AutomationCall['op'], 'PROPOSE'> | 'REPLACE', language: ConversationLanguage): string => op === 'CHANGE' || op === 'REPLACE' || op === 'PENDING' || op === 'PERFORMANCE' ? CALL_TEXT[op][language] : ASSIST_COPY[language].manage[op === 'HISTORY' ? 'WHY_NOT_RUN' : op];
 /**
  * What the history a model reads keeps of what FloFi says by itself. FloFi's fixed sentences hold no value, so they are kept as they are; one with a figure, a network, a wallet or a name in it is
  * kept as the fact that it was said. In English, like every line of that history.
@@ -422,7 +422,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   const [agentCards, setAgentCardsState] = useState<AgentCards>(NO_CARDS), agentCardsNow = useRef(agentCards), broughtNow = useRef<ReadonlySet<string>>(new Set());
   const setAgentCards = (change: Partial<AgentCards>) => { agentCardsNow.current = { ...agentCardsNow.current, ...change }; setAgentCardsState(agentCardsNow.current); };
   /** What "the 2nd" and "that one" mean among the person's saved automations. Of this page alone, and never sent. */
-  const [ruleMemory, setRuleMemory] = useState<RuleMemory>(NO_RULES);
+  const [ruleMemory, setRuleMemory] = useState<RuleMemory>(NO_RULES), memoryNow = useRef(ruleMemory);
+  memoryNow.current = ruleMemory;
   /** The messages of the last turn that answered several things: the buttons of each of them can still be pressed, until anything else is said. */
   const [turnShown, setTurnShown] = useState<{ readonly from: number; readonly to: number } | null>(null);
   /** The person's message that nothing kept in the history a model reads yet: the first thing FloFi says by itself about it keeps both. */
@@ -1235,7 +1236,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   }
   /** A saved automation asked about, or to change: the card reads it, and its button does what changes one. */
   function automationAsk(turn: Turn, asked: Exclude<AutomationCall, { op: 'PROPOSE' }>, language: ConversationLanguage): CopilotAskDone {
-    const record: AutomationCallRecord = { proposalId: randomBase32(), key: mineNow(), call: asked }, recall = askedRecall(asked), held = agentCardsNow.current.calls, ended = older(held);
+    const meant = asked.op === 'PERFORMANCE' ? pointedAt(asked.target, memoryNow.current) : null, record: AutomationCallRecord = { proposalId: randomBase32(), key: mineNow(), call: asked.op === 'PERFORMANCE' && meant ? { ...asked, meant } : asked }, recall = askedRecall(asked), held = agentCardsNow.current.calls, ended = older(held);
     brought(record.proposalId); changesOver(ended);
     setAgentCards({ calls: [...held.filter(card => !ended.includes(card)), record].slice(-CHAT_CARDS_MAX) });
     append(turn.scope, { role: 'ai', text: callText(asked.op, language), recall, automationCalls: [record], ...ended.length ? { closed: idsOf(ended) } : {} });
@@ -1518,6 +1519,13 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     return Boolean(live && !isFinalExecutionResult(live)) || Boolean(view.editingPaused)
       || Boolean(sequence && !sequence.finished && sequence.steps.some(step => step.state === 'COMPLETED' || step.state === 'SETTLING'));
   }
+  /**
+   * KAN-158: the step shown stopped before anything of it was sent, and a fresh Review of that step alone is its way on (the action the Canvas offers). The steps before it are done: that
+   * Review never covers or repeats them, and nothing uncertain is ever here (`resumableRun`).
+   */
+  function stoppedStep(view: ConversationBridge): boolean {
+    return resumableRun(view.source, currentExecution(view.progress)) && !view.sequence?.finished && !view.sequence?.awaitingDelivery;
+  }
   /** Where the executing workflow stands (whole-workflow count and the current step's phase, from durable records) and the next action. */
   function reportProgress(scope: number, language: ConversationLanguage, action: ReturnType<typeof projectCanvasAction>) {
     const view = latest.current.bridge, progress = view.workflowProgress ?? null;
@@ -1613,7 +1621,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (view.simulationBlocked || (action.kind !== 'simulate' && !refresh) || action.disabled) {
       // P0 hotfix (production 2026-11-12: "the Assistant said it cannot start Review while the owner was executing"): a workflow that is executing
       // (a run, or a step-by-step workflow between its steps) is described with its status and next action, never refused as a Review.
-      if (workflowExecuting(view)) { reportProgress(scope, language, action); return; }
+      // KAN-158: a step that stopped with nothing sent is no execution: what its Review lacks (a wallet, the destination's ones) is said, with the way to it.
+      if (workflowExecuting(view) && !stoppedStep(view)) { reportProgress(scope, language, action); return; }
       // BUILD-FLOFI-SECURITY-0016-WALLET-RECOVERY-001: only the destination's wallets are missing because they are still being read: said once,
       // and the review continues by itself when they are (never armed again from that same resume; never while the workflow executes, above).
       const loading = view.destinationLoading;
@@ -1826,8 +1835,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   function executionSaid(scope: number, language: ConversationLanguage): boolean {
     const view = latest.current.bridge, stands = (shown: ConversationLanguage) => executionStatusAnswer(view, 'OUTCOME', shown, Boolean(view.controls.checkFailed), null, Boolean(view.controls.requesting));
     if (stands(language)) {
-      const check = view.controls.canCheck;
-      say(scope, language, (shown, c) => { const said = stands(shown)!; return [said.text, { notes: said.notes, ...check ? { options: [c.checkStatus] } : {} }]; });
+      const check = view.controls.canCheck, stopped = !check && stoppedStep(view);
+      say(scope, language, (shown, c) => { const said = stands(shown)!; return [said.text, { notes: said.notes, ...check ? { options: [c.checkStatus] } : stopped ? { options: [c.review] } : {} }]; });
       return true;
     }
     const own = view.workflowRun, run = own?.run, outcome = run ? runOutcome(run, own.error) : 'ENDED';
@@ -1898,9 +1907,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       if (controls.canCheck && currentExecution(latest.current.bridge.progress)) { controls.checkStatus(); follow(scope, language); watch.current = { ...watch.current!, phase: conversationExecution(latest.current.bridge)?.phase ?? null }; }
       return;
     }
-    // Another quote or route of a request that was sent would be a second one. Where it stands is the answer.
+    // Another quote or route of a request that was sent would be a second one. Where it stands is the answer. A step that stopped with nothing sent is no request: its fresh Review is the way on.
     if (step === 'REFRESH' || step === 'ROUTE') {
-      const view = latest.current.bridge, { run, error } = view.workflowRun ?? {}, underway = workflowExecuting(view) || Boolean(run) && (['PENDING', 'UNKNOWN'].includes(runOutcome(run!, error ?? null)) || runOutcome(run!, error ?? null) === 'OPEN' && sentAny(run!));
+      const view = latest.current.bridge, { run, error } = view.workflowRun ?? {}, underway = workflowExecuting(view) && !stoppedStep(view) || Boolean(run) && (['PENDING', 'UNKNOWN'].includes(runOutcome(run!, error ?? null)) || runOutcome(run!, error ?? null) === 'OPEN' && sentAny(run!));
       if (underway && executionSaid(scope, language)) return;
     }
     if (step !== 'STATUS' && latest.current.bridge.manualSimulation) { say(scope, language, (_, c) => [c.resumeReadyReview, { options: [c.review] }]); return; }
@@ -1919,6 +1928,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   function sayBlocked(scope: number, language: ConversationLanguage) {
     const view = latest.current.bridge, { blocker, simulationBlocked: reason, simulationBlockedIn: reasonIn } = view, empty = !actionable(latest.current.state.workflow);
     if (blocker) { const said = blockerSaid(blocker); say(scope, language, said); return; }
+    if (!empty && stoppedStep(view) && executionSaid(scope, language)) return;
     if (!empty && workflowExecuting(view)) { reportProgress(scope, language, projectCanvasAction(view.controls.current, view.controls)); return; }
     say(scope, language, (shown, c) => empty ? c.emptyWorkflow : reason ? c.reviewBlocked(reasonIn?.(shown) ?? translate(shown, reason))
       : [shown === 'PT' ? 'Nada impede este plano agora.' : 'Nothing is blocking this plan now.', { options: [c.review] }]);
@@ -1976,6 +1986,11 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       const language = spoken.current?.language ?? interfaceLanguage, check = bridge.controls.canCheck;
       say(session.current, language, (_, c) => [c.restored, check ? { options: [c.checkStatus] } : {}]);
       watch.current = { scope: session.current, language, phase: null, runKey: live.runKey, continued: null, inPlace: requotedOf(bridge.source.state) };
+    }
+    // KAN-158: a saved workflow reopened where one of its steps stopped says so once, with the Review of that step. Before, it opened in silence.
+    if (!watch.current && live?.restored && restored.current !== live.runKey && direct && stoppedStep(bridge) && workflowPaused(bridge.workflowProgress, live, true)) {
+      restored.current = live.runKey;
+      executionSaid(session.current, spoken.current?.language ?? interfaceLanguage);
     }
     const followed = watch.current;
     if (!followed || followed.scope !== session.current) return;
@@ -2132,11 +2147,11 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         if (!sequence && phase === 'COMPLETED' && view.final) { offerNextSteps(followed.scope, language, (language, c) => { const did = executionConfirmation(live, language);
           // What the record still asks of the owner (an allowance that remains) is part of the status sentence: said beside the other one too.
           return [did ?? status(language), did ? (live.evidence?.attention ?? []).map(item => translate(language, item)) : [c.finished], explorer(language)]; }); return; }
-        const startNew = view.final && Boolean(bridge.startNewWorkflow);
+        const startNew = view.final && Boolean(bridge.startNewWorkflow), again = stoppedStep(bridge);
         // KAN-158: why the step was not sent, as its record proves it, in place of the general sentence.
         const why = sequence && live.steps.some(step => step.operations.some(operation => operation.state === 'not-submitted' && operation.reason)) ? projectLiveExecutionResult(live).notes.at(-1) : undefined;
         say(followed.scope, language, (language, c) => [why ? translate(language, '{0}. {1}', translate(language, view.label), translate(language, why.text, ...why.args)) : status(language), { ...sequence ? { notes: [c.stepStopped(sequence.current, sequence.total)] } : startNew ? { notes: [c.finished] } : {},
-          ...startNew ? { options: [c.startNew] } : {}, ...pages.length ? { explorer: explorer(language) } : {} }]);
+          ...again || startNew ? { options: [...again ? [c.review] : [], ...startNew ? [c.startNew] : []] } : {}, ...pages.length ? { explorer: explorer(language) } : {} }]);
         return;
       } else if (phase === 'RECONCILING') {
         if (whole || live.bridgeSettles) say(followed.scope, language, language => status(language), 'flofi', { executionNotice: true });

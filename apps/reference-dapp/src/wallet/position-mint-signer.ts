@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { base58Encode, describeSolanaWalletChange, parseTransaction, serializeSignedTransaction, verifySolanaWalletGuard, type SolanaFeeAuthorization, type SolanaWalletChange } from '@defi-workflow-engine/reference-compiler';
+import type { SolanaWalletGuardPlacement } from '@defi-workflow-engine/reference-compiler';
 import { base64ToBytes, bytesToBase64, signWithSolanaWallet, type SolanaSession } from './solana-wallet';
 
 /**
@@ -34,9 +35,9 @@ export async function createOneUseSigner(prefix: 'ORCA_LIQUIDITY_POSITION' | 'UN
 }
 const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v, i) => v === b[i]);
 /** The reviewed message, or it plus only verified Lighthouse assertions the wallet appended (HOTFIX-PHANTOM-LIGHTHOUSE-001) and a fee inside the one the Review authorized (KAN-163). */
-function reviewedOrGuarded(returned: Uint8Array, reviewed: Uint8Array, fee: SolanaFeeAuthorization | null): boolean {
+function reviewedOrGuarded(returned: Uint8Array, reviewed: Uint8Array, fee: SolanaFeeAuthorization | null, placement?: SolanaWalletGuardPlacement): boolean {
   if (sameBytes(returned, reviewed)) return true;
-  try { return verifySolanaWalletGuard(reviewed, returned, {}, fee) !== null; } catch { return false; }
+  try { return verifySolanaWalletGuard(reviewed, returned, {}, fee, placement) !== null; } catch { return false; }
 }
 /**
  * Wallet first: the owner's wallet signs the reviewed message (or the reviewed message plus verified Lighthouse assertions). If it
@@ -49,7 +50,7 @@ export async function signOrcaLiquidityTransaction(session: SolanaSession, unsig
   const walletSigned = await signWithSolanaWallet(session, unsignedTransaction, 'ORCA_LIQUIDITY', assertCurrent);
   const parsed = parseTransaction(base64ToBytes(walletSigned));
   if (parsed.signatures.length !== signers.length || !reviewedOrGuarded(parsed.message, base64ToBytes(reviewedMessage), fee)) {
-    // Refused before the position key signs. The diagnostic says what the wallet changed (keys, counts, hashes; never the bytes).
+    // Refused before the position key signs. The diagnostic says what the wallet changed (keys, counts, hashes, and the data of a Lighthouse check; never a signature or the transaction).
     let change: SolanaWalletChange | undefined;
     try { change = describeSolanaWalletChange(reviewedMessage, walletSigned); } catch { change = undefined; }
     throw Object.assign(new Error('ORCA_LIQUIDITY_TRANSACTION_CHANGED'), change ? { change } : {});
@@ -62,10 +63,10 @@ export async function signOrcaLiquidityTransaction(session: SolanaSession, unsig
 /**
  * KAN-164: a Mayan deposit, wallet first. Phantom asks to be the first signer, so that it can check the transaction and add its own protections; one that
  * another key signed before it may be shown as unsafe. The message account signs in its own slot, over exactly what the wallet returned, and only when that is
- * the reviewed message or it plus verified Lighthouse assertions. Anything else goes back without it: the server refuses it, says what changed, and sends nothing.
+ * the reviewed message, or it with verified Lighthouse assertions around the deposit and a fee inside `fee`, the ceiling its Review authorized (KAN-158). Anything else goes back without it: the server refuses it, says what changed, and sends nothing.
  */
-export async function signWithMessageAccount(session: SolanaSession, unsignedTransaction: string, reviewedMessage: string, messageAccount: PositionMintSigner, assertCurrent?: () => void): Promise<string> {
+export async function signWithMessageAccount(session: SolanaSession, unsignedTransaction: string, reviewedMessage: string, messageAccount: PositionMintSigner, assertCurrent?: () => void, fee: SolanaFeeAuthorization | null = null): Promise<string> {
   const walletSigned = await signWithSolanaWallet(session, unsignedTransaction, 'UNIVERSAL', assertCurrent), parsed = parseTransaction(base64ToBytes(walletSigned));
-  if (parsed.signatures.length !== 2 || !reviewedOrGuarded(parsed.message, base64ToBytes(reviewedMessage), null)) return walletSigned;
+  if (parsed.signatures.length !== 2 || !reviewedOrGuarded(parsed.message, base64ToBytes(reviewedMessage), fee, 'AROUND')) return walletSigned;
   return bytesToBase64(serializeSignedTransaction([parsed.signatures[0]!, await messageAccount.sign(parsed.message)], parsed.message));
 }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { movementOfRecord } from '../automations/movements';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -85,6 +86,8 @@ describe('Kamino Lend coordinator (MOCKED Main Market bytes)', () => {
     expect(observed).toMatchObject({ verdict: 'RECONCILED', attempt: { state: 'CONFIRMED', reconciled: true }, evidenceClass: 'MOCKED', error: null,
       spentAmounts: [{ asset: `${KAMINO_LEND_MAINNET.chain}/token:${USDC.asset.mint}`, amount: '10000000' }], receivedAmounts: [] });
     expect(observed.observations.at(-1)).toMatchObject({ verdict: 'RECONCILED', found: true });
+    // P02: a strategy counts its principal as a deposit, and the fee that was paid.
+    expect(movementOfRecord(observed, { id: record.id, occurrenceId: 'occ', at: '2026-12-01T00:00:00Z', kind: 'DEPOSIT' })).toMatchObject({ spent: [{ units: '10000000', asset: { symbol: 'USDC', dollar: true } }], received: [], networkFees: [{ asset: { symbol: 'SOL' } }] });
     expect(observed.evidence).toMatchObject({ evidenceClass: 'MOCKED', bundle: { environment: 'MOCKED', outcome: 'RECONCILED', evidenceBundleId: record.id } });
     expect(JSON.stringify(observed.evidence)).toContain('MOCKED in-process chain double');
     // Observing again changes nothing and sends nothing.

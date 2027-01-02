@@ -140,6 +140,10 @@ export async function conversationHistoryOpening(scope?: string): Promise<{ read
 export async function searchConversations(query: string, scope?: string): Promise<Result<readonly ConversationHeader[]>> {
   return run(context => context.conversations.search(context.accountId, query), 'read', scope);
 }
+/** KAN-158: the person's own conversation that keeps this workflow, or null. */
+export async function conversationOfWorkflow(workflowId: string, scope?: string): Promise<Result<string | null>> {
+  return run(context => context.conversations.ofWorkflow(context.accountId, workflowId), 'read', scope);
+}
 /** One page of a conversation (its messages after place `after`; the restorable state with the first page). */
 export async function readConversationRecord(id: string, after = 0, scope?: string | null): Promise<Result<ConversationRecord>> {
   return run(context => context.conversations.get(context.accountId, id, after), 'read', scope);

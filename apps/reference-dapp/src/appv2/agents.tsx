@@ -13,6 +13,8 @@ import { shortAddress } from '../domain/wallet-portfolio';
 import { Icon, paths } from './icons';
 import { Waiting } from './waiting';
 import { GuardiansFirst, type GuardiansContext } from './guardians';
+import { StrategiesFirst } from './strategies';
+import { useStrategies } from '../state/strategies';
 import page from './page.module.css';
 import styles from './agents.module.css';
 
@@ -20,6 +22,8 @@ import styles from './agents.module.css';
  * APPV2 — Agents ("/app/agents + /connections · Agentes (MCP)" board).
  *
  * BUILD-FLOFI-POSITION-GUARDIAN-001 (P10): the person's Guardians come first (`guardians.tsx`), with their own reads and state. What follows is about the assistants outside FloFi.
+ *
+ * BUILD-FLOFI-PHANTOM-STRATEGY-MONITORING-001 (P02): then how the person's strategies did (`strategies.tsx`), with a read of its own.
  *
  * The page reads what the existing Agents and Connections pages read, with the same server actions, and draws the board: the MCP endpoint this
  * deployment serves and the assistants connected to this browser's FloFi connection account (`assistantConnections`), and that account's
@@ -36,7 +40,7 @@ import styles from './agents.module.css';
  *   page, which "Gerenciar" opens.
  * - "desde 28 de novembro": the date of a connection is not returned.
  */
-const OPEN = new Set(['PENDING', 'CLAIMED']);
+const OPEN = new Set(['PENDING', 'CLAIMED']), NO_WALLETS = { evm: null, solana: null } as const;
 /**
  * The providers' own marks, as their official packages supply them (public/brand/providers/sources.md): Claude's spark in its own colour in
  * both themes; OpenAI's Blossom in the supplied black for light and the supplied white for dark. Never recoloured, cropped or redrawn. The
@@ -86,6 +90,7 @@ export function AgentsPage({ label, guardians }: { label: string; guardians?: Gu
   }
   const [open, setOpen] = useState<AssistantProvider | null>(null);
   const [copied, setCopied] = useState<string | null>(null), [busy, setBusy] = useState(false);
+  const strategies = useStrategies(guardians?.wallets ?? NO_WALLETS, !guardians?.restoring);
   const connectId = useId(), requestsId = useId(), connectedId = useId(), stepsId = useId();
   useEffect(() => {
     let mounted = true;
@@ -135,6 +140,7 @@ export function AgentsPage({ label, guardians }: { label: string; guardians?: Gu
       </div>
 
       <WithGuardians context={guardians}>
+      <StrategiesFirst strategies={strategies} connected={Boolean(guardians?.wallets.evm || guardians?.wallets.solana)}>
       <section className={page.section} aria-labelledby={connectId}>
         <h2 id={connectId} className={page.panelTitle}>{tr('Connect an agent')}</h2>
         <div className={styles.providers}>
@@ -190,6 +196,7 @@ export function AgentsPage({ label, guardians }: { label: string; guardians?: Gu
         {connections?.code && connections.code !== 'MCP_OAUTH_NOT_ENABLED' && <p className={page.note} role="alert">{tr('Connection unavailable. Try again later from your assistant.')}</p>}
         {!open && <p className={page.note}>{tr('Every transaction requires your wallet signature.')}</p>}
       </section>
+      </StrategiesFirst>
       </WithGuardians>
     </div>
   </main>;

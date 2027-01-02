@@ -45,7 +45,7 @@ import { backtestMemoryOf } from '../../domain/backtest-scenario';
 import { automationText, conditionPendingOf } from '../../domain/condition-chat';
 import { GUARDIAN_RECALL, guardianAnswers, guardianCallsHere, guardianThreadOf, readsGuardians, type GuardianThread } from '../../domain/guardian-channel';
 import { guardianIntent, type GuardianIntent } from '../../domain/guardian-intent';
-import { automationMessages, dismissedAutomations, planRefusalText, SAVED_AUTOMATIONS_RECALL, savedAutomationsMessage, storedAutomations, type AutomationMessage } from '../../domain/automation-channel';
+import { automationMessages, dismissedAutomations, planRefusalText, savedAutomationsMessage, savedAutomationsRecall, storedAutomations, type AutomationMessage } from '../../domain/automation-channel';
 import { callNetworks, repeatsPlan } from '../../domain/automation-rules';
 import { validateAutomationInput } from '../../domain/copilot-automation';
 import { bareAddress } from '../../domain/batch-payment-chat';
@@ -1043,7 +1043,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
         case 'GUIDED': return telegram ? guidedStep(asked.asked) : linked({ text: agentCopy(language).account, choices: [], link: { label: agentCopy(language).openPage, url: '/app' } }, 'GUIDED_FLOW_NOT_HERE', NOTED.ACCOUNT);
         case 'ACCOUNT': return linked(accountReply(asked.asked, language), 'ACCOUNT_LINK', NOTED.ACCOUNT);
         case 'AUTOMATIONS': {
-          if (asked.asked.op !== 'PROPOSE' && asked.asked.op !== 'DISMISS') return linked(onPage(savedAutomationsMessage(asked.asked, language)), 'AUTOMATIONS_LINK', SAVED_AUTOMATIONS_RECALL);
+          if (asked.asked.op !== 'PROPOSE' && asked.asked.op !== 'DISMISS') return linked(onPage(savedAutomationsMessage(asked.asked, language)), 'AUTOMATIONS_LINK', savedAutomationsRecall(asked.asked));
           await input.catalogs?.(callNetworks(asked.asked));
           // The plan of this chat is its open proposal, with the steps kept before it: what a RECURRING_PLAN repeats, composed as its approval would be.
           // What this message asked for and FloFi did not prepare is not on it: the proposal from before is never repeated in its place.

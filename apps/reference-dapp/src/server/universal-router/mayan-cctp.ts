@@ -11,8 +11,8 @@
  * and attestation, and the recipient's net credit. */
 import { UNIVERSAL_ROUTER_DEPLOYMENT } from '@defi-workflow-engine/action-registry';
 import { createHash } from 'node:crypto';
-import { isStrictSolanaSigner, setComputeUnitLimit, setComputeUnitPrice, base58Encode, associatedTokenAddress, findProgramAddress, compileMessageV0, serializeMessageV0, fromBase64, parseMessageV0, parseTransaction, publicKeyBytes,
-  serializeSignedTransaction, supplyTopic, toBase64, verifyEd25519, verifySolanaWalletGuard, type SignedSolanaTransaction, type SolanaWalletGuard, SOLANA_ASSOCIATED_TOKEN_PROGRAM_ID as ATA } from '@defi-workflow-engine/reference-compiler';
+import { isStrictSolanaSigner, setComputeUnitLimit, setComputeUnitPrice, base58Encode, associatedTokenAddress, findProgramAddress, compileMessageV0, decompileMessageV0, serializeMessageV0, fromBase64, parseMessageV0, parseTransaction, publicKeyBytes,
+  serializeSignedTransaction, supplyTopic, toBase64, verifyEd25519, verifySolanaWalletGuard, type SignedSolanaTransaction, type SolanaFeeAuthorization, type SolanaWalletGuard, SOLANA_ASSOCIATED_TOKEN_PROGRAM_ID as ATA } from '@defi-workflow-engine/reference-compiler';
 import { solanaCredit, solanaFinalizedTransaction } from './solana-chain.ts';
 import type { Rpc } from '../public-testnet-service.ts';
 import type { UniversalHttp } from './http.ts';
@@ -56,7 +56,8 @@ export type MayanDirectIntent = Readonly<{ owner: string; messageAccount: string
   computeUnitLimit?: number; computeUnitPrice?: string }>;
 type DirectIntent = MayanDirectIntent;
 export type MayanSigningReview = DirectIntent & { readonly message: string;
-  /** KAN-164: the message account signs after the owner's wallet, over exactly what that wallet returned. Absent: it signed at Review. */ readonly signsAfterWallet?: true };
+  /** KAN-164: the message account signs after the owner's wallet, over exactly what that wallet returned. Absent: it signed at Review. */ readonly signsAfterWallet?: true;
+  /** KAN-158: the network fee the Review authorized at most, which the wallet may choose under. Only with `signsAfterWallet`. */ readonly authorizedFee?: SolanaFeeAuthorization | null };
 type SigningReview = MayanSigningReview;
 /** Circle CCTP V2 domains: Solana (source) and Base (the original destination). Standard finality only: no Circle fee and no expiration. */
 export const MAYAN_CCTP = Object.freeze({ sourceDomain: 5, destinationDomain: 6, minFinalityThreshold: 2000, circleMaxFee: 0n });
@@ -208,14 +209,14 @@ export function mayanWalletHandoff(review: SigningReview, partial: string): stri
 }
 
 /** Both signatures over the reviewed message. Where the message account signs last, the wallet may also have appended verified Lighthouse
- * assertions, as it may on every other reviewed transaction (`verifySolanaWalletGuard`); nothing else may differ. */
+ * assertions around the deposit and chosen its fee inside the ceiling the Review authorized (`verifySolanaWalletGuard`, KAN-158); nothing else may differ. */
 export function verifyMayanWalletReturn(review: SigningReview, partial: string, signed: string): SignedSolanaTransaction {
   const prior = parseTransaction(fromBase64(mayanWalletHandoff(review, partial)));
   const { signatures, message } = parseTransaction(fromBase64(signed));
   if (review.signsAfterWallet) {
     requireProof(signatures.length === 2, 'MAYAN_WALLET_SIGNATURE_INVALID');
     let walletGuard: SolanaWalletGuard | null = null;
-    try { walletGuard = verifySolanaWalletGuard(prior.message, message, {}); } catch { requireProof(false, 'MAYAN_WALLET_SIGNATURE_INVALID'); }
+    try { walletGuard = verifySolanaWalletGuard(prior.message, message, {}, review.authorizedFee, 'AROUND'); } catch { requireProof(false, 'MAYAN_WALLET_SIGNATURE_INVALID'); }
     requireProof(verifyEd25519(signatures[0]!, message, review.owner) && verifyEd25519(signatures[1]!, message, review.messageAccount) &&
       toBase64(serializeSignedTransaction(signatures, message)) === signed, 'MAYAN_WALLET_SIGNATURE_INVALID');
     return { signature: base58Encode(signatures[0]!), transaction: signed, ...walletGuard ? { walletGuard } : {} };
@@ -466,9 +467,10 @@ export async function verifyMayanDirectDelivery(source: SourceRpc, base: Rpc, ci
   requireProof(isObject(reverseRaw) && reverseRaw.sourceTxHash === debit.signature && reverse?.message === message && reverse.attestation === attestation,
     'MAYAN_MESSAGE_MISMATCH');
   // The accounts of the message that landed: the reviewed ones, plus the assertion program where the wallet appended its checks.
-  const keys = parseMessageV0(parseTransaction(fromBase64(signed)).message).staticKeys;
+  const landed = parseMessageV0(parseTransaction(fromBase64(signed)).message), keys = landed.staticKeys;
   requireProof(Array.isArray(inner));
-  const bridgeIndex = 3 + mayanComputeBudget(review).length;
+  // KAN-158: the wallet may have put its checks before the deposit, so the burn is where this message has its bridge instruction (the last of Mayan's two), never at a fixed place.
+  const bridgeIndex = decompileMessageV0(landed, {}).findLastIndex(ix => ix.programId === PROGRAM);
   const groups = inner.filter(g => isObject(g) && g.index === bridgeIndex);
   requireProof(groups.length === 1 && Array.isArray(groups[0].instructions));
   const instructions: unknown[] = groups[0].instructions;

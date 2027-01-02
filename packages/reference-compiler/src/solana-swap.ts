@@ -4,7 +4,7 @@ import { hashArtifactBytes, hashSupplyValue, type SemanticWorkflow, type Artifac
   type StrategyManifest, type ExecutionPlan } from '@defi-workflow-engine/workflow-contracts';
 import { base58Encode, decodeTokenAccount, decompileMessageV0, fromBase64, parseMessageV0, parseTransaction, sha256Hex, solanaAddress, toBase64, u32Bytes, u64Bytes, verifyEd25519,
   type LookupTables, type SolanaInstruction } from './solana.js';
-import { verifySolanaWalletGuard, type SolanaWalletGuard } from './solana-wallet-guard.js';
+import { verifySolanaWalletGuard, type SolanaFeeAuthorization, type SolanaWalletGuard, type SolanaWalletGuardPlacement } from './solana-wallet-guard.js';
 import { unsignedTransactionBytes, verifyKoraOwnerSigned, type KoraGasTerms } from './kora.js';
 
 /**
@@ -202,7 +202,7 @@ export type SignedSolanaTransaction = { signature: string; transaction: string; 
  * (`verifySolanaWalletGuard`), with a valid owner signature over exactly the returned message. Anything else fails closed.
  */
 export function verifySignedSolanaSwap(review: Pick<SolanaSwapReviewCore, 'message' | 'owner'> & { lookupTables?: LookupTables; gas?: KoraGasTerms | null }, signedBase64: unknown,
-  prefix: string): SignedSolanaTransaction {
+  prefix: string, allowed: { readonly fee?: SolanaFeeAuthorization | null; readonly placement?: SolanaWalletGuardPlacement } = {}): SignedSolanaTransaction {
   // ADR-0010: a Kora transaction carries Kora's empty slot 0 and the owner's signature in slot 1; `signature` is then the owner's (the claim identity).
   if (review.gas) return verifyKoraOwnerSigned({ message: review.message, owner: review.owner, gas: review.gas, ...review.lookupTables ? { lookupTables: review.lookupTables } : {} },
     signedBase64, prefix);
@@ -210,7 +210,7 @@ export function verifySignedSolanaSwap(review: Pick<SolanaSwapReviewCore, 'messa
   const { signatures, message } = parseTransaction(bytes);
   if (signatures.length !== 1) fail(`${prefix}_TRANSACTION_CHANGED`);
   let walletGuard: SolanaWalletGuard | null;
-  try { walletGuard = verifySolanaWalletGuard(fromBase64(review.message), message, review.lookupTables ?? {}); } catch { return fail(`${prefix}_TRANSACTION_CHANGED`); }
+  try { walletGuard = verifySolanaWalletGuard(fromBase64(review.message), message, review.lookupTables ?? {}, allowed.fee, allowed.placement); } catch { return fail(`${prefix}_TRANSACTION_CHANGED`); }
   if (!verifyEd25519(signatures[0]!, message, review.owner)) fail(`${prefix}_SIGNATURE_INVALID`);
   return { signature: base58Encode(signatures[0]!), transaction: toBase64(bytes), ...walletGuard ? { walletGuard } : {} };
 }

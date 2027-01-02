@@ -13,6 +13,7 @@ import { createTestDatabase, type TestDatabase } from '../../../../packages/clou
 import { automationLogger } from '../automations/log.ts';
 import { evaluateRule } from '../automations/evaluator.ts';
 import { NO_LIMITS } from '../automations/limits.ts';
+import { lineagesOf, strategyFacts } from '../automations/performance.ts';
 import { createPgAutomationStore } from '../automations/pg-store.ts';
 import { createAccountStore } from '../accounts/account-store.ts';
 import type { PriceSource } from '../automations/price-source.ts';
@@ -120,6 +121,11 @@ async function setup(options: { readonly chains?: readonly string[]; readonly sw
   }
   const executions = async (id: string) => (await service.overview(owner)).authorizations.find(a => a.authorizationId === id)!, history = async () => (await service.overview(owner)).executions;
   return { config, privy, evm, reserve, hook, rpc, rt, automations, service, deps, main, owner, passkey, passkeyId, source, enroll, authorize, fund, trigger, drain, executions, history, lines, evaluator, now, set: (at: string | Date) => { clock = new Date(at); }, plus: (ms: number) => { clock = new Date(clock.getTime() + ms); } };
+}
+/** BUILD-FLOFI-PHANTOM-STRATEGY-MONITORING-001: what the strategies of an owner carried out, from the rows this suite's executions leave. */
+async function factsOf(s: Awaited<ReturnType<typeof setup>>, owner = s.owner) {
+  const rules = await s.automations.listRules(owner), lineages = lineagesOf(rules, await s.automations.continuations(owner));
+  return strategyFacts(t.db, tenantId, owner, lineages, rules, await s.automations.actedOccurrences(owner, rules.map(rule => rule.ruleId), 10, 100, s.now()), new Set(), s.now());
 }
 const send = (patch: Record<string, unknown> = {}) => ({ kind: 'PLAN', strategy: { version: 1, action: 'transfer', network: 'base', asset: 'USDC', amount: '25', recipient: PAYEE, ...patch } });
 const deposit = (amount = '25') => ({ kind: 'SUPPLY', protocol: 'AAVE_V3', network: 'base', asset: 'USDC', amount });
@@ -587,6 +593,11 @@ describe('swaps', { timeout: 60_000 }, () => {
     await s.trigger(a.ruleId); await s.drain('w', 2);
     expect((await s.history())[0]).toMatchObject({ state: 'SETTLED', steps: [{ state: 'RECONCILED', spent: [{ symbol: 'USDC', amount: '25' }], received: [{ symbol: 'WETH', amount: '0.01' }] }] });
     const [step] = await s.rt.store.steps((await s.history())[0]!.executionId);
+    // BUILD-FLOFI-PHANTOM-STRATEGY-MONITORING-001: for the strategy it is one purchase, with the gas its receipt says, attributed by its occurrence. The same read for another owner has nothing.
+    const facts = (owner: typeof s.owner) => factsOf(s, owner);
+    expect(await facts(s.owner)).toMatchObject([{ strategyId: a.ruleId, about: { kind: 'RECURRING_TRADE', assets: ['ETH', 'WETH'] }, occurrences: [{ status: 'COMPLETED' }], movements: [{ kind: 'TRADE', spent: [{ units: '25000000', asset: { symbol: 'USDC' } }], received: [{ units: '10000000000000000', asset: { symbol: 'ETH' } }],
+      networkFees: [{ units: (step!.reconciliation as unknown as { evidence: { networkFee: string } }).evidence.networkFee, asset: { symbol: 'ETH' } }] }] }]);
+    expect(await facts({ ...s.owner, address: `0x${'9'.repeat(40)}` })).toEqual([]);
     // Where FloFi collects no fee, the swap is the whole amount and nothing says one was taken.
     expect(automaticFeeOf(step!.reconciliation)).toBeNull(); expect(seen.automation!.manifest.platformFee).toBeUndefined(); expect((await s.history())[0]!.steps[0]!.platformFee).toBeUndefined();
     expect((await t.db.query('SELECT 1 FROM platform_fee_ledger')).rows).toHaveLength(0);
@@ -765,6 +776,8 @@ describe('swaps', { timeout: 60_000 }, () => {
       s.hook.rpc = method => { if (method === 'eth_sendRawTransaction' && ++sends === 2) s.evm.control.setPrice(PRICE / 2n); return undefined; };
       await s.trigger(a.ruleId); await s.drain('w', 4);
       expect((await s.history())[0]).toMatchObject({ code: 'SUBMISSION_REVERTED', steps: [{ state: 'REVERTED', spent: [], received: [] }] });
+      // For its strategy it is a date that failed, and what the network charged for it is a cost.
+      const [failed] = await factsOf(s); expect(failed).toMatchObject({ occurrences: [{ status: 'FAILED' }], movements: [{ spent: [], received: [], networkFees: [{ asset: { symbol: 'ETH' } }] }] }); expect(BigInt(failed!.movements[0]!.networkFees[0]!.units)).toBeGreaterThan(0n);
       expect(got()).toBe(0n); expect(s.evm.control.balance('USDC', a.wallet.address)).toBe(usdc(100)); expect((await revenue()).collectedByAsset).toEqual([]);
     });
     it('a receipt that does not show the exact fee at the treasury is not settled and not counted, until it does', async () => {

@@ -27,7 +27,7 @@ import type { GuardianPrepareRequest, SchedulePatchView } from './views.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 export const AUTOMATION_OPERATIONS = Object.freeze(['overview', 'create', 'setState', 'rebind', 'history', 'open', 'dismiss', 'prepareWatch', 'telegramLinkCode',
-  'telegramUnlink', 'telegramPortfolio', 'replace', 'edit', 'editSchedule', 'preview', 'guardianPrepare', 'reuse'] as const);
+  'telegramUnlink', 'telegramPortfolio', 'replace', 'edit', 'editSchedule', 'preview', 'guardianPrepare', 'reuse', 'performance'] as const);
 export type AutomationOperation = (typeof AUTOMATION_OPERATIONS)[number];
 export const isAutomationOperation = (value: unknown): value is AutomationOperation => typeof value === 'string' && (AUTOMATION_OPERATIONS as readonly string[]).includes(value);
 /**
@@ -104,6 +104,7 @@ export async function runAutomationOperation(service: AutomationService, owner: 
   const arity = (n: number) => { if (args.length !== n) invalid(); };
   switch (method) {
     case 'overview': arity(0); return service.overview(owner, account);
+    case 'performance': arity(0); return service.performance(owner);
     case 'create':
       if (args.length === 2 && typeof args[1] === 'string') return service.create(owner, args[0], args[1], account);
       arity(1); return service.create(owner, args[0], undefined, account);

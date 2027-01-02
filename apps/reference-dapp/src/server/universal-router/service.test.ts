@@ -32,18 +32,19 @@ import type { Workflow } from '../../domain/initial-workflow';
 import type { DashboardRunDetail } from '../../lib/dashboard/types';
 import { createFileExecutionStorage } from '@defi-workflow-engine/reference-executor';
 import { UNIVERSAL_ROUTER_DEPLOYMENT } from '@defi-workflow-engine/action-registry';
-import { applyMockedPhantomLighthouseGuards, compileMessageV0, parseMessageV0, decompileMessageV0, serializeMessageV0,
+import { applyMockedPhantomDepositGuards, applyMockedPhantomLighthouseGuards, compileMessageV0, fromBase64, parseTransaction, type SolanaInstruction, parseMessageV0, decompileMessageV0, serializeMessageV0,
   RELAY_SOLANA_VAULT, type SolanaRpc } from '@defi-workflow-engine/reference-compiler';
 import { createUniversalBridgeNode, UNIVERSAL_DIRECTED_PAIRS, UNIVERSAL_NETWORKS, UNIVERSAL_QUOTE_SUBJECTS, type SemanticWorkflow, type UniversalAssetRef, type UniversalBridgeFields, type UniversalNetworkKey, type UniversalSourceNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { createRelayProvider } from './relay-provider.ts';
 import { verifySolanaCredit } from './solana-chain.ts';
 import { pacedReadRpc } from '../public-testnet-rpc.ts';
 import { executionGasUsed } from './evm-chain.ts';
-import { prepareStandaloneBridge, type StandaloneCandidate, createUniversalRouterService, retainSettlementHint, universalNeedsObservation, validateUniversalLog, type UniversalRecord } from './service.ts';
+import { prepareStandaloneBridge, type StandaloneCandidate, createUniversalRouterService, retainSettlementHint, universalNeedsObservation, validateUniversalLog, type SolanaReviewSource, type UniversalRecord, type UniversalSolanaAttempt } from './service.ts';
 import type { ProviderStatusHint } from './relay-provider.ts';
 import { createEvmMockChain, createRelayMock, createSolanaMock, mockedUniversalDeployment, solanaTestWallet, type EvmMock } from './universal.test-harness.ts';
 import { refreshBridgeAfterApproval } from '../../domain/bridge-review-recovery';
 import { amountsFromOwnerRecord, creditedAmounts } from '../../workflow-runs/received-amounts.ts';
+import { movementOfRecord } from '../../automations/movements.ts';
 
 const T0 = Date.parse('2026-10-25T12:00:00.000Z');
 const USDC = { base: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', 'arbitrum-one': '0xaf88d065e77c8cc2239327c5edb3a432268e5831',
@@ -136,6 +137,8 @@ async function settle(c: Ctx, record: UniversalRecord, amount?: bigint, via?: st
   for (const m of Object.values(c.evm)) { m.mine(); m.mine(); m.mine(); }
   return c.service.observe(record.id);
 }
+/** The owner's token account of a compiled Relay deposit: the fourth account of its instruction's own list is theirs, whatever else moves. */
+const depositToken = (wire: string) => decompileMessageV0(parseMessageV0(parseTransaction(fromBase64(wire, 2048)).message), {})[2]!.accounts[5]!.pubkey;
 const roundTripLog = async (c: Ctx, id: string) => { const record = await c.service.load(id); expect(record.id).toBe(id); return record; };
 function financialView(record: UniversalRecord) {
   const source = { kind: 'universal', state: { record, busy: false, signing: false, recovered: false } } as ExecutionLifecycleSource;
@@ -460,6 +463,10 @@ describe('A–E: Solana ⇄ every EVM mainnet, verified source to verified deliv
     expect(done.evidence).toMatchObject({ evidenceClass: 'MOCKED', route: { provider: 'relay', orderId: done.review.route.order.orderId }, reconciliation: 'RECONCILED',
       feeObligation: { status: 'OBLIGATED', feeAmount: '200000' } });
     expect(universalNeedsObservation(done)).toBe(false);
+    // P02: for the strategy it belongs to it is a bridge of one coin: what left, what came and the fee its network charged. An obligation nobody collected is no cost.
+    const moved = movementOfRecord(done, { id: done.id, occurrenceId: 'occ', at: '2026-12-01T00:00:00Z', kind: 'BRIDGE' })!;
+    expect(moved).toMatchObject({ spent: [{ units: '25000000', asset: { symbol: 'USDC', dollar: true } }], received: [{ units: done.received, asset: { symbol: 'USDC', dollar: true } }], networkFees: [{ asset: { symbol: 'SOL' }, units: (done.attempts.at(-1) as UniversalSolanaAttempt).feeLamports }] });
+    expect(moved.platformFee).toBeUndefined();
     await roundTripLog(c, run.id);
   });
   it('B. Base USDC → Solana USDC: an exact approval, then the deposit (two signatures, shown at Review); Solana delivery proven', async () => {
@@ -1070,26 +1077,61 @@ describe('N: wrong chain, wrong recipient, modified quote, changed bytes, unexpe
     expect(record.authorization).toBeNull();
     expect(c.solana.state.sent.size).toBe(0);
   });
-  it('KAN-158: Phantom\'s own additions as production recorded them (two checks before the deposit, two after, a higher unit limit): refused, nothing sent, and the step says why and can be reviewed again', async () => {
+  it('KAN-158: Phantom\'s own additions as production recorded them (two checks before the deposit, two after, a higher unit limit) are signed and sent once, inside the fee the Review showed', async () => {
+    const c = await setup(), w = workflow({ sourceChain: UNIVERSAL_NETWORKS.solana.chain, destinationChain: UNIVERSAL_NETWORKS['arbitrum-one'].chain, inputAsset: token('solana'),
+      outputAsset: token('arbitrum-one'), amount: '301120', recipient: EVM_RECIPIENT });
+    const run = await reviewed(c, w, c.wallet.publicKey), begun = await c.service.begin(run.id, c.wallet.publicKey, w), src = run.review.source as SolanaReviewSource;
+    if (begun.ecosystem !== 'SOLANA') throw new Error('expected Solana');
+    // The ceiling is the most units the deposit is measured with, at the reviewed price, and it is exactly what the Review shows as the maximum.
+    expect(src).toMatchObject({ computeUnitPrice: '50000', maximumFeeLamports: '15000' }); expect(run.review.feePolicy.networkFeeUpperBound).toBe(String(15_000 + Number(src.vaultTokenCreationLamports)));
+    const wire = applyMockedPhantomDepositGuards(begun.unsignedTransaction, { extraUnits: 11_908, lamportsAtLeast: 1n, tokenAccount: depositToken(begun.unsignedTransaction), tokenAmountAtLeast: 0n }), signed = c.wallet.sign(wire);
+    const sent = await c.service.submit(run.id, signed), attempt = sent.attempts.at(-1) as UniversalSolanaAttempt, units = src.computeUnitLimit + 11_908;
+    expect(attempt).toMatchObject({ state: 'PENDING', transaction: signed, walletGuard: { fee: { unitLimit: units, unitPrice: '50000', lamports: String(5_000 + Math.ceil(units * 50_000 / 1_000_000)) },
+      instructions: [{ index: 2, kind: 'AssertTokenAccountMulti' }, { index: 3, kind: 'AssertAccountInfoMulti' }, { index: 5, kind: 'AssertAccountInfoMulti' }, { index: 6, kind: 'AssertTokenAccountMulti' }] } });
+    expect(attempt.walletGuard!.instructions.map(item => item.data.length / 2)).toEqual([17, 52, 26, 27]);
+    expect([...c.solana.state.sent.keys()]).toEqual([attempt.transactionHash]);
+    // The same answer again, and another signature of it, send nothing more.
+    await expect(c.service.submit(run.id, signed)).rejects.toThrow('UNIVERSAL_WALLET_HANDOFF_NOT_AUTHORIZED'); expect(c.solana.state.sent.size).toBe(1);
+    await roundTripLog(c, run.id);
+  });
+  it('KAN-158: with those checks, every financial or unexpected change is still refused before anything is sent', async () => {
+    const LIGHTHOUSE = 'L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95', stranger = 'HjcWJor6kDs1WtUp9CqaxiC3pq3pZyToQU7rPU5kbbqi', check = { programId: LIGHTHOUSE, accounts: [], data: Uint8Array.from([5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4]) };
+    type Edit = (list: SolanaInstruction[], owner: string) => SolanaInstruction[];
+    const on = (owner: string) => ({ ...check, accounts: [{ pubkey: owner, isSigner: false, isWritable: false }] });
+    const cases: Record<string, Edit> = {
+      'another amount': (list, owner) => list.map(ix => ix.accounts.length === 10 ? { ...ix, data: Uint8Array.from(ix.data, (byte, i) => i === 8 ? byte ^ 1 : byte) } : ix).concat(on(owner)),
+      'another account of the deposit': list => list.map(ix => ix.accounts.length === 10 ? { ...ix, accounts: ix.accounts.map((a, i) => i === 1 ? { ...a, pubkey: stranger } : a) } : ix),
+      'the deposit twice': list => [...list, list[2]!],
+      'a check before the fee settings': (list, owner) => [on(owner), ...list],
+      'a check of an account that is not in the deposit': list => [list[0]!, list[1]!, on(stranger), list[2]!],
+      'Lighthouse writing memory': (list, owner) => [list[0]!, list[1]!, { ...on(owner), data: Uint8Array.from([0, ...on(owner).data.slice(1)]) }, list[2]!],
+      'a check with bytes nobody can read': (list, owner) => [list[0]!, list[1]!, { ...on(owner), data: Uint8Array.from([...check.data, 1]) }, list[2]!],
+      'an approval before the deposit': (list, owner) => [list[0]!, list[1]!, { programId: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', accounts: [{ pubkey: list[2]!.accounts[3]!.pubkey, isSigner: false, isWritable: true }, { pubkey: stranger, isSigner: false, isWritable: false },
+        { pubkey: owner, isSigner: true, isWritable: false }], data: Uint8Array.from([4, 1, 0, 0, 0, 0, 0, 0, 0]) }, list[2]!],
+      'a lower unit limit': list => [{ ...list[0]!, data: Uint8Array.from([2, 1, 0, 0, 0]) }, ...list.slice(1)],
+    };
+    for (const [name, edit] of Object.entries(cases)) {
+      const c = await setup(), w = workflow({ sourceChain: UNIVERSAL_NETWORKS.solana.chain, destinationChain: UNIVERSAL_NETWORKS['arbitrum-one'].chain, inputAsset: token('solana'), outputAsset: token('arbitrum-one'), amount: '301120', recipient: EVM_RECIPIENT });
+      const run = await reviewed(c, w, c.wallet.publicKey), begun = await c.service.begin(run.id, c.wallet.publicKey, w); if (begun.ecosystem !== 'SOLANA') throw new Error('expected Solana');
+      const refused = await c.service.submit(run.id, c.wallet.sign(begun.unsignedTransaction, message => { const m = parseMessageV0(message); return serializeMessageV0(compileMessageV0(c.wallet.publicKey, edit([...decompileMessageV0(m, {})], c.wallet.publicKey), m.blockhash, {})); }));
+      expect(refused.attempts.at(-1), name).toMatchObject({ state: 'CANCELLED', note: 'UNIVERSAL_TRANSACTION_CHANGED', transactionHash: null }); expect(refused.authorization, name).toBeNull(); expect(c.solana.state.sent.size, name).toBe(0);
+    }
+  });
+  it('KAN-158: a fee above the one the Review showed is refused, nothing is sent, the step says why, and a fresh Review of that step alone goes on with the same wallet', async () => {
     const c = await setup(), w = workflow({ sourceChain: UNIVERSAL_NETWORKS.solana.chain, destinationChain: UNIVERSAL_NETWORKS['arbitrum-one'].chain, inputAsset: token('solana'),
       outputAsset: token('arbitrum-one'), amount: '301120', recipient: EVM_RECIPIENT });
     const run = await reviewed(c, w, c.wallet.publicKey), begun = await c.service.begin(run.id, c.wallet.publicKey, w);
     if (begun.ecosystem !== 'SOLANA') throw new Error('expected Solana');
-    const limit = (run.review.source as { computeUnitLimit: number }).computeUnitLimit;
-    const refused = await c.service.submit(run.id, c.wallet.sign(begun.unsignedTransaction, message => {
-      const m = parseMessageV0(message), [units, price, deposit] = decompileMessageV0(m, {}), raised = Uint8Array.from(units!.data), at = new DataView(raised.buffer); at.setUint32(1, limit + 11_908, true);
-      // AssertAccountInfo, silent: the owner keeps at least 0 lamports.
-      const check = { programId: 'L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95', accounts: [{ pubkey: c.wallet.publicKey, isSigner: true, isWritable: true }], data: Uint8Array.from([5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4]) };
-      return serializeMessageV0(compileMessageV0(c.wallet.publicKey, [{ ...units!, data: raised }, price!, check, check, deposit!, check, check], m.blockhash, {}));
-    }));
+    const limit = (run.review.source as SolanaReviewSource).computeUnitLimit, phantom = (wire: string, price?: bigint) => applyMockedPhantomDepositGuards(wire, { extraUnits: 11_908, lamportsAtLeast: 1n, tokenAccount: depositToken(wire), tokenAmountAtLeast: 0n, ...price === undefined ? {} : { price } });
+    const refused = await c.service.submit(run.id, c.wallet.sign(phantom(begun.unsignedTransaction, 1_000_000n)));
     expect(refused.attempts.at(-1)).toMatchObject({ state: 'CANCELLED', note: 'UNIVERSAL_TRANSACTION_CHANGED', transactionHash: null,
       walletChange: { reviewedInstructions: 3, returnedInstructions: 7, otherInstructionsPreserved: true, feePayerChanged: false, signersChanged: false, blockhashChanged: false,
-        computeBudget: { reviewed: { unitLimit: limit }, returned: { unitLimit: limit + 11_908 } } } });
+        computeBudget: { reviewed: { unitLimit: limit }, returned: { unitLimit: limit + 11_908, unitPrice: '1000000' } } } });
     expect(c.solana.state.sent.size).toBe(0); expect(universalNeedsObservation(refused)).toBe(false); expect(financialRunStatus(refused)).toBe('CANCELLED');
     // Nobody cancelled it: it was not sent, with its reason, and the same step is reviewed again on the same run.
     const { progress, evidence } = financialView(await roundTripLog(c, run.id)), deposit = progress.steps.flatMap(step => step.operations).find(item => item.id === 'DEPOSIT')!;
     expect(deposit).toMatchObject({ state: 'not-submitted', hash: null, reason: 'UNIVERSAL_TRANSACTION_CHANGED' });
-    expect(evidence.operations.DEPOSIT).toMatchObject({ note: expect.stringMatching(/^Your wallet changed the transaction’s fee settings/), noteArgs: [String(limit), String(limit + 11_908), expect.any(String), expect.any(String)] });
+    expect(evidence.operations.DEPOSIT).toMatchObject({ note: expect.stringMatching(/^Your wallet raised the network fee to \{0\}, above the \{1\} you authorized/), noteArgs: [expect.stringContaining('SOL'), '0.000015 SOL'] });
     const { projectExecutionResult, refreshableAfterNothingSent } = await import('../../domain/execution-result'), { refreshableRun } = await import('../../domain/canvas-lifecycle');
     expect(projectExecutionResult(progress)).toMatchObject({ label: 'Transaction not submitted', message: 'This request was not sent, so it moved no funds. Review it again and sign when you are ready.' });
     expect(refreshableAfterNothingSent(progress)).toBe(true); expect(refreshableRun({ kind: 'universal' } as Parameters<typeof refreshableRun>[0], progress)).toBe(true);
@@ -1106,7 +1148,7 @@ describe('N: wrong chain, wrong recipient, modified quote, changed bytes, unexpe
     expect(workflowPaused(at(3, 4), progress, false)).toMatchObject({ key: 'Steps 1 to {0} are done and moved their funds. They are not repeated.', args: ['3'] });
     const fresh = await c.service.refresh(run.id); expect(fresh.id).toBe(run.id); expect(fresh.authorization).toBeNull(); await c.service.review(run.id, fresh.review.commitment, w);
     const again = await c.service.begin(run.id, c.wallet.publicKey, w); if (again.ecosystem !== 'SOLANA') throw new Error('expected Solana');
-    const sent = await c.service.submit(run.id, c.wallet.sign(again.unsignedTransaction)); expect(sent.attempts.at(-1)).toMatchObject({ state: 'PENDING' }); expect(c.solana.state.sent.size).toBe(1);
+    const sent = await c.service.submit(run.id, c.wallet.sign(phantom(again.unsignedTransaction))); expect(sent.attempts.map(item => item.state)).toEqual(['CANCELLED', 'PENDING']); expect(c.solana.state.sent.size).toBe(1);
   });
   it('KAN-158: a node that does not answer after the wallet signed the reviewed bytes is not said to be a change of the wallet\'s; nothing is sent and the step can be reviewed again', async () => {
     for (const cause of [new Error('SOLANA_RPC_UNAVAILABLE'), new TypeError('fetch failed')]) {

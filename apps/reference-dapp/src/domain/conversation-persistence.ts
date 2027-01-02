@@ -147,12 +147,16 @@ function automationCardOf(value: unknown): AutomationCardRecord | null {
   const notes = cardNotes(card.notes);
   return { proposalId: card.proposalId, key: card.key, input: card.input as AutomationCardRecord['input'], ...card.ruleId ? { ruleId: card.ruleId as string } : {}, ...card.owner ? { owner: card.owner as string } : {}, ...notes?.length ? { notes } : {} };
 }
+const savedRule = (value: unknown): value is { readonly owner: string; readonly ruleId: string } => record(value) && typeof value.owner === 'string' && CARD_OWNER.test(value.owner) && typeof value.ruleId === 'string' && RULE_ID.test(value.ruleId);
 /** What was asked of a saved automation, by the reader of the calls themselves. The one FloFi makes (`REPLACE`) names an automation this conversation created. */
 function savedCallOf(value: unknown): SavedCall | null {
   if (!record(value)) return null;
-  if (value.op !== 'REPLACE') { const read = readAutomationCall(value); return read.ok && read.call.op !== 'PROPOSE' && read.call.op !== 'DISMISS' ? read.call : null; }
+  if (value.op !== 'REPLACE') {
+    const { meant, ...said } = value, read = readAutomationCall(said), call = read.ok && read.call.op !== 'PROPOSE' && read.call.op !== 'DISMISS' ? read.call : null;
+    return call?.op === 'PERFORMANCE' && savedRule(meant) ? { ...call, meant: { owner: meant.owner, ruleId: meant.ruleId } } : call;
+  }
   const { rule, input } = value, notes = cardNotes(value.notes);
-  return record(rule) && typeof rule.owner === 'string' && CARD_OWNER.test(rule.owner) && typeof rule.ruleId === 'string' && RULE_ID.test(rule.ruleId) && validateAutomationInput(input, Date.now()).ok
+  return savedRule(rule) && validateAutomationInput(input, Date.now()).ok
     ? { op: 'REPLACE', rule: { owner: rule.owner, ruleId: rule.ruleId }, input: input as AutomationCardRecord['input'], ...notes?.length ? { notes } : {} } : null;
 }
 function automationCallOf(value: unknown): AutomationCallRecord | null {

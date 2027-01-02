@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cloudApiBaseUrl, callCloudFlow } from '../../server/cloud-api-client';
 import { currentWalletPrincipal, currentWalletPrincipals } from '../../server/session-principal';
-import { loadDashboardRunDetail, loadDashboardSnapshot } from './data-service';
+import { loadDashboardRunDetail, loadDashboardSnapshot, loadWorkflowRuns } from './data-service';
 
 vi.mock('../../server/cloud-api-client', () => ({ cloudApiBaseUrl: vi.fn(), callCloudFlow: vi.fn() }));
 vi.mock('../../server/session-principal', () => ({ currentWalletPrincipal: vi.fn(), currentWalletPrincipals: vi.fn() }));
@@ -32,6 +32,15 @@ describe('Dashboard owner-scoped query boundary', () => {
     expect(callCloudFlow).not.toHaveBeenCalled();
     expect((await loadDashboardSnapshot(account, '../../foreign')).connection).toBe('UNAVAILABLE');
     expect(transport).toHaveBeenCalledTimes(3);
+  });
+  it('KAN-158: what was sent of a workflow is asked for by its id, and an answer that is not whole, or not one, is not "nothing"', async () => {
+    setup(); const transport = vi.fn(), answer = (value: unknown, status = 200) => { transport.mockResolvedValue(response(value, status)); return loadWorkflowRuns(account, 'workflow-1'); }; vi.stubGlobal('fetch', transport);
+    expect(await answer({ workflowRuns: [run()], more: false })).toMatchObject([{ runId: 'owned-run' }]); expect(Object.fromEntries((transport.mock.calls[0]![0] as URL).searchParams)).toEqual({ view: 'workflow', workflow: 'workflow-1' });
+    expect(await answer({ workflowRuns: [], more: false })).toEqual([]);
+    // An API from before the question answers its ordinary list.
+    for (const value of [{ items: [], next: null }, { workflowRuns: [run()], more: true }, { workflowRuns: [run(other)], more: false }, { workflowRuns: [], more: undefined }]) expect(await answer(value), JSON.stringify(value)).toBeNull();
+    expect(await answer(null, 500)).toBeNull();
+    vi.mocked(currentWalletPrincipal).mockResolvedValue(other); vi.mocked(currentWalletPrincipals).mockResolvedValue([{ namespace: 'eip155', address: other }]); transport.mockClear(); expect(await loadWorkflowRuns(account, 'workflow-1')).toBeNull(); expect(transport).not.toHaveBeenCalled();
   });
   it.each([null, other])('requires a matching signed principal (%s) before querying any records', async principal => {
     vi.mocked(currentWalletPrincipal).mockResolvedValue(principal); vi.mocked(currentWalletPrincipals).mockResolvedValue(principal ? [{ namespace: 'eip155', address: principal }] : []);

@@ -24,9 +24,12 @@ test.beforeAll(async () => {
         if (id.endsWith('/app/dashboard-action') || id.endsWith('/app/dashboard-reads')) return '\0dashboard-acceptance-reads';
         if (id.endsWith('/state/build009-wallet-store')) return '\0dashboard-acceptance-wallet';
         if (id.endsWith('/app/wallet-session-action')) return '\0dashboard-acceptance-signing';
+        // KAN-158: the way from a run's page back to the conversation that keeps its workflow. Here nobody has one.
+        if (id.endsWith('/app/conversation-action') || id.endsWith('/app/run-record-action')) return '\0dashboard-acceptance-resume';
       },
       load(id) {
         if (id === '\0dashboard-acceptance-reads') return appModuleStub(['dashboard-action', 'dashboard-reads'], 'export const dashboardSnapshot = (account, cursor) => window.flofiWorkspaceAcceptance.read(account, null, cursor); export const dashboardRunDetail = (account, runId) => window.flofiWorkspaceAcceptance.read(account, runId); export const runHistoryDisposition = async () => ({ ok: true, disposition: "VISIBLE" }); export const changeRunHistory = () => { throw Error("Unexpected fixture history mutation"); };');
+        if (id === '\0dashboard-acceptance-resume') return appModuleStub(['conversation-action', 'run-record-action'], 'export const conversationOfWorkflow = async () => ({ ok: true, value: null }); export const sentRunsOfWorkflow = async () => ({ ok: true, value: [] });');
         if (id === '\0dashboard-acceptance-wallet') return 'export const useBuild009Wallet = () => ({}); export const injected = () => null;';
         if (id === '\0dashboard-acceptance-signing') return appModuleStub(['wallet-session-action'], 'export const walletSignInChallenge = () => { throw new Error("Unexpected fixture signing"); }; export const walletSignIn = walletSignInChallenge; export const walletSessionStatus = () => { throw new Error("Unexpected fixture session read"); }; export const solanaSessionStatus = walletSessionStatus;');
       },

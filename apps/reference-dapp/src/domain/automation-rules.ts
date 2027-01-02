@@ -81,7 +81,7 @@ export type RuleProposal = { readonly kind: RuleKind; readonly name: string | nu
   readonly trade: RuleTrade | null; /** Only of a RECURRING_DEPOSIT, which has no `trade`. */ readonly deposit?: RuleDeposit; readonly report: readonly RuleAsset[]; readonly limits: RuleLimits | null;
   /** BUILD-FLOFI-STRATEGY-INTELLIGENCE-001: the letter of the backtest it was written from (`backtest-scenario.ts`, `withScenarioRules`). It only says where the trade and the schedule came from. */ readonly scenario?: string };
 
-export const AUTOMATION_OPS = ['LIST', 'STATUS', 'EXPLAIN', 'WHY_NOT_RUN', 'HISTORY', 'PAUSE', 'RESUME', 'ARCHIVE', 'PENDING'] as const;
+export const AUTOMATION_OPS = ['LIST', 'STATUS', 'EXPLAIN', 'WHY_NOT_RUN', 'HISTORY', 'PAUSE', 'RESUME', 'ARCHIVE', 'PENDING', 'PERFORMANCE'] as const;
 export type AutomationOp = (typeof AUTOMATION_OPS)[number];
 /** Which saved automation, by what the person said of it. It is resolved where their automations are (`automation-changes.ts`) and never holds an id. */
 export type RuleTarget = { readonly place: number | null; readonly name: string | null; readonly asset: string | null; readonly kind: RuleKind | null; readonly state: 'ACTIVE' | 'PAUSED' | null; readonly all: boolean };
@@ -103,7 +103,8 @@ export type RuleChange =
 export type ProposeCall = { readonly op: 'PROPOSE'; readonly rules: readonly RuleProposal[]; /** These take the place of the proposals on screen that nobody created yet. */ readonly replaces: boolean;
   /** BUILD-FLOFI-AGENTIC-HARNESS-002 (P06): the person wants the ones this call does not hold gone. Absent, one changed proposal in the place of several is asked about, never the end of the others. */ readonly dropsRest?: true };
 export type ChangeCall = { readonly op: 'CHANGE'; readonly target: RuleTarget; readonly changes: readonly RuleChange[] };
-export type ManageCall = { readonly op: AutomationOp; readonly target: RuleTarget };
+export type ManageCall = { readonly op: AutomationOp; readonly target: RuleTarget;
+  /** PERFORMANCE: the automation "it" or a number of the list on screen meant when it was asked, which FloFi adds and no model sends. Its card is read again later, when the conversation is about another. */ readonly meant?: { readonly owner: string; readonly ruleId: string } };
 /**
  * Proposals nobody created yet that the person does not want any more: the ones at these places, counted from 1 in the order they are shown, or all of them. They are of the conversation, so the engine
  * drops them (`answerAgentAsk`); one that was created is a saved automation, which only its own operations and buttons end.

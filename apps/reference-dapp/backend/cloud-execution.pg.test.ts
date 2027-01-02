@@ -253,6 +253,17 @@ describe('BUILD-CLOUD-001 Robinhood transfer on durable cloud state', () => {
     expect((await ask({})).body).toEqual({ ok: true, value: { lastSwap: null } });
   });
 
+  it('KAN-158: what was sent of one workflow is answered to its own wallet alone, archived or not; what was only simulated is not in it', async () => {
+    const d = await deployment(), route = d.backend.routes.find(r => r.name === 'runs')!, ask = (workflow: string, headers: Record<string, string>) => route.handler({ method: 'GET', path: '/v1/runs', query: new URLSearchParams({ view: 'workflow', workflow }), headers, body: null, requestId: 'x' }, route.pattern.exec('/v1/runs')!);
+    const ids = async (workflow: string, headers: Record<string, string>) => ((await ask(workflow, headers)).body as { value: { workflowRuns: { runId: string }[]; more: boolean } }).value.workflowRuns.map(item => item.runId);
+    const record = await reviewedTransfer(d), { rows: [run] } = await d.db.query<{ workflow_id: string }>('SELECT workflow_id FROM execution_runs WHERE run_id = $1', [record.id]), own = { [WALLET_PRINCIPAL_HEADER]: owner }, workflow = run!.workflow_id;
+    expect(await ids(workflow, own)).not.toContain(record.id);
+    ok(await d.rh('begin', record.id, owner, transferWorkflow)); ok(await d.rh('handoff', record.id)); await d.db.query(`INSERT INTO owner_history_visibility (tenant_id, owner_account, kind, record_id) VALUES ('default', $1, 'EXECUTION_RUN', $2)`, [owner, record.id]);
+    expect(await ids(workflow, own)).toContain(record.id); expect((await ask(workflow, own)).body).toMatchObject({ ok: true, value: { more: false } });
+    for (const [id, headers] of [['another-workflow', own], [workflow, { [WALLET_PRINCIPAL_HEADER]: '0x' + '9'.repeat(40) }], [workflow, {}]] as const) expect((await ask(id, headers)).body).toEqual({ ok: true, value: { workflowRuns: [], more: false } });
+    await expect(ask('../x', own)).rejects.toMatchObject({ status: 400 });
+  });
+
   it('tenants cannot read or act on each other\'s runs', async () => {
     const a = await deployment(), b = await deployment({ chain: a.chain, tenantId: 'tenant-b' }), record = await reviewedTransfer(a);
     expect(await b.rh('status', record.id)).toEqual({ ok: false, code: 'TRANSFER_SERVICE_UNAVAILABLE' });

@@ -26,19 +26,19 @@ export type AutomationMessage = { readonly text: string; readonly link: { readon
 const PAGE = '/app/automations';
 type Copy = { readonly review: string; readonly write: string; /** A plan: where it goes is an address, which no link carries. */ readonly plan: string; readonly set: string; readonly open: string; readonly automations: string; readonly amount: (amount: string, period: string) => string; readonly times: (count: number, period: string) => string;
   readonly each: (amount: string) => string; readonly wait: (time: string) => string; readonly slippage: (percent: string) => string; readonly until: (when: string) => string; readonly periods: Readonly<Record<'DAY' | 'WEEK' | 'MONTH', string>>;
-  readonly see: string; readonly waiting: string; readonly change: string; readonly dropped: (sentences: readonly string[], /** Whether a link of theirs opens the form: a repeated operation has none. */ linked: boolean) => string };
+  readonly see: string; readonly waiting: string; readonly performance: string; readonly strategies: string; readonly change: string; readonly dropped: (sentences: readonly string[], /** Whether a link of theirs opens the form: a repeated operation has none. */ linked: boolean) => string };
 const listed = (sentences: readonly string[]): string => sentences.map((sentence, at) => `${at + 1}. ${sentence}`).join('\n');
 const COPY: Readonly<Record<Language, Copy>> = {
   EN: { review: 'Review and create it in FloFi.', write: 'Create it in FloFi: a link cannot carry this one, so write it in the form.', plan: 'Create it in FloFi: open this operation there, save it as a workflow and choose it in Automations.', set: 'Set in the form', open: 'Open in Automations', automations: 'Automations',
     amount: (amount, period) => `at most ${amount} ${period}`, times: (count, period) => `at most ${count} ${count === 1 ? 'time' : 'times'} ${period}`, each: amount => `at most ${amount} each time`,
     wait: time => `${time} between one and the next`, slippage: percent => `a price difference of at most ${percent}%`, until: when => `until ${when}`, periods: { DAY: 'a day', WEEK: 'a week', MONTH: 'a month' },
-    see: 'Your saved automations are in FloFi, on the Automations page.', waiting: 'What is waiting for you is in FloFi, on the Automations page.', change: 'A saved automation is changed in FloFi, on the Automations page. It stays as it is until then.',
+    see: 'Your saved automations are in FloFi, on the Automations page.', waiting: 'What is waiting for you is in FloFi, on the Automations page.', performance: 'How your strategies did is in FloFi, on the Agents page.', strategies: 'See strategies', change: 'A saved automation is changed in FloFi, on the Automations page. It stays as it is until then.',
     dropped: ([first, ...more], linked) => more.length ? `Proposals dropped:\n${listed([first!, ...more])}\n${linked ? 'Their links still open the form. ' : ''}If you already created one, end it on the Automations page.`
       : `Proposal dropped.\n${first!}\n${linked ? 'Its link still opens the form. ' : ''}If you already created it, end it on the Automations page.` },
   PT: { review: 'Revise e crie no FloFi.', write: 'Crie no FloFi: um link não leva esta, então escreva no formulário.', plan: 'Crie no FloFi: abra esta operação lá, salve como fluxo e escolha em Automações.', set: 'Defina no formulário', open: 'Abrir em Automações', automations: 'Automações',
     amount: (amount, period) => `no máximo ${amount} ${period}`, times: (count, period) => `no máximo ${count} ${count === 1 ? 'vez' : 'vezes'} ${period}`, each: amount => `no máximo ${amount} por vez`,
     wait: time => `${time} entre uma e outra`, slippage: percent => `diferença de preço de no máximo ${percent.replace('.', ',')}%`, until: when => `até ${when}`, periods: { DAY: 'por dia', WEEK: 'por semana', MONTH: 'por mês' },
-    see: 'Suas automações salvas estão no FloFi, na página Automações.', waiting: 'O que espera por você está no FloFi, na página Automações.', change: 'Uma automação salva é alterada no FloFi, na página Automações. Ela fica como está até lá.',
+    see: 'Suas automações salvas estão no FloFi, na página Automações.', waiting: 'O que espera por você está no FloFi, na página Automações.', performance: 'O resultado das suas estratégias está no FloFi, na página Agentes.', strategies: 'Ver estratégias', change: 'Uma automação salva é alterada no FloFi, na página Automações. Ela fica como está até lá.',
     dropped: ([first, ...more], linked) => more.length ? `Propostas descartadas:\n${listed([first!, ...more])}\n${linked ? 'Os links delas ainda abrem o formulário. ' : ''}Se você já criou alguma, encerre na página Automações.`
       : `Proposta descartada.\n${first!}\n${linked ? 'O link dela ainda abre o formulário. ' : ''}Se você já criou a automação, encerre na página Automações.` },
 };
@@ -72,10 +72,11 @@ export const automationMessages = (items: readonly Pick<RuleItem, 'input' | 'not
 /** A request about saved automations: where they are seen and changed. */
 export function savedAutomationsMessage({ op }: AutomationCall, language: Language): AutomationMessage {
   const c = COPY[language];
+  if (op === 'PERFORMANCE') return { text: c.performance, link: { label: c.strategies, path: '/app/agents#strategies' } };
   return { text: op === 'PENDING' ? c.waiting : op === 'CHANGE' || op === 'PAUSE' || op === 'RESUME' || op === 'ARCHIVE' ? c.change : c.see, link: { label: c.automations, path: PAGE } };
 }
 /** What the history a model reads keeps of that answer. */
-export const SAVED_AUTOMATIONS_RECALL = 'Flofi sent the user a link to their automations in the FloFi app, where they are seen and changed. Nothing changed here.';
+export const savedAutomationsRecall = ({ op }: AutomationCall): string => op === 'PERFORMANCE' ? 'Flofi sent the user a link to the results of their strategies in the FloFi app.' : 'Flofi sent the user a link to their automations in the FloFi app, where they are seen and changed. Nothing changed here.';
 
 /** One automation in one line: its condition, or what it does and when ("FloFi understood: a purchase of…" without the lead). */
 function shortly(input: AutomationInput, language: Language): string {

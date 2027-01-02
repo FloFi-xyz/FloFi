@@ -162,7 +162,7 @@ export const safeWalletLinks = (links: NonNullable<ChannelReply['walletLinks']>,
  * BUILD-FLOFI-UNIFIED-COPILOT-001: the closed set of secret-free FloFi pages a Copilot answer may point to ("where do I see my automations?"). A
  * reply carries the relative path; delivery resolves it against its own trusted origin, so no other host or path can ever be sent.
  */
-export const FLOFI_PAGES: readonly string[] = Object.freeze(['/app', '/app/automations', '/app/credentials', '/app/workflows', '/app/dashboard', '/app/agents', '/app/passkeys',
+export const FLOFI_PAGES: readonly string[] = Object.freeze(['/app', '/app/automations', '/app/credentials', '/app/workflows', '/app/dashboard', '/app/agents', '/app/agents#strategies', '/app/passkeys',
   '/app/privacy', '/connections']);
 export const pageLink = (url: string): boolean => FLOFI_PAGES.includes(url) || privatePage(url) || isAutomationHandoff(url) || isGuardianLink(url) || isAllocationLink(url);
 export const newOutboxId = () => channelRowId('cho');

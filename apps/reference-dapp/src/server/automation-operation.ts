@@ -73,8 +73,9 @@ async function forward<T>(env: Env, transport: typeof fetch, path: string, heade
       // What this server can run for the owner's wallets: the API plans a recurring operation with it.
       ...path.endsWith('/availability') ? {} : { [SEQUENCES_HEADER]: sequencesHeader((await import('../workflow-runs/facts.ts')).sequenceFacts(env)) }, ...headers },
     body: JSON.stringify({ args }) });
-  if (response.status === 404) return { ok: false, code: 'AUTOMATIONS_NOT_ENABLED' };
   const body = await response.json().catch(() => null) as { ok?: unknown; value?: unknown; code?: unknown; detail?: unknown } | null;
+  // An API with automations and from before this operation: it is being updated, and the automations are there.
+  if (response.status === 404) return { ok: false, code: body?.code === 'AUTOMATION_OPERATION_UNKNOWN' ? unavailable : 'AUTOMATIONS_NOT_ENABLED' };
   if (body?.ok === true && 'value' in body) return { ok: true, value: body.value as T };
   if (body?.ok === false && typeof body.code === 'string' && CODE.test(body.code)) return { ok: false, code: body.code, ...detailOf(body.detail) };
   return { ok: false, code: unavailable };
