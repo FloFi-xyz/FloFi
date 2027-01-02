@@ -23,6 +23,7 @@ export const portugueseProductFix002: Readonly<Record<string, string>> = {
   'This request was not sent, so it moved no funds. Review it again and sign when you are ready.':
     'Este pedido não foi enviado e não movimentou fundos. Revise de novo e assine quando estiver pronto.',
   'Continue in the chat': 'Continuar no chat',
+  'An earlier step already ran. Continue in the browser where you started, so it is not repeated.': 'Uma etapa anterior já foi executada. Continue no navegador onde você começou, para não repeti-la.',
   'You declined the request in your wallet, so it was not sent and moved no funds. Nothing is retried automatically. Review it again and sign when you are ready.':
     'Você recusou o pedido na carteira. Ele não foi enviado e não movimentou fundos. Nada é repetido automaticamente. Revise de novo e assine quando estiver pronto.',
   'The request expired before the network included it and can no longer execute. It moved no funds and cost no network fee. Refresh the quote and sign again if you still want it.':

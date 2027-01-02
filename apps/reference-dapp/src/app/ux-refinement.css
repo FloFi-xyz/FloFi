@@ -100,6 +100,7 @@
 /* ── Workflow history (B2–B5): the execution receipt first, everything technical collapsed below it. ── */
 .execution-receipt-page{display:flex;flex-direction:column;gap:16px;max-width:760px}
 .execution-receipt{display:flex;flex-direction:column;gap:18px;padding:24px;border-radius:18px}
+.execution-receipt-note{margin:0;color:var(--muted);font-size:14px;line-height:1.5}
 .execution-receipt-head{display:flex;align-items:center;gap:14px;min-width:0}
 .execution-receipt-icon{display:grid;place-items:center;flex:none;width:48px;height:48px;border-radius:50%;background:var(--blue-soft);color:var(--accent)}
 .execution-receipt-icon svg{width:22px;height:22px}

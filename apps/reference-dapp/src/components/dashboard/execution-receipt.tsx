@@ -47,7 +47,7 @@ export function TransactionLink({ link }: { link: ReceiptLink }) {
     <span className="sr-only"> ({t('opens in a new tab')})</span></a>;
 }
 
-export function ExecutionReceipt({ view, execute, conversation = null }: { view: DashboardRunView; execute(): void; /** The conversation that keeps this run's workflow. */ conversation?: string | null }) {
+export function ExecutionReceipt({ view, execute, conversation = null, elsewhere = false }: { view: DashboardRunView; execute(): void; /** The conversation that keeps this run's workflow. */ conversation?: string | null; /** An earlier step of it ran in another browser. */ elsewhere?: boolean }) {
   const { t, language } = useLocale();
   const receipt = projectExecutionReceipt(view);
   // An operation's name is a catalog word; a workflow's name is the owner's own and is never translated (flofi-frontend-ux review).
@@ -110,5 +110,6 @@ export function ExecutionReceipt({ view, execute, conversation = null }: { view:
       {view.current && <button type="button" className="dashboard-primary" onClick={execute}>{t(view.status === 'Completed' || view.status === 'Completed with attention' ? 'View execution result' : 'Open current execution')}</button>}
       {resume && <a className="dashboard-primary" href={resume}>{t('Continue in the chat')}</a>}
     </div>}
+    {elsewhere && !resume && resumableRecord(view) && <p className="execution-receipt-note">{t('An earlier step already ran. Continue in the browser where you started, so it is not repeated.')}</p>}
   </section>;
 }

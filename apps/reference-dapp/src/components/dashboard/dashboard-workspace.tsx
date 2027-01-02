@@ -18,6 +18,8 @@ import { WALLET_PROOF_CHANGED } from '../../domain/wallet-proof-events';
 import { RunDetailView } from './run-detail-view';
 import { resumableRecord } from './execution-receipt';
 import { conversationOfWorkflow } from '../../app/conversation-action';
+import { sentRunsOfWorkflow } from '../../app/run-record-action';
+import { storedRunKeys } from '../../domain/sequence-restore';
 import { useProductBootstrap } from '../../state/product-bootstrap';
 import { announceProof } from '../../state/session-status';
 import { forgetOverview, peekOverview, rememberOverview } from '../../state/dashboard-overview';
@@ -252,14 +254,18 @@ export function DashboardWorkspace({ workflowName, progress, recovery, wallet, h
     : historical ?? (localHistory ? { ...visibleCurrent, current: false } : null);
   // KAN-158: where a saved request that was never sent goes on: the person's own conversation that keeps its workflow. A read, asked for only then; without one, the receipt says what it said.
   const resumes = detailView && resumableRecord(detailView) ? detailView.run.workflowId : null, { conversationScope } = useProductBootstrap();
-  const [kept, setKept] = useState<{ readonly workflowId: string; readonly conversation: string } | null>(null);
+  // Only where every step that already ran is known: the browser that ran them. Anywhere else the plan would open on a step that is done.
+  const [kept, setKept] = useState<{ readonly workflowId: string; readonly conversation: string; readonly elsewhere: boolean } | null>(null);
   useEffect(() => {
     if (!resumes) return;
     let active = true;
-    void Promise.resolve().then(() => conversationOfWorkflow(resumes, conversationScope ?? undefined)).then(found => { if (active && found.ok && found.value) setKept({ workflowId: resumes, conversation: found.value }); }, () => undefined);
+    void Promise.resolve().then(() => Promise.all([conversationOfWorkflow(resumes, conversationScope ?? undefined), sentRunsOfWorkflow(resumes)])).then(([found, sent]) => {
+      if (!active || !found.ok || !found.value || !sent.ok) return;
+      const here = storedRunKeys(resumes); setKept({ workflowId: resumes, conversation: found.value, elsewhere: sent.value.some(run => !here.includes(run)) });
+    }, () => undefined);
     return () => { active = false; };
   }, [resumes, conversationScope]);
-  if (runId) return <RunDetailView conversation={kept && kept.workflowId === resumes ? kept.conversation : null} view={detailView} detail={ownedDetail} loading={loading} restoring={restoring}
+  if (runId) return <RunDetailView conversation={kept && kept.workflowId === resumes && !kept.elsewhere ? kept.conversation : null} elsewhere={Boolean(kept && kept.workflowId === resumes && kept.elsewhere)} view={detailView} detail={ownedDetail} loading={loading} restoring={restoring}
     connection={!account ? 'DISCONNECTED' : visible?.response?.connection ?? null}
     back={() => navigate(runReturnPath())} backLabel={returnTo && (returnTo === '/app/workflows' ? ' Back to Your workflows' : ' Back to Dashboard')} build={build} execute={execute} refresh={() => refresh(value => value + 1)}
     {...history ? { history: { change: history.change(runId), changed: disposition => historyChanged(runId, disposition) } } : {}}/>;

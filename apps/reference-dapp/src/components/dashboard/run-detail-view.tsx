@@ -8,9 +8,9 @@ import { ExecutionReceipt } from './execution-receipt';
 import { HistoryActions, type HistoryChange } from '../history-actions';
 import { bitcoinBridgeRunId } from '../../lib/dashboard/run-mapping';
 
-export function RunDetailView({ view, detail, connection, loading, restoring = false, back, execute, refresh, history, conversation = null, backLabel = ' Back to Dashboard' }: {
+export function RunDetailView({ view, detail, connection, loading, restoring = false, back, execute, refresh, history, conversation = null, elsewhere = false, backLabel = ' Back to Dashboard' }: {
   view: DashboardRunView | null; detail: DashboardRunDetail | null; connection: DashboardDetailResponse['connection'] | 'DISCONNECTED' | null;
-  loading: boolean; restoring?: boolean; /** KAN-158: the conversation that keeps this run's workflow. */ conversation?: string | null; back(): void; build(): void; execute(): void; refresh?: () => void;
+  loading: boolean; restoring?: boolean; /** KAN-158: the conversation that keeps this run's workflow. */ conversation?: string | null; /** Its earlier step ran in another browser, the only one that knows it. */ elsewhere?: boolean; back(): void; build(): void; execute(): void; refresh?: () => void;
   /** A record opened from Your workflows returns there. The fragment is unknown on the server. */ backLabel?: ' Back to Dashboard' | ' Back to Your workflows' | null;
   history?: { change: HistoryChange; changed(disposition: 'DELETED' | 'ARCHIVED'): void };
 }) {
@@ -25,7 +25,7 @@ export function RunDetailView({ view, detail, connection, loading, restoring = f
       {/* BUILD-FLOFI-UX-REFINEMENT-HISTORY-001 (workstream B): the receipt first — operation, outcome, date, amounts, network, cost, wallet and the
           transaction. V2 UX cleanup 001: the public receipt has no Technical details; the record itself (timeline, evidence, archive integrity,
           identifiers, limitations) is unchanged on the server and for internal use. */}
-      <ExecutionReceipt view={view} execute={execute} conversation={conversation}/>
+      <ExecutionReceipt view={view} execute={execute} conversation={conversation} elsewhere={elsewhere}/>
       {/* BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin run is the account's own durable record; it has no wallet history disposition. */}
       {history && !bitcoinBridgeRunId(view.run.runId) && <div className="execution-receipt-history"><HistoryActions key={`${view.run.ownerAccount}:${view.run.runId}`} kind="execution" change={history.change} changed={history.changed}/></div>}
       {/* V2-UX-TRANSFERS-002: a transfer's private message, for its sender only (owner-checked on the server). */}
