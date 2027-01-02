@@ -69,7 +69,7 @@ The snapshot includes metadata and ledger identity and does not include customer
    `PGSERVICE` and a protected passfile, run the read-only audit below. The
    service entry needs `sslmode=verify-full` and `sslrootcert=system`: `psql`
    does not verify the server with `sslmode=require` alone. Confirm
-   `existing_protections_intact=true`, 52 ledger entries and the expected owner.
+   `existing_protections_intact=true`, 53 ledger entries and the expected owner.
    The policy is pinned to version 53, after either of the two [certified schema-46 histories](SCHEMA-COMPATIBILITY.md#39-certificate-0046-convergence). Earlier databases retain their previous policy until convergence.
    Check the role attributes and direct memberships. The activation requires
    login roles with no parent roles and no elevated attributes or owned objects.

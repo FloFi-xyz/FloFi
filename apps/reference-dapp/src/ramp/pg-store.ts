@@ -9,8 +9,6 @@ import type { Delivery } from './delivery.ts';
 import type { RampDirection, RampEnvironment } from './providers.ts';
 import type { RampState } from './operation.ts';
 
-/** Operations that are over are kept this long after their last change, then deleted. */
-export const RAMP_KEPT_DAYS = 180;
 /** What one account may have open at once. */
 const MOST_OPEN = 5;
 export type RampOperation = { readonly operationId: string; readonly accountId: string; readonly direction: RampDirection; readonly provider: string; readonly environment: RampEnvironment;
@@ -84,12 +82,12 @@ export function createRampStore(db: Database, tenantId: string) {
           AND (state NOT IN ('EXPIRED','CANCELLED','FAILED') OR $4='REFUNDED' OR (SELECT count(*) FROM ramp_operations own WHERE own.tenant_id=$1 AND own.account_id=$9 AND ${OPEN.replaceAll(/state|next_check_at/g, 'own.$&')}) < ${MOST_OPEN})`,
       [tenantId, operation.operationId, operation.state, to, code, providerTx, now, watched, operation.accountId])).rowCount === 1;
     },
-    /** Takes what is due to be looked for on the network, for one reader at a time. `of`: only this account's. */
-    async due(now: Date, limit: number, leaseMs: number, of: string | null = null): Promise<readonly RampOperation[]> {
-      return (await db.query<Row>(`WITH due AS (SELECT operation_id FROM ramp_operations WHERE tenant_id=$1 AND next_check_at <= $2 AND (lease_until IS NULL OR lease_until <= $2) AND ($5::text IS NULL OR account_id=$5)
+    /** Takes what is due to be looked for on the network, for one reader at a time. `of`: only this account's. `except`: not on these networks. */
+    async due(now: Date, limit: number, leaseMs: number, of: string | null = null, except: readonly string[] = []): Promise<readonly RampOperation[]> {
+      return (await db.query<Row>(`WITH due AS (SELECT operation_id FROM ramp_operations WHERE tenant_id=$1 AND next_check_at <= $2 AND (lease_until IS NULL OR lease_until <= $2) AND ($5::text IS NULL OR account_id=$5) AND network <> ALL($6::text[])
           ORDER BY next_check_at LIMIT $3 FOR UPDATE SKIP LOCKED)
         UPDATE ramp_operations o SET lease_until=$4 FROM due WHERE o.tenant_id=$1 AND o.operation_id=due.operation_id RETURNING ${COLUMNS.split(',').map(column => `o.${column.trim()}`).join(',')}`,
-      [tenantId, now, limit, new Date(now.getTime() + leaseMs), of])).rows.map(operationOf);
+      [tenantId, now, limit, new Date(now.getTime() + leaseMs), of, except])).rows.map(operationOf);
     },
     /** Transfers of a transaction that already are the delivery of an operation. */
     async claimed(network: string, txs: readonly string[]): Promise<ReadonlySet<string>> {

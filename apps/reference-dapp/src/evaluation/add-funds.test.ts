@@ -33,6 +33,9 @@ describe('adding funds in the chat', () => {
     const supply = (amount: string | null): Call => ['propose_workflow_steps', { language: 'PT', actions: [{ type: 'SUPPLY', protocol: 'AAVE_V3', network: 'BASE', asset: 'USDC', amount }] }];
     for (const amount of [null, '500']) { const done = await asked('Quero depositar 500 reais e aplicar na Aave.', [funds({ amount: '500' }), supply(amount)], { then: [{ text: 'ok' }] });
       expect(done.cards, String(amount)).toEqual(['FUNDS 500 ?']); expect(done.plan.join(' ')).not.toContain('500'); expect(done.sent, 'the step is there, and its amount is what is missing').toMatch(/Engine result[^"]*(?:quant|valor)/i); expect(done.sent).not.toMatch(/stablecoin de BRL|BRS/); expect(done.authority).toEqual([]); expect(done.writes).toEqual([]); }
+    // All of what was bought is not all of what the wallet holds, and a network still to be said changes nothing of it.
+    for (const network of ['BASE', null]) { const all = await asked('Compra 500 reais de USDC e aplica tudo na Aave.', [funds({ amount: '500', asset: 'USDC' }), ['propose_workflow_steps', { language: 'PT', actions: [{ type: 'SUPPLY', protocol: 'AAVE_V3', network, asset: 'USDC', amount: null, share: { kind: 'ALL' } }] }]], { then: [{ text: 'ok' }] });
+      expect(all.cards).toEqual(['FUNDS 500 ?']); expect(all.plan).toEqual([]); expect(all.sent).not.toMatch(/stablecoin de BRL|BRS/); }
     // The same figure of the token itself is its amount.
     expect((await asked('aplica 500 USDC na Aave na Base', [supply('500')])).plan.join(' ')).toContain('500 USDC');
   });

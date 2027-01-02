@@ -38,6 +38,8 @@ export const CREATED_TTL_MS = HOUR, AWAITING_TTL_MS = 24 * HOUR, PROCESSING_TTL_
 const TTL: Readonly<Partial<Record<RampState, number>>> = { CREATED: CREATED_TTL_MS, AWAITING_PAYMENT: AWAITING_TTL_MS, PROCESSING: PROCESSING_TTL_MS };
 /** For how long a payment the provider confirmed is looked for on the network. */
 export const DELIVERY_WATCH_MS = 24 * HOUR;
+/** How long a purchase is kept after its last change. */
+export const RAMP_KEPT_DAYS = 180;
 /** Whether time alone ended it. */
 export const lapsed = (state: RampState, updatedAt: Date, now: Date): boolean => now.getTime() - updatedAt.getTime() > (TTL[state] ?? Infinity);
 const WAITS = [15_000, 30_000, MINUTE, 2 * MINUTE, 5 * MINUTE, 10 * MINUTE, 20 * MINUTE];

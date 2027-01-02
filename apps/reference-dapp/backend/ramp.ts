@@ -8,12 +8,12 @@ import type { Database, Logger } from '@defi-workflow-engine/cloud-runtime';
 import { installSourceResolution } from './source-resolution.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
-export async function loadRampWorker(env: Env, db: Database, tenantId: string, logger: Pick<Logger, 'info' | 'warn'>): Promise<{ readonly sweep: () => Promise<unknown> } | { readonly disabled: string; readonly reason: string | null }> {
+export async function loadRampWorker(env: Env, db: Database, tenantId: string, logger: Pick<Logger, 'info' | 'warn'>): Promise<{ readonly sweep: () => Promise<unknown>; readonly messages: string; readonly blind: string } | { readonly disabled: string; readonly reason: string | null }> {
   installSourceResolution();
   return (await import('../src/ramp/host.ts')).rampSweep(env, db, tenantId, logger);
 }
 export async function pruneRamps(db: Database, tenantId: string, now: number): Promise<number> {
   installSourceResolution();
-  const { createRampStore, RAMP_KEPT_DAYS } = await import('../src/ramp/pg-store.ts'), store = createRampStore(db, tenantId);
+  const [{ createRampStore }, { RAMP_KEPT_DAYS }] = await Promise.all([import('../src/ramp/pg-store.ts'), import('../src/ramp/operation.ts')]), store = createRampStore(db, tenantId);
   return await store.installed() ? store.prune(new Date(now - RAMP_KEPT_DAYS * 86_400_000)) : 0;
 }

@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { associatedTokenAddress } from '@defi-workflow-engine/reference-compiler';
 import { EVM_NETWORKS, JUPITER_SOLANA_MAINNET } from '@defi-workflow-engine/action-registry';
 import { enabledRamps, rampsConfigured } from './config';
-import { readEvmDeliveries, readSolanaDeliveries } from './delivery';
+import { deploymentDeliveries, readEvmDeliveries, readSolanaDeliveries } from './delivery';
 import { afterSignal, DELIVERY_WATCH_MS, fiatDecimal, fiatMinor, lapsed, nextDeliveryCheck, plausible, RAMP_SIGNALS, RAMP_STATES } from './operation';
 import { createPrivyRamp, type PrivyPurchase } from './privy-moonpay';
 import { PRIVY_MOONPAY, rampChoice, rampProvider, RAMP_PROVIDERS, type RampProvider } from './providers';
@@ -32,6 +32,10 @@ describe('providers and what they can do', () => {
   it('offers nothing of Nora or BRS', () => { expect(JSON.stringify(RAMP_PROVIDERS)).not.toMatch(/nora|BRS/i); });
 });
 
+it('knows the networks a process has no endpoint of its own to search', () => {
+  for (const env of [{}, { GRYLOO_SOLANA_RPC_URL: 'https://solana.example' }]) expect(deploymentDeliveries(env).blind).toEqual([base.network]);
+  for (const env of [{ GRYLOO_BASE_RPC_URL: 'https://base.example' }, { GRYLOO_BASE_FALLBACK_RPC_URLS: 'https://base.example' }, { GRYLOO_ALCHEMY_API_KEY: 'k' }]) expect(deploymentDeliveries(env).blind, JSON.stringify(Object.keys(env))).toEqual([]);
+});
 describe('the states of a purchase', () => {
   it('no answer of a provider makes a delivery, and a late one never takes a purchase back', () => {
     for (const state of RAMP_STATES) for (const signal of RAMP_SIGNALS) expect(afterSignal(state, signal)).not.toBe('DELIVERED');

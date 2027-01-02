@@ -1116,3 +1116,26 @@ describe('how much of a position, and where it is, are the person\'s own', () =>
     expect(less(holding(BASE), 'remove half of my ethereum/usdc position', { network: 'BASE', select: { ordinal: null, assets: ['ETH', 'USDC'] } }).command).toBeDefined();
   });
 });
+describe('BUILD-FLOFI-UNIVERSAL-ONRAMP-001: a step beside a purchase with money, and money that is not the token\u2019s', () => {
+  const beside = (amount: string | null) => JSON.stringify([{ kind: 'ACCOUNT', asked: { area: 'FUNDS', op: 'ADD', ...amount ? { amount } : {}, currency: 'BRL' } }]).toLowerCase();
+  const supply = (amount: string | null, more: Record<string, unknown> = {}) => act.lending('SUPPLY', { network: 'BASE', asset: 'USDC', amount, ...more }) as Record<string, unknown>;
+  it('never takes the money of the purchase for the amount of the step, however it was written', () => {
+    for (const text of ['deposita 500 reais e aplica na Aave na Base', 'deposita $500 reais e aplica na Aave na Base', 'deposita 500 em reais e aplica na Aave na Base', 'deposit 500 Brazilian reais and supply to Aave on Base', 'deposita BRL 500 e aplica na Aave na Base', 'deposita 500 reais e aplica os 500 na Aave na Base']) {
+      const t = session(), done = call(t, text, 'propose_workflow_steps', { actions: [supply('500')] }, { beside: beside('500') });
+      expect(done.reply.command, text).toBeUndefined(); expect(t.state.draft, text).toMatchObject({ expected: ['amount'], intent: { action: { asset: 'USDC' } } });
+    }
+    // Written with the token too, it is the amount.
+    const s = session(); expect(call(s, 'deposita 500 reais e aplica 500 USDC na Aave na Base', 'propose_workflow_steps', { actions: [supply('500')] }, { beside: beside('500') }).reply.command).toMatchObject({ input: { amount: '500' } });
+  });
+  it('asks how much where the step is to take all of what was bought: what the wallet holds is not that', () => {
+    for (const share of [{ kind: 'ALL' }, { kind: 'PERCENT', value: '50' }]) { const s = session(), done = call(s, 'compra 500 reais de USDC e aplica tudo na Aave na Base', 'propose_workflow_steps', { actions: [supply(null, { share })] }, { beside: beside('500') });
+      expect(done.reply.command).toBeUndefined(); expect(s.state.draft).toMatchObject({ expected: ['amount'] }); expect(awaitingAmount(s.state)?.relative).toBeUndefined(); }
+    // Without a purchase, and of a token that none delivers, a share is of the wallet.
+    const plain = session(); call(plain, 'aplica tudo de USDC na Aave na Base', 'propose_workflow_steps', { actions: [supply(null, { share: { kind: 'ALL' } })] }); expect(awaitingAmount(plain.state)?.relative).toMatchObject({ kind: 'ALL' });
+    const eth = session(); call(eth, 'compra 500 reais de USDC e troca metade do meu ETH por USDC na Base', 'propose_workflow_steps', { actions: [act.swap({ network: 'BASE', inputAsset: 'ETH', outputAsset: 'USDC', amount: null, share: { kind: 'PERCENT', value: '50' } } as never)] }, { beside: beside('500') }); expect(awaitingAmount(eth.state)?.relative).toMatchObject({ kind: 'PERCENT', percent: '50' });
+  });
+  it('reads a figure with the token\u2019s own money as the token, and with another money as no amount', () => {
+    for (const text of ['supply $100 USDC to Aave on Base', 'put 100 real USDC into Aave on Base', 'supply 100 dollars of USDC to Aave on Base']) { const s = session(); expect(step(s, text, supply('100')).reply.command, text).toMatchObject({ input: { amount: '100' } }); }
+    for (const text of ['supply 100 reais of USDC to Aave on Base', 'supply R$ 100 of USDC to Aave on Base', 'supply \u20ac100 of USDC to Aave on Base']) { const s = session(); expect(step(s, text, supply('100')).reply.command, text).toBeUndefined(); }
+  });
+});

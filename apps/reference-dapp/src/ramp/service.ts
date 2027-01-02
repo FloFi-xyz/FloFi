@@ -20,7 +20,9 @@ import type { RampOverview, RampReport, RampRequest, RampView } from './views.ts
 export type AccountWallet = { readonly namespace: 'eip155' | 'solana'; readonly address: string; /** The name its owner knows it by. */ readonly label: string };
 type Log = (event: string, fields: Readonly<Record<string, string | number | undefined>>) => void;
 export type RampDeps = { readonly store: RampStore; readonly ramps: readonly EnabledRamp[]; readonly reader: DeliveryReader; readonly now: () => Date; readonly log: Log };
-const LEASE_MS = 90_000, SHOWN_OVER = 10, SETTLED_AT_ONCE = 3, SWEPT_AT_ONCE = 20;
+const SHOWN_OVER = 10, SETTLED_AT_ONCE = 3, SWEPT_AT_ONCE = 20;
+/** The most one read of a network takes. The lease outlives it, so nobody else makes the same read. */
+const READ_MS = 120_000, LEASE_MS = READ_MS + 60_000;
 /** How long the person who pressed the button waits for the network's position. */
 const POSITION_MS = 8_000;
 /** The most one purchase may be written down for. The provider has its own limits, and says so on its page. */
@@ -31,6 +33,11 @@ const codeOf = (cause: unknown): string => cause instanceof Error && /^[A-Z][A-Z
 /** What a transaction is called on each network. Another name the provider has for it says nothing here. */
 const HASH = { evm: /^0x[0-9a-fA-F]{64}$/, solana: /^[1-9A-HJ-NP-Za-km-z]{86,88}$/ } as const;
 
+/** What `work` answers, or `code` when it takes longer. */
+async function within<T>(ms: number, code: string, work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try { return await Promise.race([work, new Promise<never>((_, refuse) => { timer = setTimeout(() => refuse(new Error(code)), ms); })]); } finally { clearTimeout(timer); }
+}
 export function rampView(o: RampOperation): RampView {
   const route = rampRouteOf(o.network, o.asset) ?? fail('RAMP_ROUTE_UNKNOWN');
   return { id: o.operationId, provider: o.provider, providerName: rampProvider(o.provider)?.name ?? o.provider, test: o.environment === 'sandbox', state: o.state, code: o.code, fiat: o.fiat, amount: fiatDecimal(o.fiatMinor), method: o.method, route,
@@ -38,7 +45,7 @@ export function rampView(o: RampOperation): RampView {
 }
 
 /** Looks for one confirmed payment on the network. It is delivered by the transaction the provider named and by no other, or, when it named none, by the only transfer it can be. Anything else stays undecided and says so. */
-export async function settleRamp({ store, reader, now, log }: Pick<RampDeps, 'store' | 'reader' | 'now' | 'log'>, o: RampOperation): Promise<'DELIVERED' | 'WAITING' | 'GIVEN_UP'> {
+export async function settleRamp({ store, reader, now, log }: Pick<RampDeps, 'store' | 'reader' | 'now' | 'log'>, o: RampOperation): Promise<'DELIVERED' | 'WAITING' | 'GIVEN_UP' | 'UNREAD'> {
   const route = rampRouteOf(o.network, o.asset) ?? fail('RAMP_ROUTE_UNKNOWN'), paidAt = o.paidAt ?? fail('RAMP_STATE_INVALID');
   const later = () => nextDeliveryCheck(o.checks + 1, paidAt, now());
   const wait = async (next: Date | null, through: number | null, code: string | null) => {
@@ -47,11 +54,11 @@ export async function settleRamp({ store, reader, now, log }: Pick<RampDeps, 'st
     return next ? 'WAITING' as const : 'GIVEN_UP' as const;
   };
   const named = o.providerTx !== null && HASH[route.ecosystem].test(o.providerTx) ? route.ecosystem === 'evm' ? o.providerTx.toLowerCase() : o.providerTx : null, from = o.scannedPosition === null ? o.fromPosition ?? fail('RAMP_STATE_INVALID') : o.scannedPosition + 1;
-  const read = await reader.read(route, { wallet: o.wallet, from, fits: (units, tx) => named === null ? plausible(o.fiat, o.fiatMinor, units, route.decimals) : tx === named }).catch((cause: unknown) => {
+  const read = await within(READ_MS, 'RAMP_NETWORK_UNAVAILABLE', reader.read(route, { wallet: o.wallet, from, fits: (units, tx) => named === null ? plausible(o.fiat, o.fiatMinor, units, route.decimals) : tx === named })).catch((cause: unknown) => {
     log('ramp.delivery_read_failed', { operation: o.operationId, code: codeOf(cause) });
     return null;
   });
-  if (!read) return wait(later(), null, 'RAMP_DELIVERY_NOT_SEEN');
+  if (!read) { await wait(later(), null, 'RAMP_DELIVERY_NOT_SEEN'); return 'UNREAD'; }
   const taken = read.found.length ? await store.claimed(o.network, read.found.map(item => item.tx)) : new Set<string>(), found = read.found.filter(item => !taken.has(`${item.tx}:${item.index}`));
   if (!found.length) return wait(later(), read.through, 'RAMP_DELIVERY_NOT_SEEN');
   // One is the only one when nothing later was left unread. Until then it is kept in sight, and at the last look what could be read decides.
@@ -72,7 +79,8 @@ export function createRampService(deps: RampDeps) {
   return {
     /** Looks on the network for the confirmed payments of an account that are due, each at its own time. It takes seconds, so nobody waits for it: the next list has what it found. */
     async settle(accountId: string): Promise<void> {
-      const due = await store.due(now(), SETTLED_AT_ONCE, LEASE_MS, accountId);
+      // What this process cannot search is left to the one that can: a read that fails here would only put off the next.
+      const due = await store.due(now(), SETTLED_AT_ONCE, LEASE_MS, accountId, reader.blind);
       await Promise.all(due.map(o => settleRamp(deps, o).catch((cause: unknown) => { log('ramp.settle_failed', { operation: o.operationId, code: codeOf(cause) }); })));
     },
     /** What can be bought here and the purchases of an account, as they are written down. */
@@ -89,7 +97,7 @@ export function createRampService(deps: RampDeps) {
       const namespace = route.ecosystem === 'evm' ? 'eip155' : 'solana', address = route.ecosystem === 'evm' ? asked.wallet.toLowerCase() : asked.wallet;
       if (!wallets.some(wallet => wallet.namespace === namespace && wallet.address === address)) fail('RAMP_WALLET_NOT_YOURS');
       // Without the network's position a delivery could not be told from an older transfer, so nothing starts. A test sends nothing to a network.
-      const fromPosition = environment === 'production' ? await Promise.race([reader.position(route), new Promise<never>((_, refuse) => { setTimeout(() => refuse(new Error('RAMP_NETWORK_UNAVAILABLE')), POSITION_MS).unref?.(); })]).catch(() => fail('RAMP_NETWORK_UNAVAILABLE')) : null;
+      const fromPosition = environment === 'production' ? await within(POSITION_MS, 'RAMP_NETWORK_UNAVAILABLE', reader.position(route)).catch(() => fail('RAMP_NETWORK_UNAVAILABLE')) : null;
       const { operation, created } = await store.create(accountId, requestKey, { direction: 'ON', provider: provider.id, environment, fiat, fiatMinor: minor, method, network: route.network, asset: route.asset, wallet: address, fromPosition }, now());
       if (created) log('ramp.started', { operation: operation.operationId, provider: provider.id, environment, route: route.id });
       return rampView(operation);
@@ -115,13 +123,13 @@ export type RampService = ReturnType<typeof createRampService>;
 
 /** The worker's pass: the confirmed payments whose owner may not be looking, what time ended, and the message of each delivery. */
 export async function sweepRamps(deps: Pick<RampDeps, 'store' | 'reader' | 'now' | 'log'>, tell: ((o: RampOperation) => Promise<boolean>) | null): Promise<{ readonly read: number; readonly told: number }> {
-  const { store, now, log } = deps, at = now();
+  const { store, now, log } = deps, at = now(), down = new Set<string>();
   let read = 0;
-  // One at a time, so that a slow read never outlives the lease of the ones behind it.
+  // One at a time, each leased when it starts. A network that did not answer is left for the next pass, so it holds back neither the other one nor the messages.
   for (; read < SWEPT_AT_ONCE; read++) {
-    const [o] = await store.due(at, 1, LEASE_MS);
+    const [o] = await store.due(now(), 1, LEASE_MS, null, [...down]);
     if (!o) break;
-    await settleRamp(deps, o).catch((cause: unknown) => { log('ramp.settle_failed', { operation: o.operationId, code: codeOf(cause) }); });
+    if (await settleRamp(deps, o).catch((cause: unknown) => { log('ramp.settle_failed', { operation: o.operationId, code: codeOf(cause) }); return null; }) === 'UNREAD') down.add(o.network);
   }
   await store.lapse(at, new Date(at.getTime() - CREATED_TTL_MS), new Date(at.getTime() - AWAITING_TTL_MS), new Date(at.getTime() - PROCESSING_TTL_MS));
   let told = 0;

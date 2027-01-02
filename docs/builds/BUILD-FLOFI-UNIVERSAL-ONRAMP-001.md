@@ -20,7 +20,7 @@ a written confirmation from Privy is an owner step before production.
 
 - **Ramp layer** (`src/ramp`): a registry of providers and what each has, one flag for each, an operation with closed states, an idempotent store (migration 0053), and delivery read on the network.
 - **Add funds**: one dialog, from the wallet menu, the Portfolio and the chat. Pending money has its own line and is in no balance.
-- **Chat**: `add_funds`, offered only where a provider is on. With "deposit 500 reais and put it in Aave", the deposit is a button and the supply is a step with no amount: reais are not the amount of USDC that arrives. That now holds for any step: a figure written in another currency than the stablecoin's own is asked about, also where nothing is bought.
+- **Chat**: `add_funds`, offered only where a provider is on. With "deposit 500 reais and put it in Aave", the deposit is a button and the supply is a step with no amount: reais are not the amount of USDC that arrives. "All of it" is not all of what the wallet holds either, so that is asked too. Without a purchase, a figure right beside another currency ("500 reais", "R$ 500") is no amount of USDC; one further from its currency ("500 em reais") is still read as before.
 - **Worker**: finishes what its owner left and sends one Telegram message. No new queue, schedule or pipeline.
 - **Privacy**: a notice where it is on, 180 days kept, access and erasure requests, deletion with the account.
 

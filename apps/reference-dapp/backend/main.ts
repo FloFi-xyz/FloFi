@@ -257,7 +257,7 @@ async function main(): Promise<void> {
   let ramp: { readonly sweep: () => Promise<unknown> } | null = null;
   if (Object.keys(process.env).some(name => name.startsWith('FLOFI_RAMP_'))) {
     const parts = await import('./ramp.ts').then(m => m.loadRampWorker(process.env, db, config.tenantId, logger)).catch(loadFailed('RAMP_WORKER_LOAD_FAILED'));
-    if ('disabled' in parts) logger.warn('ramp.worker_disabled', disabledFields(parts)); else { ramp = parts; logger.info('ramp.worker_enabled', {}); }
+    if ('disabled' in parts) logger.warn('ramp.worker_disabled', disabledFields(parts)); else { ramp = parts; logger.info('ramp.worker_enabled', { messages: parts.messages, ...parts.blind ? { no_rpc_for: parts.blind } : {} }); }
   }
   const handlers = { ...automations?.handlers, ...delegation?.handlers, ...workflowRuns?.handlers, ...backend.handlers };
   // BUILD-CLOUD-PARITY-001: a worker serves only its deployment's tenant, so a shared database never mixes deployments' runs.

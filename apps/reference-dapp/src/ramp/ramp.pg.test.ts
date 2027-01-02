@@ -144,6 +144,25 @@ describe('BUILD-FLOFI-UNIVERSAL-ONRAMP-001 (PostgreSQL)', { timeout: 60_000 }, (
     expect(await rampSweep({ FLOFI_RAMP_PRIVY_MOONPAY: 'disabled' }, test.db, TENANT, { info: () => undefined, warn: () => undefined }, { reader, notifier: null })).toHaveProperty('sweep');
     expect(await rampSweep({}, test.db, TENANT, { info: () => undefined, warn: () => undefined })).toMatchObject({ disabled: 'RAMP_NOT_ENABLED' });
   });
+  it('sends a message Telegram did not take yet again, and says what became of each', async () => {
+    const { chain, paid, reader } = setup(), lines: string[] = [], answers = [{ queued: true, code: null, report: { sent: 0, failed: 0, skipped: 0, retrying: 1, uncertain: 0 } }, { queued: true, code: 'SUBSCRIBER_DUPLICATE', report: { sent: 1, failed: 0, skipped: 0, retrying: 0, uncertain: 0 } }], send = vi.fn(async () => answers[Math.min(send.mock.calls.length - 1, 1)]!);
+    await paid(1); chain.found = [at(1)]; const chat = `chc_${'d'.repeat(26)}`; await test.db.query("INSERT INTO channel_conversations (tenant_id,conversation_id,channel,business_id,subject_digest) VALUES ('default',$1,'TELEGRAM','bot',decode(repeat('cd',32),'hex'))", [chat]);
+    await test.db.query("INSERT INTO automation_account_notification_targets (tenant_id,account_id,channel,conversation_id,linked_at,expires_at) VALUES ('default',$1,'TELEGRAM',$2,$3,$3::timestamptz+interval '90 days')", [ANA, chat, new Date(clock - 1_000)]);
+    const parts = await rampSweep({ FLOFI_RAMP_PRIVY_MOONPAY: 'sandbox', FLOFI_PUBLIC_ORIGIN: 'http://127.0.0.1:3000' }, test.db, TENANT, { info: (event, fields) => { if (event === 'ramp.notification_attempted') lines.push(`${String(fields?.status)} ${String(fields?.code ?? '-')}`); }, warn: () => undefined }, { reader, notifier: { channel: 'TELEGRAM', send }, now: () => new Date(clock) });
+    if ('disabled' in parts) throw new Error(parts.disabled); expect(parts.messages).toBe('TELEGRAM');
+    for (let pass = 0; pass < 3; pass++) await parts.sweep(); expect(lines).toEqual(['RETRYING -', 'QUEUED SUBSCRIBER_DUPLICATE']); expect(send).toHaveBeenCalledTimes(2);
+  });
+  it('a network that does not answer holds back neither the other one nor the rest of its own schedule', async () => {
+    const SOL = 'So11111111111111111111111111111111111111112', { service, chain, reader, store } = setup(), both: readonly AccountWallet[] = [...anas, ...bias, { namespace: 'solana', address: SOL, label: 'Sol' }];
+    for (const [n, over] of [[1, {}], [2, { wallet: B }], [3, { route: 'solana-usdc', wallet: SOL }]] as const) { const { id } = await service.start(ANA, key(n), ask(over), both); await service.bind(ANA, id, `ses-${n}`); await service.report(ANA, id, { signal: 'PAID', transaction: null }); clock += 1_000; }
+    const read = reader.read.getMockImplementation()!; chain.found = [at(5)]; const asked: string[] = [], deaf: DeliveryReader = { ...reader, read: async (route, watch) => { asked.push(route.id); if (route.ecosystem === 'evm') throw new Error('PUBLIC_RPC_UNAVAILABLE'); return read(route, watch); } };
+    const parts = await rampSweep({ FLOFI_RAMP_PRIVY_MOONPAY: 'sandbox' }, test.db, TENANT, { info: () => undefined, warn: () => undefined }, { reader: deaf, notifier: null, now: () => new Date(clock) }); if ('disabled' in parts) throw new Error(parts.disabled); expect(parts.messages).toBe('NONE');
+    await parts.sweep(); expect(asked).toEqual(['base-usdc', 'solana-usdc']); expect((await store.list(ANA, 5)).map(({ state, checks }) => [state, checks]).sort()).toEqual([['DELIVERED', expect.any(Number)], ['PAID', 0], ['PAID', 1]]);
+  });
+  it('a page that has no endpoint to search a network leaves it to the worker', async () => {
+    const { store, reader, paid } = setup(); await paid(1); const page = createRampService({ store, reader: { ...reader, blind: [rampProvider(PRIVY_MOONPAY)!.routes[0]!.network] }, ramps: [], now: () => new Date(clock), log: () => undefined });
+    await page.settle(ANA); expect(reader.read).not.toHaveBeenCalled(); expect(await store.due(new Date(clock), 5, 1_000)).toHaveLength(1);
+  });
   it('a privacy request counts the purchases of a wallet, erases those that are over, and keeps the one still under way', async () => {
     const { service, paid } = setup(), admin = Buffer.alloc(32, 7), request = async (kind: 'ACCESS' | 'ERASURE') => { const { requestId } = await openPrivacyRequest(test.db, TENANT, kind, { kind: 'WALLET', ref: walletSubject(admin, A).ref }) as { requestId: string }; await decidePrivacyRequest(test.db, TENANT, requestId, 'APPROVED', 'IDENTITY_VERIFIED', 'PRIV-1'); return requestId; };
     const { id } = await service.start(ANA, key(1), ask(), anas); await service.cancel(ANA, id); await paid(2); const { id: other } = await service.start(BIA, key(1), ask({ wallet: B }), bias); await service.cancel(BIA, other);

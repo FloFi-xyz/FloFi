@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { siteLanguage } from '../../components/site/site-language';
 import PrivacyPage, { generateMetadata as privacyMetadata } from './page';
 import { KEPT_DAYS } from '../../scheduled-payments/pg-store';
-import { RAMP_KEPT_DAYS } from '../../ramp/pg-store';
+import { RAMP_KEPT_DAYS } from '../../ramp/operation';
 import TermsPage, { generateMetadata as termsMetadata } from '../terms/page';
 
 vi.mock('../../components/site/site-language', () => ({ siteLanguage: vi.fn() }));

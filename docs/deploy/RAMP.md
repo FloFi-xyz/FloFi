@@ -29,12 +29,15 @@ quotes nothing and PIX could not be confirmed. Owner steps:
    - whether these routes may be called from our own screen: `PUT /api/v1/onramp/fiat/quotes`, `POST .../provider_session_url` and `GET .../status`. Privy's SDK calls them and its
      packages publish their types, but no guide documents them;
    - prices, limits for each person, the countries served and who answers a complaint or a refund.
-3. **Legal review** of the provider's terms, of the notice on the form and of `/privacy`, which then needs a new version date. Its section 5 lists who data is shared with, and the new section adds MoonPay to it. The provider does the identity check. That does not remove every duty of FloFi.
+3. **Legal review** of the provider's terms, of the notice on the form and of `/privacy`, which then needs a new version date. Its section 5 lists who data is shared with, and the new section adds MoonPay to it. Somebody who links Telegram agrees to
+   "automation notifications", and the message that a purchase arrived is not one: decide whether those words change first. The provider does the identity check. That does not remove every duty of FloFi.
 4. **Database.** Back up, deploy builds that accept schema 53, run `ramp-migrate` on schema 52, then the privilege policy
    ([SCHEMA-COMPATIBILITY.md](SCHEMA-COMPATIBILITY.md#purchases-with-fiat-money-0053)).
 5. **Sandbox first**, on a preview with its own Privy app: `FLOFI_RAMP_PRIVY_MOONPAY=sandbox` on web. The form says test mode, and a test payment ends when it is confirmed: no network is read, so the worker has
    nothing to do. A Railway worker counts as production, also a staging one, and never takes `sandbox`.
-6. **Production**, after the owner's approval: `FLOFI_RAMP_PRIVY_MOONPAY=production` on the worker, then on web. The worker's log says `ramp.worker_enabled`.
+6. **RPC**, on the worker and on web: `GRYLOO_BASE_RPC_URL`, or `GRYLOO_BASE_FALLBACK_RPC_URLS`, or the Alchemy key, and `GRYLOO_SOLANA_RPC_URL`. The public Base endpoint answers no question about transfers.
+   Web without one leaves Base to the worker. A worker without one finds nothing there, and its log says `no_rpc_for`. For the Telegram message the worker also needs the Channels variables ([ENVIRONMENT.md](ENVIRONMENT.md)).
+7. **Production**, after the owner's approval: `FLOFI_RAMP_PRIVY_MOONPAY=production` on the worker, then on web. The worker's log says `ramp.worker_enabled`, and `messages: TELEGRAM` when it can tell people.
    Make one small real purchase on each network before telling anybody.
 
 | `FLOFI_RAMP_PRIVY_MOONPAY` | Production deployment | Any other |
@@ -58,7 +61,7 @@ browser uses the person's own Privy session, and the public app id.
   each USDC, fees included: a filter, not a rate). One that fits is the delivery. With several, FloFi says that it cannot tell, and points to the Portfolio.
 - Nothing is decided on a read that left something out: a transaction a node lists and does not have yet, blocks not reached, or the newest 60 blocks of Base, which are read again the next time.
 - The search waits 15 s, then longer, up to 30 min, for a day. The page and the worker share one lease, so each read is made once. A page gets its answer first and the network is read after it.
-- On delivery the Portfolio and the unified balance are read again, and a linked Telegram chat hears of it once, without the amount. Until then the purchase has a line of its own and is in no balance.
+- On delivery the Portfolio and the unified balance are read again, and a Telegram chat linked to the account (not to one wallet alone) hears of it once, without the amount. A chat that was idle hears it in the language of `FLOFI_CHANNEL_LANGUAGE`. Until then the purchase has a line of its own and is in no balance.
 
 ## Limits to know
 

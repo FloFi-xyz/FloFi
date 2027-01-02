@@ -5,7 +5,7 @@
  * same dialog as everywhere else. Pure.
  */
 import type { Language } from '../i18n/language';
-import { rampChoice, type RampProvider } from '../ramp/providers';
+import { RAMP_PROVIDERS, rampChoice, type RampProvider } from '../ramp/providers';
 import { fiatText } from '../ramp/text';
 import { canonicalDecimal, amountReadings, spokenNumbers } from './written-number';
 
@@ -21,6 +21,22 @@ export const FUNDS_AMOUNT = /^(?!0+(?:\.0+)?$)\d{1,9}(?:\.\d{1,2})?$/;
 /** Whether the person wrote this amount, in figures or in words, in this request or the message before it. An older figure was about something else. */
 export const fundsAmountSaid = (amount: string, words: readonly string[]): boolean => { const wanted = canonicalDecimal(amount);
   return words.slice(-2).some(text => (text.match(/\d(?:[\d.,]*\d)?(?!\s*%)/g) ?? []).some(token => amountReadings(token).includes(wanted)) || spokenNumbers(text).some(number => !number.percent && number.value === wanted)); };
+
+/**
+ * The purchase that another call of the same answer is, from that call's own closed fields (`CopilotEnvironment.beside`), or null. What it delivers is not in the wallet yet and nobody knows how much it is,
+ * so neither its money nor a share of what the wallet holds is the amount of a step that spends it.
+ */
+export function purchaseBeside(beside: string | undefined): { readonly amount: string | null } | null {
+  for (const [text] of (beside ?? '').matchAll(/\{[^{}]*"area":"funds"[^{}]*\}/g)) {
+    let call: Readonly<Record<string, unknown>>;
+    try { call = JSON.parse(text) as Readonly<Record<string, unknown>>; } catch { continue; }
+    if (call.op === 'add') return { amount: typeof call.amount === 'string' && FUNDS_AMOUNT.test(call.amount) ? canonicalDecimal(call.amount) : null };
+  }
+  return null;
+}
+const DELIVERED: ReadonlySet<string> = new Set(RAMP_PROVIDERS.flatMap(({ routes }) => routes.flatMap(({ symbol, asset }) => [symbol.toLowerCase(), asset.toLowerCase()])));
+/** Whether a purchase may deliver this asset (by its symbol or its address). One that is not said may be it. */
+export const purchasable = (asset: string | null | undefined): boolean => !asset || DELIVERED.has(asset.toLowerCase());
 
 export const FUNDS_RECALL = 'Flofi showed the user a button to add funds with money. Nothing was paid and nothing has arrived yet.';
 export type FundsAnswer = { readonly card: FundsCard; readonly text: string } | { readonly card: null; readonly text: string };

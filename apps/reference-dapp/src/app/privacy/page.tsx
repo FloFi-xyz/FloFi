@@ -6,7 +6,7 @@ import styles from './privacy.module.css';
 import { LanguageSwitch } from '../../components/flight/language-switch';
 import { siteLanguage } from '../../components/site/site-language';
 import { rampsConfigured } from '../../ramp/config';
-import { RAMP_KEPT_DAYS } from '../../ramp/pg-store';
+import { RAMP_KEPT_DAYS } from '../../ramp/operation';
 
 // The page is public and lives outside the authenticated product workspace.
 // Its contact information comes from the Telegram channel's server configuration.

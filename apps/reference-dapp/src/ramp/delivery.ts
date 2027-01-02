@@ -8,11 +8,12 @@
  */
 import { EVM_NETWORKS, JUPITER_SOLANA_MAINNET } from '@defi-workflow-engine/action-registry';
 import { associatedTokenAddress, type SolanaRpc } from '@defi-workflow-engine/reference-compiler';
+import { otherReadUrls } from '../server/bridge-read-rpc.ts';
 import { evmRpcOverride } from '../server/evm-rpc-configuration.ts';
 import { logScanRpc } from '../server/log-scan-rpc.ts';
 import { createBaseSepoliaReadRpc, logRangeRefused, pacedReadRpc, readPacingFor } from '../server/public-testnet-rpc.ts';
 import { createSolanaRpc, solanaRpcOverride } from '../server/solana-rpc.ts';
-import type { RampRoute } from './providers.ts';
+import { RAMP_PROVIDERS, type RampRoute } from './providers.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 export type EvmRead = (method: string, params: readonly unknown[]) => Promise<unknown>;
@@ -25,6 +26,7 @@ export type DeliveryWatch = { readonly wallet: string; /** The first block or sl
 export type DeliveryReader = {
   /** Where the network is now, for what is written down before a payment. */ readonly position: (route: RampRoute) => Promise<number>;
   readonly read: (route: RampRoute, watch: DeliveryWatch) => Promise<DeliveryRead>;
+  /** The networks this process has no endpoint to search: the public one of an EVM network answers no question about transfers. */ readonly blind?: readonly string[];
 };
 
 const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef', HASH = /^0x[0-9a-f]{64}$/, WORD = /^0x[0-9a-f]{64}$/;
@@ -122,7 +124,9 @@ export function deploymentDeliveries(env: Env): DeliveryReader {
   };
   const solanaOf = (): SolanaRpc => solana ??= createSolanaRpc(solanaRpcOverride(env.GRYLOO_SOLANA_RPC_URL, 'RAMP_RPC_CONFIGURATION_INVALID') ?? JUPITER_SOLANA_MAINNET.rpc, false);
   const chain = async (route: RampRoute, rpc: EvmRead) => { if (quantity(await rpc('eth_chainId', [])) !== EVM_NETWORKS.of(route.network)!.chainId) throw new Error('WRONG_PROVIDER_CHAIN'); return rpc; };
+  const searchable = ({ network, ecosystem }: RampRoute): boolean => { if (ecosystem !== 'evm') return true; const own = evmRpcOverride(network, env), profile = EVM_NETWORKS.of(network); return Boolean(own) || profile !== undefined && profile !== null && otherReadUrls(profile.chainId, profile.rpc.endpoint, env).length > 0; };
   return {
+    blind: RAMP_PROVIDERS.flatMap(({ routes }) => routes.filter(route => !searchable(route)).map(({ network }) => network)),
     async position(route) {
       if (route.ecosystem === 'evm') return quantity(await (await chain(route, evmOf(route)))('eth_blockNumber', []));
       const slot = await solanaOf()('getSlot', [{ commitment: 'confirmed' }]);

@@ -131,6 +131,7 @@ import { answerReadOnly, readOnlyQuestion, type ReadOnlyQuestion } from './assis
 import { actionDiff, ADAPTATION_LIMITS, clarifiedAdaptation, confirmedAdaptation, correctionAdaptation, correctionCue, fieldsOfAction, inferredUse, mergeAdaptations, messageLanguage,
   NO_ADAPTATION, proposalReadings, type Adaptation, type AdaptationEvent, type LearningObservation, type ProposalReading, type ReadingField,
   type ReadingFields } from './copilot-adaptation';
+import { purchasable, purchaseBeside } from './funds-ask';
 
 /**
  * BUILD-COPILOT-002: the conversation engine. Pure: no React, no network, no wallet, no execution. It keeps a bounded
@@ -4382,6 +4383,16 @@ function resumed(pending: PendingTurn, after: CopilotConversation): PendingTurn 
   const before: CopilotConversation = held && !after.batchQuestion ? { ...after, batchQuestion: held } : after;
   return { ...pending, before, state: { ...before, draft: null, segment, ledger: { ...after.ledger ?? ledger ?? EMPTY_LEDGER, turns: Math.max(after.ledger?.turns ?? 0, ledger?.turns ?? 0) }, ...recipientMasks ? { recipientMasks } : {} } };
 }
+/**
+ * BUILD-FLOFI-UNIVERSAL-ONRAMP-001: "buy 500 reais of USDC and put it all in Aave": "all" is of what was bought, which has not arrived. A share of what the wallet holds is not it, so the amount is asked. A
+ * share of another token, a value in dollars and what an earlier step delivers stay as they were said.
+ */
+function withoutPurchaseShare(typed: AgentTyped, intent: CopilotIntentV2, beside: string | undefined): AgentTyped {
+  if (!purchaseBeside(beside)) return typed;
+  const bare = <T extends AgentStep>(step: T, asset: string | null): T => { if (!step.share || step.ofStep || !purchasable(asset)) return step; const { share: _share, ...rest } = step; void _share; return rest as T; };
+  const actions = intent.kind === 'ACTION' || intent.kind === 'INSERT' ? [intent.action] : intent.kind === 'COMPOSITION' ? intent.actions : [];
+  return { ...typed, ...typed.steps ? { steps: typed.steps.map((step, at) => bare(step, actions[at] ? inputAssetOf(actions[at]) : null)) } : {}, ...typed.goal ? { goal: bare(typed.goal, intent.kind === 'GOAL' ? intent.goal.source.asset : null) } : {} };
+}
 function agentFinished(pending: PendingTurn, result: CopilotAgentResult, env: CopilotEnvironment, after: CopilotConversation | null): AgentTurnResult {
   const agentEnv: CopilotEnvironment = { ...env, agent: true, beside: (env.beside ?? '') + askedBeside(result) };
   if (!result.ok) return finishTurn(pending, result, agentEnv);
@@ -4414,7 +4425,7 @@ function agentFinished(pending: PendingTurn, result: CopilotAgentResult, env: Co
   // After an ask the message stays in the history, so what became of the rest of it does too.
   const untold = (discarded: Result): Result => !after ? discarded : { ...discarded, next: { ...discarded.next, transcript: bounded([...discarded.next.transcript, { role: 'assistant', text: COPILOT_TRANSCRIPT.declined + discarded.reply.text }]) } };
   if (result.intent !== null) {
-    const typed = agentTypedOf(result.typed), finished = finishTurn(turn, { ok: true, intent: result.intent as CopilotIntentV2, typed, ...result.contextKey ? { contextKey: result.contextKey } : {} }, agentEnv);
+    const typed = withoutPurchaseShare(agentTypedOf(result.typed), result.intent as CopilotIntentV2, agentEnv.beside), finished = finishTurn(turn, { ok: true, intent: result.intent as CopilotIntentV2, typed, ...result.contextKey ? { contextKey: result.contextKey } : {} }, agentEnv);
     const again = (result.intent as { readonly kind?: unknown }).kind === 'REPEAT', resolved = finished.reply.kind === 'PROPOSAL' && (typed.placement || again) ? { ...finished, reply: { ...finished.reply, ...typed.placement ? { placement: typed.placement } : {}, ...again ? { again: true as const } : {} } } : finished;
     // A turn discarded for a changed workflow, proposal or wallet is over: nothing to correct, and its history holds no reply of this turn.
     const stale = contextChange(turn.snapshot, snapshotOf(agentEnv)) !== null || (Boolean(turn.contextKey) && result.contextKey !== undefined && result.contextKey !== turn.contextKey);

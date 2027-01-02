@@ -902,16 +902,19 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       const measure = (reply: CopilotReply, next: CopilotConversation, interpreted: string | null) =>
         void copilotTurnReport(turnMetrics(before, reply, next, interpreted, 'WEB')).catch(() => undefined);
       let depositTried = false;
+      /** The page as it is now, with what the other calls of this answer are about: a step FloFi reads again, once it found its amount or its place, is read as it was the first time. */
+      let besideNow = '';
+      const turnNow = (): CopilotEnvironment => besideNow ? { ...environmentNow(), beside: besideNow } : environmentNow();
       const fillSource = async (result: AgentTurnResult): Promise<AgentTurnResult | null> => {
         const { snapshot: original } = result.next.draft!, evm = original.wallet, solana = original.solanaOwner ?? null;
-        const unchanged = () => !ended() && !contextChange(original, snapshotOf(environmentNow()));
+        const unchanged = () => !ended() && !contextChange(original, snapshotOf(turnNow()));
         if (!evm && !solana || !unchanged()) return ended() ? null : result;
-        const pool = poolAsked(result.next, environmentNow());
+        const pool = poolAsked(result.next, turnNow());
         if (pool) {
           const [report, context] = await Promise.all([readPortfolio(settled, false).catch(() => null), networkFees()]);
-          return !unchanged() ? ended() ? null : result : report?.ok ? answerPool(result.next, environmentNow(), poolNetworks(pool, report.report.snapshot, { evm, solana }, context)) ?? result : result;
+          return !unchanged() ? ended() ? null : result : report?.ok ? answerPool(result.next, turnNow(), poolNetworks(pool, report.report.snapshot, { evm, solana }, context)) ?? result : result;
         }
-        const loan = loanAsked(result.next, environmentNow());
+        const loan = loanAsked(result.next, turnNow());
         if (loan) {
           // BUILD-FLOFI-UFA-008 (P03): which debt, deposit or collateral it is about comes from the person's own positions, and then from the markets those are in.
           const report = await readPortfolio(settled, false).catch(() => null);
@@ -920,14 +923,14 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
           const { snapshot } = report.report, places = loanPlaces(loan, snapshot, { evm, solana }), wanted = loanMarketIds(loan, places), read: YieldRead | null = wanted.length ? { kind: 'IDS', ids: wanted.slice(0, LOAN_MARKETS) } : null;
           const [facts, context] = await Promise.all([read ? reading('discover_yield_markets', () => readYieldMarkets(read)) : null, networkFees()]);
           if (!unchanged()) return ended() ? null : result;
-          const choice = chooseLoan(loan, places, read && facts ? readOf(facts, read)?.answer?.markets.markets ?? [] : [], snapshot, { evm, solana }, context), answered = choice && answerLoan(result.next, environmentNow(), choice);
+          const choice = chooseLoan(loan, places, read && facts ? readOf(facts, read)?.answer?.markets.markets ?? [] : [], snapshot, { evm, solana }, context), answered = choice && answerLoan(result.next, turnNow(), choice);
           if (!choice || !answered?.reply.lendingRead) return answered ?? result;
           // A part or all of a position on Solana: the engine reads the position itself, as it does for one that was named.
           const held = await readLending(answered.reply.lendingRead, contextNow().verified?.lendingOwner ?? null, undefined);
-          return !unchanged() ? ended() ? null : result : answerLoan(result.next, withLendingReads(environmentNow(), held), choice) ?? result;
+          return !unchanged() ? ended() ? null : result : answerLoan(result.next, withLendingReads(turnNow(), held), choice) ?? result;
         }
         // Once for a message: what could not be chosen is not read and compared again for the question that is left.
-        const deposit = depositTried ? null : depositAsked(result.next, environmentNow()), ids = deposit ? depositMarketIds(deposit) : [], markets: YieldRead | null = ids.length ? { kind: 'IDS', ids } : null;
+        const deposit = depositTried ? null : depositAsked(result.next, turnNow()), ids = deposit ? depositMarketIds(deposit) : [], markets: YieldRead | null = ids.length ? { kind: 'IDS', ids } : null;
         // BUILD-FLOFI-UFA-008: the balances and the markets of the asset are read at once, and neither request says anything of the other.
         const [report, facts] = await Promise.all([readPortfolio(settled, false).catch(() => null), markets ? reading('discover_yield_markets', () => readYieldMarkets(markets)) : null]);
         depositTried ||= deposit !== null;
@@ -935,19 +938,19 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
         const funding = await fundingOffered();
         const listed = markets && facts ? readOf(facts, markets)?.answer?.markets : null;
         if (deposit && listed && report?.ok) {
-          const here = environmentNow(), context = await networkFees(), quote: typeof estimateGoalStep = (...request) => !funding || !unchanged() ? Promise.resolve(null) : estimateGoalStep(...request);
+          const here = turnNow(), context = await networkFees(), quote: typeof estimateGoalStep = (...request) => !funding || !unchanged() ? Promise.resolve(null) : estimateGoalStep(...request);
           const choice = await reading('find_routes', () => chooseDeposit(deposit, listed.markets, here.context, report.report.snapshot, { evm, solana }, quote, context, listed.sources.some(source => source.status === 'PARTIAL' || source.status === 'UNAVAILABLE')).catch(() => null));
           if (!unchanged()) return ended() ? null : result;
-          const answered = choice && answerDeposit(result.next, environmentNow(), choice);
+          const answered = choice && answerDeposit(result.next, turnNow(), choice);
           if (answered) {
             if (choice.kind === 'CHOSEN' && answered.reply.command) { compared.current.set(answered.reply.command, { way: choice.pick.plan ? { kind: 'PLAN', plan: choice.pick.plan } : { kind: 'ENOUGH' }, from: deposit.from }); feeReads.current.set(answered.reply.command, context); }
             return answered;
           }
         }
-        const intent = financialIntentOf(result.next, environmentNow());
+        const intent = financialIntentOf(result.next, turnNow());
         const fees = funding && report?.ok && intent?.goal === 'SEND' && intent.spends && !intent.network && intent.amount?.kind === 'TOKEN' ? await networkFees() : null;
         if (!unchanged()) return ended() ? null : result;
-        const env = environmentNow(), found = resolveSourceAsked(result.next, env, report, { evm, solana }, { funding, ...fees ? { fees } : {} }) ?? result;
+        const env = turnNow(), found = resolveSourceAsked(result.next, env, report, { evm, solana }, { funding, ...fees ? { fees } : {} }) ?? result;
         if (intent && !intent.network && found.reply.command) flexibleSources.current.add(found.reply.command);
         if (fees && found.reply.command) feeReads.current.set(found.reply.command, fees);
         if (funding && found.reply.command) { const plain = resolveSourceAsked(result.next, env, report, { evm, solana }) ?? result; if (!plain.reply.command) unplanned.current.set(found.reply.command, plain); }
@@ -959,12 +962,12 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
         if (ended()) return null;
         // BUILD-FLOFI-UFA-003: where the money can come from, before how much of it. Read only when it can answer what FloFi is about to ask.
         if (placeAsked(given.next)) return given;
-        const result = given.reply.kind === 'CLARIFICATION' && (sourceAsked(given.next, environmentNow()) || !depositTried && depositAsked(given.next, environmentNow()) || loanAsked(given.next, environmentNow()) || poolAsked(given.next, environmentNow())) ? await fillSource(given) : given;
+        const result = given.reply.kind === 'CLARIFICATION' && (sourceAsked(given.next, turnNow()) || !depositTried && depositAsked(given.next, turnNow()) || loanAsked(given.next, turnNow()) || poolAsked(given.next, turnNow())) ? await fillSource(given) : given;
         if (!result || ended()) return null;
         const request = result.reply.kind === 'CLARIFICATION' ? engineAwaitingAmount(result.next) : null;
         if (!request?.relative || activeNetworkScope() !== 'PUBLIC_MAINNET') return result;
         const source = amountSource(request), original = result.next.draft!.snapshot;
-        const unchanged = () => !ended() && !contextChange(original, snapshotOf(environmentNow()));
+        const unchanged = () => !ended() && !contextChange(original, snapshotOf(turnNow()));
         const fallback = { reply: result.reply, next: result.next };
         // A context that changed (another wallet, network or workflow) answers with the engine's own reply; only an ended turn says nothing.
         if (!unchanged()) return ended() ? null : result;
@@ -976,7 +979,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
         if (!unchanged()) return ended() ? null : fallback;
         const portfolio = await shortcutPortfolio(original.wallet, solana, source.ecosystem, 0).catch(() => null);
         if (!unchanged()) return ended() ? null : fallback;
-        return portfolio && resolveWalletShare(result.next, environmentNow(), portfolio) || shareUnread(fallback, 'UNREAD');
+        return portfolio && resolveWalletShare(result.next, turnNow(), portfolio) || shareUnread(fallback, 'UNREAD');
       };
       // BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P01): every amount of a request of several that FloFi can read by itself, one after the other: the share of a balance a step leaves with, then the indicative
       // delivery of an earlier step as the most the next one may use. What could not be read stays FloFi's question, or, in a draft, a card with its amount left to set.
@@ -986,18 +989,18 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
           const open: AgentTurnResult = result;
           result = await fillShare(open);
           if (!result || ended()) return null;
-          const asked = result.reply.kind === 'CLARIFICATION' ? stepQuoteAsked(result.next, environmentNow()) : null;
+          const asked = result.reply.kind === 'CLARIFICATION' ? stepQuoteAsked(result.next, turnNow()) : null;
           if (asked) {
             const { reply, next }: AgentTurnResult = result, original = next.draft!.snapshot;
             const quote = await reading('find_routes', () => estimateGoalStep(asked.workflow as Parameters<typeof estimateGoalStep>[0], asked.owner, asked.destination, AbortSignal.timeout(STEP_QUOTE_MS)).catch(() => null));
             if (ended()) return null;
-            if (contextChange(original, snapshotOf(environmentNow()))) return { reply, next };
-            result = quote && resolveStepCap(next, environmentNow(), quote.expected) || { reply, next };
+            if (contextChange(original, snapshotOf(turnNow()))) return { reply, next };
+            result = quote && resolveStepCap(next, turnNow(), quote.expected) || { reply, next };
           }
           // Nothing else was filled, or nothing is open any more.
           if (result.reply.kind !== 'CLARIFICATION' || result.next.draft?.question === open.next.draft?.question && result.next.draft?.intent === open.next.draft?.intent) break;
         }
-        return result.reply.kind === 'CLARIFICATION' && (stepQuoteAsked(result.next, environmentNow()) || engineAwaitingAmount(result.next)?.relative) && draftAsStands(result.next, environmentNow()) || result;
+        return result.reply.kind === 'CLARIFICATION' && (stepQuoteAsked(result.next, turnNow()) || engineAwaitingAmount(result.next)?.relative) && draftAsStands(result.next, turnNow()) || result;
       };
       const start = await locally(env => startTurn(before, text, env), { ...(devnetPercent ? contextNow() : sent), ...recipientsNow() });
       if (start === 'ENDED' || !start) return dropped;
@@ -1130,6 +1133,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       }
       // ── The things the message asked for, in the order the model named them. Each is answered against the state the one before it left, and shown as its own message. ──────────────
       const whole = answer, queue: TurnPart[] = [...turnParts(whole, Boolean(surface?.keepsApart))], undone: TurnPart[] = [], beside = askedBeside(whole), contacts = pending.state.recipientMasks ?? [];
+      besideNow = beside;
       /** The turn as the plan changes read it. A plan the same message opened is the one its next words are about: from then on, the turn is of that plan, and of the same wallets. */
       let asking: PendingTurn = pending;
       /** What this turn has already gone through: a correction of another call that names one again does not do it again. */
