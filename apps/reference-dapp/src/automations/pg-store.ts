@@ -15,7 +15,7 @@ import type { TriggerState } from './trigger.ts';
 import { parseGuardian } from './guardian.ts';
 import { accountLinksAvailable, HELD_WALLETS } from './subscriptions.ts';
 import { WALLET_BATCH_PARTIALLY_EXECUTED } from '../workflow-runs/state-machine.ts';
-import { OPEN_OCCURRENCE, type AutomationStore, type EvaluationReads, type EvaluationRecord, type OccurrenceRecord, type Owner, type RuleRecord } from './store.ts';
+import { OPEN_OCCURRENCE, RULES_LISTED, type AutomationStore, type EvaluationReads, type EvaluationRecord, type OccurrenceRecord, type Owner, type RuleRecord } from './store.ts';
 
 const date = (value: unknown) => value instanceof Date ? value : new Date(String(value));
 const maybeDate = (value: unknown) => value === null || value === undefined ? null : date(value);
@@ -110,7 +110,7 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
    * `replace` never writes) cannot multiply rows or loop, and each rule appears once. The rows are read lazily and at most MAX_LINEAGE_RULES
    * of them (the rule itself first, then the nearest replaced rules), a hard cap on the work. History retention (90 days, `purge`) cannot
    * cut a link that matters: a link is purged only when the rule it names was archived more than 90 days ago, so all its occurrences are
-   * older than any period (≤ a month) or cooldown (≤ 31 days).
+   * older than any period (≤ a month) or cooldown (≤ 31 days). For the results of a strategy (`continuations`) it does cut: past it the rule it took the place of is a strategy of its own, that ended.
    */
   const lineage = async (tx: Queryable, rule: Pick<RuleRecord, 'ruleId' | 'owner'>): Promise<string[]> => (await tx.query<{ ids: string[] }>(`WITH RECURSIVE lineage (rule_id) AS (
         SELECT $2::text
@@ -233,10 +233,16 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
       return created;
     }),
     async listRules(owner) {
-      return (await db.query(`SELECT * FROM automation_rules WHERE tenant_id = $1 AND owner_namespace = $2 AND owner_account = $3 ORDER BY created_at DESC, rule_id LIMIT 200`,
+      return (await db.query(`SELECT * FROM automation_rules WHERE tenant_id = $1 AND owner_namespace = $2 AND owner_account = $3 ORDER BY created_at DESC, rule_id LIMIT ${RULES_LISTED}`,
         [tenantId, owner.namespace, owner.address])).rows.map(ruleOf);
     },
     getRule: (owner, ruleId) => ownerRule(db, owner, ruleId, false),
+    async continuations(owner) {
+      return (await db.query<{ rule_id: string; before: string }>(`SELECT DISTINCT r.rule_id, b.rule_id AS before, r.created_at FROM automation_rules r
+        JOIN automation_evaluations e ON e.tenant_id = r.tenant_id AND e.rule_id = r.rule_id AND e.outcome IN ('AUTOMATION_REPLACEMENT', 'AUTOMATION_REUSE')
+        JOIN automation_rules b ON b.tenant_id = r.tenant_id AND b.rule_id = coalesce(e.detail->>'replaces', e.detail->>'reuses') AND b.rule_id <> r.rule_id AND b.owner_namespace = $2 AND b.owner_account = $3
+        WHERE r.tenant_id = $1 AND r.owner_namespace = $2 AND r.owner_account = $3 ORDER BY r.created_at, r.rule_id LIMIT 400`, [tenantId, owner.namespace, owner.address])).rows.map(row => ({ ruleId: row.rule_id, before: row.before }));
+    },
     setState: (owner, ruleId, expectedVersion, next, now, resume) => db.transaction(async tx => {
       let rule = await ownerRule(tx, owner, ruleId, true) ?? refuse('AUTOMATION_NOT_FOUND');
       if (rule.version !== expectedVersion) refuse('AUTOMATION_VERSION_CONFLICT');
@@ -301,6 +307,12 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
           ORDER BY created_at DESC, occurrence_id LIMIT $7`,
       [tenantId, owner.namespace, owner.address, filter.ruleId ?? null, filter.open === true, now, Math.min(Math.max(1, filter.limit), 200), filter.applied === true])).rows;
       return rows.map(occurrenceOf).map(o => lapsed(o, now));
+    },
+    async actedOccurrences(owner, ruleIds, perRule, total, now) {
+      if (!ruleIds.length) return [];
+      return (await db.query(`SELECT * FROM (SELECT automation_occurrences.*, ${RUNNING} AS running, row_number() OVER (PARTITION BY rule_id ORDER BY due_at DESC, occurrence_id) AS place FROM automation_occurrences
+          WHERE tenant_id = $1 AND owner_namespace = $2 AND owner_account = $3 AND rule_id = ANY($4::text[]) AND strategy IS NOT NULL) latest
+        WHERE place <= $5 ORDER BY due_at DESC, occurrence_id DESC LIMIT $6`, [tenantId, owner.namespace, owner.address, [...ruleIds], perRule, total])).rows.map(occurrenceOf).map(o => lapsed(o, now)).reverse();
     },
     async getOccurrence(owner, occurrenceId, now) {
       const o = await ownerOccurrence(db, owner, occurrenceId, false);

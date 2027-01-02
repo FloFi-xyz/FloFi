@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFileExecutionStorage } from '@defi-workflow-engine/reference-executor';
-import { base58Encode, compileMessageV0, fromBase64, parseTransaction, serializeMessageV0, serializeSignedTransaction, solanaMessageHash, toBase64,
+import { base58Encode, compileMessageV0, decompileMessageV0, fromBase64, parseMessageV0, parseTransaction, serializeMessageV0, serializeSignedTransaction, setComputeUnitLimit, setComputeUnitPrice, solanaMessageHash, toBase64,
   unsignedTransactionBytes } from '@defi-workflow-engine/reference-compiler';
 import { createUniversalBridgeNode, UNIVERSAL_NETWORKS, type SemanticWorkflow, type UniversalBridgeFields, type UniversalRoute } from '@defi-workflow-engine/workflow-contracts';
 import { createRelayProvider } from './relay-provider.ts';
@@ -37,15 +37,15 @@ vi.mock('./mayan-swift.ts', async importOriginal => {
     assertMayanSwiftAdmission: async () => proofs.admission(),
     /** FloFi's exact Swift message for the route's own order (simulation is a mainnet read; its verdict is given). */
     buildMayanSwiftSource: async (_solana: unknown, route: UniversalRoute) => {
-      const o = real.mayanSwiftRouteOrder(route), blockhash = base58Encode(Buffer.alloc(32, 7));
-      const message = serializeMessageV0(compileMessageV0(o.owner, [real.mayanSwiftInitInstruction(o)], blockhash, {}));
+      const o = real.mayanSwiftRouteOrder(route), units = 200_000, price = '50000', { fee, maximumFee } = real.mayanSwiftNetworkFee(units, price, 1_997_500_000n), blockhash = base58Encode(Buffer.alloc(32, 7));
+      const message = serializeMessageV0(compileMessageV0(o.owner, [setComputeUnitLimit(units), ...setComputeUnitPrice(price), real.mayanSwiftInitInstruction(o)], blockhash, {}));
       const source: SolanaReviewSource = { ecosystem: 'SOLANA', slot: 300_000_000, balance: '500000000', lamports: '2000000000', program: { ...real.MAYAN_SWIFT_PROGRAM_PIN },
         message: toBase64(message), messageHash: solanaMessageHash(message), unsignedTransaction: toBase64(unsignedTransactionBytes(message)), blockhash,
-        lastValidBlockHeight: proofs.height + 150, computeUnitLimit: 200_000, computeUnitPrice: '0', estimatedFeeLamports: '5000', vaultTokenCreationLamports: '2500000',
+        lastValidBlockHeight: proofs.height + 150, computeUnitLimit: units, computeUnitPrice: price, estimatedFeeLamports: fee.toString(), maximumFeeLamports: maximumFee.toString(), vaultTokenCreationLamports: '2500000',
         simulation: { provenance: 'TRANSACTION_SIMULATION', method: 'simulateTransaction', slot: 300_000_000, unitsConsumed: 90_000, orderId: route.order.orderId,
           ownerDebit: route.inputAmount, notSimulated: ['DESTINATION_DELIVERY', 'SOLVER_BEHAVIOUR', 'REFUND'] },
         mayanSwift: { orderHash: o.orderHash, state: o.state, stateAccount: o.stateAccount, lookupTables: {} } };
-      return { source, networkFee: '2505000' };
+      return { source, networkFee: (maximumFee + 2_500_000n).toString() };
     },
     mayanSwiftSourceLanded: async (_solana: unknown, _route: unknown, signature: string) => proofs.landed(signature),
     findMayanSwiftDelivery: async (_deps: unknown, route: UniversalRoute, _hint: unknown, claim: (nonce: string, hash: string) => Promise<boolean>) =>
@@ -71,8 +71,9 @@ function bridge(fields: Partial<UniversalBridgeFields> = {}): SemanticWorkflow {
 function owner() {
   const pair = generateKeyPairSync('ed25519');
   const publicKey = base58Encode(Buffer.from(pair.publicKey.export({ format: 'jwk' }).x!, 'base64url'));
-  return { publicKey, sign(unsigned: string): string {
-    const { signatures, message } = parseTransaction(fromBase64(unsigned));
+  /** `change`: what the wallet did to the message before it signed it. */
+  return { publicKey, sign(unsigned: string, change: (message: Uint8Array) => Uint8Array = same => same): string {
+    const { signatures, message: reviewed } = parseTransaction(fromBase64(unsigned)), message = change(reviewed);
     return toBase64(serializeSignedTransaction([new Uint8Array(sign(null, message, pair.privateKey)), ...signatures.slice(1)], message));
   } };
 }
@@ -212,6 +213,18 @@ describe('BUILD-FLOFI-MULTICHAIN-AUTOMATION-001: a Mayan Swift order through the
     const refused = await c.service.submit(run.id, owner().sign(begun.unsignedTransaction));
     expect(refused).toMatchObject({ attempts: [{ state: 'CANCELLED', note: 'UNIVERSAL_SIGNATURE_INVALID' }] });
     expect(c.solana.state.sent.size).toBe(0);
+  });
+
+  it('KAN-158: Phantom\'s checks around the order and its own fee, inside the maximum the Review shows, are signed and sent once; above it nothing is', async () => {
+    const c = await setup(), phantom = (units: number) => (message: Uint8Array) => { const m = parseMessageV0(message), [limit, price, ...rest] = decompileMessageV0(m, {});
+      const check = { programId: 'L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95', accounts: [{ pubkey: c.wallet.publicKey, isSigner: false, isWritable: false }], data: Uint8Array.from([5, 4, 0, 1, 0, 0, 0, 0, 0, 0, 0, 4]) };
+      return serializeMessageV0(compileMessageV0(c.wallet.publicKey, [{ ...limit!, data: setComputeUnitLimit(units).data }, price!, check, ...rest, check], m.blockhash, {})); };
+    const first = await authorized(c), source = first.review.source as SolanaReviewSource; expect(source.maximumFeeLamports).toBe('55000'); expect(first.review.feePolicy.networkFeeUpperBound).toBe('2555000');
+    const begun = await c.service.begin(first.id, c.wallet.publicKey, bridge()); if (begun.ecosystem !== 'SOLANA') throw new Error('expected Solana');
+    expect(await c.service.submit(first.id, c.wallet.sign(begun.unsignedTransaction, phantom(1_000_001)))).toMatchObject({ attempts: [{ state: 'CANCELLED', note: 'UNIVERSAL_TRANSACTION_CHANGED' }] }); expect(c.solana.state.sent.size).toBe(0);
+    const again = await authorized(c), next = await c.service.begin(again.id, c.wallet.publicKey, bridge()); if (next.ecosystem !== 'SOLANA') throw new Error('expected Solana');
+    const sent = await c.service.submit(again.id, c.wallet.sign(next.unsignedTransaction, phantom(212_000)));
+    expect(sent.attempts.at(-1)).toMatchObject({ state: 'PENDING', walletGuard: { fee: { unitLimit: 212_000, lamports: '15600' }, instructions: [{ index: 2 }, { index: 4 }] } }); expect(c.solana.state.sent.size).toBe(1);
   });
 
   it('an order nobody fulfils is refunded on Solana to the owner, in the token it locked, proven before it is recorded', async () => {

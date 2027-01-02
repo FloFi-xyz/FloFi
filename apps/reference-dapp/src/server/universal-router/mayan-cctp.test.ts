@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { base58Encode, compileMessageV0, decompileMessageV0, findProgramAddress, mockedPhantomGuardInstructions, parseMessageV0, fromBase64, parseTransaction, publicKeyBytes, serializeMessageV0, serializeSignedTransaction,
   supplyTopic, toBase64, type SolanaInstruction } from '@defi-workflow-engine/reference-compiler';
 import { solanaTestWallet } from './universal.test-harness.ts';
-import { verifyMayanDirectDelivery, mayanDirectAttestation, assertMayanDeployments, mayanDirectMessage, mayanDirectFloor, mayanWalletHandoff, verifyMayanBaseSettlement, verifyMayanSourceDebit, verifyMayanWalletReturn } from './mayan-cctp.ts';
+import { anchor, verifyMayanDirectDelivery, mayanDirectAttestation, assertMayanDeployments, mayanDirectMessage, mayanDirectFloor, mayanWalletHandoff, verifyMayanBaseSettlement, verifyMayanSourceDebit, verifyMayanWalletReturn } from './mayan-cctp.ts';
 
 it('binds both signatures to the same reviewed bytes and only the message account to the auxiliary slot', async () => {
   const owner = solanaTestWallet(), auxiliary = solanaTestWallet();
@@ -124,6 +124,32 @@ it.each([false, true])('requires a final (safe) Base mint, nonce, burn body and 
 it('rejects unknown Base code before reading any burn or authorizing a route', async () => {
   await expect(assertMayanDeployments(async () => null, async method => method === 'eth_chainId' ? '0x2105' : '0x01', '0x123', 123))
     .rejects.toThrow('UNIVERSAL_UNEXPECTED_CONTRACT');
+});
+
+it('KAN-158: the delivery of a deposit with the wallet\'s checks before it is proven by the burn of that transaction, wherever the deposit stands in it', async () => {
+  const owner = solanaTestWallet(), auxiliary = solanaTestWallet(), key = (s: string) => Buffer.from(publicKeyBytes(s)).toString('hex');
+  const intent = { owner: owner.publicKey, messageAccount: auxiliary.publicKey, blockhash: solanaTestWallet().publicKey, recipient: '0x' + 'ab'.repeat(20), randomKey: 123, amount: 1000n, minimum: 990n, redeemFee: 0n, maxFee: 0n,
+    computeUnitLimit: 200_000, computeUnitPrice: '50000' };
+  const message = mayanDirectMessage(intent), parsed = parseMessageV0(message), list = decompileMessageV0(parsed, {}), bridge = list.at(-1)!, [ledger, vault] = bridge.accounts.map(a => a.pubkey) as [string, string], [core, messenger, spl] = bridge.accounts.slice(-4, -1).map(a => a.pubkey) as [string, string, string];
+  const review = { ...intent, message: toBase64(message), signsAfterWallet: true as const, authorizedFee: { maximumFeeLamports: '40000', baseFeeLamports: '5000' } }, empty = toBase64(serializeSignedTransaction([null, null], message));
+  const mint = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', mayan = '0'.repeat(24) + 'c1062b7c5dc8e4b1df9f200fe360cdc0ed6e7741', evmMessenger = '0'.repeat(24) + '28b5a0e9c621a5badaa536219b3a228c8168cf5d';
+  const body = '00000001' + key(mint) + mayan + '3e8'.padStart(64, '0') + key(ledger) + '0'.repeat(192) + '01' + '0'.repeat(24) + intent.recipient.slice(2) + '00'.repeat(81), nonce = '42'.repeat(32);
+  const attested = '0x000000010000000500000006' + nonce + key('CCTPV2vPZJS2u2BBsUoscuikbYjnpFmbFsvVuJdgUMQe') + evmMessenger + mayan + '000007d0000007d0' + body, little = (n: number) => { const out = Buffer.alloc(4); out.writeUInt32LE(n); return out.toString('hex'); };
+  const check = { programId: 'L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95', accounts: [{ pubkey: intent.owner, isSigner: false, isWritable: false }], data: Uint8Array.from([5, 4, 0, 1, 0, 0, 0, 0, 0, 0, 0, 4]) };
+  for (const before of [0, 1, 2]) {
+    const landed = serializeMessageV0(compileMessageV0(intent.owner, [...list.slice(0, 2), ...Array.from({ length: before }, () => check), ...list.slice(2), check], parsed.blockhash, {})), keys = parseMessageV0(landed).staticKeys, at = (k: string) => keys.indexOf(k);
+    const sign = (wallet: typeof owner) => parseTransaction(fromBase64(wallet.sign(toBase64(serializeSignedTransaction([null, null], landed))))).signatures[0]!, signature = sign(owner), signed = toBase64(serializeSignedTransaction([signature, sign(auxiliary)], landed));
+    const burn = [{ programIdIndex: at(spl), accounts: [at(vault), at(mint), at(ledger)], data: base58Encode(Uint8Array.from([8, 0xe8, 3, 0, 0, 0, 0, 0, 0])) },
+      { programIdIndex: at(core), accounts: [0, 0, 0, at(intent.messageAccount), at(messenger)], data: base58Encode(Buffer.concat([anchor('send_message'), Buffer.from(little(6) + evmMessenger + mayan + 'd0070000' + little(body.length / 2) + body, 'hex')])) }];
+    const balances = (amount: string) => [{ accountIndex: keys.indexOf(list[3]!.accounts[0]!.pubkey), owner: intent.owner, mint, uiTokenAmount: { amount } }];
+    const source = (index: number) => async () => ({ slot: 123, transaction: [signed, 'base64'], meta: { err: null, fee: 10000, preBalances: keys.map(() => 0), postBalances: keys.map((_, i) => i === 1 ? 1774800 : 0), preTokenBalances: balances('1000'), postTokenBalances: balances('0'),
+      // Another instruction of the same transaction, which creates accounts, has inner instructions of its own.
+      innerInstructions: [{ index: 2 + before, instructions: [{ programIdIndex: 0, accounts: [0], data: '1' }] }, { index, instructions: burn }] } });
+    const circle = { get: async () => ({ sourceTxHash: base58Encode(signature), messages: [{ status: 'complete', cctpVersion: 2, message: attested, eventNonce: '0x' + nonce, attestation: '0x' + 'ab'.repeat(130) }] }) }, never = async () => { throw new Error('UNEXPECTED_DESTINATION_READ'); };
+    expect(await verifyMayanDirectDelivery(source(5 + before), never, circle, review, empty, signed, null), String(before)).toMatchObject({ kind: 'ATTESTED', nonce: '0x' + nonce, debit: { amount: 1000n } });
+    // A burn that is not of the deposit itself proves nothing, here as before.
+    await expect(verifyMayanDirectDelivery(source(6 + before), never, circle, review, empty, signed, null)).rejects.toThrow('MAYAN_');
+  }
 });
 
 it('checks the exact V2 message header, ledger, USDC, domain, nonce and direct hook returned for the finalized signature', () => {

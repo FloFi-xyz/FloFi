@@ -11,6 +11,7 @@ import { solanaRpcU64, assertSafeMintExtensions, base58Decode, base58Encode, com
   solanaKeyOnCurve, solanaMessageHash, solanaRecord, toBase64, associatedTokenAddress, type RawSolanaAccount, type SolanaInstruction, type SolanaRpc,
   SOLANA_ASSOCIATED_TOKEN_PROGRAM_ID, SOLANA_SYSTEM_PROGRAM_ID, SOLANA_TOKEN_2022_PROGRAM_ID, SOLANA_TOKEN_PROGRAM_ID, RELAY_SOLANA_DEPOSITORY_PROGRAM, RELAY_SOLANA_VAULT } from '@defi-workflow-engine/reference-compiler';
 import type { UniversalRoute } from '@defi-workflow-engine/workflow-contracts';
+import { bridgeFeeCeiling } from '../../domain/bridge-fee-authorization.ts';
 import { sha256Hex } from './evm-chain.ts';
 
 const fail = (code: string, cause?: unknown): never => { throw new Error(code, cause === undefined ? undefined : { cause }); };
@@ -98,7 +99,7 @@ function simulationFailure(cause: unknown): string {
 /** BUILD-FLOFI-MAYAN-INTEGRATION-001: the same classification for another provider's simulated source transaction. */
 export const solanaSimulationFailure = simulationFailure;
 export type SolanaDepositReview = { message: string; messageHash: string; unsignedTransaction: string; blockhash: string; lastValidBlockHeight: number; slot: number;
-  computeUnitLimit: number; computeUnitPrice: string; estimatedFeeLamports: string; vaultTokenCreationLamports: string; unitsConsumed: number;
+  computeUnitLimit: number; computeUnitPrice: string; estimatedFeeLamports: string; maximumFeeLamports: string; vaultTokenCreationLamports: string; unitsConsumed: number;
   ownerBalanceBefore: string; ownerLamportsBefore: string; ownerDebit: string; logs: string[] };
 /**
  * Compiles the exact deposit message (ComputeBudget limit + price, then the FloFi-built Relay instruction; no lookup tables) and
@@ -146,9 +147,11 @@ export async function simulateSolanaDeposit(rpc: SolanaRpc, d: UniversalSolanaDe
     ownerDebit = ownerAccount.lamports - ownerAfter - fee;
     if (vaultAfter - vaultBefore !== amount || ownerDebit !== amount) fail('UNIVERSAL_SIMULATED_DEBIT_MISMATCH');
   }
-  if (ownerAccount.lamports < fee + creation + (accounts.ownerToken ? 0n : amount)) fail('UNIVERSAL_INSUFFICIENT_SOL_FOR_FEES');
+  const others = creation + (accounts.ownerToken ? 0n : amount);
+  if (ownerAccount.lamports < fee + others) fail('UNIVERSAL_INSUFFICIENT_SOL_FOR_FEES');
+  const maximumFee = bridgeFeeCeiling(BigInt(estimateFee(d.maximumComputeUnits, price)), fee, ownerAccount.lamports - others);
   return { message: toBase64(message), messageHash: solanaMessageHash(message), unsignedTransaction: toBase64(serializeTransaction(null, message)), blockhash,
-    lastValidBlockHeight, slot: before.slot, computeUnitLimit: units, computeUnitPrice: price, estimatedFeeLamports: fee.toString(), vaultTokenCreationLamports: creation.toString(),
+    lastValidBlockHeight, slot: before.slot, computeUnitLimit: units, computeUnitPrice: price, estimatedFeeLamports: fee.toString(), maximumFeeLamports: maximumFee.toString(), vaultTokenCreationLamports: creation.toString(),
     unitsConsumed: simulated.unitsConsumed, ownerBalanceBefore: (ownerTokenBefore ?? ownerAccount.lamports).toString(), ownerLamportsBefore: ownerAccount.lamports.toString(),
     ownerDebit: ownerDebit.toString(), logs: simulated.logs.slice(-20) };
 }

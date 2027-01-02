@@ -27,6 +27,10 @@ export const RESTORABLE_RUNTIMES: readonly string[] = Object.freeze([...SEQUENCE
   'workflow-run']);
 export const SEQUENCE_RUN_STORAGE_KEY = 'flofi:sequence-run:v1:';
 export type StoredCompletion = { readonly nodeId: string; readonly node: string; readonly kind: string; readonly runKey: string; readonly received: string | null };
+/** The runs this browser knows as the steps of a workflow. None where storage is refused. */
+export function storedRunKeys(workflowId: string): readonly string[] {
+  try { return storedCompletions(JSON.parse(localStorage.getItem(SEQUENCE_RUN_STORAGE_KEY + workflowId) ?? 'null'), workflowId).map(({ runKey }) => runKey); } catch { return []; }
+}
 /** Reads a runtime's durable record by its run id (null when it cannot be read); `sourceChain` is the step's input chain when known. */
 export type RecordReader = (kind: string, runKey: string, sourceChain?: string | null,
   /** The step alone, as its runtime received it (a `workflow-run` record is proven against exactly this card). */ card?: Workflow) => Promise<unknown>;

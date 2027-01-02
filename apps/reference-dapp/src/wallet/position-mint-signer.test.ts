@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { base58Decode, createMockedSolanaWallet, fromBase64, parseTransaction, serializeSignedTransaction, toBase64, verifyEd25519 } from '@defi-workflow-engine/reference-compiler';
+import { base58Decode, createMockedSolanaWallet, fromBase64, parseTransaction, serializeSignedTransaction, toBase64, verifyEd25519, compileMessageV0, serializeMessageV0 } from '@defi-workflow-engine/reference-compiler';
 import { createOneUseSigner, createPositionMintSigner, signOrcaLiquidityTransaction, signWithMessageAccount } from './position-mint-signer';
 import type { SolanaSession, StandardWallet } from './solana-wallet';
 import { registeredSolanaSession } from '../test-utils/registered-solana-session';
@@ -48,5 +48,16 @@ describe('client-side position-mint key (non-extractable WebCrypto Ed25519)', ()
     expect(seen).toEqual([unsigned]);
     expect([verifyEd25519(signed.signatures[0]!, message, wallet.owner), verifyEd25519(signed.signatures[1]!, message, key.address)]).toEqual([true, true]);
     await expect(key.sign(message)).rejects.toThrow('UNIVERSAL_MESSAGE_KEY_ALREADY_USED');
+  });
+  it('KAN-158: the message account also signs what Phantom returned with its checks around the deposit and a fee under the Review\'s maximum, and nothing past it', async () => {
+    const wallet = createMockedSolanaWallet(), budget = 'ComputeBudget111111111111111111111111111111', limit = (units: number) => ({ programId: budget, accounts: [], data: Uint8Array.from([2, ...new Uint8Array(new Uint32Array([units]).buffer)]) });
+    const price = { programId: budget, accounts: [], data: Uint8Array.from([3, 0x50, 0xc3, 0, 0, 0, 0, 0, 0]) }, check = { programId: 'L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95', accounts: [{ pubkey: wallet.owner, isSigner: false, isWritable: false }], data: Uint8Array.from([5, 4, 0, 1, 0, 0, 0, 0, 0, 0, 0, 4]) };
+    for (const [units, fee, signs] of [[42_000, { maximumFeeLamports: '40000', baseFeeLamports: '5000' }, true], [600_001, { maximumFeeLamports: '40000', baseFeeLamports: '5000' }, false], [42_000, null, false]] as const) {
+      const key = await createOneUseSigner('UNIVERSAL_MESSAGE'), deposit = { programId: '11111111111111111111111111111111', accounts: [{ pubkey: wallet.owner, isSigner: true, isWritable: true }, { pubkey: key.address, isSigner: true, isWritable: true }], data: Uint8Array.from([2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]) };
+      const compiled = (list: Parameters<typeof compileMessageV0>[1]) => serializeMessageV0(compileMessageV0(wallet.owner, list, '11111111111111111111111111111112', {})), reviewed = compiled([limit(30_000), price, deposit]), returned = compiled([limit(units), price, check, deposit, check]);
+      const empty = (bytes: Uint8Array) => toBase64(serializeSignedTransaction([null, null], bytes)), { signatures } = parseTransaction(fromBase64(await signWithMessageAccount(session(() => wallet.sign(empty(returned))), empty(reviewed), toBase64(reviewed), key, undefined, fee), 4096));
+      expect(verifyEd25519(signatures[0]!, returned, wallet.owner)).toBe(true); expect(signatures[1]!.some(byte => byte !== 0), String(units)).toBe(signs);
+      if (signs) expect(verifyEd25519(signatures[1]!, returned, key.address)).toBe(true);
+    }
   });
 });

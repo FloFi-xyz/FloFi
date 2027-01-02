@@ -152,3 +152,37 @@ describe('Lighthouse assertion decoding (types/assert/*.rs, Borsh variant order)
     expect(() => decodeLighthouseAssertion(Uint8Array.from([9, 0, 3, 2, 0]))).toThrow('SOLANA_WALLET_GUARD_DATA_INVALID'); // Option tag must be 0 or 1
   });
 });
+
+describe('KAN-158: a bridge deposit, where the wallet may also check the accounts before it', () => {
+  // The same real transaction and Phantom's real assertions, moved to where Phantom put them around a bridge deposit.
+  const r = real(jupiter), guards = r.all.slice(r.dapp.length), lead = r.dapp.findIndex(ix => ix.programId !== COMPUTE_BUDGET), budget = r.dapp.slice(0, lead), body = r.dapp.slice(lead);
+  const around = r.rebuild([...budget, ...guards, ...body, ...guards]), code = (message: Uint8Array, placement?: 'AROUND') => { try { return verifySolanaWalletGuard(r.reviewed, message, r.tables, null, placement) ? 'ACCEPTED' : 'SAME'; } catch (cause) { return (cause as Error).message.replace('SOLANA_WALLET_GUARD_', ''); } };
+  it('accepts one block right before the reviewed instructions and the rest after them, each at its own place, and records it the same way again', () => {
+    expect(budget.length).toBeGreaterThan(0);
+    const guard = verifySolanaWalletGuard(r.reviewed, around, r.tables, null, 'AROUND')!;
+    expect(guard.instructions.map(item => item.index)).toEqual([lead, lead + 1, lead + 2 + body.length, lead + 3 + body.length]); expect(guard.fee).toBeUndefined();
+    expect(guard.instructions.map(item => item.kind)).toEqual(['AssertAccountInfoMulti', 'AssertTokenAccountMulti', 'AssertAccountInfoMulti', 'AssertTokenAccountMulti']);
+    expect(code(r.reviewed, 'AROUND')).toBe('SAME'); expect(code(r.message, 'AROUND')).toBe('ACCEPTED');
+  });
+  it('changes nothing for every other flow, which accepts checks only after its instructions', () => {
+    expect(code(around)).toBe('INSTRUCTIONS_CHANGED'); expect(code(r.rebuild([...budget, ...guards, ...body]))).toBe('INSTRUCTIONS_CHANGED');
+  });
+  it('refuses a check between two reviewed instructions, before the fee settings, of an unknown account, one that writes, and more than eight', () => {
+    const transfer: SolanaInstruction = { programId: '11111111111111111111111111111111', accounts: [{ pubkey: r.owner, isSigner: true, isWritable: true }, { pubkey: r.owner, isSigner: true, isWritable: true }], data: Uint8Array.from([2, 0, 0, 0, ...u64Bytes(1n)]) };
+    expect(code(r.rebuild([...budget, body[0]!, ...guards, ...body.slice(1)]), 'AROUND')).toBe('INSTRUCTIONS_CHANGED');
+    expect(code(r.rebuild([guards[0]!, ...budget, ...body]), 'AROUND')).toBe('INSTRUCTIONS_CHANGED');
+    expect(code(r.rebuild([...budget, guards[0]!, transfer, ...body]), 'AROUND')).toBe('INSTRUCTIONS_CHANGED');
+    expect(code(r.rebuild([...budget, guards[0]!, ...body, transfer]), 'AROUND')).toBe('INSTRUCTION_UNRECOGNIZED');
+    expect(code(r.rebuild([...budget, { ...guards[0]!, data: Uint8Array.from([0, ...guards[0]!.data.slice(1)]) }, ...body]), 'AROUND')).toBe('INSTRUCTION_UNRECOGNIZED');
+    expect(code(r.rebuild([...budget, { ...guards[0]!, accounts: [{ pubkey: createMockedSolanaWallet().owner, isSigner: false, isWritable: false }] }, ...body]), 'AROUND')).toBe('ACCOUNTS_CHANGED');
+    expect(code(r.rebuild([...budget, ...Array.from({ length: 9 }, () => guards[0]!), ...body]), 'AROUND')).toBe('INSTRUCTIONS_CHANGED');
+    expect(code(r.rebuild([...budget, guards[0]!, ...body.slice(0, -1)]), 'AROUND')).toBe('INSTRUCTIONS_CHANGED');
+  });
+  it('the fee moves only with an authorization, and never above it', () => {
+    const units = new DataView(budget[0]!.data.buffer, budget[0]!.data.byteOffset).getUint32(1, true), raised = (by: number): SolanaInstruction => ({ ...budget[0]!, data: Uint8Array.from([2, ...new Uint8Array(new Uint32Array([units + by]).buffer)]) });
+    const price = budget[1] ? new DataView(budget[1].data.buffer, budget[1].data.byteOffset).getBigUint64(1, true) : 0n, message = r.rebuild([raised(12_000), ...budget.slice(1), ...guards, ...body, ...guards]), cost = 5_000n + (BigInt(units + 12_000) * price + 999_999n) / 1_000_000n;
+    const at = (maximum: bigint | null) => verifySolanaWalletGuard(r.reviewed, message, r.tables, maximum === null ? null : { maximumFeeLamports: maximum.toString(), baseFeeLamports: '5000' }, 'AROUND');
+    expect(at(cost)!.fee).toEqual({ unitLimit: units + 12_000, unitPrice: price.toString(), lamports: cost.toString() });
+    expect(() => at(cost - 1n)).toThrow('FEE_ABOVE_AUTHORIZED'); expect(() => at(null)).toThrow('INSTRUCTIONS_CHANGED');
+  });
+});

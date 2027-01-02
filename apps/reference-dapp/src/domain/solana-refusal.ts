@@ -11,6 +11,7 @@ const COMPUTE_BUDGET = 'ComputeBudget111111111111111111111111111111';
 const programName = (program: string) => program === LIGHTHOUSE_PROGRAM ? 'Lighthouse' : program === COMPUTE_BUDGET ? 'Compute Budget' : `${program.slice(0, 4)}…${program.slice(-4)}`;
 /** A catalog message and its values; render it with `tr(text, ...args)` so the exact catalog entry is used in every language. */
 export type SolanaRefusalReason = { text: string; args: string[] };
+const UNVERIFIED_ADDITION = 'Your wallet added {0} instruction(s) from {1} that FloFi could not verify as read-only protection checks of the transaction you reviewed, so it did not send it and nothing reached Solana. Simulate again for a fresh Review.';
 const reason = (text: string, ...args: string[]): SolanaRefusalReason => ({ text, args });
 
 /** `authorized`: the fee ceiling of the Review, for the runs that have one (KAN-163). */
@@ -31,11 +32,16 @@ export function solanaNotSubmittedReason(code: string | null | undefined, change
       if (lamports !== null && lamports > BigInt(authorized!.maximumFeeLamports))
         return reason('Your wallet raised the network fee to {0}, above the {1} you authorized. Nothing was sent and your funds did not move. Lower the fee in your wallet, then simulate again.',
           feeAmountText(lamports.toString(), 'lamports'), feeAmountText(authorized!.maximumFeeLamports, 'lamports', null, 'down'));
+      // KAN-158: a fee inside the ceiling is accepted, so what stopped this one is what the wallet added. Its own fee settings are not that,
+      // nor the reviewed instructions, which the description lists again after changed settings: of each program, only what is beyond them.
+      const spare = known.missing.map(item => item.programId), extra = known.added.filter(ix => { const at = spare.indexOf(ix.programId); if (at >= 0) spare.splice(at, 1); return ix.programId !== COMPUTE_BUDGET && at < 0; });
+      if (lamports !== null && extra.length && returned.unitLimit! >= (budget.reviewed.unitLimit ?? 0))
+        return reason(UNVERIFIED_ADDITION, String(extra.length), [...new Set(extra.map(ix => programName(ix.programId)))].join(', '));
       return reason('Your wallet changed the transaction’s fee settings after you reviewed it (compute unit limit {0} → {1}, unit price {2} → {3} micro-lamports), so the network fee could differ from the one you reviewed. FloFi did not send it, and nothing reached Solana. Simulate again for a fresh Review.',
         String(budget.reviewed.unitLimit ?? '—'), String(returned.unitLimit ?? '—'), budget.reviewed.unitPrice ?? '—', returned.unitPrice ?? '—');
     }
     // HOTFIX-PHANTOM-LIGHTHOUSE-001: verified Lighthouse assertions are accepted; a refusal here means the additions could not be verified.
-    if (change && walletAppendedInstructions(change)) return reason('Your wallet added {0} instruction(s) from {1} that FloFi could not verify as read-only protection checks of the transaction you reviewed, so it did not send it and nothing reached Solana. Simulate again for a fresh Review.',
+    if (change && walletAppendedInstructions(change)) return reason(UNVERIFIED_ADDITION,
       String(change.added.length), change.addedPrograms.map(programName).join(', '));
     // Only from a description that set reviewed fee settings aside (older ones cannot tell a fee change from another change).
     if (known && known.otherInstructionsPreserved === false)

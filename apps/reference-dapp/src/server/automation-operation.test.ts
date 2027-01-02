@@ -89,6 +89,8 @@ describe('BUILD-AUTOMATION-001 Automations BFF on the remote runtime', () => {
   it('fails closed: an API without automations, a malformed answer, a transport failure, no runtime', async () => {
     const as = (transport: typeof fetch, env: Record<string, string> = REMOTE) => automationOperation('overview', [], evm, { principals: async () => [evm], env, transport });
     expect(await as(reply({ ok: false, code: 'FLOW_NOT_FOUND' }, 404))).toEqual({ ok: false, code: 'AUTOMATIONS_NOT_ENABLED' });
+    // One that has automations and not this operation yet is not one without them.
+    expect(await as(reply({ ok: false, code: 'AUTOMATION_OPERATION_UNKNOWN' }, 404))).toEqual({ ok: false, code: 'AUTOMATION_UNAVAILABLE' });
     expect(await as(reply({ value: 'not a result' }))).toEqual({ ok: false, code: 'AUTOMATION_UNAVAILABLE' });
     expect(await as(reply({ ok: false, code: 'lowercase is not a code' }))).toEqual({ ok: false, code: 'AUTOMATION_UNAVAILABLE' });
     expect(await as(vi.fn().mockRejectedValue(new Error('offline')))).toEqual({ ok: false, code: 'AUTOMATION_UNAVAILABLE' });

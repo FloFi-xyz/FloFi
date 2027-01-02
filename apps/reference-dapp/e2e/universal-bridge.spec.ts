@@ -235,8 +235,8 @@ test('KAN-163: a completed bridge opened again states the fee the network charge
   expect(await counters()).toEqual({ solanaSends: 1, evmSends: 0 }); networkGuard.assertClean();
 });
 
-test('a Phantom wallet that adds its verified Lighthouse protections still signs the reviewed deposit; FloFi broadcasts it once', async ({ page }) => {
-  await installSolanaWallet(page, wallets.solana, { chains: ['solana:mainnet'], signMessage: true, lighthouse: true });
+test('a Phantom wallet that adds its checks around the reviewed deposit and raises its unit limit, as in KAN-158, still signs it; FloFi broadcasts it once and says what was added', async ({ page }) => {
+  await installSolanaWallet(page, wallets.solana, { chains: ['solana:mainnet'], signMessage: true, lighthouse: 'BRIDGE' });
   await installEvmWallet(page, wallets.evm);
   await authorByChat(page, 'bridge 25 USDC from Solana to Base');
   await page.getByRole('button', { name: 'Simulate workflow' }).click(); await openSimulationDetails(page);
@@ -246,6 +246,7 @@ test('a Phantom wallet that adds its verified Lighthouse protections still signs
   await acceptAndExecute(page);
   await expect(panel(page).getByText('Working…')).toHaveCount(0);
   await expect(panel(page).getByRole('list', { name: 'Source transactions' })).toContainText(/Bridge deposit: (pending|confirmed)/);
+  await expect(panel(page).locator('[data-solana-wallet-guard="4"]')).toHaveCount(1); await expect(panel(page).locator('[data-solana-wallet-fee]')).toContainText('within your limit');
   expect(await counters()).toEqual({ solanaSends: 1, evmSends: 0 });
   await observeUntil(page, async () => (await panel(page).textContent())?.includes('Deposit confirmed on Solana (final)') ?? false);
 });

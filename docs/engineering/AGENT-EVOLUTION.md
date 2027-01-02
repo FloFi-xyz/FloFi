@@ -1,10 +1,11 @@
 # Agent Evolution
 
-Run `python3 scripts/agent_evolution.py --base origin/main` from the repo root.
-The JSON compares the given ref's merge base with the working tree, including
-untracked files. CircleCI publishes the report in the governance job after the
-existing gate. Review the highlights in the PR and record which knowledge
-changed, which claims still hold, and any open gaps. Use `agent_guard.py impact`
+CircleCI publishes this report for every PR in the governance job, after the
+existing gate, so a product change needs no local run. Run
+`python3 scripts/agent_evolution.py --base origin/main` from the repo root for the
+weekly maintenance or when a role, skill or `coverage.json` changes. The JSON compares the
+given ref's merge base with the working tree, including untracked files. Record in the PR
+a claim it showed to be stale and any open gap. A report without one needs no entry. Use `agent_guard.py impact`
 and `agent_guard.py domain` to select reviewers and the relevant skills and
 suites: `impact` names each domain's tier, and `domain <name> --base <ref>` is the
 focused report for that change (`--full` for the whole contract). Keep at most three

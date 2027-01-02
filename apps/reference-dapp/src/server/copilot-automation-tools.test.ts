@@ -16,6 +16,7 @@ describe('the automation tools of the agent', () => {
   });
   it('a call is read as one closed request, with everything it left out as "not said"', () => {
     expect(automationToolCall('manage_automations', '{"op":"PAUSE","target":{"asset":"ETH"}}', NOW)).toEqual({ ok: true, call: { op: 'PAUSE', target: { place: null, name: null, asset: 'ETH', kind: null, state: null, all: false } } }); expect(automationToolCall('manage_automations', '{"op":"PENDING"}', NOW)).toMatchObject({ ok: true, call: { op: 'PENDING' } });
+    expect(automationToolCall('manage_automations', '{"op":"PERFORMANCE","target":{"all":true}}', NOW)).toMatchObject({ ok: true, call: { op: 'PERFORMANCE', target: { all: true } } });
     expect(automationToolCall('change_automation', '{"target":{"place":"2"},"changes":[{"type":"VALUE","op":"INCREASE","value":"100","unit":"USD"}]}', NOW)).toMatchObject({ ok: true, call: { op: 'CHANGE', target: { place: 2 }, changes: [{ type: 'VALUE', about: null, op: 'INCREASE', value: '100', unit: 'USD', side: null }] } });
     expect(automationToolCall('propose_automations', '{"rules":[{"kind":"PRICE_REPORT","schedule":{"frequency":"DAILY","time":"08:00"},"report":[{"asset":"ETH"}]}]}', NOW)).toMatchObject({ ok: true, call: { op: 'PROPOSE', replaces: false, rules: [{ kind: 'PRICE_REPORT' }] } });
   });

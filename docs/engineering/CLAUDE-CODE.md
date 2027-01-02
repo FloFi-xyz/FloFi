@@ -18,8 +18,10 @@ No Claude file lists owned paths. The main session runs
 `python3 scripts/agent_guard.py domain <name> --base origin/main` and hands the live
 report to the specialist, which can also Read `docs/engineering/coverage.json`.
 The read guard refuses paths outside the repository and Git-ignored ones. Write the
-focused diff (`git diff -U2 origin/main -- <paths>`) to an untracked folder in the
-repository, name the files in the prompt and delete the folder before staging. A
+focused diff (`git diff -U2 origin/main...HEAD -- <paths>`) to `.flofi-review/` in the
+repository, named after the commit it shows (`$(git rev-parse --short=12 HEAD)-security.diff`, or `.json` for a domain report). Name the files in
+the prompt and delete the folder before staging (`check` refuses it). Only the current commit's files leave it clean for the
+ledger: after another commit, write them again. A
 specialist without a readable diff reads whole specs instead, at many times the cost.
 
 With `--base` the report is focused on the change: `selectedBecause`, `tier`, the
@@ -40,10 +42,23 @@ A `docs/engineering/coverage.json` edit is compared with the base revision's man
 membership changed are selected, through their previous and current owner and
 dependencies, plus flofi-infrastructure-ci. When the base manifest is unreadable or
 malformed, or another top-level field changed, every module is selected and each
-reason starts with `manifest fallback:`. AGENTS.md, CLAUDE.md and
-docs/SCOPE_GUARD.md select flofi-infrastructure-ci and flofi-security (`governance change`). Editing an existing
+reason starts with `manifest fallback:`. Editing an existing
 textual `basis` description alone reaches infrastructure. Changing only suite reviewers selects
-the previous and new reviewers plus infrastructure. Nested instruction changes remain conservative.
+the previous and new reviewers plus infrastructure.
+
+Instruction files are compared with the base too: AGENTS.md, CLAUDE.md and their override and local forms in any folder,
+docs/SCOPE_GUARD.md, and ADR-0012, which holds the limits of automation wallets:
+
+| Changed lines, added or removed | Reviewers |
+| --- | --- |
+| Only administrative text: the sections in `ADMINISTRATIVE_SECTIONS` (AGENTS.md "UX Copy", "Work" and "Validate", CLAUDE.md, the scope guard's "Checks and history") | flofi-infrastructure-ci and flofi-security, and the specialist of an authority the paragraph or list item names (`INSTRUCTION_TOPICS`, English and Portuguese) |
+| Anything else: another or new section, a heading, any nested file | Also every authority reviewer: flofi-workflow, flofi-wallet-execution, flofi-data-privacy and flofi-payments-billing |
+| An `@import`, a code fence, an HTML comment, or text that cannot be read (a link, another encoding, no base) | Every module, with the reason `instruction fallback:` |
+
+The words only add reviewers, and only administrative text depends on them. Ask another specialist when the text concerns its domain.
+What all 19 roles share (the Codex preamble, or the generated text of the twins) counts as "anything else" once, not as 19 role changes
+(`shared role contract`). A role whose own name, description or specialty changed, or a twin that is not the generated one,
+is still reviewed by its domain.
 See [selection and handoffs](README.md#ownership-and-review).
 
 ## Codex and Claude differences
@@ -102,7 +117,8 @@ python3 scripts/agent_guard.py review --base origin/main \
 ```
 
 `review` defaults to `$CLAUDE_CODE_SESSION_ID`; pass `--session <id>` (repeatable)
-for other sessions, `--stream-json <file>` to take headless sessions, their
+for other sessions. Without a Claude session, as in Codex, it lists the expected reviewers and gaps and marks each review `not-observed`:
+record those in the PR. Use `--stream-json <file>` to take headless sessions, their
 discovered agents (`init`) and failed specialists with the API error type,
 `--unit-report`/`--postgres-report` to verify fresh Vitest JSON reports and `--json`
 for machine output. It prints changed domains and why, expected versus actually
@@ -140,8 +156,8 @@ rm -f "$stream"
 
 ## Read-only guard
 
-`.claude/hooks/flofi_agent_hooks.py guard` runs on every PreToolUse (`python3 -I`,
-`onFailure: block`). It ignores the main session and non-FloFi agents. For any agent
+A small shell command runs on every PreToolUse (`onFailure: block`). An event without `agent_id` or `agent_type` is the main session's
+and goes on at once. Any other event goes to `.claude/hooks/flofi_agent_hooks.py guard` (`python3 -I`), and the call is refused (exit 2) when that cannot answer. The guard ignores non-FloFi agents. For any agent
 named `flofi-*` it denies every tool except Read and the report hand-back below, and
 allows a Read only when the path:
 
@@ -167,9 +183,8 @@ path; a `..` that stays inside the repository is an ordinary repository Read.
 
 Any internal guard error or unreadable hook input is an explicit deny. On 2.1.314,
 `onFailure: block` was also verified to block a guard that is missing, exits 1 or
-times out. A broken guard therefore blocks every tool call, including the main
-session's; restore the file from Git, or set `"disableAllHooks": true` in the
-ignored `.claude/settings.local.json` while repairing.
+times out. A broken guard therefore blocks every subagent, and a session started with `--agent`. The main session does not
+depend on Python or on the hook file, so it can restore them from Git. The recording hooks never fail: without them nothing is recorded.
 
 Limits: hooks are skipped with `--bare`, `disableAllHooks` or an untrusted
 interactive folder; the frontmatter `tools: Read` and `disallowedTools` still leave

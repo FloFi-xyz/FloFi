@@ -36,6 +36,8 @@ export const CONVERSATION_NOTICE_VERSION = 1;
  */
 export const CONVERSATION_LIMITS = Object.freeze({ titleChars: 80, messageBytes: 65_000, stateBytes: 524_288, appendBatch: 50, page: 50, searchResults: 50,
   searchChars: 80,
+  /** KAN-158: how many of the latest conversations are opened to find the one that keeps a workflow, and how many at a time. */
+  workflowScan: 50, workflowBatch: 10,
   /** One append request's messages, as JSON (under the 1 MB default body of a Server Action, with room for the request's own envelope). */
   appendBytes: 768_000,
   /** One page of a conversation's messages, or of the download, as JSON (well under a hosted function's response limit). */
@@ -152,7 +154,7 @@ export type ConversationState = {
   readonly clarification: SavedClarification | null;
   readonly perps?: SavedPerpsContext;
 };
-const WORKFLOW_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+export const WORKFLOW_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const record = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 /**
  * Whether anything in a kept question may hold a private key, secret key or recovery phrase: every string of it (the question, the open request,

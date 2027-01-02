@@ -6,12 +6,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 
-const f = vi.hoisted(() => ({ session: 'acct_page' as string | null, sessionRead: vi.fn(), automation: vi.fn(), createGuardian: vi.fn(), editGuardian: vi.fn(), changeGuardian: vi.fn(), guardianHistory: vi.fn(), previewGuardian: vi.fn(), prepareGuardian: vi.fn(), guardiansOf: vi.fn() }));
+const f = vi.hoisted(() => ({ session: 'acct_page' as string | null, sessionRead: vi.fn(), automation: vi.fn(), strategies: vi.fn(), createGuardian: vi.fn(), editGuardian: vi.fn(), changeGuardian: vi.fn(), guardianHistory: vi.fn(), previewGuardian: vi.fn(), prepareGuardian: vi.fn(), guardiansOf: vi.fn() }));
 vi.mock('../accounts/account-host', () => ({ accountHost: async () => ({}), currentAccountSession: async (...given: unknown[]) => { f.sessionRead(...given); return f.session && { accountId: f.session }; } }));
 vi.mock('../server/platform-state-host', () => ({ platformStateHost: async () => ({ db: {}, tenantId: 'default' }) }));
 vi.mock('../server/session-principal', () => ({ currentWalletPrincipals: async () => [] }));
 vi.mock('../server/automation-operation', () => ({ automationOperation: f.automation, automationAvailability: vi.fn() }));
 vi.mock('../server/guardian-operation', () => ({ createGuardian: f.createGuardian, editGuardian: f.editGuardian, changeGuardian: f.changeGuardian, guardianHistory: f.guardianHistory, previewGuardian: f.previewGuardian, prepareGuardian: f.prepareGuardian, guardiansOf: f.guardiansOf }));
+vi.mock('../server/strategy-performance', () => ({ readStrategies: f.strategies }));
 const automations = await import('./automation-action'), guardians = await import('./guardian-action'), { GET } = await import('./api/guardians/route'), { conversationScopeKey, conversationScopeOf } = await import('../server/conversation-scope');
 
 const owner: WorkflowOwner = { namespace: 'eip155', address: '0x' + 'a'.repeat(40) }, day = { frequency: 'DAILY', weekday: null, time: '07:00' } as const, rule = { ...owner, ruleId: 'aut_a' }, draft = {} as never;
@@ -23,8 +24,8 @@ const calls: Readonly<Record<string, (...scope: readonly [string?]) => Promise<u
   changeAutomationState: (...scope) => automations.changeAutomationState(owner, 'aut_a', 1, 'PAUSE', ...scope), replaceAutomationSchedule: (...scope) => automations.replaceAutomationSchedule(owner, 'aut_a', 1, day, ...scope), automationHistory: (...scope) => automations.automationHistory(owner, 'aut_a', ...scope),
   openAutomationOccurrence: (...scope) => automations.openAutomationOccurrence(owner, 'occ_a', ...scope), dismissAutomationOccurrence: (...scope) => automations.dismissAutomationOccurrence(owner, 'occ_a', ...scope),
   createGuardian: (...scope) => guardians.createGuardian(draft, [owner], 'proposal', ...scope), editGuardian: (...scope) => guardians.editGuardian([], draft, ...scope), changeGuardian: (...scope) => guardians.changeGuardian([], 'PAUSE', ...scope), guardianHistory: (...scope) => guardians.guardianHistory(rule, ...scope),
-  prepareGuardian: (...scope) => guardians.prepareGuardian(owner, {} as never, ...scope), 'GET /api/guardians': list };
-const operations = [f.automation, f.createGuardian, f.editGuardian, f.changeGuardian, f.guardianHistory, f.prepareGuardian, f.guardiansOf], ran = () => operations.reduce((sum, operation) => sum + operation.mock.calls.length, 0);
+  prepareGuardian: (...scope) => guardians.prepareGuardian(owner, {} as never, ...scope), 'GET /api/guardians': list, strategiesPerformance: (...scope) => automations.strategiesPerformance(...scope) };
+const operations = [f.automation, f.strategies, f.createGuardian, f.editGuardian, f.changeGuardian, f.guardianHistory, f.prepareGuardian, f.guardiansOf], ran = () => operations.reduce((sum, operation) => sum + operation.mock.calls.length, 0);
 beforeEach(() => { f.session = 'acct_page'; f.sessionRead.mockReset(); vi.stubEnv('FLOFI_SESSION_SECRET', 's'.repeat(40)); for (const operation of operations) operation.mockReset().mockResolvedValue({ ok: true, value: 'done' }); });
 afterEach(() => { vi.unstubAllEnvs(); });
 

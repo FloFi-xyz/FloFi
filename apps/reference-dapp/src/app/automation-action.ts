@@ -22,6 +22,7 @@ import type { Command } from '../domain/commands';
 import type { WorkflowDocument, WorkflowOwner } from '../domain/saved-workflow';
 import type { StrategyInput } from '../engine/strategy-spec';
 import { workflowOperation } from '../server/workflow-persistence';
+import type { StrategiesView } from '../server/strategy-performance';
 import { automationAvailability, automationOperation } from '../server/automation-operation';
 import { automationSteps, type AutomationSteps } from '../automations/automation-steps';
 import { prepareWorkflowCatalogs } from '../automations/binding';
@@ -75,6 +76,10 @@ async function planOf(workflow: unknown): ReturnType<typeof savedWorkflowPlan> {
 }
 export async function automationOverview(owner: WorkflowOwner, scope?: string): Promise<Result<OverviewView>> {
   return forPageAccount(scope, () => automationOperation<OverviewView>('overview', [], owner));
+}
+/** BUILD-FLOFI-PHANTOM-STRATEGY-MONITORING-001: how the strategies of this session's wallets did (`server/strategy-performance.ts`). A read: it proposes, binds and changes nothing. */
+export async function strategiesPerformance(scope?: string): Promise<Result<StrategiesView>> {
+  return forPageAccount(scope, async () => (await import('../server/strategy-performance')).readStrategies());
 }
 export async function createAutomation(owner: WorkflowOwner, input: unknown, proposalId?: string, scope?: string): Promise<Result<RuleView>> {
   return forPageAccount(scope, () => automationOperation<RuleView>('create', proposalId === undefined ? [input] : [input, proposalId], owner));

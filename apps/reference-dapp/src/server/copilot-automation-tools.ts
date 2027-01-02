@@ -63,13 +63,13 @@ export const CHANGE_AUTOMATION_TOOL: Schema = Object.freeze({ type: 'function', 
     condition: object({ root: text(), nodes: list({ type: 'object', description: 'The same nodes as propose_automations.' }) }, ['root', 'nodes'], 'ADD.'), network: network('NETWORK.'), timezone: text('TIMEZONE: IANA name.'), name: text('RENAME.') }, ['type']), 'One to six.') }, ['changes']) });
 
 export const MANAGE_AUTOMATIONS_TOOL: Schema = Object.freeze({ type: 'function', name: AUTOMATION_TOOL_NAMES.MANAGE, strict: false,
-  description: 'Everything else about the user\'s SAVED automations, and dropping proposals. FloFi reads them and answers in place of your reply; PAUSE, RESUME and ARCHIVE need the user\'s button.',
-  parameters: object({ op: choice([...AUTOMATION_OPS, 'DISMISS'], 'ARCHIVE deletes. PENDING: what waits for the user: what is due, conditions that were met. DISMISS: drop the proposals not created yet at `places` ("keep only the second": the others).'), target,
-    places: list(text(), 'DISMISS: their order on screen, from 1, or ["ALL"].') }, ['op']) });
+  description: 'Everything else about SAVED automations. FloFi answers in place of your reply; PAUSE, RESUME, ARCHIVE need the user\'s button.',
+  parameters: object({ op: choice([...AUTOMATION_OPS, 'DISMISS'], 'ARCHIVE deletes. PENDING: due or met. PERFORMANCE: what strategies (ones that trade or deposit) made since they began; `all` for several. DISMISS: drop proposals not created yet at `places` ("keep only the second": the others).'), target,
+    places: list(text(), 'DISMISS: order on screen, from 1, or ["ALL"].') }, ['op']) });
 export const AUTOMATION_TOOLS: readonly Schema[] = Object.freeze([PROPOSE_AUTOMATIONS_TOOL, CHANGE_AUTOMATION_TOOL, MANAGE_AUTOMATIONS_TOOL]);
 /** What the agent is told of them, one paragraph of `# Knowledge and facts`. */
-export const AUTOMATION_INSTRUCTION = '- Automations (alerts, trades on a condition or a schedule, any plan repeated, scheduled price reports): propose_automations prepares new ones and change_automation changes a saved one (open_workflow_capabilities adds both when they are not in your tools); manage_automations lists, explains, pauses, resumes or deletes them, drops proposals and shows what is waiting. '
-  + 'Send what the user means, from the whole conversation, in their fields; a VALUE_MISSING is asked of the user. Only the user\'s own confirmation creates, changes, pauses or deletes one. You never see their saved automations, so never state what one contains.';
+export const AUTOMATION_INSTRUCTION = '- Automations (alerts, trades on a condition or a schedule, any plan repeated, price reports): propose_automations prepares new ones and change_automation changes a saved one (open_workflow_capabilities adds both when missing); manage_automations lists, explains, pauses, resumes or deletes them, drops proposals, shows strategy results and what waits. '
+  + 'Send what the user means, from the whole conversation, in their fields; a VALUE_MISSING is asked of the user. Only their confirmation creates, changes, pauses or deletes one. You never see their saved automations, so never state what one contains.';
 
 export const isAutomationTool = (name: string): boolean => Object.values(AUTOMATION_TOOL_NAMES).some(known => known === name);
 /**

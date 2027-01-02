@@ -357,6 +357,11 @@ describe('automations', () => {
   });
   it('the words over a card claim nothing that the card may deny: it has not read anything yet', async () => {
     replies([[automations({ op: 'PENDING' })]]); expect(said(await say('is anything waiting for me?'))[0]!.text).toBe('What is waiting for you:'); replies([[automations({ op: 'CHANGE', target: { asset: 'ETH' }, changes: [{ type: 'VALUE', op: 'SET', value: '2800' }] })]]); expect(said(await say('put my ETH alert at 2800'))[0]!.text).toBe('The change you asked for:');
+    replies([[automations({ op: 'PERFORMANCE', target: { asset: 'ETH' } })]]); const results = await say('how did my ETH strategy do?'); expect(said(results)[0]!.text).toBe('What FloFi can measure of your strategies:'); expect(results.automationCalls.at(-1)!.call).toMatchObject({ op: 'PERFORMANCE', target: { asset: 'ETH' } });
+    // What "it" meant is kept with the card: reopened, it answers the same question.
+    const last = { owner: `eip155:${OWNER}`, ruleId: ruleId('e') }; results.automationCallChanged.report(results.automationCalls.at(-1)!.proposalId, { text: null, recall: AUTOMATION_RECALL.PERFORMANCE, memory: { places: [], last } }); await settled();
+    replies([[automations({ op: 'PERFORMANCE' })]]); const call = (await say('and how did it do?')).automationCalls.at(-1)!.call; expect(call).toMatchObject({ op: 'PERFORMANCE', meant: last });
+    const kept = (meant: unknown) => storedMessage({ id: 1, role: 'ai', text: 'x', automationCalls: [{ proposalId: 'a'.repeat(26), key: 'k', call: { ...call, meant } }] })?.automationCalls?.[0]?.call; expect(kept(last)).toEqual(call); expect(kept({ ...last, ruleId: '../x' })).not.toHaveProperty('meant');
     language = 'PT'; replies([[automations({ op: 'PENDING' })]]); expect(said(await say('tem algo esperando por mim?'))[0]!.text).toBe('O que está esperando por você:');
   });
   describe('one whose Create answer was lost', () => {

@@ -117,6 +117,8 @@ export type BackendOptions = {
   readonly solanaLendingPorts?: Partial<Record<FlowName, NonNullable<FlowDeps['solanaLendingPorts']>>>;
 };
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
+/** A saved workflow's id, as a conversation keeps it (`domain/conversation-history.ts`). */
+const WORKFLOW_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const requestIdentity = (request: HttpRequest) => betaIdentityFrom({
   [BETA_ACCOUNT_HEADER]: typeof request.headers[BETA_ACCOUNT_HEADER] === 'string' ? request.headers[BETA_ACCOUNT_HEADER] : undefined,
   [BETA_SESSION_HEADER]: typeof request.headers[BETA_SESSION_HEADER] === 'string' ? request.headers[BETA_SESSION_HEADER] : undefined,
@@ -656,6 +658,13 @@ export function createBackend(options: BackendOptions) {
       if (request.query.get('view') === 'last-swap') {
         const owner = indexPrincipal(request);
         return { status: 200, body: { ok: true, value: { lastSwap: owner ? await queries(options.tenantId).lastWorkflowSwap(owner) : null } } };
+      }
+      // KAN-158: what was sent of one saved workflow by one wallet, archived ones too: archiving a step that ran hides it and does not undo it. `more`: it is not all of it.
+      if (request.query.get('view') === 'workflow') {
+        const owner = indexPrincipal(request), workflowId = request.query.get('workflow');
+        if (!workflowId || !WORKFLOW_ID.test(workflowId)) throw new HttpError(400, 'WORKFLOW_INVALID');
+        const page = owner ? await queries(options.tenantId).listRuns(null, 100, { owner, workflowId, includeArchived: true, submittedOnly: true }) : { items: [], next: null };
+        return { status: 200, body: { ok: true, value: { workflowRuns: page.items, more: page.next !== null } } };
       }
       // A wallet session sees only its own runs.
       // Flow-scoped readers also drive composition reconciliation; archiving only hides the main history, never those operational reads.

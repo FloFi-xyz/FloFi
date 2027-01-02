@@ -33,7 +33,7 @@ export type UniversalSolanaAttempt = AttemptBase & { readonly ecosystem: 'SOLANA
   readonly preparedAtHeight: number; readonly lastValidBlockHeight: number;
   /** The owner-signed bytes FloFi verified and broadcast (base64), kept for reconciliation against the landed transaction. */ readonly transaction: string | null;
   readonly walletGuard: SolanaWalletGuard | null; readonly feeLamports: string | null;
-  /** What the wallet altered in refused bytes (public keys, counts and hashes only; never the bytes or signatures). */ readonly walletChange?: SolanaWalletChange };
+  /** What the wallet altered in refused bytes (public keys, counts, hashes and the data of a Lighthouse check it added, which can hold the least balance it expects: never a signature, never for a model or analytics). */ readonly walletChange?: SolanaWalletChange };
 export type UniversalAttempt = UniversalEvmAttempt | UniversalSolanaAttempt;
 
 export type TokenFacts = { readonly chainId: string; readonly kind: 'NATIVE' | 'TOKEN'; readonly address: string | null; readonly decimals: number; readonly symbol: string;
@@ -54,6 +54,7 @@ export type SolanaReviewSource = { readonly ecosystem: 'SOLANA'; readonly slot: 
   readonly program: { readonly id: string; readonly programData: string; readonly authority: string | null; readonly deploymentSlot: number };
   readonly message: string; readonly messageHash: string; readonly unsignedTransaction: string; readonly blockhash: string; readonly lastValidBlockHeight: number;
   readonly computeUnitLimit: number; readonly computeUnitPrice: string; readonly estimatedFeeLamports: string; readonly vaultTokenCreationLamports: string;
+  /** KAN-158: the most network fee this Review authorizes (`domain/bridge-fee-authorization.ts`). Absent on Reviews made before it: their fee may not change. */ readonly maximumFeeLamports?: string;
   readonly simulation: { readonly provenance: 'TRANSACTION_SIMULATION'; readonly method: 'simulateTransaction'; readonly slot: number; readonly unitsConsumed: number;
     readonly orderId: string; readonly ownerDebit: string; readonly notSimulated: readonly ['DESTINATION_DELIVERY', 'SOLVER_BEHAVIOUR', 'REFUND'] };
   /**

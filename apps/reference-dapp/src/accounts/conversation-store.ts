@@ -24,7 +24,7 @@
 import { hkdfSync } from 'node:crypto';
 import { CERTIFIED_FORWARD_MIGRATIONS, SHIPPED_MIGRATIONS, type Database, type MigrationIdentity, type Queryable } from '@defi-workflow-engine/cloud-runtime';
 import { open, seal, sealContext } from '../channels/core/crypto.ts';
-import { CLIENT_REF, CONVERSATION_ID, CONVERSATION_LIMITS, CONVERSATION_NOTICE_VERSION, foldTitle, keptMessage, keptTitle, stateShape, writableTitle,
+import { CLIENT_REF, CONVERSATION_ID, CONVERSATION_LIMITS, CONVERSATION_NOTICE_VERSION, foldTitle, keptMessage, keptTitle, stateShape, WORKFLOW_ID, writableTitle,
   type ConversationExport, type ConversationHeader, type ConversationState } from '../domain/conversation-history.ts';
 import { storedMessage } from '../domain/conversation-persistence.ts';
 import type { ChatMessage } from '../domain/chat-message.ts';
@@ -278,6 +278,23 @@ export function createConversationStore(db: Database, tenantId: string, key: Buf
         const last = rows.at(-1)!;
         after = { at: last.last_activity_at, id: last.conversation_id };
       }
+    },
+    /**
+     * KAN-158: the latest conversation that keeps this workflow, for a saved execution to lead back to it; null when none of the latest `workflowScan` does.
+     * The plans are opened in memory only, like the titles a search reads, and nothing but the conversation's id is answered.
+     */
+    async ofWorkflow(accountId: string, workflowId: unknown): Promise<string | null> {
+      const account = accountOf(accountId);
+      if (typeof workflowId !== 'string' || !WORKFLOW_ID.test(workflowId)) return null;
+      await ready();
+      const { workflowScan, workflowBatch } = CONVERSATION_LIMITS;
+      for (let from = 0; from < workflowScan; from += workflowBatch) {
+        const rows = (await db.query<{ conversation_id: string; state_sealed: Buffer }>(`SELECT conversation_id, state_sealed FROM ${CONVERSATIONS}
+          WHERE tenant_id=$1 AND account_id=$2 AND state_sealed IS NOT NULL ORDER BY last_activity_at DESC, conversation_id DESC LIMIT $3 OFFSET $4`, [tenantId, account, workflowBatch, from])).rows;
+        const held = rows.find(row => readState(account, row.conversation_id, row.state_sealed)?.workflowId === workflowId);
+        if (held || rows.length < workflowBatch) return held?.conversation_id ?? null;
+      }
+      return null;
     },
     /**
      * One conversation: its header and a page of its messages (in place order, after place `after`; the restorable state with the first page

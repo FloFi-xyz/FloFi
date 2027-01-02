@@ -1,0 +1,60 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* BUILD-FLOFI-PHANTOM-STRATEGY-MONITORING-001: the rows of `strategies.tsx`, on the page's own panel and tokens. */
+.rows { margin: 0; padding: 0; list-style: none; }
+.row { min-width: 0; }
+.row + .row { border-top: 1px solid var(--v2-line); }
+.head, .together { display: flex; align-items: center; justify-content: space-between; gap: 6px 16px; min-height: 44px; padding: 14px 20px; }
+.together { flex-wrap: wrap; }
+.together .about { flex: 1 1 260px; }
+.together .result { font-family: var(--v2-font-sans); }
+/* Inside a card that has its own edges. */
+.rows[data-flush] :is(.head, .details) { padding-inline: 0; }
+.row summary.head { cursor: pointer; list-style: none; }
+.row summary.head::-webkit-details-marker { display: none; }
+.row summary.head::after { content: ""; flex: none; width: 7px; height: 7px; margin: 0 2px 4px 0; border: solid var(--v2-muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.row details[open] > summary.head::after { margin: 4px 2px 0 0; transform: rotate(225deg); }
+.row summary.head:focus-visible { outline: 3px solid var(--v2-link); outline-offset: -3px; border-radius: var(--v2-radius-sm); }
+.about { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.about h2 { margin: 0; }
+.name { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
+.name strong { min-width: 0; font: 600 15px/1.4 var(--v2-font-sans); color: var(--v2-ink); overflow-wrap: anywhere; }
+.line { font: 400 13px/1.5 var(--v2-font-sans); color: var(--v2-muted); overflow-wrap: anywhere; }
+.result { flex: none; display: flex; flex-direction: column; align-items: flex-end; font: 400 13px/1.5 var(--v2-font-mono); color: var(--v2-muted); text-align: right; }
+.result strong { font: 500 15px/1.4 var(--v2-font-mono); color: var(--v2-ink); }
+.result[data-tone="up"] strong, .figure [data-tone="up"] { color: var(--v2-green); }
+.result[data-tone="down"] strong, .figure [data-tone="down"] { color: var(--v2-red); }
+
+.details { display: flex; flex-direction: column; gap: 12px; padding: 2px 20px 18px; }
+.figures { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px 24px; margin: 0; }
+.figure { min-width: 0; }
+.figure dt { font: 400 12px/1.5 var(--v2-font-sans); color: var(--v2-muted); }
+.figure dd { margin: 0; font: 400 14px/1.5 var(--v2-font-mono); color: var(--v2-ink); overflow-wrap: anywhere; }
+.figure small { display: block; font: 400 12px/1.5 var(--v2-font-sans); color: var(--v2-muted); }
+.evolution { display: flex; flex-direction: column; gap: 4px; }
+.chart { display: block; width: 100%; height: 88px; overflow: visible; touch-action: pan-y; }
+.chart path { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.worth { stroke: var(--v2-link); }
+.chart .put { stroke: var(--v2-muted); stroke-width: 1.5; stroke-dasharray: 4 4; }
+.chart .cursor { stroke: var(--v2-line); stroke-width: 1; }
+.axis, .legend { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 2px 16px; font: 400 12px/1.5 var(--v2-font-sans); color: var(--v2-muted); font-variant-numeric: tabular-nums; }
+/* The day under the pointer adds words: their room is kept, so nothing moves under the finger. */
+.legend { justify-content: flex-start; align-content: flex-start; min-height: 20px; }
+.legend [data-series]::before { content: ""; display: inline-block; width: 14px; margin-right: 6px; vertical-align: middle; border-top: 2px solid var(--v2-link); }
+.legend [data-series="put"]::before { border-top: 1.5px dashed var(--v2-muted); }
+.method summary { width: fit-content; padding-block: 10px; cursor: pointer; font: 400 13px/1.8 var(--v2-font-sans); color: var(--v2-link); }
+.method p { margin-top: 4px; }
+.empty { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; min-height: 24px; padding: 16px 20px; font: 400 14px/1.5 var(--v2-font-sans); color: var(--v2-muted); }
+/* A link as easy to press as a button, in the room of its words. */
+.tap { padding-block: 12px; margin-block: -12px; }
+/* What follows keeps its place, laid out and not seen, until the first answer of a visit, for a moment at most. */
+.after { display: contents; }
+.after[data-held] { visibility: hidden; }
+.gap[data-flush] { padding-inline: 0; }
+.gap { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 16px; margin: 0; padding: 10px 20px; border-top: 1px solid var(--v2-line); font: 400 13px/1.5 var(--v2-font-sans); color: var(--v2-muted); }
+@media (max-width: 560px) {
+  .head, .together { padding: 14px 16px; }
+  .together .result { align-items: flex-start; text-align: left; }
+  .details { padding: 2px 16px 16px; }
+  .legend { min-height: 40px; }
+  .figures { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
+}

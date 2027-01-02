@@ -5,6 +5,7 @@
  * budget; the pool is quoted and paid the NET amount; `pull` + `sweepToken` (ERC-20 input) or `wrapETH` + `unwrapWETH9` (native ETH input) move the
  * fee to the configured treasury in the same transaction; one approval of exactly the gross budget; collection is proven only by the receipt.
  */
+import { movementOfRecord } from '../automations/movements';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -85,6 +86,10 @@ describe('EVM (EOA) swap with the integrated FloFi platform fee', () => {
     const done = await s.observe(id);
     expect(done.divergence).toBeUndefined();
     expect(done.outcome).toMatchObject({ inputSpent: '100000000', platformFee: { treasury, amount: '800000', transactionHash: swap.attempt.txHash ?? expect.any(String), verified: true } });
+    // P02: the fee is inside what was spent, so a strategy counts 100 as put in and states the 0.80 of it that was FloFi's.
+    const moved = movementOfRecord(done, { id: 'run', occurrenceId: 'occ', at: '2026-12-01T00:00:00Z', kind: 'TRADE' })!;
+    expect(moved).toMatchObject({ spent: [{ units: '100000000', asset: { symbol: 'USDC', dollar: true, decimals: 6 } }], received: [{ units: done.outcome!.outputReceived }], platformFee: { units: '800000', asset: { symbol: 'USDC' } }, expected: done.quote.expectedOut });
+    expect(moved.networkFees.reduce((sum, fee) => sum + BigInt(fee.units), 0n)).toBe(done.attempts.reduce((sum, attempt) => sum + BigInt(attempt.receipt?.gasCostWei ?? 0), 0n)); expect(moved.networkFees.every(fee => fee.asset.symbol === 'ETH')).toBe(true);
     expect(chain.balance(usdc.address!, owner)).toBe(900_000_000n);
     expect(chain.balance(usdc.address!, treasury)).toBe(800_000n);
     expect(reviewedFeeLeg(done)).toEqual({ policyId: 'flofi-platform-fee/v3-80bps-integrated', treasury, amount: '800000' });

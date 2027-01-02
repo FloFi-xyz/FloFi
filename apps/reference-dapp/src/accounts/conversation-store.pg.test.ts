@@ -239,6 +239,17 @@ describe('conversation history store (PostgreSQL, schema 42)', { timeout: 120_00
     expect(await store().search(ACCOUNT, '   ')).toEqual([]);
   });
 
+  it('KAN-158: leads a saved execution back to the latest conversation that keeps its workflow, of the same account only', async () => {
+    await store().setEnabled(ACCOUNT, true); await store().setEnabled(OTHER, true);
+    const mine = state(), [older, latest, another, theirs] = [newConversationId(), newConversationId(), newConversationId(), newConversationId()], id = mine.workflowId!;
+    for (const [n, conversation] of [older, latest, another].entries()) await store().create(ACCOUNT, conversation, `conversation ${n}`, new Date(Date.UTC(2026, 0, 1 + n)));
+    await store().create(OTHER, theirs, 'theirs');
+    for (const conversation of [older, latest]) await store().saveState(ACCOUNT, conversation, mine, 0);
+    await store().saveState(OTHER, theirs, mine, 0);
+    expect(await store().ofWorkflow(ACCOUNT, id)).toBe(latest); expect(await store().ofWorkflow(OTHER, id)).toBe(theirs);
+    expect([await store().ofWorkflow(ACCOUNT, `${id}-other`), await store().ofWorkflow(ACCOUNT, "' OR 1=1"), await store().ofWorkflow(ACCOUNT, null), await store('other').ofWorkflow(ACCOUNT, id)]).toEqual([null, null, null, null]);
+  });
+
   it('deletes one conversation or all of them (and only conversations); deleting the account removes everything it kept', async () => {
     await store().setEnabled(ACCOUNT, true); await store().setEnabled(OTHER, true);
     const [a, b, c] = [newConversationId(), newConversationId(), newConversationId()];

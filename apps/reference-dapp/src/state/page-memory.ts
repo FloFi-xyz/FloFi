@@ -10,7 +10,7 @@
 import { dropEarly } from './early-reads';
 import { identityConfirmed, mayRemember, rememberFor } from './returned-identity';
 
-export type RememberedPage = 'account' | 'agents' | 'automations' | 'guardians' | 'positions';
+export type RememberedPage = 'account' | 'agents' | 'automations' | 'guardians' | 'positions' | 'strategies';
 const kept = new Map<RememberedPage, { readonly identity: string; readonly value: unknown; readonly at: number }>();
 /** An answer older than this is not drawn again: that visit starts from the page's own loading state, as the first one does. */
 export const PAGE_KEPT_MS = 5 * 60_000;

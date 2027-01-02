@@ -33,6 +33,8 @@ test('Agents: the answer takes its place once, with no loading line and no early
   await page.route('**/api/app/reads?read=*', async route => {
     const read = new URL(route.request().url()).searchParams.get('read');
     const value = read === 'assistants' ? { ok: true, value: { endpoint: 'https://flofi.xyz/api/mcp', connected: [] } } : read === 'connections' ? { ok: true, value: { links: [], approvals: [] } } : null;
+    // BUILD-FLOFI-PHANTOM-STRATEGY-MONITORING-001: nobody is connected, so how strategies did has nothing to draw, however late it answers.
+    if (read === 'strategies') { await held(); return route.fallback(); }
     if (!value) return route.fallback();
     await held(); await route.fulfill({ json: { ok: true, value } });
   });

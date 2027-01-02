@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -356,6 +357,26 @@ class LifecycleLedger(Repository):
         start, stop = self.ledger()
         self.assertEqual((start["head"], stop["head"], stop["dirty"]), (head, head, True))  # fixture has untracked files
 
+    def test_the_review_hand_off_is_readable_and_leaves_the_commit_clean(self):
+        git = lambda *args: subprocess.run(["git", "-c", "user.email=f@example.invalid", "-c", "user.name=f", *args], cwd=self.root, check=True)
+        git("add", "-A")
+        git("commit", "-qm", "x")
+        self.assertIs(hooks.worktree_state(self.root)["dirty"], False)
+        (self.root / hooks.HANDOFF).mkdir()
+        head = hooks.worktree_state(self.root)["head"][:12]
+        for name in (f"{head}-security.diff", f"{head}-security.json"):
+            (self.root / hooks.HANDOFF / name).write_text("diff\n")
+        self.assertIs(hooks.worktree_state(self.root)["dirty"], False)
+        self.assertIsNone(self.guard("Read", file_path=f"{hooks.HANDOFF}/{head}-security.diff"))
+        # Only this commit's hand-off: one of another commit, instructions in the folder or any other file leave the state unclean.
+        for path in (f"{hooks.HANDOFF}/{'f' * 12}-security.diff", f"{hooks.HANDOFF}/security.diff", f"{hooks.HANDOFF}/CLAUDE.md",
+                     f"{hooks.HANDOFF}/{head}-rules.md", f"{hooks.HANDOFF}-2/{head}-a.diff", f"src/{hooks.HANDOFF}/{head}-a.diff", "src/new.ts"):
+            with self.subTest(path=path):
+                (self.root / path).parent.mkdir(exist_ok=True)
+                (self.root / path).write_text("x\n")
+                self.assertIs(hooks.worktree_state(self.root)["dirty"], True)
+                (self.root / path).unlink()
+
     def test_hook_scope_matches_guard_and_never_records_build_label(self):
         import agent_guard
         subprocess.run(["git", "add", "CLAUDE.md"], cwd=self.root, check=True)
@@ -433,6 +454,23 @@ class LifecycleLedger(Repository):
         self.assertIsNone(hooks.guard(event, self.root))
         self.assertEqual((self.outside / "secret.txt").read_text(), "outside\n")
 
+    def test_every_row_has_exactly_the_documented_fields(self):
+        common = {"v", "t", "scope", "event"}
+        reviewed = common | {"agent", "agentId", "head", "dirty"}
+        agent = {"agent_type": "flofi-security", "agent_id": "a1"}
+        for event, fields in [
+                ({"hook_event_name": "SessionStart", "source": "startup"}, common | {"definitions", "head", "source"}),
+                ({"hook_event_name": "SubagentStart", **agent}, reviewed), ({"hook_event_name": "SubagentStop", **agent}, reviewed | {"review"}),
+                ({"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_input": {"command": "pnpm lint"}, "tool_response": {}},
+                 common | {"gates", "piped", "suites", "scopes", "agent", "ok", "exit"}),
+                ({"hook_event_name": "SessionEnd", "reason": "clear"}, common | {"reason"})]:
+            with self.subTest(event=event["hook_event_name"]):
+                self.record(**event, prompt="private", last_assistant_message="private", reason_detail="private")
+                self.assertEqual(set(self.ledger()[-1]), fields)
+        raw = (self.root / hooks.RUNS / f"{SESSION}.jsonl").read_text()
+        for leaked in ("private", str(self.root), "transcript"):
+            self.assertNotIn(leaked, raw)
+
     def test_record_cli_never_blocks_or_prints(self):
         env = {**os.environ, "FLOFI_AGENT_TELEMETRY": "off"}
         for body in ["", "{broken", "[]", json.dumps({"hook_event_name": "SubagentStop", "session_id": SESSION})]:
@@ -446,17 +484,92 @@ class ProjectWiring(unittest.TestCase):
     def test_docker_build_context_excludes_claude_development_state(self):
         rules = (HOOK.parents[2] / ".dockerignore").read_text().splitlines()
         self.assertIn("**/.claude", rules)
+        self.assertIn(hooks.HANDOFF, rules)
 
     def test_settings_route_every_hook_to_an_implemented_mode(self):
         settings = json.loads((HOOK.parents[1] / "settings.json").read_text())
+        script = "${CLAUDE_PROJECT_DIR}/.claude/hooks/flofi_agent_hooks.py"
         for event, groups in settings["hooks"].items():
             for group in groups:
                 for hook in group["hooks"]:
-                    self.assertEqual((hook["type"], hook["command"]), ("command", "python3"))
-                    self.assertEqual(hook["args"], ["-I", "${CLAUDE_PROJECT_DIR}/.claude/hooks/flofi_agent_hooks.py",
-                                                    "guard" if event == "PreToolUse" else "record"])
+                    self.assertEqual(hook["type"], "command")
+                    self.assertEqual((hook["command"], hook["args"][0], hook["args"][-1]), ("sh", "-c", script))
+                    self.assertIn("guard || exit 2" if event == "PreToolUse" else "record 2>/dev/null || exit 0", hook["args"][1])
         guard = settings["hooks"]["PreToolUse"][0]
         self.assertEqual((guard["matcher"], guard["hooks"][0]["onFailure"]), ("*", "block"))
+
+
+class GuardDispatch(unittest.TestCase):
+    """The hook commands exactly as the settings hold them. Exit 2 blocks a PreToolUse call, whatever `onFailure` says."""
+
+    MAIN = {"session_id": SESSION, "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "git push"}}
+
+    def setUp(self):
+        scratch = self.enterContext(tempfile.TemporaryDirectory())
+        self.shell_only = Path(scratch, "bin")
+        self.shell_only.mkdir()
+        for name in ("sh", "cat"):
+            (self.shell_only / name).symlink_to(shutil.which(name))
+        self.hooks = json.loads((HOOK.parents[1] / "settings.json").read_text())["hooks"]
+
+    def run_hook(self, event, root=HOOK.parents[2], path=None, name="PreToolUse"):
+        hook = self.hooks[name][0]["hooks"][0]
+        args = [arg.replace("${CLAUDE_PROJECT_DIR}", str(root)) for arg in hook["args"]]
+        env = {**os.environ, "FLOFI_AGENT_TELEMETRY": "off", **({"PATH": str(path)} if path else {})}
+        return subprocess.run([hook["command"], *args], input=event if isinstance(event, str) else json.dumps(event), text=True,
+                              capture_output=True, timeout=hook["timeout"], env=env)
+
+    def broken(self):
+        return {"no hook file": {"root": "/nonexistent"}, "no python": {"path": self.shell_only}}
+
+    def test_an_administrative_failure_never_blocks_the_main_session(self):
+        # Text that looks like a reviewer's event is escaped inside a value, and a key that only ends like one is not one.
+        quoted = {**self.MAIN, "tool_input": {"command": json.dumps({"agent_type": "flofi-swap"})}}
+        spawning = {**self.MAIN, "tool_name": "Agent", "tool_input": {"subagent_type": "flofi-swap", "prompt": "x"}}
+        large = {**self.MAIN, "tool_name": "Write", "tool_input": {"content": "é\"\n\\" * 200_000}}
+        for case, where in {"healthy": {}, **self.broken()}.items():
+            for event in (self.MAIN, quoted, spawning, large):
+                with self.subTest(case=case, tool=event["tool_name"]):
+                    result = self.run_hook(event, **where)
+                    self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+
+    def test_a_subagent_is_never_allowed_by_a_guard_that_cannot_answer(self):
+        for identity in ({"agent_type": "flofi-security", "agent_id": "a1"}, {"agent_type": "flofi-security"}, {"agent_id": "a1"},
+                         {"agent_type": "Explore", "agent_id": "a1"}):
+            for tool, tool_input in (("Bash", {"command": "git push"}), ("Read", {"file_path": "AGENTS.md"}), ("Edit", {"file_path": "a"})):
+                # The identity may come before or after the tool's fields.
+                for event in ({**self.MAIN, **identity, "tool_name": tool, "tool_input": tool_input},
+                              {**identity, **self.MAIN, "tool_name": tool, "tool_input": tool_input}):
+                    for case, where in self.broken().items():
+                        with self.subTest(identity=identity, tool=tool, case=case):
+                            self.assertEqual(self.run_hook(event, **where).returncode, 2)
+
+    def test_recording_never_holds_a_session_or_a_finishing_subagent(self):
+        # Python exits 2 when it cannot open its script, and a SubagentStop hook that exits 2 keeps the subagent from stopping.
+        for name in self.hooks.keys() - {"PreToolUse"}:
+            event = {"session_id": SESSION, "hook_event_name": name, "agent_type": "Explore", "agent_id": "a1", "tool_name": "Bash"}
+            for case, where in {"healthy": {}, **self.broken()}.items():
+                for body in (event, "", "{broken"):
+                    with self.subTest(event=name, case=case, body=str(body)[:8]):
+                        result = self.run_hook(body, name=name, **where)
+                        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+
+    def test_a_working_guard_still_decides_every_reviewer_call(self):
+        reviewer = {**self.MAIN, "agent_type": "flofi-security", "agent_id": "a1"}
+        for tool, tool_input, denied in [("Bash", {"command": "git status"}, True), ("Edit", {"file_path": "AGENTS.md"}, True),
+                                         ("Read", {"file_path": "/etc/hostname"}, True), ("Read", {"file_path": ".env.local"}, True),
+                                         ("Read", {"file_path": "AGENTS.md"}, False), ("SubagentHandback", {"message": "report"}, False)]:
+            with self.subTest(tool=tool, tool_input=tool_input):
+                result = self.run_hook({**reviewer, "tool_name": tool, "tool_input": tool_input})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual('"permissionDecision": "deny"' in result.stdout, denied)
+        explore = self.run_hook({**self.MAIN, "agent_type": "Explore", "agent_id": "a1"})
+        self.assertEqual((explore.returncode, explore.stdout), (0, ""))
+
+    def test_input_that_names_nobody_is_refused(self):
+        for body in ("", "{broken", "[]", "{}", '{"session_id":"s"}'):
+            with self.subTest(body=body):
+                self.assertEqual(self.run_hook(body).returncode, 2)
 
 
 class OfflineProbe(unittest.TestCase):

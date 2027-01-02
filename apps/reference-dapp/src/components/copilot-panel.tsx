@@ -6,6 +6,7 @@ import { conversationCopy } from '../domain/conversation-copy';
 import { CanvasStepButton, ConversationWalletContext } from './canvas-step-action';
 import { AccountCards } from './copilot-account-card';
 import { CopilotAutomationCalls, type AutomationPrincipal } from './copilot-automation-calls';
+import { CopilotStrategyResults } from './copilot-strategy-results';
 import { CopilotAutomationProposal, CopilotAutomationProposals } from './copilot-automation-proposal';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import type { useWalletProof } from './wallet-proof';
@@ -146,7 +147,8 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
   const cards: readonly { readonly at: number | null; readonly node: ReactElement }[] = [
     ...(conversation.automationCards ?? []).map(card => ({ at: place(card.proposalId), node: <CopilotAutomationProposals key={`automation:${card.proposalId}`} cards={[card]} scope={scope} walletFor={walletFor} dismiss={conversation.automationCardChanged.dismiss} ask={press()}
       onCreated={(proposalId, ruleId) => { conversation.automationCardChanged.created(proposalId, ruleId, walletFor(automationWalletKind(card.input)).owner); automation?.onCreated?.(); }} onZone={conversation.automationCardChanged.zone} onReport={(proposalId, report) => conversation.automationCardChanged.report(proposalId, report, walletFor(automationWalletKind(card.input)).owner)} onAlert={conversation.automationCardChanged.alert}/> })),
-    ...(conversation.automationCalls ?? []).map(card => ({ at: place(card.proposalId), node: <CopilotAutomationCalls key={`automations:${card.proposalId}`} call={card.call} scope={scope} principals={principals} said={conversation.theirWords()} memory={conversation.ruleMemory} portfolio={copilot.portfolio} disabled={locked}
+    ...(conversation.automationCalls ?? []).map(card => ({ at: place(card.proposalId), node: card.call.op === 'PERFORMANCE' ? <CopilotStrategyResults key={`automations:${card.proposalId}`} call={card.call} scope={scope} connected={principals.length > 0} memory={conversation.ruleMemory} disabled={locked}
+      onReport={report => conversation.automationCallChanged.report(card.proposalId, report)} dismiss={() => conversation.automationCallChanged.dismiss(card.proposalId)}/> : <CopilotAutomationCalls key={`automations:${card.proposalId}`} call={card.call} scope={scope} principals={principals} said={conversation.theirWords()} memory={conversation.ruleMemory} portfolio={copilot.portfolio} disabled={locked}
       onReport={report => conversation.automationCallChanged.report(card.proposalId, report)} dismiss={() => conversation.automationCallChanged.dismiss(card.proposalId)}/> })),
     ...(account ? conversation.accountCards ?? [] : []).map(card => ({ at: place(card.proposalId), node: <AccountCards key={`account:${card.proposalId}`} records={[card]} account={account!} scope={scope} disabled={locked} onChange={conversation.accountCardChanged} onChoose={conversation.chooseAccount}/> })),
     /* BUILD-FLOFI-POSITION-GUARDIAN-001 (P09): the Guardian cards of the last answer, each with the one button that does what it says. */

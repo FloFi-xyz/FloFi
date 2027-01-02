@@ -3,13 +3,14 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 
 type Wallet = { readonly namespace: 'eip155' | 'solana'; readonly address: string };
-const h = vi.hoisted(() => ({ account: async (): Promise<unknown[]> => [], detail: vi.fn() }));
+const h = vi.hoisted(() => ({ account: async (): Promise<unknown[]> => [], detail: vi.fn(), sent: vi.fn() }));
 vi.mock('../server/history-principals', () => ({ accountWalletPrincipals: () => h.account(), historyPrincipals: async (seams: { account(): Promise<unknown[]> }) => seams.account() }));
-vi.mock('../lib/dashboard/data-service', () => ({ loadDashboardRunDetail: (wallet: string, run: string) => h.detail(wallet, run) }));
-const { accountRunRecord } = await import('./run-record-action');
+vi.mock('../lib/dashboard/data-service', () => ({ loadDashboardRunDetail: (wallet: string, run: string) => h.detail(wallet, run), loadWorkflowRuns: (wallet: string, workflow: string) => h.sent(wallet, workflow) }));
+vi.mock('../lib/dashboard/run-mapping', () => ({ projectDashboardRun: (run: { status: string }) => ({ status: run.status }) }));
+const { accountRunRecord, sentRunsOfWorkflow } = await import('./run-record-action');
 const RUN = 'xuni-' + 'a'.repeat(32), EVM: Wallet = { namespace: 'eip155', address: '0x' + '1'.repeat(40) }, SOLANA: Wallet = { namespace: 'solana', address: 'So1' };
 const answer = (connection: string, record: unknown = null, recordUnavailable = false) => ({ connection, detail: record || recordUnavailable ? { record, recordUnavailable } : null });
-beforeEach(() => { h.detail.mockReset(); h.account = async () => [EVM, SOLANA]; });
+beforeEach(() => { h.detail.mockReset(); h.sent.mockReset(); h.account = async () => [EVM, SOLANA]; });
 
 it('answers the record of the wallet that holds the run', async () => {
   h.detail.mockImplementation(async (wallet: string) => wallet === EVM.address ? answer('NOT_FOUND') : answer('CONNECTED', { verdict: 'RECONCILED' }));
@@ -36,4 +37,16 @@ it('reads nothing for anything that is not a bridge run, and asks no Solana wall
   h.detail.mockResolvedValue(answer('NOT_FOUND'));
   await accountRunRecord('xroute-' + 'b'.repeat(32));
   expect(h.detail.mock.calls.map(([wallet]) => wallet)).toEqual([EVM.address]);
+});
+
+it('KAN-158: names the runs of a workflow that were sent or may have been, of every wallet, and never the ones that were not', async () => {
+  const run = (runId: string, status: string, needsObservation = false) => ({ runId, status, needsObservation });
+  h.sent.mockImplementation(async (wallet: string) => wallet === SOLANA.address ? [run('bridge-declined', 'Transaction not submitted'), run('bridge-open', 'Transaction not submitted', true)] : [run('unknown', 'Unresolved'), run('swap', 'Completed')]);
+  expect(await sentRunsOfWorkflow('workflow-1')).toEqual({ ok: true, value: ['unknown', 'swap', 'bridge-open'] }); expect(h.sent.mock.calls).toEqual([[EVM.address, 'workflow-1'], [SOLANA.address, 'workflow-1']]);
+});
+it('an account or a wallet that could not be read whole is not one without runs', async () => {
+  const unread = { ok: false, code: 'UNREAD' };
+  h.sent.mockImplementation(async (wallet: string) => wallet === EVM.address ? [] : null); expect(await sentRunsOfWorkflow('workflow-1')).toEqual(unread);
+  h.account = async () => []; expect(await sentRunsOfWorkflow('workflow-1')).toEqual(unread); h.account = async () => { throw new Error('session store'); }; expect(await sentRunsOfWorkflow('workflow-1')).toEqual(unread);
+  h.sent.mockClear(); expect(await sentRunsOfWorkflow('../x')).toEqual(unread); expect(h.sent).not.toHaveBeenCalled();
 });

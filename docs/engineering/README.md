@@ -64,7 +64,6 @@ In a trusted Codex project, start a new session at the repo root:
 ```sh
 python3 scripts/agent_guard.py check
 python3 scripts/agent_guard.py impact --base origin/main
-python3 scripts/agent_evolution.py --base origin/main
 ```
 
 Ask: “Review this change with the affected FloFi specialists from the impact
@@ -84,9 +83,8 @@ in parallel; the `optional` ones join only when the diff changes something they 
 the module records that differ from the base revision's manifest; when that
 cannot be bounded every module is selected and the reasons say
 `manifest fallback:`. Details: [Claude Code guide](CLAUDE-CODE.md).
-Send only the selected guidance and suites needed for that review. Record the
-disposition of Agent Evolution recommendations in the PR, with links to any
-knowledge changes or the current evidence for retaining the existing guidance.
+Send only the selected guidance and suites needed for that review. CircleCI publishes the
+[Agent Evolution](AGENT-EVOLUTION.md) report of every PR: mention in the PR only a stale claim or an open gap it led to.
 
 Read `directOwners`, `requiredBoundaries`, `sharedFinancialSources`, the tier reasons and `unlinkedTests` together.
 A source selects the primary owner and the module's explicit dependencies once. Shared financial core still
@@ -103,7 +101,8 @@ shows a boundary outside the mapping. Only the full deterministic suite establis
 
 Skill guidance travels with its manifest. `impact` and `domain` give direct guidance paths and just
 the IDs of related skills. The standalone skill selector lists potential readers. Use the impact
-report for review assignments. A change to all role definitions legitimately reaches all 19 domains.
+report for review assignments. An instruction file, or what all 19 role definitions share, selects by its
+[changed lines](CLAUDE-CODE.md), never all 19 for an administrative edit.
 The impact command compares the explicit
 base's merge-base to the working tree, including new untracked files; it never
 fetches or changes branches. It is advisory selection, never a CI test filter.

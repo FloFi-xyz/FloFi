@@ -5,7 +5,8 @@ import { decompileMessageV0, parseMessageV0, parseTransaction, type LookupTables
 /**
  * Diagnostic only: what a wallet changed between the reviewed message and the transaction it returned. It never accepts,
  * repairs or forwards anything (the exact-byte check still decides), and it records no signature or transaction bytes,
- * only public keys, counts and hashes, so it can be journaled and shown to the owner.
+ * only public keys, counts and hashes, so it can be journaled and shown to the owner. One exception, KAN-158: the data and
+ * target of a Lighthouse instruction the wallet added, without which nobody can tell which check was not understood.
  */
 export const LIGHTHOUSE_PROGRAM = 'L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95';
 const COMPUTE_BUDGET = 'ComputeBudget111111111111111111111111111111';
@@ -42,7 +43,7 @@ export type SolanaWalletChange = {
    */
   otherInstructionsPreserved?: boolean | null;
   /** Returned instructions that are not reviewed ones (bounded). */
-  added: { index: number; programId: string; accounts: number; dataBytes: number }[];
+  added: { index: number; programId: string; accounts: number; dataBytes: number; /** Lighthouse only, at most 128 bytes. */ check?: { target: string | null; data: string } }[];
   /** Reviewed instructions that are missing or changed (bounded). */
   missing: { index: number; programId: string }[];
   addedAccounts: { address: string; writable: boolean; signer: boolean }[];
@@ -98,7 +99,8 @@ export function describeSolanaWalletChange(reviewedMessage: string, returned: un
   let next = 0;
   returnedIxs.forEach((ix, index) => {
     if (next < reviewedIxs.length && key(ix) === key(reviewedIxs[next]!)) { next++; return; }
-    if (change.added.length < LIMIT) change.added.push({ index, programId: ix.programId, accounts: ix.accounts.length, dataBytes: ix.data.length });
+    if (change.added.length < LIMIT) change.added.push({ index, programId: ix.programId, accounts: ix.accounts.length, dataBytes: ix.data.length,
+      ...ix.programId === LIGHTHOUSE_PROGRAM && ix.data.length <= 128 ? { check: { target: ix.accounts[0]?.pubkey ?? null, data: hex(ix.data) } } : {} });
   });
   change.reviewedInstructionsPreserved = next === reviewedIxs.length;
   const other = (list: readonly SolanaInstruction[]) => list.filter(ix => ix.programId !== COMPUTE_BUDGET).map(key);
