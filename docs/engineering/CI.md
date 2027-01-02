@@ -77,6 +77,13 @@ minutes: the build, then the longest browser job, then `certification`. What mad
   ([record](../builds/BUILD-FLOFI-CI-RELIABILITY-003.md)). A checkout that fails is infrastructure: the one "Rerun failed jobs" applies.
 - **The ledger step** resolved every reported file again for every required suite, most of its 45 seconds. It reads each report once now.
 
+BUILD-FLOFI-ENGINEERING-EFFICIENCY-003 ([record](../builds/BUILD-FLOFI-ENGINEERING-EFFICIENCY-003.md)) measured 18 green pipelines: 904 seconds in the
+median, 215 until the build and governance end, 652 in the longest browser job (the average job takes 588) and 22 in `certification`.
+
+- **Stale placement.** Three profiles had grown by 32 to 58 seconds since their measurement, so the same jobs (4, 12 and 8) ended last. The timings are fresh.
+- **A cache nobody reads.** Each `next build` wrote 600 MB of compiler cache into `.next/cache` (11 seconds), which the artifact leaves out and no job restores.
+  CircleCI's builds no longer write it (`next.config.ts`). Hosted and local builds do.
+
 After the governance gate, the engineering knowledge report uses the existing
 `origin/main` fetch on PR branches and the first parent on `main`. The report
 uses local Git data and adds no ledger stage. Review its recommendations with
@@ -207,6 +214,7 @@ the failed tests with the first line of each error. The class only describes. Th
 Each of these failed a certification or was going to:
 
 - **Dates.** Give the code under test the test's own clock (`now`, or `vi.useFakeTimers({ toFake: ['Date'], now })`). A fixed date in the future is a failure on that date.
+  A limit one second away, read twice on the real clock, fails when the second ends in between (webhook tolerance, `main` after #424).
 - **Log privacy.** A pattern of digits must not meet the logger's own output: give the logger the test's clock and leave out its random ids and duration, only where they have exactly that shape.
 - **Removing a folder a server may still write to:** `rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })`.
 - **Component bundles.** Stub a module of `src/app` with `appModuleStub` (`e2e/app-module-stub.ts`), so an export added later does not break a bundle that never calls it.
@@ -234,6 +242,7 @@ Each of these failed a certification or was going to:
 | Vitest shards | Remove `parallelism: 2`, restore the unsharded commands of `.github/workflows/contracts.yml` in the two jobs and drop the shard reports from the fan-in. |
 | Checkout limit | Use `checkout` in place of `checkout-revision` in `prepare-workspace` and `certification`, and drop `CheckoutDownload` from `scripts/test_ci_optimization.py`. |
 | Build type check | Remove `FLOFI_CI_TYPECHECK` from the shared executor environment (one line): every build checks types again. |
+| Build cache | Remove the `turbopackFileSystemCacheForBuild` condition from `apps/reference-dapp/next.config.ts`. |
 | Cloak jobs | Run `ci-cloak-bundle.sh production` and `staging` one after the other in one job with PostgreSQL and `bootstrap-browser`. |
 | Advisory containment (DEC-0058) | Revert its commit (the whole-graph audit step and BLOCK-only advisories return); removing one `contained_advisories` record makes that advisory BLOCK again. |
 ## Local credential scanning

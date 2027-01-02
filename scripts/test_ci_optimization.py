@@ -984,6 +984,15 @@ class CiParity(unittest.TestCase):
         for path in ('.github/workflows/contracts.yml', 'scripts/gcp-ci-full.sh', 'deploy/vercel/build.sh'):
             self.assertNotIn('FLOFI_CI_TYPECHECK', (ROOT / path).read_text(), path)
 
+    def test_only_circleci_builds_skip_the_build_cache_nobody_restores(self):
+        config = (ROOT / 'apps/reference-dapp/next.config.ts').read_text()
+        self.assertEqual(config.count('turbopackFileSystemCacheForBuild'), 1)
+        self.assertIn("...(process.env.CIRCLECI === 'true' && !process.env.VERCEL ? { turbopackFileSystemCacheForBuild: false } : {})", config)
+        # A build must never start from another one: no cache or artifact carries `.next/cache`.
+        cached = [line for steps in self.jobs.values() for step, _, lines in steps if step in {'save_cache', 'restore_cache'} for line in lines]
+        self.assertNotIn('.next', ' '.join(cached))
+        self.assertIn('.next/cache', (ROOT / 'scripts/ci_build_artifact.py').read_text())
+
     def test_governance_checks_whitespace_over_every_commit_the_branch_adds(self):
         # CircleCI builds a branch push, where HEAD^1 HEAD is only the last commit: a whitespace error made earlier in
         # #173 passed the PR and failed main's merge commit. The branch is also checked from its merge base with main.
