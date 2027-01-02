@@ -17,15 +17,14 @@ Required reviewers for one edit, from `agent_guard.py impact`:
 
 | Change | Before | After |
 | --- | --- | --- |
-| The Next.js block of `apps/reference-dapp/AGENTS.md` | 19 | 2 |
-| Any other text of a nested `AGENTS.md` or `CLAUDE.md` | 19 | 6 |
+| A nested `AGENTS.md` or `CLAUDE.md` | 19 | 6 |
 | Shared text of the 19 roles, or of their generated twins | 19 | 6 |
 | Claude hook and settings, browser timings, agent probes | 4 | 2 |
 | Tests of the hook and of Agent Evolution | 4 | 2 |
 | Tests of `agent_guard.py` | 5, and 11 optional | 4 |
-| Administrative sections of `AGENTS.md`, `CLAUDE.md` and the scope guard | 2 | 2, and the specialist of an authority a line names |
+| Administrative sections of `AGENTS.md`, `CLAUDE.md` and the scope guard | 2 | 2, and the specialist of an authority the paragraph or item names |
 | Their other sections (product, AI authority, review, safety) | 2 | 6 |
-| `AGENTS.override.md`, `CLAUDE.local.md` | 0 | 6 |
+| `AGENTS.override.md`, `CLAUDE.local.md`, ADR-0012 (automation wallet limits) | 0 | 6 |
 | `agent_guard.py`, CircleCI configuration, secret scanner, Dockerfile | 4 | 4 |
 | Every other maintained source, and the 1,237 product suites | unchanged | unchanged (compared one by one) |
 
@@ -64,7 +63,6 @@ The durations of this PR's pipeline are in the PR. One run is an observation, no
 ## Limits
 
 - A rule can be written into an administrative section in words the list does not know. Infrastructure and security review every such edit, as they did for the root files.
-- `docs/adr/ADR-0012-automation-wallets.md`, which limits automation wallets, selects no reviewer, as before. Changing that is a decision for the owner.
 - The hook decides who is calling from `agent_id` and `agent_type` in Claude Code's event. If a version stopped sending them, the previous guard would not have recognised a reviewer either.
 - Scanning the introduced commits for credentials, with its tests, grew from about 43 to 75 s since #420. It is off the critical path in the median. Joining its cases would change security assertions.
 - The role preamble still asks Codex to read CLAUDE.md. Changing it edits all 38 role files, which the rules in force on this base send to 19 reviewers.

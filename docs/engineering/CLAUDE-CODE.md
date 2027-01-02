@@ -18,7 +18,7 @@ No Claude file lists owned paths. The main session runs
 `python3 scripts/agent_guard.py domain <name> --base origin/main` and hands the live
 report to the specialist, which can also Read `docs/engineering/coverage.json`.
 The read guard refuses paths outside the repository and Git-ignored ones. Write the
-focused diff (`git diff -U2 origin/main -- <paths>`) to `.flofi-review/` in the
+focused diff (`git diff -U2 origin/main...HEAD -- <paths>`) to `.flofi-review/` in the
 repository, named after the commit it shows (`$(git rev-parse --short=12 HEAD)-security.diff`, or `.json` for a domain report). Name the files in
 the prompt and delete the folder before staging (`check` refuses it). Only the current commit's files leave it clean for the
 ledger: after another commit, write them again. A
@@ -46,16 +46,16 @@ reason starts with `manifest fallback:`. Editing an existing
 textual `basis` description alone reaches infrastructure. Changing only suite reviewers selects
 the previous and new reviewers plus infrastructure.
 
-Instruction files (AGENTS.md, CLAUDE.md, their override and local forms, in any folder, and docs/SCOPE_GUARD.md) are compared with the base
-too, whether root or nested:
+Instruction files are compared with the base too: AGENTS.md, CLAUDE.md and their override and local forms in any folder,
+docs/SCOPE_GUARD.md, and ADR-0012, which holds the limits of automation wallets:
 
 | Changed lines, added or removed | Reviewers |
 | --- | --- |
-| Only administrative text: the sections in `ADMINISTRATIVE_SECTIONS` (AGENTS.md "UX Copy", "Work" and "Validate", CLAUDE.md, the scope guard's "Checks and history") and the block `next dev` writes into an application's AGENTS.md | flofi-infrastructure-ci and flofi-security, and the specialist of an authority a line names (`INSTRUCTION_TOPICS`, English and Portuguese) |
-| Anything else: another or new section, a heading, any other nested text | Also every authority reviewer: flofi-workflow, flofi-wallet-execution, flofi-data-privacy and flofi-payments-billing |
+| Only administrative text: the sections in `ADMINISTRATIVE_SECTIONS` (AGENTS.md "UX Copy", "Work" and "Validate", CLAUDE.md, the scope guard's "Checks and history") | flofi-infrastructure-ci and flofi-security, and the specialist of an authority the paragraph or list item names (`INSTRUCTION_TOPICS`, English and Portuguese) |
+| Anything else: another or new section, a heading, any nested file | Also every authority reviewer: flofi-workflow, flofi-wallet-execution, flofi-data-privacy and flofi-payments-billing |
 | An `@import`, a code fence, an HTML comment, or text that cannot be read (a link, another encoding, no base) | Every module, with the reason `instruction fallback:` |
 
-Safety does not rest on the words: they only add reviewers to administrative text. Ask another specialist when the text concerns its domain.
+The words only add reviewers, and only administrative text depends on them. Ask another specialist when the text concerns its domain.
 What all 19 roles share (the Codex preamble, or the generated text of the twins) counts as "anything else" once, not as 19 role changes
 (`shared role contract`). A role whose own name, description or specialty changed, or a twin that is not the generated one,
 is still reviewed by its domain.

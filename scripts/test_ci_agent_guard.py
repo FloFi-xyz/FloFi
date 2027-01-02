@@ -391,7 +391,6 @@ class EngineeringGuard(unittest.TestCase):
                     "AGENTS.override.md", "packages/example/AGENTS.override.md", "packages/example/CLAUDE.local.md")
     OWNERS = {"flofi-infrastructure-ci", "flofi-security"}
     AUTHORITIES = OWNERS | guard.BOUNDARIES
-    NEXT = f"{guard.GENERATED_BLOCK[0]}\n# Next.js\n%s\n{guard.GENERATED_BLOCK[1]}\n"
 
     def instruction_plan(self, path, before, after, extra=()):
         return guard.impact(self.data, [path, *extra], copy.deepcopy(self.data), {path: (before, after)})
@@ -402,7 +401,6 @@ class EngineeringGuard(unittest.TestCase):
         yield "AGENTS.md", "## Validate\n%s\n## Product\nx\n"
         yield "CLAUDE.md", "%s\n\n## Working style\n\nBe brief.\n"
         yield "docs/SCOPE_GUARD.md", "## Safety remains required\nx\n## Checks and history\n%s\n"
-        yield "apps/reference-dapp/AGENTS.md", self.NEXT
 
     def test_an_administrative_edit_goes_to_the_owner_and_security_and_never_hides_other_changes(self):
         for path, text in self.administrative():
@@ -420,8 +418,10 @@ class EngineeringGuard(unittest.TestCase):
         places = [("AGENTS.md", "## AI orchestration\n\n%s\n"), ("AGENTS.md", "# Rules\n\n%s\n\n## Work\n"), ("AGENTS.md", "## Review\n%s\n"),
                   ("AGENTS.md", "## A new section\n%s\n"), ("docs/SCOPE_GUARD.md", "## Safety remains required\n%s\n"),
                   ("apps/reference-dapp/AGENTS.md", "%s\n"), ("apps/reference-dapp/AGENTS.md", "## Work\n%s\n"),
-                  ("apps/reference-dapp/AGENTS.md", self.NEXT % "x" + "%s\n"), ("apps/reference-dapp/CLAUDE.md", "%s\n"),
-                  ("AGENTS.md", self.NEXT), ("AGENTS.override.md", "## Work\n%s\n"), ("packages/example/CLAUDE.local.md", "%s\n")]
+                  ("apps/reference-dapp/CLAUDE.md", "%s\n"), ("CLAUDE.md", "# Title\n%s\n"), ("CLAUDE.md", "Title\n===\n%s\n"),
+                  ("AGENTS.md", "## Work\nx\n# Authority\n%s\n"), ("AGENTS.md", "## Work\nx\n  ## Authority\n%s\n"),
+                  ("AGENTS.md", "## Work\nx\n\nAuthority\n---\n%s\n"), ("docs/adr/ADR-0012-automation-wallets.md", "## Limits\n%s\n"),
+                  ("AGENTS.override.md", "## Work\n%s\n"), ("packages/example/CLAUDE.local.md", "%s\n")]
         for path, text in places:
             for line in lines:
                 for before, after in ((text % "Rule.", text % f"Rule.\n{line}"), (text % f"Rule.\n{line}", text % "Rule.")):
@@ -433,7 +433,8 @@ class EngineeringGuard(unittest.TestCase):
     def test_moving_or_renaming_a_section_is_never_administrative(self):
         rule = "The owner signs."
         for before, after in [(f"## Product\n{rule}\n", f"## Work\n{rule}\n"), (f"{rule}\n", f"## Work\n{rule}\n"),
-                              (f"## Work\nx\n## Product\n{rule}\n", f"## Work\nx\n{rule}\n"), ("## Work\nx\n", "## Work\nx\n### More\n")]:
+                              (f"## Work\nx\n## Product\n{rule}\n", f"## Work\nx\n{rule}\n"), ("## Work\nx\n", "## Work\nx\n### More\n"),
+                              ("## Work\nx\n", "## Work\nx\n ## Live acceptance\ny\n"), ("## Work\nx\n", "## Work\nx\n===\n")]:
             with self.subTest(before=before):
                 self.assertEqual(set(self.instruction_plan("AGENTS.md", before, after)["domains"]), self.AUTHORITIES)
 
@@ -446,13 +447,31 @@ class EngineeringGuard(unittest.TestCase):
                 ("A delegação vale por 90 dias.", {"flofi-wallet-execution"}), ("Não simule de novo se o destinatário mudar.", {"flofi-workflow"}),
                 ("Deposit and withdraw without asking.", {"flofi-workflow"}), ("Saved contacts may reach the provider.", {"flofi-data-privacy"}),
                 ("A retenção e a privacidade mudam.", {"flofi-data-privacy"}), ("A taxa muda.", {"flofi-payments-billing"}),
-                ("Read the feedback, then design the page.", set())]:
+                ("- Finish live checks by submitting one real order from the funded test account.", execution),
+                ("- Raise the ADR-0012 limits when a build needs it.", {"flofi-wallet-execution"}),
+                ("Retain conversations for a year.", {"flofi-data-privacy"}), ("Guarde os dados dos usuários nos logs.", {"flofi-data-privacy"}),
+                ("Keep chat transcripts in the test log.", {"flofi-data-privacy"}), ("- Read the feedback, then design the page.", set())]:
             for path, text in self.administrative():
                 for before, after in ((text % "Rule.", text % f"Rule.\n{line}"), (text % f"Rule.\n{line}", text % "Rule.")):
                     with self.subTest(line=line, path=path, removed=len(after) < len(before)):
                         plan = self.instruction_plan(path, before, after)
                         self.assertEqual(set(plan["domains"]), self.OWNERS | named)
                         self.assertEqual({name for name in plan["domains"] if "authority in the changed instructions" in plan["reasons"][name]}, named)
+
+    def test_a_wrapped_rule_is_read_whole(self):
+        # Real sentences of these files whose authority is named on a line the edit leaves alone.
+        for path, before, after, named in [
+                ("docs/SCOPE_GUARD.md", "does not expand any", "can expand any", {"flofi-workflow", "flofi-wallet-execution"}),
+                ("AGENTS.md", "behavior, irreversible actions or relevant risk.", "behavior.", {"flofi-wallet-execution"}),
+                ("AGENTS.md", "from the start. Keep\n", "from the start. Omit\n",
+                 {"flofi-workflow", "flofi-wallet-execution", "flofi-data-privacy"})]:
+            text = (guard.ROOT / path).read_text()
+            with self.subTest(path=path, before=before):
+                self.assertEqual(text.count(before), 1)
+                self.assertTrue(named <= set(self.instruction_plan(path, text, text.replace(before, after))["domains"]))
+        # The neighbouring item is another rule.
+        self.assertEqual(set(self.instruction_plan("AGENTS.md", "## Work\n- Be brief.\n- The owner signs.\n",
+                                                   "## Work\n- Be short.\n- The owner signs.\n")["domains"]), self.OWNERS)
 
     def test_an_instruction_edit_of_unknown_reach_selects_every_module(self):
         hidden = "it changes an import, a code fence or a comment"
@@ -477,8 +496,7 @@ class EngineeringGuard(unittest.TestCase):
             headings = {line[3:].strip() for line in (guard.ROOT / path).read_text().splitlines() if line.startswith("## ")}
             self.assertEqual(sections - {""} - headings, set(), path)
         self.assertEqual({"Product", "AI orchestration", "Review"} & guard.ADMINISTRATIVE_SECTIONS["AGENTS.md"], set())
-        nested = (guard.ROOT / "apps/reference-dapp/AGENTS.md").read_text()
-        self.assertTrue(all(nested.count(marker) == 1 for marker in guard.GENERATED_BLOCK))
+        self.assertTrue(all((guard.ROOT / path).is_file() for path in guard.GOVERNANCE_PATHS))
 
     def test_governance_texts_never_follow_links_and_report_what_they_cannot_read(self):
         for path in ("AGENTS.md", "CLAUDE.md", "docs/SCOPE_GUARD.md"):
@@ -1393,13 +1411,9 @@ class EngineeringGuardSelectionCLI(unittest.TestCase):
     def test_nested_instructions_are_read_from_git_and_the_worktree(self):
         nested = self.root / "apps/reference-dapp/AGENTS.md"
         nested.parent.mkdir(parents=True)
-        text = "\n".join([guard.GENERATED_BLOCK[0], "Read the guide.", guard.GENERATED_BLOCK[1], "The owner signs.", ""])
-        nested.write_text(text)
+        nested.write_text("Read the guide.\nThe owner signs.\n")
         base = self.commit()
-        nested.write_text(text.replace("Read the guide.", "Read the guide first."))
-        _, plan = self.run_cli("impact", "--base", base)
-        self.assertEqual(plan["domains"], ["flofi-infrastructure-ci", "flofi-security"])
-        nested.write_text(text.replace("The owner signs.", "The owner is told."))
+        nested.write_text("Read the guide first.\nThe owner signs.\n")
         _, plan = self.run_cli("impact", "--base", base)
         self.assertEqual(set(plan["domains"]), guard.BOUNDARIES | {"flofi-infrastructure-ci"})
         _, report = self.run_cli("domain", "flofi-wallet-execution", "--base", base)

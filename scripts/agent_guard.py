@@ -84,26 +84,29 @@ LEDGER_LIMIT = 1 << 20  # the hook stops appending at this size
 # Instruction files change how work is done, not a product domain: their owner and security review every edit. Only text known to be administrative
 # stops there. Every other edit also asks each authority reviewer (BOUNDARIES), and one that may bring text the diff does not show asks everybody.
 # An earlier review never survives one (`unchanged_review`). The manifest is compared with its base revision instead.
-GOVERNANCE_PATHS = frozenset({"AGENTS.md", "CLAUDE.md", "docs/SCOPE_GUARD.md"})
+# ADR-0012 is one of them: AGENTS.md and the scope guard leave the limits of automation wallets to it.
+GOVERNANCE_PATHS = frozenset({"AGENTS.md", "CLAUDE.md", "docs/SCOPE_GUARD.md", "docs/adr/ADR-0012-automation-wallets.md"})
 INSTRUCTION_NAMES = frozenset({"AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "CLAUDE.local.md"})
 GOVERNANCE_REVIEWERS = ("flofi-infrastructure-ci", "flofi-security")
-# `## ` sections; "" is the text before the first one. A heading itself is never administrative: it decides what this list means.
+# `## ` sections; "" is the text before the first heading. A heading itself is never administrative: it decides what this list means.
 ADMINISTRATIVE_SECTIONS = {
     "AGENTS.md": frozenset({"UX Copy & Communication Governance", "Work", "Validate"}),
     "CLAUDE.md": frozenset({"", "Working style"}),
     "docs/SCOPE_GUARD.md": frozenset({"Checks and history"}),
 }
-# The block that `next dev` writes into an application's AGENTS.md.
-GENERATED_BLOCK = ("<!-- BEGIN:nextjs-agent-rules -->", "<!-- END:nextjs-agent-rules -->")
-# An administrative line can still name an authority. English and Portuguese stems, without accents. They only add reviewers.
+# Any Markdown heading, and the line that turns the one above it into a heading.
+HEADING = re.compile(r" {0,3}(?:(#{1,6})(?:\s+(.*?))?[\s#]*|=+\s*|-{2,}\s*)")
+LIST_ITEM = re.compile(r"\s*(?:[-*+]|\d+[.)])\s")
+# An administrative paragraph or list item can still name an authority. English and Portuguese stems, without accents. They only add reviewers.
 INSTRUCTION_TOPICS = {name: re.compile(rf"\b(?:un|re|co|pre|non|multi)?-?(?:{stems})", re.I) for name, stems in {
-    "flofi-workflow": r"workflow|financ|money|dinheiro|funds?\b|fundos?\b|amount|valor|quantia|asset|ativo|balance|saldo|swap|bridge|lend|borrow"
+    "flofi-workflow": r"workflow|financ|money|dinheiro|fund(?:s|ed|os?)?\b|amount|valor|quantia|asset|ativo|balance|saldo|swap|bridge|lend|borrow"
                       r"|emprest|liquid|transfer|transac|execu|simul|reconcil|recover|recupera|settle|mainnet|protocol|recipient|destinat|slippage"
-                      r"|payload|deposit|withdraw|saque",
+                      r"|payload|deposit|withdraw|saque|irrevers",
     "flofi-wallet-execution": r"wallet|carteira|sign(?:s|ed|ing|atures?|ers?)?\b|assin|custod|approv|aprov|authoriz|autoriz|transac|execu|mainnet"
-                              r"|seed|mnemonic|private key|chave|delega|allowance|spend|broadcast|payload",
-    "flofi-data-privacy": r"privac|privad|personal|pessoa[il]|tenant|isola|consent|retention|retenc|delet|database|postgres|migra|telemetr|contact"
-                          r"|contato",
+                              r"|seed|mnemonic|private key|chave|delega|allowance|spend|broadcast|payload|consent|permiss|submit|submiss|envia"
+                              r"|confirm|irrevers|limit|funded|ADR-0012",
+    "flofi-data-privacy": r"privac|privad|personal|pessoa[il]|tenant|isola|consent|retain|retention|retenc|delet|erase|apaga|exclu[ia]|database"
+                          r"|postgres|migra|telemetr|contact|contato|transcri|conversa|user data|dados|PII\b|LGPD|GDPR|legal hold",
     "flofi-payments-billing": r"fees?\b|taxas?\b|billing|payment|pagament|charg|cobran|pric(?:e|ing)",
 }.items()}
 # Claude Code loads `@path` from an instruction file, and a code fence or an HTML comment decides if the text around it counts.
@@ -427,36 +430,45 @@ def governance_texts(revision, changed, root=ROOT):
     return texts
 
 
-def administrative_lines(path, text):
+def administrative_lines(path, lines):
     """The indexes of the lines known to hold only working instructions."""
-    lines, known, section, generated = text.splitlines(), set(), "", False
+    known, section = set(), ""
     for index, line in enumerate(lines):
-        if line.startswith("## "):
-            section = line[3:].strip()
-        generated = line.strip() == GENERATED_BLOCK[0] or generated and line.strip() != GENERATED_BLOCK[1]
-        if (section in ADMINISTRATIVE_SECTIONS.get(path, ()) and not line.startswith("#")
-                or generated and path not in GOVERNANCE_PATHS and GENERATED_BLOCK[1] in text):
+        heading = HEADING.fullmatch(line)
+        if heading and len(heading[1] or "#") < 3:
+            section = heading[2] if heading[1] == "##" else None  # only a `## ` section can be on the list
+        if not heading and section in ADMINISTRATIVE_SECTIONS.get(path, ()):
             known.add(index)
     return known
+
+
+def whole_item(lines, index):
+    """The paragraph or list item a line belongs to, as one line: a sentence can name its authority on a line that did not change."""
+    start = end = index
+    while start and lines[start - 1].strip() and not LIST_ITEM.match(lines[start]) and not HEADING.fullmatch(lines[start - 1]):
+        start -= 1
+    while end + 1 < len(lines) and lines[end + 1].strip() and not LIST_ITEM.match(lines[end + 1]) and not HEADING.fullmatch(lines[end + 1]):
+        end += 1
+    return unicodedata.normalize("NFKD", " ".join(line.strip() for line in lines[start:end + 1])).encode("ascii", "ignore").decode()
 
 
 def instruction_reach(path, pair):
     """(specialists an instruction edit needs beside its owner and security, None), or (None, why) when the diff does not show its reach."""
     if pair is None:
         return None, "its text is unreadable"
-    sides = [(text.splitlines(), administrative_lines(path, text)) for text in pair]
-    changed = [[], []]
-    for tag, *spans in difflib.SequenceMatcher(None, *(lines for lines, _ in sides), autojunk=False).get_opcodes():
+    before, after = (text.splitlines() for text in pair)
+    touched = []
+    for tag, *spans in difflib.SequenceMatcher(None, before, after, autojunk=False).get_opcodes():
         if tag != "equal":
-            changed[0] += range(*spans[:2])
-            changed[1] += range(*spans[2:])
-    touched = [(lines[index], index in known) for (lines, known), indexes in zip(sides, changed) for index in indexes if lines[index].strip()]
-    if any(HIDDEN_REACH.search(line) for line, _ in touched):
+            touched += [(before, index) for index in range(*spans[:2])] + [(after, index) for index in range(*spans[2:])]
+    touched = [(lines, index) for lines, index in touched if lines[index].strip()]
+    if any(HIDDEN_REACH.search(lines[index]) for lines, index in touched):
         return None, "it changes an import, a code fence or a comment"
-    if not all(known for _, known in touched):
+    known = {id(lines): administrative_lines(path, lines) for lines in (before, after)}
+    if not all(index in known[id(lines)] for lines, index in touched):
         return set(BOUNDARIES), None
-    plain = [unicodedata.normalize("NFKD", line).encode("ascii", "ignore").decode() for line, _ in touched]
-    return {name for name, stems in INSTRUCTION_TOPICS.items() if any(stems.search(line) for line in plain)}, None
+    items = {whole_item(lines, index) for lines, index in touched}
+    return {name for name, stems in INSTRUCTION_TOPICS.items() if any(stems.search(item) for item in items)}, None
 
 
 def shared_role_edit(path, texts):

@@ -454,6 +454,23 @@ class LifecycleLedger(Repository):
         self.assertIsNone(hooks.guard(event, self.root))
         self.assertEqual((self.outside / "secret.txt").read_text(), "outside\n")
 
+    def test_every_row_has_exactly_the_documented_fields(self):
+        common = {"v", "t", "scope", "event"}
+        reviewed = common | {"agent", "agentId", "head", "dirty"}
+        agent = {"agent_type": "flofi-security", "agent_id": "a1"}
+        for event, fields in [
+                ({"hook_event_name": "SessionStart", "source": "startup"}, common | {"definitions", "head", "source"}),
+                ({"hook_event_name": "SubagentStart", **agent}, reviewed), ({"hook_event_name": "SubagentStop", **agent}, reviewed | {"review"}),
+                ({"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_input": {"command": "pnpm lint"}, "tool_response": {}},
+                 common | {"gates", "piped", "suites", "scopes", "agent", "ok", "exit"}),
+                ({"hook_event_name": "SessionEnd", "reason": "clear"}, common | {"reason"})]:
+            with self.subTest(event=event["hook_event_name"]):
+                self.record(**event, prompt="private", last_assistant_message="private", reason_detail="private")
+                self.assertEqual(set(self.ledger()[-1]), fields)
+        raw = (self.root / hooks.RUNS / f"{SESSION}.jsonl").read_text()
+        for leaked in ("private", str(self.root), "transcript"):
+            self.assertNotIn(leaked, raw)
+
     def test_record_cli_never_blocks_or_prints(self):
         env = {**os.environ, "FLOFI_AGENT_TELEMETRY": "off"}
         for body in ["", "{broken", "[]", json.dumps({"hook_event_name": "SubagentStop", "session_id": SESSION})]:
@@ -467,6 +484,7 @@ class ProjectWiring(unittest.TestCase):
     def test_docker_build_context_excludes_claude_development_state(self):
         rules = (HOOK.parents[2] / ".dockerignore").read_text().splitlines()
         self.assertIn("**/.claude", rules)
+        self.assertIn(hooks.HANDOFF, rules)
 
     def test_settings_route_every_hook_to_an_implemented_mode(self):
         settings = json.loads((HOOK.parents[1] / "settings.json").read_text())
