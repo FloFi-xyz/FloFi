@@ -720,6 +720,41 @@ describe('BUILD-FLOFI-CHAT-E2E-FIX-002 chat-first review and sequences', () => {
     await say('Review workflow');
     expect(simulate.mock.calls.length).toBe(simulated + 1);
   });
+  describe('KAN-158: a step that stopped with nothing sent, in a workflow whose first step is done', () => {
+    const second = { total: 2, current: 2, finished: false, issue: null, awaitingDelivery: false, steps: [{ ...SEQUENCE_STEPS[0]!, state: 'COMPLETED' as const, delivered: '0.0042 WETH' }, { ...SEQUENCE_STEPS[1]!, state: 'CURRENT' as const }] };
+    const run = (state: string, patch: object = {}) => ({ ...completedRun, runKey: 'pub-2', fingerprint: state, state: 'attention', completed: 0, label: 'Execution needs attention', message: '',
+      steps: [{ ...completedRun.steps[0]!, state: 'attention', operations: [{ ...completedRun.steps[0]!.operations[0]!, wallet: true, hash: null, state, label: state }] }], ...patch }) as unknown as ConversationBridge['progress'];
+    const workflowProgress = { completed: 1, total: 2, current: 2, finished: false, attention: true, steps: [] };
+    const stop = async (state: string, patch: object = {}) => { reviewedPatch = { sequence: second, workflowProgress, progress: run(state, patch) }; lifecycle(reviewedPatch); render(); await flush(); return render(); };
+    const begin = async () => { await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps'); reviewedPatch = { sequence: { ...second, current: 1 } }; lifecycle(reviewedPatch); };
+
+    it('its last message offers the Review of that step, and choosing it prepares that step alone', async () => {
+      await begin(); await say('Review workflow'); reviewedPatch = { ...reviewed(), sequence: second, workflowProgress }; lifecycle(reviewedPatch); render();
+      await say('Yes, I confirm'); await say('Yes, execute'); controls.authorizing = false;
+      const chat = await stop('not-submitted');
+      expect(last(chat).notes).toEqual(['Step 2 of 2 did not complete, so the steps after it were not started. Steps before it stay executed.']); expect(last(chat).options).toEqual(['Review workflow']);
+      const simulated = simulate.mock.calls.length, authorized = controls.authorize.mock.calls.length, requested = controls.request.mock.calls.length;
+      await say('Review workflow');
+      expect(simulate.mock.calls.length).toBe(simulated + 1); expect([controls.authorize.mock.calls.length, controls.request.mock.calls.length]).toEqual([authorized, requested]);
+    });
+    it.each(['REFRESH', 'ROUTE'] as const)('asked in the person\'s own words (%s) it starts that Review in place of repeating the status', async step => {
+      await begin(); await stop('not-submitted'); const simulated = simulate.mock.calls.length;
+      f.respond = async () => ({ kind: 'ANSWER', text: '', notes: [], options: [], sentence: null, command: null, journey: step }); await say('quero tentar de novo'); expect(simulate.mock.calls.length).toBe(simulated + 1);
+    });
+    it('asked how it stands, it says what is done, where it goes on and offers the Review; a request whose answer is unknown offers none and prepares nothing', async () => {
+      await begin(); await stop('not-submitted');
+      f.respond = async () => ({ kind: 'ANSWER', text: '', notes: [], options: [], sentence: null, command: null, journey: 'STATUS' });
+      const chat = await say('what happened to it?'); expect(last(chat).text).toMatch(/Step 1 is done and moved its funds\. It is not repeated\. Continue from step 2\./); expect(last(chat).options).toEqual(['Review workflow']);
+      await stop('uncertain', { state: 'uncertain' }); const simulated = simulate.mock.calls.length;
+      f.respond = async () => ({ kind: 'ANSWER', text: '', notes: [], options: [], sentence: null, command: null, journey: 'REFRESH' });
+      expect(last(await say('refresh it for me please')).options ?? []).not.toContain('Review workflow'); expect(simulate.mock.calls.length).toBe(simulated);
+    });
+    it('a saved workflow reopened there says so once, with the Review', async () => {
+      await begin(); let chat = await stop('not-submitted', { restored: true }); const said = () => chat.messages.filter(message => /Continue from step 2\./.test(message.text));
+      expect(said()).toHaveLength(1); expect(said()[0]!.options).toEqual(['Review workflow']);
+      render(); await flush(); chat = render(); expect(said()).toHaveLength(1);
+    });
+  });
   it('BUILD-FLOFI-CHAT-E2E-DASHBOARD-UX-001: after a final completed result the side chat offers to keep building, modify or start anew; nothing is simulated', async () => {
     await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps');
     await say('Review workflow');

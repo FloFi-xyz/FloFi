@@ -29,7 +29,12 @@ import { LIGHTHOUSE_PROGRAM } from './solana-wallet-change.js';
  * KAN-163, only where the caller passes the fee ceiling its Review showed and the owner authorized (`SolanaFeeAuthorization`): the values of the two
  * reviewed Compute Budget instructions may differ, in their own places, while the whole network fee stays at or below that ceiling and the
  * compute-unit limit is not lowered. Every other rule above is unchanged, so only the fee can move, and never past what was authorized.
+ *
+ * KAN-158, only for a bridge's deposit (`AROUND`): Phantom also checks the accounts BEFORE the deposit. One block of the same verified assertions may stand between the
+ * leading Compute Budget instructions and the first reviewed instruction after them. Nothing may stand between two reviewed instructions, so they still run together and in order.
  */
+/** Where a wallet may add its checks: after the reviewed instructions, or also in one block right before them. */
+export type SolanaWalletGuardPlacement = 'AFTER' | 'AROUND';
 const MAX_ADDED = 8, MAX_ASSERTIONS = 16;
 const KINDS = { 5: 'AssertAccountInfo', 6: 'AssertAccountInfoMulti', 9: 'AssertTokenAccount', 10: 'AssertTokenAccountMulti' } as const;
 export type LighthouseAssertionKind = typeof KINDS[keyof typeof KINDS];
@@ -146,7 +151,8 @@ const instructionKey = (ix: SolanaInstruction) => `${ix.programId}|${ix.accounts
  * SOLANA_WALLET_GUARD_* for anything else. It never repairs or rebuilds a transaction; signatures are checked by the caller
  * over the returned message, which is exactly what would be broadcast.
  */
-export function verifySolanaWalletGuard(reviewedMessage: Uint8Array, returnedMessage: Uint8Array, tables: LookupTables, authorized?: SolanaFeeAuthorization | null): SolanaWalletGuard | null {
+export function verifySolanaWalletGuard(reviewedMessage: Uint8Array, returnedMessage: Uint8Array, tables: LookupTables, authorized?: SolanaFeeAuthorization | null,
+  placement: SolanaWalletGuardPlacement = 'AFTER'): SolanaWalletGuard | null {
   if (sameBytes(reviewedMessage, returnedMessage)) return null;
   let reviewed: MessageV0, returned: MessageV0;
   try { reviewed = parseMessageV0(reviewedMessage); returned = parseMessageV0(returnedMessage); } catch { return fail('MESSAGE_INVALID'); }
@@ -158,19 +164,24 @@ export function verifySolanaWalletGuard(reviewedMessage: Uint8Array, returnedMes
   try { reviewedIxs = decompileMessageV0(reviewed, tables); returnedIxs = decompileMessageV0(returned, tables); } catch { return fail('LOOKUP_UNKNOWN'); }
   const added = returnedIxs.length - reviewedIxs.length;
   if (added < 0 || added > MAX_ADDED) fail('INSTRUCTIONS_CHANGED');
-  const fee = authorized ? changedFee(reviewedIxs, returnedIxs, reviewed.header[0], authorized) : null;
+  // The wallet's own block before the deposit (`AROUND`) is set aside, by its place in the returned message; what is left must be the reviewed list, then only more checks.
+  const lead = reviewedIxs.findIndex(ix => ix.programId !== COMPUTE_BUDGET), start = lead < 0 ? reviewedIxs.length : lead;
+  let end = start;
+  if (placement === 'AROUND') while (end - start < added && returnedIxs[end]?.programId === LIGHTHOUSE_PROGRAM) end++;
+  const positioned = returnedIxs.map((ix, index) => ({ ix, index })), leading = positioned.slice(start, end), kept = [...positioned.slice(0, start), ...positioned.slice(end)];
+  const fee = authorized ? changedFee(reviewedIxs, kept.map(item => item.ix), reviewed.header[0], authorized) : null;
   if (!added && !fee) fail('INSTRUCTIONS_CHANGED');
-  reviewedIxs.forEach((ix, i) => { if (!(fee && i < 2) && instructionKey(ix) !== instructionKey(returnedIxs[i]!)) fail('INSTRUCTIONS_CHANGED'); });
+  reviewedIxs.forEach((ix, i) => { if (!(fee && i < 2) && instructionKey(ix) !== instructionKey(kept[i]!.ix)) fail('INSTRUCTIONS_CHANGED'); });
   const before = resolvedAccounts(reviewed, tables), after = resolvedAccounts(returned, tables);
   if (before.has(LIGHTHOUSE_PROGRAM)) fail('ACCOUNTS_CHANGED');
   for (const [key, flags] of before) { const now = after.get(key); if (!now || now.signer !== flags.signer || now.writable !== flags.writable) fail('ACCOUNTS_CHANGED'); }
   for (const [key, flags] of after) if (!before.has(key) && (key !== LIGHTHOUSE_PROGRAM || flags.signer || flags.writable)) fail('ACCOUNTS_CHANGED');
-  const instructions = returnedIxs.slice(reviewedIxs.length).map((ix, i): SolanaWalletGuardInstruction => {
+  const instructions = [...leading, ...kept.slice(reviewedIxs.length)].map(({ ix, index }): SolanaWalletGuardInstruction => {
     if (ix.programId !== LIGHTHOUSE_PROGRAM) fail('INSTRUCTION_UNRECOGNIZED');
     if (ix.accounts.length !== 1) fail('ACCOUNTS_CHANGED');
     const target = ix.accounts[0]!.pubkey;
     if (!before.has(target)) fail('TARGET_NOT_REVIEWED');
-    return { index: reviewedIxs.length + i, ...decodeLighthouseAssertion(ix.data), target, data: hex(ix.data) };
+    return { index, ...decodeLighthouseAssertion(ix.data), target, data: hex(ix.data) };
   });
   return { format: 'flofi.solana-wallet-guard.v1', program: LIGHTHOUSE_PROGRAM, reviewedMessageHash: solanaMessageHash(reviewedMessage),
     signedMessageHash: solanaMessageHash(returnedMessage), instructions, ...fee ? { fee } : {} };

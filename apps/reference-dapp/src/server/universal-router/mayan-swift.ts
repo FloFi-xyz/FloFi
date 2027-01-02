@@ -26,6 +26,7 @@ import { associatedTokenAddress, base58Encode, compileMessageV0, decodeSplTokenA
 import { SOLANA_MAINNET, type UniversalRoute } from '@defi-workflow-engine/workflow-contracts';
 import { UNIVERSAL_ROUTER_DEPLOYMENT } from '@defi-workflow-engine/action-registry';
 import type { Rpc } from '../public-testnet-service.ts';
+import { bridgeFeeCeiling } from '../../domain/bridge-fee-authorization.ts';
 import { providerHttpError, type UniversalHttp, type UniversalHttpOptions } from './http.ts';
 import type { ProviderStatusHint } from './relay-provider.ts';
 import type { DestinationDelivery, RefundRecord, SolanaReviewSource } from './types.ts';
@@ -275,6 +276,11 @@ export function mayanSwiftSwap(raw: Record<string, unknown>, owner: string, stat
 }
 /** Measurement ceiling for a Swift order with an SDK swap (Jupiter); the reviewed limit is the measured use plus margin. */
 const MEASURE_UNITS = 1_000_000;
+/** KAN-158: the reviewed fee of an order (one signature) and the most it authorizes, `spare` being the owner's SOL beside everything else the order takes of it. */
+export function mayanSwiftNetworkFee(units: number, computeUnitPrice: string, spare: bigint): { fee: bigint; maximumFee: bigint } {
+  const fee = BigInt(estimateFee(units, computeUnitPrice, '5000'));
+  return { fee, maximumFee: bridgeFeeCeiling(BigInt(estimateFee(MEASURE_UNITS, computeUnitPrice, '5000')), fee, spare) };
+}
 const computeBudget = (units: number, price: string): SolanaInstruction[] => [
   { programId: COMPUTE_BUDGET, accounts: [], data: Uint8Array.from([2, ...new Uint8Array(new Uint32Array([units]).buffer)]) },
   ...price !== '0' ? [{ programId: COMPUTE_BUDGET, accounts: [], data: Uint8Array.from([3, ...le64(BigInt(price))]) }] : [] ];
@@ -338,17 +344,18 @@ export async function buildMayanSwiftSource(solana: SolanaRpc, route: UniversalR
   if (locked < o.amountInMin || (o.amountInMin === o.amount && locked !== o.amount)) fail('UNIVERSAL_SIMULATED_DEBIT_MISMATCH');
   // One signature plus the priority fee; rent of the order's state and its token account (and any swap setup) is what the owner's SOL pays beyond,
   // bounded: no instruction may move more of the owner's SOL than that.
-  const fee = BigInt(estimateFee(units, computeUnitPrice, '5000')), rent = (native ? debit - o.amount : ownerAccount.lamports - ownerAfter);
+  const rent = (native ? debit - o.amount : ownerAccount.lamports - ownerAfter), paid = rent > 0n ? rent : 0n;
+  const { fee, maximumFee } = mayanSwiftNetworkFee(units, computeUnitPrice, ownerAccount.lamports - paid - (native ? o.amount : 0n));
   if (rent > MAYAN_SWIFT_MAX_RENT_LAMPORTS + fee) fail('UNIVERSAL_SIMULATED_DEBIT_MISMATCH');
   if (ownerAccount.lamports < fee + rent + (native ? o.amount : 0n)) fail('UNIVERSAL_INSUFFICIENT_SOL_FOR_FEES');
   const unsigned = toBase64(unsignedTransactionBytes(message));
   const source: SolanaReviewSource = { ecosystem: 'SOLANA', slot: before.slot, balance: balance.toString(), lamports: ownerAccount.lamports.toString(),
     program: { ...MAYAN_SWIFT_PROGRAM_PIN }, message: toBase64(message), messageHash: solanaMessageHash(message), unsignedTransaction: unsigned, blockhash,
-    lastValidBlockHeight, computeUnitLimit: units, computeUnitPrice, estimatedFeeLamports: fee.toString(), vaultTokenCreationLamports: (rent > 0n ? rent : 0n).toString(),
+    lastValidBlockHeight, computeUnitLimit: units, computeUnitPrice, estimatedFeeLamports: fee.toString(), maximumFeeLamports: maximumFee.toString(), vaultTokenCreationLamports: paid.toString(),
     simulation: { provenance: 'TRANSACTION_SIMULATION', method: 'simulateTransaction', slot: before.slot, unitsConsumed: simulated.unitsConsumed, orderId: route.order.orderId,
       ownerDebit: (native ? o.amount : debit).toString(), notSimulated: ['DESTINATION_DELIVERY', 'SOLVER_BEHAVIOUR', 'REFUND'] },
     mayanSwift: { orderHash: o.orderHash, state: o.state, stateAccount: o.stateAccount, lookupTables: tables } };
-  return { source, networkFee: (fee + (rent > 0n ? rent : 0n)).toString() };
+  return { source, networkFee: (maximumFee + paid).toString() };
 }
 
 /** The finalized source transaction: its bytes are the submitted ones; a failure is a revert; a landed one debits exactly the input and locks this order. */

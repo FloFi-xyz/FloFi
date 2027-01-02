@@ -14,13 +14,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFileExecutionStorage } from '@defi-workflow-engine/reference-executor';
-import { base58Encode, fromBase64, parseTransaction, serializeSignedTransaction, solanaMessageHash, toBase64 } from '@defi-workflow-engine/reference-compiler';
+import { base58Encode, compileMessageV0, decompileMessageV0, fromBase64, parseMessageV0, parseTransaction, serializeMessageV0, serializeSignedTransaction, solanaMessageHash, toBase64 } from '@defi-workflow-engine/reference-compiler';
 import { createUniversalBridgeNode, UNIVERSAL_NETWORKS, type SemanticWorkflow, type UniversalBridgeFields, type UniversalRoute } from '@defi-workflow-engine/workflow-contracts';
 import { createRelayProvider } from './relay-provider.ts';
 import { createMayanProvider } from './mayan-provider.ts';
 import { mayanDirectMessage, MAYAN_PROGRAM_PIN } from './mayan-cctp.ts';
 import type * as MayanExecution from './mayan-execution.ts';
-import { createUniversalRouterService, validateUniversalLog, type SolanaReviewSource, type UniversalRecord } from './service.ts';
+import { createUniversalRouterService, validateUniversalLog, type SolanaReviewSource, type UniversalRecord, type UniversalSolanaAttempt } from './service.ts';
 import { createEvmMockChain, createRelayMock, createSolanaMock, mockedUniversalDeployment } from './universal.test-harness.ts';
 
 const proofs = vi.hoisted(() => ({
@@ -37,17 +37,17 @@ vi.mock('./mayan-execution.ts', async importOriginal => {
     buildMayanSolanaSource: async (_solana: unknown, route: UniversalRoute, _price: unknown, browserAccount?: string) => {
       const terms = real.mayanRouteTerms(route), aux = generateKeyPairSync('ed25519');
       const messageAccount = browserAccount ?? base58Encode(Buffer.from(aux.publicKey.export({ format: 'jwk' }).x!, 'base64url'));
-      const blockhash = base58Encode(Buffer.alloc(32, 7)), computeUnitLimit = 200_000;
-      const message = mayanDirectMessage({ ...terms, messageAccount, blockhash, computeUnitLimit });
+      const blockhash = base58Encode(Buffer.alloc(32, 7)), computeUnitLimit = 200_000, computeUnitPrice = '50000', { fee, maximumFee } = real.mayanDirectFees(computeUnitLimit, computeUnitPrice, 1_996_000_000n, browserAccount !== undefined);
+      const message = mayanDirectMessage({ ...terms, messageAccount, blockhash, computeUnitLimit, computeUnitPrice });
       const partial = toBase64(serializeSignedTransaction([null, browserAccount ? null : new Uint8Array(sign(null, message, aux.privateKey))], message));
       const source: SolanaReviewSource = { ecosystem: 'SOLANA', slot: 300_000_000, balance: '500000000', lamports: '2000000000',
         program: { id: MAYAN_PROGRAM_PIN.id, programData: MAYAN_PROGRAM_PIN.programData, authority: MAYAN_PROGRAM_PIN.authority, deploymentSlot: MAYAN_PROGRAM_PIN.deploymentSlot },
         message: toBase64(message), messageHash: solanaMessageHash(message), unsignedTransaction: partial, blockhash, lastValidBlockHeight: proofs.height + 150,
-        computeUnitLimit, computeUnitPrice: '0', estimatedFeeLamports: '10000', vaultTokenCreationLamports: '4000000',
+        computeUnitLimit, computeUnitPrice, estimatedFeeLamports: fee.toString(), maximumFeeLamports: maximumFee.toString(), vaultTokenCreationLamports: '4000000',
         simulation: { provenance: 'TRANSACTION_SIMULATION', method: 'simulateTransaction', slot: 300_000_000, unitsConsumed: 150_000, orderId: route.order.orderId,
           ownerDebit: route.inputAmount, notSimulated: ['DESTINATION_DELIVERY', 'SOLVER_BEHAVIOUR', 'REFUND'] },
         mayan: { messageAccount, ledger: terms.ledger, randomKey: terms.randomKey, redeemFee: terms.redeemFee.toString(), ...browserAccount ? { signsAfterWallet: true as const } : {} } };
-      return { source, networkFee: '4010000' };
+      return { source, networkFee: (maximumFee + 4_000_000n).toString() };
     },
     mayanSourceLanded: async (_solana: unknown, _review: unknown, signature: string) => proofs.landed(signature),
     findMayanDelivery: async (_deps: unknown, _review: unknown, _signature: string, _signed: string, _hint: unknown, claim: (nonce: string, hash: string) => Promise<boolean>) =>
@@ -312,6 +312,23 @@ describe('BUILD-FLOFI-MAYAN-INTEGRATION-001 signing, settlement and reconciliati
     const other = owner(), refreshed = await c.service.refresh(run.id, undefined, other.publicKey);
     expect((refreshed.review.source as SolanaReviewSource).mayan!.messageAccount).toBe(other.publicKey);
     await expect(c.service.simulate(w, c.wallet.publicKey, undefined, '1'.repeat(31))).rejects.toThrow('UNIVERSAL_MESSAGE_ACCOUNT_INVALID');
+  });
+  it('KAN-158: the wallet\'s checks around the deposit and its own fee under the Review\'s maximum are signed by both keys and sent once; above it, nothing is', async () => {
+    const c = await setup(), key = owner(), w = bridge(), LIGHTHOUSE = 'L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95';
+    const both = (signed: string) => { const { signatures, message } = parseTransaction(fromBase64(signed)); return toBase64(serializeSignedTransaction([signatures[0]!, parseTransaction(fromBase64(key.sign(toBase64(serializeSignedTransaction([null, null], message))))).signatures[0]!], message)); };
+    const begin = async () => { const run = await c.service.simulate(w, c.wallet.publicKey, undefined, key.publicKey); await c.service.review(run.id, run.review.commitment, w); const begun = await c.service.begin(run.id, c.wallet.publicKey, w); if (begun.ecosystem !== 'SOLANA') throw new Error('expected Solana'); return { run, wire: begun.unsignedTransaction }; };
+    const phantom = (wire: string, units: number) => { const { message } = parseTransaction(fromBase64(wire)), m = parseMessageV0(message), [limit, price, ...rest] = decompileMessageV0(m, {}), check = { programId: LIGHTHOUSE, accounts: [{ pubkey: c.wallet.publicKey, isSigner: false, isWritable: false }], data: Uint8Array.from([5, 4, 0, 1, 0, 0, 0, 0, 0, 0, 0, 4]) };
+      return toBase64(serializeSignedTransaction([null, null], serializeMessageV0(compileMessageV0(c.wallet.publicKey, [{ ...limit!, data: Uint8Array.from([2, ...new Uint8Array(new Uint32Array([units]).buffer)]) }, price!, check, ...rest, check], m.blockhash, {})))); };
+    const first = await begin(), src = first.run.review.source as SolanaReviewSource;
+    // Two signatures and the 600,000 units it is measured with, at the reviewed price: what the Review shows as the maximum, with the rent.
+    expect(src.maximumFeeLamports).toBe('40000'); expect(first.run.review.feePolicy.networkFeeUpperBound).toBe(String(40_000 + Number(src.vaultTokenCreationLamports)));
+    expect((await c.service.submit(first.run.id, both(c.wallet.sign(phantom(first.wire, 600_001))))).attempts.at(-1)).toMatchObject({ state: 'CANCELLED', note: 'UNIVERSAL_TRANSACTION_CHANGED' }); expect(c.solana.state.sent.size).toBe(0);
+    const next = await begin(), sent = await c.service.submit(next.run.id, both(c.wallet.sign(phantom(next.wire, src.computeUnitLimit + 12_000)))), attempt = sent.attempts.at(-1) as UniversalSolanaAttempt;
+    expect(attempt.walletGuard).toMatchObject({ fee: { unitLimit: src.computeUnitLimit + 12_000 }, instructions: [{ index: 2 }, { index: 7 }] }); expect([...c.solana.state.sent.keys()]).toEqual([attempt.transactionHash]);
+    // Its source is observed like any other. The proof of the burn with checks before it is `mayan-cctp.test.ts`.
+    c.solana.state.transactions.set(attempt.transactionHash!, { slot: c.solana.state.slot, meta: { err: null } }); expect(await c.service.observe(next.run.id)).toMatchObject({ source: { transactionHash: attempt.transactionHash } });
+    // Without a key of the browser the message account signs before the wallet: that message cannot change, and its maximum is its own fee.
+    const old = (await c.service.simulate(w, c.wallet.publicKey)).review.source as SolanaReviewSource; expect(old.maximumFeeLamports).toBe(old.estimatedFeeLamports);
   });
   it('a changed redeem fee or deployment between Review and the wallet prompt asks for a new Review; nothing is substituted', async () => {
     const c = await setup({ mayan: url => url.includes('/swap/trx/') ? {} : (() => {

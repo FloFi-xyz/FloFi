@@ -29,6 +29,7 @@ import type { useRouter } from './router-store';
 import type { DiscoveryResult } from '../server/universal-router/discovery';
 import type { UniversalRecord, UniversalWalletDiagnostic } from '../server/universal-router/types';
 import { bridgeEstimateRequest } from '../domain/bridge-estimate';
+import { bridgeFeeAuthorization } from '../domain/bridge-fee-authorization';
 import { deploymentCapability } from './capability-snapshot';
 import { announceProof, knownSession, sharedSolanaSession, sharedWalletSession, whenSessionChanges, sessionBeforeSignIn } from './session-status';
 
@@ -500,10 +501,10 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
     };
     setSigning(true);
     try {
-      // The sole owner-signature request, reachable only from the owner's Execute click. Phantom may append verified Lighthouse assertions.
+      // The sole owner-signature request, reachable only from the owner's Execute click. Phantom may add verified Lighthouse assertions and its own fee under the Review's maximum.
       // BUILD-FLOFI-MULTICHAIN-COVERAGE-001 (P03): FloFi Wallet (Privy) signs only for this reviewed run (no effect on any other wallet).
       bindFloFiSigning(session.wallet, signingContextOf(current.id, 'crosschain-universal'));
-      signed = key ? await signWithMessageAccount(session, begun.unsignedTransaction, current.review.source.ecosystem === 'SOLANA' ? current.review.source.message : '', key, validateSession)
+      signed = key ? await signWithMessageAccount(session, begun.unsignedTransaction, current.review.source.ecosystem === 'SOLANA' ? current.review.source.message : '', key, validateSession, bridgeFeeAuthorization(current.review.source))
         : await signWithSolanaWallet(session, begun.unsignedTransaction, 'UNIVERSAL', validateSession);
       validateSession();
     } catch (cause) {

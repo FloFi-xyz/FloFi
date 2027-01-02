@@ -24,7 +24,7 @@ vi.mock('../accounts/conversation-store', () => {
     createConversationStore: () => ({
       available: async () => true, erasable: async () => true,
       settings: call('settings', { enabled: true, noticeVersion: 1, changedAt: null }), count: call('count', 0),
-      setEnabled: call('setEnabled', { enabled: true, noticeVersion: 1, changedAt: null }), list: call('list', { items: [], next: null }), search: call('search', []),
+      setEnabled: call('setEnabled', { enabled: true, noticeVersion: 1, changedAt: null }), list: call('list', { items: [], next: null }), search: call('search', []), ofWorkflow: call('ofWorkflow', null),
       get: call('get', { id: 'x', messages: [], next: null, state: null }), create: call('create', { conversation: {}, created: true }),
       append: call('append', { appended: 1, messageCount: 1 }), saveState: call('saveState', { stateVersion: 1 }), stateVersion: call('stateVersion', 1),
       rename: call('rename', {}), pin: call('pin', {}), remove: call('remove', undefined), removeAll: call('removeAll', { removed: 0 }),
@@ -46,10 +46,10 @@ describe('conversation history actions: the session, the page\'s account and the
       await actions.pinConversationRecord(ID, true, MINE)]) expect(result.ok).toBe(true);
     expect(fake.calls).toEqual(['setEnabled', 'create', 'append', 'rename', 'pin']);
     fake.calls = [];
-    for (const result of [await actions.listConversations(), await actions.searchConversations('swap'), await actions.readConversationRecord(ID),
+    for (const result of [await actions.listConversations(), await actions.searchConversations('swap'), await actions.conversationOfWorkflow('workflow-1'), await actions.readConversationRecord(ID),
       await actions.exportConversations(), await actions.setConversationHistory(false, MINE), await actions.deleteConversationRecord(ID, MINE),
       await actions.deleteAllConversations(MINE)]) expect(result.ok).toBe(true);
-    expect(fake.calls).toEqual(['list', 'search', 'get', 'exportPage', 'setEnabled', 'remove', 'removeAll']);
+    expect(fake.calls).toEqual(['list', 'search', 'ofWorkflow', 'get', 'exportPage', 'setEnabled', 'remove', 'removeAll']);
   });
 
   it('refuses a write or deletion from a page loaded for another account, before anything is counted or changed', async () => {
@@ -68,7 +68,7 @@ describe('conversation history actions: the session, the page\'s account and the
   });
 
   it('P10: the list, a search and the download of another account than the page names are not answered, and the opening read says so', async () => {
-    for (const refused of [await actions.listConversations(null, OTHER), await actions.searchConversations('swap', OTHER), await actions.exportConversations(null, OTHER)])
+    for (const refused of [await actions.listConversations(null, OTHER), await actions.searchConversations('swap', OTHER), await actions.conversationOfWorkflow('workflow-1', OTHER), await actions.exportConversations(null, OTHER)])
       expect(refused).toEqual({ ok: false, code: 'ACCOUNT_SESSION_CHANGED' });
     expect(await actions.conversationHistoryOpening(OTHER)).toMatchObject({ status: { accountChanged: true, available: false, kept: null }, first: null });
     expect(fake.calls).toEqual([]);

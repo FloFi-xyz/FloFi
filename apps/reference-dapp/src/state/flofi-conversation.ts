@@ -104,10 +104,10 @@ import { FLOFI_WELCOME_COMMANDS } from '../domain/assistant-welcome';
 import { copilotRejection } from '../domain/copilot-authoring';
 import { solanaLendingExactNotes } from '../domain/solana-lending-copilot';
 import { composerActions } from '../domain/composer-presentation';
-import { projectCanvasAction } from '../domain/canvas-lifecycle';
+import { projectCanvasAction, resumableRun } from '../domain/canvas-lifecycle';
 import { currentExecution, isFinalExecutionResult, unsentRefreshable } from '../domain/execution-result';
 import { projectLiveExecutionResult } from '../domain/execution-receipt';
-import { STEPS_COMPLETED } from '../domain/workflow-progress';
+import { STEPS_COMPLETED, workflowPaused } from '../domain/workflow-progress';
 import { executionConfirmation, executionEffect } from '../domain/execution-confirmation';
 import { OWNER_ACTIVE_RUN_PHASES, REPORTED_RUN_OUTCOMES, runConfirmation, runOutcome, sentAny, type RunOutcome } from '../domain/run-confirmation';
 import { JUPITER_PERPS_FINAL_STATUSES, jupiterPerpsConfirmation, jupiterPerpsPositionsPrompt } from '../domain/jupiter-perps-lifecycle';
@@ -1518,6 +1518,13 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     return Boolean(live && !isFinalExecutionResult(live)) || Boolean(view.editingPaused)
       || Boolean(sequence && !sequence.finished && sequence.steps.some(step => step.state === 'COMPLETED' || step.state === 'SETTLING'));
   }
+  /**
+   * KAN-158: the step shown stopped before anything of it was sent, and a fresh Review of that step alone is its way on (the action the Canvas offers). The steps before it are done: that
+   * Review never covers or repeats them, and nothing uncertain is ever here (`resumableRun`).
+   */
+  function stoppedStep(view: ConversationBridge): boolean {
+    return resumableRun(view.source, currentExecution(view.progress)) && !view.sequence?.finished && !view.sequence?.awaitingDelivery;
+  }
   /** Where the executing workflow stands (whole-workflow count and the current step's phase, from durable records) and the next action. */
   function reportProgress(scope: number, language: ConversationLanguage, action: ReturnType<typeof projectCanvasAction>) {
     const view = latest.current.bridge, progress = view.workflowProgress ?? null;
@@ -1826,8 +1833,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   function executionSaid(scope: number, language: ConversationLanguage): boolean {
     const view = latest.current.bridge, stands = (shown: ConversationLanguage) => executionStatusAnswer(view, 'OUTCOME', shown, Boolean(view.controls.checkFailed), null, Boolean(view.controls.requesting));
     if (stands(language)) {
-      const check = view.controls.canCheck;
-      say(scope, language, (shown, c) => { const said = stands(shown)!; return [said.text, { notes: said.notes, ...check ? { options: [c.checkStatus] } : {} }]; });
+      const check = view.controls.canCheck, stopped = !check && stoppedStep(view);
+      say(scope, language, (shown, c) => { const said = stands(shown)!; return [said.text, { notes: said.notes, ...check ? { options: [c.checkStatus] } : stopped ? { options: [c.review] } : {} }]; });
       return true;
     }
     const own = view.workflowRun, run = own?.run, outcome = run ? runOutcome(run, own.error) : 'ENDED';
@@ -1898,9 +1905,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       if (controls.canCheck && currentExecution(latest.current.bridge.progress)) { controls.checkStatus(); follow(scope, language); watch.current = { ...watch.current!, phase: conversationExecution(latest.current.bridge)?.phase ?? null }; }
       return;
     }
-    // Another quote or route of a request that was sent would be a second one. Where it stands is the answer.
+    // Another quote or route of a request that was sent would be a second one. Where it stands is the answer. A step that stopped with nothing sent is no request: its fresh Review is the way on.
     if (step === 'REFRESH' || step === 'ROUTE') {
-      const view = latest.current.bridge, { run, error } = view.workflowRun ?? {}, underway = workflowExecuting(view) || Boolean(run) && (['PENDING', 'UNKNOWN'].includes(runOutcome(run!, error ?? null)) || runOutcome(run!, error ?? null) === 'OPEN' && sentAny(run!));
+      const view = latest.current.bridge, { run, error } = view.workflowRun ?? {}, underway = workflowExecuting(view) && !stoppedStep(view) || Boolean(run) && (['PENDING', 'UNKNOWN'].includes(runOutcome(run!, error ?? null)) || runOutcome(run!, error ?? null) === 'OPEN' && sentAny(run!));
       if (underway && executionSaid(scope, language)) return;
     }
     if (step !== 'STATUS' && latest.current.bridge.manualSimulation) { say(scope, language, (_, c) => [c.resumeReadyReview, { options: [c.review] }]); return; }
@@ -1919,6 +1926,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   function sayBlocked(scope: number, language: ConversationLanguage) {
     const view = latest.current.bridge, { blocker, simulationBlocked: reason, simulationBlockedIn: reasonIn } = view, empty = !actionable(latest.current.state.workflow);
     if (blocker) { const said = blockerSaid(blocker); say(scope, language, said); return; }
+    if (!empty && stoppedStep(view) && executionSaid(scope, language)) return;
     if (!empty && workflowExecuting(view)) { reportProgress(scope, language, projectCanvasAction(view.controls.current, view.controls)); return; }
     say(scope, language, (shown, c) => empty ? c.emptyWorkflow : reason ? c.reviewBlocked(reasonIn?.(shown) ?? translate(shown, reason))
       : [shown === 'PT' ? 'Nada impede este plano agora.' : 'Nothing is blocking this plan now.', { options: [c.review] }]);
@@ -1976,6 +1984,11 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       const language = spoken.current?.language ?? interfaceLanguage, check = bridge.controls.canCheck;
       say(session.current, language, (_, c) => [c.restored, check ? { options: [c.checkStatus] } : {}]);
       watch.current = { scope: session.current, language, phase: null, runKey: live.runKey, continued: null, inPlace: requotedOf(bridge.source.state) };
+    }
+    // KAN-158: a saved workflow reopened where one of its steps stopped says so once, with the Review of that step. Before, it opened in silence.
+    if (!watch.current && live?.restored && restored.current !== live.runKey && direct && stoppedStep(bridge) && workflowPaused(bridge.workflowProgress, live, true)) {
+      restored.current = live.runKey;
+      executionSaid(session.current, spoken.current?.language ?? interfaceLanguage);
     }
     const followed = watch.current;
     if (!followed || followed.scope !== session.current) return;
@@ -2132,11 +2145,11 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         if (!sequence && phase === 'COMPLETED' && view.final) { offerNextSteps(followed.scope, language, (language, c) => { const did = executionConfirmation(live, language);
           // What the record still asks of the owner (an allowance that remains) is part of the status sentence: said beside the other one too.
           return [did ?? status(language), did ? (live.evidence?.attention ?? []).map(item => translate(language, item)) : [c.finished], explorer(language)]; }); return; }
-        const startNew = view.final && Boolean(bridge.startNewWorkflow);
+        const startNew = view.final && Boolean(bridge.startNewWorkflow), again = stoppedStep(bridge);
         // KAN-158: why the step was not sent, as its record proves it, in place of the general sentence.
         const why = sequence && live.steps.some(step => step.operations.some(operation => operation.state === 'not-submitted' && operation.reason)) ? projectLiveExecutionResult(live).notes.at(-1) : undefined;
         say(followed.scope, language, (language, c) => [why ? translate(language, '{0}. {1}', translate(language, view.label), translate(language, why.text, ...why.args)) : status(language), { ...sequence ? { notes: [c.stepStopped(sequence.current, sequence.total)] } : startNew ? { notes: [c.finished] } : {},
-          ...startNew ? { options: [c.startNew] } : {}, ...pages.length ? { explorer: explorer(language) } : {} }]);
+          ...again || startNew ? { options: [...again ? [c.review] : [], ...startNew ? [c.startNew] : []] } : {}, ...pages.length ? { explorer: explorer(language) } : {} }]);
         return;
       } else if (phase === 'RECONCILING') {
         if (whole || live.bridgeSettles) say(followed.scope, language, language => status(language), 'flofi', { executionNotice: true });

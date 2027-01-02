@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { SOLANA_MAINNET_TRANSFER } from '@defi-workflow-engine/action-registry';
-import { associatedTokenAddress, fromBase64, parseMessageV0, parseTransaction, serializeMessageV0, serializeSignedTransaction, serializeTransaction, toBase64, u64Bytes,
+import { associatedTokenAddress, compileMessageV0, decompileMessageV0, fromBase64, parseMessageV0, parseTransaction, serializeMessageV0, serializeSignedTransaction, serializeTransaction, toBase64, u32Bytes, u64Bytes,
   type LookupTables, type SolanaInstruction } from './solana.js';
 import { LIGHTHOUSE_PROGRAM } from './solana-wallet-change.js';
 import { decodeLighthouseAssertion } from './solana-wallet-guard.js';
@@ -39,6 +39,21 @@ export function applyMockedPhantomLighthouseGuards(unsignedBase64: string, guard
   const appended = mockedPhantomGuardInstructions(owner, guard).map(ix => ({ programIdIndex: n, accounts: [indexOf(ix.accounts[0]!.pubkey)], data: ix.data }));
   const changed = serializeMessageV0({ ...parsed, header: [parsed.header[0], parsed.header[1], parsed.header[2] + 1], staticKeys: [...parsed.staticKeys, LIGHTHOUSE_PROGRAM],
     instructions: [...parsed.instructions.map(ix => ({ ...ix, accounts: ix.accounts.map(shift) })), ...appended] });
+  return toBase64(signatures.length === 1 ? serializeTransaction(null, changed) : serializeSignedTransaction(signatures.map(() => null), changed));
+}
+
+/**
+ * KAN-158: the whole of what Phantom returned for a Relay deposit on 2027-01-01, as the run recorded it: one account each, 17 and 52 bytes before the deposit, 26 and 27 after it, and the unit limit raised.
+ * The record keeps sizes, not contents. The two after it are the captured ones above; the two before it are the assertions of those exact sizes that fit a token account: its state before the deposit.
+ */
+export function applyMockedPhantomDepositGuards(unsignedBase64: string, guard: Required<MockedPhantomGuard> & { extraUnits: number; before?: readonly SolanaInstruction[]; price?: bigint }): string {
+  const { signatures, message } = parseTransaction(fromBase64(unsignedBase64, 2048)), parsed = parseMessageV0(message), owner = parsed.staticKeys[0]!;
+  const [limit, price, ...rest] = decompileMessageV0(parsed, {}), units = new DataView(limit!.data.buffer, limit!.data.byteOffset).getUint32(1, true) + guard.extraUnits;
+  const meta = [{ pubkey: guard.tokenAccount, isSigner: false, isWritable: false }];
+  const before = guard.before ?? [{ programId: LIGHTHOUSE_PROGRAM, accounts: meta, data: Uint8Array.from([10, 4, 3, 2, ...u64Bytes(guard.tokenAmountAtLeast), 4, 3, 0, 0, 8]) },
+    { programId: LIGHTHOUSE_PROGRAM, accounts: meta, data: Uint8Array.from([6, 4, 3, 1, ...u64Bytes(165n), 0, 3, 1, 0, 8, ...new Uint8Array(32).fill(7), 0, 0xa5, 0x01]) }];
+  const changed = serializeMessageV0(compileMessageV0(owner, [{ ...limit!, data: Uint8Array.from([2, ...u32Bytes(units)]) }, guard.price === undefined ? price! : { ...price!, data: Uint8Array.from([3, ...u64Bytes(guard.price)]) },
+    ...before, ...rest, ...mockedPhantomGuardInstructions(owner, { ...guard, tokenAmountAtLeast: 0n })], parsed.blockhash, {}));
   return toBase64(signatures.length === 1 ? serializeTransaction(null, changed) : serializeSignedTransaction(signatures.map(() => null), changed));
 }
 

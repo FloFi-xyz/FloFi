@@ -9025,6 +9025,7 @@
         "apps/reference-dapp/src/domain/bridge-authoring.ts",
         "apps/reference-dapp/src/domain/bridge-estimate.ts",
         "apps/reference-dapp/src/domain/bridge-failure.ts",
+        "apps/reference-dapp/src/domain/bridge-fee-authorization.ts",
         "apps/reference-dapp/src/domain/bridge-review-recovery.ts",
         "apps/reference-dapp/src/domain/bridge-selection.ts",
         "apps/reference-dapp/src/domain/bridge-swap-authoring.ts",

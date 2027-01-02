@@ -31,7 +31,7 @@ import { AppliedSlippageControls, appliedSlippageMessage, PriceDifferenceInput, 
 import { appliedSlippageCommand, sameStepContent } from '../domain/applied-slippage';
 import { AssetSearch } from './asset-search';
 import { SolanaVerifiedAssetSearch } from './solana-verified-asset-search';
-import { PendingExecutionNote } from './execution-concurrency-notes';
+import { PendingExecutionNote, SolanaWalletGuardNote } from './execution-concurrency-notes';
 import type { DiscoveryCandidate } from '../server/universal-router/discovery';
 import { walletNonceMessage } from '../domain/wallet-nonce';
 import { floFiWalletMessage } from '../wallet/flofi-signing';
@@ -528,7 +528,7 @@ export function UniversalBridgePanel({ view, prepare }: { view: 'simulate' | 'ex
         <p>{tr('Checking status reads the recorded operation. No transaction is sent.')}</p></>}
       {record.attempts.length > 0 && <ol aria-label={tr('Source transactions')}>{record.attempts.map(a => <li key={a.attemptId}>{tr(a.step === 'APPROVAL' ? 'Approval' : a.step === 'UNWRAP' ? 'Unwrap' : 'Bridge deposit')}:
         {' '}{tr(a.state.toLowerCase().replaceAll('_', ' '))}{a.transactionHash && <> · <a href={explorer(record.review.route.sourceChain, a.transactionHash)} target="_blank" rel="noreferrer">{tr('view transaction')}</a></>}
-        {a.note ? ` · ${tr(message(a.note) ?? a.note)}` : ''}</li>)}</ol>}
+        {a.note ? ` · ${tr(message(a.note) ?? a.note)}` : ''}{a.ecosystem === 'SOLANA' && <SolanaWalletGuardNote guard={a.walletGuard ?? undefined}/>}</li>)}</ol>}
       {record.source && <p>{tr('Deposit confirmed on')} {net(record.source.chainId)}{tr(record.source.final ? ' (final)' : '')}: {inp(record.source.ownerDebit)}.</p>}
       {record.verdict === 'PENDING' && !record.destination && record.lastHint?.status === 'FILLED' && record.error !== 'UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS' &&
         <p role="status">{reportedDeliveryAwaitsFinality(record) ? tr(REPORTED_DELIVERY_FINALITY_LABEL, net(record.review.route.destinationChain))

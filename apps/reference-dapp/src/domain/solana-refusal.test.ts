@@ -30,6 +30,13 @@ describe('Solana refusal reasons (Build 003)', () => {
     // The production records predate the field: they cannot tell a fee change from another change, so they keep the general reason.
     expect(solanaNotSubmittedReason('SOLANA_TRANSFER_TRANSACTION_CHANGED', PRODUCTION)?.text).toMatch(DIFFERENT);
   });
+  it('KAN-158: with a fee inside the authorized maximum it names what was added, also of a program the reviewed transaction uses; above it, the fee', () => {
+    const limit = (maximumFeeLamports: string) => ({ maximumFeeLamports, baseFeeLamports: '5000' }), change: SolanaWalletChange = { ...PRODUCTION, otherInstructionsPreserved: true };
+    expect(solanaNotSubmittedReason('UNIVERSAL_TRANSACTION_CHANGED', change, limit('15000'))).toEqual({ text: expect.stringMatching(/^Your wallet added \{0\} instruction\(s\) from \{1\}/), args: ['2', expect.stringContaining('Lighthouse')] });
+    const token = { ...change, added: [...PRODUCTION.added.slice(0, 4), { index: 4, programId: TOKEN, accounts: 3, dataBytes: 9 }] };
+    expect(solanaNotSubmittedReason('UNIVERSAL_TRANSACTION_CHANGED', token, limit('15000'))).toMatchObject({ text: expect.stringMatching(/^Your wallet added \{0\} instruction/), args: ['1', expect.any(String)] });
+    expect(solanaNotSubmittedReason('UNIVERSAL_TRANSACTION_CHANGED', change, limit('8000'))?.text).toMatch(/^Your wallet raised the network fee to \{0\}, above the \{1\} you authorized/);
+  });
   it('names who pays or signs, changed instructions and unverifiable additions; anything else keeps the general reason', () => {
     expect(solanaNotSubmittedReason('JUPITER_TRANSACTION_CHANGED', { ...PRODUCTION, otherInstructionsPreserved: true, feePayerChanged: true })?.text)
       .toMatch(/^Your wallet changed who pays for or signs the transaction/);

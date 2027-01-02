@@ -4,7 +4,8 @@
  * BUILD-FLOFI-UX-REFINEMENT-HISTORY-001 (workstream B): a historical execution opens on a simple financial receipt — the operation and its outcome,
  * when, what was sent and received, network, protocol, known network cost, wallet, steps and where to verify the transaction. Read-only and
  * presentation only (`projectExecutionReceipt`); the run view shows no other section (V2 UX cleanup 001: no Technical details in the public UI). It starts
- * nothing: the only action besides the explorer link is the existing "Open current execution" of a run that is still the current one.
+ * nothing: besides the explorer link, "Open current execution" of a run that is still the current one, and (KAN-158) for a request that was never sent the link to the
+ * conversation that keeps its workflow, where its step gets a fresh Review.
  */
 import { TokenAmountText } from '../token-amount-text';
 import { useLocale } from '../../i18n/locale';
@@ -35,6 +36,9 @@ export function ReceiptDetails({ rows }: { rows: readonly ReceiptValue[] }) {
     <dl className="execution-receipt-facts">{details.map(row => <div key={`${row.label}:${row.value}`}><dt>{t(row.label, ...row.args ?? [])}</dt><dd><Amount row={row}/></dd></div>)}</dl></details>;
 }
 
+/** KAN-158: a saved request that was never sent, of a workflow that can be opened again. Nothing uncertain, sent or failed is ever continued from here. */
+export const resumableRecord = (view: DashboardRunView): boolean => !view.current && view.status === 'Transaction not submitted' && !view.run.needsObservation && Boolean(view.run.workflowId);
+
 export function TransactionLink({ link }: { link: ReceiptLink }) {
   const { t } = useLocale();
   if (!link.explorer) return null;
@@ -43,13 +47,15 @@ export function TransactionLink({ link }: { link: ReceiptLink }) {
     <span className="sr-only"> ({t('opens in a new tab')})</span></a>;
 }
 
-export function ExecutionReceipt({ view, execute }: { view: DashboardRunView; execute(): void }) {
+export function ExecutionReceipt({ view, execute, conversation = null }: { view: DashboardRunView; execute(): void; /** The conversation that keeps this run's workflow. */ conversation?: string | null }) {
   const { t, language } = useLocale();
   const receipt = projectExecutionReceipt(view);
   // An operation's name is a catalog word; a workflow's name is the owner's own and is never translated (flofi-frontend-ux review).
   const title = receipt.titleIsAction ? t(receipt.title) : receipt.title;
   const when = receiptDate(receipt.at, language === 'PT' ? 'PT' : 'EN');
   const sent = receipt.values.filter(row => ['You sent', 'You supplied', 'Configured amount'].includes(row.label));
+  // A page of its own: the address of a conversation is read once per document (`appv2/shell.tsx`).
+  const resume = conversation && resumableRecord(view) ? `/app?c=${encodeURIComponent(conversation)}` : null;
   const results = receipt.values.filter(row => !sent.includes(row) && !row.detail);
   return <section className="panel execution-receipt" aria-labelledby="execution-receipt-title" data-tone={receipt.tone} data-steps={receipt.steps.length || 1}>
     <header className="execution-receipt-head">
@@ -64,7 +70,7 @@ export function ExecutionReceipt({ view, execute }: { view: DashboardRunView; ex
     {receipt.notice && <div className="execution-receipt-notice" data-tone={receipt.tone} role="status">
       <p>{t(receipt.notice.message)}</p>
       {receipt.notice.items.length > 0 && <ul>{receipt.notice.items.map(item => <li key={item}>{t(item)}</li>)}</ul>}
-      {!view.current && receipt.tone !== 'success' && <p className="execution-receipt-readonly">{t('This saved view does not retry or continue execution.')}</p>}
+      {!view.current && !resume && receipt.tone !== 'success' && <p className="execution-receipt-readonly">{t('This saved view does not retry or continue execution.')}</p>}
     </div>}
     {receipt.values.length > 0 && <dl className="execution-receipt-amounts">
       {[...sent, ...results].map(row => <div key={`${row.label}:${row.value}`} data-observed={row.observed || undefined}>
@@ -98,10 +104,11 @@ export function ExecutionReceipt({ view, execute }: { view: DashboardRunView; ex
       {receipt.wallet && <div><dt>{t('Wallet')}</dt><dd><CopyValue value={receipt.wallet} shown={shortAddress(receipt.wallet)} label="Wallet"/></dd></div>}
       {receipt.total !== null && <div><dt>{t('Steps completed')}</dt><dd>{t('{0} of {1}', String(receipt.completed ?? 0), String(receipt.total))}</dd></div>}
     </dl>
-    {(receipt.transaction?.explorer || receipt.settlementTransaction?.explorer || view.current) && <div className="execution-receipt-actions">
+    {(receipt.transaction?.explorer || receipt.settlementTransaction?.explorer || view.current || resume) && <div className="execution-receipt-actions">
       {receipt.transaction && <TransactionLink link={receipt.transaction}/>}
       {receipt.settlementTransaction && <TransactionLink link={receipt.settlementTransaction}/>}
       {view.current && <button type="button" className="dashboard-primary" onClick={execute}>{t(view.status === 'Completed' || view.status === 'Completed with attention' ? 'View execution result' : 'Open current execution')}</button>}
+      {resume && <a className="dashboard-primary" href={resume}>{t('Continue in the chat')}</a>}
     </div>}
   </section>;
 }

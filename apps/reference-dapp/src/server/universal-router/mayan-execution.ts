@@ -23,6 +23,7 @@ import type { UniversalHttp } from './http.ts';
 import { mayanOrderMinimum } from './mayan-evm.ts';
 import * as evm from './evm-chain.ts';
 import { solanaFinalizedTransaction, solanaSimulationFailure } from './solana-chain.ts';
+import { bridgeFeeAuthorization, bridgeFeeCeiling } from '../../domain/bridge-fee-authorization.ts';
 import type { ProviderStatusHint } from './relay-provider.ts';
 import type { DestinationDelivery, RefundRecord, SolanaReviewSource, UniversalReview } from './types.ts';
 import { assertMayanDeployments, MAYAN_EVM_FAST_MCTP, MAYAN_CCTP, MAYAN_FAST_MCTP_PROGRAM, MAYAN_PROGRAM_PIN, MAYAN_SOURCE_USDC, mayanDestination, mayanDirectMessage,
@@ -32,6 +33,11 @@ const fail = (code: string, cause?: unknown): never => { throw new Error(code, c
 const SPL = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
 /** Measurement ceiling for the four Mayan instructions (ATA, transfer, ledger, CCTP burn); the reviewed limit is the measured use plus margin. */
 const MEASURE_UNITS = 600_000;
+/** The reviewed fee of a direct deposit (two signatures) and the most it authorizes. Only where the owner signs first: a message another key already signed cannot change at all. */
+export function mayanDirectFees(units: number, computeUnitPrice: string, spare: bigint, signsAfterWallet: boolean): { fee: bigint; maximumFee: bigint } {
+  const fee = BigInt(estimateFee(units, computeUnitPrice, '10000'));
+  return { fee, maximumFee: signsAfterWallet ? bridgeFeeCeiling(BigInt(estimateFee(MEASURE_UNITS, computeUnitPrice, '10000')), fee, spare) : fee };
+}
 export const MAYAN_DELIVERY_PROOF = 'MAYAN_CCTP_V2_V1' as const;
 
 export type MayanReviewFields = { readonly messageAccount: string; readonly ledger: string; readonly randomKey: number; readonly redeemFee: string };
@@ -76,7 +82,7 @@ export function mayanIntentOf(review: UniversalReview): MayanSigningReview {
     minimum: terms.minimum, redeemFee: terms.redeemFee, maxFee: terms.maxFee, ...terms.destination === 'eip155:8453' ? {} : { destination: terms.destination },
     ...'order' in terms && terms.order ? { order: terms.order } : {},
     computeUnitLimit: src.computeUnitLimit,
-    ...src.computeUnitPrice !== '0' ? { computeUnitPrice: src.computeUnitPrice } : {}, message: src.message, ...m.signsAfterWallet ? { signsAfterWallet: true as const } : {} };
+    ...src.computeUnitPrice !== '0' ? { computeUnitPrice: src.computeUnitPrice } : {}, message: src.message, ...m.signsAfterWallet ? { signsAfterWallet: true as const, authorizedFee: bridgeFeeAuthorization(src) } : {} };
 }
 
 /** Official deployments (Solana program and loader state, the destination's FastMCTP, Circle proxies and implementations, USDC) at current state. */
@@ -127,7 +133,7 @@ export async function buildMayanSolanaSource(solana: SolanaRpc, route: Universal
   const debit = balance - (after && after.data.length >= 165 ? decodeSplTokenAccount(after.data, false).amount : 0n);
   if (debit !== terms.amount || !simulated.accounts[2] || simulated.accounts[2].lamports <= 0n) fail('UNIVERSAL_SIMULATED_DEBIT_MISMATCH');
   // Two signatures (owner and message account) plus the priority fee; rent of the ledger, its token account and the CCTP message account.
-  const fee = BigInt(estimateFee(units, computeUnitPrice, '10000')), rent = ownerAccount.lamports > ownerAfter ? ownerAccount.lamports - ownerAfter : 0n;
+  const rent = ownerAccount.lamports > ownerAfter ? ownerAccount.lamports - ownerAfter : 0n, { fee, maximumFee } = mayanDirectFees(units, computeUnitPrice, ownerAccount.lamports - rent, !own);
   if (ownerAccount.lamports < fee + rent) fail('UNIVERSAL_INSUFFICIENT_SOL_FOR_FEES');
   const partial = toBase64(serializeSignedTransaction([null, own ? new Uint8Array(sign(null, message, own.privateKey)) : null], message));
   const review = { ...intent, computeUnitLimit: units, message: toBase64(message), ...own ? {} : { signsAfterWallet: true as const } };
@@ -135,11 +141,11 @@ export async function buildMayanSolanaSource(solana: SolanaRpc, route: Universal
   const source: SolanaReviewSource = { ecosystem: 'SOLANA', slot: before.slot, balance: balance.toString(), lamports: ownerAccount.lamports.toString(),
     program: { id: MAYAN_PROGRAM_PIN.id, programData: MAYAN_PROGRAM_PIN.programData, authority: MAYAN_PROGRAM_PIN.authority, deploymentSlot: MAYAN_PROGRAM_PIN.deploymentSlot },
     message: review.message, messageHash: solanaMessageHash(message), unsignedTransaction: partial, blockhash, lastValidBlockHeight, computeUnitLimit: units,
-    computeUnitPrice, estimatedFeeLamports: fee.toString(), vaultTokenCreationLamports: rent.toString(),
+    computeUnitPrice, estimatedFeeLamports: fee.toString(), maximumFeeLamports: maximumFee.toString(), vaultTokenCreationLamports: rent.toString(),
     simulation: { provenance: 'TRANSACTION_SIMULATION', method: 'simulateTransaction', slot: before.slot, unitsConsumed: simulated.unitsConsumed, orderId: route.order.orderId,
       ownerDebit: debit.toString(), notSimulated: ['DESTINATION_DELIVERY', 'SOLVER_BEHAVIOUR', 'REFUND'] },
     mayan: { messageAccount, ledger: terms.ledger, randomKey: terms.randomKey, redeemFee: terms.redeemFee.toString(), ...own ? {} : { signsAfterWallet: true as const } } };
-  return { source, networkFee: (fee + rent).toString() };
+  return { source, networkFee: (maximumFee + rent).toString() };
 }
 
 /** The exact two-slot bytes the wallet receives: the Review's message, the owner's slot empty, and the message account's signature or, when it signs last, its empty slot. */

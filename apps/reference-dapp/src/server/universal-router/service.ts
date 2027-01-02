@@ -66,6 +66,7 @@ import { assertMayanSwiftAdmission, buildMayanSwiftSource, findMayanSwiftDeliver
 import { assertLayerZeroAdmission, assertLayerZeroRoute, assertLayerZeroSourceEffects, findLayerZeroDelivery, LAYERZERO_CURSOR_STEP, LAYERZERO_SEND_GAS_BOUND, layerZeroScanUrl,
   type LayerZeroOftAdapter } from './layerzero-oft.ts';
 import { outsideQuoteNative, rankByDominance, rankByNetValue, type RouteCost, type UniversalPriceReader } from './route-economics.ts';
+import { bridgeFeeAuthorization } from '../../domain/bridge-fee-authorization.ts';
 import { provenSolanaDecision, rebroadcastSolanaTransaction, solanaHandoffWindowOpen } from '../solana-landing.ts';
 
 export * from './types.ts';
@@ -119,6 +120,7 @@ export function validateUniversalLog(bytes: Uint8Array): void {
         typeof run.owner !== 'string' || !isObject(run.workflow) || !isObject(r) || r.owner !== run.owner || r.commitment !== universalReviewCommitment(r) ||
         r.routeCommitment !== universalRouteCommitment(r.route) || r.route.depositor !== run.owner || r.route.recipient !== r.recipient ||
         r.source.ecosystem !== universalNetworkOfChain(r.route.sourceChain)?.ecosystem ||
+        r.source.ecosystem === 'SOLANA' && r.source.maximumFeeLamports !== undefined && !validFeeCeiling(r.source, r.feePolicy.networkFeeUpperBound) ||
         (run.authorization !== null && run.authorization !== r.commitment) || !(ROUTER_PHASES as readonly string[]).includes(run.phase) ||
         !Array.isArray(run.attempts) || run.attempts.length > 16 || !['PENDING', 'RECONCILED', 'DIVERGENT', 'FAILED', 'REFUNDED'].includes(run.verdict) ||
         new Set(run.attempts.map(a => a.attemptId)).size !== run.attempts.length ||
@@ -197,6 +199,9 @@ export function validateUniversalLog(bytes: Uint8Array): void {
 /** A Solana deposit FloFi proved can never land: no status, no finalized transaction, and the finalized height past its blockhash validity. */
 const expiredUnexecuted = (attempt: { ecosystem: string; state: string; note: string | null }) =>
   attempt.ecosystem === 'SOLANA' && attempt.state === 'NOT_FOUND' && attempt.note === 'UNIVERSAL_TRANSACTION_EXPIRED_NOT_EXECUTED';
+/** KAN-158: a recorded fee ceiling is at least the reviewed fee, and with the rent exactly the maximum the Review showed. */
+const validFeeCeiling = ({ maximumFeeLamports: most, estimatedFeeLamports: fee, vaultTokenCreationLamports: rent }: SolanaReviewSource, shown: string) =>
+  [most, fee, rent].every(v => typeof v === 'string' && /^(0|[1-9][0-9]{0,18})$/.test(v)) && BigInt(most!) >= BigInt(fee) && (BigInt(most!) + BigInt(rent)).toString() === shown;
 /** BUILD-NORA-002: a recorded LayerZero messaging fee: the quote and the paid amount never exceed the value sent. */
 const validMessagingFee = (m: { readonly quoted: unknown; readonly sent: unknown; readonly paid: unknown }) =>
   [m.quoted, m.sent].every(v => typeof v === 'string' && /^[1-9][0-9]*$/.test(v)) && BigInt(m.quoted as string) <= BigInt(m.sent as string) &&
@@ -688,7 +693,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     const expiresMs = Math.min(observed.getTime() + D.reviewTtlSeconds * 1000, Date.parse(route.quote.expiresAt));
     if (expiresMs <= judged.getTime()) fail('UNIVERSAL_QUOTE_EXPIRED');
     const expiresAt = new Date(expiresMs).toISOString(), commitment = universalRouteCommitment(route);
-    const networkFee = (BigInt(deposit.estimatedFeeLamports) + BigInt(deposit.vaultTokenCreationLamports)).toString();
+    const networkFee = (BigInt(deposit.maximumFeeLamports) + BigInt(deposit.vaultTokenCreationLamports)).toString();
     const artifacts = compileUniversalArtifacts({ workflow, nodeId: f.nodeId, route, routeCommitment: commitment, owner,
       payload: { ecosystem: 'SOLANA', messageHash: deposit.messageHash, programId: S.relayProgram },
       simulation: { position: { kind: 'SLOT', height: deposit.slot }, observedAt: observed.toISOString(), networkFeeUpperBound: networkFee }, expiresAt });
@@ -696,7 +701,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       program: { id: S.relayProgram, programData: S.relayProgramData, authority: program.authority, deploymentSlot: program.deploymentSlot },
       message: deposit.message, messageHash: deposit.messageHash, unsignedTransaction: deposit.unsignedTransaction, blockhash: deposit.blockhash,
       lastValidBlockHeight: deposit.lastValidBlockHeight, computeUnitLimit: deposit.computeUnitLimit, computeUnitPrice: deposit.computeUnitPrice,
-      estimatedFeeLamports: deposit.estimatedFeeLamports, vaultTokenCreationLamports: deposit.vaultTokenCreationLamports,
+      estimatedFeeLamports: deposit.estimatedFeeLamports, maximumFeeLamports: deposit.maximumFeeLamports, vaultTokenCreationLamports: deposit.vaultTokenCreationLamports,
       simulation: { provenance: 'TRANSACTION_SIMULATION', method: 'simulateTransaction', slot: deposit.slot, unitsConsumed: deposit.unitsConsumed, orderId: route.order.orderId,
         ownerDebit: deposit.ownerDebit, notSimulated: ['DESTINATION_DELIVERY', 'SOLVER_BEHAVIOUR', 'REFUND'] } };
     return finishReview({ f, workflow, owner, recipient, kind, route, considered, inputFacts, outputFacts, destination, observed, expiresAt, source, artifacts,
@@ -1785,7 +1790,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       return save(replaceAttempt({ ...record, error: 'UNIVERSAL_SUBMISSION_UNKNOWN' }, { ...a, state: 'SUBMISSION_RESULT_UNKNOWN',
         note: result.kind === 'REJECTED' ? 'UNIVERSAL_REPORTED_REJECTED_UNPROVEN' : 'UNIVERSAL_SUBMISSION_UNKNOWN' }));
     }); },
-    /** Solana: verify the reviewed bytes (or a verified Lighthouse guard) and the owner signature, persist both, then broadcast exactly once. */
+    /** Solana: verify the reviewed bytes (or them with verified Lighthouse checks around the deposit, and a fee inside the authorized ceiling: KAN-158) and the owner signature, persist both, then broadcast exactly once. */
     async submit(id: string, signedTransaction: string): Promise<UniversalRecord> { return locked(id, async () => {
       const record = await load(id), attempt = record.attempts.at(-1);
       if (isUniversalQuoteSubject(record.owner) || isUniversalQuoteSubject(record.review.recipient)) fail('UNIVERSAL_WALLET_HANDOFF_NOT_AUTHORIZED');
@@ -1798,7 +1803,8 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       try {
         // BUILD-FLOFI-MAYAN-INTEGRATION-001: a Mayan transaction carries the message account's signature beside the owner's, both over the reviewed message.
         signed = isMayan(record.review.route) && !isMayanSwift(record.review.route) ? mayanSignedTransaction(record.review, signedTransaction)
-          : verifySignedSolanaSwap({ message: src.message, owner: record.owner, ...src.mayanSwift ? { lookupTables: src.mayanSwift.lookupTables } : {} }, signedTransaction, 'UNIVERSAL');
+          : verifySignedSolanaSwap({ message: src.message, owner: record.owner, ...src.mayanSwift ? { lookupTables: src.mayanSwift.lookupTables } : {} }, signedTransaction, 'UNIVERSAL',
+            { fee: bridgeFeeAuthorization(src), placement: 'AROUND' });
         verified = true;
         if (now().getTime() >= Date.parse(record.review.expiresAt) || await blockHeight('confirmed') >= src.lastValidBlockHeight) fail('UNIVERSAL_QUOTE_STALE');
         await claimSolana('signature', signed.signature, id);
@@ -1806,7 +1812,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
         // KAN-158: once the wallet's bytes were verified, a node that did not answer is no change of the wallet's.
         const code = cause instanceof Error && CODE.test(cause.message) ? cause.message : null, failure = verified && !code?.startsWith('UNIVERSAL_') ? 'UNIVERSAL_SUBMISSION_CHECK_UNAVAILABLE' : code ?? 'UNIVERSAL_TRANSACTION_CHANGED';
         let change: SolanaWalletChange | undefined;
-        if (failure === 'UNIVERSAL_TRANSACTION_CHANGED') try { change = describeSolanaWalletChange(src.message, signedTransaction, {}); } catch { change = undefined; }
+        if (failure === 'UNIVERSAL_TRANSACTION_CHANGED') try { change = describeSolanaWalletChange(src.message, signedTransaction, src.mayanSwift?.lookupTables ?? {}); } catch { change = undefined; }
         return save(replaceAttempt(deauthorized(record, failure), { ...a, state: 'CANCELLED', note: failure, ...change ? { walletChange: change } : {} }));
       }
       const submitting = await save(replaceAttempt(transition({ ...record, error: null }, 'SOURCE_SUBMITTED'),

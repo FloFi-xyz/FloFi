@@ -45,6 +45,12 @@ describe('Run Details reuses the UX-005 execution and evidence truth', () => {
     if (mode === 'unresolved') expect(html).toContain('Unresolved');
     noTechnical(html);
   });
+  it('KAN-158: a request that was never sent leads back to the conversation that keeps its workflow; without one, and for anything sent or unknown, it does not', () => {
+    const conversation = `cnv_${'a'.repeat(26)}`, way = `href="/app?c=${conversation}"`, readOnly = 'This saved view does not retry or continue execution.';
+    const declined = render('declined', { conversation }); expect(declined).toContain(way); expect(declined).toContain('Continue in the chat'); expect(declined).not.toContain(readOnly);
+    expect(render('declined')).not.toContain('/app?c='); expect(render('declined')).toContain(readOnly);
+    for (const mode of ['failed', 'unresolved', 'completed', 'bridge-pending', 'partial'] as const) expect(render(mode, { conversation }), mode).not.toContain(way);
+  });
   it('restoration alone is never stated as recovery or reconciliation', () => {
     const restored = render('restored'), recovered = render('recovered');
     expect(restored).not.toContain('>Recovered<'); expect(restored).not.toContain('>Reconciled<');

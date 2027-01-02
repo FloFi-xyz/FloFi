@@ -16,6 +16,9 @@ import type { DashboardDetailResponse, DashboardRun, DashboardSnapshot } from '.
 import { DashboardView, type DashboardPresentation, type OpenWorkflow } from './dashboard-view';
 import { WALLET_PROOF_CHANGED } from '../../domain/wallet-proof-events';
 import { RunDetailView } from './run-detail-view';
+import { resumableRecord } from './execution-receipt';
+import { conversationOfWorkflow } from '../../app/conversation-action';
+import { useProductBootstrap } from '../../state/product-bootstrap';
 import { announceProof } from '../../state/session-status';
 import { forgetOverview, peekOverview, rememberOverview } from '../../state/dashboard-overview';
 import { dropEarly, readEarly } from '../../state/early-reads';
@@ -247,7 +250,16 @@ export function DashboardWorkspace({ workflowName, progress, recovery, wallet, h
   const localHistory = ownCurrentRun && visibleCurrent?.run.provenance === 'LOCAL' && (visible?.response?.connection === 'NOT_CONFIGURED' || visible?.response?.connection === 'NOT_FOUND');
   const detailView = isCurrent ? currentDisposition === 'DELETED' || currentDisposition === null ? null : ownedCurrent
     : historical ?? (localHistory ? { ...visibleCurrent, current: false } : null);
-  if (runId) return <RunDetailView view={detailView} detail={ownedDetail} loading={loading} restoring={restoring}
+  // KAN-158: where a saved request that was never sent goes on: the person's own conversation that keeps its workflow. A read, asked for only then; without one, the receipt says what it said.
+  const resumes = detailView && resumableRecord(detailView) ? detailView.run.workflowId : null, { conversationScope } = useProductBootstrap();
+  const [kept, setKept] = useState<{ readonly workflowId: string; readonly conversation: string } | null>(null);
+  useEffect(() => {
+    if (!resumes) return;
+    let active = true;
+    void Promise.resolve().then(() => conversationOfWorkflow(resumes, conversationScope ?? undefined)).then(found => { if (active && found.ok && found.value) setKept({ workflowId: resumes, conversation: found.value }); }, () => undefined);
+    return () => { active = false; };
+  }, [resumes, conversationScope]);
+  if (runId) return <RunDetailView conversation={kept && kept.workflowId === resumes ? kept.conversation : null} view={detailView} detail={ownedDetail} loading={loading} restoring={restoring}
     connection={!account ? 'DISCONNECTED' : visible?.response?.connection ?? null}
     back={() => navigate(runReturnPath())} backLabel={returnTo && (returnTo === '/app/workflows' ? ' Back to Your workflows' : ' Back to Dashboard')} build={build} execute={execute} refresh={() => refresh(value => value + 1)}
     {...history ? { history: { change: history.change(runId), changed: disposition => historyChanged(runId, disposition) } } : {}}/>;
