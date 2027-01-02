@@ -48,7 +48,7 @@ import { solanaLendingSentence } from './solana-lending-commands';
 import { holdingAmount, holdingOption, lendingAmountForm, lendingAmountFormWritten, lendingCopy, lendingAssetsWritten, lendingExactWritten, lendingHoldings, lendingMarketWords, lendingProtocolsWritten, positionsFor,
   solanaLendingCodeText, lendingFullRepayMinimum,
   solCollateralPositions, type CopilotLendingFacts, type CopilotLendingRead, type LendingHolding } from './solana-lending-copilot';
-import { purchaseBeside } from './funds-ask';
+import { buysWith, purchaseBeside } from './funds-ask';
 
 /**
  * BUILD-COPILOT-001: the deterministic boundary between an untrusted AI intent and the existing authoring path.
@@ -750,33 +750,43 @@ export const amountQuote = (g: Grounding, value: string | null): string | null =
 /**
  * BUILD-FLOFI-AI-ORCHESTRATION-001: "$100 of my ETH", "100 dollars of ETH" and "a hundred dollars" are money, never a hundred ETH: a number the person wrote only
  * as money (a currency's sign or name beside it, or in the words quoted for it) is no amount of a token that is not that money. FloFi quotes a fixed input and
- * converts nothing by itself, so the amount is asked. A stablecoin is its own money alone: "$500" may be 500 USDC, and "500 reais" never is (BUILD-FLOFI-UNIVERSAL-ONRAMP-001). Nor is the figure of a
- * purchase that is another call of this answer, however it was written, unless the message writes it with the token too ("500 reais, and supply 500 USDC").
+ * converts nothing by itself, so the amount is asked. A stablecoin is its own money alone: "$500" may be 500 USDC, and "500 reais" never is (BUILD-FLOFI-UNIVERSAL-ONRAMP-001).
  */
 function moneyNotTokens(g: Grounding, value: string): boolean {
   if (!g.spends || !typedTurn(g)) return false;
   const found = g.spendsOn && g.spendsOn !== 'OTHER' ? lookupAsset(networkOfCopilot(g.spendsOn).key, g.spends) : null;
   const symbol = found?.kind === 'FOUND' ? found.identity.symbol : g.spends;
   const own = found?.kind === 'FOUND' && found.identity.address && canonicalStablecoin(found.identity.chain, found.identity.address, found.identity.decimals) || /usd/i.test(symbol) ? 'USD' : /eur/i.test(symbol) ? 'EUR' : /brl|brs/i.test(symbol) ? 'BRL' : null;
-  if (purchaseBeside(g.beside)?.amount === canonicalDecimal(value) && !figuresOf(g.text, canonicalDecimal(value)).some(match => match[2] && tokenNamed(g.spends!, g.spendsOn ?? null, match[2], g.lexicon ?? []))) return true;
   /** Another money than the token's own. For one that is no money's, any is. */
-  const other = (currency: string | null): boolean => currency !== null && currency !== own, SIGN: Readonly<Record<string, string>> = { 'us$': 'USD', $: 'USD', 'r$': 'BRL', '€': 'EUR', '£': 'GBP' };
-  const written = [...withoutIdentifiers(g.text).matchAll(/(us\$|r\$|[$€£])?\s*(?<![\p{L}\d.,])(\d(?:[\d.,]*\d)?)(?:\s*(\p{L}+))?/giu)].filter(match => amountReadings(match[2]!).includes(canonicalDecimal(value)));
-  // The word after the figure says more than the sign before it: "$500 reais", "$50 EURC". "100 real USDC" is real USDC.
-  const money = (sign: string | undefined, word: string | undefined) => { const named = own !== null && word?.toLowerCase() === 'real' ? null : fiatReference(word);
-    return own !== null && word?.toUpperCase() === symbol.toUpperCase() ? null : named ?? (sign === undefined ? null : SIGN[sign.toLowerCase()]!); };
-  if (written.length) return written.every(match => other(money(match[1], match[3])));
+  const other = (currency: string | null): boolean => currency !== null && currency !== own, written = figuresWritten(g.text, value, g.spends, g.spendsOn ?? null, g.lexicon);
+  if (written.length) return written.every(({ money, token }) => !(own !== null && token) && other(money));
   const said = g.typed?.amountSaid;
-  const sign = said === undefined ? undefined : /us\$|r\$|[$€£]/i.exec(said)?.[0];
-  return said !== undefined && (sign !== undefined && other(SIGN[sign.toLowerCase()]!) || said.split(/[^\p{L}]+/u).some(word => other(fiatReference(word))));
+  return said !== undefined && (other(signMoney(/us\$|r\$|[$€£]/i.exec(said)?.[0])) || said.split(/[^\p{L}]+/u).some(word => other(fiatReference(word))));
 }
+const signMoney = (sign: string | undefined): string | null => sign === undefined ? null : sign === '£' ? 'GBP' : fiatReference(sign);
+/**
+ * Each place where the message writes this figure: the money right beside it, and whether the token's name comes right after it. The word after a figure says more than a sign ("$500 reais"), and a sign may
+ * come after it too ("100€", "100 R$"). "100 real USDC" is real USDC; "100 real" is money.
+ */
+function figuresWritten(text: string, value: string, asset: string | null, network: CopilotNetwork | null, lexicon: readonly LexiconEntry[] = []): readonly { readonly money: string | null; readonly token: boolean }[] {
+  const symbol = asset === null ? null : (knownToken(asset, network) ?? asset).toUpperCase(), wanted = canonicalDecimal(value);
+  const names = (word: string | undefined) => word !== undefined && asset !== null && fiatReference(word) === null && (word.toUpperCase() === symbol || !exactToken(asset) && tokenNamed(asset, network, word, lexicon));
+  return [...withoutIdentifiers(text).matchAll(/(?:(us\$|r\$|[$€£]|(?<![\p{L}\d])(?:brl|eur|usd))\s*|(?<![\p{L}\d.,]))(\d(?:[\d.,]*\d)?)(?=(?:\s*(us\$|r\$|[$€£])(?![\p{L}\d]))?(?:\s*(\p{L}[\p{L}\d]*))?(?:\s+(\p{L}[\p{L}\d]*))?)/giu)].filter(match => amountReadings(match[2]!).includes(wanted))
+    .map(([, before, , after, word, next]) => { const real = word?.toLowerCase() === 'real' && names(next); return { money: (real || !word ? null : fiatReference(word) ?? fiatReference(`${word} ${next ?? ''}`)) ?? signMoney(after) ?? signMoney(before), token: real || names(word) }; });
+}
+/** Whether the message writes this figure with the token's own name ("500 USDC"), wherever else it writes it. */
+export const writtenWithToken = (text: string, value: string, asset: string | null, network: CopilotNetwork | null, lexicon: readonly LexiconEntry[] = []): boolean => figuresWritten(text, value, asset, network, lexicon).some(({ token }) => token);
+/** Whether the message writes this figure as dollars, wherever else it writes it. */
+export const writtenInDollars = (text: string, value: string): boolean => figuresWritten(text, value, null, null).some(({ money }) => money === 'USD');
+/** Whether an amount of this token is written only as another money ("R$ 500" of USDC). */
+export const writtenAsOtherMoney = (text: string, value: string, asset: string, network: CopilotNetwork | null): boolean => moneyNotTokens({ text, spends: asset, spendsOn: network, typed: {}, carried: new Set(), policy: { language: 'EN', networkDefaults: false, catalog: true } }, value);
 /**
  * BUILD-FLOFI-UFA-003: whether the message writes this figure as dollars alone: "$50 of SOL", "50 dólares de SOL com USDC". Then it is a value, also where the token it is paid with is a dollar one.
  * "$50 USDC" is fifty USDC.
  */
 export function writtenAsDollars(text: string, value: string): boolean {
   const written = [...withoutIdentifiers(text).matchAll(/(us\$|r\$|[$€£])?\s*(?<![\p{L}\d.,])(\d(?:[\d.,]*\d)?)(?:\s*(\p{L}[\p{L}\d]*))?/giu)].filter(match => amountReadings(match[2]!).includes(canonicalDecimal(value)));
-  return written.length > 0 && written.every(match => fiatReference(match[3]) === 'USD' || /^(?:us)?\$$/i.test(match[1] ?? '') && !/^(?:[A-Z][A-Z0-9]{2,}|usd[a-z])$/.test(match[3] ?? ''));
+  return written.length > 0 && written.every(match => fiatReference(match[3]) === 'USD' || fiatReference(match[3]) === null && /^(?:us)?\$$/i.test(match[1] ?? '') && !/^(?:[A-Z][A-Z0-9]{2,}|usd[a-z])$/.test(match[3] ?? ''));
 }
 /** Whether the message writes this figure as an amount of a token: of the one that is spent, of a dollar token or of a network's own coin. "30 USDC" is no value in dollars. */
 export const writtenAsToken = (text: string, value: string, asset: string | null): boolean => figuresOf(text, canonicalDecimal(value))
@@ -2212,7 +2222,7 @@ function writtenAssetsKept(action: CopilotAction, g: Grounding): CopilotAction {
     // "50 dólares em ETH, pagando com USDC": the currency says how much, and the token they pay with is written too.
     // "Deposit 500 reais and put it in Aave": the money was the funding's, which another call of this answer is, and says nothing of what the step spends.
     const currency = fiatReference(written);
-    if (currency) { if ((!typed || !symbolNamed(text, typed)) && !(g.beside ?? '').includes(`"currency":"${currency.toLowerCase()}"`)) out = { ...out, [key]: written }; continue; }
+    if (currency) { if ((!typed || !symbolNamed(text, typed)) && !(key !== 'outputAsset' && buysWith(currency) && purchaseBeside(g.beside)?.currency === currency.toLowerCase())) out = { ...out, [key]: written }; continue; }
     if (network === null || network === 'OTHER') continue;
     const identity = (value: string) => { const found = lookupAsset(networkOfCopilot(network).key, value); return found?.kind === 'FOUND' ? found.identity.symbol : null; };
     const known = identity(written);

@@ -29,7 +29,7 @@ import { isEmptyDraft, type Workflow } from './initial-workflow';
 import { lendingDetails } from './lending-authoring';
 import { workflowSteps, type WorkflowStep } from './workflow-steps';
 import { editCommandFor, removeCommandFor } from './workflow-edits';
-import { COINS_OF, COPILOT_AUTHORING_COMMANDS, COPILOT_NETWORK_LABEL, COPILOT_POOLS, addressesWritten, amountInWords, amountQuote, amountReadings, amountsBesideShare, writtenAsDollars, writtenAsToken, checkedAmount, requestAssetLeftOut, writesAmount, writtenInstead, canonicalDecimal, copilotRejection, groundedAddress, groundedAmount, goalTokenLeft, groundedSigned, liquidityUnits, mentionedNetworks,
+import { COINS_OF, COPILOT_AUTHORING_COMMANDS, COPILOT_NETWORK_LABEL, COPILOT_POOLS, addressesWritten, amountInWords, amountQuote, amountReadings, amountsBesideShare, writtenAsDollars, writtenAsOtherMoney, writtenAsToken, writtenInDollars, writtenWithToken, checkedAmount, requestAssetLeftOut, writesAmount, writtenInstead, canonicalDecimal, copilotRejection, groundedAddress, groundedAmount, goalTokenLeft, groundedSigned, liquidityUnits, mentionedNetworks,
   nativeAssetNetwork, networkSaid, oneToken, percentWritten, protocolsSpelled, tokenNamed, planCopilotActions, proposalFromPlan, SELF_RECIPIENT, writtenPayments, type CarriedField, type CopilotOutcome, type Grounding, type SwapSource, type WrittenPayment,
   lendingWordsKeep, type LendingChoice } from './copilot-authoring';
 import { SOLANA_LIQUIDITY_DEFAULT_SLIPPAGE, solanaLiquidityDetails, type SolanaLiquidityInput } from './solana-liquidity-authoring';
@@ -131,7 +131,7 @@ import { answerReadOnly, readOnlyQuestion, type ReadOnlyQuestion } from './assis
 import { actionDiff, ADAPTATION_LIMITS, clarifiedAdaptation, confirmedAdaptation, correctionAdaptation, correctionCue, fieldsOfAction, inferredUse, mergeAdaptations, messageLanguage,
   NO_ADAPTATION, proposalReadings, type Adaptation, type AdaptationEvent, type LearningObservation, type ProposalReading, type ReadingField,
   type ReadingFields } from './copilot-adaptation';
-import { purchasable, purchaseBeside } from './funds-ask';
+import { mayDeliver, purchaseBeside } from './funds-ask';
 
 /**
  * BUILD-COPILOT-002: the conversation engine. Pure: no React, no network, no wallet, no execution. It keeps a bounded
@@ -361,6 +361,7 @@ export type CopilotEnvironment = {
    * contact's, so the send does not ask what it is. An answer of the model that corrects one call names only that one, so a surface keeps this from the first.
    */
   readonly beside?: string;
+  /** The purchase with money it asked for comes after the change of the plan, which then is of what the wallet holds (`besidePurchase`). */ readonly boughtAfter?: true;
   /** BUILD-FLOFI-AUTOMATION-COMPLETE-001: the plan on screen as an automation repeats it, read by the surface right before a RECURRING_PLAN is answered. Absent: this surface repeats none. */
   readonly plan?: import('./automation-rules').RulePlan;
   /** Enables grounding of relative amounts only, never a signer or recipient. */
@@ -3942,12 +3943,13 @@ function finished(turn: PendingTurn, result: CopilotResultV2, env: CopilotEnviro
     if (instead) return instead;
   }
   let intent: CopilotIntentV2;
-  const typed = env.agent ? agentTypedOf(result.typed) : null;
+  let typed = env.agent ? agentTypedOf(result.typed) : null;
   const discarded = (code: string): Result => tallied({ reply: withDraftReminder(reply('FAILED', failureText(code, language), { code }), rollback, language), next: rollback }, env);
   try { intent = parseAgentIntent(withoutRecipientMarker(result.intent), typed ?? undefined); }
   catch (cause) { return discarded(isCopilotIntentError(cause) && cause.message === TOO_MANY_ACTIONS ? cause.message : 'COPILOT_INTENT_INVALID'); }
+  if (typed) ({ intent, typed } = besidePurchase(intent, typed, turn.state.segment.at(-1) ?? '', env));
   // An agent's other requests (several steps, an edit, a goal) are read as typed: "buy" in the message is no template of one swap for them.
-  const conflict = typed && !(intent.kind === 'ACTION' && (intent.action.type === 'SWAP' || intent.action.type === 'BRIDGE')) ? null
+  const conflict = typed && (purchaseBeside(env.beside) || !(intent.kind === 'ACTION' && (intent.action.type === 'SWAP' || intent.action.type === 'BRIDGE'))) ? null
     : purchaseIssue(turn.state.segment.at(-1) ?? '', preferred ?? intent.language, env, intent, ...typed ? [{ tokens: [...turn.state.market?.list ?? [], ...turn.state.market?.focus ?? []] }] : []);
   if (conflict) return terminal(turn.state, reply('CLARIFICATION', conflict, { code: 'COPILOT_PURCHASE_CLARIFICATION' }), conflict);
   const held = turn.before.batchQuestion;
@@ -4384,17 +4386,31 @@ function resumed(pending: PendingTurn, after: CopilotConversation): PendingTurn 
   return { ...pending, before, state: { ...before, draft: null, segment, ledger: { ...after.ledger ?? ledger ?? EMPTY_LEDGER, turns: Math.max(after.ledger?.turns ?? 0, ledger?.turns ?? 0) }, ...recipientMasks ? { recipientMasks } : {} } };
 }
 /**
- * BUILD-FLOFI-UNIVERSAL-ONRAMP-001: "buy 500 reais of USDC and put it all in Aave": "all" is of what was bought, which has not arrived. A share of what the wallet holds is not it, so the amount is asked. A
- * share of another token, a value in dollars and what an earlier step delivers stay as they were said.
+ * BUILD-FLOFI-UNIVERSAL-ONRAMP-001: a request beside a purchase with money, without what belongs to the purchase. "Deposit 500 reais and put it all in Aave": the 500 is the money paid, and "all" is of what
+ * was bought, which has not arrived and nobody knows how much it is. Neither is an amount of the step, so it is asked, now or after another question. Taken out once, here, so that one step, several, an edit
+ * and every later answer read the same. What the message writes with the token itself ("500 USDC"), a share of something no purchase delivers, and what an earlier step delivers stay as they were said.
  */
-function withoutPurchaseShare(typed: AgentTyped, intent: CopilotIntentV2, beside: string | undefined): AgentTyped {
-  if (!purchaseBeside(beside)) return typed;
-  const bare = <T extends AgentStep>(step: T, asset: string | null): T => { if (!step.share || step.ofStep || !purchasable(asset)) return step; const { share: _share, ...rest } = step; void _share; return rest as T; };
-  const actions = intent.kind === 'ACTION' || intent.kind === 'INSERT' ? [intent.action] : intent.kind === 'COMPOSITION' ? intent.actions : [];
-  return { ...typed, ...typed.steps ? { steps: typed.steps.map((step, at) => bare(step, actions[at] ? inputAssetOf(actions[at]) : null)) } : {}, ...typed.goal ? { goal: bare(typed.goal, intent.kind === 'GOAL' ? intent.goal.source.asset : null) } : {} };
+function besidePurchase(intent: CopilotIntentV2, typed: AgentTyped, text: string, { beside, boughtAfter }: Pick<CopilotEnvironment, 'beside' | 'boughtAfter'>): { readonly intent: CopilotIntentV2; readonly typed: AgentTyped } {
+  const purchase = purchaseBeside(beside);
+  if (!purchase) return { intent, typed };
+  const paid = (value: string | null | undefined): value is string => typeof value === 'string' && purchase.amount !== null && canonicalDecimal(value) === purchase.amount;
+  const money = (value: string | null, asset: string | null, network: CopilotNetwork | null) => paid(value) && !writtenWithToken(text, value, asset, network) ? null : value;
+  const act = (action: CopilotAction): CopilotAction => action.type === 'LIQUIDITY' ? { ...action, deposits: action.deposits.filter(({ maxAmount, asset }) => money(maxAmount, asset, action.network) !== null) } : { ...action, amount: money(action.amount, inputAssetOf(action), inputNetworkOf(action)) };
+  const step = <T extends AgentStep>(given: T, asset: string | null, network: CopilotNetwork | null, taken: boolean): T => {
+    const { share, worth, amountSaid, ...rest } = given;
+    return { ...rest, ...share && (given.ofStep || boughtAfter || !mayDeliver(purchase, asset, network)) ? { share } : {}, ...worth !== undefined && (!paid(worth) || writtenInDollars(text, worth)) ? { worth } : {}, ...amountSaid !== undefined && !taken ? { amountSaid } : {} } as T;
+  };
+  const read = intent.kind === 'ACTION' || intent.kind === 'INSERT' ? [intent.action] : intent.kind === 'COMPOSITION' ? intent.actions : [], actions = read.map(act), goal = intent.kind === 'GOAL' ? intent.goal : null, held = goal ? money(goal.source.amount, goal.source.asset, goal.source.network) : null;
+  const edited = intent.kind === 'EDIT' || intent.kind === 'REPEAT' ? money(intent.changes.amount, intent.changes.inputAsset, intent.changes.network) : null, by = typed.change?.amountChange;
+  return { intent: intent.kind === 'ACTION' || intent.kind === 'INSERT' ? { ...intent, action: actions[0]! } : intent.kind === 'COMPOSITION' ? { ...intent, actions } : intent.kind === 'GOAL' ? { ...intent, goal: { ...intent.goal, source: { ...intent.goal.source, amount: held } } }
+    : intent.kind === 'EDIT' || intent.kind === 'REPEAT' ? { ...intent, changes: { ...intent.changes, amount: edited } } : intent,
+  typed: { ...typed, ...typed.steps ? { steps: typed.steps.map((given, at) => { const action = read[at], now = actions[at]; return step(given, action ? inputAssetOf(action) : null, action ? inputNetworkOf(action) : null, Boolean(action && now && action.type !== 'LIQUIDITY' && now.type !== 'LIQUIDITY' && action.amount !== now.amount)); }) } : {},
+    ...typed.goal ? { goal: step(typed.goal, goal?.source.asset ?? null, goal?.source.network ?? null, held !== (goal?.source.amount ?? null)) } : {},
+    ...typed.change ? { change: (({ amountChange, ...rest }) => ({ ...rest, ...amountChange && !(by?.unit === 'TOKEN' && paid(by.value) && !writtenWithToken(text, by.value, null, null)) ? { amountChange } : {} }))(step(typed.change, null, null, edited === null)) } : {} } };
 }
 function agentFinished(pending: PendingTurn, result: CopilotAgentResult, env: CopilotEnvironment, after: CopilotConversation | null): AgentTurnResult {
-  const agentEnv: CopilotEnvironment = { ...env, agent: true, beside: (env.beside ?? '') + askedBeside(result) };
+  const order = turnSteps(result).steps, bought = order.findIndex(step => step.kind === 'ASK' && step.ask.kind === 'ACCOUNT' && step.ask.asked.area === 'FUNDS');
+  const agentEnv: CopilotEnvironment = { ...env, agent: true, beside: (env.beside ?? '') + askedBeside(result), ...bought > order.findIndex(step => step.kind === 'PLAN') ? { boughtAfter: true } : {} };
   if (!result.ok) return finishTurn(pending, result, agentEnv);
   if ('apart' in result) return agentWords(pending, result as AgentWords, agentEnv, after);
   const { steps, lost, kinds } = turnSteps(result), [only] = steps;
@@ -4425,7 +4441,7 @@ function agentFinished(pending: PendingTurn, result: CopilotAgentResult, env: Co
   // After an ask the message stays in the history, so what became of the rest of it does too.
   const untold = (discarded: Result): Result => !after ? discarded : { ...discarded, next: { ...discarded.next, transcript: bounded([...discarded.next.transcript, { role: 'assistant', text: COPILOT_TRANSCRIPT.declined + discarded.reply.text }]) } };
   if (result.intent !== null) {
-    const typed = withoutPurchaseShare(agentTypedOf(result.typed), result.intent as CopilotIntentV2, agentEnv.beside), finished = finishTurn(turn, { ok: true, intent: result.intent as CopilotIntentV2, typed, ...result.contextKey ? { contextKey: result.contextKey } : {} }, agentEnv);
+    const typed = agentTypedOf(result.typed), finished = finishTurn(turn, { ok: true, intent: result.intent as CopilotIntentV2, typed, ...result.contextKey ? { contextKey: result.contextKey } : {} }, agentEnv);
     const again = (result.intent as { readonly kind?: unknown }).kind === 'REPEAT', resolved = finished.reply.kind === 'PROPOSAL' && (typed.placement || again) ? { ...finished, reply: { ...finished.reply, ...typed.placement ? { placement: typed.placement } : {}, ...again ? { again: true as const } : {} } } : finished;
     // A turn discarded for a changed workflow, proposal or wallet is over: nothing to correct, and its history holds no reply of this turn.
     const stale = contextChange(turn.snapshot, snapshotOf(agentEnv)) !== null || (Boolean(turn.contextKey) && result.contextKey !== undefined && result.contextKey !== turn.contextKey);
@@ -5484,7 +5500,7 @@ function newestRelative(state: CopilotConversation, asset: string | null): Relat
   return null;
 }
 /** The asset a new step spends as the user (or the model) wrote it, and the network it spends on. */
-const inputAssetOf = (action: CopilotAction): string | null => action.type === 'SWAP' ? action.inputAsset : action.type === 'LIQUIDITY' ? null : action.asset;
+export const inputAssetOf = (action: CopilotAction): string | null => action.type === 'SWAP' ? action.inputAsset : action.type === 'LIQUIDITY' ? null : action.asset;
 const inputNetworkOf = (action: CopilotAction): CopilotNetwork | null => action.type === 'BRIDGE' ? action.sourceNetwork : action.network;
 /** One token identity for comparing written references: case-insensitive and "Solana" is SOL. ETH and WETH stay distinct (FIX-04; a swap delivers native ETH). */
 const sameWrittenAsset = (a: string | null | undefined, b: string | null | undefined): boolean => {
@@ -6152,6 +6168,8 @@ function namedBatchAuthoring(intent: CopilotIntentV2, actions: readonly CopilotA
     if (clauses.length !== 1 || !share || !each && distribution !== 'SPLIT'
       || each && canonicalDecimal(share) !== amounts[0]
       || !exactShare(clauses[0]!.readings.length === 1 ? clauses[0]!.readings[0]! : amounts[0]!, share, payments.length)) return askDistribution();
+    // "Split R$ 500 between Ana and Bruno": reais, and no amount of USDC.
+    if (sends[0]?.asset && writtenAsOtherMoney(segmentText(state), clauses[0]!.readings[0] ?? amounts[0]!, sends[0].asset, network)) return question(state, m, m.stillNeeds(m.subject.transfer, [m.field.amount]), [], null);
     amounts[0] = canonicalDecimal(share);
   }
   const perPayment = sends.length === payments.length, perClause = !perPayment && sends.length === clauses.length;
@@ -6754,7 +6772,8 @@ function worthAsked({ amount, asset, network, settled }: { readonly amount: stri
   if (!env.sourceReads || !extras.typed || extras.revised || (extras.carried ?? []).includes('amount')) return null;
   const worth = typed.worth ?? (amount !== null && !typed.share && writtenAsDollars(state.segment.join('\n'), amount) ? amount : null);
   if (worth === null) return null;
-  const known = checkedAmount(worth, { text: segmentText(state), addressText: conversationWords(state, env), language, step: typed });
+  // It is a value in dollars: "50 reais" is not one.
+  const known = checkedAmount(worth, { text: segmentText(state), addressText: conversationWords(state, env), language, step: typed, spends: 'USD' });
   // "USD" and "dólares" name no coin: without them, whether the token is still among their words.
   const spoken = `${segmentText(state)}\n${conversationWords(state, env)}`.replace(/\p{L}+/gu, word => fiatReference(word) ? '' : word), named = asset !== null && fiatReference(asset) !== 'USD' && (settled || tokenNamed(asset, network, spoken, lexiconOf(state, env)));
   return { worth, unsaid: known.ok ? null : known.question, asset: named || asset === 'OTHER' ? asset : null };

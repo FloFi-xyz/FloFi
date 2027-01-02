@@ -22,21 +22,22 @@ export const FUNDS_AMOUNT = /^(?!0+(?:\.0+)?$)\d{1,9}(?:\.\d{1,2})?$/;
 export const fundsAmountSaid = (amount: string, words: readonly string[]): boolean => { const wanted = canonicalDecimal(amount);
   return words.slice(-2).some(text => (text.match(/\d(?:[\d.,]*\d)?(?!\s*%)/g) ?? []).some(token => amountReadings(token).includes(wanted)) || spokenNumbers(text).some(number => !number.percent && number.value === wanted)); };
 
-/**
- * The purchase that another call of the same answer is, from that call's own closed fields (`CopilotEnvironment.beside`), or null. What it delivers is not in the wallet yet and nobody knows how much it is,
- * so neither its money nor a share of what the wallet holds is the amount of a step that spends it.
- */
-export function purchaseBeside(beside: string | undefined): { readonly amount: string | null } | null {
+/** The purchase that another call of the same answer is, from that call's own closed fields (`CopilotEnvironment.beside`, in lower case), or null. */
+export type PurchaseBeside = { readonly amount: string | null; readonly currency: string | null; readonly network: string | null };
+export function purchaseBeside(beside: string | undefined): PurchaseBeside | null {
   for (const [text] of (beside ?? '').matchAll(/\{[^{}]*"area":"funds"[^{}]*\}/g)) {
     let call: Readonly<Record<string, unknown>>;
     try { call = JSON.parse(text) as Readonly<Record<string, unknown>>; } catch { continue; }
-    if (call.op === 'add') return { amount: typeof call.amount === 'string' && FUNDS_AMOUNT.test(call.amount) ? canonicalDecimal(call.amount) : null };
+    const field = (name: string) => typeof call[name] === 'string' ? call[name] as string : null, amount = field('amount');
+    if (call.op === 'add') return { amount: amount && FUNDS_AMOUNT.test(amount) ? canonicalDecimal(amount) : null, currency: field('currency'), network: field('network') };
   }
   return null;
 }
-const DELIVERED: ReadonlySet<string> = new Set(RAMP_PROVIDERS.flatMap(({ routes }) => routes.flatMap(({ symbol, asset }) => [symbol.toLowerCase(), asset.toLowerCase()])));
-/** Whether a purchase may deliver this asset (by its symbol or its address). One that is not said may be it. */
-export const purchasable = (asset: string | null | undefined): boolean => !asset || DELIVERED.has(asset.toLowerCase());
+/** Whether what a purchase delivers may be this asset (its symbol or its address) on this network. What is not said may be it. */
+export const mayDeliver = (purchase: Pick<PurchaseBeside, 'network'> | null, asset: string | null | undefined, network: string | null | undefined): boolean => RAMP_PROVIDERS.some(({ routes }) => routes.some(route =>
+  (!asset || [route.symbol, route.asset].some(name => name.toLowerCase() === asset.toLowerCase())) && [network, purchase?.network].every(place => !place || route.networkName.toLowerCase() === place.toLowerCase())));
+/** Whether this is a money that purchases are made with. */
+export const buysWith = (currency: string): boolean => RAMP_PROVIDERS.some(({ fiat }) => fiat.some(known => known === currency));
 
 export const FUNDS_RECALL = 'Flofi showed the user a button to add funds with money. Nothing was paid and nothing has arrived yet.';
 export type FundsAnswer = { readonly card: FundsCard; readonly text: string } | { readonly card: null; readonly text: string };

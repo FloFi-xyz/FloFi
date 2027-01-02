@@ -37,6 +37,9 @@ describe('what needs an earlier step to be done', () => {
     expect(needs(funds('ADD'), supply(null))).toBe(true); expect(needs(funds('ADD'), steps([act.swap({ network: 'BASE', inputAsset: 'USDC', outputAsset: 'ETH', amount: null } as never)]))).toBe(true); expect(needs(funds('ADD'), guided({ action: 'PERPS_OPEN', market: 'BTC', side: 'LONG' }))).toBe(true);
     for (const next of [supply('50'), swap, journey('STATUS'), journey('REVIEW'), portfolio(), plans('LIST')]) expect(needs(funds('ADD'), next)).toBe(false);
     expect(needs(funds('WITHDRAW'), supply(null))).toBe(false);
+    // Half of another token, or a value they said, is of what they have.
+    const swapOf = (fields: Record<string, unknown>) => steps([act.swap({ network: 'BASE', inputAsset: 'ETH', outputAsset: 'USDC', amount: null, ...fields } as never)]);
+    expect(needs(funds('ADD'), swapOf({ share: { kind: 'PERCENT', value: '50' } }))).toBe(false); expect(needs(funds('ADD'), swapOf({ inputAsset: 'USDC', outputAsset: 'ETH', share: { kind: 'USD', value: '20' } }))).toBe(false); expect(needs(funds('ADD'), swapOf({ inputAsset: 'USDC', outputAsset: 'ETH', share: { kind: 'ALL' } }))).toBe(true);
   });
   it('a conversion of Bitcoin to their own wallet waits for the wallet that was not chosen; one to an address or a contact does not', () => {
     const wallet = account('manage_wallets', { op: 'SELECT', ref: 'Cold' }), convert = (to: Record<string, unknown> = {}) => guided({ action: 'BITCOIN_CONVERT', asset: 'USDC', network: 'BASE', amount: '0.01', amountUnit: 'BTC', ...to });

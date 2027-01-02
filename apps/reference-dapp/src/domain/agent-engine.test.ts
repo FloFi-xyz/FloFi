@@ -1117,25 +1117,42 @@ describe('how much of a position, and where it is, are the person\'s own', () =>
   });
 });
 describe('BUILD-FLOFI-UNIVERSAL-ONRAMP-001: a step beside a purchase with money, and money that is not the token\u2019s', () => {
-  const beside = (amount: string | null) => JSON.stringify([{ kind: 'ACCOUNT', asked: { area: 'FUNDS', op: 'ADD', ...amount ? { amount } : {}, currency: 'BRL' } }]).toLowerCase();
-  const supply = (amount: string | null, more: Record<string, unknown> = {}) => act.lending('SUPPLY', { network: 'BASE', asset: 'USDC', amount, ...more }) as Record<string, unknown>;
+  const bought = (more: Record<string, unknown> = {}) => ({ beside: JSON.stringify([{ kind: 'ACCOUNT', asked: { area: 'FUNDS', op: 'ADD', amount: '500', currency: 'BRL', ...more } }]).toLowerCase() });
+  const supply = (amount: string | null, more: Record<string, unknown> = {}) => act.lending('SUPPLY', { network: 'BASE', asset: 'USDC', amount, ...more }) as Record<string, unknown>, swap = (fields: Record<string, unknown>) => act.swap({ network: 'BASE', outputAsset: 'ETH', ...fields }) as Record<string, unknown>;
+  const bridge = (fields: Record<string, unknown>) => act.bridge({ sourceNetwork: 'BASE', destinationNetwork: 'ARBITRUM', asset: 'USDC', ...fields }) as Record<string, unknown>, half = { kind: 'PERCENT', value: '50' };
+  const beside = (text: string, actions: readonly Record<string, unknown>[], more: Partial<CopilotEnvironment> = bought(), s = session()) => ({ s, ...call(s, text, 'propose_workflow_steps', { actions }, more) });
   it('never takes the money of the purchase for the amount of the step, however it was written', () => {
     for (const text of ['deposita 500 reais e aplica na Aave na Base', 'deposita $500 reais e aplica na Aave na Base', 'deposita 500 em reais e aplica na Aave na Base', 'deposit 500 Brazilian reais and supply to Aave on Base', 'deposita BRL 500 e aplica na Aave na Base', 'deposita 500 reais e aplica os 500 na Aave na Base']) {
-      const t = session(), done = call(t, text, 'propose_workflow_steps', { actions: [supply('500')] }, { beside: beside('500') });
-      expect(done.reply.command, text).toBeUndefined(); expect(t.state.draft, text).toMatchObject({ expected: ['amount'], intent: { action: { asset: 'USDC' } } });
+      const { s, reply } = beside(text, [supply('500')]); expect(reply.command, text).toBeUndefined(); expect(s.state.draft, text).toMatchObject({ expected: ['amount'], intent: { action: { asset: 'USDC' } } });
     }
+    // A token by its address, one of the same money, and a purchase in dollars.
+    for (const [text, step, more] of [['deposita 500 em reais e troca 0x532f27101965dd16442E59d40670FaF5eBB142E4 por ETH na Base', swap({ inputAsset: '0x532f27101965dd16442E59d40670FaF5eBB142E4', amount: '500' }), bought()],
+      ['Compra 500 d\u00f3lares de USDC com cart\u00e3o e troca por ETH na Base', swap({ inputAsset: 'USDC', amount: '500' }), bought({ currency: 'USD' })]] as const) expect(beside(text, [step], more).reply.command, text).toBeUndefined();
     // Written with the token too, it is the amount.
-    const s = session(); expect(call(s, 'deposita 500 reais e aplica 500 USDC na Aave na Base', 'propose_workflow_steps', { actions: [supply('500')] }, { beside: beside('500') }).reply.command).toMatchObject({ input: { amount: '500' } });
+    for (const text of ['deposita 500 reais e aplica 500 USDC na Aave na Base', 'deposita 500 reais e aplica $500 USDC na Aave na Base']) expect(beside(text, [supply('500')]).reply.command, text).toMatchObject({ input: { amount: '500' } });
+  });
+  it('holds in a request of several steps, in a list of payments, and after FloFi asked something else first', () => {
+    const several = beside('deposita BRL 500, manda da Base para a Arbitrum e aplica na Aave', [bridge({ amount: '500' }), supply(null, { network: 'ARBITRUM' })]); expect(several.reply.command).toBeUndefined(); expect(several.reply.kind).toBe('CLARIFICATION');
+    const s = session([], BOOK), list = beside('deposita 500 reais e manda os 500 para a Ana e 10 USDC para o Caio na Base', [ANA, CAIO].map((recipient, at) => act.transfer({ network: 'BASE', asset: 'USDC', amount: at ? '10' : '500', recipient })), bought(), s); expect(list.reply.command).toBeUndefined();
+    const later = beside('deposita BRL 500 e manda para a Arbitrum', [bridge({ sourceNetwork: null, amount: '500' })]); expect(later.reply.command).toBeUndefined(); expect(local(later.s, 'Base').command).toBeUndefined(); expect(later.s.state.draft).toMatchObject({ expected: ['amount'] });
+    expect(local(later.s, '20').command).toMatchObject({ input: { amount: '20' } });
   });
   it('asks how much where the step is to take all of what was bought: what the wallet holds is not that', () => {
-    for (const share of [{ kind: 'ALL' }, { kind: 'PERCENT', value: '50' }]) { const s = session(), done = call(s, 'compra 500 reais de USDC e aplica tudo na Aave na Base', 'propose_workflow_steps', { actions: [supply(null, { share })] }, { beside: beside('500') });
-      expect(done.reply.command).toBeUndefined(); expect(s.state.draft).toMatchObject({ expected: ['amount'] }); expect(awaitingAmount(s.state)?.relative).toBeUndefined(); }
-    // Without a purchase, and of a token that none delivers, a share is of the wallet.
-    const plain = session(); call(plain, 'aplica tudo de USDC na Aave na Base', 'propose_workflow_steps', { actions: [supply(null, { share: { kind: 'ALL' } })] }); expect(awaitingAmount(plain.state)?.relative).toMatchObject({ kind: 'ALL' });
-    const eth = session(); call(eth, 'compra 500 reais de USDC e troca metade do meu ETH por USDC na Base', 'propose_workflow_steps', { actions: [act.swap({ network: 'BASE', inputAsset: 'ETH', outputAsset: 'USDC', amount: null, share: { kind: 'PERCENT', value: '50' } } as never)] }, { beside: beside('500') }); expect(awaitingAmount(eth.state)?.relative).toMatchObject({ kind: 'PERCENT', percent: '50' });
+    for (const share of [{ kind: 'ALL' }, half]) { const { s, reply } = beside('compra 500 reais de USDC e aplica tudo na Aave na Base', [supply(null, { share })]); expect(reply.command).toBeUndefined(); expect(s.state.draft).toMatchObject({ expected: ['amount'] }); expect(awaitingAmount(s.state)?.relative).toBeUndefined(); }
   });
-  it('reads a figure with the token\u2019s own money as the token, and with another money as no amount', () => {
-    for (const text of ['supply $100 USDC to Aave on Base', 'put 100 real USDC into Aave on Base', 'supply 100 dollars of USDC to Aave on Base']) { const s = session(); expect(step(s, text, supply('100')).reply.command, text).toMatchObject({ input: { amount: '100' } }); }
-    for (const text of ['supply 100 reais of USDC to Aave on Base', 'supply R$ 100 of USDC to Aave on Base', 'supply \u20ac100 of USDC to Aave on Base']) { const s = session(); expect(step(s, text, supply('100')).reply.command, text).toBeUndefined(); }
+  it('leaves a share that is of the wallet: no purchase, another token, a network where none arrives, or a purchase that comes after', () => {
+    for (const [text, step, more] of [['aplica tudo de USDC na Aave na Base', supply(null, { share: { kind: 'ALL' } }), {}], ['compra 500 reais de USDC e troca metade do meu ETH por USDC na Base', swap({ inputAsset: 'ETH', outputAsset: 'USDC', amount: null, share: half }), bought()],
+      ['compra 500 reais de USDC e manda metade do meu USDC da Arbitrum para a Base', bridge({ sourceNetwork: 'ARBITRUM', destinationNetwork: 'BASE', amount: null, share: half }), bought()], ['compra 500 reais de USDC na Solana e aplica metade do meu USDC da Base na Aave', supply(null, { share: half }), bought({ network: 'SOLANA' })],
+      ['aplica metade do meu USDC na Aave na Base e depois compra 500 reais de USDC', supply(null, { share: half }), { ...bought(), boughtAfter: true as const }]] as const) expect(awaitingAmount(beside(text, [step], more).s.state)?.relative, text).toBeDefined();
+  });
+  it('reads a figure with the token\u2019s own money as the token, and right beside another money as no amount', () => {
+    for (const text of ['supply $100 USDC to Aave on Base', 'put 100 real USDC into Aave on Base', 'supply 100 dollars of USDC to Aave on Base', 'supply USD 100 of USDC to Aave on Base']) expect(beside(text, [supply('100')], {}).reply.command, text).toMatchObject({ input: { amount: '100' } });
+    for (const text of ['supply 100 reais of USDC to Aave on Base', 'supply R$ 100 of USDC to Aave on Base', 'supply \u20ac100 of USDC to Aave on Base', 'supply 100\u20ac of USDC to Aave on Base', 'aplica 100 R$ de USDC na Aave na Base', 'aplica BRL 100 de USDC na Aave na Base', 'aplica EUR100 de USDC na Aave na Base', 'aplica 100 real de USDC na Aave na Base', 'aplica $100 reais de USDC na Aave na Base'])
+      for (const more of [{}, { sourceReads: true }]) expect(beside(text, [supply('100')], more as Partial<CopilotEnvironment>).reply.command, `${text} ${JSON.stringify(more)}`).toBeUndefined();
+    const split = session([], BOOK); expect(beside('em partes iguais, divide R$ 500 entre Ana e Caio na Base', [ANA, CAIO].map(recipient => act.transfer({ network: 'BASE', asset: 'USDC', amount: '250', recipient })), {}, split).reply.command).toBeUndefined();
+  });
+  it('never makes dollars of reais, also where FloFi could say how much of a token they are', () => {
+    for (const text of ['troca $100 reais de ETH por USDC na Base', 'troca 100 reais de ETH por USDC na Base']) for (const typed of [{ amount: '100' }, { amount: null, share: { kind: 'USD', value: '100' } }]) {
+      const { s, reply } = beside(text, [swap({ inputAsset: 'ETH', outputAsset: 'USDC', ...typed })], { sourceReads: true } as Partial<CopilotEnvironment>); expect(reply.command, text).toBeUndefined(); expect(JSON.stringify(s.state.draft?.extras ?? {}), text).not.toContain('"worth"'); }
   });
 });

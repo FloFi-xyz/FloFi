@@ -7,9 +7,10 @@
  */
 import type { AccountRef } from './account-actions';
 import type { CopilotAgentResult, NotRunKind } from './copilot-agent';
-import { agentTurnSteps, type AgentTurnStep } from './copilot-conversation';
+import { agentTurnSteps, inputAssetOf, type AgentTurnStep } from './copilot-conversation';
 import type { CopilotAction } from './copilot-intent';
 import type { CopilotIntentV2 } from './copilot-intent-v2';
+import { mayDeliver, type FundsAsk } from './funds-ask';
 import { recipientLabelKey, SAVED_RECIPIENT_MARKER, type SavedRecipient } from './saved-recipients';
 
 type Result = Extract<CopilotAgentResult, { ok: true }>;
@@ -29,11 +30,13 @@ const shown = (ref: AccountRef | undefined): boolean => ref === undefined || 'wh
 const onCanvas = (part: TurnPart): boolean => { const asked = account(part); return asked?.area === 'PLANS' && (asked.op === 'SAVE' || (asked.op === 'RENAME' || asked.op === 'DUPLICATE' || asked.op === 'PREPARE') && shown(asked.ref)); };
 /** An automation that repeats the plan as it is when it is asked for. */
 const repeats = ({ step }: TurnPart): boolean => step.kind === 'ASK' && step.ask.kind === 'AUTOMATIONS' && step.ask.asked.op === 'PROPOSE' && step.ask.asked.rules.some(rule => rule.kind === 'RECURRING_PLAN');
-/** A new step that says no amount: after a purchase, it is of what was bought. */
-const takesWhatCame = (part: TurnPart): boolean => {
-  const asked = guided(part), intent = part.step.kind === 'PLAN' ? part.result.intent as CopilotIntentV2 | null : null, open = (action: CopilotAction): boolean => action.type === 'LIQUIDITY' ? action.deposits.length === 0 : action.amount === null;
+/** A new step that says no amount of what was to be bought: after a purchase, it is of that. */
+const takesWhatCame = (part: TurnPart, { asset }: FundsAsk): boolean => {
+  const asked = guided(part), intent = part.step.kind === 'PLAN' ? part.result.intent as CopilotIntentV2 | null : null, 
+    spent = (token: string | null): boolean => !token || (asset ? token.toLowerCase() === asset.toLowerCase() : mayDeliver(null, token, null)),
+    open = (action: CopilotAction, at = 0): boolean => { const typed = part.result.typed?.steps?.[at]; return action.type === 'LIQUIDITY' ? action.deposits.length === 0 : action.amount === null && !typed?.worth && !typed?.ofStep && spent(inputAssetOf(action)); };
   if (asked) return places(part) && !('amount' in asked && asked.amount) && !('collateral' in asked && asked.collateral);
-  return intent?.kind === 'ACTION' || intent?.kind === 'INSERT' ? open(intent.action) : intent?.kind === 'COMPOSITION' ? intent.actions.some((action, at) => open(action) && !part.result.typed?.steps?.[at]?.ofStep) : intent?.kind === 'GOAL' && intent.goal.source.amount === null;
+  return intent?.kind === 'ACTION' || intent?.kind === 'INSERT' ? open(intent.action) : intent?.kind === 'COMPOSITION' ? intent.actions.some(open) : intent?.kind === 'GOAL' && intent.goal.source.amount === null && !part.result.typed?.goal?.worth && spent(intent.goal.source.asset);
 };
 /** The contacts a conversation mentioned, in the order a model numbers them (`recipientMasks`). */
 export type TurnContacts = readonly Pick<SavedRecipient, 'id' | 'label'>[];
@@ -61,7 +64,7 @@ export function needsDone(next: TurnPart, before: TurnPart, contacts: TurnContac
   if (asked?.area === 'RECIPIENTS') return asked.op === 'CHANGE_ADDRESS' ? pays(next, whom(asked.ref ?? asked.label, contacts), contacts) : (asked.op === 'SAVE' || asked.op === 'RENAME') && Boolean(asked.label) && pays(next, whom(asked.label, contacts), contacts);
   if (asked?.area === 'PLANS') return (asked.op === 'OPEN' || asked.op === 'PREPARE' || asked.op === 'NEW') && (plans(next) || places(next) || onCanvas(next) || repeats(next));
   // "Buy USDC with a card and put it in Aave": where there is no purchase, the step would be about other funds than the ones they meant. One with an amount of its own, and what is asked of the plan as it is, go on.
-  if (asked?.area === 'FUNDS') return asked.op === 'ADD' && takesWhatCame(next);
+  if (asked?.area === 'FUNDS') return asked.op === 'ADD' && takesWhatCame(next, asked);
   if (asked?.area === 'WALLETS') return (asked.op === 'SELECT' || asked.op === 'CONNECT') && (plans(next) || places(next) || receives(next));
   return (plans(before) && before.result.intent !== null || places(before)) && (onCanvas(next) || repeats(next));
 }
